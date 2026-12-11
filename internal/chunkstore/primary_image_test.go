@@ -10,7 +10,7 @@ import (
 )
 
 // imageAfterLoss is rep2 with no restart and no move: Y reaches the primary alone as the interval ends, so the next peering
-// drops it and has the primary list the chunk while its image is X. The other member's disk dies before the primary recovers
+// drops it and leaves the primary, X's image, off the list with an image entry. The other member's disk dies before the primary recovers
 // its own entry and is declared lost, and the peering after that decides with the primary as X's one holder.
 func imageAfterLoss(t *testing.T, plant func(*replicaPlants)) (Response, []byte) {
 	r := newSoleRun(t, 2, 2, 5)
@@ -34,8 +34,8 @@ func imageAfterLoss(t *testing.T, plant func(*replicaPlants)) (Response, []byte)
 	r.publish()
 	c.s.Heal(pn, mn)
 	r.tick(5_000_000)
-	if l := c.listed(c.node(p), ch); l.Listed == 0 || l.Version != l.Listed {
-		t.Fatalf("primary %+v: the shape needs it listing X for its dropped Y", l)
+	if l := c.listed(c.node(p), ch); l.Version == 0 || l.Version != l.Whole || l.Listed > l.Version {
+		t.Fatalf("primary %+v: the shape needs it holding X, Y dropped", l)
 	}
 	r.lose(m)
 	r.tick(DegradedRefillAfter + 2_000_000)
@@ -53,7 +53,7 @@ func TestAPrimaryListingOnlyItsDroppedWriteServesPastADiskLoss(t *testing.T) {
 	}
 }
 
-// With forgetImage the next decision takes the primary's listing for a copy it lacks, and X, whole on the primary, is unfound.
+// With forgetImage the decision lists the primary though its copy is X's image, and X, whole on the primary, is unfound.
 func TestForgetImageLeavesTheChunkUnfound(t *testing.T) {
 	t.Parallel()
 	if rp, _ := imageAfterLoss(t, func(p *replicaPlants) { p.forgetImage = true }); rp.Status != StatusUnfound {
@@ -62,8 +62,8 @@ func TestForgetImageLeavesTheChunkUnfound(t *testing.T) {
 }
 
 // rep2 with min_live 1: X lands on the other member while the primary is down, so when it returns it lists nothing of the
-// chunk yet lacks X. Its decision carries no image of X: its copy is not the version kept.
-func TestAPrimaryLackingTheKeptVersionCarriesNoImage(t *testing.T) {
+// chunk yet lacks X. Its copy is no image of X, so its decision lists it.
+func TestAPrimaryLackingTheKeptVersionIsListed(t *testing.T) {
 	t.Parallel()
 	r := newSoleRun(t, 2, 1, 2)
 	c := r.c
@@ -88,44 +88,15 @@ func TestAPrimaryLackingTheKeptVersionCarriesNoImage(t *testing.T) {
 	if x, _ := c.reps[n].Store().Index().Chunk(testPool, ch); x.Whole == rp.Version {
 		t.Fatalf("primary %+v: the shape needs it lacking X", x)
 	}
-	if v, ok := c.reps[n].imaged(pg0, ch); ok && v == rp.Version {
-		t.Fatalf("the primary lacks %#x of %v but carries it as its image", rp.Version, ch)
-	}
-}
-
-// A primary's image goes once an interval names another primary while its disk is an up member: it took that primary's
-// writes, so its last decision is no longer what it holds.
-func TestAnUpMemberUnderAnotherPrimaryCarriesNoImage(t *testing.T) {
-	t.Parallel()
-	r := newSoleRun(t, 2, 2, 3)
-	c := r.c
-	ch := chunkIn(pg0, 1, 0)
-	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize))
-	c.until(id)
-	c.settle()
-	_, e := c.table.entry(pg0)
-	r.a.asks = []PGInterval{{pg0, e.Interval}}
-	r.tick(5_000_000)
-	ms := r.members()
-	p, m := ms[0].Disk, ms[1].Disk
-	n := c.node(p)
-	if _, ok := c.reps[n].imaged(pg0, ch); !ok {
-		t.Fatalf("the shape needs disk %d carrying an image of %v", p, ch)
-	}
-	r.a.edits = []Edit{{PG: pg0, Disks: []uint32{m, p}}}
-	r.tick(5_000_000)
-	if ms := r.members(); ms[0].Disk != m || ms[1].Disk != p || ms[1].Mark != MarkUp {
-		t.Fatalf("members %v: the shape needs disk %d primary and disk %d an up member", ms, m, p)
-	}
-	if v, ok := c.reps[n].imaged(pg0, ch); ok {
-		t.Fatalf("disk %d, an up member under disk %d, carries an image of %v at %#x", p, m, ch, v)
+	if l := c.listed(n, ch); l.Listed != rp.Version || l.ListedIn == 0 {
+		t.Fatalf("primary %+v lacks %#x of %v but is not listed for it", l, rp.Version, ch)
 	}
 }
 
 // rep2, min_live 2: v1 and then v2 are acknowledged on both members; v3 reaches the primary alone and the member crashes with
-// v2's block rotted, so it reports v2 in doubt over v1. The next peering keeps v2: the primary drops its own gated v3 and
-// lists the chunk under the image flag, holding v2 whole, the member lists it for v2. Before recovery an edit puts the member
-// first, both up. The old primary, listed only for its own dropped write and holding v2 whole, is v2's source.
+// v2's block rotted, so it reports v2 in doubt over v1. The next peering keeps v2: the primary drops its own gated v3 and,
+// v2's image, persists an image entry, the member lists the chunk for v2. Before recovery an edit puts the member first,
+// both up. The old primary, listing nothing and holding v2 whole, is v2's source.
 func TestAnEditMovingTheLeadOffAnImageKeepsItsChunkFound(t *testing.T) {
 	t.Parallel()
 	geo, err := disklog.GeometryFor(diskBytes)
@@ -155,8 +126,8 @@ func TestAnEditMovingTheLeadOffAnImageKeepsItsChunkFound(t *testing.T) {
 	c.s.Heal(uint32(pn), uint32(mn))
 	c.s.Restart(uint32(mn))
 	r.tick(10_000_000)
-	if l := c.listed(pn, ch); l.Listed != v2 || !l.Image || l.Whole != v2 {
-		t.Fatalf("primary %+v: the shape needs it listing %#x for its dropped write under the image flag", l, v2)
+	if l := c.listed(pn, ch); l.ListedIn != 0 || l.Whole != v2 {
+		t.Fatalf("primary %+v: the shape needs it holding %#x and listing nothing", l, v2)
 	}
 	if l := c.listed(mn, ch); l.Listed != v2 || l.Whole == v2 {
 		t.Fatalf("member %+v: the shape needs it listing %#x and lacking it", l, v2)
@@ -175,9 +146,24 @@ func TestAnEditMovingTheLeadOffAnImageKeepsItsChunkFound(t *testing.T) {
 
 // rep2, min_live 2: v1 is acknowledged on both members; v2 reaches the primary alone, gated as it waits for the member, when
 // an edit puts the member first, both up, so the old primary keeps v2 gated. The member then restarts with v1's block
-// rotted, holding v1 in doubt and nothing whole. Its peering keeps v1, which the old primary maps under its gated v2.
+// rotted, holding v1 in doubt and nothing whole. Its peering keeps v1, of which the old primary's copy is the image under
+// its gated v2.
 func TestAnEditMovingTheLeadOffAGatedWriteKeepsItsChunkFound(t *testing.T) {
 	t.Parallel()
+	if rp, data := leadOffGatedWrite(t, nil); rp.Status != StatusOK || len(data) == 0 || data[0] != 0x11 {
+		t.Fatalf("acknowledged v1 reads %+v % x", rp, data[:min(len(data), 4)])
+	}
+}
+
+// With listImageHolder the decision lists the old primary though its copy is v1's image, and v1 is unfound.
+func TestListImageHolderLeavesTheChunkUnfound(t *testing.T) {
+	t.Parallel()
+	if rp, _ := leadOffGatedWrite(t, func(p *replicaPlants) { p.listImageHolder = true }); rp.Status != StatusUnfound {
+		t.Fatalf("v1 read %+v", rp)
+	}
+}
+
+func leadOffGatedWrite(t *testing.T, plant func(*replicaPlants)) (Response, []byte) {
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -187,6 +173,9 @@ func TestAnEditMovingTheLeadOffAGatedWriteKeepsItsChunkFound(t *testing.T) {
 	ch := chunkIn(pg0, 1, 0)
 	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
 	c.settle()
+	if plant != nil {
+		plantAll(c, plant)
+	}
 	ms := r.members()
 	p, m := ms[0].Disk, ms[1].Disk
 	pn, mn := c.node(p), c.node(m)
@@ -211,7 +200,5 @@ func TestAnEditMovingTheLeadOffAGatedWriteKeepsItsChunkFound(t *testing.T) {
 	}
 	r.recovery(true)
 	r.tick(30_000_000)
-	if rp, data := r.read(ch); rp.Status != StatusOK || len(data) == 0 || data[0] != 0x11 {
-		t.Fatalf("acknowledged v1 reads %+v % x", rp, data[:min(len(data), 4)])
-	}
+	return r.read(ch)
 }

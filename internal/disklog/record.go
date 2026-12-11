@@ -134,8 +134,8 @@ func MissingEntry(pool core.PoolID, chunk core.ChunkID, version uint64, interval
 	return Entry{Kind: EntryMissing, Pool: pool, Chunk: chunk, Version: version, Interval: interval}
 }
 
-// ImageEntry is a missing-list entry of a PG's primary that holds the kept version as its image,
-// listing the chunk only for versions of its own the peering dropped.
+// ImageEntry is a missing-list entry of a PG member whose copy is the image of version, which the peering of interval
+// kept: it lists nothing, and its decision drops the versions the member holds above version.
 func ImageEntry(pool core.PoolID, chunk core.ChunkID, version uint64, interval uint32) Entry {
 	return Entry{Kind: EntryImage, Pool: pool, Chunk: chunk, Version: version, Interval: interval}
 }

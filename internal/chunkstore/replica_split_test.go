@@ -432,35 +432,6 @@ func TestAHalfDoesNotKeepALeadOfItsNumberFromBeforeTheSplit(t *testing.T) {
 	c.untilActive()
 }
 
-// Disk 1 decides old PG 1 at interval 3 with a chunk of new PG 2 in its image; the split starts new
-// PG 1, a half of PG 0, at interval 2, below what that image was checked up to. The disk must drop
-// the image rather than judge new PG 1's copies against old PG 1's chunks.
-func TestAHalfDoesNotKeepAnImageOfItsNumberFromBeforeTheSplit(t *testing.T) {
-	t.Parallel()
-	c, _ := collidingHalves(t)
-	other := chunkIn(pg2, 8, 0)
-	c.until(c.write(pg1, other, 0, []byte{2}))
-	next := cloneTable(c.table)
-	next.Epoch++
-	e := &next.Pools[0].PGs[1]
-	e.Past, e.Interval = append(e.Past, PastInterval{Interval: e.Interval, MinLive: 2, Members: e.Members}), e.Interval+1
-	c.publish(next, true)
-	r := c.reps[c.primary(pg1)]
-	if _, ok := r.imaged(pg1, other); !ok {
-		t.Fatalf("disk %d's image of old PG 1 does not hold %v", r.cfg.Disk, other)
-	}
-	c.publish(cloneTable(split(c.table)), false)
-	for _, r := range c.reps {
-		for _, m := range r.images {
-			for _, cv := range m.chunks {
-				if core.PGIndexOf(cv.Chunk.Hash(), 8) != m.pg.Index {
-					t.Fatalf("disk %d's image of new PG %d holds %v, a chunk of PG %d", r.cfg.Disk, m.pg.Index, cv.Chunk, core.PGIndexOf(cv.Chunk.Hash(), 8))
-				}
-			}
-		}
-	}
-}
-
 const invSplitActivations = "every activation a table records happened, one reported before a split naming both halves of its PG"
 
 // Old PG 1 at interval 2 is active with chunk x unfound, and the split gives number 1 to a half of

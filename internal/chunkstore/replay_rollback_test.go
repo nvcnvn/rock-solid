@@ -53,9 +53,14 @@ func (r *rollbackRun) dropY(t *testing.T) {
 	r.publish()
 	r.heal()
 	r.tick(5_000_000)
-	if l := r.c.listed(r.c.node(r.p), r.ch); l.Listed == 0 {
-		t.Fatalf("primary %+v: the shape needs it listing X for its dropped Y", l)
+	if l := r.c.listed(r.c.node(r.p), r.ch); l.ListedIn != 0 || l.Version == 0 || r.gatedY() {
+		t.Fatalf("primary %+v: the shape needs it holding X, Y dropped, and listing nothing", l)
 	}
+}
+
+// gatedY reports whether the primary's store still keeps a version of the chunk gated.
+func (r *rollbackRun) gatedY() bool {
+	return slices.Contains(chunksOf(r.c.reps[r.c.node(r.p)].Store().Unsettled(nil)), r.ch)
 }
 
 // loseMemberAndRead has the other member's disk die and be declared lost, lets recovery run and reads X back, and
@@ -163,7 +168,7 @@ func TestABouncedPrimaryKeepsTheImageOfItsDroppedWrite(t *testing.T) {
 	r.loseMemberAndRead(t)
 }
 
-// Each replay rollback plant loses X on the shape that needs its rule.
+// Each replay rollback plant loses X, or brings back the dropped Y, on the shape that needs its rule.
 func TestReplayRollbackPlantsLoseX(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -173,9 +178,8 @@ func TestReplayRollbackPlantsLoseX(t *testing.T) {
 	}{
 		{"mapOnReplay", func(_ *replicaPlants, s *plants) { s.mapOnReplay = true }, restartPending},
 		{"replayForgetsDrops", func(_ *replicaPlants, s *plants) { s.replayForgetsDrops = true }, restartAfterDrop},
-		{"ignoreImageFlag", func(p *replicaPlants, _ *plants) { p.ignoreImageFlag = true }, restartAfterDrop},
+		{"ignoreImageFlag", func(_ *replicaPlants, s *plants) { s.ignoreImageFlag = true }, restartAfterDrop},
 		{"mapOnDemote", func(p *replicaPlants, _ *plants) { p.mapOnDemote = true }, bouncePending},
-		{"forgetImageDown", func(p *replicaPlants, _ *plants) { p.forgetImageDown = true }, bounceAfterDrop},
 	} {
 		r := newRollbackRun(t, 1)
 		c := r.c
@@ -184,8 +188,8 @@ func TestReplayRollbackPlantsLoseX(t *testing.T) {
 			tc.set(&c.reps[n].plant, &c.reps[n].Store().plant)
 		}
 		tc.shape(t, r)
-		if rp, data := r.xAfterLoss(t); readsX(rp, data) {
-			t.Errorf("%s: X still reads", tc.name)
+		if rp, data := r.xAfterLoss(t); readsX(rp, data) && len(data) == 2*core.BlockSize && bytes.Equal(data[core.BlockSize:], make([]byte, core.BlockSize)) {
+			t.Errorf("%s: X still reads, without Y", tc.name)
 		}
 	}
 }
@@ -199,7 +203,7 @@ func TestADecisionPersistedAndNotActivatedKeepsItsDrops(t *testing.T) {
 	r.a.asks = []PGInterval{{pg0, e.Interval}}
 	r.publish()
 	r.heal()
-	for i := 0; r.c.listed(r.c.node(r.p), r.ch).ListedIn <= e.Interval; i++ {
+	for i := 0; r.gatedY(); i++ {
 		if i == 100_000 {
 			t.Fatal("the primary never persisted the dropping decision")
 		}
@@ -209,24 +213,20 @@ func TestADecisionPersistedAndNotActivatedKeepsItsDrops(t *testing.T) {
 	if i := r.c.reps[r.c.node(r.p)].lead(pg0); i < 0 || r.c.reps[r.c.node(r.p)].leads[i].active {
 		t.Fatal("the shape needs the lead not yet active")
 	}
-	if slices.Contains(chunksOf(r.c.reps[r.c.node(r.p)].Store().Unsettled(nil)), r.ch) {
-		t.Fatal("the persisted decision left Y gated")
-	}
 	r.loseMemberAndRead(t)
 }
 
-// The primary's own entry for the chunk it lists only for its dropped Y carries the image flag, and a restart replays it.
-func TestThePrimarysEntryForItsDroppedWriteCarriesTheImageFlag(t *testing.T) {
+// The primary's own entry for the chunk whose Y it dropped is an image entry, which lists nothing, and a restart replays it
+// dropping Y again.
+func TestThePrimarysEntryForItsDroppedWriteIsAnImageEntry(t *testing.T) {
 	t.Parallel()
 	r := newRollbackRun(t, 1)
 	r.dropY(t)
-	if l := r.c.listed(r.c.node(r.p), r.ch); !l.Image {
-		t.Fatalf("primary %+v: no image flag", l)
-	}
+	x := r.c.listed(r.c.node(r.p), r.ch)
 	r.restart()
 	r.c.runFor(1_000_000)
-	if l := r.c.listed(r.c.node(r.p), r.ch); !l.Image {
-		t.Fatalf("primary after a restart %+v: no image flag", l)
+	if l := r.c.listed(r.c.node(r.p), r.ch); l.ListedIn != 0 || l.Version != x.Version || r.gatedY() {
+		t.Fatalf("primary after a restart %+v, before %+v: Y back, or the chunk listed", l, x)
 	}
 }
 

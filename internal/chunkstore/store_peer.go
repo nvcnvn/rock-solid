@@ -85,6 +85,54 @@ func (s *Store) gatedHeld(cs *chunkState, whole, logged uint64) (uint64, uint64)
 	return whole, logged
 }
 
+// Images appends to dst, for each chunk of peer, a PG's report from PeerState, that the store lists nothing of, the
+// versions its copy is an image of: a decision keeping one leaves the disk holding it clean once it settles away the
+// gated versions above it, which this process never mapped. They are the newest version its index maps whole and each
+// gated one it holds whole above it, at or above its last recovery's version, which goes with the copied blocks if a
+// decision drops it. A chunk the store holds whole at no version, logged after a lost record, has none.
+func (s *Store) Images(pool core.PoolID, pg, pgs uint32, peer []ChunkPeer, dst []ChunkVersion) []ChunkVersion {
+	lost := s.LostPG(pool, pg, pgs)
+	for i := range peer {
+		c := peer[i].Chunk
+		if peer[i].Listed || lost && slices.ContainsFunc(s.lost.after, func(e disklog.Entry) bool { return e.Pool == pool && e.Chunk == c }) {
+			continue
+		}
+		dst = s.images(pool, c, dst)
+	}
+	return dst
+}
+
+// IsImage reports whether the store's copy of chunk c of PG pg of pool's pgs PGs is still an image of version v, as
+// Images finds it.
+func (s *Store) IsImage(pool core.PoolID, pg, pgs uint32, c core.ChunkID, v uint64) bool {
+	ch, _ := s.ix.Chunk(pool, c)
+	peer := [1]ChunkPeer{{Chunk: c, Listed: ch.ListedIn != 0}}
+	var buf [4]ChunkVersion
+	return slices.Contains(s.Images(pool, pg, pgs, peer[:], buf[:0]), ChunkVersion{Chunk: c, Version: v})
+}
+
+func (s *Store) images(pool core.PoolID, c core.ChunkID, dst []ChunkVersion) []ChunkVersion {
+	ch, _ := s.ix.Chunk(pool, c)
+	if ch.Whole >= ch.Recovered {
+		dst = append(dst, ChunkVersion{Chunk: c, Version: ch.Whole})
+	}
+	ci, ok := s.chunkOf[PoolChunk{pool, c}]
+	if !ok {
+		return dst
+	}
+	for _, oi := range s.chunks[ci].pending {
+		o := &s.ops[oi]
+		switch {
+		case o.dropped || o.req.Recover:
+		case o.err != nil || o.torn:
+			return dst
+		case o.version > ch.Whole && o.version >= ch.Recovered:
+			dst = append(dst, ChunkVersion{Chunk: c, Version: o.version})
+		}
+	}
+	return dst
+}
+
 // LoggedAbove reports whether the disk logged any of a version of chunk c of pool above the one its index maps, gated,
 // folded in as peering reports it: its mapped image is then not the newest it holds.
 func (s *Store) LoggedAbove(pool core.PoolID, c core.ChunkID) bool {

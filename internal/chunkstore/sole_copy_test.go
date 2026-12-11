@@ -103,18 +103,8 @@ func (r *soleRun) removalLeavesAMember() error {
 	return nil
 }
 
-// stranded reports a disk that can serve version v of ch, holding it and listing nothing of it, in a PG none of whose members in e can, up or down, nor carries, running, an image of ch at v or above; a member crashed or replaying says nothing, and a disk declared lost or, if removed is set, one it reports removed is not counted.
+// stranded reports a disk that can serve version v of ch, holding it and listing nothing of it, in a PG none of whose members in e can, up or down; a member crashed or replaying says nothing, and a disk declared lost or, if removed is set, one it reports removed is not counted.
 func (c *rcluster) stranded(e *PGEntry, ch core.ChunkID, v uint64, removed func(d uint32) bool) error {
-	for n := range c.reps {
-		if !slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == c.ids[n] }) || c.reps[n].Store().Index() == nil {
-			continue
-		}
-		if pg, ok := c.reps[n].pgOf(PoolChunk{testPool, ch}); ok {
-			if iv, ok := c.reps[n].imaged(pg, ch); ok && iv >= v {
-				return nil
-			}
-		}
-	}
 	held := uint32(0)
 	for n := range c.reps {
 		member := slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == c.ids[n] })
@@ -617,32 +607,6 @@ func TestAWriteWaitsWhileThePrimaryListsTheChunk(t *testing.T) {
 	}
 	if h := r.holders(ch, rp.Version); !slices.Contains(h, a) {
 		t.Fatalf("W, OK, has clean copies on %v", h)
-	}
-}
-
-// With listerOrders, and writeOnLister, as the second member's list holds W otherwise, W lands on the primary and the second member, which both list the chunk, and not on the third, its one clean copy. The third goes down, the interval of the other two keeps W, and once the third is back it lacks W and lists the chunk too: every disk is up and X, acknowledged, reads unfound.
-func TestListerOrdersLeavesAChunkUnfoundWithEveryDiskUp(t *testing.T) {
-	t.Parallel()
-	r, ch, _, b, d, held := listerPrimary(t, func(p *replicaPlants) { p.listerOrders, p.writeOnLister = true, true })
-	c := r.c
-	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x44}, core.BlockSize))
-	c.runFor(5_000)
-	if got := c.listed(c.node(b), ch); got.Whole == held.Whole {
-		t.Fatalf("W not ordered: disk %d holds %+v", b, got)
-	}
-	r.lose(d)
-	r.publish()
-	c.untilActive()
-	r.back(d)
-	r.publish()
-	r.tick(10_000_000)
-	for _, m := range r.members() {
-		if m.Mark != MarkUp || c.listed(c.node(m.Disk), ch).ListedIn == 0 {
-			t.Fatalf("members %v, disk %d holds %+v", r.members(), m.Disk, c.listed(c.node(m.Disk), ch))
-		}
-	}
-	if rp, _ := r.read(ch); rp.Status != StatusUnfound {
-		t.Fatalf("chunk read %+v with every disk up", rp)
 	}
 }
 

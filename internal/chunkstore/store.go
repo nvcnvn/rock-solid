@@ -279,8 +279,8 @@ type plants struct {
 	settleTorn bool
 	// mapOnReplay has replay map every write and punch, holding none back for a decision; replayForgetsDrops has a
 	// decision marker map the versions replay held back that its decision dropped; lostReplayClears has a decision marker
-	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears).
-	mapOnReplay, replayForgetsDrops, lostReplayClears bool
+	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears); ignoreImageFlag has replay ignore image entries.
+	mapOnReplay, replayForgetsDrops, lostReplayClears, ignoreImageFlag bool
 	// replayCopyAsWrite replays a copy entry as a write of its blocks, mapping them whether or not a map still stores them at the source.
 	replayCopyAsWrite bool
 	mergeCommitted    bool
@@ -1398,17 +1398,16 @@ func (s *Store) DiskPGs(pool core.PoolID) (pgs []DiskPG, n uint32, chunks uint32
 }
 
 // Persist logs the missing list the peering of interval decided for PG pg of pool's pgs PGs,
-// each chunk's kept version, with the image flag on the entries image holds, and after it the PG's decision marker, and answers id once all are
+// each chunk's kept version, then an image entry for each chunk of image, which settles the chunk at its version but lists nothing, and after it the PG's decision marker, and answers id once all are
 // durable, as the index takes them together: replay after a crash takes a list only with its
 // marker, so a disk persists a decision whole or not at all. A PG count that is not a power of two,
 // a PG or interval that does not exist or a chunk outside the PG is refused with ErrRange; one with
-// no room fails with NoSpace, making the store Full. Once
-// the list is durable, each listed chunk's gated versions that its kept version does not keep are
-// dropped, as replay drops them at the marker; those it keeps wait for Settle.
+// no room fails with NoSpace, making the store Full. Once the list is durable, each listed or imaged chunk's gated
+// versions that its kept version does not keep are dropped, as replay drops them at the marker; those it keeps wait for Settle.
 func (s *Store) Persist(ctx *core.Context, id uint64, pool core.PoolID, pg, pgs, interval uint32, missing, image []ChunkVersion, out *Output) {
 	err := s.unavailable()
 	if err == nil && (core.CheckPGCount(pgs) != nil || pg >= pgs || interval == 0 || Reserved(pool) ||
-		slices.ContainsFunc(missing, func(m ChunkVersion) bool { return core.PGIndexOf(m.Chunk.Hash(), pgs) != pg })) {
+		slices.ContainsFunc(slices.Concat(missing, image), func(m ChunkVersion) bool { return core.PGIndexOf(m.Chunk.Hash(), pgs) != pg })) {
 		err = ErrRange
 	}
 	if err != nil {
@@ -1417,10 +1416,10 @@ func (s *Store) Persist(ctx *core.Context, id uint64, pool core.PoolID, pg, pgs,
 	}
 	oi := s.newOp(opPersist, Request{ID: id})
 	o := &s.ops[oi]
-	for _, m := range missing {
+	for i, m := range slices.Concat(missing, image) {
 		e := disklog.MissingEntry(pool, m.Chunk, m.Version, interval)
-		if slices.Contains(image, m) {
-			e = disklog.ImageEntry(pool, m.Chunk, m.Version, interval)
+		if i >= len(missing) {
+			e.Kind = disklog.EntryImage
 		}
 		o.items = append(o.items, item{entry: e})
 	}
@@ -1522,7 +1521,7 @@ func (s *Store) persisted(ctx *core.Context, oi int32, err error, out *Output) {
 func (s *Store) clearListed(d disklog.Entry) {
 	for _, c := range s.ix.PGChunks(nil, d.Pool, d.Owner, uint32(d.Length)) {
 		if ch, _ := s.ix.Chunk(d.Pool, c.Chunk); ch.ListedIn != 0 && ch.ListedIn < d.Interval {
-			ch.Listed, ch.ListedIn, ch.Image = 0, 0, false
+			ch.Listed, ch.ListedIn = 0, 0
 			s.ix.putChunk(d.Pool, c.Chunk, ch)
 		}
 	}
@@ -1898,9 +1897,8 @@ func (s *Store) replay(ev *disklog.Event) error {
 	return nil
 }
 
-// settleHeld settles the held versions of decision marker d's PG as Settle does, by the version
-// the marker's list keeps if it lists the chunk and by the newest held otherwise: those kept are
-// mapped, the others dropped.
+// settleHeld settles the held versions of decision marker d's PG as Settle does, by the version its list or image entry
+// names for the chunk, and by the newest held otherwise: those kept are mapped, the others dropped.
 func (s *Store) settleHeld(d *disklog.Entry) {
 	pgs := uint32(d.Length)
 	var pg []item
@@ -1923,6 +1921,8 @@ func (s *Store) settleHeld(d *disklog.Entry) {
 		keep := uint64(0)
 		if ch, _ := s.ix.Chunk(d.Pool, c); ch.ListedIn == d.Interval {
 			keep = ch.Listed
+		} else if j := slices.IndexFunc(s.ix.imaged, func(cv ChunkVersion) bool { return cv.Chunk == c }); j >= 0 && !s.plant.ignoreImageFlag {
+			keep = s.ix.imaged[j].Version
 		} else {
 			keep = wholeHeld(run, s.plant.settleTorn)
 		}

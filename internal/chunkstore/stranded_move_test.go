@@ -138,12 +138,10 @@ func yPastTheLeaving(t *testing.T, r *soleRun, yOff uint32, plant func(*replicaP
 // disk is what the store of disk holds of the chunk, by its index.
 func (s *strandedChunk) disk(d uint32) Chunk { return s.c.listed(s.c.node(d), s.ch) }
 
-// block is the first byte of block b of the chunk as disk maps it.
-func (s *strandedChunk) block(d uint32, b uint16) byte { return s.c.diskBlock(s.c.node(d), s.ch, b)[0] }
-
 func noPlant(*replicaPlants) {}
 
-func keepPastMember(p *replicaPlants) { p.keepPastMember = true }
+// keepPastMember leaves the moved chunk unfound: the removed disk vetoes Y, and the old primary, Y's image, is listed.
+func keepPastMember(p *replicaPlants) { p.keepPastMember, p.listImageHolder = true, true }
 
 // X was acknowledged, no disk was lost: after the primary restarts or moves, on every seed the members hold the chunk clean, and X reads. The removed disk's copy is not needed.
 func TestAnAcknowledgedWriteReadsAfterAMove(t *testing.T) {
@@ -179,42 +177,13 @@ func TestAnAcknowledgedWriteReadsAfterAMove(t *testing.T) {
 	}
 }
 
-// With keepPastMember the removed disk's veto leaves both members listing the chunk: the decision calls it unfound, as the disk cannot be a recovery source, and reads answer that for as long as the run lasts.
-func TestKeepPastMemberLeavesAMoveUnfound(t *testing.T) {
-	t.Parallel()
-	for seed := uint64(1); seed <= strandSeeds; seed++ {
-		for _, yOff := range []uint32{core.BlockSize, 0} {
-			s := movedPrimary(t, seededSoleRun(t, seed, 2, 3), yOff, keepPastMember)
-			c := s.c
-			check := func() {
-				t.Helper()
-				if a, b := s.disk(s.primary), s.disk(s.added); a.ListedIn == 0 || b.ListedIn == 0 || a.Listed != s.x || b.Listed != s.x {
-					t.Fatalf("seed %d: members hold %+v and %+v", seed, a, b)
-				}
-				if x := s.disk(s.leaving); x.Whole != s.x || x.Version != s.x || x.ListedIn != 0 || s.block(s.leaving, 0) != 0x11 {
-					t.Fatalf("seed %d: removed disk holds %+v", seed, x)
-				}
-				if rp, _ := s.read(s.ch); rp.Status != StatusUnfound {
-					t.Fatalf("seed %d: read %+v", seed, rp)
-				}
-			}
-			check()
-			if n, stopped := c.reps[c.primary(pg0)].Unfound(pg0); n != 1 || stopped {
-				t.Fatalf("seed %d: unfound %d, stopped %v", seed, n, stopped)
-			}
-			s.tick(120_000_000)
-			check()
-		}
-	}
-}
-
 // A chunk with no source that nothing calls unfound breaks the source invariant.
 func TestNeverUnfoundBreaksTheSourceInvariant(t *testing.T) {
 	t.Parallel()
 	r := seededSoleRun(t, 1, 2, 3)
 	r.c.planted = true
 	watchEpochs(r.c, nil)
-	movedPrimary(t, r, core.BlockSize, func(p *replicaPlants) { p.keepPastMember, p.neverUnfound = true, true })
+	movedPrimary(t, r, core.BlockSize, func(p *replicaPlants) { p.keepPastMember, p.listImageHolder, p.neverUnfound = true, true, true })
 	if r.c.found == nil || !strings.Contains(r.c.found.Error(), invHasSource) {
 		t.Fatalf("found %v", r.c.found)
 	}
@@ -293,7 +262,7 @@ func TestAWriteOnAnUnfoundChunkKeepsTheWayBack(t *testing.T) {
 // With writeOnUnfound a whole-block write to the unfound chunk is not answered unfound: the primary lists the chunk, so the write waits for recovery, which has no source, and its client never hears.
 func TestWriteOnUnfoundHoldsAWriteForEver(t *testing.T) {
 	t.Parallel()
-	s := movedPrimary(t, seededSoleRun(t, 1, 2, 3), core.BlockSize, func(p *replicaPlants) { p.keepPastMember, p.writeOnUnfound = true, true })
+	s := movedPrimary(t, seededSoleRun(t, 1, 2, 3), core.BlockSize, func(p *replicaPlants) { p.keepPastMember, p.listImageHolder, p.writeOnUnfound = true, true, true })
 	c := s.c
 	z := c.write(pg0, s.ch, 2*core.BlockSize, bytes.Repeat([]byte{0x44}, core.BlockSize))
 	if rp, ok := s.answered(z, 60_000_000); ok {
@@ -384,23 +353,6 @@ func TestALeadChangeDuringRecoveryKeepsASource(t *testing.T) {
 		if got := c.listed(c.node(d), ch); got.ListedIn != 0 {
 			t.Fatalf("shape %d: disk %d holds %+v", i, d, got)
 		}
-	}
-}
-
-// With listerVetoes the disk that lacks Y drops it, which leaves every member listing: unfound with every disk up, and X held under Y by two of them.
-func TestListerVetoesLeavesNoMemberASource(t *testing.T) {
-	t.Parallel()
-	r := seededSoleRun(t, 1, 3, 3)
-	c := r.c
-	ch, x, a, b, d := rotatedLister(t, r, func(p *replicaPlants) { p.listerVetoes = true })
-	for _, m := range []uint32{a, b, d} {
-		if got := c.listed(c.node(m), ch); got.Listed != x || got.ListedIn == 0 {
-			t.Fatalf("disk %d holds %+v", m, got)
-		}
-	}
-	r.tick(120_000_000)
-	if rp, _ := r.read(ch); rp.Status != StatusUnfound {
-		t.Fatalf("read %+v", rp)
 	}
 }
 

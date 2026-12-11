@@ -7,24 +7,25 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
-// peerReply is a member's answer to peering: its disk, the newest interval whose decision it persisted for the PG, whether it answers lost (Peering.Lost), its chunks, and, for an up member of the interval peered, the missing list the decision gives it.
+// peerReply is a member's answer to peering: its disk, the newest interval whose decision it persisted for the PG, whether it answers lost (Peering.Lost), its chunks and the versions their copies are images of (Peering.Images), and, for an up member of the interval peered, the missing list the decision gives it and the chunks it persists image entries of.
 type peerReply struct {
 	disk    uint32
 	decided uint32
 	lost    bool
 	chunks  []ChunkPeer
+	images  []ChunkVersion
 	list    []ChunkVersion
+	imaged  []ChunkVersion
 }
 
 // vouches reports whether a reply counts as evidence for the keep rule. One answering lost does not: its log passed a record of unknown content, so it vetoes nothing, raises no interval, offers no candidate and stands for no interval it was up in, as a member peering did not reach; it still gets its list.
 func vouches(r *peerReply, plant replicaPlants) bool { return !r.lost || plant.lostCounts }
 
-// keptChunk is peering's decision on a chunk: the version it keeps, whether no member it reached holds that version whole with nothing newer logged and nothing listed, so none can serve it, whether the primary's copy is its image (pgImage), and whether that copy may differ from the kept version's, so a merge on it waits for recovery: its index maps another version once it settled the chunk, or it is no image, its store having listed the chunk before, which leaves blocks below the chunk's newest version that may miss a kept version or hold a dropped one.
+// keptChunk is peering's decision on a chunk: the version it keeps, whether every up member of the interval is listed for it, so none can serve it, and whether the primary's copy may differ from the kept version's, so a merge on it waits for recovery: its index maps another version once it settled the chunk, or the decision lists the primary.
 type keptChunk struct {
 	chunk   core.ChunkID
 	kept    uint64
 	unfound bool
-	image   bool
 	lacking bool
 }
 
@@ -55,7 +56,7 @@ func upIn(e *PGEntry, disk, i uint32) bool {
 	return slices.ContainsFunc(membersIn(e, i), func(m Member) bool { return m.Disk == disk && m.Mark == MarkUp })
 }
 
-// keep is the keep rule over the replies peering of e's interval reached, appending to dst each chunk a reply names, in chunk order, and setting the list of each reply from an up member of the interval. LS, the newest interval whose decision a reached member persisted and at least e's last activated one, fixes every version below it: a member that persisted LS lists the version LS kept or, listing nothing, holds it as its newest below LS. A version of LS or later is kept unless a reached member up in its interval holds neither it nor a later version nor a listing of one, with the exceptions of keeps, and every version a kept one rests on is kept. A version in doubt counts as held: its record's block may have rotted after it was acknowledged, and the member, holding less, is listed and refilled. Members report their newest whole version, which suffices beside the version in doubt: the newest kept version is the newest whole version of some reached member, since a later interval that took writes activated, so its members persisted it and LS would be at least it, unless a member that lost it holds it in doubt while the others hold it only below a newer version; so a version in doubt is a candidate too, unless sourced finds it lost on every copy. A member is left off the list only if it holds the kept version as its newest, logged nothing later and lists nothing.
+// keep is the keep rule over the replies peering of e's interval reached, appending to dst each chunk a reply names, in chunk order, and setting the list of each reply from an up member of the interval. LS, the newest interval whose decision a reached member persisted and at least e's last activated one, fixes every version below it: a member that persisted LS lists the version LS kept or, listing nothing, holds it as its newest below LS. A version of LS or later is kept unless a reached member up in its interval holds neither it nor a later version nor a listing of one, with the exceptions of keeps, and every version a kept one rests on is kept. A version in doubt counts as held: its record's block may have rotted after it was acknowledged, and the member, holding less, is listed and refilled. Members report their newest whole version, which suffices beside the version in doubt: the newest kept version is the newest whole version of some reached member, since a later interval that took writes activated, so its members persisted it and LS would be at least it, unless a member that lost it holds it in doubt while the others hold it only below a newer version; so a version in doubt is a candidate too, unless sourced finds it lost on every copy. A member is left off the list only if it lists nothing and holds the kept version as its newest whole one, or as its image (isImage), for which it gets an image entry.
 func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, plant replicaPlants) ([]replyChunk, []keptChunk) {
 	ls := e.Activated
 	for i := range replies {
@@ -64,8 +65,9 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 		}
 	}
 	all = all[:0]
+	own, _ := e.primary()
 	for i := range replies {
-		replies[i].list = replies[i].list[:0]
+		replies[i].list, replies[i].imaged = replies[i].list[:0], replies[i].imaged[:0]
 		for _, c := range replies[i].chunks {
 			if plant.forgetDoubt {
 				c.Doubt = 0
@@ -83,7 +85,9 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 		}
 		g := all[lo:hi]
 		k := keepChunk(e, replies, g, ls, plant)
-		k.unfound = k.kept != 0 && !hasSource(e, replies, g, func(c *ChunkPeer) bool { return leftOff(c, k.kept, plant) }) && !plant.neverUnfound &&
+		k.unfound = k.kept != 0 && !hasSource(e, replies, g, func(c *replyChunk) bool {
+			return leftOff(&c.ChunkPeer, k.kept, plant) || isImage(&replies[c.reply], &c.ChunkPeer, k.kept, replies[c.reply].disk == own, plant)
+		}) && !plant.neverUnfound &&
 			!slices.ContainsFunc(g, func(c replyChunk) bool {
 				return vouches(&replies[c.reply], plant) && downIn(e, replies[c.reply].disk) && fullSource(&c.ChunkPeer, k.kept)
 			})
@@ -93,9 +97,18 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 			if !upIn(e, r.disk, e.Interval) {
 				continue
 			}
+			cv := ChunkVersion{Chunk: k.chunk, Version: k.kept}
 			j := slices.IndexFunc(g, func(c replyChunk) bool { return c.reply == i })
-			if j < 0 && k.kept != 0 || j >= 0 && !leftOff(&g[j].ChunkPeer, k.kept, plant) && !(plant.relistNever && g[j].Whole == k.kept && g[j].Logged == k.kept) && !(plant.noListAbove && g[j].Whole > k.kept && !g[j].Listed) {
-				r.list = append(r.list, ChunkVersion{Chunk: k.chunk, Version: k.kept})
+			switch {
+			case j < 0:
+				if k.kept != 0 {
+					r.list = append(r.list, cv)
+				}
+			case leftOff(&g[j].ChunkPeer, k.kept, plant) || plant.relistNever && g[j].Whole == k.kept && g[j].Logged == k.kept || plant.noListAbove && g[j].Whole > k.kept && !g[j].Listed:
+			case isImage(r, &g[j].ChunkPeer, k.kept, r.disk == own, plant):
+				r.imaged = append(r.imaged, cv)
+			default:
+				r.list = append(r.list, cv)
 			}
 		}
 		lo = hi
@@ -113,6 +126,18 @@ func leftOff(c *ChunkPeer, v uint64, plant replicaPlants) bool {
 	return c.Whole == v && !c.Listed && (c.Logged == v || !plant.listTorn)
 }
 
+// isImage reports whether a member's copy of c is the image of v: it lists nothing, and holds v once it settles away the
+// versions above v it never mapped. Left off the list, it persists an image entry, which settles it at v. With
+// forgetImage the primary's copy is none, with listImageHolder another member's; with imageOverDroppedRecovery the
+// primary's is any version's that it lists nothing of.
+func isImage(r *peerReply, c *ChunkPeer, v uint64, primary bool, plant replicaPlants) bool {
+	if primary && plant.imageOverDroppedRecovery {
+		return !c.Listed
+	}
+	return !c.Listed && slices.Contains(r.images, ChunkVersion{Chunk: c.Chunk, Version: v}) &&
+		!(primary && plant.forgetImage) && !(!primary && plant.listImageHolder)
+}
+
 // fullSource reports whether a member down for a full log can serve chunk c's kept version v: it holds v clean and says
 // its log is full. It settled nothing of the decision, so it serves v only as it holds it now.
 func fullSource(c *ChunkPeer, v uint64) bool { return c.Full && clean(c, v) }
@@ -123,13 +148,13 @@ func downIn(e *PGEntry, disk uint32) bool {
 }
 
 // hasSource reports whether an up member of e's interval reports source, so recovery can read it. A disk outside the interval does not count: peering reaches it, recovery does not.
-func hasSource(e *PGEntry, replies []peerReply, g []replyChunk, source func(*ChunkPeer) bool) bool {
+func hasSource(e *PGEntry, replies []peerReply, g []replyChunk, source func(*replyChunk) bool) bool {
 	return slices.ContainsFunc(g, func(c replyChunk) bool {
-		return source(&c.ChunkPeer) && upIn(e, replies[c.reply].disk, e.Interval)
+		return source(&c) && upIn(e, replies[c.reply].disk, e.Interval)
 	})
 }
 
-// copies counts the copies of chunk c's kept version e's interval can prove from the lists on replies: its up members a list leaves off, which hold that version as their newest and can be its source, and its members in maintenance, which count toward min_live as they do when a write commits.
+// copies counts the copies of chunk c's kept version e's interval can prove from the lists on replies: its up members a list leaves off, which hold that version, or its image, and can be its source, and its members in maintenance, which count toward min_live as they do when a write commits.
 func copies(e *PGEntry, replies []peerReply, c core.ChunkID) int {
 	n := 0
 	for _, m := range e.Members {
@@ -197,7 +222,7 @@ func keeps(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant repl
 	if !lister && !other {
 		return true
 	}
-	if !other && !plant.listerVetoes && hasSource(e, replies, g, func(c *ChunkPeer) bool { return clean(c, v) }) {
+	if !other && !plant.listerVetoes && hasSource(e, replies, g, func(c *replyChunk) bool { return clean(&c.ChunkPeer, v) }) {
 		return true
 	}
 	if plant.keepPastMember {

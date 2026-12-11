@@ -233,7 +233,6 @@ type Replica struct {
 	known  []bool
 	sout   Output
 	leads  []lead
-	images []pgImage
 	reqs   []storeReq
 	vers   []version
 	parked []parkedMsg
@@ -286,6 +285,7 @@ type Replica struct {
 	peerID     uint64
 	peerDisks  []uint32
 	peerChunks []ChunkPeer
+	peerImages []ChunkVersion
 	peerMsg    Peering
 	// recs is the recoveries under way, released the held writes a recovery lets go.
 	recs     []recovery
@@ -476,9 +476,9 @@ type replicaPlants struct {
 	// listerVetoes has a member that lists a chunk veto a version it lacks, forgetDoubt one holding it in doubt; doubtReachedOnly drops a version in doubt no reached member holds whole though a member up in its interval was not reached; lostCounts counts a reply answering lost as evidence; keepPastMember has a
 	// reached member outside the interval veto a version every up member holds; writeOnUnfound
 	// orders a write to an unfound chunk; neverUnfound leaves a chunk with no source neither recovering nor unfound;
-	// forgetImage has a decision forget that the lead's last one found the primary's image at the
-	// version both keep; forgetImageDown drops the image once an interval has the disk a member
-	// not up; ignoreImageFlag has a restarted disk carry no image until it decides again; mapOnDemote
+	// forgetImage lists the primary's copy though it is the kept version's image, listImageHolder another
+	// member's; frozenImage has a member persist the image entries the decision gave it though its copy
+	// is no longer their image, a restart past a lost record having taken the kept version; mapOnDemote
 	// maps a demoted primary's gated versions as a member's; imageOverDroppedRecovery takes the
 	// primary's copy for its image though the version its last recovery was logged under is dropped.
 	listerVetoes, forgetDoubt, doubtReachedOnly, lostCounts bool
@@ -488,8 +488,8 @@ type replicaPlants struct {
 	// skipPastGiveUp has peering of a PG given up skip every past interval, not only those up to the give-up.
 	skipPastGiveUp           bool
 	forgetImage              bool
-	forgetImageDown          bool
-	ignoreImageFlag          bool
+	listImageHolder          bool
+	frozenImage              bool
 	mapOnDemote              bool
 	imageOverDroppedRecovery bool
 	// fenceOnArrival refuses an older incarnation's or fenced session's write when it reaches the
@@ -684,7 +684,6 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 		r.want, r.wantWhole = 0, false
 	}
 	r.countSlots()
-	r.keepImages()
 	r.failed = slices.DeleteFunc(r.failed, func(f failedVer) bool {
 		_, e := r.table.entry(f.pg)
 		return e == nil || e.Interval != uint32(f.version>>32)
@@ -755,7 +754,6 @@ func (r *Replica) splitOff(ctx *core.Context, prev, t *Table, out *ReplicaOutput
 	}
 	r.failed = slices.DeleteFunc(r.failed, func(f failedVer) bool { return split(f.pg.Pool) })
 	r.asks = slices.DeleteFunc(r.asks, func(a PGFields) bool { return split(a.PG.Pool) })
-	r.images = slices.DeleteFunc(r.images, func(m pgImage) bool { return split(m.pg.Pool) })
 	if !slices.ContainsFunc(r.leads, func(l lead) bool { return split(l.pg.Pool) }) {
 		return
 	}
@@ -769,78 +767,6 @@ func (r *Replica) splitOff(ctx *core.Context, prev, t *Table, out *ReplicaOutput
 		}
 	}
 	r.dropRecoveries(old)
-}
-
-// pgImage is the image of PG pg that this process's last decision of it found: the chunks whose copy on this disk is the
-// version it kept. A later decision that keeps the same version finds it still, though the store lists the chunk for
-// versions of its own the decision dropped. It holds while every interval of the PG since, up to checked, had this disk
-// as primary or as a member not up, so a lost lead keeps it, and is emptied once one did not.
-type pgImage struct {
-	pg      core.PGID
-	checked uint32
-	chunks  []ChunkVersion
-}
-
-// image is pg's entry in the images, created empty and checked up to interval k if this process has not decided pg.
-func (r *Replica) image(pg core.PGID, k uint32) *pgImage {
-	i, ok := slices.BinarySearchFunc(r.images, pg, func(m pgImage, pg core.PGID) int { return comparePG(m.pg, pg) })
-	if !ok {
-		r.images = slices.Insert(r.images, i, pgImage{pg: pg, checked: k})
-	}
-	return &r.images[i]
-}
-
-// imaged reports the version of chunk c in the image this disk carries for pg: its last decision's or, until this process
-// decides pg, the version its store lists c for under the image flag in the PG's newest persisted decision.
-func (r *Replica) imaged(pg core.PGID, c core.ChunkID) (uint64, bool) {
-	if i, ok := slices.BinarySearchFunc(r.images, pg, func(m pgImage, pg core.PGID) int { return comparePG(m.pg, pg) }); ok {
-		j := slices.IndexFunc(r.images[i].chunks, func(cv ChunkVersion) bool { return cv.Chunk == c })
-		if j < 0 {
-			return 0, false
-		}
-		return r.images[i].chunks[j].Version, true
-	}
-	p := r.table.pool(pg.Pool)
-	if p == nil || r.plant.ignoreImageFlag {
-		return 0, false
-	}
-	x, _ := r.st.Index().Chunk(pg.Pool, c)
-	return x.Listed, x.Image && x.Listed != 0 && x.ListedIn == r.st.Index().Decided(pg.Pool, pg.Index, uint32(len(p.PGs)))
-}
-
-// keepImages empties each image whose PG, in an interval the table brings, has this disk neither as primary nor as a
-// member not up, or no longer shows that interval.
-func (r *Replica) keepImages() {
-	for i := range r.images {
-		m := &r.images[i]
-		_, e := r.table.entry(m.pg)
-		if e == nil {
-			m.chunks = m.chunks[:0]
-			continue
-		}
-		for k := m.checked + 1; k <= e.Interval && len(m.chunks) > 0; k++ {
-			if !r.carries(e, k) {
-				m.chunks = m.chunks[:0]
-			}
-		}
-		m.checked = max(m.checked, e.Interval)
-	}
-}
-
-// carries reports whether interval k of e had this disk as primary or as a member not up.
-func (r *Replica) carries(e *PGEntry, k uint32) bool {
-	ms := e.Members
-	if k != e.Interval {
-		j := slices.IndexFunc(e.Past, func(p PastInterval) bool { return p.Interval == k })
-		if j < 0 {
-			return false
-		}
-		ms = e.Past[j].Members
-	}
-	if d, ok := (&PGEntry{Members: ms}).primary(); ok && d == r.cfg.Disk {
-		return true
-	}
-	return slices.ContainsFunc(ms, func(m Member) bool { return m.Disk == r.cfg.Disk && m.Mark != MarkUp && !r.plant.forgetImageDown })
 }
 
 // dropLeft drops the store's gated versions of each PG the table names this disk in no interval of since the last activated one, as a decision keeping none of them would: peering reaches only those intervals' members and recovery reads only the current one's, so no decision of the PG comes here again, and gated they would hold the replay point and their segments for good. A chunk whose records are not yet resolved, or a store still replaying, waits for a later drain.

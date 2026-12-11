@@ -32,7 +32,7 @@ const (
 	KeySize        = frozenKeySize + 2
 	recordSize     = 4 + 8
 	extentSize     = 8 + 8 + 2 + 8
-	chunkValueSize = 8 + 8 + 8 + 8 + 4 + 8 + 1
+	chunkValueSize = 8 + 8 + 8 + 8 + 4 + 8
 	decisionSize   = 4 + 4 + 1 + 4
 	// RecordPool is the pool ID the index keeps record counts under; no chunk may use it.
 	RecordPool core.PoolID = math.MaxUint32
@@ -140,10 +140,8 @@ func decodeExtent(key, v []byte) (Extent, bool) {
 // Chunk is a chunk's entry: its current version, the snapshot epoch of its last freeze, the newest
 // version whose last entry the index applied, which the disk holds whole, and the kept version
 // the peering of interval ListedIn put the chunk on the missing list for, ListedIn 0 when it is
-// not listed, and whether that listing carries the image flag: the disk, as the PG's primary,
-// holds Listed as its image and lists the chunk only for versions of its own the peering dropped.
-// Recovered is the version the chunk's last recovery was logged under: the disk holds the chunk
-// whole only from it up, since the blocks it copied go with that version if a peering drops it.
+// not listed. Recovered is the version the chunk's last recovery was logged under: the disk holds
+// the chunk whole only from it up, since the blocks it copied go with that version if a peering drops it.
 type Chunk struct {
 	Version   uint64
 	Epoch     uint64
@@ -151,7 +149,6 @@ type Chunk struct {
 	Listed    uint64
 	ListedIn  uint32
 	Recovered uint64
-	Image     bool
 }
 
 // after reports whether ch holds or lists anything later than interval, which a give-up of interval leaves alone.
@@ -184,6 +181,8 @@ type Index struct {
 	// unmarked is the missing-list entries applied since the last decision marker, which take effect
 	// only with their PG's marker: a member persists a peering's whole list or none of it.
 	unmarked []disklog.Entry
+	// imaged is the image entries the last decision marker applied, which replay settles by as by a listing.
+	imaged []ChunkVersion
 	// writers is the writer entries applied whose versions' last entries are not yet: a version's
 	// entries follow its writer entry in log order, so a later entry of the chunk resolves it.
 	writers []disklog.Entry
@@ -380,17 +379,22 @@ func (x *Index) Apply(ev *disklog.Event) error {
 }
 
 // decide lists the chunks of the unmarked missing-list entries the decision marker e covers, those
-// of its PG and interval, and records the marker.
+// of its PG and interval, keeps its image entries in imaged, which list nothing, and records the marker.
 func (x *Index) decide(e *disklog.Entry) {
 	pgs := uint32(e.Length)
+	x.imaged = x.imaged[:0]
 	x.unmarked = slices.DeleteFunc(x.unmarked, func(m disklog.Entry) bool {
 		if m.Pool != e.Pool || m.Interval != e.Interval || core.PGIndexOf(m.Chunk.Hash(), pgs) != e.Owner {
 			return false
 		}
 		ch, _ := x.Chunk(m.Pool, m.Chunk)
 		recovered := ch.Recovered
-		ch.Listed, ch.ListedIn, ch.Image = m.Version, m.Interval, m.Kind == disklog.EntryImage
-		x.putChunk(m.Pool, m.Chunk, ch)
+		if m.Kind == disklog.EntryImage {
+			x.imaged = append(x.imaged, ChunkVersion{Chunk: m.Chunk, Version: m.Version})
+		} else {
+			ch.Listed, ch.ListedIn = m.Version, m.Interval
+			x.putChunk(m.Pool, m.Chunk, ch)
+		}
 		above := m.Version
 		if recovered > m.Version {
 			// The decision drops the chunk's recovery, and with it the versions the recovery
@@ -415,7 +419,7 @@ func (x *Index) recovered(e *disklog.Entry) {
 	ch, _ := x.Chunk(e.Pool, e.Chunk)
 	ch.Version, ch.Whole, ch.Recovered = e.Version, e.Version, e.Version
 	if ch.ListedIn <= e.Interval || x.plant != nil && x.plant.recoveredClearsLater {
-		ch.Listed, ch.ListedIn, ch.Image = 0, 0, false
+		ch.Listed, ch.ListedIn = 0, 0
 	}
 	x.putChunk(e.Pool, e.Chunk, ch)
 }
@@ -693,19 +697,15 @@ func appendChunk(dst []byte, ch Chunk) []byte {
 	dst = binary.LittleEndian.AppendUint64(dst, ch.Whole)
 	dst = binary.LittleEndian.AppendUint64(dst, ch.Listed)
 	dst = binary.LittleEndian.AppendUint32(dst, ch.ListedIn)
-	dst = binary.LittleEndian.AppendUint64(dst, ch.Recovered)
-	if ch.Image {
-		return append(dst, 1)
-	}
-	return append(dst, 0)
+	return binary.LittleEndian.AppendUint64(dst, ch.Recovered)
 }
 
 func decodeChunk(v []byte) (Chunk, bool) {
-	if len(v) != chunkValueSize || v[44] > 1 {
+	if len(v) != chunkValueSize {
 		return Chunk{}, false
 	}
 	return Chunk{Version: binary.LittleEndian.Uint64(v), Epoch: binary.LittleEndian.Uint64(v[8:]), Whole: binary.LittleEndian.Uint64(v[16:]),
-		Listed: binary.LittleEndian.Uint64(v[24:]), ListedIn: binary.LittleEndian.Uint32(v[32:]), Recovered: binary.LittleEndian.Uint64(v[36:]), Image: v[44] == 1}, true
+		Listed: binary.LittleEndian.Uint64(v[24:]), ListedIn: binary.LittleEndian.Uint32(v[32:]), Recovered: binary.LittleEndian.Uint64(v[36:])}, true
 }
 
 func (x *Index) recordKey(header core.LBA) []byte {

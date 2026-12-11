@@ -52,15 +52,15 @@ func FuzzDecodeExtent(f *testing.F) {
 	})
 }
 
-// FuzzDecodeChunk feeds arbitrary bytes as a chunk's entry: only a value of the entry's size whose
-// image flag byte is 0 or 1 decodes, and it encodes back to the same bytes.
+// FuzzDecodeChunk feeds arbitrary bytes as a chunk's entry: only a value of the entry's size
+// decodes, and it encodes back to the same bytes.
 func FuzzDecodeChunk(f *testing.F) {
-	v := appendChunk(nil, Chunk{Version: 1<<32 | 2, Epoch: 3, Whole: 1<<32 | 1, Listed: 2<<32 | 5, ListedIn: 4, Recovered: 2<<32 | 3, Image: true})
+	v := appendChunk(nil, Chunk{Version: 1<<32 | 2, Epoch: 3, Whole: 1<<32 | 1, Listed: 2<<32 | 5, ListedIn: 4, Recovered: 2<<32 | 3})
 	f.Add(v)
 	f.Add(v[:chunkValueSize-1])
 	f.Fuzz(func(t *testing.T, v []byte) {
 		ch, ok := decodeChunk(v)
-		if want := len(v) == chunkValueSize && v[chunkValueSize-1] <= 1; ok != want {
+		if want := len(v) == chunkValueSize; ok != want {
 			t.Fatalf("a %d-byte entry %x decodes %v", len(v), v, ok)
 		}
 		if got := appendChunk(nil, ch); ok && !bytes.Equal(got, v) {
