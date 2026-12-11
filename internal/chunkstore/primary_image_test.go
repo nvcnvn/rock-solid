@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -198,6 +199,80 @@ func leadOffGatedWrite(t *testing.T, plant func(*replicaPlants)) (Response, []by
 	if l := c.listed(pn, ch); l.Version != v1 {
 		t.Fatalf("old primary %+v: the shape needs it mapping v1 %#x", l, v1)
 	}
+	r.recovery(true)
+	r.tick(30_000_000)
+	return r.read(ch)
+}
+
+// rep2, min_live 2: v1 is acknowledged on both members; v2 reaches the primary alone, gated, when an edit puts the member
+// first, both up. The new primary's peering keeps v1 with the old primary its image member, but the old primary restarts
+// past a lost record that takes v1 before the decision's persist reaches it, so it lists the chunk instead of persisting
+// the image entry. The new primary's disk is then lost, and v1 reads unfound. With frozenImage the old primary persists
+// the image entry though it holds none of v1, and the read after the loss answers without v1.
+func TestFrozenImageDropsAnAckedWrite(t *testing.T) {
+	t.Parallel()
+	for _, plant := range []bool{false, true} {
+		rp, data := frozenImageRun(t, plant)
+		if dropped := rp.Status == StatusOK && (len(data) == 0 || data[0] != 0x11); dropped != plant {
+			t.Fatalf("frozenImage %v: acknowledged v1 reads %+v % x", plant, rp, data[:min(len(data), 4)])
+		}
+	}
+}
+
+func frozenImageRun(t *testing.T, frozenImage bool) (Response, []byte) {
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
+	c := r.c
+	ch := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
+	c.settle()
+	plantAll(c, func(p *replicaPlants) { p.frozenImage = frozenImage })
+	ms := r.members()
+	p, m := ms[0].Disk, ms[1].Disk
+	pn, mn := c.node(p), c.node(m)
+	e, ok := c.reps[pn].Store().Index().Lookup(testPool, ch, 0)
+	if !ok || e.Header == 0 {
+		t.Fatal("the primary maps no block 0 of v1")
+	}
+	r.recovery(false)
+	c.s.Partition(uint32(pn), uint32(mn), true)
+	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
+	c.runFor(5_000)
+	c.drop = func(d int, a *core.Action) bool {
+		return d == mn && a.Kind == core.ActNetSend && a.Peer.Node == uint32(pn) && a.Msg.Len >= headSize && Kind(a.Msg.Body[1]) == KindPersist
+	}
+	r.a.edits = []Edit{{PG: pg0, Disks: []uint32{m, p}}}
+	r.publish()
+	c.s.Heal(uint32(pn), uint32(mn))
+	imaged := func() bool {
+		i := c.reps[mn].lead(pg0)
+		return i >= 0 && c.reps[mn].leads[i].peer != nil && c.reps[mn].leads[i].peer.decided &&
+			slices.ContainsFunc(c.reps[mn].leads[i].peer.replies, func(rp peerReply) bool { return rp.disk == p && len(rp.imaged) == 1 })
+	}
+	for range 40 {
+		if imaged() {
+			break
+		}
+		r.tick(500_000)
+	}
+	if !imaged() {
+		t.Fatalf("members %v: the shape needs disk %d deciding with disk %d its image member", r.members(), m, p)
+	}
+	c.s.Node(uint32(pn)).Disk(0).FlipBit(e.Header, 60, 1)
+	c.s.Crash(uint32(pn), func(int, int, core.LBA) bool { return false })
+	c.s.Restart(uint32(pn))
+	c.drop = nil
+	c.runFor(2 * RetryAfter)
+	if l := c.listed(pn, ch); (l.ListedIn != 0) == frozenImage {
+		t.Fatalf("frozenImage %v: old primary %+v", frozenImage, l)
+	}
+	r.lose(m)
+	r.tick(DegradedRefillAfter + 2_000_000)
+	r.declare(t, m)
+	r.tick(5_000_000)
 	r.recovery(true)
 	r.tick(30_000_000)
 	return r.read(ch)

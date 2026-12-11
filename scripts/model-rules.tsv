@@ -221,7 +221,7 @@ epoch/neg-list-image-holder	chunkstore.listImageHolder	TestListImageHolderLeaves
 epoch/neg-map-on-replay	chunkstore.mapOnReplay	TestReplayRollbackPlantsLoseX
 epoch/neg-map-on-demote	chunkstore.mapOnDemote	TestReplayRollbackPlantsLoseX
 epoch/neg-ignore-image-flag	chunkstore.ignoreImageFlag	TestReplayRollbackPlantsLoseX
-epoch/neg-frozen-image	open	A member's own image
+epoch/neg-frozen-image	chunkstore.frozenImage	TestFrozenImageDropsAnAckedWrite
 epoch/neg-replay-forgets-drops	chunkstore.replayForgetsDrops	TestReplayRollbackPlantsLoseX
 epoch/neg-image-over-dropped-recovery	chunkstore.imageOverDroppedRecovery,writeOnLister	TestARecoveryDroppedWithItsVersionLeavesTheCopyLacking
 voters/neg-campaign-unapplied	raftshard.campaignUnapplied	TestACampaignWithAConfigurationChangeUnappliedElectsTwoLeaders
