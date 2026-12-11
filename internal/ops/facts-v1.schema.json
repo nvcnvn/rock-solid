@@ -1529,6 +1529,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "lacking_by_place": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "oldest_write_age_us": {
             "minimum": 0,
             "type": "integer"

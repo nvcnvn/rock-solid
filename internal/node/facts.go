@@ -228,7 +228,7 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 				dst, mf = grow(dst)
 				*mf = ops.Member{Disk: disk, Pool: uint32(p.ID), PG: uint32(i), Interval: e.Interval, Role: "member",
 					InFlight: gated[i], Decided: r.Store().Index().Decided(p.ID, uint32(i), pgs), Activated: e.Activated,
-					PeerWaits: mf.PeerWaits[:0], OldestWriteWaits: mf.OldestWriteWaits[:0]}
+					PeerWaits: mf.PeerWaits[:0], Lacks: mf.Lacks[:0], OldestWriteWaits: mf.OldestWriteWaits[:0]}
 				if m.Leaving {
 					mf.Role = "leaving"
 				}
@@ -237,6 +237,7 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 					mf.Role, mf.Active, mf.Unfound, mf.Lacking, mf.Short, mf.State = "primary", l.Active, l.Unfound, l.Lacking, l.Short, "peering"
 					mf.PeerWaits, mf.PeerAsked, mf.PeerPersist = r.PeeringWaits(pg, e.Interval, mf.PeerWaits)
 					mf.DownReplied, mf.FullGone = r.FullSources(pg, e.Interval)
+					mf.Lacks = r.Lacks(pg, e.Interval, mf.Lacks)
 					var at core.Tick
 					if mf.Writes, at, mf.OldestWriteHeld, mf.OldestWriteWaits = r.Writes(pg, mf.OldestWriteWaits); mf.Writes > 0 {
 						mf.OldestWriteAgeUs = ctx.Now - min(max(at, ctx.Stood), ctx.Now)

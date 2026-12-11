@@ -243,6 +243,7 @@ function pgScreen(x) {
   const [cls, state] = pgState(p);
   const data = (pm) => !p.known ? ["s5", "unknown", "no active primary's report says what it holds"]
     : pm.mark !== "up" ? ["s3", "not serving", "its disk is " + pm.mark + "; it counts again once it is up and recovery has filled what it missed"]
+    : pm.short && pm.lacking ? ["s1", "behind by " + pm.lacking + (pm.lacking === 1 ? " chunk" : " chunks"), "it lacks " + pm.lacking + (pm.lacking === 1 ? " chunk copy" : " chunk copies") + ", which recovery writes to it"]
     : pm.short ? ["s1", "behind", "it lacks copies of some chunks, which recovery writes to it"]
     : ["s0", "up to date", "it holds every chunk's newest version"];
   const source = (disk) => (x.sources || []).find((src) => src.disk === disk);

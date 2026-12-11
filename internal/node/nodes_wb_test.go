@@ -13,6 +13,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -42,6 +43,7 @@ const (
 	invWbBudget   = "node 4 buffers no write past the grant the leader's last answer taken gave it, none for an answer to a heartbeat older than its last MaxUnanswered, nor once flushes since that answer's heartbeat and what is buffered reach (1+ReuseBudget) grants"
 	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed"
 	invWbKernel   = "the kernel takes every reply"
+	invWbLacks    = "each primary's facts count a member lacking chunk copies at its place exactly where short has its bit, adding up to lacking"
 )
 
 // wbDisk gives the run's 256 MiB disks a log reserve that leaves the grants room above write_limit,
@@ -96,8 +98,11 @@ type wbRun struct {
 	// noSpaceAt is when a device refused a write sent through for space.
 	noSpaceAt []core.Tick
 	// wasDue is whether a heartbeat was due early after node 4's last pass.
-	wasDue                                            bool
-	grantErr, answerErr, budgetErr, errnoErr, kernErr error
+	wasDue                                                      bool
+	grantErr, answerErr, budgetErr, errnoErr, kernErr, lacksErr error
+	// lacksAt is when lacks next reads the primaries' facts, into members.
+	lacksAt core.Tick
+	members []ops.Member
 	wbCounts
 	wbResume
 }
@@ -112,15 +117,16 @@ type wbBeat struct {
 
 // wbCounts is what a write-back run saw: flushes sent granted, writes sent through and of them
 // while the observed grant's budget was used up, answers that gave a used-up budget back, grants that shrank,
-// heartbeats and of them those sent early, sessions taken after the first, and writes refused
-// ENOSPC past write_limit.
+// heartbeats and of them those sent early, sessions taken after the first, writes refused
+// ENOSPC past write_limit, and reads of a primary's facts counting a member lacking two chunk copies or more.
 type wbCounts struct {
-	flushes, throughs, spentThroughs, refills, shrinks, beats, early, newSessions, enospc int
+	flushes, throughs, spentThroughs, refills, shrinks, beats, early, newSessions, enospc, lagged int
 }
 
 func (c *wbCounts) add(o wbCounts) {
 	c.flushes, c.throughs, c.spentThroughs, c.refills = c.flushes+o.flushes, c.throughs+o.throughs, c.spentThroughs+o.spentThroughs, c.refills+o.refills
 	c.shrinks, c.beats, c.early, c.newSessions, c.enospc = c.shrinks+o.shrinks, c.beats+o.beats, c.early+o.early, c.newSessions+o.newSessions, c.enospc+o.enospc
+	c.lagged += o.lagged
 }
 
 func newWbRun(t testing.TB, seed uint64) *wbRun {
@@ -154,7 +160,46 @@ func newWbRun(t testing.TB, seed uint64) *wbRun {
 	w.inv.Record(invWbBudget, &w.budgetErr)
 	w.inv.Record(invWbErrno, &w.errnoErr)
 	w.inv.Record(invWbKernel, &w.kernErr)
+	w.inv.Record(invWbLacks, &w.lacksErr)
+	w.planted = w.lacks
 	return w
+}
+
+// lacks checks invWbLacks every 5 ms over each storage disk's facts of the PGs it leads.
+func (w *wbRun) lacks() {
+	if w.s.Time() < w.lacksAt || w.lacksErr != nil {
+		return
+	}
+	w.lacksAt = w.s.Time() + 5_000
+	for _, sr := range w.ns {
+		n := w.s.Node(sr.id)
+		if !n.Up() || n.Paused() {
+			continue
+		}
+		ctx := n.Context()
+		for _, dm := range sr.dms {
+			if dm.dl.D == nil || dm.dl.D.rep == nil {
+				continue
+			}
+			w.members = members(&ctx, dm.dl.D.rep, w.members[:0], func(core.PGID) bool { return true })
+			for _, m := range w.members {
+				var sum, most uint32
+				var short uint8
+				for p, c := range m.Lacks {
+					sum, most = sum+c, max(most, c)
+					if c > 0 {
+						short |= 1 << p
+					}
+				}
+				if most > 1 {
+					w.lagged++
+				}
+				if m.Role == "primary" && (short != m.Short || sum != m.Lacking) {
+					w.lacksErr = fmt.Errorf("at %d disk %d's primary of PG %d.%d gives short %b lacking %d, by place %v", w.s.Time(), m.Disk, m.Pool, m.PG, m.Short, m.Lacking, m.Lacks)
+				}
+			}
+		}
+	}
 }
 
 // detachPool is node 4's pool as the mount frees from it: a buffer a send in the network still
@@ -715,7 +760,7 @@ func (c *wbCounts) short() []string {
 	for _, n := range []struct {
 		name string
 		n    int
-	}{{"flushes", c.flushes}, {"shrinks", c.shrinks}, {"spentThroughs", c.spentThroughs}, {"refills", c.refills}, {"early", c.early}, {"enospc", c.enospc}} {
+	}{{"flushes", c.flushes}, {"shrinks", c.shrinks}, {"spentThroughs", c.spentThroughs}, {"refills", c.refills}, {"early", c.early}, {"enospc", c.enospc}, {"lagged", c.lagged}} {
 		if n.n == 0 {
 			s = append(s, n.name)
 		}
@@ -725,10 +770,11 @@ func (c *wbCounts) short() []string {
 
 // Over its seeds, the write-back run's mount buffers under the leader's grants with nothing
 // acknowledged lost across a storage disk wiped, which rejoins as a new disk, no granted flush refused for space, no flush granted under a session no
-// answer granted, and each flush's failure reported at a FSYNC or FLUSH of each handle; and the
-// runs show grants shrinking as the pool fills, budgets used up with writes sent through until
-// the next answer, which gives the budget back, early heartbeats, and writes refused past
-// write_limit.
+// answer granted, each flush's failure reported at a FSYNC or FLUSH of each handle, and each
+// primary's facts counting the chunk copies each member lacks; and the runs show grants shrinking
+// as the pool fills, budgets used up with writes sent through until the next answer, which gives
+// the budget back, early heartbeats, writes refused past write_limit, and a member lacking two
+// chunk copies or more.
 func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 	var all wbCounts
 	wiped := 0

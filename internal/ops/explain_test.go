@@ -104,6 +104,48 @@ func TestAnEvictionSaysWhoAskedAndWhen(t *testing.T) {
 
 // Explain group names the voters of the configuration each replica applied, so a replica that never
 // applied the plan's configuration, and so never campaigns for it, shows in one view (#92).
+// Explain pg gives each copy's lag as its primary counts it, in text and document: a member that
+// missed writes lacks their chunk copies, and none once recovery filled it.
+func TestExplainPGGivesEachCopysLag(t *testing.T) {
+	c := newCluster(1)
+	c.short(0, 1)
+	lag := func(lacks []uint32) []uint32 {
+		for _, f := range c.facts {
+			for i := range f.Members {
+				if m := &f.Members[i]; m.PG == 0 && m.Role == "primary" {
+					m.Lacks = lacks
+				}
+			}
+		}
+		d, err := c.status().ExplainDoc("pg", "1.0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []uint32
+		for _, pm := range d.PG.Members {
+			got = append(got, pm.Lacking)
+		}
+		return got
+	}
+	if got := lag([]uint32{0, 10, 0}); !slices.Equal(got, []uint32{0, 10, 0}) {
+		t.Fatalf("explain pg -o json gives each copy lacking %v", got)
+	}
+	const want = "disk 2 (node-2)        up, copy     lacks copies  for what it holds: not of the 10 chunk copies it lacks, which recovery writes to it\n"
+	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, want) {
+		t.Fatalf("explain pg lacks %q:\n%s", want, s)
+	}
+	for _, f := range c.facts {
+		for i := range f.Members {
+			if m := &f.Members[i]; m.PG == 0 && m.Role == "primary" {
+				m.Short, m.Lacking = 0, 0
+			}
+		}
+	}
+	if got := lag(nil); !slices.Equal(got, []uint32{0, 0, 0}) {
+		t.Fatalf("once recovery filled it, explain pg -o json gives each copy lacking %v", got)
+	}
+}
+
 func TestExplainGroupNamesEachReplicasAppliedConfiguration(t *testing.T) {
 	c := newCluster(1)
 	c.node(2).Replicas[0].Voters = []uint64{1, 2}
