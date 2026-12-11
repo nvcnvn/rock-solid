@@ -41,8 +41,8 @@ epoch/ci-held.cfg	673
 epoch/ci-hide-clocks.cfg	489
 epoch/ci-hide.cfg	100
 epoch/ci-image-holder.cfg	446
-epoch/ci-image-restart.cfg	571
-epoch/ci-image.cfg	564
+epoch/ci-image-restart.cfg	556
+epoch/ci-image.cfg	516
 epoch/ci-late-ask.cfg	192
 epoch/ci-late-ask-after2.cfg	20
 epoch/ci-late-ask-in2.cfg	78
@@ -55,7 +55,7 @@ epoch/ci-leases.cfg	389
 epoch/ci-lone-clean.cfg	43
 epoch/ci-lost.cfg	50
 epoch/ci-lost-fill-source.cfg	126
-epoch/ci-lost-image.cfg	527
+epoch/ci-lost-image.cfg	480
 epoch/ci-lost-two-blocks.cfg	324
 epoch/ci-lone-clean-maint.cfg	25
 epoch/ci-maint-expiry.cfg	792
@@ -112,7 +112,12 @@ epoch/neg-doubt-reached-only.cfg	41
 epoch/neg-doubt-in-memory.cfg	31
 epoch/ci-rot-refill.cfg	86
 epoch/ci-rot-torn.cfg	200
-epoch/ci-rot-twice.cfg	563
+epoch/ci-rot-twice.cfg	390
+epoch/ci-rot-twice-after2.cfg	25
+epoch/ci-rot-twice-in2.cfg	69
+epoch/ci-rot-twice-r2.cfg	400
+epoch/ci-rot-twice-r3on.cfg	375
+epoch/ci-rot-twice-rnorestart.cfg	58
 epoch/ci-rot.cfg	144
 epoch/ci-sources-lister-one.cfg	597
 epoch/ci-sources-lister.cfg	220

@@ -52,4 +52,15 @@ SpecBy1W1R3 == Init /\ [][By1Restarting(1, 3)]_vars
 SpecBy1W2R1 == Init /\ [][By1Restarting(2, 1)]_vars
 SpecBy1W2R2 == Init /\ [][By1Restarting(2, 2)]_vars
 SpecBy1W2R3 == Init /\ [][By1Restarting(2, 3)]_vars
+\* The interval-1 part again, for a plan that may restart a node more than
+\* once: by the plan step the first restart comes at, any restart allowed
+\* after it; a behavior with no restart is in SpecBy1NoRestart.
+By1FirstRestartIn(lo, hi) == /\ FirstOrderIn(LAMBDA k : k <= 1)
+                             /\ \/ \E n \in Node : run[n] > 1
+                                \/ run' = run /\ step' <= hi
+                                \/ run' # run /\ step \in lo..hi
+SpecBy1Restart1 == Init /\ [][By1FirstRestartIn(1, 1)]_vars
+SpecBy1Restart2 == Init /\ [][By1FirstRestartIn(2, 2)]_vars
+SpecBy1Restart3on == Init /\ [][By1FirstRestartIn(3, Len(plan.m) + 1)]_vars
+SpecBy1NoRestart == Init /\ [][FirstOrderIn(LAMBDA k : k <= 1) /\ run' = run]_vars
 =============================================================================
