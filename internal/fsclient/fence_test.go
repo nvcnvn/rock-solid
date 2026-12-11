@@ -226,6 +226,46 @@ func TestAFlushOrSetattrWaitingForAPurgeAcrossAFenceFails(t *testing.T) {
 	}
 }
 
+// A FLUSH whose purge poll went out before the mount left its handle's session, its node then
+// forgotten, as the fence no longer counts the handle's open, fails EIO at the poll's answer, the
+// purge done, rather than read the node (the adoption run's seed 161061273873, issue #100).
+func TestAFlushWhosePollIsAnsweredAfterItsFenceAndForgetFails(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("extends")))
+	a := h.attr(ino)
+	a.Mtime++
+	h.setAttr(ino, a)
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(key, meta.AppendPurge(nil, meta.Purge{End: 1}))}})
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
+	for i := 0; i < 10 && !slices.ContainsFunc(h.reads, func(rd Read) bool { return rd.Poll }); i++ {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	if len(h.reads) != 1 || !h.reads[0].Poll {
+		t.Fatalf("the FLUSH sent %+v, want its purge poll", h.reads)
+	}
+	h.m.SetSession(8, &Output{})
+	h.send(fuseproto.Request{Opcode: fuseproto.OpForget, NodeID: ino, NLookup: 1})
+	if h.m.nodes[ino] != nil {
+		t.Fatalf("node %#x kept after its FORGET", ino)
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	h.answerRead(h.reads[0])
+	h.reads = nil
+	h.serve()
+	h.errno(u, EIO)
+}
+
 // A WRITE past alloc_end through a handle, waiting for a purge that ends after the mount left the
 // handle's session, fails EIO at its poll's answer without raising alloc_end under that session.
 func TestAWriteWaitingForAPurgeThatEndsAcrossAFenceFails(t *testing.T) {
