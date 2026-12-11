@@ -1,0 +1,45 @@
+---
+name: seed-bug
+description: Turn a bug that a seeded run (scripts/seeds.sh, a sweep, a found seed) found into a scripted regression test that checks outcomes, not paths. Use whenever a seed fails, a sweep files a bug, a found seed goes hollow (passes with its bug planted back), or a checklist item asks for a seed's bug to be scripted.
+---
+
+# From a failing seed to a scripted test
+
+A seed finds a bug by luck: it is one schedule out of many that happened to drive the system into a bad state. The bug is the
+**valid state and valid event sequence that lead to an invalid state**, not the seed. Any later change, a fix most of all, moves
+every seed's schedule, so a test that needs a seed to keep reaching a path breaks for the wrong reason. The regression test is
+therefore a script: a valid starting state, a short valid sequence of events, and an assertion that the resulting state is
+valid. It never asserts which path the code took.
+
+## Steps
+
+1. **Replay.** The simulator is deterministic: the commit and the seed replay the run exactly. Record its events with the run's
+   dump or the replay debugger (`rock-solid debug`), at the commit where it failed.
+2. **Shrink.** Most of the thousands of events don't matter. Find the few that do: drop events or groups of them while the
+   invariant still breaks (by hand today; a trace shrinker is queued). What remains, often 5 to 15 events, is the scenario.
+3. **Name it.** Say the scenario in the system's own terms, one line per step: "write 128 bytes; another node truncates to 0 and
+   the purge runs; the FLUSH's size commit fails its check and the lease runs out; the mount takes its next session". That list
+   is the test's doc comment and the order of its code.
+4. **Script it.** One test in the component's `_test.go`, named for the property (`TestASizeCommitBuiltOnceTheLeaseLapsedClaimsNoPurgedWrite`),
+   driving the machine through its harness with events in, actions out, no mocks. Use the harness's step helpers, and add one
+   when a step takes more than a few lines of plumbing, so the test reads like the list above.
+5. **Assert the outcome.** Check the invariant the bug broke on the resulting state (the stored size, the acknowledged bytes, the
+   vote), with a failure message that says what went wrong in those terms: "the size grew to 128 over the purge of the truncate to
+   0". No assertion on an internal path, a count of steps, or that a timer fired.
+6. **Show it catches the bug, once.** Run it with the bug planted back (or before the fix) and see it fail; run it after and see it
+   pass. Say so in the commit message. Don't keep a permanent "fails with the plant" check in the test: that belongs to review.
+7. **Before the fix.** Per CLAUDE.md the failing test lands in the same change as the fix, ahead of it.
+
+## When the code moves on
+
+- If a later change makes the sequence impossible (the system can no longer reach that state), the test still holds as long as
+  its input is a valid state; when it no longer is, delete the test with the reason in the commit.
+- A found seed that no longer reaches its bug is not a failure of the change that moved it. Found seeds stay as sweep inputs;
+  whether one still reaches its bug is never a gate rule. Some older found-seed tables still check their plant in the gate
+  (phase-6-testing item "The fsclient found seeds reach their bugs again"); when one blocks a change, script that seed's bug as
+  above and drop the seed from the table, rather than hunting for a new seed.
+
+## Not this skill
+
+- A bug found by reading or by review gets a test the same way, without the replay.
+- A protocol corner case goes into the TLA+ spec as well (`docs/design/protocol-models.md`); the scripted test is the Go side.
