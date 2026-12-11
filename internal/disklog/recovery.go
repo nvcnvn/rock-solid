@@ -1148,7 +1148,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		}
 		switch {
 		case err != nil || lsn <= st.lastLSN:
-			r.found = append(r.found, foundHeader{segment: seg, block: pos, lsn: lsn, repeat: err == nil, unread: d.unread})
+			r.found = append(r.found, foundHeader{segment: seg, block: pos, lsn: lsn, repeat: err == nil, unread: d.unread, mark: r.blobDoubt(&d, err)})
 		case lsn <= r.minReplay:
 			st.lastLSN = lsn
 		default:

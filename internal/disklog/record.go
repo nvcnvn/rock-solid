@@ -746,7 +746,7 @@ func DecodeRecord(img []byte, at Place, blocksLeft uint32, entries []Entry) (Dec
 }
 
 // decodeRotten is DecodeRecord where a chunk block that fails its checksum sets rot instead of
-// failing the decode; a blob block that fails fails it.
+// failing the decode; a blob block that fails fails it, the record's header still returned.
 func decodeRotten(img []byte, at Place, blocksLeft uint32, entries []Entry) (DecodedRecord, error) {
 	h, err := DecodeHeader(img, at, blocksLeft, entries)
 	if err != nil {
@@ -764,7 +764,7 @@ func decodeRotten(img []byte, at Place, blocksLeft uint32, entries []Entry) (Dec
 			continue
 		}
 		if uint32(i) >= writes {
-			return DecodedRecord{}, ErrBadChecksum
+			return d, ErrBadChecksum
 		}
 		d.rot = true
 	}
