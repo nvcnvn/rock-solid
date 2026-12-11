@@ -26,6 +26,12 @@ expect 579776c "the voter model with internal/meta" "models-sessions models-vote
 expect bc531d7 "a Linux-only test of internal/driver/uring" "go-test seeds linux-test lint" \
 	"linux-test: .*--security-opt seccomp=unconfined .*golang:$(git show bc531d7:go.mod | sed -n "s/^toolchain go//p") go test -p 1 -parallel 4 -count=1 -timeout 30m [^ ]*/internal/driver/uring$"
 RS_GATE_NO_LINUX=1 expect bc531d7 "the same with RS_GATE_NO_LINUX=1" "go-test seeds lint" "^skip linux-test: by operator"
+# A change to scripts/models.sh checks every model, each keyed on its tree and models.sh.
+plan=$(scripts/gate-branch.sh --plan dae4f3bcd)
+for m in $(git ls-tree --name-only dae4f3bcd:models/ | while read -r m; do [ "$(git cat-file -t "dae4f3bcd:models/$m")" != tree ] || echo "$m"; done); do
+	grep -q "^run  models-$m: .*gate-pass/$m-$(git rev-parse "dae4f3bcd:models/$m")-$(git rev-parse dae4f3bcd:scripts/models.sh)\$" <<<"$plan" ||
+		{ echo "gate-branch-test: a change to scripts/models.sh: no models-$m keyed on models.sh in: $plan" >&2; exit 1; }
+done
 
 # The gate's model plan (scripts/gate-plan.sh) on this tree, with gh, systemctl and date stubbed:
 # gh lists the cached passes in $XDG_CACHE_HOME/passed, the runs in runs-<status>.json (gate runs in
