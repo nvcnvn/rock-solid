@@ -103,8 +103,10 @@ epoch/ci-resend-trim.cfg	411
 epoch/ci-resend-trim-after2.cfg	101
 epoch/ci-resend-trim-in2.cfg	158
 epoch/ci-resend.cfg	1125
-epoch/ci-restarts-at1.cfg	1385
-epoch/ci-restarts-at2-maint.cfg	893
+epoch/ci-restarts-at1.cfg	26
+epoch/ci-restarts-at1-maint.cfg	557
+epoch/ci-restarts-at2-maint.cfg	231
+epoch/ci-restarts-at2-maint3.cfg	353
 epoch/ci-restarts-at2.cfg	961
 epoch/ci-restarts-at3.cfg	1206
 epoch/ci-restarts-moved.cfg	394

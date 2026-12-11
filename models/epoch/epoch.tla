@@ -3716,15 +3716,19 @@ PrimaryBackPlans == {PrimaryBack}
 PrimaryAwayPlans == {PrimaryAway}
 RestartPlans == {Reformatted, ReplicaThenMaint, Restarted, DownBackMoved}
 \* ci-restarts-at1..3 and ci-restarts-moved split them, each under the budget.
-\* At step 2 ReplicaThenMaint, whose moved replica stays a leaving member, is
-\* past the budget alone, so ci-restarts-at2 checks it with node 1 restarting
-\* and ci-restarts-at2-maint with node 2 or 3: with one fault at most, a
-\* behavior restarts one node or none, so the parts cover it all.
+\* ReplicaThenMaint, whose moved replica stays a leaving member, is past the
+\* budget beside the others: at step 1 ci-restarts-at1-maint checks it alone;
+\* at step 2 ci-restarts-at2 checks it with node 1 restarting,
+\* ci-restarts-at2-maint with node 2 and ci-restarts-at2-maint3 with node 3.
+\* With one fault at most, a behavior restarts one node or none, so the parts
+\* cover it all.
 RestartPlansMoved == {DownBackMoved}
 RestartPlansStill == WithFlags(RestartPlans \ RestartPlansMoved, {"late"})
 RestartPlansMaint == WithFlags({ReplicaThenMaint}, {"late"})
-RestartPlansAt2 == (RestartPlansStill \ RestartPlansMaint) \cup WithFlags(RestartPlansMaint, {"aimed1"})
-RestartPlansAt2Maint == WithFlags(RestartPlansMaint, {"aimed"}) \cup WithFlags(RestartPlansMaint, {"stop2"})
+RestartPlansAt1 == RestartPlansStill \ RestartPlansMaint
+RestartPlansAt2 == RestartPlansAt1 \cup WithFlags(RestartPlansMaint, {"aimed1"})
+RestartPlansAt2Maint == WithFlags(RestartPlansMaint, {"aimed"})
+RestartPlansAt2Maint3 == WithFlags(RestartPlansMaint, {"stop2"})
 \* neg-report-before-activate: ReplicaThenMaint with no restart. The decision
 \* of the interval that adds disk 1 stalls once the maintenance table follows
 \* it, so the new member never gets the kept write's list.
