@@ -447,29 +447,40 @@ func (r *nodesRun) setup() error {
 	}) {
 		return errors.Join(errors.New("the disks never joined"), r.stormErr)
 	}
-	l := r.leader()
-	r.s.Node(uint32(l)+firstVoter).Call(core.NodeID{Node: uint32(l) + firstVoter}, func(ctx *core.Context, acts []core.Action) []core.Action {
-		c := r.vs[l].h.Control()
-		replicas, pgs, limit := 2, r.pgs, &r.disk.writeLimit
-		if *limit == 0 {
-			limit = nil
-		}
-		ds := c.AppendDisks(nil)
-		for i := range ds {
-			for _, e := range c.Disks() {
-				if e.ID == ds[i].ID {
-					ds[i].Node, ds[i].Class = e.Node, e.Class
+	placedOn := -1
+	place := func(l int) {
+		placedOn = l
+		r.s.Node(uint32(l)+firstVoter).Call(core.NodeID{Node: uint32(l) + firstVoter}, func(ctx *core.Context, acts []core.Action) []core.Action {
+			c := r.vs[l].h.Control()
+			replicas, pgs, limit := 2, r.pgs, &r.disk.writeLimit
+			if *limit == 0 {
+				limit = nil
+			}
+			ds := c.AppendDisks(nil)
+			for i := range ds {
+				for _, e := range c.Disks() {
+					if e.ID == ds[i].ID {
+						ds[i].Node, ds[i].Class = e.Node, e.Class
+					}
 				}
 			}
-		}
-		for p := range core.PoolID(r.pools) {
-			if err := c.SetPool(runPool+p, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs, WriteLimit: limit}, ds); err != nil {
-				r.t.Fatal(err)
+			for p := range core.PoolID(r.pools) {
+				if err := c.SetPool(runPool+p, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs, WriteLimit: limit}, ds); err != nil {
+					r.t.Fatal(err)
+				}
 			}
+			return acts
+		})
+	}
+	// A pool staged on a voter that stops leading, or halted, is never proposed: stage it again on
+	// each leader the run moves to until one places it.
+	if !r.until(setupWithin, func() bool {
+		l := r.leader()
+		if l >= 0 && l != placedOn {
+			place(l)
 		}
-		return acts
-	})
-	if !r.until(setupWithin, func() bool { l := r.leader(); return l >= 0 && len(r.vs[l].h.Control().Table().Pools) == r.pools }) {
+		return l >= 0 && len(r.vs[l].h.Control().Table().Pools) == r.pools
+	}) {
 		return errors.New("the pool was never placed")
 	}
 	r.t.Logf("pool placed at %d", r.s.Time())

@@ -280,3 +280,13 @@ func TestAuditorCatchesPlants(t *testing.T) {
 		}
 	}
 }
+
+// At seed 271 the halted-leader run halts the first leader before the pool it stages is
+// proposed, and another voter takes over: setup stages the pool again on the new leader.
+func TestTheRunsPoolIsStagedAgainOnANewLeader(t *testing.T) {
+	r, _ := newAuditRun(t, 271, loopPlants{}, compareOften)
+	haltVoter(r, 0, false)
+	if err := r.setup(); err != nil {
+		t.Fatal(err)
+	}
+}
