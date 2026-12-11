@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
@@ -57,6 +58,9 @@ type lockRun struct {
 	trace []string
 	// late are dead daemons' Txns still in flight.
 	late []lateTxn
+	// calls are the owners' requests waiting on an answer, opened at the step they wait at.
+	calls sim.Calls
+	steps core.Tick
 
 	grants, blocked, flocks, deadlocks, fences, restarts, resent, interrupts, crashes int
 }
@@ -90,6 +94,11 @@ type runOwner struct {
 }
 
 func (o *runOwner) holds() bool { return o.modes != [2]byte{} }
+
+// call names o's pending request among the run's calls: a resend keeps its unique.
+func (o *runOwner) call() uint64 {
+	return o.id<<32 | o.pending.Unique&^fuseproto.UniqueResend&(1<<32-1)
+}
 
 // set gives the owner's bytes of [start, end] mode, or the weaker of mode and theirs when weaken.
 func (o *runOwner) set(start, end uint64, mode byte, weaken bool) {
@@ -216,8 +225,9 @@ func (r *lockRun) apply(n *lockNode, t *meta.Txn) meta.Result {
 	return res
 }
 
-func (r *lockRun) run() error {
+func (r *lockRun) runLocks() error {
 	for range 600 {
+		r.steps++
 		r.step()
 		if err := r.settle(); err != nil {
 			return err
@@ -504,6 +514,11 @@ func (r *lockRun) restart(n *lockNode) {
 // settle takes each node's replies, after the state its daemon writes before them, and checks
 // the invariants.
 func (r *lockRun) settle() error {
+	for _, o := range r.owners {
+		if o.pending.Unique != 0 {
+			r.calls.Open(o.call(), "owner's request", r.steps)
+		}
+	}
 	for _, n := range r.nodes {
 		if n.h.m.changed {
 			n.hs, n.ls, n.h.m.changed = n.h.m.Handles(n.hs[:0]), n.h.m.Locks(n.ls[:0]), false
@@ -545,6 +560,7 @@ func (r *lockRun) settle() error {
 			default:
 				return fmt.Errorf("owner %d's request %+v failed with errno %d", o.id, o.pending, errno)
 			}
+			r.calls.Answer(o.call())
 			o.pending, o.intr = fuseproto.Request{}, false
 		}
 		n.h.replies = n.h.replies[:0]
@@ -606,12 +622,17 @@ func (r *lockRun) heal() error {
 					return fmt.Errorf("session %d's key of mode %d %s\n%s", k.Session, k.Mode, keyLeft, strings.Join(r.trace, "\n"))
 				}
 			}
-			return nil
+			return r.calls.Unanswered(r.steps)
 		}
 	}
 	var left []string
 	for _, n := range r.nodes {
 		left = append(left, fmt.Sprintf("session %d: %d requests", n.h.m.cfg.Session, n.h.m.Pending()))
+	}
+	for _, o := range r.owners {
+		if o.pending.Unique != 0 {
+			left = append(left, fmt.Sprintf("owner %d waits on %d", o.id, o.pending.Unique))
+		}
 	}
 	return errors.New("the healed run never went quiet: " + strings.Join(left, ", "))
 }
@@ -632,7 +653,7 @@ func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 	var grants, blocked, flocks, deadlocks, fences, restarts, resent, interrupts, crashes int
 	seeds.Run(t, 1, 50, func(seed uint64) {
 		r := newMixedLockRun(t, seed)
-		if err := r.run(); err != nil {
+		if err := r.runLocks(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		grants, blocked, flocks, deadlocks = grants+r.grants, blocked+r.blocked, flocks+r.flocks, deadlocks+r.deadlocks
@@ -680,12 +701,24 @@ func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 				r.takeFlocks(seed)
 			}
 			r.inv.Only(c.inv)
-			err := r.run()
+			err := r.runLocks()
 			found = err != nil && strings.Contains(err.Error(), c.inv)
 		}
 		if !found {
 			t.Errorf("plant %d: no seed broke %q", i, c.inv)
 		}
+	}
+}
+
+// The lock run's heal finds an owner's request whose answer it lost still open, though the owner
+// went on: a hang that leaves no lock held passes every other check. The drop is Calls' own
+// bookkeeping, so this proves the registry, not the run: a reply the harness really loses leaves
+// its owner pending, and heal fails it as never going quiet first.
+func TestADroppedAnswerFailsTheLockRun(t *testing.T) {
+	r := newMixedLockRun(t, 1)
+	r.calls.Drop = 3
+	if err := r.runLocks(); err == nil || !strings.Contains(err.Error(), "unanswered") {
+		t.Fatalf("the run with its third answer dropped ends %v; want an unanswered call", err)
 	}
 }
 
@@ -721,10 +754,10 @@ func TestTheLockRunsFoundSeeds(t *testing.T) {
 		if run == nil {
 			run = func(seed uint64, p plants) *lockRun { return newLockRun(t, seed, p) }
 		}
-		if err := run(c.seed, plants{}).run(); err != nil {
+		if err := run(c.seed, plants{}).runLocks(); err != nil {
 			t.Errorf("seed %d: %v", c.seed, err)
 		}
-		if c.p != (plants{}) && run(c.seed, c.p).run() == nil {
+		if c.p != (plants{}) && run(c.seed, c.p).runLocks() == nil {
 			t.Errorf("seed %d passes with its bug's fix planted back (%+v): it no longer reaches the bug", c.seed, c.p)
 		}
 	}

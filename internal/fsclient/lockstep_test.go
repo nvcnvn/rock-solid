@@ -9,6 +9,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -46,6 +47,7 @@ type lockstepRun struct {
 	events  []lockEvent
 	lockers []*sqliteLocker
 	ino     uint64
+	calls   sim.Calls
 }
 
 type lockEvent struct {
@@ -91,6 +93,7 @@ func (r *lockstepRun) flush(h *mount) {
 		}
 		errno := -int32(binary.LittleEndian.Uint32(h.replies[i][4:]))
 		h.replies = slices.Delete(h.replies, i, i+1)
+		r.calls.Answer(l.id<<32 | l.unique)
 		l.unique = 0
 		r.answered(l, errno)
 	}
@@ -109,6 +112,7 @@ func (r *lockstepRun) ask(l *sqliteLocker, start, end uint64, typ uint32) {
 		l.unique = l.h.unique
 		req := lk(fuseproto.OpSetlk, r.ino, l.fh, l.id, start, end, typ, false)
 		req.Unique = l.unique
+		r.calls.Open(l.id<<32|l.unique, "lock request", r.now)
 		l.h.now++
 		l.h.m.Request(&l.h.ctx, l.h.now, &req, &l.h.out)
 	})
@@ -140,44 +144,63 @@ func (r *lockstepRun) answered(l *sqliteLocker, errno int32) {
 // holds out the other's exclusive one, and a refused connection lets go and retries on SQLite's
 // own schedule, the same on both nodes.
 func TestLockersRetryingInStepOnTwoNodesGetThrough(t *testing.T) {
-	const bound = core.Tick(1_000_000)
 	var worst core.Tick
 	seeds.Run(t, 1, 50, func(seed uint64) {
-		h := newMount(t, Config{})
-		ino, fh := h.create(meta.RootInode, "db")
-		b := otherNode(h)
-		bfh := b.open(ino).Fh
-		h.held, b.held = true, true
-		r := &lockstepRun{t: t, rng: rand.New(rand.NewPCG(seed, 0x5e9)), ino: ino}
-		for i, n := range []*mount{h, b, h, b} {
-			f := fh
-			if n == b {
-				f = bfh
-			}
-			l := &sqliteLocker{h: n, fh: f, id: uint64(10 + i)}
-			r.lockers = append(r.lockers, l)
-			r.after(core.Tick(r.rng.Uint64N(uint64(lockstepRTT)/10)), func() {
-				r.ask(l, sqliteShared, sqliteShared+sqliteSharedSize-1, fuseproto.LockRead)
-			})
-		}
-		for len(r.events) > 0 && r.now <= bound {
-			i := 0
-			for j, e := range r.events {
-				if e.at < r.events[i].at {
-					i = j
-				}
-			}
-			e := r.events[i]
-			r.events = slices.Delete(r.events, i, i+1)
-			r.now = e.at
-			e.f()
-		}
+		r := runLockstep(t, seed, 0)
 		for _, l := range r.lockers {
 			if l.step != 3 {
-				t.Fatalf("seed %d: locker %d had no transaction %d ms in, after %d tries", seed, l.id, bound/1000, l.tries)
+				t.Fatalf("seed %d: locker %d had no transaction %d ms in, after %d tries", seed, l.id, lockstepBound/1000, l.tries)
 			}
 			worst = max(worst, l.got)
 		}
+		if err := r.calls.Unanswered(r.now); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
 	})
 	t.Logf("the last first transaction began %d ms in", worst/1000)
+}
+
+// The lockstep run finds a lock request whose answer it lost still open, though its locker went on.
+func TestADroppedAnswerFailsTheLockstepRun(t *testing.T) {
+	if err := runLockstep(t, 1, 3).calls.Unanswered(lockstepBound); err == nil {
+		t.Fatal("the run with its third answer dropped left no call open")
+	}
+}
+
+const lockstepBound = core.Tick(1_000_000)
+
+// runLockstep runs the lockstep run's seed for lockstepBound or until it goes quiet, its drop-th
+// answer, counted from 1, left open among its calls.
+func runLockstep(t *testing.T, seed uint64, drop int) *lockstepRun {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "db")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.held, b.held = true, true
+	r := &lockstepRun{t: t, rng: rand.New(rand.NewPCG(seed, 0x5e9)), ino: ino}
+	r.calls.Drop = drop
+	for i, n := range []*mount{h, b, h, b} {
+		f := fh
+		if n == b {
+			f = bfh
+		}
+		l := &sqliteLocker{h: n, fh: f, id: uint64(10 + i)}
+		r.lockers = append(r.lockers, l)
+		r.after(core.Tick(r.rng.Uint64N(uint64(lockstepRTT)/10)), func() {
+			r.ask(l, sqliteShared, sqliteShared+sqliteSharedSize-1, fuseproto.LockRead)
+		})
+	}
+	for len(r.events) > 0 && r.now <= lockstepBound {
+		i := 0
+		for j, e := range r.events {
+			if e.at < r.events[i].at {
+				i = j
+			}
+		}
+		e := r.events[i]
+		r.events = slices.Delete(r.events, i, i+1)
+		r.now = e.at
+		e.f()
+	}
+	return r
 }
