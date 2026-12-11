@@ -194,9 +194,6 @@ type plants struct {
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost bool
 	// lossRead serves a read through a fenced handle or one holding an unreported loss.
 	lossRead bool
-	// bootSteady gives an attribute timeout the lease's time left as if CLOCK_BOOTTIME ran no slower
-	// than the raw clock that may end the lease.
-	bootSteady bool
 	// releaseHeld lists the handle of a RELEASE in hand as held, not Unheld, as before 5e44035e, and
 	// fencedPurgePolled polls the purge of a request through a fenced handle and takes its answer as
 	// any other's, as before dd4d3e98d (the send) and 47d7a44b (the answer).
