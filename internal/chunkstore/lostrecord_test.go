@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
@@ -87,7 +88,7 @@ func TestARottenHeaderMidLogLosesNoAcknowledgedWrite(t *testing.T) {
 			if !ok || e.Header == 0 {
 				t.Fatal("the member maps no block 0 of a")
 			}
-			c.s.Node(uint32(s)).Disk(0).StickyBad(e.Header, e.Header, effect)
+			loseHeader(c.s.Node(uint32(s)).Disk(0), e.Header, effect)
 			c.s.Crash(uint32(s), func(int, int, core.LBA) bool { return false })
 			c.s.Restart(uint32(s))
 			r.tick(30_000_000)
@@ -165,7 +166,7 @@ func lostHolderDown(t *testing.T, plants replicaPlants) error {
 	if !ok || e.Header == 0 {
 		t.Fatal("the member maps no block 0 of a")
 	}
-	c.s.Node(ns).Disk(0).StickyBad(e.Header, e.Header, sim.DamageRead)
+	c.s.Node(ns).Disk(0).FlipBit(e.Header, 60, 1)
 	for o := range uint32(len(c.reps)) + 2 {
 		if o != ns {
 			c.s.Partition(ns, o, false)
@@ -235,7 +236,7 @@ func TestALostRecordUnderARecoveredEntryLeavesTheChunkInDoubt(t *testing.T) {
 			if recLSN <= writeLSN {
 				t.Fatalf("the recovered entry (LSN %d) is not after its write's record (LSN %d)", recLSN, writeLSN)
 			}
-			h.disk.StickyBad(x.Header, x.Header, effect)
+			loseHeader(h.disk, x.Header, effect)
 			h.inv.Off(invReplay)
 			h.inv.Off(invReads)
 			h.inv.Off(invAcked)
@@ -284,7 +285,7 @@ func replayedDecisionLost(t *testing.T, p plants) bool {
 	h.changed = true
 	h.sync(h.persist(0, 1, 4, nil))
 	h.sync(h.memberWrite(c, 0, 1, MakeVersion(4, 1), 2))
-	h.disk.StickyBad(x.Header, x.Header, sim.DamageRead)
+	h.disk.FlipBit(x.Header, 60, 1)
 	h.inv.Off(invReplay)
 	h.inv.Off(invReads)
 	h.inv.Off(invAcked)
@@ -307,7 +308,7 @@ func TestAChunkWrittenBeforeALostRecordStaysWhole(t *testing.T) {
 		t.Fatal("no mapping of b's block")
 	}
 	h.sync(h.memberWrite(b, 1, 1, MakeVersion(3, 2), 3))
-	h.disk.StickyBad(x.Header, x.Header, sim.DamageRead)
+	h.disk.FlipBit(x.Header, 60, 1)
 	h.inv.Off(invReplay)
 	h.inv.Off(invReads)
 	h.inv.Off(invAcked)
@@ -326,8 +327,9 @@ func TestAChunkWrittenBeforeALostRecordStaysWhole(t *testing.T) {
 	}
 }
 
-// A store hosting a Raft shard still fails to open past a lost record, as on a corrupt log: the
-// record may hold a Raft entry or vote its replica acknowledged.
+// A store hosting a Raft shard fails to open past a lost record, as on a corrupt log, at every
+// restart: the record may hold a Raft entry or vote its replica acknowledged, so the replica never
+// starts again under its ID to vote on a log short of it.
 func TestAStoreHostingRaftFailsOpenPastALostRecord(t *testing.T) {
 	r := newRaftRig(t, raftConfig(), raftGeometry, 7)
 	rep := disklog.Replica{Group: 10, ID: 2}
@@ -340,22 +342,66 @@ func TestAStoreHostingRaftFailsOpenPastALostRecord(t *testing.T) {
 	if !ok || x.Header == 0 {
 		t.Fatal("no mapping of chunk 1's block")
 	}
-	r.disk.StickyBad(x.Header, x.Header, sim.DamageRead)
-	r.s.Close()
-	r.queue, r.timerAt, r.out, r.held = nil, 0, Output{}, nil
-	r.pool = sim.NewPool(32<<20, 0)
-	r.ctx.Pool = r.pool
-	var err error
-	if r.s, err = Open(&r.ctx, r.cfg, r.disk.Blocks(), &r.out); err == nil {
-		r.s.AddRemote(9, 2, 4, rep)
-		r.take()
-		for n := 0; n < settleSteps && r.step(); n++ {
-		}
-		err = r.s.Err()
+	r.disk.FlipBit(x.Header, 60, 1)
+	r.failsOpenAtTwoRestarts(t, func() { r.s.AddRemote(9, 2, 4, rep) })
+}
+
+// A store hosting a shard whose record of one of the shard's rounds is lost mid-log, rounds and
+// chunk writes after it, fails to open at two restarts in a row.
+func TestAStoreHostingRaftFailsOpenPastALostRoundRecord(t *testing.T) {
+	r := newRaftRig(t, raftConfig(), raftGeometry, 7)
+	k := r.shards[0]
+	for i := range uint32(12) {
+		r.write(k, 2, 300)
+		r.settle()
+		r.chunkWrite(chunk(i), fill(core.BlockSize, byte(i+1)))
+		r.settle()
 	}
-	var corrupt *disklog.CorruptError
-	if !errors.As(err, &corrupt) {
-		t.Fatalf("the store hosting a shard opened past a lost record: %v", err)
+	var rounds []core.LBA
+	for lba := core.LBA(0); uint64(lba) < r.disk.Blocks(); lba++ {
+		b := r.disk.Durable(lba)
+		if b == nil || string(b[:4]) != "RSRC" {
+			continue
+		}
+		at := disklog.Place{Offset: binary.LittleEndian.Uint32(b[12:]), LogID: binary.LittleEndian.Uint64(b[16:]), Seq: binary.LittleEndian.Uint64(b[24:])}
+		left := uint32(raftGeometry.SegmentBlocks) - uint32(uint64(lba)%uint64(raftGeometry.SegmentBlocks))
+		h, err := disklog.DecodeHeader(r.disk.Read(lba, 16), at, left, nil)
+		if err == nil && slices.ContainsFunc(h.Entries, func(e disklog.Entry) bool { return e.IsRaft() && e.Owner == 7 }) {
+			rounds = append(rounds, lba)
+		}
+	}
+	if len(rounds) < 6 {
+		t.Fatalf("%d round records", len(rounds))
+	}
+	lost := rounds[len(rounds)/2]
+	r.disk.FlipBit(lost, 60, 1)
+	r.failsOpenAtTwoRestarts(t, func() {
+		n := newKVShard(t, 7, r.maxPiece)
+		r.s.AddRaft(7, n.st, n)
+	})
+}
+
+// failsOpenAtTwoRestarts restarts the store twice, host adding its shards before replay, and
+// fails unless each open fails as on a corrupt log.
+func (r *raftRig) failsOpenAtTwoRestarts(t *testing.T, host func()) {
+	t.Helper()
+	for restart := range 2 {
+		r.s.Close()
+		r.queue, r.timerAt, r.out, r.held = nil, 0, Output{}, nil
+		r.pool = sim.NewPool(32<<20, 0)
+		r.ctx.Pool = r.pool
+		var err error
+		if r.s, err = Open(&r.ctx, r.cfg, r.disk.Blocks(), &r.out); err == nil {
+			host()
+			r.take()
+			for n := 0; n < settleSteps && r.step(); n++ {
+			}
+			err = r.s.Err()
+		}
+		var corrupt *disklog.CorruptError
+		if !errors.As(err, &corrupt) {
+			t.Fatalf("restart %d: the store hosting a shard opened past a lost record: %v", restart, err)
+		}
 	}
 }
 
@@ -371,7 +417,7 @@ func TestALostRecordsChunksStayInDoubtPastACheckpoint(t *testing.T) {
 		t.Fatal("no mapping of b's block")
 	}
 	h.sync(h.memberWrite(b, 1, 1, MakeVersion(3, 2), 3))
-	h.disk.StickyBad(x.Header, x.Header, sim.DamageRead)
+	h.disk.FlipBit(x.Header, 60, 1)
 	h.inv.Off(invReplay)
 	h.inv.Off(invReads)
 	h.inv.Off(invAcked)
@@ -487,7 +533,7 @@ func TestADecisionLoggedBeforeTheLossLeavesItsPGLostOnALaterReplay(t *testing.T)
 // restartPastALostRecord rots the header at lba and restarts, returning the lost record's LSN.
 func restartPastALostRecord(t *testing.T, h *harness, lba core.LBA) uint64 {
 	t.Helper()
-	h.disk.StickyBad(lba, lba, sim.DamageRead)
+	h.disk.FlipBit(lba, 60, 1)
 	h.inv.Off(invReplay)
 	h.inv.Off(invReads)
 	h.inv.Off(invAcked)
@@ -582,4 +628,14 @@ func TestASplitChildsDecisionEndsOnlyItsSubtree(t *testing.T) {
 	if err := h.s.Index().Check(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// loseHeader makes the record whose header is at lba lost: its reads fail, or its first sector
+// rots (rot past the first sector leaves a header that sector holds whole readable).
+func loseHeader(d *sim.Disk, lba core.LBA, effect sim.FaultEffect) {
+	if effect == sim.DamageRead {
+		d.FlipBit(lba, 60, 1)
+		return
+	}
+	d.StickyBad(lba, lba, effect)
 }

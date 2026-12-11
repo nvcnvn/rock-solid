@@ -124,6 +124,8 @@ type heldSend struct {
 	ev   core.Event
 	recv bool
 	at   core.Tick
+	// again marks a copy of an owner's ask taken again, outside its connection's order.
+	again bool
 }
 
 // setupUnique is where setup's request uniques start, above any the kernel takes.
@@ -443,7 +445,7 @@ func (d *daemon) heldFrom(peer core.NodeID) (core.Tick, bool) {
 	var at core.Tick
 	held := false
 	for _, h := range d.held {
-		if h.recv && h.ev.Peer == peer {
+		if h.recv && !h.again && h.ev.Peer == peer {
 			at, held = max(at, h.at), true
 		}
 	}
@@ -455,13 +457,26 @@ func (d *daemon) release(peer core.NodeID) {
 	held := d.held
 	d.held = nil
 	for _, h := range held {
-		if h.recv && h.ev.Peer == peer {
+		if h.recv && !h.again && h.ev.Peer == peer {
 			_, _, tok, _ := meta.Peek(&h.ev.Msg)
 			d.answer(&h.ev, tok)
 		} else {
 			d.held = append(d.held, h)
 		}
 	}
+}
+
+// askAgain holds a copy of ev, an owner's drain ask, to take after ReclaimGap and up to
+// askAgainAfter more, as the owner's ask sent again before it counted the daemon's answer comes in
+// once the purge ran.
+func (d *daemon) askAgain(ev *core.Event) {
+	group, session, term, volume, ino, err := meta.DecodeDrain(d.ctx.Pool, &ev.Msg)
+	var m core.Msg
+	if err != nil || meta.EncodeDrain(d.ctx.Pool, group, session, term, volume, ino, &m) != nil {
+		return
+	}
+	at := d.ctx.Now + meta.ReclaimGap + core.Tick(d.r.rng.Below(uint64(askAgainAfter)))
+	d.hold(heldSend{ev: core.Event{Kind: core.EvNetRecv, Peer: ev.Peer, Msg: m}, recv: true, at: at, again: true})
 }
 
 // hold keeps h until its time, arming readTimer for it if the timer is not armed sooner.
@@ -586,15 +601,7 @@ func (d *daemon) renew(resumed bool) {
 	if left := d.h.Left(leaseGrantor, lease.Now(d.ctx)); left != 0 {
 		d.leaseEnd = d.ctx.Now + left
 	} else if d.leaseEnd != 0 {
-		at := now
-		// A pause since the last pass rebased the clocks, past leaseEnd if it came during the pause,
-		// and When then answers its first argument. The run's stops never speed CLOCK_BOOTTIME up,
-		// so leaseOut is no later than leaseEnd came, and When from it is exact unless the clocks
-		// changed twice since.
-		if t, ok := d.n.Clock().When(d.leaseOut, d.leaseEnd); ok && !resumed {
-			at = min(t, now)
-		}
-		r.lapses[d.k] = append(r.lapses[d.k], [2]core.Tick{at, 0})
+		r.lapses[d.k] = append(r.lapses[d.k], [2]core.Tick{lapseAt(d.n.Clock(), d.leaseOut, d.leaseEnd, now, resumed), 0})
 		d.leaseEnd = 0
 	}
 	switch {
@@ -622,6 +629,18 @@ func (d *daemon) renew(resumed bool) {
 		d.g.Resumed(&d.out)
 		d.resumed = d.g.m != nil
 	}
+}
+
+// lapseAt is when a lease ending at CLOCK_BOOTTIME leaseEnd ran out, found at real time now:
+// leaseOut is when leaseEnd came on the clocks as they ran at the last pass, now on a resume.
+// A pause since the last pass rebased the clocks, past leaseEnd if it came during the pause, and
+// When then answers its first argument. The run's stops never speed CLOCK_BOOTTIME up, so leaseOut
+// is no later than leaseEnd came, and When from it is exact unless the clocks changed twice since.
+func lapseAt(c *clock.Model, leaseOut, leaseEnd, now core.Tick, resumed bool) core.Tick {
+	if t, ok := c.When(leaseOut, leaseEnd); ok && !resumed {
+		return min(t, now)
+	}
+	return now
 }
 
 // leaseRuns ends client node k's lapse, if one is open, now that a daemon's lease runs again: at
@@ -678,6 +697,9 @@ func (d *daemon) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) 
 				}
 				if ok && kind == meta.KindReclaim {
 					d.asked()
+				}
+				if ok && kind == meta.KindDrain && d.r.truncating && d.r.rng.Chance(1, askAgainOdds) {
+					d.askAgain(ev)
 				}
 				if held {
 					d.hold(heldSend{ev: *ev, recv: true, at: at})

@@ -403,6 +403,13 @@
    "group": 8,
    "id": 3,
    "leader": 1,
+   "leader_changes": [
+    {
+     "age_us": 7801266,
+     "leader": 1,
+     "term": 1
+    }
+   ],
    "leader_lease": false,
    "loop": 1,
    "term": 1,

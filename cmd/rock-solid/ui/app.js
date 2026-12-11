@@ -3,7 +3,7 @@
 // TestPageReadsDocumentFields checks against the json tags of internal/ops: st Status, n NodeStatus,
 // d DiskStatus, p PGStatus, g GroupStatus, m MountStatus, c Capacity, pio PoolIO, r Rebuild, it Item, v Violation,
 // cm MapSource, pl PoolState, pd PoolDisk; of explain's document x ExplainDoc, pm PGMember, src Source,
-// pn PGName, wd WaitedDisk, gr GroupReplica, vo Voter, vc VoterChange, hl DiskHealth, lf LogFill,
+// pn PGName, wd WaitedDisk, gr GroupReplica, vo Voter, vc VoterChange, lc LeaderChange, hl DiskHealth, lf LogFill,
 // sg Segments and au AuditRecord; of the timeline's document tl Timeline, ev TimelineEvent, inc Incident
 // and rr RecorderReach. The test refuses ?., a document variable indexed with [ or destructured,
 // var.field.field, which it could not check, and explain's lines, the command line's text.
@@ -26,6 +26,8 @@ const learn = (post, anchor, text) => h("a", { class: "learn", href: LEARN + "bl
 const bytes = (b) => { const u = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]; let i = 0; while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; } return (i ? b.toFixed(1) : b) + " " + u[i]; };
 const plural = (k, what) => k + " " + what + (k === 1 ? "" : "s");
 const pct = (f) => (f < 10 ? f.toFixed(1) : Math.round(f)) + "%";
+// stampBefore is the time us microseconds before at, a read's "2006-01-02 15:04:05 UTC" stamp, in that form.
+const stampBefore = (at, us) => new Date(Date.parse(at.replace(" UTC", "Z").replace(" ", "T")) - us / 1000).toISOString().slice(0, 19).replace("T", " ") + " UTC";
 
 // explainArgs is the kind and name of a `rock-solid explain <kind> <name>` command, null for another command.
 function explainArgs(cmd) {
@@ -243,6 +245,7 @@ function pgScreen(x) {
   const [cls, state] = pgState(p);
   const data = (pm) => !p.known ? ["s5", "unknown", "no active primary's report says what it holds"]
     : pm.mark !== "up" ? ["s3", "not serving", "its disk is " + pm.mark + "; it counts again once it is up and recovery has filled what it missed"]
+    : pm.short && pm.lacking ? ["s1", "behind by " + pm.lacking + (pm.lacking === 1 ? " chunk" : " chunks"), "it lacks " + pm.lacking + (pm.lacking === 1 ? " chunk copy" : " chunk copies") + ", which recovery writes to it"]
     : pm.short ? ["s1", "behind", "it lacks copies of some chunks, which recovery writes to it"]
     : ["s0", "up to date", "it holds every chunk's newest version"];
   const source = (disk) => (x.sources || []).find((src) => src.disk === disk);
@@ -400,6 +403,11 @@ function groupScreen(x) {
         return h("tr", {}, h("td", {}, explainLink("rock-solid explain node " + nodeName(vo.node), nodeName(vo.node))), h("td", {}, vo.id || "unknown"),
           h("td", {}, vo.disk ? screenLink("disk", vo.disk, "disk " + vo.disk) : ""), h("td", { class: pcls }, h("b", { class: "fg" }, ptext), h("div", { class: "none" }, pwhy)));
       })))),
+    (g.leader_changes || []).length ? h("section", {}, h("h2", {}, "Leader changes"), h("div", { class: "scroll" }, h("table", { class: "fit" }, h("tr", {}, ["term", "leader", "node", "learned"].map((t) => h("th", {}, t))),
+      g.leader_changes.map((lc) => {
+        const vo = g.voters.find((vo) => vo.id === lc.leader);
+        return h("tr", {}, h("td", {}, lc.term), h("td", {}, "replica " + lc.leader), h("td", {}, vo ? explainLink("rock-solid explain node " + nodeName(vo.node), nodeName(vo.node)) : "not a voter now"), h("td", {}, stampBefore(x.at, lc.age_us)));
+      }))), h("div", { class: "none" }, "Each change is a new term's leader, dated by the replica that learned it first; a replica keeps its last few since it started.")) : null,
     g.purge ? h("section", {}, h("h2", {}, "Purger"), h("p", {}, g.purge)) : null,
     (g.voter_changes || []).length ? h("section", {}, h("h2", {}, "Voter changes"), h("ul", { class: "plain" }, g.voter_changes.map((vc) => h("li", {}, nodeName(vc.node) + ": " + vc.text + (vc.done ? " (done)" : ""))))) : null];
 }

@@ -248,6 +248,36 @@ func TestCtlDeletedVoterResendsALostNoticeUntilCommitted(t *testing.T) {
 	t.Fatalf("the dropped voter, committed deleted, stopped with %v", r.hs[dropped].Err())
 }
 
+// TestADeletedVoterRestartedWithNoReachablePeerStops: the dropped voter, deleted, stops once an
+// answer shows the group committed it deleted; restarted where no peer answers, as once every
+// voter its -voters names was replaced, it stops again with ErrDeleted, sending nothing.
+func TestADeletedVoterRestartedWithNoReachablePeerStops(t *testing.T) {
+	r, l, dropped, plan := dropFollower(t)
+	if err := r.hs[l].Control().SetShardMap(ctlPlan(plan...)); err != nil {
+		t.Fatal(err)
+	}
+	for range 600 {
+		if r.run(StepInterval); r.deleted(dropped) {
+			break
+		}
+	}
+	if !r.deleted(dropped) {
+		t.Fatalf("the dropped voter, deleted, stopped with %v", r.hs[dropped].Err())
+	}
+	sent := 0
+	r.pass = func(w *hostWork) bool {
+		if w.from == dropped {
+			sent++
+		}
+		return w.from != dropped && w.at != dropped
+	}
+	r.restart(dropped)
+	r.run(3 * reportInterval)
+	if !r.deleted(dropped) || sent != 0 {
+		t.Fatalf("restarted with no reachable peer, the deleted voter stopped with %v, sent %d messages", r.hs[dropped].Err(), sent)
+	}
+}
+
 // TestCtlTwoRemovedVotersDoNotEachCountTheOtherAsTheirRecordsHolder: of four voters, C and D alone
 // recorded node 199, and the plan keeps the leader and one follower and adds a fifth voter. D is cut
 // off while the plan runs, so it learns its removal on a notice with the old configuration applied,

@@ -389,7 +389,7 @@ type Latency struct {
 // Member is a PG member on one of the node's disks: its role (primary, member or leaving) and, as
 // primary, its state now: peering, active or recovered (its interval reported recovered), the copies
 // its members lack, Short's bit p set for the member at place p of the interval's members while it
-// lacks any, and its writes in flight, ordered and not yet committed or dropped; the newest interval
+// lacks any and Lacks[p] how many, and its writes in flight, ordered and not yet committed or dropped; the newest interval
 // whose decision its disk persisted and its table's last activated interval; and, while it serves
 // the PG's reads on its other members' leases, the time left of the soonest to end.
 type Member struct {
@@ -406,6 +406,7 @@ type Member struct {
 	Activated uint32    `json:"activated"`
 	State     string    `json:"state" name:"no"`
 	Short     uint8     `json:"short"`
+	Lacks     []uint32  `json:"lacking_by_place,omitempty"`
 	ReadLease core.Tick `json:"read_lease_left_us"`
 	// PeerWaits are the disks a primary's peering asked and has not heard from: for its request,
 	// or once it decided, with PeerPersist, for their persisted missing lists; PeerAsked is how
@@ -577,12 +578,14 @@ type Leader struct {
 
 // RemovedVoter is a control-plane voter's last report of its removal, which the leader keeps until
 // the group commits the voter deleted, however long it is silent: its node and replica, the
-// report's age, and whether the leader tells it, or would once it reports again, to delete itself,
+// report's age, or NotHeard for one the committed record holds removed that this leader never
+// heard, and whether the leader tells it, or would once it reports again, to delete itself,
 // the plan that removed it being complete.
 type RemovedVoter struct {
 	Node       uint32    `json:"node"`
 	Replica    uint64    `json:"replica"`
 	HeardAgeUs core.Tick `json:"heard_age_us"`
+	NotHeard   bool      `json:"not_heard_by_leader,omitempty"`
 	Told       bool      `json:"told_to_delete"`
 }
 
@@ -747,6 +750,15 @@ type Replica struct {
 	Outgoing []uint64 `json:"joint_outgoing,omitempty"`
 	// Purge is the state of the purger of a metadata group this replica leads on a storage node, nil for any other replica.
 	Purge *PurgeFacts `json:"purge,omitempty"`
+	// LeaderChanges are the last leaders the replica learned of since it started, newest first.
+	LeaderChanges []LeaderChange `json:"leader_changes,omitempty"`
+}
+
+// LeaderChange is a leader a replica learned of: its term, its replica ID and how long ago.
+type LeaderChange struct {
+	Term   uint64    `json:"term"`
+	Leader uint64    `json:"leader"`
+	AgeUs  core.Tick `json:"age_us"`
 }
 
 // PurgeFacts is a led group's purger: whether one runs, whether its node holds the placement table it waits for

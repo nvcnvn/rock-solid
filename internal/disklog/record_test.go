@@ -289,8 +289,9 @@ func TestRecordCorruptByte(t *testing.T) {
 	}
 	for i := range img {
 		img[i] ^= 0x10
-		if _, err := DecodeRecord(img, testPlace, manyLeft, nil); err == nil {
-			t.Fatalf("corrupting byte %d still decodes", i)
+		_, err := DecodeRecord(bytes.Clone(img), testPlace, manyLeft, nil)
+		if padding := i >= sectorSize && i < core.BlockSize; (err == nil) != padding {
+			t.Fatalf("corrupting byte %d (in the header's padding past its first sector: %v): %v", i, padding, err)
 		}
 		img[i] ^= 0x10
 	}

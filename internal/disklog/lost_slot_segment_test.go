@@ -6,7 +6,6 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
-	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // lostInASlotSegment is a slot harness restarted with a lost record in slot segment 2, whose
@@ -40,7 +39,7 @@ func lostInASlotSegmentInUse(t *testing.T) (*harness, disklog.Event) {
 		h.submit(disklog.Hot, h.write(i, 1, uint64(i)))
 		h.run()
 	}
-	h.disk.StickyBad(lost.LBA, lost.LBA, sim.DamageRead)
+	rotHeader(h, lost.LBA)
 	h.crashLanding()
 	if res := h.reopen(); res.lost != lost.LSN {
 		t.Fatalf("first restart: lost %d", res.lost)
@@ -159,7 +158,7 @@ func TestAHeldSlotSegmentTakesNoNewSlot(t *testing.T) {
 		h.submit(disklog.Hot, h.write(i, 1, uint64(i)))
 		h.run()
 	}
-	h.disk.StickyBad(lost.LBA, lost.LBA, sim.DamageRead)
+	rotHeader(h, lost.LBA)
 	h.crashLanding()
 	if res := h.reopen(); res.lost != lost.LSN {
 		t.Fatalf("first restart: lost %d", res.lost)

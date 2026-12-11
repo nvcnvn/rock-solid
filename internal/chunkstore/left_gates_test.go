@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"errors"
 	"slices"
 	"testing"
 
@@ -310,5 +311,38 @@ func TestALeftMembersDroppedWriteSegmentIsCleanedOnceItTakesWrites(t *testing.T)
 	}
 	if _, e := l.c.table.entry(pg0); !namesDisk(e, l.leaving) || st.replayPoint() < at {
 		t.Fatalf("members %+v, replay point %d short of Z at LSN %d", e.Members, st.replayPoint(), at)
+	}
+}
+
+// Node seed 13's schedule (#117) on one store: a store hosting a shard on the round driver holds a gated write of a PG it
+// has left, which keeps its replay point short while other writes fill its log. Out of room it keeps serving, failing the
+// writes that wait, so the left PG's drop still runs and moves the replay point past the write.
+func TestAStoreHostingAShardDropsALeftPGsGatedWriteAfterItsLogFills(t *testing.T) {
+	t.Parallel()
+	cfg := cleanConfig()
+	cfg.Log.Reserve, cfg.CleanFree = 4, -1
+	h := newHarnessOn(t, cfg, cleanGeo)
+	h.s.AddRemote(9, 1, 0, disklog.Replica{})
+	z := chunk(1 << 20)
+	h.sync(h.persist(0, 1, 2, nil))
+	h.gated(z, 0, fill(4*core.BlockSize, 0x7e), 2)
+	h.settle()
+	var ids []uint64
+	for i := 0; !slices.ContainsFunc(ids, func(id uint64) bool { return errors.Is(h.replies[id].Err, disklog.ErrNoSpace) }); i++ {
+		if i == 5000 || h.s.Err() != nil {
+			t.Fatalf("no write failed for room after %d steps, store error %v", i, h.s.Err())
+		}
+		if !h.step() {
+			ids = append(ids, h.write(chunk(uint32(i)), 0, fill(16*core.BlockSize, byte(i)), 0))
+		}
+	}
+	h.settle()
+	at, _ := heldRecord(h.s)
+	if !h.s.Serving() || at == 0 || h.s.replayPoint() >= at {
+		t.Fatalf("out of room: serving %v (%v), replay point %d, gated write at LSN %d", h.s.Serving(), h.s.Err(), h.s.replayPoint(), at)
+	}
+	h.settleChunk(z, 0)
+	if h.s.replayPoint() < at {
+		t.Fatalf("replay point %d short of the dropped write at LSN %d", h.s.replayPoint(), at)
 	}
 }

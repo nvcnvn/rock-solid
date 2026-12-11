@@ -149,7 +149,12 @@ func (a *auditReads) read(id uint32) ops.Read {
 func TestAuditorQuietOnPassingSeeds(t *testing.T) {
 	seeds.Run(t, 0, 4, func(seed uint64) {
 		r, a := newAuditRun(t, seed, loopPlants{}, runDisk{})
-		if err := r.run(); err != nil {
+		r.drawWipes(seed)
+		err := r.run()
+		if err == nil {
+			err = r.rejoined()
+		}
+		if err != nil {
 			t.Fatalf("seed %d: the run failed: %v", seed, err)
 		}
 		if a.err != nil {
@@ -278,5 +283,15 @@ func TestAuditorCatchesPlants(t *testing.T) {
 		}) {
 			t.Errorf("%s: the auditor confirmed no %s in the scan from seed %d", p.plant, p.check, p.seed)
 		}
+	}
+}
+
+// At seed 271 the halted-leader run halts the first leader before the pool it stages is
+// proposed, and another voter takes over: setup stages the pool again on the new leader.
+func TestTheRunsPoolIsStagedAgainOnANewLeader(t *testing.T) {
+	r, _ := newAuditRun(t, 271, loopPlants{}, compareOften)
+	haltVoter(r, 0, false)
+	if err := r.setup(); err != nil {
+		t.Fatal(err)
 	}
 }

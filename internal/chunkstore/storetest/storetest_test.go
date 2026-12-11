@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -34,13 +35,27 @@ func TestFaultsOnTheSimulatedDisk(t *testing.T) {
 		for _, c := range storetest.SimCases {
 			t.Run(c.Name, func(t *testing.T) {
 				d := storetest.NewSimDisk(seed)
-				c.Run(storetest.NewRig(t, d, storetest.Config()), d, core.NewRand(seed))
+				r := storetest.NewRig(t, d, storetest.Config())
+				c.Run(r, d, core.NewRand(seed))
+				if err := r.Unanswered(); err != nil {
+					t.Fatalf("seed %d: %v", seed, err)
+				}
 				unflushed += d.Unflushed
 			})
 		}
 	})
 	if seeds.Default() && unflushed == 0 {
 		t.Fatal("no crash fell while a written block was unflushed")
+	}
+}
+
+// A gated write of an interval the store has no decision of stays unanswered, which the rig reports once settled.
+func TestAHeldRequestFailsTheRig(t *testing.T) {
+	r := storetest.NewRig(t, storetest.NewSimDisk(1), storetest.Config())
+	r.OK(r.Write(storetest.Chunk(1), 0, storetest.Fill(core.BlockSize, 1), 0))
+	id := r.WriteRequest(chunkstore.Request{Chunk: storetest.Chunk(2), Len: core.BlockSize, Gated: true, Interval: 2}, storetest.Fill(core.BlockSize, 2))
+	if err := r.Unanswered(); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("request %d ", id)) {
+		t.Fatalf("a held gated write: %v", err)
 	}
 }
 
@@ -216,4 +231,15 @@ func diskSum(d *storetest.SimDisk, from uint64) [sha256.Size]byte {
 		h.Write(d.D.Read(core.LBA(lba), min(1024, d.Blocks()-lba)))
 	}
 	return [sha256.Size]byte(h.Sum(nil))
+}
+
+// A request the store still holds once settled stays reported when the rig restarts the store: a graceful restart hides no hang.
+func TestAHeldRequestFailsTheRigAcrossARestart(t *testing.T) {
+	r := storetest.NewRig(t, storetest.NewSimDisk(1), storetest.Config())
+	r.OK(r.Write(storetest.Chunk(1), 0, storetest.Fill(core.BlockSize, 1), 0))
+	id := r.WriteRequest(chunkstore.Request{Chunk: storetest.Chunk(2), Len: core.BlockSize, Gated: true, Interval: 2}, storetest.Fill(core.BlockSize, 2))
+	r.Restart()
+	if err := r.Unanswered(); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("request %d ", id)) {
+		t.Fatalf("a gated write held when the settled store restarted: %v", err)
+	}
 }

@@ -858,7 +858,9 @@ func shardCrashRun(t *testing.T, seed uint64, ops int, slew bool) (c crashCounts
 			}
 		}
 	}
-	sh.r.Settle()
+	if err := sh.r.Unanswered(); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
 	note()
 	for _, rr := range sh.shards {
 		c.steps, c.rewrites = c.steps+rr.steps, c.rewrites+rr.rewrites
@@ -935,7 +937,9 @@ func shardBoundRun(t *testing.T, seed uint64, ops int, slew bool) {
 	}
 	sh.act(0, 0)
 	sh.act(1, 0)
-	sh.r.Settle()
+	if err := sh.r.Unanswered(); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
 	bounded(ops)
 	for i, rr := range sh.shards {
 		if rr.err != nil || rr.refused == 0 || rr.wrote < 4*share {

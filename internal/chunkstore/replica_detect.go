@@ -115,6 +115,20 @@ func (r *Replica) leadState(l *lead) LeadState {
 	return s
 }
 
+// Lacks appends to dst the chunk copies each member of pg's interval lacks, by its place in the
+// interval's members, as pg's active primary in interval; none for another PG or while none lacks any.
+func (r *Replica) Lacks(pg core.PGID, interval uint32, dst []uint32) []uint32 {
+	l := r.leadIn(pg, interval)
+	if l == nil || !l.active || l.listed == [maxMembers]int{} {
+		return dst
+	}
+	_, e := r.table.entry(pg)
+	for p := range min(len(e.Members), maxMembers) {
+		dst = append(dst, uint32(l.listed[p]))
+	}
+	return dst
+}
+
 // unfoundChunks appends to dst the chunks l's last peering left unfound, up to MaxReportUnfound.
 func (l *lead) unfoundChunks(dst []core.ChunkID) []core.ChunkID {
 	if !l.active {

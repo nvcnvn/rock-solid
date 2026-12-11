@@ -42,6 +42,8 @@ The files in reading order, each with its sections:
   - `ctl/` keys and commits · A step past `max_ctl_txn_bytes` commits over several tables · Key layout: the design goal is single-shard for almost everything · A volume's record and its ID · Large values are split into pieces · Inode IDs · The transactions · What the layout costs · Inode owner · Cross-shard transactions (CockroachDB style, no global timestamp service) · Lists consumed in key order
 - [MetaStore storage and Raft](metastore-raft.md)
   - Storage · Raft shard · Shard count · Replica placement and replacement · The swap · Learning a removal · A removed replica stays a voter until its group's plan is complete · When a plan is complete · The control-plane group's own voters · Group commit · Event loop per core · Reads and leader leases · Leader transfer · Deferred
+- [A control-plane voter whose log is lost](ctl-lost-log.md)
+  - Records · The ask · The rule · The fence · Fenced and deleted voters · Replacing one
 - [File frontend: RWX filesystem](file-frontend.md)
   - [Client design](file-frontend.md#client-design): Write path · Modification time · Space grants · Errors after acknowledgment · Read path · Namespace operations
 - [Cache coherence tiers](cache-coherence.md)

@@ -365,7 +365,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.granted(o, fl, out)
 			return
 		}
-		fl.busy, o.lsess, o.fs.Req, m.changed = o, m.cfg.Session, nil, true
+		fl.busy, o.lsess, o.fs.Req, m.changed = o, m.cfg.Session, nil, m.changed || !m.plant.stateAtGrant
 		if o.lmode == 0 && !settle && !o.again {
 			_ = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, m.writer())
 			o.step = 2
@@ -375,7 +375,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		o.step = 1
 		m.scanLocks(o, false, out)
 	case 1:
-		if o.lsess != m.cfg.Session {
+		if o.lsess != m.cfg.Session && !m.plant.leftKeysTaken {
 			m.fail(o, EIO, out)
 			return
 		}
@@ -402,7 +402,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.weaken(o, fl, out)
 		}
 		switch {
-		case errors.Is(err, meta.ErrLocked) && fl.weakens(&o.req):
+		case errors.Is(err, meta.ErrLocked) && fl.weakens(&o.req) && !m.plant.weakenRefused(lockMode(o.req.Lock.Type)):
 			// Another session took the key the owners' other locks need: this one's was freed
 			// by its fence, which loses those locks, but an unlock always lets go and a
 			// downgrade always weakens.

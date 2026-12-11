@@ -56,14 +56,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
 
-  # go test by package: the two slowest alone, the next two together, the rest together.
+  # go test by package, in the jobs of scripts/gate-plan.sh's list that the change reaches (--tests).
   test:
     strategy:
       fail-fast: false
       matrix:
-        pkgs: [./internal/chunkstore, ./cmd/rock-solid, ./internal/lsm ./internal/fsclient, rest]
+        pkgs: ${{ fromJSON(needs.changes.outputs.tests) }}
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tests != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -104,7 +104,7 @@ jobs:
           GOMEMLIMIT: 6GiB
         run: |
           pkgs=$PKGS
-          [ "$pkgs" != rest ] || pkgs=$(go list ./... | grep -vxF "$(go list $(sed -nE 's/^ +pkgs: \[(.*), rest\]$/\1/p' .github/workflows/gate.yml | tr ',' ' '))")
+          [ "$pkgs" != rest ] || pkgs=$(scripts/gate-plan.sh --rest)
           go test -p 3 -parallel 4 -timeout 30m $pkgs
       - if: matrix.pkgs == './cmd/rock-solid'
         run: go test -race -count=1 -run '^(TestRingsLeaveALateLoopsDump|TestRecorderLeavesALateLoopsSession)$' ./cmd/rock-solid
@@ -169,6 +169,7 @@ jobs:
       conform: ${{ steps.conform.outputs.conform }}
       code: ${{ steps.conform.outputs.code }}
       earlier: ${{ steps.earlier.outputs.runs }}
+      tests: ${{ steps.seeds.outputs.tests }}
       seeds: ${{ steps.seeds.outputs.jobs }}
     steps:
       # A gate comes before the seed sweep: end a sweep run not yet down to its record job, which records
@@ -198,6 +199,7 @@ jobs:
           [ "$base" != "$(git rev-parse HEAD)" ] || base=HEAD^
           changed=$(git -c core.quotepath=off diff --no-renames --name-only "$base" HEAD)
           echo "$changed" >"$RUNNER_TEMP/changed"
+          git diff -U0 "$base" HEAD -- scripts/seeds.sh >"$RUNNER_TEMP/seeds.diff"
           code=false
           while read -r f; do
             case $f in
@@ -219,7 +221,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           RECHECK: ${{ inputs.recheck }}
         run: echo "runs=$(scripts/gate-plan.sh --earlier)" >>"$GITHUB_OUTPUT"
-      # The seeds plan runs go list to find the seeded packages the change reaches.
+      # The tests and seeds plans run go list to find the packages the change reaches.
       - if: steps.conform.outputs.code == 'true'
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -235,8 +237,11 @@ jobs:
           MAC_RUNNERS: ${{ vars.MAC_RUNNERS }}
           CONFORM: ${{ steps.conform.outputs.conform }}
           CHANGED_FILE: ${{ runner.temp }}/changed
+          SEEDS_DIFF: ${{ runner.temp }}/seeds.diff
         run: |
-          jobs=$(scripts/gate-plan.sh --seeds)
+          tests=$(scripts/gate-plan.sh --tests)
+          echo "tests=$tests" >>"$GITHUB_OUTPUT"
+          jobs=$(TESTS=$tests scripts/gate-plan.sh --seeds)
           echo "jobs=$jobs" >>"$GITHUB_OUTPUT"
 
   # Waits while an earlier gate run checks a model configuration this one has at the same cache key
@@ -280,6 +285,7 @@ jobs:
           RECHECK: ${{ inputs.recheck }}
           CODE: ${{ needs.changes.outputs.code }}
           CONFORM: ${{ needs.changes.outputs.conform }}
+          TESTS: ${{ needs.changes.outputs.tests }}
           SEEDS: ${{ needs.changes.outputs.seeds }}
         run: |
           jobs=$(scripts/gate-plan.sh)

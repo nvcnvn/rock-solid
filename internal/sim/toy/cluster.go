@@ -21,6 +21,7 @@ type Cluster struct {
 	next    uint64
 	ops     uint64
 	checked []bool
+	calls   sim.Calls
 }
 
 // client is the address the primary acknowledges to, outside the cluster, so the network loses what it sends there once the history has taken it, and hands the primary a PeerLost for it, as a refused dial does.
@@ -35,6 +36,9 @@ func NewCluster(seed uint64, set sim.Settings, ops int, bug Bug) *Cluster {
 	for id := range uint32(Nodes) {
 		s.AddNode(sim.DefaultClock, disk, func(n *sim.Node) {
 			c.boots[id]++
+			if id == 0 {
+				c.calls.ForgetAll()
+			}
 			cfg := Config{Self: core.NodeID{Node: id}, Epoch: c.boots[id], Bug: bug, Client: clientAddr}
 			if id == 0 {
 				cfg.Peers = []core.NodeID{{Node: 1}, {Node: 2}}
@@ -104,6 +108,7 @@ func (c *Cluster) Check() error {
 		}
 		c.checked[i] = true
 		v := op.Input[0]
+		c.calls.Answer(v)
 		copies := 0
 		for id := range uint32(Nodes) {
 			if b := c.s.Node(id).Disk(0).Durable(core.LBA(v)); b != nil && binary.LittleEndian.Uint64(b) == v {
@@ -130,6 +135,24 @@ func (c *Cluster) Run(max int) error {
 	return nil
 }
 
+// Calls is the client's open writes, which a crash of the primary forgets.
+func (c *Cluster) Calls() *sim.Calls { return &c.calls }
+
+// Settle stops the faults, steps up to max steps or until quiet has passed, and reports a write
+// open when the faults stopped that is still unanswered.
+func (c *Cluster) Settle(max int, quiet core.Tick) error {
+	end := c.s.StopFaults()
+	for range max {
+		if c.s.Time() > end+quiet || !c.s.Step() {
+			break
+		}
+		if err := c.Check(); err != nil {
+			return err
+		}
+	}
+	return c.calls.Unanswered(end)
+}
+
 type client struct {
 	c *Cluster
 	m *Machine
@@ -141,5 +164,6 @@ func (cl *client) Next(ctx *core.Context, out []core.Action) []core.Action {
 	v := cl.c.next
 	cl.c.next++
 	cl.c.history.Invoke(0, [sim.OpWords]uint64{v})
+	cl.c.calls.Open(v, "write", cl.c.s.Time())
 	return cl.m.Propose(ctx, v, out)
 }

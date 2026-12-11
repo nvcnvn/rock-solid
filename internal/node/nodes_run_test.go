@@ -69,7 +69,12 @@ const (
 	invZeroSend  = "no device sends to the zero address, which names no loop"
 	invUsage     = "every running store's usage table counts the blocks its index refers to"
 	invRestored  = "every MetaStore replica a store restores holds a log contiguous from its base through its commit index"
+	invStorm     = "no millisecond takes over stormSteps steps, as a message storm does"
 )
+
+// stormSteps is far above the busiest millisecond of a passing run, which averages a few steps a
+// millisecond, and below what a storm takes in a few seconds.
+const stormSteps = 20_000
 
 // cut is a link cut between nodes a and b until healAt.
 type cut struct {
@@ -89,8 +94,19 @@ type nodesRun struct {
 	cuts []cut
 	// The errors the checks found; epoch and sessions are the leader's committed epoch and session
 	// version when the last heal settled.
-	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr, zeroErr, usageErr error
-	epoch, sessions                                                                       uint64
+	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr, zeroErr, usageErr, stormErr error
+	epoch, sessions                                                                                 uint64
+	// wipes, when not nil, draws the storage disks a crash wipes, as a drive reimaged or replaced
+	// in its slot before its node restarts; wiped is each wiped device's log before the wipe.
+	// voterWipes draws a voter's: the voter stays fenced, so the run draws no voter fault after it.
+	wipes, voterWipes *core.Rand
+	// wipeOne stops the storage wipes after the first, for a run whose filesystem group's voters
+	// sit on the storage disks: two wipes may take that group's majority, which waits for an operator.
+	wipeOne bool
+	wiped   []chunkstore.RecordedDisk
+	// stormAt and stormFrom are the time and step count the current millisecond began at.
+	stormAt   core.Tick
+	stormFrom uint64
 	// boots counts each node's boots, its run ID; audit reads the run as the auditor does, nil for
 	// none; planted plants a bug in each voter's host running, every step; with evicts the
 	// leader evicts node 4's session at evictAt, drawn from erng once a round.
@@ -133,6 +149,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	set.PoolBytes = 32 << 20
 	set.MsgType = chunkstore.MsgType
 	set.SlewClocks()
+	set.DrawDups(seed ^ nodesDups)
 	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1, pgs: 8, disk: d}
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Record(invVoters, &r.voterErr)
@@ -145,6 +162,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	r.inv.Record(invZeroSend, &r.zeroErr)
 	r.inv.Register(invUsage, r.usage)
 	r.inv.Register(invRestored, r.restored)
+	r.inv.Record(invStorm, &r.stormErr)
 	r.ring = &factsRing{r: r, seed: seed}
 	r.inv.Dump(r.ring.write)
 	var ctls []core.NodeID
@@ -175,13 +193,20 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 }
 
 // voterRep is a control-plane voter's loop: its host, formatted at the first boot and opened from
-// its disk at every other.
+// its disk at every other. A boot on a wiped disk asks its peers first, as -format does, and stays
+// fenced once they show the lost log was heard.
 type voterRep struct {
 	r         *nodesRun
 	h         *meta.CtlHost
 	out       meta.CtlHostOutput
 	formatted bool
 	pages     looptest.Pages
+	// wiped is set by the crash that wiped the voter's disk; ask is its boot asking its peers since,
+	// rng the boot's source.
+	id    uint32
+	wiped bool
+	ask   *meta.CtlAsk
+	rng   *core.Rand
 }
 
 func ctlLog() disklog.Config {
@@ -192,29 +217,20 @@ func ctlLog() disklog.Config {
 
 func (v *voterRep) boot(n *sim.Node) {
 	v.r.boots[n.ID()]++
-	rng := n.Fork()
+	v.id, v.rng = n.ID(), n.Fork()
 	l := n.Start(sim.MachineFunc(v.onEvent), n.Disk(0))
 	n.Call(l, func(ctx *core.Context, acts []core.Action) []core.Action {
 		v.out.Reset()
-		cs := raftpb.ConfState{}
-		var peers []raftshard.Peer
-		for i := range v.r.vs {
-			cs.Voters = append(cs.Voters, uint64(i)+firstVoter)
-			peers = append(peers, raftshard.Peer{ID: uint64(i) + firstVoter, Node: core.NodeID{Node: uint32(i) + firstVoter}})
-		}
-		st := raftshard.NewStorage()
-		if err := st.ApplySnapshot(raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: 1, Term: 1, ConfState: cs}}); err != nil {
-			v.r.t.Fatal(err)
-		}
-		lc := ctlLog()
-		cfg := meta.Config{Raft: raftshard.Config{Group: runGroup, ID: uint64(n.ID()), Peers: peers, Storage: st, Seed: rng.Uint64(), Timer: 1,
-			Holder: lease.NewHolder(lease.DefaultConfig), Grantor: lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), lease.Now(ctx))},
-			Tree: lsm.Config{MaxPiece: 32 << 10, StepBytes: int(lc.CompactionStepBytes), Pages: &v.pages}, CheckEvery: v.r.disk.checkEvery}
 		var err error
-		if v.formatted {
-			v.h, err = meta.OpenCtlHost(ctx, cfg, lc, ctlGeometry.DiskBlocks(), &v.out)
-		} else {
-			v.h, err = meta.FormatCtlHost(ctx, cfg, lc, disklog.Superblock{LogID: rng.Uint64() | 1, Geometry: ctlGeometry}, &v.out)
+		switch {
+		case v.wiped:
+			v.ask = meta.NewCtlAsk(runGroup, n.ID(), v.rng.Uint64()|1, []uint32{firstVoter, firstVoter + 1, firstVoter + 2})
+			v.ask.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: meta.AskTimer}, &v.out)
+		case v.formatted:
+			v.h, err = meta.OpenCtlHost(ctx, v.config(ctx), ctlLog(), ctlGeometry.DiskBlocks(), &v.out)
+		default:
+			cfg := v.config(ctx)
+			v.h, err = meta.FormatCtlHost(ctx, cfg, ctlLog(), disklog.Superblock{LogID: v.rng.Uint64() | 1, Geometry: ctlGeometry}, &v.out)
 			v.formatted = true
 		}
 		if err != nil {
@@ -224,8 +240,36 @@ func (v *voterRep) boot(n *sim.Node) {
 	})
 }
 
+// config is the voter's host configuration, its replica's boot state the three voters.
+func (v *voterRep) config(ctx *core.Context) meta.Config {
+	cs := raftpb.ConfState{}
+	var peers []raftshard.Peer
+	for i := range v.r.vs {
+		cs.Voters = append(cs.Voters, uint64(i)+firstVoter)
+		peers = append(peers, raftshard.Peer{ID: uint64(i) + firstVoter, Node: core.NodeID{Node: uint32(i) + firstVoter}})
+	}
+	st := raftshard.NewStorage()
+	if err := st.ApplySnapshot(raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: 1, Term: 1, ConfState: cs}}); err != nil {
+		v.r.t.Fatal(err)
+	}
+	return meta.Config{Raft: raftshard.Config{Group: runGroup, ID: uint64(v.id), Peers: peers, Storage: st, Seed: v.rng.Uint64(), Timer: 1,
+		Holder: lease.NewHolder(lease.DefaultConfig), Grantor: lease.NewGrantor(lease.DefaultConfig, v.rng.Uint64(), lease.Now(ctx))},
+		Tree: lsm.Config{MaxPiece: 32 << 10, StepBytes: int(ctlLog().CompactionStepBytes), Pages: &v.pages}, CheckEvery: v.r.disk.checkEvery}
+}
+
 func (v *voterRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	v.out.Reset()
+	if v.ask != nil {
+		v.ask.OnEvent(ctx, ev, &v.out)
+		if ok, _ := v.ask.Done(); ok {
+			h, err := v.ask.Format(ctx, v.config(ctx), ctlLog(), ctlGeometry, &v.out)
+			if err != nil {
+				v.r.t.Fatal(err)
+			}
+			v.h, v.ask = h, nil
+		}
+		return append(acts, v.out.Actions...)
+	}
 	v.h.OnEvent(ctx, ev, &v.out)
 	if err := v.h.Err(); err != nil && v.r.voterErr == nil {
 		v.r.voterErr = fmt.Errorf("at %d: %w", v.r.s.Time(), err)
@@ -360,8 +404,10 @@ func (r *nodesRun) until(within core.Tick, done func() bool) bool {
 }
 
 // stopped reports whether the auditor confirmed a violation or a store resumed with a usage table
-// short of its index, either of which ends the run.
-func (r *nodesRun) stopped() bool { return r.audit != nil && r.audit.err != nil || r.usageErr != nil }
+// short of its index, or a message storm began, any of which ends the run.
+func (r *nodesRun) stopped() bool {
+	return r.audit != nil && r.audit.err != nil || r.usageErr != nil || r.stormErr != nil
+}
 
 // step takes a step, healing a link once due and evicting once due.
 func (r *nodesRun) step() {
@@ -378,6 +424,11 @@ func (r *nodesRun) step() {
 	})
 	if !r.s.Step() {
 		r.s.Advance(now + 1000)
+	}
+	if steps := r.s.Steps(); now >= r.stormAt+1000 {
+		r.stormAt, r.stormFrom = now, steps
+	} else if steps-r.stormFrom > stormSteps && r.stormErr == nil {
+		r.stormErr = fmt.Errorf("%d steps from %d to %d", steps-r.stormFrom, r.stormAt, r.s.Time())
 	}
 	if r.planted != nil {
 		r.planted()
@@ -428,31 +479,42 @@ func (r *nodesRun) setup() error {
 		l := r.leader()
 		return l >= 0 && len(r.vs[l].h.Control().Disks()) == disks
 	}) {
-		return errors.New("the disks never joined")
+		return errors.Join(errors.New("the disks never joined"), r.stormErr)
 	}
-	l := r.leader()
-	r.s.Node(uint32(l)+firstVoter).Call(core.NodeID{Node: uint32(l) + firstVoter}, func(ctx *core.Context, acts []core.Action) []core.Action {
-		c := r.vs[l].h.Control()
-		replicas, pgs, limit := 2, r.pgs, &r.disk.writeLimit
-		if *limit == 0 {
-			limit = nil
-		}
-		ds := c.AppendDisks(nil)
-		for i := range ds {
-			for _, e := range c.Disks() {
-				if e.ID == ds[i].ID {
-					ds[i].Node, ds[i].Class = e.Node, e.Class
+	placedOn := -1
+	place := func(l int) {
+		placedOn = l
+		r.s.Node(uint32(l)+firstVoter).Call(core.NodeID{Node: uint32(l) + firstVoter}, func(ctx *core.Context, acts []core.Action) []core.Action {
+			c := r.vs[l].h.Control()
+			replicas, pgs, limit := 2, r.pgs, &r.disk.writeLimit
+			if *limit == 0 {
+				limit = nil
+			}
+			ds := c.AppendDisks(nil)
+			for i := range ds {
+				for _, e := range c.Disks() {
+					if e.ID == ds[i].ID {
+						ds[i].Node, ds[i].Class = e.Node, e.Class
+					}
 				}
 			}
-		}
-		for p := range core.PoolID(r.pools) {
-			if err := c.SetPool(runPool+p, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs, WriteLimit: limit}, ds); err != nil {
-				r.t.Fatal(err)
+			for p := range core.PoolID(r.pools) {
+				if err := c.SetPool(runPool+p, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs, WriteLimit: limit}, ds); err != nil {
+					r.t.Fatal(err)
+				}
 			}
+			return acts
+		})
+	}
+	// A pool staged on a voter that stops leading, or halted, is never proposed: stage it again on
+	// each leader the run moves to until one places it.
+	if !r.until(setupWithin, func() bool {
+		l := r.leader()
+		if l >= 0 && l != placedOn {
+			place(l)
 		}
-		return acts
-	})
-	if !r.until(setupWithin, func() bool { l := r.leader(); return l >= 0 && len(r.vs[l].h.Control().Table().Pools) == r.pools }) {
+		return l >= 0 && len(r.vs[l].h.Control().Table().Pools) == r.pools
+	}) {
 		return errors.New("the pool was never placed")
 	}
 	r.t.Logf("pool placed at %d", r.s.Time())
@@ -469,7 +531,7 @@ func (r *nodesRun) faults() {
 		r.until(core.Tick(r.rng.Below(uint64(2*Interval))), func() bool { return false })
 		down := 0
 		for i := range r.vs {
-			if n := r.s.Node(uint32(i) + firstVoter); !n.Up() || n.Paused() {
+			if n := r.s.Node(uint32(i) + firstVoter); !n.Up() || n.Paused() || r.vs[i].wiped {
 				down++
 			}
 		}
@@ -526,6 +588,71 @@ func (r *nodesRun) crash(id uint32, d, end core.Tick) {
 	}
 	d = min(d, end-r.s.Time())
 	r.s.CrashFor(id, d)
+	if id < firstStore && r.voterWipes != nil && r.voterWipes.Chance(1, 4) {
+		r.s.Node(id).Disk(0).Wipe()
+		r.vs[id-firstVoter].wiped = true
+	}
+	if id >= firstStore && r.wipes != nil && r.wipes.Chance(1, 4) {
+		k := r.wipes.Below(uint64(devicesOn[id-firstStore]))
+		r.s.Node(id).Disk(int(k)).Wipe()
+		if d := r.ns[id-firstStore].dms[k].dl.D; d != nil && d.log != 0 {
+			r.wiped = append(r.wiped, chunkstore.RecordedDisk{Node: id, Device: d.cfg.Device, Log: d.log})
+		}
+		if r.wipeOne {
+			r.wipes = nil
+		}
+	}
+}
+
+// rejoined is the first wiped disk whose device is not up at the leader under another log and
+// disk ID than before its wipe, as a reformatted drive joins as a new disk, or whose old disk ID is
+// up again, or the first wiped voter its peers did not fence.
+func (r *nodesRun) rejoined() error {
+	for i, v := range r.vs {
+		if !v.wiped {
+			continue
+		}
+		if v.ask == nil {
+			return fmt.Errorf("voter %d started on its wiped disk", i+firstVoter)
+		}
+		if _, err := v.ask.Done(); !errors.Is(err, meta.ErrVoterFenced) {
+			return fmt.Errorf("voter %d on its wiped disk is not fenced: %v, waiting on %v", i+firstVoter, err, v.ask.Waiting(nil))
+		}
+	}
+	l := r.leader()
+	if l < 0 {
+		return errors.New("no voter leads")
+	}
+	ds := r.vs[l].h.Control().Disks()
+	for _, w := range r.wiped {
+		was := slices.IndexFunc(ds, func(d meta.DiskEntry) bool { return d.Log == w.Log })
+		if !slices.ContainsFunc(ds, func(d meta.DiskEntry) bool {
+			return d.Node == w.Node && d.Device == w.Device && d.Up && d.Log != w.Log && (was < 0 || d.ID != ds[was].ID)
+		}) {
+			return fmt.Errorf("device %#x wiped from log %#x is not up under a new log and disk ID: %+v", w.Device, w.Log, ds)
+		}
+		if was >= 0 && ds[was].Up {
+			return fmt.Errorf("disk %d, device %#x's log %#x before its wipe, is up again: %+v", ds[was].ID, w.Device, w.Log, ds)
+		}
+	}
+	return nil
+}
+
+// drawWipes has one seed in 3 wipe a storage disk at some of its node's crashes, and one in 4 a
+// voter's disk at one of its crashes, from sources of their own, so the seeds that draw none run as
+// before.
+func (r *nodesRun) drawWipes(seed uint64) {
+	r.drawStoreWipes(seed)
+	if core.NewRand(seed^0xd1e2).Chance(1, 4) {
+		r.voterWipes = core.NewRand(seed ^ 0xd1e3)
+	}
+}
+
+// drawStoreWipes is drawWipes' storage disks alone.
+func (r *nodesRun) drawStoreWipes(seed uint64) {
+	if core.NewRand(seed^0xd1e0).Chance(1, 3) {
+		r.wipes = core.NewRand(seed ^ 0xd1e1)
+	}
 }
 
 // heal heals every link and waits for the nodes to come back and the run to settle, then restarts
@@ -702,11 +829,26 @@ func runNodes(t *testing.T, seed uint64, p loopPlants) error {
 }
 
 func TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts(t *testing.T) {
+	wiped, voters := 0, 0
 	seeds.Run(t, 0, 4, func(seed uint64) {
-		if err := runNodes(t, seed, loopPlants{}); err != nil {
+		r := newNodesRun(t, seed, loopPlants{})
+		r.drawWipes(seed)
+		err := r.run()
+		if err == nil {
+			err = r.rejoined()
+		}
+		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
+		wiped += len(r.wiped)
+		for _, v := range r.vs {
+			if v.wiped {
+				voters++
+				t.Logf("seed %d: voter %d wiped, fenced", seed, v.id)
+			}
+		}
 	})
+	t.Logf("%d storage disks and %d voter disks wiped", wiped, voters)
 }
 
 // Seed 8679 of TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts: the last heal's restart of node 6 keeps

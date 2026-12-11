@@ -72,7 +72,12 @@ func (r *nodesRun) read(id uint32) ops.Read {
 	f := &ops.Facts{Schema: ops.FactsV1}
 	if id < firstStore {
 		var rep CtlReport
-		rep.Facts(&ctx, r.vs[id-firstVoter].h, id, 1, f)
+		v := r.vs[id-firstVoter]
+		rep.Facts(&ctx, v.h, id, 1, f)
+		if v.ask != nil {
+			_, err := v.ask.Done()
+			f.CtlVoter = &ops.CtlVoter{Asking: true, Fenced: err != nil, Silent: v.ask.Silent(nil), NoLog: v.ask.Named(nil)}
+		}
 	} else {
 		sr := r.ns[id-firstStore]
 		if sr.nl.N != nil {

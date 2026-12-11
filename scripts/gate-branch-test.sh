@@ -34,16 +34,17 @@ for m in $(git ls-tree --name-only dae4f3bcd:models/ | while read -r m; do [ "$(
 done
 
 # The gate's model plan (scripts/gate-plan.sh) on this tree, with gh, systemctl and date stubbed:
-# gh lists the cached passes in $XDG_CACHE_HOME/passed, the runs in runs-<status>.json (gate runs in
+# gh lists the cached passes in $XDG_CACHE_HOME/passed (or, through the plan's filter, passed.json), the runs in runs-<status>.json (gate runs in
 # gate-runs-<status>.json, a conform workflow's in runs-<file>.json) and a run's jobs in jobs-<id>.json,
 # through the plan's own filters; systemctl answers SYS2_UP, date says NOW, DOW (default 3) for +%w, or
 # 1000300 for +%s.
 mkdir -p "$XDG_CACHE_HOME/bin"
 cat >"$XDG_CACHE_HOME/bin/gh" <<'EOF'
 #!/bin/bash
-[ "$1" != cache ] || exec cat "$XDG_CACHE_HOME/passed"
+[ "$1" != cache ] || [ -f "$XDG_CACHE_HOME/passed.json" ] || exec cat "$XDG_CACHE_HOME/passed"
 [ "$1 $2" != "run view" ] || exec cat "$XDG_CACHE_HOME/log"
 f= g= q=.
+[ "$1" != cache ] || f=$XDG_CACHE_HOME/passed.json
 while [ $# -gt 0 ]; do
 	case $1 in
 	--workflow) case $2 in gate.yml) g=gate- ;; conform*.yml) f=$XDG_CACHE_HOME/runs-$2.json ;; *) exit 0 ;; esac ;;
@@ -101,11 +102,11 @@ for t in ls sha256sum; do
 done
 # Which way a change of the runners' load tips the self-hosted share is a property of the greedy packing over a
 # given set of times, which any row of scripts/model-times.tsv can flip (two rows did, 12-11): the comparisons of
-# self-hosted seconds plan a fixed tree of their own, 40 configurations of 290 s, 4 test jobs and 8 conform ones.
+# self-hosted seconds plan a fixed tree of their own, 40 configurations of 290 s, 4 test jobs (gate-plan.sh's) and 8
+# conform ones.
 fixed=$XDG_CACHE_HOME/fixed
 mkdir -p "$fixed/scripts" "$fixed/models/m" "$fixed/.github/workflows"
 cp scripts/gate-plan.sh scripts/models.sh "$fixed/scripts"
-echo '        pkgs: [a, b, c, d]' >"$fixed/.github/workflows/gate.yml"
 echo "inputs.scripted && '[{},{},{},{},{},{},{},{}]'" >"$fixed/.github/workflows/conform.yml"
 : >"$fixed/models/m/m.tla"
 for i in $(seq 40); do
@@ -131,6 +132,10 @@ fplan "the gate's conform jobs" CONFORM=true
 fplan "no Go change" CODE=false
 [ "$(selfsecs "$jobs")" -lt "$(selfsecs "$fidle")" ] ||
 	{ echo "gate-branch-test: plan with CODE=false: no less self-hosted work than with the test jobs" >&2; exit 1; }
+# A change reaching one test job's packages runs that job alone: the others' hosted runners take model jobs.
+fplan "one test job" TESTS='["rest"]'
+[ "$(selfsecs "$jobs")" -lt "$(selfsecs "$fidle")" ] ||
+	{ echo "gate-branch-test: plan with TESTS=[rest]: no less self-hosted work than with the four test jobs" >&2; exit 1; }
 # --seeds: each test of seeds.sh's list split into parts 0/k to k-1/k for one k, each part in one job,
 # so the jobs run every seed once; rs-mac takes jobs only while the Mac is up and never on a pull
 # request; with conform, the gate's hosted jobs stay within 20.
@@ -150,7 +155,7 @@ seedsplan "the Mac down" "hosted sys2" MAC_RUNNERS=
 seedsplan "the box's load at 4.5" "hosted rs-mac" SYS2_LOAD=4.5
 seedsplan "the Mac's heartbeat 10 minutes old" "hosted sys2" MAC_RUNNERS=2@999700
 seedsplan "the Mac up, with conform" "hosted rs-mac sys2" CONFORM=true
-[ $(($(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds") + $(sed -nE 's/^ +pkgs: \[(.*)\]$/\1/p' .github/workflows/gate.yml | tr ',' '\n' | grep -c .) +
+[ $(($(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds") + $(scripts/gate-plan.sh --tests | jq length) +
 	$(grep -o "inputs.scripted && '\[[^']*'" .github/workflows/conform.yml | grep -o '{' | grep -c .))) -le 20 ] ||
 	{ echo "gate-branch-test: --seeds with conform: over 20 hosted jobs" >&2; exit 1; }
 seedsplan "the Mac up" "hosted rs-mac sys2"
@@ -204,6 +209,37 @@ got=$(env PATH="$XDG_CACHE_HOME/notest:$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC
 	CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '[.[].units | split("\n")[] | split(" ")[0]] | unique | join(" ")')
 [[ " $got " == *" internal/sim/toy "* ]] ||
 	{ echo "gate-branch-test: --seeds, a seeded package left with no test file: packages \"$got\" lack internal/sim/toy" >&2; exit 1; }
+# A line of seeds.sh's list that the change adds or removes reaches its own package; any other line of it, or no
+# SEEDS_DIFF, every package.
+printf '%s\n' '--- a/scripts/seeds.sh' '+++ b/scripts/seeds.sh' '@@ -3 +3 @@' "-$(grep -m1 '^internal/lease ' scripts/seeds.sh | sed 's/[0-9]*$/1/')" \
+	"+$(grep -m1 '^internal/lease ' scripts/seeds.sh)" '@@ -9,0 +10 @@' '-internal/gone TestGone 5' >"$XDG_CACHE_HOME/seeds.diff"
+SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "two lines of seeds.sh's list" "internal/lease" scripts/seeds.sh
+echo '+GOMEMLIMIT=${GOMEMLIMIT:-2GiB}' >>"$XDG_CACHE_HOME/seeds.diff"
+SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "a line of seeds.sh off its list" all scripts/seeds.sh
+printf '%s\n' '@@ -3 +3 @@' '+internal/lease TestNotInTheList 5' >"$XDG_CACHE_HOME/seeds.diff"
+SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "an added line that is not the list's" all scripts/seeds.sh
+# --tests: the test jobs holding a package the change reaches, every one on a change reached() can't classify;
+# rest when scripts/raft-tests.sh, which its job runs, changes. --rest and the named jobs are go list's packages once.
+testplan() {
+	local what=$1 want=$2 got
+	shift 2
+	printf '%s\n' "$@" >"$XDG_CACHE_HOME/changed"
+	got=$(CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --tests | jq -r 'join(", ")')
+	[ "$got" = "$want" ] || { echo "gate-branch-test: --tests, $what: jobs \"$got\", want \"$want\"" >&2; exit 1; }
+}
+alljobs="./internal/chunkstore, ./cmd/rock-solid, ./internal/lsm ./internal/fsclient, rest"
+testplan "a change to the toy simulator" rest internal/sim/toy/toy.go
+testplan "a file cmd/rock-solid embeds" ./cmd/rock-solid cmd/rock-solid/ui/app.js
+testplan "a blog, which cmd/rock-solid's tests read by filepath.Join" ./cmd/rock-solid blogs/x.md
+testplan "a design page, which internal/ops's tests read" rest docs/design/x.md
+testplan "scripts/raft-tests.sh" rest scripts/raft-tests.sh
+testplan "a script no test reads" "" scripts/lint.sh
+testplan "a test of cmd/rock-solid, a seeded package internal/sim/seeds parses" "./cmd/rock-solid, rest" cmd/rock-solid/x_test.go
+testplan "internal/core, which every job's packages hold" "$alljobs" internal/core/pool.go
+testplan "go.mod" "$alljobs" go.mod
+testplan "an empty change list" "$alljobs" ""
+[ "$( (scripts/gate-plan.sh --rest; go list ./internal/chunkstore ./cmd/rock-solid ./internal/lsm ./internal/fsclient) | sort)" = "$(go list ./... | sort)" ] ||
+	{ echo "gate-branch-test: --rest and the named test jobs are not go list's packages once" >&2; exit 1; }
 # --seed-times: a test's parts in the log, a Mac part at 3 times, scaled to all its parts; other rows kept.
 printf 'seeds (1)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 0/2 of 10000 seeds in 10 s\nseeds (2 rs-mac)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 5 s\n' >"$XDG_CACHE_HOME/log"
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" scripts/gate-plan.sh --seed-times 1)
@@ -351,6 +387,12 @@ cp "$XDG_CACHE_HOME/saved-jobs" "$XDG_CACHE_HOME/jobs-5.json"
 earlier() { env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r GITHUB_RUN_ID=$1 scripts/gate-plan.sh --earlier; }
 e6=$(earlier 6) e9=$(earlier 9)
 [ "$e6" = "" ] && [ "$e9" = "7 8" ] || { echo "gate-branch-test: --earlier: \"$e6\" for run 6, \"$e9\" for run 9" >&2; exit 1; }
+# A run whose jobs all wait for runners reads as queued (12-10: a stacked gate's plan missed its base's, 48530590644,
+# and checked its 49 epoch configurations again).
+jq '[.[] | select(.databaseId == 8)]' "$XDG_CACHE_HOME/gate-runs-in_progress.json" >"$XDG_CACHE_HOME/gate-runs-queued.json"
+jq '[.[] | select(.databaseId != 8)]' "$XDG_CACHE_HOME/gate-runs-in_progress.json" >"$XDG_CACHE_HOME/gate-runs-in_progress.json.new"
+mv "$XDG_CACHE_HOME/gate-runs-in_progress.json.new" "$XDG_CACHE_HOME/gate-runs-in_progress.json"
+[ "$(earlier 9)" = "7 8" ] || { echo "gate-branch-test: --earlier: \"$(earlier 9)\" for run 9 with run 8 queued" >&2; exit 1; }
 waits() { env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r WAIT_SECS=0 scripts/gate-plan.sh --wait 7 8 | sort | uniq -c | awk '{ $1 = $1 } 1'; }
 jq -n '{jobs: [{name: "plan", status: "completed"}, {name: "models (a)", status: "completed"}]}' >"$XDG_CACHE_HOME/jobs-7.json"
 jq -n '{jobs: [{name: "plan", status: "completed"}, {name: "models (b)", status: "in_progress"}]}' >"$XDG_CACHE_HOME/jobs-8.json"
@@ -363,6 +405,36 @@ rm "$XDG_CACHE_HOME"/*runs-*.json
 jq -r '.[].keys | fromjson[]' <<<"$jobs" >"$XDG_CACHE_HOME/passed"
 configs=0 plan "every pass cached, as after the wait for an earlier run on this tree" ""
 [ "$jobs" = "[]" ] || { echo "gate-branch-test: plan, every pass cached: $jobs" >&2; exit 1; }
+# --passes: the configurations a try run's models.sh ci log says passed, keyed as the plan keys them, 16 a job; a
+# pass cached from a try/** branch counts as one from gate/**, one from another branch does not.
+passes() { scripts/gate-plan.sh --passes "$XDG_CACHE_HOME/models.log" "$@"; }
+want=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=pull_request RECHECK=true scripts/gate-plan.sh | jq -c '[.[] | [(.configs | split(" ")), (.keys | fromjson)] | transpose[]
+	| select(.[0] | test("^epoch/")) | {(.[0]): .[1]}] | add')
+jq -r 'keys[:17][] | "ok   \(.): depth 3, 10 distinct states, 5s"' <<<"$want" >"$XDG_CACHE_HOME/models.log"
+printf 'FAIL epoch/ci-gone.cfg: over its 2000s budget\nok   epoch/near-x.cfg: depth 1\nok   epoch/ci-gone.cfg: depth 1\n' >>"$XDG_CACHE_HOME/models.log"
+got=$(passes env CI_LIMIT=2000 scripts/models.sh ci epoch)
+[ "$(jq -c '[.[].keys | length]' <<<"$got")" = "[16,1]" ] &&
+	[ "$(jq -Sc '[.[] | [.keys, (.lines | map(split(":")[0][5:]))] | transpose[] | {(.[1]): .[0]}] | add' <<<"$got")" = "$(jq -Sc 'to_entries | sort_by(.key)[:17] | from_entries' <<<"$want")" ] ||
+	{ echo "gate-branch-test: --passes: not the 17 passed configurations at the plan's keys, 16 a job: $got" >&2; exit 1; }
+# models.sh hands CI_LIMIT to perl's alarm, which reads it in decimal and takes 0 as no limit at all.
+for cmd in "env CI_LIMIT=2001 scripts/models.sh ci epoch" "env CI_LIMIT=0 scripts/models.sh ci epoch" "env CI_LIMIT=09999 scripts/models.sh ci epoch" "WORKERS=16 scripts/models.sh ci epoch" "env HEAP=8g scripts/models.sh ci epoch" "scripts/models.sh deep epoch" "go test ./internal/sim" "bash -c scripts/models.sh"; do
+	[ "$(passes $cmd)" = "[]" ] || { echo "gate-branch-test: --passes for \"$cmd\": not []" >&2; exit 1; }
+done
+[ "$(CI_LIMIT=5000 passes scripts/models.sh ci)" = "[]" ] && [ "$(WORKERS=8 passes scripts/models.sh ci)" = "[]" ] &&
+	[ "$(passes WORKERS=4 HEAP=4g scripts/models.sh | jq length)" = 2 ] ||
+	{ echo "gate-branch-test: --passes: CI_LIMIT=5000 or WORKERS=8 from the environment counted, or models.sh's default ci mode not" >&2; exit 1; }
+: >"$XDG_CACHE_HOME/empty.log"
+[ "$(scripts/gate-plan.sh --passes "$XDG_CACHE_HOME/empty.log" scripts/models.sh ci epoch)" = "[]" ] ||
+	{ echo "gate-branch-test: --passes with no pass is not [], so try.yml's passes job starts for nothing" >&2; exit 1; }
+first=$(jq -r 'to_entries[0] | .key' <<<"$want") second=$(jq -r 'to_entries[1] | .key' <<<"$want")
+jq -n --arg a "$(jq -r --arg c "$first" '.[$c]' <<<"$want")" --arg b "$(jq -r --arg c "$second" '.[$c]' <<<"$want")" \
+	'[{key: $a, ref: "refs/heads/try/x"}, {key: $b, ref: "refs/heads/feature"}]' >"$XDG_CACHE_HOME/passed.json"
+got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=pull_request scripts/gate-plan.sh | jq -r '[.[].configs | split(" ")[]]')
+[ "$(jq --arg a "$first" --arg b "$second" 'index($a) == null and index($b) != null' <<<"$got")" = true ] ||
+	{ echo "gate-branch-test: plan: a try/** pass not skipped, or another branch's skipped" >&2; exit 1; }
+rm "$XDG_CACHE_HOME/passed.json"
+[ "$(grep -c "^      - { if: \"hashFiles('pass/[0-9]*/result') != ''\", uses: actions/cache/save@[0-9a-f]*, with: { path: pass/[0-9]*, key: \"\${{ matrix.keys\[[0-9]*\] }}\" } }$" .github/workflows/try.yml)" = 16 ] ||
+	{ echo "gate-branch-test: try.yml's passes job does not save 16 passes a job" >&2; exit 1; }
 # Each input of a configuration's result changes its cache key: the plan of a copy of this tree, every
 # pass cached, lists the configuration once that input changes.
 tree=$XDG_CACHE_HOME/tree

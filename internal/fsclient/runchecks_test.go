@@ -261,11 +261,14 @@ func (r *fsRun) closeToOpen() error {
 
 // ownWrites checks that a read() on a node returns, over bytes a write on the same node had
 // written when it was invoked, that write's words or a later writer's: the node's page cache holds
-// what its own writes put there. A read or write a fault, a new session or a refused flush may
-// have cut since the write is not checked, nor a mapped read, nor the truncate run's, nor, writing
-// back, a read after a crash that aborted the mount the write went through, as its buffer died
-// with the processes that wrote it, or after an adoption that resumed it, as the buffer died with
-// the predecessor.
+// what its own writes put there. A write whose page left the cache before its WRITE went out is
+// not checked, a kernel race the daemon does not close (cache-coherence.md); every byte of it goes
+// unchecked, not only that page's, which could hide a READ served past the WRITE of another of its
+// pages, a cost taken as such writes are a few in 100,000. A read or write a fault, a new session
+// or a refused flush may have cut since the write is not checked, nor a mapped read, nor the
+// truncate run's, nor, writing back, a read after a crash that aborted the mount the write went
+// through, as its buffer died with the processes that wrote it, or after an adoption that resumed
+// it, as the buffer died with the predecessor.
 func (r *fsRun) ownWrites() error {
 	if r.truncating {
 		return nil
@@ -280,7 +283,7 @@ func (r *fsRun) ownWrites() error {
 		k, ino := r.nodeOf[op.Client], op.Input[0]>>8
 		switch op.Input[0] & 0xff {
 		case sim.FileWrite:
-			if op.Done && op.Output[0] == 0 && op.Output[1] > 0 {
+			if op.Done && op.Output[0] == 0 && op.Output[1] > 0 && op.Output[2] == 0 {
 				writes[k] = append(writes[k], wrote{ino, op.Input[1], op.Input[1] + op.Output[1], op.Input[3] >> 32, op.Invoke, op.Complete})
 			}
 		case sim.FileRead:
@@ -503,4 +506,24 @@ const plantBudget = 200
 // breaks reports whether err, a run's, is a failure of invariant inv, and err.
 func breaks(err error, inv string) (bool, error) {
 	return err != nil && strings.Contains(err.Error(), inv), err
+}
+
+// found is a run's found seed and the plant that puts its bug's fix back, none while the seed is
+// not yet re-found on the run as it is now.
+type found struct {
+	seed uint64
+	p    plants
+}
+
+// runFound runs each found seed with its bug's fix in place, which must pass, and with its plant,
+// which must fail, so the seed still reaches its bug.
+func runFound(t *testing.T, fs []found, run func(seed uint64, p plants) *fsRun) {
+	for _, f := range fs {
+		if err := run(f.seed, plants{}).run(); err != nil {
+			t.Errorf("seed %d: %v", f.seed, err)
+		}
+		if f.p != (plants{}) && run(f.seed, f.p).run() == nil {
+			t.Errorf("seed %d passes with its bug's fix planted back (%+v): it no longer reaches the bug", f.seed, f.p)
+		}
+	}
 }

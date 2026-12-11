@@ -28,8 +28,9 @@ const (
 
 // peerLog is a voter's record of a peer: the log whose messages it takes, 0 once the peer asked
 // with no log after the voter heard it, whether it acted on a message of the peer (heard), and
-// whether the peer told it its deletion is durable; ver is the entry holding it, 0 while no write
-// holds it yet.
+// whether the peer told it its deletion is durable, or, in a deleted voter's record of its own
+// node, whether an answer held it deleted; ver is the entry holding it, 0 while no write holds it
+// yet.
 type peerLog struct {
 	node    uint32
 	log     uint64
@@ -133,6 +134,9 @@ func (h *CtlHost) recordsDurable(ctx *core.Context, ver uint64, out *CtlHostOutp
 	r.durable, r.flight = ver, false
 	r.st.Took(ver)
 	r.st.Append(r.ent[:])
+	if h.sawDeleted() {
+		return ErrDeleted
+	}
 	h.answerAsks(ctx, out)
 	return h.writeRecords(ctx)
 }
@@ -142,6 +146,8 @@ func (h *CtlHost) recordsDurable(ctx *core.Context, ver uint64, out *CtlHostOutp
 // taken once that record is durable; the first under a log the host holds no record against, or
 // only a fence of, is recorded heard and dropped, Raft sending again; one under another log, or
 // under none (0, or the group's ID, as a sender that tags no frames sends), is dropped and counted.
+// A frame from a voter the applied state holds fenced or deleted is dropped and answered with the
+// applied voter sets, on which that voter stops: its lost log came back, its disk reattached.
 func (h *CtlHost) heard(ctx *core.Context, ev *core.Event, out *CtlHostOutput) bool {
 	if ev.Msg.Len < kindAt {
 		return false
@@ -149,6 +155,10 @@ func (h *CtlHost) heard(ctx *core.Context, ev *core.Event, out *CtlHostOutput) b
 	log := le.Uint64(ev.Msg.Body[1:])
 	le.PutUint64(ev.Msg.Body[1:], h.group)
 	if log == 0 || log == h.group {
+		h.recs.Foreign++
+		return false
+	}
+	if h.answerHeld(ctx, ev, out) {
 		h.recs.Foreign++
 		return false
 	}

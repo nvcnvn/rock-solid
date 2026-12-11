@@ -2,6 +2,7 @@ package meta
 
 import (
 	"encoding/binary"
+	"fmt"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -62,6 +63,37 @@ func (h *CtlHost) deleted(ctx *core.Context, refs []ReplicaRef, out *CtlHostOutp
 	h.deleteIfHeld(ctx, out)
 }
 
+// held is ErrVoterFenced or ErrDeleted when sets hold the host's own node fenced or deleted: a
+// running voter is neither unless its lost log came back.
+func (h *CtlHost) held(sets *voterSets) error {
+	self, _ := h.shard.Raft().Node(h.id)
+	switch {
+	case h.plant.restoredRuns:
+	case slices.Contains(sets.deleted, self.Node):
+		return fmt.Errorf("meta: the group holds voter %d deleted: %w", self.Node, ErrDeleted)
+	case slices.Contains(sets.fenced, self.Node):
+		return fmt.Errorf("meta: the group holds voter %d fenced: its lost log came back: %w", self.Node, ErrVoterFenced)
+	}
+	return nil
+}
+
+// answerHeld answers a frame from a voter the applied state holds fenced or deleted, round 0, with
+// the applied voter sets, and reports whether it did.
+func (h *CtlHost) answerHeld(ctx *core.Context, ev *core.Event, out *CtlHostOutput) bool {
+	sets, err := h.appliedVoters()
+	if err != nil || h.plant.restoredRuns || !slices.Contains(sets.fenced, ev.Peer.Node) && !slices.Contains(sets.deleted, ev.Peer.Node) {
+		h.fail(err, out)
+		return false
+	}
+	removed, _ := h.shard.Raft().Removed()
+	a := voterAnswer{logged: !removed, voterSets: sets}
+	act := core.Action{Kind: core.ActNetSend, Peer: ev.Peer, Reply: true}
+	if encodeAnswer(ctx.Pool, h.group, KindHoldsAnswer, &a, &act.Msg) == nil {
+		out.Actions = append(out.Actions, act)
+	}
+	return true
+}
+
 // askHolds asks the voters the replica knows the deletion's round.
 func (h *CtlHost) askHolds(ctx *core.Context, out *CtlHostOutput) {
 	for _, to := range h.peers() {
@@ -108,10 +140,18 @@ func (h *CtlHost) holdsAsked(ctx *core.Context, ev *core.Event, out *CtlHostOutp
 	}
 }
 
-// holdsAnswered takes an answer of the deletion's round.
+// holdsAnswered takes an answer of the deletion's round; the host stops on any answer holding it
+// fenced or deleted.
 func (h *CtlHost) holdsAnswered(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 	var a voterAnswer
-	if h.del.round == 0 || decodeAnswer(ctx.Pool, KindHoldsAnswer, &ev.Msg, &a) != nil || a.round != h.del.round {
+	if decodeAnswer(ctx.Pool, KindHoldsAnswer, &ev.Msg, &a) != nil {
+		return
+	}
+	if err := h.held(&a.voterSets); err != nil {
+		h.fail(err, out)
+		return
+	}
+	if h.del.round == 0 || a.round != h.del.round {
 		return
 	}
 	if i := slices.IndexFunc(h.del.answers, func(x nodeAnswer) bool { return x.node == ev.Peer.Node }); i >= 0 {
@@ -213,16 +253,28 @@ func (h *CtlHost) tellDeleted(ctx *core.Context, out *CtlHostOutput) {
 	h.askHolds(ctx, out)
 }
 
-// deletedRecv takes, while the deletion is durable, an answer: the host stops for good once one
-// holds it deleted. It drops every other message.
+// deletedRecv takes, while the deletion is durable, an answer: once one holds the host deleted, it
+// records that durably, as a record of its own node deleted, and stops for good (sawDeleted). It
+// drops every other message.
 func (h *CtlHost) deletedRecv(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 	var a voterAnswer
 	if group, kind, _, ok := Peek(&ev.Msg); !h.del.durable || !ok || group != h.group || kind != KindHoldsAnswer || decodeAnswer(ctx.Pool, KindHoldsAnswer, &ev.Msg, &a) != nil {
 		return
 	}
 	if self, _ := h.shard.Raft().Node(h.id); slices.Contains(a.deleted, self.Node) {
-		h.fail(ErrDeleted, out)
+		if p := h.recs.peer(self.Node); !p.deleted {
+			p.deleted, p.ver = true, 0
+			h.fail(h.writeRecords(ctx), out)
+		}
 	}
+}
+
+// sawDeleted reports whether the deleted host durably recorded an answer holding it deleted: the
+// group committed it deleted, so no voter waits on it again, and it stops at once on every later
+// start, though no peer it knows answers any more.
+func (h *CtlHost) sawDeleted() bool {
+	self, _ := h.shard.Raft().Node(h.id)
+	return h.deletion.Deleted && slices.ContainsFunc(h.recs.peers, func(p peerLog) bool { return p.node == self.Node && p.deleted && p.durableIn(&h.recs) })
 }
 
 // voterDeleted records durably that the voter sending ev, which it recorded and its applied configuration does not

@@ -16,10 +16,13 @@ import (
 // whose lost log a voter holding a log recorded and that asked it after (FenceCommitted in
 // models/voters), and those deleted, whose node confirmed the delete. Each is sorted. addrs are the
 // addresses, by node, of the voters a replacement added, which no voter's -voters need name, as
-// given or as an operator corrected them since, a deleted voter's dropped.
+// given or as an operator corrected them since, a deleted voter's dropped. removed are the voters,
+// by node, that reported their removal and are neither deleted nor fenced since: each awaits its
+// deletion, however many failovers it is silent across.
 type voterSets struct {
 	fenced, deleted []uint32
 	addrs           []voterAddr
+	removed         []Replica
 }
 
 // voterAddr is a control-plane voter's address, host:port.
@@ -31,15 +34,23 @@ type voterAddr struct {
 func voterSetsKey() []byte { return ctlKey(CtlVoters, nil) }
 
 // A voter-sets record: the fenced nodes, then the deleted ones, each a count and the nodes,
-// uvarints, then, when there are any, the addresses' count and each node and address.
+// uvarints, then, when there are any addresses or removed voters, the addresses' count and each node
+// and address, then, when there are any, the removed voters' count and each node and replica ID.
 func appendVoterSets(dst []byte, s *voterSets) []byte {
 	dst = appendNodes(appendNodes(dst, s.fenced), s.deleted)
-	if len(s.addrs) == 0 {
+	if len(s.addrs) == 0 && len(s.removed) == 0 {
 		return dst
 	}
 	dst = binary.AppendUvarint(dst, uint64(len(s.addrs)))
 	for _, a := range s.addrs {
 		dst = appendBytes(binary.AppendUvarint(dst, uint64(a.node)), []byte(a.addr))
+	}
+	if len(s.removed) == 0 {
+		return dst
+	}
+	dst = binary.AppendUvarint(dst, uint64(len(s.removed)))
+	for _, r := range s.removed {
+		dst = binary.AppendUvarint(binary.AppendUvarint(dst, uint64(r.Node)), r.ID)
 	}
 	return dst
 }
@@ -54,7 +65,16 @@ func decodeVoterSets(v []byte) (voterSets, error) {
 			d.bad = d.bad || node > math.MaxUint32 || a.addr == "" || len(s.addrs) > 0 && s.addrs[len(s.addrs)-1].node >= a.node
 			s.addrs = append(s.addrs, a)
 		}
-		d.bad = d.bad || len(s.addrs) == 0
+		if len(d.b) != 0 {
+			for n := d.count(); n > 0 && !d.bad; n-- {
+				node := d.uvarint()
+				r := Replica{Node: uint32(node), ID: d.uvarint()}
+				d.bad = d.bad || node > math.MaxUint32 || len(s.removed) > 0 && s.removed[len(s.removed)-1].Node >= r.Node
+				s.removed = append(s.removed, r)
+			}
+			d.bad = d.bad || len(s.removed) == 0
+		}
+		d.bad = d.bad || len(s.addrs) == 0 && len(s.removed) == 0
 	}
 	if d.bad || len(d.b) != 0 || !sortedUnique(s.fenced) || !sortedUnique(s.deleted) {
 		return voterSets{}, ErrMalformed
@@ -102,6 +122,26 @@ func (c *Control) voterDeleted(node uint32) {
 	}
 }
 
+// voterRemoved stages, for the next Txn, voter x's report of its removal, unless the committed
+// state holds it already, deleted or fenced.
+func (c *Control) voterRemoved(x Replica) {
+	if c.awaitsDeletion(x.Node) || slices.Contains(c.voterSets.deleted, x.Node) || slices.Contains(c.voterSets.fenced, x.Node) {
+		return
+	}
+	if i, ok := slices.BinarySearchFunc(c.stagedRemoved, x.Node, cmpRemoved); !ok {
+		c.stagedRemoved = slices.Insert(c.stagedRemoved, i, x)
+	}
+}
+
+func cmpRemoved(r Replica, node uint32) int { return cmp.Compare(r.Node, node) }
+
+// awaitsDeletion reports whether the committed state holds that the voter on node reported its
+// removal and is neither deleted nor fenced since.
+func (c *Control) awaitsDeletion(node uint32) bool {
+	_, ok := slices.BinarySearchFunc(c.voterSets.removed, node, cmpRemoved)
+	return ok
+}
+
 // Deleted appends the control-plane voters the committed state holds deleted.
 func (c *Control) Deleted(dst []uint32) []uint32 { return append(dst, c.voterSets.deleted...) }
 
@@ -109,7 +149,7 @@ func (c *Control) Deleted(dst []uint32) []uint32 { return append(dst, c.voterSet
 // giving n.
 func (c *Control) voterOps(ops []Op, n *ctlState) []Op {
 	n.voterSets = c.voterSets
-	if len(c.stagedFence) == 0 && len(c.stagedDeleted) == 0 && c.stagedAddr == nil {
+	if len(c.stagedFence) == 0 && len(c.stagedDeleted) == 0 && c.stagedAddr == nil && len(c.stagedRemoved) == 0 {
 		return ops
 	}
 	if a := c.stagedAddr; a != nil {
@@ -133,10 +173,21 @@ func (c *Control) voterOps(ops []Op, n *ctlState) []Op {
 		_, deleted := slices.BinarySearch(n.voterSets.deleted, a.node)
 		return deleted
 	})
+	n.voterSets.removed = slices.Clone(c.voterSets.removed)
+	for _, x := range c.stagedRemoved {
+		if i, ok := slices.BinarySearchFunc(n.voterSets.removed, x.Node, cmpRemoved); !ok {
+			n.voterSets.removed = slices.Insert(n.voterSets.removed, i, x)
+		}
+	}
+	n.voterSets.removed = slices.DeleteFunc(n.voterSets.removed, func(x Replica) bool {
+		_, deleted := slices.BinarySearch(n.voterSets.deleted, x.Node)
+		_, fenced := slices.BinarySearch(n.voterSets.fenced, x.Node)
+		return deleted || fenced
+	})
 	return append(ops, Put(voterSetsKey(), appendVoterSets(nil, &n.voterSets)))
 }
 
-// settleFences drops the staged fences and deletions the committed state holds.
+// settleFences drops the staged fences, deletions and removals the committed state holds.
 func (c *Control) settleFences() {
 	settled := func(s []uint32) func(uint32) bool {
 		return func(n uint32) bool {
@@ -146,6 +197,9 @@ func (c *Control) settleFences() {
 	}
 	c.stagedFence = slices.DeleteFunc(c.stagedFence, settled(c.voterSets.fenced))
 	c.stagedDeleted = slices.DeleteFunc(c.stagedDeleted, settled(c.voterSets.deleted))
+	c.stagedRemoved = slices.DeleteFunc(c.stagedRemoved, func(x Replica) bool {
+		return c.awaitsDeletion(x.Node) || settled(c.voterSets.deleted)(x.Node) || settled(c.voterSets.fenced)(x.Node)
+	})
 	if a := c.stagedAddr; a != nil {
 		if i, ok := slices.BinarySearchFunc(c.voterSets.addrs, a.node, cmpAddr); ok && c.voterSets.addrs[i] == *a {
 			c.stagedAddr = nil
@@ -237,8 +291,8 @@ func (r *records) fencedRecords(dst []uint32) []uint32 {
 // x, and x's address, once the group is out of any plan, f is a voter of the applied configuration
 // the group holds fenced, x's node and replica ID were never a voter's nor its node a storage
 // node's, x's ID is its node's as each voter's is (a ctl voter's Raft ID is its node ID), and no
-// removed voter awaits its deletion: replacements go one at a time, so no two removed voters each
-// wait on the other. A replacement the committed state holds already is taken, as a resend of one
+// removed voter awaits its deletion, unless fenced since: replacements go one at a time, so no two
+// removed voters each wait on the other, and a fenced one holds no record to wait on. A replacement the committed state holds already is taken, as a resend of one
 // that committed.
 func (h *CtlHost) replaceVoter(f uint32, x Replica, addr string) error {
 	c := h.ctl
@@ -278,7 +332,8 @@ func (h *CtlHost) replaceVoter(f uint32, x Replica, addr string) error {
 	}
 	for _, ns := range [...][]nodeState{c.voters, c.removed} {
 		for _, v := range ns {
-			if slices.ContainsFunc(v.reps, func(r ReplicaReport) bool { return r.Group == h.group && r.Removed }) && !slices.Contains(c.voterSets.deleted, v.id) {
+			if slices.ContainsFunc(v.reps, func(r ReplicaReport) bool { return r.Group == h.group && r.Removed }) &&
+				!slices.Contains(c.voterSets.deleted, v.id) && !slices.Contains(c.voterSets.fenced, v.id) {
 				return fmt.Errorf("meta: node %d, a removed voter, awaits its deletion: replace one voter at a time", v.id)
 			}
 		}
@@ -361,7 +416,8 @@ func (c *Control) StagedReplacement(dst []Replica) (_ []Replica, addr string, ok
 
 // EachRemovedVoter calls fn with each control-plane voter whose last report says a plan removed its
 // replica, a report the Control keeps until the committed state holds the voter deleted, however
-// long it is silent: its node and replica ID, when the report came, and whether the leader tells it,
+// long it is silent: its node and replica ID, when the report came (0 when this leader never heard
+// it, the voter being one the committed record holds removed), and whether the leader tells it,
 // or would once it reports again, to delete itself, its plan being complete.
 func (c *Control) EachRemovedVoter(fn func(node uint32, id uint64, heard core.Tick, told bool)) {
 	for _, ns := range [...][]nodeState{c.voters, c.removed} {

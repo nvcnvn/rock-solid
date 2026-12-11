@@ -86,8 +86,9 @@ type CtlHost struct {
 	// the plan alone, asking no voter whether it holds its records. waitOnDeleted is its
 	// neg-delete-waits-on-deleted: the removed voter waits on its records of deleted voters too.
 	// removedClears is its neg-removed-uncounted: answers leave out the voters the applied
-	// configuration lacks, as a fence does.
-	plant struct{ oldLeads, deleteOnPlan, waitOnDeleted, removedClears bool }
+	// configuration lacks, as a fence does. restoredRuns is its neg-restored-runs: a voter its own
+	// or a peer's applied state holds fenced or deleted runs on.
+	plant struct{ oldLeads, deleteOnPlan, waitOnDeleted, removedClears, restoredRuns bool }
 	// term is the term ctl was read for, or the term whose read failed.
 	term  uint64
 	token uint64
@@ -136,9 +137,9 @@ const deletionRound = math.MaxUint64
 // reportInterval is how often a voter reports its replica, as a node's heartbeat does.
 const reportInterval = core.Tick(1_000_000)
 
-// ErrDeleted reports a host whose replica the group's leader deleted, now or before a restart, once
-// an answer shows the group committed it deleted: the
-// replica learned its removal and the plan that dropped it is complete.
+// ErrDeleted reports a host whose replica the group's leader deleted, once an answer, now or
+// before a restart, showed the group committed it deleted: the replica learned its removal and
+// the plan that dropped it is complete.
 var ErrDeleted = errors.New("meta: the control-plane group dropped this voter and its plan is complete")
 
 // ErrNotCtlLog stops a host whose disk holds a log another kind of daemon wrote, a storage node's.
@@ -469,6 +470,14 @@ func (h *CtlHost) reportOwn(ctx *core.Context, out *CtlHostOutput) {
 	}
 	h.reportAt = ctx.Now + reportInterval
 	if h.refuses(h.committedFormat(), out) {
+		return
+	}
+	sets, err := h.appliedVoters()
+	if err == nil {
+		err = h.held(&sets)
+	}
+	if err != nil {
+		h.fail(err, out)
 		return
 	}
 	var voters []uint64
@@ -815,7 +824,9 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 			err = h.disk.Replayed(&ev)
 		case disklog.Recovered:
 			var log *disklog.Log
-			if log, err = h.rec.Log(ctx); err == nil && uint64(h.cfg.Tree.MaxPiece) > log.MaxBlobBytes() {
+			if lsn := h.rec.Lost(); lsn != 0 {
+				err = &disklog.CorruptError{LSN: lsn}
+			} else if log, err = h.rec.Log(ctx); err == nil && uint64(h.cfg.Tree.MaxPiece) > log.MaxBlobBytes() {
 				err = lsm.ErrBadConfig
 			} else if err == nil {
 				h.disk.Recovered(log)
@@ -825,7 +836,9 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 				case err != nil:
 				case st.Deleted():
 					h.deletion, h.del.durable = raftshard.Round{Removed: true, Deleted: true}, true
-					if err = h.start(ctx, out); err == nil {
+					if err = h.start(ctx, out); err == nil && h.sawDeleted() {
+						err = ErrDeleted
+					} else if err == nil {
 						h.tellDeleted(ctx, out)
 					}
 				case !h.replayed:

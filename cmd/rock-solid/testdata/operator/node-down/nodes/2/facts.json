@@ -645,6 +645,13 @@
    "group": 7,
    "id": 2,
    "leader": 2,
+   "leader_changes": [
+    {
+     "age_us": 31110759,
+     "leader": 2,
+     "term": 1
+    }
+   ],
    "leader_lease": true,
    "loop": 0,
    "term": 1,

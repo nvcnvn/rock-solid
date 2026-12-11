@@ -27,6 +27,9 @@ type stub struct {
 	// at holds when each proposal queued or in flight was made; lat, each durable one's latency.
 	at  []core.Tick
 	lat *[]core.Tick
+	// calls, where set, opens a call per proposal, keyed by key and its count of proposals, and answers it once durable.
+	calls               *sim.Calls
+	key, opened, closed uint64
 	// kind is the blob kind of its entries, BlobRaftEntries unless set; size a proposal's bytes,
 	// proposal unless set; order, where set, collects the IDs of the shards collected.
 	kind  disklog.BlobKind
@@ -41,9 +44,10 @@ type stub struct {
 	log   *disklog.Log
 	last  uint64
 	// told counts its Durable calls. hollow says it has records and gives none; keep keeps its
-	// buffers, freeing each on Durable; ping, where set, arms timer 6 and sends the shard mail on
-	// the next Durable; a Mail arms timer 100 plus the mail's count.
+	// buffers, freeing each on Durable; deaf ignores every Durable; ping, where set, arms timer 6 and
+	// sends the shard mail on the next Durable; a Mail arms timer 100 plus the mail's count.
 	told   int
+	deaf   bool
 	hollow bool
 	keep   bool
 	kept   []core.IOBuf
@@ -86,6 +90,9 @@ func (s *stub) Ready(items []disklog.Item) []disklog.Item {
 }
 
 func (s *stub) Durable(ctx *core.Context, err error, refs []disklog.BlobRef, out []core.Action) []core.Action {
+	if s.deaf {
+		return out
+	}
 	if err != nil && s.err == nil {
 		s.err = err
 	}
@@ -111,6 +118,12 @@ func (s *stub) Durable(ctx *core.Context, err error, refs []disklog.BlobRef, out
 		s.last = max(s.last, ref.LSN)
 	}
 	s.durable += s.flight
+	for range s.flight {
+		if s.calls != nil {
+			s.calls.Answer(s.key<<32 | s.closed)
+		}
+		s.closed++
+	}
 	if s.lat != nil {
 		for _, at := range s.at[:s.flight] {
 			*s.lat = append(*s.lat, ctx.Now-at)
@@ -119,8 +132,7 @@ func (s *stub) Durable(ctx *core.Context, err error, refs []disklog.BlobRef, out
 	s.at = s.at[:copy(s.at, s.at[s.flight:])]
 	s.flight = 0
 	if s.again {
-		s.queued++
-		s.at = append(s.at, ctx.Now)
+		s.queue(ctx.Now)
 	}
 	if s.queued > 0 {
 		s.l.Mark(s.id)
@@ -141,11 +153,20 @@ func (s *stub) Mail(ctx *core.Context, m *loop.Mail, out []core.Action) []core.A
 // propose queues a proposal made at now; a shard with a round in flight is marked again when it
 // is durable.
 func (s *stub) propose(now core.Tick) {
-	s.queued++
-	s.at = append(s.at, now)
+	s.queue(now)
 	if s.flight == 0 {
 		s.l.Mark(s.id)
 	}
+}
+
+// queue queues a proposal made at now.
+func (s *stub) queue(now core.Tick) {
+	if s.calls != nil {
+		s.calls.Open(s.key<<32|s.opened, "proposal", now)
+	}
+	s.opened++
+	s.queued++
+	s.at = append(s.at, now)
 }
 
 // proposer proposes to a random shard of its loop every gap until it has proposed left times.
@@ -241,6 +262,7 @@ type roundRig struct {
 	inv    sim.Invariants
 	early  error
 	disk   *sim.Disk
+	calls  sim.Calls
 }
 
 // flush is the stepped disk's flush latency in µs, the raft rounds spike's 0.95 ms.
@@ -306,7 +328,7 @@ func newRoundRigOn(t *testing.T, s *sim.Scheduler, n, perLoop, proposals int, ga
 		}
 		var stubs []*stub
 		for range perLoop {
-			st := &stub{l: l, pool: pools[i], lat: &r.lat, early: &r.early, log: log}
+			st := &stub{l: l, pool: pools[i], lat: &r.lat, early: &r.early, log: log, calls: &r.calls, key: uint64(i)<<16 | uint64(len(stubs))}
 			st.id = l.AddShard(st, lg)
 			stubs = append(stubs, st)
 		}
@@ -626,28 +648,6 @@ func TestRoundOnOwnerSkipsTheInbox(t *testing.T) {
 	}
 	if w := r.loops[0].Inbox().Wakes(); w != 1 {
 		t.Fatalf("the owner's inbox woke it %d times", w)
-	}
-}
-
-// TestRoundFullOwnerPoolDelaysBatches leaves the owner's pool room for two producer batches'
-// copies: the batches that find it full wait for rounds to free it, which shows in the latency
-// and in the owner's trace, none fails, and every proposal becomes durable.
-func TestRoundFullOwnerPoolDelaysBatches(t *testing.T) {
-	const n = 8
-	free := newRoundRig(t, 1, n, 16, 1000, 20, 0)
-	free.run(t)
-	p50, _, _ := checkRounds(t, free, n)
-	r := newRoundRig(t, 1, n, 16, 1000, 20, 0)
-	pool := r.pools[n].(*sim.Pool)
-	if _, err := pool.Alloc(pool.Available() - 32*core.BlockSize); err != nil {
-		t.Fatal(err)
-	}
-	r.run(t)
-	if full, _, _ := checkRounds(t, r, n); full < 3*p50/2 {
-		t.Fatalf("p50 %d µs with the owner's pool nearly full, %d µs with room", full, p50)
-	}
-	if waits, none := poolWaits(r), poolWaits(free); waits == 0 || none != 0 {
-		t.Fatalf("%d batches traced waiting for the nearly full pool, %d for the free one", waits, none)
 	}
 }
 

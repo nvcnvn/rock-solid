@@ -32,6 +32,14 @@ line is linked; this page says what to expect.
   the file is opened again by path. A lock refreshes only the file it locks, so a program that locks one
   file to guard others, such as SQLite's multiplex VFS, can read stale data on a second node.
   ([What is not free](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#what-is-not-free))
+- **On one node, a read can return old bytes over a write that already returned,** when another process
+  opens the file while that write is still on its way to the daemon: the kernel can drop the written page
+  in that moment and read the old bytes back. The node then serves them until it next commits the file,
+  at an `fsync` or `close`, and a read-modify-write in that window loses an update. It is rare, and only
+  an open racing a write sets it off, so avoid opening a file while another process on the node writes
+  it: open it in every process before any of them writes, or share one open file among threads. No
+  mount option turns it off.
+  ([The kernel rules](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#the-kernel-rules))
 - **A byte-range `fcntl` lock locks the whole file.**
 - **Quotas are checked against a sum up to 5 s old** on each node, so writers on several nodes can
   overshoot a PVC's size by a few seconds' writes.
@@ -76,6 +84,19 @@ The guides assume three hosts, each with a voter and a storage node on whole dri
   only there until the node returns and catches up, and losing that disk meanwhile loses it. Keep the mark
   as short as the work. Once the node is back, a write to a chunk it missed waits until recovery, which
   takes that chunk first, has copied it there.
+- **A drive must keep every write it acknowledged.** A write counts as safe once the drive answers its
+  flush. A drive or virtual disk that answers a flush before its data is safe (a hypervisor cache set to
+  ignore flushes, firmware that lies), or a disk put back from an older image or snapshot, can return from
+  a power cut missing acknowledged writes with nothing on it showing the loss, and a metadata or
+  control-plane replica on it may then help elect a leader missing committed changes: metadata is lost.
+  Use drives with power-loss protection, or turn the drive's write cache off
+  (`nvme set-feature <dev> -f 6 -v 0`, `hdparm -W0`); give a VM disk a cache mode that passes flushes through; replace a drive rather
+  than restore its image. A loss the disk can show is handled: a record it cannot read keeps the replicas
+  on the disk from starting, and a wiped drive's replicas are replaced under new IDs. Known limit: a
+  sector holding the drive's newest record that goes bad before the next write lands reads at restart as a
+  write torn by the crash, and the replica comes back without it, with no error; a quiet control-plane
+  drive can stay exposed for long. A fix is planned.
+  ([A log that lost acknowledged writes](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/metastore-raft.md#replica-placement-and-replacement))
 - **A loop device over a file** will do as a drive for a trial (`fallocate -l 4G disk.img && losetup -f
   --show disk.img`).
 - **Never shrink a partition, logical volume or LUN that holds a rock-solid disk.** A node formats a device

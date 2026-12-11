@@ -685,7 +685,7 @@ func (g *registry) freeTxn(s *Shard, at inodeAt) bool {
 	if v, ok := g.get(s); !ok || DecodeAttr(v, &a) != nil || a.Nlink != 0 {
 		return false
 	}
-	g.key, _ = AppendKey(g.key[:0], &Key{Space: SpaceFS, Volume: at.volume, Inode: at.inode >> SeqBits << SeqBits, Tag: SlotPurge, ID: at.inode})
+	g.key = purgeKey(g.key[:0], at.volume, at.inode)
 	var pending *Purge
 	v, ok := g.get(s)
 	p, err := DecodePurge(v)
@@ -720,6 +720,27 @@ func (g *registry) get(s *Shard) ([]byte, bool) {
 		return nil, false
 	}
 	return g.scan.KVs[0].Value, true
+}
+
+// purgeKey appends the key of inode's purge entry in volume to dst.
+func purgeKey(dst []byte, volume uint32, inode uint64) []byte {
+	dst, _ = AppendKey(dst, &Key{Space: SpaceFS, Volume: volume, Inode: inode >> SeqBits << SeqBits, Tag: SlotPurge, ID: inode})
+	return dst
+}
+
+// pending appends to kvs the purge entry of the file whose attributes rd reads, if one is pending
+// in s: a mount's drain answer cuts its writes only while it is, as an ask sent again after the
+// purge ran must not cut the writes acknowledged since.
+func (g *registry) pending(s *Shard, rd *Read, kvs []KV) []KV {
+	var k Key
+	if DecodeKey(rd.Start, &k) != nil {
+		return kvs
+	}
+	g.key = purgeKey(g.key[:0], k.Volume, k.Inode)
+	if v, ok := g.get(s); ok {
+		kvs = append(kvs, KV{Key: g.scan.KVs[0].Key, Value: v})
+	}
+	return kvs
 }
 
 // EncodeReclaim writes a new owner's ask to session that it re-register its opens of group, and

@@ -1401,6 +1401,7 @@
       "keeps_majority_losing_one_more": false,
       "no_majority": false,
       "voter_changes": [],
+      "leader_changes": [],
       "audit_log": []
     },
     "now": [
@@ -1455,6 +1456,7 @@
       "keeps_majority_losing_one_more": false,
       "no_majority": false,
       "voter_changes": [],
+      "leader_changes": [],
       "audit_log": []
     }
   },

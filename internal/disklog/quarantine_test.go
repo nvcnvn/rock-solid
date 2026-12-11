@@ -159,3 +159,83 @@ func TestQuarantineReplayThroughADamagedSegmentIsCorruption(t *testing.T) {
 		}
 	})
 }
+
+// A freed quarantined segment stays closed until a named manifest lists it free: no lane opens it
+// before, so a crash in between, which recovers it quarantined from the older manifest, loses no
+// record; once named, a lane opens it, and its records replay after a crash.
+func TestAFreedQuarantinedSegmentOpensOnlyOnceAManifestListsItFree(t *testing.T) {
+	h, n, _, _ := usedLog(t)
+	q := uint32(1)
+	for ; q < h.geo.SegmentCount && !h.log.Cleanable(q); q++ {
+	}
+	if err := h.log.Quarantine(q); err != nil {
+		t.Fatal(err)
+	}
+	i := 0
+	for ; ; i++ {
+		pos := h.named()
+		if !pos.IsNone() && slices.ContainsFunc(h.readManifestAt(pos).Segments, func(u disklog.SegmentUsage) bool { return u.Segment == q && u.State == disklog.SegmentQuarantined }) {
+			break
+		}
+		h.submit(disklog.Hot, h.chunkWrite(uint32(100+i%16), 0, 1, uint64(1000+i)))
+		for {
+			h.run()
+			if !n.step() {
+				break
+			}
+		}
+	}
+	u, _ := h.log.Usage(q)
+	if err := h.log.AddLive(q, -int(u.Live)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.log.Free(&h.ctx, q, &h.out); err != nil {
+		t.Fatal(err)
+	}
+	inQ := 0
+	h.onEvent = func(ev disklog.Event) {
+		n.onEvent(ev)
+		if ev.Kind == disklog.Durable && ev.Segment == q {
+			inQ++
+		}
+	}
+	for end := i + 300; i < end; i++ {
+		h.submit(disklog.Hot, h.chunkWrite(uint32(100+i%16), 0, 1, uint64(1000+i)))
+		h.run()
+	}
+	if inQ > 0 {
+		t.Fatalf("a lane opened freed quarantined segment %d before a manifest listing it free was named", q)
+	}
+	want := h.log.DurableLSN()
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable < want {
+		t.Fatalf("recovery %v, durable %d; want %d", res.err, res.durable, want)
+	}
+	if u, _ := h.log.Usage(q); u.State != disklog.SegmentQuarantined {
+		t.Fatalf("segment %d is %v after the restart; want quarantined, as the named manifest lists it", q, u.State)
+	}
+	u, _ = h.log.Usage(q)
+	if err := h.log.AddLive(q, -int(u.Live)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.log.Free(&h.ctx, q, &h.out); err != nil {
+		t.Fatal(err)
+	}
+	for ; inQ < 3 && i < 8000; i++ {
+		h.submit(disklog.Hot, h.chunkWrite(uint32(100+i%16), 0, 1, uint64(1000+i)))
+		for {
+			h.run()
+			if !n.step() {
+				break
+			}
+		}
+	}
+	if inQ < 3 {
+		t.Fatalf("no lane opened segment %d once a manifest listing it free was named", q)
+	}
+	want = h.log.DurableLSN()
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable < want {
+		t.Fatalf("second restart: recovery %v, durable %d; want %d", res.err, res.durable, want)
+	}
+}

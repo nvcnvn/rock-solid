@@ -418,3 +418,134 @@ func TestAVoterReplacedForALostDiskHoldsBackNoLaterReplacement(t *testing.T) {
 		t.Fatalf("after a failover: %v", err)
 	}
 }
+
+// A failover forgets no removed voter awaiting its deletion: the voter on node 105, replaced and
+// fenced, learned its removal, reported it and went silent; past two report intervals of a new
+// leader, which never hears it, a second replacement is still refused and status still lists it.
+// Once 105 is fenced, as starting it on an empty disk under its node ID does, the guard lifts.
+func TestASilentRemovedVoterStillAwaitsItsDeletionAfterAFailover(t *testing.T) {
+	r := newCtlRun(t)
+	m := twoGroups()
+	m.Groups[0].Voters, m.Groups[0].LastID = []Replica{{ID: 1, Node: 101}, {ID: 2, Node: 102}, {ID: 3, Node: 103}}, 5
+	if err := r.ctl.SetShardMap(m); err != nil {
+		t.Fatal(err)
+	}
+	r.ctl.fence([]uint32{103, 104})
+	r.step(&ControlInputs{Disks: disks(0, 1, 2, 3, 4)})
+	r.ctl.VoterReport(1, 105, 0, []ReplicaReport{{Group: 1, ID: 5, ConfIndex: 7, Joint: true, Removed: true, Voters: []uint64{1, 2, 3}}})
+	r.step(&ControlInputs{Now: 1})
+	r.ctl.begin(1 + 3*chunkstore.NodeDownAfter)
+	r.failover()
+	r.ctl.begin(1 + 3*chunkstore.NodeDownAfter + 2*reportInterval)
+	listed := 0
+	r.ctl.EachRemovedVoter(func(node uint32, id uint64, _ core.Tick, _ bool) {
+		if node == 105 && id == 5 {
+			listed++
+		}
+	})
+	h := &CtlHost{shard: r.c.n[r.l].s, ctl: r.ctl, group: 1}
+	err := h.replaceVoter(103, Replica{ID: 6, Node: 106}, "10.0.0.6:7000")
+	if err == nil || !strings.Contains(err.Error(), "awaits its deletion") || listed != 1 {
+		t.Fatalf("after a failover, a replacement while node 105 awaits its deletion: %v; status lists it %d times", err, listed)
+	}
+	r.ctl.fence([]uint32{105})
+	r.step(&ControlInputs{Now: r.ctl.now})
+	if err := h.replaceVoter(103, Replica{ID: 6, Node: 106}, "10.0.0.6:7000"); err != nil {
+		t.Fatalf("once node 105 is fenced: %v", err)
+	}
+}
+
+// TestARemovedVoterSilentAcrossAFailoverIsNotListedAsHeardJustNow: node 105 reported its removal
+// at tick 1 and was never heard again. After a failover, the new leader's status must not say it
+// was heard at the failover: an operator reading "last heard 2s ago" looks for a running voter.
+func TestARemovedVoterSilentAcrossAFailoverIsNotListedAsHeardJustNow(t *testing.T) {
+	r := newCtlRun(t)
+	m := twoGroups()
+	m.Groups[0].Voters, m.Groups[0].LastID = []Replica{{ID: 1, Node: 101}, {ID: 2, Node: 102}, {ID: 3, Node: 103}}, 5
+	if err := r.ctl.SetShardMap(m); err != nil {
+		t.Fatal(err)
+	}
+	r.step(&ControlInputs{Disks: disks(0, 1, 2, 3, 4)})
+	r.ctl.VoterReport(1, 105, 0, []ReplicaReport{{Group: 1, ID: 5, ConfIndex: 7, Joint: true, Removed: true, Voters: []uint64{1, 2, 3}}})
+	r.step(&ControlInputs{Now: 1})
+	failedOver := core.Tick(1 + 3*chunkstore.NodeDownAfter)
+	r.ctl.begin(failedOver)
+	r.failover()
+	r.ctl.begin(failedOver + 2*reportInterval)
+	r.ctl.EachRemovedVoter(func(node uint32, _ uint64, heard core.Tick, _ bool) {
+		if node == 105 && heard >= failedOver {
+			t.Fatalf("node 105, silent since tick 1, is listed heard at tick %d, after the failover at %d", heard, failedOver)
+		}
+	})
+}
+
+// TestARemovedVoterDownForGoodIsFencedOnAnEmptyDisk walks the operating fact the branch adds: a
+// removed voter down for good holds the replacement guard across a failover until it is started
+// again on an empty disk under its node ID, where it is refused and fenced, and the guard lifts.
+func TestARemovedVoterDownForGoodIsFencedOnAnEmptyDisk(t *testing.T) {
+	r, l, dropped, plan := dropFollower(t)
+	node := voterNode(uint64(dropped) + 1).Node
+	if err := r.hs[l].Control().SetShardMap(ctlPlan(plan...)); err != nil {
+		t.Fatal(err)
+	}
+	for range 600 {
+		if r.run(StepInterval); r.hs[l].Control().awaitsDeletion(node) {
+			break
+		}
+	}
+	if !r.hs[l].Control().awaitsDeletion(node) || r.hs[dropped].del.durable {
+		t.Fatalf("the removal never committed in ctl/voters before the deletion: durable %v", r.hs[dropped].del.durable)
+	}
+	r.down[dropped] = true
+	r.down[l] = true
+	r.run(30 * reportInterval)
+	r.down[l] = false
+	nl := -1
+	for range 300 {
+		r.run(StepInterval)
+		for i, h := range r.hs {
+			if i != l && i != dropped && h != nil && h.Control() != nil {
+				nl = i
+			}
+		}
+		if nl >= 0 {
+			break
+		}
+	}
+	if nl < 0 {
+		t.Fatal("no new leader")
+	}
+	r.run(3 * reportInterval)
+	if !r.hs[nl].Control().awaitsDeletion(node) {
+		t.Fatal("the new leader forgot the silent removed voter")
+	}
+	restaged := func() bool {
+		c := r.hs[nl].Control()
+		c.voterRemoved(Replica{ID: uint64(dropped) + 1, Node: node})
+		return len(c.stagedRemoved) > 0
+	}
+	if restaged() {
+		t.Fatal("a report of a removal the record holds is staged again: a write of ctl/voters per report")
+	}
+	r.down[dropped] = false
+	r.lose(dropped, 41)
+	r.ask0(dropped)
+	if _, err := r.asks[dropped].Done(); !errors.Is(err, ErrVoterFenced) {
+		t.Fatalf("the removed voter on an empty disk: %v", err)
+	}
+	if !r.fenceCommits(nl, node) {
+		t.Fatal("the removed voter on an empty disk was never fenced")
+	}
+	r.run(3 * reportInterval)
+	if r.hs[nl].Control().awaitsDeletion(node) {
+		t.Fatal("the fenced removed voter still awaits its deletion")
+	}
+	if restaged() {
+		t.Fatal("a report of the fenced voter's removal is staged: a write of ctl/voters per report")
+	}
+	r.hs[nl].Control().EachRemovedVoter(func(n uint32, _ uint64, _ core.Tick, _ bool) {
+		if n == node {
+			t.Fatal("status still lists the fenced removed voter as removed")
+		}
+	})
+}

@@ -642,3 +642,12 @@ func (r *Replica) PeeringWaits(pg core.PGID, interval uint32, dst []uint32) (wai
 	}
 	return dst, pr.asked, true
 }
+
+// sameMembersAt reports, under the sameMembers plant, whether e's past interval k had the disks of its current members, in order.
+func (r *Replica) sameMembersAt(e *PGEntry, k uint32) bool {
+	if !r.plant.sameMembers {
+		return false
+	}
+	i := slices.IndexFunc(e.Past, func(p PastInterval) bool { return p.Interval == k })
+	return i >= 0 && slices.EqualFunc(e.Past[i].Members, e.Members, func(a, b Member) bool { return a.Disk == b.Disk })
+}

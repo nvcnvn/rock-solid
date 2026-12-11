@@ -226,6 +226,46 @@ func TestAFlushOrSetattrWaitingForAPurgeAcrossAFenceFails(t *testing.T) {
 	}
 }
 
+// A FLUSH whose purge poll went out before the mount left its handle's session, its node then
+// forgotten, as the fence no longer counts the handle's open, fails EIO at the poll's answer, the
+// purge done, rather than read the node (the adoption run's seed 161061273873, issue #100).
+func TestAFlushWhosePollIsAnsweredAfterItsFenceAndForgetFails(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("extends")))
+	a := h.attr(ino)
+	a.Mtime++
+	h.setAttr(ino, a)
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(key, meta.AppendPurge(nil, meta.Purge{End: 1}))}})
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
+	for i := 0; i < 10 && !slices.ContainsFunc(h.reads, func(rd Read) bool { return rd.Poll }); i++ {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	if len(h.reads) != 1 || !h.reads[0].Poll {
+		t.Fatalf("the FLUSH sent %+v, want its purge poll", h.reads)
+	}
+	h.m.SetSession(8, &Output{})
+	h.send(fuseproto.Request{Opcode: fuseproto.OpForget, NodeID: ino, NLookup: 1})
+	if h.m.nodes[ino] != nil {
+		t.Fatalf("node %#x kept after its FORGET", ino)
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	h.answerRead(h.reads[0])
+	h.reads = nil
+	h.serve()
+	h.errno(u, EIO)
+}
+
 // A WRITE past alloc_end through a handle, waiting for a purge that ends after the mount left the
 // handle's session, fails EIO at its poll's answer without raising alloc_end under that session.
 func TestAWriteWaitingForAPurgeThatEndsAcrossAFenceFails(t *testing.T) {
@@ -431,6 +471,46 @@ func TestAWriteHeldUnderAFencedSessionIsNotSentUnderTheNext(t *testing.T) {
 	}
 	if len(g.writes) != 0 {
 		t.Fatalf("%d writes still held", len(g.writes))
+	}
+}
+
+// A take fails each Txn held while the lease lapsed once, after the machine holds the new session,
+// and holds what their failures ask again until the new lease runs: a failed inode reservation
+// that a blocked CREATE asks again for is no longer held onto the list being failed, which looped
+// for good (the truncate run's seed 93).
+func TestATakeFailsTheTxnsHeldBeforeItOnce(t *testing.T) {
+	h := newMount(t, Config{})
+	h.held = true
+	h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644)})
+	for i := 0; i < 10 && len(h.sent) == 0 && len(h.reads) > 0; i++ {
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		h.serve()
+	}
+	if len(h.sent) != 1 {
+		t.Fatalf("%d Txns sent for the first CREATE, want its inode reservation", len(h.sent))
+	}
+	ctx := &h.ctx
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.m = h.m
+	var out MountOutput
+	g.SetSession(ctx, 7, meta.SessionLease, &out)
+	tbl := runTable()
+	g.SetMembership(ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, &out)
+	g.SetTable(ctx, &tbl, nil, &out)
+	g.SetSession(ctx, 7, 0, &out)
+	g.held = append(g.held, h.sent...)
+	out.Reset()
+	g.SetSession(ctx, 8, 0, &out)
+	if len(g.held) != 1 || g.held[0].Token == h.sent[0].Token {
+		t.Fatalf("held %+v after the take, want the reservation asked again", g.held)
+	}
+	g.SetSession(ctx, 8, meta.SessionLease, &out)
+	if len(g.held) != 0 {
+		t.Fatalf("%d Txns still held once the lease runs", len(g.held))
 	}
 }
 

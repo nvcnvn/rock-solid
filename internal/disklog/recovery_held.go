@@ -1,6 +1,7 @@
 package disklog
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -36,9 +37,9 @@ func (r *Recovery) waits(d *DecodedRecord) bool {
 
 // vouched reports a missing LSN g that was durable, by the tail rule: a header found names it
 // durable or lies commit_depth or more LSNs past it, or a segment header names a manifest at or
-// past it.
+// past it; or g may have been, as its header landed and rotted since.
 func (r *Recovery) vouched(g uint64) bool {
-	return r.maxDurable >= g || r.maxKnown >= g+uint64(r.cfg.CommitDepth) || r.manifestPos.LSN >= g
+	return r.maxDurable >= g || r.maxKnown >= g+uint64(r.cfg.CommitDepth) || r.manifestPos.LSN >= g || r.rotted(g)
 }
 
 // Lost is the first LSN of a durable record replay passed because no read found it, 0 for none:
@@ -224,6 +225,24 @@ func (r *Recovery) doubt(d *DecodedRecord, torn bool) []byte {
 	}
 	r.doubted = appendDoubt(r.doubted, d.Entries)
 	return d.doubtBlock()
+}
+
+// blobDoubt is the doubt mark of a record past the replay point that replay counts as missing
+// for a blob block that fails its checksum, nil for any other: its header checked, so its chunk
+// writes go in doubt as a dropped record's do, which a lost record's reach anyway. One holding
+// no chunk write puts the records within commit_depth after it in doubt, as a mark found does.
+func (r *Recovery) blobDoubt(d *DecodedRecord, err error) []byte {
+	if !errors.Is(err, ErrBadChecksum) || d.Layout.HeaderBlocks == 0 || d.Record.LSN <= r.minReplay {
+		return nil
+	}
+	if len(appendDoubt(nil, d.Entries)) == 0 {
+		r.marks = append(r.marks, d.Record.LSN)
+		return nil
+	}
+	if mark := r.doubt(d, true); !r.cfg.Plants.DoubtInMemory {
+		return mark
+	}
+	return nil
 }
 
 func appendDoubt(dst, es []Entry) []Entry {

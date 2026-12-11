@@ -748,6 +748,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	if slew {
 		set.SlewClocks()
 	}
+	dups := set.DrawDups(seed ^ primariesDups)
 	s := sim.New(seed, set)
 	a := &authority{pool: Pool{Replicas: 3, MinLive: minLive, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},
 		down: map[uint32]core.Tick{}, drain: map[uint32]bool{}, moves: true}
@@ -770,6 +771,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 			cfg.Log.CommitDepth = 2
 		}
 	}, rot.geometry(t))
+	c.cl.dups = dups
 	if real {
 		a.attach(c)
 	}
@@ -964,6 +966,15 @@ func TestALeftPGNeverSettledBreaksItsInvariant(t *testing.T) {
 	t.Parallel()
 	if _, err := runPrimaryRun(t, 4, &peerPlant{invLeftGated, func(r *primaryRun) { r.c.replicaPlants.leftNeverSettles = true }}, true); err == nil || !strings.Contains(err.Error(), invLeftGated) {
 		t.Fatalf("leftNeverSettles at seed 4: %v", err)
+	}
+}
+
+// A primary that holds a client's write each time it arrives while held, each copy keeping its pool
+// buffer, fails the run once its seed draws duplicates (seed 11, the run's first to break it).
+func TestAPrimaryHoldingAResendsCopyFailsTheReplicaRun(t *testing.T) {
+	t.Parallel()
+	if _, err := runPrimaryRun(t, 11, &peerPlant{invOneHeldCopy, func(r *primaryRun) { r.c.replicaPlants.holdResends = true }}, false); err == nil || !strings.Contains(err.Error(), invOneHeldCopy) {
+		t.Fatalf("holdResends at seed 11: %v", err)
 	}
 }
 

@@ -1285,6 +1285,9 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "not_heard_by_leader": {
+                "type": "boolean"
+              },
               "replica": {
                 "minimum": 0,
                 "type": "integer"
@@ -1528,6 +1531,13 @@
           "lacking": {
             "minimum": 0,
             "type": "integer"
+          },
+          "lacking_by_place": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
           },
           "oldest_write_age_us": {
             "minimum": 0,
@@ -1951,6 +1961,26 @@
           "leader": {
             "minimum": 0,
             "type": "integer"
+          },
+          "leader_changes": {
+            "items": {
+              "properties": {
+                "age_us": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "leader": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "term": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
           },
           "leader_lease": {
             "type": "boolean"
