@@ -10,7 +10,10 @@ mkdir "$tmp/bin"
 cat >"$tmp/bin/gh" <<'EOF'
 #!/bin/bash
 case "$1 $2" in
-"run list") awk -F'\t' -v OFS='\t' 'NF {print $0, $1}' "$FAKE/runs" ;;
+"run list")
+	echo >>"$FAKE/lists"
+	awk -F'\t' -v OFS='\t' 'NF {print $1, $2, $3, $1, ($4 == "" ? 1 : $4)}' "$FAKE/runs"
+	if [[ -f $FAKE/runs2 ]]; then mv "$FAKE/runs2" "$FAKE/runs"; fi ;;
 "run view")
 	if [[ -f $FAKE/fail-$3 ]]; then rm "$FAKE/fail-$3"; echo "HTTP 502: Bad Gateway" >&2; exit 1
 	elif [[ -f $FAKE/jobs-$3 ]]; then cat "$FAKE/jobs-$3"
@@ -43,6 +46,7 @@ expect() {
 	local got=0 out
 	printf '%b' "$2" >"$tmp/runs"
 	: >"$tmp/dispatched"
+	: >"$tmp/lists"
 	rm -f "$tmp"/jobs-*
 	printf '%b' "${gatejobs:-$goodjobs}" >"$tmp/jobs-gate"
 	[[ -z ${posixjobs:-} ]] || printf '%b' "$posixjobs" >"$tmp/jobs-posix"
@@ -62,6 +66,17 @@ expect 1 '' 0 "gate is missing"
 FAKE_IGNORE=1 expect 1 "$ok" 2 "posix is missing"
 expect 1 "${ok}posix\tcompleted\tfailure\ngetting-started\tcompleted\tsuccess\n" 0 "posix is failure"
 gate=u expect 0 "${ok}getting-started\tcompleted\tsuccess\n" 0 "would land"
+# A posix or getting-started run that failed on its first attempt is waited on 10 minutes for retry.yml's rerun,
+# whose result counts, and whose first failure is printed; a failed rerun fails at once.
+printf '%b' "${ok}posix\tcompleted\tsuccess\t2\ngetting-started\tcompleted\tsuccess\n" >"$tmp/runs2"
+expect 0 "${ok}posix\tcompleted\tfailure\ngetting-started\tcompleted\tsuccess\n" 0 "posix run posix failed on attempt 1 and passed its rerun"
+[ "$(wc -l <"$tmp/lists")" -eq 2 ] || { echo "land-test: a rerun's pass read after $(wc -l <"$tmp/lists") polls, want 2" >&2; exit 1; }
+expect 1 "${ok}posix\tcompleted\tsuccess\ngetting-started\tcompleted\tfailure\n" 0 "getting-started is failure"
+[ "$(wc -l <"$tmp/lists")" -eq 11 ] || { echo "land-test: no rerun: $(wc -l <"$tmp/lists") polls, want 11" >&2; exit 1; }
+expect 1 "${ok}posix\tcompleted\tfailure\t2\ngetting-started\tcompleted\tsuccess\n" 0 "posix is failure"
+[ "$(wc -l <"$tmp/lists")" -eq 1 ] || { echo "land-test: a failed rerun waited: $(wc -l <"$tmp/lists") polls" >&2; exit 1; }
+gatejobs="${goodjobs/6\\tgate\\tsuccess/6\\tgate\\tfailure}" expect 1 "gate\tcompleted\tfailure\nposix\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n" 0 "gate is failure"
+[ "$(wc -l <"$tmp/lists")" -eq 1 ] || { echo "land-test: a failed gate waited for a rerun: $(wc -l <"$tmp/lists") polls" >&2; exit 1; }
 FAKE_IGNORE=1 gate=u expect 1 "$ok" 1 "getting-started is missing"
 
 # A gate run whose conclusion is success passes only on its jobs: lint, plan and the gate job passed.
