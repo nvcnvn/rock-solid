@@ -30,11 +30,9 @@ func TestPlantedRecoveryBugBreaksTheFaultRun(t *testing.T) {
 // member mapping other bytes once recovery settles; a version decided by its own interval's members
 // after a later interval kept it (neg-decide-by-own-interval) and a primary activating before every
 // member persisted its missing list (neg-activate-before-durable) each drop a write the primary
-// answered; a later peering that clears a missing-list entry recovery has not done (its negative
-// retired, see scripts/model-rules.tsv) leaves a member mapping other bytes once recovery settles; a primary
-// that holds a write to a chunk it called unfound rather than answering it (neg-write-on-unfound)
-// still holds it once the run settles; and a primary whose interval a failed version ended that
-// never asks for the next (neg-never-ask) still leads it once the run settles. A restarted member
+// answered; a primary that holds a write to a chunk it called unfound rather than answering it
+// (neg-write-on-unfound) still holds it once the run settles; and a primary whose interval a failed
+// version ended that never asks for the next (neg-never-ask) still leads it once the run settles. A restarted member
 // that never asks (neg-member-no-ask) keeps its replayed writes gated, unmapped, once recovery
 // settles, at a seed of the stand-in authority, which reaches that case far more often than the
 // real control plane.
@@ -49,13 +47,12 @@ func TestPlantedPeeringBugsBreakTheFaultRun(t *testing.T) {
 		faultPlant
 	}{
 		{"no ask after a restart", 26, seeds.For(1, 99), false, faultPlant{invActivates, func(c *rcluster) { c.replicaPlants.neverAsk = true }}},
-		{"no ask after a member's restart", 565, seeds.For(1, 100), true, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.memberNoAsk = true }}},
+		{"no ask after a member's restart", 696, seeds.For(1, 100), true, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.memberNoAsk = true }}},
 		{"logged out of order", 13, seeds.For(2, 99), false, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.resendNewestFirst = true }}},
 		{"decided by its own interval", 50, seeds.For(2, 99), false, faultPlant{invMappedAnswers, func(c *rcluster) { c.replicaPlants.ownInterval = true }}},
 		{"activated before lists are durable", 5, seeds.For(28, 99), false, faultPlant{invMappedAnswers, func(c *rcluster) { c.replicaPlants.activateEarly = true }}},
-		{"missing entry cleared", 2, seeds.For(3, 99), false, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.relistNever, c.storePlants.clearListed = true, true }}},
 		{"a write held on an unfound chunk", 9, seeds.For(5, 99), false, faultPlant{invHeldOrdered, func(c *rcluster) { c.replicaPlants.writeOnUnfound = true }}},
-		{"no ask after a failed version", 3, seeds.For(43, 99), false, faultPlant{invAsks, func(c *rcluster) { c.replicaPlants.neverAskOnFail = true }}},
+		{"no ask after a failed version", 4, seeds.For(43, 99), false, faultPlant{invAsks, func(c *rcluster) { c.replicaPlants.neverAskOnFail = true }}},
 	} {
 		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {
 			_, err := runFaultsOn(t, seed, 2, 24, &p.faultPlant, false, !p.standIn, true)
@@ -81,11 +78,7 @@ func TestPlantedPeeringBugsBreakTheFaultRun(t *testing.T) {
 // that reports its interval activated once it decides, before it activates; a primary that recovers
 // only its own copies, whose members, those a drain refilled among them, never reach the copy count;
 // and neg-no-degraded-hold, a write ordered while another up member lists its chunk, here with fewer
-// than min_live clean copies; and neg-lister-orders, a write ordered by a primary that lists its
-// chunk, here with writeOnLister, as the member that lists it too holds the write otherwise, which
-// leaves the chunk unfound with every disk kept (at min_live 1: at 2, the count of clean copies holds
-// the write too); and neg-write-on-lister, the rule before #116, a write ordered while another member
-// lists its chunk once min_live members list nothing of it, which does the same (at min_live 1).
+// than min_live clean copies.
 func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
 	t.Parallel()
 	budget := seeds.Budget{Seeds: plantBudget}
@@ -123,9 +116,7 @@ func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
 		n    int
 		peerPlant
 	}{
-		{"restart in the old interval", 58, seeds.For(1, 99), peerPlant{invOneVersion, func(r *primaryRun) { r.c.replicaPlants.peerInOldInterval = true }}},
-		{"a write ordered by a primary that lists its chunk, beside a member that does", 62, seeds.For(3, 99), peerPlant{invHasSource, func(r *primaryRun) { r.c.replicaPlants.listerOrders, r.c.replicaPlants.writeOnLister = true, true }}},
-		{"a write ordered while a member lists its chunk", 184, seeds.For(2, 99), peerPlant{invHasSource, func(r *primaryRun) { r.c.replicaPlants.writeOnLister = true }}},
+		{"restart in the old interval", 148, seeds.For(1, 99), peerPlant{invOneVersion, func(r *primaryRun) { r.c.replicaPlants.peerInOldInterval = true }}},
 	} {
 		// The seed that catches the plant must run clean without it, so the row fails through the plant.
 		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {

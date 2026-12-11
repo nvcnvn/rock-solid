@@ -555,13 +555,3 @@ func TestATornMemberHoldingTheKeptVersionIsItsSource(t *testing.T) {
 		}
 	}
 }
-
-// With listTorn the decision lists the member holding X2 whole under part of Y: X2 is unfound with every disk up.
-func TestListTornLeavesTheKeptVersionUnfound(t *testing.T) {
-	t.Parallel()
-	r := seededSoleRun(t, 1, 3, 3)
-	ch, _, _ := tornSoleHolder(t, r, func(p *replicaPlants) { p.listTorn = true })
-	if rp, _ := r.read(ch); rp.Status != StatusUnfound {
-		t.Fatalf("read %+v", rp)
-	}
-}

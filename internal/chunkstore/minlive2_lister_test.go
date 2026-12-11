@@ -13,21 +13,16 @@ import (
 // stop W2, which a logs and b does not. a goes down and b, primary, peers with d still in maintenance: it keeps
 // W1, which it lists, and drops W2, which a holds above W1. Once every disk is back, W1, acknowledged, must read.
 // noRecovery stands for a recovery backlog that has not reached b yet; it is lifted once every disk is back.
-// writeOnLister, the rule before #116, lets W2 through, and W1 reads unfound (the model's neg-write-on-lister-maint).
 func TestALoneCleanCopyBesideMaintenanceKeepsAnAcknowledgedWriteAtMinLiveTwo(t *testing.T) {
 	t.Parallel()
-	for _, plant := range []bool{false, true} {
-		rp, got, w1 := loneCleanBesideMaint(t, plant)
-		if ok := rp.Status == StatusOK && bytes.Equal(got, w1); ok == plant {
-			t.Fatalf("writeOnLister %v: W1, acknowledged, read back status %d with every disk back", plant, rp.Status)
-		}
+	if rp, got, w1 := loneCleanBesideMaint(t); rp.Status != StatusOK || !bytes.Equal(got, w1) {
+		t.Fatalf("W1, acknowledged, read back status %d with every disk back", rp.Status)
 	}
 }
 
-func loneCleanBesideMaint(t *testing.T, writeOnLister bool) (Response, []byte, []byte) {
+func loneCleanBesideMaint(t *testing.T) (Response, []byte, []byte) {
 	r := newSoleRun(t, 3, 2, 3)
 	c := r.c
-	plantAll(c, func(p *replicaPlants) { p.writeOnLister = writeOnLister })
 	ch := chunkIn(pg0, 1, 0)
 	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
 	c.settle()

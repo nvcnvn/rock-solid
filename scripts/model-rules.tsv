@@ -25,6 +25,8 @@ format/neg-no-halt	none	A replica cannot apply an entry it cannot decode: it hal
 format/neg-old-ctl-leads	meta.oldLeads	TestAVoterBelowTheFormatLevelNeverLeads	meta.oldLeads	TestAVoterRestartedBelowTheFormatLevelStops
 format/neg-write-ungated	open	Format-level writes gated
 epoch/neg-accept-old-report	chunkstore.oldReport	TestPlantedPeeringBugsBreakTheOracle
+# ackOnLoneCopy fires on none of conform's seeds 0 to 39 since image members count as copies (#149), so
+# conform.sh no longer expects it caught; TestPlantedPeeringBugsBreakTheOracle's fault run (seed 291) pins it.
 epoch/neg-ack-on-lone-copy	chunkstore.ackOnLoneCopy	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-activate-before-durable	chunkstore.activateEarly	TestPlantedPeeringBugsBreakTheFaultRun
 epoch/neg-activate-without-full	open	The activateWithoutFull plant
@@ -45,17 +47,17 @@ epoch/neg-edit-keeps-interval	chunkstore.editKeepsInterval	TestPlantedPeeringBug
 # never mapped, before and after a restart, so that primary stays the kept version's image and its
 # source. Each negative's plan passes with its bug planted, and with a restart of the demoted primary
 # (exhaustively for keep-past-member, write-on-lister and write-on-lister-maint; lister-vetoes and
-# lister-orders past 1,500 s with none). The guards stay in the spec and in chunkstore, whose plants
-# keepPastMember, listerVetoes, listerOrders and writeOnLister keep their tests until the image entry
-# lands there.
+# lister-orders past 1,500 s with none). The guards stay in the spec and in chunkstore; the tests of
+# chunkstore's keepPastMember, listerVetoes and listerOrders plants went with the image entry there.
 # Retired the same way: the PeeringClearsMissing guard (neg-peering-clears-missing). A member listing a
 # chunk takes no write until recovery and logs no holes, so its newest held version is the kept one only
 # once replay or a store drop took what it held above it, leaving the kept version's chain whole. Main's
 # trace broke the torn check only by counting the primary's dropped, never-mapped version as content. With
 # the bug planted these pass exhaustively: the negative's constants under every safety invariant
 # (1,195,544 states), ci-peering, ci-peering-primary, ci-restarts-at1, -at2, -at2-maint, -at3, -moved and
-# ci-tears. The guard stays in the spec and in chunkstore, whose plants relistNever and clearListed keep
-# TestPlantedPeeringBugsBreakTheFaultRun.
+# ci-tears. The guard stays in the spec and in chunkstore. Its plants relistNever and clearListed broke
+# no fault run in 1,500 seeds once the image entry came in (#149), so TestPlantedPeeringBugsBreakTheFaultRun
+# dropped their row, and they fire on none of conform's seeds 0 to 39, so conform.sh no longer expects them caught.
 epoch/neg-expiry-keeps-interval	chunkstore.expiryKeepsInterval	TestMaintenanceExpiryStartsInterval
 epoch/neg-fence-on-arrival	chunkstore.fenceOnArrival,listerOrders	TestPlantedReadBugsBreakTheReadRun
 epoch/neg-doubt-in-memory	disklog.DoubtInMemory	TestDoubtInMemoryForgetsTheVersionAtASecondCrash

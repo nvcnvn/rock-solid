@@ -555,7 +555,9 @@ func TestNoDegradedHoldLeavesAnOKUnfoundWithItsOneCleanCopy(t *testing.T) {
 	}
 }
 
-// listerPrimary has the primary of a rep3 PG at min_live 1 list chunk ch beside one clean member: Y lands on the primary and the second member, not on the third, and peering drops it, so the two that logged it list the chunk and the third holds X clean, which noRecovery keeps. It leaves the third cut off from the primary and returns what the second holds.
+// listerPrimary has the primary of a rep3 PG at min_live 1 list chunk ch beside two clean members: it is down while Z is
+// written to the other two, and back as primary it lacks Z, which noRecovery keeps. It leaves the third member cut off
+// from the primary and returns what the second holds.
 func listerPrimary(t *testing.T, set func(*replicaPlants)) (r *soleRun, ch core.ChunkID, a, b, d uint32, held Chunk) {
 	r = newSoleRun(t, 3, 1, 3)
 	c := r.c
@@ -566,28 +568,26 @@ func listerPrimary(t *testing.T, set func(*replicaPlants)) (r *soleRun, ch core.
 	ms := r.members()
 	a, b, d = ms[0].Disk, ms[1].Disk, ms[2].Disk
 	plantAll(c, func(p *replicaPlants) { p.noRecovery = true })
-	an, dn := uint32(c.node(a)), uint32(c.node(d))
-	c.s.Partition(an, dn, true)
-	y := c.write(pg0, ch, core.BlockSize, bytes.Repeat([]byte{0x22}, core.BlockSize))
-	c.runFor(5_000)
-	_, e := c.table.entry(pg0)
-	r.a.asks = append(r.a.asks, PGInterval{PG: pg0, Interval: e.Interval})
-	r.publish()
-	c.s.Heal(an, dn)
-	if rp, ok := r.answered(y, 20_000_000); !ok || rp.Status == StatusOK {
-		t.Fatalf("Y answered %+v, %v", rp, ok)
+	r.lose(a)
+	r.tick(3_000_000)
+	if rp, ok := r.answered(c.write(pg0, ch, core.BlockSize, bytes.Repeat([]byte{0x22}, core.BlockSize)), 20_000_000); !ok || rp.Status != StatusOK {
+		t.Fatalf("Z answered %+v, %v", rp, ok)
 	}
+	r.back(a)
 	r.tick(5_000_000)
+	if ms := r.members(); ms[0].Disk != a {
+		t.Fatalf("members %v: the shape needs disk %d primary again", ms, a)
+	}
 	for _, m := range []uint32{a, b, d} {
-		if got := c.listed(c.node(m), ch); (got.ListedIn != 0) != (m != d) {
+		if got := c.listed(c.node(m), ch); (got.ListedIn != 0) != (m == a) {
 			t.Fatalf("disk %d holds %+v", m, got)
 		}
 	}
-	c.s.Partition(an, dn, true)
+	c.s.Partition(uint32(c.node(a)), uint32(c.node(d)), true)
 	return r, ch, a, b, d, c.listed(c.node(b), ch)
 }
 
-// W, a whole block, waits while the primary lists the chunk, though the third member is a clean copy and min_live is 1: the one copy W surely lands on is the primary's. Once recovery clears the primary's list, W is ordered and its OK rests on a clean primary.
+// W, a whole block, waits while the primary lists the chunk, though the other members are clean copies and min_live is 1: the one copy W surely lands on is the primary's. Once recovery clears the primary's list, W is ordered and its OK rests on a clean primary.
 func TestAWriteWaitsWhileThePrimaryListsTheChunk(t *testing.T) {
 	t.Parallel()
 	r, ch, a, b, d, held := listerPrimary(t, noPlant)

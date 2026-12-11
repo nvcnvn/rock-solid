@@ -40,9 +40,7 @@
 # "no verdict after", so that a TLC crash ("no verdict: TLC exited") still fails.
 
 # expected: the failures of the nightly window on main, seeds 0 to 299 of the gate's RUN and the plants on 0 to 39.
-expected=(
-	"listerVetoes: fired on none|#131, since the primary-change run slews its clocks; TestListerVetoesLeavesNoMemberASource still scripts the rule"
-)
+expected=()
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Many of chunkstore's TestConform* tests are parallel: at go test's default of one per core, the run
@@ -495,8 +493,8 @@ if [ "${1:-}" = plants ]; then
 	done
 	# The epoch plants whose trace TLC rejects on some seed they fire on, each firing on some of seeds 0 to 39; most fire
 	# on a few seeds in 40, so another window may have none, and some pass on a seed they fire on.
-	ecaught="ackOnLoneCopy activateEarly mergeWhileLacking mergeOnDropped editKeepsInterval relistNever peerInOldInterval oldReport
-		recoverFromListed listerVetoes listerOrders noDegradedHold ownInterval reportDecided removeOnActivation sendEpoch goneWhileUp
+	ecaught="activateEarly mergeWhileLacking mergeOnDropped editKeepsInterval peerInOldInterval oldReport
+		recoverFromListed noDegradedHold ownInterval reportDecided removeOnActivation sendEpoch goneWhileUp
 		noResendTable resendAtOnce resendBeforeHolds writerAtLog trimOnAnswer recoveryForgetsIds recoveryLiveOnly"
 	for plant in $ecaught; do
 		mine "$plant" || continue

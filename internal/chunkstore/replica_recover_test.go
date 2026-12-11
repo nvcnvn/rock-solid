@@ -137,10 +137,10 @@ func TestAReturningMemberGetsOnlyTheChunksItMissed(t *testing.T) {
 	}
 }
 
-// 1.2 lands on disks 1 and 2 while disk 3 is cut off, and interval 2's peering drops it: recovery
-// supersedes it on both, the primary included, so a restart's replay of disk 1's log ends at the
-// recovered block rather than bringing 1.2 back (chunk epochs spike R3b). Without recovery the
-// replay gates 1.2 and drops it at interval 2's decision marker, so it does not come back either.
+// 1.2 lands on disks 1 and 2 while disk 3 is cut off, and interval 2's peering drops it: disk 2, which
+// mapped it, is listed and recovery supersedes it there (chunk epochs spike R3b); the primary, which kept it
+// gated, is 1.1's image and its image entry drops it, so a restart's replay of disk 1's log drops 1.2 at
+// interval 2's decision marker rather than bringing it back, with recovery or without.
 func TestRecoverySupersedesADroppedVersionOnEveryMemberThatLoggedIt(t *testing.T) {
 	t.Parallel()
 	for _, recover := range []bool{true, false} {
@@ -159,7 +159,7 @@ func TestRecoverySupersedesADroppedVersionOnEveryMemberThatLoggedIt(t *testing.T
 			t.Fatalf("1.2 answered %+v", rp)
 		}
 		for d := range 2 {
-			if x := c.listed(d, ch); recover != (x.ListedIn == 0) {
+			if x := c.listed(d, ch); (recover || d == 0) != (x.ListedIn == 0) {
 				t.Fatalf("recovery %v: disk %d holds %+v", recover, d+1, x)
 			}
 		}

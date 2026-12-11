@@ -464,15 +464,13 @@ type replicaPlants struct {
 	// member persisted its list; reportDecided reports an activation once the decision is made;
 	// relistNever leaves off the missing list a member that lists a chunk but holds the kept
 	// version as its newest, which with the store's clearListed has a later peering clear the
-	// entry before recovery did; listTorn lists a member that holds the kept version as its
-	// newest whole one with part of a later version logged.
+	// entry before recovery did.
 	stopPreviousOnly  bool
 	lastActivatedOnly bool
 	ownInterval       bool
 	activateEarly     bool
 	reportDecided     bool
 	relistNever       bool
-	listTorn          bool
 	// listerVetoes has a member that lists a chunk veto a version it lacks, forgetDoubt one holding it in doubt; doubtReachedOnly drops a version in doubt no reached member holds whole though a member up in its interval was not reached; lostCounts counts a reply answering lost as evidence; keepPastMember has a
 	// reached member outside the interval veto a version every up member holds; writeOnUnfound
 	// orders a write to an unfound chunk; neverUnfound leaves a chunk with no source neither recovering nor unfound;

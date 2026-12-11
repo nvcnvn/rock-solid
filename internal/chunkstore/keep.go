@@ -86,7 +86,7 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 		g := all[lo:hi]
 		k := keepChunk(e, replies, g, ls, plant)
 		k.unfound = k.kept != 0 && !hasSource(e, replies, g, func(c *replyChunk) bool {
-			return leftOff(&c.ChunkPeer, k.kept, plant) || isImage(&replies[c.reply], &c.ChunkPeer, k.kept, replies[c.reply].disk == own, plant)
+			return leftOff(&c.ChunkPeer, k.kept) || isImage(&replies[c.reply], &c.ChunkPeer, k.kept, replies[c.reply].disk == own, plant)
 		}) && !plant.neverUnfound &&
 			!slices.ContainsFunc(g, func(c replyChunk) bool {
 				return vouches(&replies[c.reply], plant) && downIn(e, replies[c.reply].disk) && fullSource(&c.ChunkPeer, k.kept)
@@ -104,7 +104,7 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 				if k.kept != 0 {
 					r.list = append(r.list, cv)
 				}
-			case leftOff(&g[j].ChunkPeer, k.kept, plant) || plant.relistNever && g[j].Whole == k.kept && g[j].Logged == k.kept || plant.noListAbove && g[j].Whole > k.kept && !g[j].Listed:
+			case leftOff(&g[j].ChunkPeer, k.kept) || plant.relistNever && g[j].Whole == k.kept && g[j].Logged == k.kept || plant.noListAbove && g[j].Whole > k.kept && !g[j].Listed:
 			case isImage(r, &g[j].ChunkPeer, k.kept, r.disk == own, plant):
 				r.imaged = append(r.imaged, cv)
 			default:
@@ -122,9 +122,7 @@ func clean(c *ChunkPeer, v uint64) bool { return c.Whole == v && c.Logged == v &
 // leftOff reports whether a decision keeping v leaves a member off its list: it holds v as its newest whole version and
 // lists nothing. What it logged above v it holds in part and gated, as replay gates a crash's and the store a failed
 // write's, and drops as it settles the decision, so it holds v clean and is a source of it.
-func leftOff(c *ChunkPeer, v uint64, plant replicaPlants) bool {
-	return c.Whole == v && !c.Listed && (c.Logged == v || !plant.listTorn)
-}
+func leftOff(c *ChunkPeer, v uint64) bool { return c.Whole == v && !c.Listed }
 
 // isImage reports whether a member's copy of c is the image of v: it lists nothing, and holds v once it settles away the
 // versions above v it never mapped. Left off the list, it persists an image entry, which settles it at v. With
