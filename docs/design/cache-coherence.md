@@ -88,6 +88,8 @@ Widening keeps exclusion across nodes at a cost in concurrency. SQLite in rollba
 
 Removing an inode's last link records it in its slot's orphan list rather than freeing it ([Unlink](freeing-space.md#freeing-space)). The owner moves an orphan to the purge list once no node has it open, and only after any failover grace period. This replaces NFS's `.nfsXXXX` silly rename. It is in Tier 1 because temp files, log rotation and "write a temp file, then rename it over the original" are common.
 
+An open of a file the mount does not hold open and that lost its last link since the kernel looked its name up answers `ESTALE`, as does a `CREATE` whose new file another node unlinks before it registers: the owner takes no open of an orphan, and the kernel walks the path once more with a fresh `LOOKUP` (`do_filp_open`, `fs/namei.c`), so `open(2)` opens what the name holds now, creates it under `O_CREAT`, or fails `ENOENT`, as POSIX asks. Only a second unlink or rename over the name inside that walk's round trip reaches the application, as `ESTALE`: under rename-over (an editor's atomic save) the name never disappears, yet `open(2)` fails, until [an open may take an orphan not yet purged](../checklist/phase-6.md#phase-6-file-frontend). Rejected: `ENOENT`, which `open(O_CREAT)` must never answer and a plain open of a replaced name should not (issue #159).
+
 ## Tier 2: the per-file cache mode switch
 
 Weka caches file data in the page cache by default, and when several servers access a file and at least one writes, it bypasses the page cache and sends all I/O to the backend. We do the same, and the inode's owner tracks the mode:

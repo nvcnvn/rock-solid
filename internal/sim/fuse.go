@@ -414,7 +414,14 @@ func (p *Process) Open(name string, flags uint32) {
 		panic("sim: process opens a second file")
 	}
 	p.start([OpWords]uint64{FileOpen, uint64(flags)})
-	p.whenReady(func() { p.lookup(name, func(in *inode) { p.open(in, flags) }) })
+	p.whenReady(func() {
+		p.lookup(name, func(in *inode) {
+			p.open(in, flags, func() {
+				delete(p.m.dentries, name)
+				p.lookup(name, func(in *inode) { p.open(in, flags, nil) })
+			})
+		})
+	})
 }
 
 // OpenInode opens the file the kernel holds as node ino without a LOOKUP, as a reopen through
@@ -429,7 +436,7 @@ func (p *Process) OpenInode(ino uint64, flags uint32) {
 	p.start([OpWords]uint64{FileOpen, uint64(flags)})
 	p.whenReady(func() {
 		if in := p.m.inodes[ino]; in != nil {
-			p.open(in, flags)
+			p.open(in, flags, func() { p.open(in, flags, nil) })
 		} else {
 			p.finish([OpWords]uint64{estale})
 		}
@@ -628,11 +635,15 @@ func (p *Process) lookup(name string, then func(*inode)) {
 }
 
 // open follows fuse_open (file.c): the reply's FOPEN_DIRECT_IO is the handle's for its life, and
-// an open without FOPEN_KEEP_CACHE drops every page of the file.
-func (p *Process) open(in *inode, flags uint32) {
+// an open without FOPEN_KEEP_CACHE drops every page of the file. An ESTALE answer runs stale, the
+// walk again with LOOKUP_REVAL, as do_filp_open (fs/namei.c) does once; nil fails the open.
+func (p *Process) open(in *inode, flags uint32, stale func()) {
 	p.m.send(&fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: in.id, PID: p.client, Flags: flags}, func(errno int32, body []byte) error {
 		o, err := fuseproto.DecodeOpen(body)
 		switch {
+		case errno == estale && stale != nil:
+			stale()
+			return nil
 		case errno != 0:
 			p.finish([OpWords]uint64{uint64(errno)})
 			return nil

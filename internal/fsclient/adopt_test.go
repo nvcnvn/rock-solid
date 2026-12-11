@@ -245,7 +245,7 @@ func TestAReleaseInHandAcrossASessionChangeIsListedFenced(t *testing.T) {
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
 	h.m.adopt(listed, &h.out)
-	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino}), ENOENT)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino}), ESTALE)
 }
 
 // A RELEASE in hand is listed Unheld: the owner may have dropped the open already, so a successor
@@ -266,7 +266,7 @@ func TestAReleaseInHandIsListedUnheld(t *testing.T) {
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
 	h.m.adopt(listed, &h.out)
-	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino}), ENOENT)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino}), ESTALE)
 }
 
 // A successor whose resumed session was fenced serves the requests it held under its new session:

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
@@ -154,9 +155,28 @@ func TestAReclaimNamesTheOpenFilesAndARegistrationInFlightGoesAgain(t *testing.T
 }
 
 // A CREATE whose file another node unlinks between its Txn and its registering Read answers
-// ENOENT: the owner takes no open of an orphan, as purge.tla's Open needs a link, so the mount
-// has no handle to give.
+// ESTALE, on which the kernel looks the name up and creates it again: the owner takes no open of
+// an orphan, as purge.tla's Open needs a link, so the mount has no handle to give.
 func TestACreateWhoseFileIsUnlinkedBeforeItRegistersFails(t *testing.T) {
+	createChangedBeforeItRegisters(t, ESTALE, func(h *mount, ino uint64) {
+		a := h.attr(ino)
+		var f meta.FS
+		f.Volume = vol
+		if err := f.Unlink(meta.RootInode, []byte("f"), ino, &a, h.now); err != nil {
+			t.Fatal(err)
+		}
+		h.apply(&f.Txn)
+	})
+}
+
+// A CREATE whose registering Read finds attributes that do not decode fails EIO, not ESTALE.
+func TestACreateWhoseAttributesDoNotDecodeAtItsRegistrationFailsEIO(t *testing.T) {
+	createChangedBeforeItRegisters(t, EIO, func(h *mount, ino uint64) {
+		h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(h.m.key(nil, ino, meta.InodeAttr, nil), []byte("corrupt"))}})
+	})
+}
+
+func createChangedBeforeItRegisters(t *testing.T, want fuseproto.Errno, change func(h *mount, ino uint64)) {
 	h := newMount(t, Config{})
 	h.held = true
 	u := h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644)})
@@ -169,13 +189,7 @@ func TestACreateWhoseFileIsUnlinkedBeforeItRegistersFails(t *testing.T) {
 				if err := meta.DecodeKey(rd.Start, &k); err != nil {
 					t.Fatal(err)
 				}
-				a := h.attr(k.Inode)
-				var f meta.FS
-				f.Volume = vol
-				if err := f.Unlink(meta.RootInode, []byte("f"), k.Inode, &a, h.now); err != nil {
-					t.Fatal(err)
-				}
-				h.apply(&f.Txn)
+				change(h, k.Inode)
 			}
 			h.answerRead(rd)
 		}
@@ -186,11 +200,11 @@ func TestACreateWhoseFileIsUnlinkedBeforeItRegistersFails(t *testing.T) {
 	}
 	h.held = false
 	h.serve()
-	h.errno(u, ENOENT)
+	h.errno(u, want)
 }
 
 // An unlink, of an open file or not, and a rename over a file each leave the inode an orphan for
-// its owner to free, and an open of an orphan the mount does not have open is ENOENT.
+// its owner to free, and an open of an orphan the mount does not have open is ESTALE.
 func TestAnUnlinkLeavesAnOrphanForTheOwner(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, _ := h.create(meta.RootInode, "f")
@@ -206,7 +220,46 @@ func TestAnUnlinkLeavesAnOrphanForTheOwner(t *testing.T) {
 			t.Fatalf("inode %#x is not an orphan: %v", i, kvs)
 		}
 	}
-	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: other}), ENOENT)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: other}), ESTALE)
+}
+
+// An open whose file another node unlinks between the kernel's LOOKUP and OPEN opens the file
+// created under the name since, as open(2), O_CREAT or not, must, or fails ENOENT once the name
+// is gone (issue #159): the OPEN answers ESTALE and the kernel walks the path again.
+func TestAnOpenOfAFileUnlinkedSinceItsLookupOpensTheNameAgain(t *testing.T) {
+	h := newMount(t, Config{})
+	other := *h
+	other.m, other.out, other.replies = New(Config{Volume: vol, Session: 8, Mount: 1, SlotLimit: 1 << 20}), Output{}, nil
+	for _, name := range []string{"f", "g"} {
+		ino, fh := other.create(meta.RootInode, name)
+		other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	}
+	var now core.Tick
+	hist := sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16)
+	k := sim.NewMount(func() core.Tick { return now }, hist)
+	h.kernel(k, -1)
+	var made uint64
+	opened := func(name string, recreate bool) sim.Op {
+		p := k.Process(0)
+		p.Open(name, 2)
+		h.kernel(k, 1)
+		other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte(name)}))
+		if recreate {
+			made, _ = other.create(meta.RootInode, name)
+		}
+		h.kernel(k, -1)
+		if p.Busy() {
+			t.Fatalf("the open of %s did not end", name)
+		}
+		ops := hist.Ops()
+		return ops[len(ops)-1]
+	}
+	if op := opened("f", true); op.Output[0] != 0 || op.Output[1] != made {
+		t.Fatalf("an open across another node's replacing of f answered errno %d inode %#x, want inode %#x", op.Output[0], op.Output[1], made)
+	}
+	if op := opened("g", false); op.Output[0] != uint64(ENOENT) {
+		t.Fatalf("an open across another node's unlink of g answered errno %d, want ENOENT", op.Output[0])
+	}
 }
 
 // A CREATE without O_EXCL whose name another node created first opens that file, as open(2)
@@ -347,4 +400,45 @@ func readAfterAWriteWhosePageLeftTheCache(t *testing.T, noPID, laterWrite bool) 
 	if !bytes.Equal(o.Data, want[:8]) {
 		t.Fatalf("a read after the node's write returned %x over it, want its %x", o.Data, want[:8])
 	}
+}
+
+// An open of a name another node replaces by rename twice, once in each walk's LOOKUP-to-OPEN
+// round trip, never finds the name absent, yet the kernel retries an ESTALE once only.
+func TestAnOpenAcrossTwoRenamesOverItsNameOpensTheFile(t *testing.T) {
+	t.Skip("owed by phase-6.md's **An OPEN may take an orphan not yet purged**")
+	h := newMount(t, Config{})
+	other := *h
+	other.m, other.out, other.replies = New(Config{Volume: vol, Session: 8, Mount: 1, SlotLimit: 1 << 20}), Output{}, nil
+	ino, fh := other.create(meta.RootInode, "f")
+	other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	var now core.Tick
+	hist := sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16)
+	k := sim.NewMount(func() core.Tick { return now }, hist)
+	h.kernel(k, -1)
+	replace := func() {
+		ino, fh := other.create(meta.RootInode, "tmp")
+		other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+		other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpRename, NodeID: meta.RootInode, Name: []byte("tmp"), NewDir: meta.RootInode, NewName: []byte("f")}))
+	}
+	p := k.Process(1)
+	p.Open("f", 0)
+	h.kernel(k, 1)
+	replace()
+	h.kernel(k, 2)
+	replace()
+	h.kernel(k, -1)
+	ops := hist.Ops()
+	if op := ops[len(ops)-1]; op.Output[0] != 0 {
+		t.Fatalf("an open of f, a name that always existed, answered errno %d", op.Output[0])
+	}
+}
+
+// An OPEN that reads attributes it cannot decode fails EIO, as a LOOKUP of an entry it cannot
+// decode does: the kernel would walk the path again on ESTALE and find the same value.
+func TestAnOpenOfAFileWhoseAttributesDoNotDecodeFailsEIO(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(h.m.key(nil, ino, meta.InodeAttr, nil), []byte("corrupt"))}})
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino}), EIO)
 }

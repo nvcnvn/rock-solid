@@ -118,8 +118,12 @@ func (m *Machine) create(o *op, out *Output) {
 			return
 		}
 		var a meta.Attr
-		if !o.got[0].ok || meta.DecodeAttr(o.got[0].v, &a) != nil || a.Nlink == 0 && m.opens(m.node(o.child)) == 0 {
-			m.fail(o, ENOENT, out)
+		if o.got[0].ok && meta.DecodeAttr(o.got[0].v, &a) != nil {
+			m.fail(o, EIO, out)
+			return
+		}
+		if !o.got[0].ok || a.Nlink == 0 && m.opens(m.node(o.child)) == 0 {
+			m.fail(o, ESTALE, out)
 			return
 		}
 		m.handOut(o, m.node(o.child), o.child, true, out)

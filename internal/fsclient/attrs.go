@@ -284,7 +284,10 @@ func (m *Machine) getattr(o *op, out *Output) {
 }
 
 // open answers with the owner's current attributes in the node, and without keep_cache when
-// they changed since the node's last open, so the kernel drops pages a change left in place.
+// they changed since the node's last open, so the kernel drops pages a change left in place. An
+// open of a file unlinked since the kernel looked it up answers ESTALE, on which the kernel walks
+// the path again (do_filp_open, fs/namei.c), so open(2) finds what the name holds now; one of
+// attributes that do not decode answers EIO, as the walk would find them again.
 func (m *Machine) open(o *op, out *Output) {
 	ino := o.req.NodeID
 	if o.step == 0 {
@@ -300,8 +303,12 @@ func (m *Machine) open(o *op, out *Output) {
 		return
 	}
 	n, ok := m.took(o, ino)
-	if !ok || m.unregistered(n) {
-		m.fail(o, ENOENT, out)
+	switch {
+	case !ok && o.got[0].ok:
+		m.fail(o, EIO, out)
+		return
+	case !ok || m.unregistered(n):
+		m.fail(o, ESTALE, out)
 		return
 	}
 	m.handOut(o, n, ino, false, out)

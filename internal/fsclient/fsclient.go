@@ -36,6 +36,7 @@ const (
 	ENODATA      fuseproto.Errno = 61
 	EPROTO       fuseproto.Errno = 71
 	EOPNOTSUPP   fuseproto.Errno = 95
+	ESTALE       fuseproto.Errno = 116
 )
 
 // oExcl and oTrunc are open(2)'s O_EXCL and O_TRUNC.

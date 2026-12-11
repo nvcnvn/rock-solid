@@ -187,7 +187,8 @@ func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
 // adoption that resumed its session counting for a read only if it listed the handle Lost; EIO or ENOENT on a file
 // unlinked since its open while the replicas may hold a fence its daemon has not taken, as its
 // owner may free the file while the daemon still serves it; and, for daemon 1, which runs no
-// setup, ENOENT from an open overlapping a gap of the name it opened; and ENOSPC from any call but
+// setup, ENOENT from an open overlapping a gap of the name it opened, or ESTALE where its walk
+// again met another gap, as the kernel walks once more only; and ENOSPC from any call but
 // an open or a write under a flush of its file refused since the handle's open or last report.
 func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	k, kind := pr.d.k, op.Input[0]&0xff
@@ -209,15 +210,21 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if (errno == int32(EIO) || errno == int32(ENOENT)) && r.freedUnder(pr, op) {
 		return true
 	}
-	if errno != int32(ENOENT) {
+	if errno != int32(ENOENT) && errno != int32(ESTALE) {
 		return false
 	}
 	if op.Input[0]&0xff != sim.FileOpen {
 		return false
 	}
+	need := 1
+	if errno == int32(ESTALE) {
+		need = 2
+	}
 	for _, g := range r.gaps[pr.name] {
 		if g[0] <= op.Complete && (g[1] == 0 || g[1] >= op.Invoke) {
-			return true
+			if need--; need == 0 {
+				return true
+			}
 		}
 	}
 	return false
