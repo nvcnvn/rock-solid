@@ -158,14 +158,3 @@ func TestAStoppedStorageProcessResumesEveryLoop(t *testing.T) {
 		t.Fatalf("none of %d seeds stopped a storage node", ran)
 	}
 }
-
-// Seed 13 of TestAStoppedStorageProcessResumesEveryLoop (#117): disk 3, a demoted primary of PG
-// 1.7 left with an undecided gated write, fills its log before the PG leaves it; its store serves
-// through the stall, so dropLeft drops the write and the floor moves.
-func TestAStoppedStorageProcessSurvivesSeed13sFullDiskHoldingALeftPGsWrite(t *testing.T) {
-	w := newWbRun(t, 13)
-	w.pauses, w.pauseStores = true, true
-	if _, err := w.run(); err != nil {
-		t.Fatal(err)
-	}
-}

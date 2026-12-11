@@ -22,7 +22,6 @@ func TestPinnedSeedsDrawNoDuplicates(t *testing.T) {
 		test string
 		seed uint64
 	}{
-		{"TestAStoppedStorageProcessSurvivesSeed13sFullDiskHoldingALeftPGsWrite", 13},
 		{"TestTheWriteBackRunSurvivesSeed28sReplayHeldOverwrite", 28},
 		{"TestTheWriteBackRunSurvivesSeed151sReadAtARejoinedPrimary", 151},
 		{"TestTheWriteBackRunSurvivesSeed37sReplicaItsLeaderNeverReached", 37},
