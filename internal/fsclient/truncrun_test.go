@@ -272,6 +272,12 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 				return
 			}
 		}
+		for o := max(w.off, off+uint64(len(data))); o < min(w.end, off+r.hist.Ops()[pr.op].Input[2]); o += 8 {
+			if !r.mayCut(w, o, cs) {
+				r.tg.err = r.inodeErrorf(ino, "client %d read %d bytes at %d of inode %#x, short of %d, which write %d covered, synced at %d before the open at %d", pr.client, len(data), off, ino, o, w.op, w.synced, pr.openAt)
+				return
+			}
+		}
 	}
 }
 
