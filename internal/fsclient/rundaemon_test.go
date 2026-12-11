@@ -586,15 +586,7 @@ func (d *daemon) renew(resumed bool) {
 	if left := d.h.Left(leaseGrantor, lease.Now(d.ctx)); left != 0 {
 		d.leaseEnd = d.ctx.Now + left
 	} else if d.leaseEnd != 0 {
-		at := now
-		// A pause since the last pass rebased the clocks, past leaseEnd if it came during the pause,
-		// and When then answers its first argument. The run's stops never speed CLOCK_BOOTTIME up,
-		// so leaseOut is no later than leaseEnd came, and When from it is exact unless the clocks
-		// changed twice since.
-		if t, ok := d.n.Clock().When(d.leaseOut, d.leaseEnd); ok && !resumed {
-			at = min(t, now)
-		}
-		r.lapses[d.k] = append(r.lapses[d.k], [2]core.Tick{at, 0})
+		r.lapses[d.k] = append(r.lapses[d.k], [2]core.Tick{lapseAt(d.n.Clock(), d.leaseOut, d.leaseEnd, now, resumed), 0})
 		d.leaseEnd = 0
 	}
 	switch {
@@ -622,6 +614,18 @@ func (d *daemon) renew(resumed bool) {
 		d.g.Resumed(&d.out)
 		d.resumed = d.g.m != nil
 	}
+}
+
+// lapseAt is when a lease ending at CLOCK_BOOTTIME leaseEnd ran out, found at real time now:
+// leaseOut is when leaseEnd came on the clocks as they ran at the last pass, now on a resume.
+// A pause since the last pass rebased the clocks, past leaseEnd if it came during the pause, and
+// When then answers its first argument. The run's stops never speed CLOCK_BOOTTIME up, so leaseOut
+// is no later than leaseEnd came, and When from it is exact unless the clocks changed twice since.
+func lapseAt(c *clock.Model, leaseOut, leaseEnd, now core.Tick, resumed bool) core.Tick {
+	if t, ok := c.When(leaseOut, leaseEnd); ok && !resumed {
+		return min(t, now)
+	}
+	return now
 }
 
 // leaseRuns ends client node k's lapse, if one is open, now that a daemon's lease runs again: at
