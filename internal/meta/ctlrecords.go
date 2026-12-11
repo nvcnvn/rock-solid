@@ -146,6 +146,8 @@ func (h *CtlHost) recordsDurable(ctx *core.Context, ver uint64, out *CtlHostOutp
 // taken once that record is durable; the first under a log the host holds no record against, or
 // only a fence of, is recorded heard and dropped, Raft sending again; one under another log, or
 // under none (0, or the group's ID, as a sender that tags no frames sends), is dropped and counted.
+// A frame from a voter the applied state holds fenced or deleted is dropped and answered with the
+// applied voter sets, on which that voter stops: its lost log came back, its disk reattached.
 func (h *CtlHost) heard(ctx *core.Context, ev *core.Event, out *CtlHostOutput) bool {
 	if ev.Msg.Len < kindAt {
 		return false
@@ -153,6 +155,10 @@ func (h *CtlHost) heard(ctx *core.Context, ev *core.Event, out *CtlHostOutput) b
 	log := le.Uint64(ev.Msg.Body[1:])
 	le.PutUint64(ev.Msg.Body[1:], h.group)
 	if log == 0 || log == h.group {
+		h.recs.Foreign++
+		return false
+	}
+	if h.answerHeld(ctx, ev, out) {
 		h.recs.Foreign++
 		return false
 	}
