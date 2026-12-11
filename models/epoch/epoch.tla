@@ -1225,14 +1225,19 @@ Peer(n, p) ==
     /\ \E J \in SUBSET PeerElig(n, p), P \in PeerPersists(n, p), U \in TornSets(n, p) :
          PeerOn(n, p, J, P, U)
 
-\* The members still to persist do so, as they could have at the decision:
-\* their logs and lists have not changed since.
-\* With ActivateWithoutFull, a member whose log is full is skipped.
+\* The members still to persist do so, as they could have at the decision.
+\* Their lists have not changed since, but a restart past a lost record may
+\* have taken the kept version from a member's log: an image member that no
+\* longer holds the image persists its entry instead, so a store past a lost
+\* record never persists an image entry decided before the loss.
+\* With ActivateWithoutFull, a member whose log is full is skipped; with
+\* FrozenImage, every image member persists the decision's image entry.
 Activate(n, p) ==
     LET k == IvAt(n, p)
         R == {d \in UpIn(p, k) : persIv[d][p] # k /\ ~(Bug("ActivateWithoutFull") /\ d \in full)}
         K == TheDec(n, p, k).kept
-        I == TheDec(n, p, k).ims
+        I == [c \in DOMAIN TheDec(n, p, k).ims |->
+                {d \in TheDec(n, p, k).ims[c] : IsImage(d, p, k, c, K[c]) \/ Bug("FrozenImage")}]
         lists == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Lists(d, c, K[c], I[c])]]
         se == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Settles(d, c, K[c], I[c])]]
     IN /\ Running(n)

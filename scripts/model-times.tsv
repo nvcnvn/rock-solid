@@ -55,6 +55,7 @@ epoch/ci-leases.cfg	389
 epoch/ci-lone-clean.cfg	43
 epoch/ci-lost.cfg	50
 epoch/ci-lost-fill-source.cfg	126
+epoch/ci-lost-image.cfg	527
 epoch/ci-lost-two-blocks.cfg	324
 epoch/ci-lone-clean-maint.cfg	25
 epoch/ci-maint-expiry.cfg	792
@@ -148,6 +149,7 @@ epoch/neg-fail-only-one.cfg	4
 epoch/neg-fence-on-arrival.cfg	253
 epoch/neg-forget-doubt.cfg	8
 epoch/neg-forget-image.cfg	107
+epoch/neg-frozen-image.cfg	208
 epoch/neg-fresh-grant-no-table-check.cfg	55
 epoch/neg-full-no-source.cfg	5
 epoch/neg-full-only-at-decision.cfg	4
