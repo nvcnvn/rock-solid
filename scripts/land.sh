@@ -5,7 +5,9 @@
 # getting-started) passed on it: by the jobs as well as the run's conclusion, as a skipped job passes
 # a run. A push filter it can't read stops it. A required run that
 # is missing, as when the push's new commits touched none of its paths, is dispatched on the branch
-# once. Then it fast-forwards main, which must be an ancestor, and pushes it.
+# once. A posix or getting-started run that failed on its first attempt is rerun once (retry.yml), and
+# land.sh waits up to 10 minutes for that rerun and counts its result. Then it fast-forwards main, which
+# must be an ancestor, and pushes it.
 #   scripts/land.sh [--check] <name>
 # --check waits and reports, and lands nothing.
 set -euo pipefail
@@ -76,15 +78,20 @@ jobs_of() {
 	return 1
 }
 runs() {
-	gh run list --commit "$sha" --limit 100 --json databaseId,workflowName,status,conclusion \
-		--jq 'group_by(.workflowName) | map(max_by(.databaseId)) | .[] | [.workflowName, .status, .conclusion, .databaseId] | @tsv'
+	gh run list --commit "$sha" --limit 100 --json databaseId,workflowName,status,conclusion,attempt \
+		--jq 'group_by(.workflowName) | map(max_by(.databaseId)) | .[] | [.workflowName, .status, .conclusion, .databaseId, .attempt] | @tsv'
 }
 # GitHub filters a new branch's push by the commits new to the repository, so a gate branch whose
 # commits were pushed before under another name starts no path-filtered workflow.
-dispatched=0
+dispatched=0 retrying=0
 while :; do
 	table=$(runs)
 	if awk -F'\t' 'NF && $2 != "completed" {found=1} END {exit !found}' <<<"$table"; then sleep 60; continue; fi
+	if ((retrying < 10)) && awk -F'\t' '($1 == "posix" || $1 == "getting-started") && $3 == "failure" && $5 == 1 {f=1} END {exit !f}' <<<"$table"; then
+		retrying=$((retrying + 1))
+		sleep 60
+		continue
+	fi
 	missing=
 	for w in "${required[@]}"; do
 		awk -F'\t' -v w="$w" '$1 == w {found=1} END {exit !found}' <<<"$table" || missing="$missing $w"
@@ -100,8 +107,11 @@ while :; do
 	dispatched=$((dispatched + 1))
 	sleep 60
 done
+awk -F'\t' '($1 == "posix" || $1 == "getting-started") && $3 == "success" && $5 > 1 {
+	print "land.sh: " $1 " run " $4 " failed on attempt 1 and passed its rerun: a runner flake, or a product bug that fails sometimes; see gh run view " $4 " --attempt 1 --log-failed"
+}' <<<"$table"
 # A failed job cancels the rest of a gate run (gh run cancel in gate.yml), which then reads as cancelled.
-table=$(while IFS=$'\t' read -r w s c id; do
+table=$(while IFS=$'\t' read -r w s c id _; do
 	[[ -n $w ]] || continue
 	[[ $c != cancelled ]] || ! jobs_of "$id" |
 		awk -F'\t' '$3 == "failure" || $3 == "timed_out" {f=1} END {exit !f}' || c=failure
