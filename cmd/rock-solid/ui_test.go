@@ -386,7 +386,7 @@ func TestPGScreen(t *testing.T) {
 		t.Errorf("no fixture's PG to render with a copy behind or down (%v), serving a mount (%v) or with a peering wait (%v)", behind, serves, waits)
 	}
 	body := screenFunc(t, "pgScreen")
-	for _, want := range []string{"x.mounts", `"up to date"`, `"behind"`, "pm.short", "x.sources", "x.now", "itemsOf(x)", "x.peering_waited_disks", "wd.log_full",
+	for _, want := range []string{"x.mounts", `"up to date"`, `"behind"`, "pm.short", `"behind by "`, "pm.lacking", "x.sources", "x.now", "itemsOf(x)", "x.peering_waited_disks", "wd.log_full",
 		"x.primary_has_no_address_for", `h("details"`, "Raw numbers", `"placement-groups-hash-chunks-into-buckets"`} {
 		if !strings.Contains(body, want) && !strings.Contains(screenFunc(t, "itemsOf"), want) {
 			t.Errorf("the PG screen lacks %s", want)

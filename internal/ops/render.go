@@ -780,6 +780,8 @@ func (st *Status) sourceText(p *PGStatus, m PGMember) string {
 		return "no: " + why + "; recovery reads only up members and those down for a full log"
 	case !p.Known:
 		return "unknown: no active primary's report says what it holds"
+	case m.Short && m.Lacking > 0:
+		return fmt.Sprintf("for what it holds: not of the %d chunk copies it lacks, which recovery writes to it", m.Lacking) + failing
 	case m.Short:
 		return "for what it holds: not of the copies it lacks, which recovery writes to it" + failing
 	}
