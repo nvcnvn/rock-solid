@@ -105,7 +105,7 @@ sanity)
 	addrs
 	on rs-rdma1 "
 		command -v csi-sanity >/dev/null || {
-			command -v go >/dev/null || { curl -fsSL https://go.dev/dl/go1.27.4.linux-arm64.tar.gz | tar -C /usr/local -xz; ln -sf /usr/local/go/bin/go /usr/local/bin/go; }
+			command -v go >/dev/null || { curl -fsSL https://go.dev/dl/go1.27.5.linux-arm64.tar.gz | tar -C /usr/local -xz; ln -sf /usr/local/go/bin/go /usr/local/bin/go; }
 			GOBIN=/usr/local/bin GOTOOLCHAIN=local go install github.com/kubernetes-csi/csi-test/v5/cmd/csi-sanity@${RS_CSI_TEST:-v5.6.0}
 		}
 		cd /root/csi; mkdir -p s
