@@ -237,7 +237,7 @@ func (r *fsRun) refusedUnder(k int, ino, off, end uint64, since, until core.Tick
 // word an fsync or close of a write's handle covered before the open is zero or short of what the
 // read asked for, unless a cut at or below it came while the write was in flight, its call's tick
 // included, or before the writer's node took it, by a truncate of its own process or the end of
-// its purge; a read that may have stopped short (mayStopShort) is checked only on what it returned.
+// its purge; a read that stopped short at a failed READ is checked only on what it returned.
 func (r *fsRun) checkRead(pr *runProc, off uint64) {
 	if r.tg.err != nil {
 		return
@@ -264,7 +264,7 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 		}
 	}
 	asked := off + r.hist.Ops()[pr.op].Input[2]
-	if r.mayStopShort(pr.op, pr.openAt) {
+	if r.hist.StoppedShort(pr.op) {
 		asked = 0
 	}
 	for _, w := range r.tg.byIno[ino] {
