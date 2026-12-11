@@ -345,3 +345,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-11T17:44:53Z	0289a5e8a6b1422a5a5399c0743988aad93d2e69	1073742640	45815	16	316.8	fail	TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost@42949673479
 2026-12-11T18:04:59Z	0289a5e8a6b1422a5a5399c0743988aad93d2e69	28	182800	6	635.3	fail	TestNoPGServesReadsFromTwoPrimaries@14003,TestRotAmongFaultsIsRepairedOrTrulyLost@5634,TestVoterReplacementRunsReplayFromTheirSeed@57008,TestAMountsHistoriesKeepTheirInvariantsWritingBack@4312
 2026-12-11T18:06:34Z	0289a5e8a6b1422a5a5399c0743988aad93d2e69	1073742656	22886	8	119.3	ok	-
+2026-12-11T18:40:37Z	0289a5e8a6b1422a5a5399c0743988aad93d2e69	30	183274	6	683.6	ok	-
