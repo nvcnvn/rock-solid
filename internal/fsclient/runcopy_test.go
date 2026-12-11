@@ -86,8 +86,8 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsCopying(t *testing.T) {
 // flushed it (issue #25), 987 resends a refused chunk write at a resume under the lease the node
 // has not ended yet (issue #43).
 func TestTheMountsAdoptionRunKeepsItsInvariantsCopyingOnTheirFoundSeeds(t *testing.T) {
-	runFound(t, []found{{7, plants{lossRead: true}}, {59, plants{lossRead: true}}, {987, plants{}}}, func(seed uint64, p plants) *fsRun {
-		r := newFSRun(t, seed, p)
+	runFound(t, []uint64{7, 59, 987}, func(seed uint64) *fsRun {
+		r := newFSRun(t, seed, plants{})
 		r.adopting, r.writeBack = true, true
 		r.copies()
 		return r

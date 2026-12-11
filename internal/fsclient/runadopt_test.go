@@ -308,8 +308,8 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsWritingBackOnTheirFoundSeeds(t *t
 // back old before the WRITE went out, a kernel race the daemon cannot see that the own-writes check
 // failed on (issue #151).
 func TestTheMountsAdoptionRunKeepsItsInvariantsOnTheirFoundSeeds(t *testing.T) {
-	runFound(t, []found{{400078, plants{}}, {1473, plants{}}, {10540, plants{}}, {276, plants{}}}, func(seed uint64, p plants) *fsRun {
-		r := newFSRun(t, seed, p)
+	runFound(t, []uint64{400078, 1473, 10540, 276}, func(seed uint64) *fsRun {
+		r := newFSRun(t, seed, plants{})
 		r.adopting = true
 		return r
 	})

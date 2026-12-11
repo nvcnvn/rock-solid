@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
@@ -594,4 +595,58 @@ func resentInOrder(t *testing.T, planted bool) {
 	if behind := len(g.m.behind) == 1 && g.m.behind[0].req.Opcode == fuseproto.OpRead; len(g.waiting) != 0 || behind == planted {
 		t.Fatalf("planted %v: %d held, %d READs behind the WRITE resent after them", planted, len(g.waiting), len(g.m.behind))
 	}
+}
+
+// A READ through a handle holding a loss fails with it rather than answering the bytes from
+// before the lost write, and the handle's next FSYNC still reports it: a process reading back what
+// it wrote must not take the old bytes as data.
+//  1. A process writes "before" and flushes, then writes "after" past the committed size.
+//  2. The daemon dies; its successor takes the handle as listed, Lost.
+//  3. The process reads the file through the handle, then fsyncs it.
+func TestAReadThroughAHandleHoldingALossFailsWithIt(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 6, []byte("after")))
+	h.successor(h.m.Handles(nil), nil)
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 11})
+	if errno, data := h.reply(u); errno != int32(EIO) {
+		t.Fatalf("a READ through a handle whose acknowledged write the crash lost answered errno %d, %q", errno, data)
+	}
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}), EIO)
+}
+
+// A READ whose handle's session the mount leaves while the READ flushes the file's buffered writes
+// fails EIO, as every request through a fenced handle does, rather than answering what the
+// chunks hold without those writes.
+//  1. A process writes "after", buffered under the grant.
+//  2. It reads the file: the READ flushes the buffer first, its chunk write unanswered.
+//  3. The mount takes session 8, fencing the handle; the take abandons the old chunk client, whose
+//     write answers StatusMissing.
+func TestAReadWhoseHandleIsFencedWhileItFlushesFails(t *testing.T) {
+	h := newMount(t, Config{Grants: granted(0, 2), WriteBack: 1 << 20})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("after")))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 5})
+	h.held = false
+	h.m.SetSession(8, &h.out)
+	h.chunksAbandoned()
+	h.serve()
+	if errno, data := h.reply(u); errno != int32(EIO) {
+		t.Fatalf("a READ through a handle fenced while it flushed answered errno %d, %q", errno, data)
+	}
+}
+
+// chunksAbandoned answers each held chunk call StatusMissing per chunk it spans, as a take's
+// abandoned chunk client completes its parts.
+func (h *mount) chunksAbandoned() {
+	for _, c := range h.chunks {
+		for off, end := c.Off, c.Off+c.len(); off < end; off = (off/core.ChunkSize + 1) * core.ChunkSize {
+			n := min(end, (off/core.ChunkSize+1)*core.ChunkSize) - off
+			h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: c.Token, Off: off, Len: uint32(n), Status: chunkstore.StatusMissing, Buf: core.NoBuf}, &h.out)
+		}
+	}
+	h.chunks = nil
 }

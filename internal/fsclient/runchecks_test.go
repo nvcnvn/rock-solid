@@ -517,22 +517,11 @@ func breaks(err error, inv string) (bool, error) {
 	return err != nil && strings.Contains(err.Error(), inv), err
 }
 
-// found is a run's found seed and the plant that puts its bug's fix back, none while the seed is
-// not yet re-found on the run as it is now.
-type found struct {
-	seed uint64
-	p    plants
-}
-
-// runFound runs each found seed with its bug's fix in place, which must pass, and with its plant,
-// which must fail, so the seed still reaches its bug.
-func runFound(t *testing.T, fs []found, run func(seed uint64, p plants) *fsRun) {
-	for _, f := range fs {
-		if err := run(f.seed, plants{}).run(); err != nil {
-			t.Errorf("seed %d: %v", f.seed, err)
-		}
-		if f.p != (plants{}) && run(f.seed, f.p).run() == nil {
-			t.Errorf("seed %d passes with its bug's fix planted back (%+v): it no longer reaches the bug", f.seed, f.p)
+// runFound runs each of a run's found seeds, which must keep its invariants.
+func runFound(t *testing.T, seeds []uint64, run func(seed uint64) *fsRun) {
+	for _, seed := range seeds {
+		if err := run(seed).run(); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
 		}
 	}
 }
