@@ -10,8 +10,9 @@
 # The change is the diff from the tip's merge base with main, or from its parent for a commit already
 # on main. --plan prints the steps and runs none. --merge fast-forwards the clean main checkout to the
 # tip once every step passes, then lints main. Each step's log and summary.md land in
-# $cache/gate/<branch>-<sha>/; a model whose tree a gate passed, recorded in $cache/gate-pass/, is
-# skipped. Every step holds one machine-wide lock, a model step once per configuration; wrap any other
+# $cache/gate/<branch>-<sha>/; a model whose tree a gate passed with the same scripts/models.sh, which pins
+# TLC and judges a negative, recorded in $cache/gate-pass/, is skipped, and a change to models.sh checks
+# every model. Every step holds one machine-wide lock, a model step once per configuration; wrap any other
 # heavy command the same way:
 #   lockf -k "${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/heavy.lock" <command>
 set -euo pipefail
@@ -52,6 +53,7 @@ eval "$(grep -E '^(protocol|exclude)=' scripts/model-gate.sh)"
 # The rule map names a model's plants by package; internal/node and the raft fork have none yet.
 models=$({
 	sed -n 's|^models/\([^/]*\)/.*|\1|p' <<<"$changed"
+	! grep -qx scripts/models.sh <<<"$changed" || ls models
 	for f in $(grep -E "$protocol" <<<"$changed" | grep -Ev "$exclude" || true); do
 		case $f in
 		(internal/node/*) echo sessions ;;
@@ -99,7 +101,7 @@ steps=()
 skips=()
 for m in $models; do
 	[ -d "models/$m" ] || continue
-	pass=$cache/gate-pass/$m-$(git rev-parse "$tip:models/$m")
+	pass=$cache/gate-pass/$m-$(git rev-parse "$tip:models/$m")-$(git rev-parse "$tip:scripts/models.sh")
 	if [ -f "$pass" ]; then
 		skips+=("models-$m|$(head -1 "$pass")")
 	else

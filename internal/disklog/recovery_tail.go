@@ -45,10 +45,12 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 	r.found = append(r.found, foundHeader{segment: seg, block: block, lsn: lsn, mark: mark})
 }
 
-// hole is a place a lane's scan read no record at, an unreadable block or a header that failed to
-// decode, which may hide a lost record: one of LSN lo to hi, between the lane's records around it.
+// hole is a place in segment seg a lane's scan read no record at, an unreadable block or a header
+// that failed to decode, which may hide a lost record: one of LSN lo to hi, between the lane's
+// records around it.
 type hole struct {
 	lane   int
+	seg    uint32
 	lo, hi uint64
 	used   bool
 }
@@ -162,6 +164,11 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			continue
 		}
 		seg := st.segs[len(st.segs)-1]
+		if slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg }) {
+			// The lane would resume over the hole hiding a lost record, which a replay before
+			// the next checkpoint must find again: it opens a new segment instead.
+			continue
+		}
 		c := cursor{segment: seg, seq: r.segs[seg].seq, next: 1}
 		for _, t := range st.tail {
 			if t.seg == seg && (t.lsn <= r.durable || r.marking(t)) {

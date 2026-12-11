@@ -26,6 +26,12 @@ expect 579776c "the voter model with internal/meta" "models-sessions models-vote
 expect bc531d7 "a Linux-only test of internal/driver/uring" "go-test seeds linux-test lint" \
 	"linux-test: .*--security-opt seccomp=unconfined .*golang:$(git show bc531d7:go.mod | sed -n "s/^toolchain go//p") go test -p 1 -parallel 4 -count=1 -timeout 30m [^ ]*/internal/driver/uring$"
 RS_GATE_NO_LINUX=1 expect bc531d7 "the same with RS_GATE_NO_LINUX=1" "go-test seeds lint" "^skip linux-test: by operator"
+# A change to scripts/models.sh checks every model, each keyed on its tree and models.sh.
+plan=$(scripts/gate-branch.sh --plan dae4f3bcd)
+for m in $(git ls-tree --name-only dae4f3bcd:models/ | while read -r m; do [ "$(git cat-file -t "dae4f3bcd:models/$m")" != tree ] || echo "$m"; done); do
+	grep -q "^run  models-$m: .*gate-pass/$m-$(git rev-parse "dae4f3bcd:models/$m")-$(git rev-parse dae4f3bcd:scripts/models.sh)\$" <<<"$plan" ||
+		{ echo "gate-branch-test: a change to scripts/models.sh: no models-$m keyed on models.sh in: $plan" >&2; exit 1; }
+done
 
 # The gate's model plan (scripts/gate-plan.sh) on this tree, with gh, systemctl and date stubbed:
 # gh lists the cached passes in $XDG_CACHE_HOME/passed, the runs in runs-<status>.json (gate runs in
@@ -85,6 +91,14 @@ for w in conform conform-explore; do
 done
 plan "Mac and sys2 up" "hosted rs-mac sys2"
 idle=$jobs
+# A tool failing inside keys fails the plan: a short or empty list of configurations would skip their checks.
+for t in ls sha256sum; do
+	mkdir -p "$XDG_CACHE_HOME/no-$t"
+	printf '#!/bin/sh\nexit 1\n' >"$XDG_CACHE_HOME/no-$t/$t"
+	chmod +x "$XDG_CACHE_HOME/no-$t/$t"
+	! env PATH="$XDG_CACHE_HOME/no-$t:$XDG_CACHE_HOME/bin:$PATH" EVENT=push SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r scripts/gate-plan.sh >/dev/null 2>&1 ||
+		{ echo "gate-branch-test: plan with $t failing: passed" >&2; exit 1; }
+done
 # Which way a change of the runners' load tips the self-hosted share is a property of the greedy packing over a
 # given set of times, which any row of scripts/model-times.tsv can flip (two rows did, 12-11): the comparisons of
 # self-hosted seconds plan a fixed tree of their own, 40 configurations of 290 s, 4 test jobs and 8 conform ones.

@@ -314,6 +314,7 @@ func (s *Store) pickVictims() (victims []uint32, snapshot bool) {
 const (
 	whyCandidate    = "candidate"
 	whyNotCleanable = "not cleanable"
+	whyHeld         = "held for a lost record or doubt mark"
 	whyVictim       = "victim of a pass"
 	whyFloor        = "held by the replay floor"
 	whyManifest     = "manifest piece"

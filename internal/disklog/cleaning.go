@@ -294,7 +294,7 @@ func copiesPerRecord(recordBlocks uint32) (per, header uint64) {
 	return 1, 1
 }
 
-// Cleanable reports whether the cleaner may take segment: used or quarantined, not the open segment of any lane,
+// Cleanable reports whether the cleaner may take segment: used or quarantined, not the open segment of any lane, with no chunk slot taken,
 // and holding no record past the replay points of the oldest manifest recovery may still load,
 // which replay reads before it applies anything. Before a segment header names a manifest,
 // nothing is.
@@ -307,18 +307,24 @@ func (l *Log) Cleanable(segment uint32) bool {
 			return false
 		}
 	}
-	if slices.ContainsFunc(l.markHolds, func(h markHold) bool { return h.segment == segment && l.ReplayFloor() < h.until }) {
+	if l.Held(segment) || int(segment) < len(l.slots.taken) && l.slots.taken[segment] != 0 {
 		return false
 	}
 	return l.usage[segment].Newest <= l.ReplayFloor() || l.cfg.Plants.CleanableIgnoresReplay
 }
 
-// markHold keeps a segment holding a record marked in doubt from the cleaner until the replay
-// floor reaches until, the first LSN of the log recovery resumed: only a checkpoint taken since
-// holds the doubt in the store's index, so until then the mark must stay readable.
+// markHold keeps a segment holding a record marked in doubt, or the hole of a lost record, from the
+// cleaner until the replay floor reaches until, the first LSN of the log recovery resumed: only a
+// checkpoint taken since holds the doubt or the loss in the store's index, so until then a replay
+// must find the mark or the hole again.
 type markHold struct {
 	segment uint32
 	until   uint64
+}
+
+// Held reports whether a lost record's hole or a doubt mark keeps segment from the cleaner and from slot writes until a checkpoint since the restart is named.
+func (l *Log) Held(segment uint32) bool {
+	return slices.ContainsFunc(l.markHolds, func(h markHold) bool { return h.segment == segment && l.ReplayFloor() < h.until })
 }
 
 // ReplayFloor is the LSN the oldest manifest recovery may still load replays after, 0 before a

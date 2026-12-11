@@ -130,5 +130,8 @@ func (f *ReplayFloor) lostText() string {
 	for i, p := range f.LostPGs {
 		names[i] = fmt.Sprintf("%d.%d", p.Pool, p.PG)
 	}
-	return s + fmt.Sprintf("PG %s answer peering as lost until each persists its next decision, which waits for another member of each interval the disk was up in and lists it for what it may lack\n", strings.Join(names, ", "))
+	if len(names) == 1 {
+		return s + fmt.Sprintf("PG %s answers peering as lost until it persists its next decision, which waits for another member of each interval the disk was up in and lists it for what it may lack\n", names[0])
+	}
+	return s + fmt.Sprintf("PGs %s answer peering as lost until each persists its next decision, which waits for another member of each interval the disk was up in and lists it for what it may lack\n", strings.Join(names, ", "))
 }

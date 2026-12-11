@@ -20,7 +20,7 @@ So other nodes see a file grow while it is written, at most 64 MiB behind, and a
 
 **Truncate to a smaller size.**
 
-1. One transaction commits the new size, `alloc_end` lowered to the new end, and a purge range from the new size to the old `alloc_end`, merged with any pending entry. `truncate` returns.
+1. One transaction commits the new size, `alloc_end` lowered to the new end, and a purge range from the new size to the old `alloc_end`, merged with any pending entry; under Tier 2 it commits only while the file's [append key](cache-coherence.md#cache-coherence-tiers) is free. `truncate` returns.
 2. Before running the entry, the purger asks the inode's [owner](metastore-keys.md#metastore-keys-and-transactions) to drain the file, and the owner asks each node that had it open, again every 100 ms (`ReclaimGap`) until it answers.
 3. A node draining the file flushes its buffer, holds its new writes and attribute changes, waits until every chunk write it sent under the older size has returned, and answers with a read of the attributes marked drained (`RegDrained`), taking the new size from it.
 4. The purger's first punch zeroes the rest of the new end's block, by a [merge](chunkstore.md#data-layer-chunkstore), and of its chunk; the others delete the whole chunks after it. Then it removes the entry.

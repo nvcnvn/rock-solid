@@ -253,12 +253,19 @@ func (r *Recovery) passMark(st *laneScan, seg, pos uint32, h *RecordHeader) {
 	st.pos = end
 }
 
-// heldMarks keeps the segments holding a mark past the manifest's replay floor from the cleaner
-// until a checkpoint taken after this restart. A slot segment a round in flight opened again, which
-// recovery frees, it lists as used and empty instead, so that no lane or slot takes it before then.
+// heldMarks keeps the segments holding a mark past the manifest's replay floor, or a hole replay
+// passed as a lost record, from the cleaner until a checkpoint taken after this restart: a replay
+// before then must find the mark or the hole again. A slot segment a round in flight opened again,
+// which recovery frees, it lists as used and empty instead, so that no lane or slot takes it before then.
 func (r *Recovery) heldMarks(l *Log) []markHold {
 	var held []markHold
-	for _, s := range r.markSegs {
+	segs := slices.Clone(r.markSegs)
+	for _, h := range r.holes {
+		if h.used {
+			segs = append(segs, h.seg)
+		}
+	}
+	for _, s := range segs {
 		held = append(held, markHold{segment: s, until: r.durable + 1})
 		if r.segs[s].state == segFree {
 			l.free[s/64] &^= 1 << (s % 64)
@@ -344,7 +351,7 @@ func (r *Recovery) dropSlotHeads() {
 func (r *Recovery) noHeader(s int, seg, pos uint32) {
 	lba := r.sb.LBA(seg, pos)
 	if slices.Contains(r.unread, lba) {
-		r.holes = append(r.holes, hole{lane: s, lo: r.lanes[s].lastLSN + 1, hi: openHole})
+		r.holes = append(r.holes, hole{lane: s, seg: seg, lo: r.lanes[s].lastLSN + 1, hi: openHole})
 		return
 	}
 	r.blanks = append(r.blanks, lba)
