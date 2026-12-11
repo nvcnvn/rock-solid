@@ -60,6 +60,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | `SeenAfterDrain` | None yet: phase 7's **A page of cut bytes outlives its drain** settles its rule first |
 | | `ReadsOwnWrites` | `fsclient`'s `invOwnWrites` |
 | | `NeverDeletesNewer`, `TruncatedBytesZero`, `ExtensionNeverExposes` (a truncate beside a recall) | The purge model's rows below |
+| | `NoRegrowOverPurge` | None yet: the truncate run's zero-word check excuses zeros any cut explains, so a size grown back over them passes it; **Cache modes under the seeded run** registers it |
 | Purge | `TruncatedBytesZero`, `ExtensionNeverExposes` | `fsclient`'s `invTruncCut` |
 | | `RerunSafe`, `NoChunkOfDeletedInode` | `meta`'s `invPurged`, over purgers that crash or lose their term mid-entry |
 | | `NeverDeletesNewer` | The byte-range oracle, and `invTruncCut` for a byte written under a truncate |

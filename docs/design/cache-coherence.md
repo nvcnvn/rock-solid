@@ -186,7 +186,7 @@ Configurations are in `models/recall` unless named otherwise; each `neg-` config
 | The inode owner fails over | Grace period; re-registration carries writes and mode | `NoStaleReadWriteShared` | `ci-failover`, `ci-raise` |
 | An appender fenced between store and commit, or appends racing | Append key; store before the size | `AppendsKept`, `NoAppendZeros` | `ci-append`, `ci-append-fence` |
 | A truncate, its drain and its purge beside a mode switch | The flush shared; step 2 never held; no drop on a revalidating file; a recall's extension waits for the purge | `NoStaleReadWriteShared`, `SeenAfterDrain`, `NeverDeletesNewer`, `ExtensionNeverExposes` | `ci-drain-zero`, `ci-drain-tail`, `deep-drain`, `deep-drain-tail` and the other `deep-drain-` configurations |
-| A drain ask sent again, or arriving after its purge | A cut only while the purge entry is pending | `TruncatedBytesZero` | `ci-drain-resend`, `deep-drain-resend` |
+| A drain ask sent again, or arriving after its purge | A cut only while the purge entry the answer's state holds is pending | `TruncatedBytesZero`, `NoRegrowOverPurge` | `ci-drain-resend`, `deep-drain-resend` |
 | An append beside a truncate | The take waits for the purge; the truncate waits for the append key | `NeverDeletesNewer`, `AppendLive`, `AppendsKept` | `ci-drain-append`, `deep-drain-append` |
 | A mapped page of a write-shared file | Change counter at each attribute fetch | `MappedFresh` | `ci-mapped` |
 | Daemons of an older release during an upgrade | Finalize waits; full recall at the raise | `NoStaleReadWriteShared` | `ci-raise`, `ci-raise-lapse`, `deep-raise-lapse` |
