@@ -114,3 +114,25 @@ func TestABatchWaitingForItsOwnersPoolShowsAsItsPoolWait(t *testing.T) {
 		t.Fatalf("once the pool has room the owner's pool wait is %+v, and %d batches are durable", w, sh.durable)
 	}
 }
+
+// TestRoundFullOwnerPoolDelaysBatches leaves the owner's pool room for two producer batches'
+// copies: the batches that find it full wait for rounds to free it, which shows in the latency
+// and in the owner's trace, none fails, and every proposal becomes durable.
+func TestRoundFullOwnerPoolDelaysBatches(t *testing.T) {
+	const n = 8
+	free := newRoundRig(t, 1, n, 16, 1000, 20, 0)
+	free.run(t)
+	p50, _, _ := checkRounds(t, free, n)
+	r := newRoundRig(t, 1, n, 16, 1000, 20, 0)
+	pool := r.pools[n].(*sim.Pool)
+	if _, err := pool.Alloc(pool.Available() - 32*core.BlockSize); err != nil {
+		t.Fatal(err)
+	}
+	r.run(t)
+	if full, _, _ := checkRounds(t, r, n); full < 3*p50/2 {
+		t.Fatalf("p50 %d µs with the owner's pool nearly full, %d µs with room", full, p50)
+	}
+	if waits, none := poolWaits(r), poolWaits(free); waits == 0 || none != 0 {
+		t.Fatalf("%d batches traced waiting for the nearly full pool, %d for the free one", waits, none)
+	}
+}

@@ -90,7 +90,6 @@ var owed = map[string]bool{
 	"TestResentFSOpsReturnTheirFirstFinalResult":                            true,
 	"TestRotAmongFaultsIsRepairedOrTrulyLost":                               true,
 	"TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost":                    true,
-	"TestRoundsKeepTheirRules":                                              true,
 	"TestShardsOnTheRoundDriverCheckpointCompactAndRecover":                 true,
 	"TestShardsOnTheRoundDriverRetainAtMostTheirShare":                      true,
 	"TestSlotRoundsKeepTheTraceRules":                                       true,
