@@ -199,6 +199,7 @@ jobs:
           [ "$base" != "$(git rev-parse HEAD)" ] || base=HEAD^
           changed=$(git -c core.quotepath=off diff --no-renames --name-only "$base" HEAD)
           echo "$changed" >"$RUNNER_TEMP/changed"
+          git diff -U0 "$base" HEAD -- scripts/seeds.sh >"$RUNNER_TEMP/seeds.diff"
           code=false
           while read -r f; do
             case $f in
@@ -236,6 +237,7 @@ jobs:
           MAC_RUNNERS: ${{ vars.MAC_RUNNERS }}
           CONFORM: ${{ steps.conform.outputs.conform }}
           CHANGED_FILE: ${{ runner.temp }}/changed
+          SEEDS_DIFF: ${{ runner.temp }}/seeds.diff
         run: |
           tests=$(scripts/gate-plan.sh --tests)
           echo "tests=$tests" >>"$GITHUB_OUTPUT"

@@ -68,26 +68,38 @@ keys() {
 # files changed: a .go file in its directory, a file under its testdata, or one it or its tests embed; or when a
 # changed path is under one its own files name by a "../" literal or a filepath.Join of ".." elements, a glob by its
 # directory (cmd/rock-solid's tests read docs/operator and blogs, internal/ops's docs/design); one naming the
-# repository's root reads the seeded packages' .go files, as internal/sim/seeds's tests parse them. Every package
-# is reached when the change touches go.mod or go.sum, seeds.sh, gate.yml or this script, a .go file outside every
-# package, a file under internal/, cmd/, tools/ or third_party/ that no package embeds or keeps in its testdata, or
-# any other path not under docs/, blogs/, models/, scripts/, charts/ or .github/ and not a root .md file (go.work, a
-# name git quotes); when a seeded package has no test binary; and when CHANGED_FILE is unset or empty or go list fails.
+# repository's root reads the seeded packages' .go files, as internal/sim/seeds's tests parse them. A line of
+# scripts/seeds.sh's list that the change adds or removes, in SEEDS_DIFF (git diff -U0 of scripts/seeds.sh), reaches
+# its own package. Every package is reached when the change touches go.mod or go.sum, gate.yml or this script, a line
+# of seeds.sh off its list or seeds.sh with no SEEDS_DIFF, a .go file outside every package, a file under internal/,
+# cmd/, tools/ or third_party/ that no package embeds or keeps in its testdata, or any other path not under docs/,
+# blogs/, models/, scripts/, charts/ or .github/ and not a root .md file (go.work, a name git quotes); when a seeded
+# package has no test binary; and when CHANGED_FILE is unset or empty or go list fails.
 reached() {
-	local changed reads lists seeded
+	local changed list reads lists seeded own=
 	changed=$(cat "${CHANGED_FILE:-/dev/null}" 2>/dev/null) || true
-	if [ -z "$changed" ] || grep -qxE 'go\.(mod|sum)|scripts/seeds\.sh|scripts/gate-plan\.sh|\.github/workflows/gate\.yml' <<<"$changed"; then
+	if [ -z "$changed" ] || grep -qxE 'go\.(mod|sum)|scripts/gate-plan\.sh|\.github/workflows/gate\.yml' <<<"$changed"; then
 		echo all
 		return
 	fi
-	seeded=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $1 }' | sort -u)
+	list=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh)
+	seeded=$(awk 'NF == 3 { print $1 }' <<<"$list" | sort -u)
+	if grep -qx scripts/seeds.sh <<<"$changed"; then
+		own=$(grep -v -e '^+++ ' -e '^--- ' "${SEEDS_DIFF:-/dev/null}" 2>/dev/null | grep '^[-+]' |
+			list=$list awk 'BEGIN { n = split(ENVIRON["list"], l, "\n"); for (i = 1; i <= n; i++) on[l[i]] = 1 }
+				/^[-+][^ \t]+ Test[^ \t]* [0-9]+$/ && (/^-/ || substr($0, 2) in on) { print substr($1, 2); next } { print "ALL" }')
+		if [ -z "$own" ] || grep -qx ALL <<<"$own"; then
+			echo all
+			return
+		fi
+	fi
 	lists=$(GOOS=linux go list -json -deps -test ./...) || { echo all; return; }
 	reads=$(jq -r --arg root "$PWD/" 'select((.Dir // "" | startswith($root)) and (.ImportPath | test(" |\\.test$") | not)) | .Dir | ltrimstr($root)' <<<"$lists" |
 		sort -u | while read -r p; do
 			cat "$p"/*.go 2>/dev/null | grep -oE '"\.\./[^"]*"|filepath\.Join\("\.\."(, "\.\.")*, "[^"]+"' |
 				sed -E 's/^filepath\.Join\(//; s/", "/\//g; s/"//g' | sed "s|^|$p\t$p/|" || true
 		done | jq -Rn '[inputs | select(. != "") | split("\t") | {dir: .[0], path: .[1]}]')
-	jq -rn --arg mod "$(go list -m)/" --arg root "$PWD/" --arg changed "$changed" --arg seeded "$seeded" --argjson reads "$reads" '
+	jq -rn --arg mod "$(go list -m)/" --arg root "$PWD/" --arg changed "$changed" --arg seeded "$seeded" --arg own "$own" --argjson reads "$reads" '
 		def norm: reduce (split("/")[]) as $s ([]; if $s == ".." then .[:-1] elif $s == "." or $s == "" then . else . + [$s] end) | join("/");
 		[inputs] as $all
 		| [$all[] | select((.Dir // "" | startswith($root)) and (.ImportPath | test(" |\\.test$") | not))
@@ -103,10 +115,12 @@ reached() {
 			  else "ALL" end] as $direct
 		| [$all[] | select(.ImportPath | endswith(".test")) | {key: (.ImportPath | rtrimstr(".test")), value: [.Deps[] | sub(" .*"; "")]}]
 		| group_by(.key) | map({key: .[0].key, value: (map(.value[]) + [.[0].key])}) | from_entries as $deps
+		| ($own | split("\n") | map(select(. != ""))) as $owns
 		| if any($direct[]; . == "ALL") or any($seeded | split("\n")[] | select(. != ""); $deps[$mod + .] == null) then "all"
 		  else ($changed | split("\n") | map(select(. != ""))) as $files
 			| $deps | keys[] | select(startswith($mod)) | ltrimstr($mod) | . as $s
 			| select(any($deps[$mod + $s][]; . as $d | any($direct[]; . == $d))
+				or any($owns[]; . == $s)
 				or any($reads[] | select(.dir == $s) | .path | norm | sub("/[^/]*[*?\\[].*$"; ""); . as $r
 					| if $r == "" then any($files[]; endswith(".go") and ((split("/") | .[:-1] | join("/")) as $d | $seeded | split("\n") | any(. == $d)))
 					  else any($files[]; . == $r or startswith($r + "/")) end))

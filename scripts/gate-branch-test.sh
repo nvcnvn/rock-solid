@@ -208,6 +208,15 @@ got=$(env PATH="$XDG_CACHE_HOME/notest:$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC
 	CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '[.[].units | split("\n")[] | split(" ")[0]] | unique | join(" ")')
 [[ " $got " == *" internal/sim/toy "* ]] ||
 	{ echo "gate-branch-test: --seeds, a seeded package left with no test file: packages \"$got\" lack internal/sim/toy" >&2; exit 1; }
+# A line of seeds.sh's list that the change adds or removes reaches its own package; any other line of it, or no
+# SEEDS_DIFF, every package.
+printf '%s\n' '--- a/scripts/seeds.sh' '+++ b/scripts/seeds.sh' '@@ -3 +3 @@' "-$(grep -m1 '^internal/lease ' scripts/seeds.sh | sed 's/[0-9]*$/1/')" \
+	"+$(grep -m1 '^internal/lease ' scripts/seeds.sh)" '@@ -9,0 +10 @@' '-internal/gone TestGone 5' >"$XDG_CACHE_HOME/seeds.diff"
+SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "two lines of seeds.sh's list" "internal/lease" scripts/seeds.sh
+echo '+GOMEMLIMIT=${GOMEMLIMIT:-2GiB}' >>"$XDG_CACHE_HOME/seeds.diff"
+SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "a line of seeds.sh off its list" all scripts/seeds.sh
+printf '%s\n' '@@ -3 +3 @@' '+internal/lease TestNotInTheList 5' >"$XDG_CACHE_HOME/seeds.diff"
+SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "an added line that is not the list's" all scripts/seeds.sh
 # --tests: the test jobs holding a package the change reaches, every one on a change reached() can't classify;
 # rest when scripts/raft-tests.sh, which its job runs, changes. --rest and the named jobs are go list's packages once.
 testplan() {
