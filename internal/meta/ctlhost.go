@@ -824,7 +824,9 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 			err = h.disk.Replayed(&ev)
 		case disklog.Recovered:
 			var log *disklog.Log
-			if log, err = h.rec.Log(ctx); err == nil && uint64(h.cfg.Tree.MaxPiece) > log.MaxBlobBytes() {
+			if lsn := h.rec.Lost(); lsn != 0 {
+				err = &disklog.CorruptError{LSN: lsn}
+			} else if log, err = h.rec.Log(ctx); err == nil && uint64(h.cfg.Tree.MaxPiece) > log.MaxBlobBytes() {
 				err = lsm.ErrBadConfig
 			} else if err == nil {
 				h.disk.Recovered(log)
