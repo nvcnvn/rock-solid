@@ -157,9 +157,10 @@ recall/neg-append-no-key	open	Write-shared I/O
 recall/neg-append-over-purge	open	Write-shared I/O
 recall/neg-append-size-first	open	Write-shared I/O
 recall/neg-attr-past-lease	fsclient.attrPastLease	TestPlantedLeaseBugsFailTheLapseRun
+recall/neg-drain-decide-at-take	open	Cache modes under the seeded run
 recall/neg-drain-holds-drop	open	Recalls at the daemon
 recall/neg-drain-inval-again	open	Recalls at the daemon
-recall/neg-drain-late-ask	open	A late drain ask cuts no write
+recall/neg-drain-late-ask	fsclient.lateAskCuts	TestPlantedTruncateBugsFailTheTruncateRun
 recall/neg-drain-no-drop	open	Recalls at the daemon
 recall/neg-evict-at-once	open	Cache modes under the seeded run
 recall/neg-grace-by-time	open	Cache modes under the seeded run
