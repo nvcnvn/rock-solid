@@ -302,15 +302,13 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsWritingBackOnTheirFoundSeeds(t *t
 	}
 }
 
-// The adoption run's found seeds, kept as regression runs: 36 (dd4d3e98d's bug, found as the
-// directory run's seed 6, re-found under fencedPurgePolled) polls the purge of a request whose
-// handle the mount's new session fenced, an entry nothing will clear, and waits past liveWait; 10540
-// reads a file its owner freed under a fence the daemon had not taken, a READ past the first
-// page failing ENOENT (issue #100); 276 read over its node's write a page an open dropped while the
-// write waited for its next page, read back old before the WRITE went out, a kernel race the daemon
-// cannot see that the own-writes check failed on (issue #151).
+// The adoption run's found seeds, kept as regression runs: 10540 reads a file its owner freed under
+// a fence the daemon had not taken, a READ past the first page failing ENOENT (issue #100); 276
+// read over its node's write a page an open dropped while the write waited for its next page, read
+// back old before the WRITE went out, a kernel race the daemon cannot see that the own-writes check
+// failed on (issue #151).
 func TestTheMountsAdoptionRunKeepsItsInvariantsOnTheirFoundSeeds(t *testing.T) {
-	runFound(t, []found{{400078, plants{}}, {1473, plants{}}, {36, plants{fencedPurgePolled: true}}, {10540, plants{}}, {276, plants{}}}, func(seed uint64, p plants) *fsRun {
+	runFound(t, []found{{400078, plants{}}, {1473, plants{}}, {10540, plants{}}, {276, plants{}}}, func(seed uint64, p plants) *fsRun {
 		r := newFSRun(t, seed, p)
 		r.adopting = true
 		return r

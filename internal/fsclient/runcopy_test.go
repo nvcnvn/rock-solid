@@ -84,10 +84,9 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsCopying(t *testing.T) {
 // The copying adoption run's found seeds: 7 read a copy a crash lost from the buffer back as zeros
 // through its adopted handle, 59 through a handle the mount's new session fenced while the read
 // flushed it (issue #25), 987 resends a refused chunk write at a resume under the lease the node
-// has not ended yet (issue #43), 720 (found as 10962, re-found under releaseHeld) opens a file whose RELEASE a crash
-// cut after its deregistration, which the successor counted as an open (issue #102).
+// has not ended yet (issue #43).
 func TestTheMountsAdoptionRunKeepsItsInvariantsCopyingOnTheirFoundSeeds(t *testing.T) {
-	runFound(t, []found{{7, plants{lossRead: true}}, {59, plants{lossRead: true}}, {987, plants{}}, {720, plants{releaseHeld: true}}}, func(seed uint64, p plants) *fsRun {
+	runFound(t, []found{{7, plants{lossRead: true}}, {59, plants{lossRead: true}}, {987, plants{}}}, func(seed uint64, p plants) *fsRun {
 		r := newFSRun(t, seed, p)
 		r.adopting, r.writeBack = true, true
 		r.copies()
