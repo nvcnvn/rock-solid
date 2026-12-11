@@ -722,43 +722,17 @@ func TestADroppedAnswerFailsTheLockRun(t *testing.T) {
 	}
 }
 
-// Seeds of the lock run that once failed, each with the plant that puts its bug's fix back, which
-// must fail it, so it still reaches its bug. 173 (found as 474, re-found under leftKeysTaken): a
-// lock request read the keys under a session the node then left, and took its old session's key
-// for the new one's, so the next lock was granted with no key. Mixed 24407 (found as 89 on the
-// plain run, re-found under stateAtGrant): a daemon died with a Lock Txn in flight for a file its
-// state did not list, as the state was written again only once a lock was granted, so its
-// successor never settled the key the Txn put. 413, 834 (found as 1308, 1737, re-found under
-// unlockRefused): a successor of a session fenced unknown to it answered an unlock EAGAIN, as the
-// key its other owners needed was taken, and kept the lock as left once it learnt. Mixed 1650 and
-// 2851 (found as 1239, re-found under downgradeRefused): a successor refused a downgrade for a key
-// the fence freed, keeping a lock no process holds.
+// The lock run's found seeds, kept as sweep inputs: each must keep the run's invariants. The
+// scripted tests named in phase-6-testing.md's found-seeds item are their bugs' regression tests.
 func TestTheLockRunsFoundSeeds(t *testing.T) {
-	mixed := func(seed uint64, p plants) *lockRun {
-		r := newMixedLockRun(t, seed)
-		r.plant = p
-		for _, n := range r.nodes {
-			n.h.m.plant = p
+	for _, seed := range []uint64{173, 413, 834} {
+		if err := newLockRun(t, seed, plants{}).runLocks(); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
 		}
-		return r
 	}
-	for _, c := range []struct {
-		seed uint64
-		p    plants
-		run  func(seed uint64, p plants) *lockRun
-	}{
-		{173, plants{leftKeysTaken: true}, nil}, {24407, plants{stateAtGrant: true}, mixed}, {413, plants{unlockRefused: true}, nil}, {834, plants{unlockRefused: true}, nil},
-		{1650, plants{downgradeRefused: true}, mixed}, {2851, plants{downgradeRefused: true}, mixed},
-	} {
-		run := c.run
-		if run == nil {
-			run = func(seed uint64, p plants) *lockRun { return newLockRun(t, seed, p) }
-		}
-		if err := run(c.seed, plants{}).runLocks(); err != nil {
-			t.Errorf("seed %d: %v", c.seed, err)
-		}
-		if c.p != (plants{}) && run(c.seed, c.p).runLocks() == nil {
-			t.Errorf("seed %d passes with its bug's fix planted back (%+v): it no longer reaches the bug", c.seed, c.p)
+	for _, seed := range []uint64{24407, 1650, 2851} {
+		if err := newMixedLockRun(t, seed).runLocks(); err != nil {
+			t.Errorf("mixed seed %d: %v", seed, err)
 		}
 	}
 }
