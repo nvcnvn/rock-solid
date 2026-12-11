@@ -81,7 +81,7 @@ func (g *truncGhost) watch(ino uint64) {
 // purge entry that appeared, or whose start moved down, as a truncate's does, whether or not the
 // size went down, since a truncate also cuts the bytes its node wrote but had not committed; and
 // the end of its purge. It checks each larger size: after a cut, only a write or truncate that
-// had not returned before it may grow the file past the cut.
+// had not returned before it may grow the file past the cut, and not past a purge still pending.
 func (r *fsRun) observe() {
 	s := r.current()
 	if s == nil {
@@ -106,6 +106,9 @@ func (r *fsRun) observe() {
 		was, seen := g.size[ino]
 		start, had := g.start[ino], g.pending[ino]
 		g.size[ino], g.pending[ino], g.start[ino] = a.Size, pending, p.Start
+		if pending && a.Size > p.Start && g.err == nil {
+			g.err = r.inodeErrorf(ino, "inode %#x's size %d at %d passes its pending purge from %d", ino, a.Size, now, p.Start)
+		}
 		cs := g.cuts[ino]
 		if pending && (!had || p.Start < start) {
 			g.truncates++
@@ -375,7 +378,7 @@ func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 // read in a handle opened after a truncate the state applied finds a word the other node wrote
 // before it at or past its size, none finds zero where a write an fsync covered stood, with none
 // failing between, unless a truncate could cut it, and after a truncate the size grows only by
-// what writes and truncates since reach, nor does the size an fsync or close returning 0 leaves
+// what writes and truncates since reach, never past a pending purge's start, nor does the size an fsync or close returning 0 leaves
 // fall short of a write it covered, the daemons taking some drain asks again once their purge
 // ran. Once faults heal, each purge ends within purgeWait of its
 // last cut, and a call that may wait for a purge is timed from its end. Writing back, devices

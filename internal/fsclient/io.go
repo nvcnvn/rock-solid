@@ -70,11 +70,20 @@ func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
 // purged takes what purge read: whether the file has no purge pending. A fenced request's answer
 // is taken as pending, so that its poll fails it EIO: its node may be gone.
 func (m *Machine) purged(o *op, n *node) bool {
-	if o.got[3].ok || m.fenced(&o.req) && !m.plant.fencedPurgePolled {
+	if o.got[3].ok && !m.plant.extendOverPurge || m.fenced(&o.req) && !m.plant.fencedPurgePolled {
 		return false
 	}
 	n.cleared = max(n.cleared, o.purgeAt+1)
 	return true
+}
+
+// extend builds o's Txn replacing ino's attributes a with b: Extend when b's size is larger,
+// SetAttr under extendOverPurge or otherwise.
+func (m *Machine) extend(o *op, ino uint64, a, b *meta.Attr) error {
+	if b.Size > a.Size && !m.plant.extendOverPurge {
+		return o.fs.Extend(ino, a, b)
+	}
+	return o.fs.SetAttr(ino, a, b, nil)
 }
 
 // errnoOf is a failed chunk write's errno: ENOSPC for space, EIO otherwise.
@@ -556,11 +565,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		b.Mtime = meta.Mtime(a.Mtime, n.lastWrite, 0)
 		b.Ctime = max(a.Ctime, b.Mtime)
 		o.attr, o.wtime, o.step = b, n.lastWrite, 3
-		if b.Size > a.Size {
-			m.build(o, o.fs.Extend(ino, &a, &b), out)
-			return
-		}
-		m.build(o, o.fs.SetAttr(ino, &a, &b, nil), out)
+		m.build(o, m.extend(o, ino, &a, &b), out)
 	case -1:
 		if o.replayed && o.req.Unique&fuseproto.UniqueResend != 0 {
 			m.rerun(o, EIO, out)

@@ -436,10 +436,8 @@ func (m *Machine) setattr(o *op, out *Output) {
 			m.build(o, o.fs.SetDirAttr(ino, n.parent, o.now, f...), out)
 		case resize && b.Size < shown(n).Size:
 			m.build(o, o.fs.Truncate(ino, &a, &b, pending), out)
-		case resize && b.Size > a.Size:
-			m.build(o, o.fs.Extend(ino, &a, &b), out)
 		default:
-			m.build(o, o.fs.SetAttr(ino, &a, &b, nil), out)
+			m.build(o, m.extend(o, ino, &a, &b), out)
 		}
 	case -1:
 		cut := s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == s.Size && s.Size < shown(n).Size
