@@ -15,8 +15,11 @@ valid. It never asserts which path the code took.
 
 1. **Replay.** The simulator is deterministic: the commit and the seed replay the run exactly. Record its events with the run's
    dump or the replay debugger (`rock-solid debug`), at the commit where it failed.
-2. **Shrink.** Most of the thousands of events don't matter. Find the few that do: drop events or groups of them while the
-   invariant still breaks (by hand today; a trace shrinker is queued). What remains, often 5 to 15 events, is the scenario.
+2. **Slice.** Most of the thousands of events don't matter. An invariant that names its facts (the inode, sizes, daemons and times,
+   in a `sim.Facts` beside its error, as `truncGhost.facts` does for the truncate run) prints after its message the steps of the
+   run's `sim.Tape` those facts name; the failure itself is the last step. If the invariant names no facts yet, give it some where
+   it fails rather than cutting the run by hand. Dropping events and re-running doesn't work: a dropped event reshuffles every
+   later random draw. What remains, often 3 to 15 steps, is the scenario; check it is a sequence the protocol allows.
 3. **Name it.** Say the scenario in the system's own terms, one line per step: "write 128 bytes; another node truncates to 0 and
    the purge runs; the FLUSH's size commit fails its check and the lease runs out; the mount takes its next session". That list
    is the test's doc comment and the order of its code.
