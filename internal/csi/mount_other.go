@@ -2,7 +2,10 @@
 
 package csi
 
-import "errors"
+import (
+	"errors"
+	"os/exec"
+)
 
 // HostFS is NodeFS on the host's mount table, which only Linux has here.
 type HostFS struct{}
@@ -26,3 +29,6 @@ func (HostFS) Unbind(string) error { return errLinux }
 
 // Group fails off Linux.
 func (HostFS) Group(string, int) error { return errLinux }
+
+// startDaemon starts cmd's daemon.
+func startDaemon(cmd *exec.Cmd) error { return cmd.Start() }
