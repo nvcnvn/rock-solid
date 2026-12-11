@@ -77,8 +77,11 @@ func (s *Store) Newest(pool core.PoolID, c core.ChunkID) uint64 {
 	return ch.Version
 }
 
-// Whole is the newest version of chunk c of pool the disk holds whole, mapped or gated.
+// Whole is the newest version of chunk c of pool the disk holds whole, mapped or gated: none for a chunk logged after a lost record while its PG is lost, which peering reports whole at no version.
 func (s *Store) Whole(pool core.PoolID, c core.ChunkID) uint64 {
+	if s.lostAfter(pool, c) {
+		return 0
+	}
 	var ch Chunk
 	if s.ix != nil {
 		ch, _ = s.ix.Chunk(pool, c)
@@ -89,4 +92,17 @@ func (s *Store) Whole(pool core.PoolID, c core.ChunkID) uint64 {
 	}
 	whole, _ := s.gatedHeld(&s.chunks[ci], ch.Whole, ch.Version)
 	return whole
+}
+
+func (s *Store) lostAfter(pool core.PoolID, c core.ChunkID) bool {
+	const finest = 1 << 31
+	if len(s.lost.after) == 0 || !s.LostPG(pool, core.PGIndexOf(c.Hash(), finest), finest) {
+		return false
+	}
+	for i := range s.lost.after {
+		if e := &s.lost.after[i]; e.Pool == pool && e.Chunk == c {
+			return true
+		}
+	}
+	return false
 }
