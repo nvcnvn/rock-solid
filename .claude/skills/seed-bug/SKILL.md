@@ -37,10 +37,10 @@ valid. It never asserts which path the code took.
 
 - If a later change makes the sequence impossible (the system can no longer reach that state), the test still holds as long as
   its input is a valid state; when it no longer is, delete the test with the reason in the commit.
-- A found seed that no longer reaches its bug is not a failure of the change that moved it. Found seeds stay as sweep inputs;
-  whether one still reaches its bug is never a gate rule. Some older found-seed tables still check their plant in the gate
-  (phase-6-testing item "The fsclient found seeds reach their bugs again"); when one blocks a change, script that seed's bug as
-  above and drop the seed from the table, rather than hunting for a new seed.
+- A found seed that no longer reaches its bug is not a failure of the change that moved it. Found seeds stay in their runs'
+  found-seed lists as inputs whose invariants must hold, with no plant; whether one still reaches its bug is never a gate
+  rule. A plant kept only to show a found seed reaches its bug goes once its bug is scripted. phase-6-testing's item "The
+  fsclient found seeds' bugs are scripted tests" maps each found seed to its scripted test.
 
 ## Not this skill
 
