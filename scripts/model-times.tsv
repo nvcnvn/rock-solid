@@ -99,7 +99,9 @@ epoch/ci-resend-fence-trim-in2.cfg	270
 epoch/ci-resend-held.cfg	1406
 epoch/ci-resend-recovered.cfg	860
 epoch/ci-resend-recovered-late.cfg	610
-epoch/ci-resend-trim.cfg	1246
+epoch/ci-resend-trim.cfg	411
+epoch/ci-resend-trim-after2.cfg	101
+epoch/ci-resend-trim-in2.cfg	158
 epoch/ci-resend.cfg	1125
 epoch/ci-restarts-at1.cfg	1385
 epoch/ci-restarts-at2-maint.cfg	893

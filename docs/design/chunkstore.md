@@ -69,7 +69,7 @@ sequenceDiagram
 | --- | --- | --- |
 | Primary crashes before a write commits | Primary maps only committed versions; the next primary peers and keeps or drops each pending version | `ReadsAcked`, `ReadsMapped`, `NothingCommittedDropped` in `models/epoch` `ci-faults.cfg` |
 | An old primary still acts after an interval change | Versions carry the interval; members take only the current interval of their own table | `OneReader`, `OneWritePerVersion`, `VersionsGrow` (`ci-faults.cfg`); `neg-serve-after-other-primary` |
-| An acknowledgment is lost; the client resends | Resend table answers with the first attempt's version | `AppliedOnce` (`ci-resend*.cfg`), `StaleOnlyHeard` (`ci-resend-trim.cfg`); `neg-resend-*` |
+| An acknowledgment is lost; the client resends | Resend table answers with the first attempt's version | `AppliedOnce` (`ci-resend*.cfg`), `StaleOnlyHeard` (`ci-resend-trim*.cfg`); `neg-resend-*` |
 | A session is fenced while its write is parked or being copied | Range removal per PG plus the recovery copy's session floor | `CarryFence` under `AppliedOnce` in `ci-resend-fence*.cfg`; `neg-resend-fence`; `NoFencedWriteApplied` in `models/sessions` |
 | A crashed block daemon's write is reissued | The incarnation fence orders the old copy first or refuses it | `NoResurrectedWrite` (`ci-faults.cfg`) |
 | A member refuses a version, runs out of space or fails to log it | The version ends the interval; peering decides | `IntervalEnds` (`ci-answers*.cfg`); `neg-order-past-failed`, `neg-log-past-failed` |
