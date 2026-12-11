@@ -10,20 +10,24 @@ import (
 	"testing"
 )
 
-// noCalls are the seeded runs that send no call whose answer they wait for: each tests a pure
-// function, a decoder or one machine fed events, so a hang has nowhere to hide.
+// noCalls are the seeded runs that send no call whose answer they wait for, or await each one in a
+// step that fails the run when it never comes: each tests a pure function, a decoder or one
+// machine fed events, or blocks on every answer, so a hang has nowhere to hide.
 var noCalls = map[string]string{
-	"TestPoolIsFirstFit":                  "a pure allocator",
-	"TestKeyByteOrderIsLogicalOrder":      "a pure encoding",
-	"TestReplayInMatchesItsDefinition":    "a pure function",
-	"TestEveryAcceptedItemDecodes":        "a decoder",
-	"TestAnythingSubmitAcceptsDecodes":    "a decoder",
-	"TestPoolFiguresHoldTheirBounds":      "pure arithmetic",
-	"TestFileHistoriesKeepCloseToOpen":    "a checker fed histories",
-	"TestPlacementKeepsItsRules":          "a pure placement function",
-	"TestMetamorphic":                     "one store fed operations",
-	"TestSteppedResumedComesOncePerStop":  "one loop fed timers and clock faults",
-	"TestSteppedLoopsReplayFromTheirSeed": "one-way messages, each counted received",
+	"TestPoolIsFirstFit":                                  "a pure allocator",
+	"TestKeyByteOrderIsLogicalOrder":                      "a pure encoding",
+	"TestReplayInMatchesItsDefinition":                    "a pure function",
+	"TestEveryAcceptedItemDecodes":                        "a decoder",
+	"TestAnythingSubmitAcceptsDecodes":                    "a decoder",
+	"TestPoolFiguresHoldTheirBounds":                      "pure arithmetic",
+	"TestFileHistoriesKeepCloseToOpen":                    "a checker fed histories",
+	"TestPlacementKeepsItsRules":                          "a pure placement function",
+	"TestMetamorphic":                                     "one store fed operations",
+	"TestSteppedResumedComesOncePerStop":                  "one loop fed timers and clock faults",
+	"TestSteppedLoopsReplayFromTheirSeed":                 "one-way messages, each counted received",
+	"TestSuiteOnTheSimulatedNetwork":                      "its Txn calls each awaited by Rig.Run, which fails the case without an answer",
+	"TestHeldSendsInterleavedKeepOrderAndFreeEveryBuffer": "one-way sends, each checked received in order",
+	"TestUpgradeTakesTheNextNodeOnlyWhenHealthy":          "synchronous calls to a fake cluster",
 }
 
 // owed are the seeded runs that send calls and do not check them yet; each is owed by the unticked
@@ -54,7 +58,6 @@ var owed = map[string]bool{
 	"TestCommittedEntriesSurviveCrashesOnTheDiskLog":                        true,
 	"TestCommittedEntriesSurviveRoundsFailedForRoom":                        true,
 	"TestGiveUpsUnderFaultsLoseOnlyWhatIsLost":                              true,
-	"TestHeldSendsInterleavedKeepOrderAndFreeEveryBuffer":                   true,
 	"TestMetaReplicasOnADeviceCheckpointCompactAndRecover":                  true,
 	"TestMountsWriteBackUnderTheLeadersGrants":                              true,
 	"TestNoChunkOfADeletedVolumeOutlivesItsSweep":                           true,
@@ -95,7 +98,6 @@ var owed = map[string]bool{
 	"TestStickyBadRegionsOnSlotDisksAreRepaired":                            true,
 	"TestSubBlockWrites":                                                    true,
 	"TestSubBlockWritesMatchTheByteOracle":                                  true,
-	"TestSuiteOnTheSimulatedNetwork":                                        true,
 	"TestTheDetectorMarksAFailedDiskDown":                                   true,
 	"TestTheDiskRecordKeepsItsIdentitiesAcrossFailovers":                    true,
 	"TestTheFilesystemWorkloadKeepsItsInvariantsAcrossElections":            true,
@@ -106,7 +108,6 @@ var owed = map[string]bool{
 	"TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther":    true,
 	"TestTheTruncateRunKeepsItsInvariants":                                  true,
 	"TestTxnsMatchTheOracle":                                                true,
-	"TestUpgradeTakesTheNextNodeOnlyWhenHealthy":                            true,
 	"TestVoterReplacementRunsReplayFromTheirSeed":                           true,
 	"TestWriteAdmissionHoldsAt90And95PercentFull":                           true,
 	"TestWritesPassTheWriteLimitOnlyWhereAdmitted":                          true,
