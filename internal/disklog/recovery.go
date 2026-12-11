@@ -219,7 +219,7 @@ type Recovery struct {
 	minReplay   uint64
 	expected    uint64
 	gapped      bool
-	lost        uint64
+	lost        []LostRecord
 	holes       []hole
 	doubted     []Entry
 	marks       []uint64
@@ -1144,7 +1144,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		st.tail = append(st.tail, tailRecord{seg: seg, lsn: lsn, end: pos + n})
 		st.pos = pos + n
 		if err != nil {
-			r.holes = append(r.holes, hole{lane: s, seg: seg, lo: lsn, hi: lsn})
+			r.holes = append(r.holes, hole{lane: s, seg: seg, lo: lsn, hi: lsn, ents: blobLost(&d, err)})
 		}
 		switch {
 		case err != nil || lsn <= st.lastLSN:

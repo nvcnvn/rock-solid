@@ -1,7 +1,6 @@
 package disklog
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -14,7 +13,7 @@ import (
 func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, merge, torn bool, out *Output) {
 	lsn := d.Record.LSN
 	if lsn > r.expected && !torn && !r.gapped && r.vouched(r.expected) && r.fillHoles(r.expected, lsn) {
-		r.lost = cmp.Or(r.lost, r.expected)
+		r.lose(r.expected, lsn)
 		r.expected = lsn
 	}
 	switch {
@@ -56,6 +55,28 @@ type hole struct {
 	used   bool
 	// rot is the LSN of the header that failed here when its first sector rotted after it landed, else 0.
 	rot uint64
+	// ents is the entries of the record here whose header checked and a blob block failed, else nil.
+	ents []Entry
+}
+
+// blobLost is the entries of a record whose header checked and a blob block failed (err), a copy,
+// nil for any other.
+func blobLost(d *DecodedRecord, err error) []Entry {
+	if !errors.Is(err, ErrBadChecksum) {
+		return nil
+	}
+	return slices.Clone(d.Entries)
+}
+
+// lose passes LSNs g to before lsn as lost, each with its header's entries when a hole here holds them.
+func (r *Recovery) lose(g, lsn uint64) {
+	for ; g < lsn; g++ {
+		l := LostRecord{LSN: g}
+		if i := slices.IndexFunc(r.holes, func(h hole) bool { return h.lo == g && h.hi == g && h.ents != nil }); i >= 0 {
+			l.Entries = r.holes[i].ents
+		}
+		r.lost = append(r.lost, l)
+	}
 }
 
 // rotted reports a header of LSN g whose first sector rotted after it landed.
@@ -119,10 +140,10 @@ func (r *Recovery) fillHoles(g, lsn uint64) bool {
 func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.dropPastBlanks()
 	if g := r.expected; r.rotted(g) && r.fillHoles(g, g+1) {
-		r.lost = cmp.Or(r.lost, g)
+		r.lose(g, g+1)
 		r.expected++
 	}
-	if len(r.unread) > 0 && r.lost == 0 {
+	if len(r.unread) > 0 && len(r.lost) == 0 {
 		r.fail(ctx, &UnreadError{Rule: "a block outside any record, which may hide one, failed its read", LBA: r.unread[0], Err: r.unreadErr}, out)
 		return
 	}
@@ -157,7 +178,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	if r.stopEarly && r.durable > 0 {
 		r.durable--
 	}
-	if i := r.dropsUnread(); r.lost == 0 && i >= 0 {
+	if i := r.dropsUnread(); len(r.lost) == 0 && i >= 0 {
 		f := r.found[i]
 		r.fail(ctx, &UnreadError{Rule: "a block of a record past the end of the log, which no doubt covers, failed its read", LBA: r.sb.LBA(f.segment, f.block), Err: r.unreadErr}, out)
 		return
