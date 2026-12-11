@@ -152,9 +152,9 @@ What the generators reach today, so a bug class a review found by hand points at
 | Chunk store fault runs (`TestReplicatedWritesSurviveFaults`, the detector runs, `storetest`, give-ups) | yes | yes | yes | the replicated fault run, one seed in 3, 2 to 100 times; a hung disk in the detector runs | yes | small members | reformat on a failed log | the detector's noisy runs and the write-limit run | no | no |
 | Replica and peering runs (primaries, reads, chunk clients, left members, refills) | yes | yes | yes | no | some | refill runs; the read runs, one seed in 3, a small disk a filler client fills in a third of those | primaries run | yes | no | no |
 | `internal/fsclient` mount, lock and adoption runs | yes | yes | yes | no | injected chunk errors | refused flushes | no | the mount, truncate and adoption runs, whose daemons hold their session lease as a `lease.Holder` on both clocks; the lock run has no clocks | no | no |
-| `internal/meta` open, read, purge and session runs; `internal/raftshard` voter runs | yes | yes | yes | no | Raft disk runs | grants run | no (unseeded host tests only) | yes | no | Raft runs only |
+| `internal/meta` open, read, purge and session runs; `internal/raftshard` voter runs | yes | yes | yes | no | Raft disk runs | grants run | the voter replacement run, half its seeds: the removed voter's node restarts on a wiped disk and must never lead | yes | no | Raft runs only |
 | `internal/loop/looptest` stepped loops | yes | no | yes | no | some | some | no | the loop, clock, round and shard runs | no | no |
-| `internal/node` runs (failovers, audit, purge, write-back, resume) | yes | yes | yes | one seed in 3, 2 to 100 times | the dump runs only | write-back run | no | yes | no | no |
+| `internal/node` runs (failovers, audit, purge, write-back, resume) | yes | yes | yes | one seed in 3, 2 to 100 times | the dump runs only | write-back run | the failover and audit runs: a storage disk in one seed in 3, back as a new disk; a voter's in one in 4, which asks its peers and stays fenced | yes | no | yes |
 
 ## Invariants
 

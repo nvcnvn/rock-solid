@@ -207,7 +207,7 @@ func (r *simReplica) start(ctx *core.Context) {
 		panic(err)
 	}
 	r.s = s
-	if p := r.c.rep; p != nil && p.deleted && r.id == p.dead {
+	if p := r.c.rep; p != nil && p.deleted && !p.wiped && r.id == p.dead {
 		r.deleted = true
 		r.out.Actions = append(r.out.Actions, core.Action{Kind: core.ActSetTimer, Timer: r.cfg.Timer, At: ctx.Now + TickInterval})
 		return

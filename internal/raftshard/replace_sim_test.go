@@ -87,6 +87,10 @@ type replacement struct {
 	split     bool
 	regressed int
 	regressAt core.Tick
+	// With wipe, which only TestVoterReplacementRunsReplayFromTheirSeed draws, the cut-off replica's node, once it deleted the replica, restarts on a wiped disk, as
+	// a node reimaged after its replica's removal: wiped once it did, its replica booting a voter of
+	// the first configuration, which must never lead (wipedLed).
+	wipe, wiped, wipedLed bool
 }
 
 type commitAt struct {
@@ -192,6 +196,10 @@ func (c *simCluster) replace() {
 	if p.plan != nil && !p.deleted && c.reps[p.dead].s.removed && !slices.ContainsFunc(p.plan, func(v Peer) bool { return !p.holds(c.reps[v.ID-1]) }) {
 		d := c.reps[p.dead]
 		p.deleted, d.deleted, d.leads = true, true, false
+	}
+	if p.deleted && p.wipe && !p.wiped && c.s.Node(uint32(p.dead)).Up() {
+		p.wiped, c.storage[p.dead] = true, bootStorage(simNodes)
+		c.s.CrashFor(uint32(p.dead), 500_000)
 	}
 }
 
@@ -324,6 +332,9 @@ func (c *simCluster) applied(r *simReplica, index, v uint64) {
 func (c *simCluster) replaced(r *simReplica, st *raft.BasicStatus, boot core.Tick) {
 	p := c.rep
 	now := c.s.Time()
+	if p.wiped && r.id == p.dead && st.RaftState == raft.StateLeader {
+		p.wipedLed = true
+	}
 	h := &p.commits[r.id]
 	if len(*h) != 0 && (*h)[len(*h)-1].at > boot {
 		*h = nil
@@ -426,12 +437,22 @@ func TestVoterReplacementRegressionSeeds(t *testing.T) {
 }
 
 func TestVoterReplacementRunsReplayFromTheirSeed(t *testing.T) {
+	wiped := 0
+	defer func() { t.Logf("%d removed voters restarted on a wiped disk", wiped) }()
 	seeds.Run(t, 0, 20, func(seed uint64) {
-		a := newReplaceCluster(seed, plants{}, faults(), true, false).run(t, seed)
-		if p := a.rep; !a.done {
-			t.Fatalf("seed %d: after crash %v, cut %d at %d, planned at %d, swapped at %d, removed %v, the new replica caught up %v", seed, a.afterCrash, p.dead, p.cutAt, p.planAt, p.swappedAt, p.removed, p.caughtUp)
+		run := func() *simCluster {
+			c := newReplaceCluster(seed, plants{}, faults(), true, false)
+			c.rep.wipe = core.NewRand(seed^0x3195e).Chance(1, 2)
+			return c.run(t, seed)
 		}
-		b := newReplaceCluster(seed, plants{}, faults(), true, false).run(t, seed)
+		a := run()
+		if p := a.rep; !a.done || p.wipedLed {
+			t.Fatalf("seed %d: after crash %v, cut %d at %d, planned at %d, swapped at %d, removed %v, the new replica caught up %v, wiped %v and led %v", seed, a.afterCrash, p.dead, p.cutAt, p.planAt, p.swappedAt, p.removed, p.caughtUp, p.wiped, p.wipedLed)
+		}
+		if a.rep.wiped {
+			wiped++
+		}
+		b := run()
 		if err := sim.CompareTraces(a.s.Trace(), b.s.Trace()); err != nil {
 			t.Fatalf("seed %d: trace replays differently: %v", seed, err)
 		}
