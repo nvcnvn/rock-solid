@@ -485,8 +485,10 @@ func (m *Machine) drain(o *op, out *Output) {
 
 // commit serves FLUSH and FSYNC: the node's writes since its last commit set its size and its
 // mtime, the latest of its last write's time and the stored mtime plus 1 ns. A size it extends
-// waits for a purge a truncate the node took may have left pending, during which the truncate's
-// drain cuts the writes sent before it. One whose handle's session the mount left before it
+// commits only while no purge is pending, its Txn checking the entry absent, and waits for one a
+// truncate the node took may have left, during which the truncate's drain cuts the writes sent
+// before it; reading the attributes again, it reads the entry with them and waits only while it
+// finds one. One whose handle's session the mount left before it
 // builds its Txn fails EIO, as the owner may have purged past its writes without that drain. A
 // resent one whose first send's commit landed commits again under a replay ID of its own: writes
 // acknowledged while that send was in flight need a later mtime, and the replayed result is not
@@ -517,11 +519,13 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		if o.again || n.attr.Mode == 0 {
 			m.get(o, 0, ino, meta.InodeAttr, nil, out)
+			m.purge(o, ino, false, out)
 			o.step = 1
 			return
 		}
 		fallthrough
 	case 1, 2:
+		fetched := o.step == 1
 		if m.fenced(&o.req) {
 			m.fail(o, EIO, out)
 			return
@@ -541,10 +545,10 @@ func (m *Machine) commit(o *op, out *Output) {
 			m.empty(o, out)
 			return
 		}
-		if n.written > a.Size && m.unpurged(n) {
+		if n.written > a.Size && (fetched && !m.purged(o, n) || !fetched && m.unpurged(n)) {
 			m.unlock(o, out)
 			o.step = writePurge
-			m.purge(o, ino, false, out)
+			m.purge(o, ino, fetched, out)
 			return
 		}
 		b := a
@@ -552,6 +556,10 @@ func (m *Machine) commit(o *op, out *Output) {
 		b.Mtime = meta.Mtime(a.Mtime, n.lastWrite, 0)
 		b.Ctime = max(a.Ctime, b.Mtime)
 		o.attr, o.wtime, o.step = b, n.lastWrite, 3
+		if b.Size > a.Size {
+			m.build(o, o.fs.Extend(ino, &a, &b), out)
+			return
+		}
 		m.build(o, o.fs.SetAttr(ino, &a, &b, nil), out)
 	case -1:
 		if o.replayed && o.req.Unique&fuseproto.UniqueResend != 0 {

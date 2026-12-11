@@ -407,6 +407,134 @@ func TestAnExtensionCommitsWhileAnotherNodeKeepsChangingTheFile(t *testing.T) {
 	}
 }
 
+// changingRounds answers what the node sent, round by round, changing the file's mtime before
+// each round's reads are answered, as another node writing and committing the file does, until u
+// is answered or n rounds pass.
+func changingRounds(h *mount, ino, u uint64, n int) {
+	for i := 0; i < n && !h.replied(u); i++ {
+		a := h.attr(ino)
+		a.Mtime++
+		h.setAttr(ino, a)
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		h.serve()
+		for len(h.sent)+len(h.chunks) > 0 {
+			ss, cs := h.sent, h.chunks
+			h.sent, h.chunks = nil, nil
+			for _, s := range ss {
+				h.answerTxn(s)
+			}
+			for _, c := range cs {
+				h.answerChunk(c)
+			}
+			h.serve()
+		}
+	}
+}
+
+// truncatedAndPurged is a file of the node's whose own truncate to 40 bytes it took and whose
+// purge ran, so that its next extension waits to read the purge entry absent.
+func truncatedAndPurged(h *mount) (ino, fh uint64) {
+	ino, fh = h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 40}}))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	return ino, fh
+}
+
+// An fsync committing a write past the size commits while another node keeps changing the file:
+// it reads the attributes, then the purge entry, then the attributes again, as SETATTR did
+// before Extend (truncate-run seed 2241).
+func TestAnExtendingWritesFsyncCommitsWhileAnotherNodeKeepsChangingTheFile(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := truncatedAndPurged(h)
+	h.ok(h.write(ino, fh, 40, bytes.Repeat([]byte{1}, 40)))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh})
+	changingRounds(h, ino, u, 40)
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 80 {
+		t.Fatalf("fsync stored %+v", a)
+	}
+}
+
+// An fsync committing a write past the size, its attributes read again with the purge entry,
+// waits for another node's truncate whose entry that read preceded: its Txn checks the entry absent.
+func TestAnExtendingWritesFsyncWaitsForAPurgeItsEntryReadPreceded(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 100, bytes.Repeat([]byte{1}, 40)))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	a := h.attr(ino)
+	a.Mtime++
+	h.setAttr(ino, a)
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh})
+	for len(h.reads) == 0 {
+		ss, cs := h.sent, h.chunks
+		h.sent, h.chunks = nil, nil
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		for _, c := range cs {
+			h.answerChunk(c)
+		}
+		h.serve()
+	}
+	rs := h.reads
+	h.reads = nil
+	for _, rd := range rs {
+		if bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	a = h.attr(ino)
+	b := a
+	b.Size = 10
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+	for _, rd := range rs {
+		if !bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	round := func() {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	for range 5 {
+		round()
+	}
+	if h.replied(u) {
+		t.Fatalf("an fsync extending the file over a pending purge was answered, the file %+v", h.attr(ino))
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	for i := 0; i < 5 && !h.replied(u); i++ {
+		round()
+	}
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 140 {
+		t.Fatalf("fsync stored %+v", a)
+	}
+}
+
 const invPurgeMisses = "a purge never misses a chunk written before a crash"
 
 // scanner reads at most limit keys of [start, end) from a MetaStore state.
@@ -546,5 +674,68 @@ func TestASizeCommitBuiltOnceTheLeaseLapsedClaimsNoPurgedWrite(t *testing.T) {
 	}
 	if size := h.attr(ino).Size; size != 0 {
 		t.Fatalf("the size grew to %d over the purge of the truncate to 0", size)
+	}
+}
+
+// An fsync whose Txn failed on another node's pending purge waits for it with polled reads of
+// the entry, sending no Txn until the entry goes: each read again of the attributes reads the entry too.
+func TestAnExtendingWritesFsyncPollsForAPurgeItsTxnFailedOn(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 100, bytes.Repeat([]byte{1}, 40)))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	a := h.attr(ino)
+	a.Mtime++
+	h.setAttr(ino, a)
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh})
+	for len(h.reads) == 0 {
+		ss, cs := h.sent, h.chunks
+		h.sent, h.chunks = nil, nil
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		for _, c := range cs {
+			h.answerChunk(c)
+		}
+		h.serve()
+	}
+	rs := h.reads
+	h.reads = nil
+	for _, rd := range rs {
+		if bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	a = h.attr(ino)
+	b := a
+	b.Size = 10
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+	for _, rd := range rs {
+		if !bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	txns := 0
+	for range 10 {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		txns += len(ss)
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	if txns > 2 || h.replied(u) {
+		t.Fatalf("the fsync sent %d Txns while the purge it waits for stayed pending, answered %v", txns, h.replied(u))
 	}
 }
