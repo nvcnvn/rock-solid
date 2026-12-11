@@ -19,7 +19,9 @@ const PageSize = 4096
 // Inputs: open (flags), read and mapped read (offset, length), write (offset, length, the data's
 // first 8 bytes as a little-endian word), fsync, close, truncate (size) and copy (source offset,
 // length, destination offset). Outputs begin with the errno; a write's and a copy's go on with the
-// bytes written, and a read's with the bytes returned, then with what its 8-byte
+// bytes written, a write's then with 1 if a page it filled whole left the page cache before its
+// WRITE went out, so that a READ may have put the old bytes back as current, a race of
+// fuse_fill_write_pages no daemon sees; a read's with the bytes returned, then with what its 8-byte
 // words say when each holds id<<32 | its offset/8: the least ID among the words that are not zero,
 // a word holding another offset counting as ID 0, and the offset of the first zero word, or of the
 // read's end if none is.
@@ -382,6 +384,7 @@ type Process struct {
 	lockedLast bool
 	reqStart   int64
 	reqCount   int64
+	exposed    bool
 }
 
 type handle struct {
@@ -448,7 +451,7 @@ func (p *Process) Write(off int64, data []byte) {
 	var first [8]byte
 	copy(first[:], data)
 	p.start([OpWords]uint64{FileWrite | p.held(), uint64(off), uint64(len(data)), binary.LittleEndian.Uint64(first[:])})
-	p.wdata, p.wbase, p.written = data, off, 0
+	p.wdata, p.wbase, p.written, p.exposed = data, off, 0, false
 	if p.file.direct {
 		p.writeDirect()
 		return
@@ -859,6 +862,9 @@ func (p *Process) sendWrite() {
 	m, h := p.m, p.file
 	in := h.in
 	start, count := p.reqStart, p.reqCount
+	for k, pg := range p.req {
+		p.exposed = p.exposed || in.page(start/PageSize+int64(k)) != pg
+	}
 	m.send(&fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: in.id, PID: p.client, Fh: h.fh, Offset: uint64(start),
 		Size: uint32(count), Flags: h.flags, Data: p.wdata[start-p.wbase : start-p.wbase+count]}, func(errno int32, body []byte) error {
 		size, err := fuseproto.DecodeWrite(body)
@@ -961,5 +967,9 @@ func (p *Process) finishWrite(errno int32) {
 	if p.written > 0 {
 		errno = 0
 	}
-	p.finish([OpWords]uint64{uint64(errno), uint64(p.written)})
+	var exposed uint64
+	if p.exposed {
+		exposed = 1
+	}
+	p.finish([OpWords]uint64{uint64(errno), uint64(p.written), exposed})
 }

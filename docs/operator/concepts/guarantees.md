@@ -32,6 +32,14 @@ line is linked; this page says what to expect.
   the file is opened again by path. A lock refreshes only the file it locks, so a program that locks one
   file to guard others, such as SQLite's multiplex VFS, can read stale data on a second node.
   ([What is not free](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#what-is-not-free))
+- **On one node, a read can return old bytes over a write that already returned,** when another process
+  opens the file while that write is still on its way to the daemon: the kernel can drop the written page
+  in that moment and read the old bytes back. The node then serves them until it next commits the file,
+  at an `fsync` or `close`, and a read-modify-write in that window loses an update. It is rare, and only
+  an open racing a write sets it off, so avoid opening a file while another process on the node writes
+  it: open it in every process before any of them writes, or share one open file among threads. No
+  mount option turns it off.
+  ([The kernel rules](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#the-kernel-rules))
 - **A byte-range `fcntl` lock locks the whole file.**
 - **Quotas are checked against a sum up to 5 s old** on each node, so writers on several nodes can
   overshoot a PVC's size by a few seconds' writes.
