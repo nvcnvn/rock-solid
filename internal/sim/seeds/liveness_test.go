@@ -13,15 +13,17 @@ import (
 // noCalls are the seeded runs that send no call whose answer they wait for: each tests a pure
 // function, a decoder or one machine fed events, so a hang has nowhere to hide.
 var noCalls = map[string]string{
-	"TestPoolIsFirstFit":               "a pure allocator",
-	"TestKeyByteOrderIsLogicalOrder":   "a pure encoding",
-	"TestReplayInMatchesItsDefinition": "a pure function",
-	"TestEveryAcceptedItemDecodes":     "a decoder",
-	"TestAnythingSubmitAcceptsDecodes": "a decoder",
-	"TestPoolFiguresHoldTheirBounds":   "pure arithmetic",
-	"TestFileHistoriesKeepCloseToOpen": "a checker fed histories",
-	"TestPlacementKeepsItsRules":       "a pure placement function",
-	"TestMetamorphic":                  "one store fed operations",
+	"TestPoolIsFirstFit":                  "a pure allocator",
+	"TestKeyByteOrderIsLogicalOrder":      "a pure encoding",
+	"TestReplayInMatchesItsDefinition":    "a pure function",
+	"TestEveryAcceptedItemDecodes":        "a decoder",
+	"TestAnythingSubmitAcceptsDecodes":    "a decoder",
+	"TestPoolFiguresHoldTheirBounds":      "pure arithmetic",
+	"TestFileHistoriesKeepCloseToOpen":    "a checker fed histories",
+	"TestPlacementKeepsItsRules":          "a pure placement function",
+	"TestMetamorphic":                     "one store fed operations",
+	"TestSteppedResumedComesOncePerStop":  "one loop fed timers and clock faults",
+	"TestSteppedLoopsReplayFromTheirSeed": "one-way messages, each counted received",
 }
 
 // owed are the seeded runs that send calls and do not check them yet; each is owed by the unticked
@@ -52,7 +54,6 @@ var owed = map[string]bool{
 	"TestCommittedEntriesSurviveCrashesOnTheDiskLog":                        true,
 	"TestCommittedEntriesSurviveRoundsFailedForRoom":                        true,
 	"TestFaultsKeepTheDriverContractAndTheResumedRule":                      true,
-	"TestFaultsOnTheSimulatedDisk":                                          true,
 	"TestGiveUpsUnderFaultsLoseOnlyWhatIsLost":                              true,
 	"TestHeldSendsInterleavedKeepOrderAndFreeEveryBuffer":                   true,
 	"TestMetaReplicasOnADeviceCheckpointCompactAndRecover":                  true,
@@ -90,11 +91,7 @@ var owed = map[string]bool{
 	"TestResentFSOpsReturnTheirFirstFinalResult":                            true,
 	"TestRotAmongFaultsIsRepairedOrTrulyLost":                               true,
 	"TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost":                    true,
-	"TestShardsOnTheRoundDriverCheckpointCompactAndRecover":                 true,
-	"TestShardsOnTheRoundDriverRetainAtMostTheirShare":                      true,
 	"TestSlotRoundsKeepTheTraceRules":                                       true,
-	"TestSteppedLoopsReplayFromTheirSeed":                                   true,
-	"TestSteppedResumedComesOncePerStop":                                    true,
 	"TestStickyBadRegionsAreRepairedAndNoAcknowledgedWriteIsLost":           true,
 	"TestStickyBadRegionsOnSlotDisksAreRepaired":                            true,
 	"TestSubBlockWrites":                                                    true,
