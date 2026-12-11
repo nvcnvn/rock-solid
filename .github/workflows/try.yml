@@ -3,6 +3,8 @@
 # parts' jobs, scripts/seeds.sh by each test's seeds and go test by package; any other command runs in
 # the first job alone. runner picks hosted runners or one of the self-hosted classes, rs-mac (the Mac's Lima
 # VM rs-ci, Linux arm64) or sys2 (the SYS-2, Linux amd64); tryrun.sh picks a free one by default.
+# A ci run of scripts/models.sh saves each configuration's pass under the cache key the gate's plan would look up
+# on that tree (the passes job), so a gate of the same tree skips it.
 name: try
 run-name: try ${{ inputs.branch }} ${{ inputs.sha }}
 
@@ -48,6 +50,8 @@ jobs:
         part: ${{ fromJSON(inputs.parts) }}
     runs-on: ${{ inputs.runner != 'hosted' && fromJSON(format('["self-hosted", "{0}"]', inputs.runner)) || 'ubuntu-latest' }}
     timeout-minutes: 60
+    outputs:
+      passes: ${{ steps.passes.outputs.passes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,7 +75,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
-      - env:
+      - id: command
+        env:
           COMMAND: ${{ inputs.command }}
           SHARD: ${{ strategy.job-index }}
           SHARDS: ${{ strategy.job-total }}
@@ -94,9 +99,59 @@ jobs:
           esac
           echo "part $SHARD of $SHARDS: $*"
           # RS_WRAP, set only in an rs-ci runner's .env, books the run's cpu in the Mac's ledger, which holds the VM's memory.
+          if [[ ${!i:-} == scripts/models.sh ]]; then
+            ${RS_WRAP:-} env "$@" | tee "$RUNNER_TEMP/models.log"
+            exit
+          fi
           if [[ ${!i:-} != go || " $* " != *" -run"* ]]; then
             ${RS_WRAP:-} env "$@"
             exit
           fi
           # go test passes when -run matches no test of a package; such a run fails here.
           ${RS_WRAP:-} env "$@" 2>&1 | awk '/no tests to run/ { n = 1 } { print; fflush() } END { if (n) print "a package has no test the -run filter names"; exit n }'
+      # The passes found before a failure count too: their keys hold all their inputs. A tree whose gate-plan.sh
+      # predates --passes saves none.
+      - id: passes
+        if: ${{ !cancelled() && steps.command.outcome != 'skipped' }}
+        env:
+          COMMAND: ${{ inputs.command }}
+        run: |
+          [ -f "$RUNNER_TEMP/models.log" ] && grep -q '^--passes)' scripts/gate-plan.sh || exit 0
+          eval "set -- $COMMAND"
+          echo "passes=$(scripts/gate-plan.sh --passes "$RUNNER_TEMP/models.log" "$@")" >>"$GITHUB_OUTPUT"
+
+  # Saves the try job's passes, one cache entry a configuration as the gate's models job saves them, 16 a job.
+  passes:
+    needs: try
+    if: ${{ !cancelled() && needs.try.outputs.passes != '' && needs.try.outputs.passes != '[]' }}
+    name: passes (${{ strategy.job-index }})
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.try.outputs.passes) }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          LINES: ${{ toJSON(matrix.lines) }}
+        run: |
+          i=0
+          while IFS= read -r line; do
+            mkdir -p pass/$i
+            printf '%s\n' "$line" >pass/$i/result
+            i=$((i + 1))
+          done < <(jq -r '.[]' <<<"$LINES")
+      - { if: "hashFiles('pass/0/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/0, key: "${{ matrix.keys[0] }}" } }
+      - { if: "hashFiles('pass/1/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/1, key: "${{ matrix.keys[1] }}" } }
+      - { if: "hashFiles('pass/2/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/2, key: "${{ matrix.keys[2] }}" } }
+      - { if: "hashFiles('pass/3/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/3, key: "${{ matrix.keys[3] }}" } }
+      - { if: "hashFiles('pass/4/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/4, key: "${{ matrix.keys[4] }}" } }
+      - { if: "hashFiles('pass/5/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/5, key: "${{ matrix.keys[5] }}" } }
+      - { if: "hashFiles('pass/6/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/6, key: "${{ matrix.keys[6] }}" } }
+      - { if: "hashFiles('pass/7/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/7, key: "${{ matrix.keys[7] }}" } }
+      - { if: "hashFiles('pass/8/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/8, key: "${{ matrix.keys[8] }}" } }
+      - { if: "hashFiles('pass/9/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/9, key: "${{ matrix.keys[9] }}" } }
+      - { if: "hashFiles('pass/10/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/10, key: "${{ matrix.keys[10] }}" } }
+      - { if: "hashFiles('pass/11/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/11, key: "${{ matrix.keys[11] }}" } }
+      - { if: "hashFiles('pass/12/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/12, key: "${{ matrix.keys[12] }}" } }
+      - { if: "hashFiles('pass/13/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/13, key: "${{ matrix.keys[13] }}" } }
+      - { if: "hashFiles('pass/14/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/14, key: "${{ matrix.keys[14] }}" } }
+      - { if: "hashFiles('pass/15/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/15, key: "${{ matrix.keys[15] }}" } }

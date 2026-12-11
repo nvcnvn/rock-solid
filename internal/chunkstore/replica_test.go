@@ -104,6 +104,25 @@ type sendKey struct {
 
 const invSendOrder = "a primary sends a chunk's writes to each member in version order, again after a reconnect"
 
+const invOneHeldCopy = "a primary holds one copy of a client's write, however often it arrives"
+
+// oneHeldCopy reports a write a running primary holds twice, each copy keeping a pool buffer.
+func (c *rcluster) oneHeldCopy() error {
+	for n, r := range c.reps {
+		if r == nil || !c.s.Node(uint32(n)).Up() {
+			continue
+		}
+		for _, l := range r.leads {
+			for i, h := range l.held {
+				if slices.ContainsFunc(l.held[:i], func(g heldMsg) bool { return g.peer == h.peer && g.id == h.id }) {
+					return fmt.Errorf("disk %d holds write %d from %v twice in PG %v", n, h.id, h.peer, l.pg)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 const invNoZeroSend = "no replica sends to the zero address, which names no loop"
 
 // ReplicaLoop is the loop of node's replica in the replica runs. Production numbers nodes from 1,
@@ -134,6 +153,9 @@ type rclient struct {
 	route func(ctx *core.Context, ev *core.Event, out []core.Action) ([]core.Action, bool)
 	// heard, when set, sees each write's answer OK that the client takes, its first final one.
 	heard func(id core.RequestID, version uint64)
+	// dups takes a second answer to a request, as a duplicated request or answer brings, when
+	// either answer is a refusal or both are the same final answer.
+	dups bool
 }
 
 func (c *rclient) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
@@ -153,8 +175,8 @@ func (c *rclient) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) 
 	}
 	old, dup := c.replies[rp.ID]
 	switch {
-	case dup && c.detach == nil:
-		panic("a request answered twice")
+	case dup && c.detach == nil && !(c.dups && (!final(old.Status) || !final(rp.Status) || rp.Kind == old.Kind && rp.Status == old.Status && rp.Version == old.Version)):
+		panic(fmt.Sprintf("a request answered twice: %+v then %+v at %d", old, rp, ctx.Now))
 	case rp.Kind == KindReply && rp.Status == StatusStale && (!dup || !final(old.Status)) && c.stale == nil:
 		c.stale = fmt.Errorf("%s: request %d answered stale, its client holding %+v", invStaleOnlyHeard, rp.ID, old)
 	case dup && rp.Kind == KindReply && old.Status == StatusOK && rp.Status == StatusOK && old.Version != rp.Version && c.once == nil:
@@ -222,6 +244,7 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 		sentVer: map[sendKey]uint64{}, lost: map[[2]core.NodeID]int{}, sessions: SessionTable{Next: 2, Live: []uint64{1}}}
 	c.inv.Register(invSendOrder, func() error { return c.orderErr })
 	c.inv.Register(invNoZeroSend, func() error { return c.zeroErr })
+	c.inv.Register(invOneHeldCopy, c.oneHeldCopy)
 	disks := 0
 	for _, p := range tbl.Pools {
 		for _, e := range p.PGs {

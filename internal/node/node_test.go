@@ -428,6 +428,38 @@ func TestATableFetchGoesOutOnceAnIntervalUntilATableArrives(t *testing.T) {
 	}
 }
 
+// A table or delta no newer than the node's epoch leaves the fetch's interval: a mount waiting for
+// an epoch the leader has not reached fetched again at each answer, a message storm that stalled
+// seed 442 of the write-back resume run once it drew duplicates.
+func TestATableNoNewerThanTheNodesKeepsTheFetchInterval(t *testing.T) {
+	r := newRun(t, 1, 1)
+	fetches := func() int {
+		r.out.Reset()
+		r.n.FetchTable(&r.ctx, &r.out)
+		return len(r.sends(meta.KindTableFetch))
+	}
+	tbl := chunkstore.Table{Epoch: 4}
+	r.from(ctl, func(pool core.BufPool, m *core.Msg) error { return meta.EncodeTable(pool, group, &tbl, m) })
+	if fetches() != 1 {
+		t.Fatal("no fetch at once after a newer table arrived")
+	}
+	r.from(ctl, func(pool core.BufPool, m *core.Msg) error { return meta.EncodeTable(pool, group, &tbl, m) })
+	if fetches() != 0 {
+		t.Fatal("a table no newer than the node's sent the fetch again within its interval")
+	}
+	d := chunkstore.Delta{Epoch: 4}
+	r.from(ctl, func(pool core.BufPool, m *core.Msg) error { return meta.EncodeDelta(pool, group, &d, m) })
+	if fetches() != 0 {
+		t.Fatal("a delta no newer than the node's sent the fetch again within its interval")
+	}
+	r.ctx.Now += Interval
+	r.out.Reset()
+	r.event(core.Event{Kind: core.EvTimer, Timer: HeartbeatTimer})
+	if len(r.sends(meta.KindTableFetch)) != 1 {
+		t.Fatal("the heartbeat an interval later did not send the fetch still wanted")
+	}
+}
+
 // With one voter the address never moves: a move re-points every replica, each sending a report
 // at once, and while the driver backs off each send fails with another loss.
 func TestALostSoleVoterMovesNothing(t *testing.T) {

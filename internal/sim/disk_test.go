@@ -160,3 +160,18 @@ func TestDiskKeepsBlocksEndingInZerosWhole(t *testing.T) {
 		t.Fatalf("after a flush reads see %d blocks apart from the durable ones", len(d.ahead))
 	}
 }
+
+func TestAWipedDiskReadsAsNeverWritten(t *testing.T) {
+	p := NewPool(1<<20, 0)
+	d := NewDisk(4)
+	w := writeAction(t, p, 1, 0, filled(1, 2))
+	d.Execute(p, &w)
+	d.Execute(p, &core.Action{Kind: core.ActDiskFsync, IO: 2})
+	w = writeAction(t, p, 3, 2, filled(2, 1))
+	d.Execute(p, &w)
+	d.StickyBad(3, 3, FailIO)
+	d.Wipe()
+	if !bytes.Equal(d.Read(0, 4), make([]byte, 4*core.BlockSize)) || d.Durable(0) != nil || d.Unflushed() != 0 || d.StickyBadLeft(0, 3) != 0 {
+		t.Fatal("a wiped disk kept a written block, a volatile write or a bad region")
+	}
+}

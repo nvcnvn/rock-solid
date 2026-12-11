@@ -291,6 +291,9 @@ func (c *Control) VoterReport(now core.Tick, node, release uint32, reps []Replic
 	for _, r := range reps {
 		r.Voters = slices.Clone(r.Voters)
 		v.reps = append(v.reps, r)
+		if r.Removed && len(c.smap.Groups) > 0 && r.Group == c.smap.Groups[0].ID {
+			c.voterRemoved(Replica{ID: r.ID, Node: node})
+		}
 	}
 }
 
@@ -420,7 +423,8 @@ func (c *Control) eachReport(f func(r *ReplicaReport)) {
 
 // begin forgets the nodes and control-plane voters not heard from within node_down_after of now,
 // keeping a voter whose last report said a plan removed it in removed until the committed state
-// holds it deleted, and, once after a failover or a reload, starts the failure detector over the
+// holds it deleted or fenced, a voter it holds removed and this leader never heard at heard 0,
+// unknown, and, once after a failover or a reload, starts the failure detector over the
 // committed record at now, the start of this leader's lease: each down disk down since its
 // committed age before now.
 func (c *Control) begin(now core.Tick) {
@@ -436,8 +440,16 @@ func (c *Control) begin(now core.Tick) {
 			c.removed = append(c.removed, v)
 		}
 	}
+	for _, x := range c.voterSets.removed {
+		heard := func(n nodeState) bool { return n.id == x.Node }
+		if !slices.ContainsFunc(c.voters, heard) && !slices.ContainsFunc(c.removed, heard) {
+			c.removed = append(c.removed, nodeState{id: x.Node, reps: []ReplicaReport{{Group: c.smap.Groups[0].ID, ID: x.ID, Removed: true}}})
+		}
+	}
 	c.refused = slices.DeleteFunc(c.refused, func(n nodeState) bool { return !c.holdsNode(n.id) })
-	c.removed = slices.DeleteFunc(c.removed, func(n nodeState) bool { return slices.Contains(c.voterSets.deleted, n.id) })
+	c.removed = slices.DeleteFunc(c.removed, func(n nodeState) bool {
+		return slices.Contains(c.voterSets.deleted, n.id) || slices.Contains(c.voterSets.fenced, n.id)
+	})
 	c.nodes, c.voters = slices.DeleteFunc(c.nodes, silent), slices.DeleteFunc(c.voters, silent)
 	if c.det == nil {
 		c.detect(now)

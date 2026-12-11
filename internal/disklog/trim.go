@@ -75,6 +75,8 @@ type trimState struct {
 	pacer   trimPacer
 	issued  []issuedTrim
 	timerAt core.Tick
+	// closed is the freed quarantined segments on the way, free only once named.
+	closed []uint32
 }
 
 type namedTrim struct {
@@ -118,6 +120,13 @@ func (l *Log) trimNamed() {
 	k := 0
 	for _, q := range t.named {
 		if q.lsn <= l.namedLSN {
+			if i := slices.Index(t.closed, q.segment); i >= 0 {
+				t.closed = slices.Delete(t.closed, i, i+1)
+				l.free[q.segment/64] |= 1 << (q.segment % 64)
+				if l.cfg.NoTrim {
+					continue
+				}
+			}
 			t.pacer.push(q.segment, l.now, false)
 			continue
 		}

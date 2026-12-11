@@ -2,6 +2,7 @@ package disklog
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -29,6 +30,9 @@ func (l *Log) check(ctx *core.Context, t target, rec Record, r *round, items []q
 			panic(fmt.Sprintf("disklog: decode check: segment header decodes to %+v, %v; want %+v", h, err, l.segmentHeader(t)))
 		}
 		img = img[core.BlockSize:]
+	}
+	if hb := int(binary.LittleEndian.Uint16(img[recHeaderBlocks:])) * core.BlockSize; hb > len(img) || core.GetCRC32C(img[recCRC:]) != headerCRC(img[:hb], recCRC) {
+		panic(fmt.Sprintf("disklog: decode check: LSN %d header fails its checksum as written", rec.LSN))
 	}
 	d, err := DecodeRecord(img, rec.Place, l.sb.SegmentBlocks-t.offset, l.checkEnt[:0])
 	l.checkEnt = d.Entries[:0]

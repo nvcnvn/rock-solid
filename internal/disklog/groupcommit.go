@@ -465,6 +465,7 @@ type checkpoint struct {
 	ended         bool
 	body          []byte
 	snapshot      bool
+	wantSnap      bool
 	state         []ManifestIndex
 	prior         [][]BlobRef
 	written       int
@@ -1076,7 +1077,7 @@ func (l *Log) beginCheckpoint(indexes []CheckpointIndex, steps bool) error {
 		}
 	}
 	m.Segments = l.usageRows()
-	cp := &checkpoint{manifest: m, changed: slices.Clone(l.changed), trims: l.trims.waiting}
+	cp := &checkpoint{manifest: m, changed: slices.Clone(l.changed), trims: l.trims.waiting, wantSnap: l.wantSnap}
 	if !steps {
 		cp.replayAtBegin, cp.heldAtBegin = l.replayBytes, l.heldBytes
 	}
@@ -1090,7 +1091,7 @@ func (l *Log) beginCheckpoint(indexes []CheckpointIndex, steps bool) error {
 		}
 	}
 	clear(l.changed)
-	l.cp, l.cpNoSpace = cp, false
+	l.cp, l.cpNoSpace, l.wantSnap = cp, false, false
 	return nil
 }
 
@@ -1102,9 +1103,6 @@ func hasDuplicate(refs []BlobRef) bool {
 	}
 	return false
 }
-
-// RequestSnapshot makes the next checkpoint to choose its manifest write a snapshot, whatever Pebble's rule says.
-func (l *Log) RequestSnapshot() { l.wantSnap = true }
 
 // HoldsManifestPiece reports whether segment holds a piece of a manifest recovery may still load, or one the running checkpoint wrote.
 func (l *Log) HoldsManifestPiece(segment uint32) bool {
@@ -1225,7 +1223,7 @@ func (l *Log) advanceManifest(out *Output) {
 // chooseManifest writes a snapshot of the state an edit would leave, runs in the order applying
 // it gives, so loading either yields the same manifest.
 func (l *Log) chooseManifest(cp *checkpoint) {
-	snapshot := len(l.chain) == 0 || l.wantSnap
+	snapshot := len(l.chain) == 0 || cp.wantSnap
 	state := cp.manifest.Indexes
 	var edit ManifestEdit
 	if !snapshot {
@@ -1265,6 +1263,7 @@ func (l *Log) dropCheckpoint(err error, out *Output) {
 		l.changed[w] |= set
 	}
 	earlier := l.cp.earlier
+	l.wantSnap = l.wantSnap || l.cp.wantSnap
 	l.trims.waiting = append(l.trims.waiting, l.cp.trims...)
 	l.cp = nil
 	for _, ref := range earlier {
@@ -1519,7 +1518,7 @@ func (l *Log) checkpointProgress(r *round, out *Output) {
 			l.heldBytes -= cp.heldAtBegin
 			entry := chainEntry{pieces: append(cp.earlier, ref), size: cp.size}
 			if cp.snapshot {
-				l.chain, l.wantSnap = []chainEntry{entry}, false
+				l.chain = []chainEntry{entry}
 			} else {
 				l.chain = append(slices.Clip(l.chain), entry)
 			}

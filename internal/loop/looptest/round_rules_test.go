@@ -2,6 +2,7 @@ package looptest
 
 import (
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -61,6 +62,9 @@ func roundRulesRun(t *testing.T, seed uint64, slew bool) {
 	if filler != core.NoBuf {
 		r.pools[n].Free(filler)
 	}
+	if err := r.calls.Unanswered(r.s.Time()); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
 	checkRounds(t, r, n)
 	made := 0
 	for _, stubs := range r.shards {
@@ -75,5 +79,16 @@ func roundRulesRun(t *testing.T, seed uint64, slew bool) {
 		if got := p.(*sim.Pool).Available(); got != before[i] {
 			t.Fatalf("seed %d: loop %d's pool has %d bytes free, %d before the run", seed, i, got, before[i])
 		}
+	}
+}
+
+// A shard that never hears its round is durable leaves its proposals open, which the round rules
+// run's calls report once the run ends.
+func TestADroppedAnswerFailsTheRoundRulesRun(t *testing.T) {
+	r := newRoundRig(t, 1, 2, 4, 50, 20, 0)
+	r.shards[0][0].deaf = true
+	r.run(t)
+	if err := r.calls.Unanswered(r.s.Time()); err == nil || !strings.Contains(err.Error(), "unanswered") {
+		t.Fatalf("a shard deaf to its rounds: %v", err)
 	}
 }

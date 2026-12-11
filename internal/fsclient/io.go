@@ -58,7 +58,7 @@ func (m *Machine) unpurged(n *node) bool { return n.cleared <= n.lowered && !m.p
 // handle of a session the mount has left fails o EIO instead: the owner closed the handle's open
 // at the fence, so the file may be freed, its purge entry put after the open.
 func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
-	if poll && m.fenced(&o.req) {
+	if poll && m.fenced(&o.req) && !m.plant.fencedPurgePolled {
 		m.fail(o, EIO, out)
 		return
 	}
@@ -70,7 +70,7 @@ func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
 // purged takes what purge read: whether the file has no purge pending. A fenced request's answer
 // is taken as pending, so that its poll fails it EIO: its node may be gone.
 func (m *Machine) purged(o *op, n *node) bool {
-	if o.got[3].ok || m.fenced(&o.req) {
+	if o.got[3].ok || m.fenced(&o.req) && !m.plant.fencedPurgePolled {
 		return false
 	}
 	n.cleared = max(n.cleared, o.purgeAt+1)
@@ -275,11 +275,11 @@ func (m *Machine) read(o *op, out *Output) {
 		m.unlock(o, out)
 		o.step = 0
 	}
-	if m.fenced(&o.req) {
+	if m.fenced(&o.req) && !m.plant.lossRead {
 		m.fail(o, EIO, out)
 		return
 	}
-	if h := m.handles[o.req.Fh]; h != nil && h.lost != 0 {
+	if h := m.handles[o.req.Fh]; h != nil && h.lost != 0 && !m.plant.lossRead {
 		m.fail(o, h.lost, out)
 		return
 	}
@@ -440,7 +440,9 @@ func (m *Machine) Drain(ctx *core.Context, ino, term uint64, out *Output) {
 
 // drain moves a drain on: it waits for the file's attributes and its chunk writes in flight,
 // answers with a RegDrained read of the attributes, and takes them, the bytes it wrote past
-// their size cut by the truncate. A size it showed the kernel that they lower drops the kernel's
+// their size cut by the truncate while the read shows the file's purge entry pending. The owner
+// sends an ask again until it counts the answer, so one may come after the purge ran, when the
+// bytes past the size are writes acknowledged since. A size it showed the kernel that they lower drops the kernel's
 // attributes, as lower does.
 func (m *Machine) drain(o *op, out *Output) {
 	ino := o.req.NodeID
@@ -469,7 +471,7 @@ func (m *Machine) drain(o *op, out *Output) {
 		was := shown(n).Size
 		if _, ok := m.took(o, ino); ok {
 			m.change(n)
-			if !m.plant.noCut {
+			if (o.got[3].ok || m.plant.lateAskCuts) && !m.plant.noCut {
 				n.written = min(n.written, n.attr.Size)
 			}
 			if shown(n).Size < was {

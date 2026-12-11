@@ -181,6 +181,8 @@ CONSTANTS
     DeletedStayDown,    \* a deleted replica never starts again: one whose log is lost finds
                         \* itself deleted in an answer and refuses itself, so no deletion waits
                         \* on a record of a deleted replica (FALSE: it starts again as a new log)
+    Restores,           \* a replica's lost log may come back while it has no log, its disk
+                        \* reattached, and run on (FALSE: a lost log never comes back)
     Ask                \* how a replica whose log was lost takes its peers' answers: "rounds", one
                         \* answer at a time, deciding on the second of two full rounds in a row
                         \* with the same peers answering with no log, as the code does; "once",
@@ -308,10 +310,12 @@ Hear(P) ==
 \* A replica asking: no late vote, no answers, and no full round yet (no set of its peers is all
 \* replicas).
 NoLate == [on |-> FALSE, t |-> 0, lt |-> 0, n |-> 0]
+\* The state a replica's lost log held, durable rounds alone, for Restore; on is FALSE for none.
+NoOld == [on |-> FALSE, t |-> 0, lg |-> <<>>, c |-> 0, h |-> {}, o |-> FALSE]
 NoAnswer == [got |-> FALSE, log |-> FALSE, h |-> {}]
 NoRound == Replicas
 Idle == [late |-> NoLate, ans |-> [p \in Replicas |-> NoAnswer], fenced |-> {}, fresh |-> {},
-         nl |-> {}, me |-> FALSE, bad |-> FALSE, prev |-> NoRound, refused |-> FALSE]
+         nl |-> {}, me |-> FALSE, bad |-> FALSE, prev |-> NoRound, refused |-> FALSE, old |-> NoOld]
 Both(A, B) == {p \in (A \X B) \cup (B \X A) : p[1] # p[2]}
 
 \* A replica holds what its leader had committed a heartbeat earlier.
@@ -574,7 +578,10 @@ Run(i, Q, from, ends) ==
     /\ Persist(V, commit)
     /\ SyncTo(V, log)
     /\ Hear(Both({i}, V \cup from) \cup {<<i, g>> : g \in G})
-    /\ ask' = [g \in Replicas |-> IF g \in G THEN [ask[g] EXCEPT !.late = NoLate, !.fenced = {}] ELSE ask[g]]
+    /\ ask' = [g \in Replicas |->
+                IF g \in G THEN [ask[g] EXCEPT !.late = NoLate, !.fenced = {},
+                                  !.old = IF @.on THEN [@ EXCEPT !.t = nt, !.h = @ \cup {i}] ELSE @]
+                ELSE ask[g]]
     /\ UNCHANGED <<commit, applied, up, gone, crashes, resets, chosen, early, haltAt, out, dead, reported, lost,
                    nolog>>
 
@@ -934,8 +941,32 @@ Wipe(r) ==
     /\ out' = [out EXCEPT ![r] = FALSE]
     /\ heard' = [heard EXCEPT ![r] = {}]
     /\ ask' = [ask EXCEPT ![r] = [Idle EXCEPT
-                  !.late = [on |-> TRUE, t |-> term[r], lt |-> LastTerm(log[r]), n |-> Len(log[r])]]]
+                  !.late = [on |-> TRUE, t |-> term[r], lt |-> LastTerm(log[r]), n |-> Len(log[r])],
+                  !.old = IF ~Restores THEN NoOld
+                          ELSE [on |-> TRUE, t |-> term[r], lg |-> SubSeq(log[r], 1, Durable(r)),
+                                c |-> Min({hsCommit[r], Durable(r)}), h |-> heard[r], o |-> out[r]]]]
     /\ UNCHANGED <<crashes, resets, elected, chosen, early, haltAt, dead, reported>>
+
+\* r's lost log comes back, its disk reattached while r has no log, refused or still asking: r
+\* runs on it from its durable rounds, as a restart does, a late vote it sent counted in (Run).
+\* The code stops it once a peer that applied its fence or deletion answers its frames, or at its
+\* own next report once it applied them itself; the model leaves that stop out, so the window
+\* configurations check Raft's safety with the old log never stopped.
+Restore(r) ==
+    LET o == ask[r].old IN
+    /\ r \in nolog /\ o.on
+    /\ nolog' = nolog \ {r}
+    /\ up' = [up EXCEPT ![r] = TRUE]
+    /\ term' = [term EXCEPT ![r] = o.t]
+    /\ log' = [log EXCEPT ![r] = o.lg]
+    /\ commit' = [commit EXCEPT ![r] = o.c]
+    /\ hsCommit' = [hsCommit EXCEPT ![r] = o.c]
+    /\ synced' = [synced EXCEPT ![r] = Len(o.lg)]
+    /\ heard' = [heard EXCEPT ![r] = o.h]
+    /\ out' = [out EXCEPT ![r] = o.o]
+    /\ ask' = [ask EXCEPT ![r] = Idle]
+    /\ UNCHANGED <<leader, applied, match, hbCommit, gone, crashes, resets, elected, chosen, early,
+                   support, fort, haltAt, dead, reported, lost>>
 
 \* The peers p names to r's ask: those it recorded, if it holds a log and is not deleted, but
 \* the ones it cleared other than r.
@@ -1063,7 +1094,7 @@ LiveSteps ==
 
 Next ==
     \/ LiveSteps
-    \/ \E r \in Replicas : DeleteOnPlan(r) \/ Crash(r) \/ Reset(r) \/ Halt(r) \/ Die(r) \/ Wipe(r)
+    \/ \E r \in Replicas : DeleteOnPlan(r) \/ Crash(r) \/ Reset(r) \/ Halt(r) \/ Die(r) \/ Wipe(r) \/ Restore(r)
     \/ \E r, p \in Replicas : Notice(r, p) \/ Answer(r, p)
     \/ \E i \in Replicas, Q \in SUBSET Replicas : Elect(i, Q)
     \/ \E l, i \in Replicas, Q \in SUBSET Replicas : Transfer(l, i, Q)
@@ -1181,7 +1212,16 @@ TypeOK ==
     /\ ask \in [Replicas -> [late: [on: BOOLEAN, t: 0 .. MaxTerm, lt: 0 .. MaxTerm, n: Nat],
                              ans: [Replicas -> [got: BOOLEAN, log: BOOLEAN, h: SUBSET Replicas]],
                              fenced: SUBSET Replicas, fresh: SUBSET Replicas, nl: SUBSET Replicas,
-                             me: BOOLEAN, bad: BOOLEAN, prev: SUBSET Replicas, refused: BOOLEAN]]
+                             me: BOOLEAN, bad: BOOLEAN, prev: SUBSET Replicas, refused: BOOLEAN,
+                             old: [on: BOOLEAN, t: 0 .. MaxTerm, lg: Seq([t: 0 .. MaxTerm, cfg: [in: SUBSET Replicas,
+                                   out: SUBSET Replicas, lrn: SUBSET Replicas], fen: SUBSET Replicas]),
+                                   c: Nat, h: SUBSET Replicas, o: BOOLEAN]]]
+
+\* Two logs that hold an entry of one term at one index hold the same entries up to it.
+LogMatching ==
+    \A r, s \in Replicas :
+        LET K == {k \in 1 .. Min({Len(log[r]), Len(log[s])}) : log[r][k].t = log[s][k].t}
+        IN K # {} => SubSeq(log[r], 1, Max(K)) = SubSeq(log[s], 1, Max(K))
 
 \* At most one leader per term.
 AtMostOneLeader == \A a, b \in elected : a[1] = b[1] => a[2] = b[2]
@@ -1246,7 +1286,9 @@ AllStart == <>(nolog \subseteq Stopped)
 \* Each voter the plan adds starts, though a voter it replaces lost its log after running.
 NewStarts == <>((Plan \ BaseVoters) \cap nolog = {})
 
-\* A replica that a peer holding a log applied a fence of holds no log: the fence keeps it refused.
+\* A replica that a peer holding a log applied a fence of holds no log: the fence keeps a new log
+\* refused. An old log that comes back (Restores) runs until the code's stop, which the model
+\* leaves out, so this holds only where no lost log comes back.
 FencedStayDown ==
     \A r \in Replicas : (\E p \in Replicas \ nolog : ~gone[p] /\ r \in Cleared(p)) => r \in nolog
 

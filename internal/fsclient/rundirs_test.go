@@ -7,6 +7,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim/clock"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -75,5 +76,23 @@ func TestTheMountsRunMovingDirectoriesKeepsItsInvariantsOnItsFoundSeeds(t *testi
 		if err := r.run(); err != nil {
 			t.Errorf("seed %d: %v", seed, err)
 		}
+	}
+}
+
+// Seed 7579's schedule, scripted on the clocks alone: a daemon passes at 500 with its lease ending at
+// CLOCK_BOOTTIME 1000, its node pauses, counted, from 1200 to 3000, and its next pass at 3100 finds the
+// lease out. The lapse dates from 1000, when the lease's end came; dated from the last pass, as the
+// harness once did, it would start at 500 and count the reads between as after the lapse.
+func TestALapseDatesFromWhenTheLeasesEndCame(t *testing.T) {
+	m := clock.New(0, core.Clocks{}, clock.Unit)
+	const pass, end, now = core.Tick(500), core.Tick(1000), core.Tick(3100)
+	out, _ := m.When(pass, end)
+	m.Stop(1200, clock.PauseCounted)
+	m.Resume(3000)
+	if at := lapseAt(m, out, end, now, false); at != end {
+		t.Fatalf("the lapse dates from %d, want %d", at, end)
+	}
+	if at := lapseAt(m, pass, end, now, false); at != pass {
+		t.Fatalf("dated from the last pass, the lapse starts at %d: the rebased clocks no longer show the bug", at)
 	}
 }

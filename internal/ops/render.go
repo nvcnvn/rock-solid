@@ -682,6 +682,13 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		for _, c := range g.VoterChanges {
 			b.WriteString("voters   " + c.Text + "\n")
 		}
+		for _, c := range g.LeaderChanges {
+			b.WriteString(fmt.Sprintf("leader   term %d: replica %d", c.Term, c.Leader))
+			if i := slices.IndexFunc(g.Voters, func(v Voter) bool { return v.ID == c.Leader }); i >= 0 {
+				b.WriteString(" on " + NodeName(g.Voters[i].Node))
+			}
+			b.WriteString(", at " + ago(int64(c.AgeUs)) + "\n")
+		}
 		for _, a := range g.AuditLog {
 			b.WriteString(fmt.Sprintf("audit    %d at %s by %s: %s", a.Seq, Stamp(time.Unix(int64(a.At), 0)), cmp.Or(a.Operator, "an unnamed operator"), strings.TrimSpace(a.Command+" "+a.Args)))
 			if a.Note != "" {
@@ -780,6 +787,8 @@ func (st *Status) sourceText(p *PGStatus, m PGMember) string {
 		return "no: " + why + "; recovery reads only up members and those down for a full log"
 	case !p.Known:
 		return "unknown: no active primary's report says what it holds"
+	case m.Short && m.Lacking > 0:
+		return fmt.Sprintf("for what it holds: not of the %d chunk copies it lacks, which recovery writes to it", m.Lacking) + failing
 	case m.Short:
 		return "for what it holds: not of the copies it lacks, which recovery writes to it" + failing
 	}

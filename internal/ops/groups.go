@@ -29,6 +29,9 @@ type GroupStatus struct {
 	NoMajority bool `json:"no_majority"`
 	// VoterChanges are the control-plane group's voter replacements and deletions, none for a metadata group.
 	VoterChanges []VoterChange `json:"voter_changes"`
+	// LeaderChanges are the group's last leaders the replicas this read reached learned of, newest
+	// first, each aged by the replica that learned it first.
+	LeaderChanges []LeaderChange `json:"leader_changes"`
 	// AuditLog is the control-plane group's newest audit entries, as its committed state holds them.
 	AuditLog []AuditRecord `json:"audit_log"`
 	// purgeBad is whether Purge says the purger is missing or stalled, and lost whether the group
@@ -244,8 +247,32 @@ func (v *view) groups() []GroupStatus {
 		out = append(out, s)
 	}
 	for i := range out {
-		out[i].Spare = out[i].spare()
+		out[i].Spare, out[i].LeaderChanges = out[i].spare(), v.leaderChanges(out[i].Group)
 	}
+	return out
+}
+
+// leaderChanges merges the leader changes group's replicas read report: one per term and leader,
+// the oldest age of those reporting it, newest first.
+func (v *view) leaderChanges(group uint64) []LeaderChange {
+	var out []LeaderChange
+	for _, f := range v.read {
+		for _, r := range f.Replicas {
+			if r.Group != group {
+				continue
+			}
+			for _, c := range r.LeaderChanges {
+				if i := slices.IndexFunc(out, func(o LeaderChange) bool { return o.Term == c.Term && o.Leader == c.Leader }); i >= 0 {
+					out[i].AgeUs = max(out[i].AgeUs, c.AgeUs)
+				} else {
+					out = append(out, c)
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b LeaderChange) int {
+		return cmp.Or(cmp.Compare(b.Term, a.Term), cmp.Compare(a.Leader, b.Leader))
+	})
 	return out
 }
 
@@ -564,6 +591,9 @@ func (v *view) voterChanges(group uint64, lead *Replica) []VoterChange {
 				continue
 			}
 			c := VoterChange{Node: r.Node, Text: fmt.Sprintf("%s, removed, last heard %s ago, ", NodeName(r.Node), us(r.HeardAgeUs).Round(time.Millisecond))}
+			if r.NotHeard {
+				c.Text = NodeName(r.Node) + ", removed, not heard since this leader took office, "
+			}
 			if r.Told {
 				c.Text += "told to delete itself: it does once the voters it asks hold its records"
 			} else {

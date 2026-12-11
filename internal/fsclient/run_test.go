@@ -912,7 +912,8 @@ func TestAMountsHistoriesKeepTheirInvariantsOnTheirFoundSeeds(t *testing.T) {
 // leader move handed out on that answer, each letting the owner free an orphan a process holds
 // through a handle of its daemon's session; and a handle of a session the mount left still served,
 // whose read finds its file freed and fails ENOENT. A READ sent past a WRITE of its bytes, caught
-// about once in 60 seeds, runs its seed alone: TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt has it.
+// by about one seed in 100, runs its seed alone: TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt
+// has it.
 func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {

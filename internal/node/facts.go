@@ -228,7 +228,7 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 				dst, mf = grow(dst)
 				*mf = ops.Member{Disk: disk, Pool: uint32(p.ID), PG: uint32(i), Interval: e.Interval, Role: "member",
 					InFlight: gated[i], Decided: r.Store().Index().Decided(p.ID, uint32(i), pgs), Activated: e.Activated,
-					PeerWaits: mf.PeerWaits[:0], OldestWriteWaits: mf.OldestWriteWaits[:0]}
+					PeerWaits: mf.PeerWaits[:0], Lacks: mf.Lacks[:0], OldestWriteWaits: mf.OldestWriteWaits[:0]}
 				if m.Leaving {
 					mf.Role = "leaving"
 				}
@@ -237,6 +237,7 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 					mf.Role, mf.Active, mf.Unfound, mf.Lacking, mf.Short, mf.State = "primary", l.Active, l.Unfound, l.Lacking, l.Short, "peering"
 					mf.PeerWaits, mf.PeerAsked, mf.PeerPersist = r.PeeringWaits(pg, e.Interval, mf.PeerWaits)
 					mf.DownReplied, mf.FullGone = r.FullSources(pg, e.Interval)
+					mf.Lacks = r.Lacks(pg, e.Interval, mf.Lacks)
 					var at core.Tick
 					if mf.Writes, at, mf.OldestWriteHeld, mf.OldestWriteWaits = r.Writes(pg, mf.OldestWriteWaits); mf.Writes > 0 {
 						mf.OldestWriteAgeUs = ctx.Now - min(max(at, ctx.Stood), ctx.Now)
@@ -282,7 +283,13 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	group, id := sh.Name()
 	st := sh.Raft().Status()
 	*r = ops.Replica{Group: group, ID: id, Loop: loop, Term: st.Term, Leader: st.Lead, Commit: st.Commit, Applied: sh.State().Applied(),
-		Lease: sh.Raft().LeaseRead(ctx), HaltIndex: sh.Halted(), HaltCause: sh.HaltCause().String(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
+		Lease: sh.Raft().LeaseRead(ctx), HaltIndex: sh.Halted(), HaltCause: sh.HaltCause().String(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0],
+		LeaderChanges: r.LeaderChanges[:0]}
+	for _, c := range sh.LeaderChanges() {
+		if c.Term != 0 {
+			r.LeaderChanges = append(r.LeaderChanges, ops.LeaderChange{Term: c.Term, Leader: c.Leader, AgeUs: ctx.Now - min(c.At, ctx.Now)})
+		}
+	}
 	for _, h := range halts {
 		if h.Group == group && h.ID == id && h.Index == r.HaltIndex {
 			r.HaltAgeUs = ctx.Now - min(h.Since, ctx.Now)
@@ -424,7 +431,11 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 	})
 	l.RemovedVoters = l.RemovedVoters[:0]
 	c.EachRemovedVoter(func(node uint32, id uint64, heard core.Tick, told bool) {
-		l.RemovedVoters = append(l.RemovedVoters, ops.RemovedVoter{Node: node, Replica: id, HeardAgeUs: now - min(heard, now), Told: told})
+		v := ops.RemovedVoter{Node: node, Replica: id, NotHeard: heard == 0, Told: told}
+		if heard != 0 {
+			v.HeardAgeUs = now - min(heard, now)
+		}
+		l.RemovedVoters = append(l.RemovedVoters, v)
 	})
 	slices.SortFunc(l.RemovedVoters, func(a, b ops.RemovedVoter) int { return cmp.Compare(a.Node, b.Node) })
 	r.staged, l.StagedAddr, _ = c.StagedReplacement(r.staged[:0])

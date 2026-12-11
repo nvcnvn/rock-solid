@@ -59,6 +59,15 @@ func (s *Scheduler) Heal(a, b uint32) {
 	s.cuts = slices.DeleteFunc(s.cuts, func(c link) bool { return c.from == a && c.to == b || c.from == b && c.to == a })
 }
 
+// StopFaults starts a run's quiet period at the time it returns: the scheduler draws no more crash,
+// reboot, pause, partition, drop, duplicate or clock fault, and every partition and queue heals.
+// Nodes down or paused come back at their own times, and broken connections fail as they would.
+func (s *Scheduler) StopFaults() core.Tick {
+	s.set.CrashDen, s.set.RebootDen, s.set.PauseDen, s.set.PartitionDen, s.set.DropDen, s.set.DupDen, s.set.ClockDen = 0, 0, 0, 0, 0, 0, 0
+	s.cuts, s.queues = s.cuts[:0], s.queues[:0]
+	return s.now
+}
+
 // Queue holds every message node from sends to node to for d beyond the network's delay, one way only, as a congested queue on that path does.
 func (s *Scheduler) Queue(from, to uint32, d core.Tick) {
 	s.queues = slices.DeleteFunc(s.queues, func(q link) bool { return q.from == from && q.to == to })

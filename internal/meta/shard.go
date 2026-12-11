@@ -84,6 +84,16 @@ type Shard struct {
 	haltedBy HaltCause
 	newest   byte
 	cmp      checker
+	leads    [leaderChangesKept]LeaderChange
+}
+
+// leaderChangesKept is how many leader changes a replica keeps for its facts.
+const leaderChangesKept = 4
+
+// LeaderChange is a leader the replica learned of: its term, its replica ID and when on ctx.Now.
+type LeaderChange struct {
+	Term, Leader uint64
+	At           core.Tick
 }
 
 // proposal is an entry this replica proposed as leader: its term, its Txn count, and its buffer,
@@ -236,10 +246,14 @@ func (s *Shard) notLeader() NotLeader {
 	return nl
 }
 
-// after takes a Raft replica's halt on a lost log as the replica's, at the first entry it did not
+// after notes a leader or term the replica newly learned of, takes a Raft replica's halt on a lost log as the replica's, at the first entry it did not
 // apply, runs the replica comparison, then answers every Txn waiting or gathered dropped once the
 // replica left its group or halted, as it applies nothing more.
 func (s *Shard) after(ctx *core.Context) {
+	if lead, term := s.raft.Leader(), s.raft.Term(); lead != 0 && (lead != s.leads[0].Leader || term != s.leads[0].Term) {
+		copy(s.leads[1:], s.leads[:])
+		s.leads[0] = LeaderChange{Term: term, Leader: lead, At: ctx.Now}
+	}
 	if s.halted == 0 && s.raft.Halted() {
 		s.halted, s.haltedBy = s.state.applied+1, HaltLostLog
 	}
@@ -312,6 +326,9 @@ func (s *Shard) Name() (group, id uint64) { return s.group, s.id }
 
 // Halted is the index of the committed entry the replica stopped applying at, one it could not decode, a verdict that halted it or the first it did not apply when it halted on a lost log, or 0.
 func (s *Shard) Halted() uint64 { return s.halted }
+
+// LeaderChanges are the last leaders the replica learned of since it started, newest first, zero past the oldest.
+func (s *Shard) LeaderChanges() [leaderChangesKept]LeaderChange { return s.leads }
 
 // HaltCause is why the replica halted, 0 while it runs.
 func (s *Shard) HaltCause() HaltCause { return s.haltedBy }

@@ -195,27 +195,6 @@ func TestARefusalFromTheOnlyMemberSentToEndsTheVersion(t *testing.T) {
 	}
 }
 
-// Disk 2 logged 1.1 and acknowledged it. Sent again once that copy is done, 1.1 is refused, since after a failure or a restart the member may hold only some of its records, and 1.2 after it is refused too.
-func TestAVersionSentAgainAfterItsCopyIsDoneIsRefused(t *testing.T) {
-	t.Parallel()
-	c := newRCluster(t, rtable(4, 2))
-	ch := chunkIn(pg0, 4, 0)
-	first := c.replicaWrite(1, ch, MakeVersion(1, 1))
-	c.settle()
-	if rp := c.reply(first); rp.Status != StatusOK {
-		t.Fatalf("1.1 answered %+v", rp)
-	}
-	again := c.replicaWrite(1, ch, MakeVersion(1, 1))
-	c.settle()
-	next := c.replicaWrite(1, ch, MakeVersion(1, 2))
-	c.settle()
-	for _, w := range []core.RequestID{again, next} {
-		if rp := c.reply(w); rp.Status != StatusRefused {
-			t.Fatalf("answered %+v", rp)
-		}
-	}
-}
-
 // A partial write waits for its base read when interval 2 begins, and peering settles the chunk at 1.1 once the read completes: the waiting write is refused and never ordered, and the next write is 2.1 on every member.
 func TestAWriteWaitingWhenItsIntervalEndsIsRefused(t *testing.T) {
 	t.Parallel()
@@ -754,5 +733,36 @@ func TestAWriteFailedBeforeItIsOrderedKeepsTheInterval(t *testing.T) {
 	}
 	if rp := c.reply(next); rp.Status != StatusOK || rp.Version != MakeVersion(1, 2) {
 		t.Fatalf("the next write answered %+v", rp)
+	}
+}
+
+// Disk 2 logs 1.1 and then gets 1.1 again, as a duplicated or resent replica write brings it: the spec's MemberFail
+// refuses only a version the member has not logged, so it must not refuse the copy, nor 1.2 after it. Seed 387423 of
+// TestConformSweepSeeds, drawing duplicates, fails its conformance check on such a refusal ("no step" for its mfail).
+func TestAMemberDoesNotRefuseAVersionItLogged(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	for i, v := range []uint64{MakeVersion(1, 1), MakeVersion(1, 1), MakeVersion(1, 2)} {
+		w := c.replicaWrite(1, ch, v)
+		c.until(w)
+		if rp := c.reply(w); rp.Status != StatusOK {
+			t.Fatalf("send %d of version %#x answered %+v", i+1, v, rp)
+		}
+	}
+}
+
+// Disk 2 logs 1.1 and 1.2, then gets 1.1 again: a version logged and since superseded is logged all the same, and the
+// spec's MemberFail refuses only an unlogged one, so the copy is answered OK, as its first was.
+func TestAMemberDoesNotRefuseAVersionItLoggedBeforeItsNewest(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	for i, v := range []uint64{MakeVersion(1, 1), MakeVersion(1, 2), MakeVersion(1, 1), MakeVersion(1, 3)} {
+		w := c.replicaWrite(1, ch, v)
+		c.until(w)
+		if rp := c.reply(w); rp.Status != StatusOK {
+			t.Fatalf("send %d of version %#x answered %+v", i+1, v, rp)
+		}
 	}
 }

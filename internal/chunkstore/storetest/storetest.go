@@ -63,11 +63,16 @@ type Case struct {
 	Run  func(r *Rig)
 }
 
-// Run runs every case of the suite, each on a fresh disk from newDisk.
+// Run runs every case of the suite, each on a fresh disk from newDisk, and checks the case's store
+// answered every request.
 func Run(t *testing.T, newDisk func(t *testing.T) Disk) {
 	for _, c := range Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			c.Run(NewRig(t, newDisk(t), Config()))
+			r := NewRig(t, newDisk(t), Config())
+			c.Run(r)
+			if err := r.Unanswered(); err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
@@ -87,6 +92,7 @@ type Rig struct {
 	nextID   uint64
 	replies  map[uint64]chunkstore.Reply
 	answered []uint64
+	calls    sim.Calls
 	// model is each chunk's bytes as its acknowledged changes left them, chunks the chunks it
 	// holds, and sent the changes not yet answered.
 	model  map[core.ChunkID][]byte
@@ -195,6 +201,7 @@ func (r *Rig) take() {
 			r.T.Fatalf("request %d answered twice", p.ID)
 		}
 		r.replies[p.ID] = p
+		r.calls.Answer(p.ID)
 		r.answered = append(r.answered, p.ID)
 		if ch, ok := r.sent[p.ID]; ok {
 			delete(r.sent, p.ID)
@@ -260,16 +267,24 @@ func (r *Rig) Settle() {
 	}
 }
 
-// Restart settles, ends the store's process and recovers a store from the same disk.
+// Restart settles, ends the store's process and recovers a store from the same disk; a request
+// the settled store still held stays open, as its client still waits on it.
 func (r *Rig) Restart() {
 	r.T.Helper()
 	r.Settle()
 	r.D.Restart()
-	r.Reopen()
+	r.recover()
 }
 
-// Reopen recovers a store from the disk, dropping the old one and the replies it gave.
+// Reopen recovers a store from the disk, dropping the old one, the replies it gave and the
+// requests it still held, as a client whose node crashed gives up on them.
 func (r *Rig) Reopen() {
+	r.T.Helper()
+	r.calls.ForgetAll()
+	r.recover()
+}
+
+func (r *Rig) recover() {
 	r.T.Helper()
 	r.open()
 	if !r.S.Serving() {
@@ -294,7 +309,15 @@ func (r *Rig) open() {
 
 func (r *Rig) id() uint64 {
 	r.nextID++
+	r.calls.Open(r.nextID, "request", r.ctx.Now)
 	return r.nextID
+}
+
+// Unanswered settles the store and reports every request sent since its last start that it has not answered.
+func (r *Rig) Unanswered() error {
+	r.T.Helper()
+	r.Settle()
+	return r.calls.Unanswered(r.ctx.Now)
 }
 
 func (r *Rig) apply(ch change) {
@@ -326,15 +349,16 @@ func (r *Rig) buf(off uint32, data []byte) core.IOBuf {
 
 // Write sends a write of data at off in chunk c of epoch, unanswered until the disk runs.
 func (r *Rig) Write(c core.ChunkID, off uint32, data []byte, epoch uint64) uint64 {
-	return r.write(chunkstore.Request{Chunk: c, Off: off, Len: uint32(len(data)), Epoch: epoch}, data)
+	return r.WriteRequest(chunkstore.Request{Chunk: c, Off: off, Len: uint32(len(data)), Epoch: epoch}, data)
 }
 
 // WriteExpect sends a write that expects the chunk at version ver.
 func (r *Rig) WriteExpect(c core.ChunkID, off uint32, data []byte, ver uint64) uint64 {
-	return r.write(chunkstore.Request{Chunk: c, Off: off, Len: uint32(len(data)), HasVer: true, Ver: ver}, data)
+	return r.WriteRequest(chunkstore.Request{Chunk: c, Off: off, Len: uint32(len(data)), HasVer: true, Ver: ver}, data)
 }
 
-func (r *Rig) write(q chunkstore.Request, data []byte) uint64 {
+// WriteRequest sends write q of data, setting its ID, pool and buffer.
+func (r *Rig) WriteRequest(q chunkstore.Request, data []byte) uint64 {
 	q.ID, q.Pool, q.Buf = r.id(), PoolID, r.buf(q.Off, data)
 	r.sent[q.ID] = change{c: q.Chunk, off: q.Off, data: slices.Clone(data), n: q.Len}
 	r.S.Write(&r.ctx, q, &r.out)

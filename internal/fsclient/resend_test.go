@@ -1,6 +1,8 @@
 package fsclient
 
 import (
+	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -430,5 +432,30 @@ func TestAResentCreateMkdirOrMknodAnswersTheInodeItMade(t *testing.T) {
 		if l := h.entry(h.lookup(meta.RootInode, "n")); e.NodeID != l.NodeID {
 			t.Errorf("resent opcode %d answered inode %#x, the entry names %#x", op, e.NodeID, l.NodeID)
 		}
+	}
+}
+
+// A resent CREATE answered by its first send's replay record takes the file's attributes as
+// another node's change: a truncate may have cut the file since, its purge pending, so the next
+// extension reads the purge entry before it writes (the truncate run's seed 10871, issue #101).
+func TestAnExtensionAfterAReplayedCreateWaitsForThePurge(t *testing.T) {
+	h := newMount(t, Config{})
+	r := fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644)}
+	h.create(meta.RootInode, "pre")
+	h.held = true
+	r.Unique = h.send(r)
+	h.drainHeld()
+	h.held = false
+	h.restart()
+	b := h.ok(h.resend(r))
+	e, _ := fuseproto.DecodeEntry(b[:128])
+	o, _ := fuseproto.DecodeOpen(b[128:])
+	ino := e.NodeID
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(key, meta.AppendPurge(nil, meta.Purge{End: 1}))}})
+	h.held = true
+	h.write(ino, o.Fh, 0, []byte("extends"))
+	if len(h.chunks) != 0 || !slices.ContainsFunc(h.reads, func(rd Read) bool { return bytes.Equal(rd.Start, key) }) {
+		t.Fatalf("the extension sent %d chunk writes and reads %+v, want a read of the purge entry first", len(h.chunks), h.reads)
 	}
 }

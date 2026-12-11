@@ -89,7 +89,8 @@ func rule(t *testing.T, c *cluster, id string, state State) {
 
 // TestExplainGroupNamesADownRemovedVoterFromTheLeadersReports: node-12, which a plan removed, is
 // not read; the leader's last report of it says so, first while the plan completes, then once
-// told to delete itself. Read, its own answer says more and the leader's report is not repeated.
+// told to delete itself, then after a failover as one the new leader never heard. Read, its own
+// answer says more and the leader's report is not repeated.
 func TestExplainGroupNamesADownRemovedVoterFromTheLeadersReports(t *testing.T) {
 	c := newCluster(3)
 	c.node(10).Replicas[0].Voters = []uint64{1, 2}
@@ -100,6 +101,8 @@ func TestExplainGroupNamesADownRemovedVoterFromTheLeadersReports(t *testing.T) {
 	holds(t, "status", c.status().Text(), []string{"control plane: leader under its lease; node-12, removed, last heard 2.5s ago, waits for the plan that removed it to complete"})
 	l.RemovedVoters[0].Told = true
 	holds(t, "explain", explainCtl(t, c), []string{"voters   node-12, removed, last heard 2.5s ago, told to delete itself"}, "voter    node-12")
+	l.RemovedVoters[0] = RemovedVoter{Node: 12, Replica: 3, NotHeard: true, Told: true}
+	holds(t, "status", c.status().Text(), []string{"node-12, removed, not heard since this leader took office, told to delete itself"}, "last heard")
 
 	c.unread = c.unread[:len(c.unread)-1]
 	c.node(12).CtlVoter = &CtlVoter{Removed: true, DeletionRound: 1}

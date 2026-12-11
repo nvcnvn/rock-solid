@@ -43,6 +43,8 @@ type purgeRun struct {
 	cl      *chunkstore.Client
 	cout    chunkstore.ClientOutput
 	written int
+	// wants is the newest epoch the mount's client asked a placement table for.
+	wants   uint64
 	token   uint64
 	sentAt  core.Tick
 	punches int
@@ -144,6 +146,12 @@ func (r *purgeRun) onMount(ctx *core.Context, ev *core.Event, acts []core.Action
 	}
 	r.cout.Reset()
 	r.cl.OnEvent(ctx, ev, &r.cout)
+	return r.took(acts)
+}
+
+// took counts the mount's writes the client's output answers and returns its sends.
+func (r *purgeRun) took(acts []core.Action) []core.Action {
+	r.wants = max(r.wants, r.cout.Fetch)
 	for _, d := range r.cout.Done {
 		if d.Status != chunkstore.StatusOK && r.purgeErr == nil {
 			r.purgeErr = fmt.Errorf("a write of the mount's was answered %v", d.Status)
@@ -360,6 +368,25 @@ func (r *purgeRun) run() error {
 	return r.finish(purgeFiles)
 }
 
+// handTable hands the mount's client the leader's placement table once the client asked for one
+// newer than its own and the leader holds one, as a node's table fetch would: a write refused for
+// an older epoch waits for that table.
+func (r *purgeRun) handTable() {
+	l := r.nodesRun.leader()
+	if r.wants <= r.cl.Epoch() || l < 0 {
+		return
+	}
+	table := *r.vs[l].h.Control().Table()
+	if table.Epoch <= r.cl.Epoch() {
+		return
+	}
+	r.s.Node(r.mount.Node).Call(r.mount, func(ctx *core.Context, acts []core.Action) []core.Action {
+		r.cout.Reset()
+		r.cl.SetTable(ctx, table, &r.cout)
+		return r.took(acts)
+	})
+}
+
 // write writes a block of ones at the start of every chunk of every file of every volume, under
 // node 4's session.
 func (r *purgeRun) write() error {
@@ -401,7 +428,7 @@ func (r *purgeRun) write() error {
 		}
 		return append(acts, r.cout.Actions...)
 	})
-	if !r.until(setupWithin, func() bool { return r.written == r.vols*purgeFiles*fileChunks }) {
+	if !r.until(setupWithin, func() bool { r.handTable(); return r.written == r.vols*purgeFiles*fileChunks }) {
 		return fmt.Errorf("at %d %d of the mount's writes were answered", r.s.Time(), r.written)
 	}
 	return nil
@@ -707,6 +734,14 @@ func TestTheLeadersFactsSayItsPurgerRuns(t *testing.T) {
 // still naming 1, the floor its purger gave it.
 func TestAPurgersResentPunchKeepsTheFloorItWasMadeUnder(t *testing.T) {
 	if err := runPurge(t, 4, purgePlants{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// At seed 249 a primary refuses a write of the mount's for a newer epoch than the client's
+// table, and the client asks for that table: the run hands it the leader's, as a node's fetch would.
+func TestThePurgeRunsClientGetsTheTableItAsksFor(t *testing.T) {
+	if err := runPurge(t, 249, purgePlants{}); err != nil {
 		t.Fatal(err)
 	}
 }

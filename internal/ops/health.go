@@ -266,13 +266,15 @@ type PGStatus struct {
 	Writes      PGWrites `json:"writes,omitzero"`
 }
 
-// PGMember is a PG's member: its disk and node, its mark, and whether it leaves or lacks copies.
+// PGMember is a PG's member: its disk and node, its mark, whether it leaves or lacks copies and,
+// from its primary's report, how many chunk copies it lacks.
 type PGMember struct {
 	Disk    uint32 `json:"disk"`
 	Node    uint32 `json:"node"`
 	Mark    string `json:"mark" name:"no"`
 	Leaving bool   `json:"leaving"`
 	Short   bool   `json:"short"`
+	Lacking uint32 `json:"lacking,omitempty"`
 	// Unreached is set on a down member whose reply the active primary's decision did not count, and
 	// Gone on one that refused a recovery read at the primary's table, formatted again; both only from the primary.
 	Unreached bool `json:"unreached_at_peering"`
@@ -732,6 +734,9 @@ func (v *view) pgs() []PGStatus {
 			prim := v.primary(p.Pool, uint32(i), e.Interval)
 			for k, m := range e.Members {
 				pm := PGMember{Disk: m.Disk, Node: v.diskNode(m.Disk), Mark: m.Mark, Leaving: m.Leaving, Short: s.Known && rep.Short&(1<<k) != 0}
+				if prim != nil && k < len(prim.Lacks) {
+					pm.Lacking = prim.Lacks[k]
+				}
 				if prim != nil && prim.Active && m.Mark == "down" {
 					pm.Unreached, pm.Gone = prim.DownReplied&(1<<k) == 0, prim.FullGone&(1<<k) != 0
 				}

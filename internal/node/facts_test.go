@@ -336,7 +336,7 @@ func TestADisksFactsNameItsLostPGsPastACheckpoint(t *testing.T) {
 	if !ok || x.Header == 0 {
 		t.Fatal("no mapping of the chunk's block")
 	}
-	disk.StickyBad(x.Header, x.Header, sim.DamageRead)
+	disk.FlipBit(x.Header, 60, 1)
 	d = open()
 	want, lost := []ops.PGName{{Pool: 1, PG: 0}, {Pool: 1, PG: 1}}, d.d.st.LostLSN()
 	var f ops.Facts

@@ -104,6 +104,7 @@ func TestCtlFencedVoterRefusesItself(t *testing.T) {
 func FuzzDecodeVoterSets(f *testing.F) {
 	f.Add(appendVoterSets(nil, &voterSets{fenced: []uint32{3}, deleted: []uint32{4, 5}}))
 	f.Add(appendVoterSets(nil, &voterSets{fenced: []uint32{3}, addrs: []voterAddr{{node: 6, addr: "10.0.0.6:7000"}, {node: 7, addr: "[::1]:7000"}}}))
+	f.Add(appendVoterSets(nil, &voterSets{deleted: []uint32{4}, removed: []Replica{{ID: 5, Node: 105}, {ID: 8, Node: 108}}}))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		s, err := decodeVoterSets(b)
 		if err == nil && !bytes.Equal(appendVoterSets(nil, &s), b) {
@@ -136,5 +137,140 @@ func TestAReportNamesOnlyDurableFences(t *testing.T) {
 	r := records{durable: 5, peers: []peerLog{{node: 2, heard: true, ver: 6}, {node: 3, heard: true}, {node: 4, heard: true, ver: 5}}}
 	if got := r.fencedRecords(nil); !slices.Equal(got, []uint32{4}) {
 		t.Fatalf("the report names fences %v; want only the durable one, [4]", got)
+	}
+}
+
+// restoredOldDisk runs fencedGroup's C, whose log was lost and whose ask was refused, until the
+// fence of C commits, then reattaches C's old disk: C replays its old log. It returns the run and C.
+func restoredOldDisk(t *testing.T, restoredRuns bool) (*hostRun, int) {
+	r := newHostGroupWith(t, 4, ctlLogConfig(), func(r *hostRun) {
+		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3}}
+		r.fresh[3], r.leasing, r.failing = true, true, true
+	})
+	l := r.controlled()
+	c := (l + 1) % 3
+	old := r.disks[c]
+	r.lose(c, 41)
+	r.ask0(c)
+	if _, err := r.asks[c].Done(); !errors.Is(err, ErrVoterFenced) {
+		t.Fatalf("a voter that ran, on a new log: %v", err)
+	}
+	if !r.fenceCommits(l, voterNode(uint64(c)+1).Node) {
+		t.Fatal("the leader never committed a fence of the voter that lost its log")
+	}
+	r.run(2 * reportInterval)
+	r.disks[c], r.asks[c] = old, nil
+	r.restart(c)
+	r.hs[c].plant.restoredRuns = restoredRuns
+	for i := range 3 {
+		r.hs[i].plant.restoredRuns = restoredRuns
+	}
+	r.run(3 * reportInterval)
+	return r, c
+}
+
+// TestAFencedVotersOldLogThatComesBackStops: C's log is lost after it ran, C is refused and
+// fenced, then its old disk is reattached. Its peers answer its first frames with their applied
+// voter sets, which hold it fenced, and C stops with ErrVoterFenced.
+func TestAFencedVotersOldLogThatComesBackStops(t *testing.T) {
+	r, c := restoredOldDisk(t, false)
+	if err := r.hs[c].Err(); !errors.Is(err, ErrVoterFenced) {
+		t.Fatalf("the fenced voter on its old log: %v", err)
+	}
+}
+
+// TestAFencedVotersOldLogRunsOnWithoutTheRule plants neg-restored-runs: with no voter answering a
+// fenced voter's frames, C runs on its old log, a fenced voter holding a log (FencedStayDown),
+// sending frames its peers keep dropping.
+func TestAFencedVotersOldLogRunsOnWithoutTheRule(t *testing.T) {
+	r, c := restoredOldDisk(t, true)
+	foreign := func() (n uint64) {
+		for i, h := range r.hs {
+			if i != c && h != nil {
+				n += h.Foreign()
+			}
+		}
+		return n
+	}
+	before := foreign()
+	r.run(3 * reportInterval)
+	if err := r.hs[c].Err(); err != nil {
+		t.Fatalf("the planted fenced voter on its old log stopped: %v", err)
+	}
+	if foreign() == before {
+		t.Fatal("the planted fenced voter's old log sent nothing")
+	}
+}
+
+// TestAVoterWhoseAppliedStateHoldsItFencedStops: a running voter whose own applied state comes to
+// hold it fenced, as a fenced voter's old log does once it takes the fence's entry, stops with
+// ErrVoterFenced at its next report.
+func TestAVoterWhoseAppliedStateHoldsItFencedStops(t *testing.T) {
+	r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) {
+		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3}}
+		r.leasing, r.failing = true, true
+	})
+	l := r.controlled()
+	c := (l + 1) % 3
+	node := voterNode(uint64(c) + 1).Node
+	r.hs[l].Control().fence([]uint32{node})
+	if !r.fenceCommits(l, node) {
+		t.Fatal("the planted fence never committed")
+	}
+	r.run(3 * reportInterval)
+	if err := r.hs[c].Err(); !errors.Is(err, ErrVoterFenced) {
+		t.Fatalf("a voter whose applied state holds it fenced: %v", err)
+	}
+}
+
+// TestAVoterWhoseAppliedStateHoldsItDeletedStops: the deleted half of
+// TestAVoterWhoseAppliedStateHoldsItFencedStops.
+func TestAVoterWhoseAppliedStateHoldsItDeletedStops(t *testing.T) {
+	r := newHostGroupWith(t, 3, ctlLogConfig(), func(r *hostRun) {
+		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3}}
+		r.leasing, r.failing = true, true
+	})
+	l := r.controlled()
+	c := (l + 1) % 3
+	node := voterNode(uint64(c) + 1).Node
+	r.hs[l].Control().voterDeleted(node)
+	if !r.committedDeleted(node, []uint64{uint64(l) + 1}) {
+		t.Fatal("the planted deletion never committed")
+	}
+	r.run(3 * reportInterval)
+	if err := r.hs[c].Err(); !errors.Is(err, ErrDeleted) {
+		t.Fatalf("a voter whose applied state holds it deleted: %v", err)
+	}
+}
+
+// TestADeletedVotersOldLogThatComesBackStops: the deleted half of
+// TestAFencedVotersOldLogThatComesBackStops. C's log is lost and its ask refused, so its peers
+// record no log of it; the group holds C deleted, not fenced. C's old disk comes back: its peers
+// answer its frames with their applied voter sets, and C stops with ErrDeleted.
+func TestADeletedVotersOldLogThatComesBackStops(t *testing.T) {
+	r := newHostGroupWith(t, 4, ctlLogConfig(), func(r *hostRun) {
+		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3}}
+		r.fresh[3], r.leasing, r.failing = true, true, true
+	})
+	l := r.controlled()
+	r.hs[l].Control().plant.noFence = true
+	c := (l + 1) % 3
+	node := voterNode(uint64(c) + 1).Node
+	old := r.disks[c]
+	r.lose(c, 41)
+	r.ask0(c)
+	if _, err := r.asks[c].Done(); !errors.Is(err, ErrVoterFenced) {
+		t.Fatalf("a voter that ran, on a new log: %v", err)
+	}
+	r.hs[l].Control().voterDeleted(node)
+	if !r.committedDeleted(node, []uint64{uint64(l) + 1}) {
+		t.Fatal("the planted deletion never committed")
+	}
+	r.run(2 * reportInterval)
+	r.disks[c], r.asks[c] = old, nil
+	r.restart(c)
+	r.run(3 * reportInterval)
+	if err := r.hs[c].Err(); !errors.Is(err, ErrDeleted) {
+		t.Fatalf("the deleted voter on its old log: %v", err)
 	}
 }

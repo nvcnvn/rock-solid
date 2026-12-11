@@ -547,10 +547,10 @@ type replicaPlants struct {
 	noLeaseCheck      bool
 	// noResendTable orders a client write sent again as a new one; resendAtOnce answers one a
 	// pending version took with that version at once, before it commits; resendBeforeHolds answers
-	// one from the resend table before the holds every write waits on.
-	noResendTable     bool
-	resendAtOnce      bool
-	resendBeforeHolds bool
+	// one from the resend table before the holds every write waits on; holdResends holds each copy of a held write.
+	noResendTable, holdResends bool
+	resendAtOnce               bool
+	resendBeforeHolds          bool
 }
 
 // NewReplica runs st, a serving store, as disk cfg.Disk, drawing its first run ID; it grants no lease until its restart wait is over. It numbers the requests a peer answers from a base cfg.Seed names, in bits 32 to 54, so 2⁵⁵ requests stay below sendShift, since an answer carries only the ID and a peer sends it to the loop's address, which the next start of the process holds.
@@ -1185,7 +1185,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 			r.reply(ctx, ev.Peer, u.ID, Response{Status: StatusUnfound}, out)
 			return
 		}
-		if slices.ContainsFunc(l.held, func(h heldMsg) bool { return h.peer == ev.Peer && h.id == u.ID }) {
+		if !r.plant.holdResends && slices.ContainsFunc(l.held, func(h heldMsg) bool { return h.peer == ev.Peer && h.id == u.ID }) {
 			freeBuf(ctx, ev.Msg.Buf)
 			return
 		}
@@ -1259,7 +1259,7 @@ func (r *Replica) order(ctx *core.Context, ev *core.Event, u *Update, interval, 
 	r.endFailedIntervals() // itemDone: the store may number the chunk's next write as a version it failed
 }
 
-// memberUpdate takes a write or punch the PG's primary ordered: accepted only in the PG's current interval, by an up member, and refused once an earlier version of its chunk in the interval failed here, so the member logs a chunk's versions without a gap. A version sent again while its first copy is in flight is answered with that copy's outcome; one whose copy is done is refused, since after a failure or a restart the member may hold only some of its records.
+// memberUpdate takes a write or punch the PG's primary ordered: accepted only in the PG's current interval, by an up member, and refused once an earlier version of its chunk in the interval failed here, so the member logs a chunk's versions without a gap. A version sent again while its first copy is in flight is answered with that copy's outcome, and one the member holds whole OK, as the spec's member refuses only a version it has not logged; any other at or below its newest is refused, since after a failure or a restart the member may hold only some of its records.
 func (r *Replica) memberUpdate(ctx *core.Context, ev *core.Event, u *Update, out *ReplicaOutput) {
 	p, e, wait := r.namedFor(u.PG, u.Chunk)
 	if wait || e != nil && u.PG.Interval > e.Interval && u.PG.Epoch > r.table.Epoch {
@@ -1286,6 +1286,12 @@ func (r *Replica) memberUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 		}); j >= 0 {
 			freeBuf(ctx, ev.Msg.Buf)
 			r.dups = append(r.dups, dup{orig: r.reqs[j].id, peer: ev.Peer, msgID: u.ID})
+			return
+		}
+		if !recover && u.Version <= r.st.Whole(u.PG.PG.Pool, u.Chunk) {
+			freeBuf(ctx, ev.Msg.Buf)
+			rp := Response{Kind: KindAck, Status: StatusOK, Version: u.Version, Fill: r.fill(ctx)}
+			r.answer(ctx, ev.Peer, u.ID, &rp, core.NoBuf, out)
 			return
 		}
 		if !recover || r.listedIn(u.PG.PG.Pool, u.Chunk) == 0 {
@@ -1332,15 +1338,6 @@ func (r *Replica) memberUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 	} else {
 		r.st.Punch(ctx, req, &r.sout)
 	}
-}
-
-// sameMembersAt reports, under the sameMembers plant, whether e's past interval k had the disks of its current members, in order.
-func (r *Replica) sameMembersAt(e *PGEntry, k uint32) bool {
-	if !r.plant.sameMembers {
-		return false
-	}
-	i := slices.IndexFunc(e.Past, func(p PastInterval) bool { return p.Interval == k })
-	return i >= 0 && slices.EqualFunc(e.Past[i].Members, e.Members, func(a, b Member) bool { return a.Disk == b.Disk })
 }
 
 // dup is a write sent again to a member, or by a client to the primary, while its first copy, store request orig, is in flight; it is answered as that copy is.

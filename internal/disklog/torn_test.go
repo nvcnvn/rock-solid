@@ -85,6 +85,8 @@ func TestTornBlocksSeed4(t *testing.T) {
 	}
 }
 
+// A sector of a header's padding past a first sector holding the whole header holds nothing, so
+// whether it landed does not matter.
 func TestTornSectorsSeed5(t *testing.T) {
 	const sector = 512
 	r := core.NewRand(5)
@@ -93,11 +95,15 @@ func TestTornSectorsSeed5(t *testing.T) {
 		rec := Record{Place: testPlace, LSN: uint64(i + 1), Durable: r.Below(uint64(i + 1))}
 		tr := randomRecord(t, r, rec, 8)
 		img := randomBytes(r, len(tr.image))
+		padding := sector
+		if tr.layout.HeaderBytes <= sector {
+			padding = int(tr.layout.HeaderBlocks) * core.BlockSize
+		}
 		all := true
 		for s := 0; s < len(img); s += sector {
 			if r.Chance(1, 2) {
 				copy(img[s:s+sector], tr.image[s:s+sector])
-			} else {
+			} else if s < sector || s >= padding {
 				all = false
 			}
 		}

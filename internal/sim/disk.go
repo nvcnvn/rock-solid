@@ -569,6 +569,15 @@ func (d *Disk) Durable(lba core.LBA) []byte {
 	return blk
 }
 
+// Wipe erases the disk, as a drive reimaged or replaced in its slot: every block, written or
+// volatile, reads as never written and no bad region is left. Its node is down meanwhile.
+func (d *Disk) Wipe() {
+	d.unflushed = nil
+	clear(d.ahead)
+	clear(d.durable)
+	clear(d.bad)
+}
+
 // Put writes whole blocks at lba durably, as content left on the disk before a test starts.
 func (d *Disk) Put(lba core.LBA, data []byte) {
 	if len(data)%core.BlockSize != 0 || !d.inRange(lba, uint64(len(data)/core.BlockSize)) {

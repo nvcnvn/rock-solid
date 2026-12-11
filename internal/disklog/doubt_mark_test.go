@@ -219,7 +219,7 @@ func TestTheCleanerLeavesALostRecordsSegmentUntilACheckpointAfterTheRestart(t *t
 	for range 4 {
 		l.hot()
 	}
-	l.h.disk.StickyBad(lost.LBA, lost.LBA, sim.DamageRead)
+	rotHeader(l.h, lost.LBA)
 	l.h.crashLanding()
 	if res := l.h.reopen(); res.lost != lost.LSN {
 		t.Fatalf("first restart: lost %d, want %d", res.lost, lost.LSN)

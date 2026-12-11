@@ -228,7 +228,8 @@ stuck on their mounts.
 
 `meta replace-voter` is refused while the group's configuration is changing and while a voter removed
 earlier awaits its deletion; `status` names what it waits on. A voter removed earlier that went down for good before its
-deletion holds the refusal until the leader changes: restart the leading voter, and run the command again.
+deletion holds the refusal until it is fenced: start it again on an empty disk under its node ID, where it is refused and
+fenced, then run the command again.
 
 ### A voter swap never finishes
 
@@ -237,16 +238,6 @@ The address given to the new voter is wrong, or it moved. Correct it without a r
 ```console
 $ rock-solid meta voter-addr -voter 4=10.0.0.5:7000 -ctl $CTL
 ```
-
-### A disk fails as corrupt after going back to the previous build
-
-Before `upgrade --finalize`, a node can go back to the build it came from, with one exception. When a
-disk's cleaner frees a segment it had quarantined for a bad block, once read repair has moved the block out
-or a restart finds it overwritten, the disk records that as an edit of its manifest, and the previous build
-refuses the edit and fails the disk as corrupt. The disk opens again on the older build only after a full
-manifest snapshot replaces its chain of edits, which it writes on its own after enough checkpoints and
-which nothing forces. Don't go back on a node whose disks have freed a quarantined segment since the
-upgrade; start the new build again instead.
 
 ### The UI says a volume's pool is not known
 

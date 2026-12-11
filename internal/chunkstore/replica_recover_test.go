@@ -96,6 +96,9 @@ func TestAReturningMemberGetsOnlyTheChunksItMissed(t *testing.T) {
 	if x := c.listed(2, a); x.ListedIn != 3 || len(*sends) != 0 || count() != 0 {
 		t.Fatalf("before recovery disk 3 holds %+v, %d recovery writes, recovered %+v", x, len(*sends), c.recovered)
 	}
+	if got := c.reps[0].Lacks(pg0, 3, nil); !slices.Equal(got, []uint32{0, 0, 1}) {
+		t.Fatalf("before recovery the primary counts each member lacking %v", got)
+	}
 	c.reps[0].plant.noRecovery = false
 	c.runFor(RetryAfter / 2)
 	c.settle()
@@ -111,6 +114,9 @@ func TestAReturningMemberGetsOnlyTheChunksItMissed(t *testing.T) {
 		}
 	}
 	c.blockIs(2, a, 1, 5)
+	if got := c.reps[0].Lacks(pg0, 3, nil); got != nil {
+		t.Fatalf("after recovery the primary counts each member lacking %v", got)
+	}
 	if x := c.listed(2, b); x.Version != MakeVersion(1, 1) {
 		t.Fatalf("disk 3 holds b as %+v", x)
 	}

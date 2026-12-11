@@ -46,9 +46,14 @@ func TestADrainCuttingTheNodesWritesDropsTheKernelsSize(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, []byte("before")))
-	a := h.attr(ino)
+	old := h.attr(ino)
+	a := old
 	a.Mtime++
-	h.setAttr(ino, a)
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &old, &a, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
 	h.replies = nil
 	h.m.Drain(&h.ctx, ino, 1, &h.out)
 	h.serve()
@@ -304,5 +309,31 @@ func TestAWriteBeforeItsRaiseLeavesAChunkThePurgeMisses(t *testing.T) {
 		if err := h.purgeMisses(); (err != nil) != planted {
 			t.Fatalf("planted %v: %v", planted, err)
 		}
+	}
+}
+
+// A drain ask that reaches the mount with no purge of the file pending, as one the owner sent
+// again before it counted the mount's answer does once the purge ran, cuts no write: the node's
+// acknowledged bytes past the stored size are an extension its next commit owes.
+func TestALateDrainAskCutsNoWrite(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.serve()
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
+	if a := h.attr(ino); a.Size != 6 {
+		t.Fatalf("a drain ask with no purge pending cut an acknowledged write: fsync committed size %d, want 6", a.Size)
+	}
+}
+
+// The control of TestALateDrainAskCutsNoWrite: without the ask, the same fsync commits the write.
+func TestAnFsyncCommitsAWriteNoDrainCut(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
+	if a := h.attr(ino); a.Size != 6 {
+		t.Fatalf("fsync committed size %d, want 6", a.Size)
 	}
 }

@@ -215,23 +215,23 @@ func TestManifestsStayWithinTwiceTheirSnapshot(t *testing.T) {
 	}
 }
 
-func TestChangedSegmentsSurviveAFailedCheckpoint(t *testing.T) {
-	h := formatted(t, 64*core.BlockSize, testConfig(0))
-	h.put(disklog.Hot, h.write(0, 1, 1))
-	first := h.checkpointRuns(nil, 40)
+// failACheckpoint fills the disk so the next checkpoint's piece fails for space, then frees four
+// segments, which it returns.
+func failACheckpoint(h *harness, first begun) []uint32 {
+	h.t.Helper()
 	for i := 0; disklog.FreeSegments(h.log) > 0; i++ {
 		h.put(disklog.Hot, h.write(uint32(i+1), 1, uint64(i+2)))
 	}
 	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.log.DurableLSN(), Runs: first.runs}}); err != nil {
-		t.Fatal(err)
+		h.t.Fatal(err)
 	}
 	it := h.blob(disklog.BlobRun, runOwner, int(h.log.MaxBlobBytes()), 7)
 	if _, err := h.log.CheckpointPiece(&h.ctx, runOwner, it.Buf, h.log.MaxBlobBytes(), true, &h.out); err != nil {
-		t.Fatal(err)
+		h.t.Fatal(err)
 	}
 	h.absorb()
 	if failed := h.eventsOf(disklog.CheckpointFailed); len(failed) != 1 || !errors.Is(failed[0].Err, disklog.ErrNoSpace) {
-		t.Fatalf("checkpoint on a full disk: %+v", failed)
+		h.t.Fatalf("checkpoint on a full disk: %+v", failed)
 	}
 	var freed []uint32
 	for s := uint32(1); len(freed) < 4; s++ {
@@ -240,6 +240,14 @@ func TestChangedSegmentsSurviveAFailedCheckpoint(t *testing.T) {
 			freed = append(freed, s)
 		}
 	}
+	return freed
+}
+
+func TestChangedSegmentsSurviveAFailedCheckpoint(t *testing.T) {
+	h := formatted(t, 64*core.BlockSize, testConfig(0))
+	h.put(disklog.Hot, h.write(0, 1, 1))
+	first := h.checkpointRuns(nil, 40)
+	freed := failACheckpoint(h, first)
 	second := h.checkpointRuns(first.runs, 0)
 	edit, err := disklog.DecodeManifestEdit(h.readChain(second.last).bodies[1])
 	if err != nil {
@@ -359,5 +367,153 @@ func TestQuarantinedRowsAreAlwaysCarried(t *testing.T) {
 		if edits > snapshots {
 			h.log.RequestSnapshot()
 		}
+	}
+}
+
+func TestASnapshotRequestOutlivesAFailedCheckpoint(t *testing.T) {
+	h := formatted(t, 64*core.BlockSize, testConfig(0))
+	h.put(disklog.Hot, h.write(0, 1, 1))
+	first := h.checkpointRuns(nil, 40)
+	h.log.RequestSnapshot()
+	failACheckpoint(h, first)
+	second := h.checkpointRuns(first.runs, 0)
+	if n := len(h.readChain(second.last).bodies); n != 1 {
+		t.Fatalf("the checkpoint after a failed one that took a snapshot request is a chain of %d bodies", n)
+	}
+}
+
+// A manifest lists a segment quarantined, and the cleaner frees it, after which a lane may open it
+// again at once, as it does here. ApplyManifestEdit refuses an edit turning a quarantined row used, and the previous
+// release's one turning it free as well, though a rollback is safe until the format level is raised:
+// the first manifest without the quarantined row is a snapshot, which loads under either rule.
+func TestTheCheckpointAfterAQuarantinedSegmentIsFreedIsASnapshot(t *testing.T) {
+	h, n, _, _ := usedLog(t)
+	q := uint32(1)
+	for ; q < h.geo.SegmentCount && !h.log.Cleanable(q); q++ {
+	}
+	if err := h.log.Quarantine(q); err != nil {
+		t.Fatalf("segment %d: %v", q, err)
+	}
+	quarantined := func(m disklog.Manifest) bool {
+		return slices.ContainsFunc(m.Segments, func(u disklog.SegmentUsage) bool { return u.Segment == q && u.State == disklog.SegmentQuarantined })
+	}
+	i := 0
+	until := func(done func(disklog.Manifest) bool) disklog.ManifestPos {
+		for ; i < 2000; i++ {
+			if pos := h.named(); !pos.IsNone() && done(h.readManifestAt(pos)) {
+				return pos
+			}
+			h.submit(disklog.Hot, h.chunkWrite(uint32(100+i%16), 0, 1, uint64(1000+i)))
+			for {
+				h.run()
+				if !n.step() {
+					break
+				}
+			}
+		}
+		t.Fatal("no such manifest named")
+		return disklog.ManifestPos{}
+	}
+	until(quarantined)
+	u, _ := h.log.Usage(q)
+	if err := h.log.AddLive(q, -int(u.Live)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.log.Free(&h.ctx, q, &h.out); err != nil {
+		t.Fatalf("freeing quarantined segment %d: %v", q, err)
+	}
+	pos := until(func(m disklog.Manifest) bool { return !quarantined(m) })
+	if n := len(h.readChain(posEvent(h, pos)).bodies); n != 1 {
+		t.Fatalf("the manifest that frees quarantined segment %d is a chain of %d bodies; the previous release refuses its edit", q, n)
+	}
+}
+
+// The cleaner frees a quarantined segment while a checkpoint begun before the free runs. Its rows
+// were taken at its begin and list the segment quarantined, so the next checkpoint, the first to
+// list the row other than quarantined, must write a snapshot: an edit turning the row used (a lane
+// opened the segment again) is one ApplyManifestEdit refuses, so the disk no longer opens. Freed
+// after the running checkpoint's begin, before it chooses its manifest, that checkpoint takes the
+// snapshot request; freed after it chose a snapshot, the request must outlive its completion.
+func TestAQuarantinedSegmentFreedDuringACheckpointStillGetsASnapshot(t *testing.T) {
+	for name, at := range map[string]func(n *node, began bool) bool{
+		"after its begin": func(n *node, began bool) bool { return began },
+		"after it chose":  func(n *node, _ bool) bool { return n.running && n.off > len(n.body) && n.ticket == 0 },
+	} {
+		t.Run(name, func(t *testing.T) { freeDuringACheckpoint(t, at) })
+	}
+}
+
+func freeDuringACheckpoint(t *testing.T, at func(n *node, began bool) bool) {
+	h, n, _, _ := usedLog(t)
+	q := uint32(1)
+	for ; q < h.geo.SegmentCount && !h.log.Cleanable(q); q++ {
+	}
+	if err := h.log.Quarantine(q); err != nil {
+		t.Fatalf("segment %d: %v", q, err)
+	}
+	quarantined := func(m disklog.Manifest) bool {
+		return slices.ContainsFunc(m.Segments, func(u disklog.SegmentUsage) bool { return u.Segment == q && u.State == disklog.SegmentQuarantined })
+	}
+	write := func(i int, during func()) {
+		h.submit(disklog.Hot, h.chunkWrite(uint32(100+i%16), 0, 1, uint64(1000+i)))
+		check := func(began bool) {
+			if during != nil && at(n, began) {
+				during()
+				during = nil
+			}
+		}
+		for {
+			for len(h.pending) > 0 {
+				h.step(0)
+				check(false)
+			}
+			running := n.running
+			more := n.step()
+			check(!running && n.running)
+			if !more {
+				break
+			}
+		}
+	}
+	i := 0
+	for ; ; i++ {
+		if pos := h.named(); !pos.IsNone() && quarantined(h.readManifestAt(pos)) {
+			break
+		}
+		write(i, nil)
+	}
+	h.log.RequestSnapshot()
+	freed := false
+	for ; !freed; i++ {
+		if i > 4000 {
+			t.Fatal("never freed")
+		}
+		write(i, func() {
+			u, _ := h.log.Usage(q)
+			if err := h.log.AddLive(q, -int(u.Live)); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.log.Free(&h.ctx, q, &h.out); err != nil {
+				t.Fatalf("freeing quarantined segment %d: %v", q, err)
+			}
+			freed = true
+		})
+	}
+	last := h.named().LSN
+	for manifests := 0; manifests < 2; i++ {
+		if i > 8000 {
+			t.Fatal("no manifests")
+		}
+		write(i, nil)
+		if pos := h.named(); pos.LSN != last {
+			last, manifests = pos.LSN, manifests+1
+		}
+	}
+	if u, _ := h.log.Usage(q); u.State != disklog.SegmentUsed {
+		t.Logf("segment %d is %v, not opened again", q, u.State)
+	}
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err != nil {
+		t.Fatalf("a disk whose quarantined segment was freed during a checkpoint fails to open: %v", res.err)
 	}
 }
