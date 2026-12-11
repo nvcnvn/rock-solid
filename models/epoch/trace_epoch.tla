@@ -101,10 +101,20 @@ TornIn(l) ==
     {[d |-> r.d, c |-> r.c] :
        r \in {y \in l.rep : y.logged > y.whole /\ y.list = NoMiss /\ y.d \in UpIn(l.p, l.iv)}}
 
+\* The decision's lists: PeerOn's, its image members (ims) listing nothing. The
+\* spec's replay gates every version past a disk's persisted decision, where the
+\* store maps those behind its replay floor (Unmapped), so the code may list an
+\* image member whose versions above the kept one include a replay-gated one.
 ListsMatch(l) ==
     LET up == [d : UpIn(l.p, l.iv), c : ChunksOf(l.p)]
-    IN l.listed = {[d |-> x.d, c |-> x.c, v |-> Entry(x.d, x.c, l.kept[x.c])] :
-                     x \in {y \in up : Entry(y.d, y.c, l.kept[y.c]) # NoMiss}}
+        ims(c) == {d \in UpIn(l.p, l.iv) : Newest(Held(d, c)) # l.kept[c] /\ IsImage(d, l.p, l.iv, c, l.kept[c])}
+        ls(x) == Lists(x.d, x.c, l.kept[x.c], ims(x.c))
+        replayed(x) == x.d \in ims(x.c) /\ \E g \in gat[x.d] : g.c = x.c /\ g.v > l.kept[x.c] /\ g.v \in dlog[x.d][x.c]
+        code(x) == {y \in l.listed : y.d = x.d /\ y.c = x.c}
+    IN /\ \A y \in l.listed : [d |-> y.d, c |-> y.c] \in up
+       /\ \A x \in up :
+            \/ code(x) = IF ls(x) # NoMiss THEN {[d |-> x.d, c |-> x.c, v |-> ls(x)]} ELSE {}
+            \/ replayed(x) /\ code(x) = {[d |-> x.d, c |-> x.c, v |-> Entry(x.d, x.c, l.kept[x.c])]}
 
 KeptMatches(l) ==
     \E x \in dec' :
