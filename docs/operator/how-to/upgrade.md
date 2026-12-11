@@ -31,6 +31,12 @@ running. Run it from a machine that has the new `rock-solid` binary and reaches 
     the `rs-mounter` pod and waits, then the `rs-csi-node` pod and waits.
     `--dry-run` prints the order first.
 
+    A mount keeps the PID namespace of the mounter that made it, and a chart from before the mounter
+    ran with `hostPID` made mounts whose requests all carry PID 0, so the daemon refuses some opens a
+    group member or root should get. Those mounts are adopted as they are. Once the walk ends, scale
+    each workload that uses a volume to zero and back, so that no pod on a node uses the volume in
+    between and kubelet mounts it again.
+
 4. **Check:** `rock-solid status` reads HEALTHY and its `releases` line lists one build.
 5. If the new build's release, the number on that `releases` line, is above the cluster's format level,
    run `rock-solid upgrade --finalize -ctl $CTL`. New record kinds are written only from then on, and an

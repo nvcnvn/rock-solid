@@ -305,8 +305,7 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsWritingBackOnTheirFoundSeeds(t *t
 // The adoption run's found seeds, kept as regression runs: 10540 reads a file its owner freed under
 // a fence the daemon had not taken, a READ past the first page failing ENOENT (issue #100); 276
 // read over its node's write a page an open dropped while the write waited for its next page, read
-// back old before the WRITE went out, a kernel race the daemon cannot see that the own-writes check
-// failed on (issue #151).
+// back old before the WRITE went out (issue #151).
 func TestTheMountsAdoptionRunKeepsItsInvariantsOnTheirFoundSeeds(t *testing.T) {
 	runFound(t, []uint64{400078, 1473, 10540, 276}, func(seed uint64) *fsRun {
 		r := newFSRun(t, seed, plants{})

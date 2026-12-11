@@ -2,11 +2,13 @@ package fsclient
 
 import (
 	"bytes"
+	"encoding/binary"
 	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 func TestAnOpenAfterAChangeDropsTheCache(t *testing.T) {
@@ -264,4 +266,85 @@ func TestACreateOpeningAnotherNodesFileChecksTheOpenersAccess(t *testing.T) {
 	other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("r"), Mode: uint32(meta.ModeFile | 0o640), UID: 1000, GID: 1000}))
 	h.errno(open("r", 1001, 1000, 1, oTrunc), EACCES)
 	h.ok(open("r", 1001, 1000, 1, 0))
+}
+
+// A read after a write() on the same node returns its bytes though a page the write filled left
+// the cache before its WRITE went out (issue #151): the writer fills page 1 and waits for page 2,
+// which a reader's READ holds; another node's commit makes a third process's open drop the pages,
+// and its read of page 1 is answered from the chunks with the old bytes, as the daemon has no
+// WRITE yet; once the WRITE is answered, the third process reads page 1 again.
+func TestAReadAfterAWriteWhosePageLeftTheCacheReturnsIt(t *testing.T) {
+	readAfterAWriteWhosePageLeftTheCache(t, false, false)
+}
+
+// The same with the writer's next write() answered while the reader's GETATTR is in flight: the
+// kernel drops that GETATTR's answer (fuse_change_attributes_i, attr_version) and the read
+// returns the page it holds, so the attribute fetch after the write does not always drop it.
+func TestAReadAfterAWriteWhosePageLeftTheCacheReturnsItBesideALaterWrite(t *testing.T) {
+	t.Skip("owed by phase-6-testing.md's **A page read back old in a write's fill window never outlives the write**")
+	readAfterAWriteWhosePageLeftTheCache(t, false, true)
+}
+
+// The same with every request's PID 0, as the kernel sends them when the reading and writing
+// threads live outside the mounter's PID namespace: the chart's mounter pod has a PID namespace
+// of its own, so every application pod's request reaches the daemon with PID 0.
+func TestAReadAfterAWriteWhosePageLeftTheCacheReturnsItWithNoThreadIDs(t *testing.T) {
+	readAfterAWriteWhosePageLeftTheCache(t, true, false)
+}
+
+func readAfterAWriteWhosePageLeftTheCache(t *testing.T, noPID, laterWrite bool) {
+	h, k, ino := pagedFile(t, 3)
+	h.noPID = noPID
+	w, r, o := k.Process(0), k.Process(1), k.Process(2)
+	w.Open("f", 2)
+	r.Open("f", 0)
+	h.kernel(k, -1)
+	r.Read(2*sim.PageSize, 8)
+	var held [][]byte
+	for fr, ok := k.Read(); ok; fr, ok = k.Read() {
+		if fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) == fuseproto.OpRead {
+			held = append(held, fr)
+			continue
+		}
+		h.frame(k, fr)
+	}
+	want := words(3, sim.PageSize, sim.PageSize+8)
+	w.Write(sim.PageSize, want)
+	a := h.attr(ino)
+	a.Mtime += 1e9
+	h.setAttr(ino, a)
+	o.Open("f", 0)
+	h.kernel(k, -1)
+	o.Read(sim.PageSize, 8)
+	h.kernel(k, -1)
+	for _, fr := range held {
+		h.frame(k, fr)
+	}
+	h.kernel(k, -1)
+	if w.Busy() || w.Errno != 0 {
+		t.Fatalf("the write is busy %v, errno %d", w.Busy(), w.Errno)
+	}
+	o.Read(sim.PageSize, 8)
+	if laterWrite {
+		var getattr [][]byte
+		for fr, ok := k.Read(); ok; fr, ok = k.Read() {
+			if fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) == fuseproto.OpGetattr {
+				getattr = append(getattr, fr)
+				continue
+			}
+			h.frame(k, fr)
+		}
+		w.Write(0, words(4, 0, 8))
+		h.kernel(k, -1)
+		if w.Busy() || len(getattr) == 0 {
+			t.Fatalf("the later write is busy %v, %d GETATTRs held", w.Busy(), len(getattr))
+		}
+		for _, fr := range getattr {
+			h.frame(k, fr)
+		}
+	}
+	h.kernel(k, -1)
+	if !bytes.Equal(o.Data, want[:8]) {
+		t.Fatalf("a read after the node's write returned %x over it, want its %x", o.Data, want[:8])
+	}
 }

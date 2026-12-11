@@ -788,23 +788,34 @@ func (h *mount) kernel(k *sim.Mount, frames int) {
 		if !ok {
 			return
 		}
-		var rq fuseproto.Request
-		if err := fuseproto.Decode(fr, &rq); err != nil {
+		h.frame(k, fr)
+	}
+}
+
+// frame serves request fr that k sent and writes the machine's replies to k.
+func (h *mount) frame(k *sim.Mount, fr []byte) {
+	if h.noPID {
+		binary.LittleEndian.PutUint32(fr[32:], 0)
+	}
+	var rq fuseproto.Request
+	if err := fuseproto.Decode(fr, &rq); err != nil {
+		h.t.Fatal(err)
+	}
+	if rq.Opcode == fuseproto.OpRead {
+		h.kreads++
+	}
+	h.replies = h.replies[:0]
+	if rq.Opcode == fuseproto.OpInit {
+		o, err := Negotiate(&rq.Init)
+		if err != nil {
 			h.t.Fatal(err)
 		}
-		h.replies = h.replies[:0]
-		if rq.Opcode == fuseproto.OpInit {
-			o, err := Negotiate(&rq.Init)
-			if err != nil {
-				h.t.Fatal(err)
-			}
-			h.replies = append(h.replies, fuseproto.AppendInit(nil, rq.Unique, &o))
-		} else {
-			h.m.Request(&h.ctx, h.now, &rq, &h.out)
-			h.serve()
-		}
-		h.deliver(k)
+		h.replies = append(h.replies, fuseproto.AppendInit(nil, rq.Unique, &o))
+	} else {
+		h.m.Request(&h.ctx, h.now, &rq, &h.out)
+		h.serve()
 	}
+	h.deliver(k)
 }
 
 // deliver writes the machine's replies to kernel k.

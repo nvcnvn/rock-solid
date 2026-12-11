@@ -188,10 +188,13 @@ func (m *Machine) took(o *op, ino uint64) (*node, bool) {
 	return n, true
 }
 
-// shown is the attributes the kernel is given for n: its size counts the node's own writes not yet committed.
+// shown is the attributes the kernel is given for n: its size counts the node's own writes not yet
+// committed, its mtime one reported past the stored one.
 func shown(n *node) meta.Attr {
 	a := n.attr
 	a.Size = max(a.Size, n.written)
+	a.Mtime = max(a.Mtime, n.reported)
+	a.Ctime = max(a.Ctime, a.Mtime)
 	return a
 }
 
@@ -269,6 +272,7 @@ func (m *Machine) getattr(o *op, out *Output) {
 		return
 	}
 	a := shown(n)
+	dropping(n, &a, 0)
 	fa := fuseAttr(ino, &a)
 	_, valid := m.timeouts(ino, a.Mode)
 	if o.req.Opcode == fuseproto.OpStatx {
@@ -318,6 +322,7 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 	if n.opened == n.attr && !create {
 		flags = fuseproto.OpenKeepCache
 	}
+	n.dropped = n.dropped || flags == 0 && n.lookups > 0 && n.opened != meta.Attr{}
 	n.opened = n.attr
 	fh := m.resent(&o.req)
 	if fh == 0 {
@@ -484,7 +489,9 @@ func fuseAttr(ino uint64, a *meta.Attr) fuseproto.Attr {
 	return f
 }
 
+// entry is ino's entry with attributes a, given to the kernel after the request's lookup counted.
 func (m *Machine) entry(ino uint64, a *meta.Attr) fuseproto.Entry {
+	dropping(m.node(ino), a, 1)
 	ev, av := m.timeouts(ino, a.Mode)
 	return fuseproto.Entry{NodeID: ino, EntryValid: ev.sec, EntryValidNsec: ev.nsec, AttrValid: av.sec, AttrValidNsec: av.nsec, Attr: fuseAttr(ino, a)}
 }

@@ -4,8 +4,12 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 
@@ -96,3 +100,36 @@ func (HostFS) Group(path string, gid int) error {
 	}
 	return os.Chmod(path, fi.Mode().Perm()|0o070|os.ModeSetgid)
 }
+
+// startDaemon starts cmd's daemon so that the kernel kills it when the mounter dies, before the
+// mounter is reaped and a new mounter's daemons adopt the mounts: the mounter shares the host's
+// PID namespace, so its death alone would leave its daemons running. PR_SET_PDEATHSIG fires when
+// the forking thread exits, not the process, so every daemon is forked from one locked thread
+// that lives as long as the mounter (https://go.dev/issue/27505).
+func startDaemon(cmd *exec.Cmd) error {
+	forkerOnce.Do(func() {
+		go func() {
+			runtime.LockOSThread()
+			for f := range forks {
+				f.done <- f.cmd.Start()
+			}
+		}()
+	})
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
+	done := make(chan error, 1)
+	forks <- fork{cmd, done}
+	return <-done
+}
+
+type fork struct {
+	cmd  *exec.Cmd
+	done chan error
+}
+
+var (
+	forks      = make(chan fork)
+	forkerOnce sync.Once
+)

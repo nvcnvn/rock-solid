@@ -500,6 +500,9 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		m.fail(o, EIO, out)
 		return
 	}
+	if r.Opcode == fuseproto.OpRead || r.Opcode == fuseproto.OpWrite {
+		m.node(r.NodeID).transfer(r, now)
+	}
 	o.lost = m.lost(r)
 	if r.Opcode == fuseproto.OpFlush {
 		m.unlockOwner(r.NodeID, r.LockOwner, 0, out)

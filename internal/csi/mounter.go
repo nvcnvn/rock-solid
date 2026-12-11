@@ -160,7 +160,7 @@ func (m *Mounter) start(volume uint32, path string, served bool, again time.Dura
 		m.children = map[string]*child{}
 	}
 	c := &child{volume: volume, cmd: m.Command(ClientNode(m.NodeName, volume), volume, path), done: make(chan struct{}), served: served, again: again, started: time.Now()}
-	if err := c.cmd.Start(); err != nil {
+	if err := startDaemon(c.cmd); err != nil {
 		return nil, err
 	}
 	m.children[path] = c

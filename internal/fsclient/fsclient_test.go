@@ -45,6 +45,10 @@ type mount struct {
 	// keepOpeners keeps the openers the machine asks for in openers, unanswered.
 	keepOpeners bool
 	openers     []Opener
+	// noPID sends every request of a sim.Mount with PID 0, as the kernel does for a thread outside
+	// the mounter's PID namespace (pid_nr_ns in fuse_get_req); kreads counts the READs it sent.
+	noPID  bool
+	kreads int
 }
 
 func newMount(t testing.TB, cfg Config) *mount {

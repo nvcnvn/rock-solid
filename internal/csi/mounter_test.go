@@ -409,3 +409,24 @@ func TestMounterStartsAHealthyDaemonsSuccessorAfterAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The chart's mounter shares the host's PID namespace, as mount(2) gives the mount the PID
+// namespace of its caller: from a namespace of its own, the kernel stamps every application pod's
+// request with PID 0, and the daemon can read no caller's groups or capabilities.
+func TestTheChartsMounterMountsInTheHostsPIDNamespace(t *testing.T) {
+	b, err := os.ReadFile("../../charts/rock-solid/templates/csi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for doc := range strings.SplitSeq(string(b), "\n---\n") {
+		if strings.Contains(doc, "name: {{ .Release.Name }}-mounter\n") {
+			for line := range strings.Lines(doc) {
+				if strings.TrimSpace(line) == "hostPID: true" {
+					return
+				}
+			}
+			t.Fatal("the mounter's pod spec sets no hostPID: true")
+		}
+	}
+	t.Fatal("the chart has no mounter DaemonSet")
+}
