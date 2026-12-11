@@ -691,7 +691,7 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 	if plant == nil && !clients {
 		geos, edit = drawDisks(seed, 3, geo)
 	}
-	dups := set.DrawDups(seed ^ 0xd014)
+	dups := set.DrawDups(seed ^ readsDups)
 	d := newDClusterOnDisks(t, seed, set, !fence, edit, geos...)
 	r.d, d.cut = d, map[int]bool{}
 	c := d.rcluster
