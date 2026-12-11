@@ -1747,7 +1747,7 @@ func (s *Store) housekeep(ctx *core.Context, out *Output) {
 		if !s.checkpointing {
 			s.removeShards()
 		}
-		if !s.checkpointing && !s.retryAfter {
+		if !s.checkpointing && (!s.retryAfter || s.log.InFlight() == 0 && s.log.Queued() > 0) {
 			if due := s.log.CheckpointDue() || s.fullDue() || s.floorDue(); due || s.stepUnnamed() || s.raft != nil && s.raft.GoneWaiting() {
 				s.beginCheckpoint(ctx, due, out)
 			}

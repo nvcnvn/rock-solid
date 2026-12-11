@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -173,5 +174,42 @@ func TestAFullStoreFailsAPersistAtOnce(t *testing.T) {
 	}
 	if _, decided := h.peerState(0, 1); decided != k-1 {
 		t.Fatalf("a full store reports decision %d, want %d", decided, k-1)
+	}
+}
+
+// An index rebuild closes the log while a checkpoint still has a piece out, which fails the
+// checkpoint and sets the wait a failed one sets until a round is durable; the recovered log
+// already holds twice its replay window after the newest manifest, so ordinary writes wait for a
+// checkpoint and no round can end that wait. Every write taken after the rebuild is still
+// answered OK.
+func TestWritesAfterARebuildThatFailedACheckpointAreAnswered(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	cfg.Log.MaxReplayBytes = 16 * core.BlockSize
+	h := newHarness(t, cfg)
+	for i := 0; !h.s.checkpointing || !h.s.inPiece || h.s.log.ReplayBytes() < 2*cfg.Log.MaxReplayBytes; i++ {
+		if i == 2000 {
+			t.Fatal("no checkpoint had a piece out with the log twice its replay window behind")
+		}
+		h.write(chunkC, uint32(i%8)*core.BlockSize, fill(core.BlockSize, byte(i)), 0)
+		h.step()
+	}
+	h.s.indexBroken(&h.ctx, lsm.ErrCheck, &h.out)
+	h.s.pump(&h.ctx, &h.out)
+	h.take()
+	for !h.s.Serving() && h.step() {
+	}
+	if !h.s.Serving() {
+		t.Fatalf("the rebuild never served: %v", h.s.Err())
+	}
+	var ids []uint64
+	for i := range 4 {
+		ids = append(ids, h.write(chunkC, uint32(i)*core.BlockSize, fill(core.BlockSize, 0xa0+byte(i)), 0))
+	}
+	h.settle()
+	for _, id := range ids {
+		if r, ok := h.replies[id]; !ok || r.Err != nil {
+			t.Fatalf("write %d after the rebuild: answered %v, %v", id, ok, r.Err)
+		}
 	}
 }
