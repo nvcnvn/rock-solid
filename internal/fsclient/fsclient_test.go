@@ -91,7 +91,15 @@ func (h *mount) answerRead(rd Read) {
 	if err := h.s.Scan(rd.Start, rd.End, rd.Limit, &r); err != nil {
 		h.t.Fatal(err)
 	}
-	h.m.ReadDone(&h.ctx, rd.Token, r.KVs, &h.out)
+	kvs := r.KVs
+	if rd.Reg == meta.RegDrained {
+		var k meta.Key
+		if err := meta.DecodeKey(rd.Start, &k); err != nil {
+			h.t.Fatal(err)
+		}
+		kvs = append(kvs, h.scanNow(Read{Start: h.m.key(nil, k.Inode, meta.SlotPurge, nil), End: append(h.m.key(nil, k.Inode, meta.SlotPurge, nil), 0), Limit: 1})...)
+	}
+	h.m.ReadDone(&h.ctx, rd.Token, kvs, &h.out)
 }
 
 // scanNow is what rd reads of the state as it is now.

@@ -46,9 +46,14 @@ func TestADrainCuttingTheNodesWritesDropsTheKernelsSize(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, []byte("before")))
-	a := h.attr(ino)
+	old := h.attr(ino)
+	a := old
 	a.Mtime++
-	h.setAttr(ino, a)
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &old, &a, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
 	h.replies = nil
 	h.m.Drain(&h.ctx, ino, 1, &h.out)
 	h.serve()

@@ -124,6 +124,8 @@ type heldSend struct {
 	ev   core.Event
 	recv bool
 	at   core.Tick
+	// again marks a copy of an owner's ask taken again, outside its connection's order.
+	again bool
 }
 
 // setupUnique is where setup's request uniques start, above any the kernel takes.
@@ -443,7 +445,7 @@ func (d *daemon) heldFrom(peer core.NodeID) (core.Tick, bool) {
 	var at core.Tick
 	held := false
 	for _, h := range d.held {
-		if h.recv && h.ev.Peer == peer {
+		if h.recv && !h.again && h.ev.Peer == peer {
 			at, held = max(at, h.at), true
 		}
 	}
@@ -455,13 +457,26 @@ func (d *daemon) release(peer core.NodeID) {
 	held := d.held
 	d.held = nil
 	for _, h := range held {
-		if h.recv && h.ev.Peer == peer {
+		if h.recv && !h.again && h.ev.Peer == peer {
 			_, _, tok, _ := meta.Peek(&h.ev.Msg)
 			d.answer(&h.ev, tok)
 		} else {
 			d.held = append(d.held, h)
 		}
 	}
+}
+
+// askAgain holds a copy of ev, an owner's drain ask, to take after ReclaimGap and up to
+// askAgainAfter more, as the owner's ask sent again before it counted the daemon's answer comes in
+// once the purge ran.
+func (d *daemon) askAgain(ev *core.Event) {
+	group, session, term, volume, ino, err := meta.DecodeDrain(d.ctx.Pool, &ev.Msg)
+	var m core.Msg
+	if err != nil || meta.EncodeDrain(d.ctx.Pool, group, session, term, volume, ino, &m) != nil {
+		return
+	}
+	at := d.ctx.Now + meta.ReclaimGap + core.Tick(d.r.rng.Below(uint64(askAgainAfter)))
+	d.hold(heldSend{ev: core.Event{Kind: core.EvNetRecv, Peer: ev.Peer, Msg: m}, recv: true, at: at, again: true})
 }
 
 // hold keeps h until its time, arming readTimer for it if the timer is not armed sooner.
@@ -682,6 +697,9 @@ func (d *daemon) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) 
 				}
 				if ok && kind == meta.KindReclaim {
 					d.asked()
+				}
+				if ok && kind == meta.KindDrain && d.r.truncating && d.r.rng.Chance(1, askAgainOdds) {
+					d.askAgain(ev)
 				}
 				if held {
 					d.hold(heldSend{ev: *ev, recv: true, at: at})

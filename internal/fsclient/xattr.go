@@ -44,6 +44,8 @@ func (m *Machine) tookScan(o *op, kvs []meta.KV) {
 		switch {
 		case k.Tag == meta.InodeAttr:
 			o.got[0] = got{o.vbuf[end:len(o.vbuf):len(o.vbuf)], true}
+		case k.Tag == meta.SlotPurge:
+			o.got[3] = got{o.vbuf[end:len(o.vbuf):len(o.vbuf)], true}
 		case k.Tag == meta.InodeXattr && o.got[0].ok:
 			o.scan = append(o.scan, meta.KV{Key: o.vbuf[end-len(k.Name) : end : end], Value: o.vbuf[end:len(o.vbuf):len(o.vbuf)]})
 		}
