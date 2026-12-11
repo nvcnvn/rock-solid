@@ -209,10 +209,13 @@ func (pr *runProc) truncNext() {
 			w := &ghostWrite{op: len(r.hist.Ops()), daemon: pr.d.k, ino: pr.ino, off: uint64(off), end: uint64(off + n), under: pr.truncAt}
 			r.tg.writes[r.ids] = w
 			r.tg.byIno[pr.ino] = append(r.tg.byIno[pr.ino], w)
+			r.tape.Record(pr.ino, uint64(off+n), pr.d.k, "client %d on daemon %d: write %d bytes at %d of %s (inode %#x)", pr.client, pr.d.k, n, off, pr.name, pr.ino)
 			p.Write(off, words(r.ids, off, int(n)))
 			r.sizes[pr.ino] = max(size, off+n)
 		case k == 3:
-			p.Truncate(8 * int64(rng.Below(uint64(size+sim.PageSize)/8)))
+			to := 8 * int64(rng.Below(uint64(size+sim.PageSize)/8))
+			r.tape.Record(pr.ino, uint64(to), pr.d.k, "client %d on daemon %d: truncate %s (inode %#x) to %d", pr.client, pr.d.k, pr.name, pr.ino, to)
+			p.Truncate(to)
 		case k == 4:
 			p.Fsync()
 		default:
@@ -366,7 +369,7 @@ const (
 // shard's leader running its purger.
 func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r := newFSRunJitter(t, seed, p, truncJitter)
-	r.truncating = true
+	r.truncating, r.tape = true, sim.NewTape(r.s)
 	r.tg = truncGhost{size: map[uint64]uint64{}, start: map[uint64]uint64{}, pending: map[uint64]bool{}, cuts: map[uint64][]cut{},
 		writes: map[uint64]*ghostWrite{}, byIno: map[uint64][]*ghostWrite{}}
 	return r

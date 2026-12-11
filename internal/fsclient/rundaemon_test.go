@@ -916,6 +916,7 @@ func (r *fsRun) take(d *daemon) {
 		r.lapseFences++
 	}
 	d.takeAt, d.session, d.live, d.lapseFenced, d.inc, r.next = 0, r.session, r.session, false, 0, r.session+1
+	r.tape.Record(0, 0, d.k, "daemon %d takes session %d", d.k, d.session)
 	clear(d.refusedIDs)
 	r.faultAt[d.k] = append(r.faultAt[d.k], r.s.Time())
 	r.takes[d.k] = append(r.takes[d.k], r.s.Time())

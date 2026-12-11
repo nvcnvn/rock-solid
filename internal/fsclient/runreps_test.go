@@ -1,7 +1,9 @@
 package fsclient
 
 import (
+	"encoding/binary"
 	"fmt"
+	"slices"
 
 	"go.etcd.io/raft/v3/raftpb"
 
@@ -241,4 +243,97 @@ func (dv *devRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
 		panic(fmt.Sprintf("device %d failed", dv.i))
 	}
 	return append(acts, dv.out.Actions...)
+}
+
+// move has the shard's leader hand its leadership to another replica at moveAt, while both daemons
+// run, or for one move in eight while either restarts, and a process holds a file or an open is in flight, before rebootsEnd, so the new owner's ask
+// finds files to re-register; the move lasts until moveEnd, when a
+// transfer that did not take, as when its MsgTimeoutNow was lost, is made again, as the shard's
+// own transfers are, since the old leader serves no lease read in its term once one left.
+func (r *fsRun) move() {
+	now := r.s.Time()
+	if r.moveEnd != 0 && now >= r.moveEnd {
+		r.moveEnd, r.moveAt, r.calm, r.anyMove = 0, now+core.Tick(r.rng.Below(uint64(moveGap))), false, r.rng.Chance(1, 8)
+		if m := r.reps[r.moved]; m.s != nil && r.s.Node(r.moved).Up() && m.s.Raft().Leader() == uint64(r.moved)+1 && m.s.Raft().Term() == r.movedTerm {
+			r.transfer(int(r.moved))
+		}
+	}
+	if r.moveEnd != 0 || now < r.moveAt || now >= rebootsEnd {
+		return
+	}
+	if !r.anyMove && slices.ContainsFunc(r.ds[:], func(d *daemon) bool { return d == nil || !d.ready || !d.n.Up() }) {
+		return
+	}
+	for i, m := range r.reps {
+		if m.s == nil || !r.s.Node(uint32(i)).Up() || m.s.Raft().Leader() != uint64(i)+1 {
+			continue
+		}
+		answered := slices.ContainsFunc(r.ds[:], func(d *daemon) bool { return d != nil && d.answered(uint32(i)) })
+		if answered || now >= r.moveAt+moveWait && slices.ContainsFunc(r.ds[:], func(d *daemon) bool { return d != nil && d.holds() }) {
+			r.transfer(i)
+		}
+		return
+	}
+}
+
+// transfer has leader i hand its leadership to another replica, as the target's MsgTransferLeader
+// would. Each daemon holds the old leader's Read answers until a new owner asks it to re-register,
+// or the move ends, so the old owner's answer to an open comes in after the ask. The move's file,
+// that open's or else one a reader holds, daemon 0 unlinks, its readers and the opens in flight
+// linger, and no session is fenced meanwhile, nor, but in one move in four, a daemon crashed: a
+// mount that skips the file at its re-registration, or hands out the open on the old owner's
+// answer, lets the new owner free it under a handle.
+func (r *fsRun) transfer(i int) {
+	m := r.reps[i]
+	r.moved, r.movedTerm, r.movedAt, r.moveEnd = uint32(i), m.s.Raft().Term(), r.s.Time(), r.s.Time()+moveFor
+	to := uint64(i+1+int(r.rng.Below(2)))%3 + 1
+	var msg core.Msg
+	msg.Body[0] = core.ProtoGroup
+	binary.LittleEndian.PutUint64(msg.Body[1:], runGroup)
+	n, err := (&raftpb.Message{Type: raftpb.MsgTransferLeader, From: to, To: uint64(i) + 1, Term: r.movedTerm}).MarshalTo(msg.Body[10:])
+	if err != nil {
+		panic(err)
+	}
+	msg.Len, msg.Buf = uint16(10+n), core.NoBuf
+	r.s.Node(uint32(i)).Call(m.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
+		m.out.Reset()
+		m.s.OnEvent(ctx, &core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: uint32(to - 1)}, Msg: msg}, &m.out)
+		return m.finish(ctx, acts)
+	})
+	var k meta.Key
+	victim := uint64(0)
+	for _, d := range r.ds {
+		for j := range d.held {
+			h := &d.held[j]
+			if !h.recv || h.ev.Peer.Node != r.moved {
+				continue
+			}
+			h.at = max(h.at, d.n.Context().Now+moveFor)
+			_, _, tok, _ := meta.Peek(&h.ev.Msg)
+			if s, ok := d.g.reads[tok]; ok && s.rd.Reg == meta.RegOpen && meta.DecodeKey(s.rd.Start, &k) == nil {
+				victim = k.Inode
+			}
+		}
+	}
+	for _, d := range r.ds {
+		for _, pr := range d.procs {
+			if victim == 0 && pr.open && pr.id == 0 {
+				victim = pr.ino
+			}
+
+		}
+	}
+	f := slices.IndexFunc(r.files[:], func(f runFile) bool { return f.ino == victim })
+	if c := r.ds[0]; f < 0 || victim == 0 || !c.ready || !c.n.Up() {
+		return
+	}
+	r.calm, r.crashCalm = true, r.rng.Chance(1, 4)
+	for _, d := range r.ds {
+		for _, pr := range d.procs {
+			if pr.open && (pr.ino == 0 || pr.ino == victim && pr.id == 0) {
+				pr.linger, pr.left = lingerFor, max(pr.left, 3)
+			}
+		}
+	}
+	r.churn(r.ds[0], &r.files[f])
 }
