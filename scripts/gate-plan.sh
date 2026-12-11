@@ -1,7 +1,7 @@
 #!/bin/bash
 # gate-plan.sh: prints the gate's model jobs, the JSON matrix of gate.yml's models job, for the ci and
 # negative configurations with no pass cached under the hash of their model's modules, the configuration
-# and models.sh. Only passes saved by a push to main or gate/** count; RECHECK=true ignores them all.
+# and models.sh. Only passes saved by a run on main, gate/** or try/** count; RECHECK=true ignores them all.
 # It fails when a key cannot be computed, or when the planned and cached configurations are not every one of models/.
 # Reads EVENT, MAC_RUNNERS, RECHECK, GH_REPO, CODE, CONFORM and SEEDS, the --seeds plan; appends what it decided to
 # GITHUB_STEP_SUMMARY.
@@ -26,6 +26,11 @@
 # gate-plan.sh --tests prints the JSON matrix of gate.yml's test jobs: those of testjobs's list holding a package
 # reached() keeps for the change in CHANGED_FILE (all of them with none given), and rest when scripts/raft-tests.sh,
 # which rest's job runs, changes. gate-plan.sh --rest prints rest's packages, go list's but the named jobs'.
+# gate-plan.sh --passes LOG COMMAND... prints the JSON matrix of try.yml's passes job: the configurations LOG, the
+# output of COMMAND, says passed ("ok   model/cfg: "), in jobs of at most 16, each with its key as the gate's plan
+# computes it on this tree; [] unless COMMAND, after env and its VAR=VALUE words, is scripts/models.sh in ci mode
+# with a CI_LIMIT, as its words or the environment set it (models.sh's 600 s with none), from 1 to the gate's 2000 s,
+# and the gate's WORKERS and HEAP (models.sh's 4 and 4g), so a pass holds the budget at the gate's resources.
 # gate-plan.sh --seed-times ID prints scripts/seed-times.tsv refreshed from gate run ID's seeds jobs, in
 # C's collation: each test's parts' seconds, a Mac part's at 3 times, scaled to all its parts; a test the
 # log lacks keeps its row.
@@ -143,6 +148,28 @@ gatejobs() {
 }
 
 case ${1:-} in
+--passes)
+	log=$2 limit=${CI_LIMIT:-600} workers=${WORKERS:-4} heap=${HEAP:-4g}
+	shift 2
+	while [ "${1:-}" = env ] || [[ ${1:-} == [A-Za-z_]*=* ]]; do
+		case $1 in
+		CI_LIMIT=*) limit=${1#*=} ;;
+		WORKERS=*) workers=${1#*=} ;;
+		HEAP=*) heap=${1#*=} ;;
+		esac
+		shift
+	done
+	# models.sh hands CI_LIMIT to perl's alarm, which reads it in decimal and takes 0 as no limit; bash reads a leading 0 as octal.
+	if [ "${1:-}" != scripts/models.sh ] || [[ ${2:-ci} != ci ]] || ! [[ $limit =~ ^[1-9][0-9]*$ ]] || ((10#$limit > 2000)) ||
+		[ "$workers" != 4 ] || [ "$heap" != 4g ]; then
+		echo '[]'
+		exit 0
+	fi
+	all=$(keys .)
+	sed -n 's/^ok   \([^ :]*\): .*/\1\t&/p' "$log" | awk -F'\t' -v OFS='\t' 'NR == FNR { k[$1] = $2; next } $1 in k { print k[$1], $2 }' <(echo "$all") - |
+		jq -Rnc '[inputs | split("\t") | {key: .[0], line: .[1]}] | unique_by(.key) | if length == 0 then [] else [_nwise(16) | {keys: map(.key), lines: map(.line)}] end'
+	exit 0
+	;;
 --tests)
 	keep=$(reached)
 	echo "packages with tests the change reaches: $(paste -s -d ' ' - <<<"$keep")" >>"$summary"
@@ -201,7 +228,7 @@ esac
 
 passed= api=up
 [ "${RECHECK:-}" = true ] || [ "${1:-}" = --self-hosted ] || [ "${1:-}" = --seeds ] || passed=$(gh cache list --key models-ci- --limit 10000 --json key,ref \
-	-q '.[] | select(.ref == "refs/heads/main" or (.ref | startswith("refs/heads/gate/"))) | .key') || passed= api=down
+	-q '.[] | select(.ref == "refs/heads/main" or (.ref | test("^refs/heads/(gate|try)/"))) | .key') || passed= api=down
 
 # sys2 is also the conform and conform-explore runner: it takes nothing while a run of either is queued or
 # running, nor in the hour before either's cron, as one starting after this plan could hold its jobs for hours.
