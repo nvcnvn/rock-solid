@@ -166,6 +166,9 @@ func (pr *runProc) truncNext() {
 				if wo := r.hist.Ops()[w.op]; w.synced == 0 && !w.lost && wo.Client == pr.client && wo.Done && wo.Output[0] == 0 && wo.Output[1] == wo.Input[2] && wo.Invoke >= pr.openAt {
 					if ok || op.Output[0] == uint64(ENOSPC) && !r.refusedUnder(pr.d.k, w.ino, w.off, w.end, wo.Invoke, op.Complete) {
 						w.synced = op.Complete
+						if ok {
+							r.checkSynced(w)
+						}
 					} else {
 						w.lost = true
 					}
@@ -260,18 +263,41 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 		if w.synced == 0 || w.synced >= pr.openAt {
 			continue
 		}
-		invoke := r.hist.Ops()[w.op].Invoke
 		for o := max(w.off, off); o < min(w.end, off+uint64(len(data))); o += 8 {
 			if !bytes.Equal(data[o-off:o-off+8], make([]byte, 8)) {
 				continue
 			}
-			if !slices.ContainsFunc(cs, func(c cut) bool {
-				return c.size <= o && (c.at >= invoke || !(c.purged != 0 && c.purged < invoke || w.under >= c.at))
-			}) {
+			if !r.mayCut(w, o, cs) {
 				r.tg.err = r.inodeErrorf(ino, "client %d read zero at %d of inode %#x, which write %d covered, synced at %d before the open at %d", pr.client, o, ino, w.op, w.synced, pr.openAt)
 				return
 			}
 		}
+	}
+}
+
+// mayCut reports whether one of cuts may have cut byte o of w: one at or below it that came while
+// w was in flight, its call's tick included, or before w's node took it, by a truncate of its own
+// process or the end of its purge.
+// A write called while an earlier cut's purge is pending is excused even when its node already took
+// that cut, which the ghost cannot tell, so a loss inside a purge's window goes unseen; a late
+// ask's cut comes after the purge, which this does not excuse.
+func (r *fsRun) mayCut(w *ghostWrite, o uint64, cuts []cut) bool {
+	invoke := r.hist.Ops()[w.op].Invoke
+	return slices.ContainsFunc(cuts, func(c cut) bool {
+		return c.size <= o && (c.at >= invoke || !(c.purged != 0 && c.purged < invoke || w.under >= c.at))
+	})
+}
+
+// checkSynced checks that the size the current state holds covers w, which an fsync or close just
+// returned 0 after, unless a cut may have cut its end: a drain ask that came once the file's purge
+// ran must not cut the node's claim on writes acknowledged since.
+func (r *fsRun) checkSynced(w *ghostWrite) {
+	s := r.current()
+	if s == nil || r.tg.err != nil {
+		return
+	}
+	if a, _, _, ok := r.look(s, w.ino); ok && a.Size < w.end && !r.mayCut(w, max(a.Size, w.off), r.tg.cuts[w.ino]) {
+		r.tg.err = r.inodeErrorf(w.ino, "inode %#x holds size %d once write %d, to %d, was synced at %d", w.ino, a.Size, w.op, w.end, w.synced)
 	}
 }
 
@@ -315,6 +341,13 @@ func (m *metaRep) punched(acts []core.Action) []core.Action {
 // write sent before a cut can land after its purge's punch, the window neg-no-drain needs.
 const truncJitter = core.Tick(2000)
 
+// askAgainOdds is the share of drain asks the truncate run's daemons take a copy of again,
+// ReclaimGap and up to askAgainAfter more later.
+const (
+	askAgainOdds  = 4
+	askAgainAfter = 4 * meta.ReclaimGap
+)
+
 // newTruncRun is the mount's run with the truncate workload in place of close-to-open's, and the
 // shard's leader running its purger.
 func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
@@ -331,7 +364,9 @@ func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 // read in a handle opened after a truncate the state applied finds a word the other node wrote
 // before it at or past its size, none finds zero where a write an fsync covered stood, with none
 // failing between, unless a truncate could cut it, and after a truncate the size grows only by
-// what writes and truncates since reach. Once faults heal, each purge ends within purgeWait of its
+// what writes and truncates since reach, nor does the size an fsync or close returning 0 leaves
+// fall short of a write it covered, the daemons taking some drain asks again once their purge
+// ran. Once faults heal, each purge ends within purgeWait of its
 // last cut, and a call that may wait for a purge is timed from its end. Writing back, devices
 // refuse some buffered flushes for space.
 func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
@@ -358,8 +393,9 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 // writes past the cut, which a later commit grows the file over once the purge zeroed them
 // (neg-no-cut); an extension that does not wait for the purge (neg-extend-over-purge); a purge
 // that does not wait for the openers' drains (neg-no-drain), writing back, with writes landing at
-// their flush. Writing through, the run catches no-drain about once in 300 seeds; meta's
-// TestAPurgeOfAnOpenFileWaitsForItsDrain has it.
+// their flush; a drain ask with no purge pending that cuts the writes acknowledged since
+// (neg-drain-late-ask), caught on about 94 seeds in 100. Writing through, the run catches
+// no-drain about once in 300 seeds; meta's TestAPurgeOfAnOpenFileWaitsForItsDrain has it.
 func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
@@ -370,6 +406,7 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 	}{
 		{plants{noCut: true}, 0, seeds.For(59, 59), false},
 		{plants{extendOverPurge: true}, 0, seeds.For(59, 59), false},
+		{plants{lateAskCuts: true}, 19, seeds.For(4, 40), false},
 		{plants{noDrain: true}, 3, seeds.For(18, 300), true},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {

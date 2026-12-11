@@ -781,6 +781,7 @@ func (sv *Server) ServeRead(ctx *core.Context, ev *core.Event, s *Shard, acts []
 			err = sv.reg.register(group, &sv.rd, sv.scan.KVs, sv.reg.own(s))
 		}
 		if err == nil && sv.rd.Reg == RegDrained {
+			sv.ra.KVs = sv.reg.pending(s, &sv.rd, sv.ra.KVs)
 			sv.wake(group)
 		}
 	}

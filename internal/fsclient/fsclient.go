@@ -168,9 +168,10 @@ type plants struct {
 	// two seeds of the truncate run found other bugs.
 	keepOnResume, txnLapsed, writeLapsed bool
 	// noCut keeps the bytes a node wrote past a truncate's size when its drain takes the size
-	// (neg-no-cut), and extendOverPurge extends a file without waiting for its purge
-	// (neg-extend-over-purge).
-	noCut, extendOverPurge bool
+	// (neg-no-cut), extendOverPurge extends a file without waiting for its purge
+	// (neg-extend-over-purge), and lateAskCuts cuts them at an ask with no purge of the file
+	// pending (neg-drain-late-ask).
+	noCut, extendOverPurge, lateAskCuts bool
 	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
 	noDrain bool
 	// noIncFence serves a resumed session before its incarnation is acknowledged

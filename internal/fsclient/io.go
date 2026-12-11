@@ -440,7 +440,9 @@ func (m *Machine) Drain(ctx *core.Context, ino, term uint64, out *Output) {
 
 // drain moves a drain on: it waits for the file's attributes and its chunk writes in flight,
 // answers with a RegDrained read of the attributes, and takes them, the bytes it wrote past
-// their size cut by the truncate. A size it showed the kernel that they lower drops the kernel's
+// their size cut by the truncate while the read shows the file's purge entry pending. The owner
+// sends an ask again until it counts the answer, so one may come after the purge ran, when the
+// bytes past the size are writes acknowledged since. A size it showed the kernel that they lower drops the kernel's
 // attributes, as lower does.
 func (m *Machine) drain(o *op, out *Output) {
 	ino := o.req.NodeID
@@ -469,7 +471,7 @@ func (m *Machine) drain(o *op, out *Output) {
 		was := shown(n).Size
 		if _, ok := m.took(o, ino); ok {
 			m.change(n)
-			if !m.plant.noCut {
+			if (o.got[3].ok || m.plant.lateAskCuts) && !m.plant.noCut {
 				n.written = min(n.written, n.attr.Size)
 			}
 			if shown(n).Size < was {
