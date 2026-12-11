@@ -350,20 +350,24 @@ func (l *Log) NewestReplay() uint64 {
 // Free frees segment once the cleaner has moved everything live out of it: it must be cleanable,
 // count no live block and hold no piece. Its row turns free for the next checkpoint's edit, and
 // it may be opened again at once, by the rounds waiting for room that it starts; its header stays
-// until it is.
+// until it is. A quarantined one stays closed until a named manifest, a snapshot, lists it free.
 func (l *Log) Free(ctx *core.Context, segment uint32, out *Output) error {
 	if !l.Cleanable(segment) || l.usage[segment].Live != 0 || l.HoldsPiece(segment) || l.HoldsManifestPiece(segment) {
 		return ErrNotCleanable
 	}
-	if l.usage[segment].State == SegmentQuarantined {
-		// ApplyManifestEdit refuses an edit turning a quarantined row used, as a lane may open
-		// the segment again before the next checkpoint, and the previous release's one turning it free.
-		l.RequestSnapshot()
-	}
+	quarantined := l.usage[segment].State == SegmentQuarantined
 	l.usage[segment] = SegmentUsage{}
 	l.changed[segment/64] |= 1 << (segment % 64)
-	l.free[segment/64] |= 1 << (segment % 64)
-	l.noteFreed(segment)
+	if quarantined {
+		// Opened before then, a recovery from the manifest listing it quarantined would not read
+		// the segment, here or on the previous release, which also refuses an edit turning it free.
+		l.RequestSnapshot()
+		l.trims.closed = append(l.trims.closed, segment)
+		l.trims.waiting = append(l.trims.waiting, segment)
+	} else {
+		l.free[segment/64] |= 1 << (segment % 64)
+		l.noteFreed(segment)
+	}
 	l.now = ctx.Now
 	l.startRounds(ctx, out)
 	return nil
