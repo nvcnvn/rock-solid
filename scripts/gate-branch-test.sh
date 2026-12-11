@@ -101,11 +101,11 @@ for t in ls sha256sum; do
 done
 # Which way a change of the runners' load tips the self-hosted share is a property of the greedy packing over a
 # given set of times, which any row of scripts/model-times.tsv can flip (two rows did, 12-11): the comparisons of
-# self-hosted seconds plan a fixed tree of their own, 40 configurations of 290 s, 4 test jobs and 8 conform ones.
+# self-hosted seconds plan a fixed tree of their own, 40 configurations of 290 s, 4 test jobs (gate-plan.sh's) and 8
+# conform ones.
 fixed=$XDG_CACHE_HOME/fixed
 mkdir -p "$fixed/scripts" "$fixed/models/m" "$fixed/.github/workflows"
 cp scripts/gate-plan.sh scripts/models.sh "$fixed/scripts"
-echo '        pkgs: [a, b, c, d]' >"$fixed/.github/workflows/gate.yml"
 echo "inputs.scripted && '[{},{},{},{},{},{},{},{}]'" >"$fixed/.github/workflows/conform.yml"
 : >"$fixed/models/m/m.tla"
 for i in $(seq 40); do
@@ -131,6 +131,10 @@ fplan "the gate's conform jobs" CONFORM=true
 fplan "no Go change" CODE=false
 [ "$(selfsecs "$jobs")" -lt "$(selfsecs "$fidle")" ] ||
 	{ echo "gate-branch-test: plan with CODE=false: no less self-hosted work than with the test jobs" >&2; exit 1; }
+# A change reaching one test job's packages runs that job alone: the others' hosted runners take model jobs.
+fplan "one test job" TESTS='["rest"]'
+[ "$(selfsecs "$jobs")" -lt "$(selfsecs "$fidle")" ] ||
+	{ echo "gate-branch-test: plan with TESTS=[rest]: no less self-hosted work than with the four test jobs" >&2; exit 1; }
 # --seeds: each test of seeds.sh's list split into parts 0/k to k-1/k for one k, each part in one job,
 # so the jobs run every seed once; rs-mac takes jobs only while the Mac is up and never on a pull
 # request; with conform, the gate's hosted jobs stay within 20.
@@ -150,7 +154,7 @@ seedsplan "the Mac down" "hosted sys2" MAC_RUNNERS=
 seedsplan "the box's load at 4.5" "hosted rs-mac" SYS2_LOAD=4.5
 seedsplan "the Mac's heartbeat 10 minutes old" "hosted sys2" MAC_RUNNERS=2@999700
 seedsplan "the Mac up, with conform" "hosted rs-mac sys2" CONFORM=true
-[ $(($(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds") + $(sed -nE 's/^ +pkgs: \[(.*)\]$/\1/p' .github/workflows/gate.yml | tr ',' '\n' | grep -c .) +
+[ $(($(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds") + $(scripts/gate-plan.sh --tests | jq length) +
 	$(grep -o "inputs.scripted && '\[[^']*'" .github/workflows/conform.yml | grep -o '{' | grep -c .))) -le 20 ] ||
 	{ echo "gate-branch-test: --seeds with conform: over 20 hosted jobs" >&2; exit 1; }
 seedsplan "the Mac up" "hosted rs-mac sys2"
@@ -204,6 +208,28 @@ got=$(env PATH="$XDG_CACHE_HOME/notest:$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC
 	CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '[.[].units | split("\n")[] | split(" ")[0]] | unique | join(" ")')
 [[ " $got " == *" internal/sim/toy "* ]] ||
 	{ echo "gate-branch-test: --seeds, a seeded package left with no test file: packages \"$got\" lack internal/sim/toy" >&2; exit 1; }
+# --tests: the test jobs holding a package the change reaches, every one on a change reached() can't classify;
+# rest when scripts/raft-tests.sh, which its job runs, changes. --rest and the named jobs are go list's packages once.
+testplan() {
+	local what=$1 want=$2 got
+	shift 2
+	printf '%s\n' "$@" >"$XDG_CACHE_HOME/changed"
+	got=$(CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --tests | jq -r 'join(", ")')
+	[ "$got" = "$want" ] || { echo "gate-branch-test: --tests, $what: jobs \"$got\", want \"$want\"" >&2; exit 1; }
+}
+alljobs="./internal/chunkstore, ./cmd/rock-solid, ./internal/lsm ./internal/fsclient, rest"
+testplan "a change to the toy simulator" rest internal/sim/toy/toy.go
+testplan "a file cmd/rock-solid embeds" ./cmd/rock-solid cmd/rock-solid/ui/app.js
+testplan "a blog, which cmd/rock-solid's tests read by filepath.Join" ./cmd/rock-solid blogs/x.md
+testplan "a design page, which internal/ops's tests read" rest docs/design/x.md
+testplan "scripts/raft-tests.sh" rest scripts/raft-tests.sh
+testplan "a script no test reads" "" scripts/lint.sh
+testplan "a test of cmd/rock-solid, a seeded package internal/sim/seeds parses" "./cmd/rock-solid, rest" cmd/rock-solid/x_test.go
+testplan "internal/core, which every job's packages hold" "$alljobs" internal/core/pool.go
+testplan "go.mod" "$alljobs" go.mod
+testplan "an empty change list" "$alljobs" ""
+[ "$( (scripts/gate-plan.sh --rest; go list ./internal/chunkstore ./cmd/rock-solid ./internal/lsm ./internal/fsclient) | sort)" = "$(go list ./... | sort)" ] ||
+	{ echo "gate-branch-test: --rest and the named test jobs are not go list's packages once" >&2; exit 1; }
 # --seed-times: a test's parts in the log, a Mac part at 3 times, scaled to all its parts; other rows kept.
 printf 'seeds (1)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 0/2 of 10000 seeds in 10 s\nseeds (2 rs-mac)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 5 s\n' >"$XDG_CACHE_HOME/log"
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" scripts/gate-plan.sh --seed-times 1)
