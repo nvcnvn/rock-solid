@@ -338,9 +338,7 @@ func (r *fsRun) unfaulted() []sim.Op {
 			opened[op.Client] = op.Invoke
 		case (kind == sim.FileRead || kind == sim.FileMapRead) && op.Input[1] >= copyAt:
 			op.Input[2], op.Output[1] = 0, 0
-		case (kind == sim.FileRead || kind == sim.FileMapRead) && op.Output[0] == 0 &&
-			(r.faulted(k, op.Invoke, op.Complete) || within(r.takes[k], opened[op.Client], op.Complete) ||
-				lost || within(r.refusedAt[k][op.Input[0]>>8], opened[op.Client], op.Complete) || r.freedReads[i]):
+		case (kind == sim.FileRead || kind == sim.FileMapRead) && op.Output[0] == 0 && r.mayStopShort(i, opened[op.Client]):
 			op.Input[2] = op.Output[1]
 		case kind == sim.FileClose && within(r.takes[k], opened[op.Client], op.Complete):
 			op.Output[0] = uint64(EIO)
@@ -429,6 +427,17 @@ func (r *fsRun) readFaulted(k int, invoke, complete core.Tick) bool {
 	return within(r.faultAt[k], invoke, complete)
 }
 
+// mayStopShort reports whether read i, through a handle opened at openAt, may have returned short
+// of the size: a fault on its node overlapped it, its daemon took a new session since the open, the
+// handle holds a loss to report, a crash's or a refused flush's since the open, which fails the
+// READ after the kernel copied some pages, or its file may have been freed under it.
+func (r *fsRun) mayStopShort(i int, openAt core.Tick) bool {
+	op := &r.hist.Ops()[i]
+	k := r.nodeOf[op.Client]
+	return r.faulted(k, op.Invoke, op.Complete) || within(r.takes[k], openAt, op.Complete) || r.adopt.lostOpens[lostOpen{op.Client, openAt}] ||
+		within(r.refusedAt[k][op.Input[0]>>8], openAt, op.Complete) || r.freedReads[i]
+}
+
 // within reports whether any of ts, in order, falls in [from, to].
 func within(ts []core.Tick, from, to core.Tick) bool {
 	i, _ := slices.BinarySearch(ts, from)
@@ -508,22 +517,11 @@ func breaks(err error, inv string) (bool, error) {
 	return err != nil && strings.Contains(err.Error(), inv), err
 }
 
-// found is a run's found seed and the plant that puts its bug's fix back, none while the seed is
-// not yet re-found on the run as it is now.
-type found struct {
-	seed uint64
-	p    plants
-}
-
-// runFound runs each found seed with its bug's fix in place, which must pass, and with its plant,
-// which must fail, so the seed still reaches its bug.
-func runFound(t *testing.T, fs []found, run func(seed uint64, p plants) *fsRun) {
-	for _, f := range fs {
-		if err := run(f.seed, plants{}).run(); err != nil {
-			t.Errorf("seed %d: %v", f.seed, err)
-		}
-		if f.p != (plants{}) && run(f.seed, f.p).run() == nil {
-			t.Errorf("seed %d passes with its bug's fix planted back (%+v): it no longer reaches the bug", f.seed, f.p)
+// runFound runs each of a run's found seeds, which must keep its invariants.
+func runFound(t *testing.T, seeds []uint64, run func(seed uint64) *fsRun) {
+	for _, seed := range seeds {
+		if err := run(seed).run(); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
 		}
 	}
 }

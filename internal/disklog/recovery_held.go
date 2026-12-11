@@ -42,9 +42,25 @@ func (r *Recovery) vouched(g uint64) bool {
 	return r.maxDurable >= g || r.maxKnown >= g+uint64(r.cfg.CommitDepth) || r.manifestPos.LSN >= g || r.rotted(g)
 }
 
-// Lost is the first LSN of a durable record replay passed because no read found it, 0 for none:
-// what it held is unknown.
-func (r *Recovery) Lost() uint64 { return r.lost }
+// Lost is the first LSN of a durable record replay passed because no read found it, 0 for none.
+func (r *Recovery) Lost() uint64 {
+	if len(r.lost) == 0 {
+		return 0
+	}
+	return r.lost[0].LSN
+}
+
+// LostRecord is a durable record replay passed as lost: its LSN, and the entries of its header
+// when that checked and only a blob block failed, nil when no header of it was read, so what it
+// held is unknown.
+type LostRecord struct {
+	LSN     uint64
+	Entries []Entry
+}
+
+// LostRecords is the records replay passed as lost so far, in LSN order: during the replay, every
+// one before the LSN of the last Replayed event.
+func (r *Recovery) LostRecords() []LostRecord { return r.lost }
 
 // hold copies a lane's head out of the lane's window, so the lane reads on.
 func (r *Recovery) hold(x *laneScan, merge bool) {

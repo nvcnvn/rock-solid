@@ -35,3 +35,32 @@ func TestAPredecessorsLateUnlockLeavesTheSuccessorsKey(t *testing.T) {
 	b := otherNode(h)
 	b.errno(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockWrite, false)), EAGAIN)
 }
+
+// A lock whose key Txn applied while its daemon died, unanswered, leaves no key once its owner
+// closes the file at the successor: the daemon writes its state, which lists the file, before the
+// Txn goes out, so the successor settles the key the Txn put.
+//  1. A process asks for a write lock; its key Txn goes out, and the daemon writes its state if
+//     that changed.
+//  2. The Txn applies, and the daemon dies before its answer; a successor takes the state written.
+//  3. The process closes the file.
+func TestALockKeyPutAsItsDaemonDiedIsFreedAtTheClose(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.m.changed = false
+	hs, ls := h.m.Handles(nil), h.m.Locks(nil)
+	h.held = true
+	h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false))
+	if h.m.changed {
+		hs, ls = h.m.Handles(nil), h.m.Locks(nil)
+	}
+	h.drainHeld()
+	h.held = false
+	h.successor(hs, ls)
+	h.settle()
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 1}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	h.settle()
+	if ks := lockKeys(h, ino); len(ks) != 0 {
+		t.Fatalf("the lock's owner closed the file, and the key its dead daemon's Txn put is left: %+v", ks)
+	}
+}

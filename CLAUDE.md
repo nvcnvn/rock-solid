@@ -22,7 +22,9 @@
   heap; I/O buffers as pool handles; hand-written encodings. Off the data path, write ordinary Go.
 - Tests feed events and assert on actions, with no mocks. Fuzz every decoder. Register new
   invariants with the simulator in the same change, and turn a seed that finds a bug into a
-  regression test before the fix. A component's tests cover its checklist item's test plan.
+  scripted regression test before the fix: a valid state and event sequence in, the invariant
+  checked on the state out, never a path or a seed (the `seed-bug` skill). A component's tests
+  cover its checklist item's test plan.
 - Hot-path benchmarks call `b.ReportAllocs` and must report zero allocations per operation.
 
 ## Protocol models

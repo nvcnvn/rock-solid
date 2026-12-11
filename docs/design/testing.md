@@ -26,7 +26,7 @@ sequenceDiagram
     G->>G: replay twice (non-determinism?), write the ledger line
     G->>I: open or comment, needs-triage, replay and status --from output
     F->>I: class the seed by the model's rules
-    D->>T: the seed's case as a regression test, failing without the fix
+    D->>T: the seed's case as a scripted test of outcomes, failing without the fix
     D->>G: test and fix land; the fix closes the issue
 ```
 
@@ -34,12 +34,14 @@ sequenceDiagram
 2. A failing seed prints the `go test` command that replays it, and its run's state dump or facts directory ([Debugging a failing seed](#debugging-a-failing-seed)).
 3. The sweep replays it twice on its runner, writes the range's ledger line, and opens a GitHub issue labelled `needs-triage`, or comments on the open one for that test.
 4. The fleet's triage classes the seed by the model ([Triage of a failing seed](protocol-models.md#protocol-models)); a daily retriage says whether it still fails.
-5. The case, or a test of the failing seed, lands before the fix, failing without it. Nothing closes the issue but its fix.
+5. The seed's case, scripted, lands before the fix, failing without it. Nothing closes the issue but its fix.
+
+**Scripted tests gate, seeds find.** A seed reaches its bug by luck, one schedule out of many, and any later change that moves a run's random draws, its fix most of all, replays it on another schedule. So the regression test is not the seed but its case: a valid starting state and a short valid sequence of events, sliced from the failing run's recorded steps (`sim.Tape`, by the facts its invariant names), driven through the component's harness, with the invariant the bug broke checked on the state that results and never the path the code took. Its commit shows it failing with the fix reverted, once. A later change that makes the sequence impossible keeps the test while its starting state is still valid, and deletes it, with the reason, once it is not. The found seed stays in its run's found-seed list as an input whose invariants must hold, and whether it still reaches its bug is never a gate rule. The rejected alternative, each found seed run with its fix planted back and required to fail, blocked correct changes whenever one moved a seed's schedule off its bug, and sent the author hunting a new seed rather than testing the bug. The `seed-bug` skill (`.claude/skills/seed-bug`) gives the steps.
 
 ## Promises
 
 - **A seed replays exactly.** Two runs of a seed give byte-identical traces, across processes, `GOMAXPROCS` and `-race`, and a failing seed prints the one command that replays it.
-- **A bug found is a test first.** The seed's case lands before its fix, failing without it, as a seeded test in the lowest layer it reaches.
+- **A bug found is a test first.** The seed's case lands before its fix, failing without it, as a scripted test of outcomes in the lowest layer it reaches.
 - **Every seeded test runs on every push**, over the gate's seeds, and a change that adds one runs it over 10,000 seeds once, as Pebble stresses every test a pull request adds.
 - **A check never shares the code's bookkeeping**, so a bug cannot hide in both ([Invariants](#invariants)).
 - **Under CI a test missing what its job provides fails rather than skips** (io_uring, java and the TLC jar, root for a mount test given `RS_FUSE_DIR`), so a green job did not skip them ([Driver tests](#driver-tests)).

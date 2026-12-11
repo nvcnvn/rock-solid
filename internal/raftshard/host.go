@@ -57,7 +57,7 @@ type Host struct {
 }
 
 // remoteShard is a shard on the round driver: its owner, its loop and ShardID there, the LSN at
-// or before which a restart's replay skips its blobs, the replay LSN a checkpoint names it with,
+// or before which a restart's replay skips its blobs, the LSN of a record of it replay passed as lost (Lose), the replay LSN a checkpoint names it with,
 // at or before every blob of it a restart still needs, and the share it was last mailed, 0 for
 // none; runs are the roots of its tree's runs that the newest manifest names, with their merge
 // bounds, pieces every live piece of its tree, and flush its part of the running due checkpoint,
@@ -66,17 +66,17 @@ type remoteShard struct {
 	owner uint32
 	rep   disklog.Replica
 	// named says a manifest naming the shard was durable when it was mailed or loaded.
-	named  bool
-	loop   int
-	id     uint32
-	from   uint64
-	replay uint64
-	share  uint64
-	runs   []disklog.BlobRef
-	bounds []disklog.MergeBound
-	pieces []disklog.BlobRef
-	costs  []disklog.RunCost
-	flush  *remoteFlush
+	named      bool
+	loop       int
+	id         uint32
+	from, lost uint64
+	replay     uint64
+	share      uint64
+	runs       []disklog.BlobRef
+	bounds     []disklog.MergeBound
+	pieces     []disklog.BlobRef
+	costs      []disklog.RunCost
+	flush      *remoteFlush
 }
 
 type remotePiece struct {
@@ -92,7 +92,7 @@ type MailKind uint8
 const (
 	// MailReplayed is a blob a restart's replay found past the shard's replay LSN.
 	MailReplayed MailKind = iota + 1
-	// MailRecovered ends the replay.
+	// MailRecovered ends the replay; Base, if not 0, is the LSN of a record of the shard's replay passed as lost (Lose), and the replica halts.
 	MailRecovered
 	// MailCheckpointed says the manifest of a due checkpoint is durable, Base the base of the due
 	// manifest before it.
@@ -1006,10 +1006,10 @@ func (h *Host) Replayed(ev *disklog.Event) error {
 		}
 		ref := disklog.BlobRef{Segment: ev.Segment, Block: ev.Block, LSN: ev.LSN, Entry: uint16(i)}
 		if r, ok := h.remoteAt[e.Owner]; ok {
-			if rs := &h.remote[r]; ev.LSN > rs.from {
+			if rs := &h.remote[r]; ev.LSN > rs.from && (rs.lost == 0 || ev.LSN < rs.lost) {
 				h.mail = append(h.mail, Mail{Kind: MailReplayed, Loop: rs.loop, Shard: rs.id, Ref: ref, Blob: e.BlobKind, Data: append([]byte(nil), ev.Blob(i)...)})
 			} else {
-				h.dead = append(h.dead, ref)
+				h.skip(rs, ref)
 			}
 			continue
 		}
@@ -1056,7 +1056,7 @@ func (h *Host) Recovered(log *disklog.Log) {
 		h.dead = h.shards[k].recovered(h.dead)
 	}
 	for _, rs := range h.remote {
-		h.mail = append(h.mail, Mail{Kind: MailRecovered, Loop: rs.loop, Shard: rs.id})
+		h.mail = append(h.mail, Mail{Kind: MailRecovered, Loop: rs.loop, Shard: rs.id, Base: rs.lost})
 	}
 	h.bury()
 }
@@ -1125,7 +1125,7 @@ func (h *Host) RemoteIndexes(dst []disklog.CheckpointIndex, durable uint64) []di
 		}
 	}
 	for _, rs := range h.remote {
-		dst = append(dst, disklog.CheckpointIndex{Owner: rs.owner, Replica: rs.rep, ReplayLSN: min(rs.replay, durable), Runs: rs.runs, Bounds: rs.bounds})
+		dst = append(dst, disklog.CheckpointIndex{Owner: rs.owner, Replica: rs.rep, ReplayLSN: rs.replayLSN(durable), Runs: rs.runs, Bounds: rs.bounds})
 	}
 	return dst
 }

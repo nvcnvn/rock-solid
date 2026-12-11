@@ -344,6 +344,7 @@ type recovered struct {
 	erased        int
 	doubted       []disklog.Entry
 	lost          uint64
+	lostRecords   []disklog.LostRecord
 	loaded        disklog.Manifest
 	replayReads   uint64
 	// expect is what the harness's crash oracle holds at the recovered LSN, or why it holds nothing.
@@ -533,6 +534,7 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 	res.erased = h.rec.Erased()
 	res.doubted = h.rec.Doubted()
 	res.lost = h.rec.Lost()
+	res.lostRecords = h.rec.LostRecords()
 	if res.durable != h.rec.DurableLSN() {
 		h.t.Fatalf("recovered LSN %d, recovery says %d", res.durable, h.rec.DurableLSN())
 	}

@@ -759,7 +759,7 @@ func (g *Mount) chunked(ctx *core.Context, f func(o *chunkstore.ClientOutput)) {
 // router may answer it inline. A Txn the router refuses is a broken invariant: the mount routes
 // only by a map it checked, and a refusal handed back would be built and refused again forever.
 func (g *Mount) txn(ctx *core.Context, s TxnSend) {
-	if ctx.Now >= g.until && !g.plant.txnLapsed {
+	if ctx.Now >= g.until {
 		g.held = append(g.held, s)
 		return
 	}

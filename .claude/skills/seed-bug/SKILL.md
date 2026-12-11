@@ -1,0 +1,48 @@
+---
+name: seed-bug
+description: Turn a bug that a seeded run (scripts/seeds.sh, a sweep, a found seed) found into a scripted regression test that checks outcomes, not paths. Use whenever a seed fails, a sweep files a bug, a found seed goes hollow (passes with its bug planted back), or a checklist item asks for a seed's bug to be scripted.
+---
+
+# From a failing seed to a scripted test
+
+A seed finds a bug by luck: it is one schedule out of many that happened to drive the system into a bad state. The bug is the
+**valid state and valid event sequence that lead to an invalid state**, not the seed. Any later change, a fix most of all, moves
+every seed's schedule, so a test that needs a seed to keep reaching a path breaks for the wrong reason. The regression test is
+therefore a script: a valid starting state, a short valid sequence of events, and an assertion that the resulting state is
+valid. It never asserts which path the code took.
+
+## Steps
+
+1. **Replay.** The simulator is deterministic: the commit and the seed replay the run exactly. Record its events with the run's
+   dump or the replay debugger (`rock-solid debug`), at the commit where it failed.
+2. **Slice.** Most of the thousands of events don't matter. An invariant that names its facts (the inode, sizes, daemons and times,
+   in a `sim.Facts` beside its error, as `truncGhost.facts` does for the truncate run) prints after its message the steps of the
+   run's `sim.Tape` those facts name; the failure itself is the last step. If the invariant names no facts yet, give it some where
+   it fails rather than cutting the run by hand. Dropping events and re-running doesn't work: a dropped event reshuffles every
+   later random draw. What remains, often 3 to 15 steps, is the scenario; check it is a sequence the protocol allows.
+3. **Name it.** Say the scenario in the system's own terms, one line per step: "write 128 bytes; another node truncates to 0 and
+   the purge runs; the FLUSH's size commit fails its check and the lease runs out; the mount takes its next session". That list
+   is the test's doc comment and the order of its code.
+4. **Script it.** One test in the component's `_test.go`, named for the property (`TestASizeCommitBuiltOnceTheLeaseLapsedClaimsNoPurgedWrite`),
+   driving the machine through its harness with events in, actions out, no mocks. Use the harness's step helpers, and add one
+   when a step takes more than a few lines of plumbing, so the test reads like the list above.
+5. **Assert the outcome.** Check the invariant the bug broke on the resulting state (the stored size, the acknowledged bytes, the
+   vote), with a failure message that says what went wrong in those terms: "the size grew to 128 over the purge of the truncate to
+   0". No assertion on an internal path, a count of steps, or that a timer fired.
+6. **Show it catches the bug, once.** Run it with the bug planted back (or before the fix) and see it fail; run it after and see it
+   pass. Say so in the commit message. Don't keep a permanent "fails with the plant" check in the test: that belongs to review.
+7. **Before the fix.** Per CLAUDE.md the failing test lands in the same change as the fix, ahead of it.
+
+## When the code moves on
+
+- If a later change makes the sequence impossible (the system can no longer reach that state), the test still holds as long as
+  its input is a valid state; when it no longer is, delete the test with the reason in the commit.
+- A found seed that no longer reaches its bug is not a failure of the change that moved it. Found seeds stay in their runs'
+  found-seed lists as inputs whose invariants must hold, with no plant; whether one still reaches its bug is never a gate
+  rule. A plant kept only to show a found seed reaches its bug goes once its bug is scripted. phase-6-testing's item "The
+  fsclient found seeds' bugs are scripted tests" maps each found seed to its scripted test.
+
+## Not this skill
+
+- A bug found by reading or by review gets a test the same way, without the replay.
+- A protocol corner case goes into the TLA+ spec as well (`docs/design/protocol-models.md`); the scripted test is the Go side.

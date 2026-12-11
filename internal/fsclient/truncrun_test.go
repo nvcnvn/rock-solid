@@ -3,6 +3,8 @@ package fsclient
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -19,7 +21,9 @@ const invTruncCut = "an extension never exposes a byte a truncate cut off, nor l
 // the current state last held, whether a purge entry was pending, and the truncates the state
 // applied; each write by its ID, and each inode's writes.
 type truncGhost struct {
-	err     error
+	err error
+	// facts are what err names, for the steps of the run's tape it slices to.
+	facts   sim.Facts
 	size    map[uint64]uint64
 	start   map[uint64]uint64
 	pending map[uint64]bool
@@ -81,7 +85,7 @@ func (g *truncGhost) watch(ino uint64) {
 // purge entry that appeared, or whose start moved down, as a truncate's does, whether or not the
 // size went down, since a truncate also cuts the bytes its node wrote but had not committed; and
 // the end of its purge. It checks each larger size: after a cut, only a write or truncate that
-// had not returned before it may grow the file past the cut.
+// had not returned before it may grow the file past the cut, and not past a purge still pending.
 func (r *fsRun) observe() {
 	s := r.current()
 	if s == nil {
@@ -106,6 +110,9 @@ func (r *fsRun) observe() {
 		was, seen := g.size[ino]
 		start, had := g.start[ino], g.pending[ino]
 		g.size[ino], g.pending[ino], g.start[ino] = a.Size, pending, p.Start
+		if pending && a.Size > p.Start && g.err == nil {
+			g.err = r.inodeErrorf(ino, "inode %#x's size %d at %d passes its pending purge from %d", ino, a.Size, now, p.Start)
+		}
 		cs := g.cuts[ino]
 		if pending && (!had || p.Start < start) {
 			g.truncates++
@@ -113,9 +120,10 @@ func (r *fsRun) observe() {
 			g.cuts[ino] = cs
 		}
 		if seen && a.Size > was && len(cs) > 0 && g.err == nil {
-			if bound := r.grown(ino, cs[len(cs)-1]); a.Size > bound {
-				g.err = r.inodeErrorf(ino, "inode %#x grew from %d to %d at %d, past the %d its cut from %d at %d and the writes and truncates since reach",
-					ino, was, a.Size, now, bound, cs[len(cs)-1].size, cs[len(cs)-1].at)
+			if c, bound := cs[len(cs)-1], r.grown(ino, cs[len(cs)-1]); a.Size > bound {
+				g.facts = r.grewPast(ino, a.Size, c)
+				g.err = r.sliced(g.facts, ino, "inode %#x grew from %d to %d at %d, past the %d its cut from %d at %d and the writes and truncates since reach",
+					ino, was, a.Size, now, bound, c.size, c.at)
 			}
 		}
 		for j := range cs {
@@ -128,6 +136,46 @@ func (r *fsRun) observe() {
 		}
 	}
 	g.inos = live
+}
+
+// grewPast is what a growth of ino to size past cut c names: the sizes; the daemons of the writes
+// called before c that ended at size; and from the first of those writes, or the last truncate to
+// c's size called before c if that was earlier, to now.
+func (r *fsRun) grewPast(ino, size uint64, c cut) sim.Facts {
+	f := sim.Facts{Inode: ino, Sizes: []uint64{size, c.size}, From: c.at, To: r.s.Time()}
+	for _, w := range r.tg.byIno[ino] {
+		if at := r.hist.Ops()[w.op].Invoke; w.end == size && at <= c.at {
+			f.From = min(f.From, at)
+			if !slices.Contains(f.Nodes, w.daemon) {
+				f.Nodes = append(f.Nodes, w.daemon)
+			}
+		}
+	}
+	truncated := c.at
+	for _, op := range r.hist.Ops() {
+		if op.Input[0] == sim.FileTruncate|ino<<8 && op.Input[1] == c.size && op.Invoke <= c.at {
+			truncated = op.Invoke
+		}
+	}
+	f.From = min(f.From, truncated)
+	return f
+}
+
+// sliced is inodeErrorf's error on ino followed by the steps of the run's tape that f names.
+func (r *fsRun) sliced(f sim.Facts, ino uint64, format string, a ...any) error {
+	b := []byte(r.inodeErrorf(ino, format, a...).Error())
+	b = append(b, "\nthe steps it names:"...)
+	if len(f.Nodes) == 0 {
+		b = fmt.Appendf(b, " (no write ended at %d)", f.Sizes[0])
+	}
+	steps := r.tape.Slice(f)
+	if len(steps) == 0 {
+		b = append(b, " (no recorded step matches)"...)
+	}
+	for i, st := range steps {
+		b = fmt.Appendf(b, "\n  %d. at %d: %s", i+1, st.At, st.What)
+	}
+	return errors.New(string(b))
 }
 
 // grown is the most a file may hold after cut c: its size, or the end of a write or the size of a
@@ -206,10 +254,13 @@ func (pr *runProc) truncNext() {
 			w := &ghostWrite{op: len(r.hist.Ops()), daemon: pr.d.k, ino: pr.ino, off: uint64(off), end: uint64(off + n), under: pr.truncAt}
 			r.tg.writes[r.ids] = w
 			r.tg.byIno[pr.ino] = append(r.tg.byIno[pr.ino], w)
+			r.tape.Record(pr.ino, uint64(off+n), pr.d.k, "client %d on daemon %d: write %d bytes at %d of %s (inode %#x)", pr.client, pr.d.k, n, off, pr.name, pr.ino)
 			p.Write(off, words(r.ids, off, int(n)))
 			r.sizes[pr.ino] = max(size, off+n)
 		case k == 3:
-			p.Truncate(8 * int64(rng.Below(uint64(size+sim.PageSize)/8)))
+			to := 8 * int64(rng.Below(uint64(size+sim.PageSize)/8))
+			r.tape.Record(pr.ino, uint64(to), pr.d.k, "client %d on daemon %d: truncate %s (inode %#x) to %d", pr.client, pr.d.k, pr.name, pr.ino, to)
+			p.Truncate(to)
 		case k == 4:
 			p.Fsync()
 		default:
@@ -231,9 +282,10 @@ func (r *fsRun) refusedUnder(k int, ino, off, end uint64, since, until core.Tick
 
 // checkRead checks what pr's read at off returned, in a handle opened after the cuts it is checked
 // against: no word another node's write wrote before a cut lies at or past the cut's size, and no
-// word an fsync or close of a write's handle covered before the open is zero, unless a cut at or
-// below it came while the write was in flight, its call's tick included, or before the writer's node took it, by a truncate
-// of its own process or the end of its purge.
+// word an fsync or close of a write's handle covered before the open is zero or short of what the
+// read asked for, unless a cut at or below it came while the write was in flight, its call's tick
+// included, or before the writer's node took it, by a truncate of its own process or the end of
+// its purge; a read that stopped short at a failed READ is checked only on what it returned.
 func (r *fsRun) checkRead(pr *runProc, off uint64) {
 	if r.tg.err != nil {
 		return
@@ -259,6 +311,10 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 			}
 		}
 	}
+	asked := off + r.hist.Ops()[pr.op].Input[2]
+	if r.hist.StoppedShort(pr.op) {
+		asked = 0
+	}
 	for _, w := range r.tg.byIno[ino] {
 		if w.synced == 0 || w.synced >= pr.openAt {
 			continue
@@ -269,6 +325,12 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 			}
 			if !r.mayCut(w, o, cs) {
 				r.tg.err = r.inodeErrorf(ino, "client %d read zero at %d of inode %#x, which write %d covered, synced at %d before the open at %d", pr.client, o, ino, w.op, w.synced, pr.openAt)
+				return
+			}
+		}
+		for o := max(w.off, off+uint64(len(data))); o < min(w.end, asked); o += 8 {
+			if !r.mayCut(w, o, cs) {
+				r.tg.err = r.inodeErrorf(ino, "client %d read %d bytes at %d of inode %#x, short of %d, which write %d covered, synced at %d before the open at %d", pr.client, len(data), off, ino, o, w.op, w.synced, pr.openAt)
 				return
 			}
 		}
@@ -352,7 +414,7 @@ const (
 // shard's leader running its purger.
 func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r := newFSRunJitter(t, seed, p, truncJitter)
-	r.truncating = true
+	r.truncating, r.tape = true, sim.NewTape(r.s)
 	r.tg = truncGhost{size: map[uint64]uint64{}, start: map[uint64]uint64{}, pending: map[uint64]bool{}, cuts: map[uint64][]cut{},
 		writes: map[uint64]*ghostWrite{}, byIno: map[uint64][]*ghostWrite{}}
 	return r
@@ -364,7 +426,7 @@ func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 // read in a handle opened after a truncate the state applied finds a word the other node wrote
 // before it at or past its size, none finds zero where a write an fsync covered stood, with none
 // failing between, unless a truncate could cut it, and after a truncate the size grows only by
-// what writes and truncates since reach, nor does the size an fsync or close returning 0 leaves
+// what writes and truncates since reach, never past a pending purge's start, nor does the size an fsync or close returning 0 leaves
 // fall short of a write it covered, the daemons taking some drain asks again once their purge
 // ran. Once faults heal, each purge ends within purgeWait of its
 // last cut, and a call that may wait for a purge is timed from its end. Writing back, devices
@@ -408,6 +470,7 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		{plants{extendOverPurge: true}, 0, seeds.For(59, 59), false},
 		{plants{lateAskCuts: true}, 19, seeds.For(4, 40), false},
 		{plants{noDrain: true}, 3, seeds.For(18, 300), true},
+		{plants{shortRead: true}, 0, seeds.For(40, 40), false},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newTruncRun(t, seed, c.p)
@@ -420,39 +483,12 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 	}
 }
 
-// Seeds of the truncate run that once failed, with the plants that bring back the timing they
-// failed at. 5039, its Txns sent while lapsed (txnLapsed): a flush failed, the last close
-// deregistered the daemon, and the fsync of its next open claimed the writes no drain had cut.
-// 4024, the same: a read sent before the lease ran out answered after the owner, the session
-// fenced, freed the unlinked file, finding the purge's zeros. 93: failing a Txn held while lapsed
-// at the take built another, which joined the list being failed, for good.
-// The run's own: 4561, a write matched to a process by the mount run's per-process ID, which
-// every writer of the truncate run shares; 5623, a cut in the very tick a write was called, taken
-// as before it; 8506, a truncate's Txn held by its router for an election that ended just past
-// runFor + Lease, its node's drain waiting for the router's retry; 4715, a truncate in flight at
-// its node's crash, applied and purged while no process held the file and setup, its create's
-// answer lost, still named the name's old inode, so no cut was seen; 4960, an extension through
-// a fenced session's handle failed EIO at its purge poll and then marked its freed request as
-// polling, which the next request took, a LOOKUP that never answered; 10871, a CREATE answered
-// by its replay record took the file's attributes, read after another node's truncate, as a
-// fresh file's, with no purge to wait for, and extended it over the pending purge (issue #101).
+// The truncate run's found seeds, kept as sweep inputs: each must keep the run's invariants. The
+// scripted tests named in phase-6-testing.md's found-seeds item are their bugs' regression tests.
 func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
-	for _, c := range []struct {
-		p    plants
-		seed uint64
-	}{
-		{plants{txnLapsed: true}, 5039},
-		{plants{txnLapsed: true}, 4024},
-		{plants{}, 93},
-		{plants{}, 4561},
-		{plants{}, 5623},
-		{plants{}, 8506},
-		{plants{}, 4715},
-		{plants{}, 4960},
-		{plants{}, 10871},
-	} {
-		if err := newTruncRun(t, c.seed, c.p).run(); err != nil {
-			t.Errorf("seed %d: %v", c.seed, err)
+	for _, seed := range []uint64{5039, 4024, 93, 4561, 5623, 8506, 4715, 4960, 10871} {
+		if err := newTruncRun(t, seed, plants{}).run(); err != nil {
+			t.Errorf("seed %d: %v", seed, err)
 		}
 	}
 }

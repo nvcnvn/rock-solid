@@ -58,7 +58,7 @@ func (m *Machine) unpurged(n *node) bool { return n.cleared <= n.lowered && !m.p
 // handle of a session the mount has left fails o EIO instead: the owner closed the handle's open
 // at the fence, so the file may be freed, its purge entry put after the open.
 func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
-	if poll && m.fenced(&o.req) && !m.plant.fencedPurgePolled {
+	if poll && m.fenced(&o.req) {
 		m.fail(o, EIO, out)
 		return
 	}
@@ -70,11 +70,20 @@ func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
 // purged takes what purge read: whether the file has no purge pending. A fenced request's answer
 // is taken as pending, so that its poll fails it EIO: its node may be gone.
 func (m *Machine) purged(o *op, n *node) bool {
-	if o.got[3].ok || m.fenced(&o.req) && !m.plant.fencedPurgePolled {
+	if o.got[3].ok && !m.plant.extendOverPurge || m.fenced(&o.req) {
 		return false
 	}
 	n.cleared = max(n.cleared, o.purgeAt+1)
 	return true
+}
+
+// extend builds o's Txn replacing ino's attributes a with b: Extend when b's size is larger,
+// SetAttr under extendOverPurge or otherwise.
+func (m *Machine) extend(o *op, ino uint64, a, b *meta.Attr) error {
+	if b.Size > a.Size && !m.plant.extendOverPurge {
+		return o.fs.Extend(ino, a, b)
+	}
+	return o.fs.SetAttr(ino, a, b, nil)
 }
 
 // errnoOf is a failed chunk write's errno: ENOSPC for space, EIO otherwise.
@@ -275,11 +284,11 @@ func (m *Machine) read(o *op, out *Output) {
 		m.unlock(o, out)
 		o.step = 0
 	}
-	if m.fenced(&o.req) && !m.plant.lossRead {
+	if m.fenced(&o.req) {
 		m.fail(o, EIO, out)
 		return
 	}
-	if h := m.handles[o.req.Fh]; h != nil && h.lost != 0 && !m.plant.lossRead {
+	if h := m.handles[o.req.Fh]; h != nil && h.lost != 0 {
 		m.fail(o, h.lost, out)
 		return
 	}
@@ -303,7 +312,7 @@ func (m *Machine) read(o *op, out *Output) {
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, 0)
 		m.done(o)
 		return
-	case o.req.Offset >= size || o.req.Size == 0:
+	case o.req.Offset >= size || o.req.Size == 0 || m.plant.shortRead && o.req.Offset >= 16384 && o.req.Offset%8192 == 0:
 		m.empty(o, out)
 		return
 	}
@@ -485,8 +494,10 @@ func (m *Machine) drain(o *op, out *Output) {
 
 // commit serves FLUSH and FSYNC: the node's writes since its last commit set its size and its
 // mtime, the latest of its last write's time and the stored mtime plus 1 ns. A size it extends
-// waits for a purge a truncate the node took may have left pending, during which the truncate's
-// drain cuts the writes sent before it. One whose handle's session the mount left before it
+// commits only while no purge is pending, its Txn checking the entry absent, and waits for one a
+// truncate the node took may have left, during which the truncate's drain cuts the writes sent
+// before it; reading the attributes again, it reads the entry with them and waits only while it
+// finds one. One whose handle's session the mount left before it
 // builds its Txn fails EIO, as the owner may have purged past its writes without that drain. A
 // resent one whose first send's commit landed commits again under a replay ID of its own: writes
 // acknowledged while that send was in flight need a later mtime, and the replayed result is not
@@ -517,11 +528,13 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		if o.again || n.attr.Mode == 0 {
 			m.get(o, 0, ino, meta.InodeAttr, nil, out)
+			m.purge(o, ino, false, out)
 			o.step = 1
 			return
 		}
 		fallthrough
 	case 1, 2:
+		fetched := o.step == 1
 		if m.fenced(&o.req) {
 			m.fail(o, EIO, out)
 			return
@@ -541,10 +554,10 @@ func (m *Machine) commit(o *op, out *Output) {
 			m.empty(o, out)
 			return
 		}
-		if n.written > a.Size && m.unpurged(n) {
+		if n.written > a.Size && (fetched && !m.purged(o, n) || !fetched && m.unpurged(n)) {
 			m.unlock(o, out)
 			o.step = writePurge
-			m.purge(o, ino, false, out)
+			m.purge(o, ino, fetched, out)
 			return
 		}
 		b := a
@@ -552,7 +565,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		b.Mtime = meta.Mtime(a.Mtime, n.lastWrite, 0)
 		b.Ctime = max(a.Ctime, b.Mtime)
 		o.attr, o.wtime, o.step = b, n.lastWrite, 3
-		m.build(o, o.fs.SetAttr(ino, &a, &b, nil), out)
+		m.build(o, m.extend(o, ino, &a, &b), out)
 	case -1:
 		if o.replayed && o.req.Unique&fuseproto.UniqueResend != 0 {
 			m.rerun(o, EIO, out)

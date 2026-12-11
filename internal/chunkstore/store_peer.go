@@ -210,15 +210,17 @@ func (s *Store) Settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep
 	return s.settle(ctx, pool, c, keep, true, out)
 }
 
-// recoveredLog is the log a recovery opened. Past a lost record the store answers peering of every
-// PG as lost until it persists that PG's next decision (LostPG), whatever restarts come first; a
-// store hosting Raft shards fails as on a corrupt log, as a replica cannot forget a round it
-// acknowledged.
+// recoveredLog is the log a recovery opened. Past a lost record that may hold what the index
+// replays (chunkLost) the store answers peering of every PG as lost until it persists that PG's
+// next decision (LostPG), whatever restarts come first. A store hosting Raft shards halts the
+// replica of each round a lost record holds (raftshard.Host.Lose), as a replica cannot forget a
+// round it acknowledged, and fails as on a corrupt log when it cannot tell whose rounds a lost
+// record held or a hosted shard needs one.
 func (s *Store) recoveredLog(ctx *core.Context) (*disklog.Log, error) {
-	if lsn := s.rec.Lost(); lsn != 0 && s.raft != nil {
+	if lsn := s.loseRounds(); lsn != 0 {
 		return nil, &disklog.CorruptError{LSN: lsn}
 	}
-	s.lost.lsn = s.rec.Lost()
+	s.lost.lsn = s.chunkLost()
 	log, err := s.rec.Log(ctx)
 	if err != nil {
 		return nil, err
@@ -249,21 +251,58 @@ func ofPG(e *disklog.Entry, pool core.PoolID, pg, pgs uint32) bool {
 	return e.Pool == pool && core.PGIndexOf(e.Chunk.Hash(), pgs) == pg
 }
 
+// chunkLost is the first record replay passed as lost so far that may hold what the index needs,
+// 0 for none: one past the index's replay LSN whose header no read found or holds more than blobs,
+// which the index never replays.
+func (s *Store) chunkLost() uint64 {
+	for _, l := range s.rec.LostRecords() {
+		if l.LSN > s.replayLSN && (l.Entries == nil || slices.ContainsFunc(l.Entries, func(e disklog.Entry) bool { return e.Kind != disklog.EntryBlob })) {
+			return l.LSN
+		}
+	}
+	return 0
+}
+
+// loseRounds tells the Raft host of each record replay passed as lost since the last call, before
+// the events past it, and returns the LSN of the first the store cannot open past, 0 for none:
+// one whose header no read found, which may hold a round any replica acknowledged, or one holding
+// a round of a hosted shard that needs it.
+func (s *Store) loseRounds() uint64 {
+	if s.raft == nil {
+		return 0
+	}
+	ls := s.rec.LostRecords()
+	for _, l := range ls[s.lost.told:] {
+		ok := l.Entries != nil
+		for _, e := range l.Entries {
+			ok = (!e.IsRaft() || s.raft.Lose(e.Owner, l.LSN)) && ok
+		}
+		if !ok && s.lost.fail == 0 {
+			s.lost.fail = l.LSN
+		}
+	}
+	s.lost.told = len(ls)
+	return s.lost.fail
+}
+
 // lostRecord is what the store knows of a lost record its replay passed: its LSN, 0 for none; every
 // entry logged after it that names a chunk, as the chunk's image may rest on what the record held
 // (a recovery logs its blocks and its RecoveredEntry in separate records), with those the index kept
 // from earlier restarts; and, with lostReplayClears, the decision markers replayed after it. The
-// index keeps which PGs are lost (Index.LostPG).
+// index keeps which PGs are lost (Index.LostPG). told counts the lost records the Raft host was
+// told of, and fail is the first the store cannot open past.
 type lostRecord struct {
-	lsn     uint64
-	after   []disklog.Entry
-	decided []disklog.Entry
+	lsn, fail uint64
+	told      int
+	after     []disklog.Entry
+	decided   []disklog.Entry
 }
 
 // noteLost keeps the entries naming a chunk of a replayed record logged after the lost record, and
 // in the index each replayed decision logged since an earlier restart found the disk lost.
 func (s *Store) noteLost(ev *disklog.Event) {
-	past := s.rec.Lost() != 0 && ev.LSN > s.rec.Lost()
+	lost := s.chunkLost()
+	past := lost != 0 && ev.LSN > lost
 	for i := range ev.Entries {
 		switch e := &ev.Entries[i]; {
 		case e.Kind == disklog.EntryDecision:

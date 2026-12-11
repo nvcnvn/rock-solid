@@ -163,17 +163,17 @@ type plants struct {
 	// noReclaim re-registers none of the mount's open files when a new owner asks, and handOutFirst
 	// marks no open in flight then, so the old owner's answer hands out its handle.
 	noReclaim, handOutFirst bool
-	// keepOnResume drops none of the kernel's pages on a resume, and txnLapsed and writeLapsed send
-	// a Txn and a chunk write while the lease has lapsed; txnLapsed brings back the timing at which
-	// two seeds of the truncate run found other bugs.
-	keepOnResume, txnLapsed, writeLapsed bool
+	// keepOnResume drops none of the kernel's pages on a resume, and writeLapsed sends a chunk write
+	// while the lease has lapsed.
+	keepOnResume, writeLapsed bool
 	// noCut keeps the bytes a node wrote past a truncate's size when its drain takes the size
 	// (neg-no-cut), extendOverPurge extends a file without waiting for its purge
 	// (neg-extend-over-purge), and lateAskCuts cuts them at an ask with no purge of the file
 	// pending (neg-drain-late-ask).
 	noCut, extendOverPurge, lateAskCuts bool
 	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
-	noDrain bool
+	// shortRead answers a READ of a page from 16 KiB on, every other one, empty, short of the size.
+	noDrain, shortRead bool
 	// noIncFence serves a resumed session before its incarnation is acknowledged
 	// (neg-no-incarnation-fence).
 	noIncFence bool
@@ -191,27 +191,6 @@ type plants struct {
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
 	// session the mount left, and flockReleaseLost lets go of no flock at its open file's RELEASE.
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost bool
-	// lossRead serves a read through a fenced handle or one holding an unreported loss.
-	lossRead bool
-	// bootSteady gives an attribute timeout the lease's time left as if CLOCK_BOOTTIME ran no slower
-	// than the raw clock that may end the lease.
-	bootSteady bool
-	// unlockRefused and downgradeRefused refuse an unlock or a downgrade whose key another session
-	// took once its fence freed this one's, as before 63b8499a and a7524521.
-	unlockRefused, downgradeRefused bool
-	// leftKeysTaken lets a lock request that read the keys under a session the mount then left take
-	// that session's key as the new one's, as before d3e1a57f; stateAtGrant writes the mount's state
-	// once a lock is granted, not as its key Txn goes out, as before 90ebfb86.
-	leftKeysTaken, stateAtGrant bool
-	// releaseHeld lists the handle of a RELEASE in hand as held, not Unheld, as before 5e44035e, and
-	// fencedPurgePolled polls the purge of a request through a fenced handle and takes its answer as
-	// any other's, as before dd4d3e98d (the send) and 47d7a44b (the answer).
-	releaseHeld, fencedPurgePolled bool
-}
-
-// weakenRefused reports whether a refused lock of mode, a weakening, is planted to stay refused.
-func (p *plants) weakenRefused(mode byte) bool {
-	return mode == 0 && p.unlockRefused || mode != 0 && p.downgradeRefused
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.

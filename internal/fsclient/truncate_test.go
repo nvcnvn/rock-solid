@@ -46,14 +46,7 @@ func TestADrainCuttingTheNodesWritesDropsTheKernelsSize(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, []byte("before")))
-	old := h.attr(ino)
-	a := old
-	a.Mtime++
-	f := meta.FS{Volume: vol}
-	if err := f.Truncate(ino, &old, &a, nil); err != nil {
-		t.Fatal(err)
-	}
-	h.apply(&f.Txn)
+	h.truncatedElsewhere(ino)
 	h.replies = nil
 	h.m.Drain(&h.ctx, ino, 1, &h.out)
 	h.serve()
@@ -260,6 +253,281 @@ func TestATruncateAboveTheCommittedSizeWaitsForThePurge(t *testing.T) {
 	}
 }
 
+// An extension whose read of the purge entry finds none, answered before another node's
+// truncate whose attributes it then reads, waits for that truncate's purge: its Txn checks the
+// entry absent.
+func TestAnExtensionWaitsForAPurgeItsEntryReadPreceded(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 200}})
+	rs := h.reads
+	h.reads = nil
+	for _, rd := range rs {
+		if bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	a := h.attr(ino)
+	b := a
+	b.Size = 20
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+	for _, rd := range rs {
+		if !bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	round := func() {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	for range 5 {
+		round()
+	}
+	if h.replied(u) {
+		t.Fatalf("an extension over a pending purge was answered, the file %+v", h.attr(ino))
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	for i := 0; i < 5 && !h.replied(u); i++ {
+		round()
+	}
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 200 {
+		t.Fatalf("extension stored %+v", a)
+	}
+}
+
+// A truncate above the committed size but below the node's own writes, whose read of the purge
+// entry finds none, answered before another node's truncate whose attributes it then reads, waits
+// for that truncate's purge as an extension does: the other truncate lowered alloc_end, so its own
+// purge range is empty and its Txn checked no entry.
+func TestATruncateUpBelowTheNodesWritesWaitsForAPurgeItsEntryReadPreceded(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 2*core.ChunkSize, bytes.Repeat([]byte{1}, 8)))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: core.ChunkSize + core.ChunkSize/2}})
+	rs := h.reads
+	h.reads = nil
+	for _, rd := range rs {
+		if bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	a := h.attr(ino)
+	b := a
+	b.Size = 10
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+	for _, rd := range rs {
+		if !bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	for range 5 {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	if h.replied(u) {
+		t.Fatalf("a truncate up over a pending purge was answered, the file %+v", h.attr(ino))
+	}
+}
+
+// An extension after the node's own truncate commits once the purge ran, though another node
+// changes the file's attributes before each round of its reads is answered, as one writing and
+// committing the same file does (truncate-run seed 2241, writing through): taking each change as
+// a truncate that may have left a purge, it read the entry, then the attributes again, for ever.
+func TestAnExtensionCommitsWhileAnotherNodeKeepsChangingTheFile(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	size := func(s uint64) uint64 {
+		return h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: s}})
+	}
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(size(40))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	h.held = true
+	u := size(80)
+	for i := 0; i < 20 && !h.replied(u); i++ {
+		a := h.attr(ino)
+		a.Mtime++
+		h.setAttr(ino, a)
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		h.serve()
+		ss := h.sent
+		h.sent = nil
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 80 {
+		t.Fatalf("extension stored %+v", a)
+	}
+}
+
+// changingRounds answers what the node sent, round by round, changing the file's mtime before
+// each round's reads are answered, as another node writing and committing the file does, until u
+// is answered or n rounds pass.
+func changingRounds(h *mount, ino, u uint64, n int) {
+	for i := 0; i < n && !h.replied(u); i++ {
+		a := h.attr(ino)
+		a.Mtime++
+		h.setAttr(ino, a)
+		rs := h.reads
+		h.reads = nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		h.serve()
+		for len(h.sent)+len(h.chunks) > 0 {
+			ss, cs := h.sent, h.chunks
+			h.sent, h.chunks = nil, nil
+			for _, s := range ss {
+				h.answerTxn(s)
+			}
+			for _, c := range cs {
+				h.answerChunk(c)
+			}
+			h.serve()
+		}
+	}
+}
+
+// truncatedAndPurged is a file of the node's whose own truncate to 40 bytes it took and whose
+// purge ran, so that its next extension waits to read the purge entry absent.
+func truncatedAndPurged(h *mount) (ino, fh uint64) {
+	ino, fh = h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 40}}))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	return ino, fh
+}
+
+// An fsync committing a write past the size commits while another node keeps changing the file:
+// it reads the attributes, then the purge entry, then the attributes again, as SETATTR did
+// before Extend (truncate-run seed 2241).
+func TestAnExtendingWritesFsyncCommitsWhileAnotherNodeKeepsChangingTheFile(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := truncatedAndPurged(h)
+	h.ok(h.write(ino, fh, 40, bytes.Repeat([]byte{1}, 40)))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh})
+	changingRounds(h, ino, u, 40)
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 80 {
+		t.Fatalf("fsync stored %+v", a)
+	}
+}
+
+// An fsync committing a write past the size, its attributes read again with the purge entry,
+// waits for another node's truncate whose entry that read preceded: its Txn checks the entry absent.
+func TestAnExtendingWritesFsyncWaitsForAPurgeItsEntryReadPreceded(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 100, bytes.Repeat([]byte{1}, 40)))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	a := h.attr(ino)
+	a.Mtime++
+	h.setAttr(ino, a)
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh})
+	for len(h.reads) == 0 {
+		ss, cs := h.sent, h.chunks
+		h.sent, h.chunks = nil, nil
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		for _, c := range cs {
+			h.answerChunk(c)
+		}
+		h.serve()
+	}
+	rs := h.reads
+	h.reads = nil
+	for _, rd := range rs {
+		if bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	a = h.attr(ino)
+	b := a
+	b.Size = 10
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+	for _, rd := range rs {
+		if !bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	round := func() {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	for range 5 {
+		round()
+	}
+	if h.replied(u) {
+		t.Fatalf("an fsync extending the file over a pending purge was answered, the file %+v", h.attr(ino))
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	for i := 0; i < 5 && !h.replied(u); i++ {
+		round()
+	}
+	h.ok(u)
+	if a := h.attr(ino); a.Size != 140 {
+		t.Fatalf("fsync stored %+v", a)
+	}
+}
+
 const invPurgeMisses = "a purge never misses a chunk written before a crash"
 
 // scanner reads at most limit keys of [start, end) from a MetaStore state.
@@ -344,35 +612,64 @@ func TestAnFsyncCommitsAWriteNoDrainCut(t *testing.T) {
 // claim writes its purge zeroed (the truncate run's seed 670, found as 1800).
 func TestASizeCommitBuiltOnceTheLeaseLapsedClaimsNoPurgedWrite(t *testing.T) {
 	h := newMount(t, Config{})
-	ctx := &h.ctx
-	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
-	g.m = h.m
-	var out MountOutput
-	g.SetSession(ctx, 7, meta.SessionLease, &out)
-	tbl := runTable()
-	g.SetMembership(ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, &out)
-	g.SetTable(ctx, &tbl, nil, &out)
+	g, out := h.gate(7)
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, words(1, 0, 128)))
-	old := h.attr(ino)
-	a := old
-	a.Mtime++
-	f := meta.FS{Volume: vol}
-	if err := f.Truncate(ino, &old, &a, nil); err != nil {
-		t.Fatal(err)
-	}
-	h.apply(&f.Txn)
-	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
-	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
 	h.held = true
 	h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
+	h.ctx.Now = g.until
+	h.truncatedElsewhere(ino)
+	h.purgeEnds(ino)
 	for _, s := range h.sent {
 		h.answerTxn(s)
 	}
 	h.sent = nil
 	h.serve()
-	ctx.Now = g.until
-	for i := 0; i < 10 && len(h.reads)+len(h.sent) > 0; i++ {
+	h.leaseLapses(g)
+	h.nextSessionApplies(g, out, 8)
+	if size := h.attr(ino).Size; size != 0 {
+		t.Fatalf("the size grew to %d over the purge of the truncate to 0", size)
+	}
+}
+
+// gate is a Mount over h's machine holding session, with the run's disks and table.
+func (h *mount) gate(session uint64) (*Mount, *MountOutput) {
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.m = h.m
+	out := &MountOutput{}
+	g.SetSession(&h.ctx, session, meta.SessionLease, out)
+	tbl := runTable()
+	g.SetMembership(&h.ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, out)
+	g.SetTable(&h.ctx, &tbl, nil, out)
+	return g, out
+}
+
+// truncatedElsewhere commits another node's truncate of ino to 0, leaving its purge pending.
+func (h *mount) truncatedElsewhere(ino uint64) {
+	old := h.attr(ino)
+	a := old
+	a.Mtime++
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &old, &a, nil); err != nil {
+		h.t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+}
+
+// purgeEnds ends ino's pending purge, as the shard's leader does once the cut bytes are zero.
+func (h *mount) purgeEnds(ino uint64) {
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+}
+
+// leaseLapses moves time to the end of g's lease and answers every Read and Txn until none is
+// left, each Txn through g, which holds those it must not send.
+func (h *mount) leaseLapses(g *Mount) {
+	h.ctx.Now = g.until
+	for i := 0; len(h.reads)+len(h.sent) > 0; i++ {
+		if i == 10 {
+			h.t.Fatalf("after 10 rounds the mount still sends %d Reads and %d Txns", len(h.reads), len(h.sent))
+		}
 		rs, ss := h.reads, h.sent
 		h.reads, h.sent = nil, nil
 		for _, rd := range rs {
@@ -380,24 +677,88 @@ func TestASizeCommitBuiltOnceTheLeaseLapsedClaimsNoPurgedWrite(t *testing.T) {
 		}
 		for _, s := range ss {
 			n := len(g.held)
-			if g.txn(ctx, s); len(g.held) == n {
+			if g.txn(&h.ctx, s); len(g.held) == n {
 				h.answerTxn(s)
 			}
 		}
 		h.serve()
 	}
+}
+
+// nextSessionApplies has g take session and applies the Txns that sends.
+func (h *mount) nextSessionApplies(g *Mount, out *MountOutput, session uint64) {
 	out.Reset()
-	g.SetSession(ctx, 8, meta.SessionLease, &out)
+	g.SetSession(&h.ctx, session, meta.SessionLease, out)
 	for _, act := range out.Actions {
 		var txn meta.Txn
 		if _, kind, _, ok := meta.Peek(&act.Msg); act.Kind == core.ActNetSend && ok && kind == meta.KindTxn {
-			if err := meta.DecodeTxn(ctx.Pool, &act.Msg, &txn); err != nil {
-				t.Fatal(err)
+			if err := meta.DecodeTxn(h.ctx.Pool, &act.Msg, &txn); err != nil {
+				h.t.Fatal(err)
 			}
 			h.apply(&txn)
 		}
 	}
-	if size := h.attr(ino).Size; size != 0 {
-		t.Fatalf("the size grew to %d over the purge of the truncate to 0", size)
+}
+
+// An fsync whose Txn failed on another node's pending purge waits for it with polled reads of
+// the entry, sending no Txn until the entry goes: each read again of the attributes reads the entry too.
+func TestAnExtendingWritesFsyncPollsForAPurgeItsTxnFailedOn(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 100, bytes.Repeat([]byte{1}, 40)))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	a := h.attr(ino)
+	a.Mtime++
+	h.setAttr(ino, a)
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh})
+	for len(h.reads) == 0 {
+		ss, cs := h.sent, h.chunks
+		h.sent, h.chunks = nil, nil
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		for _, c := range cs {
+			h.answerChunk(c)
+		}
+		h.serve()
+	}
+	rs := h.reads
+	h.reads = nil
+	for _, rd := range rs {
+		if bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	a = h.attr(ino)
+	b := a
+	b.Size = 10
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+	for _, rd := range rs {
+		if !bytes.Equal(rd.Start, key) {
+			h.answerRead(rd)
+		}
+	}
+	txns := 0
+	for range 10 {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		txns += len(ss)
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	if txns > 2 || h.replied(u) {
+		t.Fatalf("the fsync sent %d Txns while the purge it waits for stayed pending, answered %v", txns, h.replied(u))
 	}
 }

@@ -28,6 +28,7 @@ type History struct {
 	s      *Scheduler
 	ops    []Op
 	decode func(a *core.Action, data []byte) (op int, out [OpWords]uint64, ok bool)
+	short  map[int]bool
 }
 
 // Replies completes operations from the client replies any machine sends: decode, given a send marked Reply and the sender's bytes of its buffer, nil for none, names the operation it answers and its result, or reports false for any other, such as a one-way message between machines.
@@ -71,6 +72,9 @@ func (h *History) Complete(i int, out [OpWords]uint64) {
 
 // Ops lists the operations in the order they were invoked; the list is valid until the next Invoke.
 func (h *History) Ops() []Op { return h.ops }
+
+// StoppedShort reports whether operation i is a read that returned the bytes copied before a READ failed.
+func (h *History) StoppedShort(i int) bool { return h.short[i] }
 
 // EventBytes is the size of one event in a history file: little-endian words of the completion flag
 // and client, the operation's number within its client, the time, and the operation's input or output.

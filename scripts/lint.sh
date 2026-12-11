@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the model gate, the file size limits, the path-triggered checks' paths, a refusal of committed binaries, a parse of every script and every Go check: formatting, vet, the sans-IO
+# Runs the model gate, the file size limits, the path-triggered checks' paths, a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, dep-paths, land, the
 # plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts and the SQLite helper, the ops test that reads the design, the operator pages' tests,
@@ -21,6 +21,11 @@ scripts/dep-paths.sh --check
 binaries=$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" -- ':!:third_party/**' ':!:spikes/**' ':!:studies/**' | awk -F'\t' '$1 == "-" {print $3}')
 [ -z "$binaries" ] || { printf 'binary files in the index; build with scripts/build.sh, which writes to bin/:\n%s\n' "$binaries" >&2; exit 1; }
 for f in scripts/*.sh; do bash -n "$f"; done
+# jq's _-prefixed builtins are internals that change between versions (1.8 dropped _nwise/1), and the runners
+# carry jq 1.7 to 1.8.1 while lint runs one of them, so a file that runs jq calls none.
+jqfiles=$(git grep -lw jq -- ':!:*.md' ':!:*.go' ':!:third_party/**' ':!:spikes/**' ':!:studies/**' || true)
+internals=$([ -z "$jqfiles" ] || git grep -nE '(^|[^A-Za-z0-9_$.])_[a-z][a-z0-9_]*[(]' -- $jqfiles || true)
+[ -z "$internals" ] || { printf "jq internals (a _-prefixed builtin) in a file that runs jq; use jq's documented builtins:\n%s\n" "$internals" >&2; exit 1; }
 
 base=$(git merge-base origin/main HEAD 2>/dev/null || true)
 changed=
