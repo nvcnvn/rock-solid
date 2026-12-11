@@ -474,6 +474,9 @@ func stallGap(t *testing.T, seed uint64, p plants) core.Tick {
 	if !c.done {
 		t.Fatalf("seed %d: swapped at %d, removed %v, the new replica caught up %v", seed, c.rep.swappedAt, c.rep.removed, c.rep.caughtUp)
 	}
+	if err := c.unanswered(); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
 	return c.rep.gap
 }
 

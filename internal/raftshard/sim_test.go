@@ -77,6 +77,8 @@ type simCluster struct {
 	// forcedTerm the leader's term of the last hand-off a test forced while it does.
 	conform    bool
 	forcedTerm uint64
+	// calls are the values proposed by a replica that still leads, each answered once it applies it.
+	calls sim.Calls
 }
 
 type simReplica struct {
@@ -119,6 +121,41 @@ type simReplica struct {
 	logged         bool
 	heldTerm       uint64
 	allowed, held  bool
+	// proposed are the values it proposed since it last began to lead.
+	proposed []uint64
+}
+
+// forget closes the calls of the values r proposed: it no longer leads, so it acknowledges none.
+func (r *simReplica) forget() {
+	for _, v := range r.proposed {
+		r.c.calls.Forget(v)
+	}
+	r.proposed = r.proposed[:0]
+}
+
+// drainFor is how long unanswered runs the cluster with no fault and no proposal: past the longest
+// pause, 5 s, and an election after it.
+const drainFor = core.Tick(8_000_000)
+
+// unanswered runs the cluster for drainFor, faults healed and no value proposed as the run is done,
+// and reports each value a replica on a running node proposed while it still leads and has not applied.
+// A node still standing still once drainFor has run, as the replacement run's die stands one for
+// good, counts as stopped.
+func (c *simCluster) unanswered() error {
+	end := c.s.Time()
+	for until := end + drainFor; c.s.Time() < until; {
+		cs := c.s.Choices()
+		if len(cs) == 0 {
+			break
+		}
+		c.s.Take(cs[0])
+	}
+	for id, r := range c.reps {
+		if nd := c.s.Node(uint32(id)); r != nil && (!nd.Up() || nd.Paused()) {
+			r.forget()
+		}
+	}
+	return c.calls.Unanswered(end)
 }
 
 func newSimCluster(seed uint64, p plants) *simCluster {
@@ -185,6 +222,9 @@ func (c *simCluster) boot(n *sim.Node, id int) {
 	rng := n.Fork()
 	cfg := testConfig(len(c.reps), id, c.storage[id], rng.Uint64())
 	r := &simReplica{c: c, id: id, rng: rng, holder: lease.NewHolder(lease.DefaultConfig)}
+	if old := c.reps[id]; old != nil {
+		old.forget()
+	}
 	c.reps[id] = r
 	r.loop = n.Start(sim.MachineFunc(r.onEvent), n.Disk(0))
 	n.Call(r.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
@@ -230,6 +270,9 @@ func (c *simCluster) run(t *testing.T, seed uint64) *simCluster {
 		c.after(t, seed)
 		return false
 	})
+	if err := c.unanswered(); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
 	return c
 }
 
@@ -524,7 +567,10 @@ func (r *simReplica) onEvent(ctx *core.Context, ev *core.Event, acts []core.Acti
 		if c.next%3 == 0 {
 			v = append(v, make([]byte, 300)...)
 		}
-		_ = r.s.Propose(ctx, v, &r.out)
+		if r.s.Propose(ctx, v, &r.out) == nil {
+			c.calls.Open(c.next, "value", c.s.Time())
+			r.proposed = append(r.proposed, c.next)
+		}
 		c.next++
 	}
 	return r.finish(ctx, acts)
@@ -589,6 +635,9 @@ func (r *simReplica) finish(ctx *core.Context, acts []core.Action) []core.Action
 			v := binary.LittleEndian.Uint64(e.Data)
 			c.afterCrash = c.afterCrash || c.crashed && v >= c.sinceCrash
 			c.applied(r, e.Index, v)
+			if leading {
+				c.calls.Answer(v)
+			}
 		}
 		r.index = e.Index
 		if e.Type != raftpb.EntryNormal {
@@ -613,6 +662,9 @@ func (r *simReplica) finish(ctx *core.Context, acts []core.Action) []core.Action
 	c.done = c.afterCrash && (c.rep == nil || c.rep.removed && c.rep.caughtUp) && (c.disk == nil || c.disk.crashes == diskCrashes)
 	st := r.s.rn.BasicStatus()
 	r.leads = st.RaftState == raft.StateLeader && !r.deleted
+	if !r.leads {
+		r.forget()
+	}
 	if c.rep != nil {
 		c.replaced(r, &st, ctx.Now)
 	}
@@ -716,6 +768,19 @@ func TestRaftRunsReplayFromTheirSeed(t *testing.T) {
 	}
 	if leaseReads == 0 {
 		t.Error("no pass in 20 seeds could serve a lease read")
+	}
+}
+
+// Only an answer of the replica that still leads at the end can stay open: seed 1's 22nd to 31st.
+func TestADroppedAnswerFailsTheVoterReplacementRun(t *testing.T) {
+	c := newReplaceCluster(1, plants{}, faults(), true, false)
+	c.calls.Drop = 25
+	c.drive(func() bool {
+		c.after(t, 1)
+		return false
+	})
+	if err := c.unanswered(); err == nil {
+		t.Fatalf("the run with its 25th answer dropped ends %v; want an unanswered call", err)
 	}
 }
 
