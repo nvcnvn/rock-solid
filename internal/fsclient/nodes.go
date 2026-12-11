@@ -79,16 +79,18 @@ type handle struct {
 // that drop may have taken a page the WRITE's write() filled before it sent the WRITE, and the
 // READ put the old bytes back as current, which auto_inval_data drops at the attributes the
 // kernel fetches after the write. The write() holds the inode lock from its fill to its WRITE,
-// so a write-through WRITE (no FUSE_WRITE_CACHE) ends the READs that could precede one.
+// so a write-through WRITE (no FUSE_WRITE_CACHE) ends the READs that could precede one, and none
+// in that window comes from the writing thread: a WRITE skips READs its own thread sent (in.h.pid),
+// which PID 0, a thread outside the mount's PID namespace, never names.
 func (n *node) transfer(r *fuseproto.Request, now int64) {
 	lo := r.Offset
 	switch {
 	case r.Opcode == fuseproto.OpRead && n.dropped:
-		n.reads.add(lo, lo+uint64(r.Size))
+		n.reads.add(lo, lo+uint64(r.Size), r.PID)
 	case r.Opcode == fuseproto.OpWrite:
 		hi := lo + uint64(len(r.Data))
 		n.size = max(n.size, hi)
-		if n.reads.overlaps(lo, hi) {
+		if n.reads.overlaps(lo, hi, r.PID) {
 			n.reported = meta.Mtime(max(n.attr.Mtime, n.reported), now, 0)
 		}
 		if r.OpFlags&fuseproto.WriteCache == 0 {
@@ -97,14 +99,15 @@ func (n *node) transfer(r *fuseproto.Request, now int64) {
 	}
 }
 
-// span is up to four disjoint byte ranges, sorted; a fifth joins the two closest.
+// span is up to four disjoint byte ranges, sorted, each with the thread that read it, 0 once
+// joined with another's; a fifth joins the two closest.
 type span struct {
 	n int
-	r [5][2]uint64
+	r [5][3]uint64
 }
 
-func (s *span) add(lo, hi uint64) {
-	s.r[s.n] = [2]uint64{lo, hi}
+func (s *span) add(lo, hi uint64, pid uint32) {
+	s.r[s.n] = [3]uint64{lo, hi, uint64(pid)}
 	s.n++
 	for i := s.n - 1; i > 0 && s.r[i][0] < s.r[i-1][0]; i-- {
 		s.r[i], s.r[i-1] = s.r[i-1], s.r[i]
@@ -113,6 +116,7 @@ func (s *span) add(lo, hi uint64) {
 	for i := 1; i < s.n; i++ {
 		if s.r[i][0] <= s.r[k][1] {
 			s.r[k][1] = max(s.r[k][1], s.r[i][1])
+			s.r[k][2] = joined(s.r[k][2], s.r[i][2])
 		} else {
 			k++
 			s.r[k] = s.r[i]
@@ -126,15 +130,23 @@ func (s *span) add(lo, hi uint64) {
 				j = i
 			}
 		}
-		s.r[j][1] = s.r[j+1][1]
+		s.r[j][1], s.r[j][2] = s.r[j+1][1], joined(s.r[j][2], s.r[j+1][2])
 		copy(s.r[j+1:], s.r[j+2:])
 		s.n = 4
 	}
 }
 
-func (s *span) overlaps(lo, hi uint64) bool {
+func joined(a, b uint64) uint64 {
+	if a != b {
+		return 0
+	}
+	return a
+}
+
+// overlaps reports a range in lo to hi read by another thread than pid, or by any while pid is 0.
+func (s *span) overlaps(lo, hi uint64, pid uint32) bool {
 	for _, r := range s.r[:s.n] {
-		if lo < r[1] && r[0] < hi {
+		if lo < r[1] && r[0] < hi && (pid == 0 || r[2] != uint64(pid)) {
 			return true
 		}
 	}

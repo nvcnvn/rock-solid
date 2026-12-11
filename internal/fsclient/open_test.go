@@ -348,7 +348,7 @@ func TestAReadAfterAWriteWhosePageLeftTheCacheReturnsItWithNoThreadIDs(t *testin
 func readAfterAWriteWhosePageLeftTheCache(t *testing.T, noPID, laterWrite bool) {
 	h, k, ino := pagedFile(t, 3)
 	h.noPID = noPID
-	w, r, o := k.Process(0), k.Process(1), k.Process(2)
+	w, r, o := k.Process(1), k.Process(2), k.Process(3)
 	w.Open("f", 2)
 	r.Open("f", 0)
 	h.kernel(k, -1)

@@ -245,6 +245,25 @@ func TestASuccessorsFirstWriteOfAnAdoptedFileMovesItsMtime(t *testing.T) {
 	}
 }
 
+// A successor's first write of an adopted file moves its mtime whatever thread sends it: the
+// predecessor's READs, and the threads that sent them, are unknown to it.
+func TestASuccessorsFirstWriteOfAnAdoptedFileByAThreadMovesItsMtime(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	before := h.mtime(ino)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino}}, &h.out)
+	data := words(2, 0, 64)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, PID: 1, Size: uint32(len(data)), Data: data}))
+	if h.mtime(ino) == before {
+		t.Fatal("thread 1's first write after the adoption left the mtime")
+	}
+}
+
 // A successor never shows a lower mtime than its predecessor showed.
 func TestASuccessorShowsNoMtimeBelowItsPredecessors(t *testing.T) {
 	t.Skip("owed by phase-6-testing.md's **A successor shows no mtime below its predecessor's**")
@@ -369,7 +388,6 @@ func TestAWriteOfBytesNoReadAskedForKeepsTheReadersCache(t *testing.T) {
 // A thread's read-modify-write of a page of a marked file keeps the page cached: only a READ from
 // another thread than the writer's can fall in the writer's fill window.
 func TestAReadModifyWriteOfAMarkedFileKeepsItsPageCached(t *testing.T) {
-	t.Skip("owed by phase-6-testing.md's **#151's fix keeps a thread's own read-modify-write cached once thread ids are real (#158)**")
 	h, k, p, _ := markedFile(t, 8)
 	off := int64(3 * sim.PageSize)
 	for i := range 3 {
@@ -381,5 +399,26 @@ func TestAReadModifyWriteOfAMarkedFileKeepsItsPageCached(t *testing.T) {
 		if i > 0 && h.kreads > 0 {
 			t.Fatalf("round %d: the writer's read of its own page went to the daemon %d times", i, h.kreads)
 		}
+	}
+}
+
+// Ranges two threads read count against a write by either once joined, by an overlap or as a
+// fifth range joining the two closest.
+func TestReadsOfTwoThreadsJoinedCountForBoth(t *testing.T) {
+	var s span
+	s.add(0, 8, 1)
+	s.add(4, 12, 2)
+	for _, pid := range []uint32{1, 2} {
+		if !s.overlaps(0, 4, pid) {
+			t.Fatalf("a write by thread %d skips overlapping reads of both threads", pid)
+		}
+	}
+	s = span{}
+	for i := range uint64(4) {
+		s.add(i*100, i*100+8, 1)
+	}
+	s.add(350, 400, 2)
+	if !s.overlaps(350, 400, 1) {
+		t.Fatal("a write skips reads that a fifth range joined to another thread's")
 	}
 }
