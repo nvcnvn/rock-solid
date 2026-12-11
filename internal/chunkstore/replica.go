@@ -547,10 +547,10 @@ type replicaPlants struct {
 	noLeaseCheck      bool
 	// noResendTable orders a client write sent again as a new one; resendAtOnce answers one a
 	// pending version took with that version at once, before it commits; resendBeforeHolds answers
-	// one from the resend table before the holds every write waits on.
-	noResendTable     bool
-	resendAtOnce      bool
-	resendBeforeHolds bool
+	// one from the resend table before the holds every write waits on; holdResends holds each copy of a held write.
+	noResendTable, holdResends bool
+	resendAtOnce               bool
+	resendBeforeHolds          bool
 }
 
 // NewReplica runs st, a serving store, as disk cfg.Disk, drawing its first run ID; it grants no lease until its restart wait is over. It numbers the requests a peer answers from a base cfg.Seed names, in bits 32 to 54, so 2⁵⁵ requests stay below sendShift, since an answer carries only the ID and a peer sends it to the loop's address, which the next start of the process holds.
@@ -1185,7 +1185,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 			r.reply(ctx, ev.Peer, u.ID, Response{Status: StatusUnfound}, out)
 			return
 		}
-		if slices.ContainsFunc(l.held, func(h heldMsg) bool { return h.peer == ev.Peer && h.id == u.ID }) {
+		if !r.plant.holdResends && slices.ContainsFunc(l.held, func(h heldMsg) bool { return h.peer == ev.Peer && h.id == u.ID }) {
 			freeBuf(ctx, ev.Msg.Buf)
 			return
 		}

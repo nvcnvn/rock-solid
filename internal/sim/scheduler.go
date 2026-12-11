@@ -113,6 +113,20 @@ func DefaultSettings() Settings {
 	return Settings{PoolBytes: 4 << 20, NetDelay: 50, FailAfter: 1000, StaleNum: 1, StaleDen: 8}
 }
 
+// DupOdds is the odds against a run's seed that DrawDups draws duplicating messages.
+const DupOdds = 3
+
+// DrawDups has a run, in one seed of DupOdds, deliver one message in 50 twice, as a client's resend
+// that the transport never dedupes does; it draws from core.NewRand(draw), a source of its own, so a
+// seed that draws none keeps its schedule, and a run picks draw so the seeds it pins draw none.
+func (s *Settings) DrawDups(draw uint64) bool {
+	if !core.NewRand(draw).Chance(1, DupOdds) {
+		return false
+	}
+	s.DupNum, s.DupDen = 1, 50
+	return true
+}
+
 // SlewClocks draws the seeded runs' clock faults, one step in 2000: a node's time daemon slews CLOCK_BOOTTIME by up to ±22.6% of its raw clock, or its raw rate steps once a boot, each raw clock running within ±4% of real time.
 func (s *Settings) SlewClocks() { s.ClockNum, s.ClockDen = 1, 2000 }
 
