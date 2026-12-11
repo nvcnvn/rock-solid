@@ -191,10 +191,6 @@ type plants struct {
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
 	// session the mount left, and flockReleaseLost lets go of no flock at its open file's RELEASE.
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost bool
-	// releaseHeld lists the handle of a RELEASE in hand as held, not Unheld, as before 5e44035e, and
-	// fencedPurgePolled polls the purge of a request through a fenced handle and takes its answer as
-	// any other's, as before dd4d3e98d (the send) and 47d7a44b (the answer).
-	releaseHeld, fencedPurgePolled bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.
