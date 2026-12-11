@@ -28,8 +28,9 @@ const (
 
 // peerLog is a voter's record of a peer: the log whose messages it takes, 0 once the peer asked
 // with no log after the voter heard it, whether it acted on a message of the peer (heard), and
-// whether the peer told it its deletion is durable; ver is the entry holding it, 0 while no write
-// holds it yet.
+// whether the peer told it its deletion is durable, or, in a deleted voter's record of its own
+// node, whether an answer held it deleted; ver is the entry holding it, 0 while no write holds it
+// yet.
 type peerLog struct {
 	node    uint32
 	log     uint64
@@ -133,6 +134,9 @@ func (h *CtlHost) recordsDurable(ctx *core.Context, ver uint64, out *CtlHostOutp
 	r.durable, r.flight = ver, false
 	r.st.Took(ver)
 	r.st.Append(r.ent[:])
+	if h.sawDeleted() {
+		return ErrDeleted
+	}
 	h.answerAsks(ctx, out)
 	return h.writeRecords(ctx)
 }

@@ -213,16 +213,28 @@ func (h *CtlHost) tellDeleted(ctx *core.Context, out *CtlHostOutput) {
 	h.askHolds(ctx, out)
 }
 
-// deletedRecv takes, while the deletion is durable, an answer: the host stops for good once one
-// holds it deleted. It drops every other message.
+// deletedRecv takes, while the deletion is durable, an answer: once one holds the host deleted, it
+// records that durably, as a record of its own node deleted, and stops for good (sawDeleted). It
+// drops every other message.
 func (h *CtlHost) deletedRecv(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 	var a voterAnswer
 	if group, kind, _, ok := Peek(&ev.Msg); !h.del.durable || !ok || group != h.group || kind != KindHoldsAnswer || decodeAnswer(ctx.Pool, KindHoldsAnswer, &ev.Msg, &a) != nil {
 		return
 	}
 	if self, _ := h.shard.Raft().Node(h.id); slices.Contains(a.deleted, self.Node) {
-		h.fail(ErrDeleted, out)
+		if p := h.recs.peer(self.Node); !p.deleted {
+			p.deleted, p.ver = true, 0
+			h.fail(h.writeRecords(ctx), out)
+		}
 	}
+}
+
+// sawDeleted reports whether the deleted host durably recorded an answer holding it deleted: the
+// group committed it deleted, so no voter waits on it again, and it stops at once on every later
+// start, though no peer it knows answers any more.
+func (h *CtlHost) sawDeleted() bool {
+	self, _ := h.shard.Raft().Node(h.id)
+	return h.deletion.Deleted && slices.ContainsFunc(h.recs.peers, func(p peerLog) bool { return p.node == self.Node && p.deleted && p.durableIn(&h.recs) })
 }
 
 // voterDeleted records durably that the voter sending ev, which it recorded and its applied configuration does not

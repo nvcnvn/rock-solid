@@ -136,9 +136,9 @@ const deletionRound = math.MaxUint64
 // reportInterval is how often a voter reports its replica, as a node's heartbeat does.
 const reportInterval = core.Tick(1_000_000)
 
-// ErrDeleted reports a host whose replica the group's leader deleted, now or before a restart, once
-// an answer shows the group committed it deleted: the
-// replica learned its removal and the plan that dropped it is complete.
+// ErrDeleted reports a host whose replica the group's leader deleted, once an answer, now or
+// before a restart, showed the group committed it deleted: the replica learned its removal and
+// the plan that dropped it is complete.
 var ErrDeleted = errors.New("meta: the control-plane group dropped this voter and its plan is complete")
 
 // ErrNotCtlLog stops a host whose disk holds a log another kind of daemon wrote, a storage node's.
@@ -825,7 +825,9 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 				case err != nil:
 				case st.Deleted():
 					h.deletion, h.del.durable = raftshard.Round{Removed: true, Deleted: true}, true
-					if err = h.start(ctx, out); err == nil {
+					if err = h.start(ctx, out); err == nil && h.sawDeleted() {
+						err = ErrDeleted
+					} else if err == nil {
 						h.tellDeleted(ctx, out)
 					}
 				case !h.replayed:
