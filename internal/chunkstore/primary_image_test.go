@@ -148,10 +148,14 @@ func TestAnEditMovingTheLeadOffAnImageKeepsItsChunkFound(t *testing.T) {
 // rep2, min_live 2: v1 is acknowledged on both members; v2 reaches the primary alone, gated as it waits for the member, when
 // an edit puts the member first, both up, so the old primary keeps v2 gated. The member then restarts with v1's block
 // rotted, holding v1 in doubt and nothing whole. Its peering keeps v1, of which the old primary's copy is the image under
-// its gated v2.
+// its gated v2. Before recovery the new primary counts no chunk unfound, the old primary its source.
 func TestAnEditMovingTheLeadOffAGatedWriteKeepsItsChunkFound(t *testing.T) {
 	t.Parallel()
-	if rp, data := leadOffGatedWrite(t, nil); rp.Status != StatusOK || len(data) == 0 || data[0] != 0x11 {
+	unfound, rp, data := leadOffGatedWrite(t, nil)
+	if unfound != 0 {
+		t.Fatalf("the new primary counts %d chunks unfound while the old primary's copy is v1's image", unfound)
+	}
+	if rp.Status != StatusOK || len(data) == 0 || data[0] != 0x11 {
 		t.Fatalf("acknowledged v1 reads %+v % x", rp, data[:min(len(data), 4)])
 	}
 }
@@ -159,12 +163,13 @@ func TestAnEditMovingTheLeadOffAGatedWriteKeepsItsChunkFound(t *testing.T) {
 // With listImageHolder the decision lists the old primary though its copy is v1's image, and v1 is unfound.
 func TestListImageHolderLeavesTheChunkUnfound(t *testing.T) {
 	t.Parallel()
-	if rp, _ := leadOffGatedWrite(t, func(p *replicaPlants) { p.listImageHolder = true }); rp.Status != StatusUnfound {
+	if _, rp, _ := leadOffGatedWrite(t, func(p *replicaPlants) { p.listImageHolder = true }); rp.Status != StatusUnfound {
 		t.Fatalf("v1 read %+v", rp)
 	}
 }
 
-func leadOffGatedWrite(t *testing.T, plant func(*replicaPlants)) (Response, []byte) {
+// leadOffGatedWrite returns the chunks the new primary counts unfound before recovery, and the read of the chunk after it.
+func leadOffGatedWrite(t *testing.T, plant func(*replicaPlants)) (uint32, Response, []byte) {
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +186,7 @@ func leadOffGatedWrite(t *testing.T, plant func(*replicaPlants)) (Response, []by
 	p, m := ms[0].Disk, ms[1].Disk
 	pn, mn := c.node(p), c.node(m)
 	v1 := c.newest(pn, ch)
-	r.recovery(false)
+	plantAll(c, func(p *replicaPlants) { p.noRecovery = true })
 	c.s.Partition(uint32(pn), uint32(mn), true)
 	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
 	c.runFor(5_000)
@@ -199,9 +204,11 @@ func leadOffGatedWrite(t *testing.T, plant func(*replicaPlants)) (Response, []by
 	if l := c.listed(pn, ch); l.Version != v1 {
 		t.Fatalf("old primary %+v: the shape needs it mapping v1 %#x", l, v1)
 	}
+	unfound, _ := c.reps[mn].Unfound(pg0)
 	r.recovery(true)
 	r.tick(30_000_000)
-	return r.read(ch)
+	rp, data := r.read(ch)
+	return unfound, rp, data
 }
 
 // rep2, min_live 2: v1 is acknowledged on both members; v2 reaches the primary alone, gated, when an edit puts the member

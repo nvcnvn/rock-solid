@@ -296,11 +296,11 @@ func replayedDecisionLost(t *testing.T, p plants) bool {
 	return h.s.LostPG(testPool, 0, 1)
 }
 
-// A chunk named only before the lost record keeps its whole version in the lost store's report:
-// what replay applied before the record cannot rest on it.
-func TestAChunkWrittenBeforeALostRecordStaysWhole(t *testing.T) {
-	h := newRecoveryHarness(t)
-	a, b := core.ChunkID{Volume: 1, Inode: 7, Index: 1}, core.ChunkID{Volume: 1, Inode: 7, Index: 2}
+// lostUnderB writes chunk a at 3.1, then chunk b's block 0 at 3.1 and block 1 at 3.2, and restarts the store with the
+// record of b's 3.1 lost.
+func lostUnderB(t *testing.T) (h *harness, a, b core.ChunkID) {
+	h = newRecoveryHarness(t)
+	a, b = core.ChunkID{Volume: 1, Inode: 7, Index: 1}, core.ChunkID{Volume: 1, Inode: 7, Index: 2}
 	h.sync(h.memberWrite(a, 0, 1, MakeVersion(3, 1), 1))
 	h.sync(h.memberWrite(b, 0, 1, MakeVersion(3, 1), 2))
 	x, ok := h.s.Index().Lookup(testPool, b, 0)
@@ -316,6 +316,13 @@ func TestAChunkWrittenBeforeALostRecordStaysWhole(t *testing.T) {
 	if h.s.Err() != nil || h.s.LostLSN() == 0 {
 		t.Fatalf("the store opens with %v, lost LSN %d; want open past a lost record", h.s.Err(), h.s.LostLSN())
 	}
+	return h, a, b
+}
+
+// A chunk named only before the lost record keeps its whole version in the lost store's report:
+// what replay applied before the record cannot rest on it.
+func TestAChunkWrittenBeforeALostRecordStaysWhole(t *testing.T) {
+	h, a, b := lostUnderB(t)
 	got, _ := h.peerState(0, 1)
 	for _, p := range got {
 		if p.Chunk == a && (p.Whole != MakeVersion(3, 1) || p.Doubt != 0) {
@@ -324,6 +331,19 @@ func TestAChunkWrittenBeforeALostRecordStaysWhole(t *testing.T) {
 		if p.Chunk == b && p.Whole != 0 {
 			t.Fatalf("b, written after the lost record, reports %+v; want whole at no version", p)
 		}
+	}
+}
+
+// A chunk the lost store answers in doubt and whole at no version is the image of nothing: claimed as the image of 3.2,
+// its block 0 gone with the lost record, a decision keeping 3.2 would leave the disk off the list and take it as a source.
+func TestAChunkInDoubtPastALostRecordIsNoImage(t *testing.T) {
+	h, _, b := lostUnderB(t)
+	got, _ := h.peerState(0, 1)
+	if i := slices.IndexFunc(got, func(p ChunkPeer) bool { return p.Chunk == b }); i < 0 || got[i].Whole != 0 {
+		t.Fatalf("b reports %v; the shape needs it whole at no version", got)
+	}
+	if im := h.s.Images(testPool, 0, 1, got, nil); slices.ContainsFunc(im, func(cv ChunkVersion) bool { return cv.Chunk == b }) {
+		t.Fatalf("b, its block 0 lost, is reported the image of %v", im)
 	}
 }
 

@@ -217,7 +217,7 @@ func TestADecisionCoversTheHalvesOfItsPG(t *testing.T) {
 }
 
 // Persist refuses a PG count that is not a power of two, a PG past it, interval 0 and a chunk of
-// another PG, logging nothing; PeerState refuses the same PGs, and waits while a write of the PG
+// another PG, listed or imaged, logging nothing; PeerState refuses the same PGs, and waits while a write of the PG
 // is pending.
 func TestPeeringStateRefusals(t *testing.T) {
 	h := newHarness(t, testConfig())
@@ -234,10 +234,16 @@ func TestPeeringStateRefusals(t *testing.T) {
 	if err := h.reply(h.persist(1, 2, 1, []ChunkVersion{{Chunk: other[0]}})).Err; !errors.Is(err, ErrRange) {
 		t.Fatalf("persist of a chunk of another PG: %v", err)
 	}
+	id := h.id()
+	h.s.Persist(&h.ctx, id, testPool, 1, 2, 1, nil, []ChunkVersion{{Chunk: other[0]}}, &h.out)
+	h.take()
+	if err := h.reply(id).Err; !errors.Is(err, ErrRange) {
+		t.Fatalf("persist of an image entry of a chunk of another PG: %v", err)
+	}
 	if n := h.actions(mark, core.ActDiskWrite); n != 0 {
 		t.Fatalf("refused lists wrote %d times", n)
 	}
-	id := h.write(other[0], 0, fill(core.BlockSize, 1), 0)
+	id = h.write(other[0], 0, fill(core.BlockSize, 1), 0)
 	if _, _, err := h.s.PeerState(testPool, 0, 2, nil); !errors.Is(err, ErrUnresolved) {
 		t.Fatalf("PeerState with a write pending: %v", err)
 	}
