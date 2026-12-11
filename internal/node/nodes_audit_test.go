@@ -149,7 +149,12 @@ func (a *auditReads) read(id uint32) ops.Read {
 func TestAuditorQuietOnPassingSeeds(t *testing.T) {
 	seeds.Run(t, 0, 4, func(seed uint64) {
 		r, a := newAuditRun(t, seed, loopPlants{}, runDisk{})
-		if err := r.run(); err != nil {
+		r.drawWipes(seed)
+		err := r.run()
+		if err == nil {
+			err = r.rejoined()
+		}
+		if err != nil {
 			t.Fatalf("seed %d: the run failed: %v", seed, err)
 		}
 		if a.err != nil {

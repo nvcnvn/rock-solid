@@ -96,6 +96,10 @@ type nodesRun struct {
 	// version when the last heal settled.
 	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr, zeroErr, usageErr, stormErr error
 	epoch, sessions                                                                                 uint64
+	// wipes, when not nil, draws the storage disks a crash wipes, as a drive reimaged or replaced
+	// in its slot before its node restarts; wiped is each wiped device's log before the wipe.
+	wipes *core.Rand
+	wiped []chunkstore.RecordedDisk
 	// stormAt and stormFrom are the time and step count the current millisecond began at.
 	stormAt   core.Tick
 	stormFrom uint64
@@ -554,6 +558,40 @@ func (r *nodesRun) crash(id uint32, d, end core.Tick) {
 	}
 	d = min(d, end-r.s.Time())
 	r.s.CrashFor(id, d)
+	if id >= firstStore && r.wipes != nil && r.wipes.Chance(1, 4) {
+		k := r.wipes.Below(uint64(devicesOn[id-firstStore]))
+		r.s.Node(id).Disk(int(k)).Wipe()
+		if d := r.ns[id-firstStore].dms[k].dl.D; d != nil && d.log != 0 {
+			r.wiped = append(r.wiped, chunkstore.RecordedDisk{Node: id, Device: d.cfg.Device, Log: d.log})
+		}
+	}
+}
+
+// rejoined is the first wiped disk whose device is not up at the leader under another log and
+// disk ID than before its wipe, as a reformatted drive joins as a new disk.
+func (r *nodesRun) rejoined() error {
+	l := r.leader()
+	if l < 0 {
+		return errors.New("no voter leads")
+	}
+	ds := r.vs[l].h.Control().Disks()
+	for _, w := range r.wiped {
+		was := slices.IndexFunc(ds, func(d meta.DiskEntry) bool { return d.Log == w.Log })
+		if !slices.ContainsFunc(ds, func(d meta.DiskEntry) bool {
+			return d.Node == w.Node && d.Device == w.Device && d.Up && d.Log != w.Log && (was < 0 || d.ID != ds[was].ID)
+		}) {
+			return fmt.Errorf("device %#x wiped from log %#x is not up under a new log and disk ID: %+v", w.Device, w.Log, ds)
+		}
+	}
+	return nil
+}
+
+// drawWipes has one seed in 3 wipe a storage disk at some of its node's crashes, from sources of
+// their own, so the seeds that draw none run as before.
+func (r *nodesRun) drawWipes(seed uint64) {
+	if core.NewRand(seed^0xd1e0).Chance(1, 3) {
+		r.wipes = core.NewRand(seed ^ 0xd1e1)
+	}
 }
 
 // heal heals every link and waits for the nodes to come back and the run to settle, then restarts
@@ -730,11 +768,20 @@ func runNodes(t *testing.T, seed uint64, p loopPlants) error {
 }
 
 func TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts(t *testing.T) {
+	wiped := 0
 	seeds.Run(t, 0, 4, func(seed uint64) {
-		if err := runNodes(t, seed, loopPlants{}); err != nil {
+		r := newNodesRun(t, seed, loopPlants{})
+		r.drawWipes(seed)
+		err := r.run()
+		if err == nil {
+			err = r.rejoined()
+		}
+		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
+		wiped += len(r.wiped)
 	})
+	t.Logf("%d storage disks wiped", wiped)
 }
 
 // Seed 8679 of TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts: the last heal's restart of node 6 keeps
