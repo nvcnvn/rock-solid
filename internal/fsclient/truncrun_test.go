@@ -3,6 +3,8 @@ package fsclient
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -19,7 +21,9 @@ const invTruncCut = "an extension never exposes a byte a truncate cut off, nor l
 // the current state last held, whether a purge entry was pending, and the truncates the state
 // applied; each write by its ID, and each inode's writes.
 type truncGhost struct {
-	err     error
+	err error
+	// facts are what err names, for the steps of the run's tape it slices to.
+	facts   sim.Facts
 	size    map[uint64]uint64
 	start   map[uint64]uint64
 	pending map[uint64]bool
@@ -116,9 +120,10 @@ func (r *fsRun) observe() {
 			g.cuts[ino] = cs
 		}
 		if seen && a.Size > was && len(cs) > 0 && g.err == nil {
-			if bound := r.grown(ino, cs[len(cs)-1]); a.Size > bound {
-				g.err = r.inodeErrorf(ino, "inode %#x grew from %d to %d at %d, past the %d its cut from %d at %d and the writes and truncates since reach",
-					ino, was, a.Size, now, bound, cs[len(cs)-1].size, cs[len(cs)-1].at)
+			if c, bound := cs[len(cs)-1], r.grown(ino, cs[len(cs)-1]); a.Size > bound {
+				g.facts = r.grewPast(ino, a.Size, c)
+				g.err = r.sliced(g.facts, ino, "inode %#x grew from %d to %d at %d, past the %d its cut from %d at %d and the writes and truncates since reach",
+					ino, was, a.Size, now, bound, c.size, c.at)
 			}
 		}
 		for j := range cs {
@@ -131,6 +136,46 @@ func (r *fsRun) observe() {
 		}
 	}
 	g.inos = live
+}
+
+// grewPast is what a growth of ino to size past cut c names: the sizes; the daemons of the writes
+// called before c that ended at size; and from the first of those writes, or the last truncate to
+// c's size called before c if that was earlier, to now.
+func (r *fsRun) grewPast(ino, size uint64, c cut) sim.Facts {
+	f := sim.Facts{Inode: ino, Sizes: []uint64{size, c.size}, From: c.at, To: r.s.Time()}
+	for _, w := range r.tg.byIno[ino] {
+		if at := r.hist.Ops()[w.op].Invoke; w.end == size && at <= c.at {
+			f.From = min(f.From, at)
+			if !slices.Contains(f.Nodes, w.daemon) {
+				f.Nodes = append(f.Nodes, w.daemon)
+			}
+		}
+	}
+	truncated := c.at
+	for _, op := range r.hist.Ops() {
+		if op.Input[0] == sim.FileTruncate|ino<<8 && op.Input[1] == c.size && op.Invoke <= c.at {
+			truncated = op.Invoke
+		}
+	}
+	f.From = min(f.From, truncated)
+	return f
+}
+
+// sliced is inodeErrorf's error on ino followed by the steps of the run's tape that f names.
+func (r *fsRun) sliced(f sim.Facts, ino uint64, format string, a ...any) error {
+	b := []byte(r.inodeErrorf(ino, format, a...).Error())
+	b = append(b, "\nthe steps it names:"...)
+	if len(f.Nodes) == 0 {
+		b = fmt.Appendf(b, " (no write ended at %d)", f.Sizes[0])
+	}
+	steps := r.tape.Slice(f)
+	if len(steps) == 0 {
+		b = append(b, " (no recorded step matches)"...)
+	}
+	for i, st := range steps {
+		b = fmt.Appendf(b, "\n  %d. at %d: %s", i+1, st.At, st.What)
+	}
+	return errors.New(string(b))
 }
 
 // grown is the most a file may hold after cut c: its size, or the end of a write or the size of a
