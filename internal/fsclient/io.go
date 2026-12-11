@@ -562,7 +562,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		b := a
 		b.Size = max(a.Size, n.written)
-		b.Mtime = meta.Mtime(a.Mtime, n.lastWrite, 0)
+		b.Mtime = meta.Mtime(a.Mtime, n.lastWrite, n.reported)
 		b.Ctime = max(a.Ctime, b.Mtime)
 		o.attr, o.wtime, o.step = b, n.lastWrite, 3
 		m.build(o, m.extend(o, ino, &a, &b), out)
@@ -573,6 +573,9 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		n.attr = o.attr
 		m.change(n)
+		if n.reported <= n.attr.Mtime {
+			n.reported = 0
+		}
 		if n.lastWrite <= o.wtime && n.written <= o.attr.Size {
 			n.wrote, n.written, m.changed = false, 0, true
 		}

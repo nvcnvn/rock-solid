@@ -29,6 +29,15 @@ type node struct {
 	wrote     bool
 	lastWrite int64
 	step      uint64
+	// dropped is set once a reply may have dropped the kernel's pages of it (dropping); reads then
+	// holds the bytes the READs received since the last write-through WRITE asked for. size and
+	// mtime are what the kernel holds, as the replies and its own writes set them; reported is an
+	// mtime the kernel was shown past the stored one.
+	dropped  bool
+	reads    span
+	size     uint64
+	mtime    int64
+	reported int64
 	// busy is the request changing its attributes; queue waits for it. draining holds every
 	// WRITE behind busy while an owner's drain of the file runs.
 	busy     *op
@@ -63,6 +72,80 @@ type handle struct {
 	// while it returned only "." and "..".
 	count uint64
 	last  []byte
+}
+
+// transfer notes READ or WRITE r of n, received at now. A WRITE over bytes a READ received since
+// a reply that may have dropped the kernel's pages of n asked for shows the kernel a new mtime:
+// that drop may have taken a page the WRITE's write() filled before it sent the WRITE, and the
+// READ put the old bytes back as current, which auto_inval_data drops at the attributes the
+// kernel fetches after the write. The write() holds the inode lock from its fill to its WRITE,
+// so a write-through WRITE (no FUSE_WRITE_CACHE) ends the READs that could precede one.
+func (n *node) transfer(r *fuseproto.Request, now int64) {
+	lo := r.Offset
+	switch {
+	case r.Opcode == fuseproto.OpRead && n.dropped:
+		n.reads.add(lo, lo+uint64(r.Size))
+	case r.Opcode == fuseproto.OpWrite:
+		hi := lo + uint64(len(r.Data))
+		n.size = max(n.size, hi)
+		if n.reads.overlaps(lo, hi) {
+			n.reported = meta.Mtime(max(n.attr.Mtime, n.reported), now, 0)
+		}
+		if r.OpFlags&fuseproto.WriteCache == 0 {
+			n.reads.n = 0
+		}
+	}
+}
+
+// span is up to four disjoint byte ranges, sorted; a fifth joins the two closest.
+type span struct {
+	n int
+	r [5][2]uint64
+}
+
+func (s *span) add(lo, hi uint64) {
+	s.r[s.n] = [2]uint64{lo, hi}
+	s.n++
+	for i := s.n - 1; i > 0 && s.r[i][0] < s.r[i-1][0]; i-- {
+		s.r[i], s.r[i-1] = s.r[i-1], s.r[i]
+	}
+	k := 0
+	for i := 1; i < s.n; i++ {
+		if s.r[i][0] <= s.r[k][1] {
+			s.r[k][1] = max(s.r[k][1], s.r[i][1])
+		} else {
+			k++
+			s.r[k] = s.r[i]
+		}
+	}
+	s.n = k + 1
+	if s.n == 5 {
+		j := 0
+		for i := 1; i < 4; i++ {
+			if s.r[i+1][0]-s.r[i][1] < s.r[j+1][0]-s.r[j][1] {
+				j = i
+			}
+		}
+		s.r[j][1] = s.r[j+1][1]
+		copy(s.r[j+1:], s.r[j+2:])
+		s.n = 4
+	}
+}
+
+func (s *span) overlaps(lo, hi uint64) bool {
+	for _, r := range s.r[:s.n] {
+		if lo < r[1] && r[0] < hi {
+			return true
+		}
+	}
+	return false
+}
+
+// dropping notes that a reply gives the kernel attributes a of n, which drop its pages of n when
+// it holds the inode, past held lookups, at another size or mtime (fuse_change_attributes).
+func dropping(n *node, a *meta.Attr, held uint64) {
+	n.dropped = n.dropped || n.lookups > held && (a.Size != n.size || a.Mtime != n.mtime)
+	n.size, n.mtime = a.Size, a.Mtime
 }
 
 func (m *Machine) node(ino uint64) *node {

@@ -1,0 +1,385 @@
+package fsclient
+
+import (
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// mtime is the mtime a GETATTR of ino answers, in nanoseconds.
+func (h *mount) mtime(ino uint64) int64 {
+	h.t.Helper()
+	_, _, a, err := fuseproto.DecodeAttrOut(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return int64(a.Mtime)*1e9 + int64(a.MtimeNsec)
+}
+
+// changedElsewhere has another node move ino's stored mtime, and a GETATTR show it to the kernel,
+// which drops its pages of the file.
+func (h *mount) changedElsewhere(ino uint64) {
+	h.t.Helper()
+	a := h.attr(ino)
+	a.Mtime += 1e9
+	h.setAttr(ino, a)
+	h.mtime(ino)
+}
+
+// rw sends a READ, then a WRITE, of n bytes at off.
+func (h *mount) rw(ino, fh, off, n uint64) {
+	h.t.Helper()
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Offset: off, Size: uint32(n)}))
+	h.ok(h.write(ino, fh, off, words(9, int64(off), int(n))))
+}
+
+// reported reports that a GETATTR of ino shows an mtime past the stored one.
+func (h *mount) reported(ino uint64) bool {
+	h.t.Helper()
+	return h.mtime(ino) > h.attr(ino).Mtime
+}
+
+// A file whose pages no reply could have dropped keeps its mtime across a read-modify-write: a
+// created file, extended by the node's own write, whose GETATTR shows the size the kernel set.
+func TestAFileNoReplyCouldDropKeepsItsMtimeAcrossAReadModifyWrite(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.mtime(ino)
+	h.rw(ino, fh, 0, 64)
+	if h.reported(ino) {
+		t.Fatal("a write over a read of a file no reply could drop moved its mtime")
+	}
+}
+
+// A WRITE over bytes a READ asked for since a GETATTR showed the kernel a new mtime shows a new
+// mtime, each time; the close commits none lower than one shown, here past the writer's clock,
+// as another node's clock ahead of it set the stored one.
+func TestAWriteOverBytesReadSinceAPageDropMovesItsMtime(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	a := h.attr(ino)
+	a.Mtime = h.now + 1e12
+	h.setAttr(ino, a)
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.changedElsewhere(ino)
+	moved := h.mtime(ino)
+	for range 2 {
+		h.rw(ino, fh, 0, 64)
+		if m := h.mtime(ino); m <= moved {
+			t.Fatalf("a write over a read since a page drop showed mtime %d after %d", m, moved)
+		} else {
+			moved = m
+		}
+	}
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	if a := h.attr(ino); a.Mtime < moved {
+		t.Fatalf("the close committed mtime %d below the %d it showed", a.Mtime, moved)
+	}
+}
+
+// An open answered without keep_cache drops the kernel's pages: a WRITE over a READ after it
+// shows a new mtime.
+func TestAWriteOverAReadAfterAnOpenWithoutKeepCacheMovesItsMtime(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	a := h.attr(ino)
+	a.Mtime += 1e9
+	h.setAttr(ino, a)
+	if o := h.open(ino); o.Flags&fuseproto.OpenKeepCache != 0 {
+		t.Fatal("the open after another node's change kept the cache")
+	}
+	h.rw(ino, fh, 0, 64)
+	if !h.reported(ino) {
+		t.Fatal("a write over a read after an open without keep_cache left the mtime")
+	}
+}
+
+// A LOOKUP showing the kernel a new mtime drops its pages: a WRITE over a READ after it shows a
+// new mtime.
+func TestAWriteOverAReadAfterALookupShowingANewMtimeMovesIt(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	a := h.attr(ino)
+	a.Mtime += 1e9
+	h.setAttr(ino, a)
+	h.ok(h.lookup(meta.RootInode, "f"))
+	h.rw(ino, fh, 0, 64)
+	if !h.reported(ino) {
+		t.Fatal("a write over a read after a lookup showing a new mtime left the mtime")
+	}
+}
+
+// fiveReads are READ ranges whose two closest, [1024, 1088) and [1120, 1152), the fifth joins.
+var fiveReads = [][2]uint64{{2048, 2112}, {0, 64}, {1120, 1152}, {512, 576}, {1024, 1088}}
+
+// A write-through WRITE shows a new mtime only over bytes the READs since the previous one asked
+// for, counted as up to four disjoint ranges, the two closest joined past that.
+func TestAWriteThroughWRITEMovesTheMtimeOnlyOverTheReadsSinceThePrevious(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 4096)))
+	h.changedElsewhere(ino)
+	shown := h.mtime(ino)
+	for _, c := range []struct {
+		reads    [][2]uint64
+		off, end uint64
+		moves    bool
+	}{
+		{[][2]uint64{{0, 128}}, 64, 128, true},
+		{nil, 0, 32, false},
+		{[][2]uint64{{0, 64}, {128, 192}}, 64, 128, false},
+		{[][2]uint64{{0, 64}, {32, 96}, {128, 192}}, 80, 96, true},
+		{[][2]uint64{{0, 64}, {32, 96}, {512, 576}, {1024, 1088}, {2048, 2112}}, 128, 192, false},
+		{fiveReads, 1088, 1120, true},
+		{fiveReads, 64, 128, false},
+		{fiveReads, 2048, 2056, true},
+	} {
+		for _, r := range c.reads {
+			h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Offset: r[0], Size: uint32(r[1] - r[0])}))
+		}
+		h.ok(h.write(ino, fh, c.off, words(2, int64(c.off), int(c.end-c.off))))
+		if m := h.mtime(ino); (m != shown) != c.moves {
+			t.Fatalf("after reads %v a write of [%d, %d) showed mtime %d after %d, want a new one %v", c.reads, c.off, c.end, m, shown, c.moves)
+		} else {
+			shown = m
+		}
+	}
+}
+
+// A writeback WRITE (FUSE_WRITE_CACHE, sent without the inode lock, from a shared writable mapping
+// or a launder) of other bytes between a READ and the cached write()'s WRITE of the bytes it read
+// leaves the READ counted.
+func TestAWritebackWRITEOfOtherBytesKeepsAnEarlierRead(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 16384)))
+	h.changedElsewhere(ino)
+	before := h.mtime(ino)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 64, PID: 2}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Offset: 8192, Size: 64, Data: words(2, 8192, 64), OpFlags: fuseproto.WriteCache}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 64, Data: words(3, 0, 64), PID: 1}))
+	if h.mtime(ino) == before {
+		t.Fatal("the write over another thread's read left the mtime")
+	}
+}
+
+// A WRITE after a WRITE with no READ between keeps the mtime: the rule costs the cache only after
+// a read.
+func TestAWriteWithNoReadSinceThePreviousKeepsTheMtime(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.changedElsewhere(ino)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 64, PID: 2}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 64, Data: words(2, 0, 64), PID: 1}))
+	before := h.mtime(ino)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 64, Data: words(3, 0, 64), PID: 1}))
+	if h.mtime(ino) != before {
+		t.Fatal("a write with no read since the previous moved the mtime")
+	}
+}
+
+// A SETATTR of an mtime earlier than one the node reported is what stat shows: touch -d, cp -p,
+// rsync -t and tar set it so.
+func TestASetMtimeIsShownAfterAReportedOne(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.changedElsewhere(ino)
+	h.rw(ino, fh, 0, 64)
+	if !h.reported(ino) {
+		t.Fatal("the write over a read since a page drop left the mtime")
+	}
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino,
+		Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMtime, MtimeNsec: 500}}))
+	if m := h.mtime(ino); m != 500 {
+		t.Fatalf("stat shows mtime %d after it was set to 500", m)
+	}
+}
+
+// Once a commit stores a reported mtime, an earlier one another node sets is what stat shows.
+func TestAnMtimeSetElsewhereIsShownAfterAReportedOneCommitted(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.changedElsewhere(ino)
+	h.rw(ino, fh, 0, 64)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	a := h.attr(ino)
+	a.Mtime = 500
+	h.setAttr(ino, a)
+	if m := h.mtime(ino); m != 500 {
+		t.Fatalf("stat shows mtime %d after another node set it to 500", m)
+	}
+}
+
+// A successor's first WRITE of a file it adopted shows a new mtime, as does a WRITE over a READ
+// after it: the predecessor may have answered a READ over the bytes the WRITE carries since a
+// reply that drops pages, and the kernel may drop them after.
+func TestASuccessorsFirstWriteOfAnAdoptedFileMovesItsMtime(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	before := h.mtime(ino)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino}}, &h.out)
+	h.ok(h.write(ino, fh, 0, words(2, 0, 64)))
+	moved := h.mtime(ino)
+	if moved == before {
+		t.Fatal("the successor's first write left the mtime")
+	}
+	h.rw(ino, fh, 0, 64)
+	if h.mtime(ino) == moved {
+		t.Fatal("the successor's write over a read left the mtime")
+	}
+}
+
+// A successor never shows a lower mtime than its predecessor showed.
+func TestASuccessorShowsNoMtimeBelowItsPredecessors(t *testing.T) {
+	t.Skip("owed by phase-6-testing.md's **A successor shows no mtime below its predecessor's**")
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.changedElsewhere(ino)
+	h.rw(ino, fh, 0, 64)
+	shown := h.mtime(ino)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino, Wrote: true}}, &h.out)
+	if m := h.mtime(ino); m < shown {
+		t.Fatalf("the successor shows mtime %d below the %d its predecessor showed", m, shown)
+	}
+}
+
+// A WRITE refused EIO, its handle's session left, shows no new mtime over the bytes read.
+func TestARefusedWRITEOverReadBytesKeepsTheMtime(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.changedElsewhere(ino)
+	h.m.SetSession(8, &Output{})
+	fh2 := h.open(ino).Fh
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh2, Size: 64}))
+	before := h.mtime(ino)
+	h.errno(h.write(ino, fh, 0, words(2, 0, 64)), EIO)
+	if m := h.mtime(ino); m != before {
+		t.Fatalf("a refused write showed mtime %d after %d", m, before)
+	}
+}
+
+// A truncate that sets no mtime stores none below one shown: here past the writer's clock, as
+// another node's clock ahead of it set the stored one.
+func TestATruncateStoresNoMtimeBelowAShownOne(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	a := h.attr(ino)
+	a.Mtime = h.now + 1e12
+	h.setAttr(ino, a)
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.changedElsewhere(ino)
+	h.rw(ino, fh, 0, 64)
+	h.rw(ino, fh, 0, 64)
+	shown := h.mtime(ino)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 32}}))
+	if a := h.attr(ino); a.Mtime < shown {
+		t.Fatalf("the truncate stored mtime %d below the %d shown", a.Mtime, shown)
+	}
+}
+
+// The first open of a file the kernel looked up afresh drops no pages, as it holds none: a WRITE
+// over a READ after it keeps the mtime.
+func TestAWriteOverAReadAfterTheFirstOpenSinceALookupKeepsTheMtime(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	h.send(fuseproto.Request{Opcode: fuseproto.OpForget, NodeID: ino, NLookup: 1})
+	h.ok(h.lookup(meta.RootInode, "f"))
+	fh = h.open(ino).Fh
+	h.rw(ino, fh, 0, 64)
+	if h.reported(ino) {
+		t.Fatal("a write over a read after the first open since a lookup moved the mtime")
+	}
+}
+
+// pagedFile makes file "f" of pages pages another node wrote, and a sim kernel over the mount.
+func pagedFile(t *testing.T, pages int) (*mount, *sim.Mount, uint64) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.data[ino] = words(1, 0, pages*sim.PageSize)
+	a := h.attr(ino)
+	a.Size, a.Mtime = uint64(pages*sim.PageSize), a.Mtime+1e9
+	h.setAttr(ino, a)
+	k := sim.NewMount(func() core.Tick { return 0 }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
+	h.kernel(k, -1)
+	return h, k, ino
+}
+
+// markedFile is pagedFile opened for writing by w and reading by r, and then by another process
+// after another node's change, an open whose answer drops the kernel's pages.
+func markedFile(t *testing.T, pages int) (h *mount, k *sim.Mount, w, r *sim.Process) {
+	h, k, ino := pagedFile(t, pages)
+	w, r = k.Process(1), k.Process(2)
+	w.Open("f", 2)
+	r.Open("f", 0)
+	h.kernel(k, -1)
+	a := h.attr(ino)
+	a.Mtime += 1e9
+	h.setAttr(ino, a)
+	k.Process(3).Open("f", 0)
+	h.kernel(k, -1)
+	return h, k, w, r
+}
+
+// A WRITE of bytes no READ asked for keeps the readers' cache: a reader of pages 0-2 and 4-7 of a
+// marked file misses none of them again after a write of page 3 it never read.
+func TestAWriteOfBytesNoReadAskedForKeepsTheReadersCache(t *testing.T) {
+	h, k, w, r := markedFile(t, 8)
+	h.noPID = true
+	off := int64(3 * sim.PageSize)
+	for i := range 3 {
+		h.kreads = 0
+		for pg := range 8 {
+			if pg != 3 {
+				r.Read(int64(pg*sim.PageSize), 8)
+				h.kernel(k, -1)
+			}
+		}
+		w.Write(off, words(uint64(10+i), off, 8))
+		h.kernel(k, -1)
+		if i > 0 && h.kreads > 0 {
+			t.Fatalf("round %d: the reader read %d pages again after a write of a page it never read", i, h.kreads)
+		}
+	}
+}
+
+// A thread's read-modify-write of a page of a marked file keeps the page cached: only a READ from
+// another thread than the writer's can fall in the writer's fill window.
+func TestAReadModifyWriteOfAMarkedFileKeepsItsPageCached(t *testing.T) {
+	t.Skip("owed by phase-6-testing.md's **#151's fix keeps a thread's own read-modify-write cached once thread ids are real (#158)**")
+	h, k, p, _ := markedFile(t, 8)
+	off := int64(3 * sim.PageSize)
+	for i := range 3 {
+		h.kreads = 0
+		p.Read(off, 8)
+		h.kernel(k, -1)
+		p.Write(off, words(uint64(10+i), off, 8))
+		h.kernel(k, -1)
+		if i > 0 && h.kreads > 0 {
+			t.Fatalf("round %d: the writer's read of its own page went to the daemon %d times", i, h.kreads)
+		}
+	}
+}

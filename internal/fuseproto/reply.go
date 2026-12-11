@@ -44,6 +44,7 @@ const (
 	GetattrFh      = 1 << 0
 	ReleaseFlush   = 1 << 0
 	FsyncFdatasync = 1 << 0
+	WriteCache     = 1 << 0
 )
 
 // ExpireOnly is the flag of an inval_entry that expires the entry rather than dropping it.

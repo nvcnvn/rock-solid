@@ -820,7 +820,7 @@ func TestAMountsHistoriesKeepTheirInvariantsOnTheirFoundSeeds(t *testing.T) {
 // leader move handed out on that answer, each letting the owner free an orphan a process holds
 // through a handle of its daemon's session; and a handle of a session the mount left still served,
 // whose read finds its file freed and fails ENOENT. A READ sent past a WRITE of its bytes, caught
-// by about one seed in 100, runs its seed alone: TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt
+// by about one seed in 20, runs its seed alone: TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt
 // has it.
 func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
@@ -843,7 +843,7 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{noReclaim: true}, 0, seeds.For(8, 59), invOrphanOpen},
 		{plants{handOutFirst: true}, 28, seeds.For(9, 59), invOrphanOpen},
 		{plants{fencedServed: true}, 7, seeds.For(17, 59), invErrno},
-		{plants{readPastWrite: true}, 246, 1, invOwnWrites},
+		{plants{readPastWrite: true}, 259, 1, invOwnWrites},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newFSRun(t, seed, c.p)

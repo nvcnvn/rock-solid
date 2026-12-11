@@ -423,7 +423,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			f = append(f, meta.Field{Off: meta.AttrMtime, V: meta.TimeField(b.Mtime)})
 		}
 		if resize && s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) == 0 {
-			b.Mtime = meta.Mtime(a.Mtime, o.now, 0)
+			b.Mtime = meta.Mtime(a.Mtime, o.now, n.reported)
 		}
 		b.Ctime = max(o.now, a.Ctime+1)
 		if resize {
@@ -443,6 +443,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 		cut := s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == s.Size && s.Size < shown(n).Size
 		n.attr = o.attr
 		m.change(n)
+		if s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0 {
+			n.reported = 0
+		}
 		if cut {
 			n.written, n.lowered = min(n.written, n.attr.Size), m.seq
 		}

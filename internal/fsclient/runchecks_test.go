@@ -261,10 +261,7 @@ func (r *fsRun) closeToOpen() error {
 
 // ownWrites checks that a read() on a node returns, over bytes a write on the same node had
 // written when it was invoked, that write's words or a later writer's: the node's page cache holds
-// what its own writes put there. A write whose page left the cache before its WRITE went out is
-// not checked, a kernel race the daemon does not close (cache-coherence.md); every byte of it goes
-// unchecked, not only that page's, which could hide a READ served past the WRITE of another of its
-// pages, a cost taken as such writes are a few in 100,000. A read or write a fault, a new session
+// what its own writes put there. A read or write a fault, a new session
 // or a refused flush may have cut since the write is not checked, nor a mapped read, nor the
 // truncate run's, nor, writing back, a read after a crash that aborted the mount the write went
 // through, as its buffer died with the processes that wrote it, or after an adoption that resumed
@@ -283,7 +280,7 @@ func (r *fsRun) ownWrites() error {
 		k, ino := r.nodeOf[op.Client], op.Input[0]>>8
 		switch op.Input[0] & 0xff {
 		case sim.FileWrite:
-			if op.Done && op.Output[0] == 0 && op.Output[1] > 0 && op.Output[2] == 0 {
+			if op.Done && op.Output[0] == 0 && op.Output[1] > 0 {
 				writes[k] = append(writes[k], wrote{ino, op.Input[1], op.Input[1] + op.Output[1], op.Input[3] >> 32, op.Invoke, op.Complete})
 			}
 		case sim.FileRead:

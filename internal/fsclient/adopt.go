@@ -81,6 +81,8 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 		}
 		n := m.node(a.Ino)
 		n.sess, n.wrote = m.cfg.Session, n.wrote || a.Lost || a.Wrote
+		n.dropped = true
+		n.reads.add(0, 1<<64-1)
 		if n.opens++; n.opens == 1 {
 			m.held = append(m.held, a.Ino)
 		}

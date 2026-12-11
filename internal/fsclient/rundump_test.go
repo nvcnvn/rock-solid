@@ -220,9 +220,6 @@ func appendOp(b []byte, i int, op sim.Op) []byte {
 		}
 	case sim.FileWrite, sim.FileCopy:
 		b = fmt.Appendf(b, " wrote %d", out[1])
-		if kind == sim.FileWrite && out[2] != 0 {
-			b = append(b, " (a page left the cache before its WRITE)"...)
-		}
 	}
 	return b
 }

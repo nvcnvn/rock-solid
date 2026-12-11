@@ -8,12 +8,11 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
-// A write whose whole page leaves the cache before its WRITE goes out records it in its third
-// output word: here an open without keep_cache drops the page while the write waits for the next
-// page's lock, and a READ sent meanwhile puts the old bytes back as current, a READ the daemon
-// cannot hold behind a WRITE it has not seen (fuse_fill_write_pages unlocks a page it filled
-// whole before it sends the WRITE). A write whose pages stay records nothing.
-func TestAWriteWhosePageLeftTheCacheBeforeItsWRITERecordsIt(t *testing.T) {
+// A page a write filled whole can leave the cache before its WRITE goes out: here an open without
+// keep_cache drops it while the write waits for the next page's lock, and a READ sent meanwhile
+// puts the old bytes back as current, a READ the daemon cannot hold behind a WRITE it has not seen
+// (fuse_fill_write_pages unlocks a page it filled whole before it sends the WRITE).
+func TestAPageAWriteFilledCanBeReadBackOldBeforeItsWRITE(t *testing.T) {
 	c := newMounts(t, 1, 1, func(d *daemon) { d.attrTTL, d.entryTTL, d.keep = 3600, 3600, keepNever })
 	c.file("f", words(1, 0, 3*sim.PageSize))
 	d, w, r, o := c.d[0], c.proc(0), c.proc(0), c.proc(0)
@@ -42,14 +41,5 @@ func TestAWriteWhosePageLeftTheCacheBeforeItsWRITERecordsIt(t *testing.T) {
 	c.pump()
 	if w.Busy() || w.Errno != 0 || d.ops[fuseproto.OpWrite] != 2 {
 		t.Fatalf("write busy %v, errno %d, after %d WRITEs", w.Busy(), w.Errno, d.ops[fuseproto.OpWrite])
-	}
-	var exposed []uint64
-	for _, op := range c.h.Ops() {
-		if op.Input[0]&0xff == sim.FileWrite {
-			exposed = append(exposed, op.Output[2])
-		}
-	}
-	if len(exposed) != 2 || exposed[0] != 0 || exposed[1] != 1 {
-		t.Errorf("writes record %v, want [0 1]", exposed)
 	}
 }
