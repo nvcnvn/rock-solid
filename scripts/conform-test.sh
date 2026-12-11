@@ -30,6 +30,7 @@ cat >"$d/bin/java" <<'EOF'
 case $(cat trace_data.tla) in
 *crash*) echo "Exception in thread main"; exit 3 ;;
 *reject*) printf 'Error: Invariant LeaseSafe is violated.\n/\\ line = 2\n' ;;
+*nostep*) printf 'Error: Deadlock reached.\n/\\ line = 1\n' ;;
 *) echo "Error: Invariant TraceIncomplete is violated." ;;
 esac
 EOF
@@ -49,6 +50,7 @@ lease() {
 }
 lease "slowerClock=reject noResumedEnd=same" 0 "^lease slowerClock: caught, rejected on 1 of the 1 " \
 	"^lease-plant-slowerClock-0: rejected, invariant LeaseSafe broken by line 1 of 1" "^lease-plant-noResumedEnd-0: not fired$"
+lease "halfStep=nostep" 0 "^lease halfStep: caught, rejected on 1 of the 1 " "^lease-plant-halfStep-0: rejected, no step for line 1 of 1"
 lease "slowerClock=pass" 1 "^FAIL lease slowerClock: fired on 1 seeds and rejected on none" "^lease-plant-slowerClock-0: PASSED"
 lease "slowerClock=missing" 1 "^FAIL lease slowerClock: no data or no verdict on 1 seeds" "^lease-plant-slowerClock-0: NO VERDICT, no data"
 lease "fasterClock=nodata" 1 "^FAIL lease fasterClock: no data or no verdict on 1 seeds"
