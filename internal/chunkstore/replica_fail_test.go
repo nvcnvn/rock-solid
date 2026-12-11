@@ -756,3 +756,19 @@ func TestAWriteFailedBeforeItIsOrderedKeepsTheInterval(t *testing.T) {
 		t.Fatalf("the next write answered %+v", rp)
 	}
 }
+
+// Disk 2 logs 1.1 and then gets 1.1 again, as a duplicated or resent replica write brings it: the spec's MemberFail
+// refuses only a version the member has not logged, so it must not refuse the copy, nor 1.2 after it. Seed 387423 of
+// TestConformSweepSeeds, drawing duplicates, fails its conformance check on such a refusal ("no step" for its mfail).
+func TestAMemberDoesNotRefuseAVersionItLogged(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	for i, v := range []uint64{MakeVersion(1, 1), MakeVersion(1, 1), MakeVersion(1, 2)} {
+		w := c.replicaWrite(1, ch, v)
+		c.until(w)
+		if rp := c.reply(w); rp.Status != StatusOK {
+			t.Fatalf("send %d of version %#x answered %+v", i+1, v, rp)
+		}
+	}
+}
