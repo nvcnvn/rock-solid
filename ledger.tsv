@@ -356,3 +356,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-11T20:57:52Z	15bef367c22f7aadaca43a1a2f494f776b5bfb20	1073742720	22886	8	108.1	ok	-
 2026-12-11T21:59:32Z	50db72b614127a40ca459db7719f68a0ca5aa3d8	1073742728	22926	8	176.2	ok	-
 2026-12-11T22:20:04Z	50db72b614127a40ca459db7719f68a0ca5aa3d8	35	182975	6	684.0	fail	TestPeeringKeepsAcknowledgedWritesAcrossPrimaries@17543,TestPeeringKeepsAcknowledgedWritesAcrossPrimariesAtMinLiveOne@17543,TestCleanerSurvivesCrashes@17859,TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup@10795
+2026-12-11T22:44:21Z	50db72b614127a40ca459db7719f68a0ca5aa3d8	0	183274	6	671.9	ok	-
