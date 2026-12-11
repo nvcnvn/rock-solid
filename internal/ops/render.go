@@ -682,6 +682,13 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		for _, c := range g.VoterChanges {
 			b.WriteString("voters   " + c.Text + "\n")
 		}
+		for _, c := range g.LeaderChanges {
+			b.WriteString(fmt.Sprintf("leader   term %d: replica %d", c.Term, c.Leader))
+			if i := slices.IndexFunc(g.Voters, func(v Voter) bool { return v.ID == c.Leader }); i >= 0 {
+				b.WriteString(" on " + NodeName(g.Voters[i].Node))
+			}
+			b.WriteString(", at " + ago(int64(c.AgeUs)) + "\n")
+		}
 		for _, a := range g.AuditLog {
 			b.WriteString(fmt.Sprintf("audit    %d at %s by %s: %s", a.Seq, Stamp(time.Unix(int64(a.At), 0)), cmp.Or(a.Operator, "an unnamed operator"), strings.TrimSpace(a.Command+" "+a.Args)))
 			if a.Note != "" {

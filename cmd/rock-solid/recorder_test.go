@@ -103,13 +103,14 @@ func TestRecorderWriteFailureLeavesAGap(t *testing.T) {
 func TestRecorderFactsSteady(t *testing.T) {
 	facts := func(change func(*ops.Facts)) []byte {
 		f := ops.Facts{
-			Node:     ops.Node{ID: 2, UptimeUs: 5, Wall: "10:00"},
-			Disks:    []ops.Disk{{State: "up", Blocks: 1000, Fill: 7, OldestIOUs: 100, MemberAckUs: []ops.Latency{{Disk: 3, Us: 40}}}},
-			Members:  []ops.Member{{Disk: 1, InFlight: 3, Writes: 3, OldestWriteAgeUs: 900, OldestWriteWaits: []uint32{2}}},
-			Links:    []ops.Link{{Node: 3, SendsLost: 4, SendLostAgeUs: 10}},
-			Evicted:  []ops.EvictAsk{{Session: 6, Group: 3, AgeUs: 10}},
-			Replicas: []ops.Replica{{Leader: 4, Term: 2, Commit: 9, Applied: 9, Followers: []ops.Follower{{ID: 5, Match: 9, Live: true}}}},
-			Leader:   &ops.Leader{Pools: []ops.PoolState{{Capacity: 1000, Held: 7, Available: 993}}},
+			Node:    ops.Node{ID: 2, UptimeUs: 5, Wall: "10:00"},
+			Disks:   []ops.Disk{{State: "up", Blocks: 1000, Fill: 7, OldestIOUs: 100, MemberAckUs: []ops.Latency{{Disk: 3, Us: 40}}}},
+			Members: []ops.Member{{Disk: 1, InFlight: 3, Writes: 3, OldestWriteAgeUs: 900, OldestWriteWaits: []uint32{2}}},
+			Links:   []ops.Link{{Node: 3, SendsLost: 4, SendLostAgeUs: 10}},
+			Evicted: []ops.EvictAsk{{Session: 6, Group: 3, AgeUs: 10}},
+			Replicas: []ops.Replica{{Leader: 4, Term: 2, Commit: 9, Applied: 9, Followers: []ops.Follower{{ID: 5, Match: 9, Live: true}},
+				LeaderChanges: []ops.LeaderChange{{Term: 2, Leader: 4, AgeUs: 10}}}},
+			Leader: &ops.Leader{Pools: []ops.PoolState{{Capacity: 1000, Held: 7, Available: 993}}},
 		}
 		change(&f)
 		b, err := json.Marshal(f)
@@ -120,7 +121,9 @@ func TestRecorderFactsSteady(t *testing.T) {
 	}
 	base := steady(facts(func(*ops.Facts) {}), nil)
 	same := map[string]func(*ops.Facts){
-		"idle a minute on": func(f *ops.Facts) { f.Node.UptimeUs, f.Node.Wall = 60_000_005, "10:01" },
+		"idle a minute on": func(f *ops.Facts) {
+			f.Node.UptimeUs, f.Node.Wall, f.Replicas[0].LeaderChanges[0].AgeUs = 60_000_005, "10:01", 60_000_010
+		},
 		"steadily busy": func(f *ops.Facts) {
 			f.Disks[0].Fill, f.Disks[0].OldestIOUs, f.Disks[0].MemberAckUs[0].Us = 30, 900, 70
 			f.Members[0].InFlight, f.Members[0].Writes, f.Members[0].OldestWriteAgeUs, f.Members[0].OldestWriteHeld, f.Members[0].OldestWriteWaits = 12, 12, 3000, true, nil
@@ -145,7 +148,10 @@ func TestRecorderFactsSteady(t *testing.T) {
 		"a slow member":     func(f *ops.Facts) { f.Disks[0].MemberAckUs[0].Us = 400_000 },
 		"a disk filling":    func(f *ops.Facts) { f.Disks[0].Fill = 100 },
 		"a pool filling":    func(f *ops.Facts) { f.Leader.Pools[0].Held, f.Leader.Pools[0].Available = 100, 900 },
-		"a new leader":      func(f *ops.Facts) { f.Replicas[0].Leader = 5 },
+		"a new leader": func(f *ops.Facts) {
+			r := &f.Replicas[0]
+			r.Leader, r.LeaderChanges = 5, append([]ops.LeaderChange{{Term: 3, Leader: 5}}, r.LeaderChanges...)
+		},
 	}
 	for name, change := range changed {
 		if k := steady(facts(change), nil); bytes.Equal(k, base) {

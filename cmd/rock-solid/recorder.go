@@ -142,7 +142,7 @@ func (r *recWriter) close() {
 }
 
 // steady is a facts document with what moves while the cluster's state stays left out or made
-// coarse, so two documents of one state are equal: clocks, heartbeat, lease, error and SMART ages, bytes
+// coarse, so two documents of one state are equal: clocks, heartbeat, lease, error, SMART and leader change ages, bytes
 // written, recovery rates and throughput, writes in flight, log LSNs, eviction asks', lost sends' and no_buffer closes' ages, and a mount's
 // session ages, answer counts and rate, request ages and state dump (its lease clocks) left out; I/O, a mount's and the oldest primary write ages,
 // member latencies in bands from 4 ms, sends lost, no_buffer closes and queued log items in bands, log lags in bands from 64 entries,
@@ -200,6 +200,9 @@ func steady(doc, last []byte) []byte {
 			r.Followers[j].Match = stickBand(at(w.Followers, j).Match, lag(r.Commit, r.Followers[j].Match)>>6)
 		}
 		r.Commit, r.Applied, r.HaltAgeUs = 0, stickBand(w.Applied, lag(r.Commit, r.Applied)>>6), 0
+		for j := range r.LeaderChanges {
+			r.LeaderChanges[j].AgeUs = 0
+		}
 	}
 	f.Session.LeaseLeftUs, f.Session.RenewalAgeUs = 0, 0
 	if f.Ctl != nil {
