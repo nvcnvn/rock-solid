@@ -101,6 +101,7 @@ func (s *Store) replayRounds(ev *disklog.Event, out *Output) error {
 	if s.raft == nil {
 		return nil
 	}
+	s.loseRounds()
 	if err := s.raft.Replayed(ev); err != nil {
 		return err
 	}

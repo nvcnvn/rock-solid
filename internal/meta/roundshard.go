@@ -71,9 +71,10 @@ type RoundShard struct {
 	out   Output
 	err   error
 	// replayed says the restart mailed a run or a blob, restored that the runs' base is the
-	// storage's; share is the share last mailed, and dead the blobs being reported dead.
+	// storage's; share is the share last mailed, lost the LSN of a record of the replica's the
+	// replay passed as lost, 0 for none, and dead the blobs being reported dead.
 	replayed, restored bool
-	share              uint64
+	share, lost        uint64
 	// booted says the boot round of a new replica is durable, manifested that a due checkpoint's
 	// manifest naming it is, and named that its name round is, so a restart restores it.
 	booted, manifested, named bool
@@ -330,6 +331,10 @@ func (a *RoundShard) start(ctx *core.Context) {
 	}
 	a.shard, a.state = s, s.State()
 	s.Start(ctx, &a.out)
+	if a.lost != 0 {
+		s.raft.Halt()
+		s.after(ctx)
+	}
 }
 
 // restartable reports whether the replica may start again from its storage and state once the
@@ -393,6 +398,7 @@ func (a *RoundShard) Mail(ctx *core.Context, m *loop.Mail, out []core.Action) []
 		a.restore()
 		a.fail(a.rs.Replay(m.Ref, m.Blob, m.Data))
 	case loop.MailRecovered:
+		a.lost = m.Base
 		a.recovered(ctx)
 	case loop.MailFlush:
 		a.beginFlush(m.Base)
@@ -477,7 +483,9 @@ func (a *RoundShard) restore() {
 // recovered ends the replay: the replica starts on what it restored, or, with nothing mailed,
 // writes its boot state as a new replica does, which a crash before that round was durable left
 // unwritten. A log restored ending below its hard state's commit index is ErrBadRound, as a gap
-// in it is.
+// in it is. Past a record of its rounds the replay passed as lost, which may hold an entry or a
+// vote it acknowledged, it starts halted on the rounds before it, as on a lost log: it never
+// votes or serves again under its ID, and the control plane replaces it.
 func (a *RoundShard) recovered(ctx *core.Context) {
 	a.restore()
 	a.rs.Replayed()
