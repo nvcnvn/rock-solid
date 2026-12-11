@@ -365,7 +365,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.granted(o, fl, out)
 			return
 		}
-		fl.busy, o.lsess, o.fs.Req, m.changed = o, m.cfg.Session, nil, true
+		fl.busy, o.lsess, o.fs.Req, m.changed = o, m.cfg.Session, nil, m.changed || !m.plant.stateAtGrant
 		if o.lmode == 0 && !settle && !o.again {
 			_ = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, m.writer())
 			o.step = 2
@@ -375,7 +375,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		o.step = 1
 		m.scanLocks(o, false, out)
 	case 1:
-		if o.lsess != m.cfg.Session {
+		if o.lsess != m.cfg.Session && !m.plant.leftKeysTaken {
 			m.fail(o, EIO, out)
 			return
 		}

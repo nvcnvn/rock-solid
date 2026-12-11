@@ -689,15 +689,17 @@ func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 	}
 }
 
-// Seeds of the lock run that once failed. 474: a lock request read the keys under a session the
-// node then left, and took its old session's key for the new one's, so the next lock was granted
-// with no key. 89: a daemon died with a Lock Txn in flight for a file its state did not list, as
-// the state was written again only once a lock was granted, so its successor never settled the
-// key the Txn put. 413, 834 (found as 1308, 1737, re-found under unlockRefused): a successor of a
-// session fenced unknown to it answered an unlock EAGAIN, as the key its other owners needed was
-// taken, and kept the lock as left once it learnt. Mixed 1650 and 2851 (found as 1239, re-found
-// under downgradeRefused): a successor refused a downgrade for a key the fence freed, keeping a
-// lock no process holds. Each seed with a plant fails with it, so it still reaches its bug.
+// Seeds of the lock run that once failed, each with the plant that puts its bug's fix back, which
+// must fail it, so it still reaches its bug. 173 (found as 474, re-found under leftKeysTaken): a
+// lock request read the keys under a session the node then left, and took its old session's key
+// for the new one's, so the next lock was granted with no key. Mixed 24407 (found as 89 on the
+// plain run, re-found under stateAtGrant): a daemon died with a Lock Txn in flight for a file its
+// state did not list, as the state was written again only once a lock was granted, so its
+// successor never settled the key the Txn put. 413, 834 (found as 1308, 1737, re-found under
+// unlockRefused): a successor of a session fenced unknown to it answered an unlock EAGAIN, as the
+// key its other owners needed was taken, and kept the lock as left once it learnt. Mixed 1650 and
+// 2851 (found as 1239, re-found under downgradeRefused): a successor refused a downgrade for a key
+// the fence freed, keeping a lock no process holds.
 func TestTheLockRunsFoundSeeds(t *testing.T) {
 	mixed := func(seed uint64, p plants) *lockRun {
 		r := newMixedLockRun(t, seed)
@@ -712,7 +714,7 @@ func TestTheLockRunsFoundSeeds(t *testing.T) {
 		p    plants
 		run  func(seed uint64, p plants) *lockRun
 	}{
-		{474, plants{}, nil}, {89, plants{}, nil}, {413, plants{unlockRefused: true}, nil}, {834, plants{unlockRefused: true}, nil},
+		{173, plants{leftKeysTaken: true}, nil}, {24407, plants{stateAtGrant: true}, mixed}, {413, plants{unlockRefused: true}, nil}, {834, plants{unlockRefused: true}, nil},
 		{1650, plants{downgradeRefused: true}, mixed}, {2851, plants{downgradeRefused: true}, mixed},
 	} {
 		run := c.run

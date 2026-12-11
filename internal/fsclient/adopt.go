@@ -47,6 +47,8 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 		}
 		fenced := o.mreq.Session != m.cfg.Session
 		switch {
+		case o.req.Unique != 0 && m.plant.releaseHeld:
+			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID, Fenced: fenced})
 		case !fenced:
 			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID, Unheld: true})
 		case o.req.Unique != 0:

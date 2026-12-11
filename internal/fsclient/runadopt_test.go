@@ -302,18 +302,17 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsWritingBackOnTheirFoundSeeds(t *t
 	}
 }
 
-// The adoption run's found seeds, kept as regression runs: 161061273873 polls the purge of a
-// flush whose handle the mount's new session fenced, its node forgotten meanwhile, and 10540
+// The adoption run's found seeds, kept as regression runs: 36 (dd4d3e98d's bug, found as the
+// directory run's seed 6, re-found under fencedPurgePolled) polls the purge of a request whose
+// handle the mount's new session fenced, an entry nothing will clear, and waits past liveWait; 10540
 // reads a file its owner freed under a fence the daemon had not taken, a READ past the first
 // page failing ENOENT (issue #100).
 func TestTheMountsAdoptionRunKeepsItsInvariantsOnTheirFoundSeeds(t *testing.T) {
-	for _, seed := range []uint64{400078, 1473, 161061273873, 10540} {
-		r := newFSRun(t, seed, plants{})
+	runFound(t, []found{{400078, plants{}}, {1473, plants{}}, {36, plants{fencedPurgePolled: true}}, {10540, plants{}}}, func(seed uint64, p plants) *fsRun {
+		r := newFSRun(t, seed, p)
 		r.adopting = true
-		if err := r.run(); err != nil {
-			t.Errorf("seed %d: %v", seed, err)
-		}
-	}
+		return r
+	})
 }
 
 // The mount's run with every daemon crash whose mount was held adopted by its successor, half of

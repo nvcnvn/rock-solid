@@ -58,7 +58,7 @@ func (m *Machine) unpurged(n *node) bool { return n.cleared <= n.lowered && !m.p
 // handle of a session the mount has left fails o EIO instead: the owner closed the handle's open
 // at the fence, so the file may be freed, its purge entry put after the open.
 func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
-	if poll && m.fenced(&o.req) {
+	if poll && m.fenced(&o.req) && !m.plant.fencedPurgePolled {
 		m.fail(o, EIO, out)
 		return
 	}
@@ -70,7 +70,7 @@ func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
 // purged takes what purge read: whether the file has no purge pending. A fenced request's answer
 // is taken as pending, so that its poll fails it EIO: its node may be gone.
 func (m *Machine) purged(o *op, n *node) bool {
-	if o.got[3].ok || m.fenced(&o.req) {
+	if o.got[3].ok || m.fenced(&o.req) && !m.plant.fencedPurgePolled {
 		return false
 	}
 	n.cleared = max(n.cleared, o.purgeAt+1)

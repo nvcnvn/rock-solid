@@ -198,6 +198,14 @@ type plants struct {
 	// unlockRefused and downgradeRefused refuse an unlock or a downgrade whose key another session
 	// took once its fence freed this one's, as before 63b8499a and a7524521.
 	unlockRefused, downgradeRefused bool
+	// leftKeysTaken lets a lock request that read the keys under a session the mount then left take
+	// that session's key as the new one's, as before d3e1a57f; stateAtGrant writes the mount's state
+	// once a lock is granted, not as its key Txn goes out, as before 90ebfb86.
+	leftKeysTaken, stateAtGrant bool
+	// releaseHeld lists the handle of a RELEASE in hand as held, not Unheld, as before 5e44035e, and
+	// fencedPurgePolled polls the purge of a request through a fenced handle and takes its answer as
+	// any other's, as before dd4d3e98d (the send) and 47d7a44b (the answer).
+	releaseHeld, fencedPurgePolled bool
 }
 
 // weakenRefused reports whether a refused lock of mode, a weakening, is planted to stay refused.
