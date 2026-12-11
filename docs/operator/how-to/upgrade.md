@@ -66,8 +66,7 @@ at a node, 3 paused, 4 refused before restarting anything.
 ## Going back
 
 Before `--finalize`, go back the same way: the chart's previous version (or the previous binary) and a
-new walk. One exception: [A disk fails as corrupt after going back to the previous
-build](troubleshoot.md#a-disk-fails-as-corrupt-after-going-back-to-the-previous-build).
+new walk.
 
 ## Builds that change a wire
 

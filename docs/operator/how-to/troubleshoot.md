@@ -239,16 +239,6 @@ The address given to the new voter is wrong, or it moved. Correct it without a r
 $ rock-solid meta voter-addr -voter 4=10.0.0.5:7000 -ctl $CTL
 ```
 
-### A disk fails as corrupt after going back to the previous build
-
-Before `upgrade --finalize`, a node can go back to the build it came from, with one exception. When a
-disk's cleaner frees a segment it had quarantined for a bad block, once read repair has moved the block out
-or a restart finds it overwritten, the disk records that as an edit of its manifest, and the previous build
-refuses the edit and fails the disk as corrupt. The disk opens again on the older build only after a full
-manifest snapshot replaces its chain of edits, which it writes on its own after enough checkpoints and
-which nothing forces. Don't go back on a node whose disks have freed a quarantined segment since the
-upgrade; start the new build again instead.
-
 ### The UI says a volume's pool is not known
 
 A volume created by an older build names no pool in its persistent volume, so until a node mounts it the

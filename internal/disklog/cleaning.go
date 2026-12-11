@@ -355,6 +355,11 @@ func (l *Log) Free(ctx *core.Context, segment uint32, out *Output) error {
 	if !l.Cleanable(segment) || l.usage[segment].Live != 0 || l.HoldsPiece(segment) || l.HoldsManifestPiece(segment) {
 		return ErrNotCleanable
 	}
+	if l.usage[segment].State == SegmentQuarantined {
+		// ApplyManifestEdit refuses an edit turning a quarantined row used, as a lane may open
+		// the segment again before the next checkpoint, and the previous release's one turning it free.
+		l.RequestSnapshot()
+	}
 	l.usage[segment] = SegmentUsage{}
 	l.changed[segment/64] |= 1 << (segment % 64)
 	l.free[segment/64] |= 1 << (segment % 64)
@@ -363,6 +368,9 @@ func (l *Log) Free(ctx *core.Context, segment uint32, out *Output) error {
 	l.startRounds(ctx, out)
 	return nil
 }
+
+// RequestSnapshot makes the next checkpoint to choose its manifest write a snapshot, whatever Pebble's rule says.
+func (l *Log) RequestSnapshot() { l.wantSnap = true }
 
 // Quarantine marks a used segment quarantined, as the cleaner does with a victim holding a block
 // whose checksum fails: never opened again, and reported for repair. Free, once the cleaner has
