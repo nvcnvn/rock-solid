@@ -46,9 +46,14 @@ func TestADrainCuttingTheNodesWritesDropsTheKernelsSize(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, []byte("before")))
-	a := h.attr(ino)
+	old := h.attr(ino)
+	a := old
 	a.Mtime++
-	h.setAttr(ino, a)
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &old, &a, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
 	h.replies = nil
 	h.m.Drain(&h.ctx, ino, 1, &h.out)
 	h.serve()
@@ -330,5 +335,69 @@ func TestAnFsyncCommitsAWriteNoDrainCut(t *testing.T) {
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
 	if a := h.attr(ino); a.Size != 6 {
 		t.Fatalf("fsync committed size %d, want 6", a.Size)
+	}
+}
+
+// A Txn the machine builds once its mount's lease has run out is held, and failed at the take of
+// the next session, never sent: the owner fenced the session and ended the drain it never answered,
+// so a FLUSH's next size commit, built after the first failed its check on the truncate, would
+// claim writes its purge zeroed (the truncate run's seed 670, found as 1800).
+func TestASizeCommitBuiltOnceTheLeaseLapsedClaimsNoPurgedWrite(t *testing.T) {
+	h := newMount(t, Config{})
+	ctx := &h.ctx
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.m = h.m
+	var out MountOutput
+	g.SetSession(ctx, 7, meta.SessionLease, &out)
+	tbl := runTable()
+	g.SetMembership(ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, &out)
+	g.SetTable(ctx, &tbl, nil, &out)
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 128)))
+	old := h.attr(ino)
+	a := old
+	a.Mtime++
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &old, &a, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	h.held = true
+	h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
+	for _, s := range h.sent {
+		h.answerTxn(s)
+	}
+	h.sent = nil
+	h.serve()
+	ctx.Now = g.until
+	for i := 0; i < 10 && len(h.reads)+len(h.sent) > 0; i++ {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			n := len(g.held)
+			if g.txn(ctx, s); len(g.held) == n {
+				h.answerTxn(s)
+			}
+		}
+		h.serve()
+	}
+	out.Reset()
+	g.SetSession(ctx, 8, meta.SessionLease, &out)
+	for _, act := range out.Actions {
+		var txn meta.Txn
+		if _, kind, _, ok := meta.Peek(&act.Msg); act.Kind == core.ActNetSend && ok && kind == meta.KindTxn {
+			if err := meta.DecodeTxn(ctx.Pool, &act.Msg, &txn); err != nil {
+				t.Fatal(err)
+			}
+			h.apply(&txn)
+		}
+	}
+	if size := h.attr(ino).Size; size != 0 {
+		t.Fatalf("the size grew to %d over the purge of the truncate to 0", size)
 	}
 }

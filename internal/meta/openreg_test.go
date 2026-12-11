@@ -698,6 +698,33 @@ func TestAPurgeOfAnOpenFileWaitsForItsDrain(t *testing.T) {
 	}
 }
 
+// A drain answer carries the file's purge entry while one is pending, and none otherwise: a mount
+// cuts its writes past the size only while a truncate's purge is to come.
+func TestADrainAnswerCarriesThePendingPurgeEntry(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}, Nodes: []uint32{3}})
+	o.reg(RegOpen, 1)
+	purges := func() int {
+		ra := o.ask(RegDrained, 1)
+		return len(slices.DeleteFunc(ra.KVs, func(kv KV) bool {
+			var k Key
+			return DecodeKey(kv.Key, &k) != nil || k.Tag != SlotPurge || k.ID != regFile
+		}))
+	}
+	if n := purges(); n != 0 {
+		t.Fatalf("with no truncate, the drain answer carries %d purge entries", n)
+	}
+	a, b := regAttr, regAttr
+	b.Size, b.AllocEnd = 3, 0
+	if err := o.fs.SetAttr(regFile, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	o.propose()
+	if n := purges(); n != 1 {
+		t.Fatalf("with the truncate's purge pending, the drain answer carries %d purge entries, want 1", n)
+	}
+}
+
 // The purger reads its lists again at once, rather than PurgeIdle later, when a Txn adds a purge
 // entry and when a mount answers a drain, so an extension waiting for the purge waits round trips.
 func TestThePurgerWakesForANewEntryAndADrainAnswer(t *testing.T) {
