@@ -20,7 +20,7 @@ func TestALaneResumingOverItsLostLastRecordKeepsTheHole(t *testing.T) {
 	for i := 3; i < 6; i++ {
 		h.put(disklog.Cold, h.chunkWrite(uint32(100+i), 0, 1, uint64(i+1)))
 	}
-	h.disk.StickyBad(lost.LBA, lost.LBA, sim.DamageRead)
+	rotHeader(h, lost.LBA)
 	h.crashLanding()
 	res := h.reopen()
 	if res.err != nil || res.lost != lost.LSN {
@@ -46,7 +46,7 @@ func TestALostRecordAloneInItsSegmentKeepsItsHole(t *testing.T) {
 	for i := 5; i < 8; i++ {
 		h.put(disklog.Cold, h.chunkWrite(uint32(100+i), 0, 1, uint64(i+1)))
 	}
-	h.disk.StickyBad(lost.LBA, lost.LBA, sim.DamageRead)
+	rotHeader(h, lost.LBA)
 	h.crashLanding()
 	if res := h.reopen(); res.err != nil || res.lost != lost.LSN {
 		t.Fatalf("first restart: %v, lost %d, want %d", res.err, res.lost, lost.LSN)
@@ -90,7 +90,11 @@ func TestTheCleanerHoldsALostRecordsSegmentForEveryKindOfHole(t *testing.T) {
 			for range 4 {
 				l.hot()
 			}
-			l.h.disk.StickyBad(bad, bad, tc.effect)
+			if tc.effect == sim.DamageRead {
+				rotHeader(l.h, bad)
+			} else {
+				l.h.disk.StickyBad(bad, bad, tc.effect)
+			}
 			l.h.crashLanding()
 			if res := l.h.reopen(); res.err != nil || res.lost != lost.LSN {
 				t.Fatalf("restart: %v, lost %d, want %d", res.err, res.lost, lost.LSN)

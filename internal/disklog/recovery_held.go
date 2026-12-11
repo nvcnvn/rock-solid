@@ -36,9 +36,9 @@ func (r *Recovery) waits(d *DecodedRecord) bool {
 
 // vouched reports a missing LSN g that was durable, by the tail rule: a header found names it
 // durable or lies commit_depth or more LSNs past it, or a segment header names a manifest at or
-// past it.
+// past it; or g may have been, as its header landed and rotted since.
 func (r *Recovery) vouched(g uint64) bool {
-	return r.maxDurable >= g || r.maxKnown >= g+uint64(r.cfg.CommitDepth) || r.manifestPos.LSN >= g
+	return r.maxDurable >= g || r.maxKnown >= g+uint64(r.cfg.CommitDepth) || r.manifestPos.LSN >= g || r.rotted(g)
 }
 
 // Lost is the first LSN of a durable record replay passed because no read found it, 0 for none:

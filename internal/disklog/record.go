@@ -38,6 +38,9 @@ const (
 	recDurable      = 48
 
 	maxDataBytes = uint64(math.MaxUint32) * core.BlockSize
+
+	// sectorSize is the unit a device writes whole: a crash lands each sector of a write or none of it.
+	sectorSize = 512
 )
 
 // EntryKind tags an Entry; zero is never a kind, so zero padding never reads as one.
@@ -607,6 +610,7 @@ func (h *RecordHeader) SlotCRC(i int, b uint16) uint32 {
 }
 
 // DecodeHeader verifies and decodes the header at the start of img, which must name place at and fit in blocksLeft.
+// A header that checks only with every byte past its first sector cleared has them cleared in img (clearsPastSector).
 func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (RecordHeader, error) {
 	if len(img) < len(recordMagic) {
 		return RecordHeader{}, ErrTruncated
@@ -630,7 +634,7 @@ func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (Rec
 		return RecordHeader{}, ErrTruncated
 	}
 	h := img[:hlen]
-	if core.GetCRC32C(h[recCRC:]) != headerCRC(h, recCRC) {
+	if core.GetCRC32C(h[recCRC:]) != headerCRC(h, recCRC) && !clearsPastSector(h) {
 		return RecordHeader{}, ErrBadChecksum
 	}
 	rec := Record{
@@ -676,6 +680,41 @@ func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (Rec
 		return RecordHeader{}, ErrMalformed
 	}
 	return RecordHeader{Record: rec, Layout: lay, Entries: entries[first:], Doubt: doubt, crcs: h[pos:crcEnd], raw: h}, nil
+}
+
+// clearsPastSector reports that header h, which failed its checksum, checks with every byte past
+// its first sector cleared, and clears them. A sector lands whole or not at all, so a header whose
+// bytes all lie in its first sector is that sector as written, unless the sector rotted since: a
+// failure past it, torn or rotted, lies where the header holds nothing.
+func clearsPastSector(h []byte) bool {
+	if len(h) <= sectorSize {
+		return false
+	}
+	c := make([]byte, len(h))
+	copy(c, h[:sectorSize])
+	if core.GetCRC32C(c[recCRC:]) != headerCRC(c, recCRC) {
+		return false
+	}
+	clear(h[sectorSize:])
+	return true
+}
+
+// decodeSectorHeader decodes a header that failed its checksum even past its first sector
+// (DecodeHeader), so that sector changed or its header spans sectors. Rotted reports that the
+// first sector still decodes as a header that fits it with its checksum ignored, so the sector
+// itself changed after it landed; anything else may be a torn write.
+func decodeSectorHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (h RecordHeader, rotted bool, err error) {
+	if len(img) < sectorSize {
+		return RecordHeader{}, false, ErrTruncated
+	}
+	c := make([]byte, int(binary.LittleEndian.Uint16(img[recHeaderBlocks:]))*core.BlockSize)
+	if len(c) < sectorSize || len(img) < len(c) {
+		return RecordHeader{}, false, ErrMalformed
+	}
+	copy(c, img[:sectorSize])
+	core.PutCRC32C(c[recCRC:], headerCRC(c, recCRC))
+	h, err = DecodeHeader(c, at, blocksLeft, entries)
+	return h, err == nil && !h.Doubt && h.Layout.HeaderBytes <= sectorSize, ErrBadChecksum
 }
 
 // doubtBlock is the first block of h's header marked in doubt: only its magic and checksum, both in
@@ -800,7 +839,7 @@ func entrySize(k EntryKind) int {
 	return 0
 }
 
-// storedCRC verifies the header as BlockCRC does and returns the checksum at the index pick
+// storedCRC verifies the header as BlockCRC does, as DecodeHeader would, and returns the checksum at the index pick
 // finds from its n entries' bytes and its data block count.
 func storedCRC(img []byte, logID uint64, offset uint32, pick func(entries []byte, n, dataBlocks uint32) (uint64, bool)) (uint32, uint32, error) {
 	if len(img) < preludeSize {
@@ -821,7 +860,7 @@ func storedCRC(img []byte, logID uint64, offset uint32, pick func(entries []byte
 		return 0, headerBlocks, ErrTruncated
 	}
 	h := img[:hlen]
-	if core.GetCRC32C(h[recCRC:]) != headerCRC(h, recCRC) {
+	if core.GetCRC32C(h[recCRC:]) != headerCRC(h, recCRC) && !clearsPastSector(h) {
 		return 0, headerBlocks, ErrBadChecksum
 	}
 	if binary.LittleEndian.Uint64(h[recLogID:]) != logID || binary.LittleEndian.Uint32(h[recOffset:]) != offset {

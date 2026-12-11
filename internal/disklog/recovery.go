@@ -1118,9 +1118,9 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		if img, ok = r.need(ctx, s, seg, pos, p.headerBlocks, out); !ok {
 			return
 		}
-		h, err := DecodeHeader(img, place, left, st.ents[:0])
+		h, rot, err := decodeHeader(img, place, left, st.ents[:0])
 		if err != nil {
-			r.holes = append(r.holes, hole{lane: s, seg: seg, lo: st.lastLSN + 1, hi: openHole})
+			r.holes = append(r.holes, hole{lane: s, seg: seg, lo: st.lastLSN + 1, hi: openHole, rot: rot})
 			st.searching, st.pos = true, pos+1
 			continue
 		}

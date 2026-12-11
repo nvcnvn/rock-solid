@@ -2,6 +2,7 @@ package disklog
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -53,6 +54,26 @@ type hole struct {
 	seg    uint32
 	lo, hi uint64
 	used   bool
+	// rot is the LSN of the header that failed here when its first sector rotted after it landed, else 0.
+	rot uint64
+}
+
+// rotted reports a header of LSN g whose first sector rotted after it landed.
+func (r *Recovery) rotted(g uint64) bool {
+	return slices.ContainsFunc(r.holes, func(h hole) bool { return h.rot == g })
+}
+
+// decodeHeader is DecodeHeader where a header that fails its checksum is judged by its first
+// sector (decodeSectorHeader); rot is its LSN when that sector rotted after it landed.
+func decodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (h RecordHeader, rot uint64, err error) {
+	if h, err = DecodeHeader(img, at, blocksLeft, entries); !errors.Is(err, ErrBadChecksum) {
+		return h, 0, err
+	}
+	h, rotted, err := decodeSectorHeader(img, at, blocksLeft, entries)
+	if rotted {
+		rot = h.Record.LSN
+	}
+	return h, rot, err
 }
 
 // openHole is the hi of a hole no header after it in its lane bounds yet.
@@ -97,6 +118,10 @@ func (r *Recovery) fillHoles(g, lsn uint64) bool {
 // replay cannot miss a record of a segment the table lists without ending before it.
 func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.dropPastBlanks()
+	if g := r.expected; r.rotted(g) && r.fillHoles(g, g+1) {
+		r.lost = cmp.Or(r.lost, g)
+		r.expected++
+	}
 	if len(r.unread) > 0 && r.lost == 0 {
 		r.fail(ctx, &UnreadError{Rule: "a block outside any record, which may hide one, failed its read", LBA: r.unread[0], Err: r.unreadErr}, out)
 		return
