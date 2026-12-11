@@ -84,6 +84,19 @@ The guides assume three hosts, each with a voter and a storage node on whole dri
   only there until the node returns and catches up, and losing that disk meanwhile loses it. Keep the mark
   as short as the work. Once the node is back, a write to a chunk it missed waits until recovery, which
   takes that chunk first, has copied it there.
+- **A drive must keep every write it acknowledged.** A write counts as safe once the drive answers its
+  flush. A drive or virtual disk that answers a flush before its data is safe (a hypervisor cache set to
+  ignore flushes, firmware that lies), or a disk put back from an older image or snapshot, can return from
+  a power cut missing acknowledged writes with nothing on it showing the loss, and a metadata or
+  control-plane replica on it may then help elect a leader missing committed changes: metadata is lost.
+  Use drives with power-loss protection, or turn the drive's write cache off
+  (`nvme set-feature <dev> -f 6 -v 0`, `hdparm -W0`); give a VM disk a cache mode that passes flushes through; replace a drive rather
+  than restore its image. A loss the disk can show is handled: a record it cannot read keeps the replicas
+  on the disk from starting, and a wiped drive's replicas are replaced under new IDs. Known limit: a
+  sector holding the drive's newest record that goes bad before the next write lands reads at restart as a
+  write torn by the crash, and the replica comes back without it, with no error; a quiet control-plane
+  drive can stay exposed for long. A fix is planned.
+  ([A log that lost acknowledged writes](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/metastore-raft.md#replica-placement-and-replacement))
 - **A loop device over a file** will do as a drive for a trial (`fallocate -l 4G disk.img && losetup -f
   --show disk.img`).
 - **Never shrink a partition, logical volume or LUN that holds a rock-solid disk.** A node formats a device
