@@ -103,8 +103,11 @@ func (s *Store) Images(pool core.PoolID, pg, pgs uint32, peer []ChunkPeer, dst [
 }
 
 // IsImage reports whether the store's copy of chunk c of PG pg of pool's pgs PGs is still an image of version v, as
-// Images finds it.
+// Images finds it; a store not serving, which may hold no index yet, reports none.
 func (s *Store) IsImage(pool core.PoolID, pg, pgs uint32, c core.ChunkID, v uint64) bool {
+	if s.unavailable() != nil {
+		return false
+	}
 	ch, _ := s.ix.Chunk(pool, c)
 	peer := [1]ChunkPeer{{Chunk: c, Listed: ch.ListedIn != 0}}
 	var buf [4]ChunkVersion

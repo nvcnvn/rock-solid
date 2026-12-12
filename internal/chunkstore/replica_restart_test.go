@@ -129,3 +129,56 @@ func TestTheFaultRunWaitsForARestartedMembersAsk(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A member restarted while a primary's missing list names a chunk as an image refuses the list while its store
+// replays, which holds no index to check the image against yet, and persists it once the store serves.
+func TestAMemberRefusesAMissingListWhileItsStoreReplays(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.until(c.write(pg0, ch, 0, []byte{1}))
+	_, e := c.table.entry(pg0)
+	m := c.node(e.Members[1].Disk)
+	var acks []Peering
+	c.drop = func(n int, a *core.Action) bool {
+		if a.Kind != core.ActNetSend || a.Peer != c.client || Kind(a.Msg.Body[1]) != KindPersistAck {
+			return false
+		}
+		pool := c.s.Node(uint32(n)).Pool()
+		var p Peering
+		frame, data := Frame(pool, &a.Msg)
+		if err := DecodePeering(frame, data, &p); err != nil {
+			t.Fatal(err)
+		}
+		acks = append(acks, p)
+		if a.Msg.Buf != core.NoBuf {
+			pool.Free(a.Msg.Buf)
+		}
+		return true
+	}
+	f := c.pgFields(pg0)
+	send := func() {
+		ev := core.Event{Kind: core.EvNetRecv, Peer: c.client}
+		ev.Msg.Len = uint16(copy(ev.Msg.Body[:], AppendPeering(nil, &Peering{Kind: KindPersist, ID: 77, PG: f, Disk: e.Members[1].Disk,
+			Images: []ChunkVersion{{Chunk: ch, Version: MakeVersion(f.Interval, 1)}}})))
+		c.s.Node(uint32(m)).Feed(c.loops[m], ev)
+	}
+	c.s.CrashRandom(uint32(m))
+	c.s.Restart(uint32(m))
+	if c.reps[m].Store().Serving() {
+		t.Fatal("the restarted store serves before it replays")
+	}
+	send()
+	c.runFor(10_000_000)
+	if len(acks) != 1 || acks[0].Decided != 0 {
+		t.Fatalf("the list sent while the store replays was answered %+v", acks)
+	}
+	if !c.reps[m].Store().Serving() {
+		t.Fatal("the restarted store never serves")
+	}
+	send()
+	c.runFor(1_000_000)
+	if len(acks) != 2 || acks[1].Decided != f.Interval {
+		t.Fatalf("the list sent once the store serves was answered %+v", acks[1:])
+	}
+}
