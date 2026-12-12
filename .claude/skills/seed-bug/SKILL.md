@@ -17,9 +17,18 @@ valid. It never asserts which path the code took.
    dump or the replay debugger (`rock-solid debug`), at the commit where it failed.
 2. **Slice.** Most of the thousands of events don't matter. An invariant that names its facts (the inode, sizes, daemons and times,
    in a `sim.Facts` beside its error, as `truncGhost.facts` does for the truncate run) prints after its message the steps of the
-   run's `sim.Tape` those facts name; the failure itself is the last step. If the invariant names no facts yet, give it some where
-   it fails rather than cutting the run by hand. Dropping events and re-running doesn't work: a dropped event reshuffles every
-   later random draw. What remains, often 3 to 15 steps, is the scenario; check it is a sequence the protocol allows.
+   run's `sim.Tape` those facts name; the failure itself is the last step. These runs slice:
+   - fsclient: the truncate run (`truncrun_test.go`) and the lock run (`lockslice_test.go`: an owner's requests and its node's
+     restarts and sessions, the Txn and read answers left out).
+   - chunkstore: the primary-change runs and their epoch checks, the rot runs (`tape_test.go`: a chunk's steps at the versions
+     the failure names, each of its base fetches in one line, its PG's tables, decisions and activations, its member nodes'
+     crashes, pauses, clock slews, drops and duplicates, `Scheduler.RecordFaults`), and the
+     cleaner crash run (`storetape_test.go`: the cleaner's rests and passes, the log's stalls, checkpoints, NoSpace failures
+     and the victim segment's falling live count).
+   If the invariant names no facts yet, give it some where it fails (`factsf`, `lockErrorf`) rather than cutting the run by
+   hand; a run with no tape gets one from `sim.NewTape`, or `sim.NewTapeOn` with no scheduler. Recording draws nothing, so
+   every seed keeps its schedule (the `TestTapeKeeps*` tests compare runs with the tape off and on). Dropping events and re-running doesn't work: a dropped event reshuffles every later random
+   draw. What remains, often 3 to 30 steps, is the scenario; check it is a sequence the protocol allows.
 3. **Name it.** Say the scenario in the system's own terms, one line per step: "write 128 bytes; another node truncates to 0 and
    the purge runs; the FLUSH's size commit fails its check and the lease runs out; the mount takes its next session". That list
    is the test's doc comment and the order of its code.
