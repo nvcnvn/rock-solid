@@ -25,7 +25,7 @@ func TestAGrowthSliceKeepsTheCutsTruncateCalledBeforeTheWrite(t *testing.T) {
 	r.hist.Complete(r.hist.Invoke(1, [sim.OpWords]uint64{sim.FileWrite | ino<<8, 0, 100}), [sim.OpWords]uint64{0, 100})
 	r.s.Advance(300)
 	r.hist.Complete(tr, [sim.OpWords]uint64{})
-	c := cut{at: 300, size: 40}
+	c := cut{at: 300, asked: 100, size: 40}
 	r.s.Advance(400)
 	r.tape.Record(0, 0, 1, "daemon 1's lease lapsed")
 	r.s.Advance(500)
@@ -57,7 +57,7 @@ func TestAGrowthToASizeTwoWritesEndedAtNamesBothWriters(t *testing.T) {
 	r.hist.Complete(r.hist.Invoke(1, [sim.OpWords]uint64{sim.FileTruncate | ino<<8, 0}), [sim.OpWords]uint64{})
 	r.s.Advance(400)
 	r.tape.Record(0, 0, 0, "daemon 0's lease lapsed")
-	f := r.grewPast(ino, 100, cut{at: 350})
+	f := r.grewPast(ino, 100, cut{at: 350, asked: 300})
 	if !slices.Equal(f.Nodes, []int{0, 1}) || f.From != 100 {
 		t.Fatalf("the growth names daemons %v from %d, want 0 and 1 from 100", f.Nodes, f.From)
 	}
