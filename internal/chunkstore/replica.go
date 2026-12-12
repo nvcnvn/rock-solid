@@ -1012,7 +1012,7 @@ func (r *Replica) recv(ctx *core.Context, ev *core.Event, out *ReplicaOutput) {
 		}
 	case KindReadReply:
 		var rp Response
-		if DecodeResponse(frame, data, &rp) == nil && (r.baseReply(ctx, &rp, buf, out) || r.recoverReply(ctx, ev.Peer, &rp, buf, out)) {
+		if DecodeResponse(frame, data, &rp) == nil && (r.baseReply(ctx, ev.Peer, &rp, buf, out) || r.recoverReply(ctx, ev.Peer, &rp, buf, out)) {
 			return
 		}
 	case KindLeaseRequest:

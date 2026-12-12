@@ -287,3 +287,38 @@ func TestARestartFreesAQuarantinedSegmentWhoseBadBlockDied(t *testing.T) {
 		t.Fatalf("segment %d is %+v after a restart, stats %+v", bad, u, h.s.CleanStats())
 	}
 }
+
+// Regression (seed 5634 of the rot run): block 2 is bad on the primary and on the first member
+// it asks, which answers that its copy is bad too; that answer, delivered twice, comes again once
+// the primary has asked the second member, which holds the block whole. The repeat is no answer of
+// the second member's: the primary repairs the block from it and lists nothing lost.
+func TestARepeatedAnswerOfOneMemberIsNotAnothersToABaseFetch(t *testing.T) {
+	t.Parallel()
+	const period = core.Tick(10_000_000)
+	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), scrubbing(period))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 2, 1, 0xaa)
+	_, e := c.table.entry(pg0)
+	p, first := c.primary(pg0), c.node(e.Members[1].Disk)
+	c.rotAt(p, ch, 2, sim.DamageRead)
+	c.rotAt(first, ch, 2, sim.DamageRead)
+	rp := c.reps[p]
+	askedSecond := func() int {
+		return slices.IndexFunc(rp.bases, func(f baseFetch) bool { return f.Chunk == ch && f.asked == rp.addr(e.Members[2].Disk) })
+	}
+	for end := c.s.Time() + 2*period; askedSecond() < 0; {
+		if c.s.Time() > end || !c.step() {
+			t.Fatal("the primary never asked the second member for block 2")
+		}
+	}
+	ev := core.Event{Kind: core.EvNetRecv, Peer: rp.addr(e.Members[1].Disk)}
+	ev.Msg.Len = uint16(copy(ev.Msg.Body[:], AppendResponse(nil, &Response{Kind: KindReadReply, ID: rp.bases[askedSecond()].rid, Status: StatusUnfound})))
+	c.s.Node(uint32(p)).Feed(c.loops[p], ev)
+	c.runFor(period / 5)
+	if lost := rp.Store().Unrepaired(); len(lost) > 0 {
+		t.Fatalf("the primary lists %+v lost, and disk %d holds it whole", lost, e.Members[2].Disk)
+	}
+	if got := c.diskBlock(p, ch, 2); !bytes.Equal(got, bytes.Repeat([]byte{0xaa}, core.BlockSize)) {
+		t.Fatalf("the primary's block 2 holds % x..., not the second member's copy", got[:8])
+	}
+}

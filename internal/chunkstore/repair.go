@@ -373,9 +373,11 @@ func (r *Replica) askBase(ctx *core.Context, i int, out *ReplicaOutput) {
 	r.st.SupplyBase(ctx, bf, core.NoBuf, err, &r.sout)
 }
 
-// baseReply takes a member's answer to a base fetch, reporting whether it was one; it takes buf.
-func (r *Replica) baseReply(ctx *core.Context, rp *Response, buf core.IOBuf, out *ReplicaOutput) bool {
-	i := slices.IndexFunc(r.bases, func(f baseFetch) bool { return f.rid == rp.ID })
+// baseReply takes the answer of the member from to a base fetch, reporting whether it was one; it
+// takes buf. Every ask of a fetch carries its read ID, so only the member asked last answers it: a
+// repeat of an earlier member's answer is not the next member's.
+func (r *Replica) baseReply(ctx *core.Context, from core.NodeID, rp *Response, buf core.IOBuf, out *ReplicaOutput) bool {
+	i := slices.IndexFunc(r.bases, func(f baseFetch) bool { return f.rid == rp.ID && f.asked == from })
 	if i < 0 {
 		return false
 	}
