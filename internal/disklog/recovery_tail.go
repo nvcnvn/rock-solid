@@ -144,7 +144,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		r.expected++
 	}
 	if len(r.unread) > 0 && len(r.lost) == 0 {
-		r.fail(ctx, &UnreadError{Rule: "a block outside any record, which may hide one, failed its read", LBA: r.unread[0], Err: r.unreadErr}, out)
+		r.fail(ctx, &UnreadError{Rule: RuleOutsideRecord, LBA: r.unread[0], Err: r.unreadErr}, out)
 		return
 	}
 	var damaged, repeated uint64

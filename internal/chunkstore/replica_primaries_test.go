@@ -694,9 +694,10 @@ func (r *primaryRun) readEach(x *chunkHist) {
 	}
 }
 
-// tend publishes a table for the asks and activations replicas reported, and for a disk formatted again.
+// tend replaces a disk the rot run failed, and publishes a table for the asks and activations replicas reported, and for a disk formatted again.
 func (r *primaryRun) tend() {
 	c := r.c
+	r.rot.replaceFailed()
 	if len(c.asks) > r.a.seen || len(c.activations) > r.a.acts || r.a.due() {
 		r.publish()
 	}

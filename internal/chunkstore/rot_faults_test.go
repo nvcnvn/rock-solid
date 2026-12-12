@@ -2,6 +2,8 @@ package chunkstore
 
 import (
 	"bytes"
+	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -15,6 +17,7 @@ import (
 const (
 	invLostTruly         = "a block a member lists as lost has no good copy on another member"
 	invRotRepairedOrLost = "once the scrub has passed, no member maps a block on a bad block while another member holds it whole"
+	invFailsByDesign     = "a store fails only where recovery must: a block outside any record, in a bad region"
 )
 
 // rotScrubPeriod is the rot run's scrub_period, short enough that the scrub passes several times in a run.
@@ -29,6 +32,8 @@ type rotRun struct {
 	r       *primaryRun
 	rng     *core.Rand
 	regions []rotRegion
+	// undesigned is the first store failure replaceFailed found that the design does not call for.
+	undesigned error
 	// unrepaired is repairedOrLost's answer once the run has settled and the scrub passed three times.
 	unrepaired error
 	// slots runs on disks with chunk slots, the clients writing a whole chunk one write in 8.
@@ -84,6 +89,7 @@ func (rr *rotRun) attach(r *primaryRun) {
 	}
 	rr.r, r.rot = r, rr
 	r.c.inv.Register(invLostTruly, rr.lostTruly)
+	r.c.inv.Register(invFailsByDesign, func() error { return rr.undesigned })
 	r.c.inv.Register(invRotRepairedOrLost, func() error {
 		if r.ended {
 			return rr.repairedOrLost()
@@ -115,6 +121,53 @@ func (rr *rotRun) inject() {
 	first, last := badRegion(rr.rng, e)
 	c.s.Node(uint32(n)).Disk(0).StickyBad(first, last, effect)
 	rr.regions = append(rr.regions, rotRegion{n, first, last})
+}
+
+// replaceFailed formats again, under a new log ID, the disk of each running node whose store
+// failed by design, as the operator replaces a drive the detector marked down; any other store
+// failure breaks invFailsByDesign.
+func (rr *rotRun) replaceFailed() {
+	if rr == nil {
+		return
+	}
+	c := rr.r.c
+	for n, rp := range c.reps {
+		if rp == nil || c.reformat[n] || !c.s.Node(uint32(n)).Up() || rp.Store().Err() == nil {
+			continue
+		}
+		if err := rp.Store().Err(); !rr.failsByDesign(n, err) {
+			rr.undesigned = cmp.Or(rr.undesigned, fmt.Errorf("disk %d: %w", c.ids[n], err))
+			continue
+		}
+		c.logs[n], c.reformat[n] = c.logs[n]+0x10000, true
+		c.s.CrashRandom(uint32(n))
+	}
+}
+
+// failsByDesign reports whether err is node n's recovery failing on a block outside any record
+// within one of the run's bad regions: a record header there may have been durable before the
+// block went bad. A segment whose blocks 0 and 1 are both still bad is not: recovery should
+// quarantine it ("Two bad head blocks of an old log segment quarantine it").
+func (rr *rotRun) failsByDesign(n int, err error) bool {
+	var u *disklog.UnreadError
+	if !errors.As(err, &u) || u.Rule != disklog.RuleOutsideRecord || !rr.inRegion(n, u.LBA) {
+		return false
+	}
+	seg := core.LBA(rr.geometry(rr.r.c.t).SegmentBlocks)
+	disk := rr.r.c.s.Node(uint32(n)).Disk(0)
+	for _, g := range rr.regions {
+		for lba := g.first; g.node == n && lba <= g.last; lba++ {
+			if lba%seg == 0 && disk.StickyBadLeft(lba, lba+1) == 2 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// inRegion reports whether lba lies in one of node n's bad regions.
+func (rr *rotRun) inRegion(n int, lba core.LBA) bool {
+	return slices.ContainsFunc(rr.regions, func(g rotRegion) bool { return g.node == n && g.first <= lba && lba <= g.last })
 }
 
 // maxBadBlocks bounds a sticky bad region: a few bad sectors, not a whole chunk slot.

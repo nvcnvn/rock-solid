@@ -188,6 +188,9 @@ func (r *Recovery) dropsUnread() int {
 	return slices.IndexFunc(r.found, func(f foundHeader) bool { return f.unread && f.lsn > r.durable })
 }
 
+// RuleOutsideRecord is the UnreadError rule of a block outside any record, which may hide one.
+const RuleOutsideRecord = "a block outside any record, which may hide one, failed its read"
+
 // UnreadError is a read error that failed recovery, with the rule that could not pass it and the
 // block: the first that failed for a block outside any record, else the header of the record.
 type UnreadError struct {
