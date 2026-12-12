@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"math/rand/v2"
 	"net"
@@ -228,39 +227,6 @@ func createDisk(path string, size int64) (bool, error) {
 	return false, uring.CreateFile(path, size)
 }
 
-// superblocks reports whether block 0 of the file and the superblock copy its size places both
-// read as zeros or lie past its end, and whether either holds a superblock.
-func superblocks(path string) (blank, held bool, err error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return false, false, err
-	}
-	defer func() { _ = f.Close() }()
-	st, err := f.Stat()
-	if err != nil {
-		return false, false, err
-	}
-	at := []int64{0}
-	if g, err := disklog.GeometryFor(uint64(st.Size())); err == nil {
-		at = append(at, int64(g.SuperblockCopyLBA())*core.BlockSize)
-	}
-	blank = true
-	b := make([]byte, core.BlockSize)
-	for _, off := range at {
-		n, err := f.ReadAt(b, off)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return false, false, err
-		}
-		if _, err := disklog.DecodeSuperblock(b[:n]); err == nil {
-			held = true
-		}
-		if slices.ContainsFunc(b[:n], func(c byte) bool { return c != 0 }) {
-			blank = false
-		}
-	}
-	return blank, held, nil
-}
-
 // Run runs the loop until Stop or the host stops for good, which it returns.
 func (p *ctl) Run() error {
 	p.facts.serve()
@@ -441,11 +407,10 @@ func (m *ctlMachine) boot(ctx *core.Context, ev *core.Event) (*meta.CtlHost, err
 			return nil, err
 		}
 	}
-	lc := disklog.DefaultConfig()
-	lc.NoTrim, lc.MaxReplayBytes = true, cfg.MaxReplayBytes
+	lc := ctlLog(cfg.MaxReplayBytes)
 	mc := meta.Config{Raft: raftshard.Config{Group: cfg.Group, ID: uint64(cfg.Node), Peers: peers, Storage: st, Seed: rand.Uint64(), Timer: raftTimer,
 		Holder: lease.NewHolder(lease.DefaultConfig), Grantor: lease.NewGrantor(lease.DefaultConfig, rand.Uint64(), lease.Now(ctx))},
-		Tree: lsm.Config{MaxPiece: 64 << 10, StepBytes: int(lc.CompactionStepBytes), Pages: m.p.pages}, Release: release}
+		Tree: lsm.Config{MaxPiece: ctlMaxPiece, StepBytes: int(lc.CompactionStepBytes), Pages: m.p.pages}, Release: release}
 	if !cfg.Format {
 		return meta.OpenCtlHost(ctx, mc, lc, m.disk.Blocks(), &m.out)
 	}

@@ -16,12 +16,12 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | --- | --- | --- |
 | `-admin` |  | the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none |
 | `-disk` |  | the file the group's log lives in |
-| `-disk-bytes` | `1073741824` | the size of the disk file -format creates |
+| `-disk-bytes` | `1073741824` | the size of the disk file -format creates, 512 MiB or more |
 | `-format` |  | create the disk file and format it, as at a voter's first start; a file already holding a log is opened, one whose superblocks were never written made again, any other refused |
 | `-group` | `1` | the control-plane group's ID |
 | `-join` |  | with -format, make the log with no configuration, as a voter `rock-solid meta replace-voter` added to a running group, whose leader brings it in |
 | `-listen` |  | the address to take connections on (default: this voter's address in -voters) |
-| `-max-replay-bytes` | `67108864` | the bytes of log records after the last checkpoint that begin the next, at most a quarter of the disk; a restart replays at most twice this |
+| `-max-replay-bytes` | `67108864` | the bytes of log records after the last checkpoint that begin the next, at most what the disk holds (111 MiB of 512 MiB, 239 MiB of 1 GiB, none under 512 MiB; a refusal names the most); a restart replays at most twice this |
 | `-memory` |  | the daemon's memory budget in MiB, which GOMEMLIMIT is held at less the slabs mapped outside the Go heap; 0 leaves GOMEMLIMIT alone |
 | `-node` |  | this voter's node ID, one of -voters |
 | `-recorder` | `/var/lib/rock-solid/recorder/<node>` | the directory the flight recorder writes its files in, <node> standing for -node; empty for none, the memory rings staying on |

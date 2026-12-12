@@ -14,8 +14,10 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 func TestParseNodeRefusesABadConfiguration(t *testing.T) {
@@ -271,14 +273,57 @@ func TestADeletedVoterExitsWithItsOwnStatus(t *testing.T) {
 	}
 }
 
-// A -max-replay-bytes above a quarter of the disk is refused: the reserve keeps room for a
-// checkpoint of up to twice it, and the records it bounds take up to twice it again.
-func TestTheMaxReplayBytesFitAQuarterOfTheDisk(t *testing.T) {
-	if err := replayFits(256<<20, 1<<30); err != nil {
-		t.Fatal(err)
+// A voter formats its disk only with a -max-replay-bytes its log has room for: a 64 MiB disk,
+// which the reserve for a merge step fills alone, is refused before the voters ask, where the
+// voter that formatted first stopped and the others waited on it for good (#71); on larger disks
+// the most that fits is taken, its reserve fits the geometry, and a block more is refused.
+func TestTheMaxReplayBytesFitTheDisk(t *testing.T) {
+	if _, err := parseCtl(strings.Fields("-node 1 -voters 1=127.0.0.1:7000 -disk d -format -disk-bytes 67108864 -max-replay-bytes 16777216")); err == nil {
+		t.Fatal("a voter on a 64 MiB disk with a 16 MiB replay window was taken; its log cannot format")
 	}
-	if err := replayFits(256<<20+1, 1<<30); err == nil {
-		t.Fatal("a max_replay_bytes above a quarter of the disk was taken")
+	if _, err := parseCtl(strings.Fields("-node 1 -voters 1=127.0.0.1:7000 -disk d -format")); err != nil {
+		t.Fatalf("the default disk and replay window: %v", err)
+	}
+	for disk, want := range map[uint64]uint64{512 << 20: 117047296, 1 << 30: 250871808} {
+		most, err := mostReplay(disk)
+		if err != nil || most != want {
+			t.Fatalf("a disk of %d bytes fits a replay window of %d, want %d: %v", disk, most, want, err)
+		}
+		if err := replayFits(most, disk); err != nil {
+			t.Fatal(err)
+		}
+		if err := replayFits(most+core.BlockSize, disk); err == nil {
+			t.Fatalf("a replay window of %d, past the most a disk of %d bytes fits, was taken", most+core.BlockSize, disk)
+		}
+		g, _ := disklog.GeometryFor(disk)
+		if _, ok := disklog.Room(ctlLog(most), g, 0); !ok {
+			t.Fatalf("a disk of %d bytes has no room for the reserve of a replay window of %d", disk, most)
+		}
+	}
+}
+
+// A -disk-bytes and -max-replay-bytes parseCtl takes at -format make a log whose largest blob holds
+// the voter's tree pieces: FormatCtlHost refuses one that does not with lsm.ErrBadConfig, the voter
+// cleared to format first exits, and its peers wait on it for good (#71).
+func TestAVoterTakenAtFormatHasRoomForItsTreesPieces(t *testing.T) {
+	for _, disk := range []uint64{128 << 20, 256 << 20, 511 << 20} {
+		const window = 16 << 20
+		if _, err := parseCtl(strings.Fields(fmt.Sprintf("-node 1 -voters 1=127.0.0.1:7000 -disk d -format -disk-bytes %d -max-replay-bytes %d", disk, window))); err != nil {
+			continue
+		}
+		g, err := disklog.GeometryFor(disk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 0)}
+		var out disklog.Output
+		l, err := disklog.Format(ctx, ctlLog(window), disklog.Superblock{LogID: 1, Geometry: g}, 1, &out)
+		if err != nil {
+			t.Fatalf("a disk of %d bytes was taken with a window of %d; its log refuses: %v", disk, window, err)
+		}
+		if l.MaxBlobBytes() < ctlMaxPiece {
+			t.Errorf("a disk of %d bytes was taken with a window of %d; its log's largest blob is %d bytes, under the voter tree's pieces, so FormatCtlHost refuses it", disk, window, l.MaxBlobBytes())
+		}
 	}
 }
 

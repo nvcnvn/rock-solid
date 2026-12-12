@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -298,10 +299,10 @@ func parseCtl(args []string) (ctlConfig, error) {
 	fs.StringVar(&cfg.Disk, "disk", "", "the file the group's log lives in")
 	fs.BoolVar(&cfg.Format, "format", false, "create the disk file and format it, as at a voter's first start; a file already holding a log is opened, one whose superblocks were never written made again, any other refused")
 	fs.BoolVar(&cfg.Join, "join", false, "with -format, make the log with no configuration, as a voter `rock-solid meta replace-voter` added to a running group, whose leader brings it in")
-	fs.Int64Var(&cfg.DiskBytes, "disk-bytes", 1<<30, "the size of the disk file -format creates")
+	fs.Int64Var(&cfg.DiskBytes, "disk-bytes", 1<<30, "the size of the disk file -format creates, 512 MiB or more")
 	fs.Int64Var(&cfg.Memory, "memory", 0, "the daemon's memory budget in MiB, which GOMEMLIMIT is held at less the slabs mapped outside the Go heap; 0 leaves GOMEMLIMIT alone")
 	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none")
-	fs.Uint64Var(&cfg.MaxReplayBytes, "max-replay-bytes", disklog.DefaultConfig().MaxReplayBytes, "the bytes of log records after the last checkpoint that begin the next, at most a quarter of the disk; a restart replays at most twice this")
+	fs.Uint64Var(&cfg.MaxReplayBytes, "max-replay-bytes", disklog.DefaultConfig().MaxReplayBytes, "the bytes of log records after the last checkpoint that begin the next, at most what the disk holds (111 MiB of 512 MiB, 239 MiB of 1 GiB, none under 512 MiB; a refusal names the most); a restart replays at most twice this")
 	cfg.Recorder.flags(fs)
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
@@ -342,6 +343,9 @@ func parseCtl(args []string) (ctlConfig, error) {
 		}
 		cfg.Listen = ap
 	}
+	if _, held, _ := superblocks(cfg.Disk); cfg.Format && !held {
+		return cfg, replayFits(cfg.MaxReplayBytes, uint64(cfg.DiskBytes))
+	}
 	return cfg, nil
 }
 
@@ -366,13 +370,84 @@ func flagsOf(fs *flag.FlagSet) []ops.Flag {
 	return fl
 }
 
-// replayFits refuses a max_replay_bytes above a quarter of a disk of diskBytes: the log's reserve
-// keeps room for a checkpoint of up to twice it, and the records it bounds take up to twice it again.
+// ctlMaxPiece is the largest piece of a voter's tree, which its log's largest blob must hold.
+const ctlMaxPiece = 64 << 10
+
+// ctlLog is the log settings of a voter whose -max-replay-bytes is maxReplayBytes.
+func ctlLog(maxReplayBytes uint64) disklog.Config {
+	lc := disklog.DefaultConfig()
+	lc.NoTrim, lc.MaxReplayBytes = true, maxReplayBytes
+	return lc
+}
+
+// replayFits refuses a -max-replay-bytes above mostReplay's for a disk of diskBytes.
 func replayFits(maxReplayBytes, diskBytes uint64) error {
-	if maxReplayBytes > diskBytes/4 {
-		return fmt.Errorf("-max-replay-bytes %d is above a quarter of the disk's %d bytes", maxReplayBytes, diskBytes)
+	most, err := mostReplay(diskBytes)
+	switch {
+	case err != nil:
+		return err
+	case most == 0:
+		least := sort.Search(1<<20, func(mib int) bool { m, err := mostReplay(uint64(mib) << 20); return err == nil && m != 0 })
+		return fmt.Errorf("-disk-bytes %d is too small for a voter's log: it needs %d MiB or more", diskBytes, least)
+	case maxReplayBytes == 0 || maxReplayBytes > most:
+		return fmt.Errorf("-max-replay-bytes %d does not fit a disk of %d bytes: at most %d does", maxReplayBytes, diskBytes, most)
 	}
 	return nil
+}
+
+// mostReplay is the largest max_replay_bytes, in whole blocks, whose voter log a disk of diskBytes
+// has room for: outside the reserve, sized for a checkpoint of up to twice it and the merge steps,
+// the log fills up to two replay windows and its lanes' open segments with nothing a cleaner frees.
+// It is 0 when the disk's segments are too small for a blob of the voter tree's largest piece.
+func mostReplay(diskBytes uint64) (uint64, error) {
+	g, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		return 0, fmt.Errorf("-disk-bytes %d: %w", diskBytes, err)
+	}
+	if disklog.MaxBlobFor(ctlLog(0), g) < ctlMaxPiece {
+		return 0, nil
+	}
+	fits := func(r uint64) bool {
+		lc := ctlLog(r)
+		workers, _ := disklog.MergeWorkers(lc.MergeWorkers)
+		reserve := uint64(disklog.ReserveSegments(r, lc.CompactionStepBytes, workers, g.SegmentBlocks))
+		return reserve+disklog.RoomSegments(r, g.SegmentBlocks) < uint64(g.SegmentCount)-1
+	}
+	blocks := sort.Search(int(diskBytes/core.BlockSize), func(b int) bool { return !fits(uint64(b+1) * core.BlockSize) })
+	return uint64(blocks) * core.BlockSize, nil
+}
+
+// superblocks reports whether block 0 of the file and the superblock copy its size places both
+// read as zeros or lie past its end, and whether either holds a superblock.
+func superblocks(path string) (blank, held bool, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, false, err
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return false, false, err
+	}
+	at := []int64{0}
+	if g, err := disklog.GeometryFor(uint64(st.Size())); err == nil {
+		at = append(at, int64(g.SuperblockCopyLBA())*core.BlockSize)
+	}
+	blank = true
+	b := make([]byte, core.BlockSize)
+	for _, off := range at {
+		n, err := f.ReadAt(b, off)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return false, false, err
+		}
+		if _, err := disklog.DecodeSuperblock(b[:n]); err == nil {
+			held = true
+		}
+		if slices.ContainsFunc(b[:n], func(c byte) bool { return c != 0 }) {
+			blank = false
+		}
+	}
+	return blank, held, nil
 }
 
 // daemonNodes bounds every daemon's node ID; the command line draws its own above it, so it never

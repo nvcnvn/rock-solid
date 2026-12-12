@@ -406,7 +406,7 @@ func TestCtlFormatRefusesOtherData(t *testing.T) {
 	}
 }
 
-// A voter's -max-replay-bytes is held to a quarter of its log's formatted size, not its file's:
+// A voter's -max-replay-bytes is held to what its log's formatted size fits, not its file's:
 // a file grown since its format holds no more log, so a restart on it with a bound only the
 // larger file would fit is refused.
 func TestTheMaxReplayBytesFitTheLogAFileWasFormattedWith(t *testing.T) {
@@ -422,8 +422,46 @@ func TestTheMaxReplayBytesFitTheLogAFileWasFormattedWith(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Format, cfg.MaxReplayBytes = false, 160<<20
-	if err := runCtlUntil(t, cfg, ctlLeads); err == nil || !strings.Contains(err.Error(), "above a quarter") {
+	if err := runCtlUntil(t, cfg, ctlLeads); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("does not fit a disk of %d bytes", 512<<20)) {
 		t.Fatalf("a restart whose bound fits the grown file but not its log gave %v", err)
+	}
+}
+
+// A voter on a disk under 512 MiB is refused at -format, before it asks, as its log's segments
+// hold no blob of its tree's largest piece and FormatCtlHost would refuse it, as #71's first voter
+// was; on 512 MiB the same flags make a voter that leads.
+func TestAVoterTheFormatFlagsTakeLeads(t *testing.T) {
+	t.Parallel()
+	disk := filepath.Join(testDir(t), "ctl-format-flags")
+	t.Cleanup(func() { _ = os.Remove(disk) })
+	flags := func(size int) string {
+		return fmt.Sprintf("-node 1 -voters 1=127.0.0.1:0 -disk %s -format -disk-bytes %d -max-replay-bytes %d", disk, size, 16<<20)
+	}
+	if _, err := parseCtl(strings.Fields(flags(256 << 20))); err == nil {
+		t.Fatal("a voter on a 256 MiB disk was taken at -format; its log refuses the tree's pieces")
+	}
+	cfg, err := parseCtl(strings.Fields(flags(512 << 20)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runCtlUntil(t, cfg, ctlLeads); err != nil {
+		t.Fatalf("flags parseCtl took at -format failed the format: %v", err)
+	}
+}
+
+// A restart with -format on a file that already holds a log is judged by that log, which the
+// open-time check reads, not by -disk-bytes, which createDisk ignores for a held file.
+func TestARestartWithFormatOnAHeldLogIgnoresDiskBytes(t *testing.T) {
+	t.Parallel()
+	disk := filepath.Join(testDir(t), "ctl-held-1g")
+	t.Cleanup(func() { _ = os.Remove(disk) })
+	local := netip.MustParseAddrPort("127.0.0.1:0")
+	cfg := ctlConfig{Node: 1, Voters: []voter{{1, local}}, Group: ctlGroup, Listen: local, Disk: disk, Format: true, DiskBytes: 1 << 30, MaxReplayBytes: 200 << 20}
+	if err := runCtlUntil(t, cfg, ctlLeads); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseCtl(strings.Fields(fmt.Sprintf("-node 1 -voters 1=127.0.0.1:0 -disk %s -format -disk-bytes %d -max-replay-bytes %d", disk, 512<<20, 200<<20))); err != nil {
+		t.Fatalf("a restart on a held 1 GiB log whose window fits it was refused for a -disk-bytes that does nothing: %v", err)
 	}
 }
 
