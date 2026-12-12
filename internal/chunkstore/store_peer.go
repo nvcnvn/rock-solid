@@ -43,7 +43,7 @@ func (s *Store) PeerState(pool core.PoolID, pg, pgs uint32, dst []ChunkPeer) ([]
 			dst = s.peerGated(dst, n, cs)
 		}
 	}
-	return s.peerDoubt(dst, n, pool, pg, pgs), s.ix.Decided(pool, pg, pgs), nil
+	return s.peerDoubt(dst, n, pool, pg, pgs), s.Decided(pool, pg, pgs), nil
 }
 
 // peerGated folds chunk cs's gated writes and punches into its report among dst[from:], adding
@@ -326,8 +326,18 @@ func (s *Store) noteLost(ev *disklog.Event) {
 func (s *Store) LostLSN() uint64 { return s.lost.lsn }
 
 // LostPG reports whether the store answers peering of PG pg of pool's pgs PGs as lost: a replay
-// passed a lost record, and the store has persisted no decision of the PG since.
-func (s *Store) LostPG(pool core.PoolID, pg, pgs uint32) bool { return s.ix.LostPG(pool, pg, pgs) }
+// passed a lost record, and the store has persisted no decision of the PG since; false while it does not serve.
+func (s *Store) LostPG(pool core.PoolID, pg, pgs uint32) bool {
+	return s.unavailable() == nil && s.ix.LostPG(pool, pg, pgs)
+}
+
+// Decided is the newest interval whose decision the store persisted for PG pg of pool's pgs PGs: 0 for none, and while it does not serve.
+func (s *Store) Decided(pool core.PoolID, pg, pgs uint32) uint32 {
+	if s.unavailable() != nil {
+		return 0
+	}
+	return s.ix.Decided(pool, pg, pgs)
+}
 
 // doubted keeps the chunk writes replay dropped as a torn tail, as items of their versions, but for those of an
 // interval before the newest decision the disk persisted for their PG: written after that marker, such a write is a

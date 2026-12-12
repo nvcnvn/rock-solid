@@ -103,9 +103,9 @@ func (s *Store) watchRuns(now core.Tick, merged bool) {
 }
 
 // IndexOver is the most runs its index keeps and how long it has held more than that with no step
-// of its merges installed, 0 while it holds no more.
+// of its merges installed, 0 while it holds no more; both 0 while the store does not serve.
 func (s *Store) IndexOver(now core.Tick) (most int, age core.Tick) {
-	if s.ix == nil {
+	if s.unavailable() != nil {
 		return 0, 0
 	}
 	if s.overAt != 0 {

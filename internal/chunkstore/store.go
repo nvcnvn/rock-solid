@@ -1548,7 +1548,7 @@ func (s *Store) Cancel(ctx *core.Context, pool core.PoolID, c core.ChunkID, id u
 
 // Overwrites reports whether a write of bytes [off, off+n) of chunk c of pool at snapshot epoch epoch adds no live data: every block it covers is in the chunk's live map, written after the chunk's latest freeze, and it needs no new freeze. It looks up the index once per run of blocks.
 func (s *Store) Overwrites(pool core.PoolID, c core.ChunkID, off, n uint32, epoch uint64) bool {
-	if s.ix == nil || !validRange(off, n) {
+	if s.unavailable() != nil || !validRange(off, n) {
 		return false
 	}
 	ch, ok := s.ix.Chunk(pool, c)

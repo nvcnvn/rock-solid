@@ -121,8 +121,11 @@ func (s *Store) RepairStats() RepairStats {
 // Unrepaired is the blocks a fetch found bad here and no member could give, in the order found,
 // while the map it was found in stores each where and at the version it was found: a repair, a write, a punch
 // or a delete of the chunk clears one, and a restart all, which the scrub's next pass finds again.
-// The caller does not keep it.
+// The caller does not keep it. While the store does not serve it is the list as it stood, unchecked.
 func (s *Store) Unrepaired() []UnrepairedBlock {
+	if s.unavailable() != nil {
+		return s.rep.lost
+	}
 	s.rep.lost = slices.DeleteFunc(s.rep.lost, func(u UnrepairedBlock) bool {
 		e, _ := s.ix.lookup(u.Pool, u.Chunk, u.Map, u.Block)
 		return e.Version != u.Version || e.BlockLBA(u.Block) != u.LBA

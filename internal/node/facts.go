@@ -227,7 +227,7 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 				var mf *ops.Member
 				dst, mf = grow(dst)
 				*mf = ops.Member{Disk: disk, Pool: uint32(p.ID), PG: uint32(i), Interval: e.Interval, Role: "member",
-					InFlight: gated[i], Decided: r.Store().Index().Decided(p.ID, uint32(i), pgs), Activated: e.Activated,
+					InFlight: gated[i], Decided: r.Store().Decided(p.ID, uint32(i), pgs), Activated: e.Activated,
 					PeerWaits: mf.PeerWaits[:0], Lacks: mf.Lacks[:0], OldestWriteWaits: mf.OldestWriteWaits[:0]}
 				if m.Leaving {
 					mf.Role = "leaving"
