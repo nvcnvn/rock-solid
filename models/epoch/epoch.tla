@@ -2172,6 +2172,10 @@ CeilPerMille(a, b) ==
         r3 == 10 * (r2 % b)
     IN 1000 * (a \div b) + 100 * (r1 \div b) + 10 * (r2 \div b) + Ceil(r3, b)
 
+\* a * k > 1000 * b, as Ceil(a * k, 1000) > b, without forming either
+\* product: a step check across 21 s of readings would overflow them.
+OverPerMille(a, k, b) == (a \div 1000) * k + Ceil((a % 1000) * k, 1000) > b
+
 \* The bound on the grantor's raw rate over the holder's, from the window's
 \* first grant and this one, per mille, rounded up.
 Bound(x, s, gx) ==
@@ -2190,8 +2194,8 @@ Margin(B) ==
 Trips(x, gx, r) ==
     /\ x.lg
     /\ x.a \/ Bug("CheckBeforeBound")
-    /\ IF Bug("StepHalfDrift") THEN 1000 * (gx - x.ag) > (1000 + Drift \div 2) * (r - x.as)
-       ELSE (gx - x.ag) * (1000 - x.am) > 1000 * (r - x.as)
+    /\ IF Bug("StepHalfDrift") THEN OverPerMille(x.as - r, 1000 + Drift \div 2, x.ag - gx)
+       ELSE OverPerMille(gx - x.ag, 1000 - x.am, r - x.as)
 
 \* A window restarts at a new run ID, which every process start and reboot
 \* draws, or a raw reading below the last.
