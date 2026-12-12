@@ -105,7 +105,7 @@ func (d *Device) purgeClient(ctx *core.Context, slot int, p *meta.PurgePunch) *p
 // leases reports whether pc's replica still leads in pc's term under its lease, so pc may send.
 func (d *Device) leases(ctx *core.Context, pc *purgeClient) bool {
 	a := d.Meta(pc.group)
-	if a == nil || d.closed(pc.slot) || d.running(pc.slot) == nil || d.metas[pc.slot] != a {
+	if a == nil || a.Err() != nil || d.closed(pc.slot) || d.running(pc.slot) == nil || d.metas[pc.slot] != a {
 		return false
 	}
 	r := a.Shard().Raft()

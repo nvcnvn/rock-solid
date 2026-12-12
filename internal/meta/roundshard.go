@@ -157,17 +157,26 @@ func (a *RoundShard) writeSnapName() {
 	a.l.Mark(a.id)
 }
 
+// fail stops the replica for good with err; a started one halts, so it serves no lease read.
 func (a *RoundShard) fail(err error) {
 	if err != nil && a.err == nil {
 		a.err = err
+		if a.shard != nil {
+			a.shard.raft.Halt()
+		}
 	}
 }
 
 // OnEvent hands the replica a timer or a message of its group; a replica not yet started, or
 // stopped, takes none, though one not started is marked again for a boot round its pool had no
-// buffers for. While full it drops a Raft append, which its leader sends again.
+// buffers for, and one stopped answers an ask about it as gone, its node still renewing its
+// followers' grants. While full it drops a Raft append, which its leader sends again.
 func (a *RoundShard) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
 	if a.shard == nil || a.err != nil || ev.Kind == core.EvNetRecv && a.rs.Full() && raftshard.Appends(ctx.Pool, &ev.Msg) {
+		var gone core.Action
+		if _, id, ok := raftshard.Asked(&ev.Msg); a.err != nil && ev.Kind == core.EvNetRecv && ok && id == a.ReplicaID() && raftshard.Gone(&ev.Msg, ev.Peer, &gone) {
+			out = append(out, gone)
+		}
 		if ev.Kind == core.EvNetRecv {
 			free(ctx, &ev.Msg)
 		}

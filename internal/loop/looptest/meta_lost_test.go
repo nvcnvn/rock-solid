@@ -11,6 +11,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/raftshard"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -197,4 +198,44 @@ func raftRecords(sh *metaShards) []raftRecord {
 	}
 	slices.SortFunc(rs, func(a, b raftRecord) int { return int(a.lsn) - int(b.lsn) })
 	return rs
+}
+
+// A metadata leader whose disk fails (a round answered with an error) stops for good while its
+// node keeps renewing its followers' grants: it ends its lease, and answers an ask about it as
+// gone, so a follower supporting it elects another leader rather than stall its group. The node
+// routes an ask naming a replica it holds to that replica (node.Device), so the replica answers.
+func TestAFailedLeaderAnswersAnAskAboutItGone(t *testing.T) {
+	sh := newMetaShards(t, shardReplay(), 1)
+	sh.tick()
+	rep := sh.reps[1]
+	ctx := sh.loops[1].Context()
+	sh.sd.D.Inject(sim.Fault{Effect: sim.FailIO, When: sim.OnKind(core.ActDiskWrite)})
+	sh.propose(1, 1, 10)
+	sh.r.Settle()
+	if rep.a.Err() == nil {
+		t.Fatal("the replica's round did not fail")
+	}
+	if rep.a.Shard().Raft().LeaseRead(ctx) {
+		t.Fatal("the failed replica serves lease reads")
+	}
+	body := binary.LittleEndian.AppendUint64([]byte{core.ProtoGroup}, rep.group)
+	body = append(body, 5)
+	for _, v := range []uint64{rep.a.ReplicaID() + 1, rep.a.ReplicaID(), 0, 0, 0} {
+		body = binary.LittleEndian.AppendUint64(body, v)
+	}
+	var msg core.Msg
+	if err := msg.SetInline(body); err != nil {
+		t.Fatal(err)
+	}
+	if _, id, ok := raftshard.Asked(&msg); !ok || id != rep.a.ReplicaID() {
+		t.Fatal("not an ask about the replica")
+	}
+	asker := core.NodeID{Node: 77}
+	acts := rep.a.OnEvent(ctx, &core.Event{Kind: core.EvNetRecv, Peer: asker, Msg: msg}, nil)
+	for _, a := range acts {
+		if a.Kind == core.ActNetSend && a.Peer == asker {
+			return
+		}
+	}
+	t.Fatalf("the failed replica (%v) left an ask about it unanswered: %d actions", rep.a.Err(), len(acts))
 }
