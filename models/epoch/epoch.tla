@@ -2163,12 +2163,21 @@ Urgent ==
           \/ HbDue(g, h) /\ Running(g)
        \/ rw[h] /\ Running(h) /\ WaitOver(h)
 
+\* Ceil(1000 * a, b) by long division, one decimal digit at a time: TLC's
+\* integers are 32-bit, and 1000 * a overflows once a window spans 21 s of
+\* readings, where no product here passes 11 * b (32 minutes).
+CeilPerMille(a, b) ==
+    LET r1 == 10 * (a % b)
+        r2 == 10 * (r1 % b)
+        r3 == 10 * (r2 % b)
+    IN 1000 * (a \div b) + 100 * (r1 \div b) + 10 * (r2 \div b) + Ceil(r3, b)
+
 \* The bound on the grantor's raw rate over the holder's, from the window's
 \* first grant and this one, per mille, rounded up.
 Bound(x, s, gx) ==
     IF s - x.w1r <= 0 THEN x.B
     ELSE IF gx - x.w1g <= 0 THEN 1
-    ELSE Ceil(1000 * (gx - x.w1g), s - x.w1r)
+    ELSE CeilPerMille(gx - x.w1g, s - x.w1r)
 
 Margin(B) ==
     IF Bug("MarginExact") THEN Max({Drift, 1000 - 1000000 \div B})
