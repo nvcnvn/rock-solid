@@ -54,8 +54,10 @@ type lockRun struct {
 	plant    plants
 	// orderErr is the first grant invLockOrder found too early.
 	orderErr error
-	// trace is the run's last events, which a failure shows.
-	trace []string
+	// tape records the run's requests, answers and faults, by owner and node, for the steps a
+	// failure names; sessions is the node that took each session.
+	tape     *sim.Tape
+	sessions map[uint64]int
 	// late are dead daemons' Txns still in flight.
 	late []lateTxn
 	// calls are the owners' requests waiting on an answer, opened at the step they wait at.
@@ -81,7 +83,8 @@ type lockNode struct {
 // runOwner is a process's lock owner: the mode it relies on of bytes 0 and 1, from its lock's
 // answer until it asks to weaken it, whether it relies on a lock its node's session left, until it unlocks or closes,
 // and the request it waits on, Unique 0 for none, interrupted once intr. A flock owner is an open
-// file, fh, 0 until its OPEN is answered.
+// file, fh, 0 until its OPEN is answered. free is the run's last step it relied on no lock and
+// waited on nothing.
 type runOwner struct {
 	node    int
 	id      uint64
@@ -91,6 +94,7 @@ type runOwner struct {
 	intr    bool
 	flock   bool
 	fh      uint64
+	free    core.Tick
 }
 
 func (o *runOwner) holds() bool { return o.modes != [2]byte{} }
@@ -144,18 +148,23 @@ func newLockRun(t *testing.T, seed uint64, p plants) *lockRun {
 		n.h.held, n.h.replies = true, nil
 		n.hs, n.ls = n.h.m.Handles(nil), n.h.m.Locks(nil)
 	}
-	r.inv.Dump(func(b []byte) []byte { return append(b, strings.Join(r.trace, "\n")...) })
+	r.tape, r.sessions = sim.NewTapeOn(func() core.Tick { return r.steps }), map[uint64]int{7: 0, 8: 1, 9: 2}
+	if lockTapeOff {
+		r.tape = nil
+	}
+	r.inv.Dump(func(b []byte) []byte {
+		if r.tape == nil {
+			return b
+		}
+		for _, st := range r.tape.Steps[max(0, len(r.tape.Steps)-80):] {
+			b = fmt.Appendf(b, "%s\n", st.What)
+		}
+		return b
+	})
 	r.inv.Register(invLockHolder, r.oneHolder)
 	r.inv.Register(invLockOrder, func() error { return r.orderErr })
 	r.inv.Register(invLeftLock, r.leftKept)
 	return r
-}
-
-func (r *lockRun) log(format string, args ...any) {
-	if len(r.trace) == 80 {
-		r.trace = r.trace[1:]
-	}
-	r.trace = append(r.trace, fmt.Sprintf(format, args...))
 }
 
 func (r *lockRun) live(n *lockNode) bool {
@@ -179,7 +188,7 @@ func (r *lockRun) oneHolder() error {
 			}
 		}
 		if len(excl) > 1 || len(excl) == 1 && len(shared) > 0 {
-			return fmt.Errorf("owners %v hold exclusive locks of byte %d beside shared ones of %v", excl, b, shared)
+			return lockErrorf(r.ownerFacts(append(excl, shared...)...), "owners %v hold exclusive locks of byte %d beside shared ones of %v", excl, b, shared)
 		}
 	}
 	return nil
@@ -190,7 +199,7 @@ func (r *lockRun) oneHolder() error {
 func (r *lockRun) leftKept() error {
 	for _, o := range r.owners {
 		if o.left && !slices.ContainsFunc(r.nodes[o.node].h.m.leftLocks, func(l Lock) bool { return l.Owner == o.id }) {
-			return fmt.Errorf("owner %d relies on a lock of a session its node left, which the mount does not keep", o.id)
+			return lockErrorf(r.ownerFacts(o.id), "owner %d relies on a lock of a session its node left, which the mount does not keep", o.id)
 		}
 	}
 	return nil
@@ -218,7 +227,7 @@ func (r *lockRun) apply(n *lockNode, t *meta.Txn) meta.Result {
 				continue
 			}
 			if at := r.fencedAt[b.Session]; at == 0 || r.tab.Acked < at {
-				r.orderErr = fmt.Errorf("session %d took a mode %d key beside session %d's mode %d, fenced at version %d, acknowledged %d", k.Session, k.Mode, b.Session, b.Mode, at, r.tab.Acked)
+				r.orderErr = lockErrorf(r.sessionFacts(k.Session, b.Session), "session %d took a mode %d key beside session %d's mode %d, fenced at version %d, acknowledged %d", k.Session, k.Mode, b.Session, b.Mode, at, r.tab.Acked)
 			}
 		}
 	}
@@ -230,10 +239,15 @@ func (r *lockRun) runLocks() error {
 		r.steps++
 		r.step()
 		if err := r.settle(); err != nil {
-			return err
+			return r.sliced(err)
+		}
+		for _, o := range r.owners {
+			if !o.holds() && !o.left && o.pending.Unique == 0 {
+				o.free = core.Tick(r.steps)
+			}
 		}
 	}
-	return r.heal()
+	return r.sliced(r.heal())
 }
 
 func (r *lockRun) step() {
@@ -288,7 +302,7 @@ func (r *lockRun) mayCrash(n *lockNode, before []uint64) {
 	n.h.sent = slices.DeleteFunc(n.h.sent, func(s TxnSend) bool { return !slices.Contains(before, s.Token) })
 	n.h.replies = n.h.replies[:0]
 	r.crashes++
-	r.log("session %d stops before writing its state", n.h.m.cfg.Session)
+	r.note(r.nodeOf(n), 0, "session %d stops before writing its state", n.h.m.cfg.Session)
 	r.restart(n)
 }
 
@@ -301,7 +315,7 @@ func (r *lockRun) applyLate() {
 	l := r.late[i]
 	r.late = slices.Delete(r.late, i, i+1)
 	res := r.apply(l.n, l.t)
-	r.log("a dead daemon's Txn %v lands late, answered %d, keys now %+v", l.t.Ops, res.FailedCheck, lockKeys(l.n.h, r.ino))
+	r.note(r.nodeOf(l.n), 0, "a dead daemon's Txn %v lands late, answered %d, keys now %+v", l.t.Ops, res.FailedCheck, lockKeys(l.n.h, r.ino))
 }
 
 // fh is the open file o locks through: its own for a flock, its node's for an fcntl lock.
@@ -378,7 +392,7 @@ func (r *lockRun) ask(o *runOwner) {
 	}
 	n.h.unique += 2
 	req.Unique = n.h.unique
-	r.log("session %d: owner %d sends %d op %d type %d", n.h.m.cfg.Session, o.id, req.Unique, req.Opcode, req.Lock.Type)
+	r.note(r.nodeOf(n), o.id, "session %d: owner %d sends %s", n.h.m.cfg.Session, o.id, requestName(&req))
 	o.pending, o.intr = req, false
 	n.h.now++
 	n.h.m.Request(&n.h.ctx, n.h.now, &req, &n.h.out)
@@ -391,7 +405,7 @@ func (r *lockRun) interrupt(o *runOwner) {
 	}
 	o.intr = true
 	r.interrupts++
-	r.log("owner %d interrupts %d", o.id, o.pending.Unique)
+	r.note(o.node, o.id, "owner %d interrupts %s", o.id, uniqueName(o.pending.Unique))
 	r.nodes[o.node].h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: o.pending.Unique})
 }
 
@@ -415,12 +429,12 @@ func (r *lockRun) deliver(n *lockNode, poll bool) {
 		rd := h.reads[reads[i]]
 		h.reads = slices.Delete(h.reads, reads[i], reads[i]+1)
 		h.answerRead(rd)
-		r.log("session %d: read answered (poll %v)", h.m.cfg.Session, poll)
+		r.tape.Record(r.ino, 0, r.nodeOf(n), "session %d: read answered (poll %v)", h.m.cfg.Session, poll)
 	} else {
 		s := h.sent[i-len(reads)]
 		h.sent = slices.Delete(h.sent, i-len(reads), i-len(reads)+1)
 		res := r.apply(n, s.Txn)
-		r.log("session %d: Txn %v answered %d, keys now %+v", h.m.cfg.Session, s.Txn.Ops, res.FailedCheck, lockKeys(h, r.ino))
+		r.tape.Record(r.ino, 0, r.nodeOf(n), "session %d: Txn %v answered %d, keys now %+v", h.m.cfg.Session, s.Txn.Ops, res.FailedCheck, lockKeys(h, r.ino))
 		h.m.TxnDone(&h.ctx, s.Token, &res, nil, &h.out)
 	}
 	h.serve()
@@ -434,7 +448,7 @@ func (r *lockRun) fence(n *lockNode) {
 		r.tab.Version++
 		r.fencedAt[s] = r.tab.Version
 		r.fences++
-		r.log("session %d fenced at %d", s, r.tab.Version)
+		r.note(r.nodeOf(n), 0, "session %d fenced at %d", s, r.tab.Version)
 	}
 }
 
@@ -450,7 +464,8 @@ func (r *lockRun) newSession(n *lockNode) {
 			o.left, o.modes = o.left || o.holds(), [2]byte{}
 		}
 	}
-	r.log("session %d takes new session %d", n.h.m.cfg.Session, id)
+	r.sessions[id] = r.nodeOf(n)
+	r.note(r.nodeOf(n), 0, "session %d takes new session %d", n.h.m.cfg.Session, id)
 	n.h.m.SetSession(id, &n.h.out)
 	n.h.serve()
 	n.h.held = false
@@ -477,12 +492,12 @@ func (r *lockRun) restart(n *lockNode) {
 		switch {
 		case r.rng.IntN(2) == 0:
 			r.apply(n, s.Txn)
-			r.log("session %d: Txn %v applied as its daemon stops", h.m.cfg.Session, s.Txn.Ops)
+			r.tape.Record(r.ino, 0, r.nodeOf(n), "session %d: Txn %v applied as its daemon stops", h.m.cfg.Session, s.Txn.Ops)
 		case !slices.ContainsFunc(s.Txn.Ops, func(op meta.Op) bool { return op.Kind == meta.OpPut }):
 			r.late = append(r.late, lateTxn{n, s.Txn})
 		}
 	}
-	r.log("session %d restarts with locks %+v", h.m.cfg.Session, n.ls)
+	r.note(r.nodeOf(n), 0, "session %d restarts with locks %+v", h.m.cfg.Session, n.ls)
 	h.reads, h.sent = nil, nil
 	old := h.m
 	r.restarts++
@@ -501,6 +516,7 @@ func (r *lockRun) restart(n *lockNode) {
 		}
 		o.pending.Unique |= fuseproto.UniqueResend
 		r.resent++
+		r.note(r.nodeOf(n), o.id, "session %d: owner %d resends %s", h.m.cfg.Session, o.id, requestName(&o.pending))
 		h.now++
 		req := o.pending
 		h.m.Request(&h.ctx, h.now, &req, &h.out)
@@ -532,10 +548,10 @@ func (r *lockRun) settle() error {
 				return r.nodes[o.node] == n && o.pending.Unique&^fuseproto.UniqueResend == u&^fuseproto.UniqueResend
 			})
 			if i < 0 {
-				return fmt.Errorf("a reply %x to %d at session %d, which no process waits on", b, u, n.h.m.cfg.Session)
+				return lockErrorf(r.sessionFacts(n.h.m.cfg.Session), "a reply %x to %d at session %d, which no process waits on", b, u, n.h.m.cfg.Session)
 			}
 			o := r.owners[i]
-			r.log("session %d: owner %d's %d answered %d", n.h.m.cfg.Session, o.id, u, -int32(le.Uint32(b[4:])))
+			r.note(r.nodeOf(n), o.id, "session %d: owner %d's %s answered %s", n.h.m.cfg.Session, o.id, uniqueName(u), errnoName(fuseproto.Errno(-int32(le.Uint32(b[4:])))))
 			switch errno := fuseproto.Errno(-int32(le.Uint32(b[4:]))); {
 			case errno == 0 && o.pending.Opcode == fuseproto.OpOpen:
 				op, err := fuseproto.DecodeOpen(b[fuseproto.OutHeaderSize:])
@@ -558,7 +574,7 @@ func (r *lockRun) settle() error {
 				r.deadlocks++
 			case errno == 0, errno == EAGAIN, errno == EINTR, errno == EIO:
 			default:
-				return fmt.Errorf("owner %d's request %+v failed with errno %d", o.id, o.pending, errno)
+				return lockErrorf(r.ownerFacts(o.id), "owner %d's request %+v failed with errno %d", o.id, o.pending, errno)
 			}
 			r.calls.Answer(o.call())
 			o.pending, o.intr = fuseproto.Request{}, false
@@ -614,12 +630,16 @@ func (r *lockRun) heal() error {
 		if quiet {
 			for _, n := range r.nodes {
 				if len(n.h.m.leftLocks) > 0 {
-					return fmt.Errorf("session %d keeps left locks %+v that no process relies on\n%s", n.h.m.cfg.Session, n.h.m.leftLocks, strings.Join(r.trace, "\n"))
+					var owners []uint64
+					for _, l := range n.h.m.leftLocks {
+						owners = append(owners, l.Owner)
+					}
+					return lockErrorf(r.ownerFacts(owners...), "session %d keeps left locks %+v that no process relies on", n.h.m.cfg.Session, n.h.m.leftLocks)
 				}
 			}
 			for _, k := range lockKeys(r.nodes[0].h, r.ino) {
 				if slices.ContainsFunc(r.nodes, func(n *lockNode) bool { return n.h.m.cfg.Session == k.Session }) {
-					return fmt.Errorf("session %d's key of mode %d %s\n%s", k.Session, k.Mode, keyLeft, strings.Join(r.trace, "\n"))
+					return lockErrorf(r.keyFacts(k.Session, k.Mode), "session %d's key of mode %d %s", k.Session, k.Mode, keyLeft)
 				}
 			}
 			return r.calls.Unanswered(r.steps)
