@@ -2234,13 +2234,6 @@ func (s *Store) mapItem(it *item) {
 	s.reportLive()
 }
 
-// piecesDead hands the log the run pieces the index no longer names.
-func (s *Store) piecesDead(refs []disklog.BlobRef) {
-	if err := s.log.PiecesDead(refs); err != nil {
-		panic("chunkstore: the log does not hold a piece the index wrote: " + err.Error())
-	}
-}
-
 // replayPoint is the newest LSN every record up to which the index holds: the durable LSN, or
 // short of the oldest durable item the index has not mapped yet.
 func (s *Store) replayPoint() uint64 {

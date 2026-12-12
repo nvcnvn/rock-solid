@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -314,4 +315,83 @@ func TestReplayingCopiesAsWritesBreaksReplay(t *testing.T) {
 		return
 	}
 	t.Fatal("50 seeds replayed copies as writes and no recovery broke an invariant")
+}
+
+// Issue #125, seeds 3906 and 536870915378 of TestCleanerSurvivesCrashes: on the small disk filled
+// with single-block writes until three segments are free outside the reserve, no segment passes
+// the net-gain guard and the cleaner rests. A 45-block overwrite of chunk 10 writes its first
+// records, which become durable, and its last finds no room; with no victim the store fails it
+// with NoSpace, and only then do its durable records map, so the filler blocks they overwrite
+// stop counting live and their segments pass the guard, with the durable LSN where it was. The
+// next write waiting for room gets it from the cleaner rather than failing with NoSpace.
+func TestBlocksAFailedWriteOverwroteWakeTheCleaner(t *testing.T) {
+	t.Parallel()
+	h := newHarnessOn(t, cleanConfig(), cleanGeo)
+	h.merging = true
+	log := h.s.Log()
+	h.sync(h.write(chunk(1), 0, fill(48*core.BlockSize, 1), 0))
+	for i := 0; log.FreeOutsideReserve() > 3; i++ {
+		h.sync(h.write(chunk(uint32(10+i/64)), uint32(i%64)*core.BlockSize, fill(core.BlockSize, byte(i)), 0))
+	}
+	h.merging = false
+	id := h.write(chunk(10), 0, fill(45*core.BlockSize, 1), 0)
+	for _, ok := h.replies[id]; !ok; _, ok = h.replies[id] {
+		if !h.step() {
+			t.Fatal("the overwrite was never answered")
+		}
+	}
+	if err := h.reply(id).Err; !errors.Is(err, disklog.ErrNoSpace) {
+		t.Fatalf("the overwrite got %v, want NoSpace once its last record finds no room", err)
+	}
+	id = h.write(chunk(2), 0, fill(8*core.BlockSize, 2), 0)
+	h.settle()
+	if err := h.reply(id).Err; err != nil {
+		t.Fatalf("a write waiting for room failed with %v while the cleaner had victims", err)
+	}
+}
+
+// Review of #125: at a reserve of one segment, below the formula's, the cleaner runs only once
+// writes wait for room. A pass whose copies find no segment free fails them and frees nothing,
+// while overwrites mapped during it left three other segments with nothing live. The pass's end
+// rests the cleaner at the durable LSN, over the wake those dying blocks gave it, so the next
+// write waiting for room fails with NoSpace though freeing the empty segments copies nothing.
+func TestBlocksDyingDuringAPassThatFreesNothingWakeTheCleaner(t *testing.T) {
+	t.Parallel()
+	cfg := cleanConfig()
+	cfg.Log.Reserve, cfg.CleanFree = 1, -1
+	h := newHarnessOn(t, cfg, cleanGeo)
+	r := core.NewRand(1)
+	for i := range 700 {
+		n := 1 + int(r.Below(48))
+		if r.Below(3) == 0 {
+			n = 1
+		}
+		c := chunk(uint32(10 + r.Below(6)))
+		off := uint32(r.Below(uint64(64-min(n, 63)))) * core.BlockSize
+		h.write(c, off, fill(n*core.BlockSize, byte(i)), 0)
+		h.settle()
+	}
+}
+
+// With two passes running, the one that finds no victim rests the cleaner while the other still
+// runs: a segment it passed over holds 7 live blocks, whose copies with their headers need more
+// than the 10 blocks its lane can reach. The other pass then frees a segment, so the copies fit, at the same
+// durable LSN and open sequence, and no block dies. A write waiting for room must not fail with
+// NoSpace while that segment is a victim.
+func TestASegmentAnotherPassFreesWakesTheCleaner(t *testing.T) {
+	t.Parallel()
+	cfg := cleanConfig()
+	cfg.Log.Reserve = 1
+	h := newHarnessOn(t, cfg, cleanGeo)
+	r := core.NewRand(40)
+	for i := range 700 {
+		n := 1 + int(r.Below(48))
+		if r.Below(3) == 0 {
+			n = 1
+		}
+		c := chunk(uint32(10 + r.Below(6)))
+		off := uint32(r.Below(uint64(64-min(n, 63)))) * core.BlockSize
+		h.write(c, off, fill(n*core.BlockSize, byte(i)), 0)
+		h.settle()
+	}
 }

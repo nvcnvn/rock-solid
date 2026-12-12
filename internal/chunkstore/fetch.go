@@ -93,7 +93,8 @@ func (s *Store) keep(ctx *core.Context, f *fetch) {
 	copy(ctx.Pool.Bytes(s.hdrBuf)[k*core.BlockSize:][:core.BlockSize], ctx.Pool.Bytes(f.hdr))
 }
 
-// free frees log segment seg and drops the record headers kept from it, which its next records overwrite.
+// free frees log segment seg and drops the record headers kept from it, which its next records
+// overwrite, waking a resting cleaner: the room freed can fit a victim's copies.
 func (s *Store) free(ctx *core.Context, seg uint32) error {
 	if s.replayRemaps(seg) {
 		return disklog.ErrNotCleanable
@@ -101,6 +102,7 @@ func (s *Store) free(ctx *core.Context, seg uint32) error {
 	if err := s.log.Free(ctx, seg, &s.lout); err != nil {
 		return err
 	}
+	s.cl.wakes++
 	n := core.LBA(s.sb.SegmentBlocks)
 	for k, lba := range s.hdrs {
 		if uint32(lba/n) == seg {

@@ -95,7 +95,9 @@ type cleanPass struct {
 	victims []uint32
 	cur     int
 	freed   int
-	job     cleanJob
+	// wakesAt is the cleaner's wakes when the pass began, own those its copies caused.
+	wakesAt, own uint64
+	job          cleanJob
 }
 
 type cleanRead struct {
@@ -139,8 +141,11 @@ type cleaner struct {
 	triedAt   uint64
 	triedSeq  uint64
 	tried     bool
-	ents      []disklog.Entry
-	candidate []victimScore
+	// wakes counts the times blocks or run pieces died or a segment was freed, any of which can
+	// make a segment a victim, and triedWakes its value the cleaner rests at.
+	wakes, triedWakes uint64
+	ents              []disklog.Entry
+	candidate         []victimScore
 	// floorSegs are the segments the last pass found cleanable but for the replay floor.
 	floorSegs []uint32
 	// victim is the first victim of the last pass begun, at victimAt, 0 for none; refused is why
@@ -206,8 +211,9 @@ func (s *Store) cleanWorkers() int {
 
 // clean starts passes while free segments outside the reserve are short of clean_free, or while
 // items wait for room, and drives the running ones, starting more as passes finish. After a pass
-// that frees nothing, as after finding no victim, it starts none until the durable LSN moves or a
-// lane opens a segment. It reports whether the cleaner has a victim: whether a pass is still running.
+// that frees nothing, as after finding no victim, it starts none until the durable LSN moves, a
+// lane opens a segment or a block dies. It reports whether the cleaner has a victim: whether a pass
+// is still running.
 func (s *Store) clean(ctx *core.Context) bool {
 	s.relogHeld(ctx)
 	before := s.cl.stats.Passes
@@ -236,7 +242,7 @@ func (s *Store) cleanRound(ctx *core.Context) bool {
 		}
 		s.cl.tried, s.cl.victim, s.cl.victimAt = false, victims[0], ctx.Now
 		s.cl.stats.Passes++
-		s.cl.passes = append(s.cl.passes, &cleanPass{victims: victims})
+		s.cl.passes = append(s.cl.passes, &cleanPass{victims: victims, wakesAt: s.cl.wakes})
 		s.cl.stats.PeakPasses = max(s.cl.stats.PeakPasses, len(s.cl.passes))
 	}
 	finished := false
@@ -244,7 +250,7 @@ func (s *Store) cleanRound(ctx *core.Context) bool {
 		p := s.cl.passes[i]
 		s.advancePass(ctx, p)
 		if p.cur == len(p.victims) {
-			if p.freed == 0 {
+			if p.freed == 0 && s.cl.wakes-p.wakesAt == p.own {
 				s.rest()
 			}
 			s.cl.passes = slices.Delete(s.cl.passes, i, i+1)
@@ -256,16 +262,19 @@ func (s *Store) cleanRound(ctx *core.Context) bool {
 	return finished
 }
 
-// rest makes the cleaner start no pass until the durable LSN moves or a lane opens a segment, which
-// closes the one it filled: either can make a segment a victim.
+// rest makes the cleaner start no pass until the durable LSN moves, a lane opens a segment, which
+// closes the one it filled, blocks or run pieces die, as when a write failed for room maps the
+// records of it already durable, or another pass frees a segment, which gives copies room: each can
+// make a segment a victim. A pass that frees nothing rests the cleaner only if no wake but its own
+// copies came while it ran.
 func (s *Store) rest() {
-	s.cl.tried, s.cl.triedAt, s.cl.triedSeq = true, s.log.DurableLSN(), s.log.NextOpenSeq()
+	s.cl.tried, s.cl.triedAt, s.cl.triedSeq, s.cl.triedWakes = true, s.log.DurableLSN(), s.log.NextOpenSeq(), s.cl.wakes
 }
 
 // cleanerIdle reports whether the cleaner starts no pass yet, having found no victim, or freed
-// nothing, since the durable LSN last moved and a lane last opened a segment.
+// nothing, since the durable LSN last moved, a lane last opened a segment and the last wake.
 func (s *Store) cleanerIdle() bool {
-	return s.cl.tried && s.cl.triedAt == s.log.DurableLSN() && s.cl.triedSeq == s.log.NextOpenSeq()
+	return s.cl.tried && s.cl.triedAt == s.log.DurableLSN() && s.cl.triedSeq == s.log.NextOpenSeq() && s.cl.triedWakes == s.cl.wakes
 }
 
 func (s *Store) isVictim(seg uint32) bool {
@@ -732,7 +741,9 @@ func (s *Store) copyResolved(t disklog.Ticket, ev *disklog.Event, i int) bool {
 	if err := s.ix.Apply(&s.apply); err != nil {
 		panic("chunkstore: the index refused the cleaner's copy: " + err.Error())
 	}
+	wakes := s.cl.wakes
 	s.reportLive()
+	c.pass.own += s.cl.wakes - wakes
 	return true
 }
 

@@ -216,10 +216,24 @@ func (s *Store) pinSlot(it *item) {
 	}
 }
 
-// reportLive hands the log's usage table the changes to record counts the index made.
+// piecesDead hands the log the run pieces the index no longer names, waking a resting cleaner.
+func (s *Store) piecesDead(refs []disklog.BlobRef) {
+	if len(refs) > 0 {
+		s.cl.wakes++
+	}
+	if err := s.log.PiecesDead(refs); err != nil {
+		panic("chunkstore: the log does not hold a piece the index wrote: " + err.Error())
+	}
+}
+
+// reportLive hands the log's usage table the changes to record counts the index made, waking a
+// resting cleaner when a count falls.
 func (s *Store) reportLive() {
 	s.changes = s.ix.TakeChanges(s.changes[:0])
 	for _, c := range s.changes {
+		if c.Delta < 0 {
+			s.cl.wakes++
+		}
 		if err := s.log.AddLive(uint32(uint64(c.Header)/uint64(s.sb.SegmentBlocks)), int(c.Delta)); err != nil {
 			panic("chunkstore: the usage table refused a record count change: " + err.Error())
 		}
