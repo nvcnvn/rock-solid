@@ -310,6 +310,22 @@ func TestRunMapsAOneSlotChangeToReplaceOnlyOnceTheOldDiskLeftThePool(t *testing.
 	}
 }
 
+// Seed 8643 of the primary-change run at min_live 1 (issue #122): a table that refills a lost disk's place and marks another
+// member up again is a refill, since the spec's Replace keeps every other mark.
+func TestRunMapsAReplaceThatAlsoMarksAMemberToRefill(t *testing.T) {
+	const pg = 7
+	recs := []trace.Record{rec(9, trace.OutTable, 1), rec(9, trace.OutEntry, pg, 1, 1, 2),
+		rec(9, trace.OutMember, pg, 1, 0, 0), rec(9, trace.OutMember, pg, 2, 1, 0), rec(9, trace.OutMember, pg, 3, 0, 0),
+		rec(9, trace.OutLost, 3),
+		rec(9, trace.OutTable, 2), rec(9, trace.OutEntry, pg, 2, 1, 2),
+		rec(9, trace.OutMember, pg, 1, 0, 0), rec(9, trace.OutMember, pg, 2, 0, 0), rec(9, trace.OutMember, pg, 4, 0, 0)}
+	g := newGen()
+	g.run(recs)
+	if len(g.plan) != 1 || !strings.Contains(g.plan[0], `"refill"`) {
+		t.Errorf("plan %q, want one refill", g.plan)
+	}
+}
+
 func TestRunMapsARepairsCopyToARepairedLine(t *testing.T) {
 	const pg, c, v = 7, 9, 1<<32 | 1
 	recs := []trace.Record{rec(9, trace.OutTable, 1), rec(9, trace.OutEntry, pg, 1, 1, 2),
