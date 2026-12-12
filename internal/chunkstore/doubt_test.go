@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -131,4 +132,149 @@ func TestAVersionInDoubtSurvivesACheckpointPastItsMark(t *testing.T) {
 		t.Fatal(h.s.Err())
 	}
 	doubt("second restart past checkpoints")
+}
+
+// Regression (#147, seed 10795 of TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup): rep3, min_live 2.
+// X is acknowledged on every member. Y, three records long, reaches every member, but no member's acknowledgement reaches
+// the primary, so its client hears nothing. The third member crashes with only Y's first record durable, its block rotted:
+// its replay holds Y in doubt over X. The primary's own last record of Y rots, and Z reaches the second member alone, as
+// the primary's own write of it fails; the primary crashes, its replay holding Y in doubt over X and Y's first records in
+// part. The next peering keeps Y, which every member holds whole, in doubt or under Z, and lists every member: the chunk is
+// unfound. The primary lists Y, of which it holds only part, as Y's primary, and holds X whole: property 19 counts it as
+// the source of every acknowledged write.
+func TestAPrimaryHoldingItsOwnVersionInPartIsTheAcknowledgedWritesSource(t *testing.T) {
+	t.Parallel()
+	r := seededSoleRun(t, 1, 3, 3)
+	c := r.c
+	watchEpochs(c, &r.a.rec)
+	ch := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, 128*core.BlockSize)))
+	c.settle()
+	r.recovery(false)
+	ms := r.members()
+	pn, bn, dn := c.node(ms[0].Disk), c.node(ms[1].Disk), c.node(ms[2].Disk)
+	x := c.newest(pn, ch)
+	y := x + 1
+	c.drop = func(n int, a *core.Action) bool {
+		return n != pn && a.Kind == core.ActNetSend && a.Peer.Node == uint32(pn) && a.Msg.Len >= headSize && Kind(a.Msg.Body[1]) == KindAck
+	}
+	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, 128*core.BlockSize))
+	for d, last := durableWrites(c.reps[dn].Store(), ch, y); len(d) == 0 || last; d, last = durableWrites(c.reps[dn].Store(), ch, y) {
+		if !c.step() {
+			t.Fatal("the third member never held Y in part")
+		}
+	}
+	d, _ := durableWrites(c.reps[dn].Store(), ch, y)
+	c.rotRecord(dn, d[0])
+	c.s.Crash(uint32(dn), func(int, int, core.LBA) bool { return false })
+	for d, last := durableWrites(c.reps[pn].Store(), ch, y); !last || c.listed(bn, ch).Whole != y; d, last = durableWrites(c.reps[pn].Store(), ch, y) {
+		if !c.step() {
+			t.Fatalf("the primary never logged Y (%d records) or the second member never held it", len(d))
+		}
+	}
+	p, _ := durableWrites(c.reps[pn].Store(), ch, y)
+	c.rotRecord(pn, p[len(p)-1])
+	c.s.Node(uint32(pn)).Disk(0).Inject(sim.Fault{Effect: sim.FailIO, When: sim.Once(sim.OnKind(core.ActDiskWrite))})
+	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x33}, core.BlockSize))
+	for c.listed(bn, ch).Whole == y {
+		if !c.step() {
+			t.Fatal("the second member never held Z")
+		}
+	}
+	c.s.Crash(uint32(pn), func(int, int, core.LBA) bool { return false })
+	c.drop = nil
+	c.s.Restart(uint32(pn))
+	if !c.s.Node(uint32(dn)).Up() {
+		c.s.Restart(uint32(dn))
+	}
+	r.tick(10_000_000)
+	if l := c.listed(pn, ch); l.Whole != x || l.Version != y || l.Listed != y {
+		t.Fatalf("primary %+v: the shape needs it listing Y, holding X whole and Y in part", l)
+	}
+	if l, m := c.listed(bn, ch), c.listed(dn, ch); l.Whole <= y || l.Listed != y || m.Whole != x || m.Listed != y {
+		t.Fatalf("members %+v, %+v: the shape needs both listing Y, the second holding Z, the third X", l, m)
+	}
+	if n, _ := c.reps[pn].Unfound(pg0); n != 1 {
+		t.Fatalf("the primary counts %d chunks unfound: the shape needs Y unfound", n)
+	}
+}
+
+// durableWrites are the durable data records of version v of ch that s has not mapped yet, and whether its last is among them.
+func durableWrites(s *Store, ch core.ChunkID, v uint64) (its []item, last bool) {
+	ci, ok := s.chunkOf[PoolChunk{testPool, ch}]
+	if !ok {
+		return nil, false
+	}
+	for _, oi := range s.chunks[ci].pending {
+		if o := &s.ops[oi]; o.version == v {
+			for _, it := range o.items {
+				if it.state == itemDurable && it.entry.Kind == disklog.EntryWrite {
+					its = append(its, it)
+					last = last || it.entry.Last
+				}
+			}
+		}
+	}
+	return its, last
+}
+
+// rotRecord makes the first data block of record it on node d's disk unreadable.
+func (c *rcluster) rotRecord(d int, it item) {
+	lba := it.lba + core.LBA(it.headerBlocks)
+	c.s.Node(uint32(d)).Disk(0).StickyBad(lba, lba, sim.DamageRead)
+}
+
+// A primary that lists the chunk and logs a version whole is no source of the acknowledged writes (15a1e63d4, the epoch
+// model's neg-lister-orders): rep3, min_live 1, the listerOrders plant. A is acknowledged on the second and third members
+// while the primary is down; it comes back listing the chunk. With the two clean members down, the primary orders Y alone
+// and logs it whole; the next decision keeps Y and calls the chunk unfound. The second member comes back listing Y, holding
+// A whole though it was not Y's primary. Property 19 breaks: no member is a source of A.
+func TestAPrimaryLoggingItsListedVersionWholeIsNoSource(t *testing.T) {
+	t.Parallel()
+	r := newSoleRun(t, 3, 1, 3)
+	c := r.c
+	plantAll(c, func(p *replicaPlants) { p.listerOrders = true })
+	watchEpochs(c, &r.a.rec)
+	c.planted = true
+	c.inv.Only(invHasSource)
+	ch := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
+	c.settle()
+	ms := r.members()
+	r.lose(ms[0].Disk)
+	r.publish()
+	c.untilActive()
+	c.settle()
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x33}, core.BlockSize)))
+	c.settle()
+	a := c.newest(c.node(ms[1].Disk), ch)
+	for n := range c.reps {
+		c.reps[n].plant.noRecovery = true
+	}
+	r.back(ms[0].Disk)
+	r.publish()
+	c.untilActive()
+	c.settle()
+	r.lose(ms[1].Disk)
+	r.lose(ms[2].Disk)
+	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
+	c.runFor(5_000)
+	r.publish()
+	r.tick(10_000_000)
+	pn := c.node(ms[0].Disk)
+	if l := c.listed(pn, ch); l.Whole != l.Listed || l.Listed <= a {
+		t.Fatalf("primary %+v: the shape needs it listing Y and holding it whole", l)
+	}
+	if n, _ := c.reps[pn].Unfound(pg0); n != 1 || c.found != nil {
+		t.Fatalf("%d chunks unfound, %v: the shape needs Y unfound while the clean members, down, are its sources", n, c.found)
+	}
+	r.back(ms[1].Disk)
+	r.back(ms[2].Disk)
+	r.tick(10_000_000)
+	if l := c.listed(c.node(ms[1].Disk), ch); l.Whole != a || l.Listed <= a {
+		t.Fatalf("second member %+v: the shape needs it listing Y, holding A whole", l)
+	}
+	if c.found == nil || !strings.Contains(c.found.Error(), invHasSource) {
+		t.Fatalf("property 19 holds: %v", c.found)
+	}
 }

@@ -500,17 +500,27 @@ func (x *epochChecks) uncopied(l *lead) {
 	}
 }
 
-// activations checks the cluster's table: no PG's last activated interval went down, and each is one a primary activated.
-func (x *epochChecks) activations() error {
+// note records each decision the replicas' leads activated and the primary of each PG interval the cluster's table names,
+// for every check that reads them, whichever of them runs.
+func (x *epochChecks) note() {
 	for _, r := range x.c.reps {
 		x.decided(r)
 	}
 	for _, p := range x.c.table.Pools {
 		for i, e := range p.PGs {
-			pg := core.PGID{Pool: p.ID, Index: uint32(i)}
 			if d, ok := e.primary(); ok {
-				x.prims[pgInterval{pg, e.Interval}] = d
+				x.prims[pgInterval{core.PGID{Pool: p.ID, Index: uint32(i)}, e.Interval}] = d
 			}
+		}
+	}
+}
+
+// activations checks the cluster's table: no PG's last activated interval went down, and each is one a primary activated.
+func (x *epochChecks) activations() error {
+	x.note()
+	for _, p := range x.c.table.Pools {
+		for i, e := range p.PGs {
+			pg := core.PGID{Pool: p.ID, Index: uint32(i)}
 			if e.Activated < x.activated[pg] {
 				return fmt.Errorf("%s: %v last activated %d after %d", invActivations, pg, e.Activated, x.activated[pg])
 			}
@@ -525,6 +535,7 @@ func (x *epochChecks) activations() error {
 
 // sources checks each activated lead of its table's interval: a chunk it kept that it lacks, and does not call unfound, has an up member listing nothing, a member down for a full log holding it clean as its peering report counts it, or one not running to say; while the disk record has lost no disk, an unfound one with an acknowledged write has a member of any mark that held the newest clean when it was acknowledged or since a recovery and lists nothing, or only a version above it that it lacks as that version's primary, or one not running to say (property 19).
 func (x *epochChecks) sources() error {
+	x.note()
 	claimed := !x.tears && x.rec != nil && !slices.ContainsFunc(x.rec.Disks(), func(d RecordedDisk) bool { return d.Gone })
 	for _, r := range x.c.reps {
 		if r == nil {
@@ -551,7 +562,7 @@ func (x *epochChecks) sources() error {
 	return nil
 }
 
-// canSource reports whether member m can serve chunk ch of PG pg: if acked is 0, an up member that lists nothing of it or runs no store to say; otherwise one of any mark that held version acked clean when it was acknowledged or since a recovery a later decision kept, holds it whole if running, in its index or in the durable versions its replay gated, as its peering report counts them, and lists nothing, lists only a version above it that it lacks though it was that version's primary, or runs no store to say.
+// canSource reports whether member m can serve chunk ch of PG pg: if acked is 0, an up member that lists nothing of it or runs no store to say; otherwise one of any mark that held version acked clean when it was acknowledged or since a recovery a later decision kept, holds it whole if running, in its index or in the durable versions its replay gated, as its peering report counts them, and lists nothing, lists only a version above it that it holds at most in part (in doubt or with its last record lost, as the model's log lacks it) though it was that version's primary, or runs no store to say.
 func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked uint64) bool {
 	if m.Mark != MarkUp && acked == 0 {
 		return false
@@ -566,7 +577,8 @@ func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked u
 	if acked == 0 {
 		return c.ListedIn == 0
 	}
-	return held && max(c.Whole, gatedWhole(o.Store(), ch)) >= acked && (c.ListedIn == 0 || c.Listed > acked && c.Version < c.Listed && x.prims[pgInterval{pg, intervalOf(c.Listed)}] == m.Disk)
+	whole := max(c.Whole, gatedWhole(o.Store(), ch))
+	return held && whole >= acked && (c.ListedIn == 0 || c.Listed > acked && whole < c.Listed && x.prims[pgInterval{pg, intervalOf(c.Listed)}] == m.Disk)
 }
 
 // fullSource reports whether the member at place s of the interval, not up, is a source of chunk ch's kept version v

@@ -156,3 +156,18 @@ const plantBudget = 100
 func breaks(err error, inv string) (bool, error) {
 	return err != nil && strings.Contains(err.Error(), inv), err
 }
+
+// Property 19 checked alone, as a plant that must break it checks it, holds on runs where it holds with every check on:
+// the primary of each interval and each activated decision, which its exemption of a primary reads, are noted for it
+// too, not only by the activations check that Only turns off.
+func TestPropertyNineteenAloneHoldsWhereEveryCheckHolds(t *testing.T) {
+	t.Parallel()
+	alone := peerPlant{invHasSource, func(*primaryRun) {}}
+	for _, minLive := range []int{1, 2} {
+		for _, seed := range []uint64{37, 112, 205} {
+			if _, err := runPrimaryRunAt(t, seed, &alone, false, minLive); err != nil {
+				t.Errorf("seed %d at min_live %d: %v", seed, minLive, err)
+			}
+		}
+	}
+}
