@@ -299,6 +299,9 @@ type op struct {
 	src   core.IOBuf
 	copy  bool
 	fetch uint64
+	// rides is a LOOKUP or GETATTR whose fetch went stale waiting for another's later one, to
+	// take its answer; woken one given it, or left without one, to run again.
+	rides, woken bool
 	// purgeAt is the sequence at which its read of the file's purge entry was sent.
 	purgeAt uint64
 	// resolved is a LOOKUP that has read its entry; again a request retried after a check failed;
@@ -587,6 +590,7 @@ func (m *Machine) ReadDone(ctx *core.Context, token uint64, kvs []meta.KV, out *
 	delete(m.waits, token)
 	o := w.o
 	o.pending--
+	ino, dir := attrWait(o)
 	if w.slot == attrSlot {
 		m.tookScan(o, kvs)
 	} else if w.slot < 0 {
@@ -603,6 +607,9 @@ func (m *Machine) ReadDone(ctx *core.Context, token uint64, kvs []meta.KV, out *
 		o.got[w.slot] = got{}
 	}
 	m.run(o, out)
+	if ino != 0 {
+		m.unride(ino, dir, out)
+	}
 }
 
 // ReadFailed fails Read token with an error that lasts: its request is answered EIO once every
@@ -616,7 +623,11 @@ func (m *Machine) ReadFailed(ctx *core.Context, token uint64, out *Output) {
 	delete(m.waits, token)
 	w.o.pending--
 	w.o.errno = EIO
+	ino, dir := attrWait(w.o)
 	m.run(w.o, out)
+	if ino != 0 {
+		m.unride(ino, dir, out)
+	}
 }
 
 // OpenerDone hands the CREATE that asked Opener token its opener's credentials, nil when they

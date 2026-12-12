@@ -122,6 +122,9 @@ func (m *Machine) Dump(b []byte) []byte {
 		b = strconv.AppendUint(append(b, " fh "...), o.req.Fh, 10)
 		b = strconv.AppendInt(append(b, " step "...), int64(o.step), 10)
 		b = strconv.AppendInt(append(b, " pending "...), int64(o.pending), 10)
+		if o.rides {
+			b = append(b, " riding a later fetch"...)
+		}
 		b = strconv.AppendUint(append(b, " session "...), o.mreq.Session, 10)
 		b = append(b, '\n')
 	}

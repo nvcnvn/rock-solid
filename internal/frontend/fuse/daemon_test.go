@@ -463,8 +463,9 @@ func TestAResumeDropsTheCacheOfEachOpenFileButOneWhoseGetattrIsInHand(t *testing
 
 // An attribute reply waits for a request the kernel queued before it: the daemon reads the device
 // dry before it takes a meta answer, so a GETATTR the kernel sent before the first one's answer
-// lands makes the daemon fetch the first one's attributes again, rather than write attributes
-// fetched before it that the kernel would keep, dropping the later fresh ones (attr_version).
+// lands keeps the first one from writing attributes fetched before it, which the kernel would
+// keep, dropping the later fresh ones (attr_version); the first rides the later one's fetch, and
+// both answer from it.
 func TestAnAttributeReplyWaitsForARequestTheKernelQueuedBeforeIt(t *testing.T) {
 	k := newFakeKernel(t)
 	for _, unique := range []uint64{2, 4} {
@@ -496,8 +497,33 @@ func TestAnAttributeReplyWaitsForARequestTheKernelQueuedBeforeIt(t *testing.T) {
 		h, _, _ := fuseproto.DecodeReply(k.buf[:n])
 		t.Fatalf("the daemon wrote %+v with a later GETATTR queued", h)
 	}
-	if sends := slices.DeleteFunc(noGreetings(acts), func(a core.Action) bool { return a.Kind != core.ActNetSend }); len(sends) != 2 {
-		t.Fatalf("the two GETATTRs asked for %+v", sends)
+	sends := slices.DeleteFunc(noGreetings(acts), func(a core.Action) bool { return a.Kind != core.ActNetSend })
+	if len(sends) != 1 {
+		t.Fatalf("the two GETATTRs asked for %+v, not one fetch", sends)
+	}
+	_, _, token, _ = meta.Peek(&sends[0].Msg)
+	if err := meta.DecodeRead(k.ctx.Pool, &sends[0].Msg, &k.rd); err != nil {
+		t.Fatal(err)
+	}
+	k.kv[0] = meta.KV{Key: k.rd.Start, Value: k.root}
+	k.ans = meta.ReadAnswer{Token: token, KVs: k.kv[:]}
+	k.ev = core.Event{Kind: core.EvNetRecv, Peer: sends[0].Peer}
+	if err := meta.EncodeReadAnswer(k.ctx.Pool, 2, &k.ans, &k.ev.Msg); err != nil {
+		t.Fatal(err)
+	}
+	k.d.OnEvent(&k.ctx, &k.ev, nil)
+	var answered []uint64
+	for {
+		n, _, err := unix.Recvfrom(k.fd, k.buf, unix.MSG_DONTWAIT)
+		if err != nil {
+			break
+		}
+		if h, _, _ := fuseproto.DecodeReply(k.buf[:n]); h.Error == 0 {
+			answered = append(answered, h.Unique)
+		}
+	}
+	if slices.Sort(answered); !slices.Equal(answered, []uint64{2, 4}) {
+		t.Fatalf("the later fetch's answer answered GETATTRs %v, not 2 and 4", answered)
 	}
 }
 
