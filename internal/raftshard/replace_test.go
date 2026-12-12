@@ -1,6 +1,7 @@
 package raftshard
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -741,7 +742,7 @@ func TestANodeAnswersGoneOnlyForTheReplicaItNoLongerHolds(t *testing.T) {
 		return ev
 	}
 	n.event(rC, ask(kindAsk, 3))
-	if len(n.r[rC].forts) != 1 || n.r[rC].forts[0] != (fortify{kind: kindGone, from: 3, to: 2}) {
+	if len(n.r[rC].forts) != 1 || n.r[rC].forts[0] != (fortify{kind: kindGone, from: 3, to: 2, term: n.term(rC)}) {
 		t.Fatalf("C, removed, answered %+v to an ask about it", n.r[rC].forts)
 	}
 	if n.event(rC, ask(kindAsk, 4)); len(n.r[rC].forts) != 0 {
@@ -762,7 +763,7 @@ func TestANodeAnswersGoneOnlyForTheReplicaItNoLongerHolds(t *testing.T) {
 		t.Fatal("a node holding no replica 3 did not answer that it is gone")
 	}
 	var f fortify
-	if _, kind, err := decode(nil, &a.Msg, nil, &f); err != nil || kind != kindGone || f.from != 3 || f.to != 2 {
+	if _, kind, err := decode(nil, &a.Msg, nil, &f); err != nil || kind != kindGone || f.from != 3 || f.to != 2 || f.term != math.MaxUint64 {
 		t.Fatalf("the node answered %d %+v: %v", kind, f, err)
 	}
 	if ev := ask(kindMember, 3); Gone(&ev.Msg, ev.Peer, &a) {
@@ -774,7 +775,7 @@ func TestANodeAnswersGoneOnlyForTheReplicaItNoLongerHolds(t *testing.T) {
 		drop bool
 	}{{4, rC, false}, {3, rD, false}, {3, rC, true}} {
 		ev := core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: c.node}}
-		encodeFortify(testGroup, &fortify{kind: kindGone, from: c.from, to: 2}, &ev.Msg)
+		encodeFortify(testGroup, &fortify{kind: kindGone, from: c.from, to: 2, term: math.MaxUint64}, &ev.Msg)
 		n.event(rB, ev)
 		if dropped := n.r[rB].s.support.term == 0; dropped != c.drop {
 			t.Fatalf("an answer from node %d that %d is gone: B dropped its support %v", c.node, c.from, dropped)

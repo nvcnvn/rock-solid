@@ -690,7 +690,7 @@ func (r *simReplica) finish(ctx *core.Context, acts []core.Action) []core.Action
 			c.confSplit = fmt.Errorf("replica %d applied a configuration etcd-raft does not count in: %v", r.id, err)
 		}
 	}
-	if s := r.s; r.leads && s.round == 0 && !s.halted && !s.removed && s.transferred == st.Term && st.LeadTransferee == 0 && c.unended == nil {
+	if s := r.s; r.leads && s.round == 0 && !s.halted && !s.removed && s.ended == st.Term && st.LeadTransferee == 0 && c.unended == nil {
 		c.unended = fmt.Errorf("replica %d leads term %d, which its MsgTimeoutNow left in, with no transfer pending", r.id, st.Term)
 	}
 	nd := c.s.Node(uint32(r.id))

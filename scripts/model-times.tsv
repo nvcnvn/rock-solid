@@ -364,6 +364,7 @@ voters/ci-die-live.cfg	21
 voters/ci-drop-learner.cfg	188
 voters/ci-halt-live.cfg	12
 voters/ci-halt.cfg	815
+voters/ci-hang-live.cfg	82
 voters/ci-lease.cfg	311
 voters/ci-leave-die-live.cfg	324
 voters/ci-leave.cfg	144
@@ -399,6 +400,8 @@ voters/neg-eager.cfg	10
 voters/neg-fence-wedge.cfg	4
 voters/neg-halted-keeps-leading.cfg	3
 voters/neg-halted-silent.cfg	2
+voters/neg-hung-keeps-lease.cfg	1
+voters/neg-hung-silent.cfg	4
 voters/neg-hard-state-old.cfg	9
 voters/neg-joint-one-half.cfg	53
 voters/neg-joint-report-counts.cfg	67

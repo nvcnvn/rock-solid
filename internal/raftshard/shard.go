@@ -26,6 +26,13 @@ const (
 	// suspend or a stall, and the leader's messages may wait behind it in the inbox, so the rest of
 	// the gap is dropped rather than campaigned on.
 	maxTicks = HeartbeatTick
+	// HungTicks is how long a leader's round may stay in flight, in ticks credited, before the
+	// leader takes its disk for hung: about member_timeout, at which the disk detector calls a disk
+	// stalled, while a healthy round takes milliseconds. A leader doubles it after each hang in a
+	// row, up to maxHungShift times, and starts again from it once a round lands within it: a disk
+	// whose every round runs just over it would otherwise hang each leader it elects.
+	HungTicks    = ElectionTick
+	maxHungShift = 2
 	// LapseCampaignMin and LapseCampaignMax bound raft_lapse_campaign, how long after its fortification ends with its grant a follower campaigns.
 	LapseCampaignMin core.Tick = 150_000
 	LapseCampaignMax core.Tick = 300_000
@@ -96,10 +103,12 @@ type Shard struct {
 	rn    *raft.RawNode
 	base  core.Tick
 	armed core.Tick
-	// rounds counts the rounds taken, round is the one in flight or 0, and rd its Ready, with the hard state the round writes.
+	// rounds counts the rounds taken, round is the one in flight or 0, rd its Ready, with the hard state the round writes, waited the ticks credited while it is in flight, and hangs the rounds in a row it led hung.
 	rounds uint64
 	round  uint64
 	rd     raft.Ready
+	waited core.Tick
+	hangs  int
 	stats  Stats
 	plant  plants
 	rng    *rand.Rand
@@ -113,10 +122,10 @@ type Shard struct {
 	fort []fortified
 	// strangers is the node each replica outside the applied configuration last sent a Raft message from, since the configuration applied.
 	strangers []Peer
-	// fortifyAt is when a leader next asks its unfortified peers; transferred the last term in which MsgTimeoutNow left; committed the newest term of an entry handed over to apply.
-	fortifyAt   core.Tick
-	transferred uint64
-	committed   uint64
+	// fortifyAt is when a leader next asks its unfortified peers; ended the last term this leader ended its lease in, as a MsgTimeoutNow left in it or its round hung; committed the newest term of an entry handed over to apply.
+	fortifyAt core.Tick
+	ended     uint64
+	committed uint64
 	// support is the leader's term and the support epoch this follower fortified it under, lead and leadID the leader's node and replica, and lapseAt when the follower campaigns after its grant to that node lapsed.
 	support fortified
 	lead    core.NodeID
@@ -309,8 +318,13 @@ func (s *Shard) Durable(ctx *core.Context, round uint64, out *Output) {
 	if round == 0 || round != s.round {
 		panic(fmt.Sprintf("raftshard: round %d reported durable while round %d is in flight", round, s.round))
 	}
+	if s.hung() {
+		s.hangs++
+	} else if s.waited < HungTicks {
+		s.hangs = 0
+	}
 	rd := s.rd
-	s.round, s.rd = 0, raft.Ready{}
+	s.round, s.rd, s.waited = 0, raft.Ready{}, 0
 	s.cfg.Storage.Took(round)
 	if s.saving {
 		s.cfg.Storage.removed, s.saving = true, false
@@ -382,7 +396,7 @@ func (s *Shard) LeaseRead(ctx *core.Context) bool {
 	if s.plant.followerReads && st.RaftState == raft.StateFollower && !s.removed {
 		return s.supports(&st, lease.Now(ctx))
 	}
-	if s.removed && !s.plant.removedKeepsLease || s.halted || st.RaftState != raft.StateLeader || s.transferred == st.Term || s.committed != st.Term && !s.plant.uncommitted {
+	if s.removed && !s.plant.removedKeepsLease || s.halted || st.RaftState != raft.StateLeader || s.ended == st.Term || s.committed != st.Term && !s.plant.uncommitted {
 		return false
 	}
 	t := lease.Now(ctx)
@@ -417,7 +431,7 @@ func (s *Shard) fortify(ctx *core.Context, out *Output) {
 	st := s.rn.BasicStatus()
 	t := lease.Now(ctx)
 	if st.RaftState == raft.StateLeader {
-		if ctx.Now < s.fortifyAt {
+		if ctx.Now < s.fortifyAt || s.hung() {
 			return
 		}
 		s.fortifyAt = ctx.Now + HeartbeatTick*TickInterval
@@ -501,13 +515,33 @@ func (s *Shard) tick(ctx *core.Context, out *Output) {
 	if n > 0 && s.stopped(ctx) {
 		n = 0
 	}
-	for range min(n, maxTicks) {
-		s.rn.Tick()
+	// A replica that does not lead counts no tick while its own round is in flight: a candidate's
+	// votes each wait on its round and then the voter's, so with rounds near a second its election
+	// would time out before they came back, and a group whose every disk is that slow, once without
+	// a leader, would never elect one.
+	if s.round == 0 || s.rn.BasicStatus().RaftState == raft.StateLeader {
+		for range min(n, maxTicks) {
+			s.rn.Tick()
+		}
+	}
+	if s.round != 0 {
+		s.waited += min(n, maxTicks)
+		if s.hung() && !s.plant.hungKeepsLease {
+			s.ended = s.Term()
+		}
 	}
 	s.reportSnapshots(ctx.Now)
 	if s.base+TickInterval != s.armed {
 		s.arm(out)
 	}
+}
+
+// hung reports whether this replica leads with its round in flight for HungTicks, doubled for each
+// earlier hang in a row, its disk hung while its node renews its followers' grants: it ended its
+// lease for the term, asks no follower to fortify it, and answers an ask about it as gone, so its
+// followers elect another leader.
+func (s *Shard) hung() bool {
+	return s.round != 0 && s.waited >= HungTicks<<min(s.hangs, maxHungShift) && s.rn.BasicStatus().RaftState == raft.StateLeader
 }
 
 func (s *Shard) arm(out *Output) {
@@ -541,11 +575,11 @@ func (s *Shard) recv(ctx *core.Context, ev *core.Event, out *Output) {
 			s.removed, out.Removed = true, true
 		}
 	case kind == kindAsk:
-		if s.removed || s.halted && s.rn.BasicStatus().RaftState != raft.StateLeader && !s.plant.haltedSilent {
-			s.sendFortify(&fortify{kind: kindGone, from: f.to, to: f.from}, ev.Peer, out)
+		if s.removed || s.hung() && !s.plant.hungSilent || s.halted && s.rn.BasicStatus().RaftState != raft.StateLeader && !s.plant.haltedSilent {
+			s.sendFortify(&fortify{kind: kindGone, from: f.to, to: f.from, term: s.Term()}, ev.Peer, out)
 		}
 	case kind == kindGone:
-		if s.support.term != 0 && f.from == s.leadID && ev.Peer == s.lead {
+		if s.support.term != 0 && s.support.term <= f.term && f.from == s.leadID && ev.Peer == s.lead {
 			s.support = fortified{}
 			s.lapse(ctx)
 		}
@@ -688,7 +722,7 @@ func (s *Shard) ready(ctx *core.Context, out *Output) {
 		}
 		for i := range rd.Messages {
 			if rd.Messages[i].Type == raftpb.MsgTimeoutNow && !s.plant.transferKeepsLease {
-				s.transferred = rd.Messages[i].Term
+				s.ended = rd.Messages[i].Term
 			}
 		}
 		if !raft.IsEmptyHardState(rd.HardState) {

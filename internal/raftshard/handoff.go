@@ -39,19 +39,19 @@ func (s *Shard) transfer(st raft.BasicStatus, t lease.Time) {
 	}
 }
 
-// endTransfer has a leader that sent MsgTimeoutNow in its term, and has no transfer pending since
-// etcd-raft aborted it, leave that term for the next and campaign at once. The MsgTimeoutNow may
-// still arrive, and its target, still in the term it left in, would win the next one on votes that
-// pass fortification: this replica serves lease reads only in a term past that one, won by a quorum
-// that the target's campaign must then reach and cannot. A halted or removed leader serves none and
-// hands its leadership on instead.
+// endTransfer has a leader that ended its lease in its term, as it sent MsgTimeoutNow in it and has
+// no transfer pending since etcd-raft aborted it, or its round hung and is now durable, leave that
+// term for the next and campaign at once. The MsgTimeoutNow may still arrive, and its target, still
+// in the term it left in, would win the next one on votes that pass fortification: this replica
+// serves lease reads only in a term past that one, won by a quorum that the target's campaign must
+// then reach and cannot. A halted or removed leader serves none and hands its leadership on instead.
 func (s *Shard) endTransfer() {
 	st := s.rn.BasicStatus()
-	if st.RaftState != raft.StateLeader || s.transferred != st.Term || st.LeadTransferee != 0 || s.halted || s.removed {
+	if st.RaftState != raft.StateLeader || s.ended != st.Term || st.LeadTransferee != 0 || s.halted || s.removed {
 		return
 	}
 	if s.plant.abortKeepsTerm {
-		s.transferred = 0
+		s.ended = 0
 		return
 	}
 	// etcd-raft has no step-down: a message of a later term from no leader is how a leader learns

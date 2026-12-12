@@ -267,7 +267,10 @@ AppliedConf(r) ==
     IN IF r \notin BaseVoters /\ applied[r] = 0 THEN NoConf
        ELSE IF RemovedStaysVoter /\ r \notin Members(raw) /\ k # 0 THEN log[r][k].cfg ELSE raw
 LastConf(r) == ConfOf(log[r])
-Live(r) == up[r] /\ ~gone[r]
+\* A replica up yet counted among the dead hangs on its disk (Hang): its node runs, but it takes
+\* no step and answers nothing.
+Hung(r) == up[r] /\ r \in dead
+Live(r) == up[r] /\ ~gone[r] /\ ~Hung(r)
 Leads(r) == Live(r) /\ leader[r] /\ (RemovedStaysVoter \/ ~out[r])
 Halted(r) == haltAt[r] # 0 /\ applied[r] >= haltAt[r]
 
@@ -292,6 +295,17 @@ Crashable == Replicas
 \* The replicas whose node an operator put in maintenance: none, unless a configuration names
 \* some (Maintained <- KeptAlone).
 Maintained == {}
+\* Leaders whose disk hangs, in all, counted among the dead: none, unless a configuration names
+\* one (Hangs <- One). HungGone: the node of a hung leader answers an ask about it as gone
+\* (HungGone <- Silent: it answers as for any running leader). HungEndsLease: a hung leader
+\* serves no lease read (HungEndsLease <- Keeps: it counts the support it had). All are
+\* definitions, not constants, so the configurations that hang nothing leave them out.
+Hangs == 0
+One == 1
+HungGone == TRUE
+Silent == FALSE
+HungEndsLease == TRUE
+Keeps == FALSE
 SyncTo(S, l) ==
     synced' = IF LossLeft
               THEN [r \in Replicas |-> IF r \in S \cap Crashable THEN Len(l[r]) ELSE synced[r]]
@@ -839,10 +853,11 @@ Notice(r, p) ==
 \* the leader's node, as a replica asks its peers whether it is still a member. Once the
 \* leader's replica learned its removal, which it does only once the removal committed, the
 \* node answers that the replica left the group, as it does for a halted replica that no
-\* longer leads, and the follower stops supporting it.
+\* longer leads, and the follower stops supporting it, as it does for a hung leader (Hang).
 AskLeader(r, l) ==
-    /\ AskLeaderNode /\ Live(r) /\ support[r] = {l} /\ up[l]
-    /\ out[l] \/ (HaltedGone /\ Halted(l) /\ ~leader[l])
+    /\ AskLeaderNode /\ Live(r) /\ support[r] = {l}
+    /\ \/ up[l] /\ (out[l] \/ (HaltedGone /\ Halted(l) /\ ~leader[l]))
+       \/ HungGone /\ Hung(l)
     /\ support' = [support EXCEPT ![r] = {}]
     /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes, resets,
                    elected, chosen, early, fort, hsCommit, synced, haltAt, out, dead, reported, heard, lost, nolog, ask>>
@@ -918,6 +933,20 @@ Die(r) ==
     /\ Down(r)
     /\ dead' = dead \cup {r}
     /\ UNCHANGED <<log, commit, crashes, resets>>
+
+\* A leader's disk hangs while its node runs: no round of it is durable again, so it takes no
+\* step and sends no heartbeat, but it still leads its term, counting its followers' support,
+\* and its node renews their grants, so they keep supporting it. Once its round is overdue it
+\* ends its lease for the term (HungEndsLease), here at once, as none of its steps can come
+\* between. It stays hung: a disk that comes back finds a leader whose lease ended for the
+\* term, which it leaves and campaigns, as after an aborted transfer, whose safety the epoch
+\* model's ci-transfer checks.
+Hang(r) ==
+    /\ Leads(r) /\ Cardinality(dead) < Hangs
+    /\ dead' = dead \cup {r}
+    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes, resets,
+                   elected, chosen, early, support, fort, hsCommit, synced, haltAt, out, reported, heard,
+                   lost, nolog, ask>>
 
 \* r's log is lost: its node stops, with no log to start from.
 Wipe(r) ==
@@ -1037,7 +1066,7 @@ Start(r) ==
 \* the step that changed it wrote. A follower's comes in the step that takes the append, as it
 \* answers only once durable.
 Sync(r) ==
-    /\ LossLeft /\ r \in Crashable /\ up[r] /\ synced[r] < Len(log[r])
+    /\ LossLeft /\ r \in Crashable /\ up[r] /\ ~Hung(r) /\ synced[r] < Len(log[r])
     /\ synced' = [synced EXCEPT ![r] = Len(log[r])]
     /\ Persist(IF NewestHardState THEN {r} ELSE {}, commit)
     /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes, resets, elected,
@@ -1094,7 +1123,7 @@ LiveSteps ==
 
 Next ==
     \/ LiveSteps
-    \/ \E r \in Replicas : DeleteOnPlan(r) \/ Crash(r) \/ Reset(r) \/ Halt(r) \/ Die(r) \/ Wipe(r) \/ Restore(r)
+    \/ \E r \in Replicas : DeleteOnPlan(r) \/ Crash(r) \/ Reset(r) \/ Halt(r) \/ Die(r) \/ Hang(r) \/ Wipe(r) \/ Restore(r)
     \/ \E r, p \in Replicas : Notice(r, p) \/ Answer(r, p)
     \/ \E i \in Replicas, Q \in SUBSET Replicas : Elect(i, Q)
     \/ \E l, i \in Replicas, Q \in SUBSET Replicas : Transfer(l, i, Q)
@@ -1107,8 +1136,9 @@ Spec == Init /\ [][Next]_vars
 \* nobody campaigns while a replica leads, since its followers hear from it well within
 \* an election timeout, and a candidate wins every vote it can. Only a leader crashes,
 \* and it restarts, only a leader halts, any replica may die, and only a follower the plan
-\* drops loses its log, once the first voters all run, as the voter a replacement is for. No
-\* replica learns its removal but by applying it. Every step but crashes, halts, deaths,
+\* drops loses its log, once the first voters all run, as the voter a replacement is for, and
+\* only a leader's disk hangs. No
+\* replica learns its removal but by applying it. Every step but crashes, halts, deaths, hangs,
 \* losses, failed hand-offs, fortification and deletions is weakly fair, and elections stop at
 \* MaxTerm.
 Leaderless == \A r \in Replicas : ~Leads(r)
@@ -1123,7 +1153,7 @@ FairHalt(r) == Leads(r) /\ Halt(r)
 
 FairNext ==
     \/ LiveSteps \/ LiveElect
-    \/ \E r \in Replicas : LiveTransfer(r) \/ FairCrash(r) \/ FairHalt(r) \/ Die(r) \/ FairWipe(r)
+    \/ \E r \in Replicas : LiveTransfer(r) \/ FairCrash(r) \/ FairHalt(r) \/ Die(r) \/ Hang(r) \/ FairWipe(r)
     \/ \E l, i \in Replicas : HandOffFails(l, i)
 Fairness ==
     /\ WF_vars(LiveElect)
@@ -1264,11 +1294,12 @@ NoneReAdded ==
 \* A replica learns its removal only once a committed configuration lacks it.
 LearnsOnlyRemoved == \A r \in Replicas : out[r] => r \notin Members(ChosenConf)
 
-\* A leader serves a lease read while it runs, has not learned its removal, has
+\* A leader serves a lease read while it runs, its disk not hung, has not learned its removal, has
 \* committed an entry of its term, and counts the support of a quorum of each half of its
 \* applied configuration, itself included.
 LeaseRead(i) ==
     /\ up[i] /\ leader[i]
+    /\ HungEndsLease => ~Hung(i)
     /\ RemovedStopsLease => ~out[i]
     /\ commit[i] > 0 /\ log[i][commit[i]].t = term[i]
     /\ Quorum(AppliedConf(i), fort[i] \cup {i})

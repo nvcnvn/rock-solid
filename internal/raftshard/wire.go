@@ -3,6 +3,7 @@ package raftshard
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/raftpb"
@@ -34,7 +35,8 @@ const (
 	kindRemoved
 	// kindAsk is a follower that heard nothing from the leader it supports for an election timeout asking the leader's node whether it still holds the leader's replica, named by to.
 	kindAsk
-	// kindGone answers an ask that the node no longer holds the replica, named by from.
+	// kindGone answers an ask that the replica named by from leads no term up to term: the node no
+	// longer holds it, or it stopped, or its disk hung in that term.
 	kindGone
 	// kindCheck is a leader asking a peer for its check at the marker index in run.
 	kindCheck
@@ -167,7 +169,7 @@ func Asked(msg *core.Msg) (group, replica uint64, ok bool) {
 	return le.Uint64(b[1:]), le.Uint64(b[kindBytes+8:]), true
 }
 
-// Gone is a node's answer to an ask about a replica it no longer holds, one that applied its removal or whose state the node deleted, sent back to node from; it reports false for any other message. A node hands Gone only an ask naming a replica it does not hold, never one for another replica of the group.
+// Gone is a node's answer to an ask about a replica it no longer holds, one that applied its removal or whose state the node deleted, or one stopped for good, gone in every term, sent back to node from; it reports false for any other message. A node hands Gone only an ask naming a replica it does not hold, never one for another replica of the group.
 func Gone(msg *core.Msg, from core.NodeID, a *core.Action) bool {
 	if b := msg.Inline(); msg.Buf != core.NoBuf || len(b) != fortBytes || b[groupBytes] != kindAsk {
 		return false
@@ -175,7 +177,7 @@ func Gone(msg *core.Msg, from core.NodeID, a *core.Action) bool {
 	var f fortify
 	if group, _, err := decode(nil, msg, nil, &f); err == nil {
 		*a = core.Action{Kind: core.ActNetSend, Peer: from, Reply: true}
-		encodeFortify(group, &fortify{kind: kindGone, from: f.to, to: f.from}, &a.Msg)
+		encodeFortify(group, &fortify{kind: kindGone, from: f.to, to: f.from, term: math.MaxUint64}, &a.Msg)
 		return true
 	}
 	return false
