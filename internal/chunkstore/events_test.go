@@ -345,7 +345,7 @@ func (h *harness) rebuild() [][2]string {
 	rebuilt := dumpIndex(h.s.Index())
 	h.settle()
 	if held := h.pool.Live() - h.abandoned; held != h.own {
-		h.t.Fatalf("rebuild: once settled the store holds %d pool buffers, want its log's %d", held, h.own)
+		h.t.Fatal(h.sliced(factsf(h.storeFacts(), "rebuild: once settled the store holds %d pool buffers, want its log's %d", held, h.own)))
 	}
 	return rebuilt
 }

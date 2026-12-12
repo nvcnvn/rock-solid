@@ -198,6 +198,8 @@ type harness struct {
 	// it charged once freed, and unrewritten the runs they held that no rewrite wrote again.
 	rw                     rewrites
 	metaFreed, unrewritten int
+	// tape, once set, records the run for the steps a failure names.
+	tape *storeTape
 }
 
 // advance moves the clock on by d, firing the log's TRIM timer if it falls due, and settles.
@@ -491,6 +493,7 @@ func (h *harness) step() bool {
 	if h.onStep != nil {
 		h.onStep(h.executed-1, &a)
 	}
+	h.noteStore()
 	return true
 }
 

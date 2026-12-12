@@ -82,6 +82,7 @@ func cleanerCrashLog(t *testing.T, seed uint64, plant plants, logPlant disklog.P
 		h.late = core.NewRand(^seed)
 	}
 	h.oracle = sim.NewOracle[writtenRecord](0, newStoreModel())
+	h.tapeOn()
 	h.crashAt = int(r.Range(200, 4000))
 	if err := violated(func() {
 		crashes(func() {
@@ -89,19 +90,22 @@ func cleanerCrashLog(t *testing.T, seed uint64, plant plants, logPlant disklog.P
 			panic(errCrash)
 		})
 	}); err != nil {
-		return h, 0, err
+		return h, 0, h.sliced(err)
 	}
 	freed := h.s.CleanStats().Freed
+	h.phase("the disk crashes")
 	h.disk.CrashRandom(r)
 	h.crashAt = -1
 	h.cfg.CleanFree = 0
-	return h, freed, violated(func() {
+	return h, freed, h.sliced(violated(func() {
 		if !h.reopen(disklog.ModeOpen) {
 			t.Fatalf("seed %d: recovery stopped: %v", seed, h.s.Err())
 		}
+		h.phase("the store recovered")
 		h.rebuild()
+		h.phase("the index rebuilt")
 		h.rebuild()
-	})
+	}))
 }
 
 // [property] Crashes at any action of a workload that the cleaner keeps writing on a small disk

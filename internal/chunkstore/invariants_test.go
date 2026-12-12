@@ -634,10 +634,10 @@ func (h *harness) noVictim() {
 		return
 	}
 	for _, p := range h.s.cl.passes {
-		h.violate(invNoSpace, fmt.Errorf("items waiting for room failed with NoSpace while a pass on segments %v ran", p.victims[p.cur:]))
+		h.violate(invNoSpace, factsf(h.victimFacts(p.victims[p.cur]), "items waiting for room failed with NoSpace while a pass on segments %v ran", p.victims[p.cur:]))
 	}
 	if v := h.s.chooseVictims(); len(v) > 0 {
-		h.violate(invNoSpace, fmt.Errorf("items waiting for room failed with NoSpace, with victims %v", v))
+		h.violate(invNoSpace, factsf(h.victimFacts(v[0]), "items waiting for room failed with NoSpace, with victims %v", v))
 	}
 }
 
