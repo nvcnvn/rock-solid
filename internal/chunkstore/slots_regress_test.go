@@ -2,11 +2,13 @@ package chunkstore
 
 import (
 	"bytes"
+	"errors"
 	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // Regression (review of Chunk slots): at commit_depth 2 a whole chunk written then punched, both
@@ -64,4 +66,73 @@ func TestAReadInFlightKeepsItsSlot(t *testing.T) {
 		t.Fatalf("the slot is not reused once the read completed: %v", h.slotsInUse())
 	}
 	h.checkSlots()
+}
+
+// Regression (#156, seed 1181 of TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost): blocks 0
+// and 1 of a slot segment, chunk data of its first slot, both fail their reads across a restart.
+// The store opens while its index maps a slot of the segment, its first or another: a segment
+// opened again for records holds no slot in use. With every chunk there punched first, nothing
+// tells the segment from one opened again for records, and the store fails to open naming block 1.
+func TestBothHeadBlocksOfASlotSegmentFailing(t *testing.T) {
+	t.Parallel()
+	other := chunk(5)
+	for _, tc := range []struct {
+		name    string
+		punched []core.ChunkID
+		opens   bool
+	}{
+		{"first slot mapped", nil, true},
+		{"second slot mapped", []core.ChunkID{chunkC}, true},
+		{"none mapped", []core.ChunkID{chunkC, other}, false},
+	} {
+		h := newHarnessOn(t, testConfig(), slotGeometry)
+		h.sync(h.write(chunkC, 0, pattern(1, core.ChunkSize), 0))
+		h.sync(h.write(other, 0, pattern(2, core.ChunkSize), 0))
+		h.wantSlots(slotGeometry.SlotLBA(1, 0), slotGeometry.SlotLBA(1, 1))
+		for _, c := range tc.punched {
+			h.sync(h.punch(c, 0, core.ChunkSize, 0))
+		}
+		h.sync(h.write(crashChunks[1], 0, fill(core.BlockSize, 0xa0), 0))
+		h.disk.StickyBad(slotGeometry.LBA(1, 0), slotGeometry.LBA(1, 1), sim.FailIO)
+		h.disk.Crash(func(int, core.LBA) bool { return false })
+		serving := h.reopen(disklog.ModeOpen)
+		var ue *disklog.UnreadError
+		switch {
+		case tc.opens && !serving:
+			t.Fatalf("%s: %v", tc.name, h.s.Err())
+		case !tc.opens && (serving || !errors.As(h.s.Err(), &ue) || ue.Rule != disklog.RuleHeadBlocks || ue.LBA != slotGeometry.LBA(1, 1)):
+			t.Fatalf("%s: serving %v, %v", tc.name, serving, h.s.Err())
+		}
+	}
+}
+
+// A member's whole-chunk write that replay holds for its PG's decision maps no slot yet, but names
+// one: a segment opened again for records has none named, so the store opens with blocks 0 and 1
+// of the slot's segment unreadable, still holding the write.
+func TestBothHeadBlocksOfASlotSegmentAHeldWriteNames(t *testing.T) {
+	t.Parallel()
+	h := newHarnessOn(t, testConfig(), slotGeometry)
+	h.inv.Off(invReads)
+	h.inv.Off(invReplay)
+	z := chunk(2)
+	h.sync(h.persist(0, 1, 2, nil))
+	v := MakeVersion(2, 1)
+	h.sync(h.memberWrite(z, 0, core.BlocksPerChunk, v, 0x5a))
+	restart(h)
+	held := oldestHeld(h.s)
+	if held == nil || held.entry.Kind != disklog.EntrySlot {
+		t.Fatalf("replay holds %+v, not the slot write", held)
+	}
+	seg := held.entry.Segment
+	for i := range 4 {
+		h.sync(h.write(chunk(1), 0, fill(4*core.BlockSize, byte(i)), 0))
+	}
+	h.disk.StickyBad(slotGeometry.LBA(seg, 0), slotGeometry.LBA(seg, 1), sim.FailIO)
+	h.disk.Crash(func(int, core.LBA) bool { return false })
+	if !h.reopen(disklog.ModeOpen) {
+		t.Fatalf("a slot segment a held write names: %v", h.s.Err())
+	}
+	if again := oldestHeld(h.s); again == nil || again.entry != held.entry {
+		t.Fatalf("replay holds %+v, not the slot write", again)
+	}
 }

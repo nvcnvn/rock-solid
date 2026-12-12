@@ -217,6 +217,9 @@ func (s *Store) Settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep
 // round it acknowledged, and fails as on a corrupt log when it cannot tell whose rounds a lost
 // record held or a hosted shard needs one.
 func (s *Store) recoveredLog(ctx *core.Context) (*disklog.Log, error) {
+	if err := s.provenSlotHeads(); err != nil {
+		return nil, err
+	}
 	if lsn := s.loseRounds(); lsn != 0 {
 		return nil, &disklog.CorruptError{LSN: lsn}
 	}

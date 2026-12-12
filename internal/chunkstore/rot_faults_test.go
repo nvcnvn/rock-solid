@@ -147,13 +147,21 @@ func (rr *rotRun) replaceFailed() {
 	}
 }
 
-// failsByDesign reports whether err is node n's recovery failing on a block outside any record
-// within one of the run's bad regions: a record header there may have been durable before the
-// block went bad. A segment whose blocks 0 and 1 are both still bad is not: recovery should
-// quarantine it ("Two bad head blocks of an old log segment quarantine it").
+// failsByDesign reports whether err is node n's recovery failing on a block within one of the
+// run's bad regions that may hide a record durable before the block went bad: one outside any
+// record, or block 1 of a segment whose block 0 failed too and that nothing shows holds no record
+// replay needs, such as a slot segment no slot of which the index maps. A block outside any
+// record while a segment's blocks 0 and 1 are both still bad is not: recovery judges that segment
+// by the head blocks' rule.
 func (rr *rotRun) failsByDesign(n int, err error) bool {
 	var u *disklog.UnreadError
-	if !errors.As(err, &u) || u.Rule != disklog.RuleOutsideRecord || !rr.inRegion(n, u.LBA) {
+	if !errors.As(err, &u) || !rr.inRegion(n, u.LBA) {
+		return false
+	}
+	if u.Rule == disklog.RuleHeadBlocks {
+		return true
+	}
+	if u.Rule != disklog.RuleOutsideRecord {
 		return false
 	}
 	seg := core.LBA(rr.geometry(rr.r.c.t).SegmentBlocks)

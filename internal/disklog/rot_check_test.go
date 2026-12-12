@@ -106,24 +106,46 @@ func TestAnUnreadableChunkBlockAtCommitDepth2(t *testing.T) {
 // Regression (seeds 14 and 1181 of TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost, crashes
 // with bad blocks allowed): a slot segment's first two blocks are chunk data, read with the segment
 // headers. One failing its read is a bad block of the slot, which a read of the chunk finds and
-// repair rewrites, not a failed open; LSN 3 names the slot's record durable. Both failing fails
-// recovery (TestAnUnreadableHeadOfASlotSegmentOpenedForRecordsFailsRecovery).
+// repair rewrites, not a failed open; LSN 3 names the slot's record durable. Both failing opens
+// too, the segment named for the caller's index to prove a slot segment (SlotHeads), as recovery
+// alone cannot tell it from one opened again for records
+// (TestAReopenedSlotSegmentWithBothHeadBlocksUnreadableIsLeftToTheIndex); with a torn record to
+// erase as well, recovery fails rather than write before the index decides.
 func TestAnUnreadableHeadBlockOfASlotSegmentOpens(t *testing.T) {
-	for _, c := range []struct{ first, last uint32 }{{0, 0}, {1, 1}} {
-		t.Run(fmt.Sprintf("blocks %d to %d", c.first, c.last), func(t *testing.T) {
+	for _, c := range []struct {
+		first, last uint32
+		torn        bool
+	}{{0, 0, false}, {1, 1, false}, {0, 1, false}, {0, 1, true}} {
+		t.Run(fmt.Sprintf("blocks %d to %d, torn %v", c.first, c.last, c.torn), func(t *testing.T) {
 			h := slotHarness(t, 4096, 8, testConfig(0))
 			h.put(disklog.Hot, h.write(1, 1, 1))
 			h.put(disklog.Hot, h.whole(2, 2, chunkData(2, 2)))
 			h.put(disklog.Hot, h.write(3, 1, 3))
 			h.put(disklog.Hot, h.write(4, 1, 4))
 			h.wantSlots(h.geo.SlotLBA(2, 0))
+			var land []core.LBA
+			if c.torn {
+				h.submit(disklog.Hot, h.write(5, 1, 5))
+				land = append(land, h.pending[0].act.LBA)
+				h.step(0)
+			}
 			h.disk.StickyBad(h.geo.LBA(2, c.first), h.geo.LBA(2, c.last), sim.FailIO)
-			h.crashLanding()
+			h.crashLanding(land...)
 			res := h.recover(disklog.ModeOpen)
+			var ue *disklog.UnreadError
+			if c.torn {
+				if !errors.As(res.err, &ue) || ue.Rule != disklog.RuleHeadBlocks || ue.LBA != h.geo.LBA(2, 1) || isZeroBlock(h.read(land[0], 1)) {
+					t.Fatalf("recovery: %v, torn header erased %v; want the head blocks' rule naming block %d, nothing written", res.err, isZeroBlock(h.read(land[0], 1)), h.geo.LBA(2, 1))
+				}
+				return
+			}
 			if res.err != nil {
 				t.Fatal(res.err)
 			}
 			h.wantLSNs(res, lsnRange(1, 4))
+			if want := c.first == 0 && c.last == 1; want != slices.Equal(res.slotHeads, []uint32{2}) {
+				t.Fatalf("slot heads %v", res.slotHeads)
+			}
 		})
 	}
 }
@@ -165,9 +187,10 @@ func TestAnUnreadableBlockPastTheTailOpens(t *testing.T) {
 
 // A slot segment freed after the manifest and opened again for the cold lane's records 4 to 6, all
 // acknowledged, whose blocks 0 and 1 then both fail their reads. Replay marks it the slot segment
-// it was, and nothing tells it from one, so recovery fails on the read error rather than end the
-// log at 3, which would drop three acknowledged records unseen.
-func TestAnUnreadableHeadOfASlotSegmentOpenedForRecordsFailsRecovery(t *testing.T) {
+// it was, and nothing in the log tells it from one: recovery ends the log at 3 only with the
+// segment named for the caller, whose index, mapping no slot there, fails the open
+// (chunkstore's TestBothHeadBlocksOfASlotSegmentFailing) rather than drop three acknowledged records unseen.
+func TestAReopenedSlotSegmentWithBothHeadBlocksUnreadableIsLeftToTheIndex(t *testing.T) {
 	h := slotHarness(t, 4096, 8, testConfig(0))
 	h.submit(disklog.Hot, h.write(1, 1, 1))
 	h.submit(disklog.Hot, h.whole(2, 1, chunkData(2, 1)))
@@ -190,8 +213,8 @@ func TestAnUnreadableHeadOfASlotSegmentOpenedForRecordsFailsRecovery(t *testing.
 	}
 	h.disk.StickyBad(h.geo.LBA(2, 0), h.geo.LBA(2, 1), sim.FailIO)
 	h.crashLanding()
-	if res := h.recover(disklog.ModeOpen); !errors.Is(res.err, core.DiskIO) {
-		t.Fatalf("recovery: %v, durable %d; want Disk(Io)", res.err, res.durable)
+	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != 3 || !slices.Equal(res.slotHeads, []uint32{2}) {
+		t.Fatalf("recovery: %v, durable %d, slot heads %v; want LSN 3 with segment 2 named", res.err, res.durable, res.slotHeads)
 	}
 }
 

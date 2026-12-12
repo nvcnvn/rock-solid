@@ -365,3 +365,21 @@ func (s *Store) freeUnmapped() {
 	}
 	s.freeSlots(true)
 }
+
+// provenSlotHeads fails the open on a slot segment whose blocks 0 and 1 both failed their reads
+// (disklog's SlotHeads) unless a slot of it the replayed index maps, or a held slot write names,
+// proves it still a slot segment where the log ends: one opened again for records once every slot
+// was freed may hold acknowledged records under the bad blocks.
+func (s *Store) provenSlotHeads() error {
+	geo := s.rec.Superblock().Geometry
+	for _, seg := range s.rec.SlotHeads() {
+		live := slices.ContainsFunc(s.held, func(it item) bool { return it.entry.Kind == disklog.EntrySlot && it.entry.Segment == seg })
+		for slot := range geo.SlotsPerSegment() {
+			live = live || s.ix.Live(geo.SlotLBA(seg, slot)) != 0
+		}
+		if !live {
+			return &disklog.UnreadError{Rule: disklog.RuleHeadBlocks, LBA: geo.LBA(seg, 1), Err: core.DiskIO}
+		}
+	}
+	return nil
+}

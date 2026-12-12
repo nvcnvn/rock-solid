@@ -341,6 +341,7 @@ type recovered struct {
 	replayedBytes uint64
 	trace         []string
 	quarantined   []uint32
+	slotHeads     []uint32
 	erased        int
 	doubted       []disklog.Entry
 	lost          uint64
@@ -531,6 +532,7 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 	}
 	res.replayedBytes = h.rec.ReplayedBytes()
 	res.quarantined = h.rec.Quarantined()
+	res.slotHeads = h.rec.SlotHeads()
 	res.erased = h.rec.Erased()
 	res.doubted = h.rec.Doubted()
 	res.lost = h.rec.Lost()

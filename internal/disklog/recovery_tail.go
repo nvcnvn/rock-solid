@@ -144,7 +144,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		r.expected++
 	}
 	if len(r.unread) > 0 && len(r.lost) == 0 {
-		r.fail(ctx, &UnreadError{Rule: RuleOutsideRecord, LBA: r.unread[0], Err: r.unreadErr}, out)
+		r.fail(ctx, r.unreadError(), out)
 		return
 	}
 	var damaged, repeated uint64
@@ -233,6 +233,11 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 				r.markSegs = append(r.markSegs, f.segment)
 			}
 		}
+	}
+	if len(r.erase) > 0 && len(r.unproven) > 0 {
+		// Erasing before the caller's index proves a slot segment would write on a failed open.
+		r.fail(ctx, &UnreadError{Rule: RuleHeadBlocks, LBA: r.sb.LBA(r.unproven[0], 1), Err: r.unreadErr}, out)
+		return
 	}
 	r.phase = recErase
 	if len(r.erase) == 0 {

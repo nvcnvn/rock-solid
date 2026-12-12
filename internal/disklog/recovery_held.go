@@ -191,6 +191,10 @@ func (r *Recovery) dropsUnread() int {
 // RuleOutsideRecord is the UnreadError rule of a block outside any record, which may hide one.
 const RuleOutsideRecord = "a block outside any record, which may hide one, failed its read"
 
+// RuleHeadBlocks is the UnreadError rule of block 1 of a segment whose block 0 failed its read too,
+// when nothing shows it holds no record replay needs.
+const RuleHeadBlocks = "blocks 0 and 1 of a segment failed their reads, and nothing shows it holds no record replay needs"
+
 // UnreadError is a read error that failed recovery, with the rule that could not pass it and the
 // block: the first that failed for a block outside any record, else the header of the record.
 type UnreadError struct {
@@ -356,14 +360,14 @@ func (r *Recovery) headerOnly(ctx *core.Context, slot int, out *Output) {
 // headerUnread takes a segment whose first block failed its read, with block 1 read alone: a header
 // that does not read is damage, and the segment suspect, unless the table or replay finds it a slot
 // segment, whose first block is chunk data a read of its slot finds bad. Block 1 failing too reads
-// as zeros and is kept in unread, which fails recovery: with both blocks gone nothing tells a slot
-// segment from one a round opened again for records once its slots were freed, whose acknowledged
-// records would otherwise be dropped unseen.
+// as zeros and is kept in unread, as it may hide the segment's first record, until passHeads
+// shows it holds none replay needs.
 func (r *Recovery) headerUnread(ctx *core.Context, slot int, err core.DiskError, out *Output) {
 	s, img := r.slotSeg[slot], ctx.Pool.Bytes(r.hdrBufs[slot])
 	if err != core.DiskOK {
 		clear(img[:core.BlockSize])
 		r.unread = append(r.unread, r.sb.LBA(s, 1))
+		r.headless = append(r.headless, s)
 		if r.unreadErr == nil {
 			r.unreadErr = err
 		}
@@ -381,6 +385,64 @@ func (r *Recovery) dropSlotHeads() {
 	r.unread = slices.DeleteFunc(r.unread, func(l core.LBA) bool {
 		return slices.Contains(r.slotHeads, l) && r.segs[l/n].state == segSlot
 	})
+}
+
+// startScan reads in full, once replay has delivered every record, the segments whose first
+// block did not decode or whose block 1 holds a round in flight, except those replay found to be
+// slot segments, whose first block is chunk data: a slot segment opened since the manifest would
+// otherwise be read whole at every start. A slot segment whose block 1 holds a record of this log
+// at NextSeq or more is read all the same: a round opened it again for records once its slots
+// were freed, and if its header is damaged, durable records may follow.
+func (r *Recovery) startScan(ctx *core.Context, out *Output) {
+	r.markSlots()
+	r.scan = slices.DeleteFunc(r.scan, r.slotSegment)
+	r.dropSlotHeads()
+	r.passHeads()
+	r.phase, r.qPos = recQuarantine, 0
+	r.pumpQuarantine(ctx, out)
+}
+
+// SlotHeads is the slot segments whose blocks 0 and 1 both failed their reads. Recovery cannot tell
+// one from a segment opened again for records once its slots were freed, whose records would be
+// lost unseen: the caller fails the open unless its index, replayed, maps a slot in each.
+func (r *Recovery) SlotHeads() []uint32 { return r.unproven }
+
+// passHeads drops from unread block 1 of each segment whose blocks 0 and 1 both failed their reads
+// where it hides no record replay needs: the table quarantines it, and a quarantined segment is
+// opened again only once a named manifest, which recovery would have loaded, lists it free. A
+// segment the table lists used proves nothing, as Free lets a lane open it again at once. A slot
+// segment's is left to the caller (SlotHeads).
+func (r *Recovery) passHeads() {
+	for _, s := range r.headless {
+		switch r.segs[s].state {
+		case segSlot:
+			r.unproven = append(r.unproven, s)
+		case segQuarantined:
+		default:
+			continue
+		}
+		r.unreadIn(s, 1, 2)
+	}
+}
+
+// firstScanned is the block a full read of segment s starts at: block 1, or past it when its
+// read already failed.
+func (r *Recovery) firstScanned(s uint32) uint32 {
+	if slices.Contains(r.headless, s) || slices.Contains(r.unread, r.sb.LBA(s, 1)) {
+		return 2
+	}
+	return 1
+}
+
+// unreadError is the error a block left in unread fails recovery with: block 1 of a segment whose
+// blocks 0 and 1 both failed their reads and that passHeads could not pass, else the first block.
+func (r *Recovery) unreadError() *UnreadError {
+	for _, s := range r.headless {
+		if lba := r.sb.LBA(s, 1); slices.Contains(r.unread, lba) {
+			return &UnreadError{Rule: RuleHeadBlocks, LBA: lba, Err: r.unreadErr}
+		}
+	}
+	return &UnreadError{Rule: RuleOutsideRecord, LBA: r.unread[0], Err: r.unreadErr}
 }
 
 // noHeader takes block pos of lane s's segment seg, where the lane's next record would start and
