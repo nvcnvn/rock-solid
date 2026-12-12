@@ -395,3 +395,29 @@ func TestASegmentAnotherPassFreesWakesTheCleaner(t *testing.T) {
 		h.settle()
 	}
 }
+
+// Issue #125, seed 17859 of TestCleanerSurvivesCrashes: at a reserve of one segment, under the
+// formula's, writes of new blocks fill the disk until a merge step's checkpoint, which the store
+// begins at the end of an event after looking for a stall, finds no segment free for its first
+// piece. No I/O is in flight to bring another event, so the store must fail that checkpoint in
+// the same event, as it fails any item waiting for room it has no victim for, rather than keep
+// it, and the piece's pool buffer, until a write comes. Once settled, nothing waits for room.
+func TestASettledStoreLeavesNoCheckpointWaitingForRoom(t *testing.T) {
+	t.Parallel()
+	cfg := cleanConfig()
+	cfg.Log.Reserve = 1
+	h := primedWith(t, cfg)
+	log := h.s.Log()
+	full := false
+	for i := range 400 {
+		id := h.write(chunk(uint32(10+i/64)), uint32(i%64)*core.BlockSize, fill(core.BlockSize, byte(i)), 0)
+		h.settle()
+		full = full || errors.Is(h.reply(id).Err, disklog.ErrNoSpace)
+		if log.Stalled() {
+			t.Fatalf("write %d: the settled store has items waiting for room, a checkpoint's among them: %v", i, log.CheckpointStalled())
+		}
+	}
+	if !full {
+		t.Fatal("400 writes of new blocks never filled the disk")
+	}
+}

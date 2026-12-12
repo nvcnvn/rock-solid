@@ -1698,9 +1698,9 @@ func (s *Store) pump(ctx *core.Context, out *Output) {
 			ev := s.lout.Events[i]
 			s.logEvent(ctx, &ev, out)
 		}
-		was := s.phase
+		was, stalled := s.phase, s.log != nil && s.log.Stalled()
 		s.housekeep(ctx, out)
-		if i == len(s.lout.Events) && s.phase == was {
+		if i == len(s.lout.Events) && s.phase == was && (stalled || s.log == nil || !s.log.Stalled()) {
 			break
 		}
 	}
