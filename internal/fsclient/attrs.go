@@ -158,6 +158,99 @@ func (m *Machine) stale(o *op, ino uint64) bool {
 	return false
 }
 
+// current reports whether o, a LOOKUP or GETATTR with its fetch answered, may answer with the
+// attributes it fetched. It first hands them to the requests riding on an earlier fetch of the
+// same attributes. When they are stale, o waits for another's fetch of them sent after its own, or
+// fetches them again. A file other requests keep coming for has no round trip free of them, so
+// its attribute requests wait for one fetch together rather than each for its own, and a waiting
+// one cannot be overtaken forever.
+func (m *Machine) current(o *op, out *Output) bool {
+	ino, dir := attrWait(o)
+	m.share(o, ino, dir)
+	fresh := !m.stale(o, ino)
+	if !fresh {
+		o.rides = m.sharer(o, ino, dir)
+		if !o.rides {
+			m.fetch(o, ino, dir, out)
+		}
+	}
+	m.runWoken(out)
+	return fresh
+}
+
+// attrWait is the inode whose attributes o waits for to answer a LOOKUP or GETATTR, and whether
+// as a directory, which reads its parent too; 0 for any other request or step.
+func attrWait(o *op) (uint64, bool) {
+	switch {
+	case o.req.Opcode == fuseproto.OpLookup && o.step == 2:
+		return o.child, o.mode == meta.ModeDir
+	case (o.req.Opcode == fuseproto.OpGetattr || o.req.Opcode == fuseproto.OpStatx) && o.step == 1:
+		return o.req.NodeID, false
+	}
+	return 0, false
+}
+
+// sharer reports another request whose fetch of ino's attributes, sent after o's, is out.
+func (m *Machine) sharer(o *op, ino uint64, dir bool) bool {
+	for _, p := range m.ops {
+		if i, d := attrWait(p); p != o && !p.rides && p.pending > 0 && i == ino && d == dir && p.fetch > o.fetch {
+			return true
+		}
+	}
+	return false
+}
+
+// share gives the requests riding on ino's attributes o's answer, fetched after theirs, to run
+// with at the next runWoken.
+func (m *Machine) share(o *op, ino uint64, dir bool) {
+	for _, p := range m.ops {
+		if i, d := attrWait(p); !p.rides || i != ino || d != dir || p.fetch >= o.fetch {
+			continue
+		}
+		p.rides, p.woken, p.fetch, p.scan = false, true, o.fetch, p.scan[:0]
+		for s := range 2 {
+			if s == 1 && !dir {
+				break
+			}
+			p.got[s] = got{}
+			if o.got[s].ok {
+				start := len(p.vbuf)
+				p.vbuf = append(p.vbuf, o.got[s].v...)
+				p.got[s] = got{p.vbuf[start:len(p.vbuf):len(p.vbuf)], true}
+			}
+		}
+		for _, kv := range o.scan {
+			start := len(p.vbuf)
+			p.vbuf = append(append(p.vbuf, kv.Key...), kv.Value...)
+			p.scan = append(p.scan, meta.KV{Key: p.vbuf[start : start+len(kv.Key)], Value: p.vbuf[start+len(kv.Key) : len(p.vbuf)]})
+		}
+	}
+}
+
+// unride wakes the requests riding on ino's attributes that no fetch sent after theirs is left
+// to answer, as when the request that sent it failed, so they fetch again.
+func (m *Machine) unride(ino uint64, dir bool, out *Output) {
+	for _, p := range m.ops {
+		if i, d := attrWait(p); p.rides && i == ino && d == dir && !m.sharer(p, ino, dir) {
+			p.rides, p.woken = false, true
+		}
+	}
+	m.runWoken(out)
+}
+
+// runWoken runs the requests share or unride woke, each once.
+func (m *Machine) runWoken(out *Output) {
+	for i := 0; i < len(m.ops); {
+		if p := m.ops[i]; p.woken {
+			p.woken = false
+			m.run(p, out)
+			i = 0
+			continue
+		}
+		i++
+	}
+}
+
 // older reports attributes of ino that o fetched before the machine last changed them, which
 // may predate that change.
 func (m *Machine) older(o *op, ino uint64) bool { return m.node(ino).changed > o.fetch }
@@ -234,8 +327,7 @@ func (m *Machine) lookup(o *op, out *Output) {
 		m.fetch(o, child, mode == meta.ModeDir, out)
 		o.step = 2
 	case 2:
-		if m.stale(o, o.child) {
-			m.fetch(o, o.child, o.mode == meta.ModeDir, out)
+		if !m.current(o, out) {
 			return
 		}
 		n, ok := m.took(o, o.child)
@@ -262,8 +354,7 @@ func (m *Machine) getattr(o *op, out *Output) {
 		o.step = 1
 		return
 	}
-	if m.stale(o, ino) {
-		m.fetch(o, ino, false, out)
+	if !m.current(o, out) {
 		return
 	}
 	n, ok := m.took(o, ino)

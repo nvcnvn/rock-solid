@@ -364,7 +364,7 @@ func TestAnAttributeReplyFetchedBeforeALaterRequestIsFetchedAgain(t *testing.T) 
 		b.Size = 99
 		h.setAttr(ino, b)
 		h.answerRead(rd)
-		if len(h.out.Replies) != 0 || len(h.out.Reads) != 1 {
+		if len(h.out.Replies) != 0 || later == "lookup" && len(h.out.Reads) != 1 {
 			t.Fatalf("%s: the first getattr answered with what it fetched before the later request", later)
 		}
 		h.held = false
