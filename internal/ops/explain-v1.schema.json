@@ -1201,6 +1201,10 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "pool_starved_batches": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "pool_used_bytes": {
                 "minimum": 0,
                 "type": "integer"

@@ -222,11 +222,13 @@ type slot struct {
 	ends   []int
 	bufs   []core.IOBuf
 	raft   []bool
-	// over is how many of the last shards failed with ErrBatchOverPool, holding no records.
-	over int
-	refs []disklog.BlobRef
-	errs []error
-	at   []int
+	// over is how many of the last shards failed with ErrBatchOverPool, holding no records, and
+	// starved whether the rest failed with ErrBatchStarved.
+	over    int
+	starved bool
+	refs    []disklog.BlobRef
+	errs    []error
+	at      []int
 }
 
 type batch struct {
@@ -592,21 +594,47 @@ func (lg *Log) bury(refs []disklog.BlobRef) {
 
 // takeQueued takes the queued batches in order until one finds the owner's pool full; that one
 // and those behind it wait for a later pass, as the owner's buffers free when rounds complete, or
-// for a log to serve.
+// for a log to serve. One that has waited PoolWaitLimit fails its records (failStarved) and is
+// taken empty, since a buffer no round returns may hold the room it waits for.
 func (lg *Log) takeQueued() {
 	if lg.log == nil {
 		return
 	}
+	l := lg.owner
 	n := 0
-	for n < len(lg.queued) && lg.take(lg.queued[n]) {
-		n++
-	}
-	if n < len(lg.queued) && !lg.queued[n].starved {
+	for ; n < len(lg.queued); n++ {
 		h := lg.queued[n]
-		h.starved, h.starvedAt = true, lg.owner.ctx.Now
-		lg.owner.record(trace.Record{Name: trace.EvPoolWait, Fields: [trace.MaxFields]uint64{uint64(h.from.cfg.ID), uint64(lg.disk), uint64(len(h.items)), h.recv + 1}})
+		if lg.take(h) {
+			continue
+		}
+		if !h.starved {
+			h.starved, h.starvedAt = true, l.ctx.Now
+			l.record(trace.Record{Name: trace.EvPoolWait, Fields: [trace.MaxFields]uint64{uint64(h.from.cfg.ID), uint64(lg.disk), uint64(len(h.items)), h.recv + 1}})
+		}
+		if l.ctx.Now-h.starvedAt < PoolWaitLimit {
+			if !l.timers.Armed(poolWaitTimer) {
+				l.timers.Set(poolWaitTimer, h.starvedAt+PoolWaitLimit)
+			}
+			break
+		}
+		lg.failStarved(h)
+		lg.take(h)
 	}
 	lg.queued = lg.queued[:copy(lg.queued, lg.queued[n:])]
+}
+
+// poolWaitTimer wakes the owner when the oldest batch waiting for its pool reaches PoolWaitLimit.
+// Only a deadline that starved later can be missing from it, as each was set at the time it starved.
+const poolWaitTimer core.TimerID = 0x706f6f6c
+
+// failStarved takes every record out of h's batch, so each shard kept in it fails with
+// ErrBatchStarved and those failOverPool took out keep ErrBatchOverPool.
+func (lg *Log) failStarved(h *handoff) {
+	s := &h.slots[h.recv%uint64(len(h.slots))]
+	h.items, s.raft = h.items[:0], s.raft[:0]
+	clear(s.ends)
+	s.starved = true
+	lg.owner.starved++
 }
 
 // PoolWait is the oldest batch from another loop that waits for room in its disk owner's pool:
@@ -636,9 +664,20 @@ func (l *Loop) PoolWait(now core.Tick) (w PoolWait, ok bool) {
 	return w, ok
 }
 
+// StarvedBatches is how many batches from other loops l's logs failed with ErrBatchStarved since
+// l started.
+func (l *Loop) StarvedBatches() uint64 { return l.starved }
+
 // ErrBatchOverPool fails the records of a shard whose copy would take its disk owner's whole pool
 // past its size, so its batch could never be taken.
 var ErrBatchOverPool = errors.New("loop: a shard's records from another loop need more than its disk owner's whole buffer pool")
+
+// ErrBatchStarved fails the records of a batch from another loop that waited PoolWaitLimit for
+// room in its disk owner's pool.
+var ErrBatchStarved = errors.New("loop: a batch from another loop waited too long for room in its disk owner's buffer pool")
+
+// PoolWaitLimit is how long a batch from another loop waits for room in its disk owner's pool.
+const PoolWaitLimit = core.Tick(60_000_000)
 
 // take submits h's batch to the log, which holds its rounds until the end of the pass, and
 // reports false, having submitted nothing, when the owner's pool cannot hold its copy now. A
@@ -854,7 +893,7 @@ func (l *Loop) noticed(h *handoff) {
 		for _, b := range s.bufs {
 			l.ctx.Pool.Free(b)
 		}
-		s.shards, s.ends, s.bufs, s.raft, s.over = s.shards[:0], s.ends[:0], s.bufs[:0], s.raft[:0], 0
+		s.shards, s.ends, s.bufs, s.raft, s.over, s.starved = s.shards[:0], s.ends[:0], s.bufs[:0], s.raft[:0], 0, false
 	}
 	if len(h.gone) > 0 {
 		l.replyGone(h)

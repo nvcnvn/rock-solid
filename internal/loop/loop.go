@@ -130,13 +130,15 @@ type Loop struct {
 	lostDropped uint64
 	// shards, handoffs and logs are the round driver's: the shards on this loop, their hand-offs
 	// to each disk's owner, and the logs this loop owns; held is the mail for IDs not yet added,
-	// in arrival order, and added says a shard was added since it was last looked at.
+	// in arrival order, and added says a shard was added since it was last looked at; starved
+	// counts the batches its logs failed with ErrBatchStarved.
 	shards   []shard
 	handoffs []*handoff
 	logs     []*Log
 	unposted int
 	held     []Mail
 	added    bool
+	starved  uint64
 }
 
 type conn struct {
@@ -500,6 +502,10 @@ func (l *Loop) Pass() {
 			continue
 		}
 		l.ev = core.Event{Kind: core.EvTimer, Timer: id}
+		if id == poolWaitTimer && len(l.logs) > 0 {
+			l.record(trace.EventRecord(&l.ev, l.cfg.MsgType))
+			continue
+		}
 		if id == disklog.TrimTimer && len(l.logs) > 0 {
 			l.record(trace.EventRecord(&l.ev, l.cfg.MsgType))
 			for _, lg := range l.logs {

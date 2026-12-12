@@ -64,22 +64,24 @@ type Facts struct {
 // loop started, each a request it could not meet: a batch buffer a send fell back from, a held
 // link's retry, a frame dropped or a write refused; and the oldest batch of records another loop
 // handed its disk that waits for room in the pool to be copied in, its loop, the bytes it needs
-// and how long it has waited, 0 for none; and the connections its driver closed for no_buffer
-// while each link's closes came within the hour of each other, the newest's age and the pool run
-// its frame waited for.
+// and how long it has waited, 0 for none, and the batches that failed after waiting a minute
+// (loop.ErrBatchStarved) since the loop started; and the connections its driver closed for
+// no_buffer while each link's closes came within the hour of each other, the newest's age and the
+// pool run its frame waited for.
 type Loop struct {
-	Loop        uint32    `json:"loop"`
-	PoolBytes   uint64    `json:"pool_bytes"`
-	Used        uint64    `json:"pool_used_bytes"`
-	Live        uint64    `json:"pool_live_buffers"`
-	LargestFree uint64    `json:"pool_largest_free_bytes"`
-	Refused     uint64    `json:"pool_refused"`
-	WaitFrom    uint32    `json:"pool_wait_from_loop"`
-	WaitBytes   uint64    `json:"pool_wait_bytes"`
-	WaitUs      core.Tick `json:"pool_wait_us"`
-	NoBuffer    uint32    `json:"no_buffer_closes"`
-	NoBufferUs  core.Tick `json:"last_no_buffer_age_us"`
-	NoBufferRun uint64    `json:"last_no_buffer_run_bytes"`
+	Loop           uint32    `json:"loop"`
+	PoolBytes      uint64    `json:"pool_bytes"`
+	Used           uint64    `json:"pool_used_bytes"`
+	Live           uint64    `json:"pool_live_buffers"`
+	LargestFree    uint64    `json:"pool_largest_free_bytes"`
+	Refused        uint64    `json:"pool_refused"`
+	WaitFrom       uint32    `json:"pool_wait_from_loop"`
+	WaitBytes      uint64    `json:"pool_wait_bytes"`
+	WaitUs         core.Tick `json:"pool_wait_us"`
+	StarvedBatches uint64    `json:"pool_starved_batches"`
+	NoBuffer       uint32    `json:"no_buffer_closes"`
+	NoBufferUs     core.Tick `json:"last_no_buffer_age_us"`
+	NoBufferRun    uint64    `json:"last_no_buffer_run_bytes"`
 }
 
 // AppendLoop appends to dst loop's facts, its pool p's use, when p reports one.
@@ -109,6 +111,9 @@ func (l *Loop) Text() string {
 		mib(l.Used), mib(l.PoolBytes), l.Live, l.LargestFree>>10, l.Refused)
 	if l.WaitUs > 0 {
 		t += fmt.Sprintf("; loop %d's batch of %d KiB has waited %s for room", l.WaitFrom, l.WaitBytes>>10, us(l.WaitUs))
+	}
+	if l.StarvedBatches > 0 {
+		t += fmt.Sprintf("; %d batches from other loops failed after waiting a minute for room", l.StarvedBatches)
 	}
 	if l.NoBuffer > 0 {
 		t += fmt.Sprintf("; its links closed %d times for want of a buffer, the last %s ago, for a frame of %d KiB", l.NoBuffer, us(l.NoBufferUs), l.NoBufferRun>>10)

@@ -278,7 +278,7 @@ func (a *RoundShard) Ready(items []disklog.Item) []disklog.Item {
 }
 
 // Durable implements loop.Shard: the replica takes its round, or starts once its boot round is
-// durable if a durable manifest names it; a round of its that the log failed for room starts it
+// durable if a durable manifest names it; a round of its that failed for room (forRoom) starts it
 // again (restart), and a name or snapName round failed for room it writes again, as each restates
 // what is already durable; any other failed round stops it, and one of Rounds' own a later Rewrite
 // writes again.
@@ -288,10 +288,10 @@ func (a *RoundShard) Durable(ctx *core.Context, err error, refs []disklog.BlobRe
 	case round == 0:
 	case err != nil && a.restartable(round, err):
 		a.restart(ctx)
-	case err != nil && a.err == nil && round == nameRound && errors.Is(err, disklog.ErrNoSpace):
+	case err != nil && a.err == nil && round == nameRound && forRoom(err):
 		a.retries++
 		a.writeName()
-	case err != nil && a.err == nil && round == snapNameRound && errors.Is(err, disklog.ErrNoSpace):
+	case err != nil && a.err == nil && round == snapNameRound && forRoom(err):
 		a.retries++
 		a.writeSnapName()
 	case err != nil:
@@ -342,7 +342,13 @@ func (a *RoundShard) start(ctx *core.Context) {
 // round may find, before the state restored a snapshot its storage has yet to take, and not
 // halted, as on a lost log, which a new Shard would forget.
 func (a *RoundShard) restartable(round uint64, err error) bool {
-	return errors.Is(err, disklog.ErrNoSpace) && a.err == nil && a.shard != nil && round < snapNameRound && !a.snapTaken && !a.shard.Raft().Halted()
+	return forRoom(err) && a.err == nil && a.shard != nil && round < snapNameRound && !a.snapTaken && !a.shard.Raft().Halted()
+}
+
+// forRoom reports whether err failed a round for want of room that may free, writing none of it:
+// the log's space, or the disk owner's pool for a replica on another loop.
+func forRoom(err error) bool {
+	return errors.Is(err, disklog.ErrNoSpace) || errors.Is(err, loop.ErrBatchStarved)
 }
 
 // restart starts the replica again on its storage, which holds every round told durable, and its
