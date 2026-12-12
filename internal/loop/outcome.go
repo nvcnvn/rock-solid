@@ -71,7 +71,7 @@ func (lg *Log) count(ev *disklog.Event) bool {
 
 // outcome is what the shard k of s, whose records start at from, is told: the first error of its
 // records, or else their places, and which of them are Raft blobs; one failed with
-// ErrBatchOverPool holds no records.
+// ErrBatchOverPool or ErrBatchStarved holds no records.
 func (s *slot) outcome(k, from int) (refs []disklog.BlobRef, raft []bool, err error) {
 	end := s.ends[k]
 	refs, raft = s.refs[from:end], s.raft[from:end]
@@ -81,8 +81,11 @@ func (s *slot) outcome(k, from int) (refs []disklog.BlobRef, raft []bool, err er
 			break
 		}
 	}
-	if k >= len(s.shards)-s.over {
+	switch {
+	case k >= len(s.shards)-s.over:
 		err = ErrBatchOverPool
+	case s.starved:
+		err = ErrBatchStarved
 	}
 	if err != nil {
 		refs = nil

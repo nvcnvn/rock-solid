@@ -38,6 +38,21 @@ func TestALoopNamesTheBatchWaitingForItsPool(t *testing.T) {
 	}
 }
 
+// A loop that failed a batch another loop handed its disk after it waited a minute for room raises
+// buffer_pool_full though its pool is no longer full: after #32's fix such a batch's shards start
+// again and nothing else would say the pool held their writes back.
+func TestALoopThatStarvedABatchRaisesItsPool(t *testing.T) {
+	c := newCluster(1)
+	c.node(1).Loops = []Loop{{Loop: 1, PoolBytes: 64 << 20, Used: 20 << 20, Live: 30, LargestFree: 8 << 20, StarvedBatches: 2}}
+	st := c.status()
+	const want = "loop 1 on node-1: buffer pool 20.0 of 64.0 MiB used in 30 buffers, largest free run 8192 KiB, 0 allocations refused since it started; " +
+		"2 batches from other loops failed after waiting a minute for room"
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "buffer_pool_full" })
+	if i < 0 || st.Now[i].Text != want {
+		t.Fatalf("items %+v", st.Now)
+	}
+}
+
 // A loop whose driver closed a link for want of a buffer again and again, for a frame its largest
 // free run still cannot take, raises buffer_pool_full naming that loop alone and the frame: #124's
 // leak left a pool far from full but too broken up for a 4 MiB frame, its client resending the

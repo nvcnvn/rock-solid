@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/sim"
@@ -99,6 +100,9 @@ func TestABatchWaitingForItsOwnersPoolShowsAsItsPoolWait(t *testing.T) {
 	sh.id = prod.AddShard(sh, lg)
 	sh.propose(0)
 	for s.Step() {
+		if _, ok := owner.PoolWait(node.Context().Now); ok {
+			break
+		}
 	}
 	now := node.Context().Now + 1_000_000
 	if w, ok := owner.PoolWait(now); !ok || w.From != 0 || w.Bytes != 64<<10 || w.Age < 1_000_000 {
@@ -112,6 +116,57 @@ func TestABatchWaitingForItsOwnersPoolShowsAsItsPoolWait(t *testing.T) {
 	}
 	if w, ok := owner.PoolWait(node.Context().Now); ok || sh.durable == 0 {
 		t.Fatalf("once the pool has room the owner's pool wait is %+v, and %d batches are durable", w, sh.durable)
+	}
+}
+
+// A batch that waits for room its disk owner never frees, held by a buffer no round returns,
+// fails its records once it has waited loop.PoolWaitLimit, rather than stop every later batch of
+// its loop to that disk for good (issue #32): the next batch, which fits, is written.
+func TestABatchStarvedOfItsOwnersPoolFailsItsRecords(t *testing.T) {
+	s := sim.New(1, sim.Settings{PoolBytes: 1 << 20})
+	node := s.AddNode(sim.DefaultClock, nil, func(*sim.Node) {})
+	d := sim.NewDiskWith(1<<30/core.BlockSize, sim.DiskSettings{Latency: sim.DefaultDiskLatency})
+	prodPool, ownPool := sim.NewPool(4<<20, 0), sim.NewPool(1<<20, 0)
+	kp, ko := NewKernel(s, node.ID()), NewKernel(s, node.ID())
+	prod := loop.New(loop.Config{Node: node.ID(), ID: 0, Pool: prodPool}, kp, &proposer{}, diskDriver{})
+	var drv diskDriver
+	owner := loop.New(loop.Config{Node: node.ID(), ID: 1, Pool: ownPool}, ko, &proposer{}, &drv)
+	log := formatLog(t, d, ownPool, roundLogConfig(0), 1)
+	dr, err := NewDisk(ko, d, ownPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.AttachDisk(dr); err != nil {
+		t.Fatal(err)
+	}
+	drv.r = dr
+	Add(node, kp, prod)
+	AddWithDisk(node, ko, owner, dr)
+	lg := owner.AttachLog(log, roundLogConfig(0), 1, logIOs, 2)
+	if _, err := ownPool.Alloc(ownPool.Available() - 64<<10); err != nil {
+		t.Fatal(err)
+	}
+	big := &stub{l: prod, pool: prodPool, size: 128 << 10}
+	small := &stub{l: prod, pool: prodPool}
+	big.id = prod.AddShard(big, lg)
+	small.id = prod.AddShard(small, lg)
+	big.propose(0)
+	for s.Step() {
+		if _, ok := owner.PoolWait(node.Context().Now); ok {
+			break
+		}
+	}
+	small.propose(node.Context().Now)
+	for s.Step() {
+	}
+	if !errors.Is(big.err, loop.ErrBatchStarved) || big.flight != 0 {
+		t.Fatalf("the batch the owner's pool never has room for: err %v, %d in flight", big.err, big.flight)
+	}
+	if small.err != nil || small.durable != 1 {
+		t.Fatalf("the batch behind it: err %v, %d durable", small.err, small.durable)
+	}
+	if w, ok := owner.PoolWait(node.Context().Now); ok || prodPool.Live() != 0 || owner.StarvedBatches() != 1 {
+		t.Fatalf("the owner's pool wait is %+v, %v, %d batches starved; the producer keeps %d buffers", w, ok, owner.StarvedBatches(), prodPool.Live())
 	}
 }
 
@@ -134,5 +189,109 @@ func TestRoundFullOwnerPoolDelaysBatches(t *testing.T) {
 	}
 	if waits, none := poolWaits(r), poolWaits(free); waits == 0 || none != 0 {
 		t.Fatalf("%d batches traced waiting for the nearly full pool, %d for the free one", waits, none)
+	}
+}
+
+// A MetaStore replica on a loop other than its disk's owner whose round waits a minute for room
+// in the owner's pool, held meanwhile, had nothing written: like a round failed for room
+// (ErrNoSpace) it starts again on its storage, rather than stop for good on a shortage that ends.
+func TestAMetaReplicaWhoseRoundStarvesOfItsOwnersPoolStartsAgain(t *testing.T) {
+	sh := newMetaShards(t, storetest.Config(), 0)
+	sh.tick()
+	sh.propose(0, 1, 100)
+	rep := sh.reps[0]
+	before := rep.a.Shard()
+	pool := sh.pool.(interface {
+		core.BufPool
+		Available() int
+	})
+	var held []core.IOBuf
+	for pool.Available() > 0 {
+		b, err := pool.Alloc(core.BlockSize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, b)
+	}
+	sh.propose(0, 1, 100)
+	for _, b := range held {
+		pool.Free(b)
+	}
+	sh.r.Settle()
+	if err := rep.a.Err(); err != nil {
+		t.Fatalf("the replica stopped for good with %v", err)
+	}
+	if rep.a.Shard() == before {
+		t.Fatal("the replica neither stopped nor started again: its round never failed")
+	}
+}
+
+// A batch that starved leaves its loop's later batches as they were: each reusing its slot is
+// told durable, and one that waits again for the owner's pool waits PoolWaitLimit afresh, then
+// is written once the room frees.
+func TestAStarvedBatchLeavesNoMarkOnItsLoopsLaterBatches(t *testing.T) {
+	s := sim.New(1, sim.Settings{PoolBytes: 1 << 20})
+	node := s.AddNode(sim.DefaultClock, nil, func(*sim.Node) {})
+	d := sim.NewDiskWith(1<<30/core.BlockSize, sim.DiskSettings{Latency: sim.DefaultDiskLatency})
+	prodPool, ownPool := sim.NewPool(4<<20, 0), sim.NewPool(1<<20, 0)
+	kp, ko := NewKernel(s, node.ID()), NewKernel(s, node.ID())
+	prod := loop.New(loop.Config{Node: node.ID(), ID: 0, Pool: prodPool}, kp, &proposer{}, diskDriver{})
+	var drv diskDriver
+	owner := loop.New(loop.Config{Node: node.ID(), ID: 1, Pool: ownPool}, ko, &proposer{}, &drv)
+	log := formatLog(t, d, ownPool, roundLogConfig(0), 1)
+	dr, err := NewDisk(ko, d, ownPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.AttachDisk(dr); err != nil {
+		t.Fatal(err)
+	}
+	drv.r = dr
+	Add(node, kp, prod)
+	AddWithDisk(node, ko, owner, dr)
+	lg := owner.AttachLog(log, roundLogConfig(0), 1, logIOs, 2)
+	hold, err := ownPool.Alloc(ownPool.Available() - 64<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := &stub{l: prod, pool: prodPool, size: 128 << 10}
+	small := &stub{l: prod, pool: prodPool}
+	big.id = prod.AddShard(big, lg)
+	small.id = prod.AddShard(small, lg)
+	big.propose(0)
+	for s.Step() {
+		if _, ok := owner.PoolWait(node.Context().Now); ok {
+			break
+		}
+	}
+	small.propose(node.Context().Now)
+	for s.Step() {
+	}
+	if !errors.Is(big.err, loop.ErrBatchStarved) {
+		t.Fatalf("the starved batch: err %v", big.err)
+	}
+	for range 3 {
+		small.propose(node.Context().Now)
+		for s.Step() {
+		}
+	}
+	if small.err != nil || small.durable != 4 {
+		t.Fatalf("the batches after the starved one: err %v, %d of 4 durable", small.err, small.durable)
+	}
+	big.err = nil
+	big.propose(node.Context().Now)
+	for s.Step() {
+		if _, ok := owner.PoolWait(node.Context().Now); ok {
+			break
+		}
+	}
+	if w, ok := owner.PoolWait(node.Context().Now); !ok || w.Age >= loop.PoolWaitLimit || big.err != nil {
+		t.Fatalf("a batch waiting again: pool wait %+v %v, err %v", w, ok, big.err)
+	}
+	ownPool.Free(hold)
+	for s.Step() {
+	}
+	if big.err != nil || big.durable != 2 {
+		t.Fatalf("the batch that waited again once room freed: err %v, %d told (the starved one counts)", big.err, big.durable)
 	}
 }

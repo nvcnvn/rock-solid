@@ -381,7 +381,7 @@ func (v *view) ruleItems(st *Status) {
 		for _, l := range f.Loops {
 			// ponytail: one read past nine tenths fires it, so a burst can; a duration once a loop
 			// tracks how long its pool has been that full.
-			if l.Full() || l.Starved(linkHeld) {
+			if l.Full() || l.Starved(linkHeld) || l.StarvedBatches > 0 {
 				st.Now = append(st.Now, item("buffer_pool_full", fmt.Sprintf("loop %d on %s: %s", l.Loop, NodeName(f.Node.ID), l.Text()), explainNode(f.Node.ID)))
 			}
 		}

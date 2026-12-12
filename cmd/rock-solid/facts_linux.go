@@ -45,13 +45,14 @@ func links(td *tcp.Driver, f *ops.Facts) {
 	}
 }
 
-// poolWait adds to loop i's facts in f the oldest batch waiting for room in l's pool at now, and
-// td's closes for want of a buffer.
+// poolWait adds to loop i's facts in f the oldest batch waiting for room in l's pool at now, the
+// batches that failed waiting, and td's closes for want of a buffer.
 func poolWait(l *loop.Loop, td *tcp.Driver, i uint32, now core.Tick, f *ops.Facts) {
 	j := slices.IndexFunc(f.Loops, func(x ops.Loop) bool { return x.Loop == i })
 	if j < 0 {
 		return
 	}
+	f.Loops[j].StarvedBatches = l.StarvedBatches()
 	if w, ok := l.PoolWait(now); ok {
 		f.Loops[j].WaitFrom, f.Loops[j].WaitBytes, f.Loops[j].WaitUs = uint32(w.From), w.Bytes, max(w.Age, 1)
 	}
