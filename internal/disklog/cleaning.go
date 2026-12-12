@@ -368,7 +368,7 @@ func (l *Log) Free(ctx *core.Context, segment uint32, out *Output) error {
 		l.free[segment/64] |= 1 << (segment % 64)
 		l.noteFreed(segment)
 	}
-	l.now = ctx.Now
+	l.now, l.stood = ctx.Now, ctx.Stood
 	l.startRounds(ctx, out)
 	return nil
 }

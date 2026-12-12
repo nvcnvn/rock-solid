@@ -259,6 +259,11 @@ func (h *CtlHost) Foreign() uint64 { return h.recs.Foreign }
 // Shard is the host's replica of the control-plane group, nil while a restart replays its log.
 func (h *CtlHost) Shard() *Shard { return h.shard }
 
+// SlowestRound is the longest a round of the host's disk log took to become durable lately (disklog.Log.SlowestRound).
+func (h *CtlHost) SlowestRound(now, stood core.Tick) core.Tick {
+	return h.disk.Log.SlowestRound(now, stood)
+}
+
 // Log is the host's disk log, nil until its format or recovery serves one.
 func (h *CtlHost) Log() *disklog.Log { return h.disk.Log }
 

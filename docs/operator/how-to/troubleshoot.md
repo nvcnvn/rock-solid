@@ -224,6 +224,16 @@ node](nodes.md#add-or-replace-a-storage-node), can leave them hung. Abort the mo
 node (`echo 1 > /sys/fs/fuse/connections/<n>/abort`) and restart its pods. Restart mounters while no I/O is
 stuck on their mounts.
 
+### The control plane has no leader for longer than a failover
+
+A control-plane failover takes a few seconds; meanwhile `status` reads `electing a leader`. Past 7.5 s it reads
+`no leader for ...` and mounts pause their writes until a leader answers. When a voter's disk is the cause, the same
+line, and the `no-leader` row of `rock-solid facts`, names it: `node-11's control-plane voter took 2.4s to make a round
+durable on its disk file /var/lib/rock-solid/ctl.log`. A takeover waits for several such rounds in turn. Look for what
+loads that disk (another writer on the same device, a failing drive) and move the load or the voter's file to a quiet
+disk ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/metastore-raft.md#timing)). With no voter named, see whether a majority of voters runs and
+reaches each other.
+
 ### meta replace-voter keeps refusing
 
 `meta replace-voter` is refused while the group's configuration is changing and while a voter removed

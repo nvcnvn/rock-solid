@@ -267,6 +267,10 @@ func (d *differ) noLeader() {
 		r.Action = "check that this machine reaches the nodes' admin ports (--nodes, --admin-port), then rock-solid status"
 	}
 	d.add(r)
+	if slow, last := d.v.slowVoter(), &d.rows[len(d.rows)-1]; slow != "" && last.Class == Act {
+		last.Text += "; " + slow
+		last.Action = "check that voter's disk for I/O pressure or a failing drive, then rock-solid explain group control-plane"
+	}
 }
 
 func us(t core.Tick) time.Duration { return time.Duration(t) * time.Microsecond }

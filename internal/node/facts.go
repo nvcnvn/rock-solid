@@ -335,6 +335,7 @@ func (r *CtlReport) Facts(ctx *core.Context, h *meta.CtlHost, node, release uint
 		return
 	}
 	f.Replicas = replicaFacts(ctx, sh, 0, nil, f.Replicas)
+	f.Replicas[len(f.Replicas)-1].SlowestRoundUs = h.SlowestRound(ctx.Now, ctx.Stood)
 	hl, gr := h.Leases()
 	f.Pairs = ops.AppendPairs(f.Pairs, 0, hl, gr, lease.Now(ctx))
 	applied := f.Replicas[len(f.Replicas)-1].Applied

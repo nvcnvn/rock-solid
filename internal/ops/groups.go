@@ -470,11 +470,35 @@ func (v *view) controlGroup() GroupStatus {
 		s.Health, s.Text = Degraded, "no voter answered"
 	case v.in.NoLeaderFor > Failover:
 		s.Health, s.Text = Unavailable, fmt.Sprintf("no leader for %s, longer than a failover takes: no session renews, every mount's writes pause", v.in.NoLeaderFor.Round(time.Second))
+		if slow := v.slowVoter(); slow != "" {
+			s.Text += "; " + slow
+		}
 	default:
 		s.Health, s.Text = Degraded, "electing a leader"
 	}
 	s.VoterChanges = v.voterChanges(s.Group, lead)
 	return s
+}
+
+// slowVoter names the control-plane voter read whose disk took longest to make a round of its log
+// durable lately, past SlowRound, and its disk file; "" for none.
+func (v *view) slowVoter() string {
+	var slow *Facts
+	for _, f := range v.read {
+		if slices.Contains(f.Node.Roles, "control-plane") && len(f.Replicas) > 0 && us(f.Replicas[0].SlowestRoundUs) > SlowRound &&
+			(slow == nil || f.Replicas[0].SlowestRoundUs > slow.Replicas[0].SlowestRoundUs) {
+			slow = f
+		}
+	}
+	if slow == nil {
+		return ""
+	}
+	disk := "its disk"
+	if i := slices.IndexFunc(slow.Node.Flags, func(fl Flag) bool { return fl.Name == "disk" }); i >= 0 {
+		disk = "its disk file " + slow.Node.Flags[i].Value
+	}
+	return fmt.Sprintf("%s's control-plane voter took %s to make a round durable on %s within the last minute or two, and a takeover waits for such rounds in turn",
+		NodeName(slow.Node.ID), us(slow.Replicas[0].SlowestRoundUs).Round(time.Millisecond), disk)
 }
 
 // readRemoved reports whether the control-plane voter on node answered that a plan removed it.

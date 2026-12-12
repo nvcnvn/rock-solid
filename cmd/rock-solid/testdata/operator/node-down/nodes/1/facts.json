@@ -439,6 +439,7 @@
    ],
    "leader_lease": false,
    "loop": 0,
+   "slowest_round_us": 1095,
    "term": 1,
    "voters": [
     1,

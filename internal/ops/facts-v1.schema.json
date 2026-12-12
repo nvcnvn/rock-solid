@@ -2020,6 +2020,10 @@
             },
             "type": "object"
           },
+          "slowest_round_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "term": {
             "minimum": 0,
             "type": "integer"

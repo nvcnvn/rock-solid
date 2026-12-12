@@ -35,8 +35,14 @@ var stateNames = [...]string{"healthy", "degraded", "at risk", "unavailable", "s
 func StateName(s State) string { return stateNames[s] }
 
 // Failover is the longest a control-plane failover takes: a lapsed grant under a slewed clock
-// (5.5 s) and a collided campaign (2 s), the budget of "Timing" in docs/design/metastore-raft.md.
+// (5.5 s) and a collided campaign (2 s), the budget of "Timing" in docs/design/metastore-raft.md,
+// with each durable round a takeover waits for taking a few milliseconds.
 const Failover = 7500 * time.Millisecond
+
+// SlowRound is how long a control-plane voter's disk may take to make a round durable before a
+// failover past its budget names it: a takeover waits for three rounds in turn, and three of 100 ms
+// fit in the 0.4 s between Failover and the 7.9 s after which every client's writes pause.
+const SlowRound = 100 * time.Millisecond
 
 // Input is what a status is computed from: the reads, the Kubernetes objects (nil while the API
 // does not answer), how long this collector has seen the control plane without a leader, and the

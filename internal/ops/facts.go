@@ -757,6 +757,8 @@ type Replica struct {
 	Purge *PurgeFacts `json:"purge,omitempty"`
 	// LeaderChanges are the last leaders the replica learned of since it started, newest first.
 	LeaderChanges []LeaderChange `json:"leader_changes,omitempty"`
+	// SlowestRoundUs is, for a control-plane voter, the longest its disk took to make a round of its log durable within the last minute or two, or the age of one still in flight if longer.
+	SlowestRoundUs core.Tick `json:"slowest_round_us,omitempty"`
 }
 
 // LeaderChange is a leader a replica learned of: its term, its replica ID and how long ago.

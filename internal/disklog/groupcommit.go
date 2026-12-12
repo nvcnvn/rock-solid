@@ -536,7 +536,7 @@ type Log struct {
 	pieces     pieceSet
 	raft       pieceSet
 	trims      trimState
-	now        core.Tick
+	now, stood core.Tick
 	held       bool
 	dying      []dyingPiece
 	namedLSN   uint64
@@ -555,6 +555,7 @@ type Log struct {
 	first  int
 	count  int
 	stale  []staleFlush
+	slow   roundTimes
 
 	err                       error
 	manifest                  ManifestPos
@@ -585,7 +586,7 @@ func Format(ctx *core.Context, cfg Config, sb Superblock, firstIO core.IOID, out
 	if err != nil {
 		return nil, err
 	}
-	l.now = ctx.Now
+	l.now, l.stood = ctx.Now, ctx.Stood
 	if _, err := AppendSuperblock(ctx.Pool.Bytes(l.rounds[0].head)[:0], sb); err != nil {
 		l.release(ctx)
 		return nil, err
@@ -790,26 +791,6 @@ func (l *Log) ReplayBytes() uint64 { return l.replayBytes }
 
 // InFlight is the number of rounds written but not yet durable.
 func (l *Log) InFlight() int { return l.count }
-
-// Oldest is the age at now of the oldest write or flush the log issued that has not completed, 0
-// if none; trims and the header writes that stand for a slot's trim are left out.
-func (l *Log) Oldest(now core.Tick) core.Tick {
-	at, ok := l.formatAt, l.phase != formatDone && l.phase != formatTrim
-	for i := range l.count {
-		if r := l.round(i); !ok || r.at < at {
-			at, ok = r.at, true
-		}
-	}
-	for _, f := range l.stale {
-		if !ok || f.at < at {
-			at, ok = f.at, true
-		}
-	}
-	if !ok {
-		return 0
-	}
-	return now - min(at, now)
-}
 
 // CommitDepth is commit_depth, the most rounds in flight at once.
 func (l *Log) CommitDepth() int { return len(l.rounds) }
@@ -1274,7 +1255,7 @@ func (l *Log) dropCheckpoint(err error, out *Output) {
 
 // OnEvent advances rounds on disk completions and paces TRIMs on TrimTimer.
 func (l *Log) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
-	l.now = ctx.Now
+	l.now, l.stood = ctx.Now, ctx.Stood
 	switch {
 	case ev.Kind == core.EvTimer && ev.Timer == TrimTimer:
 		l.trims.timerAt = 0
@@ -1476,6 +1457,7 @@ func (l *Log) retire(out *Output) {
 	u.State, u.Newest = SegmentUsed, r.lsn
 	u.Live += uint32(r.bytes/core.BlockSize) - r.headerBlocks + slotBlocksOf(r.entries)
 	l.noteWritten(r)
+	l.slow.note(l.now, l.now-min(max(r.at, l.stood), l.now))
 	l.registerBlobs(r)
 	if r.opened != 0 {
 		l.durableSeq = r.opened + 1
