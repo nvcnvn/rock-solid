@@ -519,3 +519,122 @@ func TestAReformattedDownMemberRefusesOnceAndIsReadNoMore(t *testing.T) {
 		t.Fatalf("%d chunks unfound, %d refusals, %d reads then %d more, want 4, some, none more", n, refused, first, reads-first)
 	}
 }
+
+// A down member that answered peering, then stops its process while its kernel still acknowledges the
+// connection, answers no recovery read and is never lost as a peer. Its read fails once it outlives
+// recoverReadTimeout; from then the member is read once a retry, and its reads no longer hold the target,
+// so another PG's chunks copy onto it at once.
+func TestASilentConnectedDownMemberHoldsNoTarget(t *testing.T) {
+	t.Parallel()
+	tbl := rtable(4, 2)
+	_, e := tbl.entry(pg0)
+	e.Members[2].Mark = MarkDown
+	_, e = tbl.entry(pg1)
+	e.Members[1].Mark = MarkDown
+	c := newRCluster(t, tbl)
+	for k := range uint32(4) {
+		ch := chunkIn(pg0, 4, k)
+		c.until(c.write(pg0, ch, 0, []byte{1}))
+		x, ok := c.reps[1].Store().Index().Lookup(testPool, ch, 0)
+		if !ok || x.LBA == 0 {
+			t.Fatal("disk 2 maps no block 0")
+		}
+		c.s.Node(1).Disk(0).FlipBit(x.BlockLBA(0), 4000, 1)
+		c.until(c.write(pg1, chunkIn(pg1, 4, k), 0, []byte{2}))
+	}
+	reads := 0
+	c.onPass = func(d int, acts []core.Action) {
+		for j := range acts {
+			if a := &acts[j]; d == 2 && a.Kind == core.ActNetSend && a.Peer == c.loops[0] && a.Msg.Len > 1 && Kind(a.Msg.Body[1]) == KindRecoverRead {
+				reads++
+			}
+		}
+	}
+	c.drop = func(d int, a *core.Action) bool {
+		if d != 0 || a.Kind != core.ActNetSend || a.Peer != c.loops[2] || a.Msg.Len < headSize || Kind(a.Msg.Body[1]) != KindReadReply {
+			return false
+		}
+		if a.Msg.Buf != core.NoBuf {
+			c.s.Node(0).Pool().Free(a.Msg.Buf)
+		}
+		return true
+	}
+	c.publish(c.next(func(t *Table) {
+		setInterval(t, pg0, 2)
+		_, e := t.entry(pg0)
+		e.Members = []Member{{Disk: 3}, {Disk: 1, Mark: MarkDown}, {Disk: 2}}
+	}), true)
+	c.runFor(5 * RetryAfter)
+	if reads == 0 {
+		t.Fatal("the primary never read the silent down member")
+	}
+	c.runFor(15 * RetryAfter)
+	if reads < 2 {
+		t.Fatalf("%d recovery reads sent to the silent down member in 20 s, want a second once the first timed out", reads)
+	}
+	c.publish(c.next(func(t *Table) {
+		setInterval(t, pg1, 2)
+		_, e := t.entry(pg1)
+		e.Members = []Member{{Disk: 3}, {Disk: 2}, {Disk: 1}}
+	}), true)
+	c.runFor(2 * RetryAfter)
+	for k := range uint32(4) {
+		if x, ok := c.reps[2].Store().Index().Lookup(testPool, chunkIn(pg1, 4, k), 0); !ok || x.LBA == 0 {
+			t.Fatalf("PG 1's chunk %d not copied onto disk 3 within 2 s while a read to the silent member was out", k)
+		}
+	}
+	first := reads
+	c.runFor(40 * RetryAfter)
+	if n := reads - first; n < 2 || n > 40 {
+		t.Fatalf("%d recovery reads sent to the silent down member in 40 retries, want at least 2 and at most 40", n)
+	}
+}
+
+// With the PG's activation recorded, as a control plane records it within a round, nothing but the read to a silent
+// down member keeps RetryTimer armed, and the read still times out and is sent again.
+func TestASilentDownMembersReadTimesOutWithItsActivationRecorded(t *testing.T) {
+	t.Parallel()
+	tbl := rtable(4, 2)
+	_, e := tbl.entry(pg0)
+	e.Members[2].Mark = MarkDown
+	c := newRCluster(t, tbl)
+	for k := range uint32(4) {
+		ch := chunkIn(pg0, 4, k)
+		c.until(c.write(pg0, ch, 0, []byte{1}))
+		x, ok := c.reps[1].Store().Index().Lookup(testPool, ch, 0)
+		if !ok || x.LBA == 0 {
+			t.Fatal("disk 2 maps no block 0")
+		}
+		c.s.Node(1).Disk(0).FlipBit(x.BlockLBA(0), 4000, 1)
+	}
+	reads := 0
+	c.onPass = func(d int, acts []core.Action) {
+		for j := range acts {
+			if a := &acts[j]; d == 2 && a.Kind == core.ActNetSend && a.Peer == c.loops[0] && a.Msg.Len > 1 && Kind(a.Msg.Body[1]) == KindRecoverRead {
+				reads++
+			}
+		}
+	}
+	c.drop = func(d int, a *core.Action) bool {
+		if d != 0 || a.Kind != core.ActNetSend || a.Peer != c.loops[2] || a.Msg.Len < headSize || Kind(a.Msg.Body[1]) != KindReadReply {
+			return false
+		}
+		if a.Msg.Buf != core.NoBuf {
+			c.s.Node(0).Pool().Free(a.Msg.Buf)
+		}
+		return true
+	}
+	c.publish(c.next(func(t *Table) {
+		setInterval(t, pg0, 2)
+		_, e := t.entry(pg0)
+		e.Members = []Member{{Disk: 3}, {Disk: 1, Mark: MarkDown}, {Disk: 2}}
+	}), true)
+	c.runFor(3 * RetryAfter)
+	c.publish(c.next(func(*Table) {}), true)
+	c.runFor(3 * RetryAfter)
+	first := reads
+	c.runFor(40 * RetryAfter)
+	if first == 0 || reads-first < 2 {
+		t.Fatalf("%d reads to the silent member before, %d in the 40 s after, want some and at least 2", first, reads-first)
+	}
+}

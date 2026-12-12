@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
@@ -58,6 +59,7 @@ type recovery struct {
 	rid      core.RequestID
 	source   core.NodeID
 	req      uint64
+	sent     lease.Time
 }
 
 // planRecovery lists, as the lead activates, each chunk its decision left a member lacking, from
@@ -110,7 +112,7 @@ func (r *Replica) planRecovery(l *lead, pr *peering, e *PGEntry) {
 // fullSources marks, for each chunk of the lead's todo, the members down for a full log that replied holding its kept
 // version clean.
 func (r *Replica) fullSources(l *lead, pr *peering, e *PGEntry) {
-	l.downReplied, l.fullGone, l.reading, l.silent = 0, 0, 0, 0
+	l.downReplied, l.fullGone, l.reading, l.silent, l.overdue = 0, 0, 0, 0, 0
 	for _, rp := range pr.replies {
 		s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == rp.disk })
 		if s < 0 || s >= maxMembers || e.Members[s].Mark != MarkDown {
@@ -302,9 +304,9 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 			continue
 		}
 		clean = true
-		// A down member that has not answered a read yet gets one at a time, however many chunks wait on it, and none
-		// after one failed until the next retry.
-		if m.Disk != r.cfg.Disk && !r.reachable(m.Disk) || down && (l.reading|l.silent)&^l.downReplied&(1<<s) != 0 {
+		// A down member that has not answered a read yet, or let one time out since it last did, gets one at a time,
+		// however many chunks wait on it, and none after one failed until the next retry.
+		if m.Disk != r.cfg.Disk && !r.reachable(m.Disk) || down && (l.reading|l.silent)&^(l.downReplied&^l.overdue)&(1<<s) != 0 {
 			continue
 		}
 		if better := src < 0 || t.failed&(1<<src) != 0 && t.failed&(1<<s) == 0 || t.failed&(1<<s) == 0 && (m.Disk == r.cfg.Disk || m.Mark == MarkUp && e.Members[src].Mark != MarkUp); better {
@@ -350,7 +352,7 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 		r.st.Read(ctx, Request{ID: rc.read, Pool: l.pg.Pool, Chunk: t.chunk, Len: core.ChunkSize, Recover: true}, &r.sout)
 	} else {
 		r.nextID++
-		rc.rid, rc.source = core.RequestID(r.nextID), r.addr(rc.from)
+		rc.rid, rc.source, rc.sent = core.RequestID(r.nextID), r.addr(rc.from), lease.Now(ctx)
 		r.recs = append(r.recs, rc)
 		rd := Read{ID: rc.rid, PG: PGFields{Epoch: r.table.Epoch, PG: l.pg, Interval: l.interval}, Chunk: t.chunk, Len: core.ChunkSize, Recover: true}
 		r.frame = AppendRead(r.frame[:0], &rd)
@@ -379,7 +381,7 @@ func (r *Replica) noRoom(ctx *core.Context, e *PGEntry, targets uint8) uint8 {
 			continue
 		}
 		live := r.copyFill(ctx, m.Disk)
-		if live+d.reserve+(r.copyingTo(m.Disk)+1)*core.BlocksPerChunk+(1+ReuseBudget)*r.grantsOn(m.Disk) > d.blocks {
+		if live+d.reserve+(r.copyingTo(m.Disk, true)+1)*core.BlocksPerChunk+(1+ReuseBudget)*r.grantsOn(m.Disk) > d.blocks {
 			no |= 1 << s
 		}
 	}
@@ -418,12 +420,13 @@ func (r *Replica) roomFreed() {
 	}
 }
 
-// copyingTo is how many recoveries under way write to disk.
-func (r *Replica) copyingTo(disk uint32) uint64 {
+// copyingTo is how many recoveries under way write to disk; with reading false, leaving out the reads out to a member
+// that let one time out, which may never answer.
+func (r *Replica) copyingTo(disk uint32, reading bool) uint64 {
 	var n uint64
 	for _, rc := range r.recs {
 		i := r.lead(rc.pg)
-		if i < 0 || r.leads[i].interval != rc.interval {
+		if i < 0 || r.leads[i].interval != rc.interval || !reading && rc.rid != 0 && r.leads[i].overdue&(1<<rc.src) != 0 {
 			continue
 		}
 		_, e := r.table.entry(rc.pg)
@@ -444,7 +447,7 @@ func (r *Replica) copyingOnto(e *PGEntry) uint8 {
 	}
 	var busy uint8
 	for s, m := range e.Members {
-		if s < maxMembers && r.copyingTo(m.Disk) > 0 {
+		if s < maxMembers && r.copyingTo(m.Disk, false) > 0 {
 			busy |= 1 << s
 		}
 	}
@@ -659,19 +662,20 @@ func (r *Replica) setSessions(t SessionTable, answers uint64) {
 	}
 }
 
-// retryReads lets the chunks whose reads failed, and the leads a target without room stopped, be tried again.
-func (r *Replica) retryReads() {
+// retryReads lets the chunks whose reads failed, and the leads a target without room stopped, be tried again, and then
+// fails the reads past recoverReadTimeout, whose chunks wait for the next retry.
+func (r *Replica) retryReads(ctx *core.Context, out *ReplicaOutput) {
 	r.roomFreed()
-	if !r.waits {
-		return
-	}
-	r.waits = false
-	for i := range r.leads {
-		r.leads[i].silent = 0
-		for j := range r.leads[i].todo {
-			r.leads[i].todo[j].wait = false
+	if r.waits {
+		r.waits = false
+		for i := range r.leads {
+			r.leads[i].silent = 0
+			for j := range r.leads[i].todo {
+				r.leads[i].todo[j].wait = false
+			}
 		}
 	}
+	r.recoverOverdue(ctx, out)
 }
 
 // recoveryAsked serves a recovery read from the PG's primary in the PG's current interval, if this
@@ -895,6 +899,7 @@ func (r *Replica) recoverReply(ctx *core.Context, peer core.NodeID, rp *Response
 		lags := rp.Status == StatusRefused && (rp.Epoch != r.table.Epoch || rp.Interval != l.interval)
 		if t := &l.todo[rc.todo]; t.full&(1<<rc.src) != 0 && !lags {
 			l.downReplied |= 1 << rc.src
+			l.overdue &^= 1 << rc.src
 			if rp.Status == StatusRefused {
 				l.fullGone |= 1 << rc.src
 			}

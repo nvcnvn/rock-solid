@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
@@ -268,4 +269,24 @@ func (r *Replica) Writes(pg core.PGID, dst []uint32) (n uint32, oldest core.Tick
 		}
 	}
 	return n, oldest, false, dst
+}
+
+// recoverReadTimeout is how long a recovery read of a down member goes unanswered before it fails as a lost one: a
+// source whose process stopped while its kernel still acknowledges the connection is never lost as a peer, and one
+// already down starts no new interval.
+const recoverReadTimeout = core.PeerTimeout
+
+// recoverOverdue fails, as lost, the recovery reads of down members unanswered for recoverReadTimeout on either clock,
+// since failing one early costs only a read: its late reply matches no read, and the chunk is read again.
+func (r *Replica) recoverOverdue(ctx *core.Context, out *ReplicaOutput) {
+	t := lease.Now(ctx)
+	for k := len(r.recs) - 1; k >= 0; k-- {
+		rc, i := r.recs[k], r.lead(r.recs[k].pg)
+		_, e := r.table.entry(rc.pg)
+		if rc.rid == 0 || i < 0 || e == nil || rc.src >= len(e.Members) || e.Members[rc.src].Mark == MarkUp || t.Boot-rc.sent.Boot < recoverReadTimeout && t.Raw-rc.sent.Raw < recoverReadTimeout {
+			continue
+		}
+		r.leads[i].overdue |= 1 << rc.src
+		r.recoveryRead(ctx, k, core.NoBuf, false, false, out)
+	}
 }

@@ -98,7 +98,7 @@ func (r *Replica) retry(ctx *core.Context, out *ReplicaOutput) {
 	}
 	r.peerRetry(ctx, out)
 	r.reportRecovered(true, out)
-	r.retryReads()
+	r.retryReads(ctx, out)
 	for i := range r.leads {
 		if l := &r.leads[i]; l.asked {
 			out.Asks = append(out.Asks, PGFields{Epoch: r.table.Epoch, PG: l.pg, Interval: l.interval})
@@ -111,7 +111,7 @@ func (r *Replica) retry(ctx *core.Context, out *ReplicaOutput) {
 
 // armRetry arms RetryTimer while a table or an interval is asked for.
 func (r *Replica) armRetry(ctx *core.Context, out *ReplicaOutput) {
-	if r.retryAt != 0 || r.want == 0 && !r.wantSessions && len(r.asks) == 0 && !slices.ContainsFunc(r.leads, func(l lead) bool { return l.asked }) && !r.peering() && !r.unrecorded() && !r.waits {
+	if r.retryAt != 0 || r.want == 0 && !r.wantSessions && len(r.asks) == 0 && !slices.ContainsFunc(r.leads, func(l lead) bool { return l.asked }) && !r.peering() && !r.unrecorded() && !r.waits && !slices.ContainsFunc(r.recs, func(rc recovery) bool { return rc.rid != 0 }) {
 		return
 	}
 	r.retryAt = ctx.Now + RetryAfter
@@ -150,8 +150,8 @@ type lead struct {
 	// busy, so none walks again while they stay busy, until a copy ends or a retry.
 	roomless, dry bool
 	full          uint8
-	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to, and silent those a read failed at since the last retry.
-	downReplied, fullGone, reading, silent, dryBusy uint8
+	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to, silent those a read failed at since the last retry, and overdue those a read timed out at since they last answered.
+	downReplied, fullGone, reading, silent, overdue, dryBusy uint8
 }
 
 // parkedMsg is a message waiting for a table: epoch is the placement table's it waits for, kind and
