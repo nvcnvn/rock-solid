@@ -1533,12 +1533,17 @@ RecoverLate(n, c, x) ==
        /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, persIv, drp, rdrp,
                       ldrp, dbt, lost, mrecv, gat, failed, wm, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
-\* Whether the primary's next activated decision of its run after x keeps
-\* its copy to v, as Store.Settle keeps a gated version the spec's Unkept leaves.
+\* Whether a decision after x keeps its copy to v, as Store.Settle keeps a
+\* gated version the spec's Unkept leaves: the primary's next activated
+\* decision of its run, or the newest one its disk persisted, of an interval
+\* after x.k, whichever primary made it, as the disk settles its gated copy at
+\* that decision once the copy's records are durable.
 CopyKept(n, c, x, v) ==
     LET Y == {y \in dec : y.n = n /\ y.p = x.p /\ y.r = run[n] /\ y.k > x.k /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act}
         y == CHOOSE y \in Y : \A z \in Y : y.k <= z.k
-    IN Y # {} /\ v \notin Unkept({v}, y.kept[c])
+        k == persIv[ddisk[n]][x.p]
+    IN \/ Y # {} /\ v \notin Unkept({v}, y.kept[c])
+       \/ k > x.k /\ \E z \in dec : z.p = x.p /\ z.k = k /\ v \notin Unkept({v}, z.kept[c])
 
 \* A copy to version v, read from s, mapped as RecoverFrom writes it, over the
 \* disk's versions of x.k and later. Like Recover's, s is an up member of x.k
@@ -1568,9 +1573,9 @@ CopyMaps(n, c, x, v, s) ==
        /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, lost, mrecv, gat,
                       failed, pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
-\* A copy that CopyKept maps at that decision's activation: the disk stays
-\* listed, the decision's listing being of a later interval than the copy. A
-\* copy the decision drops stays gated and goes.
+\* A copy that CopyKept maps at that decision: the disk stays listed, the
+\* decision's listing being of a later interval than the copy. A copy the
+\* decision drops stays gated and goes.
 RecoverOver(n, c, x, v, s) ==
     /\ CopyKept(n, c, x, v)
     /\ CopyMaps(n, c, x, v, s)

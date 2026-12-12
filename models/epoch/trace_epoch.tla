@@ -172,7 +172,8 @@ RecoveryOrdered(l) ==
 \* A primary's record of its own copy of a recovery write that landed after it
 \* took its own reply for a later interval and before that interval activated:
 \* the decision, made or to come, reads the reply and lists the chunk again, so
-\* the line leaves the listing as it is once the primary left the interval.
+\* the line leaves the listing as it is once the primary left the interval. A
+\* copy a decision its disk persisted since keeps is mapped (RecoverOver).
 RecoveredLate(l) ==
     /\ RecoveryOrdered(l)
     /\ OwnRecovery(l)
@@ -322,7 +323,10 @@ Line(l) ==
                /\ RecoverLine(l)
     \/ /\ l.k = "recoveredlate"
        /\ RecoveredLate(l)
-       /\ IF l.v = 0 THEN \E x \in OwnDec(l) : RecoverLate(l.n, l.c, x) ELSE UNCHANGED vars
+       /\ IF l.v = 0 THEN \E x \in OwnDec(l) : RecoverLate(l.n, l.c, x)
+          ELSE IF \E x \in OwnDec(l) : CopyKept(l.n, l.c, x, l.v)
+          THEN \E x \in OwnDec(l) : RecoverOver(l.n, l.c, x, l.v, IF l.s = 0 THEN ddisk[l.n] ELSE l.s)
+          ELSE UNCHANGED vars
     \/ /\ l.k = "mayrecover"
        /\ RecoveryOrdered(l)
        /\ \/ UNCHANGED vars
