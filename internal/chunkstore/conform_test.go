@@ -20,6 +20,12 @@ import (
 func (c *rcluster) conformBegin() {
 	c.conforming = true
 	c.noteTable(&c.table)
+	// A client write the network delivers twice is a resend the spec's Send takes.
+	c.s.OnDup(func(from core.NodeID, m *core.Msg) {
+		if from == c.client {
+			c.noteSends([]core.Action{{Kind: core.ActNetSend, Msg: *m}})
+		}
+	})
 	c.cl.heard = func(id core.RequestID, version uint64) {
 		c.s.Node(c.client.Node).Output(c.client, trace.Record{Name: trace.OutHeard, Fields: [trace.MaxFields]uint64{uint64(id), version}})
 	}
@@ -159,6 +165,24 @@ func TestConformScriptedPrimaryChange(t *testing.T) {
 	}
 	c.settle()
 	conformWrite(t, "scripted-primary-change", c)
+}
+
+// A client write the network delivers twice is two sends in the trace, as the spec takes a copy the transport never
+// dedupes for a resend: a primary that refuses the first and holds the copy orders the write again.
+func TestConformScriptedDuplicateIsASend(t *testing.T) {
+	t.Parallel()
+	set := sim.DefaultSettings()
+	set.DupNum, set.DupDen = 1, 1
+	c := newRClusterOn(t, rtable(1, 2), sim.New(1, set))
+	c.cl.dups = true
+	c.conformBegin()
+	id := c.write(pg0, chunkIn(pg0, 1, 0), 0, make([]byte, core.BlockSize))
+	c.until(id)
+	c.settle()
+	if n := bytes.Count(c.s.Trace(), fmt.Appendf(nil, " Send id=%d ", id)); n != 2 {
+		t.Fatalf("the trace records %d sends of a write the network delivered twice", n)
+	}
+	conformWrite(t, "scripted-duplicate", c)
 }
 
 // loneCopyTrace is the trace of a primary that keeps leading with W on its log alone: disk 2 down, W on its way to disk 3 when disk 3 goes too and disk 2 comes back. It reports W's answer.

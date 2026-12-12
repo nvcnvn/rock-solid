@@ -126,6 +126,9 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
 			if s.faults != nil {
 				s.faults.Record(0, 0, int(a.Peer.Node), "node %d's %s to node %d goes twice", n.id, msgName(it.msgType), a.Peer.Node)
 			}
+			if s.onDup != nil {
+				s.onDup(from, &a.Msg)
+			}
 			if a.Msg.Buf != core.NoBuf {
 				it.data = slices.Clone(n.pool.Bytes(a.Msg.Buf))
 			}

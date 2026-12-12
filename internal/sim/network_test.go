@@ -293,6 +293,8 @@ func TestADuplicateArrivesTwiceInARowAndChangesNothing(t *testing.T) {
 	set.DupNum, set.DupDen = 1, 1
 	set.NetJitter = 1000
 	c := newCluster(1, set, nodes(2)...)
+	var duped [2]int
+	c.s.OnDup(func(from core.NodeID, _ *core.Msg) { duped[from.Node]++ })
 	c.ping(0, 1)
 	c.ping(0, 1)
 	c.settle(t)
@@ -300,8 +302,8 @@ func TestADuplicateArrivesTwiceInARowAndChangesNothing(t *testing.T) {
 	for _, ev := range c.m[1].received(msgRequest) {
 		ids = append(ids, binary.LittleEndian.Uint64(ev.Msg.Body[1:]))
 	}
-	if !slices.Equal(ids, []uint64{1, 1, 2, 2}) || len(c.m[0].received(msgReply)) != 8 || len(c.m[0].rtts) != 2 {
-		t.Fatalf("requests %v, replies %d, completed %d", ids, len(c.m[0].received(msgReply)), len(c.m[0].rtts))
+	if !slices.Equal(ids, []uint64{1, 1, 2, 2}) || len(c.m[0].received(msgReply)) != 8 || len(c.m[0].rtts) != 2 || duped != [2]int{2, 4} {
+		t.Fatalf("requests %v, replies %d, completed %d, sent twice by each node %v", ids, len(c.m[0].received(msgReply)), len(c.m[0].rtts), duped)
 	}
 	if c.live(0) != 0 || c.live(1) != 0 {
 		t.Fatalf("buffers live: %d and %d", c.live(0), c.live(1))

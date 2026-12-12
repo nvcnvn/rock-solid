@@ -174,7 +174,11 @@ type Scheduler struct {
 	contract error
 	history  *History
 	faults   *Tape
+	onDup    func(from core.NodeID, m *core.Msg)
 }
+
+// OnDup has f see each message the network sends twice as it sends the copy, with the node and loop that sent it.
+func (s *Scheduler) OnDup(f func(from core.NodeID, m *core.Msg)) { s.onDup = f }
 
 type item struct {
 	kind    ChoiceKind
