@@ -246,9 +246,9 @@ type Replica struct {
 	unsettled []core.ChunkID
 	pending   []PoolChunk
 	// leftDue is set while the store may keep gated a version of a PG the table names this disk in no interval of;
-	// leftDropped counts the chunks whose gated versions dropLeft dropped, which the seeded runs report.
-	leftDue     bool
-	leftDropped int
+	// leftDropped counts the chunks whose gated versions dropLeft dropped, which the seeded runs report; dropsDue that a table came while the store did not serve, whose give-ups' drops are still to queue.
+	leftDue, dropsDue bool
+	leftDropped       int
 	// unlogged is the store request and chunk of each own version released before its records were durable, kept only to trace when they become so.
 	unlogged [][2]uint64
 	nextID   uint64
@@ -1098,7 +1098,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 			r.park(ctx, ev, u.PG.Epoch, out)
 			return
 		}
-	case u.Kind == KindWrite && !u.Granted && !r.plant.admitPastLimit && r.full(ctx, u.PG.PG, p, e) && !r.st.Overwrites(u.PG.PG.Pool, u.Chunk, u.Off, u.Len, u.Snapshot):
+	case u.Kind == KindWrite && !u.Granted && !r.plant.admitPastLimit && r.st.Serving() && r.full(ctx, u.PG.PG, p, e) && !r.st.Overwrites(u.PG.PG.Pool, u.Chunk, u.Off, u.Len, u.Snapshot):
 		r.refuseFull(ctx, ev.Msg.Buf)
 		r.reply(ctx, ev.Peer, u.ID, Response{Status: StatusNoSpace}, out)
 		return

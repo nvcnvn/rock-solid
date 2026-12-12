@@ -81,8 +81,16 @@ type giveUpDrop struct {
 
 // noteDrops queues the chunks of each give-up t records that dropping and old does not, as a node that adopts t after old
 // drops them, whether or not it saw the table that gave up. A restart's first table queues every one; holdsGivenUp then
-// leaves out a chunk dropped already.
+// leaves out a chunk dropped already. While the store does not serve its index cannot name a PG's chunks: the replica
+// queues none then, and every one of its table once the store serves, as after a restart.
 func (r *Replica) noteDrops(old, t *Table) {
+	if !r.st.Serving() {
+		r.dropsDue = true
+		return
+	}
+	if r.dropsDue {
+		old, r.dropsDue = &Table{}, false
+	}
 	for pi := range t.Pools {
 		r.notePoolDrops(old, &t.Pools[pi])
 	}
@@ -102,7 +110,7 @@ func (r *Replica) notePoolDrops(old *Table, p *PoolTable) {
 				continue
 			}
 			cs := g.Chunks
-			if g.All && r.st.ix != nil {
+			if g.All {
 				r.peerChunks = r.st.ix.PGChunks(r.peerChunks[:0], p.ID, pg.Index, uint32(len(p.PGs)))
 				cs = nil
 				for _, c := range r.peerChunks {
@@ -123,6 +131,9 @@ func (r *Replica) notePoolDrops(old *Table, p *PoolTable) {
 func (r *Replica) dropGivenUp(ctx *core.Context) {
 	if !r.st.Serving() {
 		return
+	}
+	if r.dropsDue {
+		r.noteDrops(nil, &r.table)
 	}
 	r.drops = slices.DeleteFunc(r.drops, func(d giveUpDrop) bool { return d.id == 0 && !r.holdsGivenUp(d) })
 	for i := range r.drops {

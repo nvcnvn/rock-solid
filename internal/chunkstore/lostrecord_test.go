@@ -347,6 +347,31 @@ func TestAChunkInDoubtPastALostRecordIsNoImage(t *testing.T) {
 	}
 }
 
+// A lost store whose index fails a run check rebuilds it from the log. Until it serves again it answers nothing from the
+// index it is rebuilding: a replay not yet past the lost record's mark holds b whole at 3.2, which acknowledged a member's
+// resend of 3.2 though b's block 0 at 3.1 is lost, and before the manifest loads there is no index to read.
+func TestALostStoreRebuildingItsIndexClaimsNothingWhole(t *testing.T) {
+	h, _, b := lostUnderB(t)
+	h.startRebuild()
+	for steps := 0; h.step() || !h.s.Serving(); steps++ {
+		if steps == 100_000 {
+			t.Fatalf("no serving after %d steps: %v", steps, h.s.Err())
+		}
+		if h.s.Serving() {
+			continue
+		}
+		if w := h.s.Whole(testPool, b); w != 0 {
+			t.Fatalf("rebuilding, b is answered whole at %#x", w)
+		}
+		if h.s.LostPG(testPool, 0, 1) {
+			t.Fatal("rebuilding, PG 0 is answered lost from the index being rebuilt")
+		}
+	}
+	if w := h.s.Whole(testPool, b); w != 0 || !h.s.LostPG(testPool, 0, 1) {
+		t.Fatalf("rebuilt, b is whole at %#x and PG 0 lost %v; want 0 and lost", w, h.s.LostPG(testPool, 0, 1))
+	}
+}
+
 // A store hosting a Raft shard fails to open past a lost record, as on a corrupt log, at every
 // restart: the record may hold a Raft entry or vote its replica acknowledged, so the replica never
 // starts again under its ID to vote on a log short of it.
