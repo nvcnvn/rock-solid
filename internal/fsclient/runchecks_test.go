@@ -327,9 +327,10 @@ func (r *fsRun) lostTo(failed, write sim.Op) bool {
 // word it returned still checked; with each close of a handle its daemon's new
 // session fenced failed, as the writes the fence failed did not land; and with each write through
 // a handle an adoption listed Lost ending at 0, as the crash lost those past the committed size,
-// while the fsync or close that failed as lost succeeds, unless the daemon wrote back: it committed
-// the attributes of the writes inside the size, which another node's open must see, and only a
-// daemon writing through had them all on the chunks.
+// while the fsync or close that failed as lost succeeds, unless the daemon wrote back or a fault
+// excuses its EIO: it committed the attributes of the writes inside the size, which another
+// node's open must see, and only a daemon writing through had them all on the chunks; one a
+// fault excuses may have failed its commit, and promises nothing, as any failed close.
 func (r *fsRun) unfaulted() []sim.Op {
 	ops := slices.Clone(r.hist.Ops())
 	opened := make([]core.Tick, r.clients)

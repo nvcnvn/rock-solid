@@ -22,7 +22,7 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 // the state's session is no longer live, takes a new one, its handles failing as fenced. Half the
 // crashes cut a flush that writes the state, after some of its frames. lostOpens are the handles,
 // by client and open, an adoption listed Lost, failedAt the history's index of each fsync or close
-// that failed as lost, and unclaimed those listed Lost that no process held, by node until its
+// that failed as lost with no fault to excuse it, and unclaimed those listed Lost that no process held, by node until its
 // daemon's next start, handed out again to an OPEN the crash left in flight; resumed the times of
 // the adoptions that resumed their session, by node, faults kept apart from faultAt. adoptions, cuts and
 // failed count the adoptions, the crashes that cut a state's flush and the calls failed as lost.
@@ -223,9 +223,10 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 		if r.adopt.failedAt == nil {
 			r.adopt.failedAt = map[int]bool{}
 		}
-		r.adopt.failedAt[pr.op] = true
+		excused := r.excused(pr, op, pr.p.Errno)
+		r.adopt.failedAt[pr.op] = !excused
 		r.adopt.failed++
-		if s := r.current(); s != nil && pr.lostMtime != 0 && !r.excused(pr, op, pr.p.Errno) && r.adopt.err == nil {
+		if s := r.current(); s != nil && pr.lostMtime != 0 && !excused && r.adopt.err == nil {
 			if a, _, _, ok := r.look(s, pr.ino); ok && a.Mtime <= pr.lostMtime {
 				r.adopt.err = r.inodeErrorf(pr.ino, "client %d's %s failed as lost without committing its file's attributes, mtime %d", pr.client, appendOp(nil, pr.op, op), a.Mtime)
 			}
