@@ -192,17 +192,30 @@ var compareOften = runDisk{checkEvery: 2_000_000}
 
 // haltVoter changes a key in the state of the voter off places after the leader once a voter
 // leads, which the next comparison of a compareOften run halts it for; with plant, every voter's
-// replica goes on applying past its halt.
+// replica goes on applying past its halt. The change is in memory alone, so a crash of its voter
+// can undo it before any verdict names the voter. Once that voter restarts and applies as far as
+// another leader has without halting, no committed verdict names it, and the next leader's voter
+// off places after it is changed instead.
 func haltVoter(r *nodesRun, off int, plant bool) {
-	changed := false
+	var on *meta.CtlHost
+	at, halted := 0, false
 	r.planted = func() {
-		if l := r.leader(); !changed && l >= 0 {
+		if v := r.vs[at]; on != nil && !halted && v.h != nil && v.h.Shard() != nil {
+			l := r.leader()
+			switch {
+			case v.h.Shard().Halted() != 0:
+				halted = true
+			case v.h != on && l >= 0 && l != at && r.vs[l].h != nil && r.vs[l].h.Shard() != nil && applied(v.h) >= applied(r.vs[l].h):
+				on = nil
+			}
+		}
+		if l := r.leader(); on == nil && l >= 0 {
 			f := (l + off) % len(r.vs)
 			if v := r.vs[f]; r.s.Node(uint32(f)+firstVoter).Up() && v.h != nil && v.h.Shard() != nil {
 				if err := v.h.Shard().State().Tree().Put([]byte{0xfe}, []byte("changed")); err != nil {
 					r.t.Fatal(err)
 				}
-				changed = true
+				on, at = v.h, f
 			}
 		}
 		for _, v := range r.vs {
@@ -211,6 +224,11 @@ func haltVoter(r *nodesRun, off int, plant bool) {
 			}
 		}
 	}
+}
+
+func applied(h *meta.CtlHost) uint64 {
+	i, _ := h.Shard().Applied()
+	return i
 }
 
 // auditPlants are each check's planted bug, each set through its package's setter, the first seed
