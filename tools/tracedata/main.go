@@ -862,7 +862,7 @@ var belowProtocol = []trace.Name{
 	trace.EvNetRecv, trace.EvPeerLost, trace.EvDiskDone, trace.EvTimer, trace.EvResumed, trace.EvRestart, trace.EvDrop, trace.EvPause, trace.EvResume,
 	trace.ActNetSend, trace.ActDiskRead, trace.ActDiskWrite, trace.ActDiskFsync, trace.ActDiskTrim, trace.ActSetTimer, trace.ActEntry,
 	trace.SysEpollWait, trace.SysRead, trace.SysWritev, trace.SysIOUringEnter, trace.SysTimerfdSettime, trace.SysEventfdWrite,
-	trace.OutDurable, trace.OutFailed, trace.OutCheckpointDone,
+	trace.OutDurable, trace.OutFailed, trace.OutCheckpointDone, trace.OutBaseAsk, trace.OutBaseAnswer, trace.OutBaseEnd,
 }
 
 // specDisk is the spec's disk of node n.

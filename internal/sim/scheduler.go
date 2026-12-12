@@ -173,6 +173,7 @@ type Scheduler struct {
 	steps    uint64
 	contract error
 	history  *History
+	faults   *Tape
 }
 
 type item struct {
@@ -487,6 +488,9 @@ func (s *Scheduler) clockFault(n *Node) {
 			r -= d
 		}
 		n.clock.SetRate(s.now, r)
+		if s.faults != nil {
+			s.faults.Record(0, 0, int(n.id), "node %d's raw clock steps to %+.2f%% of real time", n.id, float64(int64(r)-clock.Unit)/clock.Unit*100)
+		}
 		return
 	}
 	var slew int64
@@ -498,6 +502,13 @@ func (s *Scheduler) clockFault(n *Node) {
 		}
 	case 2:
 		slew = int64(s.rand.Below(2*maxSlew+1)) - maxSlew
+	}
+	switch {
+	case s.faults == nil || slew == n.clock.Slew():
+	case slew == 0:
+		s.faults.Record(0, 0, int(n.id), "node %d's time daemon stops slewing CLOCK_BOOTTIME", n.id)
+	default:
+		s.faults.Record(0, 0, int(n.id), "node %d's time daemon slews CLOCK_BOOTTIME by %+.3f%%", n.id, float64(slew)/clock.Unit*100)
 	}
 	n.clock.SetSlew(s.now, slew)
 }
@@ -626,6 +637,9 @@ func (s *Scheduler) down(id uint32, sent bool) *Node {
 		}
 	}
 	now := n.Context().Now
+	if s.faults != nil {
+		s.faults.Record(0, 0, int(id), "node %d crashes", id)
+	}
 	for l := range n.loops {
 		n.passes[l]++
 		s.record(n, uint32(l), now, trace.Record{Name: trace.EvCrash})
@@ -685,6 +699,9 @@ func (s *Scheduler) Pause(id uint32, stop clock.Stop, d core.Tick, lost bool) {
 		s.record(n, uint32(l), now, r)
 	}
 	n.paused, n.lossy, n.until, n.pausedAt = true, lost, s.now+d, now
+	if s.faults != nil {
+		s.faults.Record(0, 0, int(id), "node %d stands still for %d ticks, a %s (messages to it lost %v)", id, d, stopNames[stop], lost)
+	}
 	n.clock.Stop(s.now, stop)
 	if lost {
 		s.breakConns(id)
@@ -768,6 +785,9 @@ func (n *Node) Start(m Machine, disk *Disk) core.NodeID {
 		n.passes = append(n.passes, 0)
 	}
 	if n.gen > 0 {
+		if l == 0 && n.s.faults != nil {
+			n.s.faults.Record(0, 0, int(n.id), "node %d restarts", n.id)
+		}
 		n.passes[l]++
 		n.s.record(n, l, n.Context().Now, trace.Record{Name: trace.EvRestart})
 	}

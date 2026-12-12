@@ -100,6 +100,9 @@ var everyName = []string{
 	"1000263 2 output pass=92 FullRead chunk=9 disk=2",
 	"1000264 2 output pass=93 Repaired chunk=9 block=3 version=4294967298 mapped=4294967298",
 	"1000265 2 output pass=94 PeerDoubt disk=2 chunk=9 doubt=4294967298",
+	"1000266 2 output pass=95 BaseAsk chunk=9 version=4294967298 block=3 disk=1",
+	"1000267 2 output pass=96 BaseAnswer chunk=9 version=4294967298 block=3 node=0 status=5",
+	"1000268 2 output pass=97 BaseEnd chunk=9 version=4294967298 block=3 how=1",
 }
 
 const scenarioExample = `1000250 2 syscall pass=81 epoll_wait ready=3

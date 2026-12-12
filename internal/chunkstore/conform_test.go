@@ -26,6 +26,7 @@ func (c *rcluster) conformBegin() {
 }
 
 func (c *rcluster) noteTable(next *Table) {
+	c.noteTableSteps(next)
 	if !c.conforming {
 		return
 	}

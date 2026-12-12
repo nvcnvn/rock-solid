@@ -48,6 +48,10 @@ func (s *Scheduler) Detach(id uint32, b core.IOBuf) {
 
 // Partition loses every message node a sends to node b from now, and every one b sends to a unless oneWay, until Heal.
 func (s *Scheduler) Partition(a, b uint32, oneWay bool) {
+	if s.faults != nil {
+		s.faults.Record(0, 0, int(a), "node %d is cut off from node %d (one way %v)", a, b, oneWay)
+		s.faults.Record(0, 0, int(b), "node %d is cut off from node %d (one way %v)", b, a, oneWay)
+	}
 	s.cuts = append(s.cuts, link{from: a, to: b})
 	if !oneWay {
 		s.cuts = append(s.cuts, link{from: b, to: a})
@@ -56,6 +60,10 @@ func (s *Scheduler) Partition(a, b uint32, oneWay bool) {
 
 // Heal ends every partition between nodes a and b; a connection already broken stays broken until it fails.
 func (s *Scheduler) Heal(a, b uint32) {
+	if s.faults != nil {
+		s.faults.Record(0, 0, int(a), "node %d's link to node %d heals", a, b)
+		s.faults.Record(0, 0, int(b), "node %d's link to node %d heals", b, a)
+	}
 	s.cuts = slices.DeleteFunc(s.cuts, func(c link) bool { return c.from == a && c.to == b || c.from == b && c.to == a })
 }
 
@@ -106,12 +114,18 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
 	case c.broken:
 		s.lose(&it)
 	case !s.takes(a.Peer) || c.ends[0] == from && s.nodes[a.Peer.Node].unlisted || s.cut(n.id, a.Peer.Node) || s.chance(s.set.DropNum, s.set.DropDen):
+		if s.faults != nil && s.takes(a.Peer) && !(c.ends[0] == from && s.nodes[a.Peer.Node].unlisted) && !s.cut(n.id, a.Peer.Node) {
+			s.faults.Record(0, 0, int(a.Peer.Node), "node %d's %s to node %d is dropped", n.id, msgName(it.msgType), a.Peer.Node)
+		}
 		s.lose(&it)
 		s.breakConn(c)
 	default:
 		it.at = s.now + s.set.NetDelay + core.Tick(s.rand.Below(uint64(s.set.NetJitter)+1)) + s.queued(n.id, a.Peer.Node)
 		s.items = append(s.items, it)
 		if s.chance(s.set.DupNum, s.set.DupDen) {
+			if s.faults != nil {
+				s.faults.Record(0, 0, int(a.Peer.Node), "node %d's %s to node %d goes twice", n.id, msgName(it.msgType), a.Peer.Node)
+			}
 			if a.Msg.Buf != core.NoBuf {
 				it.data = slices.Clone(n.pool.Bytes(a.Msg.Buf))
 			}

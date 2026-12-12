@@ -426,7 +426,7 @@ func (x *chunkHist) check() error {
 	switch res {
 	case porcupine.Illegal:
 		o, op := x.h.Ops()[i], x.ops[i]
-		return fmt.Errorf("%s: no order fits operation %d, kind %d of %v at %d+%d, invoked at %d, done %v at %d with %#x", invLinearizable, i, op.kind, op.chunk, op.off, op.n, o.Invoke, o.Done, o.Complete, o.Output[:2])
+		return factsf(x.c.facts(op.chunk, []uint64{o.Output[1], 0}), "%s: no order fits operation %d, kind %d of %v at %d+%d, invoked at %d, done %v at %d with %#x", invLinearizable, i, op.kind, op.chunk, op.off, op.n, o.Invoke, o.Done, o.Complete, o.Output[:2])
 	case porcupine.Unknown:
 		return fmt.Errorf("%s: the check of %d operations ran past %v", invLinearizable, len(x.ops), checkTimeout)
 	}

@@ -3,7 +3,6 @@ package chunkstore
 import (
 	"bytes"
 	"cmp"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -327,7 +326,7 @@ func (r *primaryRun) removal(next *Table) {
 				continue
 			}
 			if x, _ := c.reps[max(n, 0)].Store().Index().Chunk(testPool, ch); n < 0 || x.ListedIn != 0 || x.Version < rp.Version {
-				r.fail(invRemoval, fmt.Errorf("interval %d removes disk %d while disk %d lacks write %d's %#x of %v", e.Interval, ms[j].Disk, m.Disk, id, rp.Version, ch))
+				r.fail(invRemoval, factsf(c.facts(ch, []uint64{rp.Version}, ms[j].Disk, m.Disk), "interval %d removes disk %d while disk %d lacks write %d's %#x of %v", e.Interval, ms[j].Disk, m.Disk, id, rp.Version, ch))
 				return
 			}
 		}
@@ -340,7 +339,7 @@ func (r *primaryRun) stranded(next *Table) {
 	for id, op := range r.ops {
 		if rp, ok := r.c.cl.replies[id]; ok && rp.Status == StatusOK {
 			if err := r.c.stranded(e, op.c, rp.Version, nil); err != nil {
-				r.fail(invStranded, err)
+				r.fail(invStranded, factsError{err, r.c.facts(op.c, []uint64{rp.Version})})
 			}
 		}
 	}
@@ -387,7 +386,7 @@ func (r *primaryRun) pass(d int, acts []core.Action) {
 			}
 			if u.Kind == KindRecover {
 				if x, _ := rep.Store().Index().Chunk(testPool, u.Chunk); x.Whole < u.Version {
-					r.fail(invAckedWhole, fmt.Errorf("disk %d acknowledged recovery %#x of %v holding %+v", rep.cfg.Disk, u.Version, u.Chunk, x))
+					r.fail(invAckedWhole, factsf(c.facts(u.Chunk, []uint64{u.Version}, rep.cfg.Disk), "disk %d acknowledged recovery %#x of %v holding %+v", rep.cfg.Disk, u.Version, u.Chunk, x))
 				}
 				continue
 			}
@@ -395,7 +394,7 @@ func (r *primaryRun) pass(d int, acts []core.Action) {
 			for b := first; b <= last; b++ {
 				e, ok := rep.Store().Index().Lookup(testPool, u.Chunk, b)
 				if !ok || e.Version < u.Version {
-					r.fail(invAckedWhole, fmt.Errorf("disk %d acknowledged %#x and maps block %d at %#x", rep.cfg.Disk, u.Version, b, e.Version))
+					r.fail(invAckedWhole, factsf(c.facts(u.Chunk, []uint64{u.Version, e.Version}, rep.cfg.Disk), "disk %d acknowledged %#x and maps block %d at %#x", rep.cfg.Disk, u.Version, b, e.Version))
 					continue
 				}
 				if e.Version == u.Version {
@@ -410,7 +409,7 @@ func (r *primaryRun) sameData(k blockVersion, got []byte, disk uint32) {
 	if want, ok := r.acked[k]; !ok {
 		r.acked[k] = got
 	} else if !bytes.Equal(got, want) {
-		r.fail(invOneVersion, fmt.Errorf("disk %d holds block %d of %v at %#x unlike another member", disk, k.block, k.chunk, k.version))
+		r.fail(invOneVersion, factsf(r.c.facts(k.chunk, []uint64{k.version}, disk), "disk %d holds block %d of %v at %#x unlike another member", disk, k.block, k.chunk, k.version))
 	}
 }
 
@@ -566,7 +565,7 @@ func (r *primaryRun) check() {
 		v, ok := r.keptVersion(id)
 		if rp, acked := c.cl.replies[id]; acked && rp.Status == StatusOK {
 			if k, decided := r.decision(r.ops[id].c, intervalOf(v)); decided && v > k {
-				r.fail(invAckedKept, fmt.Errorf("write %d acknowledged as %#x, interval %d kept %#x", id, v, intervalOf(v), k))
+				r.fail(invAckedKept, factsf(c.facts(r.ops[id].c, []uint64{v, k}), "write %d acknowledged as %#x, interval %d kept %#x", id, v, intervalOf(v), k))
 			}
 		}
 		if ok {
@@ -610,7 +609,7 @@ func (r *primaryRun) check() {
 					for got[i] == w[i] {
 						i++
 					}
-					r.fail(invKeptWritten, fmt.Errorf("disk %d maps byte %d of block %d of %v as %#x, the kept writes give %#x", m.Disk, i, b, ch, got[i], w[i]))
+					r.fail(invKeptWritten, factsf(c.facts(ch, r.keptAt(ch, b), m.Disk), "disk %d maps byte %d of block %d of %v as %#x, the kept writes give %#x", m.Disk, i, b, ch, got[i], w[i]))
 					return
 				}
 			}
@@ -633,7 +632,7 @@ func (r *primaryRun) recover() {
 			for _, m := range r.members() {
 				if r.running(m) {
 					if x, _ := c.reps[c.node(m.Disk)].Store().Index().Chunk(testPool, ch); x.ListedIn != 0 && left == nil {
-						left = fmt.Errorf("disk %d lists %+v of %v", m.Disk, x, ch)
+						left = factsf(c.facts(ch, []uint64{x.Listed, x.Version}, m.Disk), "disk %d lists %+v of %v", m.Disk, x, ch)
 					}
 				}
 			}
@@ -666,9 +665,9 @@ func (r *primaryRun) settled() {
 		}
 	}
 	if !c.planted {
-		c.t.Fatal("the cluster did not settle")
+		c.t.Fatal(c.unsettledError())
 	}
-	c.found = cmp.Or(c.found, errors.New("the cluster did not settle"))
+	c.found = cmp.Or(c.found, c.unsettledError())
 }
 
 // readEach reads PG 0's chunks back, recorded, with each up member its primary in turn, so a member
@@ -777,6 +776,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		a.attach(c)
 	}
 	c.conformBegin()
+	c.tapeOn()
 	if plant == nil {
 		// A failing run keeps its trace too: scripts/triage.sh checks it against the model.
 		defer conformWrite(t, primaryTraceName(seed, crashLeaving, real, resend), c)
@@ -887,7 +887,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		c.noteResends()
 	}
 	if err := c.inv.Check(); err != nil {
-		return r, err
+		return r, c.sliced(err)
 	}
 	return r, c.found
 }

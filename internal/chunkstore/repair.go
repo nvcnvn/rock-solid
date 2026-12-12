@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // RepairStats is read repair's work: blocks rewritten from another member's copy since the store
@@ -365,10 +366,16 @@ func (r *Replica) askBase(ctx *core.Context, i int, out *ReplicaOutput) {
 		a := core.Action{Kind: core.ActNetSend, Peer: r.addr(m.Disk)}
 		a.Msg.Len = uint16(copy(a.Msg.Body[:], r.frame))
 		out.Actions = append(out.Actions, a)
+		out.note(trace.OutBaseAsk, f.Chunk.Hash(), f.Version, uint64(f.Block), uint64(m.Disk), 0)
 		f.asked = a.Peer
 		return
 	}
 	bf, err := f.BaseFetch, f.failure(e == nil)
+	var lost uint64
+	if errors.Is(err, errNoCopy) {
+		lost = 1
+	}
+	out.note(trace.OutBaseEnd, bf.Chunk.Hash(), bf.Version, uint64(bf.Block), lost, 0)
 	r.bases = slices.Delete(r.bases, i, i+1)
 	r.st.SupplyBase(ctx, bf, core.NoBuf, err, &r.sout)
 }
@@ -381,12 +388,15 @@ func (r *Replica) baseReply(ctx *core.Context, from core.NodeID, rp *Response, b
 	if i < 0 {
 		return false
 	}
+	f := &r.bases[i]
+	out.note(trace.OutBaseAnswer, f.Chunk.Hash(), f.Version, uint64(f.Block), uint64(from.Node), uint64(rp.Status))
 	if !r.bases[i].answered(ctx, rp, buf) && !(r.st.plant.repairAnyVersion && rp.Status == StatusOK && buf != core.NoBuf) {
 		freeBuf(ctx, buf)
 		r.askBase(ctx, i, out)
 		return true
 	}
 	bf := r.bases[i].BaseFetch
+	out.note(trace.OutBaseEnd, bf.Chunk.Hash(), bf.Version, uint64(bf.Block), 2, 0)
 	r.bases = slices.Delete(r.bases, i, i+1)
 	r.st.SupplyBase(ctx, bf, buf, nil, &r.sout)
 	return true

@@ -230,6 +230,14 @@ const (
 	OutRepaired
 	// OutReplyDoubt follows the OutReplyChunk of a chunk its member holds a version of in doubt: disk chunk doubt.
 	OutReplyDoubt
+	// OutBaseAsk, a disk asking another member for its copy of a block it found bad: chunk version block disk.
+	OutBaseAsk
+	// OutBaseAnswer, a disk taking a member's answer to its ask for a block: chunk version block node status;
+	// node is the sender's, status the answer's.
+	OutBaseAnswer
+	// OutBaseEnd, a disk's asks for a block ending: chunk version block how; how is 0 for no member's copy with the
+	// block not shown lost, 1 for the block listed lost, 2 for a member's copy taken.
+	OutBaseEnd
 	numNames
 )
 
@@ -383,6 +391,9 @@ var schemas = [numNames]schema{
 	OutFullRead:       {"FullRead", KindOutput, []field{fChunk, fDisk}},
 	OutRepaired:       {"Repaired", KindOutput, []field{fChunk, {"block", typeNum}, fVer, {"mapped", typeNum}}},
 	OutReplyDoubt:     {"PeerDoubt", KindOutput, []field{fDisk, fChunk, {"doubt", typeNum}}},
+	OutBaseAsk:        {"BaseAsk", KindOutput, []field{fChunk, fVer, {"block", typeNum}, fDisk}},
+	OutBaseAnswer:     {"BaseAnswer", KindOutput, []field{fChunk, fVer, {"block", typeNum}, {"node", typeNum}, {"status", typeNum}}},
+	OutBaseEnd:        {"BaseEnd", KindOutput, []field{fChunk, fVer, {"block", typeNum}, {"how", typeNum}}},
 }
 
 // persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and

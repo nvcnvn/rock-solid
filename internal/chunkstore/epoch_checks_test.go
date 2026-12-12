@@ -41,7 +41,7 @@ func (c *rcluster) heldWrites(skip func(core.ChunkID) bool) error {
 				}
 			}
 			if l.active && held > 0 {
-				return fmt.Errorf("%s: disk %d holds %d client writes of %v", invHeldOrdered, c.ids[n], held, l.pg)
+				return factsf(c.facts(core.ChunkID{}, nil, c.ids[n]), "%s: disk %d holds %d client writes of %v", invHeldOrdered, c.ids[n], held, l.pg)
 			}
 		}
 	}
@@ -75,7 +75,7 @@ func (c *rcluster) leftGated() error {
 		for _, ch := range chunksOf(rep.st.Unsettled(nil)) {
 			i := core.PGIndexOf(ch.Hash(), uint32(len(p.PGs)))
 			if !unresolved(rep.st, ch) && !namesDisk(&p.PGs[i], c.ids[n]) {
-				return fmt.Errorf("%s: disk %d keeps %v of PG %d gated", invLeftGated, c.ids[n], ch, i)
+				return factsf(c.facts(core.ChunkID{}, nil, c.ids[n]), "%s: disk %d keeps %v of PG %d gated", invLeftGated, c.ids[n], ch, i)
 			}
 		}
 	}
@@ -111,7 +111,7 @@ func (c *rcluster) inactive() error {
 			}
 			r := c.reps[n]
 			if j := r.lead(core.PGID{Pool: p.ID, Index: uint32(i)}); j < 0 || r.leads[j].interval != e.Interval || !r.leads[j].active {
-				return fmt.Errorf("%s: PG %d of pool %d has not activated interval %d on disk %d", invActivates, i, p.ID, e.Interval, d)
+				return factsf(c.facts(core.ChunkID{}, nil, memberDisks(e.Members)...), "%s: PG %d of pool %d has not activated interval %d on disk %d", invActivates, i, p.ID, e.Interval, d)
 			}
 		}
 	}
@@ -119,18 +119,21 @@ func (c *rcluster) inactive() error {
 }
 
 // askOpen reports whether a running primary asked for the interval after one its table still has, or a restarted member asks for it.
-func (c *rcluster) askOpen() bool {
+func (c *rcluster) askOpen() bool { return c.askOpenOf(func(core.PGID) bool { return true }) }
+
+// askOpenOf is askOpen of the PGs of.
+func (c *rcluster) askOpenOf(of func(core.PGID) bool) bool {
 	for n, r := range c.reps {
 		if !c.s.Node(uint32(n)).Up() {
 			continue
 		}
 		for _, a := range r.asks {
-			if _, e := c.table.entry(a.PG); e != nil && e.Interval == a.Interval {
+			if _, e := c.table.entry(a.PG); of(a.PG) && e != nil && e.Interval == a.Interval {
 				return true
 			}
 		}
 		for _, l := range r.leads {
-			if _, e := c.table.entry(l.pg); l.asking && l.asked && e != nil && e.Interval == l.interval {
+			if _, e := c.table.entry(l.pg); of(l.pg) && l.asking && l.asked && e != nil && e.Interval == l.interval {
 				return true
 			}
 		}
@@ -147,7 +150,7 @@ func (c *rcluster) stillAsking() error {
 		}
 		for _, l := range r.leads {
 			if _, e := c.table.entry(l.pg); l.asking && e != nil && e.Interval == l.interval {
-				return fmt.Errorf("%s: disk %d still leads interval %d of PG %d, asked %v", invAsks, c.ids[n], l.interval, l.pg.Index, l.asked)
+				return factsf(c.facts(core.ChunkID{}, nil, c.ids[n]), "%s: disk %d still leads interval %d of PG %d, asked %v", invAsks, c.ids[n], l.interval, l.pg.Index, l.asked)
 			}
 		}
 	}
@@ -409,7 +412,7 @@ func (x *epochChecks) copies(d int, ch core.ChunkID, v uint64) {
 		}
 	}
 	if len(disks) < need {
-		x.fail(invAckCopies, fmt.Errorf("disk %d acknowledged %#x of %v on disks %v, min_live %d", r.cfg.Disk, v, ch, slices.Sorted(maps.Keys(disks)), need))
+		x.fail(invAckCopies, factsf(x.c.facts(ch, []uint64{v}, memberDisks(e.Members)...), "disk %d acknowledged %#x of %v on disks %v, min_live %d", r.cfg.Disk, v, ch, slices.Sorted(maps.Keys(disks)), need))
 	}
 }
 
@@ -417,7 +420,7 @@ func (x *epochChecks) copies(d int, ch core.ChunkID, v uint64) {
 func (x *epochChecks) judge(d int, s *memberSeen) {
 	r, u := x.c.reps[d], &s.u
 	if !s.logging && logging(r, u) && u.PG.Interval < s.interval {
-		x.fail(invLateLog, fmt.Errorf("disk %d logs %#x of %v tagged with interval %d, its table at %d", r.cfg.Disk, u.Version, u.Chunk, u.PG.Interval, s.interval))
+		x.fail(invLateLog, factsf(x.c.facts(u.Chunk, []uint64{u.Version}, r.cfg.Disk), "disk %d logs %#x of %v tagged with interval %d, its table at %d", r.cfg.Disk, u.Version, u.Chunk, u.PG.Interval, s.interval))
 	}
 	if u.PG.Interval != s.interval || !s.up || s.failed || u.Version <= s.newest || r.nextID != s.next || r.st.Sessions().Fenced(u.Session) {
 		return
@@ -432,7 +435,7 @@ func (x *epochChecks) judge(d int, s *memberSeen) {
 			continue
 		}
 		if rp.ID == u.ID && rp.Status != StatusOK && rp.Status != StatusNoSpace {
-			x.fail(invSameInterval, fmt.Errorf("disk %d refused %#x of %v sent under epoch %d in interval %d, its table at epoch %d holding that interval", r.cfg.Disk, u.Version, u.Chunk, u.PG.Epoch, u.PG.Interval, r.table.Epoch))
+			x.fail(invSameInterval, factsf(x.c.facts(u.Chunk, []uint64{u.Version}, r.cfg.Disk), "disk %d refused %#x of %v sent under epoch %d in interval %d, its table at epoch %d holding that interval", r.cfg.Disk, u.Version, u.Chunk, u.PG.Epoch, u.PG.Interval, r.table.Epoch))
 		}
 	}
 }
@@ -441,14 +444,14 @@ func (x *epochChecks) judge(d int, s *memberSeen) {
 func (x *epochChecks) forward(d int) {
 	t := &x.c.reps[d].table
 	if t.Epoch < x.epochs[d] {
-		x.fail(invForward, fmt.Errorf("node %d holds table epoch %d after %d", d, t.Epoch, x.epochs[d]))
+		x.fail(invForward, factsf(x.c.facts(core.ChunkID{}, nil, x.c.reps[d].cfg.Disk), "node %d holds table epoch %d after %d", d, t.Epoch, x.epochs[d]))
 	}
 	x.epochs[d] = max(x.epochs[d], t.Epoch)
 	for _, p := range t.Pools {
 		for i, e := range p.PGs {
 			k := nodePG{d, core.PGID{Pool: p.ID, Index: uint32(i)}}
 			if e.Interval < x.intervals[k] {
-				x.fail(invForward, fmt.Errorf("node %d holds %v at interval %d after %d", d, k.pg, e.Interval, x.intervals[k]))
+				x.fail(invForward, factsf(x.c.facts(core.ChunkID{}, nil, x.c.reps[d].cfg.Disk), "node %d holds %v at interval %d after %d", d, k.pg, e.Interval, x.intervals[k]))
 			}
 			x.intervals[k] = max(x.intervals[k], e.Interval)
 		}
@@ -480,7 +483,7 @@ func (x *epochChecks) decided(r *Replica) {
 			for _, kc := range l.kept {
 				j := slices.IndexFunc(earlier, func(e keptChunk) bool { return e.chunk == kc.chunk })
 				if intervalOf(kc.kept) < k && (j < 0 && kc.kept != 0 || j >= 0 && kc.kept > earlier[j].kept) {
-					x.fail(invKeptAfterDrop, fmt.Errorf("interval %d of %v keeps %#x of %v, which interval %d dropped", l.interval, l.pg, kc.kept, kc.chunk, k))
+					x.fail(invKeptAfterDrop, factsf(x.c.facts(kc.chunk, []uint64{kc.kept}, r.cfg.Disk), "interval %d of %v keeps %#x of %v, which interval %d dropped", l.interval, l.pg, kc.kept, kc.chunk, k))
 				}
 			}
 		}
@@ -522,10 +525,10 @@ func (x *epochChecks) activations() error {
 		for i, e := range p.PGs {
 			pg := core.PGID{Pool: p.ID, Index: uint32(i)}
 			if e.Activated < x.activated[pg] {
-				return fmt.Errorf("%s: %v last activated %d after %d", invActivations, pg, e.Activated, x.activated[pg])
+				return factsf(x.c.facts(core.ChunkID{}, nil, memberDisks(e.Members)...), "%s: %v last activated %d after %d", invActivations, pg, e.Activated, x.activated[pg])
 			}
 			if _, ok := x.decisions[pg][e.Activated]; e.Activated > x.activated[pg] && !ok {
-				return fmt.Errorf("%s: %v records interval %d activated, which no primary activated", invActivations, pg, e.Activated)
+				return factsf(x.c.facts(core.ChunkID{}, nil, memberDisks(e.Members)...), "%s: %v records interval %d activated, which no primary activated", invActivations, pg, e.Activated)
 			}
 			x.activated[pg] = e.Activated
 		}
@@ -551,10 +554,12 @@ func (x *epochChecks) sources() error {
 				if k.kept != 0 && k.lacking && !k.unfound && !slices.ContainsFunc(e.Members, func(m Member) bool {
 					return x.canSource(m, l.pg, k.chunk, 0) || x.fullSource(l, slices.Index(e.Members, m), m, k.chunk, k.kept)
 				}) {
-					return fmt.Errorf("%s: disk %d keeps %#x of %v, every up member lists it", invHasSource, r.cfg.Disk, k.kept, k.chunk)
+					return factsf(x.c.facts(k.chunk, []uint64{k.kept}, memberDisks(e.Members)...), "%s: disk %d keeps %#x of %v, every up member lists it", invHasSource, r.cfg.Disk, k.kept, k.chunk)
 				}
 				if a := x.acked[k.chunk]; k.unfound && claimed && a != 0 && (x.rotted == nil || !x.rotted(k.chunk)) && !slices.ContainsFunc(e.Members, func(m Member) bool { return x.canSource(m, l.pg, k.chunk, a) }) {
-					return fmt.Errorf("%s: disk %d calls %v unfound with every disk kept, no member holding its acknowledged %#x", invHasSource, r.cfg.Disk, k.chunk, a)
+					f := x.c.facts(k.chunk, x.c.versions(k.chunk, a, ^uint64(0)), memberDisks(e.Members)...)
+					f.From = x.c.intervalAt(l.pg)
+					return factsf(f, "%s: disk %d calls %v unfound with every disk kept, no member holding its acknowledged %#x", invHasSource, r.cfg.Disk, k.chunk, a)
 				}
 			}
 		}
@@ -607,14 +612,14 @@ func (x *epochChecks) identities() error {
 	up := map[uint64]uint32{}
 	for _, d := range x.rec.Disks() {
 		if l, ok := x.logs[d.ID]; ok && l != d.Log {
-			return fmt.Errorf("%s: disk %d names log %#x and %#x", invDiskIDs, d.ID, l, d.Log)
+			return factsf(x.c.facts(core.ChunkID{}, nil, d.ID), "%s: disk %d names log %#x and %#x", invDiskIDs, d.ID, l, d.Log)
 		}
 		x.logs[d.ID] = d.Log
 		if d.Gone || !d.Up {
 			continue
 		}
 		if o, ok := up[d.Log]; ok {
-			return fmt.Errorf("%s: log %#x is up under disks %d and %d", invDiskIDs, d.Log, o, d.ID)
+			return factsf(x.c.facts(core.ChunkID{}, nil, o, d.ID), "%s: log %#x is up under disks %d and %d", invDiskIDs, d.Log, o, d.ID)
 		}
 		up[d.Log] = d.ID
 	}
@@ -624,11 +629,11 @@ func (x *epochChecks) identities() error {
 			continue
 		}
 		if l, ok := x.logs[r.cfg.Disk]; ok && l != r.cfg.Log {
-			return fmt.Errorf("%s: disk %d runs log %#x, named %#x", invDiskIDs, r.cfg.Disk, r.cfg.Log, l)
+			return factsf(x.c.facts(core.ChunkID{}, nil, r.cfg.Disk), "%s: disk %d runs log %#x, named %#x", invDiskIDs, r.cfg.Disk, r.cfg.Log, l)
 		}
 		x.logs[r.cfg.Disk] = r.cfg.Log
 		if o, ok := ran[r.cfg.Log]; ok {
-			return fmt.Errorf("%s: log %#x runs under disks %d and %d", invDiskIDs, r.cfg.Log, o, r.cfg.Disk)
+			return factsf(x.c.facts(core.ChunkID{}, nil, o, r.cfg.Disk), "%s: log %#x runs under disks %d and %d", invDiskIDs, r.cfg.Log, o, r.cfg.Disk)
 		}
 		ran[r.cfg.Log] = r.cfg.Disk
 	}

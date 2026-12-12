@@ -93,6 +93,13 @@ type rcluster struct {
 	hist *chunkHist
 	// updated is the chunk of each write and punch the client sent.
 	updated map[core.RequestID]core.ChunkID
+	// tape, once set, records the run for the steps a failure names: orders is the chunk of each
+	// write a primary ordered, tabled when the last table was published, rounds each base fetch
+	// under way.
+	tape   *sim.Tape
+	orders map[core.RequestID]uint64
+	tabled core.Tick
+	rounds map[fetchKey]*fetchRound
 }
 
 type sendKey struct {
@@ -115,7 +122,9 @@ func (c *rcluster) oneHeldCopy() error {
 		for _, l := range r.leads {
 			for i, h := range l.held {
 				if slices.ContainsFunc(l.held[:i], func(g heldMsg) bool { return g.peer == h.peer && g.id == h.id }) {
-					return fmt.Errorf("disk %d holds write %d from %v twice in PG %v", n, h.id, h.peer, l.pg)
+					f := c.requestFacts(h.id)
+					f.Nodes = []int{n}
+					return factsf(f, "disk %d holds write %d from %v twice in PG %v", n, h.id, h.peer, l.pg)
 				}
 			}
 		}
@@ -156,6 +165,17 @@ type rclient struct {
 	// dups takes a second answer to a request, as a duplicated request or answer brings, when
 	// either answer is a refusal or both are the same final answer.
 	dups bool
+	// facts, when set, is what a failure about request id answered at versions vs names.
+	facts func(id core.RequestID, vs ...uint64) sim.Facts
+}
+
+// failedf is fmt.Errorf's error about request id answered at versions vs, naming its facts when
+// c has them.
+func (c *rclient) failedf(id core.RequestID, vs []uint64, format string, a ...any) error {
+	if c.facts == nil {
+		return fmt.Errorf(format, a...)
+	}
+	return factsf(c.facts(id, vs...), format, a...)
 }
 
 func (c *rclient) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
@@ -178,9 +198,9 @@ func (c *rclient) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) 
 	case dup && c.detach == nil && !(c.dups && (!final(old.Status) || !final(rp.Status) || rp.Kind == old.Kind && rp.Status == old.Status && rp.Version == old.Version)):
 		panic(fmt.Sprintf("a request answered twice: %+v then %+v at %d", old, rp, ctx.Now))
 	case rp.Kind == KindReply && rp.Status == StatusStale && (!dup || !final(old.Status)) && c.stale == nil:
-		c.stale = fmt.Errorf("%s: request %d answered stale, its client holding %+v", invStaleOnlyHeard, rp.ID, old)
+		c.stale = c.failedf(rp.ID, []uint64{old.Version, rp.Version}, "%s: request %d answered stale, its client holding %+v", invStaleOnlyHeard, rp.ID, old)
 	case dup && rp.Kind == KindReply && old.Status == StatusOK && rp.Status == StatusOK && old.Version != rp.Version && c.once == nil:
-		c.once = fmt.Errorf("%s: request %d answered OK as %#x and as %#x", invAppliedOnce, rp.ID, old.Version, rp.Version)
+		c.once = c.failedf(rp.ID, []uint64{old.Version, rp.Version}, "%s: request %d answered OK as %#x and as %#x", invAppliedOnce, rp.ID, old.Version, rp.Version)
 	}
 	if !dup || !final(old.Status) {
 		c.replies[rp.ID] = rp
@@ -382,6 +402,7 @@ func (c *rcluster) took(d int, out *ReplicaOutput, acts []core.Action) []core.Ac
 	}
 	c.passes[d] = append(c.passes[d], slices.Clone(out.Actions))
 	c.notes[d] = out.Trace
+	c.noteSteps(d, out.Trace)
 	if st := c.reps[d].Store(); st.full || st.cl.refused != "" || st.log != nil && st.log.Stalled() {
 		c.filled = true
 	}
@@ -394,7 +415,7 @@ func (c *rcluster) took(d int, out *ReplicaOutput, acts []core.Action) []core.Ac
 	for i := range out.Actions {
 		a := &out.Actions[i]
 		if a.Kind == core.ActNetSend && a.Peer == (core.NodeID{}) && c.zeroErr == nil {
-			c.zeroErr = fmt.Errorf("disk %d sent kind %d to the zero address", d+1, a.Msg.Body[1])
+			c.zeroErr = factsf(c.facts(core.ChunkID{}, nil, c.reps[d].cfg.Disk), "disk %d sent kind %d to the zero address", d+1, a.Msg.Body[1])
 		}
 		var u Update
 		if k := Kind(a.Msg.Body[1]); a.Kind != core.ActNetSend || a.Msg.Len < headSize || k != KindReplicaWrite && k != KindReplicaPunch {
@@ -409,7 +430,7 @@ func (c *rcluster) took(d int, out *ReplicaOutput, acts []core.Action) []core.Ac
 		}
 		k := sendKey{from: c.loops[d], to: a.Peer, boot: c.boots[d], conn: c.lost[[2]core.NodeID{c.loops[d], a.Peer}], pool: u.PG.PG.Pool, chunk: u.Chunk}
 		if u.Version <= c.sentVer[k] && c.orderErr == nil {
-			c.orderErr = fmt.Errorf("disk %d sent %#x of %v to %v after %#x on one connection", d+1, u.Version, u.Chunk, a.Peer, c.sentVer[k])
+			c.orderErr = factsf(c.facts(u.Chunk, []uint64{u.Version, c.sentVer[k]}, c.reps[d].cfg.Disk), "disk %d sent %#x of %v to %v after %#x on one connection", d+1, u.Version, u.Chunk, a.Peer, c.sentVer[k])
 		}
 		c.sentVer[k] = u.Version
 	}
@@ -453,22 +474,27 @@ func (c *rcluster) untilActive() {
 
 func (c *rcluster) active() bool {
 	for pi := range c.table.Pools {
-		p := &c.table.Pools[pi]
-		for i := range p.PGs {
-			e := &p.PGs[i]
-			d, ok := e.primary()
-			n := c.node(d)
-			if !ok || e.live() < int(p.MinLive) || n < 0 || !c.s.Node(uint32(n)).Up() {
-				continue
-			}
-			r := c.reps[n]
-			j := r.lead(core.PGID{Pool: p.ID, Index: uint32(i)})
-			if j < 0 || r.leads[j].interval != e.Interval || !r.leads[j].active && !r.leads[j].asking {
+		for i := range c.table.Pools[pi].PGs {
+			if !c.pgActive(&c.table.Pools[pi], i) {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+// pgActive reports whether PG i of pool p is active or asking on its primary, or has no primary up
+// with enough live members to be.
+func (c *rcluster) pgActive(p *PoolTable, i int) bool {
+	e := &p.PGs[i]
+	d, ok := e.primary()
+	n := c.node(d)
+	if !ok || e.live() < int(p.MinLive) || n < 0 || !c.s.Node(uint32(n)).Up() {
+		return true
+	}
+	r := c.reps[n]
+	j := r.lead(core.PGID{Pool: p.ID, Index: uint32(i)})
+	return j >= 0 && r.leads[j].interval == e.Interval && (r.leads[j].active || r.leads[j].asking)
 }
 
 // settle steps the cluster until nothing but the replicas' periodic timers is pending.
@@ -495,10 +521,10 @@ func (c *rcluster) step() bool {
 	c.formatUnformatted()
 	if err := c.inv.Check(); err != nil {
 		if !c.planted {
-			c.t.Fatal(err)
+			c.t.Fatal(c.sliced(err))
 		}
 		if c.found == nil {
-			c.found = err
+			c.found = c.sliced(err)
 		}
 	}
 	if err := c.s.DriverContract(); err != nil {

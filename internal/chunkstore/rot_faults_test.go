@@ -53,9 +53,11 @@ func (rr *rotRun) scrubPeriod() core.Tick {
 	return rotScrubPeriod
 }
 
-// settings is the run's simulator settings: with slots, a pool for whole-chunk writes.
+// settings is the run's simulator settings: messages named by their chunkstore kind and, with
+// slots, a pool for whole-chunk writes.
 func (rr *rotRun) settings() sim.Settings {
 	set := sim.DefaultSettings()
+	set.MsgType = MsgType
 	if rr != nil && rr.slots {
 		set.PoolBytes = 128 << 20
 	}
@@ -120,6 +122,7 @@ func (rr *rotRun) inject() {
 	effect := []sim.FaultEffect{sim.FailIO, sim.DamageRead}[rr.rng.Below(2)]
 	first, last := badRegion(rr.rng, e)
 	c.s.Node(uint32(n)).Disk(0).StickyBad(first, last, effect)
+	c.tape.Record(ch.Hash(), 0, n, "disk %d's block %d of %v at %s goes bad, LBAs %d to %d: %v", c.ids[n], b, ch, ver(e.Version), first, last, effect)
 	rr.regions = append(rr.regions, rotRegion{n, first, last})
 }
 
@@ -224,7 +227,7 @@ func (rr *rotRun) lostTruly() error {
 	for _, n := range rr.serving() {
 		for _, u := range c.reps[n].Store().Unrepaired() {
 			if _, o := rr.bad(n, u.Chunk, u.Block); o >= 0 {
-				return fmt.Errorf("disk %d lists block %d of %v at %#x lost, and disk %d holds it whole", c.ids[n], u.Block, u.Chunk, u.Version, c.ids[o])
+				return factsf(c.facts(u.Chunk, []uint64{u.Version, 0}, append(memberDisks(rr.r.members()), c.ids[n])...), "disk %d lists block %d of %v at %#x lost, and disk %d holds it whole", c.ids[n], u.Block, u.Chunk, u.Version, c.ids[o])
 			}
 		}
 	}
@@ -256,7 +259,7 @@ func (rr *rotRun) repairedOrLost() error {
 		for _, ch := range rr.r.chunks {
 			for _, b := range rr.mappedBad(n, ch) {
 				if _, o := rr.bad(n, ch, b); o >= 0 {
-					return fmt.Errorf("disk %d maps block %d of %v on a bad block, and disk %d holds it whole", c.ids[n], b, ch, c.ids[o])
+					return factsf(c.facts(ch, []uint64{0}, append(memberDisks(rr.r.members()), c.ids[n])...), "disk %d maps block %d of %v on a bad block, and disk %d holds it whole", c.ids[n], b, ch, c.ids[o])
 				}
 			}
 		}
