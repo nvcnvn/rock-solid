@@ -134,7 +134,8 @@ func slowedStore(t testing.TB) *harness {
 // With the cleaner freeing nothing, chunk writes wait in the store, holding their buffers, in
 // the order the bucket refused them, while a punch goes out and the timer is armed for the
 // window's end. Once the cleaner frees a victim, the next window's rate refills the bucket and the
-// writes go out in order as their tokens come, the free segments still at 8 or fewer.
+// writes go out in order as their tokens come, within a window of that rate, the free segments
+// still at 8 or fewer.
 func TestASlowedDiskHoldsChunkWritesUntilTheCleanerFrees(t *testing.T) {
 	t.Parallel()
 	h := slowedStore(t)
@@ -161,14 +162,14 @@ func TestASlowedDiskHoldsChunkWritesUntilTheCleanerFrees(t *testing.T) {
 	if h.s.CleanStats().Freed == freed {
 		t.Fatal("the job run freed nothing")
 	}
-	start := h.ctx.Now
+	start, recovered := h.ctx.Now, h.s.adm.windowAt+second
 	for i := 0; !h.s.Admitting(); i++ {
 		if i == 100 || h.admitAt == 0 {
 			t.Fatalf("the bucket still holds %v after %d timers, at rate %v", h.s.adm.held[h.s.adm.heldHead:], i, h.s.adm.rate)
 		}
 		h.advance(h.admitAt - h.ctx.Now)
 	}
-	if f := h.s.Log().FreeOutsideReserve(); f > 8 || h.ctx.Now < start+second/2 {
+	if f := h.s.Log().FreeOutsideReserve(); f > 8 || h.ctx.Now < start+second/2 || h.ctx.Now > recovered+second {
 		t.Fatalf("the writes went out %d µs after the cleaner freed, with %d free segments", h.ctx.Now-start, f)
 	}
 	h.ok(a)

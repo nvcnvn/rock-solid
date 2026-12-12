@@ -37,10 +37,11 @@ type admitRun struct {
 // admitResult is what the last three quarters of the overwrites measured: the time with no free
 // segment outside the reserve and with half of clean_free or fewer, the slow-down band, against
 // the whole; the longest a writer waited from its last answer to its next, each of those waits,
-// the fewest free segments outside the reserve, and the writes NoSpace failed.
+// the longest wait whose time at a rate that refills every writer within a window passed one
+// window, the fewest free segments outside the reserve, and the writes NoSpace failed.
 type admitResult struct {
 	zero, slowed, total core.Tick
-	slowest             core.Tick
+	slowest, starved    core.Tick
 	waits               []core.Tick
 	fewest              int
 	noSpace             int
@@ -70,6 +71,11 @@ func (r admitRun) run(t *testing.T, seed uint64) admitResult {
 	}
 	var res admitResult
 	ids, ready, idle := make([]uint64, r.writers), make([]core.Tick, r.writers), make([]int, 0, r.writers)
+	// The bucket hands out at least half its rate, so at starve or more it refills every
+	// writer's next write within a window; fed is each writer's wait at such a rate so far.
+	starve := 2 * float64(r.writers) * float64(r.extent) / float64(admitWindow)
+	fed := make([]core.Tick, r.writers)
+	rate, rateAt := 0.0, core.Tick(0)
 	for k := range r.writers {
 		idle = append(idle, k)
 	}
@@ -91,11 +97,14 @@ func (r admitRun) run(t *testing.T, seed uint64) admitResult {
 			case reply.Err != nil:
 				t.Fatalf("write %d: %v", id, reply.Err)
 			}
-			if sampled != 0 {
-				res.slowest = max(res.slowest, h.ctx.Now-ready[k])
-				res.waits = append(res.waits, h.ctx.Now-ready[k])
+			if wait := h.ctx.Now - ready[k]; sampled != 0 {
+				res.slowest = max(res.slowest, wait)
+				res.waits = append(res.waits, wait)
+				if fed[k] > admitWindow {
+					res.starved = max(res.starved, wait)
+				}
 			}
-			ids[k], ready[k], idle = 0, h.ctx.Now, append(idle, k)
+			ids[k], ready[k], idle, fed[k] = 0, h.ctx.Now, append(idle, k), 0
 		}
 		for len(idle) > 0 && next < end && h.s.Admitting() {
 			e, n := next, uint64(1)
@@ -145,6 +154,12 @@ func (r admitRun) run(t *testing.T, seed uint64) admitResult {
 			}
 			h.tick(max(wake, h.ctx.Now+1) - h.ctx.Now)
 		}
+		if rate >= starve {
+			for k := range fed {
+				fed[k] += h.ctx.Now - rateAt
+			}
+		}
+		rate, rateAt = h.s.adm.rate, h.ctx.Now
 		if sampled != 0 {
 			if free <= 0 {
 				res.zero += h.ctx.Now - sampled
@@ -234,17 +249,19 @@ func p99(waits []core.Tick) core.Tick {
 // checkHeld fails the test unless run res reached the slow-down band, where admission kept a
 // segment free outside the reserve all but 1% of the time, no write failed while the cleaner had
 // a victim, and the writers' wait from one answer to the next stayed within 200 ms at the 99th
-// percentile and one admission window, 1 s, at the most.
+// percentile and spent at most one admission window, 1 s, at rates that refill every writer's next
+// write within a window. A wait may last longer at a lower rate: each window in which the cleaner
+// nets nothing, its copies taking all it frees, halves the rate.
 func (res admitResult) checkHeld(t *testing.T, run string) {
 	t.Helper()
-	const fullP99, fullSlowest = core.Tick(200_000), admitWindow
+	const fullP99 = core.Tick(200_000)
 	switch {
 	case res.fewest > DefaultCleanFree/2:
 		t.Fatalf("%s: free segments outside the reserve never fell below %d, so the run never reached the slow-down band", run, res.fewest)
 	case res.zero > res.total/100 || res.noSpace > 0:
 		t.Fatalf("%s: no free segment for %d of %d µs, %d writes failed", run, res.zero, res.total, res.noSpace)
-	case p99(res.waits) > fullP99 || res.slowest > fullSlowest:
-		t.Fatalf("%s: writes waited %d µs at the 99th percentile and %d µs at the most", run, p99(res.waits), res.slowest)
+	case p99(res.waits) > fullP99 || res.starved > 0:
+		t.Fatalf("%s: writes waited %d µs at the 99th percentile, and one %d µs, over a window of it at rates that refilled every writer within one", run, p99(res.waits), res.starved)
 	}
 }
 
