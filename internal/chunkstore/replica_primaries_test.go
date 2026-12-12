@@ -490,7 +490,7 @@ func (r *primaryRun) inject() {
 		}
 	case 4:
 		m := ms[1+r.rng.Below(uint64(len(ms)-1))].Disk
-		if !all || r.reformated {
+		if !all || r.reformated || r.stops(m) {
 			return
 		}
 		r.reformated = true
