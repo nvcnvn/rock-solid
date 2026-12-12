@@ -61,6 +61,16 @@ type group struct {
 	// every is the replicas' consistency_interval, and plant the comparison bugs each replica plants.
 	every core.Tick
 	plant comparePlants
+	// slowFrom, once set, has CLOCK_MONOTONIC_RAW run a tenth slower than CLOCK_BOOTTIME from then, as
+	// a time daemon's slew can.
+	slowFrom core.Tick
+}
+
+func (c *group) raw() core.Tick {
+	if c.slowFrom == 0 {
+		return c.now
+	}
+	return c.now - (c.now-c.slowFrom)/10
 }
 
 func newGroup(t testing.TB, size int, late bool) *group { return newCheckedGroup(t, size, late, 0) }
@@ -144,7 +154,7 @@ func newLateShard(cfg Config, r *node) (*Shard, error) {
 }
 
 func (c *group) ctx(i int) core.Context {
-	return core.Context{Now: c.now, Raw: c.now, Pool: c.n[i].pool}
+	return core.Context{Now: c.now, Raw: c.raw(), Pool: c.n[i].pool}
 }
 
 // call runs f on replica i, records its answers and its round, and queues its messages.
@@ -270,7 +280,7 @@ func (c *group) elect() int {
 func (c *group) renewLeases() {
 	for range 2 {
 		c.now += lease.DefaultConfig.RateGap
-		t := lease.Time{Boot: c.now, Raw: c.now}
+		t := lease.Time{Boot: c.now, Raw: c.raw()}
 		for h, rh := range c.n {
 			for g, rg := range c.n {
 				if h == g || c.cut[h] || c.cut[g] {

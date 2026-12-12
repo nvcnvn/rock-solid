@@ -361,7 +361,7 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 				continue
 			}
 			p.pending++
-			if at := (inodeAt{s.group, k.volume, binary.BigEndian.Uint64(kv.Key[len(lo):])}); !sv.reg.drained(ctx.Now, s, at, e) && !sv.pplant.noDrain {
+			if at := (inodeAt{s.group, k.volume, binary.BigEndian.Uint64(kv.Key[len(lo):])}); !sv.reg.drained(s, at, e) && !sv.pplant.noDrain {
 				if len(p.run) > 0 {
 					break
 				}

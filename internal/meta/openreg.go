@@ -81,23 +81,25 @@ type registry struct {
 // ownership is this replica's ownership of a group's inodes: the term it leads in, whether its
 // grace period runs, the session table ask whose answer lists the sessions it waits on, 0 once
 // taken, those sessions, the version of the table it took them from, which fenced the sessions
-// not live in it, those whose re-registration ended before it took them, when it took them,
-// whether it has, and when it last asked them to re-register and to be evicted; whether its scan
-// of the orphan list runs, the key the scan's next step starts at, and the Now of the pass that
-// took the last step, as a pass delivers many events at one Now and takes one step.
+// not live in it, those whose re-registration ended before it took them, how long it has waited on
+// them since it took them or last asked to evict them, and when it last asked them to re-register;
+// the clocks of its last pass; whether its scan of the orphan list runs, the key the scan's next
+// step starts at, and the Now of the pass that took the last step, as a pass delivers many events
+// at one Now and takes one step.
 type ownership struct {
-	group, term           uint64
-	grace                 bool
-	ask                   uint64
-	wait                  []waiting
-	fenced                uint64
-	early                 []uint64
-	since, asked, evicted core.Tick
-	timed                 bool
-	scanning              bool
-	from                  []byte
-	stepped               core.Tick
-	swept                 uint64
+	group, term uint64
+	grace       bool
+	ask         uint64
+	wait        []waiting
+	fenced      uint64
+	early       []uint64
+	waited      waited
+	asked       core.Tick
+	last        waited
+	scanning    bool
+	from        []byte
+	stepped     core.Tick
+	swept       uint64
 }
 
 // waiting is a session a new owner waits on to re-register: its ID, its node, and the version of
@@ -110,15 +112,29 @@ type waiting struct {
 
 // drain is the purger's ask, through the owner of term, that every mount that had a file open
 // when it began take the attributes of the file's pending purge entry, and answer once each chunk
-// write it sent under older ones returned: the entry, the mounts not yet answered, when it began,
-// and when the owner last asked them and asked to evict them.
+// write it sent under older ones returned: the entry, the mounts not yet answered, how long the
+// owner has waited on them since the drain began or it last asked to evict them, and when it last
+// asked them.
 type drain struct {
-	at                    inodeAt
-	entry                 Purge
-	term                  uint64
-	wait                  []opener
-	since, asked, evicted core.Tick
+	at     inodeAt
+	entry  Purge
+	term   uint64
+	wait   []opener
+	waited waited
+	asked  core.Tick
 }
+
+// waited is how long an owner has waited under its leader lease, on CLOCK_BOOTTIME and on
+// CLOCK_MONOTONIC_RAW. Only time under the lease counts, the lease a re-registration or a drain
+// answer is served under: an owner stopped past it (SIGSTOP, a VM pause) may have a successor that
+// holds the answers, and one with none was asking nobody meanwhile (#127).
+type waited struct{ now, raw core.Tick }
+
+// past reports whether d ran on both clocks, as a wait that lets another node's session go counts
+// on the slower one.
+func (w waited) past(d core.Tick) bool { return w.now >= d && w.raw >= d }
+
+func (w *waited) add(d waited) { w.now, w.raw = w.now+d.now, w.raw+d.raw }
 
 // ReclaimGap is how often a new owner asks the sessions it waits on to re-register, and how often
 // an owner asks the mounts a drain waits on.
@@ -254,24 +270,22 @@ func (o *ownership) list(t *chunkstore.SessionTable) {
 	o.ask, o.early = 0, o.early[:0]
 }
 
-// progress runs o's grace period on s: it ends once every session o waits on has re-registered or
+// progress runs o's grace period: it ends once every session o waits on has re-registered or
 // left the table, when the scan of the orphan list starts; until then o asks each to re-register every
-// ReclaimGap, and asks the control plane to evict those still waited on after lease, again each
-// lease, as an ask that reached a voter not leading is dropped. It asks only under its leader lease:
-// an owner stopped past it may have a successor that holds those sessions' re-registrations.
-func (g *registry) progress(ctx *core.Context, s *Shard, o *ownership, lease core.Tick, acts []core.Action) []core.Action {
+// ReclaimGap, and asks the control plane to evict those still waited on for lease, again each
+// lease, as an ask that reached a voter not leading is dropped. ran is the time under its leader
+// lease since its last pass, and held whether it holds the lease now.
+func (g *registry) progress(ctx *core.Context, o *ownership, held bool, ran waited, lease core.Tick, acts []core.Action) []core.Action {
 	if !o.grace || o.ask != 0 {
 		return acts
 	}
-	if !o.timed {
-		o.since, o.timed = ctx.Now, true
-	}
-	if (len(o.wait) == 0 && g.sess.Acked >= o.fenced || g.plant.graceByTime && ctx.Now-o.since >= 2*ReclaimGap) && s.raft.LeaseRead(ctx) {
+	o.waited.add(ran)
+	if (len(o.wait) == 0 && g.sess.Acked >= o.fenced || g.plant.graceByTime && o.waited.now >= 2*ReclaimGap) && held {
 		o.grace, o.scanning, o.from = false, true, o.from[:0]
 		return acts
 	}
-	if ctx.Now-max(o.since, o.evicted) >= lease && s.raft.LeaseRead(ctx) {
-		o.evicted = ctx.Now
+	if o.waited.past(lease) {
+		o.waited = waited{}
 		for _, w := range o.wait {
 			g.evict(EvictAsk{Session: w.id, Group: o.group, At: ctx.Now})
 		}
@@ -317,7 +331,7 @@ func (g *registry) scanStep(s *Shard, o *ownership) {
 // its drain began answered, or left the registry as its session's fence was acknowledged. A
 // replica that does not own the group, or owns it in its grace period, cannot tell who has the
 // file open. A drain begins anew for another entry or term, and ends when it reports true.
-func (g *registry) drained(now core.Tick, s *Shard, at inodeAt, e Purge) bool {
+func (g *registry) drained(s *Shard, at inodeAt, e Purge) bool {
 	g.key, _ = AppendKey(g.key[:0], &Key{Space: SpaceFS, Volume: at.volume, Inode: at.inode, Tag: InodeAttr})
 	i := slices.IndexFunc(g.drains, func(d drain) bool { return d.at == at })
 	_, ok := g.get(s)
@@ -337,7 +351,7 @@ func (g *registry) drained(now core.Tick, s *Shard, at inodeAt, e Purge) bool {
 			g.drains = append(g.drains, drain{})
 		}
 		d := &g.drains[i]
-		*d = drain{at: at, entry: e, term: o.term, since: now, wait: d.wait[:0]}
+		*d = drain{at: at, entry: e, term: o.term, wait: d.wait[:0]}
 		for _, r := range g.rows {
 			if r.at == at {
 				d.wait = append(d.wait, r.who)
@@ -358,18 +372,19 @@ func (g *registry) drained(now core.Tick, s *Shard, at inodeAt, e Purge) bool {
 
 // drainAsks asks, for the drains of o's group, each mount not yet answered to drain the file
 // every ReclaimGap, to loop 0 of its session's node, and asks the control plane to evict a session
-// still waited on after recall, again each recall, as for an unanswered recall. A mount whose
-// session the table does not list yet, and has not fenced, is asked once a newer table lists it:
-// the drain asks for one, as a grace period does. A drain of another term is dropped.
-func (g *registry) drainAsks(now core.Tick, o *ownership, recall core.Tick, acts []core.Action, pool core.BufPool) []core.Action {
+// still waited on for recall, again each recall, as for an unanswered recall; ran is as for
+// progress. A mount whose session the table does not list yet, and has not fenced, is asked once a
+// newer table lists it: the drain asks for one, as a grace period does. A drain of another term is
+// dropped.
+func (g *registry) drainAsks(now core.Tick, o *ownership, ran waited, recall core.Tick, acts []core.Action, pool core.BufPool) []core.Action {
 	g.drains = slices.DeleteFunc(g.drains, func(d drain) bool { return d.at.group == o.group && d.term != o.term })
 	for i := range g.drains {
 		d := &g.drains[i]
 		if d.at.group != o.group {
 			continue
 		}
-		if now-max(d.since, d.evicted) >= recall {
-			d.evicted = now
+		if d.waited.add(ran); d.waited.past(recall) {
+			d.waited = waited{}
 			for _, w := range d.wait {
 				g.evict(EvictAsk{Session: w.session, Group: o.group, Volume: d.at.volume, Inode: d.at.inode, At: now})
 			}
@@ -616,12 +631,18 @@ func (sv *Server) free(ctx *core.Context, s *Shard, acts []core.Action, submit f
 	g := &sv.reg
 	o := g.own(s)
 	if o != nil {
-		acts = g.progress(ctx, s, o, sv.Lease, acts)
+		held, t := s.raft.LeaseRead(ctx), waited{ctx.Now, ctx.Raw}
+		var ran waited
+		if held && o.last != (waited{}) {
+			ran = waited{t.now - o.last.now, t.raw - o.last.raw}
+		}
+		o.last = t
+		acts = g.progress(ctx, o, held, ran, sv.Lease, acts)
 		if o.scanning && o.stepped != ctx.Now {
 			o.stepped = ctx.Now
 			g.scanStep(s, o)
 		}
-		acts = g.drainAsks(ctx.Now, o, sv.Recall, acts, ctx.Pool)
+		acts = g.drainAsks(ctx.Now, o, ran, sv.Recall, acts, ctx.Pool)
 	}
 	if o != nil && o.swept != g.sess.Version {
 		o.swept = g.sess.Version
