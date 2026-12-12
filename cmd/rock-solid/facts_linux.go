@@ -313,7 +313,7 @@ func (s *facts) facts() ([]byte, error) {
 	f := ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: s.node}, Mounts: s.mounts, Unanswered: late}
 	if !slices.Contains(late, 0) {
 		p := &s.parts[0]
-		f.Node, f.Map, f.Session, f.Ctl, f.Leader = p.Node, p.Map, p.Session, p.Ctl, p.Leader
+		f.Node, f.Map, f.Session, f.Ctl, f.CtlVoter, f.Leader = p.Node, p.Map, p.Session, p.Ctl, p.CtlVoter, p.Leader
 		if len(p.Mounts) != 0 {
 			f.Mounts = slices.Clone(p.Mounts)
 		}

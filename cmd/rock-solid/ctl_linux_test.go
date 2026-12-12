@@ -465,6 +465,37 @@ func TestARestartWithFormatOnAHeldLogIgnoresDiskBytes(t *testing.T) {
 	}
 }
 
+// A voter in its ask, a peer down, names in its facts that it asks and whom it waits on.
+func TestAnAskingVotersFactsNameTheSilentPeer(t *testing.T) {
+	t.Parallel()
+	base := freeBase(t, 3)
+	disk := filepath.Join(testDir(t), "ctl-asking")
+	t.Cleanup(func() { _ = os.Remove(disk) })
+	admin := local(base + 2).String()
+	cfg := ctlConfig{Node: 1, Voters: []voter{{1, local(base)}, {2, local(base + 1)}}, Group: ctlGroup, Listen: local(base), Disk: disk, Format: true,
+		DiskBytes: 512 << 20, MaxReplayBytes: 64 << 20, Admin: admin}
+	p, err := newCtl(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- p.Run() }()
+	defer func() { p.Stop(); <-done }()
+	var last string
+	if !within(20*time.Second, func() bool {
+		f, err := voterFacts(admin)
+		if err != nil || f.CtlVoter == nil {
+			last = fmt.Sprint(err)
+			return false
+		}
+		last = fmt.Sprintf("%+v replicas %d", *f.CtlVoter, len(f.Replicas))
+		return f.CtlVoter.Asking && slices.Contains(f.CtlVoter.Silent, 2)
+	}) {
+		t.Fatalf("the asking voter's facts never named its ask and silent peer 2: %s", last)
+	}
+	t.Logf("facts: %s", last)
+}
+
 // runCtlUntil runs a voter on cfg until until(p) holds or it stops, then stops it and returns its error.
 func runCtlUntil(t *testing.T, cfg ctlConfig, until func(p *ctl) bool) error {
 	p, err := newCtl(cfg)

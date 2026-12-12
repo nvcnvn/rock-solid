@@ -880,7 +880,7 @@ func (f *Facts) Add(p *Facts) {
 	}
 }
 
-// Reset empties f for reuse, keeping its slices' arrays; its Table, Ctl and Leader go, since a part
+// Reset empties f for reuse, keeping its slices' arrays; its Table, Ctl, CtlVoter and Leader go, since a part
 // hands out ones its loop keeps.
 func (f *Facts) Reset() {
 	*f = Facts{Node: Node{Roles: f.Node.Roles[:0], Flags: f.Node.Flags[:0], Hosts: f.Node.Hosts[:0]},
