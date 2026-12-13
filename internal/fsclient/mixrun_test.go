@@ -644,6 +644,7 @@ func TestTheMixedClientsRunKeepsItsInvariants(t *testing.T) {
 	fewest := -1
 	seeds.Run(t, 1, 10, func(seed uint64) {
 		r := newMixRun(t, seed, plants{})
+		r.lapsing = seed%2 == 1
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
