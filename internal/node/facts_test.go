@@ -95,8 +95,8 @@ func TestADeviceReportsItsDiskMembersAndReplicas(t *testing.T) {
 		k.Reserve != d.d.st.Log().ReserveBlocks() || k.Room != d.d.st.Room() || k.Room == 0 || k.Epoch != 2 || k.Sessions != 2 || k.Run == 0 {
 		t.Fatalf("disk %+v", f.Disks)
 	}
-	if k.Admission != (ops.Admission{Measured: true, SharePercent: 100, WindowAgeUs: 300_000}) {
-		t.Fatalf("admission %+v, its window opened by the write 300ms ago", k.Admission)
+	if k.Admission != (ops.Admission{Measured: true, SharePercent: 100, Tokens: k.Admission.Tokens, WindowAgeUs: 300_000}) || k.Admission.Tokens <= 0 {
+		t.Fatalf("admission %+v, its window opened by the write 300ms ago, the floor's tokens in its bucket", k.Admission)
 	}
 	want := []ops.Member{{Disk: 5, Pool: 1, PG: 0, Interval: 1, Role: "primary", Active: true, State: "active", Decided: 1, Activated: 1},
 		{Disk: 5, Pool: 1, PG: 1, Interval: 1, Role: "member", Activated: 1}}

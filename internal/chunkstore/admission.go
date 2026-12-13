@@ -9,8 +9,9 @@ import (
 const (
 	// AdmitTimer is the timer the store arms for when its token bucket next admits a chunk write it
 	// holds; its owner hands the store that timer's event.
-	AdmitTimer  core.TimerID = 0x61646d74
-	admitWindow              = core.Tick(1_000_000)
+	AdmitTimer   core.TimerID = 0x61646d74
+	admitWindow               = core.Tick(1_000_000)
+	floorWindows              = 16
 )
 
 // bucket is write admission's token bucket, in blocks: refilled at the net rate the cleaner freed
@@ -32,8 +33,10 @@ type bucket struct {
 	// the cleaner stopped during this one, which then carries nothing.
 	carry   float64
 	stopped bool
-	// rate is the net blocks freed per tick, smoothed across windows, never below 0.
+	// rate is the net blocks freed per tick, smoothed across windows, never below 0, and floor
+	// the least rate the bucket refills at, from the free segments it last saw.
 	rate     float64
+	floor    float64
 	tokens   float64
 	filledAt core.Tick
 }
@@ -46,7 +49,7 @@ func (b *bucket) tick(now core.Tick, freed, spent uint64, scale float64, cleanin
 		b.started, b.stopped, b.windowAt, b.filledAt, b.freed, b.spent = true, !cleaning, now, now, freed, spent
 		return
 	}
-	r := b.rate * scale
+	r := max(b.rate, b.floor) * scale
 	b.tokens = min(b.tokens+r*float64(now-b.filledAt), r*float64(admitWindow))
 	b.filledAt = now
 	b.stopped = b.stopped || !cleaning
@@ -65,10 +68,11 @@ func (b *bucket) tick(now core.Tick, freed, spent uint64, scale float64, cleanin
 }
 
 // refilled is when the bucket next holds a token at the rate scaled by scale, or when its window
-// ends and the rate changes, whichever comes first.
+// ends and the rate changes, whichever comes first; at the window's end when it holds tokens, as
+// for a write larger than the floor's stock.
 func (b *bucket) refilled(scale float64) core.Tick {
 	at := b.windowAt + admitWindow
-	if r := b.rate * scale; r > 0 {
+	if r := max(b.rate, b.floor) * scale; r > 0 && b.tokens <= 0 {
 		if d := -b.tokens / r; d < float64(at-b.filledAt) {
 			at = b.filledAt + core.Tick(d) + 1
 		}
@@ -85,6 +89,20 @@ func admitScale(free, cleanFree int) (float64, bool) {
 		return 1, false
 	}
 	return 0.5 + 0.5*float64(max(free, 0))/float64(half), true
+}
+
+// admitFloor is the least rate, in blocks per tick, the bucket refills at with free segments
+// outside the reserve: all but two of them handed out over floorWindows. It is taken from the
+// stock at every refill and never enters the smoothed rate, so the bucket never holds more of it
+// than is left.
+func admitFloor(free int, segmentBlocks uint32) float64 {
+	return float64(max(free-2, 0)) * float64(segmentBlocks) / float64(floorWindows*admitWindow)
+}
+
+// beyondStock reports whether the bucket refills at its floor alone and a write of n blocks is
+// larger than the stock the floor hands out, which one token would otherwise let it spend whole.
+func (b *bucket) beyondStock(n int) bool {
+	return b.rate < b.floor && float64(n) > b.floor*float64(floorWindows*admitWindow)
 }
 
 // admission is the store's write admission: its bucket, the chunks whose next write the bucket
@@ -134,19 +152,29 @@ func (s *Store) charging(now core.Tick) (float64, bool) {
 	if s.plant.copiesOnly {
 		spent = s.cl.stats.Copied
 	}
+	s.adm.floor = admitFloor(free, s.sb.SegmentBlocks)
 	s.adm.tick(now, uint64(s.cl.stats.Freed)*uint64(s.sb.SegmentBlocks), spent, scale, free < s.cfg.cleanFree())
 	return scale, s.chargeable(slowed)
 }
 
 // admitWrite charges the chunk's next write its blocks, or holds it back, keeping it first among
-// the chunk's operations, when the bucket is empty or the write of a chunk held before it waits. A
+// the chunk's operations, when the bucket is empty, the write is larger than the floor's stock, or
+// the write of a chunk held before it waits. A
 // recovery write that relays logs nothing here and takes no token.
 func (s *Store) admitWrite(ctx *core.Context, ci int32, o *op) bool {
 	a := &s.adm
 	_, charged := s.charging(ctx.Now)
 	charged = charged && !s.plant.noAdmission && !o.req.Relay
+	n := 0
+	if charged {
+		first, last := spanOf(o.req.Off, o.req.Len)
+		n = int(last-first) + 1
+		if o.req.Recover {
+			n = recoveryBlocks(ctx.Pool, o.req.Buf)
+		}
+	}
 	first := a.firstHeld()
-	if first >= 0 && first != ci || charged && a.tokens <= 0 {
+	if first >= 0 && first != ci || charged && (a.tokens <= 0 || a.beyondStock(n)) {
 		if cs := &s.chunks[ci]; !cs.held {
 			cs.held = true
 			a.held = append(a.held, ci)
@@ -161,14 +189,7 @@ func (s *Store) admitWrite(ctx *core.Context, ci int32, o *op) bool {
 			a.heldHead = 0
 		}
 	}
-	if charged {
-		first, last := spanOf(o.req.Off, o.req.Len)
-		n := int(last-first) + 1
-		if o.req.Recover {
-			n = recoveryBlocks(ctx.Pool, o.req.Buf)
-		}
-		a.tokens -= float64(n)
-	}
+	a.tokens -= float64(n)
 	return true
 }
 
