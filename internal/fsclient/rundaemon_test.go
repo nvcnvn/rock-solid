@@ -34,10 +34,11 @@ type daemon struct {
 	steps   []fuseproto.Request
 	step    int
 	advance bool
-	// waiting is set while setup's last request sent has no reply, and churnAt is when daemon 0 next
-	// unlinks a file while its processes run.
-	waiting bool
-	churnAt core.Tick
+	// waiting is set while setup's last request sent has no reply, parked while a churn's create
+	// waits for the next churn, and churnAt is when daemon 0 next unlinks a file while its processes
+	// run.
+	waiting, parked bool
+	churnAt         core.Tick
 	// dirAt is when the daemon next makes or moves a directory, in a run with dirs.
 	dirAt core.Tick
 	frame []byte
@@ -811,8 +812,15 @@ func (d *daemon) reply(frame []byte) {
 	if h.Error != 0 && d.ready {
 		// A fault failed a churn request, which may still apply.
 		if name := d.r.rename(rq.Name); name != "" {
+			if len(name) > NameMax {
+				panic(fmt.Sprintf("daemon %d's churn failed until its file's name passed NameMax, last with errno %d", d.k, -h.Error))
+			}
 			d.steps = append(d.steps[:d.step], createStep(name))
 		}
+		// While a process relies on a lock of a session the mount left, the mount refuses every
+		// change at once: the create waits for the next churn rather than failing again in a loop.
+		d.parked = len(d.g.m.leftLocks) != 0
+		d.advance = !d.parked
 		return
 	}
 	if rq.Opcode == fuseproto.OpCreate || rq.Opcode == fuseproto.OpMknod {

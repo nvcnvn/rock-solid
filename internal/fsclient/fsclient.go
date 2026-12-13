@@ -192,6 +192,9 @@ type plants struct {
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
 	// session the mount left, and flockReleaseLost lets go of no flock at its open file's RELEASE.
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost bool
+	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file, and
+	// sizeOwn commits the node's own end as the size, below another node's committed end.
+	lockKeepsAttrs, sizeOwn bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.

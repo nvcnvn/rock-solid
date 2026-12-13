@@ -142,7 +142,7 @@ func (d *daemon) reply(r *fuseproto.Request) []byte {
 	f := d.st.inos[r.NodeID]
 	switch r.Opcode {
 	case fuseproto.OpInit:
-		flags := uint64(fuseproto.FlagAutoInvalData | fuseproto.FlagMaxPages)
+		flags := uint64(fuseproto.FlagAutoInvalData | fuseproto.FlagMaxPages | fuseproto.FlagPosixLocks)
 		if d.bigWrites {
 			flags |= fuseproto.FlagBigWrites
 		}

@@ -1,0 +1,65 @@
+package sim
+
+import (
+	"encoding/binary"
+
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+)
+
+// fcntl lock types and the end of a lock of the whole file (OFFSET_MAX).
+const (
+	fWrlck    = 1
+	fUnlck    = 2
+	offsetMax = 1<<63 - 1
+	enolck    = 37
+)
+
+// Lock asks the daemon for an fcntl write lock of the whole file, waiting for it, or with write
+// unset lets go of the process's lock: F_SETLKW and F_SETLK as fuse_setlk (file.c) sends them,
+// the kernel keeping no posix lock of its own once the daemon takes FUSE_POSIX_LOCKS. The lock
+// owner is the process's, which its FLUSH names too (fuse_lock_owner_id). The model runs no
+// kernel-local lock: a mount whose daemon refused FUSE_POSIX_LOCKS panics.
+func (p *Process) Lock(write bool) {
+	if !p.m.posixLocks {
+		panic("sim: a lock on a mount without FUSE_POSIX_LOCKS")
+	}
+	typ, op := uint32(fUnlck), fuseproto.OpSetlk
+	if write {
+		typ, op = fWrlck, fuseproto.OpSetlkw
+	}
+	p.start([OpWords]uint64{FileLock | p.held(), uint64(typ)})
+	h := p.file
+	p.m.send(&fuseproto.Request{Opcode: op, NodeID: h.in.id, PID: p.client, Fh: h.fh, LockOwner: p.owner(),
+		Lock: fuseproto.Lock{End: offsetMax, Type: typ, PID: p.client}}, func(errno int32, _ []byte) error {
+		if errno == enosys {
+			errno = enolck
+		}
+		p.finish([OpWords]uint64{uint64(errno)})
+		return nil
+	})
+}
+
+// owner is the process's lock owner.
+func (p *Process) owner() uint64 { return uint64(p.client) + 1 }
+
+// Append writes data at the end of the file as the kernel holds it, as a write through a handle
+// opened O_APPEND does: fuse_cache_write_iter takes the size under the inode lock
+// (generic_write_checks) and, without writeback_cache, fetches no attributes first, so the end is
+// the size the last reply or the node's own write gave, however long ago. Appends of one mount wait
+// for each other, as the inode lock makes them; a plain write of the file is not held behind one.
+func (p *Process) Append(data []byte) {
+	var first [8]byte
+	copy(first[:], data)
+	p.start([OpWords]uint64{FileAppend | p.held(), 0, uint64(len(data)), binary.LittleEndian.Uint64(first[:])})
+	p.appendWhenFree(data)
+}
+
+func (p *Process) appendWhenFree(data []byte) {
+	in := p.file.in
+	if in.appending {
+		p.m.block(func() { p.appendWhenFree(data) })
+		return
+	}
+	in.appending, p.appending = true, true
+	p.write(int64(in.size), data)
+}

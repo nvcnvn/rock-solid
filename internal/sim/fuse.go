@@ -17,14 +17,15 @@ const PageSize = 4096
 // File operations a mount's processes record, the low byte of an operation's first input word;
 // the rest of that word is the file's node ID, which an open reports in its second output word.
 // Inputs: open (flags), read and mapped read (offset, length), write (offset, length, the data's
-// first 8 bytes as a little-endian word), fsync, close, truncate (size) and copy (source offset,
-// length, destination offset). Outputs begin with the errno; a write's and a copy's go on with the
-// bytes written, a write's then with 1 if a page it filled whole left the page cache before its
-// WRITE went out, so that a READ may have put the old bytes back as current, a race of
-// fuse_fill_write_pages no daemon sees; a read's with the bytes returned, then with what its 8-byte
-// words say when each holds id<<32 | its offset/8: the least ID among the words that are not zero,
-// a word holding another offset counting as ID 0, and the offset of the first zero word, or of the
-// read's end if none is.
+// first 8 bytes as a little-endian word), fsync, close, truncate (size), copy (source offset,
+// length, destination offset), lock (the lock's type) and append (0, then as a write). Outputs
+// begin with the errno; a write's, an append's and a copy's go on with the bytes written, a
+// write's then with 1 if a page it filled whole left the page cache before its WRITE went out, so
+// that a READ may have put the old bytes back as current, a race of fuse_fill_write_pages no
+// daemon sees, and an append's fourth word with the offset it wrote at; a read's with the bytes
+// returned, then with what its 8-byte words say when each holds id<<32 | its offset/8: the least
+// ID among the words that are not zero, a word holding another offset counting as ID 0, and the
+// offset of the first zero word, or of the read's end if none is.
 const (
 	FileOpen = iota + 1
 	FileRead
@@ -34,6 +35,8 @@ const (
 	FileClose
 	FileTruncate
 	FileCopy
+	FileLock
+	FileAppend
 )
 
 const (
@@ -80,12 +83,12 @@ type Mount struct {
 	// closing are the file handles a close let go of whose RELEASE is not yet answered.
 	closing map[uint64]bool
 
-	ready, autoInval, bigWrites, noFlush, noFsync bool
-	maxWrite, maxPages                            int64
-	attrVersion                                   uint64
-	longest                                       core.Tick
-	dentries                                      map[string]dentry
-	inodes                                        map[uint64]*inode
+	ready, autoInval, bigWrites, noFlush, noFsync, posixLocks bool
+	maxWrite, maxPages                                        int64
+	attrVersion                                               uint64
+	longest                                                   core.Tick
+	dentries                                                  map[string]dentry
+	inodes                                                    map[uint64]*inode
 }
 
 type sent struct {
@@ -105,6 +108,7 @@ type inode struct {
 	expiry       core.Tick
 	stale        bool
 	sizeUnstable bool
+	appending    bool
 	attrVersion  uint64
 	pages        []*page
 }
@@ -126,7 +130,7 @@ func NewMount(now func() core.Tick, h *History) *Mount {
 	m.send(&fuseproto.Request{Opcode: fuseproto.OpInit, Init: fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10,
 		Flags: fuseproto.FlagAsyncRead | fuseproto.FlagBigWrites | fuseproto.FlagAutoInvalData | fuseproto.FlagDoReaddirplus |
 			fuseproto.FlagWritebackCache | fuseproto.FlagParallelDirops | fuseproto.FlagMaxPages | fuseproto.FlagInitExt |
-			fuseproto.FlagHasResend | fuseproto.FlagRequestTimeout}}, m.initReply)
+			fuseproto.FlagHasResend | fuseproto.FlagRequestTimeout | fuseproto.FlagPosixLocks}}, m.initReply)
 	return m
 }
 
@@ -142,6 +146,7 @@ func (m *Mount) initReply(errno int32, body []byte) error {
 	m.ready = true
 	m.autoInval = o.Flags&fuseproto.FlagAutoInvalData != 0
 	m.bigWrites = o.Flags&fuseproto.FlagBigWrites != 0
+	m.posixLocks = o.Flags&fuseproto.FlagPosixLocks != 0
 	m.maxWrite = max(4096, int64(o.MaxWrite))
 	m.maxPages = 32
 	if o.Flags&fuseproto.FlagMaxPages != 0 {
@@ -382,6 +387,7 @@ type Process struct {
 	written    int64
 	req        []*page
 	lockedLast bool
+	appending  bool
 	reqStart   int64
 	reqCount   int64
 }
@@ -457,6 +463,10 @@ func (p *Process) Write(off int64, data []byte) {
 	var first [8]byte
 	copy(first[:], data)
 	p.start([OpWords]uint64{FileWrite | p.held(), uint64(off), uint64(len(data)), binary.LittleEndian.Uint64(first[:])})
+	p.write(off, data)
+}
+
+func (p *Process) write(off int64, data []byte) {
 	p.wdata, p.wbase, p.written = data, off, 0
 	if p.file.direct {
 		p.writeDirect()
@@ -562,7 +572,7 @@ func (p *Process) Close() {
 		release(0)
 		return
 	}
-	p.m.send(&fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: h.in.id, PID: p.client, Fh: h.fh}, func(errno int32, _ []byte) error {
+	p.m.send(&fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: h.in.id, PID: p.client, Fh: h.fh, LockOwner: p.owner()}, func(errno int32, _ []byte) error {
 		if errno == enosys {
 			p.m.noFlush, errno = true, 0
 		}
@@ -976,6 +986,11 @@ func (p *Process) finishWrite(errno int32) {
 	in.sizeUnstable = false
 	if p.written > 0 {
 		errno = 0
+	}
+	if p.appending {
+		p.appending, in.appending = false, false
+		p.finish([OpWords]uint64{uint64(errno), uint64(p.written), 0, uint64(p.wbase)})
+		return
 	}
 	p.finish([OpWords]uint64{uint64(errno), uint64(p.written)})
 }

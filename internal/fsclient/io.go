@@ -562,6 +562,9 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		b := a
 		b.Size = max(a.Size, n.written)
+		if m.plant.sizeOwn {
+			b.Size = n.written
+		}
 		b.Mtime = meta.Mtime(a.Mtime, n.lastWrite, n.reported)
 		b.Ctime = max(a.Ctime, b.Mtime)
 		o.attr, o.wtime, o.step = b, n.lastWrite, 3

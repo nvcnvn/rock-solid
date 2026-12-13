@@ -261,15 +261,15 @@ func (r *fsRun) move() {
 	if r.moveEnd != 0 || now < r.moveAt || now >= rebootsEnd {
 		return
 	}
-	if !r.anyMove && slices.ContainsFunc(r.ds[:], func(d *daemon) bool { return d == nil || !d.ready || !d.n.Up() }) {
+	if !r.anyMove && slices.ContainsFunc(r.ds, func(d *daemon) bool { return d == nil || !d.ready || !d.n.Up() }) {
 		return
 	}
 	for i, m := range r.reps {
 		if m.s == nil || !r.s.Node(uint32(i)).Up() || m.s.Raft().Leader() != uint64(i)+1 {
 			continue
 		}
-		answered := slices.ContainsFunc(r.ds[:], func(d *daemon) bool { return d != nil && d.answered(uint32(i)) })
-		if answered || now >= r.moveAt+moveWait && slices.ContainsFunc(r.ds[:], func(d *daemon) bool { return d != nil && d.holds() }) {
+		answered := slices.ContainsFunc(r.ds, func(d *daemon) bool { return d != nil && d.answered(uint32(i)) })
+		if answered || now >= r.moveAt+moveWait && slices.ContainsFunc(r.ds, func(d *daemon) bool { return d != nil && d.holds() }) {
 			r.transfer(i)
 		}
 		return
