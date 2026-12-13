@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
@@ -311,5 +312,24 @@ func TestTheRunsPoolIsStagedAgainOnANewLeader(t *testing.T) {
 	haltVoter(r, 0, false)
 	if err := r.setup(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Regression (#169, seed 3258 of TestAuditorQuietOnAHaltedReplica): disk 2 is down in the record when the halted leader's
+// successor takes over. Its detector, which never saw why, holds the disk down as failed until slow_disk_window of normal
+// heartbeats, past the run's checks, while the disk's replica runs: the nodes run counts that hold as the design's.
+func TestTheNodesRunCountsADiskANewLeaderInheritedDownAsHeld(t *testing.T) {
+	var rec chunkstore.DiskRecord
+	id, err := rec.Report(4, 0x400, 0x7e35, "ssd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Down(id, 28_000_000)
+	det := chunkstore.NewDetector(&rec, 30_000_000, new(uint64))
+	if st, _ := det.Down(id); !st.Inherited {
+		t.Fatalf("the new leader's detector holds the disk %+v: the shape needs it inherited down", st)
+	}
+	if !heldDown(det, id) {
+		t.Fatal("the nodes run counts a disk the new leader inherited down, which it holds for slow_disk_window, as wrongly down")
 	}
 }
