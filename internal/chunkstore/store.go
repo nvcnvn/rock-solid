@@ -1485,7 +1485,7 @@ func (s *Store) persisted(ctx *core.Context, oi int32, err error, out *Output) {
 		for j := range o.items {
 			s.marks = append(s.marks, o.items[j].entry)
 		}
-		s.apply = disklog.Event{Kind: disklog.Durable, Entries: s.marks}
+		s.apply = disklog.Event{Kind: disklog.Durable, LSN: o.items[len(o.items)-1].lsn, Entries: s.marks}
 		if err := s.ix.Apply(&s.apply); err != nil {
 			panic("chunkstore: the index refused the store's own missing list: " + err.Error())
 		}
@@ -2256,9 +2256,9 @@ func (s *Store) replayPoint() uint64 {
 // for a merge step writes the step and a manifest, keeping the replay LSN.
 func (s *Store) beginCheckpoint(ctx *core.Context, due bool, out *Output) {
 	tree := s.ix.Tree()
-	var froze bool
-	var err error
+	froze, err, replayLSN := false, error(nil), s.replayPoint()
 	if due {
+		s.ix.Pass(replayLSN)
 		froze, err = tree.BeginFlush()
 	} else {
 		err = tree.BeginStepFlush()
@@ -2267,7 +2267,7 @@ func (s *Store) beginCheckpoint(ctx *core.Context, due bool, out *Output) {
 		panic("chunkstore: flush begun while one runs: " + err.Error())
 	}
 	if froze || due && !tree.Frozen() {
-		s.replayLSN = s.replayPoint()
+		s.replayLSN = replayLSN
 	}
 	s.idx = append(s.idx[:0], disklog.CheckpointIndex{Owner: indexOwnerID, ReplayLSN: s.replayLSN, Runs: tree.CarriedRuns(), Bounds: tree.Bounds()})
 	s.idx, err = s.beginShards(ctx, due, s.log.DurableLSN(), s.idx)

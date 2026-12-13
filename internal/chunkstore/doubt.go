@@ -64,8 +64,8 @@ func (x *Index) kept(under core.PoolID, dst []disklog.Entry) []disklog.Entry {
 
 // decideDoubt applies decision marker e, which also ends the doubt and lostness of its PG's chunks:
 // the decision kept such a version and lists the chunk for it, or dropped it.
-func (x *Index) decideDoubt(e *disklog.Entry) {
-	x.decide(e)
+func (x *Index) decideDoubt(e *disklog.Entry, lsn uint64) {
+	x.decide(e, lsn)
 	var gone [][]byte
 	for _, under := range []core.PoolID{DoubtPool, LostPool} {
 		x.lo = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(x.lo[:0], uint32(under)), uint32(e.Pool))

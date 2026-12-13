@@ -183,6 +183,8 @@ type Index struct {
 	unmarked []disklog.Entry
 	// imaged is the image entries the last decision marker applied, which replay settles by as by a listing.
 	imaged []ChunkVersion
+	// later is the decisions applied whose markers the replay point has not passed (Pass).
+	later []laterDecision
 	// writers is the writer entries applied whose versions' last entries are not yet: a version's
 	// entries follow its writer entry in log order, so a later entry of the chunk resolves it.
 	writers []disklog.Entry
@@ -359,7 +361,7 @@ func (x *Index) Apply(ev *disklog.Event) error {
 		case disklog.EntryMissing, disklog.EntryImage:
 			x.unmarked = append(x.unmarked, *e)
 		case disklog.EntryDecision:
-			x.decideDoubt(e)
+			x.decideDoubt(e, ev.LSN)
 		case disklog.EntryWriter:
 			x.waitWhole(e)
 		case disklog.EntryResend:
@@ -380,7 +382,7 @@ func (x *Index) Apply(ev *disklog.Event) error {
 
 // decide lists the chunks of the unmarked missing-list entries the decision marker e covers, those
 // of its PG and interval, keeps its image entries in imaged, which list nothing, and records the marker.
-func (x *Index) decide(e *disklog.Entry) {
+func (x *Index) decide(e *disklog.Entry, lsn uint64) {
 	pgs := uint32(e.Length)
 	x.imaged = x.imaged[:0]
 	x.unmarked = slices.DeleteFunc(x.unmarked, func(m disklog.Entry) bool {
@@ -404,12 +406,7 @@ func (x *Index) decide(e *disklog.Entry) {
 		x.forget(m.Pool, m.Chunk, above, m.Interval)
 		return true
 	})
-	k := x.decisionKey(e.Pool, e.Owner, pgs)
-	if v, ok := x.tree.Get(k); ok && binary.LittleEndian.Uint32(v) >= e.Interval {
-		return
-	}
-	x.val = binary.LittleEndian.AppendUint32(x.val[:0], e.Interval)
-	x.must(x.tree.Put(k, x.val))
+	x.noteDecision(e.Pool, e.Owner, pgs, e.Interval, lsn)
 }
 
 // recovered applies recovery's end: the chunk is whole at its version, and a missing-list entry
@@ -441,44 +438,6 @@ func (x *Index) recoveryDropped(pool core.PoolID, c core.ChunkID, version uint64
 		ch.Version = 0
 	}
 	x.putChunk(pool, c, ch)
-}
-
-func (x *Index) decisionKey(pool core.PoolID, pg, pgs uint32) []byte {
-	x.key = binary.BigEndian.AppendUint32(x.key[:0], uint32(DecisionPool))
-	x.key = binary.BigEndian.AppendUint32(x.key, uint32(pool))
-	x.key = append(x.key, byte(bits.TrailingZeros32(pgs)))
-	x.key = binary.BigEndian.AppendUint32(x.key, pg)
-	return x.key
-}
-
-// Decided is the newest interval whose peering decision the disk persisted for PG pg of the pool's
-// pgs PGs, or for the PG it split from, 0 for none.
-func (x *Index) Decided(pool core.PoolID, pg, pgs uint32) uint32 {
-	var newest uint32
-	for {
-		if v, ok := x.tree.Get(x.decisionKey(pool, pg, pgs)); ok {
-			newest = max(newest, binary.LittleEndian.Uint32(v))
-		}
-		if pgs <= 1 {
-			return newest
-		}
-		pg, pgs = pg/2, pgs/2
-	}
-}
-
-// DecidedPGCount is the largest PG count of the pool's whose PGs the disk persisted a decision of, 0 for none.
-func (x *Index) DecidedPGCount(pool core.PoolID) uint32 {
-	x.lo = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(x.lo[:0], uint32(DecisionPool)), uint32(pool))
-	var n uint32
-	x.tree.Iter(&x.it)
-	for ok := x.it.SeekGE(x.lo); ok; ok = x.it.Next() {
-		k := x.it.Key()
-		if len(k) != decisionSize || !bytes.HasPrefix(k, x.lo) {
-			break
-		}
-		n = max(n, 1<<k[8])
-	}
-	return n
 }
 
 // EndReplay forgets the missing-list entries no decision marker followed and the resend entries

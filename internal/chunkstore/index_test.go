@@ -3,9 +3,11 @@ package chunkstore
 import (
 	"bytes"
 	"cmp"
+	"encoding/binary"
 	"errors"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -49,6 +51,14 @@ func dumpIndex(x *Index) [][2]string {
 	var out [][2]string
 	for ok := it.SeekGE(nil); ok; ok = it.Next() {
 		out = append(out, [2]string{string(it.Key()), string(it.Value())})
+	}
+	for _, d := range x.later {
+		v := string(binary.LittleEndian.AppendUint32(nil, x.decidedAt(d.key)))
+		if i, ok := slices.BinarySearchFunc(out, string(d.key), func(kv [2]string, k string) int { return strings.Compare(kv[0], k) }); ok {
+			out[i][1] = v
+		} else {
+			out = slices.Insert(out, i, [2]string{string(d.key), v})
+		}
 	}
 	return out
 }
