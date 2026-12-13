@@ -799,6 +799,7 @@ type faultPlant struct {
 // runFaultsWith is runFaultsOn on disks cut as disks, its faults drawn from sched alone when it is set.
 func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, disks faultDisks, real bool, sched *schedule, slew bool) (*slotsSeen, error) {
 	set := sim.DefaultSettings()
+	set.PoolBytes = storePoolBytes
 	if slew {
 		set.SlewClocks()
 	}

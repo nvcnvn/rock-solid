@@ -382,6 +382,10 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 	return c
 }
 
+// storePoolBytes is the pool of a node whose store runs its cleaner: recovery takes a replay
+// window of 1 MiB per lane, the cleaner's included once it has copied, beside what peers send.
+const storePoolBytes = 16 << 20
+
 // work runs each cleaner job disk d's store has due and hands it back, as the daemon's workers do
 // off its loop. Merge steps stay unrun: an index merged here outgrows the sim's pool at recovery.
 func (c *rcluster) work(ctx *core.Context, d int, out *ReplicaOutput) {
