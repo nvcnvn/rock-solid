@@ -504,7 +504,7 @@ func (r *readRun) tendSessions(die core.Tick, second *core.Tick) {
 		return
 	}
 	if c.sessions.Version == 0 {
-		c.sessions = SessionTable{Version: 1, Next: c.sessions.Next, Live: slices.DeleteFunc(c.sessions.Live, func(s uint64) bool { return s == 1 || s == fuzzFenced })}
+		c.sessions = SessionTable{Version: 1, Next: c.sessions.Next, Live: slices.DeleteFunc(slices.Clone(c.sessions.Live), func(s uint64) bool { return s == 1 || s == fuzzFenced })}
 		for range c.reps {
 			r.due = append(r.due, now+core.Tick(r.rng.Below(uint64(RetryAfter))))
 		}
