@@ -306,10 +306,14 @@ type Map struct {
 // HeaderCache is the record headers its store keeps, 0 when the cache is off, as when its pool
 // could not hold it.
 type Disk struct {
-	Loop        uint32     `json:"loop"`
-	Path        string     `json:"path" name:"yes"`
-	Device      uint64     `json:"device,string" name:"yes"`
-	State       string     `json:"state" name:"no"`
+	Loop   uint32 `json:"loop"`
+	Path   string `json:"path" name:"yes"`
+	Device uint64 `json:"device,string" name:"yes"`
+	State  string `json:"state" name:"no"`
+	// Store is what its store does once the device opened, "" before: recovering or replaying its
+	// log up to and past its index, serving, draining before an index rebuild, or failed. A store
+	// rebuilding its index reads State open with Store not serving.
+	Store       string     `json:"store_phase,omitempty" name:"no"`
 	Disk        uint32     `json:"disk"`
 	Log         uint64     `json:"log,string" name:"no"`
 	Blocks      uint64     `json:"blocks"`

@@ -508,3 +508,6 @@ func (r *Recovery) slotSegment(s uint32) bool {
 	}
 	return info.state == segSlot || !info.listed && info.state == segSuspect && slices.Contains(r.slotsLeft, s)
 }
+
+// Replaying reports whether recovery loaded the manifest's index and replays the records after it.
+func (r *Recovery) Replaying() bool { return r.phase >= recReplay && r.phase <= recDone }

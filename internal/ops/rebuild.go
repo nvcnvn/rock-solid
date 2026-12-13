@@ -124,3 +124,24 @@ func (v *view) nowhere(disk uint32) string {
 	}
 	return fmt.Sprintf("%s: pool %d puts %s, and only %s an up disk to take one", text, p.Pool, each, has)
 }
+
+// rebuilding reports whether d's store rebuilds its index from its log, so it serves nothing and
+// its lost PGs and decided intervals read as none until it serves again.
+func (d *DiskStatus) rebuilding() bool { return rebuildingPhase(d.Store) }
+
+func rebuildingPhase(phase string) bool {
+	return phase == "draining" || phase == "recovering" || phase == "replaying"
+}
+
+// rebuilding reports whether a read node's facts have disk's store rebuilding its index.
+func (v *view) rebuilding(disk uint32) bool {
+	return slices.ContainsFunc(v.read, func(f *Facts) bool {
+		return slices.ContainsFunc(f.Disks, func(d Disk) bool { return d.Disk == disk && rebuildingPhase(d.Store) })
+	})
+}
+
+// rebuildingText says what a rebuilding store with phase does.
+func rebuildingText(phase string) string {
+	what := map[string]string{"draining": "drains its log's writes in flight", "recovering": "recovers its log up to its index", "replaying": "replays its log past its index"}[phase]
+	return "rebuilds its index from its log and serves nothing: it " + what + "; until it serves, the PGs it would answer peering of as lost are not known"
+}

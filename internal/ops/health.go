@@ -213,8 +213,10 @@ type DiskStatus struct {
 	// Failing is why the disk is failing, "" while it is not; Error why its store stopped, Floor
 	// what holds its replay floor, Space its log's room, Blocks, Room and Fill its size, room and
 	// live blocks, and LogFill what filled its log, from its node.
-	Failing string      `json:"failing" name:"no"`
-	Error   string      `json:"error" name:"no"`
+	Failing string `json:"failing" name:"no"`
+	Error   string `json:"error" name:"no"`
+	// Store is its store's phase, as Disk has it.
+	Store   string      `json:"store_phase,omitempty" name:"no"`
 	Health  DiskHealth  `json:"health"`
 	Floor   ReplayFloor `json:"replay_floor"`
 	Space   LogSpace    `json:"log_space"`
@@ -272,15 +274,17 @@ type PGStatus struct {
 	Writes      PGWrites `json:"writes,omitzero"`
 }
 
-// PGMember is a PG's member: its disk and node, its mark, whether it leaves or lacks copies and,
-// from its primary's report, how many chunk copies it lacks.
+// PGMember is a PG's member: its disk and node, its mark, whether it leaves or lacks copies, whether
+// its disk's store rebuilds its index, serving nothing, and, from its primary's report, how many
+// chunk copies it lacks.
 type PGMember struct {
-	Disk    uint32 `json:"disk"`
-	Node    uint32 `json:"node"`
-	Mark    string `json:"mark" name:"no"`
-	Leaving bool   `json:"leaving"`
-	Short   bool   `json:"short"`
-	Lacking uint32 `json:"lacking,omitempty"`
+	Disk       uint32 `json:"disk"`
+	Node       uint32 `json:"node"`
+	Mark       string `json:"mark" name:"no"`
+	Leaving    bool   `json:"leaving"`
+	Short      bool   `json:"short"`
+	Rebuilding bool   `json:"rebuilding_index,omitempty"`
+	Lacking    uint32 `json:"lacking,omitempty"`
 	// Unreached is set on a down member whose reply the active primary's decision did not count, and
 	// Gone on one that refused a recovery read at the primary's table, formatted again; both only from the primary.
 	Unreached bool `json:"unreached_at_peering"`
@@ -615,7 +619,7 @@ func (v *view) disks() []DiskStatus {
 			for _, k := range f.Disks {
 				if k.Disk == d.Disk {
 					s.Unreported = false
-					s.Path, s.Health, s.Error, s.Floor, s.Space = k.Path, k.Health, k.Error, k.Floor, k.Space
+					s.Path, s.Health, s.Error, s.Store, s.Floor, s.Space = k.Path, k.Health, k.Error, k.Store, k.Floor, k.Space
 					s.Blocks, s.Room, s.Fill, s.LogFill, s.Segments, s.Writes = k.Blocks, k.Room, k.Fill, k.LogFill, k.Segments, k.Writes
 					s.IndexRuns, s.IndexRunLimit, s.IndexOverUs, s.OldestJobUs = k.IndexRuns, k.IndexRunLimit, k.IndexOverUs, k.OldestJobUs
 					s.ReadPerSec, s.WrittenPerSec = k.ReadPerSec, k.WrittenPerSec
@@ -739,7 +743,7 @@ func (v *view) pgs() []PGStatus {
 			}
 			prim := v.primary(p.Pool, uint32(i), e.Interval)
 			for k, m := range e.Members {
-				pm := PGMember{Disk: m.Disk, Node: v.diskNode(m.Disk), Mark: m.Mark, Leaving: m.Leaving, Short: s.Known && rep.Short&(1<<k) != 0}
+				pm := PGMember{Disk: m.Disk, Node: v.diskNode(m.Disk), Mark: m.Mark, Leaving: m.Leaving, Short: s.Known && rep.Short&(1<<k) != 0, Rebuilding: v.rebuilding(m.Disk)}
 				if prim != nil && k < len(prim.Lacks) {
 					pm.Lacking = prim.Lacks[k]
 				}
@@ -748,7 +752,7 @@ func (v *view) pgs() []PGStatus {
 				}
 				if m.Mark == "up" {
 					s.Up++
-					if !pm.Short {
+					if !pm.Short && !pm.Rebuilding {
 						s.Clean++
 					}
 				}

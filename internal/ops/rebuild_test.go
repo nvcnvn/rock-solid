@@ -67,3 +67,58 @@ func TestExplainRetiredDisk(t *testing.T) {
 		t.Fatalf("explain disk 3 with no successor (%v):\n%s", err, out)
 	}
 }
+
+// Status raises disk_rebuilding in each phase of an index rebuild, and in no other store phase.
+func TestDiskRebuildingFiresInEachRebuildPhaseOnly(t *testing.T) {
+	for _, phase := range []string{"draining", "recovering", "replaying", "serving", "failed", ""} {
+		c, want := newCluster(1), phase == "draining" || phase == "recovering" || phase == "replaying"
+		c.node(1).Disks[0].Store = phase
+		if st := c.status(); st.Fires("disk_rebuilding") != want {
+			t.Errorf("store phase %q: disk_rebuilding fires %v, want %v", phase, !want, want)
+		}
+	}
+}
+
+// A disk rebuilding its index serves nothing, so none of its PGs counts its copy clean: each runs a
+// copy short, explain pg says so on its member's line, and with two copies the data is at risk.
+func TestARebuildingDiskIsNoCleanCopy(t *testing.T) {
+	c := newCluster(1)
+	c.node(1).Disks[0].Store = "replaying"
+	st := c.status()
+	for _, p := range st.PGs {
+		if p.Clean != 2 || p.Health != Degraded {
+			t.Fatalf("PG %d.%d with disk 1 rebuilding: %d clean, %s", p.Pool, p.PG, p.Clean, StateName(p.Health))
+		}
+	}
+	if out, err := st.Explain("pg", "1.1"); err != nil || !strings.Contains(out, "up, copy     rebuilding    no: its disk rebuilds its index") {
+		t.Fatalf("explain pg 1.1 (%v):\n%s", err, out)
+	}
+	c.node(10).Ctl.Pools[0].Replicas = 2
+	for i := range c.node(10).Ctl.Table.Pools[0].PGs {
+		pg := &c.node(10).Ctl.Table.Pools[0].PGs[i]
+		pg.Members = pg.Members[:2]
+	}
+	c.node(10).Ctl.Table.Pools[0].Replicas = 2
+	if st = c.status(); st.State != AtRisk || !st.Fires("one_clean_copy") {
+		t.Fatalf("two copies, one on a rebuilding disk:\n%s", st.Text())
+	}
+}
+
+// A copy on a rebuilding disk is no clean copy to stop beside, no recovery source, and not one a
+// lost disk takes away: safe-to-stop says no for the other copy's node, the rebuild reads the
+// serving member, and losing the rebuilding disk leaves its PGs' clean count as it was.
+func TestARebuildingDiskIsNoSourceNorCopyToStopBeside(t *testing.T) {
+	c := newCluster(1)
+	want := c.status().ifLost(1)
+	c.node(1).Disks[0].Store = "replaying"
+	if got := c.status().ifLost(1); got != want {
+		t.Fatalf("if disk 1 is lost while it rebuilds: %q, want %q as when it serves", got, want)
+	}
+	c.node(1).Members[0].Short = 1 << 1
+	st := c.status()
+	safe(t, st, 3, false, "PG 1.0: node-3 holds its last clean copy")
+	i := slices.IndexFunc(st.Rebuilds, func(r Rebuild) bool { return r.PG == 0 })
+	if i < 0 || st.Rebuilds[i].Source != 3 || !slices.Equal(st.Rebuilds[i].Destination, []uint32{2}) {
+		t.Fatalf("rebuilds %+v, want PG 1.0 read from disk 3 into disk 2", st.Rebuilds)
+	}
+}

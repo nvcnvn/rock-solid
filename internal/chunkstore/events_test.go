@@ -216,7 +216,7 @@ func TestRunCheckRebuilds(t *testing.T) {
 		write(i)
 	}
 	h.s.plant.failCheck = true
-	gen, refused := h.s.logGen, 0
+	gen, refused, phases := h.s.logGen, 0, []string{h.s.Phase()}
 	var ids []uint64
 	for h.s.plant.failCheck || !h.s.Serving() {
 		id := h.write(chunkC, 0, []byte{byte(len(ids))}, 3)
@@ -225,10 +225,16 @@ func TestRunCheckRebuilds(t *testing.T) {
 			refused++
 		}
 		h.step()
+		if p := h.s.Phase(); p != phases[len(phases)-1] {
+			phases = append(phases, p)
+		}
 	}
 	h.settle()
 	if refused == 0 || h.s.logGen != gen+1 {
 		t.Fatalf("%d writes refused, %d restarts of the log", refused, h.s.logGen-gen)
+	}
+	if want := []string{"serving", "draining", "recovering", "replaying", "serving"}; !slices.Equal(phases, want) {
+		t.Fatalf("store phases %v through the rebuild, want %v", phases, want)
 	}
 	for i := 40; i < 60; i++ {
 		write(i)

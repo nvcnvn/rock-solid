@@ -41,7 +41,7 @@ func (st *Status) SafeToStop(node uint32) Stop {
 		switch {
 		case !p.Known:
 			no("PG %d.%d: its copies are unknown, its primary and the leader unread or the PG %s", p.Pool, p.PG, p.State)
-		case !slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Node != node && m.Mark == "up" && !m.Short }):
+		case !slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Node != node && m.Mark == "up" && !m.Short && !m.Rebuilding }):
 			no("PG %d.%d: %s holds its last clean copy", p.Pool, p.PG, NodeName(node))
 		}
 	}

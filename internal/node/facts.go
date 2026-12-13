@@ -77,7 +77,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		if err := d.st.Err(); err != nil {
 			k.Error = err.Error()
 		}
-		k.CleanerWaiting = uint32(d.st.CleanWaiting())
+		k.Store, k.CleanerWaiting = d.st.Phase(), uint32(d.st.CleanWaiting())
 		k.HeaderCache = uint32(d.st.HeaderCache())
 		if x := d.st.Index(); x != nil {
 			k.IndexRuns = uint32(x.Tree().Runs())
