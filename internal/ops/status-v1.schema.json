@@ -596,6 +596,10 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "store_phase": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "written_bytes_per_s": {
             "minimum": 0,
             "type": "integer"

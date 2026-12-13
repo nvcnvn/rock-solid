@@ -213,8 +213,10 @@ type DiskStatus struct {
 	// Failing is why the disk is failing, "" while it is not; Error why its store stopped, Floor
 	// what holds its replay floor, Space its log's room, Blocks, Room and Fill its size, room and
 	// live blocks, and LogFill what filled its log, from its node.
-	Failing string      `json:"failing" name:"no"`
-	Error   string      `json:"error" name:"no"`
+	Failing string `json:"failing" name:"no"`
+	Error   string `json:"error" name:"no"`
+	// Store is its store's phase, as Disk has it.
+	Store   string      `json:"store_phase,omitempty" name:"no"`
 	Health  DiskHealth  `json:"health"`
 	Floor   ReplayFloor `json:"replay_floor"`
 	Space   LogSpace    `json:"log_space"`
@@ -615,7 +617,7 @@ func (v *view) disks() []DiskStatus {
 			for _, k := range f.Disks {
 				if k.Disk == d.Disk {
 					s.Unreported = false
-					s.Path, s.Health, s.Error, s.Floor, s.Space = k.Path, k.Health, k.Error, k.Floor, k.Space
+					s.Path, s.Health, s.Error, s.Store, s.Floor, s.Space = k.Path, k.Health, k.Error, k.Store, k.Floor, k.Space
 					s.Blocks, s.Room, s.Fill, s.LogFill, s.Segments, s.Writes = k.Blocks, k.Room, k.Fill, k.LogFill, k.Segments, k.Writes
 					s.IndexRuns, s.IndexRunLimit, s.IndexOverUs, s.OldestJobUs = k.IndexRuns, k.IndexRunLimit, k.IndexOverUs, k.OldestJobUs
 					s.ReadPerSec, s.WrittenPerSec = k.ReadPerSec, k.WrittenPerSec

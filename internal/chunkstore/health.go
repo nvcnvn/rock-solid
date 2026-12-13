@@ -55,6 +55,22 @@ func (s *Store) Throughput(now core.Tick) (read, written uint64) {
 	return s.read.Minute(now), s.wrote.Minute(now)
 }
 
+// Phase is what the store does: recovering its log up to its index, replaying the records past it,
+// serving, draining its log's rounds in flight before an index rebuild recovers it again, or failed.
+func (s *Store) Phase() string {
+	switch {
+	case s.phase == recovering && s.rec != nil && s.rec.Replaying():
+		return "replaying"
+	case s.phase == recovering:
+		return "recovering"
+	case s.phase == draining:
+		return "draining"
+	case s.phase == failed:
+		return "failed"
+	}
+	return "serving"
+}
+
 // Serving reports whether the store takes operations.
 func (s *Store) Serving() bool { return s.phase == serving }
 

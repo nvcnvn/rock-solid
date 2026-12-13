@@ -326,6 +326,9 @@ func (r *Recovery) Close(ctx *core.Context) error {
 // Err is the error recovery failed with, or nil.
 func (r *Recovery) Err() error { return r.err }
 
+// Replaying reports whether recovery loaded the manifest's index and replays the records after it.
+func (r *Recovery) Replaying() bool { return r.phase >= recReplay && r.phase <= recDone }
+
 // Superblock is the log's identity and geometry, once read.
 func (r *Recovery) Superblock() Superblock { return r.sb }
 

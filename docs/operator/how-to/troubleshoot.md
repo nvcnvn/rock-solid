@@ -135,6 +135,10 @@ uses it.
   another member of each PG up; usually it clears by itself within seconds. A PG that stays stuck had
   no other member up while the disk was: `explain disk` names the PGs and `explain pg` what its
   peering waits on. Bring one of them back; if none will return, [give the chunks up](disks.md#give-up-chunks-no-disk-holds).
+- **A disk rebuilding its index** (`disk_rebuilding`): the disk's store found its chunk index damaged
+  and rebuilds it from its log. It serves nothing meanwhile, so its PGs run a copy short, and its lost
+  PGs aren't known until it finishes. It clears by itself in about the time a restart of the node
+  takes; if it stays, take a [support bundle](#collect-a-support-bundle).
 - **SAFETY CHECK FAILED:** the [auditor](../reference/health.md#safety-check-failed) saw something the
   protocol forbids. Take a [support bundle](#collect-a-support-bundle) before anything else, and open an
   issue with it.
