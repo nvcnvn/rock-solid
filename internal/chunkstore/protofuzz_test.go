@@ -72,7 +72,8 @@ type fuzzReq struct {
 // Oldest above their ID or past RequestWindow, a session the table never issued, a Floor above
 // the table, an incarnation older than its hello's or an older table's interval, and client
 // frames of the wire decoder's corpus mutated until they no longer decode. It stops mid-protocol
-// at stop, its requests unanswered.
+// at stop, its requests unanswered: 8 s after the run's faults end, so that a run whose faults
+// left no lease or interval standing long enough to serve a read still meets a settled cluster.
 type fuzzer struct {
 	t       *testing.T
 	r       *readRun
@@ -96,7 +97,7 @@ func newFuzzer(t *testing.T, r *readRun, fuzz bool) *fuzzer {
 		return nil
 	}
 	c := r.d.rcluster
-	fz := &fuzzer{t: t, r: r, rng: r.rng.Fork(), reqs: map[core.RequestID]*fuzzReq{}, stop: c.s.Time() + 25_000_000, id: fuzzIDs}
+	fz := &fuzzer{t: t, r: r, rng: r.rng.Fork(), reqs: map[core.RequestID]*fuzzReq{}, stop: c.s.Time() + 38_000_000, id: fuzzIDs}
 	for _, w := range wireCases() {
 		if b := encodeMsg(w.msg); len(b) <= core.MaxInlineMsg && slices.Contains([]Kind{KindHello, KindWrite, KindPunch, KindRead}, Kind(b[1])) {
 			fz.corpus = append(fz.corpus, b)
