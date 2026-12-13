@@ -3,7 +3,7 @@
 # CPUs, at most 4) of GOMEMLIMIT (default 1GiB) and TIMEOUT (default 30m, 0 for none) each. SEEDS
 # replaces every test's count and SEEDS_FIRST its first seed; SEEDS_RANGE=k runs seeds k*n to k*n+n-1
 # of each test, n its count, so two ranges never share a seed. Arguments keep only the tests named,
-# each of which must be in the list.
+# each of which must be a test name in the list, matched whole.
 # SHARD=i SHARDS=k (default 0 and 1) run only the i-th of k contiguous parts of each test's seeds, so k
 # runs, one per i, run every seed once.
 # UNITS, lines of "package test i/k" as scripts/gate-plan.sh --seeds plans them, runs instead each
@@ -160,10 +160,12 @@ part=
 only=" ${*:-} "
 unknown=0
 for name in "$@"; do
-	grep -qE "^[^ ]+ $name [0-9]+$" <<<"$tests" && continue
+	awk -v t="$name" 'NF == 3 && $2 == t { f = 1 } END { exit !f }' <<<"$tests" && continue
 	unknown=1
-	where=$(grep -rl --include='*_test.go' "^func $name(" internal tools cmd 2>/dev/null | head -1 || true)
-	if [ -n "$where" ]; then
+	where=$(grep -rlF --include='*_test.go' "func $name(" internal tools cmd 2>/dev/null | head -1 || true)
+	if [[ $name == *" "* ]]; then
+		echo "\"$name\" is one argument holding several names: zsh does not split an unquoted \$T, write \${=T}" >&2
+	elif [ -n "$where" ]; then
 		echo "$name is not in this script's list, which holds the tests that take a seed count; it is a plain test: go test -count=1 -run '^$name\$' ./$(dirname "$where")" >&2
 	else
 		echo "$name: no such test under internal, tools or cmd" >&2

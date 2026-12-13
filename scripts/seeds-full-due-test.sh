@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks scripts/seeds-full-due.sh offline: a throwaway repository of 12 commits, 11 of them gate tips, and gh
-# stubbed to list those tips and the gate and try runs in $tmp/busy-<workflow>.json.
+# stubbed to list those tips and the gate and try runs in $tmp/busy-<workflow>.json; then scripts/seeds.sh's choice of
+# start seed and of the tests it was named, with go stubbed.
 set -euo pipefail
 script=$(cd "$(dirname "$0")" && pwd)/seeds-full-due.sh
 tmp=$(mktemp -d)
@@ -82,4 +83,20 @@ range=$(sed -n 's/^ *SEEDS_RANGE: *//p' "$root/.github/workflows/seeds-main.yml"
 env PATH="$tmp/go:$PATH" TMP="$tmp" ${range:+SEEDS_RANGE=$range} SHARD=0 SHARDS=6 JOBS=1 "$root/scripts/seeds.sh" TestPoolIsFirstFit >/dev/null
 ! grep -q -- '-seeds\.first' "$tmp/args" ||
 	{ echo "seeds-full-due-test: seeds-main.yml starts every test at another seed than the gate's: $(cat "$tmp/args")" >&2; exit 1; }
+# seeds.sh fails, before building anything, when a test it was named would run no seed: a name matched as a pattern, or
+# a list zsh passed as one argument.
+named() {
+	local what=$1 want=$2 got rc=0
+	shift 2
+	: >"$tmp/args"
+	got=$(env PATH="$tmp/go:$PATH" TMP="$tmp" JOBS=1 "$root/scripts/seeds.sh" "$@" 2>&1 >/dev/null) || rc=$?
+	[ "$rc" = "$want" ] || { echo "seeds-full-due-test: seeds.sh $what: exit $rc, want $want: $got" >&2; exit 1; }
+	[ "$want" = 0 ] || [ ! -s "$tmp/args" ] || { echo "seeds-full-due-test: seeds.sh $what ran seeds: $(cat "$tmp/args")" >&2; exit 1; }
+}
+named "with a seeded test" 0 TestPoolIsFirstFit
+named "with a pattern beside a seeded test" 1 TestPoolIsFirstFit 'TestNoLease.*'
+named "with a test name's prefix" 1 TestPoolIs
+named "with two names in one argument" 1 'TestPoolIsFirstFit TestNoLeaseOutlastsItsGrant'
+named "with a test that takes no seed count" 1 TestPoolIsFirstFit TestRuleReasonsResolve
+named "with an empty name" 1 ""
 echo "seeds-full-due-test: ok"
