@@ -99,6 +99,7 @@ func admitScale(free, cleanFree int) (float64, bool) {
 var (
 	admitFloorWindows float64
 	admitQuarter      bool
+	admitFloorKeep    = 1
 )
 
 type admission struct {
@@ -147,7 +148,7 @@ func (s *Store) charging(now core.Tick) (float64, bool) {
 	}
 	s.adm.tick(now, uint64(s.cl.stats.Freed)*uint64(s.sb.SegmentBlocks), spent, scale, free < s.cfg.cleanFree())
 	if admitFloorWindows > 0 {
-		s.adm.rate = max(s.adm.rate, float64(max(free-1, 0))*float64(s.sb.SegmentBlocks)/(admitFloorWindows*float64(admitWindow)))
+		s.adm.rate = max(s.adm.rate, float64(max(free-admitFloorKeep, 0))*float64(s.sb.SegmentBlocks)/(admitFloorWindows*float64(admitWindow)))
 	}
 	return scale, slowed && s.adm.measured && (len(s.cl.passes) > 0 || !s.cleanerIdle())
 }
