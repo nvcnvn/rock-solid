@@ -294,7 +294,7 @@ planted() {
 	dir=$tmp/check/$name
 	mkdir -p "$dir"
 	base=$tmp/check/$(baseline "${name%-*}")-${name##*-}/base.lines
-	stop=$(cut -c1-80 "${1%.trace}.stop" | head -1)
+	stop=$(head -1 "${1%.trace}.stop" | cut -c1-80)
 	(
 		if ! data "$1"; then
 			echo "$name: NO DATA, stop: $stop"
