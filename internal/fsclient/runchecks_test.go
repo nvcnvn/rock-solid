@@ -284,7 +284,7 @@ func (r *fsRun) ownWrites() error {
 		ino, off, end, id uint64
 		invoke, complete  core.Tick
 	}
-	writes := make([][]wrote, len(r.ds))
+	var writes [maxClients][]wrote
 	for i, op := range ops {
 		k, ino := r.nodeOf[op.Client], op.Input[0]>>8
 		switch op.Input[0] & 0xff {
