@@ -25,6 +25,9 @@ valid. It never asserts which path the code took.
      crashes, pauses, clock slews, drops and duplicates, `Scheduler.RecordFaults`), and the
      cleaner crash run (`storetape_test.go`: the cleaner's rests and passes, the log's stalls, checkpoints, NoSpace failures
      and the victim segment's falling live count).
+   - meta: the open run (`opentape_test.go`: a session's start, re-registrations and their answers, its owners' waits, asks
+     to re-register and to evict, its fence and acknowledgment; each replica's taking the group, lease and grace period's end;
+     every replica's and the session's node's faults, from the evicting owner's grace period's start).
    If the invariant names no facts yet, give it some where it fails (`factsf`, `lockErrorf`) rather than cutting the run by
    hand; a run with no tape gets one from `sim.NewTape`, or `sim.NewTapeOn` with no scheduler. Recording draws nothing, so
    every seed keeps its schedule (the `TestTapeKeeps*` tests compare runs with the tape off and on). Dropping events and re-running doesn't work: a dropped event reshuffles every later random

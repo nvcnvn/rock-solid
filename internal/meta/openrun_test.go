@@ -103,6 +103,7 @@ type openRun struct {
 	isolate  bool
 	alone    uint32
 	rejoinAt core.Tick
+	tape     *sim.Tape
 }
 
 type openHeld struct{ inode, session uint64 }
@@ -120,6 +121,10 @@ func newOpenRun(t testing.TB, seed uint64, p regPlants, clocks runClocks) *openR
 	r.crashAt = 2_000_000 + core.Tick(r.rng.Below(uint64(openCrashGap)))
 	r.cutAt = core.Tick(r.rng.Below(uint64(openCutGap)))
 	r.moveAt = openMoveAt + core.Tick(r.rng.Below(uint64(openMoveGap)))
+	if !openTapeOff {
+		r.tape = sim.NewTape(r.s)
+		r.s.RecordFaults(r.tape)
+	}
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Register(invOrphanOpen, r.check)
 	r.inv.Register(invNotEvicted, func() error { return r.evicted })
@@ -140,7 +145,9 @@ func newOpenRun(t testing.TB, seed uint64, p regPlants, clocks runClocks) *openR
 // session's fence and its acknowledgment.
 const openCalm = core.Tick(10_000_000)
 
-func (r *openRun) run() error {
+func (r *openRun) run() error { return r.sliced(r.play()) }
+
+func (r *openRun) play() error {
 	for steps := 0; r.s.Time() < openFor || r.freed == 0 && r.s.Time() < openFor+openCalm; steps++ {
 		if r.s.Time() >= openFor {
 			r.calm()
@@ -304,11 +311,13 @@ func (r *openRun) faults() {
 		if f.version == 0 {
 			r.tab.Version++
 			f.version, f.at = r.tab.Version, now+core.Tick(r.rng.Below(uint64(openAckLag)))
+			r.tape.Record(sessionStep(f.session), 0, -1, "session %d is fenced in table version %d", f.session, f.version)
 			j, _ := slices.BinarySearchFunc(r.tab.Sessions, f.session, cmpSession)
 			r.tab.Sessions[j].Fenced = f.version
 			continue
 		}
 		r.tab.Acked = max(r.tab.Acked, f.version)
+		r.tape.Record(sessionStep(f.session), 0, -1, "table version %d is acknowledged: session %d leaves the table", f.version, f.session)
 		r.tab.Sessions = slices.DeleteFunc(r.tab.Sessions, func(e SessionEntry) bool { return e.Fenced != 0 && e.Fenced <= r.tab.Acked })
 		r.opens = slices.DeleteFunc(r.opens, func(h openHeld) bool {
 			_, live := slices.BinarySearchFunc(r.tab.Sessions, h.session, cmpSession)
@@ -332,12 +341,13 @@ func (r *openRun) crash(c *openClient) {
 
 // evict takes an owner's ask to evict session id: it stops renewing it, so its client, cut off,
 // crashes and its session is fenced.
-func (r *openRun) evict(id uint64) {
+func (r *openRun) evict(ctx *core.Context, m *openRep, id uint64) {
+	r.tape.Record(sessionStep(id), 0, m.i, "node %d (term %d) asks to evict session %d", m.i, m.seen.term, id)
 	for _, c := range r.cls {
 		if c.session == id {
 			cut := r.healAt != 0 && r.cut[1] == uint32(3+c.i) || r.healed[c.i] != 0 && r.s.Time() < r.healed[c.i]+openCutShadow
 			if r.evicted == nil && !cut && r.s.Node(uint32(3+c.i)).Up() {
-				r.evicted = fmt.Errorf("at %d an owner evicted session %d of client %d", r.s.Time(), id, c.i)
+				r.evicted = m.evictFacts(ctx, c, id)
 			}
 			r.crash(c)
 		}
@@ -372,6 +382,7 @@ type openRep struct {
 	out    Output
 	recs   [][]byte
 	flight []byte
+	seen   ownSeen
 }
 
 func (m *openRep) boot(n *sim.Node) {
@@ -382,7 +393,7 @@ func (m *openRep) boot(n *sim.Node) {
 		}
 	}
 	rng := n.Fork()
-	m.flight, m.sv = nil, NewServer()
+	m.flight, m.sv, m.seen = nil, NewServer(), ownSeen{}
 	m.sv.reg.plant, m.sv.Lease = m.r.plant, openLease
 	m.loop = n.Start(sim.MachineFunc(m.onEvent), n.Disk(0))
 	n.Call(m.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
@@ -445,9 +456,10 @@ func (m *openRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
 		m.sv.SetSessions(&tab, ask)
 	}
 	acts = m.sv.Free(ctx, m.s, &m.out, acts)
+	m.watch(ctx)
 	for _, id := range m.sv.Evictions(nil) {
 		if !alone {
-			m.r.evict(id)
+			m.r.evict(ctx, m, id)
 		}
 	}
 	acts = m.sv.Reply(ctx, m.out.Answers, acts)
@@ -480,6 +492,7 @@ type openClient struct {
 	asked   bool
 	term    uint64
 	rtoken  uint64
+	rsent   core.Tick
 	again   bool
 	rrd     Read
 }
@@ -498,8 +511,9 @@ const (
 func (c *openClient) boot(n *sim.Node) {
 	r := c.r
 	c.session, c.step, c.open, c.token = r.tab.Next, stepIdle, false, 0
-	c.asked, c.term, c.rtoken, c.again = false, 0, 0, false
+	c.asked, c.term, c.rtoken, c.rsent, c.again = false, 0, 0, 0, false
 	c.out.Reset()
+	r.tape.Record(sessionStep(r.tab.Next), 0, 3+c.i, "client %d starts with session %d", c.i, r.tab.Next)
 	r.tab.Next++
 	r.tab.Sessions = append(r.tab.Sessions, SessionEntry{ID: c.session, Node: uint32(3 + c.i)})
 	r.tell()
@@ -557,7 +571,8 @@ func (c *openClient) reclaim(ctx *core.Context) {
 	if err != nil {
 		c.r.t.Fatal(err)
 	}
-	c.rtoken = tok
+	c.rtoken, c.rsent = tok, c.r.s.Time()
+	c.r.tape.Record(sessionStep(c.session), 0, 3+c.i, "session %d re-registers %s in term %d", c.session, regName(reg, c.inode), c.term)
 }
 
 // reclaimed takes the answer to the re-registration step in flight, and starts the next.
@@ -571,7 +586,8 @@ func (c *openClient) reclaimed(ctx *core.Context) {
 		c.r.regs++
 	}
 	c.out.Reads = slices.Delete(c.out.Reads, i, i+1)
-	c.rtoken = 0
+	c.rtoken, c.rsent = 0, 0
+	c.r.tape.Record(sessionStep(c.session), 0, 3+c.i, "session %d's re-registration of %s is answered %s", c.session, regName(c.rrd.Reg, c.inode), answerName(err))
 	switch {
 	case err == ErrFenced:
 		return
@@ -582,7 +598,8 @@ func (c *openClient) reclaimed(ctx *core.Context) {
 		if err != nil {
 			c.r.t.Fatal(err)
 		}
-		c.rtoken = tok
+		c.rtoken, c.rsent = tok, c.r.s.Time()
+		c.r.tape.Record(sessionStep(c.session), 0, 3+c.i, "session %d re-registers its end in term %d", c.session, c.term)
 		return
 	}
 	c.reclaim(ctx)
