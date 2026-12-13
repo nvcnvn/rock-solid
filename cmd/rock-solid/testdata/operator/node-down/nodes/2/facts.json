@@ -644,6 +644,7 @@
     }
    ],
    "group": 7,
+   "hung_after_us": 1000000,
    "id": 2,
    "leader": 2,
    "leader_changes": [

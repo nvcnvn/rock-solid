@@ -238,6 +238,7 @@ func (v *view) groups() []GroupStatus {
 		if read > 0 && s.Leader == 0 {
 			s.noLeader(v.in.leaderless(g.Group))
 		}
+		s.Text += hangNear(lead)
 		// A voter at term 0 with nothing committed is one no leader reached, so the group's
 		// configuration may not hold it: the voters that can elect are the others.
 		if n := uint32(len(g.Voters)) - blanks; s.Health == Unavailable && s.Leader == 0 && len(lost) > 0 && 2*(n-uint32(len(lost))) <= n {
@@ -476,6 +477,7 @@ func (v *view) controlGroup() GroupStatus {
 	default:
 		s.Health, s.Text = Degraded, "electing a leader"
 	}
+	s.Text += hangNear(lead)
 	s.VoterChanges = v.voterChanges(s.Group, lead)
 	return s
 }
@@ -499,6 +501,20 @@ func (v *view) slowVoter() string {
 	}
 	return fmt.Sprintf("%s's control-plane voter took %s to make a round durable on %s within the last minute or two, and a takeover waits for such rounds in turn",
 		NodeName(slow.Node.ID), us(slow.Replicas[0].SlowestRoundUs).Round(time.Millisecond), disk)
+}
+
+// hangNear says, after "; ", how long the round in flight of leader lead has waited on its disk
+// once that is half the wait after which it takes the disk for hung and steps down, and past that
+// wait that it has; "" otherwise.
+func hangNear(lead *Replica) string {
+	if lead == nil || lead.HungAfterUs == 0 || 2*lead.RoundUs < lead.HungAfterUs {
+		return ""
+	}
+	waited, after := us(lead.RoundUs).Round(10*time.Millisecond), us(lead.HungAfterUs).Round(10*time.Millisecond)
+	if lead.RoundUs >= lead.HungAfterUs {
+		return fmt.Sprintf("; its leader's round has waited %s on its disk, past its %s threshold: it has taken that disk for hung and steps down", waited, after)
+	}
+	return fmt.Sprintf("; its leader's round has waited %s on its disk, of the %s after which it takes that disk for hung and steps down", waited, after)
 }
 
 // readRemoved reports whether the control-plane voter on node answered that a plan removed it.

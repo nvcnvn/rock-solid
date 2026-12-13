@@ -428,6 +428,7 @@
    "applied": 17,
    "commit": 17,
    "group": 7,
+   "hung_after_us": 1000000,
    "id": 1,
    "leader": 2,
    "leader_changes": [

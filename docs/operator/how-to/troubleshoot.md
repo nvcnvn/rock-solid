@@ -238,6 +238,12 @@ loads that disk (another writer on the same device, a failing drive) and move th
 disk ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/metastore-raft.md#timing)). With no voter named, see whether a majority of voters runs and
 reaches each other.
 
+A slow disk can show before a group loses its leader. A leader takes its disk for hung once a write has waited 1 s,
+and steps down; after each write in a row past that, it waits twice as long, up to 4 s. Once a leader's write has
+waited half that, the group's `status` line says so: `its leader's round has waited 1.6s on its disk, of the 2s after
+which it takes that disk for hung and steps down`, and past it `past its 2s threshold: it has taken that disk for hung
+and steps down`. `rock-solid facts` shows each replica's `round_us` and `hung_after_us`.
+
 ### meta replace-voter keeps refusing
 
 `meta replace-voter` is refused while the group's configuration is changing and while a voter removed

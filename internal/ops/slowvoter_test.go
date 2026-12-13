@@ -72,3 +72,27 @@ func TestAFailoverPastItsBudgetNamesTheSlowerOfTwoSlowVoters(t *testing.T) {
 		t.Errorf("control plane %q, want node-12 named", g.Text)
 	}
 }
+
+// A leader whose round in flight has waited half its hang threshold or more says so in its group's
+// status line, the threshold included, and past the threshold that it took its disk for hung, for
+// the control-plane group and a metadata group alike; one under half says nothing.
+func TestALeaderNearItsHangThresholdShowsInStatus(t *testing.T) {
+	for _, tc := range []struct {
+		roundUs core.Tick
+		want    string
+	}{
+		{1_600_000, "its leader's round has waited 1.6s on its disk, of the 2s after which it takes that disk for hung"},
+		{2_500_000, "its leader's round has waited 2.5s on its disk, past its 2s threshold: it has taken that disk for hung"},
+		{990_000, ""},
+	} {
+		c := newCluster(3)
+		for _, n := range []uint32{10, 1} {
+			c.node(n).Replicas[0].RoundUs, c.node(n).Replicas[0].HungAfterUs = tc.roundUs, 2_000_000
+		}
+		for _, g := range c.status().Groups[:2] {
+			if tc.want == "" && strings.Contains(g.Text, "on its disk") || !strings.Contains(g.Text, tc.want) {
+				t.Errorf("round %d us of 2 s: group %d (control plane %v) reads %q", tc.roundUs, g.Group, g.Control, g.Text)
+			}
+		}
+	}
+}

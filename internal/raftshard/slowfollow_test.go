@@ -172,3 +172,28 @@ func TestABackoffCapOutlastsTwoRoundsAtTheHangCap(t *testing.T) {
 		t.Errorf("election timeout backs off to %d ticks, want the least power of two times %d reaching %d", ElectionTick<<maxLostShift, ElectionTick, two)
 	}
 }
+
+// A leader's round in flight reports how long it has waited against its hang threshold, which a
+// round past it doubles once it lands: what facts show of a leader near its hang.
+func TestALeaderReportsItsRoundWaitAgainstItsHangThreshold(t *testing.T) {
+	n := newNet(t, 3, 0)
+	n.renewAll()
+	n.elect(0)
+	n.renewAll()
+	n.propose(0, []byte("slow"))
+	for range HungTicks / 2 {
+		n.renewAll()
+		n.advance(TickInterval, 0)
+	}
+	if waited, after := n.r[0].s.RoundWait(); waited != HungTicks/2*TickInterval || after != HungTicks*TickInterval {
+		t.Fatalf("round wait %d of %d us, want %d of %d", waited, after, HungTicks/2*TickInterval, HungTicks*TickInterval)
+	}
+	for range HungTicks {
+		n.renewAll()
+		n.advance(TickInterval, 0)
+	}
+	n.durable(0)
+	if waited, after := n.r[0].s.RoundWait(); waited != 0 || after != 2*HungTicks*TickInterval {
+		t.Fatalf("after a round past the threshold: round wait %d of %d us, want 0 of %d", waited, after, 2*HungTicks*TickInterval)
+	}
+}

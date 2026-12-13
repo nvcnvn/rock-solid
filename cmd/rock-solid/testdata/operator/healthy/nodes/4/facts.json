@@ -429,6 +429,7 @@
     }
    ],
    "group": 8,
+   "hung_after_us": 1000000,
    "id": 1,
    "leader": 1,
    "leader_changes": [

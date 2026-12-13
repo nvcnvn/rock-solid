@@ -777,6 +777,11 @@ type Replica struct {
 	LeaderChanges []LeaderChange `json:"leader_changes,omitempty"`
 	// SlowestRoundUs is, for a control-plane voter, the longest its disk took to make a round of its log durable within the last minute or two, or the age of one still in flight if longer.
 	SlowestRoundUs core.Tick `json:"slowest_round_us,omitempty"`
+	// RoundUs is how long the replica's round in flight has waited on its disk, in loop time
+	// credited, 0 for none; HungAfterUs how long a leader's may wait before the leader takes its disk
+	// for hung and steps down: 1 s, doubled for each round in a row past it, up to 4 s.
+	RoundUs     core.Tick `json:"round_us,omitempty"`
+	HungAfterUs core.Tick `json:"hung_after_us,omitempty"`
 }
 
 // LeaderChange is a leader a replica learned of: its term, its replica ID and how long ago.

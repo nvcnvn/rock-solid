@@ -306,6 +306,7 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	sh.Raft().Matches(ctx, func(id, match uint64, live, learner bool) {
 		r.Followers = append(r.Followers, ops.Follower{ID: id, Match: match, Live: live, Learner: learner})
 	})
+	r.RoundUs, r.HungAfterUs = sh.Raft().RoundWait()
 	_, cs := sh.Raft().Applied()
 	r.Voters = append(r.Voters[:0], cs.Voters...)
 	if st.Lead == id && len(cs.VotersOutgoing) > 0 {

@@ -2013,6 +2013,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "hung_after_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "id": {
             "minimum": 0,
             "type": "integer"
@@ -2088,6 +2092,10 @@
               }
             },
             "type": "object"
+          },
+          "round_us": {
+            "minimum": 0,
+            "type": "integer"
           },
           "slowest_round_us": {
             "minimum": 0,

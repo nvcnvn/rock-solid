@@ -71,6 +71,11 @@ func (s *Shard) hung() bool {
 
 func (s *Shard) hungAfter() core.Tick { return HungTicks << s.hangs }
 
+// RoundWait reports how long the round in flight has waited, in loop time credited, 0 for none, and how long a leader's may wait before it takes its disk for hung.
+func (s *Shard) RoundWait() (waited, hungAfter core.Tick) {
+	return s.waited * TickInterval, s.hungAfter() * TickInterval
+}
+
 func (s *Shard) arm(out *Output) {
 	s.armed = s.base + TickInterval
 	out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: s.cfg.Timer, At: s.armed})
