@@ -355,10 +355,10 @@ func (m *Machine) setlk(o *op, out *Output) {
 		if n := m.nodes[o.req.NodeID]; o.lmode < fl.key && !o.committed && n != nil && n.wrote {
 			o.committed = true
 			m.ownRequest(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: o.req.NodeID, Fh: o.req.Fh}, o.now, out)
-			if !m.lock(o, n) {
-				return
-			}
-			m.unhold(o, o.req.NodeID, out)
+		}
+		if o.committed && m.committing(o.req.NodeID) {
+			fl.waiting = append(fl.waiting, o)
+			return
 		}
 		settle := o.req.Unique == 0 && o.req.LockOwner == 0
 		if o.lmode == fl.key && !settle && !fl.foreign {
@@ -441,6 +441,15 @@ func (m *Machine) setlk(o *op, out *Output) {
 		m.fail(o, EAGAIN, out)
 	}
 }
+
+// committing reports whether a commit a lock request started of ino, to weaken its key after,
+// is still in flight: holding ino's node does not wait it out, as a commit lets go of the node
+// while it reads the file's purge entry.
+func (m *Machine) committing(ino uint64) bool {
+	return slices.ContainsFunc(m.ops, func(p *op) bool { return ownCommit(p) && p.req.NodeID == ino })
+}
+
+func ownCommit(o *op) bool { return o.req.Unique == 0 && o.req.Opcode == fuseproto.OpFlush }
 
 // writer is the value of the lock keys the daemon writes. A key naming another of the session's
 // daemons, a predecessor, is rewritten before it is relied on, so a dead predecessor's late
