@@ -230,6 +230,28 @@ echo '+GOMEMLIMIT=${GOMEMLIMIT:-2GiB}' >>"$XDG_CACHE_HOME/seeds.diff"
 SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "a line of seeds.sh off its list" all scripts/seeds.sh
 printf '%s\n' '@@ -3 +3 @@' '+internal/lease TestNotInTheList 5' >"$XDG_CACHE_HOME/seeds.diff"
 SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "an added line that is not the list's" all scripts/seeds.sh
+# A test of a package the change touches, a file in its directory or its testdata, runs a fresh range as well, each of its
+# seeds once; one the change only reaches runs none. The range is 2^31 + the commit's first 12 hex digits mod 2^20.
+# freshplan WHAT SHA RANGE PACKAGES PATH...: the plan's units with a fourth word carry RANGE alone and hold every seed of
+# exactly PACKAGES' tests once.
+freshplan() {
+	local what=$1 sha=$2 want=$3 pkgs=$4 units got
+	shift 4
+	printf '%s\n' "$@" >"$XDG_CACHE_HOME/changed"
+	units=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r GITHUB_SHA=$sha \
+		CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '.[].units' | awk 'NF == 4')
+	got=$(awk '{ print $4 }' <<<"$units" | sort -u | paste -s -d ' ' -)
+	[ "$got" = "$want" ] || { echo "gate-branch-test: --seeds, $what: fresh ranges \"$got\", want \"$want\"" >&2; exit 1; }
+	got=$(awk 'NF { split($3, p, "/"); k[$1 " " $2] = k[$1 " " $2] " " p[2]; seen[$1 " " $2 " " $3]++ }
+		END { for (t in k) { n = split(k[t], a, " "); ok = 1; for (i = 1; i <= n; i++) ok = ok && a[i] == n && seen[t " " (i - 1) "/" n] == 1; print t, (ok ? "once" : "not once") } }' <<<"$units" | sort)
+	got=$(diff <(grep . <<<"$got" || true) <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v p=" $pkgs " 'NF == 3 && index(p, " " $1 " ") { print $1, $2, "once" }' | sort) |
+		grep '^[<>]' | head -3) || true
+	[ -z "$got" ] || { echo "gate-branch-test: --seeds, $what: fresh range not every seed of $pkgs once: $got" >&2; exit 1; }
+}
+freshplan "a change to the toy simulator" 000000000000ab 2147483648 internal/sim/toy internal/sim/toy/toy.go
+freshplan "cmd/rock-solid's testdata" ffffffffffff00 2148532223 cmd/rock-solid cmd/rock-solid/testdata/operator/x.json
+freshplan "go.mod and internal/lease" 0123456789abff 2147977643 internal/lease go.mod internal/lease/lease.go
+freshplan "a design page" 0123456789abff "" "" docs/design/x.md
 # --tests: the test jobs holding a package the change reaches, every one on a change reached() can't classify;
 # rest when scripts/raft-tests.sh, which its job runs, changes. --rest and the named jobs are go list's packages once.
 testplan() {

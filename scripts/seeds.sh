@@ -6,9 +6,10 @@
 # each of which must be a test name in the list, matched whole.
 # SHARD=i SHARDS=k (default 0 and 1) run only the i-th of k contiguous parts of each test's seeds, so k
 # runs, one per i, run every seed once.
-# UNITS, lines of "package test i/k" as scripts/gate-plan.sh --seeds plans them, runs instead each
-# unit, the i-th of k contiguous parts of that test's seeds, in a process of its own, JOBS at a time
-# in the order given, so no process waits for another test's slowest part.
+# UNITS, lines of "package test i/k [r]" as scripts/gate-plan.sh --seeds plans them, runs instead each
+# unit, the i-th of k contiguous parts of that test's seeds (of range r as SEEDS_RANGE=r has them, with
+# r), in a process of its own, JOBS at a time in the order given, so no process waits for another
+# test's slowest part.
 # A failing seed prints its replay command and, for an ops test, its reduced case. Over the list (not
 # UNITS) the run stops at the first failing test, or with KEEP_GOING=1 runs every test and fails at
 # the end.
@@ -134,18 +135,19 @@ if [ -n "${UNITS:-}" ]; then
 	for pkg in $(awk '{ print $1 }' <<<"$UNITS" | sort -u); do
 		go test -c -o "$tmp/${pkg//\//_}.test" "./$pkg"
 	done
-	# unit PKG TEST PART: one unit, exiting 255 on a failure so xargs starts no other.
+	# unit PKG TEST PART [RANGE]: one unit, exiting 255 on a failure so xargs starts no other.
 	unit() {
-		local n out=$tmp/${1//\//_}.$2.${3/\//of} began=$SECONDS
+		local n first= out=$tmp/${1//\//_}.$2.${3/\//of}.${4:-0} began=$SECONDS
 		n=$(awk -v p="$1" -v t="$2" '$1 == p && $2 == t { print $3 }' <<<"$tests")
 		[ -n "$n" ] || { echo "FAIL $1 $2: not in seeds.sh's list" >&2; exit 255; }
+		[ -z "${4:-}" ] || first=$(($4 * n))
 		if ! (cd "$1" && exec "$tmp/${1//\//_}.test" -test.run "^$2\$" -test.timeout "${TIMEOUT:-30m}" -seeds "$n" \
-			-seeds.shard "$3" >"$out" 2>&1) || grep -q "no tests to run" "$out"; then
+			${first:+-seeds.first "$first"} -seeds.shard "$3" >"$out" 2>&1) || grep -q "no tests to run" "$out"; then
 			cat "$out"
-			echo "FAIL $1 $2 over part $3 of $n seeds" >&2
+			echo "FAIL $1 $2 over part $3 of $n seeds${first:+ from $first}" >&2
 			exit 255
 		fi
-		echo "ok $1 $2: part $3 of $n seeds in $((SECONDS - began)) s"
+		echo "ok $1 $2: part $3 of $n seeds${first:+ from $first} in $((SECONDS - began)) s"
 	}
 	export -f unit
 	export tmp tests

@@ -25,6 +25,10 @@
 # whole time, so a backed-up account gives them more: a hosted runner's parts are one job, and a
 # self-hosted one's are jobs of at most 900 s it takes in turn. Each job carries its planned seconds.
 # Only the tests of the packages reached() keeps for the change in CHANGED_FILE; [] when none is reached.
+# A test of a package whose own files the change touches (a file in its directory or under its testdata)
+# runs a fresh range as well, in units of its own carrying it as a fourth word: range 2^31 + the commit's
+# (GITHUB_SHA, else HEAD) first 12 hex digits mod 2^20, a band no sweep runs, so two gates rarely share one and a rerun
+# replays it.
 # gate-plan.sh --tests prints the JSON matrix of gate.yml's test jobs: those of testjobs's list holding a package
 # reached() keeps for the change in CHANGED_FILE (all of them with none given), and rest when scripts/raft-tests.sh,
 # which rest's job runs, changes. gate-plan.sh --rest prints rest's packages, go list's but the named jobs'.
@@ -34,7 +38,7 @@
 # with a CI_LIMIT, as its words or the environment set it (models.sh's 600 s with none), from 1 to the gate's 2000 s,
 # and the gate's WORKERS and HEAP (models.sh's 4 and 4g), so a pass holds the budget at the gate's resources.
 # gate-plan.sh --seed-times ID prints scripts/seed-times.tsv refreshed from gate run ID's seeds jobs but the
-# Mac's, whose speed varies too much to time a hosted runner by, in C's collation: each test's parts' seconds
+# Mac's, whose speed varies too much to time a hosted runner by, in C's collation: each test's range 0 parts' seconds
 # scaled to all its parts; a test with no part there keeps its row.
 #
 # Longest first, packed into jobs of at most 16 configurations and 300 s by their seconds in
@@ -298,13 +302,20 @@ if [ "${1:-}" = --seeds ]; then
 	keep=$(reached | grep -xF "$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $1 }'; echo all)" | paste -s -d ' ' -) || true
 	echo "seeded packages the change reaches: ${keep:-none}" >>"$summary"
 	[ -n "$keep" ] || { echo '[]'; exit 0; }
+	sha=${GITHUB_SHA:-$(git rev-parse HEAD)}
+	fresh=$(((1 << 31) + 16#${sha:0:12} % (1 << 20)))
+	touched=$(awk 'NR == FNR { d = $0; if (!sub("/testdata/.*", "", d)) sub("/[^/]*$", "", d); dirs[d] = 1; next }
+		NF == 3 && $1 in dirs { print $1 }' "${CHANGED_FILE:-/dev/null}" <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh) | sort -u)
+	echo "seeded packages the change touches, which run range $fresh too: $(paste -s -d ' ' - <<<"${touched:-none}")" >>"$summary"
 	sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v keep=" $keep " 'NF == 3 && (keep == " all " || index(keep, " " $1 " "))' | while read -r pkg test n; do
-		printf '%s %s %s %s\n' "$pkg" "$test" "$n" "$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' scripts/seed-times.tsv)"
+		secs=$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' scripts/seed-times.tsv)
+		printf '%s %s %s %s 0\n' "$pkg" "$test" "$n" "$secs"
+		! grep -qxF "$pkg" <<<"$touched" || printf '%s %s %s %s %s\n' "$pkg" "$test" "$n" "$secs" "$fresh"
 	done | jq -Rnc --argjson mac "$mac" --argjson sys2 "$sys2" --argjson fixed "$fixed" --argjson wait "$wait" \
 		--argjson bm "$(grep -cx rs-mac <<<"$busy" || true)" --argjson bs "$(grep -cx sys2 <<<"$busy" || true)" '
-		[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | if . == "" then 600 else tonumber end)}
+		[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | if . == "" then 600 else tonumber end), range: .[4]}
 			| ([.n, ([1, (.secs / 120 | ceil)] | max)] | min) as $k | . as $t | range($k)
-			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)", secs: ($t.secs / $k)}]
+			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)\(if $t.range == "0" then "" else " \($t.range)" end)", secs: ($t.secs / $k)}]
 		| sort_by(-.secs) as $units
 		| ([$units[].secs] | add) as $total
 		| 8 as $macrate
