@@ -313,6 +313,7 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 				} else {
 					c.reps[d].OnEvent(ctx, ev, &out)
 				}
+				c.work(ctx, d, &out)
 				return c.took(d, &out, acts)
 			})
 			c.loops[d] = n.Start(m, n.Disk(0))
@@ -379,6 +380,16 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 	c.runFor(lease.DefaultConfig.Lease + 500_000)
 	c.untilActive()
 	return c
+}
+
+// work runs each cleaner job disk d's store has due and hands it back, as the daemon's workers do
+// off its loop. Merge steps stay unrun: an index merged here outgrows the sim's pool at recovery.
+func (c *rcluster) work(ctx *core.Context, d int, out *ReplicaOutput) {
+	st := c.reps[d].Store()
+	for j := st.CleanDue(); j != nil; j = st.CleanDue() {
+		j.Run(ctx.Pool)
+		c.reps[d].InstallClean(ctx, j, out)
+	}
 }
 
 func (c *rcluster) took(d int, out *ReplicaOutput, acts []core.Action) []core.Action {

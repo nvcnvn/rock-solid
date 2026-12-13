@@ -106,6 +106,48 @@ func TestAPGPeersWithoutAFullMember(t *testing.T) {
 	}
 }
 
+// Seed 872 of TestTheProtocolFuzzerKeepsTheChunkServersInvariants: PG 0's primary is on a small
+// disk under admission, its cleaner copying the live blocks of victims that hot overwrites left
+// beside cold ones, until its bucket holds a write back or it fills; then another member's node
+// restarts. The new interval activates and takes a write: the cleaner's jobs come back from their
+// worker, so admission ends its hold and peering finds no write left unresolved.
+func TestAPGPeersAgainBesideASmallMemberUnderAdmission(t *testing.T) {
+	t.Parallel()
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := sim.DefaultSettings()
+	set.PoolBytes = 256 << 20
+	small := disklog.Geometry{SegmentBlocks: smallSegmentBlocks, SegmentCount: smallDiskSegments}
+	d := newDClusterOnDisks(t, 1, set, false, faultConfig(smallMember), small, geo)
+	d.faulty[fullDisk] = true
+	d.run(3 * sec)
+	st := d.reps[d.node(fullDisk)].Store()
+	for i := 0; st.Admitting() && !st.Full(); i++ {
+		if i == 8*smallDiskSegments*smallSegmentBlocks/fullWriteBlocks {
+			t.Fatalf("disk %d neither held a write back nor filled after %d writes", fullDisk, i)
+		}
+		w := i % (2 * fullWrites)
+		if i%20 == 0 {
+			w = 2*fullWrites + i/20
+		}
+		d.write(pg0, fullChunk(w), uint32(w%fullWrites)*fullWriteBlocks*core.BlockSize, fill(fullWriteBlocks*core.BlockSize, byte(i)))
+		d.run(20_000)
+	}
+	other := (d.node(fullDisk) + 1) % len(d.reps)
+	d.faulty[d.ids[other]] = true
+	d.s.Reboot(uint32(other))
+	d.run(10 * sec)
+	if err := d.inactive(); err != nil {
+		t.Fatal(err)
+	}
+	w := d.write(pg0, fullChunk(0), 0, fill(core.BlockSize, 1))
+	if !d.answered(w, 2*sec) || d.reply(w).Status != StatusOK {
+		t.Fatalf("a write after node %d restarted: %+v", other, d.cl.replies[w])
+	}
+}
+
 // readFullChunk marks fullDisk down and reads, through PG 0's new primary, the first block of the newest
 // acknowledged write to the chunk the full primary's last writes went to, returning the request and the
 // byte that write filled it with. The other members logged a version above that write which the full
