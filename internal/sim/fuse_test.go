@@ -466,8 +466,8 @@ func TestAReopenWithoutLookupHoldsTheNodesSizeForAWhile(t *testing.T) {
 			t.Errorf("writer %v: read %d bytes, want %d, close-to-open broken %v; then %d bytes, want %d of the close",
 				writer, held, sim.PageSize, broken, len(got), len(want))
 		}
-		if dropped := m.d[1].m.UnstableDrop(f.ino) != 0; dropped != writer {
-			t.Errorf("writer %v: the kernel reports an attribute answer dropped for the unstable size %v", writer, dropped)
+		if dropped := m.d[1].m.AttrDrop(f.ino) != 0; dropped != writer {
+			t.Errorf("writer %v: the kernel reports an attribute answer dropped %v", writer, dropped)
 		}
 	}
 }

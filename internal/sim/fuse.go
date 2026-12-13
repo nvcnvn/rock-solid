@@ -108,7 +108,7 @@ type inode struct {
 	expiry       core.Tick
 	stale        bool
 	sizeUnstable bool
-	unstableDrop core.Tick
+	attrDrop     core.Tick
 	appending    bool
 	attrVersion  uint64
 	pages        []*page
@@ -302,8 +302,8 @@ func (m *Mount) expired(expiry core.Tick) bool { return expiry == 0 || expiry < 
 // with auto_inval_data a changed mtime, drops every page.
 func (m *Mount) changeAttributes(in *inode, a *fuseproto.Attr, expiry core.Tick, version uint64) {
 	if version != 0 && in.attrVersion > version || in.sizeUnstable {
-		if in.sizeUnstable && m.hist != nil {
-			in.unstableDrop = m.hist.s.Time()
+		if m.hist != nil {
+			in.attrDrop = m.hist.s.Time()
 		}
 		return
 	}

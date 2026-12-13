@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	invAppends = "a read of the log under the lock finds whole every append made under the lock and let go of before the lock was granted, and its own"
+	invAppends = "a read of the log under the lock finds whole and once every append made under the lock and let go of before the lock was granted, and its own"
 	invRanges  = "a read of a range in a handle opened after the range's writer closed returns that close's words or a later writer's"
-	invCounter = "a read of the counter under the lock returns every increment let go of before the lock was granted"
+	invCounter = "a read of the counter under the lock returns the last increment let go of before the lock was granted, or a later write"
 	invHolders = "no two processes hold the lock of a file at once while both rely on it"
 )
 
@@ -27,7 +27,8 @@ const (
 	// mixAppend opens the log, file a, O_APPEND and, under the lock, appends a record and reads the
 	// whole log back.
 	mixAppend mixProfile = iota
-	// mixRange writes its own range of file b whole and closes, reading others' ranges between.
+	// mixRange writes its own range of file b whole and closes, reading others' ranges between;
+	// every daemon's second process does too.
 	mixRange
 	// mixCounter, under the lock of file b, reads the counter at its start and writes it one higher.
 	mixCounter
@@ -46,19 +47,23 @@ const (
 	mixLinge = core.Tick(20_000)
 	// rangeLen is each range's length; range j starts at rangeAt(j), past the counter's page.
 	rangeLen = 2 * sim.PageSize
+	// logCap bounds the log's appends asked for, and so each read of it under the lock: an
+	// appender past it reads the log without appending.
+	logCap = 64 << 10
 )
 
 func rangeAt(j int) int64 { return sim.PageSize * int64(1+2*j) }
 
-// mixRun is the mixed run's state: each daemon's profile, which its first two processes follow,
-// its third counting and its fourth appending; and, per inode, the closes of each range's clean
-// handles, the increments and appends let go of, and every lock hold.
+// mixRun is the mixed run's state: each daemon's profile, which its first process follows, its
+// second writing a range, its third counting and its fourth appending; and, per inode, the closes
+// of each range's clean handles, the increments and appends let go of, and every lock hold.
 type mixRun struct {
 	profile [maxClients]mixProfile
 	procs   map[*runProc]*mixProc
 	// val is the counter value each increment's write ID wrote.
-	val     map[uint64]uint64
-	closes  map[uint64]map[int][]rangeClose
+	val    map[uint64]uint64
+	closes map[uint64]map[int][]rangeClose
+	// commits are the increments let go of, by their write IDs.
 	commits map[uint64][]counted
 	appends map[uint64][]appendRec
 	holds   []hold
@@ -66,7 +71,7 @@ type mixRun struct {
 	logBytes int
 	// appendErr, rangeErr and counterErr are the first breaks of their invariants.
 	appendErr, rangeErr, counterErr error
-	// appended, ranged and increments count the appends, range reads and increments checked.
+	// appended, ranged and increments count the log reads, range reads and increments checked.
 	appended, ranged, increments int
 }
 
@@ -81,9 +86,10 @@ type mixProc struct {
 	// grant is when its lock was granted, hold its index in holds, while it holds one.
 	grant core.Tick
 	hold  int
-	v     uint64
-	wrote bool
-	rec   appendRec
+	// v is the counter it read, wid its write of v+1.
+	v, wid uint64
+	wrote  bool
+	rec    appendRec
 	// rid is its range handle's write ID, rng its range and written the bytes it wrote of it.
 	rid     uint64
 	rng     int
@@ -100,8 +106,8 @@ type rangeClose struct {
 }
 
 type counted struct {
-	at core.Tick
-	v  uint64
+	at  core.Tick
+	wid uint64
 }
 
 // appendRec is an append of record id, n bytes of words(id, 0, n), by call op, let go of at at.
@@ -153,6 +159,8 @@ func (m *mixRun) proc(pr *runProc) *mixProc {
 	if s == nil {
 		s = &mixProc{profile: m.profile[pr.d.k], read: -1}
 		switch slices.Index(pr.d.procs, pr) {
+		case 1:
+			s.profile = mixRange
 		case 2:
 			s.profile = mixCounter
 		case 3:
@@ -174,7 +182,7 @@ func (pr *runProc) mixNext() {
 	}
 	if !pr.open {
 		s.letGo(m, r.s.Time())
-		if s.closing && s.profile == mixRange && !s.bad && p.Errno == 0 && s.written == rangeLen && !within(r.takes[pr.d.k], pr.openAt, r.s.Time()) {
+		if s.closing && s.profile == mixRange && !s.bad && p.Errno == 0 && s.written == rangeLen && !r.closeMayLose(pr, s.ino) {
 			cs := m.closes[s.ino]
 			if cs == nil {
 				cs = map[int][]rangeClose{}
@@ -256,6 +264,23 @@ func (pr *runProc) mixOpen(s *mixProc) {
 	pr.p.Open(f.name, flags)
 }
 
+// forget drops the processes that died with daemon d, a stand-in naming each left in its holds:
+// kept, a dead process keeps its daemon and so its node's 64 MiB pool from before the restart.
+func (m *mixRun) forget(d *daemon) {
+	for _, pr := range d.procs {
+		if pr.d != d {
+			continue
+		}
+		delete(m.procs, pr)
+		gone := &runProc{client: pr.client}
+		for i := range m.holds {
+			if m.holds[i].pr == pr {
+				m.holds[i].pr = gone
+			}
+		}
+	}
+}
+
 func (pr *runProc) mixClose(s *mixProc) {
 	s.letGo(pr.d.r.mix, pr.d.r.s.Time())
 	s.closing, pr.closing = true, true
@@ -270,15 +295,22 @@ func (s *mixProc) letGo(m *mixRun, now core.Tick) {
 	}
 }
 
-// rangeRead reads within one range, or, one time in four, the counter.
+// rangeRead reads within one range a writer closed before the handle opened, or, one time in
+// four or with none closed, the counter.
 func (pr *runProc) rangeRead(s *mixProc) {
 	r := pr.d.r
-	if r.rng.Chance(1, 4) {
+	var closed []int
+	for j := range 2 * len(r.ds) {
+		if cs := r.mix.closes[s.ino][j]; len(cs) > 0 && cs[0].at < pr.openAt {
+			closed = append(closed, j)
+		}
+	}
+	if len(closed) == 0 || r.rng.Chance(1, 4) {
 		s.read = -1
 		pr.p.Read(0, 8)
 		return
 	}
-	s.read = int(r.rng.Below(uint64(2 * len(r.ds))))
+	s.read = closed[r.rng.Below(uint64(len(closed)))]
 	off := 8 * int64(r.rng.Below(rangeLen/8))
 	s.readFrom, s.readLen = rangeAt(s.read)+off, 8*int(r.rng.Range(1, uint64(rangeLen-off)/8))
 	pr.p.Read(s.readFrom, s.readLen)
@@ -299,9 +331,14 @@ func (pr *runProc) lockedStep(s *mixProc) {
 		p.Lock(true)
 	case 1:
 		s.step = 2
+		if s.profile == mixAppend && r.mix.logBytes >= logCap {
+			s.step = 3
+			p.Read(0, 2*r.mix.logBytes+rangeLen)
+			return
+		}
 		if s.profile == mixAppend {
 			r.ids++
-			s.rec = appendRec{id: r.ids, n: 8 * int(r.rng.Range(1, 1024))}
+			s.rec = appendRec{id: r.ids, n: 8 * int(r.rng.Range(1, 64))}
 			r.mix.logBytes += s.rec.n
 			p.Append(words(s.rec.id, 0, s.rec.n))
 			return
@@ -314,6 +351,7 @@ func (pr *runProc) lockedStep(s *mixProc) {
 			return
 		}
 		r.ids++
+		s.wid = r.ids
 		r.mix.val[r.ids] = s.v + 1
 		p.Write(0, words(r.ids, 0, 8))
 	case 3:
@@ -345,7 +383,10 @@ func (r *fsRun) mixTake(pr *runProc, s *mixProc, i int) {
 			s.grant, s.hold = op.Complete, len(m.holds)
 			m.holds = append(m.holds, hold{pr: pr, k: pr.d.k, ino: s.ino, from: s.grant})
 		}
-		if op.Input[1] != 2 || s.step != 4 || s.bad {
+		// A fault during the hold may lose its writes, which the handle reports at its next
+		// close or fsync, as a refused flush's loss: the release lets go all the same. A hold
+		// its session may have lost lets go of nothing another holder must see.
+		if op.Input[1] != 2 || s.step != 4 || s.bad || r.faulted(pr.d.k, s.grant, op.Complete) || r.lockLost(pr.d.k, s.grant, op.Complete) {
 			return
 		}
 		if s.profile == mixAppend && s.rec.full {
@@ -353,7 +394,7 @@ func (r *fsRun) mixTake(pr *runProc, s *mixProc, i int) {
 			m.appends[s.ino] = append(m.appends[s.ino], s.rec)
 		}
 		if s.profile != mixAppend && s.wrote {
-			m.commits[s.ino] = append(m.commits[s.ino], counted{op.Complete, s.v + 1})
+			m.commits[s.ino] = append(m.commits[s.ino], counted{op.Complete, s.wid})
 			m.increments++
 		}
 	case sim.FileRead:
@@ -368,8 +409,10 @@ func (r *fsRun) mixTake(pr *runProc, s *mixProc, i int) {
 	}
 }
 
-// counterRead takes the counter a read under the lock found, and checks it against every
-// increment let go of before the lock's grant. A read a fault cut short goes no further.
+// counterRead takes the counter a read under the lock found, and checks that it is the last
+// increment let go of before the lock's grant or a later write, by write ID: an increment after a
+// read excused as stale writes a lower value. A read a fault cut short goes no further, nor one
+// whose session may have lost the lock since the grant.
 func (r *fsRun) counterRead(pr *runProc, s *mixProc, i int) {
 	m, data := r.mix, pr.p.Data
 	if len(data) < 8 {
@@ -389,40 +432,57 @@ func (r *fsRun) counterRead(pr *runProc, s *mixProc, i int) {
 		return
 	}
 	s.v = v
+	if r.lockLost(pr.d.k, s.grant, r.hist.Ops()[i].Complete) {
+		return
+	}
 	for _, c := range m.commits[s.ino] {
-		if c.at < s.grant && c.v > v && m.counterErr == nil && !sizeHeld(pr, s.ino, s.grant) {
-			m.counterErr = r.inodeErrorAt(s.ino, i, "%s\nunder a lock granted at %d reads counter %d, but an increment to %d was let go of at %d", appendOp(nil, i, r.hist.Ops()[i]), s.grant, v, c.v, c.at)
+		if c.at < s.grant && c.wid > w>>32 && m.counterErr == nil && !attrsDropped(pr, s.ino, s.grant) {
+			m.counterErr = r.inodeErrorAt(s.ino, i, "%s\nunder a lock granted at %d reads counter %d of write %d, but write %d's increment to %d was let go of at %d", appendOp(nil, i, r.hist.Ops()[i]), s.grant, v, w>>32, c.wid, m.val[c.wid], c.at)
 		}
 	}
 }
 
-// sizeHeld reports whether pr's kernel discarded an attribute answer for inode ino since from,
-// a write on its mount running past the size it held (FUSE_I_SIZE_UNSTABLE), so a read of pr's
-// may stop at the size from before (ponytail: a drop after the read, before its check, counts
-// too; record each drop if a bug hides there).
-func sizeHeld(pr *runProc, ino uint64, from core.Tick) bool {
-	return pr.d.mount.UnstableDrop(ino) >= max(from, 1)
+// closeMayLose reports whether pr's close, though it returned 0, may have lost writes of the
+// handle it closes, as the mounts run counts them: a fault or a new session of its daemon since the
+// open, an adoption that listed the handle Lost, or a refused flush of the file.
+func (r *fsRun) closeMayLose(pr *runProc, ino uint64) bool {
+	k, now := pr.d.k, r.s.Time()
+	return r.faulted(k, pr.openAt, now) || within(r.takes[k], pr.openAt, now) || r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] ||
+		within(r.refusedAt[k][ino], pr.openAt, now)
 }
 
-// logRead checks a read of the whole log under the lock: it holds whole every append let go of
-// before the lock's grant, and the process's own append in the hold. A read a fault may cut short
-// goes no further.
+// attrsDropped reports whether pr's kernel discarded an attribute answer for inode ino since from:
+// one sent before a write of its mount completed, or any while a write there ran past the size it
+// held. A read of pr's may then stop at the size from before or serve pages from before, a gap of
+// the kernel the daemon narrows but cannot close (ponytail: a drop after the read, before its
+// check, counts too; record each drop if a bug hides there).
+func attrsDropped(pr *runProc, ino uint64, from core.Tick) bool {
+	return pr.d.mount.AttrDrop(ino) >= max(from, 1)
+}
+
+// logRead checks a read of the whole log under the lock: it holds whole and once every append let
+// go of before the lock's grant, and the process's own append in the hold. A read a fault may cut
+// short goes no further, nor one whose session may have lost the lock since the grant.
 func (r *fsRun) logRead(pr *runProc, s *mixProc, i int) {
 	m, data := r.mix, pr.p.Data
+	if r.lockLost(pr.d.k, s.grant, r.hist.Ops()[i].Complete) {
+		return
+	}
 	want := m.appends[s.ino]
 	if s.rec.full {
 		want = append(slices.Clip(want), s.rec)
 	}
 	for _, a := range want {
-		if a.at >= s.grant || bytes.Contains(data, words(a.id, 0, a.n)) {
+		n := bytes.Count(data, words(a.id, 0, a.n))
+		if a.at >= s.grant || n == 1 {
 			continue
 		}
-		if r.mayStopShort(i, pr.openAt) {
+		if n == 0 && r.mayStopShort(i, pr.openAt) {
 			s.bad = true
 			return
 		}
 		if m.appendErr == nil {
-			m.appendErr = r.inodeErrorAt(s.ino, i, "%s\nunder a lock granted at %d reads %d bytes of the log, without the whole of record %d's %d bytes:\n%s", appendOp(nil, i, r.hist.Ops()[i]), s.grant, len(data), a.id, a.n, appendOp(nil, a.op, r.hist.Ops()[a.op]))
+			m.appendErr = r.inodeErrorAt(s.ino, i, "%s\nunder a lock granted at %d reads %d bytes of the log, with the whole of record %d's %d bytes %d times:\n%s", appendOp(nil, i, r.hist.Ops()[i]), s.grant, len(data), a.id, a.n, n, appendOp(nil, a.op, r.hist.Ops()[a.op]))
 		}
 		return
 	}
@@ -431,7 +491,8 @@ func (r *fsRun) logRead(pr *runProc, s *mixProc, i int) {
 
 // rangeChecked checks a read within range s.read against the range's last clean close before the
 // read's handle opened: its words are that close's handle's or a later one's, and it stops short
-// only under a fault that may cut it or while its kernel holds an unstable size.
+// only under a fault that may cut it. A read after its kernel dropped an attribute answer is not
+// checked.
 func (r *fsRun) rangeChecked(pr *runProc, s *mixProc, i int) {
 	m, op := r.mix, r.hist.Ops()[i]
 	cs := m.closes[s.ino][s.read]
@@ -439,13 +500,13 @@ func (r *fsRun) rangeChecked(pr *runProc, s *mixProc, i int) {
 	for j >= 0 && cs[j].at >= pr.openAt {
 		j--
 	}
-	if j < 0 {
+	if j < 0 || attrsDropped(pr, s.ino, pr.openAt) {
 		return
 	}
 	m.ranged++
 	got, least, zero := op.Output[1], op.Output[2], op.Output[3]
 	end := uint64(s.readFrom) + got
-	if (got < uint64(s.readLen) && !r.mayStopShort(i, pr.openAt) && !sizeHeld(pr, s.ino, pr.openAt)) || got > 0 && (least < cs[j].id || zero < end) {
+	if (got < uint64(s.readLen) && !r.mayStopShort(i, pr.openAt)) || got > 0 && (least < cs[j].id || zero < end) {
 		if m.rangeErr == nil {
 			m.rangeErr = r.inodeErrorAt(s.ino, i, "%s\nin a handle opened at %d, after range %d's close at %d by handle %d", appendOp(nil, i, op), pr.openAt, s.read, cs[j].at, cs[j].id)
 		}
@@ -521,6 +582,22 @@ func (r *fsRun) leftLocked(k int, op sim.Op) bool {
 // no longer rely on it: its daemon took a new session or was fenced or went down during the hold,
 // or its process died with its daemon (ponytail: a dead process's hold is excused whole, not cut
 // at its crash; record crash times if a lock bug hides there).
+// lockLost reports whether daemon k's session may have lost its locks between from and to: a new
+// session taken, an abort, or a fence whose replicas may not yet refuse the old session, while
+// another node's locker frees its key. A fence's window a take left open, as a lapse's is, ends
+// at the next take.
+func (r *fsRun) lockLost(k int, from, to core.Tick) bool {
+	return within(r.takes[k], from, to) || within(r.aborts[k], from, to) ||
+		slices.ContainsFunc(r.untaken[k], func(u [2]core.Tick) bool {
+			if u[1] == 0 {
+				if i, _ := slices.BinarySearch(r.takes[k], u[0]); i < len(r.takes[k]) {
+					u[1] = r.takes[k][i]
+				}
+			}
+			return u[0] <= to && (u[1] == 0 || u[1] >= from)
+		})
+}
+
 func (r *fsRun) holdersApart() error {
 	m, now := r.mix, r.s.Time()
 	relies := func(h hold) (core.Tick, bool) {
@@ -531,7 +608,7 @@ func (r *fsRun) holdersApart() error {
 			}
 			to = now
 		}
-		if within(r.takes[h.k], h.from, to) || within(r.aborts[h.k], h.from, to) || slices.ContainsFunc(r.untaken[h.k], func(u [2]core.Tick) bool { return u[0] <= to && (u[1] == 0 || u[1] >= h.from) }) {
+		if r.lockLost(h.k, h.from, to) {
 			return 0, false
 		}
 		return to, true
@@ -558,28 +635,34 @@ func (r *fsRun) holdersApart() error {
 // The mounts run with three or four daemons, one on a storage node, each drawing a profile per
 // seed: an O_APPEND writer of a shared log under the lock, a writer of its own ranges of a shared
 // file, a locked counter, a counter stopped while it holds the file, a reader keeping its file
-// open across commits, a reader that never closes; every daemon's third process counts and its
-// fourth appends. Under the mounts run's faults every invariant of that run holds but close-to-open
-// over the whole file, which this run checks per range, and none of the four of its own breaks.
+// open across commits, a reader that never closes; every daemon's second process writes a range,
+// its third counts and its fourth appends. Under the mounts run's faults every invariant of that
+// run holds but close-to-open over the whole file, which this run checks per range, and none of the
+// four of its own breaks.
 func TestTheMixedClientsRunKeepsItsInvariants(t *testing.T) {
 	var appended, ranged, increments, holds int
+	fewest := -1
 	seeds.Run(t, 1, 10, func(seed uint64) {
 		r := newMixRun(t, seed, plants{})
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		appended, ranged, increments, holds = appended+r.mix.appended, ranged+r.mix.ranged, increments+r.mix.increments, holds+len(r.mix.holds)
+		if fewest < 0 || r.mix.ranged < fewest {
+			fewest = r.mix.ranged
+		}
 	})
-	t.Logf("%d appends, %d range reads, %d increments checked; %d lock holds", appended, ranged, increments, holds)
-	if seeds.Default() && (appended < 10 || ranged < 10 || increments < 10) {
-		t.Fatalf("%d appends, %d range reads, %d increments checked", appended, ranged, increments)
+	t.Logf("%d log reads, %d range reads (%d at least a seed), %d increments checked; %d lock holds", appended, ranged, fewest, increments, holds)
+	if seeds.Default() && (appended < 1400 || ranged < 1200 || fewest < 20 || increments < 1000) {
+		t.Fatalf("%d log reads, %d range reads (%d at least a seed), %d increments checked", appended, ranged, fewest, increments)
 	}
 }
 
 // Planted, a bug under each of the run's invariants fails it: a lock key taken without dropping
 // the kernel's attributes, so a counter read serves a page from before the last holder's write;
-// a mount granting a lock over a conflicting owner of its own; and a commit setting the node's own
-// end as the size, cutting another node's range.
+// a mount granting a lock over a conflicting owner of its own; a commit setting the node's own end
+// as the size, cutting another node's range; and an O_APPEND write placed at the offset the
+// kernel sent, over another node's record.
 func TestPlantedBugsFailTheMixedClientsRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
@@ -588,9 +671,10 @@ func TestPlantedBugsFailTheMixedClientsRun(t *testing.T) {
 		n    int
 		inv  string
 	}{
-		{plants{lockKeepsAttrs: true}, 0, seeds.For(30, 59), invCounter},
-		{plants{lockLocal: true}, 0, seeds.For(30, 59), invHolders},
-		{plants{sizeOwn: true}, 0, seeds.For(30, 59), invRanges},
+		{plants{lockKeepsAttrs: true}, 0, seeds.For(25, 30), invCounter},
+		{plants{lockLocal: true}, 0, seeds.For(27, 30), invHolders},
+		{plants{sizeOwn: true}, 0, seeds.For(26, 30), invRanges},
+		{plants{appendAtKernel: true}, 0, seeds.For(30, 30), invAppends},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newMixRun(t, seed, c.p)
