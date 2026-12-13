@@ -271,6 +271,9 @@ func (m *Machine) took(o *op, ino uint64) (*node, bool) {
 		m.seq++
 		n.lowered = m.seq
 	}
+	if o.attr.Mtime != n.attr.Mtime && n.reported >= o.attr.Mtime {
+		n.reported++
+	}
 	n.attr = o.attr
 	n.xbuf, n.xattrs = n.xbuf[:0], n.xattrs[:0]
 	for _, kv := range o.scan {

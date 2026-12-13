@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -420,5 +421,34 @@ func TestReadsOfTwoThreadsJoinedCountForBoth(t *testing.T) {
 	s.add(350, 400, 2)
 	if !s.overlaps(350, 400, 1) {
 		t.Fatal("a write skips reads that a fifth range joined to another thread's")
+	}
+}
+
+// A lock carries another node's write whatever the nodes' clocks: a node shows the kernel an mtime
+// past the stored one, its clock ahead, for a write over a page read since a drop; another node,
+// its clock behind, writes the counter page the kernel holds and commits an mtime no later than
+// the one shown. A process that then takes the lock and reads the counter reads that write.
+func TestALockCarriesWritesPastTheNodesOwnMtime(t *testing.T) {
+	h, k, w, r := markedFile(t, 2)
+	ino := h.m.handles[r.Fh()].ino
+	r.Read(0, 2*sim.PageSize)
+	h.kernel(k, -1)
+	w.Write(sim.PageSize, words(7, sim.PageSize, 64))
+	h.kernel(k, -1)
+	r.Read(0, 8)
+	h.kernel(k, -1)
+	if !h.reported(ino) {
+		t.Fatal("the write over a page read since a drop showed no mtime past the stored one")
+	}
+	copy(h.data[ino], words(8, 0, 8))
+	a := h.attr(ino)
+	a.Mtime++
+	h.setAttr(ino, a)
+	r.Lock(true)
+	h.kernel(k, -1)
+	r.Read(0, 8)
+	h.kernel(k, -1)
+	if want := words(8, 0, 8); !bytes.Equal(r.Data, want) {
+		t.Fatalf("the read under the lock returned %x, not the counter %x the other node committed before the grant", r.Data, want)
 	}
 }
