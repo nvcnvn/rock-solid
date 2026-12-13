@@ -314,6 +314,9 @@ func (h *harness) reopen(mode disklog.Mode) bool {
 	}
 	h.s.pump(&h.ctx, &h.out)
 	h.take()
+	if h.replaying != nil {
+		h.replaying()
+	}
 	h.settle()
 	return h.s.Serving()
 }

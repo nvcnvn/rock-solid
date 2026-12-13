@@ -2403,7 +2403,7 @@ func (s *Store) drain(ctx *core.Context, out *Output) {
 	for i := range closed.Events {
 		s.logEvent(ctx, &closed.Events[i], out)
 	}
-	s.phase, s.rebuilt = recovering, true
+	s.phase, s.rebuilt, s.acks = recovering, true, awaitingReplay(len(s.acks))
 	s.resetCleaner(ctx)
 	s.abandonPending(ctx, out)
 	if err := s.recover(ctx, s.sb.Geometry.DiskBlocks(), disklog.ModeOpen); err != nil {

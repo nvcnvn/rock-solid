@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"cmp"
+	"math"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -112,12 +113,25 @@ func (s *Store) SetSessions(t SessionTable) {
 			acks[i] = s.acks[j]
 		} else if s.plant.ackBeforeAnswered {
 			acks[i] = 0
+		} else if s.phase != serving {
+			// Replay hands back the writes it holds after this table, numbered after it: the round waits for every op.
+			acks[i] = math.MaxUint64
 		}
 	}
 	s.fence, s.acks = t, acks
 	if fences && s.phase == serving {
 		s.ix.forgetSessions(&s.fence)
 	}
+}
+
+// awaitingReplay is the ack points of n rounds on a store that replays its log, at a restart or a rebuild: replay
+// hands back the writes it holds numbered past any ack point, so each round waits for every op of its volume.
+func awaitingReplay(n int) []uint64 {
+	acks := make([]uint64, n)
+	for i := range acks {
+		acks[i] = math.MaxUint64
+	}
+	return acks
 }
 
 // Sessions is the session table the store holds.
@@ -127,13 +141,16 @@ func (s *Store) Sessions() *SessionTable { return &s.fence }
 // acknowledges its round: every write and recovery copy of the volume it took before applying the
 // round is answered, so a sweep that starts once every store acknowledges it finds every copy the
 // store will ever map. A store that cannot answer one, its PG unable to activate, holds back that
-// volume alone.
+// volume alone, and one replaying acknowledges nothing, as replay may still hand back writes it holds.
 func (s *Store) Acknowledges(pool core.PoolID, v core.VolumeID) bool {
 	i, ok := slices.BinarySearchFunc(s.fence.Deleting, DeletingVolume{Pool: pool, Volume: v}, cmpDeleting)
-	if ok && s.acks[i] != 0 && !s.answering(pool, v, s.acks[i]) {
+	if !ok || s.phase != serving {
+		return false
+	}
+	if s.acks[i] != 0 && !s.answering(pool, v, s.acks[i]) {
 		s.acks[i] = 0
 	}
-	return ok && s.acks[i] == 0
+	return s.acks[i] == 0
 }
 
 // Sweeps reports whether the disk may sweep volume v of pool, and the round of the volume's sweeps

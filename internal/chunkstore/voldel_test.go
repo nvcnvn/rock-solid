@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lsm"
 )
 
 // deletingVolume1 is a session table at version v listing testPool's volume 1 as being deleted,
@@ -160,5 +161,74 @@ func TestASweepStartsOnceTheTableAndTheDisksOwnStoreAcknowledgeTheRound(t *testi
 				t.Error("a disk sweeps a volume the table marks swept")
 			}
 		})
+	}
+}
+
+// Regression (#172, seed 23432 of TestNoChunkOfADeletedVolumeOutlivesItsSweep): a member persists its PG's decision of
+// interval 1, logs a write of volume 1 in that interval, and restarts. The table listing the volume reaches the store while it replays, and replay hands
+// the write back gated, to be mapped if the PG's next decision keeps it. The store acknowledges the listing neither while
+// it replays nor while the write is gated, since a sweep it lets start would pass the chunk before the write lands; it
+// does once the decision maps the write.
+func TestAListingThatReachesAReplayIsAcknowledgedOnceItsGatedWritesSettle(t *testing.T) {
+	h := newRecoveryHarness(t)
+	ch := core.ChunkID{Volume: 1, Inode: 7, Index: 5}
+	v := MakeVersion(1, 46)
+	h.sync(h.persist(0, 1, 1, nil))
+	h.sync(h.memberWrite(ch, 0, 1, v, 1))
+	h.replaying = func() {
+		h.s.SetSessions(deletingVolume1(2, 2))
+		if h.s.Acknowledges(testPool, 1) {
+			t.Error("the store acknowledges the listing while it replays")
+		}
+	}
+	restart(h)
+	h.replaying = nil
+	if x, _ := h.s.Index().Chunk(testPool, ch); x.Version >= v {
+		t.Fatalf("the restarted store maps %#x: the shape needs %#x gated", x.Version, v)
+	}
+	if h.s.Acknowledges(testPool, 1) {
+		t.Error("the store acknowledges the listing with a write of the volume gated")
+	}
+	h.settleChunk(ch, v)
+	if x, _ := h.s.Index().Chunk(testPool, ch); x.Version != v {
+		t.Fatalf("the decision keeping %#x leaves the store at %#x", v, x.Version)
+	}
+	if !h.s.Acknowledges(testPool, 1) {
+		t.Error("with the write mapped the store does not acknowledge the listing")
+	}
+}
+
+// Review (#172, rebuild path): the listing reaches a serving store, which takes its round's ack point, and the store's
+// index check then fails, so it drains and replays its log in place (indexBroken), keeping its table and ack points.
+// Replay hands the volume's write back gated, numbered past the ack point: the store must not acknowledge the round
+// while the write is gated.
+func TestAListingBeforeARebuildIsAcknowledgedOnceItsGatedWritesSettle(t *testing.T) {
+	for _, askFirst := range []bool{false, true} {
+		h := newRecoveryHarness(t)
+		ch := core.ChunkID{Volume: 1, Inode: 7, Index: 5}
+		v := MakeVersion(1, 46)
+		h.sync(h.persist(0, 1, 1, nil))
+		h.sync(h.memberWrite(ch, 0, 1, v, 1))
+		h.s.SetSessions(deletingVolume1(2, 2))
+		if askFirst {
+			h.s.Acknowledges(testPool, 1)
+		}
+		h.s.indexBroken(&h.ctx, lsm.ErrCheck, &h.out)
+		h.s.pump(&h.ctx, &h.out)
+		h.take()
+		h.settle()
+		if !h.s.Serving() {
+			t.Fatalf("askFirst %v: the rebuilt store does not serve: %v", askFirst, h.s.Err())
+		}
+		if x, _ := h.s.Index().Chunk(testPool, ch); x.Version >= v {
+			t.Fatalf("askFirst %v: the rebuilt store maps %#x: the shape needs %#x gated", askFirst, x.Version, v)
+		}
+		if h.s.Acknowledges(testPool, 1) {
+			t.Errorf("askFirst %v: the rebuilt store acknowledges the listing with a write of the volume gated", askFirst)
+		}
+		h.settleChunk(ch, v)
+		if !h.s.Acknowledges(testPool, 1) {
+			t.Errorf("askFirst %v: with the write mapped the store does not acknowledge the listing", askFirst)
+		}
 	}
 }

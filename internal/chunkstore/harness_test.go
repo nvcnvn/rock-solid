@@ -85,10 +85,12 @@ type harness struct {
 	// a disk write of a serving store's segment in stream st before it runs, and onMerge each
 	// merge step before it runs.
 	crashIf func(a *core.Action) bool
-	failIf  func(k int, a *core.Action) bool
-	onStep  func(k int, a *core.Action)
-	onWrite func(a *core.Action, st disklog.Stream)
-	onMerge func(c *lsm.Compaction)
+	// replaying, when set, runs as a recovery starts, before the store settles into serving.
+	replaying func()
+	failIf    func(k int, a *core.Action) bool
+	onStep    func(k int, a *core.Action)
+	onWrite   func(a *core.Action, st disklog.Stream)
+	onMerge   func(c *lsm.Compaction)
 	// plant is the bug planted in every store a recovery starts.
 	plant plants
 	// changes is the chunk of each write and punch, by request ID.
