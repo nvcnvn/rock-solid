@@ -459,3 +459,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-13T20:51:46Z	dfc7ecae82343eac66a599b14714ee3f5c9a554a	1720000848	11476	4	39.9	ok	-
 2026-12-13T21:16:56Z	dfc7ecae82343eac66a599b14714ee3f5c9a554a	1720000864	11423	4	33.2	fail	TestOverwritesOnASmallDiskKeepTheCleanersInvariants@867071697220
 2026-12-13T21:49:56Z	68b5ff7dbfdf8d0d78ca82e3003c51fd24c8e3bf	1720000872	23026	8	119.3	ok	-
+2026-12-13T21:50:42Z	68b5ff7dbfdf8d0d78ca82e3003c51fd24c8e3bf	3	0	3	0.0	incomplete	-
