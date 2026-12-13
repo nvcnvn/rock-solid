@@ -418,6 +418,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "format_error": {
+          "type": "string",
+          "x-rock-solid-name": false
+        },
         "named_no_log": {
           "items": {
             "minimum": 0,

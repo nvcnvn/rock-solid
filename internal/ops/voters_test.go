@@ -11,6 +11,20 @@ func asking(c *cluster, v *CtlVoter) {
 	c.facts = append(c.facts, &Facts{Schema: FactsV1, Node: Node{ID: 11}, CtlVoter: v})
 }
 
+// A voter whose format failed after its ask cleared it is named with its error, not as a node status
+// cannot reach, and explain node, where the item points, says so too.
+func TestStatusNamesAVoterWhoseFormatFailed(t *testing.T) {
+	c := newCluster(1)
+	asking(c, &CtlVoter{FormatError: "lsm: bad config"})
+	st := c.status()
+	if text, want := st.Text(), "node-11 could not format its control-plane disk file: lsm: bad config; it stays up with no log"; !strings.Contains(text, want) || st.Fires("node_unreached") {
+		t.Fatalf("status says\n%s\nwant it to hold %q", text, want)
+	}
+	if out, err := st.Explain("node", "11"); err != nil || !strings.Contains(out, "\nvoter    node-11 could not format its control-plane disk file: lsm: bad config;") {
+		t.Fatalf("explain node 11 (%v):\n%s", err, out)
+	}
+}
+
 func TestStatusNamesAnAskingVoterAndWhatItWaitsOn(t *testing.T) {
 	c := newCluster(1)
 	asking(c, &CtlVoter{Asking: true, Silent: []uint32{2}, NoLog: []uint32{3}})
@@ -136,4 +150,16 @@ func TestExplainGroupFollowsARemovedVotersDeletion(t *testing.T) {
 	c.node(10).Ctl.VotersDeleted = []uint32{12}
 	holds(t, "status", c.status().Text(), []string{"control plane: leader under its lease\n"}, "node-12, removed")
 	holds(t, "explain", explainCtl(t, c), []string{"voters   node-12 was deleted: the group committed it"}, "node-12, removed")
+}
+
+// explain node prints a voter line for each voter item, and none for a voter with nothing to say.
+func TestExplainNodePrintsEachVoterItem(t *testing.T) {
+	for _, v := range []CtlVoter{{FormatError: "lsm: bad config"}, {Fenced: true}, {Asking: true, Silent: []uint32{2}}, {}} {
+		c := newCluster(1)
+		asking(c, &v)
+		out, err := c.status().Explain("node", "11")
+		if line := strings.Contains(out, "\nvoter    node-11 "); err != nil || line != (v.FormatError != "" || v.Fenced || v.Asking) {
+			t.Fatalf("explain node 11 for voter %+v (%v):\n%s", v, err, out)
+		}
+	}
 }

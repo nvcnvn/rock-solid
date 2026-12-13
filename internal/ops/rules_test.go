@@ -109,6 +109,7 @@ var scenarios = map[string]func(c *cluster){
 	"voter_asking":          func(c *cluster) { asking(c, &CtlVoter{Asking: true, Silent: []uint32{2}}) },
 	"voter_waits_replace":   func(c *cluster) { asking(c, &CtlVoter{Asking: true, Silent: []uint32{2}, NoLog: []uint32{3}}) },
 	"voter_fenced":          func(c *cluster) { asking(c, &CtlVoter{Asking: true, Fenced: true}) },
+	"voter_format_failed":   func(c *cluster) { asking(c, &CtlVoter{FormatError: "lsm: bad config"}) },
 	"voter_replaced": func(c *cluster) {
 		asking(c, &CtlVoter{Asking: true, Fenced: true})
 		c.node(10).Ctl.VotersFenced = []uint32{11}

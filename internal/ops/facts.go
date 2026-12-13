@@ -244,6 +244,9 @@ type CtlVoter struct {
 	DeletionDurable bool     `json:"deletion_durable"`
 	// DeletionError is why the voter could not tell which records no answer holds: its applied voter sets do not decode.
 	DeletionError string `json:"deletion_error" name:"no"`
+	// FormatError is why its -format failed once its ask cleared it to make a log: it stays up
+	// with none, so it never votes.
+	FormatError string `json:"format_error,omitempty" name:"no"`
 }
 
 // Formatting is the disk file a voter's -format writes and how far it got.

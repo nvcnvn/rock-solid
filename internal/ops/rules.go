@@ -74,6 +74,7 @@ var Rules = []Rule{
 	{"disk_formatting", Healthy, "a control-plane voter's answer while -format writes its disk file", "#node-facts", "wait for the format to finish"},
 	{"voter_asking", Healthy, "a control-plane voter's answer while it has no log and asks the voters", "#node-facts", "start the voters it waits on"},
 	{"voter_waits_replace", Degraded, "a control-plane voter's answer while it has no log and a voter holding one recorded a voter that answered with none", "#node-facts", "Replace a control-plane voter, for each voter named with no log"},
+	{"voter_format_failed", Degraded, "a control-plane voter's answer once its -format failed after its ask cleared it", "#node-facts", "fix what the error names, its flags or its disk file, then restart it"},
 	{"voter_fenced", Degraded, "a control-plane voter's answer once a voter recorded its lost log", "#node-facts", "Replace a control-plane voter"},
 	{"voter_replaced", Healthy, "a fenced control-plane voter's answer once the applied configuration replaced it", "#node-facts", "stop it: it never starts under its node ID again"},
 	{"loops_unanswered", Healthy, "the loops a node's answer names as late", "#node-facts", "look for a stuck loop on the node"},

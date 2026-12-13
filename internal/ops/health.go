@@ -160,7 +160,7 @@ type NodeStatus struct {
 	Answered bool `json:"answered"`
 	// Formatting is its disk file's format while it runs, before the node serves; Of is 0 otherwise.
 	Formatting Formatting `json:"formatting"`
-	// CtlVoter is a control-plane voter's ask while it has no log, and whether it is fenced.
+	// CtlVoter is a control-plane voter's ask while it has no log, whether it is fenced, and why its format failed.
 	CtlVoter CtlVoter `json:"ctl_voter"`
 	// Hosts are the nodes whose addresses its -peers and -ctl give, as it reported them.
 	Hosts    []uint32 `json:"hosts"`

@@ -399,6 +399,11 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if n.ReportsTo != 0 {
 			b.WriteString(fmt.Sprintf("reports  to the control-plane voter on %s\n", NodeName(n.ReportsTo)))
 		}
+		for _, it := range st.Now {
+			if strings.HasPrefix(it.Rule, "voter_") && it.Explain == explainNode(n.Node) {
+				b.WriteString("voter    " + it.Text + "\n")
+			}
+		}
 		for _, d := range n.Devices {
 			b.WriteString(fmt.Sprintf("device   %s %s", d.name(), d.State))
 			if d.Disk != 0 {
