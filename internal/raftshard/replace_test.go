@@ -731,9 +731,10 @@ func (n *testNet) leaderOf(who ...int) int {
 	return -1
 }
 
-// Only a replica that applied its removal, or one its node no longer holds, is answered gone: the
-// ask names the replica, so a live replica, or a new replica of the group on the same node, does
-// not answer for it; and a follower drops its support only on an answer about its leader.
+// Only a replica that applied its removal or does not lead, or one its node no longer holds, is
+// answered gone: the ask names the replica, so another replica of the group on the same node, a new
+// one included, does not answer for it; and a follower drops its support only on an answer about
+// its leader.
 func TestANodeAnswersGoneOnlyForTheReplicaItNoLongerHolds(t *testing.T) {
 	n := outgoingNet(t, plants{}, lostTimeoutNow)
 	ask := func(kind byte, to uint64) core.Event {
@@ -742,17 +743,18 @@ func TestANodeAnswersGoneOnlyForTheReplicaItNoLongerHolds(t *testing.T) {
 		return ev
 	}
 	n.event(rC, ask(kindAsk, 3))
-	if len(n.r[rC].forts) != 1 || n.r[rC].forts[0] != (fortify{kind: kindGone, from: 3, to: 2, term: n.term(rC)}) {
+	if len(n.r[rC].forts) != 1 || n.r[rC].forts[0] != (fortify{kind: kindGone, from: 3, to: 2, term: ^uint64(0)}) {
 		t.Fatalf("C, removed, answered %+v to an ask about it", n.r[rC].forts)
 	}
 	if n.event(rC, ask(kindAsk, 4)); len(n.r[rC].forts) != 0 {
 		t.Fatalf("C, removed, answered %+v to an ask about 4, which lives", n.r[rC].forts)
 	}
 	misrouted := n.r[rD].s.Stats().Misrouted
-	for _, about := range []uint64{4, 3} {
-		if n.event(rD, ask(kindAsk, about)); len(n.r[rD].forts) != 0 {
-			t.Fatalf("D, live, answered %+v to an ask about %d", n.r[rD].forts, about)
-		}
+	if n.event(rD, ask(kindAsk, 4)); len(n.r[rD].forts) != 1 || n.r[rD].forts[0] != (fortify{kind: kindGone, from: 4, to: 2, term: n.term(rD)}) {
+		t.Fatalf("D, a follower, answered %+v to an ask about it", n.r[rD].forts)
+	}
+	if n.event(rD, ask(kindAsk, 3)); len(n.r[rD].forts) != 0 {
+		t.Fatalf("D answered %+v to an ask about 3", n.r[rD].forts)
 	}
 	if n.r[rD].s.Stats().Misrouted != misrouted+1 {
 		t.Fatalf("D did not count an ask about another replica misrouted: %+v", n.r[rD].s.Stats())

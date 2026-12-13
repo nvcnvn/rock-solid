@@ -221,7 +221,7 @@ var conformPlants = []struct {
 	{"halted-keeps-leading", plants{haltedKeepsLeading: true}, haltCluster, 1, invNewLeader},
 	{"removed-deletes-at-once", plants{deletesAtOnce: true}, wedgeCluster, 0, invNewLeader},
 	{"removed-applies-removal", plants{appliesRemoval: true}, wedgeCluster, 0, invNewLeader},
-	{"halted-silent", plants{haltedSilent: true}, replaceCluster, 770, invNewLeader},
+	{"halted-silent", plants{notLeadingSilent: true}, replaceCluster, 770, invNewLeader},
 	{"conf-commit-not-durable", plants{noConfRound: true}, func(seed uint64, p plants) *simCluster {
 		return newReplaceCluster(seed, p, faults(), false, false)
 	}, 0, invDurableCommit},

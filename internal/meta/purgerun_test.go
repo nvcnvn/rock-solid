@@ -551,7 +551,7 @@ func (r *purgeRun) check() error {
 		}
 		a, ok := r.attr(l, f)
 		linked := ok && a.Nlink > 0
-		if !linked && !purgeCountAnsweredOnly && slices.ContainsFunc(f.exp[:], func(b []byte) bool { return b != nil }) {
+		if !linked && slices.ContainsFunc(f.exp[:], func(b []byte) bool { return b != nil }) {
 			r.punched++
 		}
 		for c := range uint32(purgeChunks) {
@@ -704,6 +704,22 @@ func TestPurgeRunsThatOnceFailed(t *testing.T) {
 		if err := newPurgeRun(t, seed, purgePlants{}, false, steadyClocks).run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
+	}
+}
+
+// A file written, then unlinked, whose purge entry the purger removed in a Txn whose answer never
+// reached the run (its leader rebooted between the commit and the answer, #95), leaves no entry,
+// no inode and no extent: the run counts that entry removed, though no removal was answered.
+func TestThePurgeRunCountsARemovalWhoseAnswerWasLost(t *testing.T) {
+	r := newPurgeRun(t, 1, purgePlants{}, false, steadyClocks)
+	for r.leader() < 0 && r.s.Step() {
+	}
+	r.files = append(r.files, &purgeFile{ino: r.next, created: true, gone: true, exp: [purgeChunks][]byte{bytes.Repeat([]byte{7}, purgeBytes)}})
+	if err := r.check(); err != nil {
+		t.Fatal(err)
+	}
+	if r.punched == 0 {
+		t.Fatal("the run counts no purge entry removed, though the unlinked file's entry and chunks are gone")
 	}
 }
 
