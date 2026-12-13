@@ -509,3 +509,24 @@ func TestTheProtocolFuzzerKeepsTheChunkServersInvariants(t *testing.T) {
 		}
 	})
 }
+
+// trustPG is a bug no other seeded run reaches, as every other client names a chunk's PG by its
+// hash; noResendTable reaches the fuzzer's write resent with other bytes after its OK.
+func TestPlantedServerBugsFailTheProtocolFuzzer(t *testing.T) {
+	t.Parallel()
+	budget := seeds.Budget{Seeds: plantBudget}
+	for _, p := range []struct {
+		name string
+		n    int
+		readPlant
+	}{
+		{"trustPG", seeds.For(1, 20), readPlant{inv: invIllegal, set: func(r *readRun) { r.d.replicaPlants.trustPG = true }}},
+		{"noResendTable", seeds.For(1, 20), readPlant{inv: invIllegal, set: func(r *readRun) { r.d.replicaPlants.noResendTable = true }}},
+	} {
+		if !seeds.Catch(t, &budget, 0, p.n, func(seed uint64) (bool, error) {
+			return breaks(runFuzzedReadRun(t, seed, true, false, true, &p.readPlant), p.inv)
+		}) {
+			t.Errorf("%s: no seed of %d broke %q", p.name, p.n, p.inv)
+		}
+	}
+}

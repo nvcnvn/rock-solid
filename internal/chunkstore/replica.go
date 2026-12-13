@@ -441,8 +441,8 @@ type replicaPlants struct {
 	// (the epoch change model's RecoveryCoversAtRead).
 	noRecovery  bool
 	coverAtRead bool
-	// fullNoSource reads no recovery from a member down for a full log, fullOnlyAtDecision none the decision did not count (the epoch change model's FullNoSource, FullOnlyAtDecision).
-	fullNoSource, fullOnlyAtDecision bool
+	// fullNoSource reads no recovery from a member down for a full log, fullOnlyAtDecision none the decision did not count (the epoch change model's FullNoSource, FullOnlyAtDecision); trustPG takes a request's PG as its client names it, not by its chunk's hash.
+	fullNoSource, fullOnlyAtDecision, trustPG bool
 	// copyPastGrants copies onto a disk into the room the grants outstanding on it were promised,
 	// copyBeforeGrants before the grants it holds are as of the interval; grantsUncounted admits a
 	// plain write against a member's fill alone, its pool's grants left out.
@@ -631,7 +631,7 @@ func (t *Table) named(f PGFields) (*PoolTable, *PGEntry) {
 // the table's pg_count: f is then of a table that numbers the pool otherwise, and wait reports one
 // newer than the replica's, of a split it has not adopted.
 func (r *Replica) namedFor(f PGFields, c core.ChunkID) (p *PoolTable, e *PGEntry, wait bool) {
-	if pt := r.table.pool(f.PG.Pool); pt != nil && core.PGIndexOf(c.Hash(), uint32(len(pt.PGs))) != f.PG.Index {
+	if pt := r.table.pool(f.PG.Pool); pt != nil && core.PGIndexOf(c.Hash(), uint32(len(pt.PGs))) != f.PG.Index && !r.plant.trustPG {
 		return nil, nil, f.Epoch > r.table.Epoch
 	}
 	p, e = r.table.named(f)
