@@ -78,8 +78,9 @@ type readRun struct {
 	// oldTable, in a fence run whose writers are clients, puts the second on a client node of its
 	// own, holding the first's last table until a refusal asks for a newer one, holds the first's
 	// sends of its last 300 ms in its node's queues for 3 to 6 s, and makes every fault a cut of
-	// every running disk node for 6 to 9 s, as of a rack that still reaches the clients.
+	// every running disk node for 6 to 9 s, as of a rack that still reaches the clients; fz is the protocol fuzzer, when set.
 	oldTable bool
+	fz       *fuzzer
 }
 
 // readVersion is a read's PG and chunk and, once answered OK, the version it returned.
@@ -311,13 +312,13 @@ func (r *readRun) fencedApplied(d int) error {
 	}
 	for i := range st.ops {
 		if o := &st.ops[i]; r.ordered1(st, o) && o.err == nil && !r.applied[st][o.req.ID] {
-			return fmt.Errorf("%s: node %d ordered session 1's write of %v as %#x after it held the fence", invFencedWrite, d, o.req.Chunk, o.version)
+			return fmt.Errorf("node %d ordered a write of fenced session 1 or %d of %v as %#x after it held the fence", d, fuzzFenced, o.req.Chunk, o.version)
 		}
 	}
 	return nil
 }
 
-// ordered1 reports whether o is a write or punch of session 1 that st ordered, by the session of
+// ordered1 reports whether o is a write or punch of session 1 (or the fuzzer's fenced one) that st ordered, by the session of
 // its primary's write, since a plant may clear the store's. A version replay gated, an op of no
 // request, was ordered before the crash, where this check saw it.
 func (r *readRun) ordered1(st *Store, o *op) bool {
@@ -328,7 +329,7 @@ func (r *readRun) ordered1(st *Store, o *op) bool {
 	if !ok {
 		s = r.verSession[chunkVersion{o.req.Chunk, o.version}]
 	}
-	return s == 1
+	return s == 1 || s == fuzzFenced
 }
 
 // opKey is a store's request.
@@ -503,7 +504,7 @@ func (r *readRun) tendSessions(die core.Tick, second *core.Tick) {
 		return
 	}
 	if c.sessions.Version == 0 {
-		c.sessions = SessionTable{Version: 1, Next: 3, Live: []uint64{2}}
+		c.sessions = SessionTable{Version: 1, Next: c.sessions.Next, Live: slices.DeleteFunc(c.sessions.Live, func(s uint64) bool { return s == 1 || s == fuzzFenced })}
 		for range c.reps {
 			r.due = append(r.due, now+core.Tick(r.rng.Below(uint64(RetryAfter))))
 		}
@@ -675,8 +676,8 @@ func runReadsWith(t *testing.T, seed uint64, fence bool, plant *readPlant) error
 	return runReadRun(t, seed, fence, false, plant)
 }
 
-// runReadRun is runReadsWith, with clients the writers chunk clients.
-func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant) error {
+// runFuzzedReadRun is runReadsWith, with clients the writers chunk clients, and the protocol fuzzer fuzz makes, if any, beside them.
+func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(*testing.T, *readRun) *fuzzer, plant *readPlant) error {
 	set := noisy()
 	r := &readRun{rng: core.NewRand(seed ^ 0x4ead), reads: map[core.RequestID]readVersion{}, writes: map[core.RequestID]incWrite{}, acked: map[chunkVersion]bool{}, faulted: -1,
 		fence: fence, applied: map[*Store]map[uint64]bool{}, reqSession: map[opKey]uint64{}, verSession: map[chunkVersion]uint64{},
@@ -736,6 +737,9 @@ func runReadRun(t *testing.T, seed uint64, fence, clients bool, plant *readPlant
 		return x.check()
 	})
 	c.onPass = r.pass
+	if fuzz != nil {
+		r.fz = fuzz(t, r)
+	}
 	epochs := c.onEvent
 	c.onEvent = func(d int, ev *core.Event, done bool) {
 		if !done {
