@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -20,7 +21,20 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
+// quietFlags sends the flag sets' error and usage output to io.Discard until the test ends, so a
+// refusal the test expects prints nothing a failing run's reader could take for its cause.
+func quietFlags(t *testing.T) {
+	f := newFlagSet
+	t.Cleanup(func() { newFlagSet = f })
+	newFlagSet = func(name string, h flag.ErrorHandling) *flag.FlagSet {
+		fs := f(name, h)
+		fs.SetOutput(io.Discard)
+		return fs
+	}
+}
+
 func TestParseNodeRefusesABadConfiguration(t *testing.T) {
+	quietFlags(t)
 	ok := "-node 2 -ctl 1=127.0.0.1:7000 -listen 127.0.0.1:7100 -device /dev/a"
 	if cfg, err := parseNode(strings.Fields(ok)); err != nil || cfg.MetaOnly {
 		t.Fatalf("%q: %v, role meta %v", ok, err, cfg.MetaOnly)
