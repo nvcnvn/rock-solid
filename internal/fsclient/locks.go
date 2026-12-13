@@ -382,9 +382,15 @@ func (m *Machine) setlk(o *op, out *Output) {
 		hs := m.holders(o)
 		own := slices.IndexFunc(hs, func(h meta.Holder) bool { return h.Session == o.lsess })
 		var val []byte
+		was := fl.key
 		fl.key = 0
 		if own >= 0 {
 			fl.key, val = hs[own].Mode&^meta.LockFlock, hs[own].Value
+		}
+		if was == 0 && fl.key != 0 {
+			// The session holds a key the mount did not know of: a Lock Txn whose answer was
+			// lost, its resend failing on the key the first copy put, or a predecessor's.
+			m.keyTaken(o, out)
 		}
 		fl.foreign = fl.key != 0 && !bytes.Equal(val, m.writer())
 		var err error
@@ -431,9 +437,8 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.fail(o, EIO, out)
 			return
 		}
-		if fl.key == 0 && !m.plant.lockKeepsAttrs {
-			out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, -1, 0)
-			m.node(o.req.NodeID).appendFetch = true
+		if fl.key == 0 {
+			m.keyTaken(o, out)
 		}
 		fl.key, fl.foreign = o.lmode, false
 		m.granted(o, fl, out)
@@ -450,6 +455,15 @@ func (m *Machine) committing(ino uint64) bool {
 }
 
 func ownCommit(o *op) bool { return o.req.Unique == 0 && o.req.Opcode == fuseproto.OpFlush }
+
+// keyTaken drops the kernel's attributes of o's file, and has its next O_APPEND write fetch them,
+// once the session takes the file's lock key.
+func (m *Machine) keyTaken(o *op, out *Output) {
+	if !m.plant.lockKeepsAttrs {
+		out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, -1, 0)
+		m.node(o.req.NodeID).appendFetch = true
+	}
+}
 
 // writer is the value of the lock keys the daemon writes. A key naming another of the session's
 // daemons, a predecessor, is rewritten before it is relied on, so a dead predecessor's late

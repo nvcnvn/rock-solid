@@ -624,3 +624,43 @@ func TestAnUnlockWaitingOnThePurgeEntryCommitsFirst(t *testing.T) {
 		t.Fatalf("the log reads %q: the next holder's append landed over the last holder's, let go of before its commit", got)
 	}
 }
+
+// A lock key the session took through a Lock Txn whose answer was lost drops the kernel's
+// attributes of the file, as one whose answer came does:
+//  1. b appends "aaaa" under the lock and lets go.
+//  2. h asks the lock; its Lock Txn applies, but the answer is lost, and its resend fails its check
+//     on the key the first copy put, so h reads the keys again and finds its own.
+//  3. h appends "bbbb"; the log reads "aaaabbbb".
+func TestAKeyTakenByALockWhoseAnswerWasLostDropsTheAttributes(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	b.ok(b.send(lk(fuseproto.OpSetlkw, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, false)))
+	b.ok(b.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: bfh, Size: 4, Data: []byte("aaaa"), Flags: openAppend}))
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockUnlock, false)))
+
+	h.held = true
+	l := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false))
+	for len(h.sent) == 0 {
+		rd := h.reads[0]
+		h.reads = h.reads[1:]
+		h.answerRead(rd)
+		h.serve()
+	}
+	s := h.sent[0]
+	h.sent = h.sent[1:]
+	h.apply(s.Txn)
+	h.answerTxn(s)
+	h.held = false
+	h.serve()
+	h.ok(l)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("bbbb"), Flags: openAppend}))
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false)))
+	h.settle()
+	b.ok(b.send(lk(fuseproto.OpSetlkw, ino, bfh, 2, 0, wholeFile, fuseproto.LockRead, false)))
+	b.ok(b.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))
+	if got := b.read(ino, bfh, 0, 64); string(got) != "aaaabbbb" {
+		t.Fatalf("the log reads %q: an append under a key found by a rescan landed over the last holder's record", got)
+	}
+}
