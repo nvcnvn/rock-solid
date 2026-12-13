@@ -43,7 +43,7 @@ const (
 	invWbBudget   = "node 4 buffers no write past the grant the leader's last answer taken gave it, none for an answer to a heartbeat older than its last MaxUnanswered, nor once flushes since that answer's heartbeat and what is buffered reach (1+ReuseBudget) grants"
 	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed"
 	invWbKernel   = "the kernel takes every reply"
-	invWbLacks    = "each primary's facts count a member lacking chunk copies at its place exactly where short has its bit, adding up to lacking"
+	invWbLacks    = "each primary's facts count a member lacking chunk copies at its place exactly where short has its bit, adding up to lacking, and each recovery read out names another disk"
 )
 
 // wbDisk gives the run's 256 MiB disks a log reserve that leaves the grants room above write_limit,
@@ -118,15 +118,16 @@ type wbBeat struct {
 // wbCounts is what a write-back run saw: flushes sent granted, writes sent through and of them
 // while the observed grant's budget was used up, answers that gave a used-up budget back, grants that shrank,
 // heartbeats and of them those sent early, sessions taken after the first, writes refused
-// ENOSPC past write_limit, and reads of a primary's facts counting a member lacking two chunk copies or more.
+// ENOSPC past write_limit, and reads of a primary's facts counting a member lacking two chunk copies or more
+// and naming a recovery read out.
 type wbCounts struct {
-	flushes, throughs, spentThroughs, refills, shrinks, beats, early, newSessions, enospc, lagged int
+	flushes, throughs, spentThroughs, refills, shrinks, beats, early, newSessions, enospc, lagged, reading int
 }
 
 func (c *wbCounts) add(o wbCounts) {
 	c.flushes, c.throughs, c.spentThroughs, c.refills = c.flushes+o.flushes, c.throughs+o.throughs, c.spentThroughs+o.spentThroughs, c.refills+o.refills
 	c.shrinks, c.beats, c.early, c.newSessions, c.enospc = c.shrinks+o.shrinks, c.beats+o.beats, c.early+o.early, c.newSessions+o.newSessions, c.enospc+o.enospc
-	c.lagged += o.lagged
+	c.lagged, c.reading = c.lagged+o.lagged, c.reading+o.reading
 }
 
 func newWbRun(t testing.TB, seed uint64) *wbRun {
@@ -181,7 +182,7 @@ func (w *wbRun) lacks() {
 			if dm.dl.D == nil || dm.dl.D.rep == nil {
 				continue
 			}
-			w.members = members(&ctx, dm.dl.D.rep, w.members[:0], func(core.PGID) bool { return true })
+			w.members = members(&ctx, dm.dl.D.rep, &dm.dl.D.reads, w.members[:0], func(core.PGID) bool { return true })
 			for _, m := range w.members {
 				var sum, most uint32
 				var short uint8
@@ -193,6 +194,12 @@ func (w *wbRun) lacks() {
 				}
 				if most > 1 {
 					w.lagged++
+				}
+				for _, rr := range m.RecoveryReads {
+					if rr.Disk == m.Disk || rr.Reads == 0 {
+						w.lacksErr = fmt.Errorf("at %d disk %d's primary of PG %d.%d gives recovery reads %+v", w.s.Time(), m.Disk, m.Pool, m.PG, m.RecoveryReads)
+					}
+					w.reading++
 				}
 				if m.Role == "primary" && (short != m.Short || sum != m.Lacking) {
 					w.lacksErr = fmt.Errorf("at %d disk %d's primary of PG %d.%d gives short %b lacking %d, by place %v", w.s.Time(), m.Disk, m.Pool, m.PG, m.Short, m.Lacking, m.Lacks)
@@ -760,7 +767,7 @@ func (c *wbCounts) short() []string {
 	for _, n := range []struct {
 		name string
 		n    int
-	}{{"flushes", c.flushes}, {"shrinks", c.shrinks}, {"spentThroughs", c.spentThroughs}, {"refills", c.refills}, {"early", c.early}, {"enospc", c.enospc}, {"lagged", c.lagged}} {
+	}{{"flushes", c.flushes}, {"shrinks", c.shrinks}, {"spentThroughs", c.spentThroughs}, {"refills", c.refills}, {"early", c.early}, {"enospc", c.enospc}, {"lagged", c.lagged}, {"reading", c.reading}} {
 		if n.n == 0 {
 			s = append(s, n.name)
 		}
@@ -773,8 +780,8 @@ func (c *wbCounts) short() []string {
 // answer granted, each flush's failure reported at a FSYNC or FLUSH of each handle, and each
 // primary's facts counting the chunk copies each member lacks; and the runs show grants shrinking
 // as the pool fills, budgets used up with writes sent through until the next answer, which gives
-// the budget back, early heartbeats, writes refused past write_limit, and a member lacking two
-// chunk copies or more.
+// the budget back, early heartbeats, writes refused past write_limit, a member lacking two
+// chunk copies or more, and a primary with a recovery read out.
 func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 	var all wbCounts
 	wiped := 0

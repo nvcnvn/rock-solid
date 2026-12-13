@@ -568,6 +568,9 @@ func TestASilentConnectedDownMemberHoldsNoTarget(t *testing.T) {
 	if reads == 0 {
 		t.Fatal("the primary never read the silent down member")
 	}
+	if out := c.reps[2].RecoveryReads(pg0, 2, nil); len(out) != 1 || out[0].Disk != 1 || out[0].Reads != 1 || out[0].Oldest.Boot == 0 || out[0].Oldest.Boot > c.s.Time()-RetryAfter {
+		t.Fatalf("recovery reads out %+v at %d, want the silent disk 1's one, sent over a retry ago", out, c.s.Time())
+	}
 	c.runFor(15 * RetryAfter)
 	if reads < 2 {
 		t.Fatalf("%d recovery reads sent to the silent down member in 20 s, want a second once the first timed out", reads)

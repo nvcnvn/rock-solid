@@ -54,6 +54,11 @@ func TestExplainPGSaysWhyEachMemberIsOrIsNotARecoverySource(t *testing.T) {
 			t.Fatalf("explain pg of a member down for a full log, replied %b, gone %b:\n%s", f.replied, f.gone, s)
 		}
 	}
+	prim.DownReplied, prim.FullGone, prim.RecoveryReads = 1<<2, 0, []SourceReads{{Disk: 3, Reads: 2, OldestAgeUs: 12_000_000}}
+	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "which recovery still reads; 2 recovery reads out to it, the oldest 12s old\n") {
+		t.Fatalf("explain pg of a member the primary has recovery reads out to:\n%s", s)
+	}
+	prim.RecoveryReads = nil
 	c.node(10).Ctl.Table.Pools[0].PGs[0].Members[2].Mark = "maintenance"
 	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "no: in maintenance, it counts toward min_live but recovery does not read it\n") {
 		t.Fatalf("explain pg of a member in maintenance:\n%s", s)

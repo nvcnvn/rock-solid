@@ -1632,6 +1632,26 @@
             "minimum": 0,
             "type": "integer"
           },
+          "recovery_reads": {
+            "items": {
+              "properties": {
+                "disk": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "oldest_age_us": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "reads": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "role": {
             "type": "string",
             "x-rock-solid-name": false

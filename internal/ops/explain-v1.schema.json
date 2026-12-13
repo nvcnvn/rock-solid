@@ -1492,8 +1492,16 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "oldest_recovery_read_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "rebuilding_index": {
                 "type": "boolean"
+              },
+              "recovery_reads": {
+                "minimum": 0,
+                "type": "integer"
               },
               "short": {
                 "type": "boolean"
