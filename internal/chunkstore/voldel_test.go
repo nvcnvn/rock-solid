@@ -162,3 +162,37 @@ func TestASweepStartsOnceTheTableAndTheDisksOwnStoreAcknowledgeTheRound(t *testi
 		})
 	}
 }
+
+// Regression (#172, seed 23432 of TestNoChunkOfADeletedVolumeOutlivesItsSweep): a member persists its PG's decision of
+// interval 1, logs a write of volume 1 in that interval, and restarts. The table listing the volume reaches the store while it replays, and replay hands
+// the write back gated, to be mapped if the PG's next decision keeps it. The store acknowledges the listing neither while
+// it replays nor while the write is gated, since a sweep it lets start would pass the chunk before the write lands; it
+// does once the decision maps the write.
+func TestAListingThatReachesAReplayIsAcknowledgedOnceItsGatedWritesSettle(t *testing.T) {
+	h := newRecoveryHarness(t)
+	ch := core.ChunkID{Volume: 1, Inode: 7, Index: 5}
+	v := MakeVersion(1, 46)
+	h.sync(h.persist(0, 1, 1, nil))
+	h.sync(h.memberWrite(ch, 0, 1, v, 1))
+	h.replaying = func() {
+		h.s.SetSessions(deletingVolume1(2, 2))
+		if h.s.Acknowledges(testPool, 1) {
+			t.Error("the store acknowledges the listing while it replays")
+		}
+	}
+	restart(h)
+	h.replaying = nil
+	if x, _ := h.s.Index().Chunk(testPool, ch); x.Version >= v {
+		t.Fatalf("the restarted store maps %#x: the shape needs %#x gated", x.Version, v)
+	}
+	if h.s.Acknowledges(testPool, 1) {
+		t.Error("the store acknowledges the listing with a write of the volume gated")
+	}
+	h.settleChunk(ch, v)
+	if x, _ := h.s.Index().Chunk(testPool, ch); x.Version != v {
+		t.Fatalf("the decision keeping %#x leaves the store at %#x", v, x.Version)
+	}
+	if !h.s.Acknowledges(testPool, 1) {
+		t.Error("with the write mapped the store does not acknowledge the listing")
+	}
+}
