@@ -7,6 +7,18 @@
  },
  "disks": [
   {
+   "admission": {
+    "carry_blocks": 0,
+    "charging": false,
+    "held_chunks": 0,
+    "measured": true,
+    "rate_blocks_per_s": 0,
+    "share_percent": 100,
+    "tokens_blocks": 0,
+    "window_age_us": 10330579,
+    "window_freed_blocks": 0,
+    "window_spent_blocks": 0
+   },
    "blocks": 65536,
    "cleaner_passes_waiting": 0,
    "device": "1024",
@@ -133,13 +145,14 @@
    },
    "session_table_version": 1,
    "state": "open",
+   "store_phase": "serving",
    "table_epoch": 6,
    "written_bytes_per_s": 0
   }
  ],
  "evictions_asked": [
   {
-   "age_us": 2329474,
+   "age_us": 12249474,
    "group": 8,
    "reason": "not re-registered with a new owner within a lease",
    "session": 1

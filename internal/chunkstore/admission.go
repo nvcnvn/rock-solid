@@ -135,7 +135,7 @@ func (s *Store) charging(now core.Tick) (float64, bool) {
 		spent = s.cl.stats.Copied
 	}
 	s.adm.tick(now, uint64(s.cl.stats.Freed)*uint64(s.sb.SegmentBlocks), spent, scale, free < s.cfg.cleanFree())
-	return scale, slowed && s.adm.measured && (len(s.cl.passes) > 0 || !s.cleanerIdle())
+	return scale, s.chargeable(slowed)
 }
 
 // admitWrite charges the chunk's next write its blocks, or holds it back, keeping it first among

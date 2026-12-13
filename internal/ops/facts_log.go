@@ -43,6 +43,27 @@ type LogWrites struct {
 	Disk uint64 `json:"disk_blocks"`
 }
 
+// Admission is a store's write admission, a token bucket in blocks the cleaner's net freeing
+// refills: whether chunk writes take tokens now, and the percent of the rate it hands out while
+// they do (from half of clean_free free segments down to none it falls from 100 to 50); the net
+// blocks a second the cleaner freed over the closed one-second windows, smoothed, 0 until one
+// closed (measured); the tokens left as of its last refill, below 0 in debt; the net blocks, at
+// most 0, the closed windows carry into the open one; the chunks whose next write it holds back,
+// which stop their connections being read; and the blocks the cleaner freed and those its copies,
+// checkpoints and merges spent in the open window, with its age. All 0 while the store does not serve.
+type Admission struct {
+	Charging     bool      `json:"charging"`
+	Measured     bool      `json:"measured"`
+	SharePercent uint32    `json:"share_percent"`
+	RatePerSec   uint64    `json:"rate_blocks_per_s"`
+	Tokens       float64   `json:"tokens_blocks"`
+	Carry        float64   `json:"carry_blocks"`
+	Held         uint32    `json:"held_chunks"`
+	WindowFreed  uint64    `json:"window_freed_blocks"`
+	WindowSpent  uint64    `json:"window_spent_blocks"`
+	WindowAgeUs  core.Tick `json:"window_age_us"`
+}
+
 // LogFill is what filled a disk's log and what its cleaner and admission did about it: the blocks
 // its used segments hold, against its live blocks (fill_blocks), and ⌊its blocks × the strictest
 // write_limit of a pool with a member on it⌋, 0 while it holds none, which admission compares with
@@ -134,4 +155,17 @@ func (f *ReplayFloor) lostText() string {
 		return s + fmt.Sprintf("PG %s answers peering as lost until it persists its next decision, which waits for another member of each interval the disk was up in and lists it for what it may lack\n", names[0])
 	}
 	return s + fmt.Sprintf("PGs %s answer peering as lost until each persists its next decision, which waits for another member of each interval the disk was up in and lists it for what it may lack\n", strings.Join(names, ", "))
+}
+
+// text is the explain line of a store whose admission charges writes or holds one back, "" otherwise.
+func (a *Admission) text() string {
+	if !a.Charging && a.Held == 0 {
+		return ""
+	}
+	what := "charges writes"
+	if a.Held > 0 {
+		what = fmt.Sprintf("holds back the next write of %s", count(int(a.Held), "chunk"))
+	}
+	return fmt.Sprintf("admit    %s: %.0f tokens left at %d%% of the %d blocks/s the cleaner nets, carrying %.0f; its open window, %s old, freed %d blocks and spent %d\n",
+		what, a.Tokens, a.SharePercent, a.RatePerSec, a.Carry, us(a.WindowAgeUs), a.WindowFreed, a.WindowSpent)
 }

@@ -7,6 +7,18 @@
  },
  "disks": [
   {
+   "admission": {
+    "carry_blocks": 0,
+    "charging": false,
+    "held_chunks": 0,
+    "measured": true,
+    "rate_blocks_per_s": 0,
+    "share_percent": 100,
+    "tokens_blocks": 0,
+    "window_age_us": 11175983,
+    "window_freed_blocks": 0,
+    "window_spent_blocks": 0
+   },
    "blocks": 65536,
    "cleaner_passes_waiting": 0,
    "device": "1280",
@@ -133,10 +145,23 @@
    },
    "session_table_version": 1,
    "state": "open",
+   "store_phase": "serving",
    "table_epoch": 6,
    "written_bytes_per_s": 0
   },
   {
+   "admission": {
+    "carry_blocks": 0,
+    "charging": false,
+    "held_chunks": 0,
+    "measured": true,
+    "rate_blocks_per_s": 0,
+    "share_percent": 100,
+    "tokens_blocks": 0,
+    "window_age_us": 11175932,
+    "window_freed_blocks": 0,
+    "window_spent_blocks": 0
+   },
    "blocks": 65536,
    "cleaner_passes_waiting": 0,
    "device": "1281",
@@ -263,6 +288,7 @@
    },
    "session_table_version": 1,
    "state": "open",
+   "store_phase": "serving",
    "table_epoch": 6,
    "written_bytes_per_s": 0
   }

@@ -227,6 +227,8 @@ type DiskStatus struct {
 	// Segments and Writes are its log's segments and writes, as Disk has them.
 	Segments Segments  `json:"segments"`
 	Writes   LogWrites `json:"log_writes"`
+	// Admission is its store's write admission, as Disk has it.
+	Admission Admission `json:"admission,omitzero"`
 	// Unreported is set while no read report of its node names it, so its fill, errors and SMART are not known.
 	Unreported bool `json:"not_reported_by_its_node"`
 	// OverTemperature is the drive's own warning that it is outside its temperature thresholds,
@@ -622,7 +624,7 @@ func (v *view) disks() []DiskStatus {
 					s.Path, s.Health, s.Error, s.Store, s.Floor, s.Space = k.Path, k.Health, k.Error, k.Store, k.Floor, k.Space
 					s.Blocks, s.Room, s.Fill, s.LogFill, s.Segments, s.Writes = k.Blocks, k.Room, k.Fill, k.LogFill, k.Segments, k.Writes
 					s.IndexRuns, s.IndexRunLimit, s.IndexOverUs, s.OldestJobUs = k.IndexRuns, k.IndexRunLimit, k.IndexOverUs, k.OldestJobUs
-					s.ReadPerSec, s.WrittenPerSec = k.ReadPerSec, k.WrittenPerSec
+					s.ReadPerSec, s.WrittenPerSec, s.Admission = k.ReadPerSec, k.WrittenPerSec, k.Admission
 				}
 			}
 		}

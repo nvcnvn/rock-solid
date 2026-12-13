@@ -346,6 +346,7 @@ type Disk struct {
 	LogFill        LogFill     `json:"log_fill"`
 	Segments       Segments    `json:"segments"`
 	Writes         LogWrites   `json:"log_writes"`
+	Admission      Admission   `json:"admission,omitzero"`
 }
 
 // DiskHealth is what the failing predicate and the wear forecast read of a disk: its NVMe critical

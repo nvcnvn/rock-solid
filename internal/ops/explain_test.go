@@ -322,6 +322,23 @@ func TestExplainDiskNamesALostRecordAndThePGsStillLost(t *testing.T) {
 	}
 }
 
+// Explain disk of a store whose admission holds writes back gives its bucket and its open window,
+// and says nothing of admission while the bucket charges nothing.
+func TestExplainDiskGivesTheAdmissionBucket(t *testing.T) {
+	c := degraded()
+	c.unread = slices.DeleteFunc(c.unread, func(n uint32) bool { return n == 3 })
+	k := &c.node(3).Disks[slices.IndexFunc(c.node(3).Disks, func(d Disk) bool { return d.Disk == 3 })]
+	k.Admission = Admission{Charging: true, Measured: true, SharePercent: 75, RatePerSec: 4000, Tokens: -12, Carry: -30, Held: 2, WindowFreed: 0, WindowSpent: 96, WindowAgeUs: 400_000}
+	s, _ := c.status().Explain("disk", "3")
+	if want := "admit    holds back the next write of 2 chunks: -12 tokens left at 75% of the 4000 blocks/s the cleaner nets, carrying -30; its open window, 400ms old, freed 0 blocks and spent 96\n"; !strings.Contains(s, want) {
+		t.Errorf("explain disk lacks %q:\n%s", want, s)
+	}
+	k.Admission.Charging, k.Admission.Held = false, 0
+	if s, _ = c.status().Explain("disk", "3"); strings.Contains(s, "admit ") {
+		t.Errorf("explain disk names admission that charges nothing:\n%s", s)
+	}
+}
+
 func TestExplainDiskGivesAFullStoresSide(t *testing.T) {
 	c := degraded()
 	c.unread = slices.DeleteFunc(c.unread, func(n uint32) bool { return n == 3 })

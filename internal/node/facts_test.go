@@ -83,6 +83,7 @@ func TestADeviceReportsItsDiskMembersAndReplicas(t *testing.T) {
 		t.Fatal(err)
 	}
 	var f ops.Facts
+	d.ctx.Now += 300_000
 	d.d.Facts(&d.ctx, &f)
 	d.ctx.Pool.Free(held)
 	if u := d.ctx.Pool.(*sim.Pool).Use(); len(f.Loops) != 1 || f.Loops[0] != (ops.Loop{Loop: 3, PoolBytes: uint64(u.Bytes), Used: uint64(u.Used + 5*core.BlockSize),
@@ -93,6 +94,9 @@ func TestADeviceReportsItsDiskMembersAndReplicas(t *testing.T) {
 	if len(f.Disks) != 1 || k.Loop != 3 || k.Device != 7 || k.State != "open" || k.Store != "serving" || k.Disk != 5 || k.Log != d.opened.Log || k.Blocks != devBlocks ||
 		k.Reserve != d.d.st.Log().ReserveBlocks() || k.Room != d.d.st.Room() || k.Room == 0 || k.Epoch != 2 || k.Sessions != 2 || k.Run == 0 {
 		t.Fatalf("disk %+v", f.Disks)
+	}
+	if k.Admission != (ops.Admission{Measured: true, SharePercent: 100, WindowAgeUs: 300_000}) {
+		t.Fatalf("admission %+v, its window opened by the write 300ms ago", k.Admission)
 	}
 	want := []ops.Member{{Disk: 5, Pool: 1, PG: 0, Interval: 1, Role: "primary", Active: true, State: "active", Decided: 1, Activated: 1},
 		{Disk: 5, Pool: 1, PG: 1, Interval: 1, Role: "member", Activated: 1}}
