@@ -160,6 +160,18 @@ seedsplan "the Mac up, with conform" "hosted rs-mac sys2" CONFORM=true
 	{ echo "gate-branch-test: --seeds with conform: over 20 hosted jobs" >&2; exit 1; }
 seedsplan "the Mac up" "hosted rs-mac sys2"
 idleseeds=$seeds idlemac=$(jq '[.[] | select(.runner == "rs-mac") | .units | split("\n")[]] | length' <<<"$seeds")
+# A Mac job's parts, by their hosted seconds in scripts/seed-times.tsv, end by the hosted jobs' at 2.06 times a hosted
+# process's speed, the slowest a well Mac ran.
+got=$(jq -r '.[] | .name as $n | .runner as $r | .units | split("\n")[] | "\($n)\t\($r)\t\(.)"' <<<"$seeds" |
+	awk -F'\t' 'NR == FNR { t[$1 " " $2] = $3; next } { split($3, u, " "); split(u[3], k, "/"); s = (u[1] " " u[2]) in t ? t[u[1] " " u[2]] : 600
+		load[$1] += s / k[2]; mac[$1] = $2 == "rs-mac" } END { for (j in load) if (mac[j]) m = load[j] / 2.06 > m ? load[j] / 2.06 : m; else h = load[j] > h ? load[j] : h
+		printf "%d %d\n", m / 4, h / 4 }' scripts/seed-times.tsv -)
+read -r macend hostedend <<<"$got"
+[ "$macend" -gt 0 ] && [ "$macend" -le "$hostedend" ] ||
+	{ echo "gate-branch-test: --seeds, the Mac up: its slowest well run ends a job at ${macend} s, after the hosted jobs' ${hostedend} s" >&2; exit 1; }
+# The hosted jobs are as many as take about 600 s each: the count counts the Mac at the rate the packing gives it.
+[ "$(jq '[.[] | select(.runner == "hosted") | .secs] | max' <<<"$seeds")" -le 630 ] ||
+	{ echo "gate-branch-test: --seeds, the Mac up: a hosted job over 630 s, not about 600" >&2; exit 1; }
 # --seeds with CHANGED_FILE: only the seeded packages the change reaches, and every one on a change it can't classify.
 # reachplan WHAT PACKAGES PATH...: the plan for a change of PATHs runs exactly PACKAGES' seeded tests ("all": the list's).
 every=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $1 }' | sort -u | paste -s -d ' ' -)
@@ -240,12 +252,12 @@ testplan "go.mod" "$alljobs" go.mod
 testplan "an empty change list" "$alljobs" ""
 [ "$( (scripts/gate-plan.sh --rest; go list ./internal/chunkstore ./cmd/rock-solid ./internal/lsm ./internal/fsclient) | sort)" = "$(go list ./... | sort)" ] ||
 	{ echo "gate-branch-test: --rest and the named test jobs are not go list's packages once" >&2; exit 1; }
-# --seed-times: a test's parts in the log, a Mac part at 3 times, scaled to all its parts; other rows kept.
+# --seed-times: a test's hosted parts in the log, scaled to all its parts, a Mac part ignored; other rows kept.
 printf 'seeds (1)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 0/2 of 10000 seeds in 10 s\nseeds (2 rs-mac)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 5 s\n' >"$XDG_CACHE_HOME/log"
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" scripts/gate-plan.sh --seed-times 1)
-[ "$(grep -c . <<<"$got")" = "$(grep -c . scripts/seed-times.tsv)" ] && grep -qx $'internal/core\tTestPoolIsFirstFit\t25' <<<"$got" &&
+[ "$(grep -c . <<<"$got")" = "$(grep -c . scripts/seed-times.tsv)" ] && grep -qx $'internal/core\tTestPoolIsFirstFit\t20' <<<"$got" &&
 	[ "$(grep -v TestPoolIsFirstFit <<<"$got")" = "$(grep -v TestPoolIsFirstFit scripts/seed-times.tsv)" ] ||
-	{ echo "gate-branch-test: --seed-times: not 25 s for TestPoolIsFirstFit and every other row kept" >&2; exit 1; }
+	{ echo "gate-branch-test: --seed-times: not 20 s for TestPoolIsFirstFit and every other row kept" >&2; exit 1; }
 # conform.yml's gate matrix: the scripted traces once, sweep parts holding seeds 0 to 39 once each, and
 # the plants parts resend, slow, rest1 and rest2, where each primary-change plant is in exactly one part.
 matrix=$(grep -o "inputs.scripted && '\[[^']*'" .github/workflows/conform.yml | sed "s/^[^']*'//; s/'$//")
@@ -335,9 +347,10 @@ plan "a crowded GitHub, run 6" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 [ "$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$jobs")" -gt "$(jq '[.[] | select(.runner != "hosted")] | length' <<<"$idle")" ] ||
 	{ echo "gate-branch-test: plan, a crowded GitHub: no more self-hosted jobs than with GitHub idle" >&2; exit 1; }
 # 12-08: the Macs ended their parts in 12 to 30 minutes and idled while 7 or 8 hosted seeds jobs queued for hours.
-seedsplan "a crowded GitHub" "rs-mac sys2" GITHUB_RUN_ID=6
-[ "$(jq '[.[] | select(.runner == "rs-mac") | .units | split("\n")[]] | length' <<<"$seeds")" -gt "$idlemac" ] ||
-	{ echo "gate-branch-test: --seeds, a crowded GitHub: no more parts on rs-mac than with GitHub idle" >&2; exit 1; }
+seedsplan "a crowded GitHub" "hosted rs-mac sys2" GITHUB_RUN_ID=6
+[ "$(jq '[.[] | select(.runner == "rs-mac") | .units | split("\n")[]] | length' <<<"$seeds")" -gt "$idlemac" ] &&
+	[ "$(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds")" -lt "$(jq '[.[] | select(.runner == "hosted")] | length' <<<"$idleseeds")" ] ||
+	{ echo "gate-branch-test: --seeds, a crowded GitHub: no more parts on rs-mac, or no fewer hosted jobs, than with GitHub idle" >&2; exit 1; }
 # While GitHub is backed up each Mac runner takes jobs of at most 900 s one after another, rather than one and
 # then idle while the gate's hosted seeds jobs queue, and sys2 takes some too (the runners above).
 [ "$(jq '[.[] | select(.runner == "rs-mac")] | length' <<<"$seeds")" -gt 2 ] ||
@@ -345,18 +358,13 @@ seedsplan "a crowded GitHub" "rs-mac sys2" GITHUB_RUN_ID=6
 # A Mac seeds job has 60 minutes, its wait in the Mac's ledger included (12-08: up to 11.5 minutes), and 12-08's took
 # up to 2.25 times their plan: however crowded GitHub is, no Mac job is planned past the 900 s its runner books there.
 cp "$XDG_CACHE_HOME/jobs-5.json" "$XDG_CACHE_HOME/saved-jobs"
-jq -n '[range(110) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
+jq -n '[range(140) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
 # Two Macs and sys2 end every part before a hosted job would start.
 for m in 1 2; do
-	seedsplan "110 hosted jobs elsewhere, $m Mac runners" "$([ $m = 2 ] || echo "hosted ")rs-mac sys2" GITHUB_RUN_ID=6 MAC_RUNNERS=$m@1000000
-	longest=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $1, $2 }' | while read -r p t; do
-		echo "$p $t $(awk -v p="$p" -v t="$t" '$1 == p && $2 == t { print $3 }' scripts/seed-times.tsv)"
-	done | jq -Rn --argjson seeds "$seeds" '[inputs | split(" ") | {key: "\(.[0]) \(.[1])", value: (.[2] | if . == "" then 600 else tonumber end)}]
-		| from_entries as $s
-		| [$seeds[] | select(.runner == "rs-mac") | [.units | split("\n")[] | split(" ") | $s["\(.[0]) \(.[1])"] / (.[2] | split("/")[1] | tonumber)] | add / 12]
-		| max | floor')
+	seedsplan "140 hosted jobs elsewhere, $m Mac runners" "$([ $m = 2 ] || echo "hosted ")rs-mac sys2" GITHUB_RUN_ID=6 MAC_RUNNERS=$m@1000000
+	longest=$(jq '[.[] | select(.runner == "rs-mac") | .secs] | max' <<<"$seeds")
 	[ "$longest" -le 900 ] ||
-		{ echo "gate-branch-test: --seeds, 110 hosted jobs elsewhere, $m Mac runners: a Mac job planned for $longest s" >&2; exit 1; }
+		{ echo "gate-branch-test: --seeds, 140 hosted jobs elsewhere, $m Mac runners: a Mac job planned for $longest s" >&2; exit 1; }
 done
 # 12-08: in a burst of gates the first took both Macs and every later one planned none, though the Macs' backlog
 # was 15 minutes and hosted's 100: another run's job on a self-hosted runner delays it, it doesn't remove it.

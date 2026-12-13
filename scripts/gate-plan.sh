@@ -14,9 +14,11 @@
 # gate-plan.sh --seeds prints the JSON matrix of gate.yml's seeds job: each test of scripts/seeds.sh's
 # list split into parts of about 120 s by its seconds in scripts/seed-times.tsv (600 s unlisted), the
 # time one process takes over all its seeds on a hosted runner; longest first, each part to the runner
-# that would end it first: each rs-mac runner the plan counts as a hosted one's 4 processes at 3 times
-# their speed, sys2 at a hosted one's speed, each behind the jobs other runs have queued or running
-# on its label, 300 s each over that label's runners, and as many hosted
+# that would end it first: each rs-mac runner the plan counts as a hosted one's 4 processes at twice
+# their speed, under the speed a well Mac runs at, so its parts end with the hosted ones' (a slower
+# Mac, which its free cpu does not show, ends them later); sys2 at
+# a hosted one's speed; each behind the jobs other runs have queued or running on its label, 300 s
+# each over that label's runners, and as many hosted
 # ones as take about 600 s each, at most 20 less the gate's test jobs and, with CONFORM=true, its
 # conform jobs. A hosted job starts behind the hosted jobs other runs have queued or running, 300 s
 # each over the 20 runners less the nightly models' jobs, while the self-hosted runners take parts the
@@ -31,9 +33,9 @@
 # computes it on this tree; [] unless COMMAND, after env and its VAR=VALUE words, is scripts/models.sh in ci mode
 # with a CI_LIMIT, as its words or the environment set it (models.sh's 600 s with none), from 1 to the gate's 2000 s,
 # and the gate's WORKERS and HEAP (models.sh's 4 and 4g), so a pass holds the budget at the gate's resources.
-# gate-plan.sh --seed-times ID prints scripts/seed-times.tsv refreshed from gate run ID's seeds jobs, in
-# C's collation: each test's parts' seconds, a Mac part's at 3 times, scaled to all its parts; a test the
-# log lacks keeps its row.
+# gate-plan.sh --seed-times ID prints scripts/seed-times.tsv refreshed from gate run ID's seeds jobs but the
+# Mac's, whose speed varies too much to time a hosted runner by, in C's collation: each test's parts' seconds
+# scaled to all its parts; a test with no part there keeps its row.
 #
 # Longest first, packed into jobs of at most 16 configurations and 300 s by their seconds in
 # scripts/model-times.tsv, an unlisted one counted as 600 s, so a long check never starts last. Each
@@ -193,8 +195,8 @@ case ${1:-} in
 	;;
 --seed-times)
 	gh run view "$2" --log | awk -F'\t' -v OFS='\t' 'NR == FNR { old[$1 OFS $2] = $3; next }
-		$1 ~ /^seeds \(/ && split($3, w, " ") == 12 && w[2] == "ok" {
-			t = w[3] OFS substr(w[4], 1, length(w[4]) - 1); s[t] += w[11] * ($1 ~ /rs-mac/ ? 3 : 1); c[t]++; split(w[6], k, "/"); n[t] = k[2] }
+		$1 ~ /^seeds \(/ && $1 !~ /rs-mac/ && split($3, w, " ") == 12 && w[2] == "ok" {
+			t = w[3] OFS substr(w[4], 1, length(w[4]) - 1); s[t] += w[11]; c[t]++; split(w[6], k, "/"); n[t] = k[2] }
 		END { for (t in s) old[t] = int(s[t] * n[t] / c[t]); for (t in old) print t, old[t] }' scripts/seed-times.tsv - | LC_ALL=C sort
 	exit 0
 	;;
@@ -305,9 +307,10 @@ if [ "${1:-}" = --seeds ]; then
 			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)", secs: ($t.secs / $k)}]
 		| sort_by(-.secs) as $units
 		| ([$units[].secs] | add) as $total
+		| 8 as $macrate
 		| (if $mac > 0 then $bm * 300 / $mac else 0 end) as $dm | ($bs * 300) as $ds
-		| ([1, ([(($total - $mac * 12 * ([0, 600 + $wait - $dm] | max) - $sys2 * 4 * ([0, 600 + $wait - $ds] | max)) / (4 * 600) | ceil), 20 - $fixed] | min)] | max) as $hosted
-		| reduce $units[] as $u ([range($mac) | {runner: "rs-mac", rate: 12, load: ($dm * 12), units: []}] + [range($sys2) | {runner: "sys2", rate: 4, load: ($ds * 4), units: []}]
+		| ([1, ([(($total - $mac * $macrate * ([0, 600 + $wait - $dm] | max) - $sys2 * 4 * ([0, 600 + $wait - $ds] | max)) / (4 * 600) | ceil), 20 - $fixed] | min)] | max) as $hosted
+		| reduce $units[] as $u ([range($mac) | {runner: "rs-mac", rate: $macrate, load: ($dm * $macrate), units: []}] + [range($sys2) | {runner: "sys2", rate: 4, load: ($ds * 4), units: []}]
 				+ [range($hosted) | {runner: "hosted", rate: 4, load: ($wait * 4), units: []}];
 			(to_entries | min_by((.value.load + $u.secs) / .value.rate) | .key) as $i
 			| .[$i].load += $u.secs | .[$i].units += [$u])
