@@ -43,12 +43,16 @@ CONSTANTS
                 \* and a replay may hold a torn version in doubt (TornDoubts)
     Bugs
 
-\* Lease constants of docs/design/epochs.md "Lease time", in units of 10 ms and per mille.
+\* Lease constants of docs/design/epochs.md "Lease time", in units of 10 ms and,
+\* as clock rates are, per mille; margins and rate bounds are in parts per
+\* million, as the code keeps them.
 Lease == 400          \* primary_lease, 4 s
 Drift == 10           \* lease_drift, 1%
 RateGap == 10         \* rate_gap, 100 ms
 HB == 100             \* heartbeat period, 1 s
-MaxMargin == 500      \* max_margin, 50%
+PPM == 1000000
+DriftPPM == Drift * 1000
+MaxMargin == 500000   \* max_margin, 50%
 ResumeMargin == HB * 1000 \* core.ResumeThreshold, 1 s, in clock readings
 L1000 == Lease * 1000 \* a lease in clock readings (rate per mille times units)
 
@@ -70,7 +74,7 @@ Disk == 1..MaxDisk
 NoMiss == -1
 NoRcv == [v |-> 0, k |-> 0, cut |-> 0]
 NoWin == [w |-> FALSE, w1s |-> 0, w1r |-> 0, w1g |-> 0, B |-> 0,
-          lg |-> FALSE, a |-> FALSE, as |-> 0, asB |-> 0, ag |-> 0, am |-> Drift,
+          lg |-> FALSE, a |-> FALSE, as |-> 0, asB |-> 0, ag |-> 0, am |-> DriftPPM,
           ep |-> 0, lastg |-> 0, has |-> FALSE, rn |-> 0]
 NoPr == [iv |-> 0, act |-> FALSE, srv |-> FALSE, since |-> 0, ask |-> FALSE]
 Off == [on |-> FALSE, x |-> 0, rn |-> 0, ep |-> 0, s |-> 0, sB |-> 0]
@@ -216,7 +220,7 @@ Until(need, rt) == IF need <= 0 THEN now ELSE IF rt = 0 THEN Infinity ELSE now +
 \* and less the longest suspend that may end with no Resumed.
 HolderEnd(h, g) ==
     LET x == hl[h][g]
-        left == Lease * (1000 - x.am) - IF Bug("NoResumeMargin") THEN 0 ELSE ResumeMargin
+        left == (Lease * (PPM - x.am)) \div 1000 - IF Bug("NoResumeMargin") THEN 0 ELSE ResumeMargin
         tr == Until(left - (raw[h] - x.as), RateRaw(h))
         tb == Until(left - (boot[h] - x.asB), RateBoot(h))
     IN IF Bug("HolderSlowerClock") THEN Max({tr, tb}) ELSE Min({tr, tb})
@@ -2168,30 +2172,37 @@ Urgent ==
           \/ HbDue(g, h) /\ Running(g)
        \/ rw[h] /\ Running(h) /\ WaitOver(h)
 
-\* Ceil(1000 * a, b) by long division, one decimal digit at a time: TLC's
-\* integers are 32-bit, and 1000 * a overflows once a window spans 21 s of
-\* readings, where no product here passes 11 * b (32 minutes).
-CeilPerMille(a, b) ==
-    LET r1 == 10 * (a % b)
-        r2 == 10 * (r1 % b)
-        r3 == 10 * (r2 % b)
-    IN 1000 * (a \div b) + 100 * (r1 \div b) + 10 * (r2 \div b) + Ceil(r3, b)
+\* Ceil(10^k * a, b) by long division, one decimal digit at a time: TLC's
+\* integers are 32-bit, and PPM * a overflows once a window spans 21 ms of
+\* readings, where no product here passes 10 * b or 10^k * (a \div b).
+RECURSIVE CeilScaled(_, _, _)
+CeilScaled(a, b, k) ==
+    IF k = 0 THEN Ceil(a, b) ELSE 10^k * (a \div b) + CeilScaled(10 * (a % b), b, k - 1)
 
-\* a * k > 1000 * b, as Ceil(a * k, 1000) > b, without forming either
-\* product: a step check across 21 s of readings would overflow them.
-OverPerMille(a, k, b) == (a \div 1000) * k + Ceil((a % 1000) * k, 1000) > b
+\* a * k > PPM * b, without forming either product, from a * k split as
+\* PPM * q + r with 0 <= r < 2 * PPM, for a, k and b of any sign.
+OverPPM(a, k, b) ==
+    LET a1 == a \div 1000
+        a0 == a % 1000
+        k1 == k \div 1000
+        k0 == k % 1000
+        m == a1 * k0 + a0 * k1
+    IN a1 * k1 + m \div 1000 + Ceil(1000 * (m % 1000) + a0 * k0, PPM) > b
 
 \* The bound on the grantor's raw rate over the holder's, from the window's
-\* first grant and this one, per mille, rounded up.
+\* first grant and this one, in parts per million, rounded up. A ratio of 200
+\* or more, which gives no lease and only a frozen holder sees, is kept at
+\* 200, so that every product of a bound fits TLC's integers.
 Bound(x, s, gx) ==
     IF s - x.w1r <= 0 THEN x.B
     ELSE IF gx - x.w1g <= 0 THEN 1
-    ELSE CeilPerMille(gx - x.w1g, s - x.w1r)
+    ELSE IF (gx - x.w1g) \div (s - x.w1r) >= 200 THEN 200 * PPM
+    ELSE CeilScaled(gx - x.w1g, s - x.w1r, 6)
 
 Margin(B) ==
-    IF Bug("MarginExact") THEN Max({Drift, 1000 - 1000000 \div B})
-    ELSE IF Bug("WidenPastTwoDrift") THEN Drift + Max({0, B - (1000 + 2 * Drift)})
-    ELSE Drift + Max({0, B - (1000 + Drift \div 2)})
+    IF Bug("MarginExact") THEN Max({DriftPPM, PPM - CeilScaled(PPM, Max({B, PPM}), 6)})
+    ELSE IF Bug("WidenPastTwoDrift") THEN DriftPPM + Max({0, B - (PPM + 2 * DriftPPM)})
+    ELSE DriftPPM + Max({0, B - (PPM + DriftPPM \div 2)})
 
 \* The step check: the grantor's raw clock moved further since the last grant
 \* than the margin of the lease taken from it allows. A grant that gave no
@@ -2200,8 +2211,8 @@ Margin(B) ==
 Trips(x, gx, r) ==
     /\ x.lg
     /\ x.a \/ Bug("CheckBeforeBound")
-    /\ IF Bug("StepHalfDrift") THEN OverPerMille(x.as - r, 1000 + Drift \div 2, x.ag - gx)
-       ELSE OverPerMille(gx - x.ag, Max({0, 1000 - x.am}), r - x.as)
+    /\ IF Bug("StepHalfDrift") THEN OverPPM(x.as - r, PPM + DriftPPM \div 2, x.ag - gx)
+       ELSE OverPPM(gx - x.ag, Max({0, PPM - x.am}), r - x.as)
 
 \* A window restarts at a new run ID, which every process start and reboot
 \* draws, or a raw reading below the last.
@@ -2231,7 +2242,7 @@ AfterGrant(h, g, m) ==
         trip == GrantTrips(h, g, m)
         nw == NewWindow(x, m)
         B == IF nw THEN 0 ELSE Bound(x, m.s, m.x)
-        mg == IF B = 0 THEN Drift ELSE Margin(B)
+        mg == IF B = 0 THEN DriftPPM ELSE Margin(B)
         lease == (B # 0 \/ Bug("LeaseBeforeBound")) /\ mg < MaxMargin
     IN IF trip THEN EndAll(h)
        ELSE [hl EXCEPT ![h][g] =
@@ -2490,14 +2501,18 @@ Thaw(n) ==
                    slew, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, dirty, hs,
                    faults, raftVars>>
 
-\* A grantor's raw rate rises by up to lease_drift / 2 after it was measured.
+\* A grantor's raw rate steps up by lease_drift / 2. The margin's headroom
+\* bounds the total rise after measurement, not the number of steps: a step
+\* on a rate already stepped passes it, and the holder's step check
+\* may then end its leases, so it taints the node's pairs.
 RateStep(n) ==
     /\ Clocks
     /\ Fault("step")
     /\ rawR' = [rawR EXCEPT ![n] = @ + Drift \div 2 - 1]
     /\ bootR' = [bootR EXCEPT ![n] = @ + Drift \div 2 - 1]
+    /\ dirty' = IF rawR[n] \in PlanRates(n) THEN dirty ELSE Taint(n)
     /\ UNCHANGED <<ctlVars, nodeVars, priVars, dataVars, leaseVars, now, raw, boot, slew,
-                   runId, frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty,
+                   runId, frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived,
                    hs, raftVars>>
 
 NetFault(h, g, to) ==

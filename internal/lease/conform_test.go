@@ -53,16 +53,19 @@ func heldFlags(p *held) uint64 {
 // messages arriving as sent, the holder asking whenever Due says so and at most once an instant, the grantor heartbeating a
 // heartbeat after its last grant or heartbeat once it has granted, as the model's loop timers do, and, at whole seconds, the
 // holder suspended, woken with CLOCK_BOOTTIME up to 1 s short or, after 1 s, gaining nothing and delivering no Resumed,
-// VM-paused or continued. The holder's clocks run at real time; the grantor's raw clock 4% slow, exact or 4% fast, and its
-// CLOCK_BOOTTIME at that rate or 22.6% off it. What the holder and grantor hold is recorded at each change and at every
+// VM-paused or continued. The holder's raw clock runs 4% slow, exact or 4% fast and its CLOCK_BOOTTIME at real time, so
+// that most rate bounds are no whole per mille; the grantor's raw clock 4% slow, exact or 4% fast, and its CLOCK_BOOTTIME at
+// that rate or 22.6% off it. What the holder and grantor hold is recorded at each change and at every
 // whole second, always a spec deadline, so a lease the code keeps past the spec's is compared there. It returns the run's records, and the first time the holder holds a lease
 // its grantor no longer keeps while the holder runs.
 func leaseConformRun(seed uint64, pl plants, hcfg Config) ([]trace.Record, error) {
 	rng := core.NewRand(seed)
-	hc := specClocks{rawR: 1000, bootR: 1000}
 	gc := specClocks{rawR: []int64{960, 1000, 1040}[rng.Below(3)]}
 	slew := []int64{-226, 0, 226}[rng.Below(3)]
 	gc.bootR = gc.rawR * (1000 + slew) / 1000
+	hc := specClocks{rawR: []int64{960, 1000, 1040}[rng.Below(3)]}
+	hslew := (1_000_000+hc.rawR-1)/hc.rawR - 1000
+	hc.bootR = hc.rawR * (1000 + hslew) / 1000
 	holder, grantorID := core.NodeID{Node: 1}, core.NodeID{Node: 2}
 	h, g := NewHolder(hcfg), NewGrantor(cfg, 1, Time{})
 	h.plant, g.plant = pl, pl
@@ -73,7 +76,7 @@ func leaseConformRun(seed uint64, pl plants, hcfg Config) ([]trace.Record, error
 		copy(r.Fields[:], f)
 		recs = append(recs, r)
 	}
-	rec(1, trace.OutLeaseRates, 1000, 1000)
+	rec(1, trace.OutLeaseRates, uint64(hc.rawR), uint64(1000+hslew))
 	rec(2, trace.OutLeaseRates, uint64(gc.rawR), uint64(1000+slew))
 	var queued bool
 	var queuedRaw core.Tick

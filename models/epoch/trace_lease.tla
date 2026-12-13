@@ -42,8 +42,8 @@ HolderAfter(l) ==
 GrantHeld(l) ==
     LET x == hl'[l.h][l.g]
     IN /\ HolderAfter(l)
-       /\ l.w => /\ x.B * 1000 = l.bound
-                 /\ x.am * 1000 = l.margin
+       /\ l.w => /\ x.B = Min({l.bound, 200 * PPM})
+                 /\ x.am = l.margin
                  /\ x.ep = l.ep
 
 \* A fault is a Choice that left the node's clocks as the line says.
