@@ -346,37 +346,7 @@ func TestAReadAfterAWriteWhosePageLeftTheCacheReturnsItWithNoThreadIDs(t *testin
 }
 
 func readAfterAWriteWhosePageLeftTheCache(t *testing.T, noPID, laterWrite bool) {
-	h, k, ino := pagedFile(t, 3)
-	h.noPID = noPID
-	w, r, o := k.Process(1), k.Process(2), k.Process(3)
-	w.Open("f", 2)
-	r.Open("f", 0)
-	h.kernel(k, -1)
-	r.Read(2*sim.PageSize, 8)
-	var held [][]byte
-	for fr, ok := k.Read(); ok; fr, ok = k.Read() {
-		if fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) == fuseproto.OpRead {
-			held = append(held, fr)
-			continue
-		}
-		h.frame(k, fr)
-	}
-	want := words(3, sim.PageSize, sim.PageSize+8)
-	w.Write(sim.PageSize, want)
-	a := h.attr(ino)
-	a.Mtime += 1e9
-	h.setAttr(ino, a)
-	o.Open("f", 0)
-	h.kernel(k, -1)
-	o.Read(sim.PageSize, 8)
-	h.kernel(k, -1)
-	for _, fr := range held {
-		h.frame(k, fr)
-	}
-	h.kernel(k, -1)
-	if w.Busy() || w.Errno != 0 {
-		t.Fatalf("the write is busy %v, errno %d", w.Busy(), w.Errno)
-	}
+	h, k, w, _, o, want := writeWhosePageLeftTheCache(t, noPID)
 	o.Read(sim.PageSize, 8)
 	if laterWrite {
 		var getattr [][]byte
@@ -400,6 +370,144 @@ func readAfterAWriteWhosePageLeftTheCache(t *testing.T, noPID, laterWrite bool) 
 	if !bytes.Equal(o.Data, want[:8]) {
 		t.Fatalf("a read after the node's write returned %x over it, want its %x", o.Data, want[:8])
 	}
+}
+
+// A read after a write() on the same node returns its bytes when its GETATTR rides a later one:
+// - the write's page 1 leaves the cache and a read puts the old bytes back, as above;
+// - the reader reads page 1 again, and the daemon fetches the attributes for its GETATTR;
+// - the writer's next write() is answered, so the kernel will drop that GETATTR's answer;
+// - the writer reads, and its GETATTR fetches the attributes too;
+// - the reader's fetch is answered, stale for the WRITE, and its GETATTR rides the writer's;
+// - the writer's fetch is answered, and both GETATTRs answer.
+// The writer's answer, which the kernel takes, has to reach it first and drop page 1, or the
+// reader's, dropped, lets the read return the old page 1 from the cache.
+func TestAReadWhoseGetattrRidesALaterOneReturnsTheNodesWrite(t *testing.T) {
+	h, k, w, _, o, want := writeWhosePageLeftTheCache(t, false)
+	fetching := func() []Read {
+		fr, ok := k.Read()
+		if !ok || fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) != fuseproto.OpGetattr {
+			t.Fatal("the read sent no GETATTR")
+		}
+		h.held = true
+		h.frame(k, fr)
+		h.held = false
+		return h.take()
+	}
+	o.Read(sim.PageSize, 8)
+	reader := fetching()
+	w.Write(0, words(4, 0, 8))
+	h.kernel(k, -1)
+	if w.Busy() {
+		t.Fatal("the later write is busy")
+	}
+	w.Read(2*sim.PageSize, 8)
+	writer := fetching()
+	for _, rd := range append(reader, writer...) {
+		h.answerRead(rd)
+		h.serve()
+	}
+	h.deliver(k)
+	h.kernel(k, -1)
+	if !bytes.Equal(o.Data, want[:8]) {
+		t.Fatalf("a read after the node's write returned %x over it, want its %x", o.Data, want[:8])
+	}
+}
+
+// A read after a write() on the same node returns its bytes when its GETATTR and a later one ride
+// the fetch of a LOOKUP sent before the later one:
+// - the write's page 1 leaves the cache and a read puts the old bytes back, as above;
+// - the reader reads page 1 again, and the daemon fetches the attributes for its GETATTR;
+// - a fourth process opens f, and its LOOKUP's entry read is out;
+// - the writer's next write() is answered: the kernel will drop the answers to both;
+// - the writer reads, and its GETATTR fetches; page 2's reader reads again, and its GETATTR fetches;
+// - the LOOKUP's entry is answered, and it fetches the attributes last;
+// - the reader's and the writer's fetches are answered, stale, and both ride the LOOKUP's;
+// - the LOOKUP's fetch is answered: the LOOKUP answers, then its riders.
+// The writer's answer, the first the kernel takes, has to reach it before the reader's.
+func TestAReadWhoseGetattrRidesALookupSentBeforeALaterGetattrReturnsTheNodesWrite(t *testing.T) {
+	h, k, w, r, o, want := writeWhosePageLeftTheCache(t, false)
+	held := func(op fuseproto.Opcode) []Read {
+		fr, ok := k.Read()
+		if !ok || fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) != op {
+			t.Fatalf("no %v sent", op)
+		}
+		h.held = true
+		h.frame(k, fr)
+		h.held = false
+		return h.take()
+	}
+	o.Read(sim.PageSize, 8)
+	reader := held(fuseproto.OpGetattr)
+	k.Process(4).Open("f", 0)
+	entry := held(fuseproto.OpLookup)
+	w.Write(0, words(4, 0, 8))
+	h.kernel(k, -1)
+	if w.Busy() {
+		t.Fatal("the later write is busy")
+	}
+	w.Read(2*sim.PageSize, 8)
+	writer := held(fuseproto.OpGetattr)
+	r.Read(2*sim.PageSize, 8)
+	stat := held(fuseproto.OpGetattr)
+	h.held = true
+	for _, rd := range entry {
+		h.answerRead(rd)
+	}
+	h.serve()
+	h.held = false
+	lookup := h.take()
+	for _, rd := range append(append(reader, writer...), lookup...) {
+		h.answerRead(rd)
+		h.serve()
+	}
+	h.deliver(k)
+	for _, rd := range stat {
+		h.answerRead(rd)
+		h.serve()
+	}
+	h.deliver(k)
+	h.kernel(k, -1)
+	if !bytes.Equal(o.Data, want[:8]) {
+		t.Fatalf("a read after the node's write returned %x over it, want its %x", o.Data, want[:8])
+	}
+}
+
+// writeWhosePageLeftTheCache has w write page 1 of a 3-page file while r's READ of page 2 holds it
+// back, o's open after another node's change drop page 1 and o's read put the old bytes back, and
+// then the write end; want is what w wrote.
+func writeWhosePageLeftTheCache(t *testing.T, noPID bool) (h *mount, k *sim.Mount, w, r, o *sim.Process, want []byte) {
+	h, k, ino := pagedFile(t, 3)
+	h.noPID = noPID
+	w, r, o = k.Process(1), k.Process(2), k.Process(3)
+	w.Open("f", 2)
+	r.Open("f", 0)
+	h.kernel(k, -1)
+	r.Read(2*sim.PageSize, 8)
+	var held [][]byte
+	for fr, ok := k.Read(); ok; fr, ok = k.Read() {
+		if fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) == fuseproto.OpRead {
+			held = append(held, fr)
+			continue
+		}
+		h.frame(k, fr)
+	}
+	want = words(3, sim.PageSize, sim.PageSize+8)
+	w.Write(sim.PageSize, want)
+	a := h.attr(ino)
+	a.Mtime += 1e9
+	h.setAttr(ino, a)
+	o.Open("f", 0)
+	h.kernel(k, -1)
+	o.Read(sim.PageSize, 8)
+	h.kernel(k, -1)
+	for _, fr := range held {
+		h.frame(k, fr)
+	}
+	h.kernel(k, -1)
+	if w.Busy() || w.Errno != 0 {
+		t.Fatalf("the write is busy %v, errno %d", w.Busy(), w.Errno)
+	}
+	return h, k, w, r, o, want
 }
 
 // An open of a name another node replaces by rename twice, once in each walk's LOOKUP-to-OPEN
