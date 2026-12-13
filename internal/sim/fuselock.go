@@ -65,12 +65,13 @@ func (p *Process) appendWhenFree(data []byte) {
 	p.write(int64(in.size), data)
 }
 
-// UnstableDrop is when, on the history's clock, the kernel last discarded an attribute answer for
-// inode ino because a write on the mount ran past the size it held (FUSE_I_SIZE_UNSTABLE), so a
-// read after it may stop at that size; 0 when it never did.
-func (m *Mount) UnstableDrop(ino uint64) core.Tick {
+// AttrDrop is when, on the history's clock, the kernel last discarded an attribute answer for
+// inode ino: one to a request sent before a write on the mount completed (attr_version), or any
+// while a write there ran past the size it held (FUSE_I_SIZE_UNSTABLE). A read after it may stop
+// at the size from before, or serve pages the answer would have dropped; 0 when it never did.
+func (m *Mount) AttrDrop(ino uint64) core.Tick {
 	if in := m.inodes[ino]; in != nil {
-		return in.unstableDrop
+		return in.attrDrop
 	}
 	return 0
 }

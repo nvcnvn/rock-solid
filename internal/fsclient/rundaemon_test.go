@@ -169,6 +169,9 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	if old != nil {
 		r.adopted(d, old)
 	}
+	if r.mix != nil && r.ds[k] != nil {
+		r.mix.forget(r.ds[k])
+	}
 	r.ds[k] = d
 	for i := range r.files {
 		if f := &r.files[i]; k == 0 && (f.ino == 0 || old == nil && r.rng.Chance(1, 2)) {
