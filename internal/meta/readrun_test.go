@@ -61,6 +61,10 @@ type readRun struct {
 	checks            compareWatch
 	served            int
 	err               error
+	// onBoot, when set, is called with each replica's new Server.
+	onBoot func(*Server)
+	// tail is how long the run goes on once it stops drawing faults at readFor, at quiet.
+	tail, quiet core.Tick
 }
 
 // readKey is key k of the run.
@@ -92,8 +96,12 @@ func newReadRun(t testing.TB, seed uint64, p readPlants) *readRun {
 var storageClock = sim.Clock{Now: 5_000_000, Raw: 5_000_226}
 
 func (r *readRun) run() error {
-	for steps := 0; r.s.Time() < readFor; steps++ {
-		r.faults()
+	for steps := 0; r.s.Time() < readFor+r.tail; steps++ {
+		if r.s.Time() < readFor {
+			r.faults()
+		} else if r.quiet == 0 {
+			r.quiet = r.s.StopFaults()
+		}
 		if !r.s.Step() {
 			break
 		}
@@ -181,6 +189,9 @@ func (m *readRep) boot(n *sim.Node) {
 	first := m.s == nil
 	m.flight, m.sv = nil, NewServer()
 	m.sv.plant = m.r.plant
+	if m.r.onBoot != nil {
+		m.r.onBoot(m.sv)
+	}
 	loop := n.Start(sim.MachineFunc(m.onEvent), n.Disk(0))
 	n.Call(loop, func(ctx *core.Context, acts []core.Action) []core.Action {
 		start := lease.Now(ctx)
