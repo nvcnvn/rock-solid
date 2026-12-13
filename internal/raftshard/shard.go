@@ -533,8 +533,21 @@ func (s *Shard) recv(ctx *core.Context, ev *core.Event, out *Output) {
 			s.removed, out.Removed = true, true
 		}
 	case kind == kindAsk:
-		if s.removed || s.hung() && !s.plant.hungSilent || s.halted && s.rn.BasicStatus().RaftState != raft.StateLeader && !s.plant.haltedSilent {
-			s.sendFortify(&fortify{kind: kindGone, from: f.to, to: f.from, term: s.Term()}, ev.Peer, out)
+		st := s.rn.BasicStatus()
+		upTo := st.Term
+		switch {
+		case s.removed:
+			upTo = ^uint64(0)
+		case st.RaftState != raft.StateLeader:
+			// A candidate may still win its term, and a term not yet durable may be won after a restart
+			// in place: a late gone naming either would end support the winner counts.
+			if st.RaftState == raft.StateCandidate {
+				upTo--
+			}
+			upTo = min(upTo, s.cfg.Storage.HardState().Term)
+		}
+		if s.removed || s.hung() && !s.plant.hungSilent || st.RaftState != raft.StateLeader && !s.plant.notLeadingSilent {
+			s.sendFortify(&fortify{kind: kindGone, from: f.to, to: f.from, term: upTo}, ev.Peer, out)
 		}
 	case kind == kindGone:
 		if s.support.term != 0 && s.support.term <= f.term && f.from == s.leadID && ev.Peer == s.lead {
