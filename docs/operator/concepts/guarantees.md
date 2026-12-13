@@ -40,6 +40,12 @@ line is linked; this page says what to expect.
   it: open it in every process before any of them writes, or share one open file among threads. No
   mount option turns it off.
   ([The kernel rules](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#the-kernel-rules))
+- **Appending to one file from several nodes needs the file's lock** around each append (`flock` or
+  `fcntl`), as on NFS; without it two nodes' records can land over each other. Under the lock each record
+  lands whole after the previous holder's, but the file offset the append leaves (`lseek(fd, 0, SEEK_CUR)`)
+  can fall short of where the record went, and an append in flight when the daemon crashes can land twice.
+  A node whose processes keep passing the lock among themselves can keep another node's waiter waiting.
+  ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
 - **A byte-range `fcntl` lock locks the whole file.**
 - **Quotas are checked against a sum up to 5 s old** on each node, so writers on several nodes can
   overshoot a PVC's size by a few seconds' writes.

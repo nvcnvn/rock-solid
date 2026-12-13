@@ -541,3 +541,28 @@ func TestAnUnlockLetsGoThoughTheSessionLostItsKey(t *testing.T) {
 		t.Fatalf("left locks %+v", h.m.leftLocks)
 	}
 }
+
+// Two nodes append in turn under the lock, each kernel sending the size it held before the other's
+// append: each record lands past the other's, the second node reading the size again after it
+// takes the key and the first holding the size it has since read.
+func TestAppendsUnderTheLockFromTwoNodesLandInTurn(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	appendAt := func(h *mount, fh, owner, kernelSize uint64, rec string) {
+		h.t.Helper()
+		h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, owner, 0, wholeFile, fuseproto.LockWrite, false)))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Offset: kernelSize, Size: uint32(len(rec)), Data: []byte(rec), Flags: openAppend}))
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, owner, 0, wholeFile, fuseproto.LockUnlock, false)))
+		h.settle()
+	}
+	appendAt(h, fh, 1, 0, "aaaa")
+	appendAt(b, bfh, 2, 0, "bbbb")
+	appendAt(h, fh, 1, 4, "cccc")
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, false)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))
+	if got := h.read(ino, fh, 0, 64); string(got) != "aaaabbbbcccc" {
+		t.Fatalf("the log reads %q, want each append past the last", got)
+	}
+}

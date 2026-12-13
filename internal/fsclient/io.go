@@ -18,7 +18,11 @@ const (
 	writePurge
 	writeFlush
 	writeQuota
+	writeAppend
 )
+
+// openAppend is O_APPEND, which the kernel sends in each WRITE's flags.
+const openAppend = 0o2000
 
 func (m *Machine) file(ino uint64) chunkstore.File {
 	return chunkstore.File{Pool: m.cfg.Pool, Volume: core.VolumeID(m.cfg.Volume), Inode: core.InodeID(ino)}
@@ -100,6 +104,9 @@ func errnoOf(s chunkstore.Status) fuseproto.Errno {
 // does, so it is sent under the attributes the drain takes, and an extension waits for a purge a
 // truncate the node took may have left pending, which would zero it.
 func (m *Machine) write(o *op, data []byte, out *Output) {
+	if len(data) > 0 && m.appending(o, data, out) {
+		return
+	}
 	end := o.req.Offset + uint64(len(data))
 	switch {
 	case len(data) == 0:
@@ -134,12 +141,60 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 	m.run(o, out)
 }
 
+// appending moves an O_APPEND WRITE that the node sends under a lock of the file, or after taking
+// one, to the end of the file as the daemon knows it, the stored size raised by the node's own
+// writes, and reports whether it waits for the attributes first: when the node holds none, or took
+// a lock key of the file since it last read them, which another node's appends under the lock may
+// have moved. The kernel sends the size it holds, which it fetches for no write without
+// writeback_cache (fuse_cache_write_iter, generic_write_checks), so two nodes' appends under the
+// lock would land at one offset. An append under no lock keeps the kernel's offset, where a resend
+// after a restart lands over its own first copy.
+func (m *Machine) appending(o *op, data []byte, out *Output) bool {
+	if o.req.Flags&openAppend == 0 || o.copy || m.plant.appendAtKernel {
+		return false
+	}
+	n := m.node(o.req.NodeID)
+	if !n.appendFetch && !slices.ContainsFunc(m.locks, func(fl *fileLocks) bool {
+		return fl.ino == o.req.NodeID && (fl.key != 0 || len(fl.owners) > 0)
+	}) {
+		return false
+	}
+	if n.attr.Mode != 0 && !n.appendFetch {
+		o.req.Offset = shown(n).Size
+		return false
+	}
+	if m.hold(o, len(data), out) {
+		o.data = m.pool.Bytes(o.buf)[:len(data)]
+		copy(o.data, data)
+		o.req.Size, o.step = uint32(len(data)), writeAppend
+		m.fetch(o, o.req.NodeID, false, out)
+	}
+	return true
+}
+
 // raised moves a WRITE on: its wait for the file's purge, its alloc_end raise, by 1, 2, 4, … up
 // to 16 chunks a file, committing the size written so far, then its chunk write.
 func (m *Machine) raised(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
 	switch o.step {
+	case writeAppend:
+		if m.older(o, ino) {
+			m.fetch(o, ino, false, out)
+			return
+		}
+		if _, ok := m.took(o, ino); !ok {
+			m.fail(o, ENOENT, out)
+			return
+		}
+		n.appendFetch = false
+		o.req.Offset = shown(n).Size
+		if o.req.Offset+uint64(o.req.Size) > core.ChunkSize<<32 {
+			m.fail(o, EFBIG, out)
+			return
+		}
+		o.step = writeQuota
+		m.raised(o, out)
 	case writeQuota:
 		if m.fits(o, n, o.req.Offset+uint64(o.req.Size), nil, out) {
 			o.step = writeRaise

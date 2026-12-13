@@ -3,6 +3,7 @@ package sim
 import (
 	"encoding/binary"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 )
 
@@ -62,4 +63,14 @@ func (p *Process) appendWhenFree(data []byte) {
 	}
 	in.appending, p.appending = true, true
 	p.write(int64(in.size), data)
+}
+
+// UnstableDrop is when, on the history's clock, the kernel last discarded an attribute answer for
+// inode ino because a write on the mount ran past the size it held (FUSE_I_SIZE_UNSTABLE), so a
+// read after it may stop at that size; 0 when it never did.
+func (m *Mount) UnstableDrop(ino uint64) core.Tick {
+	if in := m.inodes[ino]; in != nil {
+		return in.unstableDrop
+	}
+	return 0
 }

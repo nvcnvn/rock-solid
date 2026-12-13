@@ -459,3 +459,42 @@ func TestAnExtensionAfterAReplayedCreateWaitsForThePurge(t *testing.T) {
 		t.Fatalf("the extension sent %d chunk writes and reads %+v, want a read of the purge entry first", len(h.chunks), h.reads)
 	}
 }
+
+// One node appends to its log with no lock, as a single writer's log does; another close of the
+// file commits the second append, and the daemon stops before the kernel has that WRITE's reply. The
+// kernel resends it at the offset it first sent, and the record lands once ("a mutating request
+// resent after a crash applies once", file-frontend-ops.md), as it did before the daemon moved
+// O_APPEND writes to the end it knows.
+func TestAResentAppendLandsOnce(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	app := fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("aaaa"), Flags: openAppend}
+	h.ok(h.send(app))
+	app.Offset, app.Data = 4, []byte("bbbb")
+	app.Unique = h.send(app)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 9}))
+	h.successor(h.m.Handles(nil), h.m.Locks(nil))
+	h.ok(h.resend(app))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 9}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))
+	if got := h.read(ino, fh, 0, 64); string(got) != "aaaabbbb" {
+		t.Fatalf("the log reads %q, want %q", got, "aaaabbbb")
+	}
+}
+
+// A successor, which holds the log's lock and none of its attributes, places an append past what
+// its predecessor committed, reading them first, rather than at the start of the file.
+func TestAnAppendAfterARestartLandsPastTheCommittedEnd(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("aaaa"), Flags: openAppend}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 9}))
+	h.successor(h.m.Handles(nil), h.m.Locks(nil))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Offset: 4, Size: 4, Data: []byte("bbbb"), Flags: openAppend}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 9}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))
+	if got := h.read(ino, fh, 0, 64); string(got) != "aaaabbbb" {
+		t.Fatalf("the log reads %q, want %q", got, "aaaabbbb")
+	}
+}
