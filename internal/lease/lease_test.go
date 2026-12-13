@@ -328,6 +328,19 @@ func TestTheStepCheckSkipsAGrantThatGaveNoLease(t *testing.T) {
 	}
 }
 
+// A margin past a whole lease, which only the checkBeforeBound plant's step check meets, on a grant that gave no lease, allows any step: the holder never trips on it.
+func TestAMarginPastAWholeLeaseNeverTrips(t *testing.T) {
+	h := NewHolder(cfg)
+	h.plant.checkBeforeBound = true
+	grants(h, [3]core.Tick{0, 40_000, 50_000_000}, [3]core.Tick{100_000, 140_000, 50_140_000})
+	if m, _ := h.Margin(grantor); m <= PPM {
+		t.Fatalf("margin %d, want past %d", m, PPM)
+	}
+	if h.OnHeartbeat(grantor, 1, 50_141_000, Time{Boot: 150_000, Raw: 150_000}) {
+		t.Fatal("tripped")
+	}
+}
+
 // Resumed ends every lease a holder holds, and a grantor keeps its grants and its restart wait, drawing only a new run ID.
 func TestResumed(t *testing.T) {
 	h := pauseHolder(t, PPM)

@@ -251,12 +251,12 @@ func (h *Holder) OnHeartbeat(g core.NodeID, run uint64, raw core.Tick, t Time) (
 	return false
 }
 
-// trips is the step check against the last grant from g, run only if it gave a lease and of the same run: g's raw clock moved further since than the lease's margin m allows, g − g_a > (r − s_a) / (1 − m).
+// trips is the step check against the last grant from g, run only if it gave a lease and of the same run: g's raw clock moved further since than the lease's margin m allows, g − g_a > (r − s_a) / (1 − m); a margin of a whole lease or more allows any move.
 func (h *Holder) trips(p *held, run uint64, raw core.Tick, t Time) bool {
 	if h.plant.noStepCheck || !p.gave && (!h.plant.checkBeforeBound || len(p.win) == 0) || run != p.run || raw < p.ag {
 		return false
 	}
-	gHi, gLo := bits.Mul64(uint64(raw-p.ag), PPM-p.am)
+	gHi, gLo := bits.Mul64(uint64(raw-p.ag), PPM-min(p.am, PPM))
 	rHi, rLo := bits.Mul64(uint64(sub(t.Raw, p.as)), PPM)
 	if h.plant.halfStep {
 		gHi, gLo = bits.Mul64(uint64(raw-p.ag), PPM)

@@ -2195,12 +2195,13 @@ Margin(B) ==
 
 \* The step check: the grantor's raw clock moved further since the last grant
 \* than the margin of the lease taken from it allows. A grant that gave no
-\* lease, before the first bound, has nothing to check.
+\* lease, before the first bound, has nothing to check, and a margin of a
+\* whole lease or more allows any move.
 Trips(x, gx, r) ==
     /\ x.lg
     /\ x.a \/ Bug("CheckBeforeBound")
     /\ IF Bug("StepHalfDrift") THEN OverPerMille(x.as - r, 1000 + Drift \div 2, x.ag - gx)
-       ELSE OverPerMille(gx - x.ag, 1000 - x.am, r - x.as)
+       ELSE OverPerMille(gx - x.ag, Max({0, 1000 - x.am}), r - x.as)
 
 \* A window restarts at a new run ID, which every process start and reboot
 \* draws, or a raw reading below the last.
