@@ -349,7 +349,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			case m.Mark != "up":
 				data = "-"
 			}
-			b.WriteString(fmt.Sprintf("%-22s %-12s %-13s %s\n", fmt.Sprintf("disk %d (%s)", m.Disk, NodeName(m.Node)), m.Mark+", "+role, data, st.sourceText(&p, m)))
+			b.WriteString(fmt.Sprintf("%-22s %-12s %-13s %s\n", fmt.Sprintf("disk %d (%s)", m.Disk, NodeName(m.Node)), m.Mark+", "+role, data, st.sourceText(&p, m)+m.readsText()))
 		}
 		if p.State == "peering" && p.From == "primary" {
 			b.WriteString(st.peeringLine(&p))
@@ -757,6 +757,14 @@ func (d *DeviceStatus) name() string {
 		return d.Path
 	}
 	return fmt.Sprintf("%#x", d.Device)
+}
+
+// readsText is the recovery reads the primary has out to m, "" for none.
+func (m *PGMember) readsText() string {
+	if m.Reads == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; %s out to it, the oldest %s old", count(int(m.Reads), "recovery read"), us(m.ReadAgeUs))
 }
 
 // sourceText is whether member m can be a recovery source of PG p, which recovery reads from an up

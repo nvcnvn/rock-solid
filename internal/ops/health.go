@@ -289,6 +289,9 @@ type PGMember struct {
 	// Gone on one that refused a recovery read at the primary's table, formatted again; both only from the primary.
 	Unreached bool `json:"unreached_at_peering"`
 	Gone      bool `json:"answers_missing"`
+	// Reads is the recovery reads the primary has out to it and ReadAgeUs the oldest's age, from the primary.
+	Reads     uint32    `json:"recovery_reads,omitempty"`
+	ReadAgeUs core.Tick `json:"oldest_recovery_read_age_us,omitempty"`
 }
 
 // view is the cluster map a status is computed from, beside the reads.
@@ -746,6 +749,11 @@ func (v *view) pgs() []PGStatus {
 				pm := PGMember{Disk: m.Disk, Node: v.diskNode(m.Disk), Mark: m.Mark, Leaving: m.Leaving, Short: s.Known && rep.Short&(1<<k) != 0}
 				if prim != nil && k < len(prim.Lacks) {
 					pm.Lacking = prim.Lacks[k]
+				}
+				if prim != nil {
+					if j := slices.IndexFunc(prim.RecoveryReads, func(r SourceReads) bool { return r.Disk == m.Disk }); j >= 0 {
+						pm.Reads, pm.ReadAgeUs = prim.RecoveryReads[j].Reads, prim.RecoveryReads[j].OldestAgeUs
+					}
 				}
 				if prim != nil && prim.Active && m.Mark == "down" {
 					pm.Unreached, pm.Gone = prim.DownReplied&(1<<k) == 0, prim.FullGone&(1<<k) != 0

@@ -141,7 +141,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		for _, l := range r.Reported().Latencies {
 			k.MemberAckUs = append(k.MemberAckUs, ops.Latency{Disk: l.Disk, Us: l.Latency})
 		}
-		f.Members = members(ctx, r, f.Members, func(core.PGID) bool { return true })
+		f.Members = members(ctx, r, &d.reads, f.Members, func(core.PGID) bool { return true })
 		if t := r.Table(); t.Epoch != d.tableFacts.Epoch {
 			copyTable(&d.tableFacts, t)
 		}
@@ -194,7 +194,7 @@ func (d *Device) PGFacts(ctx *core.Context, p *ops.PGFacts) bool {
 		return false
 	}
 	pg := core.PGID{Pool: core.PoolID(p.Pool), Index: p.PG}
-	p.Members = members(ctx, r, p.Members, func(x core.PGID) bool { return x == pg })
+	p.Members = members(ctx, r, &d.reads, p.Members, func(x core.PGID) bool { return x == pg })
 	for _, m := range p.Members {
 		for _, c := range r.UnfoundChunks(pg, m.Interval, nil) {
 			p.Unfound = append(p.Unfound, ops.Chunk{Volume: uint32(c.Volume), Inode: uint64(c.Inode), Index: c.Index})
@@ -209,8 +209,8 @@ func (d *Device) PGFacts(ctx *core.Context, p *ops.PGFacts) bool {
 }
 
 // members appends the PG members r's table names its disk in, of the PGs want takes, each with
-// what r holds of it as primary.
-func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want func(core.PGID) bool) []ops.Member {
+// what r holds of it as primary, its recovery reads gathered in reads.
+func members(ctx *core.Context, r *chunkstore.Replica, reads *[]chunkstore.SourceReads, dst []ops.Member, want func(core.PGID) bool) []ops.Member {
 	disk := r.Disk()
 	for _, p := range r.Table().Pools {
 		pgs := uint32(len(p.PGs))
@@ -232,7 +232,7 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 				dst, mf = grow(dst)
 				*mf = ops.Member{Disk: disk, Pool: uint32(p.ID), PG: uint32(i), Interval: e.Interval, Role: "member",
 					InFlight: gated[i], Decided: r.Store().Decided(p.ID, uint32(i), pgs), Activated: e.Activated,
-					PeerWaits: mf.PeerWaits[:0], Lacks: mf.Lacks[:0], OldestWriteWaits: mf.OldestWriteWaits[:0]}
+					PeerWaits: mf.PeerWaits[:0], Lacks: mf.Lacks[:0], OldestWriteWaits: mf.OldestWriteWaits[:0], RecoveryReads: mf.RecoveryReads[:0]}
 				if m.Leaving {
 					mf.Role = "leaving"
 				}
@@ -242,6 +242,10 @@ func members(ctx *core.Context, r *chunkstore.Replica, dst []ops.Member, want fu
 					mf.PeerWaits, mf.PeerAsked, mf.PeerPersist = r.PeeringWaits(pg, e.Interval, mf.PeerWaits)
 					mf.DownReplied, mf.FullGone = r.FullSources(pg, e.Interval)
 					mf.Lacks = r.Lacks(pg, e.Interval, mf.Lacks)
+					*reads = r.RecoveryReads(pg, e.Interval, (*reads)[:0])
+					for _, s := range *reads {
+						mf.RecoveryReads = append(mf.RecoveryReads, ops.SourceReads{Disk: s.Disk, Reads: s.Reads, OldestAgeUs: ctx.Now - min(max(s.Oldest.Boot, ctx.Stood), ctx.Now)})
+					}
 					var at core.Tick
 					if mf.Writes, at, mf.OldestWriteHeld, mf.OldestWriteWaits = r.Writes(pg, mf.OldestWriteWaits); mf.Writes > 0 {
 						mf.OldestWriteAgeUs = ctx.Now - min(max(at, ctx.Stood), ctx.Now)

@@ -650,3 +650,29 @@ func (r *Replica) sameMembersAt(e *PGEntry, k uint32) bool {
 	i := slices.IndexFunc(e.Past, func(p PastInterval) bool { return p.Interval == k })
 	return i >= 0 && slices.EqualFunc(e.Past[i].Members, e.Members, func(a, b Member) bool { return a.Disk == b.Disk })
 }
+
+// SourceReads is the recovery reads a lead has out to one source disk and when it sent the oldest.
+type SourceReads struct {
+	Disk   uint32
+	Reads  uint32
+	Oldest lease.Time
+}
+
+// RecoveryReads appends to dst, by source disk, the recovery reads the lead of pg in interval has
+// out to other members.
+func (r *Replica) RecoveryReads(pg core.PGID, interval uint32, dst []SourceReads) []SourceReads {
+	for _, rc := range r.recs {
+		if rc.rid == 0 || rc.pg != pg || rc.interval != interval {
+			continue
+		}
+		i := slices.IndexFunc(dst, func(s SourceReads) bool { return s.Disk == rc.from })
+		if i < 0 {
+			dst, i = append(dst, SourceReads{Disk: rc.from, Oldest: rc.sent}), len(dst)
+		}
+		if s := &dst[i]; rc.sent.Boot < s.Oldest.Boot {
+			s.Oldest = rc.sent
+		}
+		dst[i].Reads++
+	}
+	return dst
+}

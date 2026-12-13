@@ -181,7 +181,7 @@ func (w *wbRun) lacks() {
 			if dm.dl.D == nil || dm.dl.D.rep == nil {
 				continue
 			}
-			w.members = members(&ctx, dm.dl.D.rep, w.members[:0], func(core.PGID) bool { return true })
+			w.members = members(&ctx, dm.dl.D.rep, &dm.dl.D.reads, w.members[:0], func(core.PGID) bool { return true })
 			for _, m := range w.members {
 				var sum, most uint32
 				var short uint8
