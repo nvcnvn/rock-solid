@@ -7,6 +7,7 @@ package fsclient
 import (
 	"encoding/binary"
 	"errors"
+	"slices"
 
 	"go.etcd.io/raft/v3"
 
@@ -465,10 +466,17 @@ func (m *Machine) empty(o *op, out *Output) {
 // end ends o once its reply is out, handing its inode to the next request waiting for it.
 func (m *Machine) end(o *op, out *Output) {
 	m.unlock(o, out)
-	write, ino := o.req.Opcode == fuseproto.OpWrite, o.req.NodeID
+	write, commit, ino := o.req.Opcode == fuseproto.OpWrite, ownCommit(o), o.req.NodeID
 	m.done(o)
 	if write {
 		m.wroteFile(ino, out)
+	}
+	if commit {
+		for _, fl := range slices.Clone(m.locks) {
+			if fl.ino == ino {
+				m.wake(fl, out)
+			}
+		}
 	}
 }
 

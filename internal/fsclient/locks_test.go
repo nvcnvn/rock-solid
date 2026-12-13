@@ -566,3 +566,61 @@ func TestAppendsUnderTheLockFromTwoNodesLandInTurn(t *testing.T) {
 		t.Fatalf("the log reads %q, want each append past the last", got)
 	}
 }
+
+// An unlock commits the file's writes before it lets go of the key, though the commit first reads
+// the file's purge entry, as it does once a fetch since the write found the attributes moved:
+//  1. b appends "aaaa" under the lock and lets go; h takes the lock and appends "bbbb".
+//  2. Another node touches the file, and a GETATTR of h's shows it.
+//  3. h lets go; the purge entry its commit reads is answered after every Txn h sends.
+//  4. b takes the lock and appends "cccc"; the log reads "aaaabbbbcccc".
+func TestAnUnlockWaitingOnThePurgeEntryCommitsFirst(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	appendRec := func(h *mount, fh, owner uint64, rec string) {
+		h.t.Helper()
+		h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, owner, 0, wholeFile, fuseproto.LockWrite, false)))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: uint32(len(rec)), Data: []byte(rec), Flags: openAppend}))
+	}
+	appendRec(b, bfh, 2, "aaaa")
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockUnlock, false)))
+	appendRec(h, fh, 1, "bbbb")
+	h.changedElsewhere(ino)
+	h.held = true
+	u := h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	for len(h.sent) > 0 {
+		s := h.sent[0]
+		h.sent = h.sent[1:]
+		h.answerTxn(s)
+		h.serve()
+	}
+	// b's process appends as soon as its lock is granted, before or after h's unlock returns.
+	b.held = true
+	l := b.send(lk(fuseproto.OpSetlkw, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, false))
+	b.settle()
+	b.held = false
+	bAppends := func() {
+		b.ok(l)
+		b.ok(b.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: bfh, Size: 4, Data: []byte("cccc"), Flags: openAppend}))
+	}
+	granted := b.replied(l)
+	if granted {
+		bAppends()
+	}
+	h.held = false
+	h.settle()
+	h.ok(u)
+	if !granted {
+		b.pollOnce()
+		b.held = false
+		bAppends()
+	}
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockUnlock, false)))
+	b.settle()
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, false)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))
+	if got := h.read(ino, fh, 0, 64); string(got) != "aaaabbbbcccc" {
+		t.Fatalf("the log reads %q: the next holder's append landed over the last holder's, let go of before its commit", got)
+	}
+}
