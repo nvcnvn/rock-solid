@@ -346,3 +346,16 @@ func TestRunMapsARepairsCopyToARepairedLine(t *testing.T) {
 		t.Errorf("repaired lines %q, want %q", got, want)
 	}
 }
+
+func TestRunWritesADuplicatedSendsTwoRefusalsAsOne(t *testing.T) {
+	const pg, c, v = 7, 9, 1<<32 | 1
+	recs := []trace.Record{rec(9, trace.OutTable, 1), rec(9, trace.OutEntry, pg, 1, 1, 2),
+		rec(9, trace.OutMember, pg, 1, 0, 0), rec(9, trace.OutMember, pg, 2, 0, 0), rec(9, trace.OutMember, pg, 3, 0, 0),
+		rec(0, trace.OutSend, 1, c, pg, 4096, 1), rec(0, trace.OutOrder, 1, c, v, 1),
+		rec(1, trace.OutMemberFail, c, v, 0, 0, 1), rec(1, trace.OutMemberFail, c, v, 0, 0, 1), rec(0, trace.OutFail, c, v)}
+	g := newGen()
+	g.run(recs)
+	if n := len(slices.DeleteFunc(slices.Clone(g.lines), func(l string) bool { return !strings.Contains(l, `"unready"`) })); n != 1 {
+		t.Errorf("%d unready lines, want 1: %q", n, g.lines)
+	}
+}

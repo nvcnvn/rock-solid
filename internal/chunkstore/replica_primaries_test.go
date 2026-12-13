@@ -325,7 +325,7 @@ func (r *primaryRun) removal(next *Table) {
 			if m.Leaving || n >= 0 && c.reps[n].Store().Index() == nil {
 				continue
 			}
-			if x, _ := c.reps[max(n, 0)].Store().Index().Chunk(testPool, ch); n < 0 || x.ListedIn != 0 || x.Version < rp.Version {
+			if n < 0 || !c.holdsAcked(n, ch, rp.Version) {
 				r.fail(invRemoval, factsf(c.facts(ch, []uint64{rp.Version}, ms[j].Disk, m.Disk), "interval %d removes disk %d while disk %d lacks write %d's %#x of %v", e.Interval, ms[j].Disk, m.Disk, id, rp.Version, ch))
 				return
 			}
