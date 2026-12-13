@@ -277,12 +277,24 @@ testplan "go.mod" "$alljobs" go.mod
 testplan "an empty change list" "$alljobs" ""
 [ "$( (scripts/gate-plan.sh --rest; go list ./internal/chunkstore ./cmd/rock-solid ./internal/lsm ./internal/fsclient) | sort)" = "$(go list ./... | sort)" ] ||
 	{ echo "gate-branch-test: --rest and the named test jobs are not go list's packages once" >&2; exit 1; }
-# --seed-times: a test's hosted parts in the log, scaled to all its parts, a Mac part ignored; other rows kept.
+# --seed-times: a test's hosted parts of its own count in the log, range 0's or a regression range's, scaled to all its
+# parts, a Mac part and fresh seeds ignored; other rows kept.
 printf 'seeds (1)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 0/2 of 10000 seeds in 10 s\nseeds (2 rs-mac)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 5 s\n' >"$XDG_CACHE_HOME/log"
+printf 'seeds (3)\tsweep\tT ok internal/lease TestNoLeaseOutlastsItsGrant: part %s in %s s\n' "0/3 of 10000 seeds from 42949672970000" 7 \
+	"1/3 of 333333 fresh seeds from 21474836480000" 600 >>"$XDG_CACHE_HOME/log"
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" scripts/gate-plan.sh --seed-times 1)
 [ "$(grep -c . <<<"$got")" = "$(grep -c . scripts/seed-times.tsv)" ] && grep -qx $'internal/core\tTestPoolIsFirstFit\t20' <<<"$got" &&
-	[ "$(grep -v TestPoolIsFirstFit <<<"$got")" = "$(grep -v TestPoolIsFirstFit scripts/seed-times.tsv)" ] ||
-	{ echo "gate-branch-test: --seed-times: not 20 s for TestPoolIsFirstFit and every other row kept" >&2; exit 1; }
+	grep -qx $'internal/lease\tTestNoLeaseOutlastsItsGrant\t21' <<<"$got" &&
+	[ "$(grep -v -e TestPoolIsFirstFit -e TestNoLeaseOutlasts <<<"$got")" = "$(grep -v -e TestPoolIsFirstFit -e TestNoLeaseOutlasts scripts/seed-times.tsv)" ] ||
+	{ echo "gate-branch-test: --seed-times: not 20 s for TestPoolIsFirstFit, 21 s for TestNoLeaseOutlastsItsGrant and every other row kept" >&2; exit 1; }
+# Each reached test runs the regression range main last passed for it (LEDGER, tools/sweep regress): the lane's, but a
+# test that failed there its last passing one; range 0, no fourth word, with no ledger.
+printf '2026-12-13T00:00:00Z\taaa\t%s\t100\t6\t1.0\t%s\t%s\n' 4294967300 ok - 4294967301 fail TestNoLeaseOutlastsItsGrant@5 >"$XDG_CACHE_HOME/ledger.tsv"
+echo go.mod >"$XDG_CACHE_HOME/changed"
+got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r CHANGED_FILE="$XDG_CACHE_HOME/changed" \
+	LEDGER="$XDG_CACHE_HOME/ledger.tsv" scripts/gate-plan.sh --seeds | jq -r '.[].units' | awk 'NF < 5 { print $2, $4 }' | sort -u)
+want=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $2, ($2 == "TestNoLeaseOutlastsItsGrant" ? 4294967300 : 4294967301) }' | sort -u)
+[ "$got" = "$want" ] || { echo "gate-branch-test: --seeds with a ledger: ranges $(diff <(echo "$got") <(echo "$want") | head -3)" >&2; exit 1; }
 # conform.yml's gate matrix: the scripted traces once, sweep parts holding seeds 0 to 39 once each, and
 # the plants parts resend, slow, rest1 and rest2, where each primary-change plant is in exactly one part.
 matrix=$(grep -o "inputs.scripted && '\[[^']*'" .github/workflows/conform.yml | sed "s/^[^']*'//; s/'$//")

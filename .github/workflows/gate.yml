@@ -255,10 +255,12 @@ jobs:
           CONFORM: ${{ steps.conform.outputs.conform }}
           CHANGED_FILE: ${{ runner.temp }}/changed
           SEEDS_DIFF: ${{ runner.temp }}/seeds.diff
+        # The sweep's ledger holds the regression range each test runs, the last main passed; with none, range 0.
         run: |
           tests=$(scripts/gate-plan.sh --tests)
           echo "tests=$tests" >>"$GITHUB_OUTPUT"
-          jobs=$(TESTS=$tests scripts/gate-plan.sh --seeds)
+          if git fetch -q origin sweep-ledger; then git show FETCH_HEAD:ledger.tsv >"$RUNNER_TEMP/ledger.tsv"; else : >"$RUNNER_TEMP/ledger.tsv"; fi
+          jobs=$(TESTS=$tests LEDGER=$RUNNER_TEMP/ledger.tsv scripts/gate-plan.sh --seeds)
           echo "jobs=$jobs" >>"$GITHUB_OUTPUT"
 
   # Waits while an earlier gate run checks a model configuration this one has at the same cache key

@@ -9,6 +9,9 @@
 //	sweep next -fleet -cores n [-minutes m] [-busy range:units,...] ledger.tsv
 //	                                        the fleet lane's next chunk for n cores and about m minutes:
 //	                                        "<range> <units> <SEEDS_RANGE> <SHARD> <SHARDS>"
+//	sweep next -main ledger.tsv             the regression lane's next range, run by seeds-main.yml
+//	sweep regress ledger.tsv                the ranges a gate runs (regress): the lane's range, then
+//	                                        "<test> <range>" for each test held back by a failure
 //	sweep record [-dry-run] [-units u] [-note text] -ledger ledger.tsv -commit <sha> -range k -jobs n -run <url> part...
 //	                                        appends the range's line (a fleet chunk's with its units in
 //	                                        the jobs column), and opens an issue per failing
@@ -30,6 +33,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,8 +118,15 @@ const (
 	fleetUnits = 64
 )
 
+// regressBase is the first range of the regression lane, seeds-main.yml's runs of the gate's seeds over
+// every seeded test on main, each one range past the last (sweep next -main); range 0, every test's own
+// first seeds, is the lane's start. A gate runs each test's last range there that passed (sweep regress).
+const regressBase = 1 << 32
+
 func lane(rng int) int {
 	switch {
+	case rng == 0 || rng >= regressBase:
+		return 3
 	case rng >= fleetBase:
 		return 2
 	case rng >= nightBase:
@@ -151,6 +162,51 @@ func next(rows []row, night bool, commit string, known map[string]bool) int {
 	for rng := base; rng < k; rng++ {
 		if !settled[rng] {
 			return rng
+		}
+	}
+	return k
+}
+
+// finished reports whether every part of a row's run ended and named what failed: a part that died
+// with no failing test named ("?") ran few of its seeds.
+func finished(r row) bool {
+	return r.result == "ok" || r.result == "fail" && !slices.ContainsFunc(r.failures, func(f string) bool { return strings.HasPrefix(f, "?@") })
+}
+
+// regress is the range each test's gate seeds run: the regression lane's last finished range, but for a
+// test that failed there, the last before it failed that it passed, or 0.
+func regress(rows []row) (cur int, kept map[string]int) {
+	kept = map[string]int{}
+	for _, r := range rows {
+		if lane(r.rng) != 3 || !finished(r) {
+			continue
+		}
+		failed := map[string]bool{}
+		for _, f := range r.failures {
+			t, _, _ := strings.Cut(f, "@")
+			failed[t] = true
+		}
+		for t := range kept {
+			if !failed[t] {
+				delete(kept, t)
+			}
+		}
+		for t := range failed {
+			if _, ok := kept[t]; !ok {
+				kept[t] = cur
+			}
+		}
+		cur = r.rng
+	}
+	return cur, kept
+}
+
+// nextRegress is the regression lane's next range, one past every range its rows hold.
+func nextRegress(rows []row) int {
+	k := regressBase
+	for _, r := range rows {
+		if r.rng >= regressBase {
+			k = max(k, r.rng+1)
 		}
 	}
 	return k
@@ -538,6 +594,15 @@ func rate(rows []row, w io.Writer) {
 	}
 }
 
+// loadLedger reads the ledger at path, a missing one empty.
+func loadLedger(path string) ([]row, error) {
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return readLedger(bytes.NewReader(b))
+}
+
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "sweep:", err)
@@ -547,7 +612,7 @@ func main() {
 
 func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: sweep next|record|rate")
+		return errors.New("usage: sweep next|regress|record|rate")
 	}
 	switch args[0] {
 	case "next":
@@ -559,19 +624,20 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		cores := fl.Int("cores", 0, "the fleet chunk's cores")
 		minutes := fl.Float64("minutes", 15, "the fleet chunk's minutes")
 		busyArg := fl.String("busy", "", "the fleet's running chunks, range:units,...")
+		regressLane := fl.Bool("main", false, "the regression lane")
 		if err := fl.Parse(args[1:]); err != nil {
 			return err
 		}
-		if fl.NArg() != 1 || *night && *fleet || *fleet && *cores < 1 {
-			return errors.New("usage: sweep next [-night] [-commit sha] [-known test,...] ledger.tsv, or sweep next -fleet -cores n [-minutes m] [-busy range:units,...] ledger.tsv")
+		if fl.NArg() != 1 || *night && *fleet || *fleet && *cores < 1 || *regressLane && (*night || *fleet) {
+			return errors.New("usage: sweep next [-night] [-commit sha] [-known test,...] ledger.tsv, sweep next -main ledger.tsv, or sweep next -fleet -cores n [-minutes m] [-busy range:units,...] ledger.tsv")
 		}
-		b, err := os.ReadFile(fl.Arg(0))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		rows, err := readLedger(bytes.NewReader(b))
+		rows, err := loadLedger(fl.Arg(0))
 		if err != nil {
 			return err
+		}
+		if *regressLane {
+			fmt.Fprintln(stdout, nextRegress(rows))
+			return nil
 		}
 		if !*fleet {
 			knownTests := map[string]bool{}
@@ -613,6 +679,20 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		a.parts = fl.Args()
 		return record(a)
+	case "regress":
+		if len(args) != 2 {
+			return errors.New("usage: sweep regress ledger.tsv")
+		}
+		rows, err := loadLedger(args[1])
+		if err != nil {
+			return err
+		}
+		cur, kept := regress(rows)
+		fmt.Fprintln(stdout, cur)
+		for _, t := range slices.Sorted(maps.Keys(kept)) {
+			fmt.Fprintln(stdout, t, kept[t])
+		}
+		return nil
 	case "rate":
 		rows, err := readLedger(stdin)
 		if err != nil {

@@ -1,9 +1,10 @@
-# The gate's own seeds (range 0) over every seeded test at main's tip, as the gate runs only the seeded
-# packages a change reaches (docs/design/testing-clusters.md): every half hour, the plan runs it when
-# scripts/seeds-full-due.sh says it is due, after 10 landings since the last full run, or after one in an
-# empty window. It runs in 6 hosted jobs, recorded as range 0 in the sweep's ledger (tools/sweep), which
-# also holds the last full run's commit; a failing test opens an issue naming the landings it covers. No
-# gate, sweep or preempt.py cancels it.
+# The gate's seeds over every seeded test at main's tip, as the gate runs only the seeded packages a change
+# reaches (docs/design/testing-clusters.md): every half hour, the plan runs it when scripts/seeds-full-due.sh
+# says it is due, after 10 landings since the last full run, or after one in an empty window. It runs the
+# regression lane's next range (tools/sweep next -main) in 6 hosted jobs, recorded in the sweep's ledger,
+# which also holds the last full run's commit: each test it passes runs that range in gates from then on
+# (tools/sweep regress), and a failing test keeps its last and opens an issue naming the landings it covers.
+# No gate, sweep or preempt.py cancels it.
 name: seeds-main
 
 on:
@@ -30,10 +31,15 @@ jobs:
       actions: read
     outputs:
       why: ${{ steps.due.outputs.why }}
+      range: ${{ steps.due.outputs.range }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
       - id: due
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,6 +48,7 @@ jobs:
           why=$(scripts/seeds-full-due.sh "$RUNNER_TEMP/ledger.tsv")
           echo "${why:-not due}"
           echo "why=$why" >>"$GITHUB_OUTPUT"
+          echo "range=$(go run ./tools/sweep next -main "$RUNNER_TEMP/ledger.tsv")" >>"$GITHUB_OUTPUT"
 
   seeds:
     needs: plan
@@ -69,6 +76,7 @@ jobs:
           restore-keys: setup-go-Linux-x64-ubuntu
       - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
       - env:
+          SEEDS_RANGE: ${{ needs.plan.outputs.range }}
           SHARD: ${{ strategy.job-index }}
           SHARDS: ${{ strategy.job-total }}
         run: scripts/sweep-part.sh
@@ -100,5 +108,6 @@ jobs:
           path: parts
       - env:
           GH_TOKEN: ${{ github.token }}
-          SWEEP_NOTE: "The full run of the gate's seeds on main (${{ needs.plan.outputs.why }}): a test failing here broke in that range of landings."
-        run: scripts/sweep-record.sh 0 6 parts/full-part-{0..5}
+          SWEEP_NOTE: "The full run of the gate's seeds on main (${{ needs.plan.outputs.why }}): a test failing here broke in that range of landings, and gates keep its last passing range."
+          RANGE: ${{ needs.plan.outputs.range }}
+        run: scripts/sweep-record.sh "$RANGE" 6 parts/full-part-{0..5}

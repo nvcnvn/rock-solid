@@ -25,6 +25,8 @@
 # whole time, so a backed-up account gives them more: a hosted runner's parts are one job, and a
 # self-hosted one's are jobs of at most 900 s it takes in turn. Each job carries its planned seconds.
 # Only the tests of the packages reached() keeps for the change in CHANGED_FILE; [] when none is reached.
+# Each runs the range the sweep's ledger at LEDGER (tools/sweep regress) says main passed last for it, as
+# units carrying it as a fourth word; range 0, each test's own seeds, with no ledger.
 # A test of a package whose own files the change touches (a file in its directory or under its testdata)
 # runs fresh seeds as well, in units of their own carrying the first seed and the count as a fourth and fifth
 # word: as many seeds as its seconds there say take FRESH_SECS (default 600), at least its own count, from
@@ -39,8 +41,9 @@
 # with a CI_LIMIT, as its words or the environment set it (models.sh's 600 s with none), from 1 to the gate's 2000 s,
 # and the gate's WORKERS and HEAP (models.sh's 4 and 4g), so a pass holds the budget at the gate's resources.
 # gate-plan.sh --seed-times ID prints scripts/seed-times.tsv refreshed from gate run ID's seeds jobs but the
-# Mac's, whose speed varies too much to time a hosted runner by, in C's collation: each test's range 0 parts' seconds
-# scaled to all its parts; a test with no part there keeps its row.
+# Mac's, whose speed varies too much to time a hosted runner by, in C's collation: each test's parts' seconds of its
+# own count (range 0's or a regression range's, not fresh seeds) scaled to all its parts; a test with no part there
+# keeps its row.
 #
 # Longest first, packed into jobs of at most 16 configurations and 300 s by their seconds in
 # scripts/model-times.tsv, an unlisted one counted as 600 s, so a long check never starts last. Each
@@ -200,8 +203,8 @@ case ${1:-} in
 	;;
 --seed-times)
 	gh run view "$2" --log | awk -F'\t' -v OFS='\t' 'NR == FNR { old[$1 OFS $2] = $3; next }
-		$1 ~ /^seeds \(/ && $1 !~ /rs-mac/ && split($3, w, " ") == 12 && w[2] == "ok" {
-			t = w[3] OFS substr(w[4], 1, length(w[4]) - 1); s[t] += w[11]; c[t]++; split(w[6], k, "/"); n[t] = k[2] }
+		$1 ~ /^seeds \(/ && $1 !~ /rs-mac/ && (m = split($3, w, " ")) && (m == 12 || m == 14 && w[10] == "from") && w[2] == "ok" {
+			t = w[3] OFS substr(w[4], 1, length(w[4]) - 1); s[t] += w[m - 1]; c[t]++; split(w[6], k, "/"); n[t] = k[2] }
 		END { for (t in s) old[t] = int(s[t] * n[t] / c[t]); for (t in old) print t, old[t] }' scripts/seed-times.tsv - | LC_ALL=C sort
 	exit 0
 	;;
@@ -305,13 +308,18 @@ if [ "${1:-}" = --seeds ]; then
 	[ -n "$keep" ] || { echo '[]'; exit 0; }
 	sha=${GITHUB_SHA:-$(git rev-parse HEAD)}
 	fresh=$(((1 << 31) + 16#${sha:0:12} % (1 << 20)))
+	regress=$([ -z "${LEDGER:-}" ] || go run ./tools/sweep regress "$LEDGER") || regress=
+	cur=$(head -n 1 <<<"$regress")
+	echo "regression range ${cur:-0}$(awk 'NR > 1 { printf "%s %s %s", (NR == 2 ? "; held back by a failure on main:" : ","), $1, $2 }' <<<"$regress")" >>"$summary"
 	touched=$(awk 'NR == FNR { d = $0; if (!sub("/testdata/.*", "", d)) sub("/[^/]*$", "", d); dirs[d] = 1; next }
 		NF == 3 && $1 in dirs { print $1 }' "${CHANGED_FILE:-/dev/null}" <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh) | sort -u)
 	echo "seeded packages the change touches, which run ${FRESH_SECS:-600} s of fresh seeds per test from range $fresh too: $(paste -s -d ' ' - <<<"${touched:-none}")" >>"$summary"
 	sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v keep=" $keep " 'NF == 3 && (keep == " all " || index(keep, " " $1 " "))' | while read -r pkg test n; do
 		secs=$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' scripts/seed-times.tsv)
 		secs=${secs:-600}
-		printf '%s %s %s %s\n' "$pkg" "$test" "$n" "$secs"
+		r=$(awk -v t="$test" -v r="${cur:-0}" 'NR > 1 && $1 == t { r = $2 } END { print r }' <<<"$regress")
+		[ "$r" = 0 ] && r= || r=" $r"
+		printf '%s %s %s %s%s\n' "$pkg" "$test" "$n" "$secs" "$r"
 		grep -qxF "$pkg" <<<"$touched" || continue
 		s=$((secs > 0 ? secs : 1)) budget=${FRESH_SECS:-600}
 		count=$((s < budget ? n * budget / s : n))

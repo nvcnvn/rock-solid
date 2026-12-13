@@ -57,6 +57,10 @@ due "a cut-short full run since" "10 landings in *" 10
 due "a cut-short full run at main's tip" "" 5
 { row "$(c 0)" ok; row "$(c 5)" fail; } >"$tmp/ledger"
 due "a failed full run counts as a run" "5 landings in *" 10
+# A full run is a row of the regression lane, range 0 or one from 2^32; the hosted sweep's rows are not.
+{ row "$(c 0)" ok; row "$(c 5)" ok | sed 's/\t0\t/\t4294967297\t/'; row "$(c 7)" ok | sed 's/\t0\t/\t12\t/'; } >"$tmp/ledger"
+due "a full run at a moved range" "5 landings in $(c 5 | cut -c1-12)..*" 10
+due "a full run at a moved range at main's tip" "" 5
 row "$(git -c user.name=t -c user.email=t@t commit-tree -m lost "$(git write-tree)")" ok >"$tmp/ledger"
 due "a full run's commit main lost" "the last full run's commit * is not on main" 11
 # A part that died with no failing test (the build broke, a module download timed out) ran few of its seeds and opens
@@ -68,9 +72,9 @@ echo "5 4 1" >"$tmp/part/meta"
 row "$(c 0)" ok >"$tmp/ledger"
 (cd "$root" && go run ./tools/sweep record -dry-run -ledger "$tmp/ledger" -commit "$(c 5)" -range 0 -jobs 1 -run u "$tmp/part") >/dev/null
 due "a full run that died with no failing test since" "10 landings in *" 10
-# seeds-main.yml's full run is the gate's seeds: each test's own first seed onward (36 tests start at 1, one at 8, one
-# at 11), which the gate's units run (seeds.sh UNITS passes no -seeds.first). A fake go builds test binaries that log
-# their arguments.
+# seeds-main.yml's full run is the regression lane's next range, which gates run once it passed: seeds.sh's
+# SEEDS_RANGE=r and a gate's unit of range r (a fourth word) run the same seeds, r times the count on. A fake go
+# builds test binaries that log their arguments.
 mkdir "$tmp/go"
 cat >"$tmp/go/go" <<'GO'
 #!/bin/bash
@@ -79,15 +83,12 @@ printf '#!/bin/bash\necho "$@" >>"$TMP/args"\n' >"$4"
 chmod +x "$4"
 GO
 chmod +x "$tmp/go/go"
-range=$(sed -n 's/^ *SEEDS_RANGE: *//p' "$root/.github/workflows/seeds-main.yml")
-env PATH="$tmp/go:$PATH" TMP="$tmp" ${range:+SEEDS_RANGE=$range} SHARD=0 SHARDS=6 JOBS=1 "$root/scripts/seeds.sh" TestPoolIsFirstFit >/dev/null
-! grep -q -- '-seeds\.first' "$tmp/args" ||
-	{ echo "seeds-full-due-test: seeds-main.yml starts every test at another seed than the gate's: $(cat "$tmp/args")" >&2; exit 1; }
-# A unit with a fourth word runs that range's seeds, as SEEDS_RANGE has them.
-: >"$tmp/args"
-env PATH="$tmp/go:$PATH" TMP="$tmp" JOBS=1 UNITS="internal/core TestPoolIsFirstFit 1/2 3" "$root/scripts/seeds.sh" >/dev/null
-grep -q -- '-seeds 10000 -seeds\.first 30000 -seeds\.shard 1/2$' "$tmp/args" ||
-	{ echo "seeds-full-due-test: a unit of range 3 ran other seeds: $(cat "$tmp/args")" >&2; exit 1; }
+grep -q 'SEEDS_RANGE: ${{ needs.plan.outputs.range }}' "$root/.github/workflows/seeds-main.yml" ||
+	{ echo "seeds-main-test: seeds-main.yml runs another range than its plan's" >&2; exit 1; }
+env PATH="$tmp/go:$PATH" TMP="$tmp" SEEDS_RANGE=4294967299 SHARD=1 SHARDS=2 JOBS=1 "$root/scripts/seeds.sh" TestPoolIsFirstFit >/dev/null
+env PATH="$tmp/go:$PATH" TMP="$tmp" JOBS=1 UNITS="internal/core TestPoolIsFirstFit 1/2 4294967299" "$root/scripts/seeds.sh" >/dev/null
+[ "$(sort -u "$tmp/args" | grep -c -- '-seeds 10000 -seeds\.first 42949672990000 -seeds\.shard 1/2$')" = 1 ] && [ "$(grep -c . "$tmp/args")" = 2 ] ||
+	{ echo "seeds-full-due-test: SEEDS_RANGE and a gate's unit of one range ran other seeds: $(cat "$tmp/args")" >&2; exit 1; }
 # A unit with a fourth and fifth word runs that many seeds from that seed: a gate's fresh seeds.
 : >"$tmp/args"
 env PATH="$tmp/go:$PATH" TMP="$tmp" JOBS=1 UNITS="internal/core TestPoolIsFirstFit 0/4 21474836480000 70000" "$root/scripts/seeds.sh" >/dev/null

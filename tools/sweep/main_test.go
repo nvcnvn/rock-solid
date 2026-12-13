@@ -408,3 +408,48 @@ func TestARunThatDiesPastAFailureRecordsBoth(t *testing.T) {
 		t.Fatalf("the ledger is\n%s\nwant a line ending %q", got, want)
 	}
 }
+
+// The regression lane moves every test's gate range to each finished run's range on main, but holds a
+// test that failed there at the last range it passed until it passes again; a run whose part died with
+// no test named moves nothing, and the lane's next range is one past every range it holds.
+func TestAGatesRegressionRangeIsTheLastMainPassed(t *testing.T) {
+	ledger := filepath.Join(t.TempDir(), "ledger.tsv")
+	if got := sweep(t, "regress", ledger); got != "0\n" {
+		t.Fatalf("with no ledger a gate runs %q, not range 0", got)
+	}
+	if got := sweep(t, "next", "-main", ledger); got != fmt.Sprintf("%d\n", regressBase) {
+		t.Fatalf("with no ledger the regression lane's next range is %q, not %d", got, regressBase)
+	}
+	const b = regressBase
+	steps := []struct {
+		rng      int
+		result   string
+		failures string
+		want     string
+	}{
+		{0, "ok", "-", "0\n"},
+		{5, "ok", "-", "0\n"}, // the hosted sweep's
+		{b, "ok", "-", fmt.Sprintf("%d\n", b)},
+		{b + 1, "fail", "TestA@9", fmt.Sprintf("%d\nTestA %d\n", b+1, b)},
+		{b + 2, "fail", "TestB@3,?@?", fmt.Sprintf("%d\nTestA %d\n", b+1, b)},
+		{b + 3, "incomplete", "-", fmt.Sprintf("%d\nTestA %d\n", b+1, b)},
+		{b + 4, "fail", "TestA@4,TestB@7", fmt.Sprintf("%d\nTestA %d\nTestB %d\n", b+4, b, b+1)},
+		{b + 5, "fail", "TestB@1", fmt.Sprintf("%d\nTestB %d\n", b+5, b+1)},
+		{b + 6, "ok", "-", fmt.Sprintf("%d\n", b+6)},
+	}
+	for _, s := range steps {
+		row := fmt.Sprintf("2026-12-13T00:00:00Z\taaa\t%d\t100\t6\t1.0\t%s\t%s\n", s.rng, s.result, s.failures)
+		if err := appendLine(ledger, strings.TrimSuffix(row, "\n")); err != nil {
+			t.Fatal(err)
+		}
+		if got := sweep(t, "regress", ledger); got != s.want {
+			t.Fatalf("after range %d %s %s a gate runs %q, not %q", s.rng, s.result, s.failures, got, s.want)
+		}
+	}
+	if got := sweep(t, "next", "-main", ledger); got != fmt.Sprintf("%d\n", b+7) {
+		t.Fatalf("the regression lane's next range is %q, not %d", got, b+7)
+	}
+	if got := sweep(t, "next", "-commit", "bbb", ledger); got != "1\n" {
+		t.Fatalf("the regression lane's rows moved the hosted lane's next to %q", got)
+	}
+}
