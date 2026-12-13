@@ -95,9 +95,10 @@ type cleanPass struct {
 	victims []uint32
 	cur     int
 	freed   int
-	// wakesAt is the cleaner's wakes when the pass began, own those its copies caused.
-	wakesAt, own uint64
-	job          cleanJob
+	// lsnAt, seqAt and wakesAt are the durable LSN, next open sequence and cleaner's wakes when
+	// the pass chose its victims, own the wakes its copies caused.
+	lsnAt, seqAt, wakesAt, own uint64
+	job                        cleanJob
 }
 
 type cleanRead struct {
@@ -242,7 +243,7 @@ func (s *Store) cleanRound(ctx *core.Context) bool {
 		}
 		s.cl.tried, s.cl.victim, s.cl.victimAt = false, victims[0], ctx.Now
 		s.cl.stats.Passes++
-		s.cl.passes = append(s.cl.passes, &cleanPass{victims: victims, wakesAt: s.cl.wakes})
+		s.cl.passes = append(s.cl.passes, &cleanPass{victims: victims, lsnAt: s.log.DurableLSN(), seqAt: s.log.NextOpenSeq(), wakesAt: s.cl.wakes})
 		s.cl.stats.PeakPasses = max(s.cl.stats.PeakPasses, len(s.cl.passes))
 	}
 	finished := false
@@ -250,8 +251,8 @@ func (s *Store) cleanRound(ctx *core.Context) bool {
 		p := s.cl.passes[i]
 		s.advancePass(ctx, p)
 		if p.cur == len(p.victims) {
-			if p.freed == 0 && s.cl.wakes-p.wakesAt == p.own {
-				s.rest()
+			if p.freed == 0 {
+				s.restAt(p.lsnAt, p.seqAt, p.wakesAt+p.own)
 			}
 			s.cl.passes = slices.Delete(s.cl.passes, i, i+1)
 			finished = true
@@ -265,10 +266,14 @@ func (s *Store) cleanRound(ctx *core.Context) bool {
 // rest makes the cleaner start no pass until the durable LSN moves, a lane opens a segment, which
 // closes the one it filled, blocks or run pieces die, as when a write failed for room maps the
 // records of it already durable, or another pass frees a segment, which gives copies room: each can
-// make a segment a victim. A pass that frees nothing rests the cleaner only if no wake but its own
-// copies came while it ran.
-func (s *Store) rest() {
-	s.cl.tried, s.cl.triedAt, s.cl.triedSeq, s.cl.triedWakes = true, s.log.DurableLSN(), s.log.NextOpenSeq(), s.cl.wakes
+// make a segment a victim.
+func (s *Store) rest() { s.restAt(s.log.DurableLSN(), s.log.NextOpenSeq(), s.cl.wakes) }
+
+// restAt rests the cleaner as of durable LSN lsn, next open sequence seq and wakes: a pass that
+// frees nothing rests it as of when it chose its victims, less its own copies' wakes, so that any
+// other of those events while it ran keeps it awake.
+func (s *Store) restAt(lsn, seq, wakes uint64) {
+	s.cl.tried, s.cl.triedAt, s.cl.triedSeq, s.cl.triedWakes = true, lsn, seq, wakes
 }
 
 // cleanerIdle reports whether the cleaner starts no pass yet, having found no victim, or freed
