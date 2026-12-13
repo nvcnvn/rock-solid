@@ -61,6 +61,8 @@ type readRun struct {
 	checks            compareWatch
 	served            int
 	err               error
+	// onBoot, when set, is called with each replica's new Server.
+	onBoot func(*Server)
 }
 
 // readKey is key k of the run.
@@ -181,6 +183,9 @@ func (m *readRep) boot(n *sim.Node) {
 	first := m.s == nil
 	m.flight, m.sv = nil, NewServer()
 	m.sv.plant = m.r.plant
+	if m.r.onBoot != nil {
+		m.r.onBoot(m.sv)
+	}
 	loop := n.Start(sim.MachineFunc(m.onEvent), n.Disk(0))
 	n.Call(loop, func(ctx *core.Context, acts []core.Action) []core.Action {
 		start := lease.Now(ctx)
