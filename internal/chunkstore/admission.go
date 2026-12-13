@@ -47,6 +47,9 @@ func (b *bucket) tick(now core.Tick, freed, spent uint64, scale float64, cleanin
 		return
 	}
 	r := b.rate * scale
+	if admitQuarter {
+		r /= 4
+	}
 	b.tokens = min(b.tokens+r*float64(now-b.filledAt), r*float64(admitWindow))
 	b.filledAt = now
 	b.stopped = b.stopped || !cleaning
@@ -69,6 +72,9 @@ func (b *bucket) tick(now core.Tick, freed, spent uint64, scale float64, cleanin
 func (b *bucket) refilled(scale float64) core.Tick {
 	at := b.windowAt + admitWindow
 	if r := b.rate * scale; r > 0 {
+		if admitQuarter {
+			r /= 4
+		}
 		if d := -b.tokens / r; d < float64(at-b.filledAt) {
 			at = b.filledAt + core.Tick(d) + 1
 		}
@@ -90,6 +96,11 @@ func admitScale(free, cleanFree int) (float64, bool) {
 // admission is the store's write admission: its bucket, the chunks whose next write the bucket
 // holds back, in the order it refused them from heldHead on, and when the store's timer is armed
 // for them.
+var (
+	admitFloorWindows float64
+	admitQuarter      bool
+)
+
 type admission struct {
 	bucket
 	held     []int32
@@ -135,6 +146,9 @@ func (s *Store) charging(now core.Tick) (float64, bool) {
 		spent = s.cl.stats.Copied
 	}
 	s.adm.tick(now, uint64(s.cl.stats.Freed)*uint64(s.sb.SegmentBlocks), spent, scale, free < s.cfg.cleanFree())
+	if admitFloorWindows > 0 {
+		s.adm.rate = max(s.adm.rate, float64(max(free-1, 0))*float64(s.sb.SegmentBlocks)/(admitFloorWindows*float64(admitWindow)))
+	}
 	return scale, slowed && s.adm.measured && (len(s.cl.passes) > 0 || !s.cleanerIdle())
 }
 
