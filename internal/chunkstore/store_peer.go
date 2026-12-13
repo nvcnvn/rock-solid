@@ -89,7 +89,7 @@ func (s *Store) gatedHeld(cs *chunkState, whole, logged uint64) (uint64, uint64)
 // versions its copy is an image of: a decision keeping one leaves the disk holding it clean once it settles away the
 // gated versions above it, which this process never mapped. They are the newest version its index maps whole and each
 // gated one it holds whole above it, at or above its last recovery's version, which goes with the copied blocks if a
-// decision drops it. A chunk the store holds whole at no version, logged after a lost record, has none.
+// decision drops it; none below an ungated write it holds, which settling leaves to map. A chunk the store holds whole at no version, logged after a lost record, has none.
 func (s *Store) Images(pool core.PoolID, pg, pgs uint32, peer []ChunkPeer, dst []ChunkVersion) []ChunkVersion {
 	lost := s.LostPG(pool, pg, pgs)
 	for i := range peer {
@@ -115,6 +115,7 @@ func (s *Store) IsImage(pool core.PoolID, pg, pgs uint32, c core.ChunkID, v uint
 }
 
 func (s *Store) images(pool core.PoolID, c core.ChunkID, dst []ChunkVersion) []ChunkVersion {
+	start := len(dst)
 	ch, _ := s.ix.Chunk(pool, c)
 	if ch.Whole >= ch.Recovered {
 		dst = append(dst, ChunkVersion{Chunk: c, Version: ch.Whole})
@@ -129,8 +130,14 @@ func (s *Store) images(pool core.PoolID, c core.ChunkID, dst []ChunkVersion) []C
 		case o.dropped || o.req.Recover:
 		case o.err != nil || o.torn:
 			return dst
-		case o.version > ch.Whole && o.version >= ch.Recovered:
-			dst = append(dst, ChunkVersion{Chunk: c, Version: o.version})
+		case o.version <= ch.Whole:
+		default:
+			if !o.req.Gated {
+				dst = dst[:start]
+			}
+			if o.version >= ch.Recovered {
+				dst = append(dst, ChunkVersion{Chunk: c, Version: o.version})
+			}
 		}
 	}
 	return dst
