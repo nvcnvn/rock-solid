@@ -2,7 +2,8 @@
 # Runs every seeded test in its list over its seeds, each split across JOBS processes (default: the
 # CPUs, at most 4) of GOMEMLIMIT (default 1GiB) and TIMEOUT (default 30m, 0 for none) each. SEEDS
 # replaces every test's count and SEEDS_FIRST its first seed; SEEDS_RANGE=k runs seeds k*n to k*n+n-1
-# of each test, n its count, so two ranges never share a seed. Arguments keep only the tests named,
+# of each test, n its count, so two ranges never share a seed. SEEDS_SCALE=m runs m times each count,
+# from the same first seed. Arguments keep only the tests named,
 # each of which must be a test name in the list, matched whole.
 # SHARD=i SHARDS=k (default 0 and 1) run only the i-th of k contiguous parts of each test's seeds, so k
 # runs, one per i, run every seed once.
@@ -201,6 +202,7 @@ while read -r pkg test count; do
 	n=${SEEDS:-$count}
 	first=${SEEDS_FIRST:-}
 	[ -z "${SEEDS_RANGE:-}" ] || first=$((SEEDS_RANGE * n))
+	n=$((n * ${SEEDS_SCALE:-1}))
 	began=$SECONDS
 	pids=()
 	for ((i = 0; i < jobs; i++)); do

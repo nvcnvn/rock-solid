@@ -1,13 +1,15 @@
 #!/bin/bash
 # One part of a seed sweep (sweep.yml, sweep-night.yml, tools/fleet): scripts/seeds.sh with the caller's
-# SEEDS_RANGE, SHARD, SHARDS and JOBS, run past a failing test (KEEP_GOING), its log and what explains
+# SEEDS_RANGE, SEEDS_SCALE, SHARD, SHARDS and JOBS, over the tests TESTS names (all with none), run past a
+# failing test (KEEP_GOING), its log and what explains
 # a failure in OUT (default out/): the first failing run's status and dump, and for each failing test
 # how many of two replays failed. Its meta counts CPUS (default the machine's) as busy. Exits as
 # seeds.sh did.
 out=${OUT:-out}
 mkdir -p "$out"
 status=0
-KEEP_GOING=1 scripts/seeds.sh >"$out/seeds.log" 2>&1 || status=$?
+# shellcheck disable=SC2086 # TESTS is a list of names.
+KEEP_GOING=1 scripts/seeds.sh ${TESTS:-} >"$out/seeds.log" 2>&1 || status=$?
 # A part cut off by a signal, as a cancelled run's is, writes no meta: it counts as unfinished, not failed.
 case $status in 130 | 143) exit $status ;; esac
 echo "$SECONDS ${CPUS:-$(nproc)} $status" >"$out/meta"

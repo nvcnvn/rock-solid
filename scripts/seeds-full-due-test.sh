@@ -200,6 +200,30 @@ newjudge "a fresh seed of a test main runs unseeded"
 # or to another unit's output written at once) still fails the gate beside a fresh seed main fails too.
 { cat "$tmp/seeds.log"; printf 'panic: half a line'; echo "FAIL internal/core TestPoolIsFirstFit over part 0/1 of 10000 seeds"; } >"$tmp/glued.log"
 judge "a fresh seed main fails beside a fixed seed failing mid-line" 1 "$tmp/glued.log"
+# SEEDS_SCALE=m runs m times each test's count from its range's first seed: the hosted sweep's share for recent changes.
+: >"$tmp/args"
+env PATH="$tmp/go:$PATH" TMP="$tmp" SEEDS_RANGE=7 SEEDS_SCALE=3 JOBS=1 "$root/scripts/seeds.sh" TestPoolIsFirstFit >/dev/null
+grep -q -- '-seeds 30000 -seeds\.first 70000 -seeds\.shard 0/1$' "$tmp/args" ||
+	{ echo "seeds-full-due-test: SEEDS_RANGE=7 SEEDS_SCALE=3 ran other seeds: $(cat "$tmp/args")" >&2; exit 1; }
+# scripts/sweep-follow.sh: the tests of the packages a commit of the last 24 hours touched, newest first, each that still
+# fits in a third of the list's seconds, and the list's seconds over theirs. A copy in a throwaway repository: chunkstore
+# (over a third alone) and internal/lease are touched 2 hours ago, fsclient's testdata 1 hour ago, internal/core 30
+# hours ago.
+mkdir -p "$tmp/follow/scripts" && cd "$tmp/follow" && git init -q
+cp "$root/scripts/sweep-follow.sh" "$root/scripts/seeds.sh" "$root/scripts/seed-times.tsv" scripts/
+at() { GIT_COMMITTER_DATE="$(($(date +%s) - $1 * 3600)) +0000" git -c user.name=t -c user.email=t@t commit -q --allow-empty-message -m "" -- "${@:2}"; }
+touchf() { mkdir -p "$(dirname "$1")" && echo x >>"$1" && git add "$1"; }
+touchf scripts/seeds.sh && at 40 scripts
+touchf internal/core/pool.go && at 30 internal/core/pool.go
+touchf internal/chunkstore/x.go && touchf internal/lease/lease.go && at 2 internal/chunkstore/x.go internal/lease/lease.go
+touchf internal/fsclient/testdata/a && touchf docs/x.md && at 1 internal/fsclient/testdata/a docs/x.md
+got=$(scripts/sweep-follow.sh)
+want=$(awk 'NR == FNR { s[$1 " " $2] = $3; next } NF == 3 { t = ($1 " " $2) in s ? s[$1 " " $2] : 600; t = t > 0 ? t : 1; w += t; if ($1 ~ /^internal\/(fsclient|lease)$/) { c += t; l = l " " $2 } }
+	END { print int(w / c + 0.5) l }' scripts/seed-times.tsv <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh))
+[ "$(tr ' ' '\n' <<<"$got" | sort)" = "$(tr ' ' '\n' <<<"$want" | sort)" ] && [ "${got%% *}" -ge 3 ] ||
+	{ echo "seeds-full-due-test: sweep-follow.sh: \"$got\", want \"$want\"" >&2; exit 1; }
+[ -z "$(FOLLOW_HOURS=0 scripts/sweep-follow.sh)" ] || { echo "seeds-full-due-test: sweep-follow.sh followed a change older than its window" >&2; exit 1; }
+cd "$tmp/repo"
 # seeds.sh fails, before building anything, when a test it was named would run no seed: a name matched as a pattern, or
 # a list zsh passed as one argument.
 named() {
