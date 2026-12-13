@@ -248,26 +248,26 @@ func p99(waits []core.Tick) core.Tick {
 
 // checkHeld fails the test unless run res reached the slow-down band, where admission kept a
 // segment free outside the reserve all but 1% of the time, no write failed while the cleaner had
-// a victim, and the writers' wait from one answer to the next stayed within 200 ms at the 99th
+// a victim, and the writers' wait from one answer to the next stayed within p99Bound at the 99th
 // percentile and spent at most one admission window, 1 s, at rates that refill every writer's next
 // write within a window. A wait may last longer at a lower rate: each window in which the cleaner
-// nets nothing, its copies taking all it frees, halves the rate.
-func (res admitResult) checkHeld(t *testing.T, run string) {
+// nets nothing, its copies taking all it frees, halves the rate down to admitFloor.
+func (res admitResult) checkHeld(t *testing.T, run string, p99Bound core.Tick) {
 	t.Helper()
-	const fullP99 = core.Tick(200_000)
 	switch {
 	case res.fewest > DefaultCleanFree/2:
 		t.Fatalf("%s: free segments outside the reserve never fell below %d, so the run never reached the slow-down band", run, res.fewest)
 	case res.zero > res.total/100 || res.noSpace > 0:
 		t.Fatalf("%s: no free segment for %d of %d µs, %d writes failed", run, res.zero, res.total, res.noSpace)
-	case p99(res.waits) > fullP99 || res.starved > 0:
+	case p99(res.waits) > p99Bound || res.starved > 0:
 		t.Fatalf("%s: writes waited %d µs at the 99th percentile, and one %d µs, over a window of it at rates that refilled every writer within one", run, p99(res.waits), res.starved)
 	}
 }
 
 // [property] With data at 90 and 95% of the disk and overwrites in its first 30%, closed-loop
 // writers outrun a cleaner whose worker takes 20 ms a victim, so free segments outside the reserve
-// fall into the slow-down band, where admission holds as checkHeld checks. The runs take about a
+// fall into the slow-down band, where admission holds as checkHeld checks, writes waiting at most
+// 15 and 100 ms at the 99th percentile. The runs take about a
 // minute and 1.5 GB, so a plain go test runs them only with ROCKSOLID_LONG_SIM set, which also
 // runs the default seed without admission, where no segment is free for a tenth of the time or
 // more.
@@ -275,12 +275,12 @@ func TestWriteAdmissionHoldsAt90And95PercentFull(t *testing.T) {
 	if seeds.Default() && os.Getenv(longSimEnv) == "" {
 		t.Skip("set " + longSimEnv + " or a seed flag to run")
 	}
-	fills := []float64{0.9, 0.95}
+	fills, bounds := []float64{0.9, 0.95}, []core.Tick{15_000, 100_000}
 	sum := make([]admitResult, len(fills))
 	seeds.Run(t, 0, 1, func(seed uint64) {
 		for i, fill := range fills {
 			res := fullRun(fill).run(t, seed)
-			res.checkHeld(t, fmt.Sprintf("seed %d, %.0f%% full", seed, 100*fill))
+			res.checkHeld(t, fmt.Sprintf("seed %d, %.0f%% full", seed, 100*fill), bounds[i])
 			s := &sum[i]
 			if s.total == 0 || res.fewest < s.fewest {
 				s.fewest = res.fewest
@@ -320,5 +320,5 @@ func TestWriteAdmissionHoldsUniformOverwritesAt90PercentFull(t *testing.T) {
 	res := r.run(t, 1)
 	t.Logf("%.1f s measured, %.1f%% of it in the slow-down band, as few as %d free; no free segment %.2f%%; writes waited %.1f ms at the 99th percentile, %.1f ms at the most",
 		float64(res.total)/1e6, 100*float64(res.slowed)/float64(res.total), res.fewest, 100*float64(res.zero)/float64(res.total), float64(p99(res.waits))/1e3, float64(res.slowest)/1e3)
-	res.checkHeld(t, "uniform 90% full")
+	res.checkHeld(t, "uniform 90% full", 200_000)
 }
