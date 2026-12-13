@@ -130,6 +130,10 @@ func (pr *runProc) next() {
 		pr.open, pr.closing, pr.id, pr.ino, pr.reported, pr.owed = false, false, 0, 0, 0, 0
 		pr.copied, pr.untrusted = copyRange{}, false
 	}
+	if r.mix != nil {
+		pr.mixNext()
+		return
+	}
 	if r.truncating {
 		pr.truncNext()
 		return

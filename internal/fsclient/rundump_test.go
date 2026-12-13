@@ -21,7 +21,7 @@ func (r *fsRun) dump(b []byte) []byte {
 	b = strconv.AppendUint(append(b, "step "...), r.s.Steps(), 10)
 	b = strconv.AppendUint(append(b, " time "...), uint64(r.s.Time()), 10)
 	b = append(b, '\n')
-	for id := range uint32(firstClient + 1) {
+	for id := range r.nodes() {
 		b = r.s.Node(id).Dump(b, appendMsg)
 		for _, m := range r.reps {
 			if m.i == int(id) && m.s != nil {
@@ -74,7 +74,7 @@ func (d *daemon) dump(b []byte) []byte {
 }
 
 var callNames = [...]string{sim.FileOpen: "open", sim.FileRead: "read", sim.FileMapRead: "mapped read",
-	sim.FileWrite: "write", sim.FileFsync: "fsync", sim.FileClose: "close", sim.FileTruncate: "truncate", sim.FileCopy: "copy"}
+	sim.FileWrite: "write", sim.FileFsync: "fsync", sim.FileClose: "close", sim.FileTruncate: "truncate", sim.FileCopy: "copy", sim.FileLock: "lock", sim.FileAppend: "append"}
 
 func appendFlag(b []byte, name string, v bool) []byte {
 	if v {

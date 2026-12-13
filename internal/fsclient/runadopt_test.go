@@ -32,11 +32,11 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 type adoptRun struct {
 	adopting, procsUnseen bool
 	adopt                 struct {
-		kept                    [clientNodes]*daemon
+		kept                    [maxClients]*daemon
 		lostOpens               map[lostOpen]bool
 		failedAt                map[int]bool
-		unclaimed               [clientNodes]map[uint64]bool
-		resumed                 [clientNodes][]core.Tick
+		unclaimed               [maxClients]map[uint64]bool
+		resumed                 [maxClients][]core.Tick
 		err                     error
 		adoptions, cuts, failed int
 	}

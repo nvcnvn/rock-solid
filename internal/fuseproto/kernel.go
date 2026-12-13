@@ -103,6 +103,15 @@ func AppendRequest(dst []byte, r *Request) []byte {
 	case OpFsync:
 		dst = le.AppendUint64(dst, r.Fh)
 		dst = le.AppendUint64(dst, uint64(r.OpFlags))
+	case OpGetlk, OpSetlk, OpSetlkw:
+		dst = le.AppendUint64(dst, r.Fh)
+		dst = le.AppendUint64(dst, r.LockOwner)
+		dst = le.AppendUint64(dst, r.Lock.Start)
+		dst = le.AppendUint64(dst, r.Lock.End)
+		dst = le.AppendUint32(dst, r.Lock.Type)
+		dst = le.AppendUint32(dst, r.Lock.PID)
+		dst = le.AppendUint32(dst, r.OpFlags)
+		dst = le.AppendUint32(dst, 0)
 	case OpCopyFileRange:
 		for _, v := range [...]uint64{r.Fh, r.Offset, r.OutNodeID, r.OutFh, r.OutOffset, r.Length, 0} {
 			dst = le.AppendUint64(dst, v)

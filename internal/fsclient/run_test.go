@@ -154,7 +154,7 @@ type fsRun struct {
 	inv      sim.Invariants
 	reps     [3]*metaRep
 	devs     [3]*devRep
-	ds       [clientNodes]*daemon
+	ds       []*daemon
 	files    [2]runFile
 
 	// copying has each writer copy its file's bytes too, copyErr the first read back that missed them.
@@ -185,7 +185,7 @@ type fsRun struct {
 	// cutAt is when a daemon is next cut off from renewing its lease, and lapses are, per client
 	// node, from when its lease ran out to when it ran again, 0 until it did.
 	cutAt  core.Tick
-	lapses [clientNodes][][2]core.Tick
+	lapses [maxClients][][2]core.Tick
 	// lapsing runs, up to runLease apart, cuts and suspends of a client node of at least
 	// ResumeThreshold, whose readers linger, also at a raise of alloc_end (see lapseAtRaise), and
 	// no fence but, half the time, one of the lapsed session once its lease has run out.
@@ -218,21 +218,21 @@ type fsRun struct {
 	session, version, next uint64
 	// faultAt are, per client node, the times of the faults that may fail a system call in flight
 	// with EIO: fences, refused allocations and Reads answered with an error that lasts.
-	faultAt [clientNodes][]core.Tick
+	faultAt [maxClients][]core.Tick
 	// refusedAt are, per client node in a run writing back and per inode, the times a device
 	// refused a flush of the file's for space, which loses the flush's acknowledged bytes.
-	refusedAt [clientNodes]map[uint64][]core.Tick
+	refusedAt [maxClients]map[uint64][]core.Tick
 	// refusedRange are the file's bytes each refusal of refusedAt lost, from and to.
-	refusedRange [clientNodes]map[uint64][][2]uint64
+	refusedRange [maxClients]map[uint64][][2]uint64
 	// refusing is, per client node and chunk write ID, whether devices refuse that write: decided
 	// at its first arrival, so that no resend of a refused write lands.
-	refusing [clientNodes]map[core.RequestID]bool
+	refusing [maxClients]map[core.RequestID]bool
 	// takes are, per client node, the times its daemon took a new session: a handle opened before
 	// one fails EIO after it. untaken are the times from each fence the replicas may have been
 	// handed before the daemon took its new session to that take, 0 until it did. aborts are the
 	// times its daemon or node went down with no successor to take its mount: its processes and buffer die.
-	takes, aborts [clientNodes][]core.Tick
-	untaken       [clientNodes][][2]core.Tick
+	takes, aborts [maxClients][]core.Tick
+	untaken       [maxClients][][2]core.Tick
 	// gaps are, per name, the times from each of setup's unlinks of it being sent to its create's
 	// reply, the name gone between them, a gap a crash cut short left open.
 	gaps map[string][][2]core.Tick
@@ -260,6 +260,8 @@ type fsRun struct {
 	// truncating runs the truncate workload and the purger, whose ghost state tg holds.
 	truncating bool
 	tg         truncGhost
+	// mix runs the mixed clients' profiles, whose state it holds.
+	mix *mixRun
 	adoptRun
 }
 
@@ -284,12 +286,16 @@ var settleFrom = runFor + lease.DefaultConfig.Lease + raftshard.ElectionTick*raf
 
 var rebootsEnd = runFor - sim.Heartbeat - lease.DefaultConfig.Lease
 
-// clientNodes is the number of daemons, each on its node of clientAt: client-only node
-// firstClient, and node 2, a storage node, whose loop 0 runs the daemon beside replica 2 on loop 1
-// as a mount on a storage node does; nodes 0 to 2 run the shard's replicas.
-const firstClient, clientNodes = 6, 2
+// maxClients is the most daemons a run has, each on its node of clientAt: client-only node
+// firstClient, node 2, a storage node, whose loop 0 runs the daemon beside replica 2 on loop 1
+// as a mount on a storage node does, and, in the mixed run, client-only nodes after firstClient;
+// nodes 0 to 2 run the shard's replicas.
+const firstClient, maxClients = 6, 4
 
-var clientAt = [clientNodes]uint32{firstClient, 2}
+var clientAt = [maxClients]uint32{firstClient, 2, firstClient + 1, firstClient + 2}
+
+// nodes is the number of the run's nodes: the replicas', the devices' and the daemons'.
+func (r *fsRun) nodes() uint32 { return firstClient + uint32(len(r.ds)) - 1 }
 
 // daemonOf is the daemon whose node is id, -1 for none.
 func daemonOf(id uint32) int { return slices.Index(clientAt[:], id) }
@@ -314,6 +320,7 @@ func newFSRunJitter(t testing.TB, seed uint64, p plants, jitter core.Tick) *fsRu
 		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, freedReads: map[int]bool{},
 		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}}
 	r.files = [2]runFile{{name: "a"}, {name: "b"}}
+	r.ds = make([]*daemon, 2)
 	r.rebootAt = core.Tick(r.rng.Below(uint64(faultGap)))
 	r.pauseAt = core.Tick(r.rng.Below(uint64(faultGap)))
 	r.cutAt = core.Tick(r.rng.Below(uint64(faultGap)))
@@ -400,8 +407,8 @@ func (r *fsRun) run() error {
 					r.crash(d)
 				}
 			}
-			for a := range uint32(firstClient + 1) {
-				for b := range uint32(firstClient + 1) {
+			for a := range r.nodes() {
+				for b := range r.nodes() {
 					r.s.Heal(a, b)
 				}
 			}
@@ -440,7 +447,11 @@ func (r *fsRun) live() error {
 			}
 			op := r.hist.Ops()[pr.op]
 			k := op.Input[0] & 0xff
-			if from, ok := r.waitFrom(op.Input[0]>>8, k == sim.FileWrite || k == sim.FileFsync || k == sim.FileClose || k == sim.FileTruncate, op.Invoke); ok && now-from > liveWait {
+			from, ok := r.waitFrom(op.Input[0]>>8, k == sim.FileWrite || k == sim.FileFsync || k == sim.FileClose || k == sim.FileTruncate, op.Invoke)
+			if k == sim.FileLock {
+				from = max(from, r.lockMoved(op.Input[0]>>8))
+			}
+			if ok && now-from > liveWait {
 				return fmt.Errorf("client %d's system call %+v has waited %d µs", pr.client, op, now-from)
 			}
 		}
@@ -448,6 +459,9 @@ func (r *fsRun) live() error {
 		for _, o := range d.g.m.ops {
 			c := o.req.Opcode
 			from, ok := r.waitFrom(o.req.NodeID, c == fuseproto.OpSetattr || c == fuseproto.OpWrite || c == fuseproto.OpFsync || c == fuseproto.OpFlush, 0)
+			if c == fuseproto.OpSetlkw {
+				from = max(from, r.lockMoved(o.req.NodeID))
+			}
 			if waited := min(at-o.now, int64(now-from)*1000); o.req.Opcode < opDrain && ok && waited > int64(liveWait)*1000 {
 				return fmt.Errorf("node %d's request %+v at step %d has waited %d µs, with %d Txns in flight", d.n.ID(), o.req, o.step, waited/1000, len(d.g.txns))
 			}
@@ -551,7 +565,7 @@ func (r *fsRun) faults() {
 			gap = runLease
 		}
 		r.cutAt = now + core.Tick(r.rng.Below(uint64(gap)))
-		if d := r.ds[r.rng.Below(clientNodes)]; d.n.Up() {
+		if d := r.ds[r.rng.Below(uint64(len(r.ds)))]; d.n.Up() {
 			switch {
 			case !r.lapsing:
 				d.cutUntil = now + 1 + core.Tick(r.rng.Below(uint64(maxCut)))
@@ -625,12 +639,16 @@ func (r *fsRun) rename(name []byte) string {
 }
 
 // churn has daemon d unlink file f and create it again, as setup does, while processes of both
-// daemons may have it open.
+// daemons may have it open, or sends a create the last churn parked. A file with no inode has
+// none to unlink, and an adopting daemon's setup waits for the root's Txn.
 func (r *fsRun) churn(d *daemon, f *runFile) {
-	if f.ino == 0 {
+	switch {
+	case f.ino != 0:
+		d.steps = append(d.steps, fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte(f.name)}, createStep(f.name))
+	case !d.parked:
 		return
 	}
-	d.steps = append(d.steps, fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte(f.name)}, createStep(f.name))
+	d.parked = false
 	if !d.waiting {
 		d.n.Call(d.loop, func(ctx *core.Context, acts []core.Action) []core.Action { return d.pass(ctx, acts, d.next) })
 	}
@@ -702,7 +720,7 @@ func (r *fsRun) hand(i int, answers uint64) nodepkg.Hand {
 // takes it until its fence, and Next above every session taken.
 func (r *fsRun) sessions() chunkstore.SessionTable {
 	t := chunkstore.SessionTable{Version: r.version, Next: r.next}
-	ds := slices.Clone(r.ds[:])
+	ds := slices.Clone(r.ds)
 	slices.SortFunc(ds, func(a, b *daemon) int { return cmp.Compare(a.live, b.live) })
 	for _, d := range ds {
 		if d.live != 0 {
@@ -749,6 +767,9 @@ func (r *fsRun) ack() {
 				return m.finish(ctx, acts)
 			})
 		}
+	}
+	if r.mix != nil {
+		r.handSessions(&t)
 	}
 }
 

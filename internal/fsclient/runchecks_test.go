@@ -186,7 +186,8 @@ func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
 // after one since the handle's open or last report, as a loss the handle holds fails those, an
 // adoption that resumed its session counting for a read only if it listed the handle Lost; EIO or ENOENT on a file
 // unlinked since its open while the replicas may hold a fence its daemon has not taken, as its
-// owner may free the file while the daemon still serves it; and, for daemon 1, which runs no
+// owner may free the file while the daemon still serves it; EIO while a process of its mount
+// relies on a lock of a session the mount left, as the mount then changes nothing; and, for daemon 1, which runs no
 // setup, ENOENT from an open overlapping a gap of the name it opened, or ESTALE where its walk
 // again met another gap, as the kernel walks once more only; and ENOSPC from any call but
 // an open or a write under a flush of its file refused since the handle's open or last report.
@@ -201,10 +202,10 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if reads && !r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] {
 		faulted = r.readFaulted
 	}
-	if errno == int32(EIO) && (faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op) || reads && faulted(k, since, op.Complete)) {
+	if errno == int32(EIO) && (faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op) || reads && faulted(k, since, op.Complete) || r.leftLocked(k, op)) {
 		return true
 	}
-	if errno == int32(ENOSPC) && kind != sim.FileWrite && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {
+	if errno == int32(ENOSPC) && kind != sim.FileWrite && kind != sim.FileAppend && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {
 		return true
 	}
 	if (errno == int32(EIO) || errno == int32(ENOENT)) && r.freedUnder(pr, op) {
@@ -246,10 +247,11 @@ func (r *fsRun) freedUnder(pr *runProc, op sim.Op) bool {
 	})
 }
 
-// closeToOpen checks the history for close-to-open, but in the truncate run, whose ghost checks
-// it, and names a read that breaks it with the close it was held to.
+// closeToOpen checks the history for close-to-open, but in the mixed run, which checks it per
+// range, and the truncate run, whose ghost checks it, and names a read that breaks it with the
+// close it was held to.
 func (r *fsRun) closeToOpen() error {
-	if r.truncating {
+	if r.truncating || r.mix != nil {
 		return nil
 	}
 	ops, at := r.reopened(r.unfaulted())
@@ -282,7 +284,7 @@ func (r *fsRun) ownWrites() error {
 		ino, off, end, id uint64
 		invoke, complete  core.Tick
 	}
-	writes := make([][]wrote, clientNodes)
+	writes := make([][]wrote, len(r.ds))
 	for i, op := range ops {
 		k, ino := r.nodeOf[op.Client], op.Input[0]>>8
 		switch op.Input[0] & 0xff {
