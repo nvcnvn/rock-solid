@@ -1,0 +1,134 @@
+package fsclient
+
+import (
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// Two nodes append in turn under a flock, as `flock log -c 'echo >> log'` does: each record lands
+// past the other's, as under an fcntl lock, the second of a hold's two too.
+func TestAppendsUnderAFlockFromTwoNodesLandInTurn(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	appendAt := func(h *mount, fh, owner, kernelSize uint64, recs ...string) {
+		h.t.Helper()
+		h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, owner, 0, wholeFile, fuseproto.LockWrite, true)))
+		for _, rec := range recs {
+			h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Offset: kernelSize, Size: uint32(len(rec)), Data: []byte(rec), Flags: openAppend}))
+			kernelSize += uint64(len(rec))
+		}
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, owner, 0, wholeFile, fuseproto.LockUnlock, true)))
+		h.settle()
+	}
+	appendAt(h, fh, 1, 0, "aaaa")
+	appendAt(b, bfh, 2, 0, "bbbb")
+	appendAt(h, fh, 1, 4, "cccc", "dddd")
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, true)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))
+	if got := h.read(ino, fh, 0, 64); string(got) != "aaaabbbbccccdddd" {
+		t.Fatalf("the log reads %q, want each append past the last", got)
+	}
+}
+
+// A key found by a rescan after a lost Lock answer drops the kernel's attributes of the file, so
+// a plain read under the lock fetches them, not only an O_APPEND write.
+func TestAKeyFoundByARescanDropsTheKernelsAttributes(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "db")
+	h.held, h.replies = true, nil
+	l := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false))
+	for len(h.sent) == 0 {
+		rd := h.reads[0]
+		h.reads = h.reads[1:]
+		h.answerRead(rd)
+		h.serve()
+	}
+	s := h.sent[0]
+	h.sent = h.sent[1:]
+	h.apply(s.Txn)
+	h.answerTxn(s)
+	h.held = false
+	h.serve()
+	h.ok(l)
+	if !h.invalidated(ino) {
+		t.Fatal("a key found by a rescan after a lost Lock answer kept the kernel's attributes of the file")
+	}
+}
+
+// An unlock whose commit waits behind another request holding the file's node, another process's
+// extending WRITE whose alloc_end raise is in flight, sends no lock Txn before that commit.
+func TestAnUnlockWhoseCommitQueuesBehindTheNodeWaits(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("bbbb"), Flags: openAppend}))
+	h.held = true
+	w := h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Offset: 8 * core.ChunkSize, Size: 4, Data: []byte("zzzz"), PID: 3})
+	if len(h.sent) == 0 {
+		t.Fatal("the extending write sent no raise Txn")
+	}
+	u := h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	for _, s := range h.sent {
+		for _, op := range s.Txn.Ops {
+			var k meta.Key
+			if meta.DecodeKey(op.Key, &k) == nil && k.Tag == meta.InodeLock {
+				t.Fatalf("the unlock sent a lock Txn %+v while its commit waited behind the node", *s.Txn)
+			}
+		}
+	}
+	h.held = false
+	for len(h.sent) > 0 {
+		s := h.sent[0]
+		h.sent = h.sent[1:]
+		h.answerTxn(s)
+		h.serve()
+	}
+	for len(h.chunks) > 0 {
+		c := h.chunks[0]
+		h.chunks = h.chunks[1:]
+		h.answerChunk(c)
+		h.serve()
+	}
+	h.settle()
+	h.ok(w)
+	h.ok(u)
+}
+
+// An unlock waiting for its commit, which waits on the file's purge entry, is answered once the
+// mount moves to a new session meanwhile, whatever that commit does: it never waits for good.
+func TestAnUnlockWaitingOnItsCommitIsAnsweredAcrossANewSession(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("bbbb"), Flags: openAppend}))
+	h.changedElsewhere(ino)
+	h.held = true
+	u := h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	if h.replied(u) || len(h.reads) == 0 {
+		t.Fatalf("the unlock was answered %v before its commit's purge read %d", h.replied(u), len(h.reads))
+	}
+	h.m.SetSession(9, &h.out)
+	h.held = false
+	h.serve()
+	for len(h.reads)+len(h.sent) > 0 {
+		if len(h.sent) > 0 {
+			s := h.sent[0]
+			h.sent = h.sent[1:]
+			h.answerTxn(s)
+		} else {
+			rd := h.reads[0]
+			h.reads = h.reads[1:]
+			h.answerRead(rd)
+		}
+		h.serve()
+	}
+	h.settle()
+	if !h.replied(u) {
+		t.Fatal("the unlock waits for good behind a commit the new session ended")
+	}
+}
