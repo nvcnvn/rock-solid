@@ -138,8 +138,9 @@ CONSTANTS
                         \* configuration holds it
     AskLeaderNode,      \* a follower that hears nothing from the leader it supports asks the
                         \* leader's node, and stops supporting it once it deleted its state
-    HaltedGone,         \* the node of a halted replica that no longer leads answers an ask about
-                        \* it as gone (FALSE: only once the replica learned its removal)
+    NotLeadingGone,     \* the node of a replica that does not lead answers an ask about a term up
+                        \* to its own as gone, as it can lead none of them again (FALSE: only once
+                        \* the replica learned its removal, or while it leads with its disk hung)
     RemovedStopsLease,  \* a leader serves no lease read once it applied its own removal
     TransferEndsLease,  \* a leader that hands its leadership on serves no lease read from then on
                         \* (FALSE: it counts its followers' support until it hears the next term)
@@ -295,7 +296,7 @@ Crashable == Replicas
 \* The replicas whose node an operator put in maintenance: none, unless a configuration names
 \* some (Maintained <- KeptAlone).
 Maintained == {}
-\* Leaders whose disk hangs, in all, counted among the dead: none, unless a configuration names
+\* Replicas whose disk hangs, in all, counted among the dead: none, unless a configuration names
 \* one (Hangs <- One). HungGone: the node of a hung leader answers an ask about it as gone
 \* (HungGone <- Silent: it answers as for any running leader). HungEndsLease: a hung leader
 \* serves no lease read (HungEndsLease <- Keeps: it counts the support it had). All are
@@ -852,12 +853,13 @@ Notice(r, p) ==
 \* A follower that heard nothing from the leader it supports for an election timeout asks
 \* the leader's node, as a replica asks its peers whether it is still a member. Once the
 \* leader's replica learned its removal, which it does only once the removal committed, the
-\* node answers that the replica left the group, as it does for a halted replica that no
-\* longer leads, and the follower stops supporting it, as it does for a hung leader (Hang).
+\* node answers that the replica left the group, as it does for a replica that no longer leads,
+\* halted, hung or neither, while its term is at or past the follower's, and the follower stops
+\* supporting it, as it does for a leader whose disk hung (Hang).
 AskLeader(r, l) ==
     /\ AskLeaderNode /\ Live(r) /\ support[r] = {l}
-    /\ \/ up[l] /\ (out[l] \/ (HaltedGone /\ Halted(l) /\ ~leader[l]))
-       \/ HungGone /\ Hung(l)
+    /\ \/ up[l] /\ (out[l] \/ (NotLeadingGone /\ ~leader[l] /\ term[r] <= term[l]))
+       \/ HungGone /\ Hung(l) /\ leader[l]
     /\ support' = [support EXCEPT ![r] = {}]
     /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes, resets,
                    elected, chosen, early, fort, hsCommit, synced, haltAt, out, dead, reported, heard, lost, nolog, ask>>
@@ -934,18 +936,24 @@ Die(r) ==
     /\ dead' = dead \cup {r}
     /\ UNCHANGED <<log, commit, crashes, resets>>
 
-\* A leader's disk hangs while its node runs: no round of it is durable again, so it takes no
-\* step and sends no heartbeat, but it still leads its term, counting its followers' support,
-\* and its node renews their grants, so they keep supporting it. Once its round is overdue it
-\* ends its lease for the term (HungEndsLease), here at once, as none of its steps can come
-\* between. It stays hung: a disk that comes back finds a leader whose lease ended for the
-\* term, which it leaves and campaigns, as after an aborted transfer, whose safety the epoch
-\* model's ci-transfer checks.
+\* A replica's disk hangs while its node runs: no round of it is durable again, so it takes no
+\* step, sends no heartbeat and casts no vote, and its node renews its grants. A leader may step
+\* down as it hangs, on a vote of a later term or the loss of its quorum's support, whose round
+\* never lands: its followers keep supporting it, as their grants to its node hold. A leader that
+\* hangs still leading its term counts its followers' support; once its round is overdue it ends
+\* its lease for the term (HungEndsLease), here at once, as none of its steps can come between.
+\* It stays hung: a disk that comes back finds a leader whose lease ended for the term, which it
+\* leaves and campaigns, as after an aborted transfer, whose safety the epoch model's ci-transfer
+\* checks.
 Hang(r) ==
-    /\ Leads(r) /\ Cardinality(dead) < Hangs
+    /\ Live(r) /\ Cardinality(dead) < Hangs
     /\ dead' = dead \cup {r}
-    /\ UNCHANGED <<term, leader, log, commit, applied, match, hbCommit, up, gone, crashes, resets,
-                   elected, chosen, early, support, fort, hsCommit, synced, haltAt, out, reported, heard,
+    /\ \/ UNCHANGED <<leader, fort>>
+       \/ /\ leader[r]
+          /\ leader' = [leader EXCEPT ![r] = FALSE]
+          /\ fort' = [fort EXCEPT ![r] = {}]
+    /\ UNCHANGED <<term, log, commit, applied, match, hbCommit, up, gone, crashes, resets,
+                   elected, chosen, early, support, hsCommit, synced, haltAt, out, reported, heard,
                    lost, nolog, ask>>
 
 \* r's log is lost: its node stops, with no log to start from.
@@ -1137,7 +1145,7 @@ Spec == Init /\ [][Next]_vars
 \* an election timeout, and a candidate wins every vote it can. Only a leader crashes,
 \* and it restarts, only a leader halts, any replica may die, and only a follower the plan
 \* drops loses its log, once the first voters all run, as the voter a replacement is for, and
-\* only a leader's disk hangs. No
+\* any replica's disk may hang. No
 \* replica learns its removal but by applying it. Every step but crashes, halts, deaths, hangs,
 \* losses, failed hand-offs, fortification and deletions is weakly fair, and elections stop at
 \* MaxTerm.
