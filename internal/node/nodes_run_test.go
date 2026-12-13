@@ -778,7 +778,7 @@ func (r *nodesRun) restored() error {
 
 // checkReplicas records the first running replica on an up node that reports to a voter other
 // than its node's, holds an epoch or session version older than those committed when the run
-// settled, or whose disk is not up at the leader, unless flap damping holds it down there.
+// settled, or whose disk is not up at the leader, unless the leader holds it down by design (heldDown).
 func (r *nodesRun) checkReplicas() {
 	l := r.leader()
 	if l < 0 {
@@ -807,17 +807,18 @@ func (r *nodesRun) checkReplicas() {
 				r.currentErr = fmt.Errorf("at %d device %#x holds epoch %d and session version %d, below the %d and %d committed", now, dl.Cfg.Device, e, v, r.epoch, r.sessions)
 			}
 			i := slices.IndexFunc(disks, func(de meta.DiskEntry) bool { return de.Log == d.log })
-			if (i < 0 || !disks[i].Up && !damped(det, disks[i].ID)) && r.upErr == nil {
+			if (i < 0 || !disks[i].Up && !heldDown(det, disks[i].ID)) && r.upErr == nil {
 				r.upErr = fmt.Errorf("at %d device %#x's disk, log %#x, whose replica runs, is down at voter %d: %+v", now, dl.Cfg.Device, d.log, l, disks)
 			}
 		}
 	}
 }
 
-// damped reports whether det's flap damping holds disk id down.
-func damped(det *chunkstore.Detector, id uint32) bool {
+// heldDown reports whether det holds disk id down past the run's checks by design: flap damping for flap_window, or,
+// for a disk an earlier leader had down whose heartbeats this leader hears normal, the slow_disk_window they count down.
+func heldDown(det *chunkstore.Detector, id uint32) bool {
 	st, down := det.Down(id)
-	return down && st.Damped
+	return down && (st.Damped || st.Inherited && st.Normal)
 }
 
 // runNodes runs the nodes run at seed with plants p.
