@@ -74,9 +74,10 @@ type fuzzReq struct {
 // the table, an incarnation older than its hello's or an older table's interval, and client
 // frames of the wire decoder's corpus mutated until they no longer decode. It sends a legal write
 // or read unanswered for abandonAfter again, and stops mid-protocol at stop, its requests
-// unanswered. calls are its legal writes and reads, each answered by the run's end if sent before
-// quiet, when the run stops drawing faults; the others are illegal, judged by invIllegal whether
-// answered or not.
+// unanswered: 8 s after quiet, when the run stops drawing faults, so that a run whose faults left
+// no lease or interval standing long enough to serve a read still meets a settled cluster. calls
+// are its legal writes and reads, each answered by the run's end if sent before its faults
+// stopped; the others are illegal, judged by invIllegal whether answered or not.
 type fuzzer struct {
 	t       *testing.T
 	r       *readRun
@@ -100,7 +101,7 @@ type fuzzer struct {
 func newFuzzer(t *testing.T, r *readRun) *fuzzer {
 	c := r.d.rcluster
 	quiet := c.s.Time() + 30_000_000
-	fz := &fuzzer{t: t, r: r, rng: r.rng.Fork(), reqs: map[core.RequestID]*fuzzReq{}, quiet: quiet, stop: c.s.Time() + 25_000_000, id: fuzzIDs}
+	fz := &fuzzer{t: t, r: r, rng: r.rng.Fork(), reqs: map[core.RequestID]*fuzzReq{}, quiet: quiet, stop: quiet + 8_000_000, id: fuzzIDs}
 	for _, w := range wireCases() {
 		if b := encodeMsg(w.msg); len(b) <= core.MaxInlineMsg && slices.Contains([]Kind{KindHello, KindWrite, KindPunch, KindRead}, Kind(b[1])) {
 			fz.corpus = append(fz.corpus, b)
