@@ -40,3 +40,22 @@ func TestACheckpointsTreeHoldsNoDecisionItsReplayAppliesAgain(t *testing.T) {
 		t.Fatalf("at replay point 30 the tree holds interval %d's decision, want 9", got)
 	}
 }
+
+// BenchmarkDecidedHeldBack looks up a PG's decision with 1,000 decisions held back from the tree, as after a restart
+// whose checkpoint's replay point lies before them.
+func BenchmarkDecidedHeldBack(b *testing.B) {
+	x := newIndex(b)
+	const pgs = 1 << 16
+	for pg := uint32(0); pg < 1000; pg++ {
+		e := disklog.DecisionEntry(testPool, pg*7, pgs, 5)
+		if err := x.Apply(&disklog.Event{Kind: disklog.Replayed, LSN: uint64(pg) + 1, Entries: []disklog.Entry{e}, Payloads: []uint64{0}}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if x.Decided(testPool, 999*7, pgs) != 5 {
+			b.Fatal("decision lost")
+		}
+	}
+}

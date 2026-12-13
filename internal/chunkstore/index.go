@@ -184,7 +184,7 @@ type Index struct {
 	// imaged is the image entries the last decision marker applied, which replay settles by as by a listing.
 	imaged []ChunkVersion
 	// later is the decisions applied whose markers the replay point has not passed (Pass).
-	later []laterDecision
+	later laterDecisions
 	// writers is the writer entries applied whose versions' last entries are not yet: a version's
 	// entries follow its writer entry in log order, so a later entry of the chunk resolves it.
 	writers []disklog.Entry

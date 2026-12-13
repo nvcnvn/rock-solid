@@ -16,6 +16,14 @@ type laterDecision struct {
 	lsn      uint64
 }
 
+// laterDecisions is the decisions the index applied whose markers the replay point has not passed, in log order, and the
+// newest interval of each decision key among those it ever held: one that passed went into the tree, which keeps the
+// newest, so the tree and newest together give a key's decision without a scan.
+type laterDecisions struct {
+	list   []laterDecision
+	newest map[string]uint32
+}
+
 func (x *Index) decisionKey(pool core.PoolID, pg, pgs uint32) []byte {
 	x.key = binary.BigEndian.AppendUint32(x.key[:0], uint32(DecisionPool))
 	x.key = binary.BigEndian.AppendUint32(x.key, uint32(pool))
@@ -33,13 +41,17 @@ func (x *Index) noteDecision(pool core.PoolID, pg, pgs, interval uint32, lsn uin
 	if x.decidedAt(k) >= interval {
 		return
 	}
-	x.later = append(x.later, laterDecision{key: bytes.Clone(k), interval: interval, lsn: lsn})
+	x.later.list = append(x.later.list, laterDecision{key: bytes.Clone(k), interval: interval, lsn: lsn})
+	if x.later.newest == nil {
+		x.later.newest = make(map[string]uint32)
+	}
+	x.later.newest[string(k)] = interval
 }
 
 // Pass puts into the tree each decision whose marker lies at or before lsn, the replay point of the checkpoint about
 // to freeze the tree.
 func (x *Index) Pass(lsn uint64) {
-	x.later = slices.DeleteFunc(x.later, func(d laterDecision) bool {
+	x.later.list = slices.DeleteFunc(x.later.list, func(d laterDecision) bool {
 		if d.lsn > lsn {
 			return false
 		}
@@ -53,14 +65,9 @@ func (x *Index) Pass(lsn uint64) {
 
 // decidedAt is the newest interval decided under decision key k, in the tree or waiting for it.
 func (x *Index) decidedAt(k []byte) uint32 {
-	var newest uint32
+	newest := x.later.newest[string(k)]
 	if v, ok := x.tree.Get(k); ok {
-		newest = binary.LittleEndian.Uint32(v)
-	}
-	for _, d := range x.later {
-		if bytes.Equal(d.key, k) {
-			newest = max(newest, d.interval)
-		}
+		newest = max(newest, binary.LittleEndian.Uint32(v))
 	}
 	return newest
 }
@@ -90,7 +97,7 @@ func (x *Index) DecidedPGCount(pool core.PoolID) uint32 {
 		}
 		n = max(n, 1<<k[8])
 	}
-	for _, d := range x.later {
+	for _, d := range x.later.list {
 		if bytes.HasPrefix(d.key, x.lo) {
 			n = max(n, 1<<d.key[8])
 		}
