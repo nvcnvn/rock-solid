@@ -2,10 +2,11 @@
 // one line per range of seeds swept, on the branch sweep-ledger. Range k is seeds k*n to k*n+n-1 of
 // every seeded test, n its count in scripts/seeds.sh (SEEDS_RANGE=k); range 0 is the gate's.
 //
-//	sweep next [-night] [-commit sha] [-known test,...] ledger.tsv
+//	sweep next [-night] [-fresh] [-commit sha] [-known test,...] ledger.tsv
 //	                                        the range to sweep at commit in the hosted or night lane: the
 //	                                        lowest one failed or cut short and not swept at commit, whose
-//	                                        failing tests no open issue tracks (known), else a fresh one
+//	                                        failing tests no open issue tracks (known), else (or with
+//	                                        -fresh) one drawn at random from the lane's band
 //	sweep next -fleet -cores n [-minutes m] [-busy range:units,...] ledger.tsv
 //	                                        the fleet lane's next chunk for n cores and about m minutes:
 //	                                        "<range> <units> <SEEDS_RANGE> <SHARD> <SHARDS>"
@@ -34,6 +35,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -135,23 +137,27 @@ func lane(rng int) int {
 	return 0
 }
 
-// next is the lane's lowest range that no row settles and none swept at commit, else one past every
-// range its rows hold; never 0, the gate's. A row settles its range when it passed, or every part
-// finished and an open issue tracks every test it failed on (known): swept again, it would fail there
-// again. A seed replays the same run until its package or a dependency changes, so a range is never
-// swept twice at one commit.
-func next(rows []row, night bool, commit string, known map[string]bool) int {
-	base := 1
+// drawRange draws a fresh range: each lane's next fresh range is a random one of its band, never one a
+// row holds, so two lanes or two runs racing on a stale ledger rarely pick the same seeds.
+var drawRange = rand.IntN
+
+// next is the lane's lowest range that a row holds but none settles and none swept at commit, else a
+// fresh draw from its band (hosted 1 to 2^20, night 2^20 to 2^30) that no row holds; with fresh, always
+// a draw. A row settles its range when it passed, or every part finished and an open issue tracks every
+// test it failed on (known): swept again, it would fail there again. A seed replays the same run until
+// its package or a dependency changes, so a range is never swept twice at one commit.
+func next(rows []row, night, fresh bool, commit string, known map[string]bool) int {
+	base, end := 1, nightBase
 	if night {
-		base = nightBase
+		base, end = nightBase, fleetBase
 	}
-	k := base
+	held := map[int]bool{}
 	settled := map[int]bool{}
 	for _, r := range rows {
-		if lane(r.rng) != lane(base) || r.rng < base {
+		if r.rng < base || r.rng >= end {
 			continue
 		}
-		k = max(k, r.rng+1)
+		held[r.rng] = true
 		if r.result == "ok" || r.commit == commit || r.result == "fail" && !slices.ContainsFunc(r.failures, func(f string) bool {
 			t, _, _ := strings.Cut(f, "@")
 			return !known[t]
@@ -159,12 +165,18 @@ func next(rows []row, night bool, commit string, known map[string]bool) int {
 			settled[r.rng] = true
 		}
 	}
-	for rng := base; rng < k; rng++ {
-		if !settled[rng] {
-			return rng
+	if !fresh {
+		for _, rng := range slices.Sorted(maps.Keys(held)) {
+			if !settled[rng] {
+				return rng
+			}
 		}
 	}
-	return k
+	for {
+		if k := base + drawRange(end-base); !held[k] {
+			return k
+		}
+	}
 }
 
 // finished reports whether every part of a row's run ended and named what failed: a part that died
@@ -237,10 +249,15 @@ func fleetWidth(unitMin float64, cores int, minutes float64) int {
 	return w
 }
 
+// fleetRanges is how many seeds ranges the fleet lane draws from, so its rows' ranges, fleetBase plus a
+// unit, stay below the regression lane's.
+const fleetRanges = 1 << 24
+
 // fleetNext is the fleet lane's first aligned block of w units that no row and no running chunk (busy,
-// as range and units) holds, so the next chunk as wide refills a chunk killed early, and narrower ones
-// fill the units wider ones left between them. An aligned block of a power of two is one part of
-// seeds.sh's SHARDS.
+// as range and units) holds, in a seeds range it has started, so the next chunk as wide refills a chunk
+// killed early, and narrower ones fill the units wider ones left between them; else the first block of
+// a seeds range drawn at random among those it has not started. An aligned block of a power of two is
+// one part of seeds.sh's SHARDS.
 func fleetNext(rows []row, busy [][2]int, w int) int {
 	taken := map[int]bool{}
 	mark := func(rng, n int) {
@@ -256,6 +273,10 @@ func fleetNext(rows []row, busy [][2]int, w int) int {
 	for _, b := range busy {
 		mark(b[0], b[1])
 	}
+	started := map[int]bool{}
+	for u := range taken {
+		started[u/fleetUnits] = true
+	}
 	free := func(u, n int) bool {
 		for i := u; i < u+n; i++ {
 			if taken[i] {
@@ -264,9 +285,16 @@ func fleetNext(rows []row, busy [][2]int, w int) int {
 		}
 		return true
 	}
-	for u := 0; ; u += w {
-		if free(u, w) {
-			return fleetBase + u
+	for _, k := range slices.Sorted(maps.Keys(started)) {
+		for u := k * fleetUnits; u < (k+1)*fleetUnits; u += w {
+			if free(u, w) {
+				return fleetBase + u
+			}
+		}
+	}
+	for {
+		if k := drawRange(fleetRanges); !started[k] {
+			return fleetBase + k*fleetUnits
 		}
 	}
 }
@@ -625,11 +653,12 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		minutes := fl.Float64("minutes", 15, "the fleet chunk's minutes")
 		busyArg := fl.String("busy", "", "the fleet's running chunks, range:units,...")
 		regressLane := fl.Bool("main", false, "the regression lane")
+		fresh := fl.Bool("fresh", false, "a fresh draw of the lane's band, no range swept before")
 		if err := fl.Parse(args[1:]); err != nil {
 			return err
 		}
 		if fl.NArg() != 1 || *night && *fleet || *fleet && *cores < 1 || *regressLane && (*night || *fleet) {
-			return errors.New("usage: sweep next [-night] [-commit sha] [-known test,...] ledger.tsv, sweep next -main ledger.tsv, or sweep next -fleet -cores n [-minutes m] [-busy range:units,...] ledger.tsv")
+			return errors.New("usage: sweep next [-night] [-fresh] [-commit sha] [-known test,...] ledger.tsv, sweep next -main ledger.tsv, or sweep next -fleet -cores n [-minutes m] [-busy range:units,...] ledger.tsv")
 		}
 		rows, err := loadLedger(fl.Arg(0))
 		if err != nil {
@@ -644,7 +673,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			for _, t := range strings.Split(*known, ",") {
 				knownTests[t] = t != ""
 			}
-			fmt.Fprintln(stdout, next(rows, *night, *commit, knownTests))
+			fmt.Fprintln(stdout, next(rows, *night, *fresh, *commit, knownTests))
 			return nil
 		}
 		var busy [][2]int

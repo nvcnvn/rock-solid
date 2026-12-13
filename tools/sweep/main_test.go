@@ -30,8 +30,20 @@ func writePart(t *testing.T, dir, log, meta, status string, replayed ...string) 
 	return dir
 }
 
+// draws counts the draws of one sweep next: the tests draw 0, 1, 2... each time, so a lane's fresh range is
+// the lowest of its band no row holds.
+var draws int
+
+func init() {
+	drawRange = func(int) int {
+		draws++
+		return draws - 1
+	}
+}
+
 func sweep(t *testing.T, args ...string) string {
 	t.Helper()
+	draws = 0
 	var out bytes.Buffer
 	if err := run(args, nil, &out); err != nil {
 		t.Fatalf("sweep %v: %v", args, err)
@@ -451,5 +463,52 @@ func TestAGatesRegressionRangeIsTheLastMainPassed(t *testing.T) {
 	}
 	if got := sweep(t, "next", "-commit", "bbb", ledger); got != "1\n" {
 		t.Fatalf("the regression lane's rows moved the hosted lane's next to %q", got)
+	}
+}
+
+// A lane's fresh range is drawn at random from its band and redrawn while a row holds it, so two runs
+// never sweep one; a range a row holds and nothing settles is swept again before any draw, and -fresh
+// skips that. The fleet draws a seeds range it has not started once those it started are full.
+func TestFreshRangesAreDrawnAtRandomWithinTheirBand(t *testing.T) {
+	defer func(d func(int) int) { drawRange = d }(drawRange)
+	var seq []int
+	drawRange = func(n int) int {
+		k := seq[0]
+		seq = seq[1:]
+		if k >= n {
+			t.Fatalf("drew %d from a band of %d", k, n)
+		}
+		return k
+	}
+	ledger := filepath.Join(t.TempDir(), "ledger.tsv")
+	rows := "2026-12-13T00:00:00Z\taaa\t700\t100\t6\t1.0\tok\t-\n2026-12-13T00:00:00Z\taaa\t9\t100\t6\t1.0\tincomplete\t-\n"
+	if err := os.WriteFile(ledger, []byte(rows), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args []string
+		seq  []int
+		want int
+	}{
+		{[]string{"next", "-commit", "bbb", ledger}, nil, 9},
+		{[]string{"next", "-commit", "aaa", ledger}, []int{699, 8, 41}, 42},
+		{[]string{"next", "-fresh", "-commit", "bbb", ledger}, []int{8, 77}, 78},
+		{[]string{"next", "-night", "-commit", "bbb", ledger}, []int{5}, nightBase + 5},
+	} {
+		seq = c.seq
+		var out bytes.Buffer
+		if err := run(c.args, nil, &out); err != nil || out.String() != fmt.Sprintf("%d\n", c.want) || len(seq) > 0 {
+			t.Fatalf("sweep %v drawing %v printed %q (%v), not %d", c.args, c.seq, out.String(), err, c.want)
+		}
+	}
+	full := fmt.Sprintf("2026-12-13T00:00:00Z\taaa\t%d\t100\t%d\t1.0\tok\t-\n", fleetBase+3*fleetUnits, fleetUnits)
+	if err := os.WriteFile(ledger, []byte(full), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seq = []int{3, fleetRanges - 1}
+	var out bytes.Buffer
+	if err := run([]string{"next", "-fleet", "-cores", "1", ledger}, nil, &out); err != nil ||
+		!strings.HasPrefix(out.String(), fmt.Sprintf("%d ", fleetBase+(fleetRanges-1)*fleetUnits)) {
+		t.Fatalf("with seeds range 3 full the fleet's chunk is %q (%v), not the first of range %d", out.String(), err, fleetRanges-1)
 	}
 }
