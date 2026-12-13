@@ -55,6 +55,9 @@ type node struct {
 	xUntil core.Tick
 	xall   bool
 	wb     wbuf
+	// appendFetch is set when the node takes a lock key of the file: its next O_APPEND WRITE reads
+	// the attributes first.
+	appendFetch bool
 }
 
 type handle struct {

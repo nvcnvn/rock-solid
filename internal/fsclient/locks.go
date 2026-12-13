@@ -433,6 +433,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		}
 		if fl.key == 0 && !m.plant.lockKeepsAttrs {
 			out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, -1, 0)
+			m.node(o.req.NodeID).appendFetch = true
 		}
 		fl.key, fl.foreign = o.lmode, false
 		m.granted(o, fl, out)
