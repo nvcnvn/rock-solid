@@ -53,6 +53,47 @@
     "disks": {
       "items": {
         "properties": {
+          "admission": {
+            "properties": {
+              "carry_blocks": {
+                "type": "number"
+              },
+              "charging": {
+                "type": "boolean"
+              },
+              "held_chunks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "measured": {
+                "type": "boolean"
+              },
+              "rate_blocks_per_s": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "share_percent": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "tokens_blocks": {
+                "type": "number"
+              },
+              "window_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "window_freed_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "window_spent_blocks": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "blocks": {
             "minimum": 0,
             "type": "integer"
