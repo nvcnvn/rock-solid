@@ -455,6 +455,7 @@
     "running": true,
     "stalled_us": 0
    },
+   "slowest_round_us": 1000,
    "term": 1,
    "voters": [
     1,

@@ -687,7 +687,8 @@ func lapseRun(t *testing.T, seed uint64, p purgePlants) error {
 }
 
 // A storage node's facts say, for the filesystem group it leads, that its purger runs and holds nothing
-// once the entries are purged; a replica that does not lead reports none.
+// once the entries are purged; a replica that does not lead reports none. Every replica reports its
+// disk's slowest round lately and its hang threshold.
 func TestTheLeadersFactsSayItsPurgerRuns(t *testing.T) {
 	r := newPurgeRun(t, 0, purgePlants{})
 	if err := r.prepare(); err != nil {
@@ -710,6 +711,9 @@ func TestTheLeadersFactsSayItsPurgerRuns(t *testing.T) {
 			var f ops.Facts
 			dm.dl.D.Facts(&ctx, &f)
 			for _, rep := range f.Replicas {
+				if rep.Group == fsGroup && (rep.SlowestRoundUs == 0 || rep.HungAfterUs < 1_000_000) {
+					t.Errorf("replica %d of group %d reports no round time or hang threshold: slowest %d us, hung after %d us", rep.ID, rep.Group, rep.SlowestRoundUs, rep.HungAfterUs)
+				}
 				switch {
 				case rep.Group != fsGroup:
 				case rep.Leader == rep.ID && dm == lead:

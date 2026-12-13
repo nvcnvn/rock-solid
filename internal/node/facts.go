@@ -163,6 +163,9 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		if sh := d.running(i); sh != nil {
 			f.Replicas = replicaFacts(ctx, sh, d.cfg.Loop, d.halts, f.Replicas)
 			f.Replicas[len(f.Replicas)-1].NamingRetries = a.NamingRetries()
+			if lg := d.cfg.Rounds.Log(); lg != nil {
+				f.Replicas[len(f.Replicas)-1].SlowestRoundUs = lg.SlowestRound(ctx.Now, ctx.Stood)
+			}
 			if r := &f.Replicas[len(f.Replicas)-1]; r.Leader == r.ID {
 				p := ops.PurgeFacts{HasTable: d.rep != nil && d.rep.Table().Epoch != 0}
 				if !p.HasTable {

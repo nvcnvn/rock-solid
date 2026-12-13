@@ -236,7 +236,11 @@ func (v *view) groups() []GroupStatus {
 			s.Text += fmt.Sprintf("; %d not started, its disk short of room for the round that names it", naming)
 		}
 		if read > 0 && s.Leader == 0 {
-			s.noLeader(v.in.leaderless(g.Group))
+			since := v.in.leaderless(g.Group)
+			s.noLeader(since)
+			if slow := v.slowReplica(g); since > Failover && !s.NoMajority && slow != "" {
+				s.Text += "; " + slow
+			}
 		}
 		s.Text += hangNear(lead)
 		// A voter at term 0 with nothing committed is one no leader reached, so the group's
@@ -482,25 +486,59 @@ func (v *view) controlGroup() GroupStatus {
 	return s
 }
 
+// slowest is the replica read, of those match takes, whose disk took longest to make a round of its
+// log durable lately, past SlowRound, and its node's facts; nil for none.
+func (v *view) slowest(match func(f *Facts, r *Replica) bool) (*Facts, *Replica) {
+	var sf *Facts
+	var sr *Replica
+	for _, f := range v.read {
+		for i := range f.Replicas {
+			if r := &f.Replicas[i]; match(f, r) && us(r.SlowestRoundUs) > SlowRound && (sr == nil || r.SlowestRoundUs > sr.SlowestRoundUs) {
+				sf, sr = f, r
+			}
+		}
+	}
+	return sf, sr
+}
+
+// slowTook says that a replica's disk took as long as its slowest round lately, on disk.
+func slowTook(who string, r *Replica, disk string) string {
+	return fmt.Sprintf("%s took %s to make a round durable on %s within the last minute or two, and a takeover waits for such rounds in turn",
+		who, us(r.SlowestRoundUs).Round(time.Millisecond), disk)
+}
+
 // slowVoter names the control-plane voter read whose disk took longest to make a round of its log
 // durable lately, past SlowRound, and its disk file; "" for none.
 func (v *view) slowVoter() string {
-	var slow *Facts
-	for _, f := range v.read {
-		if slices.Contains(f.Node.Roles, "control-plane") && len(f.Replicas) > 0 && us(f.Replicas[0].SlowestRoundUs) > SlowRound &&
-			(slow == nil || f.Replicas[0].SlowestRoundUs > slow.Replicas[0].SlowestRoundUs) {
-			slow = f
-		}
-	}
-	if slow == nil {
+	f, r := v.slowest(func(f *Facts, _ *Replica) bool { return slices.Contains(f.Node.Roles, "control-plane") })
+	if r == nil {
 		return ""
 	}
 	disk := "its disk"
-	if i := slices.IndexFunc(slow.Node.Flags, func(fl Flag) bool { return fl.Name == "disk" }); i >= 0 {
-		disk = "its disk file " + slow.Node.Flags[i].Value
+	if i := slices.IndexFunc(f.Node.Flags, func(fl Flag) bool { return fl.Name == "disk" }); i >= 0 {
+		disk = "its disk file " + f.Node.Flags[i].Value
 	}
-	return fmt.Sprintf("%s's control-plane voter took %s to make a round durable on %s within the last minute or two, and a takeover waits for such rounds in turn",
-		NodeName(slow.Node.ID), us(slow.Replicas[0].SlowestRoundUs).Round(time.Millisecond), disk)
+	return slowTook(NodeName(f.Node.ID)+"'s control-plane voter", r, disk)
+}
+
+// slowReplica names the voter of metadata group g read whose disk took longest to make a round
+// durable lately, past SlowRound, and that disk; "" for none. A voter is a replica some replica of
+// g read applied as one: a learner's own configuration lags its promotion when its disk is slow.
+func (v *view) slowReplica(g Group) string {
+	voter := func(id uint64) bool {
+		return slices.ContainsFunc(v.read, func(f *Facts) bool {
+			return slices.ContainsFunc(f.Replicas, func(r Replica) bool { return r.Group == g.Group && slices.Contains(r.Voters, id) })
+		})
+	}
+	f, r := v.slowest(func(_ *Facts, r *Replica) bool { return r.Group == g.Group && voter(r.ID) })
+	if r == nil {
+		return ""
+	}
+	disk := "its disk"
+	if i := slices.IndexFunc(g.Voters, func(vt Voter) bool { return vt.ID == r.ID }); i >= 0 {
+		disk = fmt.Sprintf("disk %d", g.Voters[i].Disk)
+	}
+	return slowTook(fmt.Sprintf("replica %d on %s", r.ID, NodeName(f.Node.ID)), r, disk)
 }
 
 // hangNear says, after "; ", how long the round in flight of leader lead has waited on its disk

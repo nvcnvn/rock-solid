@@ -760,6 +760,7 @@
    ],
    "leader_lease": false,
    "loop": 2,
+   "slowest_round_us": 1000,
    "term": 1,
    "voters": [
     1,

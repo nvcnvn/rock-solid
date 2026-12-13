@@ -96,3 +96,38 @@ func TestALeaderNearItsHangThresholdShowsInStatus(t *testing.T) {
 		}
 	}
 }
+
+// A metadata group with no leader past a failover names its voter whose disk syncs slowest, with
+// that disk, and names none within the budget, while every voter's rounds are fast, for a
+// control-plane voter's slow disk, without a majority of voters up, or for a learner.
+func TestAMetadataGroupPastItsBudgetNamesTheSlowVoterDisk(t *testing.T) {
+	const named = "replica 2 on node-2 took 2.4s to make a round durable on disk 2"
+	for _, tc := range []struct {
+		for_   time.Duration
+		slowUs core.Tick
+		down   []uint32
+		voters []uint64
+		named  bool
+	}{
+		{Failover + time.Second, 2_400_000, nil, []uint64{1, 2, 3}, true},
+		{2 * time.Second, 2_400_000, nil, []uint64{1, 2, 3}, false},
+		{Failover + time.Second, 100_000, nil, []uint64{1, 2, 3}, false},
+		{Failover + time.Second, 2_400_000, []uint32{1, 3}, []uint64{1, 2, 3}, false},
+		{Failover + time.Second, 2_400_000, nil, []uint64{1, 3}, false},
+	} {
+		c := newCluster(1)
+		for n := uint32(1); n <= 3; n++ {
+			r := &c.node(n).Replicas[0]
+			r.Term, r.Leader, r.SlowestRoundUs, r.Voters = 3, 0, 4_000, tc.voters
+		}
+		for _, d := range tc.down {
+			c.node(10).Ctl.Disks[d-1].Up = false
+		}
+		c.node(2).Replicas[0].SlowestRoundUs = tc.slowUs
+		c.node(10).Replicas[0].SlowestRoundUs = 9_000_000
+		c.leaderless = []Leaderless{{Group: 2, For: tc.for_}}
+		if g := c.status().Groups[1]; strings.Contains(g.Text, named) != tc.named || !tc.named && strings.Contains(g.Text, "durable") {
+			t.Errorf("no leader for %v, slowest round %d us, disks %v down, voters %v: group 2 reads %q", tc.for_, tc.slowUs, tc.down, tc.voters, g.Text)
+		}
+	}
+}
