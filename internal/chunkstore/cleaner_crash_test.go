@@ -364,17 +364,7 @@ func TestBlocksDyingDuringAPassThatFreesNothingWakeTheCleaner(t *testing.T) {
 	cfg := cleanConfig()
 	cfg.Log.Reserve, cfg.CleanFree = 1, -1
 	h := newHarnessOn(t, cfg, cleanGeo)
-	r := core.NewRand(1)
-	for i := range 700 {
-		n := 1 + int(r.Below(48))
-		if r.Below(3) == 0 {
-			n = 1
-		}
-		c := chunk(uint32(10 + r.Below(6)))
-		off := uint32(r.Below(uint64(64-min(n, 63)))) * core.BlockSize
-		h.write(c, off, fill(n*core.BlockSize, byte(i)), 0)
-		h.settle()
-	}
+	smallOverwrites(h, 1)
 }
 
 // With two passes running, the one that finds no victim rests the cleaner while the other still
@@ -387,7 +377,13 @@ func TestASegmentAnotherPassFreesWakesTheCleaner(t *testing.T) {
 	cfg := cleanConfig()
 	cfg.Log.Reserve = 1
 	h := newHarnessOn(t, cfg, cleanGeo)
-	r := core.NewRand(40)
+	smallOverwrites(h, 40)
+}
+
+// smallOverwrites makes 700 writes of 1 to 48 blocks, a third of them single blocks, at random
+// offsets of six chunks on the small disk, waiting for each one's reply.
+func smallOverwrites(h *harness, seed uint64) {
+	r := core.NewRand(seed)
 	for i := range 700 {
 		n := 1 + int(r.Below(48))
 		if r.Below(3) == 0 {
@@ -395,9 +391,24 @@ func TestASegmentAnotherPassFreesWakesTheCleaner(t *testing.T) {
 		}
 		c := chunk(uint32(10 + r.Below(6)))
 		off := uint32(r.Below(uint64(64-min(n, 63)))) * core.BlockSize
-		h.write(c, off, fill(n*core.BlockSize, byte(i)), 0)
-		h.settle()
+		h.settleReply(h.write(c, off, fill(n*core.BlockSize, byte(i)), 0))
 	}
+}
+
+// Overwrites on the small disk keep every store invariant, among them that no write fails with
+// NoSpace while the cleaner has a victim, at each reserve, with and without clean_free, merging
+// or not. Seed s runs configuration s%16 on workload s/16+1, so the first 1,600 seeds run 100
+// workloads on each of the 16.
+func TestOverwritesOnASmallDiskKeepTheCleanersInvariants(t *testing.T) {
+	t.Parallel()
+	seeds.Run(t, 0, 32, func(seed uint64) {
+		cfg := cleanConfig()
+		cfg.Log.Reserve = []uint32{1, 2, 4, 8}[seed%4]
+		cfg.CleanFree = []int{-1, 4}[seed/4%2]
+		h := newHarnessOn(t, cfg, cleanGeo)
+		h.merging = seed/8%2 == 1
+		smallOverwrites(h, seed/16+1)
+	})
 }
 
 // Issue #125, seed 17859 of TestCleanerSurvivesCrashes: at a reserve of one segment, under the
