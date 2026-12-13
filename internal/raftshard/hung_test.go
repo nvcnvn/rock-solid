@@ -140,32 +140,7 @@ func slowRun(t *testing.T, seed uint64, slow [3]core.Tick, dur core.Tick) (float
 	steps, leased, changes, last := 0, 0, 0, 0
 	for el := core.Tick(0); el < dur; el += TickInterval {
 		n.renewAll()
-		n.advance(TickInterval)
-		for k := 0; ; k++ {
-			if k == 1000 {
-				t.Fatal("did not settle")
-			}
-			n.deliver(nil)
-			flushed := false
-			for i, r := range n.r {
-				if r.flush != 0 && start[i] == 0 {
-					start[i] = n.now
-				}
-				if r.flush != 0 && n.now-start[i] >= slow[i] {
-					start[i] = 0
-					n.durable(i)
-					flushed = true
-				}
-			}
-			if !flushed && len(n.inbox) == 0 {
-				break
-			}
-		}
-		for i, r := range n.r {
-			if r.flush != 0 && start[i] == 0 {
-				start[i] = n.now
-			}
-		}
+		n.slowStep(&slow, &start, nil, 0, 1, 2)
 		l := n.leaderOf(0, 1, 2)
 		if el%(100*TickInterval/10) == 0 && l >= 0 {
 			n.call(l, func(ctx *core.Context, out *Output) { _ = n.r[l].s.Propose(ctx, []byte(fmt.Sprint(el)), out) })

@@ -466,12 +466,12 @@ const (
 	// invOneConf is checked with no round in flight, when every snapshot etcd-raft restored has been
 	// handed out, and with one in flight that hands over a configuration change, when none may be restored.
 	invOneConf = "etcd-raft counts votes and quorums in the configuration its replica applied"
-	// newLeaderBound is 15 election timeouts, past the longest wait a run allows once its faults
+	// newLeaderBound is 17 election timeouts, past the longest wait a run allows once its faults
 	// stop: a pause drawn before then holds a leader's node up to 5 s, its followers' grants to it
 	// lapse primary_lease and a heartbeat after its last renewal, they campaign raft_lapse_campaign
-	// later, and two split votes cost an election timeout of up to 2 s each, 14.3 s in all. Over
-	// 2,000 seeds the longest was 7.8 s.
-	newLeaderBound = 15 * ElectionTick * TickInterval
+	// later, a first split vote costs an election timeout of up to 2 s and a second, backed off,
+	// up to 4 s, 16.3 s in all. Over 2,000 seeds the longest was 7.8 s.
+	newLeaderBound = 17 * ElectionTick * TickInterval
 )
 
 func (r *simReplica) sendLease(kind byte, to core.NodeID, id, run uint64, raw core.Tick, support uint64) {

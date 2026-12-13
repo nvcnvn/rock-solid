@@ -28,11 +28,18 @@ const (
 	maxTicks = HeartbeatTick
 	// HungTicks is how long a leader's round may stay in flight, in ticks credited, before the
 	// leader takes its disk for hung: about member_timeout, at which the disk detector calls a disk
-	// stalled, while a healthy round takes milliseconds. A leader doubles it after each hang in a
-	// row, up to maxHungShift times, and starts again from it once a round lands within it: a disk
-	// whose every round runs just over it would otherwise hang each leader it elects.
+	// stalled, while a healthy round takes milliseconds. A replica doubles it after each round in a
+	// row that ran past it, leading or not, up to maxHungShift times, and starts again from it once
+	// a round lands within it: a disk whose every round runs just over it would otherwise hang each
+	// leader it elects, the one it elects next among them.
 	HungTicks    = ElectionTick
 	maxHungShift = 2
+	// maxLostShift caps the election backoff: a replica that knows no leader credits its election
+	// one tick in 2^k, k the campaigns in a row it lost since it last knew one, up to this. A
+	// granting voter answers once its round in flight and then its own are durable, so with rounds
+	// over half an election timeout a candidate whose timeout stayed fixed would give up on every
+	// vote and raise the term, which the voter must write again, and never win.
+	maxLostShift = 3
 	// LapseCampaignMin and LapseCampaignMax bound raft_lapse_campaign, how long after its fortification ends with its grant a follower campaigns.
 	LapseCampaignMin core.Tick = 150_000
 	LapseCampaignMax core.Tick = 300_000
@@ -103,16 +110,20 @@ type Shard struct {
 	rn    *raft.RawNode
 	base  core.Tick
 	armed core.Tick
-	// rounds counts the rounds taken, round is the one in flight or 0, rd its Ready, with the hard state the round writes, waited the ticks credited while it is in flight, and hangs the rounds in a row it led hung.
+	// rounds counts the rounds taken, round is the one in flight or 0, rd its Ready, with the hard state the round writes, waited the ticks credited while it is in flight, and hangs the rounds in a row that ran past its hang threshold, up to maxHungShift.
 	rounds uint64
 	round  uint64
 	rd     raft.Ready
 	waited core.Tick
 	hangs  int
-	stats  Stats
-	plant  plants
-	rng    *rand.Rand
-	conf   raftpb.ConfState
+	// campaign is the term of this replica's latest campaign since it last knew a leader, or 0, lost the campaigns in a row before it, and slack the ticks credited to its election and not yet stepped.
+	campaign uint64
+	lost     int
+	slack    core.Tick
+	stats    Stats
+	plant    plants
+	rng      *rand.Rand
+	conf     raftpb.ConfState
 	// hold is which of the round's messages its flush sends, hs the newest hard state etcd-raft handed out, which it hands out only once, and timeoutTerm and timeoutFrom the term and sender of a transfer's MsgTimeoutNow that came while a round was in flight, or 0.
 	hold        part
 	hs          raftpb.HardState
@@ -318,8 +329,8 @@ func (s *Shard) Durable(ctx *core.Context, round uint64, out *Output) {
 	if round == 0 || round != s.round {
 		panic(fmt.Sprintf("raftshard: round %d reported durable while round %d is in flight", round, s.round))
 	}
-	if s.hung() {
-		s.hangs++
+	if s.waited >= s.hungAfter() {
+		s.hangs = min(s.hangs+1, maxHungShift)
 	} else if s.waited < HungTicks {
 		s.hangs = 0
 	}
@@ -494,59 +505,6 @@ func (s *Shard) refuses(ctx *core.Context, m *raftpb.Message) bool {
 	}
 	st := s.rn.BasicStatus()
 	return !s.plant.disloyal && s.supports(&st, t) && !(m.Type == raftpb.MsgVote && string(m.Context) == transferContext)
-}
-
-// stopped reports whether the election timer stands still: a follower ticks no election while it supports a leader or its node waits out its restart, and a halted replica ticks only while it leads.
-func (s *Shard) stopped(ctx *core.Context) bool {
-	st := s.rn.BasicStatus()
-	if s.halted {
-		return st.RaftState != raft.StateLeader
-	}
-	if st.RaftState != raft.StateFollower {
-		return false
-	}
-	t := lease.Now(ctx)
-	return s.cfg.Grantor.Waiting(t) || !s.plant.disloyal && s.supports(&st, t)
-}
-
-func (s *Shard) tick(ctx *core.Context, out *Output) {
-	n := (ctx.Now - s.base) / TickInterval
-	s.base += n * TickInterval
-	if n > 0 && s.stopped(ctx) {
-		n = 0
-	}
-	// A replica that does not lead counts no tick while its own round is in flight: a candidate's
-	// votes each wait on its round and then the voter's, so with rounds near a second its election
-	// would time out before they came back, and a group whose every disk is that slow, once without
-	// a leader, would never elect one.
-	if s.round == 0 || s.rn.BasicStatus().RaftState == raft.StateLeader {
-		for range min(n, maxTicks) {
-			s.rn.Tick()
-		}
-	}
-	if s.round != 0 {
-		s.waited += min(n, maxTicks)
-		if s.hung() && !s.plant.hungKeepsLease {
-			s.ended = s.Term()
-		}
-	}
-	s.reportSnapshots(ctx.Now)
-	if s.base+TickInterval != s.armed {
-		s.arm(out)
-	}
-}
-
-// hung reports whether this replica leads with its round in flight for HungTicks, doubled for each
-// earlier hang in a row, its disk hung while its node renews its followers' grants: it ended its
-// lease for the term, asks no follower to fortify it, and answers an ask about it as gone, so its
-// followers elect another leader.
-func (s *Shard) hung() bool {
-	return s.round != 0 && s.waited >= HungTicks<<min(s.hangs, maxHungShift) && s.rn.BasicStatus().RaftState == raft.StateLeader
-}
-
-func (s *Shard) arm(out *Output) {
-	s.armed = s.base + TickInterval
-	out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: s.cfg.Timer, At: s.armed})
 }
 
 func (s *Shard) recv(ctx *core.Context, ev *core.Event, out *Output) {
