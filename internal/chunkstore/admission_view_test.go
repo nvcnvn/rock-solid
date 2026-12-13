@@ -12,7 +12,7 @@ import (
 // off or the cleaner idle, each read leaving the bucket as it was.
 func TestAdmissionViewNamesHeldWritesAndTheWindow(t *testing.T) {
 	t.Parallel()
-	h := slowedStore(t)
+	h := slowedStore(t, 2)
 	h.write(chunk(3), 0, fill(2*core.BlockSize, 'a'), 0)
 	h.write(chunk(4), 0, fill(core.BlockSize, 'b'), 0)
 	h.settle()
