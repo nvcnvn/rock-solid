@@ -230,23 +230,26 @@ echo '+GOMEMLIMIT=${GOMEMLIMIT:-2GiB}' >>"$XDG_CACHE_HOME/seeds.diff"
 SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "a line of seeds.sh off its list" all scripts/seeds.sh
 printf '%s\n' '@@ -3 +3 @@' '+internal/lease TestNotInTheList 5' >"$XDG_CACHE_HOME/seeds.diff"
 SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "an added line that is not the list's" all scripts/seeds.sh
-# A test of a package the change touches, a file in its directory or its testdata, runs a fresh range as well, each of its
-# seeds once; one the change only reaches runs none. The range is 2^31 + the commit's first 12 hex digits mod 2^20.
-# freshplan WHAT SHA RANGE PACKAGES PATH...: the plan's units with a fourth word carry RANGE alone and hold every seed of
-# exactly PACKAGES' tests once.
+# A test of a package the change touches, a file in its directory or its testdata, runs fresh seeds as well: as many as
+# its seconds in seed-times.tsv say take FRESH_SECS (600 s), at least its own count, from the first seed of range 2^31 +
+# the commit's first 12 hex digits mod 2^20, each once; one the change only reaches runs none.
+# freshplan WHAT SHA RANGE PACKAGES PATH...: the plan's units with a fifth word start at RANGE times the test's count and
+# hold every seed of exactly PACKAGES' tests once, as many as the budget says.
 freshplan() {
 	local what=$1 sha=$2 want=$3 pkgs=$4 units got
 	shift 4
 	printf '%s\n' "$@" >"$XDG_CACHE_HOME/changed"
 	units=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r GITHUB_SHA=$sha \
-		CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '.[].units' | awk 'NF == 4')
-	got=$(awk '{ print $4 }' <<<"$units" | sort -u | paste -s -d ' ' -)
+		CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '.[].units' | awk 'NF == 5')
+	got=$(awk 'NR == FNR { if (NF == 3) n[$2] = $3; next } NF { print $4 / n[$2] }' <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh) - <<<"$units" |
+		sort -u | paste -s -d ' ' -)
 	[ "$got" = "$want" ] || { echo "gate-branch-test: --seeds, $what: fresh ranges \"$got\", want \"$want\"" >&2; exit 1; }
-	got=$(awk 'NF { split($3, p, "/"); k[$1 " " $2] = k[$1 " " $2] " " p[2]; seen[$1 " " $2 " " $3]++ }
+	got=$(awk 'NF { split($3, p, "/"); k[$1 " " $2 " " $5] = k[$1 " " $2 " " $5] " " p[2]; seen[$1 " " $2 " " $5 " " $3]++ }
 		END { for (t in k) { n = split(k[t], a, " "); ok = 1; for (i = 1; i <= n; i++) ok = ok && a[i] == n && seen[t " " (i - 1) "/" n] == 1; print t, (ok ? "once" : "not once") } }' <<<"$units" | sort)
-	got=$(diff <(grep . <<<"$got" || true) <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v p=" $pkgs " 'NF == 3 && index(p, " " $1 " ") { print $1, $2, "once" }' | sort) |
+	got=$(diff <(grep . <<<"$got" || true) <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v p=" $pkgs " 'NF == 3 && index(p, " " $1 " ")' |
+		awk 'NR == FNR { s[$1 " " $2] = $3; next } { t = s[$1 " " $2]; t = t == "" ? 600 : t > 0 ? t : 1; print $1, $2, (t < 600 ? int($3 * 600 / t) : $3), "once" }' scripts/seed-times.tsv - | sort) |
 		grep '^[<>]' | head -3) || true
-	[ -z "$got" ] || { echo "gate-branch-test: --seeds, $what: fresh range not every seed of $pkgs once: $got" >&2; exit 1; }
+	[ -z "$got" ] || { echo "gate-branch-test: --seeds, $what: fresh seeds not the budget's of $pkgs once each: $got" >&2; exit 1; }
 }
 freshplan "a change to the toy simulator" 000000000000ab 2147483648 internal/sim/toy internal/sim/toy/toy.go
 freshplan "cmd/rock-solid's testdata" ffffffffffff00 2148532223 cmd/rock-solid cmd/rock-solid/testdata/operator/x.json

@@ -6,10 +6,10 @@
 # each of which must be a test name in the list, matched whole.
 # SHARD=i SHARDS=k (default 0 and 1) run only the i-th of k contiguous parts of each test's seeds, so k
 # runs, one per i, run every seed once.
-# UNITS, lines of "package test i/k [r]" as scripts/gate-plan.sh --seeds plans them, runs instead each
-# unit, the i-th of k contiguous parts of that test's seeds (of range r as SEEDS_RANGE=r has them, with
-# r), in a process of its own, JOBS at a time in the order given, so no process waits for another
-# test's slowest part.
+# UNITS, lines of "package test i/k [r | first count]" as scripts/gate-plan.sh --seeds plans them, runs
+# instead each unit, the i-th of k contiguous parts of that test's seeds (of range r as SEEDS_RANGE=r has
+# them, with r; count seeds from first, with both), in a process of its own, JOBS at a time in the order
+# given, so no process waits for another test's slowest part.
 # A failing seed prints its replay command and, for an ops test, its reduced case. Over the list (not
 # UNITS) the run stops at the first failing test, or with KEEP_GOING=1 runs every test and fails at
 # the end.
@@ -135,12 +135,16 @@ if [ -n "${UNITS:-}" ]; then
 	for pkg in $(awk '{ print $1 }' <<<"$UNITS" | sort -u); do
 		go test -c -o "$tmp/${pkg//\//_}.test" "./$pkg"
 	done
-	# unit PKG TEST PART [RANGE]: one unit, exiting 255 on a failure so xargs starts no other.
+	# unit PKG TEST PART [RANGE | FIRST COUNT]: one unit, exiting 255 on a failure so xargs starts no other.
 	unit() {
 		local n first= out=$tmp/${1//\//_}.$2.${3/\//of}.${4:-0} began=$SECONDS
 		n=$(awk -v p="$1" -v t="$2" '$1 == p && $2 == t { print $3 }' <<<"$tests")
 		[ -n "$n" ] || { echo "FAIL $1 $2: not in seeds.sh's list" >&2; exit 255; }
-		[ -z "${4:-}" ] || first=$(($4 * n))
+		if [ -n "${5:-}" ]; then
+			first=$4 n=$5
+		elif [ -n "${4:-}" ]; then
+			first=$(($4 * n))
+		fi
 		if ! (cd "$1" && exec "$tmp/${1//\//_}.test" -test.run "^$2\$" -test.timeout "${TIMEOUT:-30m}" -seeds "$n" \
 			${first:+-seeds.first "$first"} -seeds.shard "$3" >"$out" 2>&1) || grep -q "no tests to run" "$out"; then
 			cat "$out"

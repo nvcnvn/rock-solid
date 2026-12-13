@@ -26,9 +26,10 @@
 # self-hosted one's are jobs of at most 900 s it takes in turn. Each job carries its planned seconds.
 # Only the tests of the packages reached() keeps for the change in CHANGED_FILE; [] when none is reached.
 # A test of a package whose own files the change touches (a file in its directory or under its testdata)
-# runs a fresh range as well, in units of its own carrying it as a fourth word: range 2^31 + the commit's
-# (GITHUB_SHA, else HEAD) first 12 hex digits mod 2^20, a band no sweep runs, so two gates rarely share one and a rerun
-# replays it.
+# runs fresh seeds as well, in units of their own carrying the first seed and the count as a fourth and fifth
+# word: as many seeds as its seconds there say take FRESH_SECS (default 600), at least its own count, from
+# the first of range 2^31 + the commit's (GITHUB_SHA, else HEAD) first 12 hex digits mod 2^20, a band no
+# sweep runs, so two gates rarely share seeds and a rerun replays them.
 # gate-plan.sh --tests prints the JSON matrix of gate.yml's test jobs: those of testjobs's list holding a package
 # reached() keeps for the change in CHANGED_FILE (all of them with none given), and rest when scripts/raft-tests.sh,
 # which rest's job runs, changes. gate-plan.sh --rest prints rest's packages, go list's but the named jobs'.
@@ -306,16 +307,20 @@ if [ "${1:-}" = --seeds ]; then
 	fresh=$(((1 << 31) + 16#${sha:0:12} % (1 << 20)))
 	touched=$(awk 'NR == FNR { d = $0; if (!sub("/testdata/.*", "", d)) sub("/[^/]*$", "", d); dirs[d] = 1; next }
 		NF == 3 && $1 in dirs { print $1 }' "${CHANGED_FILE:-/dev/null}" <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh) | sort -u)
-	echo "seeded packages the change touches, which run range $fresh too: $(paste -s -d ' ' - <<<"${touched:-none}")" >>"$summary"
+	echo "seeded packages the change touches, which run ${FRESH_SECS:-600} s of fresh seeds per test from range $fresh too: $(paste -s -d ' ' - <<<"${touched:-none}")" >>"$summary"
 	sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v keep=" $keep " 'NF == 3 && (keep == " all " || index(keep, " " $1 " "))' | while read -r pkg test n; do
 		secs=$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' scripts/seed-times.tsv)
-		printf '%s %s %s %s 0\n' "$pkg" "$test" "$n" "$secs"
-		! grep -qxF "$pkg" <<<"$touched" || printf '%s %s %s %s %s\n' "$pkg" "$test" "$n" "$secs" "$fresh"
+		secs=${secs:-600}
+		printf '%s %s %s %s\n' "$pkg" "$test" "$n" "$secs"
+		grep -qxF "$pkg" <<<"$touched" || continue
+		s=$((secs > 0 ? secs : 1)) budget=${FRESH_SECS:-600}
+		count=$((s < budget ? n * budget / s : n))
+		printf '%s %s %s %s %s %s\n' "$pkg" "$test" "$count" "$((count * s / n))" "$((fresh * n))" "$count"
 	done | jq -Rnc --argjson mac "$mac" --argjson sys2 "$sys2" --argjson fixed "$fixed" --argjson wait "$wait" \
 		--argjson bm "$(grep -cx rs-mac <<<"$busy" || true)" --argjson bs "$(grep -cx sys2 <<<"$busy" || true)" '
-		[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | if . == "" then 600 else tonumber end), range: .[4]}
+		[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | tonumber), tail: (.[4:] | map(" " + .) | add // "")}
 			| ([.n, ([1, (.secs / 120 | ceil)] | max)] | min) as $k | . as $t | range($k)
-			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)\(if $t.range == "0" then "" else " \($t.range)" end)", secs: ($t.secs / $k)}]
+			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)\($t.tail)", secs: ($t.secs / $k)}]
 		| sort_by(-.secs) as $units
 		| ([$units[].secs] | add) as $total
 		| 8 as $macrate

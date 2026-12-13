@@ -83,11 +83,16 @@ range=$(sed -n 's/^ *SEEDS_RANGE: *//p' "$root/.github/workflows/seeds-main.yml"
 env PATH="$tmp/go:$PATH" TMP="$tmp" ${range:+SEEDS_RANGE=$range} SHARD=0 SHARDS=6 JOBS=1 "$root/scripts/seeds.sh" TestPoolIsFirstFit >/dev/null
 ! grep -q -- '-seeds\.first' "$tmp/args" ||
 	{ echo "seeds-full-due-test: seeds-main.yml starts every test at another seed than the gate's: $(cat "$tmp/args")" >&2; exit 1; }
-# A unit with a fourth word runs that range's seeds, as SEEDS_RANGE has them: a gate's fresh range.
+# A unit with a fourth word runs that range's seeds, as SEEDS_RANGE has them.
 : >"$tmp/args"
 env PATH="$tmp/go:$PATH" TMP="$tmp" JOBS=1 UNITS="internal/core TestPoolIsFirstFit 1/2 3" "$root/scripts/seeds.sh" >/dev/null
 grep -q -- '-seeds 10000 -seeds\.first 30000 -seeds\.shard 1/2$' "$tmp/args" ||
 	{ echo "seeds-full-due-test: a unit of range 3 ran other seeds: $(cat "$tmp/args")" >&2; exit 1; }
+# A unit with a fourth and fifth word runs that many seeds from that seed: a gate's fresh seeds.
+: >"$tmp/args"
+env PATH="$tmp/go:$PATH" TMP="$tmp" JOBS=1 UNITS="internal/core TestPoolIsFirstFit 0/4 21474836480000 70000" "$root/scripts/seeds.sh" >/dev/null
+grep -q -- '-seeds 70000 -seeds\.first 21474836480000 -seeds\.shard 0/4$' "$tmp/args" ||
+	{ echo "seeds-full-due-test: a unit of 70000 seeds from 21474836480000 ran other seeds: $(cat "$tmp/args")" >&2; exit 1; }
 # seeds.sh fails, before building anything, when a test it was named would run no seed: a name matched as a pattern, or
 # a list zsh passed as one argument.
 named() {
