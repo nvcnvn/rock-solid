@@ -20,6 +20,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/loop"
+	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
@@ -494,6 +495,43 @@ func TestAnAskingVotersFactsNameTheSilentPeer(t *testing.T) {
 		t.Fatalf("the asking voter's facts never named its ask and silent peer 2: %s", last)
 	}
 	t.Logf("facts: %s", last)
+}
+
+// A lone voter whose format fails once its ask cleared it, on flags parseCtl refuses (#71's), stays
+// up and names the error in its facts, rather than exit and leave its peers' status unable to say why.
+func TestAVoterWhoseFormatFailsStaysUpAndSaysWhy(t *testing.T) {
+	t.Parallel()
+	base := freeBase(t, 2)
+	disk := filepath.Join(testDir(t), "ctl-format-fails")
+	t.Cleanup(func() { _ = os.Remove(disk) })
+	admin := local(base + 1).String()
+	cfg := ctlConfig{Node: 1, Voters: []voter{{1, local(base)}}, Group: ctlGroup, Listen: local(base), Disk: disk, Format: true,
+		DiskBytes: 256 << 20, MaxReplayBytes: 16 << 20, Admin: admin}
+	p, err := newCtl(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- p.Run() }()
+	defer func() { p.Stop(); <-done }()
+	var last string
+	if !within(20*time.Second, func() bool {
+		select {
+		case err := <-done:
+			done <- err
+			t.Fatalf("the voter whose format failed exited: %v", err)
+		default:
+		}
+		f, err := voterFacts(admin)
+		if err != nil || f.CtlVoter == nil {
+			last = fmt.Sprint(err)
+			return false
+		}
+		last = f.CtlVoter.FormatError
+		return strings.Contains(last, lsm.ErrBadConfig.Error()) && len(f.Replicas) == 0
+	}) {
+		t.Fatalf("the voter's facts never named its format's error: %s", last)
+	}
 }
 
 // runCtlUntil runs a voter on cfg until until(p) holds or it stops, then stops it and returns its error.

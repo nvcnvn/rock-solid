@@ -11,6 +11,16 @@ func asking(c *cluster, v *CtlVoter) {
 	c.facts = append(c.facts, &Facts{Schema: FactsV1, Node: Node{ID: 11}, CtlVoter: v})
 }
 
+// A voter whose format failed after its ask cleared it is named with its error, not as a node status cannot reach.
+func TestStatusNamesAVoterWhoseFormatFailed(t *testing.T) {
+	c := newCluster(1)
+	asking(c, &CtlVoter{FormatError: "lsm: bad config"})
+	st := c.status()
+	if text, want := st.Text(), "node-11 could not format its control-plane disk file: lsm: bad config; it stays up with no log"; !strings.Contains(text, want) || st.Fires("node_unreached") {
+		t.Fatalf("status says\n%s\nwant it to hold %q", text, want)
+	}
+}
+
 func TestStatusNamesAnAskingVoterAndWhatItWaitsOn(t *testing.T) {
 	c := newCluster(1)
 	asking(c, &CtlVoter{Asking: true, Silent: []uint32{2}, NoLog: []uint32{3}})

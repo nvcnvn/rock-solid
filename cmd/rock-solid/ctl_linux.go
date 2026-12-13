@@ -65,8 +65,11 @@ type ctlMachine struct {
 	ask     *meta.CtlAsk
 	waiting []uint32
 	fenced  bool
-	voter   ops.CtlVoter
-	del     meta.VoterDeletion
+	// formatErr is why its format failed once its ask cleared it: it stays up with no log, which
+	// never votes, to serve the error in its facts.
+	formatErr error
+	voter     ops.CtlVoter
+	del       meta.VoterDeletion
 	// later are the calls posted while the host was not yet made.
 	later []func(*core.Context, *meta.CtlHost)
 	out   meta.CtlHostOutput
@@ -287,9 +290,13 @@ func (p *ctl) close() {
 func (m *ctlMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	m.out.Reset()
 	asked := false
-	if m.h == nil {
+	if m.h == nil && m.formatErr == nil {
 		h, err := m.boot(ctx, ev)
-		if err != nil {
+		switch {
+		case err != nil && m.p.cfg.Format:
+			m.formatErr = err
+			log.Printf("ctl: -format: %v; it stays up, with no log, to serve its facts", err)
+		case err != nil:
 			m.p.fail(err)
 			return acts
 		}
@@ -359,6 +366,8 @@ func (m *ctlMachine) facts(ctx *core.Context, node, release uint32, f *ops.Facts
 		}
 		d := &m.del
 		v.Removed, v.DeletionRound, v.Answered, v.Unheld, v.DeletionDurable = d.Removed, d.Round, d.Answered, d.Unheld, d.Durable
+	case m.formatErr != nil:
+		*v = ops.CtlVoter{FormatError: m.formatErr.Error()}
 	case m.ask != nil:
 		v.Asking, v.Fenced = true, m.fenced
 		v.Silent, v.NoLog = m.ask.Silent(v.Silent[:0]), m.ask.Named(v.NoLog[:0])

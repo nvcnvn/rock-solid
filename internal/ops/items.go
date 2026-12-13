@@ -92,6 +92,8 @@ func (v *view) items(st *Status) {
 		case n.Formatting.Of != 0:
 			f := n.Formatting
 			st.Now = append(st.Now, item("disk_formatting", fmt.Sprintf("%s is formatting its disk file %s before it serves: %s of %s written", NodeName(n.Node), f.Path, mib(f.Bytes), mib(f.Of)), explainNode(n.Node)))
+		case n.CtlVoter.FormatError != "":
+			st.Now = append(st.Now, item("voter_format_failed", fmt.Sprintf("%s could not format its control-plane disk file: %s; it stays up with no log, which never votes, so voters that wait on its answer wait until it starts with one", NodeName(n.Node), n.CtlVoter.FormatError), explainNode(n.Node)))
 		case n.CtlVoter.Fenced:
 			text := fmt.Sprintf("%s lost its control-plane log, which a voter holding one recorded: the lost log may have voted, so it never starts under its node ID", NodeName(n.Node))
 			ctl, rule := slices.IndexFunc(st.Groups, func(g GroupStatus) bool { return g.Control }), "voter_fenced"
