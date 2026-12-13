@@ -163,19 +163,24 @@ func (m *Machine) stale(o *op, ino uint64) bool {
 // same attributes. When they are stale, o waits for another's fetch of them sent after its own, or
 // fetches them again. A file other requests keep coming for has no round trip free of them, so
 // its attribute requests wait for one fetch together rather than each for its own, and a waiting
-// one cannot be overtaken forever.
+// one cannot be overtaken forever. When they are current, o and its riders answer latest-sent
+// first: the riders sent after o answer here, before o, and the rest after o's reply. The kernel
+// drops an attribute answer with every one sent before it (attr_version), and a reader whose
+// answer it drops reads on from its cache, so the answer it takes must have dropped the pages by
+// then.
 func (m *Machine) current(o *op, out *Output) bool {
 	ino, dir := attrWait(o)
 	m.share(o, ino, dir)
-	fresh := !m.stale(o, ino)
-	if !fresh {
-		o.rides = m.sharer(o, ino, dir)
-		if !o.rides {
-			m.fetch(o, ino, dir, out)
-		}
+	if !m.stale(o, ino) {
+		m.runWoken(o.seq, out)
+		return true
 	}
-	m.runWoken(out)
-	return fresh
+	o.rides = m.sharer(o, ino, dir)
+	if !o.rides {
+		m.fetch(o, ino, dir, out)
+	}
+	m.runWoken(0, out)
+	return false
 }
 
 // attrWait is the inode whose attributes o waits for to answer a LOOKUP or GETATTR, and whether
@@ -235,13 +240,14 @@ func (m *Machine) unride(ino uint64, dir bool, out *Output) {
 			p.rides, p.woken = false, true
 		}
 	}
-	m.runWoken(out)
+	m.runWoken(0, out)
 }
 
-// runWoken runs the requests share or unride woke, each once.
-func (m *Machine) runWoken(out *Output) {
+// runWoken runs the requests share or unride woke that the machine read after request seq, each
+// once. Each that answers runs those read after it first, so they answer latest-read first.
+func (m *Machine) runWoken(seq uint64, out *Output) {
 	for i := 0; i < len(m.ops); {
-		if p := m.ops[i]; p.woken {
+		if p := m.ops[i]; p.woken && p.seq > seq {
 			p.woken = false
 			m.run(p, out)
 			i = 0
