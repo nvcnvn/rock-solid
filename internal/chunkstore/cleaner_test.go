@@ -569,32 +569,7 @@ func TestAPassThatFreesNothingWaitsForTheLog(t *testing.T) {
 	t.Parallel()
 	h := primed(t)
 	log := h.s.Log()
-	r := core.NewRand(9)
-	copied := func(v uint32) bool { u, stream := log.Usage(v); return stream != disklog.Meta && u.Live > 0 }
-	victims := h.s.chooseVictims()
-	for i := 0; slices.ContainsFunc(victims, func(v uint32) bool { return !copied(v) }) && i < 1000; i++ {
-		overwrite(h, r, []core.ChunkID{chunk(1), chunk(2)}, 64)
-		victims = h.s.chooseVictims()
-	}
-	h.inv.Off(invReads)
-	for _, v := range victims {
-		lo := cleanGeo.LBA(v, 0)
-		if !copied(v) {
-			t.Fatalf("victim %d of %v has nothing to copy", v, victims)
-		}
-		rec := h.s.Index().Records(nil, lo, lo+core.LBA(cleanGeo.SegmentBlocks))[0]
-		var at core.LBA
-		for _, c := range []core.ChunkID{chunk(1), chunk(2)} {
-			for b := range uint16(64) {
-				if e, ok := h.s.Index().Lookup(testPool, c, b); ok && e.Header == rec.Header {
-					at = e.BlockLBA(b)
-				}
-			}
-		}
-		corrupt := h.disk.Read(at, 1)
-		corrupt[100] ^= 0xff
-		h.disk.Put(at, corrupt)
-	}
+	victims := corruptVictims(h)
 	was := h.s.CleanStats()
 	h.clean(log.FreeOutsideReserve() + 1)
 	st := h.s.CleanStats()
@@ -613,6 +588,41 @@ func TestAPassThatFreesNothingWaitsForTheLog(t *testing.T) {
 	if got := h.s.CleanStats(); got.Passes == st.Passes || got.Freed == st.Freed {
 		t.Fatalf("stats %+v after a write", got)
 	}
+}
+
+// corruptVictims overwrites chunks 1 and 2 until the cleaner's next victims all hold live chunk
+// blocks, then corrupts a live block in each, so that a pass over them quarantines them and frees
+// nothing; it returns them with reads checks off.
+func corruptVictims(h *harness) []uint32 {
+	h.t.Helper()
+	log := h.s.Log()
+	r := core.NewRand(9)
+	copied := func(v uint32) bool { u, stream := log.Usage(v); return stream != disklog.Meta && u.Live > 0 }
+	victims := h.s.chooseVictims()
+	for i := 0; slices.ContainsFunc(victims, func(v uint32) bool { return !copied(v) }) && i < 1000; i++ {
+		overwrite(h, r, []core.ChunkID{chunk(1), chunk(2)}, 64)
+		victims = h.s.chooseVictims()
+	}
+	h.inv.Off(invReads)
+	for _, v := range victims {
+		lo := cleanGeo.LBA(v, 0)
+		if !copied(v) {
+			h.t.Fatalf("victim %d of %v has nothing to copy", v, victims)
+		}
+		rec := h.s.Index().Records(nil, lo, lo+core.LBA(cleanGeo.SegmentBlocks))[0]
+		var at core.LBA
+		for _, c := range []core.ChunkID{chunk(1), chunk(2)} {
+			for b := range uint16(64) {
+				if e, ok := h.s.Index().Lookup(testPool, c, b); ok && e.Header == rec.Header {
+					at = e.BlockLBA(b)
+				}
+			}
+		}
+		corrupt := h.disk.Read(at, 1)
+		corrupt[100] ^= 0xff
+		h.disk.Put(at, corrupt)
+	}
+	return victims
 }
 
 // A pass takes the 4 best victims by cost-benefit among the segments it may clean whose copy

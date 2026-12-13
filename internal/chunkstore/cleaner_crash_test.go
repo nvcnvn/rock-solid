@@ -380,6 +380,40 @@ func TestASegmentAnotherPassFreesWakesTheCleaner(t *testing.T) {
 	smallOverwrites(h, 40)
 }
 
+// Issue #178, seed 1718735337672 of TestOverwritesOnASmallDiskKeepTheCleanersInvariants: a pass
+// frees nothing, its victims' blocks failing their checksums, and while it runs a write becomes
+// durable, which can make another segment a victim with no block dying, as a segment header naming
+// the newest manifest drops the run pieces a metadata segment held. The pass's end must not rest
+// the cleaner at that LSN: with no other event, its next pass frees segments.
+func TestTheLogMovingDuringAPassThatFreesNothingWakesTheCleaner(t *testing.T) {
+	t.Parallel()
+	h := primed(t)
+	log := h.s.Log()
+	corruptVictims(h)
+	was := h.s.CleanStats()
+	h.s.cfg.CleanFree, h.s.cl.tried = log.FreeOutsideReserve()+1, false
+	h.read(chunk(1), 0, 1)
+	for len(h.s.cl.passes) == 0 {
+		if !h.step() {
+			t.Fatal("no pass started")
+		}
+	}
+	lsn := log.DurableLSN()
+	id := h.write(chunk(5), 0, fill(core.BlockSize, 5), 0)
+	for _, ok := h.replies[id]; !ok; _, ok = h.replies[id] {
+		if !h.step() {
+			t.Fatal("the write was never answered")
+		}
+	}
+	if len(h.s.cl.passes) == 0 || log.DurableLSN() == lsn {
+		t.Fatalf("the pass ended before the write was durable, the durable LSN at %d of %d", log.DurableLSN(), lsn)
+	}
+	h.settle()
+	if got := h.s.CleanStats(); got.Freed == was.Freed {
+		t.Fatalf("the cleaner freed nothing after a pass that freed nothing while the log moved: %+v from %+v", got, was)
+	}
+}
+
 // smallOverwrites makes 700 writes of 1 to 48 blocks, a third of them single blocks, at random
 // offsets of six chunks on the small disk, waiting for each one's reply.
 func smallOverwrites(h *harness, seed uint64) {
