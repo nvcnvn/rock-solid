@@ -50,6 +50,7 @@ Lease == 400          \* primary_lease, 4 s
 Drift == 10           \* lease_drift, 1%
 RateGap == 10         \* rate_gap, 100 ms
 HB == 100             \* heartbeat period, 1 s
+RateWindow == 1000    \* rate_window, 10 s
 PPM == 1000000
 DriftPPM == Drift * 1000
 MaxMargin == 500000   \* max_margin, 50%
@@ -75,7 +76,7 @@ NoMiss == -1
 NoRcv == [v |-> 0, k |-> 0, cut |-> 0]
 NoWin == [w |-> FALSE, w1s |-> 0, w1r |-> 0, w1g |-> 0, B |-> 0,
           lg |-> FALSE, a |-> FALSE, as |-> 0, asB |-> 0, ag |-> 0, am |-> DriftPPM,
-          ep |-> 0, lastg |-> 0, has |-> FALSE, rn |-> 0]
+          ep |-> 0, lastg |-> 0, lr |-> 0, has |-> FALSE, rn |-> 0]
 NoPr == [iv |-> 0, act |-> FALSE, srv |-> FALSE, since |-> 0, ask |-> FALSE]
 Off == [on |-> FALSE, x |-> 0, rn |-> 0, ep |-> 0, s |-> 0, sB |-> 0]
 NoFort == [l |-> 0, ep |-> 0]
@@ -2235,12 +2236,14 @@ Detected(h, g, trip) ==
     IF trip /\ dirty[h][g] THEN [dirty EXCEPT ![h] = [x \in Node |-> TRUE]] ELSE dirty
 
 \* The holder's leases after grant m from g: the step check, then the window,
-\* the bound, the margin and the lease, taken only once there is a bound.
+\* the bound, the margin and the lease, taken only once there is a bound. A
+\* grant arriving more than rate_window of the holder's raw clock after the
+\* last one starts a new window too.
 AfterGrant(h, g, m) ==
     LET x == hl[h][g]
         r == raw[h]
         trip == GrantTrips(h, g, m)
-        nw == NewWindow(x, m)
+        nw == NewWindow(x, m) \/ r - x.lr > RateWindow * 1000
         B == IF nw THEN 0 ELSE Bound(x, m.s, m.x)
         mg == IF B = 0 THEN DriftPPM ELSE Margin(B)
         lease == (B # 0 \/ Bug("LeaseBeforeBound")) /\ mg < MaxMargin
@@ -2250,7 +2253,7 @@ AfterGrant(h, g, m) ==
                w1s |-> IF nw THEN m.s ELSE x.w1s, w1r |-> IF nw THEN r ELSE x.w1r,
                w1g |-> IF nw THEN m.x ELSE x.w1g, B |-> B,
                lg |-> TRUE, a |-> lease, as |-> m.s, asB |-> m.sB, ag |-> m.x, am |-> mg,
-               ep |-> m.ep, lastg |-> m.x, has |-> FALSE, rn |-> m.rn]]
+               ep |-> m.ep, lastg |-> m.x, lr |-> r, has |-> FALSE, rn |-> m.rn]]
 
 \* The holder's leases after a heartbeat m from g, which carries g's raw clock
 \* and run ID. A heartbeat that starts a new window also ends the lease from

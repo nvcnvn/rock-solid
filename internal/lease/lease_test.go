@@ -157,6 +157,24 @@ func TestRateBound(t *testing.T) {
 	}
 }
 
+// A grant arriving more than rate_window after the last one, on the holder's raw clock, starts a new window, so it gives no lease; one arriving at rate_window joins the window.
+func TestAGrantPastARateWindowAfterTheLastStartsANewWindow(t *testing.T) {
+	const g0 = 50_000_000
+	for _, gap := range []core.Tick{cfg.Window, cfg.Window + 1} {
+		h := NewHolder(cfg)
+		grants(h, [3]core.Tick{0, 1000, g0}, [3]core.Tick{100_000, 101_000, g0 + 101_000})
+		r := 101_000 + gap
+		h.Ask(grantor, 3, Time{Boot: r - 1000, Raw: r - 1000})
+		if h.OnGrant(grantor, Grant{ID: 3, Run: 1, Raw: g0 + r, Support: 1}, Time{Boot: r, Raw: r}) {
+			t.Fatal("tripped")
+		}
+		fresh := gap > cfg.Window
+		if (h.Bound(grantor) == 0) != fresh || h.Valid(grantor, Time{Boot: r, Raw: r}) == fresh {
+			t.Fatalf("gap %d: bound %d, lease %v", gap, h.Bound(grantor), h.Valid(grantor, Time{Boot: r, Raw: r}))
+		}
+	}
+}
+
 // A window's first grant gives no lease; the holder asks again rate_gap after it arrives, and its second grant gives the first lease.
 func TestTheFirstGrantOfAWindowGivesNoLease(t *testing.T) {
 	h := NewHolder(cfg)
