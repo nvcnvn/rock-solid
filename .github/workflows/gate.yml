@@ -122,7 +122,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
 
   # scripts/seeds.sh in the units the changes job planned (scripts/gate-plan.sh --seeds), each job on
-  # its runner. A Mac runner keeps its own Go caches.
+  # its runner. A Mac runner keeps its own Go caches. A failure of the change's fresh seeds is replayed
+  # at main's tip before it fails the gate (scripts/seeds-fresh.sh): a seed main fails too opens a sweep
+  # issue instead.
   seeds:
     name: seeds (${{ matrix.name }})
     strategy:
@@ -136,6 +138,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -146,9 +149,23 @@ jobs:
           cache: ${{ matrix.runner == 'hosted' }}
           cache-dependency-path: go.sum
       # RS_WRAP, set only in an rs-ci runner's .env, books the run's cpu in the Mac's ledger, which holds the VM's memory.
-      - run: ${RS_WRAP:-} scripts/seeds.sh
+      - id: seeds
+        continue-on-error: true
+        run: set -o pipefail; ${RS_WRAP:-} scripts/seeds.sh 2>&1 | tee "$RUNNER_TEMP/seeds.log"
         env:
           UNITS: ${{ matrix.units }}
+      - if: steps.seeds.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: main-tip
+          persist-credentials: false
+      - if: steps.seeds.outcome == 'failure'
+        run: ${RS_WRAP:-} scripts/seeds-fresh.sh "$RUNNER_TEMP/seeds.log" main-tip
+        env:
+          UNITS: ${{ matrix.units }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
       - if: failure() || cancelled()
         run: gh run cancel "$GITHUB_RUN_ID"
         env:

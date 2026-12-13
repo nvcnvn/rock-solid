@@ -93,6 +93,112 @@ grep -q -- '-seeds 10000 -seeds\.first 30000 -seeds\.shard 1/2$' "$tmp/args" ||
 env PATH="$tmp/go:$PATH" TMP="$tmp" JOBS=1 UNITS="internal/core TestPoolIsFirstFit 0/4 21474836480000 70000" "$root/scripts/seeds.sh" >/dev/null
 grep -q -- '-seeds 70000 -seeds\.first 21474836480000 -seeds\.shard 0/4$' "$tmp/args" ||
 	{ echo "seeds-full-due-test: a unit of 70000 seeds from 21474836480000 ran other seeds: $(cat "$tmp/args")" >&2; exit 1; }
+# A fresh unit that fails lets the others run, and its FAIL line names its replay; scripts/seeds-fresh.sh replays it at
+# main's tip (MAIN): failing there too, it opens a sweep issue (here -dry-run) and passes the gate; passing there, or any
+# other failure, fails it; after a seed main fails too, the rest of the unit's seeds run and are judged, until 3 failed at
+# MAIN. A fake test binary fails a run whose arguments hold -seeds.first on its first seed plus 3 (with a file
+# rest-passes, only a run from 21474836480000; with rest-crashes, any other run exits 2 with no replay); any other run's
+# output ends mid-line, so its FAIL line is glued to it. A fake go at MAIN fails a replay while MAIN holds a file "fails".
+real=$(command -v go)
+mkdir "$tmp/fgo" "$tmp/main"
+cat >"$tmp/fgo/test" <<'BIN'
+#!/bin/bash
+echo "$@" >>"$TMP/args"
+first=$(grep -oE -- '-seeds\.first [0-9]+' <<<"$*" | cut -d' ' -f2)
+[ -n "$first" ] || exit 0
+[ -e "$TMP/rest-passes" ] && [ "$first" != 21474836480000 ] && exit 0
+[ -e "$TMP/rest-crashes" ] && [ "$first" != 21474836480000 ] && exit 2
+echo "    seeds.go:62: replay: go test ./internal/core -run '^TestPoolIsFirstFit$' -seed $((first + 3))"
+[ "$first" = 21474836480000 ] || printf 'a line cut short'
+exit 1
+BIN
+cat >"$tmp/fgo/go" <<GO
+#!/bin/bash
+case "\$1 \$2" in
+run*) exec "$real" "\$@" ;;
+"test -c") cp "$tmp/fgo/test" "\$4" ;;
+test*) [ ! -e fails ] || { echo "--- FAIL: TestPoolIsFirstFit"; exit 1; } ;;
+esac
+GO
+chmod +x "$tmp/fgo/go" "$tmp/fgo/test"
+git -C "$tmp/main" init -q && git -C "$tmp/main" -c user.name=t -c user.email=t@t commit -q --allow-empty -m main
+: >"$tmp/args"
+rc=0
+units="internal/core TestPoolIsFirstFit 0/1 21474836480000 70000
+internal/core TestPoolIsFirstFit 0/1"
+env PATH="$tmp/fgo:$PATH" TMP="$tmp" JOBS=1 UNITS="$units" "$root/scripts/seeds.sh" >"$tmp/seeds.log" 2>&1 || rc=$?
+[ "$rc" != 0 ] && [ "$(grep -c . "$tmp/args")" = 2 ] &&
+	grep -qx "FAIL internal/core TestPoolIsFirstFit over part 0/1 of 70000 fresh seeds from 21474836480000: go test ./internal/core -run '^TestPoolIsFirstFit\$' -seed 21474836480003" "$tmp/seeds.log" ||
+	{ echo "seeds-full-due-test: a failing fresh unit: exit $rc, $(cat "$tmp/seeds.log")" >&2; exit 1; }
+judge() {
+	local what=$1 want=$2 log=$3 got rc=0
+	shift 3
+	got=$(env PATH="$tmp/fgo:$PATH" TMP="$tmp" SWEEP_FLAGS=-dry-run GITHUB_SHA=feedface UNITS="$units" ${jenv:-} \
+		"$root/scripts/seeds-fresh.sh" "$log" "$tmp/main" 2>&1) || rc=$?
+	[ "$rc" = "$want" ] || { echo "seeds-full-due-test: seeds-fresh.sh, $what: exit $rc, want $want: $got" >&2; exit 1; }
+	for p in "$@"; do grep -qF -- "$p" <<<"$got" || { echo "seeds-full-due-test: seeds-fresh.sh, $what: no \"$p\" in: $got" >&2; exit 1; }; done
+}
+judge "a fresh seed main passes" 1 "$tmp/seeds.log" "passes at main's tip"
+touch "$tmp/main/fails"
+: >"$tmp/args"
+judge "a fresh seed main fails too" 0 "$tmp/seeds.log" "fails at main's tip $(git -C "$tmp/main" rev-parse --short=12 HEAD) too" \
+	"gh issue create --title \"sweep: TestPoolIsFirstFit fails at $(git -C "$tmp/main" rev-parse --short=12 HEAD)\"" "found this on feedface" "range 2147483648 at" \
+	"seed 21474836480007 fails at main's tip" "seed 21474836480011 fails at main's tip" \
+	"3 of its fresh seeds fail at main's tip too; seeds 21474836480012 to 21474836549999 are left unrun"
+[ "$(grep -c -- '-seeds\.first' "$tmp/args")" = 2 ] && grep -q -- '-seeds 69996 -seeds\.first 21474836480004 ' "$tmp/args" ||
+	{ echo "seeds-full-due-test: seeds-fresh.sh ran other seeds after seeds main fails too: $(cat "$tmp/args")" >&2; exit 1; }
+# The rest of a unit's part runs, from the seed after the old failure to the part's end: here part 0/2 of 70000.
+sed 's#part 0/1 of 70000#part 0/2 of 70000#' "$tmp/seeds.log" >"$tmp/half.log"
+: >"$tmp/args"
+touch "$tmp/rest-passes"
+units="internal/core TestPoolIsFirstFit 0/2 21474836480000 70000
+internal/core TestPoolIsFirstFit 0/1" judge "the rest of a unit main fails a seed of" 0 "$tmp/half.log" \
+	"its fresh seeds after 21474836480003 pass with the change"
+grep -q -- '-seeds 34996 -seeds\.first 21474836480004 -seeds\.shard 0/1$' "$tmp/args" ||
+	{ echo "seeds-full-due-test: seeds-fresh.sh ran other seeds than the rest of part 0/2: $(cat "$tmp/args")" >&2; exit 1; }
+# Past FRESH_RERUN_SECS no rest of a unit runs, so the job stays inside its time limit.
+: >"$tmp/args"
+units="internal/core TestPoolIsFirstFit 0/2 21474836480000 70000
+internal/core TestPoolIsFirstFit 0/1" jenv=FRESH_RERUN_SECS=0 judge "a rest past the reruns' time" 0 "$tmp/half.log" "are left unrun: the reruns' time ran out"
+[ "$(grep -c -- '-seeds\.first' "$tmp/args")" = 0 ] ||
+	{ echo "seeds-full-due-test: seeds-fresh.sh ran the rest of a unit past its reruns' time: $(cat "$tmp/args")" >&2; exit 1; }
+rm "$tmp/rest-passes"
+touch "$tmp/rest-crashes"
+judge "the rest of a unit failing with no replay" 1 "$tmp/seeds.log" "its fresh seeds after 21474836480003 failed with no seed's replay"
+rm "$tmp/rest-crashes"
+# A fresh FAIL line glued to output that ended mid-line is still judged; a unit with neither its ok line nor a fresh
+# FAIL line (a lost runner, or its line glued away) fails the gate; so does a sweep issue that cannot be recorded.
+sed 's#^FAIL internal/core#panic: half a lineFAIL internal/core#' "$tmp/seeds.log" >"$tmp/gluedfresh.log"
+judge "a fresh FAIL line glued mid-line" 0 "$tmp/gluedfresh.log" "seed 21474836480003 fails at main's tip"
+grep -v '^ok ' "$tmp/seeds.log" >"$tmp/lost.log"
+judge "a unit with no line" 1 "$tmp/lost.log" "neither their ok line" "internal/core TestPoolIsFirstFit 0/1"
+jenv="SWEEP_FLAGS=-no-such-flag" judge "a sweep issue not recorded" 1 "$tmp/seeds.log"
+{ cat "$tmp/seeds.log"; echo "FAIL internal/core TestPoolIsFirstFit over part 0/1 of 10000 seeds"; } >"$tmp/both.log"
+judge "a fresh seed main fails beside a fixed seed failing" 1 "$tmp/both.log" "the change fails them"
+echo "go: build failed" >"$tmp/none.log"
+judge "no failing unit" 1 "$tmp/none.log" "no failing unit named"
+# A fresh seed of a test main cannot run (its package is new or moved, or main's test binary takes no -seed) is the
+# change's: main's replay fails without running the test, which says nothing about main. Real go, at a main that is
+# an empty module, then one whose package holds the test unseeded.
+mkdir -p "$tmp/gomain"
+printf 'module x\n\ngo 1.21\n' >"$tmp/gomain/go.mod"
+git -C "$tmp/gomain" init -q && git -C "$tmp/gomain" -c user.name=t -c user.email=t@t commit -q --allow-empty -m main
+sed 's#internal/core#internal/newpkg#g' "$tmp/seeds.log" >"$tmp/new.log"
+newjudge() {
+	local what=$1 got rc=0
+	got=$(env SWEEP_FLAGS=-dry-run GITHUB_SHA=feedface UNITS="internal/newpkg TestPoolIsFirstFit 0/1 21474836480000 70000" \
+		"$root/scripts/seeds-fresh.sh" "$tmp/new.log" "$tmp/gomain" 2>&1) || rc=$?
+	[ "$rc" = 1 ] && grep -qF "without failing the test" <<<"$got" ||
+		{ echo "seeds-full-due-test: seeds-fresh.sh, $what: exit $rc, want 1: $got" >&2; exit 1; }
+}
+newjudge "a fresh seed of a package main lacks"
+mkdir -p "$tmp/gomain/internal/newpkg"
+printf 'package newpkg\n\nimport "testing"\n\nfunc TestPoolIsFirstFit(t *testing.T) {}\n' >"$tmp/gomain/internal/newpkg/x_test.go"
+newjudge "a fresh seed of a test main runs unseeded"
+# A fixed-seed failure whose FAIL line does not start a line of the log (glued to a unit's output that ended mid-line,
+# or to another unit's output written at once) still fails the gate beside a fresh seed main fails too.
+{ cat "$tmp/seeds.log"; printf 'panic: half a line'; echo "FAIL internal/core TestPoolIsFirstFit over part 0/1 of 10000 seeds"; } >"$tmp/glued.log"
+judge "a fresh seed main fails beside a fixed seed failing mid-line" 1 "$tmp/glued.log"
 # seeds.sh fails, before building anything, when a test it was named would run no seed: a name matched as a pattern, or
 # a list zsh passed as one argument.
 named() {

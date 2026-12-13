@@ -54,7 +54,7 @@ script_test land-test.sh 'scripts/land*' '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh 'scripts/gate-branch*' 'scripts/gate-plan*' scripts/mac-runners.sh .github/workflows/gate.yml .github/workflows/try.yml '.github/workflows/conform*.yml'
 script_test conform-test.sh 'scripts/conform*'
-script_test seeds-full-due-test.sh 'scripts/seeds-full-due*' scripts/seeds.sh .github/workflows/seeds-main.yml 'tools/sweep/*'
+script_test seeds-full-due-test.sh 'scripts/seeds-full-due*' scripts/seeds.sh scripts/seeds-fresh.sh .github/workflows/seeds-main.yml 'tools/sweep/*'
 # go_tests PKG TEST...: runs the named tests of PKG, failing unless each of them ran and passed.
 go_tests() {
 	local pkg=$1 out t

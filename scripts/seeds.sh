@@ -9,7 +9,9 @@
 # UNITS, lines of "package test i/k [r | first count]" as scripts/gate-plan.sh --seeds plans them, runs
 # instead each unit, the i-th of k contiguous parts of that test's seeds (of range r as SEEDS_RANGE=r has
 # them, with r; count seeds from first, with both), in a process of its own, JOBS at a time in the order
-# given, so no process waits for another test's slowest part.
+# given, so no process waits for another test's slowest part. A unit given a first seed and a count, a
+# gate's fresh seeds, does not stop the others when it fails, and its FAIL line says "fresh" and ends with
+# the replay command, for scripts/seeds-fresh.sh to judge.
 # A failing seed prints its replay command and, for an ops test, its reduced case. Over the list (not
 # UNITS) the run stops at the first failing test, or with KEEP_GOING=1 runs every test and fails at
 # the end.
@@ -135,23 +137,26 @@ if [ -n "${UNITS:-}" ]; then
 	for pkg in $(awk '{ print $1 }' <<<"$UNITS" | sort -u); do
 		go test -c -o "$tmp/${pkg//\//_}.test" "./$pkg"
 	done
-	# unit PKG TEST PART [RANGE | FIRST COUNT]: one unit, exiting 255 on a failure so xargs starts no other.
+	# unit PKG TEST PART [RANGE | FIRST COUNT]: one unit, exiting 255 on a failure so xargs starts no other, 1 for
+	# a fresh unit's.
 	unit() {
-		local n first= out=$tmp/${1//\//_}.$2.${3/\//of}.${4:-0} began=$SECONDS
+		local n first= fresh= replay out=$tmp/${1//\//_}.$2.${3/\//of}.${4:-0} began=$SECONDS
 		n=$(awk -v p="$1" -v t="$2" '$1 == p && $2 == t { print $3 }' <<<"$tests")
 		[ -n "$n" ] || { echo "FAIL $1 $2: not in seeds.sh's list" >&2; exit 255; }
 		if [ -n "${5:-}" ]; then
-			first=$4 n=$5
+			first=$4 n=$5 fresh=" fresh"
 		elif [ -n "${4:-}" ]; then
 			first=$(($4 * n))
 		fi
 		if ! (cd "$1" && exec "$tmp/${1//\//_}.test" -test.run "^$2\$" -test.timeout "${TIMEOUT:-30m}" -seeds "$n" \
 			${first:+-seeds.first "$first"} -seeds.shard "$3" >"$out" 2>&1) || grep -q "no tests to run" "$out"; then
 			cat "$out"
-			echo "FAIL $1 $2 over part $3 of $n seeds${first:+ from $first}" >&2
+			replay=$(grep -o -m1 'replay: go test .*' "$out" | cut -c9- || true)
+			echo "FAIL $1 $2 over part $3 of $n$fresh seeds${first:+ from $first}${fresh:+${replay:+: $replay}}" >&2
+			[ -n "$fresh" ] && exit 1
 			exit 255
 		fi
-		echo "ok $1 $2: part $3 of $n seeds${first:+ from $first} in $((SECONDS - began)) s"
+		echo "ok $1 $2: part $3 of $n$fresh seeds${first:+ from $first} in $((SECONDS - began)) s"
 	}
 	export -f unit
 	export tmp tests
