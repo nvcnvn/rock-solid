@@ -791,16 +791,16 @@ func TestRaftRunsReplayFromTheirSeed(t *testing.T) {
 	}
 }
 
-// Only an answer of the replica that still leads at the end can stay open: seed 1's 22nd to 31st.
+// Only an answer of the replica that still leads at the end can stay open: seed 1's 395th to 401st.
 func TestADroppedAnswerFailsTheVoterReplacementRun(t *testing.T) {
 	c := newReplaceCluster(1, plants{}, faults(), true, false)
-	c.calls.Drop = 25
+	c.calls.Drop = 398
 	c.drive(func() bool {
 		c.after(t, 1)
 		return false
 	})
 	if err := c.unanswered(); err == nil {
-		t.Fatalf("the run with its 25th answer dropped ends %v; want an unanswered call", err)
+		t.Fatalf("the run with its 398th answer dropped ends %v; want an unanswered call", err)
 	}
 }
 

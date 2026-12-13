@@ -585,7 +585,7 @@ func TestARemovedVoterThatAppliesItsRemovalLeavesNoLeader(t *testing.T) {
 // Seeds 770 and 1388 found it.
 func TestAHaltedLeaderThatStepsDownAndKeepsSilentLeavesNoLeader(t *testing.T) {
 	for _, seed := range []uint64{770, 1388} {
-		if !newReplaceCluster(seed, plants{haltedSilent: true}, faults(), true, false).breaks(t, seed, invNewLeader) {
+		if !newReplaceCluster(seed, plants{notLeadingSilent: true}, faults(), true, false).breaks(t, seed, invNewLeader) {
 			t.Fatalf("seed %d: a silent halted ex-leader still left a leader of the plan's configuration", seed)
 		}
 		if !newReplaceCluster(seed, plants{}, faults(), true, false).run(t, seed).done {

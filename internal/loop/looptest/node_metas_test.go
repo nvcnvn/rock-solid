@@ -74,7 +74,7 @@ const nodeMetaGroup = 10
 
 var nodeMetaPeer = core.NodeID{Node: 77}
 
-// nodeMetaAsker is a node that asks the device about replicas; the driver counts its answers Gone.
+// nodeMetaAsker is a node that asks the device about replicas; the driver counts its answers Gone in every term.
 var nodeMetaAsker = core.NodeID{Node: 78}
 
 type metaDevice struct {
@@ -161,7 +161,7 @@ func (d metaDeviceDriver) Execute(a *core.Action) {
 	if chunkstore.DecodeLeaseRequest(a.Msg.Inline(), 0, &lr) == nil && !slices.Contains(d.nm.asked, a.Peer) {
 		d.nm.asked = append(d.nm.asked, a.Peer)
 	}
-	if in := a.Msg.Inline(); a.Peer == nodeMetaAsker && len(in) > 9 && in[9] == raftKindGone {
+	if in := a.Msg.Inline(); a.Peer == nodeMetaAsker && len(in) >= 34 && in[9] == raftKindGone && binary.LittleEndian.Uint64(in[26:]) == ^uint64(0) {
 		d.nm.gone++
 	}
 	if a.Msg.Buf != core.NoBuf {

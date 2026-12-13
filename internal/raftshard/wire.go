@@ -36,7 +36,7 @@ const (
 	// kindAsk is a follower that heard nothing from the leader it supports for an election timeout asking the leader's node whether it still holds the leader's replica, named by to.
 	kindAsk
 	// kindGone answers an ask that the replica named by from leads no term up to term: the node no
-	// longer holds it, or it stopped, or its disk hung in that term.
+	// longer holds it, it stopped, its disk hung while it led that term, or it does not lead now.
 	kindGone
 	// kindCheck is a leader asking a peer for its check at the marker index in run.
 	kindCheck

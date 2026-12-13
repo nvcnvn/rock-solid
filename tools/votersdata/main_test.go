@@ -99,6 +99,21 @@ func TestAnAppendSentBeforeItsLeaderStoppedPassesTheFollowersApply(t *testing.T)
 	}
 }
 
+// An append a leader sent before its node deleted it, taken after, is placed before the deletion:
+// the spec's Delete ends the leadership, though the deleted replica's last state still leads.
+func TestAnAppendSentBeforeItsLeaderWasDeletedIsPlacedBeforeTheDeletion(t *testing.T) {
+	ls := steps(t, append(slices.Clone(boot),
+		"0 0.0 output RaftState term=1 lead=1 commit=3 applied=2 flags=1",
+		"0 0.0 output RaftState term=1 lead=1 commit=3 applied=2 flags=9",
+		"0 2.0 output RaftState term=1 lead=1 commit=2 applied=2 flags=0",
+		"0 2.0 output RaftState term=1 lead=1 commit=3 applied=2 flags=0",
+	)...)
+	app := `[k |-> "replicate", i |-> 1, j |-> 3, lg |-> <<1, 1>>, c |-> 2]`
+	if !before(ls, app, `[k |-> "delete", r |-> 1]`) {
+		t.Fatalf("the append is not placed before the leader's deletion:\n%s", strings.Join(ls, "\n"))
+	}
+}
+
 // Of two terms a leaderless follower's log moved across whose leaders both led by now, the
 // append is the later term's leader's.
 func TestAnAppendIsTheLatestLedTermsLeaders(t *testing.T) {

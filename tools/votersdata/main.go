@@ -278,11 +278,12 @@ func (g *gen) stutter(format string, args ...any) {
 }
 
 // note records whether replica id leads, its term and its applied configuration's members, from
-// the lines its record writes on.
+// the lines its record writes on. A deleted replica leads no more, as the spec's Delete ends its
+// leadership, though its last state, which a deleted replica never moves again, still leads.
 func (g *gen) note(id int, at key) {
 	r := g.reps[id-1]
 	c := g.confAt(r, r.state[3])
-	s := sent{at: at, leads: r.state[4]&1 != 0 && !r.down, term: g.term(r.state[0]), members: c.in | c.out | c.lrn}
+	s := sent{at: at, leads: r.state[4]&1 != 0 && r.state[4]&8 == 0 && !r.down, term: g.term(r.state[0]), members: c.in | c.out | c.lrn}
 	if s.members&(1<<id) == 0 {
 		// A replica past its removal keeps its joint configuration.
 		s.members = ^uint64(0)
