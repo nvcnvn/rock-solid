@@ -30,6 +30,8 @@ type runProc struct {
 	name   string
 	ino    uint64
 	openAt core.Tick
+	// closed is the handle its last close closes.
+	closed uint64
 	// reported is when its last fsync or close that failed EIO or ENOSPC returned, and owed, if not
 	// 0, when a device refused a flush of its file while it held it, a loss its next fsync or close
 	// invoked since reports.
@@ -171,9 +173,19 @@ func (pr *runProc) next() {
 			p.Read(off, n)
 		}
 	default:
+		pr.closed = p.Fh()
 		p.Close()
 		pr.closing = true
 	}
+}
+
+// fh is the handle pr holds: its open file's, or, while its close waits for the FLUSH, the one it
+// closes, which a successor's answer to the resent FLUSH reports a loss to.
+func (pr *runProc) fh() uint64 {
+	if pr.closing && pr.p.Busy() {
+		return pr.closed
+	}
+	return pr.p.Fh()
 }
 
 // failedUnder takes back an open that failed under a fault: the process holds no file. A process

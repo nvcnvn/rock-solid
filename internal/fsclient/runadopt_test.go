@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -140,8 +142,8 @@ func (r *fsRun) adopted(d, old *daemon) {
 	d.session, d.live, d.raised = old.stSession, old.stSession, r.key()
 }
 
-// resume writes FUSE_NOTIFY_RESEND, then resumes old's state at d, first in its first pass,
-// checking that the state lists every handle the kernel holds, and marking each listed Lost.
+// resume writes FUSE_NOTIFY_RESEND, then resumes old's state at d, first in its first pass, and
+// checks the processes against it (listed).
 func (r *fsRun) resume(d, old *daemon) {
 	if err := d.mount.Write(fuseproto.AppendResend(nil)); err != nil {
 		panic(err)
@@ -153,26 +155,32 @@ func (r *fsRun) resume(d, old *daemon) {
 	p, _ := old.g.Params()
 	d.g.Resume(old.stSession, inc, p, old.st, nil)
 	r.adopt.adoptions++
+	r.listed(d, old.st)
+}
+
+// listed checks that the state st d resumed lists every handle the kernel holds, and marks each
+// listed Lost, a close in flight's included: the successor fails its resent FLUSH with the loss.
+func (r *fsRun) listed(d *daemon, st []Handle) {
 	held, unclaimed := map[uint64]bool{}, map[uint64]bool{}
 	for _, pr := range d.procs {
-		held[pr.p.Fh()] = true
+		held[pr.fh()] = true
 	}
-	for _, h := range old.st {
+	for _, h := range st {
 		if h.Lost && d.raised != 0 && !held[h.Fh] {
 			unclaimed[h.Fh] = true
 		}
 	}
 	r.adopt.unclaimed[d.k] = unclaimed
 	for _, pr := range d.procs {
-		fh := pr.p.Fh()
+		fh := pr.fh()
 		if fh == 0 {
 			continue
 		}
-		i := slices.IndexFunc(old.st, func(h Handle) bool { return h.Fh == fh })
+		i := slices.IndexFunc(st, func(h Handle) bool { return h.Fh == fh })
 		switch {
 		case i < 0 && !pr.closing && r.adopt.err == nil:
 			r.adopt.err = fmt.Errorf("at %d daemon %d's state lists no handle %d, which client %d holds", r.s.Time(), d.k, fh, pr.client)
-		case i < 0 || !old.st[i].Lost || d.raised == 0:
+		case i < 0 || !st[i].Lost || d.raised == 0:
 		default:
 			r.lose(pr, pr.op, !pr.p.Busy())
 			pr.lostMtime = pr.crashMtime
@@ -353,4 +361,59 @@ func TestPlantedStateAfterRepliesFailsTheAdoptionRun(t *testing.T) {
 		}
 	}
 	t.Fatal("no seed of the first ten caught the planted run")
+}
+
+// A writer whose close is in flight when its daemon dies, with writes past the committed size, takes
+// their loss at that close, and the adoption run counts them lost, so a read on the node that no
+// longer finds them breaks no invariant. Seed 368 of the adoption run read such a writer's bytes
+// back as zeros after its close failed:
+//  1. w opens f and writes 4464 bytes; the committed size stays 0.
+//  2. w closes, and its FLUSH is in hand when the daemon dies: the state lists w's handle Lost.
+//  3. The successor adopts the state; the resent FLUSH fails EIO, and w's close with it.
+//  4. w opens f again and reads zeros over its bytes, the page a short READ left inside a size
+//     another write on the node set.
+func TestACloseInFlightAtAnAdoptionTakesItsWritesLoss(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	s := sim.New(1, sim.DefaultSettings())
+	hist := sim.NewHistory(s, 16)
+	k := sim.NewMount(s.Time, hist)
+	h.kernel(k, -1)
+	tick := func() { s.Advance(s.Time() + 10) }
+	w := k.Process(5)
+	w.Open("f", 2)
+	h.kernel(k, -1)
+	tick()
+	w.Write(0, words(9, 0, 4464))
+	h.kernel(k, -1)
+	tick()
+	pr := &runProc{p: w, client: 5, closing: true, closed: w.Fh(), openAt: hist.Ops()[0].Invoke}
+	w.Close()
+	pr.op = len(hist.Ops()) - 1
+	k.Read()
+	st := h.m.Handles(nil)
+
+	r := &fsRun{s: s, hist: hist, clients: 6, nodeOf: make([]int, 6)}
+	r.listed(&daemon{r: r, procs: []*runProc{pr}, raised: 1}, st)
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(st, &h.out)
+	if err := k.Write(fuseproto.AppendResend(nil)); err != nil {
+		t.Fatal(err)
+	}
+	h.kernel(k, -1)
+	if w.Busy() || w.Errno != int32(EIO) {
+		t.Fatalf("the close in flight at the adoption is busy %v, errno %d, want EIO", w.Busy(), w.Errno)
+	}
+	tick()
+	w.Open("f", 0)
+	h.kernel(k, -1)
+	tick()
+	read := hist.Invoke(5, [sim.OpWords]uint64{sim.FileRead | ino<<8, 1016, 1040})
+	hist.Complete(read, [sim.OpWords]uint64{0, 1040, 1<<64 - 1, 1016})
+	if err := cmp.Or(r.adopt.err, r.ownWrites()); err != nil {
+		t.Fatalf("a read of zeros over writes whose close took their loss: %v", err)
+	}
 }
