@@ -32,8 +32,10 @@ type bucket struct {
 	// the cleaner stopped during this one, which then carries nothing.
 	carry   float64
 	stopped bool
-	// rate is the net blocks freed per tick, smoothed across windows, never below 0.
+	// rate is the net blocks freed per tick, smoothed across windows, never below 0, and floor
+	// the least rate the bucket refills at, from the free segments it last saw.
 	rate     float64
+	floor    float64
 	tokens   float64
 	filledAt core.Tick
 }
@@ -46,7 +48,7 @@ func (b *bucket) tick(now core.Tick, freed, spent uint64, scale float64, cleanin
 		b.started, b.stopped, b.windowAt, b.filledAt, b.freed, b.spent = true, !cleaning, now, now, freed, spent
 		return
 	}
-	r := b.rate * scale
+	r := max(b.rate, b.floor) * scale
 	b.tokens = min(b.tokens+r*float64(now-b.filledAt), r*float64(admitWindow))
 	b.filledAt = now
 	b.stopped = b.stopped || !cleaning
@@ -68,7 +70,7 @@ func (b *bucket) tick(now core.Tick, freed, spent uint64, scale float64, cleanin
 // ends and the rate changes, whichever comes first.
 func (b *bucket) refilled(scale float64) core.Tick {
 	at := b.windowAt + admitWindow
-	if r := b.rate * scale; r > 0 {
+	if r := max(b.rate, b.floor) * scale; r > 0 {
 		if d := -b.tokens / r; d < float64(at-b.filledAt) {
 			at = b.filledAt + core.Tick(d) + 1
 		}
@@ -85,6 +87,14 @@ func admitScale(free, cleanFree int) (float64, bool) {
 		return 1, false
 	}
 	return 0.5 + 0.5*float64(max(free, 0))/float64(half), true
+}
+
+// admitFloor is the least rate, in blocks per tick, the bucket refills at with free segments
+// outside the reserve: all but two of them handed out over 16 windows. It is taken from the stock
+// at every refill and never enters the smoothed rate, so the bucket never holds more of it than is
+// left.
+func admitFloor(free int, segmentBlocks uint32) float64 {
+	return float64(max(free-2, 0)) * float64(segmentBlocks) / float64(16*admitWindow)
 }
 
 // admission is the store's write admission: its bucket, the chunks whose next write the bucket
@@ -134,6 +144,7 @@ func (s *Store) charging(now core.Tick) (float64, bool) {
 	if s.plant.copiesOnly {
 		spent = s.cl.stats.Copied
 	}
+	s.adm.floor = admitFloor(free, s.sb.SegmentBlocks)
 	s.adm.tick(now, uint64(s.cl.stats.Freed)*uint64(s.sb.SegmentBlocks), spent, scale, free < s.cfg.cleanFree())
 	return scale, slowed && s.adm.measured && (len(s.cl.passes) > 0 || !s.cleanerIdle())
 }

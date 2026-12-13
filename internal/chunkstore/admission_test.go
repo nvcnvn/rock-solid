@@ -104,14 +104,14 @@ func TestTheBucketCarriesAWindowsDeficitWhileTheCleanerRuns(t *testing.T) {
 	}
 }
 
-// slowedStore is a store on the small disk, its cleaner off, written until 5 segments outside the
-// reserve are free; clean_free then goes to 16 and the bucket starts afresh, as after a restart,
-// and a read starts passes whose jobs the harness holds, so the cleaner frees nothing more, and
-// the bucket's first window measures that, leaving it no rate.
-func slowedStore(t testing.TB) *harness {
+// slowedStore is a store on the small disk, its cleaner off, written until free segments are left
+// outside the reserve; clean_free then goes to 16 and the bucket starts afresh, as after a
+// restart, and a read starts passes whose jobs the harness holds, so the cleaner frees nothing
+// more, and the bucket's first window measures that, leaving it no rate but the floor's.
+func slowedStore(t testing.TB, free int) *harness {
 	h := primed(t)
 	r := core.NewRand(31)
-	for h.freeEmpty(); h.s.Log().FreeOutsideReserve() > 5; h.freeEmpty() {
+	for h.freeEmpty(); h.s.Log().FreeOutsideReserve() > free; h.freeEmpty() {
 		overwrite(h, r, []core.ChunkID{chunk(1), chunk(2)}, 64)
 	}
 	h.hold = true
@@ -125,7 +125,7 @@ func slowedStore(t testing.TB) *harness {
 		h.read(chunk(1), 0, 1)
 		h.settle()
 	}
-	if f := h.s.Log().FreeOutsideReserve(); f < 1 || f > 8 || len(h.s.cl.passes) == 0 || len(h.held) == 0 || !h.s.adm.measured || h.s.adm.rate != 0 {
+	if f := h.s.Log().FreeOutsideReserve(); f != free || len(h.s.cl.passes) == 0 || len(h.held) == 0 || !h.s.adm.measured || h.s.adm.rate != 0 {
 		t.Fatalf("%d free, passes %d, held jobs %d, measured %v at %v", f, len(h.s.cl.passes), len(h.held), h.s.adm.measured, h.s.adm.rate)
 	}
 	return h
@@ -138,7 +138,7 @@ func slowedStore(t testing.TB) *harness {
 // still at 8 or fewer.
 func TestASlowedDiskHoldsChunkWritesUntilTheCleanerFrees(t *testing.T) {
 	t.Parallel()
-	h := slowedStore(t)
+	h := slowedStore(t, 2)
 	free := h.s.Log().FreeOutsideReserve()
 	a := h.write(chunk(3), 0, fill(2*core.BlockSize, 'a'), 0)
 	b := h.write(chunk(4), 0, fill(core.BlockSize, 'b'), 0)
@@ -182,13 +182,38 @@ func TestASlowedDiskHoldsChunkWritesUntilTheCleanerFrees(t *testing.T) {
 	}
 }
 
+// With 5 segments free outside the reserve and a cleaner whose every pass is held, freeing nothing,
+// the bucket refills at the floor, 3 segments of 16 blocks over 16 windows: 8 one-block
+// writes all go out, each within the time its share of that rate takes, and 2 segments stay free.
+func TestASlowedDiskAdmitsWritesAtTheFloorWhileSegmentsAreFree(t *testing.T) {
+	t.Parallel()
+	h := slowedStore(t, 5)
+	scale, _ := admitScale(5, DefaultCleanFree)
+	per := core.Tick(1 / (admitFloor(5, cleanGeo.SegmentBlocks) * scale))
+	start := h.ctx.Now
+	for i := range 8 {
+		id := h.write(chunk(uint32(3+i)), 0, fill(core.BlockSize, 'a'), 0)
+		h.settle()
+		for k := 0; !h.s.Admitting(); k++ {
+			if k == 100 || h.admitAt == 0 {
+				t.Fatalf("write %d still held after %d timers at rate %v", i, k, h.s.adm.rate)
+			}
+			h.advance(h.admitAt - h.ctx.Now)
+		}
+		h.ok(id)
+	}
+	if took, f := h.ctx.Now-start, h.s.Log().FreeOutsideReserve(); took > 8*per+admitWindow || f < 2 {
+		t.Fatalf("8 writes took %d µs at %d µs a block, leaving %d free segments", took, per, f)
+	}
+}
+
 // A held write waits while the cleaner can still free space: when its only pass ends having freed,
 // the write stays held until the cleaner starts the next at the store's next call. Once the
 // cleaner has no pass and has found no victim at this LSN, nothing will free space for the write,
 // so it goes to the log, whose wait and NoSpace decide it.
 func TestAHeldWriteWaitsOnlyWhileTheCleanerCanFree(t *testing.T) {
 	t.Parallel()
-	h := slowedStore(t)
+	h := slowedStore(t, 2)
 	a := h.write(chunk(3), 0, fill(core.BlockSize, 'a'), 0)
 	h.settle()
 	if h.s.Admitting() {
@@ -231,7 +256,7 @@ func TestAHeldWriteThatLeavesUnadmittedFreesTheQueue(t *testing.T) {
 		}, ErrVersion},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h := slowedStore(t)
+			h := slowedStore(t, 2)
 			h.punch(chunk(1), 0, core.BlockSize, 0)
 			ci := h.s.chunkOf[PoolChunk{testPool, chunk(1)}]
 			w := h.memberWrite(chunk(1), 0, 1, h.s.chunks[ci].version+2, 'a')
@@ -272,7 +297,7 @@ func BenchmarkBucketTick(b *testing.B) {
 // BenchmarkAdmitWrite measures admitWrite in the slow-down band while the bucket charges a write
 // and while it holds one and then admits it from the held queue.
 func BenchmarkAdmitWrite(b *testing.B) {
-	h := slowedStore(b)
+	h := slowedStore(b, 2)
 	h.s.adm.rate = 1
 	ci := h.s.chunkOf[PoolChunk{testPool, chunk(1)}]
 	o := &op{kind: opWrite, chunk: ci, req: Request{Pool: testPool, Len: core.BlockSize}}
