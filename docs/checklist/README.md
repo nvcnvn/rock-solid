@@ -52,6 +52,8 @@ One file per phase, or per part of a long one, in build order:
   - File system test runs
 - [Phase 6: protocol fuzzing](phase-6-fuzzing.md)
   - Protocol fuzzing
+- [Phase 6: process wiring](phase-6-process.md)
+  - Process wiring
 - [Phase 7: Tier 2 cache coherence](phase-7.md)
   - Cache modes · Real mounts and SMB · Seeing it work
 - [Later: nice to have](later.md)
