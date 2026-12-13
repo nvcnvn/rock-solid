@@ -655,7 +655,10 @@ func (g *gen) run(recs []trace.Record) {
 			if r.Fields[3] != 0 {
 				kind += "recover"
 			}
-			g.refused[r.Fields[0]] = append(g.refused[r.Fields[0]], refusal{fmt.Sprintf(`k |-> "%s", n |-> %d, c |-> %d, v |-> %s`, kind, n, g.chunk(r.Fields[0]), ver(r.Fields[1])), n})
+			// A duplicated send refused twice is one message of the spec's, which one refusal takes.
+			if x := (refusal{fmt.Sprintf(`k |-> "%s", n |-> %d, c |-> %d, v |-> %s`, kind, n, g.chunk(r.Fields[0]), ver(r.Fields[1])), n}); !slices.Contains(g.refused[r.Fields[0]], x) {
+				g.refused[r.Fields[0]] = append(g.refused[r.Fields[0]], x)
+			}
 		case trace.OutPastRefused:
 			k := [2]uint64{r.Fields[0], r.Fields[1]}
 			g.past[k] = append(g.past[k], fmt.Sprintf(`k |-> "pastrefused", n |-> %d, c |-> %d, v |-> %s`, n, g.chunk(r.Fields[0]), ver(r.Fields[1])))
