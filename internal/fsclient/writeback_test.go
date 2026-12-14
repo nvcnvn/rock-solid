@@ -404,3 +404,22 @@ func TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt(t *testing.T) {
 		}
 	}
 }
+
+// A read whose chunk its primary answers unfound fails EIO, as an unfound read completes
+// (docs/design/chunkstore.md), rather than reading as zeros: the chunk holds acknowledged bytes no
+// member can serve.
+func TestAnUnfoundChunkReadFailsEIO(t *testing.T) {
+	t.Skip("#194: the mount answers a read of an unfound chunk with zeros")
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("acknowledged")))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 12})
+	h.held = false
+	if len(h.chunks) != 1 || !h.chunks[0].Read {
+		t.Fatalf("the read sent %+v", h.chunks)
+	}
+	h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: h.chunks[0].Token, Status: chunkstore.StatusUnfound, Buf: core.NoBuf}, &h.out)
+	h.serve()
+	h.errno(u, EIO)
+}
