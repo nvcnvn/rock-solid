@@ -311,17 +311,33 @@ func (g *Mount) Settled() { g.unsettled = false }
 // a suspend, so it would trust them past the lease. It spares a file whose attribute request it
 // holds, read while the lease had lapsed or with no attributes of the file given since, as the
 // kernel found those it held expired; a drop would make it discard the request's answer and read
-// on with its old size. A request the kernel resent spares nothing: the predecessor that read it
-// may have given the file's attributes since. The caller reads the kernel's queue dry first, so
-// that every request the kernel sent before the drop is in hand.
+// on with its old size. A request the kernel resent spares nothing, as the predecessor that read it
+// may have given the file's attributes since. The drop makes the kernel discard the answer of each
+// attribute request sent before it, so a read or lseek waiting on a resent one (FUSE_GETATTR_FH)
+// would go on with pages from before another node's close: those fail EIO, up to the last one's
+// unique, which the file's handles carry to a successor (Handle.AttrLost), written before the drop.
+// A stat's is answered, as its caller gets the answer either way. The caller reads the kernel's
+// queue dry first, so that every request the kernel sent before the drop is in hand.
 func (g *Mount) Resumed(out *MountOutput) {
 	if g.m == nil || g.plant.keepOnResume {
 		return
 	}
 	for _, ino := range g.m.held {
-		if !g.m.asksAttr(ino) && !slices.ContainsFunc(g.waiting, func(w waitingFrame) bool { return attrRequest(w.frame, ino) }) {
-			out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
+		if g.m.asksAttr(ino) || slices.ContainsFunc(g.waiting, func(w waitingFrame) bool { return attrRequest(w.frame, ino) }) {
+			continue
 		}
+		out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
+		n := g.m.node(ino)
+		for _, o := range g.m.ops {
+			n.attrLost = max(n.attrLost, lostUnique(&o.req, ino))
+		}
+		var r fuseproto.Request
+		for _, w := range g.waiting {
+			if fuseproto.Decode(w.frame, &r) == nil {
+				n.attrLost = max(n.attrLost, lostUnique(&r, ino))
+			}
+		}
+		g.m.changed = true
 	}
 }
 
@@ -331,14 +347,6 @@ func resentOrder(frame []byte) uint64 {
 		return u &^ fuseproto.UniqueResend
 	}
 	return 1<<64 - 1
-}
-
-// attrRequest reports whether frame asks for ino's attributes and was not resent: its header's
-// opcode, unique and node ID.
-func attrRequest(frame []byte, ino uint64) bool {
-	op := fuseproto.Opcode(binary.LittleEndian.Uint32(frame[4:]))
-	return (op == fuseproto.OpGetattr || op == fuseproto.OpStatx) && binary.LittleEndian.Uint64(frame[8:])&fuseproto.UniqueResend == 0 &&
-		binary.LittleEndian.Uint64(frame[16:]) == ino
 }
 
 // Params are the INIT parameters the mount negotiated, false before the kernel's INIT: a

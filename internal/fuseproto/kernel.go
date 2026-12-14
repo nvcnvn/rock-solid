@@ -73,6 +73,11 @@ func AppendRequest(dst []byte, r *Request) []byte {
 	case OpGetattr:
 		dst = le.AppendUint64(dst, uint64(r.OpFlags))
 		dst = le.AppendUint64(dst, r.Fh)
+	case OpStatx:
+		dst = le.AppendUint64(dst, uint64(r.OpFlags))
+		dst = le.AppendUint64(dst, r.Fh)
+		dst = le.AppendUint32(dst, r.StatxFlags)
+		dst = le.AppendUint32(dst, r.StatxMask)
 	case OpOpen:
 		dst = le.AppendUint32(dst, r.Flags)
 		dst = le.AppendUint32(dst, r.OpFlags)

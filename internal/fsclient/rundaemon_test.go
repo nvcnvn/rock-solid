@@ -601,6 +601,7 @@ func (d *daemon) renew(resumed bool) {
 	r, now := d.r, d.r.s.Time()
 	if resumed {
 		d.h.Resumed()
+		r.adopt.woke[d.k] = append(r.adopt.woke[d.k], now)
 	} else {
 		d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
 	}

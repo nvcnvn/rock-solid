@@ -26,11 +26,11 @@ type State struct {
 }
 
 // stateVersion leads a mount's state, so a successor of another release can tell its layout.
-// statePrev, the previous release's, lists no lock's open file: an upgrade adopts its locks with
-// none, so an OFD lock among them stays until its session ends.
+// statePrev, the previous release's, lists no handle's AttrLost: an upgrade adopts its handles
+// with none, so a revalidation that release's resume dropped is answered, as it was there.
 const (
-	stateVersion = 4
-	statePrev    = 3
+	stateVersion = 5
+	statePrev    = 4
 )
 
 // lockLeft marks the mode of a lock of a session the mount left (fsclient.Lock.Left).
@@ -38,9 +38,9 @@ const lockLeft = 0x80
 
 const (
 	stateHead   = 4 + 8 + 8 + fuseproto.ParamsSize + 4
-	stateHandle = 8 + 8 + 8 + 8 + 1
+	stateHandle = 8 + 8 + 8 + 8 + 8 + 1
+	prevHandle  = stateHandle - 8
 	stateLock   = 8 + 8 + 8 + 8 + 4 + 1 + 8
-	prevLock    = stateLock - 8
 	// stateSlot is where the memfd's second slot starts: a write goes to the slot of its Seq's
 	// parity, so a crash that cuts it leaves the last whole state in the other. The memfd is
 	// sparse, so the gap costs no memory.
@@ -51,7 +51,8 @@ const (
 var ErrState = errors.New("fuse: not a whole mount state")
 
 // AppendState appends st: its version, Seq, session, INIT parameters, the count of handles, each
-// handle's number, inode, its open's request, the request that took its EIO and its mark (Lost,
+// handle's number, inode, its open's request, the request that took its EIO, the last revalidation
+// a resume dropped (AttrLost) and its mark (Lost,
 // Fenced, Wrote or Unheld), the count of locks, each lock's inode, owner, first and last byte,
 // process, mode and open file, then a CRC-32C of all before it, by which a successor tells a whole state from one its
 // predecessor's crash cut short. The daemon writes it over an older one, which may be longer, so
@@ -68,6 +69,7 @@ func AppendState(b []byte, st *State) []byte {
 		b = binary.LittleEndian.AppendUint64(b, h.Ino)
 		b = binary.LittleEndian.AppendUint64(b, h.Open)
 		b = binary.LittleEndian.AppendUint64(b, h.Failed)
+		b = binary.LittleEndian.AppendUint64(b, h.AttrLost)
 		var mark byte
 		switch {
 		case h.Fenced:
@@ -111,26 +113,29 @@ func DecodeState(b []byte) (State, error) {
 	if uint64(len(b)) < end+4 || core.CRC32C(b[:end]) != binary.LittleEndian.Uint32(b[end:]) {
 		return State{}, ErrState
 	}
-	locks := stateHead + uint64(binary.LittleEndian.Uint32(b[stateHead-4:]))*stateHandle + 4
-	size := lockSize(v)
+	size := handleSize(v)
+	locks := stateHead + uint64(binary.LittleEndian.Uint32(b[stateHead-4:]))*size + 4
 	p, err := fuseproto.DecodeParams(b[20 : stateHead-4])
 	if err != nil {
 		return State{}, err
 	}
 	st := State{Seq: binary.LittleEndian.Uint64(b[4:]), Session: binary.LittleEndian.Uint64(b[12:]), Params: p}
-	for h := b[stateHead : locks-4]; len(h) > 0; h = h[stateHandle:] {
-		if h[32] > 4 {
+	for h := b[stateHead : locks-4]; len(h) > 0; h = h[size:] {
+		mark := h[size-1]
+		if mark > 4 {
 			return State{}, ErrState
 		}
-		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]),
-			Open: binary.LittleEndian.Uint64(h[16:]), Failed: binary.LittleEndian.Uint64(h[24:]), Lost: h[32] == 1, Fenced: h[32] == 2, Wrote: h[32] == 3, Unheld: h[32] == 4})
+		a := fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]),
+			Open: binary.LittleEndian.Uint64(h[16:]), Failed: binary.LittleEndian.Uint64(h[24:]), Lost: mark == 1, Fenced: mark == 2, Wrote: mark == 3, Unheld: mark == 4}
+		if size == stateHandle {
+			a.AttrLost = binary.LittleEndian.Uint64(h[32:])
+		}
+		st.Handles = append(st.Handles, a)
 	}
-	for l := b[min(locks, end):end]; len(l) > 0; l = l[size:] {
+	for l := b[min(locks, end):end]; len(l) > 0; l = l[stateLock:] {
 		lk := fsclient.Lock{Ino: binary.LittleEndian.Uint64(l), Owner: binary.LittleEndian.Uint64(l[8:]), Start: binary.LittleEndian.Uint64(l[16:]),
 			End: binary.LittleEndian.Uint64(l[24:]), PID: binary.LittleEndian.Uint32(l[32:]), Mode: l[36] &^ lockLeft, Left: l[36]&lockLeft != 0}
-		if size == stateLock {
-			lk.Fh = binary.LittleEndian.Uint64(l[prevLock:])
-		}
+		lk.Fh = binary.LittleEndian.Uint64(l[37:])
 		if m := lk.Mode &^ meta.LockFlock; lk.Owner == 0 && (m != 0 || lk.Left) || lk.Owner != 0 && m != meta.LockShared && m != meta.LockExclusive {
 			return State{}, ErrState
 		}
@@ -142,18 +147,18 @@ func DecodeState(b []byte) (State, error) {
 // stateEnd is where the checksum of the state b starts with lies, as its counts say: past b's end
 // when b is cut short of them.
 func stateEnd(b []byte) uint64 {
-	locks := stateHead + uint64(binary.LittleEndian.Uint32(b[stateHead-4:]))*stateHandle + 4
+	locks := stateHead + uint64(binary.LittleEndian.Uint32(b[stateHead-4:]))*handleSize(binary.LittleEndian.Uint32(b)) + 4
 	if uint64(len(b)) < locks {
 		return locks
 	}
-	return locks + uint64(binary.LittleEndian.Uint32(b[locks-4:]))*lockSize(binary.LittleEndian.Uint32(b))
+	return locks + uint64(binary.LittleEndian.Uint32(b[locks-4:]))*stateLock
 }
 
-func lockSize(version uint32) uint64 {
+func handleSize(version uint32) uint64 {
 	if version == statePrev {
-		return prevLock
+		return prevHandle
 	}
-	return stateLock
+	return stateHandle
 }
 
 // ReadState is the newest whole state of the two slots of the memfd fd: a crash that cut its last

@@ -21,6 +21,9 @@ type node struct {
 	// opens is its handles opened under session sess.
 	opens int
 	sess  uint64
+	// attrLost is the unique, without UniqueResend, of the last revalidation of the file a resume
+	// dropped while it was resent (Mount.Resumed); 0 if none.
+	attrLost uint64
 	// opened is the attributes its last open saw, which say whether the kernel's pages are current.
 	opened meta.Attr
 	// written is the end of the writes acknowledged since the size was last committed; wrote and

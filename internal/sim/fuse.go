@@ -383,9 +383,10 @@ type Process struct {
 	op     int
 	file   *handle
 
-	// Data is what the last read returned, Errno the last operation's error.
-	Data  []byte
-	Errno int32
+	// Data is what the last read returned, Errno the last operation's error and AttrErrno its
+	// attribute request's.
+	Data             []byte
+	Errno, AttrErrno int32
 
 	rbase              int64
 	pos, end           int64
@@ -579,7 +580,7 @@ func (p *Process) start(in [OpWords]uint64) {
 	if p.busy {
 		panic("sim: process starts a system call before its last returned")
 	}
-	p.busy, p.Data = true, p.Data[:0]
+	p.busy, p.Data, p.AttrErrno = true, p.Data[:0], 0
 	p.op = p.m.hist.Invoke(p.client, in)
 }
 
@@ -677,28 +678,34 @@ func (p *Process) read(kind uint64, off int64, n int) {
 		p.readDirect()
 	case kind == FileMapRead && !p.file.mapped:
 		p.file.mapped = true
-		p.updateAttributes(p.readCached)
+		p.updateAttributes(false, p.readCached)
 	case kind == FileRead && (p.m.autoInval || uint64(p.end) > in.size):
-		p.updateAttributes(p.readCached)
+		p.updateAttributes(true, p.readCached)
 	default:
 		p.readCached()
 	}
 }
 
 // updateAttributes follows fuse_update_get_attr (dir.c): GETATTR when the attributes have expired
-// or a local change marked them stale.
-func (p *Process) updateAttributes(then func()) {
+// or a local change marked them stale, naming the handle (FUSE_GETATTR_FH) for a read, not for the
+// fstat that sizes a mapping, which vfs_getattr sends with no file.
+func (p *Process) updateAttributes(fh bool, then func()) {
 	m, in := p.m, p.file.in
 	if !in.stale && !m.expired(in.expiry) {
 		then()
 		return
 	}
 	version := m.attrVersion
-	m.send(&fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: in.id, PID: p.client, OpFlags: fuseproto.GetattrFh, Fh: p.file.fh},
+	r := fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: in.id, PID: p.client}
+	if fh {
+		r.OpFlags, r.Fh = fuseproto.GetattrFh, p.file.fh
+	}
+	m.send(&r,
 		func(errno int32, body []byte) error {
 			valid, nsec, a, err := fuseproto.DecodeAttrOut(body)
 			switch {
 			case errno != 0:
+				p.AttrErrno = errno
 				p.finishRead(errno)
 				return nil
 			case err != nil:

@@ -26,7 +26,8 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 // by client and open, an adoption listed Lost, failedAt the history's index of each fsync or close
 // that failed as lost with no fault to excuse it, and unclaimed those listed Lost that no process held, by node until its
 // daemon's next start, handed out again to an OPEN the crash left in flight; resumed the times of
-// the adoptions that resumed their session, by node, faults kept apart from faultAt. adoptions, cuts and
+// the adoptions that resumed their session, by node, faults kept apart from faultAt, and woke the
+// times each node resumed from a stop. adoptions, cuts and
 // failed count the adoptions, the crashes that cut a state's flush and the calls failed as lost.
 // procsUnseen has the end check count no process's handle, a failure scripted for the dump tests.
 type adoptRun struct {
@@ -36,7 +37,7 @@ type adoptRun struct {
 		lostOpens               map[lostOpen]bool
 		failedAt                map[int]bool
 		unclaimed               [maxClients]map[uint64]bool
-		resumed                 [maxClients][]core.Tick
+		resumed, woke           [maxClients][]core.Tick
 		err                     error
 		adoptions, cuts, failed int
 	}

@@ -583,18 +583,34 @@ func resumedMount(t *testing.T, p plants, handles ...Handle) (ctx *core.Context,
 	return ctx, g, out, drain
 }
 
-// A resumed mount holding a resent GETATTR until Settled drops its file on a resume all the same:
-// the predecessor may have given the file's attributes after reading it.
+// A resumed mount holding resent attribute requests until Settled drops their file on a resume all
+// the same, as the predecessor may have given the file's attributes after reading them, and fails
+// each read's or lseek's revalidation among them, GETATTR or STATX, whose answer the kernel
+// discards, up to the last one's unique; a stat's, whose answer its caller gets either way, it serves.
 func TestAResumeDropsAFileWhoseHeldGetattrWasResent(t *testing.T) {
-	_, g, out, _ := resumedMount(t, plants{}, Handle{Fh: 3, Ino: 6})
-	frame := fuseproto.AppendRequest(nil, &fuseproto.Request{Opcode: fuseproto.OpGetattr, Unique: 4 | fuseproto.UniqueResend, NodeID: 6})
-	if err := g.Request(&core.Context{Now: 1}, 0, frame, out); err != nil {
-		t.Fatal(err)
+	ctx, g, out, _ := resumedMount(t, plants{}, Handle{Fh: 3, Ino: 6})
+	for _, r := range []fuseproto.Request{
+		{Opcode: fuseproto.OpGetattr, Unique: 4 | fuseproto.UniqueResend, NodeID: 6, OpFlags: fuseproto.GetattrFh, Fh: 3},
+		{Opcode: fuseproto.OpStatx, Unique: 5 | fuseproto.UniqueResend, NodeID: 6, OpFlags: fuseproto.GetattrFh, Fh: 3},
+		{Opcode: fuseproto.OpGetattr, Unique: 7 | fuseproto.UniqueResend, NodeID: 6},
+	} {
+		if err := g.Request(&core.Context{Now: 1}, 0, fuseproto.AppendRequest(nil, &r), out); err != nil {
+			t.Fatal(err)
+		}
 	}
 	out.Reset()
+	g.m.changed = false
 	g.Resumed(out)
-	if want := fuseproto.AppendInvalInode(nil, 6, -1, 0); len(g.waiting) != 2 || !bytes.Equal(out.Replies, want) {
+	if want := fuseproto.AppendInvalInode(nil, 6, -1, 0); len(g.waiting) != 4 || !bytes.Equal(out.Replies, want) {
 		t.Fatalf("%d held, replies %x, want %x", len(g.waiting), out.Replies, want)
+	}
+	var order []string
+	g.Flush(ctx, out, func(uint32) *Creds { return nil }, func() { order = append(order, "state") }, func([]byte) { order = append(order, "reply") })
+	if !slices.Equal(order, []string{"state", "reply"}) {
+		t.Fatalf("the drop flushed as %v, not after the state", order)
+	}
+	if hs := g.Handles(nil); len(hs) != 1 || hs[0].AttrLost != 5 {
+		t.Fatalf("the state lists %+v, not the revalidations failed up to 5", hs)
 	}
 }
 

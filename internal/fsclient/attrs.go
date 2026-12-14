@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"encoding/binary"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -358,6 +359,10 @@ func (m *Machine) lookup(o *op, out *Output) {
 
 func (m *Machine) getattr(o *op, out *Output) {
 	ino := o.req.NodeID
+	if n := m.nodes[ino]; n != nil && revalidation(&o.req, ino) && o.req.Unique&^fuseproto.UniqueResend <= n.attrLost {
+		m.fail(o, EIO, out)
+		return
+	}
 	if o.step == 0 {
 		m.fetch(o, ino, false, out)
 		o.step = 1
@@ -603,6 +608,13 @@ func (m *Machine) entry(ino uint64, a *meta.Attr) fuseproto.Entry {
 	return fuseproto.Entry{NodeID: ino, EntryValid: ev.sec, EntryValidNsec: ev.nsec, AttrValid: av.sec, AttrValidNsec: av.nsec, Attr: fuseAttr(ino, a)}
 }
 
+// revalidation reports a GETATTR or STATX of ino through a handle (FUSE_GETATTR_FH): a read's or
+// lseek's, whose caller goes on with what the kernel holds, where a stat copies the answer to its
+// caller whether the kernel takes it or not (fuse_do_getattr, fuse_do_statx).
+func revalidation(r *fuseproto.Request, ino uint64) bool {
+	return (r.Opcode == fuseproto.OpGetattr || r.Opcode == fuseproto.OpStatx) && r.OpFlags&fuseproto.GetattrFh != 0 && r.NodeID == ino
+}
+
 // asksAttr reports an attribute request for ino in hand that the kernel sent with no attributes
 // of ino given with a timeout since: it found the ones it held expired, and holds no newer. A
 // resent request does not count: the predecessor that read it may have given ino's attributes
@@ -613,4 +625,21 @@ func (m *Machine) asksAttr(ino uint64) bool {
 		return (o.req.Opcode == fuseproto.OpGetattr || o.req.Opcode == fuseproto.OpStatx) && o.req.NodeID == ino &&
 			o.req.Unique&fuseproto.UniqueResend == 0 && (n == nil || n.given < o.seq)
 	})
+}
+
+// lostUnique is r's unique without UniqueResend if the kernel resent it and it revalidates ino's
+// attributes, else 0.
+func lostUnique(r *fuseproto.Request, ino uint64) uint64 {
+	if r.Unique&fuseproto.UniqueResend == 0 || !revalidation(r, ino) {
+		return 0
+	}
+	return r.Unique &^ fuseproto.UniqueResend
+}
+
+// attrRequest reports whether frame asks for ino's attributes and was not resent: its header's
+// opcode, unique and node ID.
+func attrRequest(frame []byte, ino uint64) bool {
+	op := fuseproto.Opcode(binary.LittleEndian.Uint32(frame[4:]))
+	return (op == fuseproto.OpGetattr || op == fuseproto.OpStatx) && binary.LittleEndian.Uint64(frame[8:])&fuseproto.UniqueResend == 0 &&
+		binary.LittleEndian.Uint64(frame[16:]) == ino
 }

@@ -458,18 +458,35 @@ func TestALockCarriesWritesPastTheNodesOwnMtime(t *testing.T) {
 // a resume: the resume drops the file's attributes, so the kernel discards that GETATTR's answer,
 // which showed the new mtime, and the read must not serve the page it cached before the close.
 func TestAReadOnAResentGetattrAcrossAResumeServesNoStalePage(t *testing.T) {
-	t.Skip("issue #188: the resume's drop makes the kernel discard the resent GETATTR's answer, and the read serves the old page")
-	old, fresh := bytes.Repeat([]byte{1}, sim.PageSize), bytes.Repeat([]byte{2}, sim.PageSize)
-	h := newMount(t, Config{})
+	h, k, p, old, fresh := resentGetattrResumed(t)
+	rs := h.reads
+	h.reads = nil
+	for _, rd := range rs {
+		h.answerRead(rd)
+	}
+	h.serve()
+	h.deliver(k)
+	h.kernel(k, -1)
+	if p.Busy() || p.Errno == 0 && !bytes.Equal(p.Data, fresh) {
+		t.Fatalf("the read across the resume served the old page: %v, errno %d, busy %v", bytes.Equal(p.Data, old), p.Errno, p.Busy())
+	}
+}
+
+// resentGetattrResumed brings a mount to a read waiting on a GETATTR the kernel resent to the
+// mount's successor after another node closed new bytes into the file, the successor holding that
+// GETATTR's fetch, and the successor resumed from a stop, its drop written to the kernel.
+func resentGetattrResumed(t *testing.T) (h *mount, k *sim.Mount, p *sim.Process, old, fresh []byte) {
+	old, fresh = bytes.Repeat([]byte{1}, sim.PageSize), bytes.Repeat([]byte{2}, sim.PageSize)
+	h = newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, old))
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
 	h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
 	var now core.Tick
-	k := sim.NewMount(func() core.Tick { return now }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
+	k = sim.NewMount(func() core.Tick { return now }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
 	h.m.left = meta.SessionLease
 	h.kernel(k, -1)
-	p := k.Process(0)
+	p = k.Process(0)
 	p.Open("f", 0)
 	h.kernel(k, -1)
 	p.Read(0, sim.PageSize)
@@ -505,15 +522,27 @@ func TestAReadOnAResentGetattrAcrossAResumeServesNoStalePage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rs := h.reads
+	return h, k, p, old, fresh
+}
+
+// A read waiting on a resent GETATTR across a resume serves no stale page when the daemon that
+// resumed crashes before answering it: its successor, handed the GETATTR resent again, cannot
+// know the resume dropped the file, yet the kernel discards its answer all the same.
+func TestAReadAcrossAResumeAndASecondCrashServesNoStalePage(t *testing.T) {
+	h, k, p, old, fresh := resentGetattrResumed(t)
+	handles := h.m.Handles(nil)
 	h.reads = nil
-	for _, rd := range rs {
-		h.answerRead(rd)
-	}
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(handles, &h.out)
 	h.serve()
-	h.deliver(k)
+	h.replies = h.replies[:0]
+	if err := k.Write(fuseproto.AppendResend(nil)); err != nil {
+		t.Fatal(err)
+	}
 	h.kernel(k, -1)
 	if p.Busy() || p.Errno == 0 && !bytes.Equal(p.Data, fresh) {
-		t.Fatalf("the read across the resume served the old page: %v, errno %d, busy %v", bytes.Equal(p.Data, old), p.Errno, p.Busy())
+		t.Fatalf("the read across the resume and the second crash served the old page: %v, errno %d, busy %v", bytes.Equal(p.Data, old), p.Errno, p.Busy())
 	}
 }
