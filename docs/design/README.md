@@ -48,6 +48,8 @@ The files in reading order, each with its sections:
   - [Client design](file-frontend.md#client-design): Write path · Modification time · Space grants · Errors after acknowledgment · Read path · Namespace operations
 - [Cache coherence tiers](cache-coherence.md)
   - Tiers · Happy paths · Promises · Tier 1: close-to-open (The kernel rules · Locks · Unlink and rename of open files) · Tier 2: the per-file cache mode switch (Entering WriteShared · While WriteShared · Leaving WriteShared · Restarts, drains and new owners · Turning Tier 2 on) · Failure classes · Map
+- [The fill window of a cached write](fill-window.md)
+  - A new mtime at a write over read-back bytes · What Tier 1 leaves open
 - [Sessions and fencing](sessions.md)
   - Happy paths · Promises · The control plane owns every session · Counting the lease · How a session ends · Why it is safe, and how long it takes · Failure classes · Map
 - [Kubernetes, restarts and costs of the file frontend](file-frontend-ops.md)
