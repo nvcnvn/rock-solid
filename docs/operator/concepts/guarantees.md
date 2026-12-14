@@ -14,7 +14,9 @@ line is linked; this page says what to expect.
 - **Close-to-open consistency across nodes:** a file closed on one node and opened on another shows every
   write made before the close, and an open by path finds the file a create or rename committed before it.
   ([Cache coherence](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#cache-coherence-tiers))
-- **`flock` and `fcntl` locks hold across nodes.**
+- **`flock` and `fcntl` locks hold across nodes,** and a process that takes a file's lock reads what
+  every earlier holder, on any node, wrote under it.
+  ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
 - **A node cut off from the control plane stops writing** before the cluster hands its work elsewhere: its
   session lease runs out first, counted on two clocks. A mount whose session was fenced fails every call on
   files opened before the fence with `EIO`, and the application must reopen them.
@@ -47,6 +49,16 @@ line is linked; this page says what to expect.
   A node whose processes keep passing the lock among themselves can keep another node's waiter waiting.
   ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
 - **A byte-range `fcntl` lock locks the whole file.**
+- **A read under a lock can miss an earlier holder's writes while another process on the reader's node
+  writes the same file without the lock:** the node's kernel then throws away the file's new size and
+  modification time, and serves the bytes it cached before the lock. A counter kept in a file and raised
+  under `fcntl` loses increments so. Have every process that writes the file hold a write lock of the whole
+  file while it writes, of the same kind the readers take (`flock` and `fcntl` locks never conflict); that
+  includes `truncate`, `fallocate`, `copy_file_range` and opening with `O_TRUNC`. No mount option turns it
+  off. ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
+- **A `chmod`, `chown`, `touch` or same-size `truncate` on the reader's node can hide an earlier holder's
+  writes from the next read under the lock,** even when it is made under the lock, until a fix lands
+  ([issue #184](https://github.com/nvcnvn/rock-solid/issues/184)).
 - **Quotas are checked against a sum up to 5 s old** on each node, so writers on several nodes can
   overshoot a PVC's size by a few seconds' writes.
 - **Rolling upgrades only between builds that keep the wire:** daemons of two builds talk only while
