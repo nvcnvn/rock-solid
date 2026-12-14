@@ -65,6 +65,10 @@ go_tests() {
 		grep -q "^--- PASS: $t " <<<"$out" || { echo "lint: $pkg has no test $t, or it did not pass" >&2; return 1; }
 	done
 }
+# The seeded runs' liveness registry reads scripts/seeds.sh and the tests' sources.
+if [ -n "$full" ] || [ -z "$base" ] || touches scripts/seeds.sh '*_test.go'; then
+	go_tests ./internal/sim/seeds TestEverySeededRunChecksLiveness
+fi
 # The one Go test that reads the design, which the gate's test jobs skip for a change of documents only.
 if [ -n "$full" ] || [ -z "$base" ] || touches 'docs/design/*' docs/design.md; then
 	go_tests ./internal/ops TestRuleReasonsResolve
