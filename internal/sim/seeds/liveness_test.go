@@ -97,6 +97,7 @@ var owed = map[string]bool{
 	"TestTheDetectorMarksAFailedDiskDown":                                   true,
 	"TestTheDiskRecordKeepsItsIdentitiesAcrossFailovers":                    true,
 	"TestTheFilesystemWorkloadKeepsItsInvariantsAcrossElections":            true,
+	"TestTheMixedClientsRunKeepsItsInvariants":                              true,
 	"TestTheMountsAdoptionRunKeepsItsInvariants":                            true,
 	"TestTheMountsAdoptionRunKeepsItsInvariantsCopying":                     true,
 	"TestTheMountsAdoptionRunKeepsItsInvariantsWritingBack":                 true,
