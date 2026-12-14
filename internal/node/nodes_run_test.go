@@ -10,6 +10,7 @@ import (
 	"go.etcd.io/raft/v3/raftpb"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/lease"
@@ -146,7 +147,8 @@ func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
 
 func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun {
 	set := sim.DefaultSettings()
-	set.PoolBytes = 32 << 20
+	// A sim node's devices share its one pool, where the daemon gives each its own, reserve included.
+	set.PoolBytes, set.PoolReserve = 32<<20, slices.Max(devicesOn)*chunkstore.RecoveryReserve(storetest.Config())
 	set.MsgType = chunkstore.MsgType
 	set.SlewClocks()
 	set.DrawDups(seed ^ nodesDups)

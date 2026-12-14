@@ -29,15 +29,17 @@ const DefaultHeaderCache = 1024
 
 // startFetch reads blocks [first, first+n) of extent e of map version mapVer, 0 the live map, for op oi.
 func (s *Store) startFetch(ctx *core.Context, oi int32, first, n uint16, e Extent, mapVer uint64) error {
-	data, err := ctx.Pool.Alloc(int(n) * core.BlockSize)
-	if err != nil {
+	fi := s.queueFetch(oi, first, n, e, mapVer)
+	if err := s.issueFetch(ctx, fi); err != nil {
+		s.dropFetch(fi)
 		return err
 	}
-	hdr, err := ctx.Pool.Alloc(core.BlockSize)
-	if err != nil {
-		ctx.Pool.Free(data)
-		return err
-	}
+	return nil
+}
+
+// queueFetch takes a fetch of blocks [first, first+n) of extent e for op oi, counted in its reads,
+// without reading yet; the log frees no slot or segment it names meanwhile (reading, readsFrom).
+func (s *Store) queueFetch(oi int32, first, n uint16, e Extent, mapVer uint64) int32 {
 	var fi int32
 	if k := len(s.freeFetch); k > 0 {
 		fi = s.freeFetch[k-1]
@@ -46,16 +48,67 @@ func (s *Store) startFetch(ctx *core.Context, oi int32, first, n uint16, e Exten
 		s.fetches = append(s.fetches, fetch{})
 		fi = int32(len(s.fetches) - 1)
 	}
-	s.fetches[fi] = fetch{op: oi, first: first, n: n, version: e.Version, mapVer: mapVer, lba: e.BlockLBA(first), header: e.Header, data: data, hdr: hdr, hdrLen: 1, waiting: 2}
+	s.fetches[fi] = fetch{op: oi, first: first, n: n, version: e.Version, mapVer: mapVer, lba: e.BlockLBA(first), header: e.Header, hdrLen: 1}
 	s.ops[oi].reads++
-	s.lout.Actions = append(s.lout.Actions, core.Action{Kind: core.ActDiskRead, IO: fetchIO(fi, 0), LBA: e.BlockLBA(first), Buf: data, Len: uint64(n) * core.BlockSize})
-	if k := s.kept(e.Header); k >= 0 {
+	return fi
+}
+
+// dropFetch gives back queued fetch fi, which never read.
+func (s *Store) dropFetch(fi int32) {
+	s.ops[s.fetches[fi].op].reads--
+	s.fetches[fi].lba = 0
+	s.freeFetch = append(s.freeFetch, fi)
+}
+
+// issueFetch takes queued fetch fi's buffers and reads its blocks and their record header, unless
+// the header is kept.
+func (s *Store) issueFetch(ctx *core.Context, fi int32) error {
+	f := &s.fetches[fi]
+	data, err := s.fetchAlloc(ctx, f.op, int(f.n)*core.BlockSize)
+	if err != nil {
+		return err
+	}
+	hdr, err := s.fetchAlloc(ctx, f.op, core.BlockSize)
+	if err != nil {
+		ctx.Pool.Free(data)
+		return err
+	}
+	f.data, f.hdr, f.waiting = data, hdr, 2
+	s.lout.Actions = append(s.lout.Actions, core.Action{Kind: core.ActDiskRead, IO: fetchIO(fi, 0), LBA: f.lba, Buf: data, Len: uint64(f.n) * core.BlockSize})
+	if k := s.kept(f.header); k >= 0 {
 		copy(ctx.Pool.Bytes(hdr), ctx.Pool.Bytes(s.hdrBuf)[k*core.BlockSize:][:core.BlockSize])
-		s.fetches[fi].waiting = 1
+		f.waiting = 1
 		return nil
 	}
-	s.lout.Actions = append(s.lout.Actions, core.Action{Kind: core.ActDiskRead, IO: fetchIO(fi, 1), LBA: e.Header, Buf: hdr, Len: core.BlockSize})
+	s.lout.Actions = append(s.lout.Actions, core.Action{Kind: core.ActDiskRead, IO: fetchIO(fi, 1), LBA: f.header, Buf: hdr, Len: core.BlockSize})
 	return nil
+}
+
+// nextFetch issues the next fetch recovery read oi queued; once the read failed, or the fetch
+// cannot take its buffers, it gives back every queued one instead.
+// ponytail: a scan of every fetch per completion of a recovery read's; keep the op's queue if it shows in profiles.
+func (s *Store) nextFetch(ctx *core.Context, oi int32) {
+	o := &s.ops[oi]
+	for fi := range s.fetches {
+		if f := &s.fetches[fi]; f.op != oi || f.lba == 0 || f.data != core.NoBuf {
+			continue
+		}
+		if o.err == nil {
+			if o.err = s.issueFetch(ctx, int32(fi)); o.err == nil {
+				return
+			}
+		}
+		s.dropFetch(int32(fi))
+	}
+}
+
+// fetchAlloc takes a buffer for op oi's fetch, from the pool's reserve too for the recovery read
+// holding it.
+func (s *Store) fetchAlloc(ctx *core.Context, oi int32, n int) (core.IOBuf, error) {
+	if s.ops[oi].reserve {
+		return ctx.Pool.AllocReserved(n)
+	}
+	return ctx.Pool.Alloc(n)
 }
 
 // HeaderCache is how many record headers the store keeps: Config.HeaderCache, or 0 once its pool
@@ -170,6 +223,9 @@ func (s *Store) fetchDone(ctx *core.Context, fi int32, part uint64, derr core.Di
 	if len(s.freed) > 0 && s.rec == nil {
 		s.freeSlots(false)
 	}
+	if o.kind == opRead && o.req.Recover {
+		s.nextFetch(ctx, oi)
+	}
 	if remote {
 		return
 	}
@@ -185,7 +241,7 @@ func (s *Store) fetchDone(ctx *core.Context, fi int32, part uint64, derr core.Di
 
 func (s *Store) rereadHeader(ctx *core.Context, fi int32, blocks uint32) error {
 	f := &s.fetches[fi]
-	hdr, err := ctx.Pool.Alloc(int(blocks) * core.BlockSize)
+	hdr, err := s.fetchAlloc(ctx, f.op, int(blocks)*core.BlockSize)
 	if err != nil {
 		return err
 	}

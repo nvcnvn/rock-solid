@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/trace"
@@ -270,8 +271,9 @@ func TestMemoryBudgetCountsRings(t *testing.T) {
 		}
 		return err
 	}
-	// Two loops' 64 MiB pools, a device's 64 MiB of page slabs and the 64 MiB heap.
-	const slabs = 256
+	// Two loops' 64 MiB pools, the device loop's recovery reserve, a device's 64 MiB of page slabs
+	// and the 64 MiB heap.
+	slabs := 256 + int64(chunkstore.RecoveryReserve(storeConfig())>>20)
 	if err := start(slabs+9, trace.DefaultRecords); err != nil {
 		t.Fatalf("the default rings, 8.5 MiB, under a budget 9 MiB past the slabs: %v", err)
 	}
