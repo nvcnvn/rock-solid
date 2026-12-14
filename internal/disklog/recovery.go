@@ -189,7 +189,7 @@ type Recovery struct {
 	hdrsDone  uint32
 	win       []window
 	one       []core.IOBuf
-	markBufs  []core.IOBuf
+	markQueue []foundHeader
 	scratch   []Entry
 
 	segs   []segInfo
@@ -264,21 +264,13 @@ func Recover(ctx *core.Context, cfg Config, diskBlocks uint64, mode Mode, firstI
 	r := &Recovery{cfg: cfg, mode: mode, diskBlocks: diskBlocks, nextIO: firstIO, phase: recSuperblock, nextSeq: 1}
 	r.hdrBufs = make([]core.IOBuf, cfg.ReadDepth)
 	r.slotSeg = make([]uint32, cfg.ReadDepth)
-	r.win = make([]window, 2)
-	winBlocks := uint32(min(maxRec, MaxSegmentBytes/core.BlockSize))
-	r.maxHeader = winBlocks
-	var err error
-	for i := range r.hdrBufs {
-		if r.hdrBufs[i], err = ctx.Pool.Alloc(2 * core.BlockSize); err != nil {
-			break
-		}
+	r.maxHeader = uint32(min(maxRec, MaxSegmentBytes/core.BlockSize))
+	err := poolFits(ctx.Pool, RecoveryBytes(cfg))
+	for i := 0; err == nil && i < len(r.hdrBufs); i++ {
+		r.hdrBufs[i], err = ctx.Pool.Alloc(2 * core.BlockSize)
 	}
-	for i := range r.win {
-		if err != nil {
-			break
-		}
-		r.win[i].cap = winBlocks
-		r.win[i].buf, err = ctx.Pool.Alloc(int(winBlocks) * core.BlockSize)
+	for i := 0; err == nil && i < 2; i++ {
+		err = r.takeWindow(ctx, i, r.maxHeader)
 	}
 	if err != nil {
 		r.release(ctx)
@@ -307,10 +299,6 @@ func (r *Recovery) release(ctx *core.Context) {
 			r.one[i] = core.NoBuf
 		}
 	}
-	for _, b := range r.markBufs {
-		ctx.Pool.Free(b)
-	}
-	r.markBufs = nil
 }
 
 // Close returns recovery's buffers without resuming a log; it refuses while a read or write is in flight.
@@ -417,7 +405,7 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		return
 	}
 	if ev.Err != core.DiskOK && p.kind == ioWindow && r.phase == recReplay {
-		r.split(ctx, p.slot, ev.Err, out)
+		r.split(p.slot, out)
 		return
 	}
 	if ev.Err != core.DiskOK {
@@ -434,9 +422,7 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		r.win[p.slot].valid = true
 		r.pump(ctx, out)
 	case ioErase:
-		if r.eraseLeft--; r.eraseLeft == 0 {
-			r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
-		}
+		r.erased(ctx, p.slot, out)
 	case ioEraseSync:
 		r.finish(out)
 	}
@@ -946,10 +932,14 @@ func (r *Recovery) Replay(ctx *core.Context, out *Output) error {
 			lanes = max(lanes, r.scanLane(s)+1)
 		}
 	}
+	if err := poolFits(ctx.Pool, recoveryBytes(r.cfg, lanes)); err != nil {
+		r.fail(ctx, err, out)
+		return nil
+	}
 	r.lanes = make([]laneScan, lanes)
 	for i := range r.lanes {
 		r.lanes[i] = laneScan{segs: r.replaySegments(i), pos: 1}
-		if len(r.lanes[i].segs) > 0 && !r.window(ctx, i, out) {
+		if len(r.lanes[i].segs) > 0 && !r.window(ctx, i, r.maxHeader, out) {
 			return nil
 		}
 	}
@@ -957,20 +947,12 @@ func (r *Recovery) Replay(ctx *core.Context, out *Output) error {
 	return nil
 }
 
-// window gives lane i's scan a read window of its own, past the two recovery starts with.
-func (r *Recovery) window(ctx *core.Context, i int, out *Output) bool {
-	for len(r.win) <= i {
-		r.win = append(r.win, window{})
-	}
-	if r.win[i].buf != core.NoBuf {
-		return true
-	}
-	buf, err := ctx.Pool.Alloc(int(r.maxHeader) * core.BlockSize)
-	if err != nil {
+// window gives scan i a read window of its own of blocks blocks, past the two recovery starts with.
+func (r *Recovery) window(ctx *core.Context, i int, blocks uint32, out *Output) bool {
+	if err := r.takeWindow(ctx, i, blocks); err != nil {
 		r.fail(ctx, err, out)
 		return false
 	}
-	r.win[i] = window{buf: buf, cap: r.maxHeader}
 	return true
 }
 

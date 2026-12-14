@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
@@ -87,7 +88,7 @@ func TestADeviceReportsItsDiskMembersAndReplicas(t *testing.T) {
 	d.d.Facts(&d.ctx, &f)
 	d.ctx.Pool.Free(held)
 	if u := d.ctx.Pool.(*sim.Pool).Use(); len(f.Loops) != 1 || f.Loops[0] != (ops.Loop{Loop: 3, PoolBytes: uint64(u.Bytes), Used: uint64(u.Used + 5*core.BlockSize),
-		Live: uint64(u.Live + 1), LargestFree: f.Loops[0].LargestFree}) || f.Loops[0].LargestFree == 0 {
+		Live: uint64(u.Live + 1), LargestFree: f.Loops[0].LargestFree, RecoveryBytes: disklog.RecoveryBytes(d.d.cfg.Store.Log)}) || f.Loops[0].LargestFree == 0 || f.Loops[0].RecoveryBytes == 0 {
 		t.Fatalf("loops %+v; the pool, its buffer freed, %+v", f.Loops, u)
 	}
 	k := f.Disks[0]

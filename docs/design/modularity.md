@@ -85,7 +85,7 @@ A mixed cluster thus negotiates per pair with no state beyond the hello ([RDMA s
 | A corrupt message or a failed disk | An event the machine handles; never a panic | Each decoder's fuzz test; `storetest`'s disk faults |
 | A connection breaks, or its peer dies | One `PeerLost`; every outstanding request on it fails; the core resends | `nettest` |
 | A timer fires for a deadline that moved | The core checks its own deadline against `ctx.Now` | (no spec checks this yet) |
-| The buffer pool is exhausted | The machine retries on a timer; never the heap | (no spec checks this yet) |
+| The buffer pool is exhausted | The machine retries on a timer; never the heap. Log recovery holds at once a two-block header read per `ReadDepth`, a record's window per lane it finds and a chunk-sized one to check slot writes, each with a block to read it again a block at a time: 10.5 MiB at the defaults against a loop's 64 MiB pool. It refuses a pool smaller than that at once (`ErrPoolTooSmall`, naming both), as no wait would make it fit; a shortage it could wait out, possible only in a store rebuilt in place, still fails its disk until a restart | `TestRecoveryRefusesAPoolSmallerThanEveryLaneWindow` |
 | SPDK attaches in polling mode | The driver reads the mode back and fails the disk without a busy-polled core | (no spec checks this yet) |
 | Both ends have RDMA but the path carries no RoCE (unroutable GID, wrong GID index, MTU mismatch) | The side that saw the first SEND fail sends no block to that peer loop for 10 minutes, so the pair runs over TCP instead of renegotiating forever | (no spec checks this yet) |
 | Overload | Bounded passes, the send queue cap | (no spec checks this yet) |

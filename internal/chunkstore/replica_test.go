@@ -265,6 +265,7 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 	c.inv.Register(invSendOrder, func() error { return c.orderErr })
 	c.inv.Register(invNoZeroSend, func() error { return c.zeroErr })
 	c.inv.Register(invOneHeldCopy, c.oneHeldCopy)
+	s.PoolAtLeast(storePoolBytes)
 	disks := 0
 	for _, p := range tbl.Pools {
 		for _, e := range p.PGs {
@@ -382,8 +383,8 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 	return c
 }
 
-// storePoolBytes is the pool of a node whose store runs its cleaner: recovery takes a replay
-// window of 1 MiB per lane, the cleaner's included once it has copied, beside what peers send.
+// storePoolBytes is the pool of each node of a replica cluster: recovery refuses one under
+// disklog.RecoveryBytes, 6.5 MiB at the default settings, and what peers send takes more beside it.
 const storePoolBytes = 16 << 20
 
 // work runs each cleaner job disk d's store has due and hands it back, as the daemon's workers do

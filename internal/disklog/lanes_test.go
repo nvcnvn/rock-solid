@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -412,20 +413,26 @@ func TestMergePiecesGoPastTheHoldAndIntoTheReserve(t *testing.T) {
 	h.close()
 }
 
-// Replay takes a window per lane past the hot and slot ones; a pool too small for them fails
-// recovery and leaves no buffer allocated.
-func TestRecoveryFailsWhenALaneWindowDoesNotFit(t *testing.T) {
+// Replay takes a window per lane that holds records. A pool smaller than RecoveryBytes refuses
+// recovery at once, naming both sizes, rather than failing at the lane whose window no longer
+// fits; one of RecoveryBytes recovers a log whose every window-taking lane holds a record.
+func TestRecoveryRefusesAPoolSmallerThanEveryLaneWindow(t *testing.T) {
 	h := formatted(t, gib, mergeConfig(1))
-	h.put(disklog.Hot, h.write(0, 1, 1))
-	h.putMerge(1, runOwner, 100, 2)
+	tw := h.submit(disklog.Hot, h.write(0, 1, 1))
+	h.run()
+	h.submitCopy(h.copyItem(0, 1, h.durableOf(tw).LBA+1, 2))
+	h.put(disklog.Cold, h.blob(disklog.BlobRaftEntries, 5, 10, 3))
+	h.putMerge(1, runOwner, 100, 4)
 	h.checkpointRuns(nil, 1)
 	h.close()
-	window := int(h.cfg.MaxRecordBytes)
-	h.poolBytes = h.cfg.ReadDepth*2*core.BlockSize + 3*window
-	if res := h.recover(disklog.ModeOpen); !errors.Is(res.err, core.ErrPoolExhausted) {
-		t.Fatalf("a pool with room for one lane window of two: %v", res.err)
+	need := int(disklog.RecoveryBytes(h.cfg))
+	h.poolBytes = need - core.BlockSize
+	h.resetIO()
+	_, err := disklog.Recover(&h.ctx, h.cfg, h.disk.Blocks(), disklog.ModeOpen, 1, &h.out)
+	if !errors.Is(err, disklog.ErrPoolTooSmall) || !strings.Contains(err.Error(), fmt.Sprintf("holds %d KiB, recovery takes %d KiB", need>>10-4, need>>10)) || len(h.out.Actions) != 0 {
+		t.Fatalf("a pool a block short of the %d bytes recovery takes: %v, %d reads", need, err, len(h.out.Actions))
 	}
-	h.poolBytes += window
+	h.poolBytes = need
 	h.reopen()
 	h.close()
 }

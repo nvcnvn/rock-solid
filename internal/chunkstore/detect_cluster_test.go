@@ -46,7 +46,6 @@ func newDClusterOn(t *testing.T, seed uint64, set sim.Settings, real bool) *dclu
 // newDClusterOnDisks is newDClusterOn with each store's settings edited by edit, if set, and the
 // nodes' disks cut as geos, if given.
 func newDClusterOnDisks(t *testing.T, seed uint64, set sim.Settings, real bool, edit func(*Config), geos ...disklog.Geometry) *dcluster {
-	set.PoolBytes = max(set.PoolBytes, storePoolBytes)
 	s := sim.New(seed, set)
 	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},
 		down: map[uint32]core.Tick{}, opened: map[uint32][]OpenedLog{}}

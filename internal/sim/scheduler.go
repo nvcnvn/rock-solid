@@ -749,6 +749,10 @@ func (n *Node) Paused() bool { return n.paused }
 // with no address does.
 func (n *Node) Unlist() { n.unlisted = true }
 
+// PoolAtLeast raises the pool each node takes at its next start to n bytes, if smaller; the pool
+// draws no randomness, so a run whose pool never ran out keeps its schedule.
+func (s *Scheduler) PoolAtLeast(n int) { s.set.PoolBytes = max(s.set.PoolBytes, n) }
+
 // Pool is the buffer pool of the node's current incarnation.
 func (n *Node) Pool() *Pool { return n.pool }
 

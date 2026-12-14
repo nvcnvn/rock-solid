@@ -82,7 +82,7 @@ func (r *Recovery) checkSlots(ctx *core.Context, h *heldRecord, out *Output) rea
 		return readBad
 	}
 	w := len(r.lanes)
-	if !r.window(ctx, w, out) {
+	if !r.window(ctx, w, max(r.maxHeader, core.BlocksPerChunk), out) {
 		return readPending
 	}
 	for ; h.checked < len(h.d.Entries); h.checked++ {
@@ -108,20 +108,27 @@ func (r *Recovery) checkSlots(ctx *core.Context, h *heldRecord, out *Output) rea
 // fails only itself. A block whose own read fails reads as zeros, which no record header
 // decodes as, and is kept in unread until replay finds it among a record's data blocks; one
 // it never finds there may hide a record, and fails recovery.
-func (r *Recovery) split(ctx *core.Context, w int, err core.DiskError, out *Output) {
-	for len(r.one) <= w {
-		r.one = append(r.one, core.NoBuf)
-	}
-	if r.one[w] == core.NoBuf {
-		buf, aerr := ctx.Pool.Alloc(core.BlockSize)
-		if aerr != nil {
-			r.fail(ctx, err, out)
-			return
-		}
-		r.one[w] = buf
-	}
+func (r *Recovery) split(w int, out *Output) {
 	r.win[w].next = 0
 	r.readOne(w, out)
+}
+
+// takeWindow gives window i a buffer of blocks blocks and one of a block to read it again a block
+// at a time, unless it has them; recoveryBytes counts both.
+func (r *Recovery) takeWindow(ctx *core.Context, i int, blocks uint32) error {
+	for len(r.win) <= i {
+		r.win, r.one = append(r.win, window{}), append(r.one, core.NoBuf)
+	}
+	if r.win[i].buf != core.NoBuf {
+		return nil
+	}
+	buf, err := ctx.Pool.Alloc(int(blocks) * core.BlockSize)
+	if err != nil {
+		return err
+	}
+	r.win[i] = window{buf: buf, cap: blocks}
+	r.one[i], err = ctx.Pool.Alloc(core.BlockSize)
+	return err
 }
 
 func (r *Recovery) readOne(w int, out *Output) {
@@ -324,16 +331,22 @@ func (r *Recovery) marking(t tailRecord) bool {
 	})
 }
 
-// markBuf is a buffer holding a header block marked in doubt, freed with recovery's.
-func (r *Recovery) markBuf(ctx *core.Context, mark []byte, out *Output) core.IOBuf {
-	buf, err := ctx.Pool.Alloc(core.BlockSize)
-	if err != nil {
-		r.fail(ctx, err, out)
-		return core.NoBuf
+// erased counts an erase done, slot 1 being a header marked in doubt: the next such header goes
+// out once the one before it has, through window 0's one-block buffer, which replay no longer
+// reads into, so marks take no buffer of their own; the sync follows the last erase.
+func (r *Recovery) erased(ctx *core.Context, slot int, out *Output) {
+	if r.eraseLeft--; r.eraseLeft == 0 {
+		r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
+	} else if slot == 1 && len(r.markQueue) > 0 {
+		r.writeMark(ctx, out)
 	}
-	copy(ctx.Pool.Bytes(buf), mark)
-	r.markBufs = append(r.markBufs, buf)
-	return buf
+}
+
+func (r *Recovery) writeMark(ctx *core.Context, out *Output) {
+	f := r.markQueue[0]
+	r.markQueue = r.markQueue[1:]
+	copy(ctx.Pool.Bytes(r.one[0]), f.mark)
+	r.issue(ioErase, 1, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: r.one[0], Len: core.BlockSize}, out)
 }
 
 // Doubted is the chunk writes and punches of the records replay dropped as a torn tail whose

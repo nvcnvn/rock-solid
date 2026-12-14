@@ -246,15 +246,16 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	}
 	zero := r.hdrBufs[0]
 	clear(ctx.Pool.Bytes(zero))
-	r.eraseLeft = len(r.erase)
+	r.eraseLeft, r.markQueue = len(r.erase), r.markQueue[:0]
 	for _, f := range r.erase {
-		buf := zero
 		if f.mark != nil {
-			if buf = r.markBuf(ctx, f.mark, out); buf == core.NoBuf {
-				return
-			}
+			r.markQueue = append(r.markQueue, f)
+			continue
 		}
-		r.issue(ioErase, 0, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: buf, Len: core.BlockSize}, out)
+		r.issue(ioErase, 0, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: zero, Len: core.BlockSize}, out)
+	}
+	if len(r.markQueue) > 0 {
+		r.writeMark(ctx, out)
 	}
 }
 
