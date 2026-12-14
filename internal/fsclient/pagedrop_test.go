@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"bytes"
+	"encoding/binary"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -450,5 +451,69 @@ func TestALockCarriesWritesPastTheNodesOwnMtime(t *testing.T) {
 	h.kernel(k, -1)
 	if want := words(8, 0, 8); !bytes.Equal(r.Data, want) {
 		t.Fatalf("the read under the lock returned %x, not the counter %x the other node committed before the grant", r.Data, want)
+	}
+}
+
+// A read whose GETATTR the kernel resent to the mount's successor sees another node's close after
+// a resume: the resume drops the file's attributes, so the kernel discards that GETATTR's answer,
+// which showed the new mtime, and the read must not serve the page it cached before the close.
+func TestAReadOnAResentGetattrAcrossAResumeServesNoStalePage(t *testing.T) {
+	t.Skip("issue #188: the resume's drop makes the kernel discard the resent GETATTR's answer, and the read serves the old page")
+	old, fresh := bytes.Repeat([]byte{1}, sim.PageSize), bytes.Repeat([]byte{2}, sim.PageSize)
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, old))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
+	var now core.Tick
+	k := sim.NewMount(func() core.Tick { return now }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
+	h.m.left = meta.SessionLease
+	h.kernel(k, -1)
+	p := k.Process(0)
+	p.Open("f", 0)
+	h.kernel(k, -1)
+	p.Read(0, sim.PageSize)
+	h.kernel(k, -1)
+	if p.Busy() || !bytes.Equal(p.Data, old) {
+		t.Fatalf("the first read gave %d bytes, busy %v", len(p.Data), p.Busy())
+	}
+	h.data[ino] = fresh
+	a := h.attr(ino)
+	a.Mtime += 1e9
+	h.setAttr(ino, a)
+	now = 2 * cacheTime
+	p.Read(0, sim.PageSize)
+	if _, ok := k.Read(); !ok {
+		t.Fatal("the read after the attributes expired sent no GETATTR")
+	}
+	if err := k.Write(fuseproto.AppendResend(nil)); err != nil {
+		t.Fatal(err)
+	}
+	fr, ok := k.Read()
+	var rq fuseproto.Request
+	if err := fuseproto.Decode(fr, &rq); !ok || err != nil || rq.Opcode != fuseproto.OpGetattr {
+		t.Fatalf("the kernel resent %v, %v", rq.Opcode, err)
+	}
+	h.held = true
+	h.m.Request(&h.ctx, h.now, &rq, &h.out)
+	h.serve()
+	h.held = false
+	var mo MountOutput
+	(&Mount{m: h.m}).Resumed(&mo)
+	for b := mo.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
+		if err := k.Write(b[:binary.LittleEndian.Uint32(b)]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rs := h.reads
+	h.reads = nil
+	for _, rd := range rs {
+		h.answerRead(rd)
+	}
+	h.serve()
+	h.deliver(k)
+	h.kernel(k, -1)
+	if p.Busy() || p.Errno == 0 && !bytes.Equal(p.Data, fresh) {
+		t.Fatalf("the read across the resume served the old page: %v, errno %d, busy %v", bytes.Equal(p.Data, old), p.Errno, p.Busy())
 	}
 }
