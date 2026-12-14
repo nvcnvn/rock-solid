@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/trace"
@@ -765,4 +766,62 @@ func TestAMemberDoesNotRefuseAVersionItLoggedBeforeItsNewest(t *testing.T) {
 			t.Fatalf("send %d of version %#x answered %+v", i+1, v, rp)
 		}
 	}
+}
+
+// Disk 2 logs 1.1 whole and restarts; replay holds 1.1 back, unmapped, for the next decision. 1.1 comes again, as the
+// primary's resend brings it once the link heals: the spec's restart keeps a durable version in the member's log, and
+// MemberFail refuses only an unlogged one, so the member answers OK while its index still maps block 0 at no version.
+// The fault run's "acknowledges only once it maps every block" check counted only the index and failed on this (#203).
+func TestAMemberAnswersAVersionItsReplayHoldsBack(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	v := MakeVersion(1, 1)
+	w := c.replicaWrite(1, ch, v)
+	c.until(w)
+	c.s.Crash(1, func(int, int, core.LBA) bool { return false })
+	c.s.Restart(1)
+	for !(c.s.Node(1).Up() && c.reps[1].Store().Serving()) && c.step() {
+	}
+	w = c.replicaWrite(1, ch, v)
+	c.until(w)
+	if rp := c.reply(w); rp.Status != StatusOK {
+		t.Fatalf("the copy of %#x after the restart answered %+v", v, rp)
+	}
+	if b, at, ok := unheld(c.reps[1].Store(), ch, 0, core.BlockSize, v); ok {
+		t.Fatalf("disk 2 acknowledged %#x and holds block %d only at %#x", v, b, at)
+	}
+}
+
+// unheld is the first block of off..off+n of chunk c that store s neither maps at version v or later nor holds in a
+// durable record at v or later that it has yet to map, as replay holds one back for the next decision, with the version
+// it maps that block at; ok is false when s holds every block.
+func unheld(s *Store, c core.ChunkID, off, n uint32, v uint64) (b uint16, at uint64, ok bool) {
+	first, last := spanOf(off, n)
+	for b = first; b <= last; b++ {
+		if e, _ := s.Index().Lookup(testPool, c, b); e.Version < v && !pendingHolds(s, c, b, v) {
+			return b, e.Version, true
+		}
+	}
+	return 0, 0, false
+}
+
+func pendingHolds(s *Store, c core.ChunkID, b uint16, v uint64) bool {
+	ci, ok := s.chunkOf[PoolChunk{testPool, c}]
+	if !ok {
+		return false
+	}
+	for _, oi := range s.chunks[ci].pending {
+		o := &s.ops[oi]
+		if o.version < v || o.dropped || o.torn || o.err != nil {
+			continue
+		}
+		for _, it := range o.items {
+			k := it.entry.Kind
+			if it.state == itemDurable && (k == disklog.EntryWrite || k == disklog.EntryPunch || k == disklog.EntrySlot) && b >= it.entry.First && int(b) < int(it.entry.First)+int(it.entry.Count) {
+				return true
+			}
+		}
+	}
+	return false
 }
