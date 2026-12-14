@@ -3,6 +3,7 @@ package meta
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -337,6 +338,7 @@ func (g *registry) drained(s *Shard, at inodeAt, e Purge) bool {
 	_, ok := g.get(s)
 	o := g.own(s)
 	if ok && (o == nil || o.grace) {
+		Dbg(fmt.Sprint("drainedown", at), "drained: no owner at=%+v nil=%v", at, o == nil)
 		return false
 	}
 	if !ok || !g.open(at) {
@@ -364,6 +366,7 @@ func (g *registry) drained(s *Shard, at inodeAt, e Purge) bool {
 		return !ok
 	})
 	if len(d.wait) > 0 {
+		Dbg(fmt.Sprint("drained", at), "drained: waits at=%+v entry=%+v term=%d wait=%+v asked=%d live=%v known=%v next=%d", at, e, o.term, d.wait, d.asked, g.sess.Live, g.known, g.sess.Next)
 		return false
 	}
 	g.drains = slices.Delete(g.drains, i, i+1)
@@ -395,6 +398,7 @@ func (g *registry) drainAsks(now core.Tick, o *ownership, ran waited, recall cor
 		d.asked = now
 		for _, w := range d.wait {
 			j := slices.Index(g.sess.Live, w.session)
+			Dbg(fmt.Sprint("ask", d.at, w), "drainAsks: at=%+v who=%+v j=%d fetch=%d holds=%v", d.at, w, j, g.fetch, g.holds(w.session))
 			if j < 0 {
 				if g.fetch == 0 && g.holds(w.session) {
 					g.asks++
@@ -436,6 +440,7 @@ func (g *registry) register(group uint64, rd *Read, kvs []KV, o *ownership) erro
 	found := len(kvs) > 0 && bytes.Equal(kvs[0].Key, rd.Start) && DecodeAttr(kvs[0].Value, &a) == nil
 	key := openKey{inodeAt{group, k.Volume, k.Inode}, opener{rd.Session, rd.Mount}}
 	if rd.Reg == RegDrained {
+		Dbg("", "register RegDrained: key=%+v term=%d drains=%+v", key, rd.Term, g.drains)
 		for i := range g.drains {
 			if d := &g.drains[i]; d.at == key.at && d.term == rd.Term {
 				d.wait = slices.DeleteFunc(d.wait, func(w opener) bool { return w == key.who })

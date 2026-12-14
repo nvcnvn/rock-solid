@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -62,6 +63,7 @@ func (m *Machine) unpurged(n *node) bool { return n.cleared <= n.lowered && !m.p
 // handle of a session the mount has left fails o EIO instead: the owner closed the handle's open
 // at the fence, so the file may be freed, its purge entry put after the open.
 func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
+	meta.Dbg(fmt.Sprint("purgepoll", ino, poll), "machine purge read ino=%#x poll=%v opcode=%d", ino, poll, o.req.Opcode)
 	if poll && m.fenced(&o.req) {
 		m.fail(o, EIO, out)
 		return
@@ -514,19 +516,23 @@ func (m *Machine) drain(o *op, out *Output) {
 	switch o.step {
 	case 0:
 		if !m.lock(o, n) {
+			meta.Dbg("", "drain op: lock busy ino=%#x", ino)
 			return
 		}
 		n.draining, o.step = true, drainWrites
 		fallthrough
 	case drainWrites:
 		if !m.flush(o, n, out) {
+			meta.Dbg("", "drain op: flush waits ino=%#x", ino)
 			return
 		}
 		if slices.ContainsFunc(m.ops, func(p *op) bool {
 			return p.req.Opcode == fuseproto.OpWrite && p.req.NodeID == ino && p.step == writeChunk
 		}) {
+			meta.Dbg("", "drain op: writes in flight ino=%#x", ino)
 			return
 		}
+		meta.Dbg("", "drain op: answering ino=%#x session=%d mount=%d term=%d", ino, m.cfg.Session, m.cfg.Mount, o.over)
 		m.fetch(o, ino, false, out)
 		rd := &out.Reads[len(out.Reads)-1]
 		rd.Reg, rd.Session, rd.Mount, rd.Term = meta.RegDrained, m.cfg.Session, m.cfg.Mount, o.over

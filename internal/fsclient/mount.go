@@ -575,6 +575,7 @@ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
 		}
 	case ev.Kind == core.EvNetRecv && ev.Msg.Group() && kind == meta.KindDrain:
 		_, session, term, volume, ino, err := meta.DecodeDrain(ctx.Pool, &ev.Msg)
+		meta.Dbg("", "mount drain recv: session=%d mine=%d vol=%d/%d ino=%#x term=%d mapped=%v unsettled=%v err=%v", session, g.session, volume, g.cfg.Volume, ino, term, g.mapped, g.unsettled, err)
 		if ev.Msg.Buf != core.NoBuf {
 			ctx.Pool.Free(ev.Msg.Buf)
 		}
