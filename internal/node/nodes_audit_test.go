@@ -287,6 +287,56 @@ func TestAuditorQuietOnAHaltedReplica(t *testing.T) {
 	})
 }
 
+// A follower halted by a comparison fortifies no later term, which leaves its group no spare
+// voter. The leader's node crashes for longer than a lease and a new term's leader takes over, the
+// run settled on it; then the other voter's node crashes. Once the leader's lease from it runs out,
+// every storage node still talks to the leader, which answers no node's session fetch, so a store
+// restarted then would hold no session table: the run is not settled. Once the voter's node is back
+// and its grantor's restart wait is over, the run settles and every replica holds the committed
+// session version.
+func TestARunSettlesOnlyOnALeaderUnderItsLease(t *testing.T) {
+	r := newNodesRunOf(t, 1, loopPlants{}, compareOften)
+	haltVoter(r, 1, false)
+	if err := r.setup(); err != nil {
+		t.Fatal(err)
+	}
+	h := -1
+	if !r.until(setupWithin, func() bool {
+		h = slices.IndexFunc(r.vs[:], func(v *voterRep) bool { return v.h != nil && v.h.Shard() != nil && v.h.Shard().Halted() != 0 })
+		return h >= 0 && r.leader() >= 0
+	}) {
+		t.Fatal("no follower halted")
+	}
+	leased := func(v int) bool {
+		ctx := r.s.Node(uint32(v) + firstVoter).Context()
+		return r.vs[v].h.Shard().Raft().LeaseRead(&ctx)
+	}
+	l := r.leader()
+	term := r.vs[l].h.Shard().Raft().Term()
+	r.crash(uint32(l)+firstVoter, 5*Interval, r.s.Time()+5*Interval)
+	if !r.until(settleWithin, func() bool {
+		n := r.leader()
+		return n >= 0 && r.vs[n].h.Shard().Raft().Term() > term && leased(n) && r.settled()
+	}) {
+		t.Fatal("no new term's leader holds its lease")
+	}
+	l = r.leader()
+	f := uint32(3-h-l) + firstVoter
+	r.crash(f, 10*Interval, r.s.Time()+10*Interval)
+	if !r.until(5*Interval, func() bool { return !leased(l) }) {
+		t.Fatalf("voter %d keeps its lease with voter %d halted and node %d down", l, h, f)
+	}
+	if r.settled() {
+		t.Fatalf("the run settles on voter %d, which leads without its lease and so answers no node's session fetch", l)
+	}
+	if !r.until(11*Interval, r.s.Node(f).Up) {
+		t.Fatalf("node %d never restarted", f)
+	}
+	if err := r.settle(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Each check whose planted bug the nodes run reaches fires on it, confirmed by a second read; the
 // others say in --explain why the run never confirms one.
 func TestAuditorCatchesPlants(t *testing.T) {
