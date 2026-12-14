@@ -890,7 +890,7 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{dropRefused: true}, 1, seeds.For(20, 59), invLive},
 		{plants{retryLasting: true}, 0, seeds.For(58, 59), invReadErr},
 		{plants{entryCached: true}, 0, seeds.For(29, 59), invCloseToOpen},
-		{plants{staleKept: true}, 153, seeds.For(8, 300), invCloseToOpen},
+		{plants{staleKept: true}, 399, seeds.For(8, 300), invCloseToOpen},
 		{plants{lastingMissing: true}, 0, seeds.For(57, 59), invErrno},
 		{plants{noRegister: true}, 0, seeds.For(49, 59), invOrphanOpen},
 		{plants{openUnheld: true}, 26, seeds.For(6, 59), invOrphanOpen},
