@@ -1,0 +1,158 @@
+ 19:49:34 up 56 min,  1 user,  load average: 0.00, 0.33, 3.14
+# kernel 7.0.0-48-generic aarch64, libfuse fusermount3 version: 3.18.2, 2026-12-14
+
+=== S1 plain read after the write
+ rule=none
+   R2 read page 0 inside the window: True, got=b'A'; write() took 357 ms
+  [STALE] read of page 0 after the write returned: got=b'A'x4096 want=b'B'x4096
+   read=3 write=1 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.002
+ rule=mtime
+   R2 read page 0 inside the window: True, got=b'A'; write() took 351 ms
+  [OK ] read of page 0 after the write returned: got=b'B'x4096 want=b'B'x4096
+   read=4 write=1 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.003
+ rule=notify
+   R2 read page 0 inside the window: True, got=b'A'; write() took 346 ms
+  [OK ] read of page 0 after the write returned: got=b'B'x4096 want=b'B'x4096
+   read=4 write=1 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.004
+
+=== S2 the read's GETATTR overlaps the writer's next write (#185)
+ rule=none
+   R2 read page 0 inside the window: True, got=b'A'; write() took 354 ms
+  [STALE] read of page 0 after the write returned: got=b'A'x4096 want=b'B'x4096
+   read=3 write=2 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.005
+ rule=mtime
+   R2 read page 0 inside the window: True, got=b'A'; write() took 350 ms
+  [STALE] read of page 0 after the write returned: got=b'A'x4096 want=b'B'x4096
+   read=3 write=2 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.006
+ rule=notify
+   R2 read page 0 inside the window: True, got=b'A'; write() took 347 ms
+  [OK ] read of page 0 after the write returned: got=b'B'x4096 want=b'B'x4096
+   read=4 write=2 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.008
+
+=== M1 read through a shared mapping
+ rule=none
+   R2 read page 0 inside the window: True, got=b'A'; write() took 358 ms
+  [STALE] read of page 0 after the write returned: got=b'A'x4096 want=b'B'x4096
+   read=3 write=1 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.009
+ rule=mtime
+   R2 read page 0 inside the window: True, got=b'A'; write() took 360 ms
+  [STALE] read of page 0 after the write returned: got=b'A'x4096 want=b'B'x4096
+   read=3 write=1 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.010
+ rule=notify
+   R2 read page 0 inside the window: True, got=b'A'; write() took 352 ms
+  [OK ] read of page 0 after the write returned: got=b'B'x4096 want=b'B'x4096
+   read=4 write=1 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.011
+
+=== D1 drop over the WRITE's own partial last page
+  rule=notify: write() 0.1 ms; read=1 write=1 fired=1 getattr=1 open=3 deadlock=0; inval_us n=1 p50=4.8 p99=4.8 max=4.8 | after_us n=0
+  [OK ]   page 0 after: got=b'X'x4096 want=b'X'x4096
+  rule=notify_write: write() 2010.2 ms; read=1 write=1 fired=1 getattr=1 open=3 deadlock=1; inval_us n=1 p50=2010188.0 p99=2010188.0 max=2010188.0 | after_us n=0
+  [OK ]   page 0 after: got=b'X'x4096 want=b'X'x4096
+  rule=notify_file: write() 2004.3 ms; read=1 write=1 fired=1 getattr=1 open=3 deadlock=1; inval_us n=1 p50=2004282.9 p99=2004282.9 max=2004282.9 | after_us n=0
+  [OK ]   page 0 after: got=b'X'x4096 want=b'X'x4096
+
+=== D2 an unrelated READ in flight, held 300 ms
+  rule=notify: write() 0.1 ms; read=2 write=1 fired=1 getattr=2 open=4 deadlock=0; inval_us n=1 p50=8.2 p99=8.2 max=8.2 | after_us n=0
+  rule=notify_file: write() 250.0 ms; read=2 write=1 fired=1 getattr=2 open=4 deadlock=0; inval_us n=1 p50=249855.6 p99=249855.6 max=249855.6 | after_us n=0
+
+=== D3 a READ the daemon holds behind the fired WRITE
+  reads_wait_write=1: write() 2009 ms, read 1956 ms; read=2 write=1 fired=1 getattr=2 open=5 deadlock=1; inval_us n=1 p50=1804511.3 p99=1804511.3 max=1804511.3 | after_us n=0
+  [OK ]   page 0 read during the drop: got=b'X'x4096 want=b'X'x4096
+  reads_wait_write=0: write() 208 ms, read 0 ms; read=2 write=1 fired=1 getattr=2 open=5 deadlock=0; inval_us n=1 p50=18.9 p99=18.9 max=18.9 | after_us n=0
+  [OK ]   page 0 read during the drop: got=b'X'x4096 want=b'X'x4096
+
+=== X1 16 pages, 4 readers, 1 mapped reader, 2 openers back to back, 30 s
+ rule=none
+  [STALE] pread read off=33888 len=2808: word at 33888 (page 8 +1120) got=170 want>=173
+  [STALE] pread read off=44344 len=4512: word at 46680 (page 11 +1624) got=213 want>=222
+  [STALE] mmap read off=57272 len=3368: word at 57296 (page 13 +4048) got=276 want>=290
+  [STALE] mmap read off=20904 len=5960: word at 25288 (page 6 +712) got=335 want>=343
+  writes=257547 reads=984815 stale=692 mmap_reads=766561 mmap_stale=2651 opens=368198
+   daemon: read=1184045 write=342078 fired=156999 getattr=984815 open=368205 deadlock=0 cpu_s=98.297 | fired_write_us n=156999 p50=3.8 p99=84.9 max=19398.8 | plain_write_us n=185079 p50=3.5 p99=78.6 max=16219.7 | inval_us n=0 | after_us n=0; cpu 98.28 s, 48.92 us/op
+ rule=mtime
+  [STALE] mmap read off=48944 len=2280: word at 49152 (page 12 +0) got=315 want>=319
+  [STALE] pread read off=46032 len=4216: word at 49152 (page 12 +0) got=315 want>=319
+  [STALE] mmap read off=54632 len=7320: word at 54632 (page 13 +1384) got=330 want>=331
+  [STALE] mmap read off=5696 len=7488: word at 5696 (page 1 +1600) got=510 want>=530
+  writes=240285 reads=753673 stale=192 mmap_reads=553022 mmap_stale=1931 opens=337612
+   daemon: read=1128807 write=327340 fired=147050 getattr=753673 open=337619 deadlock=0 cpu_s=191.763 | fired_write_us n=147050 p50=3.7 p99=88.2 max=10334.3 | plain_write_us n=180290 p50=3.3 p99=80.4 max=12403.6 | inval_us n=0 | after_us n=0; cpu 93.47 s, 60.42 us/op
+ rule=notify
+  [STALE] mmap read off=10736 len=7376: word at 10736 (page 2 +2544) got=993 want>=1022
+  [STALE] mmap read off=35464 len=4336: word at 36864 (page 9 +0) got=1755 want>=1758
+  [STALE] pread read off=44336 len=7760: word at 45056 (page 11 +0) got=2781 want>=2801
+  [STALE] pread read off=1136 len=8080: word at 1800 (page 0 +1800) got=3605 want>=3636
+  writes=185004 reads=894456 stale=63 mmap_reads=668698 mmap_stale=235 opens=336793
+   daemon: read=1105658 write=246945 fired=132708 getattr=894456 open=336800 deadlock=0 cpu_s=295.478 | fired_write_us n=132708 p50=37.6 p99=243.1 max=28155.1 | plain_write_us n=114237 p50=3.5 p99=84.6 max=9659.0 | inval_us n=74526 p50=5.0 p99=152.8 max=10596.9 | after_us n=0; cpu 103.72 s, 59.33 us/op
+ rule=notify+after
+  [STALE] mmap read off=51264 len=6968: word at 57344 (page 14 +0) got=148 want>=161
+  [STALE] mmap read off=26808 len=5592: word at 29056 (page 7 +384) got=3965 want>=3980
+  [STALE] mmap read off=23480 len=6288: word at 29056 (page 7 +384) got=3965 want>=3980
+  [STALE] mmap read off=42512 len=4472: word at 46720 (page 11 +1664) got=6008 want>=6010
+  writes=151779 reads=736006 stale=3 mmap_reads=599764 mmap_stale=48 opens=279370
+   daemon: read=924244 write=202678 fired=108579 getattr=736006 open=279377 deadlock=0 cpu_s=398.720 | fired_write_us n=108579 p50=39.0 p99=297.2 max=41188.4 | plain_write_us n=94099 p50=3.5 p99=98.3 max=5162.5 | inval_us n=60858 p50=5.0 p99=175.9 max=19895.6 | after_us n=95052 p50=4.8 p99=227.1 max=188687.9; cpu 103.24 s, 69.40 us/op
+ rule=mtime+notify+after
+  [STALE] mmap read off=28936 len=6528: word at 28936 (page 7 +264) got=14969 want>=14988
+  [STALE] mmap read off=63656 len=1880: word at 64840 (page 15 +3400) got=26927 want>=26933
+  [STALE] mmap read off=64792 len=744: word at 64840 (page 15 +3400) got=26927 want>=26933
+  [STALE] mmap read off=64672 len=864: word at 64672 (page 15 +3232) got=27322 want>=27337
+  writes=196281 reads=800319 stale=0 mmap_reads=490881 mmap_stale=41 opens=358877
+   daemon: read=1230247 write=269736 fired=144479 getattr=800319 open=358884 deadlock=0 cpu_s=495.791 | fired_write_us n=144479 p50=34.5 p99=230.4 max=36067.0 | plain_write_us n=125257 p50=3.4 p99=83.5 max=865.9 | inval_us n=78543 p50=4.6 p99=144.2 max=2647.1 | after_us n=127276 p50=4.4 p99=179.2 max=23337.9; cpu 97.07 s, 65.26 us/op
+
+=== X2 16 pages, 4 readers, 2 openers, 1-page writes, 30 s
+ rule=none
+  [STALE] pread read off=18480 len=6920: word at 24576 (page 6 +0) got=2881 want>=2891
+  [STALE] pread read off=30248 len=4304: word at 32768 (page 8 +0) got=11380 want>=11402
+  [STALE] pread read off=42848 len=7776: word at 42848 (page 10 +1888) got=19713 want>=19718
+  [STALE] pread read off=9608 len=6336: word at 12464 (page 3 +176) got=21240 want>=21292
+  writes=299882 reads=806253 stale=106 mmap_reads=0 mmap_stale=0 opens=360164
+   daemon: read=992878 write=389088 fired=100083 getattr=806253 open=360170 deadlock=0 cpu_s=594.054 | fired_write_us n=100083 p50=3.4 p99=68.7 max=7546.1 | plain_write_us n=200000 p50=3.1 p99=68.4 max=679.7 | inval_us n=0 | after_us n=0; cpu 98.26 s, 88.83 us/op
+ rule=mtime
+  [STALE] pread read off=3232 len=4360: word at 3232 (page 0 +3232) got=4320 want>=4328
+  [STALE] pread read off=7760 len=4216: word at 8368 (page 2 +176) got=15866 want>=15963
+  [STALE] pread read off=35432 len=4088: word at 35432 (page 8 +2664) got=18017 want>=18036
+  [STALE] pread read off=1000 len=5256: word at 1000 (page 0 +1000) got=30715 want>=30837
+  writes=302864 reads=720620 stale=33 mmap_reads=0 mmap_stale=0 opens=362749
+   daemon: read=987060 write=398852 fired=99232 getattr=720620 open=362755 deadlock=0 cpu_s=688.783 | fired_write_us n=99232 p50=3.3 p99=67.3 max=4767.3 | plain_write_us n=200000 p50=3.1 p99=67.1 max=31092.6 | inval_us n=0 | after_us n=0; cpu 94.73 s, 92.56 us/op
+ rule=notify
+  [STALE] pread read off=42408 len=5704: word at 45056 (page 11 +0) got=471 want>=479
+  [STALE] pread read off=26008 len=8040: word at 26008 (page 6 +1432) got=1721 want>=1743
+  [STALE] pread read off=20208 len=5920: word at 24704 (page 6 +128) got=1729 want>=1743
+  [STALE] pread read off=5408 len=7520: word at 9672 (page 2 +1480) got=6730 want>=6769
+  writes=275775 reads=790659 stale=44 mmap_reads=0 mmap_stale=0 opens=357726
+   daemon: read=980831 write=357253 fired=97589 getattr=790659 open=357732 deadlock=0 cpu_s=787.611 | fired_write_us n=97589 p50=6.9 p99=172.6 max=13053.9 | plain_write_us n=200000 p50=3.2 p99=65.7 max=11874.4 | inval_us n=26965 p50=3.2 p99=110.1 max=11042.2 | after_us n=0; cpu 98.83 s, 92.67 us/op
+ rule=notify+after
+  [STALE] pread read off=24736 len=6032: word at 24776 (page 6 +200) got=46390 want>=46399
+  [STALE] pread read off=57152 len=4584: word at 58528 (page 14 +1184) got=112437 want>=112489
+  [STALE] pread read off=20368 len=7856: word at 20480 (page 5 +0) got=144079 want>=144116
+  [STALE] pread read off=42536 len=3128: word at 45056 (page 11 +0) got=162528 want>=162552
+  writes=304230 reads=856729 stale=5 mmap_reads=0 mmap_stale=0 opens=392608
+   daemon: read=1089500 write=395005 fired=107473 getattr=856729 open=392614 deadlock=0 cpu_s=888.185 | fired_write_us n=107473 p50=6.8 p99=161.6 max=6130.4 | plain_write_us n=200000 p50=3.1 p99=64.9 max=1649.6 | inval_us n=29569 p50=3.0 p99=105.5 max=570.5 | after_us n=99156 p50=3.1 p99=153.4 max=26797.7; cpu 100.57 s, 86.63 us/op
+ rule=mtime+notify+after
+  writes=271232 reads=685916 stale=0 mmap_reads=0 mmap_stale=0 opens=346636
+   daemon: read=945847 write=356808 fired=93108 getattr=685916 open=346642 deadlock=0 cpu_s=983.696 | fired_write_us n=93108 p50=6.3 p99=167.7 max=17731.1 | plain_write_us n=200000 p50=3.1 p99=69.8 max=5154.7 | inval_us n=24501 p50=2.9 p99=110.5 max=4301.3 | after_us n=86133 p50=3.2 p99=166.2 max=17381.1; cpu 95.51 s, 99.79 us/op
+
+=== C1 plain mixed load: 64 MiB file, 4 readers, 1 writer, random 4-16 KiB, opens with keep_cache, 20 s
+ rule=mtime
+  writes=299678 reads=1350888 stale=0 mmap_reads=0 mmap_stale=0 opens=0
+   daemon: read=0 write=299742 fired=0 getattr=1350888 open=6 deadlock=0 cpu_s=1047.242 | fired_write_us n=0 | plain_write_us n=200000 p50=11.3 p99=53.2 max=1799.2 | inval_us n=0 | after_us n=0; cpu 63.55 s, 38.50 us/op
+ rule=notify+after
+  writes=306151 reads=1380358 stale=0 mmap_reads=0 mmap_stale=0 opens=0
+   daemon: read=0 write=306215 fired=0 getattr=1380358 open=6 deadlock=0 cpu_s=1110.488 | fired_write_us n=0 | plain_write_us n=200000 p50=11.0 p99=47.4 max=476.9 | inval_us n=0 | after_us n=0; cpu 63.24 s, 37.50 us/op
+
+=== C2 same, an open without keep_cache every 100 ms, 20 s
+ rule=mtime
+  writes=167607 reads=625491 stale=0 mmap_reads=0 mmap_stale=0 opens=195
+   daemon: read=606190 write=275813 fired=115 getattr=625491 open=201 deadlock=0 cpu_s=1174.555 | fired_write_us n=115 p50=13.8 p99=80.2 max=91.7 | plain_write_us n=200000 p50=13.1 p99=80.0 max=5322.0 | inval_us n=0 | after_us n=0; cpu 64.06 s, 80.78 us/op
+ rule=notify+after
+  writes=169992 reads=629031 stale=0 mmap_reads=0 mmap_stale=0 opens=195
+   daemon: read=602666 write=272170 fired=118 getattr=629031 open=201 deadlock=0 cpu_s=1238.686 | fired_write_us n=118 p50=67.7 p99=188.1 max=200.0 | plain_write_us n=200000 p50=13.6 p99=85.4 max=2846.5 | inval_us n=91 p50=7.9 p99=34.9 max=34.9 | after_us n=66 p50=7.2 p99=44.2 max=44.2; cpu 64.13 s, 80.26 us/op
+
+=== C3 hot 64 KiB file, 4 readers, an open without keep_cache every 100 ms, 20 s
+ rule=mtime
+  [STALE] pread read off=55288 len=2544: word at 55288 (page 13 +2040) got=253403 want>=253406
+  writes=339051 reads=1474319 stale=1 mmap_reads=0 mmap_stale=0 opens=200
+   daemon: read=8350 write=340219 fired=1246 getattr=1474319 open=206 deadlock=0 cpu_s=1305.845 | fired_write_us n=1246 p50=3.7 p99=54.0 max=102.0 | plain_write_us n=200000 p50=3.3 p99=41.0 max=1614.1 | inval_us n=0 | after_us n=0; cpu 67.16 s, 37.03 us/op
+ rule=notify+after
+  writes=349822 reads=1526744 stale=0 mmap_reads=0 mmap_stale=0 opens=200
+   daemon: read=1884 write=350020 fired=302 getattr=1526744 open=206 deadlock=0 cpu_s=1373.524 | fired_write_us n=302 p50=50.8 p99=298.0 max=724.2 | plain_write_us n=200000 p50=3.3 p99=36.3 max=1604.3 | inval_us n=236 p50=5.7 p99=29.4 max=65.7 | after_us n=185 p50=5.5 p99=17.1 max=23.2; cpu 67.68 s, 36.07 us/op
+ 19:56:48 up  1:03,  1 user,  load average: 9.28, 8.46, 6.21
