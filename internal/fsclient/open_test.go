@@ -334,7 +334,7 @@ func TestAReadAfterAWriteWhosePageLeftTheCacheReturnsIt(t *testing.T) {
 // kernel drops that GETATTR's answer (fuse_change_attributes_i, attr_version) and the read
 // returns the page it holds, so the attribute fetch after the write does not always drop it.
 func TestAReadAfterAWriteWhosePageLeftTheCacheReturnsItBesideALaterWrite(t *testing.T) {
-	t.Skip("issue #185, a Tier 1 limit: owed by phase-6-testing.md's **Decide whether a notification thread closes the fill window (#185)** if it adopts the thread")
+	t.Skip("issue #185, a Tier 1 limit until a kernel fix: tech-debts.md, a read beside an unsynchronized write held off")
 	readAfterAWriteWhosePageLeftTheCache(t, false, true)
 }
 

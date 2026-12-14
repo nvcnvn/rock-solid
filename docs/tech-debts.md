@@ -209,3 +209,8 @@
 - **Where:** `separate_lists` in `scripts/mkdocs_hooks.py`; `mdx_truly_sane_lists` in `mkdocs.yml`
 - **Why:** the Markdown is written for GitHub, where a list nests at 2 spaces and a list item may follow a paragraph line directly. Python-Markdown nests at 4 and folds such an item into the paragraph, so the build adds the extension and a blank line before each such item.
 - **Remove when:** the site's renderer follows CommonMark's list rules.
+
+## Workaround: a read beside an unsynchronized write held off (#185)
+- **Where:** `TestAReadAfterAWriteWhosePageLeftTheCacheReturnsItBesideALaterWrite` skipped in `internal/fsclient/open_test.go`; the own-writes check's `droppedReads` in `internal/fsclient/runchecks_test.go`
+- **Why:** a page read back old in a write's fill window stays cached when the kernel discards the attribute answer that carries the new `mtime`, a Tier 1 limit no daemon answer can close ([What Tier 1 leaves open](design/fill-window.md#what-tier-1-leaves-open)).
+- **Remove when:** the oldest supported kernel drops a write-through `WRITE`'s pages again after its reply; then unskip the test, remove `droppedReads`, and check seeds 1543 of `TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes`, 1551 and 322195185660 of `…WritingBack` and 1135 of `TestTheMountsLapseRunKeepsItsInvariants` pass.
