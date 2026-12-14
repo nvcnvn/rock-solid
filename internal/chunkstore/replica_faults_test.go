@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	invAckedWhole    = "a member acknowledges a version only once it maps every block of it"
+	invAckedWhole    = "a member acknowledges a version only once it holds every block of it, mapped or held back for the next decision"
 	invOneReply      = "every client write or punch gets one reply"
 	invMappedAnswers = "the primary maps exactly the writes and punches it answered OK and those peering kept, in version order, in every chunk it lists nothing of"
 	invRecovered     = "once recovery settles, every member lists nothing and maps the kept writes, but in an unfound chunk"
@@ -293,11 +293,8 @@ func (f *faultRun) pass(d int, acts []core.Action) {
 				}
 				continue
 			}
-			first, last := spanOf(u.Off, u.Len)
-			for b := first; b <= last; b++ {
-				if e, ok := ix.Lookup(testPool, u.Chunk, b); !ok || e.Version < u.Version {
-					f.fail(invAckedWhole, fmt.Errorf("disk %d acknowledged %#x of %v and maps block %d at %#x", d+1, u.Version, u.Chunk, b, e.Version))
-				}
+			if b, at, ok := unheld(f.c.reps[d].Store(), u.Chunk, u.Off, u.Len, u.Version); ok {
+				f.fail(invAckedWhole, factsf(f.c.facts(u.Chunk, []uint64{u.Version, at}, f.c.reps[d].cfg.Disk), "disk %d acknowledged %#x of %v and holds block %d only at %#x", d+1, u.Version, u.Chunk, b, at))
 			}
 		}
 	}
@@ -837,6 +834,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		c.detect(a)
 	}
 	watchEpochs(c, &f.a.rec).tears = true
+	c.tapeOn()
 	c.onPass = f.pass
 	c.cl.lost = func(peer core.NodeID) {
 		for id, to := range f.to {

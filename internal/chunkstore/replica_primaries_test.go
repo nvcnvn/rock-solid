@@ -390,14 +390,13 @@ func (r *primaryRun) pass(d int, acts []core.Action) {
 				}
 				continue
 			}
+			if b, at, ok := unheld(rep.Store(), u.Chunk, u.Off, u.Len, u.Version); ok {
+				r.fail(invAckedWhole, factsf(c.facts(u.Chunk, []uint64{u.Version, at}, rep.cfg.Disk), "disk %d acknowledged %#x and holds block %d only at %#x", rep.cfg.Disk, u.Version, b, at))
+				continue
+			}
 			first, last := spanOf(u.Off, u.Len)
 			for b := first; b <= last; b++ {
-				e, ok := rep.Store().Index().Lookup(testPool, u.Chunk, b)
-				if !ok || e.Version < u.Version {
-					r.fail(invAckedWhole, factsf(c.facts(u.Chunk, []uint64{u.Version, e.Version}, rep.cfg.Disk), "disk %d acknowledged %#x and maps block %d at %#x", rep.cfg.Disk, u.Version, b, e.Version))
-					continue
-				}
-				if e.Version == u.Version {
+				if e, _ := rep.Store().Index().Lookup(testPool, u.Chunk, b); e.Version == u.Version {
 					r.sameData(blockVersion{u.Chunk, b, u.Version}, c.diskBlock(d, u.Chunk, b), rep.cfg.Disk)
 				}
 			}
