@@ -441,10 +441,12 @@ type Client struct {
 	R     *Router
 	next  uint64
 	loops map[replicaAt]uint32
-	ans   Answer
-	rans  ReadAnswer
-	kvs   []KV
-	buf   []byte
+	// looped names the groups SetLoop named a loop of.
+	looped map[uint64]bool
+	ans    Answer
+	rans   ReadAnswer
+	kvs    []KV
+	buf    []byte
 	// greeted is each peer loop greeted since it was last lost, greetAt when the client greets
 	// the lost ones again, and hello the greeting's scratch.
 	greeted map[core.NodeID]bool
@@ -461,13 +463,15 @@ type replicaAt struct {
 // starts, as the network driver's seed does: it fills bits 32 to 62 of every token, so a server
 // that answers a Txn of an earlier start cannot settle one of this start's.
 func NewClient(r *Router, inc uint64) *Client {
-	return &Client{R: r, next: inc << 32 &^ ServerToken, loops: map[replicaAt]uint32{}, greeted: map[core.NodeID]bool{}}
+	return &Client{R: r, next: inc << 32 &^ ServerToken, loops: map[replicaAt]uint32{}, looped: map[uint64]bool{}, greeted: map[core.NodeID]bool{}}
 }
 
-// SetLoop names the loop of node hosting group's replica, which is loop 0 until named. A loop that
-// no longer hosts it forwards what it gets, so this is a hint.
+// SetLoop names the loop of node hosting group's replica, which is loop 0 until named, unless
+// another of the group's is named (send). A loop that no longer hosts it forwards what it gets, so
+// this is a hint.
 func (c *Client) SetLoop(node uint32, group uint64, loop uint32) {
 	c.loops[replicaAt{node, group}] = loop
+	c.looped[group] = true
 	c.R.greetedAll = false
 }
 
@@ -584,11 +588,26 @@ func (c *Client) readAnswer(ctx *core.Context, ev *core.Event, out *RouterOutput
 }
 
 // send turns the router's sends, and its greetings, into NetSends; a Txn or Read the pool has no
-// buffer for is answered with the pool's error, sent nowhere.
+// buffer for is answered with the pool's error, sent nowhere. One to a node of no named loop in a
+// group that names loops, as a leader a NotLeader named whose disk the membership left out, is
+// answered NotLeader naming none, so the router holds it and tries the voters it knows: sent, it
+// would reach the node's loop 0, which answers no Txn.
 func (c *Client) send(ctx *core.Context, out *RouterOutput) {
 	c.greet(ctx, out)
-	for _, s := range out.Sends {
-		a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: s.Node, Loop: c.loops[replicaAt{s.Node, s.Group}]}, Reply: true}
+	for i := 0; i < len(out.Sends); i++ {
+		s := out.Sends[i]
+		loop, ok := c.loops[replicaAt{s.Node, s.Group}]
+		if !ok && c.looped[s.Group] {
+			if s.Read != nil {
+				c.rans = ReadAnswer{Token: s.Token, Err: NotLeader{Group: s.Group}}
+				c.R.ReadAnswer(ctx, &c.rans, out)
+			} else {
+				c.ans = Answer{Token: s.Token, Result: Result{FailedCheck: -1}, Err: NotLeader{Group: s.Group}}
+				c.R.Answer(ctx, &c.ans, out)
+			}
+			continue
+		}
+		a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: s.Node, Loop: loop}, Reply: true}
 		if s.Read != nil {
 			if err := EncodeRead(ctx.Pool, s.Group, s.Token, s.Read, &a.Msg); err != nil {
 				c.rans = ReadAnswer{Token: s.Token, Err: err}

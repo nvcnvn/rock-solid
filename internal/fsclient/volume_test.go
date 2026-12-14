@@ -149,3 +149,61 @@ func TestAMountStartsWhileAVotersNodeIsDown(t *testing.T) {
 		t.Fatalf("the mount is not ready, waiting for %q", g.Waiting())
 	}
 }
+
+// A mount started while voter 0's node is down follows a NotLeader naming node 0 nowhere, and
+// once the membership hands it node 0's disk again, to that disk's loop (#196 review).
+func TestAMountStartedWhileAVoterIsDownReachesItOnceBack(t *testing.T) {
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	g := NewMount(Config{Volume: vol, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.Resume(7, 9, fuseproto.Params{}, nil, nil)
+	g.Settled()
+	out := &MountOutput{}
+	g.SetSession(ctx, 7, meta.SessionLease, out)
+	plan := meta.Group{ID: runGroup, Start: []byte{meta.SpaceCtl + 1}}
+	var disks []meta.DiskAddr
+	for i := range 3 {
+		plan.Voters = append(plan.Voters, meta.Replica{ID: uint64(i) + 1, Node: uint32(i), Disk: metaDisk(i)})
+		if i > 0 {
+			disks = append(disks, meta.DiskAddr{Disk: metaDisk(i), At: core.NodeID{Node: uint32(i), Loop: 1}})
+		}
+	}
+	g.SetMembership(ctx, []meta.Group{{ID: 1}, plan}, disks, out)
+	notLeader := func(term uint64) {
+		t.Helper()
+		for _, a := range out.Actions {
+			var rd meta.Read
+			if a.Kind != core.ActNetSend || meta.DecodeRead(ctx.Pool, &a.Msg, &rd) != nil {
+				continue
+			}
+			group, _, token, _ := meta.Peek(&a.Msg)
+			if token == 0 {
+				continue
+			}
+			var m core.Msg
+			if err := meta.EncodeReadAnswer(ctx.Pool, group, &meta.ReadAnswer{Token: token, Err: meta.NotLeader{Group: group, Leader: 1, Node: 0, Term: term}}, &m); err != nil {
+				t.Fatal(err)
+			}
+			out.Reset()
+			g.OnEvent(ctx, &core.Event{Kind: core.EvNetRecv, Peer: a.Peer, Msg: m}, out)
+			return
+		}
+		t.Fatalf("no Read in %+v", out.Actions)
+	}
+	notLeader(2)
+	for _, a := range out.Actions {
+		if a.Kind == core.ActNetSend && a.Peer.Node == 0 {
+			t.Fatalf("sent to the down voter: %+v", a)
+		}
+	}
+	ctx.Now += raftshard.ElectionTick * raftshard.TickInterval
+	out.Reset()
+	g.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: MountTimer}, out)
+	disks = append(disks, meta.DiskAddr{Disk: metaDisk(0), At: core.NodeID{Node: 0, Loop: 5}})
+	g.SetMembership(ctx, []meta.Group{{ID: 1}, plan}, disks, out)
+	notLeader(3)
+	if !slices.ContainsFunc(out.Actions, func(a core.Action) bool {
+		return a.Kind == core.ActNetSend && a.Peer == core.NodeID{Node: 0, Loop: 5}
+	}) {
+		t.Fatalf("the voter back on node 0 got nothing: %+v", out.Actions)
+	}
+}
