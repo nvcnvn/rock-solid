@@ -16,7 +16,7 @@ import (
 func FuzzDecodeTxn(f *testing.F) {
 	for _, t := range []Txn{
 		ops(Put(b("a"), b("1")), Delete(b("b")), DeleteRange(b("c"), b("d"))),
-		ops(Check(b("a"), b("1"), true), CheckAbsent(b("b"), false), CheckEmpty(b("c"), b("d"), true), Update(b("e"), 8, Bump, 1<<40)),
+		ops(Check(b("a"), b("1"), true), CheckAbsent(b("b"), false), CheckEmpty(b("c"), b("d"), true), Update(b("e"), 8, Bump, 1<<40), CheckField(b("f"), 8, 3)),
 		{Ops: []Op{Put(b("a"), nil)}, Replay: replayKey(1, 7), Oldest: 3},
 	} {
 		f.Add(appendTxn(nil, &t))

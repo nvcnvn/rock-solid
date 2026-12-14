@@ -146,6 +146,54 @@ func TestUpdatesComposeAndMoveForward(t *testing.T) {
 	}
 }
 
+func TestACheckFieldPassesOnlyOnAPresentKeyHoldingIt(t *testing.T) {
+	s := newTestState(t)
+	set(s, "a", "xyzzyxyz"+string(be(7)), "short", "xyz")
+	for _, c := range []struct {
+		key  string
+		off  uint16
+		n    uint64
+		pass bool
+	}{
+		{"a", 8, 7, true},
+		{"a", 8, 8, false},
+		{"absent", 0, 0, false},
+		{"short", 0, 0, false},
+	} {
+		r := run(t, s, ops(CheckField(b(c.key), c.off, c.n), Update(b(c.key), 0, Add, 1)))
+		if pass := r.FailedCheck == -1; pass != c.pass {
+			t.Errorf("CheckField(%q, %d, %d) passed %v, want %v", c.key, c.off, c.n, pass, c.pass)
+		}
+	}
+	if _, ok := get(s, "absent"); ok {
+		t.Fatal("a failed CheckField's Update created its key")
+	}
+}
+
+// A Touch moves only the times while the size holds, and fails once a truncate moved the size or
+// the inode was freed, recreating nothing (#191).
+func TestATouchHoldsOnlyOnTheSizeOfALiveInode(t *testing.T) {
+	h := newFS(t)
+	f, a := ino(0, 2), plain
+	a.Size, a.AllocEnd, a.Mtime = 3, 1, 10
+	h.create(RootInode, "f", f, a)
+	h.ok(h.f.Touch(f, 3, 5))
+	if got := h.attr(f); got.Size != 3 || got.AllocEnd != 1 || got.Mode != a.Mode || got.Mtime != 11 || got.Ctime <= a.Ctime {
+		t.Fatalf("after a Touch %+v", got)
+	}
+	cut := h.attr(f)
+	cut.Size = 1
+	h.ok(h.f.Truncate(f, h.read(f), &cut, nil))
+	h.fails(h.f.Touch(f, 3, 20), false)
+	cut = h.attr(f)
+	h.ok(h.f.Unlink(RootInode, b("f"), f, &cut, 30*second))
+	h.free(f)
+	h.fails(h.f.Touch(f, 1, 40), false)
+	if ks := h.keysOf(f); len(ks) != 0 {
+		t.Fatalf("a Touch after the free left keys %q", ks)
+	}
+}
+
 func TestRangesAreHalfOpen(t *testing.T) {
 	s := newTestState(t)
 	set(s, "d/x", "1")
@@ -203,6 +251,9 @@ func TestLimitsAreCheckedBeforeProposing(t *testing.T) {
 		{"field past MaxValue", ops(Update(b("a"), MaxValue-7, Set, 1)), ErrTooLarge},
 		{"last field", ops(Update(b("a"), MaxValue-8, Set, 1)), nil},
 		{"unknown mode", ops(Update(b("a"), 0, 9, 1)), ErrBadOp},
+		{"CheckField past MaxValue", ops(CheckField(b("a"), MaxValue-7, 1)), ErrTooLarge},
+		{"CheckField with a mode", ops(Op{Kind: OpCheckField, Key: b("a"), Mode: Set}), ErrBadOp},
+		{"CheckField marked final", ops(Op{Kind: OpCheckField, Key: b("a"), Final: true}), ErrBadOp},
 		{"unknown op", ops(Op{Kind: 9, Key: b("a")}), ErrBadOp},
 		{"CheckEmpty marked absent", ops(Op{Kind: OpCheckEmpty, Key: b("a"), End: b("b"), Absent: true}), ErrBadOp},
 		{"Put marked final", ops(Op{Kind: OpPut, Key: b("a"), Final: true}), ErrBadOp},

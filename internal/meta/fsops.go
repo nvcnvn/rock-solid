@@ -686,6 +686,18 @@ func (f *FS) Extend(inode uint64, old, b *Attr) error {
 	return f.setAttr(inode, old, b, nil, false, true)
 }
 
+// Touch moves inode's mtime and ctime to at least t and 1 ns past the stored ones while its size
+// is still size: a commit of writes inside the file, which nodes writing it at once all make, so
+// it compares the size alone, and fails once the inode is gone.
+func (f *FS) Touch(inode, size uint64, t int64) error {
+	f.begin(slotOf(inode))
+	k := f.key(inode, InodeAttr, nil)
+	f.op(CheckField(k, AttrSize, size))
+	f.op(Update(k, AttrMtime, Bump, TimeField(t)))
+	f.op(Update(k, AttrCtime, Bump, TimeField(t)))
+	return f.end()
+}
+
 // Truncate sets inode's size, its attributes read as old, to b's, lowering alloc_end to the new
 // size's chunks and merging the bytes from the new size on into the purge entry, pending as read:
 // those a mount wrote past old's size before committing it are cut as well. A size above old's

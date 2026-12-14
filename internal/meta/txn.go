@@ -61,6 +61,7 @@ const (
 	OpCheck
 	OpCheckEmpty
 	OpUpdate
+	OpCheckField
 )
 
 // Mode is how an Update changes its field.
@@ -86,7 +87,7 @@ type Op struct {
 	Absent bool
 	// Final marks a Check or CheckEmpty whose failure the caller returns as is, so a replay record stores it.
 	Final bool
-	// Off is the byte offset of an Update's field.
+	// Off is the byte offset of an Update's or CheckField's field.
 	Off  uint16
 	Mode Mode
 	N    uint64
@@ -114,6 +115,11 @@ func CheckAbsent(key []byte, final bool) Op {
 // CheckEmpty passes if no key is in [start, end).
 func CheckEmpty(start, end []byte, final bool) Op {
 	return Op{Kind: OpCheckEmpty, Key: start, End: end, Final: final}
+}
+
+// CheckField passes if key is present and its 8-byte big-endian field at off holds n; a short value fails.
+func CheckField(key []byte, off uint16, n uint64) Op {
+	return Op{Kind: OpCheckField, Key: key, Off: off, N: n}
 }
 
 // Update changes the 8-byte big-endian field at off of key's value; an absent key or a short value reads as zeros.
@@ -145,7 +151,7 @@ type Result struct {
 
 // A Txn's encoding: the replay key's length and bytes, Oldest when there is a key, the op count,
 // then each op's kind and its fields, lengths and integers as uvarints. Check and CheckEmpty
-// carry a flags byte, Update its mode.
+// carry a flags byte, Update its mode, CheckField no flags or mode.
 const (
 	flagAbsent byte = 1 << iota
 	flagFinal
@@ -173,7 +179,7 @@ func (t *Txn) Check() (int, error) {
 		if len(op.Key) == 0 || op.Key[0] != SpaceCtl {
 			limit = MaxTxnBytes
 		}
-		if op.Kind < OpPut || op.Kind > OpUpdate || !carries(op) || bytes.Compare(op.Key, userStart) < 0 {
+		if op.Kind < OpPut || op.Kind > OpCheckField || !carries(op) || bytes.Compare(op.Key, userStart) < 0 {
 			return 0, ErrBadOp
 		}
 		n += 1 + bytesLen(op.Key)
@@ -208,6 +214,11 @@ func (t *Txn) Check() (int, error) {
 			}
 			updates++
 			n += 1 + uvarintLen(uint64(op.Off)) + uvarintLen(op.N)
+		case OpCheckField:
+			if int(op.Off)+fieldBytes > MaxValue {
+				return 0, ErrTooLarge
+			}
+			n += uvarintLen(uint64(op.Off)) + uvarintLen(op.N)
 		default:
 			return 0, ErrBadOp
 		}
@@ -225,19 +236,20 @@ func (t *Txn) Check() (int, error) {
 }
 
 // uses is, per op kind, the fields its encoding carries; a field set outside them would not survive the log entry.
-var uses = [...]struct{ end, value, absent, final, update bool }{
+var uses = [...]struct{ end, value, absent, final, update, field bool }{
 	OpPut:         {value: true},
 	OpDelete:      {},
 	OpDeleteRange: {end: true},
 	OpCheck:       {value: true, absent: true, final: true},
 	OpCheckEmpty:  {end: true, final: true},
 	OpUpdate:      {update: true},
+	OpCheckField:  {field: true},
 }
 
 func carries(op *Op) bool {
 	u := uses[op.Kind]
 	return (u.end || op.End == nil) && (u.value || op.Value == nil) && (u.absent || !op.Absent) && (u.final || !op.Final) &&
-		(u.update || op.Off == 0 && op.Mode == 0 && op.N == 0) && !(op.Absent && op.Value != nil)
+		(u.update || u.field || op.Off == 0 && op.N == 0) && (u.update || op.Mode == 0) && !(op.Absent && op.Value != nil)
 }
 
 // appendTxn appends t's encoding to dst; t must have passed Check.
@@ -268,6 +280,9 @@ func appendTxn(dst []byte, t *Txn) []byte {
 			dst = appendBytes(appendBytes(dst, op.Key), op.End)
 		case OpUpdate:
 			dst = append(dst, byte(op.Mode))
+			dst = appendBytes(dst, op.Key)
+			dst = binary.AppendUvarint(binary.AppendUvarint(dst, uint64(op.Off)), op.N)
+		case OpCheckField:
 			dst = appendBytes(dst, op.Key)
 			dst = binary.AppendUvarint(binary.AppendUvarint(dst, uint64(op.Off)), op.N)
 		}
@@ -325,8 +340,10 @@ func decodeTxn(b []byte, t *Txn) ([]byte, error) {
 			case !op.Absent:
 				op.Value = d.bytes()
 			}
-		case OpUpdate:
-			op.Mode = Mode(d.byte())
+		case OpUpdate, OpCheckField:
+			if op.Kind == OpUpdate {
+				op.Mode = Mode(d.byte())
+			}
 			op.Key = d.bytes()
 			off := d.uvarint()
 			op.N = d.uvarint()

@@ -8,6 +8,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 func (h *mount) fallocate(ino, fh, off, n uint64, mode uint32) uint64 {
@@ -249,5 +250,114 @@ func TestAnAllocationRaisesASizeAnotherNodeLowered(t *testing.T) {
 	h.ok(h.fallocate(ino, fh, 0, 5000, 0))
 	if a := h.attr(ino); a.Size != 5000 {
 		t.Fatalf("size %d after an allocation of 5000 bytes over a file another node truncated to 0", a.Size)
+	}
+}
+
+// beside is another node's mount over h's State, under session 7+i.
+func (h *mount) beside(i uint64) *mount {
+	cfg := h.m.cfg
+	cfg.Session += i
+	m := New(cfg)
+	m.left = meta.SessionLease
+	m.node(meta.RootInode).attr = rootAttr
+	return &mount{t: h.t, m: m, s: h.s, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: h.now, data: h.data}
+}
+
+// Four nodes close a file they wrote inside of, each close's Txn built on the same attributes
+// before any lands: each commits with that one Txn, none reading the attributes again, and the
+// stored mtime moves past each node's write (#191).
+func TestNodesClosingAFileAtOnceEachCommitWithItsFirstTxn(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 4096)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	before := h.attr(ino)
+	nodes, fhs := []*mount{h}, []uint64{fh}
+	for i := range uint64(3) {
+		o := h.beside(i + 1)
+		o.entry(o.lookup(meta.RootInode, "f"))
+		nodes, fhs = append(nodes, o), append(fhs, o.open(ino).Fh)
+	}
+	flushes := make([]uint64, len(nodes))
+	for i, o := range nodes {
+		o.now = before.Mtime + int64(i)*1000
+		o.ok(o.write(ino, fhs[i], uint64(i)*100, []byte("x")))
+		o.held = true
+		flushes[i] = o.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fhs[i]})
+		if len(o.sent) != 1 || len(o.reads) != 0 {
+			t.Fatalf("node %d's close sent %d Txns and %d reads, want one Txn", i, len(o.sent), len(o.reads))
+		}
+	}
+	for i, o := range nodes {
+		s := o.sent[0]
+		o.sent = o.sent[:0]
+		o.answerTxn(s)
+		o.serve()
+		if len(o.sent)+len(o.reads) != 0 {
+			t.Fatalf("node %d's close lost its Txn to another's and sent %d Txns and %d reads more", i, len(o.sent), len(o.reads))
+		}
+		o.ok(flushes[i])
+	}
+	a := h.attr(ino)
+	if want := before.Mtime + 3000; a.Mtime < want || a.Size != before.Size || a.Ctime < a.Mtime {
+		t.Fatalf("after the closes size %d mtime %d ctime %d, want size %d, mtime at least %d", a.Size, a.Mtime, a.Ctime, before.Size, want)
+	}
+}
+
+// A close that lands after another node's caches the times its Touch stored, so the node's next
+// commit, an extension, builds on the stored attributes and lands with its first Txn (#191).
+func TestACloseLandingAfterAnothersCachesTheTimesItStored(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 4096)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	before := h.attr(ino)
+	o := h.beside(1)
+	o.entry(o.lookup(meta.RootInode, "f"))
+	nodes, fhs := []*mount{h, o}, []uint64{fh, o.open(ino).Fh}
+	h.now, o.now = before.Mtime+1000, before.Mtime+1
+	flushes := make([]uint64, len(nodes))
+	for i, n := range nodes {
+		n.ok(n.write(ino, fhs[i], 0, []byte("x")))
+		n.held = true
+		flushes[i] = n.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fhs[i]})
+	}
+	for i, n := range nodes {
+		s := n.sent[0]
+		n.sent = n.sent[:0]
+		n.answerTxn(s)
+		n.serve()
+		n.ok(flushes[i])
+	}
+	o.held = false
+	o.ok(o.write(ino, fhs[1], 4096, []byte("y")))
+	o.held = true
+	f := o.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fhs[1]})
+	if len(o.sent) != 1 || len(o.reads) != 0 {
+		t.Fatalf("the extending close sent %d Txns and %d reads, want one Txn", len(o.sent), len(o.reads))
+	}
+	s := o.sent[0]
+	o.sent = o.sent[:0]
+	o.answerTxn(s)
+	o.serve()
+	if len(o.sent)+len(o.reads) != 0 {
+		t.Fatalf("the extending close lost its compare to the times its node's Touch stored: %d Txns and %d reads more", len(o.sent), len(o.reads))
+	}
+	o.ok(f)
+}
+
+// A close that leaves the size stores an mtime no older than the one stat showed before it.
+func TestACloseInsideTheSizeStoresTheMtimeStatShowed(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.changedElsewhere(ino)
+	h.rw(ino, fh, 0, 64)
+	h.rw(ino, fh, 0, 64)
+	shown := h.mtime(ino)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	if a := h.attr(ino); a.Mtime < shown {
+		t.Fatalf("the close stored mtime %d, below the %d stat showed before it", a.Mtime, shown)
 	}
 }

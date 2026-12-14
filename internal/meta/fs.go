@@ -56,7 +56,8 @@ type Attr struct {
 // ones as unsigned fields, which Bump compares.
 func TimeField(t int64) uint64 { return uint64(t) ^ 1<<63 }
 
-func timeOf(f uint64) int64 { return int64(f ^ 1<<63) }
+// TimeOf is the time stored as field f.
+func TimeOf(f uint64) int64 { return int64(f ^ 1<<63) }
 
 // AppendAttr appends a's encoding to dst.
 func AppendAttr(dst []byte, a *Attr) []byte {
@@ -76,7 +77,7 @@ func DecodeAttr(b []byte, a *Attr) error {
 	*a = Attr{
 		Mode: be.Uint64(b), Nlink: be.Uint64(b[AttrNlink:]), UID: be.Uint64(b[AttrUID:]), GID: be.Uint64(b[AttrGID:]),
 		Size: be.Uint64(b[AttrSize:]), AllocEnd: be.Uint64(b[AttrAllocEnd:]),
-		Atime: timeOf(be.Uint64(b[AttrAtime:])), Mtime: timeOf(be.Uint64(b[AttrMtime:])), Ctime: timeOf(be.Uint64(b[AttrCtime:])),
+		Atime: TimeOf(be.Uint64(b[AttrAtime:])), Mtime: TimeOf(be.Uint64(b[AttrMtime:])), Ctime: TimeOf(be.Uint64(b[AttrCtime:])),
 	}
 	return nil
 }

@@ -123,7 +123,7 @@ func (s *State) Apply(t *Txn, r *Result) error {
 	r.FailedCheck, r.Actual, r.Updated, r.Replayed = -1, nil, r.Updated[:0], false
 	final := true
 	for i := range t.Ops {
-		if op := &t.Ops[i]; (op.Kind == OpCheck || op.Kind == OpCheckEmpty) && !s.check(op, r) {
+		if op := &t.Ops[i]; (op.Kind == OpCheck || op.Kind == OpCheckEmpty || op.Kind == OpCheckField) && !s.check(op, r) {
 			r.FailedCheck, final = i, op.Final || s.plant.nonFinalStored
 			break
 		}
@@ -148,7 +148,7 @@ func (s *State) Apply(t *Txn, r *Result) error {
 	return nil
 }
 
-// check evaluates a Check or CheckEmpty, and on a failed Check sets r's Actual to the key's value.
+// check evaluates a Check, CheckEmpty or CheckField, and on a failed Check or CheckField sets r's Actual to the key's value.
 func (s *State) check(op *Op, r *Result) bool {
 	if op.Kind == OpCheckEmpty {
 		s.tree.Iter(&s.it)
@@ -156,7 +156,10 @@ func (s *State) check(op *Op, r *Result) bool {
 		return !s.it.SeekGE(op.Key)
 	}
 	v, ok := s.tree.Get(op.Key)
-	if ok == !op.Absent && (!ok || bytes.Equal(v, op.Value)) {
+	if op.Kind == OpCheckField && ok && len(v) >= int(op.Off)+fieldBytes && binary.BigEndian.Uint64(v[op.Off:]) == op.N {
+		return true
+	}
+	if op.Kind == OpCheck && ok == !op.Absent && (!ok || bytes.Equal(v, op.Value)) {
 		return true
 	}
 	if ok {

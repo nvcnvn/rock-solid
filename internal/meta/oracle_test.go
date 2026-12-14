@@ -26,11 +26,14 @@ func (m model) apply(t *Txn) (Result, error) {
 	}
 	r, final := Result{FailedCheck: -1}, true
 	for i, op := range t.Ops {
-		if op.Kind != OpCheck && op.Kind != OpCheckEmpty {
+		if op.Kind != OpCheck && op.Kind != OpCheckEmpty && op.Kind != OpCheckField {
 			continue
 		}
 		v, ok := m[string(op.Key)]
 		pass := ok == !op.Absent && (!ok || v == string(op.Value))
+		if op.Kind == OpCheckField {
+			pass = ok && len(v) >= int(op.Off)+8 && binary.BigEndian.Uint64([]byte(v[op.Off:])) == op.N
+		}
 		if op.Kind == OpCheckEmpty {
 			pass, ok = true, false
 			for k := range m {
@@ -124,7 +127,7 @@ func (g gen) txn() Txn {
 	var t Txn
 	for range 1 + g.rng.IntN(5) {
 		var op Op
-		switch g.rng.IntN(8) {
+		switch g.rng.IntN(9) {
 		case 0, 1:
 			op = Put(g.key(), g.value())
 		case 2:
@@ -144,6 +147,8 @@ func (g gen) txn() Txn {
 				n = -n
 			}
 			op = Update(g.key(), uint16(g.rng.IntN(3)*4), Mode(1+g.rng.IntN(3)), n)
+		case 8:
+			op = CheckField(g.key(), uint16(g.rng.IntN(3)*4), g.rng.Uint64N(3))
 		}
 		t.Ops = append(t.Ops, op)
 	}

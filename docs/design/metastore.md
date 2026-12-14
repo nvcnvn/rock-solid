@@ -31,6 +31,7 @@ type Txn struct {
 //                                        saturating at 2^64 - 1
 //   Check(key, value | absent, final)    the key holds exactly value, or is absent
 //   CheckEmpty(start, end, final)        no key in [start, end)
+//   CheckField(key, off, n)              the key is present and its 8-byte field at off holds n
 
 type Result struct {
 	FailedCheck int      // index of the first failed check, or -1
@@ -71,7 +72,7 @@ type Result struct {
 
 ## How a `Txn` applies
 
-Every replica evaluates a `Txn` when it applies the log entry, in log order: every `Check` and `CheckEmpty` against the state before the `Txn`, then, if all pass, every write in list order, each seeing the ones before it. Nothing is ever undone, since no write can fail once the checks pass. A failed check applies nothing and returns its index and its key's current value, so the caller can retry without another read. This is etcd's rule (compares before ops) and CockroachDB's order within a batch; etcd refuses two writes to one key in one `Txn`, but here they are common (`mtime` and `ctime`, size and `alloc_end`).
+Every replica evaluates a `Txn` when it applies the log entry, in log order: every `Check`, `CheckEmpty` and `CheckField` against the state before the `Txn`, then, if all pass, every write in list order, each seeing the ones before it. Nothing is ever undone, since no write can fail once the checks pass. A failed check applies nothing and returns its index and its key's current value, so the caller can retry without another read. This is etcd's rule (compares before ops) and CockroachDB's order within a batch; etcd refuses two writes to one key in one `Txn`, but here they are common (`mtime` and `ctime`, size and `alloc_end`).
 
 Evaluating at apply time costs each replica the checks' reads, about 1 µs each from the memtable, and makes the ops' meaning disk format: a new op kind or entry format needs a raised [format level](log-cleaning.md#log-space-and-cleaning), which the operator raises only once every node runs a release that decodes it, as CockroachDB gates new behavior on its cluster version. Rejected: CockroachDB's evaluation at the proposer, which would make a write that depends on a key wait until the write before it on that key applied, or make the leader track every proposal in flight.
 
@@ -102,7 +103,7 @@ A halt catches an entry a replica cannot read, not one two releases apply differ
 
 Of the concurrent writers in one round that compare one key, only one commits and the rest retry. Some keys are written by many clients at once: a slot's counters (`n`, `u`), and a directory's attributes, whose `mtime` and `ctime` every `create`, `mkdir`, `unlink` and `rename` in it moves (POSIX, checked by `pjdfstest`), as `mkdir` and `rmdir` move its link count. With compare-and-set only, 64 parallel creators in one directory (`make -j`, a parallel copy, many pods writing one upload directory) would get one create per commit, 333 to 1,667 per second; with an `Update` that cannot fail, the shard's loop is the bound, about 60,000 proposals per second at 90% busy ([raft rounds spike](spikes.md#appendix-raft-rounds-spike)).
 
-- So keys many clients write change only through `Update`, and a file's own attributes, which one node usually writes, by `Check`-and-`Put`, which keeps its size, `alloc_end` and the `u` delta consistent.
+- So keys many clients write change only through `Update`. A file's own attributes change by `Check`-and-`Put` in a `setattr` and in a commit that moves its size or `alloc_end`, which keeps them and the `u` delta consistent; a `close` or `fsync` that leaves the size as it is `Bump`s `mtime` and `ctime` under a `CheckField` of the size alone, since every node writing one file closes it, and whole-attribute compares would have each close fail the others' and retry without bound. The `CheckField` also fails once the file is gone, so a commit landing after its session's fence and the file's free recreates no attributes, which an `Update` alone would.
 - A parent's times move by `Bump`, so a create from a node whose clock is behind still moves the directory's `mtime` by at least 1 ns ([Modification time](file-frontend.md#client-design)).
 - FoundationDB's atomic `add` and `max` at "a known offset in the value" are the precedent, CockroachDB's `Increment` the single-key form. `CheckEmpty` is etcd's `Compare` over a `range_end`: `rmdir` and rename over a directory need it for `ENOTEMPTY`, flock for "no other holder", and the purger for the gaps in what it consumes ([MetaStore API study](../../studies/metastore-api/README.md)).
 
