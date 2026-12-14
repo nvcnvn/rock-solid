@@ -385,6 +385,7 @@ func TestATxnCrossesTheWireToTheLeader(t *testing.T) {
 	if err := w.cl.R.SetMap(&m, &w.out); err != nil {
 		t.Fatal(err)
 	}
+	w.cl.SetLoop(uint32(f), dataGroup, 0)
 	w.cl.SetLoop(uint32(l), dataGroup, 2)
 	tx := Txn{Ops: []Op{Put(attr(1, 2, 1), b("v"))}, Replay: replayKey(1, 1)}
 	tok, err := w.cl.Txn(&w.ctx, &tx, &w.out)
@@ -513,6 +514,42 @@ func TestAClientTxnToALostPeerIsDropped(t *testing.T) {
 	cl.OnEvent(&ctx, &core.Event{Kind: core.EvPeerLost, Peer: core.NodeID{Node: 1, Loop: 6}}, &out)
 	if len(out.Answers) != 1 || out.Answers[0].Token != tok || out.Answers[0].Err != raft.ErrProposalDropped {
 		t.Fatalf("answered %+v", out.Answers)
+	}
+}
+
+// A NotLeader naming a node of no named loop in a group that names loops, as a down leader a
+// mount's membership left out, holds the Txn for an election wait, sending nothing there, and
+// then the Txn goes to a voter whose loop is named: sent, it would reach the node's loop 0, which
+// answers no Txn (#196).
+func TestAClientSendsNothingToALeaderOfNoNamedLoop(t *testing.T) {
+	m := oneShard(1)
+	r, err := NewRouter(&m, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := NewClient(r, 1)
+	cl.SetLoop(1, dataGroup, 6)
+	cl.SetLoop(2, dataGroup, 7)
+	ctx := core.Context{Now: 1, Pool: sim.NewPool(1<<20, 0)}
+	var out RouterOutput
+	tok, err := cl.Txn(&ctx, &Txn{Ops: []Op{Put(attr(1, 2, 1), b("v"))}}, &out)
+	if out.Actions = sends(out.Actions); err != nil || len(out.Actions) != 1 || out.Actions[0].Peer != (core.NodeID{Node: 1, Loop: 6}) {
+		t.Fatalf("sent %+v, %v", out.Actions, err)
+	}
+	var msg core.Msg
+	if err := EncodeAnswer(ctx.Pool, dataGroup, &Answer{Token: tok, Result: Result{FailedCheck: -1}, Err: NotLeader{Group: dataGroup, Leader: 1, Node: 0, Term: 2}}, &msg); err != nil {
+		t.Fatal(err)
+	}
+	out = RouterOutput{}
+	cl.OnEvent(&ctx, &core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: 1, Loop: 6}, Msg: msg}, &out)
+	if out.Actions = sends(out.Actions); len(out.Actions) != 0 || len(out.Answers) != 0 {
+		t.Fatalf("after a NotLeader naming node 0: sent %+v, answered %+v", out.Actions, out.Answers)
+	}
+	ctx.Now += electionWait
+	out = RouterOutput{}
+	cl.OnEvent(&ctx, &core.Event{Kind: core.EvTimer, Timer: 1}, &out)
+	if out.Actions = sends(out.Actions); len(out.Actions) != 1 || out.Actions[0].Peer.Loop == 0 {
+		t.Fatalf("after the election wait: sent %+v", out.Actions)
 	}
 }
 
