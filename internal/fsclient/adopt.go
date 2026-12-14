@@ -13,12 +13,14 @@ import (
 // while the file has acknowledged writes past its committed size, which a crash loses, Wrote, set
 // while it has only writes inside it, whose attributes no commit carried, and Fenced, set when it
 // was opened under a session the mount has left. Failed is the unique of the FLUSH or FSYNC that
-// took a Lost handle's EIO, without UniqueResend, which fails again if resent. Unheld is set on
+// took a Lost handle's EIO, without UniqueResend, which fails again if resent. AttrLost is the
+// unique, without UniqueResend, of the last revalidation of its file that a resume dropped while
+// resent: the kernel discards the answer of each sent no later, which fails EIO. Unheld is set on
 // one whose release the mount began, the kernel's RELEASE or its own of one the kernel never
 // took, which a successor ends.
 type Handle struct {
-	Fh, Ino, Open, Failed       uint64
-	Lost, Wrote, Fenced, Unheld bool
+	Fh, Ino, Open, Failed, AttrLost uint64
+	Lost, Wrote, Fenced, Unheld     bool
 }
 
 // Handles appends to dst each file handle the mount gave the kernel. A handle that still owes the
@@ -39,7 +41,11 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 			continue
 		}
 		lost := !fenced && (h.lost != 0 || n != nil && (uncommitted(n) || n.wb.buf != core.NoBuf))
-		dst = append(dst, Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote})
+		a := Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote}
+		if n != nil && !fenced {
+			a.AttrLost = n.attrLost
+		}
+		dst = append(dst, a)
 	}
 	for _, o := range m.ops {
 		if o.req.Opcode != fuseproto.OpRelease || o.step != 1 {
@@ -80,7 +86,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 			continue
 		}
 		n := m.node(a.Ino)
-		n.sess, n.wrote = m.cfg.Session, n.wrote || a.Lost || a.Wrote
+		n.sess, n.wrote, n.attrLost = m.cfg.Session, n.wrote || a.Lost || a.Wrote, max(n.attrLost, a.AttrLost)
 		n.dropped = true
 		n.reads.add(0, 1<<64-1, 0)
 		if n.opens++; n.opens == 1 {

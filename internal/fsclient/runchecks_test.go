@@ -186,7 +186,11 @@ func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
 // excused reports a call that failed with errno under a fault the run injected: EIO under a fault
 // on the process's node or on a handle its daemon's new session fenced, or from a read or copy
 // after one since the handle's open or last report, as a loss the handle holds fails those, an
-// adoption that resumed its session counting for a read only if it listed the handle Lost; EIO or ENOENT on a file
+// adoption that resumed its session counting for a read only if it listed the handle Lost or, for
+// the read's GETATTR, its node resumed from a stop while the read ran too, as the resume fails a
+// revalidation the kernel resent at the adoption, whose answer it would discard (issue #188); ENOENT
+// from the fstat sizing a mapping, which names no handle, of a file on a handle that session
+// fenced, as its owner may have freed the file; EIO or ENOENT on a file
 // unlinked since its open while the replicas may hold a fence its daemon has not taken, as its
 // owner may free the file while the daemon still serves it; EIO while a process of its mount
 // relies on a lock of a session the mount left, as the mount then changes nothing; and, for daemon 1, which runs no
@@ -204,10 +208,14 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if reads && !r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] {
 		faulted = r.readFaulted
 	}
-	if errno == int32(EIO) && (faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op) || reads && faulted(k, since, op.Complete) || r.leftLocked(k, op)) {
+	if errno == int32(EIO) && (faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op) || reads && faulted(k, since, op.Complete) || r.leftLocked(k, op) ||
+		pr.p.AttrErrno == int32(EIO) && within(r.adopt.resumed[k], op.Invoke, op.Complete) && within(r.adopt.woke[k], op.Invoke, op.Complete)) {
 		return true
 	}
 	if errno == int32(ENOSPC) && kind != sim.FileWrite && kind != sim.FileAppend && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {
+		return true
+	}
+	if errno == int32(ENOENT) && kind == sim.FileMapRead && pr.p.AttrErrno == int32(ENOENT) && r.fenced(pr, op) {
 		return true
 	}
 	if (errno == int32(EIO) || errno == int32(ENOENT)) && r.freedUnder(pr, op) {

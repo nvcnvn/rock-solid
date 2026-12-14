@@ -19,7 +19,7 @@ import (
 // A mount's state reads back as written, and one cut short, as by a crash in its write, or with a
 // byte changed, is refused rather than misread.
 func TestAStateReadsBackAndACutOrChangedOneIsRefused(t *testing.T) {
-	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Open: 12, Lost: true}, {Fh: 1 << 40, Ino: 2}, {Fh: 5, Ino: 9, Fenced: true}, {Fh: 6, Ino: 9, Unheld: true}},
+	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Open: 12, Lost: true, AttrLost: 1<<63 - 1}, {Fh: 1 << 40, Ino: 2}, {Fh: 5, Ino: 9, Fenced: true}, {Fh: 6, Ino: 9, Unheld: true}},
 		Locks: []fsclient.Lock{{Ino: 9, Owner: 1 << 60, Fh: 3, Start: 5, End: 1<<64 - 1, PID: 77, Mode: meta.LockExclusive}, {Ino: 10}, {Ino: 10, Owner: 3, Fh: 1 << 40, PID: 77, Mode: meta.LockFlock | meta.LockShared}, {Ino: 11, Mode: meta.LockFlock},
 			{Ino: 12, Owner: 4, Fh: 9, PID: 78, End: 1<<64 - 1, Mode: meta.LockFlock | meta.LockExclusive, Left: true}}}
 	b := AppendState(nil, &st)
@@ -36,20 +36,20 @@ func TestAStateReadsBackAndACutOrChangedOneIsRefused(t *testing.T) {
 	}
 }
 
-// A state of the previous release, whose locks name no open file, reads back with its handles and
-// locks: a daemon upgraded in place adopts its predecessor's mounts.
+// A state of the previous release, whose handles name no revalidation a resume dropped, reads back
+// with its handles and locks: a daemon upgraded in place adopts its predecessor's mounts.
 func TestAPreviousReleasesStateReadsBack(t *testing.T) {
 	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Open: 12, Lost: true}, {Fh: 1 << 40, Ino: 2}},
-		Locks: []fsclient.Lock{{Ino: 9, Owner: 5, Start: 5, End: 9, PID: 77, Mode: meta.LockExclusive}, {Ino: 10, Mode: meta.LockFlock}}}
-	v4 := AppendState(nil, &st)
-	v3 := binary.LittleEndian.AppendUint32(nil, statePrev)
-	locks := len(v4) - 4 - len(st.Locks)*stateLock
-	v3 = append(v3, v4[4:locks]...)
-	for l := v4[locks : len(v4)-4]; len(l) > 0; l = l[stateLock:] {
-		v3 = append(v3, l[:prevLock]...)
+		Locks: []fsclient.Lock{{Ino: 9, Owner: 5, Fh: 3, Start: 5, End: 9, PID: 77, Mode: meta.LockExclusive}, {Ino: 10, Mode: meta.LockFlock}}}
+	cur := AppendState(nil, &st)
+	prev := binary.LittleEndian.AppendUint32(nil, statePrev)
+	prev = append(prev, cur[4:stateHead]...)
+	for h := cur[stateHead : stateHead+len(st.Handles)*stateHandle]; len(h) > 0; h = h[stateHandle:] {
+		prev = append(append(prev, h[:32]...), h[stateHandle-1])
 	}
-	v3 = binary.LittleEndian.AppendUint32(v3, core.CRC32C(v3))
-	got, err := DecodeState(append(v3, "an older, longer state's tail"...))
+	prev = append(prev, cur[stateHead+len(st.Handles)*stateHandle:len(cur)-4]...)
+	prev = binary.LittleEndian.AppendUint32(prev, core.CRC32C(prev))
+	got, err := DecodeState(append(prev, "an older, longer state's tail"...))
 	if err != nil || got.Seq != st.Seq || got.Session != st.Session || !slices.Equal(got.Handles, st.Handles) || !slices.Equal(got.Locks, st.Locks) {
 		t.Fatalf("a version %d state read back %+v, %v", statePrev, got, err)
 	}
@@ -120,7 +120,7 @@ func tempState(t *testing.T) int {
 }
 
 func FuzzDecodeState(f *testing.F) {
-	f.Add(AppendState(nil, &State{Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Lost: true}, {Fh: 4, Ino: 9, Fenced: true}}, Locks: []fsclient.Lock{{Ino: 9, Owner: 3, End: 9, Mode: meta.LockShared}, {Ino: 9}}}))
+	f.Add(AppendState(nil, &State{Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Lost: true}, {Fh: 4, Ino: 9, Fenced: true}, {Fh: 5, Ino: 9, AttrLost: 12}}, Locks: []fsclient.Lock{{Ino: 9, Owner: 3, End: 9, Mode: meta.LockShared}, {Ino: 9}}}))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		st, err := DecodeState(b)
 		if err != nil {
