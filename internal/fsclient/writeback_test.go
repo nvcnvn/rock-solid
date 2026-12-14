@@ -409,7 +409,6 @@ func TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt(t *testing.T) {
 // (docs/design/chunkstore.md), rather than reading as zeros: the chunk holds acknowledged bytes no
 // member can serve.
 func TestAnUnfoundChunkReadFailsEIO(t *testing.T) {
-	t.Skip("#194: the mount answers a read of an unfound chunk with zeros")
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, []byte("acknowledged")))
@@ -420,6 +419,32 @@ func TestAnUnfoundChunkReadFailsEIO(t *testing.T) {
 		t.Fatalf("the read sent %+v", h.chunks)
 	}
 	h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: h.chunks[0].Token, Status: chunkstore.StatusUnfound, Buf: core.NoBuf}, &h.out)
+	h.serve()
+	h.errno(u, EIO)
+}
+
+// A copy whose source chunk its primary answers unfound fails EIO and writes nothing, rather than
+// copy zeros over the destination as acknowledged bytes.
+func TestACopyOfAnUnfoundChunkFailsEIOAndWritesNothing(t *testing.T) {
+	h := newMount(t, Config{})
+	src, sfh := h.create(meta.RootInode, "src")
+	h.ok(h.write(src, sfh, 0, pattern(8000)))
+	dst, dfh := h.create(meta.RootInode, "dst")
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpCopyFileRange, NodeID: src, Fh: sfh, OutNodeID: dst, OutFh: dfh, Length: 8000})
+	if len(h.chunks) != 1 || !h.chunks[0].Read {
+		t.Fatalf("want the source read alone in flight, got %+v", h.chunks)
+	}
+	rd := h.chunks[0]
+	h.chunks = nil
+	h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: rd.Token, Status: chunkstore.StatusUnfound, Buf: core.NoBuf}, &h.out)
+	h.serve()
+	for _, c := range h.chunks {
+		if !c.Read {
+			t.Fatalf("a copy of an unfound chunk wrote the destination at %d", c.Off)
+		}
+	}
+	h.held = false
 	h.serve()
 	h.errno(u, EIO)
 }

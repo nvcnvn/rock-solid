@@ -459,7 +459,7 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		b := ctx.Pool.Bytes(c.Buf)[c.Off%core.BlockSize:]
 		reply := m.pool.Bytes(o.buf)[:fuseproto.OutHeaderSize+int(o.req.Size)]
 		copy(reply[fuseproto.OutHeaderSize+int(c.Off-o.req.Offset):], b[:min(len(b), int(c.Len))])
-	case c.Status == chunkstore.StatusOK, c.Status == chunkstore.StatusUnfound && o.req.Opcode == fuseproto.OpRead:
+	case c.Status == chunkstore.StatusOK:
 	default:
 		o.errno = errnoOf(c.Status)
 	}
