@@ -26,8 +26,8 @@ const (
 )
 
 // AppendRequest appends r as the kernel sends it, for the opcodes a simulated kernel or setup
-// sends: INIT, LOOKUP, UNLINK, CREATE, GETATTR, OPEN, READ, WRITE, FLUSH, RELEASE, FSYNC and
-// COPY_FILE_RANGE.
+// sends: INIT, its length following FUSE_INIT_EXT, LOOKUP, UNLINK, CREATE, GETATTR, OPEN, READ,
+// WRITE, FLUSH, RELEASE, FSYNC, the locks and both COPY_FILE_RANGEs.
 func AppendRequest(dst []byte, r *Request) []byte {
 	start := len(dst)
 	dst = le.AppendUint32(dst, 0)
@@ -44,8 +44,10 @@ func AppendRequest(dst []byte, r *Request) []byte {
 		dst = le.AppendUint32(dst, r.Init.Minor)
 		dst = le.AppendUint32(dst, r.Init.MaxReadahead)
 		dst = le.AppendUint32(dst, uint32(r.Init.Flags))
-		dst = le.AppendUint32(dst, uint32(r.Init.Flags>>32))
-		dst = append(dst, make([]byte, 44)...)
+		if r.Init.Flags&FlagInitExt != 0 {
+			dst = le.AppendUint32(dst, uint32(r.Init.Flags>>32))
+			dst = append(dst, make([]byte, 44)...)
+		}
 	case OpLookup, OpUnlink:
 		dst = append(append(dst, r.Name...), 0)
 	case OpCreate:
@@ -112,7 +114,7 @@ func AppendRequest(dst []byte, r *Request) []byte {
 		dst = le.AppendUint32(dst, r.Lock.PID)
 		dst = le.AppendUint32(dst, r.OpFlags)
 		dst = le.AppendUint32(dst, 0)
-	case OpCopyFileRange:
+	case OpCopyFileRange, OpCopyFileRange64:
 		for _, v := range [...]uint64{r.Fh, r.Offset, r.OutNodeID, r.OutFh, r.OutOffset, r.Length, 0} {
 			dst = le.AppendUint64(dst, v)
 		}

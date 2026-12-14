@@ -55,10 +55,11 @@ const (
 	OpRename2     Opcode = 45
 	OpLseek       Opcode = 46
 	// OpCopyFileRange is the COPY_FILE_RANGE the kernel sends on a daemon's ENOSYS to
-	// COPY_FILE_RANGE_64, which this codec leaves unknown.
-	OpCopyFileRange Opcode = 47
-	OpTmpfile       Opcode = 51
-	OpStatx         Opcode = 52
+	// OpCopyFileRange64, which this codec only encodes, for a simulated kernel.
+	OpCopyFileRange   Opcode = 47
+	OpTmpfile         Opcode = 51
+	OpStatx           Opcode = 52
+	OpCopyFileRange64 Opcode = 53
 )
 
 // NoReply reports whether the kernel expects no reply to op.

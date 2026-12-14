@@ -49,6 +49,8 @@ type daemon struct {
 	ops   map[fuseproto.Opcode]int
 	seen  map[uint64]uint64
 	queue [][]byte
+	// kernel is the release the mount plays.
+	kernel sim.Kernel
 
 	attrTTL, entryTTL uint64
 	direct            bool
@@ -229,8 +231,9 @@ func newMounts(t testing.TB, seed uint64, nodes int, set func(*daemon)) *mounts 
 	c := &mounts{t: t, s: s, h: sim.NewHistory(s, 1024), st: &store{names: map[string]*sfile{}, inos: map[uint64]*sfile{}}}
 	for range nodes {
 		d := &daemon{t: t, st: c.st, ops: map[fuseproto.Opcode]int{}, seen: map[uint64]uint64{}, read: map[uint64]uint64{},
-			m: sim.NewMount(s.Time, c.h), maxWrite: 128 << 10, bigWrites: true}
+			kernel: sim.Linux6_18, maxWrite: 128 << 10, bigWrites: true}
 		set(d)
+		d.m = d.kernel.Mount(s.Time, c.h)
 		c.d = append(c.d, d)
 	}
 	c.pump()

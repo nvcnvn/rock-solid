@@ -64,13 +64,14 @@ var (
 	errUnhandled = errors.New("sim: frame the kernel model does not handle")
 )
 
-// Mount is the kernel side of one FUSE mount, as fs/fuse of Linux 6.18.44 runs a mount without
+// Mount is the kernel side of one FUSE mount, as fs/fuse of its Kernel runs a mount without
 // writeback_cache, for the simulator's file clients: its processes open, read, write, fsync and
 // close files, recording each operation in a History, and it talks to its daemon only through
 // /dev/fuse frames, Read giving the daemon the next request and Write taking a reply or
 // notification. It holds the root directory's files; a process holds one of them open at a time.
 // Each rule cites the function of fs/fuse (or mm/filemap.c) it follows.
 type Mount struct {
+	k       Kernel
 	now     func() core.Tick
 	hist    *History
 	unique  uint64
@@ -83,12 +84,12 @@ type Mount struct {
 	// closing are the file handles a close let go of whose RELEASE is not yet answered.
 	closing map[uint64]bool
 
-	ready, autoInval, bigWrites, noFlush, noFsync, posixLocks bool
-	maxWrite, maxPages                                        int64
-	attrVersion                                               uint64
-	longest                                                   core.Tick
-	dentries                                                  map[string]dentry
-	inodes                                                    map[uint64]*inode
+	ready, autoInval, bigWrites, noFlush, noFsync, posixLocks, noCopy64 bool
+	maxWrite, maxPages                                                  int64
+	attrVersion                                                         uint64
+	longest                                                             core.Tick
+	dentries                                                            map[string]dentry
+	inodes                                                              map[uint64]*inode
 }
 
 type sent struct {
@@ -121,18 +122,8 @@ type page struct {
 	drop     bool
 }
 
-// NewMount mounts a FUSE filesystem whose CLOCK_BOOTTIME is now, recording its processes'
-// operations in h. Its first request is INIT; a process's operation waits for INIT's reply.
-func NewMount(now func() core.Tick, h *History) *Mount {
-	m := &Mount{now: now, hist: h, replies: map[uint64]func(int32, []byte) error{}, closing: map[uint64]bool{},
-		dentries: map[string]dentry{}, inodes: map[uint64]*inode{}}
-	// fuse_send_init (inode.c): the flags this kernel offers that the codec names.
-	m.send(&fuseproto.Request{Opcode: fuseproto.OpInit, Init: fuseproto.InitIn{Major: 7, Minor: 45, MaxReadahead: 128 << 10,
-		Flags: fuseproto.FlagAsyncRead | fuseproto.FlagBigWrites | fuseproto.FlagAutoInvalData | fuseproto.FlagDoReaddirplus |
-			fuseproto.FlagWritebackCache | fuseproto.FlagParallelDirops | fuseproto.FlagMaxPages | fuseproto.FlagInitExt |
-			fuseproto.FlagHasResend | fuseproto.FlagRequestTimeout | fuseproto.FlagPosixLocks}}, m.initReply)
-	return m
-}
+// NewMount mounts a FUSE filesystem on Linux6_18 (Kernel.Mount).
+func NewMount(now func() core.Tick, h *History) *Mount { return Linux6_18.Mount(now, h) }
 
 // initReply follows process_init_reply (inode.c).
 func (m *Mount) initReply(errno int32, body []byte) error {
@@ -202,7 +193,7 @@ func (m *Mount) Write(frame []byte) error {
 // fuse_reverse_inval_inode (inode.c): the attributes go stale, and the pages from off, all of them
 // for a length of 0 or less, are dropped, the write waiting for each locked one (ErrWedged).
 func (m *Mount) notify(code int32, body []byte) error {
-	if code == fuseproto.NotifyResend {
+	if code == fuseproto.NotifyResend && m.k.Resends() {
 		m.resend()
 		return nil
 	}
@@ -320,8 +311,10 @@ func (p *Process) changeAttributes(in *inode, a *fuseproto.Attr, expiry core.Tic
 
 // updateSize follows fuse_write_update_attr (file.c), after a write of written bytes ending at end.
 func (m *Mount) updateSize(in *inode, end uint64, written int64) {
-	m.attrVersion++
-	in.attrVersion = m.attrVersion
+	if m.k.bumpsAtWrite(written) {
+		m.attrVersion++
+		in.attrVersion = m.attrVersion
+	}
 	if written > 0 && end > in.size {
 		in.size = end
 	}
@@ -501,8 +494,9 @@ func (p *Process) Fsync() {
 }
 
 // CopyRange copies n bytes of the file at src to dst with copy_file_range(2), both through the
-// handle it holds, the ranges apart (generic_copy_file_checks, fs/read_write.c): COPY_FILE_RANGE
-// with attribute changes held off while it may raise the size, then the pages it copied over
+// handle it holds, the ranges apart (generic_copy_file_checks, fs/read_write.c): COPY_FILE_RANGE,
+// or first COPY_FILE_RANGE_64 where the kernel has it, with attribute changes held off while it
+// may raise the size, then the pages it copied over
 // dropped and the size taken (__fuse_copy_file_range, file.c), a short copy returned as it is.
 func (p *Process) CopyRange(src, dst int64, n int) {
 	p.start([OpWords]uint64{FileCopy | p.held(), uint64(src), uint64(n), uint64(dst)})
@@ -511,8 +505,18 @@ func (p *Process) CopyRange(src, dst int64, n int) {
 	if in.size < uint64(dst)+uint64(n) {
 		in.sizeUnstable = true
 	}
-	p.m.send(&fuseproto.Request{Opcode: fuseproto.OpCopyFileRange, NodeID: in.id, PID: p.client, Fh: h.fh, Offset: uint64(src),
-		OutNodeID: in.id, OutFh: h.fh, OutOffset: uint64(dst), Length: uint64(n)}, func(errno int32, body []byte) error {
+	r := &fuseproto.Request{Opcode: fuseproto.OpCopyFileRange, NodeID: in.id, PID: p.client, Fh: h.fh, Offset: uint64(src),
+		OutNodeID: in.id, OutFh: h.fh, OutOffset: uint64(dst), Length: uint64(n)}
+	if p.m.k.copies64() && !p.m.noCopy64 {
+		r.Opcode = fuseproto.OpCopyFileRange64
+	}
+	var reply func(errno int32, body []byte) error
+	reply = func(errno int32, body []byte) error {
+		if errno == enosys && r.Opcode == fuseproto.OpCopyFileRange64 {
+			p.m.noCopy64, r.Opcode = true, fuseproto.OpCopyFileRange
+			p.m.send(r, reply)
+			return nil
+		}
 		in.sizeUnstable = false
 		size, err := fuseproto.DecodeWrite(body)
 		switch {
@@ -527,7 +531,8 @@ func (p *Process) CopyRange(src, dst int64, n int) {
 		p.m.updateSize(in, uint64(dst)+uint64(size), int64(size))
 		p.finish([OpWords]uint64{0, uint64(size)})
 		return nil
-	})
+	}
+	p.m.send(r, reply)
 }
 
 // Close sends FLUSH and waits for it (fuse_flush, file.c), then RELEASE, which it does not wait for
@@ -747,7 +752,7 @@ func (p *Process) readPage(i int64) {
 				copy(pg.data[:], body)
 				pg.uptodate = true
 				if end := uint64(i*PageSize) + uint64(len(body)); len(body) < PageSize &&
-					version >= in.attrVersion && end < in.size && !in.sizeUnstable {
+					m.k.cutsAtShortRead(version, in.attrVersion) && end < in.size && !in.sizeUnstable {
 					m.attrVersion++
 					in.attrVersion = m.attrVersion
 					in.size = end
@@ -874,13 +879,11 @@ func (p *Process) sendWrite() {
 		left, off := int64(size), start%PageSize
 		for k, pg := range p.req {
 			if errno != 0 {
-				pg.uptodate = false
+				pg.uptodate = pg.uptodate && m.k.keepsFailedWrite()
 			} else if left >= PageSize-off {
 				left -= PageSize - off
 			} else {
-				if int64(size) < count {
-					pg.uptodate = false
-				}
+				pg.uptodate = pg.uptodate && (int64(size) == count || m.k.keepsFailedWrite())
 				left = 0
 			}
 			off = 0
@@ -907,19 +910,15 @@ func (p *Process) sendWrite() {
 	})
 }
 
-// writeDirect follows fuse_direct_write_iter and fuse_direct_io (file.c of 6.18.44): the pages
-// written over are dropped before the WRITEs (file.c:1654), which go past the page cache, up to
-// max_write bytes and max_pages pages each, ending at a short one, and again after them if any
-// byte was written (file.c:1718), dropping what a cached read filled meanwhile. Torvalds' v6.18
-// drops them only before.
+// writeDirect follows fuse_direct_write_iter and fuse_direct_io (file.c): WRITEs past the page
+// cache, up to max_write bytes and max_pages pages each, ending at a short one, with the pages
+// written over dropped before and after them as the kernel's release does (Kernel.directDrops),
+// the drop after them dropping what a cached read filled meanwhile.
 func (p *Process) writeDirect() {
 	in, h := p.file.in, p.file
-	first, last := p.wbase/PageSize, (p.wbase+int64(len(p.wdata))-1)/PageSize
-	in.invalidate(first, last)
+	in.invalidate(p.m.k.directDrops(p.wbase, int64(len(p.wdata)), 0, false))
 	finish := func(errno int32) {
-		if p.written > 0 {
-			in.invalidate(first, last)
-		}
+		in.invalidate(p.m.k.directDrops(p.wbase, int64(len(p.wdata)), p.written, true))
 		p.finishWrite(errno)
 	}
 	var next func()
