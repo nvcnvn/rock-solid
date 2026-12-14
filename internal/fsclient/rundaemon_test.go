@@ -59,6 +59,10 @@ type daemon struct {
 	armedAt core.Tick
 	ctx     *core.Context
 	acts    []core.Action
+	// up has bit i set while the mount was handed replica i's disk, 0 before its first membership,
+	// and readyDown once the mount was ready while up lacked one.
+	up        int
+	readyDown bool
 	// crashAt is when the daemon crashes next and fenceAt when its session is fenced. session is
 	// the node's, takeAt when the daemon takes one the devices have first, 0 if none waits, or
 	// earlier, while an open's registration is in flight, if takeOnOpen; ownersFirst whether the
@@ -132,6 +136,28 @@ type heldSend struct {
 // setupUnique is where setup's request uniques start, above any the kernel takes.
 const setupUnique = 1 << 40
 
+// member hands the mount the membership with the disk of each replica whose node is up, as a
+// control plane's answer leaves out a node down past node_down_after, and the whole membership
+// once each is up again; up records whose disks it handed.
+func (d *daemon) member() {
+	plan := meta.Group{ID: runGroup, Start: []byte{meta.SpaceCtl + 1}}
+	disks := make([]meta.DiskAddr, 0, 6)
+	up := 0
+	for i := range 3 {
+		plan.Voters = append(plan.Voters, meta.Replica{ID: uint64(i) + 1, Node: uint32(i), Disk: metaDisk(i)})
+		disks = append(disks, meta.DiskAddr{Disk: uint32(i) + 1, At: devAt(i)})
+		if d.r.s.Node(uint32(i)).Up() {
+			up |= 1 << i
+			disks = append(disks, meta.DiskAddr{Disk: metaDisk(i), At: core.NodeID{Node: uint32(i), Loop: 1}})
+		}
+	}
+	if d.up != 0 && up != 7 {
+		return
+	}
+	d.up = up
+	d.g.SetMembership(d.ctx, []meta.Group{{ID: 1}, plan}, disks, &d.out)
+}
+
 // metaDisk is the disk of replica i's node, which the shard map names its voter by.
 func metaDisk(i int) uint32 { return uint32(11 + i) }
 
@@ -157,12 +183,8 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 		r.t.Fatal(err)
 	}
 	d.rc = meta.NewClient(router, 2*r.incs+1)
-	plan := meta.Group{ID: runGroup, Start: []byte{meta.SpaceCtl + 1}}
-	disks := make([]meta.DiskAddr, 0, 6)
 	for i := range 3 {
 		d.rc.SetLoop(uint32(i), runGroup, 1)
-		plan.Voters = append(plan.Voters, meta.Replica{ID: uint64(i) + 1, Node: uint32(i), Disk: metaDisk(i)})
-		disks = append(disks, meta.DiskAddr{Disk: uint32(i) + 1, At: devAt(i)}, meta.DiskAddr{Disk: metaDisk(i), At: core.NodeID{Node: uint32(i), Loop: 1}})
 	}
 	// The kernel counts its timeouts in jiffies, which follow CLOCK_MONOTONIC.
 	d.mount = r.kernel.Mount(func() core.Tick { return n.Clock().Read(r.s.Time()).Mono }, r.hist)
@@ -211,7 +233,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 			d.g.m.plant, d.g.plant = r.plant, r.plant
 			// lastingMissing goes on the second mount only, whose opens' ENOENT the run may excuse.
 			d.g.plant.lastingMissing = r.plant.lastingMissing && k == 1
-			d.g.SetMembership(d.ctx, []meta.Group{{ID: 1}, plan}, disks, &d.out)
+			d.member()
 			tbl := runTable()
 			d.g.SetTable(d.ctx, &tbl, nil, &d.out)
 			d.root.Volume = vol
@@ -237,6 +259,13 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 	before := len(acts)
 	d.out.Reset()
 	f()
+	if d.up != 0 && d.up != 7 {
+		if !d.readyDown && d.g.Ready() {
+			d.readyDown = true
+			d.r.readyDown++
+		}
+		d.member()
+	}
 	d.flush()
 	if d.resumed {
 		d.resumed = false

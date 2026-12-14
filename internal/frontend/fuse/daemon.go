@@ -116,6 +116,9 @@ func (d *Daemon) SetPools(pools []meta.PoolGrant) { d.g.SetPools(pools) }
 // VolumeMissing says why the mount still waits for its volume's record (fsclient.Mount.VolumeMissing).
 func (d *Daemon) VolumeMissing() string { return d.g.VolumeMissing() }
 
+// Waiting says why the mount cannot serve yet (fsclient.Mount.Waiting).
+func (d *Daemon) Waiting() string { return d.g.Waiting() }
+
 // SetSessions takes the newest session table the node holds (fsclient.Mount.SetSessions).
 func (d *Daemon) SetSessions(t *chunkstore.SessionTable) { d.g.SetSessions(t) }
 

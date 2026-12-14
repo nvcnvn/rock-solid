@@ -159,7 +159,7 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 			switch {
 			case v.fenced(f.Session.ID):
 				s.State = "cut off"
-			case m.State == "waiting for volume record" || m.State == "attach failed" || m.State == "refusing changes" || m.State == "stopped":
+			case m.State == "starting" || m.State == "stuck starting" || m.State == "waiting for volume record" || m.State == "attach failed" || m.State == "refusing changes" || m.State == "stopped":
 				s.State, s.Why = m.State, m.Error
 			}
 			if s.State == "cut off" {
@@ -227,6 +227,8 @@ func mountRules(m MountStatus) []struct{ id, what string } {
 	switch m.State {
 	case "cut off":
 		add("mount_cut_off", "is cut off")
+	case "stuck starting":
+		add("mount_stuck_starting", "has not mounted, waiting for "+m.Why)
 	case "waiting for volume record":
 		add("mount_waiting", "waits for its volume record: "+m.Why)
 	case "refusing changes":

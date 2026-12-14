@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math/rand/v2"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -30,10 +31,16 @@ type mount struct {
 	holder  string
 	holding chan struct{}
 	mail    *mail
-	// stop stops the node. missing is why the daemon waits for the volume's record, as last logged.
-	stop    func()
-	missing string
+	// stop stops the node. missing is why the daemon waits for the volume's record, waiting why it
+	// has not mounted, since when, and logged the reason last logged, at loggedAt.
+	stop                     func()
+	missing, waiting, logged string
+	since, loggedAt          core.Tick
 }
+
+// logAfter is how long a mount waits before its log says why, and stuckAfter how long it may take
+// to start before its facts call it stuck: the CSI mounter's wait.
+const logAfter, stuckAfter core.Tick = 5_000_000, 30_000_000
 
 func newMount(cfg nodeConfig, td *tcp.Driver, pr *node.Process) *mount {
 	m := &mount{drv: &mountDriver{Driver: td}, path: cfg.MountPath, holder: cfg.Holder, pr: pr}
@@ -90,7 +97,7 @@ func (m *mount) do(ctx *core.Context, p *node.Process) {
 	}
 	p.Steps = p.Steps[:0]
 	m.logRefused()
-	m.logMissing()
+	m.logWaiting(ctx)
 }
 
 // hold hands the device and the daemon's state memfd to the holder off the loop, and mails the
@@ -150,15 +157,26 @@ func (m *mount) logRefused() {
 	}
 }
 
-// logMissing logs why the daemon waits for its volume's record, once per reason.
-func (m *mount) logMissing() {
-	why := m.VolumeMissing()
-	if why == m.missing {
+// logWaiting logs why the daemon has not mounted once it has waited logAfter, again when the
+// reason changes and each stuckAfter it lasts.
+func (m *mount) logWaiting(ctx *core.Context) {
+	m.missing = m.VolumeMissing()
+	why := ""
+	if !m.pr.Mounted() && m.pr.Err == nil {
+		why = m.Waiting()
+	}
+	if why == "" {
+		m.waiting, m.logged, m.since = "", "", 0
 		return
 	}
-	if m.missing = why; why != "" {
-		log.Printf("mount %s: volume %d: %s; waiting for its record", m.path, m.Volume(), why)
+	if m.since == 0 {
+		m.since = ctx.Now
 	}
+	if m.waiting = why; ctx.Now-m.since < logAfter || why == m.logged && ctx.Now-m.loggedAt < stuckAfter {
+		return
+	}
+	m.logged, m.loggedAt = why, ctx.Now
+	log.Printf("mount %s: volume %d not mounted after %s: waiting for %s", m.path, m.Volume(), (ctx.Now - m.since).Duration().Round(time.Second), why)
 }
 
 // fact is the mount as the node's facts show it at ctx.Now.
@@ -173,8 +191,10 @@ func (m *mount) fact(ctx *core.Context) ops.Mount {
 	case m.pr.Mounted():
 	case m.missing != "":
 		f.State, f.Error = "waiting for volume record", m.missing
+	case m.since != 0 && ctx.Now-m.since >= stuckAfter:
+		f.State, f.Error = "stuck starting", m.waiting
 	default:
-		f.State, f.Error = "starting", ""
+		f.State, f.Error = "starting", m.waiting
 	}
 	return f
 }

@@ -80,3 +80,26 @@ func TestExplainMountListsRequestsHandlesAndRate(t *testing.T) {
 		t.Errorf("status of a stuck write does not name its step:\n%s", text)
 	}
 }
+
+// A mount stuck starting is not working and says what it waits for in status and explain; one
+// still starting is not working either, and raises nothing (#196).
+func TestAMountStuckStartingShowsWhyInStatus(t *testing.T) {
+	c := newCluster(1)
+	scenarios["mount_stuck_starting"](c)
+	st := c.status()
+	ex, err := st.Explain("mount", "3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := st.Text() + st.MountsText() + ex
+	for _, want := range []string{"has not mounted, waiting for no shard map: no membership answer from the control plane's leader · mount_stuck_starting", "0 working", "why      no shard map: no membership answer from the control plane's leader\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("status lacks %q:\n%s", want, text)
+		}
+	}
+	c = newCluster(1)
+	c.node(1).Mounts[0].State = "starting"
+	if st := c.status(); st.Mounts[0].State != "starting" || st.State != Healthy {
+		t.Fatalf("a mount starting: %v, mount %+v", st.State, st.Mounts[0])
+	}
+}
