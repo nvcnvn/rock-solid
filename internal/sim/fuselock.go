@@ -13,6 +13,7 @@ const (
 	fUnlck    = 2
 	offsetMax = 1<<63 - 1
 	enolck    = 37
+	eintr     = 4
 )
 
 // Lock asks the daemon for an fcntl write lock of the whole file, waiting for it, or with write
@@ -30,14 +31,23 @@ func (p *Process) Lock(write bool) {
 	}
 	p.start([OpWords]uint64{FileLock | p.held(), uint64(typ)})
 	h := p.file
-	p.m.send(&fuseproto.Request{Opcode: op, NodeID: h.in.id, PID: p.client, Fh: h.fh, LockOwner: p.owner(),
-		Lock: fuseproto.Lock{End: offsetMax, Type: typ, PID: p.client}}, func(errno int32, _ []byte) error {
-		if errno == enosys {
+	r := &fuseproto.Request{Opcode: op, NodeID: h.in.id, PID: p.client, Fh: h.fh, LockOwner: p.owner(),
+		Lock: fuseproto.Lock{End: offsetMax, Type: typ, PID: p.client}}
+	var reply func(errno int32, _ []byte) error
+	reply = func(errno int32, _ []byte) error {
+		switch {
+		case errno == enosys:
 			errno = enolck
+		case errno == eintr && p.m.adv != nil:
+			// fuse_setlk (file.c) turns EINTR into ERESTARTSYS: the signal's SA_RESTART handler
+			// restarts the call, as a new request.
+			p.m.send(r, reply)
+			return nil
 		}
 		p.finish([OpWords]uint64{uint64(errno)})
 		return nil
-	})
+	}
+	p.m.send(r, reply)
 }
 
 // owner is the process's lock owner.

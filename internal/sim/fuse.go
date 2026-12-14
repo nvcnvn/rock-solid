@@ -72,6 +72,7 @@ var (
 // Each rule cites the function of fs/fuse (or mm/filemap.c) it follows.
 type Mount struct {
 	k       Kernel
+	adv     *core.Rand
 	now     func() core.Tick
 	hist    *History
 	unique  uint64
@@ -90,11 +91,15 @@ type Mount struct {
 	longest                                                             core.Tick
 	dentries                                                            map[string]dentry
 	inodes                                                              map[uint64]*inode
+	// ids and names are the nodes and names the kernel took, in the order taken.
+	ids   []uint64
+	names []string
 }
 
 type sent struct {
-	unique uint64
-	frame  []byte
+	unique      uint64
+	frame       []byte
+	interrupted bool
 }
 
 type dentry struct {
@@ -111,6 +116,7 @@ type inode struct {
 	sizeUnstable bool
 	appending    bool
 	attrVersion  uint64
+	opens        int
 	pages        []*page
 }
 
@@ -120,6 +126,8 @@ type page struct {
 	uptodate bool
 	locked   bool
 	drop     bool
+	// writes counts the cached WRITEs out that hold the page, until their replies.
+	writes int
 }
 
 // NewMount mounts a FUSE filesystem on Linux6_18 (Kernel.Mount).
@@ -146,15 +154,17 @@ func (m *Mount) initReply(errno int32, body []byte) error {
 	return nil
 }
 
-// Read takes the oldest request the daemon has not read, as a read of /dev/fuse does.
+// Read takes the oldest request the daemon has not read, as a read of /dev/fuse does, or under
+// the adversary the one it picks (Mount.Adversary).
 func (m *Mount) Read() ([]byte, bool) {
 	if len(m.queue) == 0 {
 		return nil, false
 	}
-	f := m.queue[0]
-	m.queue = m.queue[1:]
+	i := m.pick()
+	f := m.queue[i]
+	m.queue = slices.Delete(m.queue, i, i+1)
 	if u := binary.LittleEndian.Uint64(f[8:]); m.replies[u] != nil {
-		m.processing = append(m.processing, sent{u, f})
+		m.processing = append(m.processing, sent{unique: u, frame: f})
 	}
 	return f, true
 }
@@ -178,7 +188,7 @@ func (m *Mount) Write(frame []byte) error {
 		return errUnique
 	}
 	delete(m.replies, h.Unique)
-	m.processing = slices.DeleteFunc(m.processing, func(r sent) bool { return r.unique == h.Unique })
+	m.answered(h.Unique)
 	err = then(-h.Error, body)
 	// Only a reply unlocks a page or completes INIT, which the blocked operations wait on.
 	b := m.blocked
@@ -540,7 +550,7 @@ func (p *Process) CopyRange(src, dst int64, n int) {
 func (p *Process) Close() {
 	p.start([OpWords]uint64{FileClose | p.held()})
 	h := p.file
-	p.file = nil
+	p.file, h.in.opens = nil, h.in.opens-1
 	p.m.closing[h.fh] = true
 	release := func(errno int32) {
 		p.m.send(&fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: h.in.id, PID: p.client, Fh: h.fh, Flags: h.flags},
@@ -610,17 +620,17 @@ func (p *Process) lookup(name string, then func(*inode)) {
 			p.finish([OpWords]uint64{eio})
 			return err
 		case e.NodeID == 0:
-			m.dentries[name] = dentry{expiry: m.expiry(e.EntryValid, e.EntryValidNsec)}
+			m.setDentry(name, dentry{expiry: m.expiry(e.EntryValid, e.EntryValidNsec)})
 			p.finish([OpWords]uint64{enoent})
 			return nil
 		}
 		in := m.inodes[e.NodeID]
 		if in == nil {
 			in = &inode{id: e.NodeID} // fuse_iget (inode.c)
-			m.inodes[e.NodeID] = in
+			m.inodes[e.NodeID], m.ids = in, append(m.ids, e.NodeID)
 		}
 		p.changeAttributes(in, &e.Attr, m.expiry(e.AttrValid, e.AttrValidNsec), version)
-		m.dentries[name] = dentry{ino: e.NodeID, expiry: m.expiry(e.EntryValid, e.EntryValidNsec)}
+		m.setDentry(name, dentry{ino: e.NodeID, expiry: m.expiry(e.EntryValid, e.EntryValidNsec)})
 		then(in)
 		return nil
 	})
@@ -643,7 +653,7 @@ func (p *Process) open(in *inode, flags uint32, stale func()) {
 			p.finish([OpWords]uint64{eio})
 			return err
 		}
-		p.file = &handle{in: in, fh: o.Fh, flags: flags, direct: o.Flags&fuseproto.OpenDirectIO != 0}
+		p.file, in.opens = &handle{in: in, fh: o.Fh, flags: flags, direct: o.Flags&fuseproto.OpenDirectIO != 0}, in.opens+1
 		if o.Flags&fuseproto.OpenKeepCache == 0 {
 			in.invalidate(0, -1)
 		}
@@ -703,7 +713,7 @@ func (p *Process) updateAttributes(then func()) {
 
 // readCached follows filemap_read (mm/filemap.c): page by page, never past the size, which it
 // reads again once each page is uptodate; a locked page is waited for, and a page not uptodate
-// read from the daemon. Readahead is not modelled: each page is its own READ.
+// read from the daemon, with the pages readahead takes after it (Mount.readahead).
 func (p *Process) readCached() {
 	in := p.file.in
 	for p.pos < p.end && uint64(p.pos) < in.size {
@@ -714,7 +724,7 @@ func (p *Process) readCached() {
 			p.m.block(p.readCached)
 			return
 		case pg == nil || !pg.uptodate:
-			p.readPage(i)
+			p.readPage(i, p.m.readahead(in, i))
 			return
 		}
 		p.copyPage(&pg.data)
@@ -733,37 +743,45 @@ func (p *Process) copyPage(data *[PageSize]byte) {
 	p.pos = stop
 }
 
-// readPage follows fuse_read_folio and fuse_do_readfolio (file.c): the page is locked while its READ
-// is out, a short reply leaves zeros after it and, unless the attributes changed since the READ was
-// sent, cuts the size there (fuse_short_read, fuse_read_update_size).
-func (p *Process) readPage(i int64) {
+// readPage follows fuse_read_folio and fuse_do_readfolio (file.c) for n pages from page i: they
+// are locked while their READ is out, a short reply leaves zeros after it and, unless the
+// attributes changed since the READ was sent, cuts the size there (fuse_short_read,
+// fuse_read_update_size).
+func (p *Process) readPage(i, n int64) {
 	m, h := p.m, p.file
 	in := h.in
-	pg := &page{locked: true}
-	in.setPage(i, pg)
+	pgs := make([]*page, n)
+	for k := range pgs {
+		pgs[k] = &page{locked: true}
+		in.setPage(i+int64(k), pgs[k])
+	}
 	version := m.attrVersion
-	m.send(&fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: in.id, PID: p.client, Fh: h.fh, Offset: uint64(i * PageSize), Size: PageSize, Flags: h.flags},
+	m.send(&fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: in.id, PID: p.client, Fh: h.fh, Offset: uint64(i * PageSize), Size: uint32(n * PageSize), Flags: h.flags},
 		func(errno int32, body []byte) error {
 			var err error
-			if errno == 0 && len(body) > PageSize {
+			if errno == 0 && int64(len(body)) > n*PageSize {
 				errno, err = eio, fuseproto.ErrReply
 			}
 			if errno == 0 {
-				copy(pg.data[:], body)
-				pg.uptodate = true
-				if end := uint64(i*PageSize) + uint64(len(body)); len(body) < PageSize &&
+				for k, pg := range pgs {
+					copy(pg.data[:], body[min(len(body), k*PageSize):])
+					pg.uptodate = true
+				}
+				if end := uint64(i*PageSize) + uint64(len(body)); int64(len(body)) < n*PageSize &&
 					m.k.cutsAtShortRead(version, in.attrVersion) && end < in.size && !in.sizeUnstable {
 					m.attrVersion++
 					in.attrVersion = m.attrVersion
 					in.size = end
 				}
 			}
-			in.unlock(i, pg)
+			for k, pg := range pgs {
+				in.unlock(i+int64(k), pg)
+			}
 			if errno != 0 {
 				p.finishRead(errno)
 				return err
 			}
-			p.copyPage(&pg.data)
+			p.copyPage(&pgs[0].data)
 			p.readCached()
 			return err
 		})
@@ -776,7 +794,7 @@ func (p *Process) readDirect() {
 		p.finishRead(0)
 		return
 	}
-	n := min(p.end-p.pos, p.m.maxPages*PageSize)
+	n := p.m.piece(min(p.end-p.pos, p.m.maxPages*PageSize))
 	h := p.file
 	p.m.send(&fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: h.in.id, PID: p.client, Fh: h.fh, Offset: uint64(p.pos), Size: uint32(n), Flags: h.flags},
 		func(errno int32, body []byte) error {
@@ -830,7 +848,7 @@ func (p *Process) finishRead(errno int32) {
 func (p *Process) fill() {
 	m, in := p.m, p.file.in
 	num := min(int64(len(p.wdata))-(p.reqStart-p.wbase), m.maxWrite) - p.reqCount
-	for num > 0 && int64(len(p.req)) < m.maxPages {
+	for num > 0 && int64(len(p.req)) < m.maxPages && (len(p.req) == 0 || !m.split()) {
 		pos := p.reqStart + p.reqCount
 		i, off := pos/PageSize, pos%PageSize
 		n := min(PageSize-off, num)
@@ -847,7 +865,7 @@ func (p *Process) fill() {
 		if n == PageSize {
 			pg.uptodate = true
 		}
-		p.req = append(p.req, pg)
+		p.req, pg.writes = append(p.req, pg), pg.writes+1
 		p.reqCount += n
 		num -= n
 		if !pg.uptodate {
@@ -878,6 +896,7 @@ func (p *Process) sendWrite() {
 		}
 		left, off := int64(size), start%PageSize
 		for k, pg := range p.req {
+			pg.writes--
 			if errno != 0 {
 				pg.uptodate = pg.uptodate && m.k.keepsFailedWrite()
 			} else if left >= PageSize-off {
@@ -928,7 +947,7 @@ func (p *Process) writeDirect() {
 			finish(0)
 			return
 		}
-		n := min(left, p.m.maxWrite, p.m.maxPages*PageSize)
+		n := p.m.piece(min(left, p.m.maxWrite, p.m.maxPages*PageSize))
 		pos := p.wbase + p.written
 		p.m.send(&fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: in.id, PID: p.client, Fh: h.fh, Offset: uint64(pos),
 			Size: uint32(n), Flags: h.flags, Data: p.wdata[p.written : p.written+n]}, func(errno int32, body []byte) error {

@@ -49,8 +49,9 @@ type daemon struct {
 	ops   map[fuseproto.Opcode]int
 	seen  map[uint64]uint64
 	queue [][]byte
-	// kernel is the release the mount plays.
+	// kernel is the release the mount plays, adv the adversary's source if set.
 	kernel sim.Kernel
+	adv    *core.Rand
 
 	attrTTL, entryTTL uint64
 	direct            bool
@@ -233,7 +234,9 @@ func newMounts(t testing.TB, seed uint64, nodes int, set func(*daemon)) *mounts 
 		d := &daemon{t: t, st: c.st, ops: map[fuseproto.Opcode]int{}, seen: map[uint64]uint64{}, read: map[uint64]uint64{},
 			kernel: sim.Linux6_18, maxWrite: 128 << 10, bigWrites: true}
 		set(d)
-		d.m = d.kernel.Mount(s.Time, c.h)
+		if d.m = d.kernel.Mount(s.Time, c.h); d.adv != nil {
+			d.m.Adversary(d.adv)
+		}
 		c.d = append(c.d, d)
 	}
 	c.pump()

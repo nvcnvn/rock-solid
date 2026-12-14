@@ -2,6 +2,7 @@ package sim_test
 
 import (
 	"encoding/binary"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -192,6 +193,195 @@ func TestAKernelBefore6_9RefusesResend(t *testing.T) {
 		c.pump()
 		if p.Busy() || p.Errno != 0 {
 			t.Fatalf("%s: open busy %v, errno %d", k.Name, p.Busy(), p.Errno)
+		}
+	}
+}
+
+// Under the adversary the daemon reads an INTERRUPT as soon as it is queued, a resent request
+// before those not yet read, and the rest in any order.
+func TestTheAdversaryReadsResentRequestsAndInterruptsFirst(t *testing.T) {
+	isInterrupt := func(f []byte) bool { return opcode(f) == fuseproto.OpInterrupt }
+	isResent := func(f []byte) bool { return binary.LittleEndian.Uint64(f[8:])&fuseproto.UniqueResend != 0 }
+	var ahead, reordered int
+	for seed := range uint64(64) {
+		c := newMounts(t, seed, 1, func(d *daemon) { cached(sim.Linux6_18)(d); d.adv = core.NewRand(seed) })
+		d := c.d[0]
+		for _, n := range []string{"f", "g", "h", "i"} {
+			c.file(n, nil)
+		}
+		l := c.proc(0)
+		c.do(l, func() { l.Open("f", oRDWR) })
+		l.Lock(true)
+		setlkw, _ := d.m.Read()
+		for _, n := range []string{"g", "h", "i"} {
+			c.proc(0).Open(n, oRDONLY)
+		}
+		var requests [][]byte
+		var r fuseproto.Request
+		read := func() bool {
+			f, ok := d.m.Read()
+			switch {
+			case slices.ContainsFunc(d.m.Queued(), isInterrupt):
+				t.Fatalf("seed %d: an INTERRUPT left queued behind a read", seed)
+			case ok && isInterrupt(f):
+				if err := fuseproto.Decode(f, &r); err != nil || r.Interrupted&^fuseproto.UniqueResend != binary.LittleEndian.Uint64(setlkw[8:]) {
+					t.Fatalf("seed %d: the INTERRUPT names %d (%v), not the SETLKW read", seed, r.Interrupted, err)
+				}
+				ahead += min(len(d.m.Queued()), 1)
+			case ok:
+				requests = append(requests, f)
+			}
+			return ok
+		}
+		for len(requests) == 0 {
+			read()
+		}
+		if err := fuseproto.Decode(requests[0], &r); err != nil {
+			t.Fatal(err)
+		}
+		if string(r.Name) != "g" {
+			reordered++
+		}
+		if err := d.m.Write(fuseproto.AppendResend(nil)); err != nil {
+			t.Fatal(err)
+		}
+		requests = requests[:0]
+		for read() {
+		}
+		if k := slices.IndexFunc(requests, func(f []byte) bool { return !isResent(f) }); k != 2 || slices.ContainsFunc(requests[k:], isResent) {
+			t.Fatalf("seed %d: after the resend %d requests read before the first not read before, and a resent one after it", seed, k)
+		}
+	}
+	if ahead == 0 || reordered == 0 {
+		t.Fatalf("over 64 seeds %d INTERRUPTs read ahead of other requests and %d reorders", ahead, reordered)
+	}
+}
+
+// Under the adversary a signal may interrupt a SETLKW the daemon read; answered EINTR, the lock
+// restarts as a new SETLKW, as fuse_setlk's ERESTARTSYS under SA_RESTART does, and the call returns
+// only the restarted request's answer.
+func TestAnInterruptedLockRestarts(t *testing.T) {
+	for seed := range uint64(64) {
+		c := newMounts(t, seed, 1, func(d *daemon) { cached(sim.Linux6_18)(d); d.adv = core.NewRand(seed) })
+		c.file("f", nil)
+		c.file("g", nil)
+		d, l, o := c.d[0], c.proc(0), c.proc(0)
+		c.do(l, func() { l.Open("f", oRDWR) })
+		l.Lock(true)
+		setlkw, _ := d.m.Read()
+		o.Open("g", oRDONLY)
+		intr, _ := d.m.Read()
+		if opcode(intr) != fuseproto.OpInterrupt {
+			continue
+		}
+		u := binary.LittleEndian.Uint64(setlkw[8:])
+		if err := d.m.Write(fuseproto.AppendError(nil, u, 4)); err != nil {
+			t.Fatal(err)
+		}
+		var again [][]byte
+		for f, ok := d.m.Read(); ok; f, ok = d.m.Read() {
+			if opcode(f) == fuseproto.OpSetlkw {
+				again = append(again, f)
+			} else {
+				d.serve(f)
+			}
+		}
+		if !l.Busy() || len(again) != 1 || binary.LittleEndian.Uint64(again[0][8:]) == u || string(again[0][16:]) != string(setlkw[16:]) {
+			t.Fatalf("seed %d: after EINTR the lock is busy %v with %d SETLKWs sent again", seed, l.Busy(), len(again))
+		}
+		d.serve(again[0])
+		c.pump()
+		if l.Busy() || l.Errno != 0 {
+			t.Fatalf("seed %d: the restarted lock is busy %v, errno %d", seed, l.Busy(), l.Errno)
+		}
+		return
+	}
+	t.Fatal("no seed of 64 interrupted the SETLKW at the next read")
+}
+
+// Under the adversary a cached read's READ may take several missing pages, readahead's, which the
+// read then copies from the cache: every page is fetched once, and the bytes are the file's.
+func TestAReadaheadReadFillsItsPages(t *testing.T) {
+	const pages = 8
+	wide := 0
+	for seed := range uint64(16) {
+		c := newMounts(t, seed, 1, func(d *daemon) { cached(sim.Linux6_18)(d); d.adv = core.NewRand(seed) })
+		c.file("f", words(1, 0, pages*sim.PageSize))
+		d, p := c.d[0], c.proc(0)
+		c.do(p, func() { p.Open("f", oRDONLY) })
+		p.Read(0, pages*sim.PageSize)
+		var next uint64
+		for d.take(); len(d.queue) > 0; d.take() {
+			f := d.queue[0]
+			d.queue = d.queue[1:]
+			var r fuseproto.Request
+			if err := fuseproto.Decode(f, &r); err != nil {
+				t.Fatal(err)
+			}
+			if r.Opcode == fuseproto.OpRead {
+				if r.Offset != next || r.Size%sim.PageSize != 0 {
+					t.Fatalf("seed %d: READ of %d bytes at %d, want whole pages from %d", seed, r.Size, r.Offset, next)
+				}
+				next += uint64(r.Size)
+				wide += int(r.Size/sim.PageSize) - 1
+			}
+			d.serve(f)
+		}
+		if p.Busy() || string(p.Data) != string(words(1, 0, pages*sim.PageSize)) || next != pages*sim.PageSize {
+			t.Fatalf("seed %d: read busy %v, %d bytes, the READs ending at %d", seed, p.Busy(), len(p.Data), next)
+		}
+	}
+	if wide == 0 {
+		t.Fatal("no READ of 16 seeds took more than a page")
+	}
+}
+
+// Reclaim frees no page a request still holds: the uptodate pages a cached WRITE filled stay in
+// the cache until it is answered, their folios referenced by the WRITE (fuse_send_write_pages puts
+// them at the reply) and __remove_mapping (mm/vmscan.c) freeing only an unreferenced folio. So a
+// read of those bytes sends no READ while the WRITE is unanswered.
+func TestTheAdversaryDropsNoPageAnUnansweredWriteHolds(t *testing.T) {
+	for seed := range uint64(64) {
+		c := newMounts(t, seed, 1, func(d *daemon) { cached(sim.Linux6_18)(d); d.adv = core.NewRand(seed) })
+		f := c.file("f", words(1, 0, 2*sim.PageSize))
+		for i := range 16 {
+			c.file(fmt.Sprint("g", i), nil)
+		}
+		d, w, r := c.d[0], c.proc(0), c.proc(0)
+		c.do(w, func() { w.Open("f", oRDWR) })
+		c.do(r, func() { r.Open("f", oRDONLY) })
+		c.do(r, func() { r.Read(0, 2*sim.PageSize) })
+		w.Write(0, words(2, 0, 2*sim.PageSize))
+		var writes [][]byte
+		for i := range 16 {
+			c.proc(0).Open(fmt.Sprint("g", i), oRDONLY)
+			if !r.Busy() {
+				r.Read(0, 2*sim.PageSize)
+			}
+			var held [][]byte
+			for d.take(); len(d.queue) > 0; d.take() {
+				fr := d.queue[0]
+				d.queue = d.queue[1:]
+				var q fuseproto.Request
+				if err := fuseproto.Decode(fr, &q); err != nil {
+					t.Fatal(err)
+				}
+				switch {
+				case q.Opcode == fuseproto.OpWrite:
+					held = append(held, fr)
+					if !slices.ContainsFunc(writes, func(w []byte) bool { return string(w) == string(fr) }) {
+						writes = append(writes, fr)
+					}
+				case q.Opcode == fuseproto.OpRead && q.NodeID == f.ino && slices.ContainsFunc(writes, func(w []byte) bool {
+					var hw fuseproto.Request
+					return fuseproto.Decode(w, &hw) == nil && q.Offset < hw.Offset+uint64(hw.Size) && hw.Offset < q.Offset+uint64(q.Size)
+				}):
+					t.Fatalf("seed %d: a READ of %d bytes at %d while the WRITE that filled them is unanswered", seed, q.Size, q.Offset)
+				default:
+					d.serve(fr)
+				}
+			}
+			d.queue = held
 		}
 	}
 }
