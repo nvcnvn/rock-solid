@@ -54,6 +54,21 @@ func TestALoopThatStarvedABatchRaisesItsPool(t *testing.T) {
 	}
 }
 
+// A device loop's pool counts as full by its room outside the chunk recovery reserve, and names
+// the reserve's use and whether the last allocation refused was a recovery's: #194's recovery
+// read failed every second for want of a buffer, which only a pool dump showed.
+func TestAPoolNamesItsRecoveryReserve(t *testing.T) {
+	c := newCluster(1)
+	c.node(1).Loops = []Loop{{Loop: 1, PoolBytes: 88 << 20, Used: 62 << 20, Live: 30, LargestFree: 8 << 20, Refused: 5, ReserveBytes: 24 << 20, ReserveUsed: 2 << 20, RefusedReserve: true}}
+	st := c.status()
+	const want = "loop 1 on node-1: buffer pool 60.0 of 64.0 MiB used in 30 buffers, largest free run 8192 KiB, 5 allocations refused since it started, " +
+		"the last a recovery's, which may take the reserve; recovery reserve 2.0 of 24.0 MiB used"
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "buffer_pool_full" })
+	if i < 0 || st.Now[i].Text != want {
+		t.Fatalf("items %+v", st.Now)
+	}
+}
+
 // A loop whose driver closed a link for want of a buffer again and again, for a frame its largest
 // free run still cannot take, raises buffer_pool_full naming that loop alone and the frame: #124's
 // leak left a pool far from full but too broken up for a 4 MiB frame, its client resending the

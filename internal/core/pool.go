@@ -17,6 +17,11 @@ type Pool struct {
 	live      int
 	refused   int
 	held      []IOBuf
+	// reserved is the blocks at the pool's end that only AllocReserved hands out, and reserveUsed
+	// the bytes of them handed out.
+	reserved, reserveUsed int
+	// refusedReserved is set when the last allocation refused was AllocReserved's.
+	refusedReserved bool
 }
 
 // poolBlock is a buffer's first block: its generation and run, the references Keep took on it
@@ -51,25 +56,46 @@ func NewPool(regions [][]byte, maxLive int) *Pool {
 	return p
 }
 
-// Alloc hands out n bytes rounded up to whole blocks, with whatever they last held.
-func (p *Pool) Alloc(n int) (IOBuf, error) {
+// Alloc hands out n bytes rounded up to whole blocks, with whatever they last held, outside the
+// reserve.
+func (p *Pool) Alloc(n int) (IOBuf, error) { return p.alloc(n, len(p.blocks)-p.reserved) }
+
+// AllocReserved is Alloc that may take the reserve too.
+func (p *Pool) AllocReserved(n int) (IOBuf, error) { return p.alloc(n, len(p.blocks)) }
+
+// Reserve keeps the last bytes of the pool, rounded up to whole blocks and at most its last region,
+// for AllocReserved; it is set before the first allocation.
+func (p *Pool) Reserve(bytes int) {
+	if p.used != 0 {
+		panic("pool: reserving in a pool already in use")
+	}
+	p.reserved = min((bytes+BlockSize-1)/BlockSize, len(p.blocks)-(len(p.blocks)-1)/p.perRegion*p.perRegion)
+}
+
+func (p *Pool) alloc(n, end int) (IOBuf, error) {
 	if n <= 0 {
 		panic(fmt.Sprintf("pool: allocating %d bytes", n))
 	}
+	reserve := end == len(p.blocks) && p.reserved > 0
 	if p.maxLive > 0 && p.live >= p.maxLive {
-		p.refused++
-		return NoBuf, &PoolExhaustedError{Requested: n, Available: 0}
+		p.refused, p.refusedReserved = p.refused+1, reserve
+		return NoBuf, &PoolExhaustedError{Requested: n, Reserve: reserve}
 	}
 	want := (n + BlockSize - 1) / BlockSize
-	start, ok := p.findRun(want)
+	start, ok := p.findRun(want, end)
 	if !ok {
-		p.refused++
-		return NoBuf, &PoolExhaustedError{Requested: n, Available: p.Available()}
+		free := p.Available()
+		if reserve {
+			free = len(p.blocks)*BlockSize - p.used
+		}
+		p.refused, p.refusedReserved = p.refused+1, reserve
+		return NoBuf, &PoolExhaustedError{Requested: n, Available: free, Reserve: reserve}
 	}
 	s := &p.blocks[start]
 	s.gen++
 	s.run = uint32(want)
 	p.used += want * BlockSize
+	p.reserveUsed += p.inReserve(start, want)
 	p.live++
 	return IOBuf{Slot: uint32(start), Gen: s.gen}, nil
 }
@@ -84,11 +110,12 @@ func (p *Pool) AllocZeroed(n int) (IOBuf, error) {
 	return b, nil
 }
 
-// findRun is first fit from low, below which every block is taken, skipping a buffer at a time.
+// findRun is first fit from low, below which every block is taken, to block end, skipping a buffer
+// at a time.
 // ponytail: O(live buffers above low) per allocation; keep a free-run index if allocation shows in profiles.
-func (p *Pool) findRun(want int) (int, bool) {
+func (p *Pool) findRun(want, end int) (int, bool) {
 	free, first := 0, -1
-	for i := p.low; i < len(p.blocks); {
+	for i := p.low; i < end; {
 		if run := int(p.blocks[i].run); run > 0 {
 			free = 0
 			i += run
@@ -138,6 +165,25 @@ func (p *Pool) Free(b IOBuf) {
 	p.free(b, s)
 }
 
+// Shrink cuts b to its first n bytes, rounded up to whole blocks, returning the rest to the pool;
+// no driver may keep b, which would read past the cut.
+func (p *Pool) Shrink(b IOBuf, n int) {
+	s := p.slot(b)
+	want := (n + BlockSize - 1) / BlockSize
+	switch {
+	case want <= 0 || want > int(s.run):
+		panic(fmt.Sprintf("pool: shrinking a buffer of %d blocks to %d bytes", s.run, n))
+	case s.kept > 0:
+		panic(fmt.Sprintf("pool: shrinking buffer slot %d generation %d, which a driver keeps", b.Slot, b.Gen))
+	case want == int(s.run) || slices.Contains(p.held, b):
+		return
+	}
+	p.used -= (int(s.run) - want) * BlockSize
+	p.reserveUsed -= p.inReserve(int(b.Slot)+want, int(s.run)-want)
+	s.run = uint32(want)
+	p.low = min(p.low, int(b.Slot)+want)
+}
+
 // Keep takes a reference on b, which keeps its blocks out of the pool past its owner's Free until
 // Release drops it.
 func (p *Pool) Keep(b IOBuf) { p.slot(b).kept++ }
@@ -165,6 +211,12 @@ func (p *Pool) free(b IOBuf, s *poolBlock) {
 	s.run = 0
 	p.low = min(p.low, int(b.Slot))
 	p.used -= run * BlockSize
+	p.reserveUsed -= p.inReserve(int(b.Slot), run)
+}
+
+// inReserve is the bytes of the run of blocks from start that lie in the reserve.
+func (p *Pool) inReserve(start, run int) int {
+	return max(0, start+run-max(start, len(p.blocks)-p.reserved)) * BlockSize
 }
 
 // Quarantine keeps b's blocks, still counted as used, from being handed out again once b is freed.
@@ -197,29 +249,37 @@ func (p *Pool) Valid(b IOBuf) bool {
 	return b.Gen != 0 && int(b.Slot) < len(p.blocks) && p.blocks[b.Slot].gen == b.Gen && p.blocks[b.Slot].run != 0 && !p.blocks[b.Slot].freed
 }
 
-// Used is the bytes handed out.
-func (p *Pool) Used() int { return p.used }
+// Used is the bytes handed out outside the reserve.
+func (p *Pool) Used() int { return p.used - p.reserveUsed }
 
-// Available is the bytes not handed out.
-func (p *Pool) Available() int { return len(p.blocks)*BlockSize - p.used }
+// Available is the bytes outside the reserve not handed out, so Used and Available add up to what
+// Alloc can ever hand out.
+func (p *Pool) Available() int { return (len(p.blocks)-p.reserved)*BlockSize - p.Used() }
 
 // Live is the buffers outstanding.
 func (p *Pool) Live() int { return p.live }
 
-// PoolUse is a pool's size and use, in bytes but for Live, the buffers out, and Refused, the
-// allocations it could not satisfy since it was made.
-type PoolUse struct{ Bytes, Used, Live, LargestFree, Refused int }
+// PoolUse is a pool's size and use, the reserve included, in bytes but for Live, the buffers out,
+// and Refused, the allocations it could not satisfy since it was made; its reserve and the bytes
+// of it handed out; and whether the last allocation refused was AllocReserved's.
+type PoolUse struct {
+	Bytes, Used, Live, LargestFree, Refused int
+	Reserve, ReserveUsed                    int
+	RefusedReserved                         bool
+}
 
 // Use is the pool's use now.
 func (p *Pool) Use() PoolUse {
-	return PoolUse{Bytes: len(p.blocks) * BlockSize, Used: p.used, Live: p.live, LargestFree: p.LargestFree(), Refused: p.refused}
+	return PoolUse{Bytes: len(p.blocks) * BlockSize, Used: p.used, Live: p.live, LargestFree: p.LargestFree(), Refused: p.refused,
+		Reserve: p.reserved * BlockSize, ReserveUsed: p.reserveUsed, RefusedReserved: p.refusedReserved}
 }
 
-// LargestFree is the longest free run one buffer can take, in bytes. It walks the buffers and free
-// blocks above the lowest free block, so it is for reports and retries, never the data path.
+// LargestFree is the longest free run one buffer Alloc hands out can take, in bytes. It walks the
+// buffers and free blocks above the lowest free block, so it is for reports and retries, never the
+// data path.
 func (p *Pool) LargestFree() int {
 	best, free := 0, 0
-	for i := p.low; i < len(p.blocks); {
+	for i := p.low; i < len(p.blocks)-p.reserved; {
 		if run := int(p.blocks[i].run); run > 0 {
 			free = 0
 			i += run

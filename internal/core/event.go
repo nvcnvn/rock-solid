@@ -49,10 +49,15 @@ type BufPool interface {
 	Alloc(n int) (IOBuf, error)
 	// AllocZeroed is Alloc with the buffer zeroed.
 	AllocZeroed(n int) (IOBuf, error)
+	// AllocReserved is Alloc that may also take the pool's reserve, kept for the work that frees
+	// what every other holder waits on: a chunk's recovery image.
+	AllocReserved(n int) (IOBuf, error)
 	// Bytes gives access to a buffer's memory; a freed or stale handle is a fatal error. It may be
 	// called off the loop, as a worker running a job does, for a buffer the loop hands over and
 	// neither frees nor touches until the job comes back, while the loop allocates and frees others.
 	Bytes(b IOBuf) []byte
+	// Shrink cuts a buffer to its first n bytes, rounded up to whole blocks, and returns the rest.
+	Shrink(b IOBuf, n int)
 	// Free returns a buffer; freeing twice or freeing a stale handle is a fatal error. A buffer a
 	// driver keeps goes back once the driver releases it.
 	Free(b IOBuf)
@@ -65,15 +70,21 @@ type BufPool interface {
 	LargestFree() int
 }
 
-// PoolExhaustedError reports an allocation the pool cannot satisfy now.
+// PoolExhaustedError reports an allocation the pool cannot satisfy now: the bytes requested, the
+// bytes free where it may allocate (0 when the pool's cap on buffers refused it), and whether it
+// was AllocReserved's, which may take the reserve too.
 type PoolExhaustedError struct {
 	Requested int
 	Available int
+	Reserve   bool
 }
 
-// Error names the size requested and the bytes available.
+// Error names the size requested and the bytes free to it.
 func (e *PoolExhaustedError) Error() string {
-	return fmt.Sprintf("buffer pool exhausted: requested %d bytes, %d available", e.Requested, e.Available)
+	if e.Reserve {
+		return fmt.Sprintf("buffer pool exhausted: requested %d bytes from the reserve, %d free with it", e.Requested, e.Available)
+	}
+	return fmt.Sprintf("buffer pool exhausted: requested %d bytes, %d free outside any reserve", e.Requested, e.Available)
 }
 
 // ErrPoolExhausted matches any PoolExhaustedError with errors.Is.

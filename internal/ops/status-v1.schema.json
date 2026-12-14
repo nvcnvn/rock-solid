@@ -1310,6 +1310,9 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "pool_last_refused_reserve": {
+                  "type": "boolean"
+                },
                 "pool_live_buffers": {
                   "minimum": 0,
                   "type": "integer"
@@ -1319,6 +1322,14 @@
                   "type": "integer"
                 },
                 "pool_refused": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "pool_reserve_bytes": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "pool_reserve_used_bytes": {
                   "minimum": 0,
                   "type": "integer"
                 },

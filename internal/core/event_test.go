@@ -37,7 +37,10 @@ func TestPoolExhaustedError(t *testing.T) {
 	if !errors.Is(err, ErrPoolExhausted) {
 		t.Fatal("errors.Is")
 	}
-	if err.Error() != "buffer pool exhausted: requested 1 bytes, 0 available" {
+	if err.Error() != "buffer pool exhausted: requested 1 bytes, 0 free outside any reserve" {
+		t.Fatal(err.Error())
+	}
+	if err := (&PoolExhaustedError{Requested: 1, Available: 2, Reserve: true}); err.Error() != "buffer pool exhausted: requested 1 bytes from the reserve, 2 free with it" {
 		t.Fatal(err.Error())
 	}
 }

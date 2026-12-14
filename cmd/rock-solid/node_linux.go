@@ -143,13 +143,17 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 	p.loops = append(p.loops, nl)
 	id := uint32(len(p.loops) - 1)
 	var err error
-	size := poolBytes
-	if dm == nil && p.cfg.Mount != 0 {
+	size, reserve := poolBytes, 0
+	switch {
+	case dm != nil:
+		reserve = chunkstore.RecoveryReserve(dm.dl.Cfg.Store)
+	case p.cfg.Mount != 0:
 		size += 2 * mountWriteBack
 	}
-	if nl.pool, err = loop.NewPool(size, 0); err != nil {
+	if nl.pool, err = loop.NewPool(size+reserve, 0); err != nil {
 		return err
 	}
+	nl.pool.Reserve(reserve)
 	p.limit.add(nl.pool.Mapped())
 	if nl.rec, err = newRings(p.cfg.Recorder.Records, p.limit); err != nil {
 		return err

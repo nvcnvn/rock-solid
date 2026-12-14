@@ -181,10 +181,10 @@ type op struct {
 	reads     int
 	buf       core.IOBuf
 	err       error
-	// answered is set once the ackEarly plant has replied.
-	answered  bool
-	committed bool
-	dropped   bool
+	// answered is set once the ackEarly plant has replied; reserve, on the recovery read holding the pool's reserve.
+	answered, reserve bool
+	committed         bool
+	dropped           bool
 	// mapped is set once the mapOnCommit plant has mapped a gated op out of turn.
 	mapped bool
 	// torn marks a gated version held in part: replay's missing the last entry a crash lost, or a failed write's.

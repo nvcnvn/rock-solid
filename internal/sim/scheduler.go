@@ -74,6 +74,8 @@ const (
 type Settings struct {
 	PoolBytes int
 	PoolLive  int
+	// PoolReserve is the bytes each node's pool holds past PoolBytes that only AllocReserved hands out.
+	PoolReserve int
 	// NetDelay is every message's least delay and NetJitter the most a seeded draw adds per message.
 	NetDelay  core.Tick
 	NetJitter core.Tick
@@ -681,7 +683,8 @@ func (n *Node) start() {
 		n.clockAt, n.stepped, n.rebooted = s.now, false, false
 	}
 	n.up = true
-	n.pool, n.received = NewPool(s.set.PoolBytes, s.set.PoolLive), n.received[:0]
+	n.pool, n.received = NewPool(s.set.PoolBytes+s.set.PoolReserve, s.set.PoolLive), n.received[:0]
+	n.pool.Reserve(s.set.PoolReserve)
 	n.boot(n)
 }
 
