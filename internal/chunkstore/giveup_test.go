@@ -266,6 +266,57 @@ func TestGiveUpRunSeed6031ARemovedDisksCopyIsNotLost(t *testing.T) {
 	}
 }
 
+// Issue #182: X, acknowledged on members A and B, stays whole on A, cut off, after a refill C takes its place. W, a
+// write to X that the primary B logs while C is cut off, is never acknowledged, but the peering of the interval that
+// refills D keeps it, so D and C, back, list X for it. B is declared lost: X is unfound, its acknowledged version still
+// whole on A outside the PG and on C under W, a version peering kept above it. A's copy strands nothing, and a give-up
+// that drops X loses only what the PG lost with W.
+func TestACopyBelowAKeptVersionIsNotStranded(t *testing.T) {
+	t.Parallel()
+	r, x, v := refillRunOn(t, 2, 2, 5, nil, "", true)
+	ms := r.members()
+	a := ms[0].Disk
+	r.lose(a)
+	r.tick(DegradedRefillAfter + 10_000_000)
+	ms = r.members()
+	if len(ms) != 2 || slices.ContainsFunc(ms, func(m Member) bool { return m.Disk == a }) || len(r.holders(x, v)) != 2 {
+		t.Fatalf("after %d was cut off: members %v, holders of X %v", a, ms, r.holders(x, v))
+	}
+	b, c := ms[0].Disk, ms[1].Disk
+	r.lose(c)
+	w := r.c.write(pg0, x, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
+	r.c.runFor(5_000)
+	r.recovery(false)
+	r.tick(DegradedRefillAfter + 10_000_000)
+	if rp, ok := r.c.cl.replies[w]; ok && rp.Status == StatusOK {
+		t.Fatalf("W, with %d cut off, answered %+v", c, rp)
+	}
+	r.back(c)
+	r.tick(5_000_000)
+	r.lose(b)
+	r.tick(10_000_000)
+	if err := r.lost(b); err != nil {
+		t.Fatal(err)
+	}
+	r.c.declared = map[uint32]bool{b: true}
+	r.tick(10_000_000)
+	for _, m := range r.members() {
+		if got, _ := r.c.reps[r.c.node(m.Disk)].Store().Index().Chunk(testPool, x); got.ListedIn == 0 {
+			t.Fatalf("member %d of %v lists nothing of X: %+v", m.Disk, r.members(), got)
+		}
+	}
+	if got, _ := r.c.reps[r.c.node(a)].Store().Index().Chunk(testPool, x); got.Whole != v || got.ListedIn != 0 {
+		t.Fatalf("disk %d holds %+v of X, not %#x whole", a, got, v)
+	}
+	if rp, _ := r.read(x); rp.Status == StatusOK {
+		t.Fatalf("X, kept at W and held by no disk left, reads OK")
+	}
+	if err := r.giveUp(); err != nil {
+		t.Fatal(err)
+	}
+	r.tick(5_000_000)
+}
+
 // Each give-up bug planted in the control plane's check breaks invOnlyLost in the seeded give-up run, at the first of
 // seeds 0-39 to break it: giveUpFound at seed 0 (all 40), giveUpWithCandidate at 10 (1 of 40), giveUpNotStopped at 13
 // (1 of 40).
