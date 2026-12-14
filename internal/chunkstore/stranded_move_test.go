@@ -558,8 +558,13 @@ func TestATornMemberHoldingTheKeptVersionIsItsSource(t *testing.T) {
 
 // holdsAcked reports whether node n's store lists nothing of ch and holds version v of it, mapped or, after a restart's
 // replay, gated whole until the PG's next decision, as its peering report names it and the epoch model's dlog counts it.
+// A store still recovering or replaying its log, or draining before it does, counts as holding it: its index maps only
+// part of what its log holds until it serves.
 func (c *rcluster) holdsAcked(n int, ch core.ChunkID, v uint64) bool {
 	s := c.reps[n].Store()
+	if s.phase != serving && s.phase != failed {
+		return true
+	}
 	x, _ := s.Index().Chunk(testPool, ch)
 	return x.ListedIn == 0 && max(x.Version, s.Settled(testPool, ch)) >= v
 }
@@ -601,6 +606,53 @@ func TestAMoveEndingWhileAMemberHoldsAnAcknowledgedWriteGatedKeepsIt(t *testing.
 	}
 	if !c.holdsAcked(n, ch, y) {
 		t.Fatalf("the new member holds acknowledged Y %#x gated, yet counts as lacking it", y)
+	}
+	r.publish()
+	if slices.ContainsFunc(r.members(), func(m Member) bool { return m.Disk == leaving }) {
+		t.Fatalf("no removal: members %v", r.members())
+	}
+	r.tick(10_000_000)
+	if x := c.listed(n, ch); x.Whole < y || x.ListedIn != 0 {
+		t.Fatalf("after the move's end the new member maps %+v, not acknowledged Y %#x", x, y)
+	}
+}
+
+// Regression (#190, seed 257728358984 of TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup): as #162, but
+// the table removing the leaving member comes while the restarted new member still replays its log, its index not yet
+// mapping Y. The member holds Y in its log, which no one can see until it serves; once it does, it maps Y.
+func TestAMoveEndingWhileAMemberReplaysAnAcknowledgedWriteKeepsIt(t *testing.T) {
+	t.Parallel()
+	r := seededSoleRun(t, 1, 2, 3)
+	c := r.c
+	ch := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
+	c.settle()
+	leaving := r.members()[1].Disk
+	r.a.moves = true
+	r.a.drain[leaving] = true
+	r.publish()
+	ms := r.members()
+	if len(ms) != 3 {
+		t.Fatalf("no move: members %v", ms)
+	}
+	n := c.node(ms[2].Disk)
+	c.untilActive()
+	c.settle()
+	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
+	c.until(id)
+	y := c.reply(id).Version
+	c.s.Crash(uint32(n), func(int, int, core.LBA) bool { return false })
+	c.s.Restart(uint32(n))
+	for c.reps[n].Store().Phase() != "replaying" {
+		if !c.step() {
+			t.Fatal("the new member never replayed")
+		}
+	}
+	if x := c.listed(n, ch); x.Version >= y {
+		t.Fatalf("new member %+v: the shape needs its index short of Y %#x", x, y)
+	}
+	if !c.holdsAcked(n, ch, y) {
+		t.Fatalf("the new member, replaying the log that holds acknowledged Y %#x, counts as lacking it", y)
 	}
 	r.publish()
 	if slices.ContainsFunc(r.members(), func(m Member) bool { return m.Disk == leaving }) {

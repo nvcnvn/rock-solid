@@ -304,7 +304,7 @@ func (r *primaryRun) publish() {
 	}
 }
 
-// removal checks a table that removes PG 0's leaving member, its disk still in the pool: every other member holds every acknowledged version and lists nothing of its chunk, but one whose store is starting, which it cannot see.
+// removal checks a table that removes PG 0's leaving member, its disk still in the pool: every other member holds every acknowledged version and lists nothing of its chunk, as holdsAcked sees it.
 func (r *primaryRun) removal(next *Table) {
 	c := r.c
 	ms := r.members()
@@ -322,7 +322,7 @@ func (r *primaryRun) removal(next *Table) {
 		ch := r.ops[id].c
 		for _, m := range e.Members {
 			n := c.node(m.Disk)
-			if m.Leaving || n >= 0 && c.reps[n].Store().Index() == nil {
+			if m.Leaving {
 				continue
 			}
 			if n < 0 || !c.holdsAcked(n, ch, rp.Version) {
