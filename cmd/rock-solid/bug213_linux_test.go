@@ -60,6 +60,17 @@ func TestBug213TruncateCmtime(t *testing.T) {
 	if !within(60*time.Second, func() bool { return mounted(cmnt) }) {
 		t.Fatalf("client never mounted; it said:\n%s", cout.String())
 	}
+	for i := 4; i < 7; i++ {
+		if err := unix.Unmount(cmnt, 0); err != nil {
+			t.Fatalf("unmount: %v", err)
+		}
+		var o output
+		startNode(t, fmt.Sprintf("-node %d -ctl 1=127.0.0.1:%d -group %d -listen 127.0.0.1:%d -peers 2=127.0.0.1:%d -role client -mount 1:%s",
+			i, base, ctlGroup, freeBase(t, 1), base+1, cmnt), &o)
+		if !within(60*time.Second, func() bool { return mounted(cmnt) }) {
+			t.Fatalf("client %d never mounted; it said:\n%s", i, o.String())
+		}
+	}
 	ctlArgs := []string{"-ctl", fmt.Sprintf("1=127.0.0.1:%d", base), "-group", fmt.Sprint(ctlGroup)}
 	timed := func(what string, f func() error) {
 		done := make(chan struct{})
