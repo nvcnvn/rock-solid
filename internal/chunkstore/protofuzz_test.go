@@ -73,9 +73,10 @@ type fuzzReq struct {
 // Oldest above their ID or past RequestWindow, a session the table never issued, a Floor above
 // the table, an incarnation older than its hello's or an older table's interval, and client
 // frames of the wire decoder's corpus mutated until they no longer decode. It sends a legal write
-// or read unanswered for abandonAfter again, and stops mid-protocol at stop, its requests
-// unanswered: 8 s after quiet, when the run stops drawing faults, so that a run whose faults left
-// no lease or interval standing long enough to serve a read still meets a settled cluster. calls
+// or read unanswered for abandonAfter again, and stops mid-protocol, its requests unanswered, 8 s
+// after its faults end: quiet, when the run stops drawing faults, or until, when the last fault
+// drawn before quiet ends after it; so a run whose faults left no lease or interval standing long
+// enough to serve a read still meets a settled cluster. calls
 // are its legal writes and reads, each answered by the run's end if sent before its faults
 // stopped; the others are illegal, judged by invIllegal whether answered or not.
 type fuzzer struct {
@@ -85,7 +86,6 @@ type fuzzer struct {
 	node    core.NodeID
 	next    core.Tick
 	quiet   core.Tick
-	stop    core.Tick
 	calls   sim.Calls
 	id      core.RequestID
 	hello   bool
@@ -101,7 +101,7 @@ type fuzzer struct {
 func newFuzzer(t *testing.T, r *readRun) *fuzzer {
 	c := r.d.rcluster
 	quiet := c.s.Time() + 30_000_000
-	fz := &fuzzer{t: t, r: r, rng: r.rng.Fork(), reqs: map[core.RequestID]*fuzzReq{}, quiet: quiet, stop: quiet + 8_000_000, id: fuzzIDs}
+	fz := &fuzzer{t: t, r: r, rng: r.rng.Fork(), reqs: map[core.RequestID]*fuzzReq{}, quiet: quiet, id: fuzzIDs}
 	for _, w := range wireCases() {
 		if b := encodeMsg(w.msg); len(b) <= core.MaxInlineMsg && slices.Contains([]Kind{KindHello, KindWrite, KindPunch, KindRead}, Kind(b[1])) {
 			fz.corpus = append(fz.corpus, b)
@@ -187,7 +187,7 @@ func (q *fuzzReq) String() string {
 
 func (fz *fuzzer) Ready() bool {
 	now := fz.r.d.s.Time()
-	return now >= fz.next && now < fz.stop
+	return now >= fz.next && now < max(fz.quiet, fz.r.until)+8_000_000
 }
 
 func (fz *fuzzer) Next(ctx *core.Context, acts []core.Action) []core.Action {
@@ -560,5 +560,31 @@ func TestADroppedAnswerFailsTheProtocolFuzzer(t *testing.T) {
 	}
 	if err := runFuzzedReadRun(t, 1, true, false, drop, &readPlant{inv: invLegal}); err == nil || !strings.Contains(err.Error(), "unanswered") {
 		t.Fatalf("the run with the fuzzer's third answer dropped ends %v; want an unanswered call", err)
+	}
+}
+
+// Regression (#186): a fault drawn just before quiet lasts up to 9 s past it, and the cluster then
+// needs a restarted node's wait and the old primary's lease before a PG peers again. The fuzzer
+// sends its legal calls until 8 s after the last fault ends, and the run goes on 10 s past that.
+func TestTheFuzzedRunSettlesPastItsLastFault(t *testing.T) {
+	t.Parallel()
+	late := 0
+	for seed := range uint64(10) {
+		var fz *fuzzer
+		keep := func(t *testing.T, r *readRun) *fuzzer {
+			fz = newFuzzer(t, r)
+			return fz
+		}
+		if err := runFuzzedReadRun(t, seed, true, false, keep, nil); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		settled := max(fz.quiet, fz.r.until)
+		late += b2i(fz.r.until > fz.quiet)
+		if now := fz.r.d.s.Time(); now < settled+10_000_000 {
+			t.Fatalf("seed %d: the run ended at %d, %d after its last fault ended at %d", seed, now, now-settled, settled)
+		}
+	}
+	if late == 0 {
+		t.Fatal("no seed drew a fault lasting past quiet")
 	}
 }

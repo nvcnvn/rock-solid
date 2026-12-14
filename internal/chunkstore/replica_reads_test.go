@@ -794,7 +794,7 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 	end := now + 30_000_000
 	// A disk held down reports its sweep only once it rejoins and the punches reach it: one marked stalled a
 	// SlowDiskWindow after it turns normal, one held by flap damping a FlapWindow after.
-	for c.s.Time() < end+10_000_000 || r.sweep != nil && !r.sweep.done() && c.s.Time() < end+40_000_000+FlapWindow {
+	for c.s.Time() < max(end, r.until)+10_000_000 || r.sweep != nil && !r.sweep.done() && c.s.Time() < end+40_000_000+FlapWindow {
 		d.tend()
 		if t := c.table; t.Epoch != r.tables[len(r.tables)-1].Epoch {
 			r.tables = append(r.tables, t)
