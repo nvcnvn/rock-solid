@@ -108,7 +108,6 @@ type inode struct {
 	expiry       core.Tick
 	stale        bool
 	sizeUnstable bool
-	attrDrop     core.Tick
 	appending    bool
 	attrVersion  uint64
 	pages        []*page
@@ -300,10 +299,12 @@ func (m *Mount) expired(expiry core.Tick) bool { return expiry == 0 || expiry < 
 // changeAttributes follows fuse_change_attributes_i and fuse_change_attributes_common (inode.c):
 // attributes from a request sent before a later local change are dropped, and a changed size, or
 // with auto_inval_data a changed mtime, drops every page.
-func (m *Mount) changeAttributes(in *inode, a *fuseproto.Attr, expiry core.Tick, version uint64) {
+func (p *Process) changeAttributes(in *inode, a *fuseproto.Attr, expiry core.Tick, version uint64) {
+	m := p.m
+	inval := in.size != a.Size || m.autoInval && (in.mtime != a.Mtime || in.mtimeNsec != a.MtimeNsec)
 	if version != 0 && in.attrVersion > version || in.sizeUnstable {
-		if m.hist != nil {
-			in.attrDrop = m.hist.s.Time()
+		if inval && m.hist != nil {
+			p.attrDrop = m.hist.s.Time()
 		}
 		return
 	}
@@ -311,7 +312,6 @@ func (m *Mount) changeAttributes(in *inode, a *fuseproto.Attr, expiry core.Tick,
 	m.attrVersion++
 	in.attrVersion = m.attrVersion
 	in.expiry = expiry
-	inval := in.size != a.Size || m.autoInval && (in.mtime != a.Mtime || in.mtimeNsec != a.MtimeNsec)
 	in.size, in.mtime, in.mtimeNsec = a.Size, a.Mtime, a.MtimeNsec
 	if inval {
 		in.invalidate(0, -1)
@@ -384,16 +384,16 @@ type Process struct {
 	Data  []byte
 	Errno int32
 
-	rbase      int64
-	pos, end   int64
-	wdata      []byte
-	wbase      int64
-	written    int64
-	req        []*page
-	lockedLast bool
-	appending  bool
-	reqStart   int64
-	reqCount   int64
+	rbase              int64
+	pos, end           int64
+	wdata              []byte
+	wbase              int64
+	written            int64
+	req                []*page
+	lockedLast         bool
+	attrDrop           core.Tick
+	appending          bool
+	reqStart, reqCount int64
 }
 
 type handle struct {
@@ -494,33 +494,6 @@ func (p *Process) Fsync() {
 	p.m.send(&fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: p.file.in.id, PID: p.client, Fh: p.file.fh}, func(errno int32, _ []byte) error {
 		if errno == enosys {
 			p.m.noFsync, errno = true, 0
-		}
-		p.finish([OpWords]uint64{uint64(errno)})
-		return nil
-	})
-}
-
-// Truncate sets the file's size with ftruncate(2): SETATTR of the size on the handle, attribute
-// changes held off until it is answered, then the reply's attributes taken, every page dropped if
-// the size changed (fuse_do_setattr, dir.c). The daemon sets the times: a SETATTR of the size
-// carries none (update_mtime, dir.c).
-func (p *Process) Truncate(size int64) {
-	p.start([OpWords]uint64{FileTruncate | p.held(), uint64(size)})
-	in := p.file.in
-	in.sizeUnstable = true
-	p.m.send(&fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: in.id, PID: p.client,
-		Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrFh, Fh: p.file.fh, Size: uint64(size)}}, func(errno int32, body []byte) error {
-		in.sizeUnstable = false
-		if errno == 0 {
-			sec, nsec, a, err := fuseproto.DecodeAttrOut(body)
-			if err != nil {
-				return err
-			}
-			old := in.size
-			p.m.changeAttributes(in, &a, p.m.expiry(sec, nsec), 0)
-			if old != a.Size {
-				in.invalidate(0, -1)
-			}
 		}
 		p.finish([OpWords]uint64{uint64(errno)})
 		return nil
@@ -641,7 +614,7 @@ func (p *Process) lookup(name string, then func(*inode)) {
 			in = &inode{id: e.NodeID} // fuse_iget (inode.c)
 			m.inodes[e.NodeID] = in
 		}
-		m.changeAttributes(in, &e.Attr, m.expiry(e.AttrValid, e.AttrValidNsec), version)
+		p.changeAttributes(in, &e.Attr, m.expiry(e.AttrValid, e.AttrValidNsec), version)
 		m.dentries[name] = dentry{ino: e.NodeID, expiry: m.expiry(e.EntryValid, e.EntryValidNsec)}
 		then(in)
 		return nil
@@ -717,7 +690,7 @@ func (p *Process) updateAttributes(then func()) {
 				p.finishRead(eio)
 				return err
 			}
-			m.changeAttributes(in, &a, m.expiry(valid, nsec), version)
+			p.changeAttributes(in, &a, m.expiry(valid, nsec), version)
 			then()
 			return nil
 		})

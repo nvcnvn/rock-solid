@@ -58,3 +58,28 @@ func TestALockIsAskedOfTheDaemonAndWaitsForItsReply(t *testing.T) {
 		t.Fatalf("lock owners %v, want one owner, not 0", owners)
 	}
 }
+
+// While a write past the size the kernel holds is out, the kernel discards every attribute answer
+// (FUSE_I_SIZE_UNSTABLE). A process counts a dropped answer it waited for only when the answer
+// would have changed the size or mtime the kernel holds, and never another process's.
+func TestAProcessCountsItsDroppedAnswersThatShowAChange(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		c := newMounts(t, 1, 1, tier1)
+		f := c.file("f", words(1, 0, 8))
+		w, r := c.proc(0), c.proc(0)
+		c.do(r, func() { r.Open("f", oRDONLY) })
+		c.do(w, func() { w.Open("f", oRDWR) })
+		w.Write(8, words(2, 8, 8))
+		c.holdWrites(0)
+		if changed {
+			f.version++
+		}
+		c.s.Advance(c.s.Time() + 1_000_001)
+		r.Read(0, 8)
+		c.holdWrites(0)
+		if dropped := r.AttrDrop() != 0; dropped != changed || w.AttrDrop() != 0 {
+			t.Errorf("changed %v: the reader counts a drop %v, the writer at %d", changed, dropped, w.AttrDrop())
+		}
+		c.pump()
+	}
+}

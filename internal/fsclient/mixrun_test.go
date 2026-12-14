@@ -436,7 +436,7 @@ func (r *fsRun) counterRead(pr *runProc, s *mixProc, i int) {
 		return
 	}
 	for _, c := range m.commits[s.ino] {
-		if c.at < s.grant && c.wid > w>>32 && m.counterErr == nil && !attrsDropped(pr, s.ino, s.grant) {
+		if c.at < s.grant && c.wid > w>>32 && m.counterErr == nil && !attrsDropped(pr, s.grant) {
 			m.counterErr = r.inodeErrorAt(s.ino, i, "%s\nunder a lock granted at %d reads counter %d of write %d, but write %d's increment to %d was let go of at %d", appendOp(nil, i, r.hist.Ops()[i]), s.grant, v, w>>32, c.wid, m.val[c.wid], c.at)
 		}
 	}
@@ -451,13 +451,13 @@ func (r *fsRun) closeMayLose(pr *runProc, ino uint64) bool {
 		within(r.refusedAt[k][ino], pr.openAt, now)
 }
 
-// attrsDropped reports whether pr's kernel discarded an attribute answer for inode ino since from:
-// one sent before a write of its mount completed, or any while a write there ran past the size it
-// held. A read of pr's may then stop at the size from before or serve pages from before, a gap of
-// the kernel the daemon narrows but cannot close (ponytail: a drop after the read, before its
-// check, counts too; record each drop if a bug hides there).
-func attrsDropped(pr *runProc, ino uint64, from core.Tick) bool {
-	return pr.d.mount.AttrDrop(ino) >= max(from, 1)
+// attrsDropped reports whether pr's kernel discarded an attribute answer pr waited for since from
+// that would have changed the size or mtime it holds: one sent before a write of its mount
+// completed, or any while a write there ran past the size it held. A read of pr's may then stop at
+// the size from before or serve pages from before, a gap of the kernel the daemon cannot close
+// (Locks in docs/design/cache-coherence.md).
+func attrsDropped(pr *runProc, from core.Tick) bool {
+	return pr.p.AttrDrop() >= max(from, 1)
 }
 
 // logRead checks a read of the whole log under the lock: it holds whole and once every append let
@@ -500,7 +500,7 @@ func (r *fsRun) rangeChecked(pr *runProc, s *mixProc, i int) {
 	for j >= 0 && cs[j].at >= pr.openAt {
 		j--
 	}
-	if j < 0 || attrsDropped(pr, s.ino, pr.openAt) {
+	if j < 0 || attrsDropped(pr, pr.openAt) {
 		return
 	}
 	m.ranged++

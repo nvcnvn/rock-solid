@@ -65,13 +65,9 @@ func (p *Process) appendWhenFree(data []byte) {
 	p.write(int64(in.size), data)
 }
 
-// AttrDrop is when, on the history's clock, the kernel last discarded an attribute answer for
-// inode ino: one to a request sent before a write on the mount completed (attr_version), or any
-// while a write there ran past the size it held (FUSE_I_SIZE_UNSTABLE). A read after it may stop
+// AttrDrop is when, on the history's clock, the kernel last discarded an attribute answer this
+// process waited for that would have changed the size it holds, or with auto_inval_data the mtime:
+// one to a request sent before a write on the mount completed (attr_version), or any while a write
+// there ran past the size it held (FUSE_I_SIZE_UNSTABLE). A read of the process's after it may stop
 // at the size from before, or serve pages the answer would have dropped; 0 when it never did.
-func (m *Mount) AttrDrop(ino uint64) core.Tick {
-	if in := m.inodes[ino]; in != nil {
-		return in.attrDrop
-	}
-	return 0
-}
+func (p *Process) AttrDrop() core.Tick { return p.attrDrop }

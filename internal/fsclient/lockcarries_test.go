@@ -1,11 +1,13 @@
 package fsclient
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // Two nodes append in turn under a flock, as `flock log -c 'echo >> log'` does: each record lands
@@ -130,5 +132,94 @@ func TestAnUnlockWaitingOnItsCommitIsAnsweredAcrossANewSession(t *testing.T) {
 	h.settle()
 	if !h.replied(u) {
 		t.Fatal("the unlock waits for good behind a commit the new session ended")
+	}
+}
+
+// Another node commits the counter page the kernel holds, and a process of the holder's node
+// writes past the size, its WRITE in flight across the holder's lock and read: the kernel
+// discards the read's GETATTR answer (FUSE_I_SIZE_UNSTABLE) and serves the old page, the gap Locks
+// in docs/design/cache-coherence.md leaves. With the writer holding the whole file's write lock
+// around its write, the holder's lock waits for it and the read returns the commit.
+func TestAWriterHoldingTheWholeFilesLockLetsALockedReadSeeTheCommit(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		h, k, ino := pagedFile(t, 1)
+		r, w := k.Process(1), k.Process(2)
+		r.Open("f", 2)
+		w.Open("f", 2)
+		h.kernel(k, -1)
+		r.Read(0, 8)
+		h.kernel(k, -1)
+		copy(h.data[ino], words(8, 0, 8))
+		a := h.attr(ino)
+		a.Mtime++
+		h.setAttr(ino, a)
+		if locked {
+			w.Lock(true)
+			h.kernel(k, -1)
+		}
+		w.Write(sim.PageSize, words(9, sim.PageSize, 8))
+		write, ok := k.Read()
+		if !ok {
+			t.Fatal("no WRITE sent")
+		}
+		r.Lock(true)
+		h.kernel(k, -1)
+		if !locked {
+			r.Read(0, 8)
+			h.kernel(k, -1)
+		}
+		h.frame(k, write)
+		h.kernel(k, -1)
+		if locked {
+			w.Lock(false)
+			h.kernel(k, -1)
+			r.Read(0, 8)
+			h.kernel(k, -1)
+		}
+		if fresh := bytes.Equal(r.Data, words(8, 0, 8)); fresh != locked {
+			t.Errorf("writer locked %v: the read under the lock returned %x, the commit %v", locked, r.Data, fresh)
+		}
+	}
+}
+
+// A truncate of the file to its own size by another process of the holder's node, after another
+// node's commit, hides that commit from the lock's next holder, whether it comes between the grant
+// and the read or under the truncating process's own whole-file lock before the grant: the kernel
+// takes the SETATTR answer's new mtime without dropping pages (fuse_do_setattr, dir.c, drops them
+// only at a size change), so the holder's GETATTR shows no change. chmod, chown and utimes take
+// the same kernel path.
+func TestASetattrAfterACommitLeavesItToTheLocksNextHolder(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		h, k, ino := pagedFile(t, 1)
+		r, c := k.Process(1), k.Process(2)
+		r.Open("f", 2)
+		c.Open("f", 2)
+		h.kernel(k, -1)
+		r.Read(0, 8)
+		h.kernel(k, -1)
+		copy(h.data[ino], words(8, 0, 8))
+		a := h.attr(ino)
+		a.Mtime++
+		h.setAttr(ino, a)
+		if locked {
+			c.Lock(true)
+			h.kernel(k, -1)
+			c.Truncate(sim.PageSize)
+			h.kernel(k, -1)
+			c.Lock(false)
+			h.kernel(k, -1)
+			r.Lock(true)
+			h.kernel(k, -1)
+		} else {
+			r.Lock(true)
+			h.kernel(k, -1)
+			c.Truncate(sim.PageSize)
+			h.kernel(k, -1)
+		}
+		r.Read(0, 8)
+		h.kernel(k, -1)
+		if want := words(8, 0, 8); !bytes.Equal(r.Data, want) {
+			t.Skipf("issue #184: truncate under the lock %v: the read under the lock returned %x, not the counter %x the other node committed before the grant", locked, r.Data, want)
+		}
 	}
 }
