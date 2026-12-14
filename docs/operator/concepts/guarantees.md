@@ -34,14 +34,11 @@ line is linked; this page says what to expect.
   the file is opened again by path. A lock refreshes only the file it locks, so a program that locks one
   file to guard others, such as SQLite's multiplex VFS, can read stale data on a second node.
   ([What is not free](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#what-is-not-free))
-- **On one node, a read can return old bytes over a write that already returned,** when another process
-  opens the file while that write is still on its way to the daemon: the kernel can drop the written page
-  in that moment and read the old bytes back. The node then serves them until it next commits the file,
-  at an `fsync` or `close`, and a read-modify-write in that window loses an update. It is rare, and only
-  an open racing a write sets it off, so avoid opening a file while another process on the node writes
-  it: open it in every process before any of them writes, or share one open file among threads. No
-  mount option turns it off.
-  ([The kernel rules](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#the-kernel-rules))
+- **On one node, a read can return bytes older than a write that already returned,** when another
+  process on that node writes the same bytes at the same moment, with nothing ordering the two. It is rare,
+  but a read-modify-write in that moment loses an update. To avoid it, take a `flock` or `fcntl` lock around the reads and writes (SQLite does), or read only after the
+  writer's `close` or `fsync` returned. Reads on other nodes are not affected.
+  ([The fill window](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#what-tier-1-leaves-open))
 - **Appending to one file from several nodes needs the file's lock** around each append (`flock` or
   `fcntl`), as on NFS; without it two nodes' records can land over each other. Under the lock each record
   lands whole after the previous holder's, but the file offset the append leaves (`lseek(fd, 0, SEEK_CUR)`)
