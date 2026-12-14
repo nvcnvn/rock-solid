@@ -91,6 +91,7 @@ nav:
           - blogs/11-runtime-in-go.md
           - blogs/12-testing-for-trust.md
           - blogs/13-caught-before-it-shipped.md
+          - blogs/14-a-fuse-race-found-by-simulation.md
   - Reference:
       - docs/operator/reference/cli.md
       - docs/operator/reference/config.md
