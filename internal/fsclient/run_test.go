@@ -426,6 +426,13 @@ func (r *fsRun) run() (err error) {
 				if d.cutDone && d.n.Up() {
 					r.crash(d)
 				}
+				// A create the last churn parked goes once the locks of the session the mount
+				// left are let go of, or the processes would find its file gone for the rest of the run.
+				if d.parked && d.n.Up() && !d.waiting && len(d.g.m.leftLocks) == 0 {
+					if i := slices.IndexFunc(r.files[:], func(f runFile) bool { return f.ino == 0 }); i >= 0 {
+						r.churn(d, &r.files[i])
+					}
+				}
 			}
 			for a := range r.nodes() {
 				for b := range r.nodes() {
