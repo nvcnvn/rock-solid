@@ -73,7 +73,7 @@ func (r *fsRun) cut(d *daemon) bool {
 // keep leaves the mount of crashing daemon d to its successor, once held, else counts its abort.
 func (r *fsRun) keep(d *daemon) {
 	if !r.adopting || !d.given {
-		r.aborts[d.k] = append(r.aborts[d.k], r.s.Time())
+		r.abort(d)
 		return
 	}
 	r.adopt.kept[d.k] = d
@@ -84,6 +84,27 @@ func (r *fsRun) keep(d *daemon) {
 			if a, _, _, ok := r.look(s, pr.ino); ok {
 				pr.crashMtime = a.Mtime
 			}
+		}
+	}
+}
+
+// heldSize is a file a process held when its node's mount aborted, and its committed size then.
+type heldSize struct {
+	at        core.Tick
+	ino, size uint64
+}
+
+// abort counts the abort of daemon d's mount, with the size each file its processes hold has.
+func (r *fsRun) abort(d *daemon) {
+	now := r.s.Time()
+	r.aborts[d.k] = append(r.aborts[d.k], now)
+	s := r.current()
+	for _, pr := range d.procs {
+		if s == nil || pr.ino == 0 {
+			continue
+		}
+		if a, _, _, ok := r.look(s, pr.ino); ok {
+			r.held[d.k] = append(r.held[d.k], heldSize{now, pr.ino, a.Size})
 		}
 	}
 }

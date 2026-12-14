@@ -237,6 +237,9 @@ type fsRun struct {
 	// times its daemon or node went down with no successor to take its mount: its processes and buffer die.
 	takes, aborts [maxClients][]core.Tick
 	untaken       [maxClients][][2]core.Tick
+	// held are, per client node, the files its processes held at each abort, with their committed
+	// size then: the abort lost the writes past it.
+	held [maxClients][]heldSize
 	// gaps are, per name, the times from each of setup's unlinks of it being sent to its create's
 	// reply, the name gone between them, a gap a crash cut short left open.
 	gaps map[string][][2]core.Tick
@@ -625,7 +628,7 @@ func (r *fsRun) faults() {
 		if i := uint32(r.rng.Below(3)); r.s.Node(i).Up() && !r.steady(i) {
 			if k := daemonOf(i); k >= 0 {
 				r.crashed()
-				r.aborts[k] = append(r.aborts[k], now)
+				r.abort(r.ds[k])
 			}
 			r.s.Reboot(i)
 		}

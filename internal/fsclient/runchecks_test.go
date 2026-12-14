@@ -284,7 +284,8 @@ func (r *fsRun) closeToOpen() error {
 // or a refused flush may have cut since the write is not checked, nor a mapped read, nor the
 // truncate run's, nor, writing back, a read after a crash that aborted the mount the write went
 // through, as its buffer died with the processes that wrote it, or after an adoption that resumed
-// it, as the buffer died with the predecessor. Nor is a read during which the kernel discarded an
+// it, as the buffer died with the predecessor, nor, writing through, one whose first zero lies past
+// the size a file a process held had at such a crash (crashLost). Nor is a read during which the kernel discarded an
 // attribute answer that showed a change (droppedReads): a page another thread read back old in a
 // write's fill window then stays cached, a Tier 1 limit (issue #185, phase-6-testing.md's
 // **Decide whether a notification thread closes the fill window (#185)**).
@@ -315,7 +316,8 @@ func (r *fsRun) ownWrites() error {
 			for _, w := range writes[k] {
 				if w.ino != ino || w.off > off || off+got > w.end || op.Invoke <= w.complete ||
 					r.readFaulted(k, w.invoke, op.Complete) || within(r.takes[k], w.invoke, op.Complete) || within(r.refusedAt[k][ino], w.invoke, op.Complete) ||
-					r.writeBack && (within(r.aborts[k], w.invoke, op.Complete) || within(r.adopt.resumed[k], w.invoke, op.Complete)) {
+					r.writeBack && (within(r.aborts[k], w.invoke, op.Complete) || within(r.adopt.resumed[k], w.invoke, op.Complete)) ||
+					least >= w.id && r.crashLost(k, w.ino, zero, w.invoke, op.Complete) {
 					continue
 				}
 				if least < w.id || zero < off+got {
@@ -325,6 +327,19 @@ func (r *fsRun) ownWrites() error {
 		}
 	}
 	return nil
+}
+
+// crashLost reports whether an abort on node k from from to to came while a process there held
+// ino at a committed size at most zero, losing the writes past it: a later extension shows the
+// chunks' bytes there, or zeros from a page the kernel cached before it. Issue #199, held off
+// until it decides which.
+func (r *fsRun) crashLost(k int, ino, zero uint64, from, to core.Tick) bool {
+	for _, h := range r.held[k] {
+		if h.ino == ino && h.size <= zero && h.at >= from && h.at <= to {
+			return true
+		}
+	}
+	return false
 }
 
 // lostTo reports whether a failed fsync or close may have lost a write its handle made before it:
