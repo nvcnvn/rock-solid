@@ -107,5 +107,31 @@ func TestBug213TruncateCmtime(t *testing.T) {
 			timed("close", func() error { return unix.Close(fd) })
 		}
 	}
+	for _, m := range []string{mnt, cmnt} {
+		fd, err := unix.Open(filepath.Join(m, "g"), unix.O_RDWR|unix.O_CREAT, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, 4096)
+		var down, up, wr, plain time.Duration
+		const n = 100
+		for i := 0; i < n; i++ {
+			s := time.Now()
+			_ = unix.Ftruncate(fd, int64(1000+i))
+			down += time.Since(s)
+			s = time.Now()
+			_ = unix.Ftruncate(fd, 200000)
+			up += time.Since(s)
+			_ = unix.Ftruncate(fd, int64(500+i))
+			s = time.Now()
+			_, _ = unix.Pwrite(fd, buf, 300000)
+			wr += time.Since(s)
+			s = time.Now()
+			_, _ = unix.Pwrite(fd, buf, 0)
+			plain += time.Since(s)
+		}
+		t.Logf("%s per op: truncate down %v, truncate up %v, extending write after a truncate %v, write inside %v", m, down/n, up/n, wr/n, plain/n)
+		_ = unix.Close(fd)
+	}
 	t.Logf("node 2 said:\n%s\nnode 3 said:\n%s", out.String(), cout.String())
 }
