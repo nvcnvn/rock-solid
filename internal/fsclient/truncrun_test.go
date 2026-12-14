@@ -48,18 +48,18 @@ type cut struct {
 	size              uint64
 }
 
-// ghostWrite is a write of the truncate run: its history operation, its bytes, the completion of
-// the last truncate its process made before it, and when an fsync or close of its handle that
-// returned after it did, 0 until one did. A write an fsync or close failed after is lost for
+// ghostWrite is a write of the truncate run: its history operation, its bytes, the call and
+// completion of the last truncate its process made before it, and when an fsync or close of its
+// handle that returned after it did, 0 until one did. A write an fsync or close failed after is lost for
 // good, as with errseq_t a later one returning 0 covers only the writes since, unless it failed
 // ENOSPC and no flush a device refused since the write overlaps it: that fsync or close flushed it.
 type ghostWrite struct {
-	op, daemon int
-	ino        uint64
-	off, end   uint64
-	under      core.Tick
-	synced     core.Tick
-	lost       bool
+	op, daemon    int
+	ino           uint64
+	off, end      uint64
+	called, under core.Tick
+	synced        core.Tick
+	lost          bool
 }
 
 // look reads the attributes of ino, and its purge entry if there is one, from s.
@@ -239,7 +239,7 @@ func (pr *runProc) truncNext() {
 			}
 		case sim.FileTruncate:
 			if ok {
-				pr.truncAt = op.Complete
+				pr.truncCalled, pr.truncAt = op.Invoke, op.Complete
 			}
 		case sim.FileOpen:
 			if op.Input[1]&oTrunc != 0 {
@@ -254,7 +254,7 @@ func (pr *runProc) truncNext() {
 			return
 		}
 		pr.file, pr.open, pr.left, pr.id = i, true, int(rng.Range(2, 8)), 1
-		pr.name, pr.openAt, pr.linger, pr.truncAt = r.files[i].name, r.s.Time(), 0, 0
+		pr.name, pr.openAt, pr.linger, pr.truncCalled, pr.truncAt = r.files[i].name, r.s.Time(), 0, 0, 0
 		p.Open(pr.name, 2)
 	case pr.left == 0:
 		p.Close()
@@ -270,7 +270,7 @@ func (pr *runProc) truncNext() {
 			}
 			n := 8 * int64(rng.Range(1, 1024))
 			r.ids++
-			w := &ghostWrite{op: len(r.hist.Ops()), daemon: pr.d.k, ino: pr.ino, off: uint64(off), end: uint64(off + n), under: pr.truncAt}
+			w := &ghostWrite{op: len(r.hist.Ops()), daemon: pr.d.k, ino: pr.ino, off: uint64(off), end: uint64(off + n), called: pr.truncCalled, under: pr.truncAt}
 			r.tg.writes[r.ids] = w
 			r.tg.byIno[pr.ino] = append(r.tg.byIno[pr.ino], w)
 			r.tape.Record(pr.ino, uint64(off+n), pr.d.k, "client %d on daemon %d: write %d bytes at %d of %s (inode %#x)", pr.client, pr.d.k, n, off, pr.name, pr.ino)
@@ -358,14 +358,15 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 
 // mayCut reports whether one of cuts may have cut byte o of w: one at or below it that came while
 // w was in flight, its call's tick included, or before w's node took it, by a truncate of its own
-// process or the end of its purge.
+// process or the end of its purge. Its process's truncate took c if it was c's own, or was called
+// after c: one called before and returned after c may have committed before it, unaware of it.
 // A write called while an earlier cut's purge is pending is excused even when its node already took
 // that cut, which the ghost cannot tell, so a loss inside a purge's window goes unseen; a late
 // ask's cut comes after the purge, which this does not excuse.
 func (r *fsRun) mayCut(w *ghostWrite, o uint64, cuts []cut) bool {
 	invoke := r.hist.Ops()[w.op].Invoke
 	return slices.ContainsFunc(cuts, func(c cut) bool {
-		return c.size <= o && (c.at >= invoke || !(c.purged != 0 && c.purged < invoke || w.under >= c.at))
+		return c.size <= o && (c.at >= invoke || !(c.purged != 0 && c.purged < invoke || w.under >= c.at && (w.called >= c.at || w.called == c.asked)))
 	})
 }
 

@@ -38,8 +38,8 @@ type runProc struct {
 	reported, owed core.Tick
 	// linger is the most a lingering handle waits before each call.
 	linger core.Tick
-	// truncAt is when its last truncate of the file it holds returned.
-	truncAt core.Tick
+	// truncCalled and truncAt are when its last truncate of the file it holds was called and returned.
+	truncCalled, truncAt core.Tick
 	// lost is set from an adoption that listed its handle Lost, whose EIO the next fsync or close,
 	// the call at lostFrom or after, takes: lostBy, plus one. crashMtime is the file's stored mtime
 	// at its daemon's last crash, 0 if unknown, and lostMtime that at the crash that lost its
