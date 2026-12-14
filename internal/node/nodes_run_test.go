@@ -34,7 +34,7 @@ import (
 // as a stop of any kind leaves them (every voter as a stop of a cluster's only voter; the leader
 // alone as any but a stop in place on kvm-clock, an open question), a link
 // between a voter and another node cut, and a storage node crashed and restarted; but for the
-// pause of every voter, at most one voter is down or paused at once. Then every link heals and every node comes back, a paused voter at its pause's end, and once a leader leads every node and every device's replica runs, within settleWithin,
+// pause of every voter, at most one voter is down or paused at once. Then every link heals and every node comes back, a paused voter at its pause's end, and once a leader leads every node under its lease and every device's replica runs, within settleWithin,
 // every running replica must report to its node's voter, hold the placement epoch and session
 // version committed then within three heartbeats, and keep its disk up, which the run checks
 // again past node_down_after. Then one storage node restarts within node_down_after, with no
@@ -710,14 +710,17 @@ func (r *nodesRun) settle() error {
 	return r.inv.Check()
 }
 
-// settled reports whether a leader leads and every storage node talks to it, each device's
-// replica running.
+// settled reports whether a leader leads under its lease, without which it answers no node's
+// session fetch, and every storage node talks to it, each device's replica running.
 func (r *nodesRun) settled() bool { return r.unsettled() == "" }
 
 func (r *nodesRun) unsettled() string {
 	l := r.leader()
 	if l < 0 {
 		return "no voter leads"
+	}
+	if ctx := r.s.Node(uint32(l) + firstVoter).Context(); !r.vs[l].h.Shard().Raft().LeaseRead(&ctx) {
+		return fmt.Sprintf("voter %d leads without its lease", l)
 	}
 	for _, sr := range r.ns {
 		if !r.s.Node(sr.id).Up() {
