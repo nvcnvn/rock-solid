@@ -278,8 +278,8 @@ func (r *fsRun) closeToOpen() error {
 // through, as its buffer died with the processes that wrote it, or after an adoption that resumed
 // it, as the buffer died with the predecessor. Nor is a read during which the kernel discarded an
 // attribute answer that showed a change (droppedReads): a page another thread read back old in a
-// write's fill window then stays cached, a gap the daemon does not close yet (phase-6-testing.md's
-// **A page read back old in a write's fill window never outlives the write**).
+// write's fill window then stays cached, a Tier 1 limit (issue #185, phase-6-testing.md's
+// **Decide whether a notification thread closes the fill window (#185)**).
 func (r *fsRun) ownWrites() error {
 	if r.truncating {
 		return nil
@@ -299,8 +299,8 @@ func (r *fsRun) ownWrites() error {
 			}
 		case sim.FileRead:
 			off, got, least, zero := op.Input[1], op.Output[1], op.Output[2], op.Output[3]
-			// droppedReads holds off issue #185 until phase-6-testing.md's "A page read back old in a
-			// write's fill window never outlives the write" lands, and goes with it.
+			// droppedReads holds off issue #185, a Tier 1 limit, and goes if phase-6-testing.md's
+			// "Decide whether a notification thread closes the fill window (#185)" adopts the thread.
 			if !op.Done || op.Output[0] != 0 || got == 0 || off >= copyAt || r.droppedReads[i] {
 				continue
 			}
