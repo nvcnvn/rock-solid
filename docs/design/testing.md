@@ -130,7 +130,7 @@ An index must read the same whatever its internal choices, so `internal/lsm` and
 
 ## Simulated FUSE clients and kernel transcripts
 
-Simulated FUSE clients (`sim.Mount`) are the kernel side of a mount as `fs/fuse` of Linux 6.18.44 runs one, speaking to the daemon only in `/dev/fuse` frames: a page cache that refills on reads, direct I/O fixed at open, `keep_cache`, attribute and entry timeouts, `auto_inval_data`, mapped pages that are not revalidated, and the attributes a write past the cached size makes the kernel discard. Its processes' operations go to the history recorder, and the file-level check of layer 3 reads them.
+Simulated FUSE clients (`sim.Mount`) are the kernel side of a mount as `fs/fuse` of a Linux release runs one, each run drawing the release, and a quarter of them an adversary that takes the liberties Linux rarely does ([Simulated kernels](testing-kernels.md)), speaking to the daemon only in `/dev/fuse` frames: a page cache that refills on reads, direct I/O fixed at open, `keep_cache`, attribute and entry timeouts, `auto_inval_data`, mapped pages that are not revalidated, and the attributes a write past the cached size makes the kernel discard. Its processes' operations go to the history recorder, and the file-level check of layer 3 reads them.
 
 ### Kernel transcripts
 
@@ -219,6 +219,7 @@ The stepper differs from production in three ways, each covered elsewhere. It ru
 | What | Where |
 | --- | --- |
 | The simulator: scheduler, network, disk, `sim.Mount`, invariants, crash oracle | `internal/sim` |
+| The kernel releases and the adversary | `internal/sim/fusekernel.go`, `fuseadversary.go`, the [table](testing-kernels.md) |
 | Seeds per test, sharding, `-seeds.dump-at` | `internal/sim/seeds`, `scripts/seeds.sh` |
 | The clock model | `internal/sim/clock` |
 | The planted-bug toy protocol | `internal/sim/toy` |

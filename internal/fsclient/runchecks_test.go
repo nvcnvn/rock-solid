@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 const invExportCheck = "once the run is quiet, the shard's metadata passes an export's checks (meta.ExportCheck): entries, link counts, each slot's byte counter against its files' sizes and the shard's sum against the counters, orphans and purges"
@@ -534,6 +536,88 @@ func runFound(t *testing.T, seeds []uint64, run func(seed uint64) *fsRun) {
 	for _, seed := range seeds {
 		if err := run(seed).run(); err != nil {
 			t.Errorf("seed %d: %v", seed, err)
+		}
+	}
+}
+
+// kernelSeed sets the kernel's draw apart from the run's own.
+const kernelSeed = 0x6b65726e656c
+
+// drawKernel is the kernel a run's mounts play: a supported release, or in a sweep's range an
+// older one a third of the time; and a quarter of the time the adversary's source.
+func drawKernel(seed uint64) (sim.Kernel, *core.Rand) {
+	r := core.NewRand(seed ^ kernelSeed)
+	k := sim.Supported[r.Below(uint64(len(sim.Supported)))]
+	if old := r.Below(uint64(3 * len(sim.Older))); seeds.Swept() && old < uint64(len(sim.Older)) {
+		k = sim.Older[old]
+	}
+	if r.Chance(1, 4) {
+		return k, r.Fork()
+	}
+	return k, nil
+}
+
+// The adversary catches a daemon bug at seeds Linux's usual order misses. Planted, readPastWrite
+// serves a READ without waiting for the WRITEs of its bytes the kernel sent before it: once a page
+// a write filled leaves the cache before its WRITE lands, as invalidate_inode_pages2 drops it at an
+// OPEN without keep_cache or a new mtime, a READ of it caches the old bytes over the acknowledged
+// write, which a later read on that node returns.
+// The scan takes a seed whose run breaks it with the adversary and keeps it without.
+func TestTheAdversaryCatchesAReadPastAWrite(t *testing.T) {
+	// Half the budget, as a seed can cost two runs, so the package's plant scans all missing
+	// still end inside the gate's 30 minutes.
+	budget := seeds.Budget{Seeds: plantBudget / 2}
+	run := func(seed uint64, adversary bool) (bool, error) {
+		r := newFSRunOn(t, seed, plants{readPastWrite: true}, 0, func(seed uint64) (sim.Kernel, *core.Rand) {
+			k, a := drawKernel(seed)
+			if !adversary {
+				return k, nil
+			}
+			if a == nil {
+				a = core.NewRand(seed ^ kernelSeed)
+			}
+			return k, a
+		})
+		r.inv.Only(invOwnWrites)
+		return breaks(r.run(), invOwnWrites)
+	}
+	if !seeds.Catch(t, &budget, 100, seeds.For(4, 192), func(seed uint64) (bool, error) {
+		if caught, err := run(seed, true); !caught {
+			return false, err
+		}
+		hidden, err := run(seed, false)
+		return !hidden, err
+	}) {
+		t.Error("no seed's run with the adversary broke the node's own writes where the run without it kept them")
+	}
+}
+
+// A failure a sweep finds replays on the kernel it ran: the replay command a failing seed logs
+// (seeds.Replay) draws the same kernel and adversary as the sweep's run of that seed did.
+func TestASweptSeedReplaysOnItsKernel(t *testing.T) {
+	first, one := flag.Lookup("seeds.first").Value.String(), flag.Lookup("seed").Value.String()
+	defer func() {
+		_ = flag.Set("seeds.first", first)
+		_ = flag.Set("seed", one)
+	}()
+	for seed := uint64(900); seed < 1000; seed++ {
+		_ = flag.Set("seed", "-1")
+		_ = flag.Set("seeds.first", "900")
+		swept, sweptAdv := drawKernel(seed)
+		line := seeds.Replay(t, seed)
+		_ = flag.Set("seeds.first", "-1")
+		args := strings.Fields(line)
+		for i, a := range args {
+			if name, value, ok := strings.Cut(strings.TrimPrefix(a, "-"), "="); ok && a[0] == '-' {
+				_ = flag.Set(name, value)
+			} else if a == "-seed" {
+				_ = flag.Set("seed", args[i+1])
+			}
+		}
+		replayed, replayedAdv := drawKernel(seed)
+		if swept != replayed || (sweptAdv == nil) != (replayedAdv == nil) {
+			t.Fatalf("seed %d ran on %s (adversary %t) in a sweep's range, and its replay %q runs %s (adversary %t)",
+				seed, swept.Name, sweptAdv != nil, line, replayed.Name, replayedAdv != nil)
 		}
 	}
 }

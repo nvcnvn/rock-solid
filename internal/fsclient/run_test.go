@@ -142,6 +142,10 @@ type fsRun struct {
 	s     *sim.Scheduler
 	rng   *core.Rand
 	plant plants
+	// kernel is the release every mount plays, and adversary, when set, the source of the
+	// liberties each takes (sim.Mount.Adversary), both drawn from the seed apart from rng.
+	kernel    sim.Kernel
+	adversary *core.Rand
 	// tape records the run's calls and faults, for the steps a failure names.
 	tape *sim.Tape
 	// writeBack has the daemons buffer WRITEs under a grant they never use up.
@@ -314,6 +318,11 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun { return newFSRunJitte
 
 // newFSRunJitter is newFSRun with each message's delay drawn up to jitter past the network's least.
 func newFSRunJitter(t testing.TB, seed uint64, p plants, jitter core.Tick) *fsRun {
+	return newFSRunOn(t, seed, p, jitter, drawKernel)
+}
+
+// newFSRunOn is newFSRunJitter with the mounts' kernel and adversary drawn by draw.
+func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func(seed uint64) (sim.Kernel, *core.Rand)) *fsRun {
 	set := sim.DefaultSettings()
 	set.NetJitter = jitter
 	set.PoolBytes = 64 << 20
@@ -324,6 +333,7 @@ func newFSRunJitter(t testing.TB, seed uint64, p plants, jitter core.Tick) *fsRu
 		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}}
 	r.files = [2]runFile{{name: "a"}, {name: "b"}}
 	r.ds = make([]*daemon, 2)
+	r.kernel, r.adversary = draw(seed)
 	r.rebootAt = core.Tick(r.rng.Below(uint64(faultGap)))
 	r.pauseAt = core.Tick(r.rng.Below(uint64(faultGap)))
 	r.cutAt = core.Tick(r.rng.Below(uint64(faultGap)))
@@ -380,8 +390,15 @@ func sink(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
 
 // run steps the run under its faults for runFor, then heals every partition and runs quietFor
 // more without faults, Step's own partitions included, checking the invariants every 2,000 steps and at the end.
-func (r *fsRun) run() error {
+func (r *fsRun) run() (err error) {
 	defer r.dumpOnPanic()
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("%w (kernel %s, adversary %t)", err, r.kernel.Name, r.adversary != nil)
+		}
+	}()
+	// A kernel that cannot resend has no adoption to test: a daemon restart there needs a remount.
+	r.adopting = r.adopting && r.kernel.Resends()
 	for steps := 0; ; steps++ {
 		r.dumpAt()
 		now := r.s.Time()
@@ -859,14 +876,14 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{dropRefused: true}, 1, seeds.For(20, 59), invLive},
 		{plants{retryLasting: true}, 0, seeds.For(58, 59), invReadErr},
 		{plants{entryCached: true}, 0, seeds.For(29, 59), invCloseToOpen},
-		{plants{staleKept: true}, 126, seeds.For(8, 300), invCloseToOpen},
+		{plants{staleKept: true}, 153, seeds.For(8, 300), invCloseToOpen},
 		{plants{lastingMissing: true}, 0, seeds.For(57, 59), invErrno},
 		{plants{noRegister: true}, 0, seeds.For(49, 59), invOrphanOpen},
-		{plants{openUnheld: true}, 20, seeds.For(6, 59), invOrphanOpen},
-		{plants{handOutStale: true}, 7, seeds.For(11, 300), invOrphanOpen},
-		{plants{noReclaim: true}, 0, seeds.For(8, 59), invOrphanOpen},
-		{plants{handOutFirst: true}, 28, seeds.For(9, 59), invOrphanOpen},
-		{plants{fencedServed: true}, 7, seeds.For(17, 59), invErrno},
+		{plants{openUnheld: true}, 26, seeds.For(6, 59), invOrphanOpen},
+		{plants{handOutStale: true}, 33, seeds.For(11, 300), invOrphanOpen},
+		{plants{noReclaim: true}, 11, seeds.For(8, 59), invOrphanOpen},
+		{plants{handOutFirst: true}, 32, seeds.For(9, 59), invOrphanOpen},
+		{plants{fencedServed: true}, 14, seeds.For(17, 59), invErrno},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newFSRun(t, seed, c.p)

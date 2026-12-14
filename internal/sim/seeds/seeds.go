@@ -28,6 +28,10 @@ func Default() bool {
 	return *one < 0 && *count == 0 && *from < 0 && *shard == ""
 }
 
+// Swept reports whether the seeds start where the flags set them past 0, as a sweep's and a
+// fresh range's do, rather than at a test's own seeds, which every commit runs.
+func Swept() bool { return *from > 0 }
+
 // Run calls f with each seed of the test's own n from first, as the seed flags change them, and
 // once f fails the test logs the command that replays that seed and stops.
 func Run(t *testing.T, first uint64, n int, f func(seed uint64)) {
@@ -77,7 +81,8 @@ func part(lo, hi, i, k uint64) (uint64, uint64) {
 	return lo + n*i/k, lo + n*(i+1)/k
 }
 
-// Replay is the go test command that runs t on seed alone, with every other flag this run was given.
+// Replay is the go test command that runs t on seed alone, with every other flag this run was given
+// and -seeds.first, which Swept reads.
 func Replay(t testing.TB, seed uint64) string {
 	pkg := "."
 	if bi, ok := debug.ReadBuildInfo(); ok {
@@ -91,7 +96,7 @@ func Replay(t testing.TB, seed uint64) string {
 	}
 	cmd := fmt.Sprintf("go test %s -run '%s' -seed %d", pkg, strings.Join(names, "/"), seed)
 	flag.Visit(func(f *flag.Flag) {
-		if !strings.HasPrefix(f.Name, "test.") && !strings.HasPrefix(f.Name, "seed") {
+		if !strings.HasPrefix(f.Name, "test.") && (!strings.HasPrefix(f.Name, "seed") || f.Name == "seeds.first") {
 			cmd += fmt.Sprintf(" -%s=%s", f.Name, f.Value)
 		}
 	})

@@ -82,6 +82,7 @@ The files in reading order, each with its sections:
   - [Package layout](modularity.md#package-layout)
 - [Testing strategy](testing.md)
   - 1. Deterministic simulation · Planted bugs · Metamorphic runs · Kernel transcripts · Faults each area's runs inject · Invariants · Crash oracle · Driver tests
+  - [Simulated kernels](testing-kernels.md): Releases · Older lines · The adversarial kernel
 - [Protocol models](protocol-models.md)
   - 2. Protocol models · Model-to-simulator map · From spec to code · Model gate · Spec conformance check · Where conformance runs
 - [Consistency checks, real clusters and CI](testing-clusters.md)

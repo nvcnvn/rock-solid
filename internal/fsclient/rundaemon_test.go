@@ -165,7 +165,10 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 		disks = append(disks, meta.DiskAddr{Disk: uint32(i) + 1, At: devAt(i)}, meta.DiskAddr{Disk: metaDisk(i), At: core.NodeID{Node: uint32(i), Loop: 1}})
 	}
 	// The kernel counts its timeouts in jiffies, which follow CLOCK_MONOTONIC.
-	d.mount = sim.NewMount(func() core.Tick { return n.Clock().Read(r.s.Time()).Mono }, r.hist)
+	d.mount = r.kernel.Mount(func() core.Tick { return n.Clock().Read(r.s.Time()).Mono }, r.hist)
+	if r.adversary != nil {
+		d.mount.Adversary(r.adversary.Fork())
+	}
 	if old != nil {
 		r.adopted(d, old)
 	}
@@ -728,13 +731,15 @@ func (d *daemon) dry() {
 }
 
 // request hands the mount a request the kernel queued, checking that it waits while the daemon's
-// lease has lapsed.
+// lease has lapsed, unless it is INIT or a frame the codec does not decode, such as a newer
+// kernel's COPY_FILE_RANGE_64, which the mount answers from its header alone.
 func (d *daemon) request(fr []byte) {
 	n := len(d.g.waiting)
 	if err := d.g.Request(d.ctx, d.realtime(), fr, &d.out); err != nil {
 		panic(err)
 	}
-	if d.left() == 0 && len(d.g.waiting) == n && fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) != fuseproto.OpInit && d.r.servedErr == nil {
+	if d.left() == 0 && len(d.g.waiting) == n && fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) != fuseproto.OpInit &&
+		fuseproto.Decode(fr, new(fuseproto.Request)) == nil && d.r.servedErr == nil {
 		d.r.servedErr = fmt.Errorf("daemon %d served request %d of session %d with no lease left", d.k, binary.LittleEndian.Uint64(fr[8:]), d.g.session)
 	}
 }
