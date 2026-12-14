@@ -192,8 +192,7 @@ func (g *Mount) SetGrants(gc *meta.GrantClient, writeBack int) {
 	}
 }
 
-// Ready reports whether the mount can serve: it holds a session, a shard map that places every
-// voter's loop and its volume's pool.
+// Ready reports whether the mount can serve: it holds a session, a shard map and its volume's pool.
 func (g *Mount) Ready() bool { return g.m != nil && g.mapped && g.cfg.Pool != 0 }
 
 // WantsTable reports that the mount holds no placement table, or its chunk client waits for a newer one.
@@ -508,9 +507,9 @@ func (g *Mount) SetTable(ctx *core.Context, t *chunkstore.Table, delta *chunksto
 	}
 }
 
-// SetMembership takes the disks' loops and, when not nil, the shard map's groups. A map is taken
-// only once every voter's disk has a loop, since a send to a replica of no known loop would go to
-// loop 0, the mount's own.
+// SetMembership takes the disks' loops and, when not nil, the shard map's groups. The router
+// learns only the voters whose disk has a loop: a voter's node the control plane has not heard
+// within node_down_after has none, and a send there would go to its loop 0, which answers no Txn.
 func (g *Mount) SetMembership(ctx *core.Context, plans []meta.Group, disks []meta.DiskAddr, out *MountOutput) {
 	g.out = out
 	if disks != nil {
@@ -524,17 +523,20 @@ func (g *Mount) SetMembership(ctx *core.Context, plans []meta.Group, disks []met
 	if smap.CheckRanges() != nil || len(smap.Groups) < 2 {
 		return
 	}
-	for _, gr := range smap.Groups[1:] {
-		for _, v := range gr.Voters {
+	reach := meta.ShardMap{Groups: slices.Clone(smap.Groups)}
+	for k := 1; k < len(reach.Groups); k++ {
+		gr := &reach.Groups[k]
+		gr.Voters = slices.DeleteFunc(slices.Clone(gr.Voters), func(v meta.Replica) bool {
 			i := slices.IndexFunc(g.disks, func(a meta.DiskAddr) bool { return a.Disk == v.Disk })
 			if i < 0 || g.disks[i].At.Loop == 0 {
-				return
+				return true
 			}
 			g.mc.SetLoop(v.Node, gr.ID, g.disks[i].At.Loop)
-		}
+			return false
+		})
 	}
 	g.routed(ctx, func(o *meta.RouterOutput) {
-		if err := g.mc.SetShardMap(ctx, &smap, o); err != nil {
+		if err := g.mc.SetShardMap(ctx, &reach, o); err != nil {
 			panic(fmt.Sprintf("fsclient: shard map: %v", err))
 		}
 	})

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -186,5 +187,31 @@ func TestAMountNobodyServesLeavesNothingMounted(t *testing.T) {
 		if err := m.attach(&core.Context{Pool: c.pool}); !c.is(err) || mounted(mnt) {
 			t.Fatalf("%s: attach: %v; %s mounted: %v", c.name, err, mnt, mounted(mnt))
 		}
+	}
+}
+
+// A daemon that has not mounted logs what it waits for once it has waited logAfter, again each
+// stuckAfter, and its facts say so, calling it stuck past stuckAfter (#196).
+func TestAMountNotMountedSaysWhatItWaitsFor(t *testing.T) {
+	var b bytes.Buffer
+	log.SetOutput(&b)
+	defer log.SetOutput(os.Stderr)
+	m := newMount(nodeConfig{Mount: 1, MountPath: "/mnt/v1"}, tcp.New(tcp.Config{Self: core.NodeID{Node: 2}, Seed: 1}), &node.Process{})
+	ctx := &core.Context{Now: 1_000_000, Pool: core.NewPool([][]byte{make([]byte, 1<<20)}, 0)}
+	const why = "no session: the control plane has not started one for this node"
+	step := func(d core.Tick, state string, logs int) {
+		t.Helper()
+		ctx.Now += d
+		m.logWaiting(ctx)
+		if f := m.fact(ctx); f.State != state || f.Error != why || strings.Count(b.String(), "waiting for "+why) != logs {
+			t.Fatalf("after %s: facts %q, %q; log:\n%s", (ctx.Now - 1_000_000).Duration(), f.State, f.Error, b.String())
+		}
+	}
+	step(0, "starting", 0)
+	step(logAfter, "starting", 1)
+	step(1, "starting", 1)
+	step(stuckAfter, "stuck starting", 2)
+	if !strings.Contains(b.String(), "mount /mnt/v1: volume 1 not mounted after 5s: waiting for "+why) {
+		t.Fatalf("log:\n%s", b.String())
 	}
 }

@@ -58,6 +58,7 @@ var Rules = []Rule{
 	{"pool_not_ready", Degraded, "whether the leader has a fill of every disk of the pool", "#volume-size-and-capacity", "reach the disks' nodes"},
 	{"disk_unsized", Degraded, "the disks the pool's figures leave out", "#volume-size-and-capacity", "reach the disk's node"},
 	{"mount_cut_off", Degraded, "each mount's session in the session table", "#sessions-and-fencing", "restart the pod, so its application reopens its files"},
+	{"mount_stuck_starting", Degraded, "each mount's state in its node's facts", "#file-frontend-rwx-filesystem", "see why: reach the control plane's leader for a session or shard map, or a majority of the voters of the volume record's metadata group"},
 	{"mount_waiting", Degraded, "each mount's state in its node's facts", "#file-frontend-rwx-filesystem", "see why: the volume's record cannot be read, or the volume is deleting or was never made; reach its shard, or stop what mounts it, or create the volume"},
 	{"mount_attach_failed", Degraded, "each mount's attach error in its node's facts", "#file-frontend-rwx-filesystem", "see why, fix it on the node, then run rock-solid mount again"},
 	{"mount_refusing_changes", Degraded, "the locks each mount's processes took under a session it left", "#sessions-and-fencing", "have the process named unlock or close the file, or restart its pod: its lock was lost to the fence, and another node may hold it"},

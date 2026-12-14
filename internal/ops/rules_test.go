@@ -75,6 +75,10 @@ var scenarios = map[string]func(c *cluster){
 	},
 	"disk_unsized":  func(c *cluster) { c.node(10).Leader.Pools[0].Unsized = []uint32{1} },
 	"mount_cut_off": func(c *cluster) { c.node(10).Ctl.Sessions.Sessions[0].Fenced = 4 },
+	"mount_stuck_starting": func(c *cluster) {
+		m := &c.node(1).Mounts[0]
+		m.State, m.Error = "stuck starting", "no shard map: no membership answer from the control plane's leader"
+	},
 	"mount_waiting": func(c *cluster) {
 		m := &c.node(1).Mounts[0]
 		m.State, m.Error = "waiting for volume record", "the volume is deleting"

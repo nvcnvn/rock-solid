@@ -215,7 +215,9 @@ type fsRun struct {
 	// lets the next move start while a daemon restarts.
 	calm, crashCalm, anyMove bool
 	reopens, late            int
-	crashes                  int
+	// readyDown counts the daemons started while a replica's node was down that were ready before
+	// it was back.
+	crashes, readyDown int
 	// session is the last session a client node took: each start and each fence takes the next.
 	// version is the session table's, which each start and each fence moves on, and next is above
 	// every session taken.
@@ -825,11 +827,13 @@ func (r *fsRun) crashed() {
 // mounts re-register 5 open files, 15 times an open the old owner answered comes in after the new
 // owner's ask, 5 times an owner refuses a fenced session the daemon has not yet left, and 50 times
 // a daemon takes its new session with chunk writes in flight before the devices hold the table that
-// fences the old one, so the new session's writes wait for it. The floors count twenty seeds, since
+// fences the old one, so the new session's writes wait for it; 20 times a daemon started while a
+// replica's node is down, its membership leaving out that replica's disk as a control plane's
+// answer does past node_down_after, is ready before the node is back. The floors count twenty seeds, since
 // how many files are open at a move swings from one ten to the next by half; an owner's refusal,
 // a registration at a move refused, swings most, 17 to 47 per twenty seeds, so its floor is 10.
 func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
-	var abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables int
+	var abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables, readyDown int
 	seeds.Run(t, 1, 20, func(seed uint64) {
 		r := newFSRun(t, seed, plants{})
 		if err := r.run(); err != nil {
@@ -841,10 +845,10 @@ func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 		abandons, lasting, transient = abandons+r.abandons, lasting+r.lasting, transient+r.transient
 		refused, retried, frees = refused+r.refused, retried+r.retried, frees+r.frees
 		reopens, late = reopens+r.reopens, late+r.late
-		ownerFences, lateTables = ownerFences+r.ownerFences, lateTables+r.lateTables
+		ownerFences, lateTables, readyDown = ownerFences+r.ownerFences, lateTables+r.lateTables, readyDown+r.readyDown
 	})
-	if seeds.Default() && (abandons < 200 || lasting < 200 || transient < 200 || refused < 150 || retried < 40 || frees < 40 || reopens < 10 || late < 30 || ownerFences < 10 || lateTables < 100) {
-		t.Fatalf("%d fences abandoned chunk I/O in flight, %d Reads failed and %d went again; devices refused a fenced session's live client %d writes, %d sent again; %d orphans freed; %d files re-registered, %d opens answered by an old owner after an ask; %d owners refused a session first; %d new sessions took with writes in flight before the devices held their table", abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables)
+	if seeds.Default() && (abandons < 200 || lasting < 200 || transient < 200 || refused < 150 || retried < 40 || frees < 40 || reopens < 10 || late < 30 || ownerFences < 10 || lateTables < 100 || readyDown < 20) {
+		t.Fatalf("%d fences abandoned chunk I/O in flight, %d Reads failed and %d went again; devices refused a fenced session's live client %d writes, %d sent again; %d orphans freed; %d files re-registered, %d opens answered by an old owner after an ask; %d owners refused a session first; %d new sessions took with writes in flight before the devices held their table; %d daemons started while a replica's node was down were ready before it was back", abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables, readyDown)
 	}
 }
 

@@ -68,6 +68,21 @@ func volumeOf(h *sentRead, a *meta.ReadAnswer) (meta.Volume, error) {
 	return v, err
 }
 
+// Waiting says why the mount cannot serve yet, "" once it can.
+func (g *Mount) Waiting() string {
+	switch {
+	case g.m == nil:
+		return "no session: the control plane has not started one for this node"
+	case !g.mapped:
+		return "no shard map: no membership answer from the control plane's leader"
+	case g.cfg.Pool == 0 && g.missing != "":
+		return "its volume's record: " + g.missing
+	case g.cfg.Pool == 0:
+		return "its volume's record: no answer from the record's metadata group"
+	}
+	return ""
+}
+
 // VolumeMissing says why the last read of the volume's record gave the mount no pool, "" once one
 // did or before any answered.
 func (g *Mount) VolumeMissing() string { return g.missing }

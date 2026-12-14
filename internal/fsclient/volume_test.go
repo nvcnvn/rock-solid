@@ -119,3 +119,33 @@ func TestANewMapGreetsANewVoterWithNoCall(t *testing.T) {
 		t.Fatalf("the new voter on node 9 got no greeting: %+v", out.Actions)
 	}
 }
+
+// A mount whose membership lacks a voter's disk, as the control plane's answer does once the
+// voter's node has been down past node_down_after, still takes the shard map, reads its volume's
+// record from the voters it has loops for, never the other, and serves (#196).
+func TestAMountStartsWhileAVotersNodeIsDown(t *testing.T) {
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	g := NewMount(Config{Volume: vol, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.Resume(7, 9, fuseproto.Params{}, nil, nil)
+	g.Settled()
+	out := &MountOutput{}
+	g.SetSession(ctx, 7, meta.SessionLease, out)
+	plan := meta.Group{ID: runGroup, Start: []byte{meta.SpaceCtl + 1}}
+	var disks []meta.DiskAddr
+	for i := range 3 {
+		plan.Voters = append(plan.Voters, meta.Replica{ID: uint64(i) + 1, Node: uint32(i), Disk: metaDisk(i)})
+		if i > 0 {
+			disks = append(disks, meta.DiskAddr{Disk: metaDisk(i), At: core.NodeID{Node: uint32(i), Loop: 1}})
+		}
+	}
+	g.SetMembership(ctx, []meta.Group{{ID: 1}, plan}, disks, out)
+	if i := slices.IndexFunc(out.Actions, func(a core.Action) bool { return a.Kind == core.ActNetSend && a.Peer.Node == 0 }); i >= 0 {
+		t.Fatalf("sent to the down voter: %+v", out.Actions[i])
+	}
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceVolume, Volume: vol, Tag: meta.VolumeRecord})
+	answerRecord(t, ctx, g, out, []meta.KV{{Key: key, Value: meta.AppendVolume(nil, &meta.Volume{Pool: 2})}})
+	g.SetSession(ctx, 7, meta.SessionLease, out)
+	if !g.Ready() || g.Waiting() != "" {
+		t.Fatalf("the mount is not ready, waiting for %q", g.Waiting())
+	}
+}
