@@ -59,8 +59,7 @@ func newNode(cfg nodeConfig) (_ *storageNode, err error) {
 		return nil, err
 	}
 	for i, path := range cfg.Devices {
-		store := chunkstore.Config{Log: disklog.DefaultConfig(), MergeCache: chunkstore.DefaultMergeCache, HeaderCache: chunkstore.DefaultHeaderCache, ScrubPeriod: chunkstore.DefaultScrubPeriod}
-		dm := &deviceMachine{p: p, dl: node.DeviceLoop{Cfg: node.DeviceConfig{Device: deviceID(path), Class: cfg.Class, Loop: uint32(i + 1), Store: store,
+		dm := &deviceMachine{p: p, dl: node.DeviceLoop{Cfg: node.DeviceConfig{Device: deviceID(path), Class: cfg.Class, Loop: uint32(i + 1), Store: storeConfig(),
 			Seed: rand.Uint64(), Group: cfg.Group, Ctl: p.nm.nl.Cfg.Ctls[0]}}}
 		if err := p.add(dm, path); err != nil {
 			return nil, err
@@ -85,6 +84,11 @@ func newNode(cfg nodeConfig) (_ *storageNode, err error) {
 }
 
 // hostsOf is the hosts vs name, as voters if ctl.
+// storeConfig is a disk's store settings, before its log's are scaled to the disk.
+func storeConfig() chunkstore.Config {
+	return chunkstore.Config{Log: disklog.DefaultConfig(), MergeCache: chunkstore.DefaultMergeCache, HeaderCache: chunkstore.DefaultHeaderCache, ScrubPeriod: chunkstore.DefaultScrubPeriod}
+}
+
 func hostsOf(vs []voter, ctl bool) []ops.Host {
 	var hs []ops.Host
 	for _, v := range vs {

@@ -59,7 +59,9 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 	f.Disks, k = grow(f.Disks)
 	*k = ops.Disk{Loop: d.cfg.Loop, Device: d.cfg.Device, State: phases[d.phase], Log: d.opened.Log, Blocks: d.opened.Blocks,
 		Room: d.opened.Blocks - d.opened.Reserve, Epoch: d.epoch, Sessions: d.held, MemberAckUs: k.MemberAckUs[:0]}
-	f.Loops = ops.AppendLoop(f.Loops, d.cfg.Loop, ctx.Pool)
+	if f.Loops = ops.AppendLoop(f.Loops, d.cfg.Loop, ctx.Pool); len(f.Loops) > 0 && f.Loops[len(f.Loops)-1].Loop == d.cfg.Loop {
+		f.Loops[len(f.Loops)-1].RecoveryBytes = disklog.RecoveryBytes(d.cfg.Store.Log)
+	}
 	if d.startErr != nil {
 		k.Error, k.HeldData = d.startErr.Error(), d.heldData
 	}

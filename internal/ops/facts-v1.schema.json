@@ -1518,6 +1518,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "pool_recovery_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "pool_refused": {
             "minimum": 0,
             "type": "integer"

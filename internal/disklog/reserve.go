@@ -1,6 +1,8 @@
 package disklog
 
 import (
+	"errors"
+	"fmt"
 	"math"
 	"math/bits"
 
@@ -99,4 +101,40 @@ func (l *Log) namingRolled() bool {
 		}
 	}
 	return false
+}
+
+// ErrPoolTooSmall reports a buffer pool smaller than RecoveryBytes of the log's settings.
+var ErrPoolTooSmall = errors.New("buffer pool smaller than the log's recovery takes")
+
+// RecoveryBytes is what recovering a log with settings cfg holds of its pool at once at most,
+// recoveryBytes of the lanes cfg names.
+func RecoveryBytes(cfg Config) uint64 {
+	workers, _ := MergeWorkers(cfg.MergeWorkers)
+	return recoveryBytes(cfg, laneMeta+1+workers)
+}
+
+// recoveryBytes is what recovering a log of the given lanes holds of its pool at once at most: a
+// two-block header read per ReadDepth, a replay window of a record per lane and one as large as
+// a chunk, if larger, to check slot writes, each with a block to read it again a block at a time.
+// Recovery takes no buffer past these, and frees none before it ends, so a pool of this size
+// never refuses one for want of a contiguous run.
+func recoveryBytes(cfg Config, lanes int) uint64 {
+	window := min(cfg.MaxRecordBytes, MaxSegmentBytes) &^ (core.BlockSize - 1)
+	return uint64(cfg.ReadDepth)*2*core.BlockSize + uint64(lanes)*(window+core.BlockSize) + max(window, core.ChunkSize) + core.BlockSize
+}
+
+// poolFits refuses a pool smaller than need bytes, naming both sizes, so that recovery fails at
+// once rather than partway through, and never for a shortage a wait would not end.
+func poolFits(pool core.BufPool, need uint64) error {
+	p, ok := pool.(interface {
+		Used() int
+		Available() int
+	})
+	if !ok {
+		return nil
+	}
+	if have := uint64(p.Used() + p.Available()); have < need {
+		return fmt.Errorf("%w: the pool holds %d KiB, recovery takes %d KiB", ErrPoolTooSmall, have>>10, need>>10)
+	}
+	return nil
 }

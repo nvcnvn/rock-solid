@@ -67,7 +67,8 @@ type Facts struct {
 // and how long it has waited, 0 for none, and the batches that failed after waiting a minute
 // (loop.ErrBatchStarved) since the loop started; and the connections its driver closed for
 // no_buffer while each link's closes came within the hour of each other, the newest's age and the
-// pool run its frame waited for.
+// pool run its frame waited for; and on a disk's loop, the most its log's recovery holds of the
+// pool at once, which a restart refuses to start without.
 type Loop struct {
 	Loop           uint32    `json:"loop"`
 	PoolBytes      uint64    `json:"pool_bytes"`
@@ -82,6 +83,7 @@ type Loop struct {
 	NoBuffer       uint32    `json:"no_buffer_closes"`
 	NoBufferUs     core.Tick `json:"last_no_buffer_age_us"`
 	NoBufferRun    uint64    `json:"last_no_buffer_run_bytes"`
+	RecoveryBytes  uint64    `json:"pool_recovery_bytes,omitempty"`
 }
 
 // AppendLoop appends to dst loop's facts, its pool p's use, when p reports one.
@@ -109,6 +111,9 @@ func (l *Loop) Text() string {
 	mib := func(b uint64) float64 { return float64(b) / (1 << 20) }
 	t := fmt.Sprintf("buffer pool %.1f of %.1f MiB used in %d buffers, largest free run %d KiB, %d allocations refused since it started",
 		mib(l.Used), mib(l.PoolBytes), l.Live, l.LargestFree>>10, l.Refused)
+	if l.RecoveryBytes > 0 {
+		t += fmt.Sprintf(", its disk's recovery taking up to %.1f MiB of it", mib(l.RecoveryBytes))
+	}
 	if l.WaitUs > 0 {
 		t += fmt.Sprintf("; loop %d's batch of %d KiB has waited %s for room", l.WaitFrom, l.WaitBytes>>10, us(l.WaitUs))
 	}

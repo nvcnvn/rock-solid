@@ -208,6 +208,7 @@ func newCluster(seed uint64, p plants, set sim.Settings, rep *replacement, disk 
 	disks := []sim.DiskSpec{{Blocks: 16, Settings: sim.DefaultDiskSettings()}}
 	if disk != nil {
 		disks[0].Blocks = simGeometry.DiskBlocks()
+		c.s.PoolAtLeast(int(disklog.RecoveryBytes(rigConfig())))
 		c.inv.Register(invNeverLost, c.committedHeld)
 		c.inv.Register(invKeepsVote, func() error { return c.disk.forgot })
 	}

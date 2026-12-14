@@ -43,9 +43,10 @@ func TestALoopNamesTheBatchWaitingForItsPool(t *testing.T) {
 // again and nothing else would say the pool held their writes back.
 func TestALoopThatStarvedABatchRaisesItsPool(t *testing.T) {
 	c := newCluster(1)
-	c.node(1).Loops = []Loop{{Loop: 1, PoolBytes: 64 << 20, Used: 20 << 20, Live: 30, LargestFree: 8 << 20, StarvedBatches: 2}}
+	c.node(1).Loops = []Loop{{Loop: 1, PoolBytes: 64 << 20, Used: 20 << 20, Live: 30, LargestFree: 8 << 20, StarvedBatches: 2, RecoveryBytes: 10780 << 10}}
 	st := c.status()
-	const want = "loop 1 on node-1: buffer pool 20.0 of 64.0 MiB used in 30 buffers, largest free run 8192 KiB, 0 allocations refused since it started; " +
+	const want = "loop 1 on node-1: buffer pool 20.0 of 64.0 MiB used in 30 buffers, largest free run 8192 KiB, 0 allocations refused since it started, " +
+		"its disk's recovery taking up to 10.5 MiB of it; " +
 		"2 batches from other loops failed after waiting a minute for room"
 	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "buffer_pool_full" })
 	if i < 0 || st.Now[i].Text != want {
