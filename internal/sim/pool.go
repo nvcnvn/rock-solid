@@ -14,8 +14,12 @@ func NewPool(capacityBytes int, maxLive int) *Pool {
 }
 
 // Alloc hands out n bytes rounded up to whole blocks, filled with the poison byte.
-func (p *Pool) Alloc(n int) (core.IOBuf, error) {
-	b, err := p.Pool.Alloc(n)
+func (p *Pool) Alloc(n int) (core.IOBuf, error) { return p.poison(p.Pool.Alloc(n)) }
+
+// AllocReserved is Alloc that may take the reserve too.
+func (p *Pool) AllocReserved(n int) (core.IOBuf, error) { return p.poison(p.Pool.AllocReserved(n)) }
+
+func (p *Pool) poison(b core.IOBuf, err error) (core.IOBuf, error) {
 	if err != nil {
 		return core.NoBuf, err
 	}

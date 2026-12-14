@@ -307,11 +307,17 @@ func (h *harness) slotReplayed() bool {
 
 // newHarnessOn is newHarness on a disk cut as geo.
 func newHarnessOn(t testing.TB, cfg Config, geo disklog.Geometry) *harness {
+	return newHarnessReserving(t, cfg, geo, 0)
+}
+
+// newHarnessReserving is newHarnessOn with a pool reserve of reserve bytes past its 32 MiB.
+func newHarnessReserving(t testing.TB, cfg Config, geo disklog.Geometry, reserve int) *harness {
 	pages := &looptest.Pages{}
 	cfg.Pages = pages
-	h := &harness{pages: pages, t: t, pool: sim.NewPool(32<<20, 0), disk: sim.NewDisk(geo.DiskBlocks()), cfg: cfg,
+	h := &harness{pages: pages, t: t, pool: sim.NewPool(32<<20+reserve, 0), disk: sim.NewDisk(geo.DiskBlocks()), cfg: cfg,
 		replies: map[uint64]Reply{}, seqOf: map[uint32]uint64{}, steps: map[*lsm.Compaction]int{}, laneOf: map[uint32]uint8{}, stepHeld: map[uint8]uint64{}, slotData: map[core.LBA][]byte{}, crashAt: -1,
 		bytes: newByteOracle(), sent: map[uint64]change{}, found: map[string]error{}, recSeq: map[core.LBA]uint64{}, cleanSeg: map[uint32]bool{}, recAt: map[uint64]int{}, newestIn: map[uint32]uint64{}, filled: map[uint32]float64{}, dirty: map[core.ChunkID]bool{}, seen: map[core.ChunkID]*storeView{}, views: map[core.ChunkID]*storeView{}}
+	h.pool.Reserve(reserve)
 	h.register()
 	h.ctx = core.Context{Now: 1, Raw: 2, Pool: h.pool}
 	var err error

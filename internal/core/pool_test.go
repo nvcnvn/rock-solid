@@ -8,9 +8,9 @@ import (
 )
 
 // TestPoolIsFirstFit checks the pool's slots against a plain first-fit scan over the same
-// allocations and frees, with buffers that never cross a region and quarantined buffers whose
-// blocks stay taken once freed; and its use, the longest free run a buffer can take included, as
-// facts report it.
+// allocations, shrinks and frees, with buffers that never cross a region, only AllocReserved's
+// reaching the reserve, and quarantined buffers whose blocks stay taken, a shrink leaving them
+// whole; and its use, inside the reserve and out, as facts report it and as Alloc can reach it.
 func TestPoolIsFirstFit(t *testing.T) {
 	seeds.Run(t, 1, 50, func(seed uint64) {
 		r := NewRand(seed)
@@ -21,12 +21,15 @@ func TestPoolIsFirstFit(t *testing.T) {
 		}
 		mem[regions-1] = mem[regions-1][:5*BlockSize]
 		p := NewPool(mem, 0)
+		const reserved = 3
+		p.Reserve(reserved*BlockSize - 1)
 		taken := make([]bool, len(p.blocks))
 		var live []IOBuf
-		refused := 0
+		held := map[IOBuf]bool{}
+		refused, refusedReserved := 0, false
 		for step := range 400 {
 			largest, run, used := 0, 0, 0
-			for s, x := range taken {
+			for s, x := range taken[:len(taken)-reserved] {
 				if s%perRegion == 0 {
 					run = 0
 				}
@@ -35,13 +38,38 @@ func TestPoolIsFirstFit(t *testing.T) {
 				}
 				largest = max(largest, run)
 			}
-			if u := p.Use(); u.Live != len(live) || u.LargestFree != largest*BlockSize || u.Refused != refused || u.Used != used*BlockSize || u.Bytes != len(taken)*BlockSize {
-				t.Fatalf("step %d: use %+v; %d live, largest free run %d blocks, %d refused, %d blocks used", step, u, len(live), largest, refused, used)
+			outside, inside := used, 0
+			for _, x := range taken[len(taken)-reserved:] {
+				if x {
+					inside++
+				}
+			}
+			used += inside
+			if u := p.Use(); u.Live != len(live) || u.LargestFree != largest*BlockSize || u.Refused != refused || u.Used != used*BlockSize || u.Bytes != len(taken)*BlockSize ||
+				u.Reserve != reserved*BlockSize || u.ReserveUsed != inside*BlockSize || u.RefusedReserved != refusedReserved {
+				t.Fatalf("step %d: use %+v; %d live, largest free run %d blocks, %d refused, the last reserved %v, %d blocks used, %d in the reserve", step, u, len(live), largest, refused, refusedReserved, used, inside)
+			}
+			if p.Used() != outside*BlockSize || p.Available() != (len(taken)-reserved-outside)*BlockSize {
+				t.Fatalf("step %d: used %d, available %d; %d of %d blocks outside the reserve used", step, p.Used(), p.Available(), outside, len(taken)-reserved)
+			}
+			if len(live) > 0 && r.Chance(1, 8) {
+				b := live[r.Below(uint64(len(live)))]
+				if r.Chance(1, 10) {
+					p.Quarantine(b)
+					held[b] = true
+				}
+				run := int(p.blocks[b.Slot].run)
+				keep := 1 + int(r.Below(uint64(run)))
+				p.Shrink(b, keep*BlockSize-int(r.Below(BlockSize)))
+				for j := keep; j < run && !held[b]; j++ {
+					taken[int(b.Slot)+j] = false
+				}
+				continue
 			}
 			if len(live) > 0 && r.Chance(1, 2) {
 				i := int(r.Below(uint64(len(live))))
 				b := live[i]
-				if r.Chance(1, 40) {
+				if held[b] || r.Chance(1, 40) {
 					p.Quarantine(b)
 				} else {
 					for j := range p.blocks[b.Slot].run {
@@ -55,9 +83,13 @@ func TestPoolIsFirstFit(t *testing.T) {
 				live = append(live[:i], live[i+1:]...)
 				continue
 			}
-			want := 1 + int(r.Below(4))
+			want, end := 1+int(r.Below(4)), len(taken)-reserved
+			alloc, reserve := p.Alloc, false
+			if r.Chance(1, 4) {
+				alloc, end, reserve = p.AllocReserved, len(taken), true
+			}
 			expect := -1
-			for s := 0; s+want <= len(taken) && expect < 0; s++ {
+			for s := 0; s+want <= end && expect < 0; s++ {
 				ok := s/perRegion == (s+want-1)/perRegion
 				for j := s; j < s+want && ok; j++ {
 					ok = !taken[j]
@@ -66,12 +98,12 @@ func TestPoolIsFirstFit(t *testing.T) {
 					expect = s
 				}
 			}
-			b, err := p.Alloc(want * BlockSize)
+			b, err := alloc(want * BlockSize)
 			if expect < 0 {
 				if err == nil {
 					t.Fatalf("step %d: allocated slot %d where first fit finds no run of %d", step, b.Slot, want)
 				}
-				refused++
+				refused, refusedReserved = refused+1, reserve
 				continue
 			}
 			if err != nil || int(b.Slot) != expect {

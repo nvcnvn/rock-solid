@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math/bits"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
@@ -136,6 +137,23 @@ func recoveryHead(n int) int {
 	return (recordsAt + n*resendRecordSize + core.BlockSize - 1) / core.BlockSize
 }
 
+// recoveryFetches is how many fetches a recovery read has in flight at most.
+const recoveryFetches = 4
+
+// errImageTooLarge fails a recovery read whose image no message could carry.
+var errImageTooLarge = errors.New("chunkstore: a recovery image past core.MaxMsgData")
+
+// RecoveryReserve is what the loop of a store with settings cfg keeps of its pool for recovery
+// (core.Pool.Reserve), which the store lets one recovery read at a time take: what that read holds
+// at once at most, so the writes it holds back, however many, never starve it. That is its image,
+// at most core.MaxMsgData as a message carries it, whatever its head's resend records; its
+// fetches' data, a chunk's blocks at most; recoveryFetches record headers, each a block and a
+// reread as long as a record; and a one-block image per empty chunk the replica recovers at once.
+func RecoveryReserve(cfg Config) int {
+	record := int(min(cfg.Log.MaxRecordBytes, disklog.MaxSegmentBytes)) &^ (core.BlockSize - 1)
+	return core.MaxMsgData + core.ChunkSize + recoveryFetches*(core.BlockSize+record) + maxRecoveries*core.BlockSize
+}
+
 // recoveryRecords is the count of resend records recovery buffer buf gives.
 func recoveryRecords(buf []byte) int { return int(binary.LittleEndian.Uint32(buf[16*blockWords:])) }
 
@@ -198,8 +216,8 @@ func recoveryBlocks(pool core.BufPool, buf core.IOBuf) int {
 // recoverItems builds a recovery write's items: unless it relays, a write of each run of the blocks
 // its buffer carries and a punch of each run of holes, and then the entry that ends it. At the
 // primary the blocks a gated write of the interval ordered before it covers are left out first,
-// and the buffer that remains, for the members, is kept in o.buf: its head, with the source's
-// resend records and session table version, even when no block is left.
+// and the buffer, cut in place to what remains, is kept in o.buf for the members: its head, with
+// the source's resend records and session table version, even when no block is left.
 func (s *Store) recoverItems(ctx *core.Context, o *op) error {
 	pool, c := s.chunks[o.chunk].pool, s.chunks[o.chunk].id
 	var m blockMap
@@ -268,30 +286,24 @@ func (s *Store) recoverItems(ctx *core.Context, o *op) error {
 	if !o.req.Gated || src == nil {
 		return nil
 	}
-	n := m.data.count()
-	buf, err := ctx.Pool.Alloc((head + n) * core.BlockSize)
-	if err != nil {
-		return err
-	}
-	dst := ctx.Pool.Bytes(buf)
-	if src != nil {
-		copy(dst[:head*core.BlockSize], src)
-	}
-	m.putMaps(dst)
+	m.putMaps(src)
 	k := head
 	m.data.runs(func(first, n uint16) {
 		for b := first; b < first+n; b++ {
-			copy(dst[k*core.BlockSize:], at(b))
+			copy(src[k*core.BlockSize:], at(b))
 			k++
 		}
 	})
-	o.buf = buf
+	ctx.Pool.Shrink(o.req.Buf, k*core.BlockSize)
+	o.buf, o.req.Buf = o.req.Buf, core.NoBuf
 	return nil
 }
 
 // recoveryRead starts read op oi of the chunk's live image as a recovery buffer: the map of its
-// written blocks and holes, then the written blocks' bytes, fetched into place. A store holding no
-// session table yet reads none: it cannot name the fences its copy's records rest on.
+// written blocks and holes, then the written blocks' bytes, fetched into place recoveryFetches at a
+// time. The first such read while no other holds it takes the pool's reserve, for its image and
+// fetches; the others take only ordinary room. A store holding no session table yet reads none: it
+// cannot name the fences its copy's records rest on.
 func (s *Store) recoveryRead(ctx *core.Context, oi int32) error {
 	o := &s.ops[oi]
 	if s.fence.Next == 0 {
@@ -312,7 +324,16 @@ func (s *Store) recoveryRead(ctx *core.Context, oi int32) error {
 	}
 	s.recs = s.ix.appendResendRecords(s.recs[:0], o.req.Pool, o.req.Chunk, s.rexts)
 	n := len(s.recs) / resendRecordSize
-	buf, err := ctx.Pool.Alloc((recoveryHead(n) + m.data.count()) * core.BlockSize)
+	size := (recoveryHead(n) + m.data.count()) * core.BlockSize
+	if size > core.MaxMsgData {
+		return errImageTooLarge
+	}
+	o.reserve = !slices.ContainsFunc(s.ops, func(x op) bool { return x.kind == opRead && x.reserve })
+	alloc := ctx.Pool.Alloc
+	if o.reserve {
+		alloc = ctx.Pool.AllocReserved
+	}
+	buf, err := alloc(size)
 	if err != nil {
 		return err
 	}
@@ -324,12 +345,12 @@ func (s *Store) recoveryRead(ctx *core.Context, oi int32) error {
 	copy(b[recordsAt:], s.recs)
 	o.buf = buf
 	for _, e := range s.rexts {
-		if e.LBA == 0 {
-			continue
+		if e.LBA != 0 {
+			s.queueFetch(oi, e.First, e.Count, e, 0)
 		}
-		if err := s.startFetch(ctx, oi, e.First, e.Count, e, 0); err != nil {
-			return err
-		}
+	}
+	for range recoveryFetches {
+		s.nextFetch(ctx, oi)
 	}
 	return nil
 }

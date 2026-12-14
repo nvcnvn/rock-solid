@@ -68,7 +68,9 @@ type Facts struct {
 // (loop.ErrBatchStarved) since the loop started; and the connections its driver closed for
 // no_buffer while each link's closes came within the hour of each other, the newest's age and the
 // pool run its frame waited for; and on a disk's loop, the most its log's recovery holds of the
-// pool at once, which a restart refuses to start without.
+// pool at once, which a restart refuses to start without, and the chunk recovery reserve the pool
+// holds, counted in its bytes, the bytes of it in use, and whether the last allocation refused was a
+// recovery's, which may take the reserve.
 type Loop struct {
 	Loop           uint32    `json:"loop"`
 	PoolBytes      uint64    `json:"pool_bytes"`
@@ -84,6 +86,9 @@ type Loop struct {
 	NoBufferUs     core.Tick `json:"last_no_buffer_age_us"`
 	NoBufferRun    uint64    `json:"last_no_buffer_run_bytes"`
 	RecoveryBytes  uint64    `json:"pool_recovery_bytes,omitempty"`
+	ReserveBytes   uint64    `json:"pool_reserve_bytes,omitempty"`
+	ReserveUsed    uint64    `json:"pool_reserve_used_bytes,omitempty"`
+	RefusedReserve bool      `json:"pool_last_refused_reserve,omitempty"`
 }
 
 // AppendLoop appends to dst loop's facts, its pool p's use, when p reports one.
@@ -93,7 +98,8 @@ func AppendLoop(dst []Loop, loop uint32, p core.BufPool) []Loop {
 		return dst
 	}
 	u := r.Use()
-	return append(dst, Loop{Loop: loop, PoolBytes: uint64(u.Bytes), Used: uint64(u.Used), Live: uint64(u.Live), LargestFree: uint64(u.LargestFree), Refused: uint64(u.Refused)})
+	return append(dst, Loop{Loop: loop, PoolBytes: uint64(u.Bytes), Used: uint64(u.Used), Live: uint64(u.Live), LargestFree: uint64(u.LargestFree), Refused: uint64(u.Refused),
+		ReserveBytes: uint64(u.Reserve), ReserveUsed: uint64(u.ReserveUsed), RefusedReserve: u.RefusedReserved})
 }
 
 // Starved reports a loop whose driver closed a link for no_buffer twice, the last within age, for
@@ -102,15 +108,28 @@ func (l *Loop) Starved(age core.Tick) bool {
 	return l.NoBuffer >= 2 && l.NoBufferUs < age && l.LargestFree < l.NoBufferRun
 }
 
-// Full reports a pool past nine tenths used, at which a large frame or batch buffer may already
-// find no run to fit in.
-func (l *Loop) Full() bool { return l.PoolBytes > 0 && l.Used*10 > l.PoolBytes*9 }
+// Full reports a pool past nine tenths used outside its reserve, at which a large frame or batch
+// buffer may already find no run to fit in.
+func (l *Loop) Full() bool {
+	size := l.PoolBytes - l.ReserveBytes
+	return size > 0 && (l.Used-l.ReserveUsed)*10 > size*9
+}
 
 // Text is the pool's use as status and explain print it.
 func (l *Loop) Text() string {
 	mib := func(b uint64) float64 { return float64(b) / (1 << 20) }
 	t := fmt.Sprintf("buffer pool %.1f of %.1f MiB used in %d buffers, largest free run %d KiB, %d allocations refused since it started",
-		mib(l.Used), mib(l.PoolBytes), l.Live, l.LargestFree>>10, l.Refused)
+		mib(l.Used-l.ReserveUsed), mib(l.PoolBytes-l.ReserveBytes), l.Live, l.LargestFree>>10, l.Refused)
+	if l.ReserveBytes > 0 {
+		last := ""
+		switch {
+		case l.Refused > 0 && l.RefusedReserve:
+			last = ", the last a recovery's, which may take the reserve"
+		case l.Refused > 0:
+			last = ", the last outside the reserve"
+		}
+		t += fmt.Sprintf("%s; recovery reserve %.1f of %.1f MiB used", last, mib(l.ReserveUsed), mib(l.ReserveBytes))
+	}
 	if l.RecoveryBytes > 0 {
 		t += fmt.Sprintf(", its disk's recovery taking up to %.1f MiB of it", mib(l.RecoveryBytes))
 	}

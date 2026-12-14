@@ -538,9 +538,10 @@ func (r *Replica) GrantsAsOf(epoch uint64) bool {
 	return true
 }
 
-// recoverEmpty orders a recovery write of an image with every block a hole, which needs no source.
+// recoverEmpty orders a recovery write of an image with every block a hole, which needs no source,
+// its block from the pool's reserve too (RecoveryReserve).
 func (r *Replica) recoverEmpty(ctx *core.Context, t *recoverChunk, rc recovery, out *ReplicaOutput) {
-	buf, err := ctx.Pool.Alloc(core.BlockSize)
+	buf, err := ctx.Pool.AllocReserved(core.BlockSize)
 	if err != nil {
 		t.wait, r.waits = true, true
 		return
