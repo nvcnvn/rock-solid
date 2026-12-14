@@ -361,3 +361,15 @@ func TestADisksFactsNameItsLostPGsPastACheckpoint(t *testing.T) {
 		t.Fatalf("past a checkpoint: lost LSN %d, floor %+v; want PGs 1.0 and 1.1 still lost", d.d.st.LostLSN(), fl)
 	}
 }
+
+// Each DownState the detector gives names its own cause in the leader's facts.
+func TestDownCauseNamesEachCause(t *testing.T) {
+	for want, st := range map[string]chunkstore.DownState{
+		"silent": {}, "stalled": {Stalled: true}, "failed": {Failed: true},
+		"full": {Failed: true, Full: true}, "inherited": {Failed: true, Inherited: true},
+	} {
+		if got := downCause(st); got != want {
+			t.Errorf("downCause(%+v) = %q, want %q", st, got, want)
+		}
+	}
+}

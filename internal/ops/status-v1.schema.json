@@ -629,6 +629,14 @@
           "slow_kept": {
             "type": "boolean"
           },
+          "stall_age_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stall_io_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "state": {
             "minimum": 0,
             "type": "integer"

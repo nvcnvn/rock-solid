@@ -111,17 +111,20 @@ What it shows:
 
 A disk is *failing*, and `status` says so, while any of these holds: its NVMe critical warning is set
 (other than temperature alone), its media errors grew in the last day, its store counted an I/O or
-checksum error in the last hour, or the cluster marked it stalled or slow recently. Reading SMART needs
-`CAP_SYS_ADMIN`; `explain disk` says when a read failed and why. A failing disk raises an alert and a
-recommended [drain](disks.md#drain-and-remove-a-disk), never an automatic one. `status`'s **coming up**
-also warns a year ahead of a disk reaching its rated wear at its current writes per day.
+checksum error in the last hour, or within the last 10 minutes (`flap_window`) the cluster found it
+failed or slow; `status` says which and why. Reading SMART needs `CAP_SYS_ADMIN`; `explain disk` says when a
+read failed and why. A failing disk raises an alert and a recommended
+[drain](disks.md#drain-and-remove-a-disk), never an automatic one. `status`'s **coming up** also warns a
+year ahead of a disk reaching its rated wear at its current writes per day.
 
-*Stalled* means an I/O on the disk took over 1 s (`member_timeout`): the cluster marks the disk down at
-once, and up again once its I/O has been quick for a minute; *recently* means within `flap_window`, 10
-minutes. A slow virtual or network disk (a VM image on a shared drive, a cloud volume past its burst
-credits) can stall under one burst of writes, on every node at once, and `status` then reads DEGRADED with
-each disk failing for the next 10 minutes. That is a disk too slow for the load, not one dying: drain only
-a disk that keeps being marked while the others are not.
+*Stalled* means an I/O on the disk has not finished after 1 s (`member_timeout`). The cluster marks the
+disk down at once, so the writes waiting on it go on without it, and `explain disk` gives the cause as
+`stalled`; its `heard` line keeps the last stall's time and how old the I/O was. The disk comes back at its
+next normal heartbeat, about a second later, and is not failing: that is what a slow virtual or network
+disk (a VM image on a shared drive, a cloud volume past its burst credits) does under a burst of writes,
+often on every node at once. A second stall within 10 minutes that most of the pool's other disks did not
+share, or one lasting 5 s, makes it failing, with cause `failed`, and it then stays down until its I/O has
+been quick for a minute; drain such a disk.
 
 A block that fails its checksum or its read is fetched from another copy whenever anything reads it, and
 rewritten on the disk. Each disk's scrub reads every block it holds once a week, so rot in data nobody

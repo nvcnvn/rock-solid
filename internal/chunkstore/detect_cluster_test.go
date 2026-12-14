@@ -89,7 +89,7 @@ func newDClusterOnDisks(t *testing.T, seed uint64, set sim.Settings, real bool, 
 		}
 		now := d.s.Node(uint32(len(d.reps) + 1)).Context().Now
 		for id := range d.unstalled {
-			if stalled, _ := d.det.Marked(id, now); stalled {
+			if w := d.det.watch(id); w != nil && w.stalledSeen && now-w.stalledAt <= FlapWindow {
 				return fmt.Errorf("disk %d marked stalled", id)
 			}
 		}
@@ -364,7 +364,7 @@ func TestAHungMemberIsMarkedDownOnItsPrimarysReport(t *testing.T) {
 	if !probed || d.downAt[member] == 0 || d.downAt[member]-from > 2*MemberTimeoutAfter+100_000 {
 		t.Fatalf("hung member %d: probed %v, marked down %d after the write", member, probed, d.downAt[member]-from)
 	}
-	if stalled, _ := d.det.Marked(member, d.s.Node(uint32(len(d.reps)+1)).Context().Now); !stalled {
+	if w := d.det.watch(member); w == nil || !w.stalledSeen {
 		t.Fatalf("hung member %d marked down but not as stalled", member)
 	}
 	d.run(sec)

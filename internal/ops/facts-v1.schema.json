@@ -1027,6 +1027,10 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "failed_in_flap_window": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
               "flaps": {
                 "minimum": 0,
                 "type": "integer"
@@ -1070,6 +1074,14 @@
               },
               "slow_kept": {
                 "type": "boolean"
+              },
+              "stall_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "stall_io_us": {
+                "minimum": 0,
+                "type": "integer"
               },
               "stalled_in_flap_window": {
                 "type": "boolean"

@@ -658,11 +658,16 @@ type LeaderDisk struct {
 	HeardAgeUs core.Tick `json:"heard_age_us"`
 	DownAgeUs  core.Tick `json:"down_age_us"`
 	Flaps      uint32    `json:"flaps"`
-	// Stalled and Slow are set while the detector marked the disk stalled or slow within flap_window.
-	Stalled bool `json:"stalled_in_flap_window"`
-	Slow    bool `json:"slow_in_flap_window"`
+	// Stalled and Slow are set while the detector found the disk stalled or judged it slow within flap_window,
+	// and Failed says why it found it failed within flap_window, "" if it did not. StallAgeUs is the age of its
+	// last stall and StallIOUs how old its oldest I/O was then, both 0 if it never stalled.
+	Stalled    bool      `json:"stalled_in_flap_window"`
+	Slow       bool      `json:"slow_in_flap_window"`
+	Failed     string    `json:"failed_in_flap_window,omitempty" name:"no"`
+	StallAgeUs core.Tick `json:"stall_age_us,omitempty"`
+	StallIOUs  core.Tick `json:"stall_io_us,omitempty"`
 	// Cause, Damped, Normal and NormalAgeUs say why a down disk is held down and what its rejoin waits on:
-	// "failed" (a stall, a failed log or fail-slow), "full" (its heartbeats say its log is full), "silent" (no heartbeat or probe answer) or "inherited"
+	// "failed" (a stall again or past node_down_after, a failed log or fail-slow), "stalled" (a first short stall within flap_window), "full" (its heartbeats say its log is full), "silent" (no heartbeat or probe answer) or "inherited"
 	// (down before this leader took over, held as failed), whether flap damping holds it, and how long its heartbeats have been normal, which the waits count from.
 	Cause       string    `json:"cause,omitempty" name:"no"`
 	Damped      bool      `json:"damped,omitempty"`

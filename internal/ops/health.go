@@ -195,7 +195,7 @@ type DiskStatus struct {
 	// ClassDrain is why the disk drains with no operator's drain: its class is not that of a pool
 	// whose members the committed table has on it, so placement moves them off.
 	ClassDrain string `json:"class_drain" name:"no"`
-	// Cause is why the leader holds a down disk down, "failed" (a stall, a failed log or fail-slow), "full" (its log is full), "silent"
+	// Cause is why the leader holds a down disk down, "failed" (a stall found failed, a failed log or fail-slow), "stalled" (a stall not yet found failed), "full" (its log is full), "silent"
 	// (no heartbeat or probe answer) or "inherited" (down before this leader took over, held as failed), "" while
 	// no leader that holds the disk down was read. Damped, Normal, NormalAgeUs, Needed and Refilled are what the disk's rejoin waits on, and SlowKept, as LeaderDisk says.
 	Cause       string    `json:"cause" name:"no"`
@@ -205,6 +205,9 @@ type DiskStatus struct {
 	Needed      bool      `json:"needed_by_pg"`
 	Refilled    bool      `json:"refilled_elsewhere"`
 	SlowKept    bool      `json:"slow_kept"`
+	// StallAgeUs and StallIOUs are the age of the disk's last stall and of its oldest I/O then, as LeaderDisk says.
+	StallAgeUs core.Tick `json:"stall_age_us,omitempty"`
+	StallIOUs  core.Tick `json:"stall_io_us,omitempty"`
 	// Maintenance and Hold are an operator's mark and hold the disk record holds, each with its time left.
 	Maintenance       bool      `json:"maintenance"`
 	MaintenanceLeftUs core.Tick `json:"maintenance_left_us"`
@@ -611,7 +614,7 @@ func (v *view) disks() []DiskStatus {
 			for i, l := range v.leader.Disks {
 				if l.Disk == d.Disk {
 					ld = &v.leader.Disks[i]
-					s.HeardAgeUs, s.Flaps, s.SlowKept = l.HeardAgeUs, l.Flaps, l.SlowKept
+					s.HeardAgeUs, s.Flaps, s.SlowKept, s.StallAgeUs, s.StallIOUs = l.HeardAgeUs, l.Flaps, l.SlowKept, l.StallAgeUs, l.StallIOUs
 					if l.Mark == "down" {
 						s.DownAgeUs = l.DownAgeUs
 						s.Cause, s.Damped, s.Normal, s.NormalAgeUs, s.Needed, s.Refilled = l.Cause, l.Damped, l.Normal, l.NormalAgeUs, l.Needed, l.Refilled

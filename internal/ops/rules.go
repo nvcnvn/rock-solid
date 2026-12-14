@@ -123,8 +123,8 @@ func Failing(h *DiskHealth, l *LeaderDisk) string {
 		return fmt.Sprintf("an I/O error %s ago", time.Duration(h.IOErrorAgeUs)*time.Microsecond)
 	case h.ChecksumErrors > 0 && h.ChecksumErrorAgeUs < errorWindow:
 		return fmt.Sprintf("a checksum failure %s ago", time.Duration(h.ChecksumErrorAgeUs)*time.Microsecond)
-	case l != nil && l.Stalled:
-		return "marked stalled within flap_window"
+	case l != nil && l.Failed != "":
+		return "found failed within flap_window: " + l.Failed
 	case l != nil && l.Slow:
 		return "marked slow within flap_window"
 	}

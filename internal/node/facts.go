@@ -426,6 +426,8 @@ func downCause(st chunkstore.DownState) string {
 		return "inherited"
 	case st.Failed:
 		return "failed"
+	case st.Stalled:
+		return "stalled"
 	}
 	return "silent"
 }
@@ -484,7 +486,11 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 					ld.Needed, ld.Refilled = stopped, stopped && !unrefilled
 				}
 			}
-			ld.Stalled, ld.Slow = det.Marked(d.ID, now)
+			st := det.Stalls(d.ID, now)
+			ld.Stalled, ld.Slow, ld.Failed = st.Stalled, st.Slow, st.Failed
+			if st.At != 0 {
+				ld.StallAgeUs, ld.StallIOUs = now-min(st.At, now), st.IO
+			}
 			ld.SlowKept = slices.Contains(det.Slow(), d.ID)
 			l.Disks = append(l.Disks, ld)
 		})

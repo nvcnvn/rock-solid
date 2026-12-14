@@ -228,12 +228,13 @@ func TestAMemberTimeoutReportIsAnsweredByAProbe(t *testing.T) {
 		oldest core.Tick
 		failed bool
 		down   bool
+		held   bool
 	}{
-		{"probe fails", true, logOf(2), 0, true, true},
-		{"a write 1.2 s old", true, logOf(2), 1_200_000, false, true},
-		{"another log", true, 0x99, 0, false, true},
-		{"no answer", false, 0, 0, false, true},
-		{"healthy", true, logOf(2), 900_000, false, false},
+		{"probe fails", true, logOf(2), 0, true, true, true},
+		{"a write 1.2 s old", true, logOf(2), 1_200_000, false, true, false},
+		{"another log", true, 0x99, 0, false, true, true},
+		{"no answer", false, 0, 0, false, true, false},
+		{"healthy", true, logOf(2), 900_000, false, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newDetector(t, 3, rep3Pool, sec)
@@ -255,7 +256,7 @@ func TestAMemberTimeoutReportIsAnsweredByAProbe(t *testing.T) {
 			if c.down {
 				h.wantDown(2, at)
 				h.beats(at+sec, at+sec)
-				if down, _ := h.down(2); down != c.answer {
+				if down, _ := h.down(2); down != c.held {
 					t.Fatalf("at %d, after a normal heartbeat: disk 2 down %v", h.ctx.Now, down)
 				}
 			} else {
@@ -309,19 +310,19 @@ func TestANewLeaderKeepsTheRecordedMarks(t *testing.T) {
 	}
 }
 
-// A heartbeat naming a disk whose oldest unfinished I/O passed member_timeout, or whose log failed, marks it down at once, even when that leaves a PG below min_live; it rejoins only once a whole slow_disk_window passes normal.
+// A heartbeat naming a disk whose oldest unfinished I/O passed node_down_after, or whose log failed, marks it down at once as failed, even when that leaves a PG below min_live; it rejoins only once a whole slow_disk_window passes normal.
 func TestAStalledOrFailedDiskIsMarkedDownFromItsHeartbeat(t *testing.T) {
 	for _, failed := range []bool{false, true} {
 		h := newDetector(t, 3, rep3Pool, sec)
 		h.beats(sec, 2*sec)
 		h.beat(2*sec+10, 1, 0, false)
-		h.beat(3*sec, 1, MemberTimeoutAfter, failed)
+		h.beat(3*sec, 1, NodeDownAfter, failed)
 		h.wantDown(1, 3*sec)
 		if st, sl := h.d.Marked(1, 3*sec+FlapWindow); !st || sl {
-			t.Fatalf("marked stalled %v, slow %v within flap_window", st, sl)
+			t.Fatalf("marked failed %v, slow %v within flap_window", st, sl)
 		}
 		if st, _ := h.d.Marked(1, 3*sec+FlapWindow+1); st {
-			t.Fatal("still marked stalled past flap_window")
+			t.Fatal("still marked failed past flap_window")
 		}
 		h.publish()
 		h.beats(3*sec+1, 53*sec+1)
@@ -405,17 +406,69 @@ func TestAFullDiskIsMarkedDownAndHeldWhileFull(t *testing.T) {
 	h.wantUp(1)
 }
 
-// A probe or heartbeat of a disk marked stalled restarts its normal window.
+// A probe or heartbeat of a disk marked failed restarts its normal window.
 func TestAStallWhileDownRestartsTheWindow(t *testing.T) {
 	h := newDetector(t, 3, rep3Pool, sec)
 	h.beats(sec, 2*sec)
 	h.beat(3*sec, 1, MemberTimeoutAfter, false)
-	h.beats(4*sec, 62*sec)
-	h.beat(62*sec+1, 1, MemberTimeoutAfter, false)
-	h.beats(63*sec, 122*sec)
-	h.wantDown(1, 3*sec)
-	h.beats(123*sec, 123*sec)
+	h.beats(4*sec, 4*sec)
+	h.beat(5*sec, 1, MemberTimeoutAfter, false)
+	h.beats(6*sec, 64*sec)
+	h.beat(64*sec+1, 1, MemberTimeoutAfter, false)
+	h.beats(65*sec, 124*sec)
+	h.wantDown(1, 5*sec)
+	h.beats(125*sec, 125*sec)
 	h.wantUp(1)
+}
+
+// One I/O of a slow disk past member_timeout marks the disk down at once, since a hung disk
+// looks the same then, but it rejoins at its next normal heartbeat and is not found failed: on
+// slow drives (a VM image, a cloud volume, an HDD under a burst) one long write marked every disk
+// failing for flap_window (#197). A stall again within flap_window, or one that lasts
+// node_down_after, finds it failed, held down for slow_disk_window.
+func TestOneStallIsNotAFailure(t *testing.T) {
+	h := newDetector(t, 3, rep3Pool, sec)
+	h.beats(sec, 2*sec)
+	h.beat(3*sec, 1, MemberTimeoutAfter+200_000, false)
+	h.wantDown(1, 3*sec)
+	h.beat(3*sec+500_000, 1, MemberTimeoutAfter+700_000, false)
+	h.publish()
+	h.beats(4*sec, 4*sec)
+	h.wantUp(1)
+	if failed, slow := h.d.Marked(1, 4*sec); failed || slow {
+		t.Fatalf("a disk that stalled once is found failed %v, slow %v", failed, slow)
+	}
+	h.publish()
+
+	h.beats(5*sec, 90*sec)
+	h.beat(91*sec, 1, MemberTimeoutAfter, false)
+	h.wantDown(1, 91*sec)
+	h.beats(92*sec, 92*sec)
+	if st := h.d.Stalls(1, 92*sec); st.Failed != FailedAgain || st.At != 91*sec || st.IO != MemberTimeoutAfter {
+		t.Fatalf("a disk that stalled twice within flap_window, alone, is %+v", st)
+	}
+	h.beats(93*sec, 92*sec+SlowDiskWindow-sec)
+	h.wantDown(1, 91*sec)
+	h.beats(92*sec+SlowDiskWindow, 92*sec+SlowDiskWindow)
+	h.wantUp(1)
+
+	h = newDetector(t, 3, rep3Pool, sec)
+	h.beats(sec, 2*sec)
+	for age := MemberTimeoutAfter; age < NodeDownAfter; age += sec {
+		h.beats(2*sec+age, 2*sec+age, 1)
+		h.beat(2*sec+age, 1, age, false)
+		if failed, _ := h.d.Marked(1, h.ctx.Now); failed {
+			t.Fatalf("a disk stalled for %d found failed before node_down_after", age)
+		}
+	}
+	h.wantDown(1, 3*sec)
+	h.beats(2*sec+NodeDownAfter, 2*sec+NodeDownAfter, 1)
+	h.beat(2*sec+NodeDownAfter, 1, NodeDownAfter, false)
+	if st := h.d.Stalls(1, h.ctx.Now); st.Failed != FailedLong {
+		t.Fatalf("a disk stalled for node_down_after is %+v", st)
+	}
+	h.beats(3*sec+NodeDownAfter, 3*sec+NodeDownAfter)
+	h.wantDown(1, 3*sec)
 }
 
 // A disk marked down flap_count times within flap_window stays down until its heartbeats have been normal for a whole flap_window, from the mark that held it; never refilled meanwhile in rep3 or rep2, but refilled once down for refill_after.
@@ -684,13 +737,19 @@ func TestDownSaysWhyADiskIsHeldAndFromWhenItIsNormal(t *testing.T) {
 	h = newDetector(t, 3, rep3Pool, sec)
 	h.beats(sec, 2*sec)
 	h.beat(3*sec, 1, MemberTimeoutAfter, false)
-	if st, _ := h.d.Down(1); st != (DownState{Failed: true}) {
-		t.Fatalf("a stalled disk is %+v, want held down as failed, not normal", st)
+	if st, _ := h.d.Down(1); st != (DownState{Stalled: true}) {
+		t.Fatalf("a disk stalled once is %+v, want held down as stalled, not normal", st)
 	}
 	h.publish()
 	h.beats(3*sec+1, 3*sec+1)
-	if st, _ := h.d.Down(1); st != (DownState{Failed: true, Normal: true, NormalFrom: 3*sec + 1}) {
-		t.Fatalf("a stalled disk with a normal heartbeat at %d is %+v", 3*sec+1, st)
+	h.beat(3*sec+2, 1, MemberTimeoutAfter, false)
+	if st, _ := h.d.Down(1); st != (DownState{Stalled: true}) {
+		t.Fatalf("a disk stalled twice, not yet weighed, is %+v, want held down as stalled, not normal", st)
+	}
+	h.publish()
+	h.beats(3*sec+3, 3*sec+3)
+	if st, _ := h.d.Down(1); st != (DownState{Failed: true, Normal: true, NormalFrom: 3*sec + 3}) {
+		t.Fatalf("a stalled disk with a normal heartbeat at %d is %+v", 3*sec+3, st)
 	}
 	h.beat(4*sec, 1, MemberTimeoutAfter, false)
 	if st, _ := h.d.Down(1); st != (DownState{Failed: true}) {
@@ -698,7 +757,8 @@ func TestDownSaysWhyADiskIsHeldAndFromWhenItIsNormal(t *testing.T) {
 	}
 }
 
-func TestAnInheritedDownDiskIsSeenToFailOnceItStalls(t *testing.T) {
+// A disk inherited down takes the cause of the first stall the new leader sees: stalled for a short one, failed for a failed log.
+func TestAnInheritedDownDiskTakesTheCauseOfItsNextStall(t *testing.T) {
 	h := newDetector(t, 3, rep3Pool, sec)
 	h.beats(sec, 2*sec)
 	h.beat(3*sec, 1, MemberTimeoutAfter, false)
@@ -708,8 +768,12 @@ func TestAnInheritedDownDiskIsSeenToFailOnceItStalls(t *testing.T) {
 		t.Fatalf("Down(1) = %+v, want Inherited", st)
 	}
 	h.beat(21*sec, 1, MemberTimeoutAfter, false)
-	if st, _ := h.d.Down(1); st.Inherited || !st.Failed {
-		t.Fatalf("after a stall it saw, Down(1) = %+v, want Failed and not Inherited", st)
+	if st, _ := h.d.Down(1); st != (DownState{Stalled: true}) {
+		t.Fatalf("after a stall it saw, Down(1) = %+v, want Stalled and not Inherited", st)
+	}
+	h.beat(22*sec, 1, 0, true)
+	if st, _ := h.d.Down(1); st != (DownState{Failed: true}) {
+		t.Fatalf("after a failed log, Down(1) = %+v, want Failed", st)
 	}
 }
 

@@ -477,7 +477,11 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			b.WriteString(d.rejoinText())
 		}
 		if d.HeardAgeUs != 0 || d.Mark == "up" {
-			b.WriteString(fmt.Sprintf("heard    %s, %d marks within flap_window\n", ago(int64(d.HeardAgeUs)), d.Flaps))
+			b.WriteString(fmt.Sprintf("heard    %s, %d marks within flap_window", ago(int64(d.HeardAgeUs)), d.Flaps))
+			if d.StallAgeUs != 0 {
+				b.WriteString(fmt.Sprintf("; last stalled %s, its oldest I/O %s old", ago(int64(d.StallAgeUs)), time.Duration(d.StallIOUs)*time.Microsecond))
+			}
+			b.WriteString("\n")
 		}
 		if d.Drain || d.ClassDrain != "" {
 			b.WriteString(strings.TrimSuffix("drain    under way: "+d.ClassDrain, ": ") + "\n")
@@ -880,8 +884,8 @@ func (d *DiskStatus) storeFull() bool { return d.Error == disklog.ErrNoSpace.Err
 
 // rejoinText is the cause and rejoin lines of explain disk for a down disk: why the leader's
 // detector holds it down, and what its return waits on. The wait is the longer of flap_window
-// when flap damping holds it and slow_disk_window when it was stalled, failed or slow, counted
-// from the first of the heartbeats that have been normal since; a silent disk waits for the next.
+// when flap damping holds it and slow_disk_window when it failed or was slow, counted from the
+// first of the heartbeats that have been normal since; a silent or once-stalled disk waits for the next.
 func (d *DiskStatus) rejoinText() string {
 	var cause string
 	switch d.Cause {
@@ -889,8 +893,10 @@ func (d *DiskStatus) rejoinText() string {
 		cause = "silent: no heartbeat for node_down_after, or no answer to a probe"
 	case "full":
 		cause = "its log is full: no room for a peering decision even in the reserve segment lent to decisions; held down while its heartbeats say full"
+	case "stalled":
+		cause = "stalled once: its oldest I/O passed member_timeout, or a probe showed it so; a first stall within flap_window is not counted as failing"
 	case "failed":
-		cause = "stalled, its log failed or it was slow: its oldest I/O passed member_timeout, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window"
+		cause = "failed: it stalled again within flap_window or past node_down_after, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window"
 		if d.storeFull() {
 			cause = "its log is full: its store stopped with no free segment left and nothing its cleaner could free (see cleaner)"
 		}
@@ -912,7 +918,7 @@ func (d *DiskStatus) rejoinText() string {
 	switch {
 	case d.Damped:
 		wait, window = time.Duration(chunkstore.FlapWindow)*time.Microsecond, "flap_window"
-	case d.Cause != "silent":
+	case d.Cause != "silent" && d.Cause != "stalled":
 		wait, window = time.Duration(chunkstore.SlowDiskWindow)*time.Microsecond, "slow_disk_window"
 	}
 	rejoin := "at its next normal heartbeat"
