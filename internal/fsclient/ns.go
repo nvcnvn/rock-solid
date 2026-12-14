@@ -462,8 +462,17 @@ func (m *Machine) setattr(o *op, out *Output) {
 			return
 		}
 		a := shown(n)
+		var valid timeout
+		if a.Mode&meta.ModeType == meta.ModeFile {
+			// The kernel takes this mtime without dropping pages (fuse_do_setattr), which may predate
+			// another node's commit: shown 1 ns short with no timeout, the next fetch's mtime differs
+			// and drops them, so the lock's next holder reads that commit.
+			a.Mtime--
+			n.size, n.mtime = a.Size, a.Mtime
+		} else {
+			_, valid = m.timeouts(ino, a.Mode)
+		}
 		fa := fuseAttr(ino, &a)
-		_, valid := m.timeouts(ino, a.Mode)
 		out.Replies = fuseproto.AppendAttr(out.Replies, o.req.Unique, valid.sec, valid.nsec, &fa)
 		m.end(o, out)
 	}

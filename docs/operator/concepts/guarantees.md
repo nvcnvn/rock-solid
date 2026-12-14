@@ -54,11 +54,8 @@ line is linked; this page says what to expect.
   modification time, and serves the bytes it cached before the lock. A counter kept in a file and raised
   under `fcntl` loses increments so. Have every process that writes the file hold a write lock of the whole
   file while it writes, of the same kind the readers take (`flock` and `fcntl` locks never conflict); that
-  includes `truncate`, `fallocate`, `copy_file_range` and opening with `O_TRUNC`. No mount option turns it
-  off. ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
-- **A `chmod`, `chown`, `touch` or same-size `truncate` on the reader's node can hide an earlier holder's
-  writes from the next read under the lock,** even when it is made under the lock, until a fix lands
-  ([issue #184](https://github.com/nvcnvn/rock-solid/issues/184)).
+  includes `truncate`, `chmod`, `chown`, `touch`, `fallocate`, `copy_file_range` and opening with
+  `O_TRUNC`. No mount option turns it off. ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
 - **Quotas are checked against a sum up to 5 s old** on each node, so writers on several nodes can
   overshoot a PVC's size by a few seconds' writes.
 - **Rolling upgrades only between builds that keep the wire:** daemons of two builds talk only while

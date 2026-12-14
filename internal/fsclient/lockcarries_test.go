@@ -183,12 +183,57 @@ func TestAWriterHoldingTheWholeFilesLockLetsALockedReadSeeTheCommit(t *testing.T
 }
 
 // A truncate of the file to its own size by another process of the holder's node, after another
-// node's commit, hides that commit from the lock's next holder, whether it comes between the grant
-// and the read or under the truncating process's own whole-file lock before the grant: the kernel
-// takes the SETATTR answer's new mtime without dropping pages (fuse_do_setattr, dir.c, drops them
-// only at a size change), so the holder's GETATTR shows no change. chmod, chown and utimes take
-// the same kernel path.
+// node's commit, leaves that commit to the lock's next holder, whether it comes after the grant,
+// before it, or under the truncating process's own whole-file lock before it: the kernel takes a
+// SETATTR answer's mtime without dropping pages (fuse_do_setattr, dir.c, drops them only at a size
+// change), so the answer must not show the mtime the holder's GETATTR then shows. chmod, chown and
+// utimes take the same kernel path.
 func TestASetattrAfterACommitLeavesItToTheLocksNextHolder(t *testing.T) {
+	for _, when := range []string{"after the grant", "before the grant", "under its own lock before the grant"} {
+		h, k, ino := pagedFile(t, 1)
+		r, c := k.Process(1), k.Process(2)
+		r.Open("f", 2)
+		c.Open("f", 2)
+		h.kernel(k, -1)
+		r.Read(0, 8)
+		h.kernel(k, -1)
+		copy(h.data[ino], words(8, 0, 8))
+		a := h.attr(ino)
+		a.Mtime++
+		h.setAttr(ino, a)
+		locked := when == "under its own lock before the grant"
+		if locked {
+			c.Lock(true)
+			h.kernel(k, -1)
+		}
+		if when != "after the grant" {
+			c.Truncate(sim.PageSize)
+			h.kernel(k, -1)
+		}
+		if locked {
+			c.Lock(false)
+			h.kernel(k, -1)
+		}
+		r.Lock(true)
+		h.kernel(k, -1)
+		if when == "after the grant" {
+			c.Truncate(sim.PageSize)
+			h.kernel(k, -1)
+		}
+		r.Read(0, 8)
+		h.kernel(k, -1)
+		if want := words(8, 0, 8); !bytes.Equal(r.Data, want) {
+			t.Errorf("truncate %s: the read under the lock returned %x, not the counter %x the other node committed before the grant", when, r.Data, want)
+		}
+	}
+}
+
+// A same-size truncate after the grant whose SETATTR answer lands while the holder's read has its
+// GETATTR out hides the other node's commit when it runs under no lock: the kernel discards the
+// GETATTR's answer, sent before the SETATTR answer moved attr_version, and the read goes on with
+// its old page, as with a write outside the lock. Under a whole-file write lock of its own the
+// truncate waits for the holder, and the read sees the commit.
+func TestASetattrBesideTheLockedReadsGetattrHidesTheCommitOutsideTheLock(t *testing.T) {
 	for _, locked := range []bool{false, true} {
 		h, k, ino := pagedFile(t, 1)
 		r, c := k.Process(1), k.Process(2)
@@ -201,25 +246,33 @@ func TestASetattrAfterACommitLeavesItToTheLocksNextHolder(t *testing.T) {
 		a := h.attr(ino)
 		a.Mtime++
 		h.setAttr(ino, a)
+		r.Lock(true)
+		h.kernel(k, -1)
+		r.Read(0, 8)
+		getattr, ok := k.Read()
+		if !ok {
+			t.Fatal("no GETATTR sent")
+		}
 		if locked {
 			c.Lock(true)
 			h.kernel(k, -1)
-			c.Truncate(sim.PageSize)
-			h.kernel(k, -1)
-			c.Lock(false)
-			h.kernel(k, -1)
-			r.Lock(true)
+			h.frame(k, getattr)
 			h.kernel(k, -1)
 		} else {
-			r.Lock(true)
+			c.Truncate(sim.PageSize)
+			setattr, _ := k.Read()
+			h.frame(k, setattr)
+			h.frame(k, getattr)
+			h.kernel(k, -1)
+		}
+		if fresh := bytes.Equal(r.Data, words(8, 0, 8)); fresh != locked {
+			t.Errorf("truncate locked %v: the read under the lock returned %x, the commit %v", locked, r.Data, fresh)
+		}
+		if locked {
+			r.Lock(false)
 			h.kernel(k, -1)
 			c.Truncate(sim.PageSize)
 			h.kernel(k, -1)
-		}
-		r.Read(0, 8)
-		h.kernel(k, -1)
-		if want := words(8, 0, 8); !bytes.Equal(r.Data, want) {
-			t.Skipf("issue #184: truncate under the lock %v: the read under the lock returned %x, not the counter %x the other node committed before the grant", locked, r.Data, want)
 		}
 	}
 }

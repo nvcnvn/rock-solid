@@ -557,8 +557,8 @@ func TestSetattrChangesModeAndTimes(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, _ := h.create(meta.RootInode, "f")
 	u := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode | fuseproto.AttrMtime, Mode: 0o600, Mtime: 3}})
-	if _, _, a, err := fuseproto.DecodeAttrOut(h.ok(u)); err != nil || a.Mode != uint32(meta.ModeFile|0o600) || a.Mtime != 3 {
-		t.Fatalf("setattr answered %+v %v", a, err)
+	if sec, nsec, a, err := fuseproto.DecodeAttrOut(h.ok(u)); err != nil || a.Mode != uint32(meta.ModeFile|0o600) || a.Mtime != 2 || a.MtimeNsec != 999_999_999 || sec != 0 || nsec != 0 {
+		t.Fatalf("setattr answered %+v for %d s %d ns, %v; want mtime 1 ns short of the one stored, with no timeout", a, sec, nsec, err)
 	}
 	if a := h.attr(ino); a.Mode != meta.ModeFile|0o600 || a.Mtime != 3e9 {
 		t.Fatalf("setattr stored %+v", a)
