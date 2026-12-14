@@ -20,6 +20,7 @@ Start with the first post; the others can be read in any order.
 | 11 | [Runtime in Go](11-runtime-in-go.md) | The sans-IO core, drivers, one event loop per core and zero allocations per operation |
 | 12 | [Testing for trust](12-testing-for-trust.md) | Deterministic simulation, conformance to model-checked specs, crash oracles and fuzzing |
 | 13 | [Caught before it shipped](13-caught-before-it-shipped.md) | What a TLA+ model is, planted bugs, case files of bugs the models and seeds found, trace conformance and what it all costs |
+| 14 | [A race in Linux FUSE, found by a simulated kernel](14-a-fuse-race-found-by-simulation.md) | How the simulated kernel and the seeded mount runs found a write-through race in `fs/fuse`, replaying and tracing it, the real-kernel reproduction and the LKML thread |
 
 Terms are explained in each post as they come up; [docs/glossary.md](../docs/glossary.md) collects them in one place.
 
