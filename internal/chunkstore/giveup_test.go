@@ -315,6 +315,9 @@ func TestACopyBelowAKeptVersionIsNotStranded(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.tick(5_000_000)
+	if rp, got := r.read(x); rp.Status != StatusOK || len(got) == 0 || got[0] != 0 {
+		t.Fatalf("X, given up, reads %+v, %d bytes, not zeros", rp, len(got))
+	}
 }
 
 // Each give-up bug planted in the control plane's check breaks invOnlyLost in the seeded give-up run, at the first of
