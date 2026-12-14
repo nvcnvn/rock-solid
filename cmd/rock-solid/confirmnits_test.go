@@ -11,9 +11,9 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// pg give-up's confirm says what this run drops: a give-up drops the unfound chunks the primary's
+// pg give-up's confirm says what this run reverts: a give-up reverts the unfound chunks the primary's
 // report names, at most chunkstore.MaxReportUnfound, and the rest stay unfound for another give-up,
-// so with more unfound it must not say every one of them is dropped.
+// so with more unfound it must not say every one of them goes back.
 func TestGiveUpConfirmSaysWhatThisRunDrops(t *testing.T) {
 	total := uint32(chunkstore.MaxReportUnfound + 36)
 	send := func(_ adminConfig, a *meta.Admin) (meta.AdminAnswer, error) {
@@ -21,8 +21,8 @@ func TestGiveUpConfirmSaysWhatThisRunDrops(t *testing.T) {
 	}
 	var out bytes.Buffer
 	adminWith(send, []string{"pg", "give-up", "1", "3", "-ctl", "1=127.0.0.1:1"}, strings.NewReader("n\n"), &out, &out)
-	if strings.Contains(out.String(), fmt.Sprintf("the %d chunks its primary reports unfound are dropped", total)) {
-		t.Errorf("it says all %d unfound chunks are dropped, but one give-up drops at most %d:\n%s", total, chunkstore.MaxReportUnfound, out.String())
+	if strings.Contains(out.String(), fmt.Sprintf("the %d chunks its primary reports unfound go back", total)) {
+		t.Errorf("it says all %d unfound chunks go back, but one give-up reverts at most %d:\n%s", total, chunkstore.MaxReportUnfound, out.String())
 	}
 }
 

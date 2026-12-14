@@ -347,7 +347,7 @@ func (h *harness) take() {
 			switch {
 			case h.bytes == nil:
 			case ch.drop:
-				if r.Err == nil {
+				if _, kept := h.s.ix.Chunk(testPool, ch.c); r.Err == nil && !kept {
 					delete(h.bytes.chunks, ch.c)
 					h.dirty[ch.c] = true
 				}
@@ -845,7 +845,7 @@ func (h *harness) punch(c core.ChunkID, off, n uint32, epoch uint64) uint64 {
 func (h *harness) drop(c core.ChunkID, interval uint32) uint64 {
 	id := h.id()
 	h.send(id, change{c: c, drop: true})
-	h.s.Drop(&h.ctx, id, testPool, c, interval, &h.out)
+	h.s.Revert(&h.ctx, id, testPool, c, interval, &h.out)
 	h.take()
 	return id
 }

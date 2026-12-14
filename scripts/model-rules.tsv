@@ -281,3 +281,4 @@ voldel/neg-pass-before-own-ack	chunkstore.passBeforeOwnAck	TestASweepStartsOnceT
 voldel/neg-stray-landed	chunkstore.strayLanded	TestAListedVolumesWriteIsRefusedAndItsPunchOrdered
 voldel/neg-up-disks-only	chunkstore.upMembersOnly	TestADiskMarkedDownIsNotSweptPastItsChunks
 voldel/neg-write-after-deleting	chunkstore.writeAfterDeleting	TestPlantedListingBugsLeaveAChunk
+epoch/neg-revert-non-whole	chunkstore.revertNonWhole	TestRevertNonWholeKeepsATornVersion

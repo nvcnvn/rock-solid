@@ -145,9 +145,10 @@ func RecoveredEntry(pool core.PoolID, chunk core.ChunkID, version uint64, interv
 	return Entry{Kind: EntryRecovered, Pool: pool, Chunk: chunk, Version: version, Interval: interval}
 }
 
-// DroppedEntry drops a chunk whole, its entry, listing and every map, for an operator's give-up of a PG's interval.
-func DroppedEntry(pool core.PoolID, chunk core.ChunkID, interval uint32) Entry {
-	return Entry{Kind: EntryDropped, Pool: pool, Chunk: chunk, Interval: interval}
+// DroppedEntry reverts a chunk to version, its listing cleared, for an operator's give-up of a PG's intervals up to
+// interval; version 0 drops it whole, its entry, listing and every map.
+func DroppedEntry(pool core.PoolID, chunk core.ChunkID, version uint64, interval uint32) Entry {
+	return Entry{Kind: EntryDropped, Pool: pool, Chunk: chunk, Version: version, Interval: interval}
 }
 
 // ResendEntry is one entry of a resend table a recovery write logged under version recovery copies:
@@ -233,7 +234,7 @@ func (e *Entry) ofKind() Entry {
 	case EntryRecovered:
 		return RecoveredEntry(e.Pool, e.Chunk, e.Version, e.Interval)
 	case EntryDropped:
-		return DroppedEntry(e.Pool, e.Chunk, e.Interval)
+		return DroppedEntry(e.Pool, e.Chunk, e.Version, e.Interval)
 	case EntryDecision:
 		return Entry{Kind: e.Kind, Pool: e.Pool, Owner: e.Owner, Length: e.Length, Interval: e.Interval}
 	case EntryWriter, EntryResend:

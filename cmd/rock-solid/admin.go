@@ -162,16 +162,16 @@ func printFailure(stderr io.Writer, err error) {
 // unfound is the chunks its PG's primary reports unfound in the interval it gives up.
 func printLoss(stdout io.Writer, a *meta.Admin, unfound uint32) {
 	if a.Op == meta.AdminLost {
-		_, _ = fmt.Fprintf(stdout, "disk %d is declared lost for good: the cluster refuses its log from then on, and a chunk only it held stays unfound until pg give-up drops it\n", a.Disk)
+		_, _ = fmt.Fprintf(stdout, "disk %d is declared lost for good: the cluster refuses its log from then on, and a chunk only it held stays unfound until pg give-up reverts it\n", a.Disk)
 		return
 	}
 	_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d is given up: ", a.Pool, a.PG, a.Interval)
 	switch {
 	case unfound > chunkstore.MaxReportUnfound:
-		_, _ = fmt.Fprintf(stdout, "its primary reports %d chunks unfound: the %d its report names are dropped, and what they held is gone; the other %d stay unfound for another give-up\n", unfound, chunkstore.MaxReportUnfound, unfound-chunkstore.MaxReportUnfound)
+		_, _ = fmt.Fprintf(stdout, "its primary reports %d chunks unfound: the %d its report names go back to the newest version a member left holds whole, or are dropped where none does; the other %d stay unfound for another give-up\n", unfound, chunkstore.MaxReportUnfound, unfound-chunkstore.MaxReportUnfound)
 		return
 	case unfound > 0:
-		_, _ = fmt.Fprintf(stdout, "the %d chunks its primary reports unfound are dropped, and what they held is gone\n", unfound)
+		_, _ = fmt.Fprintf(stdout, "the %d chunks its primary reports unfound go back to the newest version a member left holds whole, or are dropped where none does\n", unfound)
 		return
 	}
 	_, _ = fmt.Fprintln(stdout, "its primary reports no chunk unfound, so if the interval never activated every chunk is kept as the members left hold it, and a write only the lost disks held is gone")
@@ -201,14 +201,17 @@ func printDone(stdout io.Writer, a *meta.Admin, an *meta.AdminAnswer) {
 		g := an.GiveUp
 		switch {
 		case g.All && g.Drop:
-			_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d given up, every chunk dropped\n", a.Pool, a.PG, g.Interval)
+			_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d given up, every chunk reverted\n", a.Pool, a.PG, g.Interval)
 		case g.All:
 			_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d given up, every chunk kept as its members hold it\n", a.Pool, a.PG, g.Interval)
 		default:
-			_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d given up, %d chunks dropped\n", a.Pool, a.PG, g.Interval, len(g.Chunks))
+			_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d given up, %d chunks reverted\n", a.Pool, a.PG, g.Interval, len(g.Chunks))
 		}
 		for _, c := range g.Chunks {
-			_, _ = fmt.Fprintf(stdout, "chunk %d/%#x/%d dropped\n", c.Volume, c.Inode, c.Index)
+			_, _ = fmt.Fprintf(stdout, "chunk %d/%#x/%d reverted\n", c.Volume, c.Inode, c.Index)
+		}
+		if g.Drop {
+			_, _ = fmt.Fprintf(stdout, "a reverted chunk keeps the newest version a member left holds whole, or is dropped where none does: explain pg %d.%d after the next peering shows any still unfound\n", a.Pool, a.PG)
 		}
 		if n := len(g.Chunks); !g.All && int(an.Unfound) > n {
 			_, _ = fmt.Fprintf(stdout, "%d more chunks stay unfound: give up again\n", int(an.Unfound)-n)

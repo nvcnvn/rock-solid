@@ -2,9 +2,11 @@ package chunkstore
 
 import (
 	"errors"
+	"math"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
 var (
@@ -140,7 +142,7 @@ func (r *Replica) dropGivenUp(ctx *core.Context) {
 		if d := &r.drops[i]; d.id == 0 {
 			r.peerID++
 			d.id = dropBit | r.peerID
-			r.st.Drop(ctx, d.id, d.pg.Pool, d.chunk, d.interval, &r.sout)
+			r.st.Revert(ctx, d.id, d.pg.Pool, d.chunk, d.interval, &r.sout)
 		}
 	}
 }
@@ -166,4 +168,51 @@ func (r *Replica) dropped(rp Reply) {
 // dropping reports whether a chunk of pg waits for its drop, before which this disk answers no peering of pg.
 func (r *Replica) dropping(pg core.PGID) bool {
 	return slices.ContainsFunc(r.drops, func(d giveUpDrop) bool { return d.pg == pg })
+}
+
+// Revert logs that chunk c, of a PG whose intervals up to interval an operator gave up, goes back to the newest version
+// the disk holds whole, as it reports it to peering, its listing cleared, and answers id once that is durable. A chunk
+// whose last recovery was logged above that version holds no version whole, since the blocks the recovery copied go
+// with it, so it is dropped whole, its entry and every map. Its gated writes and punches above the version kept are
+// dropped first; while one of its writes or punches waits to be ordered or has records neither durable nor failed, or
+// a member's waits to be mapped, it answers ErrUnresolved, changing nothing.
+func (s *Store) Revert(ctx *core.Context, id uint64, pool core.PoolID, c core.ChunkID, interval uint32, out *Output) {
+	err := s.unavailable()
+	if err == nil && (interval == 0 || Reserved(pool)) {
+		err = ErrRange
+	}
+	var keep uint64
+	if err == nil {
+		keep = s.newestWhole(pool, c)
+		if ch, _ := s.ix.Chunk(pool, c); keep < ch.Recovered {
+			keep = 0
+		}
+		if _, err = s.settle(ctx, pool, c, keep, true, out); err == nil {
+			if ci, ok := s.chunkOf[PoolChunk{pool, c}]; ok && len(s.chunks[ci].pending) > 0 {
+				err = ErrUnresolved
+			}
+		}
+	}
+	if err != nil {
+		out.Replies = append(out.Replies, Reply{ID: id, Err: err})
+		return
+	}
+	oi := s.newOp(opPersist, Request{ID: id})
+	s.ops[oi].items = append(s.ops[oi].items, item{entry: disklog.DroppedEntry(pool, c, keep, interval)})
+	s.submitPersist(ctx, oi, out)
+}
+
+// revert applies give-up entry e, unless the chunk holds or lists anything later than e's interval: its listing
+// cleared and the resend entries above the version e keeps forgotten, or, for version 0, the chunk dropped whole.
+func (x *Index) revert(e *disklog.Entry) {
+	if ch, ok := x.Chunk(e.Pool, e.Chunk); ch.after(e.Interval) {
+	} else if e.Version == 0 || !ok {
+		x.drop(e.Pool, e.Chunk)
+		x.forget(e.Pool, e.Chunk, 0, math.MaxUint32)
+	} else {
+		ch.Listed, ch.ListedIn = 0, 0
+		x.putChunk(e.Pool, e.Chunk, ch)
+		x.forget(e.Pool, e.Chunk, e.Version, math.MaxUint32)
+	}
+	x.dropCopies(e.Pool, e.Chunk)
 }

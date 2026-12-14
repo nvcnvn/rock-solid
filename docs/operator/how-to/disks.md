@@ -74,8 +74,9 @@ under a new ID.
 ## Give up chunks no disk holds
 
 **When:** `status` reads UNAVAILABLE with unfound chunks or a PG `Blocked`, and every disk that could hold
-them is lost for good. This loses data: what the dropped chunks held is gone, and the files they belong
-to must be restored from your own backups.
+them is lost for good. This loses data: each chunk goes back to the newest version a disk left holds
+whole, so the writes after it are gone, and a chunk no disk holds is emptied. Restore the files they
+belong to from your own backups if those writes matter.
 
 1. `rock-solid explain pg 1.3` names the chunks and the disks that might still hold them. Bring any of
    those disks back first if you can.
@@ -86,7 +87,7 @@ to must be restored from your own backups.
     ```
 
     It names the PG's interval and how many chunks its primary reports unfound, and asks you to confirm
-    (`-yes` skips it). It prints each chunk it dropped, by volume, inode and index, and says when more stay unfound: run it
+    (`-yes` skips it). It prints each chunk it reverted, by volume, inode and index, and says when more stay unfound: run it
     again for those.
 
 3. **Check:** `explain pg 1.3` no longer lists unfound chunks, and `status` no longer reads UNAVAILABLE

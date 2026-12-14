@@ -138,8 +138,8 @@ func TestAVersionInDoubtSurvivesACheckpointPastItsMark(t *testing.T) {
 // X is acknowledged on every member. Y, three records long, reaches every member, but no member's acknowledgement reaches
 // the primary, so its client hears nothing. The third member crashes with only Y's first record durable, its block rotted:
 // its replay holds Y in doubt over X. The primary's own last record of Y rots, and Z reaches the second member alone, as
-// the primary's own write of it fails; the primary crashes, its replay holding Y in doubt over X and Y's first records in
-// part. The next peering keeps Y, which every member holds whole, in doubt or under Z, and lists every member: the chunk is
+// the primary's own write of it fails; the primary crashes, its replay holding Y in doubt over X and leaving Y's first records
+// unmapped. The next peering keeps Y, which every member holds whole, in doubt or under Z, and lists every member: the chunk is
 // unfound. The primary lists Y, of which it holds only part, as Y's primary, and holds X whole: property 19 counts it as
 // the source of every acknowledged write.
 func TestAPrimaryHoldingItsOwnVersionInPartIsTheAcknowledgedWritesSource(t *testing.T) {
@@ -188,8 +188,8 @@ func TestAPrimaryHoldingItsOwnVersionInPartIsTheAcknowledgedWritesSource(t *test
 		c.s.Restart(uint32(dn))
 	}
 	r.tick(10_000_000)
-	if l := c.listed(pn, ch); l.Whole != x || l.Version != y || l.Listed != y {
-		t.Fatalf("primary %+v: the shape needs it listing Y, holding X whole and Y in part", l)
+	if l := c.listed(pn, ch); l.Whole != x || l.Version != x || l.Listed != y {
+		t.Fatalf("primary %+v: the shape needs it listing Y, holding X whole and Y's part unmapped", l)
 	}
 	if l, m := c.listed(bn, ch), c.listed(dn, ch); l.Whole <= y || l.Listed != y || m.Whole != x || m.Listed != y {
 		t.Fatalf("members %+v, %+v: the shape needs both listing Y, the second holding Z, the third X", l, m)

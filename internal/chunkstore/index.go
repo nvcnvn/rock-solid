@@ -370,11 +370,7 @@ func (x *Index) Apply(ev *disklog.Event) error {
 			x.recovered(e)
 			x.copied(e)
 		case disklog.EntryDropped:
-			if ch, _ := x.Chunk(e.Pool, e.Chunk); !ch.after(e.Interval) {
-				x.drop(e.Pool, e.Chunk)
-				x.forget(e.Pool, e.Chunk, 0, math.MaxUint32)
-			}
-			x.dropCopies(e.Pool, e.Chunk)
+			x.revert(e)
 		}
 	}
 	return nil

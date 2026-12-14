@@ -270,7 +270,7 @@ func TestGiveUpRunSeed6031ARemovedDisksCopyIsNotLost(t *testing.T) {
 // write to X that the primary B logs while C is cut off, is never acknowledged, but the peering of the interval that
 // refills D keeps it, so D and C, back, list X for it. B is declared lost: X is unfound, its acknowledged version still
 // whole on A outside the PG and on C under W, a version peering kept above it. A's copy strands nothing, and a give-up
-// that drops X loses only what the PG lost with W.
+// reverts X to its acknowledged version, which C holds whole.
 func TestACopyBelowAKeptVersionIsNotStranded(t *testing.T) {
 	t.Parallel()
 	r, x, v := refillRunOn(t, 2, 2, 5, nil, "", true)
@@ -314,9 +314,10 @@ func TestACopyBelowAKeptVersionIsNotStranded(t *testing.T) {
 	if err := r.giveUp(); err != nil {
 		t.Fatal(err)
 	}
+	r.recovery(true)
 	r.tick(5_000_000)
-	if rp, got := r.read(x); rp.Status != StatusOK || len(got) == 0 || got[0] != 0 {
-		t.Fatalf("X, given up, reads %+v, %d bytes, not zeros", rp, len(got))
+	if rp, got := r.read(x); rp.Status != StatusOK || len(got) == 0 || got[0] != 0x11 {
+		t.Fatalf("X, given up, reads %+v, %d bytes, not its acknowledged 0x11", rp, len(got))
 	}
 }
 
@@ -434,4 +435,136 @@ func giveUpRun(t *testing.T, seed uint64) (int, error) {
 		}
 	}
 	return gave, nil
+}
+
+// Regression (#187, seed 222 of TestMountsWriteBackUnderTheLeadersGrants): a rep2 PG acknowledges X on both members; its
+// primary a crashes holding part of Y, which member b holds whole. The next peering keeps Y and lists a, and b is lost
+// before recovery, so the refilled interval leaves Y unfound. The give-up keeps X, which a holds whole, on every block.
+func TestAGiveUpRevertsToTheNewestWholeCopy(t *testing.T) {
+	t.Parallel()
+	shaped := 0
+	for seed := uint64(1); seed <= revertSeeds; seed++ {
+		r, ch := tornListerGivenUp(t, seed, func(*rcluster) {}, 0)
+		if r == nil {
+			continue
+		}
+		shaped++
+		rp, got := r.readLen(ch, 128*core.BlockSize)
+		if rp.Status != StatusOK || !bytes.Equal(got, bytes.Repeat([]byte{0x11}, 128*core.BlockSize)) {
+			t.Fatalf("seed %d: after the give-up the chunk reads %+v, not X", seed, rp)
+		}
+	}
+	if shaped == 0 {
+		t.Fatal("no seed tore Y on the primary alone")
+	}
+}
+
+// With revertNonWhole the lister maps the part of Y it holds, which the give-up keeps, and on every seed the chunk reads no X.
+func TestRevertNonWholeKeepsATornVersion(t *testing.T) {
+	t.Parallel()
+	shaped := 0
+	for seed := uint64(1); seed <= revertSeeds; seed++ {
+		r, ch := tornListerGivenUp(t, seed, func(c *rcluster) { c.storePlants.revertNonWhole = true }, 0)
+		if r == nil {
+			continue
+		}
+		shaped++
+		if rp, got := r.readLen(ch, 128*core.BlockSize); rp.Status == StatusOK && bytes.Equal(got, bytes.Repeat([]byte{0x11}, 128*core.BlockSize)) {
+			t.Fatalf("seed %d: the chunk reads X whole", seed)
+		}
+	}
+	if shaped == 0 {
+		t.Fatal("no seed tore Y on the primary alone")
+	}
+}
+
+// loggedWhole reports whether s logged a version of ch above v whole: its last record is durable.
+func loggedWhole(s *Store, ch core.ChunkID, v uint64) bool {
+	ci, ok := s.chunkOf[PoolChunk{testPool, ch}]
+	return ok && slices.ContainsFunc(s.chunks[ci].pending, func(oi int32) bool {
+		o := &s.ops[oi]
+		return o.version > v && slices.ContainsFunc(o.items, func(it item) bool { return it.state == itemDurable && it.entry.Last })
+	})
+}
+
+// revertSeeds is the seeds the give-up revert tests run, each a minute of simulated time to refill a lost disk.
+const revertSeeds = 8
+
+// tornListerGivenUp builds #187's shape on a rep2 PG of 3 disks and gives the PG up: see
+// TestAGiveUpRevertsToTheNewestWholeCopy. The primary's disk runs slow so that the member logs Y whole first; a seed on
+// which the primary logs it whole anyway returns a nil run.
+func tornListerGivenUp(t *testing.T, seed uint64, plant func(*rcluster), restarts int) (*soleRun, core.ChunkID) {
+	t.Helper()
+	r := seededSoleRun(t, seed, 2, 3)
+	r.watch()
+	c := r.c
+	plant(c)
+	ch := chunkIn(pg0, 1, 0)
+	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, 128*core.BlockSize))
+	c.until(id)
+	x := c.reply(id).Version
+	c.settle()
+	ms := r.members()
+	a, b := ms[0].Disk, ms[1].Disk
+	pa, pb := c.node(a), c.node(b)
+	r.recovery(false)
+	c.s.Node(uint32(pa)).Disk(0).SetSlow(1000)
+	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, 128*core.BlockSize))
+	for c.listed(pb, ch).Whole <= x || !holdsInPart(c.reps[pa].Store(), ch, x) {
+		if loggedWhole(c.reps[pa].Store(), ch, x) || !c.step() {
+			return nil, ch
+		}
+	}
+	c.s.Crash(uint32(pa), func(int, int, core.LBA) bool { return false })
+	c.s.Node(uint32(pa)).Disk(0).SetSlow(1)
+	for !c.s.Node(uint32(pa)).Up() && c.step() {
+	}
+	r.recovery(false)
+	r.tick(5_000_000)
+	for i := 0; ; i++ {
+		if got := c.listed(pa, ch); got.ListedIn == 0 || got.Whole != x || restarts > 0 && got.Version != x {
+			t.Fatalf("seed %d, restart %d: the torn primary holds %+v, not X listed for Y", seed, i, got)
+		}
+		if i == restarts {
+			break
+		}
+		c.s.Crash(uint32(pa), func(int, int, core.LBA) bool { return false })
+		for !c.s.Node(uint32(pa)).Up() && c.step() {
+		}
+		r.recovery(false)
+		r.tick(5_000_000)
+	}
+	r.lose(b)
+	r.declare(t, b)
+	r.tick(DegradedRefillAfter + 5_000_000)
+	if rp, _ := r.read(ch); rp.Status == StatusOK {
+		t.Fatalf("seed %d: Y, held by lost disk %d alone, reads OK", seed, b)
+	}
+	r.recovery(true)
+	if err := r.giveUp(); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
+	r.tick(10_000_000)
+	return r, ch
+}
+
+// A lister restarted past the decision that lists it replays that decision over the part of Y it holds, which it never
+// maps: the give-up keeps X.
+func TestAListerRestartedPastItsDecisionRevertsToTheNewestWholeCopy(t *testing.T) {
+	t.Parallel()
+	shaped := 0
+	for seed := uint64(1); seed <= revertSeeds; seed++ {
+		r, ch := tornListerGivenUp(t, seed, func(*rcluster) {}, 1)
+		if r == nil {
+			continue
+		}
+		shaped++
+		rp, got := r.readLen(ch, 128*core.BlockSize)
+		if rp.Status != StatusOK || !bytes.Equal(got, bytes.Repeat([]byte{0x11}, 128*core.BlockSize)) {
+			t.Fatalf("seed %d: after the give-up the chunk reads %+v, not X", seed, rp)
+		}
+	}
+	if shaped == 0 {
+		t.Fatal("no seed tore Y on the primary alone")
+	}
 }

@@ -43,8 +43,8 @@ func TestDiskLostAndGiveUpAskFirst(t *testing.T) {
 		{name: "lost, -yes", args: "disk lost 4 -yes", code: 0, says: []string{"disk 4 is declared lost for good", "disk 4 declared lost"}, sent: []meta.AdminOp{meta.AdminLost}},
 		{name: "lost, no terminal", args: "disk lost 4", stdin: noTerminal, code: 1, says: []string{"no terminal to confirm on; run it with -yes"}},
 		{name: "give-up, no", args: "pg give-up 1 3", input: "n\n", code: 1,
-			says: []string{"PG 1.3 interval 7 is given up: the 2 chunks its primary reports unfound are dropped", "run it? [y/N] ", "rock-solid: not run"}, sent: []meta.AdminOp{meta.AdminPG}},
-		{name: "give-up, y", args: "pg give-up 1 3", input: "y\n", code: 0, says: []string{"PG 1.3 interval 7 given up, 0 chunks dropped"}, sent: []meta.AdminOp{meta.AdminPG, meta.AdminGiveUp}},
+			says: []string{"PG 1.3 interval 7 is given up: the 2 chunks its primary reports unfound go back to the newest version a member left holds whole", "run it? [y/N] ", "rock-solid: not run"}, sent: []meta.AdminOp{meta.AdminPG}},
+		{name: "give-up, y", args: "pg give-up 1 3", input: "y\n", code: 0, says: []string{"PG 1.3 interval 7 given up, 0 chunks reverted"}, sent: []meta.AdminOp{meta.AdminPG, meta.AdminGiveUp}},
 		{name: "give-up, no terminal", args: "pg give-up 1 3", stdin: noTerminal, code: 1, says: []string{"-yes"}, sent: []meta.AdminOp{meta.AdminPG}},
 		{name: "drain asks nothing", args: "disk drain 4", stdin: noTerminal, code: 0, says: []string{"disk 4 draining"}, sent: []meta.AdminOp{meta.AdminDrain}},
 	} {

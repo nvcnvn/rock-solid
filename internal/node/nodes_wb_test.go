@@ -71,8 +71,10 @@ type wbRun struct {
 	// mounted is set once the mount is ready, started once the files exist, quiet once the faults
 	// stop, after which no writer grows its file.
 	mounted, started, quiet bool
-	upd                     chunkstore.Update
-	rp                      chunkstore.Response
+	// gaveUp counts the give-ups the quiet time made, giveUpAt when it next looks for one.
+	gaveUp, giveUpAt int
+	upd              chunkstore.Update
+	rp               chunkstore.Response
 	// granted is the inode of each granted chunk write sent and not yet answered, by ID; failedAt when each inode's flushes failed; taken node 4's session
 	// and takenAt when it took each; sentBeats each heartbeat node 4 sent in its session, by
 	// request, and grantedUnder the sessions an answer to one of their heartbeats granted space.
@@ -731,12 +733,40 @@ func (w *wbRun) run() (wbCounts, error) {
 	}
 	w.until(3*meta.SessionLease, w.running)
 	w.quiet = true
-	w.until(wbQuiet, func() bool { return w.errnoErr != nil })
-	w.t.Logf("at %d: %+v, sizes %v", w.s.Time(), w.wbCounts, w.sizes)
+	w.until(wbQuiet, func() bool { w.giveUpUnfound(); return w.errnoErr != nil })
+	w.t.Logf("at %d: %+v, sizes %v, %d give-ups", w.s.Time(), w.wbCounts, w.sizes, w.gaveUp)
 	if err := w.inv.Check(); err != nil {
 		return w.wbCounts, err
 	}
 	return w.wbCounts, w.stuck()
+}
+
+// giveUpUnfound gives up, as an operator would, every interval whose primary reports chunks unfound once no candidate
+// is left, which the leader checks: a wipe can leave a chunk unfound for good though a member holds an acknowledged
+// version of it whole (#187), and the give-up keeps that version, so the run still reads every acknowledged write.
+func (w *wbRun) giveUpUnfound() {
+	if now := int(w.s.Time()); now >= w.giveUpAt {
+		w.giveUpAt = now + int(Interval)
+	} else {
+		return
+	}
+	l := w.nodesRun.leader()
+	if l < 0 {
+		return
+	}
+	c := w.vs[l].h.Control()
+	ctx := w.s.Node(uint32(l) + firstVoter).Context()
+	for _, p := range c.Table().Pools {
+		for i := range p.PGs {
+			pg := core.PGID{Pool: p.ID, Index: uint32(i)}
+			x := chunkstore.PGInterval{PG: pg, Interval: p.PGs[i].Interval}
+			if ld := c.Lead(pg); ld != nil && ld.Active && ld.Interval == x.Interval && len(ld.Chunks) > 0 && c.GiveUp(ctx.Now, pg, x.Interval) == nil {
+				if _, done := c.GivenUp(x); !done {
+					w.gaveUp++
+				}
+			}
+		}
+	}
 }
 
 // running reports whether no node of the run stands still: a pause drawn near the faults' end

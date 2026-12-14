@@ -282,11 +282,11 @@ func TestADropLeavesAChunkWithALaterIntervalAlone(t *testing.T) {
 			x := newIndex(t)
 			apply(t, x, record(100, disklog.WriteEntry(1, chunk(1), MakeVersion(1, 1), 0, 1)))
 			apply(t, x, record(200, tc.later...))
-			apply(t, x, record(300, disklog.DroppedEntry(1, chunk(1), 1)))
+			apply(t, x, record(300, disklog.DroppedEntry(1, chunk(1), 0, 1)))
 			if _, ok := x.Chunk(1, chunk(1)); !ok {
 				t.Fatal("a drop of interval 1 removed a chunk with something of interval 2")
 			}
-			apply(t, x, record(400, disklog.DroppedEntry(1, chunk(1), 2)))
+			apply(t, x, record(400, disklog.DroppedEntry(1, chunk(1), 0, 2)))
 			if _, ok := x.Chunk(1, chunk(1)); ok {
 				t.Fatal("a drop of interval 2 left the chunk")
 			}

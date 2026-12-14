@@ -159,9 +159,18 @@ func (s *Store) LoggedAbove(pool core.PoolID, c core.ChunkID) bool {
 // decision lists the chunk, whose persist dropped every version above the listed one, else its newest whole, as it
 // reported it to peering, so that it drops the part of a later version a crash or a failed write left.
 func (s *Store) Settled(pool core.PoolID, c core.ChunkID) uint64 {
+	if ch, _ := s.ix.Chunk(pool, c); ch.ListedIn != 0 && !s.plant.settleTorn {
+		return s.Newest(pool, c)
+	}
+	return s.newestWhole(pool, c)
+}
+
+// newestWhole is the newest version of chunk c of pool the store holds whole, with every one below it, as it reports it
+// to peering. With settleTorn it is the newest ordered.
+func (s *Store) newestWhole(pool core.PoolID, c core.ChunkID) uint64 {
 	ch, _ := s.ix.Chunk(pool, c)
 	ci, ok := s.chunkOf[PoolChunk{pool, c}]
-	if !ok || ch.ListedIn != 0 || s.plant.settleTorn {
+	if !ok || s.plant.settleTorn {
 		return s.Newest(pool, c)
 	}
 	whole, _ := s.gatedHeld(&s.chunks[ci], ch.Whole, 0)

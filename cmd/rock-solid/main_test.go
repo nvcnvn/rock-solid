@@ -211,14 +211,14 @@ func TestParseAdminTakesEachCommand(t *testing.T) {
 	}
 }
 
-// A give-up prints the interval it gave up and each chunk it dropped, or that it dropped none, and how many more stay unfound.
+// A give-up prints the interval it gave up and each chunk it reverted, or that it reverted none, and how many more stay unfound.
 func TestAGiveUpPrintsWhatItDropped(t *testing.T) {
 	a := meta.Admin{Op: meta.AdminGiveUp, Pool: 1, PG: 3}
 	two := []core.ChunkID{{Volume: 1, Index: 4}, {Volume: 1, Inode: 2, Index: 9}}
 	for g, want := range map[*meta.AdminAnswer]string{
 		{GiveUp: chunkstore.GiveUp{Interval: 5, All: true}, Unfound: 3}:                    "PG 1.3 interval 5 given up, every chunk kept as its members hold it\n",
-		{GiveUp: chunkstore.GiveUp{Interval: 6, Drop: true, Chunks: two}, Unfound: 2}:      "PG 1.3 interval 6 given up, 2 chunks dropped\nchunk 1/0x0/4 dropped\nchunk 1/0x2/9 dropped\n",
-		{GiveUp: chunkstore.GiveUp{Interval: 6, Drop: true, Chunks: two[:1]}, Unfound: 70}: "PG 1.3 interval 6 given up, 1 chunks dropped\nchunk 1/0x0/4 dropped\n69 more chunks stay unfound: give up again\n",
+		{GiveUp: chunkstore.GiveUp{Interval: 6, Drop: true, Chunks: two}, Unfound: 2}:      "PG 1.3 interval 6 given up, 2 chunks reverted\nchunk 1/0x0/4 reverted\nchunk 1/0x2/9 reverted\na reverted chunk keeps the newest version a member left holds whole, or is dropped where none does: explain pg 1.3 after the next peering shows any still unfound\n",
+		{GiveUp: chunkstore.GiveUp{Interval: 6, Drop: true, Chunks: two[:1]}, Unfound: 70}: "PG 1.3 interval 6 given up, 1 chunks reverted\nchunk 1/0x0/4 reverted\na reverted chunk keeps the newest version a member left holds whole, or is dropped where none does: explain pg 1.3 after the next peering shows any still unfound\n69 more chunks stay unfound: give up again\n",
 	} {
 		var out bytes.Buffer
 		printDone(&out, &a, g)

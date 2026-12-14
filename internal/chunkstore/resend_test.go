@@ -330,8 +330,8 @@ func TestAFailedRecoveryWriteLeavesNoCopies(t *testing.T) {
 
 // A disk's resend table names a version only while the disk holds it: a client write's entry
 // goes when a decision marker lists the chunk at a version below it, when the marker drops a
-// recovery that brought the chunk, along with every version of an earlier interval, and when a
-// give-up drops the chunk. A resend answered from the entry would acknowledge a version no disk
+// recovery that brought the chunk, along with every version of an earlier interval, when a
+// give-up drops the chunk, and when one reverts it, those above the version it keeps. A resend answered from the entry would acknowledge a version no disk
 // may hold, so it must find none and be ordered again.
 func TestAResendEntryGoesWithItsVersion(t *testing.T) {
 	c := chunk(1)
@@ -346,7 +346,7 @@ func TestAResendEntryGoesWithItsVersion(t *testing.T) {
 	}
 	t.Run("decision marker", func(t *testing.T) {
 		x := newIndex(t)
-		apply(t, x, record(1, writer(1<<32|1, 3), writer(1<<32|2, 4)))
+		apply(t, x, record(1, disklog.PunchEntry(1, c, 1<<32|1, 0, 1), writer(1<<32|1, 3), disklog.PunchEntry(1, c, 1<<32|2, 0, 1), writer(1<<32|2, 4)))
 		apply(t, x, record(2, disklog.MissingEntry(1, c, 1<<32|1, 2), disklog.DecisionEntry(1, 0, 1, 2)))
 		if got := resent(x, 4); got != 0 {
 			t.Fatalf("the dropped 1.2's request names %#x", got)
@@ -368,9 +368,21 @@ func TestAResendEntryGoesWithItsVersion(t *testing.T) {
 	t.Run("give-up", func(t *testing.T) {
 		x := newIndex(t)
 		apply(t, x, record(1, writer(1<<32|1, 3)))
-		apply(t, x, record(2, disklog.DroppedEntry(1, c, 1)))
+		apply(t, x, record(2, disklog.DroppedEntry(1, c, 0, 1)))
 		if got := resent(x, 3); got != 0 {
 			t.Fatalf("the dropped chunk's request names %#x", got)
+		}
+	})
+	t.Run("give-up revert", func(t *testing.T) {
+		x := newIndex(t)
+		apply(t, x, record(1, writer(1<<32|1, 3), writer(1<<32|2, 4)))
+		apply(t, x, record(2, disklog.MissingEntry(1, c, 1<<32|2, 1), disklog.DecisionEntry(1, 0, 1, 1)))
+		apply(t, x, record(3, disklog.DroppedEntry(1, c, 1<<32|1, 1)))
+		if got := resent(x, 4); got != 0 {
+			t.Fatalf("the reverted-away 1.2's request names %#x", got)
+		}
+		if got := resent(x, 3); got != 1<<32|1 {
+			t.Fatalf("the kept 1.1's request names %#x", got)
 		}
 	})
 }
@@ -529,7 +541,7 @@ func TestARecoveryTakesOnlyItsOwnChunksCopies(t *testing.T) {
 	if len(x.copies) != 1 {
 		t.Fatalf("chunk a's recovery left %d of b's copies, want 1", len(x.copies))
 	}
-	apply(t, x, record(3, disklog.DroppedEntry(1, b, 2)))
+	apply(t, x, record(3, disklog.DroppedEntry(1, b, 0, 2)))
 	if len(x.copies) != 0 {
 		t.Errorf("chunk b's drop left %d of its copies", len(x.copies))
 	}

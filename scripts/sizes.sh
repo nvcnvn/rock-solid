@@ -11,15 +11,15 @@ md_limit=61440
 go_limit=1000
 # path, then bytes for Markdown or lines for Go
 allowed='
-docs/glossary.md 84402
-internal/chunkstore/store.go 2582
+docs/glossary.md 84401
+internal/chunkstore/store.go 2563
 internal/chunkstore/replica.go 1825
 internal/disklog/groupcommit.go 1957
 internal/disklog/recovery.go 1204
 internal/meta/sessions_test.go 1423
 internal/loop/looptest/node_metas_test.go 1301
 internal/meta/ctlhost_test.go 1311
-internal/chunkstore/index.go 1132
+internal/chunkstore/index.go 1128
 internal/raftshard/host.go 1247
 internal/loop/looptest/round_test.go 1148
 internal/meta/members_test.go 1038

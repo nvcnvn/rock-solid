@@ -87,7 +87,7 @@ VARIABLES
     \* Control plane and tables
     tbl,      \* Seq([PG -> [iv, la, gu, sp]]): every committed table; sp: its pool's splits; gu: the PG's give-ups,
               \* each [k, cs, drop]: the interval it covers the PG's intervals up to, the
-              \* chunks it may lose, and whether members drop them
+              \* chunks it may lose, and whether members revert them
     ivs,      \* [PG -> Seq([mem: Seq(Disk), st: [Disk -> mark], lv: SUBSET Disk, ml: Nat])]:
               \* each interval's members, leaving members and min_live
     reqIv,    \* [PG -> Nat]: the interval whose primary asked for a new one
@@ -711,61 +711,6 @@ LeftGated(G, e, d) ==
                  IF Bug("SettleLeftEarly") THEN d \notin Mem(p, tbl[e][p].iv)
                  ELSE ~Bug("LeftNeverSettles") /\ ~Named(e, p, d)}
 
-\* A node adopts a newer table, possibly skipping some. Where a PG's interval
-\* changed under its primary, the primary holds its unordered client writes
-\* and re-peers; if the new interval kept it as primary since the one it
-\* served in, it goes on serving reads of committed versions and keeps its
-\* table of incarnations, which any other change of primary forgets. A node
-\* that adopts a table where it no longer leads a PG refuses the clients of the
-\* PG's versions it ordered; one that skips such tables and returns as primary
-\* still holds them for peering to settle. A member forgets the versions it
-\* failed in an interval once that interval is over. Its store drops the gated
-\* versions of each PG the table names its disk in no interval of (LeftGated),
-\* and every chunk a give-up the table records and its last did not drops: a
-\* node that skips the table that gave up still drops them, before it answers
-\* peering of any later interval.
-
-AdoptPr(n, p, e) ==
-    LET old == pr[n][p]
-        k == tbl[e][p].iv
-    IN IF k = IvAt(n, p) /\ ~((Bug("EditKeepsInterval") \/ Bug("StayKeepsInterval")) /\ old.iv = 0 /\ PrimNode(p, k) = n) THEN old
-       ELSE IF PrimNode(p, k) = n /\ (k > rsIv[n][p] \/ Bug("RestartSameInterval"))
-            THEN IF old.iv # 0 /\ (KeptPrimary(n, p, old.iv, k) \/ Bug("ServeAfterOtherPrimary"))
-                 THEN [NoPr EXCEPT !.iv = k, !.srv = old.srv, !.since = old.since]
-                 ELSE [NoPr EXCEPT !.iv = k, !.since = k]
-            ELSE NoPr
-
-Adopt(n, e) ==
-    /\ Running(n)
-    /\ e \in ep[n] + 1..Len(tbl)
-    /\ ep' = [ep EXCEPT ![n] = e]
-    /\ pr' = [pr EXCEPT ![n] = [p \in PG |-> AdoptPr(n, p, e)]]
-    /\ known' = [known EXCEPT ![n] = [p \in PG |->
-          IF AdoptPr(n, p, e).iv # 0 /\ AdoptPr(n, p, e).since = pr[n][p].since THEN known[n][p] ELSE 0]]
-    /\ pin' = [pin EXCEPT ![n] =
-          {IF tbl[e][ChunkPG[Writes[x.w].c]].iv = IvAt(n, ChunkPG[Writes[x.w].c])
-           THEN x
-           ELSE [x EXCEPT !.hold = IF @ # 0 THEN @ ELSE IvAt(n, ChunkPG[Writes[x.w].c])] :
-             x \in {y \in pin[n] : LET p == ChunkPG[Writes[y.w].c]
-                                   IN tbl[e][p].iv = IvAt(n, p) \/ AdoptPr(n, p, e).iv # 0}}]
-    /\ pend' = {r \in pend : r.n # n \/ AdoptPr(n, ChunkPG[r.c], e).iv # 0 \/ Bug("NoDemote")}
-    /\ refd' = {r \in refd : r.n # n \/ AdoptPr(n, ChunkPG[r.c], e).iv # 0}
-    /\ LET d == ddisk[n]
-           Demoted == {[c |-> r.c, v |-> r.v] : r \in (pend \ pend') \cup (refd \ refd')}
-           G == gat[d] \cup {g \in Demoted : ~Bug("MapOnDemote")}
-           W == UNION {g.cs : g \in {h \in UNION {tbl[e][p].gu \ tbl[ep[n]][p].gu : p \in PG} : h.drop}}
-       IN /\ gat' = [gat EXCEPT ![d] = {g \in G \ LeftGated(G, e, d) : g.c \notin W}]
-          /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ \cup LeftGated(G, e, d) : g.c \notin W}]
-          /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> IF c \in W THEN {} ELSE @[c]]]
-          /\ rcv' = [rcv EXCEPT ![d] = [c \in Chunk |-> IF c \in W THEN NoRcv ELSE @[c]]]
-          /\ miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF c \in W THEN NoMiss ELSE @[c]]]
-          /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c \notin W}]
-          /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c \notin W}]
-          /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c \notin W}]
-    /\ failed' = [failed EXCEPT ![ddisk[n]] = {f \in @ : tbl[e][ChunkPG[f.c]].iv = IvOfV(f.v)}]
-    /\ UNCHANGED <<rot, fix, wm, ctlVars, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, lost, mrecv,
-                   pv, dec, act, sf, cf, rm, vers, ackd, wst, sends, dmn, bad, lsrc, ownw, leaseVars, clockVars, raftVars>>
-
 -----------------------------------------------------------------------------
 \* Peering
 
@@ -849,6 +794,75 @@ RcvDropped(d, c) ==
 Uncopied(d, c) == IF RcvDropped(d, c) THEN {v \in dlog[d][c] : IvOfV(v) < rcv[d][c].k} ELSE {}
 
 Held(d, c) == dlog[d][c] \ (DropsOf(d, c) \cup Uncopied(d, c))
+
+\* A node adopts a newer table, possibly skipping some. Where a PG's interval
+\* changed under its primary, the primary holds its unordered client writes
+\* and re-peers; if the new interval kept it as primary since the one it
+\* served in, it goes on serving reads of committed versions and keeps its
+\* table of incarnations, which any other change of primary forgets. A node
+\* that adopts a table where it no longer leads a PG refuses the clients of the
+\* PG's versions it ordered; one that skips such tables and returns as primary
+\* still holds them for peering to settle. A member forgets the versions it
+\* failed in an interval once that interval is over. Its store drops the gated
+\* versions of each PG the table names its disk in no interval of (LeftGated),
+\* and reverts every chunk a give-up the table records and its last did not
+\* (Reverted): a node that skips the table that gave up still reverts them,
+\* before it answers peering of any later interval.
+
+AdoptPr(n, p, e) ==
+    LET old == pr[n][p]
+        k == tbl[e][p].iv
+    IN IF k = IvAt(n, p) /\ ~((Bug("EditKeepsInterval") \/ Bug("StayKeepsInterval")) /\ old.iv = 0 /\ PrimNode(p, k) = n) THEN old
+       ELSE IF PrimNode(p, k) = n /\ (k > rsIv[n][p] \/ Bug("RestartSameInterval"))
+            THEN IF old.iv # 0 /\ (KeptPrimary(n, p, old.iv, k) \/ Bug("ServeAfterOtherPrimary"))
+                 THEN [NoPr EXCEPT !.iv = k, !.srv = old.srv, !.since = old.since]
+                 ELSE [NoPr EXCEPT !.iv = k, !.since = k]
+            ELSE NoPr
+
+\* What a give-up leaves of chunk c on disk d: the versions up to its newest
+\* held, as it answers peering, unless its last recovery was logged above it
+\* and took the blocks it copied. Nothing stays listed, so the next peering
+\* keeps the newest version a member holds. Persisted state settles it: a
+\* lister takes no write, so its newest held version rests on held ones.
+\* With RevertNonWhole the disk keeps the version it lists, as if it held
+\* it whole, though it holds part of it at most.
+Reverted(d, c) ==
+    LET h == Newest(Held(d, c))
+        keep == IF rcv[d][c].v <= h THEN {u \in Held(d, c) : u <= h} ELSE {}
+    IN IF Bug("RevertNonWhole") /\ miss[d][c] > h THEN keep \cup {miss[d][c]} ELSE keep
+GiveUpsAdopted(n, e) == UNION {g.cs : g \in {h \in UNION {tbl[e][p].gu \ tbl[ep[n]][p].gu : p \in PG} : h.drop}}
+
+Adopt(n, e) ==
+    /\ Running(n)
+    /\ e \in ep[n] + 1..Len(tbl)
+    /\ ep' = [ep EXCEPT ![n] = e]
+    /\ pr' = [pr EXCEPT ![n] = [p \in PG |-> AdoptPr(n, p, e)]]
+    /\ known' = [known EXCEPT ![n] = [p \in PG |->
+          IF AdoptPr(n, p, e).iv # 0 /\ AdoptPr(n, p, e).since = pr[n][p].since THEN known[n][p] ELSE 0]]
+    /\ pin' = [pin EXCEPT ![n] =
+          {IF tbl[e][ChunkPG[Writes[x.w].c]].iv = IvAt(n, ChunkPG[Writes[x.w].c])
+           THEN x
+           ELSE [x EXCEPT !.hold = IF @ # 0 THEN @ ELSE IvAt(n, ChunkPG[Writes[x.w].c])] :
+             x \in {y \in pin[n] : LET p == ChunkPG[Writes[y.w].c]
+                                   IN tbl[e][p].iv = IvAt(n, p) \/ AdoptPr(n, p, e).iv # 0}}]
+    /\ pend' = {r \in pend : r.n # n \/ AdoptPr(n, ChunkPG[r.c], e).iv # 0 \/ Bug("NoDemote")}
+    /\ refd' = {r \in refd : r.n # n \/ AdoptPr(n, ChunkPG[r.c], e).iv # 0}
+    /\ LET d == ddisk[n]
+           Demoted == {[c |-> r.c, v |-> r.v] : r \in (pend \ pend') \cup (refd \ refd')}
+           G == gat[d] \cup {g \in Demoted : ~Bug("MapOnDemote")}
+           W == GiveUpsAdopted(n, e)
+           kept == [c \in W |-> Reverted(d, c)]
+       IN /\ gat' = [gat EXCEPT ![d] = {g \in G \ LeftGated(G, e, d) : g.c \notin W}]
+          /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ \cup LeftGated(G, e, d) : g.c \notin W}]
+          /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> IF c \in W THEN kept[c] ELSE @[c]]]
+          /\ rcv' = [rcv EXCEPT ![d] = [c \in Chunk |-> IF c \in W /\ kept[c] = {} THEN NoRcv ELSE @[c]]]
+          /\ miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF c \in W THEN NoMiss ELSE @[c]]]
+          /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c \notin W}]
+          /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c \notin W \/ g.v \in kept[g.c]}]
+          /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c \notin W \/ g.v \in kept[g.c]}]
+    /\ failed' = [failed EXCEPT ![ddisk[n]] = {f \in @ : tbl[e][ChunkPG[f.c]].iv = IvOfV(f.v)}]
+    /\ UNCHANGED <<rot, fix, wm, ctlVars, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, lost, mrecv,
+                   pv, dec, act, sf, cf, rm, vers, ackd, wst, sends, dmn, bad, lsrc, ownw, leaseVars, clockVars, raftVars>>
 
 \* The resend table: each version's log entry carries its writer's identity,
 \* and every disk keeps the identities of the versions it logs (ids). A
@@ -1323,15 +1337,15 @@ Stopped(p) ==
 Unfound(p) == UNION {x.unf : x \in {y \in ActDecs : y.p = p /\ y.k = Cur(p)}}
 
 \* An operator gives up what a PG's intervals up to its current one k held, as
-\* Ceph's mark_unfound_lost delete does. The leader commits it in the PG's
+\* Ceph's mark_unfound_lost revert does. The leader commits it in the PG's
 \* entry, in a new interval of the same members whose peering skips those up
 \* to k, and records with k the chunks it may lose: every chunk of the PG if k
 \* has not activated, since peering cannot tell which chunks the skipped
 \* intervals wrote, else the chunks k's peering left unfound, which every node
-\* drops on adopting the first table that holds the record (Adopt), so that
-\* peering keeps nothing of them. It is refused while the PG has a candidate,
+\* reverts on adopting the first table that holds the record (Adopt), so that
+\* peering keeps the newest version a member holds whole. It is refused while the PG has a candidate,
 \* and unless the PG is stopped or k left chunks unfound. With GiveUpFound it
-\* takes any activated interval and drops every chunk; with
+\* takes any activated interval and gives up every chunk; with
 \* GiveUpWithCandidate it ignores candidates; with GiveUpNotStopped it takes an
 \* interval that has not activated though its peering can still reach every
 \* interval it needs.
@@ -3338,6 +3352,17 @@ GiveUpOnlyLost == [][\A p \in PG : (GU(p))' > GU(p) =>
        /\ dnode[d] # 0 /\ Named(Len(tbl), p, d) /\ AckedV(c) \cap dlog[d][c] # {} => d \in UpIn(p, Cur(p))
        /\ AckedV(c) # {} /\ ServesCommitted(d, c) => c \notin GiveUpDrops(p)]_vars
 
+\* 28. A give-up keeps what a disk holds whole: a node adopting a table that
+\* gives a chunk up keeps, of its disk's copy, the newest version it holds a
+\* true image of, every version that one rests on held, and nothing it did
+\* not hold.
+TrueImage(d, c) == Newest({u \in Held(d, c) : Chain(c, u) \subseteq Held(d, c)})
+GiveUpKeepsImage == [][\A n \in Node : ep'[n] > ep[n] =>
+    LET d == ddisk[n]
+    IN \A c \in GiveUpsAdopted(n, ep'[n]) :
+         /\ Held(d, c)' \subseteq Held(d, c)
+         /\ Newest(Held(d, c)') = TrueImage(d, c)]_vars
+
 \* 24. A client write takes effect once, however often it is sent: no two
 \* committed versions of a chunk carry the same write. A reissue under a new
 \* incarnation is another write.
@@ -3621,6 +3646,11 @@ GiveUpM(p) == [k |-> "giveup", p |-> p]
 \* disks. A give-up ends either.
 TwoLost == <<Tab(2, <<1, 4, 2, 3>>, <<"up", "up", "down", "down">>, {2, 3}), LostM(2), LostM(3), GiveUpM(2)>>
 GiveUpStoppedPlans == WithFlags({Plan(TwoLost, Partial2, {})}, {"past"})
+\* ci-giveup-revert: disk 3 refilled by node 1 and declared lost, with a spare
+\* table for the primary's renewal. If node 2's own record of W2 failed after
+\* W2 reached disk 3, and the renewal's peering listed the chunk on disk 2 for
+\* the W2 only disk 3 held, the chunk is unfound and given up, and disk 2 keeps W1.
+GiveUpRevertPlans == {[Plan(<<Tab(2, <<2, 1, 3>>, <<"up", "up", "down">>, {3}), LostM(3), GiveUpM(2)>>, Partial2, {"ownfail"}) EXCEPT !.s = 1]}
 \* neg-give-up-found gives up the chunk W1 is acknowledged on; neg-give-up-candidate
 \* gives it up while disks 2 and 3, down, still hold it; neg-skip-past-give-up
 \* has W2 acknowledged on node 1 alone after the give-up, while node 4 is in

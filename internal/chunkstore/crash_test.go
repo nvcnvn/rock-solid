@@ -104,8 +104,12 @@ func (m *storeModel) Apply(r writtenRecord) {
 			}
 			m.chunks[e.Chunk] = ch
 		case disklog.EntryDropped:
-			m.held = slices.DeleteFunc(m.held, func(h heldEntry) bool { return h.entry.Chunk == e.Chunk })
-			if m.chunks[e.Chunk].after(e.Interval) {
+			m.held = slices.DeleteFunc(m.held, func(h heldEntry) bool { return h.entry.Chunk == e.Chunk && h.entry.Version > e.Version })
+			if ch, ok := m.chunks[e.Chunk]; ch.after(e.Interval) || !ok {
+				break
+			} else if e.Version != 0 {
+				ch.Listed, ch.ListedIn = 0, 0
+				m.chunks[e.Chunk] = ch
 				break
 			}
 			delete(m.chunks, e.Chunk)
@@ -156,6 +160,7 @@ func (m *storeModel) settleHeld(d disklog.Entry) {
 				vers = append(vers, h.entry.Version)
 			}
 		}
+		whole := wholeVersions(m.held, c)
 		keep := slices.Max(vers)
 		if ch := m.chunks[c]; ch.ListedIn == d.Interval {
 			keep = ch.Listed
@@ -170,7 +175,7 @@ func (m *storeModel) settleHeld(d disklog.Entry) {
 			if !same(h) {
 				return false
 			}
-			if h.entry.Version <= top {
+			if h.entry.Version <= top && whole[h.entry.Version] {
 				m.mapEntry(h.entry, h.payload)
 			} else if ch := m.chunks[c]; ch.Recovered == h.entry.Version {
 				ch.Recovered = 0
@@ -185,6 +190,17 @@ func (m *storeModel) settleHeld(d disklog.Entry) {
 			return true
 		})
 	}
+}
+
+// wholeVersions is the versions of chunk c held holds whole, its last entry among them: a settle maps no other.
+func wholeVersions(held []heldEntry, c core.ChunkID) map[uint64]bool {
+	whole := map[uint64]bool{}
+	for _, h := range held {
+		if h.entry.Chunk == c && h.entry.Last {
+			whole[h.entry.Version] = true
+		}
+	}
+	return whole
 }
 
 // version moves the chunk to e's version, which the disk holds whole once e is its last entry.
@@ -268,7 +284,7 @@ func crashWorkload(h *harness) {
 	h.settle()
 	h.writeReq(d, 0, fill(core.BlockSize, 0xaa), Request{Pool: testPool, Version: MakeVersion(2, 1)})
 	h.settle()
-	h.s.Drop(&h.ctx, h.id(), testPool, d, 1, &h.out)
+	h.s.Revert(&h.ctx, h.id(), testPool, d, 1, &h.out)
 	h.take()
 	h.step()
 	h.punch(d, 0, core.ChunkSize, 2)

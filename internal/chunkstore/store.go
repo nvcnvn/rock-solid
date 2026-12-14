@@ -275,8 +275,9 @@ type plants struct {
 	// settleByNumber has Settle keep every gated version up to the kept one by number, whatever interval it was ordered in.
 	settleByNumber bool
 	// settleTorn has a disk a decision leaves off its list settle the chunk at its newest ordered version, live and on
-	// replay, mapping the part of a later version a crash tore.
-	settleTorn bool
+	// replay, mapping the part of a later version a crash tore; revertNonWhole has a disk a decision lists map the
+	// part of the listed version a crash tore, which a give-up then keeps (models/epoch's neg-revert-non-whole).
+	settleTorn, revertNonWhole bool
 	// mapOnReplay has replay map every write and punch, holding none back for a decision; replayForgetsDrops has a
 	// decision marker map the versions replay held back that its decision dropped; lostReplayClears has a decision marker
 	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears); ignoreImageFlag has replay ignore image entries.
@@ -1293,7 +1294,7 @@ func (s *Store) settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep
 		case !o.req.Gated || o.dropped:
 		case subset && o.version < top:
 			o.dropped, subset = true, false
-		case o.version <= top:
+		case o.version <= top && !(o.torn && s.mapsNoTorn()):
 			o.committed = o.committed || commit
 		default:
 			o.dropped = true
@@ -1304,6 +1305,11 @@ func (s *Store) settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep
 	s.mapResolved(ctx, ci, out)
 	return top, nil
 }
+
+// mapsNoTorn reports whether a settle drops every version a crash or a failed write tore, which it holds the records
+// of only in part: a disk a decision lists for a later version keeps none, so that a give-up can revert it to the
+// version below, its newest whole. The plants that map one say no.
+func (s *Store) mapsNoTorn() bool { return !s.plant.settleTorn && !s.plant.revertNonWhole }
 
 // Ungate maps chunk c of pool's gated writes and punches as a member maps what it logs, each once its records are durable, for a disk that no longer leads the chunk's PG; those whose records failed are never mapped.
 func (s *Store) Ungate(ctx *core.Context, pool core.PoolID, c core.ChunkID, out *Output) {
@@ -1427,31 +1433,6 @@ func (s *Store) Persist(ctx *core.Context, id uint64, pool core.PoolID, pg, pgs,
 	s.submitPersist(ctx, oi, out)
 }
 
-// Drop logs that chunk c, of a PG whose intervals up to interval an operator gave up, is dropped whole, its entry,
-// listing and every map, and answers id once that is durable, when the index drops it. Its gated writes and punches
-// are dropped first; while one of its writes or punches waits to be ordered or has records neither durable nor failed,
-// or a member's waits to be mapped, it answers ErrUnresolved, dropping nothing.
-func (s *Store) Drop(ctx *core.Context, id uint64, pool core.PoolID, c core.ChunkID, interval uint32, out *Output) {
-	err := s.unavailable()
-	if err == nil && (interval == 0 || Reserved(pool)) {
-		err = ErrRange
-	}
-	if err == nil {
-		if _, err = s.settle(ctx, pool, c, 0, true, out); err == nil {
-			if ci, ok := s.chunkOf[PoolChunk{pool, c}]; ok && len(s.chunks[ci].pending) > 0 {
-				err = ErrUnresolved
-			}
-		}
-	}
-	if err != nil {
-		out.Replies = append(out.Replies, Reply{ID: id, Err: err})
-		return
-	}
-	oi := s.newOp(opPersist, Request{ID: id})
-	s.ops[oi].items = append(s.ops[oi].items, item{entry: disklog.DroppedEntry(pool, c, interval)})
-	s.submitPersist(ctx, oi, out)
-}
-
 // submitPersist logs the items of persist op oi.
 func (s *Store) submitPersist(ctx *core.Context, oi int32, out *Output) {
 	o := &s.ops[oi]
@@ -1497,7 +1478,7 @@ func (s *Store) persisted(ctx *core.Context, oi int32, err error, out *Output) {
 			}
 			if ci, ok := s.chunkOf[PoolChunk{last.Pool, last.Chunk}]; ok {
 				cs := &s.chunks[ci]
-				if ch, _ := s.ix.Chunk(last.Pool, last.Chunk); !(Chunk{Version: cs.version, Listed: ch.Listed, ListedIn: ch.ListedIn}).after(last.Interval) {
+				if ch, _ := s.ix.Chunk(last.Pool, last.Chunk); last.Version == 0 && !(Chunk{Version: cs.version, Listed: ch.Listed, ListedIn: ch.ListedIn}).after(last.Interval) {
 					cs.version, cs.epoch, cs.failed, cs.ordered = 0, 0, 0, 0
 				}
 			}
@@ -1879,7 +1860,7 @@ func (s *Store) replay(ev *disklog.Event) error {
 		}
 		if e.Kind == disklog.EntryDropped {
 			s.held = slices.DeleteFunc(s.held, func(it item) bool {
-				if it.entry.Pool != e.Pool || it.entry.Chunk != e.Chunk {
+				if it.entry.Pool != e.Pool || it.entry.Chunk != e.Chunk || it.entry.Version <= e.Version {
 					return false
 				}
 				s.dropSlot(&it)
@@ -1936,7 +1917,7 @@ func (s *Store) settleHeld(d *disklog.Entry) {
 			}
 		}
 		for k := range run {
-			if run[k].entry.Version <= top || s.plant.replayForgetsDrops {
+			if v := run[k].entry.Version; v <= top && (!s.mapsNoTorn() || slices.ContainsFunc(run, func(it item) bool { return it.entry.Version == v && it.entry.Last })) || s.plant.replayForgetsDrops {
 				s.mapItem(&run[k])
 			} else {
 				s.dropSlot(&run[k])

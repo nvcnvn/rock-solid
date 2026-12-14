@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -466,9 +467,9 @@ func TestARecoveryReadIntoAFullPoolFails(t *testing.T) {
 	h.pool.Free(hog)
 }
 
-// A drop removes a chunk whole, its entry, listing and blocks, and replay drops it again; the chunk then takes writes as an
-// empty one, while the PG's other chunks stay as they were.
-func TestADropEmptiesAChunkAcrossARestart(t *testing.T) {
+// A give-up's revert of a listed chunk clears its listing and keeps the newest version it holds whole, entry and blocks,
+// and replay reverts it again, while the PG's other chunks stay as they were.
+func TestARevertKeepsTheNewestWholeVersionAcrossARestart(t *testing.T) {
 	t.Parallel()
 	h := newRecoveryHarness(t)
 	c2 := core.ChunkID{Volume: 1, Inode: 7, Index: 9}
@@ -476,36 +477,24 @@ func TestADropEmptiesAChunkAcrossARestart(t *testing.T) {
 		h.sync(h.memberWrite(c, 0, 4, MakeVersion(3, 1), 1))
 	}
 	h.changed = true
-	h.sync(h.persist(0, 1, 4, []ChunkVersion{{Chunk: chunkC, Version: MakeVersion(3, 1)}}))
-	h.sync(h.memberWrite(chunkC, 0, 1, MakeVersion(4, 1), 2))
-	live := func() uint64 {
-		var n uint64
-		for _, p := range h.s.Index().PoolsLive(nil) {
-			n += p.Live
-		}
-		return n
-	}
+	h.sync(h.persist(0, 1, 4, []ChunkVersion{{Chunk: chunkC, Version: MakeVersion(4, 1)}}))
 	id := h.id()
-	h.s.Drop(&h.ctx, id, testPool, chunkC, 4, &h.out)
+	h.s.Revert(&h.ctx, id, testPool, chunkC, 4, &h.out)
 	h.take()
 	h.sync(id)
 	for range 2 {
-		if ch, ok := h.s.Index().Chunk(testPool, chunkC); ok {
-			t.Fatalf("a dropped chunk holds %+v", ch)
+		if ch, ok := h.s.Index().Chunk(testPool, chunkC); !ok || ch.ListedIn != 0 || ch.Whole != MakeVersion(3, 1) {
+			t.Fatalf("the reverted chunk holds %+v", ch)
 		}
-		if got, _ := h.peerState(0, 1); len(got) != 1 || got[0].Chunk != c2 {
+		if got, _ := h.peerState(0, 1); len(got) != 2 || slices.ContainsFunc(got, func(p ChunkPeer) bool { return p.Listed }) {
 			t.Fatalf("peering hears %+v", got)
 		}
-		if n := live(); n != 4 {
-			t.Fatalf("%d live blocks, want c2's 4", n)
+		for b := range uint32(4) {
+			if got := h.readNow(chunkC, b*core.BlockSize, core.BlockSize); !bytes.Equal(got, fill(core.BlockSize, 1)) {
+				t.Fatalf("block %d reads %#x", b, got[0])
+			}
 		}
 		restart(h)
-	}
-	h.sync(h.memberWrite(chunkC, 1, 1, MakeVersion(5, 1), 5))
-	for b, want := range []byte{0, 5, 0} {
-		if got := h.readNow(chunkC, uint32(b)*core.BlockSize, core.BlockSize); !bytes.Equal(got, fill(core.BlockSize, want)) {
-			t.Fatalf("block %d reads %#x, want %#x", b, got[0], want)
-		}
 	}
 }
 
@@ -522,7 +511,7 @@ func heldAndListedLater(t *testing.T) *harness {
 func TestADropKeepsAChunkListedLater(t *testing.T) {
 	h := heldAndListedLater(t)
 	id := h.id()
-	h.s.Drop(&h.ctx, id, testPool, chunkC, 4, &h.out)
+	h.s.Revert(&h.ctx, id, testPool, chunkC, 4, &h.out)
 	h.take()
 	w := h.memberWrite(chunkC, 1, 1, MakeVersion(4, 1), 4)
 	for _, done := h.replies[id]; !done && h.step(); _, done = h.replies[id] {
@@ -554,7 +543,7 @@ func TestAWriteOrderedDuringADropOutlivesIt(t *testing.T) {
 	h := newRecoveryHarness(t)
 	h.sync(h.memberWrite(chunkC, 0, 4, MakeVersion(3, 1), 1))
 	id := h.id()
-	h.s.Drop(&h.ctx, id, testPool, chunkC, 4, &h.out)
+	h.s.Revert(&h.ctx, id, testPool, chunkC, 4, &h.out)
 	h.take()
 	w := h.memberWrite(chunkC, 1, 1, MakeVersion(5, 1), 5)
 	for _, done := h.replies[id]; !done && h.step(); _, done = h.replies[id] {
@@ -574,5 +563,24 @@ func TestAWriteOrderedDuringADropOutlivesIt(t *testing.T) {
 			t.Fatalf("block 1 reads %#x, want 5", got[0])
 		}
 		restart(h)
+	}
+}
+
+// A revert keeps a version replay holds, one written in the interval of the PG's newest decision: across a restart the
+// disk still reports it whole to peering.
+func TestARevertKeepsAHeldVersionAcrossARestart(t *testing.T) {
+	t.Parallel()
+	h := newRecoveryHarness(t)
+	h.sync(h.memberWrite(chunkC, 0, 4, MakeVersion(3, 1), 1))
+	h.sync(h.persist(0, 1, 4, nil))
+	h.sync(h.memberWrite(chunkC, 0, 1, MakeVersion(4, 1), 4))
+	id := h.id()
+	h.s.Revert(&h.ctx, id, testPool, chunkC, 4, &h.out)
+	h.take()
+	h.sync(id)
+	restart(h)
+	got, _ := h.peerState(0, 1)
+	if i := slices.IndexFunc(got, func(p ChunkPeer) bool { return p.Chunk == chunkC }); i < 0 || got[i].Whole != MakeVersion(4, 1) {
+		t.Fatalf("after a restart peering hears %+v, not the kept %#x whole", got, MakeVersion(4, 1))
 	}
 }

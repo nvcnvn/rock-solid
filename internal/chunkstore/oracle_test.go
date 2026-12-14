@@ -176,7 +176,7 @@ func (o *byteOracle) rebase(m *storeModel) {
 // settle applies the held versions of chunk c that a decision keeping version keep maps, as the
 // crash oracle's model settles them at a marker, and forgets the rest.
 func (o *byteOracle) settle(c core.ChunkID, keep uint64) {
-	top := uint64(0)
+	whole, top := wholeVersions(o.held, c), uint64(0)
 	for _, h := range o.held {
 		if v := h.entry.Version; h.entry.Chunk == c && v <= keep && intervalOf(v) == intervalOf(keep) {
 			top = max(top, v)
@@ -187,7 +187,7 @@ func (o *byteOracle) settle(c core.ChunkID, keep uint64) {
 		if e.Chunk != c {
 			return false
 		}
-		if e.Version <= top {
+		if e.Version <= top && whole[e.Version] {
 			ch := change{c: c, off: uint32(e.First) * core.BlockSize, n: uint32(e.Count) * core.BlockSize}
 			if e.Kind != disklog.EntryPunch {
 				ch.data = h.payload
