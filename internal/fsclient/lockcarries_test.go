@@ -276,3 +276,70 @@ func TestASetattrBesideTheLockedReadsGetattrHidesTheCommitOutsideTheLock(t *test
 		}
 	}
 }
+
+// pollLeftCommit starts an unlock's commit polling the file's purge entry, then moves the mount
+// to a new session, fails the process's close EIO and releases its handle: the commit is left
+// with nothing to commit, while the owner freed the file at the fence and its purge ends only
+// when the purger gets to it.
+func pollLeftCommit(t *testing.T) (*mount, uint64, []byte) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("bbbb"), Flags: openAppend}))
+	h.changedElsewhere(ino)
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(key, meta.AppendPurge(nil, meta.Purge{End: 1}))}})
+	h.held = true
+	h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	if !h.m.committing(ino) || len(h.reads) == 0 {
+		t.Fatalf("the unlock started no commit reading the purge entry: committing %v, reads %d", h.m.committing(ino), len(h.reads))
+	}
+	h.m.SetSession(9, &h.out)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}), EIO)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	return h, ino, key
+}
+
+// rounds answers every read and Txn the mount sent, polls included, n times.
+func (h *mount) rounds(n int) {
+	for range n {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+}
+
+// A commit left with nothing to commit ends while the file's purge entry stays, whether the
+// kernel still holds the file's node or has forgotten it.
+func TestACommitLeftWithNothingToCommitWaitsForNoPurge(t *testing.T) {
+	for _, forget := range []bool{false, true} {
+		h, ino, _ := pollLeftCommit(t)
+		if forget {
+			h.send(fuseproto.Request{Opcode: fuseproto.OpForget, NodeID: ino, NLookup: 1})
+			if h.m.nodes[ino] != nil {
+				t.Fatalf("node %#x kept after its FORGET", ino)
+			}
+		}
+		h.rounds(20)
+		if h.m.committing(ino) {
+			t.Fatalf("forgotten %v: a commit with nothing left to commit polls the file's purge entry", forget)
+		}
+	}
+}
+
+// A commit left with nothing to commit, its node forgotten, ends once the purge ends.
+func TestACommitOfAForgottenNodeEndsWithThePurge(t *testing.T) {
+	h, ino, key := pollLeftCommit(t)
+	h.send(fuseproto.Request{Opcode: fuseproto.OpForget, NodeID: ino, NLookup: 1})
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	h.rounds(3)
+	if h.m.committing(ino) {
+		t.Fatal("the commit did not end once the purge ended")
+	}
+}

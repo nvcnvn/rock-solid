@@ -554,18 +554,21 @@ func (m *Machine) drain(o *op, out *Output) {
 // commits only while no purge is pending, its Txn checking the entry absent, and waits for one a
 // truncate the node took may have left, during which the truncate's drain cuts the writes sent
 // before it; reading the attributes again, it reads the entry with them and waits only while it
-// finds one. One whose handle's session the mount left before it
-// builds its Txn fails EIO, as the owner may have purged past its writes without that drain. A
-// resent one whose first send's commit landed commits again under a replay ID of its own: writes
-// acknowledged while that send was in flight need a later mtime, and the replayed result is not
-// what its Txn would have set. An FDATASYNC whose writes leave the size as it is commits nothing:
-// POSIX asks it for what reading the data back needs, and the mtime waits for the next commit.
+// finds one, unless it is left with no writes to commit meanwhile. One whose handle's session the
+// mount left before it builds its Txn fails EIO, as the owner may have purged past its writes
+// without that drain. A resent one whose first send's commit landed commits again under a replay
+// ID of its own: writes acknowledged while that send was in flight need a later mtime, and the
+// replayed result is not what its Txn would have set. An FDATASYNC whose writes leave the size as
+// it is commits nothing: POSIX asks it for what reading the data back needs, and the mtime waits
+// for the next commit.
 func (m *Machine) commit(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.nodes[ino]
 	switch o.step {
 	case writePurge:
-		if !m.purged(o, n) {
+		// A fenced handle polls on though step 0 would fail it too: its poll fails it EIO, even
+		// once its node is forgotten (TestAFlushWhosePollIsAnsweredAfterItsFenceAndForgetFails).
+		if (n != nil && n.wrote || m.fenced(&o.req)) && !m.purged(o, n) {
 			m.purge(o, ino, true, out)
 			return
 		}
