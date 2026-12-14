@@ -67,8 +67,9 @@ $ rock-solid disk lost 4 -ctl $CTL
 
 It says what it gives up and asks you to confirm (`-yes` skips it, for a script). This is final: the
 cluster refuses that disk's log from then on, so it can't rejoin under its old ID. What only it held stays
-unfound. Then add the new drive as in [Add a disk](#add-a-disk); it joins under a
-new ID.
+unfound. Then take the dead drive off the node's `devices` (or `-device`), or the node reports it
+failed and `status` stays DEGRADED, and add the new drive as in [Add a disk](#add-a-disk); it joins
+under a new ID.
 
 ## Give up chunks no disk holds
 

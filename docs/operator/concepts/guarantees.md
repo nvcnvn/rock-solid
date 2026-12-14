@@ -74,6 +74,11 @@ line is linked; this page says what to expect.
 - **A deleted PVC's space returns** only once every disk is up or declared lost and a lost disk's PGs
   have refilled on the others; a pool with no disk to refill them on keeps it.
 - **Every StorageClass writes to pool 1,** whatever its pool says.
+- **No new mount starts while a node that holds metadata is down:** a pod Kubernetes moves off a dead
+  node waits in `ContainerCreating` (`the daemon did not mount in time`) until that node is back, while
+  mounts already running keep working ([#196](https://github.com/nvcnvn/rock-solid/issues/196)).
+- **A PVC can't grow:** its StorageClass doesn't allow expansion, so Kubernetes refuses a larger request.
+  Size a claim for what it will hold, or copy its files to a larger one.
 - **Not built:** block volumes, per-file cache modes for files written from several nodes at once, erasure
   coding, snapshots, S3. Shared-writable `mmap` across nodes and hard links across directories are not
   planned for the first release. ([Roadmap](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/roadmap.md#roadmap-and-open-questions))

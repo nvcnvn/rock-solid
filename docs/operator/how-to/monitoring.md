@@ -116,6 +116,13 @@ checksum error in the last hour, or the cluster marked it stalled or slow recent
 recommended [drain](disks.md#drain-and-remove-a-disk), never an automatic one. `status`'s **coming up**
 also warns a year ahead of a disk reaching its rated wear at its current writes per day.
 
+*Stalled* means an I/O on the disk took over 1 s (`member_timeout`): the cluster marks the disk down at
+once, and up again once its I/O has been quick for a minute; *recently* means within `flap_window`, 10
+minutes. A slow virtual or network disk (a VM image on a shared drive, a cloud volume past its burst
+credits) can stall under one burst of writes, on every node at once, and `status` then reads DEGRADED with
+each disk failing for the next 10 minutes. That is a disk too slow for the load, not one dying: drain only
+a disk that keeps being marked while the others are not.
+
 A block that fails its checksum or its read is fetched from another copy whenever anything reads it, and
 rewritten on the disk. Each disk's scrub reads every block it holds once a week, so rot in data nobody
 reads is found too. The scrub reads about 14 MB/s on a full 8 TiB disk, one chunk at a time, and pauses

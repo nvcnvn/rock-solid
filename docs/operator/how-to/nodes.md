@@ -43,9 +43,16 @@ Why these, and what the cluster does meanwhile: [Metadata exports and safe opera
     left without a majority.
 
 3. Stop the node, do the work, start it again. On Kubernetes, `kubectl drain` comes after the mark: it
-   moves the workloads but leaves the rock-solid pods running and tells rock-solid nothing.
-4. **Check:** `rock-solid status` reads as before. End the mark early with
-   `rock-solid node maintenance 6 -end -ctl $CTL`; otherwise it ends at its deadline.
+   moves the workloads but leaves the rock-solid pods running and tells rock-solid nothing;
+   `kubectl uncordon` the node once it is back.
+4. Once `status` lists the node up again, end the mark; until then its PGs keep writing to fewer
+   copies and `status` reads DEGRADED, however long the node has been back:
+
+    ```console
+    $ rock-solid node maintenance 6 -end -ctl $CTL
+    ```
+
+5. **Check:** `rock-solid status` reads as before.
 
 Under `rep2`, or with another member down, the PGs write to a single copy while the node is marked:
 [Small or unusual setups](../concepts/guarantees.md#small-or-unusual-setups).
@@ -88,15 +95,21 @@ down mark, 1 minute for a PG that stopped taking writes. Then:
 
 **When:** more capacity, or a machine that died for good.
 
-1. Add its entry to `storage.nodes` with a new node ID and zeroed drives, and `helm upgrade` with the same
-   file. Externally, start `rock-solid node` on the new host with every storage node in `-peers`.
-2. Restart every other daemon, so it learns the new node: delete each other storage node's pod, the CSI
-   controller's and each mounter's, one at a time, each once `status` reads as before and with no I/O
-   stuck on a mounter's mounts ([why](troubleshoot.md#io-hangs-on-a-mount-after-its-mounter-restarted)).
-   Until a daemon restarts, PGs with a member on the new node stop (`explain pg` says "has no address for
-   node-<id>"). Externally, add the node to `-peers` in every command line and `cluster.peers`, and
-   restart each daemon the same way.
-3. **Check:** `status` reads HEALTHY, and `explain pool 1` shows data moving onto the new node's disks
+1. Add its entry to `storage.nodes` with a new node ID and zeroed drives, and upgrade the release with the
+   same file and chart version (`helm upgrade rs oci://ghcr.io/nvcnvn/charts/rock-solid --version
+   $(cat CHART_VERSION) -n rock-solid -f rock-solid.yaml`), and add the node to `$PEERS` and its admin
+   port to `ROCK_SOLID_NODES` where you run commands. Externally, start `rock-solid node` on the new host with every storage node in `-peers`.
+2. Restart every other storage node, so it learns the new node: delete each one's pod
+   (`kubectl -n rock-solid delete pod -l rock-solid.io/node=<id>`), one at a time, each once `status`
+   lists its node up again. Don't wait for HEALTHY in between: placement starts moving PGs onto the new
+   node at once, and a PG with a member there stops until every storage node holding its other members
+   has restarted (`status` reads UNAVAILABLE, `explain pg` says "has no address for node-<id>", and
+   writes to those PGs wait). The upgrade restarted the CSI controller already. Externally, add the node
+   to `-peers` in every command line and `cluster.peers`, and restart each daemon the same way.
+3. Once `status` reads as before, delete each mounter's pod (`rs-mounter-*`), one at a time, each once
+   `status` reads as before and with no I/O stuck on its mounts
+   ([why](troubleshoot.md#io-hangs-on-a-mount-after-its-mounter-restarted)).
+4. **Check:** `status` reads HEALTHY, and `explain pool 1` shows data moving onto the new node's disks
    over the next minutes.
 
 With fewer than three storage nodes, replace a node differently: [Small or unusual

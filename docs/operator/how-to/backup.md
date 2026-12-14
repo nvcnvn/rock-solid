@@ -31,7 +31,15 @@ metadata rule) or a metadata group lost the majority of its voters' disks.
 A restore loses every metadata change since the export: a file created after it is gone, and a file
 deleted after it may have lost its bytes. The control plane itself is not restored, and must be running.
 
-1. Stop every workload that mounts a volume, every mounter and every storage node.
+1. Stop every workload that mounts a volume (`kubectl scale ... --replicas=0`, then wait until
+   `kubectl get volumeattachment` lists none of the driver's), then every mounter and every storage
+   node. On Kubernetes, delete their DaemonSets; `helm upgrade` makes them again in step 4:
+
+    ```sh
+    kubectl -n rock-solid delete ds rs-mounter
+    kubectl -n rock-solid delete ds -l app.kubernetes.io/name=rock-solid-storage
+    ```
+
 2. Pick the newest `.rsx` file in the export directory with a `.verified` beside it. On each host, list
    the chunks on its stopped disks that the export names no file for, to look at before anything frees
    them:
@@ -50,5 +58,6 @@ deleted after it may have lost its bytes. The control plane itself is not restor
     skips it). Then it replaces every metadata group with an empty one, waits (up to `-timeout`, 10 minutes) for you to
     start the storage nodes again, and loads the groups from the export.
 
-4. Start the storage nodes, then the mounters and workloads.
+4. Start the storage nodes and the mounters (on Kubernetes, `helm upgrade` the release with the same file
+   and chart version), then the workloads.
 5. **Check:** `status` reads as before the failure, and `explain group` lists each metadata group led.
