@@ -3146,16 +3146,18 @@ RemovalKeepsCopies ==
                     v \in dlog[d][c] /\ miss[d][c] = NoMiss]_vars
 
 \* 18. An acknowledged write is not stranded: if a disk that is not gone, nor
-\* Removed, can serve all of a chunk's acknowledged writes, holding them and
-\* listing nothing of it, so can a member of its PG's current interval, up or
-\* down. Remove waits for the recovered report
+\* Removed, can serve all of a chunk's committed writes, holding them and
+\* listing nothing of it, a member of its PG's current interval, up or down,
+\* can serve the acknowledged ones. Remove waits for the recovered report
 \* and an acknowledged write needs every live member, so losing every member
 \* that took a removed disk's place is a real loss of every copy. That
 \* such a disk exists is not claimed: a holder that truly dies leaves none. Nor
 \* is a read that succeeds: a refused version peering keeps can sit above the
 \* acknowledged ones, and with its one holder dead the chunk stays unfound
-\* though a member holds them all. A holder down only because its log is full
-\* is not dead: it stays a source (26).
+\* though a member holds them all. A disk the PG left before that version, which
+\* holds them all and lists nothing, is no more a source than that member: only
+\* a disk that also holds the versions peering kept counts (ServesCommitted).
+\* A holder down only because its log is full is not dead: it stays a source (26).
 HoldsAckedOf(d, c, A) ==
     LET want == Content(c, UNION {Chain(c, v) : v \in A})
         got == Content(c, dlog[d][c] \ Uncopied(d, c))
@@ -3164,6 +3166,7 @@ HoldsAckedOf(d, c, A) ==
 HoldsAcked(d, c) == HoldsAckedOf(d, c, AckedV(c))
 
 CanServe(d, c) == HoldsAcked(d, c) /\ miss[d][c] = NoMiss
+ServesCommitted(d, c) == miss[d][c] = NoMiss /\ HoldsAckedOf(d, c, {u.v : u \in CommitAt(c)})
 
 \* d was removed from p, the last interval naming it listing it leaving, and
 \* every member of the interval after it is gone. Property 13 has those
@@ -3180,7 +3183,7 @@ NoStranded ==
     \A c \in Chunk :
        LET p == ChunkPG[c]
            want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
-       IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ CanServe(d, c))
+       IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ ServesCommitted(d, c))
           => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
 
 \* 19. An activated primary has a source: for a chunk with an acknowledged
@@ -3324,15 +3327,16 @@ HeldWritesOrdered == <>[](\A n \in Node : \A x \in pin[n] : ~HeldForCopies(n, x)
 \* 23. A give-up loses only what no disk left holds: when one commits, no disk
 \* that is not gone nor Removed, the table names (Named) and is no up member of
 \* the PG's current interval holds any acknowledged version of a chunk of the
-\* PG, and no such disk, named or not, can serve a chunk the give-up drops.
-\* Removed is excepted for 18's reason. A give-up changes only which of the
+\* PG, and no such disk, named or not, can serve a chunk the give-up drops,
+\* holding its committed writes as 18 counts them. Removed is excepted for 18's
+\* reason. A give-up changes only which of the
 \* named intervals peering reaches: a disk the table no longer names, removed
 \* while a member after it lives, keeps its log, which peering would not read
 \* give-up or not.
 GiveUpOnlyLost == [][\A p \in PG : (GU(p))' > GU(p) =>
     \A c \in ChunksOf(p), d \in Disk : ~Removed(p, d) =>
        /\ dnode[d] # 0 /\ Named(Len(tbl), p, d) /\ AckedV(c) \cap dlog[d][c] # {} => d \in UpIn(p, Cur(p))
-       /\ AckedV(c) # {} /\ CanServe(d, c) => c \notin GiveUpDrops(p)]_vars
+       /\ AckedV(c) # {} /\ ServesCommitted(d, c) => c \notin GiveUpDrops(p)]_vars
 
 \* 24. A client write takes effect once, however often it is sent: no two
 \* committed versions of a chunk carry the same write. A reissue under a new

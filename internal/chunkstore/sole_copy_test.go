@@ -23,6 +23,8 @@ type soleRun struct {
 	lostErr error
 	// ivs is the members of each interval of PG 0 a table named.
 	ivs map[uint32][]Member
+	// kept is what the peering of each interval of PG 0 that activated kept.
+	kept map[uint32][]keptChunk
 }
 
 // watch starts an authority on a node of its own that every replica heartbeats from each start and that hears their reports in w.
@@ -76,9 +78,10 @@ func newSoleRunOn(t *testing.T, replicas, minLive, disks int, real bool) *soleRu
 	r := &soleRun{c: c, a: a, isolated: map[uint32]bool{}, acked: map[core.ChunkID]uint64{}}
 	r.noteIntervals()
 	c.inv.Register(invStranded, func() error {
+		r.noteKept()
 		_, e := c.table.entry(pg0)
 		for ch, vs := range r.ackedOf(e) {
-			if err := c.stranded(e, ch, slices.Max(vs), r.removed); err != nil {
+			if err := c.stranded(e, ch, slices.Max(vs), r.keptOf(e, ch), r.removed); err != nil {
 				return err
 			}
 		}
@@ -87,6 +90,31 @@ func newSoleRunOn(t *testing.T, replicas, minLive, disks int, real bool) *soleRu
 	c.inv.Register(invOnlyLost, func() error { return r.lostErr })
 	c.inv.Register(invRemoval, r.removalLeavesAMember)
 	return r
+}
+
+// noteKept records what the peering of PG 0's interval kept once its primary activates it.
+func (r *soleRun) noteKept() {
+	if r.kept == nil {
+		r.kept = map[uint32][]keptChunk{}
+	}
+	for _, rep := range r.c.reps {
+		if i := rep.lead(pg0); i >= 0 && rep.leads[i].active && r.kept[rep.leads[i].interval] == nil {
+			r.kept[rep.leads[i].interval] = slices.Clone(rep.leads[i].kept)
+		}
+	}
+}
+
+// keptOf is the newest version of ch the peering of an interval that activated kept, and no give-up of e covers, as
+// the model's CommitAt has it beside the acknowledged versions.
+func (r *soleRun) keptOf(e *PGEntry, ch core.ChunkID) uint64 {
+	var v uint64
+	for k, ks := range r.kept {
+		if j := slices.IndexFunc(ks, func(x keptChunk) bool { return x.chunk == ch }); j >= 0 &&
+			!slices.ContainsFunc(e.GiveUps, func(g GiveUp) bool { return g.Interval >= k && (g.All || slices.Contains(g.Chunks, ch)) }) {
+			v = max(v, ks[j].kept)
+		}
+	}
+	return v
 }
 
 // removalLeavesAMember reports an interval of PG 0 that removed a leaving member, its disk not declared lost, from one with no member not leaving.
@@ -103,8 +131,8 @@ func (r *soleRun) removalLeavesAMember() error {
 	return nil
 }
 
-// stranded reports a disk that can serve version v of ch, holding it and listing nothing of it, in a PG none of whose members in e can, up or down; a member crashed or replaying says nothing, and a disk declared lost or, if removed is set, one it reports removed is not counted.
-func (c *rcluster) stranded(e *PGEntry, ch core.ChunkID, v uint64, removed func(d uint32) bool) error {
+// stranded reports a disk that can serve version v of ch, holding it and listing nothing of it, in a PG none of whose members in e can, up or down; a member crashed or replaying says nothing, and a disk declared lost, one below kept, a version peering kept above v, or, if removed is set, one it reports removed is not counted.
+func (c *rcluster) stranded(e *PGEntry, ch core.ChunkID, v, kept uint64, removed func(d uint32) bool) error {
 	held := uint32(0)
 	for n := range c.reps {
 		member := slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == c.ids[n] })
@@ -122,7 +150,9 @@ func (c *rcluster) stranded(e *PGEntry, ch core.ChunkID, v uint64, removed func(
 			if member {
 				return nil
 			}
-			held = c.ids[n]
+			if x.Whole >= kept {
+				held = c.ids[n]
+			}
 		}
 	}
 	if held != 0 {

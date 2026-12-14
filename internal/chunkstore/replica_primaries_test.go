@@ -338,7 +338,7 @@ func (r *primaryRun) stranded(next *Table) {
 	_, e := next.entry(pg0)
 	for id, op := range r.ops {
 		if rp, ok := r.c.cl.replies[id]; ok && rp.Status == StatusOK {
-			if err := r.c.stranded(e, op.c, rp.Version, nil); err != nil {
+			if err := r.c.stranded(e, op.c, rp.Version, 0, nil); err != nil {
 				r.fail(invStranded, factsError{err, r.c.facts(op.c, []uint64{rp.Version})})
 			}
 		}
