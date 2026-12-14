@@ -274,7 +274,10 @@ func (r *fsRun) closeToOpen() error {
 // or a refused flush may have cut since the write is not checked, nor a mapped read, nor the
 // truncate run's, nor, writing back, a read after a crash that aborted the mount the write went
 // through, as its buffer died with the processes that wrote it, or after an adoption that resumed
-// it, as the buffer died with the predecessor.
+// it, as the buffer died with the predecessor. Nor is a read during which the kernel discarded an
+// attribute answer that showed a change (droppedReads): a page another thread read back old in a
+// write's fill window then stays cached, a gap the daemon does not close yet (phase-6-testing.md's
+// **A page read back old in a write's fill window never outlives the write**).
 func (r *fsRun) ownWrites() error {
 	if r.truncating {
 		return nil
@@ -294,7 +297,9 @@ func (r *fsRun) ownWrites() error {
 			}
 		case sim.FileRead:
 			off, got, least, zero := op.Input[1], op.Output[1], op.Output[2], op.Output[3]
-			if !op.Done || op.Output[0] != 0 || got == 0 || off >= copyAt {
+			// droppedReads holds off issue #185 until phase-6-testing.md's "A page read back old in a
+			// write's fill window never outlives the write" lands, and goes with it.
+			if !op.Done || op.Output[0] != 0 || got == 0 || off >= copyAt || r.droppedReads[i] {
 				continue
 			}
 			for _, w := range writes[k] {

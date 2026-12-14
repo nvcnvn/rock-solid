@@ -239,6 +239,9 @@ type fsRun struct {
 	// freedReads are the history's indexes of the reads that succeeded on a file its owner may
 	// have freed meanwhile (freedUnder): a READ that fails past a read's first page cuts it short.
 	freedReads map[int]bool
+	// droppedReads are the history's indexes of the reads during which the kernel discarded an
+	// attribute answer their process waited for that showed a change (attrsDropped).
+	droppedReads map[int]bool
 	// abandons counts fences with chunk I/O in flight, lasting and transient the Read errors the
 	// mount took of each kind, refused the writes the devices refused a fenced session's live
 	// client and retried those it sent again.
@@ -317,7 +320,7 @@ func newFSRunJitter(t testing.TB, seed uint64, p plants, jitter core.Tick) *fsRu
 	set.PartitionNum, set.PartitionDen = 1, 4000
 	set.SlewClocks()
 	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]uint64{},
-		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, freedReads: map[int]bool{},
+		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, freedReads: map[int]bool{}, droppedReads: map[int]bool{},
 		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}}
 	r.files = [2]runFile{{name: "a"}, {name: "b"}}
 	r.ds = make([]*daemon, 2)

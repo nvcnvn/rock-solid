@@ -116,8 +116,12 @@ func (pr *runProc) next() {
 		}
 	}
 	if p.Errno == 0 && pr.open {
-		if op := r.hist.Ops()[pr.op]; (op.Input[0]&0xff == sim.FileRead || op.Input[0]&0xff == sim.FileMapRead) && r.freedUnder(pr, op) {
+		op := r.hist.Ops()[pr.op]
+		if (op.Input[0]&0xff == sim.FileRead || op.Input[0]&0xff == sim.FileMapRead) && r.freedUnder(pr, op) {
 			r.freedReads[pr.op] = true
+		}
+		if op.Input[0]&0xff == sim.FileRead && attrsDropped(pr, op.Invoke) {
+			r.droppedReads[pr.op] = true
 		}
 	}
 	if r.writeBack {

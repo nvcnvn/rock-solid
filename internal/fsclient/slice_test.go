@@ -65,3 +65,26 @@ func TestAGrowthToASizeTwoWritesEndedAtNamesBothWriters(t *testing.T) {
 		t.Fatalf("the slice is %+v, want both writes, the truncate and the lapse", steps)
 	}
 }
+
+// A read on a node that returns an older writer's words over its node's finished write fails the
+// own-writes check, unless the kernel discarded an attribute answer the read waited for that
+// showed a change (issue #185): the write's page left the cache in its fill window, another
+// thread read it back old, the daemon showed a new mtime at the WRITE, and the answer carrying it
+// came back after the writer's next WRITE completed, so the kernel kept the old page.
+func TestOwnWritesHoldsAReadToItsNodesWriteUnlessItsAttributeAnswerWasDropped(t *testing.T) {
+	for _, dropped := range []bool{false, true} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 2, nodeOf: []int{0, 0}, droppedReads: map[int]bool{}}
+		r.hist = sim.NewHistory(r.s, 16)
+		const ino, writer, older = 0x82, 5, 4
+		r.s.Advance(100)
+		r.hist.Complete(r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileWrite | ino<<8, 0, 64, writer << 32}), [sim.OpWords]uint64{0, 64})
+		r.s.Advance(200)
+		read := r.hist.Invoke(1, [sim.OpWords]uint64{sim.FileRead | ino<<8, 0, 64})
+		r.s.Advance(300)
+		r.hist.Complete(read, [sim.OpWords]uint64{0, 64, older, 64})
+		r.droppedReads[read] = dropped
+		if err := r.ownWrites(); (err == nil) != dropped {
+			t.Fatalf("with the read's attribute answer dropped %v, the check says %v", dropped, err)
+		}
+	}
+}
