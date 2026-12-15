@@ -12,11 +12,11 @@
 # of those runs has its plan or a model job left, or after an hour, so this run's plan finds their
 # passes cached rather than check them again.
 # gate-plan.sh --seeds prints the JSON matrix of gate.yml's seeds job: each test of scripts/seeds.sh's
-# list split into parts of about 120 s by its seconds in scripts/seed-times.tsv (600 s unlisted), the
-# time one process takes over all its seeds on a hosted runner; longest first, each part to the runner
-# that would end it first: each rs-mac runner the plan counts as a hosted one's 4 processes at twice
-# their speed, under the speed a well Mac runs at, so its parts end with the hosted ones' (a slower
-# Mac, which its free cpu does not show, ends them later); sys2 at
+# list split into parts of about 120 s by its seconds, SEED_TIMES's row (the branch seed-times, gates'
+# measures) else scripts/seed-times.tsv's (600 s unlisted), the time one process takes over all its seeds on
+# a hosted runner; longest first, each part to the runner that would end it first: each rs-mac runner the
+# plan counts as a hosted one's 4 processes at twice their speed, under the speed a well Mac runs at, so its
+# parts end with the hosted ones' (a slower Mac, which its free cpu does not show, ends them later); sys2 at
 # a hosted one's speed; each behind the jobs other runs have queued or running on its label, 300 s
 # each over that label's runners, and as many hosted
 # ones as take about 600 s each, at most 20 less the gate's test jobs and, with CONFORM=true, its
@@ -40,10 +40,13 @@
 # computes it on this tree; [] unless COMMAND, after env and its VAR=VALUE words, is scripts/models.sh in ci mode
 # with a CI_LIMIT, as its words or the environment set it (models.sh's 600 s with none), from 1 to the gate's 2000 s,
 # and the gate's WORKERS and HEAP (models.sh's 4 and 4g), so a pass holds the budget at the gate's resources.
-# gate-plan.sh --seed-times ID prints scripts/seed-times.tsv refreshed from gate run ID's seeds jobs but the
-# Mac's, whose speed varies too much to time a hosted runner by, in C's collation: each test's parts' seconds of its
-# own count (range 0's or a regression range's, not fresh seeds) scaled to all its parts; a test with no part there
-# keeps its row.
+# gate-plan.sh --seed-times ID prints SEED_TIMES (default scripts/seed-times.tsv) refreshed from gate run ID's
+# seeds jobs that have ended but the Mac's, whose speed varies too much to time a hosted runner by, in C's
+# collation: each test's seconds over its own count, from all its parts there, fresh seeds' too, rounded up; a test
+# with no part there, or under 1 s of them, keeps its row, and a row that is not a whole number is dropped.
+# gate-plan.sh --measured prints the seed-times.tsv of the newest seed-times artifact of a run pushed to a gate/ branch
+# of this repository (the gate job uploads it, read by SEED_TIMES), nothing when there is none, and fails when
+# GitHub does.
 #
 # Longest first, packed into jobs of at most 16 configurations and 300 s by their seconds in
 # scripts/model-times.tsv, an unlisted one counted as 600 s, so a long check never starts last. Each
@@ -64,6 +67,14 @@ cd "$(dirname "$0")/.."
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 trees=$(mktemp -d)
 trap 'rm -rf "$trees"' EXIT
+# seedtimes: the seconds the seeds plan reads, SEED_TIMES's measured rows over scripts/seed-times.tsv's, which holds a
+# new test's first, in the file $times names; a row whose seconds are not a whole number is left out.
+times=$trees/seed-times.tsv
+seedtimes() {
+	local st=${SEED_TIMES:-/dev/null}
+	[ -r "$st" ] || st=/dev/null
+	awk -F'\t' -v OFS='\t' '$3 ~ /^[0-9]+$/ { r[$1 OFS $2] = $3 } END { for (t in r) print t, r[t] }' scripts/seed-times.tsv "$st" >"$times"
+}
 
 # keys DIR: each ci and negative configuration of the tree at DIR, a tab and its cache key, a hash of
 # every input of its result: its model's modules (a superset of models.sh deps), the configuration and
@@ -157,6 +168,17 @@ gatejobs() {
 	echo "$n"
 }
 
+# seedlog ID: the log lines of run ID's seeds jobs that have ended, "job<TAB>step<TAB>line" as gh run view --log
+# prints them, read job by job, 8 at a time, as the run's own log waits for its last job.
+seedlog() {
+	local d
+	d=$(mktemp -d "$trees/log.XXXXXX")
+	gh api --paginate "repos/$GH_REPO/actions/runs/$1/jobs?per_page=100" \
+		-q '.jobs[] | select(.status == "completed" and (.name | startswith("seeds ("))) | .id' |
+		xargs -P 8 -I{} sh -c 'gh run view --job "$1" --log >"$0/$1"' "$d" {}
+	cat "$d"/* 2>/dev/null || true
+}
+
 case ${1:-} in
 --passes)
 	log=$2 limit=${CI_LIMIT:-600} workers=${WORKERS:-4} heap=${HEAP:-4g}
@@ -201,11 +223,21 @@ case ${1:-} in
 	go list ./... | grep -vxF "$(go list $(grep -vx rest <<<"$testjobs"))"
 	exit 0
 	;;
+--measured)
+	id=$(gh api "repos/$GH_REPO/actions/artifacts?name=seed-times&per_page=100" -q '[.artifacts[] | select((.expired | not)
+		and .workflow_run.head_repository_id == .workflow_run.repository_id and (.workflow_run.head_branch | startswith("gate/")))] | max_by(.id) | .workflow_run.id // empty')
+	[ -n "$id" ] || exit 0
+	gh run download "$id" -n seed-times -D "$trees/measured"
+	cat "$trees/measured/seed-times.tsv"
+	exit 0
+	;;
 --seed-times)
-	gh run view "$2" --log | awk -F'\t' -v OFS='\t' 'NR == FNR { old[$1 OFS $2] = $3; next }
-		$1 ~ /^seeds \(/ && $1 !~ /rs-mac/ && (m = split($3, w, " ")) && (m == 12 || m == 14 && w[10] == "from") && w[2] == "ok" {
-			t = w[3] OFS substr(w[4], 1, length(w[4]) - 1); s[t] += w[m - 1]; c[t]++; split(w[6], k, "/"); n[t] = k[2] }
-		END { for (t in s) old[t] = int(s[t] * n[t] / c[t]); for (t in old) print t, old[t] }' scripts/seed-times.tsv - | LC_ALL=C sort
+	seedlog "$2" | awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { if ($3 ~ /^[0-9]+$/) old[$1 OFS $2] = $3; next }
+		FILENAME == ARGV[2] { if (split($0, l, " ") == 3) own[l[1] OFS l[2]] = l[3]; next }
+		$1 ~ /^seeds \(/ && $1 !~ /rs-mac/ && (m = split($3, w, " ")) >= 12 && w[2] == "ok" && w[5] == "part" && w[m - 2] == "in" {
+			t = w[3] OFS substr(w[4], 1, length(w[4]) - 1); split(w[6], k, "/"); s[t] += w[m - 1]; seeds[t] += w[8] / k[2] }
+		END { for (t in s) if (s[t] >= 1 && own[t]) { r = own[t] * s[t] / seeds[t]; old[t] = r > int(r) ? int(r) + 1 : r }
+			for (t in old) print t, old[t] }' "${SEED_TIMES:-scripts/seed-times.tsv}" <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh) - | LC_ALL=C sort
 	exit 0
 	;;
 --earlier)
@@ -300,6 +332,7 @@ if [ "${1:-}" = --seeds ]; then
 	# Running hosted jobs delay ours only while no runner is free, which a queued one shows.
 	wait=$((q > 0 ? h * 300 / (n < 20 ? 20 - n : 1) : 0))
 	fixed=$(gatejobs)
+	seedtimes
 	# A self-hosted job is planned at most 900 s, the --minutes 15 a Mac runner's RS_WRAP books in the Mac's ledger:
 	# its 60-minute timeout also covers its wait there (12-08: up to 11.5 minutes), and 12-08's ran up to 2.25 times
 	# their plan. A runner given more takes its jobs one after another.
@@ -315,7 +348,7 @@ if [ "${1:-}" = --seeds ]; then
 		NF == 3 && $1 in dirs { print $1 }' "${CHANGED_FILE:-/dev/null}" <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh) | sort -u)
 	echo "seeded packages the change touches, which run ${FRESH_SECS:-600} s of fresh seeds per test from range $fresh too: $(paste -s -d ' ' - <<<"${touched:-none}")" >>"$summary"
 	sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v keep=" $keep " 'NF == 3 && (keep == " all " || index(keep, " " $1 " "))' | while read -r pkg test n; do
-		secs=$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' scripts/seed-times.tsv)
+		secs=$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' "$times")
 		secs=${secs:-600}
 		r=$(awk -v t="$test" -v r="${cur:-0}" 'NR > 1 && $1 == t { r = $2 } END { print r }' <<<"$regress")
 		[ "$r" = 0 ] && r= || r=" $r"

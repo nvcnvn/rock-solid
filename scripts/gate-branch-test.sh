@@ -42,13 +42,15 @@ mkdir -p "$XDG_CACHE_HOME/bin"
 cat >"$XDG_CACHE_HOME/bin/gh" <<'EOF'
 #!/bin/bash
 [ "$1" != cache ] || [ -f "$XDG_CACHE_HOME/passed.json" ] || exec cat "$XDG_CACHE_HOME/passed"
-[ "$1 $2" != "run view" ] || exec cat "$XDG_CACHE_HOME/log"
+[ "$1 $2" != "run view" ] || exec cat "$XDG_CACHE_HOME/log-$4"
+[ "$1 $2" != "run download" ] || { mkdir -p "$7"; exec cp "$XDG_CACHE_HOME/artifact-$3" "$7/seed-times.tsv"; }
 f= g= q=.
 [ "$1" != cache ] || f=$XDG_CACHE_HOME/passed.json
 while [ $# -gt 0 ]; do
 	case $1 in
 	--workflow) case $2 in gate.yml) g=gate- ;; conform*.yml) f=$XDG_CACHE_HOME/runs-$2.json ;; *) exit 0 ;; esac ;;
 	--status) f=$XDG_CACHE_HOME/${g}runs-$2.json ;;
+	repos/*/artifacts*) f=$XDG_CACHE_HOME/artifacts.json ;;
 	repos/*) f=$XDG_CACHE_HOME/jobs-$(cut -d/ -f6 <<<"$1").json ;;
 	-q) q=$2 ;;
 	esac
@@ -277,16 +279,34 @@ testplan "go.mod" "$alljobs" go.mod
 testplan "an empty change list" "$alljobs" ""
 [ "$( (scripts/gate-plan.sh --rest; go list ./internal/chunkstore ./cmd/rock-solid ./internal/lsm ./internal/fsclient) | sort)" = "$(go list ./... | sort)" ] ||
 	{ echo "gate-branch-test: --rest and the named test jobs are not go list's packages once" >&2; exit 1; }
-# --seed-times: a test's hosted parts of its own count in the log, range 0's or a regression range's, scaled to all its
-# parts, a Mac part and fresh seeds ignored; other rows kept.
-printf 'seeds (1)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 0/2 of 10000 seeds in 10 s\nseeds (2 rs-mac)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 5 s\n' >"$XDG_CACHE_HOME/log"
+# --seed-times: from the run's seeds jobs that have ended, a test's seconds over its own count from its hosted parts,
+# fresh seeds' too, rounded up: 607 s over 3,333 + 111,111 seeds is 53.04 s for 10,000; a Mac part ignored; other rows
+# kept, SEED_TIMES's.
+jq -n '{jobs: [{id: 11, name: "seeds (1)"}, {id: 12, name: "seeds (2 rs-mac)"}, {id: 13, name: "seeds (3)"},
+	{id: 14, name: "seeds (4)", status: "in_progress"}, {id: 15, name: "lint"}] | map({status: "completed"} + .)}' >"$XDG_CACHE_HOME/jobs-1.json"
+printf 'seeds (1)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 0/2 of 10000 seeds in 10 s\n' >"$XDG_CACHE_HOME/log-11"
+printf 'seeds (2 rs-mac)\tsweep\tT ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 5 s\n' >"$XDG_CACHE_HOME/log-12"
 printf 'seeds (3)\tsweep\tT ok internal/lease TestNoLeaseOutlastsItsGrant: part %s in %s s\n' "0/3 of 10000 seeds from 42949672970000" 7 \
-	"1/3 of 333333 fresh seeds from 21474836480000" 600 >>"$XDG_CACHE_HOME/log"
-got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" scripts/gate-plan.sh --seed-times 1)
+	"1/3 of 333333 fresh seeds from 21474836480000" 600 >"$XDG_CACHE_HOME/log-13"
+printf '%s\tsweep\tT ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 500 s\n' "seeds (4)" >"$XDG_CACHE_HOME/log-14"
+printf '%s\tsweep\tT ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 500 s\n' lint >"$XDG_CACHE_HOME/log-15"
+got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r scripts/gate-plan.sh --seed-times 1)
 [ "$(grep -c . <<<"$got")" = "$(grep -c . scripts/seed-times.tsv)" ] && grep -qx $'internal/core\tTestPoolIsFirstFit\t20' <<<"$got" &&
-	grep -qx $'internal/lease\tTestNoLeaseOutlastsItsGrant\t21' <<<"$got" &&
+	grep -qx $'internal/lease\tTestNoLeaseOutlastsItsGrant\t54' <<<"$got" &&
 	[ "$(grep -v -e TestPoolIsFirstFit -e TestNoLeaseOutlasts <<<"$got")" = "$(grep -v -e TestPoolIsFirstFit -e TestNoLeaseOutlasts scripts/seed-times.tsv)" ] ||
-	{ echo "gate-branch-test: --seed-times: not 20 s for TestPoolIsFirstFit, 21 s for TestNoLeaseOutlastsItsGrant and every other row kept" >&2; exit 1; }
+	{ echo "gate-branch-test: --seed-times: not 20 s for TestPoolIsFirstFit, 54 s for TestNoLeaseOutlastsItsGrant and every other row kept" >&2; exit 1; }
+got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r SEED_TIMES=/dev/null scripts/gate-plan.sh --seed-times 1)
+[ "$got" = $'internal/core\tTestPoolIsFirstFit\t20\ninternal/lease\tTestNoLeaseOutlastsItsGrant\t54' ] ||
+	{ echo "gate-branch-test: --seed-times over an empty SEED_TIMES: not the run's two measures alone: $got" >&2; exit 1; }
+# --measured: the newest seed-times artifact of a run pushed to a gate/ branch of this repository, not a fork's, main's
+# or an expired one; nothing with none.
+jq -n '[{id: 4, expired: true, workflow_run: {id: 40, head_branch: "gate/b"}}, {id: 5, workflow_run: {id: 50, head_branch: "gate/a"}},
+	{id: 6, workflow_run: {id: 60, head_branch: "main"}}, {id: 7, workflow_run: {id: 70, head_branch: "gate/c", head_repository_id: 2}}]
+	| {artifacts: map({expired: false} + . | .workflow_run += {repository_id: 1} | .workflow_run.head_repository_id //= 1)}' >"$XDG_CACHE_HOME/artifacts.json"
+printf 'internal/core\tTestPoolIsFirstFit\t%s\n' 7 >"$XDG_CACHE_HOME/artifact-50"
+[ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r scripts/gate-plan.sh --measured)" = $'internal/core\tTestPoolIsFirstFit\t7' ] &&
+	echo '{"artifacts": []}' >"$XDG_CACHE_HOME/artifacts.json" && [ -z "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r scripts/gate-plan.sh --measured)" ] ||
+	{ echo "gate-branch-test: --measured: not gate/a's artifact, or not nothing with none" >&2; exit 1; }
 # Each reached test runs the regression range main last passed for it (LEDGER, tools/sweep regress): the lane's, but a
 # test that failed there its last passing one; range 0, no fourth word, with no ledger.
 printf '2026-12-13T00:00:00Z\taaa\t%s\t100\t6\t1.0\t%s\t%s\n' 4294967300 ok - 4294967301 fail TestNoLeaseOutlastsItsGrant@5 >"$XDG_CACHE_HOME/ledger.tsv"

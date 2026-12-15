@@ -255,12 +255,14 @@ jobs:
           CONFORM: ${{ steps.conform.outputs.conform }}
           CHANGED_FILE: ${{ runner.temp }}/changed
           SEEDS_DIFF: ${{ runner.temp }}/seeds.diff
-        # The sweep's ledger holds the regression range each test runs, the last main passed; with none, range 0.
+        # The sweep's ledger holds the regression range each test runs, the last main passed; with none, range 0. The
+        # newest gate's seed-times artifact holds each test's seconds as the last passing gate that ran it measured them.
         run: |
           tests=$(scripts/gate-plan.sh --tests)
           echo "tests=$tests" >>"$GITHUB_OUTPUT"
           if git fetch -q origin sweep-ledger; then git show FETCH_HEAD:ledger.tsv >"$RUNNER_TEMP/ledger.tsv"; else : >"$RUNNER_TEMP/ledger.tsv"; fi
-          jobs=$(TESTS=$tests LEDGER=$RUNNER_TEMP/ledger.tsv scripts/gate-plan.sh --seeds)
+          scripts/gate-plan.sh --measured >"$RUNNER_TEMP/seed-times.tsv" || : >"$RUNNER_TEMP/seed-times.tsv"
+          jobs=$(TESTS=$tests LEDGER=$RUNNER_TEMP/ledger.tsv SEED_TIMES=$RUNNER_TEMP/seed-times.tsv scripts/gate-plan.sh --seeds)
           echo "jobs=$jobs" >>"$GITHUB_OUTPUT"
 
   # Waits while an earlier gate run checks a model configuration this one has at the same cache key
@@ -388,11 +390,47 @@ jobs:
     with:
       scripted: true
 
+  # The verdict. When a push's seeds passed, the newest gate's measured seconds with this run's over them are this run's
+  # seed-times artifact, which the next gates' plans read: no token that can push sits on the self-hosted runner. None of
+  # these steps fails the gate.
   gate:
     if: always()
     needs: [changes, lint, test, seeds, plan, models, conform]
     runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: read
     steps:
+      - if: needs.seeds.result == 'success' && github.event_name == 'push'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: measured
+        if: needs.seeds.result == 'success' && github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          scripts/gate-plan.sh --measured >"$RUNNER_TEMP/measured.tsv" && echo ok=true >>"$GITHUB_OUTPUT"
+      # Only over the newest artifact read whole, as this run's rows alone would drop every other test's.
+      - id: seedtimes
+        if: steps.measured.outputs.ok == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/seed-times"
+          SEED_TIMES=$RUNNER_TEMP/measured.tsv scripts/gate-plan.sh --seed-times "$GITHUB_RUN_ID" >"$RUNNER_TEMP/seed-times/seed-times.tsv"
+      - if: steps.seedtimes.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: seed-times
+          path: ${{ runner.temp }}/seed-times/seed-times.tsv
+          if-no-files-found: error
       # A job left out by a skipped one it needs reads as skipped, so lint must pass, and the model jobs
       # unless the plan had none.
       - env:
