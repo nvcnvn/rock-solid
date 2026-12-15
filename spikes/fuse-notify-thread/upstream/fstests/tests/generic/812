@@ -1,0 +1,38 @@
+#! /bin/bash
+# SPDX-License-Identifier: GPL-2.0
+# Copyright (c) 2026 Nguyễn Văn Cao Nguyên.  All Rights Reserved.
+#
+# FS QA Test No. 812
+#
+# Check that a read which starts after a write() returned sees that write's
+# data, while one thread overwrites random ranges of a file, others read it
+# through pread() and a shared mapping, and others open and close it.
+#
+# On FUSE in write-through mode, a page cache invalidation between a folio
+# being filled and its WRITE reaching the server (an open without
+# FOPEN_KEEP_CACHE, or auto_inval_data seeing the mtime the previous write
+# set) let a concurrent read cache the old data again, where it stayed after
+# write() returned.
+#
+. ./common/preamble
+_begin_fstest auto rw mmap
+
+_require_test
+_require_test_program "read-after-write"
+
+[ "$FSTYP" = "fuse" ] && _fixed_by_kernel_commit xxxxxxxxxxxx \
+	"fuse: drop stale page cache refilled during a write-through write"
+
+file=$TEST_DIR/read-after-write.$seq
+runtime=$((10 * TIME_FACTOR))
+
+$here/src/read-after-write -t $runtime -r 4 -m 1 -o 2 $file >> $seqres.full 2>&1
+case $? in
+0) ;;
+1) echo "stale reads, see $seqres.full" ;;
+*) echo "read-after-write failed, see $seqres.full" ;;
+esac
+rm -f $file
+
+echo "Silence is golden"
+_exit 0

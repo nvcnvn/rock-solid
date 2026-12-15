@@ -13,6 +13,8 @@ python3 run.py ~/spike185/out             # all parts; or name them: staged dead
 
 ## Results
 
+The standalone reproducer and fstests test sent with the kernel fix are in [upstream/](upstream/README.md).
+
 Raw output: [results.txt](results.txt) (every part, one run), [results-lastpage.txt](results-lastpage.txt), [results-after-one-thread.txt](results-after-one-thread.txt).
 
 **Staged #185** (the daemon holds page 1's `READ` 400 ms; the writer, an opener and a reader of page 0 go in that window; every run's reader got page 0 old inside it):
