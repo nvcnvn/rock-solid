@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs scripts/land.sh --check against a throwaway origin, with gh and sleep faked through PATH: a required
 # run missing on the commit is dispatched once, and never while the gate's own run is missing; the
-# workflows required are those of the gate commit; a run passes only on what its jobs did.
+# workflows required are those of the gate commit; only the gate branch's own runs count; a run passes only
+# on what its jobs did.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
@@ -12,7 +13,10 @@ cat >"$tmp/bin/gh" <<'EOF'
 case "$1 $2" in
 "run list")
 	echo >>"$FAKE/lists"
-	awk -F'\t' -v OFS='\t' 'NF {print $1, $2, $3, $1, ($4 == "" ? 1 : $4)}' "$FAKE/runs"
+	while [[ $1 != --jq ]]; do shift; done
+	jq -R -n -r --arg b "$FAKE_BRANCH" "[inputs | split(\"\\t\") | select(length > 1)
+		| {workflowName: .[0], status: .[1], conclusion: .[2], attempt: (.[3] // \"1\" | if . == \"\" then 1 else tonumber end),
+		   event: (.[4] // \"push\"), headBranch: (.[5] // \$b), databaseId: (.[6] // .[0])}] | $2" "$FAKE/runs"
 	if [[ -f $FAKE/runs2 ]]; then mv "$FAKE/runs2" "$FAKE/runs"; fi ;;
 "run view")
 	if [[ -f $FAKE/fail-$3 ]]; then rm "$FAKE/fail-$3"; echo "HTTP 502: Bad Gateway" >&2; exit 1
@@ -48,6 +52,7 @@ expect() {
 	: >"$tmp/dispatched"
 	: >"$tmp/lists"
 	rm -f "$tmp"/jobs-*
+	export FAKE_BRANCH=gate/${gate:-t}
 	printf '%b' "${gatejobs:-$goodjobs}" >"$tmp/jobs-gate"
 	[[ -z ${posixjobs:-} ]] || printf '%b' "$posixjobs" >"$tmp/jobs-posix"
 	out=$("$repo"/scripts/land.sh --check "${gate:-t}" 2>&1) || got=$?
@@ -61,11 +66,17 @@ ok='gate\tcompleted\tsuccess\n'
 goodjobs='1\tchanges\tsuccess\n2\twait\tskipped\n3\tplan\tsuccess\n4\tlint\tsuccess\n5\tmodels (a/ci.cfg)\tsuccess\n6\tgate\tsuccess\n'
 expect 0 "${ok}posix\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n" 0 "would land"
 expect 0 "$ok" 2 "would land"
-grep -q -F "workflow run posix --ref gate/t" "$tmp/dispatched"
+grep -q -F "workflow run posix --ref gate/t -f jobs=posix" "$tmp/dispatched"
 expect 1 '' 0 "gate is missing"
 FAKE_IGNORE=1 expect 1 "$ok" 2 "posix is missing"
 expect 1 "${ok}posix\tcompleted\tfailure\ngetting-started\tcompleted\tsuccess\n" 0 "posix is failure"
 gate=u expect 0 "${ok}getting-started\tcompleted\tsuccess\n" 0 "would land"
+# Only the gate branch's own runs count, its push's before a dispatch's: a newer run on the same commit, as
+# a parity dispatch or a try/ branch's push, neither replaces a failed posix push run nor fails a passed one.
+# Rows: name, status, conclusion, attempt, event, branch, id.
+gs='getting-started\tcompleted\tsuccess\n'
+expect 1 "${ok}${gs}posix\tcompleted\tfailure\t2\tpush\tgate/t\tposix1\nposix\tcompleted\tsuccess\t1\tworkflow_dispatch\tgate/t\tposix2\n" 0 "posix is failure"
+expect 0 "${ok}${gs}posix\tcompleted\tsuccess\t1\tpush\tgate/t\tposix1\nposix\tcompleted\tfailure\t2\tpush\ttry/t\tposix2\nposix\tcompleted\tfailure\t2\tschedule\tgate/t\tposix3\n" 0 "would land"
 # A posix or getting-started run that failed on its first attempt is waited on 10 minutes for retry.yml's rerun,
 # whose result counts, and whose first failure is printed; a failed rerun fails at once.
 printf '%b' "${ok}posix\tcompleted\tsuccess\t2\ngetting-started\tcompleted\tsuccess\n" >"$tmp/runs2"

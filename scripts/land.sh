@@ -1,11 +1,12 @@
 #!/bin/bash
-# Lands gate/<name> on main: the only way a change reaches main. It waits for every workflow run on
-# the branch's exact commit, and lands only when the gate workflow and each workflow of that commit
-# whose push branches take gate/ branches and whose push paths the change touches (posix, maelstrom,
-# getting-started) passed on it: by the jobs as well as the run's conclusion, as a skipped job passes
-# a run. A push filter it can't read stops it. A required run that
-# is missing, as when the push's new commits touched none of its paths, is dispatched on the branch
-# once. A posix or getting-started run that failed on its first attempt is rerun once (retry.yml), and
+# Lands gate/<name> on main: the only way a change reaches main. It waits for the branch's own runs on
+# its exact commit (its push's, or its own dispatch's; another run on the commit, as a parity dispatch or a
+# try/ branch's push, is not the gate's), and lands only when the gate workflow and each workflow of that
+# commit whose push branches take gate/ branches and whose push paths the change touches (posix, maelstrom,
+# getting-started) passed on it: by the jobs as well as the run's conclusion, as a skipped job passes a run.
+# A push filter it can't read stops it. A required run that is missing, as when the push's new commits
+# touched none of its paths, is dispatched on the branch once (posix's posix job alone, not its parity
+# jobs). A posix or getting-started run that failed on its first attempt is rerun once (retry.yml), and
 # land.sh waits up to 10 minutes for that rerun and counts its result. Then it fast-forwards main, which
 # must be an ancestor, and pushes it.
 #   scripts/land.sh [--check] <name>
@@ -78,8 +79,10 @@ jobs_of() {
 	return 1
 }
 runs() {
-	gh run list --commit "$sha" --limit 100 --json databaseId,workflowName,status,conclusion,attempt \
-		--jq 'group_by(.workflowName) | map(max_by(.databaseId)) | .[] | [.workflowName, .status, .conclusion, .databaseId, .attempt] | @tsv'
+	gh run list --commit "$sha" --limit 100 --json databaseId,workflowName,status,conclusion,attempt,event,headBranch \
+		--jq "map(select(.headBranch == \"gate/$name\" and (.event == \"push\" or .event == \"workflow_dispatch\")))
+			| group_by(.workflowName) | map(max_by([.event == \"push\", .databaseId])) | .[]
+			| [.workflowName, .status, .conclusion, .databaseId, .attempt] | @tsv"
 }
 # GitHub filters a new branch's push by the commits new to the repository, so a gate branch whose
 # commits were pushed before under another name starts no path-filtered workflow.
@@ -101,7 +104,7 @@ while :; do
 	if ((dispatched == 0)); then
 		for w in $missing; do
 			echo "land.sh: $w has no run on ${sha:0:8}: dispatching it on gate/$name"
-			gh workflow run "$w" --ref "gate/$name"
+			if [[ $w == posix ]]; then gh workflow run "$w" --ref "gate/$name" -f jobs=posix; else gh workflow run "$w" --ref "gate/$name"; fi
 		done
 	fi
 	dispatched=$((dispatched + 1))
