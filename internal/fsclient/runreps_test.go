@@ -144,6 +144,7 @@ func (r *fsRun) answerErr(ctx *core.Context, ev *core.Event, acts []core.Action)
 	if lasting(err) {
 		k := daemonOf(ev.Peer.Node)
 		r.faultAt[k] = append(r.faultAt[k], r.s.Time())
+		r.tape.Record(0, 0, k, "daemon %d's Read answered %v", k, err)
 	}
 	if ev.Msg.Buf != core.NoBuf {
 		ctx.Pool.Free(ev.Msg.Buf)

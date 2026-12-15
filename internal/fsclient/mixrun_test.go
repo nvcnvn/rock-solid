@@ -130,6 +130,7 @@ type hold struct {
 // nodes after firstClient, each drawing a profile, as many different as there are daemons.
 func newMixRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r := newFSRun(t, seed, p)
+	r.tape = sim.NewTape(r.s)
 	m := &mixRun{procs: map[*runProc]*mixProc{}, val: map[uint64]uint64{}, closes: map[uint64]map[int][]rangeClose{},
 		commits: map[uint64][]counted{}, appends: map[uint64][]appendRec{}}
 	r.mix = m
@@ -367,13 +368,15 @@ func (pr *runProc) lockedStep(s *mixProc) {
 // mixTake takes in the process's call i: what it read and wrote, and what a let-go committed.
 func (r *fsRun) mixTake(pr *runProc, s *mixProc, i int) {
 	m, op := r.mix, r.hist.Ops()[i]
+	if op.Input[0]&0xff == sim.FileOpen && op.Output[0] == 0 {
+		s.ino = op.Output[1]
+	}
+	r.tape.Record(s.ino, uint64(pr.client), pr.d.k, "client %d on daemon %d: %s", pr.client, pr.d.k, appendOp(nil, i, op))
 	if op.Output[0] != 0 {
 		s.bad = true
 		return
 	}
 	switch op.Input[0] & 0xff {
-	case sim.FileOpen:
-		s.ino = op.Output[1]
 	case sim.FileWrite:
 		s.wrote = op.Output[1] == op.Input[2]
 	case sim.FileAppend:
@@ -386,7 +389,11 @@ func (r *fsRun) mixTake(pr *runProc, s *mixProc, i int) {
 		// A fault during the hold may lose its writes, which the handle reports at its next
 		// close or fsync, as a refused flush's loss: the release lets go all the same. A hold
 		// its session may have lost lets go of nothing another holder must see.
-		if op.Input[1] != 2 || s.step != 4 || s.bad || r.faulted(pr.d.k, s.grant, op.Complete) || r.lockLost(pr.d.k, s.grant, op.Complete) {
+		if op.Input[1] != 2 || s.step != 4 || s.bad {
+			return
+		}
+		if r.faulted(pr.d.k, s.grant, op.Complete) || r.lockLost(pr.d.k, s.grant, op.Complete) {
+			r.tape.Record(s.ino, uint64(pr.client), pr.d.k, "client %d on daemon %d: its hold from %d lets go of nothing: a fault, or its session may have lost the lock", pr.client, pr.d.k, s.grant)
 			return
 		}
 		if s.profile == mixAppend && s.rec.full {
@@ -426,7 +433,7 @@ func (r *fsRun) counterRead(pr *runProc, s *mixProc, i int) {
 	v, ok := m.val[w>>32]
 	if w != 0 && (!ok || w&(1<<32-1) != 0) {
 		if m.counterErr == nil {
-			m.counterErr = r.inodeErrorAt(s.ino, i, "%s\nreads counter word %#x, which no increment wrote", appendOp(nil, i, r.hist.Ops()[i]), w)
+			m.counterErr = r.sliced(r.mixFacts(s.ino, pr.openAt, pr.client), r.inodeErrorAt(s.ino, i, "%s\nreads counter word %#x, which no increment wrote", appendOp(nil, i, r.hist.Ops()[i]), w))
 		}
 		s.bad = true
 		return
@@ -437,7 +444,7 @@ func (r *fsRun) counterRead(pr *runProc, s *mixProc, i int) {
 	}
 	for _, c := range m.commits[s.ino] {
 		if c.at < s.grant && c.wid > w>>32 && m.counterErr == nil && !attrsDropped(pr, s.grant) {
-			m.counterErr = r.inodeErrorAt(s.ino, i, "%s\nunder a lock granted at %d reads counter %d of write %d, but write %d's increment to %d was let go of at %d", appendOp(nil, i, r.hist.Ops()[i]), s.grant, v, w>>32, c.wid, m.val[c.wid], c.at)
+			m.counterErr = r.sliced(r.mixFacts(s.ino, min(pr.openAt, c.at), pr.client), r.inodeErrorAt(s.ino, i, "%s\nunder a lock granted at %d reads counter %d of write %d, but write %d's increment to %d was let go of at %d", appendOp(nil, i, r.hist.Ops()[i]), s.grant, v, w>>32, c.wid, m.val[c.wid], c.at))
 		}
 	}
 }
@@ -482,7 +489,8 @@ func (r *fsRun) logRead(pr *runProc, s *mixProc, i int) {
 			return
 		}
 		if m.appendErr == nil {
-			m.appendErr = r.inodeErrorAt(s.ino, i, "%s\nunder a lock granted at %d reads %d bytes of the log, with the whole of record %d's %d bytes %d times:\n%s", appendOp(nil, i, r.hist.Ops()[i]), s.grant, len(data), a.id, a.n, n, appendOp(nil, a.op, r.hist.Ops()[a.op]))
+			ap := r.hist.Ops()[a.op]
+			m.appendErr = r.sliced(r.mixFacts(s.ino, min(pr.openAt, ap.Invoke), pr.client, ap.Client), r.inodeErrorAt(s.ino, i, "%s\nunder a lock granted at %d reads %d bytes of the log, with the whole of record %d's %d bytes %d times:\n%s", appendOp(nil, i, r.hist.Ops()[i]), s.grant, len(data), a.id, a.n, n, appendOp(nil, a.op, ap)))
 		}
 		return
 	}
@@ -508,7 +516,7 @@ func (r *fsRun) rangeChecked(pr *runProc, s *mixProc, i int) {
 	end := uint64(s.readFrom) + got
 	if (got < uint64(s.readLen) && !r.mayStopShort(i, pr.openAt)) || got > 0 && (least < cs[j].id || zero < end) {
 		if m.rangeErr == nil {
-			m.rangeErr = r.inodeErrorAt(s.ino, i, "%s\nin a handle opened at %d, after range %d's close at %d by handle %d", appendOp(nil, i, op), pr.openAt, s.read, cs[j].at, cs[j].id)
+			m.rangeErr = r.sliced(r.mixFacts(s.ino, min(pr.openAt, cs[j].at), pr.client), r.inodeErrorAt(s.ino, i, "%s\nin a handle opened at %d, after range %d's close at %d by handle %d", appendOp(nil, i, op), pr.openAt, s.read, cs[j].at, cs[j].id))
 		}
 	}
 }
@@ -578,6 +586,19 @@ func (r *fsRun) leftLocked(k int, op sim.Op) bool {
 	})
 }
 
+// mixFacts is what a mixed run's failure on inode ino about clients names: their calls on it and
+// their daemons' faults, from from.
+func (r *fsRun) mixFacts(ino uint64, from core.Tick, clients ...uint32) sim.Facts {
+	f := sim.Facts{Inode: ino, From: from, To: r.s.Time()}
+	for _, c := range clients {
+		f.Sizes = append(f.Sizes, uint64(c))
+		if k := r.nodeOf[c]; !slices.Contains(f.Nodes, k) {
+			f.Nodes = append(f.Nodes, k)
+		}
+	}
+	return f
+}
+
 // holdersApart checks that no two holds of one file's lock overlap, but where either holder may
 // no longer rely on it: its daemon took a new session or was fenced or went down during the hold,
 // or its process died with its daemon (ponytail: a dead process's hold is excused whole, not cut
@@ -625,7 +646,7 @@ func (r *fsRun) holdersApart() error {
 				break
 			}
 			if bto, ok := relies(b); ok && b.ino == a.ino && b.pr != a.pr && b.from < bto {
-				return r.inodeErrorf(a.ino, "client %d on daemon %d holds the lock of inode %#x from %d to %d, and client %d on daemon %d from %d to %d", a.pr.client, a.k, a.ino, a.from, ato, b.pr.client, b.k, b.from, bto)
+				return r.sliced(r.mixFacts(a.ino, a.from, a.pr.client, b.pr.client), r.inodeErrorf(a.ino, "client %d on daemon %d holds the lock of inode %#x from %d to %d, and client %d on daemon %d from %d to %d", a.pr.client, a.k, a.ino, a.from, ato, b.pr.client, b.k, b.from, bto))
 			}
 		}
 	}
