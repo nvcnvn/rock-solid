@@ -28,7 +28,8 @@ func volume(ctlPort, nodePort int, args ...string) (int, string) {
 // times and makes one volume, named pvc-b, so the next create takes ID 3; and after the node and
 // the control plane restart, the map keeps its data group, volume show prints volume 1's record and
 // pvc-b's by its name with the client node ID claimed for its mount, volume list prints all three
-// with pvc-b's name and claim, and the next create takes ID 4.
+// with pvc-b's name and claim, and the next create takes ID 4; volume resize grows pvc-b, refuses to
+// shrink volume 1 and finds no volume 9.
 func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 	t.Parallel()
 	dir := testDir(t)
@@ -119,5 +120,21 @@ func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 	}
 	if code, said := volume(base, base+1, "-pool", "1", "-size", "1"); code != 0 || !strings.Contains(said, "volume 4 created") {
 		t.Fatalf("the create after the restart exited %d: %s\nthe node said:\n%s", code, said, again.String())
+	}
+	for _, c := range []struct {
+		args, want string
+		code       int
+	}{
+		{"resize pvc-b -size 4096", "volume 2 is 4096 bytes\n", 0},
+		{"show pvc-b", "volume 2 (pvc-b): pool 1, size 4096 bytes, case_index false\n  client node 16777221 claimed for worker-1/2\n", 0},
+		{"resize 1 -size 1024", "rock-solid: volume 1 is 1073741824 bytes, more than -size 1024: a volume never shrinks\n", 1},
+		{"resize 9 -size 1024", "rock-solid: no volume 9\n", 1},
+	} {
+		shown.Reset()
+		args := append([]string{"volume"}, strings.Fields(c.args)...)
+		if code := runVolume(append(args, "-ctl", fmt.Sprintf("1=127.0.0.1:%d", base), "-group", fmt.Sprint(ctlGroup),
+			"-peers", fmt.Sprintf("2=127.0.0.1:%d", base+1)), &shown, &shown); code != c.code || shown.String() != c.want {
+			t.Fatalf("volume %s exited %d: %s", c.args, code, shown.String())
+		}
 	}
 }

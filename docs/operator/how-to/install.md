@@ -133,6 +133,17 @@ spec:
 Once both pods run, `kubectl exec deploy/rwx-demo -- ls /data` lists both pods' files. A pod's
 `fsGroup` becomes the group of the volume's root, and nothing below the root is changed.
 
+The claim's size caps the sum of its files' sizes. To grow it, raise its request:
+
+```console
+$ kubectl patch pvc shared -p '{"spec": {"resources": {"requests": {"storage": "2Gi"}}}}'
+```
+
+The claim reads 2Gi within seconds. A node's mount takes the new size when it next mounts the volume,
+once every pod there using it has stopped; until then `df` and the cap there keep the old size. A claim
+never shrinks: Kubernetes refuses a smaller request. Outside Kubernetes, `rock-solid volume resize
+<volume> -size <bytes>` grows a volume.
+
 ## 4. Check health
 
 `rock-solid status` reads every daemon's admin port directly and sets what each reports beside the

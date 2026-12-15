@@ -151,7 +151,7 @@ Each overwrite lands on `replicas` disks, so `rep3` on three single-disk nodes p
 
 ## A filesystem volume's size is a quota
 
-The PVC size, from the volume's record, caps the sum of its files' sizes.
+The PVC size, from the volume's record, caps the sum of its files' sizes. A mount reads the record when it starts; a grown volume's size reaches it when it next mounts ([Kubernetes integration](file-frontend-ops.md#kubernetes-integration-for-rwx)).
 
 **One counter per slot, one sum per shard.** Each inode slot keeps a byte counter (`u`, in the [key layout](metastore-keys.md#metastore-keys-and-transactions)), and the shard keeps their sum (`s`, at slot 0, the lowest of a volume's one shard until phase 13 splits it): the transaction that changes a file's size carries `Update(u, Add, delta)` and `Update(s, Add, delta)`, which never conflict with other writers. A mount reads the sum on demand, never in the background, in one lease read (`internal/fsclient/statfs.go`). Summing the slots' counters on the read side instead was rejected: slots are never reused, so a sum read one counter per slot ever handed out, every removed directory's included, and in the soak each writing mount's sums grew until they took most of its metadata reads and slowed its requests twentyfold ([#106](https://github.com/nvcnvn/rock-solid/issues/106)). The per-slot counters stay: the export check verifies each against its files and the sum against them, and a shard split would add up its new shards' sums from them.
 

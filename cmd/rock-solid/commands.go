@@ -50,6 +50,7 @@ var commands = []command{
 	{"volume create", "", "make a filesystem volume"},
 	{"volume show", "<volume>|<CSI name>", "print a volume's record and the client nodes CSI claimed for its mounts"},
 	{"volume list", "", "print every volume's record"},
+	{"volume resize", "<volume>|<CSI name>", "grow a volume to -size bytes; a volume never shrinks"},
 	{"meta export", "", "write a verified export of all metadata"},
 	{"meta restore", "", "load every metadata group from an export, with the storage nodes and clients stopped"},
 	{"meta replace-voter", "", "replace a control-plane voter whose disk was lost"},

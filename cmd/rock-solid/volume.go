@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"flag"
@@ -15,10 +16,12 @@ import (
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/csi"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"go.etcd.io/raft/v3"
+	"google.golang.org/grpc/status"
 )
 
 const volumeUsage = `usage:
@@ -28,10 +31,13 @@ const volumeUsage = `usage:
       print a volume's record, found by its ID or the name a CSI create gave it (a PV's name),
       and the client node IDs CSI claimed for its mounts
   rock-solid volume list -ctl node=host:port,... -peers node=host:port,...
-      print every volume's record, CSI name and claims; volumes it could not read are named last`
+      print every volume's record, CSI name and claims; volumes it could not read are named last
+  rock-solid volume resize <volume>|<CSI name> -size <bytes> -ctl node=host:port,... -peers node=host:port,...
+      grow a volume to -size bytes; a volume never shrinks. On Kubernetes, edit the PVC instead`
 
 // volumeConfig is a volume command's settings: where the control plane and the storage nodes are,
-// and the record of a volume to create, or Show, the volume to print, by ID or CSI name, or List.
+// and the record of a volume to create, or Show, the volume to print, by ID or CSI name, or List,
+// or the volume to Resize to the record's size.
 type volumeConfig struct {
 	adminConfig
 	Peers    []voter
@@ -39,6 +45,7 @@ type volumeConfig struct {
 	Show     uint32
 	ShowName string
 	List     bool
+	Resize   bool
 }
 
 // runVolume runs `rock-solid volume create`, args after the program's name, and returns its exit
@@ -48,6 +55,13 @@ func runVolume(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n%s\n", err, volumeUsage)
 		return ops.ExitUsage
+	}
+	if cfg.Resize {
+		if err := resizeVolume(cfg, stdout); err != nil {
+			_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 	if cfg.Show != 0 || cfg.ShowName != "" || cfg.List {
 		if err := showVolumes(cfg, stdout); err != nil {
@@ -77,7 +91,11 @@ func parseVolume(args []string) (volumeConfig, error) {
 	fs.Uint64Var(&cfg.Volume.Size, "size", 0, "the volume's size in bytes")
 	fs.BoolVar(&cfg.Volume.CaseIndex, "case-index", false, "keep case-folded names, for volumes shared over SMB")
 	pos, err := parseMixed(fs, args)
-	if err == nil && (len(pos) == 3 && pos[1] == "show" || slices.Equal(pos, []string{"volume", "list"})) {
+	if err == nil && (len(pos) == 3 && (pos[1] == "show" || pos[1] == "resize") || slices.Equal(pos, []string{"volume", "list"})) {
+		cfg.Resize = pos[1] == "resize"
+		if cfg.Resize && cfg.Volume.Size == 0 {
+			return cfg, errors.New("-size must be above 0")
+		}
 		switch id, perr := strconv.ParseUint(pos[len(pos)-1], 10, 32); {
 		case pos[1] == "list":
 			cfg.List = true
@@ -243,6 +261,46 @@ func showVolumes(cfg volumeConfig, stdout io.Writer) error {
 	if len(failed) > 0 {
 		_, _ = fmt.Fprintf(stdout, "volumes %s not read: %v\n", strings.Join(failed, ", "), lastErr)
 	}
+	return nil
+}
+
+// resizeVolume grows volume cfg.Show, or the volume CSI named cfg.ShowName, to cfg.Volume.Size
+// bytes, refusing a size below the volume's, as a volume never shrinks.
+func resizeVolume(cfg volumeConfig, stdout io.Writer) error {
+	end := time.Now().Add(cfg.Timeout)
+	id := cfg.Show
+	if cfg.ShowName != "" {
+		var m meta.Membership
+		f := meta.FS{}
+		if err := f.ReadVolume(); err != nil {
+			return err
+		}
+		if _, err := placed(cfg, &m, &f.Txn, end); err != nil {
+			return err
+		}
+		names, err := scanVolumes(cfg.Peers, &m, meta.VolumeName, end)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(names, func(kv meta.KV) bool {
+			var k meta.Key
+			return meta.DecodeKey(kv.Key, &k) == nil && string(k.Name) == cfg.ShowName && len(kv.Value) == 8
+		})
+		if i < 0 {
+			return fmt.Errorf("no volume is named %s", cfg.ShowName)
+		}
+		id = uint32(binary.BigEndian.Uint64(names[i].Value))
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), end)
+	defer cancel()
+	size, err := csi.Grow(ctx, &csiCluster{cfg: csiConfig{adminConfig: cfg.adminConfig, Peers: cfg.Peers}}, id, cfg.Volume.Size)
+	switch {
+	case err != nil:
+		return errors.New(status.Convert(err).Message())
+	case size > cfg.Volume.Size:
+		return fmt.Errorf("volume %d is %d bytes, more than -size %d: a volume never shrinks", id, size, cfg.Volume.Size)
+	}
+	_, _ = fmt.Fprintf(stdout, "volume %d is %d bytes\n", id, size)
 	return nil
 }
 

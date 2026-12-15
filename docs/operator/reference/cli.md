@@ -347,11 +347,12 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-write-limit` |  | write_limit: percent fill past which writes that add data are refused, above 10 (default by disk size) |
 | `-yes` |  | disk lost and pg give-up: skip the confirm |
 
-## volume create, volume show, volume list
+## volume create, volume show, volume list, volume resize
 
 - `rock-solid volume create`: make a filesystem volume
 - `rock-solid volume show <volume>|<CSI name>`: print a volume's record and the client nodes CSI claimed for its mounts
 - `rock-solid volume list`: print every volume's record
+- `rock-solid volume resize <volume>|<CSI name>`: grow a volume to -size bytes; a volume never shrinks
 
 | Flag | Default | Meaning |
 | --- | --- | --- |

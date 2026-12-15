@@ -23,10 +23,11 @@ metadata:
 rules:
   - {apiGroups: [""], resources: [persistentvolumes], verbs: [get, list, watch, create, delete, patch, update]}
   - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list, watch, update]}
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
   - {apiGroups: [""], resources: [persistentvolumeclaims/status], verbs: [patch, update]}
   - {apiGroups: [""], resources: [events], verbs: [list, watch, create, update, patch]}
   - {apiGroups: [""], resources: [nodes], verbs: [get, list, watch]}
-  - {apiGroups: [storage.k8s.io], resources: [storageclasses, csinodes], verbs: [get, list, watch]}
+  - {apiGroups: [storage.k8s.io], resources: [storageclasses, csinodes, volumeattributesclasses], verbs: [get, list, watch]}
   - {apiGroups: [storage.k8s.io], resources: [volumeattachments], verbs: [get, list, watch, patch]}
   - {apiGroups: [storage.k8s.io], resources: [volumeattachments/status], verbs: [patch]}
   - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, watch, list, delete, update, create]}
@@ -72,6 +73,11 @@ spec:
             - {name: socket, mountPath: /csi}
         - name: attacher
           image: {{ .Values.csi.attacher }}
+          args: [--csi-address=/csi/csi.sock, --leader-election]
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+        - name: resizer
+          image: {{ .Values.csi.resizer }}
           args: [--csi-address=/csi/csi.sock, --leader-election]
           volumeMounts:
             - {name: socket, mountPath: /csi}
@@ -182,5 +188,6 @@ parameters:
   caseIndex: {{ .caseIndex | quote }}
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
+allowVolumeExpansion: true
 {{- end }}
 {{- end }}

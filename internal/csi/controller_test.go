@@ -188,3 +188,44 @@ func TestPublishValidateAndCapacity(t *testing.T) {
 		t.Fatalf("capacity %v, %v", r, err)
 	}
 }
+
+// A PVC grows: ControllerExpandVolume sets the record's size, keeping its pool and case_index, and
+// needs no node step, since the size is the quota the record holds; a request at or below the size
+// leaves it as it is, an unknown volume is NotFound, and a request without a size or with a limit
+// below it is refused. The driver says it expands online.
+func TestExpandVolumeOnlyGrows(t *testing.T) {
+	c, _ := newController(t)
+	ctx := context.Background()
+	if _, err := create(c, "pvc-a", 1<<30, map[string]string{ParamCaseIndex: "true"}); err != nil {
+		t.Fatal(err)
+	}
+	expand := func(id string, need, limit int64) (*csi.ControllerExpandVolumeResponse, error) {
+		return c.ControllerExpandVolume(ctx, &csi.ControllerExpandVolumeRequest{VolumeId: id, CapacityRange: &csi.CapacityRange{RequiredBytes: need, LimitBytes: limit}})
+	}
+	for _, need := range []int64{2 << 30, 1 << 30, 2 << 30} {
+		r, err := expand("1", need, 0)
+		if err != nil || r.CapacityBytes != 2<<30 || r.NodeExpansionRequired {
+			t.Fatalf("an expand to %d answered %v, %v, want 2 GiB and no node step", need, r, err)
+		}
+	}
+	if rec, ok, err := c.read(ctx, 1); err != nil || !ok || rec != (meta.Volume{Pool: 1, Size: 2 << 30, CaseIndex: true}) {
+		t.Fatalf("the record after the expands is %+v, %t, %v", rec, ok, err)
+	}
+	for _, e := range []struct {
+		id          string
+		need, limit int64
+		code        codes.Code
+	}{{"9", 3 << 30, 0, codes.NotFound}, {"", 3 << 30, 0, codes.InvalidArgument}, {"1", 0, 0, codes.InvalidArgument}, {"1", 3 << 30, 1 << 30, codes.OutOfRange}} {
+		if _, err := expand(e.id, e.need, e.limit); status.Code(err) != e.code {
+			t.Errorf("expand %q to %d..%d answered %v, want %v", e.id, e.need, e.limit, err, e.code)
+		}
+	}
+	caps, _ := c.ControllerGetCapabilities(ctx, nil)
+	if !strings.Contains(caps.String(), "EXPAND_VOLUME") {
+		t.Errorf("controller capabilities %v lack EXPAND_VOLUME", caps)
+	}
+	plugin, _ := (&Identity{}).GetPluginCapabilities(ctx, nil)
+	if !strings.Contains(plugin.String(), "ONLINE") {
+		t.Errorf("plugin capabilities %v lack online expansion", plugin)
+	}
+}

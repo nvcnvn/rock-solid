@@ -368,6 +368,26 @@ func (f *FS) DeleteVolume(r *Volume) error {
 	return f.end()
 }
 
+// ResizeVolume sets volume f.Volume's size, whose record is r, to size: a check of r, then the
+// record with the new size. A failed check, the first op, answers with the record. Volume 0, or a
+// record deleting, is ErrBadKey.
+func (f *FS) ResizeVolume(r *Volume, size uint64) error {
+	f.internal(0)
+	key := f.appendKey(&Key{Space: SpaceVolume, Volume: f.Volume, Tag: VolumeRecord})
+	start := len(f.buf)
+	f.buf = AppendVolume(f.buf, r)
+	f.op(Check(key, f.val(start), false))
+	if f.Volume == 0 || r.Deleting {
+		f.err = ErrBadKey
+	}
+	n := *r
+	n.Size = size
+	start = len(f.buf)
+	f.buf = AppendVolume(f.buf, &n)
+	f.op(Put(key, f.val(start)))
+	return f.end()
+}
+
 // DropVolume removes volume f.Volume's record r, deleting, once every disk of its pool has swept
 // its chunks. Its name key stays, naming a volume with no record, which a create of that name takes
 // over. A failed check, the first op, answers with the record. Volume 0, or a record not

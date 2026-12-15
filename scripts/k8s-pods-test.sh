@@ -1,6 +1,6 @@
 # k8s-pods-test.sh, run by k8s-lima.sh pods on the k3s server as root: two pods on the two nodes
 # write one ReadWriteMany PVC under an fsGroup; a file made before them keeps its group, so kubelet
-# changed no ownership below the root; an SMB class's volume keeps case_index.
+# changed no ownership below the root; an SMB class's volume keeps case_index; the claim grows.
 k() { k3s kubectl "$@"; }
 pod() { # name node uid fsGroup command
 	local sc=""
@@ -16,7 +16,7 @@ YAML
 }
 done_ok() { k wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$1" --timeout=180s || { k describe pod "$1" | tail -20; k logs "$1"; exit 1; }; }
 
-k delete pod --ignore-not-found seed a b >/dev/null
+k delete pod --ignore-not-found seed a b c >/dev/null
 k delete -f /tmp/k8s-pods.yaml --ignore-not-found --wait >/dev/null
 k apply -f /tmp/k8s-pods.yaml
 k wait --for=jsonpath='{.status.phase}'=Bound pvc/shared pvc/smb --timeout=120s
@@ -39,9 +39,24 @@ grep -Eq ' 0 +0 .* /data/old$' /tmp/pods-a.log
 smb=$(k get pv "$(k get pvc smb -o jsonpath='{.spec.volumeName}')" -o jsonpath='{.spec.csi.volumeHandle}')
 /root/csi/rock-solid volume show "$smb" -ctl "$RS_CTL" -peers "$RS_PEERS" | tee /dev/stderr | grep -q 'case_index true'
 k delete pod a b --wait
+# The claim grows: its volume's record takes the new size, and a pod mounting it once the old mounts
+# are gone sees it in df. Wait for its attachments to go, so the new pod's mount is a new daemon;
+# only its own: another test's attachment may linger in this cluster.
+k patch pvc shared -p '{"spec": {"resources": {"requests": {"storage": "128Mi"}}}}'
+k wait --for=jsonpath='{.status.capacity.storage}'=128Mi pvc/shared --timeout=120s
+pv=$(k get pvc shared -o jsonpath='{.spec.volumeName}')
+smbpv=$(k get pvc smb -o jsonpath='{.spec.volumeName}')
+shared=$(k get pv "$pv" -o jsonpath='{.spec.csi.volumeHandle}')
+/root/csi/rock-solid volume show "$shared" -ctl "$RS_CTL" -peers "$RS_PEERS" | tee /dev/stderr | grep -q 'size 134217728 bytes'
+vas=$(k get volumeattachments -o json | python3 -c 'import json,sys; print(" ".join("volumeattachment/" + a["metadata"]["name"] for a in json.load(sys.stdin)["items"] if a["spec"]["source"].get("persistentVolumeName") == sys.argv[1]))' "$pv")
+[ -z "$vas" ] || k wait --for=delete $vas --timeout=180s || { echo "== the shared claim's PV $pv is still attached 180 s after its pods went:"; k describe $vas; exit 1; }
+pod c lima-rs-rdma2 0 - 'df -k /data'
+done_ok c
+k logs c | tee /dev/stderr | awk 'NR == 2 { exit !($2 == 131072) }'
+k delete pod c --wait
 k delete -f /tmp/k8s-pods.yaml --wait
 # The provisioner deletes each PV once its attachments are gone, and DeleteVolume marks its record
 # deleting; the purge of a volume this small may already have removed the record.
-k wait --for=delete pv --all --timeout=180s
+k wait --for=delete "pv/$pv" "pv/$smbpv" --timeout=180s
 { /root/csi/rock-solid volume show "$smb" -ctl "$RS_CTL" -peers "$RS_PEERS" -timeout 5s 2>&1 || true; } | tee /dev/stderr | grep -Eq ", deleting$|does not exist$"
 echo "== pods test passed"

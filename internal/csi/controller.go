@@ -52,6 +52,7 @@ var controllerCaps = []csi.ControllerServiceCapability_RPC_Type{
 	csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME,
 	csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME,
 	csi.ControllerServiceCapability_RPC_GET_CAPACITY,
+	csi.ControllerServiceCapability_RPC_EXPAND_VOLUME,
 }
 
 // ControllerGetCapabilities answers create and delete, publish, which keeps attachRequired's
@@ -254,6 +255,58 @@ func (c *Controller) DeleteVolume(ctx context.Context, req *csi.DeleteVolumeRequ
 		}
 		if r.FailedCheck == -1 {
 			return &csi.DeleteVolumeResponse{}, nil
+		}
+	}
+}
+
+// ControllerExpandVolume grows a volume to the request's size. The size is a quota the volume's
+// record holds, so no node step follows.
+func (c *Controller) ControllerExpandVolume(ctx context.Context, req *csi.ControllerExpandVolumeRequest) (*csi.ControllerExpandVolumeResponse, error) {
+	need, limit := req.GetCapacityRange().GetRequiredBytes(), req.GetCapacityRange().GetLimitBytes()
+	switch {
+	case req.GetVolumeId() == "":
+		return nil, status.Error(codes.InvalidArgument, "no volume ID")
+	case need <= 0:
+		return nil, status.Error(codes.InvalidArgument, "no size: capacity_range.required_bytes must be above 0")
+	case limit != 0 && limit < need:
+		return nil, status.Errorf(codes.OutOfRange, "capacity range %d..%d", need, limit)
+	}
+	id := parseID(req.GetVolumeId())
+	if id == 0 {
+		return nil, status.Errorf(codes.NotFound, "no volume %q", req.GetVolumeId())
+	}
+	size, err := Grow(ctx, c.Cluster, id, uint64(need))
+	if err != nil {
+		return nil, err
+	}
+	return &csi.ControllerExpandVolumeResponse{CapacityBytes: int64(size)}, nil
+}
+
+// Grow sets volume id's size to size and answers its size after: a volume already that large is
+// left as it is, as a volume never shrinks. It writes the record checked on the one it read, and
+// reads again if another write changed it.
+func Grow(ctx context.Context, cl Cluster, id uint32, size uint64) (uint64, error) {
+	c := Controller{Cluster: cl}
+	for {
+		rec, ok, err := c.read(ctx, id)
+		switch {
+		case err != nil:
+			return 0, err
+		case !ok:
+			return 0, status.Errorf(codes.NotFound, "no volume %d", id)
+		case rec.Size >= size:
+			return rec.Size, nil
+		}
+		f := meta.FS{Volume: id}
+		if err := f.ResizeVolume(&rec, size); err != nil {
+			return 0, status.Error(codes.Internal, err.Error())
+		}
+		r, err := cl.Txn(ctx, 0, &f.Txn)
+		if err != nil {
+			return 0, err
+		}
+		if r.FailedCheck == -1 {
+			return size, nil
 		}
 	}
 }
