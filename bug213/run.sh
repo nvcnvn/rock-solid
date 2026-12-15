@@ -23,8 +23,8 @@ sudo touch /tmp/bug213.log && sudo chmod 666 /tmp/bug213.log
 	done
 ) >/tmp/bug213-cli.log 2>&1 &
 loop=$!
-RS_POSIX_BASE=/tmp/posix RS_POSIX_SRC=/tmp/posix-src RS_POSIX_MINUTES=${RS_POSIX_MINUTES:-35} XFSTESTS_ARGS="${XFSTESTS_ARGS:-generic/313}" scripts/posix.sh xfstests-quick 2>&1 | tail -40
+RS_POSIX_BASE=/tmp/posix RS_POSIX_SRC=/tmp/posix-src RS_POSIX_MINUTES=${RS_POSIX_MINUTES:-35} XFSTESTS_ARGS="${XFSTESTS_ARGS:-generic/313}" XFSTESTS_CASES=generic/313 scripts/posix.sh xfstests-quick 2>&1 | tail -40
 kill $loop
-echo "=== cli log"; head -c 30000 /tmp/bug213-cli.log
-echo "=== debug log ($(wc -l </tmp/bug213.log) lines)"; head -150 /tmp/bug213.log; echo ...; tail -60 /tmp/bug213.log
+echo "=== cli log"; tail -c 30000 /tmp/bug213-cli.log
+echo "=== debug log ($(wc -l </tmp/bug213.log) lines)"; grep -v "machine purge read" /tmp/bug213.log | head -150; echo ...; grep -v "machine purge read\|drainAsks\|mount drain recv" /tmp/bug213.log | tail -300
 exit 1

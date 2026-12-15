@@ -2,6 +2,7 @@ package meta
 
 import (
 	"encoding/binary"
+	"fmt"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -144,6 +145,9 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 		return dst
 	}
 	lease := s.raft.LeaseRead(ctx)
+	if p.pending > 0 && (!lease || ctx.Now < p.idle) {
+		Dbg(fmt.Sprint("idle", s.group), "purger: group %d lease=%v failed=%v idle-in=%d run=%d flight=%d", s.group, lease, p.failed, int64(p.idle)-int64(ctx.Now), len(p.run), len(p.flight))
+	}
 	if len(p.run) == 0 && (ctx.Now < p.idle || !lease || !sv.scanPurges(ctx, s, p)) || !lease && !sv.pplant.noLease {
 		return dst
 	}
@@ -213,6 +217,9 @@ func (sv *Server) Punched(token uint64, ok bool) {
 		if j := slices.Index(p.flight, token); j >= 0 {
 			p.flight = slices.Delete(p.flight, j, j+1)
 			p.failed, p.refused = p.failed || !ok, p.refused || !ok
+			if !ok {
+				Dbg("", "purger: punch %d refused, group %d", token, p.group)
+			}
 			return
 		}
 	}
@@ -280,6 +287,7 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 	p.txn = 0
 	switch {
 	case a.Err != nil || a.Result.FailedCheck >= 0:
+		Dbg("", "purger: txn failed err=%v check=%d progress=%v", a.Err, a.Result.FailedCheck, t.progress)
 		p.failed = true
 	case t.progress:
 		e := &p.run[p.at]
@@ -369,6 +377,7 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 			}
 			p.run = append(p.run, runEntry{key: slices.Clone(kv.Key), read: e})
 		}
+		Dbg(fmt.Sprint("scan", k.volume, slot), "purger scan: vol=%d slot=%#x entries=%d run=%d pending=%d more=%v first=%#x", k.volume, slot, len(sv.scan.KVs), len(p.run), p.pending, sv.scan.More, binary.BigEndian.Uint64(sv.scan.KVs[0].Key[len(lo):]))
 		switch next := slot + 1<<SeqBits; {
 		case sv.scan.More && len(p.run) > 0:
 			p.cursor = appendFSHead(p.cursor[:0], k.volume, slot)
