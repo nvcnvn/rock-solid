@@ -23,6 +23,7 @@ Start with the first post; the others can be read in any order.
 | 14 | [A race in Linux FUSE, found by a simulated kernel](14-a-fuse-race-found-by-simulation.md) | How the simulated kernel and the seeded mount runs found a write-through race in `fs/fuse`, replaying and tracing it, the real-kernel reproduction and the LKML thread |
 | 14b | [The FUSE race, from scratch](14b-the-fuse-race-from-scratch.md) | The same race for readers of this series: the sequence, why each step exists, who is affected, the fix and the fixes turned down |
 | 15 | [Three windows in the page cache](15-three-windows-in-the-page-cache.md) | Three ways a cached read on an old handle misses another machine's write, two in Linux FUSE and one in rock-solid's daemon: the page cache, attributes, `attr_version`, `FUSE_I_SIZE_UNSTABLE`, an append's copy, direct I/O, the measured windows and the kernel fixes |
+| 16 | [Acknowledged, then lost](16-acknowledged-then-lost.md) | What a file shows after acknowledged writes are lost: writeback and clean pages, `errseq_t`, fsyncgate, why the size goes back, what NFS, CephFS, GlusterFS and JuiceFS do, and what rock-solid promises |
 
 Terms are explained in each post as they come up; [docs/glossary.md](../docs/glossary.md) collects them in one place.
 
