@@ -470,6 +470,21 @@ func (m *Machine) committing(ino uint64) bool {
 
 func ownCommit(o *op) bool { return o.req.Unique == 0 && o.req.Opcode == fuseproto.OpFlush }
 
+// commitLost ends the node's claim on the writes a release's failed commit, o, carried: the lock
+// lets go all the same, so the next holder may write past the committed size, and a later commit
+// of the claim would raise the size over its bytes. Every handle open on the file hears of the
+// loss, ENOSPC for space and EIO otherwise.
+func (m *Machine) commitLost(o *op, errno fuseproto.Errno, out *Output) {
+	if n := m.nodes[o.req.NodeID]; n != nil {
+		lower(n, o.req.NodeID, 0, out)
+		n.wrote = false
+	}
+	if errno != ENOSPC {
+		errno = EIO
+	}
+	m.tellLoss(o, errno)
+}
+
 // keyTaken drops the kernel's attributes of o's file, and has its next O_APPEND write fetch them,
 // once the session takes the file's lock key.
 func (m *Machine) keyTaken(o *op, out *Output) {

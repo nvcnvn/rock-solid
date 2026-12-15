@@ -488,7 +488,7 @@ func (r *fsRun) mayStopShort(i int, openAt core.Tick) bool {
 	op := &r.hist.Ops()[i]
 	k := r.nodeOf[op.Client]
 	return r.faulted(k, op.Invoke, op.Complete) || within(r.takes[k], openAt, op.Complete) || r.adopt.lostOpens[lostOpen{op.Client, openAt}] ||
-		within(r.refusedAt[k][op.Input[0]>>8], openAt, op.Complete) || r.letGoLost(k, op.Input[0]>>8, openAt, op.Complete) && op.Output[1]%4096 == 0 || r.freedReads[i]
+		within(r.refusedAt[k][op.Input[0]>>8], openAt, op.Complete) || op.Output[1]%4096 == 0 && r.letGoLost(k, op.Input[0]>>8, openAt, op.Complete) || r.freedReads[i]
 }
 
 // within reports whether any of ts, in order, falls in [from, to].

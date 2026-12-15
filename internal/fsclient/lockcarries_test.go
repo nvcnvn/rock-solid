@@ -388,3 +388,36 @@ func TestAReleaseWhoseFlushFailsTellsTheWritersHandle(t *testing.T) {
 	h.ok(u)
 	h.errno(h.sync(fuseproto.OpFsync, ino, fh), ENOSPC)
 }
+
+// A release whose commit failed gives up the node's claim on the size its writes reached: the
+// next holder, on another node, appends at the committed size, and the writer's next hold
+// appends after it, with no byte of the lost record between them.
+func TestALostReleaseLeavesNoFragmentBetweenTheNextHoldersAppends(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("aaaa"), Flags: openAppend}))
+	h.held = true
+	u := h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	h.held = false
+	h.m.TxnDone(&h.ctx, h.sent[0].Token, nil, &core.PoolExhaustedError{Requested: 246}, &h.out)
+	h.sent = nil
+	h.serve()
+	h.ok(u)
+	appendAt := func(h *mount, fh, owner, kernelSize uint64, rec string) {
+		h.t.Helper()
+		h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, owner, 0, wholeFile, fuseproto.LockWrite, false)))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Offset: kernelSize, Size: uint32(len(rec)), Data: []byte(rec), Flags: openAppend}))
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, owner, 0, wholeFile, fuseproto.LockUnlock, false)))
+		h.settle()
+	}
+	appendAt(b, bfh, 2, 0, "bb")
+	appendAt(h, fh, 1, 4, "cc")
+	b.ok(b.send(lk(fuseproto.OpSetlkw, ino, bfh, 2, 0, wholeFile, fuseproto.LockRead, false)))
+	b.ok(b.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))
+	if got := b.read(ino, bfh, 0, 64); string(got) != "bbcc" {
+		t.Fatalf("the log reads %q, want the next holders' appends with no lost bytes between them", got)
+	}
+}
