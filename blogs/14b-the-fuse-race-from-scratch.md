@@ -12,76 +12,114 @@ close-to-open) and no kernel code.
 
 ## The sequence
 
-Processes W, R1 and R2 have a file open on one node. W writes it in a loop: `write-1`, `write-2`,
-`write-3`. `write-1` has returned, so the daemon has it, and it changed the file's `mtime` after
-those opens. The mount is in write-through mode (no `writeback_cache`, post 09): each `write()`
-sends its `WRITE` to the daemon before it returns. The race takes five moments; each shows pages A and B in the kernel's cache and what
-the daemon has.
+Processes W, R1 and R2 have a file open on one node, and process O will open it. The mount is in
+write-through mode (no `writeback_cache`, post 09): each `write()` sends its `WRITE` to the daemon
+before it returns. W writes the file in a loop: `write-1`, `write-2`, `write-3`. `write-1`'s bytes
+are the old A, `write-2`'s the new A. Each moment below shows pages A and B in the kernel's cache
+and what the daemon has. Moments 0 to 6 are all allowed; moment 7 is the bug.
+
+**0. `write-1` returns.**
+
+```text
+cache   A  write-1's bytes
+        B  none
+daemon  A  write-1's bytes      B  older bytes
+```
+
+W's `write-1` over A has returned: the daemon stored it, which changed the file's `mtime` after the
+three opens, and the kernel keeps A cached with those bytes.
 
 **1. `write-2` fills A and waits for B.**
 
 ```text
-cache   A  new bytes   unlocked; write-2 holds a reference
-        B  empty       locked by R1's READ; write-2 waits
-daemon  A  old         B  old
+cache   A  write-2's bytes      unlocked; write-2 holds a reference
+        B  empty                locked by R1's READ; write-2 waits
+daemon  A  write-1's bytes      B  older bytes
 ```
 
 R1 read B, missed the cache, and the kernel cached an empty B, locked, and sent a `READ`. W then
-called `write-2` over A and B, covering all of A: the kernel locked A, copied the new bytes in,
-unlocked A, and waits for B's lock. `write-2`'s `WRITE` has not been sent; the daemon knows nothing of it.
+called `write-2` over A and B, covering all of A: the kernel locked A, copied `write-2`'s bytes in,
+unlocked A, and waits for B's lock. `write-2`'s `WRITE` has not been sent; the daemon knows nothing
+of it.
 
 **2. O's open drops A.**
 
 ```text
-cache   A  none        write-2's page left the cache
-        B  empty       locked by R1's READ; write-2 and O's open wait
-daemon  A  old         B  old
+cache   A  none                 write-2's page left the cache
+        B  empty                locked by R1's READ; write-2 and O's open wait
+daemon  A  write-1's bytes      B  older bytes
 ```
 
-Process O opens the file. The daemon compares the file's attributes with those it gave at the node's
-last open; `write-1` changed the `mtime` since, so it answers without `keep_cache` (`FOPEN_KEEP_CACHE` in the kernel). The kernel drops
-the file's pages in order: A, then it waits for B's lock.
+O opens the file. The daemon compares the file's attributes with those it gave at the node's last
+open; `write-1` changed the `mtime` since, so it answers without `keep_cache` (`FOPEN_KEEP_CACHE` in
+the kernel). The kernel drops the file's pages in order: A, then it waits for B's lock.
 
 **3. R2 caches the old A.**
 
 ```text
-cache   A  old bytes   from the daemon
-        B  empty       locked by R1's READ
-daemon  A  old         B  old
+cache   A  write-1's bytes      from the daemon
+        B  empty                locked by R1's READ
+daemon  A  write-1's bytes      B  older bytes
 ```
 
 R2 reads A, misses the cache, and the kernel sends a `READ` and caches the answer. O is still inside
-`open()`, but R2 does not wait for it. This is allowed so far: `write-2` has not returned.
+`open()`, but R2 does not wait for it. R2 getting `write-1`'s bytes is allowed: `write-2` has not
+returned.
 
 **4. `write-2` returns.**
 
 ```text
-cache   A  old bytes
-        B  new bytes   or none, if O's drop takes B after write-2
-daemon  A  new         B  new
+cache   A  write-1's bytes
+        B  write-2's bytes      or none, if O's drop takes B after write-2
+daemon  A  write-2's bytes      B  write-2's bytes
 ```
 
 R1's `READ` is answered and B unlocks. O's drop and `write-2` take B's lock in turn; `write-2` fills
-B, sends its `WRITE`, the daemon stores it, and `write-2` returns.
+B, sends its `WRITE`, the daemon stores it, and `write-2` returns. The cache now holds the old A, but
+no read has returned it since `write-2` returned.
 
-**5. R2 reads the old A.**
+**5. R2's read asks for attributes.**
 
 ```text
-cache   A  old bytes   returned to R2
-daemon  A  new         B  new
+cache   A  write-1's bytes
+kernel  local changes: 7        R2's GETATTR sent at 7
+daemon  A  write-2's bytes      B  write-2's bytes      a new mtime
 ```
 
-R2 reads A again. The kernel asks the daemon for the file's attributes (`GETATTR`), and the answer
-reports a new `mtime`, which would make the kernel drop the old A. But `write-3` completes before the
-answer comes back, and the kernel discards any attribute answer that a local change may have
-overtaken. R2 gets the old A after `write-2` returned.
+R2 reads A again. `write-2` marked the file's attributes stale, so the kernel first asks the daemon
+for them (`GETATTR`) and notes its count of the file's local changes (`attr_version`), here 7. The
+daemon will answer with a new `mtime`, which, applied, would make the kernel drop the old A.
+
+**6. `write-3` returns.**
+
+```text
+cache   A  write-1's bytes
+        C  write-3's bytes
+kernel  local changes: 8        R2's GETATTR sent at 7
+daemon  A  write-2's bytes      B  write-2's bytes      C  write-3's bytes
+```
+
+W's `write-3`, over another page C, completes before the answer comes back, and the kernel counts
+it: 8.
+
+**7. R2 reads the old A: the bug.**
+
+```text
+cache   A  write-1's bytes      returned to R2
+kernel  local changes: 8        R2's answer, sent at 7, discarded
+daemon  A  write-2's bytes      B  write-2's bytes      C  write-3's bytes
+```
+
+The answer arrives. The count moved since it was sent, so the answer may predate `write-3`, and the
+kernel discards it unread. R2's read uses the cached A: it started after `write-2` returned and gets
+`write-1`'s bytes, older than a completed write, which POSIX forbids.
 
 [Post 14's diagram](14-a-fuse-race-found-by-simulation.md#the-race-step-by-step) draws the same moments
 with the kernel functions behind each.
 
 ## Why these moments happen
 
-Moments 1, 2 and 5 each follow a rule that is right on its own:
+Moments 1, 2, 5 and 7 follow rules that are each right on their own:
 
 - **Moment 1, unlock before sending.** Copying from the writer's buffer can page-fault, and loading that
   memory while holding the page lock can deadlock, so since 2021 the kernel unlocks each filled page
@@ -89,10 +127,10 @@ Moments 1, 2 and 5 each follow a rule that is right on its own:
 - **Moment 2, drop at open.** Other nodes change files, and the kernel cannot see that. Answering an open
   without `keep_cache` when the file changed is how a FUSE daemon gives close-to-open consistency.
   The drop does not check whether a write, here `write-2`, still has the page in use.
-- **Moment 5, drop on a new `mtime`, and discard overtaken answers.** With `auto_inval_data`, a changed
-  `mtime` drops the file's cached pages; rock-solid's daemon reports one after `write-2` to undo
-  moment 3. But an attribute answer may predate a local write that finished while it was out, here
-  `write-3`, and applying it could, for one, shrink the file back, so the kernel throws it away
+- **Moments 5 and 7, drop on a new `mtime`, and discard overtaken answers.** With `auto_inval_data`,
+  a changed `mtime` drops the file's cached pages; rock-solid's daemon reports one after `write-2` to
+  undo moment 3. But an attribute answer may predate a local write that finished while it was out,
+  here `write-3`, and applying it could, for one, shrink the file back, so the kernel throws it away
   unread.
 
 ## Who is affected
@@ -125,16 +163,17 @@ if (READ_ONCE(folio->mapping) != inode->i_mapping)
 
 Almost always it does, and nothing more happens. If one page was thrown out, the patch drops the pages
 now cached in the written range, any copy with old bytes among them, and the next read fetches the
-new bytes from the daemon. In the example, moments 1 to 4 are unchanged. After moment 4 the check
+new bytes from the daemon. In the example, moments 0 to 4 are unchanged. After moment 4 the check
 finds `write-2`'s page A with `mapping = NULL` and drops the written range, the old A with it:
 
 ```text
-cache   A  none        the check dropped it
-        B  none        in the written range too
-daemon  A  new         B  new
+cache   A  none                 the check dropped it
+        B  none                 in the written range too
+daemon  A  write-2's bytes      B  write-2's bytes
 ```
 
-In moment 5, R2's read misses the cache and fetches the new A.
+In moment 5, R2's read misses the cache and fetches the new A, whatever happens to its attribute
+answer.
 
 The kernel already drops a written range again after a direct-I/O write, in case a read cached old
 bytes while the write was in flight; the patch takes the same step for the rare cached write that
@@ -196,9 +235,10 @@ each on four setups of libfuse's two passthrough examples:
 | C | `passthrough_ll -o writeback` | openers' opens still drop pages, but a written page is dirty and the drop sends it to the daemon first; attribute answers drop nothing | 0 / 0 |
 | D | B with `auto_inval_data` off | an opener's open only | 65,387 / 21,446 |
 
-In A and B a `pread()` fetches attributes first, so it gets the old A only as in moment 5: the
+In A and B a `pread()` fetches attributes first, so it gets the old A only as in moments 5 to 7: the
 writer never stops, so a write often completes while that request is out. A load through the
 mapping fetches none and sees the old A until another thread's attribute answer or an open drops
-it. In D no attribute answer drops it, so it stays until the next open. The counts are from Linux 7.4-rc7 on an 8-CPU arm64 VM; with the fix there are none in any case,
-on 7.4-rc7 and 6.12. The same program, as a test for fstests, Linux's filesystem test suite, is in
+it. In D no attribute answer drops it, so it stays until the next open. The counts are from Linux
+7.4-rc7 on an 8-CPU arm64 VM; with the fix there are none in any case, on 7.4-rc7 and 6.12. The
+same program, as a test for fstests, Linux's filesystem test suite, is in
 [`fstests/`](../spikes/fuse-notify-thread/upstream/fstests/).
