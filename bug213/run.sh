@@ -23,7 +23,7 @@ sudo touch /tmp/bug213.log && sudo chmod 666 /tmp/bug213.log
 	done
 ) >/tmp/bug213-cli.log 2>&1 &
 loop=$!
-RS_POSIX_BASE=/tmp/posix RS_POSIX_SRC=/tmp/posix-src RS_POSIX_MINUTES=${RS_POSIX_MINUTES:-35} XFSTESTS_ARGS="${XFSTESTS_ARGS:-generic/286 generic/287 generic/288 generic/289 generic/290 generic/291 generic/292 generic/293 generic/294 generic/295 generic/296 generic/301 generic/302 generic/303 generic/304 generic/305 generic/306 generic/307 generic/308 generic/309 generic/312 generic/313 generic/314}" XFSTESTS_CASES=generic/313 scripts/posix.sh xfstests-quick 2>&1 | tail -40
+RS_POSIX_BASE=/tmp/posix RS_POSIX_SRC=/tmp/posix-src RS_POSIX_MINUTES=${RS_POSIX_MINUTES:-35} XFSTESTS_ARGS="${XFSTESTS_ARGS:-generic/286 generic/287 generic/288 generic/289 generic/290 generic/291 generic/292 generic/293 generic/294 generic/295 generic/296 generic/301 generic/302 generic/303 generic/304 generic/305 generic/306 generic/307 generic/308 generic/309 generic/312 generic/313 generic/314}" XFSTESTS_CASES=generic/313 scripts/posix.sh xfstests-quick 2>&1 | grep -v "gap with NFS" | tail -150
 kill $loop
 echo "=== cli log"; tail -c 30000 /tmp/bug213-cli.log
 echo "=== debug log ($(wc -l </tmp/bug213.log) lines)"; grep -v "machine purge read" /tmp/bug213.log | head -150; echo ...; grep -v "machine purge read\|drainAsks\|mount drain recv" /tmp/bug213.log | tail -300
