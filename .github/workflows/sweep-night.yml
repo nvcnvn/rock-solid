@@ -1,15 +1,15 @@
 # The night lane of the seed sweep: the same scripts/seeds.sh over its own ranges (scripts/sweep-next.sh
 # -night) on a lent self-hosted runner labelled `night`, online at night or whenever its owner starts
-# it, and switched off at any time. A run is queued every half hour around the clock, so the runner
-# finds work whenever it comes online. Nothing waits on it: a run queued while it is off is replaced by the next,
-# and a range a run did not finish, cut off or cancelled for an agent's run, is recorded incomplete or
-# not at all, and swept again from its first seed at a later commit. Its rows join the hosted sweep's
-# in ledger.tsv; JOBS is sized from the runner's free memory when the run starts.
+# it, and switched off at any time. It has no schedule: a LaunchAgent on the Mac runs the handoff tool
+# night-dispatch.sh every 10 minutes, which dispatches a run on main when that runner is online and idle
+# and no sweep-night run is queued or running (GITHUB_TOKEN cannot list self-hosted runners). So a run
+# starts at once, at main's tip, and none waits for the runner. A range a run did not finish, cut off or
+# cancelled for an agent's run, is recorded incomplete or not at all, and swept again from its first
+# seed at a later commit. Its rows join the hosted sweep's in ledger.tsv; JOBS is sized from the
+# runner's free memory when the run starts.
 name: sweep-night
 
 on:
-  schedule:
-    - cron: "17,47 * * * *"
   workflow_dispatch:
 
 concurrency:
@@ -26,7 +26,7 @@ defaults:
 jobs:
   seeds:
     # Self-hosted: never on pull_request.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, night]
     timeout-minutes: 420
     permissions:
