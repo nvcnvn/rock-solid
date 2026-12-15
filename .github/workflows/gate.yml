@@ -390,7 +390,8 @@ jobs:
     with:
       scripted: true
 
-  # The verdict. When a push's seeds passed, the newest gate's measured seconds with this run's over them are this run's
+  # The verdict, after the seeds report: each test's seconds against its row, FLAG where a kind took over 1.5 times
+  # it. When a push's seeds passed, the newest gate's measured seconds with this run's over them are this run's
   # seed-times artifact, which the next gates' plans read: no token that can push sits on the self-hosted runner. None of
   # these steps fails the gate.
   gate:
@@ -401,22 +402,23 @@ jobs:
       contents: read
       actions: read
     steps:
-      - if: needs.seeds.result == 'success' && github.event_name == 'push'
+      - if: needs.seeds.result != 'skipped'
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: measured
-        if: needs.seeds.result == 'success' && github.event_name == 'push'
+        if: needs.seeds.result != 'skipped'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           scripts/gate-plan.sh --measured >"$RUNNER_TEMP/measured.tsv" && echo ok=true >>"$GITHUB_OUTPUT"
+          { echo "### Seeds: seconds by test"; SEED_TIMES=$RUNNER_TEMP/measured.tsv scripts/gate-plan.sh --seed-report "$GITHUB_RUN_ID"; } >>"$GITHUB_STEP_SUMMARY"
       # Only over the newest artifact read whole, as this run's rows alone would drop every other test's.
       - id: seedtimes
-        if: steps.measured.outputs.ok == 'true'
+        if: needs.seeds.result == 'success' && github.event_name == 'push' && steps.measured.outputs.ok == 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

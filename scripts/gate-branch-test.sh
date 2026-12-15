@@ -307,6 +307,18 @@ printf 'internal/core\tTestPoolIsFirstFit\t%s\n' 7 >"$XDG_CACHE_HOME/artifact-50
 [ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r scripts/gate-plan.sh --measured)" = $'internal/core\tTestPoolIsFirstFit\t7' ] &&
 	echo '{"artifacts": []}' >"$XDG_CACHE_HOME/artifacts.json" && [ -z "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r scripts/gate-plan.sh --measured)" ] ||
 	{ echo "gate-branch-test: --measured: not gate/a's artifact, or not nothing with none" >&2; exit 1; }
+# --seed-report: the rows the plan read, SEED_TIMES's over the table's; each kind's seconds on every runner; times the row
+# its off-Mac parts took, scaled to all its parts and, for fresh seeds, to their count: 1800 s of 333333 seeds against
+# 10 s of 10000 is 5.4, a FLAG; "-" for a kind none of whose parts printed.
+printf 'internal/core\tTestPoolIsFirstFit\t20\ninternal/lease\tTestNoLeaseOutlastsItsGrant\t10\n' >"$XDG_CACHE_HOME/measured.tsv"
+got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r SEED_TIMES="$XDG_CACHE_HOME/measured.tsv" scripts/gate-plan.sh --seed-report 1 | tail -n +3)
+[ "$got" = $'| internal/lease TestNoLeaseOutlastsItsGrant | 10 | 7 | 600 | 5.4 | FLAG |\n| internal/core TestPoolIsFirstFit | 20 | 15 | - | 1.0 |  |' ] ||
+	{ echo "gate-branch-test: --seed-report: $got" >&2; exit 1; }
+# A SEED_TIMES row that is not a whole number of seconds is left out, the table's read instead.
+printf 'internal/core\tTestPoolIsFirstFit\t1.5\ninternal/lease\tTestNoLeaseOutlastsItsGrant\tabc\n' >"$XDG_CACHE_HOME/measured.tsv"
+got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r SEED_TIMES="$XDG_CACHE_HOME/measured.tsv" scripts/gate-plan.sh --seed-report 1 | awk -F' *[|] *' 'NR > 2 { print $2, $3 }' | sort)
+[ "$got" = "$(awk -F'\t' '$2 == "TestPoolIsFirstFit" || $2 == "TestNoLeaseOutlastsItsGrant" { print $1 " " $2, $3 }' scripts/seed-times.tsv | sort)" ] ||
+	{ echo "gate-branch-test: --seed-report over rows not whole numbers: $got" >&2; exit 1; }
 # The plan's slowest runner past CAP_SECS, and later by more than a part than with the floor, each test's own count,
 # cuts the fresh budget, here to the floor, and says so: 6,000,000 s of fresh seeds end it hours later.
 echo internal/lease/lease.go >"$XDG_CACHE_HOME/changed"
