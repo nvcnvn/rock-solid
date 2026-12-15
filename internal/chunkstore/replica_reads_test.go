@@ -697,6 +697,7 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 	r.d, d.cut = d, map[int]bool{}
 	c := d.rcluster
 	c.cl.dups = dups
+	c.tapeOn()
 	for _, x := range d.a.rec.Disks() {
 		d.faulty[x.ID] = true
 	}
