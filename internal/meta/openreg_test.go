@@ -608,11 +608,11 @@ func TestARoundReplicaNotStartedFreesNothing(t *testing.T) {
 // purge runs the leader's purger and returns the punches it sends.
 func (o *owner) purge() []PurgePunch {
 	var ps []PurgePunch
-	o.c.call(o.l, func(ctx *core.Context, out *Output) { ps = o.sv.Purge(ctx, o.c.n[o.l].s, out, nil) })
+	o.c.call(o.l, func(ctx *core.Context, out *Output) { o.sent, ps = o.sv.Purge(ctx, o.c.n[o.l].s, out, o.sent[:0], nil) })
 	return ps
 }
 
-// drains reports the sessions the last Free asked to drain the file, at the leader's term.
+// drains reports the sessions the last Free or Purge asked to drain the file, at the leader's term.
 func (o *owner) drains() []uint64 {
 	var ids []uint64
 	for i := range o.sent {
@@ -624,8 +624,9 @@ func (o *owner) drains() []uint64 {
 }
 
 // The purger runs a truncate's entry only once every mount that had the file open answered its
-// owner's drain, or left as its session's fence was acknowledged; the owner asks each again and
-// evicts one silent for recall_timeout. The planted bug runs it at once (the purge model's neg-no-drain).
+// owner's drain, or left as its session's fence was acknowledged; the purger's pass that starts the
+// drain asks each mount at once, not a Free later, as an extension waits on it; the owner asks
+// each again and evicts one silent for recall_timeout. The planted bug runs it at once (the purge model's neg-no-drain).
 func TestAPurgeOfAnOpenFileWaitsForItsDrain(t *testing.T) {
 	for _, p := range []purgePlants{{}, {noDrain: true}} {
 		o := newOwner(t, regPlants{})
@@ -646,6 +647,9 @@ func TestAPurgeOfAnOpenFileWaitsForItsDrain(t *testing.T) {
 		}
 		if p.noDrain {
 			continue
+		}
+		if got := o.drains(); len(got) != 3 {
+			t.Fatalf("the purger's pass that started the drain asked sessions %v, want 1, 2 and 3", got)
 		}
 		o.later(ReclaimGap)
 		if got := o.drains(); len(got) != 3 {
@@ -723,7 +727,6 @@ func TestThePurgerWakesForANewEntryAndADrainAnswer(t *testing.T) {
 	if ps := o.purge(); len(ps) != 0 {
 		t.Fatalf("the purger sent %v before the drain", ps)
 	}
-	o.step(func(*core.Context, *Output) {})
 	if got := o.drains(); len(got) != 1 {
 		t.Fatalf("the owner asked sessions %v to drain the file, want 1, once the purger read the new entry", got)
 	}
@@ -754,7 +757,7 @@ func TestARunATruncateChangedIsReadAgainAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.propose()
-	o.step(func(ctx *core.Context, out *Output) { ps = o.sv.Purge(ctx, o.c.n[o.l].s, out, nil) })
+	o.step(func(ctx *core.Context, out *Output) { _, ps = o.sv.Purge(ctx, o.c.n[o.l].s, out, nil, nil) })
 	if len(ps) != 0 || len(o.sv.pending) != 0 {
 		t.Fatalf("the purger sent %+v and waits on %d Txns, want only its removal, answered", ps, len(o.sv.pending))
 	}
@@ -807,7 +810,6 @@ func TestADrainOfAFreedFileEnds(t *testing.T) {
 	}
 	o.propose()
 	o.purge()
-	o.step(func(*core.Context, *Output) {})
 	if got := o.drains(); len(got) != 1 {
 		t.Fatalf("the owner asked sessions %v to drain the file, want 1", got)
 	}

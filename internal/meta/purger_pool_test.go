@@ -13,7 +13,8 @@ func purgeHeld(ctx *core.Context, sv *Server, s *Shard, out *Output) []PurgePunc
 	if ask := sv.FetchSessions(); ask != 0 {
 		sv.SetSessions(&chunkstore.SessionTable{Version: 1, Acked: 1, Next: 1}, ask)
 	}
-	return sv.Purge(ctx, s, out, nil)
+	_, ps := sv.Purge(ctx, s, out, nil, nil)
+	return ps
 }
 
 // putRecord puts volume vol's record, in pool.
@@ -83,7 +84,7 @@ func TestAPurgersPunchNamesItsServersAcknowledgedVersion(t *testing.T) {
 		sv := NewServer()
 		sv.pplant.noFloor = plant
 		var ps []PurgePunch
-		c.call(l, func(ctx *core.Context, out *Output) { ps = sv.Purge(ctx, c.n[l].s, out, nil) })
+		c.call(l, func(ctx *core.Context, out *Output) { _, ps = sv.Purge(ctx, c.n[l].s, out, nil, nil) })
 		if plant {
 			if len(ps) != 1 || ps[0].Floor != 0 {
 				t.Fatalf("planted, the purger sent %+v before its term's table", ps)
@@ -95,7 +96,7 @@ func TestAPurgersPunchNamesItsServersAcknowledgedVersion(t *testing.T) {
 			t.Fatalf("the purger sent %+v before its term's table, asking %d", ps, ask)
 		}
 		sv.SetSessions(&chunkstore.SessionTable{Version: 7, Acked: 6, Next: 1}, ask)
-		c.call(l, func(ctx *core.Context, out *Output) { ps = sv.Purge(ctx, c.n[l].s, out, nil) })
+		c.call(l, func(ctx *core.Context, out *Output) { _, ps = sv.Purge(ctx, c.n[l].s, out, nil, nil) })
 		if len(ps) != 1 || ps[0].Floor != 6 {
 			t.Fatalf("with a table acknowledging version 6 the purger sent %+v", ps)
 		}

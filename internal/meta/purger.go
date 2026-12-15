@@ -86,12 +86,14 @@ type purgePlants struct {
 func (sv *Server) PlantNoDrain() { sv.pplant.noDrain = true }
 
 // Purge runs the purger of s's group, if s leads it, proposing its Txns on s as Serve does into
-// out, and appends to dst the punches it sends, which its host hands Punched once answered. Its
-// host calls it after each call into s or the server. It reads the lists and sends only while s
+// out, appends to acts the asks to drain the files whose drains its pass started, rather than
+// leave them to the next Free, and to dst the punches it sends, which its host hands Punched once
+// answered. Its host calls it after each call into s or the server. It reads the lists and sends only while s
 // may serve a lease read, so a newer term's purger starts only once every punch of this one left,
 // and once the server holds a session table fetched in the term.
-func (sv *Server) Purge(ctx *core.Context, s *Shard, out *Output, dst []PurgePunch) []PurgePunch {
-	return sv.purge(ctx, s, func(t *Txn, token uint64) error { return s.submit(ctx, t, token, out) }, dst)
+func (sv *Server) Purge(ctx *core.Context, s *Shard, out *Output, acts []core.Action, dst []PurgePunch) ([]core.Action, []PurgePunch) {
+	dst = sv.purge(ctx, s, func(t *Txn, token uint64) error { return s.submit(ctx, t, token, out) }, dst)
+	return sv.drainNow(ctx, s, acts), dst
 }
 
 // PurgeRound is Purge for a, a replica on the round driver, appending its actions to acts; one
@@ -104,7 +106,16 @@ func (sv *Server) PurgeRound(ctx *core.Context, a *RoundShard, acts []core.Actio
 		acts, err = a.submit(ctx, t, token, acts)
 		return err
 	}, dst)
-	return acts, dst
+	return sv.drainNow(ctx, a.Shard(), acts), dst
+}
+
+// drainNow appends the asks of s's drains not yet asked, which a scan of the purger may have just
+// started: each costs an extension that waits for its file's purge the wait until the next Free.
+func (sv *Server) drainNow(ctx *core.Context, s *Shard, acts []core.Action) []core.Action {
+	if o := sv.reg.own(s); o != nil {
+		acts = sv.reg.drainAsks(ctx.Now, o, waited{}, sv.Recall, acts, ctx.Pool)
+	}
+	return acts
 }
 
 func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) error, dst []PurgePunch) []PurgePunch {

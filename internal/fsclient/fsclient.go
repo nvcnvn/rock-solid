@@ -82,7 +82,7 @@ type Read struct {
 	Session    uint64
 	Mount      uint32
 	Term       uint64
-	// Poll holds the Read for PurgePoll, or After if longer, before it is sent.
+	// Poll holds the Read for After before it is sent, PurgePoll if After is 0.
 	Poll  bool
 	After core.Tick
 }
@@ -357,13 +357,15 @@ type op struct {
 	// lmode is the mode a lock request gives the session's key, under lsess; intr is set once the
 	// kernel interrupts it, committed once it committed the file's writes before weakening it, and
 	// dropped once it dropped its owner's flock until the key settles;
-	// lpoll is how long a SETLKW held out by another session waits to read the keys again.
+	// lpoll is how long a SETLKW held out by another session waits to read the keys again, and
+	// ppoll how long an extension waits to read its file's pending purge entry again.
 	lmode     byte
 	lsess     uint64
 	intr      bool
 	committed bool
 	dropped   bool
 	lpoll     core.Tick
+	ppoll     core.Tick
 }
 
 // New is a mount's machine.

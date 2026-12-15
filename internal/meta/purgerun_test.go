@@ -657,7 +657,7 @@ func (m *purgeRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
 		m.sv.SetSessions(&chunkstore.SessionTable{Version: 1, Acked: 1, Next: 1}, ask)
 	}
 	acts = m.sv.Free(ctx, m.s, &m.out, acts)
-	m.punches = m.sv.Purge(ctx, m.s, &m.out, m.punches[:0])
+	acts, m.punches = m.sv.Purge(ctx, m.s, &m.out, acts, m.punches[:0])
 	m.r.send(m.i, m.punches)
 	acts = m.answers(ctx, acts)
 	acts = append(acts, m.out.Raft.Actions...)
@@ -785,7 +785,7 @@ func TestAPurgerSendsNoPunchOnceItsLeaseLapsed(t *testing.T) {
 			t.Fatal("the cut-off leader does not lead without its lease")
 		}
 		sv.Punched(ps[0].Token, true)
-		if ps = sv.Purge(&ctx, c.n[l].s, &out, nil); (len(ps) != 0) != plant {
+		if _, ps = sv.Purge(&ctx, c.n[l].s, &out, nil, nil); (len(ps) != 0) != plant {
 			t.Fatalf("plant %v: the purger past its lease sent %+v", plant, ps)
 		}
 	}
@@ -811,7 +811,7 @@ func TestAPurgerPassesOverAnEntryThatDoesNotDecode(t *testing.T) {
 	}
 	c.call(l, func(ctx *core.Context, out *Output) {
 		sv.Punched(ps[0].Token, true)
-		sv.Purge(ctx, c.n[l].s, out, nil)
+		sv.Purge(ctx, c.n[l].s, out, nil, nil)
 	})
 	c.settle()
 	var sc ScanResult
@@ -872,7 +872,7 @@ func TestAPurgersStateCountsPendingEntriesAndTheTimeSinceItMoved(t *testing.T) {
 		t.Fatalf("the purger sent %+v once drained", ps)
 	}
 	o.sv.Punched(ps[0].Token, true)
-	o.step(func(ctx *core.Context, out *Output) { o.sv.Purge(ctx, o.c.n[o.l].s, out, nil) })
+	o.step(func(ctx *core.Context, out *Output) { o.sv.Purge(ctx, o.c.n[o.l].s, out, nil, nil) })
 	if running, pending, stalled := state(); !running || pending != 0 || stalled != 0 {
 		t.Fatalf("after its entry was removed, the purger is running %v with %d pending, stalled %d", running, pending, stalled)
 	}
