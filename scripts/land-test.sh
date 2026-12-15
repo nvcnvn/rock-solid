@@ -45,7 +45,7 @@ echo x >internal/node/x.go && branch t
 mkdir -p cmd docs/operator && echo x >cmd/x.go && echo x >docs/operator/getting-started.md && branch u
 
 # expect WANT RUNS DISPATCHES MESSAGE: with RUNS on the commit, land.sh --check of gate/$gate (default t)
-# exits WANT, dispatches DISPATCHES workflows and prints MESSAGE.
+# (with land=" ", land.sh itself) exits WANT, dispatches DISPATCHES workflows and prints MESSAGE.
 expect() {
 	local got=0 out
 	printf '%b' "$2" >"$tmp/runs"
@@ -55,7 +55,7 @@ expect() {
 	export FAKE_BRANCH=gate/${gate:-t}
 	printf '%b' "${gatejobs:-$goodjobs}" >"$tmp/jobs-gate"
 	[[ -z ${posixjobs:-} ]] || printf '%b' "$posixjobs" >"$tmp/jobs-posix"
-	out=$("$repo"/scripts/land.sh --check "${gate:-t}" 2>&1) || got=$?
+	out=$("$repo"/scripts/land.sh ${land:---check} "${gate:-t}" 2>&1) || got=$?
 	if [[ $got != "$1" || $(wc -l <"$tmp/dispatched") -ne $3 ]] || ! grep -q -F -- "$4" <<<"$out"; then
 		echo "land-test: exit $got, $(wc -l <"$tmp/dispatched") dispatched, want $1, $3 and \"$4\": $out" >&2
 		exit 1
@@ -127,3 +127,31 @@ gate=m expect 0 "${ok}getting-started\tcompleted\tsuccess\n" 0 "would land"
 printf 'name: b\non:\n  push:\n    branches: gate/**\n    paths: [cmd/**]\n' >.github/workflows/b.yml
 branch b
 gate=b expect 1 "$ok" 0 "b.yml: its push's branches is not a list land.sh reads"
+
+# A gated change lands over main commits that touch only blogs/, rebased; main moved by anything else, or a
+# rebase that conflicts, refuses.
+# mainmoves FILE...: commits FILE... (each holding its own name) on main and pushes main.
+mainmoves() { for f; do mkdir -p "$(dirname "$f")" && echo "$f" >"$f"; done; git add . && git commit -q -m "main: $*" && git push -q origin main; }
+mkdir -p internal/node blogs && echo x >internal/node/bl.go && branch bl
+mainmoves blogs/post.md
+land=" " gate=bl expect 0 "$all" 0 "landed its commits"
+[[ $(git -C "$tmp/origin.git" log --format=%s main~2..main) == $'bl\nmain: blogs/post.md' ]] && git show main:internal/node/bl.go >/dev/null ||
+	{ echo "land-test: main is not bl rebased over the blog commit: $(git -C "$tmp/origin.git" log --oneline main~3..main)" >&2; exit 1; }
+# Gate sd stacked on gate sc: sc lands rebased over a blog commit, and then sd, which its gate tested on sc,
+# lands rebased on sc's landed commit.
+echo x >internal/node/sc.go && branch sc
+git checkout -q -b sd sc && echo x >internal/node/sd.go && git add . && git commit -q -m sd && git push -q origin sd:gate/sd && git checkout -q main
+mainmoves blogs/stack.md
+land=" " gate=sc expect 0 "$all" 0 "landed its commits"
+land=" " gate=sd expect 0 "$all" 0 "landed its commits"
+[[ $(git -C "$tmp/origin.git" log --format=%s main~3..main) == $'sd\nsc\nmain: blogs/stack.md' ]] ||
+	{ echo "land-test: main is not sd on sc rebased over the blog commit: $(git -C "$tmp/origin.git" log --oneline main~4..main)" >&2; exit 1; }
+echo y >blogs/post.md && branch bc
+echo z >blogs/post.md && git commit -q -am "main: blogs/post.md" && git push -q origin main
+gate=bc expect 1 "$all" 0 "its rebase over main's blogs/ commits conflicts"
+echo x >internal/node/bm.go && branch bm
+mainmoves blogs/y.md docs/operator/x.md
+gate=bm expect 1 "$all" 0 "no recent commit of it differs from main only under blogs/"
+echo x >internal/node/bg.go && branch bg
+mainmoves blogs/z.md internal/node/z.go
+gate=bg expect 1 "$all" 0 "no recent commit of it differs from main only under blogs/"

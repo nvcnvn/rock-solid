@@ -8,7 +8,10 @@
 # touched none of its paths, is dispatched on the branch once (posix's posix job alone, not its parity
 # jobs). A posix or getting-started run that failed on its first attempt is rerun once (retry.yml), and
 # land.sh waits up to 10 minutes for that rerun and counts its result. Then it fast-forwards main, which
-# must be an ancestor, and pushes it.
+# must be an ancestor, and pushes it. Main commits that touch only blogs/ (text, which no gate checks) do not
+# need a new gate run: the gated commits after the newest ancestor whose tree differs from main's only under
+# blogs/ are rebased over main, and the rebase lands if it applies cleanly and differs from the gated commit
+# only under blogs/. So a gate stacked on one that landed that way lands too.
 #   scripts/land.sh [--check] <name>
 # --check waits and reports, and lands nothing.
 set -euo pipefail
@@ -23,10 +26,31 @@ cd "$root"
 
 git fetch -q origin main "gate/$name"
 sha=$(git rev-parse "origin/gate/$name")
-git merge-base --is-ancestor origin/main "$sha" || {
-	echo "land.sh: gate/$name ($sha) does not fast-forward origin/main: rebase it and gate it again" >&2
+refuse() {
+	echo "land.sh: gate/$name ($sha) does not fast-forward origin/main${1:-}: rebase it and gate it again" >&2
 	exit 1
 }
+# onlyblogs A B: every path that differs between A and B is under blogs/.
+onlyblogs() { [[ -z $(git diff --name-only "$1" "$2" | grep -v '^blogs/') ]]; }
+tip=$sha base=origin/main
+if ! git merge-base --is-ancestor origin/main "$sha"; then
+	# base is the newest of the last 100 ancestors whose tree differs from main's only under blogs/ and whose
+	# commits main holds, rebased or not (git cherry): the merge-base when main moved by blog commits alone,
+	# or a gated parent that main took rebased over them. Without the second test the gated change's own
+	# blog commits could pass for main's and be dropped.
+	base=
+	for a in $(git rev-list --topo-order --max-count=100 "$sha"); do
+		onlyblogs "$a" origin/main && [[ -z $(git cherry origin/main "$a" | grep '^+') ]] && base=$a && break
+	done
+	[[ -n $base ]] || refuse ", and no recent commit of it differs from main only under blogs/"
+	wt=$(mktemp -d)
+	trap 'git worktree remove -f "$wt" 2>/dev/null; rm -rf "$wt"' EXIT
+	git worktree add -q --detach "$wt" "$sha"
+	git -C "$wt" rebase -q --onto origin/main "$base" >/dev/null 2>&1 || { git -C "$wt" rebase --abort 2>/dev/null; refuse ", and its rebase over main's blogs/ commits conflicts"; }
+	tip=$(git -C "$wt" rev-parse HEAD)
+	onlyblogs "$sha" "$tip" || refuse ", and its rebase over main's blogs/ commits changed more than blogs/"
+	blogs=$(git log --format='  %h %s' "$sha..origin/main")
+fi
 
 required=(gate)
 for wf in $(git ls-tree --name-only "$sha" .github/workflows/ | grep '\.yml$'); do
@@ -64,7 +88,7 @@ for wf in $(git ls-tree --name-only "$sha" .github/workflows/ | grep '\.yml$'); 
 	[[ -z $paths ]] && continue
 	specs=()
 	while read -r p; do specs+=(":(glob)$p"); done <<<"$paths"
-	git diff --quiet "origin/main...$sha" -- "${specs[@]}" || required+=("$(sed -n 's/^name: *//p' <<<"$text" | head -1)")
+	git diff --quiet "$base" "$sha" -- "${specs[@]}" || required+=("$(sed -n 's/^name: *//p' <<<"$text" | head -1)")
 done
 echo "land.sh: gate/$name at ${sha:0:8} needs: ${required[*]}"
 
@@ -148,11 +172,12 @@ for w in "${required[@]}"; do
 	done
 done
 [[ -z $fail ]] || exit 1
-[[ -n $check ]] && { echo "land.sh: gate/$name would land"; exit 0; }
+[[ -n $check ]] && { echo "land.sh: gate/$name would land${blogs:+, rebased over the blogs/ commits on main as ${tip:0:8}}"; exit 0; }
 
 main=$(git worktree list --porcelain | awk '/^worktree /{w=$2} /^branch refs\/heads\/main$/{print w}')
 [[ -n $main ]] || { echo "land.sh: no worktree has main checked out" >&2; exit 1; }
 [[ -z $(git -C "$main" status --porcelain) ]] || { echo "land.sh: $main is not clean" >&2; exit 1; }
-git -C "$main" merge -q --ff-only "$sha"
+git -C "$main" merge -q --ff-only "$tip"
 git -C "$main" push -q origin main
-echo "land.sh: main is ${sha:0:8}"
+[[ $tip == "$sha" ]] || printf 'land.sh: gated %s, landed its commits after %s rebased as %s over main, whose tree differed from %s only under blogs/; main had:\n%s\n' "${sha:0:8}" "${base:0:8}" "${tip:0:8}" "${base:0:8}" "$blogs"
+echo "land.sh: main is ${tip:0:8}"
