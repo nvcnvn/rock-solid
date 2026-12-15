@@ -1,0 +1,17 @@
+6.12.122-ws4 fuse from /home/nvcnvn.guest/k/ko/612-final2/fuse.ko: srcversion 8337D639A7364E028BF3661
+kernel 6.12.122-ws4, libfuse fuse-3.18.3
+== none
+other writes 19701806, local none 0, preads 532730 (stale 0), mmap reads 0 (stale 0)
+== readers
+other writes 18974839, local none 0, preads 904767 (stale 0), mmap reads 0 (stale 0)
+== write
+other writes 18986355, local write 909650, preads 463094 (stale 0), mmap reads 0 (stale 0)
+== extend
+other writes 17726425, local extend 874936, preads 474579 (stale 0), mmap reads 0 (stale 0)
+== dwrite
+other writes 18959026, local dwrite 939975, preads 473182 (stale 0), mmap reads 0 (stale 0)
+== dread
+other writes 19629204, local dread 970952, preads 476352 (stale 0), mmap reads 0 (stale 0)
+== append
+other appends 28821575, local appends 626080, preads 1654948 (stale 0), mmap reads 222417 (stale 0)
+== result: no stale reads

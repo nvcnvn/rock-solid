@@ -1,0 +1,6 @@
+stock run1: write 22618 IOPS, read 38805 IOPS, read p50/p99 80/362 us, write p50/p99 39/129 us; invalidate_inode_pages2_range calls 68971
+mainline-k185 run1: write 22530 IOPS, read 38653 IOPS, read p50/p99 81/367 us, write p50/p99 39/131 us; invalidate_inode_pages2_range calls 86821
+mainline-w1 run1: write 23303 IOPS, read 24665 IOPS, read p50/p99 148/412 us, write p50/p99 40/95 us; invalidate_inode_pages2_range calls 266111
+mainline-w2 run1: write 22659 IOPS, read 38949 IOPS, read p50/p99 80/362 us, write p50/p99 39/130 us; invalidate_inode_pages2_range calls 87775
+mainline-w2t run1: write 22467 IOPS, read 38553 IOPS, read p50/p99 81/367 us, write p50/p99 39/131 us; invalidate_inode_pages2_range calls 87052
+mainline-all run1: write 23239 IOPS, read 24607 IOPS, read p50/p99 148/408 us, write p50/p99 40/94 us; invalidate_inode_pages2_range calls 264747

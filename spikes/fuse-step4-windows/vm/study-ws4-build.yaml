@@ -1,0 +1,20 @@
+base: template:ubuntu-26.04
+vmType: vz
+cpus: 8
+memory: 12GiB
+disk: 80GiB
+mounts: []
+containerd:
+  system: false
+  user: false
+provision:
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eux
+    command -v fakeroot && exit 0
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y fuse3 git gcc g++ make flex bison bc libssl-dev libelf-dev dwarves debhelper-compat rsync cpio kmod fakeroot \
+      zstd python3 meson ninja-build pkg-config libudev-dev xfsprogs xfslibs-dev uuid-dev libattr1-dev libacl1-dev libaio-dev \
+      liburing-dev libcap-dev attr acl autoconf automake libtool-bin libgdbm-dev libinih-dev psmisc gawk xz-utils fio

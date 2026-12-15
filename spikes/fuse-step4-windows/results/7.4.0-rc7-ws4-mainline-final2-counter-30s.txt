@@ -1,0 +1,17 @@
+7.4.0-rc7-ws4 fuse from /home/nvcnvn.guest/k/ko/mainline-final2/fuse.ko: srcversion 93148CA1D7551F37C8326A7
+kernel 7.4.0-rc7-ws4, libfuse fuse-3.18.3
+== none
+other writes 18615180, local none 0, preads 456708 (stale 0), mmap reads 0 (stale 0)
+== readers
+other writes 17607614, local none 0, preads 690611 (stale 0), mmap reads 0 (stale 0)
+== write
+other writes 17521199, local write 793954, preads 377897 (stale 0), mmap reads 0 (stale 0)
+== extend
+other writes 16377403, local extend 752243, preads 373454 (stale 0), mmap reads 0 (stale 0)
+== dwrite
+other writes 17461055, local dwrite 805695, preads 379627 (stale 0), mmap reads 0 (stale 0)
+== dread
+other writes 18405068, local dread 918191, preads 429384 (stale 0), mmap reads 0 (stale 0)
+== append
+other appends 28375901, local appends 515573, preads 213499 (stale 0), mmap reads 291746 (stale 0)
+== result: no stale reads

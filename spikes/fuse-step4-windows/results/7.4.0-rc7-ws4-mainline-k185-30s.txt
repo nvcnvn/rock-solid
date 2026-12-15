@@ -1,0 +1,67 @@
+7.4.0-rc7-ws4 fuse from /home/nvcnvn.guest/k/ko/mainline-k185/fuse.ko: srcversion 11A44D9EEA093D53AFE4C5C
+kernel 7.4.0-rc7-ws4, libfuse fuse-3.18.3
+== none
+other writes 19088839, local none 0, preads 462103 (stale 0), mmap reads 0 (stale 0)
+== readers
+stale pread: offset 10824 has 0x201, expected 0x209
+stale pread: offset 26656 has 0x1fcb, expected 0x1fe8
+stale pread: offset 52576 has 0x259a, expected 0x25c2
+stale pread: offset 32896 has 0x27f3, expected 0x2807
+stale pread: offset 43288 has 0x27e2, expected 0x27fe
+stale pread: offset 52280 has 0x28fa, expected 0x2902
+stale pread: offset 21960 has 0x2f94, expected 0x2fbe
+stale pread: offset 14288 has 0x36ec, expected 0x36f3
+stale pread: offset 24288 has 0x3a19, expected 0x3a34
+stale pread: offset 58232 has 0x3cf8, expected 0x3d29
+other writes 17627211, local none 0, preads 1246479 (stale 12222), mmap reads 0 (stale 0)
+== write
+stale pread: offset 19376 has 0xb9, expected 0x141
+stale pread: offset 28600 has 0x1a2, expected 0x1f3
+stale pread: offset 33136 has 0x1a2, expected 0x204
+stale pread: offset 8192 has 0x1c5, expected 0x21f
+stale pread: offset 52512 has 0x22f, expected 0x249
+stale pread: offset 38176 has 0x195, expected 0x25f
+stale pread: offset 55528 has 0x227, expected 0x283
+stale pread: offset 5408 has 0x218, expected 0x27d
+stale pread: offset 17752 has 0x36d, expected 0x3f0
+stale pread: offset 10016 has 0x4b5, expected 0x4c3
+other writes 18013753, local write 912492, preads 507129 (stale 117530), mmap reads 0 (stale 0)
+== extend
+stale pread: offset 19376 has 0xb9, expected 0x137
+stale pread: offset 27400 has 0x157, expected 0x173
+stale pread: offset 11696 has 0x12f, expected 0x18a
+stale pread: offset 45824 has 0x10f, expected 0x19f
+stale pread: offset 28600 has 0x157, expected 0x1c2
+stale pread: offset 33136 has 0x10a, expected 0x1cf
+stale pread: offset 7928 has 0x131, expected 0x1e5
+stale pread: offset 52512 has 0x15b, expected 0x202
+stale pread: offset 38176 has 0x106, expected 0x21c
+stale pread: offset 55528 has 0x15b, expected 0x227
+other writes 16627564, local extend 878239, preads 866110 (stale 772546), mmap reads 0 (stale 0)
+== dwrite
+stale pread: offset 28672 has 0x105, expected 0x157
+stale pread: offset 11696 has 0x14d, expected 0x19e
+stale pread: offset 45824 has 0x124, expected 0x1b7
+stale pread: offset 28600 has 0x157, expected 0x1cc
+stale pread: offset 33136 has 0x126, expected 0x1cf
+stale pread: offset 7928 has 0x154, expected 0x1f6
+stale pread: offset 52512 has 0x15b, expected 0x20f
+stale pread: offset 42368 has 0x244, expected 0x288
+stale pread: offset 3256 has 0x27d, expected 0x2c0
+stale pread: offset 18168 has 0x306, expected 0x354
+other writes 17950177, local dwrite 929414, preads 511978 (stale 110871), mmap reads 0 (stale 0)
+== dread
+other writes 18551555, local dread 943782, preads 461534 (stale 0), mmap reads 0 (stale 0)
+== append
+stale mmap: offset 15752 has 0, expected 0xa0000000000000b8
+stale pread: offset 18944 has 0xb000000000000007, expected 0xa0000000000000ea
+stale mmap: offset 18944 has 0xb000000000000007, expected 0xa0000000000000ea
+stale mmap: offset 18944 has 0xb000000000000007, expected 0xa0000000000000ea
+stale mmap: offset 18944 has 0xb000000000000007, expected 0xa0000000000000ea
+stale mmap: offset 18944 has 0xb000000000000007, expected 0xa0000000000000ea
+stale mmap: offset 19168 has 0xb00000000000000a, expected 0xa0000000000000ed
+stale mmap: offset 18944 has 0xb000000000000007, expected 0xa0000000000000ea
+stale mmap: offset 18944 has 0xb000000000000007, expected 0xa0000000000000ea
+stale mmap: offset 18944 has 0xb000000000000007, expected 0xa0000000000000ea
+other appends 12591362, local appends 822337, preads 3840219 (stale 1362), mmap reads 13319787 (stale 12017501)
+== result: STALE reads
