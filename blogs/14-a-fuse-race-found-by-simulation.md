@@ -24,11 +24,13 @@ rests on.
 - **FUSE, daemon, request.** FUSE (filesystem in userspace) lets an ordinary program, the
   **daemon**, serve a filesystem. The kernel turns each system call into **requests** such as
   `READ`, `WRITE`, `OPEN` and `GETATTR` (get a file's attributes), writes them to `/dev/fuse`, and
-  the daemon answers each one there. rock-solid's file client is such a daemon
+  the daemon answers each one there. A process never talks to the daemon itself; every call goes
+  through the kernel. rock-solid's file client is such a daemon
   ([post 09](09-rwx-filesystem-and-cache-coherence.md)).
 - **Page cache, page, uptodate, locked.** The kernel keeps file data it has read or written in
   memory, in 4 KiB **pages**. A page is **uptodate** when its bytes are valid, and **locked** while
-  someone is filling it; a reader of a locked page waits.
+  someone is filling it; a reader of a locked page waits. A read the cache can answer never
+  reaches the daemon.
 - **Write-through.** The mode FUSE uses unless the daemon asks for `writeback_cache`: a `write()`
   copies the bytes into cached pages *and* sends them to the daemon in a `WRITE` before it returns.
   The pages stay cached for later reads.
@@ -62,15 +64,17 @@ sequenceDiagram
     participant W as Writer
     participant O as Opener
     participant R as Reader
-    participant K as Kernel page cache
+    participant K as Kernel
     participant D as FUSE daemon
     W->>K: write() over pages N and N+1
     K->>K: copy new bytes into page N, unlock it
     Note over K: page N+1 is locked by another READ,<br/>so the WRITE waits: the fill window
-    O->>D: OPEN
+    O->>K: open()
+    K->>D: OPEN
     D-->>K: answer without keep_cache
-    K->>K: drop every page, page N with it
+    K->>K: drop every cached page, page N with it
     R->>K: read() page N
+    Note over K: miss: page N is not cached
     K->>D: READ page N
     D-->>K: old bytes, no WRITE yet
     K->>K: cache the old bytes as uptodate
@@ -78,11 +82,12 @@ sequenceDiagram
     D-->>K: done
     K-->>W: write() returns
     R->>K: read() page N
+    Note over K: hit: page N is cached,<br/>but check the attributes first
     K->>D: GETATTR
     W->>K: next write() completes, bumps attr_version
     D-->>K: new mtime
     K->>K: answer predates a local change: discarded
-    K-->>R: old bytes of page N, STALE
+    K-->>R: old bytes of page N from the cache, STALE
 ```
 
 **The fill window.** A cached `write()` runs `fuse_perform_write` under the file's inode lock. For
