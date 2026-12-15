@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
@@ -523,7 +524,10 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 	}
 	h.onEvent = saved
 	res.replayReads = h.readBytes - res.replayReads
-	res.trace = h.trace
+	if len(h.trace) == 0 || !strings.HasPrefix(h.trace[0], "fsync ") || !strings.HasSuffix(h.trace[0], " settling") {
+		h.t.Fatalf("recovery began with %q, want a settling flush", h.trace)
+	}
+	res.trace = h.trace[1:]
 	if res.err != nil {
 		if h.pool.Live() != 0 {
 			h.t.Fatalf("%d buffers live after a failed recovery", h.pool.Live())
