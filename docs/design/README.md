@@ -50,6 +50,8 @@ The files in reading order, each with its sections:
   - Tiers · Happy paths · Promises · Tier 1: close-to-open (The kernel rules · Locks · Unlink and rename of open files) · Tier 2: the per-file cache mode switch (Entering WriteShared · While WriteShared · Leaving WriteShared · Restarts, drains and new owners · Turning Tier 2 on) · Failure classes · Map
 - [The fill window of a cached write](fill-window.md)
   - A new mtime at a write over read-back bytes · What Tier 1 leaves open
+- [Old handles in a write-shared file](old-handles.md)
+  - What step 4 leaves open · Kernel fixes narrow windows, and nothing waits for them · Uncached volumes
 - [Sessions and fencing](sessions.md)
   - Happy paths · Promises · The control plane owns every session · Counting the lease · How a session ends · Why it is safe, and how long it takes · Failure classes · Map
 - [Kubernetes, restarts and costs of the file frontend](file-frontend-ops.md)

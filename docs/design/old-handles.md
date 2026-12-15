@@ -1,0 +1,28 @@
+# Old handles in a write-shared file
+
+The kernel settles `direct_io` when a file is opened, so a handle a node opened before the file entered WriteShared stays cached. [Step 4 of a recall](cache-coherence.md#entering-writeshared) makes such a handle revalidate before every read, through attribute answers the kernel may discard. This page is what that leaves open, why no promise waits for a kernel change, and the uncached volume for a program that needs the exact promise on any kernel.
+
+## What step 4 leaves open
+
+These windows are the limits of Tier 2's default, for handles opened before the switch only ([step 4 windows spike](../../spikes/fuse-step4-windows/README.md)). The first two were shown on Linux 7.4-rc7 and 6.12 with libfuse's `passthrough` and closed by kernel changes drafted for upstream beside #185's, in one 30 s run per case, on 6.12 only with the daemon reporting a new `mtime` at every answer as ours does.
+
+- The kernel discards an attribute reply when a write on the same node, cached or direct, completes during the fetch, a write, truncate, `copy_file_range` or `fallocate` there runs past the size (`FUSE_I_SIZE_UNSTABLE`), or another reader's reply for the file is applied first (each applied reply moves `attr_version` too), and the read then serves the pages it holds. The kernel fix drops the pages when a discarded reply with no attribute timeout shows a size or `mtime` other than the kernel's, applying none of its values. As the daemon's answers never repeat an `mtime`, that closes the concurrent readers' case too. By code reading, not measured, it leaves a read that stops at the size the node held, since a discarded size is not applied.
+- An `O_APPEND` write through an old handle copies its bytes into the node's pages at the offset the kernel's stale size gives (`fuse_perform_write`), while the daemon stores them at the file's real end; until the node's next applied attribute fetch drops every page, those pages hold bytes the file never had there. The kernel fix drops an append's range after its `WRITE` when the attributes had expired, as they always have here; the kernel raises its size only after the `WRITE`, so no read sees the range before the drop.
+- A node streaming direct I/O to the file holds an old handle's attribute answer, and that handle's `read()`, for as long as the stream lasts, since every direct request is another request for the inode. This hold is the daemon's own, which `passthrough` does not have, so the spike did not show it; it showed the kernel's side: a completed direct write makes the kernel discard an answer (the first window, closed by its fix), a direct read never does. The hold stays until the [roadmap's question](roadmap.md#roadmap-and-open-questions) of whether the daemon must still wait out direct requests is settled.
+
+## Kernel fixes narrow windows, and nothing waits for them
+
+rock-solid never depends on a kernel change for correctness: each promise holds as stated on every supported kernel, and a kernel fix only narrows a window the design already names.
+
+- **Tier 1:** close-to-open holds everywhere; [#185's window](fill-window.md#what-tier-1-leaves-open) is its documented limit.
+- **Tier 2:** a handle opened after the file entered WriteShared is direct and reads every acknowledged write on every kernel; one opened before revalidates as a best effort, short of the windows above, and a program that needs the exact promise reopens the file once another node writes it. On a kernel carrying the step 4 changes the best effort is exact, with no change in rock-solid.
+
+Issue #223 is the long-lived record of the three changes' merges and backports, and the operator guide lists the kernels known to carry them. Rejected: choosing the behaviour by kernel release, since distributions backport fixes without changing the release (RHEL 9's 5.14 carries FUSE up to 7.37, [Simulated kernels](testing-kernels.md#older-lines)), so a release proves neither way. A capability flag the kernel offers at `INIT` would be the way, if upstream ever adds one.
+
+## Uncached volumes
+
+A volume created with `cache: none` (a StorageClass parameter kept in the volume's record; default `auto`) opens every file direct on every node from its first open. No `read()` or `write()` then goes through the page cache, so neither step 4's windows nor #185's arise, on any kernel. It costs the page cache on every read of the volume, the trade NFS's `noac` makes. The daemons still buffer an Exclusive file's writes, which a recall flushes, and mapped readers keep [their rule](cache-coherence.md#while-writeshared), as a shared mapping of a direct handle maps the page cache all the same.
+
+- **Per volume, not per mount:** the promise is about every reader of a file, so each mount reads the setting from the volume's record when it mounts. A mount option would let one node mounted without it, by hand outside Kubernetes or from an older PersistentVolume, read stale data on a volume its operator takes for uncached.
+- **Off by default:** the default promise is already true as stated, and uncaching every volume would cost every workload the page cache, which the [v0.1.0 comparison with NFS](roadmap.md#the-v010-bar) measures. A volume whose nodes all run a kernel #223 lists as carrying the step 4 changes gains nothing from it.
+- **Shared mappings** of a direct handle need `FUSE_DIRECT_IO_ALLOW_MMAP`, which every supported release has (Linux 6.6, as `FUSE_DIRECT_IO_RELAX` until 6.7, the same bit). Below 6.6 the kernel refuses them with `ENODEV` (`fuse_file_mmap`), so on an uncached volume there a program's shared `mmap` of any file fails, where on a default volume only a write-shared file's does; private mappings work on both.
