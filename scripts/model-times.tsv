@@ -259,8 +259,9 @@ format/neg-write-ungated.cfg	1
 purge/ci-create.cfg	9
 purge/ci-extend.cfg	13
 purge/ci-fence.cfg	147
-purge/ci-list.cfg	58
+purge/ci-list.cfg	222
 purge/ci-orphan.cfg	4
+purge/ci-runs.cfg	189
 purge/ci-write.cfg	51
 purge/neg-extend-over-purge.cfg	1
 purge/neg-grace-by-time.cfg	1

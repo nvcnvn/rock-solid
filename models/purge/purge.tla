@@ -85,7 +85,7 @@ VARIABLES
     fence,              \* node -> "live", "committed", "applied" (by storage) or "acked", or
                         \* "down": acknowledged by a down mark before the storage node applied it
     inc,                \* node -> "ok", or "fencing" while a crashed daemon's writes may land
-    purger,             \* the purger: [on, term, read, run, done, step, out]
+    purger,             \* the purger: [on, term, read, run, done, step, out, wrote]
     budget,             \* operations and faults left
     ghost,              \* history: per byte, cut by a truncate or unlink, junk, acknowledged
     flags               \* history: rerunFailed, lost, exposed
@@ -115,7 +115,7 @@ Init ==
     /\ fence = [n \in Nodes |-> "live"]
     /\ inc = [n \in Nodes |-> "ok"]
     /\ purger = [on |-> FALSE, term |-> 1, read |-> [i \in Inodes |-> None], run |-> {},
-                 done |-> {}, step |-> 0, out |-> 0]
+                 done |-> {}, step |-> 0, out |-> 0, wrote |-> None]
     /\ budget = [w |-> MaxWrites, t |-> MaxTruncates, u |-> MaxUnlinks, c |-> MaxCrashes,
                  f |-> MaxFences, o |-> MaxFailovers, p |-> MaxPrimaryChanges]
     /\ ghost = [cut |-> [i \in Inodes |-> [b \in Bytes |-> FALSE]],
@@ -434,19 +434,23 @@ FenceIncarnation(n) ==
 \* PurgeWindow punches of an entry in flight.
 PurgeWindow == 2
 
-\* It reads the list and takes a run of pending entries in key order, from the first up to
-\* any one, as a bounded read of a long list does, leaving out an inode whose drain has not
+\* It reads the list and takes a run of pending entries in key order, from any one up to any
+\* later one: a bounded read of a long list stops early, and a read that goes on past a long
+\* entry which just had its turn starts after it. It leaves out an inode whose drain has not
 \* finished: every node that has the file open takes the new size and answers once each
 \* chunk write it sent under an older size has returned, its claims past the size cut.
 \* Cutting them here stands for the drain of each session not yet acknowledged, which is every
 \* one the owner asks, as no claim past a pending entry's start commits before its purge.
+\* An entry as the purger's own record of progress left it was drained before its first
+\* punch, and is not drained again.
 Drained(i) == ~(DrainBeforePurge /\ \E w \in writes : w.i = i /\ w.st = "land" /\ w.av < aver[i])
-Pending == {i \in Inodes : entry[i] # None /\ Drained(i)}
+Pending == {i \in Inodes : entry[i] # None /\ (Drained(i) \/ purger.wrote = <<i, entry[i]>>)}
 Scan ==
     /\ ~purger.on
-    /\ \E hi \in Pending :
-          LET run == {i \in Pending : i <= hi}
-          IN /\ purger' = [purger EXCEPT !.on = TRUE, !.read = entry, !.run = run,
+    /\ \E lo, hi \in Pending :
+          LET run == {i \in Pending : lo <= i /\ i <= hi}
+          IN /\ lo <= hi
+             /\ purger' = [purger EXCEPT !.on = TRUE, !.read = entry, !.run = run,
                                           !.done = {}, !.step = 0, !.out = 0]
              /\ writes' = IF CutAtDrain
                           THEN {w \in writes : ~(w.i \in run /\ w.st = "size" /\ w.b >= size[w.i]
@@ -490,8 +494,9 @@ PunchLand(p) ==
                    grace, rereg, inc, budget, ghost>>
 
 \* Through a long entry it records progress: the entry, checked to still hold what it read,
-\* is rewritten to start at the next chunk to punch, so a successor resumes there. A failed
-\* check sends the purger back to the list.
+\* is rewritten to start at the next chunk to punch, so a successor resumes there. It then
+\* punches on, or goes back to the list, so that other entries are not held up behind all of
+\* a long one. A failed check sends it back to the list.
 RecordProgress ==
     /\ purger.on /\ purger.run # purger.done
     /\ ProgressAfterPunch => purger.out = 0
@@ -501,7 +506,8 @@ RecordProgress ==
        IN /\ 0 < purger.step /\ purger.step < NPunches(en)
           /\ IF entry[i] = en
              THEN /\ entry' = [entry EXCEPT ![i] = new]
-                  /\ purger' = [purger EXCEPT !.read[i] = new, !.step = 0]
+                  /\ purger' \in {[purger EXCEPT !.read[i] = new, !.step = 0, !.wrote = <<i, new>>],
+                                  [purger EXCEPT !.on = FALSE, !.wrote = <<i, new>>]}
              ELSE /\ purger' = [purger EXCEPT !.on = FALSE]
                   /\ UNCHANGED entry
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, writes, punches,
@@ -520,7 +526,8 @@ RemoveRun ==
        IN entry' = IF ~CheckedRemoval \/ ok
                    THEN [i \in Inodes |-> IF i \in inRun THEN None ELSE entry[i]]
                    ELSE entry
-    /\ purger' = [purger EXCEPT !.on = FALSE]
+    /\ purger' = [purger EXCEPT !.on = FALSE,
+                     !.wrote = IF @ # None /\ @[1] = SetMin(purger.run) THEN None ELSE @]
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, writes, punches,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags>>
 
@@ -529,7 +536,7 @@ RemoveRun ==
 \* punch the old one sent can still arrive.
 CrashPurger ==
     /\ purger.on /\ budget.c > 0
-    /\ purger' = [purger EXCEPT !.on = FALSE, !.term = @ + 1, !.out = 0]
+    /\ purger' = [purger EXCEPT !.on = FALSE, !.term = @ + 1, !.out = 0, !.wrote = None]
     /\ budget' = [budget EXCEPT !.c = @ - 1]
     /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, opening, reg, grace, rereg, fence, inc, ghost, flags>>
