@@ -307,6 +307,14 @@ printf 'internal/core\tTestPoolIsFirstFit\t%s\n' 7 >"$XDG_CACHE_HOME/artifact-50
 [ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r scripts/gate-plan.sh --measured)" = $'internal/core\tTestPoolIsFirstFit\t7' ] &&
 	echo '{"artifacts": []}' >"$XDG_CACHE_HOME/artifacts.json" && [ -z "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r scripts/gate-plan.sh --measured)" ] ||
 	{ echo "gate-branch-test: --measured: not gate/a's artifact, or not nothing with none" >&2; exit 1; }
+# The plan's slowest runner past CAP_SECS, and later by more than a part than with the floor, each test's own count,
+# cuts the fresh budget, here to the floor, and says so: 6,000,000 s of fresh seeds end it hours later.
+echo internal/lease/lease.go >"$XDG_CACHE_HOME/changed"
+got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r CAP_SECS=1 FRESH_SECS=6000000 \
+	GITHUB_STEP_SUMMARY="$XDG_CACHE_HOME/summary" CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '.[].units' | awk 'NF == 5 { print $2, $5 }' | sort -u)
+want=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk '$1 == "internal/lease" { print $2, $3 }' | sort)
+[ "$got" = "$want" ] && grep -q "run 0 s of fresh seeds per test .*; cut from 6000000 s, with which the plan ends at [0-9]* s on the runners online, past 1 s, to end at [0-9]* s" "$XDG_CACHE_HOME/summary" ||
+	{ echo "gate-branch-test: --seeds past CAP_SECS: fresh counts \"$got\", want \"$want\", or no cut in the summary" >&2; exit 1; }
 # Each reached test runs the regression range main last passed for it (LEDGER, tools/sweep regress): the lane's, but a
 # test that failed there its last passing one; range 0, no fourth word, with no ledger.
 printf '2026-12-13T00:00:00Z\taaa\t%s\t100\t6\t1.0\t%s\t%s\n' 4294967300 ok - 4294967301 fail TestNoLeaseOutlastsItsGrant@5 >"$XDG_CACHE_HOME/ledger.tsv"
@@ -423,6 +431,16 @@ for m in 1 2; do
 	[ "$longest" -le 900 ] ||
 		{ echo "gate-branch-test: --seeds, 140 hosted jobs elsewhere, $m Mac runners: a Mac job planned for $longest s" >&2; exit 1; }
 done
+# 180 hosted jobs queued elsewhere put the hosted runners 2,700 s back, past CAP_SECS, whatever the fresh seeds: a
+# lease change's fresh seeds, which the Macs and sys2 end long before, keep their budget, as cutting them ends the
+# plan no sooner (gatespeed-review: the cut fell to the floor for an end of 3,501 s against 3,450).
+jq -n '[range(180) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
+echo internal/lease/lease.go >"$XDG_CACHE_HOME/changed"
+: >"$XDG_CACHE_HOME/summary"
+env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r GITHUB_RUN_ID=6 \
+	GITHUB_STEP_SUMMARY="$XDG_CACHE_HOME/summary" CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds >/dev/null
+grep -q "which run 600 s of fresh seeds per test" "$XDG_CACHE_HOME/summary" ||
+	{ echo "gate-branch-test: --seeds, hosted 2,700 s back: fresh seeds cut though the cut ends the plan no sooner: $(grep -o 'which run.*' "$XDG_CACHE_HOME/summary")" >&2; exit 1; }
 # 12-08: in a burst of gates the first took both Macs and every later one planned none, though the Macs' backlog
 # was 15 minutes and hosted's 100: another run's job on a self-hosted runner delays it, it doesn't remove it.
 jq -n '[range(93) | {status: "queued", labels: ["ubuntu-latest"]}] + [range(4) | {status: "queued", labels: ["self-hosted", "rs-mac"]}]
