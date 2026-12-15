@@ -223,3 +223,96 @@ func TestALookupOfAFileAnotherProcessKeepsReadingOrWritingAnswers(t *testing.T) 
 		}
 	}
 }
+
+// A GETATTR whose fetch spans a lapse of the session lease gives the kernel no attributes it read
+// before the lease ran again to cache:
+// - a process stats f, and the machine's fetch reads f's size, 0;
+// - another node's close commits size 7768;
+// - the lease runs out and runs again, then the fetch's answer comes.
+// Cached past the lapse, size 0 would serve a read on another of the process's handles nothing of
+// the close. Issue #198: seed 4139 of the adoption run read 0 bytes after another node's close.
+func TestAGetattrFetchedBeforeALapseCachesNoAttributesItRead(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})
+	rds := h.take()
+	read := make([][]meta.KV, len(rds))
+	for i, rd := range rds {
+		read[i] = h.scanNow(rd)
+	}
+	b := h.attr(ino)
+	b.Size = 7768
+	h.setAttr(ino, b)
+	h.held = false
+	h.m.Leased(&h.ctx, &h.out)
+	for i, rd := range rds {
+		h.m.ReadDone(&h.ctx, rd.Token, read[i], &h.out)
+	}
+	h.serve()
+	if sec, nsec, a, err := fuseproto.DecodeAttrOut(h.ok(u)); err != nil || a.Size != 7768 && sec+uint64(nsec) != 0 {
+		t.Fatalf("the GETATTR gave size %d for %d s %d ns, read before the lease ran again: %v", a.Size, sec, nsec, err)
+	}
+}
+
+// The mount hands its machine the lease running again whenever it ran out since the mount last
+// counted it, so a GETATTR whose fetch spans the lapse caches nothing it read before; and only
+// then, so a fetch answered while the lease still runs is not sent again:
+// - a process stats f, and the machine's fetch reads f's size, 0;
+// - another node's close commits size 7768;
+// - the node hands the mount its session and time left, then the fetch's answer comes.
+func TestTheMountRefetchesAttributesReadBeforeItsLeaseRanAgainOnly(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		lapse func(h *mount, g *Mount, out *MountOutput)
+		fresh bool
+	}{
+		{"renewed in the pass that finds its count ran out", func(h *mount, g *Mount, out *MountOutput) {
+			h.ctx.Now = g.until
+			g.SetSession(&h.ctx, 7, meta.SessionLease, out)
+		}, true},
+		{"renewed after a pass handed no time left before its count ran out", func(h *mount, g *Mount, out *MountOutput) {
+			h.ctx.Now = g.until - 1
+			g.SetSession(&h.ctx, 7, 0, out)
+			g.SetSession(&h.ctx, 7, meta.SessionLease, out)
+		}, true},
+		{"renewed before its count ran out", func(h *mount, g *Mount, out *MountOutput) {
+			h.ctx.Now = g.until - 1
+			g.SetSession(&h.ctx, 7, meta.SessionLease, out)
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newMount(t, Config{})
+			ino, _ := h.create(meta.RootInode, "f")
+			g, out := h.gate(7)
+			h.held = true
+			u := h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})
+			rds := h.take()
+			read := make([][]meta.KV, len(rds))
+			for i, rd := range rds {
+				read[i] = h.scanNow(rd)
+			}
+			b := h.attr(ino)
+			b.Size = 7768
+			h.setAttr(ino, b)
+			h.held = false
+			c.lapse(h, g, out)
+			h.m.left = remaining(g.until, h.ctx.Now) // as Mount.feed sets it for the fetch's answer
+			for i, rd := range rds {
+				h.m.ReadDone(&h.ctx, rd.Token, read[i], &h.out)
+			}
+			h.serve()
+			sec, nsec, a, err := fuseproto.DecodeAttrOut(h.ok(u))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cached := sec != 0 || nsec != 0
+			if c.fresh && a.Size != 7768 && cached {
+				t.Fatalf("the GETATTR gave size %d for %d s %d ns, read before the lease ran again", a.Size, sec, nsec)
+			}
+			if !c.fresh && a.Size != 0 {
+				t.Fatalf("the GETATTR fetched again (size %d) while the lease never ran out", a.Size)
+			}
+		})
+	}
+}
