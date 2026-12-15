@@ -120,3 +120,57 @@ func TestASetlkwHeldOutByAnOwnerLeavesNoKeyAfterTheChange(t *testing.T) {
 		t.Fatalf("keys %+v", ks)
 	}
 }
+
+// A SETLKW that lowers the session's key, a whole file's F_RDLCK by the owner of one exclusive
+// byte, whose Txn applied before the daemon stopped unanswered, cannot fail once another node took
+// the shared key it left: interrupted while it waits behind the successor's settling, it is
+// granted, and the owner's later F_WRLCK of the byte is refused beside the other node's lock (#222).
+func TestAnInterruptedResendOfAnAppliedDowngradeIsGranted(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 1, 1, fuseproto.LockWrite, false)))
+	hs, ls := h.m.Handles(nil), h.m.Locks(nil)
+	h.held = true
+	req := lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, false)
+	req.Unique = h.send(req)
+	h.drainHeld()
+	b := otherNode(h)
+	b.held = false
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockRead, false)))
+
+	h.successor(hs, ls)
+	u := h.resend(req)
+	h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: u})
+	h.settle()
+	h.held = false
+	h.ok(u)
+	h.errno(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 1, 1, fuseproto.LockWrite, false)), EAGAIN)
+}
+
+// A SETLKW that would lower the session's key, refused because the fence freed the key and another
+// node took it exclusive, polls that node's key like any SETLKW, and an interrupt still ends it at
+// its next look with EINTR: uninterruptible covers the judgment before the request runs, not a
+// wait on another session.
+func TestAnInterruptedDowngradeHeldOutByAnotherSessionsKeyAnswersEINTR(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 1, 1, fuseproto.LockWrite, false)))
+	hs, ls := h.m.Handles(nil), h.m.Locks(nil)
+	b := otherNode(h)
+	b.m.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 9, Live: []uint64{8}})
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.successor(hs, ls)
+	h.settle()
+	h.held = true
+	req := lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, false)
+	u := h.send(req)
+	h.settle()
+	if !h.m.fileLocks(ino, 0, false).uninterruptible(&req) {
+		t.Fatal("the downgrade is not judged uninterruptible")
+	}
+	h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: u})
+	if !h.pollOnce() {
+		t.Fatal("the SETLKW does not poll the other node's key")
+	}
+	h.errno(u, EINTR)
+}
