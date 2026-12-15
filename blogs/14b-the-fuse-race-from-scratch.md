@@ -196,9 +196,31 @@ there and none was merged. The reasons against the second and third are ours.
 
 ## How it was found
 
-rock-solid's tests run the real daemon against a simulated kernel, with every run's interleaving
-chosen by a seed that replays it exactly ([post 12](12-testing-for-trust.md)). One seed read old bytes
-over a finished write. A small C program then showed the race on real Linux, with no rock-solid code.
+rock-solid's tests run the real daemon against a simulated kernel: a model of the kernel side of a
+FUSE mount, written by reading `fs/fuse` function by function ([post 12](12-testing-for-trust.md)).
+Seeded runs have processes on simulated nodes read and write shared files, and a check fails any
+read that returns older data than a write on its node that had returned. On 2026-12-14 one seed
+failed that check. It ran the plain model, Linux's usual order; the adversarial kernel, which takes
+liberties the protocol allows, came later.
+
+Catching it took some luck. The model happened to split a cached write into the kernel's two steps,
+filling pages and sending the `WRITE`, so a drop could land between them; a model that did both at
+once could never have failed this way. And a failing seed is not a Linux bug. The model was written
+by reading, and a misreading fails runs just as well: a failure says that the daemon, the check, the
+model or Linux is wrong, not which.
+
+The simulator's value was the evidence to tell which:
+
+- **Replay.** Every choice in a run comes from its seed, so the failing run plays again exactly,
+  event by event, as often as needed.
+- **A checked slice.** Prints in the model during a replay listed its steps around the failing read:
+  each `READ` and `WRITE`, each page drop, each attribute answer applied or discarded. Each step
+  follows a named kernel function, and checking each against the source showed the slice is a
+  sequence Linux can produce: the moments above.
+- **Not the daemon's.** Its answers followed its rules, and it cannot see the gap or repair it
+  ([post 14](14-a-fuse-race-found-by-simulation.md#the-daemons-bug-or-the-kernels)).
+- **Real Linux.** The slice said what to provoke, and the reproducer below provokes it on a real
+  kernel, which settled that the bug is Linux's. The same program then tested the fix.
 
 ## The reproducer
 
