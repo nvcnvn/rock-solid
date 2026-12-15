@@ -606,3 +606,16 @@ func TestP7SplitsAPoolWithWritesInFlight(t *testing.T) {
 		}
 	})
 }
+
+// With interval 3's recovery write and a client write held behind admission, a split ends interval
+// 3, dropping the pool's leads and their recoveries before the table change drops interval 3's
+// waiting writes: the client write's cancel admits the recovery write, which must still find its
+// chunk's cover.
+func TestARecoveryWriteAdmittedAsASplitEndsItsIntervalKeepsItsCover(t *testing.T) {
+	t.Parallel()
+	c, ch := heldBehindAdmission(t)
+	c.publish(split(c.next(func(*Table) {})), true)
+	c.runFor(RetryAfter / 2)
+	c.settle()
+	c.blockIs(2, ch, 0, 2)
+}

@@ -677,7 +677,7 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 	r.noteDrops(&r.table, &t)
 	prev := r.table
 	r.table = t
-	r.splitOff(ctx, &prev, &r.table, out)
+	gone := r.splitOff(ctx, &prev, &r.table, out)
 	if t.Epoch >= r.want {
 		r.want, r.wantWhole = 0, false
 	}
@@ -729,10 +729,10 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 	}
 	old := r.leads
 	r.leads = kept
-	r.dropRecoveries(old)
+	r.dropWaiting(ctx, out)
+	r.dropRecoveries(old, gone)
 	r.noteGrantors()
 	r.armLease(ctx, out)
-	r.dropWaiting(ctx, out)
 	r.demote(ctx, out)
 	r.leftDue = true
 	if first && r.st.Sessions().Next == 0 {
@@ -742,10 +742,10 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 	r.drain(ctx, out)
 }
 
-// splitOff drops this disk's leads, asks, failed versions and peering images of each pool t, the
+// splitOff drops this disk's leads, asks, failed versions, recoveries and peering images of each pool t, the
 // replica's table now, splits from prev, refusing the leads' held writes under t: they name their PG by number, and
-// a split gives each number to a half of another PG, so no half may take its parent's state by number.
-func (r *Replica) splitOff(ctx *core.Context, prev, t *Table, out *ReplicaOutput) {
+// a split gives each number to a half of another PG, so no half may take its parent's state by number. It returns the leads it dropped, whose covers dropRecoveries drops once dropWaiting has run.
+func (r *Replica) splitOff(ctx *core.Context, prev, t *Table, out *ReplicaOutput) []lead {
 	split := func(id core.PoolID) bool {
 		p, n := prev.pool(id), t.pool(id)
 		return p != nil && n != nil && len(p.PGs) != len(n.PGs)
@@ -753,18 +753,17 @@ func (r *Replica) splitOff(ctx *core.Context, prev, t *Table, out *ReplicaOutput
 	r.failed = slices.DeleteFunc(r.failed, func(f failedVer) bool { return split(f.pg.Pool) })
 	r.asks = slices.DeleteFunc(r.asks, func(a PGFields) bool { return split(a.PG.Pool) })
 	if !slices.ContainsFunc(r.leads, func(l lead) bool { return split(l.pg.Pool) }) {
-		return
+		return nil
 	}
-	old := r.leads
-	r.leads = slices.DeleteFunc(slices.Clone(old), func(l lead) bool { return split(l.pg.Pool) })
-	for _, l := range old {
-		if split(l.pg.Pool) {
-			for _, h := range l.held {
-				r.refuseHeld(ctx, h, out)
-			}
+	gone := slices.DeleteFunc(slices.Clone(r.leads), func(l lead) bool { return !split(l.pg.Pool) })
+	r.leads = slices.DeleteFunc(slices.Clone(r.leads), func(l lead) bool { return split(l.pg.Pool) })
+	for _, l := range gone {
+		for _, h := range l.held {
+			r.refuseHeld(ctx, h, out)
 		}
 	}
-	r.dropRecoveries(old)
+	r.recs = slices.DeleteFunc(r.recs, func(rc recovery) bool { return split(rc.pg.Pool) })
+	return gone
 }
 
 // dropLeft drops the store's gated versions of each PG the table names this disk in no interval of since the last activated one, as a decision keeping none of them would: peering reaches only those intervals' members and recovery reads only the current one's, so no decision of the PG comes here again, and gated they would hold the replay point and their segments for good. A chunk whose records are not yet resolved, or a store still replaying, waits for a later drain.
