@@ -12,19 +12,25 @@ close-to-open) and no kernel code.
 
 ## The sequence
 
-A process writes pages A and B of a file. On the same node, other processes open and read it:
+Processes W and R1 open a file on one node. W then writes it in a loop: `write-1`, `write-2`,
+`write-3`; R1 reads page B. Later, process R2 opens the file and reads page A. `write-1` has
+returned, so the daemon has it, and it changed the file's `mtime` after W's and R1's opens.
 
-1. The kernel locks page A, copies the new bytes in and unlocks it, then waits for the lock on page
-   B, held by a read still fetching B from the daemon. The `WRITE` request has not gone to the daemon, which still has the old A.
-2. Another process opens the file. The daemon sees the file changed since the node's last open and
-   answers without `keep_cache`, so the kernel drops every cached page of the file, the new A with it.
-3. A read of A misses the cache. The kernel sends a `READ`, the daemon answers with the old A, and the
-   kernel caches it. So far this is allowed: the write has not returned.
-4. Page B unlocks, the kernel sends the `WRITE`, the daemon stores it, and `write()` returns.
-5. A new read of A starts. The kernel asks the daemon for the file's attributes (`GETATTR`), and the
+1. W calls `write-2` over pages A and B. The kernel locks page A, copies `write-2`'s bytes in and
+   unlocks it, then waits for the lock on page B, which R1's read holds while it fetches B from the
+   daemon. `write-2`'s `WRITE` has not been sent: the daemon still has the old A and knows nothing
+   of `write-2`.
+2. R2 opens the file. The daemon compares the file's attributes with those it gave the node's
+   last open, R1's; `write-1` changed the `mtime` since, so it answers without `keep_cache`, and
+   the kernel drops every cached page of the file, `write-2`'s A with it.
+3. R2 reads A. It misses the cache, the kernel sends a `READ`, the daemon answers with the old A, and
+   the kernel caches it. So far this is allowed: `write-2` has not returned.
+4. R1's read of B finishes and unlocks B. The kernel copies `write-2`'s bytes into B and sends
+   `write-2`'s `WRITE`; the daemon stores it, and `write-2` returns.
+5. R2 reads A again. The kernel asks the daemon for the file's attributes (`GETATTR`), and the
    daemon reports a new modification time (`mtime`), which would make the kernel drop the old A. But
-   another `write()` to the file finishes while the `GETATTR` is out, and the kernel discards any
-   attribute answer that a local change may have overtaken. The read returns the old A.
+   W's `write-3` completes while the `GETATTR` is out, and the kernel discards any attribute answer
+   that a local change may have overtaken. R2 gets the old A, after `write-2` returned.
 
 [Post 14's diagram](14-a-fuse-race-found-by-simulation.md#the-race-step-by-step) draws the same steps
 with the kernel functions behind each.
@@ -38,11 +44,12 @@ Steps 1, 2 and 5 each follow a rule that is right on its own:
   before it sends the `WRITE`.
 - **Step 2, drop at open.** Other nodes change files, and the kernel cannot see that. Answering an open
   without `keep_cache` when the file changed is how a FUSE daemon gives close-to-open consistency.
-  The drop does not check whether a write still has the page in use.
+  The drop does not check whether a write, here `write-2`, still has the page in use.
 - **Step 5, drop on a new `mtime`, and discard overtaken answers.** With `auto_inval_data`, a changed
-  `mtime` drops the file's cached pages; rock-solid's daemon reports one after such a write to undo
-  step 3. But an attribute answer may predate a local write that finished while it was out, and
-  applying it could, for one, shrink the file back, so the kernel throws it away unread.
+  `mtime` drops the file's cached pages; rock-solid's daemon reports one after `write-2` to undo
+  step 3. But an attribute answer may predate a local write that finished while it was out, here
+  `write-3`, and applying it could, for one, shrink the file back, so the kernel throws it away
+  unread.
 
 ## Who is affected
 
@@ -77,12 +84,12 @@ new bytes from the daemon. In the example above:
 
 | Step | Page A in the cache | The daemon has |
 | --- | --- | --- |
-| 1. the write fills A and unlocks it | the writer's page, new bytes | old A |
-| 2. an open drops A | none; the writer's page now has `mapping = NULL` | old A |
-| 3. a read refills A | a new page, old bytes | old A |
-| 4. the `WRITE` completes | a new page, old bytes | new A |
-| the check: the writer's page has `mapping = NULL`, so the written range is dropped | none | new A |
-| 5. the next read refills A | a new page, new bytes | new A |
+| 1. `write-2` fills A and unlocks it | `write-2`'s page, new bytes | old A |
+| 2. R2's open drops A | none; `write-2`'s page now has `mapping = NULL` | old A |
+| 3. R2's read refills A | a new page, old bytes | old A |
+| 4. `write-2`'s `WRITE` completes | a new page, old bytes | new A |
+| the check: `write-2`'s page has `mapping = NULL`, so the written range is dropped | none | new A |
+| 5. R2's next read refills A | a new page, new bytes | new A |
 
 The kernel already drops a written range again after a direct-I/O write, in case a read cached old
 bytes while the write was in flight; the patch takes the same step for the rare cached write that
