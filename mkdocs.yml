@@ -92,6 +92,7 @@ nav:
           - blogs/12-testing-for-trust.md
           - blogs/13-caught-before-it-shipped.md
           - blogs/14-a-fuse-race-found-by-simulation.md
+          - blogs/14b-the-fuse-race-from-scratch.md
   - Reference:
       - docs/operator/reference/cli.md
       - docs/operator/reference/config.md

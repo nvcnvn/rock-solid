@@ -1,5 +1,7 @@
 # Same-node page-cache coherence in FUSE filesystems
 
+New to the kernel side? [The FUSE race, from scratch](../../blogs/14b-the-fuse-race-from-scratch.md) explains the race this study surveys.
+
 **Status:** read from source and mailing lists; nothing reproduced here. The recommendation for Tier 1 is not adopted yet: it is input to the decision on issue #185.
 
 **Question:** on one client node, a process `read()`s bytes another process on that node is `write()`ing, with no lock between them, through a FUSE filesystem that keeps the kernel page cache (no `direct_io`, no `writeback_cache`). The kernel can drop a page between a `write()` filling it and its `WRITE` request; a `READ` then refills it with the old bytes, and the attribute fetch that would drop it again can be discarded (`attr_version`). What do JuiceFS, ceph-fuse, gcsfuse, s3fs-fuse, GlusterFS, SSHFS, rclone mount, CernVM-FS and libfuse's own guidance do about it: which of `keep_cache`, `auto_inval_data`, `writeback_cache` and `direct_io` they choose, whether and from which thread they send `notify_inval_inode`, what deadlocks that has caused, and which stale-read bugs of this shape are reported? How do the in-kernel NFS and CephFS clients avoid it? There is no single correct behaviour; the question is which behaviours are widely accepted, and why.
