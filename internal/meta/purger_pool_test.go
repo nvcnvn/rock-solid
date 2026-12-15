@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -132,4 +133,58 @@ func TestAPurgersPunchCarriesItsTerm(t *testing.T) {
 			t.Fatalf("planted %v, the purger of term %d sent %+v, want incarnation %d", plant, c.n[l].s.raft.Term(), ps, want)
 		}
 	}
+}
+
+// A long entry holds up no other file's purge: with a sparse file's entry of 4 Mi chunks first in
+// its slot, which takes a purger many minutes to punch, the entry after it in its slot and one in
+// the next slot are removed within a few of its turns, while it stays, past its first record of
+// progress (#213: xfstests' generic/308 deletes a 16 TiB sparse file, and generic/313's
+// extensions, each waiting for its truncate's purge, stalled 23 minutes behind it).
+func TestALongPurgeEntryHoldsUpNoOtherFilesPurge(t *testing.T) {
+	c := newGroup(t, 3, false)
+	c.renewLeases()
+	l := c.elect()
+	c.heartbeat()
+	key := func(slot, ino uint64) []byte {
+		return mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: slot << SeqBits, Tag: SlotPurge, ID: slot<<SeqBits | ino})
+	}
+	long, short, other := key(1, 3), key(1, 4), key(2, 3)
+	c.txn(l, Txn{Ops: []Op{putRecord(1, 1), Put(long, AppendPurge(nil, Purge{Start: 0, End: 1 << 22})),
+		Put(short, AppendPurge(nil, Purge{Start: 0, End: 1})), Put(other, AppendPurge(nil, Purge{Start: 0, End: 1}))}}, 1)
+	c.settle()
+	entry := func(k []byte) (Purge, bool) {
+		var sc ScanResult
+		if err := c.n[l].s.Scan(k, after(k), 1, &sc); err != nil || len(sc.KVs) == 0 {
+			return Purge{}, false
+		}
+		e, err := DecodePurge(sc.KVs[0].Value)
+		return e, err == nil
+	}
+	sv := NewServer()
+	var ps []PurgePunch
+	for range 64 {
+		c.call(l, func(ctx *core.Context, out *Output) {
+			for _, p := range ps {
+				sv.Punched(p.Token, true)
+			}
+			ps = purgeHeld(ctx, sv, c.n[l].s, out)
+		})
+		c.settle()
+		for _, pt := range slices.Clone(sv.pending) {
+			if a, ok := c.n[l].answers[pt.token]; ok {
+				sv.purgeAnswered(&a)
+			}
+		}
+		_, s := entry(short)
+		_, o := entry(other)
+		if s || o {
+			continue
+		}
+		if e, ok := entry(long); !ok || e.Start < PurgeProgress*core.ChunkSize {
+			t.Fatalf("with the other entries removed, the long one is %+v, %v", e, ok)
+		}
+		return
+	}
+	e, _ := entry(long)
+	t.Fatalf("after 64 purger rounds the long entry is %+v and the others are still pending", e)
 }
