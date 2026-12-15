@@ -605,12 +605,13 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		for _, c := range []struct {
 			on   bool
 			name string
-		}{{p.Full, "full"}, {p.NearFull, "near_full"}, {len(p.Stuck) > 0, "stuck"}, {p.CannotReprotect, "cannot_reprotect"}, {p.Unbalanced, "unbalanced"}, {p.Stranded, "stranded"}} {
+		}{{p.Full, "full"}, {p.NearFull, "near_full"}, {st.stuckNow(p.Pool), "stuck"}, {p.CannotReprotect, "cannot_reprotect"}, {p.Unbalanced, "unbalanced"}, {p.Stranded, "stranded"}} {
 			if c.on {
 				conds = append(conds, c.name)
 			}
 		}
 		b.WriteString(fmt.Sprintf("pool %d  %s\n", p.Pool, cmp.Or(strings.Join(conds, ", "), "no condition")))
+		b.WriteString(st.stuckLines(p.Pool))
 		for _, s := range p.Stalls {
 			b.WriteString(fmt.Sprintf("stalled  %s\n", s))
 		}

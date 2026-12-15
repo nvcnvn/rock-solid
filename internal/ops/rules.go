@@ -397,7 +397,14 @@ func (v *view) ruleItems(st *Status) {
 			}
 		}
 		cond(p.NearFull, "near_full", nearFullWhat)
-		cond(len(p.Stuck) > 0, "stuck", stuckWhat(p.Stuck))
+		if pgs, _, _ := st.stuckOf(p.Pool, "stuck"); len(pgs) > 0 {
+			cond(true, "stuck", stuckWhat(pgs))
+		}
+		if pgs, why, node := st.stuckOf(p.Pool, "nowhere"); len(pgs) > 0 {
+			it := item("stuck", fmt.Sprintf("pool %d cannot rebuild PGs %v: %s", p.Pool, pgs, why), fmt.Sprintf("rock-solid explain pool %d", p.Pool))
+			it.Action = fmt.Sprintf("bring %s back, or add a node with a disk in the pool for placement to rebuild on", NodeName(node))
+			st.Now = append(st.Now, it)
+		}
 		cond(p.CannotReprotect, "cannot_reprotect", "cannot reprotect: what it holds does not fit after losing its largest node"+p.reprotectHeld())
 		cond(p.Unbalanced, "unbalanced", "is unbalanced: a disk fills before the pool holds 90% of its usable capacity")
 		cond(p.Stranded, "stranded", "strands capacity its failure-domain rule cannot use")

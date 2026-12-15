@@ -86,24 +86,26 @@ type Violation struct {
 
 // Status is the collector's view: one state, a sentence, the items behind it and what each thing is.
 type Status struct {
-	Schema     string         `json:"schema" name:"no"`
-	Cluster    string         `json:"cluster" name:"yes"`
-	At         string         `json:"at" name:"no"`
-	State      State          `json:"state"`
-	Name       string         `json:"state_name" name:"no"`
-	Summary    string         `json:"summary" name:"yes"`
-	Action     string         `json:"action" name:"yes"`
-	Map        MapSource      `json:"cluster_map"`
-	Nodes      []NodeStatus   `json:"nodes"`
-	Disks      []DiskStatus   `json:"disks"`
-	PGs        []PGStatus     `json:"pgs"`
-	Groups     []GroupStatus  `json:"groups"`
-	Mounts     []MountStatus  `json:"mounts"`
-	Now        []Item         `json:"now"`
-	Coming     []Item         `json:"coming_up"`
-	Violations []Violation    `json:"violations"`
-	Pools      []PoolState    `json:"pools"`
-	Sessions   []SessionEntry `json:"sessions"`
+	Schema     string        `json:"schema" name:"no"`
+	Cluster    string        `json:"cluster" name:"yes"`
+	At         string        `json:"at" name:"no"`
+	State      State         `json:"state"`
+	Name       string        `json:"state_name" name:"no"`
+	Summary    string        `json:"summary" name:"yes"`
+	Action     string        `json:"action" name:"yes"`
+	Map        MapSource     `json:"cluster_map"`
+	Nodes      []NodeStatus  `json:"nodes"`
+	Disks      []DiskStatus  `json:"disks"`
+	PGs        []PGStatus    `json:"pgs"`
+	Groups     []GroupStatus `json:"groups"`
+	Mounts     []MountStatus `json:"mounts"`
+	Now        []Item        `json:"now"`
+	Coming     []Item        `json:"coming_up"`
+	Violations []Violation   `json:"violations"`
+	Pools      []PoolState   `json:"pools"`
+	// Stuck is each PG a pool's Stuck condition names, with why it copies nothing.
+	Stuck    []StuckPG      `json:"stuck_pgs"`
+	Sessions []SessionEntry `json:"sessions"`
 	// Rule is the rule of the first item now, the one Action and the summary name.
 	Rule     string     `json:"rule" name:"no"`
 	Capacity []Capacity `json:"capacity"`
@@ -419,6 +421,7 @@ func Assess(in *Input) *Status {
 		st.Sessions, st.Format = v.ctl.Sessions.Sessions, v.ctl.Format
 		st.UpgradeInProgress = st.UpgradeInProgress || st.Format != 0 && slices.ContainsFunc(st.Nodes, func(n NodeStatus) bool { return n.Release > st.Format })
 	}
+	st.Stuck = v.stuck(st)
 	v.items(st)
 	st.Capacity = capacities(st.Pools)
 	st.PoolIO = st.poolIO()

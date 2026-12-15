@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -52,37 +53,122 @@ func (v *view) successor(d RecordedDisk) uint32 {
 // rebuildItems forecasts each down disk's rebuild, or says why one whose time has passed has not
 // started.
 func (v *view) rebuildItems(st *Status) {
-	for _, d := range st.Disks {
+	for i := range st.Disks {
+		d := &st.Disks[i]
 		if d.Mark != "down" {
 			continue
 		}
-		n, after := 0, chunkstore.RefillAfter
-		for _, p := range st.PGs {
-			if slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Disk == d.Disk && !m.Leaving }) {
-				n++
-				if p.Up < p.MinLive {
-					after = chunkstore.DegradedRefillAfter
-				}
-			}
-		}
+		n, when := v.rebuildWhen(st, d)
 		if n == 0 {
 			continue
 		}
 		head := fmt.Sprintf("rebuild of %s on disk %d (%s)", count(n, "PG"), d.Disk, NodeName(d.Node))
-		at := func(left int64) string { return Stamp(v.in.At.Add(time.Duration(left) * time.Microsecond)) }
-		var text string
-		switch {
-		case d.Maintenance:
-			text = head + " waits for its maintenance mark, which ends " + at(int64(d.MaintenanceLeftUs))
-		case d.Hold && after == chunkstore.RefillAfter:
-			text = head + " is held until " + at(int64(d.HoldLeftUs))
-		case after > d.DownAgeUs:
-			text = head + " starts " + at(int64(after-d.DownAgeUs)) + " unless it returns"
-		default:
-			text = head + " " + v.nowhere(d.Disk)
-		}
-		st.Coming = append(st.Coming, item("rebuild_pending", text, explainDisk(d.Disk)))
+		st.Coming = append(st.Coming, item("rebuild_pending", head+" "+cmp.Or(when, v.nowhere(d.Disk)), explainDisk(d.Disk)))
 	}
+}
+
+// rebuildWhen is how many PGs down disk d is a member of, and when their rebuild starts: when its
+// maintenance mark or hold ends, or refill_after after it went down; "" once it is due. Its age is
+// the record's when that is older: `node refill` commits it as refill_after while the leader's
+// detector still counts from the down mark.
+func (v *view) rebuildWhen(st *Status, d *DiskStatus) (int, string) {
+	n, after, age := 0, chunkstore.RefillAfter, d.DownAgeUs
+	if i := slices.IndexFunc(v.ctl.Disks, func(r RecordedDisk) bool { return r.Disk == d.Disk }); i >= 0 {
+		age = max(age, v.ctl.Disks[i].DownAgeUs)
+	}
+	for _, p := range st.PGs {
+		if slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Disk == d.Disk && !m.Leaving }) {
+			n++
+			if p.Up < p.MinLive {
+				after = chunkstore.DegradedRefillAfter
+			}
+		}
+	}
+	at := func(left int64) string { return Stamp(v.in.At.Add(time.Duration(left) * time.Microsecond)) }
+	switch {
+	case d.Maintenance:
+		return n, "waits for its maintenance mark, which ends " + at(int64(d.MaintenanceLeftUs))
+	case d.Hold && after == chunkstore.RefillAfter:
+		return n, "is held until " + at(int64(d.HoldLeftUs))
+	case after > age:
+		return n, "starts " + at(int64(after-age)) + " unless it returns"
+	}
+	return n, ""
+}
+
+// StuckPG is a PG its pool's Stuck condition names, having copied nothing for stuck_after, and
+// why: Cause "waiting" while each member it lacks is on a down disk whose rebuild is not due yet
+// and no member that is not down is short or leaving,
+// "nowhere" while the leader's placement finds no disk to rebuild one on, else "stuck"; Why says
+// which disk and when, or where placement looked, and Node is that disk's node.
+type StuckPG struct {
+	Pool  uint32 `json:"pool"`
+	PG    uint32 `json:"pg"`
+	Cause string `json:"cause" name:"no"`
+	Why   string `json:"why" name:"no"`
+	Node  uint32 `json:"node"`
+}
+
+func (v *view) stuck(st *Status) []StuckPG {
+	var out []StuckPG
+	for _, p := range st.Pools {
+		for _, pg := range p.Stuck {
+			s := StuckPG{Pool: p.Pool, PG: pg, Cause: "stuck"}
+			if i := slices.IndexFunc(st.PGs, func(x PGStatus) bool { return x.Pool == p.Pool && x.PG == pg }); i >= 0 {
+				s.Cause, s.Why, s.Node = v.stuckCause(st, st.PGs[i].Members)
+			}
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// stuckCause is why a stuck PG of members ms copies nothing, as StuckPG gives it.
+func (v *view) stuckCause(st *Status, ms []PGMember) (string, string, uint32) {
+	down, waits, lacks, why, node := 0, 0, false, "", uint32(0)
+	for _, m := range ms {
+		if m.Mark != "down" {
+			lacks = lacks || m.Short || m.Leaving
+			continue
+		}
+		down++
+		j := slices.IndexFunc(st.Disks, func(d DiskStatus) bool { return d.Disk == m.Disk })
+		if j < 0 {
+			continue
+		}
+		d := &st.Disks[j]
+		switch _, when := v.rebuildWhen(st, d); {
+		case when == "" && v.placesNowhere(d.Disk):
+			return "nowhere", fmt.Sprintf("disk %d (%s) %s", d.Disk, NodeName(d.Node), v.nowhere(d.Disk)), d.Node
+		case when != "":
+			waits++
+			why, node = fmt.Sprintf("the rebuild of disk %d (%s), which %s", d.Disk, NodeName(d.Node), when), d.Node
+		}
+	}
+	if waits > 0 && waits == down && !lacks {
+		return "waiting", why, node
+	}
+	return "stuck", "", 0
+}
+
+// placesNowhere reports whether the leader's placement finds no disk to rebuild a PG of disk on.
+func (v *view) placesNowhere(disk uint32) bool {
+	return v.leader != nil && slices.ContainsFunc(v.leader.Disks, func(l LeaderDisk) bool { return l.Disk == disk && l.Nowhere != nil })
+}
+
+// stuckOf is pool's stuck PGs of cause, with the first one's Why and Node.
+func (st *Status) stuckOf(pool uint32, cause string) ([]uint32, string, uint32) {
+	var pgs []uint32
+	var why string
+	var node uint32
+	for _, s := range st.Stuck {
+		if s.Pool == pool && s.Cause == cause {
+			if pgs = append(pgs, s.PG); len(pgs) == 1 {
+				why, node = s.Why, s.Node
+			}
+		}
+	}
+	return pgs, why, node
 }
 
 // nowhere says why a due rebuild of disk's members has not started: the first PG the leader's
@@ -144,4 +230,25 @@ func (v *view) rebuilding(disk uint32) bool {
 func rebuildingText(phase string) string {
 	what := map[string]string{"draining": "drains its log's writes in flight", "recovering": "recovers its log up to its index", "replaying": "replays its log past its index"}[phase]
 	return "rebuilds its index from its log and serves nothing: it " + what + "; until it serves, the PGs it would answer peering of as lost are not known"
+}
+
+// stuckNow reports whether pool has a PG stuck or with nowhere to rebuild, not one that only waits
+// for its rebuild.
+func (st *Status) stuckNow(pool uint32) bool {
+	return slices.ContainsFunc(st.Stuck, func(s StuckPG) bool { return s.Pool == pool && s.Cause != "waiting" })
+}
+
+// stuckLines are explain pool's lines of pool's stuck PGs by why.
+func (st *Status) stuckLines(pool uint32) string {
+	var b strings.Builder
+	if pgs, _, _ := st.stuckOf(pool, "stuck"); len(pgs) > 0 {
+		b.WriteString(fmt.Sprintf("stuck    PGs %v copied nothing for %s with nothing to wait for: explain pg says what each waits on\n", pgs, time.Duration(chunkstore.StuckAfter)*time.Microsecond))
+	}
+	if pgs, why, _ := st.stuckOf(pool, "nowhere"); len(pgs) > 0 {
+		b.WriteString(fmt.Sprintf("nowhere  PGs %v: %s\n", pgs, why))
+	}
+	if pgs, why, _ := st.stuckOf(pool, "waiting"); len(pgs) > 0 {
+		b.WriteString(fmt.Sprintf("waiting  PGs %v copy nothing until %s\n", pgs, why))
+	}
+	return b.String()
 }

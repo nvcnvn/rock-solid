@@ -1942,6 +1942,34 @@
       "type": "string",
       "x-rock-solid-name": false
     },
+    "stuck_pgs": {
+      "items": {
+        "properties": {
+          "cause": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "node": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pg": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pool": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "why": {
+            "type": "string",
+            "x-rock-solid-name": false
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "summary": {
       "type": "string",
       "x-rock-solid-name": true

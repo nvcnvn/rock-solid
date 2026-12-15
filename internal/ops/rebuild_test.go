@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 )
 
 func (st *Status) coming(rule string) int {
@@ -120,5 +122,126 @@ func TestARebuildingDiskIsNoSourceNorCopyToStopBeside(t *testing.T) {
 	i := slices.IndexFunc(st.Rebuilds, func(r Rebuild) bool { return r.PG == 0 })
 	if i < 0 || st.Rebuilds[i].Source != 3 || !slices.Equal(st.Rebuilds[i].Destination, []uint32{2}) {
 		t.Fatalf("rebuilds %+v, want PG 1.0 read from disk 3 into disk 2", st.Rebuilds)
+	}
+}
+
+// stuckLine is status's stuck item of pool 1, "" for none.
+func stuckLine(st *Status) string {
+	if i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "stuck" }); i >= 0 {
+		return st.Now[i].Text + " · " + st.Now[i].Action
+	}
+	return ""
+}
+
+// A pool's Stuck condition names PGs that copied nothing for stuck_after, which a PG whose member's
+// disk is down does until its rebuild starts: status says the pool is stuck only when a PG copies
+// nothing it could, says a rebuild with nowhere to go and what to add, and explain pool says which.
+// In k8swalk "pool 1 is stuck" showed while a down disk waited refill_after, and with three nodes
+// under rep3, with no reason or action.
+func TestStuckOnlyWhenItIs(t *testing.T) {
+	waiting := func() *cluster {
+		c := newCluster(1)
+		c.down(3, 120_000_000)
+		c.node(10).Leader.Pools[0].Stuck = []uint32{0, 1, 2, 3, 4, 5}
+		return c
+	}
+	c := waiting()
+	st := c.status()
+	if line := stuckLine(st); line != "" {
+		t.Fatalf("status says a pool whose PGs wait for their down disk's rebuild is stuck: %s", line)
+	}
+	if ex, err := st.Explain("pool", "1"); err != nil || !strings.HasPrefix(ex, "pool 1  no condition\n") || !strings.Contains(ex, "\nwaiting  PGs [0 1 2 3 4 5] copy nothing until the rebuild of disk 3 (node-3), which starts 20") {
+		t.Fatalf("explain pool of PGs waiting for a rebuild: %v\n%s", err, ex)
+	}
+
+	c = waiting()
+	c.down(3, 2*3600_000_000)
+	c.node(10).Leader.Disks[2].Nowhere = &PGName{Pool: 1, PG: 0}
+	st = c.status()
+	want := "pool 1 cannot rebuild PGs [0 1 2 3 4 5]: disk 3 (node-3) has nowhere to go for PG 1.0: pool 1 puts each of its 3 copies on its own node, and only 2 nodes have an up disk to take one · bring node-3 back, or add a node with a disk in the pool for placement to rebuild on"
+	if line := stuckLine(st); line != want {
+		t.Fatalf("status of a rebuild with nowhere to go says\n%s\nwant\n%s", line, want)
+	}
+	if ex, err := st.Explain("pool", "1"); err != nil || !strings.HasPrefix(ex, "pool 1  stuck\n") || !strings.Contains(ex, "\nnowhere  PGs [0 1 2 3 4 5]: disk 3 (node-3) has nowhere to go for PG 1.0") {
+		t.Fatalf("explain pool of PGs with nowhere to rebuild: %v\n%s", err, ex)
+	}
+
+	c = newCluster(1)
+	c.node(10).Leader.Pools[0].Stuck = []uint32{0, 1, 2, 3, 4, 5}
+	st = c.status()
+	if line := stuckLine(st); !strings.HasPrefix(line, "pool 1 is stuck: PGs [0 1 2 3 4 5] copied nothing for 1m0s · ") {
+		t.Fatalf("status of PGs that copy nothing with every member up says %q", line)
+	}
+	if ex, err := st.Explain("pool", "1"); err != nil || !strings.Contains(ex, "\nstuck    PGs [0 1 2 3 4 5] copied nothing for 1m0s with nothing to wait for") {
+		t.Fatalf("explain pool of stuck PGs: %v\n%s", err, ex)
+	}
+}
+
+// A down disk past refill_after whose rebuild has somewhere to go but never starts leaves its PGs
+// stuck, and status says so.
+func TestDueRebuildThatNeverStartsIsStuck(t *testing.T) {
+	c := newCluster(1)
+	c.down(3, 2*3600_000_000)
+	c.node(10).Leader.Pools[0].Stuck = []uint32{0, 1, 2, 3, 4, 5}
+	if line := stuckLine(c.status()); line == "" {
+		t.Fatal("a due rebuild that never starts raises no stuck item")
+	}
+}
+
+// An operator's `node refill` makes a down disk's rebuild due at once: the record commits its age
+// as at least refill_after, while the leader's detector still reports the minutes since it went
+// down. A PG that then copies nothing is stuck, not waiting for a rebuild that started.
+func TestRefillAskedRebuildThatCopiesNothingIsStuck(t *testing.T) {
+	c := newCluster(1)
+	c.down(3, 120_000_000)
+	c.node(10).Ctl.Disks[2].DownAgeUs = chunkstore.RefillAfter
+	c.node(10).Leader.Pools[0].Stuck = []uint32{0, 1, 2, 3, 4, 5}
+	st := c.status()
+	if line := stuckLine(st); line == "" {
+		ex, _ := st.Explain("pool", "1")
+		t.Fatalf("a refill asked by the operator that copies nothing raises no stuck item; explain pool says\n%s", ex)
+	}
+}
+
+// A PG whose up member lacks copies its up primary holds, and copies nothing, is stuck whatever its
+// down member waits for; a hold on the down node must not hide it for the hold's length.
+func TestUpMemberLackingCopiesIsStuckBesideAHeldDownMember(t *testing.T) {
+	c := newCluster(1)
+	c.down(3, 1200_000_000)
+	k := c.node(10).Ctl
+	k.Disks[2].Hold, k.Disks[2].HoldLeftUs = true, 4*3600_000_000
+	c.short(0, 1)
+	c.node(10).Leader.Pools[0].Stuck = []uint32{0}
+	st := c.status()
+	if line := stuckLine(st); line == "" {
+		ex, _ := st.Explain("pool", "1")
+		t.Fatalf("PG 1.0's up member lacks copies and nothing copies for 4 h of hold, and status raises no stuck item; explain pool says\n%s", ex)
+	}
+}
+
+// A PG with two down members, one whose rebuild is not due and one whose rebuild is due with
+// somewhere to go, is stuck: the second rebuild should be copying.
+func TestOneDueRebuildMakesAPGStuck(t *testing.T) {
+	c := newCluster(1)
+	c.down(3, 30_000_000)
+	c.down(2, 2*3600_000_000)
+	c.node(10).Leader.Pools[0].Stuck = []uint32{0}
+	if line := stuckLine(c.status()); line == "" {
+		t.Fatal("a PG with a due rebuild that copies nothing raises no stuck item, as its other down member waits")
+	}
+}
+
+// A volume on a pool whose PGs only wait for a down disk's rebuild carries no stuck concern.
+func TestVolumeVerdictIgnoresWaitingPGs(t *testing.T) {
+	c := newCluster(1)
+	c.down(3, 120_000_000)
+	c.node(10).Leader.Pools[0].Stuck = []uint32{0, 1, 2, 3, 4, 5}
+	st := c.status()
+	i := slices.IndexFunc(st.Volumes, func(v VolumeStatus) bool { return v.Volume == 3 })
+	if i < 0 {
+		t.Fatalf("no volume 3: %+v", st.Volumes)
+	}
+	if slices.ContainsFunc(st.Volumes[i].Concerns, func(s string) bool { return strings.Contains(s, "copy nothing") || strings.Contains(s, "stuck") }) {
+		t.Fatalf("volume 3's concerns name waiting PGs as stuck: %v", st.Volumes[i].Concerns)
 	}
 }

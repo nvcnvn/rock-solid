@@ -154,7 +154,7 @@ func (v *VolumeStatus) poolVerdict(st *Status) {
 		for _, c := range []struct {
 			on       bool
 			id, what string
-		}{{p.Full, "pool_full", poolFullWhat}, {p.NearFull, "near_full", nearFullWhat}, {len(p.Stuck) > 0, "stuck", stuckWhat(p.Stuck)}} {
+		}{{p.Full, "pool_full", poolFullWhat}, {p.NearFull, "near_full", nearFullWhat}, {st.stuckNow(p.Pool), "stuck", "has PGs that copy nothing: explain pool says why"}} {
 			if c.on {
 				v.concern(RuleByID(c.id).Raises, fmt.Sprintf("pool %d %s", v.Pool, c.what))
 			}
