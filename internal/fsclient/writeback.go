@@ -119,9 +119,8 @@ func (m *Machine) flush(o *op, n *node, out *Output) bool {
 	return false
 }
 
-// flushDone takes o's flush completed: its blocks flushed, its buffer freed, and a failure set on
-// every handle open on the file, reported once to each at its next FLUSH or FSYNC, those in hand
-// first, as one that waited for the flush took its handle's report before the failure.
+// flushDone takes o's flush completed: its blocks flushed, its buffer freed, and a failure told to
+// the file's handles.
 func (m *Machine) flushDone(o *op, n *node) {
 	m.cfg.Grants.Flushed(m.cfg.Pool, o.flushed)
 	if w := &n.wb; w.buf != core.NoBuf && w.base == w.hi {
@@ -129,16 +128,23 @@ func (m *Machine) flushDone(o *op, n *node) {
 	}
 	e := o.flushErr
 	o.flush, o.flushed, o.flushErr, m.changed = false, 0, 0, true
-	if e == 0 {
-		return
+	if e != 0 {
+		m.tellLoss(o, e)
 	}
+}
+
+// tellLoss sets loss e on every handle of the session open on o's file, reported once to each at
+// its next FLUSH or FSYNC, those in hand first, as one that waited for the flush took its handle's
+// report before the failure. A commit of the mount's own, a release's, takes no report: it has no
+// process to hand it to.
+func (m *Machine) tellLoss(o *op, e fuseproto.Errno) {
 	for _, fh := range m.files {
 		if h := m.handles[fh]; (h.ino == o.req.NodeID || m.plant.lossToAll) && h.session == m.cfg.Session && (!m.plant.lossToOwnOnly || fh == o.req.Fh) {
 			h.lost, m.changed = e, true
 		}
 	}
 	for _, p := range m.ops {
-		if h := m.handles[p.req.Fh]; h != nil && h.lost != 0 && p.req.NodeID == o.req.NodeID && (p.req.Opcode == fuseproto.OpFlush || p.req.Opcode == fuseproto.OpFsync) {
+		if h := m.handles[p.req.Fh]; h != nil && h.lost != 0 && p.req.Unique != 0 && p.req.NodeID == o.req.NodeID && (p.req.Opcode == fuseproto.OpFlush || p.req.Opcode == fuseproto.OpFsync) {
 			p.lost = max(p.lost, m.lost(&p.req))
 		}
 	}

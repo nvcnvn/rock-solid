@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
@@ -342,4 +343,48 @@ func TestACommitOfAForgottenNodeEndsWithThePurge(t *testing.T) {
 	if h.m.committing(ino) {
 		t.Fatal("the commit did not end once the purge ended")
 	}
+}
+
+// A release whose commit fails tells the writer's handle (#219): a process appends under the
+// whole-file lock; the unlock's commit Txn fails, here the daemon's pool refusing to encode it,
+// and the unlock lets go all the same, so the next holder on any node may append over the bytes
+// the size never claimed. A READ through the writer's handle then fails rather than serve the
+// log without them, and its next fsync reports the loss.
+func TestAReleaseWhoseCommitFailsTellsTheWritersHandle(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("bbbb"), Flags: openAppend}))
+	h.held = true
+	u := h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	h.held = false
+	if len(h.sent) != 1 || len(h.reads) != 0 {
+		t.Fatalf("the unlock sent %d Txns and %d reads, want its commit's Txn", len(h.sent), len(h.reads))
+	}
+	h.m.TxnDone(&h.ctx, h.sent[0].Token, nil, &core.PoolExhaustedError{Requested: 246}, &h.out)
+	h.sent = nil
+	h.serve()
+	h.ok(u)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 4096}), EIO)
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}), EIO)
+}
+
+// A release whose commit's buffered flush fails tells the writer's handle too, not only the
+// file's other handles: the commit, a request with no process behind it, takes no report.
+func TestAReleaseWhoseFlushFailsTellsTheWritersHandle(t *testing.T) {
+	h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
+	ino, fh := h.create(meta.RootInode, "log")
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.write(ino, fh, 0, []byte("lost")))
+	h.held = true
+	u := h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	h.held = false
+	if len(h.chunks) != 1 {
+		t.Fatalf("the unlock's commit sent %d chunk writes", len(h.chunks))
+	}
+	h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: h.chunks[0].Token, Status: chunkstore.StatusNoSpace, Buf: core.NoBuf}, &h.out)
+	h.chunks = nil
+	h.serve()
+	h.ok(u)
+	h.errno(h.sync(fuseproto.OpFsync, ino, fh), ENOSPC)
 }
