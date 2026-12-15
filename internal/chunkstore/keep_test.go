@@ -56,7 +56,10 @@ func TestTheKeepRule(t *testing.T) {
 		{"42 kept 41.8", map[uint32][]uint32{41: {3}, 42: {1}}, []peerReply{{disk: 1, decided: 41, chunks: holds(v41(7))}, {disk: 3, decided: 42, chunks: lists(0, v41(8))}}, v41(8), true, []uint32{1, 3}},
 		{"D new in 43", nil, []peerReply{{disk: 2, decided: 41, chunks: holds(v41(8))}, {disk: 3, decided: 41, chunks: holds(v41(7))}, {disk: 4}}, v41(7), false, []uint32{2, 4}},
 		{"C holds 41.8 in doubt", nil, []peerReply{{disk: 2, decided: 41, chunks: holds(v41(8))}, {disk: 3, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}}, v41(8), false, []uint32{3}},
-		{"C holds 41.8 in doubt, B and A hold only 41.9, so only an image can source it", nil, []peerReply{{disk: 1, decided: 41, chunks: holds(v41(9))}, {disk: 2, decided: 41, chunks: holds(v41(9))}, {disk: 3, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}}, v41(8), true, []uint32{1, 2, 3}},
+		{"C holds 41.8 in doubt, B and A hold only 41.9, no image of it: 41.9 rests on it, and they serve it", nil, []peerReply{{disk: 1, decided: 41, chunks: holds(v41(9))}, {disk: 2, decided: 41, chunks: holds(v41(9))}, {disk: 3, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}}, v41(9), false, []uint32{3}},
+		{"C holds 41.8 in doubt, A 41.9 and B 41.10: the oldest above", nil, []peerReply{{disk: 1, decided: 41, chunks: holds(v41(9))}, {disk: 2, decided: 41, chunks: holds(v41(10))}, {disk: 3, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}}, v41(9), false, []uint32{2, 3}},
+		{"42 kept 41.8, B holds the 41.9 it dropped: LS fixed 41.8", map[uint32][]uint32{41: {3}, 42: {1}}, []peerReply{{disk: 1, decided: 41, chunks: holds(v41(7))}, {disk: 2, decided: 41, chunks: holds(v41(9))}, {disk: 3, decided: 42, chunks: lists(0, v41(8))}}, v41(8), true, []uint32{1, 2, 3}},
+		{"A holds 41.8 in doubt, B 41.9, C down in 43 its image", map[uint32][]uint32{43: {3}}, []peerReply{{disk: 1, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}, {disk: 2, decided: 41, chunks: holds(v41(9)), images: []ChunkVersion{{Chunk: ch, Version: v41(9)}}}, {disk: 3, decided: 41, chunks: holds(v41(9)), images: []ChunkVersion{{Chunk: ch, Version: v41(8)}, {Chunk: ch, Version: v41(9)}}}}, v41(9), false, []uint32{1}},
 		{"41.8 in doubt on B and C, A down in 41", map[uint32][]uint32{41: {1}}, []peerReply{{disk: 2, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}, {disk: 3, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}}, v41(7), false, nil},
 		{"41.8 in doubt on B and C, A not reached", nil, []peerReply{{disk: 2, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}, {disk: 3, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}}, v41(8), true, []uint32{2, 3}},
 		{"C holds 41.8 in part", nil, []peerReply{{disk: 2, decided: 41, chunks: holds(v41(8))}, {disk: 3, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(8)}}}}, v41(8), false, []uint32{3}},
@@ -82,6 +85,20 @@ func TestTheKeepRule(t *testing.T) {
 		if !slices.Equal(listed, tc.listed) {
 			t.Errorf("%s: listed on %v, want %v", tc.name, listed, tc.listed)
 		}
+	}
+}
+
+// With keepBelowHeld the decision keeps 41.8, which C holds in doubt and A and B only under the 41.9 that rests on it,
+// and lists every member: the chunk is unfound though A and B hold the acknowledged writes (#216).
+func TestKeepBelowHeldLeavesTheChunkUnfound(t *testing.T) {
+	ch := core.ChunkID{Volume: 1, Inode: 2}
+	replies := []peerReply{
+		{disk: 1, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(9), Logged: v41(9)}}},
+		{disk: 2, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(9), Logged: v41(9)}}},
+		{disk: 3, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}},
+	}
+	if _, got := keep(keepEntry(nil), replies, nil, nil, replicaPlants{keepBelowHeld: true}); len(got) != 1 || got[0].kept != v41(8) || !got[0].unfound {
+		t.Fatalf("decided %+v, want 41.8 unfound", got)
 	}
 }
 
@@ -129,6 +146,8 @@ func TestTheKeepRuleWithALostReply(t *testing.T) {
 		{"C lost lacks 41.8", nil, []peerReply{{disk: 1, decided: 41, chunks: holds(v41(8))}, {disk: 2, decided: 41, chunks: holds(v41(8))}, {disk: 3, decided: 41, lost: true, chunks: holds(v41(7))}}, v41(8), false, []uint32{3}},
 		// C lost, decided 41, lists 41.8: its list sets no base for LS.
 		{"C lost lists 41.8", nil, []peerReply{{disk: 1, decided: 41, chunks: holds(v41(7))}, {disk: 2, decided: 41, chunks: holds(v41(7))}, {disk: 3, decided: 41, lost: true, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Listed: true, Kept: v41(8)}}}}, v41(7), false, []uint32{3}},
+		// A and B hold 41.8 in doubt, C lost holds 41.9: no later version rests on 41.8 for a lost reply.
+		{"41.8 in doubt on A and B, C lost holds 41.9", nil, []peerReply{{disk: 1, decided: 41, chunks: doubt(v41(7), v41(8))}, {disk: 2, decided: 41, chunks: doubt(v41(7), v41(8))}, {disk: 3, decided: 41, lost: true, chunks: holds(v41(9))}}, v41(8), true, []uint32{1, 2, 3}},
 		// A and B hold 41.8 in doubt, C lost: C may hold it whole, as a member not reached, so 41.8 is kept, unfound.
 		{"41.8 in doubt on A and B, C lost", nil, []peerReply{{disk: 1, decided: 41, chunks: doubt(v41(7), v41(8))}, {disk: 2, decided: 41, chunks: doubt(v41(7), v41(8))}, {disk: 3, decided: 41, lost: true, chunks: holds(v41(7))}}, v41(8), true, []uint32{1, 2, 3}},
 		// A, down in 43, lacks 41.8 that B holds; C lost lacks it too: every up member of 43 but the lost C holds it.

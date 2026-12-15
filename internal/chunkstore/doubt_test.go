@@ -139,9 +139,8 @@ func TestAVersionInDoubtSurvivesACheckpointPastItsMark(t *testing.T) {
 // the primary, so its client hears nothing. The third member crashes with only Y's first record durable, its block rotted:
 // its replay holds Y in doubt over X. The primary's own last record of Y rots, and Z reaches the second member alone, as
 // the primary's own write of it fails; the primary crashes, its replay holding Y in doubt over X and leaving Y's first records
-// unmapped. The next peering keeps Y, which every member holds whole, in doubt or under Z, and lists every member: the chunk is
-// unfound. The primary lists Y, of which it holds only part, as Y's primary, and holds X whole: property 19 counts it as
-// the source of every acknowledged write.
+// unmapped. No member holds Y whole but under Z, so the next peering keeps Z, which rests on Y, rather than Y with every
+// member listed (#216): the chunk is found, the second member its source, and property 19 holds throughout.
 func TestAPrimaryHoldingItsOwnVersionInPartIsTheAcknowledgedWritesSource(t *testing.T) {
 	t.Parallel()
 	r := seededSoleRun(t, 1, 3, 3)
@@ -188,14 +187,12 @@ func TestAPrimaryHoldingItsOwnVersionInPartIsTheAcknowledgedWritesSource(t *test
 		c.s.Restart(uint32(dn))
 	}
 	r.tick(10_000_000)
-	if l := c.listed(pn, ch); l.Whole != x || l.Version != x || l.Listed != y {
-		t.Fatalf("primary %+v: the shape needs it listing Y, holding X whole and Y's part unmapped", l)
+	z := c.listed(bn, ch).Whole
+	if z <= y || c.listed(bn, ch).Listed != 0 {
+		t.Fatalf("second member %+v: the shape needs it holding Z whole, listing nothing", c.listed(bn, ch))
 	}
-	if l, m := c.listed(bn, ch), c.listed(dn, ch); l.Whole <= y || l.Listed != y || m.Whole != x || m.Listed != y {
-		t.Fatalf("members %+v, %+v: the shape needs both listing Y, the second holding Z, the third X", l, m)
-	}
-	if n, _ := c.reps[pn].Unfound(pg0); n != 1 {
-		t.Fatalf("the primary counts %d chunks unfound: the shape needs Y unfound", n)
+	if n, _ := c.reps[pn].Unfound(pg0); n != 0 {
+		t.Fatalf("the primary counts %d chunks unfound, with Z, which rests on Y, held whole", n)
 	}
 }
 

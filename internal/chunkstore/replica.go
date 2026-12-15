@@ -478,18 +478,18 @@ type replicaPlants struct {
 	// member's; frozenImage has a member persist the image entries the decision gave it though its copy
 	// is no longer their image, a restart past a lost record having taken the kept version; mapOnDemote
 	// maps a demoted primary's gated versions as a member's; imageOverDroppedRecovery takes the
-	// primary's copy for its image though the version its last recovery was logged under is dropped.
+	// primary's copy for its image though the version its last recovery was logged under is dropped; keepBelowHeld keeps a version no member holds whole nor as its image though a later one of its interval rests on it.
 	listerVetoes, forgetDoubt, doubtReachedOnly, lostCounts bool
 	keepPastMember                                          bool
 	writeOnUnfound                                          bool
 	neverUnfound                                            bool
 	// skipPastGiveUp has peering of a PG given up skip every past interval, not only those up to the give-up.
-	skipPastGiveUp           bool
-	forgetImage              bool
-	listImageHolder          bool
-	frozenImage              bool
-	mapOnDemote              bool
-	imageOverDroppedRecovery bool
+	skipPastGiveUp                          bool
+	forgetImage                             bool
+	listImageHolder                         bool
+	frozenImage                             bool
+	mapOnDemote                             bool
+	imageOverDroppedRecovery, keepBelowHeld bool
 	// fenceOnArrival refuses an older incarnation's or fenced session's write when it reaches the
 	// primary, not when the store orders it; reorderAfterOther keeps a lead's term across intervals
 	// another primary led, so its held writes are ordered again; memberNoFence has a member take a
