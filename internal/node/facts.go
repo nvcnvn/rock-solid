@@ -237,7 +237,7 @@ func members(ctx *core.Context, r *chunkstore.Replica, reads *[]chunkstore.Sourc
 				dst, mf = grow(dst)
 				*mf = ops.Member{Disk: disk, Pool: uint32(p.ID), PG: uint32(i), Interval: e.Interval, Role: "member",
 					InFlight: gated[i], Decided: r.Store().Decided(p.ID, uint32(i), pgs), Activated: e.Activated,
-					PeerWaits: mf.PeerWaits[:0], Lacks: mf.Lacks[:0], OldestWriteWaits: mf.OldestWriteWaits[:0], RecoveryReads: mf.RecoveryReads[:0]}
+					PeerWaits: mf.PeerWaits[:0], Lacks: mf.Lacks[:0], OldestWriteWaits: mf.OldestWriteWaits[:0], RecoveryReads: mf.RecoveryReads[:0], UnfoundKept: mf.UnfoundKept[:0]}
 				if m.Leaving {
 					mf.Role = "leaving"
 				}
@@ -247,6 +247,10 @@ func members(ctx *core.Context, r *chunkstore.Replica, reads *[]chunkstore.Sourc
 					mf.PeerWaits, mf.PeerAsked, mf.PeerPersist = r.PeeringWaits(pg, e.Interval, mf.PeerWaits)
 					mf.DownReplied, mf.FullGone = r.FullSources(pg, e.Interval)
 					mf.Lacks = r.Lacks(pg, e.Interval, mf.Lacks)
+					for _, c := range r.UnfoundKept(pg, nil) {
+						mf.UnfoundKept = append(mf.UnfoundKept, ops.Listed{Pool: uint32(p.ID), PG: uint32(i), Kept: c.Version,
+							Chunk: ops.Chunk{Volume: uint32(c.Chunk.Volume), Inode: uint64(c.Chunk.Inode), Index: c.Chunk.Index}})
+					}
 					*reads = r.RecoveryReads(pg, e.Interval, (*reads)[:0])
 					for _, s := range *reads {
 						mf.RecoveryReads = append(mf.RecoveryReads, ops.SourceReads{Disk: s.Disk, Reads: s.Reads, OldestAgeUs: ctx.Now - min(max(s.Oldest.Boot, ctx.Stood), ctx.Now)})

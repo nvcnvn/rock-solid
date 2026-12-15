@@ -853,3 +853,38 @@ func TestExplainDiskOfAOneCopyPoolMidMoveKeepsTheNewCopy(t *testing.T) {
 		t.Errorf("explain disk 1 says PG 1.0 goes with it while disk 2 holds a clean copy (%v):\n%s", d.OnlyCopy, s)
 	}
 }
+
+// peeringAfterUnfound is a cluster whose PG on node 2's first member peers again after a decision that left chunk
+// {1 2 2} unfound at version 1.227, and that PG's name.
+func peeringAfterUnfound() (*cluster, string) {
+	c := newCluster(1)
+	m := &c.node(2).Members[0]
+	m.Active, m.State = false, "peering"
+	m.UnfoundKept = []Listed{{Pool: 1, PG: m.PG, Chunk: Chunk{Volume: 1, Inode: 2, Index: 2}, Kept: 1<<32 | 227}}
+	return c, fmt.Sprintf("1.%d", m.PG)
+}
+
+// status names a PG whose last decision left a chunk unfound, and its give-up, while it peers again; a PG peering
+// with none leaves whether the data is safe unknown. Neither says "Data is safe" (#226).
+func TestStatusNamesUnfoundAndUndecidedPGs(t *testing.T) {
+	c, pg := peeringAfterUnfound()
+	want := "PG " + pg + " has 1 unfound chunk no disk up holds: bring back a disk that holds them, or give them up, losing the writes after the newest copy left: rock-solid pg give-up " + strings.Replace(pg, ".", " ", 1) + "."
+	if st := c.status(); !strings.Contains(st.Summary, want) {
+		t.Errorf("status with an unfound chunk while peering says %q", st.Summary)
+	}
+	c.node(2).Members[0].UnfoundKept = nil
+	if st := c.status(); !strings.Contains(st.Summary, "Whether the data is safe is not known: PG "+pg+" is peering, its copies not yet decided.") {
+		t.Errorf("status while a PG peers says %q", st.Summary)
+	}
+}
+
+// explain pg names the chunks the last decision left unfound, at the version it kept, while the PG peers again.
+func TestExplainPGNamesUnfoundWhilePeering(t *testing.T) {
+	c, pg := peeringAfterUnfound()
+	s, err := c.status().Explain("pg", pg)
+	want := "unfound  1 chunk no disk up holds at the version kept as its last decision left them, before this peering; bring back a disk that holds it, or give it up: rock-solid pg give-up " + strings.Replace(pg, ".", " ", 1) + "\n" +
+		"         volume 1 inode 2 index 2, kept version 1.227\n"
+	if err != nil || !strings.Contains(s, want) {
+		t.Errorf("explain pg %s: %v\n%s", pg, err, s)
+	}
+}

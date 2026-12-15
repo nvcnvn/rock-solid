@@ -279,6 +279,8 @@ type PGStatus struct {
 	PeerAsked   uint32   `json:"peering_asked"`
 	PeerPersist bool     `json:"peering_persist"`
 	Writes      PGWrites `json:"writes,omitzero"`
+	// UnfoundKept is its primary's UnfoundKept: the last decision's unfound chunks, still while the PG peers again.
+	UnfoundKept []Listed `json:"unfound_kept,omitempty"`
 }
 
 // PGMember is a PG's member: its disk and node, its mark, whether it leaves or lacks copies, whether
@@ -759,6 +761,9 @@ func (v *view) pgs() []PGStatus {
 				s.State, s.Recovering = "active", rep.Lacking > 0
 			}
 			prim := v.primary(p.Pool, uint32(i), e.Interval)
+			if prim != nil {
+				s.UnfoundKept = prim.UnfoundKept
+			}
 			for k, m := range e.Members {
 				pm := PGMember{Disk: m.Disk, Node: v.diskNode(m.Disk), Mark: m.Mark, Leaving: m.Leaving, Short: s.Known && rep.Short&(1<<k) != 0, Rebuilding: v.rebuilding(m.Disk)}
 				if prim != nil && k < len(prim.Lacks) {

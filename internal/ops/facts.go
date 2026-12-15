@@ -417,6 +417,9 @@ type Member struct {
 	// RecoveryReads are a primary's recovery reads out to other members, by source disk, each with
 	// how many and the oldest's age.
 	RecoveryReads []SourceReads `json:"recovery_reads,omitempty"`
+	// UnfoundKept is, on a primary, the chunks its last decision left unfound, each with the version it kept, up to
+	// chunkstore.MaxReportUnfound: while it peers again, those of the decision it served the interval before from.
+	UnfoundKept []Listed `json:"unfound_kept,omitempty"`
 	// Writes are the client writes and punches a primary took and has not answered, which
 	// in_flight_writes, the store's ordered count on any member, leaves out until its store orders
 	// them; OldestWriteAgeUs the oldest's age, OldestWriteHeld whether the primary holds it until the

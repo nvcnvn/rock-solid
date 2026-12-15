@@ -6,6 +6,24 @@ import (
 	"strings"
 )
 
+// unfoundLines names the chunks PG p's primary's last decision left unfound, with the version it kept, and how to
+// give them up.
+func unfoundLines(p *PGStatus) string {
+	if len(p.UnfoundKept) == 0 {
+		return ""
+	}
+	last := ""
+	if p.State == "peering" {
+		last = " as its last decision left them, before this peering"
+	}
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("unfound  %s no disk up holds at the version kept%s; bring back a disk that holds it, or give it up: rock-solid pg give-up %d %d\n", count(len(p.UnfoundKept), "chunk"), last, p.Pool, p.PG))
+	for _, c := range p.UnfoundKept {
+		b.WriteString(fmt.Sprintf("         volume %d inode %d index %d, kept version %d.%d\n", c.Chunk.Volume, c.Chunk.Inode, c.Chunk.Index, c.Kept>>32, uint32(c.Kept)))
+	}
+	return b.String()
+}
+
 // peeringLine is what PG p's peering primary waits on.
 func (st *Status) peeringLine(p *PGStatus) string {
 	if len(p.PeerWaits) == 0 {
