@@ -295,6 +295,13 @@ got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r scripts/gate-plan.sh --se
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r SEED_TIMES=/dev/null scripts/gate-plan.sh --seed-times 1)
 [ "$got" = $'internal/core\tTestPoolIsFirstFit\t20\ninternal/lease\tTestNoLeaseOutlastsItsGrant\t21' ] ||
 	{ echo "gate-branch-test: --seed-times over an empty SEED_TIMES: not the run's two measures alone: $got" >&2; exit 1; }
+# The plan's slowest runner past CAP_SECS cuts the fresh budget, here to the floor, each test's own count, and says so.
+echo internal/lease/lease.go >"$XDG_CACHE_HOME/changed"
+got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r CAP_SECS=1 \
+	GITHUB_STEP_SUMMARY="$XDG_CACHE_HOME/summary" CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '.[].units' | awk 'NF == 5 { print $2, $5 }' | sort -u)
+want=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk '$1 == "internal/lease" { print $2, $3 }' | sort)
+[ "$got" = "$want" ] && grep -q "run 0 s of fresh seeds per test .*; cut from 600 s, as the plan ends at [0-9]* s on the runners online, past 1 s" "$XDG_CACHE_HOME/summary" ||
+	{ echo "gate-branch-test: --seeds past CAP_SECS: fresh counts \"$got\", want \"$want\", or no cut in the summary" >&2; exit 1; }
 # Each reached test runs the regression range main last passed for it (LEDGER, tools/sweep regress): the lane's, but a
 # test that failed there its last passing one; range 0, no fourth word, with no ledger.
 printf '2026-12-13T00:00:00Z\taaa\t%s\t100\t6\t1.0\t%s\t%s\n' 4294967300 ok - 4294967301 fail TestNoLeaseOutlastsItsGrant@5 >"$XDG_CACHE_HOME/ledger.tsv"

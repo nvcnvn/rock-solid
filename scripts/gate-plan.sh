@@ -31,7 +31,8 @@
 # runs fresh seeds as well, in units of their own carrying the first seed and the count as a fourth and fifth
 # word: as many seeds as its seconds there say take FRESH_SECS (default 600), at least its own count, from
 # the first of range 2^31 + the commit's (GITHUB_SHA, else HEAD) first 12 hex digits mod 2^20, a band no
-# sweep runs, so two gates rarely share seeds and a rerun replays them.
+# sweep runs, so two gates rarely share seeds and a rerun replays them. While the plan's slowest runner would
+# end past CAP_SECS (default 2400), FRESH_SECS falls by quarters, down to their own count.
 # gate-plan.sh --tests prints the JSON matrix of gate.yml's test jobs: those of testjobs's list holding a package
 # reached() keeps for the change in CHANGED_FILE (all of them with none given), and rest when scripts/raft-tests.sh,
 # which rest's job runs, changes. gate-plan.sh --rest prints rest's packages, go list's but the named jobs'.
@@ -329,20 +330,7 @@ if [ "${1:-}" = --seeds ]; then
 	echo "regression range ${cur:-0}$(awk 'NR > 1 { printf "%s %s %s", (NR == 2 ? "; held back by a failure on main:" : ","), $1, $2 }' <<<"$regress")" >>"$summary"
 	touched=$(awk 'NR == FNR { d = $0; if (!sub("/testdata/.*", "", d)) sub("/[^/]*$", "", d); dirs[d] = 1; next }
 		NF == 3 && $1 in dirs { print $1 }' "${CHANGED_FILE:-/dev/null}" <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh) | sort -u)
-	echo "seeded packages the change touches, which run ${FRESH_SECS:-600} s of fresh seeds per test from range $fresh too: $(paste -s -d ' ' - <<<"${touched:-none}")" >>"$summary"
-	sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v keep=" $keep " 'NF == 3 && (keep == " all " || index(keep, " " $1 " "))' | while read -r pkg test n; do
-		secs=$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' "$times")
-		secs=${secs:-600}
-		r=$(awk -v t="$test" -v r="${cur:-0}" 'NR > 1 && $1 == t { r = $2 } END { print r }' <<<"$regress")
-		[ "$r" = 0 ] && r= || r=" $r"
-		printf '%s %s %s %s%s\n' "$pkg" "$test" "$n" "$secs" "$r"
-		grep -qxF "$pkg" <<<"$touched" || continue
-		s=$((secs > 0 ? secs : 1)) budget=${FRESH_SECS:-600}
-		count=$((s < budget ? n * budget / s : n))
-		printf '%s %s %s %s %s %s\n' "$pkg" "$test" "$count" "$((count * s / n))" "$((fresh * n))" "$count"
-	done | jq -Rnc --argjson mac "$mac" --argjson sys2 "$sys2" --argjson fixed "$fixed" --argjson wait "$wait" \
-		--argjson bm "$(grep -cx rs-mac <<<"$busy" || true)" --argjson bs "$(grep -cx sys2 <<<"$busy" || true)" '
-		[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | tonumber), tail: (.[4:] | map(" " + .) | add // "")}
+	seedsjq='		[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | tonumber), tail: (.[4:] | map(" " + .) | add // "")}
 			| ([.n, ([1, (.secs / 120 | ceil)] | max)] | min) as $k | . as $t | range($k)
 			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)\($t.tail)", secs: ($t.secs / $k)}]
 		| sort_by(-.secs) as $units
@@ -354,12 +342,42 @@ if [ "${1:-}" = --seeds ]; then
 				+ [range($hosted) | {runner: "hosted", rate: 4, load: ($wait * 4), units: []}];
 			(to_entries | min_by((.value.load + $u.secs) / .value.rate) | .key) as $i
 			| .[$i].load += $u.secs | .[$i].units += [$u])
-		| map(. as $r | reduce .units[] as $u ([];
+		| {end: (map(.load / .rate) | max // 0 | floor), jobs: map(. as $r | reduce .units[] as $u ([];
 				if length > 0 and ($r.runner == "hosted" or .[-1].load + $u.secs <= $r.rate * 900) then .[-1].load += $u.secs | .[-1].units += [$u.unit]
 				else . + [{load: $u.secs, units: [$u.unit]}] end)
 			| to_entries[] | {k: .key, runner: $r.runner, secs: (.value.load / $r.rate | floor), units: (.value.units | join("\n"))})
 		| sort_by(.k) | to_entries
-		| map({name: "\(.key + 1)\(if .value.runner == "hosted" then "" else " \(.value.runner)" end)"} + (.value | del(.k)))'
+		| map({name: "\(.key + 1)\(if .value.runner == "hosted" then "" else " \(.value.runner)" end)"} + (.value | del(.k)))}'
+	tests=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v keep=" $keep " 'NF == 3 && (keep == " all " || index(keep, " " $1 " "))' | while read -r pkg test n; do
+		secs=$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' "$times")
+		secs=${secs:-600}
+		r=$(awk -v t="$test" -v r="${cur:-0}" 'NR > 1 && $1 == t { r = $2 } END { print r }' <<<"$regress")
+		[ "$r" = 0 ] && r= || r=" $r"
+		printf '%s %s %s %s%s\n' "$pkg" "$test" "$n" "$secs" "$r"
+	done)
+	# units BUDGET: the tests' units, and each touched test's fresh seeds, as many as its seconds say take BUDGET, at
+	# least its own count.
+	units() {
+		local pkg test n secs r s c
+		while read -r pkg test n secs r; do
+			echo "$pkg $test $n $secs${r:+ $r}"
+			grep -qxF "$pkg" <<<"$touched" || continue
+			s=$((secs > 0 ? secs : 1))
+			c=$((s < $1 ? n * $1 / s : n))
+			echo "$pkg $test $c $((c * s / n)) $((fresh * n)) $c"
+		done <<<"$tests"
+	}
+	# The fresh budget falls from FRESH_SECS (600 s) by quarters to none past its own count, while the plan ends past
+	# CAP_SECS (2,400 s) on the runners online now: a job past 40 minutes holds the gate's end, and one near the 60-minute
+	# timeout fails it. Their own count is the floor, what every gate runs of a test and seeds.sh runs before review.
+	f=${FRESH_SECS:-600}
+	for budget in $f $((f * 3 / 4)) $((f / 2)) $((f / 4)) 0; do
+		plan=$(units "$budget" | jq -Rnc --argjson mac "$mac" --argjson sys2 "$sys2" --argjson fixed "$fixed" --argjson wait "$wait" \
+			--argjson bm "$(grep -cx rs-mac <<<"$busy" || true)" --argjson bs "$(grep -cx sys2 <<<"$busy" || true)" "$seedsjq")
+		[ -n "$touched" ] && (($(jq '.end' <<<"$plan") > ${CAP_SECS:-2400})) || break
+	done
+	echo "seeded packages the change touches, which run $budget s of fresh seeds per test (at least their own count) from range $fresh too: $(paste -s -d ' ' - <<<"${touched:-none}")$([ "$budget" = "$f" ] || echo "; cut from $f s, as the plan ends at $(jq .end <<<"$plan") s on the runners online, past ${CAP_SECS:-2400} s")" >>"$summary"
+	jq -c .jobs <<<"$plan"
 	exit 0
 fi
 echo "self-hosted: $mac rs-mac, $sys2 sys2; other runs' jobs: $(grep -cx hosted <<<"$busy" || true) hosted ($(grep -cx running <<<"$busy" || true) running, $(grep -cx queued <<<"$busy" || true) queued) and $(grep -cx nightly <<<"$busy" || true) nightly models ones, $(grep -cx rs-mac <<<"$busy" || true) rs-mac, $(grep -cx sys2 <<<"$busy" || true) sys2" >>"$summary"
