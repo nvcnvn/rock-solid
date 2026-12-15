@@ -200,6 +200,9 @@ type item struct {
 	data    []byte
 	// msgType names the message in the trace, read once at its send, while its buffer was the sender's.
 	msgType uint64
+	// reserve is set on a recovery's image (core.Action.Reserve), which the receiver takes into its
+	// pool's reserve.
+	reserve bool
 }
 
 // Node is one simulated node: its clocks, disks and buffer pool, and the loops and actors of its current incarnation.

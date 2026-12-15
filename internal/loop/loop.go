@@ -170,6 +170,8 @@ type frame struct {
 	off  uint32
 	len  uint32
 	free bool
+	// kept is a frame queued in place in a buffer it holds a Keep on, released once written.
+	kept bool
 }
 
 // New makes a loop over k running m, whose connections' bytes go to d, and reads k's clocks: the
@@ -285,15 +287,43 @@ func (l *Loop) Queue(c ConnID, b core.IOBuf, n int, free bool) bool {
 	if cn == nil || cn.n == maxIOV || n <= 0 || n > len(l.ctx.Pool.Bytes(b)) {
 		return false
 	}
-	cn.frames[(cn.head+cn.n)%maxIOV] = frame{buf: b, len: uint32(n), free: free}
+	l.push(cn, c, frame{buf: b, len: uint32(n), free: free})
+	return true
+}
+
+// QueueKept queues bytes from off to end of b, a buffer its owner may free first, to be written to
+// c in place: the loop keeps b (Keep) until they are written or c closes, and never grows the
+// frame; false as Queue.
+func (l *Loop) QueueKept(c ConnID, b core.IOBuf, off, end int) bool {
+	cn := l.conn(c)
+	if cn == nil || cn.n == maxIOV || off < 0 || end <= off || end > len(l.ctx.Pool.Bytes(b)) {
+		return false
+	}
+	l.ctx.Pool.Keep(b)
+	l.push(cn, c, frame{buf: b, off: uint32(off), len: uint32(end), kept: true})
+	return true
+}
+
+func (l *Loop) push(cn *conn, c ConnID, f frame) {
+	cn.frames[(cn.head+cn.n)%maxIOV] = f
 	cn.n++
+	n := int(f.len - f.off)
 	cn.queued += n
 	l.queued += n
 	if !cn.dirty {
 		cn.dirty = true
 		l.dirty = append(l.dirty, c)
 	}
-	return true
+}
+
+// done gives back a frame written or dropped.
+func (l *Loop) done(f *frame) {
+	switch {
+	case f.free:
+		l.ctx.Pool.Free(f.buf)
+	case f.kept:
+		l.ctx.Pool.Release(f.buf)
+	}
 }
 
 // Own makes the driver read c itself, into buffers it chooses: when c is readable the loop calls
@@ -347,13 +377,17 @@ func (l *Loop) Readv(c ConnID, bufs [][]byte) (n int, ended bool) {
 }
 
 // Tail is the buffer of the last frame queued on c and the bytes it queues, or false when c has
-// none queued: a buffer whose frame was written in full is gone, freed if Queue was asked to.
+// none queued or its last is QueueKept's: a buffer whose frame was written in full is gone, freed
+// if Queue was asked to.
 func (l *Loop) Tail(c ConnID) (core.IOBuf, int, bool) {
 	cn := l.conn(c)
 	if cn == nil || cn.n == 0 {
 		return core.NoBuf, 0, false
 	}
 	f := &cn.frames[(cn.head+cn.n-1)%maxIOV]
+	if f.kept {
+		return core.NoBuf, 0, false
+	}
 	return f.buf, int(f.len), true
 }
 
@@ -676,9 +710,7 @@ func (l *Loop) Close(c ConnID) {
 		f := &cn.frames[cn.head]
 		l.queued -= int(f.len - f.off)
 		cn.queued -= int(f.len - f.off)
-		if f.free {
-			l.ctx.Pool.Free(f.buf)
-		}
+		l.done(f)
 		cn.head = (cn.head + 1) % maxIOV
 	}
 	cn.open = false
@@ -789,9 +821,7 @@ func (l *Loop) write(c ConnID) {
 			break
 		}
 		n -= left
-		if f.free {
-			l.ctx.Pool.Free(f.buf)
-		}
+		l.done(f)
 		cn.head = (cn.head + 1) % maxIOV
 		cn.n--
 	}

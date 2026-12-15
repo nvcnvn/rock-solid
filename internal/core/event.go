@@ -49,8 +49,9 @@ type BufPool interface {
 	Alloc(n int) (IOBuf, error)
 	// AllocZeroed is Alloc with the buffer zeroed.
 	AllocZeroed(n int) (IOBuf, error)
-	// AllocReserved is Alloc that may also take the pool's reserve, kept for the work that frees
-	// what every other holder waits on: a chunk's recovery image.
+	// AllocReserved is Alloc that takes the pool's reserve first, kept for the work that frees what
+	// every other holder waits on: a chunk's recovery image, and every copy of it on its way, as a
+	// frame sent or received or a log write.
 	AllocReserved(n int) (IOBuf, error)
 	// Bytes gives access to a buffer's memory; a freed or stale handle is a fatal error. It may be
 	// called off the loop, as a worker running a job does, for a buffer the loop hands over and
@@ -205,7 +206,7 @@ type IOVec struct {
 	Len uint32
 }
 
-// Action is one output of a state machine, executed by a driver: a DiskWrite gathers Vec, or Buf when Vec is empty; a DiskRead fills Buf; Len is in bytes; a SetTimer re-arms Timer at At; a DiskFsync makes durable every write completed before it runs, and with Linked set runs only once the DiskWrite just before it in the same output completes; a NetSend with Reply set expects no answer, as a reply to a request or a one-way message does, so the driver frees its Msg.Buf once sent. A NetSend with Established set goes out only on a connection already established, the peer's start known, and is dropped otherwise: it is never written by a connect that completes later, which may reach another start of the peer.
+// Action is one output of a state machine, executed by a driver: a DiskWrite gathers Vec, or Buf when Vec is empty; a DiskRead fills Buf; Len is in bytes; a SetTimer re-arms Timer at At; a DiskFsync makes durable every write completed before it runs, and with Linked set runs only once the DiskWrite just before it in the same output completes; a NetSend with Reply set expects no answer, as a reply to a request or a one-way message does, so the driver frees its Msg.Buf once sent. A NetSend with Established set goes out only on a connection already established, the peer's start known, and is dropped otherwise: it is never written by a connect that completes later, which may reach another start of the peer. A NetSend with Reserve set carries a recovery's image, which the driver sends and its receiver takes from the pool's reserve wherever its buffer lies.
 type Action struct {
 	Kind        ActionKind
 	Peer        NodeID
@@ -218,6 +219,7 @@ type Action struct {
 	Linked      bool
 	Reply       bool
 	Established bool
+	Reserve     bool
 	Timer       TimerID
 	At          Tick
 }

@@ -232,39 +232,43 @@ func TestHeldSendsStopAtMaxHeld(t *testing.T) {
 }
 
 // A pool that frees a little at a time unloads a held link's frames in part, and a send made
-// while some still wait on the heap goes behind them: the peer gets every frame whole, in order.
+// while some still wait goes behind them: the peer gets every frame whole, in order. Held data goes
+// in place, so the part is the inline frames' bytes, more than the block freed.
 func TestAPartialUnloadKeepsOrder(t *testing.T) {
 	r := newRig(t, 2, 1<<20)
 	a, b := r.nodes[0], r.nodes[1]
 	r.reach(a, b)
+	want := []string{"hi"}
+	for i := range 40 {
+		want = append(want, fmt.Sprintf("k%02d", i)+strings.Repeat("x", 200))
+		a.send(b.id, want[len(want)-1], nil, false)
+	}
 	ps := payloads()
 	var held []core.IOBuf
 	for i, p := range ps {
 		a.send(b.id, fmt.Sprint("m", i), p, false)
-		held = append(held, a.m.sends[i].Msg.Buf)
+		held = append(held, a.m.sends[len(a.m.sends)-1].Msg.Buf)
+		want = append(want, fmt.Sprint("m", i))
 	}
 	held = append(held, fill(a.pool)...)
 	a.fire()
 	r.step(20)
-	release(a.pool, held[len(held)-3:])
-	held = held[:len(held)-3]
+	release(a.pool, held[len(held)-1:])
+	held = held[:len(held)-1]
 	r.retry()
 	if link(a.d, b.id.Node).HeldBytes == 0 {
 		t.Fatalf("all unloaded at once; the test needs a partial unload")
 	}
 	a.send(b.id, "m3", nil, true)
+	want = append(want, "m3")
 	a.fire()
 	for range 50 {
 		r.retry()
 	}
 	release(a.pool, held)
 	r.retry()
-	var names []string
-	for _, ev := range b.m.recvs {
-		names = append(names, string(ev.Msg.Inline()))
-	}
-	if !slices.Equal(names, []string{"hi", "m0", "m1", "m2", "m3"}) || len(a.m.lost)+len(b.m.lost) != 0 {
-		t.Fatalf("b got %q; lost %v %v", names, a.m.lost, b.m.lost)
+	if !slices.Equal(b.names(), want) || len(a.m.lost)+len(b.m.lost) != 0 {
+		t.Fatalf("b got %q; lost %v %v", b.names(), a.m.lost, b.m.lost)
 	}
 	for i, p := range ps {
 		if !bytes.Equal(b.m.data[i], p) {
@@ -464,5 +468,221 @@ func TestASendHeldWhenItsClientIsAbandonedSurvivesTheFree(t *testing.T) {
 	r.retry()
 	if l := link(b.d, a.id.Node); l.Why == trace.CloseBadFrame || len(b.m.data) == 1 && !bytes.Equal(b.m.data[0], data) {
 		t.Fatalf("b closed for %q, got %d data buffers", l.Reason(), len(b.m.data))
+	}
+}
+
+// A recovery image the chunk store took from its pool's reserve, because writes it holds back
+// fill the rest, leaves the loop in a send; the send must get it out with that ordinary room still
+// full, or the image never reaches the member lacking the chunk and the writes wait for ever, as in
+// #194. It goes in the pass it is sent, without a hold, where a driver framing every send in
+// ordinary room held the link and then closed it for no_buffer.
+func TestAnImageInThePoolsReserveIsSentWithTheRestOfThePoolFull(t *testing.T) {
+	const reserve = 256 << 10
+	r := newRig(t, 2, 1<<20+reserve)
+	a, b := r.nodes[0], r.nodes[1]
+	a.pool.Reserve(reserve)
+	r.reach(a, b)
+	held := fill(a.pool)
+	img, err := a.pool.AllocReserved(64 << 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte{7}, 64<<10)
+	copy(a.pool.Bytes(img), data)
+	send := core.Action{Kind: core.ActNetSend, Peer: b.id, Reserve: true}
+	if err := send.Msg.SetInline([]byte("image")); err != nil {
+		t.Fatal(err)
+	}
+	send.Msg.Buf = img
+	a.m.sends = append(a.m.sends, send)
+	a.fire()
+	r.step(20)
+	if len(b.m.recvs) != 2 || !bytes.Equal(b.m.data[0], data) || len(a.m.lost) != 0 {
+		t.Fatalf("b got %d messages, a lost %v; a's link to b: %+v", len(b.m.recvs), a.m.lost, link(a.d, b.id.Node))
+	}
+	release(a.pool, held)
+	a.pool.Free(img)
+}
+
+// sendReserved queues a send to peer of data in a buffer of nd's pool's reserve, as a recovery
+// image is, and returns the buffer.
+func (nd *node) sendReserved(peer core.NodeID, inline string, data []byte) core.IOBuf {
+	img, err := nd.pool.AllocReserved(len(data))
+	if err != nil {
+		panic(err)
+	}
+	copy(nd.pool.Bytes(img), data)
+	a := core.Action{Kind: core.ActNetSend, Peer: peer, Reserve: true}
+	if err := a.Msg.SetInline([]byte(inline)); err != nil {
+		panic(err)
+	}
+	a.Msg.Buf = img
+	nd.m.sends = append(nd.m.sends, a)
+	return img
+}
+
+// names is the inline bytes of the messages nd received, in order.
+func (nd *node) names() []string {
+	var names []string
+	for _, ev := range nd.m.recvs {
+		names = append(names, string(ev.Msg.Inline()))
+	}
+	return names
+}
+
+// The receiving side of the image above: a member or primary whose pool is full outside the
+// reserve, as the writes held for the recovery leave it, takes the image into its own reserve, where
+// a frame's data from ordinary room held the link and closed it for no_buffer.
+func TestAnImageFromTheSendersReserveIsReceivedIntoTheReceiversReserve(t *testing.T) {
+	const reserve = 256 << 10
+	r := newRig(t, 2, 1<<20+reserve)
+	a, b := r.nodes[0], r.nodes[1]
+	a.pool.Reserve(reserve)
+	b.pool.Reserve(reserve)
+	r.reach(a, b)
+	held := fill(b.pool)
+	data := bytes.Repeat([]byte{7}, 64<<10)
+	img := a.sendReserved(b.id, "image", data)
+	a.fire()
+	r.step(20)
+	for start := r.s.Time(); len(b.m.recvs) < 2 && len(a.m.lost)+len(b.m.lost) == 0 && r.s.Time()-start <= holdLimit; {
+		r.retry()
+	}
+	if len(b.m.recvs) != 2 || !bytes.Equal(b.m.data[0], data) || len(a.m.lost)+len(b.m.lost) != 0 {
+		t.Fatalf("b got %q, lost %v %v; b's link to a: %+v", b.names(), a.m.lost, b.m.lost, link(b.d, a.id.Node))
+	}
+	release(b.pool, held)
+	a.pool.Free(img)
+}
+
+// An image sent behind a small frame the full pool held, as a reply is, still goes out: the
+// bytes before its data, no more than its head and that frame, take a buffer from the reserve, and
+// its data goes in place, where unloading took ordinary room only. While held, the link's facts
+// count the image's bytes as from the reserve.
+func TestAnImageBehindASmallHeldFrameGoesOutWithThePoolFull(t *testing.T) {
+	const reserve = 256 << 10
+	r := newRig(t, 2, 1<<20+reserve)
+	a, b := r.nodes[0], r.nodes[1]
+	a.pool.Reserve(reserve)
+	r.reach(a, b)
+	held := fill(a.pool)
+	a.send(b.id, "ack", nil, false)
+	data := bytes.Repeat([]byte{7}, 200<<10)
+	img := a.sendReserved(b.id, "image", data)
+	a.fire()
+	r.step(20)
+	if l := link(a.d, b.id.Node); l.HeldBytes == 0 || l.HeldReserve != len(data) {
+		t.Fatalf("a's link to b holds %d bytes, %d of them from the reserve; the test needs the ack and the image held", l.HeldBytes, l.HeldReserve)
+	}
+	for start := r.s.Time(); len(b.m.recvs) < 3 && len(a.m.lost) == 0 && r.s.Time()-start <= holdLimit; {
+		r.retry()
+	}
+	if !slices.Equal(b.names(), []string{"hi", "ack", "image"}) || !bytes.Equal(b.m.data[0], data) || len(a.m.lost) != 0 {
+		t.Fatalf("b got %q, a lost %v; a's link to b: %+v", b.names(), a.m.lost, link(a.d, b.id.Node))
+	}
+	release(a.pool, held)
+	a.pool.Free(img)
+}
+
+// A link a full pool holds gathers every small frame its machine sends meanwhile, a member's
+// acknowledgments and the loop pair's heartbeats, each inline only. An image sent behind several of
+// them still goes out: their bytes take blocks of the reserve, where unloading once took a reserve
+// block only for the bytes of a head, and the image waited for ordinary room until the link closed
+// for no_buffer.
+func TestAnImageBehindSeveralSmallHeldFramesGoesOutWithThePoolFull(t *testing.T) {
+	const reserve = 256 << 10
+	r := newRig(t, 2, 1<<20+reserve)
+	a, b := r.nodes[0], r.nodes[1]
+	a.pool.Reserve(reserve)
+	r.reach(a, b)
+	held := fill(a.pool)
+	ack := strings.Repeat("k", 60)
+	for range 4 {
+		a.send(b.id, ack, nil, false)
+	}
+	data := bytes.Repeat([]byte{7}, 200<<10)
+	img := a.sendReserved(b.id, "image", data)
+	a.fire()
+	r.step(20)
+	for start := r.s.Time(); len(b.m.recvs) < 6 && len(a.m.lost) == 0 && r.s.Time()-start <= holdLimit; {
+		r.retry()
+	}
+	if want := []string{"hi", ack, ack, ack, ack, "image"}; !slices.Equal(b.names(), want) || len(a.m.lost) != 0 {
+		t.Fatalf("b got %d messages, a lost %v; a's link to b: %+v", len(b.m.recvs), a.m.lost, link(a.d, b.id.Node))
+	}
+	release(a.pool, held)
+	a.pool.Free(img)
+}
+
+// A reply's image sent in place to two peers, as a primary sends a recovery's to the members
+// lacking the chunk, reaches both with the frames after it, and goes back to the pool once both
+// links have written it, not at the machine's free.
+func TestAnImageSentInPlaceToTwoPeersIsFreedOnceBothWroteIt(t *testing.T) {
+	const reserve = 256 << 10
+	r := newRig(t, 3, 1<<20+reserve)
+	a, b, c := r.nodes[0], r.nodes[1], r.nodes[2]
+	a.pool.Reserve(reserve)
+	a.send(b.id, "hi", nil, true)
+	a.send(c.id, "hi", nil, true)
+	a.fire()
+	r.step(20)
+	data := bytes.Repeat([]byte{7}, 64<<10)
+	a.sendReserved(b.id, "image", data)
+	a.m.sends[0].Reply = true
+	a.m.sends = append(a.m.sends, a.m.sends[0])
+	a.m.sends[1].Peer = c.id
+	a.send(b.id, "to b", nil, false)
+	a.send(c.id, "to c", nil, false)
+	a.fire()
+	r.step(200)
+	for _, x := range []*node{b, c} {
+		if want := []string{"hi", "image", "to " + string(rune('a'+x.id.Node-1))}; !slices.Equal(x.names(), want) || !bytes.Equal(x.m.data[0], data) {
+			t.Fatalf("node %d got %q, want %q; lost %v %v", x.id.Node, x.names(), want, a.m.lost, x.m.lost)
+		}
+	}
+	if u := a.pool.Use(); u.ReserveUsed != 0 || u.Live != 0 {
+		t.Fatalf("a's pool once both links wrote the image: %+v", u)
+	}
+}
+
+// An image whose head fits the link's last batch buffer but whose data finds the link's queue full
+// (the loop's maxIOV frames) waits whole, its data held behind its queued head, and goes out in
+// order with what is sent after it.
+func TestAnImageWhoseDataFindsTheQueueFullWaitsWhole(t *testing.T) {
+	const reserve = 1 << 20
+	r := newRig(t, 2, 2<<20+reserve)
+	a, b := r.nodes[0], r.nodes[1]
+	a.pool.Reserve(reserve)
+	r.reach(a, b)
+	block := bytes.Repeat([]byte{7}, core.BlockSize)
+	image := func(name string) {
+		a.sendReserved(b.id, name, block)
+		a.m.sends[len(a.m.sends)-1].Reply = true
+	}
+	a.send(b.id, "ack", nil, false)
+	want := []string{"hi", "ack"}
+	for i := range 31 {
+		image(fmt.Sprint("image", i))
+		want = append(want, fmt.Sprint("image", i))
+	}
+	big := bytes.Repeat([]byte{8}, 38*core.BlockSize)
+	a.send(b.id, "ack", nil, false)
+	a.send(b.id, "big", big, true)
+	image("last")
+	a.send(b.id, "after", nil, false)
+	want = append(want, "ack", "big", "last", "after")
+	a.fire()
+	r.step(20)
+	for start := r.s.Time(); len(b.m.recvs) < len(want) && len(a.m.lost)+len(b.m.lost) == 0 && r.s.Time()-start <= holdLimit; {
+		r.retry()
+	}
+	if !slices.Equal(b.names(), want) || len(a.m.lost)+len(b.m.lost) != 0 {
+		t.Fatalf("b got %q, lost %v %v", b.names(), a.m.lost, b.m.lost)
+	}
+	if !bytes.Equal(b.m.data[31], big) || !bytes.Equal(b.m.data[32], block) {
+		t.Fatal("the data after the full queue differs")
+	}
+	if u := a.pool.Use(); u.Live != 0 {
+		t.Fatalf("a's pool once all was written: %+v", u)
 	}
 }

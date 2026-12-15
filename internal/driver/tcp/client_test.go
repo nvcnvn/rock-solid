@@ -10,7 +10,7 @@ import (
 )
 
 // A blocking Conn names itself with a hello and trades messages, inline bytes and data, with a
-// loop's driver both ways.
+// loop's driver both ways, a recovery's image among them.
 func TestAConnTradesMessagesWithALoop(t *testing.T) {
 	r := newRigOn(t, 1, 1<<20, true)
 	a := r.nodes[0]
@@ -46,6 +46,17 @@ func TestAConnTradesMessagesWithALoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	if string(m.Inline()) != "answer" || m.Buf == core.NoBuf || !bytes.Equal(a.pool.Bytes(m.Buf)[:3], []byte{1, 2, 3}) {
+		t.Fatalf("the Conn got %q", m.Inline())
+	}
+	a.pool.Free(m.Buf)
+	a.sendReserved(x, "image", data)
+	a.m.sends[len(a.m.sends)-1].Reply = true
+	a.fire()
+	r.step(3)
+	if err := c.Recv(time.Now().Add(5*time.Second), &m); err != nil {
+		t.Fatal(err)
+	}
+	if string(m.Inline()) != "image" || m.Buf == core.NoBuf || !bytes.Equal(a.pool.Bytes(m.Buf)[:len(data)], data) {
 		t.Fatalf("the Conn got %q", m.Inline())
 	}
 	a.pool.Free(m.Buf)

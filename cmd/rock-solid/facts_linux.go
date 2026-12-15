@@ -32,7 +32,7 @@ const partWait = 5 * time.Second
 func links(td *tcp.Driver, f *ops.Facts) {
 	if td != nil {
 		td.Links(func(l tcp.Link) {
-			k := ops.Link{Node: l.Node, LostHour: l.Lost, LastBreakAgeUs: l.Broke, HeldUs: l.Held, HeldBytes: uint64(l.HeldBytes),
+			k := ops.Link{Node: l.Node, LostHour: l.Lost, LastBreakAgeUs: l.Broke, HeldUs: l.Held, HeldBytes: uint64(l.HeldBytes), HeldReserveBytes: uint64(l.HeldReserve),
 				NoBuffer: l.NoBuffer, NoBufferAgeUs: l.NoBufferAge}
 			if l.Why != trace.CloseNone {
 				k.LastClose, k.LastCloseAgeUs = l.Reason(), l.Age

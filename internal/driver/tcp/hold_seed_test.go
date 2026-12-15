@@ -12,8 +12,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
-// Seeded sends, Reply or not, one Reply to both peers, with the sender's pool filled and freed at
-// random: each peer gets a's frames in order, byte-exact, none cut by a bad frame, and once all is
+// Seeded sends, Reply or not, one Reply to both peers, some of them a recovery's image from the
+// pool's reserve or its ordinary room, with the sender's pool filled and freed at random: each peer gets a's frames in order, byte-exact, none cut by a bad frame, and once all is
 // sent and answered a holds no buffer and no held handle. A non-Reply buffer is freed as the driver
 // contract allows: once its peer got it, or on that peer's PeerLost.
 func TestHeldSendsInterleavedKeepOrderAndFreeEveryBuffer(t *testing.T) {
@@ -22,8 +22,10 @@ func TestHeldSendsInterleavedKeepOrderAndFreeEveryBuffer(t *testing.T) {
 	seeds.Run(t, 0, 40, func(seed uint64) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			rng := rand.New(rand.NewPCG(seed, 7))
-			r := newRig(t, 3, 2<<20)
+			const reserve = 512 << 10
+			r := newRig(t, 3, 2<<20+reserve)
 			a, peers := r.nodes[0], r.nodes[1:]
+			a.pool.Reserve(reserve)
 			for _, p := range peers {
 				a.send(p.id, "hi", nil, true)
 			}
@@ -68,10 +70,14 @@ func TestHeldSendsInterleavedKeepOrderAndFreeEveryBuffer(t *testing.T) {
 				switch rng.IntN(7) {
 				case 0, 1, 2:
 					p := peers[rng.IntN(2)]
-					n, reply, both := sizes[rng.IntN(len(sizes))], rng.IntN(2) == 0, rng.IntN(4) == 0
+					n, reply, both, image := sizes[rng.IntN(len(sizes))], rng.IntN(2) == 0, rng.IntN(4) == 0, rng.IntN(3) == 0
 					s := sent{name: fmt.Sprint("m", i), buf: core.NoBuf}
 					if n > 0 {
-						b, err := a.pool.Alloc(n)
+						alloc := a.pool.Alloc
+						if image && rng.IntN(2) == 0 {
+							alloc = a.pool.AllocReserved
+						}
+						b, err := alloc(n)
 						if err != nil {
 							continue
 						}
@@ -82,7 +88,7 @@ func TestHeldSendsInterleavedKeepOrderAndFreeEveryBuffer(t *testing.T) {
 						copy(a.pool.Bytes(b), s.data)
 						s.buf = b
 					}
-					act := core.Action{Kind: core.ActNetSend, Peer: p.id, Reply: reply}
+					act := core.Action{Kind: core.ActNetSend, Peer: p.id, Reply: reply, Reserve: image}
 					if err := act.Msg.SetInline([]byte(s.name)); err != nil {
 						t.Fatal(err)
 					}

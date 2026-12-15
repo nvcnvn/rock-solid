@@ -107,7 +107,8 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
 		b := a.Msg.Inline()
 		panic(fmt.Sprintf("sim: loop %d.%d sends to itself, which a driver refuses: % x", n.id, l, b[:min(len(b), 16)]))
 	}
-	it := item{kind: ChooseDeliver, node: a.Peer.Node, loop: a.Peer.Loop, act: *a, from: from, fromGen: n.gen, msgType: trace.MsgType(&a.Msg, n.msgType)}
+	it := item{kind: ChooseDeliver, node: a.Peer.Node, loop: a.Peer.Loop, act: *a, from: from, fromGen: n.gen, msgType: trace.MsgType(&a.Msg, n.msgType),
+		reserve: a.Reserve && a.Msg.Buf != core.NoBuf}
 	c := s.connect(from, a.Peer)
 	it.conn = c.id
 	switch {
@@ -290,7 +291,8 @@ func (s *Scheduler) arrived(id uint32) int {
 	return -1
 }
 
-// deliver copies the message's data out of the sender's buffer into one of the receiver's and hands it over.
+// deliver copies the message's data out of the sender's buffer into one of the receiver's, from its
+// reserve for a recovery's image, and hands it over.
 func (s *Scheduler) deliver(it item) {
 	s.now = max(s.now, it.at)
 	from, to := s.nodes[it.from.Node], s.nodes[it.node]
@@ -305,7 +307,11 @@ func (s *Scheduler) deliver(it item) {
 			}
 			data = from.pool.Bytes(b)
 		}
-		rb, err := to.pool.Alloc(len(data))
+		alloc := to.pool.Alloc
+		if it.reserve {
+			alloc = to.pool.AllocReserved
+		}
+		rb, err := alloc(len(data))
 		if err != nil {
 			s.lose(&it)
 			s.breakConn(&s.conns[s.connIndex(it.conn)])

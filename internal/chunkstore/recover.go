@@ -143,12 +143,8 @@ const recoveryFetches = 4
 // errImageTooLarge fails a recovery read whose image no message could carry.
 var errImageTooLarge = errors.New("chunkstore: a recovery image past core.MaxMsgData")
 
-// RecoveryReserve is what the loop of a store with settings cfg keeps of its pool for recovery
-// (core.Pool.Reserve), which the store lets one recovery read at a time take: what that read holds
-// at once at most, so the writes it holds back, however many, never starve it. That is its image,
-// at most core.MaxMsgData as a message carries it, whatever its head's resend records; its
-// fetches' data, a chunk's blocks at most; recoveryFetches record headers, each a block and a
-// reread as long as a record; and a one-block image per empty chunk the replica recovers at once.
+// RecoveryReserve is the pool reserve a store with settings cfg keeps for recovery images and
+// their copies, sized for what one recovery read holds at once at most.
 func RecoveryReserve(cfg Config) int {
 	record := int(min(cfg.Log.MaxRecordBytes, disklog.MaxSegmentBytes)) &^ (core.BlockSize - 1)
 	return core.MaxMsgData + core.ChunkSize + recoveryFetches*(core.BlockSize+record) + maxRecoveries*core.BlockSize
@@ -214,8 +210,8 @@ func recoveryBlocks(pool core.BufPool, buf core.IOBuf) int {
 }
 
 // recoverItems builds a recovery write's items: unless it relays, a write of each run of the blocks
-// its buffer carries and a punch of each run of holes, and then the entry that ends it. At the
-// primary the blocks a gated write of the interval ordered before it covers are left out first,
+// its buffer carries, copied into buffers from the pool's reserve, and a punch of each run of holes,
+// and then the entry that ends it. At the primary the blocks a gated write of the interval ordered before it covers are left out first,
 // and the buffer, cut in place to what remains, is kept in o.buf for the members: its head, with
 // the source's resend records and session table version, even when no block is left.
 func (s *Store) recoverItems(ctx *core.Context, o *op) error {
@@ -255,7 +251,7 @@ func (s *Store) recoverItems(ctx *core.Context, o *op) error {
 			for b := first; b < first+n && err == nil; b += s.maxWrite {
 				k := min(s.maxWrite, first+n-b)
 				var buf core.IOBuf
-				if buf, err = ctx.Pool.Alloc(int(k) * core.BlockSize); err != nil {
+				if buf, err = ctx.Pool.AllocReserved(int(k) * core.BlockSize); err != nil {
 					return
 				}
 				dst := ctx.Pool.Bytes(buf)

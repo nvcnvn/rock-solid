@@ -1410,17 +1410,10 @@ func (r *Replica) send(v *version, k int, out *ReplicaOutput) {
 		u.Kind = KindReplicaPunch
 	}
 	r.frame = AppendUpdate(r.frame[:0], &u)
-	a := core.Action{Kind: core.ActNetSend, Peer: r.addr(v.members[k])}
+	a := core.Action{Kind: core.ActNetSend, Peer: r.addr(v.members[k]), Reserve: v.recover}
 	a.Msg.Len, a.Msg.Buf = uint16(copy(a.Msg.Body[:], r.frame)), v.buf
 	out.Actions = append(out.Actions, a)
 	v.out |= 1 << k
-}
-
-func (r *Replica) addr(disk uint32) core.NodeID {
-	if int(disk) < len(r.addrs) {
-		return r.addrs[disk]
-	}
-	return core.NodeID{}
 }
 
 func (r *Replica) logged(ctx *core.Context, l Reply, out *ReplicaOutput) {
@@ -1651,6 +1644,7 @@ func (r *Replica) finished(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 			resp.Status, resp.Version, resp.Epoch, resp.Interval = StatusRefused, 0, ref.Epoch, ref.Interval
 		}
 		r.answer(ctx, q.peer, q.msgID, &resp, rp.Buf, out)
+		out.Actions[len(out.Actions)-1].Reserve = q.recover
 	}
 }
 
