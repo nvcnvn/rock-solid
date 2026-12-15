@@ -67,6 +67,9 @@ type mixRun struct {
 	commits map[uint64][]counted
 	appends map[uint64][]appendRec
 	holds   []hold
+	// faultedLetGos are the let-gos a fault ran across, whose commit may have failed: the mount
+	// then lets go all the same and tells every handle open on the file at its next fsync or close.
+	faultedLetGos []hold
 	// logBytes counts the bytes of every append asked for, which bounds the log's size.
 	logBytes int
 	// appendErr, rangeErr and counterErr are the first breaks of their invariants.
@@ -389,6 +392,9 @@ func (r *fsRun) mixTake(pr *runProc, s *mixProc, i int) {
 		// A fault during the hold may lose its writes, which the handle reports at its next
 		// close or fsync, as a refused flush's loss: the release lets go all the same. A hold
 		// its session may have lost lets go of nothing another holder must see.
+		if op.Input[1] == 2 && r.faulted(pr.d.k, op.Invoke, op.Complete) {
+			m.faultedLetGos = append(m.faultedLetGos, hold{k: pr.d.k, ino: s.ino, from: op.Invoke, to: op.Complete})
+		}
 		if op.Input[1] != 2 || s.step != 4 || s.bad {
 			return
 		}
@@ -396,7 +402,7 @@ func (r *fsRun) mixTake(pr *runProc, s *mixProc, i int) {
 			r.tape.Record(s.ino, uint64(pr.client), pr.d.k, "client %d on daemon %d: its hold from %d lets go of nothing: a fault, or its session may have lost the lock", pr.client, pr.d.k, s.grant)
 			return
 		}
-		if s.profile == mixAppend && s.rec.full {
+		if s.profile == mixAppend && s.rec.full && r.hist.Ops()[s.rec.op].Invoke >= s.grant {
 			s.rec.at = op.Complete
 			m.appends[s.ino] = append(m.appends[s.ino], s.rec)
 		}
@@ -583,6 +589,15 @@ func (r *fsRun) leftLocked(k int, op sim.Op) bool {
 		l := ops[pr.op]
 		return l.Client == pr.client && l.Done && l.Input[0]&0xff == sim.FileLock && l.Input[1] == 1 && l.Output[0] == 0 &&
 			r.mix.proc(pr).step == 1 && within(r.takes[k], l.Complete, op.Complete)
+	})
+}
+
+// letGoLost reports whether, in the mixed run, a let-go of inode ino by a process of daemon k
+// between from and to ran across a fault, which may have failed its commit and so lost writes
+// every handle open on the file then reports.
+func (r *fsRun) letGoLost(k int, ino uint64, from, to core.Tick) bool {
+	return r.mix != nil && slices.ContainsFunc(r.mix.faultedLetGos, func(h hold) bool {
+		return h.k == k && h.ino == ino && h.to >= from && h.from <= to
 	})
 }
 
