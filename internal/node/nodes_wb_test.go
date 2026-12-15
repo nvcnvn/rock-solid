@@ -78,8 +78,12 @@ type wbRun struct {
 	// granted is the inode of each granted chunk write sent and not yet answered, by ID; failedAt when each inode's flushes failed; taken node 4's session
 	// and takenAt when it took each; sentBeats each heartbeat node 4 sent in its session, by
 	// request, and grantedUnder the sessions an answer to one of their heartbeats granted space.
-	granted      map[core.RequestID]uint64
-	failedAt     map[uint64][]core.Tick
+	granted  map[core.RequestID]uint64
+	failedAt map[uint64][]core.Tick
+	// writing is the chunk of each chunk write sent and not yet answered OK, by ID, and acked each
+	// version a write was answered OK with.
+	writing      map[core.RequestID]core.ChunkID
+	acked        map[chunkstore.ChunkVersion]bool
 	taken        uint64
 	takenAt      []core.Tick
 	sentBeats    map[uint64]wbBeat
@@ -133,7 +137,7 @@ func (c *wbCounts) add(o wbCounts) {
 }
 
 func newWbRun(t testing.TB, seed uint64) *wbRun {
-	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, wbDisk), granted: map[core.RequestID]uint64{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}, sentBeats: map[uint64]wbBeat{}}
+	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, wbDisk), granted: map[core.RequestID]uint64{}, writing: map[core.RequestID]core.ChunkID{}, acked: map[chunkstore.ChunkVersion]bool{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}, sentBeats: map[uint64]wbBeat{}}
 	w.sr = w.ns[0]
 	w.sr.wb = w
 	w.sr.nl.Mount, w.sr.nl.WriteBack = w, wbWriteBack
@@ -454,6 +458,7 @@ func (w *wbRun) sent(c *core.Context, a *core.Action) {
 	if err != nil || k != chunkstore.KindWrite || chunkstore.DecodeUpdate(frame, data, &w.upd) != nil {
 		return
 	}
+	w.writing[w.upd.ID] = w.upd.Chunk
 	if !w.upd.Granted {
 		w.throughs++
 		if _, buffered, flushed := w.sr.nl.N.Grants().Granted(runPool); w.used(buffered + flushed) {
@@ -480,6 +485,10 @@ func (w *wbRun) replied(c *core.Context, ev *core.Event) {
 	}
 	if w.rp.Kind != chunkstore.KindReply {
 		return
+	}
+	if c, ok := w.writing[w.rp.ID]; ok && w.rp.Status == chunkstore.StatusOK {
+		w.acked[chunkstore.ChunkVersion{Chunk: c, Version: w.rp.Version}] = true
+		delete(w.writing, w.rp.ID)
 	}
 	ino, ok := w.granted[w.rp.ID]
 	if !ok {
@@ -632,13 +641,13 @@ func (pr *wbProc) took(op sim.Op) bool {
 
 // excused reports whether op of kind may fail as it did: a write ENOSPC while a device refused a
 // write through for space, any call EIO once the node took a new session since the handle opened,
-// and an fsync or close once a flush of its file failed since the handle opened or last failed.
+// a read EIO of a chunk lost unheard (#226), and an fsync or close once a flush of its file failed since the handle opened or last failed.
 func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 	w, e := pr.w, pr.p.Errno
 	if kind == sim.FileWrite && e == int32(fsclient.ENOSPC) && slices.ContainsFunc(w.noSpaceAt, func(t core.Tick) bool { return t >= op.Invoke && t <= op.Complete }) {
 		return true
 	}
-	if e == int32(fsclient.EIO) && pr.mayEIO(op) {
+	if e == int32(fsclient.EIO) && (pr.mayEIO(op) || kind == sim.FileRead && w.lostUnheard(pr.ino, op.Input[1], op.Input[2])) {
 		return true
 	}
 	since := max(pr.openAt, pr.reported)
@@ -649,6 +658,49 @@ func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 // mayEIO reports whether op may fail EIO: once node 4 took a new session since the handle opened.
 func (pr *wbProc) mayEIO(op sim.Op) bool {
 	return slices.ContainsFunc(pr.w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete })
+}
+
+// lostUnheard reports whether a read of n bytes at off in inode ino touches a chunk lost unheard: #226, which stays
+// unfound until an operator gives it up, as the run's quiet time does.
+func (w *wbRun) lostUnheard(ino, off, n uint64) bool {
+	var kept []chunkstore.ChunkVersion
+	for _, sr := range w.ns {
+		for _, dm := range sr.dms {
+			if d := dm.dl.D; d != nil && d.Replica() != nil {
+				for pg := range w.pgs {
+					kept = d.Replica().UnfoundKept(core.PGID{Pool: runPool, Index: pg}, kept)
+				}
+			}
+		}
+	}
+	for _, k := range kept {
+		if uint64(k.Chunk.Inode) == ino && uint64(k.Chunk.Index) >= off/core.ChunkSize && uint64(k.Chunk.Index) <= (off+max(n, 1)-1)/core.ChunkSize &&
+			lostUnheard(k, len(w.wiped) > 0, w.whole(k.Chunk), w.acked) {
+			return true
+		}
+	}
+	return false
+}
+
+// whole is the newest version of chunk c each store's disk holds whole.
+func (w *wbRun) whole(c core.ChunkID) []uint64 {
+	var vs []uint64
+	for _, sr := range w.ns {
+		for _, dm := range sr.dms {
+			if d := dm.dl.D; d != nil && d.Store() != nil {
+				vs = append(vs, d.Store().Whole(runPool, c))
+			}
+		}
+	}
+	return vs
+}
+
+// lostUnheard reports whether k, a chunk a primary's decision left unfound at the version it kept, is #226's: a wipe
+// destroyed every copy of the kept version, as no disk holds it or a later one whole, and no write of the chunk was
+// answered OK with it. A primary that activated the version served it, so a reader may have seen it, and peering
+// can't tell, so the chunk stays unfound until an operator gives it up (docs/design/epochs.md).
+func lostUnheard(k chunkstore.ChunkVersion, wiped bool, whole []uint64, acked map[chunkstore.ChunkVersion]bool) bool {
+	return wiped && !acked[k] && !slices.ContainsFunc(whole, func(v uint64) bool { return v >= k.Version })
 }
 
 // wbGrow is the most a writer grows its file past the size it found.
@@ -903,5 +955,27 @@ func TestTheWriteBackRunSurvivesSeed237sResentWritesHeldAtARecoveringPrimary(t *
 func TestTheWriteBackRunSurvivesSeed3454sWriteBehindRecoveryOnASlowDisk(t *testing.T) {
 	if _, err := newWbRun(t, 3454).run(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestLostUnheardExcusesOnlyAWipedUnacknowledgedVersion: seed 171798692198's read of chunk {1 2 2}, kept at 1.227 after
+// a wipe took its only copy and no write was answered with it, is excused; the same read with a disk still holding
+// 1.227, or with 1.227 acknowledged, or with no disk wiped, is not.
+func TestLostUnheardExcusesOnlyAWipedUnacknowledgedVersion(t *testing.T) {
+	c := core.ChunkID{Volume: 1, Inode: 2, Index: 2}
+	kept := chunkstore.ChunkVersion{Chunk: c, Version: 1<<32 | 227}
+	older := map[chunkstore.ChunkVersion]bool{{Chunk: c, Version: 1<<32 | 226}: true}
+	whole := []uint64{0, 0, 1<<32 | 226, 0}
+	if !lostUnheard(kept, true, whole, older) {
+		t.Error("the wiped, unacknowledged kept version is not excused")
+	}
+	if lostUnheard(kept, true, []uint64{0, 1<<32 | 227, 1<<32 | 226, 0}, older) {
+		t.Error("excused while a disk still holds the kept version")
+	}
+	if lostUnheard(kept, true, whole, map[chunkstore.ChunkVersion]bool{kept: true}) {
+		t.Error("excused an acknowledged version")
+	}
+	if lostUnheard(kept, false, whole, older) {
+		t.Error("excused with no disk wiped")
 	}
 }

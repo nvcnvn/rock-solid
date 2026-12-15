@@ -75,6 +75,22 @@ func (r *Replica) UnfoundChunks(pg core.PGID, interval uint32, dst []core.ChunkI
 	return dst
 }
 
+// UnfoundKept appends to dst up to MaxReportUnfound chunks the primary's last decision for pg left unfound, each with
+// the version it kept: while the primary peers again, the decision it served the interval before from.
+func (r *Replica) UnfoundKept(pg core.PGID, dst []ChunkVersion) []ChunkVersion {
+	i := r.lead(pg)
+	if i < 0 {
+		return dst
+	}
+	n := len(dst)
+	for _, k := range r.leads[i].kept {
+		if k.unfound && len(dst) < n+MaxReportUnfound {
+			dst = append(dst, ChunkVersion{Chunk: k.chunk, Version: k.kept})
+		}
+	}
+	return dst
+}
+
 func (r *Replica) leadIn(pg core.PGID, interval uint32) *lead {
 	if i := r.lead(pg); i >= 0 && r.leads[i].interval == interval {
 		return &r.leads[i]
