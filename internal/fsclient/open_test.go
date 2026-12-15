@@ -513,7 +513,7 @@ func writeWhosePageLeftTheCache(t *testing.T, noPID bool) (h *mount, k *sim.Moun
 // An open of a name another node replaces by rename twice, once in each walk's LOOKUP-to-OPEN
 // round trip, never finds the name absent, yet the kernel retries an ESTALE once only.
 func TestAnOpenAcrossTwoRenamesOverItsNameOpensTheFile(t *testing.T) {
-	t.Skip("owed by phase-6.md's **An OPEN may take an orphan not yet purged**")
+	t.Skip("owed by later.md's **An OPEN may take an orphan not yet purged**")
 	h := newMount(t, Config{})
 	other := *h
 	other.m, other.out, other.replies = New(Config{Volume: vol, Session: 8, Mount: 1, SlotLimit: 1 << 20}), Output{}, nil
