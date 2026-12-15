@@ -115,15 +115,7 @@ func (pr *runProc) next() {
 			pr.size, pr.left = pr.written, 0
 		}
 	}
-	if p.Errno == 0 && pr.open {
-		op := r.hist.Ops()[pr.op]
-		if (op.Input[0]&0xff == sim.FileRead || op.Input[0]&0xff == sim.FileMapRead) && r.freedUnder(pr, op) {
-			r.freedReads[pr.op] = true
-		}
-		if op.Input[0]&0xff == sim.FileRead && attrsDropped(pr, op.Invoke) {
-			r.droppedReads[pr.op] = true
-		}
-	}
+	pr.noteRead()
 	if r.writeBack {
 		r.lossReported(pr)
 	}
@@ -194,6 +186,24 @@ func (pr *runProc) fh() uint64 {
 		return pr.closed
 	}
 	return pr.p.Fh()
+}
+
+// noteRead notes pr's last call, once it returned, in freedReads or droppedReads if it is a read
+// that the free of its file may have cut short or during which the kernel discarded an attribute
+// answer that showed a change. The process notes it as it takes its next call, and the checks that
+// read them note the last call of each process, which the run may end before.
+func (pr *runProc) noteRead() {
+	r, p := pr.d.r, pr.p
+	if p.Errno != 0 || !pr.open || p.Busy() {
+		return
+	}
+	op := r.hist.Ops()[pr.op]
+	if (op.Input[0]&0xff == sim.FileRead || op.Input[0]&0xff == sim.FileMapRead) && r.freedUnder(pr, op) {
+		r.freedReads[pr.op] = true
+	}
+	if op.Input[0]&0xff == sim.FileRead && attrsDropped(pr, op.Invoke) {
+		r.droppedReads[pr.op] = true
+	}
 }
 
 // failedUnder takes back an open that failed under a fault: the process holds no file. A process

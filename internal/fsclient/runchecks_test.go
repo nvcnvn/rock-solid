@@ -363,6 +363,11 @@ func (r *fsRun) lostTo(failed, write sim.Op) bool {
 // node's open must see, and only a daemon writing through had them all on the chunks; one a
 // fault excuses may have failed its commit, and promises nothing, as any failed close.
 func (r *fsRun) unfaulted() []sim.Op {
+	for _, d := range r.ds {
+		for _, pr := range d.procs {
+			pr.noteRead()
+		}
+	}
 	ops := slices.Clone(r.hist.Ops())
 	opened := make([]core.Tick, r.clients)
 	for i := range ops {
@@ -641,5 +646,42 @@ func TestASweptSeedReplaysOnItsKernel(t *testing.T) {
 			t.Fatalf("seed %d ran on %s (adversary %t) in a sweep's range, and its replay %q runs %s (adversary %t)",
 				seed, swept.Name, sweptAdv != nil, line, replayed.Name, replayedAdv != nil)
 		}
+	}
+}
+
+// A process's last call that the run ended on is checked with the faults that excuse it, as one it
+// stepped past is (issue #221): a writer on node 0 writes 11168 bytes and closes; a process on node
+// 1 opens the file; the setup unlinks its name while the replicas fence node 1's session, which its
+// daemon has not taken, so the owner frees the file; the process's mapped read finds page 1 cached
+// and its READ of page 2 fails, so it returns the 520 bytes to 8192; the run ends before the process
+// calls again. Close-to-open holds: the free cut the read short.
+func TestARunEndingOnAReadItsFilesFreeCutShortKeepsCloseToOpen(t *testing.T) {
+	r := newFSRun(t, 0, plants{})
+	writer, reader := r.ds[0].procs[0], r.ds[1].procs[0]
+	const ino = 0x47
+	var b []byte
+	call := func(pr *runProc, at core.Tick, in, out [sim.OpWords]uint64) {
+		var e [sim.EventBytes]byte
+		sim.PutEvent(&e, false, pr.client, uint64(at), at, in)
+		b = append(b, e[:]...)
+		sim.PutEvent(&e, true, pr.client, uint64(at), at+10, out)
+		b = append(b, e[:]...)
+	}
+	call(writer, 10, [sim.OpWords]uint64{sim.FileOpen}, [sim.OpWords]uint64{0, ino})
+	call(writer, 20, [sim.OpWords]uint64{sim.FileWrite | ino<<8, 0, 11168, 20 << 32}, [sim.OpWords]uint64{0, 11168})
+	call(writer, 30, [sim.OpWords]uint64{sim.FileClose | ino<<8}, [sim.OpWords]uint64{0})
+	call(reader, 50, [sim.OpWords]uint64{sim.FileOpen}, [sim.OpWords]uint64{0, ino})
+	r.untaken[reader.d.k] = [][2]core.Tick{{100, 0}}
+	r.gaps["a"] = [][2]core.Tick{{100, 0}}
+	call(reader, 200, [sim.OpWords]uint64{sim.FileMapRead | ino<<8, 7672, 2272}, [sim.OpWords]uint64{0, 520, 20, 8192})
+	h, err := sim.ReadHistory(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.hist = h
+	reader.open, reader.ino, reader.name, reader.openAt, reader.op = true, ino, "a", 50, len(h.Ops())-1
+	r.inv.Only(invCloseToOpen)
+	if err := r.inv.Check(); err != nil {
+		t.Fatalf("a read the free of its file cut short, the run's last: %v", err)
 	}
 }
