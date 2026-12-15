@@ -275,7 +275,16 @@ func (r *fsRun) closeToOpen() error {
 		msg = appendOp(append(msg, "\nheld to "...), at[b.Close], hist[at[b.Close]])
 	}
 	msg = fmt.Appendf(msg, "\nwriter id %d, closes' end %d, checked from %d, excused %v", b.ID, b.End, b.From, b.Holes)
-	return r.inodeErrorAt(hist[at[b.Read]].Input[0]>>8, at[b.Read], "%s", msg)
+	ino, k := hist[at[b.Read]].Input[0]>>8, r.nodeOf[hist[at[b.Read]].Client]
+	msg = fmt.Appendf(msg, "\nname %q's gaps %v; daemon %d's untaken fences %v; ", r.names[ino], r.gaps[r.names[ino]], k, r.untaken[k])
+	if s := r.current(); s == nil {
+		msg = append(msg, "no replica holds the current state"...)
+	} else if a, _, pending, ok := r.look(s, ino); ok {
+		msg = fmt.Appendf(msg, "the state has the inode: links %d, size %d, purge pending %v", a.Nlink, a.Size, pending)
+	} else {
+		msg = append(msg, "the state no longer has the inode"...)
+	}
+	return r.inodeErrorAt(ino, at[b.Read], "%s", msg)
 }
 
 // ownWrites checks that a read() on a node returns, over bytes a write on the same node had

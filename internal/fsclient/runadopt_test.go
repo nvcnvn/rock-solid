@@ -98,6 +98,7 @@ type heldSize struct {
 func (r *fsRun) abort(d *daemon) {
 	now := r.s.Time()
 	r.aborts[d.k] = append(r.aborts[d.k], now)
+	r.tape.Record(0, 0, d.k, "daemon %d's mount aborts", d.k)
 	s := r.current()
 	for _, pr := range d.procs {
 		if s == nil || pr.ino == 0 {
@@ -155,6 +156,7 @@ func (r *fsRun) adopted(d, old *daemon) {
 		pr.d = d
 	}
 	now := r.s.Time()
+	r.tape.Record(0, 0, d.k, "daemon %d adopts its predecessor's mount (session %d, its state's %d)", d.k, old.live, old.stSession)
 	if old.live != old.stSession {
 		r.faultAt[d.k] = append(r.faultAt[d.k], now)
 		r.takes[d.k] = append(r.takes[d.k], now)

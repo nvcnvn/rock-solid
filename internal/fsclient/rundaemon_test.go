@@ -280,6 +280,7 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 		d.takeAt = now
 		d.r.ownerFences++
 		d.r.faultAt[d.k] = append(d.r.faultAt[d.k], now)
+		d.r.tape.Record(0, 0, d.k, "daemon %d's mount is fenced by a file's owner", d.k)
 	}
 	for d.advance {
 		d.advance = false
@@ -872,6 +873,7 @@ func (d *daemon) reply(frame []byte) {
 		if g := d.r.gaps[string(rq.Name)]; len(g) > 0 && g[len(g)-1][1] == 0 {
 			g[len(g)-1][1] = d.r.s.Time()
 		}
+		d.r.names[e.NodeID] = string(rq.Name)
 		for i := range d.r.files {
 			if f := &d.r.files[i]; f.name == string(rq.Name) {
 				f.ino = e.NodeID

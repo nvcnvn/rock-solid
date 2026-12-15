@@ -223,3 +223,23 @@ func appendOp(b []byte, i int, op sim.Op) []byte {
 	}
 	return b
 }
+
+// A close-to-open failure names its file's name gaps, its daemon's untaken fences and what the
+// current state holds of its inode, which tell a read on a file freed under a fence apart.
+func TestACloseToOpenFailureNamesTheFilesGapsFencesAndState(t *testing.T) {
+	var v *sim.Violation
+	n := seeds.For(29, 59)
+	if !seeds.Catch(t, &seeds.Budget{Seeds: n}, 0, n, func(seed uint64) (bool, error) {
+		r := newFSRun(t, seed, plants{entryCached: true})
+		r.inv.Only(invCloseToOpen)
+		err := r.run()
+		return errors.As(err, &v), err
+	}) {
+		t.Fatal("caching entries, the scan from seed 0 broke no close-to-open")
+	}
+	for _, want := range []string{"'s gaps ", "'s untaken fences ", "the state "} {
+		if !strings.Contains(v.Err.Error(), want) {
+			t.Fatalf("the failure names no %q:\n%s", want, v.Err)
+		}
+	}
+}

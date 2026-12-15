@@ -244,6 +244,7 @@ const allocOdds = 100
 func (p runPool) Alloc(n int) (core.IOBuf, error) {
 	if r := p.d.r; p.d.injects() && r.rng.Chance(1, allocOdds) {
 		r.faultAt[p.d.k] = append(r.faultAt[p.d.k], r.s.Time())
+		r.tape.Record(0, 0, p.d.k, "daemon %d's pool refuses %d bytes", p.d.k, n)
 		return core.NoBuf, &core.PoolExhaustedError{Requested: n}
 	}
 	return p.BufPool.Alloc(n)

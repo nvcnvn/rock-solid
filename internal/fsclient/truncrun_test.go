@@ -131,8 +131,8 @@ func (r *fsRun) observe() {
 		if seen && a.Size > was && len(cs) > 0 && g.err == nil {
 			if c, bound := cs[len(cs)-1], r.grown(ino, cs[len(cs)-1]); a.Size > bound {
 				g.facts = r.grewPast(ino, a.Size, c)
-				g.err = r.sliced(g.facts, ino, "inode %#x grew from %d to %d at %d, past the %d its cut from %d at %d and the writes and truncates since reach",
-					ino, was, a.Size, now, bound, c.size, c.at)
+				g.err = r.sliced(g.facts, r.inodeErrorf(ino, "inode %#x grew from %d to %d at %d, past the %d its cut from %d at %d and the writes and truncates since reach",
+					ino, was, a.Size, now, bound, c.size, c.at))
 			}
 		}
 		for j := range cs {
@@ -176,9 +176,9 @@ func (r *fsRun) unexplained(ino, size uint64, by core.Tick) int {
 	return last
 }
 
-// sliced is inodeErrorf's error on ino followed by the steps of the run's tape that f names.
-func (r *fsRun) sliced(f sim.Facts, ino uint64, format string, a ...any) error {
-	b := []byte(r.inodeErrorf(ino, format, a...).Error())
+// sliced is err followed by the steps of the run's tape that f names.
+func (r *fsRun) sliced(f sim.Facts, err error) error {
+	b := []byte(err.Error())
 	b = append(b, "\nthe steps it names:"...)
 	if len(f.Nodes) == 0 {
 		b = fmt.Appendf(b, " (no write ended at %d)", f.Sizes[0])
