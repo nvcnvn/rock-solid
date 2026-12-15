@@ -160,8 +160,9 @@ func TestAGetattrFetchFromBeforeADrainIsNotTaken(t *testing.T) {
 }
 
 // A smaller size truncates, its own writes not yet committed past it cut and the purge entry from
-// the new size merged into the pending one; a larger one waits, polling the entry first after
-// PurgePollMin and twice as long each time up to PurgePoll, until no purge is pending, then extends.
+// the new size merged into the pending one; a larger one waits until no purge is pending, then
+// extends. Its wait overshoots a purge that ends in its first PurgePoll by at most PurgePollMin, and
+// a longer one's by at most PurgePoll, which also bounds how often it reads the entry.
 func TestSetattrTruncatesAndExtendsOnceThePurgeRan(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
@@ -190,19 +191,27 @@ func TestSetattrTruncatesAndExtendsOnceThePurgeRan(t *testing.T) {
 	h.held = true
 	u := size(80)
 	var waits []core.Tick
-	for i := 0; len(waits) < 6 && i < 20; i++ {
+	var waited core.Tick
+	for i := 0; waited < 3*PurgePoll && i < 100; i++ {
 		rs := h.reads
 		h.reads = nil
 		for _, rd := range rs {
 			if rd.Poll {
-				waits = append(waits, rd.After)
+				want := PurgePollMin
+				if waited >= PurgePoll {
+					want = PurgePoll
+				}
+				if waits = append(waits, rd.After); rd.After != want {
+					t.Fatalf("after %d of polling the extension looked again %d later, want %d: sooner reads the entry more often, later overshoots the purge's end: waits %v", waited, rd.After, want, waits)
+				}
+				waited += rd.After
 			}
 			h.answerRead(rd)
 		}
 		h.serve()
 	}
-	if want := []core.Tick{PurgePollMin, 2 * PurgePollMin, 4 * PurgePollMin, 8 * PurgePollMin, PurgePoll, PurgePoll}; !slices.Equal(waits, want) {
-		t.Fatalf("the extension polled the pending purge after %v, want %v", waits, want)
+	if waited < 3*PurgePoll {
+		t.Fatalf("the extension stopped polling the pending purge after %v", waits)
 	}
 	if slices.ContainsFunc(h.replies, func(b []byte) bool { return binary.LittleEndian.Uint64(b[8:]) == u }) {
 		t.Fatal("an extension over a pending purge was answered")

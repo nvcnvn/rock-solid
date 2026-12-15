@@ -9,13 +9,13 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// PurgePoll is how long a Mount holds a polled Read that names no wait, and the longest an
-// extension waits between its looks at the purge a truncate left pending, which the purger runs
-// within a few round trips once nothing else is queued: it looks again after PurgePollMin, and
-// twice as long each time after.
+// PurgePoll is how long a Mount holds a polled Read that names no wait, and how long an extension
+// waits between its looks at the purge a truncate left pending once it has waited that long.
 const PurgePoll = core.Tick(10_000)
 
-// PurgePollMin is how long an extension waits for its first look again at a pending purge.
+// PurgePollMin is how long an extension waits between its looks at a pending purge for its first
+// PurgePoll: the purger runs one within a few round trips and fsyncs once nothing else is queued,
+// and the wait past the purge's end is at most this.
 const PurgePollMin = core.Tick(1_000)
 
 // The steps of a WRITE.
@@ -67,8 +67,8 @@ func extends(o *op, n *node) bool { return o.req.Offset+uint64(o.req.Size) > n.a
 // unpurged reports that an extension of n waits to read the file's purge entry absent.
 func (m *Machine) unpurged(n *node) bool { return n.cleared <= n.lowered && !m.plant.extendOverPurge }
 
-// purge reads ino's purge entry into o's slot 3, when poll after PurgePollMin, twice as long each
-// poll after, up to PurgePoll. A poll through a handle of a session the mount has left fails o EIO
+// purge reads ino's purge entry into o's slot 3, when poll after PurgePollMin, or PurgePoll once o
+// has polled that long. A poll through a handle of a session the mount has left fails o EIO
 // instead: the owner closed the handle's open at the fence, so the file may be freed, its purge
 // entry put after the open.
 func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
@@ -78,9 +78,13 @@ func (m *Machine) purge(o *op, ino uint64, poll bool, out *Output) {
 	}
 	m.get(o, 3, ino, meta.SlotPurge, nil, out)
 	if poll {
-		o.ppoll = min(max(2*o.ppoll, PurgePollMin), PurgePoll)
+		after := PurgePollMin
+		if o.ppoll >= PurgePoll {
+			after = PurgePoll
+		}
+		o.ppoll += after
+		out.Reads[len(out.Reads)-1].Poll, out.Reads[len(out.Reads)-1].After = true, after
 	}
-	out.Reads[len(out.Reads)-1].Poll, out.Reads[len(out.Reads)-1].After = poll, o.ppoll
 	o.purgeAt = m.seq
 }
 

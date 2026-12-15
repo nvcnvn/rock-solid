@@ -358,7 +358,7 @@ type op struct {
 	// kernel interrupts it, committed once it committed the file's writes before weakening it, and
 	// dropped once it dropped its owner's flock until the key settles;
 	// lpoll is how long a SETLKW held out by another session waits to read the keys again, and
-	// ppoll how long an extension waits to read its file's pending purge entry again.
+	// ppoll how long an extension has waited polling its file's pending purge entry.
 	lmode     byte
 	lsess     uint64
 	intr      bool
