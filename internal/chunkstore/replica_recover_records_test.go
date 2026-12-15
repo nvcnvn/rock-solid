@@ -132,3 +132,70 @@ func recoveredRecords(t *testing.T, c *rcluster, node uint32) (n int) {
 	}
 	return n
 }
+
+// heldBehindAdmission leaves interval 3's recovery write of ch, a chunk of pg on table tbl, which disk 3 lacks, and then a
+// client write of another chunk of pg waiting in the primary's store behind third, a chunk of PG 3,
+// which the primary also leads, whose write admission holds while its members do not answer it, and
+// then lifts the hold with no pump, as a refilled bucket does before its timer runs.
+func heldBehindAdmission(t *testing.T, tbl Table, pg core.PGID) (*rcluster, core.ChunkID) {
+	c := newRCluster(t, tbl)
+	ch, other, third := chunkIn(pg, 4, 0), chunkIn(pg, 4, 1), chunkIn(core.PGID{Pool: testPool, Index: 3}, 4, 0)
+	c.writeWhole(pg, ch, 0, 1, 1)
+	c.publish(c.next(func(t *Table) { mark(t, pg, 3, MarkDown) }), true)
+	c.writeWhole(pg, ch, 0, 1, 2)
+	c.intake = func(ctx *core.Context, d int, ev *core.Event) bool {
+		if d == 0 || ev.Kind != core.EvNetRecv {
+			return false
+		}
+		var u Update
+		frame, data := Frame(ctx.Pool, &ev.Msg)
+		if DecodeUpdate(frame, data, &u) != nil || u.Chunk != third {
+			return false
+		}
+		if ev.Msg.Buf != core.NoBuf {
+			ctx.Pool.Free(ev.Msg.Buf)
+		}
+		return true
+	}
+	st := c.reps[0].Store()
+	pending := func(x core.ChunkID) bool {
+		ci, ok := st.chunkOf[PoolChunk{testPool, x}]
+		return ok && len(st.chunks[ci].pending) > 0
+	}
+	c.write(core.PGID{Pool: testPool, Index: 3}, third, 0, []byte{4})
+	for !pending(third) && c.step() {
+	}
+	gate := st.chunkOf[PoolChunk{testPool, third}]
+	st.adm.held, st.adm.heldHead, st.chunks[gate].held = []int32{gate}, 0, true
+	c.publish(c.next(func(t *Table) { mark(t, pg, 3, MarkUp) }), true)
+	waiting := func(x core.ChunkID) bool {
+		ci, ok := st.chunkOf[PoolChunk{testPool, x}]
+		return ok && len(st.chunks[ci].waiting) > 0
+	}
+	for !waiting(ch) && c.step() {
+	}
+	c.write(pg, other, 0, []byte{3})
+	for !waiting(other) && c.step() {
+	}
+	if !pending(third) || !waiting(ch) || !waiting(other) {
+		t.Fatalf("held: admission's head %v, recovery write %v, client write %v", pending(third), waiting(ch), waiting(other))
+	}
+	st.adm.heldHead, st.chunks[gate].held, c.intake = 1, false, nil
+	return c, ch
+}
+
+// With interval 3's recovery write and a client write held behind admission, interval 4 begins
+// (#112). Dropping interval 3's waiting writes admits the recovery write in its turn, so the
+// primary orders it against the blocks interval 3's writes covered in ch, or not at all, and
+// interval 4's recovery brings disk 3 the chunk.
+func TestARecoveryWriteAdmittedAsItsIntervalEndsKeepsItsCover(t *testing.T) {
+	t.Parallel()
+	c, ch := heldBehindAdmission(t, rtable(4, 2), pg0)
+	c.publish(c.next(func(t *Table) { setInterval(t, pg0, 4) }), true)
+	c.runFor(RetryAfter / 2)
+	c.settle()
+	if x := c.listed(2, ch); x.ListedIn != 0 {
+		t.Fatalf("disk 3 holds %+v after interval 4's recovery", x)
+	}
+	c.blockIs(2, ch, 0, 2)
+}

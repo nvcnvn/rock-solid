@@ -922,18 +922,25 @@ func (r *Replica) recoverLost(ctx *core.Context, peer core.NodeID, out *ReplicaO
 	}
 }
 
-// dropRecoveries drops the recoveries and lists of the PGs whose interval this disk no longer leads
-// in, as a table changes: the next interval peers and lists again.
-func (r *Replica) dropRecoveries(old []lead) {
-	for _, l := range old {
-		if i := r.lead(l.pg); i >= 0 && r.leads[i].interval == l.interval {
-			continue
-		}
+// dropRecoveries drops the recoveries, lists and covers of the PGs whose interval this disk no
+// longer leads in, as a table changes, and the covers of gone, the leads of pools that split: the
+// next interval peers and lists again. It follows dropWaiting, whose store calls may order a
+// recovery write the store held, which must find its chunk's cover.
+func (r *Replica) dropRecoveries(old, gone []lead) {
+	uncover := func(l lead) {
 		for _, t := range l.todo {
 			if t.targets != 0 {
 				r.st.Uncover(l.pg.Pool, t.chunk)
 			}
 		}
+	}
+	for _, l := range old {
+		if i := r.lead(l.pg); i < 0 || r.leads[i].interval != l.interval {
+			uncover(l)
+		}
+	}
+	for _, l := range gone {
+		uncover(l)
 	}
 	r.recs = slices.DeleteFunc(r.recs, func(rc recovery) bool {
 		i := r.lead(rc.pg)

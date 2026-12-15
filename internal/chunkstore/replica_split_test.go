@@ -606,3 +606,61 @@ func TestP7SplitsAPoolWithWritesInFlight(t *testing.T) {
 		}
 	})
 }
+
+// With interval 3's recovery write and a client write held behind admission, a split ends interval
+// 3, dropping the pool's leads and their recoveries before the table change drops interval 3's
+// waiting writes: the client write's cancel admits the recovery write, which must still find its
+// chunk's cover.
+func TestARecoveryWriteAdmittedAsASplitEndsItsIntervalKeepsItsCover(t *testing.T) {
+	t.Parallel()
+	c, ch := heldBehindAdmission(t, rtable(4, 2), pg0)
+	c.publish(split(c.next(func(*Table) {})), true)
+	c.runFor(RetryAfter / 2)
+	c.settle()
+	c.blockIs(2, ch, 0, 2)
+}
+
+// As above, but the split gives new PG 1, a half of PG 0, the number and interval of old PG 1, which
+// disk 1 leads with interval 3's recovery write held, as collidingHalves does: dropping the split
+// pool's waiting writes must not keep old PG 1's by number, or the recovery write is ordered after
+// its cover is dropped.
+func TestARecoveryWriteHeldAcrossASplitToACollidingHalfKeepsItsCover(t *testing.T) {
+	t.Parallel()
+	tbl := rtable(4, 2)
+	tbl.Pools[0].PGs[1].Members = slices.Clone(tbl.Pools[0].PGs[0].Members)
+	c, ch := heldBehindAdmission(t, tbl, pg1)
+	s := split(c.next(func(t *Table) { setInterval(t, pg0, 2) }))
+	if _, e := s.entry(pg1); e.Interval != 3 {
+		t.Fatalf("new PG 1 at interval %d, want old PG 1's 3", e.Interval)
+	}
+	c.publish(s, true)
+	c.runFor(RetryAfter / 2)
+	c.settle()
+	c.blockIs(2, ch, 0, 2)
+}
+
+// A split arriving once interval 3's recovery has listed chunk ch, which disk 3 lacks, drops the
+// split pool's leads and with them the cover of ch: the halves list again under their own numbers.
+func TestASplitDropsTheCoversOfThePoolsRecoveries(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 0, 1, 1)
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
+	c.writeWhole(pg0, ch, 0, 1, 2)
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkUp) }), false)
+	st := c.reps[0].Store()
+	covered := func() bool { _, ok := st.covers[PoolChunk{testPool, ch}]; return ok }
+	for !covered() && c.step() {
+	}
+	if !covered() {
+		t.Fatal("interval 3's recovery never listed the chunk")
+	}
+	c.publish(split(c.next(func(*Table) {})), false)
+	if covered() {
+		t.Fatal("the split pool's cover of the chunk outlived its lead")
+	}
+	c.untilActive()
+	c.settle()
+	c.blockIs(2, ch, 0, 2)
+}
