@@ -209,7 +209,7 @@ once could never have failed this way. And a failing seed is not a Linux bug. Th
 by reading, and a misreading fails runs just as well: a failure says that the daemon, the check, the
 model or Linux is wrong, not which.
 
-The simulator's value was the evidence to tell which:
+Telling which took five steps, the first two possible only because the run is simulated:
 
 - **Replay.** Every choice in a run comes from its seed, so the failing run plays again exactly,
   event by event, as often as needed.
@@ -219,8 +219,11 @@ The simulator's value was the evidence to tell which:
   sequence Linux can produce: the moments above.
 - **Not the daemon's.** Its answers followed its rules, and it cannot see the gap or repair it
   ([post 14](14-a-fuse-race-found-by-simulation.md#the-daemons-bug-or-the-kernels)).
-- **Real Linux.** The slice said what to provoke, and the reproducer below provokes it on a real
-  kernel, which settled that the bug is Linux's. The same program then tested the fix.
+- **Already known.** rock-solid did not find this race first. With the slice checked, a search of
+  the kernel list found it reported in October 2025, shown with libfuse's passthrough example, and
+  discussed there without a merged fix (see [Fixes turned down](#fixes-turned-down)).
+- **Real Linux.** The slice said what to provoke, and the reproducer below provokes it on current
+  kernels, 7.4-rc7 and 6.12. The same program then tested the fix.
 
 ## The reproducer
 
