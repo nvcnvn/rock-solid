@@ -12,25 +12,26 @@ close-to-open) and no kernel code.
 
 ## The sequence
 
-Processes W and R1 open a file on one node. W then writes it in a loop: `write-1`, `write-2`,
-`write-3`; R1 reads page B. Later, process R2 opens the file and reads page A. `write-1` has
-returned, so the daemon has it, and it changed the file's `mtime` after W's and R1's opens.
+Processes W, R1 and R2 have a file open on one node. W writes it in a loop: `write-1`, `write-2`,
+`write-3`. `write-1` has returned, so the daemon has it, and it changed the file's `mtime` after
+those opens. Then, step by step, with the state of pages A and B in the kernel's cache:
 
-1. W calls `write-2` over pages A and B. The kernel locks page A, copies `write-2`'s bytes in and
-   unlocks it, then waits for the lock on page B, which R1's read holds while it fetches B from the
-   daemon. `write-2`'s `WRITE` has not been sent: the daemon still has the old A and knows nothing
-   of `write-2`.
-2. R2 opens the file. The daemon compares the file's attributes with those it gave the node's
-   last open, R1's; `write-1` changed the `mtime` since, so it answers without `keep_cache`, and
-   the kernel drops every cached page of the file, `write-2`'s A with it.
-3. R2 reads A. It misses the cache, the kernel sends a `READ`, the daemon answers with the old A, and
-   the kernel caches it. So far this is allowed: `write-2` has not returned.
-4. R1's read of B finishes and unlocks B. The kernel copies `write-2`'s bytes into B and sends
-   `write-2`'s `WRITE`; the daemon stores it, and `write-2` returns.
-5. R2 reads A again. The kernel asks the daemon for the file's attributes (`GETATTR`), and the
-   daemon reports a new modification time (`mtime`), which would make the kernel drop the old A. But
-   W's `write-3` completes while the `GETATTR` is out, and the kernel discards any attribute answer
-   that a local change may have overtaken. R2 gets the old A, after `write-2` returned.
+| Step | What happens | Page A in the cache | Page B in the cache | The daemon has |
+| --- | --- | --- | --- | --- |
+| 0 | R1 reads B: a miss, so the kernel caches an empty B, locked, and sends a `READ` | old bytes | empty, locked by R1's read | old A, old B |
+| 1 | W calls `write-2` over A and B. The kernel locks A, copies the new bytes in, unlocks A, then waits for B's lock | new bytes, unlocked; `write-2` holds a reference | locked by R1's read; W waits | old A, old B |
+| 2 | Process O opens the file. The daemon answers without `keep_cache`, so the kernel drops the file's pages in order: A, then it waits for B's lock | none: `write-2`'s page left the cache | locked by R1's read; W and O wait | old A, old B |
+| 3 | R2 reads A: a miss, so the kernel sends a `READ` and caches the answer | old bytes | locked by R1's read | old A, old B |
+| 4 | R1's `READ` is answered and B unlocks. O's drop and `write-2` take B's lock in turn; `write-2` fills B, sends its `WRITE` and returns | old bytes | new bytes, or none if O's drop came after `write-2` | new A, new B |
+| 5 | R2 reads A again. The kernel sends a `GETATTR`, but `write-3` completes before the answer comes back, so the kernel discards the answer | old bytes, returned to R2 | as in step 4 | new A, new B |
+
+- **Step 2.** The daemon knows nothing of `write-2`, whose `WRITE` has not been sent. It compares the
+  file's attributes with those it gave at the node's last open; `write-1` changed the `mtime` since,
+  so it leaves out `keep_cache`.
+- **Step 3.** O is still inside `open()`, but R2 does not wait for it. Caching the old A is allowed so
+  far: `write-2` has not returned.
+- **Step 5.** The discarded answer reported a new `mtime`, which would have made the kernel drop the
+  old A. R2 gets the old A after `write-2` returned.
 
 [Post 14's diagram](14-a-fuse-race-found-by-simulation.md#the-race-step-by-step) draws the same steps
 with the kernel functions behind each.
@@ -85,7 +86,7 @@ new bytes from the daemon. In the example above:
 | Step | Page A in the cache | The daemon has |
 | --- | --- | --- |
 | 1. `write-2` fills A and unlocks it | `write-2`'s page, new bytes | old A |
-| 2. R2's open drops A | none; `write-2`'s page now has `mapping = NULL` | old A |
+| 2. O's open drops A | none; `write-2`'s page now has `mapping = NULL` | old A |
 | 3. R2's read refills A | a new page, old bytes | old A |
 | 4. `write-2`'s `WRITE` completes | a new page, old bytes | new A |
 | the check: `write-2`'s page has `mapping = NULL`, so the written range is dropped | none | new A |
