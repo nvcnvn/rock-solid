@@ -28,9 +28,13 @@ func TestACrashBetweenMarksKeepsEveryRecordInDoubt(t *testing.T) {
 			h.stepWrites()
 			h.crashLanding(71, 72, 74, 75, 76, 77, 78, 79)
 			var written []core.LBA
-			crashed := false
+			crashed, opened := false, false
 			res := h.recoverCrashing(disklog.ModeOpen, func(a core.Action) bool {
 				if crashed || (a.Kind != core.ActDiskWrite && a.Kind != core.ActDiskFsync) {
+					return false
+				}
+				if !opened {
+					opened = true
 					return false
 				}
 				if len(written)+1 < at {

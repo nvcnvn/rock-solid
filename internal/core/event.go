@@ -206,7 +206,7 @@ type IOVec struct {
 	Len uint32
 }
 
-// Action is one output of a state machine, executed by a driver: a DiskWrite gathers Vec, or Buf when Vec is empty; a DiskRead fills Buf; Len is in bytes; a SetTimer re-arms Timer at At; a DiskFsync makes durable every write completed before it runs, and with Linked set runs only once the DiskWrite just before it in the same output completes; a NetSend with Reply set expects no answer, as a reply to a request or a one-way message does, so the driver frees its Msg.Buf once sent. A NetSend with Established set goes out only on a connection already established, the peer's start known, and is dropped otherwise: it is never written by a connect that completes later, which may reach another start of the peer. A NetSend with Reserve set carries a recovery's image, which the driver sends and its receiver takes from the pool's reserve wherever its buffer lies.
+// Action is one output of a state machine, executed by a driver: a DiskWrite gathers Vec, or Buf when Vec is empty; a DiskRead fills Buf; Len is in bytes; a SetTimer re-arms Timer at At; a DiskFsync makes durable every write completed before it runs, and with Linked set runs only once the DiskWrite just before it in the same output completes, and with Settle set flushes the device's volatile cache even on a disk whose writes carry FUA, as recovery's first flush must; a NetSend with Reply set expects no answer, as a reply to a request or a one-way message does, so the driver frees its Msg.Buf once sent. A NetSend with Established set goes out only on a connection already established, the peer's start known, and is dropped otherwise: it is never written by a connect that completes later, which may reach another start of the peer. A NetSend with Reserve set carries a recovery's image, which the driver sends and its receiver takes from the pool's reserve wherever its buffer lies.
 type Action struct {
 	Kind        ActionKind
 	Peer        NodeID
@@ -220,6 +220,7 @@ type Action struct {
 	Reply       bool
 	Established bool
 	Reserve     bool
+	Settle      bool
 	Timer       TimerID
 	At          Tick
 }

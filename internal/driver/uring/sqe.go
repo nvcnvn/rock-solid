@@ -130,7 +130,7 @@ func (o *op) on(t *target) bool {
 // prepare fills o's submission for a on t. It returns false with the error a completes with at
 // once: DiskInvalidRange for a range off the disk, a length not in whole blocks, over maxIO or
 // past its buffer, or a vector whose lengths do not sum to Len or that is longer than the kernel
-// takes; DiskOK for a flush under fua, which has nothing to submit. A trim of a file is the write
+// takes; DiskOK for a flush under fua without Settle, which has nothing to submit. A trim of a file is the write
 // of header; a trim of a device is a quiet discard, which header must follow.
 func prepare(o *op, id uint64, a *core.Action, t *target, g *regions, pool core.BufPool) (bool, core.DiskError) {
 	*o = op{io: a.IO, kind: a.Kind, live: true, bufs: o.bufs[:0], iov: o.iov[:0], next: o.next}
@@ -141,7 +141,7 @@ func prepare(o *op, id uint64, a *core.Action, t *target, g *regions, pool core.
 		s.flags = sqeFixedFile
 	}
 	if a.Kind == core.ActDiskFsync {
-		if t.fua {
+		if t.fua && !a.Settle {
 			return false, core.DiskOK
 		}
 		s.opcode, s.opFlags = opFsync, fsyncDatasync

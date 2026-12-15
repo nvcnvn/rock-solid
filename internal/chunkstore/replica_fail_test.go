@@ -80,6 +80,54 @@ func TestADuplicateIsAnsweredWithItsOriginalsOutcome(t *testing.T) {
 	}
 }
 
+// Disk 3, back up, gets interval 3's recovery write of ch again once it holds it, as a network
+// that delivers a message twice may: it acknowledges the copy, which the spec takes as the one
+// message it is, and records no failure of a version it holds.
+func TestADuplicatedRecoveryWriteIsNoFailure(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 0, 1, 1)
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
+	c.writeWhole(pg0, ch, 0, 1, 2)
+	var rec Update
+	var data []byte
+	c.intake = func(ctx *core.Context, d int, ev *core.Event) bool {
+		if d != 2 || ev.Kind != core.EvNetRecv || data != nil {
+			return false
+		}
+		frame, n := Frame(ctx.Pool, &ev.Msg)
+		if DecodeUpdate(frame, n, &rec) == nil && rec.Kind == KindRecover && rec.Chunk == ch {
+			data = slices.Clone(ctx.Pool.Bytes(ev.Msg.Buf))
+		}
+		return false
+	}
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkUp) }), true)
+	c.settle()
+	if data == nil {
+		t.Fatal("disk 3 got no recovery write")
+	}
+	c.nextID++
+	id := c.nextID
+	rec.ID = id
+	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
+		a := core.Action{Kind: core.ActNetSend, Peer: c.at(2)}
+		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendUpdate(nil, &rec)))
+		a.Msg.Buf, _ = ctx.Pool.Alloc(len(data))
+		copy(ctx.Pool.Bytes(a.Msg.Buf), data)
+		c.cl.sent[id] = a.Msg.Buf
+		return append(acts, a)
+	})
+	c.settle()
+	if rp := c.reply(id); rp.Status != StatusOK {
+		t.Fatalf("the copy answered %+v", rp)
+	}
+	if f := c.reps[2].failed; len(f) != 0 {
+		t.Fatalf("disk 3 records failed versions %+v", f)
+	}
+	c.blockIs(2, ch, 0, 2)
+}
+
 // A write that waited behind a base read is ordered after a table that drops its pool: it is refused, not sent.
 func TestAWriteOrderedAfterItsPGLeftTheTableIsRefused(t *testing.T) {
 	t.Parallel()
