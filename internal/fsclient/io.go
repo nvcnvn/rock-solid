@@ -408,10 +408,13 @@ func (m *Machine) wroteFile(ino uint64, out *Output) {
 	}
 }
 
-// Leased runs again the READs parked while the session lease had lapsed, now that it runs, failing
-// EIO those on a handle of a session the mount has left.
+// Leased takes the session lease running again after it lapsed: attributes fetched before are
+// fetched again, and the READs parked meanwhile run again, failing EIO those on a handle of a
+// session the mount has left.
 func (m *Machine) Leased(ctx *core.Context, out *Output) {
 	m.pool, m.tick = ctx.Pool, ctx.Now
+	m.seq++
+	m.ran = m.seq
 	ps := m.parked
 	for _, o := range ps {
 		if m.fenced(&o.req) {

@@ -207,12 +207,14 @@ func (g *Mount) WantsTable() bool { return g.table.Epoch == 0 || g.fetch > g.tab
 // and free a file it has open, so a size commit could claim bytes a purge zeroed and a read find
 // them. It drops none of the kernel's cache then: no timeout it gave reaches past the lease, and
 // a drop would make the kernel discard the answer to an attribute request it sent before
-// (attr_version).
+// (attr_version). Once the lease runs again, whether or not a pass saw it lapse, the machine
+// gives the kernel no attributes read before (Machine.Leased).
 func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, out *MountOutput) {
 	g.out = out
 	if session != 0 && session != g.session {
 		g.take(ctx, session)
 	}
+	lapsed := ctx.Now >= g.until
 	g.until = ctx.Now
 	if g.cl != nil {
 		g.cl.Release(ctx)
@@ -222,7 +224,7 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 		return
 	}
 	g.until += left
-	if g.m != nil && len(g.m.parked) > 0 {
+	if g.m != nil && lapsed {
 		g.feed(ctx, func(o *Output) { g.m.Leased(ctx, o) })
 	}
 	for i := range g.writes {

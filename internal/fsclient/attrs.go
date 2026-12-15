@@ -259,8 +259,9 @@ func (m *Machine) runWoken(seq uint64, out *Output) {
 }
 
 // older reports attributes of ino that o fetched before the machine last changed them, which
-// may predate that change.
-func (m *Machine) older(o *op, ino uint64) bool { return m.node(ino).changed > o.fetch }
+// may predate that change, or before the session lease last ran again, which may predate a close
+// on another node that the kernel, holding no timeout past the lease, must see.
+func (m *Machine) older(o *op, ino uint64) bool { return max(m.node(ino).changed, m.ran) > o.fetch }
 
 // took decodes the attributes fetch read for ino into its node; false when the inode is gone.
 func (m *Machine) took(o *op, ino uint64) (*node, bool) {

@@ -233,10 +233,12 @@ type Machine struct {
 	}
 	// pool is the loop's, which READ replies and WRITEs waiting for a raise take their data from.
 	pool core.BufPool
-	// left is the session lease's time left at the call in hand, and parked the READs whose
-	// chunks answered once it had run out, to read again when it runs.
+	// left is the session lease's time left at the call in hand, parked the READs whose
+	// chunks answered once it had run out, to read again when it runs, and ran seq when it last
+	// ran again, before which every fetch is stale.
 	left   core.Tick
 	parked []*op
+	ran    uint64
 	// behind are the READs waiting for WRITEs of their bytes sent before them.
 	behind []*op
 	// tick is the call in hand's ctx.Now, and lat the latencies of the kernel's requests finished in
