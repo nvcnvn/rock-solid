@@ -57,4 +57,4 @@ One file per phase, or per part of a long one, in build order:
 - [Phase 7: Tier 2 cache coherence](phase-7.md)
   - Cache modes · Real mounts and SMB · Seeing it work
 - [Later: nice to have](later.md)
-  - Phase 1 · Phase 4 · Phase 6
+  - Phase 1 · Phase 2 · Phase 4 · Phase 5 · Phase 6
