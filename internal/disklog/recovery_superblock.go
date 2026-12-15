@@ -74,6 +74,15 @@ func (s *copyScan) next(lba *core.LBA, diskBlocks uint64) bool {
 	return false
 }
 
+// onFlush reads block 0 once the flush that starts recovery has decided every write in doubt.
+func (r *Recovery) onFlush(ctx *core.Context, derr core.DiskError, out *Output) {
+	if derr != core.DiskOK {
+		r.fail(ctx, derr, out)
+		return
+	}
+	r.issue(ioBlock0, 0, core.Action{Kind: core.ActDiskRead, LBA: 0, Buf: r.hdrBufs[0], Len: core.BlockSize}, out)
+}
+
 func (r *Recovery) onBlock0(ctx *core.Context, derr core.DiskError, out *Output) {
 	r.b0Err, r.b0Blank, r.search = nil, false, copyScan{blank: true}
 	if derr != core.DiskOK {

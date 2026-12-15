@@ -115,6 +115,27 @@ func (r *Recovery) split(w int, out *Output) {
 
 // takeWindow gives window i a buffer of blocks blocks and one of a block to read it again a block
 // at a time, unless it has them; recoveryBytes counts both.
+func (r *Recovery) release(ctx *core.Context) {
+	for i, b := range r.hdrBufs {
+		if b != core.NoBuf {
+			ctx.Pool.Free(b)
+			r.hdrBufs[i] = core.NoBuf
+		}
+	}
+	for i := range r.win {
+		if r.win[i].buf != core.NoBuf {
+			ctx.Pool.Free(r.win[i].buf)
+			r.win[i].buf = core.NoBuf
+		}
+	}
+	for i, b := range r.one {
+		if b != core.NoBuf {
+			ctx.Pool.Free(b)
+			r.one[i] = core.NoBuf
+		}
+	}
+}
+
 func (r *Recovery) takeWindow(ctx *core.Context, i int, blocks uint32) error {
 	for len(r.win) <= i {
 		r.win, r.one = append(r.win, window{}), append(r.one, core.NoBuf)

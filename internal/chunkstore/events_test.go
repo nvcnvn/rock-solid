@@ -544,3 +544,75 @@ func TestAStoreWithAShardOnTheRoundDriverServesOutOfRoom(t *testing.T) {
 		t.Fatalf("stopped with %v", h.s.Err())
 	}
 }
+
+// inDoubtOverDiskSeeds runs body on harnesses whose disks differ only in their seed, so that a
+// flush lands a failed write's blocks on some and reverts them on others.
+func inDoubtOverDiskSeeds(t *testing.T, body func(t *testing.T, h *harness)) {
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for seed := range uint64(8) {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			ds := sim.DefaultDiskSettings()
+			ds.Seed = seed
+			body(t, newHarnessOnDisk(t, testConfig(), geo, 0, ds))
+		})
+	}
+}
+
+// inDoubtWrite writes first whole and then second over its block 1 in a round whose write and
+// linked flush both fail, so the disk has decided neither way on the round's blocks: reads see
+// them until a flush lands or reverts them. It returns the second write's ID.
+func inDoubtWrite(h *harness, first, second []byte) uint64 {
+	h.sync(h.write(chunkC, 0, first, 0))
+	h.disk.Inject(sim.Fault{Effect: sim.FailIO, When: sim.Once(sim.OnKind(core.ActDiskWrite))})
+	h.disk.Inject(sim.Fault{Effect: sim.FailIO, When: sim.Once(sim.OnKind(core.ActDiskFsync))})
+	return h.write(chunkC, core.BlockSize, second, 0)
+}
+
+// mapsWhatTheDiskKept fails unless the store's block 1 of chunkC reads, after a flush, as first's
+// block 1 or as second.
+func mapsWhatTheDiskKept(t *testing.T, h *harness, first, second []byte) {
+	t.Helper()
+	e, ok := h.s.Index().Lookup(testPool, chunkC, 1)
+	if !ok {
+		t.Fatal("block 1 is not mapped")
+	}
+	h.disk.Flush()
+	if got := h.disk.Read(e.BlockLBA(1), 1); !bytes.Equal(got, first[core.BlockSize:]) && !bytes.Equal(got, second) {
+		t.Fatalf("the index maps block 1 at %#x, a copy the disk lost, over the acknowledged first write", e.Version)
+	}
+}
+
+// A serving store's write is left in doubt (#225), so the store stops; the node's process
+// restarts on the same disk with no power loss, so the drive still shows the round's blocks. The
+// recovery flushes first, so it maps block 1 to what the drive kept, never to a copy its next
+// flush drops over the acknowledged first write.
+func TestARestartAfterAWriteInDoubtMapsNoBlockTheDiskMayLose(t *testing.T) {
+	inDoubtOverDiskSeeds(t, func(t *testing.T, h *harness) {
+		first, second := fill(2*core.BlockSize, 1), fill(core.BlockSize, 2)
+		w := inDoubtWrite(h, first, second)
+		for h.s.Err() == nil && h.step() {
+		}
+		if r := h.reply(w); !errors.Is(r.Err, ErrInDoubt) || !errors.Is(h.s.Err(), ErrInDoubt) {
+			t.Fatalf("the write whose round failed answered %+v, the store %v", r, h.s.Err())
+		}
+		h.disk.ClearFaults()
+		h.queue, h.out = nil, Output{}
+		h.abandoned, h.held = h.pool.Live(), nil
+		closeStore(h.t, h.s, h.pages)
+		h.s = newStore(h.cfg)
+		if err := h.s.recover(&h.ctx, h.disk.Blocks(), disklog.ModeOpen); err != nil {
+			t.Fatal(err)
+		}
+		h.s.pump(&h.ctx, &h.out)
+		h.take()
+		for !h.s.Serving() && h.s.Err() == nil && h.step() {
+		}
+		if !h.s.Serving() {
+			t.Fatalf("the restart stopped: %v", h.s.Err())
+		}
+		mapsWhatTheDiskKept(t, h, first, second)
+	})
+}
