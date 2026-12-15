@@ -14,7 +14,8 @@ close-to-open) and no kernel code.
 
 Processes W, R1 and R2 have a file open on one node. W writes it in a loop: `write-1`, `write-2`,
 `write-3`. `write-1` has returned, so the daemon has it, and it changed the file's `mtime` after
-those opens. The race takes five moments; each shows pages A and B in the kernel's cache and what
+those opens. The mount is in write-through mode (no `writeback_cache`, post 09): each `write()`
+sends its `WRITE` to the daemon before it returns. The race takes five moments; each shows pages A and B in the kernel's cache and what
 the daemon has.
 
 **1. `write-2` fills A and waits for B.**
@@ -26,8 +27,8 @@ daemon  A  old         B  old
 ```
 
 R1 read B, missed the cache, and the kernel cached an empty B, locked, and sent a `READ`. W then
-called `write-2` over A and B: the kernel locked A, copied the new bytes in, unlocked A, and waits
-for B's lock. `write-2`'s `WRITE` has not been sent; the daemon knows nothing of it.
+called `write-2` over A and B, covering all of A: the kernel locked A, copied the new bytes in,
+unlocked A, and waits for B's lock. `write-2`'s `WRITE` has not been sent; the daemon knows nothing of it.
 
 **2. O's open drops A.**
 
@@ -38,7 +39,7 @@ daemon  A  old         B  old
 ```
 
 Process O opens the file. The daemon compares the file's attributes with those it gave at the node's
-last open; `write-1` changed the `mtime` since, so it answers without `keep_cache`. The kernel drops
+last open; `write-1` changed the `mtime` since, so it answers without `keep_cache` (`FOPEN_KEEP_CACHE` in the kernel). The kernel drops
 the file's pages in order: A, then it waits for B's lock.
 
 **3. R2 caches the old A.**
@@ -98,7 +99,8 @@ Moments 1, 2 and 5 each follow a rule that is right on its own:
 
 Processes on one node that write and read the same bytes at the same moment with no lock between them,
 and only when two things coincide: a page-dropping open or attribute answer lands in the writer's gap,
-and another write finishes during the reader's attribute fetch. Processes that take locks
+and, for a `read()`, another write finishes during its attribute fetch; a read through a mapping
+fetches no attributes, so the gap alone is enough. Processes that take locks
 (`flock`, `fcntl`, SQLite's), a read after the writer's `close` or `fsync`, and reads on other nodes
 are not affected. The operator guide lists it under
 [guarantees](../docs/operator/concepts/guarantees.md).
@@ -112,7 +114,7 @@ cache?
 The check compares no bytes. Each cached page is a kernel structure (`struct folio`) whose `mapping`
 field points to the cache of the file it belongs to. The writer keeps a reference to every page it
 filled until the `WRITE` completes, so a page thrown out in the meantime still exists, but the kernel
-set its `mapping` to `NULL` when it removed it. A read that refilled the page got a new structure,
+set its `mapping` to `NULL` when it removed it. R2's read in moment 3 got a new structure for A,
 since the old one cannot be reused while the writer holds it. So the patch checks, page by page,
 whether `mapping` still points to the file's cache:
 
@@ -123,16 +125,16 @@ if (READ_ONCE(folio->mapping) != inode->i_mapping)
 
 Almost always it does, and nothing more happens. If one page was thrown out, the patch drops the pages
 now cached in the written range, any copy with old bytes among them, and the next read fetches the
-new bytes from the daemon. In the example above:
+new bytes from the daemon. In the example, moments 1 to 4 are unchanged. After moment 4 the check
+finds `write-2`'s page A with `mapping = NULL` and drops the written range, the old A with it:
 
-| Moment | Page A in the cache | The daemon has |
-| --- | --- | --- |
-| 1. `write-2` fills A and unlocks it | `write-2`'s page, new bytes | old A |
-| 2. O's open drops A | none; `write-2`'s page now has `mapping = NULL` | old A |
-| 3. R2's read refills A | a new page, old bytes | old A |
-| 4. `write-2`'s `WRITE` completes | a new page, old bytes | new A |
-| the check: `write-2`'s page has `mapping = NULL`, so the written range is dropped | none | new A |
-| 5. R2's next read refills A | a new page, new bytes | new A |
+```text
+cache   A  none        the check dropped it
+        B  none        in the written range too
+daemon  A  new         B  new
+```
+
+In moment 5, R2's read misses the cache and fetches the new A.
 
 The kernel already drops a written range again after a direct-I/O write, in case a read cached old
 bytes while the write was in flight; the patch takes the same step for the rare cached write that
@@ -164,31 +166,39 @@ over a finished write. A small C program then showed the race on real Linux, wit
 [`fuse-wt-stale.c`](../spikes/fuse-notify-thread/upstream/fuse-wt-stale.c) runs threads of one
 process on a 64 KiB file (16 pages) on a FUSE mount:
 
-- one writer, whose `pwrite()`s of 8 B to 12 KiB at random offsets often span two or three pages, as
-  `write-2` spans A and B;
-- four readers with `pread()` and one through a shared mapping, 8 B to 4 KiB at random offsets: any
-  of them can be R1, holding a page locked while it fetches, or R2, reading a page the writer filled;
-- in cases B to D below, two openers that open and close the file in a loop, as O does.
+- one writer (`writer`), whose `pwrite()`s of 8 B to 12 KiB at random offsets span two to four
+  pages, as `write-2` spans A and B;
+- four readers with `pread()` (`reader`, `-r 4`) and one through a shared mapping (`mreader`,
+  `-m 1`), 8 B to 4 KiB at random offsets: any of them can be R1, holding a page locked while it
+  fetches, or R2, reading a page the writer filled;
+- two openers (`opener`, `-o 2`) that open and close the file in a loop, as O does. Case A has none
+  (`-o 0`): there a reader's attribute answer does O's drop.
 
-**Telling an old read without a copy of the file.** Each write fills every 8-byte word it covers
+**Telling a stale read without a copy of the file.** Each write fills every 8-byte word it covers
 with its own number: write 7 puts 7 in each word. When `pwrite()` returns, the writer records 7 as
-the last returned write of those words, in a table all threads share. A reader first copies the
-table's entries for its range, then reads. A word with a lower number than its copied entry is
+the last returned write of those words, in a table all threads share (`returned`). A reader first
+copies the table's entries for its range (`want`), then reads (`got`). A word where `got < want` is
 stale: a write of that word had returned before the read began, and the read saw an older one. A
-higher number is fine: that write was still in flight.
+higher number is fine: that write had not returned when the reader copied the table. The program
+prints the first few, such as:
 
-**The cases.** [`run.sh`](../spikes/fuse-notify-thread/upstream/run.sh) runs the program for 30 s on
-four of libfuse's example filesystems:
+```text
+stale pread: offset 8200 (page 2) has write 41, write 43 had returned
+```
+
+**The cases.** [`run.sh`](../spikes/fuse-notify-thread/upstream/run.sh) runs the program for 30 s
+each on four setups of libfuse's two passthrough examples:
 
 | Case | Filesystem | What drops the page in moment 2 | Stale reads, `pread()` / mapping |
 | --- | --- | --- | --- |
-| A | `passthrough`, no openers | a reader's attribute answer with `write-1`'s new `mtime`: this filesystem lets the kernel cache attributes for no time, so every read fetches them | 288 / 12,496 |
-| B | `passthrough_ll` | an opener's open, answered without `keep_cache`, or an attribute answer as in A | 596 / 1,354 |
-| C | `passthrough_ll -o writeback` | nothing: a write leaves its pages dirty in the cache, and a drop sends them to the daemon first | 0 / 0 |
+| A | `passthrough`, no openers | a reader's attribute answer with `write-1`'s new `mtime`: each completed write marks the kernel's attributes stale, so the next `pread()` fetches them | 288 / 12,496 |
+| B | `passthrough_ll` | an opener's open, since `passthrough_ll` answers every open without `keep_cache`; or an attribute answer as in A | 596 / 1,354 |
+| C | `passthrough_ll -o writeback` | openers' opens still drop pages, but a written page is dirty and the drop sends it to the daemon first; attribute answers drop nothing | 0 / 0 |
 | D | B with `auto_inval_data` off | an opener's open only | 65,387 / 21,446 |
 
-In A and B the old A lasts as in moment 5: the writer never stops, so a write often completes while a
-reader's attribute request is out. In D no attribute answer can drop it, so it stays until the next
-open. The counts are from Linux 7.4-rc7 on an 8-CPU arm64 VM; with the fix there are none in any case,
+In A and B a `pread()` fetches attributes first, so it gets the old A only as in moment 5: the
+writer never stops, so a write often completes while that request is out. A load through the
+mapping fetches none and sees the old A until another thread's attribute answer or an open drops
+it. In D no attribute answer drops it, so it stays until the next open. The counts are from Linux 7.4-rc7 on an 8-CPU arm64 VM; with the fix there are none in any case,
 on 7.4-rc7 and 6.12. The same program, as a test for fstests, Linux's filesystem test suite, is in
 [`fstests/`](../spikes/fuse-notify-thread/upstream/fstests/).
