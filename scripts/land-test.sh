@@ -13,6 +13,7 @@ cat >"$tmp/bin/gh" <<'EOF'
 case "$1 $2" in
 "run list")
 	echo >>"$FAKE/lists"
+	if [[ -f $FAKE/onlist ]]; then bash "$FAKE/onlist"; rm "$FAKE/onlist"; fi
 	while [[ $1 != --jq ]]; do shift; done
 	jq -R -n -r --arg b "$FAKE_BRANCH" "[inputs | split(\"\\t\") | select(length > 1)
 		| {workflowName: .[0], status: .[1], conclusion: .[2], attempt: (.[3] // \"1\" | if . == \"\" then 1 else tonumber end),
@@ -146,6 +147,15 @@ land=" " gate=sc expect 0 "$all" 0 "landed its commits"
 land=" " gate=sd expect 0 "$all" 0 "landed its commits"
 [[ $(git -C "$tmp/origin.git" log --format=%s main~3..main) == $'sd\nsc\nmain: blogs/stack.md' ]] ||
 	{ echo "land-test: main is not sd on sc rebased over the blog commit: $(git -C "$tmp/origin.git" log --oneline main~4..main)" >&2; exit 1; }
+# Main moving by a blog commit after land.sh's fetch refuses its push and leaves local main where it was, so
+# land.sh again lands the gate rebased over it.
+echo x >internal/node/mv.go && branch mv
+before=$(git rev-parse main)
+printf 'git clone -q "%s" "%s" && cd "%s" && mkdir -p blogs && echo m >blogs/moved.md && git add . &&\n git -c user.name=t -c user.email=t@t commit -q -m "main: blogs/moved.md" && git push -q origin main\n' \
+	"$tmp/origin.git" "$tmp/mover" "$tmp/mover" >"$tmp/onlist"
+land=" " gate=mv expect 1 "$all" 0 "rejected"
+[[ $(git rev-parse main) == "$before" ]] || { echo "land-test: a refused push moved local main to $(git log --oneline -1 main)" >&2; exit 1; }
+land=" " gate=mv expect 0 "$all" 0 "landed its commits"
 echo y >blogs/post.md && branch bc
 echo z >blogs/post.md && git commit -q -am "main: blogs/post.md" && git push -q origin main
 gate=bc expect 1 "$all" 0 "its rebase over main's blogs/ commits conflicts"

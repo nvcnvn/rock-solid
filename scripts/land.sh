@@ -7,8 +7,8 @@
 # A push filter it can't read stops it. A required run that is missing, as when the push's new commits
 # touched none of its paths, is dispatched on the branch once (posix's posix job alone, not its parity
 # jobs). A posix or getting-started run that failed on its first attempt is rerun once (retry.yml), and
-# land.sh waits up to 10 minutes for that rerun and counts its result. Then it fast-forwards main, which
-# must be an ancestor, and pushes it. Main commits that touch only blogs/ (text, which no gate checks) do not
+# land.sh waits up to 10 minutes for that rerun and counts its result. Then it pushes the tip as main, a
+# fast-forward, and only then fast-forwards local main to it. Main commits that touch only blogs/ (text, which no gate checks) do not
 # need a new gate run: the gated commits after the newest ancestor whose tree differs from main's only under
 # blogs/ are rebased over main, and the rebase lands if it applies cleanly and differs from the gated commit
 # only under blogs/. So a gate stacked on one that landed that way lands too.
@@ -177,7 +177,9 @@ done
 main=$(git worktree list --porcelain | awk '/^worktree /{w=$2} /^branch refs\/heads\/main$/{print w}')
 [[ -n $main ]] || { echo "land.sh: no worktree has main checked out" >&2; exit 1; }
 [[ -z $(git -C "$main" status --porcelain) ]] || { echo "land.sh: $main is not clean" >&2; exit 1; }
+# Pushed before main moves here: a push refused because main moved since the fetch leaves local main as it was,
+# so the next land.sh, rebased over the new main, still fast-forwards it.
+git push -q origin "$tip:refs/heads/main"
 git -C "$main" merge -q --ff-only "$tip"
-git -C "$main" push -q origin main
 [[ $tip == "$sha" ]] || printf 'land.sh: gated %s, landed its commits after %s rebased as %s over main, whose tree differed from %s only under blogs/; main had:\n%s\n' "${sha:0:8}" "${base:0:8}" "${tip:0:8}" "${base:0:8}" "$blogs"
 echo "land.sh: main is ${tip:0:8}"
