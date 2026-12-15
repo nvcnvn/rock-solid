@@ -616,3 +616,22 @@ func TestARestartAfterAWriteInDoubtMapsNoBlockTheDiskMayLose(t *testing.T) {
 		mapsWhatTheDiskKept(t, h, first, second)
 	})
 }
+
+// An index rebuild starts while a write's round is in flight, and the round is left in doubt
+// (#114). The store keeps draining, then recovers its log in place with no restart: the recovery
+// flushes first, so it maps block 1 to what the drive kept, and the store serves again.
+func TestARebuildOverAWriteInDoubtMapsNoBlockTheDiskMayLose(t *testing.T) {
+	inDoubtOverDiskSeeds(t, func(t *testing.T, h *harness) {
+		first, second := fill(2*core.BlockSize, 1), fill(core.BlockSize, 2)
+		w := inDoubtWrite(h, first, second)
+		h.s.indexBroken(&h.ctx, lsm.ErrCheck, &h.out)
+		h.s.pump(&h.ctx, &h.out)
+		h.take()
+		for !h.s.Serving() && h.s.Err() == nil && h.step() {
+		}
+		if r := h.reply(w); !errors.Is(r.Err, ErrInDoubt) || !h.s.Serving() {
+			t.Fatalf("the write whose round failed answered %+v; the rebuilt store serves %v, stopped by %v", r, h.s.Serving(), h.s.Err())
+		}
+		mapsWhatTheDiskKept(t, h, first, second)
+	})
+}
