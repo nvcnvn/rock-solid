@@ -157,5 +157,38 @@ there and none was merged. The reasons against the second and third are ours.
 
 rock-solid's tests run the real daemon against a simulated kernel, with every run's interleaving
 chosen by a seed that replays it exactly ([post 12](12-testing-for-trust.md)). One seed read old bytes
-over a finished write. A small libfuse program then showed the same sequence on Linux 7.0
-([the spike](../spikes/fuse-notify-thread/README.md)).
+over a finished write. A small C program then showed the race on real Linux, with no rock-solid code.
+
+## The reproducer
+
+[`fuse-wt-stale.c`](../spikes/fuse-notify-thread/upstream/fuse-wt-stale.c) runs threads of one
+process on a 64 KiB file (16 pages) on a FUSE mount:
+
+- one writer, whose `pwrite()`s of 8 B to 12 KiB at random offsets often span two or three pages, as
+  `write-2` spans A and B;
+- four readers with `pread()` and one through a shared mapping, 8 B to 4 KiB at random offsets: any
+  of them can be R1, holding a page locked while it fetches, or R2, reading a page the writer filled;
+- in cases B to D below, two openers that open and close the file in a loop, as O does.
+
+**Telling an old read without a copy of the file.** Each write fills every 8-byte word it covers
+with its own number: write 7 puts 7 in each word. When `pwrite()` returns, the writer records 7 as
+the last returned write of those words, in a table all threads share. A reader first copies the
+table's entries for its range, then reads. A word with a lower number than its copied entry is
+stale: a write of that word had returned before the read began, and the read saw an older one. A
+higher number is fine: that write was still in flight.
+
+**The cases.** [`run.sh`](../spikes/fuse-notify-thread/upstream/run.sh) runs the program for 30 s on
+four of libfuse's example filesystems:
+
+| Case | Filesystem | What drops the page in moment 2 | Stale reads, `pread()` / mapping |
+| --- | --- | --- | --- |
+| A | `passthrough`, no openers | a reader's attribute answer with `write-1`'s new `mtime`: this filesystem lets the kernel cache attributes for no time, so every read fetches them | 288 / 12,496 |
+| B | `passthrough_ll` | an opener's open, answered without `keep_cache`, or an attribute answer as in A | 596 / 1,354 |
+| C | `passthrough_ll -o writeback` | nothing: a write leaves its pages dirty in the cache, and a drop sends them to the daemon first | 0 / 0 |
+| D | B with `auto_inval_data` off | an opener's open only | 65,387 / 21,446 |
+
+In A and B the old A lasts as in moment 5: the writer never stops, so a write often completes while a
+reader's attribute request is out. In D no attribute answer can drop it, so it stays until the next
+open. The counts are from Linux 7.4-rc7 on an 8-CPU arm64 VM; with the fix there are none in any case,
+on 7.4-rc7 and 6.12. The same program, as a test for fstests, Linux's filesystem test suite, is in
+[`fstests/`](../spikes/fuse-notify-thread/upstream/fstests/).
