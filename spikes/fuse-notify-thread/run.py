@@ -238,7 +238,7 @@ def run_stress(d, rules=("none", "mtime", "notify", "notify+after", "mtime+notif
 
 def run_cost(d):
     for title, args, keep in (
-            ("C1 plain mixed load: 64 MiB file, 4 readers, 1 writer, random 4-16 KiB, opens with keep_cache", (16384, 4, 0, 0, 0, 4 * PG, 4 * PG), 1),
+            ("C1 plain mixed load: 64 MiB file, 4 readers, 1 writer, random 8 B-16 KiB, opens with keep_cache", (16384, 4, 0, 0, 0, 4 * PG, 4 * PG), 1),
             ("C2 same, an open without keep_cache every 100 ms", (16384, 4, 0, 1, 100000, 4 * PG, 4 * PG), 0),
             ("C3 hot 64 KiB file, 4 readers, an open without keep_cache every 100 ms", (16, 4, 0, 1, 100000, 4 * PG, 4 * PG), 0)):
         print(f"\n=== {title}, 20 s")

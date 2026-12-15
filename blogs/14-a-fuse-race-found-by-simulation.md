@@ -16,8 +16,7 @@ rests on.
 > **In plain words.** For a moment during a write, the new bytes sit only in the kernel's
 > memory, not yet handed to the filesystem. If the kernel throws that memory away in that moment, a
 > read fetches the old bytes and the kernel keeps them. Linux has a later check that would catch
-> this, but it skips the check when another write lands at the same time. A simulator found it, a
-> real kernel confirmed it, and Linux developers already knew of it.
+> this, but it skips the check when another write lands at the same time.
 
 ## Words you need
 
@@ -68,7 +67,7 @@ sequenceDiagram
     participant D as FUSE daemon
     W->>K: write() over pages N and N+1
     K->>K: copy new bytes into page N, unlock it
-    Note over K: page N+1 is locked by another READ,<br/>so the WRITE waits: the fill window
+    Note over K: page N+1 is locked by another READ,<br/>so the writer waits, its WRITE unsent: the fill window
     O->>K: open()
     K->>D: OPEN
     D-->>K: answer without keep_cache
@@ -78,27 +77,29 @@ sequenceDiagram
     K->>D: READ page N
     D-->>K: old bytes, no WRITE yet
     K->>K: cache the old bytes as uptodate
+    K-->>R: old bytes (allowed: the write has not returned)
     K->>D: WRITE pages N and N+1
     D-->>K: done
     K-->>W: write() returns
     R->>K: read() page N
-    Note over K: hit: page N is cached,<br/>but check the attributes first
     K->>D: GETATTR
     W->>K: next write() completes, bumps attr_version
     D-->>K: new mtime
     K->>K: answer predates a local change: discarded
+    Note over K: hit: page N is cached
     K-->>R: old bytes of page N from the cache, STALE
 ```
 
 **The fill window.** A cached `write()` runs `fuse_perform_write` under the file's inode lock. For
 each `WRITE` it calls `fuse_fill_write_pages`, which copies the caller's bytes into each page,
-marks a page it filled whole uptodate and **unlocks it at once**; only a partial page at the end
-stays locked. Then `fuse_send_write_pages` sends the `WRITE` and waits for the answer. If a later
+marks a page it filled whole uptodate, and **unlocks every uptodate page at once**, filled whole or
+already cached and partly overwritten; only a partly filled page not yet uptodate stays locked,
+ending the batch. Then `fuse_send_write_pages` sends the `WRITE` and waits for the answer. If a later
 page is locked, the writer waits there, its earlier pages filled and unlocked, their `WRITE` not
 sent.
 
 **The drop.** The writer holds a reference to those pages, and most of the kernel's page drops
-either take the inode lock or skip a referenced page. Two do neither, and both follow from a
+either take the inode lock or skip a referenced page. Several do neither; two follow from a
 daemon's ordinary answers: an `OPEN` answered without `keep_cache`, and an applied attribute answer
 whose size or (with `auto_inval_data`) `mtime` changed. Both call `invalidate_inode_pages2`, which
 removes a page whatever its reference count. In the seeds the daemon left out `keep_cache` because
@@ -209,8 +210,7 @@ read [1840, +1896) invoked 31536518 returned 31543114 errno 0 got 1896 least-id 
 Read the numbers before guessing. `first-zero` 3736 is the read's end (1840 + 1896), so no zeros:
 nothing was lost. `least-id` 358 is below the write's handle 359: the read returned the previous
 writer's words over bytes its own node's write had finished. The write spans pages 0 and 1; the
-read lies inside page 0. (The first triage note read the line as zeros; it was wrong, and cost a
-round.)
+read lies inside page 0.
 
 ## Replaying it
 
@@ -245,14 +245,12 @@ Filtering those to the failing read's mount and time window gave the slice. A qu
 turned out to be enough to name it: one print in the read's completion of the time the kernel last
 discarded an attribute answer that carried a change. It fell inside the failing read.
 
-The slice was the same in all four seeds: the sequence drawn above.
-
-This sequence was not news to the project. Two days earlier, when the step-5 rule went in, its
+The slice was the sequence drawn above. It was not news to the project. Two days earlier, when
+the daemon's new-`mtime` rule (#151) went in, its
 author had read `fuse_change_attributes_i`, written this exact case as a scripted test,
 `TestAReadAfterAWriteWhosePageLeftTheCacheReturnsItBesideALaterWrite`
 ([`open_test.go`](../internal/fsclient/open_test.go)), and left it skipped as a known gap owed by a
-checklist item. What the seeds added was that an ordinary mixed workload reaches it without being
-steered, four times.
+checklist item.
 
 ## The daemon's bug, or the kernel's?
 
@@ -261,17 +259,15 @@ the trace showed each kernel step citing the function it follows, and the check'
 once the numbers were read. The second is whether the daemon could have answered differently. An
 attempt to fix it in the daemon stopped before writing code, at these walls:
 
-- **The read's only attribute fetch is the discarded one.** `fuse_change_attributes_i` returns
-  before it reads the answer's values, so whatever the daemon puts in that answer, a newer `mtime`
-  or a different size, is never seen.
+- **The answer that would repair it is the one discarded** (above), whatever the daemon puts in it.
 - **An error answer to the `GETATTR` fails the `read()`.** It does not make the kernel try again.
 - **The daemon cannot see the window.** Between unlocking page N and sending its `WRITE`, the writer
   may wait on a page lock, fault in its source buffer, or be preempted. No request marks either end,
   so holding `READ`s back has nothing to wait for.
-- **The only page drop the kernel cannot discard is a notification** (`FUSE_NOTIFY_INVAL_INODE` with
+- **The only page drop the daemon can start itself is a notification** (`FUSE_NOTIFY_INVAL_INODE` with
   a page range). Sent from the daemon's request loop it can deadlock: the drop waits on a page lock
   held by a request that only that loop can answer (rock-solid's issue #21). A separate thread
-  might avoid that; that is the open option below.
+  avoids that, at a cost (below).
 
 The daemon does open the window, with its `OPEN` answer: an `OPEN` without `keep_cache` is how a
 FUSE filesystem whose files change on other machines keeps its cache honest, and the kernel's own
@@ -284,17 +280,14 @@ path, and the simulator alone could not prove that. The model could be wrong abo
 A study of how other FUSE filesystems handle this
 ([`studies/fuse-same-node-coherence`](../studies/fuse-same-node-coherence/README.md)) found it on
 the kernel list. "[PATCH 5.15] fuse: Fix race condition in writethrough path" (Guangming Zhao,
-9 October 2025, [patch](https://patchew.org/linux/20251009110623.3115511-1-giveme.gulu@gmail.com))
+9 October 2025, [thread](https://lore.kernel.org/all/20251009110623.3115511-1-giveme.gulu@gmail.com/T/))
 reported the same window with libfuse's passthrough example and LTP, and proposed keeping the pages
 locked until the `WRITE` returns. Joanne Koong pointed out that this runs into an earlier deadlock.
 Miklos Szeredi, the FUSE maintainer, placed the cause in `auto_inval_data` dropping pages over the
-node's own `mtime` change, "mtime changes triggered by this client should not cause data to be
-invalidated" ([10 Oct](https://lkml.indiana.edu/hypermail/linux/kernel/2510.1/02980.html),
-[13 Oct](https://lkml.iu.edu/hypermail/linux/kernel/2510.1/04985.html),
-[14 Oct](https://lkml.iu.edu/hypermail/linux/kernel/2510.1/06129.html)), and sketched two fixes: a
-`FUSE_I_MTIME_UNSTABLE` flag modelled on `FUSE_I_SIZE_UNSTABLE`, or a `GETATTR` answer that says
-whether to invalidate, either one with read/write exclusion. A test patch deadlocked on 5.15
-([20 Oct](https://lkml.indiana.edu/2510.2/05026.html)). Nothing was merged.
+node's own `mtime` change: "mtime changes triggered by this client should not cause data to be
+invalidated". He sketched a `FUSE_I_MTIME_UNSTABLE` flag modelled on `FUSE_I_SIZE_UNSTABLE`, or a
+`GETATTR` answer that says whether to invalidate, the latter with read/write exclusion, and posted
+a test patch that marks the pages under writeback across the `WRITE`. Nothing was merged.
 
 The survey also found that every FUSE filesystem it read which keeps the page cache in
 write-through mode has this window, and none closes it in the daemon. ceph-fuse narrows the stale
@@ -306,10 +299,8 @@ rock-solid: a read whose fetch the kernel discards.
 A spike ([`spikes/fuse-notify-thread`](../spikes/fuse-notify-thread/README.md)) built a small
 libfuse 3.18 daemon (`notifyfs.c`, no rock-solid code) serving one file, and staged the sequence
 above on Linux 7.0.0 (Ubuntu 26.04, arm64), attribute timeout 0, `auto_inval_data` on, no
-`writeback_cache` (`run.py`, `staged`), with held answers in place of the scheduler's luck: the
-daemon holds the `READ` of page 1 for 400 ms, so a writer over pages 0 and 1 waits in its window,
-while a third thread's `OPEN` drops page 0 and a reader caches the old page 0. After the `write()`
-returns, the reader reads page 0 again in three ways: **S1**, a plain `read()`; **S2**, the same
+`writeback_cache` (`run.py`, `staged`), with held answers in place of the scheduler's luck (the
+`READ` of page 1 held 400 ms). After the `write()` returns, the reader reads page 0 again in three ways: **S1**, a plain `read()`; **S2**, the same
 with its `GETATTR` held 300 ms while the writer writes page 2; **M1**, through a shared mapping.
 Three daemons answer: `none` never changes the `mtime`; `mtime` shows a new one at the next answer
 after such a `WRITE`, as rock-solid's rule does (one that changes it at every write behaves the
@@ -322,11 +313,11 @@ thread before it answers the `WRITE`.
 | S2, its `GETATTR` overlapping the writer's next `write()` | stale | **stale** | fresh |
 | M1, through a shared mapping | stale | **stale** | fresh |
 
-S2 is issue #185, on every run, on a real kernel. M1 is the same old page reached with no
+S2 is issue #185, in both recorded runs, on a real kernel. M1 is the same old page reached with no
 attribute fetch at all, which Tier 1 already lists as a limit of mapped pages.
 Unstaged, with a writer, readers and openers of one file running with no delays, the `mtime` rule
-left about one stale `pread` in 4,000 at some 12,000 page-dropping opens a second, and one in
-about 1.5 million with an open every 100 ms
+left about one stale `pread` in 4,000 at some 12,000 page-dropping opens a second, and 1 to 6 in
+about 1.5 million with an open every 100 ms, both on a hot 64 KiB file
 ([results](../spikes/fuse-notify-thread/results.txt)). That is a pathological upper bound; how
 often real workloads hit it is unknown, since it needs, on one node with no lock between them, a
 writer and a reader of the same bytes, a page-dropping answer inside the writer's window, and the
@@ -352,16 +343,12 @@ issue stays open.
 
 ## What is next
 
-- **A kernel fix.** The cause is in `fs/fuse`, and the right fix is there, along the lines Szeredi
-  sketched, so every FUSE filesystem gets it. We are preparing a report for the FUSE list with a
-  reproducer that needs only libfuse and a C program.
-- **A daemon-side drop, perhaps.** The spike's `notify` column shows a notification sent from a
-  thread of its own, after the `WRITE`'s bytes are readable and before its answer, closes the window
-  for whole pages, mapped readers included. The drop takes 5 to 8 µs at the median, plus two thread
-handoffs (about 50 µs on the spike's loaded VM), paid only by the rare
-  `WRITE` over bytes read back since a page-dropping reply. It cannot drop the `WRITE`'s own partial
-  last page, which the kernel keeps locked until the answer, so a residue stays. Whether rock-solid
-  takes it is an open checklist item.
+- **A kernel fix.** The cause is in `fs/fuse`, and the right fix is there, so every FUSE filesystem
+  gets it. A patch for the FUSE list is being prepared, with a reproducer that needs only libfuse.
+- **No daemon-side drop.** The spike's `notify` column closes the window for whole pages, mapped
+  readers included, but needs three rules that each guard a hang and leaves a residue on the
+  `WRITE`'s partial last page; rock-solid rejected it
+  ([What Tier 1 leaves open](../docs/design/fill-window.md#what-tier-1-leaves-open)).
 - **Checking the model against real kernels.** The kernel transcripts above would replay recorded
   real-kernel sessions through `sim.Mount` on every commit, so a misreading of `fs/fuse` shows as a
   failing comparison rather than as a bug report like this one.
