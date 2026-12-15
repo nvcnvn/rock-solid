@@ -67,7 +67,8 @@ type mixRun struct {
 	commits map[uint64][]counted
 	appends map[uint64][]appendRec
 	holds   []hold
-	// letGos are the history indexes of the let-go calls, from their invocation.
+	// letGos are the history indexes of the calls letting go of a lock, an unlock or a holder's
+	// close, from their invocation.
 	letGos []int
 	// logBytes counts the bytes of every append asked for, which bounds the log's size.
 	logBytes int
@@ -285,7 +286,11 @@ func (m *mixRun) forget(d *daemon) {
 }
 
 func (pr *runProc) mixClose(s *mixProc) {
-	s.letGo(pr.d.r.mix, pr.d.r.s.Time())
+	r := pr.d.r
+	if s.grant != 0 && r.mix.holds[s.hold].to == 0 {
+		r.mix.letGos = append(r.mix.letGos, len(r.hist.Ops()))
+	}
+	s.letGo(r.mix, r.s.Time())
 	s.closing, pr.closing = true, true
 	pr.p.Close()
 }
@@ -589,11 +594,11 @@ func (r *fsRun) leftLocked(k int, op sim.Op) bool {
 	})
 }
 
-// letGoLost reports whether, in the mixed run, a let-go of inode ino by a process of daemon k
-// that ran between from and to, or still runs, ran across a fault, which may have failed its
-// commit: the mount lets go all the same and tells every handle open on the file, whose next
-// fsync or close then reports the loss. It counts a let-go from its call, not from when its
-// process took it in, as a lingering locker may not have yet.
+// letGoLost reports whether, in the mixed run, a let-go of inode ino by a process of daemon k, an
+// unlock or a close, that ran between from and to, or still runs, ran across a fault, which may
+// have failed its commit: the mount lets go all the same and tells every handle open on the file,
+// whose next fsync or close then reports the loss. It counts a let-go from its call, not from when
+// its process took it in, as a lingering locker may not have yet.
 func (r *fsRun) letGoLost(k int, ino uint64, from, to core.Tick) bool {
 	if r.mix == nil {
 		return false
@@ -604,7 +609,7 @@ func (r *fsRun) letGoLost(k int, ino uint64, from, to core.Tick) bool {
 		if !op.Done {
 			end = r.s.Time()
 		}
-		return op.Input[0] == sim.FileLock|ino<<8 && op.Input[1] == 2 && r.nodeOf[op.Client] == k &&
+		return op.Input[0]>>8 == ino && r.nodeOf[op.Client] == k &&
 			op.Invoke <= to && end >= from && r.faulted(k, op.Invoke, end)
 	})
 }
@@ -728,5 +733,31 @@ func TestPlantedBugsFailTheMixedClientsRun(t *testing.T) {
 		}) {
 			t.Errorf("planted %+v: the scan from seed %d broke no %q", c.p, c.seed, c.inv)
 		}
+	}
+}
+
+// A close that lets go of its process's lock across a fault may fail the release's commit, which
+// tells every handle open on the file: another process's close on the same daemon then fails EIO
+// with no fault while it ran, and the run excuses it as after an unlock's let-go (issue #227).
+func TestACloseLettingGoOfTheLockAcrossAFaultExcusesTheFilesOtherCloses(t *testing.T) {
+	const ino = 0x1c2
+	r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 2, nodeOf: []int{0, 0}, mix: &mixRun{}, reps: [3]*metaRep{{}, {}, {}}}
+	r.hist = sim.NewHistory(r.s, 16)
+	d := &daemon{r: r}
+	r.ds = []*daemon{d}
+	call := func(client uint32, in [sim.OpWords]uint64, errno int32) sim.Op {
+		r.s.Advance(r.s.Time() + 10)
+		i := r.hist.Invoke(client, in)
+		r.s.Advance(r.s.Time() + 10)
+		r.hist.Complete(i, [sim.OpWords]uint64{uint64(errno)})
+		return r.hist.Ops()[i]
+	}
+	other := &runProc{d: d, p: &sim.Process{}, client: 1, open: true, ino: ino, openAt: r.s.Time()}
+	call(0, [sim.OpWords]uint64{sim.FileLock | ino<<8, 1}, 0)
+	r.faultAt[0] = append(r.faultAt[0], r.s.Time()+10)
+	r.mix.letGos = append(r.mix.letGos, len(r.hist.Ops()))
+	call(0, [sim.OpWords]uint64{sim.FileClose | ino<<8}, int32(EIO))
+	if c := call(1, [sim.OpWords]uint64{sim.FileClose | ino<<8}, int32(EIO)); !r.excused(other, c, int32(EIO)) {
+		t.Error("a close failing EIO after another process's close let go of the file's lock across a fault was not excused")
 	}
 }
