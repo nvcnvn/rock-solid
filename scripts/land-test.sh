@@ -13,6 +13,7 @@ cat >"$tmp/bin/gh" <<'EOF'
 case "$1 $2" in
 "run list")
 	echo >>"$FAKE/lists"
+	if [[ -f $FAKE/onlist ]]; then bash "$FAKE/onlist"; rm "$FAKE/onlist"; fi
 	while [[ $1 != --jq ]]; do shift; done
 	jq -R -n -r --arg b "$FAKE_BRANCH" "[inputs | split(\"\\t\") | select(length > 1)
 		| {workflowName: .[0], status: .[1], conclusion: .[2], attempt: (.[3] // \"1\" | if . == \"\" then 1 else tonumber end),
@@ -32,7 +33,7 @@ printf '#!/bin/sh\n' >"$tmp/bin/sleep"
 chmod +x "$tmp/bin/gh" "$tmp/bin/sleep"
 export PATH=$tmp/bin:$PATH FAKE=$tmp
 
-git init -q --bare "$tmp/origin.git"
+git init -q --bare -b main "$tmp/origin.git"
 git init -q -b main "$tmp/w"
 cd "$tmp/w"
 git config user.name test && git config user.email test@example.com
@@ -146,6 +147,27 @@ land=" " gate=sc expect 0 "$all" 0 "landed its commits"
 land=" " gate=sd expect 0 "$all" 0 "landed its commits"
 [[ $(git -C "$tmp/origin.git" log --format=%s main~3..main) == $'sd\nsc\nmain: blogs/stack.md' ]] ||
 	{ echo "land-test: main is not sd on sc rebased over the blog commit: $(git -C "$tmp/origin.git" log --oneline main~4..main)" >&2; exit 1; }
+# Main moving by a blog commit after land.sh's fetch refuses its push and leaves local main where it was, so
+# land.sh again lands the gate rebased over it.
+echo x >internal/node/mv.go && branch mv
+before=$(git rev-parse main)
+printf 'git clone -q "%s" "%s" && cd "%s" && mkdir -p blogs && echo m >blogs/moved.md && git add . &&\n git -c user.name=t -c user.email=t@t commit -q -m "main: blogs/moved.md" && git push -q origin main\n' \
+	"$tmp/origin.git" "$tmp/mover" "$tmp/mover" >"$tmp/onlist"
+land=" " gate=mv expect 1 "$all" 0 "rejected"
+[[ $(git rev-parse main) == "$before" ]] || { echo "land-test: a refused push moved local main to $(git log --oneline -1 main)" >&2; exit 1; }
+land=" " gate=mv expect 0 "$all" 0 "landed its commits"
+# A push that lands and a local fast-forward that then fails (a held index.lock, a crash) leave origin's main at the
+# gate and local main behind it: land.sh fails saying how to finish, and land.sh again moves local main to it.
+echo x >internal/node/ff.go && branch ff
+before=$(git rev-parse main) real=$(command -v git)
+printf '#!/bin/bash\nif [[ -f %s/failff && "$*" == *"merge -q --ff-only"* ]]; then rm %s/failff; echo "fatal: Unable to create index.lock" >&2; exit 128; fi\nexec %s "$@"\n' "$tmp" "$tmp" "$real" >"$tmp/bin/git"
+chmod +x "$tmp/bin/git"; touch "$tmp/failff"
+land=" " gate=ff expect 1 "$all" 0 "origin's main is $(git rev-parse --short=8 ff); run git -C"
+[[ $(git rev-parse main) == "$before" && $(git -C "$tmp/origin.git" rev-parse main) == $(git rev-parse ff) ]] ||
+	{ echo "land-test: after a failed local fast-forward origin's main is not the gate or local main moved" >&2; exit 1; }
+land=" " gate=ff expect 0 "$all" 0 "main is"
+[[ $(git rev-parse main) == $(git rev-parse ff) ]] || { echo "land-test: land.sh again left local main behind origin's" >&2; exit 1; }
+rm "$tmp/bin/git"
 echo y >blogs/post.md && branch bc
 echo z >blogs/post.md && git commit -q -am "main: blogs/post.md" && git push -q origin main
 gate=bc expect 1 "$all" 0 "its rebase over main's blogs/ commits conflicts"
