@@ -105,6 +105,9 @@ func (pr *runProc) next() {
 		if !lostEIO && !r.excused(pr, op, p.Errno) {
 			if r.errnoErr == nil {
 				r.errnoErr = fmt.Errorf("client %d's system call %+v failed with errno %d", pr.client, op, p.Errno)
+				if r.mix != nil {
+					r.errnoErr = r.sliced(r.mixFacts(pr.ino, pr.openAt, pr.client), r.errnoErr)
+				}
 			}
 			pr.failed = true
 			return

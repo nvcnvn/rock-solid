@@ -449,10 +449,8 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 	}
 	if o.req.Unique != 0 {
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, errno)
-	} else if ownCommit(o) && errno == ENOSPC {
-		m.tellLoss(o, ENOSPC)
 	} else if ownCommit(o) {
-		m.tellLoss(o, EIO)
+		m.commitLost(o, errno, out)
 	}
 	m.end(o, out)
 	if fh != 0 && !m.plant.failedOpenKept {

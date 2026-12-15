@@ -67,9 +67,8 @@ type mixRun struct {
 	commits map[uint64][]counted
 	appends map[uint64][]appendRec
 	holds   []hold
-	// faultedLetGos are the let-gos a fault ran across, whose commit may have failed: the mount
-	// then lets go all the same and tells every handle open on the file at its next fsync or close.
-	faultedLetGos []hold
+	// letGos are the history indexes of the let-go calls, from their invocation.
+	letGos []int
 	// logBytes counts the bytes of every append asked for, which bounds the log's size.
 	logBytes int
 	// appendErr, rangeErr and counterErr are the first breaks of their invariants.
@@ -361,6 +360,7 @@ func (pr *runProc) lockedStep(s *mixProc) {
 	case 3:
 		s.step = 4
 		s.letGo(r.mix, r.s.Time())
+		r.mix.letGos = append(r.mix.letGos, len(r.hist.Ops()))
 		p.Lock(false)
 	case 4:
 		s.step, s.grant = 0, 0
@@ -392,9 +392,6 @@ func (r *fsRun) mixTake(pr *runProc, s *mixProc, i int) {
 		// A fault during the hold may lose its writes, which the handle reports at its next
 		// close or fsync, as a refused flush's loss: the release lets go all the same. A hold
 		// its session may have lost lets go of nothing another holder must see.
-		if op.Input[1] == 2 && r.faulted(pr.d.k, op.Invoke, op.Complete) {
-			m.faultedLetGos = append(m.faultedLetGos, hold{k: pr.d.k, ino: s.ino, from: op.Invoke, to: op.Complete})
-		}
 		if op.Input[1] != 2 || s.step != 4 || s.bad {
 			return
 		}
@@ -593,11 +590,22 @@ func (r *fsRun) leftLocked(k int, op sim.Op) bool {
 }
 
 // letGoLost reports whether, in the mixed run, a let-go of inode ino by a process of daemon k
-// between from and to ran across a fault, which may have failed its commit and so lost writes
-// every handle open on the file then reports.
+// that ran between from and to, or still runs, ran across a fault, which may have failed its
+// commit: the mount lets go all the same and tells every handle open on the file, whose next
+// fsync or close then reports the loss. It counts a let-go from its call, not from when its
+// process took it in, as a lingering locker may not have yet.
 func (r *fsRun) letGoLost(k int, ino uint64, from, to core.Tick) bool {
-	return r.mix != nil && slices.ContainsFunc(r.mix.faultedLetGos, func(h hold) bool {
-		return h.k == k && h.ino == ino && h.to >= from && h.from <= to
+	if r.mix == nil {
+		return false
+	}
+	return slices.ContainsFunc(r.mix.letGos, func(i int) bool {
+		op := r.hist.Ops()[i]
+		end := op.Complete
+		if !op.Done {
+			end = r.s.Time()
+		}
+		return op.Input[0] == sim.FileLock|ino<<8 && op.Input[1] == 2 && r.nodeOf[op.Client] == k &&
+			op.Invoke <= to && end >= from && r.faulted(k, op.Invoke, end)
 	})
 }
 
