@@ -1,0 +1,89 @@
+From 09bcedf7123f6205208c0de0bb99e5729b3ce25f Mon Sep 17 00:00:00 2001
+From: YOUR NAME <you@example.org>
+Date: Tue, 15 Dec 2026 12:36:18 +0700
+Subject: [PATCH 1/2] fuse: drop stale page cache when a zero-timeout attribute
+ reply is discarded
+
+With auto_inval_data a cached read first revalidates the attributes,
+and fuse_change_attributes_i() drops the page cache when the size or
+mtime changed.  A server that answers with an attribute timeout of zero
+relies on this to make every cached read see a change made by another
+client.
+
+But fuse_change_attributes_i() discards a reply sent before
+fi->attr_version last moved, or one that arrives while
+FUSE_I_SIZE_UNSTABLE is set, and then compares nothing.
+fi->attr_version moves when any attribute reply for the inode is
+applied, a write to it completes (cached or direct), a short cached read
+trims i_size, it is unlinked or truncated by an open, and on
+FUSE_NOTIFY_INVAL_INODE.  FUSE_I_SIZE_UNSTABLE is set while a write past
+EOF, a truncate, an fallocate without FALLOC_FL_KEEP_SIZE or an
+extending copy_file_range is in flight.  So the reply is discarded
+whenever one of these crosses the fetch, even with no local writer: two
+readers of one file discard each other's replies.  The read then serves
+data the server had replaced before the read began.
+
+Not applying such a reply's values is right: an older size could undo a
+local extension.  But a size or mtime other than the inode's still shows
+that the server's file is not what the cache holds.  When the reply
+carries no attribute timeout, drop the page cache in that case too,
+without applying the values.  The mtime is compared after the same
+tv_nsec clamp an applied reply gets.  The check runs for every reply
+fuse_change_attributes_i() sees: GETATTR and statx, and also LOOKUP and
+READDIRPLUS entries.  A server with a non-zero timeout accepts that the
+cache may lag, and keeps its cache under concurrent writes as before.
+
+This depends on "fuse: drop stale page cache refilled during a
+write-through write": the new drop can hit a write-through write's
+folios while they are unlocked and the WRITE is in flight, and without
+that patch a read can then cache the old data in their place for good.
+
+Written and tested with Claude Opus 5.5 (Anthropic).
+
+Fixes: eed2179efe1a ("fuse: invalidate inode mapping if mtime changes")
+Fixes: 06a7c3c27814 ("fuse: hotfix truncate_pagecache() issue")
+---
+ fs/fuse/inode.c | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/fs/fuse/inode.c b/fs/fuse/inode.c
+index 08a4756..d9570fc 100644
+--- a/fs/fuse/inode.c
++++ b/fs/fuse/inode.c
+@@ -344,7 +344,30 @@ static void fuse_change_attributes_i(struct inode *inode, struct fuse_attr *attr
+ 
+ 	if ((attr_version != 0 && fi->attr_version > attr_version) ||
+ 	    test_bit(FUSE_I_SIZE_UNSTABLE, &fi->state)) {
++		bool inval = false;
++
++		/*
++		 * The reply may predate a local change, so its values are not
++		 * applied.  But a server that gives no attribute timeout asks
++		 * for each read to revalidate, and a size or mtime other than
++		 * ours shows the file changed on the server, whichever is
++		 * older: drop the page cache as an applied reply would.
++		 */
++		if (!cache_mask && S_ISREG(inode->i_mode) &&
++		    fc->auto_inval_data && !attr_valid) {
++			struct timespec64 new_mtime = {
++				.tv_sec = attr->mtime,
++				.tv_nsec = min_t(u32, attr->mtimensec,
++						 NSEC_PER_SEC - 1),
++			};
++
++			old_mtime = inode_get_mtime(inode);
++			inval = attr->size != inode->i_size ||
++				!timespec64_equal(&old_mtime, &new_mtime);
++		}
+ 		spin_unlock(&fi->lock);
++		if (inval)
++			invalidate_inode_pages2(inode->i_mapping);
+ 		return;
+ 	}
+ 
+
+base-commit: d55bde4653692400e0cbb40c5400b295da34bf82
+prerequisite-patch-id: 8379980905fd93d97e38a79d1463b9418be1a10a
+-- 
+2.54.0 (Apple Git-157)
+

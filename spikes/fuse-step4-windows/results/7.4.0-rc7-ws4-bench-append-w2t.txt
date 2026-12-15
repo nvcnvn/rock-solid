@@ -1,0 +1,15 @@
+stock run1: appends 24929/s, read 65832 IOPS
+mainline-w2 run1: appends 18714/s, read 55961 IOPS
+mainline-w2t run1: appends 24418/s, read 65503 IOPS
+stock run2: appends 24992/s, read 62654 IOPS
+mainline-w2 run2: appends 18131/s, read 53014 IOPS
+mainline-w2t run2: appends 24309/s, read 59161 IOPS
+stock run3: appends 25746/s, read 65918 IOPS
+mainline-w2 run3: appends 19255/s, read 56258 IOPS
+mainline-w2t run3: appends 23104/s, read 55869 IOPS
+stock run4: appends 23767/s, read 55840 IOPS
+mainline-w2 run4: appends 16030/s, read 47701 IOPS
+mainline-w2t run4: appends 25351/s, read 59660 IOPS
+stock run5: appends 25662/s, read 69259 IOPS
+mainline-w2 run5: appends 18188/s, read 52626 IOPS
+mainline-w2t run5: appends 24147/s, read 56630 IOPS

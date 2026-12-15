@@ -1,0 +1,912 @@
+7.4.0-rc7-ws4 fuse from /home/nvcnvn.guest/k/ko/mainline-all/fuse.ko: srcversion CB483439AC4E751E164C834
+FSTYP         -- fuse
+PLATFORM      -- Linux/aarch64 lima-study-ws4-build 7.4.0-rc7-ws4 #1 SMP PREEMPT_DYNAMIC Tue Dec 15 09:58:41 +07 2026
+MKFS_OPTIONS  -- non2
+MOUNT_OPTIONS -- -osource=/home/test/scratch,allow_other,default_permissions non2 /mnt/scratch
+
+generic/001  1s ...  1s
+generic/002  0s ...  0s
+generic/003        [not run] relatime not supported by the current kernel
+generic/004  0s ...  0s
+generic/005  0s ...  0s
+generic/006  2s ...  1s
+generic/007  4s ...  4s
+generic/008  0s ...  1s
+generic/009        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/011  2s ...  1s
+generic/012        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/013  2s ...  3s
+generic/014  0s ...  1s
+generic/015        [not run] Filesystem fuse not supported in _scratch_mkfs_sized
+generic/016        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/018        [not run] defragmentation not supported for fstype "fuse"
+generic/020        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/021        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/022        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/023  0s ...  0s
+generic/024        [not run] kernel doesn't support renameat2 syscall
+generic/025        [not run] kernel doesn't support renameat2 syscall
+generic/026        [not run] ACLs not supported by this filesystem type: fuse
+generic/028  5s ...  5s
+generic/029  0s ...  1s
+generic/030  0s ...  0s
+generic/031        [not run] xfs_io fcollapse  failed (old kernel/wrong fs?)
+generic/032        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/033  0s ...  0s
+generic/034        [not run] require non2 to be valid block disk
+generic/035  1s ...  0s
+generic/037        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/039        [not run] require non2 to be valid block disk
+generic/040        [not run] require non2 to be valid block disk
+generic/041        [not run] require non2 to be valid block disk
+generic/042        [not run] fuse does not support shutdown
+generic/050        [not run] fuse does not support shutdown
+generic/052        [not run] fuse does not support shutdown
+generic/053        [not run] ACLs not supported by this filesystem type: fuse
+generic/056        [not run] require non2 to be valid block disk
+generic/057        [not run] require non2 to be valid block disk
+generic/058        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/059        [not run] require non2 to be valid block disk
+generic/060        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/061        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/062        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/063        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/064        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/065        [not run] require non2 to be valid block disk
+generic/066        [not run] require non2 to be valid block disk
+generic/067        [not run] require non2 to be valid block disk
+generic/069  88s ...  99s
+generic/070        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/071  0s ...  0s
+generic/073        [not run] require non2 to be valid block disk
+generic/075  4s ...  4s
+generic/076        [not run] require non2 to be local device
+generic/078        [not run] kernel doesn't support renameat2 syscall
+generic/079        [not run] file system doesn't support chattr +ia
+generic/080  2s ...  2s
+generic/081        [not run] require non2 to be valid block disk
+generic/082        [not run] Quota user tools not installed
+generic/084  5s ...  5s
+generic/086  1s ...  1s
+generic/087  0s ...  0s
+generic/088  0s ...  0s
+generic/090        [not run] require non2 to be valid block disk
+generic/091  4s ...  6s
+generic/092        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/094        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/095  1s ...  1s
+generic/096        [not run] Filesystem fuse not supported in _scratch_mkfs_sized
+generic/097        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/098  0s ...  0s
+generic/099        [not run] ACLs not supported by this filesystem type: fuse
+generic/101        [not run] require non2 to be valid block disk
+generic/103        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/104        [not run] require non2 to be valid block disk
+generic/105        [not run] ACLs not supported by this filesystem type: fuse
+generic/106        [not run] require non2 to be valid block disk
+generic/107        [not run] require non2 to be valid block disk
+generic/108        [not run] require non2 to be valid block disk
+generic/110        [not run] Reflink not supported by test filesystem type: fuse
+generic/111        [not run] Reflink not supported by test filesystem type: fuse
+generic/112  3s ...  4s
+generic/113  8s ...  18s
+generic/114        [not run] device block size: 4096 greater than 512
+generic/115        [not run] Reflink not supported by test filesystem type: fuse
+generic/116        [not run] Reflink not supported by test filesystem type: fuse
+generic/117        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/118        [not run] Reflink not supported by test filesystem type: fuse
+generic/119        [not run] Reflink not supported by test filesystem type: fuse
+generic/120        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/120.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/120.out	2026-12-15 09:39:09.425155293 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/120.out.bad	2026-12-15 11:12:22.113465311 +0700
+    @@ -2,6 +2,23 @@
+     *** copying file ***
+     *** executing file ***
+     *** compare access times ***
+    +*** file access time updated on executing file (unexpected) ***
+    +  File: "/mnt/scratch/lstat64"
+    +  Size: 81448        Filetype: Regular File
+    +  Mode: (0755/-rwxr-xr-x)         Uid: (0)  Gid: (0)
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/120.out /home/nvcnvn.guest/k/fstests/results//generic/120.out.bad'  to see the entire diff)
+generic/121        [not run] Dedupe not supported by test filesystem type: fuse
+generic/122        [not run] Dedupe not supported by test filesystem type: fuse
+generic/123  0s ...  0s
+generic/124  1s ...  1s
+generic/126  0s ...  0s
+generic/128  0s ...  0s
+generic/129  16s ...  16s
+generic/130  2s ...  2s
+generic/131  1s ...  1s
+generic/134        [not run] Reflink not supported by test filesystem type: fuse
+generic/135  0s ...  1s
+generic/136        [not run] Dedupe not supported by test filesystem type: fuse
+generic/138        [not run] Reflink not supported by test filesystem type: fuse
+generic/139        [not run] Reflink not supported by test filesystem type: fuse
+generic/140        [not run] Reflink not supported by test filesystem type: fuse
+generic/141  0s ...  0s
+generic/142        [not run] Reflink not supported by test filesystem type: fuse
+generic/143        [not run] Reflink not supported by test filesystem type: fuse
+generic/144        [not run] Reflink not supported by test filesystem type: fuse
+generic/145        [not run] Reflink not supported by test filesystem type: fuse
+generic/146        [not run] Reflink not supported by test filesystem type: fuse
+generic/147        [not run] Reflink not supported by test filesystem type: fuse
+generic/148        [not run] Reflink not supported by test filesystem type: fuse
+generic/149        [not run] Reflink not supported by test filesystem type: fuse
+generic/150        [not run] Reflink not supported by test filesystem type: fuse
+generic/151        [not run] Reflink not supported by test filesystem type: fuse
+generic/152        [not run] Reflink not supported by test filesystem type: fuse
+generic/153        [not run] Reflink not supported by test filesystem type: fuse
+generic/154        [not run] Reflink not supported by test filesystem type: fuse
+generic/155        [not run] Reflink not supported by test filesystem type: fuse
+generic/156        [not run] Reflink not supported by test filesystem type: fuse
+generic/157        [not run] Reflink not supported by test filesystem type: fuse
+generic/158        [not run] Dedupe not supported by test filesystem type: fuse
+generic/159        [not run] file system doesn't support chattr +i
+generic/160        [not run] file system doesn't support chattr +i
+generic/161        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/162        [not run] Dedupe not supported by scratch filesystem type: fuse
+generic/163        [not run] Dedupe not supported by scratch filesystem type: fuse
+generic/169  0s ...  0s
+generic/171        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/172        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/173        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/174        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/177        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/178        [not run] Reflink not supported by test filesystem type: fuse
+generic/179        [not run] Reflink not supported by test filesystem type: fuse
+generic/180        [not run] Reflink not supported by test filesystem type: fuse
+generic/181        [not run] Reflink not supported by test filesystem type: fuse
+generic/182        [not run] Dedupe not supported by test filesystem type: fuse
+generic/183        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/184        [failed, exit status 1]- output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/184.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/184.out	2026-12-15 09:39:09.428155256 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/184.out.bad	2026-12-15 11:12:47.041143568 +0700
+    @@ -1 +1,2 @@
+     QA output created by 184
+    +/home/nvcnvn.guest/k/fstests/tests/generic/184: line 22: /mnt/test/null: Permission denied
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/184.out /home/nvcnvn.guest/k/fstests/results//generic/184.out.bad'  to see the entire diff)
+generic/185        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/188        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/189        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/190        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/191        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/193        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/193.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/193.out	2026-12-15 09:39:09.429155244 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/193.out.bad	2026-12-15 11:12:48.009618679 +0700
+    @@ -3,21 +3,21 @@
+     testing ATTR_UID
+     
+     user: chown root owned file to qa_user (should fail)
+    -chown: changing ownership of 'test.root': Operation not permitted
+    +chown: changing ownership of 'test.root': Operation not permitted (os error 1)
+     user: chown root owned file to root (should fail)
+    -chown: changing ownership of 'test.root': Operation not permitted
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/193.out /home/nvcnvn.guest/k/fstests/results//generic/193.out.bad'  to see the entire diff)
+generic/194        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/195        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/196        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/197        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/198  1s ...  1s
+generic/199        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/200        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/201        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/202        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/203        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/205        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/206        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/207  1s ...  0s
+generic/210  0s ...  0s
+generic/211        [not run] Filesystem fuse not supported in _scratch_mkfs_sized
+generic/212  0s ...  0s
+generic/213  0s ...  1s
+generic/214  1s ...  0s
+generic/215  2s ...  2s
+generic/216        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/217        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/218        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/219        [not run] Quota user tools not installed
+generic/220        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/221  1s ...  1s
+generic/222        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/223        [not run] can't mkfs fuse with geometry
+generic/225        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/227        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/228  0s ...  0s
+generic/229        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/230        [not run] Quota user tools not installed
+generic/235        [not run] Quota user tools not installed
+generic/236  1s ...  1s
+generic/237        [not run] ACLs not supported by this filesystem type: fuse
+generic/238        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/240        [not run] fs block size must be larger than the device block size.  fs block size: 4096, device block size: 4096
+generic/244        [not run] Quota user tools not installed
+generic/245  0s ...  0s
+generic/246  0s ...  0s
+generic/247  2s ...  3s
+generic/248  0s ...  0s
+generic/249  1s ...  5s
+generic/250        [not run] require non2 to be valid block disk
+generic/252        [not run] require non2 to be valid block disk
+generic/253        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/254        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/255        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/256        [not run] Filesystem fuse not supported in _scratch_mkfs_sized
+generic/257  0s ...  1s
+generic/258  1s ...  0s
+generic/259        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/260        [not run] FITRIM not supported on /mnt/scratch
+generic/261        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/262        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/263        [failed, exit status 1]- output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/263.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/263.out	2026-12-15 09:39:09.431155219 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/263.out.bad	2026-12-15 11:13:06.761959533 +0700
+    @@ -1,3 +1,19 @@
+     QA output created by 263
+     fsx -N 10000 -o 8192 -l 500000 -r PSIZE -t BSIZE -w BSIZE -Z
+    -fsx -N 10000 -o 128000 -l 500000 -r PSIZE -t BSIZE -w BSIZE -Z
+    +Seed set to 1
+    +main: filesystem does not support fallocate mode FALLOC_FL_UNSHARE_RANGE, disabling!
+    +main: filesystem does not support fallocate mode FALLOC_FL_WRITE_ZEROES, disabling!
+    +main: filesystem does not support fallocate mode FALLOC_FL_COLLAPSE_RANGE, disabling!
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/263.out /home/nvcnvn.guest/k/fstests/results//generic/263.out.bad'  to see the entire diff)
+generic/264        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/265        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/266        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/267        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/268        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/271        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/272        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/276        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/277        [not run] file system doesn't support chattr +A
+generic/278        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/279        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/281        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/282        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/283        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/284        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/286  3s ...  3s
+generic/287        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/288        [not run] FITRIM not supported on /mnt/scratch
+generic/289        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/290        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/291        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/292        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/293        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/294        [failed, exit status 1]- output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/294.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/294.out	2026-12-15 09:39:09.433155195 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/294.out.bad	2026-12-15 11:13:12.295698432 +0700
+    @@ -1,5 +1,4 @@
+     QA output created by 294
+    -mknod: SCRATCH_MNT/294.test/testnode: File exists
+    -mkdir: cannot create directory 'SCRATCH_MNT/294.test/testdir': File exists
+    -touch: cannot touch 'SCRATCH_MNT/294.test/testtarget': Read-only file system
+    -ln: creating symbolic link 'SCRATCH_MNT/294.test/testlink': File exists
+    +fuse: unknown option(s): '-o remount'
+    +Could not remount scratch readonly
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/294.out /home/nvcnvn.guest/k/fstests/results//generic/294.out.bad'  to see the entire diff)
+check: possible mount failures (see /home/nvcnvn.guest/k/fstests/results//generic/294.mountfail)
+generic/295        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/296        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/301        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/302        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/303        [not run] Reflink not supported by test filesystem type: fuse
+generic/304        [not run] Dedupe not supported by test filesystem type: fuse
+generic/305        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/306        [failed, exit status 1]- output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/306.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/306.out	2026-12-15 09:39:09.433155195 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/306.out.bad	2026-12-15 11:13:13.129527438 +0700
+    @@ -1,25 +1,5 @@
+     QA output created by 306
+    -== try to create new file
+    -touch: cannot touch 'SCRATCH_MNT/this_should_fail': Read-only file system
+    -== pwrite to null device
+    -wrote 512/512 bytes at offset 0
+    -XXX Bytes, X ops; XX:XX:XX.X (XXX YYY/sec and XXX ops/sec)
+    -== pread from zero device
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/306.out /home/nvcnvn.guest/k/fstests/results//generic/306.out.bad'  to see the entire diff)
+check: possible mount failures (see /home/nvcnvn.guest/k/fstests/results//generic/306.mountfail)
+generic/307        [not run] ACLs not supported by this filesystem type: fuse
+generic/308  1s ...  0s
+generic/309  1s ...  1s
+generic/312        [not run] Filesystem fuse not supported in _scratch_mkfs_sized
+generic/313  4s ...  4s
+generic/314  0s ...  0s
+generic/315  0s ...  1s
+generic/316        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/317        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/317.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/317.out	2026-12-15 09:39:09.433155195 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/317.out.bad	2026-12-15 11:13:19.308251456 +0700
+    @@ -2,19 +2,19 @@
+     From init_user_ns
+       File: "$SCRATCH_MNT/file1"
+       Size: 0            Filetype: Regular File
+    -  Mode: (0644/-rw-r--r--)         Uid: (qa_user)  Gid: (qa_user)
+    +  Mode: (0644/-rw-r--r--)         Uid: (0)  Gid: (0)
+     From user_ns
+       File: "$SCRATCH_MNT/file1"
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/317.out /home/nvcnvn.guest/k/fstests/results//generic/317.out.bad'  to see the entire diff)
+generic/318        [not run] ACLs not supported by this filesystem type: fuse
+generic/319        [not run] ACLs not supported by this filesystem type: fuse
+generic/321        [not run] require non2 to be valid block disk
+generic/322        [not run] require non2 to be valid block disk
+generic/324        [not run] defragmentation not supported for fstype "fuse"
+generic/325        [not run] require non2 to be valid block disk
+generic/326        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/327        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/328        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/329        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/330        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/331        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/332        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/335        [not run] require non2 to be valid block disk
+generic/336        [not run] require non2 to be valid block disk
+generic/337        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/338        [not run] require non2 to be valid block disk
+generic/341        [not run] require non2 to be valid block disk
+generic/342        [not run] require non2 to be valid block disk
+generic/343        [not run] require non2 to be valid block disk
+generic/346  7s ...  7s
+generic/347        [not run] require non2 to be valid block disk
+generic/348        [not run] require non2 to be valid block disk
+generic/353        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/355        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/355.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/355.out	2026-12-15 09:39:09.435155170 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/355.out.bad	2026-12-15 11:13:28.497481885 +0700
+    @@ -2,13 +2,13 @@
+     Check that suid/sgid bits are cleared after direct write
+     == with no exec perm
+     before: -rwSr-Sr--
+    -after:  -rw-r-Sr--
+    +after:  -rwSr-Sr--
+     == with user exec perm
+     before: -rwsr-Sr--
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/355.out /home/nvcnvn.guest/k/fstests/results//generic/355.out.bad'  to see the entire diff)
+generic/356        [not run] swapfiles are not supported
+generic/357        [not run] swapfiles are not supported
+generic/358        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/359        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/360  0s ...  0s
+generic/361        [not run] require non2 to be valid block disk
+generic/362        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/362.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/362.out	2026-12-15 09:39:09.435155170 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/362.out.bad	2026-12-15 11:13:32.519644391 +0700
+    @@ -1,2 +1,3 @@
+     QA output created by 362
+    +First write failed: Invalid argument
+     Silence is golden
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/362.out /home/nvcnvn.guest/k/fstests/results//generic/362.out.bad'  to see the entire diff)
+generic/364  10s ...  10s
+generic/366        [not run] 512 byte dio alignment required
+generic/367        [not run] this test requires extsize support on the filesystem
+generic/368        [not run] filesystem doesn't support -o inlinecrypt
+generic/369        [not run] filesystem doesn't support -o inlinecrypt
+generic/370        [not run] swapfiles are not supported
+generic/371        [not run] Filesystem fuse not supported in _scratch_mkfs_sized
+generic/372        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/373        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/374        [not run] Dedupe not supported by scratch filesystem type: fuse
+generic/375        [not run] ACLs not supported by this filesystem type: fuse
+generic/376        [not run] require non2 to be valid block disk
+generic/377        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/378  0s ...  0s
+generic/379        [not run] Quota user tools not installed
+generic/380        [not run] Quota user tools not installed
+generic/381        [not run] Quota user tools not installed
+generic/382        [not run] Quota user tools not installed
+generic/383        [not run] Quota user tools not installed
+generic/384        [not run] Quota user tools not installed
+generic/385        [not run] Quota user tools not installed
+generic/386        [not run] Quota user tools not installed
+generic/389        [not run] ACLs not supported by this filesystem type: fuse
+generic/391  1s ...  1s
+generic/392        [not run] fuse does not support shutdown
+generic/393  1s ...  0s
+generic/394  0s ...  0s
+generic/395        [not run] No encryption support for fuse
+generic/396        [not run] No encryption support for fuse
+generic/397        [not run] No encryption support for fuse
+generic/398        [not run] No encryption support for fuse
+generic/400        [not run] Quota user tools not installed
+generic/401  0s ...  0s
+generic/402        [not run] filesystem fuse timestamp bounds are unknown
+generic/403        [not run] attr namespace trusted not supported by this filesystem type: fuse
+generic/404        [not run] xfs_io finsert  failed (old kernel/wrong fs?)
+generic/406  0s ...  0s
+generic/407        [not run] Reflink not supported by test filesystem type: fuse
+generic/408        [not run] Dedupe not supported by test filesystem type: fuse
+generic/409        [not run] require non2 to be local device
+generic/410        [not run] require non2 to be local device
+generic/411        [not run] require non2 to be local device
+generic/412  0s ...  0s
+generic/413        [not run] mount non2 with dax failed
+generic/414        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/417        [not run] fuse does not support shutdown
+generic/419        [not run] No encryption support for fuse
+generic/420  1s ...  2s
+generic/421        [not run] No encryption support for fuse
+generic/422  0s ...  0s
+generic/423  0s ...  0s
+generic/424        [not run] file system doesn't support any of /usr/bin/chattr +a/+c/+d/+i
+generic/425        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/426        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/426.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/426.out	2026-12-15 09:39:09.437155145 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/426.out.bad	2026-12-15 11:14:01.612719233 +0700
+    @@ -1,5 +1,3077 @@
+     QA output created by 426
+     test_file_handles TEST_DIR/426-dir -d
+     test_file_handles TEST_DIR/426-dir
+    +open_by_handle(/mnt/test/426-dir/file000000) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/426-dir/file000001) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/426-dir/file000002) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/426-dir/file000003) returned 116 incorrectly on a linked file!
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/426.out /home/nvcnvn.guest/k/fstests/results//generic/426.out.bad'  to see the entire diff)
+generic/427        [not run] Filesystem fuse not supported in _scratch_mkfs_sized
+generic/428  0s ...  0s
+generic/430  0s ...  0s
+generic/431  0s ...  1s
+generic/432  0s ...  0s
+generic/433  1s ...  0s
+generic/434        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/434.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/434.out	2026-12-15 09:39:09.438155133 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/434.out.bad	2026-12-15 11:14:02.463174727 +0700
+    @@ -9,6 +9,6 @@
+     copy_range: Bad file descriptor
+     d41d8cd98f00b204e9800998ecf8427e  TEST_DIR/test-434/copy
+     Try to copy to a device
+    -copy_range: Invalid argument
+    +/mnt/test/test-434/dev1: Permission denied
+     Try to copy to a fifo
+     copy_range: Invalid argument
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/434.out /home/nvcnvn.guest/k/fstests/results//generic/434.out.bad'  to see the entire diff)
+generic/436  0s ...  0s
+generic/437  1s ...  1s
+generic/439  0s ...  0s
+generic/440        [not run] No encryption support for fuse
+generic/441        [not run] require non2 to be valid block disk
+generic/443  0s ...  0s
+generic/444        [not run] ACLs not supported by this filesystem type: fuse
+generic/445  0s ...  0s
+generic/446  3s ...  2s
+generic/448  0s ...  0s
+generic/449        [not run] ACLs not supported by this filesystem type: fuse
+generic/450        [not run] Only test on sector size < half of block size
+generic/451  30s ...  30s
+generic/452        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/452.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/452.out	2026-12-15 09:39:09.438155133 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/452.out.bad	2026-12-15 11:14:37.433880520 +0700
+    @@ -1,3 +1,4 @@
+     QA output created by 452
+     SCRATCH_MNT/ls
+    +fuse: unknown option(s): '-o remount'
+     SCRATCH_MNT/ls
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/452.out /home/nvcnvn.guest/k/fstests/results//generic/452.out.bad'  to see the entire diff)
+check: possible mount failures (see /home/nvcnvn.guest/k/fstests/results//generic/452.mountfail)
+generic/453        [not run] fuse does not allow unrestricted byte streams for names
+generic/454        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/456        [not run] require non2 to be valid block disk
+generic/458        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/460  0s ...  1s
+generic/462        [not run] mount non2 with dax failed
+generic/463        [not run] Reflink not supported by test filesystem type: fuse
+generic/465  0s ...  0s
+generic/466        [not run] require non2 to be valid block disk
+generic/467        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/467.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/467.out	2026-12-15 09:39:09.439155120 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/467.out.bad	2026-12-15 11:14:40.215137423 +0700
+    @@ -1,9 +1,72 @@
+     QA output created by 467
+     test_file_handles TEST_DIR/467-dir -dp
+     test_file_handles TEST_DIR/467-dir -rp
+    +open_by_handle(/mnt/test/467-dir/file000000) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/467-dir/file000001) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/467-dir/file000002) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/467-dir/file000003) returned 116 incorrectly on a linked file!
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/467.out /home/nvcnvn.guest/k/fstests/results//generic/467.out.bad'  to see the entire diff)
+generic/468        [not run] fuse does not support shutdown
+generic/469  0s ...  0s
+generic/470        [not run] This test requires a valid $LOGWRITES_DEV
+generic/471  1s ...  2s
+generic/472        [not run] swapfiles are not supported
+generic/474        [not run] fuse does not support shutdown
+generic/477        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/477.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/477.out	2026-12-15 09:39:09.439155120 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/477.out.bad	2026-12-15 11:14:42.813051546 +0700
+    @@ -1,5 +1,48 @@
+     QA output created by 477
+     test_file_handles after cycle mount
+    +open_by_handle(/mnt/test/file000000) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/file000001) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/file000002) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/file000003) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/file000004) returned 116 incorrectly on a linked file!
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/477.out /home/nvcnvn.guest/k/fstests/results//generic/477.out.bad'  to see the entire diff)
+generic/478  17s ...  17s
+generic/479        [not run] require non2 to be valid block disk
+generic/480        [not run] require non2 to be valid block disk
+generic/481        [not run] require non2 to be valid block disk
+generic/483        [not run] require non2 to be valid block disk
+generic/484        [not run] require non2 to be valid block disk
+generic/485        [not run] xfs_io finsert  failed (old kernel/wrong fs?)
+generic/486        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/487        [not run] This test requires a valid $SCRATCH_LOGDEV
+generic/488        [not run] Filesystem fuse not supported in _scratch_mkfs_sized
+generic/489        [not run] require non2 to be valid block disk
+generic/490  0s ...  0s
+generic/491        [not run] fuse does not support freezing
+generic/492        [not run] xfs_io label  failed (old kernel/wrong fs?)
+generic/493        [not run] swapfiles are not supported
+generic/494        [not run] swapfiles are not supported
+generic/495        [not run] swapfiles are not supported
+generic/496        [not run] swapfiles are not supported
+generic/497        [not run] swapfiles are not supported
+generic/498        [not run] require non2 to be valid block disk
+generic/499        [not run] xfs_io fcollapse  failed (old kernel/wrong fs?)
+generic/501        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/502        [not run] require non2 to be valid block disk
+generic/503        [not run] xfs_io fcollapse  failed (old kernel/wrong fs?)
+generic/504  0s ...  0s
+generic/505        [not run] fuse does not support shutdown
+generic/506        [not run] Quota user tools not installed
+generic/507        [not run] file system doesn't support chattr +ASai
+generic/508        [not run] lsattr not supported by test filesystem type: fuse
+generic/509        [not run] require non2 to be valid block disk
+generic/510        [not run] require non2 to be valid block disk
+generic/511        [not run] Filesystem fuse not supported in _scratch_mkfs_sized
+generic/512        [not run] require non2 to be valid block disk
+generic/513        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/514        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/515        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/516        [not run] Dedupe not supported by test filesystem type: fuse
+generic/517        [not run] Dedupe not supported by scratch filesystem type: fuse
+generic/518        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/519  0s ...  0s
+generic/520        [not run] require non2 to be valid block disk
+generic/523        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/524  5s ...  4s
+generic/525        [not run] filesystem does not support huge file size
+generic/526        [not run] require non2 to be valid block disk
+generic/527        [not run] require non2 to be valid block disk
+generic/528  0s ...  0s
+generic/529        [not run] ACLs not supported by this filesystem type: fuse
+generic/530        [not run] fuse does not support shutdown
+generic/531  6s ...  12s
+generic/532  0s ...  0s
+generic/533        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/534        [not run] require non2 to be valid block disk
+generic/535        [not run] require non2 to be valid block disk
+generic/536        [not run] fuse does not support shutdown
+generic/537        [not run] FSTRIM not supported
+generic/538        [not run] Need device logical block size(4096) < fs block size(4096)
+generic/539  0s ...  0s
+generic/540        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/541        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/542        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/543        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/544        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/545        [not run] file system doesn't support chattr +i
+generic/546        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/547        [not run] require non2 to be valid block disk
+generic/548        [not run] No encryption support for fuse
+generic/549        [not run] No encryption support for fuse
+generic/550        [not run] No encryption support for fuse
+generic/552        [not run] require non2 to be valid block disk
+generic/553        [not run] xfs_io chattr +i failed (old kernel/wrong fs?)
+generic/554        [not run] swapfiles are not supported
+generic/555        [not run] xfs_io chattr +ia failed (old kernel/wrong fs?)
+generic/556        [not run] fuse does not support casefold feature
+generic/557        [not run] require non2 to be valid block disk
+generic/563        [not run] require non2 to be valid block disk
+generic/564  0s ...  1s
+generic/565  0s ...  0s
+generic/566        [not run] Quota user tools not installed
+generic/567  0s ...  0s
+generic/568  0s ...  0s
+generic/569        [not run] swapfiles are not supported
+generic/570        [not run] require non2 to be valid block disk
+generic/571  6s ...  7s
+generic/572        [not run] fsverity utility required, skipped this test
+generic/573        [not run] fsverity utility required, skipped this test
+generic/574        [not run] fsverity utility required, skipped this test
+generic/575        [not run] fsverity utility required, skipped this test
+generic/576        [not run] fsverity utility required, skipped this test
+generic/577        [not run] fsverity utility required, skipped this test
+generic/578        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/580        [not run] No encryption support for fuse
+generic/581        [not run] No encryption support for fuse
+generic/582        [not run] No encryption support for fuse
+generic/583        [not run] No encryption support for fuse
+generic/584        [not run] No encryption support for fuse
+generic/586  2s ...  2s
+generic/587        [not run] Quota user tools not installed
+generic/588        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/591  0s ...  0s
+generic/592        [not run] No encryption support for fuse
+generic/593        [not run] No encryption support for fuse
+generic/594        [not run] setquota doesn't support project quota (-P)
+generic/595        [not run] No encryption support for fuse
+generic/596        [not run] accton utility required, skipped this test
+generic/597        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/597.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/597.out	2026-12-15 09:39:09.444155059 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/597.out.bad	2026-12-15 11:15:36.685266743 +0700
+    @@ -11,4 +11,4 @@
+     fs.protected_hardlinks = 0
+     successfully created hardlink
+     fs.protected_hardlinks = 1
+    -ln: failed to create hard link 'TEST_DIR/597/sticky_dir/hardlink' => 'TEST_DIR/597/target': Operation not permitted
+    +Permission denied
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/597.out /home/nvcnvn.guest/k/fstests/results//generic/597.out.bad'  to see the entire diff)
+generic/598  0s ...  1s
+generic/599        [not run] fuse does not support shutdown
+generic/600        [not run] Quota user tools not installed
+generic/601        [not run] Quota user tools not installed
+generic/602        [not run] No encryption support for fuse
+generic/603        [not run] setquota doesn't support project quota (-P)
+generic/604  1s ...  1s
+generic/605        [not run] mount non2 with dax=always failed
+generic/606        [not run] mount non2 with dax=always failed
+generic/607        [not run] xfs_io chattr +x failed (old kernel/wrong fs?)
+generic/608        [not run] mount non2 with dax=always failed
+generic/609  0s ...  0s
+generic/610  3s ...  4s
+generic/611        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/612        [not run] Reflink not supported by test filesystem type: fuse
+generic/613        [not run] No encryption support for fuse
+generic/614        [not run] test requires delayed allocation buffered writes
+generic/615  8s ...  7s
+generic/618        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/620        [not run] require non2 to be valid block disk
+generic/621        [not run] No encryption support for fuse
+generic/623        [not run] xfs_io shutdown  failed (old kernel/wrong fs?)
+generic/624        [not run] fsverity utility required, skipped this test
+generic/625        [not run] fsverity utility required, skipped this test
+generic/626        [not run] kernel doesn't support renameat2 syscall
+generic/628        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/629        [not run] require non2 to be valid block disk
+generic/630        [not run] Dedupe not supported by scratch filesystem type: fuse
+generic/632  1s ...  1s
+generic/633        [not run] ACLs not supported by this filesystem type: fuse
+generic/634        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/634.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/634.out	2026-12-15 09:39:09.445155046 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/634.out.bad	2026-12-15 11:15:51.587200218 +0700
+    @@ -1,2 +1,3 @@
+     QA output created by 634
+    +touch: Unable to parse date: Dec 31 23:59:59 UTC 2147483647
+     Silence is golden.
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/634.out /home/nvcnvn.guest/k/fstests/results//generic/634.out.bad'  to see the entire diff)
+generic/635        [not run] fuse does not support shutdown
+generic/636        [not run] swapfiles are not supported
+generic/637  0s ...  1s
+generic/638  0s ...  0s
+generic/639  0s ...  0s
+generic/640        [not run] require non2 to be valid block disk
+generic/641        [not run] swapfiles are not supported
+generic/644        [not run] idmapped mounts not support by fuse
+generic/645        [not run] idmapped mounts not support by fuse
+generic/646        [not run] fuse does not support shutdown
+generic/647  0s ...  0s
+generic/651        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/652        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/653        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/654        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/655        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/657        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/658        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/659        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/660        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/661        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/662        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/663        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/664        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/665        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/666        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/667        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/668        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/669        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/673        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/674        [not run] Dedupe not supported by scratch filesystem type: fuse
+generic/675        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/676  3s ...  3s
+generic/677        [not run] require non2 to be valid block disk
+generic/678  2s ...  0s
+generic/679        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/680  0s ...  0s
+generic/681        [not run] Quota user tools not installed
+generic/682        [not run] Quota user tools not installed
+generic/683        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/683.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/683.out	2026-12-15 09:39:09.447155022 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/683.out.bad	2026-12-15 11:15:59.138100888 +0700
+    @@ -1,7 +1,7 @@
+     QA output created by 683
+     Test 1 - qa_user, non-exec file falloc
+     6666 -rwSrwSrw- TEST_DIR/683/a
+    -666 -rw-rw-rw- TEST_DIR/683/a
+    +2666 -rw-rwSrw- TEST_DIR/683/a
+     
+     Test 2 - qa_user, group-exec file falloc
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/683.out /home/nvcnvn.guest/k/fstests/results//generic/683.out.bad'  to see the entire diff)
+generic/684        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/684.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/684.out	2026-12-15 09:39:09.447155022 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/684.out.bad	2026-12-15 11:15:59.478780085 +0700
+    @@ -1,7 +1,7 @@
+     QA output created by 684
+     Test 1 - qa_user, non-exec file fpunch
+     6666 -rwSrwSrw- TEST_DIR/684/a
+    -666 -rw-rw-rw- TEST_DIR/684/a
+    +2666 -rw-rwSrw- TEST_DIR/684/a
+     
+     Test 2 - qa_user, group-exec file fpunch
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/684.out /home/nvcnvn.guest/k/fstests/results//generic/684.out.bad'  to see the entire diff)
+generic/685        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/685.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/685.out	2026-12-15 09:39:09.447155022 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/685.out.bad	2026-12-15 11:15:59.810532975 +0700
+    @@ -1,7 +1,7 @@
+     QA output created by 685
+     Test 1 - qa_user, non-exec file fzero
+     6666 -rwSrwSrw- TEST_DIR/685/a
+    -666 -rw-rw-rw- TEST_DIR/685/a
+    +2666 -rw-rwSrw- TEST_DIR/685/a
+     
+     Test 2 - qa_user, group-exec file fzero
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/685.out /home/nvcnvn.guest/k/fstests/results//generic/685.out.bad'  to see the entire diff)
+generic/686        [not run] xfs_io finsert  failed (old kernel/wrong fs?)
+generic/687        [not run] xfs_io fcollapse  failed (old kernel/wrong fs?)
+generic/688        [not run] attr namespace security not supported by this filesystem type: fuse
+generic/689        [not run] idmapped mounts not support by fuse
+generic/690        [not run] require non2 to be valid block disk
+generic/692        [not run] fsverity utility required, skipped this test
+generic/693        [not run] No encryption support for fuse
+generic/695        [not run] require non2 to be valid block disk
+generic/696  0s ...  0s
+generic/697        [not run] ACLs not supported by this filesystem type: fuse
+generic/698        [not run] idmapped mounts not support by fuse
+generic/699        [not run] idmapped mounts not support by fuse
+generic/700        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/702        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/703        [not run] require non2 to be valid block disk
+generic/704        [not run] scsi_debug module not found
+generic/706  0s ...  0s
+generic/708  0s ...  0s
+generic/709        [not run] xfs_io exchangerange  not supported on fuse
+generic/710        [not run] xfs_io exchangerange  not supported on fuse
+generic/711        [not run] xfs_io swapext  not supported on fuse
+generic/712        [not run] xfs_io exchangerange  not supported on fuse
+generic/713        [not run] xfs_io exchangerange  -s 64k -l 64k not supported on fuse
+generic/714        [not run] xfs_io exchangerange  not supported on fuse
+generic/715        [not run] xfs_io exchangerange  -s 64k -l 64k not supported on fuse
+generic/716        [not run] xfs_io exchangerange  not supported on fuse
+generic/717        [not run] xfs_io exchangerange  not supported on fuse
+generic/718        [not run] xfs_io exchangerange  not supported on fuse
+generic/719        [not run] xfs_io exchangerange  not supported on fuse
+generic/720        [not run] xfs_io exchangerange  not supported on fuse
+generic/721        [not run] xfs_io startupdate  not supported on fuse
+generic/722        [not run] xfs_io exchangerange  not supported on fuse
+generic/723        [not run] xfs_io exchangerange  not supported on fuse
+generic/724        [not run] xfs_io exchangerange  not supported on fuse
+generic/725        [not run] xfs_io exchangerange  not supported on fuse
+generic/726        [not run] xfs_io exchangerange  not supported on fuse
+generic/727        [not run] xfs_io exchangerange  not supported on fuse
+generic/728        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/729  0s ...  0s
+generic/730        [not run] require non1 to be valid block disk
+generic/731        [not run] require non1 to be valid block disk
+generic/732  1s ...  0s
+generic/734        [not run] Reflink not supported by test filesystem type: fuse
+generic/735        [not run] xfs_io finsert  failed (old kernel/wrong fs?)
+generic/736  1s ...  2s
+generic/737        [not run] fuse does not support shutdown
+generic/738        [not run] fuse does not support freezing
+generic/739        [not run] No encryption support for fuse
+generic/740        [not run] require non2 to be valid block disk
+generic/741        [not run] require non2 to be valid block disk
+generic/742        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/745        [not run] require non2 to be valid block disk
+generic/748        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/749  2s ...  1s
+generic/752        [not run] xfs_io exchangerange  not supported on fuse
+generic/755  2s ...  3s
+generic/756        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/756.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/756.out	2026-12-15 09:39:09.452154960 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/756.out.bad	2026-12-15 11:16:11.192951730 +0700
+    @@ -1,5 +1,3077 @@
+     QA output created by 756
+     test_file_handles TEST_DIR/756-dir -Md
+     test_file_handles TEST_DIR/756-dir -M
+    +open_by_handle(/mnt/test/756-dir/file000000) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/756-dir/file000001) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/756-dir/file000002) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/756-dir/file000003) returned 116 incorrectly on a linked file!
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/756.out /home/nvcnvn.guest/k/fstests/results//generic/756.out.bad'  to see the entire diff)
+generic/757        [not run] This test requires a valid $LOGWRITES_DEV
+generic/758  0s ...  0s
+generic/759  4s ...  4s
+generic/760  2s ...  3s
+generic/761  3s ...  3s
+generic/763  0s ...  0s
+generic/764        [not run] require non2 to be valid block disk
+generic/765        [not run] write atomic not supported by this block device
+generic/766        [not run] fuse does not support shutdown
+generic/767        [not run] scsi_debug module not found
+generic/768        [not run] require non2 to be valid block disk
+generic/769        [not run] require non2 to be valid block disk
+generic/770        [not run] require non2 to be valid block disk
+generic/771        [not run] require non2 to be valid block disk
+generic/775        [not run] multi-block atomic writes not supported by this filesystem
+generic/776        [not run] write atomic not supported by this block device
+generic/777        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/777.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/777.out	2026-12-15 09:39:09.452154960 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/777.out.bad	2026-12-15 11:16:25.627539342 +0700
+    @@ -1,4 +1,37 @@
+     QA output created by 777
+     test_file_handles after cycle mount
+    +open_by_handle(/mnt/test/file000000) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/file000001) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/file000002) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/file000003) returned 116 incorrectly on a linked file!
+    +open_by_handle(/mnt/test/file000004) returned 116 incorrectly on a linked file!
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/777.out /home/nvcnvn.guest/k/fstests/results//generic/777.out.bad'  to see the entire diff)
+generic/779        [not run] require non2 to be valid block disk
+generic/780        [not run] file_getattr not supported for regular files on fuse
+generic/781        [not run] require non2 to be valid block disk
+generic/782        [not run] require non2 to be valid block disk
+generic/783        [not run] fuse does not support casefold feature
+generic/784        [not run] require non2 to be valid block disk
+generic/785        [not run] require non2 to be valid block disk
+generic/786        [not run] Require fcntl setdeleg support
+generic/787        [not run] Require fcntl setdeleg support
+generic/788        [not run] fsverity utility required, skipped this test
+generic/789        [not run] require non2 to be valid block disk
+generic/790        [not run] require non2 to be valid block disk
+generic/791        [not run] require non2 to be valid block disk
+generic/792        [not run] require non2 to be valid block disk
+generic/793        [not run] this test requires a zoned block device
+generic/794        [not run] require non2 to be valid block disk
+generic/796        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/797        [not run] xfs_io fiemap  failed (old kernel/wrong fs?)
+generic/798        - output mismatch (see /home/nvcnvn.guest/k/fstests/results//generic/798.out.bad)
+    --- /home/nvcnvn.guest/k/fstests/tests/generic/798.out	2026-12-15 09:39:09.453154948 +0700
+    +++ /home/nvcnvn.guest/k/fstests/results//generic/798.out.bad	2026-12-15 11:16:27.431004031 +0700
+    @@ -1,16 +1,16 @@
+     QA output created by 798
+     === Test with 1 pages ===
+    -Cached: 1, Dirty: 1, Writeback: 0, Evicted: 0, Recently Evicted: 0
+    +Cached: 1, Dirty: 0, Writeback: 0, Evicted: 0, Recently Evicted: 0
+     Cached: 1, Dirty: 0, Writeback: 0, Evicted: 0, Recently Evicted: 0
+     === Test with 2 pages ===
+    -Cached: 2, Dirty: 2, Writeback: 0, Evicted: 0, Recently Evicted: 0
+    ...
+    (Run 'diff -u /home/nvcnvn.guest/k/fstests/tests/generic/798.out /home/nvcnvn.guest/k/fstests/results//generic/798.out.bad'  to see the entire diff)
+generic/799  0s ...  0s
+generic/801        [not run] xfs_io fwzero  failed (old kernel/wrong fs?)
+generic/802        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/805        [not run] require non2 to be valid block disk
+generic/806        [not run] attr namespace user not supported by this filesystem type: fuse
+generic/808        [not run] fsverity utility required, skipped this test
+generic/809        [not run] Reflink not supported by scratch filesystem type: fuse
+generic/810        [not run] fsverity utility required, skipped this test
+generic/811        [not run] xfs_io pwrite  -V 1 -b 4k -U failed (old kernel/wrong fs?)
+Ran: generic/001 generic/002 generic/003 generic/004 generic/005 generic/006 generic/007 generic/008 generic/009 generic/011 generic/012 generic/013 generic/014 generic/015 generic/016 generic/018 generic/020 generic/021 generic/022 generic/023 generic/024 generic/025 generic/026 generic/028 generic/029 generic/030 generic/031 generic/032 generic/033 generic/034 generic/035 generic/037 generic/039 generic/040 generic/041 generic/042 generic/050 generic/052 generic/053 generic/056 generic/057 generic/058 generic/059 generic/060 generic/061 generic/062 generic/063 generic/064 generic/065 generic/066 generic/067 generic/069 generic/070 generic/071 generic/073 generic/075 generic/076 generic/078 generic/079 generic/080 generic/081 generic/082 generic/084 generic/086 generic/087 generic/088 generic/090 generic/091 generic/092 generic/094 generic/095 generic/096 generic/097 generic/098 generic/099 generic/101 generic/103 generic/104 generic/105 generic/106 generic/107 generic/108 generic/110 generic/111 generic/112 generic/113 generic/114 generic/115 generic/116 generic/117 generic/118 generic/119 generic/120 generic/121 generic/122 generic/123 generic/124 generic/126 generic/128 generic/129 generic/130 generic/131 generic/134 generic/135 generic/136 generic/138 generic/139 generic/140 generic/141 generic/142 generic/143 generic/144 generic/145 generic/146 generic/147 generic/148 generic/149 generic/150 generic/151 generic/152 generic/153 generic/154 generic/155 generic/156 generic/157 generic/158 generic/159 generic/160 generic/161 generic/162 generic/163 generic/169 generic/171 generic/172 generic/173 generic/174 generic/177 generic/178 generic/179 generic/180 generic/181 generic/182 generic/183 generic/184 generic/185 generic/188 generic/189 generic/190 generic/191 generic/193 generic/194 generic/195 generic/196 generic/197 generic/198 generic/199 generic/200 generic/201 generic/202 generic/203 generic/205 generic/206 generic/207 generic/210 generic/211 generic/212 generic/213 generic/214 generic/215 generic/216 generic/217 generic/218 generic/219 generic/220 generic/221 generic/222 generic/223 generic/225 generic/227 generic/228 generic/229 generic/230 generic/235 generic/236 generic/237 generic/238 generic/240 generic/244 generic/245 generic/246 generic/247 generic/248 generic/249 generic/250 generic/252 generic/253 generic/254 generic/255 generic/256 generic/257 generic/258 generic/259 generic/260 generic/261 generic/262 generic/263 generic/264 generic/265 generic/266 generic/267 generic/268 generic/271 generic/272 generic/276 generic/277 generic/278 generic/279 generic/281 generic/282 generic/283 generic/284 generic/286 generic/287 generic/288 generic/289 generic/290 generic/291 generic/292 generic/293 generic/294 generic/295 generic/296 generic/301 generic/302 generic/303 generic/304 generic/305 generic/306 generic/307 generic/308 generic/309 generic/312 generic/313 generic/314 generic/315 generic/316 generic/317 generic/318 generic/319 generic/321 generic/322 generic/324 generic/325 generic/326 generic/327 generic/328 generic/329 generic/330 generic/331 generic/332 generic/335 generic/336 generic/337 generic/338 generic/341 generic/342 generic/343 generic/346 generic/347 generic/348 generic/353 generic/355 generic/356 generic/357 generic/358 generic/359 generic/360 generic/361 generic/362 generic/364 generic/366 generic/367 generic/368 generic/369 generic/370 generic/371 generic/372 generic/373 generic/374 generic/375 generic/376 generic/377 generic/378 generic/379 generic/380 generic/381 generic/382 generic/383 generic/384 generic/385 generic/386 generic/389 generic/391 generic/392 generic/393 generic/394 generic/395 generic/396 generic/397 generic/398 generic/400 generic/401 generic/402 generic/403 generic/404 generic/406 generic/407 generic/408 generic/409 generic/410 generic/411 generic/412 generic/413 generic/414 generic/417 generic/419 generic/420 generic/421 generic/422 generic/423 generic/424 generic/425 generic/426 generic/427 generic/428 generic/430 generic/431 generic/432 generic/433 generic/434 generic/436 generic/437 generic/439 generic/440 generic/441 generic/443 generic/444 generic/445 generic/446 generic/448 generic/449 generic/450 generic/451 generic/452 generic/453 generic/454 generic/456 generic/458 generic/460 generic/462 generic/463 generic/465 generic/466 generic/467 generic/468 generic/469 generic/470 generic/471 generic/472 generic/474 generic/477 generic/478 generic/479 generic/480 generic/481 generic/483 generic/484 generic/485 generic/486 generic/487 generic/488 generic/489 generic/490 generic/491 generic/492 generic/493 generic/494 generic/495 generic/496 generic/497 generic/498 generic/499 generic/501 generic/502 generic/503 generic/504 generic/505 generic/506 generic/507 generic/508 generic/509 generic/510 generic/511 generic/512 generic/513 generic/514 generic/515 generic/516 generic/517 generic/518 generic/519 generic/520 generic/523 generic/524 generic/525 generic/526 generic/527 generic/528 generic/529 generic/530 generic/531 generic/532 generic/533 generic/534 generic/535 generic/536 generic/537 generic/538 generic/539 generic/540 generic/541 generic/542 generic/543 generic/544 generic/545 generic/546 generic/547 generic/548 generic/549 generic/550 generic/552 generic/553 generic/554 generic/555 generic/556 generic/557 generic/563 generic/564 generic/565 generic/566 generic/567 generic/568 generic/569 generic/570 generic/571 generic/572 generic/573 generic/574 generic/575 generic/576 generic/577 generic/578 generic/580 generic/581 generic/582 generic/583 generic/584 generic/586 generic/587 generic/588 generic/591 generic/592 generic/593 generic/594 generic/595 generic/596 generic/597 generic/598 generic/599 generic/600 generic/601 generic/602 generic/603 generic/604 generic/605 generic/606 generic/607 generic/608 generic/609 generic/610 generic/611 generic/612 generic/613 generic/614 generic/615 generic/618 generic/620 generic/621 generic/623 generic/624 generic/625 generic/626 generic/628 generic/629 generic/630 generic/632 generic/633 generic/634 generic/635 generic/636 generic/637 generic/638 generic/639 generic/640 generic/641 generic/644 generic/645 generic/646 generic/647 generic/651 generic/652 generic/653 generic/654 generic/655 generic/657 generic/658 generic/659 generic/660 generic/661 generic/662 generic/663 generic/664 generic/665 generic/666 generic/667 generic/668 generic/669 generic/673 generic/674 generic/675 generic/676 generic/677 generic/678 generic/679 generic/680 generic/681 generic/682 generic/683 generic/684 generic/685 generic/686 generic/687 generic/688 generic/689 generic/690 generic/692 generic/693 generic/695 generic/696 generic/697 generic/698 generic/699 generic/700 generic/702 generic/703 generic/704 generic/706 generic/708 generic/709 generic/710 generic/711 generic/712 generic/713 generic/714 generic/715 generic/716 generic/717 generic/718 generic/719 generic/720 generic/721 generic/722 generic/723 generic/724 generic/725 generic/726 generic/727 generic/728 generic/729 generic/730 generic/731 generic/732 generic/734 generic/735 generic/736 generic/737 generic/738 generic/739 generic/740 generic/741 generic/742 generic/745 generic/748 generic/749 generic/752 generic/755 generic/756 generic/757 generic/758 generic/759 generic/760 generic/761 generic/763 generic/764 generic/765 generic/766 generic/767 generic/768 generic/769 generic/770 generic/771 generic/775 generic/776 generic/777 generic/779 generic/780 generic/781 generic/782 generic/783 generic/784 generic/785 generic/786 generic/787 generic/788 generic/789 generic/790 generic/791 generic/792 generic/793 generic/794 generic/796 generic/797 generic/798 generic/799 generic/801 generic/802 generic/805 generic/806 generic/808 generic/809 generic/810 generic/811
+Not run: generic/003 generic/009 generic/012 generic/015 generic/016 generic/018 generic/020 generic/021 generic/022 generic/024 generic/025 generic/026 generic/031 generic/032 generic/034 generic/037 generic/039 generic/040 generic/041 generic/042 generic/050 generic/052 generic/053 generic/056 generic/057 generic/058 generic/059 generic/060 generic/061 generic/062 generic/063 generic/064 generic/065 generic/066 generic/067 generic/070 generic/073 generic/076 generic/078 generic/079 generic/081 generic/082 generic/090 generic/092 generic/094 generic/096 generic/097 generic/099 generic/101 generic/103 generic/104 generic/105 generic/106 generic/107 generic/108 generic/110 generic/111 generic/114 generic/115 generic/116 generic/117 generic/118 generic/119 generic/121 generic/122 generic/134 generic/136 generic/138 generic/139 generic/140 generic/142 generic/143 generic/144 generic/145 generic/146 generic/147 generic/148 generic/149 generic/150 generic/151 generic/152 generic/153 generic/154 generic/155 generic/156 generic/157 generic/158 generic/159 generic/160 generic/161 generic/162 generic/163 generic/171 generic/172 generic/173 generic/174 generic/177 generic/178 generic/179 generic/180 generic/181 generic/182 generic/183 generic/185 generic/188 generic/189 generic/190 generic/191 generic/194 generic/195 generic/196 generic/197 generic/199 generic/200 generic/201 generic/202 generic/203 generic/205 generic/206 generic/211 generic/216 generic/217 generic/218 generic/219 generic/220 generic/222 generic/223 generic/225 generic/227 generic/229 generic/230 generic/235 generic/237 generic/238 generic/240 generic/244 generic/250 generic/252 generic/253 generic/254 generic/255 generic/256 generic/259 generic/260 generic/261 generic/262 generic/264 generic/265 generic/266 generic/267 generic/268 generic/271 generic/272 generic/276 generic/277 generic/278 generic/279 generic/281 generic/282 generic/283 generic/284 generic/287 generic/288 generic/289 generic/290 generic/291 generic/292 generic/293 generic/295 generic/296 generic/301 generic/302 generic/303 generic/304 generic/305 generic/307 generic/312 generic/316 generic/318 generic/319 generic/321 generic/322 generic/324 generic/325 generic/326 generic/327 generic/328 generic/329 generic/330 generic/331 generic/332 generic/335 generic/336 generic/337 generic/338 generic/341 generic/342 generic/343 generic/347 generic/348 generic/353 generic/356 generic/357 generic/358 generic/359 generic/361 generic/366 generic/367 generic/368 generic/369 generic/370 generic/371 generic/372 generic/373 generic/374 generic/375 generic/376 generic/377 generic/379 generic/380 generic/381 generic/382 generic/383 generic/384 generic/385 generic/386 generic/389 generic/392 generic/395 generic/396 generic/397 generic/398 generic/400 generic/402 generic/403 generic/404 generic/407 generic/408 generic/409 generic/410 generic/411 generic/413 generic/414 generic/417 generic/419 generic/421 generic/424 generic/425 generic/427 generic/440 generic/441 generic/444 generic/449 generic/450 generic/453 generic/454 generic/456 generic/458 generic/462 generic/463 generic/466 generic/468 generic/470 generic/472 generic/474 generic/479 generic/480 generic/481 generic/483 generic/484 generic/485 generic/486 generic/487 generic/488 generic/489 generic/491 generic/492 generic/493 generic/494 generic/495 generic/496 generic/497 generic/498 generic/499 generic/501 generic/502 generic/503 generic/505 generic/506 generic/507 generic/508 generic/509 generic/510 generic/511 generic/512 generic/513 generic/514 generic/515 generic/516 generic/517 generic/518 generic/520 generic/523 generic/525 generic/526 generic/527 generic/529 generic/530 generic/533 generic/534 generic/535 generic/536 generic/537 generic/538 generic/540 generic/541 generic/542 generic/543 generic/544 generic/545 generic/546 generic/547 generic/548 generic/549 generic/550 generic/552 generic/553 generic/554 generic/555 generic/556 generic/557 generic/563 generic/566 generic/569 generic/570 generic/572 generic/573 generic/574 generic/575 generic/576 generic/577 generic/578 generic/580 generic/581 generic/582 generic/583 generic/584 generic/587 generic/588 generic/592 generic/593 generic/594 generic/595 generic/596 generic/599 generic/600 generic/601 generic/602 generic/603 generic/605 generic/606 generic/607 generic/608 generic/611 generic/612 generic/613 generic/614 generic/618 generic/620 generic/621 generic/623 generic/624 generic/625 generic/626 generic/628 generic/629 generic/630 generic/633 generic/635 generic/636 generic/640 generic/641 generic/644 generic/645 generic/646 generic/651 generic/652 generic/653 generic/654 generic/655 generic/657 generic/658 generic/659 generic/660 generic/661 generic/662 generic/663 generic/664 generic/665 generic/666 generic/667 generic/668 generic/669 generic/673 generic/674 generic/675 generic/677 generic/679 generic/681 generic/682 generic/686 generic/687 generic/688 generic/689 generic/690 generic/692 generic/693 generic/695 generic/697 generic/698 generic/699 generic/700 generic/702 generic/703 generic/704 generic/709 generic/710 generic/711 generic/712 generic/713 generic/714 generic/715 generic/716 generic/717 generic/718 generic/719 generic/720 generic/721 generic/722 generic/723 generic/724 generic/725 generic/726 generic/727 generic/728 generic/730 generic/731 generic/734 generic/735 generic/737 generic/738 generic/739 generic/740 generic/741 generic/742 generic/745 generic/748 generic/752 generic/757 generic/764 generic/765 generic/766 generic/767 generic/768 generic/769 generic/770 generic/771 generic/775 generic/776 generic/779 generic/780 generic/781 generic/782 generic/783 generic/784 generic/785 generic/786 generic/787 generic/788 generic/789 generic/790 generic/791 generic/792 generic/793 generic/794 generic/796 generic/797 generic/801 generic/802 generic/805 generic/806 generic/808 generic/809 generic/810 generic/811
+Failures: generic/120 generic/184 generic/193 generic/263 generic/294 generic/306 generic/317 generic/355 generic/362 generic/426 generic/434 generic/452 generic/467 generic/477 generic/597 generic/634 generic/683 generic/684 generic/685 generic/756 generic/777 generic/798
+Failed 22 of 652 tests
+

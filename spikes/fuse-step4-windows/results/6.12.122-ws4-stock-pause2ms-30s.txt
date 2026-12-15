@@ -1,0 +1,55 @@
+6.12.122-ws4 fuse from stock: srcversion FECA349DF67A494A17CBC1A
+kernel 6.12.122-ws4, libfuse fuse-3.18.3
+== none
+other writes 13037, local none 0, preads 1118531 (stale 0), mmap reads 0 (stale 0)
+== readers
+stale pread: offset 43656 has 0x1, expected 0x8
+stale pread: offset 37456 has 0x18, expected 0x22
+stale pread: offset 53072 has 0x3f, expected 0x47
+stale pread: offset 56776 has 0xa1, expected 0xa9
+stale pread: offset 33968 has 0xa2, expected 0xaa
+stale pread: offset 57296 has 0x114, expected 0x122
+stale pread: offset 37344 has 0x11c, expected 0x125
+stale pread: offset 31480 has 0x11c, expected 0x126
+stale pread: offset 44120 has 0x182, expected 0x19f
+stale pread: offset 53456 has 0x1d9, expected 0x1e4
+other writes 14382, local none 0, preads 3280698 (stale 320), mmap reads 0 (stale 0)
+== write
+stale pread: offset 60376 has 0x5, expected 0x6
+stale pread: offset 26136 has 0x1, expected 0x7
+stale pread: offset 24224 has 0x1, expected 0x7
+stale pread: offset 24736 has 0x3, expected 0x7
+stale pread: offset 46528 has 0x8, expected 0xa
+stale pread: offset 45880 has 0x8, expected 0xa
+stale pread: offset 50760 has 0x1, expected 0xa
+stale pread: offset 35544 has 0x1, expected 0xb
+stale pread: offset 43448 has 0x8, expected 0xb
+stale pread: offset 55088 has 0x6, expected 0xc
+other writes 14364, local write 1131194, preads 888307 (stale 14554), mmap reads 0 (stale 0)
+== extend
+stale pread: offset 13904 has 0x2, expected 0x4
+stale pread: offset 20120 has 0x1, expected 0x4
+stale pread: offset 13432 has 0x2, expected 0x4
+stale pread: offset 12776 has 0x2, expected 0x4
+stale pread: offset 13376 has 0x2, expected 0x4
+stale pread: offset 14640 has 0x2, expected 0x4
+stale pread: offset 15240 has 0x2, expected 0x4
+stale pread: offset 15392 has 0x2, expected 0x4
+stale pread: offset 61672 has 0x1, expected 0x5
+stale pread: offset 61424 has 0x1, expected 0x5
+other writes 13993, local extend 1117412, preads 1012486 (stale 39115), mmap reads 0 (stale 0)
+== dwrite
+stale pread: offset 15248 has 0x2, expected 0x4
+stale pread: offset 54152 has 0x1, expected 0x6
+stale pread: offset 58232 has 0x1, expected 0x6
+stale pread: offset 58488 has 0x1, expected 0x6
+stale pread: offset 64104 has 0x6, expected 0x9
+stale pread: offset 45880 has 0x8, expected 0xa
+stale pread: offset 50760 has 0x1, expected 0xa
+stale pread: offset 46976 has 0x8, expected 0xa
+stale pread: offset 28672 has 0x7, expected 0xd
+stale pread: offset 28672 has 0x7, expected 0xd
+other writes 14241, local dwrite 1141242, preads 905145 (stale 15062), mmap reads 0 (stale 0)
+== dread
+other writes 14004, local dread 1123637, preads 1002765 (stale 0), mmap reads 0 (stale 0)
+== result: STALE reads

@@ -1,0 +1,70 @@
+From c094bf23b0ddf6a0e6e50347753f5094af43aa6b Mon Sep 17 00:00:00 2001
+From: YOUR NAME <you@example.org>
+Date: Tue, 15 Dec 2026 12:36:18 +0700
+Subject: [PATCH 2/2] fuse: drop an append's range when it used an expired size
+
+In write-through mode an O_APPEND write takes its offset from i_size
+(generic_write_checks()), copies the data into the page cache at that
+offset and sends the WRITE.  Once the attributes have expired, i_size is
+a guess: if another client extended the file, a server that appends at
+its own end (a network filesystem, or libfuse's passthrough, whose
+backing file is opened with O_APPEND) stores the data there.  The page
+cache then holds the appended bytes where the file has other data, and
+serves them, to mapped readers in particular, until an attribute change
+drops it.
+
+Once the WRITE has completed, drop its range if it was an append and
+the attributes had expired, as is already done when one of its folios
+left the page cache.  Readers cannot see the folios before that:
+fuse_perform_write() raises i_size only after the last WRITE, so the
+range lies past EOF while it is cached.  With attributes still valid the
+server vouches for i_size, and appends keep their cache.
+
+The test is the attribute expiry (fi->i_time), not STATX_SIZE in
+fi->inval_mask: every write sets that bit (fuse_write_update_attr()), so
+it would drop the range of every append, which cost 27% of 256-byte
+appends in our measurements.  Expiry is read after the WRITE, not when
+the offset was taken; FUSE_I_SIZE_UNSTABLE, set by fuse_perform_write()
+before the first WRITE, keeps replies from renewing it in between, so
+only a reply applied between generic_write_checks() and that set_bit()
+can make the drop be skipped.
+
+This builds on "fuse: drop stale page cache refilled during a
+write-through write", whose condition it extends.
+
+Written and tested with Claude Opus 5.5 (Anthropic).
+
+Fixes: b6aeadeda22a ("[PATCH] FUSE - file operations")
+---
+
+Notes:
+    The expiry test is open-coded, as in fuse_update_get_attr() and
+    fuse_permission(); a helper for the three belongs in a cleanup, not in
+    a fix.
+
+ fs/fuse/file.c | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/fs/fuse/file.c b/fs/fuse/file.c
+index cee2c56..ce817ea 100644
+--- a/fs/fuse/file.c
++++ b/fs/fuse/file.c
+@@ -1214,9 +1214,13 @@ static ssize_t fuse_send_write_pages(struct fuse_io_args *ia,
+ 	 * fuse_fill_write_pages() left the uptodate pages unlocked.  If one
+ 	 * was invalidated before the server had the new data, a read may have
+ 	 * cached the old data in its place: invalidate the range again, as
+-	 * after a direct write.
++	 * after a direct write.  An append took its offset from i_size, which
++	 * the server no longer vouches for once the attributes expired: the
++	 * server may have stored it at its own end, elsewhere in the file.
+ 	 */
+-	if (dropped)
++	if (dropped || ((iocb->ki_flags & IOCB_APPEND) &&
++			time_before64(get_fuse_inode(inode)->i_time,
++				      get_jiffies_64())))
+ 		invalidate_inode_pages2_range(inode->i_mapping, first, last);
+ 
+ 	return err;
+-- 
+2.54.0 (Apple Git-157)
+

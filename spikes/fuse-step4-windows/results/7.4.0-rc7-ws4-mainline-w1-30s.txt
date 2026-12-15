@@ -1,0 +1,28 @@
+7.4.0-rc7-ws4 fuse from /home/nvcnvn.guest/k/ko/mainline-w1/fuse.ko: srcversion 92BA80E6D8D7B76543AF6B8
+kernel 7.4.0-rc7-ws4, libfuse fuse-3.18.3
+== none
+other writes 19176152, local none 0, preads 463178 (stale 0), mmap reads 0 (stale 0)
+== readers
+stale pread: offset 40128 has 0xcc73, expected 0xcc81
+stale pread: offset 5368 has 0xeb3d, expected 0xeb45
+stale pread: offset 25560 has 0x15fbe, expected 0x15fcb
+stale pread: offset 29808 has 0x23f2b, expected 0x23f41
+stale pread: offset 56176 has 0x360ba, expected 0x360c7
+stale pread: offset 26000 has 0x383ec, expected 0x383f3
+stale pread: offset 15520 has 0x3ebdb, expected 0x3ebee
+stale pread: offset 52432 has 0x4ae50, expected 0x4ae5b
+stale pread: offset 47816 has 0x5ee44, expected 0x5ee47
+stale pread: offset 47072 has 0x6de00, expected 0x6de09
+other writes 18073206, local none 0, preads 843038 (stale 318), mmap reads 0 (stale 0)
+== write
+other writes 18177194, local write 907980, preads 444850 (stale 0), mmap reads 0 (stale 0)
+== extend
+stale pread: offset 28896 has 0xdb96f2, expected 0xdb96fb
+other writes 17099168, local extend 855301, preads 420687 (stale 1), mmap reads 0 (stale 0)
+== dwrite
+other writes 18044823, local dwrite 914427, preads 449804 (stale 0), mmap reads 0 (stale 0)
+== dread
+other writes 18757224, local dread 944426, preads 462118 (stale 0), mmap reads 0 (stale 0)
+== append
+other appends 31940439, local appends 722078, preads 199764 (stale 0), mmap reads 516469 (stale 0)
+== result: STALE reads

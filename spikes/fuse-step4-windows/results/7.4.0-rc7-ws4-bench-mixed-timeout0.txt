@@ -1,0 +1,9 @@
+stock run1: write 23330 IOPS, read 37819 IOPS, read p50/p99 83/346 us, write p50/p99 38/123 us
+mainline-w1 run1: write 24198 IOPS, read 25090 IOPS, read p50/p99 144/391 us, write p50/p99 38/92 us
+mainline-w1t run1: write 24208 IOPS, read 25020 IOPS, read p50/p99 144/391 us, write p50/p99 38/92 us
+stock run2: write 23304 IOPS, read 37690 IOPS, read p50/p99 83/346 us, write p50/p99 38/123 us
+mainline-w1 run2: write 24109 IOPS, read 24787 IOPS, read p50/p99 146/399 us, write p50/p99 38/93 us
+mainline-w1t run2: write 24196 IOPS, read 25058 IOPS, read p50/p99 144/395 us, write p50/p99 38/92 us
+stock run3: write 23147 IOPS, read 37514 IOPS, read p50/p99 83/354 us, write p50/p99 38/124 us
+mainline-w1 run3: write 24207 IOPS, read 25027 IOPS, read p50/p99 146/395 us, write p50/p99 38/92 us
+mainline-w1t run3: write 23616 IOPS, read 24440 IOPS, read p50/p99 148/408 us, write p50/p99 39/96 us

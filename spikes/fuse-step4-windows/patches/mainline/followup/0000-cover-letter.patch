@@ -1,0 +1,161 @@
+From f4b36b989f141ba19a4e5a7aaff8bab58424a360 Mon Sep 17 00:00:00 2001
+From: YOUR NAME <you@example.org>
+Date: Tue, 15 Dec 2026 14:10:07 +0700
+Subject: [PATCH 0/2] fuse: two more ways a cached read misses another client's change
+
+These two patches follow "fuse: drop stale page cache refilled during a
+write-through write" and apply on top of it (patch 2 extends its
+condition; patch 1 needs it, see its changelog).  Both are about a FUSE
+server whose files other clients change, which asks the kernel to
+revalidate before each cached read: an attribute timeout of 0 and
+auto_inval_data, so a changed mtime drops the page cache.
+
+1/2: the kernel discards an attribute reply that may predate a local
+change (fi->attr_version moved, or FUSE_I_SIZE_UNSTABLE), and with it
+the mtime comparison.  A cached or direct write to the file completing
+during the fetch, a write past EOF or truncate in flight, or another
+reader's reply applied first is enough, and the read then serves data
+the server had replaced before the read began.  The patch drops the page
+cache when a discarded reply with no attribute timeout shows a size or
+mtime other than the inode's, applying none of its values.
+
+2/2: an O_APPEND write takes its offset from i_size and caches its bytes
+there; a server that appends at its own end (another client extended the
+file) stores them elsewhere, and the cache serves them where the file has
+other data, to mapped readers until something drops it.  The patch drops
+the append's range after its WRITE when the attributes had expired.
+
+Testing
+
+Reproducer (fuse-ws4.c, linked below): libfuse 3.18.3's
+example/passthrough, which answers with attr_timeout=0 and opens the
+backing file with the caller's flags, changed in one line (the backing
+file is opened without O_DIRECT, whose alignment libfuse's read buffer
+lacks) and, for the runs below, made to answer every GETATTR of a
+regular file with a new mtime, as a server tracking other clients does.
+Another client is a thread writing the backing file directly and then
+setting a new mtime.  Readers use a cached handle opened at the start; a
+read is stale when it returns data older than a write that returned
+before the read began, or appended bytes the backing file does not hold
+at that offset.  arm64 VM, 8 vCPUs, one 30 s run per case.
+
+Stale reads / reads; "+2 patches" is the kernel with the write-through
+fix and this series:
+
+  case (local activity)           v7.4-rc7          +2 patches
+  none (control)                  0 / 477k          0 / 457k
+  4 readers, no writer            12k / 1.25M       0 / 691k
+  cached write                    108k / 507k       0 / 378k
+  write past EOF                  766k / 861k       0 / 373k
+  direct writes                   103k / 504k       0 / 380k
+  direct reads (control)          0 / 397k          0 / 429k
+  O_APPEND, read()                5881 / 2.81M      0 / 213k
+  O_APPEND, mapping               6.85M / 12.62M    0 / 292k
+
+  case (local activity)           v6.12.122         +2 patches
+  none (control)                  0 / 536k          0 / 533k
+  4 readers, no writer            12k / 1.23M       0 / 905k
+  cached write                    216k / 566k       0 / 463k
+  write past EOF                  738k / 823k       0 / 475k
+  direct writes                   202k / 579k       0 / 473k
+  direct reads (control)          0 / 476k          0 / 476k
+  O_APPEND, read()                8428 / 2.95M      0 / 1.65M
+  O_APPEND, mapping               4.26M / 18.17M    0 / 222k
+
+The write-through fix alone leaves every case but the two controls
+stale; its runs are in the raw results.
+
+With passthrough's own mtime (the backing file's), v7.4-rc7 gives the
+same picture, except that four readers keep about 300 stale reads in
+830k: two replies then carry the same mtime, and a reader whose reply is
+discarded finds the mtime another reader has just applied, before that
+reader's thread has dropped the pages.  On v6.12.122 the backing file's
+mtime is too coarse for the stand-in (no multigrain timestamps): even
+the control reads stale, so the 6.12 numbers above rest on the new-mtime
+runs alone.
+
+fstests, quick group, FSTYP=fuse with passthrough_ll, v7.4-rc7: the same
+22 failures of 652 with and without the series.  passthrough_ll's default
+attribute timeout is 1 s, so these runs never take patch 1's new branch.
+
+Cost (fio on passthrough_ll, one job of 4 KiB random writes and four of
+4 KiB random reads of one 64 MiB file, 20 s, 3 interleaved runs, medians;
+appends: dd of 256-byte O_APPEND records beside four random readers, 5
+runs):
+
+                                  write IOPS  read IOPS  read p50
+  timeout=1 (default)  stock      23290       39986      79 us
+                       +1/2       22847       39297      79 us
+  timeout=0            stock      23304       37690      83 us
+                       +1/2       24196       25020      144 us
+
+                                  appends/s   read IOPS
+  timeout=1            stock      24992       65832
+                       +2/2       24309       59161
+
+(stock's own read IOPS in the append runs ranged from 55840 to 69259.)
+
+With timeout=0, patch 1 costs a third of the reads under this load: it
+drops the cache whenever a reply crosses a local write, which stock
+skipped by discarding the reply.  That is a cost to every existing user
+of a zero timeout with auto_inval_data and a local writer, and it is
+what that setting asks for.  Without the timeout condition the same drop
+cost 36% of reads on the default timeout too (four times as many cache
+drops), and without the expiry condition patch 2 cost 27% of the
+appends: hence both conditions.
+
+Why not:
+
+- Leaving it to the server, with FUSE_NOTIFY_INVAL_INODE or by opening
+  with FOPEN_DIRECT_IO: an open handle keeps the cache mode it was
+  opened with, and a page drop the server sends runs in the writer of
+  the notification and waits for each locked folio, while the kernel
+  holds folios locked across READs and write-through WRITEs that the
+  same server must answer.  A server answering from one loop then waits
+  on itself; we hit exactly that.  The zero timeout is the existing way
+  for a server to ask for revalidation in the reader's own context; the
+  series makes the kernel keep that promise when it discards a reply.
+- Applying the larger of the discarded size and i_size: a truncate that
+  completed during the fetch would come back.
+- Fetching the attributes again when a reply was discarded: under a
+  steady writer the next reply is discarded too.
+- Fetching the attributes before each append: a round trip per append,
+  and another client can still append in between.
+- Sending appends through the direct path: drops the cache before and
+  after every append.
+
+Not covered:
+
+- A discarded reply's size is not applied, so a read in that window can
+  stop at the old EOF.  From reading the code; not measured.
+- Patch 2 reads i_time after the WRITE.  A reply applied between
+  generic_write_checks() and fuse_perform_write()'s
+  set_bit(FUSE_I_SIZE_UNSTABLE), another reader's or the SETATTR that
+  clears setuid bits, renews the attributes after the offset was taken,
+  and with a non-zero timeout the drop is then skipped.  Later replies
+  are discarded while the bit is set.
+
+Not tested: fstests with -o timeout=0, x86 (arm64 only), lockdep.
+
+Tools: Claude (Anthropic) read fs/fuse, wrote the patches, changelogs and
+reproducer, and built and tested v7.4-rc7 and v6.12.122 in an arm64 VM.
+YOUR NAME: say what you checked or changed yourself.
+
+The reproducer and raw results:
+https://github.com/nvcnvn/rock-solid/tree/main/spikes/fuse-step4-windows
+
+YOUR NAME (2):
+  fuse: drop stale page cache when a zero-timeout attribute reply is
+    discarded
+  fuse: drop an append's range when it used an expired size
+
+ fs/fuse/file.c  |  8 ++++++--
+ fs/fuse/inode.c | 23 +++++++++++++++++++++++
+ 2 files changed, 29 insertions(+), 2 deletions(-)
+
+
+base-commit: 0c2bc7e77f8a46125d6da37a048612fe7dd4be24
+prerequisite-patch-id: 7ef9a4cad317af5bfa62e271df444f2ec48a5dcb
+-- 
+2.54.0 (Apple Git-157)
+

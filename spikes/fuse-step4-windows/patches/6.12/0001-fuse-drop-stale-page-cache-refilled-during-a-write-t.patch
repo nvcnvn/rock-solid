@@ -1,0 +1,78 @@
+From f42e4e3cfca65751cce0e91831bdbd8ac5094566 Mon Sep 17 00:00:00 2001
+From: YOUR NAME <you@example.org>
+Date: Mon, 14 Dec 2026 22:06:48 +0700
+Subject: [PATCH 6.12.y] fuse: drop stale page cache refilled during a
+ write-through write
+
+commit xxxxxxxxxxxx upstream.
+
+In write-through mode fuse_fill_write_pages() unlocks every uptodate
+folio before fuse_send_write_pages() sends the WRITE (commit 4f06dd92b5d0
+("fuse: fix write deadlock")).  If the folio is invalidated in that
+window, by an open answered without FOPEN_KEEP_CACHE or by an
+auto_inval_data mtime change, invalidate_inode_pages2() removes it even
+though the writer holds a reference.  A concurrent read then fetches the
+old data from the server, which does not have the WRITE yet, and caches
+it as uptodate.  It stays cached after write() returns, so later reads,
+through read() or a mapping, return data older than a completed write.
+
+Once the WRITE has completed, invalidate its range again if any of its
+folios left the page cache meanwhile, as generic_file_direct_write() and
+fuse_direct_write_iter() do for read-ahead that raced with a write.  The
+common path costs one comparison per folio, and readers never wait for
+writers.
+
+Written and tested with Claude Opus 5.5 (Anthropic).
+
+Reported-by: guangming.zhao <giveme.gulu@gmail.com>
+Closes: https://lore.kernel.org/all/20251009110623.3115511-1-giveme.gulu@gmail.com/
+Fixes: 4f06dd92b5d0 ("fuse: fix write deadlock")
+Cc: stable@vger.kernel.org
+[ 6.12's fuse_send_write_pages() works on pages, not folios, and
+  consumes count in its loop, so the range is computed before it. ]
+---
+ fs/fuse/file.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/fs/fuse/file.c b/fs/fuse/file.c
+index 6eaa85819..cee2c564d 100644
+--- a/fs/fuse/file.c
++++ b/fs/fuse/file.c
+@@ -1166,8 +1166,11 @@ static ssize_t fuse_send_write_pages(struct fuse_io_args *ia,
+ 	struct file *file = iocb->ki_filp;
+ 	struct fuse_file *ff = file->private_data;
+ 	struct fuse_mount *fm = ff->fm;
++	pgoff_t first = pos >> PAGE_SHIFT;
++	pgoff_t last = (pos + count - 1) >> PAGE_SHIFT;
+ 	unsigned int offset, i;
+ 	bool short_write;
++	bool dropped = false;
+ 	int err;
+ 
+ 	for (i = 0; i < ap->num_pages; i++)
+@@ -1200,11 +1203,22 @@ static ssize_t fuse_send_write_pages(struct fuse_io_args *ia,
+ 			}
+ 			offset = 0;
+ 		}
++		if (READ_ONCE(page->mapping) != inode->i_mapping)
++			dropped = true;
+ 		if (ia->write.page_locked && (i == ap->num_pages - 1))
+ 			unlock_page(page);
+ 		put_page(page);
+ 	}
+ 
++	/*
++	 * fuse_fill_write_pages() left the uptodate pages unlocked.  If one
++	 * was invalidated before the server had the new data, a read may have
++	 * cached the old data in its place: invalidate the range again, as
++	 * after a direct write.
++	 */
++	if (dropped)
++		invalidate_inode_pages2_range(inode->i_mapping, first, last);
++
+ 	return err;
+ }
+ 
+-- 
+2.53.0
+
