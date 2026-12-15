@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"strconv"
 	"strings"
@@ -179,4 +180,21 @@ func BenchmarkChunkHash(b *testing.B) {
 		sink += c.Hash()
 	}
 	_ = sink
+}
+
+// The draw moved from internal/csi keeps every ID an install already claimed: the same bytes hashed
+// the same way, so an upgrade re-keys no mount.
+func TestClientNodeMatchesTheCSIDraw(t *testing.T) {
+	old := func(name string, volume uint32) uint32 {
+		h := fnv.New64a()
+		_, _ = fmt.Fprintf(h, "%s/%d", name, volume)
+		return 1<<24 + uint32(h.Sum64()%(1<<31-1<<24))
+	}
+	for _, name := range []string{"", "worker-1", "lima-rs-rdma2", "ip-10-0-0-1.ec2.internal", "节点/x", "a%db"} {
+		for _, v := range []uint32{1, 2, 9, 1000, 1<<32 - 1} {
+			if got, want := ClientNode(name, v), old(name, v); got != want {
+				t.Fatalf("ClientNode(%q, %d) = %d, the CSI draw gave %d", name, v, got, want)
+			}
+		}
+	}
 }

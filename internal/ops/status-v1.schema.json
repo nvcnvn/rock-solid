@@ -941,6 +941,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "kube_node": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
           "latency_p99_us": {
             "minimum": 0,
             "type": "integer"
@@ -1997,6 +2001,10 @@
           },
           "pool_free_known": {
             "type": "boolean"
+          },
+          "pv": {
+            "type": "string",
+            "x-rock-solid-name": true
           },
           "size_bytes": {
             "minimum": 0,

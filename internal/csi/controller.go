@@ -291,7 +291,7 @@ func (c *Controller) ControllerPublishVolume(ctx context.Context, req *csi.Contr
 
 // clientOwner is the client node ID node's mount of volume draws, and its owner's name.
 func clientOwner(node string, volume uint32) (uint32, []byte) {
-	return ClientNode(node, volume), fmt.Appendf(nil, "%s/%d", node, volume)
+	return core.ClientNode(node, volume), fmt.Appendf(nil, "%s/%d", node, volume)
 }
 
 // ControllerUnpublishVolume releases the client node ID the publish claimed, if the node's mount

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io"
 	"log"
 	"net"
@@ -17,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 // MountRequest asks the node's daemon to mount a volume at a path, or, with Volume 0, to unmount
@@ -72,20 +73,6 @@ const maxAgain = time.Minute
 
 // stopWait is how long an unstage waits for a daemon's exit on SIGTERM before it kills it.
 const stopWait = 10 * time.Second
-
-// The node IDs children draw from: past any storage node's, below the command line's.
-const (
-	firstClientNode = 1 << 24
-	clientNodes     = 1<<31 - firstClientNode
-)
-
-// ClientNode is the node ID of node name's mount of volume, the same at every mount so a later
-// daemon can resume its session.
-func ClientNode(name string, volume uint32) uint32 {
-	h := fnv.New64a()
-	_, _ = fmt.Fprintf(h, "%s/%d", name, volume)
-	return firstClientNode + uint32(h.Sum64()%clientNodes)
-}
 
 // ServeHTTP answers POST /mount with a MountRequest: 204 once the mount serves, 409 if its path
 // holds another volume's mount, 503 if the daemon did not mount it in time, 500 if it could not.
@@ -159,7 +146,7 @@ func (m *Mounter) start(volume uint32, path string, served bool, again time.Dura
 	if m.children == nil {
 		m.children = map[string]*child{}
 	}
-	c := &child{volume: volume, cmd: m.Command(ClientNode(m.NodeName, volume), volume, path), done: make(chan struct{}), served: served, again: again, started: time.Now()}
+	c := &child{volume: volume, cmd: m.Command(core.ClientNode(m.NodeName, volume), volume, path), done: make(chan struct{}), served: served, again: again, started: time.Now()}
 	if err := startDaemon(c.cmd); err != nil {
 		return nil, err
 	}

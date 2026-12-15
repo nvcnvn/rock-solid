@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -137,11 +138,11 @@ func TestMounterOneDaemonPerStagedVolume(t *testing.T) {
 // A node's mount of a volume keeps its node ID across restarts, and other nodes and volumes draw
 // others, past every storage node's ID and below the command line's.
 func TestClientNodeIsStable(t *testing.T) {
-	a := ClientNode("worker-1", 7)
-	if a != ClientNode("worker-1", 7) || a == ClientNode("worker-2", 7) || a == ClientNode("worker-1", 8) {
-		t.Fatalf("node IDs %d %d %d %d", a, ClientNode("worker-1", 7), ClientNode("worker-2", 7), ClientNode("worker-1", 8))
+	a := core.ClientNode("worker-1", 7)
+	if a != core.ClientNode("worker-1", 7) || a == core.ClientNode("worker-2", 7) || a == core.ClientNode("worker-1", 8) {
+		t.Fatalf("node IDs %d %d %d %d", a, core.ClientNode("worker-1", 7), core.ClientNode("worker-2", 7), core.ClientNode("worker-1", 8))
 	}
-	if a < firstClientNode || a >= 1<<31 {
+	if a < core.FirstClientNode || a >= 1<<31 {
 		t.Fatalf("node ID %d is outside the client range", a)
 	}
 }

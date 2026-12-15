@@ -22,6 +22,7 @@ function h(tag, attrs, ...kids) {
   return e;
 }
 const nodeName = (id) => "node-" + id;
+const mountNode = (m) => m.node >= 1 << 24 && m.kube_node ? m.kube_node : mountNode(m);
 const learn = (post, anchor, text) => h("a", { class: "learn", href: LEARN + "blogs/" + post + "#" + anchor, target: "_blank", rel: "noreferrer" }, "Learn: " + text);
 const bytes = (b) => { const u = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]; let i = 0; while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; } return (i ? b.toFixed(1) : b) + " " + u[i]; };
 const plural = (k, what) => k + " " + what + (k === 1 ? "" : "s");
@@ -122,7 +123,7 @@ function tiles(st) {
       text: (g.control_plane ? "control plane" : "group " + g.group) + ": " + groupState(g)[1] + ", " + g.up + " of " + g.voters.length + " voters up" })),
       learn("08-the-metastore.md", "multi-raft-many-small-groups", "metadata groups"), "#groups"),
     tile("Mounts", count(st.mounts, mountState), st.mounts.filter((m) => m.health > 0).map((m) => ({ cls: mountState(m)[0], cmd: "rock-solid explain mount " + (m.pod || m.volume),
-      text: (m.pod || m.name || m.path) + " on " + nodeName(m.node) + ": " + m.state + (m.why ? " (" + m.why + ")" : "") })), learn("03b-leases-failure-detection-and-fencing.md", "6-fencing-client-sessions", "fencing client sessions"), "#volumes"),
+      text: (m.pod || m.name || m.path) + " on " + mountNode(m) + ": " + m.state + (m.why ? " (" + m.why + ")" : "") })), learn("03b-leases-failure-detection-and-fencing.md", "6-fencing-client-sessions", "fencing client sessions"), "#volumes"),
     tile("Volumes", count(st.volumes, (vl) => ["s" + vl.state, vl.state_name]), st.volumes.filter((vl) => vl.state > 0).map((vl) => ({ cls: "s" + vl.state, cmd: vl.mounts ? "rock-solid explain volume " + (vl.claim || vl.volume) : vl.pool ? "rock-solid explain pool " + vl.pool : "rock-solid status",
       text: (vl.claim || "volume " + vl.volume) + ": " + vl.concerns.join("; ") })), null, "#volumes"));
 }
@@ -264,7 +265,7 @@ function pgScreen(x) {
     wd.log_full ? h("span", { class: "s3 fg" }, ": its log is full with " + wd.persisting_missing_lists + " missing lists to persist, so it answers no peering request until room frees") : ": has not answered"));
   const noAddr = x.primary_has_no_address_for || [];
   const serves = h("section", {}, h("h2", {}, "Serves"), x.mounts && x.mounts.length ? h("ul", { class: "plain" }, x.mounts.map((m) =>
-    h("li", {}, explainLink("rock-solid explain mount " + (m.pod || m.volume), m.pod || m.name || "volume " + m.volume), " — volume " + (m.name || m.volume) + " on " + nodeName(m.node) + ", " + m.state)))
+    h("li", {}, explainLink("rock-solid explain mount " + (m.pod || m.volume), m.pod || m.name || "volume " + m.volume), " — volume " + (m.name || m.volume) + " on " + mountNode(m) + ", " + m.state)))
     : h("div", { class: "none" }, "No mount names pool " + p.pool + ": its volumes are not mounted, or their nodes run a release before mounts name their pool. Every volume of pool " + p.pool + " keeps some of its chunks here."));
   return [title(cls, "PG " + p.pool + "." + p.pg, state + ": " + (p.known ? p.clean + " of " + p.replicas + " copies clean" : "copies unknown") + ", " + p.state + (p.recovering ? ", recovering" : ""),
       learn("02-chunks-and-placement.md", "placement-groups-hash-chunks-into-buckets", "placement groups")),
@@ -490,12 +491,12 @@ function volumesScreen(st) {
     h("td", { class: "s" + vl.state }, h("b", { class: "fg" }, vl.state_name), vl.concerns.map((w) => h("div", { class: "none" }, w))),
     h("td", {}, vl.size_bytes ? bytes(vl.size_bytes) : h("span", { class: "none" }, "unknown")),
     h("td", {}, vl.pool_free_known ? bytes(vl.pool_free_bytes) : h("span", { class: "none" }, "unknown")),
-    h("td", {}, vl.mounts ? mounts(vl).map((m) => h("div", { class: mountClass(m) ? mountClass(m) + " fg" : "" }, (m.pods.length ? m.pods.join(", ") : m.pod || "no pod known") + " on " + nodeName(m.node))) : h("span", { class: "none" }, "not mounted")),
+    h("td", {}, vl.mounts ? mounts(vl).map((m) => h("div", { class: mountClass(m) ? mountClass(m) + " fg" : "" }, (m.pods.length ? m.pods.join(", ") : m.pod || "no pod known") + " on " + mountNode(m))) : h("span", { class: "none" }, "not mounted")),
     h("td", {}, vl.mounts ? (vl.latency_p99_us ? ms(vl.latency_p99_us) : h("span", { class: "none" }, "none finished")) : ""),
     h("td", {}, vl.mounts ? vl.answered_per_s + " req/s" : "")));
   const mountRows = st.mounts.map((m) => h("tr", {},
     h("td", {}, m.name || (m.volume ? "volume " + m.volume : h("span", { class: "none" }, "unknown"))),
-    h("td", {}, m.pods.length ? m.pods.map((p) => h("div", {}, p)) : m.pod || h("span", { class: "none" }, "none known"), h("div", { class: "none" }, nodeName(m.node))),
+    h("td", {}, m.pods.length ? m.pods.map((p) => h("div", {}, p)) : m.pod || h("span", { class: "none" }, "none known"), h("div", { class: "none" }, mountNode(m))),
     h("td", { class: mountClass(m) }, explainLink("rock-solid explain mount " + (m.pod || m.volume), h("b", { class: mountClass(m) ? "fg" : "" }, m.state)), m.why ? h("div", { class: "none" }, m.why) : null),
     h("td", {}, mountP99(m)), h("td", {}, mountRate(m)),
     h("td", {}, m.state === "can't reach" ? h("span", { class: "none" }, "not read") : [plural(m.open_handles, "handle") + " open", h("div", { class: "none" }, bytes(m.buffered_bytes) + " buffered"),

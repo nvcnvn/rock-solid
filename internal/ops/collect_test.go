@@ -618,7 +618,7 @@ func degraded() *cluster {
 	k.Health.SMARTAgeUs, k.Health.WearPercent, k.Health.WrittenDayBytes = 1, 3, 12<<30
 	c.kube = &Kube{Nodes: []KubeNode{{Name: "worker-1", Ready: "True", Addrs: []string{"10.0.0.1"}}, {Name: "worker-2", Ready: "True", Addrs: []string{"10.0.0.2"}}},
 		Pods:    []KubePod{{Namespace: "web", Name: "web-0", UID: "uid-web-0", Node: "worker-1"}},
-		Volumes: []KubeVolume{{Name: "pvc-3", Handle: "3", Volume: 3, Claim: "web/shared"}}}
+		Volumes: []KubeVolume{{Name: "pvc-3", Handle: "3", Volume: 3, Claim: "web/shared", Phase: "Bound"}}}
 	return c
 }
 

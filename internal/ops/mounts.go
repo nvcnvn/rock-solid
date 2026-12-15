@@ -80,18 +80,22 @@ const (
 // remount" for a mount whose locks exclude nothing beyond its node; SessionAgeUs, Previous and
 // PreviousFencedAgeUs its session's history, Oldest and OldestAgeUs its request in hand the
 // longest, and its requests in hand, marked handles, answers and cache time, as Mount has them; Evicted who asked to evict the session it lost, its own once cut
-// off or else its previous one, and why, "" when no node read asked.
+// off or else its previous one, and why, "" when no node read asked. A CSI mount's daemon has no
+// admin port: its session reads "not read", and a pod's claim no mount on its node serves reads
+// "no session", each on KubeNode, the Kubernetes node its client node ID is drawn for
+// (core.ClientNode).
 type MountStatus struct {
-	Node    uint32 `json:"node"`
-	Volume  uint32 `json:"volume"`
-	Pool    uint32 `json:"pool,omitempty"`
-	Name    string `json:"name" name:"yes"`
-	Pod     string `json:"pod" name:"yes"`
-	Path    string `json:"path" name:"yes"`
-	Session uint64 `json:"session"`
-	State   string `json:"state" name:"no"`
-	Why     string `json:"why,omitempty" name:"no"`
-	Locks   string `json:"locks,omitempty" name:"no"`
+	Node     uint32 `json:"node"`
+	KubeNode string `json:"kube_node,omitempty" name:"yes"`
+	Volume   uint32 `json:"volume"`
+	Pool     uint32 `json:"pool,omitempty"`
+	Name     string `json:"name" name:"yes"`
+	Pod      string `json:"pod" name:"yes"`
+	Path     string `json:"path" name:"yes"`
+	Session  uint64 `json:"session"`
+	State    string `json:"state" name:"no"`
+	Why      string `json:"why,omitempty" name:"no"`
+	Locks    string `json:"locks,omitempty" name:"no"`
 
 	SessionAgeUs        core.Tick `json:"session_age_us"`
 	Previous            uint64    `json:"previous_session"`
@@ -167,6 +171,7 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 			} else if s.Previous != 0 {
 				s.Evicted = v.evicted(s.Previous)
 			}
+			s.KubeNode = kubeNode
 			if k := v.in.Kube; k != nil {
 				for _, p := range k.Pods {
 					if p.UID != "" && strings.Contains(m.Path, "/pods/"+p.UID+"/") {
@@ -178,14 +183,7 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 						s.Name = pv.Claim
 					}
 				}
-				for _, p := range k.Pods {
-					if s.Name != "" && kubeNode != "" && p.Node == kubeNode && p.Phase != "Succeeded" && p.Phase != "Failed" && slices.Contains(p.Claims, s.Name) {
-						s.Pods = append(s.Pods, p.Namespace+"/"+p.Name)
-					}
-				}
-				if s.Pod == "" && len(s.Pods) == 1 {
-					s.Pod = s.Pods[0]
-				}
+				v.podsOf(&s)
 			}
 			s.Health = mountHealth(s)
 			out = append(out, s)
@@ -195,6 +193,10 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 		for _, e := range v.ctl.Sessions.Sessions {
 			if v.facts(e.Node) == nil {
 				m := MountStatus{Node: e.Node, Session: e.ID, State: "can't reach", Pods: []string{}}
+				if e.Node >= core.FirstClientNode {
+					m.State, m.Why = "not read", "a CSI mount daemon has no admin port; the session table holds its session"
+					v.claimOf(&m)
+				}
 				if e.Fenced != 0 {
 					m.State, m.Evicted = "cut off", v.evicted(e.ID)
 				}
@@ -202,8 +204,83 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 				out = append(out, m)
 			}
 		}
+		out = append(out, v.unmounted(out)...)
 	}
 	return out
+}
+
+// claimOf fills a CSI mount's Kubernetes node, volume, pool, claim and pods from the node and
+// persistent volume whose draw is its node ID.
+func (v *view) claimOf(m *MountStatus) {
+	k := v.in.Kube
+	if k == nil {
+		return
+	}
+	if v.draws == nil {
+		v.draws = map[uint32][2]int{}
+		for i, n := range k.Nodes {
+			for j, pv := range k.Volumes {
+				if pv.Volume != 0 {
+					v.draws[core.ClientNode(n.Name, pv.Volume)] = [2]int{i, j}
+				}
+			}
+		}
+	}
+	if d, ok := v.draws[m.Node]; ok {
+		pv := k.Volumes[d[1]]
+		m.KubeNode, m.Volume, m.Pool, m.Name = k.Nodes[d[0]].Name, pv.Volume, pv.Pool, pv.Claim
+		v.podsOf(m)
+	}
+}
+
+// podsOf fills m's pods: those on its Kubernetes node that use its claim and have not finished,
+// and its pod, when it has none, if there is one such.
+func (v *view) podsOf(m *MountStatus) {
+	for _, p := range v.in.Kube.Pods {
+		if m.Name != "" && m.KubeNode != "" && p.Node == m.KubeNode && p.Phase != "Succeeded" && p.Phase != "Failed" && slices.Contains(p.Claims, m.Name) {
+			m.Pods = append(m.Pods, p.Namespace+"/"+p.Name)
+		}
+	}
+	if m.Pod == "" && len(m.Pods) == 1 {
+		m.Pod = m.Pods[0]
+	}
+}
+
+// unmounted is a mount for each Kubernetes node and volume that a pod there needs and none of
+// mounts serves: the pod waits on a mount whose daemon holds no session.
+func (v *view) unmounted(mounts []MountStatus) []MountStatus {
+	var out []MountStatus
+	k := v.in.Kube
+	if k == nil {
+		return nil
+	}
+	for _, p := range k.Pods {
+		if p.Node == "" || p.Phase == "Succeeded" || p.Phase == "Failed" {
+			continue
+		}
+		for _, c := range p.Claims {
+			i := slices.IndexFunc(k.Volumes, func(pv KubeVolume) bool { return pv.Claim == c && pv.Volume != 0 && pv.Phase == "Bound" })
+			has := func(m MountStatus) bool { return i >= 0 && m.KubeNode == p.Node && m.Volume == k.Volumes[i].Volume }
+			if i < 0 || slices.ContainsFunc(mounts, has) || slices.ContainsFunc(out, has) {
+				continue
+			}
+			pv := k.Volumes[i]
+			m := MountStatus{Node: core.ClientNode(p.Node, pv.Volume), KubeNode: p.Node, Volume: pv.Volume, Pool: pv.Pool, Name: c, State: "no session", Pods: []string{},
+				Why: fmt.Sprintf("no mount daemon on %s holds a session for volume %d: CSI has not published it there, or its daemon has not mounted it", p.Node, pv.Volume)}
+			v.podsOf(&m)
+			m.Health = mountHealth(m)
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// mountNode names m's node: a CSI mount's by its Kubernetes node.
+func mountNode(m MountStatus) string {
+	if m.Node >= core.FirstClientNode && m.KubeNode != "" {
+		return m.KubeNode
+	}
+	return NodeName(m.Node)
 }
 
 // p99 is the 99th percentile of the counts' latencies, at its bucket's lower bound, and how many they count.
@@ -330,7 +407,7 @@ func (st *Status) mountLines(m *MountStatus) string {
 	default:
 		b.WriteString(fmt.Sprintf("cache    attributes and directory entries for %s; a file's own lookup is never cached\n", us(m.CacheUs)))
 	}
-	if m.State != "can't reach" {
+	if m.State != "can't reach" && m.State != "not read" && m.State != "no session" {
 		b.WriteString(fmt.Sprintf("files    %s open, %s in write-back buffers, %s whose next request fails\n", count(int(m.OpenHandles), "handle"), gibOrMib(m.BufferedBytes), count(int(m.PendingErrors), "file handle")))
 	}
 	if m.LatencyRequests > 0 {
@@ -357,4 +434,67 @@ func (st *Status) mountLines(m *MountStatus) string {
 		}
 	}
 	return b.String()
+}
+
+// explains reports whether explain mount or volume of name covers m: a mount by its pod, a pod it
+// serves, its claim or its volume's number; a volume by its claim, its persistent volume's name or
+// its number.
+func (st *Status) explains(kind, name string, m MountStatus) bool {
+	if strconv.Itoa(int(m.Volume)) == name || m.Name == name {
+		return true
+	}
+	if kind == "mount" {
+		return m.Pod == name || slices.Contains(m.Pods, name)
+	}
+	return slices.ContainsFunc(st.Volumes, func(v VolumeStatus) bool { return v.PV == name && v.Volume == m.Volume })
+}
+
+// explainMounts writes explain mount or volume of name: each mount it covers, else, for a volume,
+// what its persistent volume records.
+func (st *Status) explainMounts(b *strings.Builder, kind, name string, ago func(int64) string) error {
+	found := false
+	for _, m := range st.Mounts {
+		if !st.explains(kind, name, m) {
+			continue
+		}
+		found = true
+		b.WriteString(fmt.Sprintf("%s on %s  %s\n", mountName(m), mountNode(m), m.State))
+		if m.Why != "" {
+			b.WriteString("why      " + m.Why + "\n")
+		}
+		if m.Locks != "" {
+			b.WriteString("locks    " + m.Locks + "\n")
+		}
+		if m.SessionAgeUs != 0 {
+			b.WriteString(fmt.Sprintf("session  %d since %s", m.Session, ago(int64(m.SessionAgeUs))))
+			switch {
+			case m.PreviousFencedAgeUs != 0:
+				b.WriteString(fmt.Sprintf(", after session %d was fenced (learned %s)", m.Previous, ago(int64(m.PreviousFencedAgeUs))))
+			case m.Previous != 0:
+				b.WriteString(fmt.Sprintf(", after session %d", m.Previous))
+			}
+			b.WriteString("\n")
+		}
+		if m.Evicted != "" {
+			b.WriteString("evicted  " + m.Evicted + "\n")
+		}
+		if m.Oldest != "" {
+			b.WriteString(fmt.Sprintf("oldest   %s, in hand for %s\n", m.Oldest, inHandFor(m.OldestAgeUs)))
+		}
+		b.WriteString(st.mountLines(&m))
+		b.WriteString(fmt.Sprintf("raw      session %d, volume %d, path %s\n", m.Session, m.Volume, cmp.Or(m.Path, "-")))
+	}
+	if i := slices.IndexFunc(st.Volumes, func(v VolumeStatus) bool {
+		return v.PV == name || v.Claim == name || strconv.Itoa(int(v.Volume)) == name
+	}); !found && kind == "volume" && i >= 0 {
+		v := st.Volumes[i]
+		b.WriteString(fmt.Sprintf("volume %d (claim %s, PV %s): pool %d, %s\n", v.Volume, cmp.Or(v.Claim, "-"), cmp.Or(v.PV, "-"), v.Pool, gibOrMib(v.Size)))
+		b.WriteString("mounts   none: no node reports one and the session table holds none for it\n")
+		found = true
+	}
+	if !found {
+		return fmt.Errorf("%w: no %s %s: %s", ErrExplain, kind, name,
+			map[string]string{"mount": "explain mount takes a pod or claim as namespace/name or a volume number", "volume": "explain volume takes a claim as namespace/name, a persistent volume's name or a volume number"}[kind])
+	}
+	return nil
 }

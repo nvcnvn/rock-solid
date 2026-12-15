@@ -69,6 +69,7 @@
     "mounts": [
       {
         "node": 1,
+        "kube_node": "worker-1",
         "volume": 3,
         "pool": 1,
         "name": "web/shared",
@@ -1474,6 +1475,7 @@
     "mounts": [
       {
         "node": 1,
+        "kube_node": "worker-1",
         "volume": 3,
         "pool": 1,
         "name": "web/shared",
@@ -1526,6 +1528,7 @@
     "mounts": [
       {
         "node": 1,
+        "kube_node": "worker-1",
         "volume": 3,
         "pool": 1,
         "name": "web/shared",

@@ -878,6 +878,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "kube_node": {
+            "type": "string",
+            "x-rock-solid-name": true
+          },
           "latency_p99_us": {
             "minimum": 0,
             "type": "integer"

@@ -6,7 +6,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"math/bits"
+	"strconv"
 
 	"github.com/zeebo/xxh3"
 )
@@ -139,4 +141,16 @@ func PGIndexOf(hash uint64, count uint32) uint32 {
 		return 0
 	}
 	return uint32(hash >> shift)
+}
+
+// FirstClientNode bounds the node IDs of voters and of storage and meta daemons: CSI draws its mount
+// daemons' from [FirstClientNode, 1<<31) (ClientNode), and such a daemon has no admin port.
+const FirstClientNode = 1 << 24
+
+// ClientNode is the node ID of Kubernetes node name's CSI mount of volume, the same at every mount
+// so a later daemon can resume its session.
+func ClientNode(name string, volume uint32) uint32 {
+	h := fnv.New64a()
+	_, _ = h.Write(strconv.AppendUint([]byte(name+"/"), uint64(volume), 10))
+	return FirstClientNode + uint32(h.Sum64()%(1<<31-FirstClientNode))
 }

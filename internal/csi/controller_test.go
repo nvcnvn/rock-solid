@@ -134,7 +134,7 @@ func TestPublishRefusesAClientNodeIDCollision(t *testing.T) {
 	if _, err := create(c, "pvc-a", 1<<30, nil); err != nil {
 		t.Fatal(err)
 	}
-	if ClientNode("worker-108149", 1) != ClientNode("worker-327892", 1) {
+	if core.ClientNode("worker-108149", 1) != core.ClientNode("worker-327892", 1) {
 		t.Fatal("the two nodes no longer draw one ID")
 	}
 	publish := func(node string) error {

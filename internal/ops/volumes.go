@@ -11,14 +11,15 @@ import (
 
 // VolumeStatus is a volume a node mounts or a persistent volume of this cluster's driver names:
 // its pool (0 when neither a mount nor its persistent volume names one), its claim as
-// namespace/name and its size from that persistent volume ("" and 0 without one), the pool's free
-// bytes (FreeKnown false when no pool figure was read), its mounts, the slowest of their
+// namespace/name, the persistent volume's name and its size from it ("" and 0 without one), the pool's free
+// bytes (FreeKnown false when no pool figure was read), its mounts with a session, the slowest of their
 // LatencyP99Us and the sum of their answers a second, and its verdict: the worst of its pool's PGs
 // and of its mounts, with a concern for each.
 type VolumeStatus struct {
 	Volume       uint32    `json:"volume"`
 	Pool         uint32    `json:"pool"`
 	Claim        string    `json:"claim" name:"yes"`
+	PV           string    `json:"pv,omitempty" name:"yes"`
 	Size         uint64    `json:"size_bytes"`
 	Free         uint64    `json:"pool_free_bytes"`
 	FreeKnown    bool      `json:"pool_free_known"`
@@ -43,7 +44,7 @@ func volumes(st *Status, k *Kube) []VolumeStatus {
 		for _, pv := range k.Volumes {
 			if pv.Volume != 0 {
 				v := at(pv.Volume)
-				v.Claim, v.Size, v.Pool = pv.Claim, pv.Size, cmp.Or(v.Pool, pv.Pool)
+				v.Claim, v.PV, v.Size, v.Pool = pv.Claim, pv.Name, pv.Size, cmp.Or(v.Pool, pv.Pool)
 			}
 		}
 	}
@@ -52,12 +53,16 @@ func volumes(st *Status, k *Kube) []VolumeStatus {
 			continue
 		}
 		v := at(m.Volume)
+		who := "the mount on " + mountNode(m)
+		if pods := cmp.Or(m.Pod, strings.Join(m.Pods, ", ")); pods != "" {
+			who = pods + "'s mount on " + mountNode(m)
+		}
+		if m.State == "no session" {
+			v.concern(Healthy, who+" has no session yet: "+m.Why)
+			continue
+		}
 		v.Pool, v.Mounts, v.PerSec = cmp.Or(m.Pool, v.Pool), v.Mounts+1, v.PerSec+m.AnsweredPerSec
 		v.LatencyP99Us = max(v.LatencyP99Us, m.LatencyP99Us)
-		who := "the mount on " + NodeName(m.Node)
-		if pods := cmp.Or(m.Pod, strings.Join(m.Pods, ", ")); pods != "" {
-			who = pods + "'s mount on " + NodeName(m.Node)
-		}
 		for _, f := range mountRules(m) {
 			v.concern(RuleByID(f.id).Raises, who+" "+f.what)
 		}

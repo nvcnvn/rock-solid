@@ -151,7 +151,7 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 		}
 	case "mount", "volume":
 		for _, m := range st.Mounts {
-			if kind == "mount" && (m.Pod == name || strconv.Itoa(int(m.Volume)) == name) || kind == "volume" && (m.Name == name || strconv.Itoa(int(m.Volume)) == name) {
+			if st.explains(kind, name, m) {
 				d.Mounts = append(d.Mounts, m)
 			}
 		}

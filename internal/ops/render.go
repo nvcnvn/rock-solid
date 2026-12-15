@@ -249,7 +249,7 @@ func (st *Status) Text() string {
 	}
 	b.WriteString(fmt.Sprintf("mounts    %d: %d working, %d cut off, %d waiting or failed, %d on nodes this collector can't reach", len(st.Mounts), working, cut, stopped, unreached))
 	if oldest.OldestAgeUs >= SlowInHand {
-		b.WriteString(fmt.Sprintf("; %s on %s has had a %s in hand for %s", mountName(oldest), NodeName(oldest.Node), oldest.Oldest, inHandFor(oldest.OldestAgeUs)))
+		b.WriteString(fmt.Sprintf("; %s on %s has had a %s in hand for %s", mountName(oldest), mountNode(oldest), oldest.Oldest, inHandFor(oldest.OldestAgeUs)))
 	}
 	b.WriteString("\n")
 	b.WriteString(fmt.Sprintf("map       %s\n", st.Map.text()))
@@ -276,7 +276,7 @@ func (st *Status) MountsText() string {
 		b.WriteString("no mounts\n")
 	}
 	for _, m := range st.Mounts {
-		b.WriteString(fmt.Sprintf("%-12s %-10s %s", m.State, NodeName(m.Node), mountName(m)))
+		b.WriteString(fmt.Sprintf("%-12s %-10s %s", m.State, mountNode(m), mountName(m)))
 		if m.Why != "" {
 			b.WriteString(": " + m.Why)
 		}
@@ -709,40 +709,8 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			b.WriteString("\n")
 		}
 	case "mount", "volume":
-		found := false
-		for _, m := range st.Mounts {
-			if kind == "mount" && (m.Pod == name || strconv.Itoa(int(m.Volume)) == name) || kind == "volume" && (m.Name == name || strconv.Itoa(int(m.Volume)) == name) {
-				found = true
-				b.WriteString(fmt.Sprintf("%s on %s  %s\n", mountName(m), NodeName(m.Node), m.State))
-				if m.Why != "" {
-					b.WriteString("why      " + m.Why + "\n")
-				}
-				if m.Locks != "" {
-					b.WriteString("locks    " + m.Locks + "\n")
-				}
-				if m.SessionAgeUs != 0 {
-					b.WriteString(fmt.Sprintf("session  %d since %s", m.Session, ago(int64(m.SessionAgeUs))))
-					switch {
-					case m.PreviousFencedAgeUs != 0:
-						b.WriteString(fmt.Sprintf(", after session %d was fenced (learned %s)", m.Previous, ago(int64(m.PreviousFencedAgeUs))))
-					case m.Previous != 0:
-						b.WriteString(fmt.Sprintf(", after session %d", m.Previous))
-					}
-					b.WriteString("\n")
-				}
-				if m.Evicted != "" {
-					b.WriteString("evicted  " + m.Evicted + "\n")
-				}
-				if m.Oldest != "" {
-					b.WriteString(fmt.Sprintf("oldest   %s, in hand for %s\n", m.Oldest, inHandFor(m.OldestAgeUs)))
-				}
-				b.WriteString(st.mountLines(&m))
-				b.WriteString(fmt.Sprintf("raw      session %d, volume %d, path %s\n", m.Session, m.Volume, cmp.Or(m.Path, "-")))
-			}
-		}
-		if !found {
-			return "", fmt.Errorf("%w: no %s %s: %s", ErrExplain, kind, name,
-				map[string]string{"mount": "explain mount takes a pod as namespace/name or a volume number", "volume": "explain volume takes a mounted volume's claim as namespace/name or its number"}[kind])
+		if err := st.explainMounts(&b, kind, name, ago); err != nil {
+			return "", err
 		}
 	default:
 		return "", fmt.Errorf("%w: explain pg|pool|mount|node|disk|group|volume, not %q", ErrExplain, kind)

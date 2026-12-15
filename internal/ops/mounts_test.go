@@ -1,8 +1,13 @@
 package ops
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 // explain mount names the request a mount has held the longest and for how long, and status names
@@ -101,5 +106,107 @@ func TestAMountStuckStartingShowsWhyInStatus(t *testing.T) {
 	c.node(1).Mounts[0].State = "starting"
 	if st := c.status(); st.Mounts[0].State != "starting" || st.State != Healthy {
 		t.Fatalf("a mount starting: %v, mount %+v", st.State, st.Mounts[0])
+	}
+}
+
+// A CSI mount's daemon has no admin port: status lists its session as a mount on the Kubernetes
+// node its client node ID was drawn for, not as a node it can't reach, discovery neither asks it
+// nor waits on it, and a pod whose claim no mount on its node serves shows as a mount with no
+// session, which explain mount finds by the pod or its claim. In k8swalk every mount daemon read
+// "can't reach node-<id>" and the pod that never mounted (#196) showed nowhere.
+func TestStatusClaimedSessionIsAMount(t *testing.T) {
+	c := newCluster(1)
+	mounted := core.ClientNode("worker-2", 3)
+	c.node(10).Ctl.Sessions.Sessions = append(c.node(10).Ctl.Sessions.Sessions, SessionEntry{ID: 9, Node: mounted, Incarnation: 1})
+	for _, f := range c.facts {
+		f.Node.Hosts = append(f.Node.Hosts, Host{Node: mounted, Addr: "10.0.0.22:0"})
+	}
+	c.kube = &Kube{Nodes: []KubeNode{{Name: "worker-1", Ready: "True", Addrs: []string{"10.0.0.1"}}, {Name: "worker-2", Ready: "True", Addrs: []string{"10.0.0.2"}}, {Name: "worker-3", Ready: "True", Addrs: []string{"10.0.0.3"}}},
+		Pods: []KubePod{{Namespace: "web", Name: "app-1", UID: "u1", Node: "worker-2", Phase: "Running", Claims: []string{"web/shared"}},
+			{Namespace: "web", Name: "app-2", UID: "u2", Node: "worker-3", Phase: "Pending", Claims: []string{"web/shared"}},
+			{Namespace: "web", Name: "job-1", UID: "u3", Node: "worker-2", Phase: "Succeeded", Claims: []string{"web/shared"}},
+			{Namespace: "web", Name: "job-2", UID: "u4", Node: "worker-4", Phase: "Failed", Claims: []string{"web/shared"}}},
+		Volumes: []KubeVolume{{Name: "pvc-3", Handle: "3", Volume: 3, Claim: "web/shared", Phase: "Bound"}}}
+	d := c.discover(admin(1), admin(2), admin(3), admin(10))
+	if !d.Full() || slices.ContainsFunc(d.Reads(), func(r Read) bool { return r.Node == mounted }) {
+		t.Fatalf("discovery waits on or reads the mount daemon: full %t, reads %+v", d.Full(), d.Reads())
+	}
+	st := Assess(&Input{Cluster: "homelab", At: at, Reads: d.Reads(), Kube: c.kube})
+	if slices.ContainsFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == mounted }) || slices.ContainsFunc(st.Now, func(it Item) bool { return it.Rule == "node_unreached" }) {
+		t.Fatalf("the mount daemon is a node:\n%s", st.Text())
+	}
+	i := slices.IndexFunc(st.Mounts, func(m MountStatus) bool { return m.Node == mounted })
+	if i < 0 || st.Mounts[i].State != "not read" || st.Mounts[i].KubeNode != "worker-2" || st.Mounts[i].Volume != 3 || st.Mounts[i].Pod != "web/app-1" || st.Mounts[i].Health != Healthy {
+		t.Fatalf("mounts %+v", st.Mounts)
+	}
+	if slices.ContainsFunc(st.Mounts, func(m MountStatus) bool { return m.KubeNode == "worker-4" }) {
+		t.Fatalf("a finished pod waits on a mount: %+v", st.Mounts)
+	}
+	if text := st.MountsText(); !strings.Contains(text, "not read     worker-2   web/app-1's mount of volume web/shared") || !strings.Contains(text, "no session   worker-3   web/app-2's mount of volume web/shared") {
+		t.Fatalf("status mounts:\n%s", text)
+	}
+	if ex, err := st.Explain("mount", "web/app-2"); err != nil || !strings.Contains(ex, "web/app-2's mount of volume web/shared on worker-3  no session\nwhy      no mount daemon on worker-3 holds a session for volume 3") {
+		t.Fatalf("explain mount of the pod that never mounted: %v\n%s", err, ex)
+	}
+	if ex, err := st.Explain("mount", "web/shared"); err != nil || !strings.Contains(ex, "on worker-2  not read") || !strings.Contains(ex, "on worker-3  no session") {
+		t.Fatalf("explain mount of the claim: %v\n%s", err, ex)
+	}
+}
+
+// explain volume of a volume no node reports a mount of prints what its persistent volume records,
+// found by its PV's name, its claim or its number.
+func TestExplainVolumeFromRecord(t *testing.T) {
+	c := newCluster(1)
+	c.kube = &Kube{Volumes: []KubeVolume{{Name: "pvc-7", Handle: "7", Volume: 7, Pool: 1, Claim: "db/data", Size: 1 << 30}}}
+	st := c.status()
+	for _, name := range []string{"pvc-7", "db/data", "7"} {
+		ex, err := st.Explain("volume", name)
+		if err != nil || !strings.HasPrefix(ex, "volume 7 (claim db/data, PV pvc-7): pool 1, 1.0 GiB\nmounts   none: no node reports one and the session table holds none for it\n") {
+			t.Fatalf("explain volume %s: %v\n%s", name, err, ex)
+		}
+	}
+}
+
+// A claim re-created under its old name while the old persistent volume lingers (Released, its
+// delete pending) names two PVs; the pod's mount of the bound one is no "no session" mount.
+func TestStaleReleasedPVIsNoUnmountedPod(t *testing.T) {
+	c := newCluster(1)
+	mounted := core.ClientNode("worker-2", 6)
+	c.node(10).Ctl.Sessions.Sessions = append(c.node(10).Ctl.Sessions.Sessions, SessionEntry{ID: 9, Node: mounted, Incarnation: 1})
+	c.kube = &Kube{Nodes: []KubeNode{{Name: "worker-2", Ready: "True", Addrs: []string{"10.0.0.2"}}},
+		Pods:    []KubePod{{Namespace: "web", Name: "app-1", UID: "u1", Node: "worker-2", Phase: "Running", Claims: []string{"web/data"}}},
+		Volumes: []KubeVolume{{Name: "pvc-a-old", Handle: "5", Volume: 5, Claim: "web/data", Phase: "Released"}, {Name: "pvc-b-new", Handle: "6", Volume: 6, Claim: "web/data", Phase: "Bound"}}}
+	st := c.status()
+	if i := slices.IndexFunc(st.Mounts, func(m MountStatus) bool { return m.State == "no session" }); i >= 0 {
+		t.Fatalf("a pod whose mount holds a session reads %+v", st.Mounts[i])
+	}
+}
+
+// status at a modest Kubernetes scale: 100 nodes, 2,000 persistent volumes each mounted on one
+// node. claimOf hashes every node with every PV for every session.
+func TestStatusAtScale(t *testing.T) {
+	c := newCluster(1)
+	k := &Kube{}
+	for n := range 100 {
+		k.Nodes = append(k.Nodes, KubeNode{Name: fmt.Sprintf("worker-%d", n), Ready: "True"})
+	}
+	ss := &c.node(10).Ctl.Sessions.Sessions
+	for v := range uint32(2000) {
+		node := fmt.Sprintf("worker-%d", v%100)
+		claim := fmt.Sprintf("ns/claim-%d", v)
+		k.Volumes = append(k.Volumes, KubeVolume{Name: fmt.Sprintf("pvc-%d", v), Handle: fmt.Sprint(v + 10), Volume: v + 10, Pool: 1, Claim: claim})
+		k.Pods = append(k.Pods, KubePod{Namespace: "ns", Name: fmt.Sprintf("pod-%d", v), UID: fmt.Sprint(v), Node: node, Phase: "Running", Claims: []string{claim}})
+		*ss = append(*ss, SessionEntry{ID: uint64(100 + v), Node: core.ClientNode(node, v+10), Incarnation: 1})
+	}
+	c.kube = k
+	start := time.Now()
+	st := c.status()
+	took := time.Since(start)
+	t.Logf("status of 2,000 mounts on 100 nodes took %v", took)
+	if n := len(st.Mounts); n < 2000 {
+		t.Fatalf("%d mounts", n)
+	}
+	if took > 2*time.Second {
+		t.Fatalf("status of 2,000 mounts on 100 nodes took %v", took)
 	}
 }

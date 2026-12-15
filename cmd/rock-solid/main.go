@@ -454,9 +454,8 @@ func superblocks(path string) (blank, held bool, err error) {
 // takes a daemon's.
 const daemonNodes = 1 << 31
 
-// firstClientNode bounds the node IDs of voters and of storage and meta daemons: CSI draws its client
-// daemons' from [firstClientNode, daemonNodes) (csi.ClientNode).
-const firstClientNode = 1 << 24
+// firstClientNode bounds the node IDs of voters and of storage and meta daemons (core.ClientNode).
+const firstClientNode = core.FirstClientNode
 
 // parseAddrs parses s, node=host:port pairs separated by commas, each node above 0, below
 // daemonNodes and named once.

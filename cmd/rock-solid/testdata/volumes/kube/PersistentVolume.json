@@ -19,6 +19,9 @@
      "namespace": "web",
      "name": "shared"
     }
+   },
+   "status": {
+    "phase": "Bound"
    }
   },
   {
@@ -40,6 +43,9 @@
      "namespace": "db",
      "name": "data"
     }
+   },
+   "status": {
+    "phase": "Bound"
    }
   }
  ]

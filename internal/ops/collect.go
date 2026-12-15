@@ -75,8 +75,9 @@ func (d *Discovery) Next() []string {
 	return p
 }
 
-// Took records r, the read of an address Next gave, and asks every host its answer names. A host
-// named with a port 0 gives way to one naming its loop address.
+// Took records r, the read of an address Next gave, and asks every host its answer names but CSI
+// mount daemons, which have no admin port. A host named with a port 0 gives way to one naming its
+// loop address.
 func (d *Discovery) Took(r Read) {
 	if r.Facts == nil {
 		d.reads = append(d.reads, r)
@@ -101,7 +102,7 @@ func (d *Discovery) Took(r Read) {
 		case loopPort(d.hosts[i].Addr) == "" && loopPort(h.Addr) != "":
 			d.hosts[i].Addr = h.Addr
 		}
-		if host, _, ok := splitPort(h.Addr); ok && !d.answered(h.Node) {
+		if host, _, ok := splitPort(h.Addr); ok && !d.answered(h.Node) && h.Node < core.FirstClientNode {
 			d.ask(joinPort(host, port), h.Node)
 		}
 	}
@@ -152,8 +153,8 @@ func (d *Discovery) Reads() []Read {
 }
 
 // Full reports whether this collector holds every node: a voter's cluster map was read, and every
-// node it names (the disk record's and the session table's) and every host an answer named
-// answered or has an address.
+// node it names (the disk record's and the session table's, but CSI mount daemons) and every host
+// an answer named answered or has an address.
 func (d *Discovery) Full() bool {
 	var named []uint32
 	for _, r := range d.reads {
@@ -175,7 +176,7 @@ func (d *Discovery) Full() bool {
 		named = append(named, h.Node)
 	}
 	for _, n := range named {
-		if !d.answered(n) && !slices.ContainsFunc(d.asked, func(a asked) bool { return a.node == n }) {
+		if n < core.FirstClientNode && !d.answered(n) && !slices.ContainsFunc(d.asked, func(a asked) bool { return a.node == n }) {
 			return false
 		}
 	}
@@ -287,11 +288,12 @@ type KubePod struct {
 
 // KubeVolume is a persistent volume: its name, its CSI volume handle and its claim as
 // namespace/name; Volume its handle as this cluster's volume, 0 for another driver's, Size its
-// capacity in bytes (0 when unreadable) and Pool the pool its volume attributes name, 0 for none.
+// capacity in bytes (0 when unreadable), Pool the pool its volume attributes name, 0 for none, and
+// Phase its status.phase.
 type KubeVolume struct {
-	Name, Handle, Claim string
-	Volume, Pool        uint32
-	Size                uint64
+	Name, Handle, Claim, Phase string
+	Volume, Pool               uint32
+	Size                       uint64
 }
 
 // CSIDriver is the CSI driver's name (internal/csi.Name), which names this cluster's persistent volumes.
@@ -389,7 +391,7 @@ func DecodeKube(nodes, pods, pvs []byte) (*Kube, error) {
 		k.Pods = append(k.Pods, p)
 	}
 	for _, it := range ls[2].Items {
-		v := KubeVolume{Name: it.Metadata.Name, Handle: it.Spec.CSI.Handle, Size: quantity(it.Spec.Capacity.Storage)}
+		v := KubeVolume{Name: it.Metadata.Name, Handle: it.Spec.CSI.Handle, Phase: it.Status.Phase, Size: quantity(it.Spec.Capacity.Storage)}
 		if id, err := strconv.ParseUint(v.Handle, 10, 32); err == nil && it.Spec.CSI.Driver == CSIDriver {
 			v.Volume = uint32(id)
 			if p, err := strconv.ParseUint(it.Spec.CSI.Attributes["pool"], 10, 32); err == nil {

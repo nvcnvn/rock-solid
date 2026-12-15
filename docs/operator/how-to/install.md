@@ -148,8 +148,10 @@ rock-solid volume show <PV name> -ctl $CTL -peers $PEERS   # a volume's record a
 rock-solid disk failed -ctl $CTL       # drives a node would not open or format
 ```
 
-`status` also lists each mount's daemon as a node it can't reach (`node-<id>`): that daemon has no admin
-port, and it is expected. `volume show` names the Kubernetes node behind each such ID. [Health
+`status mounts` lists each pod's mount on its Kubernetes node. A CSI mount's daemon has no admin port,
+so its mount reads `not read` while its session is live; a pod waiting on a mount no daemon on its node
+has started reads `no session`. `rock-solid explain mount <namespace/pod>` (or the claim) and `explain
+volume <PV name>` show one. [Health
 states](../reference/health.md) says what each state means, and [Troubleshoot](troubleshoot.md) how to
 follow one.
 

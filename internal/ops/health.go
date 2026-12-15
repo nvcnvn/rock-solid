@@ -307,6 +307,9 @@ type view struct {
 	table  *Table
 	leader *Leader
 	src    MapSource
+	// draws maps a CSI mount daemon's node ID to the indexes of the Kubernetes node and persistent
+	// volume whose draw it is, built on first use.
+	draws map[uint32][2]int
 }
 
 func newView(in *Input) *view {
@@ -520,6 +523,9 @@ func (v *view) nodes() []NodeStatus {
 	}
 	for _, f := range v.read {
 		for _, h := range f.Node.Hosts {
+			if h.Node >= core.FirstClientNode {
+				continue
+			}
 			n := add(h.Node)
 			if h.Ctl && !slices.Contains(n.Roles, "control-plane") && !n.Read {
 				n.Roles = append(n.Roles, "control-plane")
