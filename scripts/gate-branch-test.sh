@@ -367,21 +367,22 @@ printf '%s\n' '#!/bin/sh' 'cat <<L' 'capacity 12 cpu 52 GB; running 12 cpu 18 GB
 	'  running     4 cpu     6 GB    27m  pid 29815  the-farm: m4-shelf gate' \
 	'  running     8 cpu    12 GB     0m  pid 39848  rock-solid fleet: range 1073741832 part 2/8' 'L' >"$hb/home/.claude/bin/res"
 printf '#!/bin/sh\nexit 0\n' >"$hb/bin/limactl"
-printf '#!/bin/sh\ncase $2 in */runners) echo 0; exit ;; esac\nfor a; do :; done; echo "$a" >"$HB_OUT"; kill -KILL $PPID\n' >"$hb/bin/gh"
+printf '#!/bin/sh\ncase $2 in */runners) echo 0 2; exit ;; esac\nfor a; do :; done; echo "$a" >"$HB_OUT"; kill -KILL $PPID\n' >"$hb/bin/gh"
 printf '#!/bin/sh\nkill -KILL $PPID\n' >"$hb/bin/sleep"
 chmod +x "$hb/home/.claude/bin/res" "$hb"/bin/*
 env HOME="$hb/home" HB_OUT="$hb/out" PATH="$hb/bin:$PATH" scripts/mac-runners.sh heartbeat || true
 [ "$(sed 's/.*://' "$hb/out")" = 8 ] ||
 	{ echo "gate-branch-test: mac-runners.sh heartbeat, the fleet holding 8 of 12 cpu and an agent 4: \"$(cat "$hb/out")\", want 8 free" >&2; exit 1; }
-# beat offers the runners only while every online rs-mac runner is an rs-ci one, and with GB only while the
-# ledger has GB free (rs-ci.sh offering a stopped VM).
-for c in "1 0 no" "0 35 no" "0 34 yes"; do
-	read -r bad gb want <<<"$c"
+# beat offers the runners only while every online rs-mac runner is an rs-ci one; with GB both, only while the
+# ledger has GB free (rs-ci.sh offering a stopped VM); without, those GitHub has online (the VM up).
+for c in "1 2 0 no" "0 0 35 no" "0 0 34 2" "0 1 - 1" "0 0 - no"; do
+	read -r bad online gb want <<<"$c"
+	[ "$gb" != - ] || gb=
 	rm -f "$hb/out"
-	printf '#!/bin/sh\ncase $2 in */runners) echo %s; exit ;; esac\nfor a; do :; done; echo "$a" >"$HB_OUT"; kill -KILL $PPID\n' "$bad" >"$hb/bin/gh"
-	env HOME="$hb/home" HB_OUT="$hb/out" PATH="$hb/bin:$PATH" scripts/mac-runners.sh beat "$gb" 2>/dev/null || true
-	[ "$([ -e "$hb/out" ] && echo yes || echo no)" = "$want" ] ||
-		{ echo "gate-branch-test: mac-runners.sh beat with $bad non-rs-ci runners online and $gb GB wanted of 34 free: offered, want $want" >&2; exit 1; }
+	printf '#!/bin/sh\ncase $2 in */runners) echo %s %s; exit ;; esac\nfor a; do :; done; echo "$a" >"$HB_OUT"; kill -KILL $PPID\n' "$bad" "$online" >"$hb/bin/gh"
+	env HOME="$hb/home" HB_OUT="$hb/out" PATH="$hb/bin:$PATH" scripts/mac-runners.sh beat $gb 2>/dev/null || true
+	[ "$(sed 's/@.*//' "$hb/out" 2>/dev/null || echo no)" = "$want" ] ||
+		{ echo "gate-branch-test: mac-runners.sh beat with $bad non-rs-ci and $online rs-ci runners online and ${gb:-no} GB wanted of 34 free: offered \"$(cat "$hb/out" 2>/dev/null)\", want $want" >&2; exit 1; }
 done
 
 # Other runs: a sweep, 3, which the gate has just cancelled; gate run 4, on a commit before the TLC
