@@ -243,12 +243,18 @@ func pgSafety(st *Status) string {
 	switch {
 	case len(st.PGs) == 0:
 		return "No pool yet, so no PG holds data."
+	case slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return len(p.UnfoundKept) > 0 }):
+		p := st.PGs[slices.IndexFunc(st.PGs, func(p PGStatus) bool { return len(p.UnfoundKept) > 0 })]
+		return fmt.Sprintf("PG %d.%d has %s no disk up holds: bring back a disk that holds them, or give them up, losing the writes after the newest copy left: rock-solid pg give-up %d %d.", p.Pool, p.PG, count(len(p.UnfoundKept), "unfound chunk"), p.Pool, p.PG)
 	case slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return p.Health >= AtRisk }):
 		return "Some PG can lose acknowledged writes to one more failure, or cannot be read or written."
 	case !slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return p.Known }):
 		return "Whether the data is safe is not known: no PG's copies are known."
 	case slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return !p.Known && p.Up < p.Replicas }):
 		return "Whether the data is safe is not known: some PG with a member down in the cluster map has its copies unknown."
+	}
+	if i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return p.State == "peering" }); i >= 0 {
+		return fmt.Sprintf("Whether the data is safe is not known: PG %d.%d is peering, its copies not yet decided.", st.PGs[i].Pool, st.PGs[i].PG)
 	}
 	return "Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps."
 }

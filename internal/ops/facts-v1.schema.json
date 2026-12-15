@@ -1702,6 +1702,45 @@
           "unfound": {
             "minimum": 0,
             "type": "integer"
+          },
+          "unfound_kept": {
+            "items": {
+              "properties": {
+                "chunk": {
+                  "properties": {
+                    "index": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "inode": {
+                      "pattern": "^[0-9]+$",
+                      "type": "string",
+                      "x-rock-solid-name": false
+                    },
+                    "volume": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "kept": {
+                  "pattern": "^[0-9]+$",
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "pg": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "pool": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "type": "object"

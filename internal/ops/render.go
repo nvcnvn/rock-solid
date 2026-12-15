@@ -356,6 +356,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if p.State == "peering" && p.From == "primary" {
 			b.WriteString(st.peeringLine(&p))
 		}
+		b.WriteString(unfoundLines(&p))
 		if p.Writes.InFlight > 0 {
 			b.WriteString("writes   " + st.writesText(&p.Writes) + "\n")
 		}
