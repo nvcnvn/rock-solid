@@ -13,14 +13,11 @@ cause over a year earlier. It is written for a kernel or FUSE developer, or a st
 never seen rock-solid's code: every term is explained once, and every claim names the file it
 rests on.
 
-> **In plain words.** The kernel copies a write into its cache, lets go of the cached page, and
-> only then sends the bytes to the filesystem daemon. If the page is thrown out of the cache in
-> that gap and someone reads it, the daemon, which has not received the write yet, answers with
-> the old bytes, and the kernel caches them as current. The daemon tries to repair this by telling
-> the kernel "the file changed" at the next attribute check, but the kernel throws that answer away
-> when another write finished while the check was in flight. The read then returns the old bytes.
-> A simulator found the sequence; a real kernel showed it; it is the kernel's race, known upstream,
-> and not yet fixed there.
+> **In plain words.** For a moment during a write, the new bytes sit only in the kernel's
+> memory, not yet handed to the filesystem. If the kernel throws that memory away in that moment, a
+> read fetches the old bytes and the kernel keeps them. Linux has a later check that would catch
+> this, but it skips the check when another write lands at the same time. A simulator found it, a
+> real kernel confirmed it, and Linux developers already knew of it.
 
 ## Words you need
 
@@ -53,35 +50,65 @@ rests on.
   replayed at will.
 - **Invariant.** A rule a run checks; breaking it fails the run.
 
-## The window in the kernel's write path
+## The race, step by step
 
 Every claim here is read from `fs/fuse` of Linux 6.18; the same code is in 6.12 and 7.0, and
 master at 7.4-rc7 still unlocks early (the
 [study](../studies/fuse-same-node-coherence/README.md#the-race-in-the-kernel-linux-v618) has the
-line numbers).
+line numbers). All four failing seeds below followed this sequence:
 
-A cached `write()` runs `fuse_perform_write` under the file's inode lock. For each `WRITE` it calls
-`fuse_fill_write_pages`, which copies the caller's bytes into each page, marks a page it filled
-whole uptodate and **unlocks it at once**; only a partial page at the end stays locked. Then
-`fuse_send_write_pages` sends the `WRITE` and waits for the answer. If the `write()` spans several
-pages and one of the later ones is locked, say because another thread's `READ` of it is still out,
-the writer waits there, its earlier pages filled and unlocked, their `WRITE` not yet sent. Call that
-gap the **fill window**.
+```mermaid
+sequenceDiagram
+    participant W as Writer
+    participant O as Opener
+    participant R as Reader
+    participant K as Kernel page cache
+    participant D as FUSE daemon
+    W->>K: write() over pages N and N+1
+    K->>K: copy new bytes into page N, unlock it
+    Note over K: page N+1 is locked by another READ,<br/>so the WRITE waits: the fill window
+    O->>D: OPEN
+    D-->>K: answer without keep_cache
+    K->>K: drop every page, page N with it
+    R->>K: read() page N
+    K->>D: READ page N
+    D-->>K: old bytes, no WRITE yet
+    K->>K: cache the old bytes as uptodate
+    K->>D: WRITE pages N and N+1
+    D-->>K: done
+    K-->>W: write() returns
+    R->>K: read() page N
+    K->>D: GETATTR
+    W->>K: next write() completes, bumps attr_version
+    D-->>K: new mtime
+    K->>K: answer predates a local change: discarded
+    K-->>R: old bytes of page N, STALE
+```
 
-The writer holds a reference to those pages, and most of the kernel's page drops either take the
-inode lock or skip a referenced page. Two do neither, and both follow from a daemon's ordinary
-answers: an `OPEN` answered without `keep_cache`, and an applied attribute answer whose size or
-(with `auto_inval_data`) `mtime` changed. Both call `invalidate_inode_pages2`, which removes a page
-whatever its reference count. A `read()` of that page then misses, sends a `READ`, and the daemon,
-which has no `WRITE` yet, answers with the old bytes. The kernel caches them as uptodate.
+**The fill window.** A cached `write()` runs `fuse_perform_write` under the file's inode lock. For
+each `WRITE` it calls `fuse_fill_write_pages`, which copies the caller's bytes into each page,
+marks a page it filled whole uptodate and **unlocks it at once**; only a partial page at the end
+stays locked. Then `fuse_send_write_pages` sends the `WRITE` and waits for the answer. If a later
+page is locked, the writer waits there, its earlier pages filled and unlocked, their `WRITE` not
+sent.
 
-When the `write()` finishes, `fuse_write_update_attr` bumps `attr_version` and marks the attributes
-stale. A daemon that shows a new `mtime` once the `WRITE` lands gets the old page dropped at the
-next read's attribute fetch, as `auto_inval_data` intends. Unless that fetch's answer is
-discarded: if any write of the file completed while the `GETATTR` was out (`attr_version`), or a
-write past the cached size is still in flight (`FUSE_I_SIZE_UNSTABLE`), `fuse_change_attributes_i`
-returns before it looks at the answer's values, and `fuse_cache_read_iter` goes on to serve the old
-page. That read's fetch was its only one.
+**The drop.** The writer holds a reference to those pages, and most of the kernel's page drops
+either take the inode lock or skip a referenced page. Two do neither, and both follow from a
+daemon's ordinary answers: an `OPEN` answered without `keep_cache`, and an applied attribute answer
+whose size or (with `auto_inval_data`) `mtime` changed. Both call `invalidate_inode_pages2`, which
+removes a page whatever its reference count. In the seeds the daemon left out `keep_cache` because
+the file's `mtime` had moved since the node's last open; in three of the four, the move was the
+daemon's own repair, below, for an earlier write: one repair opening the next window.
+
+**The lost repair.** When the `write()` finishes, `fuse_write_update_attr` bumps `attr_version` and
+marks the attributes stale. rock-solid's daemon, having seen a `READ` of bytes this `WRITE`
+overwrites since a reply that could have dropped pages, shows a new `mtime` at the next attribute
+answer (its rule for issue #151, [The fill window](../docs/design/fill-window.md)), so
+`auto_inval_data` drops the old page at the next read. Unless that answer is discarded: if any
+write of the file completed while the `GETATTR` was out (`attr_version`), or a write past the
+cached size is still in flight (`FUSE_I_SIZE_UNSTABLE`), `fuse_change_attributes_i` returns before
+it looks at the answer's values, and `fuse_cache_read_iter` serves the old page. That read's fetch
+was its only one.
 
 ## The simulated kernel
 
@@ -100,19 +127,13 @@ What it models, for this story:
   `WRITE`s that still reference it. A read goes page by page (`readCached`, after `filemap_read`),
   waiting on a locked page and sending a `READ` for a missing one, which locks the page until the
   answer (`readPage`, after `fuse_read_folio`).
-- **Write-through `WRITE`s in two steps**, as the kernel does them: `fill`, after
-  `fuse_fill_write_pages`, copies into pages, marks whole ones uptodate and leaves them unlocked,
-  keeps a partial last page locked, and waits on a page another request has locked; `sendWrite`,
-  after `fuse_send_write_pages`, sends the `WRITE` and releases the pages at its answer. Between the
-  two, any drop can hit the filled pages. The model records, in each write's result, whether a page
-  it filled left the cache before its `WRITE` went out: the simulator knows when the window opened,
-  which the daemon never can.
-- **`keep_cache` at open** (`open`, after `fuse_open`): an answer without it drops every page.
-- **`attr_version`**: a counter per mount and per file, bumped where the kernel bumps it
-  (`updateSize`, after `fuse_write_update_attr`), and checked on every attribute answer
-  (`changeAttributes`, after `fuse_change_attributes_i`): an answer to a request sent before a later
-  bump, or during an extending write, is discarded; an applied one with a new size or `mtime` drops
-  every page.
+- **Write-through `WRITE`s in two steps**: `fill` and `sendWrite`, after the two kernel
+  functions above, so any drop between them can hit the filled pages. Each write's result records
+  whether a page it filled left the cache before its `WRITE` went out: the simulator sees the
+  window, which the daemon never can.
+- **`keep_cache` at open** (`open`, after `fuse_open`) and **`attr_version`** (bumped in
+  `updateSize`, after `fuse_write_update_attr`, checked in `changeAttributes`, after
+  `fuse_change_attributes_i`), with the drops and discards described above.
 - **Releases.** Since 2026-12-14 each run plays a Linux release drawn by its seed (7.3, 6.18, 6.12
   and an unpatched 6.12.0, plus older lines in the sweep), each rule that changed between releases
   branching on the commit that changed it
@@ -219,25 +240,7 @@ Filtering those to the failing read's mount and time window gave the slice. A qu
 turned out to be enough to name it: one print in the read's completion of the time the kernel last
 discarded an attribute answer that carried a change. It fell inside the failing read.
 
-The slice, the same in all four seeds:
-
-1. The file's writer `write()`s across pages: it fills page N and waits on page N+1, which another
-   thread's `READ` holds locked. Page N is unlocked, its `WRITE` not sent.
-2. Another process on the node opens the file. The daemon answers without `keep_cache`, as the file's `mtime`
-   moved since the node's last open, and the kernel drops every page, page N with it.
-3. A read of page N misses, and its `READ` is answered from storage: the old words, since the
-   daemon holds no `WRITE` for them.
-4. The `READ` of page N+1 is answered, the writer fills page N+1 and sends the `WRITE`, the daemon
-   answers it and the `write()` returns.
-5. The daemon has seen a `READ` of bytes this `WRITE` overwrites since a reply that could have
-   dropped pages, so it shows a new `mtime` at the next attribute answer (its rule for issue #151,
-   [The fill window](../docs/design/fill-window.md)).
-6. A read of page N on the node sends `GETATTR`. While it is out, the writer's *next* `write()`
-   completes, bumping `attr_version`. The answer, carrying the new `mtime`, is discarded, and the
-   read returns the old page N from the cache.
-
-In three of the four seeds the open in step 2 was answered without `keep_cache` because of the
-daemon's own rule of step 5 for an earlier write: one repair opening the next window.
+The slice was the same in all four seeds: the sequence drawn above.
 
 This sequence was not news to the project. Two days earlier, when the step-5 rule went in, its
 author had read `fuse_change_attributes_i`, written this exact case as a scripted test,
@@ -265,12 +268,11 @@ attempt to fix it in the daemon stopped before writing code, at these walls:
   held by a request that only that loop can answer (rock-solid's issue #21). A separate thread
   might avoid that; that is the open option below.
 
-The daemon does open the window in step 2: an `OPEN` without `keep_cache` is how a FUSE filesystem
-whose files change on other machines keeps its cache honest, and the kernel's own documentation
-says of cached mode that "the cache is always kept consistent after any writes to the file"
-(`Documentation/filesystems/fuse/fuse-io.rst`). So the
-race is in the kernel's write-through path, and the simulator alone could not prove that. The model
-could be wrong about Linux.
+The daemon does open the window, with its `OPEN` answer: an `OPEN` without `keep_cache` is how a
+FUSE filesystem whose files change on other machines keeps its cache honest, and the kernel's own
+documentation says of cached mode that "the cache is always kept consistent after any writes to the
+file" (`Documentation/filesystems/fuse/fuse-io.rst`). So the race is in the kernel's write-through
+path, and the simulator alone could not prove that. The model could be wrong about Linux.
 
 ## Already known upstream
 
@@ -296,28 +298,18 @@ rock-solid: a read whose fetch the kernel discards.
 
 ## On a real kernel
 
-A model's finding is a hypothesis about Linux until Linux shows it. A spike
-([`spikes/fuse-notify-thread`](../spikes/fuse-notify-thread/README.md)) built a small libfuse 3.18
-daemon (`notifyfs.c`, no rock-solid code) serving one file, with commands to hold a `READ` or a
-`GETATTR` for a set time and to answer an `OPEN` without `keep_cache`, and staged the sequence on
-Linux 7.0.0 (Ubuntu 26.04, arm64), attribute timeout 0, `auto_inval_data` on, no `writeback_cache`
-(`run.py`, `staged`):
-
-1. The file holds `A` in pages 0 to 2; a reader caches page 0.
-2. The daemon holds the `READ` of page 1 for 400 ms while a thread reads page 1.
-3. A writer `pwrite`s `B` over pages 0 and 1: it fills page 0 and waits on page 1.
-4. A third thread opens the file, answered without `keep_cache`; page 0 is dropped.
-5. The reader reads page 0 inside the window and gets `A`, which the kernel caches.
-6. The writer's `write()` returns.
-7. **S1:** the reader reads page 0 again. **S2:** the same, but the daemon holds that read's
-   `GETATTR` 300 ms while the writer `pwrite`s `C` over page 2. **M1:** the reader reads page 0
-   through a shared mapping.
-
-`none` is a daemon that never changes the `mtime`, `mtime` one that shows a new `mtime` at the next
-answer after such a `WRITE`, as rock-solid's rule does (a daemon that changes the `mtime` at every
-write behaves the same here), and
-`notify` one that drops the read-back pages with `FUSE_NOTIFY_INVAL_INODE` from a separate thread
-before it answers the `WRITE`:
+A spike ([`spikes/fuse-notify-thread`](../spikes/fuse-notify-thread/README.md)) built a small
+libfuse 3.18 daemon (`notifyfs.c`, no rock-solid code) serving one file, and staged the sequence
+above on Linux 7.0.0 (Ubuntu 26.04, arm64), attribute timeout 0, `auto_inval_data` on, no
+`writeback_cache` (`run.py`, `staged`), with held answers in place of the scheduler's luck: the
+daemon holds the `READ` of page 1 for 400 ms, so a writer over pages 0 and 1 waits in its window,
+while a third thread's `OPEN` drops page 0 and a reader caches the old page 0. After the `write()`
+returns, the reader reads page 0 again in three ways: **S1**, a plain `read()`; **S2**, the same
+with its `GETATTR` held 300 ms while the writer writes page 2; **M1**, through a shared mapping.
+Three daemons answer: `none` never changes the `mtime`; `mtime` shows a new one at the next answer
+after such a `WRITE`, as rock-solid's rule does (one that changes it at every write behaves the
+same here); `notify` drops the read-back pages with `FUSE_NOTIFY_INVAL_INODE` from a separate
+thread before it answers the `WRITE`.
 
 | Read of page 0 after the `write()` returned | none | mtime | notify |
 | --- | --- | --- | --- |
@@ -325,12 +317,15 @@ before it answers the `WRITE`:
 | S2, its `GETATTR` overlapping the writer's next `write()` | stale | **stale** | fresh |
 | M1, through a shared mapping | stale | **stale** | fresh |
 
-S2 is issue #185, on every run, on a real kernel: the simulator's step 6. M1 is the same old page
-reached with no attribute fetch at all, which Tier 1 already lists as a limit of mapped pages.
+S2 is issue #185, on every run, on a real kernel. M1 is the same old page reached with no
+attribute fetch at all, which Tier 1 already lists as a limit of mapped pages.
 Unstaged, with a writer, readers and openers of one file running with no delays, the `mtime` rule
 left about one stale `pread` in 4,000 at some 12,000 page-dropping opens a second, and one in
 about 1.5 million with an open every 100 ms
-([results](../spikes/fuse-notify-thread/results.txt)).
+([results](../spikes/fuse-notify-thread/results.txt)). That is a pathological upper bound; how
+often real workloads hit it is unknown, since it needs, on one node with no lock between them, a
+writer and a reader of the same bytes, a page-dropping answer inside the writer's window, and the
+writer's next `write()` finishing during the reader's attribute fetch.
 
 ## What we did
 
@@ -366,19 +361,6 @@ handoffs (about 50 µs on the spike's loaded VM), paid only by the rare
   real-kernel sessions through `sim.Mount` on every commit, so a misreading of `fs/fuse` shows as a
   failing comparison rather than as a bug report like this one.
 
-## Limits of this story
-
-- **The simulator is a model.** It found this sequence because its kernel follows the source
-  closely enough and its scheduler tries many interleavings. The same model can be wrong in either
-  direction: a rule misread can invent a bug or hide one. What makes #185 a kernel bug is the real
-  kernel's S2, not the simulator.
-- **How often it hits real workloads is unknown.** It needs, on one node and with no lock between
-  them, a writer and a reader of the same bytes, a page-dropping open or attribute answer inside
-  the writer's window, and the writer's next `write()` finishing during the reader's attribute
-  fetch. The stress numbers above are a pathological upper bound.
-- **The fix is not ours to claim.** The race was described upstream before we met it; the simulator
-  found it again, and the spike confirmed it on 7.0, whose write-through code matches 6.12 and 6.18.
-
 ## The lessons
 
 - **A simulated kernel finds kernel races too.** It was built to catch daemon bugs, and it caught a
@@ -387,7 +369,6 @@ handoffs (about 50 µs on the spike's loaded VM), paid only by the rare
 - **A predicted gap still needs its seed.** The case was written down and skipped two days before
   the seeds reached it; the seeds showed it was reachable without steering, which is what moved it
   from a note to a decision.
-- **Read the failure's numbers yourself.** The first note misread "older writer's words" as zeros.
 - **A model's finding is a hypothesis.** Confirm it on the real system before calling it someone
   else's bug.
 - **Search the mailing list before deriving.** The cause, and two fix sketches, were on LKML.
