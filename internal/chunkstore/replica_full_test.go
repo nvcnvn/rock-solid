@@ -262,6 +262,32 @@ func TestAFullSourceThatCannotServeTheKeptVersionLeavesTheChunkUnfound(t *testin
 	}
 }
 
+// #220: a member down for a full log that the decision counted as the one source of the kept version stays its source
+// while it restarts, though no acknowledgment of that version is known: the decision took its reply, saying full and
+// holding the version clean, and the restart ends the interval only once the member asks for a new one. The source check
+// starts once the writes are answered, so it knows of no acknowledgment, as for a version no client heard.
+func TestAFullSourceRestartingStaysTheSourceOfAVersionNoClientHeard(t *testing.T) {
+	t.Parallel()
+	d, _ := fullMember(t, 1, nil)
+	watchEpochs(d.rcluster, nil)
+	d.planted = true
+	d.inv.Only(invHasSource)
+	for _, r := range d.reps {
+		r.plant.noRecovery = true
+	}
+	for end := d.s.Time() + RetryAfter + 6*sec; d.activatedWithout() != nil; d.run(100_000) {
+		if d.s.Time() > end {
+			t.Fatalf("PG 0 never activated without disk %d", fullDisk)
+		}
+	}
+	full := uint32(d.node(fullDisk))
+	d.s.CrashFor(full, sec)
+	d.run(3 * sec)
+	if d.found != nil {
+		t.Fatalf("the full source restarting: %v", d.found)
+	}
+}
+
 // noFullFail breaks the run as neg-no-full-fail breaks PeeringSettles: the detector ignores full,
 // and PG 0 neither activates nor takes a write while its full disk stays up. fullNoSource breaks it as
 // neg-full-no-source breaks FoundRecovered: recovery reads nothing from the full disk, so the chunk

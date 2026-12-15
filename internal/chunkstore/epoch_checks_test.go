@@ -589,10 +589,10 @@ func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked u
 // fullSource reports whether the member at place s of the interval, not up, is a source of chunk ch's kept version v
 // as lead l counts one: l's decision took its reply saying full and holding v clean, and now it holds v as its newest
 // whole, in its index or in the durable versions its replay gated, as its peering report counts them, and lists
-// nothing, or, having held v clean, runs no store to say. Whether its store says full now does not matter: a restart
-// clears that until the store refuses again, while the reply is what the decision counted. A gated v or a restart can
-// leave no source in fact: the primary learns so from its first recovery read, or the new interval the restarted
-// member asks for ends l.
+// nothing, or runs no store to say, the reply having shown v clean, acknowledged or not. Whether its store says full
+// now does not matter: a restart clears that until the store refuses again, while the reply is what the decision
+// counted. A gated v or a restart can leave no source in fact: the primary learns so from its first recovery read, or
+// the new interval the restarted member asks for ends l.
 func (x *epochChecks) fullSource(l *lead, s int, m Member, ch core.ChunkID, v uint64) bool {
 	j, ok := slices.BinarySearchFunc(l.todo, ch, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) })
 	if m.Mark == MarkUp || s >= maxMembers || !ok || l.todo[j].full&(1<<s) == 0 {
@@ -600,7 +600,7 @@ func (x *epochChecks) fullSource(l *lead, s int, m Member, ch core.ChunkID, v ui
 	}
 	n := x.c.node(m.Disk)
 	if n < 0 || x.c.reps[n] == nil || !x.c.reps[n].Store().Serving() {
-		return x.clean[diskChunk{m.Disk, ch}] >= v
+		return true
 	}
 	st := x.c.reps[n].Store()
 	c, _ := st.Index().Chunk(testPool, ch)
