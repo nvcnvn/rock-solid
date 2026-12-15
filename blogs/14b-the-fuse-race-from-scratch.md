@@ -92,6 +92,30 @@ Why each piece is there:
 [Post 14's diagram](14-a-fuse-race-found-by-simulation.md#the-race-step-by-step) draws the five steps
 with these names, and names the kernel functions behind each one.
 
+## Fixes that were turned down
+
+Each of these closes some or all of the window; each was turned down for what it costs.
+
+- **Keep the copy locked until the clerk has it** (the 2025 report's patch). The front desk would hold
+  page A until the write reaches the clerk, so nobody could throw it away. This brings back the 2021
+  deadlock: a writer whose memory has to be loaded waits on itself.
+- **Don't treat your own changes as "changed"** (the FUSE maintainer's first sketch). The `mtime` the
+  writer's own write produced would no longer empty the tray. It covers only the checking route:
+  an open answered without `keep_cache` still empties the tray in the window.
+- **Make tray-emptying wait for writes in flight** (the maintainer's test patch). The desk would empty
+  the tray only after the clerk has every write it is carrying. It works, but every open and every
+  check then waits on writes; in the patch's measurements readers made up to 90% fewer reads.
+- **Let the clerk throw the pages out**, rock-solid's own option: before saying "done", the
+  daemon tells the kernel to drop the pages that were read back (`FUSE_NOTIFY_INVAL_INODE`). The drop
+  waits on locked pages, and some are locked by requests only the daemon can answer, so it needs a
+  helper thread of its own, must leave out the write's last partly filled page, which the kernel keeps
+  locked until the answer, and needs three rules that each prevent a hang. A tiny window stays even then.
+  Two extra threads and that many ways to hang cost more than a case this rare
+  ([the fill window](../docs/design/fill-window.md#what-tier-1-leaves-open)).
+
+The chosen fix, emptying that part of the tray again once the clerk has the write, makes no reader
+wait and costs nothing unless the race actually happened.
+
 ## How a simulator found it
 
 rock-solid's tests do not run a real kernel. They run the real client daemon against a Go program
@@ -108,8 +132,7 @@ the kernel mailing list then found the race reported in October 2025, discussed,
 
 ## What it means for rock-solid
 
-rock-solid's daemon cannot close the window by itself: the warning it sends is the one the kernel
-ignores. So the race is written down as a limit in the operator guide's
+rock-solid's daemon cannot close the window cheaply (the last fix above), so the race is written down as a limit in the operator guide's
 [guarantees](../docs/operator/concepts/guarantees.md): two processes on one node writing and reading
 the same bytes at once, with no lock, can see old data. Locks (`flock`, `fcntl`, SQLite's), reading
 after the writer's `close` or `fsync`, and reads on other nodes are not affected. The fix belongs in
