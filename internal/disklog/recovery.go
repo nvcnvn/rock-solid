@@ -149,6 +149,7 @@ const (
 	ioBlock
 	ioHeaderOnly
 	ioSecond
+	ioFlush
 )
 
 type pendingIO struct {
@@ -255,7 +256,7 @@ type Recovery struct {
 	pastGaps   bool
 }
 
-// Recover starts recovering the log on a disk of diskBlocks blocks, with IO IDs counting up from firstIO, taking its read buffers from the pool at once and a window for each lane past the hot and slot ones when Replay starts.
+// Recover starts recovering the log on a disk of diskBlocks blocks, with IO IDs counting up from firstIO, taking its read buffers from the pool at once and a window for each lane past the hot and slot ones when Replay starts. It flushes the device before it reads: a write that failed before a restart or a rebuild may sit in the drive's cache, which reads see until a flush decides whether it lands, so recovery reads only what the drive decided.
 func Recover(ctx *core.Context, cfg Config, diskBlocks uint64, mode Mode, firstIO core.IOID, out *Output) (*Recovery, error) {
 	maxRec := cfg.MaxRecordBytes / core.BlockSize
 	if cfg.CommitDepth < 1 || cfg.ReadDepth < 1 || maxRec < 3 || (mode != ModeOpen && mode != ModeRebuild) || diskBlocks == 0 || !cfg.settled() {
@@ -276,29 +277,8 @@ func Recover(ctx *core.Context, cfg Config, diskBlocks uint64, mode Mode, firstI
 		r.release(ctx)
 		return nil, err
 	}
-	r.issue(ioBlock0, 0, core.Action{Kind: core.ActDiskRead, LBA: 0, Buf: r.hdrBufs[0], Len: core.BlockSize}, out)
+	r.issue(ioFlush, 0, core.Action{Kind: core.ActDiskFsync, Settle: true}, out)
 	return r, nil
-}
-
-func (r *Recovery) release(ctx *core.Context) {
-	for i, b := range r.hdrBufs {
-		if b != core.NoBuf {
-			ctx.Pool.Free(b)
-			r.hdrBufs[i] = core.NoBuf
-		}
-	}
-	for i := range r.win {
-		if r.win[i].buf != core.NoBuf {
-			ctx.Pool.Free(r.win[i].buf)
-			r.win[i].buf = core.NoBuf
-		}
-	}
-	for i, b := range r.one {
-		if b != core.NoBuf {
-			ctx.Pool.Free(b)
-			r.one[i] = core.NoBuf
-		}
-	}
 }
 
 // Close returns recovery's buffers without resuming a log; it refuses while a read or write is in flight.
@@ -379,6 +359,9 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		return
 	}
 	switch p.kind {
+	case ioFlush:
+		r.onFlush(ctx, ev.Err, out)
+		return
 	case ioBlock0:
 		r.onBlock0(ctx, ev.Err, out)
 		return

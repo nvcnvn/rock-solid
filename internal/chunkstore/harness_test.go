@@ -312,9 +312,15 @@ func newHarnessOn(t testing.TB, cfg Config, geo disklog.Geometry) *harness {
 
 // newHarnessReserving is newHarnessOn with a pool reserve of reserve bytes past its 32 MiB.
 func newHarnessReserving(t testing.TB, cfg Config, geo disklog.Geometry, reserve int) *harness {
+	return newHarnessOnDisk(t, cfg, geo, reserve, sim.DefaultDiskSettings())
+}
+
+// newHarnessOnDisk is newHarnessReserving on a disk of settings ds, whose seed decides which of
+// a failed write's blocks a flush lands.
+func newHarnessOnDisk(t testing.TB, cfg Config, geo disklog.Geometry, reserve int, ds sim.DiskSettings) *harness {
 	pages := &looptest.Pages{}
 	cfg.Pages = pages
-	h := &harness{pages: pages, t: t, pool: sim.NewPool(32<<20+reserve, 0), disk: sim.NewDisk(geo.DiskBlocks()), cfg: cfg,
+	h := &harness{pages: pages, t: t, pool: sim.NewPool(32<<20+reserve, 0), disk: sim.NewDiskWith(geo.DiskBlocks(), ds), cfg: cfg,
 		replies: map[uint64]Reply{}, seqOf: map[uint32]uint64{}, steps: map[*lsm.Compaction]int{}, laneOf: map[uint32]uint8{}, stepHeld: map[uint8]uint64{}, slotData: map[core.LBA][]byte{}, crashAt: -1,
 		bytes: newByteOracle(), sent: map[uint64]change{}, found: map[string]error{}, recSeq: map[core.LBA]uint64{}, cleanSeg: map[uint32]bool{}, recAt: map[uint64]int{}, newestIn: map[uint32]uint64{}, filled: map[uint32]float64{}, dirty: map[core.ChunkID]bool{}, seen: map[core.ChunkID]*storeView{}, views: map[core.ChunkID]*storeView{}}
 	h.pool.Reserve(reserve)

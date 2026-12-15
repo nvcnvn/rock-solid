@@ -248,7 +248,7 @@ func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 // Model voldel's neg-write-after-deleting and neg-ack-before-answered on the sweep run: a store that
 // orders the listed volume's writes lands writer 2's chunks after the sweep passed them (seed 0),
 // and one that acknowledges the listing at once lets a sweep start while a write ordered before the
-// listing is still unanswered, which lands behind it (seed 37).
+// listing is still unanswered, which lands behind it (seed 336).
 func TestPlantedListingBugsLeaveAChunk(t *testing.T) {
 	t.Parallel()
 	budget := seeds.Budget{Seeds: plantBudget}
@@ -259,7 +259,7 @@ func TestPlantedListingBugsLeaveAChunk(t *testing.T) {
 		plants
 	}{
 		{"writes of a listed volume ordered", 0, seeds.For(99, 99), plants{writeAfterDeleting: true}},
-		{"listing acknowledged at once", 37, seeds.For(1, 100), plants{ackBeforeAnswered: true}},
+		{"listing acknowledged at once", 336, seeds.For(1, 100), plants{ackBeforeAnswered: true}},
 	} {
 		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {
 			return breaks(runDeleteRun(t, seed, sweepPlants{}, p.plants), invVolumeSwept)

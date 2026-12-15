@@ -1182,7 +1182,7 @@ func (r *Replica) order(ctx *core.Context, ev *core.Event, u *Update, interval, 
 	r.endFailedIntervals() // itemDone: the store may number the chunk's next write as a version it failed
 }
 
-// memberUpdate takes a write or punch the PG's primary ordered: accepted only in the PG's current interval, by an up member, and refused once an earlier version of its chunk in the interval failed here, so the member logs a chunk's versions without a gap. A version sent again while its first copy is in flight is answered with that copy's outcome, and one the member holds whole OK, as the spec's member refuses only a version it has not logged; any other at or below its newest is refused, since after a failure or a restart the member may hold only some of its records.
+// memberUpdate takes a write or punch the PG's primary ordered: accepted only in the PG's current interval, by an up member, and refused once an earlier version of its chunk in the interval failed here, so the member logs a chunk's versions without a gap. A version sent again while its first copy is in flight is answered with that copy's outcome, and one the member holds whole OK, a recovery write too once its chunk is no longer listed, as the spec's member refuses only a version it has not logged; any other at or below its newest is refused, since after a failure or a restart the member may hold only some of its records.
 func (r *Replica) memberUpdate(ctx *core.Context, ev *core.Event, u *Update, out *ReplicaOutput) {
 	p, e, wait := r.namedFor(u.PG, u.Chunk)
 	if wait || e != nil && u.PG.Interval > e.Interval && u.PG.Epoch > r.table.Epoch {
@@ -1211,7 +1211,7 @@ func (r *Replica) memberUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 			r.dups = append(r.dups, dup{orig: r.reqs[j].id, peer: ev.Peer, msgID: u.ID})
 			return
 		}
-		if !recover && u.Version <= r.st.Whole(u.PG.PG.Pool, u.Chunk) {
+		if u.Version <= r.st.Whole(u.PG.PG.Pool, u.Chunk) && (!recover || u.Version != 0 && r.listedIn(u.PG.PG.Pool, u.Chunk) == 0) {
 			freeBuf(ctx, ev.Msg.Buf)
 			rp := Response{Kind: KindAck, Status: StatusOK, Version: u.Version, Fill: r.fill(ctx)}
 			r.answer(ctx, ev.Peer, u.ID, &rp, core.NoBuf, out)

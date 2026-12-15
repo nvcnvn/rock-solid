@@ -20,15 +20,15 @@ func (h *harness) wantSuperblockAt(lba core.LBA, want disklog.Superblock) {
 	}
 }
 
-// scanned is the trace of a recovery on a 1 GiB disk that reads block 0 and every place a superblock copy can sit,
+// scanned is the trace of a recovery on a 1 GiB disk that, past its opening flush, reads block 0 and every place a superblock copy can sit,
 // then the actions then formats with their IO IDs counting on.
 func scanned(then ...string) []string {
-	trace := []string{"read 0+1 io100"}
+	trace := []string{"read 0+1 io101"}
 	for b := disklog.MinSegmentBlocks; b <= disklog.MaxSegmentBytes/core.BlockSize; b *= 2 {
-		trace = append(trace, fmt.Sprintf("read %d+1 io%d", b-1, 100+len(trace)))
+		trace = append(trace, fmt.Sprintf("read %d+1 io%d", b-1, 101+len(trace)))
 	}
 	for _, a := range then {
-		trace = append(trace, fmt.Sprintf(a, 100+len(trace)))
+		trace = append(trace, fmt.Sprintf(a, 101+len(trace)))
 	}
 	return trace
 }
@@ -49,7 +49,7 @@ func TestSuperblockCopyRepairsADamagedCopy(t *testing.T) {
 		trace []string
 	}{
 		{"bit flip in block 0's log ID", 0, scanned("write 0+1 io%d", "fsync io%d", "read 64+2 io%d")},
-		{"bit flip in the copy's log ID", 63, []string{"read 0+1 io100", "read 63+1 io101", "write 63+1 io102", "fsync io103", "read 64+2 io104"}},
+		{"bit flip in the copy's log ID", 63, []string{"read 0+1 io101", "read 63+1 io102", "write 63+1 io103", "fsync io104", "read 64+2 io105"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

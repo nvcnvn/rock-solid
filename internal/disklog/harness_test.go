@@ -268,7 +268,11 @@ func (h *harness) absorb() {
 				h.fsyncs++
 			}
 			h.pending = append(h.pending, p)
-			h.trace = append(h.trace, fmt.Sprintf("fsync io%d", a.IO))
+			line := fmt.Sprintf("fsync io%d", a.IO)
+			if a.Settle {
+				line += " settling"
+			}
+			h.trace = append(h.trace, line)
 		default:
 			h.t.Fatalf("unexpected action %+v", a)
 		}
