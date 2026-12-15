@@ -20,10 +20,6 @@ const MountTimer core.TimerID = 0x66757365
 // PollTimer is a Mount's timer for the Reads its machine polls.
 const PollTimer core.TimerID = 0x706f6c6c
 
-// PurgePoll is how long a Mount holds a polled Read: an extension's look at the purge a truncate
-// left pending, which the purger runs within a few round trips once nothing else is queued.
-const PurgePoll = core.Tick(10_000)
-
 // MountOutput is what one call into a Mount emits: Replies, FUSE reply frames back to back, each
 // starting with its length; Data, each a frame at the start of a pool buffer; the Openers whose
 // credentials the machine waits for; and Actions. The driver hands it to Flush and then executes
@@ -802,7 +798,7 @@ func (g *Mount) read(ctx *core.Context, rd Read) {
 		return
 	}
 	if rd.Poll {
-		h.due = ctx.Now + max(PurgePoll, rd.After)
+		h.due = ctx.Now + cmp.Or(rd.After, PurgePoll)
 		g.polls = append(g.polls, h)
 		if len(g.polls) == 1 || h.due < g.pollAt {
 			g.pollAt = h.due
