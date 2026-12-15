@@ -240,7 +240,7 @@ type Disk struct {
 }
 
 // Open opens the file or block device at path for the ring; fua makes it a durability: fua disk,
-// whose writes carry FUA and whose flushes submit nothing. A block device is opened O_EXCL and a
+// whose writes carry FUA and whose flushes submit nothing but a Settle one. A block device is opened O_EXCL and a
 // file under an exclusive flock, so a second holder, another daemon or an inspect, gets EBUSY.
 func (r *Ring) Open(path string, fua bool) (*Disk, error) {
 	var st unix.Stat_t
@@ -314,7 +314,7 @@ func (d *Disk) Blocks() uint64 { return d.t.blocks }
 func (d *Disk) Fixed() bool { return d.t.fixed }
 
 // Execute queues a read, write, flush or trim for the ring's next Submit. An action refused and a
-// flush under fua complete at the ring's next Reap without a submission, and so does every action
+// flush under fua without Settle complete at the ring's next Reap without a submission, and so does every action
 // on a failed ring, with DiskIO; so does a linked flush not right behind a write of its disk queued
 // in this pass, which breaks the action contract. A trim of a device is a discard with the write
 // of its segment header hard-linked behind it, which runs whatever the discard's result and
@@ -332,7 +332,7 @@ func (d *Disk) Execute(a *core.Action) {
 		case last < 0 || r.ops[last].sent || !r.ops[last].on(&d.t):
 			r.done = append(r.done, core.Event{Kind: core.EvDiskDone, IO: a.IO, Err: core.DiskIO})
 			return
-		case d.t.fua:
+		case d.t.fua && !a.Settle:
 			r.ops[last].then, r.ops[last].hasThen = a.IO, true
 			return
 		default:

@@ -129,6 +129,11 @@ func TestPrepareBuildsEachSubmission(t *testing.T) {
 			}
 		}},
 		{"flush under fua submits nothing", core.Action{Kind: core.ActDiskFsync}, fua, g, false, core.DiskOK, nil},
+		{"settling flush under fua", core.Action{Kind: core.ActDiskFsync, IO: 4, Settle: true}, fua, g, true, 0, func(t *testing.T, o *op) {
+			if want := (sqe{opcode: opFsync, fd: 3, opFlags: fsyncDatasync}); o.sqe != want {
+				t.Errorf("got %+v want %+v", o.sqe, want)
+			}
+		}},
 		{"trim off the disk", core.Action{Kind: core.ActDiskTrim, LBA: 99, Len: 2 * bs}, file, g, false, core.DiskInvalidRange, nil},
 		{"zero length", core.Action{Kind: core.ActDiskRead, Buf: one}, dev, g, false, core.DiskInvalidRange, nil},
 		{"part of a block", core.Action{Kind: core.ActDiskRead, Buf: one, Len: bs + 512}, dev, g, false, core.DiskInvalidRange, nil},

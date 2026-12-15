@@ -329,8 +329,13 @@ func crashCycle(t *testing.T, h *harness, w *workload, r *core.Rand, seed uint64
 		acked, newest := h.oracle.Window()
 		if cycle%2 == 1 {
 			var found uint64
+			opening := true
 			h.crashIf = func(a *core.Action) bool {
 				if h.s.rec == nil || a.Kind != core.ActDiskFsync || a.Linked {
+					return false
+				}
+				if opening {
+					opening = false
 					return false
 				}
 				found = h.s.rec.DurableLSN()
