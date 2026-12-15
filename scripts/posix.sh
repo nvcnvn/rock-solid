@@ -1,11 +1,17 @@
 #!/bin/bash
-# posix.sh [pjdfstest] [fsx] [eof] [xfstests] [sqlite] [sqlitefull]: the POSIX and fsx suites over real
-# FUSE mounts, on Linux as root through sudo (the first four when none is named). One `rock-solid ctl` and one storage node over a
-# file-backed disk; each mount is served by a client node of its own. The suites are fetched at
+# posix.sh [--nfs] [pjdfstest] [fsx] [eof] [xfstests] [xfstests-quick] [cthon] [sqlite] [sqlitefull]: the
+# POSIX, fsx and conformance suites over real FUSE mounts, on Linux as root through sudo (the first four
+# when none is named). One `rock-solid ctl` and one storage node over a file-backed disk; each mount is
+# served by a client node of its own. --nfs runs `xfstests-quick` and `cthon`, and refuses the other
+# suites, against the kernel's NFS server instead, the baseline rock-solid is held to: each volume an ext4
+# file system on a loop device, exported by knfsd (nfs-kernel-server) and mounted over NFSv4.2 from this
+# host. The suites are fetched at
 # their pinned commits into $RS_POSIX_SRC (default $HOME/.cache/rock-solid/posix) and built there;
-# building needs autoconf, make, gcc and xfstests' libraries (.github/workflows/posix.yml installs
+# building needs autoconf, make, gcc, xfstests' libraries and cthon04's libtirpc (.github/workflows/posix.yml installs
 # them). Everything else lives in a fresh directory under $RS_POSIX_BASE (default $HOME/posix),
 # unmounted and removed on exit; a failed run first keeps the cluster's state in $RS_POSIX_BASE/kept.*.
+# `xfstests-quick` is xfstests' generic quick group; `cthon` the Connectathon suite's basic, general,
+# special and lock tests on one mount.
 # FSX_OPS sets each fsx run's operations, FSX_SEED their first seed (default 1) and FSX_ARGS the
 # one-client run's output flags (default -q). `eof` is scripts/posix-eof.c.
 # `sqlite` runs SQLite's own Tcl suite as this user, RS_SQLITE_JOBS (4) test files at a time: `veryquick`
@@ -16,13 +22,15 @@
 # which needs tcl-dev and unzip, and calls fsync, which SQLite's own test build skips; testrunner's
 # database stays off the mount.
 # The watchdog ends a run past RS_POSIX_MINUTES: by default 40, plus 110 for `sqlite` (about 20 on
-# the box) and 320 for `sqlitefull`, which runs for hours.
+# the box), 320 for `sqlitefull`, which runs for hours, and 180 for `xfstests-quick`.
 #
 # A failure the run accepts is listed in `expected` below with why: the pjdfstest cases pjdfstest
 # itself marks `# TODO` on Linux, whose result the kernel decides, `eof`, an open question, and
-# SQLite's, each naming its issue or the limit it meets. Any other failure, a `# TODO` included, or
-# a listed one that passes, fails the run, unless its why starts "may pass", a race; an entry that is
-# a glob passes when no case it names fails.
+# SQLite's, each naming its issue or the limit it meets; xfstests-quick's and cthon's, for rock-solid
+# and for NFS, are in scripts/posix-expected.txt. Any other failure, a case not run included, a `# TODO`
+# too, or a listed one that passes, fails the run, unless its why starts "may pass", a race; an entry
+# that is a glob passes when no case it names fails. A case NFS passes and rock-solid does not is a gap:
+# its why names its issue (#N) or starts "known issue", or the run fails.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -34,6 +42,8 @@ XFSTESTS_URL="https://github.com/kdave/xfstests.git https://git.kernel.org/pub/s
 XFSTESTS_SHA=d07dca72d2455f4ba8c660ad4c008541ccccb707
 SQLITE_URL=https://sqlite.org/2026/sqlite-src-3540100.zip
 SQLITE_SHA3=877c6f4996ce7adb368686bce21638de9e3d91534832ad3d9d119037d1bc22ad
+CTHON_URL="https://github.com/linux-nfs/cthon04.git git://git.linux-nfs.org/projects/steved/cthon04.git"
+CTHON_SHA=86a4501a6e1e415844dc632894a85a5253cc1505
 
 # expected: suite:case, then why its failure is accepted.
 expected=()
@@ -59,10 +69,10 @@ expected+=("sqlite:backup_ioerr.test:job runs past the hour each test file gets 
 
 # mount-helper is the `mount` xfstests calls (put first in its PATH): a fuse.rock-solid mount of
 # rock-solid:<volume> starts a client node serving it, after stopping the one that served the
-# mount point before; any other mount goes to mount(8).
+# mount point before; any other mount goes to mount(8), a remount of ours too, without a mount.fuse helper.
 if [ "${1:-}" = mount-helper ]; then
 	shift
-	case " $* " in *" -t fuse.rock-solid "*) ;; *) exec /usr/bin/mount "$@" ;; esac
+	case " $* " in *remount*) exec /usr/bin/mount -i "$@" ;; *" -t fuse.rock-solid "*) ;; *) exec /usr/bin/mount "$@" ;; esac
 	args=()
 	while [ $# -gt 0 ]; do
 		case $1 in -t | -o) shift 2 ;; *) args+=("$1") && shift ;; esac
@@ -73,10 +83,35 @@ if [ "${1:-}" = mount-helper ]; then
 	exit
 fi
 
+nfs=
+[ "${1:-}" != --nfs ] || { nfs=1 && shift; }
 suites=${*:-pjdfstest fsx eof xfstests}
 for s in $suites; do
-	case $s in pjdfstest | fsx | eof | xfstests | sqlite | sqlitefull) ;; *) echo "posix.sh: unknown suite $s" >&2 && exit 2 ;; esac
+	case $s in pjdfstest | fsx | eof | xfstests | xfstests-quick | cthon | sqlite | sqlitefull) ;; *) echo "posix.sh: unknown suite $s" >&2 && exit 2 ;; esac
+	[[ -z $nfs || $s == xfstests-quick || $s == cthon ]] || { echo "posix.sh: --nfs runs xfstests-quick and cthon, not $s" >&2 && exit 2; }
 done
+# scripts/posix-expected.txt: a target (rock-solid or nfs), suite:case and why, per line. NFS's are the
+# only ones of an --nfs run; nfs_fails keeps their cases, which decide a gap.
+[ -z "$nfs" ] || expected=()
+nfs_fails=" "
+while read -r target e; do
+	case $target in rock-solid) [ -n "$nfs" ] || expected+=("$e") ;; nfs) nfs_fails+="${e%% *} " && [ -z "$nfs" ] || expected+=("$e") ;; '' | '#'*) ;; *) echo "posix.sh: posix-expected.txt: unknown target $target" >&2 && exit 2 ;; esac
+done <scripts/posix-expected.txt
+# gaps checks each rock-solid entry of xfstests-quick and cthon, when they ran, against NFS's: a case NFS passes needs an issue.
+gaps() {
+	local e k
+	for e in "${expected[@]}"; do
+		k=${e%% *}
+		case $k in
+		xfstests:*) [[ " $suites " == *" xfstests-quick "* ]] || continue ;;
+		cthon:*) [[ " $suites " == *" cthon "* ]] || continue ;;
+		*) continue ;;
+		esac
+		[[ $nfs_fails != *" $k "* ]] || continue
+		echo "gap with NFS: $e"
+		[[ ${e#* } == '#'[0-9]* || ${e#* } == "known issue"* ]] || failed+=("$k (NFS passes it; its why names no issue)")
+	done
+}
 src=${RS_POSIX_SRC:-$HOME/.cache/rock-solid/posix}
 base=${RS_POSIX_BASE:-$HOME/posix}
 # sqlite_patch patches SQLite's tree $1; a change to it rebuilds testfixture, cached by its text.
@@ -115,10 +150,15 @@ build() {
 		fetch "$PJDFSTEST_URL" pjdfstest "$PJDFSTEST_SHA"
 		[ -x "$src/pjdfstest/pjdfstest" ] || (cd "$src/pjdfstest" && autoreconf -ifs && ./configure -q && make -s pjdfstest) ;;
 	esac
-	case " $suites " in *" fsx "* | *" xfstests "*)
+	case " $suites " in *" fsx "* | *" xfstests "* | *" xfstests-quick "*)
 		fetch "$XFSTESTS_URL" xfstests "$XFSTESTS_SHA"
 		[ -x "$src/xfstests/ltp/fsx" ] || make -C "$src/xfstests" -s -j"$(nproc)" >"$src/xfstests.build.log" 2>&1 ||
 			{ tail -40 "$src/xfstests.build.log"; exit 1; } ;;
+	esac
+	case " $suites " in *" cthon "*)
+		fetch "$CTHON_URL" cthon04 "$CTHON_SHA"
+		[ -x "$src/cthon04/basic/test1" ] || make -C "$src/cthon04" -s >"$src/cthon04.build.log" 2>&1 ||
+			{ tail -40 "$src/cthon04.build.log"; exit 1; } ;;
 	esac
 	case " $suites " in *" sqlite"*)
 		[ -x "$sqlite/build/testfixture" ] || {
@@ -193,6 +233,7 @@ cleanup() {
 	sleep 2
 	signal KILL
 	awk -v w="$work/" 'index($5, w) == 1 {print $5}' /proc/self/mountinfo | sort -r | while read -r m; do sudo umount -l "$m" || true; done
+	for m in "$work"/export/*; do [ -d "$m" ] && sudo exportfs -u "127.0.0.1:$m" || true; done
 	sudo rm -rf "$work"
 }
 watchdog= failed=()
@@ -203,15 +244,17 @@ trap 'exit 130' INT TERM
 minutes=40
 case " $suites " in *" sqlite "*) minutes=$((minutes + 110)) ;; esac
 case " $suites " in *" sqlitefull "*) minutes=$((minutes + 320)) ;; esac
+case " $suites " in *" xfstests-quick "*) minutes=$((minutes + 180)) ;; esac
 minutes=${RS_POSIX_MINUTES:-$minutes}
 (sleep $((minutes * 60)) >/dev/null 2>&1 && echo "posix.sh: still running after $minutes minutes" && keep && abort && kill -TERM $$) &
 watchdog=$!
 
-build
-go build -o "$work/rock-solid" ./cmd/rock-solid
-port=$((10000 + RANDOM % 20000))
-mkdir "$work/pids"
-cat >"$work/env" <<EOF
+# serve_rock_solid starts the cluster: one control-plane voter, one storage node over a file, and three volumes.
+serve_rock_solid() {
+	go build -o "$work/rock-solid" ./cmd/rock-solid
+	port=$((10000 + RANDOM % 20000))
+	mkdir "$work/pids"
+	cat >"$work/env" <<EOF
 rs=$work/rock-solid
 work=$work
 ctl=1=127.0.0.1:$port
@@ -222,8 +265,14 @@ mount_volume() {
 	local key=\$(echo "\$2" | tr / _) id
 	[ ! -e "\$work/pids/\$key" ] || { kill "\$(cat "\$work/pids/\$key")" 2>/dev/null || true; }
 	id=\$(( \$(ls "\$work" | grep -c '^node-') + 10 ))
-	echo 127.0.0.1:\$((port + 1000 + id)) >>"\$work/admins"
-	setsid "\$rs" node -node \$id -admin 127.0.0.1:\$((port + 1000 + id)) -role client -ctl "\$ctl" -listen 127.0.0.1:\$((port + 2 * id)) -peers "\$storage" \\
+	# A client node listens at an even port past 2000 and answers admin at the odd one after it, apart
+	# from the fixed nodes' ports however many mounts a run makes (xfstests' quick group makes hundreds).
+	echo 127.0.0.1:\$((port + 2001 + 2 * id)) >>"\$work/admins"
+	# xfstests runs each test in a systemd scope, which it stops after the test with every process
+	# started there: a node a test's mount starts gets a scope of its own.
+	local scope=()
+	! command -v systemd-run >/dev/null || scope=(systemd-run --quiet --scope --collect)
+	setsid "\${scope[@]}" "\$rs" node -node \$id -admin 127.0.0.1:\$((port + 2001 + 2 * id)) -role client -ctl "\$ctl" -listen 127.0.0.1:\$((port + 2000 + 2 * id)) -peers "\$storage" \\
 		-mount "\$1:\$2" -recorder "\$work/recorder-\$id" >"\$work/node-\$id.log" 2>&1 </dev/null &
 	echo \$! >"\$work/pids/\$key"
 	for _ in \$(seq 60); do mountpoint -q "\$2" && return; sleep 1; done
@@ -231,33 +280,56 @@ mount_volume() {
 	return 1
 }
 EOF
-. "$work/env"
-disk=(fallocate -l 4G)
-# Sparse, so it costs room only as the store writes it; a full run fills nearly all of it, which a
-# hosted runner (about 87 GB free) holds.
-case " $suites " in *" sqlitefull "*) disk=(truncate -s 32G) ;; esac
-"${disk[@]}" "$work/dev"
-printf '127.0.0.1:%d\n' $((port + 1001)) $((port + 1002)) >"$work/admins"
-start() { sudo bash -c 'echo $$ >"$0" && exec "$@"' "$work/pids/$1" "${@:2}"; }
-start ctl "$rs" ctl -node 1 -admin 127.0.0.1:$((port + 1001)) -voters "$ctl" -disk "$work/ctl-disk" -format -disk-bytes $((512 << 20)) -max-replay-bytes $((64 << 20)) -recorder "$work/recorder-1" >"$work/ctl.log" 2>&1 &
-start storage "$rs" node -node 2 -admin 127.0.0.1:$((port + 1002)) -ctl "$ctl" -listen "${storage#2=}" -device "$work/dev" -recorder "$work/recorder-2" >"$work/node-2.log" 2>&1 &
-until "$rs" pool 1 -ctl "$ctl" -replicas 1 -min-live 1 -failure-domain disk -pg-count 8 -timeout 5s >/dev/null; do sleep 1; done
-# A volume's size caps its files' logical sizes, sparse or not: pjdfstest truncates a file to ~0.9 PiB
-# (truncate/12.t) and writes past 2 GiB (open/25.t), so the volumes are 8 PiB over the 4 GiB disk.
-for v in 1 2 3; do
-	"$rs" volume create -pool 1 -size $((1 << 53)) -ctl "$ctl" -peers "$storage" -timeout 60s
-done
+	. "$work/env"
+	disk=(fallocate -l 4G)
+	# Sparse, so it costs room only as the store writes it; a full run fills nearly all of it, which a
+	# hosted runner (about 87 GB free) holds.
+	case " $suites " in *" sqlitefull "*) disk=(truncate -s 32G) ;; esac
+	"${disk[@]}" "$work/dev"
+	printf '127.0.0.1:%d\n' $((port + 1001)) $((port + 1002)) >"$work/admins"
+	start() { sudo bash -c 'echo $$ >"$0" && exec "$@"' "$work/pids/$1" "${@:2}"; }
+	start ctl "$rs" ctl -node 1 -admin 127.0.0.1:$((port + 1001)) -voters "$ctl" -disk "$work/ctl-disk" -format -disk-bytes $((512 << 20)) -max-replay-bytes $((64 << 20)) -recorder "$work/recorder-1" >"$work/ctl.log" 2>&1 &
+	start storage "$rs" node -node 2 -admin 127.0.0.1:$((port + 1002)) -ctl "$ctl" -listen "${storage#2=}" -device "$work/dev" -recorder "$work/recorder-2" >"$work/node-2.log" 2>&1 &
+	until "$rs" pool 1 -ctl "$ctl" -replicas 1 -min-live 1 -failure-domain disk -pg-count 8 -timeout 5s >/dev/null; do sleep 1; done
+	# A volume's size caps its files' logical sizes, sparse or not: pjdfstest truncates a file to ~0.9 PiB
+	# (truncate/12.t) and writes past 2 GiB (open/25.t), so the volumes are 8 PiB over the 4 GiB disk.
+	for v in 1 2 3; do
+		"$rs" volume create -pool 1 -size $((1 << 53)) -ctl "$ctl" -peers "$storage" -timeout 60s
+	done
+}
+
+# serve_nfs exports three ext4 file systems, each on a loop device over a file, from this host's knfsd.
+# The exports are sync, knfsd's default.
+serve_nfs() {
+	local v
+	sudo systemctl start nfs-server
+	for v in 1 2 3; do
+		truncate -s 4G "$work/ext4-$v"
+		mkfs.ext4 -q -F "$work/ext4-$v"
+		mkdir -p "$work/export/$v"
+		sudo mount -o loop "$work/ext4-$v" "$work/export/$v"
+		sudo exportfs -o rw,sync,no_subtree_check,no_root_squash,fsid=$((7000 + v)) "127.0.0.1:$work/export/$v"
+	done
+	cat >"$work/env" <<EOF
+work=$work
+# mount_volume mounts volume \$1's export at \$2.
+mount_volume() { mount -t nfs -o vers=4.2 "127.0.0.1:\$work/export/\$1" "\$2"; }
+EOF
+}
+
+build
+if [ -n "$nfs" ]; then serve_nfs; else serve_rock_solid; fi
 smount() { sudo bash -c '. "$1/env"; mount_volume "$2" "$3"' _ "$work" "$@"; }
 
-# case records one result: suite:case and whether it passed. An entry of `expected` names one case, or
-# a glob of them.
+# case records one result: suite:case, whether it passed, and what it saw if not. An entry of `expected`
+# names one case, or a glob of them.
 case_result() {
 	local listed= e
 	for e in "${expected[@]}"; do [[ $1 != ${e%% *} ]] || listed=$e; done
 	case $2${listed:+1} in
-	fail) failed+=("$1") ;;
+	fail) failed+=("$1${3:+ ($3)}") ;;
 	pass1) [[ ${listed#* } == "may pass"* ]] && echo "passed, listed as $listed" || failed+=("$1 (listed as expected to fail, passed)") ;;
-	fail1) echo "expected failure: $listed" ;;
+	fail1) echo "expected failure: $listed${3:+ ($3)}" ;;
 	esac
 }
 
@@ -331,32 +403,75 @@ run_eof() {
 	sudo umount "$mnt"
 }
 
-run_xfstests() {
-	echo "== xfstests generic/029 generic/030"
+# xfstests runs xfstests' check with arguments $1... and records each case it ran, or $XFSTESTS_CASES
+# names, as xfstests:<case>. Rock-solid's mounts come from the mount helper, NFS's from mount(8).
+xfstests() {
+	echo "== xfstests $*"
+	local r=$work/xfstests-results out=$work/xfstests.out ran notrun bad t
 	mkdir -p "$work/bin" "$work/test" "$work/scratch"
-	printf '#!/bin/sh\nRS_POSIX_WORK=%s exec %s mount-helper "$@"\n' "$work" "$root/scripts/posix.sh" >"$work/bin/mount"
-	# xfstests' fuse type wants df to name the type fuse, where the kernel says fuse.<subtype>.
-	printf '#!/bin/bash\nset -o pipefail\n/usr/bin/df "$@" | sed "s/ fuse\\.rock-solid / fuse /"\n' >"$work/bin/df"
-	chmod +x "$work/bin/mount" "$work/bin/df"
-	cat >"$src/xfstests/local.config" <<EOF
+	if [ -n "$nfs" ]; then
+		cat >"$src/xfstests/local.config" <<EOF
+export FSTYP=nfs
+export NFS_MOUNT_OPTIONS="-o vers=4.2"
+export TEST_DEV=127.0.0.1:$work/export/2
+export SCRATCH_DEV=127.0.0.1:$work/export/3
+EOF
+	else
+		printf '#!/bin/sh\nRS_POSIX_WORK=%s exec %s mount-helper "$@"\n' "$work" "$root/scripts/posix.sh" >"$work/bin/mount"
+		# xfstests' fuse type wants df to name the type fuse, where the kernel says fuse.<subtype>.
+		printf '#!/bin/bash\nset -o pipefail\n/usr/bin/df "$@" | sed "s/ fuse\\.rock-solid / fuse /"\n' >"$work/bin/df"
+		chmod +x "$work/bin/mount" "$work/bin/df"
+		cat >"$src/xfstests/local.config" <<EOF
 export FSTYP=fuse
 export FUSE_SUBTYP=.rock-solid
 export TEST_DEV=rock-solid:2
-export TEST_DIR=$work/test
 export SCRATCH_DEV=rock-solid:3
-export SCRATCH_MNT=$work/scratch
-export RESULT_BASE=$work/xfstests-results
 EOF
-	local t
-	sudo env PATH="$work/bin:$PATH" bash -c 'cd "$1" && ./check generic/029 generic/030' _ "$src/xfstests" | tee "$work/xfstests.out" || true
-	for t in generic/029 generic/030; do
-		if grep -q "^Failures:.*$t\|^Not run:.*$t" "$work/xfstests.out" || ! grep -q "^Passed all\|^Ran:.*$t" "$work/xfstests.out"; then
-			sudo cat "$work/xfstests-results/$t.out.bad" 2>/dev/null | head -60 || true
-			case_result "xfstests:$t" fail
-		else
+	fi
+	cat >>"$src/xfstests/local.config" <<EOF
+export TEST_DIR=$work/test
+export SCRATCH_MNT=$work/scratch
+export RESULT_BASE=$r
+EOF
+	sudo env PATH="$work/bin:$PATH" bash -c 'cd "$1" && shift && exec ./check "$@"' _ "$src/xfstests" "$@" | tee "$out" || true
+	ran=" $(sed -n 's/^Ran: //p' "$out") " notrun=" $(sed -n 's/^Not run: //p' "$out") " bad=" $(sed -n 's/^Failures: //p' "$out") "
+	[ "$ran" != "  " ] || case_result xfstests:check fail "no summary"
+	for t in ${XFSTESTS_CASES:-$ran}; do
+		if [[ $bad == *" $t "* ]]; then
+			sudo cat "$r/$t.out.bad" 2>/dev/null | head -30 || true
+			case_result "xfstests:$t" fail "failed"
+		elif [[ $notrun == *" $t "* ]]; then
+			case_result "xfstests:$t" fail "not run: $(sudo cat "$r/$t.notrun" 2>/dev/null)"
+		elif [[ $ran == *" $t "* ]]; then
 			case_result "xfstests:$t" pass
+		else
+			case_result "xfstests:$t" fail "not reached"
 		fi
 	done
+}
+
+run_xfstests() { XFSTESTS_CASES="generic/029 generic/030" xfstests generic/029 generic/030; }
+# XFSTESTS_ARGS replaces `-g quick` with check's arguments of a replay, such as one case.
+run_xfstests-quick() { xfstests ${XFSTESTS_ARGS:--g quick}; }
+
+# run_cthon runs each of the Connectathon suite's four test directories as root on a mount of its own,
+# functional tests only, as cthon:<directory>; one stops at its first failing test.
+run_cthon() {
+	local mnt=$work/cthon d
+	mkdir "$mnt"
+	smount 1 "$mnt"
+	for d in basic general special lock; do
+		echo "== cthon $d"
+		if sudo bash -c 'cd "$1" && ./runtests "$2" -f "$3"' _ "$src/cthon04" "-${d:0:1}" "$mnt/$d" >"$work/cthon-$d.out" 2>&1 &&
+			grep -q '^All tests completed' "$work/cthon-$d.out"; then
+			grep -i 'congratulations' "$work/cthon-$d.out" || true
+			case_result "cthon:$d" pass
+		else
+			tail -30 "$work/cthon-$d.out"
+			case_result "cthon:$d" fail "$(grep -v '^\s*$' "$work/cthon-$d.out" | tail -1)"
+		fi
+	done
+	sudo umount "$mnt"
 }
 
 # sqlite_suite runs SQLite's testrunner in a new directory $1 with arguments $3..., then records each
@@ -473,6 +588,7 @@ for s in $suites; do
 	"run_$s"
 	echo "   $s done at ${SECONDS} s"
 done
+[ -n "$nfs" ] || gaps
 if [ ${#failed[@]} -gt 0 ]; then
 	printf 'FAILED: %s\n' "${failed[@]}"
 	exit 1

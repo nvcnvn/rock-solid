@@ -1,0 +1,997 @@
+# posix.sh's accepted failures of xfstests-quick and cthon: a target (rock-solid or nfs), suite:case and why.
+# NFS's are the kernel's NFS server over NFSv4.2 exporting ext4 (posix.sh --nfs); a rock-solid case
+# NFS does not list is a gap, whose why names its issue (#N) or starts "known issue".
+rock-solid xfstests:generic/003 fails: - output mismatch | ERROR: access time has not been updated after accessing file1 first time
+rock-solid xfstests:generic/004 not run: O_TMPFILE is not supported
+rock-solid xfstests:generic/008 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
+rock-solid xfstests:generic/009 not run: xfs_io fzero failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/012 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/014 #209: st_blocks counts a sparse file's holes (not run: sparse files do not work as expected)
+rock-solid xfstests:generic/015 not run: Filesystem fuse not supported in _scratch_mkfs_sized
+rock-solid xfstests:generic/016 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/018 not run: defragmentation not supported for fstype "fuse"
+rock-solid xfstests:generic/021 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/022 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/024 not run: kernel doesn't support renameat2 syscall
+rock-solid xfstests:generic/025 not run: kernel doesn't support renameat2 syscall
+rock-solid xfstests:generic/026 not run: fuse does not define maximum ACL count
+rock-solid xfstests:generic/031 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/032 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/033 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
+rock-solid xfstests:generic/034 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/035 #205: fstat on an open directory a rename replaced fails with ENOENT
+rock-solid xfstests:generic/039 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/040 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/041 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/042 not run: fuse does not support shutdown
+rock-solid xfstests:generic/050 not run: fuse does not support shutdown
+rock-solid xfstests:generic/052 not run: fuse does not support shutdown
+rock-solid xfstests:generic/056 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/057 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/058 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/059 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/060 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/061 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/063 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/064 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/065 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/066 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/067 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/073 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/076 not run: require rock-solid:3 to be local device
+rock-solid xfstests:generic/078 not run: kernel doesn't support renameat2 syscall
+rock-solid xfstests:generic/079 not run: file system doesn't support chattr +ia
+rock-solid xfstests:generic/081 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/082 not run: Quota user tools not installed
+rock-solid xfstests:generic/090 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/092 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/094 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/096 not run: xfs_io fzero failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/099 fails: - output mismatch | -rwxrw-r--+ id1 id2 file1
+rock-solid xfstests:generic/101 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/104 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/106 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/107 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/108 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/110 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/111 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/114 not run: Sparse files are not supported or do not work as expected
+rock-solid xfstests:generic/115 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/116 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/118 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/119 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/121 not run: Dedupe not supported by test filesystem type: fuse
+rock-solid xfstests:generic/122 not run: Dedupe not supported by test filesystem type: fuse
+rock-solid xfstests:generic/129 #209: st_blocks counts a sparse file's holes (not run: sparse files do not work as expected)
+rock-solid xfstests:generic/130 #209: st_blocks counts a sparse file's holes (not run: sparse files do not work as expected)
+rock-solid xfstests:generic/134 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/136 not run: Dedupe not supported by test filesystem type: fuse
+rock-solid xfstests:generic/138 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/139 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/140 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/142 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/143 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/144 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/145 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/146 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/147 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/148 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/149 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/150 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/151 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/152 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/153 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/154 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/155 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/156 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/157 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/158 not run: Dedupe not supported by test filesystem type: fuse
+rock-solid xfstests:generic/159 not run: file system doesn't support chattr +i
+rock-solid xfstests:generic/160 not run: file system doesn't support chattr +i
+rock-solid xfstests:generic/161 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/162 not run: Dedupe not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/163 not run: Dedupe not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/171 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/172 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/173 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/174 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/177 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/178 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/179 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/180 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/181 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/182 not run: Dedupe not supported by test filesystem type: fuse
+rock-solid xfstests:generic/183 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/184 known issue: the mount is nodev (MS_NODEV, internal/frontend/fuse/mount_linux.go), so a device node on it does not open
+rock-solid xfstests:generic/185 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/188 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/189 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/190 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/191 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/193 fails: - output mismatch | chown: changing ownership of 'test.root': Operation not permitted (os error 1)
+rock-solid xfstests:generic/194 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/195 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/196 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/197 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/199 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/200 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/201 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/202 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/203 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/205 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/206 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/211 not run: Filesystem fuse not supported in _scratch_mkfs_sized
+rock-solid xfstests:generic/213 #208: fallocate past the free space succeeds, reserving none
+rock-solid xfstests:generic/216 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/217 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/218 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/219 not run: Quota user tools not installed
+rock-solid xfstests:generic/220 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/222 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/223 not run: can't mkfs fuse with geometry
+rock-solid xfstests:generic/225 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/227 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/229 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/230 not run: Quota user tools not installed
+rock-solid xfstests:generic/235 not run: Quota user tools not installed
+rock-solid xfstests:generic/238 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/240 #209: st_blocks counts a sparse file's holes (not run: sparse files do not work as expected)
+rock-solid xfstests:generic/244 not run: Quota user tools not installed
+rock-solid xfstests:generic/250 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/252 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/253 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/254 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/255 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/256 not run: Filesystem fuse not supported in _scratch_mkfs_sized
+rock-solid xfstests:generic/259 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/260 not run: FITRIM not supported on $work/scratch
+rock-solid xfstests:generic/261 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/262 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/264 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/265 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/266 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/267 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/268 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/271 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/272 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/276 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/277 not run: file system doesn't support chattr +A
+rock-solid xfstests:generic/278 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/279 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/281 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/282 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/283 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/284 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/287 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/288 not run: FITRIM not supported on $work/scratch
+rock-solid xfstests:generic/289 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/290 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/291 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/292 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/293 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/294 fails: - output mismatch | mknod: File exists (os error 17)
+rock-solid xfstests:generic/295 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/296 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/301 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/302 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/303 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/304 not run: Dedupe not supported by test filesystem type: fuse
+rock-solid xfstests:generic/305 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/312 not run: Filesystem fuse not supported in _scratch_mkfs_sized
+rock-solid xfstests:generic/316 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/319 fails: - output mismatch
+rock-solid xfstests:generic/321 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/322 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/324 not run: defragmentation not supported for fstype "fuse"
+rock-solid xfstests:generic/325 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/326 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/327 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/328 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/329 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/330 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/331 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/332 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/335 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/336 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/338 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/341 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/342 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/343 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/347 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/348 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/353 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/356 not run: swapfiles are not supported
+rock-solid xfstests:generic/357 not run: swapfiles are not supported
+rock-solid xfstests:generic/358 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/359 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/361 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/366 not run: 512 byte dio alignment required
+rock-solid xfstests:generic/367 not run: this test requires extsize support on the filesystem
+rock-solid xfstests:generic/368 not run: No encryption support for fuse
+rock-solid xfstests:generic/369 not run: No encryption support for fuse
+rock-solid xfstests:generic/370 not run: swapfiles are not supported
+rock-solid xfstests:generic/371 not run: Filesystem fuse not supported in _scratch_mkfs_sized
+rock-solid xfstests:generic/372 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/373 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/374 not run: Dedupe not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/375 fails: - output mismatch | -rwxr-sr-x
+rock-solid xfstests:generic/376 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/379 not run: Quota user tools not installed
+rock-solid xfstests:generic/380 not run: Quota user tools not installed
+rock-solid xfstests:generic/381 not run: Quota user tools not installed
+rock-solid xfstests:generic/382 not run: Quota user tools not installed
+rock-solid xfstests:generic/383 not run: Quota user tools not installed
+rock-solid xfstests:generic/384 not run: Quota user tools not installed
+rock-solid xfstests:generic/385 not run: Quota user tools not installed
+rock-solid xfstests:generic/386 not run: Quota user tools not installed
+rock-solid xfstests:generic/389 not run: O_TMPFILE is not supported
+rock-solid xfstests:generic/392 not run: fuse does not support shutdown
+rock-solid xfstests:generic/395 not run: No encryption support for fuse
+rock-solid xfstests:generic/396 not run: No encryption support for fuse
+rock-solid xfstests:generic/397 not run: No encryption support for fuse
+rock-solid xfstests:generic/398 not run: No encryption support for fuse
+rock-solid xfstests:generic/400 not run: Quota user tools not installed
+rock-solid xfstests:generic/402 not run: filesystem fuse timestamp bounds are unknown
+rock-solid xfstests:generic/404 not run: xfs_io finsert failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/407 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/408 not run: Dedupe not supported by test filesystem type: fuse
+rock-solid xfstests:generic/409 not run: require rock-solid:3 to be local device
+rock-solid xfstests:generic/410 not run: require rock-solid:3 to be local device
+rock-solid xfstests:generic/411 not run: require rock-solid:3 to be local device
+rock-solid xfstests:generic/413 not run: rock-solid:3 fuse does not support -o dax
+rock-solid xfstests:generic/414 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/417 not run: fuse does not support shutdown
+rock-solid xfstests:generic/419 not run: No encryption support for fuse
+rock-solid xfstests:generic/421 not run: No encryption support for fuse
+rock-solid xfstests:generic/424 not run: file system doesn't support any of /usr/bin/chattr +a/+c/+d/+i
+rock-solid xfstests:generic/425 not run: xfs_io fiemap -a failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/426 #210: open_by_handle_at fails with ESTALE
+rock-solid xfstests:generic/427 not run: Filesystem fuse not supported in _scratch_mkfs_sized
+rock-solid xfstests:generic/434 known issue: the mount is nodev (MS_NODEV, internal/frontend/fuse/mount_linux.go), so a device node on it does not open
+rock-solid xfstests:generic/440 not run: No encryption support for fuse
+rock-solid xfstests:generic/441 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/444 fails: - output mismatch | drwxr-sr-x
+rock-solid xfstests:generic/449 not run: Filesystem fuse not supported in _scratch_mkfs_sized
+rock-solid xfstests:generic/450 known issue: FUSE reports no direct I/O alignment (STATX_DIOALIGN), so xfstests takes the page size where NFS reports 512 (not run)
+rock-solid xfstests:generic/453 not run: fuse does not allow unrestricted byte streams for names
+rock-solid xfstests:generic/454 not run: fuse does not allow unrestricted byte streams for names
+rock-solid xfstests:generic/456 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/458 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/462 not run: rock-solid:3 fuse does not support -o dax
+rock-solid xfstests:generic/463 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/466 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/467 #210: open_by_handle_at fails with ESTALE
+rock-solid xfstests:generic/468 not run: fuse does not support shutdown
+rock-solid xfstests:generic/469 not run: xfs_io fzero failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/470 not run: This test requires a valid $LOGWRITES_DEV
+rock-solid xfstests:generic/472 known issue: the kernel's FUSE cannot hold a swap file (not run: swapfiles are not supported)
+rock-solid xfstests:generic/474 not run: fuse does not support shutdown
+rock-solid xfstests:generic/477 #210: open_by_handle_at fails with ESTALE
+rock-solid xfstests:generic/478 #211: F_OFD_GETLK reports a conflict where the lock could be placed
+rock-solid xfstests:generic/479 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/480 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/481 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/483 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/484 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/485 not run: xfs_io finsert failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/487 not run: This test requires a valid $SCRATCH_LOGDEV
+rock-solid xfstests:generic/488 not run: Filesystem fuse not supported in _scratch_mkfs_sized
+rock-solid xfstests:generic/489 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/491 not run: fuse does not support freezing
+rock-solid xfstests:generic/492 not run: xfs_io label failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/493 not run: swapfiles are not supported
+rock-solid xfstests:generic/494 known issue: the kernel's FUSE cannot hold a swap file (not run: swapfiles are not supported)
+rock-solid xfstests:generic/495 not run: swapfiles are not supported
+rock-solid xfstests:generic/496 known issue: the kernel's FUSE cannot hold a swap file (not run: swapfiles are not supported)
+rock-solid xfstests:generic/497 not run: swapfiles are not supported
+rock-solid xfstests:generic/498 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/499 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/501 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/502 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/503 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/504 known issue: /proc/locks lists no lock taken on a FUSE mount, whose locks the daemon holds
+rock-solid xfstests:generic/505 not run: fuse does not support shutdown
+rock-solid xfstests:generic/506 not run: Quota user tools not installed
+rock-solid xfstests:generic/507 not run: file system doesn't support chattr +ASai
+rock-solid xfstests:generic/508 not run: lsattr not supported by test filesystem type: fuse
+rock-solid xfstests:generic/509 not run: O_TMPFILE is not supported
+rock-solid xfstests:generic/510 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/511 not run: xfs_io fzero failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/512 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/513 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/514 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/515 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/516 not run: Dedupe not supported by test filesystem type: fuse
+rock-solid xfstests:generic/517 not run: Dedupe not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/518 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/520 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/525 not run: filesystem does not support huge file size
+rock-solid xfstests:generic/526 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/527 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/528 #212: statx reports no birth time (not run)
+rock-solid xfstests:generic/530 not run: fuse does not support shutdown
+rock-solid xfstests:generic/531 not run: O_TMPFILE is not supported
+rock-solid xfstests:generic/534 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/535 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/536 not run: fuse does not support shutdown
+rock-solid xfstests:generic/537 not run: FSTRIM not supported
+rock-solid xfstests:generic/538 known issue: FUSE reports no direct I/O alignment (STATX_DIOALIGN), so xfstests takes the page size where NFS reports 512 (not run)
+rock-solid xfstests:generic/540 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/541 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/542 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/543 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/544 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/545 not run: file system doesn't support chattr +i
+rock-solid xfstests:generic/546 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/547 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/548 not run: No encryption support for fuse
+rock-solid xfstests:generic/549 not run: No encryption support for fuse
+rock-solid xfstests:generic/550 not run: No encryption support for fuse
+rock-solid xfstests:generic/552 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/553 not run: xfs_io chattr +i failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/554 known issue: the kernel's FUSE cannot hold a swap file (not run: swapfiles are not supported)
+rock-solid xfstests:generic/555 not run: xfs_io chattr +ia failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/556 not run: fuse does not support casefold feature
+rock-solid xfstests:generic/557 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/563 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/566 not run: Quota user tools not installed
+rock-solid xfstests:generic/569 known issue: the kernel's FUSE cannot hold a swap file (not run: swapfiles are not supported)
+rock-solid xfstests:generic/570 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/572 not run: fsverity utility required, skipped this test
+rock-solid xfstests:generic/573 not run: fsverity utility required, skipped this test
+rock-solid xfstests:generic/574 not run: fsverity utility required, skipped this test
+rock-solid xfstests:generic/575 not run: fsverity utility required, skipped this test
+rock-solid xfstests:generic/576 not run: fsverity utility required, skipped this test
+rock-solid xfstests:generic/577 not run: fsverity utility required, skipped this test
+rock-solid xfstests:generic/578 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/580 not run: No encryption support for fuse
+rock-solid xfstests:generic/581 not run: No encryption support for fuse
+rock-solid xfstests:generic/582 not run: No encryption support for fuse
+rock-solid xfstests:generic/583 not run: No encryption support for fuse
+rock-solid xfstests:generic/584 not run: No encryption support for fuse
+rock-solid xfstests:generic/587 not run: Quota user tools not installed
+rock-solid xfstests:generic/588 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/592 not run: No encryption support for fuse
+rock-solid xfstests:generic/593 not run: No encryption support for fuse
+rock-solid xfstests:generic/594 not run: setquota doesn't support project quota (-P)
+rock-solid xfstests:generic/595 not run: No encryption support for fuse
+rock-solid xfstests:generic/596 not run: accton utility required, skipped this test
+rock-solid xfstests:generic/597 fails: - output mismatch | Permission denied
+rock-solid xfstests:generic/599 not run: fuse does not support shutdown
+rock-solid xfstests:generic/600 not run: Quota user tools not installed
+rock-solid xfstests:generic/601 not run: Quota user tools not installed
+rock-solid xfstests:generic/602 not run: No encryption support for fuse
+rock-solid xfstests:generic/603 not run: setquota doesn't support project quota (-P)
+rock-solid xfstests:generic/605 not run: rock-solid:3 fuse does not support -o dax=always
+rock-solid xfstests:generic/606 not run: rock-solid:3 fuse does not support -o dax=always
+rock-solid xfstests:generic/607 not run: xfs_io chattr +x failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/608 not run: rock-solid:3 fuse does not support -o dax=always
+rock-solid xfstests:generic/610 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
+rock-solid xfstests:generic/612 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/613 not run: No encryption support for fuse
+rock-solid xfstests:generic/614 not run: test requires delayed allocation buffered writes
+rock-solid xfstests:generic/620 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/621 not run: No encryption support for fuse
+rock-solid xfstests:generic/623 not run: xfs_io shutdown failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/624 not run: fsverity utility required, skipped this test
+rock-solid xfstests:generic/625 not run: fsverity utility required, skipped this test
+rock-solid xfstests:generic/626 not run: kernel doesn't support renameat2 syscall
+rock-solid xfstests:generic/628 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/629 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/630 not run: Dedupe not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/633 fails: [failed, exit status 1]- output mismatch | vfstest.c: 2418: run_test - Success - failure: setid binaries on regular mounts
+rock-solid xfstests:generic/634 fails: - output mismatch | touch: Unable to parse date: Dec 31 23:59:59 UTC 2147483647
+rock-solid xfstests:generic/635 not run: fuse does not support shutdown
+rock-solid xfstests:generic/636 known issue: the kernel's FUSE cannot hold a swap file (not run: swapfiles are not supported)
+rock-solid xfstests:generic/640 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/641 not run: swapfiles are not supported
+rock-solid xfstests:generic/644 not run: idmapped mounts not support by fuse
+rock-solid xfstests:generic/645 not run: idmapped mounts not support by fuse
+rock-solid xfstests:generic/646 not run: fuse does not support shutdown
+rock-solid xfstests:generic/651 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/652 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/653 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/654 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/655 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/657 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/658 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/659 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/660 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/661 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/662 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/663 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/664 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/665 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/666 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/667 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/668 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/669 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/673 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/674 not run: Dedupe not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/675 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/676 #206: a directory read after seekdir ends early
+rock-solid xfstests:generic/677 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/679 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/681 not run: Quota user tools not installed
+rock-solid xfstests:generic/682 not run: Quota user tools not installed
+rock-solid xfstests:generic/683 #207: a non-owner's fallocate or hole punch keeps the setuid and setgid bits
+rock-solid xfstests:generic/684 #207: a non-owner's fallocate or hole punch keeps the setuid and setgid bits
+rock-solid xfstests:generic/685 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
+rock-solid xfstests:generic/686 not run: xfs_io finsert failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/687 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/689 not run: idmapped mounts not support by fuse
+rock-solid xfstests:generic/690 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/692 not run: fsverity utility required, skipped this test
+rock-solid xfstests:generic/693 not run: No encryption support for fuse
+rock-solid xfstests:generic/695 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/697 fails: - output mismatch | vfstest.c: 2142: setgid_create_acl - Success - failure: is_ixgrp
+rock-solid xfstests:generic/698 not run: idmapped mounts not support by fuse
+rock-solid xfstests:generic/699 not run: idmapped mounts not support by fuse
+rock-solid xfstests:generic/700 not run: kernel doesn't support renameat2 syscall
+rock-solid xfstests:generic/702 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/703 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/704 not run: require rock-solid:2 to be valid block disk
+rock-solid xfstests:generic/709 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/710 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/711 not run: xfs_io swapext not supported on fuse
+rock-solid xfstests:generic/712 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/713 not run: xfs_io exchangerange -s 64k -l 64k not supported on fuse
+rock-solid xfstests:generic/714 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/715 not run: xfs_io exchangerange -s 64k -l 64k not supported on fuse
+rock-solid xfstests:generic/716 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/717 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/718 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/719 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/720 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/721 not run: xfs_io startupdate not supported on fuse
+rock-solid xfstests:generic/722 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/723 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/724 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/725 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/726 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/727 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/730 not run: require rock-solid:2 to be valid block disk
+rock-solid xfstests:generic/731 not run: require rock-solid:2 to be valid block disk
+rock-solid xfstests:generic/734 not run: Reflink not supported by test filesystem type: fuse
+rock-solid xfstests:generic/735 not run: xfs_io finsert failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/737 not run: fuse does not support shutdown
+rock-solid xfstests:generic/738 not run: fuse does not support freezing
+rock-solid xfstests:generic/739 not run: No encryption support for fuse
+rock-solid xfstests:generic/740 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/741 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/742 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/745 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/752 not run: xfs_io exchangerange not supported on fuse
+rock-solid xfstests:generic/756 #210: open_by_handle_at fails with ESTALE
+rock-solid xfstests:generic/757 not run: This test requires a valid $LOGWRITES_DEV
+rock-solid xfstests:generic/758 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
+rock-solid xfstests:generic/764 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/765 not run: write atomic not supported by this block device
+rock-solid xfstests:generic/766 not run: fuse does not support shutdown
+rock-solid xfstests:generic/767 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/768 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/769 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/770 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/771 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/775 not run: multi-block atomic writes not supported by this filesystem
+rock-solid xfstests:generic/776 not run: write atomic not supported by this block device
+rock-solid xfstests:generic/777 fails: - output mismatch | open_by_handle($work/test/file000000) returned 116 incorrectly on a linked file!
+rock-solid xfstests:generic/779 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/780 not run: file_getattr not supported for regular files on fuse
+rock-solid xfstests:generic/781 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/782 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/783 not run: fuse does not support casefold feature
+rock-solid xfstests:generic/784 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/785 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/786 not run: Require fcntl setdeleg support
+rock-solid xfstests:generic/787 not run: Require fcntl setdeleg support
+rock-solid xfstests:generic/788 not run: fsverity utility required, skipped this test
+rock-solid xfstests:generic/789 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/790 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/791 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/792 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/793 not run: this test requires a zoned block device
+rock-solid xfstests:generic/794 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/796 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/797 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/798 known issue: a write leaves no dirty page in the page cache: the mount writes through to the daemon, which buffers instead (cachestat sees Dirty 0)
+rock-solid xfstests:generic/801 not run: xfs_io fwzero failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/802 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/805 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/808 not run: fsverity utility required, skipped this test
+rock-solid xfstests:generic/809 not run: Reflink not supported by scratch filesystem type: fuse
+nfs xfstests:generic/003 not run: atime related mount options have no effect on nfs
+nfs xfstests:generic/004 not run: O_TMPFILE is not supported
+nfs xfstests:generic/009 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/012 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/015 not run: Filesystem nfs not supported in _scratch_mkfs_sized
+nfs xfstests:generic/016 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/018 not run: defragmentation not supported for fstype "nfs"
+nfs xfstests:generic/020 fails: - output mismatch
+nfs xfstests:generic/021 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/022 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/024 not run: kernel doesn't support renameat2 syscall
+nfs xfstests:generic/025 not run: kernel doesn't support renameat2 syscall
+nfs xfstests:generic/026 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/031 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
+nfs xfstests:generic/032 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/034 not run: require the export to be valid block disk
+nfs xfstests:generic/039 not run: require the export to be valid block disk
+nfs xfstests:generic/040 not run: require the export to be valid block disk
+nfs xfstests:generic/041 not run: require the export to be valid block disk
+nfs xfstests:generic/042 not run: nfs does not support shutdown
+nfs xfstests:generic/050 not run: nfs does not support shutdown
+nfs xfstests:generic/052 not run: nfs does not support shutdown
+nfs xfstests:generic/053 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/056 not run: require the export to be valid block disk
+nfs xfstests:generic/057 not run: require the export to be valid block disk
+nfs xfstests:generic/058 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/059 not run: require the export to be valid block disk
+nfs xfstests:generic/060 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/061 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/062 not run: attr namespace trusted not supported by this filesystem type: nfs
+nfs xfstests:generic/063 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/064 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/065 not run: require the export to be valid block disk
+nfs xfstests:generic/066 not run: require the export to be valid block disk
+nfs xfstests:generic/067 not run: require the export to be valid block disk
+nfs xfstests:generic/071 not run: xfs_io falloc -k failed (old kernel/wrong fs?)
+nfs xfstests:generic/073 not run: require the export to be valid block disk
+nfs xfstests:generic/076 not run: require the export to be local device
+nfs xfstests:generic/078 not run: kernel doesn't support renameat2 syscall
+nfs xfstests:generic/079 not run: file system doesn't support chattr +ia
+nfs xfstests:generic/081 not run: require the export to be valid block disk
+nfs xfstests:generic/082 not run: Quota user tools not installed
+nfs xfstests:generic/090 not run: require the export to be valid block disk
+nfs xfstests:generic/092 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/094 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/096 not run: Filesystem nfs not supported in _scratch_mkfs_sized
+nfs xfstests:generic/097 not run: attr namespace trusted not supported by this filesystem type: nfs
+nfs xfstests:generic/099 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/101 not run: require the export to be valid block disk
+nfs xfstests:generic/104 not run: require the export to be valid block disk
+nfs xfstests:generic/105 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/106 not run: require the export to be valid block disk
+nfs xfstests:generic/107 not run: require the export to be valid block disk
+nfs xfstests:generic/108 not run: require the export to be valid block disk
+nfs xfstests:generic/110 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/111 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/114 not run: device block size: 4096 greater than 512
+nfs xfstests:generic/115 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/116 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/118 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/119 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/120 not run: atime related mount options have no effect on nfs
+nfs xfstests:generic/121 not run: Dedupe not supported by test filesystem type: nfs
+nfs xfstests:generic/122 not run: Dedupe not supported by test filesystem type: nfs
+nfs xfstests:generic/134 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/136 not run: Dedupe not supported by test filesystem type: nfs
+nfs xfstests:generic/138 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/139 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/140 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/142 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/143 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/144 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/145 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/146 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/147 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/148 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/149 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/150 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/151 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/152 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/153 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/154 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/155 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/156 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/157 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/158 not run: Dedupe not supported by test filesystem type: nfs
+nfs xfstests:generic/159 not run: file system doesn't support chattr +i
+nfs xfstests:generic/160 not run: file system doesn't support chattr +i
+nfs xfstests:generic/161 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/162 not run: Dedupe not supported by scratch filesystem type: nfs
+nfs xfstests:generic/163 not run: Dedupe not supported by scratch filesystem type: nfs
+nfs xfstests:generic/171 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/172 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/173 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/174 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/177 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/178 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/179 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/180 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/181 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/182 not run: Dedupe not supported by test filesystem type: nfs
+nfs xfstests:generic/183 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/185 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/188 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/189 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/190 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/191 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/193 fails: - output mismatch | chown: changing ownership of 'test.root': Operation not permitted (os error 1)
+nfs xfstests:generic/194 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/195 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/196 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/197 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/199 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/200 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/201 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/202 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/203 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/205 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/206 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/211 not run: Filesystem nfs not supported in _scratch_mkfs_sized
+nfs xfstests:generic/216 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/217 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/218 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/219 not run: Quota user tools not installed
+nfs xfstests:generic/220 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/221 fails: - output mismatch | failed to update ctime!
+nfs xfstests:generic/222 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/223 not run: can't mkfs nfs with geometry
+nfs xfstests:generic/225 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/227 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/229 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/230 not run: Quota user tools not installed
+nfs xfstests:generic/235 not run: Quota user tools not installed
+nfs xfstests:generic/237 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/238 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/244 not run: Quota user tools not installed
+nfs xfstests:generic/250 not run: require the export to be valid block disk
+nfs xfstests:generic/252 not run: require the export to be valid block disk
+nfs xfstests:generic/253 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/254 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/255 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/256 not run: Filesystem nfs not supported in _scratch_mkfs_sized
+nfs xfstests:generic/258 fails: [failed, exit status 1]- output mismatch | Timestamp wrapped: 1797268793
+nfs xfstests:generic/259 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/260 not run: FITRIM not supported on $work/scratch
+nfs xfstests:generic/261 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/262 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/264 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/265 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/266 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/267 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/268 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/271 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/272 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/276 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/277 not run: file system doesn't support chattr +A
+nfs xfstests:generic/278 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/279 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/281 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/282 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/283 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/284 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/287 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/288 not run: FITRIM not supported on $work/scratch
+nfs xfstests:generic/289 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/290 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/291 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/292 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/293 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/294 not run: not suitable for this filesystem type: nfs
+nfs xfstests:generic/295 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/296 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/301 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/302 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/303 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/304 not run: Dedupe not supported by test filesystem type: nfs
+nfs xfstests:generic/305 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/307 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/309 fails: [failed, exit status 2]- output mismatch | mtime not updated
+nfs xfstests:generic/312 not run: Filesystem nfs not supported in _scratch_mkfs_sized
+nfs xfstests:generic/314 fails: - output mismatch | drwxr-sr-x+ subdir
+nfs xfstests:generic/315 not run: xfs_io falloc -k failed (old kernel/wrong fs?)
+nfs xfstests:generic/316 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/318 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/319 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/321 not run: require the export to be valid block disk
+nfs xfstests:generic/322 not run: require the export to be valid block disk
+nfs xfstests:generic/324 not run: defragmentation not supported for fstype "nfs"
+nfs xfstests:generic/325 not run: require the export to be valid block disk
+nfs xfstests:generic/326 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/327 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/328 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/329 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/330 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/331 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/332 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/335 not run: require the export to be valid block disk
+nfs xfstests:generic/336 not run: require the export to be valid block disk
+nfs xfstests:generic/338 not run: require the export to be valid block disk
+nfs xfstests:generic/341 not run: require the export to be valid block disk
+nfs xfstests:generic/342 not run: require the export to be valid block disk
+nfs xfstests:generic/343 not run: require the export to be valid block disk
+nfs xfstests:generic/347 not run: require the export to be valid block disk
+nfs xfstests:generic/348 not run: require the export to be valid block disk
+nfs xfstests:generic/353 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/356 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/357 not run: not suitable for this filesystem type: nfs
+nfs xfstests:generic/358 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/359 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/361 not run: require the export to be valid block disk
+nfs xfstests:generic/362 not run: not suitable for this filesystem type: nfs
+nfs xfstests:generic/366 not run: 512 byte dio alignment required
+nfs xfstests:generic/367 not run: this test requires extsize support on the filesystem
+nfs xfstests:generic/368 not run: filesystem doesn't support -o inlinecrypt
+nfs xfstests:generic/369 not run: filesystem doesn't support -o inlinecrypt
+nfs xfstests:generic/370 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/371 not run: Filesystem nfs not supported in _scratch_mkfs_sized
+nfs xfstests:generic/372 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/373 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/374 not run: Dedupe not supported by scratch filesystem type: nfs
+nfs xfstests:generic/375 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/376 not run: require the export to be valid block disk
+nfs xfstests:generic/379 not run: Quota user tools not installed
+nfs xfstests:generic/380 not run: Quota user tools not installed
+nfs xfstests:generic/381 not run: Quota user tools not installed
+nfs xfstests:generic/382 not run: Quota user tools not installed
+nfs xfstests:generic/383 not run: Quota user tools not installed
+nfs xfstests:generic/384 not run: Quota user tools not installed
+nfs xfstests:generic/385 not run: Quota user tools not installed
+nfs xfstests:generic/386 not run: Quota user tools not installed
+nfs xfstests:generic/389 not run: O_TMPFILE is not supported
+nfs xfstests:generic/392 not run: nfs does not support shutdown
+nfs xfstests:generic/395 not run: No encryption support for nfs
+nfs xfstests:generic/396 not run: No encryption support for nfs
+nfs xfstests:generic/397 not run: No encryption support for nfs
+nfs xfstests:generic/398 not run: No encryption support for nfs
+nfs xfstests:generic/400 not run: Quota user tools not installed
+nfs xfstests:generic/402 not run: filesystem nfs timestamp bounds are unknown
+nfs xfstests:generic/403 not run: attr namespace trusted not supported by this filesystem type: nfs
+nfs xfstests:generic/404 not run: xfs_io finsert failed (old kernel/wrong fs?)
+nfs xfstests:generic/407 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/408 not run: Dedupe not supported by test filesystem type: nfs
+nfs xfstests:generic/409 not run: require the export to be local device
+nfs xfstests:generic/410 not run: require the export to be local device
+nfs xfstests:generic/411 not run: require the export to be local device
+nfs xfstests:generic/413 not run: mount the export with dax failed
+nfs xfstests:generic/414 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/417 not run: nfs does not support shutdown
+nfs xfstests:generic/419 not run: No encryption support for nfs
+nfs xfstests:generic/421 not run: No encryption support for nfs
+nfs xfstests:generic/422 not run: xfs_io falloc -k failed (old kernel/wrong fs?)
+nfs xfstests:generic/424 not run: file system doesn't support any of /usr/bin/chattr +a/+c/+d/+i
+nfs xfstests:generic/425 not run: xfs_io fiemap -a failed (old kernel/wrong fs?)
+nfs xfstests:generic/427 not run: Filesystem nfs not supported in _scratch_mkfs_sized
+nfs xfstests:generic/440 not run: No encryption support for nfs
+nfs xfstests:generic/441 not run: require the export to be valid block disk
+nfs xfstests:generic/444 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/449 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/453 not run: nfs does not allow unrestricted byte streams for names
+nfs xfstests:generic/454 not run: nfs does not allow unrestricted byte streams for names
+nfs xfstests:generic/456 not run: require the export to be valid block disk
+nfs xfstests:generic/458 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/462 not run: mount the export with dax failed
+nfs xfstests:generic/463 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/465 not run: not suitable for this filesystem type: nfs
+nfs xfstests:generic/466 not run: require the export to be valid block disk
+nfs xfstests:generic/468 not run: nfs does not support shutdown
+nfs xfstests:generic/469 not run: xfs_io falloc -k failed (old kernel/wrong fs?)
+nfs xfstests:generic/470 not run: This test requires a valid $LOGWRITES_DEV
+nfs xfstests:generic/474 not run: nfs does not support shutdown
+nfs xfstests:generic/479 not run: require the export to be valid block disk
+nfs xfstests:generic/480 not run: require the export to be valid block disk
+nfs xfstests:generic/481 not run: require the export to be valid block disk
+nfs xfstests:generic/483 not run: require the export to be valid block disk
+nfs xfstests:generic/484 not run: require the export to be valid block disk
+nfs xfstests:generic/485 not run: xfs_io falloc -k failed (old kernel/wrong fs?)
+nfs xfstests:generic/486 fails: - output mismatch | No space left on device
+nfs xfstests:generic/487 not run: This test requires a valid $SCRATCH_LOGDEV
+nfs xfstests:generic/488 not run: Filesystem nfs not supported in _scratch_mkfs_sized
+nfs xfstests:generic/489 not run: require the export to be valid block disk
+nfs xfstests:generic/491 not run: nfs does not support freezing
+nfs xfstests:generic/492 not run: xfs_io label failed (old kernel/wrong fs?)
+nfs xfstests:generic/493 not run: Dedupe not supported by scratch filesystem type: nfs
+nfs xfstests:generic/495 not run: swap file allocation unit size must match page size
+nfs xfstests:generic/497 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
+nfs xfstests:generic/498 not run: require the export to be valid block disk
+nfs xfstests:generic/499 not run: xfs_io falloc -k failed (old kernel/wrong fs?)
+nfs xfstests:generic/501 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/502 not run: require the export to be valid block disk
+nfs xfstests:generic/503 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
+nfs xfstests:generic/505 not run: nfs does not support shutdown
+nfs xfstests:generic/506 not run: Quota user tools not installed
+nfs xfstests:generic/507 not run: file system doesn't support chattr +ASai
+nfs xfstests:generic/508 not run: lsattr not supported by test filesystem type: nfs
+nfs xfstests:generic/509 not run: O_TMPFILE is not supported
+nfs xfstests:generic/510 not run: require the export to be valid block disk
+nfs xfstests:generic/511 not run: xfs_io falloc -k failed (old kernel/wrong fs?)
+nfs xfstests:generic/512 not run: require the export to be valid block disk
+nfs xfstests:generic/513 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/514 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/515 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/516 not run: Dedupe not supported by test filesystem type: nfs
+nfs xfstests:generic/517 not run: Dedupe not supported by scratch filesystem type: nfs
+nfs xfstests:generic/518 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/519 not run: FIBMAP not supported by this filesystem
+nfs xfstests:generic/520 not run: require the export to be valid block disk
+nfs xfstests:generic/525 not run: filesystem does not support huge file size
+nfs xfstests:generic/526 not run: require the export to be valid block disk
+nfs xfstests:generic/527 not run: require the export to be valid block disk
+nfs xfstests:generic/529 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/530 not run: nfs does not support shutdown
+nfs xfstests:generic/531 not run: O_TMPFILE is not supported
+nfs xfstests:generic/534 not run: require the export to be valid block disk
+nfs xfstests:generic/535 not run: require the export to be valid block disk
+nfs xfstests:generic/536 not run: nfs does not support shutdown
+nfs xfstests:generic/537 not run: FSTRIM not supported
+nfs xfstests:generic/540 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/541 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/542 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/543 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/544 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/545 not run: file system doesn't support chattr +i
+nfs xfstests:generic/546 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/547 not run: require the export to be valid block disk
+nfs xfstests:generic/548 not run: No encryption support for nfs
+nfs xfstests:generic/549 not run: No encryption support for nfs
+nfs xfstests:generic/550 not run: No encryption support for nfs
+nfs xfstests:generic/552 not run: require the export to be valid block disk
+nfs xfstests:generic/553 not run: xfs_io chattr +i failed (old kernel/wrong fs?)
+nfs xfstests:generic/555 not run: xfs_io chattr +ia failed (old kernel/wrong fs?)
+nfs xfstests:generic/556 not run: nfs does not support casefold feature
+nfs xfstests:generic/557 not run: require the export to be valid block disk
+nfs xfstests:generic/563 not run: require the export to be valid block disk
+nfs xfstests:generic/566 not run: Quota user tools not installed
+nfs xfstests:generic/570 not run: require the export to be valid block disk
+nfs xfstests:generic/571 not run: NFS requires delegation before setlease
+nfs xfstests:generic/572 not run: fsverity utility required, skipped this test
+nfs xfstests:generic/573 not run: fsverity utility required, skipped this test
+nfs xfstests:generic/574 not run: fsverity utility required, skipped this test
+nfs xfstests:generic/575 not run: fsverity utility required, skipped this test
+nfs xfstests:generic/576 not run: fsverity utility required, skipped this test
+nfs xfstests:generic/577 not run: fsverity utility required, skipped this test
+nfs xfstests:generic/578 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/580 not run: No encryption support for nfs
+nfs xfstests:generic/581 not run: No encryption support for nfs
+nfs xfstests:generic/582 not run: No encryption support for nfs
+nfs xfstests:generic/583 not run: No encryption support for nfs
+nfs xfstests:generic/584 not run: No encryption support for nfs
+nfs xfstests:generic/587 not run: Quota user tools not installed
+nfs xfstests:generic/588 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/592 not run: No encryption support for nfs
+nfs xfstests:generic/593 not run: No encryption support for nfs
+nfs xfstests:generic/594 not run: setquota doesn't support project quota (-P)
+nfs xfstests:generic/595 not run: No encryption support for nfs
+nfs xfstests:generic/596 not run: accton utility required, skipped this test
+nfs xfstests:generic/597 fails: - output mismatch | Permission denied
+nfs xfstests:generic/599 not run: nfs does not support shutdown
+nfs xfstests:generic/600 not run: Quota user tools not installed
+nfs xfstests:generic/601 not run: Quota user tools not installed
+nfs xfstests:generic/602 not run: No encryption support for nfs
+nfs xfstests:generic/603 not run: setquota doesn't support project quota (-P)
+nfs xfstests:generic/605 not run: mount the export with dax=always failed
+nfs xfstests:generic/606 not run: mount the export with dax=always failed
+nfs xfstests:generic/607 not run: xfs_io chattr +x failed (old kernel/wrong fs?)
+nfs xfstests:generic/608 not run: mount the export with dax=always failed
+nfs xfstests:generic/612 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/613 not run: No encryption support for nfs
+nfs xfstests:generic/614 not run: test requires delayed allocation buffered writes
+nfs xfstests:generic/620 not run: require the export to be valid block disk
+nfs xfstests:generic/621 not run: No encryption support for nfs
+nfs xfstests:generic/623 not run: xfs_io shutdown failed (old kernel/wrong fs?)
+nfs xfstests:generic/624 not run: fsverity utility required, skipped this test
+nfs xfstests:generic/625 not run: fsverity utility required, skipped this test
+nfs xfstests:generic/626 not run: kernel doesn't support renameat2 syscall
+nfs xfstests:generic/628 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/629 not run: require the export to be valid block disk
+nfs xfstests:generic/630 not run: Dedupe not supported by scratch filesystem type: nfs
+nfs xfstests:generic/633 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/634 fails: - output mismatch | touch: Unable to parse date: Dec 31 23:59:59 UTC 2147483647
+nfs xfstests:generic/635 not run: nfs does not support shutdown
+nfs xfstests:generic/640 not run: require the export to be valid block disk
+nfs xfstests:generic/641 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
+nfs xfstests:generic/644 not run: idmapped mounts not support by nfs
+nfs xfstests:generic/645 not run: idmapped mounts not support by nfs
+nfs xfstests:generic/646 not run: nfs does not support shutdown
+nfs xfstests:generic/651 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/652 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/653 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/654 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/655 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/657 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/658 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/659 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/660 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/661 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/662 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/663 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/664 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/665 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/666 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/667 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/668 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/669 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/673 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/674 not run: Dedupe not supported by scratch filesystem type: nfs
+nfs xfstests:generic/675 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/677 not run: require the export to be valid block disk
+nfs xfstests:generic/679 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/681 not run: Quota user tools not installed
+nfs xfstests:generic/682 not run: Quota user tools not installed
+nfs xfstests:generic/686 not run: xfs_io finsert failed (old kernel/wrong fs?)
+nfs xfstests:generic/687 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
+nfs xfstests:generic/688 not run: attr namespace security not supported by this filesystem type: nfs
+nfs xfstests:generic/689 not run: idmapped mounts not support by nfs
+nfs xfstests:generic/690 not run: require the export to be valid block disk
+nfs xfstests:generic/692 not run: fsverity utility required, skipped this test
+nfs xfstests:generic/693 not run: No encryption support for nfs
+nfs xfstests:generic/695 not run: require the export to be valid block disk
+nfs xfstests:generic/697 not run: ACLs not supported by this filesystem type: nfs
+nfs xfstests:generic/698 not run: idmapped mounts not support by nfs
+nfs xfstests:generic/699 not run: idmapped mounts not support by nfs
+nfs xfstests:generic/700 not run: kernel doesn't support renameat2 syscall
+nfs xfstests:generic/702 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/703 not run: require the export to be valid block disk
+nfs xfstests:generic/704 not run: require the export to be valid block disk
+nfs xfstests:generic/709 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/710 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/711 not run: xfs_io swapext not supported on nfs
+nfs xfstests:generic/712 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/713 not run: xfs_io exchangerange -s 64k -l 64k not supported on nfs
+nfs xfstests:generic/714 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/715 not run: xfs_io exchangerange -s 64k -l 64k not supported on nfs
+nfs xfstests:generic/716 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/717 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/718 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/719 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/720 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/721 not run: xfs_io startupdate not supported on nfs
+nfs xfstests:generic/722 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/723 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/724 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/725 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/726 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/727 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/728 fails: - output mismatch | Expected ctime to change after removexattr.
+nfs xfstests:generic/730 not run: require the export to be valid block disk
+nfs xfstests:generic/731 not run: require the export to be valid block disk
+nfs xfstests:generic/732 not run: not suitable for this filesystem type: nfs
+nfs xfstests:generic/734 not run: Reflink not supported by test filesystem type: nfs
+nfs xfstests:generic/735 not run: xfs_io finsert failed (old kernel/wrong fs?)
+nfs xfstests:generic/737 not run: nfs does not support shutdown
+nfs xfstests:generic/738 not run: nfs does not support freezing
+nfs xfstests:generic/739 not run: No encryption support for nfs
+nfs xfstests:generic/740 not run: require the export to be valid block disk
+nfs xfstests:generic/741 not run: require the export to be valid block disk
+nfs xfstests:generic/742 not run: xfs_io fiemap failed (old kernel/wrong fs?)
+nfs xfstests:generic/745 not run: require the export to be valid block disk
+nfs xfstests:generic/748 not run: xfs_io falloc -k failed (old kernel/wrong fs?)
+nfs xfstests:generic/752 not run: xfs_io exchangerange not supported on nfs
+nfs xfstests:generic/757 not run: This test requires a valid $LOGWRITES_DEV
+nfs xfstests:generic/764 not run: require the export to be valid block disk
+nfs xfstests:generic/765 not run: write atomic not supported by this block device
+nfs xfstests:generic/766 not run: nfs does not support shutdown
+nfs xfstests:generic/767 not run: require the export to be valid block disk
+nfs xfstests:generic/768 not run: require the export to be valid block disk
+nfs xfstests:generic/769 not run: require the export to be valid block disk
+nfs xfstests:generic/770 not run: require the export to be valid block disk
+nfs xfstests:generic/771 not run: require the export to be valid block disk
+nfs xfstests:generic/775 not run: multi-block atomic writes not supported by this filesystem
+nfs xfstests:generic/776 not run: write atomic not supported by this block device
+nfs xfstests:generic/777 not run: nfs does not support connectable file handles
+nfs xfstests:generic/779 not run: require the export to be valid block disk
+nfs xfstests:generic/780 not run: file_getattr not supported for regular files on nfs
+nfs xfstests:generic/781 not run: require the export to be valid block disk
+nfs xfstests:generic/782 not run: require the export to be valid block disk
+nfs xfstests:generic/783 not run: nfs does not support casefold feature
+nfs xfstests:generic/784 not run: require the export to be valid block disk
+nfs xfstests:generic/785 not run: require the export to be valid block disk
+nfs xfstests:generic/786 not run: Require fcntl setdeleg support
+nfs xfstests:generic/787 not run: Require fcntl setdeleg support
+nfs xfstests:generic/788 not run: fsverity utility required, skipped this test
+nfs xfstests:generic/789 not run: require the export to be valid block disk
+nfs xfstests:generic/790 not run: require the export to be valid block disk
+nfs xfstests:generic/791 not run: require the export to be valid block disk
+nfs xfstests:generic/792 not run: require the export to be valid block disk
+nfs xfstests:generic/793 not run: this test requires a zoned block device
+nfs xfstests:generic/794 not run: require the export to be valid block disk
+nfs xfstests:generic/796 not run: xfs_io falloc -k failed (old kernel/wrong fs?)
+nfs xfstests:generic/797 not run: xfs_io falloc -k failed (old kernel/wrong fs?)
+nfs xfstests:generic/801 not run: xfs_io fwzero failed (old kernel/wrong fs?)
+nfs xfstests:generic/802 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:generic/805 not run: require the export to be valid block disk
+nfs xfstests:generic/808 not run: fsverity utility required, skipped this test
+nfs xfstests:generic/809 not run: Reflink not supported by scratch filesystem type: nfs
+nfs xfstests:nfs/001 not run: nfs4_setfacl utility required, skipped this test

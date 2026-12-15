@@ -1,12 +1,20 @@
 # The kernel FUSE tests (scripts/fuse-review.sh kernel) and the POSIX and fsx suites (scripts/posix.sh) over real
 # FUSE mounts on a hosted runner: nightly, on demand, and on a push to a gate branch that changes what the daemon
-# builds from (scripts/dep-paths.sh writes the paths). Not part of the gate.
+# builds from (scripts/dep-paths.sh writes the paths). Not part of the gate. Nightly and on demand only, the parity
+# jobs run xfstests' quick group and cthon against rock-solid and against the kernel's NFS server on the same kind
+# of runner: every case NFS passes, rock-solid passes.
 name: posix
 
 on:
   schedule:
     - cron: "47 18 * * *"
   workflow_dispatch:
+    inputs:
+      jobs:
+        description: posix, parity, or both
+        type: choice
+        options: [both, posix, parity]
+        default: both
   push:
     branches: [gate/**]
     paths:
@@ -37,10 +45,6 @@ on:
       - scripts/posix*
       - .github/workflows/posix.yml
 
-concurrency:
-  group: posix-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
@@ -50,6 +54,10 @@ defaults:
 
 jobs:
   posix:
+    if: inputs.jobs != 'parity'
+    concurrency:
+      group: posix-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -77,3 +85,42 @@ jobs:
         with:
           name: posix-kept
           path: ${{ runner.temp }}/posix/kept.*
+
+  parity:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.jobs != 'posix')
+    # A group of their own, never cancelled: a later posix run on the ref does not end a parity run.
+    concurrency:
+      group: parity-${{ github.ref }}-${{ matrix.target }}-${{ matrix.suite }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [rock-solid, nfs]
+        suite: [xfstests-quick, cthon]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
+      # fio too, which some runner images carry and others lack, so that each run has the same cases; the users
+      # are those xfstests' cases switch to.
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq autoconf automake libtool-bin make gcc xfsprogs xfslibs-dev uuid-dev \
+            libattr1-dev libacl1-dev libaio-dev liburing-dev libcap-dev attr acl bc \
+            nfs-kernel-server libtirpc-dev pkg-config time groff-base fio
+          for u in fsgqa fsgqa2 123456-fsgqa; do sudo useradd -m "$u"; done
+      - run: scripts/posix.sh ${{ matrix.target == 'nfs' && '--nfs' || '' }} ${{ matrix.suite }}
+        # Outside /home/runner, which the users xfstests switches to cannot enter.
+        env:
+          RS_POSIX_BASE: /tmp/posix
+          RS_POSIX_SRC: /tmp/posix-src
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parity-kept-${{ matrix.target }}-${{ matrix.suite }}
+          path: /tmp/posix/kept.*
