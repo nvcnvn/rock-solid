@@ -64,7 +64,7 @@ func (c *Conn) Recv(deadline time.Time, m *core.Msg) error {
 		switch {
 		case err != nil:
 			return err
-		case ok && c.f.kind == kindMsg:
+		case ok && c.f.kind != kindHello:
 			*m = core.Msg{Buf: c.f.data}
 			m.Len = uint16(copy(m.Body[:], c.f.inline))
 			return nil

@@ -22,7 +22,8 @@ type recSend struct {
 	bytes    map[uint16]byte
 }
 
-// watchRecoveries records every recovery write the replicas send, as they send it.
+// watchRecoveries records every recovery write the replicas send, as they send it, and fails on one
+// whose image goes as an ordinary message.
 func (c *rcluster) watchRecoveries() *[]recSend {
 	var sends []recSend
 	prev := c.onPass
@@ -37,6 +38,9 @@ func (c *rcluster) watchRecoveries() *[]recSend {
 			}
 			var buf []byte
 			if a.Msg.Buf != core.NoBuf {
+				if !a.Reserve {
+					c.t.Fatalf("disk %d sent a recovery write's image as an ordinary message", d+1)
+				}
 				buf = c.s.Node(uint32(d)).Pool().Bytes(a.Msg.Buf)
 			}
 			rs := recSend{from: d, to: int(a.Peer.Node), carries: buf != nil, bytes: map[uint16]byte{}}

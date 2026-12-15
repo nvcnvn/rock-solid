@@ -9,7 +9,7 @@ import (
 
 // TestPoolIsFirstFit checks the pool's slots against a plain first-fit scan over the same
 // allocations, shrinks and frees, with buffers that never cross a region, only AllocReserved's
-// reaching the reserve, and quarantined buffers whose blocks stay taken, a shrink leaving them
+// reaching the reserve, which it tries first, and none crossing the reserve's edge, and quarantined buffers whose blocks stay taken, a shrink leaving them
 // whole; and its use, inside the reserve and out, as facts report it and as Alloc can reach it.
 func TestPoolIsFirstFit(t *testing.T) {
 	seeds.Run(t, 1, 50, func(seed uint64) {
@@ -83,20 +83,25 @@ func TestPoolIsFirstFit(t *testing.T) {
 				live = append(live[:i], live[i+1:]...)
 				continue
 			}
-			want, end := 1+int(r.Below(4)), len(taken)-reserved
-			alloc, reserve := p.Alloc, false
-			if r.Chance(1, 4) {
-				alloc, end, reserve = p.AllocReserved, len(taken), true
+			want, edge := 1+int(r.Below(4)), len(taken)-reserved
+			firstFit := func(from, end int) int {
+				for s := from; s+want <= end; s++ {
+					ok := s/perRegion == (s+want-1)/perRegion
+					for j := s; j < s+want && ok; j++ {
+						ok = !taken[j]
+					}
+					if ok {
+						return s
+					}
+				}
+				return -1
 			}
-			expect := -1
-			for s := 0; s+want <= end && expect < 0; s++ {
-				ok := s/perRegion == (s+want-1)/perRegion
-				for j := s; j < s+want && ok; j++ {
-					ok = !taken[j]
-				}
-				if ok {
-					expect = s
-				}
+			alloc, reserve, expect := p.Alloc, false, -1
+			if r.Chance(1, 4) {
+				alloc, reserve, expect = p.AllocReserved, true, firstFit(edge, len(taken))
+			}
+			if expect < 0 {
+				expect = firstFit(0, edge)
 			}
 			b, err := alloc(want * BlockSize)
 			if expect < 0 {
@@ -106,8 +111,8 @@ func TestPoolIsFirstFit(t *testing.T) {
 				refused, refusedReserved = refused+1, reserve
 				continue
 			}
-			if err != nil || int(b.Slot) != expect {
-				t.Fatalf("step %d: run of %d at slot %d (%v), first fit says %d", step, want, b.Slot, err, expect)
+			if err != nil || int(b.Slot) != expect || p.Reserved(b) != (expect >= edge) {
+				t.Fatalf("step %d: run of %d at slot %d (%v), first fit says %d; in the reserve %v", step, want, b.Slot, err, expect, err == nil && p.Reserved(b))
 			}
 			for j := expect; j < expect+want; j++ {
 				taken[j] = true

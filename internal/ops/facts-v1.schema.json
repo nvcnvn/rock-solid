@@ -1395,6 +1395,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "held_reserve_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "held_us": {
             "minimum": 0,
             "type": "integer"

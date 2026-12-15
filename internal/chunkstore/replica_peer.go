@@ -676,3 +676,10 @@ func (r *Replica) RecoveryReads(pg core.PGID, interval uint32, dst []SourceReads
 	}
 	return dst
 }
+
+func (r *Replica) addr(disk uint32) core.NodeID {
+	if int(disk) < len(r.addrs) {
+		return r.addrs[disk]
+	}
+	return core.NodeID{}
+}

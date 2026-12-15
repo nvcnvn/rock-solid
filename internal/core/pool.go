@@ -58,10 +58,17 @@ func NewPool(regions [][]byte, maxLive int) *Pool {
 
 // Alloc hands out n bytes rounded up to whole blocks, with whatever they last held, outside the
 // reserve.
-func (p *Pool) Alloc(n int) (IOBuf, error) { return p.alloc(n, len(p.blocks)-p.reserved) }
+func (p *Pool) Alloc(n int) (IOBuf, error) { return p.alloc(n, false) }
 
-// AllocReserved is Alloc that may take the reserve too.
-func (p *Pool) AllocReserved(n int) (IOBuf, error) { return p.alloc(n, len(p.blocks)) }
+// AllocReserved is Alloc that takes the reserve first, so a buffer lies wholly in the reserve or
+// wholly outside it.
+func (p *Pool) AllocReserved(n int) (IOBuf, error) { return p.alloc(n, true) }
+
+// Reserved reports whether b lies in the reserve.
+func (p *Pool) Reserved(b IOBuf) bool {
+	p.slot(b)
+	return int(b.Slot) >= len(p.blocks)-p.reserved
+}
 
 // Reserve keeps the last bytes of the pool, rounded up to whole blocks and at most its last region,
 // for AllocReserved; it is set before the first allocation.
@@ -72,17 +79,24 @@ func (p *Pool) Reserve(bytes int) {
 	p.reserved = min((bytes+BlockSize-1)/BlockSize, len(p.blocks)-(len(p.blocks)-1)/p.perRegion*p.perRegion)
 }
 
-func (p *Pool) alloc(n, end int) (IOBuf, error) {
+func (p *Pool) alloc(n int, reserve bool) (IOBuf, error) {
 	if n <= 0 {
 		panic(fmt.Sprintf("pool: allocating %d bytes", n))
 	}
-	reserve := end == len(p.blocks) && p.reserved > 0
+	reserve = reserve && p.reserved > 0
 	if p.maxLive > 0 && p.live >= p.maxLive {
 		p.refused, p.refusedReserved = p.refused+1, reserve
 		return NoBuf, &PoolExhaustedError{Requested: n, Reserve: reserve}
 	}
 	want := (n + BlockSize - 1) / BlockSize
-	start, ok := p.findRun(want, end)
+	edge := len(p.blocks) - p.reserved
+	start, ok := 0, false
+	if reserve {
+		start, ok = p.findRun(want, max(edge, p.low), len(p.blocks))
+	}
+	if !ok {
+		start, ok = p.findRun(want, p.low, edge)
+	}
 	if !ok {
 		free := p.Available()
 		if reserve {
@@ -110,12 +124,12 @@ func (p *Pool) AllocZeroed(n int) (IOBuf, error) {
 	return b, nil
 }
 
-// findRun is first fit from low, below which every block is taken, to block end, skipping a buffer
-// at a time.
+// findRun is first fit from block from, at low or above it, to block end, skipping a buffer at a
+// time; a scan from low moves low, below which every block is taken, to the first free block.
 // ponytail: O(live buffers above low) per allocation; keep a free-run index if allocation shows in profiles.
-func (p *Pool) findRun(want, end int) (int, bool) {
+func (p *Pool) findRun(want, from, end int) (int, bool) {
 	free, first := 0, -1
-	for i := p.low; i < end; {
+	for i := from; i < end; {
 		if run := int(p.blocks[i].run); run > 0 {
 			free = 0
 			i += run
@@ -130,15 +144,15 @@ func (p *Pool) findRun(want, end int) (int, bool) {
 		free++
 		i++
 		if free == want {
-			if start := i - want; start != first {
+			if start := i - want; from == p.low && start != first {
 				p.low = first
-			} else {
+			} else if from == p.low {
 				p.low = i
 			}
 			return i - want, true
 		}
 	}
-	if first >= 0 {
+	if first >= 0 && from == p.low {
 		p.low = first
 	}
 	return 0, false

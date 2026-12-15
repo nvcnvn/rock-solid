@@ -17,6 +17,9 @@ const (
 	headerLen = 12
 	kindHello = 1
 	kindMsg   = 2
+	// kindReserve is a message whose data lay in its sender's pool reserve, a recovery's image on
+	// its way, which the receiver takes into its own reserve (core.BufPool.AllocReserved).
+	kindReserve = 3
 	// helloLen is the hello's inline bytes this version knows: the sender's node and loop and its
 	// incarnation. A longer hello, from a newer version, is accepted and its further bytes ignored.
 	helloLen = 16
@@ -184,11 +187,15 @@ func (d *decoder) header(pool core.BufPool) error {
 	dlen := binary.LittleEndian.Uint32(d.head[4:])
 	switch {
 	case d.head[0] != version, inline > core.MaxInlineMsg, dlen > MaxData,
-		kind == kindHello && (inline < helloLen || dlen != 0), kind != kindHello && kind != kindMsg:
+		kind == kindHello && (inline < helloLen || dlen != 0), kind != kindHello && kind != kindMsg && kind != kindReserve:
 		return ErrFrame
 	}
 	if dlen > 0 {
-		b, err := pool.Alloc(int(dlen))
+		alloc := pool.Alloc
+		if kind == kindReserve {
+			alloc = pool.AllocReserved
+		}
+		b, err := alloc(int(dlen))
 		if err != nil {
 			return err
 		}

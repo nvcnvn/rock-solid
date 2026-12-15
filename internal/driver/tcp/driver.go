@@ -128,10 +128,12 @@ type conn struct {
 }
 
 // heldBuf is a held frame's data, left in the pool buffer it was sent from, which the driver keeps
-// (Pool.Keep) until it is queued: bytes off to n of buf, which go after the first at bytes of over.
+// (Pool.Keep) until it is queued: bytes off to n of buf, which go after the first at bytes of over;
+// reserve marks a recovery's image.
 type heldBuf struct {
 	buf        core.IOBuf
 	at, off, n int
+	reserve    bool
 }
 
 // New makes a driver; set L before the loop's first pass.
@@ -493,19 +495,20 @@ func (d *Driver) rehello(p *peer, inc uint64) {
 // age of the newest break, Broke; and the newest close the driver recorded within the hour of a
 // connection to one of them, why, its errno and its age, Why CloseNone for none; and while a
 // connection to it is held for a buffer, how long it has been, Held, and the bytes waiting
-// meanwhile, HeldBytes; and its connections this side closed for no_buffer while their
+// meanwhile, HeldBytes, of which HeldReserve is a recovery's image; and its connections this side closed for no_buffer while their
 // closes came within the hour of each other, NoBuffer, and the newest's age, NoBufferAge; and the
 // sends its loops lost for want of a connection since the driver started, SendsLost, the newest's
 // age, SendLostAge, and why the last dial failed.
 type Link struct {
-	Node      uint32
-	Lost      uint32
-	Broke     core.Tick
-	Why       trace.Close
-	Errno     unix.Errno
-	Age       core.Tick
-	Held      core.Tick
-	HeldBytes int
+	Node        uint32
+	Lost        uint32
+	Broke       core.Tick
+	Why         trace.Close
+	Errno       unix.Errno
+	Age         core.Tick
+	Held        core.Tick
+	HeldBytes   int
+	HeldReserve int
 
 	NoBuffer    uint32
 	NoBufferAge core.Tick
@@ -591,6 +594,11 @@ func (d *Driver) Links(f func(Link)) {
 		if c := &d.conns[i]; c.open && c.held && c.peer >= 0 {
 			l := at(d.peers[c.peer].id.Node)
 			l.Held, l.HeldBytes = max(l.Held, now-c.heldAt), l.HeldBytes+len(c.stash)+c.waiting()
+			for _, h := range c.bufs {
+				if h.reserve {
+					l.HeldReserve += h.n - h.off
+				}
+			}
 		}
 	}
 	for _, p := range d.peers {
@@ -700,8 +708,11 @@ func (d *Driver) Execute(a *core.Action) {
 	if a.Established && !d.peers[i].known && !d.sendUnestablished {
 		return
 	}
-	c := d.peers[i].conn
-	if !d.send(c, kindMsg, a.Msg.Inline(), a.Msg.Buf) {
+	c, kind := d.peers[i].conn, byte(kindMsg)
+	if a.Reserve && a.Msg.Buf != core.NoBuf {
+		kind = kindReserve
+	}
+	if !d.send(c, kind, a.Msg.Inline(), a.Msg.Buf) {
 		d.lose(i)
 	}
 }
@@ -739,161 +750,6 @@ func (d *Driver) dial(i int) bool {
 
 // errHelloNotQueued is why a dial that connected lost its send: the connection took no hello.
 var errHelloNotQueued = errors.New("hello_not_queued")
-
-// send gathers a frame carrying inline and buf's bytes, if any, into c's last batch buffer, or a
-// new one. A frame the pool has no buffer for, or c no room to queue, waits, as do those sent
-// after it, and c is held: its header and inline bytes on the Go heap, its data in buf, which the
-// driver keeps until it is queued, as its machine may free it first. One the connection's limits cannot take closes
-// c, its PeerLost deferred, as Execute may not deliver.
-func (d *Driver) send(c loop.ConnID, kind byte, inline []byte, buf core.IOBuf) bool {
-	pool := d.L.Context().Pool
-	cs := d.conn(c)
-	var data []byte
-	if buf != core.NoBuf {
-		data = pool.Bytes(buf)
-	}
-	n := frameLen(len(inline), len(data))
-	queued, waiting := d.L.QueuedOn(c), cs.waiting()
-	switch {
-	case len(data) > MaxData:
-		return d.refuse(c, trace.CloseTooBig)
-	case queued+waiting >= maxQueued:
-		return d.refuse(c, trace.CloseQueueFull)
-	}
-	if waiting == 0 {
-		if b, used, ok := d.L.Tail(c); ok {
-			if dst := pool.Bytes(b); used+n <= len(dst) {
-				putFrame(dst[used:], kind, inline, data)
-				d.L.Grow(c, n)
-				return true
-			}
-		}
-		b, err := pool.Alloc(max(n, min(max(queued, firstBatch), batchBytes)))
-		if err != nil {
-			b, err = pool.Alloc(n)
-		}
-		if err == nil {
-			putFrame(pool.Bytes(b), kind, inline, data)
-			if d.L.Queue(c, b, n, true) {
-				return true
-			}
-			pool.Free(b)
-		}
-	}
-	head := frameLen(len(inline), 0)
-	if cs.need = n; !d.admits(head) || !d.hold(c, nil) {
-		return d.refuse(c, trace.CloseNoBuffer)
-	}
-	k := len(cs.over)
-	cs.over = slices.Grow(cs.over, head)[:k+head]
-	putHead(cs.over[k:], kind, inline, data)
-	if len(data) > 0 {
-		pool.Keep(buf)
-		cs.bufs = append(cs.bufs, heldBuf{buf: buf, at: k + head, n: len(data)})
-	}
-	return true
-}
-
-// waiting is the bytes of the frames c holds.
-func (cs *conn) waiting() int {
-	n := len(cs.over)
-	for _, h := range cs.bufs {
-		n += h.n - h.off
-	}
-	return n
-}
-
-// peek copies the first bytes of the frames c holds into dst, which waiting must cover.
-func (cs *conn) peek(pool core.BufPool, dst []byte) {
-	n, at := 0, 0
-	for _, h := range cs.bufs {
-		n += copy(dst[n:], cs.over[at:h.at])
-		n += copy(dst[n:], pool.Bytes(h.buf)[h.off:h.n])
-		at = h.at
-	}
-	copy(dst[n:], cs.over[at:])
-}
-
-// consume drops the first k bytes of the frames c holds, at most waiting.
-func (cs *conn) consume(pool core.BufPool, k int) {
-	for k > 0 {
-		if len(cs.bufs) > 0 && cs.bufs[0].at == 0 {
-			h := &cs.bufs[0]
-			m := min(k, h.n-h.off)
-			h.off += m
-			k -= m
-			if h.off == h.n {
-				pool.Release(h.buf)
-				cs.bufs = cs.bufs[1:]
-			}
-			continue
-		}
-		m := min(k, len(cs.over))
-		if len(cs.bufs) > 0 {
-			m = min(m, cs.bufs[0].at)
-		}
-		cs.over = cs.over[m:]
-		for i := range cs.bufs {
-			cs.bufs[i].at -= m
-		}
-		k -= m
-	}
-}
-
-// hold keeps c, which the pool has no buffer for, unread until the loop reads it again in
-// holdRetry, with rest of what it read not yet decoded. It reports false, for c to close, once c
-// has been held for holdLimit or the heap may not keep rest.
-func (d *Driver) hold(c loop.ConnID, rest []byte) bool {
-	cs := d.conn(c)
-	now := d.L.Context().Now
-	if !cs.held {
-		cs.held, cs.heldAt = true, now
-	}
-	if now-cs.heldAt >= holdLimit || len(rest) > 0 && !d.admits(len(rest)) {
-		return false
-	}
-	d.L.Pause(c, now+holdRetry)
-	return true
-}
-
-// admits reports whether the held connections may keep n bytes more on the Go heap.
-func (d *Driver) admits(n int) bool { return d.heldBytes()+n <= maxHeld }
-
-// heldBytes is what the held connections keep on the Go heap.
-func (d *Driver) heldBytes() int {
-	n := 0
-	for i := range d.conns {
-		n += cap(d.conns[i].stash) + cap(d.conns[i].over)
-	}
-	return n
-}
-
-// unload queues the frames c holds in pool buffers as large as the pool's longest free run, and
-// reports whether none is left; it holds c, or closes it once held too long.
-func (d *Driver) unload(c loop.ConnID) bool {
-	pool := d.L.Context().Pool
-	cs := d.conn(c)
-	over := cs.over
-	for left := cs.waiting(); left > 0; left = cs.waiting() {
-		if k := min(left, batchBytes, pool.LargestFree()); k > 0 {
-			if b, err := pool.Alloc(k); err == nil {
-				cs.peek(pool, pool.Bytes(b)[:k])
-				if d.L.Queue(c, b, k, true) {
-					cs.consume(pool, k)
-					continue
-				}
-				pool.Free(b)
-			}
-		}
-		cs.over = over[:copy(over, cs.over)]
-		if cs.need = core.BlockSize; !d.hold(c, nil) {
-			d.fail(c, trace.CloseNoBuffer)
-		}
-		return false
-	}
-	cs.over, cs.bufs = nil, nil
-	return true
-}
 
 // refuse closes c for a limit of this side's, its PeerLost deferred, and reports false.
 func (d *Driver) refuse(c loop.ConnID, why trace.Close) bool {
