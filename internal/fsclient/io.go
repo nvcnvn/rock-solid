@@ -56,9 +56,10 @@ func (c *ChunkCall) len() uint64 {
 	return uint64(len(c.Data))
 }
 
-// past reports that a write of o's reaches a chunk at or past n's alloc_end.
+// past reports that a write of o's reaches a chunk n's attributes do not hold: at or past
+// alloc_end, or in the hole.
 func past(o *op, n *node) bool {
-	return (o.req.Offset+uint64(o.req.Size)-1)/core.ChunkSize >= n.attr.AllocEnd
+	return !n.attr.Holds(o.req.Offset/core.ChunkSize, (o.req.Offset+uint64(o.req.Size)-1)/core.ChunkSize)
 }
 
 // extends reports that a write of o's reaches past the size n holds.
@@ -115,11 +116,12 @@ func errnoOf(s chunkstore.Status) fuseproto.Errno {
 	return EIO
 }
 
-// write writes data through to its chunks' primaries, raising alloc_end first when it reaches a
-// chunk at or past it: a crash between would leave a chunk that the inode's purge, which frees
-// chunks below alloc_end, misses. While a drain of the file runs it waits behind it as a raise
-// does, so it is sent under the attributes the drain takes, and an extension waits for a purge a
-// truncate the node took may have left pending, which would zero it.
+// write writes data through to its chunks' primaries, raising the allocation first when it
+// reaches a chunk the allocation does not hold: a crash between would leave a chunk that the
+// inode's purge, which frees the allocation's chunks, misses. While a drain of the file runs it
+// waits behind it as a raise does, so it is sent under the attributes the drain takes, and an
+// extension or a raise, which commits the node's writes past the size, waits for a purge a
+// truncate the node took may have left pending, which would zero them.
 func (m *Machine) write(o *op, data []byte, out *Output) {
 	if len(data) > 0 && m.appending(o, data, out) {
 		return
@@ -235,7 +237,7 @@ func (m *Machine) raised(o *op, out *Output) {
 		if !m.lock(o, n) || !m.flush(o, n, out) {
 			return
 		}
-		if extends(o, n) && m.unpurged(n) {
+		if (extends(o, n) || past(o, n)) && m.unpurged(n) {
 			m.unlock(o, out)
 			o.step = writePurge
 			m.purge(o, ino, false, out)
@@ -249,7 +251,7 @@ func (m *Machine) raised(o *op, out *Output) {
 		a := n.attr
 		inc := max(n.step, 1)
 		b := a
-		b.AllocEnd = max((o.req.Offset+uint64(o.req.Size)-1)/core.ChunkSize+1, a.AllocEnd+inc)
+		b.Raise(o.req.Offset/core.ChunkSize, (o.req.Offset+uint64(o.req.Size)-1)/core.ChunkSize, inc)
 		b.Size = max(a.Size, n.written)
 		o.attr, o.step = b, writeRaise
 		m.build(o, o.fs.SetAttr(ino, &a, &b, nil), out)

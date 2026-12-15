@@ -1,8 +1,10 @@
 package meta
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
@@ -21,8 +23,11 @@ const (
 	AttrAtime                      // times as TimeField gives them
 	AttrMtime
 	AttrCtime
-	// AttrBytes is the length of an attribute value.
+	// AttrBytes is the length of an attribute value with no hole.
 	AttrBytes = int(8 * iota)
+	// AttrHoleBytes is the length of one with a hole: AttrBytes, then the hole's first chunk and
+	// one past its last.
+	AttrHoleBytes = AttrBytes + 16
 )
 
 // The file types of an attribute's mode, as st_mode's S_IFMT bits; a directory entry carries
@@ -40,16 +45,70 @@ const RootInode uint64 = 1
 // EntryBytes is the length of a directory entry's value: the inode, then its type.
 const EntryBytes = 9
 
-// PurgeBytes is the length of a purge entry's value: its start byte, then its end chunk.
-const PurgeBytes = 16
+// PurgeBytes is the length of a purge entry's value with no hole: its start byte, then its end
+// chunk; PurgeHoleBytes, with one, then the hole's first chunk and one past its last.
+const (
+	PurgeBytes     = 16
+	PurgeHoleBytes = 32
+)
 
 // ErrBadValue reports an fs/ value that does not decode.
 var ErrBadValue = errors.New("meta: bad fs value")
 
-// Attr is an inode's attributes. Times are nanoseconds since the Unix epoch.
+// Attr is an inode's attributes. Times are nanoseconds since the Unix epoch. Chunks HoleLo up to
+// HoleHi, below AllocEnd, hold no data either, and a write there raises as one past AllocEnd does.
 type Attr struct {
 	Mode, Nlink, UID, GID, Size, AllocEnd uint64
 	Atime, Mtime, Ctime                   int64
+	HoleLo, HoleHi                        uint64
+}
+
+// Holds reports that chunks first … last may hold data without a raise: below AllocEnd and
+// outside the hole.
+func (a *Attr) Holds(first, last uint64) bool {
+	return last < a.AllocEnd && (last < a.HoleLo || first >= a.HoleHi)
+}
+
+// Raise makes chunks first … last of a write that a does not hold part of its allocation, and
+// AllocEnd at least step past where it was when the write reaches past it. The chunks a write
+// past AllocEnd skips become the hole, and a write into the hole splits it. ponytail: one hole,
+// the largest gap, the others allocated and so punched by a purge; keep a list of holes if files
+// with many large gaps show up.
+func (a *Attr) Raise(first, last, step uint64) {
+	gaps := [3]span{{a.AllocEnd, first}}
+	if a.HoleLo < a.HoleHi {
+		gaps[1], gaps[2] = span{a.HoleLo, min(a.HoleHi, first)}, span{max(a.HoleLo, last+1), a.HoleHi}
+	}
+	if last >= a.AllocEnd {
+		a.AllocEnd = max(last+1, a.AllocEnd+step)
+	}
+	a.HoleLo, a.HoleHi = widest(gaps[:])
+}
+
+// cut is a's allocation below end chunks, as a truncate leaves it.
+func (a *Attr) cut(end uint64) {
+	a.AllocEnd = min(a.AllocEnd, end)
+	if a.HoleHi = min(a.HoleHi, a.AllocEnd); a.HoleLo >= a.HoleHi {
+		a.HoleLo, a.HoleHi = 0, 0
+	}
+}
+
+// span is chunks lo up to hi, none when hi <= lo.
+type span struct{ lo, hi uint64 }
+
+func (s span) and(t span) span { return span{max(s.lo, t.lo), min(s.hi, t.hi)} }
+
+func (s span) len() uint64 { return s.hi - min(s.lo, s.hi) }
+
+// widest is the longest of spans, 0, 0 when all are empty.
+func widest(spans []span) (lo, hi uint64) {
+	var w span
+	for _, s := range spans {
+		if s.len() > w.len() {
+			w = s
+		}
+	}
+	return w.lo, w.hi
 }
 
 // TimeField is the stored form of time t: biased by 2^63, so times before 1970 order below later
@@ -65,12 +124,16 @@ func AppendAttr(dst []byte, a *Attr) []byte {
 	for _, f := range [...]uint64{a.Mode, a.Nlink, a.UID, a.GID, a.Size, a.AllocEnd, TimeField(a.Atime), TimeField(a.Mtime), TimeField(a.Ctime)} {
 		dst = be.AppendUint64(dst, f)
 	}
+	if a.HoleLo < a.HoleHi {
+		dst = be.AppendUint64(be.AppendUint64(dst, a.HoleLo), a.HoleHi)
+	}
 	return dst
 }
 
-// DecodeAttr decodes b into a; ErrBadValue when b is not AttrBytes long.
+// DecodeAttr decodes b into a; ErrBadValue when b is neither AttrBytes nor AttrHoleBytes long, or
+// its hole is empty or reaches past AllocEnd.
 func DecodeAttr(b []byte, a *Attr) error {
-	if len(b) != AttrBytes {
+	if len(b) != AttrBytes && len(b) != AttrHoleBytes {
 		return ErrBadValue
 	}
 	be := binary.BigEndian
@@ -78,6 +141,12 @@ func DecodeAttr(b []byte, a *Attr) error {
 		Mode: be.Uint64(b), Nlink: be.Uint64(b[AttrNlink:]), UID: be.Uint64(b[AttrUID:]), GID: be.Uint64(b[AttrGID:]),
 		Size: be.Uint64(b[AttrSize:]), AllocEnd: be.Uint64(b[AttrAllocEnd:]),
 		Atime: TimeOf(be.Uint64(b[AttrAtime:])), Mtime: TimeOf(be.Uint64(b[AttrMtime:])), Ctime: TimeOf(be.Uint64(b[AttrCtime:])),
+	}
+	if len(b) == AttrHoleBytes {
+		a.HoleLo, a.HoleHi = be.Uint64(b[AttrBytes:]), be.Uint64(b[AttrBytes+8:])
+		if a.HoleLo >= a.HoleHi || a.HoleHi > a.AllocEnd {
+			return ErrBadValue
+		}
 	}
 	return nil
 }
@@ -103,33 +172,103 @@ func DecodeParent(b []byte) (uint64, error) {
 	return binary.BigEndian.Uint64(b), nil
 }
 
-// Purge is a purge entry: every byte from Start to the end of chunk End - 1 is to be freed.
+// Purge is a purge entry: every byte from Start to the end of chunk End - 1 is to be freed, but
+// for chunks HoleLo up to HoleHi, which hold no data; the hole, if any, lies within the entry.
 type Purge struct {
-	Start, End uint64
+	Start, End, HoleLo, HoleHi uint64
 }
 
 // Chunks is the number of chunks that hold bytes 0 … size − 1.
 func Chunks(size uint64) uint64 { return size/core.ChunkSize + min(size%core.ChunkSize, 1) }
 
+// span is the chunks p's range reaches, its hole included.
+func (p Purge) span() span { return span{p.Start / core.ChunkSize, p.End} }
+
+// Count is the number of chunks p punches.
+func (p Purge) Count() uint64 { return p.span().len() - p.span().and(span{p.HoleLo, p.HoleHi}).len() }
+
+// Chunk is the chunk p's punch k reaches, counting from 0.
+func (p Purge) Chunk(k uint64) uint64 {
+	if c := p.Start/core.ChunkSize + k; c < p.HoleLo || p.HoleLo == p.HoleHi {
+		return c
+	}
+	return p.Start/core.ChunkSize + k + p.HoleHi - p.HoleLo
+}
+
+// From is p as it stands once its first k punches are done: starting at the next one's chunk.
+func (p Purge) From(k uint64) Purge {
+	return Purge{p.Chunk(k) * core.ChunkSize, p.End, p.HoleLo, p.HoleHi}.trim()
+}
+
+// trim is p with its hole cut to the chunks its range reaches.
+func (p Purge) trim() Purge {
+	if h := p.span().and(span{p.HoleLo, p.HoleHi}); h.len() > 0 {
+		p.HoleLo, p.HoleHi = h.lo, h.hi
+	} else {
+		p.HoleLo, p.HoleHi = 0, 0
+	}
+	return p
+}
+
 // empty reports a range that frees nothing.
-func (p Purge) empty() bool { return p.Start >= p.End*core.ChunkSize }
+func (p Purge) empty() bool { return p.Count() == 0 }
 
 // Merge is the union of p and q. Every pending range lies past the file's size and every new one
-// starts at or below it, so the union is one range.
-func (p Purge) Merge(q Purge) Purge { return Purge{min(p.Start, q.Start), max(p.End, q.End)} }
+// starts at or below it, so the union is one range; its hole is the widest run of chunks that
+// neither p nor q punches.
+func (p Purge) Merge(q Purge) Purge {
+	m := Purge{Start: min(p.Start, q.Start), End: max(p.End, q.End)}
+	var rs [4]span
+	rs[0], rs[1] = p.punched()
+	rs[2], rs[3] = q.punched()
+	slices.SortFunc(rs[:], func(a, b span) int { return cmp.Compare(a.lo, b.lo) })
+	var gaps [5]span
+	cur := m.span().lo
+	for i, r := range rs {
+		if r.len() > 0 {
+			gaps[i], cur = span{cur, r.lo}, max(cur, r.hi)
+		}
+	}
+	gaps[4] = span{cur, m.End}
+	m.HoleLo, m.HoleHi = widest(gaps[:])
+	return m.trim()
+}
+
+// punched is the runs of chunks p punches.
+func (p Purge) punched() (span, span) {
+	s := p.span()
+	if p.HoleLo < p.HoleHi {
+		return span{s.lo, p.HoleLo}, span{p.HoleHi, s.hi}
+	}
+	return s, span{}
+}
 
 // AppendPurge appends p's encoding to dst.
 func AppendPurge(dst []byte, p Purge) []byte {
-	return binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(dst, p.Start), p.End)
+	dst = binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(dst, p.Start), p.End)
+	if p.HoleLo < p.HoleHi {
+		dst = binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(dst, p.HoleLo), p.HoleHi)
+	}
+	return dst
 }
 
-// DecodePurge decodes a purge entry; ErrBadValue when b is none or frees nothing.
+// DecodePurge decodes a purge entry; ErrBadValue when b is none, frees nothing, or has a hole
+// that is empty or reaches past its range.
 func DecodePurge(b []byte) (Purge, error) {
-	if len(b) != PurgeBytes {
+	if len(b) != PurgeBytes && len(b) != PurgeHoleBytes {
 		return Purge{}, ErrBadValue
 	}
-	p := Purge{binary.BigEndian.Uint64(b), binary.BigEndian.Uint64(b[8:])}
-	if p.End > (1<<64-1)/core.ChunkSize || p.empty() {
+	p := Purge{Start: binary.BigEndian.Uint64(b), End: binary.BigEndian.Uint64(b[8:])}
+	if p.End > (1<<64-1)/core.ChunkSize {
+		return Purge{}, ErrBadValue
+	}
+	if len(b) == PurgeHoleBytes {
+		p.HoleLo, p.HoleHi = binary.BigEndian.Uint64(b[16:]), binary.BigEndian.Uint64(b[24:])
+		if p.trim() != p || p.HoleLo == p.HoleHi {
+			return Purge{}, ErrBadValue
+		}
+	}
+	if p.empty() {
 		return Purge{}, ErrBadValue
 	}
 	return p, nil

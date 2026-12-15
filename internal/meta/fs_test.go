@@ -173,11 +173,11 @@ func TestFSValuesRoundTrip(t *testing.T) {
 	if i, m, err := DecodeEntry(AppendEntry(nil, ino(2, 7), ModeSymlink|0o777)); err != nil || i != ino(2, 7) || m != ModeSymlink {
 		t.Fatalf("entry came back %x %o %v", i, m, err)
 	}
-	p := Purge{5000, 4}
+	p := Purge{Start: 5000, End: 4}
 	if q, err := DecodePurge(AppendPurge(nil, p)); err != nil || q != p {
 		t.Fatalf("purge entry came back %+v %v", q, err)
 	}
-	for _, bad := range []Purge{{0, 0}, {core.ChunkSize, 1}} {
+	for _, bad := range []Purge{{End: 0}, {Start: core.ChunkSize, End: 1}} {
 		if _, err := DecodePurge(AppendPurge(nil, bad)); err == nil {
 			t.Errorf("purge entry %+v, which frees nothing, decoded", bad)
 		}
@@ -364,7 +364,7 @@ func TestUnlink(t *testing.T) {
 	if ks := h.keysOf(f); len(ks) != 0 || h.has(h.key(dir, InodeEntry, "f")) {
 		t.Fatalf("keys %q left after the last unlink", ks)
 	}
-	if p := h.purge(f); p == nil || *p != (Purge{0, 1}) || h.counter(0, SlotUsed) != 7 {
+	if p := h.purge(f); p == nil || *p != (Purge{Start: 0, End: 1}) || h.counter(0, SlotUsed) != 7 {
 		t.Fatalf("purge %v, used %d", p, h.counter(0, SlotUsed))
 	}
 
@@ -435,7 +435,7 @@ func TestRename(t *testing.T) {
 	}
 	h.ok(h.f.Rename(&Rename{SrcDir: root, DstDir: root, Src: b("o"), Dst: b("p"), Child: f, ChildMode: ModeFile, Over: p, OverAttr: &big}, 30*second))
 	h.free(p)
-	if len(h.keysOf(p)) != 0 || *h.purge(p) != (Purge{0, 1}) {
+	if len(h.keysOf(p)) != 0 || *h.purge(p) != (Purge{Start: 0, End: 1}) {
 		t.Fatal("the replaced file's keys must go and its chunks join the purge list")
 	}
 }
@@ -616,25 +616,25 @@ func TestAttributes(t *testing.T) {
 	half := t16
 	half.Size = 8 << 20
 	h.ok(h.f.SetAttr(g, &t16, &half, nil))
-	if a := h.attr(g); a.AllocEnd != 2 || *h.purge(g) != (Purge{8 << 20, 4}) {
+	if a := h.attr(g); a.AllocEnd != 2 || *h.purge(g) != (Purge{Start: 8 << 20, End: 4}) {
 		t.Fatalf("16 MiB to 8 MiB: alloc_end %d, purge %+v", a.AllocEnd, *h.purge(g))
 	}
 	cut := h.attr(g)
 	small := cut
 	small.Size = 5000
 	h.ok(h.f.SetAttr(g, &cut, &small, h.purge(g)))
-	if a := h.attr(g); a.AllocEnd != 1 || *h.purge(g) != (Purge{5000, 4}) {
+	if a := h.attr(g); a.AllocEnd != 1 || *h.purge(g) != (Purge{Start: 5000, End: 4}) {
 		t.Fatalf("then to 5,000: alloc_end %d, purge %+v, want the union", a.AllocEnd, *h.purge(g))
 	}
 	// A truncate with a stale purge entry read fails on that entry, not final.
-	h.fails(h.f.SetAttr(g, h.read(g), &plain, &Purge{5000, 2}), false)
-	if r := h.do(h.f.SetAttr(g, h.read(g), &plain, &Purge{5000, 2})); !bytes.Equal(h.f.Txn.Ops[r.FailedCheck].Key, h.slotKey(1, SlotPurge, g)) {
+	h.fails(h.f.SetAttr(g, h.read(g), &plain, &Purge{Start: 5000, End: 2}), false)
+	if r := h.do(h.f.SetAttr(g, h.read(g), &plain, &Purge{Start: 5000, End: 2})); !bytes.Equal(h.f.Txn.Ops[r.FailedCheck].Key, h.slotKey(1, SlotPurge, g)) {
 		t.Fatal("the failed check must be the purge entry's")
 	}
 	end := h.attr(g)
 	h.ok(h.f.Unlink(d, b("big"), g, &end, 50*second))
 	h.free(g)
-	if *h.purge(g) != (Purge{0, 4}) {
+	if *h.purge(g) != (Purge{Start: 0, End: 4}) {
 		t.Fatalf("truncate, then unlink: purge %+v, want 0 .. 4", *h.purge(g))
 	}
 	tenK := plain
@@ -644,7 +644,7 @@ func TestAttributes(t *testing.T) {
 	fiveK := tenK
 	fiveK.Size = 5000
 	h.ok(h.f.SetAttr(k, &tenK, &fiveK, nil))
-	if *h.purge(k) != (Purge{5000, 1}) || h.attr(k).AllocEnd != 1 {
+	if *h.purge(k) != (Purge{Start: 5000, End: 1}) || h.attr(k).AllocEnd != 1 {
 		t.Fatal("a truncate's range starts at the new size's byte offset")
 	}
 	// A truncate above the committed size cuts what the mount wrote past it, from the new size.
@@ -655,7 +655,7 @@ func TestAttributes(t *testing.T) {
 	mid := small1
 	mid.Size = 300
 	h.ok(h.f.Truncate(j, &small1, &mid, nil))
-	if *h.purge(j) != (Purge{300, 2}) || h.attr(j).AllocEnd != 1 || h.attr(j).Size != 300 {
+	if *h.purge(j) != (Purge{Start: 300, End: 2}) || h.attr(j).AllocEnd != 1 || h.attr(j).Size != 300 {
 		t.Fatalf("a truncate to 300 of a file committed at 100: purge %+v, attributes %+v", *h.purge(j), h.attr(j))
 	}
 
@@ -821,7 +821,7 @@ func TestFSBuildsAllocateNothing(t *testing.T) {
 	f := FS{Volume: 5, CaseIndex: true, Req: &Request{Session: 7, Mount: 1, ID: 9}}
 	var a Allocator
 	a.Adopt(2)
-	pending := Purge{5000, 4}
+	pending := Purge{Start: 5000, End: 4}
 	r := Rename{SrcDir: ino(2, 1), DstDir: ino(3, 1), Src: b("a"), Dst: b("b"), Child: ino(2, 5), ChildMode: ModeDir, Over: ino(3, 9), OverAttr: &plain, Ancestors: []Ancestor{{ino(3, 1), RootInode}}}
 	held := []Holder{{LockShared, 3, false, nil}, {LockExclusive, 4, false, nil}}
 	small := plain
@@ -859,7 +859,11 @@ func TestFSBuildsAllocateNothing(t *testing.T) {
 func FuzzDecodeFSValues(f *testing.F) {
 	f.Add(AppendAttr(nil, &plain))
 	f.Add(AppendEntry(nil, ino(2, 3), ModeDir))
-	f.Add(AppendPurge(nil, Purge{5000, 4}))
+	f.Add(AppendPurge(nil, Purge{Start: 5000, End: 4}))
+	sparse := plain
+	sparse.Size, sparse.AllocEnd, sparse.HoleLo, sparse.HoleHi = 9*core.ChunkSize, 9, 2, 7
+	f.Add(AppendAttr(nil, &sparse))
+	f.Add(AppendPurge(nil, Purge{Start: 5000, End: 9, HoleLo: 2, HoleHi: 7}))
 	f.Fuzz(func(t *testing.T, v []byte) {
 		var a Attr
 		if DecodeAttr(v, &a) == nil && !bytes.Equal(AppendAttr(nil, &a), v) {

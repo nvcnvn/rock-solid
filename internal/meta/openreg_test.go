@@ -753,7 +753,7 @@ func TestARunATruncateChangedIsReadAgainAtOnce(t *testing.T) {
 	}
 	o.sv.Punched(ps[0].Token, true)
 	a, b.Size = b, 1
-	if err := o.fs.SetAttr(regFile, &a, &b, &Purge{3, 1}); err != nil {
+	if err := o.fs.SetAttr(regFile, &a, &b, &Purge{Start: 3, End: 1}); err != nil {
 		t.Fatal(err)
 	}
 	o.propose()
@@ -784,7 +784,7 @@ func TestARefusedPunchWaitsPurgeIdleThoughWoken(t *testing.T) {
 	o.sv.Punched(ps[0].Token, false)
 	o.purge()
 	a, b.Size = b, 1
-	if err := o.fs.SetAttr(regFile, &a, &b, &Purge{3, 1}); err != nil {
+	if err := o.fs.SetAttr(regFile, &a, &b, &Purge{Start: 3, End: 1}); err != nil {
 		t.Fatal(err)
 	}
 	o.propose()

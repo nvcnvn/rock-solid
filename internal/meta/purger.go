@@ -168,8 +168,7 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 	}
 	for p.at < len(p.run) {
 		e := &p.run[p.at]
-		first, n := e.read.Start/core.ChunkSize, e.read.End-e.read.Start/core.ChunkSize
-		if p.step == n {
+		if p.step == e.read.Count() {
 			if len(p.flight) > 0 {
 				return dst
 			}
@@ -183,9 +182,9 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 		if len(p.flight) == sv.window || p.step > 0 && p.step%sv.every == 0 {
 			return dst
 		}
-		c := first + p.step
+		c := e.read.Chunk(p.step)
 		off := uint32(0)
-		if p.step == 0 {
+		if c == e.read.Start/core.ChunkSize {
 			off = uint32(e.read.Start % core.ChunkSize)
 			if sv.pplant.skipPartialBlock {
 				off = (off + core.BlockSize - 1) / core.BlockSize * core.BlockSize
@@ -248,11 +247,11 @@ func (sv *Server) purgeTxn(ctx *core.Context, submit func(*Txn, uint64) error, p
 		sv.pbuf = AppendPurge(sv.pbuf, e)
 		return sv.pbuf[n:len(sv.pbuf):len(sv.pbuf)]
 	}
-	sv.pbuf = slices.Grow(sv.pbuf, (len(p.run)+1)*PurgeBytes)
+	sv.pbuf = slices.Grow(sv.pbuf, (len(p.run)+1)*PurgeHoleBytes)
 	if progress {
 		e := &p.run[p.at]
 		t.Ops = append(t.Ops, Check(e.key, val(e.read), false),
-			Put(e.key, val(Purge{(e.read.Start/core.ChunkSize + p.step) * core.ChunkSize, e.read.End})))
+			Put(e.key, val(e.read.From(p.step))))
 	} else {
 		for i, e := range p.run {
 			if sv.pplant.uncheckedRemoval {
@@ -304,7 +303,7 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 	case t.progress:
 		e := &p.run[p.at]
 		again := bytes.Equal(e.key, p.wrote.key) && !p.others
-		e.read.Start, p.step, p.progressed = (e.read.Start/core.ChunkSize+p.step)*core.ChunkSize, 0, true
+		e.read, p.step, p.progressed = e.read.From(p.step), 0, true
 		p.wrote = runEntry{key: append(p.wrote.key[:0], e.key...), read: e.read}
 		if !again {
 			k := decodePurgeKey(e.key)
@@ -408,7 +407,7 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 				}
 				continue
 			}
-			if len(p.run) > 0 && e.End-e.Start/core.ChunkSize > sv.every {
+			if len(p.run) > 0 && e.Count() > sv.every {
 				p.woken = true
 				break
 			}

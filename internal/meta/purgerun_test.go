@@ -422,7 +422,9 @@ func (r *purgeRun) act() {
 			o.want.Mtime = now
 			o.kind, o.chunk = opWrite, uint32(r.rng.Below(purgeChunks))
 			o.data = bytes.Repeat([]byte{byte(1 + r.rng.Below(255))}, purgeBytes)
-			o.want.AllocEnd = max(a.AllocEnd, uint64(o.chunk)+1)
+			if !a.Holds(uint64(o.chunk), uint64(o.chunk)) {
+				o.want.Raise(uint64(o.chunk), uint64(o.chunk), 1)
+			}
 			o.want.Size = max(a.Size, uint64(o.chunk)*core.ChunkSize+purgeBytes)
 			if err := r.fs.SetAttr(f.ino, &a, &o.want, nil); err != nil {
 				r.t.Fatal(err)
@@ -435,7 +437,7 @@ func (r *purgeRun) act() {
 			if s := o.want.Size; s%2 == 0 {
 				o.want.Size = min(s, s/core.ChunkSize*core.ChunkSize+s/2%purgeBytes)
 			}
-			o.want.AllocEnd = min(a.AllocEnd, Chunks(o.want.Size))
+			o.want.cut(Chunks(o.want.Size))
 			var pending *Purge
 			if v, ok := r.get(l, r.purgeKey(f.ino)); ok {
 				e, err := DecodePurge(v)

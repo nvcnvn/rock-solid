@@ -256,7 +256,7 @@ func (f *FS) remove(inode uint64, a *Attr, pending *Purge) {
 	f.op(Check(f.key(inode, InodeAttr, nil), f.attr(a), false))
 	f.op(DeleteRange(f.bound(inode), f.bound(inode+1)))
 	if pending != nil || a.AllocEnd > 0 {
-		f.purge(inode, pending, Purge{0, a.AllocEnd})
+		f.purge(inode, pending, Purge{0, a.AllocEnd, a.HoleLo, a.HoleHi}.trim())
 	}
 	if a.Mode&ModeType == ModeFile {
 		f.used(inode, -a.Size)
@@ -735,11 +735,12 @@ func (f *FS) setAttr(inode uint64, old, b *Attr, pending *Purge, cut, extend boo
 		f.op(CheckAbsent(f.slotKey(slotOf(inode), SlotPurge, inode), false))
 	}
 	if cut {
-		n.AllocEnd = min(n.AllocEnd, Chunks(n.Size))
-		r := Purge{n.Size, old.AllocEnd}
+		n.cut(Chunks(n.Size))
+		r := Purge{n.Size, old.AllocEnd, old.HoleLo, old.HoleHi}
 		if f.truncAtChunk {
 			r.Start = Chunks(n.Size) * core.ChunkSize
 		}
+		r = r.trim()
 		if pending != nil || !r.empty() || n.Size > old.Size {
 			f.purge(inode, pending, r)
 		}

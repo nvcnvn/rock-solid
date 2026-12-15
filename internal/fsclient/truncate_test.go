@@ -546,31 +546,34 @@ const invPurgeMisses = "a purge never misses a chunk written before a crash"
 // scanner reads at most limit keys of [start, end) from a MetaStore state.
 type scanner func(start, end []byte, limit int, r *meta.ScanResult) error
 
-// purgeMisses checks that every chunk last names as holding data of an inode, up to and
-// including its chunk index, lies below the inode's alloc_end, or, once the inode is removed,
-// within its purge entry.
-func purgeMisses(scan scanner, last map[uint64]uint64) error {
-	for _, ino := range slices.Sorted(maps.Keys(last)) {
-		chunk := last[ino]
+// purgeMisses checks that every chunk wrote names as holding data of an inode lies in the
+// inode's allocation, or, once the inode is removed, within its purge entry.
+func purgeMisses(scan scanner, wrote map[uint64]map[uint64]bool) error {
+	for _, ino := range slices.Sorted(maps.Keys(wrote)) {
 		k, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino, Tag: meta.InodeAttr})
 		var r meta.ScanResult
 		if err := scan(k, append(bytes.Clone(k), 0), 1, &r); err != nil {
 			return err
 		}
 		var a meta.Attr
-		if len(r.KVs) == 1 && meta.DecodeAttr(r.KVs[0].Value, &a) == nil && a.AllocEnd > chunk {
-			continue
-		}
+		attr := len(r.KVs) == 1 && meta.DecodeAttr(r.KVs[0].Value, &a) == nil
 		p, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
 		if err := scan(p, append(bytes.Clone(p), 0), 1, &r); err != nil {
 			return err
 		}
-		if len(r.KVs) == 1 {
-			if e, err := meta.DecodePurge(r.KVs[0].Value); err == nil && e.Start == 0 && e.End > chunk {
+		var e meta.Purge
+		entry := len(r.KVs) == 1
+		if entry {
+			var err error
+			e, err = meta.DecodePurge(r.KVs[0].Value)
+			entry = err == nil
+		}
+		for _, chunk := range slices.Sorted(maps.Keys(wrote[ino])) {
+			if attr && a.Holds(chunk, chunk) || entry && e.Start == 0 && e.End > chunk && (chunk < e.HoleLo || chunk >= e.HoleHi) {
 				continue
 			}
+			return fmt.Errorf("chunk %d of inode %#x lies outside its allocation and its purge entry", chunk, ino)
 		}
-		return fmt.Errorf("chunk %d of inode %#x lies past its alloc_end and its purge entry", chunk, ino)
 	}
 	return nil
 }
@@ -773,5 +776,60 @@ func TestAnExtendingWritesFsyncPollsForAPurgeItsTxnFailedOn(t *testing.T) {
 	}
 	if txns > 2 || h.replied(u) {
 		t.Fatalf("the fsync sent %d Txns while the purge it waits for stayed pending, answered %v", txns, h.replied(u))
+	}
+}
+
+// A write into the allocation's hole raises it, and the raise commits the node's writes past the
+// size, so with another node's truncate pending it waits for that purge as an extension does: its
+// own writes past the cut, which no drain has cut yet, would otherwise commit a size over the
+// purge's range.
+func TestAWriteIntoTheHoleWaitsForAPurgeAsAnExtensionDoes(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 2*core.ChunkSize, []byte("x")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	if a := h.attr(ino); a.HoleLo != 1 || a.HoleHi != 2 {
+		t.Fatalf("a write two chunks past a new file's first left the allocation %+v", a)
+	}
+	h.ok(h.write(ino, fh, 2*core.ChunkSize+1, make([]byte, 100)))
+	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	a := h.attr(ino)
+	b := a
+	b.Size = 2*core.ChunkSize - 10
+	f := meta.FS{Volume: vol}
+	if err := f.Truncate(ino, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.apply(&f.Txn)
+	h.held = true
+	u := h.write(ino, fh, core.ChunkSize, []byte("y"))
+	round := func() {
+		rs, ss := h.reads, h.sent
+		h.reads, h.sent = nil, nil
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		for _, c := range h.chunks {
+			h.answerChunk(c)
+		}
+		h.chunks = nil
+		h.serve()
+	}
+	for range 5 {
+		round()
+	}
+	if a := h.attr(ino); a.Size > b.Size {
+		t.Fatalf("with the purge from %d pending the file's size is %d", b.Size, a.Size)
+	}
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	for i := 0; i < 5 && !h.replied(u); i++ {
+		round()
+	}
+	h.ok(u)
+	if a := h.attr(ino); !a.Holds(1, 1) {
+		t.Fatalf("the write into the hole left the allocation %+v", a)
 	}
 }

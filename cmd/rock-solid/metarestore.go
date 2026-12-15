@@ -129,11 +129,18 @@ func loadExport(cfg metaConfig, m *meta.Membership, end time.Time, stdout io.Wri
 	return nil
 }
 
-// fileChunks is what an export says of a file's chunks: those below its allocation end, and those a
-// purge entry still names, from its first to its end.
+// fileChunks is what an export says of a file's chunks: its attributes and its pending purge entry.
 type fileChunks struct {
-	alloc        uint64
-	purge, until uint64
+	attr  meta.Attr
+	purge meta.Purge
+}
+
+// names reports that the export names chunk i of the file: below its allocation end or its size's
+// end, or in its purge entry's range, outside the hole of each.
+func (f *fileChunks) names(i uint64) bool {
+	a, p := &f.attr, &f.purge
+	return i < max(a.AllocEnd, meta.Chunks(a.Size)) && (i < a.HoleLo || i >= a.HoleHi) ||
+		p.Start/core.ChunkSize <= i && i < p.End && (i < p.HoleLo || i >= p.HoleHi)
 }
 
 // listUnnamed prints each chunk on the stopped disks no inode or purge entry of the export at path
@@ -160,14 +167,12 @@ func listUnnamed(path string, disks []string, stdout io.Writer) error {
 					pools = append(pools, v.Pool)
 				}
 			case k.Space == meta.SpaceFS && k.Tag == meta.InodeAttr:
-				var a meta.Attr
-				if meta.DecodeAttr(kv.Value, &a) == nil {
-					file(k.Volume, k.Inode).alloc = max(a.AllocEnd, meta.Chunks(a.Size))
+				if f := file(k.Volume, k.Inode); meta.DecodeAttr(kv.Value, &f.attr) != nil {
+					f.attr = meta.Attr{}
 				}
 			case k.Space == meta.SpaceFS && k.Tag == meta.SlotPurge:
 				if p, err := meta.DecodePurge(kv.Value); err == nil {
-					f := file(k.Volume, k.ID)
-					f.purge, f.until = p.Start/core.ChunkSize, p.End
+					file(k.Volume, k.ID).purge = p
 				}
 			}
 		}
@@ -184,8 +189,7 @@ func listUnnamed(path string, disks []string, stdout io.Writer) error {
 				for _, c := range st.HeldChunks(nil, pool) {
 					held++
 					f := files[core.ChunkID{Volume: c.Volume, Inode: c.Inode}]
-					i := uint64(c.Index)
-					if f == nil || i >= f.alloc && (i < f.purge || i >= f.until) {
+					if f == nil || !f.names(uint64(c.Index)) {
 						unnamed = append(unnamed, c)
 					}
 				}

@@ -1,6 +1,6 @@
 -------------------------------- MODULE purge --------------------------------
-\* Freeing space (docs/design/freeing-space.md): the inodes of one slot, their sizes, alloc_end and
-\* chunk bytes, the slot's purge list and its purger, writes from client daemons on
+\* Freeing space (docs/design/freeing-space.md): the inodes of one slot, their sizes, allocations
+\* and chunk bytes, the slot's purge list and its purger, writes from client daemons on
 \* several nodes, truncates, unlinks and orphans, an inode owner that fails over, sessions
 \* that are fenced, crashes of daemons and of the purger, and changes of a chunk's primary.
 \*
@@ -27,7 +27,7 @@ CONSTANTS
     MergePartialBlock,      \* the first punch zeroes the rest of the partial block too
     ExtendFinishesPurge,    \* an extension waits for a pending purge of its inode to finish
     CutAtDrain,             \* a drain cuts the node's claim on the size to the new size
-    RaiseBeforeWrite,       \* alloc_end is raised before the chunk write, not after
+    RaiseBeforeWrite,       \* the allocation is raised before the chunk write, not after
     MissingPunchSucceeds,   \* a punch to a missing chunk succeeds
     PurgerTermFence,        \* a primary rejects punches from an older term of the purger
     PurgerLease,            \* a purger sends and resends punches only under its lease
@@ -57,24 +57,30 @@ SetMin(S) == CHOOSE x \in S : \A y \in S : x <= y
 SetMax(S) == CHOOSE x \in S : \A y \in S : x >= y
 
 None == <<>>
-\* A purge entry <<s, e>> covers byte s up to the end of chunk e - 1.
-Overlaps(en, lo, hi) == en # None /\ en[1] < hi /\ lo < en[2] * ChunkBytes
-NPunches(en) == IF en[1] >= en[2] * ChunkBytes THEN 0 ELSE en[2] - ChunkOf(en[1])
-\* Punch k of entry en zeroes chunk ChunkOf(en[1]) + k from byte PunchFrom(en, k) to its end:
-\* the first merges the partial block holding the entry's start, the rest delete whole chunks.
+\* A purge entry <<s, cs>> covers byte s up to the end of each chunk of cs at or past s's: the
+\* chunks the file's allocation held, so a sparse file costs its purge the chunks it may hold.
+Todo(en) == {c \in en[2] : en[1] < (c + 1) * ChunkBytes}
+Overlaps(en, lo, hi) ==
+    en # None /\ \E c \in Todo(en) : Max(en[1], c * ChunkBytes) < hi /\ lo < (c + 1) * ChunkBytes
+NPunches(en) == Cardinality(Todo(en))
+\* Punch k of entry en zeroes chunk Nth(en, k), the k-th of Todo(en) from 0, from byte
+\* PunchFrom(en, k) to its end: one in the entry's start chunk merges the partial block holding
+\* the start, the rest delete whole chunks.
+Nth(en, k) == CHOOSE c \in Todo(en) : Cardinality({d \in Todo(en) : d < c}) = k
 PunchFrom(en, k) ==
-    IF k = 0 THEN (IF MergePartialBlock THEN en[1] ELSE NextBlock(en[1]))
-    ELSE (ChunkOf(en[1]) + k) * ChunkBytes
+    IF Nth(en, k) = ChunkOf(en[1]) THEN (IF MergePartialBlock THEN en[1] ELSE NextBlock(en[1]))
+    ELSE Nth(en, k) * ChunkBytes
 
 VARIABLES
-    size, allocEnd,     \* inode attributes in the MetaStore
+    size, alloc,        \* inode attributes in the MetaStore: the size and the chunks that may
+                        \* hold data, alloc_end with its hole in the code
     aver,               \* changes with every write of the attributes, as mtime does
     linked,             \* the inode has a directory entry
     orphan,             \* unlinked while open, not yet on the purge list
     gone,               \* the inode's keys are removed: unlinked and on the purge list
     data, exists,       \* chunk bytes on disk, and which chunks exist
     seen,               \* per chunk, the newest purger term its primary has seen
-    entry,              \* the slot's purge list: inode -> <<start byte, end chunk>> or None
+    entry,              \* the slot's purge list: inode -> <<start byte, chunk set>> or None
     writes,             \* writes in progress
     punches,            \* the purger's punches in flight
     opens,              \* node -> inodes it has open
@@ -90,13 +96,13 @@ VARIABLES
     ghost,              \* history: per byte, cut by a truncate or unlink, junk, acknowledged
     flags               \* history: rerunFailed, lost, exposed
 
-vars == <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes, punches,
+vars == <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes, punches,
           opens, opening, reg, grace, rereg, fence, inc, purger, budget, ghost, flags>>
 
 Init ==
     /\ size = [i \in Inodes |-> InitSize]
     \* A create commits alloc_end 1, so a new file's first chunk needs no raise.
-    /\ allocEnd = [i \in Inodes |-> Max(1, CeilChunk(InitSize))]
+    /\ alloc = [i \in Inodes |-> 0 .. Max(1, CeilChunk(InitSize)) - 1]
     /\ aver = [i \in Inodes |-> 0]
     /\ linked = [i \in Inodes |-> TRUE]
     /\ orphan = [i \in Inodes |-> FALSE]
@@ -123,8 +129,8 @@ Init ==
                 acked |-> [i \in Inodes |-> [b \in Bytes |-> b < InitSize]]]
     /\ flags = [rerunFailed |-> FALSE, lost |-> FALSE, exposed |-> FALSE]
 
-Merge(old, s, e) ==
-    IF old = None \/ ~MergeEntries THEN <<s, e>> ELSE <<Min(old[1], s), Max(old[2], e)>>
+Merge(old, s, cs) ==
+    IF old = None \/ ~MergeEntries THEN <<s, cs>> ELSE <<Min(old[1], s), old[2] \cup cs>>
 
 InRange(b, lo, hi) == lo <= b /\ b < hi
 \* Bytes lo .. hi - 1 of inode i zeroed on disk; zeroing an acknowledged byte loses a write.
@@ -132,11 +138,13 @@ ZeroData(i, lo, hi) == [data EXCEPT ![i] = [b \in Bytes |-> IF InRange(b, lo, hi
 LosesAcked(i, lo, hi) == \E b \in Bytes : InRange(b, lo, hi) /\ ghost.acked[i][b] /\ data[i][b] = 1
 
 \* A punch reaching chunk c of inode i's primary: it zeroes the chunk from byte lo, and
-\* deletes it when lo is the chunk's first byte. A missing chunk takes it as done.
+\* deletes it when lo is the chunk's first byte. A missing chunk takes it as done, a partial
+\* punch of one by writing a zero block, as the store merges the block's edge against zeros.
 ApplyPunch(i, c, lo) ==
     IF ~exists[i][c]
     THEN /\ flags' = [flags EXCEPT !.rerunFailed = @ \/ ~MissingPunchSucceeds]
-         /\ UNCHANGED <<data, exists>>
+         /\ exists' = [exists EXCEPT ![i][c] = MissingPunchSucceeds /\ lo > c * ChunkBytes]
+         /\ UNCHANGED data
     ELSE /\ data' = ZeroData(i, lo, (c + 1) * ChunkBytes)
          /\ exists' = [exists EXCEPT ![i][c] = lo > c * ChunkBytes]
          /\ flags' = [flags EXCEPT !.lost = @ \/ LosesAcked(i, lo, (c + 1) * ChunkBytes)]
@@ -159,7 +167,7 @@ Claims(n, i) == {x \in writes : x.n = n /\ x.i = i /\ x.st = "size"}
 Open(n, i) ==
     /\ linked[i] /\ Ready(n) /\ i \notin opens[n] /\ opening[n][i] = "no"
     /\ opening' = [opening EXCEPT ![n][i] = "sent"]
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, reg, grace, rereg, fence, inc, purger, budget, ghost, flags>>
 
 \* The owner registers an open of a linked file, and takes none in its grace period; it
@@ -168,7 +176,7 @@ Register(n, i) ==
     /\ opening[n][i] = "sent" /\ ~grace
     /\ opening' = [opening EXCEPT ![n][i] = IF linked[i] THEN "answer" ELSE "no"]
     /\ reg' = IF linked[i] THEN [reg EXCEPT ![i] = @ \cup {n}] ELSE reg
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, grace, rereg, fence, inc, purger, budget, ghost, flags>>
 
 \* The owner's answer reaches the node, which hands out the handle, or registers again when
@@ -180,7 +188,7 @@ Answer(n, i) ==
             /\ UNCHANGED opens
        ELSE /\ opening' = [opening EXCEPT ![n][i] = "no"]
             /\ opens' = [opens EXCEPT ![n] = @ \cup {i}]
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, reg, grace, rereg, fence, inc, purger, budget, ghost, flags>>
 
 \* The last close of a file on a node. The kernel sends it only once the node's writes to
@@ -192,27 +200,28 @@ Close(n, i) ==
     /\ opens' = [opens EXCEPT ![n] = @ \ {i}]
     /\ reg' = [reg EXCEPT ![i] = @ \ {n}]
     /\ writes' = writes \ Claims(n, i)
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, punches,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, punches,
                    opening, grace, rereg, fence, inc, purger, budget, ghost, flags>>
 
 \* A write of byte b starts by reading the inode. An extension (past the size, or a chunk
-\* at or past alloc_end) waits while a purge of the inode is pending.
+\* the allocation does not hold) waits while a purge of the inode is pending.
 StartWrite(n, i, b) ==
     /\ i \in opens[n] /\ Ready(n) /\ budget.w > 0 /\ ~gone[i]
-    /\ ~(ExtendFinishesPurge /\ entry[i] # None /\ (b >= size[i] \/ ChunkOf(b) >= allocEnd[i]))
+    /\ ~(ExtendFinishesPurge /\ entry[i] # None /\ (b >= size[i] \/ ChunkOf(b) \notin alloc[i]))
     /\ writes' = writes \cup {[id |-> budget.w, n |-> n, i |-> i, b |-> b, ext |-> b >= size[i],
                                av |-> aver[i], dead |-> FALSE,
                                st |-> IF RaiseBeforeWrite THEN "raise" ELSE "land"]}
     /\ budget' = [budget EXCEPT !.w = @ - 1]
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, punches,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, punches,
                    opens, opening, reg, grace, rereg, fence, inc, purger, ghost, flags>>
 
 AfterRaise(w) == IF RaiseBeforeWrite THEN "land" ELSE IF w.ext THEN "size" ELSE "done"
 AfterLand(w) == IF w.dead THEN "done" ELSE IF ~RaiseBeforeWrite THEN "raise" ELSE IF w.ext THEN "size" ELSE "done"
 Advance(w, st) == IF st = "done" THEN writes \ {w} ELSE (writes \ {w}) \cup {[w EXCEPT !.st = st]}
 
-\* Before writing a chunk at or past alloc_end, the daemon raises it in a MetaStore
-\* transaction, to any later chunk (the design's doubling steps are one such sequence), and
+\* Before writing a chunk the allocation does not hold, past alloc_end or in its hole, the
+\* daemon raises it in a MetaStore transaction over a range of chunks from at most the written
+\* one to any later one (the code's doubling steps, and its one hole, are such ranges), and
 \* commits the size its claims reach, under the check the transaction makes on the attributes.
 \* A live node reads again until the check holds; one whose lease ran out sends no new
 \* transaction, so its write ends when the one it built fails.
@@ -223,17 +232,18 @@ Raise(w) ==
     /\ w \in writes /\ w.st = "raise"
     /\ LET w2 == IF DrainBeforePurge THEN [w EXCEPT !.ext = w.b >= size[w.i], !.av = aver[w.i]] ELSE w
        IN IF gone[w.i]
-          THEN writes' = writes \ {w} /\ UNCHANGED <<size, allocEnd, aver, ghost, flags>>
-          ELSE IF ChunkOf(w.b) < allocEnd[w.i]
+          THEN writes' = writes \ {w} /\ UNCHANGED <<size, alloc, aver, ghost, flags>>
+          ELSE IF ChunkOf(w.b) \in alloc[w.i]
           THEN /\ ~(DrainBeforePurge /\ ExtendFinishesPurge /\ entry[w.i] # None /\ w2.ext)
                /\ writes' = (writes \ {w}) \cup {[w2 EXCEPT !.st = AfterRaise(w2)]}
-               /\ UNCHANGED <<size, allocEnd, aver, ghost, flags>>
+               /\ UNCHANGED <<size, alloc, aver, ghost, flags>>
           ELSE IF ~Live(w.n) /\ w.av # aver[w.i]
-          THEN writes' = writes \ {w} /\ UNCHANGED <<size, allocEnd, aver, ghost, flags>>
+          THEN writes' = writes \ {w} /\ UNCHANGED <<size, alloc, aver, ghost, flags>>
           ELSE LET c == Claims(w.n, w.i)
                    hi == SetMax({size[w.i]} \cup {x.b + 1 : x \in c})
                IN /\ ~(ExtendFinishesPurge /\ entry[w.i] # None)
-                  /\ \E e \in ChunkOf(w.b) + 1 .. Chunks : allocEnd' = [allocEnd EXCEPT ![w.i] = e]
+                  /\ \E lo \in 0 .. ChunkOf(w.b), e \in ChunkOf(w.b) + 1 .. Chunks :
+                        alloc' = [alloc EXCEPT ![w.i] = @ \cup lo .. e - 1]
                   /\ aver' = [aver EXCEPT ![w.i] = @ + 1]
                   /\ size' = [size EXCEPT ![w.i] = hi]
                   /\ ghost' = [ghost EXCEPT !.acked[w.i] = [b \in Bytes |-> @[b] \/ \E x \in c : x.b = b]]
@@ -259,7 +269,7 @@ Land(w) ==
                                       !.junk[w.i][w.b] = ~w.ext /\ w.b >= size[w.i],
                                       !.acked[w.i][w.b] = ~w.ext /\ ~w.dead /\ w.b < size[w.i] /\ ~Acked(w.n)]
             /\ writes' = Advance(w, AfterLand(w))
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, seen, entry, punches, opens, opening,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, seen, entry, punches, opens, opening,
                    reg, grace, rereg, fence, inc, purger, budget, flags>>
 
 \* An extending write commits the new size with a check on the attributes it read, then
@@ -281,17 +291,17 @@ CommitSize(w) ==
                     /\ flags' = [flags EXCEPT !.lost = @ \/ data[w.i][w.b] = 0,
                                               !.exposed = @ \/ Exposes(data, w.i, size[w.i], w.b)]
                     /\ writes' = writes \ {w}
-    /\ UNCHANGED <<allocEnd, linked, orphan, gone, data, exists, seen, entry, punches, opens,
+    /\ UNCHANGED <<alloc, linked, orphan, gone, data, exists, seen, entry, punches, opens,
                    opening, reg, grace, rereg, fence, inc, purger, budget>>
 
-\* truncate() down: one transaction commits the new size, alloc_end lowered to the new
-\* end and a purge range from the new size to the old alloc_end, merged into a pending one.
+\* truncate() down: one transaction commits the new size, the allocation cut to the new end
+\* and a purge entry from the new size over the chunks it held, merged into a pending one.
 TruncateDown(i, s) ==
     /\ ~gone[i] /\ budget.t > 0 /\ s < size[i]
     /\ LET start == IF TruncEntryAtByte THEN s ELSE CeilChunk(s) * ChunkBytes
-       IN entry' = [entry EXCEPT ![i] = Merge(@, start, allocEnd[i])]
+       IN entry' = [entry EXCEPT ![i] = Merge(@, start, {c \in alloc[i] : start < (c + 1) * ChunkBytes})]
     /\ size' = [size EXCEPT ![i] = s]
-    /\ allocEnd' = [allocEnd EXCEPT ![i] = CeilChunk(s)]
+    /\ alloc' = [alloc EXCEPT ![i] = {c \in @ : c < CeilChunk(s)}]
     /\ aver' = [aver EXCEPT ![i] = @ + 1]
     /\ ghost' = [ghost EXCEPT
                    !.cut[i] = [b \in Bytes |-> @[b] \/ (b >= s /\ data[i][b] = 1)],
@@ -308,7 +318,7 @@ TruncateUp(i, s) ==
     /\ size' = [size EXCEPT ![i] = s]
     /\ aver' = [aver EXCEPT ![i] = @ + 1]
     /\ budget' = [budget EXCEPT !.t = @ - 1]
-    /\ UNCHANGED <<allocEnd, linked, orphan, gone, data, exists, seen, entry, writes, punches,
+    /\ UNCHANGED <<alloc, linked, orphan, gone, data, exists, seen, entry, writes, punches,
                    opens, opening, reg, grace, rereg, fence, inc, purger, ghost>>
 
 CutAll(i) == [ghost EXCEPT !.cut[i] = [b \in Bytes |-> @[b] \/ data[i][b] = 1],
@@ -325,10 +335,10 @@ Unlink(i) ==
        THEN /\ orphan' = [orphan EXCEPT ![i] = TRUE]
             /\ UNCHANGED <<gone, entry, ghost>>
        ELSE /\ gone' = [gone EXCEPT ![i] = TRUE]
-            /\ entry' = [entry EXCEPT ![i] = Merge(@, 0, allocEnd[i])]
+            /\ entry' = [entry EXCEPT ![i] = Merge(@, 0, alloc[i])]
             /\ ghost' = CutAll(i)
             /\ UNCHANGED orphan
-    /\ UNCHANGED <<size, allocEnd, aver, data, exists, seen, writes, punches, opens, opening, reg,
+    /\ UNCHANGED <<size, alloc, aver, data, exists, seen, writes, punches, opens, opening, reg,
                    grace, rereg, fence, inc, purger, flags>>
 
 \* The owner moves an orphan to the purge list once no node has it open, and only after
@@ -338,9 +348,9 @@ FreeOrphan(i) ==
     /\ ~(OrphanAfterGrace /\ grace)
     /\ orphan' = [orphan EXCEPT ![i] = FALSE]
     /\ gone' = [gone EXCEPT ![i] = TRUE]
-    /\ entry' = [entry EXCEPT ![i] = Merge(@, 0, allocEnd[i])]
+    /\ entry' = [entry EXCEPT ![i] = Merge(@, 0, alloc[i])]
     /\ ghost' = CutAll(i)
-    /\ UNCHANGED <<size, allocEnd, aver, linked, data, exists, seen, writes, punches, opens,
+    /\ UNCHANGED <<size, alloc, aver, linked, data, exists, seen, writes, punches, opens,
                    opening, reg, grace, rereg, fence, inc, purger, budget, flags>>
 
 -----------------------------------------------------------------------------
@@ -356,13 +366,13 @@ FenceCommit(n) ==
     /\ fence' = [fence EXCEPT ![n] = "committed"]
     /\ budget' = [budget EXCEPT !.f = @ - 1]
     /\ reg' = IF ReleaseOnAck THEN reg ELSE [i \in Inodes |-> reg[i] \ {n}]
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, opening, grace, rereg, inc, purger, ghost, flags>>
 
 FenceApply(n) ==
     /\ fence[n] \in {"committed", "down"}
     /\ fence' = [fence EXCEPT ![n] = IF @ = "committed" THEN "applied" ELSE "acked"]
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, opening, reg, grace, rereg, inc, purger, budget, ghost, flags>>
 
 \* Once acknowledged, the session leaves the table, and owners drop its opens. A MetaStore
@@ -376,7 +386,7 @@ FenceAck(n) ==
     /\ opening' = [opening EXCEPT ![n] = [i \in Inodes |-> "no"]]
     /\ writes' = IF fence[n] = "applied" THEN {w \in writes : w.n # n \/ w.st \in {"raise", "size"}}
                  ELSE writes
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, punches,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, punches,
                    grace, rereg, inc, purger, budget, ghost, flags>>
 
 \* The inode owner fails over: its open registry is lost and a grace period starts.
@@ -386,7 +396,7 @@ OwnerFailover ==
     /\ grace' = TRUE
     /\ rereg' = {}
     /\ budget' = [budget EXCEPT !.o = @ - 1]
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, opening, fence, inc, purger, ghost, flags>>
 
 \* A live session re-registers its open files with the new owner, and marks each open whose
@@ -397,7 +407,7 @@ Reregister(n) ==
     /\ opening' = [opening EXCEPT ![n] = [i \in Inodes |->
                       IF opening[n][i] = "answer" THEN "changed" ELSE opening[n][i]]]
     /\ rereg' = rereg \cup {n}
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, grace, fence, inc, purger, budget, ghost, flags>>
 
 \* The grace period ends once every session in the table re-registered or left it.
@@ -405,7 +415,7 @@ EndGrace ==
     /\ grace
     /\ GraceUntilReregistered => \A n \in Nodes : n \in rereg \/ Acked(n)
     /\ grace' = FALSE
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, opening, reg, rereg, fence, inc, purger, budget, ghost, flags>>
 
 \* A daemon crash loses the writes it had not yet sent. Its chunk writes already sent can still
@@ -416,7 +426,7 @@ CrashDaemon(n) ==
                  {[w EXCEPT !.dead = TRUE] : w \in {x \in writes : x.n = n /\ x.st = "land"}}
     /\ inc' = [inc EXCEPT ![n] = IF IncarnationFence THEN "fencing" ELSE "ok"]
     /\ budget' = [budget EXCEPT !.c = @ - 1]
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, punches,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, punches,
                    opens, opening, reg, grace, rereg, fence, purger, ghost, flags>>
 
 \* The successor's incarnation is committed in the session table, every storage node
@@ -426,7 +436,7 @@ FenceIncarnation(n) ==
     /\ inc[n] = "fencing"
     /\ inc' = [inc EXCEPT ![n] = "ok"]
     /\ writes' = {w \in writes : w.n # n \/ ~w.dead}
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, punches,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, punches,
                    opens, opening, reg, grace, rereg, fence, purger, budget, ghost, flags>>
 
 -----------------------------------------------------------------------------
@@ -456,7 +466,7 @@ Scan ==
                           THEN {w \in writes : ~(w.i \in run /\ w.st = "size" /\ w.b >= size[w.i]
                                                  /\ ~Acked(w.n))}
                           ELSE writes
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, punches,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, punches,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags>>
 
 \* It sends the next punch of the lowest entry of the run it has not finished, tagged with
@@ -468,14 +478,14 @@ PurgeSend ==
            en == purger.read[i]
        IN IF purger.step < NPunches(en)
           THEN /\ purger.out < PurgeWindow
-               /\ punches' = punches \cup {[i |-> i, c |-> ChunkOf(en[1]) + purger.step,
+               /\ punches' = punches \cup {[i |-> i, c |-> Nth(en, purger.step),
                                             lo |-> PunchFrom(en, purger.step), term |-> purger.term,
                                             fl |-> {n \in Nodes : Acked(n)}]}
                /\ purger' = [purger EXCEPT !.step = @ + 1, !.out = @ + 1]
           ELSE /\ purger.out = 0
                /\ purger' = [purger EXCEPT !.done = @ \cup {i}, !.step = 0]
                /\ UNCHANGED punches
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags>>
 
 \* A punch reaches its primary, which rejects it if it has seen a newer purger term. It
@@ -490,7 +500,7 @@ PunchLand(p) ==
        ELSE /\ ApplyPunch(p.i, p.c, p.lo)
             /\ seen' = [seen EXCEPT ![p.i][p.c] = Max(@, p.term)]
     /\ purger' = IF purger.on /\ p.term = purger.term THEN [purger EXCEPT !.out = @ - 1] ELSE purger
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, entry, writes, opens, opening, reg,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, entry, writes, opens, opening, reg,
                    grace, rereg, inc, budget, ghost>>
 
 \* Through a long entry it records progress: the entry, checked to still hold what it read,
@@ -502,7 +512,7 @@ RecordProgress ==
     /\ ProgressAfterPunch => purger.out = 0
     /\ LET i == SetMin(purger.run \ purger.done)
            en == purger.read[i]
-           new == <<(ChunkOf(en[1]) + purger.step) * ChunkBytes, en[2]>>
+           new == <<Nth(en, purger.step) * ChunkBytes, {c \in en[2] : c >= Nth(en, purger.step)}>>
        IN /\ 0 < purger.step /\ purger.step < NPunches(en)
           /\ IF entry[i] = en
              THEN /\ entry' = [entry EXCEPT ![i] = new]
@@ -510,7 +520,7 @@ RecordProgress ==
                                   [purger EXCEPT !.on = FALSE, !.wrote = <<i, new>>]}
              ELSE /\ purger' = [purger EXCEPT !.on = FALSE]
                   /\ UNCHANGED entry
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, writes, punches,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, writes, punches,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags>>
 
 \* It removes the consumed run with one range removal, checking that each entry still holds
@@ -528,7 +538,7 @@ RemoveRun ==
                    ELSE entry
     /\ purger' = [purger EXCEPT !.on = FALSE,
                      !.wrote = IF @ # None /\ @[1] = SetMin(purger.run) THEN None ELSE @]
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, writes, punches,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, writes, punches,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags>>
 
 \* The purger's shard leader crashes or loses its term; the next leader, in a newer term,
@@ -538,7 +548,7 @@ CrashPurger ==
     /\ purger.on /\ budget.c > 0
     /\ purger' = [purger EXCEPT !.on = FALSE, !.term = @ + 1, !.out = 0, !.wrote = None]
     /\ budget' = [budget EXCEPT !.c = @ - 1]
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, seen, entry, writes,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, opening, reg, grace, rereg, fence, inc, ghost, flags>>
 
 \* A chunk's primary changes, or its store restarts: the new one has seen no purger term. Under
@@ -554,7 +564,7 @@ PrimaryChange(i, c) ==
                   THEN {p \in punches : ~(p.i = i /\ p.c = c /\ p.term < purger.term)}
                   ELSE punches
     /\ budget' = [budget EXCEPT !.p = @ - 1]
-    /\ UNCHANGED <<size, allocEnd, aver, linked, orphan, gone, data, exists, entry, writes, opens,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, entry, writes, opens,
                    opening, reg, grace, rereg, fence, inc, purger, ghost, flags>>
 
 -----------------------------------------------------------------------------
@@ -591,7 +601,7 @@ NodeSymmetry == Permutations(Nodes)
 
 TypeOK ==
     /\ size \in [Inodes -> 0 .. FileBytes]
-    /\ allocEnd \in [Inodes -> 0 .. Chunks]
+    /\ alloc \in [Inodes -> SUBSET ChunkIds]
     /\ data \in [Inodes -> [Bytes -> {0, 1}]]
     /\ fence \in [Nodes -> {"live", "committed", "applied", "acked", "down"}]
     /\ inc \in [Nodes -> {"ok", "fencing"}]

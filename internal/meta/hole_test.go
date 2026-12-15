@@ -1,0 +1,116 @@
+package meta
+
+import (
+	"bytes"
+	"math/rand/v2"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// allocated is the chunks below 64 that a holds.
+func allocated(a Attr) (s uint64) {
+	for c := range uint64(64) {
+		if a.Holds(c, c) {
+			s |= 1 << c
+		}
+	}
+	return s
+}
+
+// punched is the chunks below 64 that p punches.
+func punched(p Purge) (s uint64) {
+	for k := range p.Count() {
+		s |= 1 << p.Chunk(k)
+	}
+	return s
+}
+
+// A raise never drops a chunk the attributes held and holds the write's; a merged purge entry
+// punches every chunk either entry did, and every entry and attribute with a hole survives its
+// encoding.
+func TestHolesKeepEveryChunkThatMayHoldData(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 20000 {
+		a := Attr{AllocEnd: rng.Uint64N(20)}
+		lo := rng.Uint64N(40)
+		a.Raise(lo, lo+rng.Uint64N(3), rng.Uint64N(4))
+		first := rng.Uint64N(50)
+		last := first + rng.Uint64N(3)
+		b := a
+		b.Raise(first, last, rng.Uint64N(4))
+		if was := allocated(a); allocated(b)&was != was || !b.Holds(first, last) {
+			t.Fatalf("%+v raised for %d…%d to %+v", a, first, last, b)
+		}
+		var back Attr
+		if err := DecodeAttr(AppendAttr(nil, &b), &back); err != nil || back != b {
+			t.Fatalf("attributes %+v came back %+v %v", b, back, err)
+		}
+		p := Purge{Start: rng.Uint64N(30) * core.ChunkSize / 2, End: b.AllocEnd, HoleLo: b.HoleLo, HoleHi: b.HoleHi}.trim()
+		o := Attr{AllocEnd: rng.Uint64N(20)}
+		lo = rng.Uint64N(40)
+		o.Raise(lo, lo+rng.Uint64N(3), rng.Uint64N(4))
+		q := Purge{Start: rng.Uint64N(30) * core.ChunkSize / 2, End: o.AllocEnd, HoleLo: o.HoleLo, HoleHi: o.HoleHi}.trim()
+		m := p.Merge(q)
+		if want := punched(p) | punched(q); punched(m)&want != want || m.trim() != m {
+			t.Fatalf("%+v merged with %+v is %+v", p, q, m)
+		}
+		if k := rng.Uint64N(max(m.Count(), 1)); m.Count() > 0 && punched(m.From(k)) != punched(m)>>m.Chunk(k)<<m.Chunk(k) {
+			t.Fatalf("%+v from punch %d is %+v", m, k, m.From(k))
+		}
+		if back, err := DecodePurge(AppendPurge(nil, m)); m.Count() > 0 && (err != nil || back != m) {
+			t.Fatalf("purge entry %+v came back %+v %v", m, back, err)
+		}
+	}
+}
+
+// A truncate into the hole of a file whose earlier truncate's purge is pending merges the two
+// entries; the merged entry punches no chunk the file's hole still holds. Its first punch, from
+// the new size's byte in its chunk, writes that chunk, so one in the hole would be a chunk the
+// file's later purges step over: after an unlink, a chunk of a deleted inode that stays for good.
+func TestAMergedTruncateEntryPunchesNoChunkOfTheFilesHole(t *testing.T) {
+	for _, tc := range []struct {
+		written    uint64
+		cut1, cut2 uint64
+	}{
+		{4, core.ChunkSize + 3*core.ChunkSize/4, core.ChunkSize + core.ChunkSize/4},
+		{12, 5*core.ChunkSize + core.ChunkSize/2, 2*core.ChunkSize + core.ChunkSize/2},
+	} {
+		a := Attr{Mode: ModeFile | 0o644, Nlink: 1, Size: (tc.written + 1) * core.ChunkSize, AllocEnd: 1}
+		a.Raise(tc.written, tc.written, 1)
+		b, c := a, a
+		b.Size, c.Size = tc.cut1, tc.cut2
+		f := FS{Volume: 1}
+		if err := f.Truncate(5, &a, &b, nil); err != nil {
+			t.Fatal(err)
+		}
+		pending := putPurge(t, &f, 5)
+		b.cut(Chunks(b.Size))
+		c.cut(Chunks(c.Size))
+		if err := f.Truncate(5, &b, &c, &pending); err != nil {
+			t.Fatal(err)
+		}
+		m := putPurge(t, &f, 5)
+		for k := range m.Count() {
+			if ch := m.Chunk(k); ch >= c.HoleLo && ch < c.HoleHi {
+				t.Errorf("wrote chunk %d, cut to %d then %d: the file %+v and the merged entry %+v punches chunk %d of its hole", tc.written, tc.cut1, tc.cut2, c, m, ch)
+			}
+		}
+	}
+}
+
+// putPurge is the entry f's Txn puts for inode ino of volume 1.
+func putPurge(t *testing.T, f *FS, ino uint64) Purge {
+	k := purgeKey(nil, 1, ino)
+	for _, op := range f.Txn.Ops {
+		if op.Kind == OpPut && bytes.Equal(op.Key, k) {
+			p, err := DecodePurge(op.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+	}
+	t.Fatalf("no purge entry in %+v", f.Txn.Ops)
+	return Purge{}
+}

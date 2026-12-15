@@ -317,3 +317,106 @@ func TestALongPurgeOfAnOpenFileDrainsItOnce(t *testing.T) {
 		t.Fatalf("after its drain answered, the purge of %d chunks asked %d more drains and is pending: %v", 3*PurgeProgress, asks, o.has(&Key{Space: SpaceFS, Volume: 1, Inode: regFile >> SeqBits << SeqBits, Tag: SlotPurge, ID: regFile}))
 	}
 }
+
+// A file of one block written at 16 TiB, its create's chunk 0 below, costs its purge the chunks
+// it may hold, not its size: its entry punches chunks 0 and 4 Mi and goes, and a short entry
+// behind it in its slot goes promptly too (generic/308, #217).
+func TestASparseFilesPurgePunchesOnlyTheChunksItMayHold(t *testing.T) {
+	c := newGroup(t, 3, false)
+	c.renewLeases()
+	l := c.elect()
+	c.heartbeat()
+	slot := uint64(1) << SeqBits
+	at := uint64(16<<40) / core.ChunkSize
+	sparse := Attr{Mode: ModeFile | 0o644, Size: 16<<40 + core.BlockSize, AllocEnd: 1}
+	sparse.Raise(at, at, 1)
+	small := Attr{Mode: ModeFile | 0o644, Size: 10, AllocEnd: 1}
+	f := FS{Volume: 1}
+	c.txn(l, Txn{Ops: []Op{putRecord(1, 1),
+		Put(f.key(slot|3, InodeAttr, nil), AppendAttr(nil, &sparse)), Put(f.key(slot|4, InodeAttr, nil), AppendAttr(nil, &small))}}, 1)
+	for i, a := range []*Attr{&sparse, &small} {
+		if err := f.Free(slot|uint64(3+i), a, nil); err != nil {
+			t.Fatal(err)
+		}
+		c.txn(l, f.Txn, uint64(2+i))
+	}
+	c.settle()
+	sv := NewServer()
+	var ps, punched []PurgePunch
+	for range 16 {
+		c.call(l, func(ctx *core.Context, out *Output) {
+			for _, p := range ps {
+				sv.Punched(p.Token, true)
+			}
+			ps = purgeHeld(ctx, sv, c.n[l].s, out)
+		})
+		punched = append(punched, ps...)
+		c.settle()
+		for _, pt := range slices.Clone(sv.pending) {
+			if a, ok := c.n[l].answers[pt.token]; ok {
+				sv.purgeAnswered(&a)
+			}
+		}
+	}
+	var sc ScanResult
+	lo, hi := appendSlotTag(nil, 1, slot, SlotPurge), appendSlotTag(nil, 1, slot, SlotPurge+1)
+	if err := c.n[l].s.Scan(lo, hi, 2, &sc); err != nil || len(sc.KVs) != 0 {
+		t.Fatalf("after 16 purger calls %d entries are pending, %d punches sent", len(sc.KVs), len(punched))
+	}
+	var got [][2]uint64
+	for _, p := range punched {
+		got = append(got, [2]uint64{p.Inode, uint64(p.Index)})
+	}
+	if want := [][2]uint64{{slot | 3, 0}, {slot | 3, at}, {slot | 4, 0}}; !slices.Equal(got, want) {
+		t.Fatalf("punched (inode, chunk) %v, want %v", got, want)
+	}
+}
+
+// A truncate to a byte inside the allocation's hole leaves an entry whose start chunk is in its
+// hole: its first punch is the chunk past the hole, which may hold data from its first byte, so
+// it punches that chunk whole, not from the start's offset in its own chunk.
+func TestAnEntryStartingInItsHolePunchesTheChunkPastItWhole(t *testing.T) {
+	c := newGroup(t, 3, false)
+	c.renewLeases()
+	l := c.elect()
+	c.heartbeat()
+	slot := uint64(1) << SeqBits
+	a := Attr{Mode: ModeFile | 0o644, Size: 4 * core.ChunkSize, AllocEnd: 1}
+	a.Raise(3, 3, 1)
+	b := a
+	b.Size = core.ChunkSize + core.ChunkSize/2
+	f := FS{Volume: 1}
+	if err := f.Truncate(slot|3, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	p := putPurge(t, &f, slot|3)
+	if p != (Purge{Start: b.Size, End: 4, HoleLo: 1, HoleHi: 3}) {
+		t.Fatalf("a truncate into the hole of %+v put the purge entry %+v", a, p)
+	}
+	c.txn(l, Txn{Ops: []Op{putRecord(1, 1), Put(purgeKey(nil, 1, slot|3), AppendPurge(nil, p))}}, 1)
+	c.settle()
+	sv := NewServer()
+	var ps, punched []PurgePunch
+	for range 8 {
+		c.call(l, func(ctx *core.Context, out *Output) {
+			for _, p := range ps {
+				sv.Punched(p.Token, true)
+			}
+			ps = purgeHeld(ctx, sv, c.n[l].s, out)
+		})
+		punched = append(punched, ps...)
+		c.settle()
+		for _, pt := range slices.Clone(sv.pending) {
+			if a, ok := c.n[l].answers[pt.token]; ok {
+				sv.purgeAnswered(&a)
+			}
+		}
+	}
+	var got [][2]uint32
+	for _, p := range punched {
+		got = append(got, [2]uint32{p.Index, p.Off})
+	}
+	if want := [][2]uint32{{3, 0}}; !slices.Equal(got, want) {
+		t.Fatalf("punched (chunk, offset) %v, want %v", got, want)
+	}
+}

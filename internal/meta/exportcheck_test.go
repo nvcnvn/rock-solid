@@ -89,7 +89,7 @@ func TestExportCheckFindsPlantedBadMetadata(t *testing.T) {
 			must(h.s.tree.Put(h.slotKey(1, SlotOrphan, ino(1, 3)), nil))
 		}},
 		{"a purge entry over live bytes", "fs/5/1:3's purge entry frees from byte 0, below its size 5000", func(h *fsT) {
-			must(h.s.tree.Put(h.slotKey(1, SlotPurge, ino(1, 3)), AppendPurge(nil, Purge{0, 1})))
+			must(h.s.tree.Put(h.slotKey(1, SlotPurge, ino(1, 3)), AppendPurge(nil, Purge{Start: 0, End: 1})))
 		}},
 	} {
 		h := exportFS(t)

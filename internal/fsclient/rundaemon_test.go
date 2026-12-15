@@ -412,10 +412,11 @@ func (d *daemon) wrote(msg *core.Msg) {
 		panic(err)
 	}
 	ino, last := uint64(d.upd.Chunk.Inode), uint64(d.upd.Chunk.Index)
-	l, ok := r.last[ino]
-	if !ok || l < last {
-		r.last[ino] = last
+	_, ok := r.last[ino]
+	if !ok {
+		r.last[ino] = map[uint64]bool{}
 	}
+	r.last[ino][last] = true
 	end := last*core.ChunkSize + uint64(d.upd.Off) + uint64(d.upd.Len)
 	if n := d.g.m.nodes[ino]; r.rng.Chance(1, 32) || !ok && r.rng.Chance(1, 2) || r.adopting && n != nil && end <= n.attr.Size && r.rng.Chance(1, 4) {
 		d.crashAt = min(d.crashAt, r.s.Time()+core.Tick(r.rng.Below(3000)))

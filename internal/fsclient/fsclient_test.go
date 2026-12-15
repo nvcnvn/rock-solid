@@ -572,13 +572,16 @@ func TestSetattrChangesModeAndTimes(t *testing.T) {
 
 // purgeMisses checks the chunks the mount wrote against its state.
 func (h *mount) purgeMisses() error {
-	last := map[uint64]uint64{}
+	wrote := map[uint64]map[uint64]bool{}
 	for ino, b := range h.data {
-		if len(b) > 0 {
-			last[ino] = (uint64(len(b)) - 1) / core.ChunkSize
+		for c := range (uint64(len(b)) + core.ChunkSize - 1) / core.ChunkSize {
+			if wrote[ino] == nil {
+				wrote[ino] = map[uint64]bool{}
+			}
+			wrote[ino][c] = true
 		}
 	}
-	return purgeMisses(h.s.Scan, last)
+	return purgeMisses(h.s.Scan, wrote)
 }
 
 // A request served from answers the machine has seen before allocates nothing: lookups,

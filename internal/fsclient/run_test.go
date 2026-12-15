@@ -174,8 +174,8 @@ type fsRun struct {
 	clients    uint32
 	nodeOf     []int
 	maxApplied uint64
-	// last is, per inode, the last chunk the daemon called a write of.
-	last    map[uint64]uint64
+	// last is, per inode, the chunks the daemon called writes of.
+	last    map[uint64]map[uint64]bool
 	creates map[uint64]string
 	// sizes are, per inode, the most any writer of it wrote.
 	sizes  map[uint64]int64
@@ -335,7 +335,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	set.PoolBytes = 64 << 20
 	set.PartitionNum, set.PartitionDen = 1, 4000
 	set.SlewClocks()
-	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]uint64{},
+	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]map[uint64]bool{},
 		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, names: map[uint64]string{}, freedReads: map[int]bool{}, droppedReads: map[int]bool{},
 		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}}
 	r.files = [2]runFile{{name: "a"}, {name: "b"}}
