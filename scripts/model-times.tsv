@@ -36,6 +36,7 @@ epoch/ci-giveup-removed.cfg	689
 epoch/ci-giveup-revert.cfg	215
 epoch/ci-giveup-stopped.cfg	295
 epoch/ci-giveup-two-chunks.cfg	1007
+epoch/ci-held-above.cfg	650
 epoch/ci-held-live.cfg	6
 epoch/ci-held-rotated.cfg	23
 epoch/ci-held.cfg	673

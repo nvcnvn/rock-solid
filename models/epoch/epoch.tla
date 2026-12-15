@@ -1097,6 +1097,28 @@ IsImage(d, p, k, c, K) ==
        \/ Bug("ImageOverDroppedRecovery") /\ d = PrimDisk(p, k)
     /\ IF d = PrimDisk(p, k) THEN ~Bug("ForgetImage") ELSE ~Bug("ListImageHolder")
 
+\* The version peering over V keeps in place of v, a version of LS or later
+\* that no member of V holds whole nor any up member of k as its image, as
+\* when the one member that held it whole lost its last record to rot and
+\* holds it in doubt while the others hold it only below a later version they
+\* mapped: the oldest version of v's interval above it that a member of V
+\* holds whole. It rests on v, so its holder is a source; keeping a version
+\* later than any acknowledged is safe, and a member lacking it is listed and
+\* refilled. An image counts with no Bug flag: those list or skip a holder
+\* this should take as v's image.
+HeldAbove(p, k, L, V, c, v) ==
+    LET LS == Max({Reply(d, c).decided : d \in V} \cup {L})
+        above == {w \in {Reply(d, c).whole : d \in V} : w > v /\ IvOfV(w) = IvOfV(v)}
+        image(d) == /\ miss[d][c] = NoMiss
+                    /\ Newest(Held(d, c) \ Unkept(Unmapped(d, c), v)) = v
+                    /\ rcv[d][c].v <= v
+    IN IF /\ v # 0
+          /\ IvOfV(v) >= LS
+          /\ above # {}
+          /\ \A d \in V : Reply(d, c).whole # v
+          /\ \A d \in UpIn(p, k) : ~image(d)
+       THEN Min(above) ELSE v
+
 \* A member's entry as a decision with image members I persists it: the
 \* missing list's (Lists) and the version its store settles at (Settles).
 Lists(d, c, K, I) == IF d \in I THEN NoMiss ELSE Entry(d, c, K)
@@ -1185,7 +1207,7 @@ PeerOn(n, p, J, P, U) ==
     LET k == IvAt(n, p)
         L == LaAt(n, p)
         V == Vouching(p, J)
-        K == [c \in Chunk |-> IF c \in ChunksOf(p) THEN Kept(p, L, V, c, k, U) ELSE 0]
+        K == [c \in Chunk |-> IF c \in ChunksOf(p) THEN HeldAbove(p, k, L, V, c, Kept(p, L, V, c, k, U)) ELSE 0]
         \* The members the decision counts as holding the kept version:
         \* the recovery sources it reached, and the live members it
         \* leaves off the missing list.
@@ -3551,6 +3573,9 @@ RefillPlans == WithFlags({Refilled(RefillDone)}, {"past", "late"})
 \* member 2 with the old primary up: before or after a peering of the old
 \* primary keeps v1, the old primary holds the kept version's image under a
 \* gated version of its own.
+\* ci-held-above: ImageHolderPlans with the old primary marked down instead of
+\* a rotation, so no up member holds v1 as its image: member 2 holds v2 mapped.
+HeldAbovePlans == {[Plan(<<Mark(1, "down")>>, TwoWhole, {"rot", "rot3", "restart", "stop2"}) EXCEPT !.k = 2]}
 ImageHolderPlans == {[Plan(<<Rot(1)>>, TwoWhole, {"rot", "rot3", "restart", "stop2"}) EXCEPT !.k = 2]}
 \* ci-lost-image: v1 acknowledged, v2 on the old primary alone, a rotation moves the lead to
 \* member 2, whose peering keeps v1 with the old primary its image member; the old primary
