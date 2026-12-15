@@ -255,12 +255,14 @@ jobs:
           CONFORM: ${{ steps.conform.outputs.conform }}
           CHANGED_FILE: ${{ runner.temp }}/changed
           SEEDS_DIFF: ${{ runner.temp }}/seeds.diff
-        # The sweep's ledger holds the regression range each test runs, the last main passed; with none, range 0.
+        # The sweep's ledger holds the regression range each test runs, the last main passed; with none, range 0. The
+        # branch seed-times holds each test's seconds as the last passing gate that ran it measured them.
         run: |
           tests=$(scripts/gate-plan.sh --tests)
           echo "tests=$tests" >>"$GITHUB_OUTPUT"
           if git fetch -q origin sweep-ledger; then git show FETCH_HEAD:ledger.tsv >"$RUNNER_TEMP/ledger.tsv"; else : >"$RUNNER_TEMP/ledger.tsv"; fi
-          jobs=$(TESTS=$tests LEDGER=$RUNNER_TEMP/ledger.tsv scripts/gate-plan.sh --seeds)
+          if git fetch -q origin seed-times; then git show FETCH_HEAD:seed-times.tsv >"$RUNNER_TEMP/seed-times.tsv"; else : >"$RUNNER_TEMP/seed-times.tsv"; fi
+          jobs=$(TESTS=$tests LEDGER=$RUNNER_TEMP/ledger.tsv SEED_TIMES=$RUNNER_TEMP/seed-times.tsv scripts/gate-plan.sh --seeds)
           echo "jobs=$jobs" >>"$GITHUB_OUTPUT"
 
   # Waits while an earlier gate run checks a model configuration this one has at the same cache key
@@ -388,11 +390,36 @@ jobs:
     with:
       scripted: true
 
+  # The verdict. When the seeds passed, their measured seconds go to the branch seed-times, which the next gates'
+  # plans read.
   gate:
     if: always()
     needs: [changes, lint, test, seeds, plan, models, conform]
     runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: write
+      actions: read
     steps:
+      - if: needs.seeds.result == 'success' && github.event_name != 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A rejected push (another gate wrote meanwhile) reads the branch again and adds this run's seconds to it.
+      - if: needs.seeds.result == 'success' && github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for try in 1 2 3 4 5; do
+            parent=
+            if git fetch -q origin seed-times; then parent=$(git rev-parse FETCH_HEAD); git show FETCH_HEAD:seed-times.tsv >"$RUNNER_TEMP/old.tsv"; else : >"$RUNNER_TEMP/old.tsv"; fi
+            SEED_TIMES=$RUNNER_TEMP/old.tsv scripts/gate-plan.sh --seed-times "$GITHUB_RUN_ID" >"$RUNNER_TEMP/new.tsv"
+            tree=$(printf '100644 blob %s\tseed-times.tsv\n' "$(git hash-object -w "$RUNNER_TEMP/new.tsv")" | git mktree)
+            commit=$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit-tree "$tree" ${parent:+-p "$parent"} -m "seed times: gate run $GITHUB_RUN_ID at ${GITHUB_SHA:0:12}")
+            git push -q origin "$commit:refs/heads/seed-times" && exit 0
+            sleep $((try * 7))
+          done
+          exit 1
       # A job left out by a skipped one it needs reads as skipped, so lint must pass, and the model jobs
       # unless the plan had none.
       - env:

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the model gate, the file size limits, the path-triggered checks' paths, a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
+# Runs the model gate, the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, dep-paths, land, the
 # plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts and the SQLite helper, the ops test that reads the design, the operator pages' tests,
@@ -26,6 +26,9 @@ for f in scripts/*.sh; do bash -n "$f"; done
 jqfiles=$(git grep -lw jq -- ':!:*.md' ':!:*.go' ':!:third_party/**' ':!:spikes/**' ':!:studies/**' || true)
 internals=$([ -z "$jqfiles" ] || git grep -nE '(^|[^A-Za-z0-9_$.])_[a-z][a-z0-9_]*[(]' -- $jqfiles || true)
 [ -z "$internals" ] || { printf "jq internals (a _-prefixed builtin) in a file that runs jq; use jq's documented builtins:\n%s\n" "$internals" >&2; exit 1; }
+# A seeded test's first gate plans it by its row in scripts/seed-times.tsv, as no gate has measured it yet.
+norow=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NR == FNR { r[$1 " " $2]; next } NF == 3 && !(($1 " " $2) in r) { print "  " $1, $2 }' scripts/seed-times.tsv -)
+[ -z "$norow" ] || { printf 'seeded tests with no row in scripts/seed-times.tsv: add the seconds one process takes over its seeds on a hosted runner, about 4 times what scripts/seeds.sh <test> prints on a 4-cpu Linux box, 8 times on the Mac:\n%s\n' "$norow" >&2; exit 1; }
 
 base=$(git merge-base origin/main HEAD 2>/dev/null || true)
 changed=
