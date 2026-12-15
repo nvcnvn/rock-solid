@@ -295,6 +295,13 @@ got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r scripts/gate-plan.sh --se
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r SEED_TIMES=/dev/null scripts/gate-plan.sh --seed-times 1)
 [ "$got" = $'internal/core\tTestPoolIsFirstFit\t20\ninternal/lease\tTestNoLeaseOutlastsItsGrant\t21' ] ||
 	{ echo "gate-branch-test: --seed-times over an empty SEED_TIMES: not the run's two measures alone: $got" >&2; exit 1; }
+# --seed-report: the rows the plan read, SEED_TIMES's over the table's; each kind's seconds on every runner; times the row
+# its off-Mac parts took, scaled to all its parts and, for fresh seeds, to their count: 1800 s of 333333 seeds against
+# 10 s of 10000 is 5.4, a FLAG.
+printf 'internal/core\tTestPoolIsFirstFit\t20\ninternal/lease\tTestNoLeaseOutlastsItsGrant\t10\n' >"$XDG_CACHE_HOME/measured.tsv"
+got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r SEED_TIMES="$XDG_CACHE_HOME/measured.tsv" scripts/gate-plan.sh --seed-report 1 | tail -n +3)
+[ "$got" = $'| internal/lease TestNoLeaseOutlastsItsGrant | 10 | 7 | 600 | 5.4 | FLAG |\n| internal/core TestPoolIsFirstFit | 20 | 15 | 0 | 1.0 |  |' ] ||
+	{ echo "gate-branch-test: --seed-report: $got" >&2; exit 1; }
 # The plan's slowest runner past CAP_SECS cuts the fresh budget, here to the floor, each test's own count, and says so.
 echo internal/lease/lease.go >"$XDG_CACHE_HOME/changed"
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r CAP_SECS=1 \

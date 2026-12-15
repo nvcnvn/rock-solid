@@ -390,8 +390,8 @@ jobs:
     with:
       scripted: true
 
-  # The verdict. When the seeds passed, their measured seconds go to the branch seed-times, which the next gates'
-  # plans read.
+  # The verdict, after the seeds report: each test's seconds against its row, FLAG where a kind took over 1.5 times
+  # it. When the seeds passed, their measured seconds go to the branch seed-times, which the next gates' plans read.
   gate:
     if: always()
     needs: [changes, lint, test, seeds, plan, models, conform]
@@ -400,8 +400,18 @@ jobs:
       contents: write
       actions: read
     steps:
-      - if: needs.seeds.result == 'success' && github.event_name != 'pull_request'
+      - if: needs.seeds.result != 'skipped'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: ${{ github.event_name != 'pull_request' }}
+      - if: needs.seeds.result != 'skipped'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if git fetch -q origin seed-times; then git show FETCH_HEAD:seed-times.tsv >"$RUNNER_TEMP/seed-times.tsv"; else : >"$RUNNER_TEMP/seed-times.tsv"; fi
+          { echo "### Seeds: seconds by test"; SEED_TIMES=$RUNNER_TEMP/seed-times.tsv scripts/gate-plan.sh --seed-report "$GITHUB_RUN_ID"; } >>"$GITHUB_STEP_SUMMARY"
       # A rejected push (another gate wrote meanwhile) reads the branch again and adds this run's seconds to it.
       - if: needs.seeds.result == 'success' && github.event_name != 'pull_request'
         continue-on-error: true

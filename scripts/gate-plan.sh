@@ -45,6 +45,9 @@
 # seeds jobs that have ended but the Mac's, whose speed varies too much to time a hosted runner by, in C's
 # collation: each test's parts' seconds of its own count (range 0's or a regression range's, not fresh seeds)
 # scaled to all its parts; a test with no part there keeps its row.
+# gate-plan.sh --seed-report ID prints a Markdown table of gate run ID's seeded tests: each one's row, the seconds
+# its parts of its own seeds and of fresh ones took, and the most times its row's estimate either kind took off the
+# Mac, scaled to all its parts, with FLAG past 1.5.
 #
 # Longest first, packed into jobs of at most 16 configurations and 300 s by their seconds in
 # scripts/model-times.tsv, an unlisted one counted as 600 s, so a long check never starts last. Each
@@ -222,6 +225,26 @@ case ${1:-} in
 		$1 ~ /^seeds \(/ && $1 !~ /rs-mac/ && (m = split($3, w, " ")) && (m == 12 || m == 14 && w[10] == "from") && w[2] == "ok" {
 			t = w[3] OFS substr(w[4], 1, length(w[4]) - 1); s[t] += w[m - 1]; c[t]++; split(w[6], k, "/"); n[t] = k[2] }
 		END { for (t in s) old[t] = int(s[t] * n[t] / c[t]); for (t in old) print t, old[t] }' "${SEED_TIMES:-scripts/seed-times.tsv}" - | LC_ALL=C sort
+	exit 0
+	;;
+--seed-report)
+	seedtimes
+	# Per test: its row, the seconds its parts took, its own seeds' and its fresh ones', and, from the parts that ran
+	# off the Mac, how many times the row's estimate each kind took, scaled to all its parts: FLAG past 1.5.
+	echo "| test | row s | seeds s | fresh s | x row | |"
+	echo "|---|---:|---:|---:|---:|---|"
+	seedlog "$2" | awk -F'\t' 'FNR == 1 { file++ } file == 3 {
+			if ($1 !~ /^seeds \(/ || (m = split($3, w, " ")) < 12 || w[2] != "ok" || w[m] != "s" || w[5] != "part") next
+			t = w[3] " " substr(w[4], 1, length(w[4]) - 1); fr = w[9] == "fresh"; split(w[6], k, "/")
+			secs[t, fr] += w[m - 1]; seen[t]
+			if ($1 ~ /rs-mac/) next
+			off[t, fr] += w[m - 1]; parts[t, fr]++; of[t, fr] = k[2]; count[t, fr] = w[8]; next }
+		file == 1 { row[$1 " " $2] = $3; next } split($0, l, " ") == 3 { own[l[1] " " l[2]] = l[3] }
+		END { for (t in seen) { x = 0
+				for (fr = 0; fr < 2; fr++) if (parts[t, fr] && row[t] > 0 && own[t]) {
+					r = off[t, fr] * of[t, fr] / parts[t, fr] / (row[t] * count[t, fr] / own[t]); if (r > x) x = r }
+				printf "| %s | %s | %d | %d | %.1f | %s |\n", t, (t in row ? row[t] : "-"), secs[t, 0], secs[t, 1], x, (x > 1.5 ? "FLAG" : "") } }' \
+		"$times" <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh) - | sort -t'|' -k6,6nr
 	exit 0
 	;;
 --earlier)
