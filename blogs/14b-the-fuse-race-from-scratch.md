@@ -55,11 +55,41 @@ are not affected. The operator guide lists it under
 
 ## The fix
 
-Once the `WRITE` has completed, if any of its pages left the cache in the meantime, drop the written
-range again, so the next read fetches the new bytes from the daemon. The kernel already does this
-after a direct-I/O write. No reader waits for a write; a write pays one check per page, and the extra
-drop only when one of its pages was dropped. It belongs in the kernel, where it fixes every FUSE
-filesystem that caches writes this way, and a patch for the FUSE list is being prepared.
+With the patch a write still leaves its pages in the cache. It adds one check after each `WRITE`
+completes and before `write()` returns: is each page the write filled still the file's page in the
+cache?
+
+The check compares no bytes. Each cached page is a kernel structure (`struct folio`) whose `mapping`
+field points to the cache of the file it belongs to. The writer keeps a reference to every page it
+filled until the `WRITE` completes, so a page thrown out in the meantime still exists, but the kernel
+set its `mapping` to `NULL` when it removed it. A read that refilled the page got a new structure,
+since the old one cannot be reused while the writer holds it. So the patch checks, page by page,
+whether `mapping` still points to the file's cache:
+
+```c
+if (READ_ONCE(folio->mapping) != inode->i_mapping)
+        dropped = true;
+```
+
+Almost always it does, and nothing more happens. If one page was thrown out, the patch drops the pages
+now cached in the written range, any copy with old bytes among them, and the next read fetches the
+new bytes from the daemon. In the example above:
+
+| Step | Page A in the cache | The daemon has |
+| --- | --- | --- |
+| 1. the write fills A and unlocks it | the writer's page, new bytes | old A |
+| 2. an open drops A | none; the writer's page now has `mapping = NULL` | old A |
+| 3. a read refills A | a new page, old bytes | old A |
+| 4. the `WRITE` completes | a new page, old bytes | new A |
+| the check: the writer's page has `mapping = NULL`, so the written range is dropped | none | new A |
+| 5. the next read refills A | a new page, new bytes | new A |
+
+The kernel already drops a written range again after a direct-I/O write, in case a read cached old
+bytes while the write was in flight; the patch takes the same step for the rare cached write that
+lost a page. No reader waits for a `WRITE`; in the rare case the writer waits for reads still filling
+pages in its range. The common path costs one pointer comparison per page. The fix belongs in the
+kernel, where it covers every FUSE filesystem that caches writes this way, and a patch for the FUSE
+list is being prepared.
 
 ## Fixes turned down
 
