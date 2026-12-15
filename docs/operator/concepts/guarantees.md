@@ -39,6 +39,11 @@ line is linked; this page says what to expect.
   but a read-modify-write in that moment loses an update. To avoid it, take a `flock` or `fcntl` lock around the reads and writes (SQLite does), or read only after the
   writer's `close` or `fsync` returned. Reads on other nodes are not affected.
   ([The fill window](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#what-tier-1-leaves-open))
+- **Writes lost before `fsync` or `close` show up before the error does.** When a daemon crashes or the
+  pool fills with writes still buffered, the program is told at its next `fsync` or `close` (`EIO`, or
+  `ENOSPC` for space). Before that, a read on that node can end short with no error; after a full pool the
+  file keeps its size and the lost bytes read as zeros. Check the result of `fsync` and `close`, as on any
+  filesystem. ([Errors after acknowledgment](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#errors-after-acknowledgment))
 - **Appending to one file from several nodes needs the file's lock** around each append (`flock` or
   `fcntl`), as on NFS; without it two nodes' records can land over each other. Under the lock each record
   lands whole after the previous holder's, but the file offset the append leaves (`lseek(fd, 0, SEEK_CUR)`)

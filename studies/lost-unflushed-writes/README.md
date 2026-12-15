@@ -132,6 +132,7 @@ Facts about rock-solid's frontend that bound the choice, not the choice itself:
 
 ## Unverified
 
+- **Erratum (review of 2026-12-15, Linux v7.4-rc7):** ext4 in its default `dioread_nolock` mode raises `i_disksize` when it submits a range (`fs/ext4/inode.c:2727-2742`) and leaves a failed write's extents unwritten (`fs/ext4/page-io.c:180-189`), so after a crash or the inode's eviction its size stays at what the writes reached and the lost range reads as zeros; "the size is the last one whose data reached the disk" above holds for XFS only.
 - No behaviour here was run. ext4, XFS and Btrfs read-after-failure behaviour is from Rebello et al.'s measurements (Linux 5.x era) and the v6.18 source; their paper does not separate the in-memory size from the on-disk size for appends, which is read from the source only.
 - That JuiceFS reads a range no committed slice covers as zeros is inferred from its reader and `UpdateLength`, not run.
 - The CephFS kernel client after `recover_session=clean`: whether a read-only handle opened before the reconnect sees the size go back at once depends on `ceph_fill_file_size` being reached through a fresh inode or a truncate sequence; not traced.
