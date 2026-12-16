@@ -533,7 +533,8 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		return
 	}
 	if r.Opcode == fuseproto.OpRead || r.Opcode == fuseproto.OpWrite {
-		m.node(r.NodeID).transfer(r, now)
+		h := m.handles[r.Fh]
+		m.node(r.NodeID).transfer(r, now, h != nil && h.direct)
 	}
 	o.lost = m.lost(r)
 	if r.Opcode == fuseproto.OpFlush {

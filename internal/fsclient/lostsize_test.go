@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -227,6 +228,59 @@ func TestALostCopyIsNotReadBackThroughAnotherHandlesPages(t *testing.T) {
 		if a.Errno != int32(lost) && !bytes.Equal(a.Data, words(1, 0, 64)) {
 			t.Fatalf("%s, crash %v: a read back through the lost handle returned errno %d, %d bytes, the copy's %v; want its bytes or errno %d",
 				kernel.Name, crash, a.Errno, len(a.Data), bytes.Equal(a.Data, words(1, 0, 64)), lost)
+		}
+	}
+}
+
+// A write through a handle opened direct while a loss is untold reaches the daemon past the page
+// cache, which keeps the pages it held of the file on a kernel that drops none at a direct write
+// (before 6.6): a read on the node once the window ends returns the write's bytes, not those pages.
+// The window here is a new session's, which leaves the file's attributes as they were, so the
+// opens keep the cache and the window's end, the fenced handle's release, commits nothing.
+func TestADirectWriteInALossWindowIsReadBackOnItsNode(t *testing.T) {
+	for _, kernel := range append(slices.Clone(sim.Supported), sim.Older...) {
+		h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, words(1, 0, 2*sim.PageSize)))
+		h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+		hist := sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16)
+		k := kernel.Mount(func() core.Tick { return 0 }, hist)
+		h.kernel(k, -1)
+		r, w, v := k.Process(0), k.Process(1), k.Process(2)
+		r.Open("f", 0)
+		h.kernel(k, -1)
+		r.Read(0, sim.PageSize)
+		h.kernel(k, -1)
+		w.Open("f", 2)
+		h.kernel(k, -1)
+		w.Write(sim.PageSize, words(3, 0, 64))
+		h.kernel(k, -1)
+		h.m.SetSession(8, &h.out)
+		h.serve()
+		h.deliver(k)
+		h.kernel(k, -1)
+		r.Close()
+		h.kernel(k, -1)
+		v.Open("f", 2)
+		h.kernel(k, -1)
+		v.Write(0, words(2, 0, 64))
+		h.kernel(k, -1)
+		if v.Errno != 0 {
+			t.Fatalf("%s: the write in the window failed errno %d", kernel.Name, v.Errno)
+		}
+		w.Close()
+		h.kernel(k, -1)
+		h.serve()
+		h.deliver(k)
+		h.kernel(k, -1)
+		r.Open("f", 0)
+		h.kernel(k, -1)
+		r.Read(0, 64)
+		h.kernel(k, -1)
+		if r.Errno != 0 || !bytes.Equal(r.Data, words(2, 0, 64)) {
+			t.Errorf("%s: a read once the window ended, over a write through a direct handle that returned before it: errno %d, the write's bytes %v",
+				kernel.Name, r.Errno, bytes.Equal(r.Data, words(2, 0, 64)))
 		}
 	}
 }

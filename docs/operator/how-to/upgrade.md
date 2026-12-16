@@ -4,7 +4,8 @@
 
 `rock-solid upgrade` restarts the nodes one at a time onto the new build while the workloads keep
 running. Run it from a machine that has the new `rock-solid` binary and reaches the cluster, as for
-`status`.
+`status`. Upgrade one release at a time: a new daemon takes over the mounts of the release before it,
+not of older ones.
 
 ## On Kubernetes
 
@@ -72,7 +73,10 @@ at a node, 3 paused, 4 refused before restarting anything.
 ## Going back
 
 Before `--finalize`, go back the same way: the chart's previous version (or the previous binary) and a
-new walk.
+new walk. The older daemons take over the mounts, except, rarely, one where a process still holds a file
+it opened while lost writes to it were not yet reported
+([Guarantees](../concepts/guarantees.md#what-does-not-yet)): that mount's calls wait until a daemon of
+the newer build runs again.
 
 ## Builds that change a wire
 

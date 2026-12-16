@@ -464,7 +464,9 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		fh = m.handle(ino, true)
 		m.handles[fh].open = o.req.Unique &^ fuseproto.UniqueResend
 	}
-	m.handles[fh].direct = flags&fuseproto.OpenDirectIO != 0
+	if direct := flags&fuseproto.OpenDirectIO != 0; m.handles[fh].direct != direct {
+		m.handles[fh].direct, m.changed = direct, true
+	}
 	if create {
 		n.lookups++
 		a := shown(n)

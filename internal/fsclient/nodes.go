@@ -74,7 +74,7 @@ type handle struct {
 	// of the request that handed it out (Handle.Open), failed that of the request that took its
 	// errno (Handle.Failed); unheld once the machine releases it (Handle.Unheld); adopted from a predecessor.
 	file, unheld, adopted bool
-	// direct is set when its open answered direct I/O; one adopted counts as cached.
+	// direct is set when its open answered direct I/O (Handle.Direct).
 	direct       bool
 	lost         fuseproto.Errno
 	open, failed uint64
@@ -91,8 +91,11 @@ type handle struct {
 // kernel fetches after the write. The write() holds the inode lock from its fill to its WRITE,
 // so a write-through WRITE (no FUSE_WRITE_CACHE) ends the READs that could precede one, and none
 // in that window comes from the writing thread: a WRITE skips READs its own thread sent (in.h.pid),
-// which PID 0, a thread outside the mount's PID namespace, never names.
-func (n *node) transfer(r *fuseproto.Request, now int64) {
+// which PID 0, a thread outside the mount's PID namespace, never names. A WRITE through a direct
+// handle shows a new mtime too: it went past the page cache, whose pages of its range a kernel
+// before 6.6 keeps (fuse_direct_io), and the write marks the attributes stale, so the next cached
+// read fetches them and drops the pages.
+func (n *node) transfer(r *fuseproto.Request, now int64, direct bool) {
 	lo := r.Offset
 	switch {
 	case r.Opcode == fuseproto.OpRead && n.dropped:
@@ -100,7 +103,7 @@ func (n *node) transfer(r *fuseproto.Request, now int64) {
 	case r.Opcode == fuseproto.OpWrite:
 		hi := lo + uint64(len(r.Data))
 		n.size = max(n.size, hi)
-		if n.reads.overlaps(lo, hi, r.PID) {
+		if direct || n.reads.overlaps(lo, hi, r.PID) {
 			n.reported = meta.Mtime(max(n.attr.Mtime, n.reported), now, 0)
 		}
 		if r.OpFlags&fuseproto.WriteCache == 0 {

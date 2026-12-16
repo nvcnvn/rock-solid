@@ -17,10 +17,11 @@ import (
 // unique, without UniqueResend, of the last revalidation of its file that a resume dropped while
 // resent: the kernel discards the answer of each sent no later, which fails EIO. Unheld is set on
 // one whose release the mount began, the kernel's RELEASE or its own of one the kernel never
-// took, which a successor ends.
+// took, which a successor ends. Direct is set on one its open answered with direct I/O, which
+// the kernel reads around its page cache.
 type Handle struct {
-	Fh, Ino, Open, Failed, AttrLost uint64
-	Lost, Wrote, Fenced, Unheld     bool
+	Fh, Ino, Open, Failed, AttrLost     uint64
+	Lost, Wrote, Fenced, Unheld, Direct bool
 }
 
 // Handles appends to dst each file handle the mount gave the kernel. A handle that still owes the
@@ -41,7 +42,7 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 			continue
 		}
 		lost := !fenced && (h.lost != 0 || n != nil && (uncommitted(n) || n.wb.buf != core.NoBuf))
-		a := Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote}
+		a := Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote, Direct: h.direct}
 		if n != nil && !fenced {
 			a.AttrLost = n.attrLost
 		}
@@ -81,7 +82,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 			continue
 		}
 		if a.Fenced {
-			m.handles[a.Fh] = &handle{ino: a.Ino, file: true, open: a.Open, adopted: true}
+			m.handles[a.Fh] = &handle{ino: a.Ino, file: true, open: a.Open, adopted: true, direct: a.Direct}
 			m.files = append(m.files, a.Fh)
 			continue
 		}
@@ -92,7 +93,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 		if n.opens++; n.opens == 1 {
 			m.held = append(m.held, a.Ino)
 		}
-		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(a.Lost), open: a.Open, failed: a.Failed, adopted: true}
+		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(a.Lost), open: a.Open, failed: a.Failed, adopted: true, direct: a.Direct}
 		m.files = append(m.files, a.Fh)
 	}
 	m.changed = true
