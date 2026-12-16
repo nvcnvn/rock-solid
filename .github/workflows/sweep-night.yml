@@ -1,12 +1,13 @@
-# The night lane of the seed sweep: the same scripts/seeds.sh over its own ranges (scripts/sweep-next.sh
-# -night) on a lent self-hosted runner labelled `night`, online at night or whenever its owner starts
-# it, and switched off at any time. It has no schedule: a LaunchAgent on the Mac runs the handoff tool
-# night-dispatch.sh every 10 minutes, which dispatches a run on main when that runner is online and idle
-# and no sweep-night run is queued or running (GITHUB_TOKEN cannot list self-hosted runners). So a run
-# starts at once, at main's tip, and none waits for the runner. A range a run did not finish, cut off or
-# cancelled for an agent's run, is recorded incomplete or not at all, and swept again from its first
-# seed at a later commit. Its rows join the hosted sweep's in ledger.tsv; JOBS is sized from the
-# runner's free memory when the run starts.
+# The night lane of the seed sweep: the same scripts/seeds.sh over its own ranges on a lent self-hosted
+# runner labelled `night`, online at night or whenever its owner starts it, and switched off at any time.
+# It has no schedule: a LaunchAgent on the Mac runs the handoff tool night-dispatch.sh every 10 minutes,
+# which dispatches a run on main when that runner is online and idle and no sweep-night run is queued or
+# running (GITHUB_TOKEN cannot list self-hosted runners). So a run starts at once, at main's tip, and none
+# waits for the runner. A run sweeps the parts of one seeds range left to sweep (scripts/sweep-next.sh
+# -night), each about 20 minutes, one at a time, and records each part it finished as a row of its own,
+# even when the run is cancelled for an agent's run or the runner goes away; the next run starts at the
+# first part not recorded. Its rows join the hosted sweep's in ledger.tsv; JOBS is sized from the runner's
+# free memory when each part starts.
 name: sweep-night
 
 on:
@@ -24,20 +25,17 @@ defaults:
     shell: bash
 
 jobs:
-  seeds:
+  plan:
     # Self-hosted: never on pull_request.
     if: github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, night]
-    timeout-minutes: 420
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: read
     outputs:
-      range: ${{ steps.plan.outputs.range }}
+      parts: ${{ steps.plan.outputs.parts }}
     steps:
-      # An agent's boxrun.sh run on this machine comes first: wait while one holds its heavy lock.
-      # boxrun.sh, taking that lock while this job runs, cancels the run and waits for it to end.
-      - run: while pgrep -f 'rock-solid/heavy[.]lock' >/dev/null; do sleep 30; done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -47,29 +45,55 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          range=$(scripts/sweep-next.sh -night)
-          echo "range=$range" >>"$GITHUB_OUTPUT"
+          next=$(scripts/sweep-next.sh -night)
+          echo "$next"
+          echo "parts=$(jq -Rnc '[inputs | split(" ") | map(tonumber) | {row: .[0], range: .[1], shard: .[2], shards: .[3]}]' <<<"$next")" >>"$GITHUB_OUTPUT"
+
+  seeds:
+    needs: plan
+    name: seeds (${{ matrix.part.shard }})
+    strategy:
+      # One part at a time; a part that did not finish (the runner went away) cancels the rest, so the
+      # run records what it finished now rather than when the runner comes back.
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    runs-on: [self-hosted, night]
+    timeout-minutes: 120
+    steps:
+      # An agent's boxrun.sh run on this machine comes first: wait while one holds its heavy lock.
+      # boxrun.sh, taking that lock while this job runs, cancels the run and waits for it to end.
+      - run: while pgrep -f 'rock-solid/heavy[.]lock' >/dev/null; do sleep 30; done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # A part that finished, failing tests or not, succeeds: its meta and log say how it went.
       - env:
-          SEEDS_RANGE: ${{ steps.plan.outputs.range }}
+          SEEDS_RANGE: ${{ matrix.part.range }}
+          SHARD: ${{ matrix.part.shard }}
+          SHARDS: ${{ matrix.part.shards }}
         run: |
           free=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
           JOBS=$(( (free - 2) * 2 / 3 ))
           (( JOBS > $(nproc) - 2 )) && JOBS=$(( $(nproc) - 2 ))
           (( JOBS < 1 )) && JOBS=1
           export JOBS
-          echo "range $SEEDS_RANGE in $JOBS processes, $free GiB free"
-          scripts/sweep-part.sh
-      - if: success() || failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          echo "range $SEEDS_RANGE part $SHARD/$SHARDS in $JOBS processes, $free GiB free"
+          scripts/sweep-part.sh || [ -s out/meta ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sweep-part-0
+          name: sweep-part-${{ matrix.part.row }}
           path: out/
           retention-days: 30
 
-  # On a hosted runner: the only job that writes, and it runs only for a range the night runner finished.
+  # On a hosted runner: the only job that writes. A part with no artifact did not finish and is not
+  # recorded; the next run sweeps it.
   record:
-    needs: seeds
-    if: always() && (needs.seeds.result == 'success' || needs.seeds.result == 'failure')
+    needs: [plan, seeds]
+    if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -81,10 +105,18 @@ jobs:
           go-version-file: go.mod
           cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
         with:
           pattern: sweep-part-*
           path: parts
       - env:
           GH_TOKEN: ${{ github.token }}
-          RANGE: ${{ needs.seeds.outputs.range }}
-        run: scripts/sweep-record.sh "$RANGE" 1 parts/sweep-part-0
+          PARTS: ${{ needs.plan.outputs.parts }}
+        run: |
+          status=0
+          for row in $(jq -r '.[].row' <<<"$PARTS"); do
+            [ -d "parts/sweep-part-$row" ] || continue
+            git worktree remove --force ledger 2>/dev/null || true
+            scripts/sweep-record.sh "$row" 1 "parts/sweep-part-$row" || status=$?
+          done
+          exit $status

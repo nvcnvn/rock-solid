@@ -5,8 +5,8 @@
 # a registration token from the repository's Settings → Actions → Runners → New self-hosted runner:
 #   sudo scripts/night-runner.sh <token> [memory-max, default 11G]
 # Start it by day too with `sudo systemctl start rs-night-runner`: the Mac dispatches a run within
-# 10 minutes of it coming online idle, and it runs until 07:00. Stop it any time with `sudo systemctl stop rs-night-runner`; a run
-# it held is not recorded and its range is swept again. Remove: stop it, `sudo -u rsnight ~rsnight/runner/config.sh remove --token <t>`,
+# 10 minutes of it coming online idle, and it runs until 07:00. Stop it any time with `sudo systemctl stop rs-night-runner`; the part
+# it held is not recorded and the next run sweeps it again. Remove: stop it, `sudo -u rsnight ~rsnight/runner/config.sh remove --token <t>`,
 # then `sudo systemctl disable --now rs-night-start.timer rs-night-stop.timer` and `sudo userdel -r rsnight`.
 set -euo pipefail
 token=${1:?usage: night-runner.sh <registration-token> [memory-max]}

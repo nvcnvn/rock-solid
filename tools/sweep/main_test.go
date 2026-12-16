@@ -58,27 +58,18 @@ func TestARangeIsSweptAgainUntilItPassesOrItsFailureIsKnown(t *testing.T) {
 	ledger := filepath.Join(dir, "ledger.tsv")
 	pass := writePart(t, filepath.Join(dir, "pass"), "ok internal/x TestX: part 0/1 of 300 seeds in 1 s\n", "60 4 0", "")
 	fail := writePart(t, filepath.Join(dir, "fail"), "FAIL internal/x TestX over part 0/1 of 300 seeds\n", "60 4 1", "")
-	cancelled := filepath.Join(dir, "cancelled")
-	const n = nightBase
 	steps := []struct {
-		night  bool
 		commit string
 		parts  []string
 		want   int
 	}{
-		{false, "aaa", []string{pass}, 1},
-		{true, "bbb", []string{fail}, n},
-		{false, "aaa", []string{fail}, 2},
-		{true, "aaa", []string{cancelled}, n},   // failed at bbb: swept again
-		{false, "ccc", []string{pass}, 2},       // failed at aaa: swept again
-		{true, "bbb", []string{pass}, n + 1},    // range n ran at bbb
-		{false, "aaa", []string{pass, pass}, 3}, // ranges 1 and 2 passed
+		{"aaa", []string{pass}, 1},
+		{"aaa", []string{fail}, 2},
+		{"ccc", []string{pass}, 2},       // failed at aaa: swept again
+		{"aaa", []string{pass, pass}, 3}, // ranges 1 and 2 passed
 	}
 	for _, s := range steps {
 		args := []string{"next", "-commit", s.commit, ledger}
-		if s.night {
-			args = append([]string{"next", "-night"}, args[1:]...)
-		}
 		k, err := strconv.Atoi(strings.TrimSpace(sweep(t, args...)))
 		if err != nil || k != s.want {
 			t.Fatalf("sweep %v picked %d (%v), not %d", args, k, err, s.want)
@@ -104,9 +95,7 @@ func TestARangeIsSweptAgainUntilItPassesOrItsFailureIsKnown(t *testing.T) {
 		want int
 	}{
 		{[]string{"next", "-commit", "ddd", ledger}, 4},
-		{[]string{"next", "-night", "-commit", "ddd", ledger}, n},
-		{[]string{"next", "-night", "-commit", "ddd", "-known", "TestY,TestX", ledger}, n + 2},
-		{[]string{"next", "-night", "-commit", "aaa", ledger}, n + 2},
+		{[]string{"next", "-commit", "ddd", "-known", "TestX", ledger}, 4},
 		{[]string{"next", filepath.Join(dir, "none.tsv")}, 1},
 	} {
 		if got := sweep(t, c.args...); got != fmt.Sprintf("%d\n", c.want) {
@@ -249,7 +238,7 @@ func TestFleetChunksFillGapsAndShareNoSeed(t *testing.T) {
 	ledger := filepath.Join(dir, "ledger.tsv")
 	hosted := writePart(t, filepath.Join(dir, "hosted"), "ok internal/x TestX: part 0/1 of 300 seeds in 1 s\n", "6400 6 0", "")
 	for _, lane := range [][]string{{"next", ledger}, {"next", "-night", ledger}} {
-		k := strings.TrimSpace(sweep(t, lane...))
+		k := strings.Fields(sweep(t, lane...))[0]
 		sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "aaa", "-range", k, "-jobs", "1", "-run", "u", hosted)
 	}
 	// A hosted range of 640 CPU minutes makes a unit 10: 8 cores run 8 units in 10 minutes, 16 in 20.
@@ -315,14 +304,18 @@ func TestFleetChunksFillGapsAndShareNoSeed(t *testing.T) {
 	if got := sweep(t, "next", ledger); got != "2\n" {
 		t.Fatalf("fleet rows moved the hosted lane's next to %q", got)
 	}
-	if got, want := sweep(t, "next", "-night", ledger), fmt.Sprintf("%d\n", nightBase+1); got != want {
+	if got, want := strings.Fields(sweep(t, "next", "-night", ledger))[0], strconv.Itoa(nightBase+1); got != want {
 		t.Fatalf("fleet rows moved the night lane's next to %q, not %q", got, want)
 	}
 	for _, n := range []int{4, 300, 20000} {
 		swept := map[int]int{}
 		for i, r := range rows {
 			lo, hi := r.rng*n, (r.rng+1)*n
-			if lane(r.rng) == 2 {
+			switch lane(r.rng) {
+			case 1:
+				k, shard := nightSeeds(r.rng)
+				lo, hi = k*n+n*shard/nightParts, k*n+n*(shard+1)/nightParts
+			case 2:
 				k, shard, shards := fleetSeeds(r.rng, r.jobs)
 				lo, hi = k*n+n*shard/shards, k*n+n*(shard+1)/shards
 			}
@@ -493,13 +486,16 @@ func TestFreshRangesAreDrawnAtRandomWithinTheirBand(t *testing.T) {
 		{[]string{"next", "-commit", "bbb", ledger}, nil, 9},
 		{[]string{"next", "-commit", "aaa", ledger}, []int{699, 8, 41}, 42},
 		{[]string{"next", "-fresh", "-commit", "bbb", ledger}, []int{8, 77}, 78},
-		{[]string{"next", "-night", "-commit", "bbb", ledger}, []int{5}, nightBase + 5},
 	} {
 		seq = c.seq
 		var out bytes.Buffer
 		if err := run(c.args, nil, &out); err != nil || out.String() != fmt.Sprintf("%d\n", c.want) || len(seq) > 0 {
 			t.Fatalf("sweep %v drawing %v printed %q (%v), not %d", c.args, c.seq, out.String(), err, c.want)
 		}
+	}
+	seq = []int{5}
+	if got := strings.Fields(sweep(t, "next", "-night", "-commit", "bbb", ledger)); got[0] != strconv.Itoa(nightBase+5*nightParts) {
+		t.Fatalf("the night lane drawing seeds range 5 of its band printed %v first", got)
 	}
 	full := fmt.Sprintf("2026-12-13T00:00:00Z\taaa\t%d\t100\t%d\t1.0\tok\t-\n", fleetBase+3*fleetUnits, fleetUnits)
 	if err := os.WriteFile(ledger, []byte(full), 0o644); err != nil {
@@ -510,5 +506,56 @@ func TestFreshRangesAreDrawnAtRandomWithinTheirBand(t *testing.T) {
 	if err := run([]string{"next", "-fleet", "-cores", "1", ledger}, nil, &out); err != nil ||
 		!strings.HasPrefix(out.String(), fmt.Sprintf("%d ", fleetBase+(fleetRanges-1)*fleetUnits)) {
 		t.Fatalf("with seeds range 3 full the fleet's chunk is %q (%v), not the first of range %d", out.String(), err, fleetRanges-1)
+	}
+}
+
+// The night lane sweeps a seeds range in parts, each recorded on its own: a run cut off keeps the parts it
+// finished, and the next run sweeps the rest of that seeds range, a part that failed on a test no open
+// issue tracks among them, before it draws a new one.
+func TestANightRunCutOffKeepsThePartsItFinished(t *testing.T) {
+	dir := t.TempDir()
+	ledger := filepath.Join(dir, "ledger.tsv")
+	pass := writePart(t, filepath.Join(dir, "pass"), "ok internal/x TestX: part 0/16 of 300 seeds in 1 s\n", "60 4 0", "")
+	fail := writePart(t, filepath.Join(dir, "fail"), "FAIL internal/x TestX over part 2/16 of 300 seeds\n", "60 4 1", "")
+	type part struct{ row, k, shard, shards int }
+	parts := func(args ...string) []part {
+		var ps []part
+		for _, l := range strings.Split(strings.TrimSpace(sweep(t, append(append([]string{"next", "-night"}, args...), ledger)...)), "\n") {
+			var p part
+			if _, err := fmt.Sscan(l, &p.row, &p.k, &p.shard, &p.shards); err != nil {
+				t.Fatalf("line %q: %v", l, err)
+			}
+			ps = append(ps, p)
+		}
+		return ps
+	}
+	record := func(commit string, row int, dir string) {
+		sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", commit, "-range", strconv.Itoa(row), "-jobs", "1", "-run", "u", dir)
+	}
+	first := parts("-commit", "aaa")
+	if len(first) != nightParts || first[0] != (part{nightBase, nightBase, 0, nightParts}) || first[15] != (part{nightBase + 15, nightBase, 15, nightParts}) {
+		t.Fatalf("an empty ledger's night run is %v, not the %d parts of seeds range %d", first, nightParts, nightBase)
+	}
+	record("aaa", first[0].row, pass)
+	record("aaa", first[1].row, pass)
+	record("aaa", first[2].row, fail)
+	for _, c := range []struct {
+		args  []string
+		first int
+	}{
+		{[]string{"-commit", "bbb"}, 2},
+		{[]string{"-commit", "bbb", "-known", "TestX"}, 3},
+		{[]string{"-commit", "aaa"}, 3},
+	} {
+		got := parts(c.args...)
+		if got[0] != first[c.first] || len(got) != nightParts-c.first {
+			t.Fatalf("next %v after a run cut off in part 3 is %v, not parts %d to 15 of seeds range %d", c.args, got, c.first, nightBase)
+		}
+	}
+	for _, p := range first[2:] {
+		record("bbb", p.row, pass)
+	}
+	if got := parts("-commit", "bbb"); len(got) != nightParts || got[0] != (part{nightBase + nightParts, nightBase + 1, 0, nightParts}) {
+		t.Fatalf("with seeds range %d swept the night run is %v, not every part of the next", nightBase, got)
 	}
 }
