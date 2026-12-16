@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -235,25 +236,7 @@ func TestAFullSourceThatCannotServeTheKeptVersionLeavesTheChunkUnfound(t *testin
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			d, i := fullMember(t, 1, nil)
-			full := d.node(fullDisk)
-			d.onPass = func(n int, acts []core.Action) {
-				for j := range acts {
-					a := &acts[j]
-					if n != full || a.Kind != core.ActNetSend || a.Msg.Len < headSize || Kind(a.Msg.Body[1]) != KindReadReply || a.Msg.Buf == core.NoBuf {
-						continue
-					}
-					pool := d.s.Node(uint32(n)).Pool()
-					var rp Response
-					if DecodeResponse(a.Msg.Inline(), len(pool.Bytes(a.Msg.Buf)), &rp) != nil {
-						continue
-					}
-					if c.edit(&rp); rp.Status != StatusOK {
-						pool.Free(a.Msg.Buf)
-						a.Msg.Buf = core.NoBuf
-					}
-					a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendResponse(nil, &rp)))
-				}
-			}
+			editFullReads(d, c.edit)
 			r, _ := readFullChunk(t, d, i, nil)
 			if !d.answered(r, 2*sec) || d.reply(r).Status != StatusUnfound {
 				t.Fatalf("a read of the chunk whose full source answered %s: %+v, want unfound", c.name, d.cl.replies[r])
@@ -262,12 +245,110 @@ func TestAFullSourceThatCannotServeTheKeptVersionLeavesTheChunkUnfound(t *testin
 	}
 }
 
+// editFullReads has edit change each read reply fullDisk's node sends with data, dropping the data of one it turns
+// into a failure.
+func editFullReads(d *dcluster, edit func(rp *Response)) {
+	full := d.node(fullDisk)
+	d.onPass = func(n int, acts []core.Action) {
+		for j := range acts {
+			a := &acts[j]
+			if n != full || a.Kind != core.ActNetSend || a.Msg.Len < headSize || Kind(a.Msg.Body[1]) != KindReadReply || a.Msg.Buf == core.NoBuf {
+				continue
+			}
+			pool := d.s.Node(uint32(n)).Pool()
+			var rp Response
+			if DecodeResponse(a.Msg.Inline(), len(pool.Bytes(a.Msg.Buf)), &rp) != nil {
+				continue
+			}
+			if edit(&rp); rp.Status != StatusOK {
+				pool.Free(a.Msg.Buf)
+				a.Msg.Buf = core.NoBuf
+			}
+			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendResponse(nil, &rp)))
+		}
+	}
+}
+
+// A member down for a full log that refuses a recovery read from a table older than the primary's, in the same
+// interval, lags rather than lost its log: the primary reads it again at the next retry, and the chunk whose one clean
+// copy it holds reads back rather than turning unfound.
+func TestAFullSourceLaggingATableIsReadAgain(t *testing.T) {
+	t.Parallel()
+	d, i := fullMember(t, 1, nil)
+	lagged := false
+	editFullReads(d, func(rp *Response) {
+		if !lagged {
+			_, e := d.table.entry(pg0)
+			rp.Status, rp.Version, rp.Epoch, rp.Interval, lagged = StatusRefused, 0, d.table.Epoch-1, e.Interval, true
+		}
+	})
+	r, want := readFullChunk(t, d, i, nil)
+	if !d.answered(r, 3*sec) || !lagged || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
+		t.Fatalf("a read of the chunk whose full source refused once from an older table: %+v, refused %v, want bytes %d", d.cl.replies[r], lagged, want)
+	}
+}
+
 // #220: a member down for a full log that the decision counted as the one source of the kept version stays its source
 // while it restarts, though no acknowledgment of that version is known: the decision took its reply, saying full and
 // holding the version clean, and the restart ends the interval only once the member asks for a new one. The source check
-// starts once the writes are answered, so it knows of no acknowledgment, as for a version no client heard.
+// starts once the writes are answered, so it knows of no acknowledgment, as for a version no client heard. The crash
+// lands none of its unflushed writes and the member still serves the version once replayed (#229): its reply waited for
+// every write of the PG to resolve, and its index holds only durable versions.
 func TestAFullSourceRestartingStaysTheSourceOfAVersionNoClientHeard(t *testing.T) {
 	t.Parallel()
+	d := decidedWithFullSource(t)
+	full := uint32(d.node(fullDisk))
+	d.s.Crash(full, func(int, int, core.LBA) bool { return false })
+	d.run(3 * sec)
+	if d.found != nil || !d.reps[full].Store().Serving() {
+		t.Fatalf("the full source restarting: %v, serving %v", d.found, d.reps[full].Store().Serving())
+	}
+}
+
+// #229: a member down for a full log that the decision counted as a source, formatted again under a new disk ID, has
+// lost every version it held: its refusal of the primary's next recovery read takes it out, and each chunk it was the
+// one source of turns unfound within the source check's bound.
+func TestAFullSourceFormattedAgainLeavesItsChunksUnfound(t *testing.T) {
+	t.Parallel()
+	d := decidedWithFullSource(t)
+	n := d.node(fullDisk)
+	d.logs[n], d.reformat[n] = 0xf0f0, true
+	d.onFormat = func(int) uint32 { return 9 }
+	d.s.CrashRandom(uint32(n))
+	for _, r := range d.reps {
+		r.plant.noRecovery = false
+	}
+	d.run(fullGoneBound + sec)
+	if got, _ := d.reps[d.primary(pg0)].Unfound(pg0); d.found != nil || got == 0 {
+		t.Fatalf("the full source formatted again: %v, %d chunks unfound", d.found, got)
+	}
+}
+
+// bug229 review: a full source formatted again while cut off from its primary cannot refuse the primary's reads until the
+// cut heals, so its chunks turn unfound only then; the source check must not call the primary wrong meanwhile.
+func TestAFullSourceFormattedAgainBehindACutLeavesItsChunksUnfoundOnceHealed(t *testing.T) {
+	t.Parallel()
+	d := decidedWithFullSource(t)
+	p, n := uint32(d.primary(pg0)), d.node(fullDisk)
+	d.s.Partition(p, uint32(n), false)
+	d.logs[n], d.reformat[n] = 0xf0f0, true
+	d.onFormat = func(int) uint32 { return 9 }
+	d.s.CrashRandom(uint32(n))
+	for _, r := range d.reps {
+		r.plant.noRecovery = false
+	}
+	d.run(2 * fullGoneBound)
+	d.s.Heal(p, uint32(n))
+	d.run(fullGoneBound + sec)
+	if got, _ := d.reps[d.primary(pg0)].Unfound(pg0); d.found != nil || got == 0 {
+		t.Fatalf("the full source formatted again behind a cut: %v, %d chunks unfound", d.found, got)
+	}
+}
+
+// decidedWithFullSource runs fullMember until PG 0 activated without fullDisk, recovery off, its decision counting
+// fullDisk the source of some chunk, and the source check on.
+func decidedWithFullSource(t *testing.T) *dcluster {
+	t.Helper()
 	d, _ := fullMember(t, 1, nil)
 	watchEpochs(d.rcluster, nil)
 	d.planted = true
@@ -280,12 +361,13 @@ func TestAFullSourceRestartingStaysTheSourceOfAVersionNoClientHeard(t *testing.T
 			t.Fatalf("PG 0 never activated without disk %d", fullDisk)
 		}
 	}
-	full := uint32(d.node(fullDisk))
-	d.s.CrashFor(full, sec)
-	d.run(3 * sec)
-	if d.found != nil {
-		t.Fatalf("the full source restarting: %v", d.found)
+	_, e := d.table.entry(pg0)
+	l := d.reps[d.primary(pg0)].leadIn(pg0, e.Interval)
+	s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == fullDisk })
+	if !slices.ContainsFunc(l.todo, func(c recoverChunk) bool { return c.full&(1<<s) != 0 }) {
+		t.Fatalf("PG 0's decision counts disk %d the source of no chunk", fullDisk)
 	}
+	return d
 }
 
 // noFullFail breaks the run as neg-no-full-fail breaks PeeringSettles: the detector ignores full,

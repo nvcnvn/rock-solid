@@ -37,6 +37,9 @@ func TestTheKeepRule(t *testing.T) {
 	lists := func(whole, kept uint64) []ChunkPeer {
 		return []ChunkPeer{{Chunk: ch, Whole: whole, Logged: whole, Listed: true, Kept: kept}}
 	}
+	full := func(whole, logged, kept uint64) []ChunkPeer {
+		return []ChunkPeer{{Chunk: ch, Whole: whole, Logged: logged, Listed: kept != 0, Kept: kept, Full: true}}
+	}
 	for _, tc := range []struct {
 		name    string
 		down    map[uint32][]uint32
@@ -66,6 +69,14 @@ func TestTheKeepRule(t *testing.T) {
 		{"A holds 41.1 in part, 41.2 held only off 43", map[uint32][]uint32{41: {3}, 42: {3}, 43: {2, 4}}, []peerReply{{disk: 1, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: MakeVersion(40, 7), Logged: v41(1)}}}, {disk: 2, decided: 41, chunks: holds(v41(2))}, {disk: 3, decided: 40, chunks: holds(MakeVersion(40, 7))}}, MakeVersion(40, 7), false, nil},
 		{"A lists, 41.2 held only off 43", map[uint32][]uint32{41: {3}, 42: {3}, 43: {2, 4}}, []peerReply{{disk: 1, decided: 41, chunks: lists(MakeVersion(40, 5), MakeVersion(40, 7))}, {disk: 2, decided: 41, chunks: holds(v41(2))}, {disk: 3, decided: 40, chunks: holds(MakeVersion(40, 7))}}, MakeVersion(40, 7), false, []uint32{1}},
 		{"A and B hold 41.2 and 41.1 in part, C clean off 41", map[uint32][]uint32{41: {3}, 42: {3}}, []peerReply{{disk: 1, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(1), Logged: v41(2)}}}, {disk: 2, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: MakeVersion(40, 7), Logged: v41(1)}}}, {disk: 3, decided: 40, chunks: holds(MakeVersion(40, 7))}}, MakeVersion(40, 7), false, []uint32{1}},
+		{"42 kept 41.8, A full down in 43 holding it clean", map[uint32][]uint32{41: {3}, 42: {1}, 43: {1}}, []peerReply{{disk: 1, decided: 41, chunks: full(v41(8), v41(8), 0)}, {disk: 3, decided: 42, chunks: lists(0, v41(8))}}, v41(8), false, []uint32{3}},
+		{"42 kept 41.8, A full down in 43 holding 41.7", map[uint32][]uint32{41: {3}, 42: {1}, 43: {1}}, []peerReply{{disk: 1, decided: 41, chunks: full(v41(7), v41(7), 0)}, {disk: 3, decided: 42, chunks: lists(0, v41(8))}}, v41(8), true, []uint32{3}},
+		{"42 kept 41.8, A full down in 43 holding it under 41.9 in part", map[uint32][]uint32{41: {3}, 42: {1}, 43: {1}}, []peerReply{{disk: 1, decided: 41, chunks: full(v41(8), v41(9), 0)}, {disk: 3, decided: 42, chunks: lists(0, v41(8))}}, v41(8), true, []uint32{3}},
+		{"42 kept 41.8, A down in 43 not full holding it clean", map[uint32][]uint32{41: {3}, 42: {1}, 43: {1}}, []peerReply{{disk: 1, decided: 41, chunks: holds(v41(8))}, {disk: 3, decided: 42, chunks: lists(0, v41(8))}}, v41(8), true, []uint32{3}},
+		{"42 kept 41.8, A full down in 43 holding 41.7 under it in part", map[uint32][]uint32{41: {3}, 42: {1}, 43: {1}}, []peerReply{{disk: 1, decided: 41, chunks: full(v41(7), v41(8), 0)}, {disk: 3, decided: 42, chunks: lists(0, v41(8))}}, v41(8), true, []uint32{3}},
+		{"42 kept 41.8, A down in 43 and E outside it full holding it clean", map[uint32][]uint32{41: {3}, 42: {1}, 43: {1}}, []peerReply{{disk: 1, decided: 41}, {disk: 5, decided: 41, chunks: full(v41(8), v41(8), 0)}, {disk: 3, decided: 42, chunks: lists(0, v41(8))}}, v41(8), true, []uint32{3}},
+		{"42 kept 41.8, A full down in 43 holding it and listing it", map[uint32][]uint32{41: {3}, 42: {1}, 43: {1}}, []peerReply{{disk: 1, decided: 41, chunks: full(v41(8), v41(8), v41(8))}, {disk: 3, decided: 42, chunks: lists(0, v41(8))}}, v41(8), true, []uint32{3}},
+		{"B lists 39.4, C full down in 43 lists it", map[uint32][]uint32{43: {3}}, []peerReply{{disk: 2, decided: 41, chunks: lists(MakeVersion(39, 3), MakeVersion(39, 4))}, {disk: 3, decided: 41, chunks: full(0, 0, MakeVersion(39, 4))}}, MakeVersion(39, 4), true, []uint32{2}},
 		{"A holds 41.8 in part, alone up in 43", map[uint32][]uint32{43: {2, 3, 4}}, []peerReply{{disk: 1, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(8)}}}, {disk: 2, decided: 41, chunks: holds(v41(8))}, {disk: 3, decided: 41, chunks: holds(v41(8))}}, v41(7), false, nil},
 	} {
 		_, got := keep(keepEntry(tc.down), tc.replies, nil, nil, replicaPlants{})

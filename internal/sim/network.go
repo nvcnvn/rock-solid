@@ -84,6 +84,9 @@ func (s *Scheduler) Queue(from, to uint32, d core.Tick) {
 	}
 }
 
+// Cut reports whether a partition loses every message node from sends to node to.
+func (s *Scheduler) Cut(from, to uint32) bool { return s.cut(from, to) }
+
 func (s *Scheduler) cut(from, to uint32) bool {
 	return slices.ContainsFunc(s.cuts, func(c link) bool { return c.from == from && c.to == to })
 }

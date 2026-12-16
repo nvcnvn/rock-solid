@@ -185,6 +185,10 @@ type epochChecks struct {
 	rcvs map[diskChunk]rcvAt
 	// prims is the primary disk of each PG interval the cluster's table recorded.
 	prims map[pgInterval]uint32
+	// ran is the node each disk ID last ran on; gone is when the source check last found a disk running on no node,
+	// formatted again under another disk ID, while that node could not hear its primary's recovery read.
+	ran  map[uint32]int
+	gone map[uint32]core.Tick
 	// tears is set for a run whose crashes leave versions in part, where every copy can be torn and property 19 is not claimed.
 	tears bool
 	// rotted, if set, reports a chunk a block of which rotted on every copy, whose loss property 19 does not claim.
@@ -238,7 +242,7 @@ func watchEpochs(c *rcluster, rec *DiskRecord) *epochChecks {
 	x := &epochChecks{c: c, rec: rec, seen: make([]memberSeen, len(c.reps)), epochs: make([]uint64, len(c.reps)),
 		intervals: map[nodePG]uint32{}, activated: map[core.PGID]uint32{}, logs: map[uint32]uint64{},
 		decisions: map[core.PGID]map[uint32][]keptChunk{}, errs: map[string]error{},
-		writes: map[core.RequestID]core.ChunkID{}, updates: map[updateAt]core.ChunkID{}, held: map[heldAt]bool{}, acked: map[core.ChunkID]uint64{}, clean: map[diskChunk]uint64{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}}
+		writes: map[core.RequestID]core.ChunkID{}, updates: map[updateAt]core.ChunkID{}, held: map[heldAt]bool{}, acked: map[core.ChunkID]uint64{}, clean: map[diskChunk]uint64{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
 	for _, inv := range epochInvariants {
 		c.inv.Register(inv, func() error { return x.errs[inv] })
 	}
@@ -506,6 +510,9 @@ func (x *epochChecks) uncopied(l *lead) {
 // note records each decision the replicas' leads activated and the primary of each PG interval the cluster's table names,
 // for every check that reads them, whichever of them runs.
 func (x *epochChecks) note() {
+	for n, d := range x.c.ids {
+		x.ran[d] = n
+	}
 	for _, r := range x.c.reps {
 		x.decided(r)
 	}
@@ -540,7 +547,7 @@ func (x *epochChecks) activations() error {
 func (x *epochChecks) sources() error {
 	x.note()
 	claimed := !x.tears && x.rec != nil && !slices.ContainsFunc(x.rec.Disks(), func(d RecordedDisk) bool { return d.Gone })
-	for _, r := range x.c.reps {
+	for n, r := range x.c.reps {
 		if r == nil {
 			continue
 		}
@@ -552,7 +559,7 @@ func (x *epochChecks) sources() error {
 			}
 			for _, k := range l.kept {
 				if k.kept != 0 && k.lacking && !k.unfound && !slices.ContainsFunc(e.Members, func(m Member) bool {
-					return x.canSource(m, l.pg, k.chunk, 0) || x.fullSource(l, slices.Index(e.Members, m), m, k.chunk, k.kept)
+					return x.canSource(m, l.pg, k.chunk, 0) || x.fullSource(n, l, slices.Index(e.Members, m), m, k.chunk, k.kept)
 				}) {
 					return factsf(x.c.facts(k.chunk, []uint64{k.kept}, memberDisks(e.Members)...), "%s: disk %d keeps %#x of %v, every up member lists it", invHasSource, r.cfg.Disk, k.kept, k.chunk)
 				}
@@ -589,22 +596,43 @@ func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked u
 // fullSource reports whether the member at place s of the interval, not up, is a source of chunk ch's kept version v
 // as lead l counts one: l's decision took its reply saying full and holding v clean, and now it holds v as its newest
 // whole, in its index or in the durable versions its replay gated, as its peering report counts them, and lists
-// nothing, or runs no store to say, the reply having shown v clean, acknowledged or not. Whether its store says full
-// now does not matter: a restart clears that until the store refuses again, while the reply is what the decision
-// counted. A gated v or a restart can leave no source in fact: the primary learns so from its first recovery read, or
-// the new interval the restarted member asks for ends l.
-func (x *epochChecks) fullSource(l *lead, s int, m Member, ch core.ChunkID, v uint64) bool {
+// nothing, or runs no store to say, the reply having shown v clean, acknowledged or not: the reply waited for every
+// write of the PG to resolve and the index holds only durable versions, so no crash loses v. Whether its store says
+// full now does not matter: a restart clears that until the store refuses again, while the reply is what the decision
+// counted. A disk running on no node was formatted again and holds nothing; it stays the source until its node has
+// been able to hear primary node p's recovery read for fullGoneBound, by when the refusal must have taken it out. A
+// gated v can leave no source in fact: the primary learns so from its first recovery read, or the new interval the
+// restarted member asks for ends l.
+func (x *epochChecks) fullSource(p int, l *lead, s int, m Member, ch core.ChunkID, v uint64) bool {
 	j, ok := slices.BinarySearchFunc(l.todo, ch, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) })
 	if m.Mark == MarkUp || s >= maxMembers || !ok || l.todo[j].full&(1<<s) == 0 {
 		return false
 	}
 	n := x.c.node(m.Disk)
-	if n < 0 || x.c.reps[n] == nil || !x.c.reps[n].Store().Serving() {
+	if n < 0 {
+		q, ran := x.ran[m.Disk]
+		if _, ok := x.gone[m.Disk]; !ok || !ran || !x.reads(p, q) {
+			x.gone[m.Disk] = x.c.s.Time()
+		}
+		return x.c.s.Time()-x.gone[m.Disk] < fullGoneBound
+	}
+	if x.c.reps[n] == nil || !x.c.reps[n].Store().Serving() {
 		return true
 	}
 	st := x.c.reps[n].Store()
 	c, _ := st.Index().Chunk(testPool, ch)
 	return c.ListedIn == 0 && max(c.Whole, gatedWhole(st, ch)) == v && c.Version <= v
+}
+
+// reads reports whether primary node p can have a recovery read answered by node q: both run unpaused, no partition
+// cuts them, and a recovery slot is free or reading from q.
+func (x *epochChecks) reads(p, q int) bool {
+	np, nq := x.c.s.Node(uint32(p)), x.c.s.Node(uint32(q))
+	if !np.Up() || np.Paused() || !nq.Up() || nq.Paused() || x.c.s.Cut(uint32(p), uint32(q)) || x.c.s.Cut(uint32(q), uint32(p)) {
+		return false
+	}
+	recs := x.c.reps[p].recs
+	return len(recs) < maxRecoveries || slices.ContainsFunc(recs, func(rc recovery) bool { return rc.source.Node == uint32(q) })
 }
 
 // identities checks the disk record and the disks the nodes run: each disk ID keeps the log ID it was first given, and no log ID is up under two disk IDs.
@@ -653,3 +681,8 @@ func gatedWhole(s *Store, ch core.ChunkID) uint64 {
 	}
 	return s.peerGated(nil, 0, &cs)[0].Whole
 }
+
+// fullGoneBound is how long the source check counts a member down for a full log whose disk runs on no node, formatted
+// again, as the source its decision took: the primary's next recovery read reaches it within a retry, after one in
+// flight to it times out, and its refusal takes it out.
+const fullGoneBound = recoverReadTimeout + 2*RetryAfter
