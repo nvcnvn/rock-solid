@@ -412,8 +412,6 @@ rock-solid xfstests:generic/677 not run: require rock-solid:3 to be valid block 
 rock-solid xfstests:generic/679 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/681 not run: Quota user tools not installed
 rock-solid xfstests:generic/682 not run: Quota user tools not installed
-rock-solid xfstests:generic/683 #207: a non-owner's fallocate or hole punch keeps the setuid and setgid bits
-rock-solid xfstests:generic/684 #207: a non-owner's fallocate or hole punch keeps the setuid and setgid bits
 rock-solid xfstests:generic/685 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
 rock-solid xfstests:generic/686 not run: xfs_io finsert failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/687 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
