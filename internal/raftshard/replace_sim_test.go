@@ -462,6 +462,30 @@ func TestVoterReplacementRunsReplayFromTheirSeed(t *testing.T) {
 	})
 }
 
+// The new replica's node has every link to and from it held 100 ms, as by a congested
+// queue, for as long as the faults last: a round trip past a heartbeat, so the learner never
+// accepts an append up to the leader's mark before the next mark, and is never promoted. Once the
+// faults stop, the congestion ends with them, and a planned voter must lead having applied the
+// plan's configuration within newLeaderBound.
+func TestAReplacementEndsOnceTheLearnersCongestedLinksClearWithTheFaults(t *testing.T) {
+	for seed := range uint64(3) {
+		c := newReplaceCluster(seed, plants{}, faults(), true, false)
+		c.drive(func() bool {
+			for o := range uint32(simNodes) {
+				if c.quietAt == 0 {
+					c.s.Queue(simNodes, o, 100_000)
+					c.s.Queue(o, simNodes, 100_000)
+				}
+			}
+			c.after(t, seed)
+			return false
+		})
+		if p := c.rep; !c.done || !p.planLed {
+			t.Fatalf("seed %d: planned at %d, swapped at %d, a planned voter led %v", seed, p.planAt, p.swappedAt, p.planLed)
+		}
+	}
+}
+
 // stallGap runs a replacement with no fault but the cut-off voter and the new replica's node
 // suspended for 2 s as the plan names it, and returns the longest the two running old voters went
 // without committing between the plan and the swap.

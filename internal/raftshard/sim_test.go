@@ -267,7 +267,7 @@ func (r *simReplica) start(ctx *core.Context) {
 	}
 }
 
-// run steps the group under faults for simRunFor, then heals every partition and, while it is not
+// run steps the group under faults for simRunFor, then heals every partition and queue and, while it is not
 // done or a replacement's new leader is still owed, runs it with only drops left for simRunFor
 // more, since a partition that never heals stops it.
 func (c *simCluster) run(t *testing.T, seed uint64) *simCluster {
@@ -305,6 +305,7 @@ func (c *simCluster) drive(each func() bool) {
 	for a := range uint32(len(c.reps)) {
 		for b := range uint32(len(c.reps)) {
 			c.s.Heal(a, b)
+			c.s.Queue(a, b, 0)
 		}
 	}
 	c.quietAt = c.s.Time()
@@ -792,16 +793,16 @@ func TestRaftRunsReplayFromTheirSeed(t *testing.T) {
 	}
 }
 
-// Only an answer of the replica that still leads at the end can stay open: seed 1's 395th to 401st.
+// Only an answer of the replica that still leads at the end can stay open: seed 1's 395th and 396th.
 func TestADroppedAnswerFailsTheVoterReplacementRun(t *testing.T) {
 	c := newReplaceCluster(1, plants{}, faults(), true, false)
-	c.calls.Drop = 398
+	c.calls.Drop = 396
 	c.drive(func() bool {
 		c.after(t, 1)
 		return false
 	})
 	if err := c.unanswered(); err == nil {
-		t.Fatalf("the run with its 398th answer dropped ends %v; want an unanswered call", err)
+		t.Fatalf("the run with its 396th answer dropped ends %v; want an unanswered call", err)
 	}
 }
 
