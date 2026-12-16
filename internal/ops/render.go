@@ -348,6 +348,8 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				data = "unknown"
 			case m.Rebuilding:
 				data = "rebuilding"
+			case m.Unreported:
+				data = "not reported"
 			case m.Short:
 				data = "lacks copies"
 			case m.Mark != "up":
@@ -779,6 +781,8 @@ func (st *Status) sourceText(p *PGStatus, m PGMember) string {
 		return "no: " + why + "; recovery reads only up members and those down for a full log"
 	case m.Rebuilding:
 		return "no: its disk rebuilds its index and serves nothing until it finishes"
+	case m.Unreported:
+		return "no: its node answered without its disk, whose store is not running or whose loop did not answer"
 	case !p.Known:
 		return "unknown: no active primary's report says what it holds"
 	case m.Short && m.Lacking > 0:

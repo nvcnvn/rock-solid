@@ -293,6 +293,8 @@ type PGMember struct {
 	Leaving    bool   `json:"leaving"`
 	Short      bool   `json:"short"`
 	Rebuilding bool   `json:"rebuilding_index,omitempty"`
+	// Unreported is set on an up member whose node was read without its disk, so it counts as no clean copy.
+	Unreported bool   `json:"not_reported_by_its_node,omitempty"`
 	Lacking    uint32 `json:"lacking,omitempty"`
 	// Unreached is set on a down member whose reply the active primary's decision did not count, and
 	// Gone on one that refused a recovery read at the primary's table, formatted again; both only from the primary.
@@ -719,6 +721,14 @@ func (v *view) report(pool, pg uint32, e *PG) (rep LeadPG, from string) {
 	return LeadPG{}, ""
 }
 
+// readWithout reports whether disk's node was read and its answer does not name disk: its store
+// is not running or its loop did not answer, so its copy serves nothing whatever the primary last
+// counted, while a leader that just took over waits out its grace before it marks the disk down.
+func (v *view) readWithout(disk uint32) bool {
+	f := v.facts(v.diskNode(disk))
+	return f != nil && !slices.ContainsFunc(f.Disks, func(d Disk) bool { return d.Disk == disk })
+}
+
 // answeredWhole reports whether node answered with every loop's part.
 func (v *view) answeredWhole(node uint32) bool {
 	return node != 0 && slices.ContainsFunc(v.read, func(f *Facts) bool { return f.Node.ID == node && len(f.Unanswered) == 0 })
@@ -779,7 +789,7 @@ func (v *view) pgs() []PGStatus {
 				}
 				if m.Mark == "up" {
 					s.Up++
-					if !pm.Short && !pm.Rebuilding {
+					if pm.Unreported = v.readWithout(m.Disk); !pm.Short && !pm.Rebuilding && !pm.Unreported {
 						s.Clean++
 					}
 				}

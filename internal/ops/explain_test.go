@@ -892,8 +892,32 @@ func TestStatusSaysNothingSafeOfAPGWithAMemberUnread(t *testing.T) {
 	if !slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return !p.Known }) || !slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return p.Known }) {
 		t.Fatalf("the shape needs PGs known and unknown: %+v", st.PGs)
 	}
-	if !strings.Contains(st.Summary, "Whether the data is safe is not known: PG 1.0 has a member up in the cluster map on node-1, which this collector could not read.") {
+	if !strings.Contains(st.Summary, "Whether the data is safe is not known: PG 1.0 has a member up in the cluster map on disk 1, which node-1 did not report to this collector.") {
 		t.Errorf("status with node 1 unread and up in the map, no leader to mark it down, says %q", st.Summary)
+	}
+	c = newCluster(3)
+	for _, f := range c.facts[:3] {
+		f.Leader, f.Replicas[0].Leader, f.Replicas[0].Lease = nil, 0, false
+	}
+	f := c.node(1)
+	f.Disks, f.Members, f.Unanswered = nil, nil, []uint32{1}
+	if st := c.status(); strings.Contains(st.Summary, "Data is safe") {
+		t.Errorf("status with disk 1's loop unanswered on node 1, up in the map, no leader to mark it down, says %q", st.Summary)
+	}
+}
+
+// A node read without one of its disks, as after a restart whose store has not come back, leaves
+// that disk's members no clean copy, while a leader that just took over has not marked it down.
+func TestStatusCountsNoCleanCopyOnADiskItsReadNodeLeftOut(t *testing.T) {
+	c := newCluster(3)
+	c.node(1).Disks = nil
+	st := c.status()
+	if st.State == Healthy || strings.Contains(st.Summary, "Data is safe") {
+		t.Errorf("status with node 1 read without disk 1, up in the map, says %d: %q", st.State, st.Summary)
+	}
+	s, err := st.Explain("pg", "1.0")
+	if err != nil || !strings.Contains(s, "up, copy     not reported  no: its node answered without its disk") && !strings.Contains(s, "up, primary  not reported  no: its node answered without its disk") {
+		t.Errorf("explain pg 1.0 with disk 1 unreported says %q, %v", s, err)
 	}
 }
 

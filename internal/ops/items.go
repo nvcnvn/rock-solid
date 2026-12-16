@@ -254,7 +254,8 @@ func pgSafety(st *Status) string {
 		return "Whether the data is safe is not known: some PG with a member down in the cluster map has its copies unknown."
 	case slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return st.unreadMember(p) != nil }):
 		p := st.PGs[slices.IndexFunc(st.PGs, func(p PGStatus) bool { return st.unreadMember(p) != nil })]
-		return fmt.Sprintf("Whether the data is safe is not known: PG %d.%d has a member up in the cluster map on %s, which this collector could not read.", p.Pool, p.PG, NodeName(st.unreadMember(p).Node))
+		m := st.unreadMember(p)
+		return fmt.Sprintf("Whether the data is safe is not known: PG %d.%d has a member up in the cluster map on disk %d, which %s did not report to this collector.", p.Pool, p.PG, m.Disk, NodeName(m.Node))
 	}
 	if i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return p.State == "peering" }); i >= 0 {
 		return fmt.Sprintf("Whether the data is safe is not known: PG %d.%d is peering, its copies not yet decided.", st.PGs[i].Pool, st.PGs[i].PG)
@@ -262,12 +263,13 @@ func pgSafety(st *Status) string {
 	return "Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps."
 }
 
-// unreadMember is a member of p up in the cluster map on a node this collector did not read, nil
-// for none: its copy counts clean only by the primary's last word, and a control plane without a
+// unreadMember is a member of p up in the cluster map on a disk its node's read report does not
+// name, nil for none: the node was not read, its disk's loop did not answer, or its store is not
+// running. Its copy counts clean only by the primary's last word, and a control plane without a
 // leader never marks it down.
 func (st *Status) unreadMember(p PGStatus) *PGMember {
 	for i, m := range p.Members {
-		if j := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == m.Node }); m.Mark == "up" && (j < 0 || !st.Nodes[j].Read) {
+		if j := slices.IndexFunc(st.Disks, func(d DiskStatus) bool { return d.Disk == m.Disk }); m.Mark == "up" && (j < 0 || st.Disks[j].Unreported) {
 			return &p.Members[i]
 		}
 	}

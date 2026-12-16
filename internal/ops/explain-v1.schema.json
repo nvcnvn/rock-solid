@@ -1534,6 +1534,9 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "not_reported_by_its_node": {
+                "type": "boolean"
+              },
               "oldest_recovery_read_age_us": {
                 "minimum": 0,
                 "type": "integer"
