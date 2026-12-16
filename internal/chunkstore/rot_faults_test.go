@@ -18,6 +18,7 @@ const (
 	invLostTruly         = "a block a member lists as lost has no good copy on another member"
 	invRotRepairedOrLost = "once the scrub has passed, no member maps a block on a bad block while another member holds it whole"
 	invFailsByDesign     = "a store fails only where recovery must: a block outside any record, in a bad region"
+	invLostListed        = "once the scrub has passed, each member lists lost a block every member maps on a bad block"
 )
 
 // rotScrubPeriod is the rot run's scrub_period, short enough that the scrub passes several times in a run.
@@ -34,8 +35,9 @@ type rotRun struct {
 	regions []rotRegion
 	// undesigned is the first store failure replaceFailed found that the design does not call for.
 	undesigned error
-	// unrepaired is repairedOrLost's answer once the run has settled and the scrub passed three times.
-	unrepaired error
+	// unrepaired and unlisted are repairedOrLost's and lostListed's answers once the run has settled
+	// and the scrub passed three times.
+	unrepaired, unlisted error
 	// slots runs on disks with chunk slots, the clients writing a whole chunk one write in 8.
 	slots bool
 }
@@ -92,6 +94,7 @@ func (rr *rotRun) attach(r *primaryRun) {
 	rr.r, r.rot = r, rr
 	r.c.inv.Register(invLostTruly, rr.lostTruly)
 	r.c.inv.Register(invFailsByDesign, func() error { return rr.undesigned })
+	r.c.inv.Register(invLostListed, func() error { return rr.unlisted })
 	r.c.inv.Register(invRotRepairedOrLost, func() error {
 		if r.ended {
 			return rr.repairedOrLost()
@@ -100,7 +103,8 @@ func (rr *rotRun) attach(r *primaryRun) {
 	})
 }
 
-// inject now and then makes a few blocks of a live extent on a random serving disk stay bad until written.
+// inject now and then makes a few blocks of a live extent on a random serving disk stay bad until
+// written, one time in 8 with the block bad on every other serving member too.
 func (rr *rotRun) inject() {
 	if rr == nil || len(rr.regions) >= maxRotRegions || !rr.rng.Chance(1, 250) {
 		return
@@ -124,6 +128,16 @@ func (rr *rotRun) inject() {
 	c.s.Node(uint32(n)).Disk(0).StickyBad(first, last, effect)
 	c.tape.Record(ch.Hash(), 0, n, "disk %d's block %d of %v at %s goes bad, LBAs %d to %d: %v", c.ids[n], b, ch, ver(e.Version), first, last, effect)
 	rr.regions = append(rr.regions, rotRegion{n, first, last})
+	if rr.rng.Chance(1, 8) {
+		for _, o := range rr.serving() {
+			if e, ok := c.reps[o].Store().Index().Lookup(testPool, ch, uint16(b)); o != n && ok && e.LBA != 0 {
+				at := e.BlockLBA(uint16(b))
+				c.s.Node(uint32(o)).Disk(0).StickyBad(at, at, effect)
+				c.tape.Record(ch.Hash(), 0, o, "disk %d's block %d of %v at %s goes bad too, LBA %d: %v", c.ids[o], b, ch, ver(e.Version), at, effect)
+				rr.regions = append(rr.regions, rotRegion{o, at, at})
+			}
+		}
+	}
 }
 
 // replaceFailed formats again, under a new log ID, the disk of each running node whose store
@@ -308,7 +322,31 @@ func (rr *rotRun) settle() {
 		c.step()
 	}
 	rr.r.settled()
-	rr.unrepaired = rr.repairedOrLost()
+	rr.unrepaired, rr.unlisted = rr.repairedOrLost(), rr.lostListed()
+}
+
+// lostListed checks, with every member serving, that each lists lost every block of its chunks
+// that every member maps on a bad block: its scrub asked each other member and heard only bad copies.
+func (rr *rotRun) lostListed() error {
+	c, ns := rr.r.c, rr.serving()
+	if len(ns) != len(rr.r.members()) {
+		return nil
+	}
+	for _, ch := range rr.r.chunks {
+		bad := make([][]uint16, len(ns))
+		for i, n := range ns {
+			bad[i] = rr.mappedBad(n, ch)
+		}
+		for i, n := range ns {
+			for _, b := range bad[i] {
+				everywhere := !slices.ContainsFunc(bad, func(bs []uint16) bool { return !slices.Contains(bs, b) })
+				if everywhere && !slices.ContainsFunc(c.reps[n].Store().Unrepaired(), func(u UnrepairedBlock) bool { return u.Chunk == ch && u.Block == b && u.Map == 0 }) {
+					return factsf(c.facts(ch, []uint64{0}, memberDisks(rr.r.members())...), "every member maps block %d of %v on a bad block, and disk %d does not list it lost", b, ch, c.ids[n])
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // runRot runs the primary-change run of seed with sticky bad regions, on disks with chunk slots if slots.

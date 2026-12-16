@@ -233,6 +233,18 @@ func (s *Store) baseReadable(r Request) (uint64, error) {
 	return 0, nil
 }
 
+// unmapped reports whether the store has a write or punch of block b of chunk c ordered and neither
+// mapped nor dropped: one in flight, or one a restart holds back for the next decision. Its map is
+// then not its last word on the block, so a bad copy there does not show it holds no good copy.
+func (s *Store) unmapped(pool core.PoolID, c core.ChunkID, b uint16) bool {
+	ci, ok := s.chunkOf[PoolChunk{pool, c}]
+	return ok && slices.ContainsFunc(s.chunks[ci].pending, func(oi int32) bool {
+		return slices.ContainsFunc(s.ops[oi].items, func(it item) bool {
+			return it.entry.Kind != disklog.EntryFreeze && b >= it.entry.First && int(b) < int(it.entry.First)+int(it.entry.Count)
+		})
+	})
+}
+
 // accepts reports whether a member's copy of f's block, which the member holds at version, is the
 // one f lost: one checksum the bad block's record header gives, or, with none, the same version.
 func (f *BaseFetch) accepts(ctx *core.Context, version uint64, buf core.IOBuf) bool {

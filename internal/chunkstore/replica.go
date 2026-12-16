@@ -187,12 +187,12 @@ type storeReq struct {
 	pg    core.PGID
 	chunk core.ChunkID
 	// version is the version a member's write or punch was handed, and recover marks a recovery
-	// write, whose version is the chunk's write before it, or a recovery read, base another member's base read; source is the disk a recovery write's
+	// write, whose version is the chunk's write before it, or a recovery read, base another member's base read of block, held once its store had a write of that block unmapped as it began; source is the disk a recovery write's
 	// image came from, and interval the interval it was ordered in.
-	version       uint64
-	recover, base bool
-	source        uint32
-	interval      uint32
+	version             uint64
+	recover, base, held bool
+	block               uint16
+	source, interval    uint32
 }
 
 // version is a client write or punch the primary took in interval at at and fans out at sentAt once its store orders it: the members that must hold it, those that do, and those whose latest send, numbered in sends, has neither a reply nor a PeerLost yet; done once its client is answered.
@@ -1311,7 +1311,7 @@ func (r *Replica) read(ctx *core.Context, ev *core.Event, rd *Read, out *Replica
 	if primary && r.settleFirst(ctx, ev, rd) {
 		return true
 	}
-	id := r.newReq(storeReq{kind: reqRead, peer: ev.Peer, msgID: rd.ID, pg: rd.PG.PG, chunk: rd.Chunk, base: base})
+	id := r.newReq(storeReq{kind: reqRead, peer: ev.Peer, msgID: rd.ID, pg: rd.PG.PG, chunk: rd.Chunk, base: base, block: uint16(rd.Off / core.BlockSize), held: base && r.st.unmapped(rd.PG.PG.Pool, rd.Chunk, uint16(rd.Off/core.BlockSize))})
 	r.st.Read(ctx, Request{ID: id, Pool: rd.PG.PG.Pool, Chunk: rd.Chunk, Off: rd.Off, Len: rd.Len, HasVer: rd.HasAt, Ver: rd.At, FrozenOnly: !primary && !base, Base: base, Gated: primary && !base}, &r.sout)
 	return false
 }
@@ -1636,7 +1636,7 @@ func (r *Replica) finished(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 		resp := Response{Kind: KindReadReply, Version: rp.Version}
 		r.urgeListed(q.pg, q.chunk, rp.Err)
 		switch {
-		case q.recover && errors.Is(rp.Err, disklog.ErrBadChecksum), q.base && (errors.Is(rp.Err, disklog.ErrBadChecksum) || errors.Is(rp.Err, core.DiskIO)):
+		case q.recover && errors.Is(rp.Err, disklog.ErrBadChecksum), q.base && (errors.Is(rp.Err, disklog.ErrBadChecksum) || errors.Is(rp.Err, core.DiskIO)) && !q.held && !r.st.unmapped(q.pg.Pool, q.chunk, q.block):
 			resp.Status, resp.Version = StatusUnfound, 0
 		case rp.Err != nil:
 			ref := r.refusal(q.pg)
