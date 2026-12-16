@@ -257,6 +257,18 @@ freshplan "a change to the toy simulator" 000000000000ab 2147483648 internal/sim
 freshplan "cmd/rock-solid's testdata" ffffffffffff00 2148532223 cmd/rock-solid cmd/rock-solid/testdata/operator/x.json
 freshplan "go.mod and internal/lease" 0123456789abff 2147977643 internal/lease go.mod internal/lease/lease.go
 freshplan "a design page" 0123456789abff "" "" docs/design/x.md
+# Each job starts the units of the packages the change touches or whose tests import one (internal/node's import
+# internal/fsclient), their own seeds before fresh ones, then the rest it reaches (none here).
+printf '%s\n' internal/fsclient/writeback.go >"$XDG_CACHE_HOME/changed"
+seeds=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r GITHUB_SHA=00000000000001 \
+	GITHUB_STEP_SUMMARY="$XDG_CACHE_HOME/summary" CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds)
+near=$(sed -n 's/^seeded packages whose units start first in their jobs: //p' "$XDG_CACHE_HOME/summary")
+got=$(jq -r '.[].units + "\n"' <<<"$seeds" | awk -v near=" $near " '
+	!NF { c = 0; next }
+	{ k = index(near, " " $1 " ") ? (NF == 5 ? 1 : 0) : 2; if (k < c) print "class", k, "after", c ":", $0; c = k; n[k]++ }
+	END { print n[0] + 0, n[1] + 0, n[2] + 0 }')
+[[ " $near " == *" internal/fsclient "* && " $near " == *" internal/node "* && $got != *after* && $got != "0 "* && $got != *" 0 "* ]] ||
+	{ echo "gate-branch-test: --seeds, a change to internal/fsclient: near \"$near\", order: $got" >&2; exit 1; }
 # --tests: the test jobs holding a package the change reaches, every one on a change reached() can't classify;
 # rest when scripts/raft-tests.sh, which its job runs, changes. --rest and the named jobs are go list's packages once.
 testplan() {

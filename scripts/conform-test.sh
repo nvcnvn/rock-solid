@@ -31,6 +31,7 @@ case $(cat trace_data.tla) in
 *crash*) echo "Exception in thread main"; exit 3 ;;
 *reject*) printf 'Error: Invariant LeaseSafe is violated.\n/\\ line = 2\n' ;;
 *nostep*) printf 'Error: Deadlock reached.\n/\\ line = 1\n' ;;
+*slow*) sleep 2; touch "$SURVIVED"; echo "Error: Invariant TraceIncomplete is violated." ;;
 *) echo "Error: Invariant TraceIncomplete is violated." ;;
 esac
 EOF
@@ -57,4 +58,22 @@ lease "fasterClock=nodata" 1 "^FAIL lease fasterClock: no data or no verdict on 
 lease "beforeBound=crash" 1 "^FAIL lease beforeBound: no data or no verdict on 1 seeds" \
 	"^lease-plant-beforeBound-0: NO VERDICT, no verdict: TLC exited 3"
 lease "noResumedEnd=crash" 1 "^FAIL lease noResumedEnd: no data or no verdict"
+# With FAIL_FAST, the gate's, a trace's failure ends the run at once, the checks still running too: here a slow trace's,
+# which would end after 2 s.
+mkdir "$d/fast"
+echo slow >"$d/fast/a-slow.trace"
+echo reject >"$d/fast/b-reject.trace"
+rc=0
+out=$(env PATH="$d/bin:$PATH" XDG_CACHE_HOME="$d/cache" SURVIVED="$d/survived" FAIL_FAST=1 JOBS=2 scripts/conform.sh "$d/fast"/*.trace 2>&1) || rc=$?
+sleep 3
+[ "$rc" != 0 ] && grep -q '^FAIL b-reject: invariant LeaseSafe broken by line 1 of 1' <<<"$out" && [ ! -e "$d/survived" ] ||
+	{ echo "conform-test: FAIL_FAST: exit $rc, $([ -e "$d/survived" ] && echo "the slow check ran on, ")output:"$'\n'"$out" >&2; failed=1; }
+# A failure expected excuses does not end the run.
+rc=0
+out=$(env PATH="$d/bin:$PATH" XDG_CACHE_HOME="$d/cache" SURVIVED="$d/survived" FAIL_FAST=1 JOBS=2 \
+	CONFORM_EXPECTED="b-reject: invariant LeaseSafe|#0, conform-test" scripts/conform.sh "$d/fast"/*.trace 2>&1) || rc=$?
+[ "$rc" = 0 ] && grep -q '^expected failure: b-reject' <<<"$out" && grep -q '^ok   a-slow' <<<"$out" ||
+	{ echo "conform-test: FAIL_FAST, an expected failure: exit $rc, output:"$'\n'"$out" >&2; failed=1; }
+# Plants ignore FAIL_FAST: their traces are meant to fail.
+FAIL_FAST=1 lease "slowerClock=reject" 0 "^lease slowerClock: caught"
 exit $failed

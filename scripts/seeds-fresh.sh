@@ -8,6 +8,8 @@
 # unit's seeds run, judged the same way, until 3 of them failed at MAIN or 25 minutes passed (FRESH_RERUN_SECS), so the
 # job stays inside gate.yml's 60-minute limit; passing there, or ending without
 # failing the test (a package or seed flag main lacks, a timeout, a build error), the change broke it.
+# A fresh seed scripts/seeds.sh already found main's tip passing (FRESH_MAIN) fails as a fixed seed's failure does;
+# one it found failing there too is judged from that replay's output, kept at MAIN, instead of replaying it again.
 # Exits 0 only when every failure was a fresh seed that fails on main too: any other FAIL line, a unit
 # with neither its ok line nor its fresh FAIL line (a lost runner, lines lost under xargs), or no failure
 # named (a build break), fails. Writes what it decided to GITHUB_STEP_SUMMARY. SWEEP_FLAGS adds flags to
@@ -23,7 +25,7 @@ fresh='FAIL [^ ]+ [^ ]+ over part [0-9]+/[0-9]+ of [0-9]+ fresh seeds from [0-9]
 fails=$(grep -oE 'FAIL [^ ]+ [^ ]+ over part [0-9]+/[0-9]+ of .*' "$log" || true)
 [ -n "$fails" ] || { say "seeds failed with no failing unit named: a build break or a lost runner fails the gate"; exit 1; }
 if grep -vxE "$fresh" <<<"$fails" >/dev/null; then
-	say "seeds the gate runs on every commit failed: the change fails them"
+	say "seeds the gate runs on every commit, or fresh ones main's tip passes, failed: the change fails them"
 	grep -vxE "$fresh" <<<"$fails" | tee -a "$summary"
 	exit 1
 fi
@@ -57,9 +59,15 @@ for ((i = 0; i < ${#queue[@]}; i++)); do
 	read -r _ pkg test _ _ part _ n _ _ _ first _ <<<"$line"
 	first=${first%:}
 	replay=${line#*: }
+	tagged=
+	[[ $replay != *", fails at main's tip too" ]] || tagged=1 replay=${replay%, fails at main\'s tip too}
 	seed=$(grep -oE -- '-seed [0-9]+' <<<"$replay" | cut -d' ' -f2)
 	rc=0
-	(cd "$main" && eval "$replay") </dev/null >"$tmp/out" 2>&1 || rc=$?
+	if [ -n "$tagged" ] && cp "$main/fresh-$test-$seed.log" "$tmp/out" 2>/dev/null; then
+		rc=1
+	else
+		(cd "$main" && eval "$replay") </dev/null >"$tmp/out" 2>&1 || rc=$?
+	fi
 	if [ "$rc" = 0 ]; then
 		say "$test seed $seed fails with the change and passes at main's tip ${tip:0:12}: the change broke it. Replay: $replay"
 		status=1

@@ -12,7 +12,10 @@
 # them, with r; count seeds from first, with both), in a process of its own, JOBS at a time in the order
 # given, so no process waits for another test's slowest part. A unit given a first seed and a count, a
 # gate's fresh seeds, does not stop the others when it fails, and its FAIL line says "fresh" and ends with
-# the replay command, for scripts/seeds-fresh.sh to judge.
+# the replay command, for scripts/seeds-fresh.sh to judge; with FRESH_MAIN, a checkout of main's tip, the seed
+# is replayed there at once, and a seed main's tip passes (or runs without failing the test) stops the run as
+# a fixed seed's failure does, so a gate fails within minutes of it; a seed main's tip fails too ends its FAIL line
+# with ", fails at main's tip too", that replay's output kept in FRESH_MAIN/fresh-<test>-<seed>.log for seeds-fresh.sh.
 # A failing seed prints its replay command and, for an ops test, its reduced case. Over the list (not
 # UNITS) the run stops at the first failing test, or with KEEP_GOING=1 runs every test and fails at
 # the end.
@@ -141,12 +144,16 @@ if [ -n "${UNITS:-}" ]; then
 	for pkg in $(awk '{ print $1 }' <<<"$UNITS" | sort -u); do
 		go test -c -o "$tmp/${pkg//\//_}.test" "./$pkg"
 	done
-	# unit PKG TEST PART [RANGE | FIRST COUNT]: one unit, exiting 255 on a failure so xargs starts no other, 1 for
-	# a fresh unit's.
+	# unit PKG TEST PART [RANGE | FIRST COUNT]: one unit, ending every unit on a failure (stop), but exiting 1 for a
+	# fresh unit's that main's tip fails too or that no FRESH_MAIN judged.
+	stop() {
+		kill -- -"$PPID" 2>/dev/null
+		exit 255
+	}
 	unit() {
-		local n first= fresh= replay out=$tmp/${1//\//_}.$2.${3/\//of}.${4:-0} began=$SECONDS
+		local n first= fresh= replay rc tag= out=$tmp/${1//\//_}.$2.${3/\//of}.${4:-0} began=$SECONDS
 		n=$(awk -v p="$1" -v t="$2" '$1 == p && $2 == t { print $3 }' <<<"$tests")
-		[ -n "$n" ] || { echo "FAIL $1 $2: not in seeds.sh's list" >&2; exit 255; }
+		[ -n "$n" ] || { echo "FAIL $1 $2: not in seeds.sh's list" >&2; stop; }
 		if [ -n "${5:-}" ]; then
 			first=$4 n=$5 fresh=" fresh"
 		elif [ -n "${4:-}" ]; then
@@ -156,16 +163,29 @@ if [ -n "${UNITS:-}" ]; then
 			${first:+-seeds.first "$first"} -seeds.shard "$3" >"$out" 2>&1) || grep -q "no tests to run" "$out"; then
 			cat "$out"
 			replay=$(grep -o -m1 'replay: go test .*' "$out" | cut -c9- || true)
-			echo "FAIL $1 $2 over part $3 of $n$fresh seeds${first:+ from $first}${fresh:+${replay:+: $replay}}" >&2
-			[ -n "$fresh" ] && exit 1
-			exit 255
+			if [ -n "$fresh" ] && [ -n "$replay" ] && [ -n "${FRESH_MAIN:-}" ]; then
+				rc=0
+				(cd "$FRESH_MAIN" && eval "$replay") </dev/null >"$out.main" 2>&1 || rc=$?
+				if [ "$rc" = 0 ] || ! grep -qF -- "--- FAIL: $2" "$out.main"; then
+					echo "FAIL $1 $2 over part $3 of $n fresh seeds from $first, a seed main's tip passes: $replay" >&2
+					stop
+				fi
+				cp "$out.main" "$FRESH_MAIN/fresh-$2-$(grep -oE -- '-seed [0-9]+' <<<"$replay" | cut -d' ' -f2).log"
+				tag=", fails at main's tip too"
+			fi
+			echo "FAIL $1 $2 over part $3 of $n$fresh seeds${first:+ from $first}${fresh:+${replay:+: $replay}}$tag" >&2
+			[ -n "$fresh" ] && [ -n "$replay" ] && exit 1
+			stop
 		fi
 		echo "ok $1 $2: part $3 of $n$fresh seeds${first:+ from $first} in $((SECONDS - began)) s"
 	}
-	export -f unit
+	export -f unit stop
 	export tmp tests
 	start=$SECONDS
-	grep . <<<"$UNITS" | xargs -L 1 -P "$jobs" "$BASH" -c 'unit "$@"' unit
+	# xargs in a process group of its own (set -m), which stop ends: xargs waits for the running units at a 255
+	# (BSD) or leaves them running (GNU), either way minutes after the verdict.
+	set -m
+	xargs -L 1 -P "$jobs" "$BASH" -c 'unit "$@"' unit < <(grep . <<<"$UNITS")
 	echo "$(grep -c . <<<"$UNITS") units in $((SECONDS - start)) s"
 	exit 0
 fi
