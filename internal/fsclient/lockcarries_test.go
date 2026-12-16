@@ -421,3 +421,29 @@ func TestALostReleaseLeavesNoFragmentBetweenTheNextHoldersAppends(t *testing.T) 
 		t.Fatalf("the log reads %q, want the next holders' appends with no lost bytes between them", got)
 	}
 }
+
+// A release whose commit failed shows the committed size from then on, as file-frontend.md's
+// "Errors after acknowledgment" decides for a let-go loss: the kernel is told to drop the
+// attributes that showed the lost append, and a GETATTR answers the size the store holds.
+//  1. A process appends four bytes under the whole-file lock; the kernel holds the size 4.
+//  2. Its unlock's commit Txn fails, and the lock lets go all the same.
+//  3. The node answers the file's size.
+func TestALostReleaseShowsTheCommittedSize(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("aaaa"), Flags: openAppend}))
+	h.held = true
+	u := h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	h.held, h.replies = false, h.replies[:0]
+	h.m.TxnDone(&h.ctx, h.sent[0].Token, nil, &core.PoolExhaustedError{Requested: 246}, &h.out)
+	h.sent = nil
+	h.serve()
+	h.ok(u)
+	if !h.invalidated(ino) {
+		t.Fatal("the kernel keeps the attributes showing the lost append's size")
+	}
+	if got := h.getattrSize(ino); got != 0 {
+		t.Fatalf("the file shows size %d after its append was lost, want the committed 0", got)
+	}
+}
