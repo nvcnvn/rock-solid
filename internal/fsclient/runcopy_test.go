@@ -89,9 +89,10 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsCopying(t *testing.T) {
 // page the kernel cached before the READ after it failed, with no error (issue #30), 7 read a copy
 // a crash lost from the buffer back as zeros through its adopted handle, 59 through a handle the
 // mount's new session fenced while the read flushed it (issue #25), 987 resends a refused chunk
-// write at a resume under the lease the node has not ended yet (issue #43).
+// write at a resume under the lease the node has not ended yet (issue #43), 1560 leaves a flush the
+// pool refused unsent once its daemon idles past its lease (issue #232).
 func TestTheMountsAdoptionRunKeepsItsInvariantsCopyingOnTheirFoundSeeds(t *testing.T) {
-	runFound(t, []uint64{3, 7, 59, 987}, func(seed uint64) *fsRun {
+	runFound(t, []uint64{3, 7, 59, 987, 1560}, func(seed uint64) *fsRun {
 		r := newFSRun(t, seed, plants{})
 		r.adopting, r.writeBack = true, true
 		r.copies()
