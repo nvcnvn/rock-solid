@@ -318,7 +318,8 @@ func TestASingleVoterControlPlaneAnswersOverTCPAndSurvivesAKill(t *testing.T) {
 }
 
 // -format makes a file that is not there, and makes again one whose superblock blocks both read
-// as zeros, as a format cut short leaves it; a file holding a superblock in either block is
+// as zeros, as a format cut short leaves it, so no earlier data under them is left for a NoTrim
+// format's recovery to read as damaged segment headers; a file holding a superblock in either block is
 // opened as it is, and one with any other byte in either block is refused and left as it was, as
 // is a device, here a link to /dev/zero, though it reads as zeros.
 func TestCtlFormatRefusesOtherData(t *testing.T) {
@@ -348,6 +349,7 @@ func TestCtlFormatRefusesOtherData(t *testing.T) {
 		{"absent", -1, 0, nil, format},
 		{"zeros", size, 0, nil, format},
 		{"short zeros", size / 4, 0, nil, format},
+		{"old segments", size, int64(g.LBA(1, 0)) * core.BlockSize, []byte{1}, format},
 		{"log", size, 0, sb, open},
 		{"log copy", size, copyAt, sb, open},
 		{"data", size, 7, []byte{1}, refuse},
@@ -383,14 +385,15 @@ func TestCtlFormatRefusesOtherData(t *testing.T) {
 		case c.want == refuse && (err == nil || held || st.Size() != c.bytes):
 			t.Fatalf("%s: -format gave %v, held %v and left a file of %d bytes", c.name, err, held, st.Size())
 		}
-		if c.want != format {
-			b := make([]byte, len(c.data))
-			f, _ := os.Open(path)
-			_, _ = f.ReadAt(b, c.at)
-			_ = f.Close()
-			if !bytes.Equal(b, c.data) {
-				t.Fatalf("%s: -format changed the file", c.name)
-			}
+		b := make([]byte, len(c.data))
+		f, _ := os.Open(path)
+		_, _ = f.ReadAt(b, c.at)
+		_ = f.Close()
+		switch {
+		case c.want != format && !bytes.Equal(b, c.data):
+			t.Fatalf("%s: -format changed the file", c.name)
+		case c.want == format && slices.ContainsFunc(b, func(x byte) bool { return x != 0 }):
+			t.Fatalf("%s: -format left the old data", c.name)
 		}
 	}
 	device := filepath.Join(dir, "ctl-format-device")
