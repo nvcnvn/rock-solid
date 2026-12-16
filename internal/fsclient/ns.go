@@ -103,7 +103,7 @@ func (m *Machine) create(o *op, out *Output) {
 			m.fail(o, EACCES, out)
 			return
 		}
-		if o.req.Flags&oTrunc != 0 && shown(n).Size > 0 {
+		if a := shown(n); o.req.Flags&oTrunc != 0 && (a.Size > 0 || o.req.UID != 0 && privsKept(o, a.Mode, a.GID) != a.Mode) {
 			// The CREATE's replay key records its create's failed check, with which the
 			// truncate's Txn under it would be answered.
 			o.trunc, o.step, o.fs.Req = true, 0, nil
@@ -334,6 +334,40 @@ func (m *Machine) unlink(o *op, out *Output) {
 	}
 }
 
+const (
+	modeSetuid    = 0o4000
+	modeGroupExec = 0o010
+)
+
+// killsPrivs reports whether o drops a regular file's setuid and setgid bits as Linux does on a
+// change to its contents by a caller without CAP_FSETID, which the kernel sends as a SETATTR
+// that keeps a setgid bit the caller's groups should drop: any SETATTR of nothing, and under
+// default_permissions any but one of times from a caller neither root nor the owner. An O_TRUNC
+// CREATE that opens a file another node made drops them itself, unless from root.
+func killsPrivs(o *op, a *meta.Attr) bool {
+	v := o.req.Setattr.Valid
+	switch {
+	case a.Mode&meta.ModeType != meta.ModeFile:
+		return false
+	case o.trunc:
+		return o.req.UID != 0
+	case v&^(fuseproto.AttrFh|fuseproto.AttrLockOwner) == 0:
+		return true
+	}
+	return v&(fuseproto.AttrMode|fuseproto.AttrUID|fuseproto.AttrGID|fuseproto.AttrSize) != 0 &&
+		o.req.UID != 0 && uint64(o.req.UID) != a.UID
+}
+
+// privsKept is a file's mode less the bits a change to its contents drops: setuid, and setgid when
+// the file is group-executable or o's caller is outside its group gid.
+func privsKept(o *op, mode, gid uint64) uint64 {
+	mode &^= modeSetuid
+	if mode&modeGroupExec != 0 || uint64(o.req.GID) != gid && !slices.Contains(o.creds.Groups, uint32(gid)) {
+		mode &^= modeSetgid
+	}
+	return mode
+}
+
 func setTime(t uint64, ns uint32) int64 { return int64(t)*1e9 + int64(ns) }
 
 // setattr serves SETATTR of mode, owner, times and size. A larger size is EFBIG past the largest
@@ -398,6 +432,11 @@ func (m *Machine) setattr(o *op, out *Output) {
 		b, f := a, o.fields[:0]
 		if s.Valid&fuseproto.AttrMode != 0 {
 			b.Mode = a.Mode&meta.ModeType | uint64(s.Mode)&^meta.ModeType
+		}
+		if killsPrivs(o, &a) {
+			b.Mode = privsKept(o, b.Mode, a.GID)
+		}
+		if s.Valid&fuseproto.AttrMode != 0 || b.Mode != a.Mode {
 			f = append(f, meta.Field{Off: meta.AttrMode, V: b.Mode})
 		}
 		if s.Valid&fuseproto.AttrUID != 0 {
