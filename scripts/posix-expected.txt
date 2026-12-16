@@ -6,7 +6,7 @@ rock-solid xfstests:generic/004 not run: O_TMPFILE is not supported
 rock-solid xfstests:generic/008 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
 rock-solid xfstests:generic/009 not run: xfs_io fzero failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/012 not run: xfs_io fiemap failed (old kernel/wrong fs?)
-rock-solid xfstests:generic/014 #209: st_blocks counts a sparse file's holes (not run: sparse files do not work as expected)
+rock-solid xfstests:generic/014 #209: st_blocks counts a written 4 MiB chunk whole (not run: sparse files do not work as expected)
 rock-solid xfstests:generic/015 not run: Filesystem fuse not supported in _scratch_mkfs_sized
 rock-solid xfstests:generic/016 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/018 not run: defragmentation not supported for fstype "fuse"
@@ -61,8 +61,8 @@ rock-solid xfstests:generic/118 not run: Reflink not supported by test filesyste
 rock-solid xfstests:generic/119 not run: Reflink not supported by test filesystem type: fuse
 rock-solid xfstests:generic/121 not run: Dedupe not supported by test filesystem type: fuse
 rock-solid xfstests:generic/122 not run: Dedupe not supported by test filesystem type: fuse
-rock-solid xfstests:generic/129 #209: st_blocks counts a sparse file's holes (not run: sparse files do not work as expected)
-rock-solid xfstests:generic/130 #209: st_blocks counts a sparse file's holes (not run: sparse files do not work as expected)
+rock-solid xfstests:generic/129 #209: st_blocks counts a written 4 MiB chunk whole (not run: sparse files do not work as expected)
+rock-solid xfstests:generic/130 #209: st_blocks counts a written 4 MiB chunk whole (not run: sparse files do not work as expected)
 rock-solid xfstests:generic/134 not run: Reflink not supported by test filesystem type: fuse
 rock-solid xfstests:generic/136 not run: Dedupe not supported by test filesystem type: fuse
 rock-solid xfstests:generic/138 not run: Reflink not supported by test filesystem type: fuse
@@ -134,7 +134,7 @@ rock-solid xfstests:generic/229 not run: Reflink not supported by scratch filesy
 rock-solid xfstests:generic/230 not run: Quota user tools not installed
 rock-solid xfstests:generic/235 not run: Quota user tools not installed
 rock-solid xfstests:generic/238 not run: Reflink not supported by scratch filesystem type: fuse
-rock-solid xfstests:generic/240 #209: st_blocks counts a sparse file's holes (not run: sparse files do not work as expected)
+rock-solid xfstests:generic/240 #209: st_blocks counts a written 4 MiB chunk whole (not run: sparse files do not work as expected)
 rock-solid xfstests:generic/244 not run: Quota user tools not installed
 rock-solid xfstests:generic/250 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/252 not run: require rock-solid:3 to be valid block disk

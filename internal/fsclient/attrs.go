@@ -631,7 +631,8 @@ func fuseAttr(ino uint64, a *meta.Attr) fuseproto.Attr {
 	case device(a.Mode):
 		f.Size, f.Blocks, f.Rdev = 0, 0, uint32(a.Size)
 	case a.Mode&meta.ModeType == meta.ModeFile:
-		f.Blocks = (min(a.Size, a.AllocEnd*core.ChunkSize) + 511) / 512
+		end := min(a.Size, a.AllocEnd*core.ChunkSize)
+		f.Blocks = (end - (min(a.HoleHi*core.ChunkSize, end) - min(a.HoleLo*core.ChunkSize, end)) + 511) / 512
 	}
 	f.Atime, f.AtimeNsec = split(a.Atime)
 	f.Mtime, f.MtimeNsec = split(a.Mtime)
