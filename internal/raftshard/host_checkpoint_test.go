@@ -496,8 +496,9 @@ func TestAFullRewriteWaitsForTheShardToTakeEveryDurableRound(t *testing.T) {
 }
 
 // A full rewrite holding more than the pool has free goes out a few blobs at a time as buffers
-// free, a compaction waiting until it read the entries, and a shard after it in the host still
-// gets its own rewrite: both floors move on, and a restart recovers every entry and hard state.
+// free, a compaction waiting until it read the entries, which a later Compact(0) of a step
+// checkpoint leaves as it is, and a shard after it in the host still gets its own rewrite: both
+// floors move on, and a restart recovers every entry and hard state.
 func TestAFullRewriteLargerThanThePoolGoesOutAsBuffersFree(t *testing.T) {
 	r := newRig(t)
 	stuck, idle := NewStorage(), NewStorage()
@@ -524,6 +525,9 @@ func TestAFullRewriteLargerThanThePoolGoesOutAsBuffersFree(t *testing.T) {
 	}
 	r.absorb()
 	if err := r.host.Compact(6, 2, raftpb.ConfState{Voters: []uint64{2}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.host.Compact(6, 0, raftpb.ConfState{}); err != nil {
 		t.Fatal(err)
 	}
 	if b := stuck.Base().Index; b != 0 {
