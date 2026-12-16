@@ -878,6 +878,25 @@ func TestStatusNamesUnfoundAndUndecidedPGs(t *testing.T) {
 	}
 }
 
+// Regression (seeds 0 and 1 of TestStatusTellsTheTruthAcrossFaults): no voter leads, so none
+// marks node 1's disk down once node 1 stops, and the collector cannot read node 1. The PGs whose
+// primary is on its disk are unknown; the others' primaries still count node 1's copies clean.
+// Whether the data is safe is not known.
+func TestStatusSaysNothingSafeOfAPGWithAMemberUnread(t *testing.T) {
+	c := newCluster(3)
+	for _, f := range c.facts[:3] {
+		f.Leader, f.Replicas[0].Leader, f.Replicas[0].Lease = nil, 0, false
+	}
+	c.unread = append(c.unread, 1)
+	st := c.status()
+	if !slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return !p.Known }) || !slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return p.Known }) {
+		t.Fatalf("the shape needs PGs known and unknown: %+v", st.PGs)
+	}
+	if !strings.Contains(st.Summary, "Whether the data is safe is not known: PG 1.0 has a member up in the cluster map on node-1, which this collector could not read.") {
+		t.Errorf("status with node 1 unread and up in the map, no leader to mark it down, says %q", st.Summary)
+	}
+}
+
 // explain pg names the chunks the last decision left unfound, at the version it kept, while the PG peers again.
 func TestExplainPGNamesUnfoundWhilePeering(t *testing.T) {
 	c, pg := peeringAfterUnfound()

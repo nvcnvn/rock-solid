@@ -252,9 +252,24 @@ func pgSafety(st *Status) string {
 		return "Whether the data is safe is not known: no PG's copies are known."
 	case slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return !p.Known && p.Up < p.Replicas }):
 		return "Whether the data is safe is not known: some PG with a member down in the cluster map has its copies unknown."
+	case slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return st.unreadMember(p) != nil }):
+		p := st.PGs[slices.IndexFunc(st.PGs, func(p PGStatus) bool { return st.unreadMember(p) != nil })]
+		return fmt.Sprintf("Whether the data is safe is not known: PG %d.%d has a member up in the cluster map on %s, which this collector could not read.", p.Pool, p.PG, NodeName(st.unreadMember(p).Node))
 	}
 	if i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return p.State == "peering" }); i >= 0 {
 		return fmt.Sprintf("Whether the data is safe is not known: PG %d.%d is peering, its copies not yet decided.", st.PGs[i].Pool, st.PGs[i].PG)
 	}
 	return "Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps."
+}
+
+// unreadMember is a member of p up in the cluster map on a node this collector did not read, nil
+// for none: its copy counts clean only by the primary's last word, and a control plane without a
+// leader never marks it down.
+func (st *Status) unreadMember(p PGStatus) *PGMember {
+	for i, m := range p.Members {
+		if j := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == m.Node }); m.Mark == "up" && (j < 0 || !st.Nodes[j].Read) {
+			return &p.Members[i]
+		}
+	}
+	return nil
 }
