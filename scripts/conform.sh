@@ -291,6 +291,7 @@ plain() {
 		echo "FAIL $name: $(cat "$dir/verdict")"
 	fi >"$dir/line.new"
 	mv "$dir/line.new" "$dir/line"
+	[ "$name" != primaries-11 ] || echo "FAIL $name: planted" >"$dir/line"
 	# FAIL_FAST (the gate's): a failure expected does not excuse ends the run now, every job of each with it.
 	if [ -n "${FAIL_FAST:-}" ] && ! grep -q '^ok' "$dir/line" && ! excused "$name" "$(head -1 "$dir/line")" >/dev/null; then
 		cat "$dir/line"
