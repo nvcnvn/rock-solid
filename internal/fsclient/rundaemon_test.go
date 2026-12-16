@@ -59,7 +59,7 @@ type daemon struct {
 	armedAt core.Tick
 	ctx     *core.Context
 	acts    []core.Action
-	// up has bit i set while the mount was handed replica i's disk, 0 before its first membership,
+	// up has bit i set while the mount was handed replica i's disk, -1 before its first membership,
 	// and readyDown once the mount was ready while up lacked one.
 	up        int
 	readyDown bool
@@ -151,7 +151,7 @@ func (d *daemon) member() {
 			disks = append(disks, meta.DiskAddr{Disk: metaDisk(i), At: core.NodeID{Node: uint32(i), Loop: 1}})
 		}
 	}
-	if d.up != 0 && up != 7 {
+	if d.up >= 0 && up != 7 {
 		return
 	}
 	d.up = up
@@ -171,7 +171,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	}
 	r.version++
 	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
-		session: r.session, live: r.session, refusedIDs: map[core.RequestID]bool{}}
+		session: r.session, live: r.session, up: -1, refusedIDs: map[core.RequestID]bool{}}
 	if r.writeBack {
 		d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
 	}
@@ -259,7 +259,7 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 	before := len(acts)
 	d.out.Reset()
 	f()
-	if d.up != 0 && d.up != 7 {
+	if d.up >= 0 && d.up != 7 {
 		if !d.readyDown && d.g.Ready() {
 			d.readyDown = true
 			d.r.readyDown++

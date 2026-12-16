@@ -57,3 +57,28 @@ func TestOneRouterOutputHandsOutAReadsAnswerAndATxns(t *testing.T) {
 		t.Fatalf("the UNLINK went on to nothing: %d reads and Txns in flight, %d before", after, before)
 	}
 }
+
+// A daemon started while every replica's node is down is handed a membership that names no
+// replica's loop, as a control plane leaves out nodes down past node_down_after; once they are all
+// up again it is handed the whole membership, so a Read it sends to a replica, as to the new owner
+// that asks it to re-register, goes to the replica's loop rather than the node's loop 0, which
+// never answers.
+func TestADaemonStartedWithEveryReplicaDownLearnsTheirLoopsOnceTheyAreUp(t *testing.T) {
+	r := newFSRun(t, 1, plants{})
+	for i := range uint32(3) {
+		r.s.CrashRandom(i)
+	}
+	r.s.CrashRandom(firstClient)
+	r.s.Restart(firstClient)
+	for i := range uint32(3) {
+		r.s.Restart(i)
+	}
+	d := r.ds[0]
+	d.n.Call(d.loop, func(ctx *core.Context, acts []core.Action) []core.Action { return d.pass(ctx, acts, func() {}) })
+	for i := range 3 {
+		at := core.NodeID{Node: uint32(i), Loop: 1}
+		if !slices.ContainsFunc(d.g.disks, func(a meta.DiskAddr) bool { return a.Disk == metaDisk(i) && a.At == at }) {
+			t.Errorf("replica %d is up, but the daemon's membership names no loop of its node: %+v", i, d.g.disks)
+		}
+	}
+}
