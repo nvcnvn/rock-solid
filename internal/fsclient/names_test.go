@@ -3,6 +3,7 @@ package fsclient
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -250,5 +251,86 @@ func TestReaddirplusListsEveryNameAcrossCalls(t *testing.T) {
 	}
 	if len(names) != 0 {
 		t.Fatalf("never listed %v", names)
+	}
+}
+
+// A seekdir to a telldir cookie past the first scan's entries reads on from there, as generic/676
+// does in a directory of 4,000 names (#206).
+func TestReaddirplusAfterASeekPastAScanReadsOnFromTheCookie(t *testing.T) {
+	h := newMount(t, Config{})
+	for i := range readdirLimit + 100 {
+		h.create(meta.RootInode, fmt.Sprintf("f%04d", i))
+	}
+	fh, _ := fuseproto.DecodeOpen(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpendir, NodeID: meta.RootInode})))
+	read := func(off uint64) (names []string, offs []uint64) {
+		b := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpReaddirplus, NodeID: meta.RootInode, Fh: fh.Fh, Offset: off, Size: 4096}))
+		for len(b) > 0 {
+			nl := binary.LittleEndian.Uint32(b[128+16:])
+			names, offs = append(names, string(b[128+24:128+24+nl])), append(offs, binary.LittleEndian.Uint64(b[128+8:]))
+			b = b[fuseproto.DirentPlusSize(int(nl)):]
+		}
+		return names, offs
+	}
+	var all []string
+	var cookies []uint64
+	for off := uint64(0); ; {
+		names, offs := read(off)
+		if len(names) == 0 {
+			break
+		}
+		all, cookies, off = append(all, names...), append(cookies, offs...), offs[len(offs)-1]
+	}
+	if len(all) != readdirLimit+102 {
+		t.Fatalf("listed %d names, want %d", len(all), readdirLimit+102)
+	}
+	for _, i := range []int{readdirLimit + 50, 40, readdirLimit + 90} {
+		if names, _ := read(cookies[i]); len(names) == 0 || names[0] != all[i+1] {
+			t.Fatalf("after a seek to entry %d's cookie read %.3q, want %q first", i, names, all[i+1])
+		}
+	}
+}
+
+// A READDIRPLUS that lists nothing past a seek leaves the handle where its last listed name is, so a
+// read on from there lists nothing again: seekdir to the last entry's telldir cookie, readdir NULL,
+// readdir again (glibc calls getdents again at the same offset); and a read past the end after a
+// seek past one scan. Both listed names a second time.
+func TestReaddirplusAtTheEndAfterASeekListsNoNameAgain(t *testing.T) {
+	for _, n := range []int{40, readdirLimit + 10} {
+		h := newMount(t, Config{})
+		for i := range n {
+			h.create(meta.RootInode, fmt.Sprintf("f%05d", i))
+		}
+		fh, _ := fuseproto.DecodeOpen(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpendir, NodeID: meta.RootInode})))
+		read := func(off uint64) int {
+			b := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpReaddirplus, NodeID: meta.RootInode, Fh: fh.Fh, Offset: off, Size: 4096}))
+			names := 0
+			for ; len(b) > 0; names++ {
+				b = b[fuseproto.DirentPlusSize(int(binary.LittleEndian.Uint32(b[128+16:]))):]
+			}
+			return names
+		}
+		end := uint64(n + 2)
+		if got := read(end); got != 0 {
+			t.Fatalf("%d names: a fresh handle's read at the end listed %d", n, got)
+		}
+		if got := read(end + 1); got != 0 {
+			t.Errorf("%d names: a read past the end after one at the end listed %d", n, got)
+		}
+		read(0)
+		for try := range 2 {
+			if got := read(end); got != 0 {
+				t.Errorf("%d names: read %d at the end after a read at 0 listed %d", n, try+1, got)
+			}
+		}
+	}
+}
+
+// lseek(dir, LLONG_MAX) then getdents reads nothing, as on Linux file systems.
+func TestReaddirplusAtLLONGMAXListsNothing(t *testing.T) {
+	h := newMount(t, Config{})
+	h.create(meta.RootInode, "a")
+	fh, _ := fuseproto.DecodeOpen(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpendir, NodeID: meta.RootInode})))
+	if b := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpReaddirplus, NodeID: meta.RootInode, Fh: fh.Fh, Offset: 1<<63 - 1, Size: 4096})); len(b) != 0 {
+		t.Fatalf("listed %d bytes of names", len(b))
 	}
 }

@@ -409,7 +409,6 @@ rock-solid xfstests:generic/669 not run: Reflink not supported by scratch filesy
 rock-solid xfstests:generic/673 not run: Reflink not supported by scratch filesystem type: fuse
 rock-solid xfstests:generic/674 not run: Dedupe not supported by scratch filesystem type: fuse
 rock-solid xfstests:generic/675 not run: Reflink not supported by scratch filesystem type: fuse
-rock-solid xfstests:generic/676 #206: a directory read after seekdir ends early
 rock-solid xfstests:generic/677 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/679 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/681 not run: Quota user tools not installed
