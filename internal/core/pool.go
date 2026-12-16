@@ -268,7 +268,10 @@ func (p *Pool) Used() int { return p.used - p.reserveUsed }
 
 // Available is the bytes outside the reserve not handed out, so Used and Available add up to what
 // Alloc can ever hand out.
-func (p *Pool) Available() int { return (len(p.blocks)-p.reserved)*BlockSize - p.Used() }
+func (p *Pool) Available() int { return p.Size() - p.Used() }
+
+// Size is the bytes outside the reserve.
+func (p *Pool) Size() int { return (len(p.blocks) - p.reserved) * BlockSize }
 
 // Live is the buffers outstanding.
 func (p *Pool) Live() int { return p.live }
