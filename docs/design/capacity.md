@@ -51,7 +51,8 @@ Capacity has no TLA+ model; the Go tests named here check each class (no spec ch
 | A control-plane failover: copy times lost | `Stuck` can show up to `stuck_after` late | None for the failover; `TestStuck` covers the `stuck_after` timer |
 | Copying stops: a full disk, the grants' room, a stopped PG | `Stuck`, `Blocked` with its candidates | `TestStuck`, `TestMaintenanceIsNotStuckButDownIs`, `TestStaleIntervalReports` |
 | A refill or move under way while data grows | `CannotReprotect` keeps its last value while copies run | `TestCannotReprotectHoldsWhileARefillRuns`, `TestCannotReprotectRisesOnANewLeaderWhileADiskIsDown` |
-| Several nodes fill one volume at once | Each checks the last sum plus its own writes; overshoot of one cache period | `TestAVolumeFilledFromTwoNodesOvershootsByAtMostOneCachePeriod`, `TestAFirstWriteToAVolumeAnotherNodeFilledIsRefused` |
+| Several nodes fill one volume at once | Each checks the last sum plus its own writes; overshoot of one cache period | `TestAVolumeFilledFromTwoNodesOvershootsByAtMostOneCachePeriod`, `TestAFirstWriteToAVolumeAnotherNodeFilledIsRefused`, `TestTheMountsSizedRunKeepsItsInvariants` |
+| A volume grown while mounted, its daemons crashing and fenced | Each start and each sum reads the record; a sum never lowers the size | `TestAMountTakesItsVolumesNewSize`, `TestTheMountsSizedRunKeepsItsInvariants` |
 | The volume's sum cannot be read | `statfs` answers from the last sum, `EIO` before any; a first write waits for it | `TestAFirstWriteWhoseSumFailsAnswersEIO` |
 
 ## Figures

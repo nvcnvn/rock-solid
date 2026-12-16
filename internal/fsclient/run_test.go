@@ -280,6 +280,7 @@ type fsRun struct {
 	// mix runs the mixed clients' profiles, whose state it holds.
 	mix *mixRun
 	adoptRun
+	sizeRun
 }
 
 // runFile is a name of the root directory: its inode and the handle writing it.
@@ -328,11 +329,11 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun { return newFSRunJitte
 
 // newFSRunJitter is newFSRun with each message's delay drawn up to jitter past the network's least.
 func newFSRunJitter(t testing.TB, seed uint64, p plants, jitter core.Tick) *fsRun {
-	return newFSRunOn(t, seed, p, jitter, drawKernel)
+	return newFSRunOn(t, seed, p, jitter, drawKernel, 0)
 }
 
-// newFSRunOn is newFSRunJitter with the mounts' kernel and adversary drawn by draw.
-func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func(seed uint64) (sim.Kernel, *core.Rand)) *fsRun {
+// newFSRunOn is newFSRunJitter with the mounts' kernel and adversary drawn by draw, over a volume of size bytes, 0 for none.
+func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func(seed uint64) (sim.Kernel, *core.Rand), size uint64) *fsRun {
 	set := sim.DefaultSettings()
 	set.NetJitter = jitter
 	set.PoolBytes = 64 << 20
@@ -340,7 +341,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	set.SlewClocks()
 	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]map[uint64]bool{},
 		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, names: map[uint64]string{}, freedReads: map[int]bool{}, droppedReads: map[int]bool{},
-		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}}
+		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}, sizeRun: sizeRun{sizing: size != 0, volSize: size}}
 	r.files = [2]runFile{{name: "a"}, {name: "b"}}
 	r.ds = make([]*daemon, 2)
 	r.kernel, r.adversary = draw(seed)
@@ -457,6 +458,7 @@ func (r *fsRun) run() (err error) {
 			r.s.Take(cs[r.rng.Below(uint64(len(cs)))])
 		}
 		r.tend()
+		r.sized()
 		if steps%2000 == 1999 {
 			if err := r.inv.Check(); err != nil {
 				return err

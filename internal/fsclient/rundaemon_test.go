@@ -170,7 +170,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 		r.next = r.session + 1
 	}
 	r.version++
-	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
+	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Volume: vol, Pool: r.pool(), Size: r.volSize, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
 		session: r.session, live: r.session, up: -1, refusedIDs: map[core.RequestID]bool{}}
 	if r.writeBack {
 		d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
@@ -244,7 +244,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 			if err != nil {
 				panic(err)
 			}
-			d.root.Txn.Ops = append(d.root.Txn.Ops, meta.Put(rec, meta.AppendVolume(nil, &meta.Volume{Pool: 1})))
+			d.root.Txn.Ops = append(d.root.Txn.Ops, meta.Put(rec, meta.AppendVolume(nil, &meta.Volume{Pool: 1, Size: r.volSize})))
 			d.sendRoot()
 		})
 	})
@@ -551,6 +551,7 @@ func (d *daemon) routedRoot() {
 	d.acts = append(d.acts, d.rout.Actions...)
 	for _, a := range d.rout.Answers {
 		switch {
+		case d.r.resizeAnswered(d, a):
 		case a.Token != d.rootTok:
 		case errResend(a.Err):
 			d.sendRoot()
@@ -807,7 +808,7 @@ func (d *daemon) answer(ev *core.Event, tok uint64) {
 		}
 		return
 	}
-	if ev.Kind != core.EvNetRecv || kind != meta.KindReadAnswer || !sent || meta.DecodeReadAnswer(d.ctx.Pool, &ev.Msg, &d.ans) != nil || d.ans.Err == nil {
+	if ev.Kind != core.EvNetRecv || kind != meta.KindReadAnswer || !sent || h.record || meta.DecodeReadAnswer(d.ctx.Pool, &ev.Msg, &d.ans) != nil || d.ans.Err == nil {
 		d.g.OnEvent(d.ctx, ev, &d.out)
 		return
 	}
