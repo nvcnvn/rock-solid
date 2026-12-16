@@ -3,6 +3,7 @@ package fsclient
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -250,5 +251,41 @@ func TestReaddirplusListsEveryNameAcrossCalls(t *testing.T) {
 	}
 	if len(names) != 0 {
 		t.Fatalf("never listed %v", names)
+	}
+}
+
+// A seekdir to a telldir cookie past the first scan's entries reads on from there, as generic/676
+// does in a directory of 4,000 names (#206).
+func TestReaddirplusAfterASeekPastAScanReadsOnFromTheCookie(t *testing.T) {
+	h := newMount(t, Config{})
+	for i := range readdirLimit + 100 {
+		h.create(meta.RootInode, fmt.Sprintf("f%04d", i))
+	}
+	fh, _ := fuseproto.DecodeOpen(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpendir, NodeID: meta.RootInode})))
+	read := func(off uint64) (names []string, offs []uint64) {
+		b := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpReaddirplus, NodeID: meta.RootInode, Fh: fh.Fh, Offset: off, Size: 4096}))
+		for len(b) > 0 {
+			nl := binary.LittleEndian.Uint32(b[128+16:])
+			names, offs = append(names, string(b[128+24:128+24+nl])), append(offs, binary.LittleEndian.Uint64(b[128+8:]))
+			b = b[fuseproto.DirentPlusSize(int(nl)):]
+		}
+		return names, offs
+	}
+	var all []string
+	var cookies []uint64
+	for off := uint64(0); ; {
+		names, offs := read(off)
+		if len(names) == 0 {
+			break
+		}
+		all, cookies, off = append(all, names...), append(cookies, offs...), offs[len(offs)-1]
+	}
+	if len(all) != readdirLimit+102 {
+		t.Fatalf("listed %d names, want %d", len(all), readdirLimit+102)
+	}
+	for _, i := range []int{readdirLimit + 50, 40, readdirLimit + 90} {
+		if names, _ := read(cookies[i]); len(names) == 0 || names[0] != all[i+1] {
+			t.Fatalf("after a seek to entry %d's cookie read %.3q, want %q first", i, names, all[i+1])
+		}
 	}
 }

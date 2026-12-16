@@ -471,9 +471,9 @@ func (m *Machine) readdir(o *op, out *Output) {
 		return
 	}
 	dir := o.req.NodeID
-	skip, resume := o.req.Offset-min(o.req.Offset, 2), o.req.Offset == h.count && len(h.last) > 0
+	skip, resume := o.req.Offset-min(o.req.Offset, 2), o.req.Offset >= h.count && len(h.last) > 0
 	if resume {
-		skip = 0
+		skip = o.req.Offset - h.count
 	}
 	if o.step == 0 {
 		if resume {
@@ -486,6 +486,11 @@ func (m *Machine) readdir(o *op, out *Output) {
 		limit := min(readdirLimit, int(skip)+int(o.req.Size)/fuseproto.DirentPlusSize(1)+1)
 		out.Reads = append(out.Reads, Read{Token: m.token(o, -1), Start: o.vbuf[:start:start], End: o.vbuf[start:], Limit: limit})
 		o.step = 1
+		return
+	}
+	if skip >= uint64(len(o.scan)) && len(o.scan) == readdirLimit && skipped(h, o.scan, resume) {
+		o.vbuf, o.scan, o.step = o.vbuf[:0], o.scan[:0], 0
+		m.readdir(o, out)
 		return
 	}
 	count := o.req.Offset
@@ -524,6 +529,21 @@ func (m *Machine) readdir(o *op, out *Output) {
 	fuseproto.PutDataReply(o.reply, o.req.Unique)
 	out.Replies = append(out.Replies, o.reply...)
 	m.end(o, out)
+}
+
+// skipped moves directory handle h past the entries of scan, all skipped on the way to a seek's
+// offset, so the next scan starts after them; false when the last entry's key does not decode.
+func skipped(h *handle, scan []meta.KV, resume bool) bool {
+	var k meta.Key
+	if meta.DecodeKey(scan[len(scan)-1].Key, &k) != nil {
+		return false
+	}
+	if !resume {
+		h.count = 2
+	}
+	h.count += uint64(len(scan))
+	h.last = append(h.last[:0], k.Name...)
+	return true
 }
 
 // timeouts are the cache times of an entry and the attributes of ino, of mode, none reaching past
