@@ -363,6 +363,10 @@ func (m *Machine) read(o *op, out *Output) {
 		return
 	}
 	if h := m.handles[o.req.Fh]; h != nil && h.lost != 0 {
+		if m.plant.lostReadShort && !o.copy {
+			m.empty(o, out)
+			return
+		}
 		m.fail(o, h.lost, out)
 		return
 	}

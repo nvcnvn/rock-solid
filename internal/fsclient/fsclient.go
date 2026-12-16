@@ -181,8 +181,9 @@ type plants struct {
 	noIncFence bool
 	// stateAfterReplies writes the mount's state after the replies of a pass rather than before.
 	stateAfterReplies bool
-	// failedOpenKept keeps the handle a resent OPEN or CREATE that fails handed out at its first send.
-	failedOpenKept bool
+	// failedOpenKept keeps the handle a resent OPEN or CREATE that fails handed out at its first send,
+	// and lostReadShort answers a READ through a handle holding a loss empty rather than failing it.
+	failedOpenKept, lostReadShort bool
 	// lossToOwnOnly sets a failed flush's EIO on the flushing request's handle alone, lossToAll on
 	// every handle of the mount, lossKept reports it at every FLUSH and FSYNC rather than once, and
 	// flushDropped fails a flush the chunk client refused for want of pool rather than sending it

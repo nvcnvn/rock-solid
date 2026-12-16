@@ -186,7 +186,7 @@ func (pr *runProc) mixNext() {
 	}
 	if !pr.open {
 		s.letGo(m, r.s.Time())
-		if s.closing && s.profile == mixRange && !s.bad && p.Errno == 0 && s.written == rangeLen && !r.closeMayLose(pr, s.ino) {
+		if s.closing && s.profile == mixRange && !s.bad && p.Errno == 0 && s.written == rangeLen && !r.closeMayLose(pr) {
 			cs := m.closes[s.ino]
 			if cs == nil {
 				cs = map[int][]rangeClose{}
@@ -459,11 +459,10 @@ func (r *fsRun) counterRead(pr *runProc, s *mixProc, i int) {
 
 // closeMayLose reports whether pr's close, though it returned 0, may have lost writes of the
 // handle it closes, as the mounts run counts them: a fault or a new session of its daemon since the
-// open, an adoption that listed the handle Lost, or a refused flush of the file.
-func (r *fsRun) closeMayLose(pr *runProc, ino uint64) bool {
+// open. The run neither writes back nor adopts, so no refused flush or adopted loss reaches it.
+func (r *fsRun) closeMayLose(pr *runProc) bool {
 	k, now := pr.d.k, r.s.Time()
-	return r.faulted(k, pr.openAt, now) || within(r.takes[k], pr.openAt, now) || r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] ||
-		within(r.refusedAt[k][ino], pr.openAt, now)
+	return r.faulted(k, pr.openAt, now) || within(r.takes[k], pr.openAt, now)
 }
 
 // attrsDropped reports whether pr's kernel discarded an attribute answer pr waited for since from

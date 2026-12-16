@@ -154,12 +154,15 @@ type fsRun struct {
 	// refusal's loss on as zeros and answer it done: a flush that succeeded, lost, though each
 	// handle that might have written it fails its next fsync or close.
 	zeroOwed bool
-	hist     *sim.History
-	inv      sim.Invariants
-	reps     [3]*metaRep
-	devs     [3]*devRep
-	ds       []*daemon
-	files    [2]runFile
+	// wideLossExcuse excuses any short read through a handle holding a loss, as the check did before
+	// issue #30 narrowed it to reads the kernel cut at a failed READ.
+	wideLossExcuse bool
+	hist           *sim.History
+	inv            sim.Invariants
+	reps           [3]*metaRep
+	devs           [3]*devRep
+	ds             []*daemon
+	files          [2]runFile
 
 	// copying has each writer copy its file's bytes too, copyErr the first read back that missed them.
 	copying bool
