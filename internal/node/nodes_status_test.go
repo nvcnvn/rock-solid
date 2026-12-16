@@ -486,6 +486,17 @@ func (o *statusOracle) truth(now core.Tick) {
 		l, nl := r.leader(), r.ns[id-firstStore].nl.N
 		return l < 0 || nl == nil || nl.Ctl() != (core.NodeID{Node: uint32(l) + firstVoter})
 	}
+	// A node whose link to its voter breaks moves to the next, which may be down or paused, and
+	// waits MoveAfter there before moving on (Node.OnEvent, sessions.md): its storage targets are
+	// affected while the voter it talks to is.
+	onSilent := func(id uint32) bool {
+		nl := r.ns[id-firstStore].nl.N
+		if nl == nil {
+			return false
+		}
+		v := r.s.Node(nl.Ctl().Node)
+		return !v.Up() || v.Paused()
+	}
 	if l := r.leader(); l < 0 {
 		broken[controlPlane] = "control plane: no leader"
 	} else {
@@ -524,7 +535,7 @@ func (o *statusOracle) truth(now core.Tick) {
 			broken[fmt.Sprintf("disk %d", e.ID)] = fmt.Sprintf("disk %d on %s serves nothing", e.ID, ops.NodeName(e.Node))
 			unread[fmt.Sprintf("disk %d", e.ID)] = !n.Up() || n.Paused()
 		}
-		if !alive[e.ID] || faulted || held || cut(e.Node) || bounced[e.Node] || stale && (pstale || lagging(e.Node)) {
+		if !alive[e.ID] || faulted || held || cut(e.Node) || bounced[e.Node] || onSilent(e.Node) || stale && (pstale || lagging(e.Node)) {
 			affect(fmt.Sprintf("disk %d", e.ID))
 			affect("node " + ops.NodeName(e.Node))
 			affect(fmt.Sprintf("pool %d", runPool))
