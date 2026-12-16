@@ -161,7 +161,8 @@ rock-solid disk failed -ctl $CTL       # drives a node would not open or format
 
 `status mounts` lists each pod's mount on its Kubernetes node. A CSI mount's daemon has no admin port,
 so its mount reads `not read` while its session is live; a pod waiting on a mount no daemon on its node
-has started reads `no session`. `rock-solid explain mount <namespace/pod>` (or the claim) and `explain
+has started reads `no session`. `status` raises it as an item (`mount_no_session`) once a pending pod
+has waited 5 minutes since it was scheduled, and at once for a running pod, whose mount lost its session. `rock-solid explain mount <namespace/pod>` (or the claim) and `explain
 volume <PV name>` show one. [Health
 states](../reference/health.md) says what each state means, and [Troubleshoot](troubleshoot.md) how to
 follow one.

@@ -57,6 +57,7 @@ var Rules = []Rule{
 	{"stranded", Degraded, "the pool's Stranded condition", "#volume-size-and-capacity", "even out the failure domains' capacity"},
 	{"pool_not_ready", Degraded, "whether the leader has a fill of every disk of the pool", "#volume-size-and-capacity", "reach the disks' nodes"},
 	{"disk_unsized", Degraded, "the disks the pool's figures leave out", "#volume-size-and-capacity", "reach the disk's node"},
+	{"mount_no_session", Degraded, "each pod's PodScheduled time from kubectl, and the sessions of the mounts on its node", "#kubernetes-integration-for-rwx", "see why with explain mount: CSI has not published the volume on the pod's node, or its mount daemon has not mounted it; read that node's CSI plugin log"},
 	{"mount_cut_off", Degraded, "each mount's session in the session table", "#sessions-and-fencing", "restart the pod, so its application reopens its files"},
 	{"mount_stuck_starting", Degraded, "each mount's state in its node's facts", "#file-frontend-rwx-filesystem", "see why: reach the control plane's leader for a session or shard map, or a majority of the voters of the volume record's metadata group"},
 	{"mount_waiting", Degraded, "each mount's state in its node's facts", "#file-frontend-rwx-filesystem", "see why: the volume's record cannot be read, or the volume is deleting or was never made; reach its shard, or stop what mounts it, or create the volume"},

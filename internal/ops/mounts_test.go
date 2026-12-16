@@ -113,11 +113,13 @@ func TestAMountStuckStartingShowsWhyInStatus(t *testing.T) {
 // node its client node ID was drawn for, not as a node it can't reach, discovery neither asks it
 // nor waits on it, and a pod whose claim no mount on its node serves shows as a mount with no
 // session, which explain mount finds by the pod or its claim. In k8swalk every mount daemon read
-// "can't reach node-<id>" and the pod that never mounted (#196) showed nowhere.
+// "can't reach node-<id>" and the pod that never mounted (#196) showed nowhere. The summary counts
+// it apart from mounts that wait or failed, and an eviction of its session names its Kubernetes node.
 func TestStatusClaimedSessionIsAMount(t *testing.T) {
 	c := newCluster(1)
 	mounted := core.ClientNode("worker-2", 3)
 	c.node(10).Ctl.Sessions.Sessions = append(c.node(10).Ctl.Sessions.Sessions, SessionEntry{ID: 9, Node: mounted, Incarnation: 1})
+	c.node(10).Leader.Evictions = []Eviction{{Session: 9, Node: mounted, FenceInUs: 4_000_000}}
 	for _, f := range c.facts {
 		f.Node.Hosts = append(f.Node.Hosts, Host{Node: mounted, Addr: "10.0.0.22:0"})
 	}
@@ -150,6 +152,9 @@ func TestStatusClaimedSessionIsAMount(t *testing.T) {
 	}
 	if ex, err := st.Explain("mount", "web/shared"); err != nil || !strings.Contains(ex, "on worker-2  not read") || !strings.Contains(ex, "on worker-3  no session") {
 		t.Fatalf("explain mount of the claim: %v\n%s", err, ex)
+	}
+	if text := st.Text(); !strings.Contains(text, "mounts    3: 1 working, 0 cut off, 1 waiting or failed, 1 not read (CSI), 0 on nodes") || !strings.Contains(text, "session 9 on worker-2 is being evicted") {
+		t.Fatalf("status of a CSI mount:\n%s", text)
 	}
 }
 
@@ -208,5 +213,163 @@ func TestStatusAtScale(t *testing.T) {
 	}
 	if took > 2*time.Second {
 		t.Fatalf("status of 2,000 mounts on 100 nodes took %v", took)
+	}
+}
+
+// A pod scheduled past MountWaitBound whose claim no mount on its node serves is a now item
+// naming the pod, its node and claim, with explain mount as its next step; one within the bound is
+// none: in #196 a pod never mounted and status read healthy.
+func TestAPodWaitingToMountIsAnItem(t *testing.T) {
+	c := newCluster(1)
+	kube := func(scheduled time.Duration) *Kube {
+		k, err := DecodeKube([]byte(`{"items":[]}`),
+			[]byte(`{"items":[{"metadata":{"namespace":"web","name":"app-2","uid":"u2"},"spec":{"nodeName":"worker-3","volumes":[{"name":"d","persistentVolumeClaim":{"claimName":"shared"}}]},`+
+				`"status":{"phase":"Pending","conditions":[{"type":"Initialized","status":"True","lastTransitionTime":"2026-11-28T13:00:00Z"},{"type":"PodScheduled","status":"True","lastTransitionTime":"`+at.Add(-scheduled).Format(time.RFC3339)+`"}]}}]}`),
+			[]byte(`{"items":[{"metadata":{"name":"pvc-3"},"spec":{"csi":{"driver":"csi.rock-solid.io","volumeHandle":"3"},"claimRef":{"namespace":"web","name":"shared"}},"status":{"phase":"Bound"}}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	c.kube = kube(4 * time.Minute)
+	if st := c.status(); slices.ContainsFunc(st.Now, func(it Item) bool { return it.Rule == "mount_no_session" }) || st.State != Healthy {
+		t.Fatalf("a pod scheduled 4m ago raises:\n%s", st.Text())
+	}
+	c.kube = kube(6 * time.Minute)
+	st := c.status()
+	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "mount_no_session" })
+	if i < 0 || st.State != Degraded {
+		t.Fatalf("a pod scheduled 6m ago raises nothing:\n%s", st.Text())
+	}
+	want := Item{Rule: "mount_no_session", State: Degraded, Text: "web/app-2's mount of volume web/shared on worker-3 has had no session for 6m0s since its pod was scheduled", Explain: "rock-solid explain mount web/app-2"}
+	if it := st.Now[i]; it.Text != want.Text || it.Explain != want.Explain || it.State != want.State {
+		t.Fatalf("item %+v, want %+v", it, want)
+	}
+}
+
+// explain mount says when a mount took its session and that an owner fenced the one before it, and
+// status -o json carries both: in bug84 and bug89 a mount's session changed under it and nothing said so.
+func TestExplainMountNamesTheFenceBeforeItsSession(t *testing.T) {
+	c := newCluster(1)
+	m := &c.node(1).Mounts[0]
+	m.SessionAgeUs, m.Previous, m.PreviousFencedAgeUs = 90_000_000, 6, 95_000_000
+	st := c.status()
+	if s := st.Mounts[0]; s.SessionAgeUs != 90_000_000 || s.Previous != 6 || s.PreviousFencedAgeUs != 95_000_000 {
+		t.Fatalf("mount status %+v", s)
+	}
+	ex, err := st.Explain("mount", "3")
+	if err != nil || !strings.Contains(ex, "\nsession  8 since ") || !strings.Contains(ex, ", after session 6 was fenced (learned ") {
+		t.Fatalf("explain mount: %v\n%s", err, ex)
+	}
+	m.PreviousFencedAgeUs = 0
+	if ex, _ := c.status().Explain("mount", "3"); !strings.Contains(ex, ", after session 6\n") {
+		t.Fatalf("explain mount after a move without a fence:\n%s", ex)
+	}
+}
+
+// A mount waiting for its volume record is not working, and says why; one whose locks are
+// node-local says so beside its state.
+func TestAMountWaitingForItsVolumeOrWithNodeLocalLocksShowsInStatus(t *testing.T) {
+	c := newCluster(1)
+	scenarios["mount_waiting"](c)
+	scenarios["mount_locks_local"](c)
+	st := c.status()
+	if m := st.Mounts[0]; m.State != "waiting for volume record" || m.Why != "the volume is deleting" || m.Locks != "node-local until remount" {
+		t.Fatalf("mount status %+v", m)
+	}
+	ex, err := st.Explain("mount", "3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := st.Text() + st.MountsText() + ex
+	for _, want := range []string{"waits for its volume record: the volume is deleting · mount_waiting", "takes locks on its node only, until it is mounted again · mount_locks_local", "0 working", "waiting for volume record node-1     the mount of volume 3: the volume is deleting; locks node-local until remount", "why      the volume is deleting\n", "locks    node-local until remount\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("status lacks %q:\n%s", want, text)
+		}
+	}
+	c = newCluster(1)
+	scenarios["mount_refusing_changes"](c)
+	if text := c.status().Text(); !strings.Contains(text, "refuses changes: pid 5 relies on a lock of inode 0x6 that its session's fence lost; changes fail until it unlocks or closes the file · mount_refusing_changes") {
+		t.Errorf("status lacks the refusal:\n%s", text)
+	}
+	c = newCluster(1)
+	scenarios["mount_attach_failed"](c)
+	if text := c.status().Text(); !strings.Contains(text, "failed to attach: mount /mnt/v3: no such device · mount_attach_failed") {
+		t.Errorf("status lacks the attach failure:\n%s", text)
+	}
+}
+
+// A pod whose PodScheduled time is ahead of the collector's clock (the API server's clock runs
+// ahead of the machine running the CLI, or a saved bundle's kube files were read after its
+// manifest's time) has waited no time: status raises nothing for it.
+func TestAPodScheduledAheadOfTheCollectorsClockHasNotWaited(t *testing.T) {
+	c := newCluster(1)
+	scenarios["mount_no_session"](c)
+	c.kube.Pods[0].Scheduled = at.Add(2 * time.Second)
+	st := c.status()
+	if i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "mount_no_session" }); i >= 0 || st.State != Healthy {
+		t.Fatalf("a pod scheduled 2s after the read raises (waiting_us %d):\n%s", st.Mounts[len(st.Mounts)-1].WaitingUs, st.Text())
+	}
+	c.kube.Pods[0].Scheduled = time.Time{}
+	if st := c.status(); st.State != Healthy {
+		t.Fatalf("a pod with no PodScheduled time raises:\n%s", st.Text())
+	}
+}
+
+// Of several pods waiting on one mount, the item names the one that has waited longest, by its
+// PodScheduled condition alone, and its explain mount step answers.
+func TestSeveralPodsWaitingOnOneMountNameTheLongestWaiting(t *testing.T) {
+	c := newCluster(1)
+	k, err := DecodeKube([]byte(`{"items":[]}`),
+		[]byte(`{"items":[`+
+			`{"metadata":{"namespace":"web","name":"new","uid":"u1"},"spec":{"nodeName":"worker-1","volumes":[{"name":"d","persistentVolumeClaim":{"claimName":"data"}}]},"status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"True","lastTransitionTime":"`+at.Add(-time.Minute).Format(time.RFC3339)+`"},{"type":"Initialized","status":"True","lastTransitionTime":"`+at.Add(-time.Hour).Format(time.RFC3339)+`"}]}},`+
+			`{"metadata":{"namespace":"web","name":"old","uid":"u2"},"spec":{"nodeName":"worker-1","volumes":[{"name":"d","persistentVolumeClaim":{"claimName":"data"}}]},"status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"True","lastTransitionTime":"`+at.Add(-7*time.Minute).Format(time.RFC3339)+`"}]}},`+
+			`{"metadata":{"namespace":"web","name":"other","uid":"u3"},"spec":{"nodeName":"worker-2","volumes":[{"name":"d","persistentVolumeClaim":{"claimName":"data"}}]},"status":{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"True","lastTransitionTime":"`+at.Add(-time.Minute).Format(time.RFC3339)+`"}]}}]}`),
+		[]byte(`{"items":[{"metadata":{"name":"pvc-9"},"spec":{"csi":{"driver":"csi.rock-solid.io","volumeHandle":"9"},"claimRef":{"namespace":"web","name":"data"}},"status":{"phase":"Bound"}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.Volumes[0].Pool = 1
+	c.kube = k
+	st := c.status()
+	var items []Item
+	for _, it := range st.Now {
+		if it.Rule == "mount_no_session" {
+			items = append(items, it)
+		}
+	}
+	want := "web/old's mount of volume web/data on worker-1 has had no session for 7m0s since its pod was scheduled"
+	if len(items) != 1 || items[0].Text != want || items[0].Explain != "rock-solid explain mount web/old" {
+		t.Fatalf("items %+v, want one: %q", items, want)
+	}
+	if ex, err := st.Explain("mount", "web/old"); err != nil || !strings.Contains(ex, "no session") {
+		t.Fatalf("explain mount web/old: %v\n%s", err, ex)
+	}
+	if i := slices.IndexFunc(st.Volumes, func(v VolumeStatus) bool { return v.Volume == 9 }); i < 0 || st.Volumes[i].State != Degraded {
+		t.Fatalf("volume 9 with a pod waiting 7m: %+v", st.Volumes)
+	}
+}
+
+// A pod that is running mounted its volume when it started: a session gone from its node now (its
+// mount daemon restarting, or the pod being deleted after CSI unpublished it) has not been missing
+// since the pod was scheduled, so the item does not say it has.
+func TestARunningPodWhoseSessionWentAwayIsNotCalledWaitingSinceScheduled(t *testing.T) {
+	c := newCluster(1)
+	scenarios["mount_no_session"](c)
+	c.kube.Pods[0].Phase = "Running"
+	st := c.status()
+	for _, it := range st.Now {
+		if it.Rule == "mount_no_session" && strings.Contains(it.Text, "since its pod was scheduled") {
+			t.Fatalf("a running pod scheduled 1h ago whose session is gone now: %q", it.Text)
+		}
+	}
+	if !slices.ContainsFunc(st.Now, func(it Item) bool {
+		return it.Text == "web/app's mount of volume web/data on worker-1 has lost its session" && it.Explain == "rock-solid explain mount web/app"
+	}) || st.State != Degraded {
+		t.Fatalf("a running pod whose session is gone is no now item:\n%s", st.Text())
+	}
+	c.kube.Pods[0].Scheduled = at.Add(-time.Minute)
+	if st := c.status(); st.State != Degraded {
+		t.Fatalf("a running pod scheduled 1m ago whose session is gone is not degraded:\n%s", st.Text())
 	}
 }

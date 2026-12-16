@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
@@ -279,11 +280,13 @@ type KubeNode struct {
 // KubePod is a pod: its namespace, name, UID, node and host IP, its app label, and the DaemonSet
 // that owns it, "" for none, with the controller-revision-hash of the spec it runs; Claims the
 // persistent volume claims it mounts, as namespace/name, a generic ephemeral volume's by the name
-// Kubernetes gives it (pod-volume), and Phase its status.phase.
+// Kubernetes gives it (pod-volume), Phase its status.phase, and Scheduled when its PodScheduled
+// condition turned true, zero before.
 type KubePod struct {
 	Namespace, Name, UID, Node, HostIP, App string
 	DaemonSet, Revision, Phase              string
 	Claims                                  []string
+	Scheduled                               time.Time
 }
 
 // KubeVolume is a persistent volume: its name, its CSI volume handle and its claim as
@@ -375,6 +378,11 @@ func DecodeKube(nodes, pods, pvs []byte) (*Kube, error) {
 	for _, it := range ls[1].Items {
 		p := KubePod{Namespace: it.Metadata.Namespace, Name: it.Metadata.Name, UID: it.Metadata.UID,
 			Node: it.Spec.NodeName, HostIP: it.Status.HostIP, Phase: it.Status.Phase, App: it.Metadata.Labels["app.kubernetes.io/name"], Revision: it.Metadata.Labels[revisionHash]}
+		for _, c := range it.Status.Conditions {
+			if c.Type == "PodScheduled" && c.Status == "True" {
+				p.Scheduled, _ = time.Parse(time.RFC3339, c.Since)
+			}
+		}
 		for _, o := range it.Metadata.Owners {
 			if o.Kind == "DaemonSet" {
 				p.DaemonSet = o.Name

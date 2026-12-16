@@ -230,7 +230,7 @@ func (st *Status) Text() string {
 		}
 	}
 	b.WriteString(fmt.Sprintf("groups    %d: %d healthy, %d short or without a majority, %d halted; control plane: %s\n", len(st.Groups)-1, healthy, other, halted, ctl))
-	var working, cut, unreached, stopped int
+	var working, cut, unreached, csi, stopped int
 	var oldest MountStatus
 	for _, m := range st.Mounts {
 		if m.OldestAgeUs > oldest.OldestAgeUs {
@@ -243,11 +243,13 @@ func (st *Status) Text() string {
 			cut++
 		case "can't reach":
 			unreached++
+		case "not read":
+			csi++
 		default:
 			stopped++
 		}
 	}
-	b.WriteString(fmt.Sprintf("mounts    %d: %d working, %d cut off, %d waiting or failed, %d on nodes this collector can't reach", len(st.Mounts), working, cut, stopped, unreached))
+	b.WriteString(fmt.Sprintf("mounts    %d: %d working, %d cut off, %d waiting or failed, %d not read (CSI), %d on nodes this collector can't reach", len(st.Mounts), working, cut, stopped, csi, unreached))
 	if oldest.OldestAgeUs >= SlowInHand {
 		b.WriteString(fmt.Sprintf("; %s on %s has had a %s in hand for %s", mountName(oldest), mountNode(oldest), oldest.Oldest, inHandFor(oldest.OldestAgeUs)))
 	}
@@ -365,7 +367,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 		var serves []string
 		for _, m := range st.poolMounts(p.Pool) {
-			serves = append(serves, fmt.Sprintf("%s on %s", mountName(m), NodeName(m.Node)))
+			serves = append(serves, fmt.Sprintf("%s on %s", mountName(m), mountNode(m)))
 		}
 		if len(serves) > 0 {
 			b.WriteString(fmt.Sprintf("serves   pool %d's volumes, mounted as %s\n", p.Pool, strings.Join(serves, ", ")))

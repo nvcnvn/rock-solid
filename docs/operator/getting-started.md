@@ -128,7 +128,7 @@ coming up
 nodes     1 up
 pgs       128: 128 with all copies, 0 short, 0 at risk, 0 unavailable, 0 unknown; 0 recovering
 groups    1: 0 healthy, 1 short or without a majority, 0 halted; control plane: leader under its lease
-mounts    1: 1 working, 0 cut off, 0 waiting or failed, 0 on nodes this collector can't reach
+mounts    1: 1 working, 0 cut off, 0 waiting or failed, 0 not read (CSI), 0 on nodes this collector can't reach
 map       the leading voter node-1's, applied index 13, table 7
 ```
 

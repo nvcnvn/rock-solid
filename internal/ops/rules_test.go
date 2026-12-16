@@ -75,6 +75,10 @@ var scenarios = map[string]func(c *cluster){
 	},
 	"disk_unsized":  func(c *cluster) { c.node(10).Leader.Pools[0].Unsized = []uint32{1} },
 	"mount_cut_off": func(c *cluster) { c.node(10).Ctl.Sessions.Sessions[0].Fenced = 4 },
+	"mount_no_session": func(c *cluster) {
+		c.kube = &Kube{Pods: []KubePod{{Namespace: "web", Name: "app", Node: "worker-1", Phase: "Pending", Claims: []string{"web/data"}, Scheduled: at.Add(-time.Hour)}},
+			Volumes: []KubeVolume{{Name: "pvc-9", Handle: "9", Volume: 9, Claim: "web/data", Phase: "Bound"}}}
+	},
 	"mount_stuck_starting": func(c *cluster) {
 		m := &c.node(1).Mounts[0]
 		m.State, m.Error = "stuck starting", "no shard map: no membership answer from the control plane's leader"
@@ -607,58 +611,6 @@ func TestAnUnreadStorageNodeWithNoMapReadIsNotCalledDiskless(t *testing.T) {
 	text := c.status().Text()
 	if strings.Contains(text, "node-3, which holds no disk in the cluster map") {
 		t.Fatalf("status calls storage node-3 diskless though it read no cluster map:\n%s", text)
-	}
-}
-
-// explain mount says when a mount took its session and that an owner fenced the one before it, and
-// status -o json carries both: in bug84 and bug89 a mount's session changed under it and nothing said so.
-func TestExplainMountNamesTheFenceBeforeItsSession(t *testing.T) {
-	c := newCluster(1)
-	m := &c.node(1).Mounts[0]
-	m.SessionAgeUs, m.Previous, m.PreviousFencedAgeUs = 90_000_000, 6, 95_000_000
-	st := c.status()
-	if s := st.Mounts[0]; s.SessionAgeUs != 90_000_000 || s.Previous != 6 || s.PreviousFencedAgeUs != 95_000_000 {
-		t.Fatalf("mount status %+v", s)
-	}
-	ex, err := st.Explain("mount", "3")
-	if err != nil || !strings.Contains(ex, "\nsession  8 since ") || !strings.Contains(ex, ", after session 6 was fenced (learned ") {
-		t.Fatalf("explain mount: %v\n%s", err, ex)
-	}
-	m.PreviousFencedAgeUs = 0
-	if ex, _ := c.status().Explain("mount", "3"); !strings.Contains(ex, ", after session 6\n") {
-		t.Fatalf("explain mount after a move without a fence:\n%s", ex)
-	}
-}
-
-// A mount waiting for its volume record is not working, and says why; one whose locks are
-// node-local says so beside its state.
-func TestAMountWaitingForItsVolumeOrWithNodeLocalLocksShowsInStatus(t *testing.T) {
-	c := newCluster(1)
-	scenarios["mount_waiting"](c)
-	scenarios["mount_locks_local"](c)
-	st := c.status()
-	if m := st.Mounts[0]; m.State != "waiting for volume record" || m.Why != "the volume is deleting" || m.Locks != "node-local until remount" {
-		t.Fatalf("mount status %+v", m)
-	}
-	ex, err := st.Explain("mount", "3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := st.Text() + st.MountsText() + ex
-	for _, want := range []string{"waits for its volume record: the volume is deleting · mount_waiting", "takes locks on its node only, until it is mounted again · mount_locks_local", "0 working", "waiting for volume record node-1     the mount of volume 3: the volume is deleting; locks node-local until remount", "why      the volume is deleting\n", "locks    node-local until remount\n"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("status lacks %q:\n%s", want, text)
-		}
-	}
-	c = newCluster(1)
-	scenarios["mount_refusing_changes"](c)
-	if text := c.status().Text(); !strings.Contains(text, "refuses changes: pid 5 relies on a lock of inode 0x6 that its session's fence lost; changes fail until it unlocks or closes the file · mount_refusing_changes") {
-		t.Errorf("status lacks the refusal:\n%s", text)
-	}
-	c = newCluster(1)
-	scenarios["mount_attach_failed"](c)
-	if text := c.status().Text(); !strings.Contains(text, "failed to attach: mount /mnt/v3: no such device · mount_attach_failed") {
-		t.Errorf("status lacks the attach failure:\n%s", text)
 	}
 }
 

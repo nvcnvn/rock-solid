@@ -894,6 +894,9 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "lost_session": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string",
             "x-rock-solid-name": true
@@ -1002,6 +1005,10 @@
             "type": "boolean"
           },
           "volume": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "waiting_us": {
             "minimum": 0,
             "type": "integer"
           },

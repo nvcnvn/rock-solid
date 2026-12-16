@@ -176,7 +176,7 @@ func (v *view) items(st *Status) {
 	}
 	for _, m := range st.Mounts {
 		for _, f := range mountRules(m) {
-			st.Now = append(st.Now, item(f.id, fmt.Sprintf("%s on %s %s", mountName(m), NodeName(m.Node), f.what), "rock-solid explain mount "+mountArg(m)))
+			st.Now = append(st.Now, item(f.id, fmt.Sprintf("%s on %s %s", mountName(m), mountNode(m), f.what), "rock-solid explain mount "+mountArg(m)))
 		}
 	}
 	v.ruleItems(st)
@@ -186,7 +186,7 @@ func (v *view) items(st *Status) {
 		st.Evictions = v.leader.Evictions
 		for _, e := range v.leader.Evictions {
 			at := v.in.At.Add(us(e.FenceInUs))
-			text := fmt.Sprintf("session %d on %s is being evicted: the leader renews it no more and fences it at %s at the earliest", e.Session, NodeName(e.Node), Stamp(at))
+			text := fmt.Sprintf("session %d on %s is being evicted: the leader renews it no more and fences it at %s at the earliest", e.Session, v.nodeName(e.Node), Stamp(at))
 			if e.AskedBy != 0 {
 				text += fmt.Sprintf("; %s asked at %s", NodeName(e.AskedBy), Stamp(v.in.At.Add(-us(e.AgeUs))))
 			}

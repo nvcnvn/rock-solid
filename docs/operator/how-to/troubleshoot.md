@@ -36,7 +36,7 @@ coming up
 nodes     2 up, node-6 down (cluster map); can't reach node-6
 pgs       8: 2 with all copies, 6 short, 0 at risk, 0 unavailable, 0 unknown; 0 recovering
 groups    1: 0 healthy, 1 short or without a majority, 0 halted; control plane: leader under its lease
-mounts    0: 0 working, 0 cut off, 0 waiting or failed, 0 on nodes this collector can't reach
+mounts    0: 0 working, 0 cut off, 0 waiting or failed, 0 not read (CSI), 0 on nodes this collector can't reach
 map       the leading voter node-2's, applied index 17, table 6
 ```
 

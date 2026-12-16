@@ -58,7 +58,7 @@ func volumes(st *Status, k *Kube) []VolumeStatus {
 			who = pods + "'s mount on " + mountNode(m)
 		}
 		if m.State == "no session" {
-			v.concern(Healthy, who+" has no session yet: "+m.Why)
+			v.concern(m.Health, who+" has no session yet: "+m.Why)
 			continue
 		}
 		v.Pool, v.Mounts, v.PerSec = cmp.Or(m.Pool, v.Pool), v.Mounts+1, v.PerSec+m.AnsweredPerSec

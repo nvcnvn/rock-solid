@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
@@ -83,7 +84,9 @@ const (
 // off or else its previous one, and why, "" when no node read asked. A CSI mount's daemon has no
 // admin port: its session reads "not read", and a pod's claim no mount on its node serves reads
 // "no session", each on KubeNode, the Kubernetes node its client node ID is drawn for
-// (core.ClientNode).
+// (core.ClientNode); WaitingUs is how long the longest-waiting pending pod of a "no session" mount
+// has waited since it was scheduled, and Lost that one of its pods runs, so the session it mounted
+// with is gone.
 type MountStatus struct {
 	Node     uint32 `json:"node"`
 	KubeNode string `json:"kube_node,omitempty" name:"yes"`
@@ -103,6 +106,8 @@ type MountStatus struct {
 	Oldest              string    `json:"oldest_in_hand,omitempty" name:"no"`
 	OldestAgeUs         core.Tick `json:"oldest_age_us,omitempty"`
 	Evicted             string    `json:"evicted,omitempty" name:"no"`
+	WaitingUs           core.Tick `json:"waiting_us,omitempty"`
+	Lost                bool      `json:"lost_session,omitempty"`
 
 	Ops            []MountOp     `json:"ops"`
 	Handles        []MountHandle `json:"handles"`
@@ -209,6 +214,13 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 	return out
 }
 
+// nodeName names node id: a CSI mount daemon's by the Kubernetes node its ID is drawn for.
+func (v *view) nodeName(id uint32) string {
+	m := MountStatus{Node: id}
+	v.claimOf(&m)
+	return mountNode(m)
+}
+
 // claimOf fills a CSI mount's Kubernetes node, volume, pool, claim and pods from the node and
 // persistent volume whose draw is its node ID.
 func (v *view) claimOf(m *MountStatus) {
@@ -268,6 +280,21 @@ func (v *view) unmounted(mounts []MountStatus) []MountStatus {
 			m := MountStatus{Node: core.ClientNode(p.Node, pv.Volume), KubeNode: p.Node, Volume: pv.Volume, Pool: pv.Pool, Name: c, State: "no session", Pods: []string{},
 				Why: fmt.Sprintf("no mount daemon on %s holds a session for volume %d: CSI has not published it there, or its daemon has not mounted it", p.Node, pv.Volume)}
 			v.podsOf(&m)
+			for _, q := range k.Pods {
+				name := q.Namespace + "/" + q.Name
+				if !slices.Contains(m.Pods, name) {
+					continue
+				}
+				switch w := core.Tick(max(0, v.in.At.Sub(q.Scheduled)) / time.Microsecond); {
+				case q.Phase == "Running" && !m.Lost:
+					m.Pod, m.Lost = name, true
+				case q.Phase == "Pending" && !q.Scheduled.IsZero() && w > m.WaitingUs:
+					m.WaitingUs = w
+					if !m.Lost {
+						m.Pod = name
+					}
+				}
+			}
 			m.Health = mountHealth(m)
 			out = append(out, m)
 		}
@@ -297,11 +324,22 @@ func p99(counts []LatencyCount) (core.Tick, uint32) {
 	return 0, 0
 }
 
+// MountWaitBound is how long a pod may wait for its mount's session after it was scheduled before
+// status raises it: a publish takes seconds.
+const MountWaitBound = core.Tick(300_000_000)
+
 // mountRules are the rules m raises, with what an item says of it after its name and node.
 func mountRules(m MountStatus) []struct{ id, what string } {
 	var out []struct{ id, what string }
 	add := func(id, what string) { out = append(out, struct{ id, what string }{id, what}) }
 	switch m.State {
+	case "no session":
+		switch {
+		case m.Lost:
+			add("mount_no_session", "has lost its session")
+		case m.WaitingUs >= MountWaitBound:
+			add("mount_no_session", "has had no session for "+inHandFor(m.WaitingUs)+" since its pod was scheduled")
+		}
 	case "cut off":
 		add("mount_cut_off", "is cut off")
 	case "stuck starting":
