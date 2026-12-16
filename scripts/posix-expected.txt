@@ -19,7 +19,6 @@ rock-solid xfstests:generic/031 not run: xfs_io fcollapse failed (old kernel/wro
 rock-solid xfstests:generic/032 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/033 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
 rock-solid xfstests:generic/034 not run: require rock-solid:3 to be valid block disk
-rock-solid xfstests:generic/035 #205: fstat on an open directory a rename replaced fails with ENOENT
 rock-solid xfstests:generic/039 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/040 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/041 not run: require rock-solid:3 to be valid block disk
