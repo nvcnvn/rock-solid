@@ -104,12 +104,14 @@ jobs:
           [ "$EXPLORE" != true ] || first=$(($(date -u +%s) / 86400 % 2000 * COUNT + COUNT))
           echo "first=$first" >>"$GITHUB_OUTPUT"
           printf 'count=%s\nrun=%s\n' "$COUNT" "$RUN" >>"$GITHUB_OUTPUT"
+      # A gate's sweep ends at its first failure (FAIL_FAST), the run's verdict, rather than at its slowest trace.
       - name: sweep
         if: matrix.mode == 'sweep'
         env:
           FIRST: ${{ steps.seeds.outputs.first }}
           COUNT: ${{ steps.seeds.outputs.count }}
           RUN: ${{ steps.seeds.outputs.run }}
+          FAIL_FAST: ${{ inputs.scripted && '1' || '' }}
         run: |
           echo "Seeds $FIRST to $((FIRST + COUNT - 1)); replay one: RUN='$RUN' FIRST=<seed> COUNT=1 scripts/conform.sh" | tee -a "$GITHUB_STEP_SUMMARY"
           status=0

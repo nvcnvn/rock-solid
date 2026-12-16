@@ -26,7 +26,9 @@
 #                                       primary-change plants, or those of them named before "o" (rest1)
 #                                       or from it (rest2), as the gate's four jobs run them
 # Each trace is one light TLC process with its own directory: one worker, HEAP (default 2g), TLC_SECONDS
-# (default 400). JOBS (default 1) of them run at once, and the lines print in order when all are done.
+# (default 400). JOBS (default 1) of them run at once, and the lines print in order when all are done; with
+# FAIL_FAST=1, as the gate's sweep runs it, the first trace that fails and expected does not list prints its line and
+# ends the run, unordered; plants ignore it, as their traces are meant to fail.
 # DEADLINE=seconds ends the run that long after it starts: a trace still unchecked then gives no verdict,
 # so every line prints before a job's timeout, and the run fails.
 # KEEP=dir keeps the traces and data, and skips a check whose spec and data have not changed.
@@ -37,7 +39,8 @@
 # A failure the run accepts, a seeded trace's or a plant's, is listed in `expected` below: "<trace or plant>: <its
 # FAIL line's start>|<issue>, why". The run prints it as an expected failure, any other failure fails it, and a
 # listed trace or plant that passes is printed for its entry to be removed. A trace that times out is listed by
-# "no verdict after", so that a TLC crash ("no verdict: TLC exited") still fails.
+# "no verdict after", so that a TLC crash ("no verdict: TLC exited") still fails. CONFORM_EXPECTED adds entries, a line
+# each, for the tests.
 
 # expected: the failures of the nightly window on main, seeds 0 to 299 of the gate's RUN and the plants on 0 to 39.
 expected=()
@@ -52,22 +55,27 @@ jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-$(sed -n 's/^version=//
 end=
 [ -z "${DEADLINE:-}" ] || end=$(($(date +%s) + DEADLINE))
 
+# expected, a line each, for the jobs each runs.
+EXPECTED=$(printf '%s\n' ${expected[@]+"${expected[@]}"} "${CONFORM_EXPECTED:-}")
+export EXPECTED
+[ "${1:-}" != plants ] || unset FAIL_FAST
+
 # excused prints and succeeds when FAIL line $2 of trace or plant $1 is listed in expected.
 excused() {
 	local x
-	for x in ${expected[@]+"${expected[@]}"}; do
-		if [[ ${x%%:*} == "$1" && $2 == "FAIL ${x%%|*}"* ]]; then
+	while IFS= read -r x; do
+		if [[ -n $x && ${x%%:*} == "$1" && $2 == "FAIL ${x%%|*}"* ]]; then
 			echo "expected failure: $x"
 			return 0
 		fi
-	done
+	done <<<"$EXPECTED"
 	return 1
 }
 
 # passed prints each entry of expected that lists trace or plant $1, which passed, for its removal.
 passed() {
 	local x
-	for x in ${expected[@]+"${expected[@]}"}; do [ "${x%%:*}" != "$1" ] || echo "listed as expected to fail, passed: $x"; done
+	while IFS= read -r x; do [ -z "$x" ] || [ "${x%%:*}" != "$1" ] || echo "listed as expected to fail, passed: $x"; done <<<"$EXPECTED"
 }
 
 # late reports, with a FAIL line, whether the deadline cut or skipped a trace's check.
@@ -283,6 +291,12 @@ plain() {
 		echo "FAIL $name: $(cat "$dir/verdict")"
 	fi >"$dir/line.new"
 	mv "$dir/line.new" "$dir/line"
+	# FAIL_FAST (the gate's): a failure expected does not excuse ends the run now, every job of each with it.
+	if [ -n "${FAIL_FAST:-}" ] && ! grep -q '^ok' "$dir/line" && ! excused "$name" "$(head -1 "$dir/line")" >/dev/null; then
+		cat "$dir/line"
+		kill -- -"$PPID" 2>/dev/null
+		exit 255
+	fi
 }
 
 # baseline prints the unplanted run plant $1 is set in: the resending primary-change run for a resend plant.
@@ -327,9 +341,11 @@ each() {
 	shift
 	[ $# -gt 0 ] || return 0
 	export -f steps data check cover plain planted
-	export -f model spec baseline
+	export -f model spec baseline excused
 	export tmp jar end rplants
-	printf '%s\0' "$@" | xargs -0 -n 1 -P "${JOBS:-1}" "$BASH" -c 'set -euo pipefail; "$@"' each "$fn"
+	# In a process group of its own (set -m), which a FAIL_FAST failure ends.
+	set -m
+	xargs -0 -n 1 -P "${JOBS:-1}" "$BASH" -c 'set -euo pipefail; "$@"' each "$fn" < <(printf '%s\0' "$@")
 }
 
 # The resend table's plants, set in the resending primary-change run.

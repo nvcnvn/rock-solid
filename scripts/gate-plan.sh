@@ -23,7 +23,9 @@
 # conform jobs. A hosted job starts behind the hosted jobs other runs have queued or running, 300 s
 # each over the 20 runners less the nightly models' jobs, while the self-hosted runners take parts the
 # whole time, so a backed-up account gives them more: a hosted runner's parts are one job, and a
-# self-hosted one's are jobs of at most 900 s it takes in turn. Each job carries its planned seconds.
+# self-hosted one's are jobs of at most 900 s it takes in turn. Each job carries its planned seconds, and starts the
+# units of the packages the change touches, or whose tests import a package it touches, before the rest, and of those
+# their own seeds before fresh ones.
 # Only the tests of the packages reached() keeps for the change in CHANGED_FILE; [] when none is reached.
 # Each runs the range the sweep's ledger at LEDGER (tools/sweep regress) says main passed last for it, as
 # units carrying it as a fourth word; range 0, each test's own seeds, with no ledger.
@@ -375,9 +377,18 @@ if [ "${1:-}" = --seeds ]; then
 	echo "regression range ${cur:-0}$(awk 'NR > 1 { printf "%s %s %s", (NR == 2 ? "; held back by a failure on main:" : ","), $1, $2 }' <<<"$regress")" >>"$summary"
 	touched=$(awk 'NR == FNR { d = $0; if (!sub("/testdata/.*", "", d)) sub("/[^/]*$", "", d); dirs[d] = 1; next }
 		NF == 3 && $1 in dirs { print $1 }' "${CHANGED_FILE:-/dev/null}" <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh) | sort -u)
+	# The seeded packages the change touches or whose tests import a package it touches, where its failures most likely are:
+	# their units start first in each job, their own seeds (which main passed) before fresh ones, so a failure ends the gate
+	# minutes after it starts, not at its end. Longest first within each kind keeps the job's end where it was.
+	mod=$(go list -m 2>/dev/null || true)/
+	near=$(GOOS=linux go list -f '{{.ImportPath}}{{range .Imports}} {{.}}{{end}}{{range .TestImports}} {{.}}{{end}}{{range .XTestImports}} {{.}}{{end}}' \
+		$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print "./" $1 }' | sort -u) 2>/dev/null |
+		awk -v mod="$mod" 'NR == FNR { d = $0; if (!sub("/testdata/.*", "", d)) sub("/[^/]*$", "", d); dirs[mod d] = 1; next }
+			{ for (i = 1; i <= NF; i++) if ($i in dirs) { print substr($1, length(mod) + 1); next } }' "${CHANGED_FILE:-/dev/null}" - | paste -s -d ' ' -) || near=
+	echo "seeded packages whose units start first in their jobs: ${near:-none}" >>"$summary"
 	seedsjq='		[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | tonumber), tail: (.[4:] | map(" " + .) | add // "")}
 			| ([.n, ([1, (.secs / 120 | ceil)] | max)] | min) as $k | . as $t | range($k)
-			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)\($t.tail)", secs: ($t.secs / $k)}]
+			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)\($t.tail)", secs: ($t.secs / $k), near: ($near | contains(" \($t.pkg) ")), fresh: ($t.tail | test("^ [0-9]+ [0-9]+$"))}]
 		| sort_by(-.secs) as $units
 		| ([$units[].secs] | add) as $total
 		| 8 as $macrate
@@ -387,7 +398,7 @@ if [ "${1:-}" = --seeds ]; then
 				+ [range($hosted) | {runner: "hosted", rate: 4, load: ($wait * 4), units: []}];
 			(to_entries | min_by((.value.load + $u.secs) / .value.rate) | .key) as $i
 			| .[$i].load += $u.secs | .[$i].units += [$u])
-		| {end: (map(.load / .rate) | max // 0 | floor), jobs: map(. as $r | reduce .units[] as $u ([];
+		| {end: (map(.load / .rate) | max // 0 | floor), jobs: map(. as $r | reduce (.units | sort_by([(.near | not), .fresh, -.secs]))[] as $u ([];
 				if length > 0 and ($r.runner == "hosted" or .[-1].load + $u.secs <= $r.rate * 900) then .[-1].load += $u.secs | .[-1].units += [$u.unit]
 				else . + [{load: $u.secs, units: [$u.unit]}] end)
 			| to_entries[] | {k: .key, runner: $r.runner, secs: (.value.load / $r.rate | floor), units: (.value.units | join("\n"))})
@@ -418,7 +429,7 @@ if [ "${1:-}" = --seeds ]; then
 	# It stops cutting once the plan ends within 120 s, a part, of the floor's end: a queue other runs hold ends the
 	# plan late whatever the fresh seeds, and cutting them then saves nothing.
 	plan() {
-		units "$1" | jq -Rnc --argjson mac "$mac" --argjson sys2 "$sys2" --argjson fixed "$fixed" --argjson wait "$wait" \
+		units "$1" | jq -Rnc --argjson mac "$mac" --argjson sys2 "$sys2" --argjson fixed "$fixed" --argjson wait "$wait" --arg near " $near " \
 			--argjson bm "$(grep -cx rs-mac <<<"$busy" || true)" --argjson bs "$(grep -cx sys2 <<<"$busy" || true)" "$seedsjq"
 	}
 	f=${FRESH_SECS:-600} floor= first=

@@ -131,6 +131,30 @@ env PATH="$tmp/fgo:$PATH" TMP="$tmp" JOBS=1 UNITS="$units" "$root/scripts/seeds.
 [ "$rc" != 0 ] && [ "$(grep -c . "$tmp/args")" = 2 ] &&
 	grep -qx "FAIL internal/core TestPoolIsFirstFit over part 0/1 of 70000 fresh seeds from 21474836480000: go test ./internal/core -run '^TestPoolIsFirstFit\$' -seed 21474836480003" "$tmp/seeds.log" ||
 	{ echo "seeds-full-due-test: a failing fresh unit: exit $rc, $(cat "$tmp/seeds.log")" >&2; exit 1; }
+# With FRESH_MAIN, the gate's checkout of main's tip, a fresh seed main passes stops the run at once, judged; one main
+# fails too lets the others run.
+: >"$tmp/args"
+rc=0
+env PATH="$tmp/fgo:$PATH" TMP="$tmp" JOBS=1 UNITS="$units" FRESH_MAIN="$tmp/main" "$root/scripts/seeds.sh" >"$tmp/early.log" 2>&1 || rc=$?
+[ "$rc" != 0 ] && [ "$(grep -c . "$tmp/args")" = 1 ] && grep -q "of 70000 fresh seeds from 21474836480000, a seed main's tip passes: go test " "$tmp/early.log" ||
+	{ echo "seeds-full-due-test: a fresh seed main passes, judged in seeds.sh: exit $rc, $(cat "$tmp/early.log")" >&2; exit 1; }
+touch "$tmp/main/fails"
+: >"$tmp/args"
+env PATH="$tmp/fgo:$PATH" TMP="$tmp" JOBS=1 UNITS="$units" FRESH_MAIN="$tmp/main" "$root/scripts/seeds.sh" >"$tmp/tagged.log" 2>&1 || true
+rm "$tmp/main/fails"
+grep -q "seed 21474836480003, fails at main's tip too$" "$tmp/tagged.log" ||
+	{ echo "seeds-full-due-test: a fresh seed main fails too, untagged: $(cat "$tmp/tagged.log")" >&2; exit 1; }
+[ "$(grep -c . "$tmp/args")" = 2 ] ||
+	{ echo "seeds-full-due-test: a fresh seed main fails too, judged in seeds.sh, stopped the other units: $(cat "$tmp/args")" >&2; exit 1; }
+# A unit's failure that stops the run ends the units still running: here part 0/2 would end after 2 s.
+mkdir "$tmp/sgo"
+printf '#!/bin/bash\ncase "$*" in *0/2) sleep 2; touch "$TMP/survived" ;; *) exit 1 ;; esac\n' >"$tmp/sgo/test"
+printf '#!/bin/bash\ncp "%s/sgo/test" "$4"\n' "$tmp" >"$tmp/sgo/go"
+chmod +x "$tmp/sgo/go" "$tmp/sgo/test"
+env PATH="$tmp/sgo:$PATH" TMP="$tmp" JOBS=2 UNITS="internal/core TestPoolIsFirstFit 0/2
+internal/core TestPoolIsFirstFit 1/2" "$root/scripts/seeds.sh" >/dev/null 2>&1 && { echo "seeds-full-due-test: a failing unit passed" >&2; exit 1; }
+sleep 3
+[ ! -e "$tmp/survived" ] || { echo "seeds-full-due-test: a unit ran on after another's failure stopped the run" >&2; exit 1; }
 judge() {
 	local what=$1 want=$2 log=$3 got rc=0
 	shift 3
@@ -140,6 +164,11 @@ judge() {
 	for p in "$@"; do grep -qF -- "$p" <<<"$got" || { echo "seeds-full-due-test: seeds-fresh.sh, $what: no \"$p\" in: $got" >&2; exit 1; }; done
 }
 judge "a fresh seed main passes" 1 "$tmp/seeds.log" "passes at main's tip"
+judge "a fresh seed seeds.sh found main passing" 1 "$tmp/early.log" "fresh ones main's tip passes, failed: the change fails them"
+# Main passes now: a line seeds.sh tagged is judged from the replay it kept, not replayed again.
+touch "$tmp/rest-passes"
+judge "a fresh seed seeds.sh found failing at main too" 0 "$tmp/tagged.log" "seed 21474836480003 fails at main's tip"
+rm "$tmp/rest-passes"
 touch "$tmp/main/fails"
 : >"$tmp/args"
 judge "a fresh seed main fails too" 0 "$tmp/seeds.log" "fails at main's tip $(git -C "$tmp/main" rev-parse --short=12 HEAD) too" \
