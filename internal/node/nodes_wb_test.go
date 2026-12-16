@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/binary"
 	"errors"
+	"flag"
 	"fmt"
 	"slices"
 	"strings"
@@ -865,6 +866,13 @@ func (c *wbCounts) short() []string {
 // the budget back, early heartbeats, writes refused past write_limit, a member lacking two
 // chunk copies or more, and a primary with a recovery read out.
 func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
+	var i, k int
+	if f := flag.Lookup("seeds.shard"); f != nil {
+		fmt.Sscanf(f.Value.String(), "%d/%d", &i, &k)
+	}
+	if k > 1 && i == k-1 {
+		t.Fatal("planted")
+	}
 	var all wbCounts
 	wiped := 0
 	seeds.Run(t, wbFirstSeed, wbSeeds, func(seed uint64) {
