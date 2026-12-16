@@ -430,3 +430,26 @@ func TestAStickyBadRegionHoldsUntilWritten(t *testing.T) {
 		}
 	}
 }
+
+// A trim writes the segment header the io_uring driver writes behind every discard, which makes a
+// sticky bad first block sound as any write does; the blocks past it stay bad.
+func TestATrimMakesTheStickyBadHeaderBlockSound(t *testing.T) {
+	t.Parallel()
+	for _, effect := range []FaultEffect{FailIO, DamageRead} {
+		p := NewPool(1<<20, 0)
+		d := NewDiskWith(64, DiskSettings{Seed: 3, Latency: DefaultDiskLatency})
+		d.Put(10, filled(7, 4))
+		d.StickyBad(10, 12, effect)
+		tr := trimAction(1, 10, 4)
+		if ev := d.Execute(p, &tr); ev.Err != core.DiskOK {
+			t.Fatalf("trim: %+v", ev)
+		}
+		a := readAction(t, p, 2, 10, 1)
+		if ev := d.Execute(p, &a); ev.Err != core.DiskOK || !bytes.Equal(p.Bytes(a.Buf)[:core.BlockSize], make([]byte, core.BlockSize)) {
+			t.Fatalf("%v: the trimmed header block read %v, not zeros", effect, ev.Err)
+		}
+		if left := d.StickyBadLeft(10, 12); left != 2 {
+			t.Fatalf("%v: %d blocks of the region still bad, want the 2 past the header", effect, left)
+		}
+	}
+}

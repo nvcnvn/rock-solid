@@ -445,8 +445,8 @@ func (d *Disk) fsync(op DiskOp) core.DiskError {
 }
 
 // trim zeroes the range's first block, the segment header the io_uring driver writes behind every
-// discard, and the rest of it or none by the seed, as devices differ in what a discarded block
-// reads back as.
+// discard, which that write makes sound if it was sticky bad, and the rest of it or none by the
+// seed, as devices differ in what a discarded block reads back as.
 func (d *Disk) trim(a *core.Action, op DiskOp) core.DiskError {
 	if !d.validRange(a) {
 		return core.DiskInvalidRange
@@ -461,6 +461,7 @@ func (d *Disk) trim(a *core.Action, op DiskOp) core.DiskError {
 	if failed {
 		return core.DiskIO
 	}
+	delete(d.bad, a.LBA)
 	return core.DiskOK
 }
 
