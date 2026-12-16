@@ -183,6 +183,42 @@ func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
 	return within(r.takes[pr.d.k], pr.openAt, op.Complete)
 }
 
+const enodev = 19
+
+// seeUntold notes, per file of d's node, the windows in which its machine fails a cached handle's
+// READ for another handle's untold loss (Machine.untold), at the end of each of d's passes.
+func (r *fsRun) seeUntold(d *daemon) {
+	m := d.g.m
+	if m == nil {
+		return
+	}
+	if r.untoldWin[d.k] == nil {
+		r.untoldWin[d.k] = map[uint64][][2]core.Tick{}
+	}
+	now := r.s.Time()
+	for ino, n := range m.nodes {
+		ws := r.untoldWin[d.k][ino]
+		open := len(ws) > 0 && ws[len(ws)-1][1] == 0
+		switch untold := m.untold(n, ino); {
+		case untold && !open:
+			r.untoldWin[d.k][ino] = append(ws, [2]core.Tick{now, 0})
+		case !untold && open:
+			ws[len(ws)-1][1] = now
+		}
+	}
+}
+
+// besideUntold reports whether op, a call of pr, ran while its node's machine failed cached READs
+// of its file for another handle's untold loss.
+func (r *fsRun) besideUntold(pr *runProc, op sim.Op) bool {
+	for _, w := range r.untoldWin[pr.d.k][pr.ino] {
+		if w[0] <= op.Complete && (w[1] == 0 || w[1] >= op.Invoke) {
+			return true
+		}
+	}
+	return false
+}
+
 // excused reports a call that failed with errno under a fault the run injected: EIO under a fault
 // on the process's node or on a handle its daemon's new session fenced, or from a read or copy
 // after one since the handle's open or last report, as a loss the handle holds fails those, or, in a
@@ -192,7 +228,9 @@ func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
 // the read's GETATTR, its node resumed from a stop while the read ran too, as the resume fails a
 // revalidation the kernel resent at the adoption, whose answer it would discard (issue #188); ENOENT
 // from the fstat sizing a mapping, which names no handle, of a file on a handle that session
-// fenced, as its owner may have freed the file; EIO or ENOENT on a file
+// fenced, as its owner may have freed the file; EIO from a read through a cached handle while
+// another handle of its file on the node held a loss untold, a handle adopted as cached included; ENODEV from a mapped read of a handle the daemon
+// opened for direct I/O, as it does while a handle of the file holds a loss; EIO or ENOENT on a file
 // unlinked since its open while the replicas may hold a fence its daemon has not taken, as its
 // owner may free the file while the daemon still serves it; EIO while a process of its mount
 // relies on a lock of a session the mount left, as the mount then changes nothing; and, for daemon 1, which runs no
@@ -221,6 +259,12 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 		return true
 	}
 	if errno == int32(ENOSPC) && kind == sim.FileWrite && r.sizing && r.roomLeft(k, op.Invoke, op.Complete) < op.Input[2] {
+		return true
+	}
+	if errno == int32(EIO) && (kind == sim.FileRead || kind == sim.FileMapRead) && r.besideUntold(pr, op) {
+		return true
+	}
+	if errno == enodev && kind == sim.FileMapRead && pr.direct {
 		return true
 	}
 	if errno == int32(ENOENT) && kind == sim.FileMapRead && pr.p.AttrErrno == int32(ENOENT) && r.fenced(pr, op) {

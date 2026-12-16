@@ -436,8 +436,9 @@ func (m *Machine) open(o *op, out *Output) {
 }
 
 // handOut gives o a handle of ino, answering an OPEN, or a CREATE with ino's entry; keep_cache
-// only when the attributes are those of the node's previous open. An open registered under a
-// session the mount has since left fails EIO, as its handle would.
+// only when the attributes are those of the node's previous open, and direct I/O while another
+// handle of the file holds a loss not yet reported (untold). An open registered under a session
+// the mount has since left fails EIO, as its handle would.
 func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) {
 	if o.mreq.Session != m.cfg.Session && !m.plant.handOutStale {
 		m.fail(o, EIO, out)
@@ -450,7 +451,10 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 	if n.opened == n.attr && !create {
 		flags = fuseproto.OpenKeepCache
 	}
-	n.dropped = n.dropped || flags == 0 && n.lookups > 0 && n.opened != meta.Attr{}
+	if m.untold(n, ino) {
+		flags |= fuseproto.OpenDirectIO
+	}
+	n.dropped = n.dropped || flags&fuseproto.OpenKeepCache == 0 && n.lookups > 0 && n.opened != meta.Attr{}
 	n.opened = n.attr
 	fh := m.resent(&o.req)
 	if fh == 0 {
@@ -460,15 +464,34 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		fh = m.handle(ino, true)
 		m.handles[fh].open = o.req.Unique &^ fuseproto.UniqueResend
 	}
+	m.handles[fh].direct = flags&fuseproto.OpenDirectIO != 0
 	if create {
 		n.lookups++
 		a := shown(n)
 		e := m.entry(ino, &a)
-		out.Replies = fuseproto.AppendCreate(out.Replies, o.req.Unique, &e, fuseproto.Open{Fh: fh})
+		out.Replies = fuseproto.AppendCreate(out.Replies, o.req.Unique, &e, fuseproto.Open{Fh: fh, Flags: flags})
 	} else {
 		out.Replies = fuseproto.AppendOpen(out.Replies, o.req.Unique, fuseproto.Open{Fh: fh, Flags: flags})
 	}
 	m.end(o, out)
+}
+
+// untold reports whether a handle of n, file ino, holds a loss it has not reported, or is one of a
+// session the mount left whose writes it dropped. The pages a cached handle's READ fills are the
+// whole file's, and a read through such a handle takes them without a READ the machine would fail,
+// so the bytes before a lost write would read as its data: until each is told or released, a
+// handle opened meanwhile reads around the page cache, and a cached one's READ fails EIO.
+func (m *Machine) untold(n *node, ino uint64) bool {
+	if !n.lossy {
+		return false
+	}
+	for _, fh := range m.files {
+		if h := m.handles[fh]; h.ino == ino && (h.lost != 0 || h.session != m.cfg.Session) {
+			return true
+		}
+	}
+	n.lossy = false
+	return false
 }
 
 // readdirLimit bounds the entries one READDIRPLUS scans.

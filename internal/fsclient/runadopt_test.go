@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"cmp"
+	"encoding/binary"
 	"fmt"
 	"slices"
 	"strings"
@@ -167,7 +168,9 @@ func (r *fsRun) adopted(d, old *daemon) {
 }
 
 // resume writes FUSE_NOTIFY_RESEND, then resumes old's state at d, first in its first pass, and
-// checks the processes against it (listed).
+// checks the processes against it (listed). Setup's handles the state lists are released among
+// d's setup steps, as nothing resends setup's requests: a CREATE answered or in flight at the
+// crash would otherwise leave its handle open, and a Lost one a loss no process is ever told.
 func (r *fsRun) resume(d, old *daemon) {
 	if err := d.mount.Write(fuseproto.AppendResend(nil)); err != nil {
 		panic(err)
@@ -180,6 +183,11 @@ func (r *fsRun) resume(d, old *daemon) {
 	d.g.Resume(old.stSession, inc, p, old.st, nil)
 	r.adopt.adoptions++
 	r.listed(d, old.st)
+	for _, h := range old.st {
+		if h.Open >= setupUnique && !h.Unheld {
+			d.steps = append(d.steps, fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: h.Ino, Fh: h.Fh})
+		}
+	}
 }
 
 // listed checks that the state st d resumed lists every handle the kernel holds, and marks each
@@ -439,5 +447,31 @@ func TestACloseInFlightAtAnAdoptionTakesItsWritesLoss(t *testing.T) {
 	hist.Complete(read, [sim.OpWords]uint64{0, 1040, 1<<64 - 1, 1016})
 	if err := cmp.Or(r.adopt.err, r.ownWrites()); err != nil {
 		t.Fatalf("a read of zeros over writes whose close took their loss: %v", err)
+	}
+}
+
+// dry hands the mount every request the kernel queued, as the frontend reads the device dry
+// at an adoption, before a resume and a meta answer.
+func (d *daemon) dry() {
+	for fr, ok := d.mount.Read(); ok; fr, ok = d.mount.Read() {
+		d.frames = append(d.frames, fr)
+	}
+	for _, fr := range d.frames {
+		d.request(fr)
+	}
+	d.frames = d.frames[:0]
+}
+
+// request hands the mount a request the kernel queued, checking that it waits while the daemon's
+// lease has lapsed, unless it is INIT or a frame the codec does not decode, such as a newer
+// kernel's COPY_FILE_RANGE_64, which the mount answers from its header alone.
+func (d *daemon) request(fr []byte) {
+	n := len(d.g.waiting)
+	if err := d.g.Request(d.ctx, d.realtime(), fr, &d.out); err != nil {
+		panic(err)
+	}
+	if d.left() == 0 && len(d.g.waiting) == n && fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) != fuseproto.OpInit &&
+		fuseproto.Decode(fr, new(fuseproto.Request)) == nil && d.r.servedErr == nil {
+		d.r.servedErr = fmt.Errorf("daemon %d served request %d of session %d with no lease left", d.k, binary.LittleEndian.Uint64(fr[8:]), d.g.session)
 	}
 }

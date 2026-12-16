@@ -46,7 +46,11 @@ line is linked; this page says what to expect.
   pool fills with writes still buffered, the program is told at its next `fsync` or `close` (`EIO`, or
   `ENOSPC` for space). Before that, a read on that node can end short with no error; after a full pool the
   file keeps its size and the lost bytes read as zeros. Check the result of `fsync` and `close`, as on any
-  filesystem. ([Errors after acknowledgment](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#errors-after-acknowledgment))
+  filesystem. Until every process that had the file open on that node is told, the node keeps the old
+  bytes out of its page cache: a process that opens the file then reads it uncached and cannot map it
+  shared (`mmap` fails `ENODEV`), and one already told gets `EIO` from its reads. A private mapping
+  (`MAP_PRIVATE`) made then still goes through the cache and can hand the old bytes to a process not yet
+  told. ([Errors after acknowledgment](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#errors-after-acknowledgment))
 - **Appending to one file from several nodes needs the file's lock** around each append (`flock` or
   `fcntl`), as on NFS; without it two nodes' records can land over each other. Under the lock each record
   lands whole after the previous holder's, but the file offset the append leaves (`lseek(fd, 0, SEEK_CUR)`)

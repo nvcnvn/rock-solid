@@ -387,13 +387,14 @@ func New(cfg Config) *Machine {
 // SetSession makes session the one the replay keys of later requests name, as after a fence. It
 // drops the old session's writes no commit carried.
 func (m *Machine) SetSession(session uint64, out *Output) {
+	left := session != m.cfg.Session
 	for _, ino := range m.held {
 		n := m.nodes[ino]
+		n.lossy = n.lossy || left && (uncommitted(n) || n.wb.buf != core.NoBuf)
 		lower(n, ino, 0, out)
 		n.wrote = false
 		m.unbuffer(n)
 	}
-	left := session != m.cfg.Session
 	m.cfg.Session, m.held, m.changed = session, m.held[:0], true
 	if left {
 		m.dropLocks(out)

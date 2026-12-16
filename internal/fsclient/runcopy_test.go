@@ -52,10 +52,6 @@ func (r *fsRun) copyNext(pr *runProc) {
 	switch {
 	case pr.copying && pr.p.Errno == 0:
 		pr.copied = copyRange{int64(op.Input[1]), int64(op.Input[3]), int(op.Output[1])}
-	case pr.backing && pr.p.Errno == 0 && r.adversary != nil && pr.lost:
-		// Issue #193, held off until its fix: another handle's READ, the adversary's readahead
-		// reaching the copy, caches the bytes before a lost copy, which the kernel then serves to
-		// a read through the lost handle without a READ the daemon could fail.
 	case pr.backing && pr.p.Errno == 0 && r.copyErr == nil:
 		c, got := pr.copied, pr.p.Data
 		want := words(pr.id, c.src, c.n)
