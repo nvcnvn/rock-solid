@@ -6,18 +6,96 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
+// parkFor is how long a message waits for a table before the replica refuses it, if a client's, or
+// drops it: an epoch no table reaches, which no legal client names, would hold its pool buffer for
+// good. It outlasts a control-plane election by several seconds, so a late table rarely costs one.
+const parkFor = 8 * RetryAfter
+
+// maxTableWaits is how many messages wait for a placement table newer than the replica's before it
+// refuses or drops more; past parkShare of the loop's pool in the buffers every parked message holds,
+// it refuses or drops one more that holds a buffer. A write carries up to a chunk, 4 MiB, so the count
+// alone would let 16 forged writes fill a device loop's 64 MiB pool.
+const (
+	maxTableWaits = 64
+	parkShare     = 4
+)
+
+// parkedMsg is a message waiting for a table: epoch is the placement table's it waits for, kind and
+// id the request's, at when it first waited, or ask the FetchSessions it first waited on for a session
+// table; chunk and version name a member's write, whose resend replaces its copy.
+type parkedMsg struct {
+	epoch   uint64
+	kind    Kind
+	id      core.RequestID
+	at      core.Tick
+	ask     uint64
+	chunk   PoolChunk
+	version uint64
+	peer    core.NodeID
+	msg     core.Msg
+}
+
 // park keeps a message tagged with a newer table than the replica holds until it has one at least as new as the
-// sender's; a retry of a request parked from the same peer replaces its copy, so retries hold one buffer.
-func (r *Replica) park(ctx *core.Context, ev *core.Event, epoch uint64, out *ReplicaOutput) {
+// sender's; a retry of a request parked from the same peer replaces its copy, so retries hold one buffer, and
+// keeps its wait's start. Past the bounds of maxTableWaits, or once the message waited parkFor, it reports false for the
+// caller to refuse a client's write or read, and drops any other as the network may: its sender sends it again.
+func (r *Replica) park(ctx *core.Context, ev *core.Event, epoch uint64, out *ReplicaOutput) bool {
 	frame, _ := Frame(ctx.Pool, &ev.Msg)
-	p := parkedMsg{epoch: epoch, kind: Kind(frame[1]), id: core.RequestID(le.Uint64(frame[2:])), peer: ev.Peer, msg: ev.Msg}
-	if i := slices.IndexFunc(r.parked, func(q parkedMsg) bool { return q.ask == 0 && q.peer == p.peer && q.kind == p.kind && q.id == p.id }); i >= 0 {
+	p := parkedMsg{epoch: epoch, kind: Kind(frame[1]), id: core.RequestID(le.Uint64(frame[2:])), at: ctx.Now, peer: ev.Peer, msg: ev.Msg}
+	i := slices.IndexFunc(r.parked, func(q parkedMsg) bool { return q.ask == 0 && q.peer == p.peer && q.kind == p.kind && q.id == p.id })
+	switch {
+	case r.expiring || i < 0 && (r.tableWaits() >= maxTableWaits || ev.Msg.Buf != core.NoBuf && r.parkedBytes(ctx)+len(ctx.Pool.Bytes(ev.Msg.Buf)) > ctx.Pool.Size()/parkShare):
+		if p.kind == KindWrite || p.kind == KindPunch || p.kind == KindRead {
+			return false
+		}
+		freeBuf(ctx, ev.Msg.Buf)
+		return true
+	case i >= 0:
+		p.at = r.parked[i].at
 		freeBuf(ctx, r.parked[i].msg.Buf)
 		r.parked[i] = p
-	} else {
+	default:
 		r.parked = append(r.parked, p)
 	}
 	r.fetch(epoch, false, out)
+	return true
+}
+
+// expire takes again each message that has waited parkFor for a table, for park to refuse or drop it.
+func (r *Replica) expire(ctx *core.Context, out *ReplicaOutput) {
+	parked := r.parked
+	r.parked = nil
+	r.expiring = true
+	for _, p := range parked {
+		if p.ask != 0 || p.epoch <= r.table.Epoch || ctx.Now-p.at < parkFor {
+			r.parked = append(r.parked, p)
+			continue
+		}
+		ev := core.Event{Kind: core.EvNetRecv, Peer: p.peer, Msg: p.msg}
+		r.recv(ctx, &ev, out)
+	}
+	r.expiring = false
+}
+
+func (r *Replica) tableWaits() int {
+	n := 0
+	for _, p := range r.parked {
+		if p.ask == 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// parkedBytes is the pool bytes the parked messages' buffers hold.
+func (r *Replica) parkedBytes(ctx *core.Context) int {
+	n := 0
+	for _, p := range r.parked {
+		if p.msg.Buf != core.NoBuf {
+			n += len(ctx.Pool.Bytes(p.msg.Buf))
+		}
+	}
+	return n
 }
 
 // unpark takes again each parked message the replica's tables are now new enough for; one that

@@ -69,6 +69,8 @@ type BufPool interface {
 	Release(b IOBuf)
 	// LargestFree is the most bytes one Alloc can take now, a walk of the pool, off the data path.
 	LargestFree() int
+	// Size is the bytes Alloc can ever hand out: the pool's, less its reserve.
+	Size() int
 }
 
 // PoolExhaustedError reports an allocation the pool cannot satisfy now: the bytes requested, the

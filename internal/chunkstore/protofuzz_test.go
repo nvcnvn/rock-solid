@@ -148,31 +148,27 @@ func (fz *fuzzer) ordered(d int) {
 	}
 }
 
-// atEnd reports, once the run ended, a legal write still parked or a run in which no legal write
-// was answered OK or no read served, and logs the forged-epoch writes still parked.
+// atEnd reports, once the run ended, a message a running replica has kept parked for a table past
+// parkFor and the retry that refuses or drops it, a legal write still parked, or a run in which no
+// legal write was answered OK or no read served.
 func (fz *fuzzer) atEnd() error {
-	parked, forged, ok, read := 0, 0, false, false
+	ok, read := false, false
 	for _, q := range fz.reqs {
-		forged += b2i(q.kind == fuzzForgedEpoch)
 		ok = ok || q.kind == fuzzWrite && q.ok != 0
 		read = read || q.kind == fuzzRead && q.final
 	}
 	for d, rep := range fz.r.d.reps {
+		nd := fz.r.d.s.Node(uint32(d))
 		for _, p := range rep.parked {
-			switch q := fz.reqs[p.id]; {
-			case p.peer.Node != fz.node.Node || q == nil:
-			case q.kind == fuzzForgedEpoch:
-				parked++
-			case q.kind == fuzzWrite:
+			switch q, now := fz.reqs[p.id], nd.Context().Now; {
+			case p.ask == 0 && now-p.at > parkFor+2*RetryAfter && nd.Up():
+				return fmt.Errorf("node %d keeps kind %d request %d from %v parked for epoch %d since %d, at %d", d, p.kind, p.id, p.peer, p.epoch, p.at, now)
+			case p.peer.Node == fz.node.Node && q != nil && q.kind == fuzzWrite:
 				return fmt.Errorf("node %d holds the fuzzer's legal write %d parked for epoch %d at the end", d, p.id, p.epoch)
 			}
 		}
 	}
-	fz.t.Logf("%d of %d forged-epoch writes still parked", parked, forged)
-	// #176: a forged epoch parks its write for good. Once fixed, none is parked: change <= to ==0.
 	switch {
-	case parked > forged:
-		return fmt.Errorf("%d forged-epoch writes parked, %d sent", parked, forged)
 	case !ok:
 		return errors.New("no legal write of the fuzzer was answered OK")
 	case !read:

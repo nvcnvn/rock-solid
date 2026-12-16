@@ -90,6 +90,7 @@ func (r *Replica) retry(ctx *core.Context, out *ReplicaOutput) {
 		return
 	}
 	r.retryAt = 0
+	r.expire(ctx, out)
 	if r.want != 0 {
 		out.fetch(r.want, r.wantWhole)
 	}
@@ -152,20 +153,6 @@ type lead struct {
 	full          uint8
 	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to, silent those a read failed at since the last retry, and overdue those a read timed out at since they last answered.
 	downReplied, fullGone, reading, silent, overdue, dryBusy uint8
-}
-
-// parkedMsg is a message waiting for a table: epoch is the placement table's it waits for, kind and
-// id the request's, or ask the FetchSessions it first waited on for a session table; chunk and
-// version name a member's write, whose resend replaces its copy.
-type parkedMsg struct {
-	epoch   uint64
-	kind    Kind
-	id      core.RequestID
-	ask     uint64
-	chunk   PoolChunk
-	version uint64
-	peer    core.NodeID
-	msg     core.Msg
 }
 
 type reqKind uint8
@@ -262,8 +249,8 @@ type Replica struct {
 	retryAt   core.Tick
 	// wantSessions is set while a write waits for a session table newer than the store's; sessionAsk
 	// numbers the FetchSessions, answered is the newest a SetSessions answered, and unparked is the
-	// ask of the parked write being taken again.
-	wantSessions                   bool
+	// ask of the parked write being taken again; expiring is set while one parked past parkFor is.
+	wantSessions, expiring         bool
 	sessionAsk, answered, unparked uint64
 	// holder is the leases this disk holds as a primary, from the loops in grantors, which also holds the loops in shared; grantor the grants it gives; leaseAt when LeaseTimer is armed for, 0 when it is not; beatAt when the next heartbeat to its holders is due.
 	holder   *lease.Holder
@@ -1088,13 +1075,11 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 		return
 	}
 	switch {
-	case wait || e != nil && i < 0 && u.PG.Interval > e.Interval && u.PG.Epoch > r.table.Epoch:
-		r.park(ctx, ev, u.PG.Epoch, out)
+	case (wait || e != nil && i < 0 && u.PG.Interval > e.Interval && u.PG.Epoch > r.table.Epoch) && r.park(ctx, ev, u.PG.Epoch, out):
 		return
 	case e == nil || i < 0 || u.PG.Interval < r.leads[i].since || e.live() < int(p.MinLive) || r.st.Err() != nil:
 	case u.PG.Interval > r.leads[i].interval:
-		if u.PG.Epoch > r.table.Epoch {
-			r.park(ctx, ev, u.PG.Epoch, out)
+		if u.PG.Epoch > r.table.Epoch && r.park(ctx, ev, u.PG.Epoch, out) {
 			return
 		}
 	case u.Kind == KindWrite && !u.Granted && !r.plant.admitPastLimit && r.st.Serving() && r.full(ctx, u.PG.PG, p, e) && !r.st.Overwrites(u.PG.PG.Pool, u.Chunk, u.Off, u.Len, u.Snapshot):
@@ -1286,8 +1271,7 @@ func (r *Replica) read(ctx *core.Context, ev *core.Event, rd *Read, out *Replica
 		return r.recoveryAsked(ctx, ev, rd, out)
 	}
 	p, e, wait := r.namedFor(rd.PG, rd.Chunk)
-	if wait {
-		r.park(ctx, ev, rd.PG.Epoch, out)
+	if wait && r.park(ctx, ev, rd.PG.Epoch, out) {
 		return true
 	}
 	below := rd.Floor > r.st.Sessions().Version && !r.plant.readBelowFloor
