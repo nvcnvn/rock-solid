@@ -211,6 +211,9 @@ func (v *view) summary(st *Status) string {
 		if len(st.PGs) == 0 {
 			return "No pool yet, so no PG holds data; every group has all its voters."
 		}
+		if slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return st.unreadMember(p) != nil }) {
+			return pgSafety(st)
+		}
 		return "Every PG has all its copies and every group all its voters."
 	case NotEnoughRead:
 		return "No control-plane voter answered and the nodes that did hold fewer than half the newest table's disks: this collector cannot tell a current cluster map from a stale one."

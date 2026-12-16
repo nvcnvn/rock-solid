@@ -931,3 +931,19 @@ func TestExplainPGNamesUnfoundWhilePeering(t *testing.T) {
 		t.Errorf("explain pg %s: %v\n%s", pg, err, s)
 	}
 }
+
+// A status Healthy while a node is unread, its disk up in the map and its PGs clean by their
+// primaries' word, says whether the data is safe is not known rather than every PG has all its
+// copies (seeds 1267 and 1312 of TestStatusTellsTheTruthAcrossFaults read rosier after a node
+// stopped).
+func TestHealthySaysNothingSafeOfAPGWithAMemberUnread(t *testing.T) {
+	c := newCluster(3)
+	c.unread = append(c.unread, 1)
+	st := c.status()
+	if st.State != Healthy {
+		t.Fatalf("the shape needs a healthy state: %d %q", st.State, st.Summary)
+	}
+	if !strings.HasPrefix(st.Summary, "Whether the data is safe is not known: PG 1.0 has a member up in the cluster map on disk 1, which node-1 did not report to this collector.") {
+		t.Errorf("healthy status with node 1 unread says %q", st.Summary)
+	}
+}
