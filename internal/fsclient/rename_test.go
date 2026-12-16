@@ -144,3 +144,21 @@ func TestARenameIntoADirectoryWhoseCachedParentsPassThroughTheMovedOneReadsThemA
 		t.Errorf("x's parent %x, want %x", p, y)
 	}
 }
+
+// An open directory that a rename replaced answers fstat with its attributes and no links, as
+// Linux and NFS do (generic/035, #205); so does one an rmdir removed.
+func TestAnOpenDirectoryRemovedByARenameOrAnRmdirAnswersItsAttributesWithNoLinks(t *testing.T) {
+	h := newMount(t, Config{})
+	h.mkdir(meta.RootInode, "a")
+	b, c := h.mkdir(meta.RootInode, "b"), h.mkdir(meta.RootInode, "c")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpendir, NodeID: b}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpendir, NodeID: c}))
+	h.ok(h.rename(meta.RootInode, "a", meta.RootInode, "b"))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRmdir, NodeID: meta.RootInode, Name: []byte("c")}))
+	for _, ino := range []uint64{b, c} {
+		_, _, a, err := fuseproto.DecodeAttrOut(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})))
+		if err != nil || a.Ino != ino || a.Mode != uint32(meta.ModeDir|0o755) || a.Nlink != 0 {
+			t.Fatalf("fstat of removed directory %#x: %+v, %v", ino, a, err)
+		}
+	}
+}

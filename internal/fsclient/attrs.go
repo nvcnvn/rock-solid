@@ -372,21 +372,36 @@ func (m *Machine) getattr(o *op, out *Output) {
 	if !m.current(o, out) {
 		return
 	}
+	var a meta.Attr
+	var valid timeout
 	n, ok := m.took(o, ino)
-	if !ok {
+	switch {
+	case ok:
+		a = shown(n)
+		dropping(n, &a, 0)
+		_, valid = m.timeouts(ino, a.Mode)
+	case removedDir(m.nodes[ino], o):
+		a = m.nodes[ino].attr
+		a.Nlink = 0
+	default:
 		m.fail(o, ENOENT, out)
 		return
 	}
-	a := shown(n)
-	dropping(n, &a, 0)
 	fa := fuseAttr(ino, &a)
-	_, valid := m.timeouts(ino, a.Mode)
 	if o.req.Opcode == fuseproto.OpStatx {
 		out.Replies = fuseproto.AppendStatx(out.Replies, o.req.Unique, valid.sec, valid.nsec, &fa)
 	} else {
 		out.Replies = fuseproto.AppendAttr(out.Replies, o.req.Unique, valid.sec, valid.nsec, &fa)
 	}
 	m.end(o, out)
+}
+
+// removedDir reports a directory the kernel holds, which o found gone: an rmdir or a rename
+// over it removed every key of it at once, as it was empty, where a file's attributes stay until
+// its last close. The kernel asks for its attributes only through a reference that outlived its
+// name, such as an open descriptor or a working directory, which Linux answers with no links.
+func removedDir(n *node, o *op) bool {
+	return n != nil && n.lookups > 0 && n.attr.Mode&meta.ModeType == meta.ModeDir && !o.got[0].ok
 }
 
 // open answers with the owner's current attributes in the node, and without keep_cache when
