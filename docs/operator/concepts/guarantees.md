@@ -35,9 +35,12 @@ line is linked; this page says what to expect.
   file to guard others, such as SQLite's multiplex VFS, can read stale data on a second node.
   ([What is not free](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#what-is-not-free))
 - **On one node, a read can return bytes older than a write that already returned,** when another
-  process on that node writes the same bytes at the same moment, with nothing ordering the two. It is rare,
-  but a read-modify-write in that moment loses an update. To avoid it, take a `flock` or `fcntl` lock around the reads and writes (SQLite does), or read only after the
-  writer's `close` or `fsync` returned. Reads on other nodes are not affected.
+  process on that node reads the same part of the file during the write. It is rare, but a
+  read-modify-write in that moment loses an update. To avoid it, have every program lock the whole file
+  around its reads and writes (`flock`, or SQLite's default rollback journal), or read only after the
+  writer's `close` or `fsync` returned. `fcntl` locks on parts of a file, and SQLite in WAL mode, do not
+  fully protect against it. Reads on other nodes are not affected. The cause is in the Linux kernel, and a
+  fix is under discussion there ([thread](https://lore.kernel.org/all/Eq05cu9EzQ3dZTBObjuspshYMltxDEZU6M9Q@devguards.com/T/)).
   ([The fill window](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#what-tier-1-leaves-open))
 - **Writes lost before `fsync` or `close` show up before the error does.** When a daemon crashes or the
   pool fills with writes still buffered, the program is told at its next `fsync` or `close` (`EIO`, or

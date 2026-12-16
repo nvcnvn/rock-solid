@@ -1,7 +1,7 @@
 # Writeback marking can deadlock with an open
 
-The other fix discussed for the [write-through race](../README.md) marks each folio of the request as under writeback
-until the server replies, so an invalidation waits for the write
+The other fix discussed for the [write-through race](../README.md), a test patch by Miklos Szeredi, marks each folio of
+the request as under writeback until the server replies, so an invalidation waits for the write
 ([v2, 15 October 2025](https://lore.kernel.org/all/CAJfpegsiREizDTio4gO=cBjJnaLQQNsmeKOC=tCR0p5fkjQfSg@mail.gmail.com/)).
 It fixes the stale reads. It can also hang when the write's source is a mapping of the same file:
 

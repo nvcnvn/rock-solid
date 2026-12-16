@@ -13,6 +13,13 @@ cause over a year earlier. It is written for a kernel or FUSE developer, or a st
 never seen rock-solid's code: every term is explained once, and every claim names the file it
 rests on.
 
+> **Others found this first.** Guangming Zhao reported the race, with a patch, in October 2025
+> ([thread](https://lore.kernel.org/all/20251009110623.3115511-1-giveme.gulu@gmail.com/T/)).
+> Joanne Koong and Miklos Szeredi explained it there, and Miklos posted a test patch of his own
+> ([Already known upstream](#already-known-upstream)). This post claims no discovery. It is about
+> rock-solid's testing method: how a simulated kernel reached the same bug on its own, and how we
+> checked that it was real.
+
 > **In plain words.** For a moment during a write, the new bytes sit only in the kernel's
 > memory, not yet handed to the filesystem. If the kernel throws that memory away in that moment, a
 > read fetches the old bytes and the kernel keeps them. Linux has a later check that would catch
@@ -329,10 +336,16 @@ Nothing in rock-solid's daemon can close it within the rules its first cache tie
 decision, on 2026-12-14, was to state it as a limit
 ([What Tier 1 leaves open](../docs/design/fill-window.md#what-tier-1-leaves-open)), in the operator
 guide's [guarantees](../docs/operator/concepts/guarantees.md) too: on one node, a read can return
-bytes older than a write that already returned when another process on that node writes the same
-bytes at the same moment, with nothing ordering the two. Processes that coordinate with `flock`,
-`fcntl` or SQLite's locks are not affected, nor a read after the writer's `close` or `fsync`
-returned, nor any read on another node.
+bytes older than a write that already returned when another process on that node reads the same page
+during the write. Processes that all lock the whole file (`flock`, or SQLite's default rollback
+journal) are not affected, nor a read after the writer's `close` or `fsync` returned, nor any read on
+another node.
+
+Locks on parts of a file are not enough, because the kernel caches and reads ahead whole pages
+without looking at locks. On a rock-solid mount, programs that each locked their own 512 bytes of one
+page read old bytes 8 times in 2.1 million, and never in 1.9 million with the patch below. On libfuse's
+`passthrough_ll`, locks on whole pages and SQLite in WAL mode fail too
+([lock tests](../spikes/fuse-notify-thread/upstream/lock-tests/README.md)).
 
 The own-writes check now excuses exactly that case: a read during which the kernel discarded an
 attribute answer that showed a change. That covers 23 of 3,426 checked reads in seed 1543 and 45 of
@@ -344,7 +357,9 @@ issue stays open.
 ## What is next
 
 - **A kernel fix.** The cause is in `fs/fuse`, and the right fix is there, so every FUSE filesystem
-  gets it. A patch for the FUSE list is being prepared, with a reproducer that needs only libfuse.
+  gets it. A [patch](https://lore.kernel.org/all/Eq05cu9EzQ3dZTBObjuspshYMltxDEZU6M9Q@devguards.com/T/)
+  is on the kernel list, with a reproducer that needs only libfuse; the maintainer's own approach,
+  marking the pages as under writeback, is the other candidate.
 - **No daemon-side drop.** The spike's `notify` column closes the window for whole pages, mapped
   readers included, but needs three rules that each guard a hang and leaves a residue on the
   `WRITE`'s partial last page; rock-solid rejected it

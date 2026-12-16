@@ -5,6 +5,12 @@ FUSE, written for kernel developers. This post is the same race for readers of t
 assumes [post 09](09-rwx-filesystem-and-cache-coherence.md) (the FUSE client, the page cache,
 close-to-open) and no kernel code.
 
+> **Others found this first.** Guangming Zhao reported the race, with a patch, in October 2025, and the
+> FUSE developers discussed it and other fixes
+> ([thread](https://lore.kernel.org/all/20251009110623.3115511-1-giveme.gulu@gmail.com/T/),
+> [Other fixes](#other-fixes)). These two posts are mostly about how rock-solid's tests
+> reached it independently ([How it was found](#how-it-was-found)), and what it means for programs.
+
 > **In plain words.** A `write()` puts its bytes in the kernel's page cache before it sends them to
 > the daemon. If the cache drops them in that gap, a read fetches the old bytes from the daemon and
 > the kernel caches them. The check that would drop them again is skipped when another write finishes
@@ -135,13 +141,31 @@ Moments 1, 2, 5 and 7 follow rules that are each right on their own:
 
 ## Who is affected
 
-Processes on one node that write and read the same bytes at the same moment with no lock between them,
-and only when two things coincide: a page-dropping open or attribute answer lands in the writer's gap,
-and, for a `read()`, another write finishes during its attribute fetch; a read through a mapping
-fetches no attributes, so the gap alone is enough. Processes that take locks
-(`flock`, `fcntl`, SQLite's), a read after the writer's `close` or `fsync`, and reads on other nodes
-are not affected. The operator guide lists it under
-[guarantees](../docs/operator/concepts/guarantees.md).
+Processes on one node that write and read the same page at the same moment, and only when two things
+coincide: a page-dropping open or attribute answer lands in the writer's gap, and, for a `read()`,
+another write finishes during its attribute fetch; a read through a mapping fetches no attributes, so
+the gap alone is enough. Not affected: programs that all lock the whole file, a read after the writer's
+`close` or `fsync`, and reads on other nodes. The operator guide lists it under [guarantees](../docs/operator/concepts/guarantees.md).
+
+**Why the lock must cover the whole file.** A lock works here by keeping R1 out of the gap: while W
+holds it, nobody reads, so nobody brings the old page back. `fcntl` can also lock only some bytes, say W
+locks bytes 0 to 511 of page A and R1 locks bytes 512 to 1023. The two don't conflict, so R1 reads
+during `write-2`. But the kernel caches whole pages: R1 brings back all of A, W's old bytes included,
+and the next program to lock bytes 0 to 511 reads them. It followed every rule and still got old data.
+
+| What each program locks | libfuse's `passthrough_ll` | rock-solid |
+| --- | --- | --- |
+| The whole file | no stale reads | no stale reads |
+| SQLite, rollback journal (its default) | no stale reads | no stale reads |
+| Its own 512 bytes of a shared page | stale reads | 8 in 2.1 million reads |
+| Whole 4 KiB pages | stale reads | none seen |
+| SQLite in WAL mode | half-old, half-new transactions, in 8 runs of 10 | none seen |
+
+Whole-page locks fail because of readahead: a program reading page A makes the kernel fetch B early,
+locked by someone else or not. SQLite's WAL mode lets readers read the log while a writer adds to it.
+rock-solid's new `mtime` makes both rare enough that we saw none, which is not a promise
+([programs and numbers](../spikes/fuse-notify-thread/upstream/lock-tests/README.md)). With the patch below,
+none of these failed.
 
 ## The fix
 
@@ -179,19 +203,19 @@ The kernel already drops a written range again after a direct-I/O write, in case
 bytes while the write was in flight; the patch takes the same step for the rare cached write that
 lost a page. No reader waits for a `WRITE`; in the rare case the writer waits for reads still filling
 pages in its range. The common path costs one pointer comparison per page. The fix belongs in the
-kernel, where it covers every FUSE filesystem that caches writes this way, and a patch for the FUSE
-list is being prepared.
+kernel, where it covers every FUSE filesystem that caches writes this way, and the patch is
+[on the kernel list](https://lore.kernel.org/all/Eq05cu9EzQ3dZTBObjuspshYMltxDEZU6M9Q@devguards.com/T/).
 
-## Fixes turned down
+## Other fixes
 
 The race was reported on the kernel list in October 2025; the first three fixes below were proposed
-there and none was merged. The reasons against the second and third are ours.
+there and none was merged. What is said against the second and third is ours.
 
-| Fix | Why not |
+| Fix | What it leaves or costs |
 | --- | --- |
 | Keep the page locked until the `WRITE` is answered (the 2025 report's patch) | Brings back the 2021 deadlock of moment 1 |
 | Don't drop pages over the node's own `mtime` change (the FUSE maintainer's sketch) | Leaves moment 2: an open without `keep_cache` drops the page in the same window |
-| Make page drops wait for writes in flight (the maintainer's test patch) | Every page drop then waits for the write in flight; in one 30 s run, readers made 29% fewer `read()` calls and 90% fewer reads through a mapping than with the fix above |
+| Make page drops wait for writes in flight (the maintainer's test patch) | **Still a candidate, and the better one in principle:** old bytes never get back into the cache, where the fix above removes them afterwards. Every page drop then waits for the write in flight, which [can deadlock](../spikes/fuse-notify-thread/upstream/writeback-marking/README.md) unless the write is sent before its source is faulted in; in one 30 s run, readers made 29% fewer `read()` calls and 90% fewer reads through a mapping than with the fix above |
 | rock-solid's daemon drops the pages itself before answering the `WRITE` (`FUSE_NOTIFY_INVAL_INODE`) | Needs two threads off the daemon's loop and three rules that each prevent a hang, and still leaves a small window ([the fill window](../docs/design/fill-window.md#what-tier-1-leaves-open)) |
 
 ## How it was found
@@ -221,7 +245,7 @@ Telling which took five steps, the first two possible only because the run is si
   ([post 14](14-a-fuse-race-found-by-simulation.md#the-daemons-bug-or-the-kernels)).
 - **Already known.** rock-solid did not find this race first. With the slice checked, a search of
   the kernel list found it reported in October 2025, shown with libfuse's passthrough example, and
-  discussed there without a merged fix (see [Fixes turned down](#fixes-turned-down)).
+  discussed there without a merged fix (see [Other fixes](#other-fixes)).
 - **Real Linux.** The slice said what to provoke, and the reproducer below provokes it on current
   kernels, 7.4-rc7 and 6.12. The same program then tested the fix.
 
