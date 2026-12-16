@@ -197,7 +197,9 @@ for f in go.mod go.sum scripts/seeds.sh .github/workflows/gate.yml scripts/gate-
 	reachplan "$f changed" all "$f" internal/sim/toy/toy.go
 done
 reachplan "a .go file outside every package" all internal/nowhere/x.go
-reachplan "a file under internal/ no package embeds or keeps in testdata" all internal/ops/status-v1.schema.json
+reachplan "a file under internal/ no package embeds or keeps in testdata" all internal/ops/x.json
+reachplan "a file internal/ops's tests embed, which no seeded test's binary holds" "" internal/ops/status-v1.schema.json
+reachplan "a test of the toy simulator, which internal/sim's binary lacks" "internal/sim/toy" internal/sim/toy/toy_test.go
 reachplan "an empty change list" all ""
 # A path the plan can't classify reaches every package: git quotes a name with a byte past ASCII, so it ends in a quote
 # and starts with one; go.work replaces a dependency or sets a godebug for every test binary, as go.mod does.
@@ -284,6 +286,7 @@ testplan "a file cmd/rock-solid embeds" ./cmd/rock-solid cmd/rock-solid/ui/app.j
 testplan "a blog, which cmd/rock-solid's tests read by filepath.Join" ./cmd/rock-solid blogs/x.md
 testplan "a design page, which internal/ops's tests read" rest docs/design/x.md
 testplan "scripts/raft-tests.sh" rest scripts/raft-tests.sh
+testplan "a file internal/ops's tests embed" rest internal/ops/status-v1.schema.json
 testplan "a script no test reads" "" scripts/lint.sh
 testplan "a test of cmd/rock-solid, a seeded package internal/sim/seeds parses" "./cmd/rock-solid, rest" cmd/rock-solid/x_test.go
 testplan "internal/core, which every job's packages hold" "$alljobs" internal/core/pool.go

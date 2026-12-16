@@ -97,7 +97,8 @@ keys() {
 
 # reached: the packages with tests (their directories) that the change in CHANGED_FILE (one path a line) can reach,
 # or "all". A package is reached when its test binary, built for Linux (go list -test -deps), holds a package whose
-# files changed: a .go file in its directory, a file under its testdata, or one it or its tests embed; or when a
+# files changed: a .go file in its directory, a file under its testdata, or one it embeds; when its own _test.go
+# file or a file its tests embed changed, which no other test binary holds; or when a
 # changed path is under one its own files name by a "../" literal or a filepath.Join of ".." elements, a glob by its
 # directory (cmd/rock-solid's tests read docs/operator and blogs, internal/ops's docs/design); one naming the
 # repository's root reads the seeded packages' .go files, as internal/sim/seeds's tests parse them. A line of
@@ -135,14 +136,16 @@ reached() {
 		def norm: reduce (split("/")[]) as $s ([]; if $s == ".." then .[:-1] elif $s == "." or $s == "" then . else . + [$s] end) | join("/");
 		[inputs] as $all
 		| [$all[] | select((.Dir // "" | startswith($root)) and (.ImportPath | test(" |\\.test$") | not))
-			| {dir: (.Dir | ltrimstr($root)), ip: .ImportPath, emb: ((.EmbedFiles // []) + (.TestEmbedFiles // []) + (.XTestEmbedFiles // []))}] as $pkgs
+			| {dir: (.Dir | ltrimstr($root)), ip: .ImportPath, emb: (.EmbedFiles // []), temb: ((.TestEmbedFiles // []) + (.XTestEmbedFiles // []))}] as $pkgs
 		| ($pkgs | map({key: .dir, value: .ip}) | from_entries) as $bydir
 		| [$changed | split("\n")[] | select(. != "") | . as $f
 			| test("^(docs|blogs|models|scripts|charts|\\.github)/|^[^/]*\\.md$") as $inert
 			| (if test("/testdata/") then sub("/testdata/.*"; "") else (split("/") | .[:-1] | join("/")) end) as $d
 			| if test("/testdata/") then ($bydir[$d] // (if $inert then empty else "ALL" end))
+			  elif endswith("_test.go") then ($bydir[$d] | if . == null then "ALL" else . + " [test]" end)
 			  elif endswith(".go") then ($bydir[$d] // "ALL")
-			  elif test("^(internal|cmd|tools|third_party)/") then ([$pkgs[] | select(.dir + "/" + .emb[] == $f) | .ip] | if . == [] then "ALL" else .[] end)
+			  elif test("^(internal|cmd|tools|third_party)/") then ([$pkgs[] | select(.dir + "/" + .emb[] == $f) | .ip] + [$pkgs[] | select(.dir + "/" + .temb[] == $f) | .ip + " [test]"]
+				| if . == [] then "ALL" else .[] end)
 			  elif $inert then empty
 			  else "ALL" end] as $direct
 		| [$all[] | select(.ImportPath | endswith(".test")) | {key: (.ImportPath | rtrimstr(".test")), value: [.Deps[] | sub(" .*"; "")]}]
@@ -152,6 +155,7 @@ reached() {
 		  else ($changed | split("\n") | map(select(. != ""))) as $files
 			| $deps | keys[] | select(startswith($mod)) | ltrimstr($mod) | . as $s
 			| select(any($deps[$mod + $s][]; . as $d | any($direct[]; . == $d))
+				or any($direct[]; . == $mod + $s + " [test]")
 				or any($owns[]; . == $s)
 				or any($reads[] | select(.dir == $s) | .path | norm | sub("/[^/]*[*?\\[].*$"; ""); . as $r
 					| if $r == "" then any($files[]; endswith(".go") and ((split("/") | .[:-1] | join("/")) as $d | $seeded | split("\n") | any(. == $d)))

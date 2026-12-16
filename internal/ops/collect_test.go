@@ -699,7 +699,7 @@ func TestStatusSchemaGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := os.ReadFile("status-v1.schema.json")
+	want, err := schemas.ReadFile("status-v1.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}

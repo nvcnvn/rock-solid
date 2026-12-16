@@ -2,11 +2,11 @@ package ops
 
 import (
 	"bytes"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -14,6 +14,9 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
+
+//go:embed *.schema.json
+var schemas embed.FS
 
 // nameKey is the JSON Schema keyword that marks a string field as a name or not.
 const nameKey = "x-rock-solid-name"
@@ -92,7 +95,7 @@ func TestFactsSchemaGolden(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want, err := os.ReadFile(c.file)
+		want, err := schemas.ReadFile(c.file)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -313,7 +312,7 @@ func TestDiffSchemaGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := os.ReadFile("facts-diff-v1.schema.json")
+	want, err := schemas.ReadFile("facts-diff-v1.schema.json")
 	if err != nil {
 		t.Fatal(err)
 	}
