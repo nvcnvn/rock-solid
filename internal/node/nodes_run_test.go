@@ -113,6 +113,7 @@ type nodesRun struct {
 	// leader evicts node 4's session at evictAt, drawn from erng once a round.
 	boots   []uint64
 	audit   *auditReads
+	oracle  *statusOracle
 	planted func()
 	evicts  bool
 	erng    *core.Rand
@@ -438,6 +439,9 @@ func (r *nodesRun) step() {
 	r.ring.step()
 	if r.audit != nil {
 		r.audit.step()
+	}
+	if r.oracle != nil {
+		r.oracle.step()
 	}
 }
 

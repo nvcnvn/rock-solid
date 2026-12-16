@@ -90,6 +90,7 @@ var owed = map[string]bool{
 	"TestRotAmongFaultsIsRepairedOrTrulyLost":                               true,
 	"TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost":                    true,
 	"TestSlotRoundsKeepTheTraceRules":                                       true,
+	"TestStatusTellsTheTruthAcrossFaults":                                   true,
 	"TestStickyBadRegionsAreRepairedAndNoAcknowledgedWriteIsLost":           true,
 	"TestStickyBadRegionsOnSlotDisksAreRepaired":                            true,
 	"TestSubBlockWrites":                                                    true,

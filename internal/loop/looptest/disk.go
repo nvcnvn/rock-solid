@@ -11,7 +11,7 @@ import (
 
 // Disk is a stepped loop's disk ring over a simulated disk: an action runs on the disk when the
 // loop executes it and completes after the disk's latency, never before an action executed
-// earlier, as a linked flush follows its write.
+// earlier, as a linked flush follows its write, nor while the disk hangs.
 type Disk struct {
 	K    loop.Kernel
 	D    *sim.Disk
@@ -64,6 +64,9 @@ func (r *Disk) Fd() int { return quiet.fd }
 // Reap appends the completions due.
 func (r *Disk) Reap(evs []core.Event) []core.Event {
 	now, n := r.K.Clocks().Boot, 0
+	if r.hung() {
+		return evs
+	}
 	for n < len(r.done) && r.done[n].at <= now {
 		evs = append(evs, r.done[n].ev)
 		n++
@@ -76,11 +79,15 @@ func (r *Disk) Reap(evs []core.Event) []core.Event {
 func (r *Disk) Submit() loop.Enter { return loop.Enter{} }
 
 // Waiting reports a completion due.
-func (r *Disk) Waiting() bool { return len(r.done) > 0 && r.done[0].at <= r.K.Clocks().Boot }
+func (r *Disk) Waiting() bool {
+	return !r.hung() && len(r.done) > 0 && r.done[0].at <= r.K.Clocks().Boot
+}
+
+func (r *Disk) hung() bool { return r.D != nil && r.D.Hung() }
 
 // Next is when the earliest completion in flight is due.
 func (r *Disk) Next() (core.Tick, bool) {
-	if len(r.done) == 0 {
+	if len(r.done) == 0 || r.hung() {
 		return 0, false
 	}
 	return r.done[0].at, true
