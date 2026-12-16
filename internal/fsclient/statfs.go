@@ -14,14 +14,14 @@ const StatfsCache = core.Tick(5_000_000)
 
 // usage is what the machine knows of its volume's bytes: used, the shard's sum as the last sum
 // read it plus the mount's own writes past their files' committed sizes when it started, at;
-// grown, what the mount's WRITEs extended files by since; whether a sum is in flight; and the
-// pool's available blocks, if known.
+// grown, what the mount's WRITEs extended files by since; whether a sum, and a read of the
+// volume's record, is in flight; and the pool's available blocks, if known.
 type usage struct {
-	used, grown, acc uint64
-	at               core.Tick
-	summed, summing  bool
-	avail            uint64
-	poolKnown        bool
+	used, grown, acc           uint64
+	at                         core.Tick
+	summed, summing, recording bool
+	avail                      uint64
+	poolKnown                  bool
 }
 
 // SetPool takes the volume's pool's available figure, in blocks.
@@ -30,17 +30,39 @@ func (m *Machine) SetPool(avail uint64) { m.use.avail, m.use.poolKnown = avail, 
 // fresh reports a sum read within StatfsCache.
 func (m *Machine) fresh() bool { return m.use.summed && m.tick-m.use.at < StatfsCache }
 
-// sum starts a read of the volume's usage, the shard's s key, unless one is in flight. The mount's
-// growth since the last sum counts in used until this one ends.
+// sum starts a read of the volume's usage, the shard's s key, unless one is in flight, and of its
+// record, unless one is in flight, each an op of its own, as the record may sit in another group.
+// The mount's growth since the last sum counts in used until this one ends.
 func (m *Machine) sum(out *Output) {
-	if m.use.summing {
-		return
+	if !m.use.summing {
+		m.use.used += m.use.grown
+		m.use.summing, m.use.acc, m.use.grown, m.use.at = true, m.uncommitted(), 0, m.tick
+		o := m.newOp()
+		o.req.Opcode = opSum
+		m.get(o, 0, 0, meta.SlotSum, nil, out)
 	}
-	m.use.used += m.use.grown
-	m.use.summing, m.use.acc, m.use.grown, m.use.at = true, m.uncommitted(), 0, m.tick
-	o := m.newOp()
-	o.req.Opcode = opSum
-	m.get(o, 0, 0, meta.SlotSum, nil, out)
+	if !m.use.recording {
+		o := m.newOp()
+		o.req.Opcode = opVolume
+		start := len(o.vbuf)
+		var err error
+		o.vbuf, err = meta.AppendKey(o.vbuf, &meta.Key{Space: meta.SpaceVolume, Volume: m.cfg.Volume, Tag: meta.VolumeRecord})
+		if err != nil {
+			panic(err)
+		}
+		m.use.recording = true
+		m.getAt(o, 0, start, out)
+	}
+}
+
+// recordStep ends a read of the volume's record: its size becomes the mount's if larger, as a
+// volume only grows; a missing or undecodable record changes nothing.
+func (m *Machine) recordStep(o *op, out *Output) {
+	if v, err := meta.DecodeVolume(o.got[0].v); o.got[0].ok && err == nil {
+		m.cfg.Size = max(m.cfg.Size, v.Size)
+	}
+	m.use.recording = false
+	m.internalDone(o, out)
 }
 
 // uncommitted is what the mount's writes extended its files by past their committed sizes.
@@ -72,9 +94,10 @@ func (m *Machine) sumEnded(o *op, out *Output) {
 }
 
 // fits checks once that o, growing n to end, stays within the volume's size, counting the growth,
-// and reports whether o goes on; it starts a sum when the last is older than StatfsCache. It fails
-// o past the size, or when no sum ever succeeded, and while the mount's first sum is in flight
-// holds o in m.blocked at step writeQuota, with a WRITE's data in a pool buffer.
+// and reports whether o goes on; it starts a sum when the last is older than StatfsCache. An o the
+// figures known refuse, or that comes before any sum succeeded, waits for a sum or record read in
+// flight, held in m.blocked at step writeQuota with a WRITE's data in a pool buffer, so a grown
+// volume's new size reaches it; with none in flight it fails past the size, or EIO with no sum.
 func (m *Machine) fits(o *op, n *node, end uint64, data []byte, out *Output) bool {
 	if o.sized || m.cfg.Size == 0 {
 		return true
@@ -87,22 +110,27 @@ func (m *Machine) fits(o *op, n *node, end uint64, data []byte, out *Output) boo
 		m.sum(out)
 	}
 	switch {
-	case m.use.summed && grow > m.cfg.Size-min(m.cfg.Size, m.use.used+m.use.grown):
-		m.fail(o, ENOSPC, out)
-	case m.use.summed:
+	case m.use.summed && grow <= m.cfg.Size-min(m.cfg.Size, m.use.used+m.use.grown):
 		m.use.grown += grow
 		o.sized = true
 		return true
-	case !m.use.summing:
+	case m.use.summing || m.use.recording:
+	case m.use.summed:
+		m.fail(o, ENOSPC, out)
+		return false
+	default:
 		m.fail(o, EIO, out)
-	case data == nil || m.hold(o, len(data), out):
-		if data != nil {
-			o.data = m.pool.Bytes(o.buf)[:len(data)]
-			copy(o.data, data)
-		}
-		o.step = writeQuota
-		m.blocked = append(m.blocked, o)
+		return false
 	}
+	if data != nil {
+		if !m.hold(o, len(data), out) {
+			return false
+		}
+		o.data = m.pool.Bytes(o.buf)[:len(data)]
+		copy(o.data, data)
+	}
+	o.step = writeQuota
+	m.blocked = append(m.blocked, o)
 	return false
 }
 

@@ -133,7 +133,15 @@ install)
 	build
 	addrs
 	load_image
-	helm_install /tmp/chart --set image.repository=${image%:*} --set image.tag=${image##*:} --set image.pullPolicy=Never ;;
+	helm_install /tmp/chart --set image.repository=${image%:*} --set image.tag=${image##*:} --set image.pullPolicy=Never
+	# The image keeps its tag, and the DaemonSets roll only when deleted: delete the driver's pods so
+	# they run the new binary, and wait for their successors.
+	on rs-rdma1 "export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+		for app in csi-controller csi-node mounter; do kubectl delete pod -l app.kubernetes.io/name=rock-solid-\$app --wait; done
+		for app in csi-controller csi-node mounter; do
+			for _ in \$(seq 60); do kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=rock-solid-\$app --timeout=5s 2>/dev/null && break; sleep 2; done
+			kubectl wait --for=condition=Ready pod -l app.kubernetes.io/name=rock-solid-\$app --timeout=5s
+		done" ;;
 incluster)
 	build
 	load_image

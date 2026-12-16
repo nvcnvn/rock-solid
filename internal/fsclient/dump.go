@@ -251,6 +251,8 @@ func appendOpcode(b []byte, c fuseproto.Opcode) []byte {
 	switch c {
 	case opSum:
 		return append(b, "usage-sum"...)
+	case opVolume:
+		return append(b, "volume-record"...)
 	case opReserveInodes:
 		return append(b, "reserve-inodes"...)
 	case opReadFree:

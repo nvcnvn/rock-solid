@@ -275,10 +275,11 @@ type got struct {
 	ok bool
 }
 
-// The internal requests: a sum of the volume's usage, inode and slot reservations and drains,
-// which no FUSE request names.
+// The internal requests: a sum of the volume's usage, a read of its record, inode and slot
+// reservations and drains, which no FUSE request names.
 const (
 	opSum fuseproto.Opcode = 1<<32 - 1 - iota
+	opVolume
 	opReserveInodes
 	opReadFree
 	opReserveSlots
@@ -593,6 +594,11 @@ func (m *Machine) key(dst []byte, inode uint64, tag byte, name []byte) []byte {
 func (m *Machine) get(o *op, slot int, inode uint64, tag byte, name []byte, out *Output) {
 	start := len(o.vbuf)
 	o.vbuf = m.key(o.vbuf, inode, tag, name)
+	m.getAt(o, slot, start, out)
+}
+
+// getAt reads the key o.vbuf holds from start into o's slot.
+func (m *Machine) getAt(o *op, slot, start int, out *Output) {
 	k := o.vbuf[start:len(o.vbuf):len(o.vbuf)]
 	o.vbuf = append(append(o.vbuf, k...), 0)
 	out.Reads = append(out.Reads, Read{Token: m.token(o, slot), Start: k, End: o.vbuf[start+len(k) : len(o.vbuf) : len(o.vbuf)], Limit: 1})
@@ -786,6 +792,11 @@ func (m *Machine) failed(o *op, out *Output) {
 		m.sumEnded(o, out)
 		return
 	}
+	if o.req.Opcode == opVolume {
+		m.use.recording = false
+		m.internalDone(o, out)
+		return
+	}
 	if o.req.Opcode == opReadFree {
 		m.alloc.SlotsFailed()
 		m.internalDone(o, out)
@@ -818,6 +829,8 @@ func (m *Machine) run(o *op, out *Output) {
 	switch o.req.Opcode {
 	case opSum:
 		m.sumStep(o, out)
+	case opVolume:
+		m.recordStep(o, out)
 	case opDrain:
 		m.drain(o, out)
 	case opReadFree:

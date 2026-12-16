@@ -165,19 +165,20 @@ func TestAFirstWriteWhoseSumFailsAnswersEIO(t *testing.T) {
 	h.held = true
 	n := len(h.replies)
 	u := h.write(f, fh, 0, make([]byte, 4096))
-	if len(h.reads) != 1 || len(h.replies) != n {
-		t.Fatalf("the write sent %d Reads and has %d replies, want its sum's one and none", len(h.reads), len(h.replies)-n)
+	if len(h.reads) != 2 || len(h.replies) != n {
+		t.Fatalf("the write sent %d Reads and has %d replies, want its sum's two and none", len(h.reads), len(h.replies)-n)
 	}
 	h.held = false
 	h.m.ReadFailed(&h.ctx, h.reads[0].Token, &h.out)
+	h.answerRead(h.reads[1])
 	h.serve()
 	h.errno(u, EIO)
 }
 
-// A sum is one read whatever the slots handed out: one per slot made every writing mount's sums
-// grow with the directories ever made, until in the soak (#106) they took most of each mount's
-// metadata reads and its requests slowed twentyfold.
-func TestASumIsOneReadWhateverTheSlotsHandedOut(t *testing.T) {
+// A sum is two reads, the shard's sum and the volume's record, whatever the slots handed out: one
+// per slot made every writing mount's sums grow with the directories ever made, until in the soak
+// (#106) they took most of each mount's metadata reads and its requests slowed twentyfold.
+func TestASumIsTwoReadsWhateverTheSlotsHandedOut(t *testing.T) {
 	h := newMount(t, Config{Size: 1 << 30})
 	h.ctx.Now = 1
 	for range 100 {
@@ -201,8 +202,8 @@ func TestASumIsOneReadWhateverTheSlotsHandedOut(t *testing.T) {
 		}
 		h.serve()
 	}
-	if reads != 1 || len(h.replies) != n+1 {
-		t.Fatalf("a statfs on a volume of 1,601 slots handed out sent %d Reads and got %d replies, want 1 and 1", reads, len(h.replies)-n)
+	if reads != 2 || len(h.replies) != n+1 {
+		t.Fatalf("a statfs on a volume of 1,601 slots handed out sent %d Reads and got %d replies, want 2 and 1", reads, len(h.replies)-n)
 	}
 }
 
@@ -247,4 +248,99 @@ func TestAShardSumBelowZeroCountsAsNoUsage(t *testing.T) {
 	}
 	g, gh := h.create(meta.RootInode, "g")
 	h.ok(h.write(g, gh, 0, make([]byte, 64<<10)))
+}
+
+// A mount reads its volume's record again with each sum: after a claim grows, the size check and
+// statfs take the new size at the mount's next sum, at most StatfsCache after the resize, with no
+// mount again; a statfs answers once its usage sum does, so the one that starts the sum may show
+// the old size and the next the new. A failed read of the record leaves the size as it was, and a
+// record smaller than the size the mount took changes nothing.
+func TestAMountTakesItsVolumesNewSize(t *testing.T) {
+	const size = 1 << 20
+	h := newMount(t, Config{Size: size})
+	record, err := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceVolume, Volume: vol, Tag: meta.VolumeRecord})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resize := func(n uint64) {
+		h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(record, meta.AppendVolume(nil, &meta.Volume{Pool: 1, Size: n}))}})
+	}
+	h.ctx.Now = 1
+	f, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(f, fh, 0, make([]byte, size-4096)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: f, Fh: fh}))
+	resize(2 * size)
+	if b, _, _ := h.statfs(); b != size/core.BlockSize {
+		t.Fatalf("within the cache of the last sum: %d blocks, want %d", b, size/core.BlockSize)
+	}
+	if errno, _ := h.reply(h.write(f, fh, size-4096, make([]byte, 64<<10))); errno != int32(ENOSPC) {
+		t.Fatalf("a write past the old size within the cache answered errno %d, want ENOSPC", errno)
+	}
+	h.ctx.Now += StatfsCache
+	h.ok(h.write(f, fh, size-4096, make([]byte, 64<<10)))
+	if b, fr, _ := h.statfs(); b != 2*size/core.BlockSize || fr != (size+4096-64<<10)/core.BlockSize {
+		t.Fatalf("past the cache: %d blocks, %d free; want %d, %d", b, fr, 2*size/core.BlockSize, (size+4096-64<<10)/core.BlockSize)
+	}
+	resize(3 * size)
+	h.ctx.Now += StatfsCache
+	h.held, h.reads = true, nil
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpStatfs, NodeID: meta.RootInode})
+	h.held = false
+	h.m.ReadFailed(&h.ctx, h.reads[1].Token, &h.out)
+	h.answerRead(h.reads[0])
+	h.serve()
+	if b := binary.LittleEndian.Uint64(h.ok(u)); b != 2*size/core.BlockSize {
+		t.Fatalf("a failed read of the record: %d blocks, want %d", b, 2*size/core.BlockSize)
+	}
+	h.ctx.Now += StatfsCache
+	h.statfs()
+	if b, _, _ := h.statfs(); b != 3*size/core.BlockSize {
+		t.Fatalf("the sum after a failed read of the record: %d blocks, want %d", b, 3*size/core.BlockSize)
+	}
+	resize(size / 2)
+	h.ctx.Now += StatfsCache
+	h.statfs()
+	if b, _, _ := h.statfs(); b != 3*size/core.BlockSize {
+		t.Fatalf("a smaller record: %d blocks, want %d", b, 3*size/core.BlockSize)
+	}
+}
+
+// A write past the cache that starts the mount's sum after a claim grew is checked against the size
+// that sum reads, not refused on the size it replaces: a pod near full whose claim grew gets its next
+// extending write through, as a statfs first would have let it.
+func TestAWritePastTheCacheTakesTheNewSizeOfTheSumItStarts(t *testing.T) {
+	const size = 1 << 20
+	h := newMount(t, Config{Size: size})
+	record, err := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceVolume, Volume: vol, Tag: meta.VolumeRecord})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ctx.Now = 1
+	f, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(f, fh, 0, make([]byte, size-4096)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: f, Fh: fh}))
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(record, meta.AppendVolume(nil, &meta.Volume{Pool: 1, Size: 2 * size}))}})
+	h.ctx.Now += StatfsCache
+	if errno, _ := h.reply(h.write(f, fh, size-4096, make([]byte, 64<<10))); errno != 0 {
+		t.Fatalf("the write that started the sum reading the grown record answered errno %d, want 0", errno)
+	}
+}
+
+// The record's read must not hold a statfs whose usage sum answered: the record may sit in another
+// Raft group than the volume's sum key, and before the record was read with each sum a statfs
+// waited on the sum key's group alone.
+func TestAStatfsAnswersOnceItsUsageSumDoesWhateverTheRecordRead(t *testing.T) {
+	h := newMount(t, Config{Size: 1 << 20})
+	h.ctx.Now = 1
+	h.statfs()
+	h.ctx.Now += StatfsCache
+	h.held, h.reads = true, nil
+	n := len(h.replies)
+	h.send(fuseproto.Request{Opcode: fuseproto.OpStatfs, NodeID: meta.RootInode})
+	h.held = false
+	h.answerRead(h.reads[0])
+	h.serve()
+	if len(h.replies) != n+1 {
+		t.Fatalf("a statfs whose usage sum answered and whose record read did not got %d replies, want 1", len(h.replies)-n)
+	}
 }
