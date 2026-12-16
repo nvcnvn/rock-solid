@@ -1,0 +1,50 @@
+--- a/fs/fuse/file.c
++++ b/fs/fuse/file.c
+@@ -1274,9 +1274,6 @@
+ 	struct fuse_mount *fm = ff->fm;
+ 	unsigned int i;
+ 	int err;
+-
+-	for (i = 0; i < ap->num_folios; i++)
+-		folio_wait_writeback(ap->folios[i]);
+ 
+ 	fuse_write_args_fill(ia, ff, pos, count);
+ 	ia->write.in.flags = fuse_write_flags(iocb);
+@@ -1292,6 +1289,8 @@
+ 
+ 		if (ia->write.folio_locked && (i == ap->num_folios - 1))
+ 			folio_unlock(folio);
++		else
++			folio_end_writeback_no_dropbehind(folio);
+ 		folio_put(folio);
+ 	}
+ 
+@@ -1366,7 +1365,9 @@
+ 		if (tmp == folio_size(folio))
+ 			iomap_folio_mark_uptodate(folio);
+ 
++		folio_wait_writeback(folio);
+ 		if (folio_test_uptodate(folio)) {
++			folio_start_writeback(folio);
+ 			folio_unlock(folio);
+ 		} else {
+ 			ia->write.folio_locked = true;
+@@ -1403,6 +1404,8 @@
+ 
+ 	if (pos > old_size)
+ 		truncate_pagecache_range(inode, old_size, pos - 1);
++
++	inode_attach_wb(inode, NULL);
+ 
+ 	if (inode->i_size < pos + iov_iter_count(ii))
+ 		set_bit(FUSE_I_SIZE_UNSTABLE, &fi->state);
+@@ -3235,8 +3238,7 @@
+ 
+ 	inode->i_fop = &fuse_file_operations;
+ 	inode->i_data.a_ops = &fuse_file_aops;
+-	if (fc->writeback_cache)
+-		mapping_set_writeback_may_deadlock_on_reclaim(&inode->i_data);
++	mapping_set_writeback_may_deadlock_on_reclaim(&inode->i_data);
+ 
+ 	INIT_LIST_HEAD(&fi->write_files);
+ 	INIT_LIST_HEAD(&fi->queued_writes);

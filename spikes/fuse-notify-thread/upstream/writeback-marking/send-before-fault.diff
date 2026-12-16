@@ -1,0 +1,17 @@
+--- a/fs/fuse/file.c
++++ b/fs/fuse/file.c
+@@ -1339,6 +1339,14 @@
+ 		if (!tmp) {
+ 			folio_unlock(folio);
+ 			folio_put(folio);
++
++			/*
++			 * The source may map a folio of this request, which an
++			 * invalidation can hold locked while it waits for our
++			 * writeback: send what we have before faulting.
++			 */
++			if (ap->num_folios)
++				break;
+ 
+ 			/*
+ 			 * Ensure forward progress by faulting in

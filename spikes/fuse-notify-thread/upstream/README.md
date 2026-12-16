@@ -16,6 +16,8 @@ rock-solid code.
 - `fstests/`: the same program as an fstests generic test, laid out as in an fstests tree
   (`src/read-after-write.c`, `tests/generic/812`); it also needs `read-after-write` added to
   `src/Makefile`'s `LINUX_TARGETS` and `.gitignore`. To be sent to fstests once the kernel fix has a commit id.
+- `writeback-marking/`: a deadlock in the other fix discussed, marking the folios as under writeback, with its test
+  program and a small change that avoids it.
 
 Results on v7.4-rc7 and v6.12.122, with and without the fix, are in the patch's notes. Stale reads
 without it, 30 s per case, read() / mapping: A 288 / 12,496, B 596 / 1,354, C 0 / 0, D 65,387 / 21,446
