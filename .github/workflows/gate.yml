@@ -50,6 +50,8 @@ jobs:
       - run: scripts/lint.sh --full
         env:
           MODEL_GATE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
+      - if: failure()
+        run: echo "::error::$GITHUB_JOB failed and cancels the run (fail-fast), so every job it ends reads cancelled, this one included"
       - if: failure() || cancelled()
         run: gh run cancel "$GITHUB_RUN_ID"
         env:
@@ -115,6 +117,8 @@ jobs:
           for seed in 2 3; do
             RS_CRASH_SEED=$seed go test -count=1 -run '^TestCrashOnARealDisk$' ./internal/driver/uring/
           done
+      - if: failure()
+        run: echo "::error::$GITHUB_JOB failed and cancels the run (fail-fast), so every job it ends reads cancelled, this one included"
       - if: failure() || cancelled()
         run: gh run cancel "$GITHUB_RUN_ID"
         env:
@@ -166,6 +170,8 @@ jobs:
           UNITS: ${{ matrix.units }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+      - if: failure()
+        run: echo "::error::$GITHUB_JOB failed and cancels the run (fail-fast), so every job it ends reads cancelled, this one included"
       - if: failure() || cancelled()
         run: gh run cancel "$GITHUB_RUN_ID"
         env:
@@ -199,7 +205,7 @@ jobs:
           for id in $(gh run list --workflow sweep.yml --limit 50 --json databaseId,status \
             -q '.[] | select(.status != "completed") | .databaseId'); do
             [ "$(gh run view "$id" --json jobs -q '.jobs == [] or any(.jobs[]; .status != "completed" and .name != "record")')" = false ] ||
-              gh run cancel "$id" || true
+              { gh run cancel "$id" && echo "cancelled sweep run $id: a gate comes first"; } || true
           done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -374,6 +380,8 @@ jobs:
       - { if: "always() && hashFiles('pass/13/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/13, key: "${{ fromJSON(matrix.keys)[13] }}" } }
       - { if: "always() && hashFiles('pass/14/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/14, key: "${{ fromJSON(matrix.keys)[14] }}" } }
       - { if: "always() && hashFiles('pass/15/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/15, key: "${{ fromJSON(matrix.keys)[15] }}" } }
+      - if: failure()
+        run: echo "::error::$GITHUB_JOB failed and cancels the run (fail-fast), so every job it ends reads cancelled, this one included"
       - if: failure() || cancelled()
         run: gh run cancel "$GITHUB_RUN_ID"
         env:

@@ -143,6 +143,8 @@ jobs:
           overwrite: true
           retention-days: 30
       # In a gate, a failure cancels the gate's run, as gate.yml's own check jobs do.
+      - if: failure() && inputs.scripted
+        run: echo "::error::$GITHUB_JOB failed and cancels the run (fail-fast), so every job it ends reads cancelled, this one included"
       - if: (failure() || cancelled()) && inputs.scripted
         run: gh run cancel "$GITHUB_RUN_ID"
         env:
