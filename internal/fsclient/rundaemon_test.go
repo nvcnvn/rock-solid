@@ -267,6 +267,7 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 		d.member()
 	}
 	d.flush()
+	d.r.seeUntold(d)
 	if d.resumed {
 		d.resumed = false
 		for _, ino := range d.g.m.held {
@@ -755,32 +756,6 @@ func (d *daemon) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) 
 			d.answer(ev, tok)
 		}
 	})
-}
-
-// dry hands the mount every request the kernel queued, as the frontend reads the device dry
-// at an adoption, before a resume and a meta answer.
-func (d *daemon) dry() {
-	for fr, ok := d.mount.Read(); ok; fr, ok = d.mount.Read() {
-		d.frames = append(d.frames, fr)
-	}
-	for _, fr := range d.frames {
-		d.request(fr)
-	}
-	d.frames = d.frames[:0]
-}
-
-// request hands the mount a request the kernel queued, checking that it waits while the daemon's
-// lease has lapsed, unless it is INIT or a frame the codec does not decode, such as a newer
-// kernel's COPY_FILE_RANGE_64, which the mount answers from its header alone.
-func (d *daemon) request(fr []byte) {
-	n := len(d.g.waiting)
-	if err := d.g.Request(d.ctx, d.realtime(), fr, &d.out); err != nil {
-		panic(err)
-	}
-	if d.left() == 0 && len(d.g.waiting) == n && fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) != fuseproto.OpInit &&
-		fuseproto.Decode(fr, new(fuseproto.Request)) == nil && d.r.servedErr == nil {
-		d.r.servedErr = fmt.Errorf("daemon %d served request %d of session %d with no lease left", d.k, binary.LittleEndian.Uint64(fr[8:]), d.g.session)
-	}
 }
 
 // answer hands the mount ev, the kernel's queue read dry first if it is a meta answer, checking

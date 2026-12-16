@@ -36,8 +36,10 @@ type node struct {
 	// holds the bytes the READs received since the last write-through WRITE asked for. size and
 	// mtime are what the kernel holds, as the replies and its own writes set them; reported is an
 	// mtime the kernel was shown past the stored one.
-	dropped  bool
-	reads    span
+	dropped bool
+	reads   span
+	// lossy is set once a handle of it took a loss, until an open finds none untold.
+	lossy    bool
 	size     uint64
 	mtime    int64
 	reported int64
@@ -72,8 +74,10 @@ type handle struct {
 	// of the request that handed it out (Handle.Open), failed that of the request that took its
 	// errno (Handle.Failed); unheld once the machine releases it (Handle.Unheld); adopted from a predecessor.
 	file, unheld, adopted bool
-	lost                  fuseproto.Errno
-	open, failed          uint64
+	// direct is set when its open answered direct I/O; one adopted counts as cached.
+	direct       bool
+	lost         fuseproto.Errno
+	open, failed uint64
 	// count is the entries a directory handle returned, the last of its own names last, empty
 	// while it returned only "." and "..".
 	count uint64

@@ -231,6 +231,9 @@ type fsRun struct {
 	// refusedAt are, per client node in a run writing back and per inode, the times a device
 	// refused a flush of the file's for space, which loses the flush's acknowledged bytes.
 	refusedAt [maxClients]map[uint64][]core.Tick
+	// untoldWin are, per client node and inode, the windows from and to (0 while open) in which the
+	// node's machine failed cached READs of the file for another handle's untold loss.
+	untoldWin [maxClients]map[uint64][][2]core.Tick
 	// refusedRange are the file's bytes each refusal of refusedAt lost, from and to.
 	refusedRange [maxClients]map[uint64][][2]uint64
 	// refusing is, per client node and chunk write ID, whether devices refuse that write: decided

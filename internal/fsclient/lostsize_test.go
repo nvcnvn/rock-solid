@@ -38,34 +38,34 @@ func (h *mount) getattrSize(ino uint64) uint64 {
 	return a.Size
 }
 
-// A read the kernel answers from its cache up to a READ that fails for a refused flush returns
-// the pages it copied, with no error; the next read from there fails ENOSPC, and the handle's close
-// still reports the loss, once.
-//  1. A file of one committed page; process r opens it.
-//  2. A write into a second page is buffered, and the devices refuse its flush.
-//  3. Process q opens the file and reads the first page into the kernel's cache.
-//  4. r reads both pages, then from the second, then closes.
-func TestAReadCutAtARefusedFlushReportsTheLossNext(t *testing.T) {
+// A read the kernel answers from its cache up to a READ that fails for a loss returns the pages
+// it copied, with no error; the next read from there fails EIO, and the handle's close still
+// reports the loss, once.
+//  1. A file of two committed pages; process r opens it and reads both into the kernel's cache.
+//  2. r copies 64 bytes of the first page to the second, which drops the second page from the
+//     cache; the copy is buffered, and the daemon crashes. Its successor adopts r's handle, Lost.
+//  3. r reads both pages, then from the second, then closes.
+func TestAReadCutAtALossReportsTheLossNext(t *testing.T) {
 	h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
 	ino, fh := h.create(meta.RootInode, "f")
-	first := words(1, 0, sim.PageSize)
-	h.ok(h.write(ino, fh, 0, first))
+	both := words(1, 0, 2*sim.PageSize)
+	first := both[:sim.PageSize]
+	h.ok(h.write(ino, fh, 0, both))
 	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
 	hist := sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16)
-	k := sim.NewMount(func() core.Tick { return 0 }, hist)
+	k := sim.Linux6_12.Mount(func() core.Tick { return 0 }, hist)
 	h.kernel(k, -1)
-	r, q := k.Process(0), k.Process(1)
-	r.Open("f", 0)
+	r := k.Process(0)
+	r.Open("f", 2)
 	h.kernel(k, -1)
-	h.ok(h.write(ino, fh, sim.PageSize, words(1, sim.PageSize, 64)))
-	h.errno(h.refused(fuseproto.OpFsync, ino, fh), ENOSPC)
-	q.Open("f", 0)
+	r.Read(0, 2*sim.PageSize)
 	h.kernel(k, -1)
-	q.Read(0, sim.PageSize)
+	r.CopyRange(0, sim.PageSize, 64)
 	h.kernel(k, -1)
-	if !bytes.Equal(q.Data, first) {
-		t.Fatalf("q's read got %d bytes", len(q.Data))
+	if r.Errno != 0 {
+		t.Fatalf("the copy failed errno %d", r.Errno)
 	}
+	h.successor(h.m.Handles(nil), nil)
 
 	r.Read(0, 2*sim.PageSize)
 	h.kernel(k, -1)
@@ -79,8 +79,8 @@ func TestAReadCutAtARefusedFlushReportsTheLossNext(t *testing.T) {
 	h.kernel(k, -1)
 	ops = hist.Ops()
 	rd, cl := ops[len(ops)-2], ops[len(ops)-1]
-	if rd.Output[0] != uint64(ENOSPC) || cl.Output[0] != uint64(ENOSPC) {
-		t.Fatalf("the read from the cut returned errno %d and the close errno %d, want ENOSPC for both", rd.Output[0], cl.Output[0])
+	if rd.Output[0] != uint64(EIO) || cl.Output[0] != uint64(EIO) {
+		t.Fatalf("the read from the cut returned errno %d and the close errno %d, want EIO for both", rd.Output[0], cl.Output[0])
 	}
 }
 
@@ -177,5 +177,56 @@ func TestALostReadAnsweredShortFailsTheAdoptionRun(t *testing.T) {
 		return !wide, err
 	}) {
 		t.Errorf("the scan from seed 7 broke no %q", invCloseToOpen)
+	}
+}
+
+// A copy whose bytes a crash or a refused flush lost is never read back as the bytes before it
+// through its writer's handle, though a handle opened since read the committed bytes: the read
+// returns the copied bytes or fails with the loss's error (issue #193).
+//  1. A file of two committed pages; process a opens it and copies 64 bytes of page 0 to page 1,
+//     which the daemon buffers.
+//  2. The daemon crashes and its successor adopts a's handle, Lost, or the devices refuse the
+//     copy's flush.
+//  3. Process b opens the file and reads both pages.
+//  4. a reads the copy's range back.
+func TestALostCopyIsNotReadBackThroughAnotherHandlesPages(t *testing.T) {
+	for i := range 2 * len(sim.Supported) {
+		kernel, crash := sim.Supported[i/2], i%2 == 0
+		h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, words(1, 0, 2*sim.PageSize)))
+		h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+		hist := sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16)
+		k := kernel.Mount(func() core.Tick { return 0 }, hist)
+		h.kernel(k, -1)
+		a, b := k.Process(0), k.Process(1)
+		a.Open("f", 2)
+		h.kernel(k, -1)
+		a.CopyRange(0, sim.PageSize, 64)
+		h.kernel(k, -1)
+		if a.Errno != 0 {
+			t.Fatalf("the copy failed errno %d", a.Errno)
+		}
+		lost := EIO
+		if crash {
+			h.successor(h.m.Handles(nil), nil)
+		} else {
+			lost = ENOSPC
+			h.errno(h.refused(fuseproto.OpFsync, ino, fh), lost)
+		}
+		b.Open("f", 0)
+		h.kernel(k, -1)
+		b.Read(0, 2*sim.PageSize)
+		h.kernel(k, -1)
+		if b.Errno != 0 || !bytes.Equal(b.Data, words(1, 0, 2*sim.PageSize)) {
+			t.Fatalf("%s, crash %v: the handle opened since read errno %d, %d bytes, want the committed pages", kernel.Name, crash, b.Errno, len(b.Data))
+		}
+
+		a.Read(sim.PageSize, 64)
+		h.kernel(k, -1)
+		if a.Errno != int32(lost) && !bytes.Equal(a.Data, words(1, 0, 64)) {
+			t.Fatalf("%s, crash %v: a read back through the lost handle returned errno %d, %d bytes, the copy's %v; want its bytes or errno %d",
+				kernel.Name, crash, a.Errno, len(a.Data), bytes.Equal(a.Data, words(1, 0, 64)), lost)
+		}
 	}
 }

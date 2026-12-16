@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -30,8 +31,9 @@ type runProc struct {
 	name   string
 	ino    uint64
 	openAt core.Tick
-	// closed is the handle its last close closes.
+	// closed is the handle its last close closes; direct is set when its open's answer was direct I/O.
 	closed uint64
+	direct bool
 	// reported is when its last fsync or close that failed EIO or ENOSPC returned, and owed, if not
 	// 0, when a device refused a flush of its file while it held it, a loss its next fsync or close
 	// invoked since reports.
@@ -88,7 +90,8 @@ func (pr *runProc) next() {
 		}
 	}
 	if pr.open && pr.ino == 0 && p.Errno == 0 {
-		pr.ino = r.hist.Ops()[pr.op].Output[1]
+		op := r.hist.Ops()[pr.op]
+		pr.ino, pr.direct = op.Output[1], op.Output[2]&fuseproto.OpenDirectIO != 0
 		r.opened(pr)
 		if pr.id != 0 {
 			pr.size = max(pr.size, r.sizes[pr.ino])

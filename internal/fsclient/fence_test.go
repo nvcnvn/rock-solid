@@ -3,6 +3,7 @@ package fsclient
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -808,13 +809,19 @@ func (h *mount) kernel(k *sim.Mount, frames int) {
 	}
 }
 
-// frame serves request fr that k sent and writes the machine's replies to k.
+// frame serves request fr that k sent and writes the machine's replies to k, ENOSYS to an opcode
+// the codec does not decode, as the mount answers.
 func (h *mount) frame(k *sim.Mount, fr []byte) {
 	if h.noPID {
 		binary.LittleEndian.PutUint32(fr[32:], 0)
 	}
 	var rq fuseproto.Request
-	if err := fuseproto.Decode(fr, &rq); err != nil {
+	switch err := fuseproto.Decode(fr, &rq); {
+	case errors.Is(err, fuseproto.ErrOpcode):
+		h.replies = append(h.replies[:0], fuseproto.AppendError(nil, rq.Unique, fuseproto.ENOSYS))
+		h.deliver(k)
+		return
+	case err != nil:
 		h.t.Fatal(err)
 	}
 	if rq.Opcode == fuseproto.OpRead {
