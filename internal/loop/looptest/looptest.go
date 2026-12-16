@@ -4,6 +4,8 @@ package looptest
 
 import (
 	"fmt"
+	"os"
+	"runtime"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -168,4 +170,14 @@ func Add(n *sim.Node, k *Kernel, l *loop.Loop) { AddWithDisk(n, k, l, nil) }
 func AddWithDisk(n *sim.Node, k *Kernel, l *loop.Loop, d *Disk) {
 	k.Attach(l)
 	n.AddActor(n.Start(idle, nil), &Actor{K: k, L: l, Disk: d})
+}
+
+// OpenFDs counts the descriptors the process has open.
+func OpenFDs() (int, error) {
+	dir := "/proc/self/fd"
+	if runtime.GOOS == "darwin" {
+		dir = "/dev/fd"
+	}
+	es, err := os.ReadDir(dir)
+	return len(es), err
 }

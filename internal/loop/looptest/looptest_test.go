@@ -100,6 +100,12 @@ type cluster struct {
 	machines []*gossip
 	rings    []*trace.Ring
 	kernels  []*Kernel
+	conns    []held
+}
+
+type held struct {
+	loop int
+	id   loop.ConnID
 }
 
 // shape is how hard a run pushes its loops: pad bytes added to every message, a burst of messages
@@ -119,6 +125,7 @@ var backpressure = shape{pad: 240, burst: 24, sndbuf: 2048}
 func runLoops(t *testing.T, seed uint64, n int, plant int, sh shape) (run, error) {
 	t.Helper()
 	c := build(t, seed, n, plant, sh)
+	defer c.close()
 	for i := range n {
 		c.loops[i].Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: 1})
 	}
@@ -158,19 +165,13 @@ func build(t *testing.T, seed uint64, n int, plant int, sh shape) *cluster {
 		wires[i].L = loops[i]
 		Add(node, kernels[i], loops[i])
 	}
-	var fds []int
-	t.Cleanup(func() {
-		for _, fd := range fds {
-			_ = unix.Close(fd)
-		}
-	})
+	c := &cluster{s: s, loops: loops, wires: wires, machines: machines, rings: rings, kernels: kernels}
 	for i := range n {
 		for j := i; j < n; j++ {
 			p, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			fds = append(fds, p[0], p[1])
 			for k, end := range []struct{ at, to int }{{i, j}, {j, i}} {
 				if err := unix.SetNonblock(p[k], true); err != nil {
 					t.Fatal(err)
@@ -183,15 +184,24 @@ func build(t *testing.T, seed uint64, n int, plant int, sh shape) *cluster {
 						}
 					}
 				}
-				c, err := loops[end.at].AddConn(p[k], true)
+				id, err := loops[end.at].AddConn(p[k], true)
 				if err != nil {
 					t.Fatal(err)
 				}
-				wires[end.at].Connect(c, ids[end.to])
+				c.conns = append(c.conns, held{end.at, id})
+				wires[end.at].Connect(id, ids[end.to])
 			}
 		}
 	}
-	return &cluster{s: s, loops: loops, wires: wires, machines: machines, rings: rings, kernels: kernels}
+	return c
+}
+
+// close closes every connection its loop still holds. A seeded test calls it at the end of each
+// seed's run, not from t.Cleanup, which would hold every seed's descriptors and cluster until the last seed.
+func (c *cluster) close() {
+	for _, h := range c.conns {
+		c.loops[h.loop].Close(h.id)
+	}
 }
 
 func (c *cluster) result(t *testing.T) (run, error) {
@@ -263,6 +273,21 @@ func TestSteppedLoopsReplayFromTheirSeed(t *testing.T) {
 	}
 }
 
+func TestASteppedRunClosesItsDescriptors(t *testing.T) {
+	before, err := OpenFDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for seed := range uint64(3) {
+		if _, err := runLoops(t, seed, 8, -1, shape{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after, _ := OpenFDs(); after != before {
+		t.Fatalf("%d descriptors open after 3 stepped runs, %d before", after, before)
+	}
+}
+
 func TestSteppedRunFailsALoopThatBlocksWithWorkPending(t *testing.T) {
 	_, err := runLoops(t, 1, 8, 3, shape{})
 	if err == nil {
@@ -283,6 +308,7 @@ func TestSteppedTraceNamesConnectionsNotDescriptors(t *testing.T) {
 
 func TestASteppedPassAllocatesNothing(t *testing.T) {
 	c := build(t, 3, 2, -1, shape{})
+	t.Cleanup(c.close)
 	var ev core.Event
 	pass := func() {
 		ev = core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Loop: 1}}

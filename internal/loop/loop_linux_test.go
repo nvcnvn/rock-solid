@@ -405,6 +405,25 @@ func TestProducersPostToALoopThatBlocks(t *testing.T) {
 	t.Logf("%d events in %d passes, %d wakes", producers*each, r.l.Passes(), r.l.Inbox().Wakes())
 }
 
+func TestARealLoopClosesItsDescriptors(t *testing.T) {
+	before, err := looptest.OpenFDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		t.Run("cycle", func(t *testing.T) {
+			r := newRealLoop(t, 4)
+			done := make(chan struct{})
+			go func() { r.l.Run(); close(done) }()
+			r.l.Stop()
+			<-done
+		})
+	}
+	if after, _ := looptest.OpenFDs(); after != before {
+		t.Fatalf("%d descriptors open after 3 loops started, stopped and closed, %d before", after, before)
+	}
+}
+
 func TestALoopSleepsUntilItsTimer(t *testing.T) {
 	r := newRealLoop(t, 0)
 	r.m.wait = 50_000
