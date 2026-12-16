@@ -307,11 +307,9 @@ func (s *Store) shardsCheckpointed(ctx *core.Context, out *Output) {
 		if r.cpNamed {
 			r.replay, r.named, r.cpNamed = r.cpReplay, true, false
 		}
-		if r.compact > r.st.Base().Index {
-			if err := s.raft.Compact(r.owner, r.compact, r.conf); err != nil {
-				s.stop(ctx, err, out)
-				return
-			}
+		if err := s.raft.Compact(r.owner, r.compact, r.conf); err != nil {
+			s.stop(ctx, err, out)
+			return
 		}
 	}
 	s.piecesDead(s.removedPieces)

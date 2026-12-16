@@ -953,26 +953,21 @@ func (h *Host) bury() {
 }
 
 // Compact compacts owner's storage to index i, whose configuration is cs, as its state machine
-// does once the memtable that applied i is durable, and reports dead the rounds that frees; while
+// does once the memtable that applied i is durable, and reports dead the rounds that frees, those
+// of a new shard's boot state once i reaches its base; while
 // the shard's full rewrite goes out, it waits for that rewrite to read the entries it drops.
 func (h *Host) Compact(owner uint32, i uint64, cs raftpb.ConfState) error {
 	hd := h.shard(owner)
 	if hd.rw != nil {
-		hd.cut, hd.cutConf = i, cs
+		if i > hd.cut {
+			hd.cut, hd.cutConf = i, cs
+		}
 		return nil
 	}
 	var err error
 	h.dead, err = hd.compact(i, cs, h.dead)
 	h.bury()
 	return err
-}
-
-func (hd *hosted) compact(i uint64, cs raftpb.ConfState, dead []disklog.BlobRef) ([]disklog.BlobRef, error) {
-	if err := hd.st.Compact(i, cs); err != nil {
-		return dead, err
-	}
-	hd.compacted = i
-	return hd.collect(dead), nil
 }
 
 // Remove stops hosting owner's shard, as the driver does once the shard reports itself removed,

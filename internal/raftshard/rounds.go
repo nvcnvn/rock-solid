@@ -50,6 +50,14 @@ func NewRounds(owner uint32, st *Storage, maxBlob uint64) *Rounds {
 	return &Rounds{hd: hosted{owner: owner, st: st, newest: -1, compacted: st.Base().Index}, maxBlob: maxBlob}
 }
 
+// NewBootRounds is NewRounds for a new replica on its boot state, a base no runs hold: the round
+// writing that state stays live until a compaction passes the base.
+func NewBootRounds(owner uint32, st *Storage, maxBlob uint64) *Rounds {
+	r := NewRounds(owner, st, maxBlob)
+	r.hd.compacted = 0
+	return r
+}
+
 // Write queues round flush, whose contents r stay valid until Durable returns it, for Ready, after
 // any round of Rounds' own; a round 0, or one while another of the replica's is queued or in
 // flight, is a broken invariant of the caller. After a round whose snapshot's data is in the
@@ -193,12 +201,29 @@ func (r *Rounds) drop(err error) error {
 // full rewrite goes out, once it has read the entries the compaction drops.
 func (r *Rounds) Compact(i uint64, cs raftpb.ConfState) error {
 	if r.hd.rw != nil {
-		r.hd.cut, r.hd.cutConf = i, cs
+		if i > r.hd.cut {
+			r.hd.cut, r.hd.cutConf = i, cs
+		}
 		return nil
 	}
 	var err error
 	r.dead, err = r.hd.compact(i, cs, r.dead)
 	return err
+}
+
+// compact takes runs marked at i as durable: the storage compacts to i if it is past the base, and
+// the rounds runs now hold, a new shard's boot rounds once i reaches the base, die.
+func (hd *hosted) compact(i uint64, cs raftpb.ConfState, dead []disklog.BlobRef) ([]disklog.BlobRef, error) {
+	if i > hd.st.base.Index {
+		if err := hd.st.Compact(i, cs); err != nil {
+			return dead, err
+		}
+	}
+	if i <= hd.compacted {
+		return dead, nil
+	}
+	hd.compacted = i
+	return hd.collect(dead), nil
 }
 
 // Retained is the entry payload bytes the shard holds, as Host.Retained counts them.

@@ -79,8 +79,9 @@ type RoundShard struct {
 	// manifest naming it is, and named that its name round is, so a restart restores it.
 	booted, manifested, named bool
 	dead                      []disklog.BlobRef
-	// flushing says the running checkpoint began the tree's flush, cp is its number, and mark and
-	// conf the index applied at its mark, which the log compacts to once its manifest is durable.
+	// flushing says the running checkpoint began the tree's flush, cp is its number, mark the index
+	// the tree is marked at, 0 for a restored snapshot's, which the log compacts to once its
+	// manifest is durable, and conf the configuration applied there.
 	flushing bool
 	cp, mark uint64
 	conf     raftpb.ConfState
@@ -107,7 +108,7 @@ func NewRoundShard(l *loop.Loop, lg *loop.Log, cfg RoundConfig) *RoundShard {
 	if cfg.Open {
 		a.st = raftshard.NewStorage()
 	}
-	a.rs = raftshard.NewRounds(cfg.Owner, a.st, cfg.MaxBlob)
+	a.rs = raftshard.NewBootRounds(cfg.Owner, a.st, cfg.MaxBlob)
 	a.id = l.AddShard(a, lg)
 	if !cfg.Open {
 		a.writeBoot()
@@ -517,7 +518,7 @@ func (a *RoundShard) recovered(ctx *core.Context) {
 				return
 			}
 		}
-		a.rs = raftshard.NewRounds(a.cfg.Owner, a.st, a.cfg.MaxBlob)
+		a.rs = raftshard.NewBootRounds(a.cfg.Owner, a.st, a.cfg.MaxBlob)
 		a.rs.SetShare(a.share)
 		a.writeBoot()
 		return
@@ -551,6 +552,7 @@ func (a *RoundShard) beginFlush(cp uint64) {
 		// compaction to the mark, so the mark is their base.
 		base = raftpb.SnapshotMetadata{Index: a.mark, Term: term, ConfState: a.conf}
 	}
+	a.mark = base.Index
 	if a.snapTaken {
 		base, a.mark = a.snap.Metadata, 0
 	}
@@ -608,9 +610,7 @@ func (a *RoundShard) checkpointed(base uint64) {
 		a.snapFlush, a.snapNaming = false, true
 		a.writeSnapName()
 	}
-	if a.mark > a.st.Base().Index {
-		a.fail(a.rs.Compact(a.mark, a.conf))
-	}
+	a.fail(a.rs.Compact(a.mark, a.conf))
 	a.rs.Rewrite(base)
 	a.merge()
 }
