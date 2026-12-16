@@ -99,6 +99,25 @@ func TestLseekFindsHolesAndData(t *testing.T) {
 	h.errno(seek(64<<20, fuseproto.SeekData), ENXIO)
 }
 
+// A file written at its start and far past it has a hole between, which st_blocks leaves out, as
+// Linux and NFS do: generic/308's file, one block at 16 TiB, showed 16 TiB of blocks (#209).
+func TestAHoleBelowAllocEndIsNoBlocksToStBlocks(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("a")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
+	h.ok(h.write(ino, fh, 64<<20, []byte("b")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
+	a := h.attr(ino)
+	lo, hi, size := a.HoleLo*core.ChunkSize, a.HoleHi*core.ChunkSize, uint64(64<<20+1)
+	if lo == 0 || hi != 64<<20 || a.Size != size {
+		t.Fatalf("attributes %+v, want a hole up to chunk 16", a)
+	}
+	if _, _, fa, _ := fuseproto.DecodeAttrOut(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))); fa.Blocks != (lo+size-hi+511)/512 {
+		t.Errorf("st_blocks %d, want %d: the chunks below the hole and the bytes from its end to the size", fa.Blocks, (lo+size-hi+511)/512)
+	}
+}
+
 // A copy reads the source and writes the destination inside the daemon, at most MaxWrite bytes a
 // request, and answers how many it copied: none from the source's end.
 func TestCopyFileRangeFromAnotherNode(t *testing.T) {

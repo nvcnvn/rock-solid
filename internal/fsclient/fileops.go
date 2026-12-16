@@ -75,7 +75,11 @@ func (m *Machine) fallocate(o *op, out *Output) {
 
 // lseek answers SEEK_DATA and SEEK_HOLE from the file's attributes, fetched first: past alloc_end
 // no chunk holds data, so the bytes from there to the size are a hole, and the bytes below it
-// count as data, as the machine knows no more of which chunks exist.
+// count as data, as the machine knows no more of which chunks exist. The inode's hole counts as
+// data too: its first chunk's start is a hole but rarely where the data before it ends, and
+// xfstests' seek_sanity_test (generic/285, 490) takes only that end, or the "no holes" answers
+// (SEEK_HOLE at the size, SEEK_DATA where asked), from a file system whose first hole it finds at
+// the size.
 func (m *Machine) lseek(o *op, out *Output) {
 	ino := o.req.NodeID
 	if o.step == 0 || m.older(o, ino) {
