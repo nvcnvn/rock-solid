@@ -3,8 +3,11 @@ package looptest
 import (
 	"testing"
 
+	"go.etcd.io/raft/v3/raftpb"
+
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/loop"
 )
 
 // bootRig runs a store whose chunk index has a run in a durable manifest, then adds a new
@@ -141,4 +144,87 @@ func TestANewMetaShardWhoseBootRoundACrashLostRestoresOnItsBaseAfterAStepCheckpo
 	b.propose(0, 4, 100)
 	b.step()
 	b.restart("after the step checkpoint")
+}
+
+// TestANewMetaShardCompactedAtItsBaseRestores has due checkpoints flush a new replica's tree while
+// it is still at its base (mark == base), which now compacts at the base and frees its boot
+// rounds, then crashes at each point after: every restart restores it with every Txn it answered.
+func TestANewMetaShardCompactedAtItsBaseRestores(t *testing.T) {
+	for name, run := range map[string]func(b *bootRig){
+		"due":             func(b *bootRig) { b.due() },
+		"due, due":        func(b *bootRig) { b.due(); b.due() },
+		"due, step":       func(b *bootRig) { b.due(); b.step() },
+		"due, due, step":  func(b *bootRig) { b.due(); b.due(); b.step() },
+		"due, step, due":  func(b *bootRig) { b.due(); b.step(); b.due() },
+		"due, tick, step": func(b *bootRig) { b.due(); b.tick(); b.propose(0, 4, 100); b.step() },
+		"due, tick, due":  func(b *bootRig) { b.due(); b.tick(); b.propose(0, 4, 100); b.due() },
+		"due, due, tick":  func(b *bootRig) { b.due(); b.due(); b.tick(); b.propose(0, 4, 100) },
+		"due, tick, due, due": func(b *bootRig) {
+			b.due()
+			b.tick()
+			b.propose(0, 4, 100)
+			b.due()
+			b.due()
+		},
+		"due, step, step, due, step": func(b *bootRig) {
+			b.due()
+			b.step()
+			b.step()
+			b.due()
+			b.tick()
+			b.propose(0, 4, 100)
+			b.step()
+		},
+		"due, restart, due, step": func(b *bootRig) {
+			b.due()
+			b.restart("first restart")
+			b.due()
+			b.propose(0, 2, 100)
+			b.step()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBootRig(t)
+			run(b)
+			b.restart(name)
+		})
+	}
+}
+
+// TestANewMetaShardThatOnlyFollowsMovesItsFloorPastItsBootRounds has a new replica on its boot
+// state take heartbeats of ever higher terms from a leader whose entries never reach it, so it
+// writes hard states but applies nothing past its base, through due checkpoints: the replay LSN
+// it reports moves past its boot and name rounds, which the checkpoints' runs now hold.
+func TestANewMetaShardThatOnlyFollowsMovesItsFloorPastItsBootRounds(t *testing.T) {
+	b := newBootRig(t)
+	rep := b.reps[0]
+	b.loops[0].Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: metaRaftTimer})
+	b.r.Settle()
+	if rep.a.Shard() == nil {
+		t.Fatalf("the replica did not start: %v", rep.a.Err())
+	}
+	first := uint64(0)
+	var replay []uint64
+	for k := range 6 {
+		hb := raftpb.Message{Type: raftpb.MsgHeartbeat, From: 2, To: 1, Term: uint64(10 + k)}
+		b.loops[0].Inbox().Post(&core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: b.node, Loop: 1}, Msg: raftFrom(t, hb, rep.group)})
+		b.r.Settle()
+		b.due()
+		for _, r := range b.replies {
+			if r.Kind == loop.ReplyReplay && r.Owner == metaOwner(0) {
+				if first == 0 {
+					first = r.LSN
+				}
+				replay = append(replay, r.LSN)
+			}
+		}
+		b.replies = b.replies[:0]
+	}
+	if applied, _ := rep.a.Shard().Applied(); applied != 1 {
+		t.Fatalf("the replica applied to %d", applied)
+	}
+	if len(replay) < 4 {
+		t.Fatalf("through 6 due checkpoints the replica's replay LSN moved only from %d to %v: its boot rounds pin the floor", first, replay)
+	}
+	b.restart("after the due checkpoints")
 }

@@ -330,8 +330,9 @@ func landed(pool core.BufPool, items []disklog.Item, lsn *uint64) []landedBlob {
 // oldest round compacted and holding its newest hard state, it writes that hard state again in a
 // round of its own, which the replica is not told of and which kills the old round. Holding
 // entries past its commit, it writes every entry again a few blobs a Ready, the replica's next
-// round and a compaction waiting behind; once the rewrite is durable every earlier blob is dead,
-// and the blobs left replay into the storage it holds.
+// round and a compaction waiting behind, which a later Compact(0) of a step checkpoint leaves as
+// it is; once the rewrite is durable every earlier blob is dead, and the blobs left replay into
+// the storage it holds.
 func TestRoundsRewriteWhatHoldsTheFloorBack(t *testing.T) {
 	pool := sim.NewPool(1<<20, 0)
 	var lsn uint64
@@ -402,6 +403,9 @@ func TestRoundsRewriteWhatHoldsTheFloorBack(t *testing.T) {
 				rs.Write(2, &Round{HardState: raftpb.HardState{Term: 1, Vote: 1, Commit: 2}})
 				if err := rs.Compact(2, raftpb.ConfState{Voters: []uint64{1}}); err != nil || st.Base().Index != 0 {
 					t.Fatalf("a compaction during the rewrite compacted to %d: %v", st.Base().Index, err)
+				}
+				if err := rs.Compact(0, raftpb.ConfState{}); err != nil {
+					t.Fatal(err)
 				}
 			}
 			out := landed(pool, items, &lsn)
