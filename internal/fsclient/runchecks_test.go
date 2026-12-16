@@ -185,7 +185,9 @@ func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
 
 // excused reports a call that failed with errno under a fault the run injected: EIO under a fault
 // on the process's node or on a handle its daemon's new session fenced, or from a read or copy
-// after one since the handle's open or last report, as a loss the handle holds fails those, an
+// after one since the handle's open or last report, as a loss the handle holds fails those, or, in a
+// sized run, from a write after one since the sum its mount had in flight at its start started, as
+// the write waits for that sum and fails EIO when it fails with no sum read before, an
 // adoption that resumed its session counting for a read only if it listed the handle Lost or, for
 // the read's GETATTR, its node resumed from a stop while the read ran too, as the resume fails a
 // revalidation the kernel resent at the adoption, whose answer it would discard (issue #188); ENOENT
@@ -195,8 +197,9 @@ func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
 // owner may free the file while the daemon still serves it; EIO while a process of its mount
 // relies on a lock of a session the mount left, as the mount then changes nothing; and, for daemon 1, which runs no
 // setup, ENOENT from an open overlapping a gap of the name it opened, or ESTALE where its walk
-// again met another gap, as the kernel walks once more only; and ENOSPC from any call but
-// an open or a write under a flush of its file refused since the handle's open or last report.
+// again met another gap, as the kernel walks once more only; ENOSPC from any call but
+// an open or a write under a flush of its file refused since the handle's open or last report;
+// and, in a sized run, ENOSPC from a write longer than the least room its mount's figures left while it ran.
 func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	k, kind := pr.d.k, op.Input[0]&0xff
 	since := pr.openAt
@@ -210,11 +213,14 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	}
 	syncs := kind == sim.FileFsync || kind == sim.FileClose
 	if errno == int32(EIO) && (faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op) || reads && faulted(k, since, op.Complete) || r.leftLocked(k, op) ||
-		syncs && r.letGoLost(k, pr.ino, since, op.Complete) ||
+		syncs && r.letGoLost(k, pr.ino, since, op.Complete) || kind == sim.FileWrite && r.sizing && faulted(k, r.sumFrom(k, op.Invoke), op.Complete) ||
 		pr.p.AttrErrno == int32(EIO) && within(r.adopt.resumed[k], op.Invoke, op.Complete) && within(r.adopt.woke[k], op.Invoke, op.Complete)) {
 		return true
 	}
 	if errno == int32(ENOSPC) && kind != sim.FileWrite && kind != sim.FileAppend && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {
+		return true
+	}
+	if errno == int32(ENOSPC) && kind == sim.FileWrite && r.sizing && r.roomLeft(k, op.Invoke, op.Complete) < op.Input[2] {
 		return true
 	}
 	if errno == int32(ENOENT) && kind == sim.FileMapRead && pr.p.AttrErrno == int32(ENOENT) && r.fenced(pr, op) {
@@ -617,7 +623,7 @@ func TestTheAdversaryCatchesAReadPastAWrite(t *testing.T) {
 				a = core.NewRand(seed ^ kernelSeed)
 			}
 			return k, a
-		})
+		}, 0)
 		r.inv.Only(invOwnWrites)
 		return breaks(r.run(), invOwnWrites)
 	}

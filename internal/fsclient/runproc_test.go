@@ -210,7 +210,8 @@ func (pr *runProc) noteRead() {
 }
 
 // failedUnder takes back an open that failed under a fault: the process holds no file. A process
-// whose handle fails as its daemon took a new session since its open closes it next.
+// whose handle fails as its daemon took a new session since its open closes it next. A write
+// refused ENOSPC goes again, as its writer still covers the whole file.
 func (pr *runProc) failedUnder(op sim.Op) {
 	r := pr.d.r
 	if op.Input[0]&0xff == sim.FileOpen {
@@ -221,6 +222,9 @@ func (pr *runProc) failedUnder(op sim.Op) {
 	}
 	if pr.open && r.fenced(pr, op) {
 		pr.size, pr.left = pr.written, 0
+	}
+	if op.Input[0]&0xff == sim.FileWrite && pr.p.Errno == int32(ENOSPC) {
+		pr.written = int64(op.Input[1])
 	}
 }
 

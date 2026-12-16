@@ -103,6 +103,7 @@ var owed = map[string]bool{
 	"TestTheMountsAdoptionRunKeepsItsInvariantsWritingBack":                 true,
 	"TestTheMountsLapseRunKeepsItsInvariants":                               true,
 	"TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther":    true,
+	"TestTheMountsSizedRunKeepsItsInvariants":                               true,
 	"TestTheTruncateRunKeepsItsInvariants":                                  true,
 	"TestTxnsMatchTheOracle":                                                true,
 	"TestWriteAdmissionHoldsAt90And95PercentFull":                           true,

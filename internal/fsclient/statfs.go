@@ -15,13 +15,15 @@ const StatfsCache = core.Tick(5_000_000)
 // usage is what the machine knows of its volume's bytes: used, the shard's sum as the last sum
 // read it plus the mount's own writes past their files' committed sizes when it started, at;
 // grown, what the mount's WRITEs extended files by since; whether a sum, and a read of the
-// volume's record, is in flight; and the pool's available blocks, if known.
+// volume's record, is in flight; the pool's available blocks, if known; and the size at the first
+// size check, for a plant.
 type usage struct {
 	used, grown, acc           uint64
 	at                         core.Tick
 	summed, summing, recording bool
 	avail                      uint64
 	poolKnown                  bool
+	first                      uint64
 }
 
 // SetPool takes the volume's pool's available figure, in blocks.
@@ -59,7 +61,9 @@ func (m *Machine) sum(out *Output) {
 // volume only grows; a missing or undecodable record changes nothing.
 func (m *Machine) recordStep(o *op, out *Output) {
 	if v, err := meta.DecodeVolume(o.got[0].v); o.got[0].ok && err == nil {
-		m.cfg.Size = max(m.cfg.Size, v.Size)
+		if !m.plant.noRegrow {
+			m.cfg.Size = max(m.cfg.Size, v.Size)
+		}
 	}
 	m.use.recording = false
 	m.internalDone(o, out)
@@ -109,8 +113,18 @@ func (m *Machine) fits(o *op, n *node, end uint64, data []byte, out *Output) boo
 	if !m.fresh() && o.step != writeQuota {
 		m.sum(out)
 	}
+	if m.use.first == 0 {
+		m.use.first = m.cfg.Size
+	}
+	size, counted := m.cfg.Size, m.use.used+m.use.grown
+	if m.plant.oldSizeCheck {
+		size = m.use.first
+	}
+	if m.plant.ownOvershoot {
+		counted = m.use.used
+	}
 	switch {
-	case m.use.summed && grow <= m.cfg.Size-min(m.cfg.Size, m.use.used+m.use.grown):
+	case m.use.summed && (grow <= size-min(size, counted) || m.plant.overQuota):
 		m.use.grown += grow
 		o.sized = true
 		return true

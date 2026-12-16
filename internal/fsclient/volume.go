@@ -33,6 +33,9 @@ func (g *Mount) tookVolume(ctx *core.Context, h *sentRead, a *meta.ReadAnswer) {
 		return
 	}
 	g.missing, g.asking = "", false
+	if g.plant.startUnsized {
+		v.Size = g.cfg.Size
+	}
 	g.cfg.Pool, g.cfg.CaseIndex, g.cfg.Size = v.Pool, v.CaseIndex, v.Size
 	if g.m != nil {
 		g.m.cfg.Pool, g.m.cfg.CaseIndex, g.m.cfg.Size = v.Pool, v.CaseIndex, v.Size

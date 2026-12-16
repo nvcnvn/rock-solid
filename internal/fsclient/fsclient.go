@@ -198,6 +198,13 @@ type plants struct {
 	// sizeOwn commits the node's own end as the size, below another node's committed end, and
 	// appendAtKernel writes an O_APPEND WRITE at the offset the kernel sent.
 	lockKeepsAttrs, sizeOwn, appendAtKernel bool
+	// startUnsized leaves the size out of what a mount's start takes from the volume's record, and
+	// overQuota lets a write grow the volume past the room its last sum left.
+	startUnsized, overQuota bool
+	// noRegrow keeps a running mount's size when a sum's record read brings a larger one,
+	// oldSizeCheck checks writes against the size the session started with, and ownOvershoot
+	// leaves the mount's growth since its last sum out of the room.
+	noRegrow, oldSizeCheck, ownOvershoot bool
 }
 
 // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.
