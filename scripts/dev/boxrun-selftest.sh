@@ -5,8 +5,9 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 script=${1:-$here/boxrun.sh}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/bin" "$T/H/runs"
-export RS_DEV_STATE=$T/H RS_DEV_HOSTS=$T/hosts
+mkdir -p "$T/bin" "$T/H/runs" "$T/home/.claude/bin"
+export RS_DEV_STATE=$T/H RS_DEV_HOSTS=$T/hosts HOME=$T/home
+: >"$HOME/.claude/bin/res" # boxrun sends it to the runner
 echo "box dev@box.example" >"$T/hosts"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo "$PEAK" ;; esac\n' >"$T/bin/ssh"
 printf '#!/bin/bash\n[ "$1" = push ] || exec "$(type -ap git | sed -n 2p)" "$@"\n' >"$T/bin/git"

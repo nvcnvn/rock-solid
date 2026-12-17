@@ -2,7 +2,7 @@
 # Runs the model gate, the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), a refusal of private values in what the branch adds (private-check.sh), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, actionlint, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
-# plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts, the sweep's scripts and the SQLite helper, the ops test that reads the design, the operator pages' tests,
+# plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts, the sweep's scripts, the daily tools (scripts/dev) and the SQLite helper, the ops test that reads the design, the operator pages' tests,
 # internal/ops's golden tests, the schedules' floors (scripts/test-health.tsv) and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
 # since origin/main touches what they read; --full, which the gate runs, runs them all.
 #   scripts/lint.sh [--full]
@@ -22,7 +22,7 @@ scripts/workflow-steps.sh
 scripts/private-check.sh
 binaries=$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" -- ':!:third_party/**' ':!:spikes/**' ':!:studies/**' | awk -F'\t' '$1 == "-" {print $3}')
 [ -z "$binaries" ] || { printf 'binary files in the index; build with scripts/build.sh, which writes to bin/:\n%s\n' "$binaries" >&2; exit 1; }
-for f in scripts/*.sh; do bash -n "$f"; done
+for f in scripts/*.sh scripts/dev/*.sh; do bash -n "$f"; done
 # jq's _-prefixed builtins are internals that change between versions (1.8 dropped _nwise/1), and the runners
 # carry jq 1.7 to 1.8.1 while lint runs one of them, so a file that runs jq calls none.
 jqfiles=$(git grep -lw jq -- ':!:*.md' ':!:*.go' ':!:third_party/**' ':!:spikes/**' ':!:studies/**' || true)
@@ -55,6 +55,7 @@ script_test model-gate-test.sh 'scripts/model-gate*' scripts/model-rules.tsv
 script_test sizes-test.sh 'scripts/sizes*'
 script_test dep-paths-test.sh 'scripts/dep-paths*'
 script_test private-check-test.sh 'scripts/private-check*'
+script_test dev/selftest.sh 'scripts/dev/*' scripts/mac-runners.sh
 script_test sqlite-test.sh 'scripts/sqlite*'
 script_test land-test.sh 'scripts/land*' '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'

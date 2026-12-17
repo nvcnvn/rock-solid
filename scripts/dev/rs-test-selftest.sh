@@ -16,6 +16,8 @@ shell) [ ! -e $T/unreachable ] || exit 255
 esac
 S
 printf '#!/bin/bash\n/bin/sleep 0.1\n' >$T/bin/sleep
+# Linux has no shlock; the scripts are the Mac's, the test is not.
+command -v shlock >/dev/null || printf '#!/bin/sh\n[ ! -e "$2" ] || ! kill -0 "$(cat "$2")" 2>/dev/null || exit 1\necho "$4" >"$2"\n' >$T/bin/shlock
 chmod +x $T/bin/*
 hold() { HOME=$T/home PATH=$T/bin:$PATH exec bash "$script" hold >>$T/out 2>&1; }
 fail=0

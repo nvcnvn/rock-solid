@@ -66,7 +66,7 @@ if [ -r "$hosts" ]; then
 	printf "this machine's name\t%s\n" "$(hostname -s)" >>"$tmp/values"
 	printf "this machine's user\t%s\n" "$(id -un)" >>"$tmp/values"
 fi
-repo=${GITHUB_REPOSITORY:-$(git remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/]+/[^/]+)$#\1#')}
+repo=${GITHUB_REPOSITORY:-$(git remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/]+/[^/]+)$#\1#' || true)}
 awk -F'\t' -v repo="$repo" -v user="$([ ! -r "$hosts" ] || id -un | tr A-Z a-z)" '
 	function drop(s, w, i) { while ((i = index(s, w))) s = substr(s, 1, i - 1) " " substr(s, i + length(w)); return s }
 	# scan sets kinds to what s holds, and returns how many.
