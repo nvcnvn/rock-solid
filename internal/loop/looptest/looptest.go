@@ -137,6 +137,8 @@ type Actor struct {
 	K    *Kernel
 	L    *loop.Loop
 	Disk *Disk
+	// rest is what the loop's last pass left pending, with which it went to wait.
+	rest loop.Pending
 }
 
 // Ready reports whether a pass would find something to do.
@@ -150,8 +152,14 @@ func (a *Actor) Ready() bool {
 
 // Next makes one pass; the loop executes its own actions.
 func (a *Actor) Next(_ *core.Context, out []core.Action) []core.Action {
-	a.L.Pass()
+	a.Pass()
 	return out
+}
+
+// Pass makes the loop's pass as if it had waited since its last one.
+func (a *Actor) Pass() {
+	a.L.PassAfter(a.rest)
+	a.rest = a.L.Pending()
 }
 
 // Wake is the loop's earliest timer or disk completion.

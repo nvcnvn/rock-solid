@@ -364,3 +364,20 @@ func TestSteppedResumedComesOncePerStop(t *testing.T) {
 		}
 	})
 }
+
+// A loop the scheduler steps that slept past core.StopAfter with nothing due, and then got mail, did not stand still: the disk I/O
+// it has out keeps its age.
+func TestMailToASleepingLoopFollowsNoStop(t *testing.T) {
+	m := &recorder{arm: []core.Action{timer(1, 10*second)}}
+	s, k, l, _, _ := clocked(t, sim.DefaultClock, m, nil)
+	AddWithDisk(s.Node(k.node), k, l, nil)
+	for i := range core.Tick(3) {
+		l.Inbox().Post(&core.Event{Kind: core.EvTimer})
+		for s.Next() == s.Time() && s.Step() {
+		}
+		if got := l.Context(); got.Stood != 0 || len(m.seen) != int(i)+1 {
+			t.Fatalf("mail %d: Stood %d at %d, %d events", i, got.Stood, got.Now, len(m.seen))
+		}
+		s.Advance(s.Time() + 2*core.StopAfter)
+	}
+}

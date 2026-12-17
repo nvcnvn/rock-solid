@@ -92,7 +92,7 @@ type devActor struct {
 }
 
 func (a *devActor) Next(_ *core.Context, out []core.Action) []core.Action {
-	a.L.Pass()
+	a.Pass()
 	out = append(out, a.dm.sends...)
 	a.dm.sends = a.dm.sends[:0]
 	return out
