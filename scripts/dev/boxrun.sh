@@ -329,16 +329,17 @@ hosted() {
 	ghrun_dispatch try.yml -f command="env CI_LIMIT=\${CI_LIMIT:-2000} $cmd" -f parts="[0]"
 	cur=hosted
 	echo "boxrun: dispatched to hosted ($free slots free), run $id at ${sha:0:8}; output comes when it ends" >&2
-	until [ "$(gh run view "$id" --json status,jobs -q 'if .status == "completed" then 1 else [.jobs[] | select(.status != "queued")] | length end' 2>/dev/null)" = 1 ]; do
-		sleep 30
-	done
+	ghrun_started "$id"
 	started=$(date +%s)
-	echo "boxrun: hosted (run $id) at ${sha:0:8}, waited $((started - start)) s: $(gh run view "$id" --json url -q .url)" >&2
+	echo "boxrun: hosted (run $id) at ${sha:0:8}, waited $((started - start)) s: https://github.com/$dev_repo/actions/runs/$id" >&2
 	ghrun_wait "$id"
-	gh run view "$id" --log 2>/dev/null | awk -F'\t' '$2 ~ /^Run (eval |[.]ci\/scripts\/try-part[.]sh "[$]COMMAND")/ { sub(/^[^\t]*\t[^\t]*\t[^ ]* /, ""); if (p) print; if (/^part [0-9]+ of [0-9]+: /) p = 1 }'
+	ghrun_ask run view "$id" --log | awk -F'\t' '$2 ~ /^Run (eval |[.]ci\/scripts\/try-part[.]sh "[$]COMMAND")/ { sub(/^[^\t]*\t[^\t]*\t[^ ]* /, ""); if (p) print; if (/^part [0-9]+ of [0-9]+: /) p = 1 }'
 	qlog hosted "$started"
-	rc=1
-	[ "$(gh run view "$id" --json conclusion -q .conclusion)" != success ] || rc=0
+	case $conclusion in
+	success) rc=0 ;;
+	failure) rc=1 ;;
+	*) rc=255; echo "boxrun: the hosted run ended ${conclusion:-unknown to GitHub}: the command's result is unknown" >&2 ;;
+	esac
 	result hosted "$started" $rc
 	cur='' started=''
 	exit $rc

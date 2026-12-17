@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """ci-supply.py [--advice|--hosted]: runner supply and job demand for rock-solid's CI, plus the box's heavy lock and the Mac's
 ledger, boxrun's queue times, then ADVICE lines for work that could be placed better. --advice prints only the ADVICE lines
-(for polling); --hosted prints only "free queued sweep": hosted slots free, hosted jobs queued, hosted jobs the sweep holds.
+(for polling); --hosted prints only "free queued sweep": hosted slots free, hosted jobs queued, hosted jobs the sweep holds, and
+nothing when GitHub refuses a request, as no answer is not a free slot.
 Read-only: it never cancels, reruns or kills anything; an ADVICE line says what the coordinator could do."""
 import calendar, json, os, subprocess, sys, time
 from collections import Counter
@@ -16,9 +17,12 @@ HOSTED = sys.argv[1:] == ["--hosted"]
 
 def sh(args, timeout=60):
     try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=timeout).stdout
+        p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     except Exception:
-        return ""
+        p = None
+    if HOSTED and (p is None or p.returncode):
+        sys.exit(1)
+    return p.stdout if p else ""
 
 
 def api(path):
@@ -47,7 +51,7 @@ def say(*a):
 
 
 online, busy, running, queued = Counter(), Counter(), Counter(), Counter()
-for page in api(f"repos/{R}/actions/runners"):
+for page in [] if HOSTED else api(f"repos/{R}/actions/runners"):
     for r in page.get("runners", []):
         c = cls(l["name"] for l in r["labels"])
         online[c] += r["status"] == "online"
@@ -58,8 +62,8 @@ runs = [r for st in ("queued", "in_progress") for r in json.loads(sh(["gh", "run
         "--json", "databaseId,workflowName,headBranch,displayTitle,event,status,createdAt"]) or "[]")]
 lines, gate_q, hogs, stale, sweep_hosted, mac_stuck = [], {}, [], [], 0, {}
 gates = [r for r in runs if r["workflowName"] == "gate" and r["status"] != "completed"]
-open_prs = set() if HOSTED else set(json.loads(sh(["gh", "pr", "list", "-R", R, "--state", "open", "--json", "headRefName"]) or "[]") and
-               [p["headRefName"] for p in json.loads(sh(["gh", "pr", "list", "-R", R, "--state", "open", "--json", "headRefName"]) or "[]")])
+open_prs = set() if HOSTED else {p["headRefName"] for p in
+                                      json.loads(sh(["gh", "pr", "list", "-R", R, "--state", "open", "--json", "headRefName"]) or "[]")}
 for g in gates:
     br = g["headBranch"]
     if br.startswith("gate/"):

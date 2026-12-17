@@ -60,15 +60,14 @@ if [ "$RUNNER" = auto ]; then
 	scripts/models.sh | scripts/seeds.sh | scripts/gate-test.sh | go) suits="rs-mac sys2" ;;
 	*) suits= ;;
 	esac
-	repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
-	runners=$(gh api "repos/$repo/actions/runners" 2>/dev/null || true)
+	runners=$(gh api "repos/$dev_repo/actions/runners" 2>/dev/null || true)
 	online=$(jq -r '.runners[] | select(any(.labels[]; .name == "sys2")) | .status' <<<"$runners" 2>/dev/null || true)
 	if [ "$word" != scripts/models.sh ] && [ "$(jq '[.runners[] | select(.status == "online" and any(.labels[]; .name == "rs-mac")
 		and all(.labels[]; .name != "rs-ci"))] | length' <<<"$runners" 2>/dev/null)" != 0 ]; then
 		suits=${suits/rs-mac /}
 	fi
 	free=$(MAC_RUNNERS=$(gh variable get MAC_RUNNERS 2>/dev/null || true) SYS2_ONLINE=$([ "$online" = online ] && echo yes) \
-		GH_REPO=$repo "$(git rev-parse --show-toplevel)/scripts/gate-plan.sh" --self-hosted 2>/dev/null || true)
+		GH_REPO=$dev_repo "$(git rev-parse --show-toplevel)/scripts/gate-plan.sh" --self-hosted 2>/dev/null || true)
 	if [[ -n $suits && $free =~ ^rs-mac\ ([0-9]+)\ sys2\ ([0-9]+)$ ]]; then
 		for r in $suits; do
 			n=${BASH_REMATCH[1]}
@@ -85,14 +84,15 @@ parts=$(seq 0 $((jobs - 1)) | paste -s -d, -)
 # busy prints the try jobs, then the sweep jobs, queued or running; a try run whose jobs are not listed
 # yet counts as MAX_JOBS, and a sweep run not yet down to its record job as the 6 its plan starts.
 busy() {
-	local wf n id c q
+	local wf n id ids c q
 	for wf in try.yml sweep.yml; do
 		n=0
 		q="if .jobs == [] then $MAX_JOBS else [.jobs[] | select(.status != \"completed\")] | length end"
 		[ $wf = try.yml ] || q='if .jobs == [] or any(.jobs[]; .status != "completed" and .name != "record") then 6 else 1 end'
-		for id in $(gh run list --workflow $wf --limit 50 --json databaseId,status \
-			-q '.[] | select(.status != "completed") | .databaseId'); do
-			c=$(gh run view "$id" --json jobs -q "$q")
+		ids=$(ghrun_ask run list --workflow $wf --limit 50 --json databaseId,status \
+			-q '.[] | select(.status != "completed") | .databaseId') || return 1
+		for id in $ids; do
+			c=$(ghrun_ask api "repos/$dev_repo/actions/runs/$id/jobs?per_page=100" -q "$q") || return 1
 			n=$((n + c))
 		done
 		printf '%s ' $n
@@ -103,11 +103,12 @@ busy() {
 # runner; one waiting only on a self-hosted runner gains nothing from a try run stepping aside, and an older one is stuck
 # (sys2-gate down, a Mac runner gone) and must not hold try runs off.
 gates() {
-	local n=0 id since
+	local n=0 id ids since
 	since=$(dev_ago 7200)
-	for id in $(gh run list --workflow gate.yml --limit 50 --json databaseId,status,startedAt \
-		-q ".[] | select(.status != \"completed\" and .startedAt >= \"$since\") | .databaseId"); do
-		[ "$(gh api "repos/{owner}/{repo}/actions/runs/$id/jobs?per_page=100" -q '.jobs == [] or any(.jobs[]; (.status == "queued" or .status == "waiting") and (.labels == [] or any(.labels[]; startswith("ubuntu"))))')" = false ] || n=$((n + 1))
+	ids=$(ghrun_ask run list --workflow gate.yml --limit 50 --json databaseId,status,startedAt \
+		-q ".[] | select(.status != \"completed\" and .startedAt >= \"$since\") | .databaseId") || return 1
+	for id in $ids; do
+		[ "$(ghrun_ask api "repos/$dev_repo/actions/runs/$id/jobs?per_page=100" -q '.jobs == [] or any(.jobs[]; (.status == "queued" or .status == "waiting") and (.labels == [] or any(.labels[]; startswith("ubuntu"))))')" = false ] || n=$((n + 1))
 	done
 	echo $n
 }
@@ -133,14 +134,13 @@ runner=()
 [ "$RUNNER" = hosted ] || runner=(-f runner="$RUNNER")
 ghrun_dispatch try.yml -f command="$cmd" -f parts="[$parts]" ${runner[@]+"${runner[@]}"}
 echo "tryrun: run $id on $branch at ${sha:0:12} in $jobs jobs on $RUNNER: $cmd" >&2
-echo "tryrun: $(gh run view "$id" --json url -q .url)" >&2
+echo "tryrun: https://github.com/$dev_repo/actions/runs/$id" >&2
 
 ghrun_wait "$id"
-conclusion=$(ghrun_conclusion "$id")
 case $conclusion in
 success) exit 0 ;;
-cancelled) echo "tryrun: cancelled, by a newer try run on $branch or by hand" >&2; exit 1 ;;
+failure) ghrun_tails "$id"; exit 1 ;;
 esac
-ghrun_tails "$id"
-exit 1
+echo "tryrun: ${conclusion:-gone from GitHub}, by a newer try run on $branch by hand or by a time limit: the command's result is unknown" >&2
+exit 255
 }

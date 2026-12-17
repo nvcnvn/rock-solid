@@ -38,6 +38,16 @@ private  sams-laptop example-corp.test
 Without the file, or a line of it, a script says what is missing and works with what needs no host: the Mac's VMs and GitHub's
 runners.
 
+## Waiting for GitHub
+
+GitHub answers 5,000 requests an hour for the whole account, and a dozen waits that each asked for their own run once used them up.
+So `boxrun.sh`, `tryrun.sh`, `deeprun.sh` and `land-after.sh` learn how their runs stand from one file, `runs/gh-runs.json`: the
+newest 100 runs, asked for at most once a minute by whichever waiter looks first. A refused request is "no answer yet": the
+waiter says so once and goes on waiting. The scripts that decide about every active run (`preempt.py`, `ci-supply.py`,
+`tryrun.sh` when it looks for room) and `../land.sh` ask by themselves, as 100 runs reach back only a few hours.
+
+## Logs and state
+
 Logs and state, `runs/` in the scripts' comments, stay outside git, in the folder `RS_DEV_STATE` names, by default
 `~/.claude/projects/<the main checkout's path, with - for / and .>/handoff`.
 

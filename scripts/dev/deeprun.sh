@@ -35,14 +35,14 @@ grep -q '^      config:' <<<"$wf_yaml" ||
 ghrun_push
 ghrun_dispatch models.yml -f config="$cfgs"
 echo "deeprun: run $id on $branch at ${sha:0:12}: $cfgs" >&2
-echo "deeprun: $(gh run view "$id" --json url -q .url)" >&2
+echo "deeprun: https://github.com/$dev_repo/actions/runs/$id" >&2
 
 ghrun_wait "$id"
-gh run view "$id" --log | awk -F'\t' '{ sub(/^[^ ]* /, "", $3) } $3 ~ /^(ok   |FAIL )/ { print $3 }' | sort -u
-case $(ghrun_conclusion "$id") in
+ghrun_ask run view "$id" --log | awk -F'\t' '{ sub(/^[^ ]* /, "", $3) } $3 ~ /^(ok   |FAIL )/ { print $3 }' | sort -u || true
+case $conclusion in
 success) exit 0 ;;
-cancelled) echo "deeprun: cancelled, by a newer deep run on $branch or by hand" >&2; exit 1 ;;
+failure) ghrun_tails "$id"; exit 1 ;;
 esac
-ghrun_tails "$id"
-exit 1
+echo "deeprun: ${conclusion:-gone from GitHub}, by a newer deep run on $branch by hand or by a time limit: its result is unknown" >&2
+exit 255
 }
