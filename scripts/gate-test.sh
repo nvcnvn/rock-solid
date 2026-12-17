@@ -3,7 +3,8 @@
 #   scripts/gate-test.sh [package...]
 # A package is ./internal/x or its import path; rest is every package gate-plan.sh gives no job of its own, the raft fork
 # with them; ./third_party/raft is the fork's own tests (scripts/raft-tests.sh); with none, everything. Beside go test,
-# cmd/rock-solid runs two tests under the race detector and internal/driver/uring its crash test at two more seeds.
+# internal/node runs the fault-cost table (scripts/fault-cost.sh), cmd/rock-solid two tests under the race detector and
+# internal/driver/uring its crash test at two more seeds.
 # No pass comes from Go's test cache. It stops at the first go test that fails; KEEP_GOING=1 runs the rest too.
 # For the machine: TEST_P packages at once (default 3), TEST_PARALLEL tests of one at once (default 4), GOMEMLIMIT for each
 # (default 6GiB). The defaults suit 4 cpu and 16 GB, where chunkstore's four parallel tests otherwise take 8.5 GB and
@@ -35,6 +36,7 @@ named() { "$@" 2>&1 | awk -v p="${*: -1}" '{ print; fflush() } /no tests to run/
 if [ ${#pkgs[@]} -gt 0 ]; then
 	paths=$(go list -e "${pkgs[@]}")
 	run go test -p "${TEST_P:-3}" -parallel "${TEST_PARALLEL:-4}" -count=1 -timeout 30m "${pkgs[@]}"
+	if grep -q '/internal/node$' <<<"$paths"; then run scripts/fault-cost.sh; fi
 	if [ "$(go env GOOS)" != linux ]; then
 		echo "gate-test: on $(go env GOOS), so no Linux-only test ran: the race run, the crash seeds and *_linux_test.go"
 	else

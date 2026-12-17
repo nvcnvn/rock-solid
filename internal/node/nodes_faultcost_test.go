@@ -605,3 +605,25 @@ func TestFaultCostCountsEachLostWrite(t *testing.T) {
 		}
 	})
 }
+
+// Every scenario has its row in the baseline and every row its scenario, so one can't leave the table unseen.
+func TestFaultCostBaselineNamesEveryScenario(t *testing.T) {
+	raw, err := os.ReadFile("../../scripts/fault-cost.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for line := range strings.Lines(string(raw)) {
+		line = strings.TrimSpace(line)
+		if name, _, _ := strings.Cut(line, "\t"); line != faultCostColumns && !strings.HasPrefix(name, "margin") && !strings.HasPrefix(name, "#") {
+			rows = append(rows, name)
+		}
+	}
+	var want []string
+	for _, s := range faultScenarios {
+		want = append(want, s.name)
+	}
+	if !slices.Equal(rows, want) {
+		t.Errorf("scripts/fault-cost.tsv has rows %v, the scenarios are %v: scripts/fault-cost.sh --update", rows, want)
+	}
+}

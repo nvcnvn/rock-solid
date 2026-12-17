@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the model gate, the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), a refusal of private values in what the branch adds (private-check.sh), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
+# Runs the model gate, the check that a commit making a fault or a path cost more states its trade-off (fault-cost.sh), the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), a refusal of private values in what the branch adds (private-check.sh), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, actionlint, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
 # plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts, the sweep's scripts, the daily tools (scripts/dev) and the SQLite helper, the ops test that reads the design, the operator pages' tests,
@@ -16,6 +16,7 @@ case "${1:-}" in
 esac
 
 scripts/model-gate.sh
+scripts/fault-cost.sh --commits
 scripts/sizes.sh
 scripts/dep-paths.sh --check
 scripts/workflow-steps.sh
@@ -52,6 +53,7 @@ script_test() {
 	if [ -n "$full" ] || [ -z "$base" ] || touches "$@"; then "scripts/$t"; fi
 }
 script_test model-gate-test.sh 'scripts/model-gate*' scripts/model-rules.tsv
+script_test fault-cost-test.sh 'scripts/fault-cost*' docs/operator/reference/config.md
 script_test sizes-test.sh 'scripts/sizes*'
 script_test dep-paths-test.sh 'scripts/dep-paths*'
 script_test private-check-test.sh 'scripts/private-check*'
