@@ -41,6 +41,9 @@
   needs the model; timers, buffers and accounting do not. A new protocol gets its model before its
   code, and the code's commits name that commit in their line. The gate reads commits already made,
   so run lint again after committing.
+- A change that makes a fault or a protocol path cost more fails `scripts/fault-cost.sh` or
+  `scripts/pathcost.sh --check`: fix it, or raise the baseline in the same commit, with a `Trade-off:`
+  body line naming the row ([the rule](docs/design/automation.md#when-to-fix-and-when-to-warn)).
 - No output from `for` does not mean no rule applies: many rules have no plant yet.
 - A new `neg-*.cfg` gets a row in `scripts/model-rules.tsv`, naming its Go plant and test, or the
   unticked checklist item that owes them.

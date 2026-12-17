@@ -20,6 +20,32 @@ Each automatic action keeps four promises:
 - **Nothing that loses data is automatic.** Declaring a disk lost (`disk lost`), giving up a PG's lost chunks (`pg give-up`), restoring metadata (`meta restore`) and `node maintenance --force` past a `safe-to-stop` no are operators' commands only. Automation may wait forever rather than take one of them. Each says what it gives up and asks to confirm before it acts: `disk lost` the disk's log and the chunks only it held, `pg give-up` the PG's interval and the chunks its primary reports unfound, `meta restore` every metadata change since the export was written, `node maintenance --force` the leader's preview of the PGs it leaves short. `--yes` skips the question for a script; with no terminal and no `--yes` the command refuses rather than read its input as an answer.
 - **A command first, glue second.** Each automation is a `rock-solid` command or a rule the leader runs, so it works the same on hosts and in Kubernetes ([Safe operations](safe-operations.md#safe-operations)); the chart only calls the commands, and holds no rule of its own.
 
+## When to fix, and when to warn
+
+An automatic fix has a cost of its own, paid on every cluster that meets the fault. Warn and fail with a clear error, rather than fix, when:
+
+- the system would have to guess about data, such as which copy is right;
+- the fix does not last: the fault comes back, and the action repeats without bound;
+- it adds a step to the write, agreement or recovery path for a rare fault.
+
+A trade-off that stays hard becomes an operator's setting, with our default. Two scripts measure a change against committed numbers:
+
+- `scripts/fault-cost.sh` runs a fixed set of faults in the simulated cluster: a reboot, a dead node (under writes, and under reads alone), a cut network, a drive that hangs once or again and again, slow drives, a leader lost with a disk down or with a node. For each it counts how long writes stop, leader changes, down marks, chunks copied, how long a PG has fewer than all its copies, and acknowledged writes that a read or any copy lacks. The time short of copies is there because taking a disk out for longer makes every other number look better.
+- `scripts/pathcost.sh --check` counts the steps of each protocol's shortest path, and those that write durable state. A spec's step may stand for several writes, so a second write in the same step is not seen.
+
+| What the script finds | What the change may do | Checked by |
+| --- | --- | --- |
+| An acknowledged write lost, or a number no longer measured | Nothing but fix it: no line and no baseline covers it | `fault-cost.sh`, in the gate's tests and in lint |
+| A fault that costs more than its margin allows (`scripts/fault-cost.tsv`) | Fix it, or raise the row with `fault-cost.sh --update` in the same commit, with a body line for it | `fault-cost.sh` in the gate's tests when `internal/node` or what it uses changed; the line by `fault-cost.sh --commits` in lint |
+| A path with one more step, or one more that writes durable state (`scripts/path-cost.tsv`) | The same, with `pathcost.sh --check --update <model>` | `pathcost.sh --check` in lint when the model changed; the line by `fault-cost.sh --commits` |
+| A number better than its margin allows | Tighten the baseline in the same change, with the same `--update`; no line | The same scripts |
+| A row changed on a branch that also changes how it is measured (the scenarios, the scripts, a path's configuration) | State it with a body line, better or worse | `fault-cost.sh --commits` |
+| Nothing | Land | |
+
+The body line names the rows it covers, and the setting an operator can change, with its default as the [settings reference](../operator/reference/config.md) has it: `Trade-off: <row>: <setting>, default <value>, <reason>`, or `Trade-off: <row>: none, <reason>`. Lint prints each line it accepts beside the numbers it covers.
+
+What no script checks stays with the reviewer: whether the setting named has anything to do with the row, whether the reason is a good one, whether the system guesses about data, and a fault nobody has written as a scenario. A case a review finds becomes a row of the table, in `internal/node/nodes_faultcost_test.go`.
+
 ## When automation is wrong or stuck
 
 | Case | What handles it | Checked by |
@@ -49,6 +75,7 @@ The rows not built are checklist items: [Maintenance ends when the node is back]
 
 ## Decisions
 
+- **Fault costs are numbers a script compares.** A drive that hangs again and again once stopped writes seven times longer after a change every test passed, and only a reviewer's own measurement showed it. Rejected: leaving it to review, which sees only the faults the reviewer thinks of; and a limit per scenario instead of a baseline, which lets a cost creep up to it unseen.
 - **Every action reports itself.** Rejected: automation that acts and reports nothing, which an operator learns about from its damage.
 - **Overrides take effect at once.** Rejected: overrides of an action a running daemon takes as settings read only at start, which change nothing until a restart nobody remembers to do. A `-peers` entry is the exception, read at start because it overrides the address a daemon dials from its start.
 - **No Kubernetes operator yet.** Whether one in the binary adds anything these commands do not is an [open question](roadmap.md#roadmap-and-open-questions).
