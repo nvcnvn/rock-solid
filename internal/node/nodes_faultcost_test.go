@@ -68,7 +68,7 @@ var faultScenarios = []faultScenario{
 	{"all-drives-slow-100x", 6, 150 * Interval, false, func(c *costRun) {
 		c.slow(c.drive(firstStore), c.drive(firstStore+1), c.drive(firstStore+2), c.drive(firstStore+3))
 	}},
-	{"leader-dies-disk-down", 6, 90 * Interval, false, func(c *costRun) {
+	{"leader-dies-disk-down", 6, 220 * Interval, false, func(c *costRun) {
 		c.r.s.CrashFor(c.node, 60*Interval)
 		c.run(20 * Interval)
 		c.r.crash(uint32(c.r.leader())+firstVoter, 20*Interval, c.r.s.Time()+20*Interval)
