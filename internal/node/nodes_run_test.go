@@ -122,6 +122,8 @@ type nodesRun struct {
 	// reports true for: the scheduler never sees it.
 	sent func(dm *devMachine, a *core.Action)
 	hold func(dm *devMachine, a *core.Action) bool
+	// noMount drops the evictions a device asks for, in a run whose session has no mount to answer a grace period.
+	noMount bool
 	// begin, if set, sees each device as a step of its loop begins.
 	begin func(dm *devMachine)
 	// take, if set, sees and may change what a node mails each of its devices.

@@ -155,6 +155,9 @@ func (dm *devMachine) done(ctx *core.Context, acts []core.Action) []core.Action 
 			dm.lg.Serve(log)
 		}
 	}
+	if dm.sr.r.noMount {
+		dm.dl.Out.Evicts = nil
+	}
 	if o, ok := dm.dl.Out.Clone(); ok {
 		dm.sr.toNode(dm.dl.Cfg.Device, o)
 	}
