@@ -25,23 +25,8 @@
    },
    {
     "class": "ssd",
-    "device": "1281",
-    "disk": 2,
-    "down_age_us": 0,
-    "drain": false,
-    "gone": false,
-    "hold": false,
-    "hold_left_us": 0,
-    "log": "4312775216440299822",
-    "maintenance": false,
-    "maintenance_left_us": 0,
-    "node": 5,
-    "up": true
-   },
-   {
-    "class": "ssd",
     "device": "1280",
-    "disk": 3,
+    "disk": 2,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
@@ -55,9 +40,24 @@
    },
    {
     "class": "ssd",
+    "device": "1281",
+    "disk": 3,
+    "down_age_us": 0,
+    "drain": false,
+    "gone": false,
+    "hold": false,
+    "hold_left_us": 0,
+    "log": "4312775216440299822",
+    "maintenance": false,
+    "maintenance_left_us": 0,
+    "node": 5,
+    "up": true
+   },
+   {
+    "class": "ssd",
     "device": "1536",
     "disk": 4,
-    "down_age_us": 0,
+    "down_age_us": 89424,
     "drain": false,
     "gone": false,
     "hold": false,
@@ -343,29 +343,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3959216,
+   "given_left_us": 3961533,
    "given_support": 1,
-   "held_left_us": 2619169,
+   "held_left_us": 2634782,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 2,
-   "rate_bound_ppm": 986639,
+   "rate_bound_ppm": 986638,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3142204,
+   "given_left_us": 3183019,
    "given_support": 1,
-   "held_left_us": 2540341,
+   "held_left_us": 2572570,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 29707,
+   "margin_ppm": 25553,
    "peer_loop": 0,
    "peer_node": 3,
-   "rate_bound_ppm": 1024707,
+   "rate_bound_ppm": 1020553,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": true
@@ -393,7 +393,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 41440935,
+  "boottime_us": 41425321,
   "flags": null,
   "hosts": [
    {
@@ -408,7 +408,7 @@
    }
   ],
   "id": 1,
-  "monotonic_raw_us": 39115597,
+  "monotonic_raw_us": 39113272,
   "release": 1,
   "roles": [
    "control-plane"
@@ -434,7 +434,7 @@
    "leader": 2,
    "leader_changes": [
     {
-     "age_us": 31416189,
+     "age_us": 31400575,
      "leader": 2,
      "term": 1
     }

@@ -48,6 +48,12 @@ var scenarios = map[string]func(c *cluster){
 	},
 	"halted_replica": func(c *cluster) { c.node(1).Replicas[0].HaltIndex = 5 },
 	"failing_disk":   func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = 4 },
+	"flickering_disk": func(c *cluster) {
+		c.node(10).Leader.Disks[0].Flicker = Flicker{Count: 3, Limit: 10, WindowUs: 86_400_000_000}
+	},
+	"disk_out": func(c *cluster) {
+		c.node(10).Leader.Disks[0].Flicker = Flicker{Count: 10, Limit: 10, WindowUs: 86_400_000_000, Out: true}
+	},
 	"floor_held": func(c *cluster) {
 		c.node(1).Disks[0].Floor = ReplayFloor{Held: true, Gated: true, Unreadable: true, LagBytes: 640 << 20, WindowBytes: 64 << 20}
 	},
@@ -259,6 +265,9 @@ func TestExporterMatchesStatus(t *testing.T) {
 			if strings.HasPrefix(sc.Text(), "#") {
 				continue
 			}
+			if strings.HasPrefix(sc.Text(), "rock_solid_disk_") {
+				continue
+			}
 			m := gauge.FindStringSubmatch(sc.Text())
 			if m == nil {
 				t.Fatalf("%s: unparsable line %q", r.ID, sc.Text())
@@ -433,10 +442,11 @@ func TestChartAlertsOnExporterSeries(t *testing.T) {
 		t.Fatal(err)
 	}
 	alert, series := regexp.MustCompile(`- alert: RockSolid(\w+)\n\s+expr: (.*)`), regexp.MustCompile(`rock_solid_\w+`)
+	published := newCluster(1).status().Metrics()
 	states := map[State]bool{}
 	for _, m := range alert.FindAllStringSubmatch(string(b), -1) {
 		for _, s := range series.FindAllString(m[2], -1) {
-			if s != "rock_solid_state" && s != "rock_solid_rule" {
+			if !strings.Contains(published, "# TYPE "+s+" ") {
 				t.Errorf("alert %s reads %s, which the exporter does not publish", m[1], s)
 			}
 		}
@@ -945,6 +955,36 @@ func TestAnOverdueExportIsAtRisk(t *testing.T) {
 		c.node(10).Ctl.Export = e
 		if st := c.status(); st.Fires("export_overdue") || st.State != Healthy {
 			t.Fatalf("export %+v leaves %s: %+v", e, StateName(st.State), st.Now)
+		}
+	}
+}
+
+// A warned disk's item names the disk, its count, the limit and what happens at it; one out of use says what to do, and with
+// nowhere to refill how many copies are left. Two flickers warn of nothing.
+func TestFlickersAreNamedBeforeAndAfterTheLimit(t *testing.T) {
+	for _, c := range []struct {
+		f    Flicker
+		want []string
+	}{
+		{Flicker{Count: 2, Limit: 10}, nil},
+		{Flicker{Count: 3, Limit: 10}, []string{"flickering_disk", "disk 1 (node-1) stalled, failed or turned slow 3 times in 24h", "at 10 it is taken out of use until rock-solid disk undrain 1"}},
+		{Flicker{Count: 12}, []string{"never taken out of use"}},
+		{Flicker{Count: 10, Limit: 10, Kept: "min_live"}, []string{"stays in use while a PG would go below min_live"}},
+		{Flicker{Count: 10, Limit: 10, Kept: "pool"}, []string{"more than half its pool's disks flicker"}},
+		{Flicker{Count: 10, Limit: 10, Out: true, Nowhere: true}, []string{"disk_out", "out of use", "has 2 copies until it is replaced or taken back", "Replace the drive", "rock-solid disk undrain 1"}},
+	} {
+		cl := newCluster(1)
+		c.f.WindowUs = 86_400_000_000
+		cl.node(10).Leader.Disks[0].Flicker = c.f
+		st := cl.status()
+		text := st.Text()
+		for _, w := range c.want {
+			if !strings.Contains(text, w) {
+				t.Errorf("%+v: status lacks %q:\n%s", c.f, w, text)
+			}
+		}
+		if c.want == nil && (st.Fires("flickering_disk") || st.Fires("disk_out")) {
+			t.Errorf("%+v is warned of", c.f)
 		}
 	}
 }

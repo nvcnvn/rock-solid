@@ -7,7 +7,7 @@ import (
 )
 
 // Metrics is st's verdicts in the Prometheus text format: rock_solid_state, the state, and
-// rock_solid_rule, 1 for each rule an item now or coming up comes from and 0 for every other.
+// rock_solid_rule, 1 for each rule an item now or coming up comes from and 0 for every other; and each disk's flickers.
 func (st *Status) Metrics() string {
 	var b strings.Builder
 	b.WriteString("# HELP rock_solid_state The cluster's health state, rock-solid status's exit code: 0 healthy, 1 degraded, 2 at risk, 3 unavailable, 4 safety check failed, 5 not enough read.\n")
@@ -22,6 +22,7 @@ func (st *Status) Metrics() string {
 		}
 		b.WriteString(fmt.Sprintf("rock_solid_rule{id=%q,raises=%q} %d\n", r.ID, StateName(r.Raises), on))
 	}
+	st.flickerMetrics(&b)
 	return b.String()
 }
 

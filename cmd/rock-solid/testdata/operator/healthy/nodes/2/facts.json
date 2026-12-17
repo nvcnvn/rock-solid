@@ -25,14 +25,14 @@
    },
    {
     "class": "ssd",
-    "device": "1281",
+    "device": "1280",
     "disk": 2,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "4312775216440299822",
+    "log": "11697860625778796333",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -40,14 +40,14 @@
    },
    {
     "class": "ssd",
-    "device": "1280",
+    "device": "1281",
     "disk": 3,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "11697860625778796333",
+    "log": "4312775216440299822",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -346,7 +346,13 @@
     "disk": 1,
     "down_age_us": 0,
     "flaps": 0,
-    "heard_age_us": 824491,
+    "flicker": {
+     "count": 0,
+     "limit": 10,
+     "out": false,
+     "window_us": 86400000000
+    },
+    "heard_age_us": 809241,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -355,6 +361,12 @@
     "disk": 2,
     "down_age_us": 0,
     "flaps": 0,
+    "flicker": {
+     "count": 0,
+     "limit": 10,
+     "out": false,
+     "window_us": 86400000000
+    },
     "heard_age_us": 400816,
     "mark": "up",
     "slow_in_flap_window": false,
@@ -364,6 +376,12 @@
     "disk": 3,
     "down_age_us": 0,
     "flaps": 0,
+    "flicker": {
+     "count": 0,
+     "limit": 10,
+     "out": false,
+     "window_us": 86400000000
+    },
     "heard_age_us": 400816,
     "mark": "up",
     "slow_in_flap_window": false,
@@ -373,7 +391,13 @@
     "disk": 4,
     "down_age_us": 0,
     "flaps": 0,
-    "heard_age_us": 101214,
+    "flicker": {
+     "count": 0,
+     "limit": 10,
+     "out": false,
+     "window_us": 86400000000
+    },
+    "heard_age_us": 105495,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -382,7 +406,7 @@
   "evictions": null,
   "nodes": [
    {
-    "heard_age_us": 824600,
+    "heard_age_us": 809349,
     "node": 4,
     "release": 1
    },
@@ -392,7 +416,7 @@
     "release": 1
    },
    {
-    "heard_age_us": 101346,
+    "heard_age_us": 105627,
     "node": 6,
     "release": 1
    }
@@ -478,7 +502,7 @@
     "blocked": null,
     "cannot_reprotect": false,
     "cannot_reprotect_copying_pgs": 0,
-    "capacity_blocks": 52405,
+    "capacity_blocks": 52404,
     "disks": [
      {
       "data_blocks": 0,
@@ -551,7 +575,7 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3155357,
+   "given_left_us": 3155315,
    "given_support": 1,
    "held_left_us": 2082942,
    "held_support": 1,
