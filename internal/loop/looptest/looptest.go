@@ -35,8 +35,12 @@ func (k *Kernel) Attach(l *loop.Loop) { k.l = l }
 // Err is the first time the loop asked to block with work pending.
 func (k *Kernel) Err() error { return k.err }
 
-// Watch adds fd.
+// Watch adds fd, unless it is a disk ring's: a stepped ring's never turns readable, as Disk.Waiting reports what is due,
+// and the scheduler polls each loop at every choice, which took most of a simulated cluster's time.
 func (k *Kernel) Watch(fd int, token uint64) error {
+	if token == loop.TokenDisk {
+		return nil
+	}
 	k.fds = append(k.fds, unix.PollFd{Fd: int32(fd), Events: unix.POLLIN})
 	k.tokens = append(k.tokens, token)
 	return nil
