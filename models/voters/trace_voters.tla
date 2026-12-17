@@ -65,6 +65,9 @@ Line(l) ==
     \/ /\ l.k = "askleader"
        /\ \/ AskLeader(l.r, l.l)
           \/ support[l.r] # {l.l} /\ UNCHANGED vars
+          \* The code's leader steps down as it hears a later term, the spec's in the step that
+          \* wins one: between the two, the end of both sides of the grant is a Lapse.
+          \/ ~l.led /\ leader[l.l] /\ Lapse(l.r, l.l)
     \/ /\ l.k = "notice"
        /\ IF out[l.r] THEN UNCHANGED vars ELSE Notice(l.r, l.p)
     \/ /\ l.k = "delete"

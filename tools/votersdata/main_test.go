@@ -262,3 +262,62 @@ func TestATermMovedByALeaderIsItsAppend(t *testing.T) {
 		t.Fatalf("replica 3 took no append of leader 2:\n%s", strings.Join(ls, "\n"))
 	}
 }
+
+// An ask that ended a follower's support names whether its leader still led the support's term or learned its removal:
+// only one that stepped down, whose spec leader may still lead, may be taken as a lapse.
+func TestAnAskNamesWhetherItsLeaderStillLed(t *testing.T) {
+	for _, c := range []struct {
+		name, leader, led string
+	}{
+		{"stepped down for a later term", "term=2 lead=0 commit=2 applied=2 flags=0", "FALSE"},
+		{"stepped down in its term", "term=1 lead=0 commit=2 applied=2 flags=0", "FALSE"},
+		{"leads a later term", "term=2 lead=1 commit=2 applied=2 flags=1", "FALSE"},
+		{"still leads the term", "term=1 lead=1 commit=2 applied=2 flags=1", "TRUE"},
+		{"removed", "term=1 lead=0 commit=2 applied=2 flags=2", "TRUE"},
+	} {
+		recs := slices.Clone(boot)
+		for i, s := range recs {
+			f := strings.SplitN(s, " ", 4)
+			recs[i] = fmt.Sprintf("%s %s %s pass=%d %s", f[0], f[1], f[2], i+1, f[3])
+		}
+		ls := data(t, append(recs,
+			"0 2.0 output pass=20 RaftSupport lead=1 fort=0 end=0",
+			"0 0.0 output pass=21 RaftState "+c.leader,
+			"0 0.0 action pass=22 NetSend peer=2 msg=518",
+			"0 2.0 event pass=22 NetRecv peer=0 msg=518",
+			"0 2.0 output pass=22 RaftSupport lead=0 fort=0 end=0",
+		)...)
+		if got, want := ls[len(ls)-1], `[k |-> "askleader", r |-> 3, l |-> 1, led |-> `+c.led+"]"; got != want {
+			t.Errorf("%s: the last line is %s, want %s", c.name, got, want)
+		}
+	}
+}
+
+// An answer is judged by what its replica was when it left: a leader that answered that it leads no more while it led,
+// then stepped down before the follower took the answer, gave a wrong one, which no lapse may stand for. Nor may one for an
+// answer the trace has no send of.
+func TestAnAskNamesWhetherItsLeaderLedWhenItAnswered(t *testing.T) {
+	answer, down := "0 0.0 action pass=21 NetSend peer=2 msg=518", "0 0.0 output pass=22 RaftState term=2 lead=0 commit=2 applied=2 flags=0"
+	for _, c := range []struct {
+		name, first, then, led string
+	}{
+		{"answered, then stepped down", answer, down, "TRUE"},
+		{"stepped down, then answered", down, answer, "FALSE"},
+		{"stepped down, answered another", down, "0 0.0 action pass=21 NetSend peer=1 msg=518", "TRUE"},
+	} {
+		recs := slices.Clone(boot)
+		for i, s := range recs {
+			f := strings.SplitN(s, " ", 4)
+			recs[i] = fmt.Sprintf("%s %s %s pass=%d %s", f[0], f[1], f[2], i+1, f[3])
+		}
+		ls := data(t, append(recs,
+			"0 2.0 output pass=20 RaftSupport lead=1 fort=0 end=0",
+			c.first, c.then,
+			"0 2.0 event pass=23 NetRecv peer=0 msg=518",
+			"0 2.0 output pass=23 RaftSupport lead=0 fort=0 end=0",
+		)...)
+		if got, want := ls[len(ls)-1], `[k |-> "askleader", r |-> 3, l |-> 1, led |-> `+c.led+"]"; got != want {
+			t.Errorf("%s: the last line is %s, want %s", c.name, got, want)
+		}
+	}
+}

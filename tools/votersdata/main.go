@@ -107,6 +107,8 @@ type replica struct {
 	// RaftSupport had them, and gonePass and fortPass the passes of the last answer to an ask and
 	// to a fortification it took.
 	sup, fort, gonePass, fortPass uint64
+	// goneAt is the replica's state as its last answer to each replica's ask left.
+	goneAt map[int][trace.MaxFields]uint64
 }
 
 // key orders the lines: a is the line's place among those written in record order, and a line
@@ -564,7 +566,8 @@ func (g *gen) haltAgain(id int) {
 }
 
 // support writes the lines of replica id's RaftSupport record f: its support of a leader ended,
-// by the leader's node's answer to its ask when the pass took one, and by a lapse when it ended in
+// by the leader's node's answer to its ask when the pass took one, led being whether that leader
+// still led the support's term or had learned its removal as the answer left, and by a lapse when it ended in
 // the support's term, or on a vote the support lets through in a term no replica led, as the spec
 // has no failed election, or after a test's forced hand-off, which is the spec's Elect. Any other
 // end moved the replica's term, and the Run or Replicate of the term's leader ends the spec's
@@ -577,9 +580,11 @@ func (g *gen) support(id int, pass uint64, f [trace.MaxFields]uint64) {
 	r := g.reps[id-1]
 	lead, fort := f[0], f[1]
 	if r.sup != 0 && lead != r.sup {
+		l, sent := g.reps[r.sup-1].goneAt[id]
 		switch {
 		case r.gonePass == pass:
-			g.stutter(`[k |-> "askleader", r |-> %d, l |-> %d]`, id, r.sup)
+			led := !sent || l[4]&2 != 0 || l[4]&1 != 0 && l[0] <= r.state[0]
+			g.stutter(`[k |-> "askleader", r |-> %d, l |-> %d, led |-> %s]`, id, r.sup, strings.ToUpper(fmt.Sprint(led)))
 		case f[2] == trace.SupportInTerm || f[2] == trace.SupportForced || f[2] == trace.SupportVote && !g.led(r.state[0]):
 			g.stutter(`[k |-> "lapse", j |-> %d, i |-> %d]`, id, r.sup)
 		}
@@ -613,6 +618,13 @@ func (g *gen) run(recs []trace.Record) {
 		r := g.reps[id-1]
 		f := rec.Fields
 		switch rec.Name {
+		case trace.ActNetSend:
+			if f[1] == simGone {
+				if r.goneAt == nil {
+					r.goneAt = map[int][trace.MaxFields]uint64{}
+				}
+				r.goneAt[int(trace.PeerID(f[0]).Node)+1] = r.state
+			}
 		case trace.EvNetRecv:
 			r.peer, r.pass = uint64(trace.PeerID(f[0]).Node)+1, rec.Pass
 			switch f[1] {
