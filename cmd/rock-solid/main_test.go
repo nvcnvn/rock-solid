@@ -160,6 +160,7 @@ func TestParseAdminTakesEachCommand(t *testing.T) {
 		"-ctl 1=127.0.0.1:7000 disk remove 6":                       {Op: meta.AdminRemove, Disk: 6},
 		"disk drain 7 -ctl 1=127.0.0.1:7000":                        {Op: meta.AdminDrain, Disk: 7},
 		"-ctl 1=127.0.0.1:7000 disk undrain 8":                      {Op: meta.AdminUndrain, Disk: 8},
+		"disk undrain 9 -dry-run -ctl 1=127.0.0.1:7000":             {Op: meta.AdminUndrain, Disk: 9, DryRun: true},
 		"disk failed -ctl 1=127.0.0.1:7000,2=127.0.0.1:7001":        {Op: meta.AdminFailed},
 		"disk failed -o json -nodes 10.0.0.1 -ctl 1=127.0.0.1:7000": {Op: meta.AdminFailed},
 		"pool 2 -ctl 1=127.0.0.1:7000 -preset rep2 -pg-count 64":    {Op: meta.AdminPool, Pool: 2, Spec: chunkstore.PoolSpec{Replicas: new(2), MinLive: new(2), PGCount: new(uint32(64))}},
@@ -173,7 +174,7 @@ func TestParseAdminTakesEachCommand(t *testing.T) {
 		"-ctl 1=127.0.0.1:7000 pg unpin 2 7":      {Op: meta.AdminEdit, Pool: 2, PG: 7},
 	} {
 		a, cfg, err := parseAdmin(strings.Fields(args))
-		if err != nil || a.Op != want.Op || a.Disk != want.Disk || a.Pool != want.Pool || a.PG != want.PG || !reflect.DeepEqual(a.Spec, want.Spec) || a.Pin != want.Pin || !slices.Equal(a.Disks, want.Disks) || cfg.Group != 1 || len(cfg.Ctls) == 0 {
+		if err != nil || a.Op != want.Op || a.DryRun != want.DryRun || a.Disk != want.Disk || a.Pool != want.Pool || a.PG != want.PG || !reflect.DeepEqual(a.Spec, want.Spec) || a.Pin != want.Pin || !slices.Equal(a.Disks, want.Disks) || cfg.Group != 1 || len(cfg.Ctls) == 0 {
 			t.Errorf("%q parsed as %+v, %+v, %v", args, a, cfg, err)
 		}
 	}
@@ -187,6 +188,7 @@ func TestParseAdminTakesEachCommand(t *testing.T) {
 		"disk drop 5 -ctl 1=127.0.0.1:7000",
 		"disk drain 0 -ctl 1=127.0.0.1:7000",
 		"disk undrain 5 -ctl 1=127.0.0.1:7000 -replicas 2",
+		"disk drain 5 -ctl 1=127.0.0.1:7000 -dry-run",
 		"pool -ctl 1=127.0.0.1:7000",
 		"pool 4294967296 -ctl 1=127.0.0.1:7000",
 		"pool 1 -ctl 1=127.0.0.1:7000 -preset rep9",

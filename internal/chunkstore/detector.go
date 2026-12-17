@@ -40,6 +40,9 @@ type watched struct {
 	// out holds the disk down for its flickers until an operator takes it back; counted is set once its last down mark was weighed as one.
 	out, counted bool
 	flickers     []core.Tick
+	// needed is set while its normal heartbeats find a PG that cannot serve without it, since neededFrom.
+	needed     bool
+	neededFrom core.Tick
 	// damped holds the disk down until a whole flap_window passes normal; marks are its last FlapCount marks, oldest first.
 	damped bool
 	marks  []core.Tick
@@ -48,10 +51,12 @@ type watched struct {
 	normalFrom core.Tick
 	slow       bool
 	slowFrom   core.Tick
-	lat        core.Tick
-	latAt      core.Tick
-	probe      core.RequestID
-	probeAt    core.Tick
+	// slowIOs is how many of its heartbeats since slowFrom found its own oldest I/O as slow.
+	slowIOs int
+	lat     core.Tick
+	latAt   core.Tick
+	probe   core.RequestID
+	probeAt core.Tick
 	// stalledAt, failedAt and slowAt are when it was last found stalled, failed and judged slow, valid once stalledSeen, failedSeen or slowSeen;
 	// failedWhy says why it was found failed, stallFrom when its last stall began and stallIO the age of its oldest I/O at stalledAt.
 	stalledAt, failedAt, slowAt       core.Tick
@@ -312,6 +317,9 @@ func (d *Detector) report(now core.Tick, peer core.NodeID, rp *Report) {
 		if !w.normal {
 			w.normal, w.normalFrom = true, now
 		}
+		if w.slow && d.slower(id, s.Oldest, now) {
+			w.slowIOs++
+		}
 		d.rejoin(id, w, now)
 	}
 	for _, l := range rp.Latencies {
@@ -496,8 +504,11 @@ func (d *Detector) rejoin(id uint32, w *watched, now core.Tick) {
 		d.weigh(id, w, now)
 	}
 	stopped, unrefilled := d.Held(id, now)
-	// Normal for node_down_after, the PG's other members had time to come back too, as after a whole cluster's restart.
-	if w.out && (!stopped || now-w.normalFrom < NodeDownAfter) || w.damped && now-w.normalFrom < FlapWindow && !unrefilled {
+	if !stopped || !w.needed {
+		w.needed, w.neededFrom = stopped, now
+	}
+	// Needed for node_down_after while normal, the PG's other members had time to come back too, as after a restart of its node or of the whole cluster.
+	if w.out && (!stopped || now-max(w.normalFrom, w.neededFrom) < NodeDownAfter) || w.damped && now-w.normalFrom < FlapWindow && !unrefilled {
 		return
 	}
 	if w.waits() && now-w.normalFrom < SlowDiskWindow && !stopped {
@@ -513,13 +524,13 @@ func (d *Detector) judge(id uint32, w *watched, now core.Tick) {
 	if w.down {
 		return
 	}
-	if !d.slower(id, w, now) {
+	if !d.slower(id, w.lat, now) {
 		w.slow = false
 		d.slowKept = slices.DeleteFunc(d.slowKept, func(x uint32) bool { return x == id })
 		return
 	}
 	if !w.slow {
-		w.slow, w.slowFrom = true, now
+		w.slow, w.slowFrom, w.slowIOs = true, now, 0
 	}
 	if now-w.slowFrom < SlowDiskWindow {
 		return
@@ -527,14 +538,16 @@ func (d *Detector) judge(id uint32, w *watched, now core.Tick) {
 	w.slowAt, w.slowSeen = now, true
 	if d.keepsMinLive(id) {
 		d.markDown(id, w, now, DownSlow)
-		d.flicker(id, w, now)
+		if w.ownSlowness(now) {
+			d.flicker(id, w, now)
+		}
 	} else if !slices.Contains(d.slowKept, id) {
 		d.slowKept = append(d.slowKept, id)
 	}
 }
 
-// slower reports whether w's latency is above SlowDiskFactor times the lower median of the fresh latencies of the other up disks of some pool it is in.
-func (d *Detector) slower(id uint32, w *watched, now core.Tick) bool {
+// slower reports whether took, a latency of disk id or the age of an I/O of its own, is above SlowDiskFactor times the lower median of the fresh latencies of the other up disks of some pool it is in.
+func (d *Detector) slower(id uint32, took, now core.Tick) bool {
 	var lats []core.Tick
 	for _, p := range d.pools {
 		if !slices.ContainsFunc(p.Disks, func(x Disk) bool { return x.ID == id }) {
@@ -550,14 +563,14 @@ func (d *Detector) slower(id uint32, w *watched, now core.Tick) bool {
 			continue
 		}
 		slices.Sort(lats)
-		if w.lat > SlowDiskFactor*lats[(len(lats)-1)/2] {
+		if took > SlowDiskFactor*lats[(len(lats)-1)/2] {
 			return true
 		}
 	}
 	return false
 }
 
-// keepsMinLive reports whether marking disk id down leaves every PG it is a live member of with at least min_live live members, by the table's marks and the detector's own.
+// keepsMinLive reports whether marking disk id down leaves every PG it is a live member of, leaving or not, with at least min_live live members, by the table's marks and the detector's own.
 func (d *Detector) keepsMinLive(id uint32) bool {
 	if d.table == nil {
 		return true
@@ -566,7 +579,7 @@ func (d *Detector) keepsMinLive(id uint32) bool {
 		p := &d.table.Pools[pi]
 		for i := range p.PGs {
 			e := &p.PGs[i]
-			if slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == id && !m.Leaving && m.Mark != MarkDown }) && d.live(e)-1 < int(p.MinLive) {
+			if slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == id && m.Mark != MarkDown }) && d.live(e)-1 < int(p.MinLive) {
 				return false
 			}
 		}
@@ -585,7 +598,7 @@ func (d *Detector) live(e *PGEntry) int {
 	return n
 }
 
-// Held reports whether a PG disk id belongs to cannot serve while the disk is down, being below min_live by the table's and the detector's marks or waiting in peering for it, and whether placement would not refill the disk's member in such a PG either.
+// Held reports whether a PG disk id belongs to, or is leaving, cannot serve while the disk is down, being below min_live by the table's and the detector's marks or waiting in peering for it, and whether placement would not refill the disk's member in such a PG either, as it never does a leaving one.
 func (d *Detector) Held(id uint32, now core.Tick) (stopped, unrefilled bool) {
 	if d.table == nil {
 		return false, false
@@ -595,13 +608,14 @@ func (d *Detector) Held(id uint32, now core.Tick) (stopped, unrefilled bool) {
 		in := d.poolInputs(p.ID)
 		for i := range p.PGs {
 			e := &p.PGs[i]
-			j := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == id && !m.Leaving })
+			j := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == id })
 			if j < 0 {
 				continue
 			}
 			waits, refilled := false, false
 			if in != nil {
 				waits, refilled = refills(in, p.MinLive, e, j, now)
+				refilled = refilled && !e.Members[j].Leaving
 			}
 			if waits || d.live(e) < int(p.MinLive) {
 				stopped, unrefilled = true, unrefilled || !refilled

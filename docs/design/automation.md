@@ -13,7 +13,7 @@ A disk goes silent, and the operator knows its node is rebooting:
 
 ## The rules
 
-Each automatic action keeps four promises:
+Where a trade-off is hard, such as how often a disk may stall before it costs more than it gives, the operator chooses through a setting that takes effect on the running cluster, and the default is ours to pick. Each automatic action keeps four promises:
 
 - **A named override.** It can be stopped, delayed or forced by name: a command (`node hold`, `node maintenance`, `node refill`, `disk drain`, `pg pin`), a flag (`--for`, `--end`, `--force`), a pool setting or a chart value. An override at the control-plane leader commits with an [audit entry](operator-tools.md#actions); a chart value is in the Helm release's history. A hidden override, such as editing a DaemonSet the chart owns or a file on a node, is a bug in the automation, not an override.
 - **It says why.** Each action taken, and each one held, shows in `status` and `explain`, where the operator already reads: what it did or will do, why, when next (a time or a condition), and the override that would change it. A held action names what holds it: the hold and its deadline, a maintenance mark, or the reason nothing can act ("no disk can take them: the pool needs another storage node"). A deadline already past is never shown as the next step.
@@ -61,6 +61,7 @@ What no script checks stays with the reviewer: whether the setting named has any
 | Automatic action | Who acts | Override | Shows in |
 | --- | --- | --- | --- |
 | Mark a silent or stalled disk down | The leader's [failure detector](failure-detection.md#failure-detection) | `node maintenance <node> --for` before a planned stop | `explain disk`: cause, flap damping |
+| Take a disk that keeps flickering out of use | The leader's [failure detector](failure-detection.md#failure-detection), at the pool's `flicker_limit` | `disk undrain` to take it back, the pool's `flicker_limit` (0 for never) and `flicker_window` | `status` from the third flicker, `explain disk`, an alert |
 | Refill a down disk's members after `refill_after` | Placement | `node hold --for` to wait longer, `node refill` to start now, the pool's `refill_after` | `status` "next", `explain disk` |
 | End a maintenance mark or a hold when the node is back (not built) | The leader, at the first good heartbeat after `node_down_after` of silence ([Writes and `min_live`](pools.md#pools-and-redundancy)) | `--end`, the deadline; a node that never goes silent keeps its mark | `explain node`, `explain disk` |
 | Retire a drive formatted again on the same device | The leader, at the first report of the device's new log: the old disk is gone and its members refill at once | None: the old drive's data is gone | `explain disk` on the old ID: retired, and which disk its drive reports as |

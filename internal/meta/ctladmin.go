@@ -3,6 +3,7 @@ package meta
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -16,6 +17,29 @@ type adminWait struct {
 	want chunkstore.Pool
 	// top is the highest group ID the map held before an AdminRestore.
 	top uint64
+	// did is what an AdminUndrain does, for its answer and its audit entry.
+	did string
+}
+
+// undrainDoes says what an AdminUndrain of disk id does, and whether it resets a flicker count above 0.
+func (c *Control) undrainDoes(id uint32) (string, bool) {
+	if id == 0 || int(id) > len(c.disks) || c.disks[id-1].Gone {
+		return "", false
+	}
+	var did []string
+	st := c.det.Flicker(id, c.now)
+	if slices.Contains(c.drains, id) {
+		did = append(did, "no longer draining")
+	}
+	switch {
+	case st.Out:
+		did = append(did, fmt.Sprintf("taken back into use, flicker count reset from %d to 0", st.Count))
+	case st.Count > 0:
+		did = append(did, fmt.Sprintf("flicker count reset from %d to 0", st.Count))
+	case len(did) == 0:
+		did = append(did, "nothing left to do: it is not draining, not out of use, and its flicker count is 0")
+	}
+	return fmt.Sprintf("disk %d: %s", id, strings.Join(did, "; ")), st.Count > 0
 }
 
 // admin hands the Control an operator's command while the leader holds its lease, once per request
@@ -64,6 +88,12 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 		}
 		err = wrap(err, "disk %d", w.a.Disk)
 	case w.a.Op == AdminUndrain:
+		c.begin(ctx.Now)
+		w.did, w.a.reset = c.undrainDoes(w.a.Disk)
+		if w.a.DryRun && w.did != "" {
+			h.answerAdmin(ctx, &w, &AdminAnswer{Did: w.did}, out)
+			return
+		}
 		err = wrap(c.Drain(w.a.Disk, false), "disk %d", w.a.Disk)
 	case w.a.Op == AdminPG:
 		pg := core.PGID{Pool: w.a.Pool, Index: w.a.PG}
@@ -110,7 +140,7 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 		return
 	}
 	if !nodeAction(w.a.Op) {
-		c.Audit(&w.a, w.want, "")
+		c.Audit(&w.a, w.want, w.did)
 	}
 	h.admins = append(h.admins, w)
 }
@@ -193,6 +223,10 @@ func (h *CtlHost) settle(ctx *core.Context, out *CtlHostOutput) {
 			switch d := c.disks[w.a.Disk-1]; {
 			case d.Gone:
 				refused = fmt.Sprintf("disk %d: declared lost or removed before the drain change committed", w.a.Disk)
+			case !on && slices.Contains(c.resets, w.a.Disk):
+				return false
+			case d.Out && !on:
+				refused = fmt.Sprintf("disk %d: it reached its flicker limit again before this committed, and is out of use", w.a.Disk)
 			case d.Drain == on:
 			case slices.Contains(c.drains, w.a.Disk) == on:
 				return false
@@ -208,9 +242,10 @@ func (h *CtlHost) settle(ctx *core.Context, out *CtlHostOutput) {
 			}
 		}
 		if refused != "" {
+			w.did = ""
 			c.unaudit(&w.a)
 		}
-		h.answerAdmin(ctx, &w, &AdminAnswer{Refused: refused, GiveUp: gave}, out)
+		h.answerAdmin(ctx, &w, &AdminAnswer{Refused: refused, GiveUp: gave, Did: w.did}, out)
 		return true
 	})
 }

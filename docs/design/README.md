@@ -20,7 +20,7 @@ The files in reading order, each with its sections:
 - [Epoch changes and failure detection](epochs.md)
   - Happy paths · Promises · Intervals · Peering · Recovery · Writes to a listed chunk · Recovery's pace · Restarts · A disk is its log · An operator's give-up · Read leases · Lease time · A disk whose log is full · Failure classes · Map
 - [Failure detection](failure-detection.md)
-  - Heartbeats · After a failover · What a new leader knows · Flap damping · Hung disks · Fail-slow
+  - Heartbeats · After a failover · What a new leader knows · Flap damping · A disk that keeps flickering · Hung disks · Fail-slow
 - [Down is not gone](down-members.md)
 - [Wire messages](wire-messages.md)
 - [On-disk format](on-disk-format.md)

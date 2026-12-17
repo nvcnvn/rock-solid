@@ -58,9 +58,11 @@ func (o *CtlHostOutput) Reset() {
 // replays it.
 type CtlHost struct {
 	shard *Shard
-	// recordV and recordAt are the version of the applied disk record as this host last saw it and when it first did, from which a Control it starts counts the record's ages.
-	recordV  []byte
-	recordAt core.Tick
+	// recordV and recordAt are the version of the applied disk record as this host last saw it and when it first did, from which a Control it starts counts the record's ages;
+	// recordLate says it saw that version within AgeStep of seenFrom, its first look, when a restart may still be catching up on old ones.
+	recordV            []byte
+	recordAt, seenFrom core.Tick
+	recordLate         bool
 	// cfg is the replica's settings until the replica starts.
 	cfg Config
 	// boot is the boot state a restart was given, which only a log holding no round takes, as its
@@ -912,13 +914,16 @@ func (h *CtlHost) lead(ctx *core.Context, out *CtlHostOutput) {
 		return
 	}
 	h.seeRecord(ctx.Now, out)
-	c.recordAt = h.recordAt
+	c.recordAt, c.recordLate = h.recordAt, h.recordLate
 	h.ctl, h.reportAt = c, 0
 	h.reportOwn(ctx, out)
 }
 
-// seeRecord notes when the applied disk record changes version.
+// seeRecord notes when the applied disk record changes version. A voter cut off for long, not restarted, takes those it catches up on for new.
 func (h *CtlHost) seeRecord(now core.Tick, out *CtlHostOutput) {
+	if h.seenFrom == 0 {
+		h.seenFrom = now
+	}
 	k := ctlKey(CtlMembership, nil)
 	var r ScanResult
 	if err := h.shard.State().Scan(k, append(slices.Clone(k), 0), 1, &r); err != nil {
@@ -926,7 +931,7 @@ func (h *CtlHost) seeRecord(now core.Tick, out *CtlHostOutput) {
 		return
 	}
 	if len(r.KVs) == 1 && !bytes.Equal(r.KVs[0].Value, h.recordV) {
-		h.recordV, h.recordAt = slices.Clone(r.KVs[0].Value), now
+		h.recordV, h.recordAt, h.recordLate = slices.Clone(r.KVs[0].Value), now, now-h.seenFrom < AgeStep
 	}
 }
 

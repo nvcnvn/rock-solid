@@ -38,7 +38,7 @@ var commands = []command{
 	{"node hold", "<node>", "hold a down node's refills for a while, or end the hold"},
 	{"node out-of-service", "<node>", "let Kubernetes move a down node's pods"},
 	{"disk drain", "<disk>", "move every PG member off a disk"},
-	{"disk undrain", "<disk>", "end a disk's drain"},
+	{"disk undrain", "<disk>", "end a disk's drain, take it back if it is out of use, and reset its flicker count"},
 	{"disk remove", "<disk>", "remove a drained disk, or an empty one no pool takes"},
 	{"disk lost", "<disk>", "declare a down disk lost for good"},
 	{"disk failed", "", "list the devices nodes left failed at start, with each one's path and reason"},

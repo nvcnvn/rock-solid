@@ -35,6 +35,11 @@ func (e *SettingError) Error() string {
 	return "chunkstore: pool setting " + e.Setting + ": " + e.Reason
 }
 
+var (
+	flickerLimitRefused  = &SettingError{"flicker_limit", "must be 0, for never, to 20"}
+	flickerWindowRefused = &SettingError{"flicker_window", "must be 10 minutes to 30 days"}
+)
+
 var writeLimitRefused = &SettingError{"write_limit", "must be above 10% and at most 100%, so NearFull has a range below it"}
 
 // PoolSpec is a pool as written in its Pool resource: a nil or empty field takes its default.
@@ -52,9 +57,11 @@ type PoolSpec struct {
 	WriteLimit    *uint8
 	DiskClass     string
 	PGCount       *uint32
+	FlickerLimit  *uint8
+	FlickerWindow *uint32
 }
 
-// Pool is a pool's settings with defaults resolved: Data and Parity 0 for copies, WriteLimit in percent or 0 for each disk's default.
+// Pool is a pool's settings with defaults resolved: Data and Parity 0 for copies, WriteLimit in percent or 0 for each disk's default, FlickerLimit and FlickerWindow, in minutes, 0 for the default that Flicker gives.
 type Pool struct {
 	Replicas      int
 	MinLive       int
@@ -67,6 +74,28 @@ type Pool struct {
 	WriteLimit    uint8
 	DiskClass     string
 	PGCount       uint32
+	FlickerLimit  uint8
+	FlickerWindow uint32
+}
+
+// The defaults of flicker_limit and flicker_window, in minutes, the longest window, and the FlickerLimit that stands for a limit of 0.
+const (
+	DefaultFlickerLimit  = 10
+	DefaultFlickerWindow = 24 * 60
+	maxFlickerWindow     = 30 * 24 * 60
+	flickerNever         = 255
+
+	// MaxFlickerWindow is the longest flicker_window, past which no flicker counts.
+	MaxFlickerWindow = core.Tick(maxFlickerWindow) * 60_000_000
+)
+
+// Flicker is how many flickers within how long take a disk of the pool out of use, 0 for never.
+func (p Pool) Flicker() (int, core.Tick) {
+	limit, window := cmp.Or(p.FlickerLimit, DefaultFlickerLimit), cmp.Or(p.FlickerWindow, DefaultFlickerWindow)
+	if limit == flickerNever {
+		limit = 0
+	}
+	return int(limit), core.Tick(window) * 60_000_000
 }
 
 // Preset is the spec of a named preset pool: none, rep2 or rep3. It sets min_live to its default
@@ -94,6 +123,10 @@ func NewPool(spec PoolSpec, disks int) (Pool, error) {
 		return Pool{}, ecRefused("encode_on_write")
 	case spec.WriteLimit != nil && *spec.WriteLimit == 0:
 		return Pool{}, writeLimitRefused
+	case spec.FlickerLimit != nil && *spec.FlickerLimit > MaxFlickers:
+		return Pool{}, flickerLimitRefused
+	case spec.FlickerWindow != nil && *spec.FlickerWindow == 0:
+		return Pool{}, flickerWindowRefused
 	}
 	p := Pool{
 		Replicas:      value(spec.Replicas, 3),
@@ -110,6 +143,12 @@ func NewPool(spec PoolSpec, disks int) (Pool, error) {
 		if p.Replicas == 1 {
 			p.Locality = LocalityNode
 		}
+	}
+	if spec.FlickerLimit != nil && *spec.FlickerLimit != DefaultFlickerLimit {
+		p.FlickerLimit = cmp.Or(*spec.FlickerLimit, flickerNever)
+	}
+	if w := value(spec.FlickerWindow, DefaultFlickerWindow); w != DefaultFlickerWindow {
+		p.FlickerWindow = w
 	}
 	p.PGCount = value(spec.PGCount, PGCountFor(disks, p.width()))
 	return p, p.Check()
@@ -150,6 +189,10 @@ func (p Pool) Check() error {
 		return &SettingError{"locality", "must be node or spread"}
 	case p.WriteLimit != 0 && (p.WriteLimit <= 10 || p.WriteLimit > 100):
 		return writeLimitRefused
+	case p.FlickerLimit > MaxFlickers && p.FlickerLimit != flickerNever:
+		return flickerLimitRefused
+	case p.FlickerWindow != 0 && (p.FlickerWindow < 10 || p.FlickerWindow > maxFlickerWindow):
+		return flickerWindowRefused
 	case p.PGCount == 0 || p.PGCount&(p.PGCount-1) != 0:
 		return &SettingError{"pg_count", "must be a non-zero power of two"}
 	}

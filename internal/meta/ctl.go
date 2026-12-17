@@ -129,8 +129,12 @@ type Control struct {
 	// entry is still to be handed out again.
 	round  uint64
 	resend bool
-	// recordAt is when, on this host's clock, the committed disk record took its version, which its ages count from; 0 for unknown.
-	recordAt core.Tick
+	// recordAt is when, on this host's clock, the committed disk record took its version, which its ages count from; 0 for unknown. recordLate is set when it may have taken it
+	// long before, as a voter that restarted reads it then: a flicker's age on it is then past every window.
+	recordAt   core.Tick
+	recordLate bool
+	// resets is the disks whose flickers an operator had forgotten, until a commit holds it: a detector restarted meanwhile forgets them again.
+	resets []uint32
 	// probes is the last probe ID the detectors of this machine sent, from its term in the high
 	// bits, so no detector, of this leader or an earlier one at the same address, shares one.
 	probes uint64
@@ -191,6 +195,7 @@ type commit struct {
 	delta                 chunkstore.Delta
 	plans                 []Group
 	asks, acts, rc, edits int
+	resets                int
 	kept                  []chunkstore.Edit
 	push, session         bool
 	started               []SessionStart
@@ -286,6 +291,9 @@ func keep(spec chunkstore.PoolSpec, p chunkstore.Pool) chunkstore.PoolSpec {
 	if p.WriteLimit != 0 {
 		spec.WriteLimit = cmp.Or(spec.WriteLimit, &p.WriteLimit)
 	}
+	limit, window := p.Flicker()
+	spec.FlickerLimit = cmp.Or(spec.FlickerLimit, new(uint8(limit)))
+	spec.FlickerWindow = cmp.Or(spec.FlickerWindow, new(uint32(window/60_000_000)))
 	spec.FailureDomain = cmp.Or(spec.FailureDomain, p.FailureDomain)
 	spec.Locality = cmp.Or(spec.Locality, p.Locality)
 	spec.DiskClass = cmp.Or(spec.DiskClass, p.DiskClass)
@@ -409,7 +417,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 		}
 	}
 	c.edits = kept
-	p := &commit{token: token, at: in.Now, asks: len(c.asks), acts: len(c.acts), rc: len(c.rcv), edits: len(c.edits)}
+	p := &commit{token: token, at: in.Now, asks: len(c.asks), acts: len(c.acts), rc: len(c.rcv), edits: len(c.edits), resets: len(c.resets)}
 	n := &p.next
 	n.pools = c.nextPools()
 	pin := make([]chunkstore.PoolInputs, len(n.pools))
@@ -482,7 +490,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 		n.crc = p.delta.CRC
 	}
 	if !p.table && len(ops) == 0 && len(c.staged) == 0 {
-		c.asks, c.acts, c.rcv, c.edits, c.stagedMap, c.stagedCtl = c.asks[:0], c.acts[:0], c.rcv[:0], c.edits[:0], nil, nil
+		c.asks, c.acts, c.rcv, c.edits, c.resets, c.stagedMap, c.stagedCtl = c.asks[:0], c.acts[:0], c.rcv[:0], c.edits[:0], c.resets[:0], nil, nil
 		c.resendPlans(out)
 		if turn || !c.current {
 			_, err := c.sessionStep(lt, token, true, out)
@@ -614,12 +622,12 @@ func (c *Control) Answer(st *State, a *Answer, out *ControlOutput) error {
 		return err
 	}
 	if p.next.diskV != c.diskV {
-		c.recordAt = p.at
+		c.recordAt, c.recordLate = p.at, false
 	}
 	c.ctlState, c.current, c.stale = p.next, c.current || p.session, true
 	c.exits = slices.DeleteFunc(c.exits, func(x diskExit) bool { return c.disks[x.id-1].Gone })
 	c.asks, c.acts, c.rcv = c.asks[p.asks:], c.acts[p.acts:], c.rcv[p.rc:]
-	c.edits = append(p.kept, c.edits[p.edits:]...)
+	c.edits, c.resets = append(p.kept, c.edits[p.edits:]...), c.resets[p.resets:]
 	if p.table {
 		c.asks = slices.DeleteFunc(c.asks, func(a chunkstore.PGInterval) bool { return splitOf(&c.table, a.PG.Pool) == c.table.Epoch })
 	}
@@ -805,7 +813,7 @@ func (c *Control) load(st *State) error {
 		return err
 	}
 	if s.diskV != c.diskV {
-		c.recordAt = c.now
+		c.recordAt, c.recordLate = c.now, false
 	}
 	c.ctlState, c.stale = s, true
 	return nil

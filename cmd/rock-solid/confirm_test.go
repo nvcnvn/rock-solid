@@ -47,12 +47,17 @@ func TestDiskLostAndGiveUpAskFirst(t *testing.T) {
 		{name: "give-up, y", args: "pg give-up 1 3", input: "y\n", code: 0, says: []string{"PG 1.3 interval 7 given up, 0 chunks reverted"}, sent: []meta.AdminOp{meta.AdminPG, meta.AdminGiveUp}},
 		{name: "give-up, no terminal", args: "pg give-up 1 3", stdin: noTerminal, code: 1, says: []string{"-yes"}, sent: []meta.AdminOp{meta.AdminPG}},
 		{name: "drain asks nothing", args: "disk drain 4", stdin: noTerminal, code: 0, says: []string{"disk 4 draining"}, sent: []meta.AdminOp{meta.AdminDrain}},
+		{name: "undrain", args: "disk undrain 4", stdin: noTerminal, code: 0, says: []string{"disk 4: flicker count reset from 7 to 0"}, sent: []meta.AdminOp{meta.AdminUndrain}},
+		{name: "undrain, dry run", args: "disk undrain 4 -dry-run", stdin: noTerminal, code: 0, says: []string{"dry run: disk 4: flicker count reset from 7 to 0"}, sent: []meta.AdminOp{meta.AdminUndrain}},
 	} {
 		var sent []meta.AdminOp
 		send := func(_ adminConfig, a *meta.Admin) (meta.AdminAnswer, error) {
 			sent = append(sent, a.Op)
 			if a.Op == meta.AdminPG {
 				return meta.AdminAnswer{GiveUp: chunkstore.GiveUp{Interval: 7}, Unfound: 2}, nil
+			}
+			if a.Op == meta.AdminUndrain {
+				return meta.AdminAnswer{Did: "disk 4: flicker count reset from 7 to 0"}, nil
 			}
 			return meta.AdminAnswer{GiveUp: chunkstore.GiveUp{Interval: a.Interval}}, nil
 		}

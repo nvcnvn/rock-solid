@@ -36,8 +36,13 @@ func (c *Control) detect(now core.Tick) {
 	for i, e := range c.disks {
 		ds[i] = e.RecordedDisk
 		ds[i].Flickers = nil
+		old := gap
+		if n := len(e.Flickers); n > 0 && !e.Out && (c.recordAt == 0 || c.recordLate) {
+			// One missed is better than a healthy disk out of use for flickers of days ago. A down disk's entry is written each AgeStep, so an out disk's ages are right.
+			old = max(gap, chunkstore.MaxFlickerWindow+healthStep-min(e.Flickers[n-1], chunkstore.MaxFlickerWindow))
+		}
 		for _, age := range e.Flickers {
-			ds[i].Flickers = append(ds[i].Flickers, now-gap-age)
+			ds[i].Flickers = append(ds[i].Flickers, now-old-age)
 		}
 		if !e.Up {
 			ds[i].DownSince = now - min(e.Age+gap, now)
@@ -63,6 +68,9 @@ func (c *Control) detect(now core.Tick) {
 		}
 	}
 	c.det.View(&c.table, c.pin)
+	for _, id := range c.resets {
+		c.det.TakeBack(id)
+	}
 }
 
 // liveRecord is the record with each disk's mark from the detector.
@@ -121,7 +129,8 @@ func bare(e DiskEntry) []byte {
 func (c *Control) memberOps(ops []Op, n *ctlState) []Op {
 	changed := false
 	for i := range n.disks {
-		changed = changed || i >= len(c.disks) || !bytes.Equal(bare(n.disks[i]), bare(c.disks[i]))
+		changed = changed || i >= len(c.disks) || !bytes.Equal(bare(n.disks[i]), bare(c.disks[i])) ||
+			slices.Contains(c.resets, n.disks[i].ID) && !bytes.Equal(appendDisk(nil, &n.disks[i]), appendDisk(nil, &c.disks[i]))
 	}
 	if !changed {
 		n.disks = slices.Clone(c.disks)

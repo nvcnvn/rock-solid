@@ -42,9 +42,9 @@ func appendAudit(dst []byte, au *AuditInfo, note string) []byte {
 
 // Audit stages the audit entry of command a, which the leader took, with note, such as the
 // refusals a forced command overrode, for the Txn that gives the state a asks, want being the
-// pool an AdminPool asks; a command whose state already holds changes nothing and gets no entry.
+// pool an AdminPool asks; a command whose state already holds changes nothing and gets no entry, unless it resets a flicker count.
 func (c *Control) Audit(a *Admin, want chunkstore.Pool, note string) {
-	if took(&c.ctlState, a, want) {
+	if !a.reset && took(&c.ctlState, a, want) {
 		return
 	}
 	c.audits = append(c.audits, auditWait{a: *a, want: want, entry: appendAudit(nil, &a.Audit, note)})
@@ -56,7 +56,7 @@ func (c *Control) auditOps(ops []Op, p *commit) []Op {
 	n := &p.next
 	p.audits = 0
 	for i, w := range c.audits[:min(maxAuditsPerTxn, len(c.audits))] {
-		if !took(n, &w.a, w.want) || took(&c.ctlState, &w.a, w.want) {
+		if !took(n, &w.a, w.want) || !w.a.reset && took(&c.ctlState, &w.a, w.want) {
 			continue
 		}
 		p.audits |= 1 << i
@@ -107,8 +107,8 @@ func (c *Control) settleAudits(p *commit) {
 // AgeStep in a Txn made within an AgeStep after.
 func leftFor(left, d core.Tick) bool { return left <= d && left+2*AgeStep >= d }
 
-// took reports whether s holds what command a asks, want being the pool an AdminPool asks: a drain
-// or its end, a disk gone, the pool, a give-up of the interval, the PG's pin and members, every disk
+// took reports whether s holds what command a asks, want being the pool an AdminPool asks: a drain,
+// its end with the disk in use, a disk gone, the pool, a give-up of the interval, the PG's pin and members, every disk
 // of the node in maintenance or held as asked, to about the deadline asked, refilled, and the node's fact as asked.
 func took(s *ctlState, a *Admin, want chunkstore.Pool) bool {
 	disk := func(id uint32) *DiskEntry {
@@ -123,7 +123,7 @@ func took(s *ctlState, a *Admin, want chunkstore.Pool) bool {
 	switch a.Op {
 	case AdminDrain, AdminUndrain:
 		d := disk(a.Disk)
-		return d != nil && !d.Gone && d.Drain == (a.Op == AdminDrain)
+		return d != nil && !d.Gone && d.Drain == (a.Op == AdminDrain) && !(a.Op == AdminUndrain && d.Out)
 	case AdminLost, AdminRemove:
 		d := disk(a.Disk)
 		return d != nil && d.Gone

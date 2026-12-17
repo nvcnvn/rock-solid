@@ -136,6 +136,7 @@ internal/node TestMountsWriteBackUnderTheLeadersGrants 40
 internal/node TestAResumedProcessEndsItsLeaseBeforeItsMountsSession 30
 internal/node TestAStoppedStorageProcessResumesEveryLoop 30
 internal/node TestARestartedProcessAdoptsOrMountsAnew 10000
+internal/node TestADriveThatKeepsFlickeringEndsOutAndLosesNoWrite 20
 cmd/rock-solid TestUpgradeTakesTheNextNodeOnlyWhenHealthy 2000
 "
 
