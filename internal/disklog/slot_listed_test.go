@@ -55,7 +55,7 @@ func TestAListedSlotSegmentOpenedByARoundInFlightOpens(t *testing.T) {
 	acked := h.log.DurableLSN()
 	h.reopenSlotSegment()
 	h.crashLanding(h.geo.LBA(2, 1), h.geo.LBA(2, 2))
-	for i, want := range []uint64{2 + 4095, 2} {
+	for i, want := range []uint64{2 + 2 + 4095, 2} {
 		res := h.recover(disklog.ModeOpen)
 		if res.err != nil || res.durable != acked {
 			t.Fatalf("recovery %d: LSN %d, %v; want LSN %d, the last acknowledged", i, res.durable, res.err, acked)

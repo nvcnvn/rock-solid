@@ -241,6 +241,11 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			// the next checkpoint must find again: it opens a new segment instead.
 			continue
 		}
+		if n := r.segs[seg].newest; n > 0 && !slices.ContainsFunc(st.tail, func(t tailRecord) bool { return t.seg == seg && t.lsn == n }) {
+			// The header of the segment's newest durable record does not check, behind the replay
+			// point, as replay would have missed it: the blocks past the last one that does are live.
+			continue
+		}
 		c := cursor{segment: seg, seq: r.segs[seg].seq, next: 1}
 		for _, t := range st.tail {
 			if t.seg == seg && (t.lsn <= r.durable || r.marking(t)) {

@@ -481,6 +481,17 @@ func (r *Recovery) unreadError() *UnreadError {
 	return &UnreadError{Rule: RuleOutsideRecord, LBA: r.unread[0], Err: r.unreadErr}
 }
 
+// again has lane s read block pos of seg from the disk a second time before its scan believes that
+// no record header lies there: past the last header it finds, the lane writes over what there is.
+func (r *Recovery) again(s int, seg, pos uint32) bool {
+	st, lba := &r.lanes[s], r.sb.LBA(seg, pos)
+	if st.reread == lba || slices.Contains(r.unread, lba) {
+		return false
+	}
+	st.reread, r.win[s].valid = lba, false
+	return true
+}
+
 // noHeader takes block pos of lane s's segment seg, where the lane's next record would start and
 // no record header of the segment lies: one whose read failed is a hole, and one that read is a
 // blank, past which no record of the segment was written whole.
