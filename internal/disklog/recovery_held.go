@@ -259,7 +259,9 @@ func (r *Recovery) slotsValid(d *DecodedRecord, seg uint32) bool {
 }
 
 // hasFirst reports whether a used segment's block 1 holds the record written with its header.
-func (info *segInfo) hasFirst() bool { return info.first.ok && info.first.seq == info.seq }
+func (info *segInfo) hasFirst() bool {
+	return info.first.ok && !info.first.doubt && info.first.seq == info.seq
+}
 
 // doubt keeps the chunk writes of a record replay drops past the end of the log when it is torn,
 // a chunk block of it bad or unreadable with no header vouching for it, or follows one, or a

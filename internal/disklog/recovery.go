@@ -81,10 +81,8 @@ type segInfo struct {
 
 // firstRecord is the record header of this log at block 1, of whatever segment sequence.
 type firstRecord struct {
-	ok      bool
-	seq     uint64
-	lsn     uint64
-	durable uint64
+	ok, doubt         bool
+	seq, lsn, durable uint64
 }
 
 type followSeg struct {
@@ -488,10 +486,7 @@ func (r *Recovery) checkFirst(s uint32, img []byte) {
 }
 
 func (r *Recovery) noteFirst(s uint32, h RecordHeader) {
-	if h.Doubt {
-		return
-	}
-	r.segs[s].first = firstRecord{ok: true, seq: h.Record.Seq, lsn: h.Record.LSN, durable: h.Record.Durable}
+	r.segs[s].first = firstRecord{ok: true, doubt: h.Doubt, seq: h.Record.Seq, lsn: h.Record.LSN, durable: h.Record.Durable}
 }
 
 func (r *Recovery) noteFound(s, block uint32, seq, lsn, durable uint64) {
@@ -596,7 +591,9 @@ func (r *Recovery) pump(ctx *core.Context, out *Output) {
 
 func (r *Recovery) startFollow(ctx *core.Context, out *Output) {
 	r.phase = recFollow
-	r.follow = slices.DeleteFunc(r.follow, func(f followSeg) bool { return f.seq < r.nextSeq && f.seq != r.segs[f.segment].seq })
+	r.follow = slices.DeleteFunc(r.follow, func(f followSeg) bool {
+		return f.seq < r.nextSeq && (r.segs[f.segment].state != segUsed || f.seq < r.segs[f.segment].seq)
+	})
 	r.pumpFollow(ctx, out)
 }
 
@@ -625,10 +622,11 @@ func (r *Recovery) pumpFollow(ctx *core.Context, out *Output) {
 // replay; below it the table decides: listed, the row's state, left out, free under a stale
 // header. A quarantined row stays quarantined without being read again, and a listed segment
 // whose header reads as zeros or another log's is damaged, not free. A record at block 1 at
-// NextSeq or more that its header does not match is a round in flight that opened the segment
-// again: under a stale header the append rule makes it the only record that round wrote there,
-// while a free-looking header may be damage, so that segment is read in full with the damaged
-// ones. An older record at block 1 is left from an earlier use and ignored.
+// NextSeq or more that its header does not match opened the segment again, by a round in flight or
+// under a header damaged since, which hides every round after it too: whatever the first block or
+// the table says the segment is, it is read in full with the damaged ones, also behind one marked in
+// doubt, which is no round itself. An older record at block 1 is left from an earlier use, unless it
+// is newer than the header of a segment listed used: then the header is, and the segment is damaged.
 func (r *Recovery) applyTable(ctx *core.Context, out *Output) bool {
 	next := r.nextSeq
 	for _, u := range r.manifest.Segments {
@@ -660,20 +658,17 @@ func (r *Recovery) applyTable(ctx *core.Context, out *Output) bool {
 		f := info.first
 		stray := f.ok && f.seq >= next && f.seq != info.seq
 		switch {
-		case info.state == segSlot:
-			// Block 1 is chunk data, unless a round in flight reopened the segment for records
-			// after its last slot was freed.
-			if f.ok && f.seq >= next {
-				r.noteFound(uint32(s), 1, f.seq, f.lsn, f.durable)
-			}
-		case info.state == segUsed && info.seq < next:
-			if stray {
-				r.noteFound(uint32(s), 1, f.seq, f.lsn, f.durable)
-			}
-			if !info.listed {
-				*info = segInfo{state: segFree}
-			}
-		case info.state == segFree && stray, info.state == segSuspect:
+		case info.state == segQuarantined, info.state == segUsed && info.seq >= next:
+			continue
+		case info.state == segUsed && info.listed && f.ok && f.seq > info.seq && f.seq < next:
+			info.state = segSuspect
+		case stray && !f.doubt && (info.state == segSlot || info.state == segUsed):
+			r.noteFound(uint32(s), 1, f.seq, f.lsn, f.durable)
+		}
+		if info.state == segUsed && !info.listed {
+			*info = segInfo{state: segFree, first: f}
+		}
+		if stray || info.state == segSuspect {
 			r.scan = append(r.scan, uint32(s))
 		}
 	}
@@ -703,7 +698,7 @@ func (r *Recovery) pumpQuarantine(ctx *core.Context, out *Output) {
 			if st == seekEnd {
 				break
 			}
-			if !h.Doubt {
+			if !h.Doubt && !(b == 1 && slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.segment == s && f.block == 1 })) {
 				r.noteFound(s, b, h.Record.Seq, h.Record.LSN, h.Record.Durable)
 			}
 			r.qPos = b + uint32(h.Layout.Blocks())

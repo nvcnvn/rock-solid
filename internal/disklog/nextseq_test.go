@@ -207,7 +207,7 @@ func TestRecoverRecordUnderAStaleHeaderIsErased(t *testing.T) {
 		if res.durable != durable || res.erased != 1 || !isZeroBlock(h.read(h.geo.LBA(1, 1), 1)) {
 			t.Fatalf("freed %v: durable LSN %d, erased %d; want %d and the record at segment 1 block 1", freed, res.durable, res.erased, durable)
 		}
-		if _, listed := usageRow(h, 1); listed == freed || (freed && h.readsInside(res.trace, 1)) {
+		if _, listed := usageRow(h, 1); listed == freed || !h.readsInside(res.trace, 1) {
 			t.Fatalf("freed %v: segment 1 used %v, read in full %v", freed, listed, h.readsInside(res.trace, 1))
 		}
 		before, _ := h.usedSegments()

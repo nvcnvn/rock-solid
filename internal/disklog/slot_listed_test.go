@@ -1,0 +1,84 @@
+package disklog_test
+
+import (
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+)
+
+// The manifest still lists as a slot segment one freed, TRIMmed and opened again for records since: one
+// bit of its header rots, and no other lane wrote a round after. The first record names its LSN, the
+// later ones name it durable, so the rounds are reported as corruption, not dropped.
+func TestAListedSlotSegmentOpenedAgainKeepsItsRoundsOrIsCorruption(t *testing.T) {
+	h := slotHarness(t, 4096, 8, testConfig(0))
+	h.submit(disklog.Hot, h.write(1, 1, 1))
+	h.submit(disklog.Hot, h.whole(2, 1, chunkData(2, 1)))
+	h.run()
+	h.checkpointRuns(nil, 0)
+	h.nameManifest()
+	if err := h.log.FreeSlot(h.geo.SlotLBA(2, 0), &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	h.submit(disklog.Hot, h.write(3, 1, 3))
+	h.run()
+	for i := range uint32(40) {
+		h.submit(disklog.Cold, h.write(7+i, 1, 7))
+		h.run()
+	}
+	if hd := h.segmentHeader(2); hd.Stream != disklog.Cold {
+		t.Fatalf("segment 2 was not opened again: %+v", hd)
+	}
+	acked := h.log.DurableLSN()
+	h.disk.FlipBit(h.geo.LBA(2, 0), 24, 0x10)
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err == nil && res.durable < acked {
+		t.Fatalf("opened at LSN %d of %d acknowledged, reporting LSN %d dropped under no header", res.durable, acked, res.headerless)
+	}
+}
+
+// A plain power cut in that state, landing the record that opens the segment and not its header, loses
+// nothing acknowledged: the log opens, again and again, reading that one segment in full, once.
+func TestAListedSlotSegmentOpenedByARoundInFlightOpens(t *testing.T) {
+	h := slotHarness(t, 4096, 8, testConfig(0))
+	h.submit(disklog.Hot, h.write(1, 1, 1))
+	h.submit(disklog.Hot, h.whole(2, 1, chunkData(2, 1)))
+	h.run()
+	h.checkpointRuns(nil, 0)
+	h.nameManifest()
+	if err := h.log.FreeSlot(h.geo.SlotLBA(2, 0), &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	h.submit(disklog.Hot, h.write(3, 1, 3))
+	h.run()
+	acked := h.log.DurableLSN()
+	h.reopenSlotSegment()
+	h.crashLanding(h.geo.LBA(2, 1), h.geo.LBA(2, 2))
+	for i, want := range []uint64{2 + 4095, 2} {
+		res := h.recover(disklog.ModeOpen)
+		if res.err != nil || res.durable != acked {
+			t.Fatalf("recovery %d: LSN %d, %v; want LSN %d, the last acknowledged", i, res.durable, res.err, acked)
+		}
+		if n := h.readsIn(res.trace, 2); n != want {
+			t.Fatalf("recovery %d read %d blocks of segment 2, want %d", i, n, want)
+		}
+	}
+}
+
+// A drive that drops the write of a reopened segment's header leaves the header of its earlier use
+// over the acknowledged rounds written since: they are corruption, not one round in flight.
+func TestRoundsUnderAnEarlierUsesHeaderAreCorruption(t *testing.T) {
+	h, n := freedSegment(t, true)
+	old, seq := h.block0(1), h.segmentSeq(1)
+	h.drive(n, func() bool { return h.segmentSeq(1) != seq })
+	for i := range uint32(3) {
+		h.submit(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(9000+i)))
+		h.run()
+	}
+	h.disk.Put(h.geo.LBA(1, 0), old)
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err == nil {
+		t.Fatalf("opened at LSN %d with no error, reporting LSN %d dropped under no header", res.durable, res.headerless)
+	}
+}
