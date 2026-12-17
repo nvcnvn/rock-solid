@@ -1,7 +1,7 @@
 #!/bin/bash
 # Writes the paths that start each path-triggered check: every directory its Go code compiles from
 # (go list -deps, as built on the hosted runners' linux/amd64), go.mod, go.sum and the check's own files;
-# for conform, each trace spec and the modules its model names (scripts/models.sh deps).
+# for conform, what decides whether it runs (gate-changes.sh), each trace spec and the modules its model names (scripts/models.sh deps).
 # Conform's go to scripts/conform-paths, which the gate and scripts/gate-branch.sh read; the posix,
 # maelstrom and getting-started workflows' to every paths list of their triggers. --check, which lint
 # runs, fails when a file differs from what it would write, so a new import cannot drop out of a check.
@@ -23,7 +23,7 @@ paths() {
 		pkgs=(-test ./internal/chunkstore ./internal/raftshard ./internal/lease ./tools/tracedata ./tools/votersdata ./tools/leasedata)
 		specs=$(scripts/models.sh deps epoch/trace_epoch.cfg epoch/trace_lease.cfg voters/trace_voters.cfg) || exit 1
 		own=($(grep -v '\.cfg$' <<<"$specs" | LC_ALL=C sort -u) 'models/epoch/trace_epoch.*' 'models/epoch/trace_lease.*' 'models/voters/trace_voters.*'
-			scripts/conform.sh .github/workflows/conform.yml .github/workflows/gate.yml) ;;
+			scripts/conform.sh scripts/gate-changes.sh .github/workflows/conform.yml .github/workflows/gate.yml) ;;
 	maelstrom) pkgs=(./tools/maelstrom) own=(scripts/maelstrom.sh .github/workflows/maelstrom.yml) ;;
 	posix) pkgs=(-test ./cmd/rock-solid ./internal/frontend/fuse) own=(scripts/fuse-review.sh 'scripts/posix*' .github/workflows/posix.yml) ;;
 	getting-started) pkgs=(./cmd/rock-solid) own=(docs/operator/getting-started.md scripts/getting-started.sh .github/workflows/getting-started.yml) ;;

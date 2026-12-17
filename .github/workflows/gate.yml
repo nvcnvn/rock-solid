@@ -180,48 +180,19 @@ jobs:
       tests: ${{ steps.seeds.outputs.tests }}
       seeds: ${{ steps.seeds.outputs.jobs }}
     steps:
-      # A gate comes before the seed sweep: end a sweep run not yet down to its record job, which records
-      # its range incomplete, as an agent's try run does (tryrun.sh). The sweep starts none while a gate runs.
-      - if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          for id in $(gh run list --workflow sweep.yml --limit 50 --json databaseId,status \
-            -q '.[] | select(.status != "completed") | .databaseId'); do
-            [ "$(gh run view "$id" --json jobs -q '.jobs == [] or any(.jobs[]; .status != "completed" and .name != "record")')" = false ] ||
-              { gh run cancel "$id" && echo "cancelled sweep run $id: a gate comes first"; } || true
-          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # conform runs when the change touches a path in scripts/conform-paths, as in scripts/gate-branch.sh.
-      # test and seeds run unless every changed path is a document, a spec or a model table, which no Go
-      # test reads but TestRuleReasonsResolve, run by lint when the design changes.
+      # The sweep starts none while a gate runs.
+      - if: github.event_name != 'pull_request'
+        run: scripts/gate-changes.sh --end-sweep
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
       - id: conform
+        run: scripts/gate-changes.sh "$RUNNER_TEMP" $BASE >>"$GITHUB_OUTPUT"
         env:
           BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
-        run: |
-          base=$BASE
-          git cat-file -e "$base^{commit}" 2>/dev/null || base=$(git merge-base origin/main HEAD)
-          [ "$base" != "$(git rev-parse HEAD)" ] || base=HEAD^
-          changed=$(git -c core.quotepath=off diff --no-renames --name-only "$base" HEAD)
-          echo "$changed" >"$RUNNER_TEMP/changed"
-          git diff -U0 "$base" HEAD -- scripts/seeds.sh >"$RUNNER_TEMP/seeds.diff"
-          code=false
-          while read -r f; do
-            case $f in
-            docs/* | *.md | models/*.tla | models/*.cfg | scripts/model-times.tsv | scripts/model-rules.tsv) ;;
-            *) code=true ;;
-            esac
-          done <<<"$changed"
-          echo "code=$code" >>"$GITHUB_OUTPUT"
-          while read -r g; do
-            while read -r f; do
-              [[ -n $f && $f == $g ]] && echo conform=true >>"$GITHUB_OUTPUT" && exit 0
-            done <<<"$changed"
-          done <scripts/conform-paths
-          echo conform=false >>"$GITHUB_OUTPUT"
       - id: earlier
         env:
           GH_TOKEN: ${{ github.token }}
@@ -244,17 +215,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           MAC_RUNNERS: ${{ vars.MAC_RUNNERS }}
           CONFORM: ${{ steps.conform.outputs.conform }}
-          CHANGED_FILE: ${{ runner.temp }}/changed
-          SEEDS_DIFF: ${{ runner.temp }}/seeds.diff
-        # The sweep's ledger holds the regression range each test runs, the last main passed; with none, range 0. The
-        # newest gate's seed-times artifact holds each test's seconds as the last passing gate that ran it measured them.
-        run: |
-          tests=$(scripts/gate-plan.sh --tests)
-          echo "tests=$tests" >>"$GITHUB_OUTPUT"
-          if git fetch -q origin sweep-ledger; then git show FETCH_HEAD:ledger.tsv >"$RUNNER_TEMP/ledger.tsv"; else : >"$RUNNER_TEMP/ledger.tsv"; fi
-          scripts/gate-plan.sh --measured >"$RUNNER_TEMP/seed-times.tsv" || : >"$RUNNER_TEMP/seed-times.tsv"
-          jobs=$(TESTS=$tests LEDGER=$RUNNER_TEMP/ledger.tsv SEED_TIMES=$RUNNER_TEMP/seed-times.tsv scripts/gate-plan.sh --seeds)
-          echo "jobs=$jobs" >>"$GITHUB_OUTPUT"
+        run: scripts/gate-changes.sh --jobs "$RUNNER_TEMP" >>"$GITHUB_OUTPUT"
 
   # Waits while an earlier gate run checks a model configuration this one has at the same cache key
   # (scripts/gate-plan.sh --wait), so the plan finds its pass cached rather than check it again. Hosted,
@@ -334,14 +295,7 @@ jobs:
       # The passes found before a failure, a timeout or the run's cancel are saved too: their keys hold all
       # their inputs, and the gate run after a fix finds them cached.
       - if: always()
-        run: |
-          grep -E '^(ok|FAIL) ' models.log >>"$GITHUB_STEP_SUMMARY" || true
-          i=0
-          for c in $CONFIGS; do
-            mkdir -p pass/$i
-            grep "^ok   $c: " models.log >pass/$i/result || rm -r pass/$i
-            i=$((i + 1))
-          done
+        run: scripts/model-passes.sh models.log $CONFIGS
         env:
           CONFIGS: ${{ matrix.configs }}
       # One save per configuration a job may hold, the plan's 16.
@@ -395,9 +349,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - if: needs.seeds.result != 'skipped'
-        continue-on-error: true
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: measured
@@ -426,17 +378,18 @@ jobs:
           name: seed-times
           path: ${{ runner.temp }}/seed-times/seed-times.tsv
           if-no-files-found: error
-      # A job left out by a skipped one it needs reads as skipped, so lint must pass, and the model jobs
-      # unless the plan had none.
+      # A job left out by a skipped one it needs reads as skipped, so lint must pass, and each other
+      # job unless the plan had none of it.
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           LINT: ${{ needs.lint.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          TEST: ${{ needs.test.result }}
+          TESTS: ${{ needs.changes.outputs.tests }}
+          SEEDS: ${{ needs.seeds.result }}
+          UNITS: ${{ needs.changes.outputs.seeds }}
+          CONFORM: ${{ needs.conform.result }}
+          CONFORMS: ${{ needs.changes.outputs.conform }}
           MODELS: ${{ needs.models.result }}
           PLANNED: ${{ needs.plan.outputs.models }}
-        run: |
-          echo "$RESULTS"
-          for r in $RESULTS; do
-            [ "$r" = success ] || [ "$r" = skipped ] || exit 1
-          done
-          [ "$LINT" = success ] || { echo "lint: $LINT"; exit 1; }
-          [ "$MODELS" = success ] || [ "$PLANNED" = "[]" ] || { echo "models: $MODELS with jobs planned"; exit 1; }
+        run: scripts/gate-verdict.sh

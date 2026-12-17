@@ -193,7 +193,7 @@ reachplan "a file under docs/operator, which cmd/rock-solid's tests read" "cmd/r
 reachplan "cmd/rock-solid's testdata, which internal/node's tests read" "cmd/rock-solid internal/node" cmd/rock-solid/testdata/operator/x.json
 reachplan "a design page" "" docs/design/x.md
 reachplan "a root .md file, a script and a workflow" "" README.md scripts/lint.sh .github/workflows/sweep.yml
-for f in go.mod go.sum scripts/seeds.sh .github/workflows/gate.yml scripts/gate-plan.sh scripts/gate-test.sh; do
+for f in go.mod go.sum scripts/seeds.sh .github/workflows/gate.yml scripts/gate-plan.sh scripts/gate-changes.sh scripts/gate-test.sh; do
 	reachplan "$f changed" all "$f" internal/sim/toy/toy.go
 done
 reachplan "a .go file outside every package" all internal/nowhere/x.go

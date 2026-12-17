@@ -24,5 +24,6 @@ models/epoch/trace_epoch.*
 models/epoch/trace_lease.*
 models/voters/trace_voters.*
 scripts/conform.sh
+scripts/gate-changes.sh
 .github/workflows/conform.yml
 .github/workflows/gate.yml

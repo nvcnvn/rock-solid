@@ -41,12 +41,16 @@ out=$cache/gate/${ref//\//-}-$short
 wt=$cache/wt/$short-$$
 mkdir -p "$cache/gate-pass" "$cache/wt" "$cache/linux-gocache"
 git -C "$repo" worktree add -q --detach "$wt" "$tip"
-trap 'git -C "$repo" worktree remove --force "$wt"' EXIT
+facts=$(mktemp -d)
+trap 'rm -rf "$facts"; git -C "$repo" worktree remove --force "$wt"' EXIT
 cd "$wt"
 GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
 export GOTOOLCHAIN GOMEMLIMIT=4GiB WORKERS=4
 
-changed=$(git diff --name-only "$base" "$tip")
+# A commit from before the list has no conformance check.
+[ -e scripts/conform-paths ] || : >scripts/conform-paths
+kind=$("$repo/scripts/gate-changes.sh" "$facts" "$base")
+changed=$(cat "$facts/changed")
 grep -qE '^(go\.(mod|sum)$|third_party/raft/)' <<<"$changed" && full=1
 eval "$(grep -E '^(protocol|exclude)=' scripts/model-gate.sh)"
 
@@ -90,12 +94,6 @@ fi
 seeded=$(awk -v mod="$mod/" -v want="$(echo $pkgs)" '
 	BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) W[w[i]] = 1 }
 	/^internal\/[^ ]+ Test[^ ]+ [0-9]+$/ && (mod $1) in W { print $2 }' scripts/seeds.sh | paste -s -d ' ' -)
-conform=
-while read -r g; do
-	while read -r f; do
-		[[ -n $f && $f == $g ]] && conform=1
-	done <<<"$changed"
-done < <(cat scripts/conform-paths 2>/dev/null)
 
 steps=()
 skips=()
@@ -123,7 +121,7 @@ docker run --rm --name rs-gate-$short-$$ --cpus 4 --memory 6g --security-opt sec
 -v $cache/linux-gocache:/gocache -e GOFLAGS='-mod=mod -buildvcs=false' -e GOCACHE=/gocache golang:${GOTOOLCHAIN#go} \
 scripts/gate-test.sh $(paste -s -d ' ' - <<<"$linux")")
 fi
-[ -z "$conform" ] || steps+=("conform|scripts/conform.sh")
+! grep -qx conform=true <<<"$kind" || steps+=("conform|scripts/conform.sh")
 steps+=("lint|MODEL_GATE_BASE=$base scripts/lint.sh --full")
 
 if [ -n "$plan" ]; then
