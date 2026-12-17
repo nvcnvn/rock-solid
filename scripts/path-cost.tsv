@@ -1,0 +1,17 @@
+# The steps of each models/*/pathcost-*.cfg's shortest behavior and how many of them write durable state, as
+# scripts/pathcost.sh --check compares them; scripts/fault-cost.sh's head has the rule for a change that adds one.
+path	steps	durable_steps
+compare/pathcost-check	11	1
+compare/pathcost-flip	13	2
+epoch/pathcost-down	4	2
+epoch/pathcost-write	6	3
+purge/pathcost-unlink	7	4
+purge/pathcost-unlink-crash	9	4
+recall/pathcost-failover	8	1
+recall/pathcost-open	5	0
+sessions/pathcost-takeover	9	3
+sessions/pathcost-write	5	2
+voldel/pathcost-delete	8	5
+voldel/pathcost-delete-crash	10	5
+voters/pathcost-swap	16	9
+voters/pathcost-swap-crash	19	11

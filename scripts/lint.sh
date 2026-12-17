@@ -3,7 +3,7 @@
 # analyzer (which also refuses a plant set outside a test), staticcheck, actionlint, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
 # plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts, the sweep's scripts, the daily tools (scripts/dev) and the SQLite helper, the ops test that reads the design, the operator pages' tests,
-# internal/ops's golden tests, the schedules' floors (scripts/test-health.tsv) and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
+# internal/ops's golden tests, the path costs of the models it touches (pathcost.sh), the schedules' floors (scripts/test-health.tsv) and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
 # since origin/main touches what they read; --full, which the gate runs, runs them all.
 #   scripts/lint.sh [--full]
 set -euo pipefail
@@ -66,6 +66,21 @@ script_test workflow-scripts-test.sh 'scripts/workflow-s*' scripts/gate-changes.
 script_test conform-test.sh 'scripts/conform*'
 script_test sweep-test.sh 'scripts/sweep-*' scripts/retriage.sh scripts/test-health.sh 'tools/sweep/*'
 script_test seeds-full-due-test.sh 'scripts/seeds-full-due*' scripts/seeds.sh scripts/seeds-fresh.sh scripts/sweep-follow.sh scripts/sweep-part.sh .github/workflows/seeds-main.yml 'tools/sweep/*'
+# Each happy-path configuration has its row in scripts/path-cost.tsv, and a model the change touches costs what its rows say.
+diff <(ls models/*/pathcost-*.cfg | sed 's|^models/||; s|\.cfg$||' | LC_ALL=C sort) <(grep -v -e '^#' -e '^path' scripts/path-cost.tsv | cut -f1 | LC_ALL=C sort) >&2 ||
+	{ echo "scripts/path-cost.tsv's rows are not the models' pathcost-*.cfg: scripts/pathcost.sh --check --update <model>" >&2; exit 1; }
+costed=()
+for m in $(ls models/*/pathcost-*.cfg | cut -d/ -f2 | sort -u); do
+	if [ -n "$base" ] && touches "models/$m/$m*.tla" "models/$m/pathcost-*" scripts/pathcost.sh; then costed+=("$m"); fi
+done
+if [ ${#costed[@]} -gt 0 ]; then
+	if java -version >/dev/null 2>&1; then
+		scripts/pathcost.sh --check "${costed[@]}"
+	else
+		[ -z "${CI:-}" ] || { echo "lint: no java to check the path costs of ${costed[*]}" >&2; exit 1; }
+		echo "lint: no java here, so the path costs of ${costed[*]} were not checked" >&2
+	fi
+fi
 # go_tests PKG TEST...: runs the named tests of PKG, failing unless each of them ran and passed.
 go_tests() {
 	local pkg=$1 out t
