@@ -897,12 +897,14 @@ func decodeCtl(kvs []KV) (ctlState, error) {
 			bad = len(name) != 0 || d.bad || len(d.b) != 0 || f == 0 || f > math.MaxUint32 || !bytes.Equal(binary.AppendUvarint(nil, f), v)
 			s.format = uint32(f)
 		case CtlAudit:
-			bad = len(name) != 8
-			if seq := bigEndian.Uint64(name); !bad && s.auditHi == 0 {
-				s.auditLo, s.auditHi = seq, seq+1
-			} else if !bad {
-				s.auditHi = seq + 1
+			if len(name) != 8 {
+				return s, ErrMalformed
 			}
+			seq := bigEndian.Uint64(name)
+			if s.auditHi == 0 {
+				s.auditLo = seq
+			}
+			s.auditHi = seq + 1
 		case CtlExport:
 			var err error
 			s.export, err = decodeExport(v)
@@ -912,7 +914,9 @@ func decodeCtl(kvs []KV) (ctlState, error) {
 			s.voterSets, err = decodeVoterSets(v)
 			bad = len(name) != 0 || err != nil
 		case CtlNode:
-			bad = len(name) != 4 || len(v) != 1 || v[0] != 1
+			if len(name) != 4 || len(v) != 1 || v[0] != 1 {
+				return s, ErrMalformed
+			}
 			s.out = append(s.out, bigEndian.Uint32(name))
 		case CtlDeleting:
 			e, err := decodeDeleting(name, v)
