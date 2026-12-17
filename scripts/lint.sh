@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the model gate, the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
-# analyzer (which also refuses a plant set outside a test), staticcheck, known vulnerabilities and dependency licenses,
+# analyzer (which also refuses a plant set outside a test), staticcheck, actionlint, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
 # plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts and the SQLite helper, the ops test that reads the design, the operator pages' tests,
 # internal/ops's golden tests and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
@@ -96,6 +96,7 @@ export GOTOOLCHAIN
 
 STATICCHECK=honnef.co/go/tools/cmd/staticcheck@v0.8.2
 GOVULNCHECK=golang.org/x/vuln/cmd/govulncheck@v1.9.0
+ACTIONLINT=github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 GO_LICENSES=github.com/google/go-licenses/v2@v2.0.1
 ALLOWED_LICENSES=Apache-2.0,MIT,BSD-2-Clause,BSD-3-Clause,ISC,Zlib,CC0-1.0,Unicode-3.0
 
@@ -138,6 +139,10 @@ tool() {
 staticcheck=$(tool "$STATICCHECK")
 govulncheck=$(tool "$GOVULNCHECK")
 go_licenses=$(tool "$GO_LICENSES")
+actionlint=$(tool "$ACTIONLINT")
+
+# It runs shellcheck on the steps too where that is installed; its notes below a warning ask to quote lists split on purpose.
+SHELLCHECK_OPTS="-S warning" "$actionlint"
 
 "$staticcheck" ./...
 status=0
