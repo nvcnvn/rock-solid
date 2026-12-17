@@ -64,7 +64,7 @@ done
 for c in "pager1.test:pager1-28.*" "exists.test:exists-wal-*" "superlock.test:superlock-5.1.*"; do
 	expected+=("sqlite2:$c WAL across nodes, which works from one node at a time only (What is not free)")
 done
-expected+=("sqlite2:multiplex2.test:multiplex-1.1.4 #128: a lock on the multiplex VFS's first file leaves the other node's pages of its other chunk files stale")
+expected+=("sqlite2:multiplex2.test:multiplex-1.1.4 may pass, a race: a lock on the multiplex VFS's first file leaves the other node's pages of its other chunk files stale for up to the attribute timeout (#128)")
 expected+=("sqlite:backup_ioerr.test:job runs past the hour each test file gets (1,515 s on the box's ext4)")
 
 # mount-helper is the `mount` xfstests calls (put first in its PATH): a fuse.rock-solid mount of
