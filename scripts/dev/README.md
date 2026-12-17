@@ -5,7 +5,7 @@ what it does and how to run it; run them from your own worktree, whose committed
 
 | Script | What for |
 | --- | --- |
-| `lane.py` | the table of the work under way: each lane's stage, last sign of life, gate and next step |
+| `lane.py` | the table of the work under way: each lane's stage, last sign of life, gate and next step; sends a reviewed branch to the gate |
 | `pregate.sh` (`pregate-run.sh`) | what the gate will check of a change, once before review and after each fix round |
 | `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
@@ -31,7 +31,13 @@ names the lanes that share one. A lane reads as landed when `origin/main` holds 
 scripts/dev/lane.py                                            # the table
 scripts/dev/lane.py set bug12 stage=review next="second check" # adds or changes a line; gate=bug12 for a gate pushed by hand
 scripts/dev/lane.py free                                       # open checklist items no lane works on
+scripts/dev/lane.py ship bug12 --reviewed 4f2a91c              # to the gate, once its review is done
 ```
+
+`ship` takes the branch only at the commit that was reviewed, named by its id, or at a rebase of it that changed nothing, and not with
+commits of another lane that has not shipped. It rebases onto the gate in flight, or main, runs the private check and lint, pushes
+`gate/bug12` (`gate/bug12-2` on a second try: it never force-pushes or deletes a branch) and starts `land-after.sh`, whose log is
+`runs/land-bug12.log`. Where it stops, it says what to do; after one that was cut short, run the same again.
 
 ## Hosts and the key
 

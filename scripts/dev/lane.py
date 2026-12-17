@@ -7,6 +7,12 @@
                                 stage=landed only when origin/main holds the branch or its gate; --by-hand says it landed in another
                                 form, and the table shows that somebody said so
   lane.py free                  open checklist items, and which of them name a path a lane works on
+  lane.py ship LANE --reviewed COMMIT [--on main|GATE]
+                                sends a reviewed branch to the gate: a clean tree, rebased if need be onto the gate in flight (or onto GATE, or
+                                main), no private value, lint, pushed as gate/<lane>, its lander started. It stops at the first that fails; run again
+                                after it was cut short, it finishes. COMMIT is a commit's id, of 7 digits or more. Refused unless the tip is COMMIT
+                                or differs from it by a rebase alone (an empty range-diff), or when it holds commits of a lane that has not shipped
+  lane.py lander LANE           starts the lander of the lane's gate again, after one that died
 Typed: the stage, the next step, the note. Read: the worktree, the tip and the last sign of life (git, wt-guard's claims, the owning
 agents' transcripts, a process that runs in the worktree), the gate's state (the file of runs ghrun.sh's waiters share) and whether it
 landed (origin/main as last fetched). The paths a lane plans to touch are lanes/<branch>.txt in the state folder, one a line, with `note: <other
@@ -231,6 +237,205 @@ def free():
                     print(f"{'BUSY ' + ','.join(sorted(hit)) if hit else 'free':40.40} {os.path.basename(f)[:-3]:26.26} {m[1][:60]:60} {' '.join(sorted(named))}")
 
 
+# ---------------------------------------------------------------- ship
+
+def stop(text):
+    sys.exit(f"lane: stopped: {text}")
+
+
+def must(*a, **k):
+    """must returns git's output, and stops when git fails."""
+    rc, out = run("git", *a, **k)
+    return stop(f"git {a[0]} failed: {out}") if rc else out
+
+
+def same(reviewed, tip, onto):
+    """same returns nothing when tip is reviewed or a rebase of it that changed no commit, else how the two differ. onto is what tip goes
+    on; a reviewed commit that onto holds already, as it landed meanwhile, may be gone."""
+    if reviewed == tip:
+        return ""
+    merges = must("rev-list", "--merges", tip, reviewed, f"^{onto}")
+    if merges:
+        return f"a merge, which a range-diff leaves out: {merges[:9]}"
+    diff = must("range-diff", "--no-color", "--abbrev=40", f"{onto}..{reviewed}", f"{onto}..{tip}", timeout=300)
+    held = {l[2:] for l in must("cherry", onto, reviewed).splitlines() if l[0] == "-"}
+    odd = []
+    for l in diff.splitlines():
+        m = re.match(r" *(?:\d+|-): +(\S+) ([=!<>]) ", l)
+        if m and not (m[2] == "=" or m[2] == "<" and m[1] in held):
+            odd.append(re.sub(r"\b([0-9a-f]{9})[0-9a-f]{31}\b", r"\1", l))
+
+    def files(rev):
+        return {f: kind for kind, _, f in (e.partition("\t") for e in must("ls-tree", "-rz", rev).split("\0"))}
+    # A range-diff says only that a binary file differs, not how, and of a new file it shows the text, not that it became a link or a program.
+    stat = [l.strip("\n").split("\t", 2) for l in must("log", "--format=", "--numstat", "--no-renames", "-z", f"{onto}..{tip}").split("\0")]
+    new = must("diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", f"{onto}...{tip}").split("\0")
+    was, now = files(reviewed), files(tip)
+    odd += [f"file {f}" for f in sorted({l[2] for l in stat if l[:2] == ["-", "-"]} | set(new)) if was.get(f) != now.get(f)]
+    return "\n".join(odd)
+
+
+def ancestor(a, b):
+    return run("git", "merge-base", "--is-ancestor", a, b)[0] == 0
+
+
+def in_flight(lanes, runs):
+    """in_flight returns the gates that may still land, {name: commit}: the table's, and any gate/ branch with a gate run under way, less
+    those on a gate that failed."""
+    last = {r["head_branch"][5:]: r for r in sorted(runs, key=lambda r: r["id"])
+            if r["path"].endswith("/gate.yml") and (r.get("head_branch") or "").startswith("gate/")}
+    names = {l["gate"] for l in lanes.values() if l["stage"] == "gate" and l.get("gate")}
+    states = {n: gate(n, runs) for n in names | {n for n, r in last.items() if r["status"] != "completed"}}
+    good = {n: sha for n, (sha, state) in states.items() if sha and state != "landed" and not state.startswith("FAILED")}
+    failed = {sha for sha, state in states.values() if state.startswith("FAILED")} | \
+             {r["head_sha"] for r in last.values() if r["status"] == "completed" and r["conclusion"] != "success"}
+    failed = [f for f in failed - set(good.values()) if not on_main(f)]
+    return {n: sha for n, sha in good.items() if not any(ancestor(f, sha) for f in failed)}
+
+
+def made_on(branch, sha):
+    """made_on says whether a commit, rather than a checkout or a reset, put the branch at sha."""
+    return any(re.match(rf"{sha} (commit|cherry-pick|am|revert|rebase)\b", l)
+               for l in git("reflog", "show", "--format=%H %gs", f"refs/heads/{branch}", "--").splitlines())
+
+
+def beneath(lanes, name, tip, base):
+    """beneath returns the lanes not ended whose commits the tip holds and base does not: their review is not this lane's. Where two branches
+    part, the commits below are the one's that made the last of them, so a lane stacked on this one is not beneath it."""
+    mine = lanes[name]["branch"]
+    for n, l in lanes.items():
+        part = git("merge-base", tip, f"refs/heads/{l['branch']}") if l["stage"] not in ENDED and l["branch"] != mine else ""
+        if part and "+" in {c[0] for c in must("cherry", base, part).splitlines()} and (made_on(l["branch"], part) or not made_on(mine, part)):
+            yield n
+
+
+def base_of(name, l, on):
+    """base_of returns the name and commit of what the lane goes on: what --on names, else the newest gate in flight, else main."""
+    if on == "main":
+        return "main", must("rev-parse", "origin/main")
+    if on:
+        on = on.removeprefix("gate/")
+        return f"gate/{on}", git("rev-parse", "-q", "--verify", f"refs/remotes/origin/gate/{on}") or stop(f"origin has no gate/{on}")
+    runs = runs_file()
+    if runs is None:
+        stop("GitHub does not say which gates are in flight: try again later, or name one with --on GATE or --on main")
+    gates = in_flight(read()["lanes"], runs)
+    if l.get("gate") in gates:
+        stop(f"gate/{l['gate']} of this lane may still land: wait for it, or cancel its run (scripts/dev/cancel.sh), then: lane.py set {name} gate=")
+    top = {sha: n for n, sha in gates.items()
+           if not any(sha != o and ancestor(sha, o) for o in gates.values())}
+    if len(top) > 1:
+        stop(f"{' and '.join('gate/' + n for n in sorted(top.values()))} are in flight, neither on the other: name the one to go on with --on")
+    return next(((f"gate/{n}", sha) for sha, n in top.items()), ("main", must("rev-parse", "origin/main")))
+
+
+def landers(name, procs):
+    """landers returns the processes that wait to land gate/<name>: land-after.sh, by its older name too, or land.sh by hand (its --check lands nothing)."""
+    return [p for p, (_, _, cmd) in procs.items()
+            if re.search(rf"(?:land-after|coord-landafter3|land)\.sh (?:gate/)?{re.escape(name)}(?: |$)", cmd)]
+
+
+def lander(name):
+    """lander runs land-after.sh for the lane's gate in a session of its own, so it outlives the caller's."""
+    l = read()["lanes"].get(name, {})
+    if not l.get("gate") or not l.get("base"):
+        stop(f"{name} has no gate that ship pushed")
+    if landers(l["gate"], processes()):
+        stop(f"gate/{l['gate']} has a lander already")
+    path = f"{STATE}/runs/land-{l['gate']}.log"
+    with open(path, "a") as f:
+        p = subprocess.Popen([f"{DEV}/land-after.sh", l["gate"], "x", l["base"]], cwd=MAIN, stdin=subprocess.DEVNULL, stdout=f, stderr=f,
+                             start_new_session=True)
+    time.sleep(2)
+    if p.poll():
+        stop(f"the lander of gate/{l['gate']} ended at once, see {path}; then: lane.py lander {name}")
+    log(f"{name}: lander of gate/{l['gate']} started")
+    print(f"lane: the lander runs; its log is {path}")
+
+
+def ship(name, reviewed, on):
+    l = read()["lanes"].get(name) or stop(f"no lane {name}: lane.py set {name} stage=review")
+    if not os.access(ENV["hosts"], os.R_OK):
+        stop(f"no private file {ENV['hosts']}, without which the private check looks for keys and tokens alone: scripts/dev/README.md has its format")
+    path = worktrees().get(l["branch"]) or stop(f"branch {l['branch']} is not checked out in any worktree")
+    lock = open(f"{STATE}/runs/ship.lock", "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        stop("another ship is under way, and neither would see the other's gate")
+
+    def clean():
+        if out := must("status", "--porcelain", cwd=path):
+            stop(f"{path} has uncommitted or untracked files: commit or remove them\n{out}")
+        if git("symbolic-ref", "-q", "--short", "HEAD", cwd=path) != l["branch"]:
+            stop(f"{path} is no longer on {l['branch']}")
+        return must("rev-parse", "HEAD", cwd=path)
+    tip = clean()
+    full = git("rev-parse", "-q", "--verify", f"{reviewed}^{{commit}}")
+    # A name is whatever it points at now, the tip most of all.
+    if not re.fullmatch("[0-9a-f]{7,40}", reviewed) or full and not full.startswith(reviewed):
+        stop(f"--reviewed takes the id of the commit that was reviewed, 7 digits or more, not the name {reviewed}")
+    if not full:
+        stop(f"there is no commit {reviewed}")
+    must("fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/gate/*:refs/remotes/origin/gate/*", timeout=180)
+
+    def check(tip, base, before=None):
+        odd = same(full, tip, base)
+        if odd:
+            if before:
+                must("reset", "-q", "--hard", before, cwd=path)
+            stop(f"{l['branch']} at {tip[:9]} is not what was reviewed at {full[:9]}:\n{odd}\n" +
+                 (f"That is what the rebase onto {base[:9]} made of it, and the branch is back where it was: rebase it by hand, and have it reviewed"
+                  if before else f"Have the difference reviewed, then ship it --reviewed {tip[:9]}"))
+    # The table's line comes before the push, so a ship that was cut short has left its gate there.
+    sha, state = gate(l["gate"], runs_file()) if l.get("gate") and l.get("base") else ("", "")
+    if sha == tip and state != "landed" and not state.startswith("FAILED"):
+        if landers(l["gate"], processes()):
+            stop(f"gate/{l['gate']} of this lane may still land, and has its lander")
+        check(tip, l["base"])
+        print(f"lane: gate/{l['gate']} holds {tip[:9]} already, and nothing waits to land it")
+        change(name, {"stage": "gate", "next": "lands by itself"})
+        return lander(name)
+    under, base = base_of(name, l, on)
+    check(tip, base)
+    below = list(beneath(read()["lanes"], name, tip, base))
+    if below:
+        stop(f"{l['branch']} holds commits of {' and '.join(below)}, not shipped yet, which its review did not read: ship that first, or rebase without them")
+    if not ancestor(base, tip):
+        print(f"lane: rebasing {l['branch']} onto {under} ({base[:9]})", flush=True)
+        rc, out = run("git", "rebase", "-q", base, cwd=path, timeout=600)
+        if rc:
+            run("git", "rebase", "--abort", cwd=path)
+            stop(f"{l['branch']} does not rebase onto {under} ({base[:9]}): rebase it by hand, have what changed reviewed, and ship that\n{out}")
+        before, tip = tip, clean()
+        check(tip, base, before)
+    if ancestor(tip, base):
+        stop(f"{under} holds all of {l['branch']} already")
+    res = [f"{HOME}/.claude/bin/res", "run", "--cpu", "2", "--mem", "4", "--minutes", "5", "--name", f"rock-solid {name}: lint", "--"]
+    for what, cmd in ("the private check", [f"{DEV}/../private-check.sh"]), ("lint", res + ["scripts/lint.sh"]):
+        print(f"lane: {what}", flush=True)
+        if subprocess.run(cmd, cwd=path, stdin=subprocess.DEVNULL).returncode:
+            stop(f"{what} failed, see above: fix it, have the fix reviewed, and ship the new tip")
+    if clean() != tip:
+        stop(f"{l['branch']} moved meanwhile: ship again")
+    taken = {r.split("refs/heads/gate/")[1] for r in must("ls-remote", "origin", "refs/heads/gate/*").splitlines()}
+    to = next(n for n in [name] + [f"{name}-{i}" for i in range(2, 1000)] if n not in taken)
+    change(name, {"stage": "gate", "gate": to, "base": base, "next": "lands by itself"})
+    rc, out = run("git", "push", "-q", "origin", f"{tip}:refs/heads/gate/{to}", timeout=300)
+    if rc:  # the server may have taken it all the same
+        asked, there = run("git", "ls-remote", "origin", f"refs/heads/gate/{to}")
+        if asked:
+            stop(f"the push of gate/{to} failed, and origin does not say whether it has it: run the same again\n{out}")
+        if not there.startswith(tip):
+            with table() as t:
+                t["lanes"][name] = l
+            stop(f"the push of gate/{to} failed: {out}")
+    must("update-ref", f"refs/remotes/origin/gate/{to}", tip)
+    log(f"{name}: shipped {tip[:9]} as gate/{to} on {under} {base[:9]}, reviewed at {full[:9]}")
+    print(f"lane: pushed gate/{to} at {tip[:9]} on {under}:\n{git('log', '--format=%h %s', f'{base}..{tip}')}", flush=True)
+    lander(name)
+
+
 # ---------------------------------------------------------------- the commands
 
 def show(everything):
@@ -264,6 +469,8 @@ def change(name, pairs):
             if k == "stage" and l["stage"] != v:
                 l["since"] = time.time()
                 l.pop("by_hand", None)
+            if k == "gate":
+                l.pop("base", None)  # of the gate before, which ship chose
             l[k] = v
             if not v:
                 l.pop(k)
@@ -297,6 +504,10 @@ def main(a):
         free()
     elif a[0] == "set" and len(a) > 2:
         set_(a[1], a[2:])
+    elif a[0] == "ship" and len(a) in (4, 6) and a[2] == "--reviewed" and a[4:5] in ([], ["--on"]):
+        ship(a[1], a[3], (a[5:] or [None])[0])
+    elif a[0] == "lander" and len(a) == 2:
+        lander(a[1])
     else:
         sys.exit(__doc__)
 
