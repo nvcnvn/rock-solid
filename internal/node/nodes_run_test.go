@@ -825,11 +825,10 @@ func (r *nodesRun) checkReplicas() {
 	}
 }
 
-// heldDown reports whether det holds disk id down past the run's checks by design: flap damping for flap_window, or,
-// for a disk an earlier leader had down whose heartbeats this leader hears normal, the slow_disk_window they count down.
+// heldDown reports whether det holds disk id down past the run's checks by design: flap damping for flap_window, or its flickers until an operator takes it back.
 func heldDown(det *chunkstore.Detector, id uint32) bool {
 	st, down := det.Down(id)
-	return down && (st.Damped || st.Inherited && st.Normal)
+	return down && (st.Damped || st.Out)
 }
 
 // runNodes runs the nodes run at seed with plants p.

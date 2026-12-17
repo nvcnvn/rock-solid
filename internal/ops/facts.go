@@ -652,8 +652,8 @@ type LeaderDisk struct {
 	StallAgeUs core.Tick `json:"stall_age_us,omitempty"`
 	StallIOUs  core.Tick `json:"stall_io_us,omitempty"`
 	// Cause, Damped, Normal and NormalAgeUs say why a down disk is held down and what its rejoin waits on:
-	// "failed" (a stall again or past node_down_after, a failed log or fail-slow), "stalled" (a first short stall within flap_window), "full" (its heartbeats say its log is full), "silent" (no heartbeat or probe answer) or "inherited"
-	// (down before this leader took over, held as failed), whether flap damping holds it, and how long its heartbeats have been normal, which the waits count from.
+	// "failed" (a stall again, past node_down_after or marked by an earlier leader, a failed log or fail-slow), "stalled" (a first short stall within flap_window), "full" (its heartbeats say its log is full) or "silent" (no heartbeat or probe answer),
+	// whether flap damping holds it, and how long its heartbeats have been normal, which the waits count from.
 	Cause       string    `json:"cause,omitempty" name:"no"`
 	Damped      bool      `json:"damped,omitempty"`
 	Normal      bool      `json:"normal,omitempty"`

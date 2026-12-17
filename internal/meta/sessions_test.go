@@ -226,50 +226,6 @@ func TestAFenceWaitsForTheTableThatMarksTheDisksLastPG(t *testing.T) {
 	}
 }
 
-// A detector restarted while a disk's down record is held for its last PG starts the disk down,
-// so no later table marks the dead disk up again in a PG an earlier table marked it down in.
-func TestADetectorRestartMidSequenceKeepsAHeldDiskDown(t *testing.T) {
-	r := newCtlRun(t)
-	in := &ControlInputs{Disks: disks(0, 1, 2, 3)}
-	for id := range core.PoolID(3) {
-		if err := r.ctl.SetPool(id+1, spec(3, 1<<13), in.Disks); err != nil {
-			t.Fatal(err)
-		}
-		r.step(in)
-	}
-	live := func() (n int) {
-		for _, pt := range r.ctl.Table().Pools {
-			for _, e := range pt.PGs {
-				if slices.ContainsFunc(e.Members, func(m chunkstore.Member) bool { return m.Disk == 1 && m.Mark != chunkstore.MarkDown }) {
-					n++
-				}
-			}
-		}
-		return n
-	}
-	r.fail(1)
-	if !r.settle(in) {
-		t.Fatal("no table after disk 1 failed")
-	}
-	if !r.disk(1).Up || live() == 0 {
-		t.Fatalf("the first table was not cut: disk 1 up %v, live in %d PGs", r.disk(1).Up, live())
-	}
-	r.ctl.det = nil
-	for prev := live(); prev > 0; {
-		if !r.settle(in) {
-			t.Fatalf("stopped with disk 1 live in %d PGs", prev)
-		}
-		if n := live(); n > prev {
-			t.Fatalf("after the restart disk 1 went from live in %d PGs to %d", prev, n)
-		} else {
-			prev = n
-		}
-	}
-	if r.disk(1).Up {
-		t.Fatal("disk 1 still up in the record once no PG names it live")
-	}
-}
-
 // A new leader answers no heartbeat before its leader lease starts, and from that start gives every
 // live session a full count: dead_wait for one it has not measured, which includes one that sent it
 // a single heartbeat, and session_lease times its bound once two heartbeats measured it.

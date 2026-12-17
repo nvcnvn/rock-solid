@@ -317,6 +317,8 @@ func FuzzDecodeDisk(f *testing.F) {
 		{RecordedDisk: chunkstore.RecordedDisk{ID: 1, Log: 0x11, Device: 0xd1, Up: true, Class: "ssd"}},
 		{RecordedDisk: chunkstore.RecordedDisk{ID: 2, Log: 0x12, Device: 0xd2, Node: 300}, Age: 7 * AgeStep, Drain: true},
 		{RecordedDisk: chunkstore.RecordedDisk{ID: 3, Log: 0x13, Device: 0xd2, Node: 1, Gone: true}},
+		{RecordedDisk: chunkstore.RecordedDisk{ID: 4, Log: 0x14, Device: 0xd4, Health: chunkstore.Health{Cause: chunkstore.DownLong, Damped: true, Weighed: true, Out: true, Flickers: []core.Tick{7 * AgeStep, 0}}}, Age: AgeStep},
+		{RecordedDisk: chunkstore.RecordedDisk{ID: 5, Log: 0x15, Device: 0xd5, Up: true, Health: chunkstore.Health{Flickers: []core.Tick{healthStep}}}},
 	} {
 		f.Add(e.ID, appendDisk(nil, &e))
 	}
@@ -325,7 +327,7 @@ func FuzzDecodeDisk(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if e.ID != id || e.Up && (e.Gone || e.Age != 0) || e.Gone && e.Drain || !bytes.Equal(appendDisk(nil, &e), data) {
+		if e.ID != id || e.Up && (e.Gone || e.Age != 0) || e.Gone && (e.Drain || e.Out) || !bytes.Equal(appendDisk(nil, &e), data) {
 			t.Fatalf("%x decodes to %+v, which encodes to %x", data, e, appendDisk(nil, &e))
 		}
 	})

@@ -394,7 +394,7 @@ func TestADownMarkCarriesItsAgeAcrossAFailover(t *testing.T) {
 		r.c.cut[r.l] = true
 		r.l = r.c.elect()
 		r.ctl, r.now = r.load(r.l), clock
-		r.hearAll()
+		r.hearAll(0)
 		since := clock - min(5*AgeStep, clock)
 		r.run(since+chunkstore.RefillAfter-sec-r.now, 0)
 		r.settle(in)
@@ -517,7 +517,7 @@ func TestAFailedDeviceIsShownAndNeverRecorded(t *testing.T) {
 	if got := r.ctl.FailedDevices(); !slices.Equal(got, want) {
 		t.Fatalf("failed devices %+v, want %+v", got, want)
 	}
-	if r.propose(&ControlInputs{}) || !slices.Equal(r.ctl.Disks(), disks) {
+	if r.propose(&ControlInputs{}) || fmt.Sprint(r.ctl.Disks()) != fmt.Sprint(disks) {
 		t.Fatalf("a failed device changed the record: %+v", r.ctl.Disks())
 	}
 	r.heartbeat(&NodeReport{Node: 2, Meta: true, Opened: []OpenedDisk{{Device: devOf(2), Log: logOf(2)}}})
@@ -841,7 +841,7 @@ func recordRun(t *testing.T, seed uint64) {
 	})
 	inv.Register(invRecordReads, func() error {
 		got := r.load(r.l)
-		if !slices.Equal(got.Disks(), committed) || got.Format() != format {
+		if fmt.Sprint(got.Disks()) != fmt.Sprint(committed) || got.Format() != format {
 			return fmt.Errorf("read back %+v at level %d, committed %+v at level %d", got.Disks(), got.Format(), committed, format)
 		}
 		return nil

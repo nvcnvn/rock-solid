@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -57,6 +58,9 @@ func (o *CtlHostOutput) Reset() {
 // replays it.
 type CtlHost struct {
 	shard *Shard
+	// recordV and recordAt are the version of the applied disk record as this host last saw it and when it first did, from which a Control it starts counts the record's ages.
+	recordV  []byte
+	recordAt core.Tick
 	// cfg is the replica's settings until the replica starts.
 	cfg Config
 	// boot is the boot state a restart was given, which only a log holding no round takes, as its
@@ -307,6 +311,7 @@ func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput)
 				h.fail(h.nextPiece(ctx), out)
 			}
 			if !h.deletion.Deleted {
+				h.seeRecord(ctx.Now, out)
 				h.reportOwn(ctx, out)
 				h.step(ctx, out)
 				h.armLeases(ctx, out)
@@ -906,8 +911,23 @@ func (h *CtlHost) lead(ctx *core.Context, out *CtlHostOutput) {
 		out.Errs = append(out.Errs, err)
 		return
 	}
+	h.seeRecord(ctx.Now, out)
+	c.recordAt = h.recordAt
 	h.ctl, h.reportAt = c, 0
 	h.reportOwn(ctx, out)
+}
+
+// seeRecord notes when the applied disk record changes version.
+func (h *CtlHost) seeRecord(now core.Tick, out *CtlHostOutput) {
+	k := ctlKey(CtlMembership, nil)
+	var r ScanResult
+	if err := h.shard.State().Scan(k, append(slices.Clone(k), 0), 1, &r); err != nil {
+		out.Errs = append(out.Errs, err)
+		return
+	}
+	if len(r.KVs) == 1 && !bytes.Equal(r.KVs[0].Value, h.recordV) {
+		h.recordV, h.recordAt = slices.Clone(r.KVs[0].Value), now
+	}
 }
 
 func free(ctx *core.Context, m *core.Msg) {

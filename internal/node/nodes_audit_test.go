@@ -7,11 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
-	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -363,47 +361,5 @@ func TestTheRunsPoolIsStagedAgainOnANewLeader(t *testing.T) {
 	haltVoter(r, 0, false)
 	if err := r.setup(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// Regression (#169, seed 3258 of TestAuditorQuietOnAHaltedReplica): disk 2 is down in the record when the halted leader's
-// successor takes over. Its detector, which never saw why, holds the disk down as failed until slow_disk_window of normal
-// heartbeats, past the run's checks, while the disk's replica runs: the nodes run counts that hold as the design's.
-func TestTheNodesRunCountsADiskANewLeaderInheritedDownAsHeld(t *testing.T) {
-	var rec chunkstore.DiskRecord
-	id, err := rec.Report(4, 0x400, 0x7e35, "ssd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec.Down(id, 28_000_000)
-	det := chunkstore.NewDetector(&rec, 30_000_000, new(uint64))
-	ctx := core.Context{Now: 31_000_000, Raw: 31_000_000, Pool: sim.NewPool(1<<20, 0)}
-	ev := core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: 4}}
-	ev.Msg.Len = uint16(copy(ev.Msg.Body[:], chunkstore.AppendReport(nil, &chunkstore.Report{ID: 1, Disks: []chunkstore.DiskState{{Log: 0x7e35}}})))
-	det.OnEvent(&ctx, &ev, nil)
-	if st, _ := det.Down(id); !st.Inherited || !st.Normal {
-		t.Fatalf("the new leader's detector holds the disk %+v: the shape needs it inherited down, heard normal", st)
-	}
-	if !heldDown(det, id) {
-		t.Fatal("the nodes run counts a disk the new leader inherited down, which it holds for slow_disk_window, as wrongly down")
-	}
-}
-
-// Review (#169): the inherited hold lasts slow_disk_window of normal heartbeats. A new leader that has heard no normal
-// heartbeat from the disk since it took over is not counting that hold down, so a running replica whose disk it never
-// hears is a failure of the run, not the design's hold.
-func TestTheNodesRunCountsAnInheritedDiskNeverHeardNormalAsWronglyDown(t *testing.T) {
-	var rec chunkstore.DiskRecord
-	id, err := rec.Report(4, 0x400, 0x7e35, "ssd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec.Down(id, 28_000_000)
-	det := chunkstore.NewDetector(&rec, 30_000_000, new(uint64))
-	if st, _ := det.Down(id); !st.Inherited || st.Normal {
-		t.Fatalf("the new leader's detector holds the disk %+v: the shape needs it inherited down, never heard normal", st)
-	}
-	if heldDown(det, id) {
-		t.Fatal("the nodes run counts a disk the new leader inherited down and never heard a normal heartbeat from as held by design")
 	}
 }
