@@ -45,10 +45,13 @@ diffs() { # diffs REV NAME: NAME.changed, NAME.seeds and NAME.kind, what scripts
 	mv "$t/$2/changed" "$t/$2.changed"
 	mv "$t/$2/seeds.diff" "$t/$2.seeds"
 }
-reached() { # reached NAME: the packages with tests NAME's change reaches, one a line, or "all"
+# reached NAME: the packages with tests NAME's change reaches, one a line, or "all"; 1 when the gate's planner fails. Call it in an
+# assignment, which ends the script then: inside [ ] its failure reads as a change that reaches nothing.
+reached() {
 	[ -e "$t/$1.reached" ] || {
 		: >"$t/sum"
-		CHANGED_FILE=$t/$1.changed SEEDS_DIFF=$t/$1.seeds GITHUB_STEP_SUMMARY=$t/sum scripts/gate-plan.sh --tests >/dev/null
+		CHANGED_FILE=$t/$1.changed SEEDS_DIFF=$t/$1.seeds GITHUB_STEP_SUMMARY=$t/sum scripts/gate-plan.sh --tests >/dev/null ||
+			{ echo "pregate: scripts/gate-plan.sh --tests failed: no plan, nothing run" >&2; return 1; }
 		sed -n 's/^packages with tests the change reaches: //p' "$t/sum" | tr ' ' '\n' | grep . >"$t/$1.reached" || true
 	}
 	cat "$t/$1.reached"
@@ -81,10 +84,13 @@ if [ $code = true ]; then
 	if [ -n "$own" ]; then
 		{ echo "$own"; own=$own awk 'BEGIN { n = split(ENVIRON["own"], o, "\n"); for (i = 1; i <= n; i++) p[o[i]] = 1 }
 			{ for (i = 2; i <= NF; i++) if ($i in p) { print $1; next } }' "$t/imports"; } | sort -u >"$t/pkgs"
-	elif [ "$(reached all)" = all ]; then
-		cut -d' ' -f1 "$t/imports" >"$t/pkgs"
 	else
-		reached all | { grep -v '^none' || true; } | sed 's|^|./|' >"$t/pkgs"
+		r=$(reached all)
+		if [ "$r" = all ]; then
+			cut -d' ' -f1 "$t/imports" >"$t/pkgs"
+		else
+			{ grep -v '^none' <<<"$r" || true; } | sed 's|^|./|' >"$t/pkgs"
+		fi
 	fi
 	[ -s "$t/pkgs" ] || no_tests=" no go test: the change reaches no package with tests;"
 	# A package's seconds: its share of the newest boxrun pass of a go test naming it with no -run, at the 3 cpu go test books.
