@@ -648,7 +648,7 @@ var statusPlants = []struct {
 			st.State, st.Summary = ops.Healthy, "Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps."
 		}
 	}},
-	{"rule 2", "each disk item names a disk on another node", 2, 3, func(*statusOracle) func(*ops.Status) {
+	{"rule 2", "each disk item names a disk on another node", 16, 3, func(*statusOracle) func(*ops.Status) {
 		return func(st *ops.Status) {
 			for _, its := range [][]ops.Item{st.Now, st.Coming} {
 				for i := range its {
