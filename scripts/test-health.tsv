@@ -1,0 +1,26 @@
+# What each automatic test must produce, checked daily by .github/workflows/test-health.yml (tools/sweep health), which
+# rewrites the issue "Test health". What a lane produced is read from its results, never from a run's status.
+# Every workflow with a schedule has a row here (tools/sweep TestEveryScheduleHasAFloor, run by lint).
+# Tab separated:
+#   test	workflow	source	jobs	what	floor	window	unit
+# source: ledger, where jobs is the lane in ledger.tsv (branch sweep-ledger) and what is seeds or cpu-hours, summed over
+#   its rows whose parts all finished; or the event of the workflow's runs whose job logs are read, where jobs matches the
+#   jobs' names and what the lines to count, once each per job.
+# window: hours back from the check. A lane that waits for landings has three days, so that a quiet weekend is no alarm.
+# floor: below the least of the lane's good days and above its broken ones. Two checks below it in a row notify the owner.
+Random-seed runs on GitHub's machines (hosted sweep)	sweep.yml	ledger	hosted	cpu-hours	24	46	CPU-hours
+Random-seed runs on the lent laptop (night sweep)	sweep-night.yml	ledger	night	seeds	50000	26	seeds
+Random-seed runs on our machines' idle cores (fleet)	-	ledger	fleet	seeds	100000	26	seeds
+Every random-seed test on main's newest code (seeds-main)	seeds-main.yml	ledger	main	seeds	150000	72	seeds
+New random seeds before each merge (gate)	gate.yml	push	^seeds 	^ok .* fresh seeds from \d+	100	72	batches of seeds passed
+Protocol model checks, exhaustive (nightly models)	models.yml	schedule	^deep 	^ok +\S+/deep\S*:	45	26	model configurations passed
+Protocol model checks, random walks (nightly models)	models.yml	schedule	^sim 	^ok +\S+/ci\S*:	80	26	model configurations passed
+Code against protocol model, fixed runs (nightly conform)	conform.yml	schedule	^traces \(sweep	^ok +\S+:	1100	26	runs matched their model
+Code against protocol model, planted bugs caught (nightly conform)	conform.yml	schedule	^traces \(plants	^ok +\S+:	50	26	planted bugs caught
+Code against protocol model, new runs (conform-explore, Tuesday and Friday)	conform-explore.yml	schedule	traces \(sweep	^ok +\S+:	1100	120	runs matched their model
+File-system suites on a real kernel mount (nightly posix)	posix.yml	schedule	^(posix$|parity \(rock-solid)	^== posix suites passed: .*	3	26	groups of suites passed
+SQLite's own tests on a mount (nightly sqlite)	sqlite.yml	schedule	^sqlite$	^== posix suites passed: sqlite$	1	26	run(s) passed
+SQLite's full tests on a mount (sqlitefull, 6 parts, Friday)	sqlite.yml	schedule	^sqlitefull	^== posix suites passed: sqlitefull$	6	192	parts passed
+Consistency checker over a simulated network (nightly maelstrom)	maelstrom.yml	schedule	.	^node, \d+ nodes:.*:valid\? true	2	26	cluster sizes passed
+The getting-started page's commands (nightly)	getting-started.yml	schedule	.	^getting-started.sh: all \d+ steps passed	1	26	run(s) passed
+Open random-seed bugs tried again (daily retriage)	retriage.yml	schedule	.	^(Triage of .*|retriage: no open sweep issue)	1	26	report(s)

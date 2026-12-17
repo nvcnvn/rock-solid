@@ -25,6 +25,9 @@
 //	                                        is seeds-main.yml's full run of the gate's seeds on main;
 //	                                        -dry-run prints the gh commands and bodies instead
 //	sweep rate < ledger.tsv                 seed-hours and new failing tests per ISO week
+//	sweep health -comment file [-at time] [-owner login] floors.tsv ledger.tsv body.md
+//	                                        checks what each lane of scripts/test-health.tsv produced,
+//	                                        rewriting the Test health issue's body, and the comment to add
 //
 // A part is the directory one sweep job wrote: seeds.log, the output of scripts/seeds.sh; meta,
 // "<seconds> <cpus> <exit status>"; replayed, "<test> <failed replays of 2>" per failing test; and,
@@ -72,9 +75,12 @@ func (r row) String() string {
 		r.rng, r.seeds, r.jobs, r.cpuMin, r.result, f)
 }
 
+// readLedger is every row of r that can be read; err tells of the lines that cannot, as one cut short.
 func readLedger(r io.Reader) ([]row, error) {
 	var rows []row
+	var bad []error
 	sc := bufio.NewScanner(r)
+	sc.Buffer(nil, 1<<24)
 	for n := 1; sc.Scan(); n++ {
 		line := sc.Text()
 		if line == "" || line == header {
@@ -82,7 +88,8 @@ func readLedger(r io.Reader) ([]row, error) {
 		}
 		f := strings.Split(line, "\t")
 		if len(f) != 8 {
-			return nil, fmt.Errorf("ledger line %d has %d fields, not 8", n, len(f))
+			bad = append(bad, fmt.Errorf("ledger line %d has %d fields, not 8", n, len(f)))
+			continue
 		}
 		var x row
 		var err error
@@ -101,7 +108,8 @@ func readLedger(r io.Reader) ([]row, error) {
 			x.cpuMin, err = strconv.ParseFloat(f[5], 64)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("ledger line %d: %v", n, err)
+			bad = append(bad, fmt.Errorf("ledger line %d: %v", n, err))
+			continue
 		}
 		x.result = f[6]
 		if f[7] != "-" {
@@ -109,7 +117,16 @@ func readLedger(r io.Reader) ([]row, error) {
 		}
 		rows = append(rows, x)
 	}
-	return rows, sc.Err()
+	return rows, errors.Join(append(bad, sc.Err())...)
+}
+
+// readable is readLedger for what must go on past a bad line, which costs at most a part swept twice: it warns of it.
+func readable(r io.Reader) []row {
+	rows, err := readLedger(r)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "::warning::skipped: %v\n", strings.ReplaceAll(err.Error(), "\n", "; "))
+	}
+	return rows
 }
 
 // nightBase is the first range of the night lane, swept on a self-hosted runner beside the hosted
@@ -541,11 +558,7 @@ func recorded(ledger, commit string, rng, units int) (bool, error) {
 		return false, err
 	}
 	defer f.Close()
-	rows, err := readLedger(f)
-	if err != nil {
-		return false, err
-	}
-	for _, r := range rows {
+	for _, r := range readable(f) {
 		n := 1
 		if lane(r.rng) == 2 {
 			n = r.jobs
@@ -683,7 +696,7 @@ func loadLedger(path string) ([]row, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	return readLedger(bytes.NewReader(b))
+	return readable(bytes.NewReader(b)), nil
 }
 
 func main() {
@@ -695,7 +708,7 @@ func main() {
 
 func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: sweep next|regress|record|rate")
+		return errors.New("usage: sweep next|regress|record|rate|health")
 	}
 	switch args[0] {
 	case "next":
@@ -784,12 +797,10 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			fmt.Fprintln(stdout, t, kept[t])
 		}
 		return nil
+	case "health":
+		return runHealth(args[1:], stdout)
 	case "rate":
-		rows, err := readLedger(stdin)
-		if err != nil {
-			return err
-		}
-		rate(rows, stdout)
+		rate(readable(stdin), stdout)
 		return nil
 	}
 	return fmt.Errorf("unknown command %q", args[0])

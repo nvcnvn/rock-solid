@@ -3,7 +3,7 @@
 # analyzer (which also refuses a plant set outside a test), staticcheck, actionlint, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
 # plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts and the SQLite helper, the ops test that reads the design, the operator pages' tests,
-# internal/ops's golden tests and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
+# internal/ops's golden tests, the schedules' floors (scripts/test-health.tsv) and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
 # since origin/main touches what they read; --full, which the gate runs, runs them all.
 #   scripts/lint.sh [--full]
 set -euo pipefail
@@ -73,6 +73,10 @@ go_tests() {
 # The seeded runs' liveness registry reads scripts/seeds.sh and the tests' sources.
 if [ -n "$full" ] || [ -z "$base" ] || touches scripts/seeds.sh '*_test.go'; then
 	go_tests ./internal/sim/seeds TestEverySeededRunChecksLiveness
+fi
+# Every workflow with a schedule has a row in scripts/test-health.tsv, whose columns parse.
+if [ -n "$full" ] || [ -z "$base" ] || touches '.github/workflows/*' scripts/test-health.tsv; then
+	go_tests ./tools/sweep TestEveryScheduleHasAFloor
 fi
 # The one Go test that reads the design, which the gate's test jobs skip for a change of documents only.
 if [ -n "$full" ] || [ -z "$base" ] || touches 'docs/design/*' docs/design.md; then

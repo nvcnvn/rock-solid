@@ -1,0 +1,37 @@
+# Once a day, after the nightly runs: scripts/test-health.sh counts what each automatic test produced against its floor
+# in scripts/test-health.tsv and rewrites the issue "Test health", commenting only when one is below for the second day in a row. It
+# needs neither the Mac nor the lent laptop. Its own health is the date in that issue, which retriage.yml and the handoff
+# tool report.py read.
+name: test-health
+
+on:
+  schedule:
+    - cron: "43 1 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: test-health
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/test-health.sh

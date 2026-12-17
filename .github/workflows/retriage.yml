@@ -1,7 +1,8 @@
 # Once a day, scripts/retriage.sh at the head of main for every open sweep issue ("sweep: <Test> fails at
 # <commit>"), one hosted job each, at most 3 at a time: it replays the issue's first seed at its commit
 # and at main, runs a fresh range of the test's seeds at main, and comments what it found. It closes
-# nothing: a seed that passes at main proves nothing, and a fix closes its issue with "Fixes #n".
+# nothing: a seed that passes at main proves nothing, and a fix closes its issue with "Fixes #n". Its health job
+# tells the owner, once, when test-health.yml's daily check has stopped (scripts/test-health.sh -stale).
 name: retriage
 
 on:
@@ -17,6 +18,17 @@ defaults:
     shell: bash
 
 jobs:
+  health:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/test-health.sh -stale
+
   plan:
     runs-on: ubuntu-latest
     permissions:
@@ -32,15 +44,18 @@ jobs:
           gh issue list --repo "$GITHUB_REPOSITORY" --state open --search 'sweep: in:title' --limit 50 \
             --json number,title,body >issues.json
           python3 - <<'PY' >>"$GITHUB_OUTPUT"
-          import json, re
+          import json, re, sys
           out = []
-          for i in json.load(open("issues.json")):
-              if not i["title"].startswith("sweep: "):
-                  continue
+          issues = [i for i in json.load(open("issues.json")) if i["title"].startswith("sweep: ")]
+          if not issues:
+              print("retriage: no open sweep issue", file=sys.stderr)
+          for i in issues:
               r = re.search(r"go test (\S+) -run '\^(\w+)\$' -seed (\d+)", i["body"])
               c = re.search(r"git worktree add --detach \S+ ([0-9a-f]{7,40})", i["body"]) or re.search(r"\b([0-9a-f]{40})\b", i["body"])
               if r and c:
                   out.append({"n": i["number"], "commit": c.group(1), "pkg": r.group(1), "test": r.group(2), "seed": r.group(3)})
+              else:
+                  print(f"retriage: issue {i['number']} names no replay command and commit", file=sys.stderr)
           print("issues=" + json.dumps(out))
           PY
 
