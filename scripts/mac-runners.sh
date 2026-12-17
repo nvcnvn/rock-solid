@@ -13,6 +13,7 @@
 # rs-ci.sh offers a stopped VM this way, which it starts once a job is queued for it; without, as many as GitHub
 # has online.
 set -u
+. "$(dirname "$0")/dev/env.sh"
 n_runners=2
 units="actions.runner.nvcnvn-rock-solid.rs-ci-1 actions.runner.nvcnvn-rock-solid.rs-ci-2"
 pidf=$HOME/.cache/rock-solid/mac-runners-heartbeat.pid
@@ -51,9 +52,17 @@ beat() {
   [ -z "${1:-}" ] || [ "${mem:-0}" -ge "$1" ] || return 1
   gh variable set MAC_RUNNERS --repo nvcnvn/rock-solid --body "$n@$(date +%s)${free:+:$free}"
 }
+# vm COMMAND...: asks the VM something short, under a time limit (exit 124): started by launchd, limactl can block for ever opening the
+# VM's folder on an external drive, though it works from a session (2026-12-17).
+vm() {
+  local rc=0
+  dev_limit "${PROBE_SECONDS:-60}" limactl shell --workdir / rs-ci "$@" </dev/null || rc=$?
+  [ $rc != 124 ] || echo "mac-runners: $(date): the VM rs-ci did not answer in ${PROBE_SECONDS:-60} s; launchd may have no right to read its folder (Privacy & Security > Files and Folders), try from a session" >&2
+  return $rc
+}
 case "${1:-status}" in
 up)
-  limactl shell --workdir / rs-ci sudo systemctl start $units || exit 1
+  vm sudo systemctl start $units || exit 1
   sleep 10
   stop_heartbeat
   nohup "$0" heartbeat >"$HOME/Library/Logs/mac-runners-heartbeat.log" 2>&1 &
@@ -61,9 +70,16 @@ up)
 heartbeat)
   mkdir -p "${pidf%/*}"
   echo $$ >"$pidf"
+  silent=0
   while :; do
-    limactl shell --workdir / rs-ci systemctl is-active --quiet $units </dev/null || exit 1
-    beat
+    rc=0
+    vm systemctl is-active --quiet $units || rc=$?
+    # One silence may be a busy Mac: nothing is offered then, and the third in a row ends the heartbeat.
+    case $rc in
+    0) silent=0; beat ;;
+    124) silent=$((silent + 1)); [ $silent -lt 3 ] || { echo "mac-runners: no answer three times in a row; the heartbeat ends" >&2; exit 1; } ;;
+    *) exit 1 ;;
+    esac
     sleep 120
   done
   ;;
