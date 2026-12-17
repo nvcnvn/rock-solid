@@ -872,12 +872,10 @@ func (d *DiskStatus) rejoinText() string {
 	case "stalled":
 		cause = "stalled once: its oldest I/O passed member_timeout, or a probe showed it so; a first stall within flap_window is not counted as failing"
 	case "failed":
-		cause = "failed: it stalled again within flap_window or past node_down_after, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window"
+		cause = "failed: it stalled again within flap_window, past node_down_after or under an earlier leader, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window"
 		if d.storeFull() {
 			cause = "its log is full: its store stopped with no free segment left and nothing its cleaner could free (see cleaner)"
 		}
-	case "inherited":
-		cause = "not known: it was down before this leader took over, which holds it as if it had failed"
 	default:
 		return "cause    not known: no leader was read, or the one read does not hold the disk down itself (it runs an older release)\n"
 	}

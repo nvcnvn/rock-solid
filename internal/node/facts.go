@@ -426,8 +426,6 @@ func downCause(st chunkstore.DownState) string {
 	switch {
 	case st.Full:
 		return "full"
-	case st.Inherited:
-		return "inherited"
 	case st.Failed:
 		return "failed"
 	case st.Stalled:

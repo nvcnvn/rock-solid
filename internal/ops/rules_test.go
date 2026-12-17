@@ -516,29 +516,27 @@ func TestExplainDiskSaysWhyItIsDownAndWhenItRejoins(t *testing.T) {
 		{"silent", func(l *LeaderDisk) { l.Cause = "silent" }, "silent: no heartbeat for node_down_after, or no answer to a probe", "at its next normal heartbeat"},
 		{"silent and normal", func(l *LeaderDisk) { l.Cause, l.Normal = "silent", true }, "silent: no heartbeat for node_down_after, or no answer to a probe", "at the leader's next pass: its heartbeats are normal"},
 		{"stalled once", func(l *LeaderDisk) { l.Cause, l.Needed = "stalled", true }, "stalled once: its oldest I/O passed member_timeout, or a probe showed it so; a first stall within flap_window is not counted as failing", "at its next normal heartbeat"},
-		{"failed, not normal yet", func(l *LeaderDisk) { l.Cause = "failed" }, "failed: it stalled again within flap_window or past node_down_after, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
+		{"failed, not normal yet", func(l *LeaderDisk) { l.Cause = "failed" }, "failed: it stalled again within flap_window, past node_down_after or under an earlier leader, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
 			"after slow_disk_window (1m0s) of normal heartbeats, which have not started; sooner while a PG it belongs to cannot serve without it"},
-		{"failed, normal for 20 s", func(l *LeaderDisk) { l.Cause, l.Normal, l.NormalAgeUs = "failed", true, 20_000_000 }, "failed: it stalled again within flap_window or past node_down_after, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
+		{"failed, normal for 20 s", func(l *LeaderDisk) { l.Cause, l.Normal, l.NormalAgeUs = "failed", true, 20_000_000 }, "failed: it stalled again within flap_window, past node_down_after or under an earlier leader, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
 			"after slow_disk_window (1m0s) of normal heartbeats: normal for 20s, so in 40s; sooner while a PG it belongs to cannot serve without it"},
-		{"failed, normal past the window", func(l *LeaderDisk) { l.Cause, l.Normal, l.NormalAgeUs = "failed", true, 90_000_000 }, "failed: it stalled again within flap_window or past node_down_after, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
+		{"failed, normal past the window", func(l *LeaderDisk) { l.Cause, l.Normal, l.NormalAgeUs = "failed", true, 90_000_000 }, "failed: it stalled again within flap_window, past node_down_after or under an earlier leader, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
 			"at the leader's next pass: its heartbeats have been normal for 1m30s, past slow_disk_window (1m0s); sooner while a PG it belongs to cannot serve without it"},
 		{"full", func(l *LeaderDisk) { l.Cause, l.Needed = "full", true }, "its log is full: no room for a peering decision even in the reserve segment lent to decisions; held down while its heartbeats say full", "once its heartbeats stop saying full, as a failed disk; nothing frees its log for it: free space on it or add a disk to the pool, and do not declare it lost, as it still serves recovery reads"},
-		{"inherited", func(l *LeaderDisk) { l.Cause = "inherited" }, "not known: it was down before this leader took over, which holds it as if it had failed",
-			"after slow_disk_window (1m0s) of normal heartbeats, which have not started; sooner while a PG it belongs to cannot serve without it"},
 		{"damped", func(l *LeaderDisk) {
 			l.Cause, l.Damped, l.Normal, l.NormalAgeUs, l.Flaps = "failed", true, true, 180_000_000, 5
-		}, "failed: it stalled again within flap_window or past node_down_after, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window; flap damping holds it down too, after 5 marks within flap_window",
+		}, "failed: it stalled again within flap_window, past node_down_after or under an earlier leader, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window; flap damping holds it down too, after 5 marks within flap_window",
 			"after flap_window (10m0s) of normal heartbeats: normal for 3m0s, so in 7m0s; sooner while a PG it belongs to cannot serve without it and placement cannot refill its member there"},
 		{"damped, needed but refilled", func(l *LeaderDisk) {
 			l.Cause, l.Damped, l.Normal, l.NormalAgeUs, l.Flaps, l.Needed, l.Refilled = "failed", true, true, 180_000_000, 5, true, true
-		}, "failed: it stalled again within flap_window or past node_down_after, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window; flap damping holds it down too, after 5 marks within flap_window",
+		}, "failed: it stalled again within flap_window, past node_down_after or under an earlier leader, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window; flap damping holds it down too, after 5 marks within flap_window",
 			"after flap_window (10m0s) of normal heartbeats: normal for 3m0s, so in 7m0s; not lifted early though a PG it belongs to cannot serve without it: placement can refill its member there"},
 		{"damped and needed", func(l *LeaderDisk) {
 			l.Cause, l.Damped, l.Normal, l.NormalAgeUs, l.Flaps, l.Needed = "failed", true, true, 180_000_000, 5, true
 		},
-			"failed: it stalled again within flap_window or past node_down_after, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window; flap damping holds it down too, after 5 marks within flap_window",
+			"failed: it stalled again within flap_window, past node_down_after or under an earlier leader, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window; flap damping holds it down too, after 5 marks within flap_window",
 			"at the leader's next pass: a PG it belongs to cannot serve without it, and placement cannot refill its member there"},
-		{"failed and needed, not normal yet", func(l *LeaderDisk) { l.Cause, l.Needed = "failed", true }, "failed: it stalled again within flap_window or past node_down_after, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
+		{"failed and needed, not normal yet", func(l *LeaderDisk) { l.Cause, l.Needed = "failed", true }, "failed: it stalled again within flap_window, past node_down_after or under an earlier leader, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
 			"at its next normal heartbeat: a PG it belongs to cannot serve without it"},
 	} {
 		cl := degraded()

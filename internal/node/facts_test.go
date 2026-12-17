@@ -366,7 +366,7 @@ func TestADisksFactsNameItsLostPGsPastACheckpoint(t *testing.T) {
 func TestDownCauseNamesEachCause(t *testing.T) {
 	for want, st := range map[string]chunkstore.DownState{
 		"silent": {}, "stalled": {Stalled: true}, "failed": {Failed: true},
-		"full": {Failed: true, Full: true}, "inherited": {Failed: true, Inherited: true},
+		"full": {Failed: true, Full: true},
 	} {
 		if got := downCause(st); got != want {
 			t.Errorf("downCause(%+v) = %q, want %q", st, got, want)

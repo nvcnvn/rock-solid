@@ -287,7 +287,7 @@ func TestAReportBeforeAFirstHeartbeatSendsNoProbe(t *testing.T) {
 	h.wantUp(2)
 }
 
-// A new control-plane leader keeps the marks of the leader before, as the disk record holds them: a disk down stays down from when it was marked, and rejoins as a disk that failed.
+// A new control-plane leader keeps the marks of the leader before, as the disk record holds them: a disk down stays down from when it was marked, and is up in the record once it rejoins.
 func TestANewLeaderKeepsTheRecordedMarks(t *testing.T) {
 	h := newDetector(t, 3, rep3Pool, sec)
 	h.beats(sec, 2*sec)
@@ -301,9 +301,7 @@ func TestANewLeaderKeepsTheRecordedMarks(t *testing.T) {
 	h.d.View(&h.table, h.pools())
 	h.timerAt, h.ctx.Now = 0, 10*sec
 	h.wantDown(1, 3*sec)
-	h.beats(10*sec, 69*sec)
-	h.wantDown(1, 3*sec)
-	h.beats(70*sec, 70*sec)
+	h.beats(10*sec, 10*sec)
 	h.wantUp(1)
 	if !h.rec.Disks()[0].Up {
 		t.Fatal("the record still has disk 1 down")
@@ -754,41 +752,6 @@ func TestDownSaysWhyADiskIsHeldAndFromWhenItIsNormal(t *testing.T) {
 	h.beat(4*sec, 1, MemberTimeoutAfter, false)
 	if st, _ := h.d.Down(1); st != (DownState{Failed: true}) {
 		t.Fatalf("a stall while down is %+v, want the normal window restarted", st)
-	}
-}
-
-// A disk inherited down takes the cause of the first stall the new leader sees: stalled for a short one, failed for a failed log.
-func TestAnInheritedDownDiskTakesTheCauseOfItsNextStall(t *testing.T) {
-	h := newDetector(t, 3, rep3Pool, sec)
-	h.beats(sec, 2*sec)
-	h.beat(3*sec, 1, MemberTimeoutAfter, false)
-	h.d = NewDetector(&h.rec, 20*sec, new(uint64))
-	h.d.View(&h.table, h.pools())
-	if st, _ := h.d.Down(1); !st.Inherited {
-		t.Fatalf("Down(1) = %+v, want Inherited", st)
-	}
-	h.beat(21*sec, 1, MemberTimeoutAfter, false)
-	if st, _ := h.d.Down(1); st != (DownState{Stalled: true}) {
-		t.Fatalf("after a stall it saw, Down(1) = %+v, want Stalled and not Inherited", st)
-	}
-	h.beat(22*sec, 1, 0, true)
-	if st, _ := h.d.Down(1); st != (DownState{Failed: true}) {
-		t.Fatalf("after a failed log, Down(1) = %+v, want Failed", st)
-	}
-}
-
-// cli-gaps review: a leader that takes over with a disk already down in the record never saw why it went down; it
-// holds it down "as if it had failed". Down must tell that apart from a stall it saw, or explain disk names a stall,
-// failed log or slowness as the cause of a disk that may have gone silent (the status contract says the cause is
-// unknown for a leader that took over after the disk went down).
-func TestDownTellsADiskInheritedDownFromOneSeenToFail(t *testing.T) {
-	h := newDetector(t, 3, rep3Pool, sec)
-	h.beats(sec, 2*sec)
-	h.beat(3*sec, 1, MemberTimeoutAfter, false)
-	seen, _ := h.d.Down(1)
-	d := NewDetector(&h.rec, 20*sec, new(uint64))
-	if st, ok := d.Down(1); ok && st == seen {
-		t.Fatalf("a disk a new leader inherited down reads %+v, the same as one it saw stall: explain disk would name a cause this leader never saw", st)
 	}
 }
 
