@@ -1,0 +1,31 @@
+#!/bin/bash
+# env.sh: where the scripts of scripts/dev keep their state and which hosts and key they use. Sourced, it sets the dev_ names
+# below; run, it prints main=, state=, repo=, key=, box= and lap= lines, which the Python scripts read.
+#   dev_main   the repository's main checkout, whichever worktree the script is in
+#   dev_state  logs and state, outside git (runs/ under it): RS_DEV_STATE, else Claude Code's folder of the main checkout,
+#              ~/.claude/projects/<its path, every / and . a ->/handoff
+#   dev_repo   owner/name on GitHub: GITHUB_REPOSITORY, else from the origin remote
+#   dev_hosts  the private file of hosts and keys, never in git: RS_DEV_HOSTS, else ~/.config/rock-solid/dev-hosts
+#   dev_conf NAME   prints NAME's value there (README.md has the format), nothing when it has none
+#   dev_need NAME   the same, or says what is missing and returns 1
+#   dev_ssh         the ssh command with the file's key, plain ssh without one
+dev_main=$(dirname "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)")
+dev_state=${RS_DEV_STATE:-$HOME/.claude/projects/$(tr /. -- <<<"$dev_main")/handoff}
+dev_repo=${GITHUB_REPOSITORY:-$(git -C "$dev_main" remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/]+/[^/]+)$#\1#')}
+dev_hosts=${RS_DEV_HOSTS:-$HOME/.config/rock-solid/dev-hosts}
+mkdir -p "$dev_state/runs"
+dev_conf() { [ ! -r "$dev_hosts" ] || awk -v n="$1" -v h="$HOME" '$1 == n { sub(/^[^ \t]+[ \t]+/, ""); sub(/^~/, h); print; exit }' "$dev_hosts"; }
+dev_need() {
+	local v
+	v=$(dev_conf "$1")
+	[ -n "$v" ] || { echo "$(basename "$0"): no '$1' line in $dev_hosts; scripts/dev/README.md has its format" >&2; return 1; }
+	echo "$v"
+}
+dev_ssh() {
+	local k
+	k=$(dev_conf key)
+	echo "ssh${k:+ -i $k -o IdentitiesOnly=yes}"
+}
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+	printf '%s\n' "main=$dev_main" "state=$dev_state" "repo=$dev_repo" "key=$(dev_conf key)" "box=$(dev_conf box)" "lap=$(dev_conf lap)"
+fi

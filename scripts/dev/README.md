@@ -1,0 +1,40 @@
+# The daily tools
+
+They run the project's checks on the machines we have, watch those machines, and land branches. Each script's head comment says
+what it does and how to run it; run them from your own worktree, whose committed HEAD they check.
+
+| Script | What for |
+| --- | --- |
+| `pregate.sh` (`pregate-run.sh`) | what the gate will check of a change, once before review and after each fix round |
+| `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners |
+| `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
+| `testsum.sh` | what a log's run really ran, so a green run that ran nothing shows |
+| `land-after.sh` | lands a gated branch once the branch under it has landed |
+| `cancel.sh` | cancels a GitHub run by hand, logged |
+| `ci-supply.py`, `health.py`, `report.py` | runners free and jobs waiting now; the test pipeline over the last hours; open items, issues and tests |
+| `rs-ci.sh`, `rs-test.sh` (`*.yaml`) | the Mac's two Lima VMs; `../mac-runners.sh` offers the first one's GitHub runners to gates |
+| `loops.sh`, `preempt-loop.sh` (`preempt.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, cancel lesser runs while a gate waits, start the night sweep |
+| `env.sh` | where state, hosts and the key are, for the others |
+
+The resource ledger they book in, `~/.claude/bin/res`, serves every project on the Mac and is not kept here.
+
+## Hosts and the key
+
+The repository is public, so no host, user or key is named in it. They are in `~/.config/rock-solid/dev-hosts` (`RS_DEV_HOSTS`
+names another file), mode 600, a setting a line:
+
+```
+# The ssh key that reaches GitHub and the hosts below; without this line, ssh's own configuration decides.
+key      ~/.ssh/widget_key
+# The always-on amd64 server, and the lent laptop.
+box      builder@203.0.113.7
+lap      sam@sams-laptop.local
+# More words no commit may hold, beside the values above and this machine's and its user's names (scripts/private-check.sh).
+private  sams-laptop example-corp.test
+```
+
+Without the file, or a line of it, a script says what is missing and works with what needs no host: the Mac's VMs and GitHub's
+runners.
+
+Logs and state, `runs/` in the scripts' comments, stay outside git, in the folder `RS_DEV_STATE` names, by default
+`~/.claude/projects/<the main checkout's path, with - for / and .>/handoff`.

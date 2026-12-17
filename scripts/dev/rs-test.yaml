@@ -1,0 +1,32 @@
+# Lima VM rs-test: the Mac's Linux runner for boxrun.sh, set up like the SYS-2 box (Ubuntu 26.04,
+# fuse3, unprivileged user namespaces restricted by AppArmor, 8 MiB memlock, Go from go.mod's toolchain).
+# Started and stopped only through rs-test.sh, which holds its cpu and memory in the resource ledger.
+base: template:ubuntu-26.04
+vmType: vz
+cpus: 6
+memory: 16GiB
+disk: 60GiB
+mounts: []
+containerd:
+  system: false
+  user: false
+provision:
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eux
+    command -v fusermount3 && test -x /usr/local/go/bin/go && exit 0
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y fuse3 git gcc util-linux
+    curl -fsSL https://go.dev/dl/go1.27.4.linux-arm64.tar.gz | tar -C /usr/local -xz
+- mode: user
+  script: |
+    #!/bin/bash
+    set -eux
+    mkdir -p ~/tmp ~/runs ~/.cache/rock-solid
+    : >> ~/.cache/rock-solid/heavy.lock
+    printf '#!/bin/sh\n# The VM is the cap (6 cpu, 16 GB): run as is.\nexec "$@"\n' > ~/runs/capped
+    chmod +x ~/runs/capped
+    grep -q /usr/local/go/bin ~/.profile || printf 'export PATH=/usr/local/go/bin:$HOME/go/bin:$PATH\nexport TMPDIR=$HOME/tmp\n' >> ~/.profile
+    [ -d ~/rock-solid/.git ] || git init -q ~/rock-solid

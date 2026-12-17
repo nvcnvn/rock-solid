@@ -1,0 +1,32 @@
+#!/bin/bash
+# rs-test-selftest.sh [rs-test.sh]: stubbed check of rs-test.sh hold (no VM): one hold at a time, no stop while a boxrun run is in
+# the VM, an unreachable guest is stopped at once.
+set -u
+script=${1:-$(dirname "$0")/rs-test.sh}
+T=$(mktemp -d); mkdir -p $T/bin $T/home/.lima
+cat >$T/bin/limactl <<S
+#!/bin/bash
+case \$1 in
+list) [ "\$2" = -q ] && echo rs-test || { [ -e $T/vm ] && echo Running || echo Stopped; } ;;
+start) [ ! -e $T/vm ] || exit 1; touch $T/vm; [ ! -e $T/startfail ] ;;
+stop) echo stop >>$T/stops; rm -f $T/vm ;;
+shell) [ ! -e $T/unreachable ] || exit 255
+	case "\$*" in *pgrep*) [ -e $T/run ] ;; esac ;;
+esac
+S
+printf '#!/bin/bash\n/bin/sleep 0.1\n' >$T/bin/sleep
+chmod +x $T/bin/*
+hold() { HOME=$T/home PATH=$T/bin:$PATH exec bash "$script" hold >>$T/out 2>&1; }
+fail=0
+check() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1: got '$2', want '$3'"; fail=1; }; }
+stops() { cat $T/stops 2>/dev/null | wc -l | tr -d " "; }
+hold & a=$!; /bin/sleep 1
+touch $T/run; hold & b=$!; wait $b
+check "a second hold stops nothing" "$(stops)" 0
+kill $a; /bin/sleep 1
+check "no stop while a run is in the VM" "$(stops)" 0
+rm $T/run; wait $a; check "stopped once idle" "$(stops)" 1
+rm -f $T/stops; touch $T/run; hold & a=$!; /bin/sleep 1; touch $T/unreachable; kill $a; wait $a
+check "an unreachable guest is stopped" "$(stops)" 1
+[ $fail = 0 ] || cat $T/out
+rm -rf $T; exit $fail

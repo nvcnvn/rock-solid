@@ -1,0 +1,35 @@
+#!/bin/bash
+# boxrun-selftest.sh [boxrun.sh]: boxrun.sh's bookings and recorded peaks, with ssh and git push stubbed: nothing runs on a
+# runner. Run it from a checkout of the repository.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+script=${1:-$here/boxrun.sh}
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/bin" "$T/H/runs"
+export RS_DEV_STATE=$T/H RS_DEV_HOSTS=$T/hosts
+echo "box dev@box.example" >"$T/hosts"
+printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo "$PEAK" ;; esac\n' >"$T/bin/ssh"
+printf '#!/bin/bash\n[ "$1" = push ] || exec "$(type -ap git | sed -n 2p)" "$@"\n' >"$T/bin/git"
+chmod +x "$T/bin/"*
+export PATH=$T/bin:$PATH BOXRUN_RUNNER=box
+fail=0
+check() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1: got '$2', want '$3'"; fail=1; }; }
+peaks=$T/H/runs/mem-peak.tsv
+printf './a\t7000\tbox\t1\n./b\t1000\tbox\t1\n' >"$peaks"
+dry() { BOXRUN_DRY=1 bash "$script" "$@" 2>&1 </dev/null | sed -nE 's/^boxrun: dry box: ([^,]*), [a-z ]*: (.*[^ ]) *$/\1; \2/p'; }
+check "one package books one process, whatever -p" "$(dry go test -p 2 ./a)" "3 cpu 9 GB: 1 of 1 processes at 7.8 GB; go test -p 2 -p 2 ./a"
+check "two packages book two" "$(dry go test -p 2 ./b ./c)" "3 cpu 5 GB: 2 of 2 processes at 1.9 GB; go test -p 2 -p 2 ./b ./c"
+check "-p falls to the processes that fit" "$(dry go test -p 4 ./a ./b ./c)" "3 cpu 17 GB: 2 of 3 processes at 7.8 GB; go test -p 2 -p 2 ./a ./b ./c"
+check "a pattern books -p" "$(dry go test -p 3 ./...)" "3 cpu 7 GB: 3 of 3 processes at 1.9 GB; go test -p 3 -p 3 ./..."
+last() { awk -F'\t' -v k="$1" '$1 == k { v = $2 } END { print v }' "$peaks"; }
+run() { bash "$script" "$@" >"$T/out" 2>&1 </dev/null; }
+export PEAK=$((7500 * 1024)); run go test ./a ./b ./c
+check "a shared run's new high goes to the largest" "$(last ./a) $(last ./b) $(last ./c)" "7500 1000 7500"
+PEAK=$((900 * 1024)); run go test ./b ./c
+check "a run without it lowers the others" "$(last ./a) $(last ./b) $(last ./c)" "7500 900 900"
+PEAK=$((2000 * 1024)); run go test ./b
+check "a run alone sets its own" "$(last ./b)" 2000
+PEAK="$((900 * 1024)) oom $((4 << 30))"; run go test ./b ./c
+check "an OOM raises every key" "$(($(last ./b) > 2000)) $(last ./b)" "1 $(last ./c)"
+[ $fail = 0 ] || cat "$T/out"
+exit $fail

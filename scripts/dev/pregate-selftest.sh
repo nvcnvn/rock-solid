@@ -1,0 +1,43 @@
+#!/bin/bash
+# pregate-selftest.sh: pregate-run.sh on stubbed checks: a pass, a lost runner, a check killed before it writes its .rc, a
+# failure that prints nothing, gate-test.sh killed before its race run, a test failure beside a passed package, and a pass after them all.
+set -euo pipefail
+H=$(cd "$(dirname "$0")" && pwd)
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+cd "$t"
+echo 'module example.com/m' >go.mod
+mkdir logs
+row() { printf '%s\t1\t%s\t%s\n' "$@" >>runs; }
+row lint true lint
+row test-lost 'printf "ok  \texample.com/m/x\t1s\nboxrun: lap (l) at 1, waited\n"; exit 255' 'test ./x'
+row seeds-dead 'kill -9 $PPID' 'seed ./x TestX'
+row models-mute false 'model a.cfg'
+row test-bad 'printf "ok  \texample.com/m/a\t1s\n--- FAIL: TestB (0s)\nFAIL\texample.com/m/b\t1s\ngate-test: every run ended\n"; exit 1' 'test ./a|test ./b'
+row test-killed 'printf "ok  \texample.com/m/cmd/rock-solid\t90s\n"; exit 137' 'test ./cmd/rock-solid'
+row conform-last true 'conform 0-39'
+rc=0
+(logs=$t/logs ledger=$t/ledger head=abc; . "$H/pregate-run.sh") >out 2>err || rc=$?
+bad() { echo "pregate-selftest: $1" >&2; cat out err >&2; exit 1; }
+[ $rc = 1 ] || bad "exit $rc, want 1"
+want() { grep -qE "$1" out || bad "no row like: $1"; }
+want '^lint +mac +[0-9]+  ok$'
+want '^test-lost +lap +[0-9]+  lost, not run: printf .*exit 255; .*/test-lost.log$'
+want '^seeds-dead +[?] +[?]  lost, not run: kill -9 [$]PPID; '
+want '^models-mute .*  FAIL see the log; '
+want "^test-bad .*  FAIL go test -count=1 -run '.*TestB.*' ./b; "
+want '^conform-last .*  ok$'
+[ "$(cut -f1 ledger)" = "$(printf '%s\n' lint 'test ./a' 'conform 0-39')" ] || { cat ledger >&2; bad "the wrong passes recorded"; }
+# Two runs of one branch at once: the older one's late pass is not the newer one's result.
+one() { # one HEAD SECONDS-OF-SEEDS RC-OF-SEEDS SECONDS-OF-LINT
+	mkdir "$1"
+	printf 'seeds-1\t1\tsleep %s; exit %s\tseed ./x TestX\nlint\t1\tsleep %s\tlint\n' "$2" "$3" "$4" >"$1/runs"
+	(logs=$t/logs ledger=$t/ledger head=$1; t=$t/$1; . "$H/pregate-run.sh") >"$1/out" 2>&1
+}
+one A 3 0 0 &
+sleep 1
+! one B 0 1 4 || bad "B passed"
+wait
+grep -qE '^seeds-1 .* FAIL ' B/out || { cat B/out >&2; bad "A's late pass replaced B's failure"; }
+! grep -q 'TestX.B' ledger || bad "B's failed seeds recorded as passed"
+echo "pregate-selftest: ok"

@@ -1,0 +1,35 @@
+# Lima VM rs-ci: the Mac's CI capacity as Linux. Two GitHub runners (label rs-mac, systemd services
+# actions.runner.*) and boxrun.sh's `rs-ci` target. No host mount: a CI job must not reach the Mac's home.
+# Started and stopped only through rs-ci.sh, which holds its memory in the Mac's resource ledger.
+base: template:ubuntu-26.04
+vmType: vz
+cpus: 10
+memory: 20GiB
+disk: 150GiB
+mounts: []
+containerd:
+  system: false
+  user: false
+provision:
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eux
+    command -v java && command -v gh && test -x /usr/local/go/bin/go && exit 0
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y fuse3 git gcc make util-linux curl jq zstd unzip gh openjdk-17-jdk-headless \
+      autoconf automake libtool-bin xfsprogs xfslibs-dev uuid-dev libattr1-dev libacl1-dev libaio-dev \
+      liburing-dev libcap-dev attr acl bc tcl-dev
+    curl -fsSL https://go.dev/dl/go1.27.4.linux-arm64.tar.gz | tar -C /usr/local -xz
+    ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
+- mode: user
+  script: |
+    #!/bin/bash
+    set -eux
+    mkdir -p ~/tmp ~/runs ~/.cache/rock-solid
+    : >> ~/.cache/rock-solid/heavy.lock
+    printf '#!/bin/sh\n# The VM is the cap: run as is.\nexec "$@"\n' > ~/runs/capped
+    chmod +x ~/runs/capped
+    grep -q /usr/local/go/bin ~/.profile || printf 'export PATH=/usr/local/go/bin:$HOME/go/bin:$PATH\nexport TMPDIR=$HOME/tmp\n' >> ~/.profile
+    [ -d ~/rock-solid/.git ] || git init -q ~/rock-solid
