@@ -2,6 +2,8 @@
 # Prints why seeds-main.yml's full run of the gate's seeds (the regression lane's next range, tools/sweep next -main)
 # is due at HEAD, main's tip, or nothing.
 #   scripts/seeds-full-due.sh ledger.tsv
+# With no ledger it reads the branch's and prints what seeds-main.yml's plan does with the answer: why=, empty when not
+# due, and range=, the range to run.
 # The last full run is the last finished row of the regression lane (range 0 or from 2^32) in ledger.tsv (branch
 # sweep-ledger): passed, or failed with
 # every failure a test's, as a part that died with none named ("?", a build break or a module download timing out)
@@ -12,7 +14,17 @@
 # one per commit and lane: a run cut short or died there is retried after the next landing. Fails when GitHub can't be
 # read.
 set -euo pipefail
-ledger=${1:?usage: $0 ledger.tsv}
+if [ $# = 0 ]; then
+	ledger=$(mktemp)
+	trap 'rm -f "$ledger"' EXIT
+	if git fetch -q origin sweep-ledger; then git show FETCH_HEAD:ledger.tsv >"$ledger"; fi
+	why=$("$0" "$ledger")
+	echo "${why:-not due}" >&2
+	range=$(go run ./tools/sweep next -main "$ledger")
+	printf 'why=%s\nrange=%s\n' "$why" "$range"
+	exit 0
+fi
+ledger=$1
 head=$(git rev-parse HEAD)
 last=$(awk -F'\t' '($3 == 0 || $3 >= 4294967296) && ($7 == "ok" || $7 == "fail" && $8 !~ /(^|,)\?@/) { c = $2 } END { print c }' "$ledger")
 awk -F'\t' -v h="$head" '($3 == 0 || $3 >= 4294967296) && $2 == h { f = 1 } END { exit !f }' "$ledger" && exit 0

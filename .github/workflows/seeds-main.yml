@@ -43,12 +43,7 @@ jobs:
       - id: due
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if git fetch -q origin sweep-ledger; then git show FETCH_HEAD:ledger.tsv >"$RUNNER_TEMP/ledger.tsv"; else : >"$RUNNER_TEMP/ledger.tsv"; fi
-          why=$(scripts/seeds-full-due.sh "$RUNNER_TEMP/ledger.tsv")
-          echo "${why:-not due}"
-          echo "why=$why" >>"$GITHUB_OUTPUT"
-          echo "range=$(go run ./tools/sweep next -main "$RUNNER_TEMP/ledger.tsv")" >>"$GITHUB_OUTPUT"
+        run: scripts/seeds-full-due.sh >>"$GITHUB_OUTPUT"
 
   seeds:
     needs: plan

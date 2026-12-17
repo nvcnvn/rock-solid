@@ -201,7 +201,7 @@
 - **Remove when:** the **Volume record dropped** item lands: every disk of the pool sweeps the volume and `FS.DropVolume` removes the record.
 
 ## Version pin: MkDocs, Material for MkDocs and Markdown extensions
-- **Where:** the `pip install` line of `.github/workflows/pages.yml`
+- **Where:** `pins` in `scripts/docs-site.sh`
 - **Why:** the docs site is built with `mkdocs build --strict`, and a new release of the theme, Python-Markdown or an extension can change rendering or add warnings that fail the build on a push to main. Material for MkDocs reaches end of life in May 2027, with Zensical as its successor.
 - **Remove when:** never removed, only bumped, with `uvx --with mkdocs-material --with mdx-truly-sane-lists mkdocs build --strict` clean at the new versions; move to Zensical before Material's end of life.
 
