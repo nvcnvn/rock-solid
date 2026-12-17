@@ -488,6 +488,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 			b.WriteString("\n")
 		}
+		if d.Flicker.Count > 0 || d.Flicker.Out {
+			b.WriteString("flicker  " + st.flickerText(&d) + "\n")
+		}
 		if d.Drain || d.ClassDrain != "" {
 			b.WriteString(strings.TrimSuffix("drain    under way: "+d.ClassDrain, ": ") + "\n")
 		}
@@ -881,6 +884,13 @@ func (d *DiskStatus) rejoinText() string {
 	}
 	if d.Damped {
 		cause += fmt.Sprintf("; flap damping holds it down too, after %d marks within flap_window", d.Flaps)
+	}
+	if d.Flicker.Out {
+		rejoin := "only while a PG it belongs to cannot serve without it: it is out of use for flickering"
+		if d.Needed && !(d.Damped && d.Refilled) {
+			rejoin = fmt.Sprintf("once its heartbeats have been normal for node_down_after (%s), though it is out of use for flickering: a PG it belongs to cannot serve without it", time.Duration(chunkstore.NodeDownAfter)*time.Microsecond)
+		}
+		return fmt.Sprintf("cause    %s\nrejoin   %s; take it back with rock-solid disk undrain %d\n", cause, rejoin, d.Disk)
 	}
 	if d.storeFull() {
 		return fmt.Sprintf("cause    %s\nrejoin   %s\n", cause, "once a restart of its node opens its store with room and its heartbeats are normal; nothing frees its log while it is stopped: free space on it or add a disk to the pool")

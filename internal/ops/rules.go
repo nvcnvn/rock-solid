@@ -84,9 +84,11 @@ var Rules = []Rule{
 	{"session_evicting", Healthy, "the sessions the control-plane leader evicts and the time left before each is fenced", "#sessions-and-fencing", "nothing if a lock's owner asked for it rightly; once fenced, restart the pods of the node's mounts"},
 	{"disk_rebuilding", Degraded, "each disk's store phase in its node's facts", "#node-facts", "wait: the store serves again once it has replayed its log; if it stays, collect a support bundle"},
 	{"disk_lost_record", Degraded, "the PGs a disk's store answers peering of as lost, past a record its last replay could not read", "#peering", "nothing while another member of each interval the disk was up in is up; bring such a member back, or give the PG's chunks up if none will return"},
+	{"disk_out", Degraded, "the disk record's mark that a disk is out of use for its flickers", "#failure-detection", "replace the drive, or take it back with rock-solid disk undrain if it is good again"},
 	{"rebuild_pending", Degraded, "the disk record's down ages against refill_after", "#epoch-changes-and-failure-detection", "bring the disk back before its rebuild starts"},
 	{"purge_stalled", Degraded, "each led metadata group's purger: whether it runs and how long it has held entries without finishing one", "#freeing-space", "find why the purger's leader finishes none: a mount that does not answer its drain, a PG refusing punches, or no purger"},
 	{"worn_out", Degraded, "each disk's wear against its rating, as the drive reports it", "#volume-size-and-capacity", "replace the disk: drain it, then remove it"},
+	{"flickering_disk", Healthy, "the times within flicker_window the detector marked a disk down for its own stall, failed log or slowness, against its pool's flicker_limit", "#failure-detection", "plan the drive's replacement, or fix what makes it stall, before it is taken out of use"},
 	{"wear", Healthy, "each disk's wear and what was written to it in the last day", "#volume-size-and-capacity", "plan the disk's replacement"},
 }
 
@@ -127,9 +129,23 @@ func Failing(h *DiskHealth, l *LeaderDisk) string {
 	case l != nil && l.Failed != "":
 		return "found failed within flap_window: " + l.Failed
 	case l != nil && l.Slow:
-		return "marked slow within flap_window"
+		return markedSlow
 	}
 	return ""
+}
+
+// markedSlow is why a disk the leader judged slow is failing, linkSuspect what it adds when every disk of the node is: the latency is
+// its members' acknowledgments', taken over the network.
+const (
+	markedSlow  = "marked slow within flap_window"
+	linkSuspect = ", as every disk of its node is: check the node's network link before the drive"
+)
+
+// allSlow reports whether the leader judged every disk of node slow.
+func (v *view) allSlow(node uint32) bool {
+	return !slices.ContainsFunc(v.ctl.Disks, func(d RecordedDisk) bool {
+		return d.Node == node && !d.Gone && !slices.ContainsFunc(v.leader.Disks, func(l LeaderDisk) bool { return l.Disk == d.Disk && l.Slow })
+	})
 }
 
 // WearDays is how many days disk h has before its wear reaches its rating at the rate it was
@@ -324,8 +340,13 @@ func (v *view) ruleItems(st *Status) {
 			continue
 		}
 		failing[d.Disk] = d.Mark == "up"
-		st.Now = append(st.Now, item("failing_disk", fmt.Sprintf("disk %d (%s) is failing: %s", d.Disk, NodeName(d.Node), d.Failing), explainDisk(d.Disk)))
+		it := item("failing_disk", fmt.Sprintf("disk %d (%s) is failing: %s", d.Disk, NodeName(d.Node), d.Failing), explainDisk(d.Disk))
+		if strings.HasSuffix(d.Failing, linkSuspect) {
+			it.Action = "check the node's network link; drain the disk if the link is good"
+		}
+		st.Now = append(st.Now, it)
 	}
+	st.flickers()
 	for _, p := range st.PGs {
 		for _, m := range p.Members {
 			if failing[m.Disk] && p.needsCopyOn(m) {

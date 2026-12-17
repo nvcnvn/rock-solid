@@ -143,6 +143,37 @@
             "minimum": 0,
             "type": "integer"
           },
+          "flicker": {
+            "properties": {
+              "count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kept": {
+                "type": "string",
+                "x-rock-solid-name": false
+              },
+              "limit": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "nowhere": {
+                "type": "boolean"
+              },
+              "out": {
+                "type": "boolean"
+              },
+              "out_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "window_us": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "health": {
             "properties": {
               "checksum_error_age_us": {

@@ -48,6 +48,12 @@ var scenarios = map[string]func(c *cluster){
 	},
 	"halted_replica": func(c *cluster) { c.node(1).Replicas[0].HaltIndex = 5 },
 	"failing_disk":   func(c *cluster) { c.node(1).Disks[0].Health.CriticalWarning = 4 },
+	"flickering_disk": func(c *cluster) {
+		c.node(10).Leader.Disks[0].Flicker = Flicker{Count: 3, Limit: 10, WindowUs: 86_400_000_000}
+	},
+	"disk_out": func(c *cluster) {
+		c.node(10).Leader.Disks[0].Flicker = Flicker{Count: 10, Limit: 10, WindowUs: 86_400_000_000, Out: true}
+	},
 	"floor_held": func(c *cluster) {
 		c.node(1).Disks[0].Floor = ReplayFloor{Held: true, Gated: true, Unreadable: true, LagBytes: 640 << 20, WindowBytes: 64 << 20}
 	},
@@ -259,6 +265,9 @@ func TestExporterMatchesStatus(t *testing.T) {
 			if strings.HasPrefix(sc.Text(), "#") {
 				continue
 			}
+			if strings.HasPrefix(sc.Text(), "rock_solid_disk_") {
+				continue
+			}
 			m := gauge.FindStringSubmatch(sc.Text())
 			if m == nil {
 				t.Fatalf("%s: unparsable line %q", r.ID, sc.Text())
@@ -433,10 +442,11 @@ func TestChartAlertsOnExporterSeries(t *testing.T) {
 		t.Fatal(err)
 	}
 	alert, series := regexp.MustCompile(`- alert: RockSolid(\w+)\n\s+expr: (.*)`), regexp.MustCompile(`rock_solid_\w+`)
+	published := newCluster(1).status().Metrics()
 	states := map[State]bool{}
 	for _, m := range alert.FindAllStringSubmatch(string(b), -1) {
 		for _, s := range series.FindAllString(m[2], -1) {
-			if s != "rock_solid_state" && s != "rock_solid_rule" {
+			if !strings.Contains(published, "# TYPE "+s+" ") {
 				t.Errorf("alert %s reads %s, which the exporter does not publish", m[1], s)
 			}
 		}
@@ -538,6 +548,10 @@ func TestExplainDiskSaysWhyItIsDownAndWhenItRejoins(t *testing.T) {
 			"at the leader's next pass: a PG it belongs to cannot serve without it, and placement cannot refill its member there"},
 		{"failed and needed, not normal yet", func(l *LeaderDisk) { l.Cause, l.Needed = "failed", true }, "failed: it stalled again within flap_window, past node_down_after or under an earlier leader, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
 			"at its next normal heartbeat: a PG it belongs to cannot serve without it"},
+		{"out of use", func(l *LeaderDisk) { l.Cause, l.Flicker.Out = "stalled", true }, "stalled once: its oldest I/O passed member_timeout, or a probe showed it so; a first stall within flap_window is not counted as failing",
+			"only while a PG it belongs to cannot serve without it: it is out of use for flickering; take it back with rock-solid disk undrain 3"},
+		{"out of use and needed", func(l *LeaderDisk) { l.Cause, l.Flicker.Out, l.Needed = "stalled", true, true }, "stalled once: its oldest I/O passed member_timeout, or a probe showed it so; a first stall within flap_window is not counted as failing",
+			"once its heartbeats have been normal for node_down_after (5s), though it is out of use for flickering: a PG it belongs to cannot serve without it; take it back with rock-solid disk undrain 3"},
 	} {
 		cl := degraded()
 		c.set(&cl.node(10).Leader.Disks[2])

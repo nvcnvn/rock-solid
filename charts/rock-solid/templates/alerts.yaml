@@ -47,6 +47,14 @@ spec:
           for: 5m
           labels: {severity: info}
           annotations: {summary: "rock-solid rule {{`{{ $labels.id }}`}} fires, raising {{`{{ $labels.raises }}`}}: rock-solid explain names its facts"}
+        - alert: RockSolidDiskFlickering
+          expr: rock_solid_disk_flickers >= 3 unless on (disk) rock_solid_disk_out == 1
+          labels: {severity: warning}
+          annotations: {summary: "disk {{`{{ $labels.disk }}`}} on {{`{{ $labels.node }}`}} stalled, failed or turned slow {{`{{ $value }}`}} times; at {{`{{ $labels.limit }}`}} (0: never) it is taken out of use: plan its replacement, and see rock-solid explain disk {{`{{ $labels.disk }}`}}"}
+        - alert: RockSolidDiskOut
+          expr: rock_solid_disk_out == 1
+          labels: {severity: critical}
+          annotations: {summary: "disk {{`{{ $labels.disk }}`}} on {{`{{ $labels.node }}`}} is out of use after flickering up to its limit: replace it, or take it back with rock-solid disk undrain {{`{{ $labels.disk }}`}}"}
         - alert: RockSolidExporterAbsent
           expr: absent(rock_solid_state{job="{{ .Release.Name }}-exporter", namespace="{{ .Release.Namespace }}"})
           for: {{ .Values.monitoring.absentFor }}

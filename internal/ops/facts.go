@@ -665,7 +665,8 @@ type LeaderDisk struct {
 	Refilled bool    `json:"refilled_elsewhere,omitempty"`
 	Nowhere  *PGName `json:"no_destination,omitempty"`
 	// SlowKept is set while the disk has been slow for slow_disk_window and stays up, as marking it down would leave a PG below min_live.
-	SlowKept bool `json:"slow_kept,omitempty"`
+	SlowKept bool    `json:"slow_kept,omitempty"`
+	Flicker  Flicker `json:"flicker"`
 }
 
 // LeadPG is a PG as its primary's last heartbeat reported it, Short as Member's.

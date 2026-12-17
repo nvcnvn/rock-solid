@@ -207,6 +207,7 @@ type DiskStatus struct {
 	Needed      bool      `json:"needed_by_pg"`
 	Refilled    bool      `json:"refilled_elsewhere"`
 	SlowKept    bool      `json:"slow_kept"`
+	Flicker     Flicker   `json:"flicker"`
 	// StallAgeUs and StallIOUs are the age of the disk's last stall and of its oldest I/O then, as LeaderDisk says.
 	StallAgeUs core.Tick `json:"stall_age_us,omitempty"`
 	StallIOUs  core.Tick `json:"stall_io_us,omitempty"`
@@ -627,7 +628,7 @@ func (v *view) disks() []DiskStatus {
 			for i, l := range v.leader.Disks {
 				if l.Disk == d.Disk {
 					ld = &v.leader.Disks[i]
-					s.HeardAgeUs, s.Flaps, s.SlowKept, s.StallAgeUs, s.StallIOUs = l.HeardAgeUs, l.Flaps, l.SlowKept, l.StallAgeUs, l.StallIOUs
+					s.HeardAgeUs, s.Flaps, s.SlowKept, s.StallAgeUs, s.StallIOUs, s.Flicker = l.HeardAgeUs, l.Flaps, l.SlowKept, l.StallAgeUs, l.StallIOUs, l.Flicker
 					if l.Mark == "down" {
 						s.DownAgeUs = l.DownAgeUs
 						s.Cause, s.Damped, s.Normal, s.NormalAgeUs, s.Needed, s.Refilled = l.Cause, l.Damped, l.Normal, l.NormalAgeUs, l.Needed, l.Refilled
@@ -657,6 +658,9 @@ func (v *view) disks() []DiskStatus {
 			}
 		}
 		s.Failing, s.OverTemperature = Failing(&s.Health, ld), s.Health.CriticalWarning&temperatureWarning != 0
+		if s.Failing == markedSlow && v.allSlow(d.Node) {
+			s.Failing += linkSuspect
+		}
 		if s.Error != "" {
 			s.Failing = "its store stopped: " + s.Error
 		}
