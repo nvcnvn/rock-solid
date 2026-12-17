@@ -90,8 +90,8 @@
 - **Why:** a release tag can be moved to other code, so a tag would let an action's owner change what runs with this repository's token; a commit cannot change. TLC's speed depends on the JVM, and the 600 s `ci` budget was measured on Java 17, which TLC 1.7.4 runs on.
 - **Remove when:** never removed, only bumped. Bump an action to a release at least two weeks old, and Java only with a `ci` run of every model that still fits the budget.
 
-## Workaround: `go test -p 3` in CI
-- **Where:** the `test` job in `.github/workflows/gate.yml`
+## Workaround: `go test -p 3` in the gate's tests
+- **Where:** `TEST_P` in `scripts/gate-test.sh`
 - **Why:** `internal/chunkstore`'s tests peak near 4.3 GB resident, and Go's default runs as many packages at once as the runner has CPUs, 4, so three at a time keeps a runner's 16 GB clear of the heaviest packages running together.
 - **Remove when:** the heaviest test package peaks under 3 GB, or the runner has 32 GB.
 

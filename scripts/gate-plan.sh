@@ -103,7 +103,7 @@ keys() {
 # directory (cmd/rock-solid's tests read docs/operator and blogs, internal/ops's docs/design); one naming the
 # repository's root reads the seeded packages' .go files, as internal/sim/seeds's tests parse them. A line of
 # scripts/seeds.sh's list that the change adds or removes, in SEEDS_DIFF (git diff -U0 of scripts/seeds.sh), reaches
-# its own package. Every package is reached when the change touches go.mod or go.sum, gate.yml or this script, a line
+# its own package. Every package is reached when the change touches go.mod or go.sum, gate.yml, gate-test.sh or this script, a line
 # of seeds.sh off its list or seeds.sh with no SEEDS_DIFF, a .go file outside every package, a file under internal/,
 # cmd/, tools/ or third_party/ that no package embeds or keeps in its testdata, or any other path not under docs/,
 # blogs/, models/, scripts/, charts/ or .github/ and not a root .md file (go.work, a name git quotes); when a seeded
@@ -111,7 +111,7 @@ keys() {
 reached() {
 	local changed list reads lists seeded own=
 	changed=$(cat "${CHANGED_FILE:-/dev/null}" 2>/dev/null) || true
-	if [ -z "$changed" ] || grep -qxE 'go\.(mod|sum)|scripts/gate-plan\.sh|\.github/workflows/gate\.yml' <<<"$changed"; then
+	if [ -z "$changed" ] || grep -qxE 'go\.(mod|sum)|scripts/gate-(plan|test)\.sh|\.github/workflows/gate\.yml' <<<"$changed"; then
 		echo all
 		return
 	fi
