@@ -123,6 +123,41 @@ cp "parts/sweep-part-$canary/"* "$tmp/flat"
 PARTS="[{\"row\": $base}]"
 scripts/sweep-canary.sh parts | grep -q "no canary ran" || die "a run with no canary looks for one"
 
+# A part is finished only when seeds.sh reached its last line: one that stopped at a build, or whose modules never came,
+# fails, says why and leaves no meta; one with a failing test leaves it, as does one whose download came at the third try.
+cp scripts/seeds.sh "$tmp/seeds.sh"
+real=$(command -v go)
+cat >"$tmp/bin/go" <<GO
+#!/bin/bash
+if [ "\$1 \$2" = "mod download" ] && [ "\$(cat "\$TMP/misses" 2>/dev/null || echo 0)" -gt 0 ]; then
+	echo \$((\$(cat "\$TMP/misses") - 1)) >"\$TMP/misses"
+	echo "stream error: INTERNAL_ERROR"
+	exit 1
+fi
+exec "$real" "\$@"
+GO
+chmod +x "$tmp/bin/go"
+part() {
+	printf '#!/bin/bash\n%s\n' "$2" >scripts/seeds.sh
+	echo "$1" >"$tmp/misses"
+	rm -rf parts
+	DOWNLOAD_WAIT=0 scripts/sweep-part.sh -plan "{\"row\": $base, \"range\": 5, \"shard\": 0, \"shards\": 16, \"scale\": 1, \"tests\": \"\"}" >"$tmp/out" 2>&1
+}
+meta=parts/sweep-part-$base/meta
+built='echo "ok internal/x TestX: part 0/16 of 1600 seeds in 9 s"; echo "FAIL internal/y [setup failed]"; exit 1'
+! part 0 "$built" || die "a part that stopped at a build passed: $(cat "$tmp/out")"
+[ ! -e "$meta" ] || die "a part that stopped at a build counts as finished"
+grep -q '^::error::the part did not finish: .*setup failed' "$tmp/out" || die "a part that stopped at a build does not say so: $(cat "$tmp/out")"
+failed='echo "FAIL internal/x TestX over part 0/16 of 1600 seeds"; echo "part 0/16 of 0 seeds in 9 s"; exit 1'
+part 2 "$failed" || die "a part with a failing test, its modules at the third try, did not finish: $(cat "$tmp/out")"
+[ "$(cut -d' ' -f3 "$meta")" = 1 ] || die "a part with a failing test has meta \"$(cat "$meta" 2>&1)\""
+! part 9 "$failed" || die "a part whose modules never came passed"
+[ ! -e "$meta" ] && grep -q '^::error::.*modules did not download.*INTERNAL_ERROR' "$tmp/out" || die "a part whose modules never came: $(cat "$tmp/out")"
+! part 0 'kill -TERM $$' || die "a part ended by a signal passed"
+[ ! -e "$meta" ] || die "a part ended by a signal counts as finished"
+rm "$tmp/bin/go"
+cp "$tmp/seeds.sh" scripts/seeds.sh
+
 # The watch of the watch (scripts/test-health.sh -stale): quiet before the first check and while the last is at most 2 days
 # old; past that one comment for each last check; and with the issue gone, one that opens it again.
 cat >"$tmp/bin/gh" <<'GH'

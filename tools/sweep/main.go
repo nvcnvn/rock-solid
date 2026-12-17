@@ -183,12 +183,12 @@ func lane(rng int) int {
 // row holds, so two lanes or two runs racing on a stale ledger rarely pick the same seeds.
 var drawRange = rand.IntN
 
-// settles reports whether a row settles its range: it passed, ran at commit, or every part finished and
+// settles reports whether a row settles its range: it passed, ran whole at commit, or every part finished and
 // an open issue tracks every test it failed on (known), so swept again it would fail there again. A seed
 // replays the same run until its package or a dependency changes, so a range is never swept twice at one
 // commit.
 func settles(r row, commit string, known map[string]bool) bool {
-	return r.result == "ok" || r.commit == commit || r.result == "fail" && !slices.ContainsFunc(r.failures, func(f string) bool {
+	return r.result == "ok" || r.commit == commit && finished(r) || r.result == "fail" && !slices.ContainsFunc(r.failures, func(f string) bool {
 		t, _, _ := strings.Cut(f, "@")
 		return !known[t]
 	})
@@ -240,7 +240,7 @@ func partSeeds(rng int) (seedsRange, shard int) {
 }
 
 // finished reports whether every part of a row's run ended and named what failed: a part that died
-// with no failing test named ("?") ran few of its seeds.
+// with no failing test named ("?", in rows of before sweep-part.sh left those unfinished) ran few of its seeds.
 func finished(r row) bool {
 	return r.result == "ok" || r.result == "fail" && !slices.ContainsFunc(r.failures, func(f string) bool { return strings.HasPrefix(f, "?@") })
 }
@@ -388,7 +388,6 @@ func fleetSeeds(rng, units int) (seedsRange, shard, shards int) {
 var (
 	okLine     = regexp.MustCompile(`^ok \S+ \S+: (?:part (\d+)/(\d+) of )?(\d+) seeds`)
 	failLine   = regexp.MustCompile(`^FAIL (\S+) (\S+) over`)
-	totalLine  = regexp.MustCompile(`^(?:part \d+/\d+ of )?\d+ seeds in \d+ s$`)
 	replayLine = regexp.MustCompile(`replay: (go test .* -seed (\d+).*)$`)
 )
 
@@ -434,8 +433,8 @@ func readRegular(path string) ([]byte, error) {
 
 // part reads one job's directory: the seeds it finished, its CPU minutes and its failing tests. A
 // failing test's replay and log are those printed since the test before it; the dump, the first in the
-// log, goes with the test it was printed for; a run that died past its last FAIL line, or before any,
-// adds a failing test "?". A job that left no meta did not finish.
+// log, goes with the test it was printed for. A job that left no meta, or that failed with no test failing, did
+// not finish.
 func part(dir string) (seeds int64, cpuMin float64, fs []*failure, done bool, err error) {
 	meta, err := readRegular(filepath.Join(dir, "meta"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -484,10 +483,8 @@ func part(dir string) (seeds int64, cpuMin float64, fs []*failure, done bool, er
 	if status == 0 {
 		return seeds, cpuMin, nil, true, nil
 	}
-	if last := lines[len(lines)-1]; len(fs) == 0 || !totalLine.MatchString(last) && !failLine.MatchString(last) {
-		f.test = "?"
-		f.tail = strings.Join(lines[max(0, len(lines)-40):], "\n")
-		fs = append(fs, f)
+	if len(fs) == 0 {
+		return 0, 0, nil, false, nil
 	}
 	replayed := map[string]string{}
 	if r, err := readRegular(filepath.Join(dir, "replayed")); err == nil {
@@ -561,9 +558,6 @@ func record(a recordArgs) error {
 	byTest := map[string][]*failure{}
 	var tests []string
 	for _, f := range fails {
-		if f.test == "?" {
-			continue
-		}
 		if byTest[f.test] == nil {
 			tests = append(tests, f.test)
 		}

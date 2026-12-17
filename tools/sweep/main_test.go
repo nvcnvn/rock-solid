@@ -349,18 +349,28 @@ func TestAPartCutShortBesideAKnownFailureIsSweptAgain(t *testing.T) {
 	}
 }
 
-// A run that dies past a failing test, as a later build failure ends it, keeps both failures.
-func TestARunThatDiesPastAFailureRecordsBoth(t *testing.T) {
+// A part that failed with no test failing did not run its seeds: its row is incomplete and no row settles it, even at
+// its commit. So is a row of before scripts/sweep-part.sh left such a part unfinished, its failure named "?".
+func TestAPartThatDiedWithNoTestFailingIsSweptAgain(t *testing.T) {
 	dir := t.TempDir()
 	ledger := filepath.Join(dir, "ledger.tsv")
-	part := writePart(t, filepath.Join(dir, "p"), "FAIL internal/a TestA over 100 seeds\n# internal/b\nb.go:1: undefined: x\n", "60 4 1", "")
-	sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "aaa", "-range", "1", "-jobs", "1", "-run", "u", part)
+	part := writePart(t, filepath.Join(dir, "p"), "ok internal/a TestA: part 0/16 of 100 seeds in 1 s\n# internal/b\nb.go:1: undefined: x\n", "60 4 1", "")
+	sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "aaa", "-range", strconv.Itoa(hostedBase), "-jobs", "1", "-run", "u", part)
 	got, err := os.ReadFile(ledger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "\tfail\tTestA@?,?@?\n"; !strings.HasSuffix(string(got), want) {
-		t.Fatalf("the ledger is\n%s\nwant a line ending %q", got, want)
+	if !strings.HasSuffix(string(got), "\tincomplete\t-\n") {
+		t.Fatalf("the ledger is\n%s\nwant an incomplete row", got)
+	}
+	old := fmt.Sprintf("2026-12-17T00:00:00Z\taaa\t%d\t40\t1\t1.3\tfail\t?@?\n", hostedBase)
+	for _, rows := range []string{string(got), old} {
+		if err := os.WriteFile(ledger, []byte(rows), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := sweep(t, "next", "-commit", "aaa", ledger); !strings.HasPrefix(got, fmt.Sprintf("%d ", hostedBase)) {
+			t.Errorf("after\n%s\nthe part is not swept again: next picked %q", rows, got)
+		}
 	}
 }
 
@@ -622,6 +632,48 @@ esac
 	}
 }
 
+// A test with an open issue that breaks another invariant is another bug: it is told in a new comment, which notifies,
+// not folded into the one that is edited.
+func TestAnotherInvariantOfATrackedTestIsANewComment(t *testing.T) {
+	dir := t.TempDir()
+	stub := `#!/bin/bash
+echo "$1 $2 $3" >>"$DIR/log"
+case "$*" in
+"issue list "*) echo 7 ;;
+"issue comment "*) n=$(($(cat "$DIR/n" 2>/dev/null || echo 0) + 1)); echo $n >"$DIR/n"; cat >"$DIR/comment-$n" ;;
+"api --paginate "*) for f in "$DIR"/comment-*; do [ ! -e "$f" ] || jq -Rsc --argjson id "${f##*-}" '{id: $id, body: .}' "$f"; done ;;
+"api -X PATCH "*) cat >"$DIR/comment-$(sed -E 's,.*comments/([0-9]+) .*,\1,' <<<"$*")" ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIR", dir)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	fail := func(seed int, invariant string) {
+		log := fmt.Sprintf("--- FAIL: TestX (0.1s)\n    x.go:1: invariant %q broken\n    x.go:1: replay: go test ./internal/x -run '^TestX$' -seed %d\nFAIL internal/x TestX over part 0/16 of 300 seeds\n", invariant, seed)
+		part := writePart(t, filepath.Join(dir, "part"), log, "60 4 1", "", "TestX 2\n")
+		sweep(t, "record", "-ledger", filepath.Join(dir, "ledger.tsv"), "-commit", "aaa", "-range", strconv.Itoa(hostedBase+seed), "-jobs", "1", "-run", "u", part)
+	}
+	fail(41, "no read of block 8 is stale")
+	fail(42, "no read of block 9 is stale")
+	fail(43, "no acknowledged write is lost")
+	fail(44, "no read of block 7 is stale")
+	n, _ := os.ReadFile(filepath.Join(dir, "n"))
+	var all string
+	cs, _ := filepath.Glob(filepath.Join(dir, "comment-*"))
+	for _, c := range cs {
+		b, _ := os.ReadFile(c)
+		all += string(b)
+	}
+	if strings.TrimSpace(string(n)) != "2" {
+		t.Errorf("two invariants, one broken over different blocks, made %s comments, not 2", bytes.TrimSpace(n))
+	}
+	if !strings.Contains(all, "no acknowledged write is lost") {
+		t.Errorf("the issue no longer says anywhere that an acknowledged write was lost:\n%s", all)
+	}
+}
+
 // One part that never finishes must not hold the lane to itself: a run still fills its jobs.
 func TestAPartThatNeverFinishesDoesNotHoldTheLane(t *testing.T) {
 	var rows []row
@@ -669,47 +721,5 @@ func TestABadLedgerLineStopsNoSweep(t *testing.T) {
 	sweep(t, "record", "-ledger", ledger, "-commit", "b", "-range", strconv.Itoa(hostedBase+laneParts-1), "-jobs", "1", "-run", "u", part)
 	if got, _ := os.ReadFile(ledger); !strings.HasSuffix(string(got), "\tok\t-\n") {
 		t.Errorf("past a line cut short, the part is not recorded:\n%s", got)
-	}
-}
-
-// A test with an open issue that breaks another invariant is another bug: it is told in a new comment, which notifies,
-// not folded into the one that is edited.
-func TestAnotherInvariantOfATrackedTestIsANewComment(t *testing.T) {
-	dir := t.TempDir()
-	stub := `#!/bin/bash
-echo "$1 $2 $3" >>"$DIR/log"
-case "$*" in
-"issue list "*) echo 7 ;;
-"issue comment "*) n=$(($(cat "$DIR/n" 2>/dev/null || echo 0) + 1)); echo $n >"$DIR/n"; cat >"$DIR/comment-$n" ;;
-"api --paginate "*) for f in "$DIR"/comment-*; do [ ! -e "$f" ] || jq -Rsc --argjson id "${f##*-}" '{id: $id, body: .}' "$f"; done ;;
-"api -X PATCH "*) cat >"$DIR/comment-$(sed -E 's,.*comments/([0-9]+) .*,\1,' <<<"$*")" ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(stub), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("DIR", dir)
-	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
-	fail := func(seed int, invariant string) {
-		log := fmt.Sprintf("--- FAIL: TestX (0.1s)\n    x.go:1: invariant %q broken\n    x.go:1: replay: go test ./internal/x -run '^TestX$' -seed %d\nFAIL internal/x TestX over part 0/16 of 300 seeds\n", invariant, seed)
-		part := writePart(t, filepath.Join(dir, "part"), log, "60 4 1", "", "TestX 2\n")
-		sweep(t, "record", "-ledger", filepath.Join(dir, "ledger.tsv"), "-commit", "aaa", "-range", strconv.Itoa(hostedBase+seed), "-jobs", "1", "-run", "u", part)
-	}
-	fail(41, "no read of block 8 is stale")
-	fail(42, "no read of block 9 is stale")
-	fail(43, "no acknowledged write is lost")
-	fail(44, "no read of block 7 is stale")
-	n, _ := os.ReadFile(filepath.Join(dir, "n"))
-	var all string
-	cs, _ := filepath.Glob(filepath.Join(dir, "comment-*"))
-	for _, c := range cs {
-		b, _ := os.ReadFile(c)
-		all += string(b)
-	}
-	if strings.TrimSpace(string(n)) != "2" {
-		t.Errorf("two invariants, one broken over different blocks, made %s comments, not 2", bytes.TrimSpace(n))
-	}
-	if !strings.Contains(all, "no acknowledged write is lost") {
-		t.Errorf("the issue no longer says anywhere that an acknowledged write was lost:\n%s", all)
 	}
 }

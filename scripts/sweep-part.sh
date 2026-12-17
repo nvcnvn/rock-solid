@@ -4,7 +4,8 @@
 # failing test (KEEP_GOING), its log and what explains
 # a failure in OUT (default out/): the first failing run's status and dump, and for each failing test
 # how many of two replays failed. Its meta counts CPUS (default the machine's) as busy. Exits as
-# seeds.sh did.
+# seeds.sh did. A part that did not run every test (its modules did not download, a build failed, a signal) leaves no
+# meta, says why in an ::error:: line and fails.
 #   SEEDS_RANGE=5 SHARD=0 SHARDS=16 scripts/sweep-part.sh   by hand, as the fleet and seeds-main.yml run it
 #   scripts/sweep-part.sh -plan "$(scripts/sweep-next.sh -night | jq -c '.[0]')"
 # runs one part of a lane's plan instead, the workflows' way, on any machine: into parts/sweep-part-<row>, in as many
@@ -35,11 +36,27 @@ if [ "${1:-}" = -plan ]; then
 fi
 out=${OUT:-out}
 mkdir -p "$out"
+# unfinished REASON [STATUS]: ends a part that did not run its seeds, with no meta, so that no lane records it as swept.
+unfinished() {
+	echo "::error::the part did not finish: $1"
+	exit "${2:-1}"
+}
+# seeds.sh builds one package after another, so a download that fails there ends the part halfway.
+for try in 1 2 3 4; do
+	go mod download >"$out/seeds.log" 2>&1 && break
+	((try < 4)) || unfinished "the modules did not download in $try tries: $(tail -n 1 "$out/seeds.log")"
+	sleep $((try * ${DOWNLOAD_WAIT:-10}))
+done
 status=0
 # shellcheck disable=SC2086 # TESTS is a list of names.
 KEEP_GOING=1 scripts/seeds.sh ${TESTS:-} >"$out/seeds.log" 2>&1 || status=$?
-# A part cut off by a signal, as a cancelled run's is, writes no meta: it counts as unfinished, not failed.
-case $status in 130 | 143) exit $status ;; esac
+# Its last line, which it reaches past any failing test, says that every test ran: without it the run was cut off by a
+# signal, as a cancelled run's is, or stopped at a build.
+last=$(tail -n 1 "$out/seeds.log")
+if ! grep -qE '^(part [0-9]+/[0-9]+ of )?[0-9]+ seeds in [0-9]+ s$' <<<"$last"; then
+	tail -n 60 "$out/seeds.log"
+	unfinished "scripts/seeds.sh stopped with status $status before its last test: $last" $((status > 0 ? status : 1))
+fi
 echo "$SECONDS ${CPUS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)} $status" >"$out/meta"
 tail -n 60 "$out/seeds.log"
 from=$(grep -o -m1 'rock-solid status --from [^ ]*' "$out/seeds.log" | cut -d' ' -f4 || true)
