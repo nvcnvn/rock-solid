@@ -11,8 +11,11 @@ import (
 const (
 	recordMagic = "RSRC"
 	// doubtMagic replaces recordMagic in the header of a record recovery dropped in doubt.
-	doubtMagic  = "RSRD"
-	preludeSize = 56
+	doubtMagic = "RSRD"
+	// headerlessMagic replaces recordMagic in the header of a record recovery dropped under no header of
+	// its segment, so that a start after one cut short still reports the round (Recovery.Headerless).
+	headerlessMagic = "RSRH"
+	preludeSize     = 56
 
 	writeEntrySize    = 34
 	copyEntrySize     = writeEntrySize + 8
@@ -584,8 +587,10 @@ type RecordHeader struct {
 	Entries []Entry
 	// Doubt marks a record recovery dropped past the end of the log with its writes in doubt.
 	Doubt bool
-	crcs  []byte
-	raw   []byte
+	// headerless marks one in doubt that recovery dropped under no header of its segment.
+	headerless bool
+	crcs       []byte
+	raw        []byte
 }
 
 // DataCRC is the stored checksum of data block i.
@@ -616,8 +621,8 @@ func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (Rec
 	if len(img) < len(recordMagic) {
 		return RecordHeader{}, ErrTruncated
 	}
-	doubt := string(img[:len(doubtMagic)]) == doubtMagic
-	if string(img[:len(recordMagic)]) != recordMagic && !doubt {
+	magic := string(img[:len(recordMagic)])
+	if !isRecordMagic(magic) {
 		return RecordHeader{}, ErrBadMagic
 	}
 	if len(img) < preludeSize {
@@ -680,8 +685,10 @@ func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (Rec
 	if !isZero(h[crcEnd:]) {
 		return RecordHeader{}, ErrMalformed
 	}
-	return RecordHeader{Record: rec, Layout: lay, Entries: entries[first:], Doubt: doubt, crcs: h[pos:crcEnd], raw: h}, nil
+	return RecordHeader{Record: rec, Layout: lay, Entries: entries[first:], Doubt: magic != recordMagic, headerless: magic == headerlessMagic, crcs: h[pos:crcEnd], raw: h}, nil
 }
+
+func isRecordMagic(m string) bool { return m == recordMagic || m == doubtMagic || m == headerlessMagic }
 
 // clearsPastSector reports that header h, which failed its checksum, checks with every byte past
 // its first sector cleared, and clears them. A sector lands whole or not at all, so a header whose
@@ -718,11 +725,11 @@ func decodeSectorHeader(img []byte, at Place, blocksLeft uint32, entries []Entry
 	return h, err == nil && !h.Doubt && h.Layout.HeaderBytes <= sectorSize, ErrBadChecksum
 }
 
-// doubtBlock is the first block of h's header marked in doubt: only its magic and checksum, both in
+// markBlock is the first block of h's header marked with magic: only its magic and checksum, both in
 // the first sector, change, so a torn write of it leaves the header whole, marked or as it was.
-func (h *RecordHeader) doubtBlock() []byte {
+func (h *RecordHeader) markBlock(magic string) []byte {
 	b := slices.Clone(h.raw)
-	copy(b, doubtMagic)
+	copy(b, magic)
 	core.PutCRC32C(b[recCRC:], headerCRC(b, recCRC))
 	return b[:core.BlockSize]
 }

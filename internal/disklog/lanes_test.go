@@ -256,8 +256,8 @@ func TestRecoverCrashInTheRoundThatOpensAMergeSegment(t *testing.T) {
 		if res.durable != last {
 			t.Fatalf("header %v: recovered LSN %d, want %d", header, res.durable, last)
 		}
-		if !header && !isZeroBlock(h.read(129, 1)) {
-			t.Fatal("the record of a merge segment whose header never landed was not erased")
+		if !header && startsRecord(h.read(129, 1)) {
+			t.Fatal("the record of a merge segment whose header never landed was not dropped")
 		}
 		ev := h.putMerge(1, runOwner, 100, 3)
 		wantSeq, wantBlock := uint64(3), uint32(1)

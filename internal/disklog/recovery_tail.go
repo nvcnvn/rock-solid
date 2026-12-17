@@ -145,13 +145,20 @@ func wasHeader(b []byte, logID uint64) bool {
 // Erased is the number of record headers past the durable end that recovery erased.
 func (r *Recovery) Erased() int { return len(r.erase) }
 
-// Headerless is the LSN of the first record recovery erased as a round in flight with no header of
+// Headerless is the LSN of the first record recovery dropped as a round in flight with no header of
 // its segment before it, 0 for none: a power cut leaves that, and so does damage to a header that
-// landed, whose round may have been acknowledged.
+// landed, whose round may have been acknowledged. Recovery marks such a record in place of erasing it,
+// so one after a recovery cut short still names it, until the log has gone on past its LSN.
 func (r *Recovery) Headerless() (lsn uint64) {
+	dropped := slices.Clone(r.headerless)
 	for _, f := range r.erase {
-		if f.headerless && (lsn == 0 || f.lsn < lsn) {
-			lsn = f.lsn
+		if f.headerless {
+			dropped = append(dropped, f.lsn)
+		}
+	}
+	for _, l := range dropped {
+		if l > r.durable && (lsn == 0 || l < lsn) {
+			lsn = l
 		}
 	}
 	return lsn
@@ -266,7 +273,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 				panic(fmt.Sprintf("disklog: erasing a record at block %d of slot segment %d, whose slots are in use", f.block, f.segment))
 			}
 			r.erase = append(r.erase, f)
-			if f.mark != nil {
+			if f.mark != nil && !f.headerless {
 				r.markSegs = append(r.markSegs, f.segment)
 			}
 		}

@@ -194,8 +194,8 @@ func TestRecoverCrashInTheRoundThatOpensASegment(t *testing.T) {
 				last = 22
 			}
 			h.wantLSNs(res, lsnRange(1, last))
-			if record && !header && !isZeroBlock(h.read(129, 1)) {
-				t.Fatal("the record of a segment whose header never landed was not erased")
+			if record && !header && startsRecord(h.read(129, 1)) {
+				t.Fatal("the record of a segment whose header never landed was not dropped")
 			}
 			wantUsage := []disklog.SegmentUsage{{Segment: 1, State: disklog.SegmentUsed, Live: 42, Newest: 21}}
 			if header {

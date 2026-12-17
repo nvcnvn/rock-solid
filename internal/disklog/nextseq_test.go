@@ -170,6 +170,9 @@ func TestRecoverFreeingManifestNobodyNamesKeepsSegmentUsed(t *testing.T) {
 	}
 }
 
+// startsRecord reports a block that starts a record of the log, not one recovery erased or marked as dropped.
+func startsRecord(b []byte) bool { return string(b[:4]) == "RSRC" }
+
 // recordAt writes a one-block chunk write as a record at block 1 of segment s.
 func recordAt(h *harness, s uint32, seq, lsn uint64) {
 	h.t.Helper()
@@ -204,7 +207,7 @@ func TestRecoverRecordUnderAStaleHeaderIsErased(t *testing.T) {
 		durable := h.log.DurableLSN()
 		recordAt(h, 1, stray, durable+1)
 		res := h.reopen()
-		if res.durable != durable || res.erased != 1 || !isZeroBlock(h.read(h.geo.LBA(1, 1), 1)) {
+		if res.durable != durable || res.erased != 1 || startsRecord(h.read(h.geo.LBA(1, 1), 1)) {
 			t.Fatalf("freed %v: durable LSN %d, erased %d; want %d and the record at segment 1 block 1", freed, res.durable, res.erased, durable)
 		}
 		if _, listed := usageRow(h, 1); listed == freed || !h.readsInside(res.trace, 1) {

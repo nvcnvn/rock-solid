@@ -211,7 +211,7 @@ func TestCrashOrderReusedAfterNamed(t *testing.T) {
 }
 
 // Reused by a round in flight: its record at block 1 landed, its header did not, with a header
-// naming the freeing manifest durable or not yet. The record is erased, s is free or used under
+// naming the freeing manifest durable or not yet. The record is dropped, s is free or used under
 // the older manifest's listing, and the next segment opened takes a sequence past the record's.
 func TestCrashOrderStrayRecordUnderAStaleHeader(t *testing.T) {
 	t.Parallel()
@@ -224,8 +224,8 @@ func TestCrashOrderStrayRecordUnderAStaleHeader(t *testing.T) {
 		h.step()
 		stray := h.seqOf[st.s]
 		st.crash(func(lba core.LBA) bool { return lba > cleanGeo.LBA(st.s, 0) && lba < cleanGeo.LBA(st.s+1, 0) })
-		if !bytes.Equal(h.disk.Read(cleanGeo.LBA(st.s, 1), 1), make([]byte, core.BlockSize)) {
-			t.Fatalf("named %v: the record at segment %d block 1 was not erased", named, st.s)
+		if string(h.disk.Read(cleanGeo.LBA(st.s, 1), 1)[:4]) == "RSRC" {
+			t.Fatalf("named %v: the record at segment %d block 1 was not dropped", named, st.s)
 		}
 		if u := st.usage(); named && u.State != disklog.SegmentFree || !named && u.State != disklog.SegmentUsed {
 			t.Fatalf("named %v: segment %d is %+v", named, st.s, u)
@@ -240,7 +240,7 @@ func TestCrashOrderStrayRecordUnderAStaleHeader(t *testing.T) {
 		}
 		for seg, seq := range h.seqOf {
 			if before[seg] != seq && seq <= stray {
-				t.Fatalf("named %v: segment %d opened at sequence %d, at or below the erased record's %d", named, seg, seq, stray)
+				t.Fatalf("named %v: segment %d opened at sequence %d, at or below the dropped record's %d", named, seg, seq, stray)
 			}
 		}
 	}

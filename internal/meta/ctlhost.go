@@ -159,6 +159,10 @@ var ErrDeleted = errors.New("meta: the control-plane group dropped this voter an
 // ErrNotCtlLog stops a host whose disk holds a log another kind of daemon wrote, a storage node's.
 var ErrNotCtlLog = errors.New("meta: the disk holds a log that is not a control-plane voter's")
 
+// errHeaderless reports, without stopping the host, the end of its log its recovery dropped
+// (disklog.Recovery.Headerless).
+var errHeaderless = errors.New("meta: this voter dropped the end of its log as writes a power cut stopped, but the header before them is gone: if the drive damaged it, votes or entries it acknowledged are lost")
+
 // ctlOwner is the owner the group's blobs carry on the host's disk log.
 const ctlOwner = 1
 
@@ -860,6 +864,9 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 			} else if log, err = h.rec.Log(ctx); err == nil && uint64(h.cfg.Tree.MaxPiece) > log.MaxBlobBytes() {
 				err = lsm.ErrBadConfig
 			} else if err == nil {
+				if lsn := h.rec.Headerless(); lsn != 0 {
+					out.Errs = append(out.Errs, fmt.Errorf("%w: from record %d on", errHeaderless, lsn))
+				}
 				h.disk.Recovered(log)
 				h.rec = nil
 				st := h.cfg.Raft.Storage

@@ -91,15 +91,32 @@ func (r *Recovery) checkFirst(s uint32, img []byte) {
 	}
 }
 
+// noteFirst notes the record h at block 1 of segment s, or the LSN of one a recovery marked as
+// dropped there under no header, which is no record any more.
 func (r *Recovery) noteFirst(s uint32, h RecordHeader) {
-	r.segs[s].first = firstRecord{ok: true, doubt: h.Doubt, seq: h.Record.Seq, lsn: h.Record.LSN, durable: h.Record.Durable}
+	if h.headerless {
+		r.headerless = append(r.headerless, h.Record.LSN)
+		return
+	}
+	info := &r.segs[s]
+	info.first = foundRecord(&h, info.state != segUsed || h.Record.Seq != info.seq)
 }
 
-func (r *Recovery) noteFound(s, block uint32, seq, lsn, durable uint64) {
-	r.found = append(r.found, foundHeader{segment: s, block: block, lsn: lsn, headerless: true})
-	r.maxKnown = max(r.maxKnown, lsn)
-	r.maxDurable = max(r.maxDurable, durable)
-	r.maxSeq = max(r.maxSeq, seq)
+// foundRecord is what recovery keeps of header h, with its mark when h may have to be dropped under no
+// header of its segment: a block of memory, which a start never takes for a segment under its own header.
+func foundRecord(h *RecordHeader, mark bool) firstRecord {
+	f := firstRecord{ok: true, doubt: h.Doubt, seq: h.Record.Seq, lsn: h.Record.LSN, durable: h.Record.Durable}
+	if mark {
+		f.mark = h.markBlock(headerlessMagic)
+	}
+	return f
+}
+
+func (r *Recovery) noteFound(s, block uint32, f firstRecord) {
+	r.found = append(r.found, foundHeader{segment: s, block: block, lsn: f.lsn, headerless: true, mark: f.mark})
+	r.maxKnown = max(r.maxKnown, f.lsn)
+	r.maxDurable = max(r.maxDurable, f.durable)
+	r.maxSeq = max(r.maxSeq, f.seq)
 }
 
 // strayFirst reports a first block that is no segment header of this log before a record of it at
