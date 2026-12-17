@@ -1,6 +1,7 @@
 # Once a day, scripts/retriage.sh at the head of main for every open sweep issue ("sweep: <Test> fails at
 # <commit>"), one hosted job each, at most 3 at a time: it replays the issue's first seed at its commit
-# and at main, runs a fresh range of the test's seeds at main, and comments what it found. It closes
+# and at main, runs a fresh range of the test's seeds at main, and comments what it found, or edits its last
+# comment while the verdict stays the same, as an edit notifies nobody. It closes
 # nothing: a seed that passes at main proves nothing, and a fix closes its issue with "Fixes #n". Its health job
 # tells the owner, once, when test-health.yml's daily check has stopped (scripts/test-health.sh -stale).
 name: retriage

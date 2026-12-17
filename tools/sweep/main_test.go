@@ -565,6 +565,63 @@ func TestACanaryIsDueWeeklyAndCountsOnlyForItself(t *testing.T) {
 	}
 }
 
+// Every repeat of a failure on an open issue goes into one comment, edited, which keeps each seed and its replay; a
+// comment near GitHub's limit is left as it is and another begun.
+func TestRepeatedFailuresShareOneCommentThatKeepsEverySeed(t *testing.T) {
+	dir := t.TempDir()
+	stub := `#!/bin/bash
+echo "$*" >>"$DIR/log"
+case "$*" in
+"issue list "*) echo 7 ;;
+"issue comment "*) n=$(($(cat "$DIR/n" 2>/dev/null || echo 0) + 1)); echo $n >"$DIR/n"; cat >"$DIR/comment-$n" ;;
+"api --paginate "*) for f in "$DIR"/comment-*; do [ ! -e "$f" ] || jq -Rsc --argjson id "${f##*-}" '{id: $id, body: .}' "$f"; done ;;
+"api -X PATCH "*) cat >"$DIR/comment-$(sed -E 's,.*comments/([0-9]+) .*,\1,' <<<"$*")" ;;
+*) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIR", dir)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	fail := func(seed int, commit string) {
+		t.Helper()
+		log := fmt.Sprintf("    x.go:1: replay: go test ./internal/x -run '^TestX$' -seed %d\nFAIL internal/x TestX over part 0/16 of 300 seeds\n", seed)
+		part := writePart(t, filepath.Join(dir, "part"), log, "60 4 1", "", "TestX 2\n")
+		sweep(t, "record", "-ledger", filepath.Join(dir, "ledger.tsv"), "-commit", commit, "-range", strconv.Itoa(hostedBase+seed), "-jobs", "1", "-run", "u", part)
+	}
+	fail(41, "aaa")
+	fail(42, "bbb")
+	fail(43, "bbb")
+	if n := read("n"); n != "1\n" {
+		t.Fatalf("three failures of one test made %s comments, not 1:\n%s", strings.TrimSpace(n), read("log"))
+	}
+	got := read("comment-1")
+	for _, want := range []string{"**Seen again 3 times**", "| 41 | aaa |", "| 42 | bbb |", "| 43 | bbb |", "-seed 41`", "-seed 42`", "-seed 43`", "### part, seed 43"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the comment lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "### part, seed 42") {
+		t.Errorf("the comment keeps more than the newest failure whole:\n%s", got)
+	}
+	long := strings.Repeat("| 2026-12-17 00:00 | 1 | c | 1 | 2 of 2 | `go test` | `no message` |\n", commentMax/60)
+	if err := os.WriteFile(filepath.Join(dir, "comment-1"), []byte("**Seen again 9 times**\n"+long), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fail(44, "ccc")
+	if got := read("comment-2"); !strings.Contains(got, "**Seen again 1 times**") || !strings.Contains(got, "-seed 44`") || !strings.Contains(read("comment-1"), long) {
+		t.Errorf("a full comment was not followed by a new one that begins its own count:\n%s", got)
+	}
+}
+
 // One part that never finishes must not hold the lane to itself: a run still fills its jobs.
 func TestAPartThatNeverFinishesDoesNotHoldTheLane(t *testing.T) {
 	var rows []row
@@ -612,5 +669,47 @@ func TestABadLedgerLineStopsNoSweep(t *testing.T) {
 	sweep(t, "record", "-ledger", ledger, "-commit", "b", "-range", strconv.Itoa(hostedBase+laneParts-1), "-jobs", "1", "-run", "u", part)
 	if got, _ := os.ReadFile(ledger); !strings.HasSuffix(string(got), "\tok\t-\n") {
 		t.Errorf("past a line cut short, the part is not recorded:\n%s", got)
+	}
+}
+
+// A test with an open issue that breaks another invariant is another bug: it is told in a new comment, which notifies,
+// not folded into the one that is edited.
+func TestAnotherInvariantOfATrackedTestIsANewComment(t *testing.T) {
+	dir := t.TempDir()
+	stub := `#!/bin/bash
+echo "$1 $2 $3" >>"$DIR/log"
+case "$*" in
+"issue list "*) echo 7 ;;
+"issue comment "*) n=$(($(cat "$DIR/n" 2>/dev/null || echo 0) + 1)); echo $n >"$DIR/n"; cat >"$DIR/comment-$n" ;;
+"api --paginate "*) for f in "$DIR"/comment-*; do [ ! -e "$f" ] || jq -Rsc --argjson id "${f##*-}" '{id: $id, body: .}' "$f"; done ;;
+"api -X PATCH "*) cat >"$DIR/comment-$(sed -E 's,.*comments/([0-9]+) .*,\1,' <<<"$*")" ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIR", dir)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	fail := func(seed int, invariant string) {
+		log := fmt.Sprintf("--- FAIL: TestX (0.1s)\n    x.go:1: invariant %q broken\n    x.go:1: replay: go test ./internal/x -run '^TestX$' -seed %d\nFAIL internal/x TestX over part 0/16 of 300 seeds\n", invariant, seed)
+		part := writePart(t, filepath.Join(dir, "part"), log, "60 4 1", "", "TestX 2\n")
+		sweep(t, "record", "-ledger", filepath.Join(dir, "ledger.tsv"), "-commit", "aaa", "-range", strconv.Itoa(hostedBase+seed), "-jobs", "1", "-run", "u", part)
+	}
+	fail(41, "no read of block 8 is stale")
+	fail(42, "no read of block 9 is stale")
+	fail(43, "no acknowledged write is lost")
+	fail(44, "no read of block 7 is stale")
+	n, _ := os.ReadFile(filepath.Join(dir, "n"))
+	var all string
+	cs, _ := filepath.Glob(filepath.Join(dir, "comment-*"))
+	for _, c := range cs {
+		b, _ := os.ReadFile(c)
+		all += string(b)
+	}
+	if strings.TrimSpace(string(n)) != "2" {
+		t.Errorf("two invariants, one broken over different blocks, made %s comments, not 2", bytes.TrimSpace(n))
+	}
+	if !strings.Contains(all, "no acknowledged write is lost") {
+		t.Errorf("the issue no longer says anywhere that an acknowledged write was lost:\n%s", all)
 	}
 }

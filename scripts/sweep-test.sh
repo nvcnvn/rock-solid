@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks scripts/sweep-next.sh, sweep-record.sh and sweep-canary.sh offline, in a clone of this repository whose origin is a bare
+# Checks scripts/sweep-next.sh, sweep-record.sh and sweep-canary.sh, and retriage.sh's verdict, offline, in a clone of this repository whose origin is a bare
 # repository of the test's own, with curl (the open sweep issues) and gh stubbed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -102,3 +102,12 @@ grep -q "^issue close 12" "$tmp/gh.log" || die "a lost canary's issue stays open
 [ "$(ledger | grep -c caught)" = 1 ] || die "a lost canary is recorded as caught"
 PARTS="[{\"row\": $base}]"
 scripts/sweep-canary.sh parts | grep -q "no canary ran" || die "a run with no canary looks for one"
+
+# The retriage's verdict (scripts/retriage.sh): the same for two days' reports that found the same, so the second
+# edits the first; another once the seed passes at main or another invariant breaks.
+eval "$(grep '^verdict() ' "$root/scripts/retriage.sh")"
+report() { printf 'Triage of `TestX` seed 7 at 53f34235:\n- seed 7 at main %s: %s\n- seed range 9 (500 seeds, %s s) at main %s: fail; invariant "b 3"; `go test ./internal/x -seed %s`\n' "$1" "$2" "$3" "$1" "$4"; }
+day1=$(report d521fca0 'fail; invariant "a"' 263 4501 | verdict)
+[ "$(report f9dd507c 'fail; invariant "a"' 187 4733 | sed 's/$/\r/' | verdict)" = "$day1" ] || die "a retriage that found the same comments again"
+[ "$(report f9dd507c pass 187 4733 | verdict)" != "$day1" ] || die "a seed that passes at main now is no news"
+[ "$(report f9dd507c 'fail; invariant "c"' 187 4733 | verdict)" != "$day1" ] || die "another invariant breaking is no news"

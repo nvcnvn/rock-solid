@@ -59,7 +59,7 @@ script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh 'scripts/gate-branch*' 'scripts/gate-plan*' scripts/mac-runners.sh .github/workflows/gate.yml .github/workflows/try.yml '.github/workflows/conform*.yml'
 script_test workflow-scripts-test.sh 'scripts/workflow-s*' scripts/gate-changes.sh scripts/gate-verdict.sh scripts/model-passes.sh scripts/try-part.sh scripts/models-nightly.sh scripts/gate-test.sh scripts/raft-tests.sh scripts/conform-part.sh scripts/conform-paths
 script_test conform-test.sh 'scripts/conform*'
-script_test sweep-test.sh 'scripts/sweep-*' scripts/test-health.sh 'tools/sweep/*'
+script_test sweep-test.sh 'scripts/sweep-*' scripts/retriage.sh scripts/test-health.sh 'tools/sweep/*'
 script_test seeds-full-due-test.sh 'scripts/seeds-full-due*' scripts/seeds.sh scripts/seeds-fresh.sh scripts/sweep-follow.sh scripts/sweep-part.sh .github/workflows/seeds-main.yml 'tools/sweep/*'
 # go_tests PKG TEST...: runs the named tests of PKG, failing unless each of them ran and passed.
 go_tests() {

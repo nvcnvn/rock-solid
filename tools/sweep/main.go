@@ -22,7 +22,7 @@
 //	                                        appends the range's line (a fleet chunk's with its units in
 //	                                        the jobs column), and opens an issue per failing
 //	                                        test, labelled needs-triage, with note in its body, or
-//	                                        comments on the one open for it at that commit; range 0
+//	                                        adds its seed to the open one's "Seen again" comment for what broke; range 0
 //	                                        is seeds-main.yml's full run of the gate's seeds on main;
 //	                                        -dry-run prints the gh commands and bodies instead
 //	sweep rate < ledger.tsv                 seed-hours and new failing tests per ISO week
@@ -38,6 +38,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -393,7 +394,29 @@ var (
 
 // failure is one test failing in one part of a range.
 type failure struct {
-	pkg, test, seed, replay, replayed, status, part, tail string
+	pkg, test, seed, replay, replayed, status, part, tail, why string
+}
+
+var (
+	brokeLine = regexp.MustCompile(`invariant "[^"]*"|panic: .*`)
+	fileLine  = regexp.MustCompile(`^\s*\S+\.go:\d+: `)
+	digits    = regexp.MustCompile(`\d+`)
+)
+
+// why names what broke in a failing test's log, as scripts/retriage.sh does: its first invariant or panic, else the
+// first line under its FAIL.
+func why(log []string) string {
+	s := "no message"
+	if m := brokeLine.FindString(strings.Join(log, "\n")); m != "" {
+		s = m
+	} else if i := slices.IndexFunc(log, func(l string) bool { return strings.Contains(l, "--- FAIL") }); i >= 0 && i+1 < len(log) {
+		s = strings.TrimSpace(fileLine.ReplaceAllString(log[i+1], ""))
+	}
+	if r := []rune(strings.ReplaceAll(s, "`", "'")); len(r) > 200 {
+		return string(r[:200])
+	} else {
+		return string(r)
+	}
 }
 
 // readRegular reads a regular file and takes anything else for missing: a part may come from a host
@@ -452,6 +475,7 @@ func part(dir string) (seeds int64, cpuMin float64, fs []*failure, done bool, er
 		}
 		if m := failLine.FindStringSubmatch(l); m != nil {
 			f.pkg, f.test = m[1], m[2]
+			f.why = why(lines[from:i])
 			f.tail = strings.Join(lines[max(from, i-39):i+1], "\n")
 			fs = append(fs, f)
 			f, from = &failure{}, i+1
@@ -601,13 +625,8 @@ func appendLine(path, line string) error {
 // triageLabel marks a new issue for scripts/triage.sh, which the fleet loop runs on the Mac.
 const triageLabel = "needs-triage"
 
-func issue(a recordArgs, test string, fs []*failure) error {
-	commit := a.commit[:min(12, len(a.commit))]
-	kind, label := "sweep", triageLabel
-	if lane(a.rng) == 4 {
-		kind, label = "canary", "canary"
-	}
-	title := fmt.Sprintf("%s: %s fails at %s", kind, test, commit)
+// issueBody is the text of an issue, or of a repeat's comment, on fs, the failures of test.
+func issueBody(a recordArgs, kind, commit, test string, fs []*failure) string {
 	var b strings.Builder
 	run := a.run
 	if strings.HasPrefix(run, "http") {
@@ -639,8 +658,19 @@ func issue(a recordArgs, test string, fs []*failure) error {
 		}
 		fmt.Fprintf(&b, "\n<details><summary>The log's last lines</summary>\n\n```\n%s\n```\n</details>\n", f.tail)
 	}
+	return b.String()
+}
+
+func issue(a recordArgs, test string, fs []*failure) error {
+	commit := a.commit[:min(12, len(a.commit))]
+	kind, label := "sweep", triageLabel
+	if lane(a.rng) == 4 {
+		kind, label = "canary", "canary"
+	}
+	title := fmt.Sprintf("%s: %s fails at %s", kind, test, commit)
+	body := issueBody(a, kind, commit, test, fs)
 	if a.dryRun {
-		fmt.Fprintf(a.out, "gh issue create --title %q --label %s\n%s\n", title, label, b.String())
+		fmt.Fprintf(a.out, "gh issue create --title %q --label %s\n%s\n", title, label, body)
 		return nil
 	}
 	// The issue of this test at this commit, or else an open one of this test at another commit: an
@@ -657,13 +687,91 @@ func issue(a recordArgs, test string, fs []*failure) error {
 	}
 	cmd := exec.Command("gh", "issue", "create", "--title", title, "--label", label, "--body-file", "-")
 	if n := strings.Fields(string(out)); len(n) > 0 {
-		cmd = exec.Command("gh", "issue", "comment", n[0], "--body-file", "-")
+		// What broke is what tells two bugs of one test apart: each has a comment of its own.
+		var err error
+		for len(fs) > 0 {
+			other := slices.DeleteFunc(slices.Clone(fs), func(f *failure) bool { return sameWhy(f.why, fs[0].why) })
+			same := slices.DeleteFunc(slices.Clone(fs), func(f *failure) bool { return !sameWhy(f.why, fs[0].why) })
+			err = errors.Join(err, seenAgain(a, n[0], same, issueBody(a, kind, commit, test, same)))
+			fs = other
+		}
+		return err
 	} else if err := exec.Command("gh", "label", "create", label, "--force").Run(); err != nil {
 		// The ledger row is written already: the issue goes on, and fails on its own if the label is missing.
 		fmt.Fprintf(os.Stderr, "sweep: gh label create %s: %v\n", label, err)
 	}
-	cmd.Stdin = strings.NewReader(b.String())
+	cmd.Stdin = strings.NewReader(body)
 	cmd.Stdout, cmd.Stderr = a.out, os.Stderr
+	return cmd.Run()
+}
+
+const (
+	seenAgainHead = "**Seen again "
+	// commentMax is under GitHub's 65,536 characters a comment.
+	commentMax = 60_000
+)
+
+// sameWhy compares two reasons with their numbers masked, so that two seeds breaking one rule match.
+func sameWhy(a, b string) bool {
+	return digits.ReplaceAllString(a, "#") == digits.ReplaceAllString(b, "#")
+}
+
+// seenAgain tells issue n that fs, which broke the same thing, failed again, in newest: in the one comment on that,
+// which keeps the count, a row with the replay of every seed and the newest failure whole, edited in place, as an edit
+// notifies nobody. A new comment takes over once that one is full, or when it cannot be read or edited, and is the
+// first on anything else that breaks.
+func seenAgain(a recordArgs, n string, fs []*failure, newest string) error {
+	out, err := exec.Command("gh", "api", "--paginate", "repos/{owner}/{repo}/issues/"+n+"/comments?per_page=100", "-q",
+		fmt.Sprintf(`.[] | select(.user.login == "github-actions[bot]" or .author_association == "OWNER") | select(.body | startswith(%q)) | {id, body}`, seenAgainHead)).Output()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sweep: cannot read issue %s's comments: %v\n", n, err)
+	}
+	cell := func(why string) string { return " | `" + strings.ReplaceAll(why, "|", `\|`) + "` |" }
+	type comment struct {
+		ID   int64
+		Body string
+	}
+	var last int64
+	var seeds []string
+	for dec := json.NewDecoder(bytes.NewReader(out)); ; {
+		var c comment
+		if dec.Decode(&c) != nil {
+			break
+		}
+		var rows []string
+		for _, l := range strings.Split(c.Body, "\n") {
+			if l = strings.TrimRight(l, "\r"); strings.HasPrefix(l, "| 2") {
+				rows = append(rows, l)
+			}
+		}
+		// The last cell: a | inside one is escaped, so " | " only parts two.
+		if len(rows) > 0 && sameWhy(rows[0][max(0, strings.LastIndex(rows[0], " | ")):], cell(fs[0].why)) {
+			last, seeds = c.ID, rows
+		}
+	}
+	for _, f := range fs {
+		replay, failed := "the log names none", f.replayed
+		if f.replay != "" {
+			replay = "`" + strings.ReplaceAll(f.replay, "|", `\|`) + "`"
+		}
+		if failed == "" {
+			failed = "?"
+		}
+		seeds = append(seeds, fmt.Sprintf("| %s | %s | %s | %d | %s of 2 | %s%s", a.now.UTC().Format("2006-01-02 15:04"), f.seed, a.commit, a.rng, failed, replay, cell(f.why)))
+	}
+	text := func(seeds []string) string {
+		return fmt.Sprintf("%s%d times**, newest last; each replay runs at its row's commit.\n\n| Date (UTC) | Seed | Commit | Range | Replays that failed | Replay | What broke |\n| --- | --- | --- | --- | --- | --- | --- |\n%s\n\nThe newest, whole:\n\n%s",
+			seenAgainHead, len(seeds), strings.Join(seeds, "\n"), newest)
+	}
+	if body := text(seeds); last != 0 && len(body) <= commentMax {
+		cmd := exec.Command("gh", "api", "-X", "PATCH", fmt.Sprintf("repos/{owner}/{repo}/issues/comments/%d", last), "-F", "body=@-", "--silent")
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(body), a.out, os.Stderr
+		if err := cmd.Run(); err == nil {
+			return nil
+		}
+	}
+	cmd := exec.Command("gh", "issue", "comment", n, "--body-file", "-")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(text(seeds[len(seeds)-len(fs):])), a.out, os.Stderr
 	return cmd.Run()
 }
 

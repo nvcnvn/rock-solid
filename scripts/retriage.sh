@@ -2,7 +2,7 @@
 # Triages a failing seed: replays it twice at its commit (is it deterministic?), once at main (a seed
 # draws other events on other code, so a pass there proves nothing), then runs a fresh range of the
 # test's seeds at main and reports whether the same invariant still fires. With ISSUE=n it comments
-# the report on that GitHub issue. Heavy: on a machine with the resource ledger the range run goes
+# the report on that GitHub issue, or, while its verdict stays the same, edits its last one there, which notifies nobody. Heavy: on a machine with the resource ledger the range run goes
 # through it.
 #   scripts/retriage.sh <commit> <package> <Test> <seed> [range]
 # A bisect is not offered: one seed's events differ from commit to commit.
@@ -52,4 +52,14 @@ report="Triage of \`$test\` seed $seed at ${commit:0:8}:
 - seed range $rng ($count seeds, $took s) at main $main: $range$( [[ $range == fail ]] && echo "; $got; \`${again#replay: }\`")
 - same invariant at main: $( [[ $range == fail ]] && same "$got" "$want" && echo "yes, in the range" || { [[ $rm == fail ]] && same "$(why "$tmp/m1")" "$want" && echo "yes, by seed $seed only" || echo "not seen"; })"
 echo "$report"
-[[ -z ${ISSUE:-} ]] || gh issue comment "$ISSUE" --body "$report" >/dev/null
+[[ -n ${ISSUE:-} ]] || exit 0
+# A report's verdict: itself without what differs between two runs that found the same, main's commit, the
+# range's size and seconds, the range's failing seed, and every number.
+verdict() { tr -d '\r' | sed -E 's/at main [0-9a-f]+/at main/; s/ \([0-9?]+ seeds, [0-9]+ s\)//; s/; `go test .*`$//; s/[0-9]+/#/g'; }
+last=$(gh api --paginate "repos/{owner}/{repo}/issues/$ISSUE/comments?per_page=100" \
+	-q '.[] | select(.user.login == "github-actions[bot]" or .author_association == "OWNER") | select(.body | startswith("Triage of `")) | {id, body}' | jq -sc '.[-1] // empty')
+if [[ -n $last && $(jq -r .body <<<"$last" | verdict) == "$(verdict <<<"$report")" ]]; then
+	gh api -X PATCH "repos/{owner}/{repo}/issues/comments/$(jq .id <<<"$last")" -f body="$report" --silent
+else
+	gh issue comment "$ISSUE" --body "$report" >/dev/null
+fi
