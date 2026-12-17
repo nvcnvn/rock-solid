@@ -242,6 +242,12 @@
         "needed_by_pg": false,
         "refilled_elsewhere": false,
         "slow_kept": false,
+        "flicker": {
+          "count": 0,
+          "limit": 0,
+          "window_us": 0,
+          "out": false
+        },
         "maintenance": false,
         "maintenance_left_us": 0,
         "hold": false,
@@ -479,6 +485,12 @@
         "needed_by_pg": false,
         "refilled_elsewhere": false,
         "slow_kept": false,
+        "flicker": {
+          "count": 0,
+          "limit": 0,
+          "window_us": 0,
+          "out": false
+        },
         "maintenance": false,
         "maintenance_left_us": 0,
         "hold": false,
@@ -708,6 +720,12 @@
         "needed_by_pg": false,
         "refilled_elsewhere": false,
         "slow_kept": false,
+        "flicker": {
+          "count": 0,
+          "limit": 0,
+          "window_us": 0,
+          "out": false
+        },
         "maintenance": false,
         "maintenance_left_us": 0,
         "hold": false,
@@ -885,6 +903,12 @@
         "needed_by_pg": false,
         "refilled_elsewhere": false,
         "slow_kept": false,
+        "flicker": {
+          "count": 0,
+          "limit": 0,
+          "window_us": 0,
+          "out": false
+        },
         "maintenance": false,
         "maintenance_left_us": 0,
         "hold": false,
@@ -1112,6 +1136,12 @@
         "needed_by_pg": false,
         "refilled_elsewhere": false,
         "slow_kept": false,
+        "flicker": {
+          "count": 0,
+          "limit": 0,
+          "window_us": 0,
+          "out": false
+        },
         "maintenance": false,
         "maintenance_left_us": 0,
         "hold": false,

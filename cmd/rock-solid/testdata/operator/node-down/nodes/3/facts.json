@@ -25,14 +25,14 @@
    },
    {
     "class": "ssd",
-    "device": "1281",
+    "device": "1280",
     "disk": 2,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "4312775216440299822",
+    "log": "11697860625778796333",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -40,14 +40,14 @@
    },
    {
     "class": "ssd",
-    "device": "1280",
+    "device": "1281",
     "disk": 3,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "11697860625778796333",
+    "log": "4312775216440299822",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -343,29 +343,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3677983,
+   "given_left_us": 3693750,
    "given_support": 1,
-   "held_left_us": 2081825,
+   "held_left_us": 2126998,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 1,
-   "rate_bound_ppm": 976103,
+   "rate_bound_ppm": 979642,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3958250,
+   "given_left_us": 3960781,
    "given_support": 1,
-   "held_left_us": 2081825,
+   "held_left_us": 2126998,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 2,
-   "rate_bound_ppm": 962866,
+   "rate_bound_ppm": 966626,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
@@ -393,7 +393,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 39978278,
+  "boottime_us": 39933105,
   "flags": null,
   "hosts": [
    {
@@ -408,7 +408,7 @@
    }
   ],
   "id": 3,
-  "monotonic_raw_us": 39978504,
+  "monotonic_raw_us": 39933331,
   "release": 1,
   "roles": [
    "control-plane"
@@ -434,7 +434,7 @@
    "leader": 2,
    "leader_changes": [
     {
-     "age_us": 29824613,
+     "age_us": 29779440,
      "leader": 2,
      "term": 1
     }

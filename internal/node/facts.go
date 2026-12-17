@@ -494,6 +494,14 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 				ld.StallAgeUs, ld.StallIOUs = now-min(st.At, now), st.IO
 			}
 			ld.SlowKept = slices.Contains(det.Slow(), d.ID)
+			fl := det.Flicker(d.ID, now)
+			ld.Flicker = ops.Flicker{Count: uint32(fl.Count), Limit: uint32(fl.Limit), WindowUs: fl.Window, Out: fl.Out, Kept: fl.Kept}
+			if fl.Count >= chunkstore.WarnFlickers || fl.Out {
+				if !disks {
+					r.disks, disks = c.AppendDisks(r.disks[:0]), true
+				}
+				_, ld.Flicker.Nowhere = c.NoDestination(d.ID, r.disks)
+			}
 			l.Disks = append(l.Disks, ld)
 		})
 	}

@@ -385,6 +385,11 @@ func (st *Status) diskVerdict(d *DiskStatus) {
 		}
 		raise(rule, "failing: "+d.Failing)
 	}
+	if f := &d.Flicker; f.Out {
+		raise("disk_out", st.flickerText(d))
+	} else if f.warned() {
+		raise("flickering_disk", st.flickerText(d))
+	}
 	if up && d.Unreported {
 		raise("node_unreached", "not reported by its node: its fill, errors and SMART are not known")
 	}

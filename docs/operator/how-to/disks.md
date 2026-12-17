@@ -52,6 +52,42 @@ serves, and with three nodes under `rep3` there is often nowhere to move it.
 
 4. **Check:** `status` reads HEALTHY.
 
+## A disk that keeps flickering
+
+**When:** `status` says a disk flickered several times, or that it is out of use. A flicker is a moment when
+the drive stalls, fails or turns slow: rock-solid takes it out for a while and takes it back once it behaves,
+and each time the writes that need it wait a second or more. A reboot or a network cut is not counted.
+
+1. See how it stands. From the third flicker in a day `status` names the disk and its count; at the tenth it is
+   taken out of use:
+
+    ```console
+    $ rock-solid explain disk 4
+    ```
+
+2. **Replace the drive** ([below](#replace-a-dead-disk)), or fix what makes it stall: a cable, a controller, a
+   worn-out SSD. Its data is kept, and is copied to other disks where there is room.
+3. If the cause is gone and the drive is good, take it back; its count starts again:
+
+    ```console
+    $ rock-solid disk undrain 4 -ctl $CTL
+    ```
+
+4. **Check:** `explain disk 4` says it is up, and `status` reads HEALTHY once recovery ends.
+
+With `rep3` on three nodes there is no other disk to copy to: the data has 2 copies until the disk is
+replaced or taken back, so do not leave it.
+
+To let a pool's disks flicker more or less often, set `flicker_limit` and `flicker_window`; it takes effect at a
+disk's next flicker. 0 never takes a disk out and only warns:
+
+```console
+$ rock-solid pool 1 -ctl $CTL -flicker-limit 20 -flicker-window 24h
+```
+
+rock-solid keeps a disk in use past its limit while some data could not be written without it, or while more
+than half of the pool's disks flicker, which points at something they share.
+
 ## Replace a dead disk
 
 **When:** a drive died and will never be read again.
