@@ -1,7 +1,7 @@
 #!/bin/bash
 # rs-ci.sh: the Mac's Lima VM rs-ci (rs-ci.yaml, Linux arm64, 10 cpu / 20 GiB), home of the Mac's two GitHub
 # runners (label rs-mac, systemd services there) and boxrun.sh's rs-ci target. It runs on demand.
-#   install  create the VM and load two launchd agents: dev.rock-solid.rs-ci runs tick every minute;
+#   install  create the VM and load two launchd agents (install.py): dev.rock-solid.rs-ci runs tick every minute;
 #            dev.rock-solid.rs-ci-res answers on the Mac's 127.0.0.1:7417, which the VM reaches as
 #            host.lima.internal, so a job there books its cpu in the Mac's ledger (mac-res)
 #   tick     while the VM is down, every 3 minutes: start it when a queued job wants rs-mac, else offer it to
@@ -23,23 +23,14 @@
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 . "$H/env.sh"
-vm=rs-ci port=7417 label=dev.rock-solid.rs-ci repo=$dev_repo
-agents=$HOME/Library/LaunchAgents log=$HOME/Library/Logs/rs-ci.log
+vm=rs-ci repo=$dev_repo
+log=$HOME/Library/Logs/rs-ci.log
 state=$HOME/.cache/rock-solid
 ver=2.338.2
 inside() { limactl shell --workdir / "$vm" "$@"; }
 # probe: inside for a short question, under a time limit: a limactl shell that hung before it reached the guest (2026-12-17) held one
 # tick for hours, and launchd starts no other while one runs.
 probe() { dev_limit "${PROBE_SECONDS:-60}" limactl shell --workdir / "$vm" "$@"; }
-plist() { # label, then ProgramArguments; any further plist keys on stdin
-	printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n'
-	printf '<key>Label</key><string>%s</string>\n<key>ProgramArguments</key><array>' "$1"
-	shift
-	printf '<string>%s</string>' "$@"
-	printf '</array>\n<key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>\n'
-	cat
-	printf '</dict></plist>\n'
-}
 running() { pgrep -qf "limactl hostagent .*[ /]$vm\$"; }
 ready() { [ -e "$state/rs-ci.ready" ] && running; }
 # idle: no runner job and no boxrun run in the VM; any failure to tell counts as busy (pgrep's 1 is "none").
@@ -77,20 +68,7 @@ case ${1:-} in
 install)
 	mkdir -p "$state"
 	grep -qx "$vm" <<<"$(limactl list -q)" || limactl create --tty=false --name "$vm" "$H/rs-ci.yaml"
-	plist $label /bin/bash "$H/rs-ci.sh" tick >"$agents/$label.plist" <<EOF
-<key>RunAtLoad</key><true/><key>StartInterval</key><integer>60</integer><key>AbandonProcessGroup</key><true/>
-<key>ProcessType</key><string>Background</string>
-<key>StandardOutPath</key><string>$log</string><key>StandardErrorPath</key><string>$log</string>
-EOF
-	plist $label-res /bin/bash "$H/rs-ci.sh" book >"$agents/$label-res.plist" <<EOF
-<key>Sockets</key><dict><key>Listeners</key><dict><key>SockNodeName</key><string>127.0.0.1</string><key>SockServiceName</key><string>$port</string></dict></dict>
-<key>inetdCompatibility</key><dict><key>Wait</key><false/></dict>
-EOF
-	for l in $label $label-res; do
-		launchctl bootout "gui/$(id -u)/$l" 2>/dev/null || true
-		# A job booted out a moment ago may still be exiting: bootstrap fails with EIO until it has.
-		launchctl bootstrap "gui/$(id -u)" "$agents/$l.plist" || { sleep 5; launchctl bootstrap "gui/$(id -u)" "$agents/$l.plist"; }
-	done ;;
+	"$H/install.py" agents rs-ci rs-ci-res ;;
 tick)
 	busy=$state/rs-ci.busy
 	if ! running; then

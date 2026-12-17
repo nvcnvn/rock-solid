@@ -15,6 +15,8 @@ what it does and how to run it; run them from your own worktree, whose committed
 | `rs-ci.sh`, `rs-test.sh` (`*.yaml`) | the Mac's two Lima VMs; `../mac-runners.sh` offers the first one's GitHub runners to gates |
 | `loops.sh`, `preempt-loop.sh` (`preempt.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, cancel lesser runs while a gate waits, start the night sweep |
 | `env.sh` | where state, hosts and the key are, for the others |
+| `install.py` | once per Mac: the old paths of these scripts run the main checkout's, and the LaunchAgents |
+| `selftest.sh` (`*-selftest.sh`) | the tools' own tests, stubbed; lint runs it when one of them changes |
 
 The resource ledger they book in, `~/.claude/bin/res`, serves every project on the Mac and is not kept here.
 
@@ -38,3 +40,21 @@ runners.
 
 Logs and state, `runs/` in the scripts' comments, stay outside git, in the folder `RS_DEV_STATE` names, by default
 `~/.claude/projects/<the main checkout's path, with - for / and .>/handoff`.
+
+## Installing, and the way back
+
+`install.py wrappers` and `install.py agents` switch a Mac to the main checkout's scripts; either can be run again after it was cut
+short. What each replaced is in `scripts-old/` of the state folder. From the main checkout, this puts it back; an agent that
+had no older file stays as it is, and `launchctl bootout` stops it:
+
+```
+# The way back
+cd "$(scripts/dev/env.sh | sed -n 's/^state=//p')/scripts-old"
+find . -type f ! -path './LaunchAgents/*' | while read -r f; do cp -p "$f" "../$f.new" && mv "../$f.new" "../$f"; done
+for f in LaunchAgents/*.plist; do
+	[ -e "$f" ] || continue
+	launchctl bootout "gui/$(id -u)/$(basename "$f" .plist)" || true
+	cp "$f" ~/Library/LaunchAgents/
+	until launchctl bootstrap "gui/$(id -u)" ~/Library/"$f"; do sleep 5; done
+done
+```
