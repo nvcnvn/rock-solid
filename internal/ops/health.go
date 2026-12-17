@@ -197,8 +197,8 @@ type DiskStatus struct {
 	// ClassDrain is why the disk drains with no operator's drain: its class is not that of a pool
 	// whose members the committed table has on it, so placement moves them off.
 	ClassDrain string `json:"class_drain" name:"no"`
-	// Cause is why the leader holds a down disk down, "failed" (a stall found failed, a failed log or fail-slow), "stalled" (a stall not yet found failed), "full" (its log is full), "silent"
-	// (no heartbeat or probe answer) or "inherited" (down before this leader took over, held as failed), "" while
+	// Cause is why the leader holds a down disk down, "failed" (a stall found failed, a failed log or fail-slow), "stalled" (a stall not yet found failed), "full" (its log is full) or "silent"
+	// (no heartbeat or probe answer), "" while
 	// no leader that holds the disk down was read. Damped, Normal, NormalAgeUs, Needed and Refilled are what the disk's rejoin waits on, and SlowKept, as LeaderDisk says.
 	Cause       string    `json:"cause" name:"no"`
 	Damped      bool      `json:"damped"`

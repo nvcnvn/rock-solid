@@ -39,7 +39,7 @@ func StartDevice(rng *core.Rand, err error) (DeviceStart, uint64) {
 	return StartFailed, 0
 }
 
-// RecordedDisk is a disk as the control plane records it: its ID, the log ID it reported, the node and the device it was last reported on, whether it is up or else since when it is down, and whether its log is gone, a new log having been reported in its place, and its class, set when it joins. Device is the drive's stable identity, such as its WWN, never its slot on the node, which a restart may renumber.
+// RecordedDisk is a disk as the control plane records it: its ID, the log ID it reported, the node and the device it was last reported on, whether it is up or else since when it is down, and whether its log is gone, a new log having been reported in its place, its class, set when it joins, and its Health. Device is the drive's stable identity, such as its WWN, never its slot on the node, which a restart may renumber.
 type RecordedDisk struct {
 	ID        uint32
 	Log       uint64
@@ -49,6 +49,7 @@ type RecordedDisk struct {
 	DownSince core.Tick
 	Gone      bool
 	Class     string
+	Health
 }
 
 // plantCloneJoins is a bug the clone run plants in every record, the control plane's own among them:

@@ -42,7 +42,7 @@ const (
 	// node_down_after is marked down by the leader that missed it only at node_down_after, then
 	// up again; the leader's next pass, which drops the item, lags the clear by up to one Interval
 	// more. Holds the detector keeps by design (a failed disk for slow_disk_window and named
-	// failing for flap_window, a damped one, an inherited one) count as affected while it holds them.
+	// failing for flap_window, a damped one, one out for its flickers) count as affected while it holds them.
 	truthGrace = chunkstore.NodeDownAfter + 4*Interval
 	// linkHeld is how long after a link's newest break lossy_link names it (ops/rules.go).
 	linkHeld = 60 * core.Tick(1_000_000)
@@ -529,7 +529,7 @@ func (o *statusOracle) truth(now core.Tick) {
 		if det != nil {
 			st, down := det.Down(e.ID)
 			failed, slow := det.Marked(e.ID, now)
-			held = down && (st.Failed || st.Stalled || st.Inherited || st.Damped || st.Full) || failed || slow
+			held = down && (st.Failed || st.Stalled || st.Damped || st.Full) || failed || slow
 		}
 		if !alive[e.ID] {
 			broken[fmt.Sprintf("disk %d", e.ID)] = fmt.Sprintf("disk %d on %s serves nothing", e.ID, ops.NodeName(e.Node))

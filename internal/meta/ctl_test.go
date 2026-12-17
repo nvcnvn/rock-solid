@@ -45,12 +45,14 @@ func newCtlRun(t *testing.T, classes ...string) *ctlRun {
 	return r
 }
 
-// hearAll is a heartbeat of each of nodes 0 to 4, its report and its disk's, as a new leader hears
-// within a second.
-func (r *ctlRun) hearAll() {
+// hearAll is a heartbeat of each of nodes 0 to 4, its report and, but for those in skip, its disk's,
+// as a new leader hears within a second.
+func (r *ctlRun) hearAll(skip ...uint32) {
 	for n := range uint32(5) {
 		r.heartbeat(&NodeReport{Node: n, Meta: true, Opened: []OpenedDisk{{Device: devOf(n), Log: logOf(n), Class: r.classOf(n)}}})
-		r.beat(n, 0, false)
+		if !slices.Contains(skip, n) {
+			r.beat(n, 0, false)
+		}
 	}
 }
 

@@ -27,18 +27,6 @@ const DetectTimer core.TimerID = 0x64746374
 // latencyFresh is how recent the other disks' latencies must be to judge a disk against them: two heartbeats.
 const latencyFresh = 2 * RetryAfter
 
-// downCause is why a disk is marked down, which sets how long it must stay normal to rejoin.
-type downCause uint8
-
-const (
-	// causeSilent: no heartbeat for node_down_after or no answer to a probe; it rejoins at its next normal heartbeat.
-	causeSilent downCause = iota + 1
-	// causeStalled: a stall, its oldest I/O past member_timeout but not node_down_after; it rejoins at its next normal heartbeat unless found failed then.
-	causeStalled
-	// causeFailed: a stall found failed, a failed log, a probe answer showing either, fail-slow, or a full log; it rejoins after a whole slow_disk_window normal, or at once while a PG it belongs to cannot serve without it.
-	causeFailed
-)
-
 // watched is the detector's view of one disk.
 type watched struct {
 	addr  core.NodeID
@@ -46,9 +34,12 @@ type watched struct {
 	heard core.Tick
 	down  bool
 	since core.Tick
-	cause downCause
-	// inherited is set for a disk the record already had down when the detector first saw it: it never saw why, and holds it as failed.
+	cause DownCause
+	// inherited is set for a disk the record had down for a stall or a failure until it is up: even a first stall waits slow_disk_window then.
 	inherited bool
+	// out holds the disk down for its flickers until an operator takes it back; counted is set once its last down mark was weighed as one.
+	out, counted bool
+	flickers     []core.Tick
 	// damped holds the disk down until a whole flap_window passes normal; marks are its last FlapCount marks, oldest first.
 	damped bool
 	marks  []core.Tick
@@ -67,14 +58,13 @@ type watched struct {
 	stalledSeen, failedSeen, slowSeen bool
 	failedWhy                         string
 	stallFrom, stallIO                core.Tick
-	// loneAt is when it last rejoined from a stall that more than half its pool's other disks did not share, valid once loneSeen; judged is set once its last stall was weighed so.
-	loneAt           core.Tick
-	loneSeen, judged bool
+	// judged is set once its last stall was weighed against its pool.
+	judged bool
 	// full is set while its heartbeats say its log is full.
 	full bool
 }
 
-// Detector is the control-plane leader's failure detection: it marks a disk down when its heartbeats stop for node_down_after, when its oldest unfinished I/O passes member_timeout or its log fails or is full, holding a full disk down while it stays full, when a probe sent on a primary's member_timeout report finds it so or goes unanswered for member_timeout, all at once, and when its acknowledgment latency stays above slow_disk_factor times its pool's median for slow_disk_window unless a PG would drop below min_live; it marks it up once it has been normal long enough, holding a flapping disk down.
+// Detector is the control-plane leader's failure detection: it marks a disk down when its heartbeats stop for node_down_after, when its oldest unfinished I/O passes member_timeout or its log fails or is full, holding a full disk down while it stays full, when a probe sent on a primary's member_timeout report finds it so or goes unanswered for member_timeout, all at once, and when its acknowledgment latency stays above slow_disk_factor times its pool's median for slow_disk_window unless a PG would drop below min_live; it marks it up once it has been normal long enough, holding a flapping disk down, and taking one that keeps flickering out of use.
 type Detector struct {
 	rec      *DiskRecord
 	disks    []watched
@@ -92,7 +82,7 @@ type Detector struct {
 	noFullFail bool
 }
 
-// NewDetector watches the disks of rec from start, the beginning of this leader's lease: a disk not heard from by start plus node_down_after is marked down then, and a disk rec has down stays down from when rec says, as if it had failed. It numbers its probes above *probes, the last probe ID sent from its address, and keeps *probes the last it sent: a probe answer matches by ID alone, so a late one to an earlier detector's probe must name none of this one's.
+// NewDetector watches the disks of rec from start, the beginning of this leader's lease: a disk not heard from by start plus node_down_after is marked down then, and a disk rec has down stays down from when rec says, for the cause rec says. It numbers its probes above *probes, the last probe ID sent from its address, and keeps *probes the last it sent: a probe answer matches by ID alone, so a late one to an earlier detector's probe must name none of this one's.
 func NewDetector(rec *DiskRecord, start core.Tick, probes *uint64) *Detector {
 	d := &Detector{rec: rec, last: start, probes: probes}
 	d.sync(start)
@@ -147,14 +137,13 @@ func (d *Detector) Heard(id uint32) (core.Tick, int, bool) {
 }
 
 // DownState is why a down disk is held down and what its rejoin waits on: Failed for a repeated or
-// long stall, a failed log, fail-slow or a full log, which wait SlowDiskWindow normal, against silence
+// long stall, one an earlier leader marked, a failed log, fail-slow or a full log, which wait SlowDiskWindow normal, against silence
 // and Stalled, a first short stall, which wait for the next normal heartbeat; Full while its heartbeats say its log is full, which holds it down;
-// Inherited for a disk the record had down before this detector saw it,
-// held as Failed without knowing why; Damped for the flap damping, which waits FlapWindow; and Normal,
+// Out for its flickers, which waits for an operator; Damped for the flap damping, which waits FlapWindow; and Normal,
 // since NormalFrom (0 until then), once its heartbeats are normal, which both waits count from.
 type DownState struct {
-	Failed, Stalled, Full, Inherited, Damped, Normal bool
-	NormalFrom                                       core.Tick
+	Failed, Stalled, Full, Out, Damped, Normal bool
+	NormalFrom                                 core.Tick
 }
 
 // Down is disk id's DownState, false for a disk the detector does not hold down.
@@ -163,8 +152,8 @@ func (d *Detector) Down(id uint32) (DownState, bool) {
 	if w == nil || !w.down {
 		return DownState{}, false
 	}
-	st := DownState{Failed: w.cause == causeFailed, Stalled: w.cause == causeStalled, Full: w.full, Inherited: w.inherited, Damped: w.damped, Normal: w.normal}
-	if w.normal {
+	st := DownState{Failed: w.waits(), Stalled: w.cause == DownStalled && !w.inherited, Full: w.full, Out: w.out, Damped: w.damped, Normal: w.normal && w.known}
+	if st.Normal {
 		st.NormalFrom = w.normalFrom
 	}
 	return st, true
@@ -219,9 +208,7 @@ func (d *Detector) Slow() []uint32 { return d.slowKept }
 func (d *Detector) sync(now core.Tick) {
 	for len(d.disks) < len(d.rec.Disks()) {
 		w := watched{heard: now}
-		if r := d.rec.Disks()[len(d.disks)]; !r.Up {
-			w.down, w.since, w.cause, w.inherited = true, r.DownSince, causeFailed, true
-		}
+		w.inherit(&d.rec.Disks()[len(d.disks)], now)
 		d.disks = append(d.disks, w)
 	}
 }
@@ -312,14 +299,14 @@ func (d *Detector) report(now core.Tick, peer core.NodeID, rp *Report) {
 		w.heard, w.addr, w.known = now, peer, true
 		w.full = s.Full && !d.noFullFail
 		if s.Failed || s.Oldest >= MemberTimeoutAfter || w.full {
-			why := ""
+			cause := DownStalled
 			switch {
 			case s.Failed:
-				why = FailedLog
+				cause = DownLog
 			case w.full:
-				why = FailedFull
+				cause = DownFull
 			}
-			d.stalled(id, w, now, s.Oldest, why)
+			d.stalled(id, w, now, s.Oldest, cause)
 			continue
 		}
 		if !w.normal {
@@ -344,7 +331,7 @@ func (d *Detector) timedOut(now core.Tick, mt *MemberTimeout, out []core.Action)
 	if w != nil && !w.known && !w.down && now < d.graceEnd(now) {
 		// No probe can reach a disk never heard from; a live node waiting on the old leader still answers its PGs' primaries.
 		w.normal = false
-		d.markDown(mt.Disk, w, now, causeSilent)
+		d.markDown(mt.Disk, w, now, DownSilent)
 	}
 	if w == nil || w.down || w.probe != 0 || !w.known {
 		return out
@@ -367,48 +354,47 @@ func (d *Detector) probed(now core.Tick, pr *ProbeReply) {
 		w.probe = 0
 		switch {
 		case pr.Failed:
-			d.stalled(id, w, now, pr.Oldest, FailedLog)
+			d.stalled(id, w, now, pr.Oldest, DownLog)
 		case pr.Log != d.rec.Disks()[i].Log:
-			d.stalled(id, w, now, pr.Oldest, FailedOtherLog)
+			d.stalled(id, w, now, pr.Oldest, DownOtherLog)
 		case pr.Oldest >= MemberTimeoutAfter:
-			d.stalled(id, w, now, pr.Oldest, "")
+			d.stalled(id, w, now, pr.Oldest, DownStalled)
 		}
 		return
 	}
 }
 
-// stalled marks disk id down at once, found with its oldest I/O age old, or failed for why. At member_timeout a slow
+// stalled marks disk id down at once for cause, found with its oldest I/O age old. At member_timeout a slow
 // disk's one long I/O and a hung disk look alike, so a stall younger than node_down_after, by its I/O's age and by
 // how long its heartbeats have shown it, is only stalled until rejoin weighs it.
-func (d *Detector) stalled(id uint32, w *watched, now, age core.Tick, why string) {
-	if !(w.down && w.cause == causeStalled && !w.normal) {
+func (d *Detector) stalled(id uint32, w *watched, now, age core.Tick, cause DownCause) {
+	if !(w.down && w.cause.flickers() && !w.normal) {
 		w.stallFrom, w.judged = now, false
 	}
 	w.normal = false
 	w.stalledAt, w.stalledSeen, w.stallIO = now, true, age
-	if why == "" && (age >= NodeDownAfter || now-w.stallFrom >= NodeDownAfter) {
-		why = FailedLong
+	if cause == DownStalled && (age >= NodeDownAfter || now-w.stallFrom >= NodeDownAfter) {
+		cause = DownLong
 	}
-	cause := causeStalled
-	if why != "" {
-		cause = causeFailed
-		w.failedAt, w.failedSeen, w.failedWhy = now, true, why
+	if cause.failed() {
+		w.failedAt, w.failedSeen, w.failedWhy = now, true, cause.Why()
 	}
 	d.markDown(id, w, now, cause)
 }
 
-// weigh judges a stalled disk at its first normal heartbeat: a stall more than half the other disks of a pool it is
-// in shared is the pool's load, and a second one they did not within flap_window finds it failed.
+// weigh judges a stalled disk, or one whose log failed, at its first normal heartbeat: a stall more than half the other
+// disks of a pool it is in shared is the pool's load, and one they did not is a flicker, which within flap_window of the
+// last finds a disk failed that had only stalled.
 func (d *Detector) weigh(id uint32, w *watched, now core.Tick) {
 	w.judged = true
 	if d.shared(id, w) {
 		return
 	}
-	if w.loneSeen && now-w.loneAt <= FlapWindow {
-		w.cause = causeFailed
+	if n := len(w.flickers); w.cause == DownStalled && n > 0 && now-w.flickers[n-1] <= FlapWindow {
+		w.cause = DownAgain
 		w.failedAt, w.failedSeen, w.failedWhy = now, true, FailedAgain
 	}
-	w.loneAt, w.loneSeen = now, true
+	d.flicker(id, w, now)
 }
 
 // shared reports whether more than half the other disks of some pool w's disk is in, those down as silent left out,
@@ -421,7 +407,7 @@ func (d *Detector) shared(id uint32, w *watched) bool {
 		n, k := 0, 0
 		for _, x := range p.Disks {
 			o := d.watch(x.ID)
-			if x.ID == id || o == nil || o.down && o.cause == causeSilent {
+			if x.ID == id || o == nil || o.down && o.cause == DownSilent {
 				continue
 			}
 			n++
@@ -454,7 +440,7 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 			if now-w.probeAt >= MemberTimeoutAfter {
 				w.probe = 0
 				w.normal = false
-				d.markDown(id, w, now, causeSilent)
+				d.markDown(id, w, now, DownSilent)
 			} else {
 				soonest(w.probeAt + MemberTimeoutAfter)
 			}
@@ -465,7 +451,7 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 		}
 		if now-w.heard >= NodeDownAfter && (w.known || now >= due) {
 			w.normal = false
-			d.markDown(id, w, now, causeSilent)
+			d.markDown(id, w, now, DownSilent)
 		} else if !w.down {
 			soonest(due)
 		}
@@ -478,19 +464,17 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 }
 
 // markDown marks disk id down for cause at now, holding it down if this is its FlapCount-th mark within FlapWindow; a disk already down keeps its since and takes the longer cause.
-func (d *Detector) markDown(id uint32, w *watched, now core.Tick, cause downCause) {
-	if cause == causeSilent {
+func (d *Detector) markDown(id uint32, w *watched, now core.Tick, cause DownCause) {
+	if cause == DownSilent {
 		w.full = false
 	}
 	if w.down {
-		if w.inherited && cause != causeSilent {
-			w.cause, w.inherited = cause, false
-		} else {
-			w.cause = max(w.cause, cause)
+		if cause.failed() || !w.cause.failed() {
+			w.cause = max(cause, min(w.cause, DownStalled))
 		}
 		return
 	}
-	w.down, w.since, w.cause, w.slow, w.normal, w.probe = true, now, cause, false, false, 0
+	w.down, w.since, w.cause, w.slow, w.normal, w.probe, w.counted = true, now, cause, false, false, 0, false
 	if len(w.marks) == FlapCount {
 		w.marks = w.marks[1:]
 	}
@@ -503,22 +487,23 @@ func (d *Detector) markDown(id uint32, w *watched, now core.Tick, cause downCaus
 	d.changes++
 }
 
-// rejoin marks a down disk up once it has been normal for its cause's wait, or for flap_window if damped. A PG it belongs to that cannot serve without it lifts the wait, and the damping too when placement would not refill the disk's member there.
+// rejoin marks a down disk up once it has been normal for its cause's wait, or for flap_window if damped. A PG it belongs to that cannot serve without it lifts the wait, and the damping too when placement would not refill the disk's member there. A disk out of use stays so but for such a PG.
 func (d *Detector) rejoin(id uint32, w *watched, now core.Tick) {
 	if !w.down || !w.normal {
 		return
 	}
-	if w.cause == causeStalled && !w.judged {
+	if w.cause.flickers() && !w.judged {
 		d.weigh(id, w, now)
 	}
 	stopped, unrefilled := d.Held(id, now)
-	if w.damped && now-w.normalFrom < FlapWindow && !unrefilled {
+	// Normal for node_down_after, the PG's other members had time to come back too, as after a whole cluster's restart.
+	if w.out && (!stopped || now-w.normalFrom < NodeDownAfter) || w.damped && now-w.normalFrom < FlapWindow && !unrefilled {
 		return
 	}
-	if w.cause == causeFailed && now-w.normalFrom < SlowDiskWindow && !stopped {
+	if w.waits() && now-w.normalFrom < SlowDiskWindow && !stopped {
 		return
 	}
-	w.down, w.damped, w.cause, w.inherited = false, false, 0, false
+	w.down, w.out, w.damped, w.inherited, w.cause = false, false, false, false, 0
 	d.rec.Up(id)
 	d.changes++
 }
@@ -541,7 +526,8 @@ func (d *Detector) judge(id uint32, w *watched, now core.Tick) {
 	}
 	w.slowAt, w.slowSeen = now, true
 	if d.keepsMinLive(id) {
-		d.markDown(id, w, now, causeFailed)
+		d.markDown(id, w, now, DownSlow)
+		d.flicker(id, w, now)
 	} else if !slices.Contains(d.slowKept, id) {
 		d.slowKept = append(d.slowKept, id)
 	}

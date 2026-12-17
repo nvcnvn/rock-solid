@@ -129,6 +129,8 @@ type Control struct {
 	// entry is still to be handed out again.
 	round  uint64
 	resend bool
+	// recordAt is when, on this host's clock, the committed disk record took its version, which its ages count from; 0 for unknown.
+	recordAt core.Tick
 	// probes is the last probe ID the detectors of this machine sent, from its term in the high
 	// bits, so no detector, of this leader or an earlier one at the same address, shares one.
 	probes uint64
@@ -182,6 +184,7 @@ type Control struct {
 // of those it leaves staged, which its table stopped before, and whether it fences or acknowledges sessions.
 type commit struct {
 	next                  ctlState
+	at                    core.Tick
 	token                 uint64
 	table, mapStaged      bool
 	ctlStaged             bool
@@ -308,7 +311,7 @@ func (c *Control) fits(cp PoolRecord, disks []chunkstore.Disk, prev *chunkstore.
 	}
 	dops := []Op{Put(ctlKey(CtlMembership, nil), bigEndian.AppendUint64(nil, 0))}
 	for _, d := range disks {
-		dops = append(dops, Put(diskKey(d.ID), appendDisk(nil, &DiskEntry{RecordedDisk: chunkstore.RecordedDisk{ID: d.ID, Node: d.Node}, Age: ^core.Tick(0)})))
+		dops = append(dops, Put(diskKey(d.ID), appendDisk(nil, &DiskEntry{RecordedDisk: chunkstore.RecordedDisk{ID: d.ID, Node: d.Node, Health: mostHealth}, Age: ^core.Tick(0)})))
 	}
 	m, err := (&Txn{Ops: dops}).Check()
 	if err == nil && n+m > MaxCtlTxnBytes {
@@ -406,7 +409,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 		}
 	}
 	c.edits = kept
-	p := &commit{token: token, asks: len(c.asks), acts: len(c.acts), rc: len(c.rcv), edits: len(c.edits)}
+	p := &commit{token: token, at: in.Now, asks: len(c.asks), acts: len(c.acts), rc: len(c.rcv), edits: len(c.edits)}
 	n := &p.next
 	n.pools = c.nextPools()
 	pin := make([]chunkstore.PoolInputs, len(n.pools))
@@ -610,6 +613,9 @@ func (c *Control) Answer(st *State, a *Answer, out *ControlOutput) error {
 		c.resendPlans(out)
 		return err
 	}
+	if p.next.diskV != c.diskV {
+		c.recordAt = p.at
+	}
 	c.ctlState, c.current, c.stale = p.next, c.current || p.session, true
 	c.exits = slices.DeleteFunc(c.exits, func(x diskExit) bool { return c.disks[x.id-1].Gone })
 	c.asks, c.acts, c.rcv = c.asks[p.asks:], c.acts[p.acts:], c.rcv[p.rc:]
@@ -798,6 +804,9 @@ func (c *Control) load(st *State) error {
 	if err != nil {
 		return err
 	}
+	if s.diskV != c.diskV {
+		c.recordAt = c.now
+	}
 	c.ctlState, c.stale = s, true
 	return nil
 }
@@ -947,39 +956,4 @@ func decodeCtl(kvs []KV) (ctlState, error) {
 		return s, ErrMalformed
 	}
 	return s, nil
-}
-
-// A pool's settings: replicas, min_live, data, parity, max_per_domain and pg_count as uvarints,
-// overcommit and write_limit as bytes, then failure_domain, locality and disk class as length and bytes.
-func appendPool(dst []byte, p *chunkstore.Pool) []byte {
-	for _, n := range [...]int{p.Replicas, p.MinLive, p.Data, p.Parity, p.MaxPerDomain, int(p.PGCount)} {
-		dst = binary.AppendUvarint(dst, uint64(n))
-	}
-	over := byte(0)
-	if p.Overcommit {
-		over = 1
-	}
-	dst = append(dst, over, p.WriteLimit)
-	for _, s := range [...]string{p.FailureDomain, p.Locality, p.DiskClass} {
-		dst = appendBytes(dst, []byte(s))
-	}
-	return dst
-}
-
-// decodePool decodes a pool's settings; ErrMalformed for any the pool rules refuse or appendPool would not write.
-func decodePool(b []byte) (chunkstore.Pool, error) {
-	d := decoder{b: b}
-	var n [6]uint64
-	for i := range n {
-		if n[i] = d.uvarint(); n[i] > math.MaxInt32 {
-			d.bad = true
-		}
-	}
-	over, wl := d.byte(), d.byte()
-	p := chunkstore.Pool{Replicas: int(n[0]), MinLive: int(n[1]), Data: int(n[2]), Parity: int(n[3]), MaxPerDomain: int(n[4]), PGCount: uint32(n[5]), Overcommit: over == 1, WriteLimit: wl}
-	p.FailureDomain, p.Locality, p.DiskClass = string(d.bytes()), string(d.bytes()), string(d.bytes())
-	if d.bad || len(d.b) != 0 || p.Check() != nil || !bytes.Equal(appendPool(nil, &p), b) {
-		return chunkstore.Pool{}, ErrMalformed
-	}
-	return p, nil
 }
