@@ -1,0 +1,196 @@
+#!/bin/bash
+# Tests the scripts the workflows call for what they decide, in a temporary repository: gate-changes.sh (what a change
+# needs), gate-verdict.sh, model-passes.sh, try-part.sh (how a try run is split), models-nightly.sh's plan, and the check that
+# a step calls a script, workflow-steps.sh.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fail() { echo "workflow-scripts-test: $*" >&2; exit 1; }
+# is WHAT WANT GOT
+is() { [ "$2" = "$3" ] || fail "$1: \"$3\", want \"$2\""; }
+
+cd "$tmp"
+git init -q -b main .
+git config user.email t@example.com
+git config user.name t
+mkdir -p scripts internal/a internal/b docs models/m models/n
+cp "$repo"/scripts/gate-changes.sh scripts
+printf 'module example.com/m\n\ngo 1.21\n' >go.mod
+for p in a b; do echo "package $p" >internal/$p/$p.go; done
+echo 'internal/a/**' >scripts/conform-paths
+touch models/m/{ci,deep,deep-x}.cfg models/n/deep.cfg scripts/seeds.sh README.md
+git add -A && git commit -qm base
+git update-ref refs/remotes/origin/main HEAD
+# change FILE...: the decision for a commit on top of origin/main that changes FILEs.
+change() {
+	local f
+	git checkout -q --detach origin/main
+	for f; do mkdir -p "$(dirname "$f")"; echo x >>"$f"; done
+	git add -A && git commit -q --allow-empty -m change
+	scripts/gate-changes.sh "$tmp/.git" | paste -s -d' ' -
+}
+is "a document and a spec" "code=false conform=false" "$(change docs/x.md README.md models/m/m.tla scripts/model-times.tsv)"
+is "a package conform does not read" "code=true conform=false" "$(change docs/x.md internal/b/b.go)"
+is "a path in conform-paths" "code=true conform=true" "$(change internal/a/a.go)"
+is "a script" "code=true conform=false" "$(change scripts/x.sh)"
+is "an empty commit, which says nothing of what changed" "code=true conform=true" "$(change)"
+! (git checkout -q --detach origin/main && git rm -q scripts/conform-paths && git commit -qm gone && scripts/gate-changes.sh .git) >/dev/null 2>&1 ||
+	fail "gate-changes.sh passed with no scripts/conform-paths"
+change internal/b/b.go scripts/seeds.sh >/dev/null
+is "the files changed" "internal/b/b.go scripts/seeds.sh" "$(paste -s -d' ' .git/changed)"
+grep -qx '+x' .git/seeds.diff || fail "seeds.diff has no line of seeds.sh's change"
+
+change models/m/m.tla >/dev/null && mkdir -p docs && git mv internal/a/a.go docs/a.md && git commit -qm moved
+is "a file moved out of a conform path" "code=true conform=true" "$(scripts/gate-changes.sh .git | paste -s -d' ' -)"
+change docs/x.md >/dev/null
+is "a base that is HEAD, its parent instead" "code=false conform=false" "$(scripts/gate-changes.sh .git "$(git rev-parse HEAD)" | paste -s -d' ' -)"
+is "a conform path git would quote" "code=true conform=true" "$(change internal/a/é.txt)"
+
+# verdict WANT RESULTS LINT MODELS PLANNED, with the other jobs, where the caller sets none, passed as planned
+verdict() {
+	local got=pass
+	CODE=${CODE-true} TEST=${TEST-success} TESTS=${TESTS-'["rest"]'} SEEDS=${SEEDS-success} UNITS=${UNITS-'[{}]'} CONFORM=${CONFORM-success} CONFORMS=${CONFORMS-true} \
+		RESULTS=$2 LINT=$3 MODELS=$4 PLANNED=$5 "$repo/scripts/gate-verdict.sh" >/dev/null 2>&1 || got=fail
+	is "verdict of \"$2\", lint $3, models $4, planned $5" "$1" $got
+}
+verdict pass "success skipped" success success '[{}]'
+verdict pass "success skipped" success skipped '[]'
+verdict fail "success skipped" success skipped '[{}]'
+verdict fail "success skipped" success skipped ''
+verdict fail "success skipped" skipped success '[{}]'
+verdict fail "success failure" success success '[{}]'
+verdict fail "success cancelled" success success '[{}]'
+verdict fail "" success success '[{}]'
+# other JOB PLAN NONE SOME: JOB, skipped, passes only when PLAN says it had nothing to run.
+other() {
+	local v
+	(export "$1=skipped" "$2=$3"; verdict pass "success skipped" success success '[{}]')
+	for v in "$4" ""; do (export "$1=skipped" "$2=$v"; verdict fail "success skipped" success success '[{}]'); done
+}
+other TEST TESTS '[]' '["rest"]'
+other SEEDS UNITS '[]' '[{}]'
+other CONFORM CONFORMS false true
+CODE=false TEST=skipped TESTS='' SEEDS=skipped UNITS='' CONFORM=skipped CONFORMS=false verdict pass "success skipped" success success '[{}]'
+CODE='' TEST=skipped TESTS='' verdict fail "success skipped" success success '[{}]'
+
+printf 'ok   m/ci.cfg: 5s\nFAIL m/ci-b.cfg: over\nok   n/neg.cfg: violates X\n' >models.log
+passes() { rm -rf pass; "$repo/scripts/model-passes.sh" models.log "$@"; for f in pass/*/result; do echo "$f=$(cat "$f")"; done | paste -s -d'|' -; }
+is "passes by the configurations' places" "pass/0/result=ok   m/ci.cfg: 5s|pass/2/result=ok   n/neg.cfg: violates X" "$(passes m/ci.cfg m/ci-b.cfg n/neg.cfg)"
+is "passes in the log's order" "pass/0/result=ok   m/ci.cfg: 5s|pass/1/result=ok   n/neg.cfg: violates X" "$(passes)"
+
+# part SHARD SHARDS COMMAND: what the part runs, RS_WRAP printing it.
+part() { SHARD=$1 SHARDS=$2 RS_WRAP=echo "$repo/scripts/try-part.sh" "$3" | tail -1; }
+is "go test's first part" "env A=1 go test -count=1 example.com/m/internal/a" "$(part 0 2 'A=1 go test -count=1 ./internal/...')"
+is "go test's second part" "env go test example.com/m/internal/b" "$(part 1 2 'go test ./internal/a ./internal/b')"
+is "a part past the packages" "no package in this part" "$(part 2 3 'go test ./internal/...')"
+is "the gate's tests, the raft fork's in the first part" "env scripts/gate-test.sh ./third_party/raft example.com/m/internal/a" \
+	"$(part 0 2 'scripts/gate-test.sh ./internal/... ./third_party/raft')"
+is "the gate's rest, which is not split" "no package in this part" "$(part 1 2 'scripts/gate-test.sh rest')"
+is "seeds.sh, which splits its own seeds" "env scripts/seeds.sh TestA" "$(part 1 2 'scripts/seeds.sh TestA')"
+is "another command's second part" "only the first part runs scripts/lint.sh" "$(part 1 2 scripts/lint.sh)"
+printf '#!/bin/bash\necho "testing: warning: no tests to run"\n' >wrap && chmod +x wrap
+! RS_WRAP=./wrap "$repo/scripts/try-part.sh" 'go test -run TestGone ./internal/a' >/dev/null || fail "a -run filter that matches no test passed"
+
+plan() { "$repo/scripts/models-nightly.sh" plan "$@" 2>/dev/null | paste -s -d' ' - || true; }
+is "the nightly's plan" 'models=["m","n"] deep=["m/deep-x.cfg","m/deep.cfg","n/deep.cfg"]' "$(plan)"
+is "a dispatch's globs" 'models=["m","n"] deep=["m/deep-x.cfg","n/deep.cfg"]' "$(plan 'models/m/deep-*.cfg' n/deep.cfg)"
+is "a configuration that is not deep" "" "$(plan m/ci.cfg)"
+
+# deep WANT STUB: whether models-nightly.sh deep leaves a result when models.sh does STUB; it must fail when it leaves none.
+deep() {
+	local got=pass
+	printf '#!/bin/bash\n%s\n' "$2" >scripts/models.sh && chmod +x scripts/models.sh
+	mkdir -p deep-passed && echo 'ok   stale' >deep-passed/result
+	"$repo/scripts/models-nightly.sh" deep m/deep.cfg >/dev/null 2>&1 || got=fail
+	[ $got = fail ] || [ "$(cat deep-passed/result)" = 'ok   m/deep.cfg: 5s' ] || got="pass with $(cat deep-passed/result)"
+	[ $got = pass ] || [ ! -e deep-passed/result ] || got="fail, its result kept"
+	is "models-nightly.sh deep, models.sh doing: $2" "$1" "$got"
+}
+deep pass 'echo "ok   m/deep.cfg: 5s"; echo "1 of 1"'
+deep fail 'echo "FAIL m/deep.cfg: over"; exit 1'
+deep fail 'echo "ok   m/deep.cfg: 5s"; exit 1'
+printf '#!/bin/bash\necho models/m/m.tla\n' >scripts/models.sh
+echo 1 >models/m/m.tla && key=$("$repo/scripts/models-nightly.sh" key m/deep.cfg)
+echo 2 >models/m/m.tla && [ "$key" != "$("$repo/scripts/models-nightly.sh" key m/deep.cfg)" ] || fail "a deep pass's key leaves its spec out"
+printf '#!/bin/bash\necho "ok   m/ci.cfg: 1s"\nexit 7\n' >scripts/models.sh
+! "$repo/scripts/try-part.sh" scripts/models.sh >/dev/null || fail "try-part.sh lost models.sh's failure"
+is "the raft fork in the second part" "env scripts/gate-test.sh example.com/m/internal/b" "$(part 1 2 'scripts/gate-test.sh ./internal/... ./third_party/raft')"
+
+# gotest WANT BAD ARG...: gate-test.sh on Linux with a go whose runs holding BAD fail, or with BAD none:X name no test.
+cp "$repo/scripts/gate-test.sh" scripts
+printf '#!/bin/bash\ngo raft\n' >scripts/raft-tests.sh
+mkdir gobin && cat >gobin/go <<'EOF'
+#!/bin/bash
+case "$*" in
+"env GOOS") echo linux ;;
+"list -e "*) shift 2; for p; do echo "example.com/m/${p#./}"; done ;;
+*) echo "${RS_CRASH_SEED:+seed $RS_CRASH_SEED }$*" >>calls
+	if [[ $BAD == "one gone" && "$*" == *TestRecorder* ]]; then
+		[[ "$*" == *TestRings* ]] && echo "--- PASS: TestRingsLeaveALateLoopsDump (0.00s)" || echo "testing: warning: no tests to run"
+	fi
+	[[ $BAD != none:* || "$*" != *"${BAD#none:}"* ]] || echo "testing: warning: no tests to run"
+	[[ -z $BAD || "${RS_CRASH_SEED:+seed $RS_CRASH_SEED }$*" != *"$BAD"* ]] ;;
+esac
+EOF
+chmod +x scripts/*.sh gobin/go
+gotest() {
+	local want=$1 bad=$2 got=pass
+	shift 2
+	: >calls
+	BAD=$bad PATH=$PWD/gobin:$PATH scripts/gate-test.sh "$@" >/dev/null 2>&1 || got=fail
+	is "gate-test.sh $* with \"$bad\" bad" "$want" "$got $(wc -l <calls | tr -d ' ')"
+}
+gotest "pass 3" "" ./cmd/rock-solid
+gotest "pass 4" "" ./internal/driver/uring ./third_party/raft
+gotest "fail 1" "-timeout" ./cmd/rock-solid
+gotest "fail 2" "-race" ./cmd/rock-solid
+gotest "fail 2" "none:-race" ./cmd/rock-solid
+gotest "fail 3" "seed 3" ./internal/driver/uring ./third_party/raft
+gotest "fail 4" "raft" ./internal/driver/uring ./third_party/raft
+! BAD="one gone" PATH=$PWD/gobin:$PATH scripts/gate-test.sh ./cmd/rock-solid >/dev/null 2>&1 || fail "gate-test.sh passed with one of the two race tests gone"
+KEEP_GOING=1 gotest "fail 4" "-timeout" ./internal/driver/uring ./third_party/raft
+
+printf '#!/bin/bash\necho "FAIL x"\nexit 3\n' >scripts/conform.sh && cp "$repo/scripts/conform-part.sh" scripts && chmod +x scripts/conform.sh
+for c in "sweep 0-12" "plants rest1"; do
+	# shellcheck disable=SC2086
+	! scripts/conform-part.sh gate $c >/dev/null 2>&1 || fail "conform-part.sh gate $c lost conform.sh's failure"
+done
+
+# workflow-steps.sh, over a workflow of one step: STEP, its run: value, passes or prints SAYS.
+cp "$repo/scripts/workflow-steps.sh" scripts
+printf '#!/bin/bash\n# Does it:\n#   scripts/does.sh [x]\nscripts/mute.sh\n' >scripts/does.sh
+printf '#!/bin/bash\n# Does it.\nscripts/mute.sh\n' >scripts/mute.sh
+chmod +x scripts/*.sh
+step() {
+	local got rc=0
+	printf 'defaults:\n  run:\n    shell: bash\njobs:\n  a:\n    steps:\n      - if: always()\n        run: %s\n        env:\n          A: 1\n      - run: scripts/does.sh\n' "$2" >w.yml
+	got=$(scripts/workflow-steps.sh w.yml 2>&1) || rc=$?
+	if [ -z "$1" ]; then [ $rc = 0 ] || fail "workflow-steps refused \"$2\": $got"; else [[ $rc != 0 && $got == *"$1"* ]] || fail "workflow-steps on \"$2\": $rc \"$got\", want \"$1\""; fi
+}
+nl=$'\n          '
+step "" 'scripts/does.sh $X >>"$GITHUB_OUTPUT"'
+step "" 'if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi'
+step "" 'gh run cancel "$GITHUB_RUN_ID"'
+step "" "|${nl}sudo apt-get update -q${nl}sudo apt-get install \\${nl}  a \\${nl}  b"
+step "a run: step of 4 lines" "|${nl}a=1${nl}b=2${nl}${nl}c=3${nl}scripts/does.sh"
+step "runs a tool itself" 'go test ./...'
+step "runs a tool itself" "|${nl}set -f${nl}x=\$(gh run list)"
+step "scripts/mute.sh does not say" scripts/mute.sh
+step "scripts/gone.sh is no script" scripts/gone.sh
+for c in 'bash -c "go test ./..."' '"go test ./..."' "'go test ./...'" 'x=`gh run list`' 'go test ./...; gh run cancel "$GITHUB_RUN_ID"' \
+	"scripts/does.sh &&${nl}go test ./..." "${nl}go test ./..."; do step "runs a tool itself" "$c"; done
+for h in '| # why' '|2'; do step "a run: step of 4 lines" "$h${nl}a=1${nl}b=2${nl}c=3${nl}scripts/does.sh"; done
+step "" "|${nl}# go test runs in the script${nl}scripts/does.sh"
+printf 'jobs:\n  a:\n    steps:\n      - { if: always(), run: go test ./... }\n' >w.yml
+! scripts/workflow-steps.sh w.yml 2>/dev/null || fail "workflow-steps passed a step in braces"
+mkdir -p .github/workflows .github/actions/x
+printf 'jobs:\n  a:\n    steps:\n      - run: scripts/does.sh\n' >.github/workflows/a.yml
+printf 'jobs:\n  a:\n    steps:\n      - run: go test ./...\n' >.github/workflows/b.yaml
+printf 'runs:\n  using: composite\n  steps:\n    - run: go test ./...\n      shell: bash\n' >.github/actions/x/action.yml
+for f in b.yaml action.yml; do
+	{ scripts/workflow-steps.sh 2>&1 || true; } | grep -q "$f:.*runs a tool itself" || fail "workflow-steps does not read $f"
+done
+# What decides whether conform runs was in gate.yml, whose every change ran it.
+grep -qx scripts/gate-changes.sh "$repo/scripts/conform-paths" || fail "a change to gate-changes.sh runs no conformance check"
+echo "workflow-scripts-test: ok"

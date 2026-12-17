@@ -1,4 +1,5 @@
 #!/bin/bash
+#   scripts/seeds.sh [test...]
 # Runs every seeded test in its list over its seeds, each split across JOBS processes (default: the
 # CPUs, at most 4) of GOMEMLIMIT (default 1GiB) and TIMEOUT (default 30m, 0 for none) each. SEEDS
 # replaces every test's count and SEEDS_FIRST its first seed; SEEDS_RANGE=k runs seeds k*n to k*n+n-1

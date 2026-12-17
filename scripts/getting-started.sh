@@ -1,5 +1,6 @@
 #!/bin/bash
-# getting-started.sh: runs docs/operator/getting-started.md on this Linux machine as a reader would: every
+#   scripts/getting-started.sh
+# Runs docs/operator/getting-started.md on this Linux machine as a reader would: every
 # `$ ` command of its console blocks, in order, in one shell, from a fresh directory. A command must exit 0,
 # or N in a block the page marks <!-- exits: N -->; in a block marked <!-- output: exact --> it must also
 # print what the page shows, `rock-solid: waiting:` lines aside. It stops at the first command that does

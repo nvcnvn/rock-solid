@@ -1,7 +1,7 @@
 ## Go
 - Run `scripts/lint.sh` before every commit: gofmt, go vet, the sans-IO analyzer, staticcheck,
-  govulncheck, the dependency license check, the model gate, file sizes, the path-triggered checks' paths (`scripts/dep-paths.sh`), and the tests of
-  model-gate, sizes, dep-paths, land, the plants analyzer, gate-branch's plan, conform's plant verdicts, the SQLite helper, the seeded runs' liveness registry and the operator
+  govulncheck, the dependency license check, the model gate, file sizes, the path-triggered checks' paths (`scripts/dep-paths.sh`), the workflows' steps (`scripts/workflow-steps.sh`), and the tests of
+  model-gate, sizes, dep-paths, the workflows' scripts, land, the plants analyzer, gate-branch's plan, conform's plant verdicts, the SQLite helper, the seeded runs' liveness registry and the operator
   pages (`cmd/rock-solid`'s docs tests) when the change touches what they read; `scripts/lint.sh --full`, which the gate runs, runs them all. Fix the code rather than
   suppressing a finding; when a `//lint:ignore` is right, give its reason.
 - Build commands with `scripts/build.sh`, which writes to the ignored `bin/`; lint refuses a committed binary.
@@ -51,6 +51,8 @@
   paths the change touches (`posix`, `maelstrom`, `getting-started`) passed on that exact commit, and no run there failed.
   Main commits that touch only `blogs/` (text only) need no new gate run: the gated change lands rebased over them.
   `scripts/gate-branch.sh` is the offline fallback when GitHub Actions is unavailable.
+- What GitHub Actions runs, we run: a workflow holds its trigger, runner, permissions, tool setup, caches and artifacts, and each
+  step calls one script of `scripts/` that runs the same on any machine, whose size is an environment variable (lint checks it).
 - A job on a self-hosted runner runs only on `push`, `schedule` or `workflow_dispatch`, never on
   `pull_request`: its `runs-on` or `if:` says so.
 - Runners: GitHub hosted (20 jobs across the account), `rs-mac` (two Linux arm64 runners in the Mac's

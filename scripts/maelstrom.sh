@@ -1,4 +1,5 @@
 #!/bin/bash
+#   scripts/maelstrom.sh
 # Runs the Raft shard as Maelstrom nodes (tools/maelstrom) under the lin-kv workload with network
 # partitions, on 3 and then 5 nodes, each of which must check linearizable, and then on 5 with
 # reads served from the local map, which must not, up to three times, since only some partitions
