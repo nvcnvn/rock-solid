@@ -1,6 +1,7 @@
 package disklog
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -131,9 +132,34 @@ func (r *Recovery) fillHoles(g, lsn uint64) bool {
 	return true
 }
 
-// endReplay applies the rules of "Recovery" in docs/design/on-disk-format.md. A segment header fits in one
-// sector, so a torn write leaves it whole or as it was, and a damaged one over records past
-// the replay point is damage. The first missing LSN g ends the log only if no record header
+// wasHeader reports whether a first block that does not decode was a segment header of log logID:
+// rot left its magic, its log ID or the zeros behind its fields. Any other holds what was there
+// before a header, such as the chunk data of a slot, whose segment reads free only once its TRIM's
+// zeros are flushed. A header a power cut drops leaves it so under a round in flight's record, which
+// is then no sign of damage.
+func wasHeader(b []byte, logID uint64) bool {
+	return string(b[:len(segmentMagic)]) == segmentMagic || binary.LittleEndian.Uint64(b[sgLogID:]) == logID ||
+		isZero(b[segmentHeaderSize:core.BlockSize])
+}
+
+// Erased is the number of record headers past the durable end that recovery erased.
+func (r *Recovery) Erased() int { return len(r.erase) }
+
+// Headerless is the LSN of the first record recovery erased as a round in flight with no header of
+// its segment before it, 0 for none: a power cut leaves that, and so does damage to a header that
+// landed, whose round may have been acknowledged.
+func (r *Recovery) Headerless() (lsn uint64) {
+	for _, f := range r.erase {
+		if f.headerless && (lsn == 0 || f.lsn < lsn) {
+			lsn = f.lsn
+		}
+	}
+	return lsn
+}
+
+// endReplay applies the rules of "Recovery" in docs/design/on-disk-format.md. A segment header decodes
+// by its first sector, which a torn write leaves whole or as it was, and a damaged one over records
+// past the replay point is damage. The first missing LSN g ends the log only if no record header
 // names g or later durable, every record header found past it lies within the commit_depth
 // rounds that can be in flight, and no durable manifest lies past it; the manifest's LSN is past every LSN its usage table lists, so
 // replay cannot miss a record of a segment the table lists without ending before it.
@@ -150,7 +176,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	var damaged, repeated uint64
 	for _, f := range r.found {
 		info := &r.segs[f.segment]
-		if info.state != segSuspect && info.state != segQuarantined {
+		if info.state != segQuarantined && (info.state != segSuspect || info.foreign && !info.listed) {
 			if f.repeat && (repeated == 0 || f.lsn < repeated) {
 				repeated = f.lsn
 			}

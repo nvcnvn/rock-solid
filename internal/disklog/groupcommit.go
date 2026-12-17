@@ -58,6 +58,8 @@ type Config struct {
 	TrimRate uint64
 	// NoTrim never discards a freed segment, as on a disk that is a file, where punching holes would undo writing it in full.
 	NoTrim bool
+	// NoSlots says the log's owner never writes a whole chunk, as a control-plane voter: recovery then takes a segment's first block that does not decode for a damaged header, never for a slot's chunk data.
+	NoSlots bool
 	// Plants plants bugs in the log, which only its owners' tests ask for.
 	Plants Plants
 }
@@ -97,22 +99,6 @@ func MergeWorkers(n int) (int, bool) {
 // DefaultConfig is the default settings, with the decode check off.
 func DefaultConfig() Config {
 	return Config{MaxRecordBytes: 1 << 20, MaxReplayBytes: 64 << 20, CommitDepth: 1, ReadDepth: 64, CompactionStepBytes: 64 << 20}
-}
-
-// settled reports whether the merge workers are in range and the reserve settings name one
-// reserve, before any disk's geometry is known.
-func (c *Config) settled() bool {
-	if _, ok := MergeWorkers(c.MergeWorkers); !ok {
-		return false
-	}
-	switch {
-	case c.NoReserve:
-		return c.Reserve == 0
-	case c.Reserve != 0:
-		return true
-	default:
-		return c.CompactionStepBytes > 0
-	}
 }
 
 // Ticket names one submitted item in the log's events; NoTicket marks the log's own manifest pieces.

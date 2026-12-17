@@ -109,6 +109,25 @@ func TestADeviceReportsItsDiskMembersAndReplicas(t *testing.T) {
 	}
 }
 
+// A device whose start dropped its log's last round under a segment header that is gone, which damage
+// to an acknowledged round looks like too, says so with its opening and in its disk's facts.
+func TestADeviceReportsARoundDroppedUnderNoHeader(t *testing.T) {
+	for damaged, want := range map[bool]uint64{false: 0, true: 1} {
+		d := writingDevice(t)
+		if damaged {
+			d.disk.Put(d.d.st.Log().Superblock().LBA(1, 0), make([]byte, core.BlockSize))
+		}
+		r := newDevRun(t, d.disk)
+		r.start(2)
+		r.settle()
+		var f ops.Facts
+		r.d.Facts(&r.ctx, &f)
+		if k := f.Disks[0]; k.State != "open" || k.Headerless != want || r.headerless != want {
+			t.Errorf("damaged %v: disk %s, headerless LSN %d in its facts and %d as it opened; want open and %d", damaged, k.State, k.Headerless, r.headerless, want)
+		}
+	}
+}
+
 // factsRun is a writing device and a copy of its facts that writes and fill take turns at.
 type factsRun struct {
 	*devRun

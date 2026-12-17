@@ -18,7 +18,7 @@ func slotHarness(t testing.TB, segBlocks, segments uint32, cfg disklog.Config) *
 	t.Helper()
 	h := blankHarness(t, gib, 64<<20, cfg)
 	h.geo = disklog.Geometry{SegmentBlocks: segBlocks, SegmentCount: segments}
-	h.disk = sim.NewDisk(h.geo.DiskBlocks())
+	h.disk = sim.NewDiskWith(h.geo.DiskBlocks(), tearing())
 	var err error
 	h.log, err = disklog.Format(&h.ctx, h.cfg, disklog.Superblock{LogID: testLogID, Geometry: h.geo}, h.formatIO(), &h.out)
 	if err != nil {

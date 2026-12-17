@@ -53,6 +53,22 @@ func (c Config) ScaledTo(diskBytes uint64) Config {
 	return c
 }
 
+// settled reports whether the merge workers are in range and the reserve settings name one
+// reserve, before any disk's geometry is known.
+func (c *Config) settled() bool {
+	if _, ok := MergeWorkers(c.MergeWorkers); !ok {
+		return false
+	}
+	switch {
+	case c.NoReserve:
+		return c.Reserve == 0
+	case c.Reserve != 0:
+		return true
+	default:
+		return c.CompactionStepBytes > 0
+	}
+}
+
 // reserve is the free segments only checkpoints may open on a disk of sb's geometry, sized for a
 // checkpoint, the merge steps and a cleaner pass, which must leave a segment for everything else.
 func (c *Config) reserve(sb *Superblock) (uint32, error) {

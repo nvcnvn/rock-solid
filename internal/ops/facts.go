@@ -318,6 +318,10 @@ type Disk struct {
 	// HeldData is, once its start failed, whether the device ever held rock-solid data: no for a
 	// blank device its format failed on, yes once its node read its superblock or log, else unknown.
 	HeldData string `json:"held_data,omitempty" name:"no"`
+	// Headerless is the LSN of the first log record its store's start dropped as a write a power cut
+	// stopped, though the header of the record's segment was gone, 0 for none. A power cut leaves
+	// that, and so does damage to a header that landed: the disk may then have forgotten acknowledged writes.
+	Headerless uint64 `json:"headerless_lsn,omitempty"`
 
 	IndexRuns      uint32      `json:"index_runs"`
 	IndexRunLimit  uint32      `json:"index_run_limit"`

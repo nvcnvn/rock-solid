@@ -14,8 +14,8 @@ allowed='
 docs/glossary.md 84390
 internal/chunkstore/store.go 2563
 internal/chunkstore/replica.go 1802
-internal/disklog/groupcommit.go 1957
-internal/disklog/recovery.go 1187
+internal/disklog/groupcommit.go 1943
+internal/disklog/recovery.go 1185
 internal/meta/sessions_test.go 1423
 internal/loop/looptest/node_metas_test.go 1301
 internal/meta/ctlhost_test.go 1311

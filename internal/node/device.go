@@ -60,22 +60,24 @@ type DeviceConfig struct {
 // replicas' reports, their halts and the deleting volume records of those that lead, for
 // Node.Replicas, Node.Halts and Node.Deleting.
 type DeviceOutput struct {
-	Actions  []core.Action
-	Opened   *meta.OpenedDisk
-	Failed   bool
-	Ask      uint64
-	Fetch    bool
-	Held     uint64
-	Epoch    uint64
-	Reported bool
-	Metas    []meta.ReplicaReport
-	Halts    []meta.Halt
-	Deleting []chunkstore.DeletingVolume
-	Evicts   []uint64
-	Unacked  []chunkstore.DeletingVolume
-	Acks     bool
-	Swept    []meta.SweptVolume
-	Sweeps   bool
+	Actions []core.Action
+	Opened  *meta.OpenedDisk
+	// Headerless is, with Opened, the store's (chunkstore.Store.Headerless).
+	Headerless uint64
+	Failed     bool
+	Ask        uint64
+	Fetch      bool
+	Held       uint64
+	Epoch      uint64
+	Reported   bool
+	Metas      []meta.ReplicaReport
+	Halts      []meta.Halt
+	Deleting   []chunkstore.DeletingVolume
+	Evicts     []uint64
+	Unacked    []chunkstore.DeletingVolume
+	Acks       bool
+	Swept      []meta.SweptVolume
+	Sweeps     bool
 	// Trace is the records of the replica's output, for the loop's recorder.
 	Trace []trace.Record
 }
@@ -523,7 +525,7 @@ func (d *Device) settle(ctx *core.Context, err error, out *DeviceOutput) {
 		blocks := d.st.Log().Superblock().DiskBlocks()
 		d.opened = meta.OpenedDisk{Device: d.cfg.Device, Log: d.log, Blocks: blocks,
 			Reserve: blocks - d.st.Room(), Class: d.cfg.Class, Loop: d.cfg.Loop}
-		out.Opened = &d.opened
+		out.Opened, out.Headerless = &d.opened, d.st.Headerless()
 		d.restarted = d.phase == recovering
 		d.phase = opened
 	case d.phase == recovering || d.phase == formatting:

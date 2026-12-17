@@ -72,8 +72,9 @@ func TestSegmentHeaderBitFlips(t *testing.T) {
 		for i := range b {
 			for bit := range 8 {
 				b[i] ^= 1 << bit
-				if _, err := DecodeSegmentHeader(b); err == nil {
-					t.Fatalf("%+v: flipping bit %d of byte %d still decodes", h, bit, i)
+				got, err := DecodeSegmentHeader(b)
+				if padding := i >= sectorSize; (err == nil) != padding || padding && got != h {
+					t.Fatalf("%+v: with bit %d of byte %d flipped, decoded %+v, %v", h, bit, i, got, err)
 				}
 				b[i] ^= 1 << bit
 			}

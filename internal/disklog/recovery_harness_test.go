@@ -344,6 +344,7 @@ type recovered struct {
 	quarantined   []uint32
 	slotHeads     []uint32
 	erased        int
+	headerless    uint64
 	doubted       []disklog.Entry
 	lost          uint64
 	lostRecords   []disklog.LostRecord
@@ -398,14 +399,15 @@ func (h *harness) resetIO() {
 	h.sched.Restart(h.node.ID())
 }
 
-// crashRandom crashes the disk with each unflushed block write landing with probability 1/2
-// from r; on a scheduler it crashes the node, and writes issued but not completed are decided too.
+// crashRandom crashes the disk with each sector of an unflushed block write landing with probability
+// 1/2 from r; on a scheduler it crashes the node, from the scheduler's source, and writes issued but
+// not completed are decided too.
 func (h *harness) crashRandom(r *core.Rand) {
 	if h.sched == nil {
 		h.disk.CrashRandom(r)
 		return
 	}
-	h.sched.Crash(h.node.ID(), func(int, int, core.LBA) bool { return r.Chance(1, 2) })
+	h.sched.CrashRandom(h.node.ID())
 }
 
 // recover runs a recovery to its end, loading the index's run from the manifest in open
@@ -537,7 +539,7 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 	res.replayedBytes = h.rec.ReplayedBytes()
 	res.quarantined = h.rec.Quarantined()
 	res.slotHeads = h.rec.SlotHeads()
-	res.erased = h.rec.Erased()
+	res.erased, res.headerless = h.rec.Erased(), h.rec.Headerless()
 	res.doubted = h.rec.Doubted()
 	res.lost = h.rec.Lost()
 	res.lostRecords = h.rec.LostRecords()

@@ -110,6 +110,13 @@ func newHarness(t testing.TB, diskBytes uint64, poolBytes int, cfg disklog.Confi
 	return h
 }
 
+// tearing is the harness's disk settings: a random crash lands any sectors of a block write.
+func tearing() sim.DiskSettings {
+	s := sim.DefaultDiskSettings()
+	s.TearSectors = true
+	return s
+}
+
 // schedHarness is newHarness on a node of a scheduler made from seed, whose disk fails the
 // actions failIO names.
 func schedHarness(t testing.TB, seed, diskBytes uint64, poolBytes int, cfg disklog.Config) *harness {
@@ -118,7 +125,7 @@ func schedHarness(t testing.TB, seed, diskBytes uint64, poolBytes int, cfg diskl
 	set := sim.DefaultSettings()
 	set.PoolBytes = poolBytes
 	h.sched = sim.New(seed, set)
-	h.node = h.sched.AddNode(sim.DefaultClock, []sim.DiskSpec{{Blocks: diskBytes / core.BlockSize, Settings: sim.DefaultDiskSettings()}}, func(n *sim.Node) {
+	h.node = h.sched.AddNode(sim.DefaultClock, []sim.DiskSpec{{Blocks: diskBytes / core.BlockSize, Settings: tearing()}}, func(n *sim.Node) {
 		h.loop = n.Start(logMachine{h}, n.Disk(0))
 		h.pool = n.Pool()
 		h.ctx = n.Context()
@@ -174,7 +181,7 @@ func blankHarness(t testing.TB, diskBytes uint64, poolBytes int, cfg disklog.Con
 		geo:       geo,
 		cfg:       cfg,
 		logID:     testLogID,
-		disk:      sim.NewDisk(diskBytes / core.BlockSize),
+		disk:      sim.NewDiskWith(diskBytes/core.BlockSize, tearing()),
 		failIO:    map[core.IOID]core.DiskError{},
 		completed: map[core.IOID]bool{},
 		durable:   map[core.IOID]bool{},

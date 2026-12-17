@@ -25,16 +25,17 @@ const devBlocks = 1 << 18
 // devRun drives one Device on a simulated disk as its loop would, running disk actions one at a
 // time.
 type devRun struct {
-	t      testing.TB
-	disk   *sim.Disk
-	ctx    core.Context
-	d      *Device
-	out    DeviceOutput
-	work   []core.Action
-	sent   []core.Action
-	opened *meta.OpenedDisk
-	failed bool
-	pages  looptest.Pages
+	t          testing.TB
+	disk       *sim.Disk
+	ctx        core.Context
+	d          *Device
+	out        DeviceOutput
+	work       []core.Action
+	sent       []core.Action
+	opened     *meta.OpenedDisk
+	headerless uint64
+	failed     bool
+	pages      looptest.Pages
 	// counting has onEvent add the mallocs and bytes the device's calls allocate to allocs and
 	// bytes, leaving out the simulated disk's and the harness's.
 	counting      bool
@@ -113,7 +114,7 @@ func (r *devRun) take() {
 	}
 	if r.out.Opened != nil {
 		o := *r.out.Opened
-		r.opened = &o
+		r.opened, r.headerless = &o, r.out.Headerless
 	}
 	r.failed = r.failed || r.out.Failed
 	r.out.Actions = r.out.Actions[:0]

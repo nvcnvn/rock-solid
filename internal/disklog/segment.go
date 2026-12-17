@@ -22,6 +22,9 @@ const (
 	sgManifestBlock   = 48
 )
 
+// zeroSectors is what a segment header's block holds behind its first sector.
+var zeroSectors [core.BlockSize - sectorSize]byte
+
 // Stream tags which of the three streams a segment belongs to.
 type Stream uint8
 
@@ -87,19 +90,20 @@ func AppendSegmentHeader(dst []byte, h SegmentHeader) ([]byte, error) {
 	return dst, nil
 }
 
-// DecodeSegmentHeader decodes the block at the start of b.
+// DecodeSegmentHeader decodes the block at the start of b by its first sector, which a write lands
+// whole or not at all: the sectors behind it hold nothing, whether they landed or not.
 func DecodeSegmentHeader(b []byte) (SegmentHeader, error) {
 	if len(b) < core.BlockSize {
 		return SegmentHeader{}, ErrTruncated
 	}
-	b = b[:core.BlockSize]
+	b = b[:sectorSize]
 	if string(b[:len(segmentMagic)]) != segmentMagic {
 		return SegmentHeader{}, ErrBadMagic
 	}
 	if binary.LittleEndian.Uint16(b[sgVersion:]) != FormatVersion {
 		return SegmentHeader{}, ErrBadVersion
 	}
-	if core.GetCRC32C(b[sgCRC:]) != headerCRC(b, sgCRC) {
+	if core.GetCRC32C(b[sgCRC:]) != core.CRC32CUpdate(headerCRC(b, sgCRC), zeroSectors[:]) {
 		return SegmentHeader{}, ErrBadChecksum
 	}
 	if !isZero(b[segmentHeaderSize:]) {

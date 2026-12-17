@@ -318,6 +318,8 @@ type lostRecord struct {
 	told      int
 	after     []disklog.Entry
 	decided   []disklog.Entry
+	// headerless is Headerless's LSN.
+	headerless uint64
 }
 
 // noteLost keeps the entries naming a chunk of a replayed record logged after the lost record, and
@@ -340,6 +342,10 @@ func (s *Store) noteLost(ev *disklog.Event) {
 
 // LostLSN is the LSN of the lost record the store's replay passed, 0 for none.
 func (s *Store) LostLSN() uint64 { return s.lost.lsn }
+
+// Headerless is the LSN of the first record the store's recovery erased as a round in flight with no
+// header of its segment before it, 0 for none (disklog.Recovery.Headerless).
+func (s *Store) Headerless() uint64 { return s.lost.headerless }
 
 // LostPG reports whether the store answers peering of PG pg of pool's pgs PGs as lost: a replay
 // passed a lost record, and the store has persisted no decision of the PG since; false while it does not serve.

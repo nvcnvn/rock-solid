@@ -66,13 +66,13 @@ const (
 )
 
 type segInfo struct {
-	state  segState
-	lane   int
-	seq    uint64
-	first  firstRecord
-	listed bool
-	live   uint32
-	newest uint64
+	state           segState
+	lane            int
+	seq             uint64
+	first           firstRecord
+	listed, foreign bool
+	live            uint32
+	newest          uint64
 	// slots is a slot segment's slots in use; marks those the records replayed past the manifest's base name.
 	slots      uint16
 	marks      uint16
@@ -97,8 +97,9 @@ type foundHeader struct {
 	block   uint32
 	lsn     uint64
 	repeat  bool
-	unread  bool
-	mark    []byte
+	// headerless is set for a record under no segment header of its own.
+	headerless, unread bool
+	mark               []byte
 }
 
 type window struct {
@@ -320,9 +321,6 @@ func (r *Recovery) ReplayedBytes() uint64 { return r.replayed }
 // Quarantined is the segments the manifest's table quarantines, or whose damaged header covers records before the replay point; group commit does not open them.
 func (r *Recovery) Quarantined() []uint32 { return r.quarantined }
 
-// Erased is the number of record headers past the durable end that recovery erased.
-func (r *Recovery) Erased() int { return len(r.erase) }
-
 func (r *Recovery) issue(kind ioKind, slot int, a core.Action, out *Output) {
 	a.IO = r.nextIO
 	r.nextIO++
@@ -467,7 +465,7 @@ func (r *Recovery) classify(s uint32, img []byte) {
 		*info = segInfo{state: segFree}
 		r.checkFirst(s, img[core.BlockSize:])
 	default:
-		*info = segInfo{state: segSuspect}
+		*info = segInfo{state: segSuspect, foreign: !r.cfg.NoSlots && !wasHeader(img, r.sb.LogID)}
 		r.checkFirst(s, img[core.BlockSize:])
 	}
 }
@@ -497,7 +495,7 @@ func (r *Recovery) noteFirst(s uint32, h RecordHeader) {
 }
 
 func (r *Recovery) noteFound(s, block uint32, seq, lsn, durable uint64) {
-	r.found = append(r.found, foundHeader{segment: s, block: block, lsn: lsn})
+	r.found = append(r.found, foundHeader{segment: s, block: block, lsn: lsn, headerless: true})
 	r.maxKnown = max(r.maxKnown, lsn)
 	r.maxDurable = max(r.maxDurable, durable)
 	r.maxSeq = max(r.maxSeq, seq)

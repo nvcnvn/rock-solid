@@ -304,6 +304,9 @@ func (m *nodeMachine) take(ctx *core.Context, device uint64, o *node.DeviceOutpu
 	switch {
 	case o.Opened != nil:
 		log.Printf("device %#x opened log %#x", device, o.Opened.Log)
+		if o.Headerless != 0 {
+			log.Printf("device %#x dropped the end of its log from record %d on as writes a power cut stopped, but the header before them is gone: if the drive damaged it, acknowledged writes are lost on this disk", device, o.Headerless)
+		}
 	case o.Failed:
 		log.Printf("device %#x failed", device)
 	}

@@ -345,7 +345,7 @@ func crashCycle(t *testing.T, h *harness, w *workload, r *core.Rand, seed uint64
 				return true
 			}
 			if !crashes(func() { h.reopen(disklog.ModeOpen) }) {
-				t.Fatalf("seed %d cycle %d: recovery issued no final flush to crash at", seed, cycle)
+				t.Fatalf("seed %d cycle %d: recovery ended before its final flush: %v", seed, cycle, h.s.Err())
 			}
 			h.crashIf = nil
 			st.crashedRecoveries++

@@ -205,6 +205,7 @@ func OpenCtlHost(ctx *core.Context, cfg Config, lc disklog.Config, diskBlocks ui
 	cfg.Raft.Storage = raftshard.NewStorage()
 	h := newCtlHost(cfg)
 	h.boot = boot
+	lc.NoSlots = true
 	rec, err := disklog.Recover(ctx, lc, diskBlocks, disklog.ModeOpen, 1, &h.lout)
 	if err != nil {
 		return nil, err
