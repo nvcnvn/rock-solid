@@ -8,10 +8,18 @@
 # even when the run is cancelled for an agent's run or the runner goes away; the next run starts at the
 # first part not recorded. Its rows join the hosted sweep's in ledger.tsv; JOBS is sized from the runner's
 # free memory when each part starts.
+# Dispatched with runner=hosted it sweeps the same parts on GitHub's runners, six at a time: for idle hours, and
+# to test this workflow without the lent machine. A queued gate cancels it, at the cost of the parts in hand.
 name: sweep-night
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Where the parts run. hosted is for hours when no gate needs GitHub's runners.
+        type: choice
+        options: [night, hosted]
+        default: night
 
 concurrency:
   group: sweep-night
@@ -28,7 +36,7 @@ jobs:
   plan:
     # Self-hosted: never on pull_request.
     if: github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, night]
+    runs-on: ${{ inputs.runner == 'hosted' && 'ubuntu-latest' || fromJSON('["self-hosted", "night"]') }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -53,18 +61,20 @@ jobs:
     needs: plan
     name: seeds (${{ matrix.part.shard }})
     strategy:
-      # One part at a time; a part that did not finish (the runner went away) cancels the rest, so the
-      # run records what it finished now rather than when the runner comes back.
-      max-parallel: 1
+      # One part at a time on the one lent machine, as many as the hosted sweep takes on hosted; a part that did
+      # not finish (the runner went away) cancels the rest, so the run records what it finished now rather
+      # than when the runner comes back.
+      max-parallel: ${{ inputs.runner == 'hosted' && 6 || 1 }}
       fail-fast: true
       matrix:
         part: ${{ fromJSON(needs.plan.outputs.parts) }}
-    runs-on: [self-hosted, night]
+    runs-on: ${{ inputs.runner == 'hosted' && 'ubuntu-latest' || fromJSON('["self-hosted", "night"]') }}
     timeout-minutes: 120
     steps:
       # An agent's boxrun.sh run on this machine comes first: wait while one holds its heavy lock.
       # boxrun.sh, taking that lock while this job runs, cancels the run and waits for it to end.
-      - run: while pgrep -f 'rock-solid/heavy[.]lock' >/dev/null; do sleep 30; done
+      - if: inputs.runner != 'hosted'
+        run: while pgrep -f 'rock-solid/heavy[.]lock' >/dev/null; do sleep 30; done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -81,6 +91,8 @@ jobs:
           JOBS=$(( (free - 2) * 2 / 3 ))
           (( JOBS > $(nproc) - 2 )) && JOBS=$(( $(nproc) - 2 ))
           (( JOBS < 1 )) && JOBS=1
+          # Two threads are left to the lent machine's owner; a hosted runner has none.
+          [ "$RUNNER_ENVIRONMENT" = github-hosted ] && JOBS=$(nproc)
           export JOBS
           echo "range $SEEDS_RANGE part $SHARD/$SHARDS in $JOBS processes, $free GiB free"
           scripts/sweep-part.sh || [ -s "$OUT/meta" ]
