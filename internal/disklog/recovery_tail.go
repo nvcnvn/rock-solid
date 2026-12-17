@@ -252,6 +252,12 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 				c.next = max(c.next, t.end)
 			}
 		}
+		if lo, hi := r.sb.LBA(seg, c.next), r.sb.LBA(seg, 0)+core.LBA(r.sb.SegmentBlocks); slices.ContainsFunc(r.halves, func(l core.LBA) bool { return l >= lo && l < hi }) {
+			// A power cut landed the first sector of a header here, which holds its checksum, and not
+			// the rest. A round writing the same bytes past that sector, as one of the same data does,
+			// would make the dropped record whole again if it lost its own first sector to another cut.
+			continue
+		}
 		r.resume[s] = c
 	}
 	for _, f := range r.found {

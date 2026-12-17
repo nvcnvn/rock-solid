@@ -232,6 +232,7 @@ type Recovery struct {
 	maxDurable  uint64
 	maxSeq      uint64
 	found       []foundHeader
+	halves      []core.LBA
 	baseLSN     uint64
 	replayFrom  uint64
 	replayBytes uint64
@@ -482,6 +483,7 @@ func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, a
 			if err == nil {
 				return b, h, seekFound
 			}
+			r.halves = append(r.halves, r.sb.LBA(seg, b))
 		}
 		pos = end
 	}
@@ -990,6 +992,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		}
 		if err != nil {
 			r.holes = append(r.holes, hole{lane: s, seg: seg, lo: st.lastLSN + 1, hi: openHole, rot: rot})
+			r.halves = append(r.halves, r.sb.LBA(seg, pos))
 			st.searching, st.pos = true, pos+1
 			continue
 		}
