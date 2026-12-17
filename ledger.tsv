@@ -615,3 +615,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2026-12-17T15:41:42Z	bdccda1d6fbc20e2c2abe575c3c909e9cd4ef870	1105323488	11654	4	21.2	ok	-
 2026-12-17T15:55:21Z	bdccda1d6fbc20e2c2abe575c3c909e9cd4ef870	1105323492	11697	4	22.6	ok	-
 2026-12-17T16:26:38Z	bdca1c6b380c08792bac285e95fbcf4314b3c243	1073676288	0	1	0.5	fail	TestTheFixedProtocolKeepsEveryAcknowledgedWrite@10736762880000
+2026-12-17T16:26:48Z	bdca1c6b380c08792bac285e95fbcf4314b3c243	1073676289	0	1	0.0	caught	TestTheFixedProtocolKeepsEveryAcknowledgedWrite@10736762880000
