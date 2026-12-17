@@ -40,6 +40,14 @@ type rotRun struct {
 	unrepaired, unlisted error
 	// slots runs on disks with chunk slots, the clients writing a whole chunk one write in 8.
 	slots bool
+	// listed is, for each block listed lost now, which nodes' good copies belie it.
+	listed map[lostOn]func(o int) bool
+}
+
+// lostOn is a block node lists as lost.
+type lostOn struct {
+	node  int
+	block UnrepairedBlock
 }
 
 type rotRegion struct {
@@ -226,8 +234,8 @@ func (rr *rotRun) good(n int, ch core.ChunkID, b uint16, want []byte) bool {
 
 // bad reports whether node n maps block b of ch on a bad block, and which other member holds a
 // good copy of it, -1 for none: the same bytes, which the bad copy still holds under a read's
-// failure or damage, on a readable block.
-func (rr *rotRun) bad(n int, ch core.ChunkID, b uint16) (bool, int) {
+// failure or damage, on a readable block. With counts, only a node it reports counts.
+func (rr *rotRun) bad(n int, ch core.ChunkID, b uint16, counts func(o int) bool) (bool, int) {
 	disk := rr.r.c.s.Node(uint32(n)).Disk(0)
 	e, ok := rr.r.c.reps[n].Store().Index().Lookup(testPool, ch, b)
 	at := e.BlockLBA(b)
@@ -236,19 +244,40 @@ func (rr *rotRun) bad(n int, ch core.ChunkID, b uint16) (bool, int) {
 	}
 	want := disk.Read(at, 1)
 	for _, o := range rr.serving() {
-		if o != n && rr.good(o, ch, b, want) {
+		if o != n && (counts == nil || counts(o)) && rr.good(o, ch, b, want) {
 			return true, o
 		}
 	}
 	return true, -1
 }
 
-// lostTruly checks that no member lists a block lost while another member holds a good copy of it.
+// belies is which nodes' good copies would show that node n, listing a block lost now, was wrong to:
+// the members its table names, but a copy one serving now maps only after a restart. No member could
+// have given that copy, the older one under a version a decision dropped, nor one on a disk that joins
+// the PG later; the next read or scrub finds either, as repairedOrLost checks at the run's end.
+func (rr *rotRun) belies(n int) func(o int) bool {
+	c, ran, up := rr.r.c, slices.Clone(rr.r.c.reps), rr.serving()
+	var asked []uint32
+	if _, e := c.reps[n].table.entry(pg0); e != nil {
+		asked = memberDisks(e.Members)
+	}
+	return func(o int) bool {
+		return slices.Contains(asked, c.ids[o]) && (c.reps[o] == ran[o] || !slices.Contains(up, o))
+	}
+}
+
+// lostTruly checks that no member lists a block lost while another member holds a good copy of it
+// that belies the listing.
 func (rr *rotRun) lostTruly() error {
-	c := rr.r.c
+	c, was := rr.r.c, rr.listed
+	rr.listed = map[lostOn]func(int) bool{}
 	for _, n := range rr.serving() {
 		for _, u := range c.reps[n].Store().Unrepaired() {
-			if _, o := rr.bad(n, u.Chunk, u.Block); o >= 0 {
+			k := lostOn{n, u}
+			if rr.listed[k] = was[k]; was[k] == nil {
+				rr.listed[k] = rr.belies(n)
+			}
+			if _, o := rr.bad(n, u.Chunk, u.Block, rr.listed[k]); o >= 0 {
 				return factsf(c.facts(u.Chunk, []uint64{u.Version, 0}, append(memberDisks(rr.r.members()), c.ids[n])...), "disk %d lists block %d of %v at %#x lost, and disk %d holds it whole", c.ids[n], u.Block, u.Chunk, u.Version, c.ids[o])
 			}
 		}
@@ -280,7 +309,7 @@ func (rr *rotRun) repairedOrLost() error {
 	for _, n := range rr.serving() {
 		for _, ch := range rr.r.chunks {
 			for _, b := range rr.mappedBad(n, ch) {
-				if _, o := rr.bad(n, ch, b); o >= 0 {
+				if _, o := rr.bad(n, ch, b, nil); o >= 0 {
 					return factsf(c.facts(ch, []uint64{0}, append(memberDisks(rr.r.members()), c.ids[n])...), "disk %d maps block %d of %v on a bad block, and disk %d holds it whole", c.ids[n], b, ch, c.ids[o])
 				}
 			}
@@ -297,7 +326,7 @@ func (rr *rotRun) gone(ch core.ChunkID) bool {
 	}
 	return slices.ContainsFunc(rr.serving(), func(n int) bool {
 		for _, b := range rr.mappedBad(n, ch) {
-			if bad, o := rr.bad(n, ch, b); bad && o < 0 {
+			if bad, o := rr.bad(n, ch, b, nil); bad && o < 0 {
 				return true
 			}
 		}
@@ -360,7 +389,7 @@ func runRot(t *testing.T, seed uint64, slots bool) error {
 // restarted, formatted again and drained, with the scrub on every 2 s, a node crashed whether or
 // not its disk has a bad block left. Besides the run's own checks (every acknowledged write kept and read back,
 // no member holding other bytes under a version), no member lists a block lost while another
-// member holds it whole, and once the scrub has passed every bad block another member holds whole
+// member it asked holds it whole, and once the scrub has passed every bad block another member holds whole
 // is repaired.
 func TestRotAmongFaultsIsRepairedOrTrulyLost(t *testing.T) {
 	t.Parallel()

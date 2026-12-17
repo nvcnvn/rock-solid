@@ -164,3 +164,55 @@ func TestABlockThePrimaryMapsDuringItsBaseReadIsNotListedLost(t *testing.T) {
 		t.Fatalf("the primary holds the block whole and the member lists it lost: %+v", lost)
 	}
 }
+
+// A member maps a write the others lack, and every mapped copy of the block rots before the next
+// decision drops that write: no member can give the block the decision keeps, so reads fail and
+// the members list it lost. The member's restart replays its log without the dropped write and
+// maps its older copy, whole; the interval that follows serves the block again, and the next scrub
+// repairs the others and clears their lists (#236).
+func TestABlockListedLostIsRepairedOnceARestartMapsAnOlderCopy(t *testing.T) {
+	t.Parallel()
+	const period = core.Tick(10_000_000)
+	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), scrubbing(period))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 0, 1, 0xaa)
+	p := c.primary(pg0)
+	m, o := (p+1)%3, (p+2)%3
+	kept := c.newest(m, ch)
+	c.s.Partition(uint32(p), uint32(o), false)
+	c.write(pg0, ch, 0, bytes.Repeat([]byte{0xbb}, core.BlockSize))
+	c.runFor(100_000)
+	if em, _ := c.reps[m].Store().Index().Lookup(testPool, ch, 0); em.Version == kept {
+		t.Fatalf("the member did not map the write: %+v", em)
+	}
+	for _, d := range []int{p, m, o} {
+		c.rotAt(d, ch, 0, 0)
+	}
+	c.s.Heal(uint32(p), uint32(o))
+	c.nextInterval()
+	c.runFor(period + period/5)
+	for _, d := range []int{p, o} {
+		if lost := c.reps[d].Store().Unrepaired(); len(lost) != 1 {
+			t.Fatalf("every member maps the block on a bad copy, and disk %d lists %+v lost", d+1, lost)
+		}
+	}
+	id := c.read(pg0, ch, 0, core.BlockSize, p)
+	c.until(id)
+	if rp := c.reply(id); rp.Status == StatusOK {
+		t.Fatalf("a read of a block bad on every copy answered %+v", rp)
+	}
+	c.s.Crash(uint32(m), func(int, int, core.LBA) bool { return false })
+	c.s.Restart(uint32(m))
+	c.settle()
+	c.nextInterval()
+	c.runFor(period + period/5)
+	for _, d := range []int{p, m, o} {
+		c.blockIs(d, ch, 0, 0xaa)
+		if lost := c.reps[d].Store().Unrepaired(); len(lost) != 0 {
+			t.Fatalf("every member holds the block whole, and disk %d lists %+v lost", d+1, lost)
+		}
+	}
+	if got := c.readNow(pg0, ch, 0, core.BlockSize); got[0] != 0xaa {
+		t.Fatalf("the read answers %#x, want the acknowledged 0xaa", got[0])
+	}
+}
