@@ -138,3 +138,29 @@ func TestOneBadReadOfTheLastHeaderDropsNothing(t *testing.T) {
 		})
 	}
 }
+
+// The header of the newest segment reads as zeros at one start, which marks the round behind it (RSRH), and well
+// at the next, so the lane goes on in that segment. 40 rounds later it is gone for good: the log refuses to open,
+// as for any damage over more rounds than can be in flight.
+func TestRoundsBehindAHeaderlessMarkAreCorruption(t *testing.T) {
+	h := slotHarness(t, 4096, 8, testConfig(0))
+	h.submit(disklog.Hot, h.write(1, 1, 1))
+	h.run()
+	h.submit(disklog.Cold, h.write(7, 1, 7))
+	h.run()
+	h.crashLanding()
+	header := bytes.Clone(h.read(h.geo.LBA(2, 0), 1))
+	h.disk.Put(h.geo.LBA(2, 0), make([]byte, core.BlockSize))
+	h.reopen()
+	h.disk.Put(h.geo.LBA(2, 0), header)
+	h.reopen()
+	for i := range uint64(40) {
+		h.put(disklog.Cold, h.write(uint32(i), 1, 50+i))
+	}
+	acked := h.log.DurableLSN()
+	h.crashLanding()
+	h.disk.Put(h.geo.LBA(2, 0), make([]byte, core.BlockSize))
+	if res := h.recover(disklog.ModeOpen); res.err == nil && res.durable < acked {
+		t.Fatalf("opened at LSN %d of %d acknowledged at commit_depth 1, reporting LSN %d dropped under no header", res.durable, acked, res.headerless)
+	}
+}

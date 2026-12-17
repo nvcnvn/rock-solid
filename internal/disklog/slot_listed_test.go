@@ -3,6 +3,7 @@ package disklog_test
 import (
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
@@ -55,7 +56,7 @@ func TestAListedSlotSegmentOpenedByARoundInFlightOpens(t *testing.T) {
 	acked := h.log.DurableLSN()
 	h.reopenSlotSegment()
 	h.crashLanding(h.geo.LBA(2, 1), h.geo.LBA(2, 2))
-	for i, want := range []uint64{2 + 2 + 4095, 2} {
+	for i, want := range []uint64{2 + 2 + 4095, 2 + 2} {
 		res := h.recover(disklog.ModeOpen)
 		if res.err != nil || res.durable != acked {
 			t.Fatalf("recovery %d: LSN %d, %v; want LSN %d, the last acknowledged", i, res.durable, res.err, acked)
@@ -80,5 +81,32 @@ func TestRoundsUnderAnEarlierUsesHeaderAreCorruption(t *testing.T) {
 	h.crashLanding()
 	if res := h.recover(disklog.ModeOpen); res.err == nil {
 		t.Fatalf("opened at LSN %d with no error, reporting LSN %d dropped under no header", res.durable, res.headerless)
+	}
+}
+
+// A crash cuts the recovery that drops a round under no header short, before any of its actions, its
+// writes landing: the recovery after it still reports the round.
+func TestARecoveryCutShortStillReportsARoundDroppedUnderNoHeader(t *testing.T) {
+	for cut := 1; ; cut++ {
+		h := slotHarness(t, 4096, 8, testConfig(0))
+		h.submit(disklog.Hot, h.write(1, 1, 1))
+		h.run()
+		h.submit(disklog.Cold, h.write(7, 1, 7))
+		h.run()
+		h.disk.Put(h.geo.LBA(2, 0), chunkData(9, 1)[:core.BlockSize])
+		h.crashLanding()
+		n := 0
+		res := h.recoverCrashing(disklog.ModeOpen, func(core.Action) bool {
+			if n++; n == cut {
+				h.disk.Crash(func(int, core.LBA) bool { return true })
+			}
+			return n == cut
+		})
+		if n < cut {
+			return
+		}
+		if res.err == nil && res.durable == 1 && res.headerless == 0 {
+			t.Errorf("recovery cut before action %d: the acknowledged round is gone and no recovery says so", cut)
+		}
 	}
 }

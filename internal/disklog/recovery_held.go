@@ -277,7 +277,7 @@ func (r *Recovery) doubt(d *DecodedRecord, torn bool) []byte {
 		return nil
 	}
 	r.doubted = appendDoubt(r.doubted, d.Entries)
-	return d.doubtBlock()
+	return d.markBlock(doubtMagic)
 }
 
 // blobDoubt is the doubt mark of a record past the replay point that replay counts as missing

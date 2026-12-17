@@ -83,6 +83,7 @@ type segInfo struct {
 type firstRecord struct {
 	ok, doubt         bool
 	seq, lsn, durable uint64
+	mark              []byte
 }
 
 type followSeg struct {
@@ -97,7 +98,8 @@ type foundHeader struct {
 	repeat  bool
 	// headerless is set for a record under no segment header of its own.
 	headerless, unread bool
-	mark               []byte
+	// mark is the first block of the record's header marked, which recovery writes in place of erasing it.
+	mark []byte
 }
 
 type window struct {
@@ -233,6 +235,7 @@ type Recovery struct {
 	maxSeq      uint64
 	found       []foundHeader
 	halves      []core.LBA
+	headerless  []uint64
 	baseLSN     uint64
 	replayFrom  uint64
 	replayBytes uint64
@@ -419,7 +422,7 @@ type prelude struct {
 }
 
 func peekRecord(b []byte) (prelude, bool) {
-	if len(b) < preludeSize || string(b[:len(recordMagic)]) != recordMagic && string(b[:len(doubtMagic)]) != doubtMagic {
+	if len(b) < preludeSize || !isRecordMagic(string(b[:len(recordMagic)])) {
 		return prelude{}, false
 	}
 	return prelude{
@@ -579,7 +582,7 @@ func (r *Recovery) applyTable(ctx *core.Context, out *Output) bool {
 		case info.state == segUsed && info.listed && f.ok && f.seq > info.seq && f.seq < next:
 			info.state = segSuspect
 		case stray && !f.doubt && (info.state == segSlot || info.state == segUsed):
-			r.noteFound(uint32(s), 1, f.seq, f.lsn, f.durable)
+			r.noteFound(uint32(s), 1, f)
 		}
 		if info.state == segUsed && !info.listed {
 			*info = segInfo{state: segFree, first: f}
@@ -615,7 +618,7 @@ func (r *Recovery) pumpQuarantine(ctx *core.Context, out *Output) {
 				break
 			}
 			if !h.Doubt && !(b == 1 && slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.segment == s && f.block == 1 })) {
-				r.noteFound(s, b, h.Record.Seq, h.Record.LSN, h.Record.Durable)
+				r.noteFound(s, b, foundRecord(&h, h.Record.LSN >= r.expected))
 			}
 			r.qPos = b + uint32(h.Layout.Blocks())
 		}
@@ -993,6 +996,12 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		if err != nil {
 			r.holes = append(r.holes, hole{lane: s, seg: seg, lo: st.lastLSN + 1, hi: openHole, rot: rot})
 			r.halves = append(r.halves, r.sb.LBA(seg, pos))
+			st.searching, st.pos = true, pos+1
+			continue
+		}
+		if h.headerless {
+			// Like the zeros it stands for: a round behind it may have been acknowledged.
+			r.noHeader(s, seg, pos)
 			st.searching, st.pos = true, pos+1
 			continue
 		}

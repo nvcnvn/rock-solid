@@ -50,8 +50,9 @@ func TestAHeaderWithMagicAndLogIDRottedIsCorruption(t *testing.T) {
 }
 
 // Damage past recognition to the header of the log's last round leaves what a power cut that kept it
-// from landing does: the disk opens without the round either way, and recovery says so. One whose
-// header landed and whose record did not was never acknowledged, and is dropped without a word.
+// from landing does: the disk opens without the round either way, and recovery says so, at each start
+// until the log has gone on past the round's LSN. One whose header landed and whose record did not was
+// never acknowledged, and is dropped without a word.
 func TestARoundDroppedUnderNoHeaderIsReported(t *testing.T) {
 	for name, block0 := range map[string][]byte{
 		"zeros":      make([]byte, core.BlockSize),
@@ -69,8 +70,14 @@ func TestARoundDroppedUnderNoHeaderIsReported(t *testing.T) {
 				t.Fatalf("opened at LSN %d, reporting LSN %d dropped under no header; want 1 and 2", res.durable, res.headerless)
 			}
 			h.crashLanding()
-			if res := h.reopen(); res.headerless != 0 {
-				t.Fatalf("a second restart reports LSN %d again", res.headerless)
+			if res := h.reopen(); res.durable != 1 || res.headerless != 2 {
+				t.Fatalf("a restart before any other round: opened at LSN %d, reporting LSN %d; want 1 and 2", res.durable, res.headerless)
+			}
+			h.submit(disklog.Hot, h.write(1, 1, 2))
+			h.run()
+			h.crashLanding()
+			if res := h.reopen(); res.durable != 2 || res.headerless != 0 {
+				t.Fatalf("a restart once LSN 2 was given out again: opened at LSN %d, reporting LSN %d; want 2 and none", res.durable, res.headerless)
 			}
 		})
 	}
