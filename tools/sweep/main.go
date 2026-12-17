@@ -12,6 +12,9 @@
 //	sweep next -fleet -cores n [-minutes m] [-busy range:units,...] ledger.tsv
 //	                                        the fleet lane's next chunk for n cores and about m minutes:
 //	                                        "<range> <units> <SEEDS_RANGE> <SHARD> <SHARDS>"
+//	sweep next -canary ledger.tsv           the hosted lane's canary part, as above, when none ran for 6 days: a
+//	                                        run with a bug planted, whose failure must come back as a row and
+//	                                        an issue (scripts/sweep-canary.sh); rows of it settle no range
 //	sweep next -main ledger.tsv             the regression lane's next range, run by seeds-main.yml
 //	sweep regress ledger.tsv                the ranges a gate runs (regress): the lane's range, then
 //	                                        "<test> <range>" for each test held back by a failure
@@ -138,7 +141,13 @@ const (
 	// ponytail: a part is about 20 minutes on the lent laptop at JOBS=2 and 8 on a hosted runner; changing it
 	// renumbers the rows already in the ledger, so start the lanes on fresh bands if it must change.
 	laneParts = 16
+	// canaryBase is the first range of the canary's rows, at the top of the hosted lane's band: each canary takes
+	// two, its run's and, once its failure is found in the ledger and in an issue, the next with result "caught".
+	canaryBase = fleetBase - 1<<16
 )
+
+// canaryEvery is how long after one canary the next is due.
+const canaryEvery = 6 * 24 * time.Hour
 
 // fleetBase is the first range of the fleet lane (tools/fleet), which sweeps in chunks sized to a
 // host's idle cores. Its unit u is part u%fleetUnits of fleetUnits of seeds range fleetBase+u/fleetUnits;
@@ -159,6 +168,8 @@ func lane(rng int) int {
 		return 3
 	case rng >= fleetBase:
 		return 2
+	case rng >= canaryBase:
+		return 4
 	case rng >= hostedBase:
 		return 0
 	case rng >= nightBase:
@@ -259,6 +270,22 @@ func regress(rows []row) (cur int, kept map[string]int) {
 		cur = r.rng
 	}
 	return cur, kept
+}
+
+// nextCanary is the next canary's range at now, or false when the last ran less than canaryEvery ago, however
+// it ended: one that is not caught is for the Test health issue to tell, not for a canary every half hour.
+func nextCanary(rows []row, now time.Time) (int, bool) {
+	k := canaryBase
+	for _, r := range rows {
+		if lane(r.rng) != 4 {
+			continue
+		}
+		if now.Sub(r.date) < canaryEvery {
+			return 0, false
+		}
+		k = max(k, r.rng+1)
+	}
+	return k + (k-canaryBase)%2, true
 }
 
 // nextRegress is the regression lane's next range, one past every range its rows hold.
@@ -576,7 +603,11 @@ const triageLabel = "needs-triage"
 
 func issue(a recordArgs, test string, fs []*failure) error {
 	commit := a.commit[:min(12, len(a.commit))]
-	title := fmt.Sprintf("sweep: %s fails at %s", test, commit)
+	kind, label := "sweep", triageLabel
+	if lane(a.rng) == 4 {
+		kind, label = "canary", "canary"
+	}
+	title := fmt.Sprintf("%s: %s fails at %s", kind, test, commit)
 	var b strings.Builder
 	run := a.run
 	if strings.HasPrefix(run, "http") {
@@ -585,6 +616,9 @@ func issue(a recordArgs, test string, fs []*failure) error {
 	fmt.Fprintf(&b, "The seed sweep's range %d at %s failed `%s` in `%s` (%s).\n", a.rng, a.commit, test, fs[0].pkg, run)
 	if a.note != "" {
 		fmt.Fprintf(&b, "\n%s\n", a.note)
+	}
+	if kind == "canary" {
+		b.WriteString("\nNot a bug: the weekly canary planted one (`RS_SWEEP_CANARY=1`, which its replay needs too) to prove that a failing seed reaches an issue. The run that opened this closes it.\n")
 	}
 	for _, f := range fs {
 		fmt.Fprintf(&b, "\n### %s, seed %s\n\n", f.part, f.seed)
@@ -606,23 +640,27 @@ func issue(a recordArgs, test string, fs []*failure) error {
 		fmt.Fprintf(&b, "\n<details><summary>The log's last lines</summary>\n\n```\n%s\n```\n</details>\n", f.tail)
 	}
 	if a.dryRun {
-		fmt.Fprintf(a.out, "gh issue create --title %q --label %s\n%s\n", title, triageLabel, b.String())
+		fmt.Fprintf(a.out, "gh issue create --title %q --label %s\n%s\n", title, label, b.String())
 		return nil
 	}
 	// The issue of this test at this commit, or else an open one of this test at another commit: an
-	// unfixed bug comments where it is tracked instead of opening an issue per commit main moves to.
-	prefix := fmt.Sprintf("sweep: %s fails at ", test)
-	out, err := exec.Command("gh", "issue", "list", "--state", "all", "--search", fmt.Sprintf("%q in:title", prefix),
-		"--json", "number,title,state", "-q", fmt.Sprintf(`[.[] | select(.title == %q)] + [.[] | select(.state == "OPEN" and (.title | startswith(%q)))] | .[].number`, title, prefix)).Output()
-	if err != nil {
-		return fmt.Errorf("gh issue list: %v", err)
+	// unfixed bug comments where it is tracked instead of opening an issue per commit main moves to. A canary
+	// always opens its own, as the last one's, closed, may be of this commit.
+	prefix := fmt.Sprintf("%s: %s fails at ", kind, test)
+	var out []byte
+	if kind != "canary" {
+		var err error
+		if out, err = exec.Command("gh", "issue", "list", "--state", "all", "--search", fmt.Sprintf("%q in:title", prefix),
+			"--json", "number,title,state", "-q", fmt.Sprintf(`[.[] | select(.title == %q)] + [.[] | select(.state == "OPEN" and (.title | startswith(%q)))] | .[].number`, title, prefix)).Output(); err != nil {
+			return fmt.Errorf("gh issue list: %v", err)
+		}
 	}
-	cmd := exec.Command("gh", "issue", "create", "--title", title, "--label", triageLabel, "--body-file", "-")
+	cmd := exec.Command("gh", "issue", "create", "--title", title, "--label", label, "--body-file", "-")
 	if n := strings.Fields(string(out)); len(n) > 0 {
 		cmd = exec.Command("gh", "issue", "comment", n[0], "--body-file", "-")
-	} else if err := exec.Command("gh", "label", "create", triageLabel, "--force").Run(); err != nil {
+	} else if err := exec.Command("gh", "label", "create", label, "--force").Run(); err != nil {
 		// The ledger row is written already: the issue goes on, and fails on its own if the label is missing.
-		fmt.Fprintf(os.Stderr, "sweep: gh label create %s: %v\n", triageLabel, err)
+		fmt.Fprintf(os.Stderr, "sweep: gh label create %s: %v\n", label, err)
 	}
 	cmd.Stdin = strings.NewReader(b.String())
 	cmd.Stdout, cmd.Stderr = a.out, os.Stderr
@@ -642,6 +680,9 @@ func rate(rows []row, w io.Writer) {
 	seen := map[string]bool{}
 	slices.SortStableFunc(rows, func(a, b row) int { return a.date.Compare(b.date) })
 	for _, r := range rows {
+		if lane(r.rng) == 4 {
+			continue
+		}
 		y, n := r.date.UTC().ISOWeek()
 		name := fmt.Sprintf("%d-W%02d", y, n)
 		if len(weeks) == 0 || weeks[len(weeks)-1].name != name {
@@ -701,6 +742,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		minutes := fl.Float64("minutes", 15, "the fleet chunk's minutes")
 		busyArg := fl.String("busy", "", "the fleet's running chunks, range:units,...")
 		regressLane := fl.Bool("main", false, "the regression lane")
+		canary := fl.Bool("canary", false, "the hosted lane's canary")
 		fresh := fl.Bool("fresh", false, "a fresh draw of the lane's band, no range swept before")
 		if err := fl.Parse(args[1:]); err != nil {
 			return err
@@ -712,6 +754,12 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if *canary {
+			if k, due := nextCanary(rows, time.Now()); due {
+				fmt.Fprintln(stdout, k, k, 0, 1)
+			}
+			return nil
+		}
 		if *regressLane {
 			fmt.Fprintln(stdout, nextRegress(rows))
 			return nil
@@ -721,7 +769,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			for _, t := range strings.Split(*known, ",") {
 				knownTests[t] = t != ""
 			}
-			lo, hi := hostedBase, fleetBase
+			lo, hi := hostedBase, canaryBase
 			if *night {
 				lo, hi = nightBase, hostedBase
 			}

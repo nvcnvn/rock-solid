@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writePart(t *testing.T, dir, log, meta, status string, replayed ...string) string {
@@ -438,7 +439,7 @@ func TestFreshRangesAreDrawnAtRandomWithinTheirBand(t *testing.T) {
 	}{
 		{[]string{"next", "-commit", "bbb", ledger}, []int{9, 77}, hostedBase + 9*laneParts + 1, 31},
 		{[]string{"next", "-fresh", "-commit", "bbb", ledger}, []int{9, 77}, hostedBase + 77*laneParts, 16},
-		{[]string{"next", "-fresh", "-commit", "bbb", ledger}, []int{(fleetBase-hostedBase)/laneParts - 1}, fleetBase - laneParts, 16},
+		{[]string{"next", "-fresh", "-commit", "bbb", ledger}, []int{(canaryBase-hostedBase)/laneParts - 1}, canaryBase - laneParts, 16},
 		{[]string{"next", "-night", "-commit", "bbb", ledger}, []int{9, 77}, nightBase + 9*laneParts + 1, 31},
 		{[]string{"next", "-night", "-fresh", "-commit", "bbb", ledger}, []int{9, (hostedBase-nightBase)/laneParts - 1}, hostedBase - laneParts, 16},
 	} {
@@ -524,6 +525,46 @@ func TestARunCutOffKeepsThePartsItFinished(t *testing.T) {
 	}
 }
 
+// A canary is due 6 days after the last one's rows, caught or not. Its planted failure is no failing test of the
+// sweep's rate, settles no part, and counts in the Test health issue only once it was caught.
+func TestACanaryIsDueWeeklyAndCountsOnlyForItself(t *testing.T) {
+	now := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+	caught := floorRow{source: "ledger", jobs: "canary", what: "caught", hours: 192}
+	var rows []row
+	for _, c := range []struct {
+		after time.Duration
+		add   []row
+		next  int
+		due   bool
+		yield float64
+	}{
+		{0, nil, canaryBase, true, 0},
+		{time.Hour, []row{{date: now, rng: canaryBase, jobs: 1, cpuMin: 60, result: "fail", failures: []string{"TestToy@1"}}}, 0, false, 0},
+		{canaryEvery, nil, canaryBase + 2, true, 0}, // lost: not caught, and not tried again before its week
+		{canaryEvery + time.Hour, []row{{date: now.Add(canaryEvery), rng: canaryBase + 2, jobs: 1, result: "fail", failures: []string{"TestToy@2"}},
+			{date: now.Add(canaryEvery), rng: canaryBase + 3, jobs: 1, result: "caught", failures: []string{"TestToy@2"}}}, 0, false, 1},
+		{2 * canaryEvery, nil, canaryBase + 4, true, 1},
+	} {
+		rows = append(rows, c.add...)
+		at := now.Add(c.after)
+		if k, due := nextCanary(rows, at); k != c.next || due != c.due {
+			t.Errorf("%v on, the next canary is %d, due %v, not %d, %v", c.after, k, due, c.next, c.due)
+		}
+		if n, err := ledgerYield(caught, rows, at); n != c.yield || err != nil {
+			t.Errorf("%v on, %v canaries count as caught (%v), not %v", c.after, n, err, c.yield)
+		}
+	}
+	var out bytes.Buffer
+	rate(rows, &out)
+	if strings.Count(out.String(), "\n") != 1 {
+		t.Errorf("the canary counts in the sweep's rate:\n%s", out.String())
+	}
+	draws = 0
+	if ps := next(rows, hostedBase, canaryBase, false, "c", nil); ps[0] != hostedBase {
+		t.Errorf("the canary's rows moved the hosted lane to %d", ps[0])
+	}
+}
+
 // One part that never finishes must not hold the lane to itself: a run still fills its jobs.
 func TestAPartThatNeverFinishesDoesNotHoldTheLane(t *testing.T) {
 	var rows []row
@@ -533,8 +574,23 @@ func TestAPartThatNeverFinishesDoesNotHoldTheLane(t *testing.T) {
 		}
 	}
 	draws = 1
-	if ps := next(rows, hostedBase, fleetBase, false, "b", nil); len(ps) < 6 {
+	if ps := next(rows, hostedBase, canaryBase, false, "b", nil); len(ps) < 6 {
 		t.Errorf("with part 3 never finishing every run sweeps only %v, of 6 jobs", ps)
+	}
+}
+
+// Each lane draws from its whole band and no further: the highest draw is the band's last range.
+func TestTheHighestDrawIsTheBandsLastRange(t *testing.T) {
+	defer func(d func(int) int) { drawRange = d }(drawRange)
+	drawRange = func(n int) int { return n - 1 }
+	ledger := filepath.Join(t.TempDir(), "none.tsv")
+	for _, c := range []struct {
+		lane []string
+		end  int
+	}{{[]string{"next", ledger}, canaryBase}, {[]string{"next", "-night", ledger}, hostedBase}} {
+		if got := sweep(t, c.lane...); !strings.HasPrefix(got, fmt.Sprintf("%d ", c.end-laneParts)) {
+			t.Errorf("the highest draw of %v is %q, not the last range below %d", c.lane, got, c.end)
+		}
 	}
 }
 

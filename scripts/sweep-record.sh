@@ -5,11 +5,13 @@
 #   PARTS=json sweep-record.sh -parts dir      a row for each part of the plan (scripts/sweep-next.sh) that finished: its
 #                                              output is in dir/sweep-part-<row>. Fails when dir holds a part the plan
 #                                              lacks, rather than drop it.
+#   sweep-record.sh -row line                  the line as given (scripts/sweep-canary.sh)
 # SWEEP_FLAGS adds flags to tools/sweep record; with -dry-run among them no row is pushed. SWEEP_NOTE,
 # a paragraph, goes into each issue's body.
 # The lanes record at any time, so a rejected push takes the ledger again and adds the same rows to it; the issues are
 # opened once.
 set -uo pipefail
+git worktree remove --force ledger 2>/dev/null
 if git fetch -q origin sweep-ledger; then
 	git worktree add -q --detach ledger FETCH_HEAD
 else
@@ -36,6 +38,9 @@ if [ "$1" = -parts ]; then
 	came=$(find "$2" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
 	echo "recorded $n of the $(jq length <<<"$PARTS") parts planned"
 	((came == n)) || { echo "::error::$came parts were uploaded and $n recorded: $(ls "$2")"; status=1; }
+elif [ "$1" = -row ]; then
+	what="$(cut -f3,7 <<<"$2" | tr '\t' ' ')"
+	echo "$2" >>ledger/ledger.tsv
 else
 	what="range $1"
 	record "$@"

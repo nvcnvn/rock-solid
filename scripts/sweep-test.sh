@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks scripts/sweep-next.sh and sweep-record.sh offline, in a clone of this repository whose origin is a bare
+# Checks scripts/sweep-next.sh, sweep-record.sh and sweep-canary.sh offline, in a clone of this repository whose origin is a bare
 # repository of the test's own, with curl (the open sweep issues) and gh stubbed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -25,11 +25,14 @@ if [ -s "$TMP/rival" ]; then
 	git -C "$TMP/other" push -q origin sweep-ledger
 	rm "$TMP/rival"
 fi
-case $1$2 in issuecreate | issuecomment) cat >/dev/null ;; esac
+case "$1 $2 $*" in
+"issue create "* | "issue comment "*) cat >"$TMP/issue" ;;
+"issue list "*"--label canary"*) jq -Rsc '[{number: 12, body: .}]' "$TMP/issue" ;;
+esac
 GH
 chmod +x "$tmp"/bin/* "$tmp/repo/scripts/sweep-follow.sh"
 cd "$tmp/repo"
-export PATH="$tmp/bin:$PATH" TMP="$tmp" GH_TOKEN=t GITHUB_API_URL=http://none GITHUB_REPOSITORY=o/r GITHUB_SERVER_URL=http://none GITHUB_RUN_ID=7
+export CANARY_WAIT=0 PATH="$tmp/bin:$PATH" TMP="$tmp" GH_TOKEN=t GITHUB_API_URL=http://none GITHUB_REPOSITORY=o/r GITHUB_SERVER_URL=http://none GITHUB_RUN_ID=7
 GITHUB_SHA=$(git rev-parse HEAD)
 export GITHUB_SHA
 ledger() { git -C "$tmp/origin.git" show sweep-ledger:ledger.tsv; }
@@ -37,6 +40,11 @@ row() { printf '2026-12-09T00:00:00Z\t%s\t%s\t1000\t1\t10.0\t%s\t%s\n' "$1" "$2"
 base=$((1 << 29))
 
 plan=$(scripts/sweep-next.sh)
+canary=$(jq -r '.[0] | select(.canary == "1" and .tests == "TestTheFixedProtocolKeepsEveryAcknowledgedWrite") | .row' <<<"$plan")
+[ "$canary" = $(((1 << 30) - (1 << 16))) ] || die "with no ledger the first part is not the canary: $plan"
+! scripts/sweep-next.sh -night | jq -e 'any(.[]; .canary)' >/dev/null || die "the night lane plans the hosted lane's canary"
+jq -e '[.[] | select(.canary)] | length == 1' <<<"$plan" >/dev/null || die "the plan has more than one canary: $plan"
+plan=$(jq -c '.[1:]' <<<"$plan")
 [ "$(jq length <<<"$plan")" = 32 ] || die "with no ledger and recent changes the plan is not 16 parts of each kind: $plan"
 jq -e '(.[0] | .tests == "" and .scale == 1 and .shard == 0 and .shards == 16) and (.[1] | .tests == "TestA TestB" and .scale == 3) and .[0].range != .[1].range and ([.[].row] | unique | length) == 32' \
 	<<<"$plan" >/dev/null || die "the two kinds of part do not alternate, or share a row: $plan"
@@ -62,10 +70,35 @@ want="5 1000 ok - $((1 << 30)) 1000 ok - $base 100 ok - $((base + 2)) 0 fail Tes
 [ "$got" = "$want" ] || die "the ledger holds \"$got\", want \"$want\""
 [ "$(grep -c '^issue create' "$tmp/gh.log")" = 1 ] || die "one failing test opened not one issue: $(cat "$tmp/gh.log")"
 
-scripts/sweep-next.sh | jq -e --argjson b "$base" '[.[] | select(.scale == 1) | .row] | .[:14] == [range($b + 1; $b + 16)] - [$b + 2] and length == 30' >/dev/null ||
+scripts/sweep-next.sh | jq -e --argjson b "$base" '[.[] | select(.scale == 1 and .canary == null) | .row] | .[:14] == [range($b + 1; $b + 16)] - [$b + 2] and length == 30' >/dev/null ||
 	die "the next run does not sweep the parts the cancelled one did not finish: $(scripts/sweep-next.sh)"
 
-git worktree remove --force ledger
 PARTS="[{\"row\": $base}]"
 ! scripts/sweep-record.sh -parts parts >"$tmp/out" 2>&1 || die "a finished part the plan lacks was dropped in silence: $(cat "$tmp/out")"
 grep -q "2 parts were uploaded and 1 recorded" "$tmp/out" || die "the dropped part is not named: $(cat "$tmp/out")"
+
+# The canary's failure is recorded and its issue found and closed; recorded again at another commit with an issue
+# that names another seed, it is lost, its issue still closed and no row says caught.
+test=TestTheFixedProtocolKeepsEveryAcknowledgedWrite
+rm -r parts
+mkdir -p "parts/sweep-part-$canary"
+printf '    x.go:1: replay: go test ./internal/sim/toy -run ^%s$ -seed 77 -seeds.first=70\nFAIL internal/sim/toy %s over 100 seeds\n' $test $test >"parts/sweep-part-$canary/seeds.log"
+echo "1 4 1" >"parts/sweep-part-$canary/meta"
+echo "$test 2" >"parts/sweep-part-$canary/replayed"
+PARTS="[{\"row\": $canary, \"canary\": \"1\"}]"
+: >"$tmp/gh.log"
+scripts/sweep-record.sh -parts parts >"$tmp/out" 2>&1 || die "recording the canary failed: $(cat "$tmp/out")"
+scripts/sweep-canary.sh parts >"$tmp/out" 2>&1 || die "the canary's failure was not found: $(cat "$tmp/out")"
+grep -q "^issue create --title canary: .* --label canary" "$tmp/gh.log" || die "the canary's issue is not labelled apart: $(cat "$tmp/gh.log")"
+grep -q "^issue close 12" "$tmp/gh.log" || die "the canary's issue stays open: $(cat "$tmp/gh.log")"
+[ "$(ledger | tail -2 | cut -f3,7,8 | tr '\t\n' '  ')" = "$canary fail $test@77 $((canary + 1)) caught $test@77 " ] || die "the ledger's last rows are $(ledger | tail -2)"
+! scripts/sweep-next.sh | jq -e 'any(.[]; .canary)' >/dev/null || die "a canary is due again within the week"
+GITHUB_SHA=0123456789012345678901234567890123456789
+scripts/sweep-record.sh -parts parts >"$tmp/out" 2>&1 || die "recording the second canary failed: $(cat "$tmp/out")"
+sed -i.bak 's/-seed 77/-seed 78/' "$tmp/issue"
+: >"$tmp/gh.log"
+! scripts/sweep-canary.sh parts >"$tmp/out" 2>&1 || die "a canary whose issue names another seed passed: $(cat "$tmp/out")"
+grep -q "^issue close 12" "$tmp/gh.log" || die "a lost canary's issue stays open"
+[ "$(ledger | grep -c caught)" = 1 ] || die "a lost canary is recorded as caught"
+PARTS="[{\"row\": $base}]"
+scripts/sweep-canary.sh parts | grep -q "no canary ran" || die "a run with no canary looks for one"

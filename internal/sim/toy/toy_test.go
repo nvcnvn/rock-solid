@@ -3,6 +3,7 @@ package toy_test
 import (
 	"bytes"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -35,11 +36,16 @@ func run(seed uint64, set sim.Settings, bug toy.Bug) (*toy.Cluster, error) {
 	return c, c.Run(steps)
 }
 
+// Under RS_SWEEP_CANARY the run plants a bug, so that the seed sweep's weekly canary fails (scripts/sweep-canary.sh).
 func TestTheFixedProtocolKeepsEveryAcknowledgedWrite(t *testing.T) {
+	bug := toy.NoBug
+	if os.Getenv("RS_SWEEP_CANARY") != "" {
+		bug = toy.AckBeforeReplica
+	}
 	acked, crashes, ran := 0, uint64(0), 0
 	seeds.Run(t, 0, commitSeeds, func(seed uint64) {
 		ran++
-		c, err := run(seed, chaos(), toy.NoBug)
+		c, err := run(seed, chaos(), bug)
 		if err == nil {
 			err = c.Settle(steps, quiet)
 		}

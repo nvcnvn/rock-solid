@@ -4,7 +4,8 @@
 # day, every second part is of a fresh range that runs their tests alone, several times over
 # (scripts/sweep-follow.sh). Each part that finished is a row of its own in ledger.tsv on the branch sweep-ledger
 # (tools/sweep), also when the run is cancelled, which so costs only the parts in hand; a failing test opens an issue
-# with its replay command and facts dump. scripts/sweep-rate.sh reads the ledger. It runs behind gates and agents' try
+# with its replay command and facts dump. Once a week the first part is the canary, a test with a bug planted, whose
+# failure the record job must find in the ledger and in an issue, which it closes (scripts/sweep-canary.sh). scripts/sweep-rate.sh reads the ledger. It runs behind gates and agents' try
 # runs: it starts no part while a gate or try run whose latest attempt started in the last 2 hours is
 # queued or in progress, a new gate's plan cancels it, and so does a try run that finds too few hosted
 # runners free (tryrun.sh). A gate stuck queued (sys2-gate down) holds the sweep off for 2 hours at most;
@@ -97,6 +98,7 @@ jobs:
           SHARD: ${{ matrix.part.shard }}
           SHARDS: ${{ matrix.part.shards }}
           TESTS: ${{ matrix.part.tests }}
+          RS_SWEEP_CANARY: ${{ matrix.part.canary }}
           OUT: parts/sweep-part-${{ matrix.part.row }}
         run: scripts/sweep-part.sh || [ -s "$OUT/meta" ]
       # The artifact holds its part's folder: download-artifact unpacks a lone artifact into path itself,
@@ -131,3 +133,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PARTS: ${{ needs.plan.outputs.parts }}
         run: scripts/sweep-record.sh -parts parts
+      - if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PARTS: ${{ needs.plan.outputs.parts }}
+        run: scripts/sweep-canary.sh parts

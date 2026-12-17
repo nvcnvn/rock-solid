@@ -58,7 +58,7 @@ func readFloors(r io.Reader) ([]floorRow, error) {
 }
 
 // laneNames are the ledger's lanes as scripts/test-health.tsv names them.
-var laneNames = []string{"hosted", "night", "fleet", "main"}
+var laneNames = []string{"hosted", "night", "fleet", "main", "canary"}
 
 // ledgerYield is what f's lane recorded in the window that ends at at. A range with a part that did not
 // finish counts nothing: it is swept again whole. Nor does one that ran no seed, whatever time it took.
@@ -71,7 +71,16 @@ func ledgerYield(f floorRow, rows []row, at time.Time) (float64, error) {
 		return 0, fmt.Errorf("no ledger lane %q", f.jobs)
 	}
 	for _, r := range rows {
-		if laneNames[lane(r.rng)] != f.jobs || r.date.After(at) || !r.date.After(at.Add(-time.Duration(f.hours)*time.Hour)) || !finished(r) || r.seeds == 0 {
+		if laneNames[lane(r.rng)] != f.jobs || r.date.After(at) || !r.date.After(at.Add(-time.Duration(f.hours)*time.Hour)) {
+			continue
+		}
+		if f.what == "caught" {
+			if r.result == "caught" {
+				sum++
+			}
+			continue
+		}
+		if !finished(r) || r.seeds == 0 {
 			continue
 		}
 		switch f.what {

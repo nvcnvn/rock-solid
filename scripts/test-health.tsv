@@ -4,11 +4,12 @@
 # Tab separated:
 #   test	workflow	source	jobs	what	floor	window	unit
 # source: ledger, where jobs is the lane in ledger.tsv (branch sweep-ledger) and what is seeds or cpu-hours, summed over
-#   its rows whose parts all finished; or the event of the workflow's runs whose job logs are read, where jobs matches the
+#   its rows whose parts all finished, or caught, the canaries caught; or the event of the workflow's runs whose job logs are read, where jobs matches the
 #   jobs' names and what the lines to count, once each per job.
 # window: hours back from the check. A lane that waits for landings has three days, so that a quiet weekend is no alarm.
 # floor: below the least of the lane's good days and above its broken ones. Two checks below it in a row notify the owner.
 Random-seed runs on GitHub's machines (hosted sweep)	sweep.yml	ledger	hosted	cpu-hours	24	46	CPU-hours
+A bug planted on purpose: found, recorded and reported (the hosted sweep's weekly canary)	sweep.yml	ledger	canary	caught	1	192	planted bug(s) caught
 Random-seed runs on the lent laptop (night sweep)	sweep-night.yml	ledger	night	seeds	50000	26	seeds
 Random-seed runs on our machines' idle cores (fleet)	-	ledger	fleet	seeds	100000	26	seeds
 Every random-seed test on main's newest code (seeds-main)	seeds-main.yml	ledger	main	seeds	150000	72	seeds
