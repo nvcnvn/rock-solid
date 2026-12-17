@@ -38,27 +38,11 @@ jobs:
     outputs:
       issues: ${{ steps.list.outputs.issues }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: list
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh issue list --repo "$GITHUB_REPOSITORY" --state open --search 'sweep: in:title' --limit 50 \
-            --json number,title,body >issues.json
-          python3 - <<'PY' >>"$GITHUB_OUTPUT"
-          import json, re, sys
-          out = []
-          issues = [i for i in json.load(open("issues.json")) if i["title"].startswith("sweep: ")]
-          if not issues:
-              print("retriage: no open sweep issue", file=sys.stderr)
-          for i in issues:
-              r = re.search(r"go test (\S+) -run '\^(\w+)\$' -seed (\d+)", i["body"])
-              c = re.search(r"git worktree add --detach \S+ ([0-9a-f]{7,40})", i["body"]) or re.search(r"\b([0-9a-f]{40})\b", i["body"])
-              if r and c:
-                  out.append({"n": i["number"], "commit": c.group(1), "pkg": r.group(1), "test": r.group(2), "seed": r.group(3)})
-              else:
-                  print(f"retriage: issue {i['number']} names no replay command and commit", file=sys.stderr)
-          print("issues=" + json.dumps(out))
-          PY
+        run: scripts/retriage.sh -list
 
   triage:
     needs: plan

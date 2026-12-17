@@ -49,20 +49,7 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          since=$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          for wf in gate.yml try.yml; do
-            n=$(gh run list --workflow $wf --limit 50 --json status,startedAt \
-              -q "[.[] | select(.status != \"completed\" and .startedAt >= \"$since\")] | length")
-            if ((n > 0)); then
-              echo "$n $wf runs queued or in progress; no sweep this half hour"
-              echo 'parts=[]' >>"$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          parts=$(scripts/sweep-next.sh)
-          jq -r '.[] | "row \(.row): range \(.range) part \(.shard)/\(.shards), \(.scale) times, \(if .tests == "" then "every test" else .tests end)"' <<<"$parts"
-          echo "parts=$parts" >>"$GITHUB_OUTPUT"
+        run: scripts/sweep-next.sh
 
   seeds:
     needs: plan
@@ -93,14 +80,8 @@ jobs:
       # A part that finished, failing tests or not, succeeds: its meta and log say how it went. One cut off
       # uploads nothing, and a later run sweeps it.
       - env:
-          SEEDS_RANGE: ${{ matrix.part.range }}
-          SEEDS_SCALE: ${{ matrix.part.scale }}
-          SHARD: ${{ matrix.part.shard }}
-          SHARDS: ${{ matrix.part.shards }}
-          TESTS: ${{ matrix.part.tests }}
-          RS_SWEEP_CANARY: ${{ matrix.part.canary }}
-          OUT: parts/sweep-part-${{ matrix.part.row }}
-        run: scripts/sweep-part.sh || [ -s "$OUT/meta" ]
+          PART: ${{ toJSON(matrix.part) }}
+        run: scripts/sweep-part.sh -plan "$PART"
       # The artifact holds its part's folder: download-artifact unpacks a lone artifact into path itself,
       # not into a folder of its name.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

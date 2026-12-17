@@ -5,8 +5,36 @@
 # the report on that GitHub issue, or, while its verdict stays the same, edits its last one there, which notifies nobody. Heavy: on a machine with the resource ledger the range run goes
 # through it.
 #   scripts/retriage.sh <commit> <package> <Test> <seed> [range]
+#   scripts/retriage.sh -list
+# prints every open sweep issue's first seed as JSON, [{n, commit, pkg, test, seed}], in a workflow to GITHUB_OUTPUT as
+# issues too.
 # A bisect is not offered: one seed's events differ from commit to commit.
 set -euo pipefail
+if [ "${1:-}" = -list ]; then
+	# In a file: an environment variable holds 128 KiB on Linux, and the texts of 50 issues pass that.
+	open=$(mktemp)
+	trap 'rm -f "$open"' EXIT
+	gh issue list --state open --search 'sweep: in:title' --limit 50 --json number,title,body >"$open"
+	issues=$(python3 - "$open" <<'PY'
+import json, re, sys
+out = []
+issues = [i for i in json.load(open(sys.argv[1])) if i["title"].startswith("sweep: ")]
+if not issues:
+    print("retriage: no open sweep issue", file=sys.stderr)
+for i in issues:
+    r = re.search(r"go test (\S+) -run '\^(\w+)\$' -seed (\d+)", i["body"])
+    c = re.search(r"git worktree add --detach \S+ ([0-9a-f]{7,40})", i["body"]) or re.search(r"\b([0-9a-f]{40})\b", i["body"])
+    if r and c:
+        out.append({"n": i["number"], "commit": c.group(1), "pkg": r.group(1), "test": r.group(2), "seed": r.group(3)})
+    else:
+        print(f"retriage: issue {i['number']} names no replay command and commit", file=sys.stderr)
+print(json.dumps(out))
+PY
+	)
+	echo "$issues"
+	[ -z "${GITHUB_OUTPUT:-}" ] || echo "issues=$issues" >>"$GITHUB_OUTPUT"
+	exit 0
+fi
 commit=${1:?usage: $0 <commit> <package> <Test> <seed> [range]} pkg=${2:?} test=${3:?} seed=${4:?} rng=${5:-9}
 pkg=./${pkg#./}
 root=$(git rev-parse --show-toplevel)

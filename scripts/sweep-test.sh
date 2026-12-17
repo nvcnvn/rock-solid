@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks scripts/sweep-next.sh, sweep-record.sh and sweep-canary.sh, and retriage.sh's verdict, offline, in a clone of this repository whose origin is a bare
+# Checks scripts/sweep-next.sh, sweep-record.sh and sweep-part.sh -plan, sweep-canary.sh, test-health.sh -stale, and retriage.sh's list and verdict, offline, in a clone of this repository whose origin is a bare
 # repository of the test's own, with curl (the open sweep issues) and gh stubbed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -26,6 +26,7 @@ if [ -s "$TMP/rival" ]; then
 	rm "$TMP/rival"
 fi
 case "$1 $2 $*" in
+"run list "*) cat "$TMP/busy" 2>/dev/null || echo 0 ;;
 "issue create "* | "issue comment "*) cat >"$TMP/issue" ;;
 "issue list "*"--label canary"*) jq -Rsc '[{number: 12, body: .}]' "$TMP/issue" ;;
 esac
@@ -35,14 +36,22 @@ cd "$tmp/repo"
 export CANARY_WAIT=0 PATH="$tmp/bin:$PATH" TMP="$tmp" GH_TOKEN=t GITHUB_API_URL=http://none GITHUB_REPOSITORY=o/r GITHUB_SERVER_URL=http://none GITHUB_RUN_ID=7
 GITHUB_SHA=$(git rev-parse HEAD)
 export GITHUB_SHA
+unset GITHUB_OUTPUT RS_SWEEP_CANARY SWEEP_LEDGER SWEEP_FLAGS SWEEP_NOTE SWEEP_RUN
+next() { scripts/sweep-next.sh "$@" 2>"$tmp/next.err" || { cat "$tmp/next.err" >&2; return 1; }; }
 ledger() { git -C "$tmp/origin.git" show sweep-ledger:ledger.tsv; }
 row() { printf '2026-12-09T00:00:00Z\t%s\t%s\t1000\t1\t10.0\t%s\t%s\n' "$1" "$2" "$3" "${4:--}"; }
 base=$((1 << 29))
 
-plan=$(scripts/sweep-next.sh)
+echo 1 >"$tmp/busy"
+[ "$(next)" = "[]" ] || die "the hosted lane plans parts beside a gate"
+next -night | jq -e 'length == 16' >/dev/null || die "a gate stops the night lane"
+rm "$tmp/busy"
+plan=$(GITHUB_OUTPUT=$tmp/output next)
+[ "$(cat "$tmp/output")" = "parts=$plan" ] || die "the workflow is given $(cat "$tmp/output"), not the plan"
+whole=$plan
 canary=$(jq -r '.[0] | select(.canary == "1" and .tests == "TestTheFixedProtocolKeepsEveryAcknowledgedWrite") | .row' <<<"$plan")
 [ "$canary" = $(((1 << 30) - (1 << 16))) ] || die "with no ledger the first part is not the canary: $plan"
-! scripts/sweep-next.sh -night | jq -e 'any(.[]; .canary)' >/dev/null || die "the night lane plans the hosted lane's canary"
+! next -night | jq -e 'any(.[]; .canary)' >/dev/null || die "the night lane plans the hosted lane's canary"
 jq -e '[.[] | select(.canary)] | length == 1' <<<"$plan" >/dev/null || die "the plan has more than one canary: $plan"
 plan=$(jq -c '.[1:]' <<<"$plan")
 [ "$(jq length <<<"$plan")" = 32 ] || die "with no ledger and recent changes the plan is not 16 parts of each kind: $plan"
@@ -70,38 +79,91 @@ want="5 1000 ok - $((1 << 30)) 1000 ok - $base 100 ok - $((base + 2)) 0 fail Tes
 [ "$got" = "$want" ] || die "the ledger holds \"$got\", want \"$want\""
 [ "$(grep -c '^issue create' "$tmp/gh.log")" = 1 ] || die "one failing test opened not one issue: $(cat "$tmp/gh.log")"
 
-scripts/sweep-next.sh | jq -e --argjson b "$base" '[.[] | select(.scale == 1 and .canary == null) | .row] | .[:14] == [range($b + 1; $b + 16)] - [$b + 2] and length == 30' >/dev/null ||
-	die "the next run does not sweep the parts the cancelled one did not finish: $(scripts/sweep-next.sh)"
+next | jq -e --argjson b "$base" '[.[] | select(.scale == 1 and .canary == null) | .row] | .[:14] == [range($b + 1; $b + 16)] - [$b + 2] and length == 30' >/dev/null ||
+	die "the next run does not sweep the parts the cancelled one did not finish: $(next)"
 
 PARTS="[{\"row\": $base}]"
 ! scripts/sweep-record.sh -parts parts >"$tmp/out" 2>&1 || die "a finished part the plan lacks was dropped in silence: $(cat "$tmp/out")"
 grep -q "2 parts were uploaded and 1 recorded" "$tmp/out" || die "the dropped part is not named: $(cat "$tmp/out")"
 
-# The canary's failure is recorded and its issue found and closed; recorded again at another commit with an issue
-# that names another seed, it is lost, its issue still closed and no row says caught.
-test=TestTheFixedProtocolKeepsEveryAcknowledgedWrite
+# A row cut short at the ledger's end stops no lane's plan, and the rows below go on lines of their own.
+git -C "$tmp/seed" pull -q origin sweep-ledger
+printf '2026-12-09T00:00:00Z\tcut\t53687' >>"$tmp/seed/ledger.tsv"
+git -C "$tmp/seed" -c user.name=t -c user.email=t@t commit -qam cut
+git -C "$tmp/seed" push -q origin sweep-ledger
+next -night | jq -e 'length == 16' >/dev/null || die "a ledger line cut short stops the night lane's plan: $(cat "$tmp/next.err")"
+
+# The canary for real, as the workflow runs it: a plan of one part, run, recorded, looked for. Its failure is found and
+# its issue closed; recorded again at another commit with an issue that names another seed, it is lost, its issue still
+# closed and no row says caught.
 rm -r parts
-mkdir -p "parts/sweep-part-$canary"
-printf '    x.go:1: replay: go test ./internal/sim/toy -run ^%s$ -seed 77 -seeds.first=70\nFAIL internal/sim/toy %s over 100 seeds\n' $test $test >"parts/sweep-part-$canary/seeds.log"
-echo "1 4 1" >"parts/sweep-part-$canary/meta"
-echo "$test 2" >"parts/sweep-part-$canary/replayed"
-PARTS="[{\"row\": $canary, \"canary\": \"1\"}]"
+part=$(jq -c '.[0]' <<<"$whole")
+scripts/sweep-part.sh -plan "$part" >"$tmp/out" 2>&1 || die "a part whose tests failed is not one that finished: $(cat "$tmp/out")"
+[ "$(ls parts)" = "sweep-part-$canary" ] || die "the part is in \"$(ls parts)\", not sweep-part-$canary"
+PARTS="[$part]"
 : >"$tmp/gh.log"
-scripts/sweep-record.sh -parts parts >"$tmp/out" 2>&1 || die "recording the canary failed: $(cat "$tmp/out")"
+scripts/sweep-record.sh -parts parts >"$tmp/out" 2>&1 || die "recording a run's only part failed: $(cat "$tmp/out")"
+grep -q "recorded 1 of the 1 parts" "$tmp/out" || die "a run's only part was not recorded: $(cat "$tmp/out")"
 scripts/sweep-canary.sh parts >"$tmp/out" 2>&1 || die "the canary's failure was not found: $(cat "$tmp/out")"
+failure=TestTheFixedProtocolKeepsEveryAcknowledgedWrite@$((canary * 10000))
 grep -q "^issue create --title canary: .* --label canary" "$tmp/gh.log" || die "the canary's issue is not labelled apart: $(cat "$tmp/gh.log")"
 grep -q "^issue close 12" "$tmp/gh.log" || die "the canary's issue stays open: $(cat "$tmp/gh.log")"
-[ "$(ledger | tail -2 | cut -f3,7,8 | tr '\t\n' '  ')" = "$canary fail $test@77 $((canary + 1)) caught $test@77 " ] || die "the ledger's last rows are $(ledger | tail -2)"
-! scripts/sweep-next.sh | jq -e 'any(.[]; .canary)' >/dev/null || die "a canary is due again within the week"
+[ "$(ledger | tail -2 | cut -f3,7,8 | tr '\t\n' '  ')" = "$canary fail $failure $((canary + 1)) caught $failure " ] || die "the ledger's last rows are $(ledger | tail -2)"
+! next | jq -e 'any(.[]; .canary)' >/dev/null || die "a canary is due again within the week"
 GITHUB_SHA=0123456789012345678901234567890123456789
 scripts/sweep-record.sh -parts parts >"$tmp/out" 2>&1 || die "recording the second canary failed: $(cat "$tmp/out")"
-sed -i.bak 's/-seed 77/-seed 78/' "$tmp/issue"
+sed -i.bak 's/ -seed [0-9]* / -seed 78 /' "$tmp/issue"
 : >"$tmp/gh.log"
 ! scripts/sweep-canary.sh parts >"$tmp/out" 2>&1 || die "a canary whose issue names another seed passed: $(cat "$tmp/out")"
 grep -q "^issue close 12" "$tmp/gh.log" || die "a lost canary's issue stays open"
 [ "$(ledger | grep -c caught)" = 1 ] || die "a lost canary is recorded as caught"
+mkdir "$tmp/flat"
+cp "parts/sweep-part-$canary/"* "$tmp/flat"
+! scripts/sweep-record.sh -parts "$tmp/flat" >"$tmp/out" 2>&1 || die "a lone part unpacked without its folder was dropped in silence: $(cat "$tmp/out")"
 PARTS="[{\"row\": $base}]"
 scripts/sweep-canary.sh parts | grep -q "no canary ran" || die "a run with no canary looks for one"
+
+# The watch of the watch (scripts/test-health.sh -stale): quiet before the first check and while the last is at most 2 days
+# old; past that one comment for each last check; and with the issue gone, one that opens it again.
+cat >"$tmp/bin/gh" <<'GH'
+#!/bin/bash
+case "$1 $2" in
+"issue list") [ ! -e "$TMP/body" ] || echo 5 ;;
+"label list") cat "$TMP/label" ;;
+"issue view") cat "$TMP/body"; [[ $* != *comments* ]] || cat "$TMP/comments" ;;
+"issue comment") cat "${*: -1}" >>"$TMP/comments"; echo "$1 $2" >>"$TMP/gh.log" ;;
+"issue create") cat "${*: -1}" >"$TMP/body"; echo "$1 $2" >>"$TMP/gh.log" ;;
+*) echo "$*" >>"$TMP/gh.log" ;;
+esac
+GH
+: >"$tmp/gh.log"
+: >"$tmp/label"
+: >"$tmp/comments"
+stale() {
+	scripts/test-health.sh -stale >"$tmp/out" 2>&1 || die "the watch of the watch failed $1: $(cat "$tmp/out")"
+	[ "$(paste -sd, "$tmp/gh.log")" = "$2" ] || die "$1 the watch of the watch did \"$(paste -sd, "$tmp/gh.log")\", not \"$2\""
+}
+checked() { echo "**Last checked: $(jq -rn "now - $1 * 3600 | strftime(\"%Y-%m-%d %H:%M\")") UTC.** x" >"$tmp/body"; }
+stale "before the first check" ""
+checked 47
+stale "47 hours after the last check" ""
+checked 49
+stale "49 hours after the last check" "issue comment"
+grep -q '^@o the daily check' "$tmp/comments" || die "the comment mentions nobody: $(cat "$tmp/comments")"
+stale "a day after it said so" "issue comment"
+checked 60
+stale "after another stop" "issue comment,issue comment"
+rm "$tmp/body"
+echo test-health >"$tmp/label"
+stale "with the issue gone" "issue comment,issue comment,issue create"
+stale "a day after it opened the issue" "issue comment,issue comment,issue create"
+
+# The retriage lists its issues however long their texts are together: an environment variable holds 128 KiB on Linux.
+cat >"$tmp/bin/gh" <<'GH'
+#!/bin/bash
+jq -nc '[range(50) | {number: ., title: "sweep: TestX fails at abc", body: ("go test ./internal/x -run \u0027^TestX$\u0027 -seed 7 at 0123456789012345678901234567890123456789 " + ("x" * 25000))}]'
+GH
+[ "$(scripts/retriage.sh -list 2>"$tmp/err" | jq length)" = 50 ] || die "the retriage does not list 50 long issues: $(cat "$tmp/err")"
 
 # The retriage's verdict (scripts/retriage.sh): the same for two days' reports that found the same, so the second
 # edits the first; another once the seed passes at main or another invariant breaks.

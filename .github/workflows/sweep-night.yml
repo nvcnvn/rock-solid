@@ -52,10 +52,7 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          parts=$(scripts/sweep-next.sh -night)
-          jq -r '.[] | "row \(.row): range \(.range) part \(.shard)/\(.shards)"' <<<"$parts"
-          echo "parts=$parts" >>"$GITHUB_OUTPUT"
+        run: scripts/sweep-next.sh -night
 
   seeds:
     needs: plan
@@ -80,25 +77,18 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # A part that finished, failing tests or not, succeeds: its meta and log say how it went.
-      - env:
-          SEEDS_RANGE: ${{ matrix.part.range }}
-          SHARD: ${{ matrix.part.shard }}
-          SHARDS: ${{ matrix.part.shards }}
-          OUT: parts/sweep-part-${{ matrix.part.row }}
-        run: |
-          free=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
-          JOBS=$(( (free - 2) * 2 / 3 ))
-          (( JOBS > $(nproc) - 2 )) && JOBS=$(( $(nproc) - 2 ))
-          (( JOBS < 1 )) && JOBS=1
-          # Two threads are left to the lent machine's owner; a hosted runner has none.
-          [ "$RUNNER_ENVIRONMENT" = github-hosted ] && JOBS=$(nproc)
-          export JOBS
-          echo "range $SEEDS_RANGE part $SHARD/$SHARDS in $JOBS processes, $free GiB free"
-          scripts/sweep-part.sh || [ -s "$OUT/meta" ]
+      # A part that finished, failing tests or not, succeeds: its meta and log say how it went. One cut off
+      # uploads nothing, and a later run sweeps it.
+      - id: part
+        continue-on-error: ${{ inputs.runner != 'hosted' }}
+        timeout-minutes: 110
+        env:
+          PART: ${{ toJSON(matrix.part) }}
+        run: scripts/sweep-part.sh -plan "$PART"
       # The artifact holds its part's folder: download-artifact unpacks a lone artifact into path itself,
       # not into a folder of its name.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: steps.part.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-part-${{ matrix.part.row }}
           path: parts/

@@ -13,10 +13,6 @@ ALLOWED='
 *| ^gh run cancel "\$GITHUB_RUN_ID" $| ends the run the job is in; there is nothing to run elsewhere
 *| ^sudo apt-get update | installs the tools a script needs, as every machine does its own way
 retry.yml| ^gh run rerun | one call on the run that failed
-sweep.yml| .| lane harnesswatch moves its steps into scripts
-sweep-night.yml| .| lane harnesswatch moves its steps into scripts
-retriage.yml| .| lane harnesswatch moves its steps into scripts
-seeds-main.yml| ^scripts/sweep-part.sh $| lane harnesswatch gives its head comment a usage line
 '
 all=
 shopt -s nullglob

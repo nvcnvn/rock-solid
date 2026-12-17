@@ -1,6 +1,7 @@
 #!/bin/bash
 # Records what a sweep ran in ledger.tsv on the branch sweep-ledger and opens or comments its issues
-# (tools/sweep record), from the workflow run in GITHUB_*, or the run SWEEP_RUN names (tools/fleet).
+# (tools/sweep record), from the workflow run in GITHUB_*, or the run SWEEP_RUN names (tools/fleet). To see what it would
+# do from any machine: SWEEP_FLAGS=-dry-run GITHUB_SHA=<commit swept> PARTS=<plan> scripts/sweep-record.sh -parts parts
 #   sweep-record.sh range jobs part-dir...     one row for the range, its parts run by that many jobs
 #   PARTS=json sweep-record.sh -parts dir      a row for each part of the plan (scripts/sweep-next.sh) that finished: its
 #                                              output is in dir/sweep-part-<row>. Fails when dir holds a part the plan
@@ -11,6 +12,8 @@
 # The lanes record at any time, so a rejected push takes the ledger again and adds the same rows to it; the issues are
 # opened once.
 set -uo pipefail
+GITHUB_SHA=${GITHUB_SHA:-$(git rev-parse HEAD)}
+SWEEP_RUN=${SWEEP_RUN:-${GITHUB_RUN_ID:+$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID}}
 git worktree remove --force ledger 2>/dev/null
 if git fetch -q origin sweep-ledger; then
 	git worktree add -q --detach ledger FETCH_HEAD
@@ -26,10 +29,10 @@ record() {
 	local range=$1 jobs=$2
 	shift 2
 	go run ./tools/sweep record ${SWEEP_FLAGS:-} ${SWEEP_NOTE:+-note "$SWEEP_NOTE"} -ledger ledger/ledger.tsv -commit "$GITHUB_SHA" -range "$range" -jobs "$jobs" \
-		-run "${SWEEP_RUN:-$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID}" "$@" || status=$?
+		-run "${SWEEP_RUN:-a run by hand}" "$@" || status=$?
 }
 if [ "$1" = -parts ]; then
-	what="parts of $GITHUB_RUN_ID" n=0
+	what="parts of ${SWEEP_RUN:-a run by hand}" n=0
 	for row in $(jq -r '.[].row' <<<"$PARTS"); do
 		[ -d "$2/sweep-part-$row" ] || continue
 		record "$row" 1 "$2/sweep-part-$row"

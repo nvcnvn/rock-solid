@@ -1,4 +1,5 @@
 #!/bin/bash
+#   GITHUB_SHA=<commit swept> PARTS=<plan> scripts/sweep-canary.sh <parts directory>
 # After sweep-record.sh -parts in the hosted sweep's record job: when the run's plan (PARTS) held the canary and its
 # part finished (in the directory given), checks that the bug planted in it came out the far end, as a failing row
 # in ledger.tsv on the branch sweep-ledger and as an open issue labelled canary that names its seed and that its
