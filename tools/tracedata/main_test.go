@@ -359,3 +359,53 @@ func TestRunWritesADuplicatedSendsTwoRefusalsAsOne(t *testing.T) {
 		t.Errorf("%d unready lines, want 1: %q", n, g.lines)
 	}
 }
+
+func TestRunPlacesAPeerLineBeforeTheCrashOfADiskThatHadAnswered(t *testing.T) {
+	const pg, c, iv, v = 7, 9, 2, 1<<32 | 1
+	send := rec(0, trace.OutSend, 1, c, pg, 4096, 1)
+	reply := func(d uint64) []trace.Record {
+		return []trace.Record{rec(0, trace.OutReply, pg, iv, d, 1), rec(0, trace.OutReplyChunk, d, c, v, v, 0)}
+	}
+	crash, decide := []trace.Record{rec(1, trace.EvCrash)}, []trace.Record{rec(0, trace.OutDecide, pg, iv)}
+	for _, tc := range []struct {
+		name   string
+		recs   [][]trace.Record
+		before bool
+	}{
+		{"answered before it crashed", [][]trace.Record{reply(2), crash, reply(1), decide}, true},
+		{"answered after it crashed", [][]trace.Record{reply(1), crash, reply(2), decide}, false},
+		{"answered again after it crashed", [][]trace.Record{reply(2), crash, reply(2), reply(1), decide}, false},
+		{"another answered only after its own crash", [][]trace.Record{reply(2), crash, {rec(0, trace.EvCrash)}, reply(1), decide}, false},
+		{"another answered only after its adoption", [][]trace.Record{reply(2), crash, {rec(0, trace.OutAdopt, 1)}, reply(1), decide}, false},
+		{"answered before it crashed twice", [][]trace.Record{reply(2), crash, crash, reply(1), decide}, true},
+	} {
+		g := runOf(pg, append([]trace.Record{send}, slices.Concat(tc.recs...)...)...)
+		peer := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, `"peer"`) })
+		restart := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, `"restart", n |-> 2`) })
+		if peer < 0 || restart < 0 || (peer < restart) != tc.before {
+			t.Errorf("%s: peer line %d, restart %d: lines %q", tc.name, peer, restart, g.lines)
+		}
+	}
+}
+
+func TestATurnNamesItsLineAfterLinesMove(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		move func(g *gen)
+	}{
+		{"a line put before it", func(g *gen) { g.lineAt(0, "new") }},
+		{"a later line moved before it", func(g *gen) { g.moveBack(3, 1) }},
+		{"an earlier line moved after it", func(g *gen) { g.moveLine(0, 3) }},
+		{"itself moved back", func(g *gen) { g.moveBack(2, 0) }},
+	} {
+		g := newGen()
+		for _, l := range []string{"a", "b", "turn", "d"} {
+			g.line("%s", l)
+		}
+		g.turnAt[1] = 2
+		c.move(g)
+		if got := g.lines[g.turnAt[1]]; got != "[turn]" {
+			t.Errorf("%s: the turn names %s in %q", c.name, got, g.lines)
+		}
+	}
+}

@@ -39,7 +39,7 @@ func (g *gen) lineAt(at int, format string, args ...any) {
 			g.landAt[k] = p + 1
 		}
 	}
-	for _, m := range []map[int]int{g.mergedAt, g.takenAt} {
+	for _, m := range []map[int]int{g.mergedAt, g.takenAt, g.turnAt} {
 		for k, p := range m {
 			if p >= at {
 				m[k] = p + 1
@@ -57,7 +57,7 @@ func (g *gen) moveBack(from, to int) {
 		k int
 	}
 	var named []mark
-	for _, m := range []map[int]int{g.mergedAt, g.takenAt} {
+	for _, m := range []map[int]int{g.mergedAt, g.takenAt, g.turnAt} {
 		for k, p := range m {
 			if p == from {
 				named = append(named, mark{m, k})
@@ -103,7 +103,7 @@ func (g *gen) moveLine(from, to int) {
 	l := g.lines[from]
 	copy(g.lines[from:to], g.lines[from+1:to+1])
 	g.lines[to] = l
-	for _, m := range []map[int]int{g.mergedAt, g.takenAt} {
+	for _, m := range []map[int]int{g.mergedAt, g.takenAt, g.turnAt} {
 		for k, p := range m {
 			if p > from && p <= to {
 				m[k] = p - 1

@@ -45,16 +45,28 @@ func decidedNext(rest []trace.Record, f uint64) uint64 {
 }
 
 // decide writes the peer line of decision r. Peer reads each reply from the state of the disk that sent it, and Format
-// gives a node a new spec disk, so the line goes before the format of any disk that answered.
+// gives a node a new spec disk, so the line goes before the format of any disk that answered. A restart gates again what
+// the store had mapped, and which member holds a version's image decides what peering keeps, so the line goes before the
+// first crash of a node after its disk answered, if that is past the adoption or restart each other answer followed.
 func (g *gen) decide(n int, r *trace.Record, kept, listed []string) {
 	key := [3]uint64{uint64(n), r.Fields[0], r.Fields[1]}
 	g.decisions[key] = true
 	got := g.replies[key]
 	at := len(g.lines)
-	for d := range got {
+	answered, crashed := 0, at
+	for d, x := range got {
 		if p, ok := g.formatAt[g.disk(d)]; ok {
 			at = min(at, p)
 		}
+		if x.from != 0 {
+			answered = max(answered, g.turnAt[x.from]+1)
+		}
+		if x.until != 0 {
+			crashed = min(crashed, g.turnAt[x.until])
+		}
+	}
+	if answered <= crashed {
+		at = min(at, crashed)
 	}
 	text := g.peerText(key, kept, listed)
 	g.lineAt(at, "%s", text)
