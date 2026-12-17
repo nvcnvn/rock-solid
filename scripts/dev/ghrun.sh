@@ -27,7 +27,7 @@ ghrun_ask() {
 	done
 }
 
-# The newest 100 runs, {at: the time asked, runs: [{id, path, head_sha, status, conclusion}]}.
+# The newest 100 runs, {at: the time asked, runs: [{id, path, head_branch, head_sha, status, conclusion}]}.
 ghrun_runs=$dev_state/runs/gh-runs.json
 
 # ghrun_refresh asks GitHub for $ghrun_runs, one request, when nobody has for 60 s, refused or not; whoever takes the lock asks,
@@ -43,7 +43,7 @@ ghrun_refresh() {
 		((now - last >= 60 || now < last)) || exit 0
 		echo "$now" >"$ghrun_runs.asked"
 		dev_limit 60 gh api "repos/$dev_repo/actions/runs?per_page=100" 2>"$ghrun_runs.err" 9>&- |
-			jq -ce --argjson at "$now" 'if (.workflow_runs | length) > 0 then {at: $at, runs: [.workflow_runs[] | {id, path, head_sha, status, conclusion}]}
+			jq -ce --argjson at "$now" 'if (.workflow_runs | length) > 0 then {at: $at, runs: [.workflow_runs[] | {id, path, head_branch, head_sha, status, conclusion}]}
 				else error("no runs in the answer") end' >"$ghrun_runs.new" 2>>"$ghrun_runs.err" 9>&- &&
 			mv "$ghrun_runs.new" "$ghrun_runs"
 	)

@@ -5,6 +5,7 @@ what it does and how to run it; run them from your own worktree, whose committed
 
 | Script | What for |
 | --- | --- |
+| `lane.py` | the table of the work under way: each lane's stage, last sign of life, gate and next step |
 | `pregate.sh` (`pregate-run.sh`) | what the gate will check of a change, once before review and after each fix round |
 | `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
@@ -19,6 +20,18 @@ what it does and how to run it; run them from your own worktree, whose committed
 | `selftest.sh` (`*-selftest.sh`) | the tools' own tests, stubbed; lint runs it when one of them changes |
 
 The resource ledger they book in, `~/.claude/bin/res`, serves every project on the Mac and is not kept here.
+
+## The lanes
+
+A lane is a branch and whoever works on it. Its stage, next step and note are typed; its tip, worktree, gate and last sign of life are
+read from git, GitHub and the agents' transcripts. The paths it plans to touch are `lanes/<branch>.txt` in the state folder, and the table
+names the lanes that share one. A lane reads as landed when `origin/main` holds its commits, also after a later commit reverted them.
+
+```
+scripts/dev/lane.py                                            # the table
+scripts/dev/lane.py set bug12 stage=review next="second check" # adds or changes a line; gate=bug12 for a gate pushed by hand
+scripts/dev/lane.py free                                       # open checklist items no lane works on
+```
 
 ## Hosts and the key
 

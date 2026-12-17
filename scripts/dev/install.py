@@ -19,7 +19,7 @@ BREW = "/opt/homebrew/bin:/usr/bin:/bin"
 WRAPPERS = {f: f"{TOOLS}/{f}" for f in ("boxrun.sh tryrun.sh deeprun.sh ghrun.sh cancel.sh testsum.sh pregate.sh loops.sh night-dispatch.sh "
                                         "rs-ci.sh rs-test.sh ci-supply.py report.py").split()}
 WRAPPERS |= {f"pipeline/{f}": f"{TOOLS}/{f}" for f in ("health.py", "preempt.py", "preempt-loop.sh")}
-WRAPPERS |= {"coord-landafter3.sh": f"{TOOLS}/land-after.sh", "mac-runners.sh": f"{MAIN}/scripts/mac-runners.sh"}
+WRAPPERS |= {"coord-landafter3.sh": f"{TOOLS}/land-after.sh", "mac-runners.sh": f"{MAIN}/scripts/mac-runners.sh", "tools/lanes.py": f"{TOOLS}/lane.py"}
 
 
 def wrapper(old, script):
