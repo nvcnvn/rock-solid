@@ -45,6 +45,7 @@ internal/chunkstore	TestWritesPassTheWriteLimitOnlyWhereAdmitted	1031
 internal/chunkstore/storetest	TestFaultsOnTheSimulatedDisk	401
 internal/core	TestPoolIsFirstFit	1
 internal/disklog	TestAnythingSubmitAcceptsDecodes	484
+internal/disklog	TestDamagedSegmentHeadersNeverLoseARoundUnseen	88
 internal/disklog	TestEveryAcceptedItemDecodes	996
 internal/disklog	TestOracleCatchesReplayPastATornRound	470
 internal/disklog	TestQuarantinedSegmentsAreNeverReused	88

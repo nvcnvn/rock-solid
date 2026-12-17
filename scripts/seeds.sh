@@ -53,6 +53,7 @@ internal/disklog TestOracleCatchesReplayPastATornRound 1000
 internal/disklog TestQuarantinedSegmentsAreNeverReused 500
 internal/disklog TestSlotRoundsKeepTheTraceRules 300
 internal/disklog TestRandomCrashesOverChunkSlotsOpen 300
+internal/disklog TestDamagedSegmentHeadersNeverLoseARoundUnseen 2000
 internal/chunkstore TestReplayPastPendingWrites 2000
 internal/chunkstore TestRestartsKeepTheHeldWritesOfPGsDecidedApart 400
 internal/chunkstore TestP7SplitsAPoolWithWritesInFlight 400
