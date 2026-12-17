@@ -318,13 +318,19 @@ func TestFactsWithoutControlPlane(t *testing.T) {
 		if code, said := admin(c, "pool", "1", "-replicas", "1", "-min-live", "1", "-failure-domain", "disk", "-pg-count", "4"); code != 0 {
 			t.Fatalf("the pool command exited %d: %s", code, said)
 		}
-		if !within(60*time.Second, func() bool {
-			f = getFacts(t, &p.facts)
-			return len(f.Members) == 4 && f.Map.Epoch != 0 && f.Disks[0].Epoch == f.Map.Epoch &&
-				!slices.ContainsFunc(f.Members, func(m ops.Member) bool { return m.Role != "primary" || !m.Active })
-		}) {
-			t.Fatalf("the node never led the pool's PGs: %+v", f)
+		// A primary is active before the leader commits the table that records its activation.
+		settled := func() {
+			t.Helper()
+			if _, ok := moving(func() (string, bool) {
+				epoch := onLeader(t, c, func(_ *core.Context, c *meta.Control) uint64 { return c.Table().Epoch })
+				f = getFacts(t, &p.facts)
+				return fmt.Sprint(voterState(c), epoch, f.Map), len(f.Members) == 4 && f.Map.Epoch == epoch && f.Disks[0].Epoch == epoch &&
+					!slices.ContainsFunc(f.Members, func(m ops.Member) bool { return m.Role != "primary" || !m.Active || m.Activated != m.Interval })
+			}); !ok {
+				t.Fatalf("the node never led the pool's PGs at the leader's table: %+v", f)
+			}
 		}
+		settled()
 		col := collector{cluster: "test", nodes: c.facts.ln.Addr().String() + "," + p.facts.ln.Addr().String(), kubectl: "/nonexistent", timeout: 3 * time.Second, config: t.TempDir()}
 		var st *ops.Status
 		if !within(30*time.Second, func() bool {
@@ -333,6 +339,7 @@ func TestFactsWithoutControlPlane(t *testing.T) {
 		}) {
 			t.Fatalf("the collector reads the running cluster as %s:\n%s", st.Name, st.Text())
 		}
+		settled()
 		stop()
 		time.Sleep(2 * time.Second)
 		g := getFacts(t, &p.facts)
