@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -45,8 +46,8 @@ func (s *Store) writtenBytes() uint64 {
 // holds can pass its first record. Each held byte is logged again at most once per window of
 // written bytes, and only while the blocks held add up to less than a window, so relogs write
 // less than the other writes do; held blocks past a window leave the floor held, as ReplayFloor
-// reports. Replay holds the new record as it held the first, and keeps only the newer of the
-// two (hold). A decision the store logged after the first record settles the item at replay
+// reports. Replay holds the new record as it held the first, keeps only the newer of the two
+// (hold), and leaves out one whose version the index it started from maps (unindexed). A decision the store logged after the first record settles the item at replay
 // before the new one would be read, so none is logged once the index holds a decision past the
 // item's interval, or while a persist is in flight: the new record must come before any decision
 // that settles it, and the hot lanes decisions share, which take items in submit order, keep that order.
@@ -264,14 +265,15 @@ func (s *Store) freeRelogBufs(ctx *core.Context) {
 // hold holds a replayed write, punch or writer back for a decision, keeping each chunk's held
 // items in version order, which settleHeld and gateHeld take as the order the versions were
 // written in: a copy logged again lies past newer versions of its chunk. One read twice keeps the
-// later copy in the earlier one's place.
+// later copy in the earlier one's place, and a writer comes before the rest of its version, which
+// the index takes as the version's last entries.
 func (s *Store) hold(it item) {
 	if k := slices.IndexFunc(s.held, func(h item) bool { return h.entry == it.entry }); k >= 0 {
 		s.held[k] = it
 		return
 	}
 	k := slices.IndexFunc(s.held, func(h item) bool {
-		return h.entry.Pool == it.entry.Pool && h.entry.Chunk == it.entry.Chunk && h.entry.Version > it.entry.Version
+		return h.entry.Pool == it.entry.Pool && h.entry.Chunk == it.entry.Chunk && (h.entry.Version > it.entry.Version || h.entry.Version == it.entry.Version && it.entry.Kind == disklog.EntryWriter)
 	})
 	if k < 0 {
 		k = len(s.held)
@@ -279,6 +281,69 @@ func (s *Store) hold(it item) {
 	s.held = slices.Insert(s.held, k, it)
 }
 
+// readEntry notes what replay is about to do with entry e and reports whether it holds e back. It
+// keeps in s.indexed, for each chunk replay holds entries of, the newest version the index replay
+// started from maps whole, every one below it mapped or dropped for good, taken before a recovered
+// entry replay applies raises it above versions still held. An entry replay applies over the index
+// takes the chunk back to that entry, so its version and those after it are to be mapped again: a recovery under the version of a write the index maps is one such.
+func (s *Store) readEntry(e *disklog.Entry) bool {
+	held := s.gates(e)
+	if !heldKind(e.Kind) && e.Kind != disklog.EntryRecovered {
+		return false
+	}
+	c := PoolChunk{e.Pool, e.Chunk}
+	v, ok := s.indexed[c]
+	if !ok {
+		if !held && heldKind(e.Kind) {
+			return false
+		}
+		ch, _ := s.ix.Chunk(e.Pool, e.Chunk)
+		v = ch.Whole
+	}
+	if !held {
+		v = min(v, max(e.Version, 1)-1)
+	}
+	if s.indexed == nil {
+		s.indexed = map[PoolChunk]uint64{}
+	}
+	s.indexed[c] = v
+	return held
+}
+
+// unindexed is the held items its without those of versions the index replay started from already
+// maps. Replay may find only some of such a version's records, when the store had logged part of it
+// again and the replay point lies between: alone they look like a write a crash tore, and whole,
+// mapped again, they would cover the newer versions whose records lie before the replay point.
+func (s *Store) unindexed(its []item) []item {
+	return slices.DeleteFunc(its, func(it item) bool {
+		return it.entry.Version <= s.indexed[PoolChunk{it.entry.Pool, it.entry.Chunk}]
+	})
+}
+
+// unindexedBy is unindexed for decision marker d's PG, whose notes go: d settles all replay holds of it, so what the
+// index then maps is what it maps when replay next holds an entry.
+func (s *Store) unindexedBy(d *disklog.Entry, its []item) []item {
+	its = s.unindexed(its)
+	maps.DeleteFunc(s.indexed, func(c PoolChunk, _ uint64) bool {
+		return c.Pool == d.Pool && core.PGIndexOf(c.Chunk.Hash(), uint32(d.Length)) == d.Owner
+	})
+	return its
+}
+
 func heldKind(k disklog.EntryKind) bool {
 	return k == disklog.EntryWrite || k == disklog.EntryPunch || k == disklog.EntrySlot || k == disklog.EntryWriter
+}
+
+// leaveUnmapped readies the index for the writes replay ends holding: a recovered entry made their chunk whole at
+// versions still among them, and a checkpoint of that before the next decision would have a later replay leave them
+// out. A chunk whole below all it holds is so in truth, by a recovery replay applied with its blocks, say.
+func (s *Store) leaveUnmapped() {
+	s.held = s.unindexed(s.held)
+	for k := range s.held {
+		e := &s.held[k].entry
+		if ch, ok := s.ix.Chunk(e.Pool, e.Chunk); ok && ch.Whole >= e.Version {
+			ch.Whole = s.indexed[PoolChunk{e.Pool, e.Chunk}]
+			s.ix.putChunk(e.Pool, e.Chunk, ch)
+		}
+	}
 }

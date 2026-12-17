@@ -362,10 +362,11 @@ type Store struct {
 	sentHead   int
 	// persists is the ops persisting missing lists, until their records are durable or failed.
 	persists []int32
-	// held is the replayed writes and punches, in log order, of an interval at or past their PG's
-	// newest decision the disk persisted, which no later marker has settled yet; doubt, the chunk
-	// writes replay dropped as a torn tail that may have been acknowledged (disklog's Doubted).
+	// held is the replayed writes and punches, in log order, of an interval at or past their PG's newest decision the
+	// disk persisted, which no later marker has settled yet; indexed, by chunk, the version the index maps up to (readEntry);
+	// doubt, the chunk writes replay dropped as a torn tail that may have been acknowledged (disklog's Doubted).
 	held, doubt []item
+	indexed     map[PoolChunk]uint64
 	lost        lostRecord
 	// issued is every disk read, write and flush not yet done, in the order the store issued them, with when.
 	issued    []issuedIO
@@ -500,7 +501,7 @@ func (s *Store) logIO() core.IOID {
 
 func (s *Store) recover(ctx *core.Context, diskBlocks uint64, mode disklog.Mode) error {
 	s.closeIndex()
-	s.log, s.mode, s.replayLSN, s.held = nil, mode, 0, s.held[:0]
+	s.log, s.mode, s.replayLSN, s.held, s.indexed = nil, mode, 0, s.held[:0], nil
 	s.loading, s.pieceOf = map[disklog.BlobRef]*loadingRun{}, map[disklog.BlobRef]disklog.BlobRef{}
 	rec, err := disklog.Recover(ctx, s.cfg.Log, diskBlocks, mode, s.logIO(), &s.lout)
 	if err != nil {
@@ -1840,15 +1841,14 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 	}
 }
 
-// replay applies a replayed record's entries in order, holding back each write and punch of an
-// interval at or past its PG's newest persisted decision: that decision's peering, or a later
-// one, may drop it, and only the next marker says which. A decision marker settles the held
-// versions of its PG, and a drop drops those of its chunk.
+// replay applies a replayed record's entries in order, holding back each write and punch of an interval at or past its
+// PG's newest persisted decision: that decision's peering, or a later one, may drop it, and only the next marker says
+// which. A decision marker settles the held versions of its PG, and a drop drops those of its chunk.
 func (s *Store) replay(ev *disklog.Event) error {
 	s.noteLost(ev)
 	for i := range ev.Entries {
 		e := &ev.Entries[i]
-		if s.gates(e) {
+		if s.readEntry(e) {
 			if e.Kind == disklog.EntryWriter {
 				s.ix.trim(e, s.ix.watermark(e.Pool, e.Chunk, uint32(e.Length), e.Session, e.Incarnation))
 			}
@@ -1878,8 +1878,7 @@ func (s *Store) replay(ev *disklog.Event) error {
 	return nil
 }
 
-// settleHeld settles the held versions of decision marker d's PG as Settle does, by the version its list or image entry
-// names for the chunk, and by the newest held otherwise: those kept are mapped, the others dropped.
+// settleHeld settles decision marker d's PG's held versions as Settle does, by the version its list or image entry names for the chunk, else by the newest held whole: those kept are mapped, the others dropped.
 func (s *Store) settleHeld(d *disklog.Entry) {
 	pgs := uint32(d.Length)
 	var pg []item
@@ -1890,6 +1889,7 @@ func (s *Store) settleHeld(d *disklog.Entry) {
 		pg = append(pg, it)
 		return true
 	})
+	pg = s.unindexedBy(d, pg)
 	slices.SortStableFunc(pg, func(a, b item) int { return compareChunk(a.entry.Chunk, b.entry.Chunk) })
 	for len(pg) > 0 {
 		c := pg[0].entry.Chunk
@@ -1927,9 +1927,9 @@ func (s *Store) settleHeld(d *disklog.Entry) {
 	}
 }
 
-// gateHeld hands the versions replay still holds to the store as gated writes and punches,
-// whose records are durable and whose clients are gone, for the next decision to settle, as durable at now.
+// gateHeld hands the versions replay still holds to the store as gated writes and punches, durable at now and their clients gone, for the next decision to settle.
 func (s *Store) gateHeld(now core.Tick) {
+	s.leaveUnmapped()
 	for k := range s.held {
 		it := &s.held[k]
 		it.at = now
@@ -1956,7 +1956,7 @@ func (s *Store) gateHeld(now core.Tick) {
 			o.torn = false
 		}
 	}
-	s.held = s.held[:0]
+	s.held, s.indexed = s.held[:0], nil
 }
 
 func (s *Store) recoveryFailed(ctx *core.Context, err error) {

@@ -54,6 +54,7 @@ internal/disklog TestQuarantinedSegmentsAreNeverReused 500
 internal/disklog TestSlotRoundsKeepTheTraceRules 300
 internal/disklog TestRandomCrashesOverChunkSlotsOpen 300
 internal/chunkstore TestReplayPastPendingWrites 2000
+internal/chunkstore TestRestartsKeepTheHeldWritesOfPGsDecidedApart 400
 internal/chunkstore TestP7SplitsAPoolWithWritesInFlight 400
 internal/lsm TestMetamorphic 1000
 internal/chunkstore TestMetamorphic 1000

@@ -431,7 +431,7 @@ func (x *Index) recoveryDropped(pool core.PoolID, c core.ChunkID, version uint64
 		ch.Whole = 0
 	}
 	if ch.Version == version {
-		ch.Version = 0
+		ch.Version, ch.Whole = 0, 0
 	}
 	x.putChunk(pool, c, ch)
 }

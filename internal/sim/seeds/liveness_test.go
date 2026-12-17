@@ -31,6 +31,7 @@ var noCalls = map[string]string{
 	"TestUpgradeTakesTheNextNodeOnlyWhenHealthy":          "synchronous calls to a fake cluster",
 	"TestADriveThatKeepsFlickeringEndsOutAndLosesNoWrite": "writes and reads each awaited at the run's end, which fails it without an answer",
 	"TestOverwritesOnASmallDiskKeepTheCleanersInvariants": "one store fed writes, each reply awaited by settleReply, which fails the run without one",
+	"TestRestartsKeepTheHeldWritesOfPGsDecidedApart":      "one store fed writes, run until none is left to finish",
 }
 
 // owed are the seeded runs that send calls and do not check them yet; each is owed by the unticked

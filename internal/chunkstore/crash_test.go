@@ -98,7 +98,12 @@ func (m *storeModel) Apply(r writtenRecord) {
 				}
 			}
 			ch := m.chunks[e.Chunk]
+			mapped := min(ch.Whole, max(e.Version, 1)-1)
 			ch.Version, ch.Whole, ch.Recovered = e.Version, e.Version, e.Version
+			// Whole at its version only once the recovery and the writes under it are mapped.
+			if slices.ContainsFunc(m.held, func(h heldEntry) bool { return h.entry.Chunk == e.Chunk && h.entry.Version <= e.Version }) {
+				ch.Whole = mapped
+			}
 			if ch.ListedIn <= e.Interval {
 				ch.Listed, ch.ListedIn = 0, 0
 			}
@@ -183,7 +188,7 @@ func (m *storeModel) settleHeld(d disklog.Entry) {
 					ch.Whole = 0
 				}
 				if ch.Version == h.entry.Version {
-					ch.Version = 0
+					ch.Version, ch.Whole = 0, 0
 				}
 				m.chunks[c] = ch
 			}
