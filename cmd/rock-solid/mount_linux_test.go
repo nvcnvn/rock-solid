@@ -70,7 +70,7 @@ func TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel(t *testing.T) {
 			}
 		}
 	})
-	if !within(60*time.Second, func() bool {
+	if !settles(pc, func() bool {
 		return onCtl(t, pc, func(_ *core.Context, c *meta.Control) bool { return hosts(c, 2, 1, 1) })
 	}) {
 		t.Fatalf("the node never hosted the first data group's voter; the node said:\n%s", out.String())

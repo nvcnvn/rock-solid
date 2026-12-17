@@ -230,13 +230,7 @@ func TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill(t *testing.T
 		}
 		return b.String()
 	}
-	if !within(60*time.Second, func() bool {
-		return onCtl(t, pc, func(_ *core.Context, c *meta.Control) bool {
-			return c != nil && len(upDisks(c, 2)) == 1 && len(upDisks(c, 3)) == 1 && len(upDisks(c, 4)) == 1
-		})
-	}) {
-		t.Fatalf("the storage nodes' disks never came up:\n%s", said())
-	}
+	disksUp(t, []*ctl{pc}, map[uint32]int{2: 1, 3: 1, 4: 1}, said)
 	if code, out := admin(pc, "pool", "1", "-replicas", "3", "-min-live", "2", "-failure-domain", "disk", "-pg-count", "8"); code != 0 {
 		t.Fatalf("the pool command exited %d: %s", code, out)
 	}
@@ -245,7 +239,7 @@ func TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill(t *testing.T
 		"-peers", peers(0), "-timeout", "90s", "-pool", "1", "-size", "1073741824"}, &vout, &vout); code != 0 || !strings.Contains(vout.String(), "volume 1 created") {
 		t.Fatalf("the create exited %d: %s\n%s", code, vout.String(), said())
 	}
-	if !within(90*time.Second, func() bool { return mounted(mnts[2]) && mounted(mnts[5]) }) {
+	if !settles(pc, func() bool { return mounted(mnts[2]) && mounted(mnts[5]) }) {
 		t.Fatalf("the nodes never mounted both of %v:\n%s", mnts, said())
 	}
 

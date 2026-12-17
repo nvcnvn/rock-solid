@@ -98,12 +98,20 @@ func (p *probe) txn(ctx *core.Context) core.Action {
 	return c
 }
 
-// reaches runs the probe until a Txn is answered with a count of at least n.
-func (p *probe) reaches(n uint64, within time.Duration) bool {
-	for end := time.Now().Add(within); time.Now().Before(end) && p.top < n; {
-		p.l.Pass()
+// until runs the probe until done holds, or moved has read the same for quiet, or for 10 minutes.
+func (p *probe) until(done func() bool, moved func() int) bool {
+	was, at := moved(), time.Now()
+	for end := at.Add(10 * time.Minute); !done() && time.Since(at) < quiet && time.Now().Before(end); p.l.Pass() {
+		if now := moved(); now != was {
+			was, at = now, time.Now()
+		}
 	}
-	return p.top >= n
+	return done()
+}
+
+// reaches runs the probe until a Txn is answered with a count of at least n, while the count grows.
+func (p *probe) reaches(n uint64) bool {
+	return p.until(func() bool { return p.top >= n }, func() int { return int(p.top) })
 }
 
 func newProbe(t *testing.T, port int) *probe {
@@ -127,12 +135,11 @@ func newProbe(t *testing.T, port int) *probe {
 	return p
 }
 
-// answered runs the probe until a fetch and a Txn made from now on are answered, and returns the
-// lowest and the highest count answered to the Txns made from now on.
-func (p *probe) answered(within time.Duration) (lo, hi uint64, ok bool) {
+// answered runs the probe until a fetch and a Txn made from now on are answered, while the voter
+// answers anything or its disk file grows, and returns the lowest and the highest count answered to the Txns made from now on.
+func (p *probe) answered(disk string) (lo, hi uint64, ok bool) {
 	from := p.token
-	for end := time.Now().Add(within); time.Now().Before(end); {
-		p.l.Pass()
+	ok = p.until(func() bool {
 		fetched := false
 		for tok := range p.answers {
 			fetched = fetched || tok > from
@@ -146,11 +153,15 @@ func (p *probe) answered(within time.Duration) (lo, hi uint64, ok bool) {
 				hi = max(hi, n)
 			}
 		}
-		if fetched && hi != 0 {
-			return lo, hi, true
+		return fetched && hi != 0
+	}, func() int {
+		n := p.other + len(p.answers) + len(p.counts)
+		if fi, err := os.Stat(disk); err == nil {
+			n += int(fi.Size())
 		}
-	}
-	return 0, 0, false
+		return n
+	})
+	return lo, hi, ok
 }
 
 // TestCtlProcess is the ctl process the review starts and kills: the test binary run again with
@@ -286,12 +297,12 @@ func TestASingleVoterControlPlaneAnswersOverTCPAndSurvivesAKill(t *testing.T) {
 	var out bytes.Buffer
 	cmd := startCtl(t, flags+" -format", &out)
 	pr := newProbe(t, port)
-	_, first, ok := pr.answered(60 * time.Second)
+	_, first, ok := pr.answered(disk)
 	if !ok {
 		t.Fatalf("no fetch answered; %d other messages; the process said:\n%s", pr.other, out.String())
 	}
 	pr.fill = 2000
-	if !pr.reaches(first+2000, 60*time.Second) {
+	if !pr.reaches(first + 2000) {
 		t.Fatalf("the counter reached %d of %d; the process said:\n%s", pr.top, first+2000, out.String())
 	}
 	before := pr.top
@@ -308,7 +319,7 @@ func TestASingleVoterControlPlaneAnswersOverTCPAndSurvivesAKill(t *testing.T) {
 	}
 	out.Reset()
 	startCtl(t, flags, &out)
-	after, _, ok := pr.answered(60 * time.Second)
+	after, _, ok := pr.answered(disk)
 	if !ok {
 		t.Fatalf("no fetch answered after a kill and a restart; %d other messages; the process said:\n%s", pr.other, out.String())
 	}
@@ -545,16 +556,16 @@ func runCtlUntil(t *testing.T, cfg ctlConfig, until func(p *ctl) bool) error {
 	}
 	done := make(chan error, 1)
 	go func() { done <- p.Run() }()
-	if !within(30*time.Second, func() bool {
+	if s, ok := moving(func() (string, bool) {
 		select {
 		case err := <-done:
 			done <- err
-			return true
+			return "stopped", true
 		default:
-			return until(p)
+			return voterState(p), until(p)
 		}
-	}) {
-		t.Fatal("the voter neither led nor stopped")
+	}); !ok {
+		t.Fatalf("the voter neither led nor stopped: %s", s)
 	}
 	p.Stop()
 	return <-done

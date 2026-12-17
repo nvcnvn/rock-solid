@@ -41,7 +41,7 @@ func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 	var out output
 	cmd := startNode(t, args, &out)
 	hosted := func(p *ctl) bool {
-		return within(60*time.Second, func() bool {
+		return settles(p, func() bool {
 			return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool { return hosts(c, 2, 1, 1) })
 		})
 	}
@@ -99,7 +99,7 @@ func TestVolumesCreatedOverTCPAreKeptAcrossARestart(t *testing.T) {
 	if !hosted(pc) {
 		t.Fatalf("after the restart the node never hosted the first data group's voter; the node said:\n%s", again.String())
 	}
-	if n := onCtl(t, pc, func(_ *core.Context, c *meta.Control) int { return len(c.ShardMap().Groups) }); n != 2 {
+	if n := onLeader(t, pc, func(_ *core.Context, c *meta.Control) int { return len(c.ShardMap().Groups) }); n != 2 {
 		t.Fatalf("after the restart the map has %d groups", n)
 	}
 	var shown bytes.Buffer

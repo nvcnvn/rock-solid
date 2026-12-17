@@ -121,7 +121,7 @@ func TestFactsAnsweredByEachLoop(t *testing.T) {
 		Class: "ssd", Flags: []ops.Flag{{Name: "node", Value: "2"}}})
 	calls := countFills(&p.facts)
 	var f ops.Facts
-	if !within(60*time.Second, func() bool {
+	if !settles(c, func() bool {
 		f = getFacts(t, &p.facts)
 		return len(f.Disks) == 2 && f.Disks[0].State == "open" && f.Disks[1].State == "open" && len(f.Replicas) == 1 && f.Replicas[0].Leader == f.Replicas[0].ID
 	}) {
@@ -309,7 +309,7 @@ func TestFactsWithoutControlPlane(t *testing.T) {
 		device(t, a, false)
 		p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 1)), Devices: []string{a}, Class: "ssd"})
 		var f ops.Facts
-		if !within(60*time.Second, func() bool {
+		if !settles(c, func() bool {
 			f = getFacts(t, &p.facts)
 			return len(f.Disks) == 1 && f.Disks[0].State == "open" && len(f.Replicas) == 1
 		}) {

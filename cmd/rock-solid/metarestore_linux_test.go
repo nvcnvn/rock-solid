@@ -57,7 +57,7 @@ func newRestoreRun(t *testing.T) *restoreRun {
 	r.dev = filepath.Join(r.dir, "restore-dev")
 	device(t, r.dev, false)
 	r.node = startNode(t, r.nodeArgs()+" -mount 1:"+r.mnt, r.out)
-	if !within(60*time.Second, func() bool {
+	if !settles(r.pc, func() bool {
 		return onCtl(t, r.pc, func(_ *core.Context, c *meta.Control) bool { return hosts(c, 2, 1, 1) })
 	}) {
 		t.Fatalf("the node never hosted the first data group's voter; it said:\n%s", r.out.String())

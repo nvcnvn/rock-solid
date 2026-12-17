@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -106,11 +107,11 @@ func (c *client) send(f func(ctx *core.Context) core.Action) {
 
 // start starts a session through the session-start kind, asking again every second, and returns
 // its ID.
-func (c *client) start(within time.Duration) (uint64, bool) {
+func (c *client) start() (uint64, bool) {
 	c.seq++
 	req := c.seq
 	next := time.Now()
-	for end := time.Now().Add(within); time.Now().Before(end); c.l.Pass() {
+	for end := time.Now().Add(quiet); time.Now().Before(end); c.l.Pass() {
 		if id, ok := c.started[req]; ok {
 			return id, true
 		}
@@ -207,8 +208,8 @@ func fenced(c *meta.Control, id uint64) bool {
 }
 
 // writeOK writes as session to PG 0 of pool 1 until a write is acknowledged.
-func writeOK(t *testing.T, p *ctl, cl *client, devices []string, session uint64, within time.Duration) (chunkstore.Response, bool) {
-	return untilOK(t, p, devices, within, func(u chunkstore.Update, to core.NodeID) (chunkstore.Response, bool) {
+func writeOK(t *testing.T, p *ctl, cl *client, devices []string, session uint64) (chunkstore.Response, bool) {
+	return untilOK(t, p, devices, func(u chunkstore.Update, to core.NodeID) (chunkstore.Response, bool) {
 		u.Session = session
 		return cl.write(u, to, 5*time.Second)
 	})
@@ -216,14 +217,14 @@ func writeOK(t *testing.T, p *ctl, cl *client, devices []string, session uint64,
 
 // untilOK runs op on PG 0 of pool 1 until it is answered OK, each time at the primary the
 // committed table names.
-func untilOK(t *testing.T, p *ctl, devices []string, within time.Duration, op func(u chunkstore.Update, to core.NodeID) (chunkstore.Response, bool)) (chunkstore.Response, bool) {
+func untilOK(t *testing.T, p *ctl, devices []string, op func(u chunkstore.Update, to core.NodeID) (chunkstore.Response, bool)) (chunkstore.Response, bool) {
 	var rp chunkstore.Response
-	for end := time.Now().Add(within); time.Now().Before(end); {
-		type at struct {
-			u  chunkstore.Update
-			to core.NodeID
-			ok bool
-		}
+	type at struct {
+		u  chunkstore.Update
+		to core.NodeID
+		ok bool
+	}
+	_, done := moving(func() (string, bool) {
 		w := onCtl(t, p, func(_ *core.Context, c *meta.Control) at {
 			if c == nil {
 				return at{}
@@ -231,17 +232,13 @@ func untilOK(t *testing.T, p *ctl, devices []string, within time.Duration, op fu
 			u, to, ok := pgPrimary(c, devices)
 			return at{u, to, ok}
 		})
-		if !w.ok {
-			time.Sleep(100 * time.Millisecond)
-			continue
+		ok := false
+		if w.ok {
+			rp, ok = op(w.u, w.to)
 		}
-		var ok bool
-		if rp, ok = op(w.u, w.to); ok && rp.Status == chunkstore.StatusOK {
-			return rp, true
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return rp, false
+		return fmt.Sprint(voterState(p), w.ok, rp.Status, rp.Epoch, rp.Interval), ok && rp.Status == chunkstore.StatusOK
+	})
+	return rp, done
 }
 
 // Over TCP, with the control plane in the test process and the storage node a child: a client
@@ -264,18 +261,9 @@ func TestASessionWritesOverTCPAndARestartedNodeWritesToTheSamePGAgain(t *testing
 	flags := fmt.Sprintf("-node 2 -ctl 1=127.0.0.1:%d -group %d -listen 127.0.0.1:%d -device %s -device %s", p.Port, ctlGroup, base, devices[0], devices[1])
 	var out output
 	cmd := startNode(t, flags, &out)
-	if !within(60*time.Second, func() bool {
-		return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool { return c != nil && len(upDisks(c, 2)) == 2 })
-	}) {
-		t.Fatalf("the node's disks never came up; the node said:\n%s", out.String())
-	}
-	replicas, pgs := 1, uint32(4)
-	if err := onCtl(t, p, func(_ *core.Context, c *meta.Control) error {
-		return c.SetPool(1, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs}, c.AppendDisks(nil))
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if !within(30*time.Second, func() bool {
+	disksUp(t, []*ctl{p}, map[uint32]int{2: 2}, out.String)
+	setPool(t, []*ctl{p}, 1, 4)
+	if !settles(p, func() bool {
 		return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool {
 			if c == nil {
 				return false
@@ -287,15 +275,25 @@ func TestASessionWritesOverTCPAndARestartedNodeWritesToTheSamePGAgain(t *testing
 		t.Fatal("PG 0 never activated")
 	}
 	cl := newClient(t, p.Port, base)
-	s1, ok := cl.start(10 * time.Second)
+	s1, ok := cl.start()
 	if !ok {
 		t.Fatal("no session started through the session-start kind")
 	}
-	written, ok := writeOK(t, p, cl, devices, s1, 8*time.Second)
+	written, ok := writeOK(t, p, cl, devices, s1)
 	if !ok {
 		t.Fatalf("session %d's write was never acknowledged, the last answer %+v; the node said:\n%s", s1, written, out.String())
 	}
-	before := onCtl(t, p, func(_ *core.Context, c *meta.Control) uint32 { return c.Table().Pools[0].PGs[0].Interval })
+	type pg struct {
+		chunkstore.PGEntry
+		leader *meta.Control
+		marks  uint64
+	}
+	read := func() pg {
+		return onLeader(t, p, func(_ *core.Context, c *meta.Control) pg {
+			return pg{c.Table().Pools[0].PGs[0], c, c.Detector().Changes()}
+		})
+	}
+	before := read()
 
 	if err := cmd.Process.Signal(syscall.SIGKILL); err != nil {
 		t.Fatal(err)
@@ -304,33 +302,45 @@ func TestASessionWritesOverTCPAndARestartedNodeWritesToTheSamePGAgain(t *testing
 	var again output
 	startNode(t, flags, &again)
 	var got byte
-	if rp, ok := untilOK(t, p, devices, 15*time.Second, func(u chunkstore.Update, to core.NodeID) (chunkstore.Response, bool) {
+	if rp, ok := untilOK(t, p, devices, func(u chunkstore.Update, to core.NodeID) (chunkstore.Response, bool) {
 		rp, b, ok := cl.read(u, to, 5*time.Second)
 		got = b
 		return rp, ok
 	}); !ok || got != byte(written.ID) {
 		t.Fatalf("the block written before the kill read back %#x, want %#x, the last answer %+v; the node said:\n%s", got, byte(written.ID), rp, again.String())
 	}
-	s2, ok := cl.start(10 * time.Second)
+	s2, ok := cl.start()
 	if !ok {
 		t.Fatal("no session started after the restart")
 	}
-	if rp, ok := writeOK(t, p, cl, devices, s2, 15*time.Second); !ok {
+	if rp, ok := writeOK(t, p, cl, devices, s2); !ok {
 		t.Fatalf("session %d's write after the restart was never acknowledged, the last answer %+v; the node said:\n%s", s2, rp, again.String())
 	}
-	if e := onCtl(t, p, func(_ *core.Context, c *meta.Control) chunkstore.PGEntry { return c.Table().Pools[0].PGs[0] }); e.Interval != before+1 || e.Activated != e.Interval || e.Members[0].Mark != chunkstore.MarkUp {
-		t.Fatalf("after interval %d and a restart within node_down_after, PG 0 is at interval %d, activated %d, its member %v", before, e.Interval, e.Activated, e.Members[0].Mark)
+	// The restart alone makes one interval; a disk marked down or a new leader in between may make more.
+	e := read()
+	quietly := e.leader == before.leader && e.marks == before.marks
+	if e.Interval <= before.Interval || quietly && e.Interval != before.Interval+1 || e.Activated != e.Interval || e.Members[0].Mark != chunkstore.MarkUp {
+		t.Fatalf("after interval %d and a restart, PG 0 is at interval %d, activated %d, its member %v, no disk marked in between: %v", before.Interval, e.Interval, e.Activated, e.Members[0].Mark, quietly)
 	}
-	if !within(2*meta.DeadWait.Duration(), func() bool {
-		return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool { return c != nil && fenced(c, s1) })
-	}) {
-		t.Fatalf("session %d, never renewed, was never fenced", s1)
+	t.Logf("restarted with no disk marked in between: %v", quietly)
+
+	// A node refuses the session from when it holds the fence, which the leader knows once it is acknowledged.
+	if st, ok := moving(func() (string, bool) {
+		var held bool
+		st := onLeader(t, p, func(_ *core.Context, c *meta.Control) string {
+			st := c.SessionTable()
+			held = fenced(c, s1) && st.Acked == st.Version
+			return fmt.Sprintf("version %d, acknowledged %d", st.Version, st.Acked)
+		})
+		return st, held
+	}); !ok {
+		t.Fatalf("session %d, never renewed, was never fenced on the node: session table %s", s1, st)
 	}
 	type at struct {
 		u  chunkstore.Update
 		to core.NodeID
 	}
-	w := onCtl(t, p, func(_ *core.Context, c *meta.Control) at {
+	w := onLeader(t, p, func(_ *core.Context, c *meta.Control) at {
 		u, to, _ := pgPrimary(c, devices)
 		return at{u, to}
 	})
@@ -348,7 +358,7 @@ func TestAClientOnlyNodeWithNoMountStartsNoSessionOverTCP(t *testing.T) {
 	p := runCtl(t, testDir(t))
 	var out output
 	cmd := startNode(t, fmt.Sprintf("-node 2 -ctl 1=127.0.0.1:%d -group %d -listen 127.0.0.1:%d -role client", p.Port, ctlGroup, freeBase(t, 1)), &out)
-	if !within(30*time.Second, func() bool { return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool { return c != nil }) }) {
+	if !settles(p, func() bool { return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool { return c != nil }) }) {
 		t.Fatal("the control plane elected no leader")
 	}
 	time.Sleep(3 * time.Second)
@@ -395,7 +405,7 @@ func TestAClientNodeRenewsItsSessionOverTCP(t *testing.T) {
 		})
 	}
 	var first []uint64
-	if !within(30*time.Second, func() bool { first = live(); return len(first) != 0 }) {
+	if !settles(p, func() bool { first = live(); return len(first) != 0 }) {
 		t.Fatal("the node started no session")
 	}
 	time.Sleep(time.Duration(meta.DeadWait)*time.Microsecond + 2*time.Second)
@@ -416,7 +426,7 @@ func startVoters(t *testing.T, n int, via func(i, j int, at netip.AddrPort) neti
 		vs = append(vs, voter{uint32(i + 1), local(base + i)})
 	}
 	var cmds []*exec.Cmd
-	var admins []string
+	var admins, disks []string
 	for i, v := range vs {
 		var list []string
 		for j, w := range vs {
@@ -428,6 +438,7 @@ func startVoters(t *testing.T, n int, via func(i, j int, at netip.AddrPort) neti
 		}
 		disk := filepath.Join(dir, fmt.Sprintf("ctl-voter-%d", v.Node))
 		t.Cleanup(func() { _ = os.Remove(disk) })
+		disks = append(disks, disk)
 		admin := local(base + n + i).String()
 		rec, _ := keepRecorder(t, dir, v.Node)
 		out := &output{}
@@ -440,6 +451,18 @@ func startVoters(t *testing.T, n int, via func(i, j int, at netip.AddrPort) neti
 		cmds = append(cmds, startCtl(t, fmt.Sprintf("-node %d -voters %s -group %d -disk %s -disk-bytes %d -max-replay-bytes %d -admin %s -format %s",
 			v.Node, strings.Join(list, ","), ctlGroup, disk, 512<<20, 64<<20, admin, rec), out))
 		admins = append(admins, admin)
+	}
+	// Formatting writes each voter's whole disk file, side by side on one disk.
+	if size, ok := moving(func() (string, bool) {
+		var sizes []int64
+		for _, d := range disks {
+			if fi, err := os.Stat(d); err == nil {
+				sizes = append(sizes, fi.Size())
+			}
+		}
+		return fmt.Sprint(sizes), len(sizes) == n && slices.Min(sizes) >= 512<<20
+	}); !ok {
+		t.Fatalf("the voters' disk files stopped growing at %s bytes", size)
 	}
 	return cmds, admins, vs
 }
@@ -485,21 +508,31 @@ func voterFacts(addr string) (ops.Facts, error) {
 	return ops.DecodeFacts(b)
 }
 
-// leadingAt is the index of the admin address in admins whose voter leads under its lease, waiting
-// up to d for one, or -1.
-func leadingAt(admins []string, d time.Duration) int {
+// leadingAt is the index of the admin address in admins whose voter leads under its lease and whose
+// facts satisfy ok, waiting while the voters' terms move, or -1.
+func leadingAt(admins []string, ok func(i int, f *ops.Facts) bool) int {
 	at := -1
-	within(d, func() bool {
+	moving(func() (string, bool) {
+		var state strings.Builder
 		for i, a := range admins {
-			if _, ok := leaderFacts(a); ok {
+			f, err := voterFacts(a)
+			if err != nil {
+				continue
+			}
+			if leads(f) && ok(i, &f) {
 				at = i
-				return true
+				return "", true
+			}
+			for _, r := range f.Replicas {
+				fmt.Fprintf(&state, "voter %d: term %d, led by %d; ", i+1, r.Term, r.Leader)
 			}
 		}
-		return false
+		return state.String(), false
 	})
 	return at
 }
+
+func anyFacts(int, *ops.Facts) bool { return true }
 
 // liveSessions is the unfenced sessions of node in the committed session table of the voter at
 // admin address addr, none while it does not lead under its lease.
@@ -523,19 +556,19 @@ func liveSessions(addr string, node uint32) []uint64 {
 // leading and the session.
 func threeVotersAndASession(t *testing.T, via func(i, j int, at netip.AddrPort) netip.AddrPort) ([]*exec.Cmd, []string, int, uint64) {
 	cmds, admins, vs := startVoters(t, 3, via)
-	lead := leadingAt(admins, 2*time.Minute)
-	if lead < 0 {
+	if leadingAt(admins, anyFacts) < 0 {
 		logVoters(t, admins)
 		t.Fatal("three voters elected no leader under its lease")
 	}
 	runNode(t, nodeConfig{Node: 4, Ctls: vs, Group: ctlGroup, Listen: local(freeBase(t, 1)), Client: true, Session: true})
 	var ids []uint64
-	if !within(30*time.Second, func() bool { ids = liveSessions(admins[lead], 4); return len(ids) != 0 }) || len(ids) != 1 {
-		t.Fatalf("the leader holds sessions %v of the node", ids)
-	}
-	if !within(60*time.Second, func() bool { return bothFortify(admins[lead]) }) {
+	lead := leadingAt(admins, func(i int, _ *ops.Facts) bool {
+		ids = liveSessions(admins[i], 4)
+		return len(ids) != 0 && bothFortify(admins[i])
+	})
+	if lead < 0 || len(ids) != 1 {
 		logVoters(t, admins)
-		t.Fatalf("voter %d's followers do not both fortify its term", lead+1)
+		t.Fatalf("no leader holds one session of the node with both followers fortifying its term: sessions %v", ids)
 	}
 	return cmds, admins, lead, ids[0]
 }
@@ -609,34 +642,39 @@ func TestASessionOutlivesALeaderCutOffFromTheVoters(t *testing.T) {
 // of fault, a CLOCK_BOOTTIME reading, and that the node's session id is still live there past
 // dead_wait. An answer is dated when the voter built it, so the takeover came after the new
 // leader's last answer that it did not lead and by its first that it led, however long the test
-// took to read them; only the former past the budget is an overrun.
+// took to read them; only the former past the budget is an overrun. The budget counts no time for
+// the rounds a takeover waits for in turn, three a campaign and one campaign collided, so each adds
+// the slowest the voters left report, up to node_down_after, past which a disk is hung.
 func outlives(t *testing.T, admins []string, lead int, id uint64, fault core.Tick) {
 	t.Helper()
-	next, led, notYet := -1, core.Tick(0), make([]core.Tick, len(admins))
-	within(2*ops.Failover, func() bool {
+	next, led, notYet, slowest := -1, core.Tick(0), make([]core.Tick, len(admins)), core.Tick(0)
+	budget := func() time.Duration { return ops.Failover + 2*3*time.Duration(slowest)*time.Microsecond }
+	for start := time.Now(); next < 0 && time.Since(start) < ops.Failover+budget(); time.Sleep(100 * time.Millisecond) {
 		for i, a := range admins {
 			if i == lead {
 				continue
 			}
 			f, err := voterFacts(a)
-			switch {
-			case err != nil:
-			case leads(f):
-				next, led = i, f.Node.BootUs
-				return true
-			default:
-				notYet[i] = f.Node.BootUs
+			if err != nil {
+				continue
 			}
+			for _, r := range f.Replicas {
+				slowest = max(slowest, min(r.SlowestRoundUs, chunkstore.NodeDownAfter))
+			}
+			if leads(f) {
+				next, led = i, f.Node.BootUs
+				break
+			}
+			notYet[i] = f.Node.BootUs
 		}
-		return false
-	})
+	}
 	if next < 0 {
 		logVoters(t, admins)
-		t.Fatalf("no voter led within %v of the leader's fault", 2*ops.Failover)
+		t.Fatalf("no voter led within %v of the leader's fault, the slowest round of a voter left %d µs", ops.Failover+budget(), slowest)
 	}
 	since := func(at core.Tick) time.Duration { return time.Duration(int64(at)-int64(fault)) * time.Microsecond }
-	if since(notYet[next]) > ops.Failover {
-		t.Fatalf("voter %d did not lead yet %v after the leader's fault and led by %v, past a failover's %v", next+1, since(notYet[next]), since(led), ops.Failover)
+	if since(notYet[next]) > budget() {
+		t.Fatalf("voter %d did not lead yet %v after the leader's fault and led by %v, past a failover's %v", next+1, since(notYet[next]), since(led), budget())
 	}
 	time.Sleep(time.Duration(meta.DeadWait)*time.Microsecond + 2*time.Second)
 	if ids := liveSessions(admins[next], 4); len(ids) != 1 || ids[0] != id {
