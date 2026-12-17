@@ -70,11 +70,16 @@ func (r *Recovery) classify(s uint32, img []byte) {
 }
 
 // checkFirst leaves a record header longer than a block to the follow pass, which runs once
-// NextSeq says whether it matters.
+// NextSeq says whether it matters. The sequence even half a header names is never given out again, as a
+// later round of that sequence could land the other half; nothing checks it, so one past any real
+// sequence, which would wrap the next, is rot.
 func (r *Recovery) checkFirst(s uint32, img []byte) {
 	p, ok := r.candidate(img, 1, 0, true)
 	if !ok {
 		return
+	}
+	if p.seq < 1<<63 {
+		r.maxSeq = max(r.maxSeq, p.seq)
 	}
 	if p.headerBlocks > 1 {
 		r.follow = append(r.follow, followSeg{segment: s, seq: p.seq})

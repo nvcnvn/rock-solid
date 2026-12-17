@@ -2,7 +2,6 @@ package disklog_test
 
 import (
 	"bytes"
-	"encoding/binary"
 	"slices"
 	"testing"
 
@@ -119,7 +118,7 @@ func TestRandomCrashesOverChunkSlotsOpen(t *testing.T) {
 					h.checkpointRuns(nil, 0)
 				case r.Chance(1, 4) && h.log.Queued()+h.log.InFlight() < 6 && len(inUse) < 8:
 					v := r.Uint64()
-					h.submit(disklog.Hot, h.whole(uint32(r.Below(16)), v, stamped(data[v%4], v)))
+					h.submit(disklog.Hot, h.whole(uint32(r.Below(16)), v, data[v%4]))
 				case r.Chance(1, 3) && h.log.Queued()+h.log.InFlight() < 6:
 					h.submit(disklog.Stream(r.Below(2)), h.write(uint32(r.Below(16)), uint16(r.Range(1, 120)), r.Uint64()))
 				case r.Chance(1, 3) && len(inUse) > 0:
@@ -152,7 +151,7 @@ func TestRandomCrashesOverChunkSlotsOpen(t *testing.T) {
 			}
 			inUse := h.log.SlotsInUse(nil)
 			for lba, v := range acked {
-				if !slices.Contains(inUse, lba) || !bytes.Equal(h.read(lba, core.BlocksPerChunk), stamped(data[v%4], v)) {
+				if !slices.Contains(inUse, lba) || !bytes.Equal(h.read(lba, core.BlocksPerChunk), data[v%4]) {
 					t.Fatalf("seed %d cycle %d: the acknowledged slot at LBA %d is in use %v, or its data is gone", seed, cycle, lba, slices.Contains(inUse, lba))
 				}
 			}
@@ -162,15 +161,4 @@ func TestRandomCrashesOverChunkSlotsOpen(t *testing.T) {
 		t.Fatalf("seeds missed a case: %d segments opened over chunk data, %d crashes keeping a round in flight, %d dropping one", overData, kept, dropped)
 	}
 	t.Logf("%d segments opened over chunk data, %d crashes kept a round in flight, %d dropped one", overData, kept, dropped)
-}
-
-// stamped is data with version v in each of its last 64 blocks. Two chunks of the same data have the same
-// second header block, and a power cut that lands one's can complete the header an earlier cut halved, a
-// dropped round that recovery then takes for the log's (issue #245): this keeps that case out of the seeds.
-func stamped(data []byte, v uint64) []byte {
-	b := slices.Clone(data)
-	for i := range 64 {
-		binary.LittleEndian.PutUint64(b[len(b)-(i+1)*core.BlockSize:], v)
-	}
-	return b
 }
