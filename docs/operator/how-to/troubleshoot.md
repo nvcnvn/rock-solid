@@ -246,6 +246,20 @@ waited half that, the group's `status` line says so: `its leader's round has wai
 which it takes that disk for hung and steps down`, and past it `past its 2s threshold: it has taken that disk for hung
 and steps down`. `rock-solid facts` shows each replica's `round_us` and `hung_after_us`.
 
+### A voter cannot read the control record
+
+`status` lists `voter_cannot_read` and says which of three it is:
+
+- **Another build wrote it.** Run the build it names on that voter.
+- **Its copy is damaged.** A voter on the same build reads the record. Stop the voter, move its disk file
+  aside and [replace it](nodes.md#replace-a-control-plane-voter) as one whose disk is lost.
+- **No voter can read it.** The control plane does nothing until one can: no disk is marked down, and
+  mounts pause their writes. Start a voter on the newest build that ever ran here. If that one can't
+  either, collect a `rock-solid support-bundle` and [report it](https://github.com/nvcnvn/rock-solid/issues): a
+  metadata export doesn't hold this record, so a restore doesn't bring it back.
+
+The voter still votes and stores, so leave it running until you replace it.
+
 ### meta replace-voter keeps refusing
 
 `meta replace-voter` is refused while the group's configuration is changing and while a voter removed

@@ -54,7 +54,14 @@ func (v *view) items(st *Status) {
 		case g.Halted > 0:
 			id = "halted_replica"
 		}
-		st.Now = append(st.Now, item(id, groupName(g)+": "+g.Text, "rock-solid explain group "+groupArg(g)))
+		it := item(id, groupName(g)+": "+g.Text, "rock-solid explain group "+groupArg(g))
+		if id == "no_leader" && g.Control && v.unreadLead() != "" {
+			it.Action = "restart that voter, so one that reads the record wins the lead: one that keeps it runs a build from before voters handed it on"
+			if v.ctl == nil {
+				it.Action = noReader
+			}
+		}
+		st.Now = append(st.Now, it)
 	}
 	if len(v.in.Violations) > 0 {
 		st.Now = append(st.Now, item("safety_check_failed", fmt.Sprintf("the auditor found %s, first %s", count(len(v.in.Violations), "violation"), v.in.Violations[0].Check), ""))
@@ -63,8 +70,15 @@ func (v *view) items(st *Status) {
 		st.Now = append(st.Now, item("not_enough_read", "no control-plane voter answered and the nodes read hold fewer than half the newest table's disks", ""))
 	}
 	if v.ctl == nil && v.src.From != "none" {
-		st.Now = append(st.Now, item("no_control_plane_read", fmt.Sprintf("no control-plane voter answered: the cluster map is %s's table %d, without sessions or groups", NodeName(v.src.Node), v.src.Epoch), ""))
+		why, act := "no control-plane voter answered", ""
+		if v.ctlRead() {
+			why, act = "no control-plane voter that answered can read the control record", noReader
+		}
+		it := item("no_control_plane_read", fmt.Sprintf("%s: the cluster map is %s's table %d, without sessions or groups", why, NodeName(v.src.Node), v.src.Epoch), "")
+		it.Action = cmp.Or(act, it.Action)
+		st.Now = append(st.Now, it)
 	}
+	v.unreadVoters(st)
 	for _, n := range st.Nodes {
 		switch {
 		case n.Mark == "down":

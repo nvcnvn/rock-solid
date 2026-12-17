@@ -114,6 +114,9 @@ type NodeReport struct {
 	Fenced []uint32
 	// Deleted is, in a control-plane voter's report, the voters that told it their deletion is durable.
 	Deleted []uint32
+	// Unread is set in the report of a control-plane voter that could not read the control record in
+	// its applied state.
+	Unread bool
 }
 
 // SweptVolume is a deleting volume a disk of the node swept: the disk, by its ID in the placement

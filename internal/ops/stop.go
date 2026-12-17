@@ -9,7 +9,8 @@ import (
 const StopV1 = "rock-solid.io/safe-to-stop/v1"
 
 // Stop is whether a node may stop: no when it holds a chunk's last clean copy, when stopping it
-// leaves a metadata group, the control-plane group included, without a majority of up voters, or
+// leaves a metadata group, the control-plane group included, without a majority of up voters, when
+// it is a control-plane voter that can read the control record while another cannot, or
 // when a fact either needs was not read, each such reason given; Majority reports that one of
 // them is a group's majority, which maintenance -force never passes.
 type Stop struct {
@@ -32,7 +33,7 @@ func (st *Status) SafeToStop(node uint32) Stop {
 	case !slices.ContainsFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == node }):
 		no("%s is no node of the cluster: no node read names it", NodeName(node))
 	case st.Map.From == "table":
-		no("no control-plane voter was read, so the metadata groups' voters are unknown")
+		no("no control-plane voter was read that can read the control record, so the metadata groups' voters are unknown")
 	}
 	for _, p := range st.PGs {
 		if !slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Node == node && m.Mark == "up" }) {
@@ -46,6 +47,9 @@ func (st *Status) SafeToStop(node uint32) Stop {
 		}
 	}
 	for _, g := range st.Groups {
+		if g.unread && slices.Contains(g.reads, node) {
+			no("%s: %s can read the control record and another voter cannot; mend that voter first, as its voter_cannot_read line in status says", groupName(g), NodeName(node))
+		}
 		for _, half := range g.seats {
 			if !slices.ContainsFunc(half, func(x seat) bool { return x.node == node }) {
 				continue

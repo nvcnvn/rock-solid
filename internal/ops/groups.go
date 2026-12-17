@@ -39,6 +39,10 @@ type GroupStatus struct {
 	purgeBad, lost bool
 	// seats are the voters of each half of its configuration, one half unless joint, as a stop counts them.
 	seats [][]seat
+	// reads are the nodes of the control-plane voters read that can read the control record, and
+	// unread whether another cannot.
+	reads  []uint32
+	unread bool
 	// leaderless is whether a metadata group's voters read name no leader while a majority is up,
 	// and electing whether that alone keeps it from Healthy, within a failover's budget.
 	leaderless, electing bool
@@ -387,6 +391,11 @@ func (v *view) controlGroup() GroupStatus {
 			s.Voters = append(s.Voters, Voter{Node: f.Node.ID})
 		}
 		s.Up++
+		if cannotRead(f) {
+			s.unread = true
+		} else if f.Ctl != nil {
+			s.reads = append(s.reads, f.Node.ID)
+		}
 		if len(f.Replicas) > 0 {
 			r := f.Replicas[0]
 			s.Group = r.Group
@@ -394,7 +403,7 @@ func (v *view) controlGroup() GroupStatus {
 			if i := slices.IndexFunc(s.Voters, func(x Voter) bool { return x.Node == f.Node.ID }); i >= 0 {
 				s.Voters[i].ID = r.ID
 			}
-			if r.Leader == r.ID && r.Lease {
+			if r.Leader == r.ID && r.Lease && !cannotRead(f) {
 				s.Leader, lead = r.ID, &f.Replicas[0]
 			}
 			if r.HaltIndex != 0 {
@@ -478,12 +487,71 @@ func (v *view) controlGroup() GroupStatus {
 		if slow := v.slowVoter(); slow != "" {
 			s.Text += "; " + slow
 		}
+		s.Text += v.unreadLead()
 	default:
-		s.Health, s.Text = Degraded, "electing a leader"
+		s.Health, s.Text = Degraded, "electing a leader"+v.unreadLead()
 	}
 	s.Text += hangNear(lead)
 	s.VoterChanges = v.voterChanges(s.Group, lead)
 	return s
+}
+
+// noReader is what to do while no control-plane voter that answered can read the control record.
+const noReader = "get every control-plane voter to answer; if none reads the record, start one on the newest build that ever ran here; if that one cannot either, collect a support bundle and report it: a metadata export does not hold this record"
+
+// cannotRead reports whether f is of a control-plane voter that cannot read the control record: it
+// answers with the record whenever it runs its replica and can, builds from before it said more too.
+func cannotRead(f *Facts) bool {
+	return f.Ctl == nil && len(f.Replicas) > 0 && slices.Contains(f.Node.Roles, "control-plane")
+}
+
+// unreadLead names, after "; ", the voter that leads but cannot read the control record; "" for none.
+func (v *view) unreadLead() string {
+	for _, f := range v.read {
+		if cannotRead(f) && f.Replicas[0].Leader == f.Replicas[0].ID && f.Replicas[0].Lease {
+			return "; " + NodeName(f.Node.ID) + " holds the lead but cannot read the control record, so it can do nothing with it"
+		}
+	}
+	return ""
+}
+
+// unreadVoters adds an item for each control-plane voter that cannot read the control record, and
+// why as the builds of the voters tell it. An upgrade on its way to a voter of another build than one
+// that reads the record mends it, so that only informs: the walk goes on only while status is Healthy.
+func (v *view) unreadVoters(st *Status) {
+	build := func(f *Facts) string {
+		return (&NodeStatus{Release: f.Node.Release, Build: f.Node.Build}).release()
+	}
+	for _, f := range v.read {
+		if !cannotRead(f) {
+			continue
+		}
+		it := item("voter_cannot_read", fmt.Sprintf("%s, on release %s, cannot read the control record", NodeName(f.Node.ID), build(f)), explainNode(f.Node.ID))
+		reads := func(same bool) *Facts {
+			i := slices.IndexFunc(v.read, func(o *Facts) bool { return o.Ctl != nil && (build(o) == build(f)) == same })
+			if i < 0 {
+				return nil
+			}
+			return v.read[i]
+		}
+		same, other := reads(true), reads(false)
+		switch {
+		case same != nil:
+			it.Text += fmt.Sprintf("; %s, on the same build, reads it, so %s's copy is damaged", NodeName(same.Node.ID), NodeName(f.Node.ID))
+		case other != nil:
+			it.Text += fmt.Sprintf("; %s, on release %s, reads it, so another build wrote it: run that one on %s", NodeName(other.Node.ID), build(other), NodeName(f.Node.ID))
+			if st.UpgradeInProgress {
+				it.State, it.Name = Healthy, StateName(Healthy)
+			}
+		default:
+			it.Text += ", nor can any other voter that answered: a build none of them runs wrote it, or it is damaged"
+			it.Action = noReader
+		}
+		if same != nil || other != nil {
+			it.Text += "; it still votes and stores"
+		}
+		st.Now = append(st.Now, it)
+	}
 }
 
 // slowest is the replica read, of those match takes, whose disk took longest to make a round of its

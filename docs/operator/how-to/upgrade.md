@@ -56,6 +56,20 @@ rock-solid upgrade --restart 'ssh {node} sudo systemctl restart rock-solid@{id}'
 Install the new binary on every host first. The command must restart that node alone, not every
 `rock-solid` process on the host, and return once the new one runs. Then finalize as in step 5.
 
+## What to expect halfway
+
+Until the walk ends, nodes of two builds run side by side. The control-plane leader goes last, so the old
+build writes the control plane's record until every other voter runs the new one. If you restart nodes by
+hand, keep that order: the voters that don't lead, then the leader.
+
+If the leader fails partway, a voter already on the new build may take over and write the record in a form
+the old build can't read. `status` then lists `voter_cannot_read` for each voter still on the old build,
+for information only, and the walk goes on to them. Such a voter still votes and stores. If it wins the
+lead it hands it to one that reads the record, which takes about as long as a failover, a few seconds.
+
+A voter on a build from before this hand-over keeps the lead instead: `status` reads `no leader` and names
+the voter that holds it. Restart that voter, on the new build if you can.
+
 ## If the walk stops
 
 It stops at a node rather than go on past a problem, and says why: status not HEALTHY, a node not safe
@@ -77,6 +91,10 @@ new walk. The older daemons take over the mounts, except, rarely, one where a pr
 it opened while lost writes to it were not yet reported
 ([Guarantees](../concepts/guarantees.md#what-does-not-yet)): that mount's calls wait until a daemon of
 the newer build runs again.
+
+If `status` lists `voter_cannot_read` once the first voter is back on the older build, that build can't
+read the control plane's record. The walk stops at the next voter, as `safe-to-stop` refuses every voter
+that reads the record while another can't. Put the first voter on the newer build again.
 
 ## Builds that change a wire
 

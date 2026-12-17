@@ -74,7 +74,7 @@ func TestSafeToStopUnknownIsNo(t *testing.T) {
 
 	c = newCluster(3)
 	c.unread = append(c.unread, 10, 11, 12)
-	safe(t, c.status(), 1, false, "no control-plane voter was read")
+	safe(t, c.status(), 1, false, "no control-plane voter was read that can read the control record")
 	safe(t, c.status(), 99, false, "node-99 is no node of the cluster")
 }
 

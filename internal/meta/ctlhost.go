@@ -39,8 +39,8 @@ func (o *CtlHostOutput) Reset() {
 }
 
 // CtlHost is one replica of the control-plane group and, while it leads with an entry of its term
-// applied, the Control beside it. It takes the group's messages, the sharded API's Txns to the
-// group, each storage node's report, session fetch and table fetch, its replicas' asks for new
+// applied, the Control beside it; one that cannot read the control record hands the lead on. It
+// takes the group's messages, the sharded API's Txns to the group, each storage node's report, session fetch and table fetch, its replicas' asks for new
 // intervals, and the chunkstore frames of replicas (reports, member timeouts, probe replies); it steps its Control every StepInterval and
 // after each answer, proposing what the Control asks, and sends the nodes that reported the
 // placement tables and session tables the Control hands out, a session table pushed with token 0.
@@ -81,7 +81,8 @@ type CtlHost struct {
 	id    uint64
 	group uint64
 	ctl   *Control
-	// maint is the nodes in maintenance as the Control, while this replica runs one, reads them.
+	// maint is the nodes whose voters hand their leadership on and take none: those in maintenance, as
+	// the Control, while this replica runs one, reads them, and those that cannot read the record.
 	maint []uint32
 	// release is the format level this build writes; scan reads the committed one.
 	release uint32
@@ -95,6 +96,13 @@ type CtlHost struct {
 	// configuration lacks, as a fence does. restoredRuns is its neg-restored-runs: a voter its own
 	// or a peer's applied state holds fenced or deleted runs on.
 	plant struct{ oldLeads, deleteOnPlan, waitOnDeleted, removedClears, restoredRuns bool }
+	// read reads a Control from the applied state, NewControl but where a test has another build's.
+	read func(st *State, term uint64) (*Control, error)
+	// unread is set while the replica cannot read the control record in its applied state, as it last
+	// tried at index unreadAt; unreads are the other voters whose last report said so, by node, in order.
+	unread   bool
+	unreadAt uint64
+	unreads  []uint32
 	// term is the term ctl was read for, or the term whose read failed.
 	term  uint64
 	token uint64
@@ -222,7 +230,7 @@ func OpenCtlHost(ctx *core.Context, cfg Config, lc disklog.Config, diskBlocks ui
 }
 
 func newCtlHost(cfg Config) *CtlHost {
-	h := &CtlHost{cfg: cfg, disk: raftshard.NewHost(nil), sv: NewServer(), id: cfg.Raft.ID, group: cfg.Raft.Group, release: cfg.Release}
+	h := &CtlHost{cfg: cfg, disk: raftshard.NewHost(nil), sv: NewServer(), id: cfg.Raft.ID, group: cfg.Raft.Group, release: cfg.Release, read: NewControl}
 	h.disk.Add(ctlOwner, cfg.Raft.Storage)
 	h.recs.st = raftshard.NewStorage()
 	h.disk.Add(recordsOwner, h.recs.st)
@@ -437,6 +445,7 @@ func (h *CtlHost) report(ctx *core.Context, ev *core.Event, out *CtlHostOutput) 
 		return
 	}
 	if slices.ContainsFunc(h.nr.Replicas, func(r ReplicaReport) bool { return r.Group == h.group }) {
+		h.reads(h.nr.Node, !h.nr.Unread)
 		if h.ctl != nil {
 			h.voterReport(ctx, &h.nr, ev.Peer, false, out)
 		}
@@ -493,11 +502,17 @@ func (h *CtlHost) reportOwn(ctx *core.Context, out *CtlHostOutput) {
 		h.fail(err, out)
 		return
 	}
+	if at := h.shard.State().Applied(); h.unread && at != h.unreadAt {
+		h.unreadAt = at
+		if _, err := h.read(h.shard.State(), r.Term()); err == nil {
+			h.unread, h.term = false, 0
+		}
+	}
 	var voters []uint64
 	if len(h.own.Replicas) > 0 {
 		voters = h.own.Replicas[0].Voters
 	}
-	h.own.Node, h.own.Release, h.own.Replicas = at.Node, h.release, append(h.own.Replicas[:0], h.shard.Report(voters))
+	h.own.Node, h.own.Release, h.own.Unread, h.own.Replicas = at.Node, h.release, h.unread, append(h.own.Replicas[:0], h.shard.Report(voters))
 	h.own.Fenced = h.recs.fencedRecords(h.own.Fenced[:0])
 	h.own.Deleted = h.recs.deletedRecords(h.own.Deleted[:0])
 	if h.ctl != nil {
@@ -655,7 +670,8 @@ func (h *CtlHost) ctlEntry() *Group {
 func (h *CtlHost) answer(ctx *core.Context, a *Answer, out *CtlHostOutput) {
 	h.cout.Reset()
 	if err := h.ctl.Answer(h.shard.State(), a, &h.cout); err != nil {
-		out.Errs = append(out.Errs, err)
+		h.cannotRead(ctx, err, out)
+		return
 	}
 	h.handOut(ctx, out)
 }
@@ -777,9 +793,11 @@ func (h *CtlHost) after(ctx *core.Context, out *CtlHostOutput) {
 		h.settle(ctx, out)
 	}
 	if h.shard != nil {
-		h.maint = h.maint[:0]
+		h.maint = append(h.maint[:0], h.unreads...)
 		if h.ctl != nil {
 			h.maint = h.ctl.Maintained(h.maint)
+		} else if at, ok := h.shard.Raft().Node(h.id); ok && h.unread {
+			h.maint = append(h.maint, at.Node)
 		}
 		h.shard.Raft().SetMaintenance(h.maint)
 	}
@@ -908,15 +926,38 @@ func (h *CtlHost) lead(ctx *core.Context, out *CtlHostOutput) {
 		return
 	}
 	h.term = r.Term()
-	c, err := NewControl(h.shard.State(), h.term)
+	c, err := h.read(h.shard.State(), h.term)
 	if err != nil {
-		out.Errs = append(out.Errs, err)
+		h.cannotRead(ctx, err, out)
 		return
 	}
 	h.seeRecord(ctx.Now, out)
 	c.recordAt, c.recordLate = h.recordAt, h.recordLate
-	h.ctl, h.reportAt = c, 0
+	h.ctl, h.unread, h.reportAt = c, false, 0
 	h.reportOwn(ctx, out)
+}
+
+// cannotRead drops the Control of a leader that cannot read the control record in its applied state,
+// as a build older than the record's or one whose copy is damaged cannot, and tells the other voters
+// at once. Until it can read it, after hands its leadership to a voter that has not said the same;
+// when every one has, it keeps the lead, so the elections end. It still votes, stores and stands: with
+// another voter down, it may alone hold the newest entries, and only as a leader can it pass them on.
+func (h *CtlHost) cannotRead(ctx *core.Context, err error, out *CtlHostOutput) {
+	if !h.unread {
+		out.Errs = append(out.Errs, fmt.Errorf("meta: this voter cannot read the control record at index %d, so it hands the lead to a voter that can: its build is older than the one that wrote the record, or its copy is damaged: %w", h.shard.State().Applied(), err))
+	}
+	h.ctl, h.starting, h.admins = nil, h.starting[:0], h.admins[:0]
+	h.unread, h.unreadAt, h.reportAt = true, h.shard.State().Applied(), 0
+	h.reportOwn(ctx, out)
+}
+
+// reads takes whether the voter on node says it can read the control record.
+func (h *CtlHost) reads(node uint32, can bool) {
+	if i, ok := slices.BinarySearch(h.unreads, node); ok && can {
+		h.unreads = slices.Delete(h.unreads, i, i+1)
+	} else if !ok && !can {
+		h.unreads = slices.Insert(h.unreads, i, node)
+	}
 }
 
 // seeRecord notes when the applied disk record changes version. A voter cut off for long, not restarted, takes those it catches up on for new.

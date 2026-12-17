@@ -266,6 +266,7 @@ func (d *differ) noLeader() {
 		r.Meaning = "this collector knows nothing of the cluster: not whether its data is safe, nor whether its nodes are down or only out of this machine's reach"
 		r.Action = "check that this machine reaches the nodes' admin ports (--nodes, --admin-port), then rock-solid status"
 	}
+	r.Text += d.v.unreadLead()
 	d.add(r)
 	if slow, last := d.v.slowVoter(), &d.rows[len(d.rows)-1]; slow != "" && last.Class == Act {
 		last.Text += "; " + slow

@@ -3,6 +3,7 @@ package ops
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // asking adds voter 11, which answers while it has no log.
@@ -161,5 +162,78 @@ func TestExplainNodePrintsEachVoterItem(t *testing.T) {
 		if line := strings.Contains(out, "\nvoter    node-11 "); err != nil || line != (v.FormatError != "" || v.Fenced || v.Asking) {
 			t.Fatalf("explain node 11 for voter %+v (%v):\n%s", v, err, out)
 		}
+	}
+}
+
+// TestStatusNamesAVoterThatCannotReadTheRecord: a voter that runs its replica and answers with no
+// control record is named with why, by the builds of the voters that read it, and what to do; on
+// another build than theirs it keeps no upgrade walk from going on to it, and when it leads, or none
+// reads it, the control plane reads as having no leader.
+func TestStatusNamesAVoterThatCannotReadTheRecord(t *testing.T) {
+	set := func(lead bool, builds ...string) *cluster {
+		c := newCluster(3)
+		for i, b := range builds {
+			f := c.node(uint32(10 + i))
+			f.Node.Build = strings.TrimSuffix(b, "!")
+			if strings.HasSuffix(b, "!") {
+				f.Ctl, f.Leader = nil, nil
+			}
+			f.Replicas[0].Lease = lead && i == 0
+		}
+		return c
+	}
+	walk := func(c *cluster) *Status {
+		d := c.discover(admin(1), admin(2), admin(3), admin(10), admin(11), admin(12))
+		return Assess(&Input{Cluster: "homelab", At: at, Reads: d.Reads(), Upgrading: true})
+	}
+
+	c := set(true, "new", "old!", "new")
+	holds(t, "status", c.status().Text(), []string{"node-11, on release 7 (old), cannot read the control record; node-10, on release 7 (new), reads it, so another build wrote it: run that one on node-11; it still votes and stores", "run the build that reads the record"})
+	rule(t, c, "voter_cannot_read", Degraded)
+	if st := walk(c); st.State != Healthy || !st.Fires("voter_cannot_read") {
+		t.Fatalf("mid-upgrade, status reads %s, its items %+v", st.Name, st.Now)
+	}
+	if text, err := c.status().Explain("node", "11"); err != nil || !strings.Contains(text, "\nvoter    node-11, on release 7 (old), cannot read the control record") {
+		t.Fatalf("explain node 11 (%v):\n%s", err, text)
+	}
+
+	st := walk(c)
+	safe(t, st, 10, false, "node-10 can read the control record and another voter cannot")
+	safe(t, st, 12, false, "node-12 can read the control record and another voter cannot")
+	safe(t, st, 11, true)
+	st = walk(set(true, "new", "old!", "old!"))
+	safe(t, st, 10, false)
+	safe(t, st, 11, true)
+
+	c = set(true, "new", "new!", "old")
+	holds(t, "status", c.status().Text(), []string{"node-10, on the same build, reads it, so node-11's copy is damaged"})
+	if st := walk(c); st.State != Degraded {
+		t.Fatalf("mid-upgrade with a damaged copy, status reads %s", st.Name)
+	}
+
+	c = set(true, "old!", "new", "new")
+	c.noLead = Failover + time.Second
+	const lead = "node-10 holds the lead but cannot read the control record"
+	holds(t, "status", c.status().Text(), []string{"no leader for 9s", lead, "restart that voter"})
+	rule(t, c, "no_leader", Unavailable)
+	var s Seen
+	if r := rowOf(c.diff(&s, at), "no-leader"); r == nil || !strings.Contains(r.Text, lead) {
+		t.Fatalf("no-leader row %+v", r)
+	}
+
+	c = set(true, "old!", "old!", "old!")
+	holds(t, "status", c.status().Text(), []string{lead, "node-12, on release 7 (old), cannot read the control record, nor can any other voter that answered", "a metadata export does not hold this record"})
+	c.noLead = Failover + time.Second
+	st = c.status()
+	for _, it := range st.Now {
+		if (it.Rule == "no_leader" || it.Rule == "no_control_plane_read" || it.Rule == "voter_cannot_read") && it.Action != noReader {
+			t.Errorf("with no voter that reads the record, %s says to %s", it.Rule, it.Action)
+		}
+		if strings.Contains(it.Text, "no control-plane voter answered") {
+			t.Errorf("every voter answered, and %s says %s", it.Rule, it.Text)
+		}
+	}
+	if !st.Fires("no_leader") || !st.Fires("no_control_plane_read") {
+		t.Fatalf("items %+v", st.Now)
 	}
 }

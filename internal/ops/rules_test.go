@@ -35,7 +35,8 @@ var scenarios = map[string]func(c *cluster){
 		l := c.node(10).Leader
 		l.PGs = slices.DeleteFunc(l.PGs, func(p LeadPG) bool { return p.PG%3 == 0 })
 	},
-	"group_short": func(c *cluster) { c.down(3, 0) },
+	"group_short":       func(c *cluster) { c.down(3, 0) },
+	"voter_cannot_read": func(c *cluster) { c.node(10).Ctl, c.node(10).Leader = nil, nil },
 	"maintenance": func(c *cluster) {
 		c.node(10).Ctl.Disks[0].Maintenance = true
 		for _, g := range c.node(10).Ctl.Table.Pools[0].PGs {

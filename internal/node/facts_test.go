@@ -243,6 +243,39 @@ func TestLeaderFactsAllocateNothing(t *testing.T) {
 	}
 }
 
+// A control-plane voter that cannot read the control record it applied answers with its replica and
+// no record, not its copy of an older one, which is how status tells it.
+func TestAVoterThatCannotReadTheRecordAnswersWithNone(t *testing.T) {
+	r := newNodesRun(t, 0, loopPlants{})
+	if err := r.setup(); err != nil {
+		t.Fatal(err)
+	}
+	i := (r.leader() + 1) % len(r.vs)
+	id := uint32(i) + firstVoter
+	var rep CtlReport
+	var f ops.Facts
+	fill := func() {
+		ctx := r.s.Node(id).Context()
+		f.Reset()
+		rep.Facts(&ctx, r.vs[i].h, id, 1, &f)
+	}
+	if fill(); f.Ctl == nil || len(f.Replicas) != 1 {
+		t.Fatalf("voter %d answers record %v and %d replicas", id, f.Ctl != nil, len(f.Replicas))
+	}
+	st := r.vs[i].h.Shard().State()
+	var res meta.Result
+	if err := st.Apply(&meta.Txn{Ops: []meta.Op{meta.Put([]byte{meta.SpaceCtl, meta.CtlAudit}, nil)}}, &res); err != nil {
+		t.Fatal(err)
+	}
+	at := f.Replicas[0].Applied
+	if !r.until(5*Interval, func() bool { fill(); return f.Replicas[0].Applied > at }) {
+		t.Fatal("the voter applied nothing more")
+	}
+	if f.Ctl != nil {
+		t.Fatal("the voter answers with a record it cannot read")
+	}
+}
+
 // A storage node down past node_down_after while every other disk drains leaves its disk's members
 // nowhere to go, and the leader's facts name the first PG placement finds no disk for.
 func TestLeaderFactsNameAPGWithNowhereToGo(t *testing.T) {
