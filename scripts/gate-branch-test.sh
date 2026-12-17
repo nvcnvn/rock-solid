@@ -77,9 +77,9 @@ plan "a pull request" "hosted" EVENT=pull_request
 plan "the Mac down" "hosted sys2" MAC_RUNNERS=
 plan "the Mac's heartbeat 10 minutes old" "hosted sys2" MAC_RUNNERS=2@999700
 plan "sys2's service down" "hosted rs-mac" SYS2_UP=no
-# A sys2 job yields work.slice to the box's other work: a load over 4 leaves it under 4 of the slice's 8 threads.
-plan "the box's load at 4.5" "hosted rs-mac" SYS2_LOAD=4.5
-plan "the box's load at 4" "hosted rs-mac sys2" SYS2_LOAD=4
+# A sys2 job yields work.slice to the box's other work: it keeps a hosted runner's speed beside a load of 6, not more.
+plan "the box's load at 6.5" "hosted rs-mac" SYS2_LOAD=6.5
+plan "the box's load at 5.5" "hosted rs-mac sys2" SYS2_LOAD=5.5
 plan "the hour before the nightly conform" "hosted rs-mac" NOW=1700
 plan "a minute past the nightly conform's cron" "hosted rs-mac sys2" NOW=1748
 # conform-explore fires Wednesday and Saturday at 02:47 +07, Tuesday and Friday at 19:47 UTC.
@@ -154,7 +154,7 @@ seedsplan() {
 }
 seedsplan "a pull request" "hosted" EVENT=pull_request
 seedsplan "the Mac down" "hosted sys2" MAC_RUNNERS=
-seedsplan "the box's load at 4.5" "hosted rs-mac" SYS2_LOAD=4.5
+seedsplan "the box's load at 6.5" "hosted rs-mac" SYS2_LOAD=6.5
 seedsplan "the Mac's heartbeat 10 minutes old" "hosted sys2" MAC_RUNNERS=2@999700
 seedsplan "the Mac up, with conform" "hosted rs-mac sys2" CONFORM=true
 [ $(($(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds") + $(scripts/gate-plan.sh --tests | jq length) +
