@@ -214,3 +214,8 @@
 - **Where:** `TestAReadAfterAWriteWhosePageLeftTheCacheReturnsItBesideALaterWrite` skipped in `internal/fsclient/open_test.go`; the own-writes check's `droppedReads` in `internal/fsclient/runchecks_test.go`
 - **Why:** a page read back old in a write's fill window stays cached when the kernel discards the attribute answer that carries the new `mtime`, a Tier 1 limit no daemon answer can close ([What Tier 1 leaves open](design/fill-window.md#what-tier-1-leaves-open)).
 - **Remove when:** the oldest supported kernel drops a write-through `WRITE`'s pages again after its reply; then unskip the test, remove `droppedReads`, and check seeds 1543 of `TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes`, 1551 and 322195185660 of `…WritingBack` and 1135 of `TestTheMountsLapseRunKeepsItsInvariants` pass.
+
+## Workaround: model passes under whole-model keys
+- **Where:** `WHOLE_KEYS` and `keys DIR whole` in `scripts/gate-plan.sh`, with their case in `scripts/gate-branch-test.sh`
+- **Why:** up to 2026-12-17 a pass was cached under a hash of every module of its model, which a hash of the modules its check reads never matches, so epoch's, voters' and compare's 313 configurations, some 4,700 cpu-minutes, would run again though nothing they read changed. A pass under such a key counts for a configuration whose key is still the one it has at 1181121a3, the last commit with them.
+- **Remove when:** a gate dispatched on main with `recheck`, on a night with idle runners, has saved every configuration's pass under its own key.

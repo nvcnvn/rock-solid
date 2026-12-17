@@ -1,6 +1,6 @@
 #!/bin/bash
 # gate-plan.sh: prints the gate's model jobs, the JSON matrix of gate.yml's models job, for the ci and
-# negative configurations with no pass cached under the hash of their model's modules, the configuration
+# negative configurations with no pass cached under the hash of the modules their check reads, the configuration
 # and models.sh. Only passes saved by a run on main, gate/** or try/** count; RECHECK=true ignores them all.
 # It fails when a key cannot be computed, or when the planned and cached configurations are not every one of models/.
 # Reads EVENT, MAC_RUNNERS, RECHECK, GH_REPO, CODE, CONFORM and SEEDS, the --seeds plan; appends what it decided to
@@ -82,15 +82,39 @@ seedtimes() {
 	awk -F'\t' -v OFS='\t' '$3 ~ /^[0-9]+$/ { r[$1 OFS $2] = $3 } END { for (t in r) print t, r[t] }' scripts/seed-times.tsv "$st" >"$times"
 }
 
-# keys DIR: each ci and negative configuration of the tree at DIR, a tab and its cache key, a hash of
-# every input of its result: its model's modules (a superset of models.sh deps), the configuration and
-# models.sh, which pins TLC and decides what passes. In C's collation, as on the runners, so a Mac
-# computes the same keys.
+# specs DIR CONFIG: the modules CONFIG's check reads (the models.sh deps of the tree at DIR), or every module of its
+# model where deps fails or names a file that is not there.
+specs() {
+	local files LC_ALL=C
+	# shellcheck disable=SC2086 # A path in models/ has no space.
+	if files=$(LC_ALL=C "$1/scripts/models.sh" deps "$2" 2>/dev/null) && files=$(grep '\.tla$' <<<"$files") &&
+		(cd "$1" && cat $files) >/dev/null 2>&1; then
+		echo "$files"
+	else
+		(cd "$1" && printf '%s\n' models/"${2%%/*}"/*.tla)
+	fi
+}
+
+# keys DIR [whole]: each ci and negative configuration of the tree at DIR, a tab and its cache key, a hash of
+# every input of its result: the modules its check reads (with whole, every module of its model, as the keys up to
+# 2026-12-17 were), the configuration and models.sh, which pins TLC and decides what passes. deps reads no more of a
+# configuration than its "\* module:" line, so neighbours with the same one share a list. In C's collation, as on the
+# runners, so a Mac computes the same keys.
 keys() {
-	local c cs sum LC_ALL=C
+	local c cs sum files group='' last='' LC_ALL=C
 	cs=$(cd "$1/models" && ls -- */ci*.cfg */neg-*.cfg) || return
 	for c in $cs; do
-		sum=$(cat "$1/models/${c%%/*}"/*.tla "$1/models/$c" "$1/scripts/models.sh" | sha256sum) || return
+		group="${c%%/*} ${2:-$(grep '^\\\* module:' "$1/models/$c" || true)}"
+		if [ "$group" != "$last" ]; then
+			if [ "${2:-}" = whole ]; then
+				files=$(cd "$1" && printf '%s\n' models/"${c%%/*}"/*.tla) || return
+			else
+				files=$(specs "$1" "$c") || return
+			fi
+			last=$group
+		fi
+		# shellcheck disable=SC2086 # A path in models/ has no space.
+		sum=$(cd "$1" && cat $files "models/$c" scripts/models.sh | sha256sum) || return
 		printf '%s\tmodels-ci-%s-%s\n' "$c" "${c/\//-}" "${sum%% *}"
 	done
 }
@@ -308,6 +332,18 @@ esac
 passed= api=up
 [ "${RECHECK:-}" = true ] || [ "${1:-}" = --self-hosted ] || [ "${1:-}" = --seeds ] || passed=$(gh cache list --key models-ci- --limit 10000 --json key,ref \
 	-q '.[] | select(.ref == "refs/heads/main" or (.ref | test("^refs/heads/(gate|try)/"))) | .key') || passed= api=down
+# A pass saved under a whole-model key counts under the key its configuration has at the last commit with such keys
+# (docs/tech-debts.md, "Model passes under whole-model keys").
+whole=${WHOLE_KEYS:-1181121a3531aa5ec2ec2da91b9545a3308ef4cf}
+if [ -n "$passed" ]; then
+	if { git cat-file -e "$whole^{commit}" 2>/dev/null || git fetch -q --depth 1 origin "$whole"; } && mkdir "$trees/whole" &&
+		git archive "$whole" models scripts/models.sh | tar -x -C "$trees/whole" &&
+		carried=$(paste <(keys "$trees/whole" | cut -f2) <(keys "$trees/whole" whole | cut -f2) | awk 'NR == FNR { p[$0]; next } $2 in p { print $1 }' <(echo "$passed") -); then
+		passed+=$'\n'$carried
+	else
+		echo "gate-plan: no tree of $whole, so passes saved under whole-model keys are not counted" >&2
+	fi
+fi
 
 # sys2 is also the conform and conform-explore runner: it takes nothing while a run of either is queued or
 # running, nor in the hour before either's cron, as one starting after this plan could hold its jobs for hours.

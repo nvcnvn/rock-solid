@@ -546,20 +546,57 @@ got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=pull_request scripts/gate-plan.
 rm "$XDG_CACHE_HOME/passed.json"
 [ "$(grep -c "^      - { if: \"hashFiles('pass/[0-9]*/result') != ''\", uses: actions/cache/save@[0-9a-f]*, with: { path: pass/[0-9]*, key: \"\${{ matrix.keys\[[0-9]*\] }}\" } }$" .github/workflows/try.yml)" = 16 ] ||
 	{ echo "gate-branch-test: try.yml's passes job does not save 16 passes a job" >&2; exit 1; }
-# Each input of a configuration's result changes its cache key: the plan of a copy of this tree, every
-# pass cached, lists the configuration once that input changes.
+# Each input of a configuration's result changes its cache key, and no other file does, on a copy of one model with
+# modules planted below the one the configuration names: chain_a, whose instance chain_b extends chain_c.
 tree=$XDG_CACHE_HOME/tree
-mkdir -p "$tree/scripts" "$tree/.github/workflows"
-cp -R models "$tree"
+mkdir -p "$tree/scripts" "$tree/models/epoch"
+cp models/epoch/*.tla models/epoch/{ci-refills-stay,neg-abort-keeps-term}.cfg "$tree/models/epoch"
 cp scripts/gate-plan.sh scripts/models.sh scripts/model-times.tsv "$tree/scripts"
-cp .github/workflows/gate.yml .github/workflows/conform.yml "$tree/.github/workflows"
-for f in models/epoch/ci-refills-stay.cfg models/epoch/epoch.tla models/epoch/trace_epoch.tla scripts/models.sh; do
-	cp "$tree/$f" "$XDG_CACHE_HOME/saved"
-	echo '\* changed' >>"$tree/$f"
-	got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=pull_request "$tree/scripts/gate-plan.sh" | jq -r '[.[].configs | split(" ")[]] | index("epoch/ci-refills-stay.cfg")')
-	[ "$got" != null ] || { echo "gate-branch-test: a change of $f leaves epoch/ci-refills-stay.cfg's cache key" >&2; exit 1; }
-	cp "$XDG_CACHE_HOME/saved" "$tree/$f"
+grep -qx '\\\* module: epoch_split' models/epoch/ci-refills-stay.cfg && grep -q '^EXTENDS epoch$' models/epoch/epoch_split.tla ||
+	{ echo "gate-branch-test: ci-refills-stay no longer checks a module that extends another: take another configuration" >&2; exit 1; }
+sed -i.bak 's/^EXTENDS epoch$/EXTENDS epoch, chain_a/' "$tree/models/epoch/epoch_split.tla" && rm "$tree/models/epoch/epoch_split.tla.bak"
+printf -- '---- MODULE chain_a ----\nB == INSTANCE chain_b\n====\n' >"$tree/models/epoch/chain_a.tla"
+printf -- '---- MODULE chain_b ----\nEXTENDS Integers,\n\tchain_c\n====\n' >"$tree/models/epoch/chain_b.tla"
+printf -- '---- MODULE chain_c ----\nC == 1\n====\n' >"$tree/models/epoch/chain_c.tla"
+printf 'ok   epoch/%s.cfg: depth 1\n' ci-refills-stay neg-abort-keeps-term >"$XDG_CACHE_HOME/models.log"
+treekeys() { "$tree/scripts/gate-plan.sh" --passes "$XDG_CACHE_HOME/models.log" scripts/models.sh ci epoch | jq -r '.[].keys[]' | grep -- "-$1.cfg-"; }
+# rekeys WANT CONFIG FILE: whether a change of FILE gives CONFIG a new key: yes or no.
+rekeys() {
+	local was now
+	was=$(treekeys "$2")
+	cp "$tree/$3" "$XDG_CACHE_HOME/saved"
+	echo '\* changed' >>"$tree/$3"
+	now=$(treekeys "$2")
+	cp "$XDG_CACHE_HOME/saved" "$tree/$3"
+	[ -n "$was" ] && [ -n "$now" ] && [ "$1" = "$([ "$was" = "$now" ] && echo no || echo yes)" ] ||
+		{ echo "gate-branch-test: a change of $3 gives $2.cfg a new cache key: want $1 ($was, then $now)" >&2; exit 1; }
+}
+for f in models/epoch/{ci-refills-stay.cfg,epoch_split.tla,epoch.tla,chain_a.tla,chain_b.tla,chain_c.tla} scripts/models.sh; do
+	rekeys yes ci-refills-stay "$f"
 done
+rekeys no ci-refills-stay models/epoch/trace_epoch.tla
+rekeys yes neg-abort-keeps-term models/epoch/epoch.tla
+rekeys no neg-abort-keeps-term models/epoch/epoch_split.tla
+# A configuration whose modules deps cannot tell is keyed on every module of its model.
+sed -i.bak 's/^\(\\\* module:\).*/\1 gone/' "$tree/models/epoch/ci-refills-stay.cfg" && rm "$tree/models/epoch/ci-refills-stay.cfg.bak"
+rekeys yes ci-refills-stay models/epoch/trace_epoch.tla
+cp models/epoch/ci-refills-stay.cfg "$tree/models/epoch"
+sed -i.bak 's/^if \[ "${1:-}" = deps \]; then$/&\n\texit 1/' "$tree/scripts/models.sh" && rm "$tree/scripts/models.sh.bak"
+! "$tree/scripts/models.sh" deps epoch/neg-abort-keeps-term.cfg || { echo "gate-branch-test: the planted models.sh deps does not fail" >&2; exit 1; }
+rekeys yes neg-abort-keeps-term models/epoch/trace_epoch.tla
+cp scripts/models.sh "$tree/scripts"
+# A pass under a whole-model key still counts after a change of a module its check does not read, and not after one it does.
+git -C "$tree" init -q && git -C "$tree" add . && git -C "$tree" -c user.name=t -c user.email=t@t commit -qm t
+for c in ci-refills-stay neg-abort-keeps-term; do
+	echo "models-ci-epoch-$c.cfg-$(LC_ALL=C; cat "$tree"/models/epoch/*.tla "$tree/models/epoch/$c.cfg" "$tree/scripts/models.sh" | sha256sum | cut -d' ' -f1)"
+done >"$XDG_CACHE_HOME/passed"
+treeplan() { env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=pull_request TESTS='[]' WHOLE_KEYS="$(git -C "$tree" rev-parse HEAD)" "$tree/scripts/gate-plan.sh" | jq -r '[.[].configs | split(" ")[]] | sort | join(" ")'; }
+echo '\* changed' >>"$tree/models/epoch/trace_epoch.tla"
+got=$(treeplan)
+[ -z "$got" ] || { echo "gate-branch-test: passes under whole-model keys, a module no check reads changed: $got planned again" >&2; exit 1; }
+echo '\* changed' >>"$tree/models/epoch/epoch_split.tla"
+got=$(treeplan)
+[ "$got" = epoch/ci-refills-stay.cfg ] || { echo "gate-branch-test: passes under whole-model keys, epoch_split.tla changed: planned \"$got\", want epoch/ci-refills-stay.cfg" >&2; exit 1; }
 # A job some job it needs, in turn, may skip is itself skipped unless its if: holds a status function,
 # however its own needs ended, as lint and the model jobs were whenever the wait job was.
 bad=$(awk '/^  [a-z-]+:$/ { j = substr($1, 1, length($1) - 1) }
