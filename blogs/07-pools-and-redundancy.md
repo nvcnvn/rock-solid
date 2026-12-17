@@ -594,7 +594,7 @@ that PG serves nothing until then (a `rep2` PG falls there on any reboot outside
 node in `maintenance` keeps its place while its mark lasts, and catches up when it returns. An
 operator can also start a down node's replacement at once, or hold it past the usual wait for a
 node known to be coming back (`rock-solid node refill` and `hold`). The
-design's [Failure detection](../docs/design/epochs.md#epoch-changes-and-failure-detection) section has the
+design's [Failure detection](../docs/design/failure-detection.md#failure-detection) section has the
 timings.
 
 **A replacement joins before anything leaves.** An empty replacement counts toward `min_live`

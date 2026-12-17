@@ -6,7 +6,7 @@ rock-solid does the routine work of a small cluster by itself, so an operator is
 
 A disk goes silent, and the operator knows its node is rebooting:
 
-1. The control-plane leader's [failure detector](epochs.md#epoch-changes-and-failure-detection) marks the disk down. `explain disk` gives the cause and whether flap damping holds it.
+1. The control-plane leader's [failure detector](failure-detection.md#failure-detection) marks the disk down. `explain disk` gives the cause and whether flap damping holds it.
 2. `status` shows the next step and its time, with the override that would change it: "rebuild of 128 PGs on disk 1 starts 10:21:57 unless it returns".
 3. The operator runs `rock-solid node hold <node> --for 30m`. The leader commits the hold with an [audit entry](operator-tools.md#actions), and `status` now names the hold and its deadline as what holds the rebuild.
 4. The node comes back within the hold: its disk rejoins and nothing is refilled. Had it not, placement refills the disk's members once the hold ends; `node refill` starts them at once.
@@ -34,7 +34,7 @@ Each automatic action keeps four promises:
 
 | Automatic action | Who acts | Override | Shows in |
 | --- | --- | --- | --- |
-| Mark a silent or stalled disk down | The leader's [failure detector](epochs.md#epoch-changes-and-failure-detection) | `node maintenance <node> --for` before a planned stop | `explain disk`: cause, flap damping |
+| Mark a silent or stalled disk down | The leader's [failure detector](failure-detection.md#failure-detection) | `node maintenance <node> --for` before a planned stop | `explain disk`: cause, flap damping |
 | Refill a down disk's members after `refill_after` | Placement | `node hold --for` to wait longer, `node refill` to start now, the pool's `refill_after` | `status` "next", `explain disk` |
 | End a maintenance mark or a hold when the node is back (not built) | The leader, at the first good heartbeat after `node_down_after` of silence ([Writes and `min_live`](pools.md#pools-and-redundancy)) | `--end`, the deadline; a node that never goes silent keeps its mark | `explain node`, `explain disk` |
 | Retire a drive formatted again on the same device | The leader, at the first report of the device's new log: the old disk is gone and its members refill at once | None: the old drive's data is gone | `explain disk` on the old ID: retired, and which disk its drive reports as |
