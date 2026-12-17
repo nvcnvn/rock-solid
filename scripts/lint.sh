@@ -2,7 +2,7 @@
 # Runs the model gate, the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, actionlint, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
-# plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts and the SQLite helper, the ops test that reads the design, the operator pages' tests,
+# plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts, the sweep's scripts and the SQLite helper, the ops test that reads the design, the operator pages' tests,
 # internal/ops's golden tests, the schedules' floors (scripts/test-health.tsv) and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
 # since origin/main touches what they read; --full, which the gate runs, runs them all.
 #   scripts/lint.sh [--full]
@@ -59,6 +59,7 @@ script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh 'scripts/gate-branch*' 'scripts/gate-plan*' scripts/mac-runners.sh .github/workflows/gate.yml .github/workflows/try.yml '.github/workflows/conform*.yml'
 script_test workflow-scripts-test.sh 'scripts/workflow-s*' scripts/gate-changes.sh scripts/gate-verdict.sh scripts/model-passes.sh scripts/try-part.sh scripts/models-nightly.sh scripts/gate-test.sh scripts/raft-tests.sh scripts/conform-part.sh scripts/conform-paths
 script_test conform-test.sh 'scripts/conform*'
+script_test sweep-test.sh 'scripts/sweep-*' scripts/test-health.sh 'tools/sweep/*'
 script_test seeds-full-due-test.sh 'scripts/seeds-full-due*' scripts/seeds.sh scripts/seeds-fresh.sh scripts/sweep-follow.sh scripts/sweep-part.sh .github/workflows/seeds-main.yml 'tools/sweep/*'
 # go_tests PKG TEST...: runs the named tests of PKG, failing unless each of them ran and passed.
 go_tests() {

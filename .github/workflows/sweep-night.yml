@@ -3,7 +3,7 @@
 # It has no schedule: a LaunchAgent on the Mac runs the handoff tool night-dispatch.sh every 10 minutes,
 # which dispatches a run on main when that runner is online and idle and no sweep-night run is queued or
 # running (GITHUB_TOKEN cannot list self-hosted runners). So a run starts at once, at main's tip, and none
-# waits for the runner. A run sweeps the parts of one seeds range left to sweep (scripts/sweep-next.sh
+# waits for the runner. A run sweeps the parts left of the seeds ranges it started, and, when those are few, a fresh range's (scripts/sweep-next.sh
 # -night), each about 20 minutes, one at a time, and records each part it finished as a row of its own,
 # even when the run is cancelled for an agent's run or the runner goes away; the next run starts at the
 # first part not recorded. Its rows join the hosted sweep's in ledger.tsv; JOBS is sized from the runner's
@@ -53,19 +53,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          next=$(scripts/sweep-next.sh -night)
-          echo "$next"
-          echo "parts=$(jq -Rnc '[inputs | split(" ") | map(tonumber) | {row: .[0], range: .[1], shard: .[2], shards: .[3]}]' <<<"$next")" >>"$GITHUB_OUTPUT"
+          parts=$(scripts/sweep-next.sh -night)
+          jq -r '.[] | "row \(.row): range \(.range) part \(.shard)/\(.shards)"' <<<"$parts"
+          echo "parts=$parts" >>"$GITHUB_OUTPUT"
 
   seeds:
     needs: plan
     name: seeds (${{ matrix.part.shard }})
     strategy:
-      # One part at a time on the one lent machine, as many as the hosted sweep takes on hosted; a part that did
-      # not finish (the runner went away) cancels the rest, so the run records what it finished now rather
-      # than when the runner comes back.
+      # One part at a time on the one lent machine, as many as the hosted sweep takes on hosted. When the lent machine
+      # goes away its job fails and cancels the rest, so the run records what it finished now rather than when the
+      # machine comes back; a part that fails by itself there fails its step alone, and the rest run.
       max-parallel: ${{ inputs.runner == 'hosted' && 6 || 1 }}
-      fail-fast: true
+      fail-fast: ${{ inputs.runner != 'hosted' }}
       matrix:
         part: ${{ fromJSON(needs.plan.outputs.parts) }}
     runs-on: ${{ inputs.runner == 'hosted' && 'ubuntu-latest' || fromJSON('["self-hosted", "night"]') }}
@@ -128,16 +128,4 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           PARTS: ${{ needs.plan.outputs.parts }}
-        run: |
-          status=0 recorded=0
-          for row in $(jq -r '.[].row' <<<"$PARTS"); do
-            [ -d "parts/sweep-part-$row" ] || continue
-            git worktree remove --force ledger 2>/dev/null || true
-            scripts/sweep-record.sh "$row" 1 "parts/sweep-part-$row" || status=$?
-            recorded=$((recorded + 1))
-          done
-          if [ "$recorded" = 0 ] && [ -n "$(ls -A parts 2>/dev/null)" ]; then
-            echo "::error::parts were uploaded but none is in this run's plan: $(ls parts)"
-            exit 1
-          fi
-          exit $status
+        run: scripts/sweep-record.sh -parts parts

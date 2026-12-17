@@ -1,10 +1,11 @@
 #!/bin/bash
-# Prints the range a sweep lane runs at GITHUB_SHA (tools/sweep next, its flags given): ledger.tsv from
-# the branch sweep-ledger, and the tests an open sweep issue tracks, whose failed ranges wait for
-# their fix. For the hosted lane (no flags), when packages changed recently (scripts/sweep-follow.sh), a
-# second line "<range> <scale> <test>...": a fresh range of its own for half the run's parts, which run
-# those tests scale times over. Fails when the ledger or the issues cannot be read (GH_TOKEN, issues:
-# read); a missing branch is an empty ledger.
+# Prints the parts a sweep lane runs at GITHUB_SHA (tools/sweep next, its flags given) as one line of JSON, a list of
+#   {row, range, shard, shards, scale, tests}
+# each a ledger row of its own (scripts/sweep-record.sh): ledger.tsv comes from the branch sweep-ledger, and the tests an
+# open sweep issue tracks, whose failed parts wait for their fix, from GitHub. scale is SEEDS_SCALE and tests TESTS,
+# empty for every test. For the hosted lane (no flags), when packages changed recently (scripts/sweep-follow.sh), every
+# second part is one of a fresh range of its own that runs those packages' tests alone, scale times over. Fails when the
+# ledger or the issues cannot be read (GH_TOKEN, issues: read); a missing branch is an empty ledger.
 set -euo pipefail
 if git fetch -q origin sweep-ledger; then
 	git show FETCH_HEAD:ledger.tsv >ledger.tsv
@@ -18,11 +19,17 @@ fi
 known=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
 	"$GITHUB_API_URL/search/issues?per_page=100&q=$(jq -rn --arg q "repo:$GITHUB_REPOSITORY is:issue is:open in:title sweep:" '$q | @uri')" |
 	jq -r '.items[].title | capture("^sweep: (?<t>\\S+) fails at ").t' | paste -sd, -)
-k=$(go run ./tools/sweep next "$@" -commit "$GITHUB_SHA" -known "$known" ledger.tsv)
-echo "$k"
-[ $# = 0 ] || exit 0
-follow=$(scripts/sweep-follow.sh)
-[ -n "$follow" ] || exit 0
-f=$k
-while [ "$f" = "$k" ]; do f=$(go run ./tools/sweep next -fresh -commit "$GITHUB_SHA" ledger.tsv); done
-echo "$f $follow"
+parts=$(go run ./tools/sweep next "$@" -commit "$GITHUB_SHA" -known "$known" ledger.tsv | sed 's/$/ 1/')
+if [ $# = 0 ]; then
+	follow=$(scripts/sweep-follow.sh)
+	if [ -n "$follow" ]; then
+		fresh=$parts
+		# The draw is of a range the ledger does not hold, which may be the one just drawn for every test.
+		while grep -q "^${fresh%% *} " <<<"$parts"; do
+			fresh=$(go run ./tools/sweep next -fresh -commit "$GITHUB_SHA" ledger.tsv | sed "s/\$/ $follow/")
+		done
+		parts=$(paste -d '\n' <(echo "$parts") <(echo "$fresh") | grep .)
+	fi
+fi
+jq -Rnc '[inputs | split(" ") | (.[:5] | map(tonumber)) as $n
+	| {row: $n[0], range: $n[1], shard: $n[2], shards: $n[3], scale: $n[4], tests: (.[5:] | join(" "))}]' <<<"$parts"

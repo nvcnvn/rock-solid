@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -49,59 +50,6 @@ func sweep(t *testing.T, args ...string) string {
 		t.Fatalf("sweep %v: %v", args, err)
 	}
 	return out.String()
-}
-
-// A range is swept again, at the head of a later commit, until a row of it passes or failed on a test
-// an open issue tracks; never twice at one commit, and the lanes never share a range.
-func TestARangeIsSweptAgainUntilItPassesOrItsFailureIsKnown(t *testing.T) {
-	dir := t.TempDir()
-	ledger := filepath.Join(dir, "ledger.tsv")
-	pass := writePart(t, filepath.Join(dir, "pass"), "ok internal/x TestX: part 0/1 of 300 seeds in 1 s\n", "60 4 0", "")
-	fail := writePart(t, filepath.Join(dir, "fail"), "FAIL internal/x TestX over part 0/1 of 300 seeds\n", "60 4 1", "")
-	steps := []struct {
-		commit string
-		parts  []string
-		want   int
-	}{
-		{"aaa", []string{pass}, 1},
-		{"aaa", []string{fail}, 2},
-		{"ccc", []string{pass}, 2},       // failed at aaa: swept again
-		{"aaa", []string{pass, pass}, 3}, // ranges 1 and 2 passed
-	}
-	for _, s := range steps {
-		args := []string{"next", "-commit", s.commit, ledger}
-		k, err := strconv.Atoi(strings.TrimSpace(sweep(t, args...)))
-		if err != nil || k != s.want {
-			t.Fatalf("sweep %v picked %d (%v), not %d", args, k, err, s.want)
-		}
-		sweep(t, append([]string{"record", "-dry-run", "-ledger", ledger, "-commit", s.commit, "-range", strconv.Itoa(k),
-			"-jobs", strconv.Itoa(len(s.parts)), "-run", "u"}, s.parts...)...)
-	}
-	sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "aaa", "-range", "3", "-jobs", "2", "-run", "u", pass, pass)
-	f, err := os.Open(ledger)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	rows, err := readLedger(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != len(steps) {
-		t.Fatalf("the ledger holds %d rows, not %d: a range recorded twice at one commit adds no row", len(rows), len(steps))
-	}
-	for _, c := range []struct {
-		args []string
-		want int
-	}{
-		{[]string{"next", "-commit", "ddd", ledger}, 4},
-		{[]string{"next", "-commit", "ddd", "-known", "TestX", ledger}, 4},
-		{[]string{"next", filepath.Join(dir, "none.tsv")}, 1},
-	} {
-		if got := sweep(t, c.args...); got != fmt.Sprintf("%d\n", c.want) {
-			t.Fatalf("sweep %v is %q, not %d", c.args, got, c.want)
-		}
-	}
 }
 
 // seeds.sh under KEEP_GOING runs every test of a part past a failing one: each failing test is
@@ -236,12 +184,12 @@ func TestRateCountsATestsFirstFailureOnce(t *testing.T) {
 func TestFleetChunksFillGapsAndShareNoSeed(t *testing.T) {
 	dir := t.TempDir()
 	ledger := filepath.Join(dir, "ledger.tsv")
-	hosted := writePart(t, filepath.Join(dir, "hosted"), "ok internal/x TestX: part 0/1 of 300 seeds in 1 s\n", "6400 6 0", "")
+	hosted := writePart(t, filepath.Join(dir, "hosted"), "ok internal/x TestX: part 0/1 of 300 seeds in 1 s\n", "400 6 0", "")
 	for _, lane := range [][]string{{"next", ledger}, {"next", "-night", ledger}} {
 		k := strings.Fields(sweep(t, lane...))[0]
 		sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "aaa", "-range", k, "-jobs", "1", "-run", "u", hosted)
 	}
-	// A hosted range of 640 CPU minutes makes a unit 10: 8 cores run 8 units in 10 minutes, 16 in 20.
+	// A hosted part of 40 CPU minutes, one of 16, makes a unit 10: 8 cores run 8 units in 10 minutes, 16 in 20.
 	type chunk struct{ rng, units int }
 	pick := func(cores int, busy ...chunk) chunk {
 		args := []string{"next", "-fleet", "-cores", strconv.Itoa(cores)}
@@ -301,20 +249,22 @@ func TestFleetChunksFillGapsAndShareNoSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := sweep(t, "next", ledger); got != "2\n" {
-		t.Fatalf("fleet rows moved the hosted lane's next to %q", got)
-	}
-	if got, want := strings.Fields(sweep(t, "next", "-night", ledger))[0], strconv.Itoa(nightBase+1); got != want {
-		t.Fatalf("fleet rows moved the night lane's next to %q, not %q", got, want)
+	for _, lane := range []struct {
+		args []string
+		base int
+	}{{[]string{"next", ledger}, hostedBase}, {[]string{"next", "-night", ledger}, nightBase}} {
+		if got, want := strings.Fields(sweep(t, lane.args...))[0], strconv.Itoa(lane.base+1); got != want {
+			t.Fatalf("fleet rows moved %v to %q, not %q", lane.args, got, want)
+		}
 	}
 	for _, n := range []int{4, 300, 20000} {
 		swept := map[int]int{}
 		for i, r := range rows {
 			lo, hi := r.rng*n, (r.rng+1)*n
 			switch lane(r.rng) {
-			case 1:
-				k, shard := nightSeeds(r.rng)
-				lo, hi = k*n+n*shard/nightParts, k*n+n*(shard+1)/nightParts
+			case 0, 1:
+				k, shard := partSeeds(r.rng)
+				lo, hi = k*n+n*shard/laneParts, k*n+n*(shard+1)/laneParts
 			case 2:
 				k, shard, shards := fleetSeeds(r.rng, r.jobs)
 				lo, hi = k*n+n*shard/shards, k*n+n*(shard+1)/shards
@@ -377,25 +327,24 @@ func TestRecordingAFleetChunkTwiceAddsOneRow(t *testing.T) {
 // known test and on one whose issue is closed is swept again.
 func TestARangeWithAnUntrackedFailureIsSweptAgain(t *testing.T) {
 	ledger := filepath.Join(t.TempDir(), "ledger.tsv")
-	row := "2026-12-08T00:00:00Z\taaa\t1\t100\t2\t1.0\tfail\tTestA@1,TestB@2\n"
+	row := fmt.Sprintf("2026-12-08T00:00:00Z\taaa\t%d\t100\t1\t1.0\tfail\tTestA@1,TestB@2\n", hostedBase)
 	if err := os.WriteFile(ledger, []byte(row), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := sweep(t, "next", "-commit", "bbb", "-known", "TestA", ledger); got != "1\n" {
-		t.Fatalf("range 1 failed on TestB, which no open issue tracks, yet next picked %q", got)
+	if got := sweep(t, "next", "-commit", "bbb", "-known", "TestA", ledger); !strings.HasPrefix(got, fmt.Sprintf("%d ", hostedBase)) {
+		t.Fatalf("part 0 failed on TestB, which no open issue tracks, yet next picked %q", got)
 	}
 }
 
-// A range cut short is swept again even when a part that finished failed on a known test: the
-// parts cut short never ran.
-func TestARangeCutShortBesideAKnownFailureIsSweptAgain(t *testing.T) {
-	dir := t.TempDir()
-	ledger := filepath.Join(dir, "ledger.tsv")
-	fail := writePart(t, filepath.Join(dir, "fail"), "FAIL internal/x TestX over part 0/2 of 300 seeds\n", "60 4 1", "")
-	cancelled := filepath.Join(dir, "cancelled")
-	sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", "aaa", "-range", "1", "-jobs", "2", "-run", "u", fail, cancelled)
-	if got := sweep(t, "next", "-commit", "bbb", "-known", "TestX", ledger); got != "1\n" {
-		t.Fatalf("range 1's second part was cut short, yet next picked %q", got)
+// A part that did not finish is swept again even when it failed on a known test.
+func TestAPartCutShortBesideAKnownFailureIsSweptAgain(t *testing.T) {
+	ledger := filepath.Join(t.TempDir(), "ledger.tsv")
+	row := fmt.Sprintf("2026-12-08T00:00:00Z\taaa\t%d\t100\t1\t1.0\tincomplete\tTestX@1\n", hostedBase)
+	if err := os.WriteFile(ledger, []byte(row), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := sweep(t, "next", "-commit", "bbb", "-known", "TestX", ledger); !strings.HasPrefix(got, fmt.Sprintf("%d ", hostedBase)) {
+		t.Fatalf("part 0 was cut short, yet next picked %q", got)
 	}
 }
 
@@ -454,13 +403,13 @@ func TestAGatesRegressionRangeIsTheLastMainPassed(t *testing.T) {
 	if got := sweep(t, "next", "-main", ledger); got != fmt.Sprintf("%d\n", b+7) {
 		t.Fatalf("the regression lane's next range is %q, not %d", got, b+7)
 	}
-	if got := sweep(t, "next", "-commit", "bbb", ledger); got != "1\n" {
+	if got := sweep(t, "next", "-commit", "bbb", ledger); !strings.HasPrefix(got, fmt.Sprintf("%d ", hostedBase)) {
 		t.Fatalf("the regression lane's rows moved the hosted lane's next to %q", got)
 	}
 }
 
 // A lane's fresh range is drawn at random from its band and redrawn while a row holds it, so two runs
-// never sweep one; a range a row holds and nothing settles is swept again before any draw, and -fresh
+// never sweep one; what no row settles of a range a row holds is swept again before any draw, and -fresh
 // skips that. The fleet draws a seeds range it has not started once those it started are full.
 func TestFreshRangesAreDrawnAtRandomWithinTheirBand(t *testing.T) {
 	defer func(d func(int) int) { drawRange = d }(drawRange)
@@ -474,7 +423,10 @@ func TestFreshRangesAreDrawnAtRandomWithinTheirBand(t *testing.T) {
 		return k
 	}
 	ledger := filepath.Join(t.TempDir(), "ledger.tsv")
-	rows := "2026-12-13T00:00:00Z\taaa\t700\t100\t6\t1.0\tok\t-\n2026-12-13T00:00:00Z\taaa\t9\t100\t6\t1.0\tincomplete\t-\n"
+	// Seeds range 9 of each band is begun, and rows of whole ranges, recorded before the hosted lane kept parts,
+	// leave its choice alone.
+	rows := fmt.Sprintf("2026-12-13T00:00:00Z\taaa\t%d\t100\t1\t1.0\tok\t-\n2026-12-13T00:00:00Z\taaa\t%d\t100\t1\t1.0\tok\t-\n2026-12-13T00:00:00Z\taaa\t9\t100\t6\t1.0\tincomplete\t-\n",
+		hostedBase+9*laneParts, nightBase+9*laneParts)
 	if err := os.WriteFile(ledger, []byte(rows), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -482,20 +434,19 @@ func TestFreshRangesAreDrawnAtRandomWithinTheirBand(t *testing.T) {
 		args []string
 		seq  []int
 		want int
+		n    int
 	}{
-		{[]string{"next", "-commit", "bbb", ledger}, nil, 9},
-		{[]string{"next", "-commit", "aaa", ledger}, []int{699, 8, 41}, 42},
-		{[]string{"next", "-fresh", "-commit", "bbb", ledger}, []int{8, 77}, 78},
+		{[]string{"next", "-commit", "bbb", ledger}, []int{9, 77}, hostedBase + 9*laneParts + 1, 31},
+		{[]string{"next", "-fresh", "-commit", "bbb", ledger}, []int{9, 77}, hostedBase + 77*laneParts, 16},
+		{[]string{"next", "-fresh", "-commit", "bbb", ledger}, []int{(fleetBase-hostedBase)/laneParts - 1}, fleetBase - laneParts, 16},
+		{[]string{"next", "-night", "-commit", "bbb", ledger}, []int{9, 77}, nightBase + 9*laneParts + 1, 31},
+		{[]string{"next", "-night", "-fresh", "-commit", "bbb", ledger}, []int{9, (hostedBase-nightBase)/laneParts - 1}, hostedBase - laneParts, 16},
 	} {
 		seq = c.seq
 		var out bytes.Buffer
-		if err := run(c.args, nil, &out); err != nil || out.String() != fmt.Sprintf("%d\n", c.want) || len(seq) > 0 {
-			t.Fatalf("sweep %v drawing %v printed %q (%v), not %d", c.args, c.seq, out.String(), err, c.want)
+		if err := run(c.args, nil, &out); err != nil || !strings.HasPrefix(out.String(), fmt.Sprintf("%d ", c.want)) || strings.Count(out.String(), "\n") != c.n || len(seq) > 0 {
+			t.Fatalf("sweep %v drawing %v printed %q (%v), not %d parts from %d", c.args, c.seq, out.String(), err, c.n, c.want)
 		}
-	}
-	seq = []int{5}
-	if got := strings.Fields(sweep(t, "next", "-night", "-commit", "bbb", ledger)); got[0] != strconv.Itoa(nightBase+5*nightParts) {
-		t.Fatalf("the night lane drawing seeds range 5 of its band printed %v first", got)
 	}
 	full := fmt.Sprintf("2026-12-13T00:00:00Z\taaa\t%d\t100\t%d\t1.0\tok\t-\n", fleetBase+3*fleetUnits, fleetUnits)
 	if err := os.WriteFile(ledger, []byte(full), 0o644); err != nil {
@@ -509,53 +460,101 @@ func TestFreshRangesAreDrawnAtRandomWithinTheirBand(t *testing.T) {
 	}
 }
 
-// The night lane sweeps a seeds range in parts, each recorded on its own: a run cut off keeps the parts it
-// finished, and the next run sweeps the rest of that seeds range, a part that failed on a test no open
-// issue tracks among them, before it draws a new one.
-func TestANightRunCutOffKeepsThePartsItFinished(t *testing.T) {
+// The hosted and night lanes sweep a seeds range in parts, each recorded on its own: a run cut off keeps the
+// parts it finished, and the next run sweeps the rest of that seeds range, a part that failed on a test no
+// open issue tracks among them, before it draws a new one. Neither lane sees the other's rows.
+func TestARunCutOffKeepsThePartsItFinished(t *testing.T) {
 	dir := t.TempDir()
 	ledger := filepath.Join(dir, "ledger.tsv")
 	pass := writePart(t, filepath.Join(dir, "pass"), "ok internal/x TestX: part 0/16 of 300 seeds in 1 s\n", "60 4 0", "")
 	fail := writePart(t, filepath.Join(dir, "fail"), "FAIL internal/x TestX over part 2/16 of 300 seeds\n", "60 4 1", "")
 	type part struct{ row, k, shard, shards int }
-	parts := func(args ...string) []part {
-		var ps []part
-		for _, l := range strings.Split(strings.TrimSpace(sweep(t, append(append([]string{"next", "-night"}, args...), ledger)...)), "\n") {
-			var p part
-			if _, err := fmt.Sscan(l, &p.row, &p.k, &p.shard, &p.shards); err != nil {
-				t.Fatalf("line %q: %v", l, err)
+	for _, lane := range []struct {
+		args []string
+		base int
+	}{{[]string{"next"}, hostedBase}, {[]string{"next", "-night"}, nightBase}} {
+		// The band's first seeds range, which no other lane runs.
+		k := nightBase + (lane.base-nightBase)/laneParts
+		parts := func(args ...string) []part {
+			var ps []part
+			for _, l := range strings.Split(strings.TrimSpace(sweep(t, slices.Concat(lane.args, args, []string{ledger})...)), "\n") {
+				var p part
+				if _, err := fmt.Sscan(l, &p.row, &p.k, &p.shard, &p.shards); err != nil {
+					t.Fatalf("line %q: %v", l, err)
+				}
+				ps = append(ps, p)
 			}
-			ps = append(ps, p)
+			return ps
 		}
-		return ps
-	}
-	record := func(commit string, row int, dir string) {
-		sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", commit, "-range", strconv.Itoa(row), "-jobs", "1", "-run", "u", dir)
-	}
-	first := parts("-commit", "aaa")
-	if len(first) != nightParts || first[0] != (part{nightBase, nightBase, 0, nightParts}) || first[15] != (part{nightBase + 15, nightBase, 15, nightParts}) {
-		t.Fatalf("an empty ledger's night run is %v, not the %d parts of seeds range %d", first, nightParts, nightBase)
-	}
-	record("aaa", first[0].row, pass)
-	record("aaa", first[1].row, pass)
-	record("aaa", first[2].row, fail)
-	for _, c := range []struct {
-		args  []string
-		first int
-	}{
-		{[]string{"-commit", "bbb"}, 2},
-		{[]string{"-commit", "bbb", "-known", "TestX"}, 3},
-		{[]string{"-commit", "aaa"}, 3},
-	} {
-		got := parts(c.args...)
-		if got[0] != first[c.first] || len(got) != nightParts-c.first {
-			t.Fatalf("next %v after a run cut off in part 3 is %v, not parts %d to 15 of seeds range %d", c.args, got, c.first, nightBase)
+		record := func(commit string, row int, dir string) {
+			sweep(t, "record", "-dry-run", "-ledger", ledger, "-commit", commit, "-range", strconv.Itoa(row), "-jobs", "1", "-run", "u", dir)
+		}
+		first := parts("-commit", "aaa")
+		if len(first) != laneParts || first[0] != (part{lane.base, k, 0, laneParts}) || first[15] != (part{lane.base + 15, k, 15, laneParts}) {
+			t.Fatalf("an empty ledger's run is %v, not the %d parts of seeds range %d", first, laneParts, k)
+		}
+		record("aaa", first[0].row, pass)
+		record("aaa", first[1].row, pass)
+		record("aaa", first[1].row, pass) // a second record at one commit adds no row
+		record("aaa", first[2].row, fail)
+		for _, c := range []struct {
+			args  []string
+			first int
+		}{
+			{[]string{"-commit", "bbb"}, 2},
+			{[]string{"-commit", "bbb", "-known", "TestX"}, 3},
+			{[]string{"-commit", "aaa"}, 3},
+		} {
+			got := parts(c.args...)
+			left := laneParts - c.first
+			if got[0] != first[c.first] || len(got) != left+laneParts || got[left-1] != first[15] || got[left].k != k+1 {
+				t.Fatalf("next %v after a run cut off in part 3 is %v, not parts %d to 15 of seeds range %d and the next range's", c.args, got, c.first, k)
+			}
+		}
+		for _, p := range first[2:] {
+			record("bbb", p.row, pass)
+		}
+		if got := parts("-commit", "bbb"); len(got) != laneParts || got[0] != (part{lane.base + laneParts, k + 1, 0, laneParts}) {
+			t.Fatalf("with seeds range %d swept the run is %v, not every part of the next", k, got)
 		}
 	}
-	for _, p := range first[2:] {
-		record("bbb", p.row, pass)
+	rows, err := loadLedger(ledger)
+	if err != nil || len(rows) != 2*(laneParts+1) {
+		t.Fatalf("the ledger holds %d rows (%v), not %d", len(rows), err, 2*(laneParts+1))
 	}
-	if got := parts("-commit", "bbb"); len(got) != nightParts || got[0] != (part{nightBase + nightParts, nightBase + 1, 0, nightParts}) {
-		t.Fatalf("with seeds range %d swept the night run is %v, not every part of the next", nightBase, got)
+}
+
+// One part that never finishes must not hold the lane to itself: a run still fills its jobs.
+func TestAPartThatNeverFinishesDoesNotHoldTheLane(t *testing.T) {
+	var rows []row
+	for i := range laneParts {
+		if i != 3 {
+			rows = append(rows, row{rng: hostedBase + i, commit: "a", jobs: 1, result: "ok"})
+		}
+	}
+	draws = 1
+	if ps := next(rows, hostedBase, fleetBase, false, "b", nil); len(ps) < 6 {
+		t.Errorf("with part 3 never finishing every run sweeps only %v, of 6 jobs", ps)
+	}
+}
+
+// A ledger line cut short stops no lane: the sweep plans and records over the rows that can be read.
+func TestABadLedgerLineStopsNoSweep(t *testing.T) {
+	dir := t.TempDir()
+	ledger := filepath.Join(dir, "ledger.tsv")
+	rows := "2026-12-17T09:00:00Z\tc\t53687\n"
+	for i := range laneParts - 1 {
+		rows += row{rng: hostedBase + i, commit: "a", seeds: 1, jobs: 1, result: "ok"}.String() + "\n"
+	}
+	if err := os.WriteFile(ledger, []byte(rows), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := sweep(t, "next", "-commit", "b", ledger); !strings.HasPrefix(got, fmt.Sprintf("%d ", hostedBase+laneParts-1)) {
+		t.Errorf("past a line cut short, next picked %q", got)
+	}
+	part := writePart(t, filepath.Join(dir, "p"), "ok internal/a TestA: part 0/16 of 100 seeds in 1 s\n", "60 4 0", "")
+	sweep(t, "record", "-ledger", ledger, "-commit", "b", "-range", strconv.Itoa(hostedBase+laneParts-1), "-jobs", "1", "-run", "u", part)
+	if got, _ := os.ReadFile(ledger); !strings.HasSuffix(string(got), "\tok\t-\n") {
+		t.Errorf("past a line cut short, the part is not recorded:\n%s", got)
 	}
 }

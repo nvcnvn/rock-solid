@@ -2,15 +2,13 @@
 // one line per range of seeds swept, on the branch sweep-ledger. Range k is seeds k*n to k*n+n-1 of
 // every seeded test, n its count in scripts/seeds.sh (SEEDS_RANGE=k); range 0 is the gate's.
 //
-//	sweep next [-fresh] [-commit sha] [-known test,...] ledger.tsv
-//	                                        the range to sweep at commit in the hosted lane: the lowest
-//	                                        one failed or cut short and not swept at commit, whose failing
-//	                                        tests no open issue tracks (known), else (or with -fresh) one
-//	                                        drawn at random from the lane's band
-//	sweep next -night [-fresh] [-commit sha] [-known test,...] ledger.tsv
-//	                                        the night lane's parts to sweep at commit, by the same rule per
-//	                                        part, all of one seeds range: "<range> <SEEDS_RANGE> <SHARD>
-//	                                        <SHARDS>" per line
+//	sweep next [-night] [-fresh] [-commit sha] [-known test,...] ledger.tsv
+//	                                        the parts the hosted (or night) lane sweeps at commit,
+//	                                        "<range> <SEEDS_RANGE> <SHARD> <SHARDS>" per line: those left of
+//	                                        the seeds ranges it started, a part left when no row of it
+//	                                        passed, ran at commit or failed only on tests an open issue
+//	                                        tracks (known), and, with fewer than 16 of them, or alone with
+//	                                        -fresh, every part of one drawn at random from the lane's band
 //	sweep next -fleet -cores n [-minutes m] [-busy range:units,...] ledger.tsv
 //	                                        the fleet lane's next chunk for n cores and about m minutes:
 //	                                        "<range> <units> <SEEDS_RANGE> <SHARD> <SHARDS>"
@@ -129,15 +127,17 @@ func readable(r io.Reader) []row {
 	return rows
 }
 
-// nightBase is the first range of the night lane, swept on a self-hosted runner beside the hosted
-// sweep: the two lanes pick ranges from the same ledger at the same time, so each counts only its own.
-// The lane runs and records a seeds range in nightParts parts, so a run cut off keeps the parts it
-// finished: a night row's range nightBase+j*nightParts+i is part i of seeds range nightBase+j.
+// nightBase is the first range of the night lane, swept on a self-hosted runner beside the hosted sweep,
+// and hostedBase the hosted lane's: the two pick ranges from the same ledger at the same time, so each counts
+// only its own. Both run and record a seeds range in laneParts parts, so a run cut off keeps the parts it
+// finished: a row's range nightBase+j*laneParts+i, of either lane, is part i of seeds range nightBase+j. A
+// hosted row below nightBase is a whole range, of when the lane recorded those.
 const (
-	nightBase = 1 << 20
-	// ponytail: a part is about 20 minutes on the lent laptop at JOBS=2; changing it renumbers the
-	// rows already in the ledger, so start the lane on a fresh band if it must change.
-	nightParts = 16
+	nightBase  = 1 << 20
+	hostedBase = 1 << 29
+	// ponytail: a part is about 20 minutes on the lent laptop at JOBS=2 and 8 on a hosted runner; changing it
+	// renumbers the rows already in the ledger, so start the lanes on fresh bands if it must change.
+	laneParts = 16
 )
 
 // fleetBase is the first range of the fleet lane (tools/fleet), which sweeps in chunks sized to a
@@ -159,6 +159,8 @@ func lane(rng int) int {
 		return 3
 	case rng >= fleetBase:
 		return 2
+	case rng >= hostedBase:
+		return 0
 	case rng >= nightBase:
 		return 1
 	}
@@ -180,75 +182,49 @@ func settles(r row, commit string, known map[string]bool) bool {
 	})
 }
 
-// next is the hosted lane's lowest range that a row holds but none settles, else a fresh draw from its
-// band (1 to 2^20) that no row holds; with fresh, always a draw.
-func next(rows []row, fresh bool, commit string, known map[string]bool) int {
-	held := map[int]bool{}
-	settled := map[int]bool{}
-	for _, r := range rows {
-		if lane(r.rng) != 0 {
-			continue
-		}
-		held[r.rng] = true
-		if settles(r, commit, known) {
-			settled[r.rng] = true
-		}
-	}
-	if !fresh {
-		for _, rng := range slices.Sorted(maps.Keys(held)) {
-			if !settled[rng] {
-				return rng
-			}
-		}
-	}
-	for {
-		if k := 1 + drawRange(nightBase-1); !held[k] {
-			return k
-		}
-	}
-}
-
-// nightNext is the night lane's parts no row settles of its lowest seeds range a row holds a part of,
-// whether a row holds them or a cut-off run never reached them; else every part of a seeds range drawn at
-// random among those no row holds a part of; with fresh, always a draw.
-func nightNext(rows []row, fresh bool, commit string, known map[string]bool) []int {
+// next is the parts of ranges lo to hi, a lane's band, that no row settles in the seeds ranges a row holds a part
+// of, the lowest range first, whether a row holds them or a cut-off run never reached them, and, while those are
+// fewer than laneParts, every part of a seeds range drawn at random among those no row holds a part of: a part that
+// never finishes is then never all that a run sweeps. With fresh, the draw alone.
+func next(rows []row, lo, hi int, fresh bool, commit string, known map[string]bool) []int {
 	started := map[int]bool{}
 	settled := map[int]bool{}
 	for _, r := range rows {
-		if lane(r.rng) != 1 {
+		if r.rng < lo || r.rng >= hi {
 			continue
 		}
-		started[(r.rng-nightBase)/nightParts] = true
+		started[(r.rng-lo)/laneParts] = true
 		if settles(r, commit, known) {
 			settled[r.rng] = true
 		}
 	}
 	parts := func(j int) []int {
 		var ps []int
-		for p := nightBase + j*nightParts; p < nightBase+(j+1)*nightParts; p++ {
+		for p := lo + j*laneParts; p < lo+(j+1)*laneParts; p++ {
 			if !settled[p] {
 				ps = append(ps, p)
 			}
 		}
 		return ps
 	}
+	var ps []int
 	if !fresh {
 		for _, j := range slices.Sorted(maps.Keys(started)) {
-			if ps := parts(j); len(ps) > 0 {
+			if ps = append(ps, parts(j)...); len(ps) >= laneParts {
 				return ps
 			}
 		}
 	}
 	for {
-		if j := drawRange((fleetBase - nightBase) / nightParts); !started[j] {
-			return parts(j)
+		if j := drawRange((hi - lo) / laneParts); !started[j] {
+			return append(ps, parts(j)...)
 		}
 	}
 }
 
-// nightSeeds is the seeds.sh run of a night row: SEEDS_RANGE and SHARD, of nightParts SHARDS.
-func nightSeeds(rng int) (seedsRange, shard int) {
-	return nightBase + (rng-nightBase)/nightParts, (rng - nightBase) % nightParts
+// partSeeds is the seeds.sh run of a hosted or night row: SEEDS_RANGE and SHARD, of laneParts SHARDS.
+func partSeeds(rng int) (seedsRange, shard int) {
+	return nightBase + (rng-nightBase)/laneParts, (rng - nightBase) % laneParts
 }
 
 // finished reports whether every part of a row's run ended and named what failed: a part that died
@@ -296,13 +272,17 @@ func nextRegress(rows []row) int {
 	return k
 }
 
-// fleetUnitMin is the CPU minutes of a fleet unit, from the median of the last ten hosted ranges that
-// passed.
+// fleetUnitMin is the CPU minutes of a fleet unit, from the median of the last ten hosted parts (or whole
+// ranges) that passed.
 func fleetUnitMin(rows []row) float64 {
 	var mins []float64
 	for i := len(rows) - 1; i >= 0 && len(mins) < 10; i-- {
 		if lane(rows[i].rng) == 0 && rows[i].result == "ok" {
-			mins = append(mins, rows[i].cpuMin)
+			m := rows[i].cpuMin
+			if rows[i].rng >= hostedBase {
+				m *= laneParts
+			}
+			mins = append(mins, m)
 		}
 	}
 	if len(mins) == 0 {
@@ -741,13 +721,13 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			for _, t := range strings.Split(*known, ",") {
 				knownTests[t] = t != ""
 			}
-			if !*night {
-				fmt.Fprintln(stdout, next(rows, *fresh, *commit, knownTests))
-				return nil
+			lo, hi := hostedBase, fleetBase
+			if *night {
+				lo, hi = nightBase, hostedBase
 			}
-			for _, p := range nightNext(rows, *fresh, *commit, knownTests) {
-				k, shard := nightSeeds(p)
-				fmt.Fprintln(stdout, p, k, shard, nightParts)
+			for _, p := range next(rows, lo, hi, *fresh, *commit, knownTests) {
+				k, shard := partSeeds(p)
+				fmt.Fprintln(stdout, p, k, shard, laneParts)
 			}
 			return nil
 		}

@@ -1,10 +1,10 @@
-# The seed sweep: every half hour, scripts/seeds.sh over a range of seeds at the head of main (SEEDS_RANGE,
-# the k-th range of each test's own count; scripts/sweep-next.sh: one failed or cut short before, else
-# a fresh one drawn at random), every test of it past a failing one, split across at most 6 hosted jobs; while
-# packages changed in the last day, half the jobs run a second fresh range over their tests alone, several
-# times over (scripts/sweep-follow.sh), recorded as a row of its own. Each range is recorded in
-# ledger.tsv on the branch sweep-ledger (tools/sweep); a failing test opens an issue with its replay
-# command and facts dump. scripts/sweep-rate.sh reads the ledger. It runs behind gates and agents' try
+# The seed sweep: every half hour, scripts/seeds.sh over parts of ranges of seeds at the head of main
+# (scripts/sweep-next.sh: at least 16 parts of about 8 minutes each, those left of ranges begun before first, then a fresh
+# one's, drawn at random), every test past a failing one, on at most 6 hosted jobs at a time; while packages changed in the last
+# day, every second part is of a fresh range that runs their tests alone, several times over
+# (scripts/sweep-follow.sh). Each part that finished is a row of its own in ledger.tsv on the branch sweep-ledger
+# (tools/sweep), also when the run is cancelled, which so costs only the parts in hand; a failing test opens an issue
+# with its replay command and facts dump. scripts/sweep-rate.sh reads the ledger. It runs behind gates and agents' try
 # runs: it starts no part while a gate or try run whose latest attempt started in the last 2 hours is
 # queued or in progress, a new gate's plan cancels it, and so does a try run that finds too few hosted
 # runners free (tryrun.sh). A gate stuck queued (sys2-gate down) holds the sweep off for 2 hours at most;
@@ -35,8 +35,6 @@ jobs:
       actions: read
       issues: read
     outputs:
-      range: ${{ steps.plan.outputs.range }}
-      follow: ${{ steps.plan.outputs.follow }}
       parts: ${{ steps.plan.outputs.parts }}
     steps:
       # The history, for the packages changed in the last day (scripts/sweep-follow.sh).
@@ -50,7 +48,6 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          MAX_JOBS: 6
         run: |
           since=$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           for wf in gate.yml try.yml; do
@@ -62,18 +59,16 @@ jobs:
               exit 0
             fi
           done
-          next=$(scripts/sweep-next.sh)
-          range=$(head -n 1 <<<"$next") follow=$(sed -n 2p <<<"$next")
-          echo "range $range at $GITHUB_SHA in $MAX_JOBS jobs${follow:+, half of them range, scale and tests $follow}"
-          echo "range=$range" >>"$GITHUB_OUTPUT"
-          echo "follow=$follow" >>"$GITHUB_OUTPUT"
-          echo "parts=[$(seq 0 $((MAX_JOBS - 1)) | paste -s -d, -)]" >>"$GITHUB_OUTPUT"
+          parts=$(scripts/sweep-next.sh)
+          jq -r '.[] | "row \(.row): range \(.range) part \(.shard)/\(.shards), \(.scale) times, \(if .tests == "" then "every test" else .tests end)"' <<<"$parts"
+          echo "parts=$parts" >>"$GITHUB_OUTPUT"
 
   seeds:
     needs: plan
     if: needs.plan.outputs.parts != '[]'
-    name: seeds (${{ matrix.part }})
+    name: seeds (${{ matrix.part.range }}, ${{ matrix.part.shard }})
     strategy:
+      max-parallel: 6
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.plan.outputs.parts) }}
@@ -94,29 +89,22 @@ jobs:
           key: setup-go-Linux-x64-ubuntu
           restore-keys: setup-go-Linux-x64-ubuntu
       - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
-      # With tests to follow, the first half of the parts runs the range over every test, the second half
-      # the follow range over those tests, scale times over.
+      # A part that finished, failing tests or not, succeeds: its meta and log say how it went. One cut off
+      # uploads nothing, and a later run sweeps it.
       - env:
-          RANGE: ${{ needs.plan.outputs.range }}
-          FOLLOW: ${{ needs.plan.outputs.follow }}
-          PART: ${{ strategy.job-index }}
-          PARTS: ${{ strategy.job-total }}
-        run: |
-          half=$((PARTS / 2))
-          if [ -z "$FOLLOW" ] || ((half == 0)); then
-            export SEEDS_RANGE=$RANGE SHARD=$PART SHARDS=$PARTS
-          elif ((PART < half)); then
-            export SEEDS_RANGE=$RANGE SHARD=$PART SHARDS=$half
-          else
-            read -r SEEDS_RANGE SEEDS_SCALE TESTS <<<"$FOLLOW"
-            export SEEDS_RANGE SEEDS_SCALE TESTS SHARD=$((PART - half)) SHARDS=$((PARTS - half))
-          fi
-          scripts/sweep-part.sh
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          SEEDS_RANGE: ${{ matrix.part.range }}
+          SEEDS_SCALE: ${{ matrix.part.scale }}
+          SHARD: ${{ matrix.part.shard }}
+          SHARDS: ${{ matrix.part.shards }}
+          TESTS: ${{ matrix.part.tests }}
+          OUT: parts/sweep-part-${{ matrix.part.row }}
+        run: scripts/sweep-part.sh || [ -s "$OUT/meta" ]
+      # The artifact holds its part's folder: download-artifact unpacks a lone artifact into path itself,
+      # not into a folder of its name.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sweep-part-${{ matrix.part }}
-          path: out/
+          name: sweep-part-${{ matrix.part.row }}
+          path: parts/
           retention-days: 30
 
   # The only job that writes: ledger.tsv on sweep-ledger, and issues.
@@ -133,28 +121,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # A part with no artifact counts as unfinished, and the range as incomplete.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           pattern: sweep-part-*
           path: parts
+          merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
-          RANGE: ${{ needs.plan.outputs.range }}
-          FOLLOW: ${{ needs.plan.outputs.follow }}
           PARTS: ${{ needs.plan.outputs.parts }}
-        # The follow range is a row of its own, its seeds column the seeds its tests ran.
-        run: |
-          jobs=$(jq length <<<"$PARTS") half=$(($(jq length <<<"$PARTS") / 2))
-          [ -n "$FOLLOW" ] && ((half > 0)) || half=$jobs
-          dirs=()
-          for i in $(seq 0 $((half - 1))); do dirs+=("parts/sweep-part-$i"); done
-          status=0
-          scripts/sweep-record.sh "$RANGE" "$half" "${dirs[@]}" || status=$?
-          ((half < jobs)) || exit $status
-          git worktree remove --force ledger 2>/dev/null || true
-          dirs=()
-          for i in $(seq "$half" $((jobs - 1))); do dirs+=("parts/sweep-part-$i"); done
-          scripts/sweep-record.sh "${FOLLOW%% *}" $((jobs - half)) "${dirs[@]}" || status=$?
-          exit $status
+        run: scripts/sweep-record.sh -parts parts
