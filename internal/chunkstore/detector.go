@@ -47,7 +47,7 @@ type watched struct {
 	down  bool
 	since core.Tick
 	cause downCause
-	// inherited is set for a disk the record already had down when the detector first saw it: it never saw why, and holds it as failed.
+	// inherited is set for a disk the record already had down when the detector first saw it: it never saw why, and lets it rejoin as a silent one, so no failover restarts a wait.
 	inherited bool
 	// damped holds the disk down until a whole flap_window passes normal; marks are its last FlapCount marks, oldest first.
 	damped bool
@@ -92,7 +92,7 @@ type Detector struct {
 	noFullFail bool
 }
 
-// NewDetector watches the disks of rec from start, the beginning of this leader's lease: a disk not heard from by start plus node_down_after is marked down then, and a disk rec has down stays down from when rec says, as if it had failed. It numbers its probes above *probes, the last probe ID sent from its address, and keeps *probes the last it sent: a probe answer matches by ID alone, so a late one to an earlier detector's probe must name none of this one's.
+// NewDetector watches the disks of rec from start, the beginning of this leader's lease: a disk not heard from by start plus node_down_after is marked down then, and a disk rec has down stays down from when rec says until its first normal heartbeat. It numbers its probes above *probes, the last probe ID sent from its address, and keeps *probes the last it sent: a probe answer matches by ID alone, so a late one to an earlier detector's probe must name none of this one's.
 func NewDetector(rec *DiskRecord, start core.Tick, probes *uint64) *Detector {
 	d := &Detector{rec: rec, last: start, probes: probes}
 	d.sync(start)
@@ -149,8 +149,8 @@ func (d *Detector) Heard(id uint32) (core.Tick, int, bool) {
 // DownState is why a down disk is held down and what its rejoin waits on: Failed for a repeated or
 // long stall, a failed log, fail-slow or a full log, which wait SlowDiskWindow normal, against silence
 // and Stalled, a first short stall, which wait for the next normal heartbeat; Full while its heartbeats say its log is full, which holds it down;
-// Inherited for a disk the record had down before this detector saw it,
-// held as Failed without knowing why; Damped for the flap damping, which waits FlapWindow; and Normal,
+// Inherited for a disk the record had down before this detector saw it, which waits for the next
+// normal heartbeat too; Damped for the flap damping, which waits FlapWindow; and Normal,
 // since NormalFrom (0 until then), once its heartbeats are normal, which both waits count from.
 type DownState struct {
 	Failed, Stalled, Full, Inherited, Damped, Normal bool
@@ -220,7 +220,7 @@ func (d *Detector) sync(now core.Tick) {
 	for len(d.disks) < len(d.rec.Disks()) {
 		w := watched{heard: now}
 		if r := d.rec.Disks()[len(d.disks)]; !r.Up {
-			w.down, w.since, w.cause, w.inherited = true, r.DownSince, causeFailed, true
+			w.down, w.since, w.cause, w.inherited = true, r.DownSince, causeSilent, true
 		}
 		d.disks = append(d.disks, w)
 	}

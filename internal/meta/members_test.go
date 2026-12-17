@@ -394,7 +394,7 @@ func TestADownMarkCarriesItsAgeAcrossAFailover(t *testing.T) {
 		r.c.cut[r.l] = true
 		r.l = r.c.elect()
 		r.ctl, r.now = r.load(r.l), clock
-		r.hearAll()
+		r.hearAll(0)
 		since := clock - min(5*AgeStep, clock)
 		r.run(since+chunkstore.RefillAfter-sec-r.now, 0)
 		r.settle(in)

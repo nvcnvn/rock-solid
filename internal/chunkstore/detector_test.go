@@ -287,7 +287,7 @@ func TestAReportBeforeAFirstHeartbeatSendsNoProbe(t *testing.T) {
 	h.wantUp(2)
 }
 
-// A new control-plane leader keeps the marks of the leader before, as the disk record holds them: a disk down stays down from when it was marked, and rejoins as a disk that failed.
+// A new control-plane leader keeps the marks of the leader before, as the disk record holds them: a disk down stays down from when it was marked, and is up in the record once it rejoins.
 func TestANewLeaderKeepsTheRecordedMarks(t *testing.T) {
 	h := newDetector(t, 3, rep3Pool, sec)
 	h.beats(sec, 2*sec)
@@ -301,9 +301,7 @@ func TestANewLeaderKeepsTheRecordedMarks(t *testing.T) {
 	h.d.View(&h.table, h.pools())
 	h.timerAt, h.ctx.Now = 0, 10*sec
 	h.wantDown(1, 3*sec)
-	h.beats(10*sec, 69*sec)
-	h.wantDown(1, 3*sec)
-	h.beats(70*sec, 70*sec)
+	h.beats(10*sec, 10*sec)
 	h.wantUp(1)
 	if !h.rec.Disks()[0].Up {
 		t.Fatal("the record still has disk 1 down")
@@ -789,6 +787,39 @@ func TestDownTellsADiskInheritedDownFromOneSeenToFail(t *testing.T) {
 	d := NewDetector(&h.rec, 20*sec, new(uint64))
 	if st, ok := d.Down(1); ok && st == seen {
 		t.Fatalf("a disk a new leader inherited down reads %+v, the same as one it saw stall: explain disk would name a cause this leader never saw", st)
+	}
+}
+
+// A disk a new leader inherits down is up at its first heartbeat that shows nothing wrong, whatever the old leader held it
+// for, so no failover restarts a wait: a group whose leader changes more often than slow_disk_window would otherwise never
+// take the disk back. One whose heartbeats still show it wrong stays down.
+func TestANewLeaderTakesAnInheritedDiskBackAtItsFirstNormalHeartbeat(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		down func(h *dharness)
+	}{
+		{"silent", func(h *dharness) { h.beats(3*sec, 10*sec, 1) }},
+		{"stalled once", func(h *dharness) { h.beat(3*sec, 1, MemberTimeoutAfter, false) }},
+		{"stalled for node_down_after", func(h *dharness) { h.beat(3*sec, 1, NodeDownAfter, false) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newDetector(t, 3, rep3Pool, sec)
+			h.beats(sec, 2*sec)
+			c.down(h)
+			if down, _ := h.down(1); !down {
+				t.Fatal("the disk is up")
+			}
+			h.d = NewDetector(&h.rec, 20*sec, new(uint64))
+			h.publish()
+			h.beat(21*sec, 1, 0, true)
+			if down, _ := h.down(1); !down {
+				t.Fatal("the disk is up")
+			}
+			h.d = NewDetector(&h.rec, 22*sec, new(uint64))
+			h.publish()
+			h.beat(23*sec, 1, 0, false)
+			h.wantUp(1)
+		})
 	}
 }
 

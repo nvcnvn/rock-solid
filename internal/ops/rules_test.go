@@ -523,8 +523,7 @@ func TestExplainDiskSaysWhyItIsDownAndWhenItRejoins(t *testing.T) {
 		{"failed, normal past the window", func(l *LeaderDisk) { l.Cause, l.Normal, l.NormalAgeUs = "failed", true, 90_000_000 }, "failed: it stalled again within flap_window or past node_down_after, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window",
 			"at the leader's next pass: its heartbeats have been normal for 1m30s, past slow_disk_window (1m0s); sooner while a PG it belongs to cannot serve without it"},
 		{"full", func(l *LeaderDisk) { l.Cause, l.Needed = "full", true }, "its log is full: no room for a peering decision even in the reserve segment lent to decisions; held down while its heartbeats say full", "once its heartbeats stop saying full, as a failed disk; nothing frees its log for it: free space on it or add a disk to the pool, and do not declare it lost, as it still serves recovery reads"},
-		{"inherited", func(l *LeaderDisk) { l.Cause = "inherited" }, "not known: it was down before this leader took over, which holds it as if it had failed",
-			"after slow_disk_window (1m0s) of normal heartbeats, which have not started; sooner while a PG it belongs to cannot serve without it"},
+		{"inherited", func(l *LeaderDisk) { l.Cause = "inherited" }, "not known: it was down before this leader took over", "at its next normal heartbeat"},
 		{"damped", func(l *LeaderDisk) {
 			l.Cause, l.Damped, l.Normal, l.NormalAgeUs, l.Flaps = "failed", true, true, 180_000_000, 5
 		}, "failed: it stalled again within flap_window or past node_down_after, its log failed, a probe showed either, or its latency stayed past slow_disk_factor for slow_disk_window; flap damping holds it down too, after 5 marks within flap_window",

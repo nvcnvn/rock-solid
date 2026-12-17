@@ -861,7 +861,8 @@ func (d *DiskStatus) storeFull() bool { return d.Error == disklog.ErrNoSpace.Err
 // rejoinText is the cause and rejoin lines of explain disk for a down disk: why the leader's
 // detector holds it down, and what its return waits on. The wait is the longer of flap_window
 // when flap damping holds it and slow_disk_window when it failed or was slow, counted from the
-// first of the heartbeats that have been normal since; a silent or once-stalled disk waits for the next.
+// first of the heartbeats that have been normal since; a disk silent, stalled once or
+// inherited down waits for the next.
 func (d *DiskStatus) rejoinText() string {
 	var cause string
 	switch d.Cause {
@@ -877,7 +878,7 @@ func (d *DiskStatus) rejoinText() string {
 			cause = "its log is full: its store stopped with no free segment left and nothing its cleaner could free (see cleaner)"
 		}
 	case "inherited":
-		cause = "not known: it was down before this leader took over, which holds it as if it had failed"
+		cause = "not known: it was down before this leader took over"
 	default:
 		return "cause    not known: no leader was read, or the one read does not hold the disk down itself (it runs an older release)\n"
 	}
@@ -894,7 +895,7 @@ func (d *DiskStatus) rejoinText() string {
 	switch {
 	case d.Damped:
 		wait, window = time.Duration(chunkstore.FlapWindow)*time.Microsecond, "flap_window"
-	case d.Cause != "silent" && d.Cause != "stalled":
+	case d.Cause == "failed":
 		wait, window = time.Duration(chunkstore.SlowDiskWindow)*time.Microsecond, "slow_disk_window"
 	}
 	rejoin := "at its next normal heartbeat"
