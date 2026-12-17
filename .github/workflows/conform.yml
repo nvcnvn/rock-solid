@@ -30,28 +30,6 @@ defaults:
   run:
     shell: bash
 
-env:
-  RUN: ^TestPeeringKeepsAcknowledgedWritesAcrossPrimaries$|^TestConformResendSeeds$|^TestConformReplacementSeeds$|^TestConformLease$
-  # The nightly sweep's 300 seeds, about 1,200 traces, take about 3 hours on the SYS-2 at 4 traces at
-  # once: 500 took 2 h 38 m to 5 h 04 m (12-01 to 12-07), too near DEADLINE on a loaded box.
-  COUNT: "300"
-  # Plants run from seed 0: conform.sh fails a caught plant that fires on none of seeds 0 to 39, the
-  # nightly run's 40, which took 2 h 23 m to 4 h 04 m on the SYS-2 (12-01 to 12-08). The gate's 10 take
-  # about a quarter of that; every caught plant is rejected on one of them, and one that stops firing
-  # there gives no evidence instead of failing until that night.
-  PLANT_COUNT: "40"
-  GATE_PLANT_COUNT: "10"
-  # The SYS-2 runs a trace about half as fast as the M4 Pro, and a trace that passes in 1,200 s there
-  # gets 40 minutes here: seed 391795 passes in 549 s on the M4 Pro and gave no verdict in 20 minutes. Its
-  # two runners share one slice of 8 threads and 20 GB, and a gate's jobs can run beside a nightly's, so
-  # each runs 4 traces of 2 GB heap: at 6 each, a gate's traces beside a nightly ran 4.5 times slower
-  # and missed this limit.
-  TLC_SECONDS: "2400"
-  JOBS: "4"
-  # 320 minutes, inside the jobs' timeout of 340: a run slowed by traces that give no verdict still
-  # prints every line before the job ends.
-  DEADLINE: "19200"
-
 jobs:
   # A gate's run takes eight hosted runners side by side: the scripted traces, the sweep in three
   # parts of seeds and the plants in four of conform.sh's parts. A hosted runner's traces take about 1.6 times the SYS-2's. A nightly run, hours long, stays on the
@@ -79,61 +57,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - id: seeds
+      - run: scripts/conform-part.sh "$KIND" "$MODE" $PART
         env:
-          INPUT_FIRST: ${{ inputs.first }}
-          SCRIPTED: ${{ inputs.scripted }}
-          EXPLORE: ${{ inputs.explore }}
-          PART: ${{ matrix.part }}
-        # The gate runs the scripted traces, which take no seed, in a job of their own, and seeds 0 to 39
-        # in parts, PART naming the first and last seed. A nightly run checks the same window every
-        # night, seeds 0 to COUNT - 1, so its failures are the ones conform.sh lists in expected and any
-        # other is a regression; a dispatch with first checks another window. An exploring run checks
-        # COUNT fresh seeds past that window, a window a day's date picks. Go's regexp has no lookahead,
-        # so the parts' pattern spells out "TestConform but not TestConformSc".
-        run: |
-          if [ "$SCRIPTED" = true ]; then
-            if [ "$PART" = scripted ]; then
-              printf 'first=0\ncount=1\nrun=^TestConformSc\n' >>"$GITHUB_OUTPUT"
-            else
-              printf 'first=%s\ncount=%s\nrun=^TestConform([^S]|S[^c])|%s\n' "${PART%-*}" $((${PART#*-} - ${PART%-*} + 1)) "$RUN" >>"$GITHUB_OUTPUT"
-            fi
-            exit
-          fi
-          first=${INPUT_FIRST:-0}
-          [ "$EXPLORE" != true ] || first=$(($(date -u +%s) / 86400 % 2000 * COUNT + COUNT))
-          echo "first=$first" >>"$GITHUB_OUTPUT"
-          printf 'count=%s\nrun=%s\n' "$COUNT" "$RUN" >>"$GITHUB_OUTPUT"
-      # A gate's sweep ends at its first failure (FAIL_FAST), the run's verdict, rather than at its slowest trace.
-      - name: sweep
-        if: matrix.mode == 'sweep'
-        env:
-          FIRST: ${{ steps.seeds.outputs.first }}
-          COUNT: ${{ steps.seeds.outputs.count }}
-          RUN: ${{ steps.seeds.outputs.run }}
-          FAIL_FAST: ${{ inputs.scripted && '1' || '' }}
-        run: |
-          echo "Seeds $FIRST to $((FIRST + COUNT - 1)); replay one: RUN='$RUN' FIRST=<seed> COUNT=1 scripts/conform.sh" | tee -a "$GITHUB_STEP_SUMMARY"
-          status=0
-          scripts/conform.sh >conform.log 2>&1 || status=$?
-          cat conform.log
-          grep -v '^ok' conform.log >>"$GITHUB_STEP_SUMMARY" || true
-          exit $status
-      - name: plants
-        if: matrix.mode == 'plants'
-        env:
-          FIRST: "0"
-          COUNT: ${{ inputs.scripted && env.GATE_PLANT_COUNT || env.PLANT_COUNT }}
-          PART: ${{ matrix.part }}
-        run: |
-          echo "Plants ${PART:-all} on seeds $FIRST to $((FIRST + COUNT - 1))" | tee -a "$GITHUB_STEP_SUMMARY"
-          scripts/conform.sh plants $PART 2>&1 | tee conform.log | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: failures
-        if: always()
-        # Each failure with its next line: the step no state could take, or TLC's error; and a plant's
-        # traces that passed or gave no verdict.
-        run: |
-          grep -E -A1 '^(FAIL|ERROR|expected failure|listed as expected)|: (PASSED|NO VERDICT),' conform.log >failures.txt 2>/dev/null || true
+          KIND: ${{ inputs.scripted && 'gate' || inputs.explore && 'explore' || 'nightly' }}
+          MODE: ${{ matrix.mode }}
+          PART: ${{ matrix.part != 'explore' && (matrix.part || matrix.mode == 'sweep' && inputs.first) || '' }}
+      - if: always()
+        run: scripts/conform-part.sh failures
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

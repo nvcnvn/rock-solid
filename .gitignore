@@ -9,6 +9,15 @@
 /tracedata
 /fuselayers
 
+# What the workflows' scripts leave beside the tree (conform-part.sh, model-passes.sh, models-nightly.sh, docs-site.sh)
+/conform.log
+/failures.txt
+/models.log
+/pass/
+/deep.log
+/deep-passed/
+/_site/
+
 # Build output of the Rust spikes
 target/
 

@@ -75,50 +75,26 @@ jobs:
           distribution: temurin
           java-version: "17"
       - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
+      # This workflow's own scripts, main's when dispatched from there: sha may predate them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .ci
+          sparse-checkout: scripts
+          persist-credentials: false
       - id: command
         env:
           COMMAND: ${{ inputs.command }}
           SHARD: ${{ strategy.job-index }}
           SHARDS: ${{ strategy.job-total }}
-        run: |
-          eval "set -- $COMMAND"
-          i=1
-          while [[ ${!i:-} == *=* ]]; do i=$((i + 1)); done
-          case ${!i:-} in
-          scripts/seeds.sh) ;;
-          go)
-            args=() pkgs=()
-            for a in "$@"; do
-              if [[ $a == ./* ]]; then pkgs+=("$a"); else args+=("$a"); fi
-            done
-            mine=$(go list "${pkgs[@]}" | awk -v i="$SHARD" -v n="$SHARDS" '(NR - 1) % n == i')
-            [ -n "$mine" ] || { echo "no package in this part"; exit 0; }
-            set -- "${args[@]}" $mine
-            ;;
-          *) [ "$SHARD" = 0 ] || { echo "only the first part runs $COMMAND"; exit 0; } ;;
-          esac
-          echo "part $SHARD of $SHARDS: $*"
-          # RS_WRAP, set only in an rs-ci runner's .env, books the run's cpu in the Mac's ledger, which holds the VM's memory.
-          if [[ ${!i:-} == scripts/models.sh ]]; then
-            ${RS_WRAP:-} env "$@" | tee "$RUNNER_TEMP/models.log"
-            exit
-          fi
-          if [[ ${!i:-} != go || " $* " != *" -run"* ]]; then
-            ${RS_WRAP:-} env "$@"
-            exit
-          fi
-          # go test passes when -run matches no test of a package; such a run fails here.
-          ${RS_WRAP:-} env "$@" 2>&1 | awk '/no tests to run/ { n = 1 } { print; fflush() } END { if (n) print "a package has no test the -run filter names"; exit n }'
+          MODELS_LOG: ${{ runner.temp }}/models.log
+        run: .ci/scripts/try-part.sh "$COMMAND"
       # The passes found before a failure count too: their keys hold all their inputs. A tree whose gate-plan.sh
       # predates --passes saves none.
       - id: passes
         if: ${{ !cancelled() && steps.command.outcome != 'skipped' }}
         env:
           COMMAND: ${{ inputs.command }}
-        run: |
-          [ -f "$RUNNER_TEMP/models.log" ] && grep -q '^--passes)' scripts/gate-plan.sh || exit 0
-          eval "set -- $COMMAND"
-          echo "passes=$(scripts/gate-plan.sh --passes "$RUNNER_TEMP/models.log" "$@")" >>"$GITHUB_OUTPUT"
+        run: .ci/scripts/try-part.sh --passes "$RUNNER_TEMP/models.log" "$COMMAND" >>"$GITHUB_OUTPUT"
 
   # Saves the try job's passes, one cache entry a configuration as the gate's models job saves them, 16 a job.
   passes:
@@ -130,15 +106,17 @@ jobs:
         include: ${{ fromJSON(needs.try.outputs.passes) }}
     runs-on: ubuntu-latest
     steps:
+      # This workflow's own scripts, main's when dispatched from there: sha may predate them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .ci
+          sparse-checkout: scripts
+          persist-credentials: false
       - env:
           LINES: ${{ toJSON(matrix.lines) }}
         run: |
-          i=0
-          while IFS= read -r line; do
-            mkdir -p pass/$i
-            printf '%s\n' "$line" >pass/$i/result
-            i=$((i + 1))
-          done < <(jq -r '.[]' <<<"$LINES")
+          jq -r '.[]' <<<"$LINES" >models.log
+          .ci/scripts/model-passes.sh models.log
       - { if: "hashFiles('pass/0/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/0, key: "${{ matrix.keys[0] }}" } }
       - { if: "hashFiles('pass/1/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/1, key: "${{ matrix.keys[1] }}" } }
       - { if: "hashFiles('pass/2/result') != ''", uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: { path: pass/2, key: "${{ matrix.keys[2] }}" } }
