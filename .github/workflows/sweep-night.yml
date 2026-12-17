@@ -75,6 +75,7 @@ jobs:
           SEEDS_RANGE: ${{ matrix.part.range }}
           SHARD: ${{ matrix.part.shard }}
           SHARDS: ${{ matrix.part.shards }}
+          OUT: parts/sweep-part-${{ matrix.part.row }}
         run: |
           free=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
           JOBS=$(( (free - 2) * 2 / 3 ))
@@ -82,11 +83,13 @@ jobs:
           (( JOBS < 1 )) && JOBS=1
           export JOBS
           echo "range $SEEDS_RANGE part $SHARD/$SHARDS in $JOBS processes, $free GiB free"
-          scripts/sweep-part.sh || [ -s out/meta ]
+          scripts/sweep-part.sh || [ -s "$OUT/meta" ]
+      # The artifact holds its part's folder: download-artifact unpacks a lone artifact into path itself,
+      # not into a folder of its name.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-part-${{ matrix.part.row }}
-          path: out/
+          path: parts/
           retention-days: 30
 
   # On a hosted runner: the only job that writes. A part with no artifact did not finish and is not
@@ -109,14 +112,20 @@ jobs:
         with:
           pattern: sweep-part-*
           path: parts
+          merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
           PARTS: ${{ needs.plan.outputs.parts }}
         run: |
-          status=0
+          status=0 recorded=0
           for row in $(jq -r '.[].row' <<<"$PARTS"); do
             [ -d "parts/sweep-part-$row" ] || continue
             git worktree remove --force ledger 2>/dev/null || true
             scripts/sweep-record.sh "$row" 1 "parts/sweep-part-$row" || status=$?
+            recorded=$((recorded + 1))
           done
+          if [ "$recorded" = 0 ] && [ -n "$(ls -A parts 2>/dev/null)" ]; then
+            echo "::error::parts were uploaded but none is in this run's plan: $(ls parts)"
+            exit 1
+          fi
           exit $status
