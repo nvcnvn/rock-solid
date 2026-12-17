@@ -204,6 +204,15 @@ def api(path):
     return json.loads(out) if rc == 0 and out else {}
 
 
+def left_of(answer):
+    """left_of returns the requests left this hour by the headers of a gh api -i answer, refused or not, and its body, {} when refused;
+    0 left when it has none. The rate_limit endpoint is not asked: on 2026-12-17 it said 497 used while every other answer said 5,000."""
+    rc, out, _ = answer
+    head, _, body = out.replace("\r", "").partition("\n\n")
+    left = next((int(l.split(":")[1]) for l in head.splitlines() if l.lower().startswith("x-ratelimit-remaining:")), 0)
+    return left, json.loads(body) if rc == 0 and body else {}
+
+
 def load(path, default):
     try:
         with open(path) as f:
@@ -255,14 +264,14 @@ def live(act):
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     mode = "ACT" if act else "DRY"
     say = lambda m: print(f"{stamp} {mode} {m}", flush=True)
-    left = api("rate_limit").get("resources", {}).get("core", {}).get("remaining", 0)
-    if left < 1000:
+    left, runners = left_of(gh("api", "-i", f"repos/{R}/actions/runners?per_page=100"))
+    if left < 1000 or not runners:
         return say(f"skip: {left} API calls left this hour")
     spath = f"{H}/runs/preempt-state{'' if act else '-dry'}.json"
     state = load(spath, {"runs": {}})
     state["runs"] = {k: e for k, e in state["runs"].items() if now - e["at"] < 2 * 86400}
     cap = {"hosted": 20}
-    for r in api(f"repos/{R}/actions/runners?per_page=100").get("runners", []):
+    for r in runners["runners"]:
         if r["status"] == "online":
             p = pool(l["name"] for l in r["labels"])
             cap[p] = cap.get(p, 0) + 1
@@ -370,6 +379,11 @@ def selftest():
                                                            for i in range(8)] + \
             [J(4, f"deep (r{i})", "hosted", "running", now - 10) for i in range(5)]
     assert decide(runs2, jobs2, {"hosted": 6}, hist, {"runs": {}}, now) == ([], [], [])
+    # The brake reads the headers of the answer it got, a refused one's too.
+    head = "HTTP/2.0 {}\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: {}\r\n\r\n{}"
+    assert left_of((0, head.format("200 OK", 3776, '{"runners": []}'), "")) == (3776, {"runners": []})
+    assert left_of((1, head.format("403 Forbidden", 0, '{"message": "API rate limit exceeded"}'), "")) == (0, {})
+    assert left_of((1, "", "no network")) == (0, {})
     # cancel re-reads the run and leaves it when GitHub names another workflow or branch, or it has ended.
     global api, gh
     sent, real = [], (api, gh)
