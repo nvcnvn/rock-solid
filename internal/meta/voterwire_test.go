@@ -32,11 +32,14 @@ func FuzzRecordsLoad(f *testing.F) {
 				t.Fatalf("peers out of order: %+v", r.peers)
 			}
 			again = le.AppendUint64(le.AppendUint32(again, p.node), p.log)
+			var flags byte
 			if p.heard {
-				again = append(again, 1)
-			} else {
-				again = append(again, 0)
+				flags |= recordHeard
 			}
+			if p.deleted {
+				flags |= recordDeleted
+			}
+			again = append(again, flags)
 		}
 		if !bytes.Equal(again, b) {
 			t.Fatalf("%x loaded as %+v", b, r.peers)
