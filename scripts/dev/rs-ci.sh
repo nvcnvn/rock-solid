@@ -28,6 +28,9 @@ agents=$HOME/Library/LaunchAgents log=$HOME/Library/Logs/rs-ci.log
 state=$HOME/.cache/rock-solid
 ver=2.338.2
 inside() { limactl shell --workdir / "$vm" "$@"; }
+# probe: inside for a short question, under a time limit: a limactl shell that hung before it reached the guest (2026-12-17) held one
+# tick for hours, and launchd starts no other while one runs.
+probe() { dev_limit "${PROBE_SECONDS:-60}" limactl shell --workdir / "$vm" "$@"; }
 plist() { # label, then ProgramArguments; any further plist keys on stdin
 	printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n'
 	printf '<key>Label</key><string>%s</string>\n<key>ProgramArguments</key><array>' "$1"
@@ -42,10 +45,10 @@ ready() { [ -e "$state/rs-ci.ready" ] && running; }
 # idle: no runner job and no boxrun run in the VM; any failure to tell counts as busy (pgrep's 1 is "none").
 idle() {
 	local rc=0
-	inside pgrep -x Runner.Worker >/dev/null || rc=$?
+	probe pgrep -x Runner.Worker >/dev/null || rc=$?
 	[ $rc = 1 ] || return 1
 	rc=0
-	inside pgrep -f 'runs/res run' >/dev/null || rc=$?
+	probe pgrep -f 'runs/res run' >/dev/null || rc=$?
 	[ $rc = 1 ]
 }
 heartbeat=$state/mac-runners-heartbeat.pid
@@ -125,12 +128,12 @@ up)
 	exit 1 ;;
 vm)
 	# One vm at a time (two up callers in one instant each start one), and only it stops the VM, once no runner job or
-	# boxrun run is in it, whatever ended it (a failed start, a signal); a guest that no longer answers is stopped at once.
+	# boxrun run is in it, whatever ended it (a failed start, a signal); a guest that ssh no longer reaches is stopped at once.
 	shlock -f "$state/rs-ci.vm.lock" -p $$ || { echo "rs-ci: $(date): another vm process holds $vm"; exit 0; }
 	trap 'rm -f "$state/rs-ci.ready"
 		until ! running || stop; do
-			inside true >/dev/null 2>&1 || { limactl stop "$vm" || true; break; }
-			echo "rs-ci: $(date): a runner job or boxrun run is running; stopping once it ends"; sleep 30
+			! dev_gone probe true || { limactl stop "$vm" || true; break; }
+			echo "rs-ci: $(date): a runner job or boxrun run is running, or limactl gives no answer; stopping once idle"; sleep 30
 		done
 		rm -f "$state/rs-ci.vm.lock"' EXIT
 	trap exit TERM INT HUP

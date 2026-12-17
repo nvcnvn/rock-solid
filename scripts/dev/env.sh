@@ -9,6 +9,10 @@
 #   dev_conf NAME   prints NAME's value there (README.md has the format), nothing when it has none
 #   dev_need NAME   the same, or says what is missing and returns 1
 #   dev_ssh         the ssh command with the file's key, plain ssh without one
+#   dev_limit SECONDS COMMAND...   runs the command, killing it and what it started after SECONDS (exit 124), as macOS has no
+#                   timeout and limactl ignores an alarm
+#   dev_gone COMMAND...   asks a guest a question that cannot fail there; true only when ssh or limactl says it has no guest to ask.
+#                   A time limit or a signal (124 and up) is no answer, which is never a reason to stop a VM
 dev_main=$(dirname "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)")
 dev_state=${RS_DEV_STATE:-$HOME/.claude/projects/$(tr /. -- <<<"$dev_main")/handoff}
 dev_repo=${GITHUB_REPOSITORY:-$(git -C "$dev_main" remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/]+/[^/]+)$#\1#')}
@@ -25,6 +29,15 @@ dev_ssh() {
 	local k
 	k=$(dev_conf key)
 	echo "ssh${k:+ -i $k -o IdentitiesOnly=yes}"
+}
+dev_limit() {
+	perl -e '$s = shift; defined($p = fork) or exit 127; if (!$p) { setpgrp; exec @ARGV or exit 127 }
+		$SIG{ALRM} = sub { kill "KILL", -$p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
+}
+dev_gone() {
+	local rc=0
+	"$@" >/dev/null 2>&1 || rc=$?
+	((rc > 0 && rc < 124 || rc == 255))
 }
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	printf '%s\n' "main=$dev_main" "state=$dev_state" "repo=$dev_repo" "key=$(dev_conf key)" "box=$(dev_conf box)" "lap=$(dev_conf lap)"

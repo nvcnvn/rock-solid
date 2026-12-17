@@ -11,6 +11,7 @@ list) [ "\$2" = -q ] && echo rs-test || { [ -e $T/vm ] && echo Running || echo S
 start) [ ! -e $T/vm ] || exit 1; touch $T/vm; [ ! -e $T/startfail ] ;;
 stop) echo stop >>$T/stops; rm -f $T/vm ;;
 shell) [ ! -e $T/unreachable ] || exit 255
+	[ ! -e $T/hang ] || exit 124
 	case "\$*" in *pgrep*) [ -e $T/run ] ;; esac ;;
 esac
 S
@@ -28,5 +29,10 @@ check "no stop while a run is in the VM" "$(stops)" 0
 rm $T/run; wait $a; check "stopped once idle" "$(stops)" 1
 rm -f $T/stops; touch $T/run; hold & a=$!; /bin/sleep 1; touch $T/unreachable; kill $a; wait $a
 check "an unreachable guest is stopped" "$(stops)" 1
+# dev_limit's 124, a limactl that hung, is not the guest gone.
+rm -f $T/stops $T/unreachable; touch $T/run $T/vm $T/hang
+HOME=$T/home PATH=$T/bin:$PATH bash "$script" down >>$T/out 2>&1 & a=$!; /bin/sleep 2
+check "down: no stop while a run is in the VM and limactl hangs" "$(stops)" 0
+rm -f $T/hang $T/run; wait $a; check "down: stopped once it answers idle" "$(stops)" 1
 [ $fail = 0 ] || cat $T/out
 rm -rf $T; exit $fail

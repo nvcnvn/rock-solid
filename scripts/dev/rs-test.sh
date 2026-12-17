@@ -7,18 +7,20 @@
 #   status  the VM's state and the ledger's view
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
+. "$H/env.sh"
 log=$HOME/.lima/rs-test.log lock=$HOME/.lima/rs-test.hold.lock
-inside() { limactl shell --workdir / rs-test "$@"; }
+# inside: a short question to the guest, under a time limit, as a limactl shell can hang before it reaches it.
+inside() { dev_limit 60 limactl shell --workdir / rs-test "$@"; }
 running() { [ "$(limactl list --format '{{.Status}}' rs-test)" = Running ]; }
-# stop: once no boxrun run is in the VM (pgrep's 1; any failure to tell counts as busy), but at once when the guest no
-# longer answers.
+# stop: once no boxrun run is in the VM (pgrep's 1; any failure to tell counts as busy), but at once when ssh no longer
+# reaches the guest.
 stop() {
 	local rc
-	while running && inside true >/dev/null 2>&1; do
+	while running && ! dev_gone inside true; do
 		rc=0
 		inside pgrep -f 'runs/res run' >/dev/null || rc=$?
 		[ $rc != 1 ] || break
-		echo "rs-test: $(date): a boxrun run is running; stopping once it ends"; sleep 30
+		echo "rs-test: $(date): a boxrun run is running, or limactl gives no answer; stopping once idle"; sleep 30
 	done
 	! running || limactl stop rs-test
 }
