@@ -56,6 +56,7 @@ reached() { # reached NAME: the packages with tests NAME's change reaches, one a
 matches() { # matches NAME GLOB...: whether a file NAME's change holds matches a GLOB
 	local g f
 	for g in "${@:2}"; do
+		# shellcheck disable=SC2053 # $g is a glob
 		while IFS= read -r f; do [[ -n $f && $f == $g ]] && return 0; done <"$t/$1.changed"
 	done
 	return 1

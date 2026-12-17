@@ -1,0 +1,3 @@
+# The scripts source each other from their own folder.
+external-sources=true
+source-path=SCRIPTDIR

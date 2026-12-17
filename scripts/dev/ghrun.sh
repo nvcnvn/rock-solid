@@ -1,3 +1,4 @@
+#!/bin/bash
 # ghrun.sh, sourced by tryrun.sh, deeprun.sh and boxrun.sh: runs a workflow on GitHub at the worktree's committed
 # HEAD, pushed to a try/ branch. ghrun_branch <branch> names it and sets sha; ghrun_push pushes it, deleted
 # again on exit; ghrun_workflow <workflow> sets wf_ref and wf_yaml; ghrun_dispatch <workflow> [gh workflow

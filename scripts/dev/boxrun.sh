@@ -37,7 +37,7 @@ set -euo pipefail
 tag="$$-$(date +%s)"
 here=$(dirname "$0")
 . "$here/env.sh"
-cur= started= pidf=
+cur='' started='' pidf=''
 # A failed or lost run's output is kept in runs/failed/, named in its result line, so its cause outlives the caller's terminal.
 mkdir -p "$dev_state/runs/failed"
 runout=$(mktemp "$dev_state/runs/failed/.run.XXXXXX")
@@ -69,7 +69,7 @@ case $1 in [A-Za-z_]*=*) set -- env "$@" ;; esac
 ghrun_no_deep "$@"
 git diff --quiet HEAD -- || echo "boxrun: warning: uncommitted changes are not sent; running $(git rev-parse --short HEAD)" >&2
 sha=$(git rev-parse HEAD)
-wt="~/runs/boxrun-${sha:0:12}-$tag"
+wt="\$HOME/runs/boxrun-${sha:0:12}-$tag"
 args="$*"
 argv=("$@")
 who=$(basename "$(git rev-parse --show-toplevel)")
@@ -81,7 +81,7 @@ for a in "$@"; do
 done
 cpu0=${BOXRUN_CPU:-$cpu0}
 peaks="$dev_state/runs/mem-peak.tsv"
-kind= procs= askp= keys=() run= prev=
+kind='' procs='' askp='' keys=() run='' prev=''
 for a in "$@"; do
 	case $kind in
 	'') case $a in *gate-test.sh) kind=gatetest procs=${procs:-3} ;; TEST_P=[0-9]*) procs=${a#*=} ;; *seeds.sh) kind=seeds ;; test) [ "$prev" != go ] || kind=gotest ;; JOBS=[0-9]*) procs=${a#*=} ;; esac ;;
@@ -119,7 +119,7 @@ start=$(date +%s)
 # book <runner> sets the run's cpu, mem, environment, command and booking line for that runner; it fails when
 # not even one process fits there.
 book() {
-	local cap p=1 pj a prev= out=()
+	local cap p=1 pj a prev='' out=()
 	cpu=$cpu0
 	mem=${BOXRUN_MEM:-$((cpu + 2))}
 	local gb=$((mem > 3 ? mem - 2 : 1)) lim
@@ -181,7 +181,7 @@ result() {
 	[ -e "$f" ] || printf 'ended\tsha\trunner\tworktree\tcommand\tresult\tseconds\n' >"$f"
 	case $3 in 0) o=pass ;; 255) o=lost ;; esac
 	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$sha" "$1" "$who" "$args" "$o" $(($(date +%s) - $2)) >>"$f"
-	[ $o = pass ] || { local k="$dev_state/runs/failed/$(date +%m%d-%H%M%S)-${sha:0:8}-$1.log"; cp "$runout" "$k"; echo "boxrun: output kept in $k" >&2; }
+	[ $o = pass ] || { local k; k="$dev_state/runs/failed/$(date +%m%d-%H%M%S)-${sha:0:8}-$1.log"; cp "$runout" "$k"; echo "boxrun: output kept in $k" >&2; }
 }
 
 sshcmd() {
@@ -235,13 +235,13 @@ find ~/soak -maxdepth 1 -name 'kept.*' -mtime +1 -exec rm -rf {} + 2>/dev/null |
 
 # attempt <runner> <waited s> <command...> runs the command if it fits on the runner now, else exits 75 at once.
 attempt() {
-	local r=$1 waited=$2 res=() cap lock="~/.cache/rock-solid/heavy.lock" wait= tenants=
+	local r=$1 waited=$2 res=() cap lock="\$HOME/.cache/rock-solid/heavy.lock" wait='' tenants=''
 	shift 2
 	[ "$r" != local ] || { local_run "$waited"; return; }
 	case $r in
 	box)
 		# Old boxrun.sh runs take boxrun.lock alone; the soak holds the heavy lock for good.
-		cap="8 20" lock="~/.cache/rock-solid/boxrun.lock"
+		cap="8 20" lock="\$HOME/.cache/rock-solid/boxrun.lock"
 		# Each soak run, --forever's or a one-off under another base, has one control-plane voter.
 		tenants="s=\$(ps -C rock-solid -o args= | grep -c ' ctl .*/run[.][0-9-]*/recorder-1'); t=\$((t + s)) m=\$((m + 2 * s))
 pgrep -f 'scripts/posix[.]sh' >/dev/null && t=\$((t + 1)) m=\$((m + 2))
@@ -280,6 +280,7 @@ env $runenv CI_LIMIT=\${CI_LIMIT:-1500} \"\$@\"; rc=\$?
 cd ~/rock-solid && { flock 9; git worktree remove --force $wt; } 9>~/runs/.boxrun-wt.lock
 exit \$rc' sh $cmd"
 	[ -z "${BOXRUN_DRY:-}" ] || job=true
+	# shellcheck disable=SC2046 # sshcmd prints a command and its options
 	${res[@]+"${res[@]}"} $(sshcmd "$r") "$(host "$r")" "set -e; . ~/.profile; set +e
 echo \$\$ >$pidf; find ~/runs -maxdepth 1 -name 'boxrun-*.pid*' -mmin +1440 -delete 2>/dev/null
 t=0 m=0
@@ -341,14 +342,14 @@ hosted() {
 	rc=1
 	[ "$(gh run view "$id" --json conclusion -q .conclusion)" != success ] || rc=0
 	result hosted "$started" $rc
-	cur= started=
+	cur='' started=''
 	exit $rc
 }
 
 # peak <runner> reads back GNU time's largest process of the run and, when its scope was stopped for memory,
 # says so; it records the peak per key for the next run's booking.
 peak() {
-	local out kb oom limit mb k v top= hi=0
+	local out kb oom limit mb k v top='' hi=0
 	out=$($(sshcmd "$1") -o ConnectTimeout=10 "$(host "$1")" "f=$pidf; kb=\$(tail -1 \$f.peak 2>/dev/null); u=\$(cat \$f.cg 2>/dev/null); u=\${u##*/}; rm -f \$f.peak \$f.cg
 o=; case \$u in run-*.scope) for s in --user --system; do [ \"\$(systemctl \$s show -p Result --value \$u 2>/dev/null)\" = oom-kill ] && o=\"oom \$(systemctl \$s show -p MemoryMax --value \$u)\" && break; done ;; esac
 echo \"\${kb:-0}\" \$o" </dev/null 2>/dev/null) || return 0
@@ -381,7 +382,7 @@ for r in $(runners); do
 done
 
 if [ -n "${BOXRUN_DRY:-}" ]; then
-	pidf="~/runs/boxrun-$tag-dry.pid"
+	pidf="\$HOME/runs/boxrun-$tag-dry.pid"
 	for r in $(runners); do
 		case $down in *" $r "*) continue ;; esac
 		book "$r" || { echo "boxrun: dry $r: not one process of $per MB fits" >&2; continue; }
@@ -395,7 +396,7 @@ if [ -n "${BOXRUN_DRY:-}" ]; then
 fi
 
 ready=" "
-said= vmup= spill= why=
+said='' vmup='' spill='' why=''
 echo "boxrun: $args" >&2
 hosted_at=$((start + 30)) why_at=$start
 while :; do
@@ -418,7 +419,7 @@ while :; do
 			ready="$ready$r " ;;
 		esac
 		rc=0
-		t0=$(date +%s); pidf="~/runs/boxrun-$tag-$t0.pid"; cur=$r; attempt "$r" $((t0 - start)) "$@" || rc=$?; cur=
+		t0=$(date +%s); pidf="\$HOME/runs/boxrun-$tag-$t0.pid"; cur=$r; attempt "$r" $((t0 - start)) "$@" || rc=$?; cur=
 		if [ $rc = 255 ] && [ "$r" != local ]; then
 			krc=0
 			remote_stop "$r" || krc=$?

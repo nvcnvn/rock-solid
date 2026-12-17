@@ -4,10 +4,11 @@
 # the others: one that exits 255, boxrun's lost or unreachable runner, or dies before writing its .rc is "lost, not run",
 # records no pass, and makes the exit 1. Each run's logs are a directory of its own under $logs, kept a week, as two runs of
 # one branch may overlap. Test: pregate-selftest.sh.
+# shellcheck disable=SC2154 # pregate.sh sets t, head and ledger
 find "$logs" -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} +
 logs=$(mktemp -d "$logs/$(date +%m%d-%H%M%S)-XXXXXX")
 start=$SECONDS
-while IFS=$'\t' read -r name est cmd ids; do
+while IFS=$'\t' read -r name _ cmd ids; do
 	(
 		s=$SECONDS
 		rc=0
@@ -23,8 +24,8 @@ now=$(date +%s)
 record() { printf '%s\t%s\t%s\n' "$1" "$head" "$now" >>"$ledger"; }
 fail=0
 printf '%-18s %-8s %6s  %s\n' check where seconds result
-while IFS=$'\t' read -r name est cmd ids; do
-	rc=255 secs=?
+while IFS=$'\t' read -r name _ cmd ids; do
+	rc=255 secs='?'
 	[ ! -s "$logs/$name.rc" ] || read -r rc secs <"$logs/$name.rc"
 	log=$logs/$name.log
 	where=$(sed -nE 's/^boxrun: ([a-z0-9-]+) \(.*/\1/p; s/^tryrun: run [0-9]+ on .* on ([a-z0-9-]+):.*/\1/p' "$log" | tail -1)

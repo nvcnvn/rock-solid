@@ -18,6 +18,7 @@ MAX_CFGS=3
 
 set -- "${@#models/}"
 # Unquoted: each argument may be a glob, and each must match.
+# shellcheck disable=SC2048
 cfgs=$(cd "$(git rev-parse --show-toplevel)/models" && ls -d -- $* | sort -u)
 if bad=$(grep -Evx '[A-Za-z0-9_-]+/deep[A-Za-z0-9._-]*\.cfg' <<<"$cfgs"); then
 	echo "deeprun: not deep configurations: $(echo $bad); a heavy one is past a hosted job's 6 hours and runs only at milestones" >&2

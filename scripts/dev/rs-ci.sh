@@ -65,15 +65,15 @@ stop() {
 rs_mac_wanted() {
 	local id
 	for id in $(for s in queued in_progress; do gh run list --repo $repo --status $s --limit 20 --json databaseId -q '.[].databaseId'; done | sort -u); do
-		gh api "repos/$repo/actions/runs/$id/jobs?per_page=100" \
-			-q '.jobs[] | select(.status == "queued" and any(.labels[]; . == "rs-mac")) | .id' | grep -q . && return 0
+		[ -z "$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=100" \
+			-q '.jobs[] | select(.status == "queued" and any(.labels[]; . == "rs-mac")) | .id')" ] || return 0
 	done
 	return 1
 }
 case ${1:-} in
 install)
 	mkdir -p "$state"
-	limactl list -q | grep -qx "$vm" || limactl create --tty=false --name "$vm" "$H/rs-ci.yaml"
+	grep -qx "$vm" <<<"$(limactl list -q)" || limactl create --tty=false --name "$vm" "$H/rs-ci.yaml"
 	plist $label /bin/bash "$H/rs-ci.sh" tick >"$agents/$label.plist" <<EOF
 <key>RunAtLoad</key><true/><key>StartInterval</key><integer>60</integer><key>AbandonProcessGroup</key><true/>
 <key>ProcessType</key><string>Background</string>

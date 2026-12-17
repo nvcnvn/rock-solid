@@ -6,7 +6,7 @@
 # Exits 1 too when base's newest gate run failed (a step of a job other than gate failed) while waiting: gate/<suffix>'s open
 # runs on its tip at start, or on a head that holds base, are cancelled then (logged in runs/cancelled.log), not left to fail or pass for nothing.
 . "$(dirname "$0")/env.sh"
-cd "$dev_main"; export GIT_SSH_COMMAND="$(dev_ssh)"
+cd "$dev_main" || exit; GIT_SSH_COMMAND=$(dev_ssh); export GIT_SSH_COMMAND
 f=$(git rev-parse "$3"); b=$1; tip=$(git ls-remote origin refs/heads/gate/$b | cut -f1)
 onlyblogs() { [ -z "$(git diff --name-only "$1" "$2" 2>/dev/null | grep -v '^blogs/')" ] && git cat-file -e "$2" 2>/dev/null; }
 basefailed() {
@@ -40,4 +40,4 @@ until out=$(scripts/land.sh $b 2>&1); rc=$?; echo "$out" | tail -3; [ $rc = 0 ];
   done
   sleep 300
 done
-echo main=$(git ls-remote origin main | cut -c1-8)
+echo "main=$(git ls-remote origin main | cut -c1-8)"

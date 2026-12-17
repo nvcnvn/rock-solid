@@ -31,7 +31,7 @@ hold)
 	shlock -f "$lock" -p $$ || { echo "rs-test: another hold has the VM"; exit 0; }
 	trap 'stop || true; rm -f "$lock"' EXIT
 	trap exit TERM INT HUP
-	limactl list -q | grep -qx rs-test || limactl create --tty=false --name rs-test "$H/rs-test.yaml"
+	grep -qx rs-test <<<"$(limactl list -q)" || limactl create --tty=false --name rs-test "$H/rs-test.yaml"
 	limactl start --tty=false rs-test
 	echo "rs-test: up $(date)"
 	while running; do sleep 30 & wait $!; done ;;

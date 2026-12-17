@@ -129,7 +129,9 @@ while [ "$RUNNER" = hosted ]; do
 	sleep 120
 done
 
-ghrun_dispatch try.yml -f command="$cmd" -f parts="[$parts]" $([ "$RUNNER" = hosted ] || echo "-f runner=$RUNNER")
+runner=()
+[ "$RUNNER" = hosted ] || runner=(-f runner="$RUNNER")
+ghrun_dispatch try.yml -f command="$cmd" -f parts="[$parts]" ${runner[@]+"${runner[@]}"}
 echo "tryrun: run $id on $branch at ${sha:0:12} in $jobs jobs on $RUNNER: $cmd" >&2
 echo "tryrun: $(gh run view "$id" --json url -q .url)" >&2
 

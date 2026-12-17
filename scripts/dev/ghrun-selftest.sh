@@ -21,7 +21,7 @@ check() { [ "$2" = "$3" ] || { echo "FAIL $1: got '$2', want '$3'"; fail=1; }; }
 
 # gh run view <id> ... -q <expr> reads $tmp/*-<id>.json; gh run cancel <id> records the id.
 gh() {
-	local q= f
+	local q='' f
 	case "$1 $2" in
 	"run view")
 		f=$(ls "$tmp"/*-"$3".json 2>/dev/null | head -1)
