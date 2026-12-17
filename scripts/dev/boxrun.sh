@@ -165,20 +165,20 @@ book() {
 gbs() { echo "$(($1 / 1024)).$(($1 % 1024 * 10 / 1024))"; }
 
 # caps <runner>: the cpu and GB its runs share, less what always runs there.
-caps() { case $1 in local) echo $(($(sysctl -n hw.ncpu) - 2)) $((($(sysctl -n hw.memsize) >> 30) - 12)) ;; box) echo 8 20 ;; lap) echo 8 8 ;; rs-test) echo 6 14 ;; rs-ci) echo 10 6 ;; hosted) echo 4 16 ;; esac; }
+caps() { case $1 in local) echo $(($(getconf _NPROCESSORS_ONLN) - 2)) $(($(sysctl -n hw.memsize 2>/dev/null || awk '$1 == "MemTotal:" { print $2 * 1024 }' /proc/meminfo) / 1073741824 - 12)) ;; box) echo 8 20 ;; lap) echo 8 8 ;; rs-test) echo 6 14 ;; rs-ci) echo 10 6 ;; hosted) echo 4 16 ;; esac; }
 
 # qlog <runner> <started>: one line per run that started, for ci-supply.py's queue summary. A run on a
 # runner is logged when it ends, as boxrun learns only then that the runner admitted it.
 qlog() {
 	local f="$dev_state/runs/run-queue.tsv"
-	[ -e "$f" ] || printf 'asked\tstarted\twaited\trunner\tcpu\tmem\tworktree\tcommand\n' >"$f"
+	[ -s "$f" ] || printf 'asked\tstarted\twaited\trunner\tcpu\tmem\tworktree\tcommand\n' >"$f"
 	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$start" "$2" $(($2 - start)) "$1" "$cpu" "$mem" "$who" "$args" >>"$f"
 }
 
 # result <runner> <started> <rc>: one line per run that ended, its outcome by exit code (255: lost).
 result() {
 	local f="$dev_state/runs/boxrun-results.tsv" o=fail
-	[ -e "$f" ] || printf 'ended\tsha\trunner\tworktree\tcommand\tresult\tseconds\n' >"$f"
+	[ -s "$f" ] || printf 'ended\tsha\trunner\tworktree\tcommand\tresult\tseconds\n' >"$f"
 	case $3 in 0) o=pass ;; 255) o=lost ;; esac
 	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$sha" "$1" "$who" "$args" "$o" $(($(date +%s) - $2)) >>"$f"
 	[ $o = pass ] || { local k; k="$dev_state/runs/failed/$(date +%m%d-%H%M%S)-${sha:0:8}-$1.log"; cp "$runout" "$k"; echo "boxrun: output kept in $k" >&2; }
@@ -198,9 +198,7 @@ runners() {
 	# rs-test has no java, so TLC runs (models.sh, conform.sh) skip it.
 	case "$args" in *models.sh* | *conform.sh* | *conform-part.sh* | *tlc*) ;; *) [ "$(limactl list --format '{{.Status}}' rs-test 2>/dev/null)" != Running ] || echo rs-test ;; esac
 	# The laptop is away on weekdays from 07:00 to 22:00, when its probe fails after three pushes.
-	if [ "$(date +%Y%m%d%H)" -lt 2026121410 ]; then echo lap; else
 	case $(date +%u%H) in [1-5]0[7-9] | [1-5]1[0-9] | [1-5]2[01]) ;; *) echo lap ;; esac
-	fi
 	echo box hosted local
 }
 
@@ -367,7 +365,7 @@ echo \"\${kb:-0}\" \$o" </dev/null 2>/dev/null) || return 0
 		fi
 	fi
 	[ -n "$kind" ] && ((mb > 0)) || return 0
-	[ -e "$peaks" ] || printf 'key\tpeak_mb\trunner\tat\n' >"$peaks"
+	[ -s "$peaks" ] || printf 'key\tpeak_mb\trunner\tat\n' >"$peaks"
 	for k in "${keys[@]}"; do v=$(recorded "$k"); ((v <= hi)) || hi=$v top=$k; done
 	for k in "${keys[@]}"; do
 		v=$(recorded "$k")

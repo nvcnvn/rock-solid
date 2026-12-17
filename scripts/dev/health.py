@@ -18,6 +18,8 @@ H = ENV["state"]
 PROJ = os.path.dirname(H)
 REPO = ENV["repo"]
 TSV = f"{H}/runs/pipeline-health.tsv"
+for _f in ("ci-util.tsv", "run-queue.tsv"):  # none yet on a new machine
+    open(f"{H}/runs/{_f}", "a").close()
 TZ = timezone(timedelta(hours=7))
 SELF_HOSTED = {"rs-mac": 2, "sys2": 1, "sys2-gate": 1}
 MAC_CPU = 12  # the Mac ledger's capacity

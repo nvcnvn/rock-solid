@@ -104,7 +104,7 @@ busy() {
 # (sys2-gate down, a Mac runner gone) and must not hold try runs off.
 gates() {
 	local n=0 id since
-	since=$(date -u -v-2H +%Y-%m-%dT%H:%M:%SZ)
+	since=$(dev_ago 7200)
 	for id in $(gh run list --workflow gate.yml --limit 50 --json databaseId,status,startedAt \
 		-q ".[] | select(.status != \"completed\" and .startedAt >= \"$since\") | .databaseId"); do
 		[ "$(gh api "repos/{owner}/{repo}/actions/runs/$id/jobs?per_page=100" -q '.jobs == [] or any(.jobs[]; (.status == "queued" or .status == "waiting") and (.labels == [] or any(.labels[]; startswith("ubuntu"))))')" = false ] || n=$((n + 1))

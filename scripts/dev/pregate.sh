@@ -35,7 +35,7 @@ branch=${branch//\//-}
 ledger=$dev_state/runs/pregate/$branch.tsv
 logs=$dev_state/runs/pregate/$branch-logs
 mkdir -p "$logs"
-touch "$ledger"
+touch "$ledger" "$dev_state/runs/boxrun-results.tsv"
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 

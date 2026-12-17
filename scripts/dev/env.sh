@@ -13,6 +13,7 @@
 #                   timeout and limactl ignores an alarm
 #   dev_gone COMMAND...   asks a guest a question that cannot fail there; true only when ssh or limactl says it has no guest to ask.
 #                   A time limit or a signal (124 and up) is no answer, which is never a reason to stop a VM
+#   dev_ago SECONDS   the UTC time that long ago, as GitHub writes one
 dev_main=$(dirname "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)")
 dev_state=${RS_DEV_STATE:-$HOME/.claude/projects/$(tr /. -- <<<"$dev_main")/handoff}
 dev_repo=${GITHUB_REPOSITORY:-$(git -C "$dev_main" remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/]+/[^/]+)$#\1#')}
@@ -38,6 +39,10 @@ dev_gone() {
 	local rc=0
 	"$@" >/dev/null 2>&1 || rc=$?
 	((rc > 0 && rc < 124 || rc == 255))
+}
+dev_ago() {
+	local t=$(($(date +%s) - $1))
+	date -u -r $t +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d @$t +%Y-%m-%dT%H:%M:%SZ
 }
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	printf '%s\n' "main=$dev_main" "state=$dev_state" "repo=$dev_repo" "key=$(dev_conf key)" "box=$(dev_conf box)" "lap=$(dev_conf lap)"

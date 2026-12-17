@@ -55,7 +55,7 @@ ghrun_workflow() {
 ghrun_dispatch() {
 	local wf=$1 since
 	shift
-	since=$(date -u -v-30S +%Y-%m-%dT%H:%M:%SZ)
+	since=$(dev_ago 30)
 	[ -n "${wf_ref:-}" ] || ghrun_workflow "$wf"
 	[ "$wf_ref" = "$branch" ] || set -- "$@" -f branch="$branch" -f sha="$sha"
 	gh workflow run "$wf" --ref "$wf_ref" "$@"

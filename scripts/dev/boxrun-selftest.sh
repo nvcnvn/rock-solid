@@ -22,10 +22,12 @@ check "two packages book two" "$(dry go test -p 2 ./b ./c)" "3 cpu 5 GB: 2 of 2 
 check "-p falls to the processes that fit" "$(dry go test -p 4 ./a ./b ./c)" "3 cpu 17 GB: 2 of 3 processes at 7.8 GB; go test -p 2 -p 2 ./a ./b ./c"
 check "a pattern books -p" "$(dry go test -p 3 ./...)" "3 cpu 7 GB: 3 of 3 processes at 1.9 GB; go test -p 3 -p 3 ./..."
 last() { awk -F'\t' -v k="$1" '$1 == k { v = $2 } END { print v }' "$peaks"; }
+: >"$T/H/runs/run-queue.tsv"; : >"$T/H/runs/boxrun-results.tsv" # health.py and pregate.sh make them empty on a new machine
 run() { bash "$script" "$@" >"$T/out" 2>&1 </dev/null; }
 export PEAK=$((7500 * 1024)); run go test ./a ./b ./c
 check "a shared run's new high goes to the largest" "$(last ./a) $(last ./b) $(last ./c)" "7500 1000 7500"
 PEAK=$((900 * 1024)); run go test ./b ./c
+check "an empty table gets its header" "$(head -1 "$T/H/runs/run-queue.tsv" | cut -f1) $(head -1 "$T/H/runs/boxrun-results.tsv" | cut -f1)" "asked ended"
 check "a run without it lowers the others" "$(last ./a) $(last ./b) $(last ./c)" "7500 900 900"
 PEAK=$((2000 * 1024)); run go test ./b
 check "a run alone sets its own" "$(last ./b)" 2000

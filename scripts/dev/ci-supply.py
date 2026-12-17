@@ -181,9 +181,8 @@ if day:
         f"max {w[-1]} s; " + " ".join(f"{k} {n}" for k, n in by.most_common()))
 
 log = ENV["state"] + "/runs/ci-util.tsv"
-new = not os.path.exists(log)
 with open(log, "a") as f:
-    if new:
+    if not f.tell():
         f.write("time\thosted_run\thosted_q\tmac_on\tmac_busy\tsys2_on\tsys2_busy\tgates\tbox\tadvice\n")
     f.write("\t".join(map(str, [time.strftime("%Y-%m-%dT%H:%M%z"), running["hosted"], queued["hosted"], online["rs-mac"], busy["rs-mac"],
         online["sys2"], busy["sys2"], sum(1 for r in runs if r["workflowName"] == "gate" and r["status"] != "completed"),
