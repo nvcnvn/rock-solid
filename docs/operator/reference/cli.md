@@ -259,7 +259,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 ## disk drain, disk undrain, disk remove, disk lost, disk failed
 
 - `rock-solid disk drain <disk>`: move every PG member off a disk
-- `rock-solid disk undrain <disk>`: end a disk's drain
+- `rock-solid disk undrain <disk>`: end a disk's drain, or take back a disk out of use for flickering
 - `rock-solid disk remove <disk>`: remove a drained disk, or an empty one no pool takes
 - `rock-solid disk lost <disk>`: declare a down disk lost for good
 - `rock-solid disk failed`: list the devices nodes left failed at start, with each one's path and reason
@@ -272,6 +272,8 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-disk-class` |  | disk_class: use only disks of this class, a storage node's -class |
 | `-encode-on-write` |  | encode_on_write: erasure coding at write time; refused, not built yet |
 | `-failure-domain` |  | failure_domain: node puts a chunk's copies on different nodes, disk only on different disks (default node) |
+| `-flicker-limit` | `10` | flicker_limit: a disk of the pool that stalls, fails or turns slow this many times within -flicker-window is taken out of use until disk undrain takes it back; 0 for never, at most 20 |
+| `-flicker-window` | `24h0m0s` | flicker_window: how far back a disk's flickers count, 10m to 720h |
 | `-group` | `1` | the control-plane group's ID |
 | `-locality` |  | locality: node keeps a one-copy pool's data on the writing node, spread places it anywhere (default node for 1 copy, else spread) |
 | `-max-per-domain` |  | max_per_domain: copies of a chunk one failure domain may hold (default 1) |
@@ -300,6 +302,8 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-disk-class` |  | disk_class: use only disks of this class, a storage node's -class |
 | `-encode-on-write` |  | encode_on_write: erasure coding at write time; refused, not built yet |
 | `-failure-domain` |  | failure_domain: node puts a chunk's copies on different nodes, disk only on different disks (default node) |
+| `-flicker-limit` | `10` | flicker_limit: a disk of the pool that stalls, fails or turns slow this many times within -flicker-window is taken out of use until disk undrain takes it back; 0 for never, at most 20 |
+| `-flicker-window` | `24h0m0s` | flicker_window: how far back a disk's flickers count, 10m to 720h |
 | `-group` | `1` | the control-plane group's ID |
 | `-locality` |  | locality: node keeps a one-copy pool's data on the writing node, spread places it anywhere (default node for 1 copy, else spread) |
 | `-max-per-domain` |  | max_per_domain: copies of a chunk one failure domain may hold (default 1) |
@@ -331,6 +335,8 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-disk-class` |  | disk_class: use only disks of this class, a storage node's -class |
 | `-encode-on-write` |  | encode_on_write: erasure coding at write time; refused, not built yet |
 | `-failure-domain` |  | failure_domain: node puts a chunk's copies on different nodes, disk only on different disks (default node) |
+| `-flicker-limit` | `10` | flicker_limit: a disk of the pool that stalls, fails or turns slow this many times within -flicker-window is taken out of use until disk undrain takes it back; 0 for never, at most 20 |
+| `-flicker-window` | `24h0m0s` | flicker_window: how far back a disk's flickers count, 10m to 720h |
 | `-group` | `1` | the control-plane group's ID |
 | `-locality` |  | locality: node keeps a one-copy pool's data on the writing node, spread places it anywhere (default node for 1 copy, else spread) |
 | `-max-per-domain` |  | max_per_domain: copies of a chunk one failure domain may hold (default 1) |

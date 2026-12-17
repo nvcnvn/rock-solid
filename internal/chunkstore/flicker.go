@@ -98,10 +98,102 @@ func (w *watched) inherit(r *RecordedDisk, now core.Tick) {
 	}
 }
 
-// flicker counts w's down mark as one of its own making, once.
-func (d *Detector) flicker(_ uint32, w *watched, now core.Tick) {
-	if !w.counted {
-		w.counted = true
-		w.flickers = append(slices.Clone(w.flickers[max(0, len(w.flickers)+1-MaxFlickers):]), now)
+// flicker counts w's down mark as one of its own making, once, and takes the disk out of use when that reaches its limit.
+func (d *Detector) flicker(id uint32, w *watched, now core.Tick) {
+	if w.counted {
+		return
+	}
+	w.counted = true
+	w.flickers = append(slices.Clone(w.flickers[max(0, len(w.flickers)+1-MaxFlickers):]), now)
+	if f := d.Flicker(id, now); f.Limit > 0 && f.Count >= f.Limit && f.Kept == "" {
+		w.out = true
+	}
+}
+
+// Why a disk at its flicker limit stays in use.
+const (
+	// KeptMinLive: a PG it belongs to would go below min_live without it.
+	KeptMinLive = "min_live"
+	// KeptShared: more than half the disks of a pool it is in flicker, which is not one disk's fault.
+	KeptShared = "pool"
+)
+
+// WarnFlickers is how many flickers within the window an operator is warned from.
+const WarnFlickers = 3
+
+// FlickerState is how a disk stands against flicker_limit: its flickers within the window, the limit, 0 for never, the window, whether
+// it is out of use, and why it would stay in use at its limit, "" for nothing that keeps it.
+type FlickerState struct {
+	Count, Limit int
+	Window       core.Tick
+	Out          bool
+	Kept         string
+}
+
+// Flicker is disk id's FlickerState at now. A disk of several pools goes by the one that puts up with the most: a pool whose
+// limit is 0, else the one with the most flickers left.
+func (d *Detector) Flicker(id uint32, now core.Tick) FlickerState {
+	w := d.watch(id)
+	if w == nil {
+		return FlickerState{}
+	}
+	var st FlickerState
+	for i, p := range d.diskPools(id) {
+		limit, window := p.Pool.Flicker()
+		if x := (FlickerState{Count: w.flickered(now, window), Limit: limit, Window: window}); i == 0 || st.Limit != 0 && (limit == 0 || limit-x.Count > st.Limit-st.Count) {
+			st = x
+		}
+	}
+	st.Out = w.out
+	if stopped, _ := d.Held(id, now); stopped || !w.down && !d.keepsMinLive(id) {
+		st.Kept = KeptMinLive
+	} else if d.poolFlickers(id, now) {
+		st.Kept = KeptShared
+	}
+	return st
+}
+
+// flickered counts w's flickers within window before now.
+func (w *watched) flickered(now, window core.Tick) int {
+	n := 0
+	for _, t := range w.flickers {
+		if now-t <= window {
+			n++
+		}
+	}
+	return n
+}
+
+// diskPools is the pools disk id is in.
+func (d *Detector) diskPools(id uint32) []*PoolInputs {
+	var ps []*PoolInputs
+	for i := range d.pools {
+		if slices.ContainsFunc(d.pools[i].Disks, func(x Disk) bool { return x.ID == id }) {
+			ps = append(ps, &d.pools[i])
+		}
+	}
+	return ps
+}
+
+// poolFlickers reports whether more than half the disks of a pool disk id is in, itself included, flickered WarnFlickers times or
+// up to the pool's limit within its window, or are out.
+func (d *Detector) poolFlickers(id uint32, now core.Tick) bool {
+	return slices.ContainsFunc(d.diskPools(id), func(p *PoolInputs) bool {
+		limit, window := p.Pool.Flicker()
+		n := 0
+		for _, x := range p.Disks {
+			if o := d.watch(x.ID); o != nil && (o.out || o.flickered(now, window) >= min(WarnFlickers, max(limit, 1))) {
+				n++
+			}
+		}
+		return 2*n > len(p.Disks)
+	})
+}
+
+// TakeBack ends disk id's time out of use at an operator's word: its flickers are forgotten, and it rejoins at its next normal heartbeat.
+func (d *Detector) TakeBack(id uint32) {
+	if w := d.watch(id); w != nil && w.out {
+		w.out, w.damped, w.inherited, w.cause, w.flickers, w.marks = false, false, false, DownSilent, nil, nil
+		d.changes++
 	}
 }

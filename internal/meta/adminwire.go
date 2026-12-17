@@ -17,7 +17,7 @@ import (
 // duration in ticks and a byte whose bit 0 says end and bit 1 force for a node action, and an export record (exported.go) with no last verified time for an export's verdict; then for every
 // op the audit's time, command, arguments and operator, the strings as length and bytes. A spec is a uvarint whose bit i is set when the i-th of its
 // optional settings is (replicas, min_live, data, parity, encode_on_write, max_per_domain,
-// overcommit, write_limit, pg_count), each set one as a uvarint in that order, then sealed,
+// overcommit, write_limit, pg_count, flicker_limit, flicker_window), each set one as a uvarint in that order, then sealed,
 // failure domain, locality and disk class as strings. The answer carries the command's request as
 // its token, and its body is the refusal as a string, empty once the command took effect, then a
 // count and each failed device's node and device, then for a give-up or a PG's state the interval, a byte whose bit 0
@@ -253,7 +253,7 @@ func optBool(p *bool) opt {
 
 func appendSpec(dst []byte, s *chunkstore.PoolSpec) []byte {
 	opts := [...]opt{optInt(s.Replicas), optInt(s.MinLive), optInt(s.Data), optInt(s.Parity), optBool(s.EncodeOnWrite),
-		optInt(s.MaxPerDomain), optBool(s.Overcommit), optInt(s.WriteLimit), optInt(s.PGCount)}
+		optInt(s.MaxPerDomain), optBool(s.Overcommit), optInt(s.WriteLimit), optInt(s.PGCount), optInt(s.FlickerLimit), optInt(s.FlickerWindow)}
 	var set uint64
 	var vals []byte
 	for i, o := range opts {
@@ -272,7 +272,7 @@ func appendSpec(dst []byte, s *chunkstore.PoolSpec) []byte {
 // spec decodes a spec into s; a setting past its range, such as a bool other than 0 or 1, is bad.
 func (d *decoder) spec(s *chunkstore.PoolSpec) {
 	set := d.uvarint()
-	d.bad = d.bad || set >= 1<<9
+	d.bad = d.bad || set >= 1<<11
 	next := func(i int, max uint64) (uint64, bool) {
 		if d.bad || set&(1<<i) == 0 {
 			return 0, false
@@ -307,6 +307,12 @@ func (d *decoder) spec(s *chunkstore.PoolSpec) {
 	}
 	if v, ok := next(8, math.MaxUint32); ok {
 		s.PGCount = new(uint32(v))
+	}
+	if v, ok := next(9, math.MaxUint8); ok {
+		s.FlickerLimit = new(uint8(v))
+	}
+	if v, ok := next(10, math.MaxUint32); ok {
+		s.FlickerWindow = new(uint32(v))
 	}
 	s.Sealed, s.FailureDomain, s.Locality, s.DiskClass = string(d.bytes()), string(d.bytes()), string(d.bytes()), string(d.bytes())
 }

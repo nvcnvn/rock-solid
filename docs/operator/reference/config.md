@@ -35,6 +35,8 @@ named. A preset sets the copies and `min_live` together.
 | failure_domain | `-failure-domain` | `node` | Copies of a chunk go to different nodes, or with `disk` only different disks |
 | max_per_domain | `-max-per-domain` | 1 | Copies of a chunk one failure domain may hold |
 | write_limit | `-write-limit` | by disk size | Percent fill past which writes that add data are refused, above 10; `NearFull` warns 10 points below |
+| flicker_limit | `-flicker-limit` | 10 | A disk of the pool that stalls, loses its log or turns slow this many times within `flicker_window` is taken out of use until `disk undrain` takes it back; 0 for never, at most 20. A disk in several pools goes by the pool that puts up with the most |
+| flicker_window | `-flicker-window` | 24h | How far back a disk's flickers count, 10 minutes to 30 days |
 | pg_count | `-pg-count` | by disk count | Placement groups the pool's data is spread over |
 | overcommit | `-overcommit` | true | Admit volumes whose sizes add up past the pool's capacity |
 | disk_class | `-disk-class` | | Use only disks of this class (a storage node's `-class`, `ssd` by default). Changed on a pool holding data, the disks of other classes drain: their members move off, copy first, and `disk remove` then takes an emptied one with no `disk drain` while no pool uses its class |

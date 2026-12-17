@@ -193,9 +193,11 @@ func (h *CtlHost) settle(ctx *core.Context, out *CtlHostOutput) {
 			switch d := c.disks[w.a.Disk-1]; {
 			case d.Gone:
 				refused = fmt.Sprintf("disk %d: declared lost or removed before the drain change committed", w.a.Disk)
-			case d.Drain == on:
-			case slices.Contains(c.drains, w.a.Disk) == on:
+			case d.Drain == on && (on || !d.Out):
+			case slices.Contains(c.drains, w.a.Disk) == on && (on || c.det != nil && !c.det.Flicker(w.a.Disk, c.now).Out):
 				return false
+			case d.Out && !on:
+				refused = fmt.Sprintf("disk %d: still out of use for its flickers: the leader read its state again, or the disk reached its limit again, before this committed; run the command again", w.a.Disk)
 			default:
 				refused = fmt.Sprintf("disk %d: another command changed its drain before this one committed", w.a.Disk)
 			}

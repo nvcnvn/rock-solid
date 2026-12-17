@@ -4,11 +4,67 @@ import (
 	"encoding/binary"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
+
+// flick has node 0's disk stall once, alone, and settles what that commits.
+func (r *ctlRun) flick(in *ControlInputs) {
+	r.beat(0, chunkstore.MemberTimeoutAfter, false)
+	r.settle(in)
+	r.run(sec)
+	r.settle(in)
+}
+
+// A disk stalls alone 11 minutes apart, and the leader changes after each stall: the tenth takes it out of use, under the last
+// leader as under one that never changed, with no commit past those that mark it down and up. disk undrain takes it back.
+func TestFlickersCountAcrossLeaders(t *testing.T) {
+	const apart = 11 * 60 * sec
+	versions := map[bool]uint64{}
+	for _, changes := range []bool{false, true} {
+		r, in := poolRun(t)
+		r.run(sec)
+		r.settle(in)
+		from := r.ctl.diskV
+		for k := range chunkstore.DefaultFlickerLimit {
+			if d := r.disk(1); d.Out || !d.Up {
+				t.Fatalf("changes %v: after %d flickers the disk is %+v", changes, k, d)
+			}
+			at := r.ctl.recordAt
+			r.run(apart - 2*sec)
+			r.settle(in)
+			if changes {
+				r.failover()
+				r.ctl.recordAt = at
+				r.hearAll()
+				r.settle(in)
+			}
+			r.flick(in)
+		}
+		d := r.disk(1)
+		if !d.Out || d.Up || len(d.Flickers) != chunkstore.DefaultFlickerLimit {
+			t.Fatalf("changes %v: after its last flicker the disk is %+v, want it out", changes, d)
+		}
+		if got, want := d.Flickers[0], core.Tick(chunkstore.DefaultFlickerLimit-1)*apart; got+20*sec < want || got > want+20*sec {
+			t.Errorf("changes %v: the first flicker counts as %d s old, want about %d s", changes, got/sec, want/sec)
+		}
+		versions[changes] = r.ctl.diskV - from
+		if err := r.ctl.Drain(1, false); err != nil {
+			t.Fatal(err)
+		}
+		r.run(sec)
+		r.settle(in)
+		if d := r.disk(1); d.Out || !d.Up || len(d.Flickers) != 0 {
+			t.Fatalf("changes %v: taken back, the disk is %+v", changes, d)
+		}
+	}
+	if want := uint64(2*chunkstore.DefaultFlickerLimit - 1); versions[false] > want+1 || versions[true] > want+1 {
+		t.Errorf("the disk record changed %v times, want each flicker's down and up and no more", versions)
+	}
+}
 
 // Ages count on from when the leader's host saw the record: a disk 9 minutes down under a leader that changes every 50 s is 9
 // minutes down, so its refill starts on time.
@@ -120,6 +176,47 @@ func TestADiskStalledOnceIsOutAMinuteAcrossLeaders(t *testing.T) {
 	}
 }
 
+// disk undrain of a disk out of use for its flickers is answered once the disk is up with none counted, and audited once. One
+// whose commit fails, as another leader's write stands in its way, is refused, writes no entry, and leaves the disk out.
+func TestAnUndrainTakesBackADiskOutOfUse(t *testing.T) {
+	for _, overtaken := range []bool{false, true} {
+		r := newHostRun(t)
+		r.failing = overtaken
+		r.lead()
+		nr := NodeReport{Node: 2, Opened: []OpenedDisk{{Device: 1, Log: 0x77, Blocks: 1 << 20}, {Device: 2, Log: 0x78, Blocks: 1 << 20}, {Device: 3, Log: 0x79, Blocks: 1 << 20}}}
+		r.report(&nr)
+		r.run(StepInterval * 3)
+		s := spec(3, 8)
+		s.FailureDomain, s.FlickerLimit = "disk", new(uint8(1))
+		r.admin(1, Admin{Op: AdminPool, Pool: 1, Spec: s})
+		r.run(StepInterval * 5)
+		beat := func(oldest core.Tick, n int) {
+			for range n {
+				r.report(&nr)
+				r.activate(chunkstore.Report{ID: 1, Disks: []chunkstore.DiskState{{Log: 0x77, Oldest: oldest}, {Log: 0x78}, {Log: 0x79}}})
+				r.run(StepInterval)
+			}
+		}
+		beat(0, 5)
+		beat(chunkstore.MemberTimeoutAfter, 1)
+		beat(0, 20)
+		r.answers()
+		if d := r.h.Control().Disks()[0]; !d.Out || d.Up {
+			t.Fatalf("at a limit of 1, a stall later the disk is %+v", d)
+		}
+		entries := r.h.Control().AuditNext()
+		r.admin(2, Admin{Op: AdminUndrain, Disk: 1, Audit: AuditInfo{At: 7, Command: "disk undrain"}})
+		if overtaken {
+			r.write(Put(ctlKey(CtlMembership, nil), bigEndian.AppendUint64(nil, 1<<20)))
+		}
+		beat(0, 5)
+		got, d, wrote := r.answers()[2], r.h.Control().Disks()[0], r.h.Control().AuditNext()-entries
+		if len(got) != 1 || strings.Contains(got[0].Refused, "still out of use") != overtaken || d.Out != overtaken || d.Up == overtaken || (len(d.Flickers) == 0) == overtaken || (wrote == 0) != overtaken || wrote > 1 {
+			t.Errorf("overtaken %v: answered %+v, %d audit entries, the disk %+v", overtaken, got, wrote, d)
+		}
+	}
+}
+
 // A build from before the disk record kept health wrote a down disk with no cause: a leader of this one takes it as silent, up at
 // its first normal heartbeat. A build refuses a flag it does not know, as that one does the health flag: every voter applies the
 // record unread, and none of that build leads the control plane over it.
@@ -155,5 +252,63 @@ func TestADiskRecordOfAnotherBuild(t *testing.T) {
 		if _, err := NewControl(n.s.State(), n.s.Raft().Term()); !errors.Is(err, ErrMalformed) {
 			t.Errorf("voter %d reads a flag it does not know: %v", i+1, err)
 		}
+	}
+}
+
+// A disk of a pool whose limit is 0 is never out, and past MaxFlickers flickers the record keeps the newest, which the next leader reads.
+func TestTheRecordKeepsTheNewestFlickers(t *testing.T) {
+	r, in := poolRun(t)
+	if err := r.ctl.SetPool(1, chunkstore.PoolSpec{FlickerLimit: new(uint8(0))}, in.Disks); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(in)
+	for range chunkstore.MaxFlickers + 3 {
+		r.run(11 * 60 * sec)
+		r.flick(in)
+	}
+	r.failover()
+	if d := r.disk(1); d.Out || !d.Up || len(d.Flickers) != chunkstore.MaxFlickers || d.Flickers[len(d.Flickers)-1] > sec {
+		t.Fatalf("after %d flickers the next leader reads %+v", chunkstore.MaxFlickers+3, d)
+	}
+}
+
+// A voter that becomes leader counts a disk's time down on from when it saw the record's last change, and takes an out disk back
+// at an undrain that is the first thing it hears.
+func TestAHostLeadingAnewCountsTheRecordsAge(t *testing.T) {
+	r := newHostRun(t)
+	r.lead()
+	nr := NodeReport{Node: 2, Opened: []OpenedDisk{{Device: 1, Log: 0x77, Blocks: 1 << 20}, {Device: 2, Log: 0x78, Blocks: 1 << 20}, {Device: 3, Log: 0x79, Blocks: 1 << 20}}}
+	r.report(&nr)
+	r.run(StepInterval * 3)
+	s := spec(3, 8)
+	s.FailureDomain, s.FlickerLimit = "disk", new(uint8(1))
+	r.admin(1, Admin{Op: AdminPool, Pool: 1, Spec: s})
+	r.run(StepInterval * 5)
+	beat := func(oldest core.Tick, n int) {
+		for range n {
+			r.report(&nr)
+			r.activate(chunkstore.Report{ID: 1, Disks: []chunkstore.DiskState{{Log: 0x77, Oldest: oldest}, {Log: 0x78}, {Log: 0x79}}})
+			r.run(StepInterval)
+		}
+	}
+	beat(0, 5)
+	beat(chunkstore.MemberTimeoutAfter, 1)
+	down := r.now
+	for r.now < down+40*sec {
+		beat(0, 1)
+	}
+	anew := func() { r.h.ctl, r.h.term = nil, 0 }
+	anew()
+	beat(0, 2)
+	if m, since := r.h.Control().Detector().Mark(1); m != chunkstore.MarkDown || since > down+2*sec {
+		t.Fatalf("40 s after its mark a new leader has the disk %v since %d s ago", m, (r.now-since)/sec)
+	}
+	r.answers()
+	anew()
+	r.report(&nr)
+	r.admin(2, Admin{Op: AdminUndrain, Disk: 1})
+	beat(0, 5)
+	if got := r.answers()[2]; len(got) != 1 || got[0].Refused != "" || !r.h.Control().Disks()[0].Up {
+		t.Fatalf("an undrain to a new leader answered %+v, the disk %+v", got, r.h.Control().Disks()[0])
 	}
 }

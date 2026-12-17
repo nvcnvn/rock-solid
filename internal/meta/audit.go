@@ -107,8 +107,8 @@ func (c *Control) settleAudits(p *commit) {
 // AgeStep in a Txn made within an AgeStep after.
 func leftFor(left, d core.Tick) bool { return left <= d && left+2*AgeStep >= d }
 
-// took reports whether s holds what command a asks, want being the pool an AdminPool asks: a drain
-// or its end, a disk gone, the pool, a give-up of the interval, the PG's pin and members, every disk
+// took reports whether s holds what command a asks, want being the pool an AdminPool asks: a drain,
+// its end with the disk in use, a disk gone, the pool, a give-up of the interval, the PG's pin and members, every disk
 // of the node in maintenance or held as asked, to about the deadline asked, refilled, and the node's fact as asked.
 func took(s *ctlState, a *Admin, want chunkstore.Pool) bool {
 	disk := func(id uint32) *DiskEntry {
@@ -123,7 +123,7 @@ func took(s *ctlState, a *Admin, want chunkstore.Pool) bool {
 	switch a.Op {
 	case AdminDrain, AdminUndrain:
 		d := disk(a.Disk)
-		return d != nil && !d.Gone && d.Drain == (a.Op == AdminDrain)
+		return d != nil && !d.Gone && d.Drain == (a.Op == AdminDrain) && !(a.Op == AdminUndrain && d.Out)
 	case AdminLost, AdminRemove:
 		d := disk(a.Disk)
 		return d != nil && d.Gone

@@ -445,7 +445,7 @@ func (c *Control) begin(now core.Tick) {
 // when another voter leads.
 const MoveAfter = core.Tick(7_500_000)
 
-// Drain sets or ends an operator's drain of disk id, which the next Step commits.
+// Drain sets or ends an operator's drain of disk id, which the next Step commits; ending it also takes back a disk out of use for its flickers.
 func (c *Control) Drain(id uint32, on bool) error {
 	if id == 0 || int(id) > len(c.disks) || c.disks[id-1].Gone {
 		return ErrUnknownDisk
@@ -453,6 +453,8 @@ func (c *Control) Drain(id uint32, on bool) error {
 	c.drains = slices.DeleteFunc(c.drains, func(x uint32) bool { return x == id })
 	if on {
 		c.drains = append(c.drains, id)
+	} else if c.det != nil {
+		c.det.TakeBack(id)
 	}
 	return nil
 }

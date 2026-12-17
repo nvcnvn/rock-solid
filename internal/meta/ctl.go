@@ -286,6 +286,9 @@ func keep(spec chunkstore.PoolSpec, p chunkstore.Pool) chunkstore.PoolSpec {
 	if p.WriteLimit != 0 {
 		spec.WriteLimit = cmp.Or(spec.WriteLimit, &p.WriteLimit)
 	}
+	limit, window := p.Flicker()
+	spec.FlickerLimit = cmp.Or(spec.FlickerLimit, new(uint8(limit)))
+	spec.FlickerWindow = cmp.Or(spec.FlickerWindow, new(uint32(window/60_000_000)))
 	spec.FailureDomain = cmp.Or(spec.FailureDomain, p.FailureDomain)
 	spec.Locality = cmp.Or(spec.Locality, p.Locality)
 	spec.DiskClass = cmp.Or(spec.DiskClass, p.DiskClass)
