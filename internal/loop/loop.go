@@ -498,12 +498,19 @@ func (l *Loop) Pending() Pending {
 // and delivers Resumed.
 func (l *Loop) Pass() {
 	p := l.Pending()
+	l.turn(p, p)
+}
+
+// PassAfter is Pass by a kernel that makes it only once the loop has something to do: rest is what was pending as the loop went to wait.
+func (l *Loop) PassAfter(rest Pending) { l.turn(l.Pending(), rest) }
+
+func (l *Loop) turn(p, rest Pending) {
 	l.ready = l.k.Wait(l.ready[:0], l.cfg.PlantBlock || !p.Work)
 	c := l.k.Clocks()
 	resumed := core.Resumed(l.clocks, c, core.ResumeThreshold)
-	due, bound := l.clocks.Boot, p.Work || p.Deadline != 0
-	if !p.Work {
-		due = max(due, p.Deadline)
+	due, bound := l.clocks.Boot, rest.Work || rest.Deadline != 0
+	if !rest.Work {
+		due = max(due, rest.Deadline)
 	}
 	l.clocks = c
 	l.ctx.Now, l.ctx.Raw = max(l.ctx.Now, c.Boot), max(l.ctx.Raw, c.Raw)
