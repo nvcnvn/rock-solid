@@ -48,6 +48,7 @@ internal/disklog	TestEveryAcceptedItemDecodes	996
 internal/disklog	TestOracleCatchesReplayPastATornRound	470
 internal/disklog	TestQuarantinedSegmentsAreNeverReused	88
 internal/disklog	TestRandomCrashesKeepAcknowledgedRecords	673
+internal/disklog	TestRandomCrashesOverChunkSlotsOpen	100
 internal/disklog	TestSlotRoundsKeepTheTraceRules	1081
 internal/driver/tcp	TestHeldSendsInterleavedKeepOrderAndFreeEveryBuffer	8
 internal/fsclient	TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes	619
