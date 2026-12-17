@@ -5,7 +5,7 @@ what it does and how to run it; run them from your own worktree, whose committed
 
 | Script | What for |
 | --- | --- |
-| `lane.py` | the table of the work under way: each lane's stage, last sign of life, gate and next step; sends a reviewed branch to the gate |
+| `lane.py` | the table of the work under way: each lane's stage, last sign of life, gate and next step; sends a reviewed branch to the gate; looks for what is stuck |
 | `pregate.sh` (`pregate-run.sh`) | what the gate will check of a change, once before review and after each fix round |
 | `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
@@ -14,7 +14,7 @@ what it does and how to run it; run them from your own worktree, whose committed
 | `cancel.sh` | cancels a GitHub run by hand, logged |
 | `ci-supply.py`, `health.py`, `report.py` | runners free and jobs waiting now; the test pipeline over the last hours; open items, issues and tests |
 | `rs-ci.sh`, `rs-test.sh` (`*.yaml`) | the Mac's two Lima VMs; `../mac-runners.sh` offers the first one's GitHub runners to gates |
-| `loops.sh`, `preempt-loop.sh` (`preempt.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, cancel lesser runs while a gate waits, start the night sweep |
+| `loops.sh`, `preempt-loop.sh` (`preempt.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, cancel lesser runs while a gate waits, start the night sweep and run the watchdog |
 | `env.sh` | where state, hosts and the key are, for the others |
 | `install.py` | once per Mac: the old paths of these scripts run the main checkout's, and the LaunchAgents |
 | `selftest.sh` (`*-selftest.sh`) | the tools' own tests, stubbed; lint runs it when one of them changes |
@@ -32,12 +32,21 @@ scripts/dev/lane.py                                            # the table
 scripts/dev/lane.py set bug12 stage=review next="second check" # adds or changes a line; gate=bug12 for a gate pushed by hand
 scripts/dev/lane.py free                                       # open checklist items no lane works on
 scripts/dev/lane.py ship bug12 --reviewed 4f2a91c              # to the gate, once its review is done
+scripts/dev/lane.py lander bug12                               # its lander again, after one that died
+scripts/dev/lane.py watch --dry                                # what is stuck now, writing nothing
 ```
 
 `ship` takes the branch only at the commit that was reviewed, named by its id, or at a rebase of it that changed nothing, and not with
 commits of another lane that has not shipped. It rebases onto the gate in flight, or main, runs the private check and lint, pushes
 `gate/bug12` (`gate/bug12-2` on a second try: it never force-pushes or deletes a branch) and starts `land-after.sh`, whose log is
 `runs/land-bug12.log`. Where it stops, it says what to do; after one that was cut short, run the same again.
+
+`night-dispatch.sh` runs `lane.py watch` every 10 minutes. It reports and never stops, cancels or restarts anything: a command under one of
+these scripts that should take seconds and still runs after 10 minutes, or such an ssh that `boxrun.sh` did not start; a request that waits over 10 minutes though it fits, on the Mac or
+the server; a lane with no sign of life for an hour; a gate that failed, lost its lander, or has not landed hours after it was sent; under
+1,000 GitHub requests left; a launchd job that is not loaded or makes no pass. A new finding is a line of `findings.tsv` in the state folder (time, case, lane or program, what
+to look at), repeated after a day, with one more line when it clears. A session follows it with `tail -n0 -F`; the table shows the
+open ones, what the watchdog had no way to read, and when it last ran, as does `loops.sh status`.
 
 ## Hosts and the key
 

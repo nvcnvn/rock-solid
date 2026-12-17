@@ -70,6 +70,7 @@ install)
 	grep -qx "$vm" <<<"$(limactl list -q)" || limactl create --tty=false --name "$vm" "$H/rs-ci.yaml"
 	"$H/install.py" agents rs-ci rs-ci-res ;;
 tick)
+	touch "$state/rs-ci.tick" # loops.sh status: launchd starts no tick while one hangs
 	busy=$state/rs-ci.busy
 	if ! running; then
 		pgrep -qf "rs-ci.sh (vm|up)" && exit 0

@@ -120,6 +120,7 @@ rm "$HOME/.cache/wt-guard/claims.json"; mv "$T/lanes.was" "$T/state/lanes.json"
 # Ship. lint is a script of the branch, run through the ledger's stub; the lander notes what it was asked to land, and its session.
 cat >"$HOME/.claude/bin/res" <<'S'
 #!/bin/bash
+[ "$1" != ls ] || exec cat "$T/ls"
 echo "$*" >>"$T/res"
 while [ "$1" != -- ]; do shift; done
 shift
@@ -129,7 +130,7 @@ cat >"$T/repo/scripts/dev/land-after.sh" <<'S'
 #!/bin/bash
 echo "$* $(python3 -c 'import os; print(os.getsid(0) == os.getpid() or os.getsid(0) == os.getppid())')" >>"$T/landers"
 [ ! -e "$T/lander-dies" ] || exit 1
-exec sleep 4
+exec /bin/sleep 4
 S
 echo '[ ! -e "$T/lint-fails" ]' >"$T/repo/scripts/lint.sh"
 chmod +x "$HOME/.claude/bin/res" "$T/repo/scripts/dev/land-after.sh" "$T/repo/scripts/lint.sh"
@@ -293,6 +294,137 @@ mv "$T/hosts" "$T/hosts.was"; refused "no private file" 'no private file' nope -
 lane ship nope --reviewed "$(tip nope)" --on main || bad "a ship killed before its push is not done over"
 [ "$(gates | grep '^gate/nope')" = "gate/nope $(tip nope)" ] && grep -q '^nope x ' "$T/landers" || bad "gate/nope and its lander: $(gates)"
 [ -z "$(grep -vE '^(api|run list)' "$T/calls")" ] || bad "gh was asked to do something: $(cat "$T/calls")"
+
+# The watchdog. A quiet day: every job loaded and passing, no request waits, nothing hangs, no lane is idle or at the gate.
+printf '#!/bin/bash\nexit 0\n' >"$T/bin/sleep"
+printf '#!/bin/bash\n[ "$1" = print ] || { echo "$*" >>"$T/launchctl"; exit; }\n! grep -qx "${2##*solid.}" "$T/unloaded" 2>/dev/null\n' >"$T/bin/launchctl"
+printf '#!/bin/bash\n[ ! -e "$T/boxdown" ] || exit 255\ncat "$T/box"\n' >"$T/bin/ssh"
+chmod +x "$T/bin/"*; unset RES_DIR
+mkdir -p "$HOME/.cache/rock-solid/fleet" "$HOME/.cache/claude-res" "$T/state/runs/failed"
+passes() { touch "$HOME/.cache/rock-solid/fleet/state.json" "$T/state/runs/preempt-state.json" "$T/state/runs/pipeline-health.tsv" "$HOME/.cache/rock-solid/rs-ci.tick"; }
+passes
+busy='capacity 12 cpu 52 GB; running 4 cpu 22 GB; free 8 cpu 30 GB'
+request() { printf '{"pid": %s, "cpu": %s, "mem": %s, "state": "%s", "since": %s, "name": "%s", "first": %s}' "$1" "$2" "$3" "$4" $(($(date +%s) - $5 * 60)) "$6" "${7:-false}"; }
+mac() { echo "$busy" >"$T/ls"; echo "[${1:-}]" >"$HOME/.cache/claude-res/ledger.json"; }
+box() { printf '%s\n[%s]\n' "$busy" "${1:-}" >"$T/box"; }
+mac; box
+rm "$T/state/lanes.json"
+lane; has "never run" '^WATCHDOG: has never run'
+findings() { cut -f2- "$T/state/findings.tsv" | tr '\t' '|'; }
+watch() { : >"$T/state/findings.tsv"; lane watch; out=$(findings); }
+cat >"$T/ps" <<'S'
+   10     1 5-01:00:00 /bin/bash /x/scripts/dev/preempt-loop.sh --act
+   11    10       00:02 gh api repos/o/r
+   12     1    05:00:00 limactl hostagent --pidfile /x rs-ci
+   13     1    05:00:00 /bin/bash scripts/csi-k3s.sh
+   14    13    04:00:00 limactl shell csi-k3s go test
+S
+lane set busy branch=eps
+watch; [ -z "$out" ] || bad "a quiet day"
+lane; has "the last pass" '^WATCHDOG: last pass 0m ago, 0 open$'; hasnt "nothing is open" 'STUCK|NOT READ'
+# Each case once, told once, and once more when it clears. case NAME PATTERN [CLEARS]: what the watchdog writes now, and after CLEARS.
+case_() {
+	watch; has "$1" "^$2"; [ "$(wc -l <<<"$out")" -eq 1 ] || bad "$1: more than one finding"
+	lane; has "$1 in the table" '^STUCK 0m '
+	watch; [ -z "$out" ] || bad "$1, told twice"
+	eval "$3"; watch; has "$1, cleared" '\|cleared after 0m$'
+	watch; [ -z "$out" ] || bad "$1, cleared twice"
+}
+cp "$T/ps" "$T/ps.quiet"
+quiet='cp "$T/ps.quiet" "$T/ps"'
+cat >>"$T/ps" <<'S'
+   20     1    05:00:10 /bin/bash /x/scripts/dev/rs-ci.sh tick
+   21    20    05:00:09 /bin/bash /x/scripts/mac-runners.sh up
+   22    21    05:00:08 /x/bin/limactl shell --workdir / rs-ci sudo systemctl start x
+S
+case_ "a hung child" 'hung\|limactl shell 22\|started by mac-runners.sh, has run for 300 min' "$quiet"
+echo '   23     1       11:00 limactl shell --workdir / rs-ci true' >>"$T/ps"
+case_ "a hung orphan" 'hung\|limactl shell 23\|started by a script that is gone' "$quiet"
+echo '   24    10       11:00 git -C /x fetch -q origin' >>"$T/ps"
+case_ "a hung git" 'hung\|git -C /x fetch 24\|started by preempt-loop.sh' "$quiet"
+# An ssh to our machines, unless boxrun.sh, the fleet or a git started it; one to another machine is not ours.
+cat >>"$T/ps" <<'S'
+   40     1    03:00:00 /bin/bash /x/scripts/dev/boxrun.sh go test ./x
+   41    40    03:00:00 ssh -o BatchMode=yes dev@shed.example run
+   42     1    03:00:00 /h/.cache/rock-solid/fleet/fleet run -dir /x
+   43    42    03:00:00 ssh dev@shed.example fleet
+   44    10       09:00 git fetch -q origin
+   45    44       11:00 ssh git@github.com git-upload-pack
+   46     1    03:00:00 ssh me@elsewhere.example
+   47     1       09:00 ssh dev@shed.example true
+S
+watch; [ -z "$out" ] || bad "an ssh that may last"
+echo '   48    13       11:00 /usr/bin/ssh -i /k dev@shed.example ~/runs/res ls' >>"$T/ps"
+case_ "a hung ssh" 'hung\|ssh 48\|started by no script of ours, has run for 11 min' "$quiet"
+mac "$(request 1 4 22 running 60 r), $(request 2 4 9 waiting 11 "go test"), $(request 3 4 9 waiting 20 late)"
+case_ "the Mac's ledger" "ledger\\|the Mac's ledger\\|'late' has waited 20m for 4 cpu 9 GB" mac
+mac "$(request 2 9 9 waiting 30 big), $(request 3 4 9 waiting 20 behind)"; watch; [ -z "$out" ] || bad "a request behind one that does not fit"
+mac "$(request 2 9 9 waiting 1 runner true), $(request 3 4 9 waiting 20 behind)"; watch; [ -z "$out" ] || bad "a request behind a runner's"
+mac "$(request 2 4 9 waiting 9 young)"; watch; [ -z "$out" ] || bad "a request of 9 minutes"; mac
+box "$(request 2 4 9 waiting 11 "go test")"
+case_ "the box's ledger" "ledger\\|the box's ledger\\|'go test' has waited 11m" box
+no() { echo "boxrun: box has no room for 4 cpu 6 GB: capacity 8 cpu 20 GB; running 1 cpu 1 GB; free $1 cpu 19 GB (after 0 cpu 0 GB for jobs outside its ledger)${2:-}"; }
+log=$T/state/runs/failed/.run.abc
+{ echo "boxrun: go test ./x"; no 2; no 7; no 7; } >"$log"
+case_ "boxrun refused with room" "ledger\\|boxrun on box\\|'go test ./x' is refused" 'rm "$log"'
+{ echo "boxrun: go test ./x"; no 7; no 7; no 2; } >"$log"; watch; [ -z "$out" ] || bad "a refusal for want of room"
+{ echo "boxrun: go test ./x"; no 7; no 7; no 7 ", the heavy lock is held alone"; } >"$log"; watch; [ -z "$out" ] || bad "a refusal for the heavy lock"
+{ echo "boxrun: go test ./x"; no 7; no 7; no 7; echo "boxrun: box (b) at 1, waited 700 s, 4 cpu"; } >"$log"; watch; [ -z "$out" ] || bad "a run that started"
+rm "$log"
+branch idle "$old"; lane set idle; lane set idle stage=building; sed -i.bak 's/"since": [0-9.]*/"since": 1000/' "$T/state/lanes.json"; touch "$T/wt/eps/.git"
+w eps commit -q --amend --no-edit
+case_ "a lane with no sign of life" 'quiet\|idle\|building, no sign of life' 'lane set idle stage=stopped'
+# The gate: a lander that died, a failed gate, and a landed one, which is no finding.
+branch fin; change fin internal/fin.go one; r push -q origin fin:gate/fin; r fetch -q origin
+lane set fin stage=gate gate=fin
+echo "run 5 was refused" >"$T/state/runs/land-fin.log"
+runs 12 "$(tip fin)" in_progress '' gate/fin
+case_ "a dead lander" 'gates\|fin\|gate/fin is running gate and has no lander, whose last word was: run 5 was refused: lane.py lander fin' \
+	'echo "   30     1 10:00 /bin/bash /x/coord-landafter3.sh fin x 1" >>"$T/ps"'
+runs 12 "$(tip fin)" completed failure gate/fin
+case_ "a failed gate" 'gates\|fin\|gate/fin FAILED gate: fix it and ship again' 'r checkout -q main; r merge -q --no-edit fin 2>/dev/null; r push -q origin main'
+lane; has "a landed lane" '^fin +landed +0m '; hasnt "its next step is done" 'fin .*by itself'
+eval "$quiet"
+# GitHub: few requests left, read off a refused answer too; no answer at all is told after an hour, and clears nothing.
+echo 12 >"$T/left"; touch "$T/refused"
+watch; has "few requests left" '^requests\|GitHub\|12 requests left'
+touch "$T/offline"; watch; [ -z "$out" ] || bad "no answer cleared a finding"
+lane; has "a case that cannot look" '^NOT READ 0m requests: '
+sed -i.bak -E '/"unread": \{/,/\}/ s/^( *)[0-9]{10}[0-9.]*,/\1 1000,/' "$T/state/lanes.json"
+watch; has "it could not look for over an hour" '^unread\|requests\|could not look since'
+rm "$T/offline" "$T/refused" "$T/left"; watch; has "both clear" '^requests\|GitHub\|cleared'; has "both clear" '^unread\|requests\|cleared'
+echo rs-ci-res >"$T/unloaded"; case_ "a job that is not loaded" 'jobs\|rs-ci-res\|OFF .*install.py agents rs-ci-res' 'rm "$T/unloaded"'
+touch -t 202001010000 "$HOME/.cache/rock-solid/rs-ci.tick"; case_ "a job with no pass" 'jobs\|rs-ci\|STUCK, no pass for' passes
+# The same thing again after a day; --dry writes nothing; the watchdog's own silence, in the table and in loops.sh.
+echo rs-ci-res >"$T/unloaded"; watch
+sed -i.bak -E 's/"told": [0-9.]+/"told": 1000/' "$T/state/lanes.json"; watch; has "again after a day" '^jobs\|rs-ci-res\|still, since '
+rm "$T/unloaded"; cp "$T/state/lanes.json" "$T/before"; lane watch --dry; has "dry" '^WATCHDOG: last pass 0m ago, 0 open'
+cmp -s "$T/before" "$T/state/lanes.json" || bad "--dry wrote the table"
+out=$("$T/repo/scripts/dev/loops.sh"); has "loops.sh says when it ran" '^night-dispatch: ok, last pass 0 min ago'; has "and the others" '^rs-ci-res: ok'
+sed -i.bak -E 's/"at": [0-9.]+/"at": 1000/' "$T/state/lanes.json"
+out=$("$T/repo/scripts/dev/loops.sh") && bad "a silent watchdog passes"; has "loops.sh, its silence" '^night-dispatch: STUCK, no pass for [0-9]+ min'
+lane; has "the table, its silence" '^WATCHDOG: SILENT, last pass [0-9]+d ago'
+# A gate that does not land though its lander lives, and a lane at the gate that names none.
+rm "$T/state/lanes.json"; eval "$quiet"; passes; rm -f "$T/unloaded"
+branch stay; change stay stay.go one; r push -q origin stay:gate/stay; r fetch -q origin
+lane set stay stage=gate gate=stay; sed -i.bak 's/"since": [0-9.]*/"since": 1000/' "$T/state/lanes.json"
+echo "   31     1 10:00:00 /bin/bash /x/land-after.sh stay x 1" >>"$T/ps"
+runs 1 0 completed success main; watch; has "a gate whose run is gone" '^gates\|stay\|'
+rm "$T/state/lanes.json"; lane set stay stage=gate gate=stay; sed -i.bak 's/"since": [0-9.]*/"since": 1000/' "$T/state/lanes.json"
+runs 50 "$(tip stay)" completed success gate/stay; watch; has "a gate that passed long ago" '^gates\|stay\|'
+rm "$T/state/lanes.json"; lane set stay stage=gate; watch; has "a lane at the gate without a gate" '^gates\|stay\|'
+eval "$quiet"
+# Short of those limits nothing is said: a run of 2 hours, a gate that passed an hour ago, one of 4 hours on a base that has not landed.
+aged() { sed -i.bak -E "s/\"since\": [0-9.]+/\"since\": $(($(date +%s) - $1))/" "$T/state/lanes.json"; }
+echo "   31     1 10:00:00 /bin/bash /x/land-after.sh stay x 1" >>"$T/ps"
+rm "$T/state/lanes.json"; lane set stay stage=gate gate=stay
+runs 50 "$(tip stay)" in_progress '' gate/stay; aged 7200; watch; [ -z "$out" ] || bad "a gate of 2 hours"
+aged 14400; watch; has "a gate of 4 hours" '^gates\|stay\|gate/stay is running gate, not landed 4h after it was sent'
+sed -i.bak "s/\"gate\": \"stay\"/&, \"base\": \"$(tip stay)\"/" "$T/state/lanes.json"; watch; has "its base has not landed" '^gates\|stay\|cleared'
+lane set stay gate=stay # without the base
+runs 50 "$(tip stay)" completed success gate/stay; aged 3600; watch; [ -z "$out" ] || bad "a gate that passed an hour after it was sent"
+eval "$quiet"; rm "$T/state/lanes.json"
+[ ! -e "$T/launchctl" ] || bad "a job was started or stopped: $(cat "$T/launchctl")"
 
 [ $fail = 0 ] && echo "lane-selftest: ok"
 exit $fail

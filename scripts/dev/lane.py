@@ -13,21 +13,25 @@
                                 after it was cut short, it finishes. COMMIT is a commit's id, of 7 digits or more. Refused unless the tip is COMMIT
                                 or differs from it by a rebase alone (an empty range-diff), or when it holds commits of a lane that has not shipped
   lane.py lander LANE           starts the lander of the lane's gate again, after one that died
+  lane.py watch [--dry]         looks for what is stuck, every 10 minutes from night-dispatch.sh; it stops and restarts nothing. Each new finding is
+                                a line of findings.tsv in the state folder (time, case, lane or program, what to look at), again after a day,
+                                and once more when it clears; the open ones are in the table. --dry: says what it finds, and writes nothing
 Typed: the stage, the next step, the note. Read: the worktree, the tip and the last sign of life (git, wt-guard's claims, the owning
 agents' transcripts, a process that runs in the worktree), the gate's state (the file of runs ghrun.sh's waiters share) and whether it
 landed (origin/main as last fetched). The paths a lane plans to touch are lanes/<branch>.txt in the state folder, one a line, with `note: <other
 branch> <path> ...` for an overlap that was looked at. The table is lanes.json there, its log runs/lanes.log."""
-import contextlib, fcntl, glob, json, os, re, subprocess, sys, time
+import contextlib, fcntl, glob, json, os, re, shlex, subprocess, sys, time
 
 DEV = os.path.dirname(os.path.abspath(__file__))
 ENV = dict(l.split("=", 1) for l in subprocess.run([f"{DEV}/env.sh"], capture_output=True, text=True, check=True).stdout.splitlines())
 MAIN, STATE, REPO = ENV["main"], ENV["state"], ENV["repo"]
 HOME = os.path.expanduser("~")
-TABLE, LOG, RUNS = f"{STATE}/lanes.json", f"{STATE}/runs/lanes.log", f"{STATE}/runs/gh-runs.json"
+TABLE, LOG, RUNS, FINDINGS = f"{STATE}/lanes.json", f"{STATE}/runs/lanes.log", f"{STATE}/runs/gh-runs.json", f"{STATE}/findings.tsv"
 STAGES = ("building", "review", "fixing", "gate", "landed", "stopped")
 WORKED, ENDED = STAGES[:3], STAGES[4:]
 os.environ["PATH"] += ":/usr/sbin:/sbin"  # launchd's jobs lack them: lsof, sysctl
-os.environ["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes -o ConnectTimeout=10" + (f" -i {ENV['key']} -o IdentitiesOnly=yes" if ENV["key"] else "")
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"] + (["-i", ENV["key"], "-o", "IdentitiesOnly=yes"] if ENV["key"] else [])
+os.environ["GIT_SSH_COMMAND"] = shlex.join(SSH)
 
 
 def run(*a, cwd=MAIN, timeout=60):
@@ -91,12 +95,10 @@ def processes():
     """processes returns {pid: (parent, seconds since it started, command)}."""
     out = {}
     for l in run("ps", "-axo", "pid=,ppid=,etime=,command=")[1].splitlines():
-        pid, ppid, age, cmd = (l.split(None, 3) + [""])[:4]
-        days, _, clock = age.rpartition("-")
-        secs = 0
-        for part in clock.split(":"):
-            secs = secs * 60 + int(part)
-        out[int(pid)] = (int(ppid), secs + 86400 * int(days or 0), cmd)
+        m = re.match(r"\s*(\d+)\s+(\d+)\s+(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s+(.*)", l)
+        if m:
+            days, hours, mins, secs = (int(x or 0) for x in m.groups()[2:6])
+            out[int(m[1])] = (int(m[2]), ((days * 24 + hours) * 60 + mins) * 60 + secs, m[7])
     return out
 
 
@@ -346,7 +348,7 @@ def lander(name):
     with open(path, "a") as f:
         p = subprocess.Popen([f"{DEV}/land-after.sh", l["gate"], "x", l["base"]], cwd=MAIN, stdin=subprocess.DEVNULL, stdout=f, stderr=f,
                              start_new_session=True)
-    time.sleep(2)
+    time.sleep(1)
     if p.poll():
         stop(f"the lander of gate/{l['gate']} ended at once, see {path}; then: lane.py lander {name}")
     log(f"{name}: lander of gate/{l['gate']} started")
@@ -436,6 +438,192 @@ def ship(name, reviewed, on):
     lander(name)
 
 
+# ---------------------------------------------------------------- the watchdog
+
+HOUR = 3600
+# Commands that end in seconds, and the scripts whose children they are watched as.
+SHORT = re.compile(r"(?:\S*/)?(ssh|limactl (?:shell|start|stop|list)|gh (?!run watch)\S+|git(?: -[cC] \S+)* (?:push|fetch|pull|ls-remote))(?= |$)")
+OURS = re.compile(rf"(?:{re.escape(STATE)}/(?:pipeline/)?|scripts/dev/|scripts/(?=land\.|mac-runners\.))([\w-]+\.(?:sh|py))")
+
+
+def hung(lanes, procs):
+    """A command that should end in seconds still runs after 10 minutes, under one of these scripts or left behind by one. An ssh to our
+    machines counts whoever started it, but for boxrun.sh and the seed fleet, whose ssh lasts as long as the run."""
+    for pid, (parent, age, cmd) in procs.items():
+        m = SHORT.match(cmd)
+        if not m or age < 600:
+            continue
+        above = []
+        while parent in procs and parent > 1:
+            above.append(procs[parent][2])
+            parent = procs[parent][0]
+        if m[1] == "ssh":
+            hosts = [h for h in (ENV["box"], ENV["lap"], "lima-rs-") if h]
+            if any("boxrun.sh" in c or "/fleet/fleet " in c for c in above) or above and SHORT.match(above[0]):  # git's own ssh is told as git
+                continue
+        else:
+            hosts = [" rs-ci", " rs-test"]
+        by = next((s[1] for s in map(OURS.search, above) if s), "")
+        if by or any(h in cmd for h in hosts):
+            yield f"{m[1]} {pid}", f"started by {by or ('no script of ours' if above else 'a script that is gone')}, has run for {age // 60} min: " \
+                                   f"look, then kill {pid}"
+
+
+def stuck_head(where, free, entries):
+    """stuck_head returns the request at the head of a ledger's queue when it has waited 10 minutes and fits what is free."""
+    m = re.search(r"free (\S+) cpu (\S+) GB", free)
+    if not m:
+        raise OSError(f"{where}: {free[:100] or 'no answer'}")
+    waiting = [e for e in json.loads(entries) if e["state"] == "waiting"]
+    head = min(waiting, key=lambda e: (not e.get("first"), e["since"]), default=None)
+    # res prints whole GB.
+    if head and time.time() - head["since"] > 600 and head["cpu"] <= float(m[1]) and (not head["mem"] or head["mem"] <= float(m[2]) - .5):
+        return head
+
+
+def ledger(lanes, procs):
+    """The request first in line waits over 10 minutes though it fits, in the Mac's ledger or the box's, or boxrun.sh is refused where it fits."""
+    def mac():
+        free = run(f"{HOME}/.claude/bin/res", "ls")[1]
+        with open(f"{os.environ.get('RES_DIR', HOME + '/.cache/claude-res')}/ledger.json") as f:
+            return free, f.read()
+
+    def box():
+        return run(*SSH, ENV["box"], "~/runs/res ls | head -1; cat ~/.cache/claude-res/ledger.json")[1].partition("\n")[::2]
+    for where, look in [("the Mac's ledger", mac)] + ([("the box's ledger", box)] if ENV["box"] else []):
+        head = stuck_head(where, *look())
+        if head:
+            run("sleep", "45")  # a waiter asks again within 40 s of room
+            again = stuck_head(where, *look())
+            if again and again["pid"] == head["pid"]:
+                yield where, f"'{head['name'][:60]}' has waited {ago(head['since'])} for {head['cpu']:g} cpu {head['mem']:g} GB, which are free: res ls"
+    for path in glob.glob(f"{STATE}/runs/failed/.run.*"):
+        with contextlib.suppress(OSError):  # the run ended
+            if time.time() - os.path.getmtime(path) > 720:
+                continue
+            with open(path, errors="replace") as f:
+                lines = [l for l in f if l.startswith("boxrun: ")]
+            if any(re.search(r", waited \d+ s|dispatched to", l) for l in lines):
+                continue
+            refused = {}
+            for l in lines:
+                m = re.match(r"boxrun: (\S+) has no room for (\S+) cpu (\S+) GB: .* free (\S+) cpu (\S+) GB", l)
+                if m:
+                    need, has = (float(m[2]), float(m[3])), (float(m[4]), float(m[5]) - .5)
+                    refused.setdefault(m[1], []).append(need[0] <= has[0] and need[1] <= has[1] and "held alone" not in l)
+            for runner, fits in refused.items():
+                if len(fits) > 2 and all(fits[-2:]):  # it says so once every 5 minutes
+                    yield f"boxrun on {runner}", f"'{lines[0][8:68].strip()}' is refused for over 10 min though it fits: res ls there"
+
+
+def quiet(lanes, procs):
+    """A lane somebody works on shows no sign of life for an hour."""
+    trees = worktrees()
+    for n, l in lanes.items():
+        if l["stage"] in WORKED:
+            seen = life(l, trees.get(l["branch"], ""), procs, lane_trees(lanes, trees))
+            if time.time() - max(seen, l["since"]) > HOUR:
+                yield n, f"{l['stage']}, no sign of life for {ago(seen)}: ask its agent, or set its stage"
+
+
+# Hours after it was sent that a gate may still run, or wait to land once it passed; in any other state half an hour. A gate on one that
+# has not landed has 3 more.
+PATIENCE = {"running": 3, "passed": 2}
+
+
+def gates(lanes, procs):
+    """A lane's gate failed, nothing waits to land it, or it has not landed for hours though its lander lives, which asks again for ever."""
+    rc, out = run("git", "fetch", "-q", "origin", "main")
+    if rc:
+        raise OSError(f"git fetch: {out}")
+    runs = runs_file()
+    for n, l in lanes.items():
+        if l["stage"] != "gate":
+            continue
+        if not l.get("gate"):
+            yield n, f"at the gate, but the table names none: ship it, or lane.py set {n} gate=NAME"
+            continue
+        state = gate(l["gate"], runs)[1]
+        waits = 3 if l.get("base") and not on_main(l["base"]) else 0
+        if state.startswith("FAILED"):
+            yield n, f"gate/{l['gate']} {state}: fix it and ship again"
+        elif state == "landed":
+            continue
+        elif landers(l["gate"], procs):
+            if runs is not None and time.time() - l["since"] > HOUR * (PATIENCE.get(state.split()[0], .5) + waits):
+                yield n, f"gate/{l['gate']} is {state}, not landed {ago(l['since'])} after it was sent: runs/land-{l['gate']}.log, and its runs on GitHub"
+        elif state == "not pushed":
+            yield n, f"gate/{l['gate']} never reached origin: ship it again"
+        else:
+            said = ""
+            with contextlib.suppress(OSError):
+                with open(f"{STATE}/runs/land-{l['gate']}.log") as f:
+                    said = (f.read().strip().splitlines() or [""])[-1]
+            yield n, f"gate/{l['gate']} is {state} and has no lander{said and f', whose last word was: {said}'}: lane.py lander {n}"
+
+
+def requests(lanes, procs):
+    """Under 1,000 of the hour's GitHub requests are left, by the headers of a real answer, a refusal's too (preempt.py's left_of says why)."""
+    head = dict(re.findall(r"(?mi)^(x-ratelimit-\w+): (\d+)", run("gh", "api", "-i", f"repos/{REPO}")[1].lower()))
+    left = int(head["x-ratelimit-remaining"])
+    if left < 1000:
+        yield "GitHub", f"{left} requests left until {time.strftime('%H:%M', time.localtime(int(head.get('x-ratelimit-reset', 0))))}: see what asks so often"
+
+
+def jobs(lanes, procs):
+    """A launchd job is not loaded, or made no pass for too long (loops.sh says which and when). Its own is for loops.sh status and the table."""
+    out = run(f"{DEV}/loops.sh", "status", "fleet preempt health rs-ci rs-ci-res")[1]
+    lines = [l.partition(": ") for l in out.splitlines()]
+    if len(lines) != 5:
+        raise OSError(f"loops.sh: {out[:200]}")
+    yield from ((n, text) for n, _, text in lines if not text.startswith("ok"))
+
+
+def watch(dry):
+    lanes, procs, found, unread = read()["lanes"], processes(), {}, {}
+    for case in hung, ledger, quiet, gates, requests, jobs:
+        try:
+            for who, text in case(lanes, procs):
+                found[f"{case.__name__}\t{who}"] = text
+        except Exception as e:  # a case that cannot look must not keep the others from looking, nor pass for a quiet one
+            unread[case.__name__] = f"{type(e).__name__}: {e}"[:200].replace("\n", " ")
+    now = time.time()
+    with table() if not dry else contextlib.nullcontext(read()) as t:
+        w = t.setdefault("watch", {"open": {}, "unread": {}})
+        w["unread"] = {c: [w["unread"].get(c, [now])[0], why] for c, why in unread.items()}
+        found |= {f"unread\t{c}": f"could not look since {ago(at)} ago: {why}" for c, (at, why) in w["unread"].items() if now - at > HOUR}
+        lines = []
+        for key, text in found.items():
+            f = w["open"].setdefault(key, {"since": now, "told": 0})
+            if now - f["told"] > 24 * HOUR:
+                lines.append((key, text if f["since"] == now else f"still, since {ago(f['since'])}: {text}"))
+                f["told"] = now
+            f["text"] = text
+        for key in [k for k in w["open"] if k not in found and k.split("\t")[0] not in unread]:
+            lines.append((key, f"cleared after {ago(w['open'].pop(key)['since'])}"))
+        w["at"] = now
+        for n, l in t["lanes"].items():
+            if not dry and "gates" not in unread and l["stage"] == "gate" and l.get("gate") and gate(l["gate"], None)[1] == "landed":
+                l.update(stage="landed", since=now)
+                l.pop("next", None)
+                log(f"{n}: gate/{l['gate']} landed")
+        if not dry:
+            with open(FINDINGS, "a") as f:
+                f.writelines(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')}\t{k}\t{' '.join(x.split())}\n" for k, x in lines)
+    show_findings({"watch": w})
+
+
+def show_findings(t):
+    w = t.get("watch", {"open": {}, "unread": {}, "at": 0})
+    for key, f in w["open"].items():
+        print(f"STUCK {ago(f['since'])} {key.replace(chr(9), ', ')}: {f['text']}")
+    for c, (at, why) in w["unread"].items():
+        print(f"NOT READ {ago(at)} {c}: {why}")
+    silent = time.time() - w["at"] > HOUR / 2
+    print("WATCHDOG: " + ("has never run" if not w["at"] else f"SILENT, last pass {ago(w['at'])} ago" if silent else f"last pass {ago(w['at'])} ago")
+          + (": scripts/dev/loops.sh status" if silent else f", {len(w['open'])} open"))
+
+
 # ---------------------------------------------------------------- the commands
 
 def show(everything):
@@ -459,6 +647,7 @@ def show(everything):
         print("OVERLAP: " + line)
     if runs is None:
         print("GATE: no answer from GitHub for over 10 minutes, so a gate's state may be old")
+    show_findings(t)
 
 
 def change(name, pairs):
@@ -508,6 +697,8 @@ def main(a):
         ship(a[1], a[3], (a[5:] or [None])[0])
     elif a[0] == "lander" and len(a) == 2:
         lander(a[1])
+    elif a in (["watch"], ["watch", "--dry"]):
+        watch(len(a) == 2)
     else:
         sys.exit(__doc__)
 
