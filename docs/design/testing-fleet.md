@@ -72,8 +72,8 @@ The fleet file, a line per host: name, the most cores and GB of memory the fleet
 
 ```
 mac   12 52 0 always      local
-sys2   8 20 1 always      ssh -i ~/.ssh/claude_m4 -o IdentitiesOnly=yes claude@<box>
-lap    8  8 0 22:00-07:00 ssh -i ~/.ssh/claude_m4 -o IdentitiesOnly=yes <user>@<laptop>
+sys2   8 20 1 always      ssh -i ~/.ssh/<key> -o IdentitiesOnly=yes claude@<box>
+lap    8  8 0 22:00-07:00 ssh -i ~/.ssh/<key> -o IdentitiesOnly=yes <user>@<laptop>
 ```
 
 Open: hosts run seeds at different speeds per core, and a chunk is sized at the hosted runners' speed, so a slower host overruns its minutes; a measured speed per host would size it.

@@ -11,11 +11,12 @@
 #                                hosts run in slices between sweep chunks; its report lands in the fleet
 #                                directory
 # FLEET_DIR (default ~/.cache/rock-solid/fleet) holds the fleet file, hosts; FLEET_SSH_KEY (default
-# ~/.ssh/claude_m4 when it exists) reaches GitHub.
+# the key scripts/dev/README.md's private file names) reaches GitHub.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dir=${FLEET_DIR:-$HOME/.cache/rock-solid/fleet}
-[ -n "${FLEET_SSH_KEY:-}" ] || [ ! -f ~/.ssh/claude_m4 ] || export FLEET_SSH_KEY=~/.ssh/claude_m4
+key=${FLEET_SSH_KEY:-$(scripts/dev/env.sh | sed -n 's/^key=//p')}
+[ -z "$key" ] || export FLEET_SSH_KEY=$key
 mkdir -p "$dir"
 running() { [ -s "$dir/pid" ] && kill -0 "$(cat "$dir/pid")" 2>/dev/null; }
 case ${1:-status} in

@@ -1,6 +1,6 @@
 # The night lane of the seed sweep: the same scripts/seeds.sh over its own ranges on a lent self-hosted
 # runner labelled `night`, online at night or whenever its owner starts it, and switched off at any time.
-# It has no schedule: a LaunchAgent on the Mac runs the handoff tool night-dispatch.sh every 10 minutes,
+# It has no schedule: a LaunchAgent on the Mac runs scripts/dev/night-dispatch.sh every 10 minutes,
 # which dispatches a run on main when that runner is online and idle and no sweep-night run is queued or
 # running (GITHUB_TOKEN cannot list self-hosted runners). So a run starts at once, at main's tip, and none
 # waits for the runner. A run sweeps the parts left of the seeds ranges it started, and, when those are few, a fresh range's (scripts/sweep-next.sh
