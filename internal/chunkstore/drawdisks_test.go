@@ -62,9 +62,11 @@ const (
 // space or it has written fillMax blocks: in a run that drew a small disk, the members on it fill.
 type filler struct {
 	c *rcluster
-	// as is the session and incarnation the filler writes under now; shared holds the unanswered
-	// requests of the clients writing under the same session, which the oldest it sends counts.
+	// as is the session and incarnation the filler writes under now, and view the table and floor a
+	// session's client holds; shared holds the unanswered requests of the clients writing under the
+	// same session, which the oldest it sends counts.
 	as     func() (session, inc uint64)
+	view   func(session uint64) (tbl *Table, floor uint64)
 	shared []map[core.RequestID]core.Tick
 	at     map[core.RequestID]core.Tick
 	next   uint32
@@ -109,7 +111,9 @@ func (f *filler) Next(ctx *core.Context, acts []core.Action) []core.Action {
 	c := f.c
 	k := f.next / fillBlocks
 	pg := core.PGID{Pool: testPool, Index: k % 4}
-	_, e := c.table.entry(pg)
+	session, inc := f.as()
+	tbl, floor := f.view(session)
+	_, e := tbl.entry(pg)
 	lead, ok := e.primary()
 	if !ok {
 		f.idle = c.s.Time() + 1_000
@@ -122,11 +126,10 @@ func (f *filler) Next(ctx *core.Context, acts []core.Action) []core.Action {
 	}
 	n := k / 4 * fillBlocks
 	f.next += fillBlocks
-	session, inc := f.as()
 	c.nextID++
 	id := c.nextID
 	f.at[id] = c.s.Time()
-	u := Update{Kind: KindWrite, ID: id, Oldest: uint64(f.oldest()), PG: c.pgFields(pg), Session: session, Incarnation: inc,
+	u := Update{Kind: KindWrite, ID: id, Oldest: uint64(f.oldest()), PG: PGFields{Epoch: tbl.Epoch, PG: pg, Interval: e.Interval}, Session: session, Incarnation: inc, Floor: floor,
 		Chunk: chunkIn(pg, 4, fillChunk+n/core.BlocksPerChunk), Off: n % core.BlocksPerChunk * core.BlockSize, Len: fillBlocks * core.BlockSize}
 	a := core.Action{Kind: core.ActNetSend, Peer: c.at(c.node(lead))}
 	a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendUpdate(nil, &u)))

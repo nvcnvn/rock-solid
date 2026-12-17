@@ -47,6 +47,75 @@ func TestAWriteAboveTheStoresSessionTableIsNeverOrderedBelowItsFloor(t *testing.
 	}
 }
 
+// A lock holder's session is fenced while disks are marked down, which acknowledges the fence with
+// their stores not holding it, and the lock moves to session 2. Both holders' writes then reach a
+// primary without the fence, the fenced one's under the placement table it held when its lease ended:
+// every disk returned, up in a later interval; or every disk heard of none of it, a rack cut off from
+// the control plane that still reaches both clients, the next holder's node on the same old table; or
+// two returned and one of them leads after disk 1, which held the fence and ordered the next holder's
+// first writes. Every write of the fenced holder that completes is ordered before every write of the next.
+func TestAFenceAcknowledgedByDownMarksKeepsTheLockOrder(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"all return", "all cut off", "two return and one leads"} {
+		t.Run(how, func(t *testing.T) {
+			c := newRCluster(t, rtable(4, 2))
+			r := &readRun{d: &dcluster{rcluster: c}, rng: core.NewRand(1), writes: map[core.RequestID]incWrite{}}
+			c.sessions = SessionTable{Next: 3, Live: []uint64{1, 2}}
+			for n := range c.reps {
+				c.reps[n].Store().SetSessions(c.sessions)
+			}
+			writes := func(session uint64, dur core.Tick) {
+				now := c.s.Time()
+				c.addClient(&incWriter{r: r, rng: r.rng.Fork(), session: session, inc: session, start: now, stop: now + dur, at: map[core.RequestID]core.Tick{}, ops: map[core.RequestID]faultOp{}})
+			}
+			marks := func(m Mark, activate bool, disks ...uint32) {
+				c.publish(c.next(func(t *Table) {
+					for i := range uint32(4) {
+						for _, d := range disks {
+							mark(t, core.PGID{Pool: testPool, Index: i}, d, m)
+						}
+					}
+				}), activate)
+			}
+
+			writes(1, 100_000)
+			c.settle()
+			r.fenceFirst()
+			switch how {
+			case "all return":
+				marks(MarkDown, false, 1, 2, 3)
+				marks(MarkUp, true, 1, 2, 3)
+			case "two return and one leads":
+				marks(MarkDown, false, 2, 3)
+				c.setSessions(c.sessions, 0)
+				marks(MarkUp, true, 2, 3)
+			}
+			writes(2, 500_000)
+			c.runFor(100_000)
+			if how == "two return and one leads" {
+				marks(MarkDown, true, 1)
+			}
+			writes(1, 200_000)
+			c.runFor(100_000)
+			c.setSessions(c.sessions, 0, 1, 2)
+			c.settle()
+
+			var done [3]int
+			for id, w := range r.writes {
+				if rp, ok := c.cl.replies[id]; ok && rp.Status == StatusOK {
+					done[w.inc]++
+				}
+			}
+			if done[1] == 0 || done[2] == 0 {
+				t.Fatalf("%d writes of the fenced holder and %d of the next completed, want some of each", done[1], done[2])
+			}
+			if err := c.incarnations(r.writes, invLockOrder); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // A client read whose floor is above the store's session table is never served below it, as a write
 // is never ordered below its: it waits for a fetched table, one past maxSessionWaits is refused, and
 // those that waited are refused when the table read since is still older; once the store holds the

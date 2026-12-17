@@ -81,6 +81,8 @@ type readRun struct {
 	// every running disk node for 6 to 9 s, as of a rack that still reaches the clients; fz is the protocol fuzzer, when set.
 	oldTable bool
 	fz       *fuzzer
+	// last is the placement table the first writer holds from its fence on.
+	last *Table
 }
 
 // readVersion is a read's PG and chunk and, once answered OK, the version it returned.
@@ -354,6 +356,7 @@ func (r *readRun) fenceNode(n int) {
 			r.applied[st] = seen
 		}
 		rep.SetSessions(ctx, t, c.sessionAsks[n], out)
+		c.tape.Record(0, 0, n, "disk %d holds session table %d", c.ids[n], st.Sessions().Version)
 	})
 }
 
@@ -390,7 +393,8 @@ func (c *rcluster) incarnations(writes map[core.RequestID]incWrite, inv string) 
 	for _, ch := range slices.SortedFunc(maps.Keys(first), compareChunk) {
 		a := first[ch]
 		if b, ok := second[ch]; ok && c.cl.replies[a].Version > c.cl.replies[b].Version {
-			return fmt.Errorf("%s: write %d of writer 1 acknowledged as %#x of %v, write %d of writer 2 as %#x", inv, a, c.cl.replies[a].Version, ch, b, c.cl.replies[b].Version)
+			va, vb := c.cl.replies[a].Version, c.cl.replies[b].Version
+			return factsf(c.facts(ch, []uint64{va, vb}), "%s: write %d of writer 1 acknowledged as %#x of %v, write %d of writer 2 as %#x", inv, a, va, ch, b, vb)
 		}
 	}
 	return nil
@@ -495,6 +499,14 @@ func (r *readRun) rejoined(n int) bool {
 	return true
 }
 
+// fenceFirst commits the session table that fences session 1, which no store holds yet.
+func (r *readRun) fenceFirst() {
+	c := r.d.rcluster
+	last := c.table
+	r.last = &last
+	c.sessions = SessionTable{Version: 1, Next: c.sessions.Next, Live: slices.DeleteFunc(slices.Clone(c.sessions.Live), func(s uint64) bool { return s == 1 || s == fuzzFenced })}
+}
+
 // tendSessions fences session 1 at die and hands the table to each running node not cut off once
 // its own delay of up to a heartbeat has passed, starting the second writer once every node with a
 // disk up holds it.
@@ -504,7 +516,7 @@ func (r *readRun) tendSessions(die core.Tick, second *core.Tick) {
 		return
 	}
 	if c.sessions.Version == 0 {
-		c.sessions = SessionTable{Version: 1, Next: c.sessions.Next, Live: slices.DeleteFunc(slices.Clone(c.sessions.Live), func(s uint64) bool { return s == 1 || s == fuzzFenced })}
+		r.fenceFirst()
 		for range c.reps {
 			r.due = append(r.due, now+core.Tick(r.rng.Below(uint64(RetryAfter))))
 		}
@@ -517,123 +529,6 @@ func (r *readRun) tendSessions(die core.Tick, second *core.Tick) {
 	if *second == math.MaxInt64 && r.fenced(false) {
 		*second = now
 	}
-}
-
-// incWriter is one incarnation of a client session, writing blocks and parts of blocks of two
-// chunks of every PG with up to 6 writes without a final answer: the first stops at stop, the
-// second starts at start with a hello to every node and the first's unanswered writes. A write
-// refused, or unanswered for abandonAfter, is sent again under its request ID, and every write
-// names the lowest request ID the writer holds no final answer to.
-type incWriter struct {
-	r       *readRun
-	rng     *core.Rand
-	session uint64
-	inc     uint64
-	start   core.Tick
-	stop    core.Tick
-	at      map[core.RequestID]core.Tick
-	ops     map[core.RequestID]faultOp
-	reissue []faultOp
-	hello   bool
-	// idle is when a writer that found its write's PG with no primary tries again.
-	idle core.Tick
-}
-
-// resendRefusedAfter is how long the writer waits to send a refused write again.
-const resendRefusedAfter = 100_000
-
-// due is the lowest request ID to send again now, and outstanding the writes with no final answer.
-func (w *incWriter) due(now core.Tick) (id core.RequestID, outstanding int) {
-	c := w.r.d.rcluster
-	for k, at := range w.at {
-		rp, done := c.cl.replies[k]
-		if done && final(rp.Status) {
-			delete(w.at, k)
-			continue
-		}
-		outstanding++
-		if (now-at >= abandonAfter || done && now-at >= resendRefusedAfter) && (id == 0 || k < id) {
-			id = k
-		}
-	}
-	return id, outstanding
-}
-
-func (w *incWriter) Ready() bool {
-	now := w.r.d.rcluster.s.Time()
-	if now < w.start || now >= w.stop || now < w.idle {
-		return false
-	}
-	id, out := w.due(now)
-	return id != 0 || out < 6
-}
-
-func (w *incWriter) Next(ctx *core.Context, acts []core.Action) []core.Action {
-	c := w.r.d.rcluster
-	if !w.hello {
-		w.hello = true
-		for n := range c.reps {
-			c.nextID++
-			a := core.Action{Kind: core.ActNetSend, Peer: c.at(n)}
-			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendHello(nil, &Hello{ID: c.nextID, Session: w.session, Incarnation: w.inc})))
-			acts = append(acts, a)
-		}
-	}
-	id, _ := w.due(c.s.Time())
-	if id == 0 && len(w.at) > 0 && c.nextID+1-slices.Min(slices.Collect(maps.Keys(w.at))) > RequestWindow {
-		w.idle = c.s.Time() + 1_000
-		return acts
-	}
-	var op faultOp
-	switch {
-	case id != 0:
-		op = w.ops[id]
-	case len(w.reissue) > 0:
-		op, w.reissue = w.reissue[0], w.reissue[1:]
-	default:
-		pg := core.PGID{Pool: testPool, Index: uint32(w.rng.Below(4))}
-		op = faultOp{c: chunkIn(pg, 4, uint32(w.rng.Below(2))), off: uint32(w.rng.Below(4)) * core.BlockSize, n: core.BlockSize}
-		if w.rng.Chance(1, 4) {
-			op.off, op.n = uint32(w.rng.Below(4*core.BlockSize-300)), 1+uint32(w.rng.Below(300))
-		}
-		op.data = make([]byte, op.n)
-		for i := range op.data {
-			op.data[i] = byte(w.rng.Below(255) + 1)
-		}
-	}
-	pg := core.PGID{Pool: testPool, Index: core.PGIndexOf(op.c.Hash(), 4)}
-	_, e := c.table.entry(pg)
-	lead, ok := e.primary()
-	if !ok {
-		w.idle = c.s.Time() + 1_000
-		return acts
-	}
-	if id == 0 {
-		c.nextID++
-		id = c.nextID
-		w.ops[id] = op
-		w.r.writes[id] = incWrite{inc: w.inc, chunk: op.c}
-	} else if b, ok := c.cl.sent[id]; ok {
-		c.cl.detach(b)
-		ctx.Pool.Free(b)
-	}
-	delete(c.cl.replies, id)
-	w.at[id] = c.s.Time()
-	oldest := slices.Min(slices.Collect(maps.Keys(w.at)))
-	if f := w.r.fill; f != nil && len(f.at) > 0 {
-		oldest = min(oldest, f.oldest())
-	}
-	u := Update{Kind: KindWrite, ID: id, Oldest: uint64(oldest), PG: c.pgFields(pg), Session: w.session, Incarnation: w.inc, Chunk: op.c, Off: op.off, Len: op.n}
-	a := core.Action{Kind: core.ActNetSend, Peer: c.at(c.node(lead))}
-	a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendUpdate(nil, &u)))
-	buf, err := ctx.Pool.AllocZeroed(dataBytes(op.off, op.n))
-	if err != nil {
-		panic(err)
-	}
-	copy(ctx.Pool.Bytes(buf)[op.off%core.BlockSize:], op.data)
-	a.Msg.Buf = buf
-	c.cl.sent[id] = buf
-	return append(acts, a)
 }
 
 // pgReader reads the first 4 blocks of a chunk of a random PG at a random disk node every 5 to 25 ms, tagged with one of the last four tables or, half the time, with the node's own, as a client that missed tables with it would.
@@ -788,7 +683,7 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 			}
 			return first.session, first.inc
 		}
-		r.fill = &filler{c: c, as: as, shared: []map[core.RequestID]core.Tick{first.at, second.at}, at: map[core.RequestID]core.Tick{}}
+		r.fill = &filler{c: c, as: as, view: r.view, shared: []map[core.RequestID]core.Tick{first.at, second.at}, at: map[core.RequestID]core.Tick{}}
 		c.addClient(r.fill)
 	}
 	r.next = now + 1_000_000
@@ -840,7 +735,7 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 	r.ended = true
 	if err := c.inv.Check(); err != nil {
 		if plant == nil {
-			t.Fatal(err)
+			t.Fatal(c.sliced(err))
 		}
 		return err
 	}

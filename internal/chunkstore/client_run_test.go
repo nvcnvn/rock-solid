@@ -241,10 +241,10 @@ func (n *clientNode) tend() {
 		if !w.alive(now) {
 			continue
 		}
-		if e := c.table.Epoch; e > w.seen {
+		next, _ := n.r.view(uint64(w.i) + 1)
+		if e := next.Epoch; e > w.seen {
 			w.seen, w.tableAt = e, now+core.Tick(w.rng.Below(200_000))
 		}
-		next := &c.table
 		if w.i == 1 && n.r.oldTable && (w.given == 0 || w.want <= w.given) {
 			k := slices.IndexFunc(n.r.tables, func(t Table) bool { return t.Epoch == n.ws[0].given })
 			if w.given != 0 || k < 0 {
