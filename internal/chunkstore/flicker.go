@@ -98,10 +98,118 @@ func (w *watched) inherit(r *RecordedDisk, now core.Tick) {
 	}
 }
 
-// flicker counts w's down mark as one of its own making, once.
-func (d *Detector) flicker(_ uint32, w *watched, now core.Tick) {
-	if !w.counted {
-		w.counted = true
-		w.flickers = append(slices.Clone(w.flickers[max(0, len(w.flickers)+1-MaxFlickers):]), now)
+// flicker counts w's down mark as one of its own making, once, and takes the disk out of use when that reaches its limit.
+func (d *Detector) flicker(id uint32, w *watched, now core.Tick) {
+	if w.counted {
+		return
 	}
+	w.counted = true
+	w.flickers = append(slices.Clone(w.flickers[max(0, len(w.flickers)+1-MaxFlickers):]), now)
+	if f := d.Flicker(id, now); f.Limit > 0 && f.Count >= f.Limit && f.Kept == "" {
+		w.out = true
+	}
+}
+
+// Why a disk at its flicker limit stays in use.
+const (
+	// KeptMinLive: a PG it belongs to would go below min_live without it.
+	KeptMinLive = "min_live"
+	// KeptShared: more than half the disks of a pool it is in flicker, which is not one disk's fault.
+	KeptShared = "pool"
+)
+
+// WarnFlickers is how many flickers within the window an operator is warned from.
+const WarnFlickers = 3
+
+// warnAt is how many flickers a disk is warned of from in a pool of this limit.
+func warnAt(limit int) int { return min(WarnFlickers, max(limit, 1)) }
+
+// FlickerState is how a disk stands against flicker_limit: its flickers within the window, the limit, 0 for never, the window, whether
+// it is out of use, and, from the count it is warned of, why it would stay in use at its limit, "" for nothing that keeps it.
+type FlickerState struct {
+	Count, Limit int
+	Window       core.Tick
+	Out          bool
+	Kept         string
+}
+
+// Flicker is disk id's FlickerState at now. A disk of several pools goes by the one that puts up with the most: a pool whose
+// limit is 0, else the one with the most flickers left.
+func (d *Detector) Flicker(id uint32, now core.Tick) FlickerState {
+	w := d.watch(id)
+	if w == nil {
+		return FlickerState{}
+	}
+	var st FlickerState
+	for i := range d.pools {
+		if !d.pools[i].has(id) {
+			continue
+		}
+		limit, window := d.pools[i].Pool.Flicker()
+		if x := (FlickerState{Count: w.flickered(now, window), Limit: limit, Window: window}); st.Window == 0 || st.Limit != 0 && (limit == 0 || limit-x.Count > st.Limit-st.Count) {
+			st = x
+		}
+	}
+	st.Out = w.out
+	if !st.Out && st.Count < warnAt(st.Limit) {
+		return st
+	}
+	if stopped, _ := d.Held(id, now); stopped || !w.down && !d.keepsMinLive(id) {
+		st.Kept = KeptMinLive
+	} else if d.poolFlickers(id, now) {
+		st.Kept = KeptShared
+	}
+	return st
+}
+
+// flickered counts w's flickers within window before now.
+func (w *watched) flickered(now, window core.Tick) int {
+	n := 0
+	for _, t := range w.flickers {
+		if now-t <= window {
+			n++
+		}
+	}
+	return n
+}
+
+// has reports whether disk id is one of p's.
+func (p *PoolInputs) has(id uint32) bool {
+	return slices.ContainsFunc(p.Disks, func(x Disk) bool { return x.ID == id })
+}
+
+// poolFlickers reports whether more than half the disks of a pool disk id is in, itself included, flickered WarnFlickers times or
+// up to the pool's limit within its window, or are out.
+func (d *Detector) poolFlickers(id uint32, now core.Tick) bool {
+	for i := range d.pools {
+		p := &d.pools[i]
+		if !p.has(id) {
+			continue
+		}
+		limit, window := p.Pool.Flicker()
+		n := 0
+		for _, x := range p.Disks {
+			if o := d.watch(x.ID); o != nil && (o.out || o.flickered(now, window) >= warnAt(limit)) {
+				n++
+			}
+		}
+		if 2*n > len(p.Disks) {
+			return true
+		}
+	}
+	return false
+}
+
+// TakeBack forgets disk id's flickers at an operator's word and ends its time out of use: it rejoins at its next normal heartbeat.
+// A disk not out that is down for its last stall, failure or flap damping waits on as it did.
+func (d *Detector) TakeBack(id uint32) {
+	w := d.watch(id)
+	if w == nil {
+		return
+	}
+	if w.out {
+		w.out, w.damped, w.inherited, w.cause, w.marks = false, false, false, DownSilent, nil
+	}
+	w.flickers = nil
+	d.changes++
 }

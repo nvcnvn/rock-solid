@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -41,7 +42,7 @@ const attemptWait = 5 * time.Second
 const adminUsage = `usage:
   rock-solid disk lost <disk> -ctl node=host:port,... [-yes]  declare a down disk lost for good, after a confirm -yes skips
   rock-solid disk drain <disk> -ctl node=host:port,...     move every PG member off a disk
-  rock-solid disk undrain <disk> -ctl node=host:port,...   end a disk's drain
+  rock-solid disk undrain <disk> -ctl node=host:port,... [-dry-run]  end a disk's drain, take it back if it is out of use, and reset its flicker count
   rock-solid disk remove <disk> -ctl node=host:port,...    remove a drained disk, or an empty one no pool takes
   rock-solid disk failed -ctl node=host:port,... [-o text|json] [-nodes admin addrs] [-admin-port port]
                                                            list the devices nodes left failed at start, with each one's path and reason
@@ -188,7 +189,10 @@ func printDone(stdout io.Writer, a *meta.Admin, an *meta.AdminAnswer) {
 	case meta.AdminDrain:
 		_, _ = fmt.Fprintf(stdout, "disk %d draining\n", a.Disk)
 	case meta.AdminUndrain:
-		_, _ = fmt.Fprintf(stdout, "disk %d no longer draining\n", a.Disk)
+		if a.DryRun {
+			_, _ = fmt.Fprint(stdout, "dry run: ")
+		}
+		_, _ = fmt.Fprintln(stdout, cmp.Or(an.Did, fmt.Sprintf("disk %d: no longer draining", a.Disk)))
 	case meta.AdminPool:
 		_, _ = fmt.Fprintf(stdout, "pool %d set\n", a.Pool)
 	case meta.AdminEdit:
@@ -233,6 +237,7 @@ func parseAdmin(args []string) (meta.Admin, adminConfig, error) {
 	fs.StringVar(&cfg.Nodes, "nodes", "", "disk failed: comma-separated admin addresses to read the nodes' facts from, in place of ROCK_SOLID_NODES and the saved list")
 	fs.StringVar(&cfg.AdminPort, "admin-port", "9400", "disk failed: the admin port of the voters' hosts and of a -nodes address given without one")
 	pool := poolFlags(fs)
+	fs.BoolVar(&a.DryRun, "dry-run", false, "disk undrain: print what it would do alone")
 	fs.BoolVar(&cfg.Yes, "yes", false, "disk lost and pg give-up: skip the confirm")
 	pos, err := parseMixed(fs, args)
 	if err != nil {
@@ -298,6 +303,9 @@ func parseAdmin(args []string) (meta.Admin, adminConfig, error) {
 	if err == nil && listed && a.Op != meta.AdminFailed {
 		err = errors.New("-o, -nodes and -admin-port are for disk failed only")
 	}
+	if err == nil && a.DryRun && a.Op != meta.AdminUndrain {
+		err = errors.New("-dry-run is for disk undrain only")
+	}
 	if err == nil {
 		words := pos[:2]
 		if a.Op == meta.AdminPool {
@@ -349,6 +357,8 @@ func parseMixed(fs *flag.FlagSet, args []string) ([]string, error) {
 type poolSettings struct {
 	preset                                                  *string
 	replicas, minLive, data, parity, maxPerDomain, writeLim *int
+	flickerLimit                                            *uint
+	flickerWindow                                           *time.Duration
 	pgCount                                                 *uint
 	encodeOnWrite, overcommit                               *bool
 	sealed, domain, locality, class                         *string
@@ -366,6 +376,8 @@ func poolFlags(fs *flag.FlagSet) *poolSettings {
 		parity:        fs.Int("parity", 0, "parity: erasure coding's parity shards; refused, not built yet"),
 		maxPerDomain:  fs.Int("max-per-domain", 0, "max_per_domain: copies of a chunk one failure domain may hold (default 1)"),
 		writeLim:      fs.Int("write-limit", 0, "write_limit: percent fill past which writes that add data are refused, above 10 (default by disk size)"),
+		flickerLimit:  fs.Uint("flicker-limit", chunkstore.DefaultFlickerLimit, "flicker_limit: a disk of the pool that stalls, fails or turns slow this many times within -flicker-window is taken out of use until disk undrain takes it back; 0 for never, at most 20"),
+		flickerWindow: fs.Duration("flicker-window", chunkstore.DefaultFlickerWindow*time.Minute, "flicker_window: how far back a disk's flickers count, 10m to 720h"),
 		pgCount:       fs.Uint("pg-count", 0, "pg_count: placement groups the pool's data is spread over (default by disk count)"),
 		encodeOnWrite: fs.Bool("encode-on-write", false, "encode_on_write: erasure coding at write time; refused, not built yet"),
 		overcommit:    fs.Bool("overcommit", true, "overcommit: admit volumes whose sizes add up past the pool's capacity"),
@@ -409,6 +421,17 @@ func (p *poolSettings) spec(fs *flag.FlagSet) (chunkstore.PoolSpec, error) {
 				err = fmt.Errorf("-write-limit %d is past a percent", *p.writeLim)
 			}
 			s.WriteLimit = new(uint8(*p.writeLim))
+		case "flicker-limit":
+			if *p.flickerLimit > chunkstore.MaxFlickers {
+				err = fmt.Errorf("-flicker-limit %d is past %d, as many as the cluster remembers", *p.flickerLimit, chunkstore.MaxFlickers)
+			}
+			s.FlickerLimit = new(uint8(*p.flickerLimit))
+		case "flicker-window":
+			m := *p.flickerWindow / time.Minute
+			if m < 0 || m > math.MaxUint32 || *p.flickerWindow%time.Minute != 0 {
+				err = fmt.Errorf("-flicker-window %v is not whole minutes", *p.flickerWindow)
+			}
+			s.FlickerWindow = new(uint32(m))
 		case "pg-count":
 			if *p.pgCount > math.MaxUint32 {
 				err = fmt.Errorf("-pg-count %d is past 32 bits", *p.pgCount)

@@ -63,6 +63,9 @@ func (c *Control) detect(now core.Tick) {
 		}
 	}
 	c.det.View(&c.table, c.pin)
+	for _, id := range c.resets {
+		c.det.TakeBack(id)
+	}
 }
 
 // liveRecord is the record with each disk's mark from the detector.
@@ -121,7 +124,8 @@ func bare(e DiskEntry) []byte {
 func (c *Control) memberOps(ops []Op, n *ctlState) []Op {
 	changed := false
 	for i := range n.disks {
-		changed = changed || i >= len(c.disks) || !bytes.Equal(bare(n.disks[i]), bare(c.disks[i]))
+		changed = changed || i >= len(c.disks) || !bytes.Equal(bare(n.disks[i]), bare(c.disks[i])) ||
+			slices.Contains(c.resets, n.disks[i].ID) && !bytes.Equal(appendDisk(nil, &n.disks[i]), appendDisk(nil, &c.disks[i]))
 	}
 	if !changed {
 		n.disks = slices.Clone(c.disks)

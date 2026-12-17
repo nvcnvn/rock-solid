@@ -40,6 +40,9 @@ type watched struct {
 	// out holds the disk down for its flickers until an operator takes it back; counted is set once its last down mark was weighed as one.
 	out, counted bool
 	flickers     []core.Tick
+	// needed is set while its normal heartbeats find a PG that cannot serve without it, since neededFrom.
+	needed     bool
+	neededFrom core.Tick
 	// damped holds the disk down until a whole flap_window passes normal; marks are its last FlapCount marks, oldest first.
 	damped bool
 	marks  []core.Tick
@@ -496,8 +499,11 @@ func (d *Detector) rejoin(id uint32, w *watched, now core.Tick) {
 		d.weigh(id, w, now)
 	}
 	stopped, unrefilled := d.Held(id, now)
-	// Normal for node_down_after, the PG's other members had time to come back too, as after a whole cluster's restart.
-	if w.out && (!stopped || now-w.normalFrom < NodeDownAfter) || w.damped && now-w.normalFrom < FlapWindow && !unrefilled {
+	if !stopped || !w.needed {
+		w.needed, w.neededFrom = stopped, now
+	}
+	// Needed for node_down_after while normal, the PG's other members had time to come back too, as after a restart of its node or of the whole cluster.
+	if w.out && (!stopped || now-max(w.normalFrom, w.neededFrom) < NodeDownAfter) || w.damped && now-w.normalFrom < FlapWindow && !unrefilled {
 		return
 	}
 	if w.waits() && now-w.normalFrom < SlowDiskWindow && !stopped {

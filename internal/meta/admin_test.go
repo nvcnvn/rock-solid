@@ -608,7 +608,7 @@ func TestAdminCrossesTheWireWhole(t *testing.T) {
 	for _, a := range []Admin{{Op: AdminLost, Disk: 1 << 31}, {Op: AdminRemove, Disk: 1}, {Op: AdminFailed}, {Op: AdminMembership}, {Op: AdminRestore}, {Op: AdminPool, Pool: 7}, {Op: AdminPool, Pool: 1, Spec: full}, {Op: AdminGiveUp, Pool: 1 << 31, PG: 1<<32 - 1, Interval: 1<<32 - 1}, {Op: AdminPG, Pool: 2, PG: 5}, {Op: AdminDrain, Disk: 1<<32 - 1}, {Op: AdminUndrain, Disk: 4},
 		{Op: AdminEdit, Pool: 1 << 31, PG: 1<<32 - 1, Pin: true}, {Op: AdminEdit, Pool: 3, PG: 2, Disks: []uint32{1<<32 - 1, 1, 7}},
 		{Op: AdminMaintenance, Node: 3, For: 1 << 40, Force: true, DryRun: true}, {Op: AdminRefill, Node: 1<<32 - 1, End: true},
-		{Op: AdminExported, Export: ExportRecord{At: 1 << 62, Every: 1 << 40, Verified: true}}, {Op: AdminExported, Export: ExportRecord{At: 1, Every: 1}}, {Op: AdminFinalize, Level: 1<<32 - 1}, {Op: AdminVoterAddr, Node: 1<<32 - 1, Addr: "[::1]:7000"}} {
+		{Op: AdminExported, Export: ExportRecord{At: 1 << 62, Every: 1 << 40, Verified: true}}, {Op: AdminExported, Export: ExportRecord{At: 1, Every: 1}}, {Op: AdminFinalize, Level: 1<<32 - 1}, {Op: AdminVoterAddr, Node: 1<<32 - 1, Addr: "[::1]:7000"}, {Op: AdminUndrain, Disk: 9, DryRun: true}} {
 		var m core.Msg
 		if err := EncodeAdmin(pool, 1, 5, &a, &m); err != nil {
 			t.Fatal(err)
@@ -626,14 +626,14 @@ func TestAdminCrossesTheWireWhole(t *testing.T) {
 	lost := []core.ChunkID{{Volume: 1 << 31, Inode: 1 << 63, Index: 1<<32 - 1}, {Volume: 1, Index: 2}}
 	for _, a := range []AdminAnswer{{}, {Refused: strings.Repeat("x", 300)}, {Failed: fs},
 		{Failed: fs[:1], GiveUp: chunkstore.GiveUp{Interval: 1<<32 - 1, All: true}}, {GiveUp: chunkstore.GiveUp{Interval: 4, Drop: true, Chunks: lost}}, {GiveUp: chunkstore.GiveUp{Interval: 9}, Unfound: 1<<32 - 1},
-		{Preview: &chunkstore.Delta{}}, {Failed: fs[:2], Preview: &chunkstore.Delta{Epoch: 3, CRC: 7, Pools: []chunkstore.DeltaPool{{ID: 1, Replicas: 3, MinLive: 2, PGCount: 4}},
+		{Did: "disk 4: done"}, {Preview: &chunkstore.Delta{}}, {Failed: fs[:2], Preview: &chunkstore.Delta{Epoch: 3, CRC: 7, Pools: []chunkstore.DeltaPool{{ID: 1, Replicas: 3, MinLive: 2, PGCount: 4}},
 			Entries: []chunkstore.DeltaEntry{{PG: core.PGID{Pool: 1, Index: 3}, Entry: chunkstore.PGEntry{Members: []chunkstore.Member{{Disk: 2, Mark: chunkstore.MarkMaint}, {Disk: 5, Leaving: true}}, Interval: 4}}}}}} {
 		var m core.Msg
 		if err := EncodeAdminAnswer(pool, 1, 5, &a, &m); err != nil {
 			t.Fatal(err)
 		}
 		got, err := DecodeAdminAnswer(pool, &m)
-		if err != nil || got.Refused != a.Refused || !slices.Equal(got.Failed, a.Failed) || !reflect.DeepEqual(got.GiveUp, a.GiveUp) || got.Unfound != a.Unfound || !reflect.DeepEqual(got.Preview, a.Preview) {
+		if err != nil || got.Refused != a.Refused || !slices.Equal(got.Failed, a.Failed) || !reflect.DeepEqual(got.GiveUp, a.GiveUp) || got.Unfound != a.Unfound || !reflect.DeepEqual(got.Preview, a.Preview) || got.Did != a.Did {
 			t.Fatalf("sent %+v, decoded %+v, %v", a, got, err)
 		}
 		free(&core.Context{Pool: pool}, &m)
@@ -655,7 +655,7 @@ func TestAdminCrossesTheWireWhole(t *testing.T) {
 }
 
 func FuzzDecodeAdmin(f *testing.F) {
-	for _, a := range []Admin{{Op: AdminLost, Disk: 2}, {Op: AdminRemove, Disk: 3}, {Op: AdminFailed}, {Op: AdminMembership}, {Op: AdminGiveUp, Pool: 1, PG: 7, Interval: 3}, {Op: AdminPG, Pool: 1, PG: 7}, {Op: AdminDrain, Disk: 4}, {Op: AdminUndrain, Disk: 5},
+	for _, a := range []Admin{{Op: AdminLost, Disk: 2}, {Op: AdminRemove, Disk: 3}, {Op: AdminFailed}, {Op: AdminMembership}, {Op: AdminGiveUp, Pool: 1, PG: 7, Interval: 3}, {Op: AdminPG, Pool: 1, PG: 7}, {Op: AdminDrain, Disk: 4}, {Op: AdminUndrain, Disk: 5}, {Op: AdminUndrain, Disk: 5, DryRun: true},
 		{Op: AdminEdit, Pool: 1, PG: 7, Pin: true}, {Op: AdminEdit, Pool: 1, PG: 7, Disks: []uint32{3, 1, 2}}, {Op: AdminExported, Export: ExportRecord{At: 9, Every: 86400, Verified: true}},
 		{Op: AdminReplaceVoter, Node: 3, Voter: Replica{ID: 5, Node: 5}, Addr: "10.0.0.5:7000"}, {Op: AdminVoterAddr, Node: 5, Addr: "10.0.0.15:7000"}} {
 		addWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeAdmin(pool, 1, 4, &a, m) })
@@ -677,7 +677,7 @@ func FuzzDecodeAdmin(f *testing.F) {
 }
 
 func FuzzDecodeAdminAnswer(f *testing.F) {
-	for _, a := range []AdminAnswer{{}, {Refused: "disk 2: chunkstore: disk not down"}, {Failed: []FailedDevice{{Node: 2, Device: 9}, {Node: 3, Device: 1 << 40}}},
+	for _, a := range []AdminAnswer{{}, {Did: "disk 4: done"}, {Refused: "disk 2: chunkstore: disk not down"}, {Failed: []FailedDevice{{Node: 2, Device: 9}, {Node: 3, Device: 1 << 40}}},
 		{GiveUp: chunkstore.GiveUp{Interval: 3, All: true}}, {GiveUp: chunkstore.GiveUp{Interval: 9, Drop: true, Chunks: []core.ChunkID{{Volume: 1, Inode: 2, Index: 3}}}, Unfound: 70},
 		{Refused: "x", Failed: []FailedDevice{{Node: 1, Device: 2}}, Preview: &chunkstore.Delta{}}, {Preview: &chunkstore.Delta{Epoch: 2, Pools: []chunkstore.DeltaPool{{ID: 1, Replicas: 2, MinLive: 1, PGCount: 2}}, Entries: []chunkstore.DeltaEntry{{PG: core.PGID{Pool: 1, Index: 1}, Entry: chunkstore.PGEntry{Members: []chunkstore.Member{{Disk: 1}}, Interval: 1}}}}}} {
 		addWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeAdminAnswer(pool, 1, 4, &a, m) })

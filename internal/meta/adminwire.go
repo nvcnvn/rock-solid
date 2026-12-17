@@ -17,11 +17,11 @@ import (
 // duration in ticks and a byte whose bit 0 says end and bit 1 force for a node action, and an export record (exported.go) with no last verified time for an export's verdict; then for every
 // op the audit's time, command, arguments and operator, the strings as length and bytes. A spec is a uvarint whose bit i is set when the i-th of its
 // optional settings is (replicas, min_live, data, parity, encode_on_write, max_per_domain,
-// overcommit, write_limit, pg_count), each set one as a uvarint in that order, then sealed,
+// overcommit, write_limit, pg_count, flicker_limit, flicker_window), each set one as a uvarint in that order, then sealed,
 // failure domain, locality and disk class as strings. The answer carries the command's request as
 // its token, and its body is the refusal as a string, empty once the command took effect, then a
 // count and each failed device's node and device, then for a give-up or a PG's state the interval, a byte whose bit 0
-// says every chunk and bit 1 dropped, a count and each chunk's ID, and the count of chunks unfound. A voter that does not lead answers with the
+// says every chunk and bit 1 dropped, a count and each chunk's ID, and the count of chunks unfound, or for a preview 0 and the delta, or for an undrain 0, an empty delta and what it did as a string. A voter that does not lead answers with the
 // leader it knows (KindLeader).
 const (
 	KindAdmin       byte = 0x4d
@@ -60,7 +60,7 @@ const (
 	AdminVoterAddr
 )
 
-// Admin is an operator's command: Disk for AdminLost, AdminRemove, AdminDrain and AdminUndrain, Pool and Spec for AdminPool,
+// Admin is an operator's command: Disk for AdminLost, AdminRemove, AdminDrain and AdminUndrain, which may be a DryRun, answered with what it would do, Pool and Spec for AdminPool,
 // Pool, PG and the PG's current Interval for AdminGiveUp, Pool and PG for AdminPG, and for AdminEdit Pool, PG, the
 // member Disks in order, none to keep the PG's members, and whether to Pin it, and for a node action its Node, For how
 // long, whether it Ends the mark, whether to Force it and whether it is a DryRun, answered with its
@@ -86,6 +86,8 @@ type Admin struct {
 	Voter      Replica
 	Addr       string
 	Audit      AuditInfo
+	// reset is the leader's own: the AdminUndrain it took resets a flicker count above 0.
+	reset bool
 }
 
 // AuditInfo is what an operator's command tells its audit entry: when the command line read the
@@ -107,6 +109,8 @@ type AdminAnswer struct {
 	GiveUp  chunkstore.GiveUp
 	Unfound uint32
 	Preview *chunkstore.Delta
+	// Did says what an AdminUndrain did to the disk.
+	Did string
 }
 
 // EncodeAdmin writes command a, numbered request, into msg, or returns the pool's error.
@@ -154,6 +158,10 @@ func EncodeAdmin(pool core.BufPool, group, request uint64, a *Admin, msg *core.M
 	body = binary.AppendUvarint(body, a.Audit.At)
 	for _, s := range [...]string{a.Audit.Command, a.Audit.Args, a.Audit.Operator} {
 		body = appendBytes(body, []byte(s))
+	}
+	if a.Op == AdminUndrain && a.DryRun {
+		// Last, so that a leader of a build without it refuses the command as malformed instead of running it.
+		body = append(body, 1)
 	}
 	return encodeBody(pool, group, KindAdmin, request, body, msg)
 }
@@ -223,6 +231,10 @@ func DecodeAdmin(pool core.BufPool, msg *core.Msg) (Admin, error) {
 	}
 	a.Audit.At = d.uvarint()
 	a.Audit.Command, a.Audit.Args, a.Audit.Operator = string(d.bytes()), string(d.bytes()), string(d.bytes())
+	if a.Op == AdminUndrain && len(d.b) != 0 {
+		a.DryRun = d.byte() == 1
+		d.bad = d.bad || !a.DryRun
+	}
 	if d.bad || len(d.b) != 0 {
 		return Admin{}, ErrMalformed
 	}
@@ -253,7 +265,7 @@ func optBool(p *bool) opt {
 
 func appendSpec(dst []byte, s *chunkstore.PoolSpec) []byte {
 	opts := [...]opt{optInt(s.Replicas), optInt(s.MinLive), optInt(s.Data), optInt(s.Parity), optBool(s.EncodeOnWrite),
-		optInt(s.MaxPerDomain), optBool(s.Overcommit), optInt(s.WriteLimit), optInt(s.PGCount)}
+		optInt(s.MaxPerDomain), optBool(s.Overcommit), optInt(s.WriteLimit), optInt(s.PGCount), optInt(s.FlickerLimit), optInt(s.FlickerWindow)}
 	var set uint64
 	var vals []byte
 	for i, o := range opts {
@@ -272,7 +284,7 @@ func appendSpec(dst []byte, s *chunkstore.PoolSpec) []byte {
 // spec decodes a spec into s; a setting past its range, such as a bool other than 0 or 1, is bad.
 func (d *decoder) spec(s *chunkstore.PoolSpec) {
 	set := d.uvarint()
-	d.bad = d.bad || set >= 1<<9
+	d.bad = d.bad || set >= 1<<11
 	next := func(i int, max uint64) (uint64, bool) {
 		if d.bad || set&(1<<i) == 0 {
 			return 0, false
@@ -308,6 +320,12 @@ func (d *decoder) spec(s *chunkstore.PoolSpec) {
 	if v, ok := next(8, math.MaxUint32); ok {
 		s.PGCount = new(uint32(v))
 	}
+	if v, ok := next(9, math.MaxUint8); ok {
+		s.FlickerLimit = new(uint8(v))
+	}
+	if v, ok := next(10, math.MaxUint32); ok {
+		s.FlickerWindow = new(uint32(v))
+	}
 	s.Sealed, s.FailureDomain, s.Locality, s.DiskClass = string(d.bytes()), string(d.bytes()), string(d.bytes()), string(d.bytes())
 }
 
@@ -333,6 +351,9 @@ func EncodeAdminAnswer(pool core.BufPool, group, request uint64, a *AdminAnswer,
 	} else if a.Preview != nil {
 		// Interval 0 marks a preview where a give-up would start, so every other answer decodes as before previews.
 		body = appendBytes(binary.AppendUvarint(body, 0), chunkstore.AppendDelta(nil, a.Preview))
+	} else if a.Did != "" {
+		// No preview is empty, so an empty one marks what was done.
+		body = appendBytes(appendBytes(binary.AppendUvarint(body, 0), nil), []byte(a.Did))
 	}
 	return encodeBody(pool, group, KindAdminAnswer, request, body, msg)
 }
@@ -356,9 +377,14 @@ func DecodeAdminAnswer(pool core.BufPool, msg *core.Msg) (AdminAnswer, error) {
 		k = d.uvarint()
 		d.bad = d.bad || k > math.MaxUint32
 		if k == 0 && !d.bad {
-			p, err := chunkstore.DecodeDelta(d.bytes())
-			d.bad = d.bad || err != nil
-			a.Preview = &p
+			if b := d.bytes(); len(b) == 0 {
+				a.Did = string(d.bytes())
+				d.bad = d.bad || a.Did == ""
+			} else {
+				p, err := chunkstore.DecodeDelta(b)
+				d.bad = d.bad || err != nil
+				a.Preview = &p
+			}
 		}
 	}
 	if k != 0 && !d.bad {
