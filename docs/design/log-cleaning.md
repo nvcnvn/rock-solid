@@ -58,7 +58,7 @@ A freed segment may be reused at once, since recovery tells its new header from 
 
 The cleaner never copies a manifest piece (a checkpoint writes the next snapshot early when the cleaner asks for its segment) nor a piece of a live run: it marks the run for a *rewrite*, a merge of the run alone in steps, so no piece is ever named by two roots and the usage table counts each piece once. Copying the piece and naming the copy in every root that lists it would need those roots rewritten in one checkpoint and a count per piece while a view or an older manifest still holds an old root; a rewrite reuses merge steps, so the reserve still holds one step per worker.
 
-A victim is a used segment no lane has open, holding no record header of a live chunk slot, whose records all precede the replay points of the oldest manifest recovery may load, and whose blocks no write replay would hold, after those replay points, overwrote.
+A victim is a used segment no lane has open and no round in flight writes to, holding no record header of a live chunk slot, whose records all precede the replay points of the oldest manifest recovery may load, and whose blocks no write replay would hold, after those replay points, overwrote.
 
 ## Choosing and copying victims
 

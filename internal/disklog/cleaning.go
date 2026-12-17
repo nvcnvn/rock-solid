@@ -294,7 +294,7 @@ func copiesPerRecord(recordBlocks uint32) (per, header uint64) {
 	return 1, 1
 }
 
-// Cleanable reports whether the cleaner may take segment: used or quarantined, not the open segment of any lane, with no chunk slot taken,
+// Cleanable reports whether the cleaner may take segment: used or quarantined, not the open segment of any lane nor one a round in flight writes to, with no chunk slot taken,
 // and holding no record past the replay points of the oldest manifest recovery may still load,
 // which replay reads before it applies anything. Before a segment header names a manifest,
 // nothing is.
@@ -304,6 +304,11 @@ func (l *Log) Cleanable(segment uint32) bool {
 	}
 	for i := range l.lanes {
 		if l.lanes[i].asm.segment == segment {
+			return false
+		}
+	}
+	for i := range l.count {
+		if l.round(i).segment == segment {
 			return false
 		}
 	}
