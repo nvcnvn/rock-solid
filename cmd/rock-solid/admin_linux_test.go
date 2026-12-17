@@ -66,16 +66,10 @@ func TestTheOperatorsCommandLineOverTCP(t *testing.T) {
 	var out2, out3 output
 	startNode(t, fmt.Sprintf("-node 2 %s -listen 127.0.0.1:%d -admin 127.0.0.1:%d -peers 3=127.0.0.1:%d -device %s -device %s -device %s -device %s", ctlFlag, base, base+8, base+5, a, b, bad, e), &out2)
 	node3 := startNode(t, fmt.Sprintf("-node 3 %s -listen 127.0.0.1:%d -peers 2=127.0.0.1:%d -device %s -device %s", ctlFlag, base+5, base, c3, d3), &out3)
-	if !within(60*time.Second, func() bool {
-		return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool {
-			return c != nil && len(upDisks(c, 2)) == 3 && len(upDisks(c, 3)) == 2
-		})
-	}) {
-		t.Fatalf("the nodes' disks never came up; node 2 said:\n%s\nnode 3 said:\n%s", out2.String(), out3.String())
-	}
+	disksUp(t, []*ctl{p}, map[uint32]int{2: 3, 3: 2}, func() string { return "node 2 said:\n" + out2.String() + "\nnode 3 said:\n" + out3.String() })
 
 	voters := func() [][]uint32 {
-		return onCtl(t, p, func(_ *core.Context, c *meta.Control) [][]uint32 {
+		return onLeader(t, p, func(_ *core.Context, c *meta.Control) [][]uint32 {
 			var ns [][]uint32
 			for _, g := range c.ShardMap().Groups {
 				var on []uint32
@@ -87,46 +81,57 @@ func TestTheOperatorsCommandLineOverTCP(t *testing.T) {
 			return ns
 		})
 	}
-	if !within(10*time.Second, func() bool {
+	if vs, ok := moving(func() (string, bool) {
 		vs := voters()
-		return len(vs) == 2 && slices.Equal(vs[0], []uint32{1}) && slices.Equal(vs[1], []uint32{2, 3})
-	}) {
-		t.Fatalf("the groups' voters are on nodes %v, not the control plane's on its voter and the data group's on 2 and 3", voters())
+		return fmt.Sprint(vs), len(vs) == 2 && slices.Equal(vs[0], []uint32{1}) && slices.Equal(vs[1], []uint32{2, 3})
+	}); !ok {
+		t.Fatalf("the groups' voters are on nodes %s, not the control plane's on its voter and the data group's on 2 and 3", vs)
 	}
 
 	if code, said := admin(p, "pool", "1", "-replicas", "2", "-min-live", "2", "-failure-domain", "disk", "-pg-count", "16"); code != 0 || !strings.Contains(said, "pool 1 set") {
 		t.Fatalf("the pool command exited %d: %s", code, said)
 	}
-	reported := onCtl(t, p, func(_ *core.Context, c *meta.Control) []uint32 { return append(upDisks(c, 2), upDisks(c, 3)...) })
-	placed := onCtl(t, p, func(_ *core.Context, c *meta.Control) []chunkstore.PGEntry {
-		if len(c.Table().Pools) != 1 {
-			return nil
-		}
-		return slices.Clone(c.Table().Pools[0].PGs)
-	})
-	if len(placed) != 16 {
-		t.Fatalf("pool 1 committed with %d PGs", len(placed))
+	var reported []uint32
+	var placed [][]chunkstore.Member
+	holds := func(id uint32) bool {
+		return slices.ContainsFunc(placed, func(ms []chunkstore.Member) bool {
+			return slices.ContainsFunc(ms, func(m chunkstore.Member) bool { return m.Disk == id })
+		})
 	}
-	for i, e := range placed {
-		if len(e.Members) != 2 || !slices.ContainsFunc(reported, func(id uint32) bool { return id == e.Members[0].Disk }) ||
-			!slices.ContainsFunc(reported, func(id uint32) bool { return id == e.Members[1].Disk }) {
-			t.Fatalf("PG %d placed on %+v, the disks reported being %v", i, e.Members, reported)
-		}
+	// A disk whose I/O stalled as the pool committed takes members in a later table, once it is up again.
+	if on, ok := moving(func() (string, bool) {
+		placed = onLeader(t, p, func(_ *core.Context, c *meta.Control) (ms [][]chunkstore.Member) {
+			reported = append(upDisks(c, 2), upDisks(c, 3)...)
+			if len(c.Table().Pools) == 1 {
+				for _, e := range c.Table().Pools[0].PGs {
+					ms = append(ms, slices.Clone(e.Members))
+				}
+			}
+			return ms
+		})
+		empty := slices.ContainsFunc(reported, func(id uint32) bool { return !holds(id) })
+		return fmt.Sprint(voterState(p), placed), len(reported) == 5 && !empty && len(placed) == 16 && !slices.ContainsFunc(placed, func(m []chunkstore.Member) bool {
+			return len(m) != 2 || !slices.Contains(reported, m[0].Disk) || !slices.Contains(reported, m[1].Disk)
+		})
+	}); !ok {
+		t.Fatalf("pool 1's PGs are placed on %s, the disks reported being %v", on, reported)
 	}
 
 	for _, pin := range []string{"pin", "unpin"} {
-		if code, said := admin(p, "pg", pin, "1", "0"); code != 0 || !strings.Contains(said, "PG 1.0 "+pin+"ned") {
-			t.Fatalf("pg %s exited %d: %s", pin, code, said)
+		// The leader refuses an edit that a balance move's commit overtook, and the operator repeats it.
+		if said, ok := moving(func() (string, bool) {
+			code, said := admin(p, "pg", pin, "1", "0")
+			return said, code == 0 && strings.Contains(said, "PG 1.0 "+pin+"ned")
+		}); !ok {
+			t.Fatalf("pg %s: %s", pin, said)
 		}
-		if got := onCtl(t, p, func(_ *core.Context, c *meta.Control) bool { return c.Table().Pools[0].PGs[0].Pinned }); got != (pin == "pin") {
+		if got := onLeader(t, p, func(_ *core.Context, c *meta.Control) bool { return c.Table().Pools[0].PGs[0].Pinned }); got != (pin == "pin") {
 			t.Fatalf("PG 1.0 pinned %v after pg %s", got, pin)
 		}
 	}
 
-	drained := onCtl(t, p, func(_ *core.Context, c *meta.Control) uint32 { return diskOf(c, e) })
-	if !slices.ContainsFunc(placed, func(pg chunkstore.PGEntry) bool {
-		return slices.ContainsFunc(pg.Members, func(m chunkstore.Member) bool { return m.Disk == drained })
-	}) {
+	drained := onLeader(t, p, func(_ *core.Context, c *meta.Control) uint32 { return diskOf(c, e) })
+	if !holds(drained) {
 		t.Fatalf("disk %d holds no member to drain", drained)
 	}
 	if code, said := admin(p, "disk", "drain", fmt.Sprint(drained)); code != 0 || !strings.Contains(said, fmt.Sprintf("disk %d draining", drained)) {
@@ -136,21 +141,27 @@ func TestTheOperatorsCommandLineOverTCP(t *testing.T) {
 		t.Fatalf("a removal of disk %d still holding members exited %d: %s", drained, code, said)
 	}
 	start := time.Now()
-	if !within(90*time.Second, func() bool {
+	if said, ok := moving(func() (string, bool) {
 		code, said := admin(p, "disk", "remove", fmt.Sprint(drained))
-		return code == 0 && strings.Contains(said, fmt.Sprintf("disk %d removed", drained))
-	}) {
-		t.Fatalf("disk %d never emptied; members %+v", drained, onCtl(t, p, func(_ *core.Context, c *meta.Control) []chunkstore.Member { return members(c) }))
+		ms := onLeader(t, p, func(_ *core.Context, c *meta.Control) []chunkstore.Member { return members(c) })
+		return fmt.Sprintf("%s; members %+v", said, ms), code == 0 && strings.Contains(said, fmt.Sprintf("disk %d removed", drained))
+	}); !ok {
+		t.Fatalf("disk %d never emptied: %s", drained, said)
 	}
 	t.Logf("disk %d drained and removed in %v", drained, time.Since(start))
 
-	upA := onCtl(t, p, func(_ *core.Context, c *meta.Control) uint32 { return diskOf(c, a) })
+	disksUp(t, []*ctl{p}, map[uint32]int{2: 2, 3: 2}, out2.String)
+	upA := onLeader(t, p, func(_ *core.Context, c *meta.Control) uint32 { return diskOf(c, a) })
 	if code, said := admin(p, "disk", "lost", fmt.Sprint(upA)); code != 1 || !strings.Contains(said, "refused") || !strings.Contains(said, chunkstore.ErrLostRefused.Error()) {
 		t.Fatalf("a declaration for up disk %d exited %d: %s", upA, code, said)
 	}
 	nodes := fmt.Sprintf("127.0.0.1:%d", base+8)
-	if code, said := admin(p, "disk", "failed", "-nodes", nodes); code != 0 || !strings.Contains(said, "node-2: device "+bad+" failed: ") || strings.Contains(said, "not read") {
-		t.Fatalf("the failed devices command exited %d: %s", code, said)
+	// A new leader lists a failed device once its node has reported it again.
+	if said, ok := moving(func() (string, bool) {
+		code, said := admin(p, "disk", "failed", "-nodes", nodes)
+		return said, code == 0 && strings.Contains(said, "node-2: device "+bad+" failed: ") && !strings.Contains(said, "not read")
+	}); !ok {
+		t.Fatalf("the failed devices command: %s", said)
 	}
 	if code, said := admin(p, "disk", "failed", "-nodes", nodes, "-o", "json"); code != 0 || !strings.Contains(said, fmt.Sprintf(`"path": %q`, bad)) || !strings.Contains(said, `"state": "failed"`) {
 		t.Fatalf("the failed devices command's JSON exited %d: %s", code, said)
@@ -158,17 +169,17 @@ func TestTheOperatorsCommandLineOverTCP(t *testing.T) {
 		t.Logf("disk failed -o json:\n%s", said)
 	}
 
-	dead := onCtl(t, p, func(_ *core.Context, c *meta.Control) []uint32 { return []uint32{diskOf(c, c3), diskOf(c, d3)} })
+	dead := onLeader(t, p, func(_ *core.Context, c *meta.Control) []uint32 { return []uint32{diskOf(c, c3), diskOf(c, d3)} })
 	onDead := func(m chunkstore.Member) bool { return slices.Contains(dead, m.Disk) }
 	if err := node3.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	if !within(150*time.Second, func() bool {
-		return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool {
+		return onLeader(t, p, func(_ *core.Context, c *meta.Control) bool {
 			return slices.ContainsFunc(members(c), func(m chunkstore.Member) bool { return onDead(m) && m.Leaving })
 		})
 	}) {
-		t.Fatalf("no PG kept a dead disk of %v as a leaving member; members %+v", dead, onCtl(t, p, func(_ *core.Context, c *meta.Control) []chunkstore.Member { return members(c) }))
+		t.Fatalf("no PG kept a dead disk of %v as a leaving member; members %+v", dead, onLeader(t, p, func(_ *core.Context, c *meta.Control) []chunkstore.Member { return members(c) }))
 	}
 	for _, id := range dead {
 		if code, said := admin(p, "disk", "lost", fmt.Sprint(id)); code != 0 || !strings.Contains(said, fmt.Sprintf("disk %d declared lost", id)) {
@@ -176,11 +187,11 @@ func TestTheOperatorsCommandLineOverTCP(t *testing.T) {
 		}
 	}
 	left := func() []chunkstore.Member {
-		return onCtl(t, p, func(_ *core.Context, c *meta.Control) []chunkstore.Member {
+		return onLeader(t, p, func(_ *core.Context, c *meta.Control) []chunkstore.Member {
 			return slices.DeleteFunc(members(c), func(m chunkstore.Member) bool { return !onDead(m) })
 		})
 	}
-	if !within(10*time.Second, func() bool { return len(left()) == 0 }) {
-		t.Fatalf("PGs still name the lost disks %v: %+v", dead, left())
+	if ms, ok := moving(func() (string, bool) { ms := left(); return fmt.Sprint(ms), len(ms) == 0 }); !ok {
+		t.Fatalf("PGs still name the lost disks %v: %s", dead, ms)
 	}
 }

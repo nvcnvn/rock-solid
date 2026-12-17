@@ -38,7 +38,7 @@ func TestInspectMatchesLastFacts(t *testing.T) {
 	p, stop := runNodeStop(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(base), Devices: []string{a},
 		Class: "ssd"})
 	var f ops.Facts
-	if !within(60*time.Second, func() bool {
+	if !settles(c, func() bool {
 		f = getFacts(t, &p.facts)
 		return len(f.Disks) == 1 && f.Disks[0].State == "open" && len(f.Replicas) == 1
 	}) {
@@ -47,7 +47,7 @@ func TestInspectMatchesLastFacts(t *testing.T) {
 	if code, said := admin(c, "pool", "1", "-replicas", "1", "-min-live", "1", "-failure-domain", "disk", "-pg-count", "4"); code != 0 {
 		t.Fatalf("the pool command exited %d: %s", code, said)
 	}
-	if !within(60*time.Second, func() bool {
+	if !settles(c, func() bool {
 		f = getFacts(t, &p.facts)
 		return len(f.Members) == 4 && !slices.ContainsFunc(f.Members, func(m ops.Member) bool {
 			return !m.Active || m.Decided == 0 || m.Activated != m.Interval
@@ -56,25 +56,33 @@ func TestInspectMatchesLastFacts(t *testing.T) {
 		t.Fatalf("the node never led the pool's PGs: %+v", f)
 	}
 	cl := newClient(t, c.Port, base)
-	session, ok := cl.start(10 * time.Second)
+	session, ok := cl.start()
 	if !ok {
 		t.Fatal("no session started")
 	}
 	const writes = 3
-	for range writes {
-		if rp, ok := writeOK(t, c, cl, []string{a}, session, 8*time.Second); !ok {
-			t.Fatalf("a write was never acknowledged, the last answer %+v", rp)
-		}
+	// A disk marked down and up again between the writes and the stop decides its PGs again, which
+	// maps the writes, so they are made again in the interval it ends in.
+	decided := func() uint32 {
+		return f.Members[slices.IndexFunc(f.Members, func(m ops.Member) bool { return m.PG == 0 })].Decided
 	}
-	// The daemon's fill is resummed on a heartbeat every chunkstore.RetryAfter (1 s), so it is
-	// settled only once it holds across two of them.
-	if !within(30*time.Second, func() bool {
-		was := f.Disks[0].Fill
-		time.Sleep(2500 * time.Millisecond)
-		f = getFacts(t, &p.facts)
-		return f.Disks[0].Fill == was && f.Replicas[0].Commit == f.Replicas[0].Applied && f.Replicas[0].Term > 0
-	}) {
-		t.Fatalf("the daemon's fill and replica never settled: %+v", f)
+	for was := uint32(0); was != decided(); {
+		was = decided()
+		for range writes {
+			if rp, ok := writeOK(t, c, cl, []string{a}, session); !ok {
+				t.Fatalf("a write was never acknowledged, the last answer %+v", rp)
+			}
+		}
+		// The daemon's fill is resummed on a heartbeat every chunkstore.RetryAfter (1 s), so it is
+		// settled only once it holds across two of them.
+		if !within(60*time.Second, func() bool {
+			was := f.Disks[0].Fill
+			time.Sleep(2500 * time.Millisecond)
+			f = getFacts(t, &p.facts)
+			return f.Disks[0].Fill == was && f.Replicas[0].Commit == f.Replicas[0].Applied && f.Replicas[0].Term > 0
+		}) {
+			t.Fatalf("the daemon's fill and replica never settled: %+v", f)
+		}
 	}
 	stop()
 	var in ops.Inspect

@@ -8,10 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/nvcnvn/rock-solid/internal/core"
-	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
@@ -24,21 +21,16 @@ func TestFactsDiffOnARunningCluster(t *testing.T) {
 	var addrs []string
 	var stops []func()
 	base := freeBase(t, 4)
+	dev := func(n uint32) string { return filepath.Join(dir, fmt.Sprintf("factsdiff-dev-%d", n)) }
+	device(t, dev(2), false)
+	device(t, dev(3), false)
 	for _, n := range []uint32{2, 3} {
-		dev := filepath.Join(dir, fmt.Sprintf("factsdiff-dev-%d", n))
-		device(t, dev, false)
 		other := 5 - n
 		p, stop := runNodeStop(t, nodeConfig{Node: n, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(base + 2*int(n-2)),
-			Peers: []voter{{other, local(base + 2*int(other-2))}}, Devices: []string{dev}, Class: "ssd"})
+			Peers: []voter{{other, local(base + 2*int(other-2))}}, Devices: []string{dev(n)}, Class: "ssd"})
 		addrs, stops = append(addrs, p.facts.ln.Addr().String()), append(stops, stop)
 	}
-	if !within(60*time.Second, func() bool {
-		return onCtl(t, c, func(_ *core.Context, k *meta.Control) bool {
-			return k != nil && len(upDisks(k, 2)) == 1 && len(upDisks(k, 3)) == 1
-		})
-	}) {
-		t.Fatal("the nodes' disks never joined")
-	}
+	disksUp(t, []*ctl{c}, map[uint32]int{2: 1, 3: 1}, func() string { return "" })
 	if code, said := admin(c, "pool", "1", "-replicas", "2", "-min-live", "1", "-failure-domain", "disk", "-pg-count", "4"); code != 0 {
 		t.Fatalf("the pool command exited %d: %s", code, said)
 	}
@@ -51,12 +43,12 @@ func TestFactsDiffOnARunningCluster(t *testing.T) {
 		t.Logf("$ rock-solid %s %s (exit %d)\n%s", cmd, strings.Join(args, " "), code, out.String())
 		return code, out.String()
 	}
-	if !within(90*time.Second, func() bool {
+	if _, ok := moving(func() (string, bool) {
 		var out bytes.Buffer
 		var st ops.Status
 		runStatus(append([]string{"-o", "json"}, flags...), &out, &out)
-		return json.Unmarshal(out.Bytes(), &st) == nil && healthyButFewNodes(&st)
-	}) {
+		return voterState(c), json.Unmarshal(out.Bytes(), &st) == nil && healthyButFewNodes(&st)
+	}); !ok {
 		run("status")
 		run("explain", "pg", "1.0")
 		run("facts", "--diff", "-o", "json")
@@ -68,11 +60,12 @@ func TestFactsDiffOnARunningCluster(t *testing.T) {
 	run("facts", "node-2")
 	stops[1]()
 	var df ops.Diff
-	if !within(30*time.Second, func() bool {
+	// Each new leader counts the stopped node's silence from its own start.
+	if _, ok := moving(func() (string, bool) {
 		var out bytes.Buffer
 		runFacts(append([]string{"--diff", "-o", "json"}, flags...), &out, &out)
-		return json.Unmarshal(out.Bytes(), &df) == nil && len(df.Rows) > 0 && df.Rows[0].Kind == "member-down"
-	}) {
+		return voterState(c), json.Unmarshal(out.Bytes(), &df) == nil && len(df.Rows) > 0 && df.Rows[0].Kind == "member-down"
+	}); !ok {
 		run("facts", "--diff", "-o", "json")
 		t.Fatal("no member-down row for the stopped node's disk")
 	}

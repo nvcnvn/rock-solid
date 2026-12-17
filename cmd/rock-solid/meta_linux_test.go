@@ -26,7 +26,7 @@ func TestMetaExportVerifiesAndKeepsTheVerifiedOne(t *testing.T) {
 	device(t, dev, false)
 	var out output
 	startNode(t, fmt.Sprintf("-node 2 -ctl 1=127.0.0.1:%d -group %d -listen 127.0.0.1:%d -device %s", base, ctlGroup, base+1, dev), &out)
-	if !within(60*time.Second, func() bool {
+	if !settles(pc, func() bool {
 		return onCtl(t, pc, func(_ *core.Context, c *meta.Control) bool { return hosts(c, 2, 1, 1) })
 	}) {
 		t.Fatalf("the node never hosted the first data group's voter; the node said:\n%s", out.String())
@@ -105,7 +105,7 @@ func TestMetaExportVerifiesAndKeepsTheVerifiedOne(t *testing.T) {
 		t.Fatalf("the export said:\n%s", said.String())
 	}
 	want := meta.ExportRecord{At: uint64(day.Add(24 * time.Hour).Unix()), LastVerified: uint64(day.Unix()), Every: 86400}
-	if got := onCtl(t, pc, func(_ *core.Context, c *meta.Control) meta.ExportRecord { return c.Export() }); got != want {
+	if got := onLeader(t, pc, func(_ *core.Context, c *meta.Control) meta.ExportRecord { return c.Export() }); got != want {
 		t.Fatalf("the control plane records %+v, want %+v", got, want)
 	}
 	for _, name := range []string{"20261201T030000Z.rsx", "20261201T030000Z.rsx.verified", "20261202T030000Z.rsx", "20261202T030000Z.rsx.failed"} {

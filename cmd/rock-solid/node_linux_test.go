@@ -25,6 +25,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/driver/uring"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // TestNodeProcess is the storage node process the reviews start and kill: the test binary run
@@ -177,7 +178,7 @@ func runVoters(t *testing.T, n int) ([]*ctl, []func(), []voter) {
 	return cs, stops, vs
 }
 
-// onCtl runs f on the voter's loop with its Control, nil while it does not lead.
+// onCtl runs f on the voter's loop, once it has replayed its log, with its Control, nil while it does not lead.
 func onCtl[T any](t *testing.T, p *ctl, f func(ctx *core.Context, c *meta.Control) T) T {
 	t.Helper()
 	ch := make(chan T, 1)
@@ -185,10 +186,68 @@ func onCtl[T any](t *testing.T, p *ctl, f func(ctx *core.Context, c *meta.Contro
 	select {
 	case v := <-ch:
 		return v
-	case <-time.After(10 * time.Second):
+	case <-time.After(quiet):
 		t.Fatal("the voter's loop ran no call")
 	}
 	panic("unreachable")
+}
+
+// onLeader is onCtl once the voter leads: one whose round hangs steps down, even a group's only voter.
+func onLeader[T any](t *testing.T, p *ctl, f func(ctx *core.Context, c *meta.Control) T) T {
+	t.Helper()
+	return onLeaderOf(t, []*ctl{p}, f)
+}
+
+// onLeaderOf is onLeader at whichever of the voters ps leads.
+func onLeaderOf[T any](t *testing.T, ps []*ctl, f func(ctx *core.Context, c *meta.Control) T) T {
+	t.Helper()
+	var v T
+	if s, ok := moving(func() (string, bool) {
+		var state string
+		for _, p := range ps {
+			if onCtl(t, p, func(ctx *core.Context, c *meta.Control) bool {
+				if c != nil {
+					v = f(ctx, c)
+				}
+				return c != nil
+			}) {
+				return "", true
+			}
+			state += voterState(p) + "; "
+		}
+		return state, false
+	}); !ok {
+		t.Fatal("no voter leads: ", s)
+	}
+	return v
+}
+
+// setPool sets pool 1 to replicas copies and pgs PGs and returns the table's epoch once it has
+// committed. A leader holds the edit in memory until then, so each new one is asked again.
+func setPool(t *testing.T, ps []*ctl, replicas int, pgs uint32) uint64 {
+	t.Helper()
+	var asked *meta.Control
+	var epoch uint64
+	if s, ok := moving(func() (string, bool) {
+		err := onLeaderOf(t, ps, func(_ *core.Context, c *meta.Control) error {
+			if len(c.Pools()) != 0 {
+				epoch = c.Table().Epoch
+				return nil
+			}
+			if c == asked {
+				return nil
+			}
+			asked = c
+			return c.SetPool(1, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs}, c.AppendDisks(nil))
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return voterState(ps[0]), epoch != 0
+	}); !ok {
+		t.Fatal("the pool never committed: ", s)
+	}
+	return epoch
 }
 
 // within reports whether cond holds within d, trying it every 100 ms.
@@ -199,6 +258,88 @@ func within(d time.Duration, cond func() bool) bool {
 		}
 	}
 	return false
+}
+
+// quiet is how long a wait sees nothing move before it gives up: a disk whose I/O stalled for long
+// stays down for slow_disk_window of normal heartbeats, so nothing moves for that long by design.
+const quiet = time.Duration(chunkstore.SlowDiskWindow)*time.Microsecond + 15*time.Second
+
+// moving calls state every 100 ms until it reports done, and returns what it last read. It gives up
+// once that has read the same for quiet, so a wait fails on a machine that gets nowhere and not on
+// one that is slow, or after 10 minutes of moving without getting there.
+func moving(state func() (string, bool)) (string, bool) {
+	was, at := "", time.Now()
+	for end := at.Add(10 * time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		now, done := state()
+		if now != was {
+			was, at = now, time.Now()
+		}
+		if done || time.Since(at) > quiet || time.Now().After(end) {
+			return now, done
+		}
+	}
+}
+
+// settles waits until cond holds, while the voter at p moves.
+func settles(p *ctl, cond func() bool) bool {
+	_, ok := moving(func() (string, bool) {
+		ok := cond()
+		return voterState(p), ok
+	})
+	return ok
+}
+
+// voterState is what a wait on a voter's leader or its disks watches move: its term, and each
+// disk's mark and why it is down.
+func voterState(p *ctl) string {
+	ch := make(chan string, 1)
+	p.call(func(_ *core.Context, h *meta.CtlHost) { ch <- stateOf(h) })
+	select {
+	case s := <-ch:
+		return s
+	case <-time.After(10 * time.Second):
+		return "the voter's loop ran no call"
+	}
+}
+
+func stateOf(h *meta.CtlHost) string {
+	s := "the voter replays its log"
+	if sh := h.Shard(); sh != nil {
+		s = fmt.Sprintf("term %d, led by replica %d", sh.Raft().Term(), sh.Raft().Leader())
+	}
+	c := h.Control()
+	if c == nil {
+		return s + ", no control plane"
+	}
+	for _, d := range c.Disks() {
+		s += fmt.Sprintf("; disk %d on node %d up %v", d.ID, d.Node, d.Up)
+		if st, down := c.Detector().Down(d.ID); down {
+			s += fmt.Sprintf(" %+v", st)
+		}
+	}
+	return s
+}
+
+// disksUp waits until the leader among ps has as many disks of each node up as want says.
+func disksUp(t *testing.T, ps []*ctl, want map[uint32]int, said func() string) {
+	t.Helper()
+	if s, ok := moving(func() (string, bool) {
+		var state string
+		up := onLeaderOf(t, ps, func(_ *core.Context, c *meta.Control) bool {
+			for n, k := range want {
+				if len(upDisks(c, n)) != k {
+					return false
+				}
+			}
+			return true
+		})
+		for _, p := range ps {
+			state += voterState(p) + "\n"
+		}
+		return state, up
+	}); !ok {
+		t.Fatalf("the nodes' disks never came up: %s%s", s, said())
+	}
 }
 
 // taken holds the ports freeBase has handed to tests still running, so parallel tests never probe
@@ -343,25 +484,8 @@ func TestANodeStartsItsDevicesAndTakesItsDisksAndTablesOverTCP(t *testing.T) {
 	}) {
 		t.Fatalf("the node's disks never came up, or its bad or missing device was never reported failed; the node said:\n%s", out.String())
 	}
-	replicas, pgs := 1, uint32(16)
-	if err := onCtl(t, p, func(_ *core.Context, c *meta.Control) error {
-		return c.SetPool(1, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs}, c.AppendDisks(nil))
-	}); err != nil {
-		t.Fatal(err)
-	}
-	var epoch uint64
-	if !within(30*time.Second, func() bool {
-		epoch = onCtl(t, p, func(_ *core.Context, c *meta.Control) uint64 {
-			if c == nil || len(c.Pools()) == 0 {
-				return 0
-			}
-			return c.Table().Epoch
-		})
-		return epoch != 0
-	}) {
-		t.Fatal("the pool never committed")
-	}
-	if !within(30*time.Second, func() bool {
+	epoch := setPool(t, []*ctl{p}, 1, 16)
+	if !settles(p, func() bool {
 		return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool {
 			if c == nil {
 				return false
@@ -372,7 +496,7 @@ func TestANodeStartsItsDevicesAndTakesItsDisksAndTablesOverTCP(t *testing.T) {
 	}) {
 		t.Fatalf("the leader never had a fill from each replica's heartbeat; the node said:\n%s", out.String())
 	}
-	if !within(30*time.Second, func() bool {
+	if !settles(p, func() bool {
 		es := epochs(out.String())
 		return es[deviceID(a)] >= epoch && es[deviceID(b)] >= epoch
 	}) {
@@ -385,7 +509,7 @@ func TestANodeStartsItsDevicesAndTakesItsDisksAndTablesOverTCP(t *testing.T) {
 // and its disk stays up past node_down_after.
 func TestADiskJoinedThroughAFollowerStaysUp(t *testing.T) {
 	_, admins, vs := startVoters(t, 3, nil)
-	lead := leadingAt(admins, 60*time.Second)
+	lead := leadingAt(admins, anyFacts)
 	if lead < 0 {
 		t.Fatal("three voters elected no leader under its lease")
 	}
@@ -394,25 +518,22 @@ func TestADiskJoinedThroughAFollowerStaysUp(t *testing.T) {
 	dev := filepath.Join(testDir(t), "node-dev")
 	device(t, dev, false)
 	p := runNode(t, nodeConfig{Node: 4, Ctls: ctls, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{dev}})
-	var mark string
-	var heard core.Tick
-	joined := func() bool {
-		f, ok := leaderFacts(admins[lead])
-		if !ok || f.Leader == nil || len(f.Leader.Disks) != 1 {
+	var said string
+	joined := func(i int, f *ops.Facts) bool {
+		if f.Leader == nil || len(f.Leader.Disks) != 1 {
 			return false
 		}
-		mark, heard = f.Leader.Disks[0].Mark, f.Leader.Disks[0].HeardAgeUs
-		return true
+		d, to := f.Leader.Disks[0], getFacts(t, &p.facts).Map.ReportsTo
+		said = fmt.Sprintf("leader node %d has the disk %q, heard %d µs ago; the node reports to node %d", vs[i].Node, d.Mark, d.HeardAgeUs, to)
+		return d.Mark == "up" && d.HeardAgeUs <= 2*chunkstore.RetryAfter && to == vs[i].Node
 	}
-	if !within(60*time.Second, joined) {
-		t.Fatal("the node's disk never joined the leader's record")
+	if leadingAt(admins, joined) < 0 {
+		t.Fatal("the node's disk never joined its leader's record: ", said)
 	}
-	if to := getFacts(t, &p.facts).Map.ReportsTo; to != vs[lead].Node {
-		t.Fatalf("the node reports to node %d, not the leader node %d it should have moved to from node %d", to, vs[lead].Node, ctls[0].Node)
-	}
+	// A later leader, or a disk whose I/O stalled, takes the disk up again; one never heard stays down.
 	time.Sleep(time.Duration(chunkstore.NodeDownAfter)*time.Microsecond + 2*time.Second)
-	if !joined() || mark != "up" || heard > 2*chunkstore.RetryAfter {
-		t.Fatalf("past node_down_after the leader has the disk %q, heard %v µs ago", mark, heard)
+	if leadingAt(admins, joined) < 0 {
+		t.Fatal("past node_down_after the disk is not up at its leader: ", said)
 	}
 }
 
@@ -445,13 +566,9 @@ func TestANodeHostsTheMetaStoreReplicaItsShardMapPlacesAcrossAKill(t *testing.T)
 	args := fmt.Sprintf("-node 2 -ctl 1=127.0.0.1:%d -group %d -listen 127.0.0.1:%d -device %s", p.Port, ctlGroup, base, a)
 	var out output
 	cmd := startNode(t, args, &out)
-	if !within(60*time.Second, func() bool {
-		return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool { return c != nil && len(upDisks(c, 2)) == 1 })
-	}) {
-		t.Fatalf("the node's disk never came up; the node said:\n%s", out.String())
-	}
+	disksUp(t, []*ctl{p}, map[uint32]int{2: 1}, out.String)
 	runs := func() bool {
-		return within(60*time.Second, func() bool {
+		return settles(p, func() bool {
 			return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool { return hosts(c, 2, 1, 1) && len(c.Reported(2)) == 1 })
 		})
 	}
@@ -483,14 +600,14 @@ func TestAGroupOnTwoNodesTakesATxnAfterAColdStart(t *testing.T) {
 	dir := testDir(t)
 	base := freeBase(t, 5)
 	p, stop := runCtlOn(t, dir, base, true)
-	starts := func(fresh bool) ([]*exec.Cmd, []*output) {
+	for _, n := range []int{2, 3} {
+		device(t, filepath.Join(dir, fmt.Sprintf("node-cold-dev%d", n)), false)
+	}
+	starts := func() ([]*exec.Cmd, []*output) {
 		var cmds []*exec.Cmd
 		var outs []*output
 		for i, n := range []int{2, 3} {
 			dev := filepath.Join(dir, fmt.Sprintf("node-cold-dev%d", n))
-			if fresh {
-				device(t, dev, false)
-			}
 			args := fmt.Sprintf("-node %d -ctl 1=127.0.0.1:%d -group %d -listen 127.0.0.1:%d -peers %d=127.0.0.1:%d -device %s",
 				n, base, ctlGroup, base+1+2*i, 5-n, base+3-2*i, dev)
 			outs = append(outs, &output{})
@@ -499,15 +616,9 @@ func TestAGroupOnTwoNodesTakesATxnAfterAColdStart(t *testing.T) {
 		return cmds, outs
 	}
 	said := func(outs []*output) string { return outs[0].String() + "\n---- node 3:\n" + outs[1].String() }
-	cmds, outs := starts(true)
-	if !within(60*time.Second, func() bool {
-		return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool {
-			return c != nil && len(upDisks(c, 2)) == 1 && len(upDisks(c, 3)) == 1
-		})
-	}) {
-		t.Fatalf("the nodes' disks never came up; node 2 said:\n%s", said(outs))
-	}
-	if !within(90*time.Second, func() bool {
+	cmds, outs := starts()
+	disksUp(t, []*ctl{p}, map[uint32]int{2: 1, 3: 1}, func() string { return said(outs) })
+	if !settles(p, func() bool {
 		return onCtl(t, p, func(_ *core.Context, c *meta.Control) bool {
 			if c == nil || len(c.ShardMap().Groups) != 2 {
 				return false
@@ -533,7 +644,7 @@ func TestAGroupOnTwoNodesTakesATxnAfterAColdStart(t *testing.T) {
 		_ = cmd.Wait()
 	}
 	stop()
-	_, outs = starts(false)
+	_, outs = starts()
 	time.Sleep(time.Second)
 	runCtlOn(t, dir, base, false)
 	if !x.applies(90 * time.Second) {
@@ -631,29 +742,8 @@ func TestARestartedNodeThroughAFollowerTakesTheTable(t *testing.T) {
 	device(t, dev, false)
 	cfg := nodeConfig{Node: 4, Ctls: ctls, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{dev}}
 	p, stop := runNodeStop(t, cfg)
-	if !within(60*time.Second, func() bool {
-		return onCtl(t, cs[lead], func(_ *core.Context, c *meta.Control) bool { return c != nil && len(upDisks(c, 4)) == 1 })
-	}) {
-		t.Fatal("the node's disk never came up")
-	}
-	replicas, pgs := 1, uint32(16)
-	if err := onCtl(t, cs[lead], func(_ *core.Context, c *meta.Control) error {
-		return c.SetPool(1, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs}, c.AppendDisks(nil))
-	}); err != nil {
-		t.Fatal(err)
-	}
-	var epoch uint64
-	if !within(30*time.Second, func() bool {
-		epoch = onCtl(t, cs[lead], func(_ *core.Context, c *meta.Control) uint64 {
-			if c == nil || len(c.Pools()) == 0 {
-				return 0
-			}
-			return c.Table().Epoch
-		})
-		return epoch != 0
-	}) {
-		t.Fatal("the pool never committed")
-	}
+	disksUp(t, cs, map[uint32]int{4: 1}, func() string { return "" })
+	epoch := setPool(t, cs, 1, 16)
 	holds := func() bool {
 		for _, d := range getFacts(t, &p.facts).Disks {
 			if d.Device == deviceID(dev) && d.Disk != 0 && d.Epoch >= epoch {
@@ -662,14 +752,18 @@ func TestARestartedNodeThroughAFollowerTakesTheTable(t *testing.T) {
 		}
 		return false
 	}
-	if !within(30*time.Second, holds) {
+	holdsIt := func() bool {
+		_, ok := moving(func() (string, bool) { return fmt.Sprint(getFacts(t, &p.facts).Map.Epoch), holds() })
+		return ok
+	}
+	if !holdsIt() {
 		t.Fatalf("the replica never held epoch %d", epoch)
 	}
 	for restart := 1; restart <= 2; restart++ {
 		stop()
 		cfg.Listen = local(freeBase(t, 2))
 		p, stop = runNodeStop(t, cfg)
-		if !within(30*time.Second, holds) {
+		if !holdsIt() {
 			t.Fatalf("started again %d times, the replica never held epoch %d: %+v", restart, epoch, getFacts(t, &p.facts).Disks)
 		}
 	}

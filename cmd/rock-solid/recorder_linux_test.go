@@ -100,12 +100,13 @@ func TestRecorderRecordsAStall(t *testing.T) {
 	}
 	p.loops[0].mail.post(func(*core.Context) { time.Sleep(4 * time.Second) })
 	var sc trace.Scenario
-	if !within(30*time.Second, func() bool {
+	if _, ok := moving(func() (string, bool) {
 		sc = trace.Scenario{}
-		return sc.Add(2, read()) == nil && slices.ContainsFunc(sc.Faults, func(f trace.Fault) bool {
+		text := read()
+		return fmt.Sprint(len(text)), sc.Add(2, text) == nil && slices.ContainsFunc(sc.Faults, func(f trace.Fault) bool {
 			return f.Kind == trace.FaultResume && f.Dur >= 2_500_000 && f.Dur <= 4_500_000
 		})
-	}) {
+	}); !ok {
 		t.Fatalf("no stall of about 4 s in %+v:\n%s", sc.Faults, read())
 	}
 }
@@ -189,12 +190,13 @@ func TestRecorderRecordsAStoppedProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sc trace.Scenario
-	if !within(30*time.Second, func() bool {
+	if _, ok := moving(func() (string, bool) {
 		sc = trace.Scenario{}
-		return sc.Add(2, read()) == nil && slices.ContainsFunc(sc.Faults, func(f trace.Fault) bool {
+		text := read()
+		return fmt.Sprint(len(text)), sc.Add(2, text) == nil && slices.ContainsFunc(sc.Faults, func(f trace.Fault) bool {
 			return f.Kind == trace.FaultResume && f.Dur >= 2_500_000 && f.Dur <= 5_500_000
 		})
-	}) {
+	}); !ok {
 		t.Fatalf("no stall of about 5 s in %+v:\n%s", sc.Faults, read())
 	}
 }
