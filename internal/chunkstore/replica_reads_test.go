@@ -683,7 +683,7 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 			}
 			return first.session, first.inc
 		}
-		r.fill = &filler{c: c, as: as, view: r.view, shared: []map[core.RequestID]core.Tick{first.at, second.at}, at: map[core.RequestID]core.Tick{}}
+		r.fill = &filler{c: c, as: as, view: r.view, shared: []map[core.RequestID]core.Tick{first.at, second.at}, at: map[core.RequestID]core.Tick{}, sent: map[core.RequestID]Update{}}
 		c.addClient(r.fill)
 	}
 	r.next = now + 1_000_000
