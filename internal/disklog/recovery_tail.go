@@ -10,6 +10,21 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
+type foundHeader struct {
+	segment uint32
+	block   uint32
+	lsn     uint64
+	repeat  bool
+	// headerless is set for a record under no segment header of its own.
+	headerless, unread bool
+	// mark is the first block of the record's header marked, which recovery writes in place of erasing it.
+	mark []byte
+	// proof is the header's first block marked in doubt, and ents its writes, once a record is lost: endReplay
+	// writes it when the header names a lost LSN durable that nothing else the log keeps proves.
+	proof []byte
+	ents  []Entry
+}
+
 // take puts the next record in LSN order into the chain, or past its end.
 func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, merge, torn bool, out *Output) {
 	lsn := d.Record.LSN
@@ -20,6 +35,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 	switch {
 	case torn || r.gapped:
 	case lsn == r.expected:
+		r.keep(d)
 		r.count(d, seg)
 		if !merge {
 			r.deliver(d, seg, block, out)
@@ -30,6 +46,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		r.fail(ctx, &CorruptError{LSN: lsn}, out)
 		return
 	case r.pastGaps:
+		r.keep(d)
 		r.count(d, seg)
 		if !merge {
 			r.deliver(d, seg, block, out)
@@ -43,8 +60,15 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 	}
 	r.leaveSlots(d)
 	r.gapped = !r.pastGaps
-	r.found = append(r.found, foundHeader{segment: seg, block: block, lsn: lsn, mark: mark})
+	f := foundHeader{segment: seg, block: block, lsn: lsn, mark: mark}
+	if len(r.lost) > 0 {
+		f.proof, f.ents = d.markBlock(doubtMagic), appendDoubt(nil, d.Entries)
+	}
+	r.found = append(r.found, f)
 }
+
+// keep notes the newest durable LSN a record the log keeps names.
+func (r *Recovery) keep(d *DecodedRecord) { r.keptDurable = max(r.keptDurable, d.Record.Durable) }
 
 // hole is a place in segment seg a lane's scan read no record at, an unreadable block or a header
 // that failed to decode, which may hide a lost record: one of LSN lo to hi, between the lane's
@@ -207,6 +231,10 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		r.fail(ctx, &CorruptError{LSN: g}, out)
 		return
 	}
+	if l := r.unprovenLost(); l != 0 && !r.markProof(l) {
+		r.fail(ctx, &CorruptError{LSN: l}, out)
+		return
+	}
 	r.durable = g - 1
 	if r.stopEarly && r.durable > 0 {
 		r.durable--
@@ -289,6 +317,33 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	if len(r.markQueue) > 0 {
 		r.writeMark(ctx, out)
 	}
+}
+
+// unprovenLost is the newest lost LSN that only a header past the end proves durable, 0 for none: recovery
+// erases that header, so the next start would find the LSN missing with nothing to prove it, and end the log there.
+func (r *Recovery) unprovenLost() (lsn uint64) {
+	for _, l := range r.lost {
+		if r.keptDurable < l.LSN && r.manifestPos.LSN < l.LSN && !r.rotted(l.LSN) {
+			lsn = l.LSN
+		}
+	}
+	return lsn
+}
+
+// markProof has a header past the end that names lost LSN l durable marked in doubt in place of its erasure, a mark
+// the next start keeps (passMark); it reports false for none. A header that proves l by its LSN, commit_depth past,
+// names it too, as a round goes out only once the one commit_depth before it is durable.
+func (r *Recovery) markProof(l uint64) bool {
+	i := slices.IndexFunc(r.found, func(f foundHeader) bool {
+		return f.lsn >= r.expected && f.proof != nil && binary.LittleEndian.Uint64(f.proof[recDurable:]) >= l
+	})
+	if i < 0 {
+		return false
+	}
+	f := &r.found[i]
+	f.mark = f.proof
+	r.doubted = append(r.doubted, f.ents...)
+	return true
 }
 
 // appendable reports whether a lane may append to used segment seg past the last record the log keeps there, and
