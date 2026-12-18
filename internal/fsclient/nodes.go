@@ -63,6 +63,9 @@ type node struct {
 	// appendFetch is set when the node takes a lock key of the file: its next O_APPEND WRITE reads
 	// the attributes first.
 	appendFetch bool
+	// lapsed is set when the session lease runs again while the file is open, until a fetch sent
+	// since takes its attributes: its next READ fetches them first.
+	lapsed bool
 }
 
 type handle struct {

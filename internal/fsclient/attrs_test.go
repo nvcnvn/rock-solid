@@ -351,3 +351,48 @@ func TestADirectReadAfterALapseSeesACloseBeforeIt(t *testing.T) {
 		t.Errorf("the direct handle read %d bytes after the lease ran again, want the 1024 another node's fsync committed before the lapse", len(got))
 	}
 }
+
+// A fetch sent before the lease ran again and answered after it, here a drain's, leaves an open
+// file's next direct READ fetching afresh: its attributes may predate another node's close during
+// the lapse.
+func TestAFetchFromBeforeALapseLeavesTheDirectReadFetching(t *testing.T) {
+	h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	h.ok(h.write(ino, fh, 6, []byte("after")))
+	h.successor(h.m.Handles(nil), nil)
+	o := h.open(ino)
+	if got := h.read(ino, o.Fh, 0, 2048); len(got) != 6 || o.Flags&fuseproto.OpenDirectIO == 0 {
+		t.Fatalf("the handle, flags %#x, read %d bytes before the other node's write, want 6, direct", o.Flags, len(got))
+	}
+	h.held = true
+	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.serve()
+	rds := h.take()
+	if len(rds) == 0 {
+		t.Fatal("the drain sent no read")
+	}
+	kvs := make([][]meta.KV, len(rds))
+	for i, rd := range rds {
+		kvs[i] = h.scanNow(rd)
+		if rd.Reg == meta.RegDrained {
+			pk := h.m.key(nil, ino, meta.SlotPurge, nil)
+			kvs[i] = append(kvs[i], h.scanNow(Read{Start: pk, End: append(pk, 0), Limit: 1})...)
+		}
+	}
+	h.held = false
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	b.ok(b.write(ino, bfh, 0, bytes.Repeat([]byte{'b'}, 1024)))
+	b.ok(b.sync(fuseproto.OpFsync, ino, bfh))
+	h.m.Leased(&h.ctx, &h.out)
+	h.serve()
+	for i, rd := range rds {
+		h.m.ReadDone(&h.ctx, rd.Token, kvs[i], &h.out)
+	}
+	h.serve()
+	if got := h.read(ino, o.Fh, 0, 2048); len(got) != 1024 {
+		t.Errorf("the direct handle read %d bytes after the lease ran again, want the 1024 another node's fsync committed during the lapse", len(got))
+	}
+}

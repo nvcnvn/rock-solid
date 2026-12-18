@@ -383,7 +383,7 @@ func (m *Machine) read(o *op, out *Output) {
 			m.fail(o, ENOENT, out)
 			return
 		}
-	case o.step == 0 && n.attr.Mode == 0:
+	case o.step == 0 && (n.attr.Mode == 0 || n.lapsed):
 		m.fetch(o, ino, false, out)
 		o.step = writeReread
 		return
@@ -436,12 +436,16 @@ func (m *Machine) wroteFile(ino uint64, out *Output) {
 }
 
 // Leased takes the session lease running again after it lapsed: attributes fetched before are
-// fetched again, and the READs parked meanwhile run again, failing EIO those on a handle of a
-// session the mount has left.
+// fetched again, a READ of an open file's too, as another node's close may have changed them, and
+// the READs parked meanwhile run again, failing EIO those on a handle of a session the mount has
+// left.
 func (m *Machine) Leased(ctx *core.Context, out *Output) {
 	m.pool, m.tick = ctx.Pool, ctx.Now
 	m.seq++
 	m.ran = m.seq
+	for _, ino := range m.held {
+		m.node(ino).lapsed = true
+	}
 	ps := m.parked
 	for _, o := range ps {
 		if m.fenced(&o.req) {
