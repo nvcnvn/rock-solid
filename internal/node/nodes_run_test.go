@@ -152,6 +152,8 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	set := sim.DefaultSettings()
 	// A sim node's devices share its one pool, where the daemon gives each its own, reserve included.
 	set.PoolBytes, set.PoolReserve = 32<<20, slices.Max(devicesOn)*chunkstore.RecoveryReserve(storetest.Config())
+	// The mount's node grows its pool by twice its write-back, as the daemon grows its mount loop's.
+	set.PoolOn = map[uint32]int{firstStore: set.PoolBytes + 2*wbWriteBack}
 	set.MsgType = chunkstore.MsgType
 	set.SlewClocks()
 	set.DrawDups(seed ^ nodesDups)
