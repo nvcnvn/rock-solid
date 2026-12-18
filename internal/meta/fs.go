@@ -215,13 +215,19 @@ func (p Purge) empty() bool { return p.Count() == 0 }
 
 // Merge is the union of p and q. Every pending range lies past the file's size and every new one
 // starts at or below it, so the union is one range; its hole is the widest run of chunks that
-// neither p nor q punches.
+// neither p nor q punches. The other runs are punched whole, which frees nothing in a chunk
+// that holds no data, but a punch from inside one writes a zero block there: so when the union
+// starts inside a chunk neither punches, the run from that chunk is the hole instead.
 func (p Purge) Merge(q Purge) Purge {
 	m := Purge{Start: min(p.Start, q.Start), End: max(p.End, q.End)}
 	var rs [4]span
 	rs[0], rs[1] = p.punched()
 	rs[2], rs[3] = q.punched()
 	slices.SortFunc(rs[:], func(a, b span) int { return cmp.Compare(a.lo, b.lo) })
+	var lead span
+	if i := slices.IndexFunc(rs[:], func(r span) bool { return r.len() > 0 }); i >= 0 && m.Start%core.ChunkSize != 0 {
+		lead = span{m.span().lo, rs[i].lo}
+	}
 	var gaps [5]span
 	cur := m.span().lo
 	for i, r := range rs {
@@ -231,6 +237,9 @@ func (p Purge) Merge(q Purge) Purge {
 	}
 	gaps[4] = span{cur, m.End}
 	m.HoleLo, m.HoleHi = widest(gaps[:])
+	if lead.len() > 0 {
+		m.HoleLo, m.HoleHi = lead.lo, lead.hi
+	}
 	return m.trim()
 }
 

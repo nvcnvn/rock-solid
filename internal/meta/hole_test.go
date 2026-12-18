@@ -99,6 +99,38 @@ func TestAMergedTruncateEntryPunchesNoChunkOfTheFilesHole(t *testing.T) {
 	}
 }
 
+// A file written at chunks 5, 2 and 1 has the hole [0, 1); a truncate into chunk 1 puts an entry
+// the purger runs up to chunk 5 and records as progress. A truncate into chunk 0, the hole, while
+// that entry is pending merges the two: chunks 2 to 4 lie between them, a wider gap than the hole.
+// The merged entry punches no chunk of the file's hole, since a punch from the size's byte in a
+// chunk that holds nothing writes a block there that the unlink's entry later steps over.
+func TestAMergedEntryPastAProgressedOnePunchesNoChunkOfTheFilesHole(t *testing.T) {
+	a := Attr{Mode: ModeFile | 0o644, Nlink: 1, Size: 6 * core.ChunkSize}
+	for _, c := range []uint64{5, 2, 1} {
+		a.Raise(c, c, 1)
+	}
+	b := a
+	b.Size = core.ChunkSize + core.ChunkSize/512
+	f := FS{Volume: 1}
+	if err := f.Truncate(5, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	pending := putPurge(t, &f, 5).From(4)
+	b.cut(Chunks(b.Size))
+	c := b
+	c.Size = core.ChunkSize / 4
+	if err := f.Truncate(5, &b, &c, &pending); err != nil {
+		t.Fatal(err)
+	}
+	c.cut(Chunks(c.Size))
+	m := putPurge(t, &f, 5)
+	for k := range m.Count() {
+		if ch := m.Chunk(k); ch >= c.HoleLo && ch < c.HoleHi {
+			t.Errorf("the file %+v, its pending entry %+v: the merged entry %+v punches chunk %d of its hole", c, pending, m, ch)
+		}
+	}
+}
+
 // putPurge is the entry f's Txn puts for inode ino of volume 1.
 func putPurge(t *testing.T, f *FS, ino uint64) Purge {
 	k := purgeKey(nil, 1, ino)
