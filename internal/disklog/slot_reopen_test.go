@@ -22,7 +22,7 @@ func (h *harness) reopenSlotSegment() {
 // cut of a later round that opens the segment for records lands that round's record at block 1 and
 // not its segment header. Nothing acknowledged is missing, so the log opens, again and again.
 func TestARoundInFlightOverALostSlotWritesDataIsNotCorruption(t *testing.T) {
-	h := openOverSlotData(t)
+	h := openOverSlotData(t, chunkData(2, 1))
 	h.crashLanding(h.geo.LBA(2, 1), h.geo.LBA(2, 2))
 	for range 2 {
 		if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != 1 {

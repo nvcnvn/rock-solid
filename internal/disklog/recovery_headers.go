@@ -64,7 +64,7 @@ func (r *Recovery) classify(s uint32, img []byte) {
 		*info = segInfo{state: segFree}
 		r.checkFirst(s, img[core.BlockSize:])
 	default:
-		*info = segInfo{state: segSuspect, foreign: !r.cfg.NoSlots && !wasHeader(img, r.sb.LogID)}
+		*info = segInfo{state: segSuspect, foreign: !r.cfg.NoSlots && !wasHeader(img, r.sb.LogID, s)}
 		r.checkFirst(s, img[core.BlockSize:])
 	}
 }
