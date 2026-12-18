@@ -380,3 +380,45 @@ func TestACloseInsideTheSizeStoresTheMtimeStatShowed(t *testing.T) {
 		t.Fatalf("the close stored mtime %d, below the %d stat showed before it", a.Mtime, shown)
 	}
 }
+
+// A write past the allocation commits its raise while another node commits its writes inside the
+// file once every three of the writing node's round trips to the MetaStore:
+//   - a process writes 100 bytes to f and fsyncs them, so chunk 0 is allocated;
+//   - it writes past the allocation, which takes a raise of alloc_end;
+//   - round by round its reads and Txns are answered, and before every third round another node
+//     writes inside f and fsyncs, which moves f's mtime and fails a raise built on the times before.
+//
+// Issue #267: seed 8328386124 of the truncate run kept a write in its raise for over 100 ms while
+// another node's fsyncs failed each try, every retry reading the purge entry again after it read
+// the attributes, so its raise went two round trips after the attributes it compared.
+func TestARaiseCommitsWhileAnotherNodeCommitsItsWritesEveryThirdRound(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.held = true
+	u := h.write(ino, fh, 3*core.ChunkSize, []byte("past"))
+	for round := 0; !h.replied(u); round++ {
+		if round == 20 {
+			t.Fatalf("the write past the allocation is still unanswered after %d rounds", round)
+		}
+		rds, ss, cs := h.reads, h.sent, h.chunks
+		h.reads, h.sent, h.chunks = nil, nil, nil
+		if round%3 == 0 {
+			b.ok(b.write(ino, bfh, 0, []byte("b")))
+			b.ok(b.sync(fuseproto.OpFsync, ino, bfh))
+		}
+		for _, rd := range rds {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		for _, c := range cs {
+			h.answerChunk(c)
+		}
+		h.serve()
+	}
+}
