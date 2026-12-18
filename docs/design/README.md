@@ -24,6 +24,7 @@ The files in reading order, each with its sections:
 - [Down is not gone](down-members.md)
 - [Wire messages](wire-messages.md)
 - [On-disk format](on-disk-format.md)
+  - [Disk recovery](disk-recovery.md)
 - [The LSM tree](lsm-tree.md)
 - [Log space and cleaning](log-cleaning.md)
   - Why one log
