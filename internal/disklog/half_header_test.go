@@ -2,7 +2,9 @@ package disklog_test
 
 import (
 	"encoding/binary"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -83,9 +85,9 @@ func TestAHalfLandedHeaderIsNotCompletedByALaterRound(t *testing.T) {
 	}
 }
 
-// Half a header lies in a lane's open segment, and the disk takes no write: the log opens all the same, with
-// nothing erased, and the lane's next round leaves the half alone.
-func TestAHalfLandedHeaderOnADiskThatTakesNoWriteOpens(t *testing.T) {
+// Half a header lies in a lane's open segment, and the disk takes no write: recovery fails, as it must erase the half.
+// Once the disk takes writes, the log opens with the half erased, and the lane's next round goes on where it lay.
+func TestAHalfLandedHeaderIsErased(t *testing.T) {
 	h := slotHarness(t, 4096, 8, testConfig(0))
 	data := chunkData(2, 1)
 	h.submit(disklog.Hot, h.whole(2, 1, data))
@@ -93,47 +95,35 @@ func TestAHalfLandedHeaderOnADiskThatTakesNoWriteOpens(t *testing.T) {
 	half := h.cutRound(h.whole(3, 1, data), func(block core.LBA, sector int) bool { return block == 0 && sector == 0 })
 	refuses := true
 	h.disk.Inject(sim.Fault{Effect: sim.FailIO, When: func(op sim.DiskOp, _ *core.Rand) bool { return refuses && op.Kind == core.ActDiskWrite }})
-	if res := h.reopen(); res.durable != 1 || res.erased != 0 {
-		t.Fatalf("opened at LSN %d, %d erased; want LSN 1 and none", res.durable, res.erased)
+	if res := h.recover(disklog.ModeOpen); res.err == nil {
+		t.Fatalf("opened at LSN %d on a disk that takes no write; want an error", res.durable)
 	}
 	refuses = false
+	if res := h.reopen(); res.durable != 1 || !isZeroBlock(h.read(half, 1)) {
+		t.Fatalf("opened at LSN %d; want LSN 1 and the half erased", res.durable)
+	}
 	h.submit(disklog.Hot, h.whole(4, 1, data))
 	h.run()
-	if ds := h.eventsOf(disklog.Durable); len(ds) != 1 || ds[0].LBA == half {
-		t.Fatalf("durable events %+v; want one round, not at block %d, where the half lies", ds, half)
+	if ds := h.eventsOf(disklog.Durable); len(ds) != 1 || ds[0].LBA != half {
+		t.Fatalf("durable events %+v; want one round, at block %d, where the half lay", ds, half)
 	}
 }
 
-// Half a header ends the hot lane's segment when no segment is free but the reserve's: the lane's next round waits
-// for one as on any full disk, the cleaner's lane still copies, and the round finishes once one is free again.
-func TestAHalfLandedHeaderOnAFullDiskWaitsForRoom(t *testing.T) {
+// Half a header ends the hot lane's segment when no segment is free but the reserve's: recovery erases it, and the
+// lane's next round goes on in that segment without waiting for room.
+func TestAHalfLandedHeaderOnAFullDiskCostsNoRoom(t *testing.T) {
 	cfg := testConfig(0)
 	cfg.NoReserve, cfg.Reserve = false, 2
 	h := slotHarness(t, 512, 8, cfg)
-	h.victim = true
 	for i := 0; disklog.FreeSegments(h.log) > 2; i++ {
 		h.put(disklog.Hot, h.write(uint32(i), 120, uint64(i)))
 	}
-	src := h.eventsOf(disklog.Durable)[0]
 	half := h.cutRound(h.write(50, 120, 50), func(block core.LBA, sector int) bool { return block == 0 && sector == 0 })
 	h.reopen()
-	acked := h.log.DurableLSN()
 	held := h.submit(disklog.Hot, h.write(51, 120, 51))
-	if !h.log.Stalled() || len(h.eventsOf(disklog.Failed)) != 0 {
-		t.Fatalf("stalled %v, events %+v; want the write held for room, as the lane left its segment", h.log.Stalled(), h.events)
-	}
-	c := h.submitCopy(h.copyItem(0, 1, src.LBA+core.LBA(src.HeaderBlocks), acked+1))
 	h.run()
-	if ev := h.durableOf(c); ev.LSN != acked+1 {
-		t.Fatalf("the cleaner's copy is durable at LSN %d, want %d", ev.LSN, acked+1)
-	}
-	disklog.FreeSegment(h.log, 1, true)
-	disklog.FreeSegment(h.log, 2, true)
-	disklog.StartRounds(h.log, &h.ctx, &h.out)
-	h.absorb()
-	h.run()
-	if ev := h.durableOf(held); ev.LBA == half || ev.LBA == 0 {
-		t.Fatalf("the held write is durable at block %d; the half lies at %d", ev.LBA, half)
+	if ev := h.durableOf(held); h.log.Stalled() || ev.LBA != half {
+		t.Fatalf("stalled %v, the write durable at block %d; want it at %d, where the half lay", h.log.Stalled(), ev.LBA, half)
 	}
 }
 
@@ -177,7 +167,7 @@ func TestAHalfLandedHeaderBehindAGapIsNotCompleted(t *testing.T) {
 		}
 	}
 	h.disk.CrashSectors(func(_ int, lba core.LBA, s int) bool { return lba == half && s == 0 })
-	if res := h.reopen(); res.durable != 1 || isZeroBlock(h.read(half, 1)) || !isZeroBlock(h.read(half-2, 1)) {
+	if res := h.reopen(); res.durable != 1 || !isZeroBlock(h.read(half, 1)) || !isZeroBlock(h.read(half-2, 1)) {
 		t.Fatalf("opened at LSN %d, half at %d", res.durable, half)
 	}
 	h.put(disklog.Hot, h.whole(3, 1, data))
@@ -189,5 +179,19 @@ func TestAHalfLandedHeaderBehindAGapIsNotCompleted(t *testing.T) {
 	at := h.cutRound(h.whole(4, 1, data), func(b core.LBA, s int) bool { return b != 0 || s != 0 })
 	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked {
 		t.Fatalf("the half at %d, the last round at %d: recovered to LSN %d, %v; want LSN %d", half, at, res.durable, res.err, acked)
+	}
+}
+
+// A start that must erase half a header past the end, on a disk that takes no write, fails saying what it wrote and
+// where, not a bare I/O error.
+func TestAStartThatCannotEraseSaysWhere(t *testing.T) {
+	h := slotHarness(t, 4096, 8, testConfig(0))
+	data := chunkData(2, 1)
+	h.submit(disklog.Hot, h.whole(2, 1, data))
+	h.run()
+	half := h.cutRound(h.whole(3, 1, data), func(block core.LBA, sector int) bool { return block == 0 && sector == 0 })
+	h.disk.Inject(sim.Fault{Effect: sim.FailIO, When: func(op sim.DiskOp, _ *core.Rand) bool { return op.Kind == core.ActDiskWrite }})
+	if res := h.recover(disklog.ModeOpen); res.err == nil || !strings.Contains(res.err.Error(), fmt.Sprint(half)) {
+		t.Fatalf("a start that cannot erase the half at block %d failed with %v; want an error naming the block", half, res.err)
 	}
 }

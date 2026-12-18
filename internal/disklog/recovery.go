@@ -159,6 +159,7 @@ type pendingIO struct {
 	io   core.IOID
 	kind ioKind
 	slot int
+	lba  core.LBA
 }
 
 type seekState uint8
@@ -234,7 +235,7 @@ type Recovery struct {
 	maxDurable  uint64
 	maxSeq      uint64
 	found       []foundHeader
-	halves      []core.LBA
+	halves      []foundHeader
 	headerless  []uint64
 	baseLSN     uint64
 	replayFrom  uint64
@@ -329,7 +330,7 @@ func (r *Recovery) Quarantined() []uint32 { return r.quarantined }
 func (r *Recovery) issue(kind ioKind, slot int, a core.Action, out *Output) {
 	a.IO = r.nextIO
 	r.nextIO++
-	r.pending = append(r.pending, pendingIO{io: a.IO, kind: kind, slot: slot})
+	r.pending = append(r.pending, pendingIO{io: a.IO, kind: kind, slot: slot, lba: a.LBA})
 	out.Actions = append(out.Actions, a)
 }
 
@@ -395,7 +396,7 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		return
 	}
 	if ev.Err != core.DiskOK {
-		r.fail(ctx, r.failedRead(p, ev.Err), out)
+		r.fail(ctx, r.failedIO(p, ev.Err), out)
 		return
 	}
 	switch p.kind {
@@ -486,7 +487,7 @@ func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, a
 			if err == nil {
 				return b, h, seekFound
 			}
-			r.halves = append(r.halves, r.sb.LBA(seg, b))
+			r.halves = append(r.halves, foundHeader{segment: seg, block: b})
 		}
 		pos = end
 	}
@@ -995,7 +996,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		}
 		if err != nil {
 			r.holes = append(r.holes, hole{lane: s, seg: seg, lo: st.lastLSN + 1, hi: openHole, rot: rot})
-			r.halves = append(r.halves, r.sb.LBA(seg, pos))
+			r.halves = append(r.halves, foundHeader{segment: seg, block: pos})
 			st.searching, st.pos = true, pos+1
 			continue
 		}

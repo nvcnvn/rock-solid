@@ -164,3 +164,25 @@ func TestRoundsBehindAHeaderlessMarkAreCorruption(t *testing.T) {
 		t.Fatalf("opened at LSN %d of %d acknowledged at commit_depth 1, reporting LSN %d dropped under no header", res.durable, acked, res.headerless)
 	}
 }
+
+// The header of round 2, behind the replay floor of a named manifest with round 3 after it in its lane, reads wrong
+// at one start. That start erases no header a lane appends behind: at the next, round 2 reads whole.
+func TestAMisreadHeaderALaterRoundOfItsLaneFollowsIsNotErased(t *testing.T) {
+	h := slotHarness(t, 4096, 8, testConfig(128))
+	h.put(disklog.Hot, h.write(1, 1, 1))
+	h.put(disklog.Hot, h.write(2, 4, 2))
+	ds := h.eventsOf(disklog.Durable)
+	rec := ds[len(ds)-1]
+	h.put(disklog.Hot, h.write(3, 1, 3))
+	h.checkpointRuns(nil, 0)
+	for i := 0; h.named() != h.log.Manifest(); i++ {
+		h.put(disklog.Cold, h.write(uint32(10+i), 120, uint64(900+i)))
+	}
+	h.disk.Flush()
+	h.disk.FlipBit(rec.LBA, 60, 1)
+	if res := h.recover(disklog.ModeOpen); res.err != nil {
+		t.Fatalf("a start misreading the header of LSN %d behind the replay floor failed: %v", rec.LSN, res.err)
+	}
+	h.disk.FlipBit(rec.LBA, 60, 1)
+	h.record(rec)
+}
