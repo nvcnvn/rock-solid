@@ -134,8 +134,8 @@ type FailedDevice struct {
 	Device uint64
 }
 
-// nodeState is what the leader last heard from a node and when, and the resend round it last sent
-// the node the whole table in.
+// nodeState is what the leader last heard from a node and when, the resend round it last sent
+// the node the whole table in, and the table epoch its last heartbeat was behind at, if it was.
 type nodeState struct {
 	id       uint32
 	heard    core.Tick
@@ -143,6 +143,7 @@ type nodeState struct {
 	meta     bool
 	only     bool
 	sent     uint64
+	behind   uint64
 	sessV    uint64
 	unacked  []chunkstore.DeletingVolume
 	swept    []SweptVolume
@@ -153,8 +154,11 @@ type nodeState struct {
 }
 
 // Heartbeat takes a node's report at now: a node whose release is below the format level counts
-// as silent, and a disk it opened joins the record. A behind node whose table the leader has not
-// resent since a failover or an error answer is added to out.Tables. A log the record refuses,
+// as silent, and a disk it opened joins the record. A behind node is added to out.Tables when the
+// leader has not resent its table since a failover or an error answer, or when its previous
+// heartbeat was behind at the same epoch and was not answered with the table, so a lost table
+// is resent every other heartbeat rather than waiting for the next failover; a heartbeat that
+// crossed the commit's delta sends nothing. A log the record refuses,
 // such as a cloned drive's or a replaced one's, or one of two disks reported on one device, is
 // the error, and its device is listed failed with those the node reports.
 func (c *Control) Heartbeat(now core.Tick, nr *NodeReport, out *ControlOutput) error {
@@ -184,9 +188,14 @@ func (c *Control) Heartbeat(now core.Tick, nr *NodeReport, out *ControlOutput) e
 	if nr.Release < c.format {
 		return nil
 	}
-	if nr.Epoch < c.table.Epoch && n.sent < c.round {
-		n.sent = c.round
+	switch {
+	case nr.Epoch >= c.table.Epoch:
+		n.behind = 0
+	case n.sent < c.round || n.behind == c.table.Epoch:
+		n.sent, n.behind = c.round, 0
 		out.Tables = append(out.Tables, nr.Node)
+	default:
+		n.behind = c.table.Epoch
 	}
 	var errs []error
 	refuse := func(device uint64, err error) {

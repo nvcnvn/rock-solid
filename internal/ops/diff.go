@@ -299,7 +299,7 @@ func (d *differ) tables() {
 		if f.Map.Epoch < k.Table.Epoch {
 			d.add(row{Row: Row{Kind: "old-table", Class: Settling, Node: f.Node.ID, Subject: n, Epoch: f.Map.Epoch,
 				Text:    fmt.Sprintf("%s holds table %d; the cluster map is at table %d", n, f.Map.Epoch, k.Table.Epoch),
-				Meaning: "it places I/O by the older table until the leader's next delta reaches it, and members it hosts serve the older interval",
+				Meaning: "it places I/O by the older table until a later delta reaches it or, by its second heartbeat behind, the leader sends it the whole table, and members it hosts serve the older interval",
 				Action:  fmt.Sprintf("check that %s reaches %s: %s", n, d.leaderName(), explainNode(f.Node.ID))}, age: -1, settle: 2 * heartbeat, leader: true})
 		}
 		if f.Map.Sessions < k.Sessions.Version {
