@@ -53,6 +53,7 @@ type lostOn struct {
 type rotRegion struct {
 	node        int
 	first, last core.LBA
+	effect      sim.FaultEffect
 }
 
 // scrubPeriod is the scrub_period the run's stores take: none without rot.
@@ -135,14 +136,14 @@ func (rr *rotRun) inject() {
 	first, last := badRegion(rr.rng, e)
 	c.s.Node(uint32(n)).Disk(0).StickyBad(first, last, effect)
 	c.tape.Record(ch.Hash(), 0, n, "disk %d's block %d of %v at %s goes bad, LBAs %d to %d: %v", c.ids[n], b, ch, ver(e.Version), first, last, effect)
-	rr.regions = append(rr.regions, rotRegion{n, first, last})
+	rr.regions = append(rr.regions, rotRegion{n, first, last, effect})
 	if rr.rng.Chance(1, 8) {
 		for _, o := range rr.serving() {
 			if e, ok := c.reps[o].Store().Index().Lookup(testPool, ch, uint16(b)); o != n && ok && e.LBA != 0 {
 				at := e.BlockLBA(uint16(b))
 				c.s.Node(uint32(o)).Disk(0).StickyBad(at, at, effect)
 				c.tape.Record(ch.Hash(), 0, o, "disk %d's block %d of %v at %s goes bad too, LBA %d: %v", c.ids[o], b, ch, ver(e.Version), at, effect)
-				rr.regions = append(rr.regions, rotRegion{o, at, at})
+				rr.regions = append(rr.regions, rotRegion{o, at, at, effect})
 			}
 		}
 	}
@@ -170,14 +171,21 @@ func (rr *rotRun) replaceFailed() {
 }
 
 // failsByDesign reports whether err is node n's recovery failing on a block within one of the
-// run's bad regions that may hide a record durable before the block went bad: one outside any
-// record, or block 1 of a segment whose block 0 failed too and that nothing shows holds no record
+// run's bad regions: a superblock copy place (copyPlaceUnread), or one that may hide a record durable before the block
+// went bad: one outside any record, or block 1 of a segment whose block 0 failed too and that nothing shows holds no record
 // replay needs, such as a slot segment no slot of which the index maps. A block outside any
 // record while a segment's blocks 0 and 1 are both still bad is not: recovery judges that segment
 // by the head blocks' rule.
 func (rr *rotRun) failsByDesign(n int, err error) bool {
 	var u *disklog.UnreadError
-	if !errors.As(err, &u) || !rr.inRegion(n, u.LBA) {
+	var derr core.DiskError
+	disk := rr.r.c.s.Node(uint32(n)).Disk(0)
+	if !errors.As(err, &u) {
+		return errors.As(err, &derr) && copyPlaceUnread(disk.Read(0, 1), rr.geometry(rr.r.c.t).DiskBlocks(), func(lba core.LBA) bool {
+			return rr.failsReads(n, lba)
+		})
+	}
+	if !rr.inRegion(n, u.LBA) {
 		return false
 	}
 	if u.Rule == disklog.RuleHeadBlocks {
@@ -187,7 +195,6 @@ func (rr *rotRun) failsByDesign(n int, err error) bool {
 		return false
 	}
 	seg := core.LBA(rr.geometry(rr.r.c.t).SegmentBlocks)
-	disk := rr.r.c.s.Node(uint32(n)).Disk(0)
 	for _, g := range rr.regions {
 		for lba := g.first; g.node == n && lba <= g.last; lba++ {
 			if lba%seg == 0 && disk.StickyBadLeft(lba, lba+1) == 2 {
@@ -196,6 +203,34 @@ func (rr *rotRun) failsByDesign(n int, err error) bool {
 		}
 	}
 	return true
+}
+
+// copyPlaceUnread reports whether recovery fails with a bare read error by design on a disk whose block 0, b0, holds
+// no superblock: a place the superblock copy search reads, the last block of each power of two from MinSegmentBlocks
+// blocks to MaxSegmentBytes within diskBlocks, is bad, so the disk can be neither repaired from a copy nor read as
+// blank ("Superblock repair" in docs/design/log-cleaning.md), as after a format a crash cut short on a disk with a
+// bad block in a later segment.
+func copyPlaceUnread(b0 []byte, diskBlocks uint64, bad func(core.LBA) bool) bool {
+	if _, err := disklog.DecodeSuperblock(b0); err == nil {
+		return false
+	}
+	for b := uint64(disklog.MinSegmentBlocks); b <= disklog.MaxSegmentBytes/core.BlockSize && b <= diskBlocks; b *= 2 {
+		if bad(core.LBA(b - 1)) {
+			return true
+		}
+	}
+	return false
+}
+
+// failsReads reports whether block lba of node n is still bad and fails reads: the last region over it, whose effect
+// the disk keeps, is FailIO, not DamageRead, which reads the block with one byte changed.
+func (rr *rotRun) failsReads(n int, lba core.LBA) bool {
+	for _, g := range slices.Backward(rr.regions) {
+		if g.node == n && g.first <= lba && lba <= g.last {
+			return g.effect == sim.FailIO && rr.r.c.s.Node(uint32(n)).Disk(0).StickyBadLeft(lba, lba) > 0
+		}
+	}
+	return false
 }
 
 // inRegion reports whether lba lies in one of node n's bad regions.
@@ -382,6 +417,62 @@ func (rr *rotRun) lostListed() error {
 func runRot(t *testing.T, seed uint64, slots bool) error {
 	_, err := runPrimaryRunOn(t, seed, nil, false, 2, false, false, true, &rotRun{rng: core.NewRand(seed ^ 0x707), slots: slots})
 	return err
+}
+
+// TestACopyPlaceUnreadAfterACrashedFormatFailsByDesign: seed 216849400803 (#266) formats disk 3's node again, as disk
+// 5, and a crash cuts the format short of its superblock; block 63 of segment 1, LBA 127, went bad under the old log,
+// and the copy search reads it, so recovery fails with the bare read error; not with a superblock in block 0, nor with
+// no copy place bad.
+func TestACopyPlaceUnreadAfterACrashedFormatFailsByDesign(t *testing.T) {
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blank := make([]byte, core.BlockSize)
+	at127 := func(lba core.LBA) bool { return lba == 127 }
+	if !copyPlaceUnread(blank, geo.DiskBlocks(), at127) {
+		t.Error("a blank block 0 and a bad copy place do not fail by design")
+	}
+	if copyPlaceUnread(blank, geo.DiskBlocks(), func(core.LBA) bool { return false }) {
+		t.Error("failed by design with no copy place bad")
+	}
+	if copyPlaceUnread(blank, geo.DiskBlocks(), func(lba core.LBA) bool { return lba == 128 }) {
+		t.Error("failed by design on a bad block the copy search does not read")
+	}
+	sb, err := disklog.AppendSuperblock(nil, disklog.Superblock{LogID: 5, Geometry: geo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if copyPlaceUnread(sb, geo.DiskBlocks(), at127) {
+		t.Error("failed by design with a superblock in block 0")
+	}
+}
+
+// TestADamagedCopyPlaceIsNotUnread: a copy place whose sticky region damages reads (DamageRead) reads with one byte
+// changed and no error, so the copy search reads it and recovery cannot fail bare because of it; a bare read error on
+// a blank disk whose only bad copy place is damaged is not by design. Nor when a later region over the same block
+// damages it where an earlier one failed it, as the disk keeps the later effect; it is when the place fails reads.
+func TestADamagedCopyPlaceIsNotUnread(t *testing.T) {
+	s := sim.New(1, sim.DefaultSettings())
+	geo := (*rotRun)(nil).geometry(t)
+	s.AddNode(sim.DefaultClock, []sim.DiskSpec{{Blocks: geo.DiskBlocks(), Settings: sim.DefaultDiskSettings()}}, func(*sim.Node) {})
+	rr := &rotRun{r: &primaryRun{c: &rcluster{t: t, s: s}}}
+	bad := func(effect sim.FaultEffect) {
+		s.Node(0).Disk(0).StickyBad(127, 127, effect)
+		rr.regions = append(rr.regions, rotRegion{0, 127, 127, effect})
+	}
+	bad(sim.DamageRead)
+	if rr.failsByDesign(0, core.DiskIO) {
+		t.Error("excused a bare read error on a blank disk whose only bad copy place damages reads")
+	}
+	bad(sim.FailIO)
+	if !rr.failsByDesign(0, core.DiskIO) {
+		t.Error("a bare read error on a blank disk whose copy place fails reads is not excused")
+	}
+	bad(sim.DamageRead)
+	if rr.failsByDesign(0, core.DiskIO) {
+		t.Error("excused a bare read error on a copy place a later region damages instead of failing")
+	}
 }
 
 // Sticky bad regions, failing reads or damaging them, land on live blocks of random disks at
