@@ -457,8 +457,8 @@ var firstLease = cfg.RateGap*100/96 + 2*2_000 + 3*10_000
 // heartbeats; in three seeds of four, requests and heartbeats lost for up to 8 s at a time, at
 // times from just after a grant, the grantor's VM stopped, the grantor rebooted, its raw rate
 // rising 0.4%, the holder suspended with CLOCK_BOOTTIME up to 1 s short and no Resumed after a
-// suspend under core.ResumeThreshold (unless the holder keeps no Resume for one and a plant joins
-// it), and the holder's VM stopped in place for over a heartbeat while its grant has two
+// suspend under core.ResumeThreshold, at most one a lease (unless the holder keeps no Resume for one
+// and a plant joins it; the design leaves out two such suspends of a cut-off holder within one lease), and the holder's VM stopped in place for over a heartbeat while its grant has two
 // heartbeats to run, nothing lost
 // from then until a lease after it ends (the design leaves out a stop no queued grantor message
 // shows, and lost heartbeats after one); the fourth delivers the grantor's messages in the order
@@ -500,7 +500,7 @@ func runPair(seed uint64, pl plants, c Config) error {
 	var msgs []pairMsg
 	covered, gStopped, hStopped, hHidden, raised := false, false, false, false, false
 	hide := c.Resume != 0 || pl == plants{}
-	var keepUntil, firstAsk core.Tick
+	var keepUntil, firstAsk, hideAfter core.Tick
 	leased := false
 	lost := func() bool { return !quiet && real >= keepUntil && (real < cutUntil || rng.Chance(1, 20)) }
 	for real < 60_000_000 {
@@ -531,7 +531,10 @@ func runPair(seed uint64, pl plants, c Config) error {
 			case rng.Chance(1, 20_000):
 				p := core.Tick(100_000 + rng.Below(6_000_000))
 				short := core.Tick(rng.Below(1_000_000))
-				hHidden = p < core.ResumeThreshold && hide
+				hHidden = p < core.ResumeThreshold && hide && real >= hideAfter
+				if hHidden {
+					hideAfter = real + p + c.Lease
+				}
 				if !hHidden {
 					short = min(short, sub(p, core.ResumeThreshold))
 				}
