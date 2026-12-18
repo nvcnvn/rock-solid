@@ -156,14 +156,15 @@ func (r *Recovery) fillHoles(g, lsn uint64) bool {
 	return true
 }
 
-// wasHeader reports whether a first block that does not decode was a segment header of log logID:
-// rot left its magic, its log ID or the zeros behind its fields. Any other holds what was there
-// before a header, such as the chunk data of a slot, whose segment reads free only once its TRIM's
-// zeros are flushed. A header a power cut drops leaves it so under a round in flight's record, which
-// is then no sign of damage.
-func wasHeader(b []byte, logID uint64) bool {
-	return string(b[:len(segmentMagic)]) == segmentMagic || binary.LittleEndian.Uint64(b[sgLogID:]) == logID ||
-		isZero(b[segmentHeaderSize:core.BlockSize])
+// wasHeader reports whether a first block that does not decode was the header of segment index of log logID:
+// rot left its log ID, or its index with its magic or the zeros behind its fields, as one or two damaged bits
+// leave. Any other holds what was there before a header, such as the chunk data of a slot, whose segment reads
+// free only once its TRIM's zeros are flushed, and which may start with the magic or hold only zeros past a
+// short preamble. A header a power cut drops leaves it so under a round in flight's record, which is then no
+// sign of damage.
+func wasHeader(b []byte, logID uint64, index uint32) bool {
+	return binary.LittleEndian.Uint64(b[sgLogID:]) == logID || binary.LittleEndian.Uint32(b[sgIndex:]) == index &&
+		(string(b[:len(segmentMagic)]) == segmentMagic || isZero(b[segmentHeaderSize:core.BlockSize]))
 }
 
 // Erased is the number of record headers past the durable end that recovery erased.
