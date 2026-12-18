@@ -604,3 +604,124 @@ func TestTheMembershipCarriesFreshFillsAndTheGrants(t *testing.T) {
 		t.Fatal("a fill FillFresh old on CLOCK_MONOTONIC_RAW was passed on")
 	}
 }
+
+// G10b: a session cut off from the leader streams under its 64 MiB grant until its fence is
+// acknowledged, then leaves the table. The flushes it landed until then may postdate every fill the
+// leader holds, so its (1 + k) × 64 MiB stays in F until a fill FillCover later covers them, and the
+// others' grants keep 2 × Σ + F within available meanwhile.
+func TestASessionThatLeftTheTableCountsInFUntilAFillCoversIt(t *testing.T) {
+	r := availableOf(t, mib(1024), 3)
+	r.rounds(2, []uint64{mib(64), 0, 0}, make([]uint64, 3))
+	for r.tick(sec); !r.fenced(r.sess[0].id); r.tick(sec) {
+		r.beat(1, PoolBeat{})
+		r.beat(2, PoolBeat{})
+		r.fills()
+	}
+	for n, nr := range r.reports {
+		nr.Sessions = r.ctl.SessionTable().Version
+		r.reports[n] = nr
+	}
+	r.fills()
+	if slices.ContainsFunc(r.ctl.SessionTable().Sessions, func(e SessionEntry) bool { return e.ID == r.sess[0].id }) {
+		t.Fatal("the fenced session is still in the table once its fence is acknowledged")
+	}
+	others := func() uint64 {
+		var g1, g2 uint64
+		for range 3 {
+			for r.settle(r.inputs()) {
+			}
+			g1 = r.beat(1, PoolBeat{Ask: mib(256), Held: g1})
+			g2 = r.beat(2, PoolBeat{Ask: mib(256), Held: g2})
+		}
+		return g1 + g2
+	}
+	if g, f := others(), (1+ReuseBudget)*mib(64); 2*g+f > mib(1024) {
+		t.Fatalf("G10b: granted Σ %v MiB the moment the fenced session left, with %v MiB it may have landed past the fills: over the 1024 MiB available", inMiB([]uint64{g}), inMiB([]uint64{f}))
+	}
+	r.tick(FillCover)
+	r.fills()
+	if g := others(); g != mib(512) {
+		t.Fatalf("G10b: granted Σ %v MiB once a fill covers the left session's flushes, want 512", inMiB([]uint64{g}))
+	}
+}
+
+// G10b under a lost answer: the commit that removes the fenced session applies but its answer is
+// lost, so the Control reads the state again (load) and must count the session in F there too.
+func TestASessionThatLeftTheTableUnderALostAnswerCountsInF(t *testing.T) {
+	r := availableOf(t, mib(1024), 3)
+	r.rounds(2, []uint64{mib(64), 0, 0}, make([]uint64, 3))
+	for r.tick(sec); !r.fenced(r.sess[0].id); r.tick(sec) {
+		r.beat(1, PoolBeat{})
+		r.beat(2, PoolBeat{})
+		r.fills()
+	}
+	for n, nr := range r.reports {
+		nr.Sessions = r.ctl.SessionTable().Version
+		r.reports[n] = nr
+	}
+	r.lose = true
+	r.fills()
+	if r.lose {
+		t.Fatal("no commit answered after the fence was acknowledged")
+	}
+	if slices.ContainsFunc(r.ctl.SessionTable().Sessions, func(e SessionEntry) bool { return e.ID == r.sess[0].id }) {
+		t.Fatal("the fenced session is still in the table once its fence is acknowledged")
+	}
+	others := func() uint64 {
+		var g1, g2 uint64
+		for range 3 {
+			for r.settle(r.inputs()) {
+			}
+			g1 = r.beat(1, PoolBeat{Ask: mib(256), Held: g1})
+			g2 = r.beat(2, PoolBeat{Ask: mib(256), Held: g2})
+		}
+		return g1 + g2
+	}
+	if g, f := others(), (1+ReuseBudget)*mib(64); 2*g+f > mib(1024) {
+		t.Fatalf("G10b: granted Σ %v MiB the moment the fenced session left, with %v MiB it may have landed past the fills: over the 1024 MiB available", inMiB([]uint64{g}), inMiB([]uint64{f}))
+	}
+	r.tick(FillCover)
+	r.fills()
+	if g := others(); g != mib(512) {
+		t.Fatalf("G10b: granted Σ %v MiB once a fill covers the left session's flushes, want 512", inMiB([]uint64{g}))
+	}
+}
+
+// G10b across a failover: the leader that counted the left session in F loses its lease before a
+// fill covers it; its successor grants nothing until fills taken FillCover after its first step.
+func TestASessionThatLeftTheTableBeforeAFailoverCountsUntilFillsCoverIt(t *testing.T) {
+	r := availableOf(t, mib(1024), 3)
+	r.rounds(2, []uint64{mib(64), 0, 0}, make([]uint64, 3))
+	for r.tick(sec); !r.fenced(r.sess[0].id); r.tick(sec) {
+		r.beat(1, PoolBeat{})
+		r.beat(2, PoolBeat{})
+		r.fills()
+	}
+	for n, nr := range r.reports {
+		nr.Sessions = r.ctl.SessionTable().Version
+		r.reports[n] = nr
+	}
+	r.fills()
+	if slices.ContainsFunc(r.ctl.SessionTable().Sessions, func(e SessionEntry) bool { return e.ID == r.sess[0].id }) {
+		t.Fatal("the fenced session is still in the table once its fence is acknowledged")
+	}
+	r.failover()
+	others := func() uint64 {
+		var g1, g2 uint64
+		for range 3 {
+			for r.settle(r.inputs()) {
+			}
+			g1 = r.beat(1, PoolBeat{Ask: mib(256), Held: g1})
+			g2 = r.beat(2, PoolBeat{Ask: mib(256), Held: g2})
+		}
+		return g1 + g2
+	}
+	if g, f := others(), (1+ReuseBudget)*mib(64); 2*g+f > mib(1024) {
+		t.Fatalf("G10b: granted Σ %v MiB the moment the fenced session left, with %v MiB it may have landed past the fills: over the 1024 MiB available", inMiB([]uint64{g}), inMiB([]uint64{f}))
+	}
+	r.tick(FillCover)
+	r.fills()
+	if g := others(); g != mib(512) {
+		t.Fatalf("G10b: granted Σ %v MiB once a fill covers the left session's flushes, want 512", inMiB([]uint64{g}))
+	}
+}

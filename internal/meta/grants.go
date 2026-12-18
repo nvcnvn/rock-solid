@@ -303,6 +303,26 @@ func (pg *poolGrants) flush(at core.Tick, blocks uint64) {
 	pg.flushes = append(pg.flushes, flushAt{at, blocks})
 }
 
+// leaveTable counts in F, as of now, (1 + k) × what the leader counts each session leaving the table
+// for next at: until its fence was acknowledged a primary applied its granted flushes, which the
+// fills the leader holds may not include, and once gone it counts nowhere else.
+func (c *Control) leaveTable(next *SessionTable) {
+	for i := range c.sess.Sessions {
+		s := &c.sess.Sessions[i]
+		if _, in := slices.BinarySearchFunc(next.Sessions, s.ID, cmpSession); in {
+			continue
+		}
+		for j := range c.pgrants {
+			q := &c.pgrants[j]
+			var e *grantEntry
+			if k, ok := slices.BinarySearchFunc(c.grants, grantEntry{session: s.ID, pool: q.id}, cmpGrant); ok {
+				e = &c.grants[k]
+			}
+			q.flush(c.now, (1+ReuseBudget)*c.countOf(s, e))
+		}
+	}
+}
+
 // limit is the most pg's grants may total, in blocks: half its available figure before grants
 // and, so (1 + k) × Σ + F fits every disk's gap, its smallest gap over 1 + k, each less F.
 func (c *Control) limit(pg *poolGrants) uint64 {

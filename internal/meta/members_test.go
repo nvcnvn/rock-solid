@@ -39,7 +39,7 @@ func (r *ctlRun) settle(in *ControlInputs) bool {
 	if !r.propose(in) {
 		return false
 	}
-	if a := r.answer(); a.Err != nil || a.Result.FailedCheck >= 0 {
+	if a := r.answer(); !r.lost && (a.Err != nil || a.Result.FailedCheck >= 0) {
 		r.t.Fatalf("the commit answered %+v", a)
 	}
 	r.c.agree()

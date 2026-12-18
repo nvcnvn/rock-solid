@@ -624,6 +624,7 @@ func (c *Control) Answer(st *State, a *Answer, out *ControlOutput) error {
 	if p.next.diskV != c.diskV {
 		c.recordAt, c.recordLate = p.at, false
 	}
+	c.leaveTable(&p.next.sess)
 	c.ctlState, c.current, c.stale = p.next, c.current || p.session, true
 	c.exits = slices.DeleteFunc(c.exits, func(x diskExit) bool { return c.disks[x.id-1].Gone })
 	c.asks, c.acts, c.rcv = c.asks[p.asks:], c.acts[p.acts:], c.rcv[p.rc:]
@@ -815,6 +816,7 @@ func (c *Control) load(st *State) error {
 	if s.diskV != c.diskV {
 		c.recordAt, c.recordLate = c.now, false
 	}
+	c.leaveTable(&s.sess)
 	c.ctlState, c.stale = s, true
 	return nil
 }

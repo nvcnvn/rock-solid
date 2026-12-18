@@ -31,6 +31,8 @@ type ctlRun struct {
 	reports map[uint32]NodeReport
 	// classes is the class node n's disk reports, if n is in range.
 	classes []string
+	// lose answers each commit as lost, applied but unknown to the Control.
+	lose, lost bool
 }
 
 // newCtlRun starts the leader's machine with a metadata node each of 0 to 4 heard from and its
@@ -137,6 +139,9 @@ func (r *ctlRun) answer() Answer {
 	r.t.Helper()
 	r.c.heartbeat()
 	a := r.c.answer(r.l, r.token)
+	if r.lost = r.lose; r.lose {
+		a.Err, r.lose = errors.New("answer lost"), false
+	}
 	r.out.Reset()
 	if err := r.ctl.Answer(r.c.n[r.l].s.State(), &a, &r.out); err != nil {
 		r.t.Fatal(err)
