@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -314,5 +315,39 @@ func TestTheMountRefetchesAttributesReadBeforeItsLeaseRanAgainOnly(t *testing.T)
 				t.Fatalf("the GETATTR fetched again (size %d) while the lease never ran out", a.Size)
 			}
 		})
+	}
+}
+
+// A direct READ after the session lease ran again reads the size afresh, as the kernel's own
+// GETATTR would, rather than answer at a size the machine read before the lapse:
+// - a process writes "before" to f and fsyncs it, then writes "after", which the mount buffers;
+// - a successor adopts the mount, so the handle holds an untold loss and the next open is direct;
+// - a process opens f again, direct, and reads it: 6 bytes;
+// - another node writes 1024 bytes over f and fsyncs them;
+// - the lease runs out and runs again, then the direct handle reads f.
+// Issue #258: seed 7593196443 of the adoption run, writing back, read short of another node's
+// close after its node resumed from a suspend that outlasted the lease.
+func TestADirectReadAfterALapseSeesACloseBeforeIt(t *testing.T) {
+	h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("before")))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	h.ok(h.write(ino, fh, 6, []byte("after")))
+	h.successor(h.m.Handles(nil), nil)
+	o := h.open(ino)
+	if o.Flags&fuseproto.OpenDirectIO == 0 {
+		t.Fatalf("an open while fh holds an untold loss answered flags %#x, want direct I/O", o.Flags)
+	}
+	if got := h.read(ino, o.Fh, 0, 2048); len(got) != 6 {
+		t.Fatalf("the direct handle read %d bytes before the other node's write, want 6", len(got))
+	}
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	b.ok(b.write(ino, bfh, 0, bytes.Repeat([]byte{'b'}, 1024)))
+	b.ok(b.sync(fuseproto.OpFsync, ino, bfh))
+	h.m.Leased(&h.ctx, &h.out)
+	h.serve()
+	if got := h.read(ino, o.Fh, 0, 2048); len(got) != 1024 {
+		t.Errorf("the direct handle read %d bytes after the lease ran again, want the 1024 another node's fsync committed before the lapse", len(got))
 	}
 }
