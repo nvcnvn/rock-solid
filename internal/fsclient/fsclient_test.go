@@ -772,12 +772,13 @@ func TestARaisesRereadFromBeforeTheMachinesOwnUnlinkIsReadAgain(t *testing.T) {
 	h.answerTxn(h.sent[0])
 	h.sent = nil
 	h.serve()
-	if len(h.reads) != 1 {
-		t.Fatalf("the failed raise sent %d reads", len(h.reads))
+	if len(h.reads) != 2 {
+		t.Fatalf("the failed raise sent %d reads, want its attributes' and its purge entry's", len(h.reads))
 	}
-	reread := h.reads[0]
+	reread, purge := h.reads[0], h.reads[1]
 	old := h.scanNow(reread)
 	h.reads = nil
+	h.answerRead(purge)
 	unlink := h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")})
 	for len(h.sent) == 0 {
 		rd := h.reads[0]

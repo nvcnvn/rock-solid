@@ -422,3 +422,54 @@ func TestARaiseCommitsWhileAnotherNodeCommitsItsWritesEveryThirdRound(t *testing
 		h.serve()
 	}
 }
+
+// A retried raise whose purge read answers before another node's truncate puts a purge entry, and
+// whose attribute read answers after it, does not commit while that purge is pending: the two
+// reads the retry sends together carry no order, so only the raise Txn's own check keeps it off.
+func TestARetriedRaiseDoesNotCommitOverAPurgeItsPairedReadsMissed(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	purgeKey, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	pending := func() bool {
+		return len(h.scanNow(Read{Start: purgeKey, End: append(bytes.Clone(purgeKey), 0), Limit: 1})) > 0
+	}
+	h.held = true
+	u := h.write(ino, fh, 3*core.ChunkSize, []byte("past"))
+	truncated := false
+	for round := 0; round < 20 && !h.replied(u); round++ {
+		rds, ss, cs := h.reads, h.sent, h.chunks
+		h.reads, h.sent, h.chunks = nil, nil, nil
+		var k meta.Key
+		if !truncated && len(rds) == 2 && meta.DecodeKey(rds[1].Start, &k) == nil && k.Tag == meta.SlotPurge {
+			h.answerRead(rds[1])
+			h.truncatedElsewhere(ino)
+			truncated = true
+			h.answerRead(rds[0])
+			rds = nil
+		}
+		for _, rd := range rds {
+			h.answerRead(rd)
+		}
+		if !truncated && len(ss) > 0 {
+			b.ok(b.write(ino, bfh, 0, []byte("b")))
+			b.ok(b.sync(fuseproto.OpFsync, ino, bfh))
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		for _, c := range cs {
+			h.answerChunk(c)
+		}
+		h.serve()
+		if truncated && pending() && h.attr(ino).AllocEnd > 1 {
+			t.Fatalf("round %d: the raise committed alloc_end %d while the truncate's purge is pending", round, h.attr(ino).AllocEnd)
+		}
+	}
+	if !truncated {
+		t.Fatal("no retried raise sent its attribute and purge reads together")
+	}
+}

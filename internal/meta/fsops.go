@@ -700,8 +700,8 @@ func (f *FS) SetAttr(inode uint64, old, b *Attr, pending *Purge) error {
 	return f.setAttr(inode, old, b, pending, b.Size < old.Size, false)
 }
 
-// Extend is SetAttr of a larger size that commits only while no purge of inode is pending, as
-// the purge would zero bytes the new size covers.
+// Extend is SetAttr of a larger size, or of a raise of alloc_end, that commits only while no
+// purge of inode is pending, as the purge would zero bytes the new size covers.
 func (f *FS) Extend(inode uint64, old, b *Attr) error {
 	return f.setAttr(inode, old, b, nil, false, true)
 }

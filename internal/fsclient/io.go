@@ -108,6 +108,17 @@ func (m *Machine) extend(o *op, ino uint64, a, b *meta.Attr) error {
 	return o.fs.SetAttr(ino, a, b, nil)
 }
 
+// raise builds o's Txn raising ino's alloc_end from a to b: one that commits only while no purge
+// is pending, so a raise that failed its check reads the purge entry beside the attributes it
+// reads again, rather than after them, and the next raise is built a round trip after them, not
+// two; SetAttr under extendOverPurge.
+func (m *Machine) raise(o *op, ino uint64, a, b *meta.Attr) error {
+	if m.plant.extendOverPurge {
+		return o.fs.SetAttr(ino, a, b, nil)
+	}
+	return o.fs.Extend(ino, a, b)
+}
+
 // errnoOf is a failed chunk write's errno: ENOSPC for space, EIO otherwise.
 func errnoOf(s chunkstore.Status) fuseproto.Errno {
 	if s == chunkstore.StatusNoSpace {
@@ -221,6 +232,9 @@ func (m *Machine) raised(o *op, out *Output) {
 		}
 	case 0:
 		m.fetch(o, ino, false, out)
+		if o.again {
+			m.purge(o, ino, false, out)
+		}
 		o.step = writeReread
 	case writeReread:
 		if m.older(o, ino) {
@@ -237,10 +251,11 @@ func (m *Machine) raised(o *op, out *Output) {
 		if !m.lock(o, n) || !m.flush(o, n, out) {
 			return
 		}
-		if (extends(o, n) || past(o, n)) && m.unpurged(n) {
+		retry := o.again && past(o, n)
+		if retry && !m.purged(o, n) || !retry && (extends(o, n) || past(o, n)) && m.unpurged(n) {
 			m.unlock(o, out)
 			o.step = writePurge
-			m.purge(o, ino, false, out)
+			m.purge(o, ino, retry, out)
 			return
 		}
 		if !past(o, n) {
@@ -254,7 +269,7 @@ func (m *Machine) raised(o *op, out *Output) {
 		b.Raise(o.req.Offset/core.ChunkSize, (o.req.Offset+uint64(o.req.Size)-1)/core.ChunkSize, inc)
 		b.Size = max(a.Size, n.written)
 		o.attr, o.step = b, writeRaise
-		m.build(o, o.fs.SetAttr(ino, &a, &b, nil), out)
+		m.build(o, m.raise(o, ino, &a, &b), out)
 	case writePurge:
 		if !m.purged(o, n) {
 			m.purge(o, ino, true, out)
