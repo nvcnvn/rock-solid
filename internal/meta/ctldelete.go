@@ -78,11 +78,11 @@ func (h *CtlHost) held(sets *voterSets) error {
 }
 
 // answerHeld answers a frame from a voter the applied state holds fenced or deleted, round 0, with
-// the applied voter sets, and reports whether it did.
+// the applied voter sets, and reports whether it did. Sets that do not decode answer with those
+// last read: the group never takes a voter out of fenced or deleted.
 func (h *CtlHost) answerHeld(ctx *core.Context, ev *core.Event, out *CtlHostOutput) bool {
-	sets, err := h.appliedVoters()
-	if err != nil || h.plant.restoredRuns || !slices.Contains(sets.fenced, ev.Peer.Node) && !slices.Contains(sets.deleted, ev.Peer.Node) {
-		h.fail(err, out)
+	sets, _ := h.appliedVoters()
+	if h.plant.restoredRuns || !slices.Contains(sets.fenced, ev.Peer.Node) && !slices.Contains(sets.deleted, ev.Peer.Node) {
 		return false
 	}
 	removed, _ := h.shard.Raft().Removed()
@@ -130,7 +130,6 @@ func (h *CtlHost) holdsAsked(ctx *core.Context, ev *core.Event, out *CtlHostOutp
 	removed, _ := h.shard.Raft().Removed()
 	a := voterAnswer{logged: !removed, round: round}
 	if a.voterSets, err = h.appliedVoters(); err != nil {
-		h.fail(err, out)
 		return
 	}
 	a.heard = h.recs.heardRecords(nil)
@@ -166,12 +165,7 @@ func (h *CtlHost) holdsAnswered(ctx *core.Context, ev *core.Event, out *CtlHostO
 // holds fenced, but itself and those held deleted, an answer of the round holds it too: it names
 // it heard or fenced (RecordedElsewhere in models/voters).
 func (h *CtlHost) deleteIfHeld(ctx *core.Context, out *CtlHostOutput) {
-	unheld, err := h.unheld(nil)
-	if err != nil {
-		h.fail(err, out)
-		return
-	}
-	if len(unheld) == 0 {
+	if unheld, err := h.unheld(nil); err == nil && len(unheld) == 0 {
 		h.deleteSelf(ctx, out)
 	}
 }
@@ -212,7 +206,7 @@ type VoterDeletion struct {
 }
 
 // Deletion fills d with the replica's deletion, reusing its slices; it fails only if the applied
-// voter sets do not decode, on which the host halts too.
+// voter sets do not decode.
 func (h *CtlHost) Deletion(d *VoterDeletion) error {
 	*d = VoterDeletion{Answered: d.Answered[:0], Unheld: d.Unheld[:0]}
 	if h.shard == nil {

@@ -254,24 +254,30 @@ func (h *CtlHost) VoterAddr(node uint32) (string, bool) {
 	if h.shard == nil {
 		return "", false
 	}
-	s, err := h.appliedVoters()
-	if i, ok := slices.BinarySearchFunc(s.addrs, node, cmpAddr); err == nil && ok {
+	s, _ := h.appliedVoters()
+	if i, ok := slices.BinarySearchFunc(s.addrs, node, cmpAddr); ok {
 		return s.addrs[i].addr, true
 	}
 	return "", false
 }
 
-// appliedVoters is the voter sets of the group's applied state, none if it holds no record; one
-// that does not decode, which only a bug writes, is an error, on which the host halts.
+// appliedVoters is the voter sets of the group's applied state, none if it holds no record. One that
+// does not decode, as a newer build's or a damaged one, is part of a control record the voter cannot
+// read: an error, with the sets as last read, on which the voter answers no deletion round.
 func (h *CtlHost) appliedVoters() (voterSets, error) {
 	k := voterSetsKey()
-	if err := h.shard.State().Scan(k, append(k, 0), 1, &h.scan); err != nil || len(h.scan.KVs) == 0 {
-		return voterSets{}, err
+	if err := h.shard.State().Scan(k, append(k, 0), 1, &h.scan); err != nil {
+		return h.voters, err
+	}
+	if len(h.scan.KVs) == 0 {
+		h.voters = voterSets{}
+		return h.voters, nil
 	}
 	s, err := decodeVoterSets(h.scan.KVs[0].Value)
 	if err != nil {
-		return voterSets{}, fmt.Errorf("meta: the applied ctl/voters: %w", err)
+		return h.voters, fmt.Errorf("meta: the applied ctl/voters: %w", err)
 	}
+	h.voters = s
 	return s, nil
 }
 

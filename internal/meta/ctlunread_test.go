@@ -1,11 +1,13 @@
 package meta
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
+	"go.etcd.io/raft/v3/raftpb"
 )
 
 // failoverBudget is the longest a control plane may go without a leader at work, ops.Failover.
@@ -323,4 +325,52 @@ func TestAVoterThatReadsTheRecordAgainAsItLeadsKeepsItsControl(t *testing.T) {
 	r.down[lead] = true
 	r.working(failoverBudget)
 	r.run(5_000_000)
+}
+
+// A ctl/voters entry that does not decode is part of a control record no voter can read: every voter
+// says so and still votes and stores, none stops, and once the entry is one they read again a voter
+// leads with a Control.
+func TestADamagedVoterSetsEntryStopsNoVoter(t *testing.T) {
+	r, l := unreadRun(t)
+	r.ask(l, 1, &Txn{Ops: []Op{Put(voterSetsKey(), []byte{0xff})}})
+	r.run(failoverBudget)
+	for i, h := range r.hs {
+		if h.Err() != nil || !h.unread || h.Control() != nil {
+			t.Fatalf("voter %d: stopped %v, says it cannot read %v, runs a Control %v", i+1, h.Err(), h.unread, h.Control() != nil)
+		}
+	}
+	r.ask(r.leader(), 2, &Txn{Ops: []Op{Put(voterSetsKey(), appendVoterSets(nil, &voterSets{}))}})
+	r.working(failoverBudget)
+}
+
+// A fenced voter's old log that comes back while every voter that holds the fence cannot decode
+// ctl/voters stops all the same (FencedStayDown): a peer answers its frames with the sets it read
+// last, which hold the fence.
+func TestAFencedVotersOldLogComesBackWhileTheVoterSetsEntryIsDamaged(t *testing.T) {
+	r := newHostGroupWith(t, 4, ctlLogConfig(), func(r *hostRun) {
+		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3}}
+		r.fresh[3], r.leasing, r.failing = true, true, true
+	})
+	l := r.controlled()
+	c := (l + 1) % 3
+	old := r.disks[c]
+	r.lose(c, 41)
+	r.ask0(c)
+	if !r.fenceCommits(l, voterNode(uint64(c)+1).Node) {
+		t.Fatal("the leader never committed a fence of the voter that lost its log")
+	}
+	r.run(2 * reportInterval)
+	r.ask(r.leader(), 7, &Txn{Ops: []Op{Put(voterSetsKey(), []byte{0xff})}})
+	r.run(2 * reportInterval)
+	r.disks[c], r.asks[c] = old, nil
+	r.restart(c)
+	r.run(3 * reportInterval)
+	for i, h := range r.hs {
+		if i != c && i < 3 && !h.unread {
+			t.Fatalf("voter %d reads the damaged sets entry", i+1)
+		}
+	}
+	if err := r.hs[c].Err(); !errors.Is(err, ErrVoterFenced) {
+		t.Fatalf("the fenced voter on its old log, the sets entry damaged: %v", err)
+	}
 }

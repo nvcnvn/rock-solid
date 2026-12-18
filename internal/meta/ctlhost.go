@@ -103,6 +103,8 @@ type CtlHost struct {
 	unread   bool
 	unreadAt uint64
 	unreads  []uint32
+	// voters is the applied voter sets as last read, which a ctl/voters entry that does not decode leaves.
+	voters voterSets
 	// term is the term ctl was read for, or the term whose read failed.
 	term  uint64
 	token uint64
@@ -499,10 +501,11 @@ func (h *CtlHost) reportOwn(ctx *core.Context, out *CtlHostOutput) {
 		return
 	}
 	sets, err := h.appliedVoters()
-	if err == nil {
-		err = h.held(&sets)
+	if err != nil && !h.unread {
+		h.cannotRead(ctx, err, out)
+		return
 	}
-	if err != nil {
+	if err := h.held(&sets); err != nil {
 		h.fail(err, out)
 		return
 	}

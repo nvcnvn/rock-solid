@@ -225,7 +225,6 @@ func (h *CtlHost) answerAsks(ctx *core.Context, out *CtlHostOutput) {
 	a.logged = true
 	var err error
 	if a.voterSets, err = h.appliedVoters(); err != nil {
-		h.fail(err, out)
 		return
 	}
 	var cs raftpb.ConfState
