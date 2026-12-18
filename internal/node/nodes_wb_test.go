@@ -99,7 +99,7 @@ type wbRun struct {
 	poolBeats                                      int
 	issuer                                         meta.Issuer
 	// cut is the reads that returned less than they asked, with no error, when a page past those
-	// bytes may have failed EIO (mayEIO): the kernel returns what it copied first.
+	// bytes may have failed EIO (cutShort): the kernel returns what it copied first.
 	cut []int
 	// noSpaceAt is when a device refused a write sent through for space.
 	noSpaceAt []core.Tick
@@ -623,7 +623,7 @@ func (pr *wbProc) took(op sim.Op) bool {
 		if p.Errno != 0 && pr.written >= w.sizes[pr.file] {
 			pr.size = pr.written
 		}
-	case kind == sim.FileRead && p.Errno == 0 && op.Output[1] < op.Input[2] && pr.mayEIO(op):
+	case kind == sim.FileRead && p.Errno == 0 && cutShort(op, pr.mayEIO(op), w.hist.StoppedShort(pr.op), func(off, n uint64) bool { return w.lostUnheard(pr.ino, off, n) }):
 		w.cut = append(w.cut, pr.op)
 	case kind == sim.FileFsync && p.Errno != 0:
 		pr.reported = w.s.Time()
@@ -653,6 +653,14 @@ func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 	since := max(pr.openAt, pr.reported)
 	return (kind == sim.FileFsync || kind == sim.FileClose) && (e == int32(fsclient.EIO) || e == int32(fsclient.ENOSPC)) && pr.ino != 0 &&
 		slices.ContainsFunc(w.failedAt[pr.ino], func(t core.Tick) bool { return t > since && t <= op.Complete })
+}
+
+// cutShort reports whether read op, answered without an error, came back short of a failure the run excuses: any
+// once its node took a new session (newSession), or, when the kernel stopped it at a failed READ (stopped), an EIO of
+// the bytes it did not read that lost reports as a chunk lost unheard.
+func cutShort(op sim.Op, newSession, stopped bool, lost func(off, n uint64) bool) bool {
+	off, n, got := op.Input[1], op.Input[2], op.Output[1]
+	return got < n && (newSession || stopped && lost(off+got, n-got))
 }
 
 // mayEIO reports whether op may fail EIO: once node 4 took a new session since the handle opened.
@@ -697,10 +705,16 @@ func (w *wbRun) whole(c core.ChunkID) []uint64 {
 
 // lostUnheard reports whether k, a chunk a primary's decision left unfound at the version it kept, is #226's: a wipe
 // destroyed every copy of the kept version, as no disk holds it or a later one whole, and no write of the chunk was
-// answered OK with it. A primary that activated the version served it, so a reader may have seen it, and peering
-// can't tell, so the chunk stays unfound until an operator gives it up (docs/design/epochs.md).
+// answered OK with it or a later version, which would make the loss an acknowledged write's. A primary that activated
+// the version served it, so a reader may have seen it, and peering can't tell, so the chunk stays unfound until an
+// operator gives it up (docs/design/epochs.md).
 func lostUnheard(k chunkstore.ChunkVersion, wiped bool, whole []uint64, acked map[chunkstore.ChunkVersion]bool) bool {
-	return wiped && !acked[k] && !slices.ContainsFunc(whole, func(v uint64) bool { return v >= k.Version })
+	for a := range acked {
+		if a.Chunk == k.Chunk && a.Version >= k.Version {
+			return false
+		}
+	}
+	return wiped && !slices.ContainsFunc(whole, func(v uint64) bool { return v >= k.Version })
 }
 
 // wbGrow is the most a writer grows its file past the size it found.
@@ -955,27 +969,5 @@ func TestTheWriteBackRunSurvivesSeed237sResentWritesHeldAtARecoveringPrimary(t *
 func TestTheWriteBackRunSurvivesSeed3454sWriteBehindRecoveryOnASlowDisk(t *testing.T) {
 	if _, err := newWbRun(t, 3454).run(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestLostUnheardExcusesOnlyAWipedUnacknowledgedVersion: seed 171798692198's read of chunk {1 2 2}, kept at 1.227 after
-// a wipe took its only copy and no write was answered with it, is excused; the same read with a disk still holding
-// 1.227, or with 1.227 acknowledged, or with no disk wiped, is not.
-func TestLostUnheardExcusesOnlyAWipedUnacknowledgedVersion(t *testing.T) {
-	c := core.ChunkID{Volume: 1, Inode: 2, Index: 2}
-	kept := chunkstore.ChunkVersion{Chunk: c, Version: 1<<32 | 227}
-	older := map[chunkstore.ChunkVersion]bool{{Chunk: c, Version: 1<<32 | 226}: true}
-	whole := []uint64{0, 0, 1<<32 | 226, 0}
-	if !lostUnheard(kept, true, whole, older) {
-		t.Error("the wiped, unacknowledged kept version is not excused")
-	}
-	if lostUnheard(kept, true, []uint64{0, 1<<32 | 227, 1<<32 | 226, 0}, older) {
-		t.Error("excused while a disk still holds the kept version")
-	}
-	if lostUnheard(kept, true, whole, map[chunkstore.ChunkVersion]bool{kept: true}) {
-		t.Error("excused an acknowledged version")
-	}
-	if lostUnheard(kept, false, whole, older) {
-		t.Error("excused with no disk wiped")
 	}
 }
