@@ -326,6 +326,7 @@ func (r *Recovery) passMark(st *laneScan, seg, pos uint32, h *RecordHeader) {
 	end := pos + uint32(h.Layout.Blocks())
 	r.unreadIn(seg, pos, end)
 	r.marks = append(r.marks, h.Record.LSN)
+	r.maxDurable, r.keptDurable = max(r.maxDurable, h.Record.Durable), max(r.keptDurable, h.Record.Durable)
 	if h.Record.LSN > r.replayFrom {
 		r.markSegs = append(r.markSegs, seg)
 	}
@@ -568,3 +569,31 @@ func (r *Recovery) slotSegment(s uint32) bool {
 
 // Replaying reports whether recovery loaded the manifest's index and replays the records after it.
 func (r *Recovery) Replaying() bool { return r.phase >= recReplay && r.phase <= recDone }
+
+func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, anySeq bool, ents []Entry, out *Output) (uint32, RecordHeader, seekState) {
+	for pos < r.sb.SegmentBlocks {
+		img, ok := r.need(ctx, w, seg, pos, 1, out)
+		if !ok {
+			return pos, RecordHeader{}, seekPending
+		}
+		end := r.win[w].start + r.win[w].n
+		for b := pos; b < end; b++ {
+			blk := img[(b-pos)*core.BlockSize:]
+			p, ok := r.candidate(blk, b, seq, anySeq)
+			if !ok {
+				continue
+			}
+			if b+min(p.headerBlocks, r.sb.SegmentBlocks-b) > end {
+				r.need(ctx, w, seg, b, p.headerBlocks, out)
+				return b, RecordHeader{}, seekPending
+			}
+			h, err := DecodeHeader(blk, Place{LogID: r.sb.LogID, Seq: p.seq, Offset: b}, r.sb.SegmentBlocks-b, ents[:0])
+			if err == nil {
+				return b, h, seekFound
+			}
+			r.halves = append(r.halves, foundHeader{segment: seg, block: b})
+		}
+		pos = end
+	}
+	return pos, RecordHeader{}, seekEnd
+}

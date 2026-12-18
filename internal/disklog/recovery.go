@@ -91,17 +91,6 @@ type followSeg struct {
 	seq     uint64
 }
 
-type foundHeader struct {
-	segment uint32
-	block   uint32
-	lsn     uint64
-	repeat  bool
-	// headerless is set for a record under no segment header of its own.
-	headerless, unread bool
-	// mark is the first block of the record's header marked, which recovery writes in place of erasing it.
-	mark []byte
-}
-
 type window struct {
 	buf   core.IOBuf
 	cap   uint32
@@ -233,6 +222,7 @@ type Recovery struct {
 	markSegs    []uint32
 	maxKnown    uint64
 	maxDurable  uint64
+	keptDurable uint64
 	maxSeq      uint64
 	found       []foundHeader
 	halves      []foundHeader
@@ -464,34 +454,6 @@ func (r *Recovery) need(ctx *core.Context, w int, seg, pos, n uint32, out *Outpu
 	*win = window{buf: win.buf, cap: win.cap, seg: seg, start: pos, n: count, busy: true}
 	r.issue(ioWindow, w, core.Action{Kind: core.ActDiskRead, LBA: r.sb.LBA(seg, pos), Buf: win.buf, Len: uint64(count) * core.BlockSize}, out)
 	return nil, false
-}
-
-func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, anySeq bool, ents []Entry, out *Output) (uint32, RecordHeader, seekState) {
-	for pos < r.sb.SegmentBlocks {
-		img, ok := r.need(ctx, w, seg, pos, 1, out)
-		if !ok {
-			return pos, RecordHeader{}, seekPending
-		}
-		end := r.win[w].start + r.win[w].n
-		for b := pos; b < end; b++ {
-			blk := img[(b-pos)*core.BlockSize:]
-			p, ok := r.candidate(blk, b, seq, anySeq)
-			if !ok {
-				continue
-			}
-			if b+min(p.headerBlocks, r.sb.SegmentBlocks-b) > end {
-				r.need(ctx, w, seg, b, p.headerBlocks, out)
-				return b, RecordHeader{}, seekPending
-			}
-			h, err := DecodeHeader(blk, Place{LogID: r.sb.LogID, Seq: p.seq, Offset: b}, r.sb.SegmentBlocks-b, ents[:0])
-			if err == nil {
-				return b, h, seekFound
-			}
-			r.halves = append(r.halves, foundHeader{segment: seg, block: b})
-		}
-		pos = end
-	}
-	return pos, RecordHeader{}, seekEnd
 }
 
 func (r *Recovery) pump(ctx *core.Context, out *Output) {
