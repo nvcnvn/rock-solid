@@ -243,29 +243,9 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			continue
 		}
 		seg := st.segs[len(st.segs)-1]
-		if slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg }) {
-			// The lane would resume over the hole hiding a lost record, which a replay before
-			// the next checkpoint must find again: it opens a new segment instead.
-			continue
+		if next, ok := r.appendable(seg); ok {
+			r.resume[s] = cursor{segment: seg, seq: r.segs[seg].seq, next: next}
 		}
-		if n := r.segs[seg].newest; n > 0 && !slices.ContainsFunc(st.tail, func(t tailRecord) bool { return t.seg == seg && t.lsn == n }) {
-			// The header of the segment's newest durable record does not check, behind the replay
-			// point, as replay would have missed it: the blocks past the last one that does are live.
-			continue
-		}
-		c := cursor{segment: seg, seq: r.segs[seg].seq, next: 1}
-		for _, t := range st.tail {
-			if t.seg == seg && (t.lsn <= r.durable || r.marking(t)) {
-				c.next = max(c.next, t.end)
-			}
-		}
-		if lo, hi := r.sb.LBA(seg, c.next), r.sb.LBA(seg, 0)+core.LBA(r.sb.SegmentBlocks); slices.ContainsFunc(r.halves, func(l core.LBA) bool { return l >= lo && l < hi }) {
-			// A power cut landed the first sector of a header here, which holds its checksum, and not
-			// the rest. A round writing the same bytes past that sector, as one of the same data does,
-			// would make the dropped record whole again if it lost its own first sector to another cut.
-			continue
-		}
-		r.resume[s] = c
 	}
 	for _, f := range r.found {
 		if f.lsn > r.durable {
@@ -276,6 +256,14 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			if f.mark != nil && !f.headerless {
 				r.markSegs = append(r.markSegs, f.segment)
 			}
+		}
+	}
+	for _, f := range r.halves {
+		if next, ok := r.appendable(f.segment); ok && f.block >= next {
+			// A header past the log's end that did not decode, as a power cut landing part of it or a
+			// misread leaves, would read whole again at a later start, as a dropped round's LSN given
+			// out again, or completed by a round writing the same bytes over the part that is missing.
+			r.erase = append(r.erase, f)
 		}
 	}
 	if len(r.erase) > 0 && len(r.unproven) > 0 {
@@ -301,6 +289,31 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	if len(r.markQueue) > 0 {
 		r.writeMark(ctx, out)
 	}
+}
+
+// appendable reports whether a lane may append to used segment seg past the last record the log keeps there, and
+// the block past that record, 1 for none.
+func (r *Recovery) appendable(seg uint32) (next uint32, ok bool) {
+	if r.segs[seg].state != segUsed {
+		return 0, false
+	}
+	if slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg }) {
+		// The lane would append over the hole hiding a lost record, which a replay before the next
+		// checkpoint must find again.
+		return 0, false
+	}
+	next, newest := uint32(1), false
+	for i := range r.lanes {
+		for _, t := range r.lanes[i].tail {
+			if t.seg == seg && (t.lsn <= r.durable || r.marking(t)) {
+				next = max(next, t.end)
+			}
+			newest = newest || t.seg == seg && t.lsn == r.segs[seg].newest
+		}
+	}
+	// The header of the segment's newest durable record does not check, behind the replay point, as
+	// replay would have missed it: the blocks past the last one that does are live.
+	return next, newest || r.segs[seg].newest == 0
 }
 
 // markSlots makes a slot segment of each segment the records replayed past the manifest's base

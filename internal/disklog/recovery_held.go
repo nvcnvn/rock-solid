@@ -223,7 +223,11 @@ const RuleOutsideRecord = "a block outside any record, which may hide one, faile
 // when nothing shows it holds no record replay needs.
 const RuleHeadBlocks = "blocks 0 and 1 of a segment failed their reads, and nothing shows it holds no record replay needs"
 
-// UnreadError is a read error that failed recovery, with the rule that could not pass it and the
+// RuleErase is the UnreadError rule of a record header past the log's end that recovery erases or marks before
+// the log opens, as a later start would read it again: the disk took no write there, or no sync after.
+const RuleErase = "a record header past the end of the log, which recovery erases or marks before it opens, was not written"
+
+// UnreadError is a disk error that failed recovery, with the rule that could not pass it and the
 // block: the first that failed for a block outside any record, else the header of the record.
 type UnreadError struct {
 	Rule string
@@ -231,16 +235,22 @@ type UnreadError struct {
 	Err  error
 }
 
-// Error names the rule, the block and the read error.
+// Error names the rule, the block and the disk error.
 func (e *UnreadError) Error() string { return fmt.Sprintf("%s: block %d: %v", e.Rule, e.LBA, e.Err) }
 
-// Unwrap is the read error.
+// Unwrap is the disk error.
 func (e *UnreadError) Unwrap() error { return e.Err }
 
-// failedRead is the error a read recovery cannot pass fails it with: a segment read in full names
-// the window's first block, as a read error there may hide a record past the end of the log.
-func (r *Recovery) failedRead(p pendingIO, err core.DiskError) error {
-	if p.kind != ioWindow || r.phase != recQuarantine {
+// failedIO is the error an I/O recovery cannot pass fails it with: a segment read in full names
+// the window's first block, as a read error there may hide a record past the end of the log, and
+// an erasure the header it was to erase or mark.
+func (r *Recovery) failedIO(p pendingIO, err core.DiskError) error {
+	switch {
+	case p.kind == ioErase:
+		return &UnreadError{Rule: RuleErase, LBA: p.lba, Err: err}
+	case p.kind == ioEraseSync && len(r.erase) > 0:
+		return &UnreadError{Rule: RuleErase, LBA: r.sb.LBA(r.erase[0].segment, r.erase[0].block), Err: err}
+	case p.kind != ioWindow || r.phase != recQuarantine:
 		return err
 	}
 	win := &r.win[p.slot]
