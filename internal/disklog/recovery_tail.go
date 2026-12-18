@@ -164,7 +164,7 @@ func (r *Recovery) Headerless() (lsn uint64) {
 	return lsn
 }
 
-// endReplay applies the rules of "Recovery" in docs/design/on-disk-format.md. A segment header decodes
+// endReplay applies the rules of docs/design/disk-recovery.md. A segment header decodes
 // by its first sector, which a torn write leaves whole or as it was, and a damaged one over records
 // past the replay point is damage. The first missing LSN g ends the log only if no record header
 // names g or later durable, every record header found past it lies within the commit_depth

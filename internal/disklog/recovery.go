@@ -536,7 +536,7 @@ func (r *Recovery) pumpFollow(ctx *core.Context, out *Output) {
 	r.startQuarantine(ctx, out)
 }
 
-// applyTable judges each segment by the loaded manifest, as "Recovery" in docs/design/on-disk-format.md says.
+// applyTable judges each segment by the loaded manifest, as docs/design/disk-recovery.md says.
 // A header of this log at NextSeq or more was opened after the base and is used, its row from
 // replay; below it the table decides: listed, the row's state, left out, free under a stale
 // header. A quarantined row stays quarantined without being read again, and a listed segment
