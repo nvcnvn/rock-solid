@@ -3,6 +3,7 @@ package chunkstore
 import (
 	"maps"
 	"slices"
+	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
@@ -57,9 +58,10 @@ const (
 	fullDrawSpan = 16
 )
 
-// filler writes fillBlocks new blocks at a time, fillPipe unanswered within the request window, to
-// chunks of every PG past those the runs check, sending none again, until a write is refused for
-// space or it has written fillMax blocks: in a run that drew a small disk, the members on it fill.
+// filler writes fillBlocks new blocks at a time, fillPipe without a final answer within the request window, to
+// chunks of every PG past those the runs check, until a write is refused for space or it has written fillMax blocks:
+// in a run that drew a small disk, the members on it fill. A write refused otherwise stays outstanding and is sent
+// again under its request ID, while the filler writes under its session and incarnation.
 type filler struct {
 	c *rcluster
 	// as is the session and incarnation the filler writes under now, and view the table and floor a
@@ -69,8 +71,10 @@ type filler struct {
 	view   func(session uint64) (tbl *Table, floor uint64)
 	shared []map[core.RequestID]core.Tick
 	at     map[core.RequestID]core.Tick
-	next   uint32
-	done   bool
+	// sent is each outstanding write as last sent.
+	sent map[core.RequestID]Update
+	next uint32
+	done bool
 	// idle is when a filler that found no primary or no buffer tries again.
 	idle core.Tick
 }
@@ -85,15 +89,36 @@ const (
 
 func (f *filler) Ready() bool {
 	for id := range f.at {
-		if rp, ok := f.c.cl.replies[id]; ok {
+		if rp, ok := f.c.cl.replies[id]; ok && final(rp.Status) {
 			f.done = f.done || rp.Status == StatusNoSpace
 			delete(f.at, id)
+			delete(f.sent, id)
 		}
 	}
-	if f.done || f.next >= fillMax || len(f.at) >= fillPipe || f.c.s.Time() < f.idle {
+	if f.c.s.Time() < f.idle {
+		return false
+	}
+	if f.refused() != 0 {
+		return true
+	}
+	if f.done || f.next >= fillMax || len(f.at) >= fillPipe {
 		return false
 	}
 	return len(f.at) == 0 || f.c.nextID+1-f.oldest() <= RequestWindow
+}
+
+// refused is the lowest request the filler holds a refusal to, sent resendRefusedAfter ago or more under the session
+// and incarnation it writes under now, 0 for none.
+func (f *filler) refused() core.RequestID {
+	session, inc := f.as()
+	var low core.RequestID
+	for id, at := range f.at {
+		rp, ok := f.c.cl.replies[id]
+		if u := f.sent[id]; ok && !final(rp.Status) && f.c.s.Time()-at >= resendRefusedAfter && u.Session == session && u.Incarnation == inc && (low == 0 || id < low) {
+			low = id
+		}
+	}
+	return low
 }
 
 // oldest is the oldest request unanswered of the filler's and of the clients sharing its session.
@@ -109,11 +134,16 @@ func (f *filler) oldest() core.RequestID {
 
 func (f *filler) Next(ctx *core.Context, acts []core.Action) []core.Action {
 	c := f.c
-	k := f.next / fillBlocks
-	pg := core.PGID{Pool: testPool, Index: k % 4}
-	session, inc := f.as()
-	tbl, floor := f.view(session)
-	_, e := tbl.entry(pg)
+	id := f.refused()
+	u, k := f.sent[id], f.next/fillBlocks
+	if id == 0 {
+		pg := core.PGID{Pool: testPool, Index: k % 4}
+		n := k / 4 * fillBlocks
+		u = Update{Kind: KindWrite, PG: PGFields{PG: pg}, Chunk: chunkIn(pg, 4, fillChunk+n/core.BlocksPerChunk), Off: n % core.BlocksPerChunk * core.BlockSize, Len: fillBlocks * core.BlockSize}
+		u.Session, u.Incarnation = f.as()
+	}
+	tbl, floor := f.view(u.Session)
+	_, e := tbl.entry(u.PG.PG)
 	lead, ok := e.primary()
 	if !ok {
 		f.idle = c.s.Time() + 1_000
@@ -124,17 +154,42 @@ func (f *filler) Next(ctx *core.Context, acts []core.Action) []core.Action {
 		f.idle = c.s.Time() + 1_000
 		return acts
 	}
-	n := k / 4 * fillBlocks
-	f.next += fillBlocks
-	c.nextID++
-	id := c.nextID
+	if id == 0 {
+		f.next += fillBlocks
+		c.nextID++
+		id = c.nextID
+	} else if b, ok := c.cl.sent[id]; ok {
+		c.cl.detach(b)
+		ctx.Pool.Free(b)
+	}
+	delete(c.cl.replies, id)
 	f.at[id] = c.s.Time()
-	u := Update{Kind: KindWrite, ID: id, Oldest: uint64(f.oldest()), PG: PGFields{Epoch: tbl.Epoch, PG: pg, Interval: e.Interval}, Session: session, Incarnation: inc, Floor: floor,
-		Chunk: chunkIn(pg, 4, fillChunk+n/core.BlocksPerChunk), Off: n % core.BlocksPerChunk * core.BlockSize, Len: fillBlocks * core.BlockSize}
+	u.ID, u.Oldest, u.PG.Epoch, u.PG.Interval, u.Floor = id, uint64(f.oldest()), tbl.Epoch, e.Interval, floor
+	f.sent[id] = u
 	a := core.Action{Kind: core.ActNetSend, Peer: c.at(c.node(lead))}
 	a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendUpdate(nil, &u)))
 	ctx.Pool.Bytes(buf)[0] = byte(id)
 	a.Msg.Buf = buf
 	c.cl.sent[id] = buf
 	return append(acts, a)
+}
+
+// TestAFillersRefusedWriteStaysOutstanding: seed 524288909 of TestNoPGServesReadsFromTwoPrimaries (#260) refuses the
+// filler's write 308, and a copy of it reaches a primary later; the filler, holding no final answer to 308,
+// names it as its oldest outstanding request, so no store raises the session's watermark past it and answers the copy
+// stale, and sends it again once resendRefusedAfter has passed.
+func TestAFillersRefusedWriteStaysOutstanding(t *testing.T) {
+	c := newRCluster(t, rtable(4, 2))
+	f := &filler{c: c, as: func() (uint64, uint64) { return 1, 1 }, view: func(uint64) (*Table, uint64) { return &c.table, 0 },
+		at: map[core.RequestID]core.Tick{308: 0, 309: 0, 310: 0, 311: 0}, sent: map[core.RequestID]Update{308: {Session: 1, Incarnation: 1}}}
+	c.cl.replies[308] = Response{Kind: KindReply, ID: 308, Status: StatusRefused}
+	c.cl.replies[309] = Response{Kind: KindReply, ID: 309}
+	f.Ready()
+	if o := f.oldest(); o != 308 {
+		t.Fatalf("the filler names %d as its oldest outstanding request, not its refused 308", o)
+	}
+	c.runFor(resendRefusedAfter)
+	if !f.Ready() {
+		t.Fatal("the filler is not ready to send its refused write again")
+	}
 }
