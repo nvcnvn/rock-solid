@@ -26,6 +26,8 @@ var (
 	ErrGroupMajority = errors.New("meta: a metadata group would be left without a majority of up voters")
 	// ErrNoDestination reports a drain of a disk some of whose members no other disk can take.
 	ErrNoDestination = errors.New("meta: no disk can take some member of the disk")
+	// ErrSizeUnknown reports a drain this leader cannot judge yet: an up disk's node has not reported its size to it since it took over.
+	ErrSizeUnknown = errors.New("meta: the leader has not heard every up disk's size since it took over: retry")
 	// ErrSessionsLive reports an out-of-service fact for a node with a session not fenced with its fence acknowledged.
 	ErrSessionsLive = errors.New("meta: a session of the node is not fenced with its fence acknowledged")
 	// ErrNoRefillDisk reports a refill of a node some of whose members no eligible disk can take.
@@ -390,16 +392,23 @@ func (c *Control) place(now core.Tick, ds []chunkstore.Disk) chunkstore.Table {
 
 // Drainable checks a drain of disk id over disks, the disks Step places over: ErrNoDestination
 // while a PG of the committed table has a member on it that placement finds no other disk for, as
-// on three nodes under rep3, since a drain that cannot finish would only stop refills onto it.
+// on three nodes under rep3, since a drain that cannot finish would only stop refills onto it;
+// ErrSizeUnknown instead while an up disk that could take it has no size yet, as after a failover.
 func (c *Control) Drainable(id uint32, disks []chunkstore.Disk) error {
 	ds := c.poolDisks(disks)
 	for i := range ds {
 		ds[i].Drain = ds[i].Drain || ds[i].ID == id
 	}
-	if pg, none := c.noDestination(id, ds); none {
-		return fmt.Errorf("%w: PG %s", ErrNoDestination, pgName(pg))
+	pg, none := c.noDestination(id, ds)
+	if !none {
+		return nil
 	}
-	return nil
+	if k := slices.IndexFunc(ds, func(d chunkstore.Disk) bool {
+		return d.Blocks == 0 && !d.Drain && d.Mark == chunkstore.MarkUp
+	}); k >= 0 {
+		return fmt.Errorf("%w: disk %d", ErrSizeUnknown, ds[k].ID)
+	}
+	return fmt.Errorf("%w: PG %s", ErrNoDestination, pgName(pg))
 }
 
 // NoDestination is the first PG of the committed table with a member on disk id, not leaving,

@@ -418,6 +418,32 @@ func TestDrainRefusedWithoutDestination(t *testing.T) {
 	}
 }
 
+// A new leader that has not heard the disks' sizes yet refuses a drain as one to repeat, not as
+// one no disk can take, and takes it once their nodes report.
+func TestDrainAfterFailoverWaitsForSizes(t *testing.T) {
+	r := newCtlRun(t)
+	sized := func(nodes ...uint32) {
+		for _, n := range nodes {
+			r.heartbeat(&NodeReport{Node: n, Meta: true, Opened: []OpenedDisk{{Device: devOf(n), Log: logOf(n), Blocks: 1 << 28}}})
+		}
+	}
+	sized(0, 1, 2, 3, 4)
+	in := &ControlInputs{Disks: r.ctl.AppendDisks(nil)}
+	if err := r.ctl.SetPool(1, spec(2, 16), r.ctl.poolDisks(in.Disks)); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(in)
+	r.failover()
+	r.ctl.begin(r.now)
+	if err := r.ctl.Drainable(1, r.ctl.AppendDisks(nil)); !errors.Is(err, ErrSizeUnknown) {
+		t.Fatalf("before any node reported to the new leader: %v", err)
+	}
+	sized(0, 1, 2, 3, 4)
+	if err := r.ctl.Drainable(1, r.ctl.AppendDisks(nil)); err != nil {
+		t.Fatalf("once every node reported: %v", err)
+	}
+}
+
 // drive steps the leader holding its lease up to n times, answering each proposal whether it
 // commits or fails its checks.
 func (r *ctlRun) drive(n int) {
