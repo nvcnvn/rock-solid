@@ -50,7 +50,8 @@ type lockOwner struct {
 // this mount holds out. adopted marks a file whose key a predecessor held: its unlock scans the
 // keys, to raise the lock floor (FS.Unlock) to incAt, once the node holds a table that lists the
 // mount's incarnation; the node's acknowledged version may lag the one that committed it, even
-// once the mount settles.
+// once the mount settles. refused is the error meta refused the last settle's Txn of the key with,
+// nil once a settle starts again or when its scan failed.
 type fileLocks struct {
 	ino     uint64
 	kind    byte
@@ -58,6 +59,7 @@ type fileLocks struct {
 	key     byte
 	foreign bool
 	adopted bool
+	refused error
 	busy    *op
 	waiting []*op
 }
@@ -414,6 +416,9 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		fl.busy, o.lsess, o.fs.Req, m.changed = o, m.cfg.Session, nil, true
+		if settle {
+			fl.refused = nil
+		}
 		if o.lmode == 0 && !settle && !o.again && !fl.adopted {
 			_ = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, m.writer(), nil, 0)
 			o.step = 2
@@ -478,9 +483,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.scanLocks(o, true, out)
 			m.wake(fl, out)
 		case errors.Is(err, meta.ErrLocked):
-			fl.busy, o.step, o.lpoll = nil, 0, min(max(2*o.lpoll, PurgePoll), LockPollMax)
-			m.scanLocks(o, true, out)
-			m.wake(fl, out)
+			m.poll(o, fl, out)
 		case err != nil:
 			m.fail(o, EIO, out)
 		default:
@@ -500,6 +503,42 @@ func (m *Machine) setlk(o *op, out *Output) {
 	case 3:
 		m.fail(o, EAGAIN, out)
 	}
+}
+
+// poll has o read the file's keys again from step 0 after a wait that doubles each time up to
+// LockPollMax, letting the file's other lock requests through meanwhile.
+func (m *Machine) poll(o *op, fl *fileLocks, out *Output) {
+	fl.busy, o.step, o.lpoll = nil, 0, min(max(2*o.lpoll, PurgePoll), LockPollMax)
+	m.scanLocks(o, true, out)
+	m.wake(fl, out)
+}
+
+// settleAgain reports whether o, a settle of the session's key, goes again after its Txn met err:
+// it does, polling, while err clears (a halted group's replacement, a group that left the shard
+// map), since ended it leaves the key held with nothing to free it, and another node's lock of the
+// file waiting on it. A refusal that never clears, of a request meta does not take, would be
+// refused the same each time, so it ends the settle: the key then waits for the file's next lock
+// and unlock on the mount, or a fence of the session, and the mount's dump names it.
+func (m *Machine) settleAgain(o *op, err error, out *Output) bool {
+	if o.req.Unique != 0 || o.req.LockOwner != 0 || !locking(o) {
+		return false
+	}
+	fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), true)
+	fl.refused = err
+	if !errors.Is(err, meta.ErrHalted) && !errors.Is(err, meta.ErrGroupGone) {
+		return false
+	}
+	o.retrying = true
+	m.poll(o, fl, out)
+	return true
+}
+
+// retrying reports whether a settle of fl's key waits to go again: it works out the mode at step 0,
+// so it covers any settle asked meanwhile.
+func (m *Machine) retrying(fl *fileLocks) bool {
+	return slices.ContainsFunc(m.ops, func(p *op) bool {
+		return p.retrying && p.step == 0 && p.req.NodeID == fl.ino && lockKind(&p.req) == fl.kind
+	})
 }
 
 // committing reports whether a commit a lock request started of ino, to weaken its key after,
@@ -652,13 +691,18 @@ func (m *Machine) weaken(o *op, fl *fileLocks, out *Output) {
 		return
 	}
 	o.dropped = false
+	if (fl.need() < fl.key || fl.busy != nil && fl.busy != o) && !m.retrying(fl) {
+		m.lockOp(fl.ino, 0, fl.kind, out)
+	}
+}
+
+// need is the strongest mode fl's owners hold.
+func (fl *fileLocks) need() byte {
 	var need byte
 	for _, w := range fl.owners {
 		need = max(need, w.mode())
 	}
-	if need < fl.key || fl.busy != nil && fl.busy != o {
-		m.lockOp(fl.ino, 0, fl.kind, out)
-	}
+	return need
 }
 
 func (m *Machine) wake(fl *fileLocks, out *Output) {

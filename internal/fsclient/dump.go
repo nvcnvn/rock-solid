@@ -106,7 +106,8 @@ func (m *Machine) Refusing() string {
 
 // Dump appends the machine's state as text lines: its session, each request in hand with the step
 // it is at, each file handle as a successor would adopt it (Handles) with its session, and each
-// lock of a session it left that a process may still rely on.
+// lock of a session it left that a process may still rely on, and each lock key it holds that no
+// lock needs, whose settle was refused.
 func (m *Machine) Dump(b []byte) []byte {
 	b = strconv.AppendUint(append(b, "  machine session "...), m.cfg.Session, 10)
 	b = strconv.AppendInt(append(b, " lease-left "...), int64(m.left), 10)
@@ -145,6 +146,16 @@ func (m *Machine) Dump(b []byte) []byte {
 		b = strconv.AppendUint(append(b, " pid "...), uint64(l.PID), 10)
 		b = append(b, '\n')
 	}
+	for _, fl := range m.locks {
+		if fl.need() < fl.key && !slices.ContainsFunc(m.ops, func(p *op) bool { return locking(p) && p.req.NodeID == fl.ino && lockKind(&p.req) == fl.kind }) {
+			b = appendIno(append(b, "  lock key no lock needs, its settle refused; another node's lock of the file waits until a lock here changes it or the session ends: node "...), fl.ino)
+			b = strconv.AppendUint(append(b, " mode "...), uint64(fl.kind|fl.key), 10)
+			if fl.refused != nil {
+				b = append(append(b, " refused: "...), fl.refused.Error()...)
+			}
+			b = append(b, '\n')
+		}
+	}
 	return b
 }
 
@@ -180,6 +191,8 @@ func stepName(o *op) string {
 		return "writes"
 	case o.req.Opcode == opDrain && o.step == drainAnswer:
 		return "answer"
+	case o.retrying:
+		return "retry"
 	case stepNames[o.step] != "":
 		return stepNames[o.step]
 	}

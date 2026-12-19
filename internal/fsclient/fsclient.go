@@ -376,14 +376,15 @@ type op struct {
 	flushErr               fuseproto.Errno
 	// lmode is the mode a lock request gives the session's key, under lsess; intr is set once the
 	// kernel interrupts it, committed once it committed the file's writes before weakening it, and
-	// dropped once it dropped its owner's flock until the key settles;
-	// lpoll is how long a SETLKW held out by another session waits to read the keys again, and
+	// dropped once it dropped its owner's flock until the key settles, and retrying once a settle
+	// of the key goes again after a refusal that clears (settleAgain); lpoll is how long a SETLKW held out by another session waits to read the keys again, and
 	// ppoll how long an extension has waited polling its file's pending purge entry.
 	lmode     byte
 	lsess     uint64
 	intr      bool
 	committed bool
 	dropped   bool
+	retrying  bool
 	lpoll     core.Tick
 	ppoll     core.Tick
 }
@@ -733,6 +734,9 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 			m.alloc.SlotsFailed()
 		}
 		m.internalDone(o, out)
+		return
+	}
+	if err != nil && m.settleAgain(o, err, out) {
 		return
 	}
 	if err != nil {
