@@ -15,6 +15,16 @@ SpecAt1 == Init /\ [][NextAt1]_vars
 SpecAt2 == Init /\ [][NextAt2]_vars
 SpecAt3 == Init /\ [][NextAt3]_vars
 
+\* By the node that restarts first: a behavior whose first restart is of a
+\* node in N is in the part of N, any restart allowed after it; one with none
+\* is in every part.
+RestartOnly(N) == (\E n \in Node : run[n] > 1) \/ \A n \in Node \ N : run'[n] = run[n]
+SpecAt1Node2 == Init /\ [][NextAt1 /\ RestartOnly({2})]_vars
+SpecAt1Others == Init /\ [][NextAt1 /\ RestartOnly({1, 3})]_vars
+SpecNode1 == Init /\ [][Next /\ RestartOnly({1})]_vars
+SpecNode2 == Init /\ [][Next /\ RestartOnly({2})]_vars
+SpecNode3 == Init /\ [][Next /\ RestartOnly({3})]_vars
+
 \* For Spec alone, parts that share less: a restart only at a plan step from lo
 \* to hi, and no plan step past hi before one; or no restart. A behavior with
 \* its one restart is in the part of its step, one with none in NoRestart; at
