@@ -45,7 +45,7 @@ for f; do
 		for s in $(grep -oE 'scripts/[A-Za-z0-9_.-]+\.(sh|py)' <<<"$text" | sort -u); do
 			if [ ! -x "$s" ]; then
 				bad "$f:$at" "$s is no script"
-			elif ! awk 'NR == 1 { next } !/^#/ { exit } { print }' "$s" | grep -qE "(^|[^A-Za-z0-9_-])${s#scripts/}( |$)"; then
+			elif ! grep -qE "(^|[^A-Za-z0-9_-])${s#scripts/}( |$)" <<<"$(awk 'NR == 1 { next } !/^#/ { exit } { print }' "$s")"; then
 				bad "$f:$at" "$s does not say in its head comment how to run it ($s ...)"
 			fi
 		done
