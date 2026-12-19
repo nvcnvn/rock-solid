@@ -77,8 +77,12 @@ CONSTANTS
                             \* failed, until the next interval activates
     LockKeepsFloor,         \* a grant that frees a fenced holder's key raises the lock's floor
                             \* to its own, and every grant's floor is at least the lock's
-    HandoffKeepsFloor       \* a restarted daemon's successor names its predecessor's floor
+    HandoffKeepsFloor,      \* a restarted daemon's successor names its predecessor's floor
                             \* (FALSE: its node's version, losing the lock's floor)
+    ReleaseKeepsFloor,      \* a successor that gives back its predecessor's lock raises the
+                            \* lock's floor
+    ReleaseFloorListsInc    \* to the version of a session table that lists its incarnation
+                            \* (FALSE: to its node's acknowledged version, which may predate it)
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -178,7 +182,7 @@ Init ==
     /\ evicting = [c \in Clients |-> FALSE]
     /\ req = {} /\ rep = {}
     /\ tver = 0 /\ fencedAt = [c \in Clients |-> 0] /\ acked = 0
-    /\ incs = [c \in Clients |-> [inc |-> 1, at |-> 0]]
+    /\ incs = [c \in Clients |-> [inc |-> 1, at |-> 0, pinc |-> 1, pat |-> 0]]
     /\ nver = [s \in Storage |-> 0] /\ nint = [s \in Storage |-> 1]
     /\ reach = [s \in Storage |-> TRUE] /\ down = {} /\ unreach = [s \in Storage |-> 0]
     /\ intv = 1 /\ liveAt = [k \in Intervals |-> IF k = 1 THEN Storage ELSE {}]
@@ -205,8 +209,11 @@ Live(c) == fencedAt[c] = 0
 LeftTable(c) == fencedAt[c] # 0 /\ fencedAt[c] <= acked
 FencedIn(v, c) == fencedAt[c] # 0 /\ fencedAt[c] <= v
 \* A storage node holding version v refuses write w: its session is fenced, or w's incarnation
-\* is older than the one v names.
-Refused(v, w) == FencedIn(v, w.c) \/ (incs[w.c].at # 0 /\ incs[w.c].at <= v /\ w.inc < incs[w.c].inc)
+\* is older than the newest one v names, the last raise's or, below it, the one before (pinc,
+\* committed at pat), which configurations of at most two restarts make exact.
+Refused(v, w) == \/ FencedIn(v, w.c)
+                 \/ incs[w.c].at # 0 /\ incs[w.c].at <= v /\ w.inc < incs[w.c].inc
+                 \/ incs[w.c].pat # 0 /\ incs[w.c].pat <= v /\ w.inc < incs[w.c].pinc
 Leader == lnode[term]
 Active == holding = term /\ ~stalled
 Primary(k) == IF liveAt[k] = {} THEN 0 ELSE SetMin(liveAt[k])
@@ -375,13 +382,21 @@ Settle(c) ==
                    budget, hist>>
 
 \* A settled successor gives back the lock its predecessor held, as it closes the
-\* predecessor's files, once its own writes are answered.
+\* predecessor's files, once its own writes are answered. The predecessor's writes may still
+\* land on a storage node counted as acknowledging its incarnation through a down mark, so the
+\* release raises the lock's floor to a version that such a node must hold before it orders the
+\* next holder's write, and then refuses the older incarnation's: the version of a table the
+\* successor's node holds that lists its incarnation, at least the one that committed it, at
+\* most the newest. The node's acknowledged version, read as the release's scan returns, may lag
+\* it: that scan may return before the successor settles, and its node's table lag the leader's.
 Release(c) ==
     /\ WithLock /\ lockHolder = c /\ Acting(c) /\ cl[c].settled /\ cl[c].inc > 1
     /\ ~\E w \in writes : w.c = c /\ w.inc = cl[c].inc
     /\ lockHolder' = 0
     /\ cl' = [cl EXCEPT ![c].holds = 0]
-    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, lockFloor, budget, hist>>
+    /\ \E v \in IF ReleaseFloorListsInc THEN incs[c].at .. tver ELSE cl[c].floor .. acked :
+          lockFloor' = IF ReleaseKeepsFloor THEN Max(lockFloor, v) ELSE lockFloor
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, budget, hist>>
 
 \* The dead daemon's unlock lands, and frees the key if it is still the session's.
 LateUnlock(c) ==
@@ -399,7 +414,7 @@ LateUnlock(c) ==
 RaiseInc(c) ==
     /\ Active /\ Acting(c) /\ Live(c) /\ cl[c].inc > incs[c].inc
     /\ tver' = tver + 1
-    /\ incs' = [incs EXCEPT ![c] = [inc |-> cl[c].inc, at |-> tver + 1]]
+    /\ incs' = [incs EXCEPT ![c] = [inc |-> cl[c].inc, at |-> tver + 1, pinc |-> incs[c].inc, pat |-> incs[c].at]]
     /\ UNCHANGED <<cl, leaderVars, req, rep, fencedAt, acked, fage, ops, storageVars, writes,
                    lockHolder, lockGen, lockFloor, budget, hist>>
 
