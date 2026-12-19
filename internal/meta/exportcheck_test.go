@@ -110,3 +110,90 @@ func TestExportCheckCapsItsFindings(t *testing.T) {
 		t.Fatalf("%d findings, last %q", len(f), f[len(f)-1])
 	}
 }
+
+// A later build may add a lock mode or a tag; this build's check skips keys of a tag or lock mode it
+// never writes rather than fail an export taken while going back.
+func TestExportCheckSkipsLaterBuildsKeys(t *testing.T) {
+	h := exportFS(t)
+	lock := mustKey(&Key{Space: SpaceFS, Volume: 5, Inode: ino(1, 3), Tag: InodeLock, Mode: LockExclusive, Session: 7})
+	lock[len(lock)-9] = LockFloorMode + 1
+	must(h.s.tree.Put(lock, nil))
+	must(h.s.tree.Put(mustKey(&Key{Space: SpaceFS, Volume: 5, Inode: ino(1, 3), Tag: InodeLock, Mode: LockFloorMode}), nil))
+	tag := h.key(ino(1, 3), InodeAttr, "")
+	tag[len(tag)-1] = InodeParent + 1
+	must(h.s.tree.Put(tag, nil))
+	if f := exportCheck(h); len(f) != 0 {
+		t.Fatalf("findings on a later build's keys: %q", f)
+	}
+	must(h.s.tree.Put(append(h.key(ino(1, 3), InodeAttr, ""), 1), nil))
+	if f := exportCheck(h); len(f) != 1 || !strings.HasSuffix(f[0], "does not decode") {
+		t.Fatalf("an attribute key that does not decode: findings %q", f)
+	}
+}
+
+// A damaged key of a tag or lock mode this build writes is still a finding.
+func TestExportCheckStillReportsDamagedKeys(t *testing.T) {
+	move := func(h *fsT, from, to []byte) {
+		v, ok := h.s.tree.Get(from)
+		if !ok {
+			t.Fatalf("no key %x", from)
+		}
+		v = slices.Clone(v)
+		must(h.s.tree.Delete(from))
+		must(h.s.tree.Put(to, v))
+	}
+	for _, c := range []struct {
+		name string
+		bad  func(h *fsT)
+	}{
+		{"a key cut before its tag", func(h *fsT) {
+			must(h.s.tree.Put(h.key(ino(1, 3), InodeAttr, "")[:13], nil))
+		}},
+		{"an attribute key at a slot's sequence 0", func(h *fsT) {
+			k := h.key(ino(1, 3), InodeAttr, "")
+			k[12] = 0
+			must(h.s.tree.Put(k, AppendAttr(nil, &Attr{})))
+		}},
+		{"a byte counter key at an inode's sequence", func(h *fsT) {
+			k := h.slotKey(1, SlotUsed, 0)
+			k[12] = 3
+			must(h.s.tree.Put(k, be(0)))
+		}},
+		{"an attribute key's tag flipped to an unknown one", func(h *fsT) {
+			k := h.key(ino(1, 3), InodeAttr, "")
+			to := slices.Clone(k)
+			to[13] = 0x0e
+			move(h, k, to)
+		}},
+		{"every sum missing", func(h *fsT) { must(h.s.tree.Delete(h.slotKey(0, SlotSum, 0))) }},
+		{"a lock key cut short", func(h *fsT) {
+			k := mustKey(&Key{Space: SpaceFS, Volume: 5, Inode: ino(1, 3), Tag: InodeLock, Mode: LockExclusive, Session: 7})
+			must(h.s.tree.Put(k[:len(k)-3], nil))
+		}},
+		{"a lock key of mode 0", func(h *fsT) {
+			k := mustKey(&Key{Space: SpaceFS, Volume: 5, Inode: ino(1, 3), Tag: InodeLock, Mode: LockExclusive, Session: 7})
+			k[len(k)-9] = 0
+			must(h.s.tree.Put(k, nil))
+		}},
+		{"an xattr key with no name", func(h *fsT) {
+			k := h.key(ino(1, 3), InodeXattr, "user.a")
+			must(h.s.tree.Put(k[:14], nil))
+		}},
+		{"a replay key cut short", func(h *fsT) {
+			k := mustKey(&Key{Space: SpaceFS, Volume: 5, Inode: ino(1, 0), Tag: SlotReplay, Session: 1, Mount: 1, ID: 1})
+			must(h.s.tree.Put(k[:len(k)-1], nil))
+		}},
+	} {
+		t.Run(strings.ReplaceAll(c.name, " ", "_"), func(t *testing.T) {
+			h := exportFS(t)
+			if f := exportCheck(h); len(f) != 0 {
+				t.Fatalf("findings before the damage: %q", f)
+			}
+			c.bad(h)
+			f := exportCheck(h)
+			if len(f) == 0 {
+				t.Fatalf("no finding")
+			}
+		})
+	}
+}

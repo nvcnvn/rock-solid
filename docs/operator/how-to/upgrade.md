@@ -96,6 +96,12 @@ Going back to a build from before 2026-12-18 on a node whose last restart listed
 let the newer build run there a minute first. That build checkpoints the disk as it opens; the older one,
 started before that checkpoint, can open the disk short of writes it acknowledged without saying so.
 
+Going back to a build from before 2026-12-20, once a file lock has changed hands after a fenced
+client or a restarted daemon: that build's export check reads the file's lock floor as `key … does
+not decode`, so its walk refuses (exit 4), its scheduled metadata exports are marked `.failed` and
+its `meta restore` refuses them. The metadata is fine. Run the walk, and a restore, with the newer
+`rock-solid` binary, whose check skips keys of a kind it never writes.
+
 If `status` lists `voter_cannot_read` once the first voter is back on the older build, that build can't
 read the control plane's record. The walk stops at the next voter, as `safe-to-stop` refuses every voter
 that reads the record while another can't. Put the first voter on the newer build again.

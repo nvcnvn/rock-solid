@@ -61,14 +61,17 @@ type purgeAt struct {
 	p  Purge
 }
 
-// Feed takes one pair; one that does not decode is a finding.
+// Feed takes one pair; one that does not decode is a finding, unless its key is of a tag or lock
+// mode this build never writes, which a later build may.
 func (c *ExportCheck) Feed(key, value []byte) {
 	if len(key) == 0 || key[0] != SpaceFS {
 		return
 	}
 	var k Key
 	if DecodeKey(key, &k) != nil {
-		c.find("key %x does not decode", key)
+		if !later(key) {
+			c.find("key %x does not decode", key)
+		}
 		return
 	}
 	at := fileAt{k.Volume, k.Inode}
@@ -112,6 +115,20 @@ func (c *ExportCheck) Feed(key, value []byte) {
 		}
 		c.purges = append(c.purges, purgeAt{fileAt{k.Volume, k.ID}, p})
 	}
+}
+
+// later reports whether key, which does not decode, is of a tag or lock mode this build never
+// writes.
+func later(key []byte) bool {
+	h := heads[SpaceFS]
+	if len(key) <= h {
+		return false
+	}
+	tag := key[h]
+	if layoutOf(SpaceFS, tag, 0) == bad && layoutOf(SpaceFS, tag, 1) == bad {
+		return true
+	}
+	return tag == InodeLock && len(key) == h+1+sizes[lock] && key[h+1]&^LockFlock > LockFloorMode
 }
 
 // count is how many of sorted name at.

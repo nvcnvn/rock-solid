@@ -888,3 +888,70 @@ func TestAnEvictionAskedAgainKeepsItsPlace(t *testing.T) {
 		t.Fatalf("asks kept %+v, want %+v", g.asked, want)
 	}
 }
+
+// The orphan scan frees files whose keys include a tag or lock mode this build never writes.
+func TestTheOrphanScanSkipsLaterBuildsKeys(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	const files = 4
+	inodes := make([]uint64, files)
+	token := uint64(10)
+	propose := func(tx Txn) {
+		token++
+		o.c.txn(o.l, tx, token)
+		o.c.settle()
+		if ans := o.c.answer(o.l, token); ans.Err != nil || ans.Result.FailedCheck >= 0 {
+			t.Fatalf("a setup Txn was answered %+v", ans)
+		}
+	}
+	for i := range inodes {
+		inodes[i] = uint64(i+1)<<SeqBits | 1
+		name := fmt.Appendf(nil, "f%d", i)
+		a := regAttr
+		if err := o.fs.Create(RootInode, RootInode, name, inodes[i], &a, nil, 1); err != nil {
+			t.Fatal(err)
+		}
+		propose(o.fs.Txn)
+		var tx Txn
+		later := mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: inodes[i], Tag: InodeLock, Mode: LockExclusive, Session: 7})
+		later[len(later)-9] = LockFloorMode + 1
+		tag := mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: inodes[i], Tag: InodeAttr})
+		tag[len(tag)-1] = InodeParent + 1
+		slot := mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: inodes[i] &^ seqMask, Tag: SlotOrphan, ID: 1})
+		slot[13] = SlotSum + 1
+		tx.Ops = append(tx.Ops, Put(later, nil), Put(tag, nil), Put(slot, nil))
+		propose(tx)
+		a = regAttr
+		if err := o.fs.Unlink(RootInode, name, inodes[i], &a, 5); err != nil {
+			t.Fatal(err)
+		}
+		propose(o.fs.Txn)
+	}
+	o.failover(regPlants{})
+	o.step(func(*core.Context, *Output) {})
+	tbl := chunkstore.SessionTable{Next: 1}
+	o.c.call(o.l, func(*core.Context, *Output) { o.sv.SetSessions(&tbl, o.sv.FetchSessions()) })
+	freed := func() (n int) {
+		for _, in := range inodes {
+			if !o.has(&Key{Space: SpaceFS, Volume: 1, Inode: in, Tag: InodeAttr}) {
+				n++
+			}
+		}
+		return n
+	}
+	passes := 0
+	for ; freed() < files && passes < 100; passes++ {
+		from := o.sv.next
+		for range 4 {
+			o.c.call(o.l, func(ctx *core.Context, out *Output) { o.sent = o.sv.Free(ctx, o.c.n[o.l].s, out, o.sent[:0]) })
+		}
+		o.c.settle()
+		for tok := from + 1; tok <= o.sv.next; tok++ {
+			ctx := o.c.ctx(o.l)
+			o.sv.Reply(&ctx, []Answer{o.c.answer(o.l, ServerToken|tok)}, nil)
+		}
+		o.c.tick()
+	}
+	if freed() != files || passes < 1 {
+		t.Fatalf("%d of %d orphans freed over %d passes", freed(), files, passes)
+	}
+}
