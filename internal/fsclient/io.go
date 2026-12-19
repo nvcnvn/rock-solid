@@ -598,8 +598,8 @@ func (m *Machine) drain(o *op, out *Output) {
 
 // commit serves FLUSH and FSYNC: the node's writes since its last commit set its size and its
 // mtime, the latest of its last write's time and the stored mtime plus 1 ns. One that leaves the
-// size as it is moves only the times, comparing the size alone (Touch), so nodes closing one file
-// at once never undo each other's compare. A size it extends
+// size as it is moves only mtime, comparing the size alone (Touch), so nodes closing one file at
+// once never undo each other's compare, nor another node's extension or raise. A size it extends
 // commits only while no purge is pending, its Txn checking the entry absent, and waits for one a
 // truncate the node took may have left, during which the truncate's drain cuts the writes sent
 // before it; reading the attributes again, it reads the entry with them and waits only while it
@@ -678,6 +678,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		b.Ctime = max(a.Ctime, b.Mtime)
 		o.attr, o.wtime, o.step = b, n.lastWrite, 3
 		if b.Size == a.Size {
+			o.attr.Ctime = a.Ctime
 			m.build(o, o.fs.Touch(ino, a.Size, max(n.lastWrite, n.reported)), out)
 			return
 		}

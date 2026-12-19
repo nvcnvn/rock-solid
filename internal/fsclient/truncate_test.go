@@ -479,7 +479,7 @@ func TestAnExtendingWritesFsyncWaitsForAPurgeItsEntryReadPreceded(t *testing.T) 
 	h.ok(h.write(ino, fh, 100, bytes.Repeat([]byte{1}, 40)))
 	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
 	a := h.attr(ino)
-	a.Mtime++
+	a.AllocEnd++
 	h.setAttr(ino, a)
 	h.held = true
 	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh})
@@ -726,7 +726,7 @@ func TestAnExtendingWritesFsyncPollsForAPurgeItsTxnFailedOn(t *testing.T) {
 	h.ok(h.write(ino, fh, 100, bytes.Repeat([]byte{1}, 40)))
 	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
 	a := h.attr(ino)
-	a.Mtime++
+	a.AllocEnd++
 	h.setAttr(ino, a)
 	h.held = true
 	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh})

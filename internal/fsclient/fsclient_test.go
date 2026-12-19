@@ -762,7 +762,7 @@ func TestARaisesRereadFromBeforeTheMachinesOwnUnlinkIsReadAgain(t *testing.T) {
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, []byte("hello")))
 	b := h.attr(ino)
-	b.Ctime++
+	b.AllocEnd++
 	h.setAttr(ino, b)
 	h.held = true
 	w := h.write(ino, fh, 40*core.ChunkSize, make([]byte, 4096))

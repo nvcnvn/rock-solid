@@ -269,7 +269,7 @@ func (f *FS) unlink(inode uint64, a *Attr, now int64) {
 	k := f.key(inode, InodeAttr, nil)
 	f.op(Check(k, f.attr(a), false))
 	b := *a
-	b.Nlink, b.Ctime = b.Nlink-1, now
+	b.Nlink, b.Ctime = b.Nlink-1, Ctime(a, now)
 	f.op(Put(k, f.attr(&b)))
 	if b.Nlink == 0 {
 		f.op(Put(f.slotKey(slotOf(inode), SlotOrphan, inode), nil))
@@ -550,7 +550,7 @@ func (f *FS) Link(dir, up uint64, name []byte, child uint64, a *Attr, now int64)
 	k := f.key(child, InodeAttr, nil)
 	f.op(Check(k, f.attr(a), false))
 	b := *a
-	b.Nlink, b.Ctime = b.Nlink+1, now
+	b.Nlink, b.Ctime = b.Nlink+1, Ctime(a, now)
 	f.op(Put(k, f.attr(&b)))
 	return f.end()
 }
@@ -701,20 +701,52 @@ func (f *FS) SetAttr(inode uint64, old, b *Attr, pending *Purge) error {
 }
 
 // Extend is SetAttr of a larger size, or of a raise of alloc_end, that commits only while no
-// purge of inode is pending, as the purge would zero bytes the new size covers.
+// purge of inode is pending, as the purge would zero bytes the new size covers. When b changes
+// only the size, the allocation and later times, it compares only old's size, allocation and
+// ctime, which every truncate moves, and Bumps the times, so another node's Touch, which moves
+// mtime alone, never fails it.
 func (f *FS) Extend(inode uint64, old, b *Attr) error {
-	return f.setAttr(inode, old, b, nil, false, true)
+	n, o := *b, *old
+	n.Size, n.AllocEnd, n.HoleLo, n.HoleHi, n.Mtime, n.Ctime = o.Size, o.AllocEnd, o.HoleLo, o.HoleHi, o.Mtime, o.Ctime
+	if n != o || b.Mtime < old.Mtime || b.Ctime < old.Ctime || old.HoleLo < old.HoleHi && b.HoleLo >= b.HoleHi {
+		return f.setAttr(inode, old, b, nil, false, true)
+	}
+	f.begin(slotOf(inode))
+	k := f.key(inode, InodeAttr, nil)
+	f.op(CheckField(k, AttrSize, old.Size))
+	f.op(CheckField(k, AttrAllocEnd, old.AllocEnd))
+	f.op(CheckField(k, AttrCtime, TimeField(old.Ctime)))
+	if old.HoleLo < old.HoleHi {
+		f.op(CheckField(k, attrHoleLo, old.HoleLo))
+		f.op(CheckField(k, attrHoleHi, old.HoleHi))
+	}
+	f.op(CheckAbsent(f.slotKey(slotOf(inode), SlotPurge, inode), false))
+	moved := func(off uint16, mode Mode, was, now uint64) {
+		if now != was {
+			f.op(Update(k, off, mode, now))
+		}
+	}
+	moved(AttrSize, Set, old.Size, b.Size)
+	moved(AttrAllocEnd, Set, old.AllocEnd, b.AllocEnd)
+	moved(AttrMtime, Bump, TimeField(old.Mtime), TimeField(b.Mtime))
+	moved(AttrCtime, Bump, TimeField(old.Ctime), TimeField(b.Ctime))
+	if b.HoleLo != old.HoleLo || b.HoleHi != old.HoleHi {
+		f.op(Update(k, attrHoleLo, Set, b.HoleLo))
+		f.op(Update(k, attrHoleHi, Set, b.HoleHi))
+	}
+	f.used(inode, b.Size-old.Size)
+	return f.end()
 }
 
-// Touch moves inode's mtime and ctime to at least t and 1 ns past the stored ones while its size
-// is still size: a commit of writes inside the file, which nodes writing it at once all make, so
-// it compares the size alone, and fails once the inode is gone.
+// Touch moves inode's mtime to at least t and 1 ns past the stored one while its size is still
+// size: a commit of writes inside the file, which nodes writing it at once all make, so it
+// compares the size alone, and fails once the inode is gone. It leaves ctime, which Extend
+// compares, so a node shows ctime as at least mtime.
 func (f *FS) Touch(inode, size uint64, t int64) error {
 	f.begin(slotOf(inode))
 	k := f.key(inode, InodeAttr, nil)
 	f.op(CheckField(k, AttrSize, size))
 	f.op(Update(k, AttrMtime, Bump, TimeField(t)))
-	f.op(Update(k, AttrCtime, Bump, TimeField(t)))
 	return f.end()
 }
 

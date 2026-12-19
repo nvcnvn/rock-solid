@@ -30,6 +30,12 @@ const (
 	AttrHoleBytes = AttrBytes + 16
 )
 
+// The offsets of the hole's first chunk and one past its last, in a value AttrHoleBytes long.
+const (
+	attrHoleLo = uint16(AttrBytes)
+	attrHoleHi = attrHoleLo + 8
+)
+
 // The file types of an attribute's mode, as st_mode's S_IFMT bits; a directory entry carries
 // the type shifted right by 12, as d_type does.
 const (
@@ -286,3 +292,7 @@ func DecodePurge(b []byte) (Purge, error) {
 // Mtime is what a close or fsync stores: the latest of the writer's time of its last write, the
 // stored mtime plus 1 ns, and the largest mtime the node reported for a write-shared file.
 func Mtime(stored, write, reported int64) int64 { return max(write, stored+1, reported) }
+
+// Ctime is what a change of a stores as its ctime at now: past a's ctime and mtime, so ctime never
+// returns to a value it had, which an extension's check relies on, and a node shows it moving.
+func Ctime(a *Attr, now int64) int64 { return max(now, max(a.Ctime, a.Mtime)+1) }

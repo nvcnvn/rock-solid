@@ -106,7 +106,7 @@ func TestAFlushAcrossAFenceCommitsNothing(t *testing.T) {
 	h.held = true
 	u := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
 	a := h.attr(ino)
-	a.Mtime++
+	a.AllocEnd++
 	h.setAttr(ino, a)
 	h.m.SetSession(8, &Output{})
 	h.held = false

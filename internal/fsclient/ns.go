@@ -468,7 +468,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if resize && s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) == 0 {
 			b.Mtime = meta.Mtime(a.Mtime, o.now, n.reported)
 		}
-		b.Ctime = max(o.now, a.Ctime+1)
+		b.Ctime = meta.Ctime(&a, o.now)
 		if resize {
 			b.Size = s.Size
 		}

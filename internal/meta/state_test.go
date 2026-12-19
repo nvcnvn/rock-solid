@@ -170,7 +170,7 @@ func TestACheckFieldPassesOnlyOnAPresentKeyHoldingIt(t *testing.T) {
 	}
 }
 
-// A Touch moves only the times while the size holds, and fails once a truncate moved the size or
+// A Touch moves only mtime while the size holds, and fails once a truncate moved the size or
 // the inode was freed, recreating nothing (#191).
 func TestATouchHoldsOnlyOnTheSizeOfALiveInode(t *testing.T) {
 	h := newFS(t)
@@ -178,7 +178,7 @@ func TestATouchHoldsOnlyOnTheSizeOfALiveInode(t *testing.T) {
 	a.Size, a.AllocEnd, a.Mtime = 3, 1, 10
 	h.create(RootInode, "f", f, a)
 	h.ok(h.f.Touch(f, 3, 5))
-	if got := h.attr(f); got.Size != 3 || got.AllocEnd != 1 || got.Mode != a.Mode || got.Mtime != 11 || got.Ctime <= a.Ctime {
+	if got := h.attr(f); got.Size != 3 || got.AllocEnd != 1 || got.Mode != a.Mode || got.Mtime != 11 || got.Ctime != a.Ctime {
 		t.Fatalf("after a Touch %+v", got)
 	}
 	cut := h.attr(f)
@@ -192,6 +192,58 @@ func TestATouchHoldsOnlyOnTheSizeOfALiveInode(t *testing.T) {
 	if ks := h.keysOf(f); len(ks) != 0 {
 		t.Fatalf("a Touch after the free left keys %q", ks)
 	}
+}
+
+// An Extend holds over a Touch and keeps its later mtime, fails on a change of the size or the
+// hole and on a truncate, one to the same size whose purge ran too, and leaves a value an older
+// release decodes and compares whole as it encodes it, a hole added or moved included (#274).
+func TestAnExtendHoldsOverATouchAndNotOverATruncate(t *testing.T) {
+	h := newFS(t)
+	f, a := ino(0, 2), plain
+	a.Size, a.AllocEnd = 3, 1
+	h.create(RootInode, "f", f, a)
+	stored := func() Attr {
+		t.Helper()
+		got := h.attr(f)
+		if v, _ := h.s.tree.Get(h.key(f, InodeAttr, "")); !bytes.Equal(v, AppendAttr(nil, &got)) {
+			t.Fatalf("stored %x, an older release encodes %+v as %x", v, got, AppendAttr(nil, &got))
+		}
+		return got
+	}
+	old := h.read(f)
+	h.ok(h.f.Touch(f, 3, 50*second))
+	raised := *old
+	raised.Raise(3, 3, 1)
+	raised.Size, raised.Mtime, raised.Ctime = 3000, 20*second, 20*second
+	h.ok(h.f.Extend(f, old, &raised))
+	got := stored()
+	if got.Size != 3000 || got.AllocEnd != 4 || got.HoleLo != 1 || got.HoleHi != 3 || got.Mtime <= 50*second {
+		t.Fatalf("after a Touch then an Extend %+v", got)
+	}
+	h.fails(h.f.Extend(f, old, &raised), false)
+	split := got
+	split.Raise(1, 1, 1)
+	h.ok(h.f.Extend(f, &got, &split))
+	if got = stored(); got.AllocEnd != 4 || got.HoleLo != 2 || got.HoleHi != 3 {
+		t.Fatalf("after a write into the hole %+v", got)
+	}
+	stale := got
+	stale.HoleLo = 1
+	grown := got
+	grown.Size++
+	h.fails(h.f.Extend(f, &stale, &grown), false)
+	h.ok(h.f.Truncate(f, &got, &got, nil))
+	cut := h.attr(f)
+	grown = cut
+	grown.Size++
+	h.fails(h.f.Extend(f, &cut, &grown), false)
+	purged := ops(Delete(h.slotKey(0, SlotPurge, f)))
+	run(t, h.s, purged)
+	again := cut
+	again.Ctime++
+	h.ok(h.f.Truncate(f, &cut, &again, nil))
+	run(t, h.s, purged)
+	h.fails(h.f.Extend(f, &cut, &grown), false)
 }
 
 func TestRangesAreHalfOpen(t *testing.T) {
@@ -521,4 +573,80 @@ func TestAReplayKeyHoldingNoRecordIsMalformed(t *testing.T) {
 	if _, ok := get(s, "a"); ok {
 		t.Fatal("a Txn whose record does not decode applied")
 	}
+}
+
+// A link from a node whose clock reads the ctime a late extension read moves ctime past it, after
+// a same-size truncate and its purge, so the extension fails rather than land over purged bytes.
+func TestALinkFromATrailingClockKeepsALateExtendOffAPurgedTruncate(t *testing.T) {
+	h := newFS(t)
+	f, a := ino(0, 2), plain
+	a.Size, a.AllocEnd, a.Mtime, a.Ctime = 3, 1, 100, 100
+	h.create(RootInode, "f", f, a)
+	old := h.read(f)
+	cut := *old
+	cut.Mtime, cut.Ctime = old.Mtime+1, old.Ctime+1
+	h.ok(h.f.Truncate(f, old, &cut, nil))
+	run(t, h.s, ops(Delete(h.slotKey(0, SlotPurge, f))))
+	got := h.attr(f)
+	h.ok(h.f.Link(RootInode, 0, []byte("g"), f, &got, old.Ctime))
+	grown := *old
+	grown.Size, grown.Ctime = old.Size+1, old.Ctime+5
+	h.fails(h.f.Extend(f, old, &grown), false)
+}
+
+// Mixed releases: an older release's Touch (mtime and ctime Bumped) fails a newer
+// release's extension built before it, which reads again and commits; an older release's
+// extension, a whole Check and Put, commits over the values a newer Touch and Extend leave, and the
+// newer release's field Updates over an older release's hole value leave its encoding.
+func TestOlderAndNewerReleasesExtendOverEachOthersValues(t *testing.T) {
+	h := newFS(t)
+	f, a := ino(0, 2), plain
+	a.Size, a.AllocEnd, a.Mtime, a.Ctime = 3, 1, 100, 100
+	h.create(RootInode, "f", f, a)
+	k := h.key(f, InodeAttr, "")
+	canon := func() Attr {
+		t.Helper()
+		got := h.attr(f)
+		if v, _ := h.s.tree.Get(k); !bytes.Equal(v, AppendAttr(nil, &got)) {
+			t.Fatalf("stored %x, AppendAttr %x", v, AppendAttr(nil, &got))
+		}
+		return got
+	}
+	oldTouch := func(size uint64, at int64) {
+		run(t, h.s, ops(CheckField(k, AttrSize, size), Update(k, AttrMtime, Bump, TimeField(at)), Update(k, AttrCtime, Bump, TimeField(at))))
+	}
+	read := h.read(f)
+	oldTouch(3, 200)
+	grown := *read
+	grown.Size, grown.Mtime, grown.Ctime = 10, 150, 150
+	h.fails(h.f.Extend(f, read, &grown), false)
+	read = h.read(f)
+	grown = *read
+	grown.Size, grown.Mtime, grown.Ctime = 10, read.Mtime+1, read.Ctime+1
+	h.ok(h.f.Extend(f, read, &grown))
+	canon()
+	h.ok(h.f.Touch(f, 10, 300))
+	got := canon()
+	older := got
+	older.Raise(3, 3, 1)
+	older.Size = 20
+	h.ok(h.f.setAttr(f, &got, &older, nil, false, true))
+	got = canon()
+	if got.HoleLo >= got.HoleHi {
+		t.Fatalf("no hole: %+v", got)
+	}
+	oldTouch(20, 400)
+	read = h.read(f)
+	newer := *read
+	newer.Raise(1, 1, 1)
+	newer.Size = 30
+	h.ok(h.f.Extend(f, read, &newer))
+	got = canon()
+	if got.Size != 30 || got.HoleLo != 2 {
+		t.Fatalf("after a newer Extend over an older hole value %+v", got)
+	}
+	older = got
+	older.Size = 40
+	h.ok(h.f.setAttr(f, &got, &older, nil, false, true))
+	canon()
 }

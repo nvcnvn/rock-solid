@@ -64,7 +64,7 @@ func (m *Machine) link(o *op, out *Output) {
 		n := m.node(ino)
 		n.attr = o.attr
 		if !o.replayed {
-			n.attr.Nlink, n.attr.Ctime = o.attr.Nlink+1, o.now
+			n.attr.Nlink, n.attr.Ctime = o.attr.Nlink+1, meta.Ctime(&o.attr, o.now)
 		}
 		m.change(n)
 		n.lookups++

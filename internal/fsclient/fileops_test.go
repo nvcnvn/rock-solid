@@ -284,7 +284,7 @@ func (h *mount) beside(i uint64) *mount {
 
 // Four nodes close a file they wrote inside of, each close's Txn built on the same attributes
 // before any lands: each commits with that one Txn, none reading the attributes again, and the
-// stored mtime moves past each node's write (#191).
+// stored mtime moves past each node's write, ctime staying for an extension to compare (#191, #274).
 func TestNodesClosingAFileAtOnceEachCommitWithItsFirstTxn(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
@@ -318,8 +318,8 @@ func TestNodesClosingAFileAtOnceEachCommitWithItsFirstTxn(t *testing.T) {
 		o.ok(flushes[i])
 	}
 	a := h.attr(ino)
-	if want := before.Mtime + 3000; a.Mtime < want || a.Size != before.Size || a.Ctime < a.Mtime {
-		t.Fatalf("after the closes size %d mtime %d ctime %d, want size %d, mtime at least %d", a.Size, a.Mtime, a.Ctime, before.Size, want)
+	if want := before.Mtime + 3000; a.Mtime < want || a.Size != before.Size || a.Ctime != before.Ctime {
+		t.Fatalf("after the closes size %d mtime %d ctime %d, want size %d, mtime at least %d, ctime %d", a.Size, a.Mtime, a.Ctime, before.Size, want, before.Ctime)
 	}
 }
 
@@ -455,7 +455,7 @@ func TestARetriedRaiseDoesNotCommitOverAPurgeItsPairedReadsMissed(t *testing.T) 
 			h.answerRead(rd)
 		}
 		if !truncated && len(ss) > 0 {
-			b.ok(b.write(ino, bfh, 0, []byte("b")))
+			b.ok(b.write(ino, bfh, h.attr(ino).Size, []byte("b")))
 			b.ok(b.sync(fuseproto.OpFsync, ino, bfh))
 		}
 		for _, s := range ss {

@@ -782,8 +782,17 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		m.get(o, 0, o.child, meta.InodeAttr, nil, out)
 		return
 	}
-	if o.fs.Txn.Ops[0].Kind == meta.OpCheckField && len(r.Updated) == 2 {
-		o.attr.Mtime, o.attr.Ctime = meta.TimeOf(r.Updated[0]), meta.TimeOf(r.Updated[1])
+	if o.fs.Txn.Ops[0].Kind == meta.OpCheckField {
+		u := r.Updated
+		for _, op := range o.fs.Txn.Ops {
+			if op.Kind != meta.OpUpdate || len(u) == 0 {
+				continue
+			}
+			if op.Off == meta.AttrMtime {
+				o.attr.Mtime = meta.TimeOf(u[0])
+			}
+			u = u[1:]
+		}
 	}
 	o.step = -1
 	m.run(o, out)

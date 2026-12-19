@@ -74,7 +74,9 @@ PunchFrom(en, k) ==
 VARIABLES
     size, alloc,        \* inode attributes in the MetaStore: the size and the chunks that may
                         \* hold data, alloc_end with its hole in the code
-    aver,               \* changes with every write of the attributes, as mtime does
+    aver,               \* changes with every write of the size or allocation, and every
+                        \* truncate: in the code the size, alloc_end, hole and ctime, which a
+                        \* commit of writes inside the size, moving mtime alone, leaves
     linked,             \* the inode has a directory entry
     orphan,             \* unlinked while open, not yet on the purge list
     gone,               \* the inode's keys are removed: unlinked and on the purge list
@@ -294,10 +296,16 @@ CommitSize(w) ==
     /\ UNCHANGED <<alloc, linked, orphan, gone, data, exists, seen, entry, punches, opens,
                    opening, reg, grace, rereg, fence, inc, purger, budget>>
 
-\* truncate() down: one transaction commits the new size, the allocation cut to the new end
-\* and a purge entry from the new size over the chunks it held, merged into a pending one.
+\* A truncate may set the size the file has. A configuration whose behaviors need none replaces
+\* this with NoSameSizeTruncate to stay within its budget.
+SameSizeTruncate == TRUE
+NoSameSizeTruncate == FALSE
+
+\* truncate() down, or to the size it has: one transaction commits the new size, the allocation
+\* cut to the new end and a purge entry from the new size over the chunks it held, merged into a
+\* pending one; to the same size it cuts the bytes writes landed past it.
 TruncateDown(i, s) ==
-    /\ ~gone[i] /\ budget.t > 0 /\ s < size[i]
+    /\ ~gone[i] /\ budget.t > 0 /\ (s < size[i] \/ (SameSizeTruncate /\ s = size[i]))
     /\ LET start == IF TruncEntryAtByte THEN s ELSE CeilChunk(s) * ChunkBytes
        IN entry' = [entry EXCEPT ![i] = Merge(@, start, {c \in alloc[i] : start < (c + 1) * ChunkBytes})]
     /\ size' = [size EXCEPT ![i] = s]

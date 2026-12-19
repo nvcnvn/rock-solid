@@ -67,3 +67,28 @@ func TestAnExtendingFsyncCommitsWhileAnotherNodeFsyncsEveryRound(t *testing.T) {
 		t.Fatalf("size after the extending fsync: %d, want 204", a.Size)
 	}
 }
+
+// A chmod from a node whose clock trails another node's last write moves ctime,
+// as stat shows it, past what it showed before (POSIX: chmod marks ctime for update).
+func TestAChmodFromATrailingClockMovesTheShownCtime(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	b := otherNode(h)
+	b.open(ino)
+	h.now = 50e9
+	h.ok(h.write(ino, fh, 0, []byte("x")))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	a := h.attr(ino)
+	before := max(a.Ctime, a.Mtime)
+	b.now = 10e9
+	b.ok(b.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: 0o600}}))
+	a = h.attr(ino)
+	if a.Mode&0o777 != 0o600 {
+		t.Fatalf("mode not set: %+v", a)
+	}
+	if after := max(a.Ctime, a.Mtime); after <= before {
+		t.Fatalf("shown ctime %d after the chmod, %d before it: %+v", after, before, a)
+	}
+}
