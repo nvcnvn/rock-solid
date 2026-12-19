@@ -28,7 +28,7 @@ var (
 	ErrGroupMajority = errors.New("meta: a metadata group would be left without a majority of up voters")
 	// ErrNoDestination reports a drain of a disk some of whose members no other disk can take.
 	ErrNoDestination = errors.New("meta: no disk can take some member of the disk")
-	// ErrSizeUnknown reports a drain a leader that took over cannot judge until an up disk's node reports its size: the operator repeats it.
+	// ErrSizeUnknown reports a drain or refill a leader that took over cannot judge until an up disk's node reports its size: the operator repeats it.
 	ErrSizeUnknown = errors.New("meta: the leader has not heard every up disk's size since it took over")
 	// ErrSessionsLive reports an out-of-service fact for a node with a session not fenced with its fence acknowledged.
 	ErrSessionsLive = errors.New("meta: a session of the node is not fenced with its fence acknowledged")
@@ -273,7 +273,8 @@ func (c *Control) Hold(now core.Tick, node uint32, d core.Tick, end bool) error 
 // refill_after, ending any hold: each stays a leaving member until its replacement recovers, and
 // the record commits the disk's age as at least refill_after, which a new leader takes as the ask. disks are the disks Step places over. ErrUnknownNode for a node with no
 // disk; ErrNodeNotDown unless every disk of it is down; ErrNoRefillDisk when the table that would
-// follow keeps a member of it that is not leaving, as one no eligible disk can take.
+// follow keeps a member of it that is not leaving, as one no eligible disk can take, or
+// ErrSizeUnknown when it would not once an up disk's node reports its size.
 func (c *Control) Refill(now core.Tick, node uint32, disks []chunkstore.Disk) error {
 	c.begin(now)
 	ids := c.nodeDisks(node)
@@ -287,13 +288,23 @@ func (c *Control) Refill(now core.Tick, node uint32, disks []chunkstore.Disk) er
 	for i := range ds {
 		ds[i].Refill = ds[i].Refill || slices.Contains(ids, ds[i].ID)
 	}
-	next := c.place(now, ds)
-	for _, pt := range next.Pools {
-		for i, e := range pt.PGs {
-			if slices.ContainsFunc(e.Members, func(m chunkstore.Member) bool { return !m.Leaving && slices.Contains(ids, m.Disk) }) {
-				return fmt.Errorf("%w: PG %s", ErrNoRefillDisk, pgName(core.PGID{Pool: pt.ID, Index: uint32(i)}))
+	kept := func(ds []chunkstore.Disk) (core.PGID, bool) {
+		for _, pt := range c.place(now, ds).Pools {
+			for i, e := range pt.PGs {
+				if slices.ContainsFunc(e.Members, func(m chunkstore.Member) bool { return !m.Leaving && slices.Contains(ids, m.Disk) }) {
+					return core.PGID{Pool: pt.ID, Index: uint32(i)}, true
+				}
 			}
 		}
+		return core.PGID{}, false
+	}
+	if pg, ok := kept(ds); ok {
+		if sized, wait := sizedUp(ds); wait != 0 {
+			if _, ok := kept(sized); !ok {
+				return sizeUnknown(wait)
+			}
+		}
+		return fmt.Errorf("%w: PG %s", ErrNoRefillDisk, pgName(pg))
 	}
 	for _, id := range ids {
 		c.unmark(id, true, now)
@@ -411,9 +422,11 @@ func (c *Control) Drainable(id uint32, disks []chunkstore.Disk) error {
 }
 
 // NoDestination is the first PG of the committed table with a member on disk id, not leaving,
-// that placement finds no other disk of disks for, false for none.
+// that placement finds no other disk of disks for, false for none or while placement would find
+// one once an up disk's node reports its size.
 func (c *Control) NoDestination(id uint32, disks []chunkstore.Disk) (core.PGID, bool) {
-	return c.noDestination(id, c.poolDisks(disks))
+	pg, none, _ := c.nowhere(id, c.poolDisks(disks))
+	return pg, none
 }
 
 // nowhere is noDestination, but with none false and wait the first up disk of ds of no known size

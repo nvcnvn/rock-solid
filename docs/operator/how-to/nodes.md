@@ -78,6 +78,8 @@ down mark, 1 minute for a PG that stopped taking writes. Then:
 
     The old copies stay as sources until the new ones are complete, so a node that comes back after all
     still helps.
+    Right after a control-plane leader change the refill may answer `waiting` for a second or so, until
+    the nodes report their disks' sizes to the new leader: run it again.
 
 - **Its pods must move** (Kubernetes keeps a StatefulSet's pods on a NotReady node): once the node is off
   and every disk of it is down, let Kubernetes move them:
