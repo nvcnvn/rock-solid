@@ -267,9 +267,11 @@ pgrep -f 'actions-runner-gate/bin/Runner[.]Worker' >/dev/null && t=\$((t + 2)) m
 		cap="10 18" tenants="j=\$(pgrep -cx Runner.Worker); t=\$((t + 4 * j)) m=12"
 		res=(~/.claude/bin/res run --now --cpu "$cpu" --mem 0 --name "rock-solid boxrun in rs-ci: ${*:1:6}" --) ;;
 	esac
+	# $wt is this process's own: a retry on the same runner after a killed attempt (preempted for a gate) finds
+	# that attempt's worktree, so it is removed before the add.
 	# Every run holds the heavy lock shared: old boxrun.sh runs, which take it alone, and the laptop's
 	# night sweep see it. Its scope's cgroup and GNU time's peak go beside the pid file, for peak.
-	local job="env CAPPED_MEM=${mem}G ~/runs/capped flock -n -s -E 75 $lock sh -c 'cd ~/rock-solid && { flock 9; git worktree add -q --detach $wt $sha; } 9>~/runs/.boxrun-wt.lock || exit 1
+	local job="env CAPPED_MEM=${mem}G ~/runs/capped flock -n -s -E 75 $lock sh -c 'cd ~/rock-solid && { flock 9; git worktree remove --force $wt 2>/dev/null; git worktree add -q --detach $wt $sha; } 9>~/runs/.boxrun-wt.lock || exit 1
 cut -d: -f3 /proc/self/cgroup >$pidf.cg
 cd $wt
 ${wait}echo \"boxrun: $r (\$(hostname)) at \$(git rev-parse --short HEAD), waited $waited s, $booking\" >&2
