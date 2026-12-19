@@ -193,9 +193,10 @@ type plants struct {
 	// grants over a conflicting owner of the mount, locksDropped adopts no predecessor's lock, and
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
 	// session the mount left, flockReleaseLost lets go of no flock at its open file's RELEASE, and
-	// lockFloorLost takes no lock floor from a lock request's scan, and floorHandoffLost none from
-	// a predecessor.
-	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost bool
+	// lockFloorLost takes no lock floor from a lock request's scan, floorHandoffLost none from a
+	// predecessor, and releaseFloorLost raises none when it unlocks a predecessor's lock.
+	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost,
+	releaseFloorLost bool
 	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file,
 	// sizeOwn commits the node's own end as the size, below another node's committed end, and
 	// appendAtKernel writes an O_APPEND WRITE at the offset the kernel sent.

@@ -47,13 +47,15 @@ type lockOwner struct {
 // lock key, the strongest any owner holds, and foreign set while its value names another daemon,
 // which a request rewrites before relying on it; busy the request whose scan or Txn changes the key,
 // which every other lock request of the file waits behind, as do waiting, the SETLKWs an owner of
-// this mount holds out.
+// this mount holds out. adopted marks a file whose key a predecessor held: its unlock scans the
+// keys, to raise the lock floor (FS.Unlock).
 type fileLocks struct {
 	ino     uint64
 	kind    byte
 	owners  []lockOwner
 	key     byte
 	foreign bool
+	adopted bool
 	busy    *op
 	waiting []*op
 }
@@ -394,8 +396,8 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		fl.busy, o.lsess, o.fs.Req, m.changed = o, m.cfg.Session, nil, true
-		if o.lmode == 0 && !settle && !o.again {
-			_ = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, m.writer())
+		if o.lmode == 0 && !settle && !o.again && !fl.adopted {
+			_ = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, m.writer(), nil, 0)
 			o.step = 2
 			m.sendTxn(o, out)
 			return
@@ -429,8 +431,10 @@ func (m *Machine) setlk(o *op, out *Output) {
 		case o.lmode == fl.key && (fl.key == 0 || bytes.Equal(val, m.writer())):
 			m.granted(o, fl, out)
 			return
+		case o.lmode == 0 && fl.adopted && !m.plant.releaseFloorLost:
+			err = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, val, hs, m.sessions.Acked)
 		case o.lmode == 0:
-			err = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, val)
+			err = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, val, nil, 0)
 		default:
 			err = o.fs.Lock(o.req.NodeID, fl.kind|o.lmode, o.lsess, hs, m.writer(), m.sessions.Acked)
 		}
@@ -878,6 +882,7 @@ func (m *Machine) adoptLocks(locks []Lock, out *Output) {
 			continue
 		}
 		fl := m.fileLocks(l.Ino, l.Mode&meta.LockFlock, true)
+		fl.adopted = true
 		if l.Owner == 0 {
 			continue
 		}

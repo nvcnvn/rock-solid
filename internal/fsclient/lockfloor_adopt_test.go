@@ -74,3 +74,41 @@ func TestPlantedFloorHandoffLostNamesTooOldAFloor(t *testing.T) {
 		t.Fatalf("with the handed-over floor lost, the successor's write names floor %d, not its node's 1", f)
 	}
 }
+
+// holderAfterRelease runs #277's order and returns the floor the next holder takes the lock with.
+// Session 7 holds a lock; its daemon restarts, and the successor, planted p, adopts it, its node's
+// table acknowledging version 2, which committed its incarnation, and gives the lock back; session
+// 9, its node's table acknowledging only version 1, takes it.
+func holderAfterRelease(t *testing.T, p plants) uint64 {
+	a := newMount(t, Config{})
+	ino, fh := a.create(meta.RootInode, "f")
+	a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	a.successor(a.m.Handles(nil), a.m.Locks(nil))
+	a.m.plant = p
+	a.m.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 10, Live: []uint64{7, 9}})
+	a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false)))
+	if ks := lockKeys(a, ino); len(ks) != 0 {
+		t.Fatalf("the successor's unlock left keys %+v", ks)
+	}
+	c := sessionNode(a, 9, chunkstore.SessionTable{Version: 1, Acked: 1, Next: 10, Live: []uint64{7, 9}})
+	c.ok(c.send(lk(fuseproto.OpSetlk, ino, c.open(ino).Fh, 5, 0, wholeFile, fuseproto.LockWrite, false)))
+	return heldFloor(c)
+}
+
+// The holder after a restarted daemon's successor gave the lock back names at least the version
+// that committed the successor's incarnation (#277): with floor 1, a storage node marked down,
+// counted as acknowledging version 2 without holding it, would order its write, then the
+// predecessor's late write after it.
+func TestTheHolderAfterASuccessorsReleaseNamesItsIncarnationsVersion(t *testing.T) {
+	if f := holderAfterRelease(t, plants{}); f < 2 {
+		t.Fatalf("the next holder names floor %d, below version 2 that committed the successor's incarnation", f)
+	}
+}
+
+// The sessions model's neg-release-floor-lost: a successor's release that raises no floor leaves
+// the next holder its node's older version.
+func TestPlantedReleaseFloorLostNamesTooOldAFloor(t *testing.T) {
+	if f := holderAfterRelease(t, plants{releaseFloorLost: true}); f != 1 {
+		t.Fatalf("with the release floor lost, the next holder names floor %d, not its node's 1", f)
+	}
+}
