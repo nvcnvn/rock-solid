@@ -201,7 +201,7 @@ func TestAHandleOfALeftSessionFailsAtASuccessor(t *testing.T) {
 func TestAFencedResumedSessionsHandlesAreAdoptedFenced(t *testing.T) {
 	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
 	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
-	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 3, Ino: 6, Lost: true}, {Fh: 4, Ino: 6}}, nil)
+	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 3, Ino: 6, Lost: true}, {Fh: 4, Ino: 6}}, nil, 0)
 	g.SetSession(ctx, 8, meta.SessionLease, &MountOutput{})
 	if got := g.Handles(nil); !slices.Equal(got, []Handle{{Fh: 3, Ino: 6, Fenced: true}, {Fh: 4, Ino: 6, Fenced: true}}) {
 		t.Fatalf("handles %+v", got)
@@ -218,7 +218,7 @@ func TestAFencedResumedSessionsLocksAreKeptLeft(t *testing.T) {
 	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
 	flock := Lock{Ino: 6, Owner: 1, Fh: 3, End: wholeFile, PID: 5, Mode: meta.LockFlock | meta.LockExclusive}
 	left := Lock{Ino: 7, Owner: 2, Fh: 4, End: wholeFile, PID: 5, Mode: meta.LockShared, Left: true}
-	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 3, Ino: 6}, {Fh: 4, Ino: 7}}, []Lock{flock, {Ino: 6, Mode: meta.LockFlock}, left})
+	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 3, Ino: 6}, {Fh: 4, Ino: 7}}, []Lock{flock, {Ino: 6, Mode: meta.LockFlock}, left}, 0)
 	g.SetSession(ctx, 8, meta.SessionLease, &MountOutput{})
 	flock.Left = true
 	if got := g.Locks(nil); !slices.Equal(got, []Lock{flock, left}) {
