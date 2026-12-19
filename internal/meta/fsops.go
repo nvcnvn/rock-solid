@@ -787,16 +787,8 @@ func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder, value 
 		from = f.val(start)
 	}
 	f.op(CheckEmpty(from, f.bound(inode, InodeLock, (kind|LockExclusive)+1), false))
-	if kept, h := lockFloor(held, kind); freed && floor > kept {
-		k := f.lockKey(inode, kind|LockFloorMode, 0)
-		if h != nil {
-			start := len(f.buf)
-			f.buf = append(f.buf, h.Value...)
-			f.op(Check(k, f.val(start), false))
-		} else {
-			f.op(CheckAbsent(k, false))
-		}
-		f.op(Put(k, f.u64(floor)))
+	if freed {
+		f.raiseFloor(inode, kind, held, floor)
 	}
 	start := len(f.buf)
 	f.buf = append(f.buf, value...)
@@ -829,16 +821,40 @@ func lockFloor(held []Holder, kind byte) (uint64, *Holder) {
 	return 0, nil
 }
 
+// raiseFloor raises kind's floor key on inode to floor, if above the one among held, checking
+// the value scanned (or its absence), so that a racing raise fails the non-final check.
+func (f *FS) raiseFloor(inode uint64, kind byte, held []Holder, floor uint64) {
+	kept, h := lockFloor(held, kind)
+	if floor <= kept {
+		return
+	}
+	k := f.lockKey(inode, kind|LockFloorMode, 0)
+	if h != nil {
+		start := len(f.buf)
+		f.buf = append(f.buf, h.Value...)
+		f.op(Check(k, f.val(start), false))
+	} else {
+		f.op(CheckAbsent(k, false))
+	}
+	f.op(Put(k, f.u64(floor)))
+}
+
 // Unlock drops session's lock of mode on inode if its key holds value, as the writer it names
 // wrote it: a dead writer's late unlock leaves its successor's key alone. Otherwise the non-final
-// check fails.
-func (f *FS) Unlock(inode uint64, mode byte, session uint64, value []byte) error {
+// check fails. A restarted daemon's successor giving back its predecessor's lock raises the
+// floor key to floor, the version of a session table listing its incarnation, given held, the
+// keys of mode's kind a scan found: the predecessor's writes may still land on a storage node
+// counted as acknowledging that version through its down mark, and the next holder's floor
+// makes the node hold it, refusing them, before it orders the holder's writes (the sessions
+// model's ReleaseKeepsFloor). Others pass held nil and floor 0.
+func (f *FS) Unlock(inode uint64, mode byte, session uint64, value []byte, held []Holder, floor uint64) error {
 	f.begin(slotOf(inode))
 	k := f.lockKey(inode, mode, session)
 	start := len(f.buf)
 	f.buf = append(f.buf, value...)
 	f.op(Check(k, f.val(start), false))
 	f.op(Delete(k))
+	f.raiseFloor(inode, mode&LockFlock, held, floor)
 	return f.end()
 }
 

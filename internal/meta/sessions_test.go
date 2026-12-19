@@ -1058,7 +1058,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 	own, lockInode := newFS(t), RootInode
 	lockOp := func(c *runClient, mode byte) {
 		if mode == 0 {
-			if r := own.do(own.f.Unlock(lockInode, c.mode, c.sc.Session(), nil)); r.FailedCheck > 0 {
+			if r := own.do(own.f.Unlock(lockInode, c.mode, c.sc.Session(), nil, nil, 0)); r.FailedCheck > 0 {
 				t.Fatalf("an unlock failed check %d, where only its key's may, once another Lock freed it for a session not Holding", r.FailedCheck)
 			}
 			c.mode = 0

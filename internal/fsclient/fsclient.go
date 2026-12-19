@@ -193,9 +193,11 @@ type plants struct {
 	// grants over a conflicting owner of the mount, locksDropped adopts no predecessor's lock, and
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
 	// session the mount left, flockReleaseLost lets go of no flock at its open file's RELEASE, and
-	// lockFloorLost takes no lock floor from a lock request's scan, and floorHandoffLost none from
-	// a predecessor.
-	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost bool
+	// lockFloorLost takes no lock floor from a lock request's scan, floorHandoffLost none from a
+	// predecessor, and releaseFloorLost raises none when it unlocks a predecessor's lock, and
+	// releaseFloorEarly raises it to the node's acknowledged version as its scan returns.
+	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost,
+	releaseFloorLost, releaseFloorEarly bool
 	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file,
 	// sizeOwn commits the node's own end as the size, below another node's committed end, and
 	// appendAtKernel writes an O_APPEND WRITE at the offset the kernel sent.
@@ -263,11 +265,16 @@ type Machine struct {
 	// is the value of the lock keys the daemon writes, naming it among its session's daemons;
 	// lockRng draws the waits before refusals, seeded by the session. floor is the newest lock
 	// floor a lock request read (meta.LockFloor), which the mount's chunk writes and reads name.
+	// inc is the incarnation a successor runs its resumed session under, incAt the version of the
+	// first session table that lists it, and incWait set while an unlock of a predecessor's lock
+	// waits for that table.
 	locks        []*fileLocks
 	sessions     chunkstore.SessionTable
 	sessKnown    bool
 	floor        uint64
 	lockVal      []byte
+	inc, incAt   uint64
+	incWait      bool
 	lockRng      *core.Rand
 	locksRefused uint64
 	// leftLocks are the locks owners took under a session the mount has left: the fence freed

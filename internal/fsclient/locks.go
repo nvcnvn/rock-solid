@@ -47,13 +47,17 @@ type lockOwner struct {
 // lock key, the strongest any owner holds, and foreign set while its value names another daemon,
 // which a request rewrites before relying on it; busy the request whose scan or Txn changes the key,
 // which every other lock request of the file waits behind, as do waiting, the SETLKWs an owner of
-// this mount holds out.
+// this mount holds out. adopted marks a file whose key a predecessor held: its unlock scans the
+// keys, to raise the lock floor (FS.Unlock) to incAt, once the node holds a table that lists the
+// mount's incarnation; the node's acknowledged version may lag the one that committed it, even
+// once the mount settles.
 type fileLocks struct {
 	ino     uint64
 	kind    byte
 	owners  []lockOwner
 	key     byte
 	foreign bool
+	adopted bool
 	busy    *op
 	waiting []*op
 }
@@ -259,6 +263,14 @@ func (g *Mount) SetSessions(t *chunkstore.SessionTable) {
 	}
 }
 
+// wakeIncListed runs the machine's unlocks of predecessors' locks that wait for a session table
+// listing the mount's incarnation, once the node holds one.
+func (g *Mount) wakeIncListed(ctx *core.Context) {
+	if g.m != nil && g.m.incWait && g.m.incAt != 0 {
+		g.feed(ctx, g.m.incListed)
+	}
+}
+
 // LockFloor is the newest lock floor the mount's lock requests read, or its predecessor's: the
 // floor a successor adopting the mount names until its own lock requests read it.
 func (g *Mount) LockFloor() uint64 {
@@ -283,6 +295,9 @@ func (m *Machine) SetSessions(t *chunkstore.SessionTable) {
 		return
 	}
 	s.Version, s.Acked, s.Next, s.Live, m.sessKnown = t.Version, t.Acked, t.Next, append(s.Live[:0], t.Live...), true
+	if m.incAt == 0 && m.inc != 0 && t.Older(m.cfg.Session, m.inc-1) {
+		m.incAt = t.Version
+	}
 	for _, o := range m.ops {
 		o.lpoll = 0
 	}
@@ -393,9 +408,14 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.granted(o, fl, out)
 			return
 		}
+		if o.lmode == 0 && fl.adopted && m.incAt == 0 && !m.plant.releaseFloorEarly {
+			m.incWait = true
+			fl.waiting = append(fl.waiting, o)
+			return
+		}
 		fl.busy, o.lsess, o.fs.Req, m.changed = o, m.cfg.Session, nil, true
-		if o.lmode == 0 && !settle && !o.again {
-			_ = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, m.writer())
+		if o.lmode == 0 && !settle && !o.again && !fl.adopted {
+			_ = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, m.writer(), nil, 0)
 			o.step = 2
 			m.sendTxn(o, out)
 			return
@@ -429,8 +449,12 @@ func (m *Machine) setlk(o *op, out *Output) {
 		case o.lmode == fl.key && (fl.key == 0 || bytes.Equal(val, m.writer())):
 			m.granted(o, fl, out)
 			return
+		case o.lmode == 0 && fl.adopted && m.plant.releaseFloorEarly:
+			err = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, val, hs, m.sessions.Acked)
+		case o.lmode == 0 && fl.adopted && !m.plant.releaseFloorLost:
+			err = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, val, hs, m.incAt)
 		case o.lmode == 0:
-			err = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, val)
+			err = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, val, nil, 0)
 		default:
 			err = o.fs.Lock(o.req.NodeID, fl.kind|o.lmode, o.lsess, hs, m.writer(), m.sessions.Acked)
 		}
@@ -742,7 +766,7 @@ func (m *Machine) dropLocks(out *Output) {
 				}
 			}
 		}
-		fl.owners, fl.key, fl.foreign = nil, 0, false
+		fl.owners, fl.key, fl.foreign, fl.adopted = nil, 0, false, false
 	}
 	for _, fl := range slices.Clone(m.locks) {
 		m.wake(fl, out)
@@ -878,6 +902,7 @@ func (m *Machine) adoptLocks(locks []Lock, out *Output) {
 			continue
 		}
 		fl := m.fileLocks(l.Ino, l.Mode&meta.LockFlock, true)
+		fl.adopted = true
 		if l.Owner == 0 {
 			continue
 		}
@@ -890,6 +915,17 @@ func (m *Machine) adoptLocks(locks []Lock, out *Output) {
 	}
 	for _, fl := range slices.Clone(m.locks) {
 		m.lockOp(fl.ino, 0, fl.kind, out)
+	}
+}
+
+// incListed wakes the unlocks of predecessors' locks that wait for a session table listing the
+// mount's incarnation, once the node holds one.
+func (m *Machine) incListed(out *Output) {
+	m.incWait = false
+	for _, fl := range slices.Clone(m.locks) {
+		if fl.adopted {
+			m.wake(fl, out)
+		}
 	}
 }
 
