@@ -3817,8 +3817,9 @@ PrimaryAwayPlans == {PrimaryAway}
 RestartPlans == {Reformatted, ReplicaThenMaint, Restarted, DownBackMoved}
 \* ci-restarts-at1..3 and ci-restarts-moved split them, each under the budget.
 \* ReplicaThenMaint, whose moved replica stays a leaving member, is past the
-\* budget beside the others: at step 1 ci-restarts-at1-maint checks it alone;
-\* at step 2 ci-restarts-at2 checks it with node 1 restarting,
+\* budget beside the others: at step 1 ci-restarts-at1-maint checks it alone
+\* with node 2 restarting and ci-restarts-at1-maint13 with node 1 or 3; at
+\* step 2 ci-restarts-at2 checks it with node 1 restarting,
 \* ci-restarts-at2-maint with node 2 and ci-restarts-at2-maint3 with node 3.
 \* With one fault at most, a behavior restarts one node or none, so the parts
 \* cover it all.
