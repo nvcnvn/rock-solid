@@ -259,6 +259,15 @@ func (g *Mount) SetSessions(t *chunkstore.SessionTable) {
 	}
 }
 
+// LockFloor is the newest lock floor the mount's lock requests read, or its predecessor's: the
+// floor a successor adopting the mount names until its own lock requests read it.
+func (g *Mount) LockFloor() uint64 {
+	if g.m == nil {
+		return g.resumedFloor
+	}
+	return g.m.floor
+}
+
 // raiseFloor raises the floor of the mount's chunk writes and reads to v.
 func (g *Mount) raiseFloor(v uint64) {
 	g.floor = max(g.floor, v)
@@ -399,8 +408,8 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		hs := m.holders(o)
-		if !m.plant.lockFloorLost {
-			m.floor = max(m.floor, meta.LockFloor(hs, fl.kind))
+		if f := meta.LockFloor(hs, fl.kind); f > m.floor && !m.plant.lockFloorLost {
+			m.floor, m.changed = f, true
 		}
 		own := slices.IndexFunc(hs, func(h meta.Holder) bool { return h.Session == o.lsess })
 		var val []byte
