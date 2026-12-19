@@ -202,13 +202,12 @@ type Recovery struct {
 	nextSeq     uint64
 	chain       []chainEntry
 	chainPieces [][]BlobRef
-	mi, pi      int
+	mi, pi, bi  int
 	pieceStep   bool
 	rest        []byte
 	container   BlobRef
 	bodies      [][]byte
 	blobs       []BlobRef
-	bi          int
 
 	lanes       []laneScan
 	minReplay   uint64
@@ -222,6 +221,7 @@ type Recovery struct {
 	markSegs    []uint32
 	maxKnown    uint64
 	maxDurable  uint64
+	markDurable uint64
 	keptDurable uint64
 	maxSeq      uint64
 	found       []foundHeader
@@ -1052,7 +1052,7 @@ func (r *Recovery) Log(ctx *core.Context) (*Log, error) {
 			l.slots.setTaken(s, info.slots)
 		}
 	}
-	l.markHolds = r.heldMarks(l)
+	l.marks = r.heldMarks(l)
 	if r.mode == ModeRebuild && r.hasManifest {
 		l.pinnedLSN = r.manifestPos.LSN
 	} else {

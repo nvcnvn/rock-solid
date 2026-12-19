@@ -284,6 +284,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			r.erase = append(r.erase, f)
 			if f.mark != nil && !f.headerless {
 				r.markSegs = append(r.markSegs, f.segment)
+				r.markDurable = max(r.markDurable, binary.LittleEndian.Uint64(f.mark[recDurable:]))
 			}
 		}
 	}
@@ -324,7 +325,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 // erases that header, so the next start would find the LSN missing with nothing to prove it, and end the log there.
 func (r *Recovery) unprovenLost() (lsn uint64) {
 	for _, l := range r.lost {
-		if r.keptDurable < l.LSN && r.manifestPos.LSN < l.LSN && !r.rotted(l.LSN) {
+		if max(r.keptDurable, r.markDurable) < l.LSN && r.manifestPos.LSN < l.LSN && !r.rotted(l.LSN) {
 			lsn = l.LSN
 		}
 	}

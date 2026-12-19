@@ -327,9 +327,18 @@ type markHold struct {
 	until   uint64
 }
 
+// markState is what recovery leaves the log of the doubt marks and lost records' holes it found: their holds, and
+// the newest LSN a mark names durable when neither the manifest nor a record the log keeps names it, 0 otherwise.
+// Until a manifest proves that LSN the mark may be the only proof of a lost record, which rot in the mark would drop
+// silently, as it reads as a torn header; so a checkpoint is due till then.
+type markState struct {
+	holds   []markHold
+	durable uint64
+}
+
 // Held reports whether a lost record's hole or a doubt mark keeps segment from the cleaner and from slot writes until a checkpoint since the restart is named.
 func (l *Log) Held(segment uint32) bool {
-	return slices.ContainsFunc(l.markHolds, func(h markHold) bool { return h.segment == segment && l.ReplayFloor() < h.until })
+	return slices.ContainsFunc(l.marks.holds, func(h markHold) bool { return h.segment == segment && l.ReplayFloor() < h.until })
 }
 
 // ReplayFloor is the LSN the oldest manifest recovery may still load replays after, 0 before a

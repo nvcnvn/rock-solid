@@ -326,7 +326,7 @@ func (r *Recovery) passMark(st *laneScan, seg, pos uint32, h *RecordHeader) {
 	end := pos + uint32(h.Layout.Blocks())
 	r.unreadIn(seg, pos, end)
 	r.marks = append(r.marks, h.Record.LSN)
-	r.maxDurable, r.keptDurable = max(r.maxDurable, h.Record.Durable), max(r.keptDurable, h.Record.Durable)
+	r.maxDurable, r.markDurable = max(r.maxDurable, h.Record.Durable), max(r.markDurable, h.Record.Durable)
 	if h.Record.LSN > r.replayFrom {
 		r.markSegs = append(r.markSegs, seg)
 	}
@@ -340,8 +340,12 @@ func (r *Recovery) passMark(st *laneScan, seg, pos uint32, h *RecordHeader) {
 // passed as a lost record, from the cleaner until a checkpoint taken after this restart: a replay
 // before then must find the mark or the hole again. A slot segment a round in flight opened again,
 // which recovery frees, it lists as used and empty instead, so that no lane or slot takes it before then.
-func (r *Recovery) heldMarks(l *Log) []markHold {
-	var held []markHold
+// It keeps too the newest LSN a mark names durable that neither the manifest nor a record the log keeps names.
+func (r *Recovery) heldMarks(l *Log) markState {
+	var held markState
+	if r.markDurable > max(r.manifestPos.LSN, r.keptDurable) {
+		held.durable = r.markDurable
+	}
 	segs := slices.Clone(r.markSegs)
 	for _, h := range r.holes {
 		if h.used {
@@ -349,7 +353,7 @@ func (r *Recovery) heldMarks(l *Log) []markHold {
 		}
 	}
 	for _, s := range segs {
-		held = append(held, markHold{segment: s, until: r.durable + 1})
+		held.holds = append(held.holds, markHold{segment: s, until: r.durable + 1})
 		if r.segs[s].state == segFree {
 			l.free[s/64] &^= 1 << (s % 64)
 			l.usage[s], l.streams[s] = SegmentUsage{State: SegmentUsed}, streamOfLane(r.segs[s].lane)

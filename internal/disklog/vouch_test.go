@@ -250,3 +250,17 @@ func TestACheckpointReplayingFromBeforeTheLostRecordProvesIt(t *testing.T) {
 		}
 	}
 }
+
+// After the checkpoint the log asked for, nothing is written: no later start asks for another, though no segment
+// header names that manifest yet, so the mark stays past the replay floor and held from the cleaner.
+func TestNoStartAsksForAnotherCheckpointOnceAManifestProvesTheMark(t *testing.T) {
+	h, _, _ := markedLostRound(t)
+	h.reopen()
+	h.checkpointWhenDue()
+	for start := 2; start <= 5; start++ {
+		h.reopen()
+		if h.log.CheckpointDue() {
+			t.Fatalf("start %d, nothing written since the checkpoint: a checkpoint is due again (replay floor %d)", start, h.log.ReplayFloor())
+		}
+	}
+}
