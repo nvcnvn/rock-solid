@@ -31,7 +31,8 @@ import (
 // 4's session evicted, so it starts a new one, whose grant starts at none. Then the faults stop
 // and the processes go on reading, writing what they still owe, for wbQuiet: long enough for a
 // session evicted again under a leader elected as the faults stop, which waits dead_wait from that
-// leader's start, to be fenced and the mount to start a new one.
+// leader's start, to be fenced and the mount to start a new one. Last, every file is read back
+// whole past the page cache (readBack).
 const (
 	wbFiles     = 4
 	wbProcs     = 4
@@ -70,12 +71,14 @@ type wbRun struct {
 	writers [wbFiles]*wbProc
 	ids     uint64
 	// mounted is set once the mount is ready, started once the files exist, quiet once the faults
-	// stop, after which no writer grows its file.
-	mounted, started, quiet bool
-	// gaveUp counts the give-ups the quiet time made, giveUpAt when it next looks for one.
-	gaveUp, giveUpAt int
-	upd              chunkstore.Update
-	rp               chunkstore.Response
+	// stop, after which no writer grows its file, draining once the quiet time ends, after which each
+	// process closes its file and opens none, and readingBack once all are closed (readBack).
+	mounted, started, quiet, draining, readingBack bool
+	// gaveUp counts the give-ups the quiet time made, giveUpAt when it next looks for one; backNext
+	// is the next file the read-back reads, backBytes the bytes it read.
+	gaveUp, giveUpAt, backNext, backBytes int
+	upd                                   chunkstore.Update
+	rp                                    chunkstore.Response
 	// granted is the inode of each granted chunk write sent and not yet answered, by ID; failedAt when each inode's flushes failed; taken node 4's session
 	// and takenAt when it took each; sentBeats each heartbeat node 4 sent in its session, by
 	// request, and grantedUnder the sessions an answer to one of their heartbeats granted space.
@@ -535,15 +538,16 @@ type wbProc struct {
 	p      *sim.Process
 	client uint32
 	// op is the index of its last call in the history, -1 before the first.
-	op            int
-	open, closing bool
-	writing       bool
-	file          int
-	ino           uint64
-	id            uint64
-	written, size int64
-	left          int
-	wake          core.Tick
+	op                    int
+	open, closing         bool
+	writing               bool
+	file                  int
+	ino                   uint64
+	id                    uint64
+	written, size, backAt int64
+	// back is where it is in the read-back (wbProc.readNext).
+	left, back int
+	wake       core.Tick
 	// openAt is when it opened the file it holds, and reported when its last fsync or close
 	// failed since.
 	openAt, reported core.Tick
@@ -568,6 +572,10 @@ func (pr *wbProc) Next(ctx *core.Context, acts []core.Action) []core.Action {
 func (pr *wbProc) next() {
 	w, p, rng := pr.w, pr.p, pr.w.rng
 	if pr.op >= 0 && !pr.took(w.hist.Ops()[pr.op]) {
+		return
+	}
+	if w.draining {
+		pr.readNext()
 		return
 	}
 	switch {
@@ -803,7 +811,10 @@ func (w *wbRun) run() (wbCounts, error) {
 	w.quiet = true
 	w.until(wbQuiet, func() bool { w.giveUpUnfound(); return w.errnoErr != nil })
 	w.heldErr = unheld(w.acked, w.whole)
-	w.t.Logf("at %d: %+v, sizes %v, %d give-ups", w.s.Time(), w.wbCounts, w.sizes, w.gaveUp)
+	if err := w.readBack(); err != nil {
+		return w.wbCounts, err
+	}
+	w.t.Logf("at %d: %+v, sizes %v, %d give-ups, %d bytes read back", w.s.Time(), w.wbCounts, w.sizes, w.gaveUp, w.backBytes)
 	if err := w.inv.Check(); err != nil {
 		return w.wbCounts, err
 	}

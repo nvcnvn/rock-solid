@@ -36,3 +36,15 @@ func (p *Process) Truncate(size int64) {
 		return nil
 	})
 }
+
+// DropCache drops the pages of node ino that hold no READ or WRITE, as echo 1 > /proc/sys/vm/drop_caches drops a FUSE
+// file's clean pages, so its next reads go to the daemon whatever keep_cache said.
+func (m *Mount) DropCache(ino uint64) {
+	if in := m.inodes[ino]; in != nil {
+		for i, pg := range in.pages {
+			if pg != nil && !pg.locked && pg.writes == 0 {
+				in.pages[i] = nil
+			}
+		}
+	}
+}

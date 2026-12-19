@@ -43,3 +43,25 @@ func TestAPageAWriteFilledCanBeReadBackOldBeforeItsWRITE(t *testing.T) {
 		t.Fatalf("write busy %v, errno %d, after %d WRITEs", w.Busy(), w.Errno, d.ops[fuseproto.OpWrite])
 	}
 }
+
+// A read after drop_caches goes to the daemon though the open kept the cache: here the daemon changed the file behind
+// the kernel's back, and only the read after the drop sees it.
+func TestAReadAfterDropCacheGoesToTheDaemon(t *testing.T) {
+	c := newMounts(t, 1, 1, func(d *daemon) { d.attrTTL, d.entryTTL, d.keep = 3600, 3600, keepAlways })
+	f := c.file("f", words(1, 0, 8))
+	p := c.proc(0)
+	read := func() string {
+		c.do(p, func() { p.Open("f", oRDONLY) })
+		defer c.do(p, p.Close)
+		return c.do(p, func() { p.Read(0, 8) })
+	}
+	read()
+	f.data = words(2, 0, 8)
+	if got := read(); got != string(words(1, 0, 8)) {
+		t.Fatalf("read %x with the cache kept, want the cached %x", got, words(1, 0, 8))
+	}
+	c.d[0].m.DropCache(f.ino)
+	if got := read(); got != string(words(2, 0, 8)) {
+		t.Fatalf("read %x after the drop, want the daemon's %x", got, words(2, 0, 8))
+	}
+}

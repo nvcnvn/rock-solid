@@ -13,8 +13,7 @@ import (
 
 // unheld checks invWbHeld: the first chunk, by inode and index, whose newest version in acked, those writes were
 // answered OK with, no disk holds whole, nor a later version, as whole gives each disk's newest whole version. The
-// quiet time's reads sample the files through the kernel's page cache, which most of them never leave, so a give-up
-// that dropped a version found whole would go unseen by them.
+// read-back checks only the bytes a clean close covers; this also covers a write acknowledged under a close that failed.
 func unheld(acked map[chunkstore.ChunkVersion]bool, whole func(core.ChunkID) []uint64) error {
 	newest := map[core.ChunkID]uint64{}
 	for k := range acked {
