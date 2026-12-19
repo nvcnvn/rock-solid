@@ -225,7 +225,7 @@ func (w *fsWork) build(o *fsOp) error {
 		}
 		return f.Lock(e.inode, LockShared+byte(rng.IntN(2)), 7+rng.Uint64N(2), held, nil, 0)
 	case 9:
-		return f.Unlock(e.inode, LockShared+byte(rng.IntN(2)), 7+rng.Uint64N(2), nil)
+		return f.Unlock(e.inode, LockShared+byte(rng.IntN(2)), 7+rng.Uint64N(2), nil, nil, 0)
 	}
 	head, ok := w.h.s.tree.Get(w.h.key(e.inode, InodeXattr, "user.x"))
 	if !ok && o.kind == 11 {
