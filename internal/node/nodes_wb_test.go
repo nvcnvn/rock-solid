@@ -44,6 +44,7 @@ const (
 	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed"
 	invWbKernel   = "the kernel takes every reply"
 	invWbLacks    = "each primary's facts count a member lacking chunk copies at its place exactly where short has its bit, adding up to lacking, and each recovery read out names another disk"
+	invWbHeld     = "once the quiet time's give-ups are made, some disk holds whole each chunk's newest acknowledged version or a later one"
 )
 
 // wbDisk gives the run's 256 MiB disks a log reserve that leaves the grants room above write_limit,
@@ -104,8 +105,8 @@ type wbRun struct {
 	// noSpaceAt is when a device refused a write sent through for space.
 	noSpaceAt []core.Tick
 	// wasDue is whether a heartbeat was due early after node 4's last pass.
-	wasDue                                                      bool
-	grantErr, answerErr, budgetErr, errnoErr, kernErr, lacksErr error
+	wasDue                                                               bool
+	grantErr, answerErr, budgetErr, errnoErr, kernErr, lacksErr, heldErr error
 	// lacksAt is when lacks next reads the primaries' facts, into members.
 	lacksAt core.Tick
 	members []ops.Member
@@ -168,6 +169,7 @@ func newWbRun(t testing.TB, seed uint64) *wbRun {
 	w.inv.Record(invWbErrno, &w.errnoErr)
 	w.inv.Record(invWbKernel, &w.kernErr)
 	w.inv.Record(invWbLacks, &w.lacksErr)
+	w.inv.Record(invWbHeld, &w.heldErr)
 	w.planted = w.lacks
 	return w
 }
@@ -800,6 +802,7 @@ func (w *wbRun) run() (wbCounts, error) {
 	w.until(3*meta.SessionLease, w.running)
 	w.quiet = true
 	w.until(wbQuiet, func() bool { w.giveUpUnfound(); return w.errnoErr != nil })
+	w.heldErr = unheld(w.acked, w.whole)
 	w.t.Logf("at %d: %+v, sizes %v, %d give-ups", w.s.Time(), w.wbCounts, w.sizes, w.gaveUp)
 	if err := w.inv.Check(); err != nil {
 		return w.wbCounts, err
