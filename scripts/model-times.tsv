@@ -365,6 +365,8 @@ sessions/neg-release-on-commit.cfg	2
 sessions/neg-replica-no-check.cfg	1
 sessions/neg-two-holders.cfg	1
 sessions/neg-unlock-floor-lost.cfg	23
+sessions/neg-handoff-floor-lost.cfg	87
+sessions/neg-release-floor-lost.cfg	10
 sessions/neg-window-per-run.cfg	2
 voters/ci-ask-rounds-5.cfg	171
 voters/ci-die-live.cfg	21
