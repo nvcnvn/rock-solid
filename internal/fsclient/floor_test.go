@@ -10,7 +10,7 @@ import (
 
 // A mount's chunk writes and reads name as their floor the acknowledged version of the newest session table
 // its node handed it: the table that tells its lock machine a fenced holder's key is free. The
-// chunk client of a session taken later names it too.
+// chunk client of a session taken later names it too, and a lock floor its lock machine read raises it.
 func TestAMountsChunkWritesAndReadsNameItsSessionTablesAcknowledgedVersion(t *testing.T) {
 	ctx, g, out, _ := resumedMount(t, plants{})
 	g.Settled()
@@ -50,6 +50,12 @@ func TestAMountsChunkWritesAndReadsNameItsSessionTablesAcknowledgedVersion(t *te
 	for _, read := range []bool{false, true} {
 		if f := floor(read); f != 6 {
 			t.Fatalf("a new session's write or read (%v) after a table acknowledging version 6 names floor %d", read, f)
+		}
+	}
+	g.feed(ctx, func(*Output) { g.m.floor = 8 })
+	for _, read := range []bool{false, true} {
+		if f := floor(read); f != 8 {
+			t.Fatalf("a write or read (%v) after a lock read floor 8 names floor %d", read, f)
 		}
 	}
 }

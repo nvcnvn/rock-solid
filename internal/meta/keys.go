@@ -69,10 +69,13 @@ const (
 // PieceBit set on a value's tag is the tag of its pieces.
 const PieceBit byte = 0x80
 
-// The lock modes of an l/{mode}/{session} key, LockFlock set in a flock's.
+// The lock modes of an l/{mode}/{session} key, LockFlock set in a flock's. LockFloorMode is the
+// mode of a kind's floor key, at session 0 (LockFloor): above the range of modes a lock request of
+// an older release scans, so that it never reads the key as a dead session's shared lock.
 const (
 	LockShared byte = iota + 1
 	LockExclusive
+	LockFloorMode
 )
 
 // LockFlock is set in the mode of a flock's key and clear in an fcntl lock's: the two kinds are
@@ -244,7 +247,7 @@ func DecodeKey(b []byte, k *Key) error {
 	case id:
 		k.ID = be.Uint64(b)
 	case lock:
-		if m := b[0] &^ LockFlock; m != LockShared && m != LockExclusive {
+		if m := b[0] &^ LockFlock; m != LockShared && m != LockExclusive && m != LockFloorMode {
 			return ErrBadKey
 		}
 		k.Mode, k.Session = b[0], be.Uint64(b[1:])
