@@ -688,6 +688,7 @@ func (g *Mount) feed(ctx *core.Context, f func(o *Output)) {
 	o.Reset()
 	g.m.left = remaining(g.until, ctx.Now)
 	f(o)
+	g.raiseFloor(g.m.floor)
 	for i := range o.Chunks {
 		g.chunk(ctx, &o.Chunks[i])
 	}
