@@ -15,23 +15,26 @@ import (
 )
 
 // State is what a mount's state memfd holds for a successor: the session it serves under, which the
-// successor resumes, the INIT parameters it negotiated, which the successor checks, and the file
-// handles the kernel holds and the locks its processes hold, which the successor adopts. Seq
-// numbers the writes of the memfd, the predecessor's included.
+// successor resumes, the INIT parameters it negotiated, which the successor checks, the file
+// handles the kernel holds and the locks its processes hold, which the successor adopts, and, while
+// it lists a lock, the mount's lock floor (fsclient.Mount.LockFloor), which the successor names.
+// Seq numbers the writes of the memfd, the predecessor's included.
 type State struct {
 	Seq     uint64
 	Session uint64
 	Params  fuseproto.Params
 	Handles []fsclient.Handle
 	Locks   []fsclient.Lock
+	Floor   uint64
 }
 
-// stateVersion leads a mount's state, so a successor of another release can tell its layout.
-// statePrev, the previous release's, marks no handle direct: an upgrade adopts its handles as
-// cached, as that release did. A state with no direct handle is written as statePrev, so a
-// rollback to that release adopts it.
+// stateVersion leads a mount's state, so a successor of another release can tell its layout. The
+// previous release writes statePrev, or stateDirect once a handle is direct, and reads both; a
+// state is written as the oldest of the three that holds it, stateVersion only for a lock floor,
+// which follows the locks, so a rollback to that release adopts every mount but those.
 const (
-	stateVersion = 6
+	stateVersion = 7
+	stateDirect  = 6
 	statePrev    = 5
 )
 
@@ -55,18 +58,20 @@ const (
 // ErrState is a state cut short, as by a crash in its write, or otherwise not one this release wrote.
 var ErrState = errors.New("fuse: not a whole mount state")
 
-// AppendState appends st: its version (statePrev while no handle is direct), Seq, session, INIT parameters, the count of handles, each
+// AppendState appends st: its version (stateVersion), Seq, session, INIT parameters, the count of handles, each
 // handle's number, inode, its open's request, the request that took its EIO, the last revalidation
 // a resume dropped (AttrLost) and its mark (Lost,
 // Fenced, Wrote or Unheld, and Direct), the count of locks, each lock's inode, owner, first and last byte,
-// process, mode and open file, then a CRC-32C of all before it, by which a successor tells a whole state from one its
+// process, mode and open file, the lock floor under stateVersion, then a CRC-32C of all before it, by which a successor tells a whole state from one its
 // predecessor's crash cut short. The daemon writes it over an older one, which may be longer, so
 // what follows it is not part of it.
 func AppendState(b []byte, st *State) []byte {
 	start := len(b)
 	version := uint32(statePrev)
-	if slices.ContainsFunc(st.Handles, func(h fsclient.Handle) bool { return h.Direct }) {
+	if st.Floor != 0 {
 		version = stateVersion
+	} else if slices.ContainsFunc(st.Handles, func(h fsclient.Handle) bool { return h.Direct }) {
+		version = stateDirect
 	}
 	b = binary.LittleEndian.AppendUint32(b, version)
 	b = binary.LittleEndian.AppendUint64(b, st.Seq)
@@ -109,6 +114,9 @@ func AppendState(b []byte, st *State) []byte {
 		}
 		b = binary.LittleEndian.AppendUint64(b, l.Fh)
 	}
+	if version == stateVersion {
+		b = binary.LittleEndian.AppendUint64(b, st.Floor)
+	}
 	return binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start:]))
 }
 
@@ -118,7 +126,7 @@ func DecodeState(b []byte) (State, error) {
 		return State{}, ErrState
 	}
 	v := binary.LittleEndian.Uint32(b)
-	if v != stateVersion && v != statePrev {
+	if v != stateVersion && v != stateDirect && v != statePrev {
 		return State{}, fmt.Errorf("fuse: a mount state of version %d", v)
 	}
 	end := stateEnd(b)
@@ -133,7 +141,7 @@ func DecodeState(b []byte) (State, error) {
 	st := State{Seq: binary.LittleEndian.Uint64(b[4:]), Session: binary.LittleEndian.Uint64(b[12:]), Params: p}
 	for h := b[stateHead : locks-4]; len(h) > 0; h = h[stateHandle:] {
 		mark := h[stateHandle-1]
-		if v == stateVersion {
+		if v != statePrev {
 			mark &^= markDirect
 		}
 		if mark > 4 {
@@ -143,7 +151,12 @@ func DecodeState(b []byte) (State, error) {
 			Open: binary.LittleEndian.Uint64(h[16:]), Failed: binary.LittleEndian.Uint64(h[24:]), AttrLost: binary.LittleEndian.Uint64(h[32:]),
 			Lost: mark == 1, Fenced: mark == 2, Wrote: mark == 3, Unheld: mark == 4, Direct: h[stateHandle-1]&markDirect != 0})
 	}
-	for l := b[min(locks, end):end]; len(l) > 0; l = l[stateLock:] {
+	floors := end
+	if v == stateVersion {
+		floors -= 8
+		st.Floor = binary.LittleEndian.Uint64(b[floors:])
+	}
+	for l := b[min(locks, floors):floors]; len(l) > 0; l = l[stateLock:] {
 		lk := fsclient.Lock{Ino: binary.LittleEndian.Uint64(l), Owner: binary.LittleEndian.Uint64(l[8:]), Start: binary.LittleEndian.Uint64(l[16:]),
 			End: binary.LittleEndian.Uint64(l[24:]), PID: binary.LittleEndian.Uint32(l[32:]), Mode: l[36] &^ lockLeft, Left: l[36]&lockLeft != 0}
 		lk.Fh = binary.LittleEndian.Uint64(l[37:])
@@ -155,14 +168,18 @@ func DecodeState(b []byte) (State, error) {
 	return st, nil
 }
 
-// stateEnd is where the checksum of the state b starts with lies, as its counts say: past b's end
-// when b is cut short of them.
+// stateEnd is where the checksum of the state b starts with lies, as its version and counts say:
+// past b's end when b is cut short of them.
 func stateEnd(b []byte) uint64 {
 	locks := stateHead + uint64(binary.LittleEndian.Uint32(b[stateHead-4:]))*stateHandle + 4
 	if uint64(len(b)) < locks {
 		return locks
 	}
-	return locks + uint64(binary.LittleEndian.Uint32(b[locks-4:]))*stateLock
+	end := locks + uint64(binary.LittleEndian.Uint32(b[locks-4:]))*stateLock
+	if binary.LittleEndian.Uint32(b) == stateVersion {
+		end += 8
+	}
+	return end
 }
 
 // ReadState is the newest whole state of the two slots of the memfd fd: a crash that cut its last
@@ -238,5 +255,9 @@ func (d *Daemon) writeState() {
 func (d *Daemon) current() *State {
 	p, _ := d.g.Params()
 	d.st.Session, d.st.Params, d.st.Handles, d.st.Locks = d.g.Session(), p, d.g.Handles(d.st.Handles[:0]), d.g.Locks(d.st.Locks[:0])
+	d.st.Floor = 0
+	if len(d.st.Locks) > 0 {
+		d.st.Floor = d.g.LockFloor()
+	}
 	return &d.st
 }

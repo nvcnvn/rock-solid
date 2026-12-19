@@ -91,9 +91,10 @@ type Mount struct {
 	// SetSession; their Data, the machine's buffer, lives until they complete.
 	refused []ChunkCall
 	// resumed is the session a predecessor held, which the mount took over under incarnation
-	// resumedInc, unsettled until every storage node refuses the older incarnations' writes.
-	resumed, resumedInc uint64
-	unsettled           bool
+	// resumedInc, unsettled until every storage node refuses the older incarnations' writes;
+	// resumedFloor is the predecessor's lock floor (LockFloor).
+	resumed, resumedInc, resumedFloor uint64
+	unsettled                         bool
 	// adopted is the handles the predecessor gave the kernel, until the machine takes them.
 	adopted []Handle
 	// adoptedLocks is the locks the predecessor's owners held, until the machine takes them.
@@ -267,11 +268,15 @@ func (g *Mount) replay(ctx *core.Context) {
 // handles from inc, a start time in microseconds, above every handle the predecessor gave the
 // kernel: each took an open's registration, far longer than a microsecond, since the
 // predecessor's own start. The machine takes handles and locks, those the predecessor listed
-// (Handles, Locks), as its own.
-func (g *Mount) Resume(session, inc uint64, p fuseproto.Params, handles []Handle, locks []Lock) {
+// (Handles, Locks), as its own, and the predecessor's lock floor (LockFloor), which its writes and
+// reads name from the first, before a lock request's scan reads the floor again.
+func (g *Mount) Resume(session, inc uint64, p fuseproto.Params, handles []Handle, locks []Lock, floor uint64) {
 	g.resumed, g.resumedInc, g.unsettled = session, inc, true
 	g.params, g.inited = p, true
 	g.adopted, g.adoptedLocks = handles, locks
+	if !g.plant.floorHandoffLost {
+		g.resumedFloor = floor
+	}
 }
 
 // Handles appends to dst the file handles a successor adopting the mount takes (Machine.Handles).
@@ -431,6 +436,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		cfg.Session = session
 		g.m = New(cfg)
 		g.m.nextFh, g.m.lockVal = g.resumedInc, binary.BigEndian.AppendUint64(nil, g.resumedInc)
+		g.m.floor = g.resumedFloor
 	}
 	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
 	if session != g.resumed {
