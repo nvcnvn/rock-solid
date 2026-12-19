@@ -198,3 +198,41 @@ func TestAServingMemberIsCreditedOnlyForAVersionItHoldsWholeListingNothing(t *te
 		t.Fatalf("the third member, listing the chunk, is credited with X %#x", xv)
 	}
 }
+
+// rep3, min_live 2: X is acknowledged on every member, then the second member restarts, its replay gating X. Its store
+// then loses X, as a decision settling it away would; it is no source of X once its node goes down again, while its
+// store does not serve.
+func TestAMemberWhoseStoreDroppedItsCreditedVersionIsNoSourceWhileDown(t *testing.T) {
+	t.Parallel()
+	r := seededSoleRun(t, 1, 3, 3)
+	c := r.c
+	x := watchEpochs(c, &r.a.rec)
+	ch := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
+	c.settle()
+	ms := r.members()
+	bn := c.node(ms[1].Disk)
+	xv := x.acked[ch]
+	c.s.Crash(uint32(bn), func(int, int, core.LBA) bool { return false })
+	c.s.Restart(uint32(bn))
+	c.settle()
+	st := c.reps[bn].Store()
+	if l := c.listed(bn, ch); !st.Serving() || l.Whole != 0 || gatedWhole(st, ch) != xv || x.clean[diskChunk{ms[1].Disk, ch}] < xv {
+		t.Fatalf("second member %+v gated %#x: the shape needs it serving X %#x gated, credited clean", l, gatedWhole(st, ch), xv)
+	}
+	cs := &st.chunks[st.chunkOf[PoolChunk{testPool, ch}]]
+	for _, oi := range cs.pending {
+		o := &st.ops[oi]
+		o.dropped = true
+		cs.version, cs.epoch = min(cs.version, o.prevVer), min(cs.epoch, o.prevEpoch)
+	}
+	r.tick(1_000_000)
+	c.s.Crash(uint32(bn), func(int, int, core.LBA) bool { return false })
+	c.s.Restart(uint32(bn))
+	if c.reps[bn].Store().Serving() {
+		t.Fatal("the shape needs the second member replaying")
+	}
+	if x.canSource(ms[1], pg0, ch, xv) {
+		t.Fatalf("the second member, whose store lost X %#x, is X's source while it replays", xv)
+	}
+}
