@@ -178,9 +178,10 @@ type epochChecks struct {
 	writes  map[core.RequestID]core.ChunkID
 	updates map[updateAt]core.ChunkID
 	held    map[heldAt]bool
-	// acked is the newest version of each chunk acknowledged to a client; clean the newest each disk held listing nothing of the chunk as it was acknowledged or as a recovery brought it.
-	acked map[core.ChunkID]uint64
-	clean map[diskChunk]uint64
+	// acked is the newest version of each chunk acknowledged to a client; clean the newest each disk held listing nothing of the chunk as it was acknowledged or as a recovery brought it; unread the newest each disk acknowledged as a member while its store, not serving, could not show it clean.
+	acked  map[core.ChunkID]uint64
+	clean  map[diskChunk]uint64
+	unread map[diskChunk]uint64
 	// rcvs is the version and interval of each disk's last recovery of an acknowledged chunk, the epoch model's rcv.
 	rcvs map[diskChunk]rcvAt
 	// prims is the primary disk of each PG interval the cluster's table recorded.
@@ -242,7 +243,7 @@ func watchEpochs(c *rcluster, rec *DiskRecord) *epochChecks {
 	x := &epochChecks{c: c, rec: rec, seen: make([]memberSeen, len(c.reps)), epochs: make([]uint64, len(c.reps)),
 		intervals: map[nodePG]uint32{}, activated: map[core.PGID]uint32{}, logs: map[uint32]uint64{},
 		decisions: map[core.PGID]map[uint32][]keptChunk{}, errs: map[string]error{},
-		writes: map[core.RequestID]core.ChunkID{}, updates: map[updateAt]core.ChunkID{}, held: map[heldAt]bool{}, acked: map[core.ChunkID]uint64{}, clean: map[diskChunk]uint64{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
+		writes: map[core.RequestID]core.ChunkID{}, updates: map[updateAt]core.ChunkID{}, held: map[heldAt]bool{}, acked: map[core.ChunkID]uint64{}, clean: map[diskChunk]uint64{}, unread: map[diskChunk]uint64{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
 	for _, inv := range epochInvariants {
 		c.inv.Register(inv, func() error { return x.errs[inv] })
 	}
@@ -312,6 +313,24 @@ func (x *epochChecks) event(d int, ev *core.Event, done bool) {
 	x.decided(r)
 	x.answers(d)
 	x.recovered(d)
+	x.served(d)
+}
+
+// served notes as clean on node d's disk, once its store serves, each version it acknowledged while it did not, as its index or its replay's gated versions hold it whole while the index lists nothing of the chunk.
+func (x *epochChecks) served(d int) {
+	o := x.c.reps[d]
+	if !o.Store().Serving() {
+		return
+	}
+	for k, v := range x.unread {
+		if k.disk != o.cfg.Disk {
+			continue
+		}
+		delete(x.unread, k)
+		if c, _ := o.Store().Index().Chunk(testPool, k.chunk); c.ListedIn == 0 && max(c.Whole, gatedWhole(o.Store(), k.chunk)) >= v {
+			x.clean[k] = max(x.clean[k], v)
+		}
+	}
 }
 
 // recovered notes each acknowledged chunk node d's last pass recovered, and as clean on d's disk at the version the recovery brought while its index lists nothing of it.
@@ -410,6 +429,8 @@ func (x *epochChecks) copies(d int, ch core.ChunkID, v uint64) {
 			if k := (diskChunk{o.cfg.Disk, ch}); holds && c.ListedIn == 0 {
 				x.clean[k] = max(x.clean[k], v)
 			}
+		} else if k := (diskChunk{o.cfg.Disk, ch}); holds && n != d {
+			x.unread[k] = max(x.unread[k], v)
 		}
 		if holds {
 			disks[o.cfg.Disk] = true
@@ -543,7 +564,7 @@ func (x *epochChecks) activations() error {
 	return nil
 }
 
-// sources checks each activated lead of its table's interval: a chunk it kept that it lacks, and does not call unfound, has an up member listing nothing, a member down for a full log holding it clean as its peering report counts it, or one not running to say; while the disk record has lost no disk, an unfound one with an acknowledged write has a member of any mark that held the newest clean when it was acknowledged or since a recovery and lists nothing, or only a version above it that it lacks as that version's primary, or one not running to say (property 19).
+// sources checks each activated lead of its table's interval: a chunk it kept that it lacks, and does not call unfound, has an up member listing nothing, a member down for a full log holding it clean as its peering report counts it, or one not running to say; while the disk record has lost no disk, an unfound one with an acknowledged write has a member of any mark that held the newest clean when it was acknowledged (as its store next served, if it did not then) or since a recovery and lists nothing, or only a version above it that it lacks as that version's primary, or one not running to say (property 19).
 func (x *epochChecks) sources() error {
 	x.note()
 	claimed := !x.tears && x.rec != nil && !slices.ContainsFunc(x.rec.Disks(), func(d RecordedDisk) bool { return d.Gone })
@@ -574,7 +595,7 @@ func (x *epochChecks) sources() error {
 	return nil
 }
 
-// canSource reports whether member m can serve chunk ch of PG pg: if acked is 0, an up member that lists nothing of it or runs no store to say; otherwise one of any mark that held version acked clean when it was acknowledged or since a recovery a later decision kept, holds it whole if running, in its index or in the durable versions its replay gated, as its peering report counts them, and lists nothing, lists only a version above it that it holds at most in part (in doubt or with its last record lost, as the model's log lacks it) though it was that version's primary, or runs no store to say.
+// canSource reports whether member m can serve chunk ch of PG pg: if acked is 0, an up member that lists nothing of it or runs no store to say; otherwise one of any mark that held version acked clean when it was acknowledged (as its store next served, if it did not then) or since a recovery a later decision kept, holds it whole if running, in its index or in the durable versions its replay gated, as its peering report counts them, and lists nothing, lists only a version above it that it holds at most in part (in doubt or with its last record lost, as the model's log lacks it) though it was that version's primary, or runs no store to say.
 func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked uint64) bool {
 	if m.Mark != MarkUp && acked == 0 {
 		return false

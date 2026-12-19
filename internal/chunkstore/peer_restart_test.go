@@ -117,3 +117,84 @@ func decidedThenRestarted(t *testing.T, seed uint64, crash []int, lose int) {
 	}
 	t.Logf("kept Z %#x, block reads %#x, Z answered %v %+v", z, was, zok, zr)
 }
+
+// rep3, min_live 2: X is acknowledged on every member. The second member logs Y and acknowledges it, then crashes and
+// restarts, and the primary answers the client while its replay runs (#283). Once its store serves, holding Y whole and
+// listing nothing, it is a source of the acknowledged Y as property 19 counts one: were the other two members to list the
+// chunk with it down, it alone would serve Y.
+func TestAMemberReplayingAsItsWriteIsAcknowledgedIsItsSource(t *testing.T) {
+	t.Parallel()
+	r := seededSoleRun(t, 1, 3, 3)
+	c := r.c
+	x := watchEpochs(c, &r.a.rec)
+	ch := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
+	c.settle()
+	ms := r.members()
+	bn := c.node(ms[1].Disk)
+	y := c.newest(bn, ch) + 1
+	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
+	for !x.held[heldAt{ch, y, bn}] {
+		if !c.step() {
+			t.Fatal("the second member never acknowledged Y")
+		}
+	}
+	c.s.Crash(uint32(bn), func(int, int, core.LBA) bool { return false })
+	c.s.Restart(uint32(bn))
+	c.until(id)
+	if c.reply(id).Version != y || c.reps[bn].Store().Serving() {
+		t.Fatalf("answer %+v, second member serving %v: the shape needs Y acknowledged while its replay runs", c.reply(id), c.reps[bn].Store().Serving())
+	}
+	c.settle()
+	if l := c.listed(bn, ch); max(l.Whole, gatedWhole(c.reps[bn].Store(), ch)) != y || l.ListedIn != 0 {
+		t.Fatalf("second member %+v: the shape needs it holding Y whole, in its index or gated by its replay, listing nothing", l)
+	}
+	if !x.canSource(ms[1], pg0, ch, x.acked[ch]) {
+		t.Fatalf("the second member, holding acknowledged Y %#x whole and listing nothing, is no source of it", y)
+	}
+}
+
+// rep3, min_live 2, recovery held back: X is acknowledged on every member, then Y on two with the third cut off. A
+// version the third acknowledged while its store did not serve is credited as it serves only as property 19's answer
+// test credits one: not Y, which its store serving lacks, listing nothing, nor X once the decision lists the chunk there.
+func TestAServingMemberIsCreditedOnlyForAVersionItHoldsWholeListingNothing(t *testing.T) {
+	t.Parallel()
+	r := seededSoleRun(t, 1, 3, 3)
+	c := r.c
+	x := watchEpochs(c, &r.a.rec)
+	plantAll(c, func(p *replicaPlants) { p.noRecovery = true })
+	ch := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
+	c.settle()
+	ms := r.members()
+	tn, k := c.node(ms[2].Disk), diskChunk{ms[2].Disk, ch}
+	xv := c.newest(tn, ch)
+	r.lose(ms[2].Disk)
+	r.publish()
+	c.untilActive()
+	c.settle()
+	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
+	c.until(id)
+	y := c.reply(id).Version
+	if l := c.listed(tn, ch); l.Whole != xv || l.ListedIn != 0 || y <= xv || !c.reps[tn].Store().Serving() {
+		t.Fatalf("third member %+v, Y %#x: the shape needs it serving X whole, listing nothing", l, y)
+	}
+	x.unread[k] = y
+	x.served(tn)
+	if x.clean[k] >= y {
+		t.Fatalf("the third member, holding X %#x whole, is credited with Y %#x", xv, y)
+	}
+	r.back(ms[2].Disk)
+	r.publish()
+	c.untilActive()
+	c.settle()
+	if l := c.listed(tn, ch); l.Whole != xv || l.ListedIn == 0 {
+		t.Fatalf("third member %+v: the shape needs it listing the chunk, holding X whole", l)
+	}
+	delete(x.clean, k)
+	x.unread[k] = xv
+	x.served(tn)
+	if x.clean[k] != 0 {
+		t.Fatalf("the third member, listing the chunk, is credited with X %#x", xv)
+	}
+}
