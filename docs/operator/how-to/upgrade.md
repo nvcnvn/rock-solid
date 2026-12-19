@@ -92,6 +92,10 @@ it opened while lost writes to it were not yet reported
 ([Guarantees](../concepts/guarantees.md#what-does-not-yet)): that mount's calls wait until a daemon of
 the newer build runs again.
 
+Going back to a build from before 2026-12-18 on a node whose last restart listed `disk_lost_record`:
+let the newer build run there a minute first. That build checkpoints the disk as it opens; the older one,
+started before that checkpoint, can open the disk short of writes it acknowledged without saying so.
+
 If `status` lists `voter_cannot_read` once the first voter is back on the older build, that build can't
 read the control plane's record. The walk stops at the next voter, as `safe-to-stop` refuses every voter
 that reads the record while another can't. Put the first voter on the newer build again.
