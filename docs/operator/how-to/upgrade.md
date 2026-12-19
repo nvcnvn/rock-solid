@@ -89,8 +89,8 @@ at a node, 3 paused, 4 refused before restarting anything.
 Before `--finalize`, go back the same way: the chart's previous version (or the previous binary) and a
 new walk. The older daemons take over the mounts, except, rarely, one where a process still holds a file
 it opened while lost writes to it were not yet reported
-([Guarantees](../concepts/guarantees.md#what-does-not-yet)): that mount's calls wait until a daemon of
-the newer build runs again.
+([Guarantees](../concepts/guarantees.md#what-does-not-yet)), or a lock on a file whose lock once passed
+from a fenced client: that mount's calls wait until a daemon of the newer build runs again.
 
 If `status` lists `voter_cannot_read` once the first voter is back on the older build, that build can't
 read the control plane's record. The walk stops at the next voter, as `safe-to-stop` refuses every voter

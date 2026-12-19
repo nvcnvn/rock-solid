@@ -180,7 +180,7 @@ func (r *fsRun) resume(d, old *daemon) {
 		d.inc = inc
 	}
 	p, _ := old.g.Params()
-	d.g.Resume(old.stSession, inc, p, old.st, nil)
+	d.g.Resume(old.stSession, inc, p, old.st, nil, 0)
 	r.adopt.adoptions++
 	r.listed(d, old.st)
 	for _, h := range old.st {
