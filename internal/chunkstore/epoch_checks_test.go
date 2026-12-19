@@ -316,11 +316,22 @@ func (x *epochChecks) event(d int, ev *core.Event, done bool) {
 	x.served(d)
 }
 
-// served notes as clean on node d's disk, once its store serves, each version it acknowledged while it did not, as its index or its replay's gated versions hold it whole while the index lists nothing of the chunk.
+// served notes as clean on node d's disk, once its store serves, each version it acknowledged while it did not, as its index or its replay's gated versions hold it whole while the index lists nothing of the chunk; and lowers each clean credit of the disk to the newest version its store, serving, holds whole, its writes in flight included, so a version it dropped or settled away credits it no longer while it does not serve.
 func (x *epochChecks) served(d int) {
 	o := x.c.reps[d]
 	if !o.Store().Serving() {
 		return
+	}
+	st := o.Store()
+	for ch := range x.acked {
+		k := diskChunk{o.cfg.Disk, ch}
+		if c, _ := st.Index().Chunk(testPool, ch); c.Whole < x.clean[k] {
+			whole := c.Whole
+			if ci, ok := st.chunkOf[PoolChunk{testPool, ch}]; ok {
+				whole, _ = st.gatedHeld(&st.chunks[ci], whole, 0)
+			}
+			x.clean[k] = min(x.clean[k], whole)
+		}
 	}
 	for k, v := range x.unread {
 		if k.disk != o.cfg.Disk {
@@ -595,7 +606,7 @@ func (x *epochChecks) sources() error {
 	return nil
 }
 
-// canSource reports whether member m can serve chunk ch of PG pg: if acked is 0, an up member that lists nothing of it or runs no store to say; otherwise one of any mark that held version acked clean when it was acknowledged (as its store next served, if it did not then) or since a recovery a later decision kept, holds it whole if running, in its index or in the durable versions its replay gated, as its peering report counts them, and lists nothing, lists only a version above it that it holds at most in part (in doubt or with its last record lost, as the model's log lacks it) though it was that version's primary, or runs no store to say.
+// canSource reports whether member m can serve chunk ch of PG pg: if acked is 0, an up member that lists nothing of it or runs no store to say; otherwise one of any mark that held version acked clean when it was acknowledged (as its store next served, if it did not then) or since a recovery a later decision kept, and still held whole when its store last served, holds it whole if running, in its index or in the durable versions its replay gated, as its peering report counts them, and lists nothing, lists only a version above it that it holds at most in part (in doubt or with its last record lost, as the model's log lacks it) though it was that version's primary, or runs no store to say.
 func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked uint64) bool {
 	if m.Mark != MarkUp && acked == 0 {
 		return false
