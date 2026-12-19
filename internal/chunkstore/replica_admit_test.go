@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
 	"math"
@@ -457,5 +458,80 @@ func TestTheDiskHeartbeatCarriesEachPoolsLiveBlocks(t *testing.T) {
 				t.Fatalf("disk %d reports pools %v of fill %d, want %v", d+1, ds.Pools, ds.Fill, want)
 			}
 		})
+	}
+}
+
+// #272: three disks, each the primary of one PG and a member of the others', take more
+// whole-chunk writes at once than their pools hold. Frames dropped for want of room fail versions,
+// so each primary asks for its PG's next interval and holds the writes that arrive meanwhile, each
+// in a pool buffer. Once the control plane starts the intervals asked for, and the client resends
+// each write a full pool lost on arrival, every write is answered and every pool drains.
+func TestAWriteBurstPastThePoolsEndsAnsweredOnceTheAskedIntervalsStart(t *testing.T) {
+	t.Parallel()
+	set := sim.DefaultSettings()
+	set.PoolBytes, set.PoolReserve = 64<<20, RecoveryReserve(testConfig())
+	set.PoolOn = map[uint32]int{3: 1 << 30}
+	c := newRClusterOn(t, rtable(4, 2), sim.New(1, set))
+	c.settle()
+	var base [3]int
+	for d := range base {
+		base[d] = c.s.Node(uint32(d)).Pool().Used()
+	}
+	data := func(i int) []byte { return bytes.Repeat([]byte{byte(1 + i/3)}, core.ChunkSize) }
+	at := func(i int) (core.PGID, core.ChunkID) {
+		pg := core.PGID{Pool: testPool, Index: uint32(i % 3)}
+		return pg, chunkIn(pg, 4, uint32(i/3))
+	}
+	ids := make([]core.RequestID, 72)
+	for i := range ids {
+		pg, ch := at(i)
+		ids[i] = c.write(pg, ch, 0, data(i))
+		c.runFor(3_000)
+	}
+	c.settle()
+	held := 0
+	for _, r := range c.reps {
+		for _, l := range r.leads {
+			held += len(l.held)
+		}
+	}
+	if held == 0 {
+		t.Fatalf("no primary holds a write after the burst; asks %+v", c.asks)
+	}
+	for {
+		asked := false
+		next := c.next(func(tb *Table) {
+			for _, a := range c.asks {
+				if _, e := tb.entry(a.PG); e != nil && a.Interval == e.Interval {
+					setInterval(tb, a.PG, e.Interval+1)
+					asked = true
+				}
+			}
+		})
+		if !asked {
+			break
+		}
+		c.publish(next, true)
+		c.settle()
+	}
+	for i, id := range ids {
+		if _, ok := c.cl.replies[id]; !ok {
+			pg, ch := at(i)
+			c.resend(id, pg, ch, 0, data(i))
+			c.settle()
+		}
+		if _, ok := c.cl.replies[id]; !ok {
+			t.Errorf("write %d unanswered after its resend", id)
+		}
+	}
+	for d, r := range c.reps {
+		for _, l := range r.leads {
+			if len(l.held) > 0 {
+				t.Errorf("disk %d still holds %d writes in PG %v", d+1, len(l.held), l.pg)
+			}
+		}
+		if p := c.s.Node(uint32(d)).Pool(); p.Used()-base[d] >= core.ChunkSize {
+			t.Errorf("disk %d's pool holds %d bytes, %d before the burst", d+1, p.Used(), base[d])
+		}
 	}
 }
