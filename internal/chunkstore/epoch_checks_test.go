@@ -316,11 +316,22 @@ func (x *epochChecks) event(d int, ev *core.Event, done bool) {
 	x.served(d)
 }
 
-// served notes as clean on node d's disk, once its store serves, each version it acknowledged while it did not, as its index or its replay's gated versions hold it whole while the index lists nothing of the chunk.
+// served notes as clean on node d's disk, once its store serves, each version it acknowledged while it did not, as its index or its replay's gated versions hold it whole while the index lists nothing of the chunk; and lowers each clean credit of the disk to the newest version its store, serving, holds whole, its writes in flight included, so a version it dropped or settled away credits it no longer while it does not serve.
 func (x *epochChecks) served(d int) {
 	o := x.c.reps[d]
 	if !o.Store().Serving() {
 		return
+	}
+	st := o.Store()
+	for ch := range x.acked {
+		k := diskChunk{o.cfg.Disk, ch}
+		if c, _ := st.Index().Chunk(testPool, ch); c.Whole < x.clean[k] {
+			whole := c.Whole
+			if ci, ok := st.chunkOf[PoolChunk{testPool, ch}]; ok {
+				whole, _ = st.gatedHeld(&st.chunks[ci], whole, 0)
+			}
+			x.clean[k] = min(x.clean[k], whole)
+		}
 	}
 	for k, v := range x.unread {
 		if k.disk != o.cfg.Disk {
