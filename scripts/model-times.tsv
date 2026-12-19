@@ -343,6 +343,7 @@ sessions/ci-lease.cfg	91
 sessions/ci-read.cfg	9
 sessions/ci-read-fail.cfg	108
 sessions/ci-rates.cfg	117
+sessions/ci-unlock.cfg	548
 sessions/neg-ack-reachable-only.cfg	354
 sessions/neg-ack-waits-down.cfg	1
 sessions/neg-answer-without-lease.cfg	5
@@ -363,6 +364,7 @@ sessions/neg-read-settle-skipped.cfg	2
 sessions/neg-release-on-commit.cfg	2
 sessions/neg-replica-no-check.cfg	1
 sessions/neg-two-holders.cfg	1
+sessions/neg-unlock-floor-lost.cfg	23
 sessions/neg-window-per-run.cfg	2
 voters/ci-ask-rounds-5.cfg	171
 voters/ci-die-live.cfg	21
