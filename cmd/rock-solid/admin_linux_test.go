@@ -134,8 +134,21 @@ func TestTheOperatorsCommandLineOverTCP(t *testing.T) {
 	if !holds(drained) {
 		t.Fatalf("disk %d holds no member to drain", drained)
 	}
-	if code, said := admin(p, "disk", "drain", fmt.Sprint(drained)); code != 0 || !strings.Contains(said, fmt.Sprintf("disk %d draining", drained)) {
-		t.Fatalf("disk drain %d exited %d: %s", drained, code, said)
+	// A leader that took over refuses a drain until its nodes reported the disks' sizes, and one
+	// whose other disks stalled until they are up again, and the operator repeats it.
+	if said, _ := moving(func() (string, bool) {
+		code, said := admin(p, "disk", "drain", fmt.Sprint(drained))
+		down := onLeader(t, p, func(_ *core.Context, c *meta.Control) bool {
+			return slices.ContainsFunc(c.Disks(), func(d meta.DiskEntry) bool {
+				m, _ := c.Detector().Mark(d.ID)
+				return !d.Gone && m == chunkstore.MarkDown
+			})
+		})
+		return said + "; " + voterState(p), code == 0 || !down && !strings.Contains(said, meta.ErrSizeUnknown.Error())
+	}); !strings.Contains(said, fmt.Sprintf("disk %d draining", drained)) {
+		t.Fatalf("disk drain %d: %s; disks %+v", drained, said, onLeader(t, p, func(_ *core.Context, c *meta.Control) []chunkstore.Disk {
+			return c.AppendDisks(nil)
+		}))
 	}
 	if code, said := admin(p, "disk", "remove", fmt.Sprint(drained)); code != 1 || !strings.Contains(said, "PGs still name it") {
 		t.Fatalf("a removal of disk %d still holding members exited %d: %s", drained, code, said)

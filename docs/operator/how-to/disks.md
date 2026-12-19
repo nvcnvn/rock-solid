@@ -41,7 +41,9 @@ serves, and with three nodes under `rep3` there is often nowhere to move it.
     $ rock-solid disk drain 4 -ctl $CTL
     ```
 
-    It is refused when placement finds no other disk for some PG; `disk undrain 4` takes it back.
+    It is refused when placement finds no other disk for some PG; `disk undrain 4` takes it back. Right
+    after a control-plane leader change it may answer `waiting` for a second or so, until the nodes report
+    their disks' sizes to the new leader: run it again.
 
 2. Wait until `explain disk 4` lists no PGs.
 3. Remove it from the cluster map, then from the node's `devices` or `-device`:

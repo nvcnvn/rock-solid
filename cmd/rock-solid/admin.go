@@ -132,10 +132,11 @@ type startingError struct{ error }
 
 func (e startingError) Unwrap() error { return e.error }
 
-// refusal is the leader's refusal, a startingError when it says a node has yet to join.
+// refusal is the leader's refusal, a startingError when it says a node has yet to join or to
+// report a disk's size to a new leader.
 func refusal(refused string) error {
 	err := errors.New("refused: " + refused)
-	if strings.Contains(refused, "has joined yet") {
+	if strings.Contains(refused, "has joined yet") || strings.Contains(refused, meta.ErrSizeUnknown.Error()) {
 		return startingError{err}
 	}
 	return err

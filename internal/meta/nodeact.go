@@ -1,8 +1,10 @@
 package meta
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -26,6 +28,8 @@ var (
 	ErrGroupMajority = errors.New("meta: a metadata group would be left without a majority of up voters")
 	// ErrNoDestination reports a drain of a disk some of whose members no other disk can take.
 	ErrNoDestination = errors.New("meta: no disk can take some member of the disk")
+	// ErrSizeUnknown reports a drain a leader that took over cannot judge until an up disk's node reports its size: the operator repeats it.
+	ErrSizeUnknown = errors.New("meta: the leader has not heard every up disk's size since it took over")
 	// ErrSessionsLive reports an out-of-service fact for a node with a session not fenced with its fence acknowledged.
 	ErrSessionsLive = errors.New("meta: a session of the node is not fenced with its fence acknowledged")
 	// ErrNoRefillDisk reports a refill of a node some of whose members no eligible disk can take.
@@ -390,13 +394,17 @@ func (c *Control) place(now core.Tick, ds []chunkstore.Disk) chunkstore.Table {
 
 // Drainable checks a drain of disk id over disks, the disks Step places over: ErrNoDestination
 // while a PG of the committed table has a member on it that placement finds no other disk for, as
-// on three nodes under rep3, since a drain that cannot finish would only stop refills onto it.
+// on three nodes under rep3, since a drain that cannot finish would only stop refills onto it;
+// ErrSizeUnknown instead while placement would find one once an up disk's node reports its size.
 func (c *Control) Drainable(id uint32, disks []chunkstore.Disk) error {
 	ds := c.poolDisks(disks)
 	for i := range ds {
 		ds[i].Drain = ds[i].Drain || ds[i].ID == id
 	}
-	if pg, none := c.noDestination(id, ds); none {
+	switch pg, none, wait := c.nowhere(id, ds); {
+	case wait != 0:
+		return sizeUnknown(wait)
+	case none:
 		return fmt.Errorf("%w: PG %s", ErrNoDestination, pgName(pg))
 	}
 	return nil
@@ -406,6 +414,37 @@ func (c *Control) Drainable(id uint32, disks []chunkstore.Disk) error {
 // that placement finds no other disk of disks for, false for none.
 func (c *Control) NoDestination(id uint32, disks []chunkstore.Disk) (core.PGID, bool) {
 	return c.noDestination(id, c.poolDisks(disks))
+}
+
+// nowhere is noDestination, but with none false and wait the first up disk of ds of no known size
+// when sizing those disks finds every member a destination.
+func (c *Control) nowhere(id uint32, ds []chunkstore.Disk) (pg core.PGID, none bool, wait uint32) {
+	if pg, none = c.noDestination(id, ds); !none {
+		return pg, false, 0
+	}
+	if sized, wait := sizedUp(ds); wait != 0 {
+		if _, none := c.noDestination(id, sized); !none {
+			return pg, false, wait
+		}
+	}
+	return pg, true, 0
+}
+
+// sizedUp is ds with each up disk of no known size that does not drain given a size, as its
+// node's next report will, and the first such disk, 0 for none: a leader that took over knows a
+// disk's size once its node reports. Only whether a disk can take a member counts, so any size does.
+func sizedUp(ds []chunkstore.Disk) ([]chunkstore.Disk, uint32) {
+	out, first := slices.Clone(ds), uint32(0)
+	for i := range out {
+		if d := &out[i]; d.Blocks == 0 && !d.Drain && d.Mark == chunkstore.MarkUp {
+			d.Blocks, first = math.MaxUint32, cmp.Or(first, d.ID)
+		}
+	}
+	return out, first
+}
+
+func sizeUnknown(disk uint32) error {
+	return fmt.Errorf("%w: disk %d has not reported its size", ErrSizeUnknown, disk)
 }
 
 func (c *Control) noDestination(id uint32, ds []chunkstore.Disk) (core.PGID, bool) {
