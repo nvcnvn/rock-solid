@@ -37,6 +37,7 @@ CONSTANTS
     WithLock,       \* clients contend for one lock
     MaxTerms, MaxReboots, MaxRises, MaxStops, MaxStalls, MaxEvicts, MaxCrashes,
     MaxPartitions, MaxWrites, MaxReads, MaxInFlight, MaxLost, MaxRestarts,
+    MaxUnlocks,     \* unlocks a live holder sends once its writes are answered
     NewSessions,    \* sessions a fenced client of the same node may start later, at first absent
     OnNode          \* sessions of the node an operator may mark out of service
 
@@ -184,7 +185,8 @@ Init ==
     /\ lockGen = IF WithLock THEN 1 ELSE 0
     /\ budget = [reboot |-> MaxReboots, rise |-> MaxRises, stop |-> MaxStops,
                  stall |-> MaxStalls, evict |-> MaxEvicts, crash |-> MaxCrashes,
-                 part |-> MaxPartitions, w |-> MaxWrites, r |-> MaxReads, lost |-> MaxLost, restart |-> MaxRestarts]
+                 part |-> MaxPartitions, w |-> MaxWrites, r |-> MaxReads, lost |-> MaxLost, restart |-> MaxRestarts,
+                 unlock |-> MaxUnlocks]
     /\ ops = [fresh |-> NewSessions, fact |-> FALSE, head |-> None, starts |-> {}]
     /\ hist = [done |-> {}, fenceInLease |-> FALSE, fencedApplied |-> FALSE,
                misordered |-> FALSE, trip |-> FALSE, outApplied |-> FALSE,
@@ -755,18 +757,30 @@ Answered(w) ==
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen,
                    budget, hist>>
 
-\* The owner grants the lock to the next client once the holder's session has left the
-\* table (with the rule off, once its fence commits); the next holder deletes the old key, and
-\* its own names its incarnation. The acknowledged version it saw is its writes' floor. A
-\* lock has two holders, and one more for each restart.
+\* The next client takes the lock once the table its node holds, acknowledged at v, shows the
+\* holder's session gone (with the rule off, once its fence commits), or once no session
+\* holds it; the next holder deletes the old key, and its own names its incarnation. v, which
+\* may lag the newest acknowledged version but never the client's last floor, is its writes'
+\* floor. A lock has two holders, and one more for each restart and each unlock.
 Grant(c) ==
-    /\ WithLock /\ lockHolder # c /\ Acting(c) /\ Live(c) /\ lockGen < 2 + MaxRestarts
-    /\ \/ lockHolder = 0
-       \/ lockHolder # 0 /\ IF ReleaseOnAck THEN LeftTable(lockHolder) ELSE ~Live(lockHolder)
+    /\ WithLock /\ lockHolder # c /\ Acting(c) /\ Live(c)
+    /\ lockGen < 2 + MaxRestarts + MaxUnlocks
+    /\ \E v \in cl[c].floor .. acked :
+       /\ \/ lockHolder = 0
+          \/ lockHolder # 0 /\ IF ReleaseOnAck THEN FencedIn(v, lockHolder) ELSE ~Live(lockHolder)
+       /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1, ![c].kinc = cl[c].inc, ![c].floor = v]
     /\ lockHolder' = c
     /\ lockGen' = lockGen + 1
-    /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1, ![c].kinc = cl[c].inc, ![c].floor = acked]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, budget, hist>>
+
+\* A live holder unlocks once its writes are answered: its unlock deletes its key.
+Unlock(c) ==
+    /\ WithLock /\ lockHolder = c /\ Acting(c) /\ cl[c].holds # 0 /\ budget.unlock > 0
+    /\ ~\E w \in writes : w.c = c
+    /\ lockHolder' = 0
+    /\ cl' = [cl EXCEPT ![c].holds = 0]
+    /\ budget' = [budget EXCEPT !.unlock = @ - 1]
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, hist>>
 
 -----------------------------------------------------------------------------
 \* New sessions and the out-of-service fact.
@@ -823,7 +837,7 @@ Next ==
     \/ \E c \in Clients : \/ SendRenewal(c) \/ RenewNow(c) \/ Stop(c) \/ Resume(c) \/ CrashClient(c)
                           \/ Evict(c) \/ Write(c) \/ Read(c) \/ Grant(c) \/ StageStart(c)
                           \/ RestartClient(c) \/ Settle(c) \/ Release(c) \/ RaiseInc(c)
-                          \/ LateUnlock(c) \/ LetGo(c)
+                          \/ LateUnlock(c) \/ LetGo(c) \/ Unlock(c)
     \/ \E c \in Clients, m \in rep : Answer(c, m)
     \/ \E t \in 1 .. MaxTerms, m \in req : Renew(t, m)
     \/ FenceDue \/ AckCommit \/ LoseLease \/ Stall \/ Wake \/ Lose \/ Activate
