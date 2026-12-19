@@ -681,6 +681,34 @@ func TestAFollowerAcknowledgesAnAppendOnceItIsDurable(t *testing.T) {
 	}
 }
 
+// A follower's round is in flight when the leader of term t appends the next entry, and then
+// replica 3, leading term t+1, replaces both entries with one of its own; the next round writes
+// term t+1's log, so no answer it sends may acknowledge term t's second entry, which the old leader,
+// still in term t, would count toward a commit.
+func TestAFollowerAcknowledgesNoEntryALaterTermReplacedWhileItsRoundWasInFlight(t *testing.T) {
+	n := newNet(t, 3, 1)
+	n.elect(0)
+	index, _ := follow(t, n, "a")
+	f := n.r[1]
+	term := f.s.rn.BasicStatus().Term
+	prev, err := n.r[0].st.Term(index - 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.recv(1, 0, raftpb.Message{Type: raftpb.MsgApp, To: 2, From: 1, Term: term, Index: index, LogTerm: term,
+		Entries: []raftpb.Entry{{Term: term, Index: index + 1, Data: []byte("b")}}})
+	n.recv(1, 2, raftpb.Message{Type: raftpb.MsgApp, To: 2, From: 3, Term: term + 1, Index: index - 1, LogTerm: prev,
+		Entries: []raftpb.Entry{{Term: term + 1, Index: index, Data: []byte("c")}}})
+	for f.flush != 0 {
+		for _, m := range n.durable(1) {
+			last, _ := f.st.LastIndex()
+			if held, _ := f.st.Term(m.Index); m.Type == raftpb.MsgAppResp && !m.Reject && (m.Index > last || held > m.Term) {
+				t.Fatalf("acknowledged index %d in term %d holding up to %d, index %d of term %d", m.Index, m.Term, last, m.Index, held)
+			}
+		}
+	}
+}
+
 func TestAVoteLeavesOnceItIsDurable(t *testing.T) {
 	n := newNet(t, 3, 1)
 	n.elect(0)
@@ -910,5 +938,21 @@ func TestSetPeerNamesTheNodeOfAMember(t *testing.T) {
 	n.heartbeat(2)
 	if !n.leaseRead(0) {
 		t.Fatal("member 2 fortified again does not count")
+	}
+}
+
+func TestAFollowersReadIndexIsAnswered(t *testing.T) {
+	n := newNet(t, 3, 1)
+	n.elect(0)
+	follow(t, n, "a")
+	n.settle()
+	f := n.r[1]
+	n.call(1, func(ctx *core.Context, out *Output) { f.s.ReadIndex(ctx, []byte("r1"), out) })
+	for range 5 {
+		n.advance(HeartbeatTick * TickInterval)
+		n.settle()
+	}
+	if len(f.reads) != 1 || string(f.reads[0].RequestCtx) != "r1" {
+		t.Fatalf("follower's ReadIndex gave %+v", f.reads)
 	}
 }

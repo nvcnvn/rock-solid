@@ -699,6 +699,9 @@ func (s *Shard) ready(ctx *core.Context, out *Output) {
 		if !raft.IsEmptyHardState(rd.HardState) {
 			s.hs = rd.HardState
 		}
+		// A message of an earlier term was stepped while a round was in flight, before a later
+		// term's message replaced the entries it acknowledges; this round writes the later log.
+		rd.Messages = slices.DeleteFunc(rd.Messages, func(m raftpb.Message) bool { return m.Term != 0 && m.Term < s.hs.Term })
 		lags := s.hs != s.cfg.Storage.HardState() && !s.plant.oldHardState
 		conf := lags && !s.plant.noConfRound && s.passesConf(rd.CommittedEntries)
 		if rd.MustSync || !raft.IsEmptySnap(rd.Snapshot) || conf {
