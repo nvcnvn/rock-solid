@@ -21,26 +21,34 @@ func (h *harness) writeUnflushed(s disklog.Stream, it disklog.Item) []core.LBA {
 	return writes
 }
 
-// At commit_depth 2 rounds 2 and 3 are acknowledged together, so round 3's header names only round 1 durable. Rounds 4
-// and 5 are in flight when the power goes, and only 5's record lands. Round 2's header turns bad past its first sector,
-// which reads as torn: round 5, two past it, is all that proves it was durable. Every start opens at round 3 and
-// reports round 2 lost, with the same writes in doubt: the first leaves that proof on disk for the next.
-func TestALostRoundProvenOnlyPastTheEndOpensReportingItAtEveryStart(t *testing.T) {
+// markedLostRound logs rounds 1 to 3 at commit_depth 2, so rounds 2 and 3 are acknowledged together and round 3's
+// header names only round 1 durable. Rounds 4 and 5 are in flight when the power goes, and only 5's record lands.
+// Round 2's header turns bad past its first sector, which reads as torn: round 5, two past it, is all that proves it
+// was durable. It returns the LSN acknowledged and round 5's header block.
+func markedLostRound(t *testing.T) (h *harness, acked uint64, five core.LBA) {
 	cfg := testConfig(128)
 	cfg.CommitDepth = 2
-	h := slotHarness(t, 4096, 8, cfg)
+	h = slotHarness(t, 4096, 8, cfg)
 	h.put(disklog.Cold, h.write(1, 1, 1))
 	h.submit(disklog.Hot, h.write(2, 120, 2))
 	h.submit(disklog.Cold, h.write(3, 1, 3))
 	h.run()
-	acked := h.log.DurableLSN()
+	acked = h.log.DurableLSN()
 	rec := h.eventsOf(disklog.Durable)[1]
 	if acked != 3 || rec.LSN != 2 {
 		t.Fatalf("acknowledged to LSN %d, the hot lane's record at LSN %d; want 3 and 2", acked, rec.LSN)
 	}
 	h.writeUnflushed(disklog.Hot, h.write(4, 1, 4))
-	h.crashLanding(h.writeUnflushed(disklog.Hot, h.write(5, 1, 5))...)
+	writes := h.writeUnflushed(disklog.Hot, h.write(5, 1, 5))
+	h.crashLanding(writes...)
 	h.disk.FlipBit(rec.LBA, 600, 1)
+	return h, acked, writes[len(writes)-1]
+}
+
+// In markedLostRound's case every start opens at round 3 and reports round 2 lost, with the same writes in doubt: the
+// first leaves that proof on disk for the next.
+func TestALostRoundProvenOnlyPastTheEndOpensReportingItAtEveryStart(t *testing.T) {
+	h, acked, _ := markedLostRound(t)
 	doubted := -1
 	for start := 1; start <= 3; start++ {
 		res := h.recover(disklog.ModeOpen)
@@ -49,6 +57,68 @@ func TestALostRoundProvenOnlyPastTheEndOpensReportingItAtEveryStart(t *testing.T
 				start, res.durable, res.err, res.lost, len(res.doubted), acked)
 		}
 		doubted = len(res.doubted)
+	}
+}
+
+// checkpointWhenDue checkpoints, as the log's owner does at its next step, when the log has one due.
+func (h *harness) checkpointWhenDue() {
+	h.t.Helper()
+	if h.log.CheckpointDue() {
+		h.checkpointRuns(nil, 0)
+	}
+}
+
+// In markedLostRound's case the first start marks round 5's header in doubt to keep the proof for the next start, and
+// the owner checkpoints when the log asks; then a bit of the mark rots, which reads as a torn header. The next start
+// opens at round 3, as acknowledged: the manifest proves it.
+func TestAMarkProvingALostRoundThatRotsDropsNothing(t *testing.T) {
+	h, acked, five := markedLostRound(t)
+	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked || res.lost != 2 {
+		t.Fatalf("start 1: recovered to LSN %d, %v, lost %d; want LSN %d with LSN 2 reported lost", res.durable, res.err, res.lost, acked)
+	}
+	h.checkpointWhenDue()
+	h.disk.FlipBit(five, 100, 1)
+	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable < acked {
+		t.Fatalf("start 2, the mark rotted: recovered to LSN %d, %v, lost %d; want LSN %d or past", res.durable, res.err, res.lost, acked)
+	}
+}
+
+// As TestAMarkProvingALostRoundThatRotsDropsNothing, but the power goes before each write or flush of the checkpoint,
+// landing every write since the last flush or none: the start after leaves the checkpoint due until one is done.
+func TestAPowerCutDuringTheCheckpointAfterAMarkLeavesItDue(t *testing.T) {
+	for k := 0; ; k++ {
+		for _, land := range []bool{false, true} {
+			h, acked, five := markedLostRound(t)
+			h.reopen()
+			if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.log.DurableLSN()}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
+				t.Fatal(err)
+			}
+			h.absorb()
+			for n := 0; len(h.pending) > 0; h.step(0) {
+				if a := h.pending[0].act.Kind; a == core.ActDiskWrite || a == core.ActDiskFsync {
+					if n++; n > k {
+						break
+					}
+				}
+			}
+			if len(h.pending) == 0 {
+				return
+			}
+			h.disk.Crash(func(int, core.LBA) bool { return land })
+			if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable < acked {
+				t.Fatalf("cut before write or flush %d of the checkpoint (landing %v): recovered to LSN %d, %v, lost %d; want LSN %d or past",
+					k+1, land, res.durable, res.err, res.lost, acked)
+			}
+			h.checkpointWhenDue()
+			h.disk.FlipBit(five, 100, 1)
+			if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable < acked {
+				t.Fatalf("cut before write or flush %d of the checkpoint (landing %v), the mark rotted at the next start: recovered to LSN %d, %v, lost %d; want LSN %d or past",
+					k+1, land, res.durable, res.err, res.lost, acked)
+			}
+		}
 	}
 }
 
@@ -147,6 +217,36 @@ func TestARecordNamesDurableAllButItsLastCommitDepthLSNs(t *testing.T) {
 			if d := h.record(ev).Record.Durable; d+uint64(depth) < ev.LSN {
 				t.Fatalf("commit_depth %d: the record of LSN %d names only LSN %d durable", depth, ev.LSN, d)
 			}
+		}
+	}
+}
+
+// As TestAMarkProvingALostRoundThatRotsDropsNothing, but the checkpoint the log asks for replays from before the lost
+// record (an owner whose index still waits on older records): its manifest still proves the lost LSN once the mark
+// rots, and no checkpoint is due after it.
+func TestACheckpointReplayingFromBeforeTheLostRecordProvesIt(t *testing.T) {
+	for _, floor := range []uint64{0, 1, 2} {
+		h, acked, five := markedLostRound(t)
+		if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked || res.lost != 2 {
+			t.Fatalf("start 1: recovered to LSN %d, %v, lost %d; want LSN %d with LSN 2 reported lost", res.durable, res.err, res.lost, acked)
+		}
+		if !h.log.CheckpointDue() {
+			t.Fatal("no checkpoint due after start 1")
+		}
+		if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: floor}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
+			t.Fatal(err)
+		}
+		h.absorb()
+		h.run()
+		if h.log.CheckpointDue() {
+			t.Fatalf("replay LSN %d: a checkpoint is still due after the one the log asked for", floor)
+		}
+		h.disk.FlipBit(five, 100, 1)
+		if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable < acked {
+			t.Fatalf("replay LSN %d, the mark rotted: recovered to LSN %d, %v, lost %d; want LSN %d or past", floor, res.durable, res.err, res.lost, acked)
 		}
 	}
 }
