@@ -89,6 +89,31 @@ func TestPlacementSeed26932(t *testing.T) {
 // held on its own, so the domain that set balanced and available held a block under held.
 func TestPlacementSeed57118(t *testing.T) { placementRun(t, 57118, &placementStats{}) }
 
+// Seed 1080496352800 (#271) left PGs pinned through heal: lowering replicas marked a member of each pinned PG leaving, and the placement rules ignore an edit naming more disks than the width, as the control plane refuses one of a PG with a leaving member, so heal's unpin went nowhere and balance could not move the pinned members off their disk.
+func TestPlacementHealUnpinsAMovingPG(t *testing.T) {
+	l := newLayout(rep(2, 8), 1, 1)
+	h := &history{stats: &placementStats{}}
+	h.next(t, l, l.inputs(allMoves))
+	in := l.inputs(0)
+	for i := range l.pools().PGs {
+		in.Edits = append(in.Edits, Edit{PG: pg(i), Disks: []uint32{0, 1}, Pinned: true})
+	}
+	h.next(t, l, in)
+	l.pool.Replicas, l.pool.MinLive = 1, 1
+	h.next(t, l, l.inputs(0))
+	for i, e := range l.pools().PGs {
+		if !e.Pinned || e.leaving() < 0 {
+			t.Fatalf("PG %d is %+v, want pinned and moving", i, e)
+		}
+	}
+	h.heal(t, l)
+	for i, e := range l.pools().PGs {
+		if e.Pinned {
+			t.Fatalf("PG %d still pinned after heal: %+v", i, e)
+		}
+	}
+}
+
 func placementRun(t *testing.T, seed uint64, stats *placementStats) {
 	r := core.NewRand(seed)
 	l := randomLayout(r)
@@ -396,23 +421,31 @@ func (h *history) checkCopies(i int, old *PoolTable, b, e *PGEntry, l *layout, i
 	return nil
 }
 
-// heal brings every disk up, undrained and unpinned, and computes tables, each once the last one's moves have copied, until one proposes no move and leaves no PG moving: every disk is then within its margin and available + held within the largest margin of balanced.
+// heal brings every disk up, undrained and unpinned, and computes tables, each once the last one's moves have copied, until one proposes no move and leaves no PG moving: every disk is then within its margin and available + held within the largest margin of balanced. A pinned PG is unpinned once it has no leaving member, as the control plane takes no edit of a moving PG.
 func (h *history) heal(t *testing.T, l *layout) {
 	t.Helper()
 	for i := range l.disks {
 		l.disks[i].Mark, l.disks[i].Drain = MarkUp, false
 	}
 	in := l.inputs(0)
-	for i, e := range l.pools().PGs {
-		if e.Pinned {
-			disks := make([]uint32, len(e.Members))
-			for j, m := range e.Members {
-				disks[j] = m.Disk
+	for range 20 {
+		pinned := false
+		for i, e := range l.pools().PGs {
+			if !e.Pinned {
+				continue
 			}
-			in.Edits = append(in.Edits, Edit{PG: core.PGID{Pool: 1, Index: uint32(i)}, Disks: disks})
+			pinned = true
+			if e.leaving() < 0 {
+				in.Edits = append(in.Edits, Edit{PG: core.PGID{Pool: 1, Index: uint32(i)}, Disks: disksOf(&e)})
+			}
 		}
+		h.next(t, l, in)
+		if !pinned {
+			break
+		}
+		l.hold()
+		in = l.reportAll(0)
 	}
-	h.next(t, l, in)
 	h.settle(t, l)
 }
 
