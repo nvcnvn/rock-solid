@@ -1,0 +1,69 @@
+package fsclient
+
+import (
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// touchedEveryRound answers h's sends round by round while another node writes inside the file and
+// fsyncs it every round, so each of its commits moves only the times, until u is answered.
+func touchedEveryRound(t *testing.T, h, b *mount, ino, bfh, u uint64, what string) {
+	t.Helper()
+	for round := 0; !h.replied(u); round++ {
+		if round == 10 {
+			t.Fatalf("%s is still unanswered after %d rounds", what, round)
+		}
+		rds, ss, cs := h.reads, h.sent, h.chunks
+		h.reads, h.sent, h.chunks = nil, nil, nil
+		b.ok(b.write(ino, bfh, 0, []byte("b")))
+		b.ok(b.sync(fuseproto.OpFsync, ino, bfh))
+		for _, rd := range rds {
+			h.answerRead(rd)
+		}
+		for _, s := range ss {
+			h.answerTxn(s)
+		}
+		for _, c := range cs {
+			h.answerChunk(c)
+		}
+		h.serve()
+	}
+	h.ok(u)
+}
+
+// A raise of alloc_end commits while another node fsyncs every round: its commit leaves the size and
+// the allocation as they are, so it does not fail the raise's check (#274).
+func TestARaiseCommitsWhileAnotherNodeFsyncsEveryRound(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.held = true
+	u := h.write(ino, fh, 3*core.ChunkSize, []byte("past"))
+	touchedEveryRound(t, h, b, ino, bfh, u, "the write past the allocation")
+	if a := h.attr(ino); a.AllocEnd < 4 || a.Mtime == 0 {
+		t.Fatalf("attributes after the raise: %+v", a)
+	}
+}
+
+// An fsync that extends the size commits while another node fsyncs every round (#274).
+func TestAnExtendingFsyncCommitsWhileAnotherNodeFsyncsEveryRound(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	h.ok(h.write(ino, fh, 200, []byte("past")))
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.held = true
+	u := h.sync(fuseproto.OpFsync, ino, fh)
+	touchedEveryRound(t, h, b, ino, bfh, u, "the extending fsync")
+	if a := h.attr(ino); a.Size != 204 {
+		t.Fatalf("size after the extending fsync: %d, want 204", a.Size)
+	}
+}
