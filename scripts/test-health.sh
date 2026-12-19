@@ -1,7 +1,8 @@
 #!/bin/bash
 # Rewrites the issue "Test health" with what each automatic test of scripts/test-health.tsv produced (tools/sweep
 # health), and comments on it, mentioning the repository's owner, only when one was below its floor at two daily checks in
-# a row. The issue is the one labelled test-health, a label only a collaborator can set; the first run opens it.
+# a row. The issue is the oldest labelled test-health, a label only a collaborator can set; the first run opens it, so a
+# later issue given the label by mistake is never rewritten.
 #   scripts/test-health.sh [-dry-run]
 #   scripts/test-health.sh -stale [-dry-run]
 # With -stale it watches the watch instead, from another workflow (retriage.yml): it comments once, with the mention, when
@@ -23,7 +24,7 @@ export GITHUB_REPOSITORY_OWNER=${GITHUB_REPOSITORY%%/*}
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-n=$(gh issue list --label test-health --state all --limit 1 --json number -q '.[].number')
+n=$(gh issue list --label test-health --state all --limit 200 --json number -q 'map(.number) | min // empty')
 [ -z "$n" ] || gh issue view "$n" --json body -q .body >"$tmp/body.md"
 if [ -n "$stale" ]; then
 	if [ -z "$n" ] && [ -z "$(gh label list --search test-health --json name -q '.[] | select(.name == "test-health") | .name')" ]; then
