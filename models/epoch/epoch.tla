@@ -3809,8 +3809,9 @@ PeerPlansReplica ==
     {RemovedAndBack, MaintKeepsPrimary, ReplicaThenPrimary, BelowMinLive, MaintMerges, LateReport}
 PeerPlansPrimary == {PrimaryBack, PrimaryAway, PrimaryThenMaint}
 PeerPlans == PeerPlansReplica \cup PeerPlansPrimary
-\* neg-recovery-covers-at-read and neg-reorder-after-other-primary each run
-\* the one plan of PeerPlans that breaks it within the budget.
+\* neg-recovery-covers-at-read, neg-reorder-after-other-primary and
+\* neg-merge-before-kept each run the one plan of PeerPlans that breaks it
+\* within the budget.
 PrimaryBackPlans == {PrimaryBack}
 PrimaryAwayPlans == {PrimaryAway}
 RestartPlans == {Reformatted, ReplicaThenMaint, Restarted, DownBackMoved}
