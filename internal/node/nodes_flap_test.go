@@ -209,6 +209,7 @@ type flapResult struct {
 // newFlapRun is a nodes run whose 3-copy pool takes writes, w its writer, past its first five of each PG once run steps it.
 func newFlapRun(t *testing.T, seed uint64) (*nodesRun, *flapWriter) {
 	r := newNodesRun(t, seed, loopPlants{})
+	r.noMount = true
 	for i, n := range devicesOn {
 		for k := range n {
 			r.s.Node(uint32(firstStore + i)).Disk(k).SetSlow(1)
@@ -331,5 +332,57 @@ func TestADriveThatStallsItsOnlyVoterTooStaysOutFromItsSecondStall(t *testing.T)
 	if r.stall > 2*(hang+2_000_000) {
 		t.Fatalf("a PG's writes stalled %.1f s in %d stalls of %.0f s, the disk marked down %d times over %d leader changes: no leader remembers the last stall",
 			float64(r.stall)/1e6, r.stalls, float64(hang)/1e6, r.downs, r.terms-1)
+	}
+}
+
+// metaOwner is the storage node whose device leads a metadata group, or 0.
+func (r *nodesRun) metaOwner() uint32 {
+	for _, sr := range r.ns {
+		for _, dm := range sr.dms {
+			if dm.dl.D == nil {
+				continue
+			}
+			for _, a := range dm.dl.D.metas {
+				if a != nil && a.Err() == nil && a.Shard() != nil && a.Shard().Raft().Leader() == a.ReplicaID() {
+					return sr.id
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// A flap run's writer writes under node 4's session with no mount to answer a metadata group's new
+// owner, which asks the control plane to evict every session that does not re-register: its session
+// outlives the takeover, as a fenced one would stall every PG's writes on no fault of the run's.
+func TestAFlapRunsSessionOutlivesAMetadataTakeover(t *testing.T) {
+	r, w := newFlapRun(t, 1)
+	run := func(d core.Tick) {
+		for end := r.s.Time() + d; r.s.Time() < end && !r.stopped(); {
+			r.step()
+			w.step()
+		}
+	}
+	run(2_000_000)
+	owner, session := r.metaOwner(), w.session
+	if owner == 0 || session == 0 {
+		t.Fatalf("no metadata owner (%d) or session (%d) to start from", owner, session)
+	}
+	for i := range r.ns {
+		if id := r.ns[i].id; id != owner {
+			r.s.Partition(owner, id, false)
+			r.cuts = append(r.cuts, cut{owner, id, r.s.Time() + 10_000_000})
+		}
+	}
+	run(12_000_000)
+	if o := r.metaOwner(); o == owner || o == 0 {
+		t.Fatalf("the metadata group's owner stayed on node %d, now %d", owner, o)
+	}
+	run(40_000_000)
+	if r.stopped() || w.lost != nil {
+		t.Fatal(r.inv.Check(), w.lost)
+	}
+	if w.session != session {
+		t.Errorf("the writer's session %d gave way to %d, its writes refused %d times", session, w.session, w.bad[chunkstore.StatusRefused])
 	}
 }
