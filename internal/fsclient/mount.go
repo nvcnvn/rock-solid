@@ -217,6 +217,7 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 		g.cl.Release(ctx)
 	}
 	g.askVolume(ctx)
+	g.wakeIncListed(ctx)
 	if left == 0 || g.session == g.dead || g.unsettled && !g.plant.noIncFence || g.resumed != 0 && !g.mapped {
 		return
 	}
@@ -435,7 +436,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		cfg := g.cfg
 		cfg.Session = session
 		g.m = New(cfg)
-		g.m.nextFh, g.m.lockVal = g.resumedInc, binary.BigEndian.AppendUint64(nil, g.resumedInc)
+		g.m.nextFh, g.m.lockVal, g.m.inc = g.resumedInc, binary.BigEndian.AppendUint64(nil, g.resumedInc), g.resumedInc
 		g.m.floor = g.resumedFloor
 	}
 	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
