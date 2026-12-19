@@ -73,8 +73,10 @@ CONSTANTS
     FloorBeforeRead,        \* a primary serves a read only once it holds that version
     SettleBeforeRead,       \* and only once every write it ordered while it held an older
                             \* one has committed or ended
-    StopReadsOnFail         \* nor one naming a floor once a write it ordered in its interval
+    StopReadsOnFail,        \* nor one naming a floor once a write it ordered in its interval
                             \* failed, until the next interval activates
+    LockKeepsFloor          \* a grant that frees a fenced holder's key raises the lock's floor
+                            \* to its own, and every grant's floor is at least the lock's
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -119,6 +121,7 @@ VARIABLES
     writes,     \* client writes in flight, queued, replicating, or held by every member
                 \* until their primary commits them
     lockHolder, lockGen,
+    lockFloor,  \* the lock's floor key: the newest floor a grant freeing a fenced key named
     budget,
     ops,        \* sessions not yet started, the node's out-of-service fact, and the leader's
                 \* staged starts and fact with what their Txns check
@@ -126,7 +129,7 @@ VARIABLES
 
 vars == <<fage, cl, rate, run, rose, term, lnode, holding, stalled, timer, meas, evicting,
           req, rep, tver, fencedAt, acked, incs, nver, nint, reach, down, unreach, intv, liveAt,
-          activated, actd, ctr, app, writes, lockHolder, lockGen, budget, ops, hist>>
+          activated, actd, ctr, app, writes, lockHolder, lockGen, lockFloor, budget, ops, hist>>
 
 leaderVars == <<rate, run, rose, term, lnode, holding, stalled, timer, meas, evicting>>
 tableVars == <<tver, fencedAt, acked, incs, fage, ops>>
@@ -183,6 +186,7 @@ Init ==
     /\ writes = {}
     /\ lockHolder = IF WithLock THEN FirstClient ELSE 0
     /\ lockGen = IF WithLock THEN 1 ELSE 0
+    /\ lockFloor = 0
     /\ budget = [reboot |-> MaxReboots, rise |-> MaxRises, stop |-> MaxStops,
                  stall |-> MaxStalls, evict |-> MaxEvicts, crash |-> MaxCrashes,
                  part |-> MaxPartitions, w |-> MaxWrites, r |-> MaxReads, lost |-> MaxLost, restart |-> MaxRestarts,
@@ -235,7 +239,7 @@ Tick ==
     /\ unreach' = [s \in Storage |-> IF reach[s] THEN 0 ELSE Min(unreach[s] + 1, DownAfter)]
     /\ UNCHANGED <<rate, run, rose, term, lnode, holding, stalled, meas, evicting, req,
                    tver, fencedAt, acked, incs, nver, nint, reach, down, intv, liveAt, activated, actd, ctr, app, writes,
-                   lockHolder, lockGen, budget, ops, hist>>
+                   lockHolder, lockGen, lockFloor, budget, ops, hist>>
 
 -----------------------------------------------------------------------------
 \* The client's side of its session.
@@ -255,7 +259,7 @@ RenewNow(c) ==
                                    ![c].stale = cl[c].holds]
             /\ UNCHANGED <<timer, meas>>
     /\ UNCHANGED <<rate, run, rose, term, lnode, holding, stalled, evicting, req, rep,
-                   tableVars, storageVars, writes, lockHolder, lockGen, budget, hist>>
+                   tableVars, storageVars, writes, lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* The client sends a heartbeat naming its session; it keeps one renewal outstanding,
 \* sending it again once both it and its answer are lost, and sends the next once a tick
@@ -269,7 +273,7 @@ SendRenewal(c) ==
     \* model drops those answers here and numbers requests with one bit.
     /\ req' = {m \in req : m.c # c} \cup {[c |-> c, seq |-> 1 - cl[c].seq]}
     /\ rep' = {m \in rep : m.c # c}
-    /\ UNCHANGED <<leaderVars, tableVars, storageVars, writes, lockHolder, lockGen,
+    /\ UNCHANGED <<leaderVars, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor,
                    budget, hist>>
 
 \* An answer to the outstanding renewal arrives. A fenced session learns it and starts
@@ -309,7 +313,7 @@ Answer(c, m) ==
                                         ![c].on = LeaseLen(bound) > 0,
                                         ![c].age = from, ![c].len = LeaseLen(bound)]
                     /\ UNCHANGED hist
-    /\ UNCHANGED <<leaderVars, req, tableVars, storageVars, writes, lockHolder, lockGen,
+    /\ UNCHANGED <<leaderVars, req, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor,
                    budget>>
 
 \* The client's virtual machine stops with every clock frozen, or continues. On Resumed
@@ -319,7 +323,7 @@ Stop(c) ==
     /\ cl' = [cl EXCEPT ![c].stopped = TRUE]
     /\ budget' = [budget EXCEPT !.stop = @ - 1]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder,
-                   lockGen, hist>>
+                   lockGen, lockFloor, hist>>
 
 Resume(c) ==
     /\ cl[c].stopped
@@ -329,7 +333,7 @@ Resume(c) ==
                         ![c].wn = IF EndOnResumed THEN 0 ELSE @,
                         ![c].B = IF EndOnResumed THEN None ELSE @]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder,
-                   lockGen, budget, hist>>
+                   lockGen, lockFloor, budget, hist>>
 
 \* The client daemon dies for good and stops renewing.
 CrashClient(c) ==
@@ -337,7 +341,7 @@ CrashClient(c) ==
     /\ cl' = [cl EXCEPT ![c].crashed = TRUE, ![c].on = FALSE]
     /\ budget' = [budget EXCEPT !.crash = @ - 1]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder,
-                   lockGen, hist>>
+                   lockGen, lockFloor, hist>>
 
 \* The client daemon dies and a successor resumes its session, and its lock, under a new
 \* incarnation, with no lease until a renewal; the dead daemon's writes in flight can still land.
@@ -352,7 +356,7 @@ RestartClient(c) ==
                          ![c].late = IF releasing THEN cl[c].inc ELSE 0,
                          ![c].holds = IF releasing THEN 0 ELSE @]
     /\ budget' = [budget EXCEPT !.restart = @ - 1]
-    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen,
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor,
                    hist>>
 
 \* An answer names the successor's incarnation, once its version is acknowledged. The successor
@@ -362,7 +366,7 @@ Settle(c) ==
     /\ IncAfterAck => incs[c].at <= acked
     /\ cl' = [cl EXCEPT ![c].settled = TRUE,
                         ![c].kinc = IF lockHolder = c THEN cl[c].inc ELSE @]
-    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen,
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor,
                    budget, hist>>
 
 \* A settled successor gives back the lock its predecessor held, as it closes the
@@ -372,7 +376,7 @@ Release(c) ==
     /\ ~\E w \in writes : w.c = c /\ w.inc = cl[c].inc
     /\ lockHolder' = 0
     /\ cl' = [cl EXCEPT ![c].holds = 0]
-    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, budget, hist>>
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, lockFloor, budget, hist>>
 
 \* The dead daemon's unlock lands, and frees the key if it is still the session's.
 LateUnlock(c) ==
@@ -380,7 +384,7 @@ LateUnlock(c) ==
     /\ UnlockChecksInc => cl[c].kinc = cl[c].late
     /\ lockHolder' = 0
     /\ cl' = [cl EXCEPT ![c].late = 0]
-    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, budget, hist>>
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, lockFloor, budget, hist>>
 
 -----------------------------------------------------------------------------
 \* The control plane.
@@ -392,7 +396,7 @@ RaiseInc(c) ==
     /\ tver' = tver + 1
     /\ incs' = [incs EXCEPT ![c] = [inc |-> cl[c].inc, at |-> tver + 1]]
     /\ UNCHANGED <<cl, leaderVars, req, rep, fencedAt, acked, fage, ops, storageVars, writes,
-                   lockHolder, lockGen, budget, hist>>
+                   lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* The leader of term t processes a renewal: a fenced session hears so; a session being
 \* evicted is not renewed; any other has its timer restarted. The answer carries the
@@ -411,7 +415,7 @@ Renew(t, m) ==
                /\ meas' = [meas EXCEPT ![m.c] = Measured(m.c, n)]
           ELSE UNCHANGED <<timer, meas>>
     /\ UNCHANGED <<cl, rate, run, rose, term, lnode, holding, stalled, evicting, tableVars,
-                   storageVars, writes, lockHolder, lockGen, budget, hist>>
+                   storageVars, writes, lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* The leader commits every session due at this moment as one new session-table version.
 \* No client may still hold its lease when its fence commits.
@@ -423,7 +427,7 @@ FenceDue ==
        /\ fencedAt' = [c \in Clients |-> IF c \in due THEN tver + 1 ELSE fencedAt[c]]
        /\ hist' = [hist EXCEPT !.fenceInLease = @ \/ \E c \in due : Leased(c) /\ ~cl[c].stopped]
     /\ UNCHANGED <<cl, leaderVars, req, rep, acked, incs, fage, storageVars, writes, lockHolder,
-                   lockGen, budget, ops>>
+                   lockGen, lockFloor, budget, ops>>
 
 \* An owner asks the control plane to evict a session that left a recall unanswered. The
 \* leader stops renewing it and fences it once its lease has run out; with the rule off,
@@ -438,7 +442,7 @@ Evict(c) ==
             /\ fencedAt' = [fencedAt EXCEPT ![c] = tver + 1]
             /\ hist' = [hist EXCEPT !.fenceInLease = @ \/ (Leased(c) /\ ~cl[c].stopped)]
     /\ UNCHANGED <<cl, rate, run, rose, term, lnode, holding, stalled, timer, meas,
-                   req, rep, acked, incs, fage, storageVars, writes, lockHolder, lockGen, ops>>
+                   req, rep, acked, incs, fage, storageVars, writes, lockHolder, lockGen, lockFloor, ops>>
 
 \* Once every storage node holds the version, or is marked down, it is committed as
 \* acknowledged and its fenced sessions leave the table.
@@ -450,14 +454,14 @@ AckCommit ==
          \/ ~AckNeedsEveryNode /\ ~reach[s]
     /\ acked' = tver
     /\ UNCHANGED <<cl, leaderVars, req, rep, tver, fencedAt, incs, fage, storageVars, writes,
-                   lockHolder, lockGen, budget, ops, hist>>
+                   lockHolder, lockGen, lockFloor, budget, ops, hist>>
 
 \* The leader's lease ends: it crashed, was partitioned from the voters, or stalled.
 LoseLease ==
     /\ holding = term /\ term < MaxTerms
     /\ holding' = 0
     /\ UNCHANGED <<cl, rate, run, rose, term, lnode, stalled, timer, meas, evicting,
-                   req, rep, tableVars, storageVars, writes, lockHolder, lockGen, budget, hist>>
+                   req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* A new leader is elected once no leader lease runs, and holds its lease. It gives every
 \* live session a full lease from now, with no measurement yet; with the rule off, it counts
@@ -474,7 +478,7 @@ Elect(n) ==
     /\ meas' = [c \in Clients |-> -1]
     /\ evicting' = [c \in Clients |-> FALSE]
     /\ UNCHANGED <<cl, rate, run, rose, req, rep, tableVars, storageVars, writes,
-                   lockHolder, lockGen, budget, hist>>
+                   lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* A control-plane node reboots: a new boot, and so a new run, possibly at another raw rate.
 \* If it led, its leader lease is gone with it.
@@ -486,7 +490,7 @@ Reboot(n) ==
     /\ rose' = [rose EXCEPT ![n] = FALSE]
     /\ holding' = IF Leader = n THEN 0 ELSE holding
     /\ UNCHANGED <<cl, term, lnode, stalled, timer, meas, evicting, req, rep, tableVars,
-                   storageVars, writes, lockHolder, lockGen, hist>>
+                   storageVars, writes, lockHolder, lockGen, lockFloor, hist>>
 
 \* A node's raw rate rises within the lease margin's headroom, as a clocksource switch or
 \* a migration does, once per boot.
@@ -497,7 +501,7 @@ Rise(n) ==
     /\ rate' = [rate EXCEPT ![n] = @ + 1]
     /\ rose' = [rose EXCEPT ![n] = TRUE]
     /\ UNCHANGED <<cl, run, term, lnode, holding, stalled, timer, meas, evicting,
-                   req, rep, tableVars, storageVars, writes, lockHolder, lockGen, hist>>
+                   req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor, hist>>
 
 \* The leader's loop stalls; when it runs again it restarts every session's timer rather
 \* than expire sessions it could not hear.
@@ -506,14 +510,14 @@ Stall ==
     /\ stalled' = TRUE
     /\ budget' = [budget EXCEPT !.stall = @ - 1]
     /\ UNCHANGED <<cl, rate, run, rose, term, lnode, holding, timer, meas, evicting,
-                   req, rep, tableVars, storageVars, writes, lockHolder, lockGen, hist>>
+                   req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor, hist>>
 
 Wake ==
     /\ stalled
     /\ stalled' = FALSE
     /\ timer' = [c \in Clients |-> 0]
     /\ UNCHANGED <<cl, rate, run, rose, term, lnode, holding, meas, evicting, req, rep,
-                   tableVars, storageVars, writes, lockHolder, lockGen, budget, hist>>
+                   tableVars, storageVars, writes, lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* A renewal or an answer is lost.
 Lose ==
@@ -521,7 +525,7 @@ Lose ==
     /\ budget' = [budget EXCEPT !.lost = @ - 1]
     /\ \/ \E m \in req : req' = req \ {m} /\ UNCHANGED rep
        \/ \E m \in rep : rep' = rep \ {m} /\ UNCHANGED req
-    /\ UNCHANGED <<cl, leaderVars, tableVars, storageVars, writes, lockHolder, lockGen, hist>>
+    /\ UNCHANGED <<cl, leaderVars, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor, hist>>
 
 -----------------------------------------------------------------------------
 \* Storage nodes and the PG.
@@ -532,14 +536,14 @@ ApplyTable(s) ==
     /\ reach[s] /\ nver[s] < tver
     /\ nver' = [nver EXCEPT ![s] = tver]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nint, reach, down, unreach, intv,
-                   liveAt, activated, actd, ctr, app, writes, lockHolder, lockGen, budget, hist>>
+                   liveAt, activated, actd, ctr, app, writes, lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* A storage node the control plane reaches adopts the PG's current interval.
 AdoptInterval(s) ==
     /\ reach[s] /\ nint[s] < intv
     /\ nint' = [nint EXCEPT ![s] = intv]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, reach, down, unreach, intv,
-                   liveAt, activated, actd, ctr, app, writes, lockHolder, lockGen, budget, hist>>
+                   liveAt, activated, actd, ctr, app, writes, lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* A storage node is partitioned from the control plane, but not from clients or the
 \* other storage nodes; or the partition heals.
@@ -548,13 +552,13 @@ Partition(s) ==
     /\ reach' = [reach EXCEPT ![s] = FALSE]
     /\ budget' = [budget EXCEPT !.part = @ - 1]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, down, unreach, intv,
-                   liveAt, activated, actd, ctr, app, writes, lockHolder, lockGen, hist>>
+                   liveAt, activated, actd, ctr, app, writes, lockHolder, lockGen, lockFloor, hist>>
 
 Heal(s) ==
     /\ ~reach[s]
     /\ reach' = [reach EXCEPT ![s] = TRUE]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, down, unreach, intv,
-                   liveAt, activated, actd, ctr, app, writes, lockHolder, lockGen, budget, hist>>
+                   liveAt, activated, actd, ctr, app, writes, lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* After node_down_after without a heartbeat, the leader commits a down mark, which starts
 \* a new interval of the PG.
@@ -564,7 +568,7 @@ MarkDown(s) ==
     /\ intv' = intv + 1
     /\ liveAt' = [liveAt EXCEPT ![intv + 1] = Storage \ (down \cup {s})]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, unreach,
-                   activated, actd, ctr, app, writes, lockHolder, lockGen, budget, hist>>
+                   activated, actd, ctr, app, writes, lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* A down node heard from again is marked up, in a new interval, whatever session-table
 \* version it holds: FloorBeforeOrder keeps a next lock holder's writes from being ordered
@@ -575,7 +579,7 @@ MarkUp(s) ==
     /\ intv' = intv + 1
     /\ liveAt' = [liveAt EXCEPT ![intv + 1] = Storage \ (down \ {s})]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, unreach,
-                   activated, actd, ctr, app, writes, lockHolder, lockGen, budget, hist>>
+                   activated, actd, ctr, app, writes, lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* The interval's primary activates it once it has peered: every interval since the last
 \* activated one had a live member adopt this one, so none of their writes can complete.
@@ -593,7 +597,7 @@ Activate ==
                                !.readMissed = @ \/ \E r \in hist.reads, o \in kept :
                                                          o.gen < r.gen /\ o.id \notin r.base]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, down, unreach,
-                   intv, liveAt, ctr, app, writes, lockHolder, lockGen, budget>>
+                   intv, liveAt, ctr, app, writes, lockHolder, lockGen, lockFloor, budget>>
 
 -----------------------------------------------------------------------------
 \* Writes and the lock.
@@ -621,7 +625,7 @@ Write(c) ==
                                   base |-> {}, inc |-> cl[c].inc, floor |-> cl[c].floor, ov |-> 0,
                                   late |-> ops.fact /\ c \in OnNode]}
     /\ cl' = [cl EXCEPT ![c].inflight = @ + 1]
-    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen, hist>>
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen, lockFloor, hist>>
 
 \* A write reaches its primary, which refuses one tagged with an older interval, fetches a
 \* newer table first, and otherwise queues it (checking the fence here too).
@@ -630,7 +634,7 @@ Arrive(w) ==
     /\ writes' = (writes \ {w}) \cup
                  {[w EXCEPT !.st = IF w.tag < nint[w.at] \/ Refused(nver[w.at], w)
                                    THEN "ended" ELSE "queued"]}
-    /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen,
+    /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen, lockFloor,
                    budget, hist>>
 
 \* A write completes when its primary commits it, once every live member of its interval holds
@@ -684,7 +688,7 @@ Order(w) ==
                                           !.ordered = IF Reads THEN @ \cup {[id |-> w.id, gen |-> w.gen, tag |-> k]}
                                                       ELSE @]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, down, unreach,
-                   intv, liveAt, activated, actd, lockHolder, lockGen, budget>>
+                   intv, liveAt, activated, actd, lockHolder, lockGen, lockFloor, budget>>
 
 \* A member receives the replicated write: it refuses an older interval, fetches a newer
 \* table first, checks the fence, and stores and acknowledges it.
@@ -701,7 +705,7 @@ Replicate(w, s) ==
                /\ hist' = [h EXCEPT !.fencedApplied = @ \/ Refused(nver[s], w),
                                     !.outApplied = @ \/ w.late]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, nver, nint, reach, down, unreach,
-                   intv, liveAt, activated, actd, ctr, lockHolder, lockGen, budget>>
+                   intv, liveAt, activated, actd, ctr, lockHolder, lockGen, lockFloor, budget>>
 
 \* The primary commits a write every live member holds once their answers reach it, whatever
 \* session table it holds by then: the table applies to writes it has yet to order.
@@ -709,7 +713,7 @@ Commit(w) ==
     /\ w \in writes /\ w.st = "held"
     /\ writes' = (writes \ {w}) \cup {[w EXCEPT !.st = "ended"]}
     /\ hist' = Completes(w)
-    /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen, budget>>
+    /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen, lockFloor, budget>>
 
 \* A read returns the committed writes and those an activation kept.
 ReadBase == {d.id : d \in hist.done} \cup hist.kept
@@ -739,14 +743,14 @@ Read(c) ==
           /\ StopReadsOnFail /\ cl[c].floor # 0 => ~Failed(k)
           /\ budget' = [budget EXCEPT !.r = @ - 1]
           /\ hist' = [hist EXCEPT !.reads = @ \cup {[gen |-> g, base |-> ReadBase]}]
-    /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen>>
+    /\ UNCHANGED <<cl, leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor>>
 
 \* An application relying on the lock of a session that learned of its fence lets go of it,
 \* as its close or unlock does.
 LetGo(c) ==
     /\ cl[c].stale # 0
     /\ cl' = [cl EXCEPT ![c].stale = 0]
-    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen,
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor,
                    budget, hist>>
 
 \* The answer to a completed or refused write returns to its client.
@@ -754,21 +758,25 @@ Answered(w) ==
     /\ w \in writes /\ w.st = "ended"
     /\ writes' = writes \ {w}
     /\ cl' = [cl EXCEPT ![w.c].inflight = @ - 1]
-    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen,
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, lockHolder, lockGen, lockFloor,
                    budget, hist>>
 
 \* The next client takes the lock once the table its node holds, acknowledged at v, shows the
 \* holder's session gone (with the rule off, once its fence commits), or once no session
-\* holds it; the next holder deletes the old key, and its own names its incarnation. v, which
-\* may lag the newest acknowledged version but never the client's last floor, is its writes'
-\* floor. A lock has two holders, and one more for each restart and each unlock.
+\* holds it; the next holder deletes the old key, and its own names its incarnation. v may lag
+\* the newest acknowledged version but never the client's last floor. A grant that deletes a
+\* fenced holder's key raises the lock's floor key to v, and the holder's writes name the
+\* larger of v and the floor key as their floor. A lock has two holders, and one more for
+\* each restart and each unlock.
 Grant(c) ==
     /\ WithLock /\ lockHolder # c /\ Acting(c) /\ Live(c)
     /\ lockGen < 2 + MaxRestarts + MaxUnlocks
     /\ \E v \in cl[c].floor .. acked :
        /\ \/ lockHolder = 0
           \/ lockHolder # 0 /\ IF ReleaseOnAck THEN FencedIn(v, lockHolder) ELSE ~Live(lockHolder)
-       /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1, ![c].kinc = cl[c].inc, ![c].floor = v]
+       /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1, ![c].kinc = cl[c].inc,
+                           ![c].floor = IF LockKeepsFloor THEN Max(v, lockFloor) ELSE v]
+       /\ lockFloor' = IF LockKeepsFloor /\ lockHolder # 0 THEN Max(v, lockFloor) ELSE lockFloor
     /\ lockHolder' = c
     /\ lockGen' = lockGen + 1
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, budget, hist>>
@@ -780,7 +788,7 @@ Unlock(c) ==
     /\ lockHolder' = 0
     /\ cl' = [cl EXCEPT ![c].holds = 0]
     /\ budget' = [budget EXCEPT !.unlock = @ - 1]
-    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, hist>>
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, lockFloor, hist>>
 
 -----------------------------------------------------------------------------
 \* New sessions and the out-of-service fact.
@@ -798,7 +806,7 @@ StageStart(c) ==
     /\ ~(RefuseStarts /\ c \in OnNode /\ ops.fact)
     /\ ops' = [ops EXCEPT !.starts = @ \cup {[c |-> c, fact |-> ops.fact]}]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tver, fencedAt, acked, incs, fage, storageVars, writes,
-                   lockHolder, lockGen, budget, hist>>
+                   lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* The staged start commits, unless the out-of-service key changed since the leader read it.
 CommitStart(x) ==
@@ -809,7 +817,7 @@ CommitStart(x) ==
        ELSE /\ ops' = [ops EXCEPT !.starts = @ \ {x}, !.fresh = @ \ {x.c}]
             /\ timer' = [timer EXCEPT ![x.c] = 0]
     /\ UNCHANGED <<cl, rate, run, rose, term, lnode, holding, stalled, meas, evicting, req, rep,
-                   tver, fencedAt, acked, incs, fage, storageVars, writes, lockHolder, lockGen, budget, hist>>
+                   tver, fencedAt, acked, incs, fage, storageVars, writes, lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* The operator marks the node out of service. The leader refuses unless every session of
 \* the node has been fenced and has left the table, and stages the fact in a Txn that
@@ -819,7 +827,7 @@ StageFact ==
     /\ \A c \in OnNode \ ops.fresh : LeftTable(c)
     /\ ops' = [ops EXCEPT !.head = Head]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tver, fencedAt, acked, incs, fage, storageVars, writes,
-                   lockHolder, lockGen, budget, hist>>
+                   lockHolder, lockGen, lockFloor, budget, hist>>
 
 \* The staged fact commits, unless the head changed, as a start that committed since the
 \* leader's check changes it; the operator's command then asks the leader again.
@@ -828,7 +836,7 @@ CommitFact ==
     /\ ops' = [ops EXCEPT !.head = None,
                           !.fact = ~FactChecksHead \/ ops.head = Head]
     /\ UNCHANGED <<cl, leaderVars, req, rep, tver, fencedAt, acked, incs, fage, storageVars, writes,
-                   lockHolder, lockGen, budget, hist>>
+                   lockHolder, lockGen, lockFloor, budget, hist>>
 
 -----------------------------------------------------------------------------
 
