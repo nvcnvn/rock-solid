@@ -75,8 +75,10 @@ CONSTANTS
                             \* one has committed or ended
     StopReadsOnFail,        \* nor one naming a floor once a write it ordered in its interval
                             \* failed, until the next interval activates
-    LockKeepsFloor          \* a grant that frees a fenced holder's key raises the lock's floor
+    LockKeepsFloor,         \* a grant that frees a fenced holder's key raises the lock's floor
                             \* to its own, and every grant's floor is at least the lock's
+    HandoffKeepsFloor       \* a restarted daemon's successor names its predecessor's floor
+                            \* (FALSE: its node's version, losing the lock's floor)
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -162,7 +164,7 @@ Init ==
                 wkey |-> None, wn |-> 0, B |-> None, hs |-> 0, ra |-> 0, gt |-> 0,
                 stopped |-> FALSE, crashed |-> FALSE, told |-> FALSE,
                 holds |-> IF WithLock /\ c = FirstClient THEN 1 ELSE 0, inflight |-> 0,
-                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> 0, floor |-> 0]]
+                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> 0, floor |-> 0, nv |-> 0]]
     /\ rate \in [Leaders -> Rates]
     /\ run = [n \in Leaders |-> 1]
     /\ rose = [n \in Leaders |-> FALSE]
@@ -345,6 +347,8 @@ CrashClient(c) ==
 
 \* The client daemon dies and a successor resumes its session, and its lock, under a new
 \* incarnation, with no lease until a renewal; the dead daemon's writes in flight can still land.
+\* The successor's floor is its predecessor's, handed over with the lock (with the rule off, its
+\* node's version as of the last grant, nv: the lock's floor is lost).
 \* A daemon that dies releasing the lock, its writes answered, as a release commits them first,
 \* leaves its unlock in flight, to land at any later step; the successor holds the lock no more
 \* and serves the unlock again (Release).
@@ -353,6 +357,7 @@ RestartClient(c) ==
     /\ \E releasing \in IF lockHolder = c /\ ~\E w \in writes : w.c = c THEN BOOLEAN ELSE {FALSE} :
         cl' = [cl EXCEPT ![c].inc = @ + 1, ![c].settled = FALSE, ![c].on = FALSE, ![c].out = -1,
                          ![c].wn = 0, ![c].B = None,
+                         ![c].floor = IF HandoffKeepsFloor THEN @ ELSE cl[c].nv,
                          ![c].late = IF releasing THEN cl[c].inc ELSE 0,
                          ![c].holds = IF releasing THEN 0 ELSE @]
     /\ budget' = [budget EXCEPT !.restart = @ - 1]
@@ -764,7 +769,7 @@ Answered(w) ==
 \* The next client takes the lock once the table its node holds, acknowledged at v, shows the
 \* holder's session gone (with the rule off, once its fence commits), or once no session
 \* holds it; the next holder deletes the old key, and its own names its incarnation. v may lag
-\* the newest acknowledged version but never the client's last floor. A grant that deletes a
+\* the newest acknowledged version but never the client's last floor; nv keeps it while a restart needs it. A grant that deletes a
 \* fenced holder's key raises the lock's floor key to v, and the holder's writes name the
 \* larger of v and the floor key as their floor. A lock has two holders, and one more for
 \* each restart and each unlock.
@@ -774,7 +779,7 @@ Grant(c) ==
     /\ \E v \in cl[c].floor .. acked :
        /\ \/ lockHolder = 0
           \/ lockHolder # 0 /\ IF ReleaseOnAck THEN FencedIn(v, lockHolder) ELSE ~Live(lockHolder)
-       /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1, ![c].kinc = cl[c].inc,
+       /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1, ![c].kinc = cl[c].inc, ![c].nv = IF HandoffKeepsFloor THEN 0 ELSE v,
                            ![c].floor = IF LockKeepsFloor THEN Max(v, lockFloor) ELSE v]
        /\ lockFloor' = IF LockKeepsFloor /\ lockHolder # 0 THEN Max(v, lockFloor) ELSE lockFloor
     /\ lockHolder' = c
