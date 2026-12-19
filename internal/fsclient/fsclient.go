@@ -192,8 +192,9 @@ type plants struct {
 	// lockUnacked frees a fenced session's lock keys before its fence is acknowledged, lockLocal
 	// grants over a conflicting owner of the mount, locksDropped adopts no predecessor's lock, and
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
-	// session the mount left, and flockReleaseLost lets go of no flock at its open file's RELEASE.
-	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost bool
+	// session the mount left, flockReleaseLost lets go of no flock at its open file's RELEASE, and
+	// lockFloorLost takes no lock floor from a lock request's scan.
+	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost bool
 	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file,
 	// sizeOwn commits the node's own end as the size, below another node's committed end, and
 	// appendAtKernel writes an O_APPEND WRITE at the offset the kernel sent.
@@ -259,10 +260,12 @@ type Machine struct {
 	// locks are the files the mount's lock owners hold or wait on, and sessions the newest
 	// session table the node holds, once sessKnown, which says whose lock keys are free. lockVal
 	// is the value of the lock keys the daemon writes, naming it among its session's daemons;
-	// lockRng draws the waits before refusals, seeded by the session.
+	// lockRng draws the waits before refusals, seeded by the session. floor is the newest lock
+	// floor a lock request read (meta.LockFloor), which the mount's chunk writes and reads name.
 	locks        []*fileLocks
 	sessions     chunkstore.SessionTable
 	sessKnown    bool
+	floor        uint64
 	lockVal      []byte
 	lockRng      *core.Rand
 	locksRefused uint64

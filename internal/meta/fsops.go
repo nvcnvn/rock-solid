@@ -754,16 +754,19 @@ func (f *FS) setAttr(inode uint64, old, b *Attr, pending *Purge, cut, extend boo
 // of the inode's l/ keys of mode's kind (LockFlock) found, in key order; a shared lock needs only
 // the kind's exclusive keys. The keys of dead sessions and session's own go in the same Txn, each
 // checked on the value scanned, and one a live session holds in a conflicting mode is ErrLocked.
-// Keys of the other kind are neither read nor checked.
-func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder, value []byte) error {
+// Keys of the other kind are neither read nor checked. A Txn that deletes another session's key
+// raises the kind's floor key to floor, the acknowledged session-table version that showed the
+// key free (LockFloor).
+func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder, value []byte, floor uint64) error {
 	f.begin(slotOf(inode))
 	kind := mode & LockFlock
 	from := f.bound(inode, InodeLock, kind|LockShared)
 	if mode == kind|LockShared {
 		from = f.bound(inode, InodeLock, kind|LockExclusive)
 	}
+	freed := false
 	for _, h := range held {
-		if h.Mode&LockFlock != kind || mode == kind|LockShared && h.Mode != kind|LockExclusive {
+		if h.Mode&LockFlock != kind || h.Mode == kind|LockFloorMode || mode == kind|LockShared && h.Mode != kind|LockExclusive {
 			continue
 		}
 		if h.Live && h.Session != session {
@@ -778,16 +781,52 @@ func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder, value 
 		f.buf = append(f.buf, h.Value...)
 		f.op(Check(k, f.val(start), false))
 		f.op(Delete(k))
+		freed = freed || h.Session != session
 		start = len(f.buf)
 		f.buf = append(append(f.buf, k...), 0)
 		from = f.val(start)
 	}
 	f.op(CheckEmpty(from, f.bound(inode, InodeLock, (kind|LockExclusive)+1), false))
+	if kept, h := lockFloor(held, kind); freed && floor > kept {
+		k := f.lockKey(inode, kind|LockFloorMode, 0)
+		if h != nil {
+			start := len(f.buf)
+			f.buf = append(f.buf, h.Value...)
+			f.op(Check(k, f.val(start), false))
+		} else {
+			f.op(CheckAbsent(k, false))
+		}
+		f.op(Put(k, f.u64(floor)))
+	}
 	start := len(f.buf)
 	f.buf = append(f.buf, value...)
 	v := f.val(start)
 	f.op(Put(f.lockKey(inode, mode, session), v))
 	return f.end()
+}
+
+// LockFloor is the version in the floor key of kind's lock keys among held, or 0: the newest
+// acknowledged session-table version under which a lock of the kind freed another session's key.
+// A lock's holder names at least it as the floor of its chunk writes and reads, so that a holder
+// after the next, its node's table older, is not ordered before the late write of the session
+// whose key was freed (the sessions model's LockKeepsFloor).
+func LockFloor(held []Holder, kind byte) uint64 {
+	v, _ := lockFloor(held, kind)
+	return v
+}
+
+// lockFloor is kind's floor among held and its holder, nil for none; a value that does not decode
+// reads as 0.
+func lockFloor(held []Holder, kind byte) (uint64, *Holder) {
+	for i := range held {
+		if h := &held[i]; h.Mode == kind|LockFloorMode {
+			if len(h.Value) != 8 {
+				return 0, h
+			}
+			return binary.BigEndian.Uint64(h.Value), h
+		}
+	}
+	return 0, nil
 }
 
 // Unlock drops session's lock of mode on inode if its key holds value, as the writer it names

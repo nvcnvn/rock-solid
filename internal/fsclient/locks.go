@@ -253,12 +253,17 @@ func (fl *fileLocks) uninterruptible(r *fuseproto.Request) bool {
 // SetSessions takes the newest session table the node holds, which says whose lock keys are free;
 // its acknowledged version is the floor of every chunk write the mount sends from then on.
 func (g *Mount) SetSessions(t *chunkstore.SessionTable) {
-	g.floor = max(g.floor, t.Acked)
-	if g.cl != nil {
-		g.cl.SetFloor(g.floor)
-	}
+	g.raiseFloor(t.Acked)
 	if g.m != nil {
 		g.m.SetSessions(t)
+	}
+}
+
+// raiseFloor raises the floor of the mount's chunk writes and reads to v.
+func (g *Mount) raiseFloor(v uint64) {
+	g.floor = max(g.floor, v)
+	if g.cl != nil {
+		g.cl.SetFloor(g.floor)
 	}
 }
 
@@ -306,7 +311,7 @@ func (m *Machine) scanLocks(o *op, poll bool, out *Output) {
 	start := len(o.vbuf)
 	o.vbuf = append(m.bound(o.vbuf, o.req.NodeID, meta.InodeLock), kind|meta.LockShared)
 	mid := len(o.vbuf)
-	o.vbuf = append(m.bound(o.vbuf, o.req.NodeID, meta.InodeLock), (kind|meta.LockExclusive)+1)
+	o.vbuf = append(m.bound(o.vbuf, o.req.NodeID, meta.InodeLock), (kind|meta.LockFloorMode)+1)
 	out.Reads = append(out.Reads, Read{Token: m.token(o, -1), Start: o.vbuf[start:mid:mid], End: o.vbuf[mid:len(o.vbuf):len(o.vbuf)], Limit: lockScan, Poll: poll, After: max(o.lpoll, PurgePoll)})
 }
 
@@ -394,6 +399,9 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		hs := m.holders(o)
+		if !m.plant.lockFloorLost {
+			m.floor = max(m.floor, meta.LockFloor(hs, fl.kind))
+		}
 		own := slices.IndexFunc(hs, func(h meta.Holder) bool { return h.Session == o.lsess })
 		var val []byte
 		was := fl.key
@@ -415,7 +423,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		case o.lmode == 0:
 			err = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, val)
 		default:
-			err = o.fs.Lock(o.req.NodeID, fl.kind|o.lmode, o.lsess, hs, m.writer())
+			err = o.fs.Lock(o.req.NodeID, fl.kind|o.lmode, o.lsess, hs, m.writer(), m.sessions.Acked)
 		}
 		if errors.Is(err, meta.ErrLocked) && o.lmode != 0 && !fl.weakens(&o.req) {
 			m.locksRefused++
