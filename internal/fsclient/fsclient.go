@@ -461,6 +461,11 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, errno)
 	} else if ownCommit(o) {
 		m.commitLost(o, errno, out)
+	} else if fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false); fl != nil && locking(o) && o.req.LockOwner != 0 {
+		// A close's unlock lets go as Linux does, and its key is settled after it (weaken).
+		o.dropped = true
+		m.granted(o, fl, out)
+		return
 	}
 	m.end(o, out)
 	if fh != 0 && !m.plant.failedOpenKept {

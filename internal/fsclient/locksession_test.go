@@ -77,3 +77,33 @@ func TestADowngradeOverAdjacentRangesWithoutTheKeyWeakens(t *testing.T) {
 	b.ok(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockWrite, false)))
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 19, fuseproto.LockRead, false)))
 }
+
+// A close whose unlock fails, its Txn answered with an error, lets go of the owner's lock all the
+// same, as Linux frees a process's locks at its close, and settles the session's key: kept, the
+// lock would be left at the next session, failing every change of the mount, with no close left
+// to let go of it.
+func TestACloseWhoseUnlockFailsLetsGoOfTheLock(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	other, _ := h.create(meta.RootInode, "g")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.held = true
+	flush := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 1})
+	for _, s := range h.sent {
+		h.m.TxnDone(&h.ctx, s.Token, nil, meta.ErrMalformed, &h.out)
+	}
+	h.sent = nil
+	h.serve()
+	h.settle()
+	h.held = false
+	h.ok(flush)
+	if ks := lockKeys(h, ino); len(ks) != 0 {
+		t.Fatalf("the failed unlock left keys %+v", ks)
+	}
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	if len(h.m.leftLocks) != 0 {
+		t.Fatalf("left locks %+v", h.m.leftLocks)
+	}
+	h.ok(h.write(other, h.open(other).Fh, 0, []byte("x")))
+}
