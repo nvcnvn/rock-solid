@@ -694,7 +694,7 @@ TableRoom == /\ plan.free \/ Len(tbl) - step < plan.s
 \* Renewals a primary asks for and folds of activation reports.
 Reactive ==
     /\ TableRoom
-    /\ \E p \in PG : Renew(p) \/ \E k \in 1..MaxTable : Fold(p, k)
+    /\ \E p \in PG : Renew(p) \/ \E k \in 1..Cur(p) : Fold(p, k)
     /\ UNCHANGED <<plan, step, nodeVars, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 -----------------------------------------------------------------------------
@@ -2659,8 +2659,11 @@ RestartState(n) ==
                         /\ \A e \in Disk \ {d} : ~CleanCopy(e, X.c)
                      THEN lsrc \cup {[c |-> X.c, v |-> Newest(AckedV(X.c))]}
                      ELSE lsrc
-          /\ \E t \in [Chunk -> {0} \cup UNION {TornDoubts(d, c, dlog'[d][c]) : c \in Chunk}] :
-               /\ \A c \in Chunk : t[c] \in {0} \cup TornDoubts(d, c, dlog'[d][c])
+          \* torn is bound by \E rather than LET: TLC evaluates a LET that reads a
+          \* primed variable again at each use, here once for each candidate t.
+          /\ \E torn \in {[c \in Chunk |-> {0} \cup TornDoubts(d, c, dlog'[d][c])]} :
+             \E t \in [Chunk -> UNION {torn[c] : c \in Chunk}] :
+               /\ \A c \in Chunk : t[c] \in torn[c]
                /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({IF Bug("DoubtInMemory") THEN 0 ELSE dbt[d][c], t[c]} \cup (IF c \in D THEN {top(c)} ELSE {}))]]
           /\ ids' = [ids EXCEPT ![d] = {g \in @ : ~gone(g.c, g.v)}]
           /\ rot' = [rot EXCEPT ![d] = {e \in @ : ~gone(e.c, e.v)}]
