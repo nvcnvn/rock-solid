@@ -1053,7 +1053,7 @@ func (r *Replica) refusal(pg core.PGID) Response {
 	return rp
 }
 
-// clientUpdate takes a client's write or punch at the PG's primary: it is refused unless this disk leads the PG with at least min_live members live and the client's interval falls within the primary's term, held while the PG peers, and otherwise ordered. Any write to a chunk the primary's own copy lacks something of is held until recovery clears it, since the one copy a write surely lands on is the primary's: one logged by members that list the chunk alone, its clean copies cut off, would be kept with no clean copy. Any write to a chunk with fewer than min_live members that lack nothing of it is held until recovery clears enough, since its OK would otherwise rest on members that cannot serve the chunk, up to maxHeld writes held; recovery takes a chunk a write waits on first. A write sent again while held is dropped, as its held copy is answered under the same request ID: each copy keeps a pool buffer the recovery may need. Any write is answered unfound when no member can be the chunk's source: the primary lists such a chunk, so the write would wait for ever for a recovery with nothing to copy.
+// clientUpdate takes a client's write or punch at the PG's primary: it is refused unless this disk leads the PG with at least min_live members live and the client's interval falls within the primary's term, held while the PG peers, and otherwise ordered; a write that would be held is refused instead once every lead's held writes take parkShare of the pool. Any write to a chunk the primary's own copy lacks something of is held until recovery clears it, since the one copy a write surely lands on is the primary's: one logged by members that list the chunk alone, its clean copies cut off, would be kept with no clean copy. Any write to a chunk with fewer than min_live members that lack nothing of it is held until recovery clears enough, since its OK would otherwise rest on members that cannot serve the chunk, up to maxHeld writes held; recovery takes a chunk a write waits on first. A write sent again while held is dropped, as its held copy is answered under the same request ID: each copy keeps a pool buffer the recovery may need. Any write is answered unfound when no member can be the chunk's source: the primary lists such a chunk, so the write would wait for ever for a recovery with nothing to copy.
 func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out *ReplicaOutput) {
 	if r.plant.fenceOnArrival && !r.replaying && u.Session != 0 && u.Incarnation < r.st.sessions[u.Session] {
 		freeBuf(ctx, ev.Msg.Buf)
@@ -1097,7 +1097,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 			freeBuf(ctx, ev.Msg.Buf)
 			return
 		}
-		if l.active && !l.asking && len(l.held) >= maxHeld {
+		if l.active && !l.asking && len(l.held) >= maxHeld || ev.Msg.Buf != core.NoBuf && r.heldBytes(ctx)+len(ctx.Pool.Bytes(ev.Msg.Buf)) > ctx.Pool.Size()/parkShare {
 			break
 		}
 		if l.active && !l.asking {

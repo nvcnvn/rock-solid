@@ -14,7 +14,8 @@ const parkFor = 8 * RetryAfter
 // maxTableWaits is how many messages wait for a placement table newer than the replica's before it
 // refuses or drops more; past parkShare of the loop's pool in the buffers every parked message holds,
 // it refuses or drops one more that holds a buffer. A write carries up to a chunk, 4 MiB, so the count
-// alone would let 16 forged writes fill a device loop's 64 MiB pool.
+// alone would let 16 forged writes fill a device loop's 64 MiB pool. The client writes every lead
+// holds take at most parkShare of the pool too, past which a write that would be held is refused.
 const (
 	maxTableWaits = 64
 	parkShare     = 4
@@ -93,6 +94,19 @@ func (r *Replica) parkedBytes(ctx *core.Context) int {
 	for _, p := range r.parked {
 		if p.msg.Buf != core.NoBuf {
 			n += len(ctx.Pool.Bytes(p.msg.Buf))
+		}
+	}
+	return n
+}
+
+// heldBytes is the pool bytes the client writes every lead holds take.
+func (r *Replica) heldBytes(ctx *core.Context) int {
+	n := 0
+	for i := range r.leads {
+		for _, h := range r.leads[i].held {
+			if h.msg.Buf != core.NoBuf {
+				n += len(ctx.Pool.Bytes(h.msg.Buf))
+			}
 		}
 	}
 	return n
