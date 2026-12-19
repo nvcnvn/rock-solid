@@ -311,7 +311,7 @@ func (h *mount) successor(hs []Handle, ls []Lock) {
 	h.reads, h.sent = nil, nil
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
-	h.m.nextFh, h.m.lockVal = 1<<40, []byte{1}
+	h.m.nextFh, h.m.lockVal, h.m.inc, h.m.incAt = 1<<40, []byte{1}, 2, 2
 	h.m.adopt(hs, &h.out)
 	h.m.adoptLocks(ls, &h.out)
 	h.serve()

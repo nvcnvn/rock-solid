@@ -503,7 +503,7 @@ func (r *lockRun) restart(n *lockNode) {
 	r.restarts++
 	h.m = New(old.cfg)
 	h.m.left, h.m.plant, h.m.nextFh = meta.SessionLease, r.plant, 1<<40+uint64(r.restarts)<<20
-	h.m.lockVal = []byte{byte(r.restarts)}
+	h.m.lockVal, h.m.inc, h.m.incAt = []byte{byte(r.restarts)}, uint64(r.restarts)+1, max(old.sessions.Version, 1)
 	h.m.sessions, h.m.sessKnown = old.sessions, old.sessKnown
 	h.m.sessions.Live = slices.Clone(old.sessions.Live)
 	h.m.node(meta.RootInode).attr = rootAttr
