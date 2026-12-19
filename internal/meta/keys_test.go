@@ -299,7 +299,7 @@ func TestKeyErrors(t *testing.T) {
 		"piece with no number":       at(attr, 13, InodeTarget|PieceBit),
 		"entry with no name":         at(attr, 13, InodeEntry),
 		"s3 with no key":             {SpaceS3, 0, 0, 0, 5},
-		"unknown lock mode":          append(at(attr, 13, InodeLock), 3, 0, 0, 0, 0, 0, 0, 0, 7),
+		"unknown lock mode":          append(at(attr, 13, InodeLock), 4, 0, 0, 0, 0, 0, 0, 0, 7),
 		"ctl session short of an ID": {SpaceCtl, CtlSession, 0, 7},
 		"over MaxKey":                append([]byte{SpaceS3, 0, 0, 0, 5}, make([]byte, MaxKey-4)...),
 	} {

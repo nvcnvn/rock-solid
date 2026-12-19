@@ -81,7 +81,9 @@ func lockKeys(h *mount, ino uint64) []meta.Key {
 		if err := meta.DecodeKey(kv.Key, &k); err != nil {
 			h.t.Fatal(err)
 		}
-		ks = append(ks, k)
+		if k.Session != 0 {
+			ks = append(ks, k)
+		}
 	}
 	return ks
 }
