@@ -636,11 +636,13 @@ type LeaderNode struct {
 }
 
 // LeaderDisk is a disk as the leader's failure detection holds it: its mark, the age of its last
-// heartbeat and of its down mark, and its marks within flap_window.
+// heartbeat and of its down mark, and its marks within flap_window; NotHeard for one this leader's
+// detector has heard no report of, whose heard age counts from its start.
 type LeaderDisk struct {
 	Disk       uint32    `json:"disk"`
 	Mark       string    `json:"mark" name:"no"`
 	HeardAgeUs core.Tick `json:"heard_age_us"`
+	NotHeard   bool      `json:"not_heard_by_leader,omitempty"`
 	DownAgeUs  core.Tick `json:"down_age_us"`
 	Flaps      uint32    `json:"flaps"`
 	// Stalled and Slow are set while the detector found the disk stalled or judged it slow within flap_window,

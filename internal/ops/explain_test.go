@@ -94,6 +94,18 @@ func TestExplainNodeSaysFlapDampingHoldsItsDisk(t *testing.T) {
 	}
 }
 
+// Explain disk says the leader has not heard a disk since it took over, rather than an age that
+// reads as a heartbeat at its takeover.
+func TestExplainDiskSaysTheLeaderHasNotHeardIt(t *testing.T) {
+	c := newCluster(1)
+	l := &c.node(10).Leader.Disks[2]
+	l.HeardAgeUs, l.NotHeard = 4_000_000, true
+	const want = "\nheard    not since this leader took over, 0 marks within flap_window\n"
+	if s, err := c.status().Explain("disk", "3"); err != nil || !strings.Contains(s, want) {
+		t.Fatalf("explain disk lacks %q: %v\n%s", want, err, s)
+	}
+}
+
 // An eviction names the node that asked for it and when, so an operator can tell a lock owner's
 // recall from a stray ask: in the sweeps only the leader's log said who.
 func TestAnEvictionSaysWhoAskedAndWhen(t *testing.T) {

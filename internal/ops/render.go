@@ -481,7 +481,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			b.WriteString(fmt.Sprintf("down     since %s\n", ago(int64(d.DownAgeUs))))
 			b.WriteString(d.rejoinText())
 		}
-		if d.HeardAgeUs != 0 || d.Mark == "up" {
+		if d.NotHeard {
+			b.WriteString(fmt.Sprintf("heard    not since this leader took over, %d marks within flap_window\n", d.Flaps))
+		} else if d.HeardAgeUs != 0 || d.Mark == "up" {
 			b.WriteString(fmt.Sprintf("heard    %s, %d marks within flap_window", ago(int64(d.HeardAgeUs)), d.Flaps))
 			if d.StallAgeUs != 0 {
 				b.WriteString(fmt.Sprintf("; last stalled %s, its oldest I/O %s old", ago(int64(d.StallAgeUs)), time.Duration(d.StallIOUs)*time.Microsecond))

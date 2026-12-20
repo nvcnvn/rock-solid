@@ -141,6 +141,12 @@ func (d *Detector) Heard(id uint32) (core.Tick, int, bool) {
 	return 0, 0, false
 }
 
+// Known reports whether disk id's node has reported it to this detector, whose grace covers it until then.
+func (d *Detector) Known(id uint32) bool {
+	w := d.watch(id)
+	return w != nil && w.known
+}
+
 // DownState is why a down disk is held down and what its rejoin waits on: Failed for a repeated or
 // long stall, one an earlier leader marked, a failed log, fail-slow or a full log, which wait SlowDiskWindow normal, against silence
 // and Stalled, a first short stall, which wait for the next normal heartbeat; Full while its heartbeats say its log is full, which holds it down;

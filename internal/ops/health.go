@@ -184,7 +184,8 @@ type NodeStatus struct {
 	saved     bool
 }
 
-// DiskStatus is a disk: its node, the cluster map's mark, its down age, and the leader's last heartbeat age.
+// DiskStatus is a disk: its node, the cluster map's mark, its down age, and the leader's last heartbeat
+// age, NotHeard when the leader has had none since it took over.
 type DiskStatus struct {
 	Disk       uint32    `json:"disk"`
 	Node       uint32    `json:"node"`
@@ -192,6 +193,7 @@ type DiskStatus struct {
 	Mark       string    `json:"mark" name:"no"`
 	DownAgeUs  core.Tick `json:"down_age_us"`
 	HeardAgeUs core.Tick `json:"heard_age_us"`
+	NotHeard   bool      `json:"not_heard_by_leader,omitempty"`
 	Flaps      uint32    `json:"flaps"`
 	Drain      bool      `json:"drain"`
 	// ClassDrain is why the disk drains with no operator's drain: its class is not that of a pool
@@ -628,7 +630,7 @@ func (v *view) disks() []DiskStatus {
 			for i, l := range v.leader.Disks {
 				if l.Disk == d.Disk {
 					ld = &v.leader.Disks[i]
-					s.HeardAgeUs, s.Flaps, s.SlowKept, s.StallAgeUs, s.StallIOUs, s.Flicker = l.HeardAgeUs, l.Flaps, l.SlowKept, l.StallAgeUs, l.StallIOUs, l.Flicker
+					s.HeardAgeUs, s.NotHeard, s.Flaps, s.SlowKept, s.StallAgeUs, s.StallIOUs, s.Flicker = l.HeardAgeUs, l.NotHeard, l.Flaps, l.SlowKept, l.StallAgeUs, l.StallIOUs, l.Flicker
 					if l.Mark == "down" {
 						s.DownAgeUs = l.DownAgeUs
 						s.Cause, s.Damped, s.Normal, s.NormalAgeUs, s.Needed, s.Refilled = l.Cause, l.Damped, l.Normal, l.NormalAgeUs, l.Needed, l.Refilled

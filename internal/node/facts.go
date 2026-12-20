@@ -470,7 +470,7 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 				return
 			}
 			mark, since := det.Mark(d.ID)
-			ld := ops.LeaderDisk{Disk: d.ID, Mark: marks[mark], HeardAgeUs: now - min(heard, now), Flaps: uint32(flaps)}
+			ld := ops.LeaderDisk{Disk: d.ID, Mark: marks[mark], HeardAgeUs: now - min(heard, now), NotHeard: !det.Known(d.ID), Flaps: uint32(flaps)}
 			if mark == chunkstore.MarkDown {
 				ld.DownAgeUs = now - min(since, now)
 				if !disks {
