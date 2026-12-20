@@ -265,7 +265,7 @@ func (c *Control) timer(id uint64, t lease.Time) *sessTimer {
 func (c *Control) sessClock(t lease.Time, leased bool) {
 	c.stall(t)
 	if leased != c.leased {
-		c.resetGrants()
+		c.resetGrants(t.Boot)
 	}
 	if leased && !c.leased {
 		if !c.plant.noFullLease {

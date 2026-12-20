@@ -469,11 +469,13 @@ func (c *Control) copying(id core.PoolID, pt *chunkstore.PoolTable) int {
 }
 
 // resetGrants forgets every grant and session heard, and readies no pool until fills after the
-// next step under a lease cover what was flushed before it.
-func (c *Control) resetGrants() {
+// next step under a lease cover what was flushed before it, a pool ready until now not ready from now.
+func (c *Control) resetGrants(now core.Tick) {
 	c.grants, c.heard, c.grantsFrom.set, c.stale = c.grants[:0], c.heard[:0], false, true
 	for i := range c.pgrants {
-		c.pgrants[i].ready = false
+		if c.pgrants[i].ready {
+			c.pgrants[i].ready, c.pgrants[i].since = false, now
+		}
 	}
 }
 

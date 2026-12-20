@@ -205,3 +205,52 @@ func TestARaiseWaitsForAMoveCommittedBeforeTheNextGrantStep(t *testing.T) {
 		t.Fatalf("grant raised from %d to %d MiB after an answer as of epoch %d went out", g/mib(1), g2/mib(1), m.Epoch)
 	}
 }
+
+// A leader that loses its lease and regains it has its pool not ready from the lease's loss, not
+// from when the pool last turned ready, so status waits its grace on that age before it names the
+// pool not ready.
+func TestALostLeaseAgesThePoolsUnreadinessFromTheLoss(t *testing.T) {
+	r := roomy(t, 1)
+	r.tick(20 * sec)
+	r.fills()
+	lost := r.now
+	in := r.inputs()
+	in.Leased = false
+	r.settle(in)
+	r.tick(sec)
+	r.fills()
+	if _, _, ok := r.ctl.Capacity(1); ok {
+		t.Fatal("ready before fills cover the regained lease")
+	}
+	if since, _, _ := r.ctl.Unready(1, nil); since < lost {
+		t.Fatalf("not ready since %d, before the lease was lost at %d", since, lost)
+	}
+}
+
+// A pool still unready from one lease's loss keeps that age through the next loss and regain: a
+// flapping lease does not hide a long-unready pool for another notReadyGrace.
+func TestALeaseFlapKeepsAnUnreadyPoolsAge(t *testing.T) {
+	r := roomy(t, 1)
+	r.tick(20 * sec)
+	r.fills()
+	in := r.inputs()
+	in.Leased = false
+	r.settle(in)
+	r.tick(sec)
+	r.settle(r.inputs())
+	first, _, _ := r.ctl.Unready(1, nil)
+	r.tick(20 * sec)
+	r.settle(r.inputs())
+	if _, _, ok := r.ctl.Capacity(1); ok {
+		t.Fatal("ready without a fill after the regained lease")
+	}
+	again := r.now
+	in = r.inputs()
+	in.Leased = false
+	r.settle(in)
+	r.tick(sec)
+	r.settle(r.inputs())
+	if since, _, _ := r.ctl.Unready(1, nil); since != first {
+		t.Fatalf("unready since %d after a second flap at %d, was %d", since, again, first)
+	}
+}
