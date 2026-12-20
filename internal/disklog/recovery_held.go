@@ -317,23 +317,28 @@ func appendDoubt(dst, es []Entry) []Entry {
 	return dst
 }
 
-// passMark passes a record an earlier recovery dropped and marked in doubt. Its writes are in
-// doubt again, it is no record of the chain (the log went on from its LSN), and its blocks and
-// slots hold nothing replay needs, so the lane reads on past it, and resumes past it too. Past
-// the manifest's replay floor, no checkpoint since the restart that marked it may hold its doubt
-// in the store's index, so the cleaner leaves its segment as it does one marked now (heldMarks).
+// passMark passes a record an earlier recovery dropped and marked in doubt. Its blocks and
+// slots hold nothing replay needs, so the lane reads on past it, and resumes past it too.
 func (r *Recovery) passMark(st *laneScan, seg, pos uint32, h *RecordHeader) {
 	end := pos + uint32(h.Layout.Blocks())
 	r.unreadIn(seg, pos, end)
+	r.noteMark(seg, h)
+	r.leaveSlots(&DecodedRecord{RecordHeader: *h})
+	st.tail = append(st.tail, tailRecord{seg: seg, end: end})
+	st.pos = end
+}
+
+// noteMark notes a mark in doubt in segment seg, which a lane passes or a scan of a segment read in
+// full finds. Its writes are in doubt again, and it is no record of the chain (the log went on from
+// its LSN). Past the manifest's replay floor, no checkpoint since the restart that marked it may hold
+// its doubt in the store's index, so the cleaner leaves its segment as it does one marked now (heldMarks).
+func (r *Recovery) noteMark(seg uint32, h *RecordHeader) {
 	r.marks = append(r.marks, h.Record.LSN)
 	r.maxDurable, r.markDurable = max(r.maxDurable, h.Record.Durable), max(r.markDurable, h.Record.Durable)
 	if h.Record.LSN > r.replayFrom {
 		r.markSegs = append(r.markSegs, seg)
 	}
 	r.marked = appendDoubt(r.marked, h.Entries)
-	r.leaveSlots(&DecodedRecord{RecordHeader: *h})
-	st.tail = append(st.tail, tailRecord{seg: seg, end: end})
-	st.pos = end
 }
 
 // heldMarks keeps the segments holding a mark past the manifest's replay floor, or a hole replay

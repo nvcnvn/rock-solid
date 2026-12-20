@@ -275,3 +275,51 @@ func TestAPrimaryLoggingItsListedVersionWholeIsNoSource(t *testing.T) {
 		t.Fatalf("property 19 holds: %v", c.found)
 	}
 }
+
+// b's record opens a segment and a restart marks it in doubt at block 1; before any checkpoint holds the
+// doubt in the index, the segment's header is lost. The next restart reads that segment in full and must
+// still find the mark: the index alone no longer knows b is in doubt, so peering would take b's version
+// as never logged and roll the acknowledged write back.
+func TestAVersionInDoubtSurvivesItsSegmentHeaderLostBeforeACheckpoint(t *testing.T) {
+	h := newRecoveryHarness(t)
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := core.ChunkID{Volume: 1, Inode: 7, Index: 1}, core.ChunkID{Volume: 1, Inode: 7, Index: 2}
+	var x Extent
+	v := MakeVersion(3, 0)
+	for i := uint32(1); uint32(x.Header)%geo.SegmentBlocks != 1; i++ {
+		if i == 200 {
+			t.Fatalf("b's record never opened a segment: %+v", x)
+		}
+		h.sync(h.memberWrite(a, 0, 1, MakeVersion(2, i), 1))
+		v = MakeVersion(3, i)
+		h.sync(h.memberWrite(b, 0, 1, v, 2))
+		x, _ = h.s.Index().Lookup(testPool, b, 0)
+	}
+	h.disk.StickyBad(x.LBA, x.LBA, sim.DamageRead)
+	h.inv.Off(invReplay)
+	h.inv.Off(invReads)
+	h.inv.Off(invAcked)
+	h.oracle = nil
+	restart(h)
+	doubt := func(when string) {
+		t.Helper()
+		got, _ := h.peerState(0, 1)
+		if !slices.ContainsFunc(got, func(p ChunkPeer) bool { return p.Chunk == b && p.Doubt == v }) {
+			t.Fatalf("%s: b not in doubt at %d: %+v", when, v, got)
+		}
+	}
+	doubt("first restart")
+	seg := uint32(x.Header) / geo.SegmentBlocks
+	h.disk.Put(geo.LBA(seg, 0), make([]byte, core.BlockSize))
+	restart(h)
+	if h.s.Err() != nil {
+		t.Fatal(h.s.Err())
+	}
+	doubt("restart with the mark's segment header lost")
+	if u, _ := h.s.Log().Usage(seg); u.State == disklog.SegmentFree {
+		t.Fatalf("segment %d, holding the mark, is free for a lane to write over before a checkpoint", seg)
+	}
+}
