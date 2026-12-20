@@ -312,17 +312,19 @@ local_run() {
 	return $rc
 }
 
-# hosted runs the command as one try job on GitHub's hosted runners when one is free, else returns 75.
+# hosted runs the command as one try job on GitHub's hosted runners when one is free and their try jobs are under tryrun.sh's cap
+# of 9 across agents (a gate keeps the rest), else returns 75.
 hosted() {
-	local free queued sweep
+	local free queued sweep tries
 	git cat-file -e HEAD:.github/workflows/try.yml 2>/dev/null || return 75
-	read -r free queued sweep <<<"$(python3 "$here/ci-supply.py" --hosted)" || return 75
-	[ -n "$sweep" ] || return 75
+	read -r free queued sweep tries <<<"$(python3 "$here/ci-supply.py" --hosted)" || return 75
+	[ -n "$tries" ] || return 75
 	if ((free < 1)); then
 		((queued == 0 && sweep > 0)) || return 75
 		echo "boxrun: cancelling the seed sweep for a hosted slot" >&2
 		ghrun_cancel_sweep
 	fi
+	((tries < 9)) || { [ -z "$why" ] || echo "boxrun: hosted has $tries try jobs queued or running, at the cap of 9" >&2; return 75; }
 	# ghrun_branch takes HEAD, which may have moved since the call: the run is the call's commit.
 	local asked=$sha
 	ghrun_branch "try/$who-box-$tag"

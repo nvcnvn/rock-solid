@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """ci-supply.py [--advice|--hosted]: runner supply and job demand for rock-solid's CI, plus the box's heavy lock and the Mac's
 ledger, boxrun's queue times, then ADVICE lines for work that could be placed better. --advice prints only the ADVICE lines
-(for polling); --hosted prints only "free queued sweep": hosted slots free, hosted jobs queued, hosted jobs the sweep holds, and
-nothing when GitHub refuses a request, as no answer is not a free slot.
+(for polling); --hosted prints only "free queued sweep tries": hosted slots free, hosted jobs queued, hosted jobs the sweep holds,
+try jobs queued or running on hosted, and nothing when GitHub refuses a request, as no answer is not a free slot. Its answer is
+shared for 60 s (runs/hosted.txt): every waiting boxrun asks it, and the account's 5,000 API calls an hour serve gates first.
 Read-only: it never cancels, reruns or kills anything; an ADVICE line says what the coordinator could do."""
 import calendar, json, os, subprocess, sys, time
 from collections import Counter
@@ -50,6 +51,18 @@ def say(*a):
         print(*a)
 
 
+if HOSTED:
+    import fcntl
+    cache = f"{ENV['state']}/runs/hosted.txt"
+    lock = open(cache + ".lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        if time.time() - os.path.getmtime(cache) < 60:
+            print(open(cache).read(), end="")
+            sys.exit(0)
+    except OSError:
+        pass
+
 online, busy, running, queued = Counter(), Counter(), Counter(), Counter()
 for page in [] if HOSTED else api(f"repos/{R}/actions/runners"):
     for r in page.get("runners", []):
@@ -60,7 +73,7 @@ for page in [] if HOSTED else api(f"repos/{R}/actions/runners"):
 # Every run not yet done, as gate-plan.sh lists them: the newest 40 of all runs left out long models, conform and night runs.
 runs = [r for st in ("queued", "in_progress") for r in json.loads(sh(["gh", "run", "list", "-R", R, "--status", st, "--limit", "100",
         "--json", "databaseId,workflowName,headBranch,displayTitle,event,status,createdAt"]) or "[]")]
-lines, gate_q, hogs, stale, sweep_hosted, mac_stuck = [], {}, [], [], 0, {}
+lines, gate_q, hogs, stale, sweep_hosted, try_hosted, mac_stuck = [], {}, [], [], 0, 0, {}
 gates = [r for r in runs if r["workflowName"] == "gate" and r["status"] != "completed"]
 open_prs = set() if HOSTED else {p["headRefName"] for p in
                                       json.loads(sh(["gh", "pr", "list", "-R", R, "--state", "open", "--json", "headRefName"]) or "[]")}
@@ -95,6 +108,7 @@ for run in (r for r in runs if r["status"] != "completed"):
     if wf == "gate" and mq:
         gate_q[rid] = (mq, br)
     sweep_hosted += rr["hosted"] if wf == "sweep" else 0
+    try_hosted += rr["hosted"] + rq["hosted"] if wf == "try" else 0
     # Agents' try runs and deeprun's dispatched models runs (each on a try/ branch) are dev work, never hogs; a models run
     # with no try/ branch, scheduled or dispatched, is the nightly.
     if (wf.startswith("sweep") or (wf == "models" and not br.startswith("try/"))) and rr["hosted"]:
@@ -102,7 +116,11 @@ for run in (r for r in runs if r["status"] != "completed"):
         hogs.append(f"{rid} {what} holds {rr['hosted']} hosted")
 
 if HOSTED:
-    print(20 - running["hosted"] - queued["hosted"], queued["hosted"], sweep_hosted)
+    answer = f"{20 - running['hosted'] - queued['hosted']} {queued['hosted']} {sweep_hosted} {try_hosted}\n"
+    with open(cache + ".tmp", "w") as f:
+        f.write(answer)
+    os.replace(cache + ".tmp", cache)
+    print(answer, end="")
     sys.exit(0)
 
 say("class      online busy | running queued")

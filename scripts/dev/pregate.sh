@@ -7,7 +7,7 @@
 #            the change has none and gate-plan's reached() says all, as for go.mod), past a failure, one boxrun per gate
 #            test job they fall in; none when the change is documents and specs only
 #   seeds    scripts/seeds.sh over the seeded tests gate-plan.sh --seeds plans, each at its own seeds (range 0): boxruns
-#            of at most 2,400 s of scripts/seed-times.tsv, or past SEEDS_BOX (240) cpu-minutes in all, tryruns of at most SEEDS_TRY (300)
+#            of at most 2,400 s of scripts/seed-times.tsv, on the package tests' runners, hosted last
 #   conform  scripts/conform-part.sh, the gate's own, for the scripted traces and seeds 0 to 39, when the change touches a
 #            path in scripts/conform-paths; its plants only the gate runs
 #   models   scripts/models.sh ci for the configurations the gate's model plan has uncached in a model the change
@@ -176,20 +176,11 @@ while read -r g; do
 	lint) add lint "$est" "$HOME/.claude/bin/res run --cpu 4 --mem 4 --minutes 5 --name 'rock-solid pregate $branch: lint' -- scripts/lint.sh" "$ids" ;;
 	test\ *) add "${g/ /-}" "$est" "BOXRUN_RUNNER='rs-ci rs-test lap box hosted' $H/boxrun.sh KEEP_GOING=1 scripts/gate-test.sh $(tr '|' '\n' <<<"$ids" | cut -d' ' -f2 | paste -s -d' ' -)" "$ids" ;;
 	seeds)
-		if ((est > ${SEEDS_BOX:-240} * 60)); then
-			# A tryrun's 3 jobs share its seeds and try.yml cancels a job at 60 min: one tryrun per SEEDS_TRY (300) cpu-minutes.
-			i=0
-			awk -F'\t' '$2 == "seeds" { print $3 "\t" $1 }' "$t/run" | pack $((${SEEDS_TRY:-300} * 60)) | while IFS=$'\t' read -r s b; do
-				i=$((i + 1))
-				add "seeds-$i" "$s" "TRY_SUFFIX=seeds-$i $H/tryrun.sh KEEP_GOING=1 scripts/seeds.sh $(tr '|' '\n' <<<"$b" | cut -d' ' -f3 | sort -u | paste -s -d' ' -)" "$b"
-			done
-		else
-			i=0
-			awk -F'\t' '$2 == "seeds" { print $3 "\t" $1 }' "$t/run" | pack 2400 | while IFS=$'\t' read -r s b; do
-				i=$((i + 1))
-				add "seeds-$i" "$s" "BOXRUN_RUNNER='rs-ci rs-test lap box hosted' $H/boxrun.sh KEEP_GOING=1 scripts/seeds.sh $(tr '|' '\n' <<<"$b" | cut -d' ' -f3 | sort -u | paste -s -d' ' -)" "$b"
-			done
-		fi ;;
+		i=0
+		awk -F'\t' '$2 == "seeds" { print $3 "\t" $1 }' "$t/run" | pack 2400 | while IFS=$'\t' read -r s b; do
+			i=$((i + 1))
+			add "seeds-$i" "$s" "BOXRUN_RUNNER='rs-ci rs-test lap box hosted' $H/boxrun.sh KEEP_GOING=1 scripts/seeds.sh $(tr '|' '\n' <<<"$b" | cut -d' ' -f3 | sort -u | paste -s -d' ' -)" "$b"
+		done ;;
 	conform\ *) add "${g/ /-}" "$est" "$H/boxrun.sh TLC_SECONDS=1200 scripts/conform-part.sh gate sweep ${g#* }" "$ids" ;;
 	models)
 		i=0

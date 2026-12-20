@@ -19,7 +19,7 @@ cat >scripts/gate-plan.sh <<'S'
 #!/bin/bash
 case $1 in
 --tests) echo "gate-plan: jq: error" >&2; exit 1 ;;
---seeds) echo '[]' ;;
+--seeds) echo "${SEEDS_PLAN:-[]}" ;;
 esac
 S
 printf '#!/bin/bash\n' >scripts/gate-test.sh; chmod +x scripts/*.sh
@@ -34,4 +34,10 @@ planned "a change that reaches every package"
 p=$(git rev-parse HEAD); mkdir -p "$t/state/runs/pregate"; printf 'test ./internal/a\t%s\t1\ntest ./internal/b\t%s\t1\n' "$p" "$p" >"$t/state/runs/pregate/lane.tsv"
 echo 'var Broken = 1' >>internal/a/a.go; git commit -qam 'a change of package a'
 planned "a change of internal/a since its pass"
+# Seeds past what the box takes at once still go through boxrun, never tryrun, which waits behind every gate on hosted.
+printf './internal/a\tTestX\t30000\n' >scripts/seed-times.tsv; git commit -qam 'a long seeded test'
+rm "$t/state/runs/pregate/lane.tsv"
+SEEDS_PLAN='[{"units": "./internal/a TestX"}]' scripts/dev/pregate.sh --dry >"$t/out" 2>&1
+grep -q '^  seeds-1 .*boxrun[.]sh KEEP_GOING=1 scripts/seeds.sh TestX$' "$t/out" && ! grep -q tryrun "$t/out" ||
+	{ echo "pregate-plan-selftest: long seeds not planned as a boxrun:" >&2; cat "$t/out" >&2; exit 1; }
 echo "pregate-plan-selftest: ok"
