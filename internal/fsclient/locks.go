@@ -47,11 +47,12 @@ type lockOwner struct {
 // lock key, the strongest any owner holds, and foreign set while its value names another daemon,
 // which a request rewrites before relying on it; busy the request whose scan or Txn changes the key,
 // which every other lock request of the file waits behind, as do waiting, the SETLKWs an owner of
-// this mount holds out. adopted marks a file whose key a predecessor held: its unlock scans the
-// keys, to raise the lock floor (FS.Unlock) to incAt, once the node holds a table that lists the
-// mount's incarnation; the node's acknowledged version may lag the one that committed it, even
-// once the mount settles. refused is the error meta refused the last settle's Txn of the key with,
-// nil once a settle starts again or when its scan failed.
+// this mount holds out and the requests behind an unlock of their owner's waiting there: a close's
+// release runs on after its FLUSH is answered. adopted marks a file whose key a predecessor held:
+// its unlock scans the keys, to raise the lock floor (FS.Unlock) to incAt, once the node holds a
+// table that lists the mount's incarnation; the node's acknowledged version may lag the one that
+// committed it, even once the mount settles. refused is the error meta refused the last settle's
+// Txn of the key with, nil once a settle starts again or when its scan failed.
 type fileLocks struct {
 	ino     uint64
 	kind    byte
@@ -375,7 +376,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.fail(o, EIO, out)
 			return
 		}
-		if fl.busy != nil && fl.busy != o {
+		if fl.busy != o && (fl.busy != nil || slices.ContainsFunc(fl.waiting, func(p *op) bool { return p != o && unlocking(p, fl, o.req.LockOwner) })) {
 			fl.waiting = append(fl.waiting, o)
 			return
 		}

@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -257,5 +258,63 @@ func TestAParkedSettleUnlockEndsWhenTheSessionChanges(t *testing.T) {
 	}
 	if n := a.m.Pending(); n != 0 {
 		t.Fatalf("%d ops pending after the session changed", n)
+	}
+}
+
+// A process of a restarted daemon's node closes the file, which lets go of its adopted lock, and
+// locks it again, before the node's table lists the successor's incarnation; the lock waits for the
+// release, and once the table lists it, the lock it holds keeps its key, so another node's exclusive
+// lock is refused.
+func TestALockTakenAfterACloseOfAnAdoptedLockOutlivesTheClosesRelease(t *testing.T) {
+	a := newMount(t, Config{})
+	ino, fh := a.create(meta.RootInode, "f")
+	a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, false)))
+	hs, ls := a.m.Handles(nil), a.m.Locks(nil)
+	a.reads, a.sent = nil, nil
+	a.m = New(a.m.cfg)
+	a.m.left = meta.SessionLease
+	a.m.nextFh, a.m.lockVal, a.m.inc = 1<<40, []byte{2}, 2
+	a.m.SetSessions(&chunkstore.SessionTable{Version: 1, Acked: 1, Next: 10, Live: []uint64{7, 8}, Incs: []uint64{1, 1}})
+	a.m.adopt(hs, &a.out)
+	a.m.adoptLocks(ls, &a.out)
+	a.serve()
+
+	a.ok(a.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 1}))
+	relock := a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, false))
+	a.m.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 10, Live: []uint64{7, 8}, Incs: []uint64{2, 1}})
+	if a.m.incWait && a.m.incAt != 0 {
+		a.m.incListed(&a.out)
+	}
+	a.serve()
+	a.ok(relock)
+
+	b := sessionNode(a, 8, chunkstore.SessionTable{Version: 2, Acked: 2, Next: 10, Live: []uint64{7, 8}, Incs: []uint64{2, 1}})
+	if errno, _ := b.reply(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockWrite, false))); errno == 0 {
+		t.Fatalf("session 8 took an exclusive lock while owner 1 of session 7 holds the shared lock it took after its close; keys %+v", lockKeys(a, ino))
+	}
+}
+
+// As above, with the mount leaving the resumed session before its table lists the incarnation: a
+// lock the process holds after its close is kept as left, or was refused.
+func TestALockTakenAfterACloseOfAnAdoptedLockIsLeftWhenTheSessionChanges(t *testing.T) {
+	a := newMount(t, Config{})
+	ino, fh := a.create(meta.RootInode, "f")
+	a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, false)))
+	hs, ls := a.m.Handles(nil), a.m.Locks(nil)
+	a.reads, a.sent = nil, nil
+	a.m = New(a.m.cfg)
+	a.m.left = meta.SessionLease
+	a.m.nextFh, a.m.lockVal, a.m.inc = 1<<40, []byte{2}, 2
+	a.m.SetSessions(&chunkstore.SessionTable{Version: 1, Acked: 1, Next: 10, Live: []uint64{7, 9}, Incs: []uint64{1, 1}})
+	a.m.adopt(hs, &a.out)
+	a.m.adoptLocks(ls, &a.out)
+	a.serve()
+
+	a.ok(a.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 1}))
+	relock := a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, false))
+	a.m.SetSession(8, &a.out)
+	a.serve()
+	if errno, _ := a.reply(relock); errno == 0 && !slices.ContainsFunc(a.m.leftLocks, func(l Lock) bool { return l.Owner == 1 }) {
+		t.Fatalf("owner 1 holds the lock it took after its close, which the mount does not keep as left: %+v", a.m.leftLocks)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
@@ -203,4 +204,44 @@ func runLockstep(t *testing.T, seed uint64, drop int) *lockstepRun {
 		e.f()
 	}
 	return r
+}
+
+// An owner's exclusive lock request whose Txn fails a check, as another node took a shared key after
+// its scan, goes again from its scan while the close's release of the owner's shared lock waits
+// behind it: the release waits for it, so it must not wait for the release, and both are answered.
+func TestALockGoingAgainIsNotHeldBehindItsOwnersReleaseWaitingForIt(t *testing.T) {
+	a := newMount(t, Config{})
+	ino, fh := a.create(meta.RootInode, "f")
+	b := sessionNode(a, 8, chunkstore.SessionTable{Version: 2, Acked: 2, Next: 10, Live: []uint64{7, 8}})
+	a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 9, fuseproto.LockRead, false)))
+	a.held = true
+	u := a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 100, 199, fuseproto.LockWrite, false))
+	for len(a.reads) > 0 {
+		rd := a.reads[0]
+		a.reads = a.reads[1:]
+		a.answerRead(rd)
+		a.serve()
+	}
+	if len(a.sent) != 1 {
+		t.Fatalf("%d Txns sent, want the lock's", len(a.sent))
+	}
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 200, 299, fuseproto.LockRead, false)))
+	a.ok(a.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 1}))
+	a.held = false
+	for len(a.reads)+len(a.sent) > 0 {
+		if len(a.sent) > 0 {
+			s := a.sent[0]
+			a.sent = a.sent[1:]
+			a.answerTxn(s)
+		} else {
+			rd := a.reads[0]
+			a.reads = a.reads[1:]
+			a.answerRead(rd)
+		}
+		a.serve()
+	}
+	if n := a.m.Pending(); n != 0 {
+		t.Fatalf("%d requests wait for good: the lock going again waits behind its owner's release, which waits for it", n)
+	}
+	a.errno(u, EAGAIN)
 }

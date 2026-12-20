@@ -411,9 +411,7 @@ func (r *lockRun) closing(o *runOwner) (fuseproto.Request, bool) {
 // closes it once its node took a new session, as the handle then fails.
 func (r *lockRun) ask(o *runOwner) {
 	n := r.nodes[o.node]
-	// Held off until #288 is fixed: on a successor whose table lists no incarnation yet, a lock
-	// request runs ahead of its owner's earlier unlock, parked for one, which then lets go of it.
-	if o.pending.Unique != 0 || n.h.m.inc != 0 && n.h.m.incAt == 0 && slices.ContainsFunc(n.h.m.ops, func(p *op) bool { return p.req.LockOwner == o.id }) {
+	if o.pending.Unique != 0 {
 		return
 	}
 	fh := r.fh(o)
