@@ -51,7 +51,8 @@ func (r *fsRun) dump(b []byte) []byte {
 	return b
 }
 
-func (d *daemon) dump(b []byte) []byte {
+// head is d's line in the run's dump: its session, lease and state, and whether a crash cut its pass.
+func (d *daemon) head(b []byte) []byte {
 	b = strconv.AppendInt(append(b, "  daemon "...), int64(d.k), 10)
 	b = appendFlag(b, " ready", d.ready)
 	b = strconv.AppendUint(append(b, " session "...), d.session, 10)
@@ -59,7 +60,19 @@ func (d *daemon) dump(b []byte) []byte {
 	b = strconv.AppendUint(append(b, " inc "...), d.inc, 10)
 	b = strconv.AppendUint(append(b, " lease-end "...), uint64(d.leaseEnd), 10)
 	b = strconv.AppendUint(append(b, " state-session "...), d.stSession, 10)
-	b = append(b, '\n')
+	if d.cutDone {
+		b = strconv.AppendInt(append(b, " pass cut after "...), int64(d.cutAfter), 10)
+		b = append(b, " writes"...)
+	}
+	if d.adoptsCut {
+		b = strconv.AppendInt(append(b, " adopted a pass cut after "...), int64(d.cutBefore), 10)
+		b = append(b, " writes"...)
+	}
+	return append(b, '\n')
+}
+
+func (d *daemon) dump(b []byte) []byte {
+	b = d.head(b)
 	for _, pr := range d.procs {
 		b = strconv.AppendUint(append(b, "  process "...), uint64(pr.client), 10)
 		b = strconv.AppendUint(append(b, " fh "...), pr.p.Fh(), 10)

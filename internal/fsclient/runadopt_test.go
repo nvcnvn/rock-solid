@@ -53,7 +53,8 @@ type lostOpen struct {
 // adoptState is a daemon's for its successor: st, stSession and stSleep the state it last wrote, as its
 // memfd holds it, from given, once the kernel's INIT was answered, when the daemon hands it to the
 // holder; cutting from when its crash is due until a flush that writes the state, which the crash
-// cuts, cutDone; raised the session table's key whose devices refuse its predecessor's
+// cuts, cutDone, after cutAfter of its state and frame writes; adoptsCut that its predecessor's pass was
+// cut, after cutBefore writes; raised the session table's key whose devices refuse its predecessor's
 // incarnation, 0 once settled; and stepsBefore the setup steps its predecessors on the mount took,
 // whose uniques the session's replay keys hold.
 type adoptState struct {
@@ -61,6 +62,8 @@ type adoptState struct {
 	stSession, raised, stepsBefore uint64
 	stSleep                        Sleep
 	given, cutting, cutDone        bool
+	adoptsCut                      bool
+	cutAfter, cutBefore            int
 }
 
 // cut has the adoption run's daemon d, whose crash is due, crash half the time in its next flush
@@ -142,7 +145,7 @@ func (d *daemon) cutFlush() {
 		}
 	})
 	if limit >= 0 && !d.cutDone {
-		d.cutDone, d.crashAt = true, d.r.s.Time()
+		d.cutDone, d.cutAfter, d.crashAt = true, min(n, limit), d.r.s.Time()
 		d.r.adopt.cuts++
 	}
 	if _, ok := d.g.Params(); ok && !d.given && !d.cutDone {
@@ -157,6 +160,7 @@ func (d *daemon) cutFlush() {
 func (r *fsRun) adopted(d, old *daemon) {
 	d.mount, d.procs, d.ready = old.mount, old.procs, true
 	d.stepsBefore = old.stepsBefore + uint64(old.step)
+	d.adoptsCut, d.cutBefore = old.cutDone, old.cutAfter
 	for _, pr := range d.procs {
 		pr.d = d
 	}
@@ -482,5 +486,18 @@ func (d *daemon) request(fr []byte) {
 	if d.left() == 0 && len(d.g.waiting) == n && fuseproto.Opcode(binary.LittleEndian.Uint32(fr[4:])) != fuseproto.OpInit &&
 		fuseproto.Decode(fr, new(fuseproto.Request)) == nil && d.r.servedErr == nil {
 		d.r.servedErr = fmt.Errorf("daemon %d served request %d of session %d with no lease left", d.k, binary.LittleEndian.Uint64(fr[8:]), d.g.session)
+	}
+}
+
+// A daemon whose pass a crash cut says so in the run's dump, with how many of its state and frame writes went out
+// before the crash: a check failing on such a pass blames the crash, which adopt296 needed a print to learn.
+func TestTheDumpOfACutPassSaysSo(t *testing.T) {
+	d := &daemon{adoptState: adoptState{cutDone: true, cutAfter: 2}}
+	if got := string(d.head(nil)); !strings.HasSuffix(got, " pass cut after 2 writes\n") {
+		t.Fatalf("a cut daemon's line is %q", got)
+	}
+	d = &daemon{adoptState: adoptState{adoptsCut: true, cutBefore: 1}}
+	if got := string(d.head(nil)); !strings.HasSuffix(got, " adopted a pass cut after 1 writes\n") {
+		t.Fatalf("the line of a cut daemon's successor is %q", got)
 	}
 }
