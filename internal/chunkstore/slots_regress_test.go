@@ -136,3 +136,37 @@ func TestBothHeadBlocksOfASlotSegmentAHeldWriteNames(t *testing.T) {
 		t.Fatalf("replay holds %+v, not the slot write", again)
 	}
 }
+
+// Regression (#189, seed 85933497436 of TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost): a repair moved the last
+// block a chunk slot held out of it, and the slot went back, though replay holds the slot's write until a decision and
+// applies the repair's copy, which it reads first, to nothing. Once the log opened the slot's segment again for
+// records, a restart mapped the chunk into it, and the chunk's next write panicked on the log's refusal to free it.
+func TestARepairEmptyingASlotOfAWriteReplayHoldsKeepsTheSlotAcrossARestart(t *testing.T) {
+	t.Parallel()
+	h := newHarnessOn(t, testConfig(), slotSeedGeometry)
+	a, c := chunk(2), chunk(4)
+	h.sync(h.persist(0, 1, 2, nil))
+	h.sync(h.memberWrite(a, 0, core.BlocksPerChunk, MakeVersion(2, 1), 0xaa))
+	e, _ := h.s.Index().Lookup(testPool, a, 0)
+	if _, inSlot := h.s.Index().slotOf(e); !inSlot {
+		t.Fatalf("the whole chunk took no slot: %+v", e)
+	}
+	h.sync(h.memberWrite(a, 1, core.BlocksPerChunk-1, MakeVersion(2, 2), 0xcc))
+	h.supplyGood(BaseFetch{Pool: testPool, Chunk: a, Block: 0, Version: e.Version, LBA: e.BlockLBA(0)}, fill(core.BlockSize, 0xaa))
+	if n, _ := h.s.Index().Lookup(testPool, a, 0); n.BlockLBA(0) == e.BlockLBA(0) {
+		t.Fatal("the repair moved nothing")
+	}
+	for i := uint32(1); i <= 64; i++ {
+		h.sync(h.memberWrite(c, 0, 64, MakeVersion(2, i), byte(i)))
+	}
+	h.inv.Off(invReplay)
+	restart(h)
+	h.sync(h.persist(0, 1, 3, nil))
+	h.settleChunk(a, MakeVersion(2, 2))
+	h.checkSlots()
+	if got := h.block(a, 0, 0); !bytes.Equal(got, fill(core.BlockSize, 0xaa)) {
+		t.Fatalf("block 0 reads % x...", got[:8])
+	}
+	h.sync(h.memberWrite(a, 0, core.BlocksPerChunk, MakeVersion(3, 1), 0xdd))
+	h.checkSlots()
+}

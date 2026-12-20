@@ -414,9 +414,9 @@ type Store struct {
 	// decision: the slot stays in use while any does.
 	pinned map[core.LBA]int32
 	// overwrote is, for each segment, the LSN of the newest write replay holds whose mapping took
-	// blocks out of its records' counts. Replay holds that write again until a decision settles it, so
-	// the index it rebuilds maps those blocks: the cleaner leaves the segment until the replay
-	// floor passes the write.
+	// blocks out of its records' counts or emptied a slot there, or a repair's copy that emptied one of
+	// such a write. Replay holds that write again until a decision settles it, so the index it rebuilds
+	// maps those blocks: the cleaner leaves the segment until the replay floor passes the write.
 	overwrote []uint64
 
 	apply   disklog.Event
@@ -2131,14 +2131,14 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 	s.checkFlushes(out)
 }
 
-// freeSlots hands the log the chunk slots the index no longer refers to, now that the records
-// that rewrote or deleted their chunks are durable. After a recovery some may already be free
-// in the log, which the manifest recorded as of a later record than replay applied again.
-// A slot a read in flight reads from waits until the read completes, so the log never reuses or
-// TRIMs it under the read. A slot a held write names waits too: replay can hold both a version that
-// overwrote the slot and another chunk's later write the log gave it to, and mapping the first takes
-// away the index's last reference while the second still names it. So does a slot in a segment
-// replayRemaps holds: replay would hold the write that emptied it and map its chunk there again.
+// freeSlots hands the log the chunk slots the index no longer refers to, now that the records that
+// rewrote or deleted their chunks are durable. After a recovery some may already be free in the log,
+// which the manifest recorded as of a later record than replay applied again. A slot a read in flight
+// reads from waits until the read completes, so the log never reuses or TRIMs it under the read. A
+// slot a held write names waits too: replay can hold both a version that overwrote the slot and
+// another chunk's later write the log gave it to, and mapping the first takes away the index's last
+// reference while the second still names it. So does a slot in a segment replayRemaps holds: replay
+// would map there again the write that emptied it, or whose last block a repair copied out.
 func (s *Store) freeSlots(recovered bool) {
 	s.freed = s.ix.TakeFreed(s.freed)
 	if s.log.Err() != nil {

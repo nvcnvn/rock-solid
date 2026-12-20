@@ -258,8 +258,8 @@ func TestABadBlockInAChunkSlotIsRepaired(t *testing.T) {
 	if err := st.CheckSlots(); err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(st.Log().SlotsInUse(nil), slot) {
-		t.Fatalf("slot %d, emptied by the repair, is still in use", slot)
+	if seg := uint32(uint64(slot) / uint64(slotSeedGeometry.SegmentBlocks)); slices.Contains(st.Log().SlotsInUse(nil), slot) && !st.replayRemaps(seg) {
+		t.Fatalf("slot %d, emptied by the repair, is still in use past the replay floor", slot)
 	}
 }
 

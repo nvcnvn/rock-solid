@@ -110,9 +110,15 @@ func (s *Store) mapHeld(it *item) {
 			s.overwrote[seg] = max(s.overwrote[seg], it.lsn)
 		}
 	}
+	s.holdEmptied(n, it.lsn)
+}
+
+// holdEmptied notes, against its slot segment, each chunk slot the index freed past its first n
+// freed slots by a record at LSN lsn that a replay may apply before the write it emptied the slot of.
+func (s *Store) holdEmptied(n int, lsn uint64) {
 	for _, slot := range s.ix.freed[n:] {
 		seg := uint64(slot) / uint64(s.sb.SegmentBlocks)
-		s.overwrote[seg] = max(s.overwrote[seg], it.lsn)
+		s.overwrote[seg] = max(s.overwrote[seg], lsn)
 	}
 }
 
