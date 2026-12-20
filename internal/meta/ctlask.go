@@ -111,15 +111,19 @@ func (a *CtlAsk) Silent(dst []uint32) []uint32 {
 // log named them.
 func (a *CtlAsk) Named(dst []uint32) []uint32 { return append(dst, a.named...) }
 
-// OnEvent takes an answer, a peer's ask or a timer; started it drops every message, fenced every
-// one but an ask, which it answers with no log as before, and a node's, which it answers, asking or
-// fenced, that it knows no leader, as a voter that knows none does, so the node moves to its next
-// voter at once rather than waiting MoveAfter while its disks go silent at the leader. Fenced, it
-// refuses an admin request with its error instead, as it never starts.
+// OnEvent takes an answer, a peer's ask or a timer. Asking, fenced or started, it answers a node's
+// message that it knows no leader, as a voter that knows none does, so the node moves to its next
+// voter at once rather than waiting MoveAfter while its disks go silent at the leader; fenced, it
+// refuses an admin request with its error instead, as it never starts. Fenced, it answers an ask
+// with no log as before; started, it drops every other message, as its owner hands it events then
+// only once its format failed.
 func (a *CtlAsk) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 	if ev.Kind == core.EvNetRecv {
-		if !a.ok {
+		switch group, kind, _, ok := Peek(&ev.Msg); {
+		case !a.ok:
 			a.recv(ctx, ev, out)
+		case ok && group == a.group && nodeKind(kind):
+			noLeader(ctx, a.group, ev.Peer, out)
 		}
 		free(ctx, &ev.Msg)
 		return
@@ -158,11 +162,8 @@ func (a *CtlAsk) recv(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 		if EncodeAdminAnswer(ctx.Pool, a.group, token, &AdminAnswer{Refused: a.err.Error()}, &act.Msg) == nil {
 			out.Actions = append(out.Actions, act)
 		}
-	case kind == KindNodeReport || kind == KindSessionFetch || kind == KindTableFetch || kind == KindSessionStart || kind == KindAdmin || kind == KindSessionBeat:
-		act := core.Action{Kind: core.ActNetSend, Peer: ev.Peer, Reply: true}
-		if EncodeLeader(ctx.Pool, a.group, core.NodeID{}, false, &act.Msg) == nil {
-			out.Actions = append(out.Actions, act)
-		}
+	case nodeKind(kind):
+		noLeader(ctx, a.group, ev.Peer, out)
 	case kind == KindVoterAnswer && a.err == nil:
 		var ans voterAnswer
 		if decodeVoterAnswer(ctx.Pool, &ev.Msg, &ans) != nil || ans.round != a.round && !a.plant.newestAnswers || !slices.Contains(a.voters, ev.Peer.Node) {
@@ -189,6 +190,19 @@ func (a *CtlAsk) recv(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 			}
 		}
 		a.decide()
+	}
+}
+
+// nodeKind reports whether kind is a message a storage node or the admin command sends a voter.
+func nodeKind(kind byte) bool {
+	return kind == KindNodeReport || kind == KindSessionFetch || kind == KindTableFetch || kind == KindSessionStart || kind == KindAdmin || kind == KindSessionBeat
+}
+
+// noLeader answers peer, on the connection its message came in on, that this voter knows no leader.
+func noLeader(ctx *core.Context, group uint64, peer core.NodeID, out *CtlHostOutput) {
+	act := core.Action{Kind: core.ActNetSend, Peer: peer, Reply: true}
+	if EncodeLeader(ctx.Pool, group, core.NodeID{}, false, &act.Msg) == nil {
+		out.Actions = append(out.Actions, act)
 	}
 }
 

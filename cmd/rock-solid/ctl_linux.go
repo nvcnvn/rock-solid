@@ -66,7 +66,7 @@ type ctlMachine struct {
 	waiting []uint32
 	fenced  bool
 	// formatErr is why its format failed once its ask cleared it: it stays up with no log, which
-	// never votes, to serve the error in its facts.
+	// never votes, to serve the error in its facts, its ask answering nodes.
 	formatErr error
 	voter     ops.CtlVoter
 	del       meta.VoterDeletion
@@ -290,12 +290,15 @@ func (p *ctl) close() {
 func (m *ctlMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	m.out.Reset()
 	asked := false
-	if m.h == nil && m.formatErr == nil {
+	switch {
+	case m.formatErr != nil:
+		m.ask.OnEvent(ctx, ev, &m.out)
+	case m.h == nil:
 		h, err := m.boot(ctx, ev)
 		switch {
 		case err != nil && m.p.cfg.Format:
 			m.formatErr = err
-			log.Printf("ctl: -format: %v; it stays up, with no log, to serve its facts", err)
+			log.Printf("ctl: -format of %s failed: %v; it stays up with no log, never voting, to serve its facts, telling nodes it knows no leader", m.p.cfg.Disk, err)
 		case err != nil:
 			m.p.fail(err)
 			return acts

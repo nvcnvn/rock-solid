@@ -512,7 +512,8 @@ func TestAnAskingVotersFactsNameTheSilentPeer(t *testing.T) {
 }
 
 // A lone voter whose format fails once its ask cleared it, on flags parseCtl refuses (#71's), stays
-// up and names the error in its facts, rather than exit and leave its peers' status unable to say why.
+// up and names the error in its facts, rather than exit and leave its peers' status unable to say why,
+// and tells a node it knows no leader, so the node moves on at once, freeing each message (#302).
 func TestAVoterWhoseFormatFailsStaysUpAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	base := freeBase(t, 2)
@@ -545,6 +546,55 @@ func TestAVoterWhoseFormatFailsStaysUpAndSaysWhy(t *testing.T) {
 		return strings.Contains(last, lsm.ErrBadConfig.Error()) && len(f.Replicas) == 0
 	}) {
 		t.Fatalf("the voter's facts never named its format's error: %s", last)
+	}
+	pool := core.NewPool([][]byte{make([]byte, tcp.MaxData+core.BlockSize)}, 0)
+	c, err := tcp.Dial(local(base), core.NodeID{Node: 2}, pool, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	failed := make([]uint64, 100)
+	for i := range failed {
+		failed[i] = uint64(i+1) * 0x9e3779b97f4a7c15
+	}
+	report := func() {
+		var msg core.Msg
+		if err := meta.EncodeNodeReport(pool, ctlGroup, &meta.NodeReport{Node: 2, Failed: failed}, &msg); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Send(&msg); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Recv(time.Now().Add(5*time.Second), &msg); err != nil {
+			t.Fatalf("a node's report got no answer: %v", err)
+		}
+		if group, kind, _, ok := meta.Peek(&msg); !ok || group != ctlGroup || kind != meta.KindLeader {
+			t.Fatalf("a node's report was answered with kind %d", kind)
+		}
+		if at, known, err := meta.DecodeLeader(pool, &msg); err != nil || known {
+			t.Fatalf("a node's report was answered leader %v known %v: %v", at, known, err)
+		}
+	}
+	report()
+	live := ctlPoolLive(t, p)
+	for range 200 {
+		report()
+	}
+	if now := ctlPoolLive(t, p); now > live+5 {
+		t.Fatalf("200 reports left %d of the voter's buffers live", now-live)
+	}
+}
+
+// ctlPoolLive returns how many of the voter's pool buffers are taken, read on its loop.
+func ctlPoolLive(t *testing.T, p *ctl) int {
+	ch := make(chan int, 1)
+	p.mail.post(func(ctx *core.Context) { ch <- ctx.Pool.(interface{ Live() int }).Live() })
+	select {
+	case n := <-ch:
+		return n
+	case <-time.After(5 * time.Second):
+		t.Fatal("the voter's loop never ran a call")
+		return 0
 	}
 }
 
