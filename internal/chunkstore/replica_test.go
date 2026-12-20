@@ -533,6 +533,7 @@ func (c *rcluster) quiet() bool {
 
 func (c *rcluster) step() bool {
 	c.t.Helper()
+	defer c.dumpOnPanic()
 	more := c.s.Step()
 	c.formatUnformatted()
 	if err := c.inv.Check(); err != nil {

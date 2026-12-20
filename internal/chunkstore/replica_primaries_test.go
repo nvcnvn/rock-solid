@@ -409,7 +409,7 @@ func (r *primaryRun) sameData(k blockVersion, got []byte, disk uint32) {
 	if want, ok := r.acked[k]; !ok {
 		r.acked[k] = got
 	} else if !bytes.Equal(got, want) {
-		r.fail(invOneVersion, factsf(r.c.facts(k.chunk, []uint64{k.version}, disk), "disk %d holds block %d of %v at %#x unlike another member", disk, k.block, k.chunk, k.version))
+		r.fail(invOneVersion, factsf(r.c.facts(k.chunk, []uint64{k.version}, disk), "disk %d holds block %d of %v at %#x unlike another member%s", disk, k.block, k.chunk, k.version, r.c.slotChecks()))
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
@@ -237,6 +238,36 @@ func (c *rcluster) versions(ch core.ChunkID, lo, hi uint64) []uint64 {
 	return vs
 }
 
+// slotChecks is each serving replica's CheckSlots result, a line a disk: a member holding other data under a version
+// has so far always been a slot one map still refers to after the log freed it.
+func (c *rcluster) slotChecks() string {
+	var b strings.Builder
+	for n, rep := range c.reps {
+		if rep == nil || !rep.Store().Serving() {
+			continue
+		}
+		res := "ok"
+		if err := rep.Store().CheckSlots(); err != nil {
+			res = err.Error()
+		}
+		fmt.Fprintf(&b, "\n  disk %d slots: %s", c.ids[n], res)
+	}
+	return b.String()
+}
+
+// dumpOnPanic, deferred, logs panicDump when a machine panics, then panics again.
+func (c *rcluster) dumpOnPanic() {
+	if p := recover(); p != nil {
+		c.t.Logf("%s", c.panicDump(p))
+		panic(p)
+	}
+}
+
+// panicDump is panic p followed by each serving replica's slot check and the steps of every PG of the last table.
+func (c *rcluster) panicDump(p any) string {
+	return c.sliced(factsf(c.facts(core.ChunkID{}, nil, c.ids...), "panic: %v%s", p, c.slotChecks())).Error()
+}
+
 // factsf is fmt.Errorf's error naming facts f.
 func factsf(f sim.Facts, format string, a ...any) error {
 	return factsError{fmt.Errorf(format, a...), f}
@@ -357,4 +388,24 @@ func (r *primaryRun) keptAt(ch core.ChunkID, b uint16) []uint64 {
 		}
 	}
 	return vs
+}
+
+// A failure naming two members' different data under one version, and a machine's panic, carry each member's slot check.
+func TestDataAndPanicFailuresCarrySlotChecks(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	c.tapeOn()
+	ch := chunkIn(pg0, 4, 0)
+	r := &primaryRun{c: c, acked: map[blockVersion][]byte{}, errs: map[string]error{}}
+	k := blockVersion{ch, 0, 1}
+	r.sameData(k, []byte{1}, c.ids[0])
+	r.sameData(k, []byte{2}, c.ids[1])
+	got := []string{r.errs[invOneVersion].Error(), c.panicDump("the log refused a chunk slot")}
+	for _, msg := range got {
+		for _, d := range c.ids {
+			if want := fmt.Sprintf("disk %d slots: ok", d); !strings.Contains(msg, want) {
+				t.Errorf("%q lacks %q", msg, want)
+			}
+		}
+	}
 }

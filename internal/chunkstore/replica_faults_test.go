@@ -409,7 +409,7 @@ func (f *faultRun) sameImage(n int, ch core.ChunkID, v uint64) {
 	if want, ok := f.images[key]; !ok {
 		f.images[key] = img
 	} else if !bytes.Equal(img, want) {
-		f.fail(invOneVersion, fmt.Errorf("disk %d holds %v at %#x unlike another disk", f.c.ids[n], ch, v))
+		f.fail(invOneVersion, fmt.Errorf("disk %d holds %v at %#x unlike another disk%s", f.c.ids[n], ch, v, f.c.slotChecks()))
 	}
 }
 
