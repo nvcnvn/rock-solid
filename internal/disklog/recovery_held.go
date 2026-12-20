@@ -281,13 +281,36 @@ func (info *segInfo) hasFirst() bool {
 // rather than as never logged. It returns the record's first header block marked in doubt,
 // which endReplay writes in place of the header's erasure, nil for a record not in doubt.
 func (r *Recovery) doubt(d *DecodedRecord, torn bool) []byte {
-	lsn := d.Record.LSN
-	follows := slices.ContainsFunc(r.marks, func(m uint64) bool { return m < lsn && lsn < m+uint64(r.cfg.CommitDepth) })
-	if !torn && len(r.doubted) == 0 && !follows {
+	if !torn && len(r.doubted) == 0 && !r.follows(d.Record.LSN) {
 		return nil
 	}
 	r.doubted = appendDoubt(r.doubted, d.Entries)
 	return d.markBlock(doubtMagic)
+}
+
+// follows reports whether lsn lies within commit_depth LSNs after a mark found so far.
+func (r *Recovery) follows(lsn uint64) bool {
+	return slices.ContainsFunc(r.marks, func(m uint64) bool { return m < lsn && lsn < m+uint64(r.cfg.CommitDepth) })
+}
+
+// doubtLater puts in doubt each record replay dropped with no doubt that lies within commit_depth LSNs after a mark
+// only the scan of a segment read in full found, which runs after replay, and each record dropped after one in doubt
+// holding writes, as doubt does.
+func (r *Recovery) doubtLater() {
+	doubting := false
+	for i := range r.found {
+		switch f := &r.found[i]; {
+		case f.headerless || f.lsn <= r.durable:
+		case f.later == nil:
+			doubting = doubting || f.mark != nil && len(f.ents) > 0
+		case doubting || r.follows(f.lsn):
+			doubting = doubting || len(f.ents) > 0
+			if f.mark == nil {
+				f.mark = f.later
+				r.doubted = append(r.doubted, f.ents...)
+			}
+		}
+	}
 }
 
 // blobDoubt is the doubt mark of a record past the replay point that replay counts as missing

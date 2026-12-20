@@ -19,10 +19,14 @@ type foundHeader struct {
 	headerless, unread bool
 	// mark is the first block of the record's header marked, which recovery writes in place of erasing it.
 	mark []byte
-	// proof is the header's first block marked in doubt, and ents its writes, once a record is lost: endReplay
-	// writes it when the header names a lost LSN durable that nothing else the log keeps proves.
+	// proof is the header's first block marked in doubt, once a record is lost: endReplay writes it when the
+	// header names a lost LSN durable that nothing else the log keeps proves.
 	proof []byte
-	ents  []Entry
+	// later is the header's first block marked in doubt, of a record replay dropped with no doubt: endReplay writes
+	// it when a mark the scan of a segment read in full finds puts the record in doubt after all (doubtLater).
+	later []byte
+	// ents is the record's writes.
+	ents []Entry
 }
 
 // take puts the next record in LSN order into the chain, or past its end.
@@ -60,9 +64,12 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 	}
 	r.leaveSlots(d)
 	r.gapped = !r.pastGaps
-	f := foundHeader{segment: seg, block: block, lsn: lsn, mark: mark}
+	f := foundHeader{segment: seg, block: block, lsn: lsn, mark: mark, ents: appendDoubt(nil, d.Entries)}
 	if len(r.lost) > 0 {
-		f.proof, f.ents = d.markBlock(doubtMagic), appendDoubt(nil, d.Entries)
+		f.proof = d.markBlock(doubtMagic)
+	}
+	if mark == nil && !r.cfg.Plants.DoubtInMemory {
+		f.later = d.markBlock(doubtMagic)
 	}
 	r.found = append(r.found, f)
 }
@@ -240,6 +247,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	if r.stopEarly && r.durable > 0 {
 		r.durable--
 	}
+	r.doubtLater()
 	if i := r.dropsUnread(); len(r.lost) == 0 && i >= 0 {
 		f := r.found[i]
 		r.fail(ctx, &UnreadError{Rule: "a block of a record past the end of the log, which no doubt covers, failed its read", LBA: r.sb.LBA(f.segment, f.block), Err: r.unreadErr}, out)
