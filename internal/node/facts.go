@@ -181,6 +181,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 					p.NoTableUs = ctx.Now - min(d.start.Boot, ctx.Now)
 				}
 				p.Running, p.Pending, p.StalledUs = d.sv.PurgerState(ctx, r.Group)
+				p.PassSlots, p.PassUs = d.sv.PurgerPass(r.Group)
 				if len(d.purges) < len(d.metas) {
 					d.purges = make([]ops.PurgeFacts, len(d.metas))
 				}

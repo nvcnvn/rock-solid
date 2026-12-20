@@ -561,3 +561,27 @@ func TestAWokenEntryBehindALongOneIsPurgedWithinAFewCalls(t *testing.T) {
 	}
 	t.Fatalf("with %d slots, entries 3 gone %v, 5 gone %v, 6 purger calls after their Txns", slots, gone(key(3)), gone(key(5)))
 }
+
+// The purger's facts give its last whole pass: every slot with a key read once, and the time from its first read to
+// its end, the length that pointed at #213 once the trunc213 author printed it.
+func TestThePurgerGivesItsLastPassLength(t *testing.T) {
+	const slots = 3 * purgeSeeks / 2
+	c := newGroup(t, 3, false)
+	c.renewLeases()
+	l := c.elect()
+	c.heartbeat()
+	ops := []Op{putRecord(1, 1)}
+	for s := uint64(1); s <= slots; s++ {
+		ops = append(ops, Put(mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: s<<SeqBits | 1, Tag: InodeAttr}), []byte{1}))
+	}
+	c.txn(l, Txn{Ops: ops}, 1)
+	c.settle()
+	sv := NewServer()
+	for range 3 {
+		c.call(l, func(ctx *core.Context, out *Output) { purgeHeld(ctx, sv, c.n[l].s, out) })
+		c.now += 1000
+	}
+	if n, took := sv.PurgerPass(c.n[l].s.group); n != slots || took != 1000 {
+		t.Fatalf("the last pass read %d slots in %d µs, want %d slots over two calls 1 ms apart", n, took, slots)
+	}
+}

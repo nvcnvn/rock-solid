@@ -793,6 +793,9 @@ func (v *view) purger(group uint64) (string, bool) {
 	}
 	stalled := time.Duration(p.StalledUs) * time.Microsecond
 	text := fmt.Sprintf("its purger on %s holds %s, none finished for %s", NodeName(node), count(int(p.Pending), "purge entry"), stalled.Round(time.Second))
+	if p.PassSlots > 0 {
+		text += fmt.Sprintf("; its last pass read %s in %s", count(int(p.PassSlots), "slot"), (time.Duration(p.PassUs) * time.Microsecond).Round(time.Millisecond))
+	}
 	return text, stalled >= purgeStallAfter
 }
 

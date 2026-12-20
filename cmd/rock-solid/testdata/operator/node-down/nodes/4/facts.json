@@ -457,6 +457,8 @@
    "purge": {
     "has_table": true,
     "no_table_us": 0,
+    "pass_slots": 0,
+    "pass_us": 0,
     "pending": 0,
     "running": true,
     "stalled_us": 0

@@ -53,7 +53,9 @@ type PurgePunch struct {
 // wrote, the entry its last record of progress wrote, and others, that a wake came or a run of other
 // entries started since; hints, the slots a wake named, which a scan reads before the pass, hinted,
 // that the last scan's run came from them, so the next goes on with the pass, and hkey the keys a
-// hint's read spans.
+// hint's read spans. passAt is when the pass from the lists' start began, passSlots the slots it
+// read so far and passLast the purge list of the last, which a run that stops in a long list reads
+// again without a new count; lastSlots and lastPass are the slots the last whole pass read and how long it took.
 type purger struct {
 	group, term uint64
 	run         []runEntry
@@ -76,6 +78,11 @@ type purger struct {
 	hints       []purgeHint
 	hinted      bool
 	hkey        []byte
+	passAt      core.Tick
+	passSlots   uint32
+	passLast    []byte
+	lastSlots   uint32
+	lastPass    core.Tick
 }
 
 // purgeHint is a slot of volume whose purge list a Txn just put an entry in, or whose file's drain
@@ -155,7 +162,8 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 	}
 	p := &sv.purgers[i]
 	if t := s.raft.Term(); p.term != t {
-		*p = purger{group: s.group, term: t, run: p.run[:0], flight: p.flight[:0], cursor: p.cursor, moved: ctx.Now}
+		*p = purger{group: s.group, term: t, run: p.run[:0], flight: p.flight[:0], cursor: p.cursor, moved: ctx.Now,
+			passAt: p.passAt, passSlots: p.passSlots, passLast: p.passLast, lastSlots: p.lastSlots, lastPass: p.lastPass}
 	}
 	if p.progressed {
 		p.moved, p.progressed = ctx.Now, false
@@ -347,6 +355,14 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 	return true
 }
 
+// PurgerPass is the slots the last whole pass of group's purger read and how long it took, 0 before one ended.
+func (sv *Server) PurgerPass(group uint64) (slots uint32, took core.Tick) {
+	if i := slices.IndexFunc(sv.purgers, func(p purger) bool { return p.group == group }); i >= 0 {
+		return sv.purgers[i].lastSlots, sv.purgers[i].lastPass
+	}
+	return 0, 0
+}
+
 // PurgerState is the state of the purger of group, which a replica that leads it runs: whether
 // one runs, how many entries its last scan found (purger's pending), and how long it has gone
 // without finding none, recording progress or removing a run while some are.
@@ -388,12 +404,14 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 	for range purgeSeeks {
 		if len(p.cursor) == 0 {
 			p.cursor = append(p.cursor, SpaceFS)
+			p.passAt, p.passSlots, p.passLast = ctx.Now, 0, p.passLast[:0]
 		}
 		if s.Scan(p.cursor, end, 1, &sv.scan) != nil {
 			return false
 		}
 		if len(sv.scan.KVs) == 0 || len(sv.scan.KVs[0].Key) < fsHead {
 			p.cursor = p.cursor[:0]
+			p.lastSlots, p.lastPass = p.passSlots, ctx.Now-p.passAt
 			if !p.woken {
 				p.idle = ctx.Now + PurgeIdle
 				if p.pending == 0 {
@@ -416,6 +434,9 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 		}
 		slot := k.inode >> SeqBits << SeqBits
 		lo := appendSlotTag(nil, k.volume, slot, SlotPurge)
+		if !bytes.Equal(lo, p.passLast) {
+			p.passSlots, p.passLast = p.passSlots+1, append(p.passLast[:0], lo...)
+		}
 		hi := appendSlotTag(nil, k.volume, slot, SlotPurge+1)
 		start := lo
 		if bytes.Compare(p.from, lo) > 0 {

@@ -798,13 +798,16 @@ type LeaderChange struct {
 
 // PurgeFacts is a led group's purger: whether one runs, whether its node holds the placement table it waits for
 // before it starts and, while it holds none, how long it has been up without, the purge entries its last scan
-// found in the slots it read up to the one that gave a run (not the whole list), and how long it has gone without finding none, recording progress or removing a run while some are.
+// found in the slots it read up to the one that gave a run (not the whole list), and how long it has gone without finding none, recording progress or removing a run while some are;
+// and its last whole pass over the slots with any key, which every entry waits for its turn in: the slots it read and how long it took, 0 before one ended.
 type PurgeFacts struct {
 	Running   bool      `json:"running"`
 	HasTable  bool      `json:"has_table"`
 	NoTableUs core.Tick `json:"no_table_us"`
 	Pending   uint32    `json:"pending"`
 	StalledUs core.Tick `json:"stalled_us"`
+	PassSlots uint32    `json:"pass_slots"`
+	PassUs    core.Tick `json:"pass_us"`
 }
 
 // Follower is a follower's match index, as its leader tracks it, whether its fortification of

@@ -2199,6 +2199,14 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "pass_slots": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pass_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "pending": {
                 "minimum": 0,
                 "type": "integer"
