@@ -25,9 +25,10 @@ func TestInspectRefusesHeldDisk(t *testing.T) {
 
 // A disk inspected once its daemon stopped, after a few writes to one block of one chunk, reports
 // what the daemon last reported of it: its log, size and reserve; its fill less the block those
-// writes map, as replay holds them for the next decision; each PG's newest decision, with the
-// writes logged since in PG 0 and none in flight; and its MetaStore replica's term, vote and
-// commit, at or below the commit and applied index the daemon reported.
+// writes map, as replay holds them for the next decision, or the same fill once a decision mapped
+// an earlier round of those writes, whose version of the block replay counts instead; each PG's
+// newest decision, with the writes logged since in PG 0 and none in flight; and its MetaStore
+// replica's term, vote and commit, at or below the commit and applied index the daemon reported.
 func TestInspectMatchesLastFacts(t *testing.T) {
 	t.Parallel()
 	dir := testDir(t)
@@ -66,8 +67,10 @@ func TestInspectMatchesLastFacts(t *testing.T) {
 	decided := func() uint32 {
 		return f.Members[slices.IndexFunc(f.Members, func(m ops.Member) bool { return m.PG == 0 })].Decided
 	}
+	rounds := 0
 	for was := uint32(0); was != decided(); {
-		was = decided()
+		f = getFacts(t, &p.facts)
+		was, rounds = decided(), rounds+1
 		for range writes {
 			if rp, ok := writeOK(t, c, cl, []string{a}, session); !ok {
 				t.Fatalf("a write was never acknowledged, the last answer %+v", rp)
@@ -93,10 +96,14 @@ func TestInspectMatchesLastFacts(t *testing.T) {
 	}) || err != nil {
 		t.Fatalf("inspecting the stopped node's disk: %v", err)
 	}
+	held := uint64(1)
+	if rounds > 1 {
+		held = 0
+	}
 	k, g := f.Disks[0], in.Disk
 	if in.Torn != 0 || in.Schema != ops.InspectV1 || g.Path != a || g.Device != k.Device || g.Log != k.Log || g.Blocks != k.Blocks ||
-		g.Reserve != k.Reserve || g.Fill+1 != k.Fill {
-		t.Fatalf("inspect read the disk as %+v (%d torn records), its daemon last reported %+v", g, in.Torn, k)
+		g.Reserve != k.Reserve || g.Fill+held != k.Fill {
+		t.Fatalf("inspect read the disk as %+v (%d torn records), its daemon last reported %+v, after %d rounds of writes", g, in.Torn, k, rounds)
 	}
 	if in.PGCount != uint32(len(f.Members)) || in.Chunks != 1 || len(in.Members) != len(f.Members) {
 		t.Fatalf("inspect read %d chunks and members %+v of %d PGs, the daemon reported %+v", in.Chunks, in.Members, in.PGCount, f.Members)

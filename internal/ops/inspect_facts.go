@@ -53,8 +53,8 @@ type CleanerSegment struct {
 	Why     string `json:"why" name:"no"`
 }
 
-// InspectDisk is the disk as its superblock and recovered log say; Fill leaves out the blocks of
-// the writes replay holds, which only the next decision maps.
+// InspectDisk is the disk as its superblock and recovered log say; Fill counts the mapped versions
+// of blocks, not those of the writes replay holds, which only the next decision maps.
 type InspectDisk struct {
 	Path    string `json:"path" name:"yes"`
 	Device  uint64 `json:"device,string" name:"yes"`
