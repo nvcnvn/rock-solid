@@ -158,8 +158,9 @@ ghrun_started() {
 # ghrun_wait <id> returns once the run has ended, prints its jobs and sets conclusion: failure when a job failed, as a failed job
 # can cancel the rest of its run (gate.yml's gh run cancel, or a preempt), which then reads as cancelled; empty when GitHub no
 # longer has the run. The file only says when to look: the run may have been rerun since, so its own page and jobs decide.
-# A run preempt.py cancelled for a gate is held (runs/preempt-held/<id>) until it reruns it; a hold past 4 h is
-# taken as abandoned.
+# A run preempt.py cancelled for a gate is held (runs/preempt-held/<id>, <id>.rerun once preempt.py has taken it to rerun) until it
+# reruns it; a hold past 4 h is taken as abandoned. ghrun_wait <id> give-up returns 3 on a run held and not yet taken, for a
+# caller that runs it elsewhere.
 ghrun_wait() {
 	local held="$dev_state/runs/preempt-held/$1" rc run jobs
 	conclusion=
@@ -167,8 +168,9 @@ ghrun_wait() {
 		rc=0
 		ghrun_status "$1" || rc=$?
 		[ $rc != 2 ] || return 0
+		[ "$run_status" != completed ] || [ -z "${2:-}" ] || [ ! -e "$held" ] || return 3
 		# The hold is read before the run: preempt.py asks for the rerun and then lifts it.
-		if [ "$run_status" = completed ] && [ -z "$(find "$held" -mmin -240 2>/dev/null)" ]; then
+		if [ "$run_status" = completed ] && [ -z "$(find "$held" "$held.rerun" -mmin -240 2>/dev/null)" ]; then
 			run=$(ghrun_ask api "repos/$dev_repo/actions/runs/$1") || return 0
 			[ "$(jq -r .status <<<"$run")" != completed ] || break
 		fi

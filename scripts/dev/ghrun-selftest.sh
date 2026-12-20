@@ -140,6 +140,15 @@ reset; run 101 try main m completed:cancelled; echo '{"jobs":[]}' >"$T/runs/101.
 ghrun_refresh; run 101 try main m in_progress:; rm "$T/state/runs/preempt-held/101"
 echo '(($(cat "$T/clock") < 1000300)) || sed -i.bak "s/in_progress/completed/; s/\"conclusion\":\"\"/\"conclusion\":\"success\"/" "$T/runs/101"; rm -f "$T/runs/"*.bak' >"$T/onsleep"
 ghrun_wait 101; check "a run rerun after the list was read" "$conclusion" success
+# A held run is waited through until its rerun ends, by a waiter that gives up on a held run too once preempt.py has taken the
+# hold to rerun it (<id>.rerun).
+for c in "102 102" "103 103.rerun give-up"; do
+	read -r id hold up <<<"$c"
+	reset; run "$id" try main m completed:cancelled; echo '{"jobs":[]}' >"$T/runs/$id.jobs"; mkdir -p "$T/state/runs/preempt-held"; touch "$T/state/runs/preempt-held/$hold"
+	echo "(( \$(cat \"\$T/clock\") < 1000300 )) || { rm -f \"\$T/state/runs/preempt-held/$hold\"; sed -i.bak s/cancelled/success/ \"\$T/runs/$id\"; }" >"$T/onsleep"
+	rc=0; ghrun_wait "$id" $up >/dev/null || rc=$?
+	check "a held run, waited on ${up:-without give-up}" "$rc $conclusion" "0 success"
+done
 
 # The scripts whole, in a checkout of their own.
 cp -R "$here" "$T/repo/scripts/dev"; echo 'on: x' >"$T/repo/.github/workflows/try.yml"; printf '#!/bin/bash\nexit 0\n' >"$T/repo/scripts/gate-plan.sh"

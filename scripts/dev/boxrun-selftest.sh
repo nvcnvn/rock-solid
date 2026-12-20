@@ -63,5 +63,54 @@ PEAK=$((2000 * 1024)); run go test ./b
 check "a run alone sets its own" "$(last ./b)" 2000
 PEAK="$((900 * 1024)) oom $((4 << 30))"; run go test ./b ./c
 check "an OOM raises every key" "$(($(last ./b) > 2000)) $(last ./b)" "1 $(last ./c)"
+
+# A hosted run preempt.py cancels for a gate (it holds the run) is placed again on a runner, here the box, which had no room
+# before: the box admits once boxrun has lifted the hold. sleep counts its calls and lifts the hold after 200, so a boxrun that
+# waits on the hold ends too, and fails the check.
+held=$T/H/runs/preempt-held/77
+mkdir -p "$T/H/runs/preempt-held"; touch "$held"; : >"$T/sleeps"
+cat >"$T/bin/ssh" <<EOF
+#!/bin/bash
+case "\$*" in *"; kb="*) echo 0; exit 0 ;; esac
+[ ! -e "$held" ] || exit 75
+EOF
+cat >"$T/bin/sleep" <<EOF
+#!/bin/bash
+echo >>"$T/sleeps"; [ \$(wc -l <"$T/sleeps") -lt 200 ] || ! rm "$held" 2>/dev/null || touch "$T/sleep-lifted"
+[ \$(wc -l <"$T/sleeps") -lt 20 ] || ! rm "$held.rerun" 2>/dev/null || touch "$T/H/rerun-done"
+EOF
+cat >"$T/bin/python3" <<EOF
+#!/bin/bash
+case "\$*" in *ci-supply.py\ --hosted) echo 1 0 0 0 ;; *) exec "$(command -v python3)" "\$@" ;; esac
+EOF
+cat >"$T/bin/gh" <<'EOF'
+#!/bin/bash
+case "$*" in
+*contents/.github/workflows/*) printf 'on:\n  workflow_dispatch:\n    inputs:\n      sha:\n' ;;
+"workflow run"*) echo >>"$RS_DEV_STATE/dispatches" ;;
+"run list"*) echo 77 ;;
+"api repos/"*"/actions/runs?per_page=100") [ -e "$RS_DEV_STATE/inprog" ] && echo '{"workflow_runs": [{"id": 77, "path": ".github/workflows/try.yml", "head_branch": "main", "head_sha": "x", "status": "in_progress", "conclusion": null}]}' || echo '{"workflow_runs": [{"id": 77, "path": ".github/workflows/try.yml", "head_branch": "main", "head_sha": "x", "status": "completed", "conclusion": "cancelled"}]}' ;;
+"api repos/"*"/actions/runs/77") [ -e "$RS_DEV_STATE/rerun-done" ] && echo '{"status": "completed", "conclusion": "success"}' || echo '{"status": "completed", "conclusion": "cancelled"}' ;;
+"api repos/"*"/actions/runs/77/jobs"*) echo '{"jobs": []}' ;;
+*) exit 0 ;;
+esac
+EOF
+chmod +x "$T/bin/"*
+rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+check "a preempted hosted run is placed again" "$rc $(grep -c 'placing it again' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1) $(ls "$T/sleep-lifted" 2>/dev/null)$(grep -c '' "$T/H/dispatches")" "0 1 box	pass 1"
+# preempt.py taking the hold first (renaming it <id>.rerun, as rm runs here) keeps the run for its rerun: boxrun waits for that.
+touch "$held"; : >"$T/sleeps"; : >"$T/H/dispatches"
+printf '#!/bin/bash\ncase "$*" in *preempt-held/77) mv "%s" "%s.rerun"; exit 1 ;; esac\nexec /bin/rm "$@"\n' "$held" "$held" >"$T/bin/rm"; chmod +x "$T/bin/rm"
+rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+/bin/rm "$T/bin/rm"
+check "a preempted hosted run preempt.py reruns is waited for" "$rc $(grep -c 'placing it again' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1) $(grep -c '' "$T/H/dispatches")" "0 0 hosted	pass 1"
+
+# Interrupted while its hosted run is held, boxrun cancels the run and lifts the hold, so preempt.py does not rerun it.
+touch "$T/H/inprog"; rm -f "$held" "$T/H/rerun-done" "$T/H/runs/gh-runs.json"
+printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0; exit 0 ;; esac\nexit 75\n' >"$T/bin/ssh"
+printf '#!/bin/bash\ncase "$*" in *ci-supply.py\\ --hosted) echo 1 0 0 0 ;; *) exec "%s" "$@" ;; esac\n' "$(type -ap python3 | sed -n 2p)" >"$T/bin/python3"
+printf '#!/bin/bash\ntouch "%s"; kill -TERM $PPID\n' "$held" >"$T/bin/sleep"
+rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+check "an interrupted boxrun lifts its hosted run's hold" "$rc $(ls "$held" 2>/dev/null)" "130 "
 [ $fail = 0 ] || cat "$T/out"
 exit $fail

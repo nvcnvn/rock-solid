@@ -27,7 +27,8 @@
 # lost connection fails the run (exit 255), its result unknown; boxrun stops the remote run if it can reach it, and
 # tries the next runner when the run had not started there. hosted: when no runner admitted the run within 30 s and GitHub's hosted runners have a slot free
 # (ci-supply.py --hosted; a gate's queued jobs come first, the seed sweep yields), the run goes there as one
-# try job (4 cpu / 16 GB, amd64), and prints the command's output when it ends. local: once hosted has no slot either,
+# try job (4 cpu / 16 GB, amd64), and prints the command's output when it ends; one that preempt.py cancels for a gate is
+# placed again on the other runners, never hosted again in that call. local: once hosted has no slot either,
 # the Mac itself, in a worktree of its own, when its ledger (res) admits the run (macOS: Linux-only tests skip). A
 # runner that refuses prints why (its ledger, other tenants, a GitHub job, the heavy lock) at first and every 5 minutes. Each start goes to
 # runs/run-queue.tsv, each end to runs/boxrun-results.tsv (when, commit, runner, worktree, command, pass, fail
@@ -55,7 +56,7 @@ stop() {
 	echo "boxrun: interrupted" >&2
 	case $cur in
 	'') ;;
-	hosted) ghrun_cancel "$id" try "$branch" "boxrun interrupted" >/dev/null || true ;;
+	hosted) ghrun_cancel "$id" try "$branch" "boxrun interrupted" >/dev/null || true; rm -f "$dev_state/runs/preempt-held/$id" ;;
 	local) kill -TERM "$lpid" 2>/dev/null; sleep 2; git worktree remove --force "$lwt" 2>/dev/null || true ;;
 	*) remote_stop "$cur" || true ;;
 	esac
@@ -336,7 +337,17 @@ hosted() {
 	ghrun_started "$id"
 	started=$(date +%s)
 	echo "boxrun: hosted (run $id) at ${sha:0:8}, waited $((started - start)) s: https://github.com/$dev_repo/actions/runs/$id" >&2
-	ghrun_wait "$id"
+	rc=0
+	ghrun_wait "$id" give-up || rc=$?
+	if [ $rc = 3 ]; then
+		# Whoever takes the hold first owns the run: without it preempt.py drops the run; once preempt.py has taken it, it reruns it.
+		if rm "$dev_state/runs/preempt-held/$id" 2>/dev/null; then
+			echo "boxrun: preempt.py cancelled hosted run $id for a gate; placing it again, off hosted" >&2
+			cur='' started='' preempted=1
+			return 75
+		fi
+		ghrun_wait "$id"
+	fi
 	ghrun_ask run view "$id" --log | awk -F'\t' '$2 ~ /^Run (eval |[.]ci\/scripts\/try-part[.]sh "[$]COMMAND")/ { sub(/^[^\t]*\t[^\t]*\t[^ ]* /, ""); if (p) print; if (/^part [0-9]+ of [0-9]+: /) p = 1 }'
 	qlog hosted "$started"
 	case $conclusion in
@@ -399,7 +410,7 @@ if [ -n "${BOXRUN_DRY:-}" ]; then
 fi
 
 ready=" "
-said='' vmup='' spill='' why=''
+said='' vmup='' spill='' why='' preempted=''
 echo "boxrun: $args" >&2
 hosted_at=$((start + 30)) why_at=$start
 while :; do
@@ -439,7 +450,7 @@ while :; do
 	case " $(runners) " in
 	*" hosted "*)
 		[ "$ready" != " " ] || [ -n "$vmup" ] || hosted_at=0
-		if (($(date +%s) >= hosted_at)); then
+		if [ -z "$preempted" ] && (($(date +%s) >= hosted_at)); then
 			{ book hosted && hosted "$@"; } || spill=1
 			hosted_at=$(($(date +%s) + 120))
 		fi ;;

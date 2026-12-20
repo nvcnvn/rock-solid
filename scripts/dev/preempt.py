@@ -9,7 +9,8 @@ the cheapest runs first (lowest class, then most slots freed per job-minute lost
 Sweep goes anytime, and a try run whose running jobs are all on self-hosted runners; a try or nightly run otherwise only if each of its running jobs has more than 10 (try) or 30 (nightly) minutes
 left by its job name's median successful duration (unknown history: kept). A cancelled try or nightly run is rerun (failed
 and cancelled jobs) once its pools have no higher class queued; sweep is not (its schedule reruns it). The state file keeps
-each run to one cancel and one rerun. While a run is held, runs/preempt-held/<id> tells ghrun_wait to keep waiting."""
+each run to one cancel and one rerun. While a run is held, runs/preempt-held/<id> tells ghrun_wait to keep waiting; a waiter
+that runs it elsewhere (boxrun) removes the file, and the run is dropped, not rerun: whoever takes the file first owns the run."""
 import json, os, statistics, subprocess, sys, time
 from collections import Counter, defaultdict
 from datetime import datetime
@@ -295,16 +296,25 @@ def live(act):
         say(why)
     for rid, why in requeues:
         state["runs"][rid]["done"] = now
+        hold = f"{H}/runs/preempt-held/{rid}"
         if act and why.startswith("rerun"):
-            rc, _, err = gh("run", "rerun", rid, "--failed", "-R", R)
-            if rc:
-                rc, _, err = gh("run", "rerun", rid, "-R", R)
-            why += "" if rc == 0 else f" [rerun failed: {err[:120]}]"
-        if act:
+            # Whoever takes the hold first owns the run: a waiter removes it to run the run elsewhere. Renamed, it still
+            # holds ghrun_wait's other waiters until the rerun has started.
             try:
-                os.remove(f"{H}/runs/preempt-held/{rid}")
+                os.rename(hold, hold + ".rerun")
             except OSError:
-                pass
+                why = f"drop {rid} {state['runs'][rid]['wf']} {state['runs'][rid]['branch']}: its waiter lifted the hold first"
+            else:
+                rc, _, err = gh("run", "rerun", rid, "--failed", "-R", R)
+                if rc:
+                    rc, _, err = gh("run", "rerun", rid, "-R", R)
+                why += "" if rc == 0 else f" [rerun failed: {err[:120]}]"
+        if act:
+            for f in (hold, hold + ".rerun"):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
         say(why)
     for why in holds:
         say("hold " + why)
@@ -397,7 +407,37 @@ def selftest():
         assert cancel(mk(7, "gate", "gate/a"), "").startswith(" [cancel failed") and sent == ["7"], sent
     finally:
         api, gh = real
+    selftest_live()
     print("selftest ok")
+
+
+def selftest_live():
+    """live() with GitHub stubbed: a run cancelled earlier is rerun only while its hold is there when preempt.py takes it,
+    whether its waiter lifted the hold before preempt.py ran or while it decided."""
+    import tempfile
+    global H, api, gh, left_of, history, decide
+    saved = H, api, gh, left_of, history, decide
+    tmp = tempfile.TemporaryDirectory()
+    H = tmp.name
+    hold = f"{H}/runs/preempt-held/3"
+    os.makedirs(os.path.dirname(hold))
+    reruns = []
+    gh = lambda *a: (a[:2] == ("run", "rerun") and reruns.append(a[2]), (0, "", ""))[1]
+    left_of = lambda _: (5000, {"runners": []})
+    api = lambda path: {"workflow_runs": [], "jobs": []}
+    history = lambda: {}
+    try:
+        for lift in ("before", "during", "never"):
+            with open(f"{H}/runs/preempt-state.json", "w") as f:
+                json.dump({"runs": {"3": {"at": time.time(), "wf": "try", "branch": "try/x-box-1", "klass": 1, "pools": ["hosted"]}}}, f)
+            if lift != "before":
+                open(hold, "w").close()
+            decide = (lambda *a, **k: (os.remove(hold), saved[5](*a, **k))[1]) if lift == "during" else saved[5]
+            live(True)
+            assert reruns == (["3"] if lift == "never" else []) and not os.listdir(os.path.dirname(hold)), (lift, reruns)
+    finally:
+        H, api, gh, left_of, history, decide = saved
+        tmp.cleanup()
 
 
 if __name__ == "__main__":
