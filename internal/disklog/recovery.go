@@ -580,9 +580,7 @@ func (r *Recovery) pumpQuarantine(ctx *core.Context, out *Output) {
 			if st == seekEnd {
 				break
 			}
-			if !h.Doubt && !(b == 1 && slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.segment == s && f.block == 1 })) {
-				r.noteFound(s, b, foundRecord(&h, h.Record.LSN >= r.expected))
-			}
+			r.noteScanned(s, b, &h)
 			r.qPos = b + uint32(h.Layout.Blocks())
 		}
 		r.qi++

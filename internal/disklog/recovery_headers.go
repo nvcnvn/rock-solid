@@ -1,6 +1,10 @@
 package disklog
 
-import "github.com/nvcnvn/rock-solid/internal/core"
+import (
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
 
 func (r *Recovery) startHeaders(ctx *core.Context, out *Output) {
 	if _, err := r.cfg.reserve(&r.sb); err != nil {
@@ -100,6 +104,17 @@ func (r *Recovery) noteFirst(s uint32, h RecordHeader) {
 	}
 	info := &r.segs[s]
 	info.first = foundRecord(&h, info.state != segUsed || h.Record.Seq != info.seq)
+}
+
+// noteScanned notes the record h at block b of segment s, which a scan of a segment read in full found, or the
+// LSN of one a recovery marked as dropped there under no header, at any block. A doubt mark is no record.
+func (r *Recovery) noteScanned(s, b uint32, h *RecordHeader) {
+	switch {
+	case h.headerless:
+		r.headerless = append(r.headerless, h.Record.LSN)
+	case !h.Doubt && !(b == 1 && slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.segment == s && f.block == 1 })):
+		r.noteFound(s, b, foundRecord(h, h.Record.LSN >= r.expected))
+	}
 }
 
 // foundRecord is what recovery keeps of header h, with its mark when h may have to be dropped under no

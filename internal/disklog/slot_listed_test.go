@@ -1,6 +1,7 @@
 package disklog_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -107,6 +108,45 @@ func TestARecoveryCutShortStillReportsARoundDroppedUnderNoHeader(t *testing.T) {
 		}
 		if res.err == nil && res.durable == 1 && res.headerless == 0 {
 			t.Errorf("recovery cut before action %d: the acknowledged round is gone and no recovery says so", cut)
+		}
+	}
+}
+
+// An earlier start marked a torn round in doubt at block 1, and the lane went on behind the mark: the segment's
+// header is then lost over that acknowledged round. Recovery drops the round under no header and marks it, and a
+// start after one cut short at any point still names the round, though its mark is not at block 1. The doubt mark
+// at block 1 stays one.
+func TestARoundDroppedUnderNoHeaderBehindADoubtMarkIsReportedAfterARecoveryCutShort(t *testing.T) {
+	for cut := 1; ; cut++ {
+		h := slotHarness(t, 4096, 8, testConfig(0))
+		h.submit(disklog.Hot, h.write(1, 2, 1))
+		h.stepWrites()
+		h.crashLanding(h.geo.LBA(1, 0), h.geo.LBA(1, 1))
+		if res := h.reopen(); res.durable != 0 || len(res.doubted) != 1 {
+			t.Fatalf("the torn round: opened at LSN %d with %d writes in doubt; want 0 and 1", res.durable, len(res.doubted))
+		}
+		h.submit(disklog.Hot, h.write(2, 1, 2))
+		h.run()
+		if acked, rec := h.log.DurableLSN(), h.geo.LBA(1, 4); acked != 1 || bytes.Equal(h.read(rec, 1), make([]byte, core.BlockSize)) {
+			t.Fatalf("acknowledged LSN %d, block %d empty; want LSN 1 there, behind the mark", acked, rec)
+		}
+		h.disk.Put(h.geo.LBA(1, 0), make([]byte, core.BlockSize))
+		h.crashLanding()
+		n := 0
+		res := h.recoverCrashing(disklog.ModeOpen, func(core.Action) bool {
+			if n++; n == cut {
+				h.disk.Crash(func(int, core.LBA) bool { return true })
+			}
+			return n == cut
+		})
+		if res.err != nil || res.durable != 0 || res.headerless != 1 {
+			t.Fatalf("recovery cut before action %d: opened at LSN %d, %v, reporting LSN %d dropped under no header; want 0 and 1", cut, res.durable, res.err, res.headerless)
+		}
+		if n < cut {
+			if b := h.read(h.geo.LBA(1, 1), 1); !bytes.HasPrefix(b, []byte("RSRD")) {
+				t.Fatalf("the doubt mark at block 1 became %q", b[:4])
+			}
+			return
 		}
 	}
 }
