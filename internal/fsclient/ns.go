@@ -383,7 +383,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 	}
 	n := m.node(ino)
 	s := &o.req.Setattr
-	resize := s.Valid&fuseproto.AttrSize != 0 && s.Size != shown(n).Size
+	resize := s.Valid&fuseproto.AttrSize != 0 && (s.Size != shown(n).Size || n.refetch)
 	switch o.step {
 	case writePurge:
 		if !m.purged(o, n) {
