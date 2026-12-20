@@ -414,18 +414,26 @@ func (fz *fuzzer) primary(pg core.PGID) core.NodeID {
 	return c.at(0)
 }
 
-// due is the lowest legal write or read to send again now: a write refused, or either unanswered for abandonAfter.
+// due is the legal write or read to send again now, under the newest table's fields.
 func (fz *fuzzer) due(now core.Tick) *fuzzReq {
-	var due *fuzzReq
-	for _, q := range fz.reqs {
-		write, read := q.kind == fuzzWrite && !q.final, q.kind == fuzzRead && !q.done
-		if (write || read) && (now-q.at >= abandonAfter || write && q.done && now-q.at >= resendRefusedAfter) && (due == nil || q.u.ID < due.u.ID) {
-			due = q
-		}
-	}
+	due := dueIn(fz.reqs, now)
 	if due != nil {
 		due.done = false
 		due.u.PG = fz.r.d.rcluster.pgFields(due.u.PG.PG)
+	}
+	return due
+}
+
+// dueIn is the legal write or read of reqs to send again now that was sent longest ago, the lowest
+// ID among ties: a write refused, or either unanswered for abandonAfter. Not the lowest ID first:
+// writes refused faster than the fuzzer steps would starve a read of a higher ID.
+func dueIn(reqs map[core.RequestID]*fuzzReq, now core.Tick) *fuzzReq {
+	var due *fuzzReq
+	for _, q := range reqs {
+		write, read := q.kind == fuzzWrite && !q.final, q.kind == fuzzRead && !q.done
+		if (write || read) && (now-q.at >= abandonAfter || write && q.done && now-q.at >= resendRefusedAfter) && (due == nil || q.at < due.at || q.at == due.at && q.u.ID < due.u.ID) {
+			due = q
+		}
 	}
 	return due
 }
@@ -583,4 +591,29 @@ func TestTheFuzzedRunSettlesPastItsLastFault(t *testing.T) {
 	if late == 0 {
 		t.Fatal("no seed drew a fault lasting past quiet")
 	}
+}
+
+// Seed 539365599473: the fuzzer's read sent to a node standing still with its messages lost is
+// never answered, while its fenced session's six writes and its live session's six, all of lower
+// IDs, are refused at once each time they are sent again. The fuzzer, which sends one request per
+// step and steps at least every 20 ms, must still send the read again within a second of it
+// falling due, or the run ends with it unanswered.
+func TestTheFuzzerSendsAnUnansweredReadAgainBesideRefusedWrites(t *testing.T) {
+	t.Parallel()
+	reqs := map[core.RequestID]*fuzzReq{}
+	for id := range core.RequestID(12) {
+		reqs[id+1] = &fuzzReq{kind: fuzzWrite, u: Update{ID: id + 1, Session: fuzzLive + uint64(id%2)}, done: true}
+	}
+	read := &fuzzReq{kind: fuzzRead, u: Update{ID: 13}}
+	reqs[13] = read
+	for now := core.Tick(abandonAfter); now < abandonAfter+1_000_000; now += 20_000 {
+		q := dueIn(reqs, now)
+		if q == read {
+			return
+		}
+		if q != nil {
+			q.at = now
+		}
+	}
+	t.Fatalf("the read unanswered since 0 was not sent again by %d beside 12 writes refused each time", abandonAfter+1_000_000)
 }
