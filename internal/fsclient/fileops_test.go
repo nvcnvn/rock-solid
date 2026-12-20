@@ -182,7 +182,7 @@ func TestAPunchSendsNothingPastAllocEnd(t *testing.T) {
 	end := h.attr(ino).AllocEnd
 	h.held = true
 	h.fallocate(ino, fh, core.ChunkSize+4096, 4096, fuseproto.FallocPunchHole|fuseproto.FallocKeepSize)
-	for _, c := range h.chunks {
+	for _, c := range drainHeld(h) {
 		if c.Punch != 0 && (c.Off+c.Punch-1)/core.ChunkSize >= end {
 			t.Fatalf("a punch sent [%d, +%d) at or past alloc_end %d chunks: a tombstoned chunk there gets a zero block no purge frees", c.Off, c.Punch, end)
 		}

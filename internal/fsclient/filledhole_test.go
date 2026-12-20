@@ -57,6 +57,19 @@ func TestAPunchSendsNothingIntoTheHoleAFilledHoleLeaves(t *testing.T) {
 	assertNoPartialPunchOutside(t, h, a)
 }
 
+// A punch sends no partial punch into the hole in the middle of a file either.
+func TestAPunchSendsNothingIntoAMiddleHole(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.write(ino, fh, 2*core.ChunkSize, []byte("far")))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	a := h.attr(ino)
+	h.held = true
+	h.fallocate(ino, fh, 1*core.ChunkSize+100, 100, fuseproto.FallocPunchHole|fuseproto.FallocKeepSize)
+	assertNoPartialPunchOutside(t, h, a)
+}
+
 // drainHeld answers every call h holds until it holds none, and returns the chunk calls among them.
 func drainHeld(h *mount) (all []ChunkCall) {
 	for len(h.reads)+len(h.sent)+len(h.chunks) > 0 {
