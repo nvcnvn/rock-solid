@@ -347,6 +347,49 @@ func TestRunMapsARepairsCopyToARepairedLine(t *testing.T) {
 	}
 }
 
+// Blocks made bad are RotBlock only where the disk later reports their version in doubt.
+func TestRunMapsBlocksMadeBadToARotLine(t *testing.T) {
+	const pg, c, v = 7, 9, 1<<32 | 1
+	recs := []trace.Record{rec(9, trace.OutTable, 1), rec(9, trace.OutEntry, pg, 1, 1, 2),
+		rec(9, trace.OutMember, pg, 1, 0, 0), rec(9, trace.OutMember, pg, 2, 0, 0),
+		rec(0, trace.OutSend, 1, c, pg, 4096, 1), rec(0, trace.OutOrder, 1, c, v, 1),
+		rec(0, trace.OutSend, 2, c+1, pg, 4096, 1),
+		rec(9, trace.OutRot, 2, c, 5, v), rec(9, trace.OutRot, 1, c, 5, v),
+		rec(9, trace.OutRot, 2, c+1, 5, v), rec(9, trace.OutRot, 2, c, 5, v+1),
+		rec(1, trace.OutReply, pg, 1, 2, 1, 0), rec(1, trace.OutReplyChunk, 2, c, 0, 0, 0), rec(1, trace.OutReplyDoubt, 2, c, v)}
+	g := newGen()
+	g.run(recs)
+	var got []string
+	for _, l := range g.lines {
+		if strings.Contains(l, `"rot"`) {
+			got = append(got, l)
+		}
+	}
+	want := []string{`[k |-> "rot", d |-> 2, c |-> 1, v |-> 1048577, need |-> TRUE]`, `[k |-> "rot", d |-> 1, c |-> 1, v |-> 1048577, need |-> FALSE]`,
+		`[k |-> "rot", d |-> 2, c |-> 2, v |-> 1048577, need |-> FALSE]`, `[k |-> "rot", d |-> 2, c |-> 1, v |-> 1048578, need |-> FALSE]`}
+	if !slices.Equal(got, want) {
+		t.Errorf("rot lines %q, want %q", got, want)
+	}
+}
+
+// A block made bad that its disk repaired before a replay reports the version in doubt is no RotBlock: the repair's
+// copy, logged past the bad record, vouches for it, so that doubt has no rot behind it and must fail the check.
+func TestRunMapsBlocksRepairedBeforeTheirDoubtToNoRotBlock(t *testing.T) {
+	const pg, c, v = 7, 9, 1<<32 | 1
+	recs := []trace.Record{rec(9, trace.OutTable, 1), rec(9, trace.OutEntry, pg, 1, 1, 2),
+		rec(9, trace.OutMember, pg, 1, 0, 0), rec(9, trace.OutMember, pg, 2, 0, 0),
+		rec(0, trace.OutSend, 1, c, pg, 4096, 1), rec(0, trace.OutOrder, 1, c, v, 1),
+		rec(9, trace.OutRot, 2, c, 5, v), rec(1, trace.OutRepaired, c, 5, v, v),
+		rec(1, trace.OutReply, pg, 1, 2, 1, 0), rec(1, trace.OutReplyChunk, 2, c, 0, 0, 0), rec(1, trace.OutReplyDoubt, 2, c, v)}
+	g := newGen()
+	g.run(recs)
+	for _, l := range g.lines {
+		if strings.Contains(l, `"rot"`) && strings.Contains(l, "need |-> TRUE") {
+			t.Errorf("rot line %s: its block was repaired before the doubt", l)
+		}
+	}
+}
+
 func TestRunWritesADuplicatedSendsTwoRefusalsAsOne(t *testing.T) {
 	const pg, c, v = 7, 9, 1<<32 | 1
 	recs := []trace.Record{rec(9, trace.OutTable, 1), rec(9, trace.OutEntry, pg, 1, 1, 2),

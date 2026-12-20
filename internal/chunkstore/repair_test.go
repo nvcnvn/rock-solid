@@ -24,6 +24,7 @@ func (c *rcluster) rotAt(d int, ch core.ChunkID, b uint16, effect sim.FaultEffec
 	} else {
 		c.s.Node(uint32(d)).Disk(0).StickyBad(lba, lba, effect)
 	}
+	c.noteRot(d, ch, uint64(b), e.Version)
 	return lba
 }
 

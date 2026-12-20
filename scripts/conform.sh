@@ -207,7 +207,7 @@ cover() {
 				"reported ReportRecovered ask AskNext restartask RestartAsk peer Peer activate Activate plan.mark MarkDisk " \
 				"plan.replace Replace plan.rotate Rotate plan.add Add plan.remove Remove plan.stay Stay plan.drop Drop plan.refill Refill " \
 				"plan.minlive SetMinLive plan.edit Edit lost Lost committed.lost LoseAnswer reanswer Reanswer reanswer.lost LoseReanswer " \
-				"stale Stale trim Trim reanswered check staled check resends check " \
+				"stale Stale trim Trim reanswered check staled check resends check rot RotBlock " \
 				"grant RoundTrip beat Beat sendhb SendHb recvhb RecvHb suspend Suspend wake Wake hide Wake pause Freeze thaw Thaw tick Tick held check", m)
 			if (model == "voters")
 				split("elect Elect transfer Transfer addlearner AddLearner swap Swap leave Leave replicate Replicate commit Commit " \

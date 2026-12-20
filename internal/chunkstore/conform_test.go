@@ -46,6 +46,13 @@ func (c *rcluster) noteTable(next *Table) {
 	}
 }
 
+// noteRot records blocks of node n's disk made bad, which the spec takes as RotBlock.
+func (c *rcluster) noteRot(n int, ch core.ChunkID, block, version uint64) {
+	if c.conforming {
+		c.s.Node(c.client.Node).Output(c.client, trace.Record{Name: trace.OutRot, Fields: [trace.MaxFields]uint64{uint64(c.ids[n]), ch.Hash(), block, version}})
+	}
+}
+
 // noteSends records the client writes in acts.
 func (c *rcluster) noteSends(acts []core.Action) {
 	if !c.conforming {
