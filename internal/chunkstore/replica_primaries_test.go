@@ -134,6 +134,7 @@ type primaryRun struct {
 	// peering dropped one, kept each activated interval's decision, and tainted the disks that may lack writes.
 	version map[core.RequestID][]uint64
 	kept    map[uint32][]keptChunk
+	peers   map[uint32]peerView
 	tainted map[uint32]bool
 	// sent is each update a primary sent, by its node and request ID; acked the bytes a member acknowledged under each block and version.
 	sent       map[[2]uint64]Update
@@ -357,6 +358,7 @@ func (r *primaryRun) pass(d int, acts []core.Action) {
 			r.version[v.msgID] = append(r.version[v.msgID], v.u.Version)
 		}
 	}
+	notePeering(r.peers, rep)
 	if i := rep.lead(pg0); i >= 0 && rep.leads[i].active && r.kept[rep.leads[i].interval] == nil {
 		r.kept[rep.leads[i].interval] = append([]keptChunk{}, rep.leads[i].kept...)
 	}
@@ -563,9 +565,7 @@ func (r *primaryRun) check() {
 		}
 		v, ok := r.keptVersion(id)
 		if rp, acked := c.cl.replies[id]; acked && rp.Status == StatusOK {
-			if k, decided := r.decision(r.ops[id].c, intervalOf(v)); decided && v > k {
-				r.fail(invAckedKept, factsf(c.facts(r.ops[id].c, []uint64{v, k}), "write %d acknowledged as %#x, interval %d kept %#x", id, v, intervalOf(v), k))
-			}
+			ok = r.ackedKept(id, v)
 		}
 		if ok {
 			all = append(all, keptOp{v, id})
@@ -781,7 +781,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		defer conformWrite(t, primaryTraceName(seed, crashLeaving, real, resend), c)
 	}
 	r := &primaryRun{c: c, a: a, rng: core.NewRand(seed ^ 0x9e3), chunks: [2]core.ChunkID{chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)}, ops: map[core.RequestID]faultOp{},
-		version: map[core.RequestID][]uint64{}, kept: map[uint32][]keptChunk{}, tainted: map[uint32]bool{},
+		version: map[core.RequestID][]uint64{}, kept: map[uint32][]keptChunk{}, peers: map[uint32]peerView{}, tainted: map[uint32]bool{},
 		sent: map[[2]uint64]Update{}, acked: map[blockVersion][]byte{}, errs: map[string]error{}, span: rot.span()}
 	r.returns, r.crashLeaving, r.resend = r.rng.Chance(1, 2), crashLeaving, resend
 	rot.attach(r)

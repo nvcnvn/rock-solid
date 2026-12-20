@@ -478,10 +478,10 @@ func TestADamagedCopyPlaceIsNotUnread(t *testing.T) {
 // Sticky bad regions, failing reads or damaging them, land on live blocks of random disks at
 // random times during the primary-change run, its primary moved, members marked down and up,
 // restarted, formatted again and drained, with the scrub on every 2 s, a node crashed whether or
-// not its disk has a bad block left. Besides the run's own checks (every acknowledged write kept and read back,
-// no member holding other bytes under a version), no member lists a block lost while another
-// member it asked holds it whole, and once the scrub has passed every bad block another member holds whole
-// is repaired.
+// not its disk has a bad block left. Besides the run's own checks (every acknowledged write kept and read back, but
+// one its peering found in doubt on every copy and whole on none; no member holding other bytes under a version), no
+// member lists a block lost while another member it asked holds it whole, and once the scrub has passed every bad
+// block another member holds whole is repaired.
 func TestRotAmongFaultsIsRepairedOrTrulyLost(t *testing.T) {
 	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
@@ -579,4 +579,138 @@ func TestABaseFetchAcrossATableChangeListsNothingItDidNotAsk(t *testing.T) {
 	if err := runRot(t, 414, false); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Regression (#287, seed 429530782355 of the rot run): rep2. X, then Y, are acknowledged on both members; Y's block
+// goes bad on both, and both restart, so each replay holds Y in doubt and neither holds it whole. The next peering
+// drops Y and keeps X: the one loss of an acknowledged write the design accepts (LostOnEveryCopy in models/epoch).
+// The rot run's check of acknowledged writes, which failed the seed, excuses Y as lost on every copy, and X it would
+// not.
+func TestAnAcknowledgedVersionRottedOnEveryCopyIsLostOnEveryCopy(t *testing.T) {
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
+	c := r.c
+	peers := map[uint32]peerView{}
+	c.onPass = func(d int, _ []core.Action) { notePeering(peers, c.reps[d]) }
+	ch := chunkIn(pg0, 1, 0)
+	ms := r.members()
+	p, s := c.node(ms[0].Disk), c.node(ms[1].Disk)
+	write := func(fill byte) uint64 {
+		id := c.write(pg0, ch, 0, bytes.Repeat([]byte{fill}, core.BlockSize))
+		if rp, ok := r.answered(id, 10_000_000); !ok || rp.Status != StatusOK {
+			t.Fatalf("write of %#x answered %+v %v", fill, rp, ok)
+		}
+		c.settle()
+		return c.newest(p, ch)
+	}
+	x, y := write(0xaa), write(0xcc)
+	for _, n := range []int{p, s} {
+		c.rotAt(n, ch, 0, sim.DamageRead)
+	}
+	for _, n := range []int{p, s} {
+		c.s.Crash(uint32(n), func(int, int, core.LBA) bool { return false })
+		c.s.Restart(uint32(n))
+	}
+	r.tick(30_000_000)
+	r.noteKept()
+	_, e := c.table.entry(pg0)
+	k := uint32(0)
+	for i := intervalOf(y) + 1; i <= e.Interval && k == 0; i++ {
+		if _, ok := r.kept[i]; ok {
+			k = i
+		}
+	}
+	if k == 0 {
+		t.Fatalf("no interval after Y's (%#x) activated", y)
+	}
+	j := slices.IndexFunc(r.kept[k], func(kc keptChunk) bool { return kc.chunk == ch })
+	if j < 0 || r.kept[k][j].kept != x {
+		t.Fatalf("interval %d kept %+v, want X (%#x) with Y (%#x) rotted on every copy", k, r.kept[k], x, y)
+	}
+	if !peers[k].lostOnEveryCopy(ch, y) {
+		t.Errorf("interval %d dropped acknowledged Y (%#x), and the check finds it not lost on every copy: replies %+v", k, y, peers[k].replies)
+	}
+	if peers[k].lostOnEveryCopy(ch, x) {
+		t.Errorf("the check excuses X (%#x), which interval %d kept, as lost on every copy", x, k)
+	}
+}
+
+// peerView is what a lead's peering decided on: its PG's entry then and the replies it reached.
+type peerView struct {
+	id      core.RequestID
+	e       PGEntry
+	replies []peerReply
+}
+
+// notePeering records in peers, by interval, the peering rep's lead of PG 0 decided on and has yet to activate: activation
+// drops it.
+func notePeering(peers map[uint32]peerView, rep *Replica) {
+	i := rep.lead(pg0)
+	if i < 0 {
+		return
+	}
+	l := &rep.leads[i]
+	if l.active || l.peer == nil || !l.peer.decided || peers[l.interval].id == l.peer.id && peers[l.interval].replies != nil {
+		return
+	}
+	v := peerView{id: l.peer.id, replies: slices.Clone(l.peer.replies)}
+	if _, at := rep.table.entry(l.pg); at != nil {
+		v.e = *at
+		v.e.Members, v.e.Past = slices.Clone(at.Members), slices.Clone(at.Past)
+		for j := range v.e.Past {
+			v.e.Past[j].Members = slices.Clone(v.e.Past[j].Members)
+		}
+	}
+	peers[l.interval] = v
+}
+
+// lostOnEveryCopy reports whether the peering reached every member up in version v's interval, each answering with v
+// in doubt and not whole, as rot of its last record on each copy leaves it: the one loss of an acknowledged version
+// the design accepts (LostOnEveryCopy in models/epoch, "No acknowledged write is lost" in docs/design/epochs.md).
+func (p peerView) lostOnEveryCopy(ch core.ChunkID, v uint64) bool {
+	up := 0
+	for _, m := range membersIn(&p.e, intervalOf(v)) {
+		if m.Mark != MarkUp {
+			continue
+		}
+		up++
+		j := slices.IndexFunc(p.replies, func(r peerReply) bool { return r.disk == m.Disk && !r.lost })
+		if j < 0 {
+			return false
+		}
+		k := slices.IndexFunc(p.replies[j].chunks, func(c ChunkPeer) bool { return c.Chunk == ch })
+		if k < 0 || p.replies[j].chunks[k].Doubt < v || p.replies[j].chunks[k].Whole >= v {
+			return false
+		}
+	}
+	return up > 0
+}
+
+// ackedKept checks that the first activated interval after acknowledged write id's version v kept it, unless its
+// peering found v lost on every copy, and reports whether v counts among the kept writes.
+func (r *primaryRun) ackedKept(id core.RequestID, v uint64) bool {
+	ch := r.ops[id].c
+	k, decided := r.decision(ch, intervalOf(v))
+	if !decided || v <= k {
+		return true
+	}
+	if !r.lostOnEveryCopy(ch, v) {
+		r.fail(invAckedKept, factsf(r.c.facts(ch, []uint64{v, k}), "write %d acknowledged as %#x, interval %d kept %#x", id, v, intervalOf(v), k))
+	}
+	return false
+}
+
+// lostOnEveryCopy reports whether the first activated interval after version v's peering found v of ch lost on
+// every copy.
+func (r *primaryRun) lostOnEveryCopy(ch core.ChunkID, v uint64) bool {
+	_, e := r.c.table.entry(pg0)
+	for k := intervalOf(v) + 1; k <= e.Interval; k++ {
+		if _, ok := r.kept[k]; ok {
+			return r.peers[k].lostOnEveryCopy(ch, v)
+		}
+	}
+	return false
 }
