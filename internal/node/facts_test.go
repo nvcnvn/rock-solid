@@ -425,3 +425,19 @@ func TestDownCauseNamesEachCause(t *testing.T) {
 		}
 	}
 }
+
+// A control-plane voter with no host, as one whose -format failed stays, still reports its loop's pool, a buffer it
+// holds counted in used and live: the voter302 review built a harness to count a leak that facts already showed.
+func TestAVoterWithNoHostReportsItsPool(t *testing.T) {
+	d := writingDevice(t)
+	held, err := d.ctx.Pool.Alloc(3 * core.BlockSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.ctx.Pool.Free(held)
+	var f ops.Facts
+	new(CtlReport).Facts(&d.ctx, nil, 1, 1, &f)
+	if u := d.ctx.Pool.(*sim.Pool).Use(); len(f.Loops) != 1 || f.Loops[0].Used != uint64(u.Used) || f.Loops[0].Live != uint64(u.Live) || u.Live == 0 {
+		t.Fatalf("loops %+v; the pool %+v", f.Loops, u)
+	}
+}
