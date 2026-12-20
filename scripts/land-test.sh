@@ -2,7 +2,7 @@
 # Runs scripts/land.sh --check against a throwaway origin, with gh and sleep faked through PATH: a required
 # run missing on the commit is dispatched once, and never while the gate's own run is missing; the
 # workflows required are those of the gate commit; only the gate branch's own runs count; a run passes only
-# on what its jobs did.
+# on what its jobs did; a landing deletes the gate branches main holds.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
@@ -177,3 +177,41 @@ gate=bm expect 1 "$all" 0 "no recent commit of it differs from main only under b
 echo x >internal/node/bg.go && branch bg
 mainmoves blogs/z.md internal/node/z.go
 gate=bg expect 1 "$all" 0 "no recent commit of it differs from main only under blogs/"
+
+# After a gate lands, land.sh deletes on origin the gate branches main now holds, keeping their remote-tracking refs: not one
+# under a gate that may still land (dm, stacked on dl, whose lander waits), until that one lands too; not one whose own run is
+# under way.
+gone() { ! git ls-remote --exit-code -q origin "refs/heads/gate/$1" >/dev/null && git rev-parse -q --verify "refs/remotes/origin/gate/$1" >/dev/null; }
+held() { git ls-remote --exit-code -q origin "refs/heads/gate/$1" >/dev/null; }
+gone ff || { echo "land-test: gate/ff is on origin after it landed, or its tracking ref went" >&2; exit 1; }
+echo x >internal/node/dl.go && branch dl
+git checkout -q -b dm dl && echo x >internal/node/dm.go && git add . && git commit -q -m dm && git push -q origin dm:gate/dm dm:gate/dn && git checkout -q main
+(exec -a "land-after.sh dm x $(git rev-parse dl)" /bin/sleep 60) & lander=$!
+land=" " gate=dl expect 0 "$all" 0 "main is"
+{ kill $lander && wait $lander; } 2>/dev/null || true
+held dl && held dm || { echo "land-test: a gate under one whose lander waits was deleted" >&2; exit 1; }
+land=" " gate=dm expect 0 "${all}gate\tin_progress\t\t1\tpush\tgate/dn\tdn1\n" 0 "main is"
+gone dl && gone dm && held dn || { echo "land-test: after dm landed, gate/dl or gate/dm is on origin, or gate/dn, whose run is under way, is not" >&2; exit 1; }
+# A gate stacked on the landing one, with a run under way and no lander, keeps the one under it.
+echo x >internal/node/pl.go && branch pl
+git checkout -q -b pm pl && echo x >internal/node/pm.go && git add . && git commit -q -m pm && git push -q origin pm:gate/pm && git checkout -q main
+land=" " gate=pl expect 0 "${all}gate\tin_progress\t\t1\tpush\tgate/pm\tpm1\n" 0 "main is"
+held pl && held pm || { echo "land-test: gate/pl was deleted while gate/pm, stacked on it, gates" >&2; exit 1; }
+# Origin refusing the delete fails no landing.
+printf '#!/bin/sh\nwhile read o n r; do [ "$n" != 0000000000000000000000000000000000000000 ] || exit 1; done\n' >"$tmp/origin.git/hooks/pre-receive"
+chmod +x "$tmp/origin.git/hooks/pre-receive"
+echo x >internal/node/po.go && branch po
+land=" " gate=po expect 0 "$all" 0 "main is"
+held po || { echo "land-test: gate/po was deleted through a refusing origin" >&2; exit 1; }
+rm "$tmp/origin.git/hooks/pre-receive"
+# A gate pushed again between the sweep's read and its delete stays, and so does a branch whose name only ends in gate/<x>.
+git push -q origin "main:refs/heads/x/refs/heads/gate/pq"
+echo x >internal/node/ps.go && branch ps
+git checkout -q -b ps2 ps && echo y >internal/node/ps2.go && git add . && git commit -q -m ps2 && git checkout -q main
+printf '#!/bin/bash\nif [[ "$*" == *"--delete gate/ps" ]]; then %s -C %s push -q -f origin ps2:gate/ps; fi\nexec %s "$@"\n' "$real" "$tmp/w" "$real" >"$tmp/bin/git"
+chmod +x "$tmp/bin/git"
+git checkout -q -b pu ps && echo x >internal/node/pu.go && git add . && git commit -q -m pu && git push -q origin pu:gate/pu && git checkout -q main
+land=" " gate=pu expect 0 "$all" 0 "main is"
+rm "$tmp/bin/git"
+held ps || { echo "land-test: gate/ps, pushed again off main during the sweep, was deleted" >&2; exit 1; }
+git ls-remote --exit-code -q origin refs/heads/x/refs/heads/gate/pq >/dev/null || { echo "land-test: x/refs/heads/gate/pq was deleted" >&2; exit 1; }

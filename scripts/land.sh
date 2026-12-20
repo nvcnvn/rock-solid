@@ -11,7 +11,8 @@
 # fast-forward, and only then fast-forwards local main to it, or fails saying how to. Main commits that touch only blogs/ (text, which no gate checks) do not
 # need a new gate run: the gated commits after the newest ancestor whose tree differs from main's only under
 # blogs/ are rebased over main, and the rebase lands if it applies cleanly and differs from the gated commit
-# only under blogs/. So a gate stacked on one that landed that way lands too.
+# only under blogs/. So a gate stacked on one that landed that way lands too. Once main moved, it deletes on origin each gate/
+# branch whose tip main holds (sweep_gates).
 #   scripts/land.sh [--check] <name>
 # --check waits and reports, and lands nothing.
 set -euo pipefail
@@ -174,6 +175,31 @@ done
 [[ -z $fail ]] || exit 1
 [[ -n $check ]] && { echo "land.sh: gate/$name would land${blogs:+, rebased over the blogs/ commits on main as ${tip:0:8}}"; exit 0; }
 
+# sweep_gates deletes on origin each gate/ branch whose tip main now holds, unless a run on it is under way or it lies under a
+# gate that may still land (one not on main with a run under way or a lander waiting): runs are read from the newest 100, landers
+# from this machine's processes. The remote-tracking ref stays, as lane.py reads a landed gate's tip from it.
+sweep_gates() {
+	local active tip ref b c landed=() open=()
+	git fetch -q origin '+refs/heads/gate/*:refs/remotes/origin/gate/*' &&
+		active=$(gh run list --limit 100 --json headBranch,status --jq '.[] | select(.status != "completed") | .headBranch') ||
+		{ echo "land.sh: gate branches not swept: origin or GitHub did not answer" >&2; return 0; }
+	while read -r tip ref; do
+		[[ $ref == refs/heads/gate/* ]] || continue
+		b=${ref#refs/heads/}
+		if git merge-base --is-ancestor "$tip" "$1"; then
+			landed+=("$b $tip")
+		elif grep -qxF "$b" <<<"$active" || pgrep -f "(land-after|coord-landafter3|land)[.]sh (gate/)?${b#gate/}( |\$)" >/dev/null; then
+			open+=("$tip")
+		fi
+	done < <(git ls-remote origin 'refs/heads/gate/*')
+	for b in ${landed[@]+"${landed[@]}"}; do
+		tip=${b#* } b=${b% *}
+		! grep -qxF "$b" <<<"$active" || continue
+		for c in ${open[@]+"${open[@]}"}; do git merge-base --is-ancestor "$tip" "$c" && continue 2; done
+		git push -q --force-with-lease="refs/heads/$b:$tip" origin --delete "$b" && git update-ref "refs/remotes/origin/$b" "$tip" && echo "land.sh: deleted $b, which main holds"
+	done
+}
+
 main=$(git worktree list --porcelain | awk '/^worktree /{w=$2} /^branch refs\/heads\/main$/{print w}')
 [[ -n $main ]] || { echo "land.sh: no worktree has main checked out" >&2; exit 1; }
 [[ -z $(git -C "$main" status --porcelain) ]] || { echo "land.sh: $main is not clean" >&2; exit 1; }
@@ -184,3 +210,4 @@ git -C "$main" merge -q --ff-only "$tip" ||
 	{ echo "land.sh: origin's main is ${tip:0:8}; run git -C $main merge --ff-only origin/main" >&2; exit 1; }
 [[ $tip == "$sha" ]] || printf 'land.sh: gated %s, landed its commits after %s rebased as %s over main, whose tree differed from %s only under blogs/; main had:\n%s\n' "${sha:0:8}" "${base:0:8}" "${tip:0:8}" "${base:0:8}" "$blogs"
 echo "land.sh: main is ${tip:0:8}"
+sweep_gates "$tip" || true

@@ -40,7 +40,7 @@ scripts/dev/lane.py watch --dry                                # what is stuck n
 
 `ship` takes the branch only at the commit that was reviewed, named by its id, or at a rebase of it that changed nothing, and not with
 commits of another lane that has not shipped. It rebases onto the gate in flight, or main, runs the private check and lint, pushes
-`gate/bug12` (`gate/bug12-2` on a second try: it never force-pushes or deletes a branch) and starts `land-after.sh`, whose log is
+`gate/bug12` (`gate/bug12-2` on a second try: it never force-pushes or deletes a branch; `land.sh` deletes a gate branch once main holds it) and starts `land-after.sh`, whose log is
 `runs/land-bug12.log`. Where it stops, it says what to do; after one that was cut short, run the same again.
 
 `batch` puts lanes that each passed review, their package tests and lint through one gate: a gate run costs about an hour of runners
