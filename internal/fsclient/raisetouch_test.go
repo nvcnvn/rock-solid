@@ -51,6 +51,27 @@ func TestARaiseCommitsWhileAnotherNodeFsyncsEveryRound(t *testing.T) {
 	}
 }
 
+// A raise that fills the file's hole commits while another node fsyncs every round: the stored
+// value cannot shorten by field Updates, so the raise keeps a hole the value holds (#285).
+func TestARaiseFillingTheHoleCommitsWhileAnotherNodeFsyncsEveryRound(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+	h.ok(h.write(ino, fh, 2*core.ChunkSize, []byte("far")))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	if a := h.attr(ino); a.HoleLo >= a.HoleHi {
+		t.Fatalf("no hole to fill: %+v", a)
+	}
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.held = true
+	u := h.write(ino, fh, 1*core.ChunkSize, []byte("fill"))
+	touchedEveryRound(t, h, b, ino, bfh, u, "the write filling the hole")
+	if a := h.attr(ino); !a.Holds(0, 2) {
+		t.Fatalf("attributes after the fill do not hold chunks 0 to 2: %+v", a)
+	}
+}
+
 // An fsync that extends the size commits while another node fsyncs every round (#274).
 func TestAnExtendingFsyncCommitsWhileAnotherNodeFsyncsEveryRound(t *testing.T) {
 	h := newMount(t, Config{})

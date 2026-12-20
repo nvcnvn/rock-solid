@@ -77,18 +77,30 @@ func (a *Attr) Holds(first, last uint64) bool {
 
 // Raise makes chunks first … last of a write that a does not hold part of its allocation, and
 // AllocEnd at least step past where it was when the write reaches past it. The chunks a write
-// past AllocEnd skips become the hole, and a write into the hole splits it. ponytail: one hole,
+// past AllocEnd skips, with a hole that ends there, become the hole, and a write into the hole
+// splits it. ponytail: one hole,
 // the largest gap, the others allocated and so punched by a purge; keep a list of holes if files
 // with many large gaps show up.
 func (a *Attr) Raise(first, last, step uint64) {
-	gaps := [3]span{{a.AllocEnd, first}}
-	if a.HoleLo < a.HoleHi {
+	had := a.HoleLo < a.HoleHi
+	top := a.AllocEnd
+	if had && a.HoleHi == a.AllocEnd {
+		top = a.HoleLo
+	}
+	gaps := [3]span{{top, first}}
+	if had {
 		gaps[1], gaps[2] = span{a.HoleLo, min(a.HoleHi, first)}, span{max(a.HoleLo, last+1), a.HoleHi}
 	}
 	if last >= a.AllocEnd {
 		a.AllocEnd = max(last+1, a.AllocEnd+step)
 	}
 	a.HoleLo, a.HoleHi = widest(gaps[:])
+	if had && a.HoleLo >= a.HoleHi {
+		// The same chunks as no hole, kept so the stored value keeps its length: field Updates
+		// cannot shorten it, and a whole-value Put fails on every other node's Touch (#285).
+		a.HoleLo, a.HoleHi = a.AllocEnd, a.AllocEnd+1
+		a.AllocEnd++
+	}
 }
 
 // cut is a's allocation below end chunks, as a truncate leaves it.

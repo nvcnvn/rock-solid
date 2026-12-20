@@ -26,7 +26,8 @@ func punched(p Purge) (s uint64) {
 	return s
 }
 
-// A raise never drops a chunk the attributes held and holds the write's; a merged purge entry
+// A raise never drops a chunk the attributes held, holds the write's, and keeps a hole the
+// attributes had, so their stored value keeps its length (#285); a merged purge entry
 // punches every chunk either entry did, and every entry and attribute with a hole survives its
 // encoding.
 func TestHolesKeepEveryChunkThatMayHoldData(t *testing.T) {
@@ -39,7 +40,7 @@ func TestHolesKeepEveryChunkThatMayHoldData(t *testing.T) {
 		last := first + rng.Uint64N(3)
 		b := a
 		b.Raise(first, last, rng.Uint64N(4))
-		if was := allocated(a); allocated(b)&was != was || !b.Holds(first, last) {
+		if was := allocated(a); allocated(b)&was != was || !b.Holds(first, last) || a.HoleLo < a.HoleHi && b.HoleLo >= b.HoleHi {
 			t.Fatalf("%+v raised for %d…%d to %+v", a, first, last, b)
 		}
 		var back Attr
@@ -61,6 +62,18 @@ func TestHolesKeepEveryChunkThatMayHoldData(t *testing.T) {
 		if back, err := DecodePurge(AppendPurge(nil, m)); m.Count() > 0 && (err != nil || back != m) {
 			t.Fatalf("purge entry %+v came back %+v %v", m, back, err)
 		}
+	}
+}
+
+// A file written at chunks 0, 2 and 1 keeps its filled hole on chunk 3, past its data, and a write
+// at chunk 5 then holds no chunk the writes did not reach: the hole at alloc_end joins the gap.
+func TestAFilledHoleAddsNoChunkALaterRaiseHolds(t *testing.T) {
+	a := Attr{AllocEnd: 1}
+	for _, c := range []uint64{2, 1, 5} {
+		a.Raise(c, c, 1)
+	}
+	if got, want := allocated(a), uint64(0b100111); got != want {
+		t.Fatalf("chunks held %b, want %b: %+v", got, want, a)
 	}
 }
 
