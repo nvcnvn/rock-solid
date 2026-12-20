@@ -129,6 +129,7 @@ epoch/neg-doubt-in-memory.cfg	31
 epoch/ci-rot-refill.cfg	86
 epoch/ci-rot-torn.cfg	200
 epoch/ci-rot-twice.cfg	390
+epoch/ci-rot-two-chunks.cfg	42
 epoch/ci-rot-twice-after2.cfg	25
 epoch/ci-rot-twice-in2.cfg	69
 epoch/ci-rot-twice-r2.cfg	400

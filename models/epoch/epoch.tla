@@ -2579,10 +2579,13 @@ NetFault(h, g, to) ==
 \* only: replay gates the version again, unless a checkpoint passed its record
 \* (ck), which drops it for good. A replay cannot tell a record a block of which
 \* rotted from a torn one when no later header vouches for it, a version logged
-\* since the disk's last decision marker: it drops such a version from the log
-\* and its resend table, and the disk reports it in doubt (dbt) until it
-\* persists its PG's next decision, across later restarts too (DoubtInMemory
-\* forgets it at the next one). With TornLists, a write the crash, or the
+\* since the disk's last decision marker: it ends the log there, dropping that
+\* record and every one logged after it from the log and its resend table, and
+\* the disk reports their versions in doubt (dbt) until it persists their PG's
+\* next decision, across later restarts too (DoubtInMemory forgets it at the
+\* next one). The model keeps no log order across chunks, so the cut drops a
+\* rotted newest version and, of each chunk, any versions logged since its PG's
+\* decision from some version on (Cuts). With TornLists, a write the crash, or the
 \* primary's own failed write before it, tore on the disk is in doubt the same
 \* way (TornDoubts). With "stop2",
 \* only node 3 restarts; with "aimed", only node 2; with "aimed1", only node 1.
@@ -2591,6 +2594,17 @@ Doubtful(d) ==
                   IN /\ v # 0
                      /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
                      /\ \E e \in rot[d] : e.c = c /\ e.v = v /\ e.w = 0}
+
+\* The versions of c disk d logged since its PG's last decision marker.
+Undecided(d, c) == {v \in dlog[d][c] : IvOfV(v) >= persIv[d][ChunkPG[c]]}
+
+\* The cuts a replay of disk d may make: k[c] is the oldest version of c it
+\* drops, 0 for none, and it drops some only if it drops a rotted newest one.
+Cuts(d) ==
+    IF Doubtful(d) = {} THEN {[c \in Chunk |-> 0]}
+    ELSE {k \in [Chunk -> {0} \cup UNION {Undecided(d, c) : c \in Chunk}] :
+            /\ \A c \in Chunk : k[c] \in {0} \cup Undecided(d, c)
+            /\ (\E c \in Chunk : k[c] # 0) => \E c \in Doubtful(d) : k[c] # 0}
 
 \* The versions of c a replay of disk d, its log L after the replay, may find
 \* torn: a client version of an interval the disk was an up member of, at or
@@ -2645,10 +2659,10 @@ RestartState(n) ==
     /\ pin' = [pin EXCEPT ![n] = {}]
     /\ known' = [known EXCEPT ![n] = [p \in PG |-> 0]]
     /\ mrecv' = [mrecv EXCEPT ![ddisk[n]] = {}]
-    /\ \E D \in SUBSET Doubtful(ddisk[n]), X \in LostRecords(ddisk[n]) :
+    /\ \E k \in Cuts(ddisk[n]), X \in LostRecords(ddisk[n]) :
        LET d == ddisk[n]
            top(c) == Newest(dlog[d][c])
-           gone(c, v) == (c \in D /\ v = top(c)) \/ (c = X.c /\ v >= X.v)
+           gone(c, v) == (k[c] # 0 /\ v >= k[c]) \/ (c = X.c /\ v >= X.v)
        IN /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> {v \in dlog[d][c] : ~gone(c, v)}]]
           /\ lost' = IF X = NoLost THEN lost
                      ELSE IF Bug("LostReplayClears") THEN [lost EXCEPT ![d] = {p \in PG : persIv[d][p] = 0}]
@@ -2664,7 +2678,7 @@ RestartState(n) ==
           /\ \E torn \in {[c \in Chunk |-> {0} \cup TornDoubts(d, c, dlog'[d][c])]} :
              \E t \in [Chunk -> UNION {torn[c] : c \in Chunk}] :
                /\ \A c \in Chunk : t[c] \in torn[c]
-               /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({IF Bug("DoubtInMemory") THEN 0 ELSE dbt[d][c], t[c]} \cup (IF c \in D THEN {top(c)} ELSE {}))]]
+               /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({IF Bug("DoubtInMemory") THEN 0 ELSE dbt[d][c], t[c]} \cup (IF k[c] # 0 THEN {top(c)} ELSE {}))]]
           /\ ids' = [ids EXCEPT ![d] = {g \in @ : ~gone(g.c, g.v)}]
           /\ rot' = [rot EXCEPT ![d] = {e \in @ : ~gone(e.c, e.v)}]
     /\ \E ck \in IF ldrp[ddisk[n]] = {} THEN {FALSE} ELSE BOOLEAN :
@@ -4033,6 +4047,9 @@ LostPlans == {[Plan(<<>>, TwoWhole, {"lostrec", "restart"}) EXCEPT !.k = 2]}
 LostDownPlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneWhole, {"lostrec", "restart", "aimed"}) EXCEPT !.k = 2]}
 LostAllPlans == LostPlans \cup LostDownPlans
 LostFillSourcePlans == WithFlags(FillSourceRestartPlans, {"lostrec"})
+\* RotTwoChunksPlans writes chunk 1, then chunk 2 once the first is acknowledged,
+\* both of PG 2: a restart after one rots may cut the other's undecided version.
+RotTwoChunksPlans == {[Plan(<<>>, <<OneWhole[1], [OneWhole[1] EXCEPT !.c = 2, !.after = 1]>>, {"rot", "restart"}) EXCEPT !.k = 2]}
 RotEveryCopyPlans == {[Plan(<<>>, [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]], {"rot", "restart"}) EXCEPT !.k = 4]}
 RotRefillPlans ==
     LET w == <<Partial2[1], [Partial2[1] EXCEPT !.after = 1], [Partial2[2] EXCEPT !.after = 2]>>
