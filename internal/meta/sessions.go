@@ -318,6 +318,8 @@ type sessionPlants struct {
 	lostNoReset bool
 	// noHeadCheck is not the model's: a session Txn without its check of the table's head.
 	noHeadCheck bool
+	// lateGrace is not the model's: a new leader's failover grace runs 5 s late.
+	lateGrace bool
 	// acceptOutStart, startNoFactCheck and factNoHeadCheck are the sessions model's
 	// neg-start-out-of-service, neg-start-no-fact-check and neg-fact-no-head-check: the leader takes
 	// a start from a node out of service, a start's Txn does not check the node's fact, and a
