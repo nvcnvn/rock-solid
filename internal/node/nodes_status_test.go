@@ -3,6 +3,7 @@ package node
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -22,8 +23,9 @@ import (
 // failing or serve no replica, which PGs have fewer such live members than min_live, and whether a
 // voter leads under its lease. Its rules:
 //  1. no healthy state, and no "Data is safe", once a fault that headline denies has stood for
-//     truthDetect, counted on an unread node from unheardGrace past the leader's takeover for a
-//     fault begun before it and from its last resume, and on a voter from that resume;
+//     truthDetect, counted on an unread node from unheardGrace past the leader's takeover, or the
+//     leader's down mark if sooner, for a fault begun before the leader heard the disk, and from
+//     its last resume, and on a voter from that resume;
 //  2. every item names a node, disk, PG, pool or group the ground truth says is affected;
 //  3. no item names one whose fault cleared more than truthGrace ago.
 //
@@ -49,8 +51,10 @@ const (
 	// unheardGrace is how long a new leader waits before it marks down as silent a disk it has
 	// not heard from (meta's grace less node_down_after, which truthDetect counts): a collector
 	// that cannot read a node takes the leader's word for its disks, so a disk on an unread node
-	// that a fault took down before the leader's takeover counts as denied only from unheardGrace
-	// past it, as the grace covers only disks the leader never heard from, and any from the
+	// that a fault took down before the leader's takeover, or after it but before the node's
+	// first heartbeat reached it, counts as denied only from unheardGrace past the takeover, or
+	// from the leader's down mark on it if sooner, as the grace covers only disks the leader's
+	// detector of this term never heard from, and any from the
 	// leader's last resume: a paused leader's detector counts no silence while
 	// stopped, and gives every disk a second more as it resumes. A voter down or paused, which
 	// the collector cannot read either, counts from that resume too: the leader's raft counts
@@ -101,7 +105,9 @@ type statusOracle struct {
 	disk             *diskFault
 	diskAt           core.Tick
 	// broken is each target whose ground-truth fault a headline denies, with when it began, why
-	// its fault, and unread whether only silence tells it, its nodes unread; affected is each
+	// its fault, unread whether only silence tells it, its nodes unread, and unheard whether the
+	// leader had not heard its disk, each dead disk of a PG, as it began, marked when the leader
+	// was first seen holding it, a dead disk of a PG, down, from markSeen by disk; affected is each
 	// explain target with when the ground truth last had it affected; term is the leader's term,
 	// led when a leader last took over, woke when it last resumed from a pause, stopped its index
 	// plus one while it is paused, asked when the leader last began evicting a session; boots is each node's boot count
@@ -110,6 +116,9 @@ type statusOracle struct {
 	broken   map[string]core.Tick
 	why      map[string]string
 	unread   map[string]bool
+	unheard  map[string]bool
+	marked   map[string]core.Tick
+	markSeen map[uint32]core.Tick
 	affected map[string]core.Tick
 	term     uint64
 	led      core.Tick
@@ -156,7 +165,7 @@ type pgTruth struct {
 // newStatusRun is the nodes run at seed with the status oracle judging it.
 func newStatusRun(t testing.TB, seed uint64) (*nodesRun, *statusOracle) {
 	r := newNodesRunOf(t, seed, loopPlants{}, runDisk{})
-	o := &statusOracle{r: r, rng: core.NewRand(seed ^ 0x57a7), broken: map[string]core.Tick{}, why: map[string]string{}, unread: map[string]bool{}, affected: map[string]core.Tick{}, named: map[string]int{}}
+	o := &statusOracle{r: r, rng: core.NewRand(seed ^ 0x57a7), broken: map[string]core.Tick{}, why: map[string]string{}, unread: map[string]bool{}, unheard: map[string]bool{}, markSeen: map[uint32]core.Tick{}, affected: map[string]core.Tick{}, named: map[string]int{}}
 	r.oracle = o
 	r.inv.Register(invTruth, func() error { return o.err })
 	return r, o
@@ -324,6 +333,12 @@ func (o *statusOracle) check() {
 		var ks []string
 		for k, since := range o.broken {
 			switch {
+			case o.unread[k] && o.unheard[k]:
+				excuse := o.led + unheardGrace
+				if at, ok := o.marked[k]; ok {
+					excuse = min(excuse, at)
+				}
+				since = max(since, excuse, o.woke)
 			case o.unread[k] && since < o.led:
 				since = max(since, o.led+unheardGrace, o.woke)
 			case o.unread[k]:
@@ -513,7 +528,7 @@ func (o *statusOracle) truth(now core.Tick) {
 			broken[controlPlane], stale, pstale = "control plane: no leader under its lease", true, true
 		}
 	}
-	alive, unread := map[uint32]bool{}, map[string]bool{}
+	alive, unread, unheard, marked := map[uint32]bool{}, map[string]bool{}, map[string]bool{}, map[string]core.Tick{}
 	for _, e := range o.disks {
 		n := r.s.Node(e.Node)
 		sr := r.ns[e.Node-firstStore]
@@ -527,15 +542,25 @@ func (o *statusOracle) truth(now core.Tick) {
 			}
 		}
 		alive[e.ID] = n.Up() && !n.Paused() && !(faulted && o.disk.hit != 0) && d != nil && d.Replica() != nil
-		held := false
+		held, down := false, false
 		if det != nil {
-			st, down := det.Down(e.ID)
+			var st chunkstore.DownState
+			st, down = det.Down(e.ID)
 			failed, slow := det.Marked(e.ID, now)
 			held = down && (st.Failed || st.Stalled || st.Damped || st.Full) || failed || slow
 		}
 		if !alive[e.ID] {
 			broken[fmt.Sprintf("disk %d", e.ID)] = fmt.Sprintf("disk %d on %s serves nothing", e.ID, ops.NodeName(e.Node))
 			unread[fmt.Sprintf("disk %d", e.ID)] = !n.Up() || n.Paused()
+			unheard[fmt.Sprintf("disk %d", e.ID)] = det != nil && !det.Known(e.ID)
+		}
+		if !down {
+			delete(o.markSeen, e.ID)
+		} else if _, ok := o.markSeen[e.ID]; !ok {
+			o.markSeen[e.ID] = now
+		}
+		if at, ok := o.markSeen[e.ID]; ok {
+			marked[fmt.Sprintf("disk %d", e.ID)] = at
 		}
 		if !alive[e.ID] || faulted || held || cut(e.Node) || bounced[e.Node] || onSilent(e.Node) || stale && (pstale || lagging(e.Node)) {
 			affect(fmt.Sprintf("disk %d", e.ID))
@@ -557,12 +582,16 @@ func (o *statusOracle) truth(now core.Tick) {
 		o.affected[lopsided] = now
 	}
 	for _, p := range o.pgs {
-		live, dead, silent := 0, []uint32{}, true
+		live, dead, silent, never, pmarked := 0, []uint32{}, true, true, core.Tick(math.MaxUint64)
 		for _, m := range p.members {
 			switch {
 			case !alive[m.Disk]:
 				dead = append(dead, m.Disk)
 				silent = silent && unread[fmt.Sprintf("disk %d", m.Disk)]
+				never = never && unheard[fmt.Sprintf("disk %d", m.Disk)]
+				if at, ok := marked[fmt.Sprintf("disk %d", m.Disk)]; ok {
+					pmarked = min(pmarked, at)
+				}
 			case !m.Leaving:
 				live++
 			}
@@ -573,9 +602,15 @@ func (o *statusOracle) truth(now core.Tick) {
 		if live < p.minLive {
 			broken[fmt.Sprintf("pg %d.%d", p.pool, p.pg)] = fmt.Sprintf("PG %d.%d has %d live members, below min_live %d, disks %v serving nothing", p.pool, p.pg, live, p.minLive, dead)
 			unread[fmt.Sprintf("pg %d.%d", p.pool, p.pg)] = silent && len(dead) > 0
+			// A PG's key is judged apart from its disks' keys, so it takes their excuse: the
+			// leader denies it once it marks a dead member's disk down.
+			unheard[fmt.Sprintf("pg %d.%d", p.pool, p.pg)] = never && len(dead) > 0
+			if pmarked != math.MaxUint64 {
+				marked[fmt.Sprintf("pg %d.%d", p.pool, p.pg)] = pmarked
+			}
 		}
 	}
-	o.unread = unread
+	o.unread, o.marked = unread, marked
 	for k := range o.broken {
 		if _, ok := broken[k]; !ok {
 			delete(o.broken, k)
@@ -583,7 +618,7 @@ func (o *statusOracle) truth(now core.Tick) {
 	}
 	for k, why := range broken {
 		if _, ok := o.broken[k]; !ok {
-			o.broken[k] = now
+			o.broken[k], o.unheard[k] = now, unheard[k]
 		}
 		o.why[k] = why
 	}
@@ -681,6 +716,28 @@ var statusPlants = []struct {
 		return func(st *ops.Status) {
 			if f := o.disk; f != nil && f.hang && f.hit != 0 && o.r.s.Time() > f.hit+truthDetect {
 				st.State, st.Summary = ops.Healthy, "Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps."
+			}
+		}
+	}},
+	{"rule 1", "healthy while a disk the leader had heard, down after the takeover, stood truthDetect+1 s", 305, 3, func(o *statusOracle) func(*ops.Status) {
+		downAt, known := map[uint32]core.Tick{}, map[uint32]bool{}
+		return func(st *ops.Status) {
+			now, l := o.r.s.Time(), o.r.leader()
+			if l < 0 {
+				return
+			}
+			c := o.r.vs[l].h.Control()
+			for _, e := range c.Disks() {
+				if n := o.r.s.Node(e.Node); n.Up() && !n.Paused() {
+					delete(downAt, e.ID)
+					continue
+				}
+				if _, ok := downAt[e.ID]; !ok {
+					downAt[e.ID], known[e.ID] = now, c.Detector().Known(e.ID)
+				}
+				if known[e.ID] && downAt[e.ID] > o.led && now > max(downAt[e.ID], o.woke)+truthDetect+Interval {
+					st.State, st.Summary = ops.Healthy, "Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps."
+				}
 			}
 		}
 	}},
