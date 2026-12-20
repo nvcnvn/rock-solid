@@ -896,7 +896,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 		r.now, r.raw = lt.Boot, lt.Raw
 		return lt
 	}
-	var leaseFrom, stallTo core.Tick
+	var leaseFrom, stallTo, firstStep core.Tick
 	var old *Control
 	oldNode, oldTo := -1, core.Tick(0)
 
@@ -946,7 +946,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 		}
 	}
 	commit := func(in *ControlInputs) {
-		in.Now = r.now
+		in.Now, firstStep = r.now, min(firstStep, now)
 		proposed := r.propose(in)
 		take(r.started)
 		if !proposed {
@@ -1125,7 +1125,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 				commit(&ControlInputs{Raw: r.raw, Leased: now >= leaseFrom})
 			}
 			r.failover()
-			r.ctl.plant = pl
+			r.ctl.plant, firstStep = pl, end
 			if stale != nil {
 				stale.issuer.Term = r.c.n[r.l].s.Raft().Term()
 				r.ctl = stale
@@ -1286,9 +1286,9 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 		// and not counting time in which the leader lacks its lease, a node it hears from lags the table
 		// (the model's Urgent takes no time for that), or a cut-off node's disk is not yet due its down
 		// mark: node_down_after on the leader's boot clock from the later of the cut's start and a
-		// stall's end, or MoveAfter, a heartbeat and node_down_after from the lease start, plus 3 s: two
-		// of the run's once-a-second detector events (a new leader's first, then the check that marks
-		// the disk down) on a boot clock up to 35% fast.
+		// stall's end, or MoveAfter, a heartbeat and node_down_after from the lease start or the later
+		// first step, where the detector starts, plus 3 s: two of the run's once-a-second detector
+		// events (a new leader's first, then the check that marks the disk down) on a boot clock up to 35% fast.
 		// A dead client's session is fenced within dead_wait on the leader's clocks from its death, its
 		// start, the leader's lease start or a stall's end, whichever is last, plus a run step (100 ms):
 		// the leader counts a start from its next step, where a real host steps after each answer.
@@ -1297,7 +1297,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 		countable := now >= leaseFrom && !stalled
 		boot := nodes[r.l].at(now).Boot
 		silent := boot-nodes[r.l].at(max(cutAt, stallTo)).Boot < chunkstore.NodeDownAfter+3*sec ||
-			boot-nodes[r.l].at(leaseFrom).Boot < MoveAfter+chunkstore.RetryAfter+chunkstore.NodeDownAfter+3*sec
+			boot-nodes[r.l].at(max(leaseFrom, firstStep)).Boot < MoveAfter+chunkstore.RetryAfter+chunkstore.NodeDownAfter+3*sec
 		for _, d := range disks {
 			if int(d.Node) == cut {
 				countable = countable && !(d.Up && silent)

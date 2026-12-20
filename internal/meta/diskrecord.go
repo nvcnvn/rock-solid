@@ -59,6 +59,9 @@ func (c *Control) detect(now core.Tick) {
 	c.det = chunkstore.NewDetector(&c.rec, now, &c.probes)
 	if c.round == 1 {
 		c.grace = chunkstore.Grace{Boot: now + MoveAfter + chunkstore.RetryAfter + chunkstore.NodeDownAfter}
+		if c.plant.lateGrace {
+			c.grace.Boot += 5_000_000
+		}
 	}
 	c.det.Await(&c.grace)
 	if c.pin == nil {
