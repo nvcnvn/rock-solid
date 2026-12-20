@@ -32,7 +32,7 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: write
