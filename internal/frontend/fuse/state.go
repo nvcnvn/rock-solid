@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 
 	"golang.org/x/sys/unix"
@@ -58,6 +59,9 @@ const (
 	stateSlot = 1 << 30
 )
 
+// knownVersion reports whether this release decodes a state of version v.
+func knownVersion(v uint32) bool { return v == stateVersion || v == stateDirect || v == statePrev }
+
 // ErrState is a state cut short, as by a crash in its write, or otherwise not one this release wrote.
 var ErrState = errors.New("fuse: not a whole mount state")
 
@@ -69,9 +73,6 @@ var ErrState = errors.New("fuse: not a whole mount state")
 // predecessor's crash cut short. A known Sleep follows, its Slept and Marker and a CRC-32C of the
 // whole: a release that reads none takes it for the tail of an older state, which the daemon
 // writes over and which is not part of the state, so every release adopts the state.
-//
-// A successor reads the newest slot it can decode: a rollback to a release older than a state's
-// version adopts the other slot silently, without what the last pass changed.
 func AppendState(b []byte, st *State) []byte {
 	start := len(b)
 	version := uint32(statePrev)
@@ -139,7 +140,7 @@ func DecodeState(b []byte) (State, error) {
 		return State{}, ErrState
 	}
 	v := binary.LittleEndian.Uint32(b)
-	if v != stateVersion && v != stateDirect && v != statePrev {
+	if !knownVersion(v) {
 		return State{}, fmt.Errorf("fuse: a mount state of version %d", v)
 	}
 	end := stateEnd(b)
@@ -199,19 +200,47 @@ func stateEnd(b []byte) uint64 {
 }
 
 // ReadState is the newest whole state of the two slots of the memfd fd: a crash that cut its last
-// write leaves the one before.
+// write leaves the one before. A newest slot of a later release's version, which this release
+// can't decode, whole or cut short, it refuses with a *NewerError, returning the older slot's state
+// beside it, which may lack what the newest write changed.
 func ReadState(fd int) (State, error) {
 	var best State
+	var newer *NewerError
 	err := ErrState
 	for slot := range int64(2) {
 		st, serr := readSlot(fd, slot*stateSlot)
+		var n *NewerError
+		if errors.As(serr, &n) {
+			newer = n
+		}
 		if serr == nil && (err != nil || st.Seq > best.Seq) {
 			best, err = st, nil
 		} else if err != nil && !errors.Is(serr, ErrState) {
 			err = serr
 		}
 	}
+	if err == nil && newer != nil && newer.Seq > best.Seq {
+		newer.Older, newer.HasOlder = best.Seq, true
+		return best, newer
+	}
 	return best, err
+}
+
+// NewerError is a mount state slot, Seq, whose version, Version, is a later release's. Older is
+// the Seq of the slot this release decodes, when HasOlder.
+type NewerError struct {
+	Version  uint32
+	Seq      uint64
+	Older    uint64
+	HasOlder bool
+}
+
+func (e *NewerError) Error() string {
+	s := fmt.Sprintf("fuse: the mount's state of write %d is of version %d, newer than this release reads (%d), whole or cut short by a crash", e.Seq, e.Version, stateVersion)
+	if e.HasOlder {
+		s += fmt.Sprintf(", and the copy of write %d before it may lack what that write changed: the revalidations a resume dropped (AttrLost) and the files opened in its pass", e.Older)
+	}
+	return s
 }
 
 func readSlot(fd int, off int64) (State, error) {
@@ -221,6 +250,27 @@ func readSlot(fd int, off int64) (State, error) {
 	} else if n < stateHead {
 		return State{}, ErrState
 	}
+	v, seq := binary.LittleEndian.Uint32(head), binary.LittleEndian.Uint64(head[4:])
+	if v <= stateVersion || seq%2 != uint64(off/stateSlot) {
+		return decodeSlot(fd, off, head)
+	}
+	// One flipped bit in this release's own copy reads as a later version: such a copy decodes
+	// whole with the bit put back, and is corrupt rather than a later release's.
+	for _, known := range []uint32{statePrev, stateDirect, stateVersion} {
+		if bits.OnesCount32(v^known) != 1 {
+			continue
+		}
+		binary.LittleEndian.PutUint32(head, known)
+		if _, err := decodeSlot(fd, off, head); err == nil {
+			return State{}, ErrState
+		}
+	}
+	return State{}, &NewerError{Version: v, Seq: seq}
+}
+
+// decodeSlot is the state of the slot at off whose head is head, its version taken from head
+// whatever the slot holds.
+func decodeSlot(fd int, off int64, head []byte) (State, error) {
 	b, full := head, true
 	for {
 		n := stateEnd(b) + 4
@@ -238,6 +288,7 @@ func readSlot(fd int, off int64) (State, error) {
 		} else if uint64(got) < n {
 			return State{}, ErrState
 		}
+		copy(b, head[:4])
 		b, full = b[:got], got == len(b)
 	}
 }

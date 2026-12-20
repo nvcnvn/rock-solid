@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 
@@ -16,8 +17,8 @@ import (
 // start's time on CLOCK_BOOTTIME, above every earlier one, and the daemon serves the device without
 // mounting again, after writing FUSE_NOTIFY_RESEND. With nothing held, or no holder reachable, the
 // mount starts as a new one. The daemon keeps the predecessor's state memfd as its own. A state
-// neither of whose slots reads whole, or parameters other than its own, stop the node and leave the
-// mount to the holder.
+// neither of whose slots reads whole, whose newest is a later release's (readState), or parameters
+// other than its own, stop the node and leave the mount to the holder.
 func (m *mount) adopt(ctx *core.Context, p *node.Process) {
 	fds, err := fuse.Take(m.holder, m.path)
 	if err != nil {
@@ -43,7 +44,7 @@ func (m *mount) adoptFds(ctx *core.Context, p *node.Process, fds []int) error {
 		return fmt.Errorf("the holder gave back %d descriptors, not a device and its state", len(fds))
 	}
 	inc := node.Incarnation(ctx)
-	st, err := fuse.ReadState(fds[1])
+	st, err := m.readState(fds[1])
 	if err == nil {
 		err = unix.SetNonblock(fds[0], true)
 	}
@@ -62,6 +63,23 @@ func (m *mount) adoptFds(ctx *core.Context, p *node.Process, fds []int) error {
 	m.drv.l.Own(c)
 	m.drv.c, m.drv.on = c, true
 	return nil
+}
+
+// readState is the state the memfd fd holds for the mount to adopt. A newest copy of a later
+// release's version it refuses, naming the ways out, or with -adopt-older-state adopts the copy
+// before it, logging what that loses.
+func (m *mount) readState(fd int) (fuse.State, error) {
+	st, err := fuse.ReadState(fd)
+	var newer *fuse.NewerError
+	switch {
+	case !errors.As(err, &newer) || !newer.HasOlder:
+	case m.adoptOlder:
+		log.Printf("mount %s: adopted under -adopt-older-state: %v", m.path, err)
+		err = nil
+	default:
+		err = fmt.Errorf("%w; run a release that reads version %d, or start the daemon once with -adopt-older-state to adopt write %d without them", err, newer.Version, newer.Older)
+	}
+	return st, err
 }
 
 func closeFds(fds []int) {

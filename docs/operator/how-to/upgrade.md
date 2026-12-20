@@ -90,7 +90,21 @@ Before `--finalize`, go back the same way: the chart's previous version (or the 
 new walk. The older daemons take over the mounts, except, rarely, one where a process still holds a file
 it opened while lost writes to it were not yet reported
 ([Guarantees](../concepts/guarantees.md#what-does-not-yet)), or a lock on a file whose lock once passed
-from a fenced client: that mount's calls wait until a daemon of the newer build runs again.
+from a fenced client. That mount's daemon exits and restarts, logging
+`not adopted, left to the holder: fuse: the mount's state of write N is of version V, newer than this release reads`,
+and the mount's calls wait. Either:
+
+- put that node's mounts back on the newer build (on Kubernetes, the newer chart and a delete of
+  that node's `rs-mounter` pod), which takes the mount over as it was; or
+- adopt the older copy the daemon names: add `-adopt-older-state` to that daemon's command line (on
+  Kubernetes, to the `rs-mounter` DaemonSet's args, then delete that node's `rs-mounter` pod), and
+  remove it once the log reads `adopted under -adopt-older-state`. That copy may lack what the newer
+  daemon recorded last: files opened just before the restart, which the older daemon doesn't know are
+  open, and attributes the kernel was to read again ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#the-holder)).
+  The older daemon's first write replaces the newer copy, so going back to the newer build afterwards
+  doesn't bring it back.
+
+A build from before 2026-12-21 doesn't refuse: it adopts the older copy without saying so.
 
 Going back to a build from before 2026-12-18 on a node whose last restart listed `disk_lost_record`:
 let the newer build run there a minute first. That build checkpoints the disk as it opens; the older one,

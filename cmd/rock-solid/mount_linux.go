@@ -30,7 +30,9 @@ type mount struct {
 	// sent ended; a hold's end is mailed to loop 0.
 	holder  string
 	holding chan struct{}
-	mail    *mail
+	// adoptOlder is -adopt-older-state.
+	adoptOlder bool
+	mail       *mail
 	// stop stops the node. missing is why the daemon waits for the volume's record, waiting why it
 	// has not mounted, since when, and logged the reason last logged, at loggedAt.
 	stop                     func()
@@ -43,7 +45,7 @@ type mount struct {
 const logAfter, stuckAfter core.Tick = 5_000_000, 30_000_000
 
 func newMount(cfg nodeConfig, td *tcp.Driver, pr *node.Process) *mount {
-	m := &mount{drv: &mountDriver{Driver: td}, path: cfg.MountPath, holder: cfg.Holder, pr: pr}
+	m := &mount{drv: &mountDriver{Driver: td}, path: cfg.MountPath, holder: cfg.Holder, adoptOlder: cfg.AdoptOlderState, pr: pr}
 	m.Daemon = fuse.New(fuse.Config{Volume: cfg.Mount, Inc: rand.Uint64(), StateFailed: m.unhold})
 	return m
 }

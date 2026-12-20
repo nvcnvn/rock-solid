@@ -47,6 +47,8 @@ type csiConfig struct {
 	Socket   string
 	Holder   string
 	State    string
+	// AdoptOlderState passes -adopt-older-state to each daemon.
+	AdoptOlderState bool
 }
 
 func parseCSI(args []string) (csiConfig, error) {
@@ -68,6 +70,7 @@ func parseCSI(args []string) (csiConfig, error) {
 	fs.StringVar(&cfg.Socket, "mounter", "/var/lib/rock-solid/mounter.sock", "the mounter's socket")
 	fs.StringVar(&cfg.Socket, "socket", "/var/lib/rock-solid/mounter.sock", "the mounter's socket")
 	fs.StringVar(&cfg.Holder, "holder", "", "the descriptor holder's socket, which each daemon hands its mount to; empty for none")
+	fs.BoolVar(&cfg.AdoptOlderState, "adopt-older-state", false, "mounter: pass -adopt-older-state to each daemon it starts (rock-solid node)")
 	fs.StringVar(&cfg.State, "state", "", "the file that names the staged volumes, so a restarted mounter starts their daemons again; empty for none")
 	if err := fs.Parse(args[1:]); err != nil {
 		return cfg, err
@@ -183,6 +186,9 @@ func mountArgs(cfg csiConfig, node, volume uint32, path string) []string {
 		"-listen", "127.0.0.1:0", "-mount", fmt.Sprintf("%d:%s", volume, path)}
 	if cfg.Holder != "" {
 		args = append(args, "-holder", cfg.Holder)
+	}
+	if cfg.AdoptOlderState {
+		args = append(args, "-adopt-older-state")
 	}
 	return args
 }

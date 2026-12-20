@@ -132,6 +132,9 @@ type nodeConfig struct {
 	// Holder is the descriptor holder's socket, which keeps the mount's /dev/fuse descriptor and
 	// state for a successor; "" for none.
 	Holder string
+	// AdoptOlderState adopts a held mount whose newest state is a later release's from the copy
+	// before it (fuse.NewerError).
+	AdoptOlderState bool
 	// Session gives the node a client session with no mount; only tests set it, to renew a session
 	// over TCP without the root a mount needs.
 	Session bool
@@ -500,6 +503,7 @@ func parseNode(args []string) (nodeConfig, error) {
 	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none")
 	mount := fs.String("mount", "", "a volume to mount through FUSE as volume:path, such as 1:/mnt/vol1")
 	fs.StringVar(&cfg.Holder, "holder", "", "the socket of the descriptor holder (rock-solid holder) that keeps the mount's descriptors across restarts; empty for none")
+	fs.BoolVar(&cfg.AdoptOlderState, "adopt-older-state", false, "on a rollback, adopt a mount whose newest state is a later release's from the copy before it, losing what that release's last write recorded (revalidations a resume dropped, files opened); give it once, then remove it")
 	cfg.Recorder.flags(fs)
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
