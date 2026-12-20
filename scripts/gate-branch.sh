@@ -5,7 +5,7 @@
 # This script gates a branch or commit in a fresh worktree at its tip: the TLC ci runs of the models it touches,
 # scripts/gate-test.sh and seeds.sh over the packages it changes and every package that imports them (everything
 # with --full or --merge), the same go test of the packages with Linux-only tests in Docker (skipped
-# with RS_GATE_NO_LINUX=1), conform.sh when it touches a path in scripts/conform-paths, and lint.sh --full.
+# with RS_GATE_NO_LINUX=1), conform.sh when it touches a path in scripts/conform-paths, and lint.sh (lint.sh --full with --full).
 #   scripts/gate-branch.sh [--plan] [--full] [--merge] <branch-or-commit>
 # The change is the diff from the tip's merge base with main, or from its parent for a commit already
 # on main. --plan prints the steps and runs none. --merge fast-forwards the clean main checkout to the
@@ -18,11 +18,11 @@
 set -euo pipefail
 
 usage="usage: $0 [--plan] [--full] [--merge] <branch-or-commit>"
-plan= full= merge=
+plan= full= merge= lintfull=
 while [[ ${1:-} == --* ]]; do
 	case $1 in
 	--plan) plan=1 ;;
-	--full) full=1 ;;
+	--full) full=1 lintfull=1 ;;
 	--merge) merge=1 full=1 ;;
 	*) echo "$usage" >&2; exit 2 ;;
 	esac
@@ -122,7 +122,7 @@ docker run --rm --name rs-gate-$short-$$ --cpus 4 --memory 6g --security-opt sec
 scripts/gate-test.sh $(paste -s -d ' ' - <<<"$linux")")
 fi
 ! grep -qx conform=true <<<"$kind" || steps+=("conform|scripts/conform.sh")
-steps+=("lint|MODEL_GATE_BASE=$base scripts/lint.sh --full")
+steps+=("lint|MODEL_GATE_BASE=$base scripts/lint.sh${lintfull:+ --full}")
 
 if [ -n "$plan" ]; then
 	echo "gate $ref at $short, change since ${base:0:7}"

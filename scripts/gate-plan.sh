@@ -101,10 +101,15 @@ specs() {
 # configuration than its "\* module:" line, so neighbours with the same one share a list. In C's collation, as on the
 # runners, so a Mac computes the same keys.
 keys() {
-	local c cs sum files group='' last='' LC_ALL=C
+	local c cs files group='' last='' LC_ALL=C
 	cs=$(cd "$1/models" && ls -- */ci*.cfg */neg-*.cfg) || return
-	for c in $cs; do
-		group="${c%%/*} ${2:-$(grep '^\\\* module:' "$1/models/$c" || true)}"
+	# One awk reads the module lines and one perl hashes, as a grep, a cat and a sha256sum per configuration spent most
+	# of a plan in forks.
+	# shellcheck disable=SC2086 # A path in models/ has no space.
+	(cd "$1/models" && awk 'BEGIN { for (i = 1; i < ARGC; i++) { m = ""; while ((getline l <ARGV[i]) > 0) if (l ~ /^\\\* module:/) m = m " " l
+		close(ARGV[i]); print ARGV[i] "\t" m } }' $cs) |
+	while IFS=$'\t' read -r c m; do
+		group="${c%%/*} ${2:-$m}"
 		if [ "$group" != "$last" ]; then
 			if [ "${2:-}" = whole ]; then
 				files=$(cd "$1" && printf '%s\n' models/"${c%%/*}"/*.tla) || return
@@ -113,10 +118,10 @@ keys() {
 			fi
 			last=$group
 		fi
-		# shellcheck disable=SC2086 # A path in models/ has no space.
-		sum=$(cd "$1" && cat $files "models/$c" scripts/models.sh | sha256sum) || return
-		printf '%s\tmodels-ci-%s-%s\n' "$c" "${c/\//-}" "${sum%% *}"
-	done
+		printf '%s\t%s\n' "$c" "${files//$'\n'/ }"
+	done | (cd "$1" && perl -MDigest::SHA -ne 'chomp; my ($c, $f) = split /\t/; my $d = Digest::SHA->new(256);
+		for my $p (split(/ /, $f), "models/$c", "scripts/models.sh") { open(my $h, "<", $p) or die "gate-plan: $p: $!\n"; $d->addfile($h) }
+		(my $n = $c) =~ s{/}{-}; print "$c\tmodels-ci-$n-", $d->hexdigest, "\n"')
 }
 
 # reached: the packages with tests (their directories) that the change in CHANGED_FILE (one path a line) can reach,
@@ -495,15 +500,9 @@ echo "self-hosted: $mac rs-mac, $sys2 sys2; other runs' jobs: $(grep -cx hosted 
 
 # Not read from a process substitution, whose failure set -e ignores: an empty plan skips the models job.
 all=$(keys .)
-todo= skipped=0
-while IFS=$'\t' read -r c key; do
-	if grep -qxF "$key" <<<"$passed"; then
-		echo "skip $c: a pass is cached" >>"$summary"
-		skipped=$((skipped + 1))
-		continue
-	fi
-	todo+=$(printf '%s\t%s\t%s' "$c" "$key" "$(awk -v c="$c" '$1 == c { print $2 }' scripts/model-times.tsv)")$'\n'
-done <<<"$all"
+todo=$(awk -F'\t' -v OFS='\t' -v summary="$summary" 'FILENAME == ARGV[1] { p[$0]; next } FILENAME == ARGV[2] { secs[$1] = $2; next }
+	$2 in p { print "skip " $1 ": a pass is cached" >>summary; next } { print $1, $2, secs[$1] }' <(echo "$passed") scripts/model-times.tsv <(echo "$all"))
+skipped=$(($(grep -c . <<<"$all") - $(grep -c . <<<"$todo" || true)))
 echo "$(grep -c . <<<"$todo" || true) configurations to check, $skipped skipped" >>"$summary"
 seeds=${SEEDS:-[]}
 other=$(($(gatejobs) + $(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds")))

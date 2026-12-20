@@ -18,8 +18,14 @@ expect() {
 	done
 }
 
-expect 60bb08f "a docs-only commit" "lint" "MODEL_GATE_BASE=$(git rev-parse 60bb08f^) "
+expect 60bb08f "a docs-only commit" "lint" "MODEL_GATE_BASE=$(git rev-parse 60bb08f^) scripts/lint.sh$"
 expect 1c029ed "a voters-only model commit" "models-voters lint"
+# lint --full only under --full: --merge and a go.mod change widen the tests, not lint.
+for f in --full --merge; do
+	got=$(scripts/gate-branch.sh --plan $f 60bb08f | sed -n 's/^run  lint: MODEL_GATE_BASE=[0-9a-f]* //p')
+	want="scripts/lint.sh"; [ "$f" = --merge ] || want="scripts/lint.sh --full"
+	[ "$got" = "$want" ] || { echo "gate-branch-test: $f: lint runs \"$got\", want \"$want\"" >&2; exit 1; }
+done
 expect d5792d8 "a test of internal/meta" "go-test seeds linux-test lint" "go-test: .*/internal/meta( |$)" "seeds: .*TestTxnsMatchTheOracle" \
 	"linux-test: .* -e TEST_P=1 .* scripts/gate-test.sh [^ ]*/cmd/rock-solid [^ ]*/internal/driver/tcp$"
 expect 579776c "the voter model with internal/meta" "models-sessions models-voters go-test seeds linux-test lint" "go-test: .*/internal/meta( |$)"
@@ -95,7 +101,7 @@ done
 plan "Mac and sys2 up" "hosted rs-mac sys2"
 idle=$jobs
 # A tool failing inside keys fails the plan: a short or empty list of configurations would skip their checks.
-for t in ls sha256sum; do
+for t in ls perl; do
 	mkdir -p "$XDG_CACHE_HOME/no-$t"
 	printf '#!/bin/sh\nexit 1\n' >"$XDG_CACHE_HOME/no-$t/$t"
 	chmod +x "$XDG_CACHE_HOME/no-$t/$t"

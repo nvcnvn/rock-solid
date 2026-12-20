@@ -173,7 +173,7 @@ while read -r g; do
 	ids=$(awk -F'\t' -v g="$g" '$2 == g { print $1 }' "$t/run" | paste -s -d'|' -)
 	est=$(awk -F'\t' -v g="$g" '$2 == g { if ($3 == "?") u = 1; else s += $3 } END { print s (u ? "+" : "") }' "$t/run")
 	case $g in
-	lint) add lint "$est" "$HOME/.claude/bin/res run --cpu 2 --mem 4 --minutes 5 --name 'rock-solid pregate $branch: lint' -- scripts/lint.sh" "$ids" ;;
+	lint) add lint "$est" "$HOME/.claude/bin/res run --cpu 4 --mem 4 --minutes 5 --name 'rock-solid pregate $branch: lint' -- scripts/lint.sh" "$ids" ;;
 	test\ *) add "${g/ /-}" "$est" "BOXRUN_RUNNER='rs-ci rs-test lap box hosted' $H/boxrun.sh KEEP_GOING=1 scripts/gate-test.sh $(tr '|' '\n' <<<"$ids" | cut -d' ' -f2 | paste -s -d' ' -)" "$ids" ;;
 	seeds)
 		if ((est > ${SEEDS_BOX:-240} * 60)); then

@@ -98,7 +98,7 @@ func ledgerYield(f floorRow, rows []row, at time.Time) (float64, error) {
 // laneRequests is the most requests one lane's check makes, retries included, so that a lane with nothing to find
 // leaves the others their share of the 1,000 an hour a workflow's token has. A lane that produces needed at most 50
 // on 2026-12-17.
-const laneRequests = 80
+const laneRequests = 76
 
 // hub reads GitHub's REST API, with at most left requests when left is set.
 type hub struct {

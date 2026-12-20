@@ -1,10 +1,11 @@
 #!/bin/bash
 # Runs the model gate, the check that a commit making a fault or a path cost more states its trade-off (fault-cost.sh), the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), a refusal of private values in what the branch adds (private-check.sh), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, actionlint, known vulnerabilities and dependency licenses,
-# with the pinned tools built once per version under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
+# with the pinned tools built once per version and Go installation under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
 # plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts, the sweep's scripts, the daily tools (scripts/dev) and the SQLite helper, the ops test that reads the design, the operator pages' tests,
 # internal/ops's golden tests, the path costs of the models it touches (pathcost.sh), the schedules' floors (scripts/test-health.tsv) and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
-# since origin/main touches what they read; --full, which the gate runs, runs them all.
+# since MODEL_GATE_BASE (the merge base with origin/main by default) touches what they read, the script tests three at a time
+# (LINT_JOBS); --full, which lint-full.yml runs on main nightly, runs them all.
 #   scripts/lint.sh [--full]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -33,7 +34,10 @@ internals=$([ -z "$jqfiles" ] || git grep -nE '(^|[^A-Za-z0-9_$.])_[a-z][a-z0-9_
 norow=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NR == FNR { r[$1 " " $2]; next } NF == 3 && !(($1 " " $2) in r) { print "  " $1, $2 }' scripts/seed-times.tsv -)
 [ -z "$norow" ] || { printf 'seeded tests with no row in scripts/seed-times.tsv: add the seconds one process takes over its seeds on a hosted runner, about 4 times what scripts/seeds.sh <test> prints on a 4-cpu Linux box, 8 times on the Mac:\n%s\n' "$norow" >&2; exit 1; }
 
-base=$(git merge-base origin/main HEAD 2>/dev/null || true)
+base=${MODEL_GATE_BASE:-}
+if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+	base=$(git merge-base origin/main HEAD 2>/dev/null || true)
+fi
 changed=
 [ -z "$base" ] || changed=$(git diff --name-only --no-renames "$base"; git ls-files --others --exclude-standard)
 touches() {
@@ -46,11 +50,12 @@ touches() {
 	done
 	return 1
 }
-# script_test TEST GLOB...: runs scripts/TEST under --full, with no base, or when a changed path matches a GLOB.
+# script_test TEST GLOB...: queues scripts/TEST under --full, with no base, or when a changed path matches a GLOB.
+script_tests=()
 script_test() {
 	local t=$1
 	shift
-	if [ -n "$full" ] || [ -z "$base" ] || touches "$@"; then "scripts/$t"; fi
+	if [ -n "$full" ] || [ -z "$base" ] || touches "$@"; then script_tests+=("$t"); fi
 }
 script_test model-gate-test.sh 'scripts/model-gate*' scripts/model-rules.tsv
 script_test fault-cost-test.sh 'scripts/fault-cost*' docs/operator/reference/config.md
@@ -61,11 +66,33 @@ script_test dev/selftest.sh 'scripts/dev/*' scripts/mac-runners.sh
 script_test sqlite-test.sh 'scripts/sqlite*'
 script_test land-test.sh 'scripts/land*' '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
-script_test gate-branch-test.sh 'scripts/gate-branch*' 'scripts/gate-plan*' scripts/mac-runners.sh .github/workflows/gate.yml .github/workflows/try.yml '.github/workflows/conform*.yml'
+script_test gate-branch-test.sh 'scripts/gate-branch*' 'scripts/gate-plan*' scripts/mac-runners.sh scripts/models.sh scripts/gate-changes.sh .github/workflows/gate.yml .github/workflows/try.yml '.github/workflows/conform*.yml'
 script_test workflow-scripts-test.sh 'scripts/workflow-s*' scripts/gate-changes.sh scripts/gate-verdict.sh scripts/model-passes.sh scripts/try-part.sh scripts/models-nightly.sh scripts/gate-test.sh scripts/raft-tests.sh scripts/conform-part.sh scripts/conform-paths
 script_test conform-test.sh 'scripts/conform*'
 script_test sweep-test.sh 'scripts/sweep-*' scripts/retriage.sh scripts/test-health.sh 'tools/sweep/*'
 script_test seeds-full-due-test.sh 'scripts/seeds-full-due*' scripts/seeds.sh scripts/seeds-fresh.sh scripts/sweep-follow.sh scripts/sweep-part.sh .github/workflows/seeds-main.yml 'tools/sweep/*'
+# The queued tests, LINT_JOBS (3) at a time, each one's output shown whole after the last ends.
+if [ ${#script_tests[@]} -gt 0 ]; then
+	logs=$(mktemp -d)
+	echo "lint: ${#script_tests[@]} script tests, ${LINT_JOBS:-3} at a time: ${script_tests[*]}"
+	printf '%s\n' "${script_tests[@]}" | xargs -P "${LINT_JOBS:-3}" -I{} bash -c \
+		'l=$2/${1//\//_}; s=$SECONDS; rc=0; "scripts/$1" </dev/null >"$l.log" 2>&1 || rc=$?; echo "$rc $((SECONDS - s))" >"$l.rc"' _ {} "$logs"
+	failed=
+	for t in "${script_tests[@]}"; do
+		l=$logs/${t//\//_}
+		{ read -r rc secs <"$l.rc"; } 2>/dev/null || { rc="no status"; secs=?; }
+		if [ "$rc" = 0 ]; then
+			cat "$l.log"
+			echo "lint: ok scripts/$t, ${secs}s"
+		else
+			cat "$l.log" >&2
+			echo "lint: FAIL scripts/$t, exit $rc, ${secs}s" >&2
+			failed=1
+		fi
+	done
+	rm -rf "$logs"
+	[ -z "$failed" ] || exit 1
+fi
 # Each happy-path configuration has its row in scripts/path-cost.tsv, and a model the change touches costs what its rows say.
 diff <(ls models/*/pathcost-*.cfg | sed 's|^models/||; s|\.cfg$||' | LC_ALL=C sort) <(grep -v -e '^#' -e '^path' scripts/path-cost.tsv | cut -f1 | LC_ALL=C sort) >&2 ||
 	{ echo "scripts/path-cost.tsv's rows are not the models' pathcost-*.cfg: scripts/pathcost.sh --check --update <model>" >&2; exit 1; }
@@ -147,7 +174,9 @@ trap 'rm -rf "$tmp"' EXIT
 go build -o "$tmp/sansio" ./tools/sansio
 go vet -vettool="$tmp/sansio" ./...
 
-tools=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tools/$GOTOOLCHAIN
+# Keyed by the Go in use, not only its version: go-licenses built under one GOROOT reports every standard package of
+# another as having no module info, and two runners of one user each have their own.
+tools=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tools/$(go env GOVERSION)-$(go env GOROOT | cksum | cut -d' ' -f1)
 mkdir -p "$tools"
 # tool PKG@VERSION: prints its binary's path, installing it on first use; the rename keeps a concurrent lint from
 # running a half-written binary.
@@ -181,3 +210,4 @@ case $status in
 	echo "skipping the vulnerability check outside CI" >&2 ;;
 esac
 "$go_licenses" check ./... --allowed_licenses="$ALLOWED_LICENSES"
+echo "lint: every check passed${full:+, every test with it}"

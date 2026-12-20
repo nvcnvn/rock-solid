@@ -1,7 +1,7 @@
 # The gate: every check a change must pass before it reaches main. The final job, gate, passes only
 # when every other job passed or was skipped; push a change as gate/<name> and watch it:
 #   git push origin HEAD:gate/<name> && gh run watch
-# scripts/gate-branch.sh runs the same checks offline. Nightly runs are in models.yml and conform.yml.
+# scripts/gate-branch.sh runs the same checks offline. Nightly runs are in models.yml, conform.yml and lint-full.yml.
 name: gate
 
 on:
@@ -52,7 +52,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - run: scripts/lint.sh --full
+      - run: scripts/lint.sh
         env:
           MODEL_GATE_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
       - if: failure()
