@@ -234,7 +234,7 @@ func (p *storageNode) Run() error {
 	p.loops[0].l.Run()
 	wg.Wait()
 	p.jobs.Wait()
-	close(stop)
+	stop()
 	p.close()
 	return p.nm.nl.Err
 }

@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -77,16 +78,52 @@ func TestRecorderLinesParse(t *testing.T) {
 }
 
 // A loop 0 that runs nothing for 4 s, as in a stopped process or a stuck pass, leaves a clock line
-// counting the stall, which debug replay reads as a stall of about that length.
+// counting the stall, which debug replay reads as a stall of about that length, even when the
+// recorder itself is held up for the whole stall, as a slow disk's sync holds it: here its first
+// facts write waits on the facts lock.
 func TestRecorderRecordsAStall(t *testing.T) {
+	p, read, unlock := heldRecorder(t)
+	stalled := make(chan struct{})
+	p.loops[0].mail.post(func(*core.Context) { time.Sleep(4 * time.Second); close(stalled) })
+	<-stalled
+	unlock()
+	var sc trace.Scenario
+	if _, ok := moving(func() (string, bool) {
+		sc = trace.Scenario{}
+		err := sc.Add(2, read())
+		return fmt.Sprint(sc.Faults), err == nil && slices.ContainsFunc(sc.Faults, func(f trace.Fault) bool {
+			return f.Kind == trace.FaultResume && f.Dur >= 2_500_000 && f.Dur <= 4_500_000
+		})
+	}); !ok {
+		t.Fatalf("no stall of about 4 s in %+v:\n%s", sc.Faults, read())
+	}
+}
+
+// heldRecorder runs a node whose recorder has written its first clock line and is then held in its
+// first facts write until unlock, and returns the node and what reads the recorder's trace files.
+func heldRecorder(t *testing.T) (p *storageNode, read func() []byte, unlock func()) {
 	dir := testDir(t)
 	c := runCtl(t, dir)
-	a := filepath.Join(dir, "stall-dev-a")
+	a := filepath.Join(dir, "held-dev-a")
 	device(t, a, false)
 	rec := filepath.Join(t.TempDir(), "recorder")
-	p := runNode(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
-		Class: "ssd", Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
-	read := func() []byte {
+	p, err := newNode(nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a},
+		Class: "ssd", Admin: "127.0.0.1:0", Recorder: recorderConfig{Dir: rec, Records: 1 << 12, Keep: time.Hour, Bytes: 1 << 30}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.facts.mu.Lock()
+	unlock = sync.OnceFunc(p.facts.mu.Unlock)
+	done := make(chan error, 1)
+	go func() { done <- p.Run() }()
+	t.Cleanup(func() {
+		unlock()
+		p.Stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	read = func() []byte {
 		var text []byte
 		fs, _ := filepath.Glob(filepath.Join(rec, "*"+traceSuffix))
 		for _, f := range fs {
@@ -98,16 +135,43 @@ func TestRecorderRecordsAStall(t *testing.T) {
 	if !within(30*time.Second, func() bool { return bytes.Contains(read(), []byte(" Clock boot=")) }) {
 		t.Fatal("the recorder never wrote a clock line")
 	}
-	p.loops[0].mail.post(func(*core.Context) { time.Sleep(4 * time.Second) })
-	var sc trace.Scenario
-	if _, ok := moving(func() (string, bool) {
-		sc = trace.Scenario{}
-		err := sc.Add(2, read())
-		return fmt.Sprint(sc.Faults), err == nil && slices.ContainsFunc(sc.Faults, func(f trace.Fault) bool {
-			return f.Kind == trace.FaultResume && f.Dur >= 2_500_000 && f.Dur <= 4_500_000
-		})
-	}); !ok {
-		t.Fatalf("no stall of about 4 s in %+v:\n%s", sc.Faults, read())
+	return p, read, unlock
+}
+
+// The heartbeat times a stall of loop 0 shorter than its tick and one spanning several to within a
+// tick, and keeps at most one call of its own queued on a stuck loop 0.
+func TestRecorderHeartbeatTimesStalls(t *testing.T) {
+	p, _, _ := heldRecorder(t)
+	m := &p.loops[0].mail
+	measure := func(d time.Duration, during func()) time.Duration {
+		time.Sleep(300 * time.Millisecond)
+		p.facts.waited0.Store(0)
+		stalled := make(chan struct{})
+		m.post(func(*core.Context) { time.Sleep(d); close(stalled) })
+		if during != nil {
+			during()
+		}
+		<-stalled
+		time.Sleep(300 * time.Millisecond)
+		return time.Duration(p.facts.waited0.Load())
+	}
+	if got := measure(50*time.Millisecond, nil); got > 150*time.Millisecond {
+		t.Errorf("a 50 ms stall timed as %v", got)
+	}
+	if got := measure(350*time.Millisecond, nil); got < 200*time.Millisecond || got > 500*time.Millisecond {
+		t.Errorf("a 350 ms stall timed as %v", got)
+	}
+	queued := 0
+	if got := measure(2*time.Second, func() {
+		time.Sleep(1500 * time.Millisecond)
+		m.mu.Lock()
+		queued = len(m.fs)
+		m.mu.Unlock()
+	}); got < 1800*time.Millisecond || got > 2300*time.Millisecond {
+		t.Errorf("a 2 s stall timed as %v", got)
+	}
+	if queued > 1 {
+		t.Errorf("%d calls queued on a loop 0 stuck for 1.5 s, want at most the heartbeat's one", queued)
 	}
 }
 

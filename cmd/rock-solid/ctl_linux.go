@@ -235,7 +235,7 @@ func (p *ctl) Run() error {
 	p.facts.serve()
 	stop := p.facts.startRecorder(p.cfg.Recorder)
 	p.l.Run()
-	close(stop)
+	stop()
 	p.close()
 	p.mu.Lock()
 	defer p.mu.Unlock()

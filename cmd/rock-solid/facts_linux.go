@@ -98,8 +98,8 @@ type facts struct {
 	parts []ops.Facts
 	// late[i] is set while loop i holds a call it has not run.
 	late []atomic.Bool
-	// waited0 is the longest, in ns, loop 0 held a call before running it since the recorder last
-	// read it.
+	// waited0 is the longest, in ns, loop 0 held the recorder's heartbeat's call before running it
+	// since the recorder last read it.
 	waited0 atomic.Int64
 	// paused is the recorder's heartbeat's longest pause, in ns, since the recorder last read it.
 	paused atomic.Int64
@@ -262,13 +262,12 @@ func (s *facts) buildOnce(k factsKey, start core.Tick, build func() ([]byte, err
 	return build()
 }
 
-// gather has each loop without a late call run f(i, ctx) at its next event, waits for them, and
-// returns the loops that did not answer in time.
-func (s *facts) gather(f func(i int, ctx *core.Context)) []uint32 {
+// gather has each loop without a late call run f(i, ctx) at its next event, waits for them until
+// gone closes or the wait ends, and returns the loops that did not answer.
+func (s *facts) gather(gone <-chan struct{}, f func(i int, ctx *core.Context)) []uint32 {
 	done := make(chan int, len(s.mails))
 	answered := make([]bool, len(s.mails))
 	posted := 0
-	at := time.Now()
 	for i, m := range s.mails {
 		if s.late[i].Load() {
 			continue
@@ -276,9 +275,6 @@ func (s *facts) gather(f func(i int, ctx *core.Context)) []uint32 {
 		s.late[i].Store(true)
 		posted++
 		m.post(func(ctx *core.Context) {
-			if i == 0 {
-				raise(&s.waited0, int64(time.Since(at)))
-			}
 			f(i, ctx)
 			s.late[i].Store(false)
 			done <- i
@@ -293,6 +289,8 @@ wait:
 			answered[i] = true
 		case <-timeout.C:
 			break wait
+		case <-gone:
+			break wait
 		}
 	}
 	var late []uint32
@@ -306,7 +304,7 @@ wait:
 
 func (s *facts) facts() ([]byte, error) {
 	built := boottime()
-	late := s.gather(func(i int, ctx *core.Context) {
+	late := s.gather(nil, func(i int, ctx *core.Context) {
 		s.parts[i].Reset()
 		s.fill(i, ctx, &s.parts[i])
 	})
@@ -352,7 +350,7 @@ func (s *facts) pgFacts(pool, pg uint32) ([]byte, error) {
 	for i := range ps {
 		ps[i] = ops.PGFacts{Pool: pool, PG: pg}
 	}
-	late := s.gather(func(i int, ctx *core.Context) { known[i] = s.pg(i, ctx, &ps[i]) })
+	late := s.gather(nil, func(i int, ctx *core.Context) { known[i] = s.pg(i, ctx, &ps[i]) })
 	p := ops.PGFacts{Schema: ops.PGFactsV1, Node: s.node, Pool: pool, PG: pg, Unanswered: late}
 	held := false
 	for i := range ps {

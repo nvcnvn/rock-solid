@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -82,23 +84,30 @@ func (c recorderConfig) writer() *recWriter {
 // beatPeriod is how often the recorder's heartbeat ticks.
 const beatPeriod = 100 * time.Millisecond
 
-// startRecorder starts the recorder's writer and heartbeat if c names a directory; closing the
-// channel returned stops them.
-func (s *facts) startRecorder(c recorderConfig) chan struct{} {
+// startRecorder starts the recorder's writer and heartbeat if c names a directory; the function
+// returned stops them and waits for both to end, so neither posts a loop after it returns.
+func (s *facts) startRecorder(c recorderConfig) func() {
 	stop := make(chan struct{})
+	var wg sync.WaitGroup
 	if c.Dir != "" {
-		go s.beat(stop)
-		go s.record(c.writer(), stop)
+		wg.Go(func() { s.beat(stop) })
+		wg.Go(func() { s.record(c.writer(), stop) })
 	}
-	return stop
+	return func() {
+		close(stop)
+		wg.Wait()
+	}
 }
 
-// beat keeps in s.paused the longest time between its ticks past beatPeriod until stop closes. It
-// waits on nothing else, so only a process standing still lengthens it.
+// beat keeps in s.paused the longest time between its ticks past beatPeriod, and in s.waited0 the
+// longest loop 0 held the call it posts at a tick while none is pending, until stop closes. It
+// waits on nothing else, so only a process standing still lengthens the first, and a stall of loop
+// 0 is timed even while the recorder is held up, as a slow disk's sync holds it.
 func (s *facts) beat(stop <-chan struct{}) {
 	t := time.NewTicker(beatPeriod)
 	defer t.Stop()
 	last := time.Now()
+	var pending atomic.Bool
 	for {
 		select {
 		case <-stop:
@@ -108,6 +117,12 @@ func (s *facts) beat(stop <-chan struct{}) {
 		now := time.Now()
 		raise(&s.paused, int64(now.Sub(last)-beatPeriod))
 		last = now
+		if pending.CompareAndSwap(false, true) {
+			s.mails[0].post(func(*core.Context) {
+				raise(&s.waited0, int64(time.Since(now)))
+				pending.Store(false)
+			})
+		}
 	}
 }
 
@@ -116,7 +131,7 @@ func (s *facts) beat(stop <-chan struct{}) {
 // the facts, read each minute, at the head of each file and whenever their steady state changed,
 // and at once whenever the node's session or its hold of the lease changes.
 // A stall is the longer of the heartbeat's longest pause, which a stopped process makes, and the
-// longest loop 0 held a call, which a stuck pass does.
+// longest loop 0 held the heartbeat's call, which a stuck pass does.
 // Nothing is written until a clock line has been read.
 func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 	defer rec.close()
@@ -137,7 +152,7 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 		var boot, raw core.Tick
 		var wall time.Time
 		var cur uint64
-		late := s.gather(func(i int, ctx *core.Context) {
+		late := s.gather(stop, func(i int, ctx *core.Context) {
 			s.rings[i].drain(ctx, uint16(i))
 			if i == 0 {
 				boot, raw, wall = ctx.Now, ctx.Raw, time.Now()
@@ -202,7 +217,7 @@ func (s *facts) record(rec *recWriter, stop <-chan struct{}) {
 // that did not answer in time are in the X-Unanswered-Loops header.
 func (s *facts) serveRings(w http.ResponseWriter) {
 	dumps := make([][]byte, len(s.rings))
-	late := s.gather(func(i int, _ *core.Context) { dumps[i] = s.rings[i].ring.Dump(nil) })
+	late := s.gather(nil, func(i int, _ *core.Context) { dumps[i] = s.rings[i].ring.Dump(nil) })
 	var ls []string
 	for _, i := range late {
 		ls = append(ls, strconv.Itoa(int(i)))
