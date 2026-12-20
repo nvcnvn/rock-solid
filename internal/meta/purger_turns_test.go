@@ -420,3 +420,144 @@ func TestAnEntryStartingInItsHolePunchesTheChunkPastItWhole(t *testing.T) {
 		t.Fatalf("punched (chunk, offset) %v, want %v", got, want)
 	}
 }
+
+// slotsOwner is newOwner with keys in slots more slots past the file's, and a purger that has
+// gone halfway through a pass over them; call runs the purger once, answering its punches and
+// Txns, and gone reports that the purge entry at key is removed.
+func slotsOwner(t *testing.T, slots uint64) (o *owner, call func(), gone func([]byte) bool) {
+	o = newOwner(t, regPlants{})
+	o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}, Nodes: []uint32{3}})
+	var ops []Op
+	for s := uint64(1); s <= slots; s++ {
+		ops = append(ops, Put(mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: s<<SeqBits | 1, Tag: InodeAttr}), []byte{1}))
+	}
+	o.c.txn(o.l, Txn{Ops: ops}, 3)
+	o.c.settle()
+	var ps []PurgePunch
+	call = func() {
+		o.c.call(o.l, func(ctx *core.Context, out *Output) {
+			for _, p := range ps {
+				o.sv.Punched(p.Token, true)
+			}
+			o.sent, ps = o.sv.Purge(ctx, o.c.n[o.l].s, out, o.sent[:0], nil)
+		})
+		o.c.settle()
+		for _, pt := range slices.Clone(o.sv.pending) {
+			if a, ok := o.c.n[o.l].answers[pt.token]; ok {
+				ctx := o.c.ctx(o.l)
+				o.sv.Reply(&ctx, []Answer{a}, nil)
+			}
+		}
+	}
+	for range slots / purgeSeeks / 2 {
+		call()
+	}
+	gone = func(key []byte) bool {
+		var sc ScanResult
+		return o.c.n[o.l].s.Scan(key, after(key), 1, &sc) == nil && len(sc.KVs) == 0
+	}
+	return o, call, gone
+}
+
+// A client's purge entry is removed within a few purger calls of its Txn however many slots, so
+// directories, its group holds, and whatever long entry its slot holds before it: an extension
+// waits for it (#213: generic/075 took 323 s after 3,189 directories, 7 s alone).
+func TestAnEntryIsPurgedWithinAFewCallsOfItsTxnWhateverTheSlotCount(t *testing.T) {
+	const slots = 4096
+	o, call, gone := slotsOwner(t, slots)
+	key := func(ino uint64) []byte {
+		return mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: slots / 4 << SeqBits, Tag: SlotPurge, ID: slots/4<<SeqBits | ino})
+	}
+	o.fs.Txn = Txn{Ops: []Op{Put(key(3), AppendPurge(nil, Purge{Start: 0, End: 1 << 22})), Put(key(4), AppendPurge(nil, Purge{Start: 0, End: 1}))}}
+	o.propose()
+	for range 3 {
+		if call(); gone(key(4)) {
+			return
+		}
+	}
+	t.Fatalf("with %d slots, the entry is pending 3 purger calls after its Txn", slots)
+}
+
+// A truncate of an open file is purged within a few purger calls of its mount's drain answer
+// however many slots its group holds.
+func TestADrainedEntryIsPurgedWithinAFewCallsOfItsDrainWhateverTheSlotCount(t *testing.T) {
+	const slots = 4096
+	o, call, gone := slotsOwner(t, slots)
+	o.reg(RegOpen, 1)
+	a, b := regAttr, regAttr
+	b.Size, b.AllocEnd = 3, 0
+	if err := o.fs.SetAttr(regFile, &a, &b, nil); err != nil {
+		t.Fatal(err)
+	}
+	o.propose()
+	key := mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: regFile >> SeqBits << SeqBits, Tag: SlotPurge, ID: regFile})
+	call()
+	if gone(key) {
+		t.Fatal("the truncate of an open file was purged before its drain")
+	}
+	o.reg(RegDrained, 1)
+	for range 3 {
+		if call(); gone(key) {
+			return
+		}
+	}
+	t.Fatalf("with %d slots, the truncate is pending 3 purger calls after its drain", slots)
+}
+
+// A long entry, and an entry whose wake was lost (a new leader, past the 64 remembered slots),
+// still get their turns while clients keep putting short entries in other slots, one Txn per
+// purger call: the pass must not wait for the woken slots to run dry.
+func TestThePassIsNotStarvedByASteadyStreamOfWakes(t *testing.T) {
+	const slots = 128
+	o, call, gone := slotsOwner(t, slots)
+	key := func(slot, ino uint64) []byte {
+		return mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: slot << SeqBits, Tag: SlotPurge, ID: slot<<SeqBits | ino})
+	}
+	long, lost := key(100, 3), key(110, 3)
+	long0 := AppendPurge(nil, Purge{Start: 0, End: 1 << 22})
+	o.fs.Txn = Txn{Ops: []Op{Put(long, long0)}}
+	o.propose()
+	o.c.txn(o.l, Txn{Ops: []Op{Put(lost, AppendPurge(nil, Purge{Start: 0, End: 1}))}}, 99)
+	o.c.settle()
+	moved := func() bool {
+		var sc ScanResult
+		if o.c.n[o.l].s.Scan(long, after(long), 1, &sc) != nil {
+			t.Fatal("scan")
+		}
+		return len(sc.KVs) == 0 || string(sc.KVs[0].Value) != string(long0)
+	}
+	for i := range uint64(400) {
+		o.fs.Txn = Txn{Ops: []Op{Put(key(10+10*(i%2), 3+i), AppendPurge(nil, Purge{Start: 0, End: 1}))}}
+		o.propose()
+		call()
+	}
+	if !moved() {
+		t.Errorf("the long entry got no turn in 400 purger calls while other slots were woken each call")
+	}
+	if !gone(lost) {
+		t.Errorf("the entry whose wake was lost is pending 400 purger calls later while other slots were woken each call")
+	}
+}
+
+// A woken entry behind a long one in its slot, with a short entry ahead of the long one, is
+// removed within a few calls: the hinted run that stops at the long entry must not drop the
+// slot's wake (TEST_DIR holds every file: a short entry, a long one, then fsx's truncate).
+func TestAWokenEntryBehindALongOneIsPurgedWithinAFewCalls(t *testing.T) {
+	const slots = 4096
+	o, call, gone := slotsOwner(t, slots)
+	key := func(ino uint64) []byte {
+		return mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: slots / 4 << SeqBits, Tag: SlotPurge, ID: slots/4<<SeqBits | ino})
+	}
+	o.c.txn(o.l, Txn{Ops: []Op{Put(key(4), AppendPurge(nil, Purge{Start: 0, End: 1 << 22}))}}, 99)
+	o.c.settle()
+	o.fs.Txn = Txn{Ops: []Op{Put(key(3), AppendPurge(nil, Purge{Start: 0, End: 1}))}}
+	o.propose()
+	o.fs.Txn = Txn{Ops: []Op{Put(key(5), AppendPurge(nil, Purge{Start: 0, End: 1}))}}
+	o.propose()
+	for range 6 {
+		if call(); gone(key(3)) && gone(key(5)) {
+			return
+		}
+	}
+	t.Fatalf("with %d slots, entries 3 gone %v, 5 gone %v, 6 purger calls after their Txns", slots, gone(key(3)), gone(key(5)))
+}

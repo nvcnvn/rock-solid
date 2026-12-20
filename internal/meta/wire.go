@@ -710,14 +710,15 @@ type readPlants struct {
 // ServerHeld is a new Server's Held.
 const ServerHeld = 1024
 
-// wait is a Txn proposed: its group, the loop and token it came under, and the inode it makes an
-// orphan, if any.
+// wait is a Txn proposed: its group, the loop and token it came under, the inode it makes an
+// orphan, if any, and the first it puts a purge entry of, if any.
 type wait struct {
 	group    uint64
 	peer     core.NodeID
 	token    uint64
 	orphan   inodeAt
 	orphaned bool
+	purge    inodeAt
 	purges   bool
 }
 
@@ -801,7 +802,12 @@ func (sv *Server) ServeRead(ctx *core.Context, ev *core.Event, s *Shard, acts []
 		}
 		if err == nil && sv.rd.Reg == RegDrained {
 			sv.ra.KVs = sv.reg.pending(s, &sv.rd, sv.ra.KVs)
-			sv.wake(group)
+			var k Key
+			if DecodeKey(sv.rd.Start, &k) == nil {
+				sv.hint(inodeAt{group, k.Volume, k.Inode})
+			} else {
+				sv.wake(group)
+			}
 		}
 	}
 	if ok {
@@ -856,7 +862,7 @@ func (sv *Server) Reply(ctx *core.Context, answers []Answer, acts []core.Action)
 			sv.reg.look(w.orphan)
 		}
 		if w.purges && answers[i].Err == nil && answers[i].Result.FailedCheck < 0 {
-			sv.wake(w.group)
+			sv.hint(w.purge)
 		}
 		sv.a = answers[i]
 		sv.a.Token = w.token
@@ -868,8 +874,8 @@ func (sv *Server) Reply(ctx *core.Context, answers []Answer, acts []core.Action)
 // wait is the wait of sv.t, sent to group under token from peer.
 func (sv *Server) wait(group uint64, peer core.NodeID, token uint64) wait {
 	at, ok := puts(group, &sv.t, SlotOrphan)
-	_, purges := puts(group, &sv.t, SlotPurge)
-	return wait{group, peer, token, at, ok, purges}
+	purge, purges := puts(group, &sv.t, SlotPurge)
+	return wait{group, peer, token, at, ok, purge, purges}
 }
 
 // release forgets the Txn proposed under token, if it waits, and returns its wait.

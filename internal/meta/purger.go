@@ -51,7 +51,9 @@ type PurgePunch struct {
 // rather than wait; refused, that a punch of its last run failed, whose wait no wake cuts short;
 // from, where the next scan of the cursor's slot starts, past the long entry that just had its turn;
 // wrote, the entry its last record of progress wrote, and others, that a wake came or a run of other
-// entries started since.
+// entries started since; hints, the slots a wake named, which a scan reads before the pass, hinted,
+// that the last scan's run came from them, so the next goes on with the pass, and hkey the keys a
+// hint's read spans.
 type purger struct {
 	group, term uint64
 	run         []runEntry
@@ -71,7 +73,20 @@ type purger struct {
 	from        []byte
 	wrote       runEntry
 	others      bool
+	hints       []purgeHint
+	hinted      bool
+	hkey        []byte
 }
+
+// purgeHint is a slot of volume whose purge list a Txn just put an entry in, or whose file's drain
+// a mount just answered.
+type purgeHint struct {
+	volume uint32
+	slot   uint64
+}
+
+// purgeHints bounds the slots a purger remembers to read first; a wake past it waits for the pass.
+const purgeHints = 64
 
 // runEntry is a purge entry of a run: its key and the entry as the purger last read or wrote it.
 type runEntry struct {
@@ -223,6 +238,18 @@ func (sv *Server) wake(group uint64) {
 	}
 }
 
+// hint is wake for at's group, which has the purger read at's slot first: finding it on a pass
+// over the slots takes one seek per slot of the group with any key, which is one per directory.
+func (sv *Server) hint(at inodeAt) {
+	h := purgeHint{at.volume, at.inode >> SeqBits << SeqBits}
+	for i := range sv.purgers {
+		if p := &sv.purgers[i]; p.group == at.group && len(p.hints) < purgeHints && !slices.Contains(p.hints, h) {
+			p.hints = append(p.hints, h)
+		}
+	}
+	sv.wake(at.group)
+}
+
 // Punched takes the answer to the purger punch sent under token: one not answered OK abandons the
 // run it is of, which the purger reads again after PurgeIdle.
 func (sv *Server) Punched(token uint64, ok bool) {
@@ -334,8 +361,10 @@ func (sv *Server) PurgerState(ctx *core.Context, group uint64) (running bool, pe
 	return true, 0, 0
 }
 
-// scanPurges reads into p's run the first entries of the next slot of s's group, from p's cursor,
-// whose purge list has any, and reports whether it found one; the end of a pass over the slots
+// scanPurges reads into p's run the first entries of a slot a wake named (scanHints), unless the
+// last run came from one, or else of the next slot of s's group, from p's cursor, whose purge list
+// has any, and reports whether it found one: turns alternate, so a stream of wakes never starves the
+// pass, which is what gives every entry its turn; the end of a pass over the slots
 // waits PurgeIdle, unless the purger was woken since. A slot whose list has more stays the cursor's while it gives a run. An entry
 // that does not decode is counted in BadPurges and kept, as is one whose file's drain has not
 // ended: it ends the run before it, and a run starts after the ones that begin the list. A long
@@ -348,6 +377,13 @@ func (sv *Server) PurgerState(ctx *core.Context, group uint64) (running bool, pe
 // with no record in s is passed over whole and counted in BadPurges, since its entries name no pool.
 func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 	p.at, p.step, p.refused, p.pending = 0, 0, false, 0
+	if !p.hinted {
+		if run, err := sv.scanHints(s, p); run || err {
+			p.hinted = run
+			return run
+		}
+	}
+	p.hinted = false
 	end := []byte{SpaceFS + 1}
 	for range purgeSeeks {
 		if len(p.cursor) == 0 {
@@ -390,29 +426,7 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 		if s.Scan(start, hi, PurgeRun, &sv.scan) != nil {
 			return false
 		}
-		for _, kv := range sv.scan.KVs {
-			e, err := DecodePurge(kv.Value)
-			if err != nil || len(kv.Key) != len(lo)+8 {
-				sv.BadPurges++
-				if len(p.run) > 0 {
-					break
-				}
-				continue
-			}
-			p.pending++
-			wrote := e == p.wrote.read && bytes.Equal(kv.Key, p.wrote.key)
-			if at := (inodeAt{s.group, k.volume, binary.BigEndian.Uint64(kv.Key[len(lo):])}); !wrote && !sv.reg.drained(s, at, e) && !sv.pplant.noDrain {
-				if len(p.run) > 0 {
-					break
-				}
-				continue
-			}
-			if len(p.run) > 0 && e.Count() > sv.every {
-				p.woken = true
-				break
-			}
-			p.run = append(p.run, runEntry{key: slices.Clone(kv.Key), read: e})
-		}
+		sv.takeRun(s, p, k.volume, len(lo), false)
 		switch next := slot + 1<<SeqBits; {
 		case sv.scan.More && len(p.run) > 0:
 			p.cursor = appendFSHead(p.cursor[:0], k.volume, slot)
@@ -429,6 +443,62 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 		}
 	}
 	return false
+}
+
+// scanHints reads into p's run the first entries of the slots a wake named that it may run, a long
+// entry's aside, as a pass over the slots gives that its turns, and reports whether it found one,
+// or that a read failed. A slot that gave a run is named again, as more of its list may wait behind
+// the entry the run stopped at; one that gives none is forgotten.
+func (sv *Server) scanHints(s *Shard, p *purger) (run, failed bool) {
+	for len(p.hints) > 0 {
+		h := p.hints[0]
+		p.hints = slices.Delete(p.hints, 0, 1)
+		if p.pool = sv.poolOf(s, h.volume); p.pool == 0 {
+			continue
+		}
+		p.hkey = appendSlotTag(appendSlotTag(p.hkey[:0], h.volume, h.slot, SlotPurge), h.volume, h.slot, SlotPurge+1)
+		lo, hi := p.hkey[:len(p.hkey)/2], p.hkey[len(p.hkey)/2:]
+		if s.Scan(lo, hi, PurgeRun, &sv.scan) != nil {
+			return false, true
+		}
+		if sv.takeRun(s, p, h.volume, len(lo), true); len(p.run) > 0 {
+			p.hints = append(p.hints, h)
+			return true, false
+		}
+	}
+	return false, false
+}
+
+// takeRun appends to p's run the entries of sv.scan, a read of one slot's purge list in volume
+// whose keys are head bytes and an inode long, from the first it may run to the one before the
+// first it may not; hinted leaves out a long entry, and BadPurges, which the pass counts.
+func (sv *Server) takeRun(s *Shard, p *purger, volume uint32, head int, hinted bool) {
+	for _, kv := range sv.scan.KVs {
+		e, err := DecodePurge(kv.Value)
+		if err != nil || len(kv.Key) != head+8 {
+			if !hinted {
+				sv.BadPurges++
+			}
+			if len(p.run) > 0 {
+				break
+			}
+			continue
+		}
+		p.pending++
+		wrote := e == p.wrote.read && bytes.Equal(kv.Key, p.wrote.key)
+		long := e.Count() > sv.every
+		if at := (inodeAt{s.group, volume, binary.BigEndian.Uint64(kv.Key[head:])}); hinted && long || !wrote && !sv.reg.drained(s, at, e) && !sv.pplant.noDrain {
+			if len(p.run) > 0 {
+				break
+			}
+			continue
+		}
+		if len(p.run) > 0 && long {
+			p.woken = true
+			break
+		}
+		p.run = append(p.run, runEntry{key: slices.Clone(kv.Key), read: e})
+	}
 }
 
 // poolOf is the pool of volume's record in s, 0 if s holds none.
