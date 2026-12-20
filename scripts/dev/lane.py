@@ -15,7 +15,7 @@
   lane.py batch NAME LANE:COMMIT... [--force] [--dry] [--on main|GATE]
                                 one gate for several reviewed lanes: each lane's own commits, cherry-picked onto the base ship would pick, on a
                                 branch and worktree NAME, shipped as ship does; the lanes turn gate (and landed) with it. Refused: a lane not at
-                                its reviewed COMMIT, a protocol lane (models/ or the model gate's files), two lanes that touch one package unless
+                                its reviewed COMMIT, a protocol lane (one that changes models/), two lanes that touch one package unless
                                 --force. --dry: the checks and the commits, and nothing made; --on as ship's
   lane.py batch-drop NAME LANE [--force]
                                 after NAME's gate failed: which lanes touch the packages that failed; LANE goes back to fixing and NAME-2, the
@@ -469,11 +469,8 @@ def ship(name, reviewed, on):
 # ---------------------------------------------------------------- batches
 
 def gated_alone(files):
-    """gated_alone returns the files that make a change a protocol lane's: models/, or what the model gate calls a protocol file."""
-    with open(f"{DEV}/../model-gate.sh") as f:
-        text = f.read()
-    protocol, exclude = (re.search(rf"^{k}='(.*)'$", text, re.M)[1] for k in ("protocol", "exclude"))
-    return sorted(f for f in files if f.startswith("models/") or re.search(protocol, f) and not re.search(exclude, f))
+    """gated_alone returns the files that make a change a protocol lane's: its specs under models/."""
+    return sorted(f for f in files if f.startswith("models/"))
 
 
 def picks(tips, base):

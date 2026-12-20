@@ -447,7 +447,7 @@ notbatched() {
 }
 notbatched "a tip that was not reviewed" 'ba at .* is not what was reviewed' bx "ba:$(tip ba^)" "bb:$(tip bb)"
 notbatched "a protocol lane, by its model" 'bp changes models/p/p.tla: a protocol lane gates alone' bx "bb:$(tip bb)" "bp:$(tip bp)"
-notbatched "a protocol lane, by its code" 'bm changes internal/meta/m.go' bx "bb:$(tip bb)" "bm:$(tip bm)"
+lane batch bx "bb:$(tip bb)" "bm:$(tip bm)" --dry || bad "a lane in protocol code that changes no spec (its Model: none line) batches"
 notbatched "two lanes in one package" 'a failure in a package' bx "ba:$(tip ba)" "bc:$(tip bc)"; has "they are named" 'OVERLAP: ba and bc both touch internal/ba$'
 lane batch bx "ba:$(tip ba)" "bc:$(tip bc)" --force --dry || bad "--force and --dry"; has "the plan" '^  bc: [0-9a-f]+ internal/ba/c.go: one$'
 ! r rev-parse -q --verify refs/heads/bx >/dev/null || bad "--dry made a branch"

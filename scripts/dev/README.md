@@ -45,9 +45,9 @@ commits of another lane that has not shipped. It rebases onto the gate in flight
 
 `batch` puts lanes that each passed review, their package tests and lint through one gate: a gate run costs about an hour of runners
 whatever it carries, and a failure names its package, so lanes in different packages share one with little risk. It takes each lane
-under the checks `ship` makes, refuses a protocol lane (one that changes `models/` or a file the model gate calls a protocol file: it
-gates alone) and two lanes that touch one package (`--force` takes them), cherry-picks each lane's own commits onto the base `ship`
-would pick, on a branch and worktree named after the batch, and ships that (`ship` picks the base again under its lock, and rebases
+under the checks `ship` makes, refuses a protocol lane (one that changes `models/`, whose model jobs gate alone; a lane in
+protocol code with a `Model: none` line starts no model job and batches) and two lanes that touch one package (`--force` takes
+them), cherry-picks each lane's own commits onto the base `ship` would pick, on a branch and worktree named after the batch, and ships that (`ship` picks the base again under its lock, and rebases
 onto a gate pushed meanwhile). Its members turn `gate` with it and `landed` when the watchdog sees it land. After a failed batch,
 `batch-drop` reads the jobs with a failed step (gate.yml's fail-fast cancels the job that failed, so its conclusion says nothing), takes
 the packages their `FAIL` lines name, less a seed that fails at main's tip too, and says which lanes touch them. It sends the lane named
