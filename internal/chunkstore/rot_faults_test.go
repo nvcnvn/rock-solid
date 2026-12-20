@@ -44,7 +44,7 @@ type rotRun struct {
 	listed map[lostOn]func(o int) bool
 	// peers is the peering each interval of PG 0 decided on, and ordered when a primary first ordered each version.
 	peers   map[uint32]peerView
-	ordered map[uint64]core.Tick
+	ordered map[ChunkVersion]core.Tick
 }
 
 // lostOn is a block node lists as lost.
@@ -53,11 +53,14 @@ type lostOn struct {
 	block UnrepairedBlock
 }
 
+// rotRegion is a sticky bad region the run made on node's disk over blocks of the record of version of chunk, which
+// the node had written: a write erases a region over the blocks it writes.
 type rotRegion struct {
 	node        int
 	first, last core.LBA
 	effect      sim.FaultEffect
-	at          core.Tick
+	chunk       core.ChunkID
+	version     uint64
 }
 
 // scrubPeriod is the scrub_period the run's stores take: none without rot.
@@ -140,14 +143,14 @@ func (rr *rotRun) inject() {
 	first, last := badRegion(rr.rng, e)
 	c.s.Node(uint32(n)).Disk(0).StickyBad(first, last, effect)
 	c.tape.Record(ch.Hash(), 0, n, "disk %d's block %d of %v at %s goes bad, LBAs %d to %d: %v", c.ids[n], b, ch, ver(e.Version), first, last, effect)
-	rr.regions = append(rr.regions, rotRegion{n, first, last, effect, c.s.Time()})
+	rr.regions = append(rr.regions, rotRegion{n, first, last, effect, ch, e.Version})
 	if rr.rng.Chance(1, 8) {
 		for _, o := range rr.serving() {
 			if e, ok := c.reps[o].Store().Index().Lookup(testPool, ch, uint16(b)); o != n && ok && e.LBA != 0 {
 				at := e.BlockLBA(uint16(b))
 				c.s.Node(uint32(o)).Disk(0).StickyBad(at, at, effect)
 				c.tape.Record(ch.Hash(), 0, o, "disk %d's block %d of %v at %s goes bad too, LBA %d: %v", c.ids[o], b, ch, ver(e.Version), at, effect)
-				rr.regions = append(rr.regions, rotRegion{o, at, at, effect, c.s.Time()})
+				rr.regions = append(rr.regions, rotRegion{o, at, at, effect, ch, e.Version})
 			}
 		}
 	}
@@ -666,6 +669,103 @@ func TestADoubtOnEveryCopyTheRotRunDidNotCauseIsNotExcused(t *testing.T) {
 	}
 }
 
+// As TestADoubtOnEveryCopyTheRotRunDidNotCauseIsNotExcused, but the run also made a block bad on each member after Y
+// was ordered: the last block of the disk, under no record, then X's block, a record replay kept whole. Neither is Y's
+// record nor one replay dropped Y behind, so neither excuses Y (#297).
+func TestRotOffTheLostRecordDoesNotExcuseIt(t *testing.T) {
+	r, _, idY, _, y := everyCopyRun(t, false)
+	c, ch := r.c, r.chunks[0]
+	pv := r.rot.peers[r.decidedIn(intervalOf(y))]
+	ms := membersIn(&pv.e, intervalOf(y))
+	if len(ms) != 2 {
+		t.Fatalf("Y's interval has members %v, want both of the rep2 PG", ms)
+	}
+	for _, m := range ms {
+		n := c.node(m.Disk)
+		lba := core.LBA(c.s.Node(uint32(n)).Disk(0).Blocks() - 1)
+		c.s.Node(uint32(n)).Disk(0).StickyBad(lba, lba, sim.DamageRead)
+		r.rot.regions = append(r.rot.regions, rotRegion{node: n, first: lba, last: lba, effect: sim.DamageRead})
+	}
+	for _, far := range []bool{true, false} {
+		if !far {
+			for _, m := range ms {
+				r.rot.rotAt(c.node(m.Disk), ch, 0, sim.DamageRead)
+			}
+		}
+		delete(r.errs, invAckedKept)
+		r.ackedKept(idY, y)
+		if r.errs[invAckedKept] == nil {
+			t.Errorf("far %v: Y (%#x) dropped with no bad block the run made on its record, and the check excuses it", far, y)
+		}
+	}
+}
+
+// Versions count per chunk, so an earlier record of another chunk that replay drops, v behind it, can carry a larger
+// version than v (#297 review). rep2 at commit_depth 2: X of ch, then three writes of other, then O of other (1.4) and
+// Y of ch (1.2) in flight together, all acknowledged on both members. The run rots O's record on both, and both
+// restart; replay drops O and Y behind it. Y is lost on every copy by the run's own rot, and is excused.
+func TestRotOnAnotherChunksEarlierRecordExcusesTheVersionDroppedBehindIt(t *testing.T) {
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, func(cfg *Config) { cfg.Log.MaxRecordBytes, cfg.Log.CommitDepth = 3*core.BlockSize, 2 })
+	c := s.c
+	ch, other := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1)
+	r := &primaryRun{c: c, chunks: [2]core.ChunkID{ch, other}, ops: map[core.RequestID]faultOp{}, version: map[core.RequestID][]uint64{},
+		kept: map[uint32][]keptChunk{}, sent: map[[2]uint64]Update{}, acked: map[blockVersion][]byte{}, errs: map[string]error{}}
+	r.rot = &rotRun{r: r}
+	c.onPass = r.pass
+	ms := s.members()
+	p, q := c.node(ms[0].Disk), c.node(ms[1].Disk)
+	write := func(to core.ChunkID, fill byte) (core.RequestID, uint64) {
+		data := bytes.Repeat([]byte{fill}, core.BlockSize)
+		id := c.write(pg0, to, 0, data)
+		r.ops[id] = faultOp{c: to, n: core.BlockSize, data: data}
+		if rp, ok := s.answered(id, 10_000_000); !ok || rp.Status != StatusOK {
+			t.Fatalf("write of %#x answered %+v %v", fill, rp, ok)
+		}
+		c.settle()
+		return id, c.newest(p, to)
+	}
+	_, x := write(ch, 0xaa)
+	for i := range 3 {
+		write(other, byte(0x10+i))
+	}
+	submit := func(to core.ChunkID, fill byte) core.RequestID {
+		data := bytes.Repeat([]byte{fill}, core.BlockSize)
+		id := c.write(pg0, to, 0, data)
+		r.ops[id] = faultOp{c: to, n: core.BlockSize, data: data}
+		return id
+	}
+	idO, idY := submit(other, 0xbb), submit(ch, 0xcc)
+	for _, id := range []core.RequestID{idO, idY} {
+		if rp, ok := s.answered(id, 10_000_000); !ok || rp.Status != StatusOK {
+			t.Fatalf("write %d answered %+v %v", id, rp, ok)
+		}
+	}
+	c.settle()
+	o, y := c.newest(p, other), c.newest(p, ch)
+	if o <= y {
+		t.Fatalf("O %#x not above Y %#x", o, y)
+	}
+	for _, n := range []int{p, q} {
+		r.rot.rotAt(n, other, 0, sim.DamageRead)
+	}
+	for _, n := range []int{p, q} {
+		c.s.Crash(uint32(n), func(int, int, core.LBA) bool { return false })
+		c.s.Restart(uint32(n))
+	}
+	s.tick(30_000_000)
+	if k, ok := r.decision(ch, intervalOf(y)); !ok || k != x {
+		t.Fatalf("the decision after Y (%#x) kept %#x (%v), want X (%#x): Y dropped behind O on both", y, k, ok, x)
+	}
+	r.ackedKept(idY, y)
+	if err := r.errs[invAckedKept]; err != nil {
+		t.Errorf("Y (%#x) dropped behind rotted O (%#x) on every copy, and the check fails: %v", y, o, err)
+	}
+}
+
 // peerView is what a lead's peering decided on: its PG's entry then and the replies it reached.
 type peerView struct {
 	id      core.RequestID
@@ -680,11 +780,11 @@ func (rr *rotRun) notePass(rep *Replica) {
 		return
 	}
 	if rr.peers == nil {
-		rr.peers, rr.ordered = map[uint32]peerView{}, map[uint64]core.Tick{}
+		rr.peers, rr.ordered = map[uint32]peerView{}, map[ChunkVersion]core.Tick{}
 	}
 	for _, v := range rep.vers {
-		if _, ok := rr.ordered[v.u.Version]; !ok && v.u.Version != 0 {
-			rr.ordered[v.u.Version] = rr.r.c.s.Time()
+		if _, ok := rr.ordered[ChunkVersion{v.u.Chunk, v.u.Version}]; !ok && v.u.Version != 0 {
+			rr.ordered[ChunkVersion{v.u.Chunk, v.u.Version}] = rr.r.c.s.Time()
 		}
 	}
 	i := rep.lead(pg0)
@@ -708,8 +808,9 @@ func (rr *rotRun) notePass(rep *Replica) {
 
 // rotAt makes block b of ch on node n bad with effect, as inject does, and records the region.
 func (rr *rotRun) rotAt(n int, ch core.ChunkID, b uint16, effect sim.FaultEffect) {
+	e, _ := rr.r.c.reps[n].Store().Index().Lookup(testPool, ch, b)
 	lba := rr.r.c.rotAt(n, ch, b, effect)
-	rr.regions = append(rr.regions, rotRegion{node: n, first: lba, last: lba, effect: effect, at: rr.r.c.s.Time()})
+	rr.regions = append(rr.regions, rotRegion{n, lba, lba, effect, ch, e.Version})
 }
 
 // lostOnEveryCopy reports whether the peering reached every member up in version v's interval, each answering with v
@@ -735,20 +836,30 @@ func (p peerView) lostOnEveryCopy(ch core.ChunkID, v uint64) bool {
 }
 
 // rotted reports whether the peering of interval k found version v of ch lost on every copy and the run made a block
-// bad on the disk of each member up in v's interval since a primary ordered v: v's record, or one before it that
-// replay drops it behind, went bad there. Members' reports alone prove nothing, as a replay bug reports the same.
+// bad on the disk of each member up in v's interval, on a record that member had written and its reply holds in doubt
+// and not whole, of a version a primary ordered no later than v: v's record, or one before it that replay dropped, v
+// behind it. Versions count per chunk, so records are ordered by when a primary ordered them. Members' reports alone
+// prove nothing, as a replay bug reports the same, nor does rot elsewhere on their disks.
 func (rr *rotRun) rotted(ch core.ChunkID, v uint64, k uint32) bool {
 	if rr == nil {
 		return false
 	}
 	p, ok := rr.peers[k]
-	at, ordered := rr.ordered[v]
+	at, ordered := rr.ordered[ChunkVersion{ch, v}]
 	if !ok || !ordered || !p.lostOnEveryCopy(ch, v) {
 		return false
 	}
 	for _, m := range membersIn(&p.e, intervalOf(v)) {
 		n := rr.r.c.node(m.Disk)
-		if m.Mark == MarkUp && !slices.ContainsFunc(rr.regions, func(g rotRegion) bool { return g.node == n && g.at >= at }) {
+		if m.Mark != MarkUp {
+			continue
+		}
+		rp := p.replies[slices.IndexFunc(p.replies, func(r peerReply) bool { return r.disk == m.Disk && !r.lost })]
+		if !slices.ContainsFunc(rr.regions, func(g rotRegion) bool {
+			j := slices.IndexFunc(rp.chunks, func(c ChunkPeer) bool { return c.Chunk == g.chunk })
+			u, known := rr.ordered[ChunkVersion{g.chunk, g.version}]
+			return g.node == n && known && u <= at && j >= 0 && rp.chunks[j].Whole < g.version && g.version <= rp.chunks[j].Doubt
+		}) {
 			return false
 		}
 	}
@@ -804,6 +915,50 @@ func TestTheExcuseOfAVersionLostOnEveryCopyFollowsTheSpec(t *testing.T) {
 		{"an up member not naming the chunk", []peerReply{reply(1, false, below, v), {disk: 2}}, false},
 	} {
 		if got := (peerView{e: e, replies: tc.replies}).lostOnEveryCopy(ch, v); got != tc.excused {
+			t.Errorf("%s: excused %v, want %v", tc.name, got, tc.excused)
+		}
+	}
+}
+
+// The excuse needs, on each member up in v's interval, a region on the record of a version a primary ordered no later
+// than v that the member's reply holds in doubt and not whole: v's own, or an earlier one replay dropped (another
+// chunk's here, whose own counter may run past v's). Disk 1 always has one on v's record; each case gives disk 2 its
+// regions and its reply's other chunk.
+func TestTheExcuseOfAVersionLostOnEveryCopyNeedsRotOnADroppedRecord(t *testing.T) {
+	ch, other := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1)
+	below, v := uint64(2)<<32|1, uint64(2)<<32|3
+	earlier, earlierAbove, later, unordered := uint64(2)<<32|2, uint64(2)<<32|7, uint64(2)<<32|8, uint64(2)<<32|9
+	e := PGEntry{Interval: 3, Members: []Member{{Disk: 1}, {Disk: 2}, {Disk: 3}},
+		Past: []PastInterval{{Interval: 2, MinLive: 2, Members: []Member{{Disk: 1}, {Disk: 2}, {Disk: 3, Mark: MarkDown}}}}}
+	ordered := map[ChunkVersion]core.Tick{{ch, v}: 100, {other, earlier}: 90, {other, earlierAbove}: 90, {other, later}: 110}
+	on := func(node int, c core.ChunkID, ver uint64) rotRegion {
+		return rotRegion{node: node, first: 9, last: 9, chunk: c, version: ver}
+	}
+	for _, tc := range []struct {
+		name         string
+		whole, doubt uint64 // disk 2's reply for other
+		region       rotRegion
+		excused      bool
+	}{
+		{"on v's record", 0, 0, on(1, ch, v), true},
+		{"on an earlier record dropped in doubt", below, earlier, on(1, other, earlier), true},
+		{"on an earlier record dropped in doubt, its version above v", below, earlierAbove, on(1, other, earlierAbove), true},
+		{"on a record ordered after v, in doubt", below, later, on(1, other, later), false},
+		{"on a record no primary ordered, in doubt", below, unordered, on(1, other, unordered), false},
+		{"under no record", 0, 0, on(1, core.ChunkID{}, 0), false},
+		{"on an earlier record kept whole", earlier, earlier, on(1, other, earlier), false},
+		{"on an earlier record neither whole nor in doubt", below, below, on(1, other, earlier), false},
+		{"on a chunk the reply does not name", 0, 0, on(1, chunkIn(pg0, 1, 2), earlier), false},
+		{"on the down member's disk", 0, 0, on(2, ch, v), false},
+	} {
+		reply := func(disk uint32, whole, doubt uint64) peerReply {
+			return peerReply{disk: disk, chunks: []ChunkPeer{{Chunk: ch, Whole: below, Doubt: v}, {Chunk: other, Whole: whole, Doubt: doubt}}}
+		}
+		rr := &rotRun{r: &primaryRun{c: &rcluster{ids: []uint32{1, 2, 3}}},
+			regions: []rotRegion{on(0, ch, v), tc.region},
+			peers:   map[uint32]peerView{3: {e: e, replies: []peerReply{reply(1, 0, 0), reply(2, tc.whole, tc.doubt)}}},
+			ordered: ordered}
+		if got := rr.rotted(ch, v, 3); got != tc.excused {
 			t.Errorf("%s: excused %v, want %v", tc.name, got, tc.excused)
 		}
 	}
