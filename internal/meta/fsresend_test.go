@@ -223,7 +223,7 @@ func (w *fsWork) build(o *fsOp) error {
 			}
 			held = append(held, Holder{k.Mode, k.Session, true, nil})
 		}
-		return f.Lock(e.inode, LockShared+byte(rng.IntN(2)), 7+rng.Uint64N(2), held, nil, 0)
+		return f.Lock(e.inode, LockShared+byte(rng.IntN(2)), 7+rng.Uint64N(2), held, nil, 0, 0)
 	case 9:
 		return f.Unlock(e.inode, LockShared+byte(rng.IntN(2)), 7+rng.Uint64N(2), nil, nil, 0)
 	}

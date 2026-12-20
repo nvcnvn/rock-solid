@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
 // Handle is a file handle the kernel holds, which a successor adopting the mount takes: its number,
@@ -182,4 +183,103 @@ func (m *Machine) resent(r *fuseproto.Request) uint64 {
 		return 0
 	}
 	return 0
+}
+
+// Locks appends to dst the locks a successor adopting the mount takes: each owner's ranges, but an
+// owner's whose release the mount began itself, for a close the kernel may have had answered, and
+// one of Owner 0 for each file none of them names.
+func (m *Machine) Locks(dst []Lock) []Lock {
+	for _, fl := range m.locks {
+		n := len(dst)
+		for _, w := range fl.owners {
+			if slices.ContainsFunc(m.ops, func(o *op) bool { return releasing(o, fl, w.id) }) {
+				continue
+			}
+			for _, r := range w.ranges {
+				dst = append(dst, Lock{Ino: fl.ino, Owner: w.id, Fh: w.fh, PID: w.pid, Start: r.start, End: r.end, Mode: fl.kind | r.mode})
+			}
+		}
+		if len(dst) == n {
+			dst = append(dst, Lock{Ino: fl.ino, Mode: fl.kind})
+		}
+	}
+	dst = append(dst, m.leftLocks...)
+	return dst
+}
+
+// adoptLocks takes the locks a predecessor listed (Locks), then settles each file's key: the
+// predecessor's last change of it may have applied or not, so the key is read back, and set to
+// the strongest mode the owners hold.
+func (m *Machine) adoptLocks(locks []Lock, out *Output) {
+	if m.plant.locksDropped {
+		return
+	}
+	for _, l := range locks {
+		if l.Left {
+			m.leave([]Lock{l})
+			continue
+		}
+		fl := m.fileLocks(l.Ino, l.Mode&meta.LockFlock, true)
+		fl.adopted = true
+		if l.Owner == 0 {
+			continue
+		}
+		i := fl.owner(l.Owner)
+		if i < 0 {
+			i = len(fl.owners)
+			fl.owners = append(fl.owners, lockOwner{id: l.Owner, fh: l.Fh, pid: l.PID})
+		}
+		fl.owners[i].ranges = append(fl.owners[i].ranges, lockRange{l.Start, l.End, l.Mode &^ meta.LockFlock})
+	}
+	for _, fl := range slices.Clone(m.locks) {
+		m.lockOp(fl.ino, 0, fl.kind, out)
+	}
+}
+
+// incListed wakes the unlocks of predecessors' locks that wait for a session table listing the
+// mount's incarnation, once the node holds one.
+func (m *Machine) incListed(out *Output) {
+	m.incWait = false
+	for _, fl := range slices.Clone(m.locks) {
+		if fl.adopted {
+			m.wake(fl, out)
+		}
+	}
+}
+
+// beforeListing reports whether o lowers fl's adopted key, to none or to shared, before the node
+// holds a table listing the mount's incarnation, whose version FS.Unlock and FS.Lock raise the
+// lock floor to.
+func (m *Machine) beforeListing(o *op, fl *fileLocks) bool {
+	switch {
+	case !fl.adopted || m.incAt != 0:
+		return false
+	case o.lmode == 0:
+		return !m.plant.releaseFloorEarly
+	}
+	return o.lmode < fl.key
+}
+
+// waitListing has o wait for that table. A kernel request that leaves the key shared is answered
+// at once, since the key, stronger than its owners need, still covers them: a settle waits in its
+// place and lowers the key once the table comes, so only other sessions wait. Not on a foreign
+// key: the predecessor's late unlock may still delete it, until a request rewrites it.
+func (m *Machine) waitListing(o *op, fl *fileLocks, out *Output) {
+	m.incWait = true
+	busy := fl.busy == o
+	if busy {
+		fl.busy, o.step = nil, 0
+	}
+	if o.lmode == 0 || o.req.Unique == 0 || fl.foreign {
+		if busy {
+			m.wake(fl, out)
+		}
+		fl.waiting = append(fl.waiting, o)
+		return
+	}
+	m.granted(o, fl, out)
+	if busy {
+		m.wake(fl, out)
+	}
+	m.lockOp(fl.ino, 0, fl.kind, out)
 }

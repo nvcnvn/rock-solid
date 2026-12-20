@@ -49,9 +49,9 @@ type lockOwner struct {
 // which every other lock request of the file waits behind, as do waiting, the SETLKWs an owner of
 // this mount holds out and the requests behind an unlock of their owner's waiting there: a close's
 // release runs on after its FLUSH is answered. adopted marks a file whose key a predecessor held:
-// its unlock scans the keys, to raise the lock floor (FS.Unlock) to incAt, once the node holds a
-// table that lists the mount's incarnation; the node's acknowledged version may lag the one that
-// committed it, even once the mount settles. refused is the error meta refused the last settle's
+// its unlock or downgrade to shared scans the keys, to raise the lock floor (FS.Unlock, FS.Lock)
+// to incAt, once the node holds a table that lists the mount's incarnation; the node's
+// acknowledged version may lag the one that committed it, even once the mount settles. refused is the error meta refused the last settle's
 // Txn of the key with, nil once a settle starts again or when its scan failed.
 type fileLocks struct {
 	ino     uint64
@@ -423,9 +423,8 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.granted(o, fl, out)
 			return
 		}
-		if o.lmode == 0 && fl.adopted && m.incAt == 0 && !m.plant.releaseFloorEarly {
-			m.incWait = true
-			fl.waiting = append(fl.waiting, o)
+		if m.beforeListing(o, fl) {
+			m.waitListing(o, fl, out)
 			return
 		}
 		fl.busy, o.lsess, o.fs.Req, m.changed = o, m.cfg.Session, nil, true
@@ -462,6 +461,10 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.keyTaken(o, out)
 		}
 		fl.foreign = fl.key != 0 && !bytes.Equal(val, m.writer())
+		if m.beforeListing(o, fl) {
+			m.waitListing(o, fl, out)
+			return
+		}
 		var err error
 		switch {
 		case o.lmode == fl.key && (fl.key == 0 || bytes.Equal(val, m.writer())):
@@ -473,8 +476,10 @@ func (m *Machine) setlk(o *op, out *Output) {
 			err = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, val, hs, m.incAt)
 		case o.lmode == 0:
 			err = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, val, nil, 0)
+		case fl.adopted && !m.plant.downgradeFloorLost:
+			err = o.fs.Lock(o.req.NodeID, fl.kind|o.lmode, o.lsess, hs, m.writer(), m.sessions.Acked, m.incAt)
 		default:
-			err = o.fs.Lock(o.req.NodeID, fl.kind|o.lmode, o.lsess, hs, m.writer(), m.sessions.Acked)
+			err = o.fs.Lock(o.req.NodeID, fl.kind|o.lmode, o.lsess, hs, m.writer(), m.sessions.Acked, 0)
 		}
 		if errors.Is(err, meta.ErrLocked) && o.lmode != 0 && !fl.weakens(&o.req) {
 			m.locksRefused++
@@ -914,28 +919,6 @@ type Lock struct {
 	Left                       bool
 }
 
-// Locks appends to dst the locks a successor adopting the mount takes: each owner's ranges, but an
-// owner's whose release the mount began itself, for a close the kernel may have had answered, and
-// one of Owner 0 for each file none of them names.
-func (m *Machine) Locks(dst []Lock) []Lock {
-	for _, fl := range m.locks {
-		n := len(dst)
-		for _, w := range fl.owners {
-			if slices.ContainsFunc(m.ops, func(o *op) bool { return releasing(o, fl, w.id) }) {
-				continue
-			}
-			for _, r := range w.ranges {
-				dst = append(dst, Lock{Ino: fl.ino, Owner: w.id, Fh: w.fh, PID: w.pid, Start: r.start, End: r.end, Mode: fl.kind | r.mode})
-			}
-		}
-		if len(dst) == n {
-			dst = append(dst, Lock{Ino: fl.ino, Mode: fl.kind})
-		}
-	}
-	dst = append(dst, m.leftLocks...)
-	return dst
-}
-
 // releasing reports o, the mount's own release of owner's locks in fl.
 func releasing(o *op, fl *fileLocks, owner uint64) bool {
 	return o.req.Unique == 0 && unlocking(o, fl, owner)
@@ -944,46 +927,6 @@ func releasing(o *op, fl *fileLocks, owner uint64) bool {
 // unlocking reports whether o unlocks owner's locks of fl's file.
 func unlocking(o *op, fl *fileLocks, owner uint64) bool {
 	return o.req.Opcode == fuseproto.OpSetlk && o.req.Lock.Type == fuseproto.LockUnlock && o.req.NodeID == fl.ino && lockKind(&o.req) == fl.kind && o.req.LockOwner == owner
-}
-
-// adoptLocks takes the locks a predecessor listed (Locks), then settles each file's key: the
-// predecessor's last change of it may have applied or not, so the key is read back, and set to
-// the strongest mode the owners hold.
-func (m *Machine) adoptLocks(locks []Lock, out *Output) {
-	if m.plant.locksDropped {
-		return
-	}
-	for _, l := range locks {
-		if l.Left {
-			m.leave([]Lock{l})
-			continue
-		}
-		fl := m.fileLocks(l.Ino, l.Mode&meta.LockFlock, true)
-		fl.adopted = true
-		if l.Owner == 0 {
-			continue
-		}
-		i := fl.owner(l.Owner)
-		if i < 0 {
-			i = len(fl.owners)
-			fl.owners = append(fl.owners, lockOwner{id: l.Owner, fh: l.Fh, pid: l.PID})
-		}
-		fl.owners[i].ranges = append(fl.owners[i].ranges, lockRange{l.Start, l.End, l.Mode &^ meta.LockFlock})
-	}
-	for _, fl := range slices.Clone(m.locks) {
-		m.lockOp(fl.ino, 0, fl.kind, out)
-	}
-}
-
-// incListed wakes the unlocks of predecessors' locks that wait for a session table listing the
-// mount's incarnation, once the node holds one.
-func (m *Machine) incListed(out *Output) {
-	m.incWait = false
-	for _, fl := range slices.Clone(m.locks) {
-		if fl.adopted {
-			m.wake(fl, out)
-		}
-	}
 }
 
 // LocksRefused counts the times another session's lock key refused a lock request, a waiting

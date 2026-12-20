@@ -195,9 +195,10 @@ type plants struct {
 	// session the mount left, flockReleaseLost lets go of no flock at its open file's RELEASE, and
 	// lockFloorLost takes no lock floor from a lock request's scan, floorHandoffLost none from a
 	// predecessor, and releaseFloorLost raises none when it unlocks a predecessor's lock, and
-	// releaseFloorEarly raises it to the node's acknowledged version as its scan returns.
+	// releaseFloorEarly raises it to the node's acknowledged version as its scan returns, and
+	// downgradeFloorLost raises none when it lowers a predecessor's exclusive lock to shared.
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost,
-	releaseFloorLost, releaseFloorEarly bool
+	releaseFloorLost, releaseFloorEarly, downgradeFloorLost bool
 	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file,
 	// sizeOwn commits the node's own end as the size, below another node's committed end, and
 	// appendAtKernel writes an O_APPEND WRITE at the offset the kernel sent.
@@ -266,8 +267,8 @@ type Machine struct {
 	// lockRng draws the waits before refusals, seeded by the session. floor is the newest lock
 	// floor a lock request read (meta.LockFloor), which the mount's chunk writes and reads name.
 	// inc is the incarnation a successor runs its resumed session under, incAt the version of the
-	// first session table that lists it, and incWait set while an unlock of a predecessor's lock
-	// waits for that table.
+	// first session table that lists it, and incWait set while an unlock or downgrade of a
+	// predecessor's lock waits for that table.
 	locks        []*fileLocks
 	sessions     chunkstore.SessionTable
 	sessKnown    bool

@@ -788,15 +788,18 @@ func (f *FS) setAttr(inode uint64, old, b *Attr, pending *Purge, cut, extend boo
 // checked on the value scanned, and one a live session holds in a conflicting mode is ErrLocked.
 // Keys of the other kind are neither read nor checked. A Txn that deletes another session's key
 // raises the kind's floor key to floor, the acknowledged session-table version that showed the
-// key free (LockFloor).
-func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder, value []byte, floor uint64) error {
+// key free (LockFloor); one that lowers session's own exclusive key to shared raises it to own,
+// for a restarted daemon's successor the version of a session table listing its incarnation, as
+// its Unlock does, since the readers it lets in may otherwise read before its predecessor's late
+// writes land (the sessions model's DowngradeKeepsFloor); others pass own 0.
+func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder, value []byte, floor, own uint64) error {
 	f.begin(slotOf(inode))
 	kind := mode & LockFlock
 	from := f.bound(inode, InodeLock, kind|LockShared)
 	if mode == kind|LockShared {
 		from = f.bound(inode, InodeLock, kind|LockExclusive)
 	}
-	freed := false
+	raise := uint64(0)
 	for _, h := range held {
 		if h.Mode&LockFlock != kind || h.Mode == kind|LockFloorMode || mode == kind|LockShared && h.Mode != kind|LockExclusive {
 			continue
@@ -813,15 +816,18 @@ func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder, value 
 		f.buf = append(f.buf, h.Value...)
 		f.op(Check(k, f.val(start), false))
 		f.op(Delete(k))
-		freed = freed || h.Session != session
+		switch {
+		case h.Session != session:
+			raise = max(raise, floor)
+		case mode == kind|LockShared:
+			raise = max(raise, own)
+		}
 		start = len(f.buf)
 		f.buf = append(append(f.buf, k...), 0)
 		from = f.val(start)
 	}
 	f.op(CheckEmpty(from, f.bound(inode, InodeLock, (kind|LockExclusive)+1), false))
-	if freed {
-		f.raiseFloor(inode, kind, held, floor)
-	}
+	f.raiseFloor(inode, kind, held, raise)
 	start := len(f.buf)
 	f.buf = append(f.buf, value...)
 	v := f.val(start)

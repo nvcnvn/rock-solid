@@ -1072,7 +1072,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			}
 			keys = append(keys, Holder{k.Mode, k.Session, r.ctl.Holding(k.Session), nil})
 		}
-		err := own.f.Lock(lockInode, mode, c.sc.Session(), keys, nil, 0)
+		err := own.f.Lock(lockInode, mode, c.sc.Session(), keys, nil, 0, 0)
 		if errors.Is(err, ErrLocked) {
 			return
 		}

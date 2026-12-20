@@ -20,7 +20,7 @@ const (
 	invLockHolder = "at most one lock holder of each kind"
 	invLockOrder  = "a lock reaches its next holder only once every node holds its old holder's fence"
 	invLeftLock   = "a mount changes nothing while a process relies on a lock of a session it left"
-	invLockFloor  = "a successor that gives back its predecessor's lock leaves the lock floor at least the version that committed its incarnation"
+	invLockFloor  = "a successor that gives back or downgrades its predecessor's lock leaves the lock floor at least the version that committed its incarnation"
 	// keyLeft is the healed run's failure for a key that outlives every lock of its session.
 	keyLeft = "is left with no process holding a lock"
 )
@@ -244,7 +244,8 @@ func (r *lockRun) apply(n *lockNode, t *meta.Txn) meta.Result {
 	return res
 }
 
-// floorKept checks, once n's release of a lock key it adopted from its predecessor applied, that
+// floorKept checks, once n's release of a lock key it adopted from its predecessor, or its
+// downgrade from exclusive to shared, applied, that
 // the file's floor of that kind is at least the version of the run's table that listed n's
 // incarnation: the next holder names the floor, so a storage node orders its writes only once it
 // refuses the predecessor's late ones.
@@ -263,7 +264,7 @@ func (r *lockRun) floorKept(n *lockNode, t *meta.Txn, res meta.Result) {
 		fl := m.fileLocks(k.Inode, kind, false)
 		if v == 0 || fl == nil || !fl.adopted || slices.ContainsFunc(t.Ops, func(p meta.Op) bool {
 			var pk meta.Key
-			return p.Kind == meta.OpPut && meta.DecodeKey(p.Key, &pk) == nil && pk.Session == k.Session && pk.Mode&meta.LockFlock == kind
+			return p.Kind == meta.OpPut && meta.DecodeKey(p.Key, &pk) == nil && pk.Session == k.Session && pk.Mode&meta.LockFlock == kind && pk.Mode >= k.Mode
 		}) {
 			continue
 		}
@@ -793,6 +794,7 @@ func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 		{plants{flockReleaseLost: true}, keyLeft, 50, false, true},
 		{plants{releaseFloorEarly: true}, invLockFloor, 50, false, false},
 		{plants{releaseFloorLost: true}, invLockFloor, 50, false, false},
+		{plants{downgradeFloorLost: true}, invLockFloor, 50, false, false},
 	} {
 		found := false
 		for seed := uint64(1); seed <= c.seeds && !found; seed++ {
