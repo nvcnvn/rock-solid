@@ -138,7 +138,7 @@ else
 		[ -n "$touched" ] || continue
 		modelled=$(echo "$files" | grep -E '^models/.*\.(tla|cfg)$' || true)
 		[ -z "$modelled" ] || continue
-		git log -1 --format=%b "$c" | grep -q -E '^Model: none, .+' ||
+		grep -q -E '^Model: none, .+' <<<"$(git log -1 --format=%b "$c")" ||
 			fail "$(git log -1 --format='%h %s' "$c"): changes $(echo "$touched" | head -1), so change models/ or add a body line \"Model: none, <reason>\""
 	done < <(git rev-list "$base..HEAD")
 fi
