@@ -31,7 +31,10 @@
 \* than any write: no property sees those bytes, which the file never had there, as wrong
 \* (the window step 4 of cache-coherence.md names). A mapping's pages are the kernel's,
 \* refreshed only when the node takes attributes, and its reads are checked apart from
-\* read()'s. Each rule the design states is a BOOLEAN constant: the ci
+\* read()'s. A POSIX lock of the whole file (flock or fcntl, one key) carries
+\* the writes its holders let go of to the next holder on any node: a release commits the
+\* holder's buffered writes, and a grant drops what the node cached of the file's attributes.
+\* Each rule the design states is a BOOLEAN constant: the ci
 \* and deep configurations set every one TRUE, and each negative configuration turns one off.
 
 EXTENDS Integers, FiniteSets, TLC
@@ -47,6 +50,7 @@ CONSTANTS
     MaxMaps,               \* nodes on which a process maps the file
     MaxTruncates,          \* truncates to a smaller size,
     TruncSizes,            \* and the sizes, in regions, one may set
+    MaxLocks,              \* grants of the file's lock
     Tier2AtStart           \* the format level brings Tier 2 from the start (else Raise)
 
 CONSTANTS
@@ -91,7 +95,10 @@ CONSTANTS
     DrainPendingAtAnswer,   \* as the state that counts its answer shows, not one read before it
     DrainDrops,             \* a drain that lowers the size a kernel holds drops its attributes
     AppendWaitsPurge,       \* an append takes its key only once no purge is pending
-    TruncateWaitsAppend     \* a truncate commits only while the file's append key is free
+    TruncateWaitsAppend,    \* a truncate commits only while the file's append key is free
+    GrantDropsAttrs,        \* a lock grant drops the kernel's attributes of the file
+    GrantRefetches,         \* and the daemon's own: its next READ fetches them
+    GrantTruncFetches       \* and its next truncate compares against the size so fetched
 
 \* Not modelled beside a truncate: mapped reads, whose oracle keeps a floor for a cut region
 \* (hist.mfl) where a read() loses it, so a mapped read of the zeros a truncate left would count
@@ -168,6 +175,7 @@ VARIABLES
     stale,              \* nodes that had the file open at a truncate and have not drained
                         \* since: their daemons may still hold the size from before it
     hdrop,              \* (not DropBesideDrain) nodes whose recall's step 2 a drain holds
+    lk,                 \* the node holding the file's lock, or "none"
     tf                  \* history: a purge zeroed a write it had not cut (lost), a daemon
                         \* served the cut bytes of a write-shared file (win), and per region
                         \* the number of the last write before the purge that zeroed it, or -1 (pz)
@@ -178,7 +186,7 @@ tvars == <<cut, drain, dr, stale, hdrop, tf>>
 rvars == <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
            hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
            rereg, tier2, held, avars, mp, budget, hist>>
-vars == <<rvars, tvars>>
+vars == <<rvars, tvars, lk>>
 
 Init ==
     /\ store = [r \in Regions |-> 0]
@@ -204,17 +212,18 @@ Init ==
     /\ mp = [n \in Nodes |-> FALSE]
     /\ budget = [w |-> MaxWrites, o |-> MaxFailovers, l |-> MaxLost, p |-> MaxPauses,
                  x |-> MaxLapses, r |-> MaxResends, a |-> MaxAppends, m |-> MaxMaps,
-                 t |-> MaxTruncates]
+                 t |-> MaxTruncates, k |-> MaxLocks]
     /\ cut = NoCut /\ drain = NoDrain
     /\ dr = [n \in Nodes |-> [st |-> "no", ep |-> 0, pd |-> FALSE, cl |-> 0]]
-    /\ stale = {} /\ hdrop = {}
+    /\ stale = {} /\ hdrop = {} /\ lk = "none"
     /\ tf = [lost |-> FALSE, win |-> FALSE, pz |-> [r \in Regions |-> -1]]
     /\ hist = [acked |-> {}, failed |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
                bufd |-> [n \in Nodes |-> {}], staleWS |-> FALSE, staleCTO |-> FALSE,
                on |-> Tier2AtStart, t1 |-> 0, zero |-> FALSE,
                mfl |-> [n \in Nodes |-> [r \in Regions |-> 0]], staleMap |-> FALSE,
-               staleOwn |-> FALSE]
+               staleOwn |-> FALSE, lfl |-> [n \in Nodes |-> [r \in Regions |-> 0]],
+               staleLock |-> FALSE]
 
 \* The node's kernel holds a handle; a fenced node's applications still do.
 Open(n) == hc[n] + hd[n] > 0
@@ -300,12 +309,21 @@ OwnNewer(n, r, v) ==
 \* outlives its drain), which this exception hides until that item's oracle.
 OwnAppend(n, r) == \E w \in hist.acked : w.id = store[r] /\ w.n = n /\ w.a
 
+\* A read by the lock's holder n of region r returning v older than its lock floor, while
+\* storage holds that floor or newer or no store superseded the close floor it came from: a
+\* write outside the lock may land over it later, with an older number from a buffer.
+StaleLock(n, r, v) ==
+    /\ lk = n /\ v < hist.lfl[n][r]
+    /\ \/ hist.lfl[n][r] <= store[r]
+       \/ hist.lfl[n][r] <= SetMax({hist.closed[m][r] : m \in Nodes \ {n}})
+
 \* A read on node n of region r returning v: checks the properties.
 Check(n, r, v) ==
     hist' = [hist EXCEPT !.staleWS = @ \/ (SharedWritten /\ v < Newest(r)),
                          !.staleCTO = @ \/ v < hist.floor[n][r],
                          !.zero = @ \/ (v = 0 /\ r \in Unstored),
-                         !.staleOwn = @ \/ OwnNewer(n, r, v)]
+                         !.staleOwn = @ \/ OwnNewer(n, r, v),
+                         !.staleLock = @ \/ StaleLock(n, r, v)]
 
 -----------------------------------------------------------------------------
 \* Reads, opens, writes and closes on a node.
@@ -330,7 +348,10 @@ ReadCached(n, r) ==
 \* The daemon answers the attribute request; the kernel takes the answer unless its
 \* attribute version moved since it sent the request, then reads unless a stat sent it. A
 \* read whose answer a write on its own node dropped is the window step 4 leaves open, and
-\* counts for close-to-open only. A taken answer refreshes the node's mapped pages.
+\* counts for close-to-open only. Under the lock an answer a recall's or a drain's drop
+\* ("stale") dropped is the same window (cache-coherence.md, Locks; #311); one an open's own
+\* attributes dropped ("open") counts, as the open took fresh ones. A taken answer refreshes
+\* the node's mapped pages.
 AttrReply(n) ==
     /\ fetch[n].st # "none" /\ Serving(n)
     /\ LET f == fetch[n]
@@ -346,6 +367,7 @@ AttrReply(n) ==
                  !.staleCTO = @ \/ (f.rd /\ v < hist.floor[n][f.r]),
                  !.zero = @ \/ (f.rd /\ v = 0 /\ f.r \in Unstored),
                  !.staleOwn = @ \/ (f.rd /\ OwnNewer(n, f.r, v) /\ ~(~take /\ OwnAppend(n, f.r))),
+                 !.staleLock = @ \/ (f.rd /\ f.st \in {"ok", "open"} /\ StaleLock(n, f.r, v)),
                  !.mfl[n] = IF take /\ mp[n] THEN Floors ELSE @]
     /\ fetch' = [fetch EXCEPT ![n] = NoFetch]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
@@ -376,7 +398,7 @@ OpenAttrs(n, m, first) ==
        /\ kmt' = [kmt EXCEPT ![n] = ~ACounter(lr)]
        /\ kpo' = [kpo EXCEPT ![n] = m # "WS" /\ ~ACounter(lr)]
        /\ attr' = [attr EXCEPT ![n] = ~lr]
-       /\ fetch' = Moved(n, "stale")
+       /\ fetch' = Moved(n, IF lk = n THEN "open" ELSE "stale")
 
 \* A node's first handle, opened in mode m: cached unless m is WriteShared. An open the
 \* owner answers with no mode (Tier 1) owes no mtime commit, as the raise commits for it.
@@ -527,12 +549,22 @@ CommitSize(r) ==
 
 \* The daemon writes its buffer to storage and commits the size it knows, and the mtime if
 \* it held a write, extends the file or bump is TRUE.
+Flushed(n) == [r \in Regions |-> IF buf[n][r] # 0 THEN buf[n][r] ELSE store[r]]
 FlushBuf(n, bump) ==
-    /\ store' = [r \in Regions |-> IF buf[n][r] # 0 THEN buf[n][r] ELSE store[r]]
+    /\ store' = Flushed(n)
     /\ size' = DSize(n)
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
     /\ IF bump \/ DSize(n) > size \/ \E r \in Regions : buf[n][r] # 0
        THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
+
+\* Close floors once n's flush stores its buffer and commits: each region holding n's own
+\* write, buffered or stored, is n's floor there. Taken from what the flush must store, not
+\* from store', so a release that stores nothing still owes its writes.
+LetGo(n, cl) ==
+    [Superseded(cl, Buffered(n)) EXCEPT ![n] =
+        [r \in Regions |-> IF \E w \in hist.acked : /\ w.n = n /\ w.r = r /\ w.id = Flushed(n)[r]
+                                                 /\ w.id \notin hist.failed
+                           THEN Flushed(n)[r] ELSE @[r]]]
 
 \* close() of a handle; the last one flushes the buffer, commits the mtime of a file the
 \* node wrote, and leaves the registry, and a file left open on one node returns to
@@ -550,12 +582,7 @@ Close(n) ==
                IN /\ members' = M /\ wrote' = W
                   /\ mode' = AfterLeave(M, W)
             /\ iw' = [iw EXCEPT ![n] = FALSE]
-            /\ hist' = [hist EXCEPT !.closed = [Superseded(@, Buffered(n)) EXCEPT ![n] =
-                           [r \in Regions |->
-                              IF \E w \in hist.acked : /\ w.n = n /\ w.r = r /\ w.id = store'[r]
-                                                       /\ w.id \notin hist.failed
-                              THEN store'[r] ELSE @[r]]],
-                                    !.wr[n] = FALSE, !.bufd[n] = {}]
+            /\ hist' = [hist EXCEPT !.closed = LetGo(n, @), !.wr[n] = FALSE, !.bufd[n] = {}]
             /\ stale' = stale \ {n}
             /\ drain' = [drain EXCEPT !.wait = @ \ {n}]
        ELSE UNCHANGED <<store, size, buf, kmt, kpo, members, wrote, mode, iw, hist, stale, drain>>
@@ -995,7 +1022,8 @@ Truncate(n, s) ==
            !.failed = @ \cup {w.id : w \in {x \in hist.acked : x.r >= s}}
                         \cup {app[m].id : m \in {x \in Nodes : app[x].st = "stored" /\ app[x].r >= s}},
            !.closed = Superseded(@, {r \in Regions : r >= s}),
-           !.floor = [m \in Nodes |-> [r \in Regions |-> IF r >= s THEN 0 ELSE @[m][r]]]]
+           !.floor = [m \in Nodes |-> [r \in Regions |-> IF r >= s THEN 0 ELSE @[m][r]]],
+           !.lfl = [m \in Nodes |-> [r \in Regions |-> IF r >= s THEN 0 ELSE @[m][r]]]]
     /\ UNCHANGED <<store, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
                    dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held,
                    avars, mp, hdrop, tf>>
@@ -1118,8 +1146,70 @@ HoldsWrites == \A w \in hist'.acked \ hist.acked :
                   dr[w.n].st = "no" /\ (w.r >= size /\ cut # NoCut => w.n \in stale)
 
 -----------------------------------------------------------------------------
+\* The file's lock.
 
-Next ==
+\* The key of a fenced session is free.
+LockFree == IF lk = "none" THEN TRUE ELSE fenced[lk]
+
+\* A process on n is granted the file's lock. What a read under it must return, per region
+\* the node buffers nothing of, is what other nodes last let go of there, at a release or a
+\* close, as an open's floor. A read in flight began before the grant, which asks nothing of it.
+Grant(n) ==
+    /\ budget.k > 0 /\ LockFree /\ Open(n) /\ Serving(n) /\ fetch[n].st = "none"
+    /\ lk' = n
+    /\ budget' = [budget EXCEPT !.k = @ - 1]
+    /\ attr' = IF GrantDropsAttrs THEN [attr EXCEPT ![n] = FALSE] ELSE attr
+    /\ hist' = [hist EXCEPT !.lfl[n] = [r \in Regions |->
+                               IF buf[n][r] = 0 THEN SetMax({hist.closed[m][r] : m \in Nodes \ {n}})
+                               ELSE 0]]
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
+                   hc, hd, pc, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
+                   rereg, tier2, held, avars, mp, tvars>>
+
+\* The holder lets go: the daemon commits its buffered writes, the size, and the mtime of a
+\* file the node wrote, as a close does, before the key is free; what it let go of is a close
+\* floor.
+Unlock(n) ==
+    /\ lk = n /\ Serving(n) /\ dr[n].st = "no" /\ app[n].st = "none"
+    /\ lk' = "none"
+    /\ FlushBuf(n, iw[n])
+    /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = LetGo(n, @)]
+    /\ PurgeFirst
+    /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
+                   ksize, fetch, dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg,
+                   tier2, held, avars, mp, budget, tvars>>
+
+\* A READ that reaches the holder's daemon with no attribute request before it: a direct
+\* handle's, or a COPY_FILE_RANGE from the file through any handle. The daemon reads storage
+\* up to the size it fetched since the grant, else (not GrantRefetches) the size it last gave
+\* its kernel, held before the grant.
+ReadUnderLock(n, r) ==
+    /\ lk = n /\ Open(n) /\ Serving(n)
+    /\ Check(n, r, IF GrantRefetches \/ buf[n][r] # 0 THEN DV(n, r)
+                   ELSE IF r < ksize[n] THEN store[r] ELSE 0)
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
+                   amsg, hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused,
+                   evicted, fenced, rereg, tier2, held, avars, mp, budget, tvars, lk>>
+
+\* (not GrantTruncFetches) the holder's truncate to s, the size its daemon judges by, is taken
+\* for a no-op and returns, while storage holds more: the previous holder's extension.
+TruncateSkipped(n, s) ==
+    /\ ~GrantTruncFetches /\ lk = n /\ Serving(n) /\ budget.t > 0
+    /\ s < size /\ s = ksize[n]
+    /\ budget' = [budget EXCEPT !.t = @ - 1]
+    /\ hist' = [hist EXCEPT !.staleLock = TRUE]
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
+                   amsg, hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused,
+                   evicted, fenced, rereg, tier2, held, avars, mp, tvars, lk>>
+
+LockStep ==
+    \/ \E n \in Nodes : Grant(n) \/ Unlock(n)
+    \/ \E n \in Nodes, r \in Regions : ReadUnderLock(n, r)
+    \/ \E n \in Nodes, s \in TruncSizes : TruncateSkipped(n, s)
+
+-----------------------------------------------------------------------------
+
+Steps ==
     \/ /\ \/ /\ \/ \E n \in Nodes, r \in Regions : ReadCached(n, r) \/ ReadDirect(n, r) \/ Write(n, r)
                 \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ Fsync(n) \/ Fdatasync(n)
                                     \/ AttrReply(n)
@@ -1154,6 +1244,9 @@ Next ==
                         \/ \E r \in Regions : ReadStale(n, r) \/ WriteStale(n, r)
     \/ DrainAsk \/ Punch
 
+Next == \/ Steps /\ UNCHANGED lk
+        \/ LockStep
+
 Spec == Init /\ [][Next]_vars
 
 \* Nodes are interchangeable; configurations check up to their permutations.
@@ -1164,9 +1257,10 @@ NodeSymmetry == Permutations(Nodes)
 
 TypeOK ==
     /\ mode \in {"none", "Ex", "RS", "WS"}
+    /\ lk \in Nodes \cup {"none"}
     /\ hc \in [Nodes -> 0 .. MaxHandles] /\ hd \in [Nodes -> 0 .. MaxHandles]
     /\ store \in [Regions -> 0 .. MaxWrites]
-    /\ fetch \in [Nodes -> [st : {"none", "ok", "stale", "local"}, r : Regions,
+    /\ fetch \in [Nodes -> [st : {"none", "ok", "stale", "local", "open"}, r : Regions,
                             fl : 0 .. MaxWrites, rd : BOOLEAN]]
 
 \* No stale read in WriteShared mode: while two nodes have the file open and one of them
@@ -1189,6 +1283,13 @@ AppendsKept ==
 \* attributes (a stat, an open, or a read through a cached handle whose answer the kernel
 \* took), or newer: no read() through a direct handle refreshes a mapping.
 MappedFresh == ~hist.staleMap
+
+\* A lock carries the writes its holders let go of: a read by the lock's holder returns what
+\* storage held of each region at the grant, which the previous holder's release committed,
+\* or newer, and a truncate under the lock sets the size it asks whatever size the file had
+\* when the node last looked. A read whose attribute answer a write on the node or a recall's
+\* or drain's drop made the kernel discard is left out (cache-coherence.md, Locks).
+LockCarriesWrites == ~hist.staleLock
 
 \* A read on a node returns the bytes its own write stored there, or newer, until another
 \* write is stored over them.

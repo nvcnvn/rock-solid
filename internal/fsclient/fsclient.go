@@ -204,9 +204,12 @@ type plants struct {
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost,
 	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, settleLost bool
 	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file,
-	// sizeOwn commits the node's own end as the size, below another node's committed end, and
-	// appendAtKernel writes an O_APPEND WRITE at the offset the kernel sent.
-	lockKeepsAttrs, sizeOwn, appendAtKernel bool
+	// lockKeepsSize without dropping the daemon's own, so its READ and its SETATTR's resize both
+	// judge by the size held before the grant (the recall model's rules 2 and 3 at once),
+	// truncHeldSize judges only the resize so, sizeOwn commits the node's own end as the size, below
+	// another node's committed end, and appendAtKernel writes an O_APPEND WRITE at the offset the
+	// kernel sent.
+	lockKeepsAttrs, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel bool
 	// startUnsized leaves the size out of what a mount's start takes from the volume's record, and
 	// overQuota lets a write grow the volume past the room its last sum left.
 	startUnsized, overQuota bool

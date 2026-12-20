@@ -587,10 +587,13 @@ func (m *Machine) commitLost(o *op, errno fuseproto.Errno, out *Output) {
 // direct handle's or a copy's that no GETATTR goes before, and O_APPEND write fetch them, once the
 // session takes the file's lock key.
 func (m *Machine) keyTaken(o *op, out *Output) {
+	n := m.node(o.req.NodeID)
 	if !m.plant.lockKeepsAttrs {
 		out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, -1, 0)
-		n := m.node(o.req.NodeID)
-		n.appendFetch, n.refetch = true, true
+		n.appendFetch = true
+	}
+	if !m.plant.lockKeepsSize {
+		n.refetch = true
 		m.change(n)
 	}
 }

@@ -308,6 +308,9 @@ recall/ci-drain-zero.cfg	59
 recall/ci-failover.cfg	196
 recall/ci-handles.cfg	28
 recall/ci-kernel.cfg	129
+recall/ci-lock.cfg	24
+recall/ci-lock-size.cfg	103
+recall/ci-lock-trunc.cfg	128
 recall/ci-mapped.cfg	142
 recall/ci-raise-lapse.cfg	304
 recall/ci-raise.cfg	275
@@ -327,6 +330,9 @@ recall/neg-drain-late-ask.cfg	1
 recall/neg-drain-no-drop.cfg	1
 recall/neg-evict-at-once.cfg	1
 recall/neg-grace-by-time.cfg	1
+recall/neg-grant-keeps-attrs.cfg	1
+recall/neg-grant-keeps-size.cfg	1
+recall/neg-grant-trunc-held-size.cfg	1
 recall/neg-keep-cache.cfg	1
 recall/neg-leave-ws-early.cfg	1
 recall/neg-local-size.cfg	1

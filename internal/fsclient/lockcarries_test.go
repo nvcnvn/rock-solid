@@ -450,10 +450,16 @@ func TestALostReleaseShowsTheCommittedSize(t *testing.T) {
 
 // A read the kernel sends the daemon under a lock with no attribute fetch first, a direct handle's
 // READ or a COPY_FILE_RANGE from the file, finds what the lock's previous holder on another node let
-// go of, though the holder's node took the file's size before that holder wrote (issue #270).
+// go of, though the holder's node took the file's size before that holder wrote (issue #270);
+// planted lockKeepsSize, the grant leaves the daemon's own size and the read stops short.
 func TestAReadUnderTheLockWithNoGetattrSeesThePreviousHoldersRelease(t *testing.T) {
-	for _, op := range []fuseproto.Opcode{fuseproto.OpRead, fuseproto.OpCopyFileRange} {
+	for _, c := range []struct {
+		op      fuseproto.Opcode
+		planted bool
+	}{{fuseproto.OpRead, false}, {fuseproto.OpCopyFileRange, false}, {fuseproto.OpRead, true}, {fuseproto.OpCopyFileRange, true}} {
+		op := c.op
 		h := newMount(t, Config{})
+		h.m.plant.lockKeepsSize = c.planted
 		ino, fh := h.create(meta.RootInode, "counter")
 		dst, dfh := h.create(meta.RootInode, "copy")
 		b := otherNode(h)
@@ -470,8 +476,8 @@ func TestAReadUnderTheLockWithNoGetattrSeesThePreviousHoldersRelease(t *testing.
 			h.ok(h.send(fuseproto.Request{Opcode: op, NodeID: ino, Fh: fh, OutNodeID: dst, OutFh: dfh, Length: 8}))
 			got = h.read(dst, dfh, 0, 8)
 		}
-		if !bytes.Equal(got, words(1, 0, 8)) {
-			t.Errorf("opcode %d: under the lock the file reads %x, not the previous holder's %x", op, got, words(1, 0, 8))
+		if fresh := bytes.Equal(got, words(1, 0, 8)); fresh == c.planted {
+			t.Errorf("opcode %d, lockKeepsSize %v: under the lock the file reads %x, the previous holder's %x", op, c.planted, got, words(1, 0, 8))
 		}
 	}
 }

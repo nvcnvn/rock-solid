@@ -185,6 +185,9 @@ recall/neg-drain-late-ask	fsclient.lateAskCuts	TestPlantedTruncateBugsFailTheTru
 recall/neg-drain-no-drop	open	Recalls at the daemon
 recall/neg-evict-at-once	open	Cache modes under the seeded run
 recall/neg-grace-by-time	open	Cache modes under the seeded run
+recall/neg-grant-keeps-attrs	fsclient.lockKeepsAttrs	TestPlantedBugsFailTheMixedClientsRun
+recall/neg-grant-keeps-size	fsclient.lockKeepsSize	TestAReadUnderTheLockWithNoGetattrSeesThePreviousHoldersRelease
+recall/neg-grant-trunc-held-size	fsclient.truncHeldSize	TestReviewATruncateUnderTheLockCutsThePreviousHoldersBytes
 recall/neg-keep-cache	open	Cache modes under the seeded run
 recall/neg-leave-ws-early	open	Cache modes under the seeded run
 recall/neg-local-size	open	Recalls at the daemon
