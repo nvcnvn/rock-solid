@@ -81,8 +81,10 @@ CONSTANTS
                             \* (FALSE: its node's version, losing the lock's floor)
     ReleaseKeepsFloor,      \* a successor that gives back its predecessor's lock raises the
                             \* lock's floor
-    ReleaseFloorListsInc    \* to the version of a session table that lists its incarnation
+    ReleaseFloorListsInc,   \* to the version of a session table that lists its incarnation
                             \* (FALSE: to its node's acknowledged version, which may predate it)
+    DowngradeKeepsFloor     \* a successor that lowers its predecessor's lock to shared raises
+                            \* the lock's floor as a release does
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -168,7 +170,7 @@ Init ==
                 wkey |-> None, wn |-> 0, B |-> None, hs |-> 0, ra |-> 0, gt |-> 0,
                 stopped |-> FALSE, crashed |-> FALSE, told |-> FALSE,
                 holds |-> IF WithLock /\ c = FirstClient THEN 1 ELSE 0, inflight |-> 0,
-                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> 0, floor |-> 0, nv |-> 0]]
+                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> 0, rd |-> 0, floor |-> 0, nv |-> 0]]
     /\ rate \in [Leaders -> Rates]
     /\ run = [n \in Leaders |-> 1]
     /\ rose = [n \in Leaders |-> FALSE]
@@ -396,6 +398,19 @@ Release(c) ==
     /\ cl' = [cl EXCEPT ![c].holds = 0]
     /\ \E v \in IF ReleaseFloorListsInc THEN incs[c].at .. tver ELSE cl[c].floor .. acked :
           lockFloor' = IF ReleaseKeepsFloor THEN Max(lockFloor, v) ELSE lockFloor
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, budget, hist>>
+
+\* A settled successor lowers the lock its predecessor held to shared (SQLite's commit, a
+\* flock from exclusive to shared): it keeps reading under it, and the next client may take
+\* it, as after a release. The predecessor's writes may still land, so the downgrade raises
+\* the lock's floor as the release does. Only reads tell a downgrade from a release.
+Downgrade(c) ==
+    /\ MaxReads > 0 /\ WithLock /\ lockHolder = c /\ Acting(c) /\ cl[c].settled /\ cl[c].inc > 1
+    /\ ~\E w \in writes : w.c = c /\ w.inc = cl[c].inc
+    /\ lockHolder' = 0
+    /\ cl' = [cl EXCEPT ![c].holds = 0, ![c].rd = cl[c].holds]
+    /\ \E v \in incs[c].at .. tver :
+          lockFloor' = IF DowngradeKeepsFloor THEN Max(lockFloor, v) ELSE lockFloor
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, budget, hist>>
 
 \* The dead daemon's unlock lands, and frees the key if it is still the session's.
@@ -749,11 +764,12 @@ Failed(k) ==
 \* the last activated one its table shows, which answers while it serves its own interval. It
 \* serves none whose floor is above the session-table version it holds: it fetches the table
 \* first; nor while a write it ordered on an older version than the floor has yet to commit or
-\* end; nor one with a floor while its interval is ending over a failed write.
+\* end; nor one with a floor while its interval is ending over a failed write. A shared lock
+\* (rd) reads as the lock does.
 Read(c) ==
     /\ budget.r > 0 /\ Acting(c) /\ Leased(c)
     /\ ~(RefuseWhileStale /\ Stale(c) # {})
-    /\ \E g \in ({cl[c].holds} \cup Stale(c)) \ {0}, j \in activated .. intv :
+    /\ \E g \in ({cl[c].holds, cl[c].rd} \cup Stale(c)) \ {0}, j \in activated .. intv :
        LET p == Primary(j)
            k == nint[p]
        IN /\ p # 0 /\ j <= k /\ Primary(k) = p /\ actd[p] = k
@@ -864,7 +880,8 @@ Next ==
     \/ Tick
     \/ \E c \in Clients : \/ SendRenewal(c) \/ RenewNow(c) \/ Stop(c) \/ Resume(c) \/ CrashClient(c)
                           \/ Evict(c) \/ Write(c) \/ Read(c) \/ Grant(c) \/ StageStart(c)
-                          \/ RestartClient(c) \/ Settle(c) \/ Release(c) \/ RaiseInc(c)
+                          \/ RestartClient(c) \/ Settle(c) \/ Release(c) \/ Downgrade(c)
+                          \/ RaiseInc(c)
                           \/ LateUnlock(c) \/ LetGo(c) \/ Unlock(c)
     \/ \E c \in Clients, m \in rep : Answer(c, m)
     \/ \E t \in 1 .. MaxTerms, m \in req : Renew(t, m)

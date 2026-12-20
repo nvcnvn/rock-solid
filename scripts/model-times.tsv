@@ -382,7 +382,9 @@ sessions/neg-unlock-floor-lost.cfg	23
 sessions/neg-handoff-floor-lost.cfg	87
 sessions/neg-release-floor-lost.cfg	10
 sessions/neg-release-floor-early.cfg	48
+sessions/neg-downgrade-floor-lost.cfg	8
 sessions/ci-release.cfg	461
+sessions/ci-downgrade.cfg	290
 sessions/ci-restart.cfg	100
 sessions/neg-answer-on-commit.cfg	8
 sessions/neg-late-unlock.cfg	2
