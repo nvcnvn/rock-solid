@@ -521,6 +521,9 @@ jobs() {
 	printf "%b" "$1" >"$T/job.901.log"; printf 'gate\tRun scripts/gate-verdict.sh\t2026Z seeds (3) cancelled\n' >"$T/job.902.log"
 	printf 'lint\tRun\t2026Z FAIL\tgithub.com/o/r/cmd/bf\t1s\n' >"$T/job.903.log"
 }
+# The dates stay pinned to the end: each pick is then the lane's own commit, or an earlier rebuild's, and none of those batches is a
+# lane beneath its members or the next rebuild.
+export GIT_AUTHOR_DATE=@1700000000 GIT_COMMITTER_DATE=@1700000000
 branch bd; change bd internal/bd/d.go one; branch be; change be internal/be/e.go one; branch bf; change bf cmd/bf/f.go one; lanes bd be bf
 lane batch b2 "bd:$(tip bd)" "be:$(tip be)" "bf:$(tip bf)" || bad "b2 did not ship"
 runs 80 "$(tip b2)" in_progress '' gate/b2
