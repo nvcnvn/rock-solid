@@ -24,6 +24,7 @@ type storeLoop struct {
 	pool core.BufPool
 	s    *sim.Scheduler
 	ring *Disk
+	l    *loop.Loop
 	lg   *loop.Log
 	r    *storetest.Rig
 	// logged counts the log events the loop handed the store.
@@ -57,7 +58,7 @@ func (sl *storeLoop) start() {
 	if err := l.AttachDisk(dr); err != nil {
 		sl.t.Fatal(err)
 	}
-	sl.ring, sl.lg = dr, l.AttachLog(nil, storetest.Config().Log, chunkstore.FirstLogIO, chunkstore.EndLogIO, 1)
+	sl.ring, sl.l, sl.lg = dr, l, l.AttachLog(nil, storetest.Config().Log, chunkstore.FirstLogIO, chunkstore.EndLogIO, 1)
 	AddWithDisk(node, k, l, dr)
 }
 

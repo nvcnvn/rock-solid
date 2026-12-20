@@ -106,7 +106,6 @@ type costRun struct {
 	up     map[uint32]bool
 	// quiet stops the writes, and reads has the clients read in their place.
 	quiet, reads bool
-	poke         core.Tick
 	// lose plants lost writes: the first write due from each of these times on counts as acknowledged and is never sent.
 	lose []core.Tick
 }
@@ -296,16 +295,6 @@ func (c *costRun) look() {
 			c.epoch = t.Epoch
 			for i := range c.pgs {
 				c.pgs[i].full(whole(&t.Pools[0], i), now)
-			}
-		}
-	}
-	// A simulated loop left idle for core.StopAfter takes its next message for the end of a stop of its process, which
-	// restarts the age of a hung disk's I/O (#244); a real loop's wait ends on the message.
-	if now >= c.poke {
-		c.poke = now + core.StopAfter/4
-		for _, sr := range c.r.ns {
-			if c.r.s.Node(sr.id).Up() {
-				sr.dms[0].post(func(*core.Context) {})
 			}
 		}
 	}
