@@ -32,6 +32,8 @@ scripts/dev/lane.py                                            # the table
 scripts/dev/lane.py set bug12 stage=review next="second check" # adds or changes a line; gate=bug12 for a gate pushed by hand
 scripts/dev/lane.py free                                       # open checklist items no lane works on
 scripts/dev/lane.py ship bug12 --reviewed 4f2a91c              # to the gate, once its review is done
+scripts/dev/lane.py batch b1221a bug12:4f2a91c ui30:9c01d2e   # several reviewed lanes through one gate; --dry shows the plan
+scripts/dev/lane.py batch-drop b1221a ui30                     # after the batch failed in ui30's package: b1221a-2 without it
 scripts/dev/lane.py lander bug12                               # its lander again, after one that died
 scripts/dev/lane.py watch --dry                                # what is stuck now, writing nothing
 ```
@@ -40,6 +42,19 @@ scripts/dev/lane.py watch --dry                                # what is stuck n
 commits of another lane that has not shipped. It rebases onto the gate in flight, or main, runs the private check and lint, pushes
 `gate/bug12` (`gate/bug12-2` on a second try: it never force-pushes or deletes a branch) and starts `land-after.sh`, whose log is
 `runs/land-bug12.log`. Where it stops, it says what to do; after one that was cut short, run the same again.
+
+`batch` puts lanes that each passed review, their package tests and lint through one gate: a gate run costs about an hour of runners
+whatever it carries, and a failure names its package, so lanes in different packages share one with little risk. It takes each lane
+under the checks `ship` makes, refuses a protocol lane (one that changes `models/` or a file the model gate calls a protocol file: it
+gates alone) and two lanes that touch one package (`--force` takes them), cherry-picks each lane's own commits onto the base `ship`
+would pick, on a branch and worktree named after the batch, and ships that (`ship` picks the base again under its lock, and rebases
+onto a gate pushed meanwhile). Its members turn `gate` with it and `landed` when the watchdog sees it land. After a failed batch,
+`batch-drop` reads the jobs with a failed step (gate.yml's fail-fast cancels the job that failed, so its conclusion says nothing), takes
+the packages their `FAIL` lines name, less a seed that fails at main's tip too, and says which lanes touch them. It sends the lane named
+back to `fixing`, and the lanes stacked on it back to `review`, and ships the rest as `<batch>-2`, after checking that batch before it
+changes the table; one that stops later is run again. A failure no lane touches drops none: replay it on main, and if it fails there
+too or was a runner's fault, `gh run rerun --failed`. Two lanes that touch it: run the failing test on each alone (`boxrun.sh`) and
+drop the one that fails.
 
 `night-dispatch.sh` runs `lane.py watch` every 10 minutes. It reports and never stops, cancels or restarts anything: a command under one of
 these scripts that should take seconds and still runs after 10 minutes, or such an ssh that `boxrun.sh` did not start; a request that waits over 10 minutes though it fits, on the Mac or
