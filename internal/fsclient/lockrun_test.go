@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"weak"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -883,6 +885,24 @@ func TestTheLockRunsFoundSeeds(t *testing.T) {
 	for _, seed := range []uint64{24407, 1650, 2851} {
 		if err := newMixedLockRun(t, seed).runLocks(); err != nil {
 			t.Errorf("mixed seed %d: %v", seed, err)
+		}
+	}
+}
+
+// TestALockRunsStateOutlivesNoSeed checks a seed's meta state is garbage once its run ends.
+func TestALockRunsStateOutlivesNoSeed(t *testing.T) {
+	var states []weak.Pointer[meta.State]
+	for seed := range uint64(3) {
+		r := newMixedLockRun(t, seed+1)
+		if err := r.runLocks(); err != nil {
+			t.Fatalf("seed %d: %v", seed+1, err)
+		}
+		states = append(states, weak.Make(r.nodes[0].h.s))
+	}
+	runtime.GC()
+	for i, s := range states {
+		if s.Value() != nil {
+			t.Fatalf("seed %d's meta state is still reachable after its run ended", i+1)
 		}
 	}
 }

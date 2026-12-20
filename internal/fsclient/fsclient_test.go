@@ -56,7 +56,6 @@ func newMount(t testing.TB, cfg Config) *mount {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(s.Close)
 	var f meta.FS
 	f.Volume = vol
 	if err := f.Root(&rootAttr); err != nil {
