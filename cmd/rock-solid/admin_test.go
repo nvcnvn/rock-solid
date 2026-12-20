@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
 func TestACommandThatClearsAsTheClusterStartsReadsAsWaiting(t *testing.T) {
@@ -23,6 +24,8 @@ func TestACommandThatClearsAsTheClusterStartsReadsAsWaiting(t *testing.T) {
 		{"another leader", fmt.Errorf("no answer from the control-plane leader within 20s: %w", notLeader(1, core.NodeID{Node: 2}, true)),
 			"rock-solid: no answer from the control-plane leader within 20s: voter 1 is not the leader, node 2 is\n"},
 		{"a real refusal", refusal("disk 3 is up"), "rock-solid: refused: disk 3 is up\n"},
+		{"a fenced voter", fmt.Errorf("no answer from the control-plane leader within 20s: voter 1: %w", refusal(meta.ErrVoterFenced.Error())),
+			"rock-solid: no answer from the control-plane leader within 20s: voter 1: refused: " + meta.ErrVoterFenced.Error() + "\n"},
 	} {
 		var out bytes.Buffer
 		printFailure(&out, c.err)

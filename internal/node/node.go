@@ -186,8 +186,11 @@ type Node struct {
 func (n *Node) Ctl() core.NodeID { return n.cfg.Ctls[n.ctl] }
 
 // move talks to the one at, if it is a voter, or else to the next, and sends it the fetch in
-// flight. It moves at most once an Interval: a move re-points every replica, each sending at once,
-// and while the driver backs off each send fails with another loss.
+// flight and, when at is a leader a voter named, the heartbeat: a redirect's answer arrives just
+// after the heartbeat it answers, so waiting for the next one would leave the node's disks a
+// second longer without a membership to start on. It moves at most once an Interval: a move
+// re-points every replica, each sending at once, and while the driver backs off each send fails
+// with another loss.
 func (n *Node) move(ctx *core.Context, at core.NodeID, known bool, out *Output) {
 	i := slices.Index(n.cfg.Ctls, at)
 	if !known || i < 0 {
@@ -199,6 +202,9 @@ func (n *Node) move(ctx *core.Context, at core.NodeID, known bool, out *Output) 
 	n.ctl, n.moveAt, n.served = i, ctx.Now+Interval, lease.Time{Boot: ctx.Now, Raw: ctx.Raw}
 	out.Moved, out.Ctl = true, n.Ctl()
 	n.startAt = 0
+	if known {
+		n.heartbeat(ctx, out)
+	}
 	n.session(ctx, out)
 	if n.fetching {
 		n.fetching = false

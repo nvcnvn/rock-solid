@@ -66,11 +66,22 @@ func (r *purgeRun) sweptEverywhere() error {
 // again after a reboot, so chunks only its own pass punches are left: a primary orders its
 // sweeper's first punch and the rest are lost, its session is evicted so the session table moves,
 // and it is rebooted. It finishes its sweep under a new client whose incarnation is above the
-// old one's, and no primary fences a punch. Seed 1 sends one of node 4's punches over the network;
-// on a seed whose schedule leaves node 4 primary of each chunk it holds, it sweeps through its own
-// replica alone, and the run shows nothing.
+// old one's, and no primary fences a punch. A seed whose schedule leaves node 4 primary of each
+// chunk it holds sweeps through its own replica alone and shows nothing, so the test runs the first
+// seed from 1 that sends one of node 4's punches over the network: which seeds do moves with every
+// change to the cluster's schedule.
 func TestEveryDiskSweepsADeletedVolumeAcrossARestart(t *testing.T) {
-	r := newPurgeRun(t, 1, purgePlants{})
+	for seed := uint64(1); !sweepsAcrossARestart(t, seed); seed++ {
+		if seed == 20 {
+			t.Fatal("no seed from 1 to 20 sent node 4's sweeper's punch to a primary over the network")
+		}
+	}
+}
+
+// sweepsAcrossARestart is TestEveryDiskSweepsADeletedVolumeAcrossARestart's run at seed, false
+// when no primary answered node 4's sweeper over the network.
+func sweepsAcrossARestart(t *testing.T, seed uint64) bool {
+	r := newPurgeRun(t, seed, purgePlants{})
 	if err := r.prepare(); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +152,11 @@ func TestEveryDiskSweepsADeletedVolumeAcrossARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !r.until(settleWithin, func() bool { return answered > 0 }) {
-		t.Fatalf("at %d no primary answered node %d's sweeper over the network", r.s.Time(), crashed)
+		if err := r.inv.Check(); err != nil || r.stopped() {
+			t.Fatalf("seed %d: at %d the run stopped: %v", seed, r.s.Time(), err)
+		}
+		t.Logf("seed %d: at %d no primary answered node %d's sweeper over the network", seed, r.s.Time(), crashed)
+		return false
 	}
 	st := r.ns[0].dms[0].dl.D.Store()
 	v := st.Sessions().Version
@@ -172,5 +187,6 @@ func TestEveryDiskSweepsADeletedVolumeAcrossARestart(t *testing.T) {
 	if err := r.inv.Check(); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("swept at %d, %d sweeper punches over the network, %d by node %d after its restart, %d tables held back", r.s.Time(), sweeps, after, crashed, len(hands))
+	t.Logf("seed %d swept at %d, %d sweeper punches over the network, %d by node %d after its restart, %d tables held back", seed, r.s.Time(), sweeps, after, crashed, len(hands))
+	return true
 }

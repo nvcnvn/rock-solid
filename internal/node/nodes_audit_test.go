@@ -243,7 +243,7 @@ var auditPlants = []struct {
 	disk         runDisk
 	set          func(r *nodesRun)
 }{
-	{"AtMostOneLeader", "raftshard voteEveryone", 160, 1, runDisk{}, func(r *nodesRun) {
+	{"AtMostOneLeader", "raftshard voteEveryone", 965, 1, runDisk{}, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if s := h.Shard(); s != nil && s.Raft() != nil {
 				s.Raft().PlantVoteEveryone()
