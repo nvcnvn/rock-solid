@@ -199,9 +199,10 @@ type plants struct {
 	// lockFloorLost takes no lock floor from a lock request's scan, floorHandoffLost none from a
 	// predecessor, and releaseFloorLost raises none when it unlocks a predecessor's lock, and
 	// releaseFloorEarly raises it to the node's acknowledged version as its scan returns, and
-	// downgradeFloorLost raises none when it lowers a predecessor's exclusive lock to shared.
+	// downgradeFloorLost raises none when it lowers a predecessor's exclusive lock to shared, and
+	// settleLost never lowers a key a request left stronger than its owners need.
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost,
-	releaseFloorLost, releaseFloorEarly, downgradeFloorLost bool
+	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, settleLost bool
 	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file,
 	// sizeOwn commits the node's own end as the size, below another node's committed end, and
 	// appendAtKernel writes an O_APPEND WRITE at the offset the kernel sent.

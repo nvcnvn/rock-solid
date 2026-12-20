@@ -290,5 +290,7 @@ func (m *Machine) waitListing(o *op, fl *fileLocks, out *Output) {
 	if busy {
 		m.wake(fl, out)
 	}
-	m.lockOp(fl.ino, 0, fl.kind, out)
+	if !m.plant.settleLost {
+		m.lockOp(fl.ino, 0, fl.kind, out)
+	}
 }

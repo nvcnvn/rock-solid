@@ -21,6 +21,7 @@ const (
 	invLockOrder  = "a lock reaches its next holder only once every node holds its old holder's fence"
 	invLeftLock   = "a mount changes nothing while a process relies on a lock of a session it left"
 	invLockFloor  = "a successor that gives back or downgrades its predecessor's lock leaves the lock floor at least the version that committed its incarnation"
+	invKeyNeed    = "once no request is pending, with the owners still holding their locks, each session's key of a file's kind of lock is the strongest mode its owners hold"
 	// keyLeft is the healed run's failure for a key that outlives every lock of its session.
 	keyLeft = "is left with no process holding a lock"
 )
@@ -56,7 +57,8 @@ type lockRun struct {
 	plant    plants
 	// orderErr is the first grant invLockOrder found too early, floorErr the first release
 	// invLockFloor found leaving too old a floor.
-	orderErr, floorErr error
+	// needErr is the first key heal found, once quiet, of another mode than its owners need.
+	orderErr, floorErr, needErr error
 	// incAt is the version of the run's table that listed each successor's incarnation, by
 	// session and incarnation.
 	incAt map[[2]uint64]uint64
@@ -174,6 +176,7 @@ func newLockRun(t *testing.T, seed uint64, p plants) *lockRun {
 	r.inv.Register(invLockOrder, func() error { return r.orderErr })
 	r.inv.Register(invLeftLock, r.leftKept)
 	r.inv.Register(invLockFloor, func() error { return r.floorErr })
+	r.inv.Register(invKeyNeed, func() error { return r.needErr })
 	return r
 }
 
@@ -661,8 +664,9 @@ func (r *lockRun) settle() error {
 }
 
 // heal stops the faults: every fenced node takes a new session, every fence is acknowledged and
-// known, and each process lets go or is interrupted, until no request is left and no live
-// session holds a key.
+// known, and each blocked process is interrupted; once no request is pending, with the holders
+// still holding, it checks invKeyNeed, then each process lets go, until no request is left and no
+// live session holds a key.
 func (r *lockRun) heal() error {
 	for len(r.late) > 0 {
 		r.applyLate()
@@ -676,10 +680,11 @@ func (r *lockRun) heal() error {
 	for _, n := range r.nodes {
 		r.know(n)
 	}
+	checked := false
 	for range 200 {
 		for _, o := range r.owners {
 			switch {
-			case o.pending.Unique == 0 && (o.holds() || o.left):
+			case checked && o.pending.Unique == 0 && (o.holds() || o.left):
 				n := r.nodes[o.node]
 				var closes bool
 				if o.pending, closes = r.closing(o); !closes {
@@ -699,10 +704,17 @@ func (r *lockRun) heal() error {
 		if err := r.settle(); err != nil {
 			return err
 		}
-		quiet := !slices.ContainsFunc(r.owners, func(o *runOwner) bool { return o.pending.Unique != 0 || o.holds() || o.left })
+		idle := !slices.ContainsFunc(r.owners, func(o *runOwner) bool { return o.pending.Unique != 0 })
 		for _, n := range r.nodes {
-			quiet = quiet && n.h.m.Pending() == 0
+			idle = idle && n.h.m.Pending() == 0
 		}
+		if idle && !checked {
+			checked, r.needErr = true, r.keysNeeded()
+			if err := r.inv.Check(); err != nil {
+				return err
+			}
+		}
+		quiet := idle && !slices.ContainsFunc(r.owners, func(o *runOwner) bool { return o.holds() || o.left })
 		if quiet {
 			for _, n := range r.nodes {
 				if len(n.h.m.leftLocks) > 0 {
@@ -731,6 +743,33 @@ func (r *lockRun) heal() error {
 		}
 	}
 	return errors.New("the healed run never went quiet: " + strings.Join(left, ", "))
+}
+
+// keysNeeded checks that each node's session holds, of each kind of lock of the run's file, a key
+// of the strongest mode its owners hold, and none when they hold none.
+func (r *lockRun) keysNeeded() error {
+	keys := lockKeys(r.nodes[0].h, r.ino)
+	for _, n := range r.nodes {
+		for _, kind := range []byte{0, meta.LockFlock} {
+			var need byte
+			for _, fl := range n.h.m.locks {
+				if fl.ino == r.ino && fl.kind == kind {
+					need = fl.need()
+				}
+			}
+			var have byte
+			held := 0
+			for _, k := range keys {
+				if k.Session == n.h.m.cfg.Session && k.Mode&meta.LockFlock == kind {
+					have, held = max(have, k.Mode&^meta.LockFlock), held+1
+				}
+			}
+			if have != need || held > 1 {
+				return lockErrorf(r.keyFacts(n.h.m.cfg.Session, kind|have), "session %d holds %d keys of kind %d, the strongest of mode %d, while its owners need mode %d", n.h.m.cfg.Session, held, kind, have, need)
+			}
+		}
+	}
+	return nil
 }
 
 // newMixedLockRun is the lock run whose owners take flocks or fcntl locks as the seed draws, and
@@ -774,7 +813,8 @@ func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 // a successor that adopts no lock, a mount that keeps no lock of a session it left, a RELEASE
 // that lets go of no flock, whose key outlives its owners, and a successor's release of its
 // predecessor's lock raising the floor to its node's acknowledged version, not waiting for a table
-// listing its incarnation, or not at all; and within
+// listing its incarnation, or not at all; within the first 400 (about one seed in 170), a key a
+// request left stronger than its owners need that no settle lowers, fcntl or flock; and within
 // the first 3000, keys that name no daemon, so a
 // dead one's late unlock frees its successor's (seeds 343, 617 and 1215 among the first, so a
 // change to the run's draws still finds one).
@@ -784,17 +824,21 @@ func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 		inv            string
 		seeds          uint64
 		ranged, flocks bool
+		// also, when set, must be in the error too.
+		also string
 	}{
-		{plants{lockUnacked: true}, invLockOrder, 50, false, false},
-		{plants{lockLocal: true}, invLockHolder, 50, false, false},
-		{plants{lockLocal: true}, invLockHolder, 50, true, false},
-		{plants{locksDropped: true}, invLockHolder, 50, false, false},
-		{plants{lockNoWriter: true}, invLockHolder, 3000, false, false},
-		{plants{leftForgotten: true}, invLeftLock, 50, false, false},
-		{plants{flockReleaseLost: true}, keyLeft, 50, false, true},
-		{plants{releaseFloorEarly: true}, invLockFloor, 50, false, false},
-		{plants{releaseFloorLost: true}, invLockFloor, 50, false, false},
-		{plants{downgradeFloorLost: true}, invLockFloor, 50, false, false},
+		{plants{lockUnacked: true}, invLockOrder, 50, false, false, ""},
+		{plants{lockLocal: true}, invLockHolder, 50, false, false, ""},
+		{plants{lockLocal: true}, invLockHolder, 50, true, false, ""},
+		{plants{locksDropped: true}, invLockHolder, 50, false, false, ""},
+		{plants{lockNoWriter: true}, invLockHolder, 3000, false, false, ""},
+		{plants{leftForgotten: true}, invLeftLock, 50, false, false, ""},
+		{plants{flockReleaseLost: true}, keyLeft, 50, false, true, ""},
+		{plants{releaseFloorEarly: true}, invLockFloor, 50, false, false, ""},
+		{plants{releaseFloorLost: true}, invLockFloor, 50, false, false, ""},
+		{plants{downgradeFloorLost: true}, invLockFloor, 50, false, false, ""},
+		{plants{settleLost: true}, invKeyNeed, 400, false, false, ""},
+		{plants{settleLost: true}, invKeyNeed, 400, false, true, "kind 16"},
 	} {
 		found := false
 		for seed := uint64(1); seed <= c.seeds && !found; seed++ {
@@ -807,7 +851,7 @@ func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 			}
 			r.inv.Only(c.inv)
 			err := r.runLocks()
-			found = err != nil && strings.Contains(err.Error(), c.inv)
+			found = err != nil && strings.Contains(err.Error(), c.inv) && strings.Contains(err.Error(), c.also)
 		}
 		if !found {
 			t.Errorf("plant %d: no seed broke %q", i, c.inv)
