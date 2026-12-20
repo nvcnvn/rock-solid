@@ -112,7 +112,9 @@ func (a *CtlAsk) Silent(dst []uint32) []uint32 {
 func (a *CtlAsk) Named(dst []uint32) []uint32 { return append(dst, a.named...) }
 
 // OnEvent takes an answer, a peer's ask or a timer; started it drops every message, fenced every
-// one but an ask, which it answers with no log as before.
+// one but an ask, which it answers with no log as before, and a node's, which it answers, asking or
+// fenced, that it knows no leader, as a voter that knows none does, so the node moves to its next
+// voter at once rather than waiting MoveAfter while its disks go silent at the leader.
 func (a *CtlAsk) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 	if ev.Kind == core.EvNetRecv {
 		if !a.ok {
@@ -148,6 +150,11 @@ func (a *CtlAsk) recv(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 		a.fences.peer(ev.Peer.Node).log = log
 		act := core.Action{Kind: core.ActNetSend, Peer: ev.Peer, Reply: true}
 		if encodeVoterAnswer(ctx.Pool, a.group, &voterAnswer{round: round}, &act.Msg) == nil {
+			out.Actions = append(out.Actions, act)
+		}
+	case kind == KindNodeReport || kind == KindSessionFetch || kind == KindTableFetch || kind == KindSessionStart || kind == KindAdmin || kind == KindSessionBeat:
+		act := core.Action{Kind: core.ActNetSend, Peer: ev.Peer, Reply: true}
+		if EncodeLeader(ctx.Pool, a.group, core.NodeID{}, false, &act.Msg) == nil {
 			out.Actions = append(out.Actions, act)
 		}
 	case kind == KindVoterAnswer && a.err == nil:
