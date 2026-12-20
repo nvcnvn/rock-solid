@@ -143,6 +143,7 @@ func (rr *rotRun) inject() {
 	first, last := badRegion(rr.rng, e)
 	c.s.Node(uint32(n)).Disk(0).StickyBad(first, last, effect)
 	c.tape.Record(ch.Hash(), 0, n, "disk %d's block %d of %v at %s goes bad, LBAs %d to %d: %v", c.ids[n], b, ch, ver(e.Version), first, last, effect)
+	c.noteRot(n, ch, b, e.Version)
 	rr.regions = append(rr.regions, rotRegion{n, first, last, effect, ch, e.Version})
 	if rr.rng.Chance(1, 8) {
 		for _, o := range rr.serving() {
@@ -150,6 +151,7 @@ func (rr *rotRun) inject() {
 				at := e.BlockLBA(uint16(b))
 				c.s.Node(uint32(o)).Disk(0).StickyBad(at, at, effect)
 				c.tape.Record(ch.Hash(), 0, o, "disk %d's block %d of %v at %s goes bad too, LBA %d: %v", c.ids[o], b, ch, ver(e.Version), at, effect)
+				c.noteRot(o, ch, b, e.Version)
 				rr.regions = append(rr.regions, rotRegion{o, at, at, effect, ch, e.Version})
 			}
 		}

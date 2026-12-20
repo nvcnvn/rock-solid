@@ -33,7 +33,7 @@ TCnt(v) == v % TBase
 \* restart: a refusal of a version of its interval by a store that serves, an
 \* mfail line, has no step. That no step, not UnchangedIntervalAccepts, which
 \* a budget for "mfail" leaves silent on refusals, is what rejects one.
-TPlanSet == {[free |-> FALSE, m |-> TPlan, w |-> TWrites, f |-> {"restart", "format", "ownfail", "lateask", "mfail", "lose", "trim", "past", "late", "fill"},
+TPlanSet == {[free |-> FALSE, m |-> TPlan, w |-> TWrites, f |-> {"restart", "format", "ownfail", "lateask", "mfail", "lose", "trim", "past", "late", "fill", "rot"},
               t |-> 0, k |-> 100000, s |-> 100000]}
 TMaint == [p \in TPG |-> FALSE]
 TRates == [n \in TNode |-> {1000}]
@@ -229,6 +229,16 @@ RepairedMaps(l) ==
     \/ /\ l.at = l.v
        /\ l.v \in MapOf(ddisk[l.n], l.c) \cup {rcv[ddisk[l.n]][l.c].v}
 
+\* A rot line is blocks the run made bad over version v of c on disk d. Where a
+\* disk later reports v in doubt (need, rotDoubted in tools/tracedata), RotBlock
+\* takes a block of the disk's map stored at v, so the replay may drop v
+\* (Doubtful), or the line stutters where none is good: the rot is already
+\* there. Any other rot line stutters: the trace takes a write as its first
+\* block, so the spec's block of the rot is not the code's.
+RotLine(l) ==
+    LET B == {b \in 1..Blocks[l.c] : Content(l.c, MapOf(l.d, l.c))[b] = l.v /\ ~Damaged(l.d, l.c, b, MapOf(l.d, l.c))}
+    IN IF l.need /\ dnode[l.d] # 0 /\ B # {} THEN \E b \in B : RotBlock(l.d, l.c, b) ELSE UNCHANGED vars
+
 Line(l) ==
     \/ /\ l.k = "table"
        /\ \A r \in Range(l.rows) : RowMatches(r)
@@ -286,6 +296,8 @@ Line(l) ==
           THEN FullLate(l.n, ChunkPG[l.c], l.c, l.d)
           ELSE /\ l.d \in FullSources(l.n, ChunkPG[l.c], l.c)
                /\ UNCHANGED vars
+    \/ /\ l.k = "rot"
+       /\ RotLine(l)
     \/ /\ l.k = "repaired"
        /\ RepairedMaps(l)
        /\ UNCHANGED vars

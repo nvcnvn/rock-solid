@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 func (g *gen) line(format string, args ...any) {
@@ -202,4 +204,25 @@ func (g *gen) countedBefore(at int, got map[uint64]*reply) int {
 		}
 	}
 	return at
+}
+
+// rotDoubted reports whether a disk later reports in doubt the version whose blocks the Rot record r made bad, which
+// the spec's RotBlock must then have rotted for its replay to drop it (Doubtful). Only then is the rot line RotBlock:
+// the trace takes a write as its first block, so the spec's rotted block is not the code's, and a rot no doubt needs
+// can block a later Order or Fetch the code took on a block it rewrote or a member held whole; a rot taken by choice
+// on every line doubles the states the check keeps for each. A repair of that version on that disk first ends it:
+// the repair's copy, logged past the bad record, vouches for it, so a later doubt has no rot behind it, and the
+// trace takes the repair as a stutter that leaves the spec's rot.
+func (g *gen) rotDoubted(r *trace.Record, rest []trace.Record) bool {
+	d := g.disk(r.Fields[0])
+	for j := range rest {
+		x := &rest[j]
+		switch {
+		case x.Name == trace.OutRepaired && g.specDisk(int(x.Node)+1) == d && x.Fields[0] == r.Fields[1] && x.Fields[2] == r.Fields[3]:
+			return false
+		case x.Name == trace.OutReplyDoubt && x.Fields[0] == r.Fields[0] && x.Fields[1] == r.Fields[1] && x.Fields[2] == r.Fields[3]:
+			return true
+		}
+	}
+	return false
 }

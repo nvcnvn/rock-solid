@@ -238,6 +238,10 @@ const (
 	// OutBaseEnd, a disk's asks for a block ending: chunk version block how; how is 0 for no member's copy with the
 	// block not shown lost, 1 for the block listed lost, 2 for a member's copy taken.
 	OutBaseEnd
+	// OutRot, a harness making blocks of a disk bad until written: disk chunk block version; block is the chunk's block
+	// whose extent holds the bad blocks, which may lie outside them, and version the version the disk's live map
+	// stores that extent at.
+	OutRot
 	numNames
 )
 
@@ -394,6 +398,7 @@ var schemas = [numNames]schema{
 	OutBaseAsk:        {"BaseAsk", KindOutput, []field{fChunk, fVer, {"block", typeNum}, fDisk}},
 	OutBaseAnswer:     {"BaseAnswer", KindOutput, []field{fChunk, fVer, {"block", typeNum}, {"node", typeNum}, {"status", typeNum}}},
 	OutBaseEnd:        {"BaseEnd", KindOutput, []field{fChunk, fVer, {"block", typeNum}, {"how", typeNum}}},
+	OutRot:            {"Rot", KindOutput, []field{fDisk, fChunk, {"block", typeNum}, fVer}},
 }
 
 // persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and
