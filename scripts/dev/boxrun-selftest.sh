@@ -105,6 +105,34 @@ rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null |
 /bin/rm "$T/bin/rm"
 check "a preempted hosted run preempt.py reruns is waited for" "$rc $(grep -c 'placing it again' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1) $(grep -c '' "$T/H/dispatches")" "0 0 hosted	pass 1"
 
+# Hosted refusing says why, at first and every 5 minutes.
+: >"$T/sleeps"
+printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0; exit 0 ;; esac\n[ $(wc -l <"%s") -ge 3 ] || exit 75\n' "$T/sleeps" >"$T/bin/ssh"
+printf '#!/bin/bash\ncase "$*" in *ci-supply.py\\ --hosted) echo 0 3 0 0 ;; *) exec "%s" "$@" ;; esac\n' "$(type -ap python3 | sed -n 2p)" >"$T/bin/python3"
+rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+check "hosted says why it refuses" "$rc $(grep -c 'hosted has no free slot: 3 jobs queued for its 20' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 1 box	pass"
+
+# A run waits on no one runner: each pass asks each runner again, so it starts on the first that has room, here the box on
+# its third ask while lap keeps refusing.
+echo "lap dev@lap.example" >>"$T/hosts"; : >"$T/asks"
+cat >"$T/bin/ssh" <<EOF
+#!/bin/bash
+case "\$*" in *"; kb="*) echo 0; exit 0 ;; *"res run --now"*) ;; *) exit 0 ;; esac
+case "\$*" in *lap.example*) exit 75 ;; esac
+echo >>"$T/asks"; [ \$(wc -l <"$T/asks") -ge 3 ] || exit 75
+EOF
+rc=0; BOXRUN_RUNNER="lap box" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+check "a run starts on the runner that frees" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 box	pass"
+
+# An attempt whose ssh never connected (ssh's own message, in its -E log) never started: the run goes to the next runner, even
+# when the runner is not reachable to stop it.
+cat >"$T/bin/ssh" <<EOF
+#!/bin/bash
+log=/dev/null a=("\$@"); for ((i = 0; i < \$#; i++)); do [ "\${a[i]}" != -E ] || log=\${a[i + 1]}; done
+case "\$*" in *"; kb="*) echo 0; exit 0 ;; *lap.example*"res run --now"*) echo "Connection timed out during banner exchange" >>"\$log"; exit 255 ;; *lap.example*"|| exit 3"*) exit 255 ;; esac
+EOF
+rc=0; BOXRUN_RUNNER="lap box" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+check "a run whose ssh never connected goes on" "$rc $(grep -c 'lap could not be reached; the run never started there' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 1 box	pass"
 # Interrupted while its hosted run is held, boxrun cancels the run and lifts the hold, so preempt.py does not rerun it.
 touch "$T/H/inprog"; rm -f "$held" "$T/H/rerun-done" "$T/H/runs/gh-runs.json"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0; exit 0 ;; esac\nexit 75\n' >"$T/bin/ssh"
@@ -112,5 +140,6 @@ printf '#!/bin/bash\ncase "$*" in *ci-supply.py\\ --hosted) echo 1 0 0 0 ;; *) e
 printf '#!/bin/bash\ntouch "%s"; kill -TERM $PPID\n' "$held" >"$T/bin/sleep"
 rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "an interrupted boxrun lifts its hosted run's hold" "$rc $(ls "$held" 2>/dev/null)" "130 "
+
 [ $fail = 0 ] || cat "$T/out"
 exit $fail

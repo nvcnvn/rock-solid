@@ -7,7 +7,7 @@ what it does and how to run it; run them from your own worktree, whose committed
 | --- | --- |
 | `lane.py` | the table of the work under way: each lane's stage, last sign of life, gate and next step; sends a reviewed branch to the gate; looks for what is stuck |
 | `pregate.sh` (`pregate-run.sh`) | what the gate will check of a change, once before review and after each fix round |
-| `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners |
+| `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners; while none has room it asks each again every 10 s |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
 | `testsum.sh` | what a log's run really ran, so a green run that ran nothing shows |
 | `land-after.sh` | lands a gated branch once the branch under it has landed |

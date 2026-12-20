@@ -30,7 +30,9 @@
 # try job (4 cpu / 16 GB, amd64), and prints the command's output when it ends; one that preempt.py cancels for a gate is
 # placed again on the other runners, never hosted again in that call. local: once hosted has no slot either,
 # the Mac itself, in a worktree of its own, when its ledger (res) admits the run (macOS: Linux-only tests skip). A
-# runner that refuses prints why (its ledger, other tenants, a GitHub job, the heavy lock) at first and every 5 minutes. Each start goes to
+# runner that refuses prints why (its ledger, other tenants, a GitHub job, the heavy lock, hosted's queue) at first and every 5 minutes.
+# The Mac's ledger keeps a waiting boxrun's place in line as one entry named after the first booking it refused, often "in
+# rs-ci": `res ls` shows that entry for as long as the run waits anywhere, not a run tied to rs-ci. Each start goes to
 # runs/run-queue.tsv, each end to runs/boxrun-results.tsv (when, commit, runner, worktree, command, pass, fail
 # or lost, seconds run), so an agent's own runs count as evidence. The body is one block, read whole before it runs, so an edit never reaches a run.
 {
@@ -42,7 +44,8 @@ cur='' started='' pidf=''
 # A failed or lost run's output is kept in runs/failed/, named in its result line, so its cause outlives the caller's terminal.
 mkdir -p "$dev_state/runs/failed"
 runout=$(mktemp "$dev_state/runs/failed/.run.XXXXXX")
-trap 'rm -f "$runout"' EXIT
+sshlog=$runout.ssh
+trap 'rm -f "$runout" "$sshlog"' EXIT
 exec > >(tee -a "$runout") 2> >(tee -a "$runout" >&2)
 # The remote side runs in the session sshd made for it, so a dropped ssh does not stop it: remote_stop
 # <runner> kills that session's process group by the pid it wrote, one file per attempt, and removes its
@@ -188,7 +191,7 @@ result() {
 sshcmd() {
 	case $1 in
 	box) echo "$(dev_ssh) -o BatchMode=yes -o ServerAliveInterval=60" ;;
-	rs-test | rs-ci) echo "ssh -o BatchMode=yes -o ServerAliveInterval=60 -F $HOME/.lima/$1/ssh.config" ;;
+	rs-test | rs-ci) echo "ssh -o BatchMode=yes -o ServerAliveInterval=60 -o ConnectTimeout=10 -F $HOME/.lima/$1/ssh.config" ;;
 	lap) echo "$(dev_ssh) -o BatchMode=yes -o ServerAliveInterval=60 -o ConnectTimeout=5" ;;
 	esac
 }
@@ -281,8 +284,10 @@ env $runenv CI_LIMIT=\${CI_LIMIT:-1500} \"\$@\"; rc=\$?
 cd ~/rock-solid && { flock 9; git worktree remove --force $wt; } 9>~/runs/.boxrun-wt.lock
 exit \$rc' sh $cmd"
 	[ -z "${BOXRUN_DRY:-}" ] || job=true
+	# ssh's own messages go to $sshlog, so a failure to connect, when the run never started, is told from the run's output.
+	: >"$sshlog"
 	# shellcheck disable=SC2046 # sshcmd prints a command and its options
-	${res[@]+"${res[@]}"} $(sshcmd "$r") "$(host "$r")" "set -e; . ~/.profile; set +e
+	${res[@]+"${res[@]}"} $(sshcmd "$r") -E "$sshlog" "$(host "$r")" "set -e; . ~/.profile; set +e
 echo \$\$ >$pidf; find ~/runs -maxdepth 1 -name 'boxrun-*.pid*' -mmin +1440 -delete 2>/dev/null
 t=0 m=0
 $tenants
@@ -294,6 +299,7 @@ exit \$rc" </dev/null &
 	# bash runs a trap only between foreground commands; waiting on a background ssh lets an interrupt in at once.
 	local rc=0
 	wait $! || rc=$?
+	[ ! -s "$sshlog" ] || cat "$sshlog" >&2
 	[ $rc != 75 ] || [ -z "$why" ] || [ ${#res[@]} = 0 ] || echo "boxrun: $r books its $cpu cpu on the Mac too: $(~/.claude/bin/res ls | head -1)" >&2
 	return $rc
 }
@@ -321,7 +327,7 @@ hosted() {
 	read -r free queued sweep tries <<<"$(python3 "$here/ci-supply.py" --hosted)" || return 75
 	[ -n "$tries" ] || return 75
 	if ((free < 1)); then
-		((queued == 0 && sweep > 0)) || return 75
+		((queued == 0 && sweep > 0)) || { [ -z "$why" ] || echo "boxrun: hosted has no free slot: $queued jobs queued for its 20" >&2; return 75; }
 		echo "boxrun: cancelling the seed sweep for a hosted slot" >&2
 		ghrun_cancel_sweep
 	fi
@@ -435,6 +441,9 @@ while :; do
 		rc=0
 		t0=$(date +%s); pidf="\$HOME/runs/boxrun-$tag-$t0.pid"; cur=$r; attempt "$r" $((t0 - start)) "$@" || rc=$?; cur=
 		if [ $rc = 255 ] && [ "$r" != local ]; then
+			if grep -qE 'banner exchange|kex_exchange_identification|connect to host|Could not resolve hostname' "$sshlog"; then
+				echo "boxrun: $r could not be reached; the run never started there" >&2; down="$down$r "; continue
+			fi
 			krc=0
 			remote_stop "$r" || krc=$?
 			case $krc in
