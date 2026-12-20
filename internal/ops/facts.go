@@ -271,13 +271,18 @@ type Host struct {
 	Ctl  bool   `json:"ctl"`
 }
 
-// Map is the versions of the cluster map the node holds and the voter it reports to, 0 for none.
+// Map is the versions of the cluster map the node holds and the voter it reports to, 0 for none:
+// the memberships the voters it reported to sent it since it started, the age of the last, and how long until it moves
+// to the next voter if none comes, 0 once due or with no other voter.
 type Map struct {
-	Epoch     uint64 `json:"table_epoch"`
-	Sessions  uint64 `json:"session_table_version"`
-	ShardMap  uint64 `json:"shard_map_version"`
-	Format    uint32 `json:"format_level,omitempty"`
-	ReportsTo uint32 `json:"reports_to"`
+	Epoch           uint64    `json:"table_epoch"`
+	Sessions        uint64    `json:"session_table_version"`
+	ShardMap        uint64    `json:"shard_map_version"`
+	Format          uint32    `json:"format_level,omitempty"`
+	ReportsTo       uint32    `json:"reports_to"`
+	Memberships     uint64    `json:"memberships"`
+	MembershipAgeUs core.Tick `json:"membership_age_us"`
+	MovesInUs       core.Tick `json:"moves_to_next_voter_in_us"`
 	// SessionsMalformed counts the session tables the node dropped as malformed since it started.
 	SessionsMalformed uint64 `json:"session_tables_malformed,omitempty"`
 }

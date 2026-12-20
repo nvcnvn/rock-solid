@@ -12,6 +12,18 @@
           "minimum": 0,
           "type": "integer"
         },
+        "membership_age_us": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memberships": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "moves_to_next_voter_in_us": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "reports_to": {
           "minimum": 0,
           "type": "integer"

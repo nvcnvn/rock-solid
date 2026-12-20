@@ -485,6 +485,9 @@ func TestExplainNamesPeersAndRecorder(t *testing.T) {
 		c.node(n).Node.Hosts = slices.DeleteFunc(slices.Clone(c.node(n).Node.Hosts), func(h Host) bool { return !h.Ctl && h.Node != n })
 	}
 	c.node(1).Recorder = Recorder{Dir: "/var/lib/rock-solid/recorder"}
+	m := &c.node(1).Map
+	m.Memberships, m.MembershipAgeUs, m.MovesInUs = 14, 2_100_000, 5_400_000
+	c.node(3).Map.MovesInUs = 7_500_000
 	st := c.status()
 	if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, "peers    node-1, which holds the primary's copy, has no address for node-2, node-3 in its -peers") {
 		t.Fatalf("%v:\n%s", err, s)
@@ -495,7 +498,14 @@ func TestExplainNamesPeersAndRecorder(t *testing.T) {
 	if s, err := st.Explain("pg", "1.1"); err != nil || strings.Contains(s, "peers") {
 		t.Fatalf("a healthy PG names peers: %v:\n%s", err, s)
 	}
-	if s, _ := st.Explain("node", "node-1"); !strings.Contains(s, "recorder writing to /var/lib/rock-solid/recorder\n") || !strings.Contains(s, "reports  to the control-plane voter on node-10\n") {
+	if s, _ := st.Explain("node", "node-1"); !strings.Contains(s, "recorder writing to /var/lib/rock-solid/recorder\n") ||
+		!strings.Contains(s, "reports  to the control-plane voter on node-10, the last of 14 memberships 2.1s ago; it moves to the next voter in 5.4s if none comes\n") {
+		t.Fatalf("%s", s)
+	}
+	if s, _ := st.Explain("node", "node-2"); !strings.Contains(s, "reports  to the control-plane voter on node-10\n") {
+		t.Fatalf("a node whose facts have no membership fields (an older release's, or one voter's) reads:\n%s", s)
+	}
+	if s, _ := st.Explain("node", "node-3"); !strings.Contains(s, "reports  to the control-plane voter on node-10, no membership since it started; it moves to the next voter in 7.5s if none comes\n") {
 		t.Fatalf("%s", s)
 	}
 	if s, _ := st.Explain("node", "node-2"); !strings.Contains(s, "recorder off\n") {

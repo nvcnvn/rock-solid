@@ -203,6 +203,16 @@
         "keep_bytes": 0
       },
       "reports_to": 10,
+      "map": {
+        "table_epoch": 7,
+        "session_table_version": 4,
+        "shard_map_version": 3,
+        "format_level": 7,
+        "reports_to": 10,
+        "memberships": 0,
+        "membership_age_us": 0,
+        "moves_to_next_voter_in_us": 0
+      },
       "session": {
         "id": 8,
         "incarnation": 1,
@@ -454,6 +464,15 @@
         "keep_bytes": 0
       },
       "reports_to": 0,
+      "map": {
+        "table_epoch": 0,
+        "session_table_version": 0,
+        "shard_map_version": 0,
+        "reports_to": 0,
+        "memberships": 0,
+        "membership_age_us": 0,
+        "moves_to_next_voter_in_us": 0
+      },
       "session": {
         "id": 0,
         "incarnation": 0,
@@ -689,6 +708,15 @@
         "keep_bytes": 0
       },
       "reports_to": 0,
+      "map": {
+        "table_epoch": 0,
+        "session_table_version": 0,
+        "shard_map_version": 0,
+        "reports_to": 0,
+        "memberships": 0,
+        "membership_age_us": 0,
+        "moves_to_next_voter_in_us": 0
+      },
       "session": {
         "id": 0,
         "incarnation": 0,

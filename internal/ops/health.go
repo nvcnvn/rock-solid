@@ -167,8 +167,10 @@ type NodeStatus struct {
 	// Hosts are the nodes whose addresses its -peers and -ctl give, as it reported them.
 	Hosts    []uint32 `json:"hosts"`
 	Recorder Recorder `json:"recorder"`
-	// ReportsTo is the control-plane voter's node it sends its heartbeats to, 0 for none.
+	// ReportsTo is the control-plane voter's node it sends its heartbeats to, 0 for none; Map holds the memberships
+	// it got and when it moves to the next voter.
 	ReportsTo uint32 `json:"reports_to"`
+	Map       Map    `json:"map"`
 	// Session is the client session it holds, with its grants.
 	Session Session `json:"session"`
 	// Loops are its event loops and their buffer pools, and Links its connections to its peers
@@ -514,6 +516,7 @@ func (v *view) nodes() []NodeStatus {
 		n.Answered = r.Answered
 		if f := r.Facts; f != nil {
 			n.Release, n.Build, n.Roles, n.Unanswered, n.Recorder, n.ReportsTo, n.Session = f.Node.Release, f.Node.Build, f.Node.Roles, f.Unanswered, f.Recorder, f.Map.ReportsTo, f.Session
+			n.Map = f.Map
 			n.Loops, n.Links, n.AnswerAgeUs = f.Loops, f.Links, f.AgeUs
 			if f.Formatting != nil {
 				n.Formatting = *f.Formatting

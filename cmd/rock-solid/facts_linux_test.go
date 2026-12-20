@@ -343,7 +343,9 @@ func TestFactsWithoutControlPlane(t *testing.T) {
 		stop()
 		time.Sleep(2 * time.Second)
 		g := getFacts(t, &p.facts)
-		if g.Map != f.Map || !reflect.DeepEqual(g.Members, f.Members) || len(g.Replicas) != 1 || g.Replicas[0].Group != f.Replicas[0].Group ||
+		gm, fm := g.Map, f.Map
+		gm.MembershipAgeUs, gm.MovesInUs, fm.MembershipAgeUs, fm.MovesInUs = 0, 0, 0, 0
+		if gm != fm || !reflect.DeepEqual(g.Members, f.Members) || len(g.Replicas) != 1 || g.Replicas[0].Group != f.Replicas[0].Group ||
 			g.Disks[0].State != "open" || g.Disks[0].Epoch != f.Map.Epoch || g.Unanswered != nil {
 			t.Fatalf("with its voter gone the node answers %+v, having answered %+v", g, f)
 		}

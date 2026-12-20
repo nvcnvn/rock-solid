@@ -39,7 +39,14 @@ func (n *Node) Facts(ctx *core.Context, f *ops.Facts) {
 	if n.cfg.Session && !n.cfg.Client {
 		f.Node.Roles = append(f.Node.Roles, "mount")
 	}
-	f.Map = ops.Map{Epoch: n.epoch, Sessions: n.table.Version, ShardMap: n.mapV, Format: n.format, ReportsTo: n.Ctl().Node, SessionsMalformed: n.badSessions}
+	f.Map = ops.Map{Epoch: n.epoch, Sessions: n.table.Version, ShardMap: n.mapV, Format: n.format, ReportsTo: n.Ctl().Node, SessionsMalformed: n.badSessions,
+		Memberships: n.members}
+	if len(n.cfg.Ctls) > 1 {
+		f.Map.MovesInUs = meta.MoveAfter - min(meta.MoveAfter, max(ctx.Now-n.served.Boot, ctx.Raw-n.served.Raw))
+	}
+	if n.members > 0 {
+		f.Map.MembershipAgeUs = ctx.Now - n.memberAt
+	}
 	f.Loops = ops.AppendLoop(f.Loops, 0, ctx.Pool)
 	if n.sess != nil {
 		inc, left, age := n.sess.Held(lease.Now(ctx))

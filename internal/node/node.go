@@ -142,16 +142,18 @@ type Node struct {
 	// the node leaves on the faster, tableAt when it may
 	// fetch the placement table again, wanted whether a fetch has had no table or delta since, and
 	// placed and delta the last placement table and delta it received, and epoch the newest epoch
-	// received.
-	ctl     int
-	moveAt  core.Tick
-	served  lease.Time
-	tableAt core.Tick
-	wanted  bool
-	placed  chunkstore.Table
-	delta   chunkstore.Delta
-	epoch   uint64
-	disks   meta.Membership
+	// received. members counts the memberships the voter it talked to sent, the last at memberAt.
+	ctl      int
+	moveAt   core.Tick
+	served   lease.Time
+	members  uint64
+	memberAt core.Tick
+	tableAt  core.Tick
+	wanted   bool
+	placed   chunkstore.Table
+	delta    chunkstore.Delta
+	epoch    uint64
+	disks    meta.Membership
 	// format is the highest format level an answer gave, and err why the node stops: a level
 	// above its release. plant.keepRunning is the format model's neg-keep-running: the node takes
 	// the membership of a level above its release and runs on.
@@ -555,6 +557,7 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 			}
 			if ev.Peer == n.Ctl() {
 				n.served = lease.Time{Boot: ctx.Now, Raw: ctx.Raw}
+				n.members, n.memberAt = n.members+1, ctx.Now
 			}
 			out.Disks, out.Epoch, out.Grants, out.Maint, out.Member = n.disks.Disks, n.disks.Epoch, n.disks.Grants, n.disks.Maint, true
 			if n.disks.MapV >= n.mapV {

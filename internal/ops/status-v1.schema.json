@@ -1407,6 +1407,47 @@
             },
             "type": "array"
           },
+          "map": {
+            "properties": {
+              "format_level": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "membership_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "memberships": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "moves_to_next_voter_in_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reports_to": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "session_table_version": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "session_tables_malformed": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "shard_map_version": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "table_epoch": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "map_read": {
             "type": "boolean"
           },

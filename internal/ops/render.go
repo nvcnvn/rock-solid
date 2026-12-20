@@ -402,7 +402,17 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			b.WriteString(fmt.Sprintf("loops    %v did not answer in time: their parts are unanswered, not absent\n", n.Unanswered))
 		}
 		if n.ReportsTo != 0 {
-			b.WriteString(fmt.Sprintf("reports  to the control-plane voter on %s\n", NodeName(n.ReportsTo)))
+			b.WriteString("reports  to the control-plane voter on " + NodeName(n.ReportsTo))
+			switch m := n.Map; {
+			case m.Memberships > 0:
+				b.WriteString(fmt.Sprintf(", the last of %s %s ago", count(int(m.Memberships), "membership"), us(m.MembershipAgeUs).Round(time.Millisecond)))
+			case m.MovesInUs > 0:
+				b.WriteString(", no membership since it started")
+			}
+			if n.Map.MovesInUs > 0 {
+				b.WriteString(fmt.Sprintf("; it moves to the next voter in %s if none comes", us(n.Map.MovesInUs).Round(time.Millisecond)))
+			}
+			b.WriteString("\n")
 		}
 		for _, it := range st.Now {
 			if strings.HasPrefix(it.Rule, "voter_") && it.Explain == explainNode(n.Node) {
