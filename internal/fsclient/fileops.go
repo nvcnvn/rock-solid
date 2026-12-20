@@ -14,8 +14,8 @@ const (
 // fallocate answers FALLOCATE. An allocation reserves nothing, as the store is thin: one raising
 // the size runs as a SETATTR of the size, never lowering it, and one under KEEP_SIZE only checks
 // that the volume's size has room for it. A punch flushes the node's buffered writes to the file,
-// zeroes the range below the size and alloc_end, as fresh attributes give them, through the
-// chunks' punches, then sets the mtime as a SETATTR does, so another node's next open drops its
+// zeroes the range below the size and alloc_end, its ends outside the hole, as fresh attributes
+// give them, through the chunks' punches, then sets the mtime as a SETATTR does, so another node's next open drops its
 // cache of the file. Its range may pass the largest file.
 func (m *Machine) fallocate(o *op, out *Output) {
 	ino := o.req.NodeID
@@ -59,6 +59,16 @@ func (m *Machine) fallocate(o *op, out *Output) {
 		}
 		a := shown(n)
 		stop := min(end, a.Size, a.AllocEnd*core.ChunkSize)
+		if lo, hi := a.HoleLo*core.ChunkSize, a.HoleHi*core.ChunkSize; lo < hi {
+			// A partial punch of a chunk in the hole writes a zero block there, which no purge,
+			// skipping the hole, frees.
+			if off >= lo && off < hi {
+				off = hi
+			}
+			if stop > lo && stop <= hi {
+				stop = lo
+			}
+		}
 		switch {
 		case !punch && end > a.Size:
 			o.step = 0
@@ -73,10 +83,10 @@ func (m *Machine) fallocate(o *op, out *Output) {
 	}
 }
 
-// lseek answers SEEK_DATA and SEEK_HOLE from the file's attributes, fetched first: past alloc_end
-// no chunk holds data, so the bytes from there to the size are a hole, and the bytes below it
-// count as data, as the machine knows no more of which chunks exist. The inode's hole counts as
-// data too: its first chunk's start is a hole but rarely where the data before it ends, and
+// lseek answers SEEK_DATA and SEEK_HOLE from the file's attributes, fetched first: past alloc_end,
+// or the hole that ends it, no chunk holds data, so the bytes from there to the size are a hole,
+// and the bytes below count as data, as the machine knows no more of which chunks exist. A hole
+// below that counts as data too: its first chunk's start is a hole but rarely where the data before it ends, and
 // xfstests' seek_sanity_test (generic/285, 490) takes only that end, or the "no holes" answers
 // (SEEK_HOLE at the size, SEEK_DATA where asked), from a file system whose first hole it finds at
 // the size.
@@ -93,7 +103,7 @@ func (m *Machine) lseek(o *op, out *Output) {
 		return
 	}
 	a := shown(n)
-	data := min(a.Size, a.AllocEnd*core.ChunkSize)
+	data := min(a.Size, a.End()*core.ChunkSize)
 	off := o.req.Offset
 	switch {
 	case off >= a.Size || o.req.OpFlags == fuseproto.SeekData && off >= data:

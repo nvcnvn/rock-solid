@@ -19,7 +19,7 @@ const (
 	AttrUID                        // owner
 	AttrGID                        // group
 	AttrSize                       // size in bytes
-	AttrAllocEnd                   // one past the highest chunk that may hold data
+	AttrAllocEnd                   // one past the highest chunk that may hold data, or past a hole that ends the allocation
 	AttrAtime                      // times as TimeField gives them
 	AttrMtime
 	AttrCtime
@@ -76,19 +76,36 @@ func (a *Attr) Holds(first, last uint64) bool {
 }
 
 // Raise makes chunks first … last of a write that a does not hold part of its allocation, and
-// AllocEnd at least step past where it was when the write reaches past it. The chunks a write
-// past AllocEnd skips become the hole, and a write into the hole splits it. ponytail: one hole,
-// the largest gap, the others allocated and so punched by a purge; keep a list of holes if files
-// with many large gaps show up.
+// End at least step past where it was when the write reaches past it. The chunks a write past
+// End skips, with a hole that ends there, become the hole, and a write into the hole splits it.
+// ponytail: one hole, the largest gap, the others allocated and so punched by a purge; keep a
+// list of holes if files with many large gaps show up.
 func (a *Attr) Raise(first, last, step uint64) {
-	gaps := [3]span{{a.AllocEnd, first}}
-	if a.HoleLo < a.HoleHi {
+	had := a.HoleLo < a.HoleHi
+	top := a.End()
+	gaps := [3]span{{top, first}}
+	if had {
 		gaps[1], gaps[2] = span{a.HoleLo, min(a.HoleHi, first)}, span{max(a.HoleLo, last+1), a.HoleHi}
 	}
-	if last >= a.AllocEnd {
-		a.AllocEnd = max(last+1, a.AllocEnd+step)
+	if last >= top {
+		a.AllocEnd = max(a.AllocEnd, last+1, top+step)
 	}
 	a.HoleLo, a.HoleHi = widest(gaps[:])
+	if had && a.HoleLo >= a.HoleHi {
+		// The same chunks as no hole, kept so the stored value keeps its length: field Updates
+		// cannot shorten it, and a whole-value Put fails on every other node's Touch (#285).
+		a.HoleLo, a.HoleHi = a.AllocEnd, a.AllocEnd+1
+		a.AllocEnd++
+	}
+}
+
+// End is one past the highest chunk that may hold data: AllocEnd, or the hole's start when the
+// hole ends there.
+func (a *Attr) End() uint64 {
+	if a.HoleLo < a.HoleHi && a.HoleHi == a.AllocEnd {
+		return a.HoleLo
+	}
+	return a.AllocEnd
 }
 
 // cut is a's allocation below end chunks, as a truncate leaves it.

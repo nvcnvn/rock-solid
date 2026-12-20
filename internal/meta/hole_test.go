@@ -26,7 +26,8 @@ func punched(p Purge) (s uint64) {
 	return s
 }
 
-// A raise never drops a chunk the attributes held and holds the write's; a merged purge entry
+// A raise never drops a chunk the attributes held, holds the write's, and keeps a hole the
+// attributes had, so their stored value keeps its length (#285); a merged purge entry
 // punches every chunk either entry did, and every entry and attribute with a hole survives its
 // encoding.
 func TestHolesKeepEveryChunkThatMayHoldData(t *testing.T) {
@@ -39,7 +40,7 @@ func TestHolesKeepEveryChunkThatMayHoldData(t *testing.T) {
 		last := first + rng.Uint64N(3)
 		b := a
 		b.Raise(first, last, rng.Uint64N(4))
-		if was := allocated(a); allocated(b)&was != was || !b.Holds(first, last) {
+		if was := allocated(a); allocated(b)&was != was || !b.Holds(first, last) || a.HoleLo < a.HoleHi && b.HoleLo >= b.HoleHi {
 			t.Fatalf("%+v raised for %d…%d to %+v", a, first, last, b)
 		}
 		var back Attr
@@ -61,6 +62,67 @@ func TestHolesKeepEveryChunkThatMayHoldData(t *testing.T) {
 		if back, err := DecodePurge(AppendPurge(nil, m)); m.Count() > 0 && (err != nil || back != m) {
 			t.Fatalf("purge entry %+v came back %+v %v", m, back, err)
 		}
+	}
+}
+
+// oldRaise is Raise as releases before #285 run it, which a mixed-version cluster applies to the
+// same attributes.
+func oldRaise(a *Attr, first, last, step uint64) {
+	gaps := [3]span{{a.AllocEnd, first}}
+	if a.HoleLo < a.HoleHi {
+		gaps[1], gaps[2] = span{a.HoleLo, min(a.HoleHi, first)}, span{max(a.HoleLo, last+1), a.HoleHi}
+	}
+	if last >= a.AllocEnd {
+		a.AllocEnd = max(last+1, a.AllocEnd+step)
+	}
+	a.HoleLo, a.HoleHi = widest(gaps[:])
+}
+
+// Over chains of raises, by this release and an older one, and truncates, every chunk written
+// stays in the allocation, the attributes survive their encoding, and an unlink's purge entry
+// punches exactly the allocation.
+func TestChainedRaisesAndCutsKeepEveryWrittenChunk(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	for range 20000 {
+		a, data := Attr{AllocEnd: 1}, uint64(0)
+		for range 12 {
+			switch first := rng.Uint64N(40); rng.Uint64N(3) {
+			case 0:
+				end := rng.Uint64N(a.AllocEnd + 1)
+				a.cut(end)
+				data &= 1<<end - 1
+			default:
+				last := first + rng.Uint64N(3)
+				if rng.Uint64N(2) == 0 {
+					oldRaise(&a, first, last, rng.Uint64N(4))
+				} else {
+					a.Raise(first, last, rng.Uint64N(4))
+				}
+				data |= (1<<(last-first+1) - 1) << first
+			}
+			if allocated(a)&data != data || a.AllocEnd >= 64 {
+				t.Fatalf("%+v holds %b, chunks written %b", a, allocated(a), data)
+			}
+			var back Attr
+			if err := DecodeAttr(AppendAttr(nil, &a), &back); err != nil || back != a {
+				t.Fatalf("attributes %+v came back %+v %v", a, back, err)
+			}
+			if p := (Purge{0, a.AllocEnd, a.HoleLo, a.HoleHi}).trim(); punched(p) != allocated(a) {
+				t.Fatalf("%+v: an unlink punches %b, the allocation is %b", a, punched(p), allocated(a))
+			}
+		}
+	}
+}
+
+// A file written at chunks 0, 2 and 1 keeps its filled hole on chunk 3, past its data, and a write
+// at chunk 5 then holds no chunk the writes did not reach: the hole at alloc_end joins the gap.
+func TestAFilledHoleAddsNoChunkALaterRaiseHolds(t *testing.T) {
+	a := Attr{AllocEnd: 1}
+	for _, c := range []uint64{2, 1, 5} {
+		a.Raise(c, c, 1)
+	}
+	if got, want := allocated(a), uint64(0b100111); got != want {
+		t.Fatalf("chunks held %b, want %b: %+v", got, want, a)
 	}
 }
 
