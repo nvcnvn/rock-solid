@@ -420,7 +420,7 @@ func (c *Control) eachReport(f func(r *ReplicaReport)) {
 // keeping a voter whose last report said a plan removed it in removed until the committed state
 // holds it deleted or fenced, a voter it holds removed and this leader never heard at heard 0,
 // unknown, and, once after a failover or a reload, starts the failure detector over the
-// committed record at now, the start of this leader's lease: each down disk down since its
+// committed record at now, its first event under its lease: each down disk down since its
 // committed age before now.
 func (c *Control) begin(now core.Tick) {
 	c.now = now
