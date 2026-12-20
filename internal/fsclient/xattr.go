@@ -146,7 +146,7 @@ func (m *Machine) listxattr(o *op, out *Output) {
 		o.vbuf = m.bound(o.vbuf, ino, meta.InodeXattr)
 		start := len(o.vbuf)
 		o.vbuf = m.bound(o.vbuf, ino, meta.InodeXattr+1)
-		out.Reads = append(out.Reads, Read{Token: m.token(o, -1), Start: o.vbuf[:start:start], End: o.vbuf[start:], Limit: listLimit})
+		out.Reads = append(out.Reads, Read{Token: m.token(o, -1, waitRead), Start: o.vbuf[:start:start], End: o.vbuf[start:], Limit: listLimit})
 		o.step = 1
 		return
 	}

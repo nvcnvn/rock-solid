@@ -16,7 +16,7 @@ func (m *Machine) fetch(o *op, ino uint64, dir bool, out *Output) {
 	o.vbuf = m.key(o.vbuf, ino, meta.InodeAttr, nil)
 	k := o.vbuf[start:len(o.vbuf):len(o.vbuf)]
 	o.vbuf, o.scan = m.bound(o.vbuf, ino, meta.InodeTarget), o.scan[:0]
-	out.Reads = append(out.Reads, Read{Token: m.token(o, attrSlot), Start: k, End: o.vbuf[start+len(k) : len(o.vbuf) : len(o.vbuf)], Limit: 1 + xattrsCached})
+	out.Reads = append(out.Reads, Read{Token: m.token(o, attrSlot, waitRead), Start: k, End: o.vbuf[start+len(k) : len(o.vbuf) : len(o.vbuf)], Limit: 1 + xattrsCached})
 	if dir && ino != meta.RootInode {
 		m.get(o, 1, ino, meta.InodeParent, nil, out)
 	}
@@ -525,7 +525,7 @@ func (m *Machine) readdir(o *op, out *Output) {
 		start := len(o.vbuf)
 		o.vbuf = m.bound(o.vbuf, dir, meta.InodeEntry+1)
 		limit := min(readdirLimit, int(min(skip, readdirLimit))+int(o.req.Size)/fuseproto.DirentPlusSize(1)+1)
-		out.Reads = append(out.Reads, Read{Token: m.token(o, -1), Start: o.vbuf[:start:start], End: o.vbuf[start:], Limit: limit})
+		out.Reads = append(out.Reads, Read{Token: m.token(o, -1, waitRead), Start: o.vbuf[:start:start], End: o.vbuf[start:], Limit: limit})
 		o.step = 1
 		return
 	}

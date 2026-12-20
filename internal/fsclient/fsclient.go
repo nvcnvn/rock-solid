@@ -291,7 +291,20 @@ type Machine struct {
 type wait struct {
 	o    *op
 	slot int
+	kind waitKind
 }
+
+// waitKind is the answer a wait is for, as a dump names it.
+type waitKind uint8
+
+const (
+	waitRead waitKind = iota
+	waitTxn
+	waitChunk
+	waitOpener
+)
+
+var waitNames = [...]string{waitRead: "read", waitTxn: "txn", waitChunk: "chunk", waitOpener: "opener"}
 
 // got is one read's answer: the first key's value, and every key and value for a scan.
 type got struct {
@@ -421,9 +434,9 @@ func (m *Machine) SetSession(session uint64, out *Output) {
 // Pending is the requests in hand.
 func (m *Machine) Pending() int { return len(m.ops) }
 
-func (m *Machine) token(o *op, slot int) uint64 {
+func (m *Machine) token(o *op, slot int, kind waitKind) uint64 {
 	m.next++
-	m.waits[m.next] = wait{o, slot}
+	m.waits[m.next] = wait{o, slot, kind}
 	o.pending++
 	return m.next
 }
@@ -605,7 +618,7 @@ func (m *Machine) sendTxn(o *op, out *Output) {
 		o.mreq.Oldest = m.oldest()
 		o.fs.Txn.Oldest = o.mreq.Oldest
 	}
-	out.Txns = append(out.Txns, TxnSend{Token: m.token(o, 0), Txn: &o.fs.Txn})
+	out.Txns = append(out.Txns, TxnSend{Token: m.token(o, 0, waitTxn), Txn: &o.fs.Txn})
 }
 
 // bound appends fs/{volume}/{inode}/{tag}, a range bound no key need equal.
@@ -633,7 +646,7 @@ func (m *Machine) get(o *op, slot int, inode uint64, tag byte, name []byte, out 
 func (m *Machine) getAt(o *op, slot, start int, out *Output) {
 	k := o.vbuf[start:len(o.vbuf):len(o.vbuf)]
 	o.vbuf = append(append(o.vbuf, k...), 0)
-	out.Reads = append(out.Reads, Read{Token: m.token(o, slot), Start: k, End: o.vbuf[start+len(k) : len(o.vbuf) : len(o.vbuf)], Limit: 1})
+	out.Reads = append(out.Reads, Read{Token: m.token(o, slot, waitRead), Start: k, End: o.vbuf[start+len(k) : len(o.vbuf) : len(o.vbuf)], Limit: 1})
 }
 
 // ReadDone answers Read token with the keys found and their values, which need live only through the call.

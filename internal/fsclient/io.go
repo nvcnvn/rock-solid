@@ -39,7 +39,7 @@ func (m *Machine) file(ino uint64) chunkstore.File {
 
 // chunks sends one chunk-client call for o, which waits for a completion per chunk it covers.
 func (m *Machine) chunks(o *op, c ChunkCall, out *Output) {
-	c.Token, c.File = m.token(o, 0), m.file(o.req.NodeID)
+	c.Token, c.File = m.token(o, 0, waitChunk), m.file(o.req.NodeID)
 	n := c.len()
 	o.pending += int((c.Off+n-1)/core.ChunkSize - c.Off/core.ChunkSize)
 	out.Chunks = append(out.Chunks, c)

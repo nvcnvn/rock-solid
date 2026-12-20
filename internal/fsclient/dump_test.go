@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -110,5 +111,22 @@ func TestAMountsFirstFactsReadGivesNoFalseZeroRate(t *testing.T) {
 	g.Fact(10_000_000, &f)
 	if f.Answered != 100 || f.RateKnown {
 		t.Fatalf("a mount that answered %d requests reads %d a second, known %v, at its first facts read", f.Answered, f.AnsweredPerSec, f.RateKnown)
+	}
+}
+
+// A request's line names each answer it waits for, the lapse line counts the flushes the chunk client refused (bug232),
+// and a handle opened for direct I/O says so (lock270): each took a temporary print to learn.
+func TestADumpNamesWhatEachRequestWaitsFor(t *testing.T) {
+	o := &op{req: fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: 5}}
+	m := &Machine{ops: []*op{o}, waits: map[uint64]wait{1: {o: o, kind: waitTxn}, 2: {o: o, kind: waitChunk}, 3: {o: o, kind: waitChunk}, 4: {o: o}, 5: {o: o, kind: waitOpener}}}
+	g := &Mount{m: m, refused: []ChunkCall{{Token: 3}}, held: []TxnSend{{Token: 1}}}
+	d := string(g.Dump(nil))
+	for _, want := range []string{" frames 0 refused 1\n", " pending 0 waits held txn, chunk, refused flush, read, opener session "} {
+		if !strings.Contains(d, want) {
+			t.Errorf("the dump lacks %q:\n%s", want, d)
+		}
+	}
+	if got := string(appendHandle(nil, &Handle{Fh: 1, Ino: 5, Direct: true})); !strings.HasSuffix(got, " Direct") {
+		t.Errorf("a direct handle dumps as %q", got)
 	}
 }

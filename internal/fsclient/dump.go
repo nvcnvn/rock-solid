@@ -47,14 +47,29 @@ func (g *Mount) Dump(b []byte) []byte {
 	b = strconv.AppendInt(append(b, "  lapse holds txns "...), int64(len(g.held)), 10)
 	b = strconv.AppendInt(append(b, " writes "...), int64(len(g.writes)), 10)
 	b = strconv.AppendInt(append(b, " frames "...), int64(len(g.waiting)), 10)
+	b = strconv.AppendInt(append(b, " refused "...), int64(len(g.refused)), 10)
 	b = append(b, '\n')
 	for i := range g.adopted {
 		b = append(appendHandle(append(b, "  adopted, not yet taken: "...), &g.adopted[i]), '\n')
 	}
 	if g.m != nil {
-		b = g.m.Dump(b)
+		b = g.m.dump(b, g.waitName)
 	}
 	return b
+}
+
+// waitName is the name of the answer token waits for: the machine's kind, unless the mount holds its
+// Txn or chunk write through a lapse or holds a flush the chunk client refused for want of pool.
+func (g *Mount) waitName(token uint64, kind waitKind) string {
+	switch {
+	case slices.ContainsFunc(g.held, func(t TxnSend) bool { return t.Token == token }):
+		return "held txn"
+	case slices.ContainsFunc(g.writes, func(w heldWrite) bool { return w.c.Token == token }):
+		return "held chunk"
+	case slices.ContainsFunc(g.refused, func(c ChunkCall) bool { return c.Token == token }):
+		return "refused flush"
+	}
+	return waitNames[kind]
 }
 
 func (g *Mount) machineWait(token uint64) (wait, bool) {
@@ -105,10 +120,16 @@ func (m *Machine) Refusing() string {
 }
 
 // Dump appends the machine's state as text lines: its session, each request in hand with the step
-// it is at, each file handle as a successor would adopt it (Handles) with its session, and each
+// it is at and the answers it waits for, each file handle as a successor would adopt it (Handles) with its session, and each
 // lock of a session it left that a process may still rely on, and each lock key it holds that no
 // lock needs, whose settle was refused.
 func (m *Machine) Dump(b []byte) []byte {
+	return m.dump(b, func(_ uint64, k waitKind) string { return waitNames[k] })
+}
+
+// dump is Dump, each request's line naming the answers it waits for as name names them.
+func (m *Machine) dump(b []byte, name func(token uint64, k waitKind) string) []byte {
+	tokens := slices.Sorted(maps.Keys(m.waits))
 	b = strconv.AppendUint(append(b, "  machine session "...), m.cfg.Session, 10)
 	b = strconv.AppendInt(append(b, " lease-left "...), int64(m.left), 10)
 	b = strconv.AppendInt(append(b, " blocked "...), int64(len(m.blocked)), 10)
@@ -125,6 +146,13 @@ func (m *Machine) Dump(b []byte) []byte {
 		b = strconv.AppendInt(append(b, " pending "...), int64(o.pending), 10)
 		if o.rides {
 			b = append(b, " riding a later fetch"...)
+		}
+		sep := " waits "
+		for _, tok := range tokens {
+			if w := m.waits[tok]; w.o == o {
+				b = append(append(b, sep...), name(tok, w.kind)...)
+				sep = ", "
+			}
 		}
 		b = strconv.AppendUint(append(b, " session "...), o.mreq.Session, 10)
 		b = append(b, '\n')
@@ -296,6 +324,9 @@ func appendHandle(b []byte, h *Handle) []byte {
 	}
 	if h.Unheld {
 		b = append(b, " Unheld"...)
+	}
+	if h.Direct {
+		b = append(b, " Direct"...)
 	}
 	return b
 }

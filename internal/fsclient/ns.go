@@ -96,7 +96,7 @@ func (m *Machine) create(o *op, out *Output) {
 		}
 		if !o.asked {
 			o.asked = true
-			out.Openers = append(out.Openers, Opener{Token: m.token(o, 0), PID: o.req.PID})
+			out.Openers = append(out.Openers, Opener{Token: m.token(o, 0, waitOpener), PID: o.req.PID})
 			return
 		}
 		if !o.known || !mayOpen(&n.attr, &o.req, &o.creds) {

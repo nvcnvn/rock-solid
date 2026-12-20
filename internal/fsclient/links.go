@@ -115,7 +115,7 @@ func (m *Machine) pieces(o *op, inode uint64, tag byte, name, head []byte, out *
 		o.vbuf, _ = meta.AppendKey(o.vbuf, &meta.Key{Space: meta.SpaceFS, Volume: m.cfg.Volume, Inode: inode, Tag: tag | meta.PieceBit, Piece: byte(i), Name: name})
 		k := o.vbuf[start:len(o.vbuf):len(o.vbuf)]
 		o.vbuf = append(append(o.vbuf, k...), 0)
-		out.Reads = append(out.Reads, Read{Token: m.token(o, -1), Start: k, End: o.vbuf[start+len(k) : len(o.vbuf) : len(o.vbuf)], Limit: 1})
+		out.Reads = append(out.Reads, Read{Token: m.token(o, -1, waitRead), Start: k, End: o.vbuf[start+len(k) : len(o.vbuf) : len(o.vbuf)], Limit: 1})
 	}
 	return true
 }

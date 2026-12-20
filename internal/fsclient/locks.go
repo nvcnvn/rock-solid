@@ -351,7 +351,7 @@ func (m *Machine) scanLocks(o *op, poll bool, out *Output) {
 	o.vbuf = append(m.bound(o.vbuf, o.req.NodeID, meta.InodeLock), kind|meta.LockShared)
 	mid := len(o.vbuf)
 	o.vbuf = append(m.bound(o.vbuf, o.req.NodeID, meta.InodeLock), (kind|meta.LockFloorMode)+1)
-	out.Reads = append(out.Reads, Read{Token: m.token(o, -1), Start: o.vbuf[start:mid:mid], End: o.vbuf[mid:len(o.vbuf):len(o.vbuf)], Limit: lockScan, Poll: poll, After: max(o.lpoll, PurgePoll)})
+	out.Reads = append(out.Reads, Read{Token: m.token(o, -1, waitRead), Start: o.vbuf[start:mid:mid], End: o.vbuf[mid:len(o.vbuf):len(o.vbuf)], Limit: lockScan, Poll: poll, After: max(o.lpoll, PurgePoll)})
 }
 
 // holders are the lock keys o's scan found, each with whether its session may still hold it.
