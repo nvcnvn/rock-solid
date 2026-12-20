@@ -129,14 +129,21 @@ func conflicts(held, want byte) bool {
 
 // conflict reports whether an owner other than id holds a range over bytes [start, end] that
 // conflicts with mode. Only the session's key is widened to the whole file; owners of one mount
-// conflict by their ranges, as on a local file system.
+// conflict by their ranges, as on a local file system. An owner whose close the mount is releasing
+// holds none: Linux lets go before close returns, though the release may wait on the file.
 func (fl *fileLocks) conflict(id, start, end uint64, mode byte) bool {
 	for _, w := range fl.owners {
-		if w.id != id && w.overlaps(start, end, mode) {
+		if w.id != id && w.overlaps(start, end, mode) && !fl.closing(w.id) {
 			return true
 		}
 	}
 	return false
+}
+
+// closing reports whether the mount's own release of owner's locks, for a close, holds fl or
+// waits on it.
+func (fl *fileLocks) closing(owner uint64) bool {
+	return fl.busy != nil && releasing(fl.busy, fl, owner) || slices.ContainsFunc(fl.waiting, func(p *op) bool { return releasing(p, fl, owner) })
 }
 
 // overlaps reports whether one of the owner's ranges over bytes [start, end] conflicts with mode.
@@ -247,8 +254,13 @@ func (fl *fileLocks) weakens(r *fuseproto.Request) bool {
 // mode the owners need of the session's key. A resend's first copy may have lowered the key already,
 // and another session taken what it left, so no answer but success keeps r's owner as meta has it;
 // and a request lowering the key holds out on no owner of the mount. Another session's key
-// refusing it, once a fence freed the session's, still answers EINTR (setlk's step 1).
+// refusing it, once a fence freed the session's, still answers EINTR (setlk's step 1). An acquire
+// of an owner whose close the mount is releasing holds out on nothing the owner keeps: the close let
+// go of it.
 func (fl *fileLocks) uninterruptible(r *fuseproto.Request) bool {
+	if fl.closing(r.LockOwner) && lockMode(r.Lock.Type) != 0 {
+		return false
+	}
 	var need byte
 	for _, o := range fl.owners {
 		need = max(need, o.mode())
@@ -616,7 +628,7 @@ func (m *Machine) getlk(o *op, out *Output) {
 		if fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false); fl != nil {
 			for _, w := range fl.owners {
 				for _, r := range w.ranges {
-					if w.id != o.req.LockOwner && r.start <= o.req.Lock.End && r.end >= o.req.Lock.Start && (mode == meta.LockExclusive || r.mode == meta.LockExclusive) {
+					if w.id != o.req.LockOwner && !fl.closing(w.id) && r.start <= o.req.Lock.End && r.end >= o.req.Lock.Start && (mode == meta.LockExclusive || r.mode == meta.LockExclusive) {
 						m.lockReply(o, fuseproto.Lock{Start: r.start, End: r.end, Type: lockType(r.mode), PID: w.pid}, out)
 						return
 					}
@@ -722,7 +734,7 @@ func locking(o *op) bool {
 	return false
 }
 
-// interrupt fails the SETLKW unique names with EINTR: at once while an owner holds it out, or
+// interrupt fails the SETLK or SETLKW unique names with EINTR: at once while it waits on the file, or
 // once its read or Txn in flight answers and it holds no lock. One already answered is gone. One
 // that, when it would fail, unlocks, asks for no more than its owner holds or lowers the session's
 // key runs to its end (uninterruptible), as Linux never blocks one: its process relies on no more
@@ -731,7 +743,7 @@ func locking(o *op) bool {
 // it, an unlock or a flock upgrade, can make it an acquire meanwhile.
 func (m *Machine) interrupt(unique uint64, out *Output) {
 	i := slices.IndexFunc(m.ops, func(o *op) bool {
-		return o.req.Opcode == fuseproto.OpSetlkw && o.req.Unique&^fuseproto.UniqueResend == unique&^fuseproto.UniqueResend
+		return (o.req.Opcode == fuseproto.OpSetlkw || o.req.Opcode == fuseproto.OpSetlk) && o.req.Unique&^fuseproto.UniqueResend == unique&^fuseproto.UniqueResend
 	})
 	if i < 0 {
 		return
