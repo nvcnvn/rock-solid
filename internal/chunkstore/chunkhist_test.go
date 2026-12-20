@@ -433,7 +433,13 @@ func (x *chunkHist) check() error {
 	switch res {
 	case porcupine.Illegal:
 		o, op := x.h.Ops()[i], x.ops[i]
-		return factsf(x.c.facts(op.chunk, []uint64{o.Output[1], 0}), "%s: no order fits operation %d, kind %d of %v at %d+%d, invoked at %d, done %v at %d with %#x", invLinearizable, i, op.kind, op.chunk, op.off, op.n, o.Invoke, o.Done, o.Complete, o.Output[:2])
+		var lost []byte
+		for j, q := range x.ops {
+			if q.lostAt != 0 && q.chunk == op.chunk {
+				lost = fmt.Appendf(lost, "; operation %d at %s, judged lost on every copy at %d, is left out", j, ver(x.h.Ops()[j].Output[0]), q.lostAt)
+			}
+		}
+		return factsf(x.c.facts(op.chunk, append([]uint64{o.Output[0], 0}, op.versions...)), "%s: no order fits operation %d, kind %d of %v at %d+%d, invoked at %d, done %v at %d with %#x%s", invLinearizable, i, op.kind, op.chunk, op.off, op.n, o.Invoke, o.Done, o.Complete, o.Output[:2], lost)
 	case porcupine.Unknown:
 		return fmt.Errorf("%s: the check of %d operations ran past %v", invLinearizable, len(x.ops), checkTimeout)
 	}

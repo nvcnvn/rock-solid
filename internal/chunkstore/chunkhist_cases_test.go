@@ -211,3 +211,35 @@ func TestAReadBeforeALossFailsTheHistoryCheck(t *testing.T) {
 		t.Errorf("a read invoked before Y (%#x) was judged lost, and the history check answers %v", y, err)
 	}
 }
+
+// A history failure names the steps from the version its operation saw, not from the last table, and the writes of its
+// chunk the check left out as lost on every copy.
+func TestAHistoryFailureNamesItsVersionAndTheLostWrites(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	c.tapeOn()
+	x := c.record()
+	ch := chunkIn(pg0, 4, 0)
+	v1, v2 := MakeVersion(1, 1), MakeVersion(1, 2)
+	op := func(o histOp, out [sim.OpWords]uint64) int {
+		o.chunk = ch
+		c.runFor(10)
+		i := x.h.Invoke(0, [sim.OpWords]uint64{o.kind, x.key(ch), uint64(o.off)<<32 | uint64(o.n), uint64(len(x.ops))})
+		x.ops = append(x.ops, o)
+		c.runFor(10)
+		x.h.Complete(i, out)
+		return i
+	}
+	op(histOp{kind: histWrite, n: 1, data: []byte("a")}, [sim.OpWords]uint64{v1})
+	c.tape.Record(ch.Hash(), v2, 0, "the client hears %s", ver(v2))
+	lost := op(histOp{kind: histWrite, n: 1, data: []byte("b")}, [sim.OpWords]uint64{v2})
+	x.ops[lost].lostAt = c.s.Time()
+	c.tabled = c.s.Time()
+	op(histOp{kind: histRead, n: 1}, [sim.OpWords]uint64{v2, uint64(StatusOK), hashOf([]byte("b"))})
+	err := c.sliced(x.check())
+	for _, want := range []string{"operation 1 at 1.2, judged lost on every copy", "the client hears 1.2"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v lacks %q", err, want)
+		}
+	}
+}
