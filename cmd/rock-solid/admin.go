@@ -463,7 +463,7 @@ func (p *poolSettings) spec(fs *flag.FlagSet) (chunkstore.PoolSpec, error) {
 // sendAdmin sends command a to the control-plane leader and returns its answer, or for
 // AdminMembership decodes the membership answering it into m. It tries the voters in turn, going
 // to the leader a voter names, and sends the command again under the same request, which the
-// leader answers once, until cfg.Timeout runs out.
+// leader answers once, until cfg.Timeout runs out. A fenced voter's refusal sends it to the next.
 func sendAdmin(cfg adminConfig, a *meta.Admin, m *meta.Membership) (meta.AdminAnswer, error) {
 	pool := core.NewPool([][]byte{make([]byte, tcp.MaxData+core.BlockSize)}, 0)
 	self := core.NodeID{Node: 1<<31 | rand.Uint32()>>1}
@@ -479,6 +479,8 @@ func sendAdmin(cfg adminConfig, a *meta.Admin, m *meta.Membership) (meta.AdminAn
 		switch {
 		case err != nil:
 			last = fmt.Errorf("voter %d at %v: %w", v.Node, v.Addr, err)
+		case leader == nil && strings.Contains(an.Refused, meta.ErrVoterFenced.Error()):
+			last = fmt.Errorf("voter %d: %w", v.Node, refusal(an.Refused))
 		case leader == nil:
 			return an, nil
 		default:
