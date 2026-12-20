@@ -27,7 +27,9 @@ const (
 // histOp is what an operation's words leave out: its PG, chunk, range and bytes, the version it
 // expects or reads at, the versions primaries ordered a write or punch under, and, for one with no
 // completion, the version it is judged at, 0 for none, and its fate there: kept or dropped by a
-// later peering, or neither while none decided it. A write is ordered again under a new version
+// later peering, or neither while none decided it; lostAt, when a rot run judged a write answered OK
+// lost on every copy, 0 for none: the check leaves such a write out, and fails a read of its chunk
+// invoked before then, which could have seen it. A write is ordered again under a new version
 // when a primary's resend table lacks its first, as after a recovery from a disk whose fence
 // dropped the session's entries; a member that holds the fence refuses the new one.
 type histOp struct {
@@ -44,6 +46,7 @@ type histOp struct {
 	version   uint64
 	kept      bool
 	dropped   bool
+	lostAt    core.Tick
 }
 
 // chunkHist records the client writes, punches and reads of a cluster's run in the scheduler's
@@ -345,7 +348,7 @@ func (x *chunkHist) model() porcupine.Model {
 			parts := make([][]porcupine.Operation, len(x.chunks))
 			for _, o := range h {
 				in, done := o.Input.([sim.OpWords]uint64), o.Output.(lincheck.Result).Done
-				if op := &x.ops[in[3]]; !done && (op.kind == histRead || op.version == 0 || op.dropped) {
+				if op := &x.ops[in[3]]; op.lostAt != 0 || !done && (op.kind == histRead || op.version == 0 || op.dropped) {
 					continue
 				}
 				parts[in[1]] = append(parts[in[1]], o)
@@ -408,6 +411,7 @@ func (x *chunkHist) prepare(ops []sim.Op) {
 	x.acked = make([][]uint64, len(x.chunks))
 	for i, o := range ops {
 		switch {
+		case x.ops[i].lostAt != 0:
 		case o.Done && x.ops[i].kind != histRead && o.Output[0] != 0:
 			x.acked[o.Input[1]] = append(x.acked[o.Input[1]], o.Output[0])
 		case x.ops[i].kept:
@@ -422,6 +426,9 @@ func (x *chunkHist) prepare(ops []sim.Op) {
 // check looks for a linearizable order of every chunk's history.
 func (x *chunkHist) check() error {
 	x.prepare(x.h.Ops())
+	if err := x.readsAfterLosses(x.h.Ops()); err != nil {
+		return err
+	}
 	i, res := lincheck.Illegal(x.model(), x.h, checkTimeout)
 	switch res {
 	case porcupine.Illegal:
@@ -429,6 +436,22 @@ func (x *chunkHist) check() error {
 		return factsf(x.c.facts(op.chunk, []uint64{o.Output[1], 0}), "%s: no order fits operation %d, kind %d of %v at %d+%d, invoked at %d, done %v at %d with %#x", invLinearizable, i, op.kind, op.chunk, op.off, op.n, o.Invoke, o.Done, o.Complete, o.Output[:2])
 	case porcupine.Unknown:
 		return fmt.Errorf("%s: the check of %d operations ran past %v", invLinearizable, len(x.ops), checkTimeout)
+	}
+	return nil
+}
+
+// readsAfterLosses checks that every recorded read of a chunk with a lost write was invoked after the
+// loss was judged: leaving the write out is sound only for reads that cannot have seen it.
+func (x *chunkHist) readsAfterLosses(ops []sim.Op) error {
+	for i, op := range x.ops {
+		if op.lostAt == 0 {
+			continue
+		}
+		for j, q := range x.ops {
+			if q.kind == histRead && q.chunk == op.chunk && ops[j].Invoke < op.lostAt {
+				return fmt.Errorf("%s: operation %d of %v, lost on every copy, is left out of the check, and read %d was invoked at %d, before its loss was judged at %d", invLinearizable, i, op.chunk, j, ops[j].Invoke, op.lostAt)
+			}
+		}
 	}
 	return nil
 }

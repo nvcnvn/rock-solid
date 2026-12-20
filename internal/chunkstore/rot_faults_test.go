@@ -605,6 +605,7 @@ func everyCopyRun(t *testing.T, recorded bool) (r *primaryRun, idX, idY core.Req
 		kept: map[uint32][]keptChunk{}, sent: map[[2]uint64]Update{}, acked: map[blockVersion][]byte{}, errs: map[string]error{}}
 	r.rot = &rotRun{r: r}
 	c.onPass = r.pass
+	c.record()
 	ms := s.members()
 	p, q := c.node(ms[0].Disk), c.node(ms[1].Disk)
 	write := func(fill byte) (core.RequestID, uint64) {
@@ -640,7 +641,8 @@ func everyCopyRun(t *testing.T, recorded bool) (r *primaryRun, idX, idY core.Req
 // Regression (#287, seed 429530782355 of the rot run): rep2. X, then Y, are acknowledged on both members; Y's block
 // goes bad on both, and both restart, so each replay holds Y in doubt and neither holds it whole. The next peering
 // drops Y and keeps X: the one loss of an acknowledged write the design accepts (LostOnEveryCopy in models/epoch).
-// The rot run's check of acknowledged writes, which failed the seed, excuses Y and counts X among the kept writes.
+// The rot run's check of acknowledged writes, which failed the seed, excuses Y and counts X among the kept writes, and
+// the check of the chunk's history accepts a read of X after Y (#304, seed 429556053267).
 func TestAnAcknowledgedVersionRottedOnEveryCopyIsLostOnEveryCopy(t *testing.T) {
 	r, idX, idY, x, y := everyCopyRun(t, true)
 	if !r.ackedKept(idX, x) {
@@ -651,6 +653,12 @@ func TestAnAcknowledgedVersionRottedOnEveryCopyIsLostOnEveryCopy(t *testing.T) {
 	}
 	if err := r.errs[invAckedKept]; err != nil {
 		t.Errorf("Y (%#x) rotted on every copy, and the check fails: %v", y, err)
+	}
+	if got := r.c.readNow(pg0, r.chunks[0], 0, core.BlockSize); !bytes.Equal(got, r.ops[idX].data) {
+		t.Fatalf("read %#x after Y was lost, want X's bytes", got[0])
+	}
+	if err := r.c.hist.check(); err != nil {
+		t.Errorf("Y (%#x) lost on every copy, and the history check fails a read of X: %v", y, err)
 	}
 }
 
@@ -718,6 +726,7 @@ func TestRotOnAnotherChunksEarlierRecordExcusesTheVersionDroppedBehindIt(t *test
 		kept: map[uint32][]keptChunk{}, sent: map[[2]uint64]Update{}, acked: map[blockVersion][]byte{}, errs: map[string]error{}}
 	r.rot = &rotRun{r: r}
 	c.onPass = r.pass
+	c.record()
 	ms := s.members()
 	p, q := c.node(ms[0].Disk), c.node(ms[1].Disk)
 	write := func(to core.ChunkID, fill byte) (core.RequestID, uint64) {
@@ -765,6 +774,12 @@ func TestRotOnAnotherChunksEarlierRecordExcusesTheVersionDroppedBehindIt(t *test
 	r.ackedKept(idY, y)
 	if err := r.errs[invAckedKept]; err != nil {
 		t.Errorf("Y (%#x) dropped behind rotted O (%#x) on every copy, and the check fails: %v", y, o, err)
+	}
+	r.ackedKept(idO, o)
+	c.readNow(pg0, ch, 0, core.BlockSize)
+	c.readNow(pg0, other, 0, core.BlockSize)
+	if err := c.hist.check(); err != nil {
+		t.Errorf("Y and O lost on every copy, and the history check fails the reads back: %v", err)
 	}
 }
 
@@ -869,7 +884,8 @@ func (rr *rotRun) rotted(ch core.ChunkID, v uint64, k uint32) bool {
 }
 
 // ackedKept checks that the first activated interval after acknowledged write id's version v kept it, unless the rot
-// run lost v on every copy, and reports whether v counts among the kept writes.
+// run lost v on every copy, which leaves the write out of the history's check, and reports whether v counts among the
+// kept writes.
 func (r *primaryRun) ackedKept(id core.RequestID, v uint64) bool {
 	ch := r.ops[id].c
 	k, decided := r.decision(ch, intervalOf(v))
@@ -878,6 +894,10 @@ func (r *primaryRun) ackedKept(id core.RequestID, v uint64) bool {
 	}
 	if !r.rot.rotted(ch, v, r.decidedIn(intervalOf(v))) {
 		r.fail(invAckedKept, factsf(r.c.facts(ch, []uint64{v, k}), "write %d acknowledged as %#x, interval %d kept %#x", id, v, intervalOf(v), k))
+	} else if x := r.c.hist; x != nil {
+		if i, ok := x.byID[id]; ok {
+			x.ops[i].lostAt = r.c.s.Time()
+		}
 	}
 	return false
 }

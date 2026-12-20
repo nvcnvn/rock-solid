@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/anishathalye/porcupine"
@@ -66,6 +67,11 @@ func expecting(s scripted, ver uint64) scripted {
 	return s
 }
 
+func lost(s scripted) scripted {
+	s.lostAt = core.Tick(s.ret)
+	return s
+}
+
 func readAt(s scripted, ver uint64) scripted {
 	s.at, s.hasAt = ver, true
 	return s
@@ -95,6 +101,8 @@ func TestTheChunkModel(t *testing.T) {
 			read(0, "b", 9, 10, v2), "a read of the unknown write after a later interval's write"},
 		{"a punch of an absent chunk", []scripted{punch(0, 4, 1, 2, 0), write(0, "a", 3, 4, v1)},
 			punch(0, 4, 5, 6, 0), "an unordered punch after a write"},
+		{"a write lost on every copy", []scripted{write(0, "a", 1, 2, v1), lost(write(0, "b", 3, 4, v2)), read(0, "a", 5, 6, v1), write(0, "c", 7, 8, MakeVersion(2, 1))},
+			read(0, "b", 9, 10, v2), "a read of the lost write"},
 		{"versions without a gap", []scripted{write(0, "a", 1, 2, v1), write(0, "b", 3, 4, v2), write(0, "c", 5, 6, MakeVersion(2, 1))},
 			write(0, "d", 7, 8, MakeVersion(2, 3)), "a version skipping 2.2"},
 	} {
@@ -190,4 +198,16 @@ func resentOnce(t *testing.T, noTable bool) error {
 		return fmt.Errorf("read %q after the resend, want Y", got[:1])
 	}
 	return x.check()
+}
+
+// A lost write is left out of the history check only because every read of its chunk follows the
+// loss: a read before the rot run's check judged Y lost on every copy fails the check, whatever it
+// returned.
+func TestAReadBeforeALossFailsTheHistoryCheck(t *testing.T) {
+	r, _, idY, _, y := everyCopyRun(t, true)
+	r.c.readNow(pg0, r.chunks[0], 0, core.BlockSize)
+	r.ackedKept(idY, y)
+	if err := r.c.hist.check(); err == nil || !strings.Contains(err.Error(), "before its loss was judged") {
+		t.Errorf("a read invoked before Y (%#x) was judged lost, and the history check answers %v", y, err)
+	}
 }
