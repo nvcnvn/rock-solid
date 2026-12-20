@@ -447,3 +447,60 @@ func TestALostReleaseShowsTheCommittedSize(t *testing.T) {
 		t.Fatalf("the file shows size %d after its append was lost, want the committed 0", got)
 	}
 }
+
+// A read the kernel sends the daemon under a lock with no attribute fetch first, a direct handle's
+// READ or a COPY_FILE_RANGE from the file, finds what the lock's previous holder on another node let
+// go of, though the holder's node took the file's size before that holder wrote (issue #270).
+func TestAReadUnderTheLockWithNoGetattrSeesThePreviousHoldersRelease(t *testing.T) {
+	for _, op := range []fuseproto.Opcode{fuseproto.OpRead, fuseproto.OpCopyFileRange} {
+		h := newMount(t, Config{})
+		ino, fh := h.create(meta.RootInode, "counter")
+		dst, dfh := h.create(meta.RootInode, "copy")
+		b := otherNode(h)
+		bfh := b.open(ino).Fh
+		b.ok(b.send(lk(fuseproto.OpSetlkw, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, false)))
+		b.ok(b.write(ino, bfh, 0, words(1, 0, 8)))
+		b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockUnlock, false)))
+		b.settle()
+		h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+		var got []byte
+		if op == fuseproto.OpRead {
+			got = h.read(ino, fh, 0, 8)
+		} else {
+			h.ok(h.send(fuseproto.Request{Opcode: op, NodeID: ino, Fh: fh, OutNodeID: dst, OutFh: dfh, Length: 8}))
+			got = h.read(dst, dfh, 0, 8)
+		}
+		if !bytes.Equal(got, words(1, 0, 8)) {
+			t.Errorf("opcode %d: under the lock the file reads %x, not the previous holder's %x", op, got, words(1, 0, 8))
+		}
+	}
+}
+
+// An open of the file on the holder's node, its attributes read before the previous holder let
+// go and answered after the grant, leaves the read under the lock to fetch them again.
+func TestAnOpenFetchedBeforeTheGrantLeavesTheLockedReadToFetch(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "counter")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	h.held = true
+	open := h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino})
+	rds, kvs := h.reads, make([][]meta.KV, len(h.reads))
+	for i, rd := range rds {
+		kvs[i] = h.scanNow(rd)
+	}
+	h.reads, h.held = nil, false
+	b.ok(b.send(lk(fuseproto.OpSetlkw, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, false)))
+	b.ok(b.write(ino, bfh, 0, words(1, 0, 8)))
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockUnlock, false)))
+	b.settle()
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	for i, rd := range rds {
+		h.m.ReadDone(&h.ctx, rd.Token, kvs[i], &h.out)
+	}
+	h.serve()
+	h.ok(open)
+	if got := h.read(ino, fh, 0, 8); !bytes.Equal(got, words(1, 0, 8)) {
+		t.Errorf("under the lock the file reads %x, not the previous holder's %x", got, words(1, 0, 8))
+	}
+}

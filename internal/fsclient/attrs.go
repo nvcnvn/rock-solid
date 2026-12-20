@@ -277,7 +277,7 @@ func (m *Machine) took(o *op, ino uint64) (*node, bool) {
 		n.reported++
 	}
 	n.attr = o.attr
-	n.lapsed = n.lapsed && o.fetch < m.ran
+	n.refetch = n.refetch && m.older(o, ino)
 	n.xbuf, n.xattrs = n.xbuf[:0], n.xattrs[:0]
 	for _, kv := range o.scan {
 		start := len(n.xbuf)

@@ -583,12 +583,15 @@ func (m *Machine) commitLost(o *op, errno fuseproto.Errno, out *Output) {
 	m.tellLoss(o, errno)
 }
 
-// keyTaken drops the kernel's attributes of o's file, and has its next O_APPEND write fetch them,
-// once the session takes the file's lock key.
+// keyTaken drops the kernel's attributes of o's file and the node's own, so its next READ, as a
+// direct handle's or a copy's that no GETATTR goes before, and O_APPEND write fetch them, once the
+// session takes the file's lock key.
 func (m *Machine) keyTaken(o *op, out *Output) {
 	if !m.plant.lockKeepsAttrs {
 		out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, -1, 0)
-		m.node(o.req.NodeID).appendFetch = true
+		n := m.node(o.req.NodeID)
+		n.appendFetch, n.refetch = true, true
+		m.change(n)
 	}
 }
 

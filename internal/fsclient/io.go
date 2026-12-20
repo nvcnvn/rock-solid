@@ -398,7 +398,7 @@ func (m *Machine) read(o *op, out *Output) {
 			m.fail(o, ENOENT, out)
 			return
 		}
-	case o.step == 0 && (n.attr.Mode == 0 || n.lapsed):
+	case o.step == 0 && (n.attr.Mode == 0 || n.refetch):
 		m.fetch(o, ino, false, out)
 		o.step = writeReread
 		return
@@ -459,7 +459,7 @@ func (m *Machine) Leased(ctx *core.Context, out *Output) {
 	m.seq++
 	m.ran = m.seq
 	for _, ino := range m.held {
-		m.node(ino).lapsed = true
+		m.node(ino).refetch = true
 	}
 	ps := m.parked
 	for _, o := range ps {

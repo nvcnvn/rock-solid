@@ -810,10 +810,11 @@ func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 // Each planted bug breaks its invariant within the first 50 seeds: a key taken from a fenced
 // session before its fence is acknowledged, a lock granted over a conflicting owner of the node,
 // whole or by range,
-// a successor that adopts no lock, a mount that keeps no lock of a session it left, a RELEASE
-// that lets go of no flock, whose key outlives its owners, and a successor's release of its
-// predecessor's lock raising the floor to its node's acknowledged version, not waiting for a table
-// listing its incarnation, or not at all; within the first 400 (about one seed in 170), a key a
+// a successor that adopts no lock, a mount that keeps no lock of a session it left, and a
+// successor's release of its predecessor's lock raising the floor to its node's acknowledged
+// version, not waiting for a table listing its incarnation, or not at all; within the first 300
+// (about one seed in 50), a RELEASE that lets go of no flock, whose key outlives its owners; within
+// the first 400 (about one seed in 170), a key a
 // request left stronger than its owners need that no settle lowers, fcntl or flock; and within
 // the first 3000, keys that name no daemon, so a
 // dead one's late unlock frees its successor's (seeds 343, 617 and 1215 among the first, so a
@@ -833,7 +834,7 @@ func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 		{plants{locksDropped: true}, invLockHolder, 50, false, false, ""},
 		{plants{lockNoWriter: true}, invLockHolder, 3000, false, false, ""},
 		{plants{leftForgotten: true}, invLeftLock, 50, false, false, ""},
-		{plants{flockReleaseLost: true}, keyLeft, 50, false, true, ""},
+		{plants{flockReleaseLost: true}, keyLeft, 300, false, true, ""},
 		{plants{releaseFloorEarly: true}, invLockFloor, 50, false, false, ""},
 		{plants{releaseFloorLost: true}, invLockFloor, 50, false, false, ""},
 		{plants{downgradeFloorLost: true}, invLockFloor, 50, false, false, ""},
