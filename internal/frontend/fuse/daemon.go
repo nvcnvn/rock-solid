@@ -177,6 +177,7 @@ func (d *Daemon) Adopt(ctx *core.Context, dev Device, st *State, state int, inc 
 		return err
 	}
 	d.g.Resume(st.Session, inc, st.Params, st.Handles, st.Locks, st.Floor)
+	d.g.ResumeSleep(st.Sleep)
 	d.state, d.st.Seq = state, st.Seq
 	if err := dev.Write(fuseproto.AppendResend(nil)); err != nil {
 		return err

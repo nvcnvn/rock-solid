@@ -96,7 +96,8 @@ type daemon struct {
 	// renewing is set from a resume until its leaseTimer, whose pass renews the lease, as a node's
 	// renewal is answered in a pass of its own, after which the mount takes the lease.
 	renewing bool
-	// resumed is set by a resume until its pass ends, when the run checks the kernel's trust.
+	// resumed is set by a resume until its pass ends, when the run checks the kernel's trust; a
+	// crash cutting that pass hands it to the successor, checked once its machine took the state.
 	resumed bool
 	// inc is the incarnation of its live session, 0 for a session's first, and the rest is its
 	// adoption's (adoptRun).
@@ -229,6 +230,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 			if old != nil {
 				d.dry()
 			}
+			d.g.plant.dropEveryTake = r.plant.dropEveryTake
 			d.g.SetSession(d.ctx, d.session, d.left(), &d.out)
 			d.g.m.plant, d.g.plant = r.plant, r.plant
 			// lastingMissing goes on the second mount only, whose opens' ENOENT the run may excuse.
@@ -268,10 +270,10 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 	}
 	d.flush()
 	d.r.seeUntold(d)
-	if d.resumed {
+	if d.resumed && !d.cutDone && d.g.m != nil {
 		d.resumed = false
-		for _, ino := range d.g.m.held {
-			if d.mount.Trusts(ino) && d.r.trustErr == nil {
+		for _, fh := range d.g.m.files {
+			if ino := d.g.m.handles[fh].ino; d.mount.Trusts(ino) && d.r.trustErr == nil {
 				d.r.trustErr = d.r.inodeErrorf(ino, "daemon %d's kernel trusts inode %#x's attributes after a resume", d.k, ino)
 			}
 		}

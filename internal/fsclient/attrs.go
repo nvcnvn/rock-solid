@@ -708,3 +708,72 @@ func attrRequest(frame []byte, ino uint64) bool {
 	return (op == fuseproto.OpGetattr || op == fuseproto.OpStatx) && binary.LittleEndian.Uint64(frame[8:])&fuseproto.UniqueResend == 0 &&
 		binary.LittleEndian.Uint64(frame[16:]) == ino
 }
+
+// Resumed takes the node's resume from a stop: the mount drops the kernel's cached attributes of
+// every file it gave a handle of, and so its pages once a read finds them changed, since the kernel
+// counts its timeouts in jiffies, which stop in a suspend, so it would trust them past the lease.
+// It spares a file whose attribute request it holds, read while the lease had lapsed or with no
+// attributes of the file given since, as the kernel found those it held expired; a drop would make
+// it discard the request's answer and read on with its old size. A request the kernel resent
+// spares nothing, as the predecessor that read it may have given the file's attributes since. The
+// drop makes the kernel discard the answer of each attribute request sent before it, so a read or
+// lseek waiting on a resent one (FUSE_GETATTR_FH) would go on with pages from before another
+// node's close: those fail EIO, up to the last one's unique, which the file's handles carry to a
+// successor (Handle.AttrLost), written before the drop. A stat's is answered, as its caller gets
+// the answer either way. The caller reads the kernel's queue dry first, so that every request the
+// kernel sent before the drop is in hand.
+func (g *Mount) Resumed(out *MountOutput) {
+	if g.m == nil || g.plant.keepOnResume {
+		return
+	}
+	g.dropFiles(out)
+}
+
+// dropFiles drops, as Resumed says, the kernel's attributes of each file the mount gave a handle
+// of, a fenced handle's too, as the kernel serves its pages all the same.
+func (g *Mount) dropFiles(out *MountOutput) {
+	g.woke = true
+	seen := make(map[uint64]bool, len(g.m.files))
+	for _, fh := range g.m.files {
+		ino := g.m.handles[fh].ino
+		if seen[ino] {
+			continue
+		}
+		seen[ino] = true
+		if g.m.asksAttr(ino) || slices.ContainsFunc(g.waiting, func(w waitingFrame) bool { return attrRequest(w.frame, ino) }) {
+			continue
+		}
+		out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
+		g.m.changed = true
+		n := g.m.nodes[ino]
+		if n == nil {
+			continue
+		}
+		for _, o := range g.m.ops {
+			n.attrLost = max(n.attrLost, lostUnique(&o.req, ino))
+		}
+		var r fuseproto.Request
+		for _, w := range g.waiting {
+			if fuseproto.Decode(w.frame, &r) == nil {
+				n.attrLost = max(n.attrLost, lostUnique(&r, ino))
+			}
+		}
+	}
+}
+
+// sleepStep is the least gain of the host's time slept that moves Sleep without a drop: a real
+// suspend, not the jitter of reading two clocks.
+const sleepStep = core.ResumeThreshold / 100
+
+// wake moves Sleep to the pass's clocks, and reports it, after a drop of the kernel's attributes,
+// or once its first take is made after a suspend too short for the loop's Resumed, which owes no
+// drop: otherwise short suspends would add up to one a successor drops every file for.
+func (g *Mount) wake(ctx *core.Context) bool {
+	gain := ctx.Slept - g.slept.Slept
+	if !g.woke && (g.m == nil || ctx.Marker != g.slept.Marker || gain < sleepStep || gain >= core.ResumeThreshold) {
+		return false
+	}
+	g.woke = false
+	g.slept = Sleep{Slept: ctx.Slept, Marker: ctx.Marker, Known: true}
+	return true
+}

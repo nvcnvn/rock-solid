@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -587,7 +588,9 @@ func resumedMount(t *testing.T, p plants, handles ...Handle) (ctx *core.Context,
 // A resumed mount holding resent attribute requests until Settled drops their file on a resume all
 // the same, as the predecessor may have given the file's attributes after reading them, and fails
 // each read's or lseek's revalidation among them, GETATTR or STATX, whose answer the kernel
-// discards, up to the last one's unique; a stat's, whose answer its caller gets either way, it serves.
+// discards, up to the last one's unique; a stat's, whose answer its caller gets either way, it
+// serves. The state before the drop keeps the Sleep from before the suspend, for a successor of a
+// crash before the drop to drop the file again, and the one after it moves it to the resume's clocks.
 func TestAResumeDropsAFileWhoseHeldGetattrWasResent(t *testing.T) {
 	ctx, g, out, _ := resumedMount(t, plants{}, Handle{Fh: 3, Ino: 6})
 	for _, r := range []fuseproto.Request{
@@ -606,9 +609,12 @@ func TestAResumeDropsAFileWhoseHeldGetattrWasResent(t *testing.T) {
 		t.Fatalf("%d held, replies %x, want %x", len(g.waiting), out.Replies, want)
 	}
 	var order []string
-	g.Flush(ctx, out, func(uint32) *Creds { return nil }, func() { order = append(order, "state") }, func([]byte) { order = append(order, "reply") })
-	if !slices.Equal(order, []string{"state", "reply"}) {
-		t.Fatalf("the drop flushed as %v, not after the state", order)
+	ctx.Slept = core.ResumeThreshold
+	g.Flush(ctx, out, func(uint32) *Creds { return nil }, func() {
+		order = append(order, fmt.Sprintf("state slept %d", g.Sleep().Slept))
+	}, func([]byte) { order = append(order, "reply") })
+	if want := []string{"state slept 0", "reply", fmt.Sprintf("state slept %d", core.ResumeThreshold)}; !slices.Equal(order, want) {
+		t.Fatalf("the drop flushed as %v, not %v", order, want)
 	}
 	if hs := g.Handles(nil); len(hs) != 1 || hs[0].AttrLost != 5 {
 		t.Fatalf("the state lists %+v, not the revalidations failed up to 5", hs)

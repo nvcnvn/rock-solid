@@ -95,6 +95,10 @@ type Mount struct {
 	// resumedFloor is the predecessor's lock floor (LockFloor).
 	resumed, resumedInc, resumedFloor uint64
 	unsettled                         bool
+	// slept is the Sleep the kernel's attributes are good for (Sleep); woke is set by a drop of
+	// them until the flush that writes it.
+	slept Sleep
+	woke  bool
 	// adopted is the handles the predecessor gave the kernel, until the machine takes them.
 	adopted []Handle
 	// adoptedLocks is the locks the predecessor's owners held, until the machine takes them.
@@ -271,6 +275,11 @@ func (g *Mount) replay(ctx *core.Context) {
 // predecessor's own start. The machine takes handles and locks, those the predecessor listed
 // (Handles, Locks), as its own, and the predecessor's lock floor (LockFloor), which its writes and
 // reads name from the first, before a lock request's scan reads the floor again.
+//
+// A successor whose predecessor's state carried a Sleep (ResumeSleep) the host has slept past
+// drops, as Resumed does, the kernel's attributes of every file it adopts, a fenced one's too: the
+// predecessor's resume may have died before its drop reached the kernel, which would trust them
+// past the lease.
 func (g *Mount) Resume(session, inc uint64, p fuseproto.Params, handles []Handle, locks []Lock, floor uint64) {
 	g.resumed, g.resumedInc, g.unsettled = session, inc, true
 	g.params, g.inited = p, true
@@ -279,6 +288,15 @@ func (g *Mount) Resume(session, inc uint64, p fuseproto.Params, handles []Handle
 		g.resumedFloor = floor
 	}
 }
+
+// ResumeSleep hands a mount that resumed a predecessor's session the Sleep its predecessor's state
+// carried, before the session's first SetSession.
+func (g *Mount) ResumeSleep(s Sleep) { g.slept = s }
+
+// Sleep is what the mount's state carries for a successor: where the host's suspends had brought
+// its clocks when the kernel last held no attributes the mount gave before one. A resume's drop
+// moves it on once written (Flush), so a successor of a crash before that drops them again.
+func (g *Mount) Sleep() Sleep { return g.slept }
 
 // Handles appends to dst the file handles a successor adopting the mount takes (Machine.Handles).
 func (g *Mount) Handles(dst []Handle) []Handle {
@@ -308,41 +326,6 @@ func (g *Mount) Session() uint64 {
 // Settled takes the node's word that every storage node refuses the resumed session's older
 // incarnations; the next SetSession serves what the mount held.
 func (g *Mount) Settled() { g.unsettled = false }
-
-// Resumed takes the node's resume from a stop: the mount drops the kernel's cached attributes of
-// every file it has open, and so its pages once a read finds them changed, since the kernel counts its timeouts in jiffies, which stop in
-// a suspend, so it would trust them past the lease. It spares a file whose attribute request it
-// holds, read while the lease had lapsed or with no attributes of the file given since, as the
-// kernel found those it held expired; a drop would make it discard the request's answer and read
-// on with its old size. A request the kernel resent spares nothing, as the predecessor that read it
-// may have given the file's attributes since. The drop makes the kernel discard the answer of each
-// attribute request sent before it, so a read or lseek waiting on a resent one (FUSE_GETATTR_FH)
-// would go on with pages from before another node's close: those fail EIO, up to the last one's
-// unique, which the file's handles carry to a successor (Handle.AttrLost), written before the drop.
-// A stat's is answered, as its caller gets the answer either way. The caller reads the kernel's
-// queue dry first, so that every request the kernel sent before the drop is in hand.
-func (g *Mount) Resumed(out *MountOutput) {
-	if g.m == nil || g.plant.keepOnResume {
-		return
-	}
-	for _, ino := range g.m.held {
-		if g.m.asksAttr(ino) || slices.ContainsFunc(g.waiting, func(w waitingFrame) bool { return attrRequest(w.frame, ino) }) {
-			continue
-		}
-		out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
-		n := g.m.node(ino)
-		for _, o := range g.m.ops {
-			n.attrLost = max(n.attrLost, lostUnique(&o.req, ino))
-		}
-		var r fuseproto.Request
-		for _, w := range g.waiting {
-			if fuseproto.Decode(w.frame, &r) == nil {
-				n.attrLost = max(n.attrLost, lostUnique(&r, ino))
-			}
-		}
-		g.m.changed = true
-	}
-}
 
 // resentOrder is a held frame's unique if the kernel resent it, else past every unique.
 func resentOrder(frame []byte) uint64 {
@@ -432,7 +415,11 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 	}
 	g.history.Took = ctx.Now
 	g.session, g.reclaims = session, g.reclaims[:0]
-	if g.m == nil {
+	if !g.slept.Known {
+		g.slept = Sleep{Slept: ctx.Slept, Marker: ctx.Marker, Known: true}
+	}
+	first := g.m == nil
+	if first {
 		cfg := g.cfg
 		cfg.Session = session
 		g.m = New(cfg)
@@ -458,6 +445,9 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		g.m.leave(g.adoptedLocks)
 	}
 	g.adoptedLocks = nil
+	if first && (ctx.Slept-g.slept.Slept >= core.ResumeThreshold || ctx.Marker != g.slept.Marker || g.plant.dropEveryTake) {
+		g.dropFiles(g.out)
+	}
 	n := len(g.held)
 	for i := range n {
 		tok := g.held[i].Token
@@ -656,7 +646,9 @@ func (g *Mount) Request(ctx *core.Context, now int64, frame []byte, out *MountOu
 // Flush hands the machine each of out's Openers' credentials as creds reads them, nil when it
 // cannot, which may add more to out, calls state if Handles or the session changed since its last
 // call, then writes each of out's Replies and Data frames with write, freeing the Data buffers: a
-// successor adopting the mount after any reply knows every handle the kernel holds.
+// successor adopting the mount after any reply knows every handle the kernel holds. After writing
+// a drop of the kernel's attributes, or a suspend too short to owe one, it moves Sleep to the
+// pass's clocks and calls state again (wake).
 func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32) *Creds, state func(), write func(frame []byte)) {
 	g.out = out
 	for i := 0; i < len(out.Openers); i++ {
@@ -681,7 +673,8 @@ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32
 		write(b[:binary.LittleEndian.Uint32(b)])
 		ctx.Pool.Free(buf)
 	}
-	if changed && g.plant.stateAfterReplies {
+	woke := g.wake(ctx)
+	if changed && g.plant.stateAfterReplies || woke {
 		g.m.changed = false
 		state()
 	}

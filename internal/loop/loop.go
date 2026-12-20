@@ -514,6 +514,7 @@ func (l *Loop) turn(p, rest Pending) {
 	}
 	l.clocks = c
 	l.ctx.Now, l.ctx.Raw = max(l.ctx.Now, c.Boot), max(l.ctx.Raw, c.Raw)
+	l.ctx.Slept, l.ctx.Marker = c.Boot-c.Mono, c.Marker
 	if bound && c.Boot >= due+core.StopAfter {
 		l.ctx.Stood = l.ctx.Now
 	}

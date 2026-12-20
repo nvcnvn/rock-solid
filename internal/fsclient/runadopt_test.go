@@ -28,7 +28,8 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 // that failed as lost with no fault to excuse it, and unclaimed those listed Lost that no process held, by node until its
 // daemon's next start, handed out again to an OPEN the crash left in flight; resumed the times of
 // the adoptions that resumed their session, by node, faults kept apart from faultAt, and woke the
-// times each node resumed from a stop. adoptions, cuts and
+// times each node resumed from a stop, and each successor took a state whose Sleep its node's
+// clocks had slept past, as the sim tells. adoptions, cuts and
 // failed count the adoptions, the crashes that cut a state's flush and the calls failed as lost.
 // procsUnseen has the end check count no process's handle, a failure scripted for the dump tests.
 type adoptRun struct {
@@ -49,7 +50,7 @@ type lostOpen struct {
 	at     core.Tick
 }
 
-// adoptState is a daemon's for its successor: st and stSession the state it last wrote, as its
+// adoptState is a daemon's for its successor: st, stSession and stSleep the state it last wrote, as its
 // memfd holds it, from given, once the kernel's INIT was answered, when the daemon hands it to the
 // holder; cutting from when its crash is due until a flush that writes the state, which the crash
 // cuts, cutDone; raised the session table's key whose devices refuse its predecessor's
@@ -58,6 +59,7 @@ type lostOpen struct {
 type adoptState struct {
 	st                             []Handle
 	stSession, raised, stepsBefore uint64
+	stSleep                        Sleep
 	given, cutting, cutDone        bool
 }
 
@@ -112,7 +114,9 @@ func (r *fsRun) abort(d *daemon) {
 }
 
 // snapshot writes the mount's state, as the daemon writes its memfd.
-func (d *daemon) snapshot() { d.st, d.stSession = d.g.Handles(d.st[:0]), d.g.Session() }
+func (d *daemon) snapshot() {
+	d.st, d.stSession, d.stSleep = d.g.Handles(d.st[:0]), d.g.Session(), d.g.Sleep()
+}
 
 // cutFlush flushes as the daemon does, writing the state into the memfd, but in the flush that
 // writes the state once its crash is due only the first one to three of the state and the frames,
@@ -158,6 +162,7 @@ func (r *fsRun) adopted(d, old *daemon) {
 	}
 	now := r.s.Time()
 	r.tape.Record(0, 0, d.k, "daemon %d adopts its predecessor's mount (session %d, its state's %d)", d.k, old.live, old.stSession)
+	d.resumed = old.resumed
 	if old.live != old.stSession {
 		r.faultAt[d.k] = append(r.faultAt[d.k], now)
 		r.takes[d.k] = append(r.takes[d.k], now)
@@ -181,6 +186,10 @@ func (r *fsRun) resume(d, old *daemon) {
 	}
 	p, _ := old.g.Params()
 	d.g.Resume(old.stSession, inc, p, old.st, nil, 0)
+	d.g.ResumeSleep(old.stSleep)
+	if c := d.n.Context(); old.stSleep.Known && (c.Slept-old.stSleep.Slept >= core.ResumeThreshold || c.Marker != old.stSleep.Marker) {
+		r.adopt.woke[d.k] = append(r.adopt.woke[d.k], r.s.Time())
+	}
 	r.adopt.adoptions++
 	r.listed(d, old.st)
 	for _, h := range old.st {

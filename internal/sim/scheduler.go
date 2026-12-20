@@ -790,7 +790,7 @@ func (n *Node) Disk(i int) *Disk { return n.disks[i] }
 // Context is the node's context now: its two clocks and its pool.
 func (n *Node) Context() core.Context {
 	c := n.clock.Read(n.s.now)
-	return core.Context{Now: c.Boot, Raw: c.Raw, Pool: n.pool, Stood: n.stood}
+	return core.Context{Now: c.Boot, Raw: c.Raw, Pool: n.pool, Stood: n.stood, Slept: c.Boot - c.Mono, Marker: c.Marker}
 }
 
 // Start runs m on the node's next loop, its disk actions going to disk, and returns the loop's ID.

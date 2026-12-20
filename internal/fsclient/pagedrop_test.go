@@ -546,3 +546,141 @@ func TestAReadAcrossAResumeAndASecondCrashServesNoStalePage(t *testing.T) {
 		t.Fatalf("the read across the resume and the second crash served the old page: %v, errno %d, busy %v", bytes.Equal(p.Data, old), p.Errno, p.Busy())
 	}
 }
+
+// crashedResume caches a page of a file at the kernel, has another node close new bytes into it
+// while the host sleeps, and has the daemon resume and crash after its state, before its drop, or,
+// if beforeState, before that state. At now = at a successor under session takes the state,
+// holding what the kernel sent by then, its first pass written to the kernel, and its machine
+// serves the rest; the kernel reads the file again before the successor once its timeout ran out
+// by then, else after its first pass. It returns the read and the page before and after the close.
+func crashedResume(t *testing.T, at core.Tick, session uint64, beforeState bool) (p *sim.Process, old, fresh []byte) {
+	old, fresh = bytes.Repeat([]byte{1}, sim.PageSize), bytes.Repeat([]byte{2}, sim.PageSize)
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, old))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
+	var now core.Tick
+	k := sim.NewMount(func() core.Tick { return now }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
+	h.m.left = meta.SessionLease
+	h.kernel(k, -1)
+	p = k.Process(0)
+	p.Open("f", 0)
+	h.kernel(k, -1)
+	p.Read(0, sim.PageSize)
+	h.kernel(k, -1)
+	if p.Busy() || !bytes.Equal(p.Data, old) {
+		t.Fatalf("the first read gave %d bytes, busy %v", len(p.Data), p.Busy())
+	}
+	h.data[ino] = fresh
+	a := h.attr(ino)
+	a.Mtime += 1e9
+	h.setAttr(ino, a)
+	handles := h.m.Handles(nil)
+	var cut MountOutput
+	(&Mount{m: h.m}).Resumed(&cut)
+	if !beforeState {
+		handles = h.m.Handles(nil)
+	}
+	if len(handles) != 1 || len(cut.Replies) == 0 {
+		t.Fatalf("the state lists %+v, the resume dropped %x", handles, cut.Replies)
+	}
+	now = at
+	if at > cacheTime {
+		p.Read(0, sim.PageSize)
+	}
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16), Slept: core.ResumeThreshold}
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.Resume(7, 9, fuseproto.Params{}, handles, nil, 0)
+	g.ResumeSleep(Sleep{Known: true})
+	var out MountOutput
+	var sent [][]byte
+	for fr, ok := k.Read(); ok; fr, ok = k.Read() {
+		sent = append(sent, fr)
+		if err := g.Request(ctx, 0, fr, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.SetSession(ctx, session, meta.SessionLease, &out)
+	for b := out.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
+		if err := k.Write(b[:binary.LittleEndian.Uint32(b)]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(g.Handles(nil), &h.out)
+	h.serve()
+	h.replies = h.replies[:0]
+	if at <= cacheTime {
+		p.Read(0, sim.PageSize)
+	}
+	for _, fr := range sent {
+		h.frame(k, fr)
+	}
+	h.kernel(k, -1)
+	return p, old, fresh
+}
+
+// A successor whose predecessor's state carries a Sleep the host has slept past, which starts
+// while the kernel still trusts what the crashed daemon's resume dropped, drops it again, so the
+// kernel's next read fetches the attributes and serves no page from before another node's close
+// (issue #296).
+func TestASuccessorWithinTheTimeoutServesNoStalePage(t *testing.T) {
+	p, old, fresh := crashedResume(t, cacheTime/2, 7, false)
+	if p.Busy() || p.Errno == 0 && !bytes.Equal(p.Data, fresh) {
+		t.Fatalf("the read served the old page: %v, errno %d, busy %v", bytes.Equal(p.Data, old), p.Errno, p.Busy())
+	}
+}
+
+// Once the timeout ran out the read sends a fresh GETATTR, which the successor holds as it takes
+// the state. Its drop then makes the kernel discard that GETATTR's answer, though it showed the
+// close, and the read goes on with the page cached before: the successor must spare a file whose
+// fresh attribute request it holds, as Resumed does.
+func TestASuccessorSparesAFileWhoseFreshGetattrItHolds(t *testing.T) {
+	p, old, fresh := crashedResume(t, 2*cacheTime, 7, false)
+	if p.Busy() || p.Errno == 0 && !bytes.Equal(p.Data, fresh) {
+		t.Fatalf("the read served the old page: %v, errno %d, busy %v", bytes.Equal(p.Data, old), p.Errno, p.Busy())
+	}
+}
+
+// A suspend past the lease gets the session fenced, so the successor takes a new one and adopts
+// every handle Fenced. The kernel still trusts what the crashed resume dropped, and serves its
+// cached page without asking: the successor must drop a fenced handle's file too.
+func TestAFencedSuccessorDropsTheAttributesAResumeCrashedBeforeDropping(t *testing.T) {
+	p, old, fresh := crashedResume(t, cacheTime/2, 8, false)
+	if p.Busy() || p.Errno == 0 && !bytes.Equal(p.Data, fresh) {
+		t.Fatalf("the read served the old page: %v, errno %d, busy %v", bytes.Equal(p.Data, old), p.Errno, p.Busy())
+	}
+}
+
+// A crash in the resume's pass before its state leaves the state written before the suspend, whose
+// Sleep the host has slept past all the same, so the successor drops what the kernel trusts.
+func TestASuccessorOfACrashBeforeTheResumesStateServesNoStalePage(t *testing.T) {
+	p, old, fresh := crashedResume(t, cacheTime/2, 7, true)
+	if p.Busy() || p.Errno == 0 && !bytes.Equal(p.Data, fresh) {
+		t.Fatalf("the read served the old page: %v, errno %d, busy %v", bytes.Equal(p.Data, old), p.Errno, p.Busy())
+	}
+}
+
+// A successor of a host that slept not since its predecessor's state drops nothing, so a resent
+// read's revalidation it holds is answered, not failed, across a plain restart.
+func TestASuccessorOfNoSuspendDropsNothing(t *testing.T) {
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16), Slept: 5_000_000, Marker: 2}
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 3, Ino: 6}}, nil, 0)
+	g.ResumeSleep(Sleep{Slept: 5_000_000 - core.ResumeThreshold + 1, Marker: 2, Known: true})
+	var out MountOutput
+	g.SetSession(ctx, 7, meta.SessionLease, &out)
+	if len(out.Replies) != 0 || g.Sleep() != (Sleep{Slept: 5_000_000 - core.ResumeThreshold + 1, Marker: 2, Known: true}) {
+		t.Fatalf("replies %x, sleep %+v", out.Replies, g.Sleep())
+	}
+	g = NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 3, Ino: 6}}, nil, 0)
+	g.ResumeSleep(Sleep{Slept: 5_000_000, Marker: 1, Known: true})
+	g.SetSession(ctx, 7, meta.SessionLease, &out)
+	if want := fuseproto.AppendInvalInode(nil, 6, -1, 0); !bytes.Equal(out.Replies, want) {
+		t.Fatalf("after a VMClock disruption the successor replied %x, not the drop %x", out.Replies, want)
+	}
+}

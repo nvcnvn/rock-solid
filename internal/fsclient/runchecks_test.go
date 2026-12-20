@@ -225,8 +225,9 @@ func (r *fsRun) besideUntold(pr *runProc, op sim.Op) bool {
 // sized run, from a write after one since the sum its mount had in flight at its start started, as
 // the write waits for that sum and fails EIO when it fails with no sum read before, an
 // adoption that resumed its session counting for a read only if it listed the handle Lost or, for
-// the read's GETATTR, its node resumed from a stop while the read ran too, as the resume fails a
-// revalidation the kernel resent at the adoption, whose answer it would discard (issue #188); ENOENT
+// the read's GETATTR, its node resumed from a stop while the read ran too, or a successor
+// took a state whose Sleep the node's clocks had slept past then, as the drop fails a revalidation
+// the kernel resent at the adoption, whose answer it would discard (issues #188, #296); ENOENT
 // from the fstat sizing a mapping, which names no handle, of a file on a handle that session
 // fenced, as its owner may have freed the file; EIO from a read through a cached handle while
 // another handle of its file on the node held a loss untold; ENODEV from a mapped read of a handle the daemon

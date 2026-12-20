@@ -237,6 +237,12 @@ type Context struct {
 	// not wait. SIGSTOP, a suspend or a starved process stops a loop; a stop that ends less than
 	// StopAfter past the deadline is not seen, so it may be undercounted by up to the wait.
 	Stood Tick
+	// Slept is CLOCK_BOOTTIME less CLOCK_MONOTONIC, the time the host was suspended since boot,
+	// and Marker the VMClock disruption marker, as the pass read them: what a process that
+	// outlives none of its predecessor's clock readings compares to tell that the host stood
+	// still since (Resumed).
+	Slept  Tick
+	Marker uint64
 }
 
 // StopAfter is how late a loop's pass must begin to count as a stop: far past a running loop's

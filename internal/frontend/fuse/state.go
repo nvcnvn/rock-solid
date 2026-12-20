@@ -17,8 +17,9 @@ import (
 // State is what a mount's state memfd holds for a successor: the session it serves under, which the
 // successor resumes, the INIT parameters it negotiated, which the successor checks, the file
 // handles the kernel holds and the locks its processes hold, which the successor adopts, and, while
-// it lists a lock, the mount's lock floor (fsclient.Mount.LockFloor), which the successor names.
-// Seq numbers the writes of the memfd, the predecessor's included.
+// it lists a lock, the mount's lock floor (fsclient.Mount.LockFloor), which the successor names,
+// and the Sleep its kernel's attributes are good for (fsclient.Mount.Sleep), past which the
+// successor drops them. Seq numbers the writes of the memfd, the predecessor's included.
 type State struct {
 	Seq     uint64
 	Session uint64
@@ -26,6 +27,7 @@ type State struct {
 	Handles []fsclient.Handle
 	Locks   []fsclient.Lock
 	Floor   uint64
+	Sleep   fsclient.Sleep
 }
 
 // stateVersion leads a mount's state, so a successor of another release can tell its layout. The
@@ -49,6 +51,7 @@ const (
 	stateHead   = 4 + 8 + 8 + fuseproto.ParamsSize + 4
 	stateHandle = 8 + 8 + 8 + 8 + 8 + 1
 	stateLock   = 8 + 8 + 8 + 8 + 4 + 1 + 8
+	stateSleep  = 8 + 8 + 4
 	// stateSlot is where the memfd's second slot starts: a write goes to the slot of its Seq's
 	// parity, so a crash that cuts it leaves the last whole state in the other. The memfd is
 	// sparse, so the gap costs no memory.
@@ -63,8 +66,12 @@ var ErrState = errors.New("fuse: not a whole mount state")
 // a resume dropped (AttrLost) and its mark (Lost,
 // Fenced, Wrote or Unheld, and Direct), the count of locks, each lock's inode, owner, first and last byte,
 // process, mode and open file, the lock floor under stateVersion, then a CRC-32C of all before it, by which a successor tells a whole state from one its
-// predecessor's crash cut short. The daemon writes it over an older one, which may be longer, so
-// what follows it is not part of it.
+// predecessor's crash cut short. A known Sleep follows, its Slept and Marker and a CRC-32C of the
+// whole: a release that reads none takes it for the tail of an older state, which the daemon
+// writes over and which is not part of the state, so every release adopts the state.
+//
+// A successor reads the newest slot it can decode: a rollback to a release older than a state's
+// version adopts the other slot silently, without what the last pass changed.
 func AppendState(b []byte, st *State) []byte {
 	start := len(b)
 	version := uint32(statePrev)
@@ -117,7 +124,13 @@ func AppendState(b []byte, st *State) []byte {
 	if version == stateVersion {
 		b = binary.LittleEndian.AppendUint64(b, st.Floor)
 	}
-	return binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start:]))
+	b = binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start:]))
+	if st.Sleep.Known {
+		b = binary.LittleEndian.AppendUint64(b, uint64(st.Sleep.Slept))
+		b = binary.LittleEndian.AppendUint64(b, st.Sleep.Marker)
+		b = binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start:]))
+	}
+	return b
 }
 
 // DecodeState is the state b starts with; ErrState for one cut short or failing its checksum.
@@ -139,6 +152,9 @@ func DecodeState(b []byte) (State, error) {
 		return State{}, err
 	}
 	st := State{Seq: binary.LittleEndian.Uint64(b[4:]), Session: binary.LittleEndian.Uint64(b[12:]), Params: p}
+	if t := end + 4; uint64(len(b)) >= t+stateSleep && core.CRC32C(b[:t+16]) == binary.LittleEndian.Uint32(b[t+16:]) {
+		st.Sleep = fsclient.Sleep{Slept: core.Tick(binary.LittleEndian.Uint64(b[t:])), Marker: binary.LittleEndian.Uint64(b[t+8:]), Known: true}
+	}
 	for h := b[stateHead : locks-4]; len(h) > 0; h = h[stateHandle:] {
 		mark := h[stateHandle-1]
 		if v != statePrev {
@@ -205,22 +221,24 @@ func readSlot(fd int, off int64) (State, error) {
 	} else if n < stateHead {
 		return State{}, ErrState
 	}
-	b := head
+	b, full := head, true
 	for {
 		n := stateEnd(b) + 4
 		if n > stateSlot {
 			return State{}, ErrState
 		}
-		if n <= uint64(len(b)) {
+		want := min(n+stateSleep, stateSlot)
+		if n <= uint64(len(b)) && (want <= uint64(len(b)) || !full) {
 			return DecodeState(b)
 		}
-		b = make([]byte, n)
+		b = make([]byte, want)
 		got, err := unix.Pread(fd, b, off)
 		if err != nil {
 			return State{}, fmt.Errorf("fuse: the mount's state: %w", err)
-		} else if got < len(b) {
+		} else if uint64(got) < n {
 			return State{}, ErrState
 		}
+		b, full = b[:got], got == len(b)
 	}
 }
 
@@ -254,7 +272,7 @@ func (d *Daemon) writeState() {
 // current is the mount's state now.
 func (d *Daemon) current() *State {
 	p, _ := d.g.Params()
-	d.st.Session, d.st.Params, d.st.Handles, d.st.Locks = d.g.Session(), p, d.g.Handles(d.st.Handles[:0]), d.g.Locks(d.st.Locks[:0])
+	d.st.Session, d.st.Params, d.st.Handles, d.st.Locks, d.st.Sleep = d.g.Session(), p, d.g.Handles(d.st.Handles[:0]), d.g.Locks(d.st.Locks[:0]), d.g.Sleep()
 	d.st.Floor = 0
 	if len(d.st.Locks) > 0 {
 		d.st.Floor = d.g.LockFloor()

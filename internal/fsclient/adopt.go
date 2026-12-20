@@ -25,6 +25,15 @@ type Handle struct {
 	Lost, Wrote, Fenced, Unheld, Direct bool
 }
 
+// Sleep is where a host's suspends had brought its clocks: Slept, CLOCK_BOOTTIME less
+// CLOCK_MONOTONIC, and the VMClock disruption Marker (core.Context); Known is unset for none, as
+// in a state an older release wrote.
+type Sleep struct {
+	Slept  core.Tick
+	Marker uint64
+	Known  bool
+}
+
 // Handles appends to dst each file handle the mount gave the kernel. A handle that still owes the
 // kernel an EIO stays Lost, and one of a session the mount left stays Fenced, failing every
 // request as here, its RELEASE in hand too: a successor would count an open the owner no longer

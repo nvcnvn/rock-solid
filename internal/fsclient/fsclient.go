@@ -181,6 +181,9 @@ type plants struct {
 	noIncFence bool
 	// stateAfterReplies writes the mount's state after the replies of a pass rather than before.
 	stateAfterReplies bool
+	// dropEveryTake has a successor drop every adopted file at its take, whether or not the host
+	// slept since its predecessor's state.
+	dropEveryTake bool
 	// failedOpenKept keeps the handle a resent OPEN or CREATE that fails handed out at its first send,
 	// and lostReadShort answers a READ through a handle holding a loss empty rather than failing it.
 	failedOpenKept, lostReadShort bool

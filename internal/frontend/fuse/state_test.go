@@ -59,6 +59,32 @@ func TestAStateWithNoFloorIsWrittenAsThePreviousRelease(t *testing.T) {
 	}
 }
 
+// A state's Sleep reads back from the memfd, and a release that reads none adopts the state all
+// the same, taking the Sleep for an older state's tail: the state less it is what the previous
+// release decodes.
+func TestAStatesSleepReadsBackAndAnOlderReleaseIgnoresIt(t *testing.T) {
+	without := State{Seq: 4, Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, AttrLost: 5}}, Locks: []fsclient.Lock{{Ino: 9, Owner: 5, Fh: 3, End: 9, PID: 77, Mode: meta.LockShared}}, Floor: 3}
+	with := without
+	with.Sleep = fsclient.Sleep{Slept: 1 << 40, Marker: 9, Known: true}
+	b := AppendState(nil, &with)
+	old := AppendState(nil, &without)
+	got, err := DecodeState(b[:len(old)])
+	if !bytes.HasPrefix(b, old) || err != nil || got.Sleep.Known || !slices.Equal(got.Handles, without.Handles) {
+		t.Fatalf("the state less its Sleep read back %+v, %v", got, err)
+	}
+	fd := tempState(t)
+	if _, err := unix.Pwrite(fd, b, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadState(fd); err != nil || got.Sleep != with.Sleep || got.Floor != 3 || !slices.Equal(got.Handles, with.Handles) {
+		t.Fatalf("read back %+v, %v", got, err)
+	}
+	b[len(b)-5]++
+	if got, err := DecodeState(b); err != nil || got.Sleep.Known {
+		t.Fatalf("a changed Sleep read back %+v, %v", got, err)
+	}
+}
+
 // A crash that cuts the write of a state leaves the one before it, in the other slot, to adopt.
 func TestACutStateLeavesTheLastWholeOne(t *testing.T) {
 	k := newFakeKernel(t)
@@ -125,6 +151,7 @@ func tempState(t *testing.T) int {
 
 func FuzzDecodeState(f *testing.F) {
 	f.Add(AppendState(nil, &State{Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Lost: true}, {Fh: 4, Ino: 9, Fenced: true}, {Fh: 5, Ino: 9, AttrLost: 12}, {Fh: 6, Ino: 9, Wrote: true, Direct: true}}, Locks: []fsclient.Lock{{Ino: 9, Owner: 3, End: 9, Mode: meta.LockShared}, {Ino: 9}}, Floor: 4}))
+	f.Add(AppendState(nil, &State{Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9}}, Sleep: fsclient.Sleep{Slept: 3_000_000, Marker: 2, Known: true}}))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		st, err := DecodeState(b)
 		if err != nil {
