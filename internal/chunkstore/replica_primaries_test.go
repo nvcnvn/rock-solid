@@ -357,6 +357,7 @@ func (r *primaryRun) pass(d int, acts []core.Action) {
 			r.version[v.msgID] = append(r.version[v.msgID], v.u.Version)
 		}
 	}
+	r.rot.notePass(rep)
 	if i := rep.lead(pg0); i >= 0 && rep.leads[i].active && r.kept[rep.leads[i].interval] == nil {
 		r.kept[rep.leads[i].interval] = append([]keptChunk{}, rep.leads[i].kept...)
 	}
@@ -562,10 +563,8 @@ func (r *primaryRun) check() {
 			continue
 		}
 		v, ok := r.keptVersion(id)
-		if rp, acked := c.cl.replies[id]; acked && rp.Status == StatusOK {
-			if k, decided := r.decision(r.ops[id].c, intervalOf(v)); decided && v > k {
-				r.fail(invAckedKept, factsf(c.facts(r.ops[id].c, []uint64{v, k}), "write %d acknowledged as %#x, interval %d kept %#x", id, v, intervalOf(v), k))
-			}
+		if rp, acked := c.cl.replies[id]; acked && rp.Status == StatusOK && !r.ackedKept(id, v) {
+			continue
 		}
 		if ok {
 			all = append(all, keptOp{v, id})
