@@ -480,8 +480,10 @@ func (o *statusOracle) truth(now core.Tick) {
 	// waits out the detector's grace first, and a node still talking to the old one moves only
 	// MoveAfter past its last answer (Node.OnEvent), so until then each storage target on such a
 	// node is too: its PGs may peer, a primary waiting on a replica that has not fetched the new
-	// table.
-	stale, pstale := now < o.led+meta.MoveAfter, false
+	// table. A leader resumed from a pause stands where a new one does: its nodes moved to other
+	// voters while it was stopped, and its detector marks down a second after it resumes each disk
+	// whose node has not found it again, a mark that stands until a leader hears the node.
+	stale, pstale := now < max(o.led, o.woke)+meta.MoveAfter, false
 	lagging := func(id uint32) bool {
 		l, nl := r.leader(), r.ns[id-firstStore].nl.N
 		return l < 0 || nl == nil || nl.Ctl() != (core.NodeID{Node: uint32(l) + firstVoter})
