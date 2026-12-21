@@ -522,33 +522,12 @@ func (x *epochChecks) decided(r *Replica) {
 			}
 			for _, kc := range l.kept {
 				j := slices.IndexFunc(earlier, func(e keptChunk) bool { return e.chunk == kc.chunk })
-				if intervalOf(kc.kept) < k && (j < 0 && kc.kept != 0 || j >= 0 && kc.kept > earlier[j].kept) && !x.revivedLeftWrite(l.pg, kc, k) {
+				if intervalOf(kc.kept) < k && (j < 0 && kc.kept != 0 || j >= 0 && kc.kept > earlier[j].kept) {
 					x.fail(invKeptAfterDrop, factsf(x.c.facts(kc.chunk, []uint64{kc.kept}, r.cfg.Disk), "interval %d of %v keeps %#x of %v, which interval %d dropped", l.interval, l.pg, kc.kept, kc.chunk, k))
 				}
 			}
 		}
 	}
-}
-
-// revivedLeftWrite reports whether a restarted disk holds kc whole that was outside an activated interval from kc's to
-// k and persisted a decision of the PG after it: a left member's gated write its replay maps again once it rejoined
-// (#326).
-func (x *epochChecks) revivedLeftWrite(pg core.PGID, kc keptChunk, k uint32) bool {
-	const finest = 1 << 31
-	for n, rep := range x.c.reps {
-		st := rep.Store()
-		if st == nil || !rep.cfg.Restarted || st.newestWhole(pg.Pool, kc.chunk) != kc.kept {
-			continue
-		}
-		decided := st.ix.Decided(pg.Pool, core.PGIndexOf(kc.chunk.Hash(), finest), finest)
-		for at, ms := range x.members {
-			if at.pg == pg && at.interval > intervalOf(kc.kept) && at.interval <= k && decided > at.interval &&
-				!slices.ContainsFunc(ms, func(m Member) bool { return m.Disk == x.c.ids[n] }) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // uncopied takes back the clean credit of each disk whose recovery of a chunk activated lead l's
