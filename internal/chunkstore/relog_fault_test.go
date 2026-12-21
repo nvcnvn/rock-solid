@@ -151,3 +151,33 @@ func (x *heldRun) checkAcked(t *testing.T) {
 		}
 	}
 }
+
+// A relog that starts while a burst of writes waits in the log goes ahead of them: behind them it
+// would land only after they filled the disk with the floor still held, and with no segment
+// older than the floor left to clean, the disk would stay full (#345).
+func TestARelogGoesAheadOfWritesQueuedBeforeIt(t *testing.T) {
+	t.Parallel()
+	x := newHeldRun(t)
+	x.h.s.plant.noAdmission = true
+	for f := x.h.s.ReplayFloor(); f.LagBytes+8*5*core.BlockSize < f.WindowBytes; f = x.h.s.ReplayFloor() {
+		x.writes(t, 1)
+	}
+	var ids []uint64
+	for range int(x.geo.SegmentCount*x.geo.SegmentBlocks) / 5 {
+		data := make([]byte, 4*core.BlockSize)
+		x.r.Fill(data)
+		c, off := 1+uint32(x.r.Below(2)), uint32(x.r.Below(16))*4*core.BlockSize
+		ids = append(ids, x.h.write(chunk(c), off, data, 0))
+		x.last[[2]uint32{c, off}] = data
+	}
+	x.h.settle()
+	for i, id := range ids {
+		if err := x.h.reply(id).Err; err != nil {
+			t.Fatalf("write %d of the burst: %v (floor %+v)", i, err, x.h.s.ReplayFloor())
+		}
+	}
+	if f := x.h.s.ReplayFloor(); !f.Held || f.LagBytes >= 2*f.WindowBytes {
+		t.Fatalf("replay floor %+v: the burst ran past the relog", f)
+	}
+	x.checkAcked(t)
+}
