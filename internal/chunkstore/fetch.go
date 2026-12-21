@@ -149,7 +149,7 @@ func (s *Store) keep(ctx *core.Context, f *fetch) {
 // free frees log segment seg and drops the record headers kept from it, which its next records
 // overwrite, waking a resting cleaner: the room freed can fit a victim's copies.
 func (s *Store) free(ctx *core.Context, seg uint32) error {
-	if s.replayRemaps(seg) {
+	if s.replayRemaps(seg) && !s.plant.freePastFloor {
 		return disklog.ErrNotCleanable
 	}
 	if err := s.log.Free(ctx, seg, &s.lout); err != nil {

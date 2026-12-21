@@ -74,10 +74,10 @@ type faultRun struct {
 	primaryFailed bool
 	rebuilt       bool
 	listed        [2]uint32
-	// fails counts the restarts of each node since its store last served, and gone is the nodes
-	// whose store failed again as it opened, which stay down: the detector marks them down for good.
-	fails [3]int
-	gone  [3]bool
+	// fails counts the restarts of each node since its store last served, checked the boot whose rebuilt maps were last
+	// checked, and gone is the nodes whose store failed again as it opened, which stay down: the detector marks them down for good.
+	fails, checked [3]int
+	gone           [3]bool
 	// failing is the nodes a disk fault was injected into until the fault stops the store and it
 	// serves again; one at a time, and none once a disk is gone, so no more than one disk is ever
 	// lost.
@@ -807,7 +807,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 	}
 	watchEpochs(c, &f.a.rec).tears = true
 	c.tapeOn()
-	c.onPass = f.pass
+	c.onPass = f.passRestarted
 	c.cl.lost = func(peer core.NodeID) {
 		for id, to := range f.to {
 			if _, ok := c.cl.replies[id]; !ok && to == int(peer.Node) {
@@ -815,7 +815,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 			}
 		}
 	}
-	for _, inv := range []string{invAckedWhole, invOneReply, invOneVersion, invSlots} {
+	for _, inv := range []string{invAckedWhole, invOneReply, invOneVersion, invSlots, invReuse} {
 		c.inv.Register(inv, func() error { return f.errs[inv] })
 	}
 	c.inv.Register(invMappedAnswers, f.mapped)
@@ -939,7 +939,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 	return seen, c.found
 }
 
-// Clients pipeline sub-block writes and punches to two chunks while members are cut off and restarted, their disks and at times the primary's fail, the real control plane's failure detector marking them down and up, and they refuse, the primary's bases rot, the PG's interval changes and the primary crashes, rebuilds its index and moves, peering keeping some pending versions: every acknowledged version is whole on every member that acknowledged it, every write is answered once unless a crash of its primary lost it, the primary maps exactly the writes it answered OK in every chunk it lists nothing of, once recovery settles every member lists nothing and maps them, and no replica then holds a buffer a message brought it. One seed in 16 (seeds 2 and 18 of its own) runs on disks with chunk slots, its clients writing a whole chunk one write in 8, and the run fails if its slot seeds, more than one, wrote none, or, eight or more, held none across a replay.
+// Clients pipeline sub-block writes and punches to two chunks while members are cut off and restarted, their disks and at times the primary's fail, the real control plane's failure detector marking them down and up, and they refuse, the primary's bases rot, the PG's interval changes and the primary crashes, rebuilds its index and moves, peering keeping some pending versions: every acknowledged version is whole on every member that acknowledged it, every write is answered once unless a crash of its primary lost it, the primary maps exactly the writes it answered OK in every chunk it lists nothing of, once recovery settles every member lists nothing and maps them, and no replica then holds a buffer a message brought it, and a store serving again after a restart maps the chunks only to blocks matching their records' checksums. One seed in 16 (seeds 2 and 18 of its own) runs on disks with chunk slots, its clients writing a whole chunk one write in 8, and the run fails if its slot seeds, more than one, wrote none, or, eight or more, held none across a replay.
 func TestReplicatedWritesSurviveFaults(t *testing.T) {
 	t.Parallel()
 	var slots slotStats
