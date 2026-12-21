@@ -33,6 +33,10 @@ type wbResume struct {
 	lastBeat, staleFrom   uint64
 	resumes               int
 	resumeErr, newBeatErr error
+	// locker is node 4's process relying on a lock across a new session, with its own file
+	// (lockFile 1), if the run has one.
+	locker   *wbLocker
+	lockFile int
 }
 
 // pause stops node 4 past its session lease, its clocks frozen.

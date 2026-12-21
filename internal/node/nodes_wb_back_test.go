@@ -20,6 +20,9 @@ func (w *wbRun) readBack() error {
 	if !w.until(wbQuiet, idle) {
 		return fmt.Errorf("at %d a process still holds a file open", w.s.Time())
 	}
+	if w.errnoErr != nil {
+		return nil
+	}
 	w.readingBack = true
 	if !w.until(wbQuiet, func() bool { return w.backNext == wbFiles && idle() }) {
 		return fmt.Errorf("at %d the read-back read %d bytes of %d files and goes on", w.s.Time(), w.backBytes, w.backNext)

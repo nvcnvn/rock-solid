@@ -61,6 +61,7 @@ var owed = map[string]bool{
 	"TestAResumedProcessEndsItsLeaseBeforeItsMountsSession":                 true,
 	"TestASlowDiskIsNotMarkedStalled":                                       true,
 	"TestAStoppedNodesDiskIsNotMarkedStalled":                               true,
+	"TestAStoppedClientProcessResumesWithItsLocksLeft":                      true,
 	"TestAnOrphanIsNeverFreedWhileALiveSessionHasItOpen":                    true,
 	"TestAuditorQuietOnAHaltedReplica":                                      true,
 	"TestAuditorQuietOnPassingSeeds":                                        true,

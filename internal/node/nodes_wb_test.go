@@ -312,6 +312,7 @@ func (w *wbRun) observe(ctx *core.Context, out *Output) {
 		}
 		w.taken = id
 		w.takenAt = append(w.takenAt, w.s.Time())
+		w.locker.leftLock(w.s.Time())
 	}
 	for i := range out.Actions {
 		if a := &out.Actions[i]; a.Kind == core.ActNetSend && a.Msg.Group() {
@@ -677,9 +678,10 @@ func cutShort(op sim.Op, newSession, stopped bool, lost func(off, n uint64) bool
 	return got < n && (newSession || stopped && lost(off+got, n-got))
 }
 
-// mayEIO reports whether op may fail EIO: once node 4 took a new session since the handle opened.
+// mayEIO reports whether op may fail EIO: once node 4 took a new session since the handle opened, or
+// while node 4's locker relied on a lock of a session it left.
 func (pr *wbProc) mayEIO(op sim.Op) bool {
-	return slices.ContainsFunc(pr.w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete })
+	return pr.w.relied(op) || slices.ContainsFunc(pr.w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete })
 }
 
 // lostUnheard reports whether a read of n bytes at off in inode ino touches a chunk lost unheard: #226, which stays
@@ -795,7 +797,7 @@ func (w *wbRun) run() (wbCounts, error) {
 	if err := w.volumes(); err != nil {
 		return w.wbCounts, err
 	}
-	for i := range wbFiles {
+	for i := range wbFiles + w.lockFile {
 		if err := w.commit(fmt.Sprintf("file %d's create", i), 1, func(a *meta.RoundShard) bool { _, ok := attrOf(a, 1, fileIno(i)); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {
 			return fs.Create(meta.RootInode, meta.RootInode, fileName(i), fileIno(i), &meta.Attr{Mode: meta.ModeFile | 0o644, Nlink: 1}, nil, 1)
 		}); err != nil {

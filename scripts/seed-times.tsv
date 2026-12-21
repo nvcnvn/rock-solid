@@ -108,6 +108,7 @@ internal/meta	TestTxnsMatchTheOracle	81
 internal/node	TestADriveThatKeepsFlickeringEndsOutAndLosesNoWrite	63
 internal/node	TestARestartedProcessAdoptsOrMountsAnew	30
 internal/node	TestAResumedProcessEndsItsLeaseBeforeItsMountsSession	668
+internal/node	TestAStoppedClientProcessResumesWithItsLocksLeft	316
 internal/node	TestAStoppedStorageProcessResumesEveryLoop	673
 internal/node	TestAuditorQuietOnAHaltedReplica	611
 internal/node	TestAuditorQuietOnPassingSeeds	619
