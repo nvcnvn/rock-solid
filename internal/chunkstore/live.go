@@ -96,6 +96,10 @@ func (s *Store) ReplayFloor() ReplayFloor {
 // mapGated maps a gated item, counting its blocks live again, as mapHeld does.
 func (s *Store) mapGated(it *item) {
 	s.unmappedLive(it, 1)
+	if s.plant.gatedUnnoted {
+		s.mapItem(it)
+		return
+	}
 	s.mapHeld(it)
 }
 
@@ -124,7 +128,7 @@ func (s *Store) holdEmptied(n int, lsn uint64) {
 
 // mapUngated maps an item that was not gated, as mapHeld does if replay would hold it.
 func (s *Store) mapUngated(it *item) {
-	if s.gates(&it.entry) {
+	if s.gates(&it.entry) && !s.plant.memberUnnoted {
 		s.mapHeld(it)
 	} else {
 		s.mapItem(it)
