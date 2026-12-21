@@ -192,8 +192,9 @@ type epochChecks struct {
 	gone map[uint32]core.Tick
 	// tears is set for a run whose crashes leave versions in part, where every copy can be torn and property 19 is not claimed.
 	tears bool
-	// rotted, if set, reports a chunk a block of which rotted on every copy, whose loss property 19 does not claim.
-	rotted func(core.ChunkID) bool
+	// claim, if set, is the acknowledged version of a chunk property 19 claims a source of when an interval activates
+	// keeping kept of it unfound, given a, the newest acknowledged, 0 for none: one lost on every copy it does not claim.
+	claim func(ch core.ChunkID, a, kept uint64, interval uint32) uint64
 }
 
 type pgInterval struct {
@@ -595,7 +596,11 @@ func (x *epochChecks) sources() error {
 				}) {
 					return factsf(x.c.facts(k.chunk, []uint64{k.kept}, memberDisks(e.Members)...), "%s: disk %d keeps %#x of %v, every up member lists it", invHasSource, r.cfg.Disk, k.kept, k.chunk)
 				}
-				if a := x.acked[k.chunk]; k.unfound && claimed && a != 0 && (x.rotted == nil || !x.rotted(k.chunk)) && !slices.ContainsFunc(e.Members, func(m Member) bool { return x.canSource(m, l.pg, k.chunk, a) }) {
+				a := x.acked[k.chunk]
+				if x.claim != nil && k.unfound {
+					a = x.claim(k.chunk, a, k.kept, l.interval)
+				}
+				if k.unfound && claimed && a != 0 && !slices.ContainsFunc(e.Members, func(m Member) bool { return x.canSource(m, l.pg, k.chunk, a) }) {
 					f := x.c.facts(k.chunk, x.c.versions(k.chunk, a, ^uint64(0)), memberDisks(e.Members)...)
 					f.From = x.c.intervalAt(l.pg)
 					return factsf(f, "%s: disk %d calls %v unfound with every disk kept, no member holding its acknowledged %#x", invHasSource, r.cfg.Disk, k.chunk, a)

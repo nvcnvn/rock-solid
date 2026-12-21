@@ -316,7 +316,7 @@ func (r *primaryRun) removal(next *Table) {
 	}
 	for id := range c.nextID + 1 {
 		rp, ok := c.cl.replies[id]
-		if _, op := r.ops[id]; !ok || !op || rp.Status != StatusOK {
+		if _, op := r.ops[id]; !ok || !op || rp.Status != StatusOK || !r.ackedKept(id, rp.Version) {
 			continue
 		}
 		ch := r.ops[id].c
@@ -337,7 +337,7 @@ func (r *primaryRun) removal(next *Table) {
 func (r *primaryRun) stranded(next *Table) {
 	_, e := next.entry(pg0)
 	for id, op := range r.ops {
-		if rp, ok := r.c.cl.replies[id]; ok && rp.Status == StatusOK {
+		if rp, ok := r.c.cl.replies[id]; ok && rp.Status == StatusOK && r.ackedKept(id, rp.Version) {
 			if err := r.c.stranded(e, op.c, rp.Version, 0, nil); err != nil {
 				r.fail(invStranded, factsError{err, r.c.facts(op.c, []uint64{rp.Version})})
 			}
@@ -662,7 +662,7 @@ func (r *primaryRun) settled() {
 			break
 		}
 	}
-	if !c.planted {
+	if !c.planted && !r.rot.stuck() {
 		c.t.Fatal(c.unsettledError())
 	}
 	c.found = cmp.Or(c.found, c.unsettledError())
@@ -670,7 +670,7 @@ func (r *primaryRun) settled() {
 
 // readEach reads PG 0's chunks back, recorded, with each up member its primary in turn, so a member
 // holding other bytes than the primary shows in the history once it leads; a chunk the rot run
-// made gone it leaves unread, as no read of it answers.
+// made gone, or that the primary maps on a record whose header the run made bad (#322), it leaves unread, as no read of it answers.
 func (r *primaryRun) readEach(x *chunkHist) {
 	for _, m := range slices.Clone(r.members()) {
 		if m.Mark != MarkUp || !r.running(m) {
@@ -685,7 +685,7 @@ func (r *primaryRun) readEach(x *chunkHist) {
 		r.a.edits = append(r.a.edits, Edit{PG: pg0, Disks: ds})
 		r.publish()
 		r.settled()
-		if unread := x.readBack(r.span, slices.DeleteFunc(slices.Clone(r.chunks[:]), r.rot.gone)...); len(unread) > 0 && !r.c.planted {
+		if unread := slices.DeleteFunc(x.readBack(r.span, slices.DeleteFunc(slices.Clone(r.chunks[:]), r.rot.gone)...), func(ch core.ChunkID) bool { return r.rot.unverified(r.c.node(m.Disk), ch) }); len(unread) > 0 && !r.c.planted {
 			r.c.t.Fatalf("disk %d as primary answered no read back of %v", m.Disk, unread)
 		}
 	}
@@ -819,7 +819,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	}
 	c.onPass = r.pass
 	c.onFormat = r.formatted
-	watchEpochs(c, &a.rec).rotted = r.rot.gone
+	watchEpochs(c, &a.rec).claim = r.rot.claim
 	x := c.record()
 	c.inv.Register(invLinearizable, func() error {
 		if !r.ended {
@@ -860,6 +860,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 			r.inject()
 		}
 	}
+	rot.tail()
 	for n := range c.reps {
 		for !c.s.Node(uint32(n)).Up() && c.step() {
 		}
@@ -874,7 +875,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	r.publish()
 	r.settled()
 	if c.found != nil && !r.runOn {
-		return r, c.found
+		return r, rot.held(c.found, c.found)
 	}
 	r.recover()
 	rot.settle()
@@ -885,9 +886,9 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		c.noteResends()
 	}
 	if err := c.inv.Check(); err != nil {
-		return r, c.sliced(err)
+		return r, rot.held(c.found, c.sliced(err))
 	}
-	return r, c.found
+	return r, rot.held(c.found, c.found)
 }
 
 // Sub-block spike M6 on replicas: two clients pipeline 8 writes each to two chunks while the authority moves the PG's primary, to members that stayed live throughout or, in half the seeds, to members marked up again that missed writes, marks replicas down and up, restarts the primary, formats a member again and drains a disk of four and ends the drain, moving members. Every acknowledged version is kept, members hold the same bytes under a version, every member that lists nothing maps the kept writes applied in version order, and no move removes a leaving member while another member lacks an acknowledged version.

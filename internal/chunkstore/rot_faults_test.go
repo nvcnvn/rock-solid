@@ -45,6 +45,12 @@ type rotRun struct {
 	// peers is the peering each interval of PG 0 decided on, and ordered when a primary first ordered each version.
 	peers   map[uint32]peerView
 	ordered map[ChunkVersion]core.Tick
+	// crashes is the nodes whose copies went bad that restart at crashAt: at once, or once later records may have
+	// made theirs a lost record rather than one in doubt.
+	crashes []int
+	crashAt core.Tick
+	// calm is when the run may make the next region bad, so its regions spread over the clients' writes.
+	calm core.Tick
 }
 
 // lostOn is a block node lists as lost.
@@ -54,13 +60,17 @@ type lostOn struct {
 }
 
 // rotRegion is a sticky bad region the run made on node's disk over blocks of the record of version of chunk, which
-// the node had written: a write erases a region over the blocks it writes.
+// the node had written, or over that record's header: a write erases a region over the blocks it writes.
 type rotRegion struct {
 	node        int
 	first, last core.LBA
 	effect      sim.FaultEffect
 	chunk       core.ChunkID
 	version     uint64
+	// with is the chunk versions the node mapped in the region's record when it went bad: a group commit logs several.
+	with []ChunkVersion
+	// disk is the node's disk ID then, which stays the region's after the disk is formatted again.
+	disk uint32
 }
 
 // scrubPeriod is the scrub_period the run's stores take: none without rot.
@@ -117,45 +127,6 @@ func (rr *rotRun) attach(r *primaryRun) {
 		}
 		return rr.unrepaired
 	})
-}
-
-// inject now and then makes a few blocks of a live extent on a random serving disk stay bad until
-// written, one time in 8 with the block bad on every other serving member too.
-func (rr *rotRun) inject() {
-	if rr == nil || len(rr.regions) >= maxRotRegions || !rr.rng.Chance(1, 250) {
-		return
-	}
-	c := rr.r.c
-	n := int(rr.rng.Below(uint64(len(c.reps))))
-	if !c.s.Node(uint32(n)).Up() || !c.reps[n].Store().Serving() {
-		return
-	}
-	ch := rr.r.chunks[rr.rng.Below(2)]
-	b := rr.rng.Below(2 * faultSpan / core.BlockSize)
-	if rr.slots && rr.rng.Chance(1, 2) {
-		b = rr.rng.Below(core.BlocksPerChunk)
-	}
-	e, ok := c.reps[n].Store().Index().Lookup(testPool, ch, uint16(b))
-	if !ok || e.LBA == 0 {
-		return
-	}
-	effect := []sim.FaultEffect{sim.FailIO, sim.DamageRead}[rr.rng.Below(2)]
-	first, last := badRegion(rr.rng, e)
-	c.s.Node(uint32(n)).Disk(0).StickyBad(first, last, effect)
-	c.tape.Record(ch.Hash(), 0, n, "disk %d's block %d of %v at %s goes bad, LBAs %d to %d: %v", c.ids[n], b, ch, ver(e.Version), first, last, effect)
-	c.noteRot(n, ch, b, e.Version)
-	rr.regions = append(rr.regions, rotRegion{n, first, last, effect, ch, e.Version})
-	if rr.rng.Chance(1, 8) {
-		for _, o := range rr.serving() {
-			if e, ok := c.reps[o].Store().Index().Lookup(testPool, ch, uint16(b)); o != n && ok && e.LBA != 0 {
-				at := e.BlockLBA(uint16(b))
-				c.s.Node(uint32(o)).Disk(0).StickyBad(at, at, effect)
-				c.tape.Record(ch.Hash(), 0, o, "disk %d's block %d of %v at %s goes bad too, LBA %d: %v", c.ids[o], b, ch, ver(e.Version), at, effect)
-				c.noteRot(o, ch, b, e.Version)
-				rr.regions = append(rr.regions, rotRegion{o, at, at, effect, ch, e.Version})
-			}
-		}
-	}
 }
 
 // replaceFailed formats again, under a new log ID, the disk of each running node whose store
@@ -295,31 +266,45 @@ func (rr *rotRun) bad(n int, ch core.ChunkID, b uint16, counts func(o int) bool)
 	return true, -1
 }
 
-// belies is which nodes' good copies would show that node n, listing a block lost now, was wrong to:
-// the members its table names, but a copy one serving now maps only after a restart. No member could
-// have given that copy, the older one under a version a decision dropped, nor one on a disk that joins
-// the PG later; the next read or scrub finds either, as repairedOrLost checks at the run's end.
-func (rr *rotRun) belies(n int) func(o int) bool {
+// belies is which nodes' good copies would show that node n, listing block b of ch lost now, was wrong to:
+// the members its table names, but a copy one serving now maps only after a restart or elsewhere than now, as a
+// repair writes from a read of a member that failed n's ask, or under a record header the run made bad, which the store
+// checks a read against, so it answers such a read unfound but now and then (#322). No member could have given that
+// copy, the older one under a version a decision dropped, nor one on a disk that joins the PG later; the next read or
+// scrub finds either, as repairedOrLost checks at the run's end.
+func (rr *rotRun) belies(n int, ch core.ChunkID, b uint16) func(o int) bool {
 	c, ran, up := rr.r.c, slices.Clone(rr.r.c.reps), rr.serving()
+	at := make([]core.LBA, len(ran))
+	for o, rep := range ran {
+		e, _ := rep.Store().Index().Lookup(testPool, ch, b)
+		at[o] = e.BlockLBA(b)
+	}
 	var asked []uint32
 	if _, e := c.reps[n].table.entry(pg0); e != nil {
 		asked = memberDisks(e.Members)
 	}
 	return func(o int) bool {
-		return slices.Contains(asked, c.ids[o]) && (c.reps[o] == ran[o] || !slices.Contains(up, o))
+		e, _ := c.reps[o].Store().Index().Lookup(testPool, ch, b)
+		return slices.Contains(asked, c.ids[o]) && !rr.headerRotted(o, ch, b) && (c.reps[o] == ran[o] && e.BlockLBA(b) == at[o] || !slices.Contains(up, o))
 	}
 }
 
 // lostTruly checks that no member lists a block lost while another member holds a good copy of it
-// that belies the listing.
+// that belies the listing, judged by the copies of when the listing was made: a disk marked down lists too.
 func (rr *rotRun) lostTruly() error {
-	c, was := rr.r.c, rr.listed
+	c, was, up := rr.r.c, rr.listed, rr.serving()
 	rr.listed = map[lostOn]func(int) bool{}
-	for _, n := range rr.serving() {
-		for _, u := range c.reps[n].Store().Unrepaired() {
+	for n, rep := range c.reps {
+		if !c.s.Node(uint32(n)).Up() || !rep.Store().Serving() {
+			continue
+		}
+		for _, u := range rep.Store().Unrepaired() {
 			k := lostOn{n, u}
 			if rr.listed[k] = was[k]; was[k] == nil {
-				rr.listed[k] = rr.belies(n)
+				rr.listed[k] = rr.belies(n, u.Chunk, u.Block)
+			}
+			if !slices.Contains(up, n) {
+				continue
 			}
 			if _, o := rr.bad(n, u.Chunk, u.Block, rr.listed[k]); o >= 0 {
 				return factsf(c.facts(u.Chunk, []uint64{u.Version, 0}, append(memberDisks(rr.r.members()), c.ids[n])...), "disk %d lists block %d of %v at %#x lost, and disk %d holds it whole", c.ids[n], u.Block, u.Chunk, u.Version, c.ids[o])
@@ -347,13 +332,13 @@ func (rr *rotRun) mappedBad(n int, ch core.ChunkID) []uint16 {
 // repairedOrLost checks that no member maps a block of its chunks on a bad block while another
 // member holds a good copy of it: the scrub has read it and repaired it. A bad block no member
 // holds a good copy of is lost, whether listed or not: a member answering at another version
-// proves nothing.
+// proves nothing, nor one holding its copy under a record header the run made bad (#322).
 func (rr *rotRun) repairedOrLost() error {
 	c := rr.r.c
 	for _, n := range rr.serving() {
 		for _, ch := range rr.r.chunks {
 			for _, b := range rr.mappedBad(n, ch) {
-				if _, o := rr.bad(n, ch, b, nil); o >= 0 {
+				if _, o := rr.bad(n, ch, b, func(o int) bool { return !rr.headerRotted(o, ch, b) }); o >= 0 {
 					return factsf(c.facts(ch, []uint64{0}, append(memberDisks(rr.r.members()), c.ids[n])...), "disk %d maps block %d of %v on a bad block, and disk %d holds it whole", c.ids[n], b, ch, c.ids[o])
 				}
 			}
@@ -484,9 +469,9 @@ func TestADamagedCopyPlaceIsNotUnread(t *testing.T) {
 	}
 }
 
-// Sticky bad regions, failing reads or damaging them, land on live blocks of random disks at
-// random times during the primary-change run, its primary moved, members marked down and up,
-// restarted, formatted again and drained, with the scrub on every 2 s, a node crashed whether or
+// Sticky bad regions, failing reads or damaging them, land on live blocks of random disks, steered toward the newest
+// records, every copy, and restarts (inject, tail), during the primary-change run, its primary moved, members marked
+// down and up, restarted, formatted again and drained, with the scrub on every 2 s, a node crashed whether or
 // not its disk has a bad block left. Besides the run's own checks (every acknowledged write kept and read back, but
 // one its peering found in doubt on every copy and whole on none; no member holding other bytes under a version), no
 // member lists a block lost while another member it asked holds it whole, and once the scrub has passed every bad
@@ -827,7 +812,7 @@ func (rr *rotRun) notePass(rep *Replica) {
 func (rr *rotRun) rotAt(n int, ch core.ChunkID, b uint16, effect sim.FaultEffect) {
 	e, _ := rr.r.c.reps[n].Store().Index().Lookup(testPool, ch, b)
 	lba := rr.r.c.rotAt(n, ch, b, effect)
-	rr.regions = append(rr.regions, rotRegion{n, lba, lba, effect, ch, e.Version})
+	rr.regions = append(rr.regions, rotRegion{n, lba, lba, effect, ch, e.Version, rr.recordOf(n, e.Header), rr.r.c.ids[n]})
 }
 
 // lostOnEveryCopy reports whether the peering reached every member up in version v's interval, each answering with v
@@ -854,8 +839,8 @@ func (p peerView) lostOnEveryCopy(ch core.ChunkID, v uint64) bool {
 
 // rotted reports whether the peering of interval k found version v of ch lost on every copy and the run made a block
 // bad on the disk of each member up in v's interval, on a record that member had written and its reply holds in doubt
-// and not whole, of a version a primary ordered no later than v: v's record, or one before it that replay dropped, v
-// behind it. Versions count per chunk, so records are ordered by when a primary ordered them. Members' reports alone
+// and not whole, of a version a primary ordered no later than v, or in v's record: v's record, which a group commit may
+// share with later versions, or one before it that replay dropped, v behind it. Versions count per chunk, so records are ordered by when a primary ordered them. Members' reports alone
 // prove nothing, as a replay bug reports the same, nor does rot elsewhere on their disks.
 func (rr *rotRun) rotted(ch core.ChunkID, v uint64, k uint32) bool {
 	if rr == nil {
@@ -867,7 +852,6 @@ func (rr *rotRun) rotted(ch core.ChunkID, v uint64, k uint32) bool {
 		return false
 	}
 	for _, m := range membersIn(&p.e, intervalOf(v)) {
-		n := rr.r.c.node(m.Disk)
 		if m.Mark != MarkUp {
 			continue
 		}
@@ -875,7 +859,7 @@ func (rr *rotRun) rotted(ch core.ChunkID, v uint64, k uint32) bool {
 		if !slices.ContainsFunc(rr.regions, func(g rotRegion) bool {
 			j := slices.IndexFunc(rp.chunks, func(c ChunkPeer) bool { return c.Chunk == g.chunk })
 			u, known := rr.ordered[ChunkVersion{g.chunk, g.version}]
-			return g.node == n && known && u <= at && j >= 0 && rp.chunks[j].Whole < g.version && g.version <= rp.chunks[j].Doubt
+			return g.disk == m.Disk && known && (u <= at || slices.Contains(g.with, ChunkVersion{ch, v})) && j >= 0 && rp.chunks[j].Whole < g.version && g.version <= rp.chunks[j].Doubt
 		}) {
 			return false
 		}
@@ -895,7 +879,7 @@ func (r *primaryRun) ackedKept(id core.RequestID, v uint64) bool {
 	if !r.rot.rotted(ch, v, r.decidedIn(intervalOf(v))) {
 		r.fail(invAckedKept, factsf(r.c.facts(ch, []uint64{v, k}), "write %d acknowledged as %#x, interval %d kept %#x", id, v, intervalOf(v), k))
 	} else if x := r.c.hist; x != nil {
-		if i, ok := x.byID[id]; ok {
+		if i, ok := x.byID[id]; ok && x.ops[i].lostAt == 0 {
 			x.ops[i].lostAt = r.c.s.Time()
 		}
 	}
@@ -954,7 +938,7 @@ func TestTheExcuseOfAVersionLostOnEveryCopyNeedsRotOnADroppedRecord(t *testing.T
 		Past: []PastInterval{{Interval: 2, MinLive: 2, Members: []Member{{Disk: 1}, {Disk: 2}, {Disk: 3, Mark: MarkDown}}}}}
 	ordered := map[ChunkVersion]core.Tick{{ch, v}: 100, {other, earlier}: 90, {other, earlierAbove}: 90, {other, later}: 110}
 	on := func(node int, c core.ChunkID, ver uint64) rotRegion {
-		return rotRegion{node: node, first: 9, last: 9, chunk: c, version: ver}
+		return rotRegion{node: node, first: 9, last: 9, chunk: c, version: ver, disk: uint32(node + 1)}
 	}
 	for _, tc := range []struct {
 		name         string
