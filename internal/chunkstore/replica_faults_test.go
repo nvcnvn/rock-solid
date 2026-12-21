@@ -765,6 +765,10 @@ type faultPlant struct {
 	set func(c *rcluster)
 }
 
+// maxQuietPasses bounds the passes with nothing to step a fault run takes waiting to settle, an
+// hour of sim time when calm, so a member that never comes back fails the run rather than hangs it.
+const maxQuietPasses = 3600
+
 // runFaultsWith is runFaultsOn on disks cut as disks, its faults drawn from sched alone when it is set.
 func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, disks faultDisks, real bool, sched *schedule, slew bool) (*slotsSeen, error) {
 	set := sim.DefaultSettings()
@@ -907,6 +911,9 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 			f.tend(true)
 			if idle++; calm {
 				c.runFor(RetryAfter)
+			}
+			if idle > maxQuietPasses {
+				t.Fatalf("%s", c.panicDump(fmt.Sprintf("the run never settled: %d quiet passes, calm %v, marked %v", idle, calm, f.marked())))
 			}
 			continue
 		}
