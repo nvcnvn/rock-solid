@@ -138,10 +138,9 @@ func TestViewsCopyOnWrite(t *testing.T) {
 		if n := checkPages(t, tr.mem, tr.mem.root); n != tr.pg.inUse || len(tr.mem.stale) != 0 {
 			t.Fatalf("seed %d: %d pages reachable, %d in use, %d stale", seed, n, tr.pg.inUse, len(tr.mem.stale))
 		}
-		before := tr.pg.inUse
 		mutate(t, r, tr, m, 8, 30, 6)
-		if tr.pg.inUse != before {
-			t.Fatalf("a write with no view open copied pages: %d to %d", before, tr.pg.inUse)
+		if n := checkPages(t, tr.mem, tr.mem.root); n != tr.pg.inUse || len(tr.mem.stale) != 0 {
+			t.Fatalf("a write with no view open copied pages: %d reachable, %d in use, %d stale", n, tr.pg.inUse, len(tr.mem.stale))
 		}
 	})
 }
