@@ -67,7 +67,7 @@ type rotRegion struct {
 	effect      sim.FaultEffect
 	chunk       core.ChunkID
 	version     uint64
-	// with is the chunk versions the node mapped in the region's record when it went bad: a group commit logs several.
+	// with is the chunk versions the region's record held when it went bad (recordOf): a group commit logs several.
 	with []ChunkVersion
 	// disk is the node's disk ID then, which stays the region's after the disk is formatted again.
 	disk uint32
