@@ -1,6 +1,7 @@
 package node
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -242,6 +243,8 @@ var auditPlants = []struct {
 	n            int
 	disk         runDisk
 	set          func(r *nodesRun)
+	// drive is the scripted run that brings the plant to its check, nil for the nodes run's rounds.
+	drive func(r *nodesRun) error
 }{
 	{"AtMostOneLeader", "raftshard voteEveryone", 965, 1, runDisk{}, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
@@ -249,15 +252,17 @@ var auditPlants = []struct {
 				s.Raft().PlantVoteEveryone()
 			}
 		})
-	}},
+	}, nil},
 	{"NoFenceWhileLeased", "meta evictAtOnce", 2, seeds.For(35, 60), runDisk{}, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if c := h.Control(); c != nil {
 				c.PlantEvictAtOnce()
 			}
 		})
-	}},
-	{"NamedHalted", "meta applyPastHalt", 0, seeds.For(60, 60), compareOften, func(r *nodesRun) { haltVoter(r, 1, true) }},
+	}, nil},
+	{"NamedHalted", "meta applyPastHalt", 0, seeds.For(60, 60), compareOften, func(r *nodesRun) { haltVoter(r, 1, true) }, nil},
+	{"OneReader", "chunkstore freshGrantNoCheck", 1, 1, runDisk{}, plantFreshGrant, staleReader},
+	{"NoFencedWriteApplied", "meta ackReachableOnly", 1, 1, runDisk{}, plantAckReachableOnly, earlyAck},
 }
 
 // A leader or a follower halted by a comparison reports its state machine's applied index, short
@@ -335,22 +340,34 @@ func TestARunSettlesOnlyOnALeaderUnderItsLease(t *testing.T) {
 	}
 }
 
-// Each check whose planted bug the nodes run reaches fires on it, confirmed by a second read; the
-// others say in --explain why the run never confirms one.
+// Each check whose planted bug the nodes run or a scripted run reaches fires on it, confirmed by a
+// second read, and a scripted run without its plant confirms nothing; the others say in --explain
+// why the run never confirms one.
 func TestAuditorCatchesPlants(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
 	for _, p := range auditPlants {
-		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {
-			r, a := newAuditRun(t, seed, loopPlants{}, p.disk)
-			p.set(r)
-			err := r.run()
-			if err != nil {
-				t.Logf("%s at seed %d: the planted run ended with %v, as a plant may", p.plant, seed, err)
+		t.Run(p.check, func(t *testing.T) {
+			drive := p.drive
+			if drive == nil {
+				drive = (*nodesRun).run
+			} else {
+				r, a := newAuditRun(t, p.seed, loopPlants{}, p.disk)
+				if err := errors.Join(drive(r), r.inv.Check()); err != nil || len(a.confirmed) > 0 {
+					t.Fatalf("without %s the scripted run at seed %d ended with %v, the auditor confirming %v", p.plant, p.seed, err, a.confirmed)
+				}
 			}
-			return slices.Contains(a.confirmed, p.check), err
-		}) {
-			t.Errorf("%s: the auditor confirmed no %s in the scan from seed %d", p.plant, p.check, p.seed)
-		}
+			if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {
+				r, a := newAuditRun(t, seed, loopPlants{}, p.disk)
+				p.set(r)
+				err := drive(r)
+				if err != nil {
+					t.Logf("%s at seed %d: the planted run ended with %v, as a plant may", p.plant, seed, err)
+				}
+				return slices.Contains(a.confirmed, p.check), err
+			}) {
+				t.Errorf("%s: the auditor confirmed no %s in the scan from seed %d", p.plant, p.check, p.seed)
+			}
+		})
 	}
 }
 

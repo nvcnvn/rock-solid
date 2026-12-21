@@ -1,6 +1,10 @@
 package ops
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -299,5 +303,42 @@ func TestAuditExplainsEachCheck(t *testing.T) {
 	}
 	if _, err := au.Explain("NoSuchCheck"); err == nil || !strings.Contains(err.Error(), "AtMostOneLeader") {
 		t.Fatal(err)
+	}
+}
+
+// Every check whose planted bug no nodes run confirms names, in its --explain plant line, the test
+// that catches that bug, and every test a plant line names exists.
+func TestAuditorExplainsEveryCheckWithoutAPlant(t *testing.T) {
+	funcs := map[string]bool{}
+	decl := regexp.MustCompile(`(?m)^func (Test\w+)\(`)
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && (d.Name() == "spikes" || d.Name() == "studies" || d.Name() == "third_party" || strings.HasPrefix(d.Name(), ".")) && path != "../..":
+			return filepath.SkipDir
+		case d.IsDir() || !strings.HasSuffix(path, "_test.go"):
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		for _, m := range decl.FindAllSubmatch(b, -1) {
+			funcs[string(m[1])] = true
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := regexp.MustCompile(`\bTest\w+`)
+	for _, c := range checks {
+		tests := named.FindAllString(c.plant, -1)
+		if len(tests) == 0 {
+			t.Errorf("%s: its plant line names no test that catches its bug: %q", c.name, c.plant)
+		}
+		for _, n := range tests {
+			if !funcs[n] {
+				t.Errorf("%s: its plant line names %s, which no test file declares", c.name, n)
+			}
+		}
 	}
 }

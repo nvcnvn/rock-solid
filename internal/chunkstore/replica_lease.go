@@ -81,6 +81,9 @@ func (r *Replica) ReadLease(ctx *core.Context, pg core.PGID) (left core.Tick) {
 	return left
 }
 
+// PlantFreshGrantNoCheck plants neg-fresh-grant-no-table-check, for the runs of other packages that read a disk's facts.
+func (r *Replica) PlantFreshGrantNoCheck() { r.plant.freshGrantNoCheck = true }
+
 // leaseRequest answers a holder's request as a grantor: a grant, renewing the pair's support epoch while the last grant runs, if the holder reported a table at least as new and the restart wait is over, else a refusal naming this disk's table epoch.
 func (r *Replica) leaseRequest(ctx *core.Context, peer core.NodeID, lr *LeaseRequest, out *ReplicaOutput) {
 	r.see(peer, lr.Epoch)

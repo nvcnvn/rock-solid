@@ -1,0 +1,106 @@
+package node
+
+import (
+	"errors"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
+
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// cutFromVoters cuts storage node id from every voter, never from the other storage nodes.
+func (r *nodesRun) cutFromVoters(id uint32) {
+	for v := range r.vs {
+		r.s.Partition(uint32(v)+firstVoter, id, false)
+	}
+}
+
+// staleReader is OneReader's scripted run: on a pool of three copies, node 4, whose one disk leads
+// some PGs at seed 1, is cut from every voter but none of its PGs' members. The leader marks its
+// disk down and moves those PGs to another primary, a table node 4 never gets; its members refuse its renewals
+// for its older table, and once its lease lapses it asks for one afresh, which freshGrantNoCheck
+// grants while the new primary holds its own.
+func staleReader(r *nodesRun) error {
+	if err := r.setup(); err != nil {
+		return err
+	}
+	r.rep3()
+	if err := r.settle(); err != nil {
+		return err
+	}
+	r.cutFromVoters(r.ns[0].id)
+	r.until(30*Interval, r.stopped)
+	return nil
+}
+
+// earlyAck is NoFencedWriteApplied's scripted run: the leader fences node 4's session, a version
+// every node takes, then evicts its next one. Within a heartbeat of that fence, node 6 is cut from
+// every voter; the leader commits the fence but, still counting node 6 among the nodes it heard,
+// acknowledges nothing, and its node crashes. ackReachableOnly has the new leader acknowledge the
+// fence before node 6, whose disk is still up in the record and which holds the version before,
+// ever reported to it.
+func earlyAck(r *nodesRun) error {
+	if err := r.setup(); err != nil {
+		return err
+	}
+	if err := r.settle(); err != nil {
+		return err
+	}
+	ctl := func() *meta.Control {
+		if l := r.leader(); l >= 0 {
+			return r.vs[l].h.Control()
+		}
+		return nil
+	}
+	n4 := r.ns[0].nl.N
+	first := n4.sess.Session()
+	r.evict()
+	if !r.until(60*Interval, func() bool {
+		return n4.sess.Session() != first && n4.sess.Session() != 0 && slices.IndexFunc(r.ns, func(sr *storeRep) bool { return sr.nl.N.table.Version == 0 }) < 0
+	}) {
+		return errors.New("no node took the first fence")
+	}
+	v := ctl().SessionTable().Version
+	r.evict()
+	if !r.until(30*Interval, func() bool {
+		due := false
+		if c := ctl(); c != nil {
+			ctx := r.s.Node(uint32(r.leader()) + firstVoter).Context()
+			c.Evicting(lease.Now(&ctx), func(_ uint64, _ uint32, _, left core.Tick) { due = left < Interval })
+		}
+		return due
+	}) {
+		return errors.New("the second eviction never came due")
+	}
+	old := r.leader()
+	r.cutFromVoters(r.ns[2].id)
+	if !r.until(5*Interval, func() bool { c := ctl(); return c != nil && c.SessionTable().Version > v }) {
+		return errors.New("the second fence never committed")
+	}
+	r.crash(uint32(old)+firstVoter, 3600*Interval, r.s.Time()+3600*Interval)
+	r.until(30*Interval, r.stopped)
+	return nil
+}
+
+// plantFreshGrant has freshGrantNoCheck set in every running replica, every step.
+func plantFreshGrant(r *nodesRun) {
+	r.planted = func() {
+		for _, sr := range r.ns {
+			for _, dm := range sr.dms {
+				if d := dm.dl.D; d != nil && d.Replica() != nil {
+					d.Replica().PlantFreshGrantNoCheck()
+				}
+			}
+		}
+	}
+}
+
+func plantAckReachableOnly(r *nodesRun) {
+	plantEvery(r, func(h *meta.CtlHost) {
+		if c := h.Control(); c != nil {
+			c.PlantAckReachableOnly()
+		}
+	})
+}
