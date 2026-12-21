@@ -209,7 +209,9 @@ func primaryDisks(seed uint64, draw bool, geo disklog.Geometry) ([]disklog.Geome
 }
 
 // primaryFiller is the filler of a primary-change run whose disks geos drew a small one, writing
-// under session 1 as its clients do for primaryFill, nil otherwise.
+// under session 1 as its clients do for primaryFill, nil otherwise. It sends a refused write again
+// under its ID, and a duplicated answer to the earlier send may come after that, so the client
+// frees a request's buffer only once it is copied into each send of it still in the network.
 func primaryFiller(c *rcluster, geos []disklog.Geometry, clients []*primaryClient) *filler {
 	if len(geos) == 1 {
 		return nil
@@ -218,6 +220,10 @@ func primaryFiller(c *rcluster, geos []disklog.Geometry, clients []*primaryClien
 		at: map[core.RequestID]core.Tick{}, sent: map[core.RequestID]Update{}, until: c.s.Time() + primaryFill}
 	for _, pc := range clients {
 		f.shared = append(f.shared, pc.at)
+	}
+	if c.cl.detach == nil {
+		c.cl.detach = func(b core.IOBuf) { c.s.Detach(c.client.Node, b) }
+		c.inv.Register(invAppliedOnce, func() error { return c.cl.once })
 	}
 	c.addClient(f)
 	return f
