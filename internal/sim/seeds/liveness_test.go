@@ -90,6 +90,7 @@ var owed = map[string]bool{
 	"TestReplayPastPendingWrites":                                           true,
 	"TestReplayedRequestsReturnTheirFirstFinalResult":                       true,
 	"TestReplicatedWritesSurviveFaults":                                     true,
+	"TestReplicatedWritesSurviveFaultsOnASmallMemberDisk":                   true,
 	"TestResentFSOpsReturnTheirFirstFinalResult":                            true,
 	"TestRotAmongFaultsIsRepairedOrTrulyLost":                               true,
 	"TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost":                    true,
