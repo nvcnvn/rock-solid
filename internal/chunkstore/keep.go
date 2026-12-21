@@ -141,6 +141,31 @@ func isImage(r *peerReply, c *ChunkPeer, v uint64, primary bool, plant replicaPl
 // its log is full. It settled nothing of the decision, so it serves v only as it holds it now.
 func fullSource(c *ChunkPeer, v uint64) bool { return c.Full && clean(c, v) }
 
+// fullSources marks, for each chunk of the lead's todo, the members down for a full log that replied holding its kept
+// version clean, and sets the lead's formers.
+func (r *Replica) fullSources(l *lead, pr *peering, e *PGEntry) {
+	l.downReplied, l.fullGone, l.reading, l.silent, l.overdue = 0, 0, 0, 0, 0
+	l.formers = l.formers[:0]
+	for _, d := range r.peerDisksOf(e, r.peerDisks[:0]) {
+		if len(l.formers) < maxFormers && !r.plant.formerNoSource && !slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == d }) {
+			l.formers = append(l.formers, d)
+		}
+	}
+	for _, rp := range pr.replies {
+		s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == rp.disk })
+		if s < 0 || s >= maxMembers || e.Members[s].Mark != MarkDown {
+			continue
+		}
+		l.downReplied |= 1 << s
+		for i := range rp.chunks {
+			c := &rp.chunks[i]
+			if j, ok := slices.BinarySearchFunc(l.todo, c.Chunk, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) }); ok && fullSource(c, l.todo[j].kept) {
+				l.todo[j].full |= 1 << s
+			}
+		}
+	}
+}
+
 // downIn reports whether disk is a member of e's interval marked down.
 func downIn(e *PGEntry, disk uint32) bool {
 	return slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == disk && m.Mark == MarkDown })

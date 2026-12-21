@@ -87,6 +87,9 @@ epoch/neg-no-full-fail	chunkstore.noFullFail	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-no-full-fail-bound	chunkstore.noFullFail	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-full-no-source	chunkstore.fullNoSource	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-full-only-at-decision	chunkstore.fullOnlyAtDecision	TestPlantedFullDiskBugsBreakTheRun
+epoch/neg-former-gated	chunkstore.formerGatedNoSource	TestAFormerThatRestartedIsReadAtItsGatedVersion
+epoch/neg-former-no-source	chunkstore.formerNoSource	TestAWriteAFormerMemberAloneHoldsWholeIsRecoveredFromIt
+epoch/neg-former-stranded	chunkstore.formerNoSource	TestAWriteAFormerMemberAloneHoldsWholeIsRecoveredFromIt
 epoch/neg-no-restart-wait	lease.noRestartWait	TestPlantedLeaseBugsBreakThePair
 epoch/neg-no-resume-margin	lease.Resume	TestPlantedLeaseBugsBreakThePair
 epoch/neg-no-run-window	lease.noRunWindow	TestPlantedLeaseBugsBreakThePair

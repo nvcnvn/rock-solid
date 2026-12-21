@@ -151,8 +151,9 @@ type lead struct {
 	// busy, so none walks again while they stay busy, until a copy ends or a retry.
 	roomless, dry bool
 	full          uint8
-	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to, silent those a read failed at since the last retry, and overdue those a read timed out at since they last answered.
+	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to, silent those a read failed at since the last retry, and overdue those a read timed out at since they last answered. formers is the disks up in a past interval the decision peered that the interval left, up to maxFormers, which recovery reads a chunk no member can serve from in turn.
 	downReplied, fullGone, reading, silent, overdue, dryBusy uint8
+	formers                                                  []uint32
 }
 
 type reqKind uint8
@@ -426,10 +427,9 @@ type replicaPlants struct {
 	// noRecovery recovers nothing, as a primary without recovery would; coverAtRead picks the
 	// blocks a recovery write leaves out when it reads the source rather than when it is ordered
 	// (the epoch change model's RecoveryCoversAtRead).
-	noRecovery  bool
-	coverAtRead bool
-	// fullNoSource reads no recovery from a member down for a full log, fullOnlyAtDecision none the decision did not count (the epoch change model's FullNoSource, FullOnlyAtDecision); trustPG takes a request's PG as its client names it, not by its chunk's hash.
-	fullNoSource, fullOnlyAtDecision, trustPG bool
+	noRecovery, coverAtRead bool
+	// fullNoSource reads no recovery from a member down for a full log, fullOnlyAtDecision none the decision did not count, formerNoSource none from a disk the interval left, formerGatedNoSource none at a former's gated version (the epoch change model's FullNoSource, FullOnlyAtDecision, FormerNoSource, FormerGatedNoSource); trustPG takes a request's PG as its client names it, not by its chunk's hash.
+	fullNoSource, fullOnlyAtDecision, trustPG, formerNoSource, formerGatedNoSource bool
 	// copyPastGrants copies onto a disk into the room the grants outstanding on it were promised,
 	// copyBeforeGrants before the grants it holds are as of the interval; grantsUncounted admits a
 	// plain write against a member's fill alone, its pool's grants left out.

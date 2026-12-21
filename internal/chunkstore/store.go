@@ -108,12 +108,12 @@ type Request struct {
 	Request uint64
 	Oldest  uint64
 	PGs     uint32
-	// Recover makes a Write a recovery write of the whole chunk in PG interval Interval, whose Buf is
-	// a recovery buffer, or none when it only ends the chunk's listing, and a Read one of the chunk's
-	// live image as a recovery buffer. A recovery write takes no version of its own: a member's is
-	// at Ver, which HasVer marks, and a primary's, which is Gated, at the chunk's newest version of
-	// the interval or else at Ver, the version peering kept. Relay has a primary's recovery write
-	// log nothing, its buffer going to the members that lack the chunk.
+	// Recover makes a Write a recovery write of the whole chunk in PG interval Interval, whose Buf is a recovery buffer, or
+	// none when it only ends the chunk's listing, and a Read one of the chunk's live image as a recovery buffer, with HasVer
+	// its image at Ver if its gated versions hold Ver whole as the newest it logged. A recovery write takes no version of
+	// its own: a member's is at Ver, which HasVer marks, and a primary's, which is Gated, at the chunk's newest version of
+	// the interval or else at Ver, the version peering kept. Relay has a primary's recovery write log nothing, its buffer
+	// going to the members that lack the chunk.
 	Recover bool
 	Relay   bool
 	// Lacking has a gated punch of a chunk the store holds nothing of ordered rather than answered
@@ -1214,15 +1214,15 @@ func (s *Store) Read(ctx *core.Context, r Request, out *Output) {
 	s.pump(ctx, out)
 }
 
-// readable is the map a read at r.Ver reads: the live map (0) for the committed version or a
-// frozen version's map, or none when it reads the absent version 0.
+// readable is the map a read at r.Ver reads: the live map (0) for the committed version or a recovery read, which
+// overlays any gated versions itself, a frozen version's map, or none when it reads the absent version 0.
 func (s *Store) readable(r Request, committed uint64) (mapVer uint64, zeros bool, err error) {
 	switch {
 	case r.Base:
 		mapVer, err = s.baseReadable(r)
 		return mapVer, false, err
 	case r.FrozenOnly && (!r.HasVer || r.Ver == 0):
-	case !r.FrozenOnly && (!r.HasVer || r.Ver == committed):
+	case r.Recover || !r.FrozenOnly && (!r.HasVer || r.Ver == committed):
 		return 0, false, nil
 	case r.Ver == 0 && s.ix.absent(r.Pool, r.Chunk):
 		return 0, true, nil

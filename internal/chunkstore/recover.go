@@ -306,6 +306,10 @@ func (s *Store) recoveryRead(ctx *core.Context, oi int32) error {
 		return errNoSessions
 	}
 	s.rexts = s.ix.Extents(s.rexts[:0], o.req.Pool, o.req.Chunk, 0)
+	gated := o.req.HasVer && o.req.Ver != o.version && s.gatedImage(o.req.Pool, o.req.Chunk, o.req.Ver)
+	if gated {
+		o.version = o.req.Ver
+	}
 	var m blockMap
 	for i := range m.holes {
 		m.holes[i] = ^uint64(0)
@@ -319,6 +323,9 @@ func (s *Store) recoveryRead(ctx *core.Context, oi int32) error {
 		}
 	}
 	s.recs = s.ix.appendResendRecords(s.recs[:0], o.req.Pool, o.req.Chunk, s.rexts)
+	if gated {
+		s.recs = s.gatedWriters(s.recs, o.req.Pool, o.req.Chunk, o.req.Ver)
+	}
 	n := len(s.recs) / resendRecordSize
 	size := (recoveryHead(n) + m.data.count()) * core.BlockSize
 	if size > core.MaxMsgData {
@@ -349,6 +356,71 @@ func (s *Store) recoveryRead(ctx *core.Context, oi int32) error {
 		s.nextFetch(ctx, oi)
 	}
 	return nil
+}
+
+// gatedImage lays the chunk's gated versions up to v over the live map in s.rexts, when the disk holds v whole as the
+// newest version it logged any of, its replay having gated it; otherwise it reports false and leaves s.rexts alone.
+func (s *Store) gatedImage(pool core.PoolID, c core.ChunkID, v uint64) bool {
+	ci, ok := s.chunkOf[PoolChunk{pool, c}]
+	if !ok {
+		return false
+	}
+	cs := &s.chunks[ci]
+	ch, _ := s.ix.Chunk(pool, c)
+	if whole, logged := s.gatedHeld(cs, ch.Whole, ch.Version); whole != v || logged != v || slices.ContainsFunc(cs.pending, func(oi int32) bool { return !s.ops[oi].dropped && s.ops[oi].req.Recover }) {
+		return false
+	}
+	for _, oi := range cs.pending {
+		if o := &s.ops[oi]; !o.dropped && o.version <= v {
+			for j := range o.items {
+				it := &o.items[j]
+				e := Extent{First: it.entry.First, Count: it.entry.Count, Version: it.entry.Version, Header: it.lba}
+				switch it.entry.Kind {
+				case disklog.EntryWrite:
+					e.LBA = it.lba + core.LBA(it.headerBlocks) + core.LBA(it.payload/core.BlockSize)
+				case disklog.EntrySlot:
+					e.LBA = s.ix.slotLBA(&it.entry)
+				case disklog.EntryPunch:
+				default:
+					continue
+				}
+				s.rexts = overlay(s.rexts, e)
+			}
+		}
+	}
+	return true
+}
+
+// gatedWriters appends to dst the resend records of the chunk's gated writer entries up to version v.
+func (s *Store) gatedWriters(dst []byte, pool core.PoolID, c core.ChunkID, v uint64) []byte {
+	for _, oi := range s.chunks[s.chunkOf[PoolChunk{pool, c}]].pending {
+		if o := &s.ops[oi]; !o.dropped && o.version <= v {
+			for j := range o.items {
+				if e := &o.items[j].entry; e.Kind == disklog.EntryWriter {
+					dst = appendResendRecord(dst, e.Session, e.Incarnation, e.Request, e.Version, c)
+				}
+			}
+		}
+	}
+	return dst
+}
+
+// overlay puts extent n over exts, cutting what it covers from the extents there.
+func overlay(exts []Extent, n Extent) []Extent {
+	for i := range exts {
+		e := exts[i]
+		if max(int(e.First), int(n.First)) >= min(e.end(), n.end()) {
+			continue
+		}
+		if e.First < n.First {
+			exts = append(exts, Extent{First: e.First, Count: n.First - e.First, Version: e.Version, LBA: e.LBA, Header: e.Header})
+		}
+		if e.end() > n.end() {
+			exts = append(exts, Extent{First: uint16(n.end()), Count: uint16(e.end() - n.end()), Version: e.Version, LBA: e.BlockLBA(uint16(n.end())), Header: e.Header})
+		}
+		exts[i].Count = 0
+	}
+	return append(slices.DeleteFunc(exts, func(e Extent) bool { return e.Count == 0 }), n)
 }
 
 // recoveryAt is where block b's bytes go in recovery buffer buf.

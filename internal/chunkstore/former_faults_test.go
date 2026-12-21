@@ -1,0 +1,162 @@
+package chunkstore
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// formerFaultRun is formerSourceRun with hooks: before runs once the members restarted, ahead of the removal; after
+// runs once the removal's interval activated (disk 4 cut off from the primary unless heard), before the cut heals.
+func formerFaultRun(t *testing.T, heard bool, before, after func(c *rcluster, p uint32)) (*rcluster, Status, byte) {
+	tbl := rtable(1, 2)
+	tbl.Pools[0].PGs[0].Members = append(tbl.Pools[0].PGs[0].Members, Member{Disk: 4, Leaving: true})
+	c := newRCluster(t, tbl)
+	ch := chunkIn(pg0, 1, 0)
+	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{7}, core.BlockSize))
+	c.until(id)
+	if rp := c.reply(id); rp.Status != StatusOK {
+		t.Fatalf("the write answered %+v", rp)
+	}
+	for d := range 3 {
+		c.rotAt(d, ch, 0, sim.DamageRead)
+	}
+	for d := range uint32(3) {
+		c.s.Crash(d, func(int, int, core.LBA) bool { return false })
+		c.s.Restart(d)
+	}
+	for d := range 3 {
+		for i := 0; !c.s.Node(uint32(d)).Up() || c.reps[d].Store().phase != serving; i++ {
+			if i > 1_000_000 || !c.step() {
+				t.Fatalf("disk %d never served again", d+1)
+			}
+		}
+	}
+	p := uint32(c.primary(pg0))
+	if before != nil {
+		before(c, p)
+	}
+	if !heard {
+		c.s.Partition(p, 3, false)
+	}
+	c.publish(c.next(func(t *Table) {
+		setInterval(t, pg0, 2)
+		_, e := t.entry(pg0)
+		e.Members = e.Members[:3]
+	}), true)
+	c.runFor(2 * RetryAfter)
+	if l := c.reps[p].lead(pg0); l < 0 || !c.reps[p].leads[l].active {
+		t.Fatal("the removal's interval did not activate")
+	}
+	if after != nil {
+		after(c, p)
+	}
+	if !heard {
+		c.s.Heal(p, 3)
+	}
+	c.runFor(2 * RetryAfter)
+	id = c.read(pg0, ch, 0, 1, c.primary(pg0))
+	c.until(id)
+	rp := c.reply(id)
+	if rp.Status != StatusOK {
+		return c, rp.Status, 0
+	}
+	return c, rp.Status, c.cl.data[id][0]
+}
+
+// The former's copy rotted too: the read returns no wrong bytes, and the chunk is unfound.
+func TestAFormerRottedTooLeavesTheChunkUnfound(t *testing.T) {
+	t.Parallel()
+	ch := chunkIn(pg0, 1, 0)
+	_, st, b := formerFaultRun(t, true, func(c *rcluster, _ uint32) { c.rotAt(3, ch, 0, sim.DamageRead) }, nil)
+	if st == StatusOK {
+		t.Fatalf("a rotted former served: byte %#x", b)
+	}
+}
+
+// The former is formatted again under its old ID while cut off: it answers with version 0, so the chunk is unfound and
+// nothing wrong is served.
+func TestAFormerFormattedAgainLeavesTheChunkUnfound(t *testing.T) {
+	t.Parallel()
+	_, st, b := formerFaultRun(t, false, nil, func(c *rcluster, _ uint32) {
+		c.logs[3], c.reformat[3] = 0xf0f0, true
+		c.onFormat = func(int) uint32 { return 4 }
+		c.s.CrashRandom(3)
+		c.s.Restart(3)
+		for i := 0; !c.s.Node(3).Up() && c.step() && i < 1_000_000; i++ {
+		}
+	})
+	if st == StatusOK {
+		t.Fatalf("a former formatted again served: byte %#x", b)
+	}
+}
+
+// The former crashes while cut off, after the removal's interval activated, and comes back with the write gated, as it
+// persists no later decision of the PG: recovery reads it at that version, and with formerGatedNoSource reads its live
+// map, which lacks it.
+func TestAFormerThatRestartedIsReadAtItsGatedVersion(t *testing.T) {
+	t.Parallel()
+	for _, plant := range []bool{false, true} {
+		_, st, b := formerFaultRun(t, false, func(c *rcluster, _ uint32) {
+			plantAll(c, func(p *replicaPlants) { p.formerGatedNoSource = plant })
+		}, func(c *rcluster, _ uint32) {
+			c.s.Crash(3, func(int, int, core.LBA) bool { return false })
+			c.s.Restart(3)
+			for i := 0; (!c.s.Node(3).Up() || c.reps[3].Store().phase != serving) && c.step() && i < 1_000_000; i++ {
+			}
+		})
+		if served := st == StatusOK && b == 7; served == plant {
+			t.Errorf("formerGatedNoSource %v: the former back after a crash: status %v, byte %#x", plant, st, b)
+		}
+	}
+}
+
+// The decision counts the primary's and disk 2's silently rotted copies as sources and lists the chunk on disk 3, which
+// restarted; both reads fail their checksum, so no member can serve it. The one former, disk 4, is cut off for good (a
+// dead disk is the usual reason for a move). The chunk turns unfound, and a write to it is answered so, not held while
+// recovery waits on the former.
+func TestAnUnreachableFormerStillLetsTheChunkTurnUnfound(t *testing.T) {
+	t.Parallel()
+	for _, formerNoSource := range []bool{true, false} {
+		tbl := rtable(1, 2)
+		tbl.Pools[0].PGs[0].Members = append(tbl.Pools[0].PGs[0].Members, Member{Disk: 4, Leaving: true})
+		c := newRCluster(t, tbl)
+		c.replicaPlants.formerNoSource = formerNoSource
+		for _, r := range c.reps {
+			r.plant.formerNoSource = formerNoSource
+		}
+		ch := chunkIn(pg0, 1, 0)
+		id := c.write(pg0, ch, 0, bytes.Repeat([]byte{7}, core.BlockSize))
+		c.until(id)
+		if rp := c.reply(id); rp.Status != StatusOK {
+			t.Fatalf("the write answered %+v", rp)
+		}
+		for d := range 3 {
+			c.rotAt(d, ch, 0, sim.DamageRead)
+		}
+		c.s.Crash(2, func(int, int, core.LBA) bool { return false })
+		c.s.Restart(2)
+		for i := 0; !c.s.Node(2).Up() || c.reps[2].Store().phase != serving; i++ {
+			if i > 1_000_000 || !c.step() {
+				t.Fatal("disk 3 never served again")
+			}
+		}
+		p := uint32(c.primary(pg0))
+		c.s.Partition(p, 3, false)
+		c.publish(c.next(func(t *Table) {
+			setInterval(t, pg0, 2)
+			_, e := t.entry(pg0)
+			e.Members = e.Members[:3]
+		}), true)
+		c.runFor(4 * RetryAfter)
+		n, _ := c.reps[p].Unfound(pg0)
+		w := c.write(pg0, ch, 0, bytes.Repeat([]byte{9}, core.BlockSize))
+		c.runFor(4 * RetryAfter)
+		rp, ok := c.cl.replies[w]
+		if n == 0 || !ok || rp.Status != StatusUnfound {
+			t.Errorf("formerNoSource %v: %d chunks unfound; a write to the chunk answered %v (%+v)", formerNoSource, n, ok, rp)
+		}
+	}
+}
