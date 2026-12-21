@@ -2736,6 +2736,7 @@ RestartState(n) ==
 
 MayRestart(n) ==
     /\ "stop2" \in plan.f => n = 3
+    /\ "spare3" \in plan.f => n # 3
     /\ "aimed" \in plan.f => n = 2
     /\ "aimed1" \in plan.f => n = 1
     /\ run[n] < MaxRestart
@@ -2935,7 +2936,8 @@ EndTransfer(n) ==
 \* the copy only where its map still holds the block at the bad copy's version
 \* (Mend). A repair writes no record of a version and changes no map, so it is
 \* a stutter of the protocol (RepairStutters), and every copy it writes holds
-\* its version's bytes (RightBytes). With "rot3" only disk 3 rots.
+\* its version's bytes (RightBytes). With "rot3" only disk 3 rots, with "spare3"
+\* every disk but 3.
 \* RepairAnyVersion takes any member's copy; RepairLate maps it over whatever
 \* version the disk holds the block at once the answer comes, as a copy entry
 \* whose source LBA a newer version reused would.
@@ -2947,6 +2949,7 @@ RotBlock(d, c, b) ==
     LET v == Content(c, MapOf(d, c))[b]
     IN /\ dnode[d] # 0
        /\ "rot3" \in plan.f => d = 3
+       /\ "spare3" \in plan.f => d # 3
        /\ v # 0
        /\ ~Damaged(d, c, b, MapOf(d, c))
        /\ Fault("rot")
@@ -3263,9 +3266,10 @@ RemovalKeepsCopies ==
 \* holds them all and lists nothing, is no more a source than that member: only
 \* a disk that also holds the versions peering kept counts (ServesCommitted).
 \* A holder down only because its log is full is not dead: it stays a source (26).
-\* Nor is it claimed while an up member holds the newest acknowledged version in
-\* doubt, rot having taken its copy, and every other up member lists the chunk,
-\* until a decision makes the disk a source of the members (FormerSources).
+\* Nor is it claimed while every up member holds the newest acknowledged version
+\* in doubt or lists the chunk and a disk up in a past interval since the last
+\* activation that the interval left holds it: the next decision reads it from
+\* there (FormerSources).
 HoldsAckedOf(d, c, A) ==
     LET want == Content(c, UNION {Chain(c, v) : v \in A})
         got == Content(c, dlog[d][c] \ Uncopied(d, c))
@@ -3294,8 +3298,8 @@ NoStranded ==
        IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ ServesCommitted(d, c))
           => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
              \/ /\ Formers
-                /\ \E d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c))
                 /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
+                /\ \E d \in UNION {UpIn(p, i) : i \in tbl[Len(tbl)][p].la..Cur(p) - 1} \ Mem(p, Cur(p)) : CanServe(d, c)
              \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
 
 \* 19. An activated primary has a source: for a chunk with an acknowledged
@@ -4127,8 +4131,9 @@ HeaderRotDownPlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>
 RotEveryCopyPlans == {[Plan(<<>>, [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]], {"rot", "restart"}) EXCEPT !.k = 4]}
 \* FormerSourcePlans: PG 2 moves its member 3 to disk 1, one write reaches the
 \* three, the move ends, and then (aftermoves) the write rots on both members, which restart:
-\* the removal's peering hears only the former member 3 hold it whole.
-FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "restart", "aftermoves", "formers"}) EXCEPT !.k = 4]}
+\* the removal's peering hears only the former member 3 hold it whole. With "spare3" node 3
+\* and its disk take no fault, which would only multiply states.
+FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "restart", "aftermoves", "formers", "spare3"}) EXCEPT !.k = 4]}
 RotRefillPlans ==
     LET w == <<Partial2[1], [Partial2[1] EXCEPT !.after = 1], [Partial2[2] EXCEPT !.after = 2]>>
     IN {[x EXCEPT !.k = 2] : x \in WithFlags({Plan(RefillDone.m, w, {})}, {"rot"})}
