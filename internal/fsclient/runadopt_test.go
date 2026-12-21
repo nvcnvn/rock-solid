@@ -50,7 +50,7 @@ type lostOpen struct {
 	at     core.Tick
 }
 
-// adoptState is a daemon's for its successor: st, stSession and stSleep the state it last wrote, as its
+// adoptState is a daemon's for its successor: st, stLocks, stFloor, stSession and stSleep the state it last wrote, as its
 // memfd holds it, from given, once the kernel's INIT was answered, when the daemon hands it to the
 // holder; cutting from when its crash is due until a flush that writes the state, which the crash
 // cuts, cutDone, after cutAfter of its state and frame writes; adoptsCut that its predecessor's pass was
@@ -59,7 +59,9 @@ type lostOpen struct {
 // whose uniques the session's replay keys hold.
 type adoptState struct {
 	st                             []Handle
+	stLocks                        []Lock
 	stSession, raised, stepsBefore uint64
+	stFloor                        uint64
 	stSleep                        Sleep
 	given, cutting, cutDone        bool
 	adoptsCut                      bool
@@ -119,6 +121,10 @@ func (r *fsRun) abort(d *daemon) {
 // snapshot writes the mount's state, as the daemon writes its memfd.
 func (d *daemon) snapshot() {
 	d.st, d.stSession, d.stSleep = d.g.Handles(d.st[:0]), d.g.Session(), d.g.Sleep()
+	d.stLocks, d.stFloor = d.g.Locks(d.stLocks[:0]), 0
+	if len(d.stLocks) > 0 {
+		d.stFloor = d.g.LockFloor()
+	}
 }
 
 // cutFlush flushes as the daemon does, writing the state into the memfd, but in the flush that
@@ -189,7 +195,7 @@ func (r *fsRun) resume(d, old *daemon) {
 		d.inc = inc
 	}
 	p, _ := old.g.Params()
-	d.g.Resume(old.stSession, inc, p, old.st, nil, 0)
+	d.g.Resume(old.stSession, inc, p, old.st, old.stLocks, old.stFloor)
 	d.g.ResumeSleep(old.stSleep)
 	if c := d.n.Context(); old.stSleep.Known && (c.Slept-old.stSleep.Slept >= core.ResumeThreshold || c.Marker != old.stSleep.Marker) {
 		r.adopt.woke[d.k] = append(r.adopt.woke[d.k], r.s.Time())

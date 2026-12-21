@@ -394,14 +394,16 @@ func (r *fsRun) mixTake(pr *runProc, s *mixProc, i int) {
 			s.grant, s.hold = op.Complete, len(m.holds)
 			m.holds = append(m.holds, hold{pr: pr, k: pr.d.k, ino: s.ino, from: s.grant})
 		}
-		// A fault during the hold may lose its writes, which the handle reports at its next
-		// close or fsync, as a refused flush's loss: the release lets go all the same. A hold
+		// A fault, a refused flush or an adoption listing the handle Lost during the hold may
+		// lose its writes, which the handle reports at its next close or fsync: the release lets
+		// go all the same. A hold
 		// its session may have lost lets go of nothing another holder must see.
 		if op.Input[1] != 2 || s.step != 4 || s.bad {
 			return
 		}
-		if r.faulted(pr.d.k, s.grant, op.Complete) || r.lockLost(pr.d.k, s.grant, op.Complete) {
-			r.tape.Record(s.ino, uint64(pr.client), pr.d.k, "client %d on daemon %d: its hold from %d lets go of nothing: a fault, or its session may have lost the lock", pr.client, pr.d.k, s.grant)
+		if r.faulted(pr.d.k, s.grant, op.Complete) || r.lockLost(pr.d.k, s.grant, op.Complete) ||
+			within(r.refusedAt[pr.d.k][s.ino], s.grant, op.Complete) || r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] {
+			r.tape.Record(s.ino, uint64(pr.client), pr.d.k, "client %d on daemon %d: its hold from %d lets go of nothing: a fault, a refused flush, a handle adopted Lost, or its session may have lost the lock", pr.client, pr.d.k, s.grant)
 			return
 		}
 		if s.profile == mixAppend && s.rec.full && r.hist.Ops()[s.rec.op].Invoke >= s.grant {
@@ -458,11 +460,12 @@ func (r *fsRun) counterRead(pr *runProc, s *mixProc, i int) {
 }
 
 // closeMayLose reports whether pr's close, though it returned 0, may have lost writes of the
-// handle it closes, as the mounts run counts them: a fault or a new session of its daemon since the
-// open. The run neither writes back nor adopts, so no refused flush or adopted loss reaches it.
+// handle it closes, as the mounts run counts them: a fault, a new session of its daemon or a
+// refused flush of its file since the open, or an adoption that listed its handle Lost.
 func (r *fsRun) closeMayLose(pr *runProc) bool {
 	k, now := pr.d.k, r.s.Time()
-	return r.faulted(k, pr.openAt, now) || within(r.takes[k], pr.openAt, now)
+	return r.faulted(k, pr.openAt, now) || within(r.takes[k], pr.openAt, now) ||
+		within(r.refusedAt[k][pr.ino], pr.openAt, now) || r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}]
 }
 
 // attrsDropped reports whether pr's kernel discarded an attribute answer pr waited for since from
@@ -475,7 +478,8 @@ func attrsDropped(pr *runProc, from core.Tick) bool {
 }
 
 // logRead checks a read of the whole log under the lock: it holds whole and once every append let
-// go of before the lock's grant, and the process's own append in the hold. A read a fault may cut
+// go of before the lock's grant, and the process's own append in the hold unless an adoption listed
+// its handle Lost, the loss its next fsync or close reports. A read a fault may cut
 // short goes no further, nor one whose session may have lost the lock since the grant.
 func (r *fsRun) logRead(pr *runProc, s *mixProc, i int) {
 	m, data := r.mix, pr.p.Data
@@ -483,7 +487,7 @@ func (r *fsRun) logRead(pr *runProc, s *mixProc, i int) {
 		return
 	}
 	want := m.appends[s.ino]
-	if s.rec.full {
+	if s.rec.full && !r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] {
 		want = append(slices.Clip(want), s.rec)
 	}
 	for _, a := range want {
@@ -684,15 +688,16 @@ func (r *fsRun) holdersApart() error {
 // seed: an O_APPEND writer of a shared log under the lock, a writer of its own ranges of a shared
 // file, a locked counter, a counter stopped while it holds the file, a reader keeping its file
 // open across commits, a reader that never closes; every daemon's second process writes a range,
-// its third counts and its fourth appends. Under the mounts run's faults every invariant of that
-// run holds but close-to-open over the whole file, which this run checks per range, and none of the
-// four of its own breaks.
+// its third counts and its fourth appends. Under the mounts run's faults, with lease lapses on odd
+// seeds, a daemon restart that adopts the mount on one seed in four and write-back on one in three,
+// every invariant of that run holds but close-to-open over the whole file, which this run checks per
+// range, and none of the four of its own breaks.
 func TestTheMixedClientsRunKeepsItsInvariants(t *testing.T) {
 	var appended, ranged, increments, holds int
 	fewest := -1
 	seeds.Run(t, 1, 10, func(seed uint64) {
 		r := newMixRun(t, seed, plants{})
-		r.lapsing = seed%2 == 1
+		r.lapsing, r.adopting, r.writeBack = seed%2 == 1, seed%4 == 2, seed%3 == 0
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
