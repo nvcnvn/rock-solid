@@ -169,6 +169,56 @@ func TestADroppedGatedWriteLeavesItsSegmentToTheCleaner(t *testing.T) {
 	h.holds()
 }
 
+// leftDropRestart is issue #326's disk: it persisted decision 2 and holds X, acknowledged at 2.1; as interval 3's leaving
+// primary it logs Y, its own gated write past the table that removes it, which no other member logs and interval 4
+// drops. Once a table names it in no interval since the last activated one, it drops Y as a replica drops a left PG's
+// gated writes. Put back into the PG, it persists decision 5 listing nothing and restarts. It returns what the disk then
+// reports of the chunk to peering, and X and Y.
+func leftDropRestart(t *testing.T, plant bool) (ChunkPeer, uint64, uint64) {
+	h := newHarness(t, testConfig())
+	h.s.plant.leftDropInMemory = plant
+	if plant {
+		h.inv.Off(invReplay)
+	}
+	z := chunk(2)
+	h.persist(0, 1, 2, nil)
+	x := h.sync(h.memberWrite(z, 0, 4, MakeVersion(2, 1), 0x11))
+	h.gated(z, 0, fill(4*core.BlockSize, 0x77), 3)
+	h.settle()
+	y := h.s.Newest(testPool, z)
+	if err := h.s.DropLeft(&h.ctx, testPool, z, &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.take()
+	h.sync(h.persist(0, 1, 5, nil))
+	restart(h)
+	got, _ := h.peerState(0, 1)
+	i := slices.IndexFunc(got, func(p ChunkPeer) bool { return p.Chunk == z })
+	if i < 0 || y <= x {
+		t.Fatalf("the disk reports %+v; X %#x, Y %#x", got, x, y)
+	}
+	return got[i], x, y
+}
+
+// A left disk's drop of a gated write holds across a restart after the disk, put back into the PG, persisted a later
+// decision listing nothing of the chunk: the disk reports the version it holds below the write, as peering's keep rule
+// expects of a member that persisted a decision and lists nothing (#326).
+func TestALeftDropStaysDroppedOnceTheDiskPersistsALaterDecision(t *testing.T) {
+	t.Parallel()
+	if got, x, y := leftDropRestart(t, false); got.Whole != x || got.Logged >= y {
+		t.Fatalf("after the restart the disk reports %+v: the dropped write %#x came back over X %#x", got, y, x)
+	}
+}
+
+// With the drop in memory alone, replay settles Y at decision 5's marker, which lists nothing of the chunk, as the
+// newest version the disk holds whole, and rebuilds an index other than the one the store held.
+func TestALeftDropInMemoryRevivesTheDroppedWrite(t *testing.T) {
+	t.Parallel()
+	if got, _, y := leftDropRestart(t, true); got.Whole != y {
+		t.Fatalf("leftDropInMemory: the disk reports %+v, not the dropped write %#x", got, y)
+	}
+}
+
 // A rebuild of the left member's index after the drop replays Z and gates it again, as a restart would; with the table
 // unchanged, the replica drops it again.
 func TestALeftMemberDropsItsGatedWritesAgainAfterARebuild(t *testing.T) {

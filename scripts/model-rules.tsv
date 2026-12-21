@@ -111,6 +111,7 @@ epoch/neg-restart-no-ask	chunkstore.neverAsk	TestPlantedPeeringBugsBreakTheFault
 epoch/neg-member-no-ask	chunkstore.memberNoAsk	TestAMemberThatNeverAsksKeepsItsReplayedWritesGated
 epoch/neg-left-never-settles	chunkstore.leftNeverSettles	TestALeftPGNeverSettledBreaksItsInvariant
 epoch/neg-settle-left-early	chunkstore.settleLeftEarly	TestALeftMemberSettledEarlyLosesAnAcknowledgedWrite
+epoch/neg-left-drop-in-memory	chunkstore.leftDropInMemory	TestALeftDropInMemoryRevivesTheDroppedWrite
 epoch/neg-restart-same-interval	chunkstore.peerInOldInterval	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-step-half-drift	lease.halfStep	TestPlantedLeaseBugsBreakThePair
 epoch/neg-step-on-grants-only	lease.stepOnGrantsOnly	TestPlantedLeaseBugsBreakThePair

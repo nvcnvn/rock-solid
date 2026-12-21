@@ -282,6 +282,8 @@ type plants struct {
 	// decision marker map the versions replay held back that its decision dropped; lostReplayClears has a decision marker
 	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears); ignoreImageFlag has replay ignore image entries.
 	mapOnReplay, replayForgetsDrops, lostReplayClears, ignoreImageFlag bool
+	// leftDropInMemory has DropLeft drop in memory alone, as Settle does (the epoch model's LeftDropInMemory).
+	leftDropInMemory bool
 	// replayCopyAsWrite replays a copy entry as a write of its blocks, mapping them whether or not a map still stores them at the source.
 	replayCopyAsWrite bool
 	mergeCommitted    bool
@@ -362,6 +364,8 @@ type Store struct {
 	sentHead   int
 	// persists is the ops persisting missing lists, until their records are durable or failed.
 	persists []int32
+	// leftDrops is the chunks DropLeft dropped versions of in memory, until a decision persisted for their PG pins them.
+	leftDrops []PoolChunk
 	// held is the replayed writes and punches, in log order, of an interval at or past their PG's newest decision the
 	// disk persisted, which no later marker has settled yet; indexed, by chunk, the version the index maps up to (readEntry);
 	// doubt, the chunk writes replay dropped as a torn tail that may have been acknowledged (disklog's Doubted).
@@ -1404,36 +1408,6 @@ func (s *Store) DiskPGs(pool core.PoolID) (pgs []DiskPG, n uint32, chunks uint32
 	return pgs, n, chunks
 }
 
-// Persist logs the missing list the peering of interval decided for PG pg of pool's pgs PGs,
-// each chunk's kept version, then an image entry for each chunk of image, which settles the chunk at its version but lists nothing, and after it the PG's decision marker, and answers id once all are
-// durable, as the index takes them together: replay after a crash takes a list only with its
-// marker, so a disk persists a decision whole or not at all. A PG count that is not a power of two,
-// a PG or interval that does not exist or a chunk outside the PG is refused with ErrRange; one with
-// no room fails with NoSpace, making the store Full. Once the list is durable, each listed or imaged chunk's gated
-// versions that its kept version does not keep are dropped, as replay drops them at the marker; those it keeps wait for Settle.
-func (s *Store) Persist(ctx *core.Context, id uint64, pool core.PoolID, pg, pgs, interval uint32, missing, image []ChunkVersion, out *Output) {
-	err := s.unavailable()
-	if err == nil && (core.CheckPGCount(pgs) != nil || pg >= pgs || interval == 0 || Reserved(pool) ||
-		slices.ContainsFunc(slices.Concat(missing, image), func(m ChunkVersion) bool { return core.PGIndexOf(m.Chunk.Hash(), pgs) != pg })) {
-		err = ErrRange
-	}
-	if err != nil {
-		out.Replies = append(out.Replies, Reply{ID: id, Err: err})
-		return
-	}
-	oi := s.newOp(opPersist, Request{ID: id})
-	o := &s.ops[oi]
-	for i, m := range slices.Concat(missing, image) {
-		e := disklog.MissingEntry(pool, m.Chunk, m.Version, interval)
-		if i >= len(missing) {
-			e.Kind = disklog.EntryImage
-		}
-		o.items = append(o.items, item{entry: e})
-	}
-	o.items = append(o.items, item{entry: disklog.DecisionEntry(pool, pg, pgs, interval)})
-	s.submitPersist(ctx, oi, out)
-}
-
 // submitPersist logs the items of persist op oi.
 func (s *Store) submitPersist(ctx *core.Context, oi int32, out *Output) {
 	o := &s.ops[oi]
@@ -1463,6 +1437,9 @@ func (s *Store) persisted(ctx *core.Context, oi int32, err error, out *Output) {
 		return
 	}
 	if o.err == nil {
+		s.leftDrops = slices.DeleteFunc(s.leftDrops, func(lc PoolChunk) bool {
+			return slices.ContainsFunc(o.items, func(it item) bool { return it.entry.Pool == lc.Pool && it.entry.Chunk == lc.Chunk })
+		})
 		s.marks = s.marks[:0]
 		for j := range o.items {
 			s.marks = append(s.marks, o.items[j].entry)

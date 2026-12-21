@@ -764,7 +764,7 @@ func (r *Replica) dropLeft(ctx *core.Context) {
 		if pg, ok := r.pgOf(c); !ok || r.names(pg) {
 			continue
 		}
-		if _, err := r.st.Settle(ctx, c.Pool, c.Chunk, 0, &r.sout); err != nil {
+		if err := r.st.DropLeft(ctx, c.Pool, c.Chunk, &r.sout); err != nil {
 			r.leftDue = true
 		} else {
 			r.leftDropped++

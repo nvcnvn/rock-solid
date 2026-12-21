@@ -229,6 +229,20 @@ func (s *Store) Settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep
 	return s.settle(ctx, pool, c, keep, true, out)
 }
 
+// DropLeft is Settle keeping nothing, for a PG the table names the disk in no interval of since its last activated one,
+// and has the disk's next decision persisted for the chunk's PG log an image entry at the chunk's newest whole version:
+// replay holds the dropped records only up to that PG's next marker, which would otherwise settle them at the newest it
+// holds, as the disk lists nothing there.
+func (s *Store) DropLeft(ctx *core.Context, pool core.PoolID, c core.ChunkID, out *Output) error {
+	if _, err := s.settle(ctx, pool, c, 0, true, out); err != nil {
+		return err
+	}
+	if pc := (PoolChunk{pool, c}); !s.plant.leftDropInMemory && !slices.Contains(s.leftDrops, pc) {
+		s.leftDrops = append(s.leftDrops, pc)
+	}
+	return nil
+}
+
 // recoveredLog is the log a recovery opened. Past a lost record that may hold what the index
 // replays (chunkLost) the store answers peering of every PG as lost until it persists that PG's
 // next decision (LostPG), whatever restarts come first. A store hosting Raft shards halts the
@@ -417,4 +431,42 @@ func foldDoubt(dst []ChunkPeer, from int, e *disklog.Entry, pool core.PoolID, pg
 		c.Whole = 0
 	}
 	return dst
+}
+
+// Persist logs the missing list the peering of interval decided for PG pg of pool's pgs PGs,
+// each chunk's kept version, then an image entry for each chunk of image, which settles the chunk at its version but lists nothing,
+// and one at the newest whole version of each other chunk of the PG that DropLeft dropped versions of, and after it the PG's decision marker, and answers id once all are
+// durable, as the index takes them together: replay after a crash takes a list only with its
+// marker, so a disk persists a decision whole or not at all. A PG count that is not a power of two,
+// a PG or interval that does not exist or a chunk outside the PG is refused with ErrRange; one with
+// no room fails with NoSpace, making the store Full. Once the list is durable, each listed or imaged chunk's gated
+// versions that its kept version does not keep are dropped, as replay drops them at the marker; those it keeps wait for Settle.
+func (s *Store) Persist(ctx *core.Context, id uint64, pool core.PoolID, pg, pgs, interval uint32, missing, image []ChunkVersion, out *Output) {
+	err := s.unavailable()
+	if err == nil && (core.CheckPGCount(pgs) != nil || pg >= pgs || interval == 0 || Reserved(pool) ||
+		slices.ContainsFunc(slices.Concat(missing, image), func(m ChunkVersion) bool { return core.PGIndexOf(m.Chunk.Hash(), pgs) != pg })) {
+		err = ErrRange
+	}
+	if err != nil {
+		out.Replies = append(out.Replies, Reply{ID: id, Err: err})
+		return
+	}
+	oi := s.newOp(opPersist, Request{ID: id})
+	o := &s.ops[oi]
+	for i, m := range slices.Concat(missing, image) {
+		e := disklog.MissingEntry(pool, m.Chunk, m.Version, interval)
+		if i >= len(missing) {
+			e.Kind = disklog.EntryImage
+		}
+		o.items = append(o.items, item{entry: e})
+	}
+	for _, lc := range s.leftDrops {
+		if lc.Pool == pool && core.PGIndexOf(lc.Chunk.Hash(), pgs) == pg && !slices.ContainsFunc(o.items, func(it item) bool { return it.entry.Chunk == lc.Chunk }) {
+			e := disklog.MissingEntry(pool, lc.Chunk, s.newestWhole(pool, lc.Chunk), interval)
+			e.Kind = disklog.EntryImage
+			o.items = append(o.items, item{entry: e})
+		}
+	}
+	o.items = append(o.items, item{entry: disklog.DecisionEntry(pool, pg, pgs, interval)})
+	s.submitPersist(ctx, oi, out)
 }
