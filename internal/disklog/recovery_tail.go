@@ -129,6 +129,73 @@ func decodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (h R
 	return h, rot, err
 }
 
+// placeRot is the LSN of the record header at place at in img whose first sector rotted after it landed, which a
+// torn write, landing the sector whole or not at all, cannot leave: 0 for any other, and for a mark in doubt, which
+// lies outside the LSN chain (HeaderRotUnseen: always 0). A sector that still names the place, with this format's
+// record magic, was written for it, so a header that fails there (sectorRotted) rotted; the header's LSN field is
+// taken as it reads. One that no longer names the place rotted there if, with its magic, version, length and place
+// set back, its first block checks against the checksum it holds, which what lay there before, a header, chunk data,
+// a header of another place or a header torn past its first sector, does not.
+func (r *Recovery) placeRot(img []byte, at Place, blocksLeft uint32) uint64 {
+	if r.cfg.Plants.HeaderRotUnseen || len(img) < core.BlockSize {
+		return 0
+	}
+	c := make([]byte, core.BlockSize)
+	copy(c, img)
+	if _, named := r.candidate(c, at.Offset, at.Seq, false); named && string(c[:len(recordMagic)]) == recordMagic {
+		if sectorRotted(c) {
+			return binary.LittleEndian.Uint64(c[recLSN:])
+		}
+		return 0
+	}
+	copy(c, recordMagic)
+	binary.LittleEndian.PutUint16(c[recVersion:], FormatVersion)
+	binary.LittleEndian.PutUint16(c[recHeaderBlocks:], 1)
+	binary.LittleEndian.PutUint32(c[recOffset:], at.Offset)
+	binary.LittleEndian.PutUint64(c[recLogID:], at.LogID)
+	binary.LittleEndian.PutUint64(c[recSeq:], at.Seq)
+	if h, err := DecodeHeader(c, at, blocksLeft, nil); err == nil {
+		return h.Record.LSN
+	}
+	return 0
+}
+
+// sectorRotted reports that the record header in the first sector of c, which failed to decode, fails within that
+// sector: an entry there fails to decode, the entries' data blocks disagree with the count the sector holds, or the
+// whole header lies in the sector. A header whose entries or checksums run past the sector may be torn.
+func sectorRotted(c []byte) bool {
+	var es []Entry
+	pos := preludeSize
+	for range binary.LittleEndian.Uint32(c[recEntries:]) {
+		if pos >= sectorSize {
+			return false
+		}
+		k := entrySize(EntryKind(c[pos]))
+		if k == 0 {
+			return true
+		}
+		if pos+k > sectorSize {
+			return false
+		}
+		var e Entry
+		if _, err := decodeEntry(c[pos:pos+k], &e); err != nil {
+			return true
+		}
+		pos += k
+		es = append(es, e)
+	}
+	lay, err := LayoutOf(es)
+	return err != nil || lay.DataBlocks != binary.LittleEndian.Uint32(c[recDataBlocks:]) || lay.HeaderBytes <= sectorSize
+}
+
+// badHeader notes a record header at block pos of lane s's segment seg that failed to decode: a hole,
+// one of LSN rot when its first sector rotted after it landed (0 if not), and a half header to erase
+// past the end of the log.
+func (r *Recovery) badHeader(s int, seg, pos uint32, rot uint64) {
+	r.holes = append(r.holes, hole{lane: s, seg: seg, lo: r.lanes[s].lastLSN + 1, hi: openHole, rot: rot})
+	r.halves = append(r.halves, foundHeader{segment: seg, block: pos})
+}
+
 // openHole is the hi of a hole no header after it in its lane bounds yet.
 const openHole = math.MaxUint64
 

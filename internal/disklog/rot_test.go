@@ -241,7 +241,7 @@ func TestReplayFailsOnAnUnreadableBlockBetweenRecords(t *testing.T) {
 	}
 }
 
-// Record 3's header damaged in its prelude no
+// Record 3's header, misplaced, no
 // longer names its place, so its LSN is missing with no hole there: what a replay bug or a
 // misdirected record leaves, which recovery reports Corrupt. A free block that fails its read
 // right after record 1 (block 3 of segment 1) is a hole that hides no record, and alone fails
@@ -250,7 +250,7 @@ func TestReplayFailsOnAnUnreadableBlockBetweenRecords(t *testing.T) {
 // corrupt verdict and dropping the read error.
 func TestAHoleElsewhereDoesNotPassAMissingRecordMidLog(t *testing.T) {
 	h := rotLog(t)
-	h.disk.FlipBit(13, recOffsetByte, 1)
+	misplace(h, 13)
 	h.crashLanding()
 	wantCorrupt(t, h.recover(disklog.ModeOpen), 3)
 
@@ -262,7 +262,7 @@ func TestAHoleElsewhereDoesNotPassAMissingRecordMidLog(t *testing.T) {
 	}
 
 	h = rotLog(t)
-	h.disk.FlipBit(13, recOffsetByte, 1)
+	misplace(h, 13)
 	h.disk.StickyBad(7, 7, sim.FailIO)
 	h.crashLanding()
 	res := h.recover(disklog.ModeOpen)
@@ -320,25 +320,13 @@ func TestARottenHeaderOfTheLastAcknowledgedRecordIsNotDropped(t *testing.T) {
 			t.Fatalf("recovery ended the log at LSN %d with no error, nothing lost, doubted %v; LSN 5 was acknowledged", res.durable, res.doubted)
 		}
 	})
-	t.Run("first sector", func(t *testing.T) {
-		h := rotLog(t)
-		h.disk.FlipBit(21, 60, 1)
-		h.crashLanding()
-		res := h.reopen()
-		if res.err != nil {
-			t.Fatal(res.err)
-		}
-		if got := res.lsns(); res.lost != 5 || res.durable != 5 || !slices.Equal(got, lsnRange(1, 4)) {
-			t.Fatalf("replayed %v, lost %d, durable %d; want 1 to 4 replayed and LSN 5 lost", got, res.lost, res.durable)
-		}
-		for i := range 8 {
-			h.put(disklog.Hot, h.chunkWrite(uint32(100+i), 0, 1, uint64(100+i)))
-		}
-		h.crashLanding()
-		if res := h.recover(disklog.ModeOpen); res.err != nil || res.lost != 5 || res.durable != 13 {
-			t.Fatalf("second restart: %v, lost %d, durable %d; want LSN 5 lost again, 13 durable", res.err, res.lost, res.durable)
-		}
-	})
+	for name, at := range map[string]int{"first sector": 60, "magic": 0, "version": 4, "length": 6, "offset": 13, "log ID": 16, "sequence": 24, "an entry's kind": 56, "padding": 200} {
+		t.Run(name, func(t *testing.T) {
+			if err := lastHeaderRots(t, at, disklog.Plants{}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 	t.Run("a round after it", func(t *testing.T) {
 		cfg := testConfig(0)
 		cfg.CommitDepth = 2
@@ -373,20 +361,54 @@ func TestARottenHeaderOfTheLastAcknowledgedRecordIsNotDropped(t *testing.T) {
 	})
 }
 
+// With HeaderRotUnseen (epoch's neg-header-rot-unseen), a rotted magic reads as a torn round's header: the log ends
+// before acknowledged LSN 5 without a word.
+func TestHeaderRotUnseenDropsTheLastAcknowledgedRecord(t *testing.T) {
+	if err := lastHeaderRots(t, 0, disklog.Plants{HeaderRotUnseen: true}); err == nil {
+		t.Fatal("the planted bug reported LSN 5 lost")
+	}
+}
+
+// lastHeaderRots flips a bit of byte at of the header of LSN 5, the log's last record, and reports a restart that does
+// not report it lost, at that start and at the next.
+func lastHeaderRots(t *testing.T, at int, plants disklog.Plants) error {
+	h := rotLog(t)
+	h.cfg.Plants = plants
+	h.disk.FlipBit(21, at, 1)
+	h.crashLanding()
+	res := h.reopen()
+	if res.err != nil {
+		return res.err
+	}
+	if got := res.lsns(); res.lost != 5 || res.durable != 5 || !slices.Equal(got, lsnRange(1, 4)) {
+		return fmt.Errorf("replayed %v, lost %d, durable %d; want 1 to 4 replayed and LSN 5 lost", got, res.lost, res.durable)
+	}
+	for i := range 8 {
+		h.put(disklog.Hot, h.chunkWrite(uint32(100+i), 0, 1, uint64(100+i)))
+	}
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err != nil || res.lost != 5 || res.durable != 13 {
+		return fmt.Errorf("second restart: %v, lost %d, durable %d; want LSN 5 lost again, 13 durable", res.err, res.lost, res.durable)
+	}
+	return nil
+}
+
 // A header marked in doubt lies outside the LSN chain: one whose first sector rots is read as
 // torn, not as a lost record, which would peer every PG of the disk as lost at every restart
 // while the mark lasts, though the store's index holds its doubt from its next checkpoint on.
 func TestARottedDoubtMarkIsNoLostRecord(t *testing.T) {
-	h := rotLog(t)
-	h.disk.StickyBad(22, 22, sim.DamageRead)
-	h.crashLanding()
-	if res := h.reopen(); res.durable != 4 {
-		t.Fatalf("first restart: durable %d, want record 5 dropped and marked", res.durable)
-	}
-	h.crashLanding()
-	h.disk.FlipBit(21, 60, 1)
-	if res := h.recover(disklog.ModeOpen); res.err != nil || res.lost != 0 || res.durable != 4 {
-		t.Fatalf("recovery %v, lost %d, durable %d; want the rotted mark read as torn, 4 durable", res.err, res.lost, res.durable)
+	for _, at := range []int{60, 0, 13, 200} {
+		h := rotLog(t)
+		h.disk.StickyBad(22, 22, sim.DamageRead)
+		h.crashLanding()
+		if res := h.reopen(); res.durable != 4 {
+			t.Fatalf("first restart: durable %d, want record 5 dropped and marked", res.durable)
+		}
+		h.crashLanding()
+		h.disk.FlipBit(21, at, 1)
+		if res := h.recover(disklog.ModeOpen); res.err != nil || res.lost != 0 || res.durable != 4 {
+			t.Fatalf("byte %d: recovery %v, lost %d, durable %d; want the rotted mark read as torn, 4 durable", at, res.err, res.lost, res.durable)
+		}
 	}
 }
 
@@ -429,5 +451,80 @@ func TestAManifestRecordWhoseHeaderRottedPastItsFirstSectorLoads(t *testing.T) {
 	h.crashLanding()
 	if res := h.recover(disklog.ModeOpen); res.err != nil {
 		t.Fatalf("manifest record at LSN %d with a header rotted past its first sector: %v", pos.LSN, res.err)
+	}
+}
+
+// The last round's header spans sectors and its entries end exactly at byte 512, the end of its first sector: 13
+// writes (34 bytes each) and a blob (14) after the 56-byte prelude, and one more write in the second sector. A power
+// cut lands every sector of the round but the header's second: a torn round in flight, never acknowledged, so the log
+// ends before it with nothing lost, as when the boundary falls anywhere else (TestATornHeaderOfTheLastRecordIsNotLost).
+func TestATornHeaderWhoseEntriesEndAtItsFirstSectorIsNotLost(t *testing.T) {
+	h := formatted(t, 4*gib, testConfig(0))
+	for i := range 4 {
+		h.put(disklog.Hot, h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
+	}
+	h.submit(disklog.Hot, h.chunkWrite(40, 0, 1, 1))
+	for i := range 13 {
+		h.submit(disklog.Hot, h.chunkWrite(uint32(10+i), 0, 1, 1))
+	}
+	h.submit(disklog.Hot, h.blob(disklog.BlobRaftEntries, 7, 100, 3))
+	h.submit(disklog.Hot, h.chunkWrite(30, 0, 1, 1))
+	for len(h.eventsOf(disklog.Durable)) < 5 {
+		h.step(0)
+	}
+	var header core.LBA
+	for _, p := range h.pending {
+		if p.act.Kind == core.ActDiskWrite && !isSlotWrite(p.act) {
+			header = p.act.LBA
+		}
+	}
+	h.stepWrites()
+	hdr, err := h.headerAt(header)
+	if err != nil || hdr.Record.LSN != 6 || len(hdr.Entries) != 15 || hdr.Layout.HeaderBytes <= 512 {
+		t.Fatalf("header at %d: %+v %+v %d entries %v", header, hdr.Record, hdr.Layout, len(hdr.Entries), err)
+	}
+	h.disk.CrashSectors(func(_ int, lba core.LBA, s int) bool { return lba != header || s == 0 })
+	res := h.recover(disklog.ModeOpen)
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if res.lost != 0 {
+		t.Fatalf("lost %d: a torn round in flight read as rot", res.lost)
+	}
+	h.wantLSNs(res, lsnRange(1, 5))
+}
+
+// The last record's header spans sectors (a blob of 120 blocks: 120 checksums), its round acknowledged,
+// and a bit of its offset, in its first sector, rots. The whole header is on disk, so with the place set back it
+// checks against its checksum: rot, not a torn round, and LSN 5 must be reported lost, not dropped.
+func TestARottenPlaceOfASpanningLastHeaderIsLost(t *testing.T) {
+	h := formatted(t, 4*gib, testConfig(0))
+	for i := range 4 {
+		h.put(disklog.Hot, h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
+	}
+	h.put(disklog.Hot, h.blob(disklog.BlobRaftEntries, 7, 120*core.BlockSize, 5))
+	d := h.eventsOf(disklog.Durable)
+	header := d[len(d)-1].LBA
+	if hdr, err := h.headerAt(header); err != nil || hdr.Record.LSN != 5 || hdr.Layout.HeaderBytes <= 512 {
+		t.Fatalf("header at %d: %+v %+v %v", header, hdr.Record, hdr.Layout, err)
+	}
+	h.disk.FlipBit(header, 13, 1)
+	h.crashLanding()
+	res := h.recover(disklog.ModeOpen)
+	if res.err != nil || res.lost != 5 {
+		t.Fatalf("recovery %v, lost %d, durable %d, replayed %v; want acknowledged LSN 5 lost", res.err, res.lost, res.durable, res.lsns())
+	}
+}
+
+// A bit of the block count of LSN 5's one write entry (byte 87 of its header, the log's last) rots, so the
+// entries no longer fit the first sector by their own count, though the header's data block count, in the same
+// sector, still says 1: no torn write leaves a sector whose fields disagree, so it rotted, and LSN 5 must be lost.
+func TestARottenCountOfTheLastHeaderIsLost(t *testing.T) {
+	h := rotLog(t)
+	h.disk.FlipBit(21, 87, 0x80)
+	h.crashLanding()
+	res := h.recover(disklog.ModeOpen)
+	if res.err != nil || res.lost != 5 {
+		t.Fatalf("recovery %v, lost %d, durable %d; want acknowledged LSN 5 lost", res.err, res.lost, res.durable)
 	}
 }

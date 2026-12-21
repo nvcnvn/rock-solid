@@ -64,20 +64,6 @@ type Config struct {
 	Plants Plants
 }
 
-// Plants are bugs a test of the log's owner plants to show that its invariants catch them.
-type Plants struct {
-	// PiecesDeadAtOnce drops dead run pieces before a segment header names the manifest that dropped them.
-	PiecesDeadAtOnce bool
-	// CleanableIgnoresReplay lets the cleaner take a segment holding records past the replay points.
-	CleanableIgnoresReplay bool
-	// LiveChainNewestOnly keeps of a manifest's chain only its newest entry among the live manifests.
-	LiveChainNewestOnly bool
-	// RecoveryForgetsNewest records every used segment's newest LSN as 0 at recovery.
-	RecoveryForgetsNewest bool
-	// DoubtInMemory has recovery erase a record it drops in doubt rather than mark it.
-	DoubtInMemory bool
-}
-
 const (
 	// DefaultMergeWorkers is merge_workers when the setting is 0.
 	DefaultMergeWorkers = 1

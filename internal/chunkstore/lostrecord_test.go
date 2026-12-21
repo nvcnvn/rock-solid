@@ -116,6 +116,44 @@ func TestARottenHeaderMidLogLosesNoAcknowledgedWrite(t *testing.T) {
 	}
 }
 
+// The primary's record of acknowledged v2, its log's last, has a bit of its header's magic, log ID or sequence rot
+// before a restart (#315): its first sector, with its place set back, still checks, so the replay passes the record as
+// lost rather than drop it as a torn round's, and the primary answers peering lost while the other member holds v2
+// whole. Peering keeps v2 and refills the primary.
+func TestARottenHeaderOnTheLastRecordLosesNoAcknowledgedWrite(t *testing.T) {
+	t.Parallel()
+	for _, at := range []int{0, 16, 24} {
+		t.Run(fmt.Sprint(at), func(t *testing.T) {
+			t.Parallel()
+			geo, err := disklog.GeometryFor(diskBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
+			c := r.c
+			a := chunkIn(pg0, 1, 0)
+			c.until(c.write(pg0, a, 0, bytes.Repeat([]byte{0xaa}, core.BlockSize)))
+			c.settle()
+			p := c.node(r.members()[0].Disk)
+			if rp, ok := r.answered(c.write(pg0, a, 0, bytes.Repeat([]byte{0xcc}, core.BlockSize)), 10_000_000); !ok || rp.Status != StatusOK {
+				t.Fatalf("v2 answered %+v %v", rp, ok)
+			}
+			e, ok := c.reps[p].Store().Index().Lookup(testPool, a, 0)
+			if !ok || e.Header == 0 {
+				t.Fatal("the primary maps no block 0 of a")
+			}
+			c.s.Node(uint32(p)).Disk(0).FlipBit(e.Header, at, 0x10)
+			c.s.Crash(uint32(p), func(int, int, core.LBA) bool { return false })
+			c.s.Restart(uint32(p))
+			r.tick(60_000_000)
+			if rp, data := r.read(a); rp.Status != StatusOK || data[0] != 0xcc {
+				t.Fatalf("acknowledged v2 reads as % x... (status %d)", data[:min(4, len(data))], rp.Status)
+			}
+			c.blockIs(p, a, 0, 0xcc)
+		})
+	}
+}
+
 // A member whose record of acknowledged v2 is lost restarts while the primary, v2's other copy, is
 // down: its reply is lost, so peering waits for the primary rather than keep v1.
 func TestALostRecordWaitsForItsDownHolder(t *testing.T) {

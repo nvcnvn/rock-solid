@@ -65,6 +65,9 @@ epoch/neg-forget-doubt	chunkstore.forgetDoubt	TestForgetDoubtRollsAnAcknowledged
 epoch/neg-fresh-grant-no-table-check	chunkstore.freshGrantNoCheck	TestPlantedBugsBreakTheirTraces
 epoch/neg-gone-while-up	chunkstore.goneWhileUp	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-grantor-faster-clock	lease.fasterClock	TestPlantedLeaseBugsBreakThePair
+# RotHeader has every rot of a disk's newest header seen; the code still misses rot in the header's LSN field and in
+# a header named in its place whose checksums run past its first sector, which it drops as torn (disk-recovery.md).
+epoch/neg-header-rot-unseen	disklog.HeaderRotUnseen	TestHeaderRotUnseenDropsTheLastAcknowledgedRecord
 epoch/neg-holder-slower-clock	lease.slowerClock	TestPlantedLeaseBugsBreakThePair
 epoch/neg-instant-reboot	sim.RebootInstantly	TestPlantedBugsBreakTheirTraces
 epoch/neg-keep-disk-id	chunkstore.keepID	TestPlantedPeeringBugsBreakTheOracle

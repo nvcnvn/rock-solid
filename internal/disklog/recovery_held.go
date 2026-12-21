@@ -536,10 +536,15 @@ func (r *Recovery) again(s int, seg, pos uint32) bool {
 }
 
 // noHeader takes block pos of lane s's segment seg, where the lane's next record would start and
-// no record header of the segment lies: one whose read failed is a hole, and one that read is a
-// blank, past which no record of the segment was written whole.
-func (r *Recovery) noHeader(s int, seg, pos uint32) {
+// no record header of the segment lies, or one of LSN rot whose place rotted (placeRot): one whose
+// read failed is a hole, and one that read is a blank, past which no record of the segment was
+// written whole.
+func (r *Recovery) noHeader(s int, seg, pos uint32, rot uint64) {
 	lba := r.sb.LBA(seg, pos)
+	if rot != 0 {
+		r.badHeader(s, seg, pos, rot)
+		return
+	}
 	if slices.Contains(r.unread, lba) {
 		r.holes = append(r.holes, hole{lane: s, seg: seg, lo: r.lanes[s].lastLSN + 1, hi: openHole})
 		return

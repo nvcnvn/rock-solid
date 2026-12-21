@@ -943,7 +943,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			if r.again(s, seg, pos) {
 				continue
 			}
-			r.noHeader(s, seg, pos)
+			r.noHeader(s, seg, pos, r.placeRot(img, place, left))
 			st.searching, st.pos = true, pos+1
 			continue
 		}
@@ -955,14 +955,13 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			continue
 		}
 		if err != nil {
-			r.holes = append(r.holes, hole{lane: s, seg: seg, lo: st.lastLSN + 1, hi: openHole, rot: rot})
-			r.halves = append(r.halves, foundHeader{segment: seg, block: pos})
+			r.badHeader(s, seg, pos, cmp.Or(rot, r.placeRot(img, place, left)))
 			st.searching, st.pos = true, pos+1
 			continue
 		}
 		if h.headerless {
 			// Like the zeros it stands for: a round behind it may have been acknowledged.
-			r.noHeader(s, seg, pos)
+			r.noHeader(s, seg, pos, 0)
 			st.searching, st.pos = true, pos+1
 			continue
 		}
