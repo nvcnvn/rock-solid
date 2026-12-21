@@ -2589,11 +2589,13 @@ NetFault(h, g, to) ==
 \* primary's own failed write before it, tore on the disk is in doubt the same
 \* way (TornDoubts). With "stop2",
 \* only node 3 restarts; with "aimed", only node 2; with "aimed1", only node 1.
-Doubtful(d) ==
+TopRotted(d, header) ==
     {c \in Chunk : LET v == Newest(dlog[d][c])
                   IN /\ v # 0
                      /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
-                     /\ \E e \in rot[d] : e.c = c /\ e.v = v /\ e.w = 0}
+                     /\ \E e \in rot[d] : e.c = c /\ e.v = v /\ e.w = 0 /\ (e.b = 0) = header}
+Doubtful(d) == TopRotted(d, FALSE)
+HeaderRotted(d) == TopRotted(d, TRUE)
 
 \* The versions of c disk d logged since its PG's last decision marker.
 Undecided(d, c) == {v \in dlog[d][c] : IvOfV(v) >= persIv[d][ChunkPG[c]]}
@@ -2632,7 +2634,8 @@ CleanCopy(e, c) ==
 
 \* With "lostrec", a replay may pass a record it cannot read whose LSN a later
 \* header vouches for: a version of a chunk, which the disk loses with every
-\* later version of that chunk, as their bytes may rest on its blocks. The
+\* later version of that chunk, as their bytes may rest on its blocks. A record
+\* whose header rotted (RotHeader) is passed so too, its first sector the proof. The
 \* disk cannot tell what else the record held, so it answers peering of every
 \* PG as lost (Vouching) until it persists that PG's next decision; a
 \* checkpoint that passes the record before then is not modelled, as for dbt.
@@ -2659,10 +2662,12 @@ RestartState(n) ==
     /\ pin' = [pin EXCEPT ![n] = {}]
     /\ known' = [known EXCEPT ![n] = [p \in PG |-> 0]]
     /\ mrecv' = [mrecv EXCEPT ![ddisk[n]] = {}]
-    /\ \E k \in Cuts(ddisk[n]), X \in LostRecords(ddisk[n]) :
+    /\ \E k \in Cuts(ddisk[n]), X \in IF HeaderRotted(ddisk[n]) = {} \/ Bug("HeaderRotUnseen") THEN LostRecords(ddisk[n])
+                                     ELSE {[c |-> c, v |-> Newest(dlog[ddisk[n]][c])] : c \in HeaderRotted(ddisk[n])} :
        LET d == ddisk[n]
            top(c) == Newest(dlog[d][c])
-           gone(c, v) == (k[c] # 0 /\ v >= k[c]) \/ (c = X.c /\ v >= X.v)
+           hdr(c, v) == Bug("HeaderRotUnseen") /\ c \in HeaderRotted(d) /\ v = top(c)
+           gone(c, v) == (k[c] # 0 /\ v >= k[c]) \/ (c = X.c /\ v >= X.v) \/ hdr(c, v)
        IN /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> {v \in dlog[d][c] : ~gone(c, v)}]]
           /\ lost' = IF X = NoLost THEN lost
                      ELSE IF Bug("LostReplayClears") THEN [lost EXCEPT ![d] = {p \in PG : persIv[d][p] = 0}]
@@ -2678,7 +2683,7 @@ RestartState(n) ==
           /\ \E torn \in {[c \in Chunk |-> {0} \cup TornDoubts(d, c, dlog'[d][c])]} :
              \E t \in [Chunk -> UNION {torn[c] : c \in Chunk}] :
                /\ \A c \in Chunk : t[c] \in torn[c]
-               /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({IF Bug("DoubtInMemory") THEN 0 ELSE dbt[d][c], t[c]} \cup (IF k[c] # 0 THEN {top(c)} ELSE {}))]]
+               /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({IF Bug("DoubtInMemory") THEN 0 ELSE dbt[d][c], t[c]} \cup (IF k[c] # 0 THEN {Newest({v \in dlog[d][c] : v >= k[c] /\ ~hdr(c, v)})} ELSE {}))]]
           /\ ids' = [ids EXCEPT ![d] = {g \in @ : ~gone(g.c, g.v)}]
           /\ rot' = [rot EXCEPT ![d] = {e \in @ : ~gone(e.c, e.v)}]
     /\ \E ck \in IF ldrp[ddisk[n]] = {} THEN {FALSE} ELSE BOOLEAN :
@@ -2704,13 +2709,16 @@ RestartState(n) ==
     /\ xfer' = [xfer EXCEPT ![n] = FALSE]
     /\ runId' = [runId EXCEPT ![n] = @ + 1]
 
-Restart(n) ==
-    /\ Fault("restart")
-    /\ Running(n)
+MayRestart(n) ==
     /\ "stop2" \in plan.f => n = 3
     /\ "aimed" \in plan.f => n = 2
     /\ "aimed1" \in plan.f => n = 1
     /\ run[n] < MaxRestart
+
+Restart(n) ==
+    /\ Fault("restart")
+    /\ Running(n)
+    /\ MayRestart(n)
     /\ RestartState(n)
     /\ LET waited == ~Clocks /\ ~Bug("NoRestartWait") IN
        /\ gr' = [gr EXCEPT ![n] = [h \in Node |->
@@ -2920,6 +2928,24 @@ RotBlock(d, c, b) ==
        /\ rot' = [rot EXCEPT ![d] = @ \cup {[c |-> c, b |-> b, v |-> v, w |-> 0]}]
        /\ UNCHANGED <<notRepair, fix>>
 
+\* With "hdrrot", the header of the record of a disk's newest version of c,
+\* logged since its PG's last decision marker, rots: an entry with block 0,
+\* which no read meets, one at a time on a disk whose node may restart. Its
+\* first sector changed after it landed, which no torn round leaves, so the
+\* replay passes the record as lost (RestartState), with every later version
+\* of c; HeaderRotUnseen ends the log there instead, dropping the version with
+\* no doubt, as for a torn round.
+RotHeader(d, c) ==
+    LET v == Newest(dlog[d][c])
+    IN /\ dnode[d] # 0
+       /\ MayRestart(dnode[d])
+       /\ v # 0
+       /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
+       /\ ~\E e \in rot[d] : e.b = 0
+       /\ Fault("hdrrot")
+       /\ rot' = [rot EXCEPT ![d] = @ \cup {[c |-> c, b |-> 0, v |-> v, w |-> 0]}]
+       /\ UNCHANGED <<notRepair, fix>>
+
 Fetch(d, m, c, b) ==
     LET p == ChunkPG[c]
         n == dnode[d]
@@ -2988,6 +3014,7 @@ Choices ==
     \/ Die
     \/ \E d \in Disk : Fill(d)
     \/ "rot" \in plan.f /\ \E d \in Disk, c \in Chunk : \E b \in 1..Blocks[c] : RotBlock(d, c, b)
+    \/ "hdrrot" \in plan.f /\ \E d \in Disk, c \in Chunk : RotHeader(d, c)
     \/ \E n \in Node : ApplyFence(n)
     \/ \E n \in Node : Isolate(n)
     \/ \E m \in rm : MemberFail(m) \/ GoneRefuses(m)
@@ -4050,6 +4077,13 @@ LostFillSourcePlans == WithFlags(FillSourceRestartPlans, {"lostrec"})
 \* RotTwoChunksPlans writes chunk 1, then chunk 2 once the first is acknowledged,
 \* both of PG 2: a restart after one rots may cut the other's undecided version.
 RotTwoChunksPlans == {[Plan(<<>>, <<OneWhole[1], [OneWhole[1] EXCEPT !.c = 2, !.after = 1]>>, {"rot", "restart"}) EXCEPT !.k = 2]}
+\* HeaderRotPlans: two acknowledged writes on all three members, and the header
+\* of a member's newest record rots before it restarts, while the other members
+\* hold the version whole. HeaderRotDownPlans: one write on all three, members 3
+\* and 1 go down and 3 comes back, and member 2's header rots before it
+\* restarts, so no reached member holds the version whole.
+HeaderRotPlans == {[Plan(<<>>, TwoWhole, {"hdrrot", "restart"}) EXCEPT !.k = 2]}
+HeaderRotDownPlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneWhole, {"hdrrot", "restart", "aimed"}) EXCEPT !.k = 2]}
 RotEveryCopyPlans == {[Plan(<<>>, [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]], {"rot", "restart"}) EXCEPT !.k = 4]}
 RotRefillPlans ==
     LET w == <<Partial2[1], [Partial2[1] EXCEPT !.after = 1], [Partial2[2] EXCEPT !.after = 2]>>
