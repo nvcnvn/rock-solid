@@ -22,7 +22,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | 2 `OneLeaseholder` | `raftshard`'s `invOneLeaseReader` |
 | | 3 `NoLateCompletion` | `invLateLog` |
 | | 4 `NothingCommittedDropped` | `invAckedKept`, `invKeptWritten`, `invMappedAnswers` |
-| | 5 `DropsAreSuffix` | `invKeptAfterDrop`, `invRecovered` |
+| | 5 `DropsAreSuffix`, `ListlessHoldsKept` | `invKeptAfterDrop`, `invRecovered` |
 | | 6 `OneWritePerVersion`, `VersionsGrow` | `invVersions`, `invOneVersion` |
 | | 7 `UnchangedIntervalAccepts` | `invSameInterval` |
 | | 8 `MergesOnKept` | `invReads`, the byte-range oracle, which a merge on a missing base breaks |

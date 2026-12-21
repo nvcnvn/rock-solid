@@ -1128,6 +1128,17 @@ Settles(d, c, K, I) == IF d \in I THEN K ELSE Entry(d, c, K)
 \* drops at an image entry hold only until a restart (ldrp).
 ReplayEntry(ls, se) == IF Bug("IgnoreImageFlag") THEN ls ELSE se
 
+\* The versions of p disk d's store dropped in memory once p left it (ldrp),
+\* which its next persisted decision of p makes durable: the store logs an
+\* image entry at the chunk's newest whole version beside the marker, so that
+\* replay settles them away there, where it would keep a version logged since
+\* the previous marker that the marker lists nothing of. Without it, a disk
+\* that rejoined p and persisted a decision past their interval replays them
+\* mapped (LeftDropInMemory). With IgnoreImageFlag replay reads no image entry.
+LeftPinned(d, p) ==
+    IF Bug("LeftDropInMemory") \/ Bug("IgnoreImageFlag") THEN {}
+    ELSE {g \in ldrp[d] : ChunkPG[g.c] = p}
+
 \* The members in P persist, with interval k, their lists from ls and the
 \* versions se settles at, and their stores drop by se the versions of p they
 \* do not keep. A member maps the kept ones as it persists, the primary only as
@@ -1138,10 +1149,10 @@ PersistAll(P, p, k, ls, se, a) ==
                    ELSE miss[d]]
     /\ persIv' = [d \in Disk |-> IF d \in P THEN [persIv[d] EXCEPT ![p] = k] ELSE persIv[d]]
     /\ drp' = [d \in Disk |-> IF d \in P
-                  THEN drp[d] \cup Drops(d, p, ReplayEntry(ls[d], se[d]))
+                  THEN drp[d] \cup Drops(d, p, ReplayEntry(ls[d], se[d])) \cup LeftPinned(d, p)
                   ELSE drp[d]]
     /\ ldrp' = [d \in Disk |-> IF d \in P
-                   THEN ldrp[d] \cup (Drops(d, p, se[d]) \ Drops(d, p, ReplayEntry(ls[d], se[d])))
+                   THEN (ldrp[d] \ LeftPinned(d, p)) \cup (Drops(d, p, se[d]) \ Drops(d, p, ReplayEntry(ls[d], se[d])))
                    ELSE ldrp[d]]
     /\ rdrp' = [d \in Disk |-> IF d \in P
                   THEN rdrp[d] \cup ReplayDrops(d, p, ReplayEntry(ls[d], se[d]))
@@ -1305,8 +1316,8 @@ Persist(d) ==
        /\ d \notin full
        /\ miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF c \in ChunksOf(x.p) THEN x.ent[c] ELSE miss[d][c]]]
        /\ persIv' = [persIv EXCEPT ![d][x.p] = x.k]
-       /\ drp' = [drp EXCEPT ![d] = @ \cup Drops(d, x.p, ReplayEntry(x.ent, x.se))]
-       /\ ldrp' = [ldrp EXCEPT ![d] = @ \cup (Drops(d, x.p, x.se) \ Drops(d, x.p, ReplayEntry(x.ent, x.se)))]
+       /\ drp' = [drp EXCEPT ![d] = @ \cup Drops(d, x.p, ReplayEntry(x.ent, x.se)) \cup LeftPinned(d, x.p)]
+       /\ ldrp' = [ldrp EXCEPT ![d] = (@ \ LeftPinned(d, x.p)) \cup (Drops(d, x.p, x.se) \ Drops(d, x.p, ReplayEntry(x.ent, x.se)))]
        /\ rdrp' = [rdrp EXCEPT ![d] = @ \cup ReplayDrops(d, x.p, ReplayEntry(x.ent, x.se))]
        /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> IF c \in ChunksOf(x.p) THEN 0 ELSE dbt[d][c]]]
        /\ lost' = [lost EXCEPT ![d] = @ \ {x.p}]
@@ -2588,7 +2599,8 @@ NetFault(h, g, to) ==
 \* decision from some version on (Cuts). With TornLists, a write the crash, or the
 \* primary's own failed write before it, tore on the disk is in doubt the same
 \* way (TornDoubts). With "stop2",
-\* only node 3 restarts; with "aimed", only node 2; with "aimed1", only node 1.
+\* only node 3 restarts; with "aimed", only node 2; with "aimed1", only node 1;
+\* with "last", only once the plan's changes are all made.
 TopRotted(d, header) ==
     {c \in Chunk : LET v == Newest(dlog[d][c])
                   IN /\ v # 0
@@ -2711,6 +2723,7 @@ RestartState(n) ==
 
 MayRestart(n) ==
     /\ "stop2" \in plan.f => n = 3
+    /\ "last" \in plan.f => step > Len(plan.m)
     /\ "aimed" \in plan.f => n = 2
     /\ "aimed1" \in plan.f => n = 1
     /\ run[n] < MaxRestart
@@ -3136,6 +3149,15 @@ LostOnEveryCopyHeldNowhere ==
 \* versions: every member peering counts as holding a kept version holds the
 \* bytes of every version it was merged on.
 DropsAreSuffix == "torn" \notin bad
+\* And the keep rule's premise holds: a disk that persisted a decision of a
+\* chunk's PG and lists nothing of the chunk reports as its newest whole version,
+\* if that is of an earlier interval, one that every activated interval up to
+\* the decision kept or rested its kept version on. Peering takes it as kept.
+ListlessHoldsKept ==
+    \A d \in Disk, c \in Chunk :
+       LET r == Reply(d, c)
+       IN (dnode[d] # 0 /\ r.list = NoMiss /\ r.whole # 0) =>
+            \A y \in ActDecs : (y.p = ChunkPG[c] /\ IvOfV(r.whole) < y.k /\ y.k <= r.decided) => r.whole \in Chain(c, y.kept[c])
 
 \* 6. No two writes of a chunk get one version, and each version is above the
 \* version it was merged on.
@@ -3495,6 +3517,7 @@ MinLive2 == [p \in PGs |-> 2]
 MinLive1 == [p \in PGs |-> 1]
 MaintPG2 == [p \in PGs |-> p = 2]
 Mem3 == [p \in PGs |-> IF p = 1 THEN <<1, 2, 3>> ELSE <<2, 3>>]
+Mem3Lead3 == [p \in PGs |-> IF p = 1 THEN <<1, 2, 3>> ELSE <<3, 2>>]
 Mem3Wide == [p \in PGs |-> IF p = 1 THEN <<1, 2, 3>> ELSE <<2, 3, 1>>]
 Nodes3 == {1, 2, 3}
 Nodes4 == {1, 2, 3, 4}
@@ -3895,6 +3918,13 @@ LeftDownPlans == {Plan(<<Tab(2, <<2, 3, 1>>, <<"up", "down", "up">>, {3}), Remov
 LeftBackPlans == {[Plan(<<Tab(2, <<2, 3, 1>>, <<"up", "down", "up">>, {3}), RemoveM(2),
                           Tab(2, <<2, 1, 3>>, <<"up", "up", "up">>, {})>>, <<Partial2[1]>>, {"restart", "stop2"})
                      EXCEPT !.k = 2]}
+\* ci-gates-left-back: PG 2's primary, disk 3, leaves as node 1 joins and is
+\* removed, then put back once a fold names it in no interval since the last
+\* activated one; node 3 restarts, so a write it ordered past the removal that
+\* interval 3 dropped, and its store dropped in memory, is replayed after the
+\* decision it persisted once back.
+LeftLeadBackPlans == {Plan(<<Tab(2, <<3, 2, 1>>, <<"up", "up", "up">>, {3}), RemoveM(2),
+                             Tab(2, <<2, 1, 3>>, <<"up", "up", "up">>, {})>>, <<Partial2[1]>>, {"restart", "stop2", "settled", "last"})}
 \* neg-settle-left-early: a replica restarted and swapped out in one table
 \* (ReplaceUp), then the primary in maintenance, so the swapped-out replica
 \* answers peering of the next interval. A replica leaves the current interval

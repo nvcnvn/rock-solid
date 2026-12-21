@@ -31,6 +31,7 @@ epoch/ci-full-source-restart.cfg	41
 epoch/ci-full-source.cfg	5
 epoch/ci-full.cfg	55
 epoch/ci-gates-left.cfg	41
+epoch/ci-gates-left-back.cfg	992
 epoch/ci-gates.cfg	6
 epoch/ci-giveup-removed.cfg	689
 epoch/ci-giveup-revert.cfg	215
@@ -196,6 +197,7 @@ epoch/neg-keep-lease-on-new-run.cfg	463
 epoch/neg-lease-before-bound-half-drift.cfg	174
 epoch/neg-lease-before-bound.cfg	184
 epoch/neg-left-never-settles.cfg	41
+epoch/neg-left-drop-in-memory.cfg	151
 epoch/neg-list-image-holder.cfg	102
 epoch/neg-log-out-of-order.cfg	13
 epoch/neg-log-past-failed.cfg	13
