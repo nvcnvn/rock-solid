@@ -311,9 +311,9 @@ type plants struct {
 	replayDropsPunches  bool
 	punchKeepsHead      bool
 	// ackEarly answers a write or punch OK as it is submitted, before its records are durable;
-	// freeNextSlot also hands the log the slot after each chunk slot it frees.
-	ackEarly     bool
-	freeNextSlot bool
+	// freeNextSlot also hands the log the slot after each chunk slot it frees; freePastFloor frees what replay would map again.
+	ackEarly                    bool
+	freeNextSlot, freePastFloor bool
 	// noGainGuard takes victims whose copies cost a segment or more; moveOverWrites applies the
 	// cleaner's copies as writes, wherever a map points; noSpaceWithVictim fails items waiting for
 	// room with NoSpace while the cleaner has a victim; freeLive frees a chunk victim's live count
@@ -2126,7 +2126,7 @@ func (s *Store) freeSlots(recovered bool) {
 	for _, lba := range s.freed {
 		switch {
 		case s.ix.Live(lba) != 0:
-		case s.replayRemaps(uint32(uint64(lba)/uint64(s.sb.SegmentBlocks))) || s.reading(lba) || s.pinned[lba] > 0:
+		case s.replayRemaps(uint32(uint64(lba)/uint64(s.sb.SegmentBlocks))) && !s.plant.freePastFloor || s.reading(lba) || s.pinned[lba] > 0:
 			waiting = append(waiting, lba)
 		default:
 			if err := s.log.FreeSlot(lba, &s.lout); err != nil && !recovered {

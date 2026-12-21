@@ -1,0 +1,90 @@
+package chunkstore
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+)
+
+// passRestarted is pass, checking first, once per boot, that a store serving again after a restart
+// maps the run's chunks only to blocks that match their records' checksums.
+func (f *faultRun) passRestarted(d int, acts []core.Action) {
+	if st := f.c.reps[d].Store(); f.c.boots[d] > 1 && f.checked[d] != f.c.boots[d] && st.Serving() {
+		f.checked[d] = f.c.boots[d]
+		if err := f.mapsOwnCRCs(d); err != nil {
+			f.fail(invReuse, err)
+		}
+	}
+	f.pass(d, acts)
+}
+
+// mapsOwnCRCs is the first block of the run's chunks node n's index maps whose bytes, a rotted bit
+// put back, fail the checksum its record's header stores, or whose header is no longer there: a
+// segment or chunk slot freed and reused while replay would map it again.
+func (f *faultRun) mapsOwnCRCs(n int) error {
+	st := f.c.reps[n].Store()
+	for _, ch := range f.chunks {
+		for b := range uint16(core.BlocksPerChunk) {
+			e, ok := st.Index().Lookup(testPool, ch, b)
+			if !ok || e.LBA == 0 {
+				continue
+			}
+			crc, err := storedBlockCRC(st, f.c.s.Node(uint32(n)).Disk(0), e, b)
+			if err == nil && core.CRC32C(f.block(n, ch, b)) != crc {
+				err = disklog.ErrBadChecksum
+			}
+			if err != nil {
+				return fmt.Errorf("disk %d restarted maps block %d of %v at %d under the header at %d: %w", f.c.ids[n], b, ch, e.BlockLBA(b), e.Header, err)
+			}
+		}
+	}
+	return nil
+}
+
+// storedBlockCRC is the checksum the record header of extent e stores for block b, read off disk d
+// as Store.verify reads it.
+func storedBlockCRC(st *Store, d *sim.Disk, e Extent, b uint16) (uint32, error) {
+	offset := uint32(uint64(e.Header) % uint64(st.sb.SegmentBlocks))
+	hdr := d.Read(e.Header, 1)
+	if _, hb, err := disklog.BlockCRC(hdr, st.sb.LogID, offset, 0); errors.Is(err, disklog.ErrTruncated) && hb > 1 {
+		hdr = d.Read(e.Header, uint64(hb))
+	}
+	hb := len(hdr) / core.BlockSize
+	if slot, ok := st.ix.slotOf(e); ok {
+		segment, index, _ := st.sb.SlotOf(slot)
+		crc, _, err := disklog.SlotBlockCRC(hdr, st.sb.LogID, offset, segment, index, b)
+		return crc, err
+	}
+	crc, _, err := disklog.BlockCRC(hdr, st.sb.LogID, offset, uint32(uint64(e.BlockLBA(b))-uint64(e.Header)-uint64(hb)))
+	return crc, err
+}
+
+// A cleaner that frees a segment or chunk slot replay would map again, the floor rule planted off,
+// has a restarted store map a chunk to blocks another write reused, which the faults run's check of
+// a restarted store's maps against their records' checksums catches, at a seed on disks with chunk
+// slots and at one with a small member: no other check of the run sees it.
+func TestAPlantedFreePastTheReplayFloorFailsTheFaultsRun(t *testing.T) {
+	t.Parallel()
+	budget := seeds.Budget{Seeds: plantBudget}
+	for _, run := range []struct {
+		disks faultDisks
+		first uint64
+	}{{slotDisks, 0}, {smallMember, 31}} {
+		if n := seeds.For(3, 40); !seeds.Catch(t, &budget, run.first, n, func(seed uint64) (bool, error) {
+			_, err := runFaultsWith(t, seed, 2, 24, &faultPlant{invReuse, func(c *rcluster) {
+				c.storePlants.freePastFloor = true
+				for _, r := range c.reps {
+					r.Store().plant = c.storePlants
+				}
+			}}, run.disks, true, nil, true)
+			return breaks(err, invReuse)
+		}) {
+			t.Fatalf("%d seeds from %d on disks %d kept %q", n, run.first, run.disks, invReuse)
+		}
+	}
+}
