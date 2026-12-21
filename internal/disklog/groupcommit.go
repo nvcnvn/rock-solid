@@ -265,12 +265,12 @@ type CheckpointIndex struct {
 }
 
 type queued struct {
-	ticket Ticket
-	entry  Entry
-	buf    core.IOBuf
-	bytes  []byte
-	crcs   []uint32
-	keep   bool
+	ticket      Ticket
+	entry       Entry
+	buf         core.IOBuf
+	bytes       []byte
+	crcs        []uint32
+	keep, relog bool
 }
 
 func (q *queued) payload(pool core.BufPool) []byte {
@@ -350,7 +350,7 @@ func streamOfLane(i int) Stream {
 
 func ordinaryLane(i int) bool { return i <= laneCold }
 
-// hotBound is the ticket a round of lane i takes no item from: the head of the other hot lane,
+// hotBound is the order a round of lane i takes no item from: the head of the other hot lane's,
 // so the two hot lanes take items in submit order between them, as replay applies a chunk's
 // writes and freezes in LSN order.
 func (l *Log) hotBound(i int) Ticket {
@@ -363,7 +363,7 @@ func (l *Log) hotBound(i int) Ticket {
 		return math.MaxUint64
 	}
 	if q := &l.lanes[other].q; q.len() > 0 {
-		return q.at(0).ticket
+		return q.at(0).order()
 	}
 	return math.MaxUint64
 }
@@ -782,7 +782,7 @@ func (l *Log) Unstarted() Ticket {
 	t := l.nextTicket
 	for _, i := range [...]int{laneHot, laneSlot} {
 		if q := &l.lanes[i].q; q.len() > 0 {
-			t = min(t, q.at(0).ticket)
+			t = min(t, q.lowest())
 		}
 	}
 	return t
@@ -1579,7 +1579,7 @@ const (
 func (l *Log) target() (target, bool) {
 	for k := 1; k <= len(l.lanes); k++ {
 		i := (l.last + k) % len(l.lanes)
-		if l.lanes[i].q.len() == 0 || l.lanes[i].q.at(0).ticket > l.hotBound(i) {
+		if l.lanes[i].q.len() == 0 || l.lanes[i].q.at(0).order() > l.hotBound(i) {
 			continue
 		}
 		if t, p := l.place(i); p == placeReady {
@@ -1715,7 +1715,7 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 	var acc layoutAcc
 	var lay Layout
 	n, writeBlocks, slotted, bound := 0, uint32(0), false, l.hotBound(t.lane)
-	for n < ln.q.len() && n < maxRecordEntries && ln.q.at(n).ticket < bound {
+	for n < ln.q.len() && n < maxRecordEntries && ln.q.at(n).order() < bound {
 		next := acc
 		e := &ln.q.at(n).entry
 		if err := next.add(e); err != nil {
