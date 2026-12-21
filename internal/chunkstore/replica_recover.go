@@ -111,31 +111,6 @@ func (r *Replica) planRecovery(l *lead, pr *peering, e *PGEntry) {
 		r.st.Cover(l.pg.Pool, t.chunk, l.interval)
 	}
 	r.fullSources(l, pr, e)
-	l.formers = l.formers[:0]
-	for _, d := range r.peerDisksOf(e, r.peerDisks[:0]) {
-		if len(l.formers) < maxFormers && !r.plant.formerNoSource && !slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == d }) {
-			l.formers = append(l.formers, d)
-		}
-	}
-}
-
-// fullSources marks, for each chunk of the lead's todo, the members down for a full log that replied holding its kept
-// version clean.
-func (r *Replica) fullSources(l *lead, pr *peering, e *PGEntry) {
-	l.downReplied, l.fullGone, l.reading, l.silent, l.overdue = 0, 0, 0, 0, 0
-	for _, rp := range pr.replies {
-		s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == rp.disk })
-		if s < 0 || s >= maxMembers || e.Members[s].Mark != MarkDown {
-			continue
-		}
-		l.downReplied |= 1 << s
-		for i := range rp.chunks {
-			c := &rp.chunks[i]
-			if j, ok := slices.BinarySearchFunc(l.todo, c.Chunk, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) }); ok && fullSource(c, l.todo[j].kept) {
-				l.todo[j].full |= 1 << s
-			}
-		}
-	}
 }
 
 // degraded is how far the lead's PG is from whole: its members not up and those still lacking a
