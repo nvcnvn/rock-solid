@@ -222,8 +222,10 @@ type Node struct {
 	paused   bool
 	lossy    bool
 	unlisted bool
-	gen      uint64
-	pool     *Pool
+	// unlistedLoops are the loops no other node holds the address of, as Unlist makes the node.
+	unlistedLoops map[uint32]bool
+	gen           uint64
+	pool          *Pool
 	// received is the buffers messages brought this incarnation's pool, some freed since.
 	received []core.IOBuf
 	disks    []*Disk
@@ -756,6 +758,21 @@ func (n *Node) Paused() bool { return n.paused }
 // client's: a connection to it opens only from its side, and a send to it on none fails as a dial
 // with no address does.
 func (n *Node) Unlist() { n.unlisted = true }
+
+// UnlistLoop makes loop l of the node one whose address no other node holds, as Unlist does the
+// whole node: a client daemon sharing a node with a storage node's loops.
+func (n *Node) UnlistLoop(l uint32) {
+	if n.unlistedLoops == nil {
+		n.unlistedLoops = map[uint32]bool{}
+	}
+	n.unlistedLoops[l] = true
+}
+
+// unlisted reports whether no other node holds the address of loop id.
+func (s *Scheduler) unlisted(id core.NodeID) bool {
+	n := s.nodes[id.Node]
+	return n.unlisted || n.unlistedLoops[id.Loop]
+}
 
 // PoolAtLeast raises the pool each node takes at its next start to n bytes, if smaller; the pool
 // draws no randomness, so a run whose pool never ran out keeps its schedule.

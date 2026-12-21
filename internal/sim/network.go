@@ -117,8 +117,8 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
 	switch {
 	case c.broken:
 		s.lose(&it)
-	case !s.takes(a.Peer) || c.ends[0] == from && s.nodes[a.Peer.Node].unlisted || s.cut(n.id, a.Peer.Node) || s.chance(s.set.DropNum, s.set.DropDen):
-		if s.faults != nil && s.takes(a.Peer) && !(c.ends[0] == from && s.nodes[a.Peer.Node].unlisted) && !s.cut(n.id, a.Peer.Node) {
+	case !s.takes(a.Peer) || c.ends[0] == from && s.unlisted(a.Peer) || s.cut(n.id, a.Peer.Node) || s.chance(s.set.DropNum, s.set.DropDen):
+		if s.faults != nil && s.takes(a.Peer) && !(c.ends[0] == from && s.unlisted(a.Peer)) && !s.cut(n.id, a.Peer.Node) {
 			s.faults.Record(0, 0, int(a.Peer.Node), "node %d's %s to node %d is dropped", n.id, msgName(it.msgType), a.Peer.Node)
 		}
 		s.lose(&it)

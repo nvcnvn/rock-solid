@@ -2,7 +2,7 @@ package node
 
 import (
 	"fmt"
-
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -21,6 +21,11 @@ type wbResume struct {
 	pauses, paused, stale bool
 	// pauseStores stops storage node 5 or 6 instead, in any of the ways clocks stand still.
 	pauseStores bool
+	// noGreeting plants #35's cause back: the mount greets no voter's loop.
+	noGreeting bool
+	// idleUntil is when node 4's processes, idle from a storage node's stop on, call again: their
+	// open files then see no metadata call while a new owner asks to re-register them.
+	idleUntil core.Tick
 	// endPause, when set, stops node 4 for that long as the faults end, past its session lease.
 	endPause            core.Tick
 	lastBeat, staleFrom uint64
@@ -136,18 +141,22 @@ func (w *wbRun) pauseStore() {
 	}
 	id := w.ns[1+w.rng.Below(uint64(len(w.ns)-1))].id
 	stop := clock.Stop(1 + w.rng.Below(uint64(clock.HeldMigration)))
-	w.s.Pause(id, stop, core.Tick(w.rng.Below(uint64(2*meta.SessionLease))), w.rng.Below(2) == 0)
+	d := core.Tick(w.rng.Below(uint64(2 * meta.SessionLease)))
+	w.s.Pause(id, stop, d, w.rng.Below(2) == 0)
 	w.resumes++
+	if w.rng.Below(2) == 0 {
+		w.idleUntil = max(w.idleUntil, w.s.Time()+d+2*meta.SessionLease)
+	}
 }
 
 // A storage node's process stopped and continued, in each way its clocks may stand still, its device
 // loops resuming in seeded orders with mail in flight between them and the node's loop, answers
-// every chunk write of node 4's mount while min_live holds (#35).
+// every chunk write of node 4's mount while min_live holds, and no new owner of a group waits a
+// lease on the mount to re-register (#35).
 func TestAStoppedStorageProcessResumesEveryLoop(t *testing.T) {
 	resumes, ran := 0, 0
 	seeds.Run(t, 1, 3, func(seed uint64) {
-		w := newWbRun(t, seed)
-		w.pauses, w.pauseStores = true, true
+		w := newStoppedStoreRun(t, seed)
 		if _, err := w.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
@@ -156,5 +165,64 @@ func TestAStoppedStorageProcessResumesEveryLoop(t *testing.T) {
 	})
 	if (seeds.Default() || ran >= 10) && resumes == 0 {
 		t.Fatalf("none of %d seeds stopped a storage node", ran)
+	}
+}
+
+const invWbReregistered = "no new owner of a group asks to evict node 4's session for not re-registering within a lease"
+
+// newStoppedStoreRun is the write-back run stopping storage node 5 or 6, node 4's loop 0, its
+// mount's, unlisted as a client daemon's: an owner's ask reaches it only on a connection it opened.
+func newStoppedStoreRun(t *testing.T, seed uint64) *wbRun {
+	w := newWbRun(t, seed)
+	w.pauses, w.pauseStores = true, true
+	w.s.Node(w.sr.id).UnlistLoop(0)
+	w.inv.Register(invWbReregistered, w.unregistered)
+	return w
+}
+
+// unregistered fails on an eviction a group's owner asked of a session it waited on to re-register.
+func (w *wbRun) unregistered() error {
+	for _, sr := range w.ns {
+		for _, dm := range sr.dms {
+			if d := dm.dl.D; d != nil {
+				for _, a := range d.sv.EvictAsks() {
+					if a.Inode == 0 {
+						return fmt.Errorf("group %d's owner on node %d asked at %d to evict session %d", a.Group, sr.id, a.At, a.Session)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// ungreet drops the mount's greetings of voters, Reads under token 0, when noGreeting is planted.
+func (w *wbRun) ungreet(c *core.Context) {
+	if !w.noGreeting {
+		return
+	}
+	w.out.Actions = slices.DeleteFunc(w.out.Actions, func(a core.Action) bool {
+		_, kind, token, _ := meta.Peek(&a.Msg)
+		if a.Kind != core.ActNetSend || kind != meta.KindRead || token != 0 {
+			return false
+		}
+		if a.Msg.Buf != core.NoBuf {
+			c.Pool.Free(a.Msg.Buf)
+		}
+		return true
+	})
+}
+
+// With #35's cause planted back, a mount greeting no voter's loop, a stopped storage process fails
+// the run: a new owner's asks to re-register never reach the mount.
+func TestAPlantedMissingGreetingFailsTheStoppedStorageRun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
+	if n := 60; !seeds.Catch(t, &budget, 3, n, func(seed uint64) (bool, error) {
+		w := newStoppedStoreRun(t, seed)
+		w.noGreeting = true
+		_, err := w.run()
+		return breaks(err, invWbReregistered)
+	}) {
+		t.Fatal("a mount greeting no voter fails no seed of the stopped storage run")
 	}
 }

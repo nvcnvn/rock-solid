@@ -439,6 +439,7 @@ func (w *wbRun) drain() {
 // flush has the mount write its replies to the kernel and make its actions, noting its chunk writes.
 func (w *wbRun) flush(c *core.Context, acts []core.Action) []core.Action {
 	w.g.Flush(c, &w.out, func(uint32) *fsclient.Creds { return &fsclient.Creds{} }, func() {}, w.reply)
+	w.ungreet(c)
 	w.budget()
 	for i := range w.out.Actions {
 		w.sent(c, &w.out.Actions[i])
@@ -555,7 +556,7 @@ type wbProc struct {
 }
 
 func (pr *wbProc) Ready() bool {
-	return pr.w.started && (!pr.reader || pr.w.readingBack) && pr.w.errnoErr == nil && !pr.p.Busy() && pr.w.s.Node(pr.w.sr.id).Context().Now >= pr.wake
+	return pr.w.started && pr.w.s.Time() >= pr.w.idleUntil && (!pr.reader || pr.w.readingBack) && pr.w.errnoErr == nil && !pr.p.Busy() && pr.w.s.Node(pr.w.sr.id).Context().Now >= pr.wake
 }
 
 func (pr *wbProc) Next(ctx *core.Context, acts []core.Action) []core.Action {
