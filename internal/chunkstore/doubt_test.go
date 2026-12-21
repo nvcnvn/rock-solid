@@ -323,3 +323,12 @@ func TestAVersionInDoubtSurvivesItsSegmentHeaderLostBeforeACheckpoint(t *testing
 		t.Fatalf("segment %d, holding the mark, is free for a lane to write over before a checkpoint", seg)
 	}
 }
+
+// The last acknowledged record's header block rots instead of its chunk block, while the node is down:
+// recovery reads its first sector changed, so the record is lost, not a torn round, and peering
+// refills the write rather than roll the PG back.
+func TestABadHeaderOfAnAcknowledgedLastRecordLosesNoWrite(t *testing.T) {
+	if err := doubtRun(t, doubtCase{header: true}); err != nil {
+		t.Fatal(err)
+	}
+}
