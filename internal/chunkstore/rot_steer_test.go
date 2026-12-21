@@ -174,8 +174,7 @@ func (rr *rotRun) tail() {
 // good copy (gone), else the newest acknowledged version the run has not judged lost (lostAt). It holds off #312 for
 // a version the decision keeps that no reply of a peering since its interval held whole on a copy the run left good: a
 // whole copy a crash left in doubt beside rotted ones leaves ch unfound, and unfound it stays, as does one whose whole
-// copies all went bad. It holds off #323 for a version interval k keeps that only a disk no longer a member holds whole:
-// peering hears it, but recovery reads only members.
+// copies all went bad.
 func (rr *rotRun) claim(ch core.ChunkID, a, kept uint64, k uint32) uint64 {
 	if rr == nil {
 		return a
@@ -200,19 +199,6 @@ func (rr *rotRun) claim(ch core.ChunkID, a, kept uint64, k uint32) uint64 {
 				return g.node == rr.r.c.node(rp.disk) && g.chunk == ch && g.version == a
 			}))
 		}) {
-			return 0
-		}
-	}
-	if p, ok := rr.peers[k]; ok && a != 0 && kept >= a {
-		whole := func(rp peerReply) bool {
-			j := slices.IndexFunc(rp.chunks, func(c ChunkPeer) bool { return c.Chunk == ch })
-			return j >= 0 && rp.chunks[j].Whole >= a
-		}
-		member := func(rp peerReply) bool {
-			return slices.ContainsFunc(p.e.Members, func(m Member) bool { return m.Disk == rp.disk })
-		}
-		if !slices.ContainsFunc(p.replies, func(rp peerReply) bool { return member(rp) && whole(rp) }) &&
-			slices.ContainsFunc(p.replies, func(rp peerReply) bool { return !member(rp) && whole(rp) }) {
 			return 0
 		}
 	}
