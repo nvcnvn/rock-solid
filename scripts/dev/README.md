@@ -14,7 +14,7 @@ what it does and how to run it; run them from your own worktree, whose committed
 | `cancel.sh` | cancels a GitHub run by hand, logged |
 | `ci-supply.py`, `health.py`, `report.py` | runners free and jobs waiting now; the test pipeline over the last hours; open items, issues and tests |
 | `rs-ci.sh`, `rs-test.sh` (`*.yaml`) | the Mac's two Lima VMs; `../mac-runners.sh` offers the first one's GitHub runners to gates |
-| `loops.sh`, `preempt-loop.sh` (`preempt.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, cancel lesser runs while a gate waits, start the night sweep and run the watchdog |
+| `loops.sh`, `preempt-loop.sh` (`preempt.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, cancel lesser runs while a gate waits (never a daily suite's scheduled run), start the night sweep and run the watchdog |
 | `env.sh` | where state, hosts and the key are, for the others |
 | `install.py` | once per Mac: the old paths of these scripts run the main checkout's, and the LaunchAgents |
 | `selftest.sh` (`*-selftest.sh`) | the tools' own tests, stubbed; lint runs it when one of them changes |

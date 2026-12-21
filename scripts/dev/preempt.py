@@ -3,7 +3,9 @@
 One pass per call; dry-run (print decisions, cancel nothing) unless --act. Classes, highest first:
   0 gate, and posix/maelstrom/getting-started on a gate/ branch; 1 agents' try and try/ models (tryrun, deeprun, boxrun's
   spill); 2 nightly models/conform/sqlite/retriage and the rest of posix/maelstrom/getting-started; 3 sweep, sweep-night.
-  release, pages and anything else are never cancelled and never ask for room.
+  release, pages and anything else are never cancelled and never ask for room. Nor is the daily run of a suite whose health
+  figure counts each night (posix, sqlite, conform, maelstrom, getting-started on a schedule on main): it asks for room as a
+  nightly, and holds its slots against a gate, which waits for it. Nightly models is cancelled and rerun.
 Per runner pool (hosted, rs-mac, sys2, sys2-gate, night), jobs of class 0-2 queued over GRACE ask lower classes for room:
 the cheapest runs first (lowest class, then most slots freed per job-minute lost), only as many slots as are missing.
 Sweep goes anytime, and a try run whose running jobs are all on self-hosted runners; a try or nightly run otherwise only if each of its running jobs has more than 10 (try) or 30 (nightly) minutes
@@ -24,6 +26,7 @@ JOB_LEFT, NIGHTLY_LEFT, SUNK, NO_HIST_SUNK = 600, 1800, 900, 600
 WAITS_ON_RUN = {"models": 5, "sqlite": 2, "retriage": 3}  # max-parallel: queued past it waits on the run, not a runner
 HIST_AGE = 6 * 3600
 NAMES = {0: "gate", 1: "try", 2: "nightly", 3: "sweep"}
+DAILY = ("posix", "sqlite", "conform", "maelstrom", "getting-started")
 
 
 def ts(s):
@@ -43,7 +46,8 @@ def run_of(r):
     br, name = r["head_branch"], r.get("name") or ""
     if wf in ("try", "models") and br == "main" and len(name.split()) > 1:
         br = name.split()[1]
-    return {"id": r["id"], "wf": wf, "branch": br, "created": ts(r["created_at"]), "klass": klass(wf, br)}
+    return {"id": r["id"], "wf": wf, "branch": br, "created": ts(r["created_at"]), "klass": klass(wf, br),
+            "daily": wf in DAILY and br == "main" and r.get("event") == "schedule"}
 
 
 def klass(wf, br):
@@ -99,6 +103,8 @@ def decide(runs, jobs, cap, hist, state, now):
     running = Counter(j["pool"] for js in by_run.values() for j in js if j["status"] == "running")
 
     def protect(r):
+        if r.get("daily"):
+            return "a daily run, never cancelled"
         if r["klass"] == 3:
             return None
         ends = []
@@ -389,6 +395,14 @@ def selftest():
                                                            for i in range(8)] + \
             [J(4, f"deep (r{i})", "hosted", "running", now - 10) for i in range(5)]
     assert decide(runs2, jobs2, {"hosted": 6}, hist, {"runs": {}}, now) == ([], [], [])
+    # A scheduled daily suite on main is never room for a gate, however cheap; dispatched, or nightly models, it is.
+    raw = lambda i, wf, ev: run_of({"id": i, "path": f".github/workflows/{wf}.yml", "head_branch": "main", "name": wf, "created_at": None, "event": ev})
+    jobs3 = [J(1, "seeds (1)", "hosted", "queued", created=now - 600), J(8, "suite", "hosted", "running", now - 60)]
+    for wf, ev, cancelled in (("posix", "schedule", False), ("sqlite", "schedule", False), ("posix", "workflow_dispatch", True),
+                              ("models", "schedule", True)):
+        c, _, holds = decide([mk(1, "gate", "gate/a"), raw(8, wf, ev)], jobs3, {"hosted": 1}, {f"{wf}/suite": 9000}, {"runs": {}}, now)
+        assert [r["id"] for r, _, _ in c] == ([8] if cancelled else []), (wf, ev, c)
+        assert cancelled or "8 " + wf + " main (a daily run, never cancelled)" in holds[0], holds
     # The brake reads the headers of the answer it got, a refused one's too.
     head = "HTTP/2.0 {}\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: {}\r\n\r\n{}"
     assert left_of((0, head.format("200 OK", 3776, '{"runners": []}'), "")) == (3776, {"runners": []})
