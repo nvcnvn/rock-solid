@@ -310,10 +310,10 @@ type plants struct {
 	rebuildSkipsFreezes bool
 	replayDropsPunches  bool
 	punchKeepsHead      bool
-	// ackEarly answers a write or punch OK as it is submitted, before its records are durable;
+	// ackEarly answers a write or punch OK as it is submitted, before its records are durable; gatedUnnoted and memberUnnoted map a gated write, or a member's write replay holds, noting nothing for the replay floor (the replay-reuse bugs of 1e9540206 and 8ff7c70ce);
 	// freeNextSlot also hands the log the slot after each chunk slot it frees; freePastFloor frees what replay would map again.
-	ackEarly                    bool
-	freeNextSlot, freePastFloor bool
+	ackEarly, gatedUnnoted, memberUnnoted bool
+	freeNextSlot, freePastFloor           bool
 	// noGainGuard takes victims whose copies cost a segment or more; moveOverWrites applies the
 	// cleaner's copies as writes, wherever a map points; noSpaceWithVictim fails items waiting for
 	// room with NoSpace while the cleaner has a victim; freeLive frees a chunk victim's live count

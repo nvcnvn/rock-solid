@@ -343,8 +343,9 @@ func (h *harness) reopen(mode disklog.Mode) bool {
 }
 
 // [property] A workload crashed at its k-th disk action, for every k, with no unflushed block
-// landing, a seeded half of them, and all of them, recovers to a prefix of what was written that holds
-// every acknowledged record, live and at every snapshot, and the rebuilt index equals it.
+// landing, a seeded half of them, all of them, and all but each unflushed write, dropped or with its
+// first block torn, recovers to a prefix of what was written that holds every acknowledged record,
+// live and at every snapshot, and the rebuilt index equals it.
 func TestCrashAtEveryAction(t *testing.T) {
 	t.Parallel()
 	crashEveryAction(t, crashConfig(), nil, crashWorkload, true)
@@ -352,10 +353,10 @@ func TestCrashAtEveryAction(t *testing.T) {
 
 // crashEveryAction runs the crash property over workload on a disk cut as geo, or the default
 // disk when geo is nil, checking after every recovery that the log's chunk slots in use are
-// those the index refers to. On a disk with chunk slots, a crash also lands every write but
+// those the index refers to and that every block the index maps matches its record's checksum. On a disk with chunk slots, a crash also lands every write but
 // those of slots, so a record lands without its slot data. With checkpoints, the workload must
 // write a manifest.
-func crashEveryAction(t *testing.T, cfg Config, geo *disklog.Geometry, workload func(*harness), checkpoints bool) {
+func crashEveryAction(t testing.TB, cfg Config, geo *disklog.Geometry, workload func(*harness), checkpoints bool) {
 	start := func() *harness {
 		if geo == nil {
 			return newHarness(t, cfg)
@@ -365,6 +366,9 @@ func crashEveryAction(t *testing.T, cfg Config, geo *disklog.Geometry, workload 
 	recoverStore := func(h *harness, k int, mode disklog.Mode) {
 		h.recoverStore(mode)
 		if err := h.s.CheckSlots(); err != nil {
+			t.Fatalf("crash at action %d, recovery in mode %d: %v", k, mode, err)
+		}
+		if err := h.mapsOwnCRCs(); err != nil {
 			t.Fatalf("crash at action %d, recovery in mode %d: %v", k, mode, err)
 		}
 	}
@@ -378,46 +382,86 @@ func crashEveryAction(t *testing.T, cfg Config, geo *disklog.Geometry, workload 
 		t.Fatal(err)
 	}
 	cleaned := full.s.CleanStats().Freed > 0
-	landings := []string{"none", "half", "all"}
+	landings := []string{"none", "half", "all", "drop one", "tear one"}
 	if geo != nil {
 		landings = append(landings, "all but slots")
 	}
+	sectors := core.BlockSize / sim.SectorSize
 	for k := 0; k <= total; k++ {
+		writes := 0
 		for _, landing := range landings {
-			h := start()
-			h.oracle = sim.NewOracle[writtenRecord](0, newStoreModel())
-			h.crashAt = k
-			func() {
-				defer func() {
-					if r := recover(); r != nil && r != errCrash {
-						panic(r)
-					}
+			groups := 1
+			if landing == "tear one" && writes == 0 || landing == "drop one" && writes < 2 {
+				continue
+			}
+			for j := 0; j < groups; j++ {
+				h := start()
+				h.oracle = sim.NewOracle[writtenRecord](0, newStoreModel())
+				h.crashAt = k
+				func() {
+					defer func() {
+						if r := recover(); r != nil && r != errCrash {
+							panic(r)
+						}
+					}()
+					workload(h)
 				}()
-				workload(h)
-			}()
-			switch landing {
-			case "none":
-				h.disk.Crash(func(int, core.LBA) bool { return false })
-			case "half":
-				h.disk.CrashRandom(core.NewRand(uint64(k)))
-			case "all":
-				h.disk.Crash(func(int, core.LBA) bool { return true })
-			case "all but slots":
-				h.disk.Crash(func(_ int, lba core.LBA) bool {
-					return !slices.ContainsFunc(slices.Collect(maps.Keys(h.slotData)), func(s core.LBA) bool { return lba >= s && lba < s+core.BlocksPerChunk })
-				})
-			}
-			h.crashAt = -1
-			recoverStore(h, k, disklog.ModeOpen)
-			h.rebuild()
-			if err := h.s.CheckSlots(); err != nil {
-				t.Fatalf("crash at action %d, rebuild: %v", k, err)
-			}
-			if !cleaned {
-				recoverStore(h, k, disklog.ModeRebuild)
+				switch landing {
+				case "none":
+					last := core.LBA(0)
+					h.disk.Crash(func(i int, lba core.LBA) bool {
+						if i == 0 || lba != last+1 {
+							writes++
+						}
+						last = lba
+						return false
+					})
+				case "half":
+					h.disk.CrashRandom(core.NewRand(uint64(k)))
+				case "all":
+					h.disk.Crash(func(int, core.LBA) bool { return true })
+				case "drop one", "tear one":
+					groups = landedAllBut(h.disk, j, landing == "tear one", sectors)
+				case "all but slots":
+					h.disk.Crash(func(_ int, lba core.LBA) bool {
+						return !slices.ContainsFunc(slices.Collect(maps.Keys(h.slotData)), func(s core.LBA) bool { return lba >= s && lba < s+core.BlocksPerChunk })
+					})
+				}
+				h.crashAt = -1
+				recoverStore(h, k, disklog.ModeOpen)
+				h.rebuild()
+				if err := h.s.CheckSlots(); err != nil {
+					t.Fatalf("crash at action %d, rebuild: %v", k, err)
+				}
+				if !cleaned {
+					recoverStore(h, k, disklog.ModeRebuild)
+				}
 			}
 		}
 	}
+}
+
+// landedAllBut crashes d landing every unflushed write but the j-th, a write being a run of
+// unflushed blocks at consecutive addresses, or with tear landing that one's first block's first
+// half and nothing more of it, and returns how many writes there were.
+func landedAllBut(d *sim.Disk, j int, tear bool, sectors int) int {
+	writes, first, last := 0, false, core.LBA(0)
+	d.CrashSectors(func(i int, lba core.LBA, s int) bool {
+		if s == 0 {
+			if first = i == 0 || lba != last+1; first {
+				writes++
+			}
+			last = lba
+		}
+		switch {
+		case writes-1 != j:
+			return true
+		case tear && first:
+			return s < sectors/2
+		}
+		return false
+	})
+	return writes
 }
 
 // [property] A primary's own records survive a crash as a prefix of the order its store ordered
