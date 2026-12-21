@@ -11,6 +11,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
+const invWbNewBeat = "node 4's first heartbeat in a session after its first holds no grant"
+
 const invWbResumed = "node 4's mount is handed no time left of the session lease its clocks showed before a stop past that lease, until an answer to a heartbeat sent since renews it"
 
 // wbResume is the write-back run's stops of node 4: with pauses, a fault restores node 4 from a
@@ -27,10 +29,10 @@ type wbResume struct {
 	// open files then see no metadata call while a new owner asks to re-register them.
 	idleUntil core.Tick
 	// endPause, when set, stops node 4 for that long as the faults end, past its session lease.
-	endPause            core.Tick
-	lastBeat, staleFrom uint64
-	resumes             int
-	resumeErr           error
+	endPause              core.Tick
+	lastBeat, staleFrom   uint64
+	resumes               int
+	resumeErr, newBeatErr error
 }
 
 // pause stops node 4 past its session lease, its clocks frozen.
@@ -224,5 +226,17 @@ func TestAPlantedMissingGreetingFailsTheStoppedStorageRun(t *testing.T) {
 		return breaks(err, invWbReregistered)
 	}) {
 		t.Fatal("a mount greeting no voter fails no seed of the stopped storage run")
+	}
+}
+
+// firstBeat checks invWbNewBeat on w.beat, the first heartbeat of its session.
+func (w *wbRun) firstBeat() {
+	if w.beatSession == 0 || w.newBeatErr != nil {
+		return
+	}
+	for _, p := range w.beat.Pools {
+		if p.Held != 0 {
+			w.newBeatErr = fmt.Errorf("at %d node 4's first heartbeat in session %d, after session %d, holds a grant of %d blocks of pool %d", w.s.Time(), w.beat.Session, w.beatSession, p.Held, p.Pool)
+		}
 	}
 }

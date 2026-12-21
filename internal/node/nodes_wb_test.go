@@ -173,6 +173,7 @@ func newWbRun(t testing.TB, seed uint64) *wbRun {
 	w.inv.Record(invWbKernel, &w.kernErr)
 	w.inv.Record(invWbLacks, &w.lacksErr)
 	w.inv.Record(invWbHeld, &w.heldErr)
+	w.inv.Record(invWbNewBeat, &w.newBeatErr)
 	w.planted = w.lacks
 	return w
 }
@@ -316,6 +317,7 @@ func (w *wbRun) observe(ctx *core.Context, out *Output) {
 		if a := &out.Actions[i]; a.Kind == core.ActNetSend && a.Msg.Group() {
 			if _, kind, _, ok := meta.Peek(&a.Msg); ok && kind == meta.KindSessionBeat && meta.DecodeSessionBeat(ctx.Pool, &a.Msg, &w.beat) == nil {
 				if w.beat.Session != w.beatSession {
+					w.firstBeat()
 					w.beatSession, w.grant, w.poolBeats = w.beat.Session, 0, 0
 					clear(w.sentBeats)
 				}
@@ -879,7 +881,7 @@ func (c *wbCounts) short() []string {
 	for _, n := range []struct {
 		name string
 		n    int
-	}{{"flushes", c.flushes}, {"shrinks", c.shrinks}, {"spentThroughs", c.spentThroughs}, {"refills", c.refills}, {"early", c.early}, {"enospc", c.enospc}, {"lagged", c.lagged}, {"reading", c.reading}} {
+	}{{"flushes", c.flushes}, {"shrinks", c.shrinks}, {"spentThroughs", c.spentThroughs}, {"refills", c.refills}, {"early", c.early}, {"enospc", c.enospc}, {"lagged", c.lagged}, {"reading", c.reading}, {"newSessions", c.newSessions}} {
 		if n.n == 0 {
 			s = append(s, n.name)
 		}
@@ -893,14 +895,15 @@ func (c *wbCounts) short() []string {
 // primary's facts counting the chunk copies each member lacks; and the runs show grants shrinking
 // as the pool fills, budgets used up with writes sent through until the next answer, which gives
 // the budget back, early heartbeats, writes refused past write_limit, a member lacking two
-// chunk copies or more, and a primary with a recovery read out.
+// chunk copies or more, and a primary with a recovery read out. Node 4 stops past its session lease
+// as the faults end, so its mount takes a new session, whose first heartbeat holds no grant.
 func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 	var all wbCounts
 	wiped := 0
 	seeds.Run(t, wbFirstSeed, wbSeeds, func(seed uint64) {
 		w := newWbRun(t, seed)
 		w.drawStoreWipes(seed)
-		w.wipeOne = true
+		w.wipeOne, w.endPause = true, 2*meta.SessionLease
 		c, err := w.run()
 		if err == nil {
 			err = w.rejoined()

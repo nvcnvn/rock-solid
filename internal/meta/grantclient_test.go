@@ -42,6 +42,22 @@ func TestAGrantAnswerIsTakenOnlyFromANewerRequestAndAnIssuerNotOlder(t *testing.
 	}
 }
 
+// A daemon's first heartbeat in a session newer than its grant's holds no grant and drops it, as
+// when an owner refuses a write as fenced before the leader's fence answer, which ends every grant,
+// arrives: the write-back run's new sessions all come after that answer.
+func TestANewSessionsFirstHeartbeatHoldsNoGrant(t *testing.T) {
+	var g GrantClient
+	g.Buffer(1, 0, 0)
+	b := SessionBeat{Session: 1, Request: 1}
+	g.Beat(&b)
+	g.Answer(&SessionAnswer{Request: 1, Status: SessionRenewed, Grants: []PoolGrant{{Pool: 1, Grant: 100}}})
+	b = SessionBeat{Session: 2, Request: 2}
+	g.Beat(&b)
+	if grant, _, _ := g.Granted(1); b.Pools[0].Held != 0 || grant != 0 {
+		t.Errorf("session 2's first heartbeat holds %d, the daemon %d, of session 1's grant of 100", b.Pools[0].Held, grant)
+	}
+}
+
 // A daemon buffers within its grant and (1 + k) grants of flushes since the send of the answered
 // heartbeat, sends its heartbeat early at half that, buffers nothing new under a grant below what
 // it holds until it drains below it, and asks for what it holds and its last second of writes.
