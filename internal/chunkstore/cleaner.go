@@ -350,7 +350,7 @@ func (s *Store) judge(seg uint32, room uint64) (why string, cost uint64, score f
 		return whyNotCleanable, 0, 0
 	case s.isVictim(seg):
 		return whyVictim, 0, 0
-	case s.replayRemaps(seg):
+	case s.replayRemaps(seg) && !s.plant.freePastFloor:
 		return whyFloor, 0, 0
 	case s.log.HoldsManifestPiece(seg):
 		return whyManifest, 0, 0
