@@ -364,17 +364,32 @@ func (r *Recovery) noteMark(seg uint32, h *RecordHeader) {
 	r.marked = appendDoubt(r.marked, h.Entries)
 }
 
+// headerlessMark is a header dropped under no header of its segment, marked or about to be: its LSN, its segment
+// and the LSN it names durable.
+type headerlessMark struct {
+	lsn     uint64
+	segment uint32
+	durable uint64
+}
+
 // heldMarks keeps the segments holding a mark past the manifest's replay floor, or a hole replay
 // passed as a lost record, from the cleaner until a checkpoint taken after this restart: a replay
 // before then must find the mark or the hole again. A slot segment a round in flight opened again,
 // which recovery frees, it lists as used and empty instead, so that no lane or slot takes it before then.
 // It keeps too the newest LSN a mark names durable that neither the manifest nor a record the log keeps names.
+// A headerless mark is held so only while it alone vouches for a record kept with a rotted chunk block.
 func (r *Recovery) heldMarks(l *Log) markState {
 	var held markState
-	if r.markDurable > max(r.manifestPos.LSN, r.keptDurable) {
+	floor := max(r.manifestPos.LSN, r.keptDurable)
+	if r.markDurable > floor {
 		held.durable = r.markDurable
 	}
 	segs := slices.Clone(r.markSegs)
+	for _, m := range r.headerless {
+		if r.keptRot > floor && m.durable >= r.keptRot {
+			held.durable, segs = max(held.durable, m.durable), append(segs, m.segment)
+		}
+	}
 	for _, h := range r.holes {
 		if h.used {
 			segs = append(segs, h.seg)
@@ -466,8 +481,8 @@ func (r *Recovery) dropSlotHeads() {
 	})
 }
 
-// startScan reads in full, once replay has delivered every record, the segments whose first
-// block did not decode or whose block 1 holds a round in flight, except those replay found to be
+// startScan reads in full, once replay has delivered every record, the rest of the segments whose
+// first block did not decode or whose block 1 holds a round in flight, except those replay found to be
 // slot segments, whose first block is chunk data: a slot segment opened since the manifest would
 // otherwise be read whole at every start. A slot segment whose block 1 holds a record of this log
 // at NextSeq or more is read all the same: a round opened it again for records once its slots
@@ -479,6 +494,43 @@ func (r *Recovery) startScan(ctx *core.Context, out *Output) {
 	r.passHeads()
 	r.phase, r.qPos = recQuarantine, 0
 	r.pumpQuarantine(ctx, out)
+}
+
+// pumpQuarantine only collects what the segments read in full hold; whether a damaged one
+// is free or quarantined depends on where replay finds the durable log ends. The segments a round
+// in flight opened again, r.scan[:r.early], it reads before replay judges a held record, since a
+// header there may name that record durable.
+func (r *Recovery) pumpQuarantine(ctx *core.Context, out *Output) {
+	pre, end := r.qi < r.early, len(r.scan)
+	if pre {
+		end = r.early
+	}
+	for r.qi < end {
+		s := r.scan[r.qi]
+		if r.qPos == 0 {
+			r.qPos = r.firstScanned(s)
+		}
+		for r.qPos < r.sb.SegmentBlocks {
+			b, h, st := r.seek(ctx, 0, s, r.qPos, 0, true, r.scratch, out)
+			r.qPos = b
+			if st == seekPending {
+				return
+			}
+			if st == seekEnd {
+				break
+			}
+			r.noteScanned(s, b, &h)
+			r.qPos = b + uint32(h.Layout.Blocks())
+		}
+		r.qi++
+		r.qPos = 0
+	}
+	if pre {
+		r.phase = recReplay
+		r.pumpReplay(ctx, out)
+		return
+	}
+	r.endReplay(ctx, out)
 }
 
 // SlotHeads is the slot segments whose blocks 0 and 1 both failed their reads. Recovery cannot tell
@@ -591,16 +643,37 @@ func (r *Recovery) leaveSlots(d *DecodedRecord) {
 	}
 }
 
+// reopenedFirst moves to the front of the scan, in order, the segments a round in flight opened
+// again, which it reads in full whatever replay finds, and counts them.
+func (r *Recovery) reopenedFirst() int {
+	n := 0
+	for i, s := range r.scan {
+		if r.reopened(s) {
+			copy(r.scan[n+1:i+1], r.scan[n:i])
+			r.scan[n] = s
+			n++
+		}
+	}
+	return n
+}
+
+// reopened reports a segment whose block 1 holds a record of this log at NextSeq or more: a round
+// opened it again.
+func (r *Recovery) reopened(s uint32) bool {
+	info := &r.segs[s]
+	return info.first.ok && info.first.seq >= r.nextSeq
+}
+
 // slotSegment reports a segment the scan need not read in full, as its first block is chunk data:
 // one replay found a slot segment, or an unlisted one a record dropped past the end of the log
 // writes a slot of, which endReplay frees. Either is read all the same when its block 1 holds a
 // record of this log at NextSeq or more: a round opened it again for records once its slots were
 // freed, and if its header is damaged, durable records may follow.
 func (r *Recovery) slotSegment(s uint32) bool {
-	info := &r.segs[s]
-	if info.first.ok && info.first.seq >= r.nextSeq {
+	if r.reopened(s) {
 		return false
 	}
+	info := &r.segs[s]
 	return info.state == segSlot || !info.listed && info.state == segSuspect && slices.Contains(r.slotsLeft, s)
 }
 

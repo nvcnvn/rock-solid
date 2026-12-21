@@ -185,6 +185,7 @@ type Recovery struct {
 	follow []followSeg
 	fi     int
 	scan   []uint32
+	early  int
 	qi     int
 	qPos   uint32
 
@@ -215,10 +216,11 @@ type Recovery struct {
 	maxDurable  uint64
 	markDurable uint64
 	keptDurable uint64
+	keptRot     uint64
 	maxSeq      uint64
 	found       []foundHeader
 	halves      []foundHeader
-	headerless  []uint64
+	headerless  []headerlessMark
 	baseLSN     uint64
 	replayFrom  uint64
 	replayBytes uint64
@@ -305,9 +307,6 @@ func (r *Recovery) DurableLSN() uint64 { return r.durable }
 
 // ReplayedBytes is the size of the records replay delivered.
 func (r *Recovery) ReplayedBytes() uint64 { return r.replayed }
-
-// Quarantined is the segments the manifest's table quarantines, or whose damaged header covers records before the replay point; group commit does not open them.
-func (r *Recovery) Quarantined() []uint32 { return r.quarantined }
 
 func (r *Recovery) issue(kind ioKind, slot int, a core.Action, out *Output) {
 	a.IO = r.nextIO
@@ -555,32 +554,6 @@ func (r *Recovery) startQuarantine(ctx *core.Context, out *Output) {
 	}
 }
 
-// pumpQuarantine only collects what the segments read in full hold; whether a damaged one
-// is free or quarantined depends on where replay finds the durable log ends.
-func (r *Recovery) pumpQuarantine(ctx *core.Context, out *Output) {
-	for r.qi < len(r.scan) {
-		s := r.scan[r.qi]
-		if r.qPos == 0 {
-			r.qPos = r.firstScanned(s)
-		}
-		for r.qPos < r.sb.SegmentBlocks {
-			b, h, st := r.seek(ctx, 0, s, r.qPos, 0, true, r.scratch, out)
-			r.qPos = b
-			if st == seekPending {
-				return
-			}
-			if st == seekEnd {
-				break
-			}
-			r.noteScanned(s, b, &h)
-			r.qPos = b + uint32(h.Layout.Blocks())
-		}
-		r.qi++
-		r.qPos = 0
-	}
-	r.endReplay(ctx, out)
-}
-
 type readState uint8
 
 const (
@@ -784,6 +757,7 @@ func (r *Recovery) Replay(ctx *core.Context, out *Output) error {
 		r.fail(ctx, err, out)
 		return nil
 	}
+	r.early = r.reopenedFirst()
 	r.lanes = make([]laneScan, lanes)
 	for i := range r.lanes {
 		r.lanes[i] = laneScan{segs: r.replaySegments(i), pos: 1}
@@ -846,7 +820,8 @@ func (r *Recovery) scanLane(s int) int {
 // once a manifest names them. A record with slot writes within the last commit_depth LSNs found
 // so far may be a round in flight whose slot write did not land, so replay holds it, and the
 // records after it, until a header far enough past it is found, and checks its slot data as
-// data in the log is checked once every lane has ended without one.
+// data in the log is checked once every lane, and every segment a round in flight opened again
+// (pumpQuarantine), has ended without one.
 func (r *Recovery) pumpReplay(ctx *core.Context, out *Output) {
 	for r.phase == recReplay {
 		for i := range r.lanes {
@@ -865,6 +840,11 @@ func (r *Recovery) pumpReplay(ctx *core.Context, out *Output) {
 			if st.hasHead && (x == nil || st.head.Record.LSN < x.head.Record.LSN) {
 				x, merge = st, i > laneMeta
 			}
+		}
+		if x == nil && r.qi < r.early {
+			r.phase = recQuarantine
+			r.pumpQuarantine(ctx, out)
+			return
 		}
 		if len(r.held) > 0 {
 			h := &r.held[0]

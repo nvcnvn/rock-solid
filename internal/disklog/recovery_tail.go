@@ -75,7 +75,12 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 }
 
 // keep notes the newest durable LSN a record the log keeps names.
-func (r *Recovery) keep(d *DecodedRecord) { r.keptDurable = max(r.keptDurable, d.Record.Durable) }
+func (r *Recovery) keep(d *DecodedRecord) {
+	r.keptDurable = max(r.keptDurable, d.Record.Durable)
+	if d.rot {
+		r.keptRot = max(r.keptRot, d.Record.LSN)
+	}
+}
 
 // hole is a place in segment seg a lane's scan read no record at, an unreadable block or a header
 // that failed to decode, which may hide a lost record: one of LSN lo to hi, between the lane's
@@ -241,6 +246,9 @@ func wasHeader(b []byte, logID uint64, index uint32) bool {
 		(string(b[:len(segmentMagic)]) == segmentMagic || isZero(b[segmentHeaderSize:core.BlockSize]))
 }
 
+// Quarantined is the segments the manifest's table quarantines, or whose damaged header covers records before the replay point; group commit does not open them.
+func (r *Recovery) Quarantined() []uint32 { return r.quarantined }
+
 // Erased is the number of record headers past the durable end that recovery erased.
 func (r *Recovery) Erased() int { return len(r.erase) }
 
@@ -249,7 +257,10 @@ func (r *Recovery) Erased() int { return len(r.erase) }
 // landed, whose round may have been acknowledged. Recovery marks such a record in place of erasing it,
 // so one after a recovery cut short still names it, until the log has gone on past its LSN.
 func (r *Recovery) Headerless() (lsn uint64) {
-	dropped := slices.Clone(r.headerless)
+	var dropped []uint64
+	for _, m := range r.headerless {
+		dropped = append(dropped, m.lsn)
+	}
 	for _, f := range r.erase {
 		if f.headerless {
 			dropped = append(dropped, f.lsn)
@@ -357,9 +368,12 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 				panic(fmt.Sprintf("disklog: erasing a record at block %d of slot segment %d, whose slots are in use", f.block, f.segment))
 			}
 			r.erase = append(r.erase, f)
-			if f.mark != nil && !f.headerless {
+			switch {
+			case f.mark != nil && !f.headerless:
 				r.markSegs = append(r.markSegs, f.segment)
 				r.markDurable = max(r.markDurable, binary.LittleEndian.Uint64(f.mark[recDurable:]))
+			case f.mark != nil:
+				r.headerless = append(r.headerless, headerlessMark{lsn: f.lsn, segment: f.segment, durable: binary.LittleEndian.Uint64(f.mark[recDurable:])})
 			}
 		}
 	}

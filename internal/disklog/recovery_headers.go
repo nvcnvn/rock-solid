@@ -99,7 +99,7 @@ func (r *Recovery) checkFirst(s uint32, img []byte) {
 // dropped there under no header, which is no record any more.
 func (r *Recovery) noteFirst(s uint32, h RecordHeader) {
 	if h.headerless {
-		r.headerless = append(r.headerless, h.Record.LSN)
+		r.noteHeaderless(s, h.Record)
 		return
 	}
 	info := &r.segs[s]
@@ -112,13 +112,20 @@ func (r *Recovery) noteFirst(s uint32, h RecordHeader) {
 func (r *Recovery) noteScanned(s, b uint32, h *RecordHeader) {
 	switch {
 	case h.headerless:
-		r.headerless = append(r.headerless, h.Record.LSN)
+		r.noteHeaderless(s, h.Record)
 	case h.Doubt && h.Record.LSN > r.replayFrom:
 		r.noteMark(s, h)
 	case h.Doubt:
 	case !(b == 1 && slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.segment == s && f.block == 1 })):
 		r.noteFound(s, b, foundRecord(h, h.Record.LSN >= r.expected))
 	}
+}
+
+// noteHeaderless notes a mark in segment s of a header a recovery dropped under no header of its segment. The header
+// landed, so the LSN it names durable was: the mark keeps vouching for it, as for a record whose chunk block rotted.
+func (r *Recovery) noteHeaderless(s uint32, rec Record) {
+	r.headerless = append(r.headerless, headerlessMark{lsn: rec.LSN, segment: s, durable: rec.Durable})
+	r.maxDurable = max(r.maxDurable, rec.Durable)
 }
 
 // foundRecord is what recovery keeps of header h, with its mark when h may have to be dropped under no

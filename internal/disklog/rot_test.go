@@ -46,6 +46,36 @@ func TestReplayKeepsADurableRecordWhoseChunkBlockRotted(t *testing.T) {
 	}
 }
 
+// Regression (issue #341): record 21 ends segment 1 and its chunk block rots; the round in flight
+// that opens segment 2 lands record 22, which names 21 durable, and not its segment header. Only the
+// scan of segments read in full finds 22, after the lanes end: 21 replays with its block left to the
+// read that repairs it, and 22 is erased as a round in flight.
+func TestReplayKeepsARecordWhoseRotOnlyAHeaderlessRoundVouchesFor(t *testing.T) {
+	for _, effect := range []sim.FaultEffect{sim.FailIO, sim.DamageRead} {
+		t.Run(fmt.Sprint(effect), func(t *testing.T) {
+			h := formatted(t, gib, testConfig(0))
+			h.twoBlockWrites(21)
+			h.submit(disklog.Hot, h.chunkWrite(21, 0, 2, 22))
+			h.wantTrace("write 128+4 io146", "fsync io147")
+			h.step(0)
+			h.disk.StickyBad(126, 126, effect)
+			h.crashLanding(129, 130, 131)
+			place := disklog.Place{LogID: h.logID, Seq: h.segmentSeq(1) + 1, Offset: 1}
+			if hdr, err := disklog.DecodeHeader(h.read(129, 63), place, 63, nil); err != nil || hdr.Record.LSN != 22 || hdr.Record.Durable != 21 {
+				t.Fatalf("header at 129: %+v %v", hdr.Record, err)
+			}
+			res := h.recover(disklog.ModeOpen)
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			h.wantLSNs(res, lsnRange(1, 21))
+			if res.erased != 1 || h.disk.StickyBadLeft(126, 126) != 1 {
+				t.Fatalf("%d headers erased, bad block left %d", res.erased, h.disk.StickyBadLeft(126, 126))
+			}
+		})
+	}
+}
+
 // The last record is named durable by no header, so it may be a round in flight whose data
 // never landed: a data block of it that fails its checksum ends the log before it, as a torn
 // write does, and the block is left as it is.
