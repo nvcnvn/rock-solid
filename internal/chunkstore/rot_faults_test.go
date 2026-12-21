@@ -276,8 +276,10 @@ func (rr *rotRun) belies(n int, ch core.ChunkID, b uint16) func(o int) bool {
 	c, ran, up := rr.r.c, slices.Clone(rr.r.c.reps), rr.serving()
 	at := make([]core.LBA, len(ran))
 	for o, rep := range ran {
-		e, _ := rep.Store().Index().Lookup(testPool, ch, b)
-		at[o] = e.BlockLBA(b)
+		if ix := rep.Store().Index(); ix != nil {
+			e, _ := ix.Lookup(testPool, ch, b)
+			at[o] = e.BlockLBA(b)
+		}
 	}
 	var asked []uint32
 	if _, e := c.reps[n].table.entry(pg0); e != nil {
