@@ -51,7 +51,9 @@ type rcluster struct {
 	// sentVer is the newest version of each chunk a primary sent each member on its current connection, boots counting each node's starts and lost the connections each lost; orderErr is the first send out of order.
 	sentVer map[sendKey]uint64
 	boots   []int
-	lost    map[[2]core.NodeID]int
+	// merges counts the merge steps the stores installed, merged the disk that installed the latest.
+	merges, merged int
+	lost           map[[2]core.NodeID]int
 	// conforming is set once the run records a conformance trace, noted once its first table was recorded.
 	conforming, noted bool
 	// declared is the disks declared lost, which no longer count as able to serve.
@@ -387,11 +389,24 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 // disklog.RecoveryBytes, 6.5 MiB at the default settings, and what peers send takes more beside it.
 const storePoolBytes = 16 << 20
 
-// work runs each cleaner job disk d's store has due and hands it back, as the daemon's workers do
-// off its loop. Merge steps stay unrun: an index merged here outgrows the sim's pool at recovery.
+// work runs each merge step and cleaner job disk d's store has due, merges first as node.Device.Due
+// hands them out, and hands it back, as the daemon's workers do off its loop.
 func (c *rcluster) work(ctx *core.Context, d int, out *ReplicaOutput) {
-	st := c.reps[d].Store()
-	for j := st.CleanDue(); j != nil; j = st.CleanDue() {
+	for {
+		st := c.reps[d].Store()
+		// Off once admission refused for want of room until #333: merges then eat the room the cleaner frees.
+		if m := st.MergeDue(); m != nil && st.cl.refused != RefusedRoom {
+			m.Run()
+			if c.reps[d].InstallMerge(ctx, m, out) == nil {
+				c.merges++
+				c.merged = d
+			}
+			continue
+		}
+		j := st.CleanDue()
+		if j == nil {
+			return
+		}
 		j.Run(ctx.Pool)
 		c.reps[d].InstallClean(ctx, j, out)
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // diskBlock is block b of chunk ch as disk d's index maps it, read off its disk; zeros if unmapped.
@@ -175,5 +176,43 @@ func TestARottenBaseIsFetchedFromAnotherMember(t *testing.T) {
 	c.settle()
 	if rp := c.reply(w); rp.Status != StatusRefused {
 		t.Fatalf("with every copy rotten the write answered %+v", rp)
+	}
+}
+
+// The replica cluster runs its stores' merge steps as the daemon's workers do: whole-block writes,
+// a checkpoint every 64 blocks of log, merge an index, and the disk that merged it, restarted on it,
+// maps, once the PG peers again, every block with the bytes last written to it.
+func TestTheReplicaClusterMergesItsStoresIndexes(t *testing.T) {
+	t.Parallel()
+	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), func(cfg *Config) { cfg.Log.MaxReplayBytes = 64 * core.BlockSize })
+	type block struct {
+		ch core.ChunkID
+		b  uint16
+	}
+	want := map[block]byte{}
+	var written []block
+	for i := uint32(0); c.merges == 0; i++ {
+		if i == 2_000 {
+			t.Fatalf("%d whole-block writes merged no index", i)
+		}
+		k := block{chunkIn(pg0, 4, i%64), uint16(i / 64 % core.BlocksPerChunk)}
+		c.writeWhole(pg0, k.ch, k.b, 1, byte(i))
+		if _, ok := want[k]; !ok {
+			written = append(written, k)
+		}
+		want[k] = byte(i)
+	}
+	m := c.merged
+	c.s.CrashRandom(uint32(m))
+	c.s.Restart(uint32(m))
+	c.settle()
+	c.nextInterval()
+	if !c.reps[m].Store().Serving() {
+		t.Fatalf("disk %d does not serve after its restart: %v", c.ids[m], c.reps[m].Store().Err())
+	}
+	for _, k := range written {
+		if !bytes.Equal(c.diskBlock(m, k.ch, k.b), bytes.Repeat([]byte{want[k]}, core.BlockSize)) {
+			t.Fatalf("disk %d maps %v block %d otherwise than written after restarting on its merged index", c.ids[m], k.ch, k.b)
+		}
 	}
 }
