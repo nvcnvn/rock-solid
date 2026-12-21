@@ -607,6 +607,9 @@ func (r *Recovery) slotSegment(s uint32) bool {
 // Replaying reports whether recovery loaded the manifest's index and replays the records after it.
 func (r *Recovery) Replaying() bool { return r.phase >= recReplay && r.phase <= recDone }
 
+// seek finds the next record header from block pos of segment seg. A lane's search (not anySeq) also stops at a
+// header that fails to decode, or whose place rotted (placeRot), as each may hide a lost record of its own; the
+// quarantine scan erases one past the end of the log.
 func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, anySeq bool, ents []Entry, out *Output) (uint32, RecordHeader, seekState) {
 	for pos < r.sb.SegmentBlocks {
 		img, ok := r.need(ctx, w, seg, pos, 1, out)
@@ -617,6 +620,9 @@ func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, a
 		for b := pos; b < end; b++ {
 			blk := img[(b-pos)*core.BlockSize:]
 			p, ok := r.candidate(blk, b, seq, anySeq)
+			if !ok && !anySeq && (slices.Contains(r.unread, r.sb.LBA(seg, b)) || r.placeRot(blk, Place{LogID: r.sb.LogID, Seq: seq, Offset: b}, r.sb.SegmentBlocks-b) != 0) {
+				return b, RecordHeader{}, seekBad
+			}
 			if !ok {
 				continue
 			}
@@ -628,9 +634,23 @@ func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, a
 			if err == nil {
 				return b, h, seekFound
 			}
+			if !anySeq {
+				return b, RecordHeader{}, seekBad
+			}
 			r.halves = append(r.halves, foundHeader{segment: seg, block: b})
 		}
 		pos = end
 	}
 	return pos, RecordHeader{}, seekEnd
 }
+
+type seekState uint8
+
+const (
+	seekPending seekState = iota
+	seekFound
+	seekEnd
+	// seekBad is a lane's search stopping at a record header that fails to decode, which the lane judges as it
+	// judges one where a record ends: a hole that may hide a lost record.
+	seekBad
+)

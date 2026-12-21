@@ -151,14 +151,6 @@ type pendingIO struct {
 	lba  core.LBA
 }
 
-type seekState uint8
-
-const (
-	seekPending seekState = iota
-	seekFound
-	seekEnd
-)
-
 // Recovery reads a disk's log back after a restart, finds where the durable log ends, and hands over to a Log that appends after it.
 type Recovery struct {
 	cfg        Config
