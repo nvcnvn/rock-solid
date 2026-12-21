@@ -58,7 +58,7 @@ type faultRun struct {
 	ended  bool
 	// sent is each update a primary sent, by its node and the update's ID; flips the bits rotted on each node's disk; to the node each request went to, and lost the requests a crash of that node left unanswered.
 	sent  map[[2]uint64]Update
-	flips map[flipAt][]flip
+	flips map[flipAt]rot
 	to    map[core.RequestID]int
 	lost  map[core.RequestID]bool
 	errs  map[string]error
@@ -115,29 +115,6 @@ func (s *slotsSeen) see(st *Store) {
 // sound reports whether a disk fault may be injected: none is pending and no disk is gone.
 func (f *faultRun) sound() bool {
 	return f.failing == [3]bool{} && f.gone == [3]bool{}
-}
-
-// rotted reports whether bits rotted on node n's disk.
-func (f *faultRun) rotted(n int) bool {
-	for k := range f.flips {
-		if k.node == n {
-			return true
-		}
-	}
-	return false
-}
-
-type flipAt struct {
-	node int
-	lba  core.LBA
-}
-
-type flip struct {
-	off  int
-	mask byte
-	// header is the record header of the extent the block was mapped by when it rotted: a later
-	// write to the block's address, such as a whole chunk to its slot reused, overwrites the rot.
-	header core.LBA
 }
 
 type faultClient struct {
@@ -332,16 +309,7 @@ func (f *faultRun) keptRefused(id core.RequestID) (uint64, bool) {
 
 // want is each chunk's bytes as the writes and punches a primary answered OK, and those it refused or a lost primary never answered that peering kept, give them, applied in version order.
 func (f *faultRun) want() [2][]byte {
-	all := slices.Clone(f.ok)
-	for id := range f.c.nextID + 1 {
-		if _, ok := f.ops[id]; !ok || f.replied[id] > 0 && !slices.Contains(f.refused, id) {
-			continue
-		}
-		if v, ok := f.keptRefused(id); ok {
-			all = append(all, answered{version: v, id: id})
-		}
-	}
-	slices.SortFunc(all, func(a, b answered) int { return cmpU64(a.version, b.version) })
+	all := f.answers()
 	var want [2][]byte
 	for i, ch := range f.chunks {
 		want[i] = make([]byte, 2*faultSpan)
@@ -360,6 +328,21 @@ func (f *faultRun) want() [2][]byte {
 	return want
 }
 
+// answers is the writes and punches the primaries answered OK and those peering kept, in version order.
+func (f *faultRun) answers() []answered {
+	all := slices.Clone(f.ok)
+	for id := range f.c.nextID + 1 {
+		if _, ok := f.ops[id]; !ok || f.replied[id] > 0 && !slices.Contains(f.refused, id) {
+			continue
+		}
+		if v, ok := f.keptRefused(id); ok {
+			all = append(all, answered{version: v, id: id})
+		}
+	}
+	slices.SortFunc(all, func(a, b answered) int { return cmpU64(a.version, b.version) })
+	return all
+}
+
 // maps checks that node n's index maps chunk k's blocks as want gives them.
 func (f *faultRun) maps(n, k int, want []byte) error {
 	ch := f.chunks[k]
@@ -369,7 +352,15 @@ func (f *faultRun) maps(n, k int, want []byte) error {
 			for got[i] == want[int(b)*core.BlockSize+i] {
 				i++
 			}
-			return fmt.Errorf("disk %d maps byte %d of block %d of %v as %#x, the writes the primaries answered give %#x", f.c.ids[n], i, b, ch, got[i], want[int(b)*core.BlockSize+i])
+			off := int(b)*core.BlockSize + i
+			var gave uint64
+			for _, a := range f.answers() {
+				if op := f.ops[a.id]; op.c == ch && op.off <= uint32(off) && uint32(off) < op.off+op.n {
+					gave = a.version
+				}
+			}
+			e, _ := f.c.reps[n].Store().Index().Lookup(testPool, ch, b)
+			return factsf(f.c.facts(ch, f.c.versions(ch, min(gave, e.Version), max(gave, e.Version)), f.c.ids[n]), "disk %d maps byte %d of block %d of %v as %#x at %#x, the writes the primaries answered give %#x at %#x", f.c.ids[n], i, b, ch, got[i], e.Version, want[off], gave)
 		}
 	}
 	return nil
@@ -409,24 +400,8 @@ func (f *faultRun) sameImage(n int, ch core.ChunkID, v uint64) {
 	if want, ok := f.images[key]; !ok {
 		f.images[key] = img
 	} else if !bytes.Equal(img, want) {
-		f.fail(invOneVersion, fmt.Errorf("disk %d holds %v at %#x unlike another disk%s", f.c.ids[n], ch, v, f.c.slotChecks()))
+		f.fail(invOneVersion, factsf(f.c.facts(ch, []uint64{v}, f.c.ids...), "disk %d holds %v at %#x unlike another disk%s", f.c.ids[n], ch, v, f.c.slotChecks()))
 	}
-}
-
-// block is block b of ch as node n maps it, the bits rotted on its disk under the record that maps it put back.
-func (f *faultRun) block(n int, ch core.ChunkID, b uint16) []byte {
-	e, ok := f.c.reps[n].Store().Index().Lookup(testPool, ch, b)
-	if !ok || e.LBA == 0 {
-		return make([]byte, core.BlockSize)
-	}
-	lba := e.BlockLBA(b)
-	got := f.c.s.Node(uint32(n)).Disk(0).Read(lba, 1)
-	for _, fl := range f.flips[flipAt{n, lba}] {
-		if fl.header == e.Header {
-			got[fl.off] ^= fl.mask
-		}
-	}
-	return got
 }
 
 // publish hands every running replica t, marking no PG active; a new interval of PG 0 waits for its primary to peer.
@@ -566,10 +541,7 @@ func (f *faultRun) inject() {
 			return
 		}
 		if e, ok := c.reps[p].Store().Index().Lookup(testPool, ch, b); ok && e.LBA != 0 {
-			fl := flip{off: int(f.rng.Below(core.BlockSize)), mask: 1 << f.rng.Below(8), header: e.Header}
-			c.s.Node(uint32(p)).Disk(0).FlipBit(e.BlockLBA(b), fl.off, fl.mask)
-			k := flipAt{p, e.BlockLBA(b)}
-			f.flips[k] = append(f.flips[k], fl)
+			f.flip(p, e.BlockLBA(b))
 			if f.rng.Chance(1, 2) {
 				f.cut(p, others[0], 30_000)
 			}
@@ -820,7 +792,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 	}
 	c := newRClusterOnDisks(t, tbl, s, faultConfig(disks), geos...)
 	f := &faultRun{a: a, t: t, c: c, rng: core.NewRand(seed ^ 0xfa17), chunks: [2]core.ChunkID{chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)},
-		ops: map[core.RequestID]faultOp{}, replied: map[core.RequestID]int{}, sent: map[[2]uint64]Update{}, flips: map[flipAt][]flip{},
+		ops: map[core.RequestID]faultOp{}, replied: map[core.RequestID]int{}, sent: map[[2]uint64]Update{}, flips: map[flipAt]rot{},
 		errs: map[string]error{}, version: map[core.RequestID]uint64{}, kept: map[uint32][]keptChunk{}, to: map[core.RequestID]int{},
 		lost: map[core.RequestID]bool{}, heals: map[[2]uint32]core.Tick{}, images: map[[2]uint64][]byte{}, slots: seen, wholeEvery: 8}
 	if real {

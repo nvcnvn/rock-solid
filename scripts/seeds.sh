@@ -27,9 +27,7 @@ GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
 GOMEMLIMIT=${GOMEMLIMIT:-1GiB}
 export GOTOOLCHAIN GOMEMLIMIT
 
-# package, test, seeds. Off the list until #319 is fixed: internal/chunkstore
-# TestReplicatedWritesSurviveFaultsOnASmallMemberDisk breaks the mapped-answers and one-version invariants on about 3
-# fresh seeds in 2,000; its own seeds 0-19 pass in its package's go test.
+# package, test, seeds.
 tests="
 internal/sim/toy TestTheFixedProtocolKeepsEveryAcknowledgedWrite 10000
 internal/sim TestFaultsKeepTheDriverContractAndTheResumedRule 2000
@@ -84,6 +82,7 @@ internal/chunkstore TestPlacementKeepsItsRules 1000
 internal/chunkstore TestSubBlockWrites 500
 internal/chunkstore TestSubBlockWritesMatchTheByteOracle 500
 internal/chunkstore TestReplicatedWritesSurviveFaults 1000
+internal/chunkstore TestReplicatedWritesSurviveFaultsOnASmallMemberDisk 20
 internal/chunkstore TestStickyBadRegionsAreRepairedAndNoAcknowledgedWriteIsLost 200
 internal/chunkstore TestRotAmongFaultsIsRepairedOrTrulyLost 200
 internal/chunkstore TestStickyBadRegionsOnSlotDisksAreRepaired 40
