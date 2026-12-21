@@ -14,7 +14,8 @@
 #                                       first broken invariant, or goes on with CONFORM_RUNON=1, failing
 #                                       when a seed's baseline fails or a plant the check catches fires
 #                                       on some seed and is rejected on none, or over seeds 0 to 39 fires
-#                                       on none; then each voter plant's
+#                                       on none; then the late repair's scripted trace, failing unless
+#                                       it passes and its repairLate trace finds no step for a line; then each voter plant's
 #                                       trace and its unplanted baseline, failing when a baseline fails,
 #                                       a trace gives no data or verdict, or a plant whose rule the check
 #                                       catches passes; then the lease plants, as the epoch plants but
@@ -22,7 +23,7 @@
 #   scripts/conform.sh plants lease     the lease plants alone
 #   scripts/conform.sh plants resend|slow|rest|rest1|rest2
 #                                       a part of the plants: the resend plants; the primary-change
-#                                       plants of pslow, then the voter and lease plants; the other
+#                                       plants of pslow, then the late repair, voter and lease plants; the other
 #                                       primary-change plants, or those of them named before "o" (rest1)
 #                                       or from it (rest2), as the gate's four jobs run them
 # Each trace is one light TLC process with its own directory: one worker, HEAP (default 2g), TLC_SECONDS
@@ -545,6 +546,22 @@ if [ "${1:-}" = plants ]; then
 		exit $failed
 		;;
 	esac
+	# The late repair's scripted trace passes and, under repairLate, TLC finds no step for its second repaired line.
+	if [ -z "${PLANTS:-}" ] || [[ " $PLANTS " == *" repairLate "* ]]; then
+		rm -f "$tmp"/traces/*
+		CONFORM_DIR=$tmp/traces CONFORM_PLANTS=repairLate go test -count=1 ./internal/chunkstore -run '^TestConformScriptedRepair$'
+		each plain "$tmp"/traces/scripted-repair.trace "$tmp"/traces/scripted-repair-late.trace
+		base=$(cat "$tmp"/check/scripted-repair/line) late=$(cat "$tmp"/check/scripted-repair-late/line)
+		if [[ $base != ok* ]]; then
+			echo "FAIL repairLate: no evidence, its baseline fails: $base"
+			failed=1
+		elif [[ $late != *": no step for line "* ]]; then
+			echo "FAIL repairLate: a plant expected rejected at a line, $late"
+			failed=1
+		else
+			echo "repairLate: caught, $late"
+		fi
+	fi
 	rm -f "$tmp"/traces/*
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -count=1 -timeout 60m ./internal/raftshard -run '^TestVoterPlantsKeepTraces$'
 	go build -o "$tmp/votersdata" ./tools/votersdata
