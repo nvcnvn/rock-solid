@@ -128,6 +128,33 @@ func TestZerosAfterARottedHeaderAreNoHole(t *testing.T) {
 	}
 }
 
+// The last two acknowledged records' headers rot, end to end in one segment or each at block 1 of its own: no
+// header vouches for either, each rotted in its first sector. Both are acknowledged: each must be reported lost.
+func TestTheLastTwoAcknowledgedHeadersRottedAreBothLost(t *testing.T) {
+	t.Run("one segment", func(t *testing.T) {
+		h := formatted(t, gib, testConfig(0))
+		h.twoBlockWrites(4)
+		h.wantHeaders(map[uint64]core.LBA{3: 71, 4: 74})
+		h.crashLanding()
+		h.disk.FlipBit(71, 60, 1)
+		h.disk.FlipBit(74, 60, 1)
+		res := h.recover(disklog.ModeOpen)
+		if res.err == nil && !slices.Equal(lostLSNs(res), []uint64{3, 4}) {
+			t.Fatalf("recovery replayed %v, lost %v, durable %d; LSN 4 acknowledged", res.lsns(), lostLSNs(res), res.durable)
+		}
+	})
+	t.Run("two segments", func(t *testing.T) {
+		h := rotLog(t)
+		rotHeader(h, 17)
+		rotHeader(h, 21)
+		h.crashLanding()
+		res := h.recover(disklog.ModeOpen)
+		if res.err == nil && !slices.Equal(lostLSNs(res), []uint64{4, 5}) {
+			t.Fatalf("recovery replayed %v, lost %v, durable %d; LSN 5 acknowledged", res.lsns(), lostLSNs(res), res.durable)
+		}
+	})
+}
+
 // A header rots and the next record's header, in the same segment, fails its read: each is a hole that may hide a
 // record, as when the two lie in different segments, so both are lost and the records after them replay.
 func TestAnUnreadableHeaderAfterARottedOneIsALostRecord(t *testing.T) {
