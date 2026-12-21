@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"maps"
+	"os"
 	"slices"
 	"testing"
 
@@ -75,8 +76,9 @@ type filler struct {
 	sent map[core.RequestID]Update
 	next uint32
 	done bool
-	// idle is when a filler that found no primary or no buffer tries again.
-	idle core.Tick
+	// idle is when a filler that found no primary or no buffer tries again, and until, if set, when
+	// it stops sending, refused writes too, so that a run can go quiet.
+	idle, until core.Tick
 }
 
 const (
@@ -95,7 +97,7 @@ func (f *filler) Ready() bool {
 			delete(f.sent, id)
 		}
 	}
-	if f.c.s.Time() < f.idle {
+	if now := f.c.s.Time(); now < f.idle || f.until != 0 && now >= f.until {
 		return false
 	}
 	if f.refused() != 0 {
@@ -192,4 +194,104 @@ func TestAFillersRefusedWriteStaysOutstanding(t *testing.T) {
 	if !f.Ready() {
 		t.Fatal("the filler is not ready to send its refused write again")
 	}
+}
+
+// primaryDisks is the disks of a primary-change run on geo: drawn as drawDisks draws them when
+// draw, unless the run keeps a conformance trace, whose plants scripts/conform.sh compares with
+// the unplanted run of the same seed, or its seed is pinned for the bug it found (194).
+func primaryDisks(seed uint64, draw bool, geo disklog.Geometry) ([]disklog.Geometry, func(*Config)) {
+	if draw && seed != 194 && os.Getenv("CONFORM_DIR") == "" {
+		if geos, edit := drawDisks(seed, 4, geo); geos != nil {
+			return geos, edit
+		}
+	}
+	return []disklog.Geometry{geo}, func(*Config) {}
+}
+
+// primaryFiller is the filler of a primary-change run whose disks geos drew a small one, writing
+// under session 1 as its clients do for primaryFill, nil otherwise.
+func primaryFiller(c *rcluster, geos []disklog.Geometry, clients []*primaryClient) *filler {
+	if len(geos) == 1 {
+		return nil
+	}
+	f := &filler{c: c, as: func() (uint64, uint64) { return 1, 1 }, view: func(uint64) (*Table, uint64) { return &c.table, 0 },
+		at: map[core.RequestID]core.Tick{}, sent: map[core.RequestID]Update{}, until: c.s.Time() + primaryFill}
+	for _, pc := range clients {
+		f.shared = append(f.shared, pc.at)
+	}
+	c.addClient(f)
+	return f
+}
+
+// primaryFill is how long a primary-change run's filler writes.
+const primaryFill = 30_000_000
+
+// filling reports whether f, if any, has writes left to send before its disk fills or it stops.
+func (f *filler) filling() bool {
+	return f != nil && !f.done && f.next < fillMax && (f.until == 0 || f.c.s.Time() < f.until)
+}
+
+// busy reports whether r's clients or filler have writes left to send.
+func (r *primaryRun) busy() bool {
+	return r.fill.filling() || slices.ContainsFunc(r.clients, func(pc *primaryClient) bool { return pc.left > 0 })
+}
+
+// filled reports whether a store of c ends with its live blocks past its room or its log full.
+func filled(c *rcluster) bool {
+	return slices.ContainsFunc(c.reps, func(rep *Replica) bool {
+		st := rep.Store()
+		return st != nil && st.Room() > 0 && (st.Full() || st.Fill() >= st.Room())
+	})
+}
+
+// The fenced read run and the peering run each draw a small disk in some seeds, which the filler
+// fills in some of those, while their invariants hold.
+func TestTheRunsDrawFullDisks(t *testing.T) {
+	t.Parallel()
+	const runs = 30
+	var reads, peers []uint64
+	for seed := range uint64(runs) {
+		var rr *readRun
+		if err := runFuzzedReadRun(t, seed, true, false, func(_ *testing.T, r *readRun) *fuzzer { rr = r; return nil }, nil); err != nil {
+			t.Fatalf("read run, seed %d: %v", seed, err)
+		}
+		if rr.fill != nil && filled(rr.d.rcluster) {
+			reads = append(reads, seed)
+		}
+		pr, err := runPrimaryRun(t, seed, nil, false)
+		if err != nil {
+			t.Fatalf("peering run, seed %d: %v", seed, err)
+		}
+		if pr.fill != nil && filled(pr.c) {
+			peers = append(peers, seed)
+		}
+	}
+	t.Logf("of %d seeds, the read run fills a disk in %v, the peering run in %v", runs, reads, peers)
+	if len(reads) == 0 || len(peers) == 0 {
+		t.Fatalf("of %d seeds, the read run fills a disk in %v, the peering run in %v", runs, reads, peers)
+	}
+}
+
+// logFull reports whether node n runs a store whose log has no room for a decision, which its
+// heartbeats say.
+func (r *primaryRun) logFull(n int) bool {
+	st := r.c.reps[n].Store()
+	return r.c.s.Node(uint32(n)).Up() && st != nil && st.Full()
+}
+
+// failFull marks down each disk whose log is full, as the control plane's detector does on the
+// heartbeat that says so, and reports whether it marked any: a PG activates only once every up
+// member logged its decision, so a full disk left up would wedge its PGs. The real control plane
+// keeps it down while full; inject marks no full disk up.
+func (r *primaryRun) failFull() bool {
+	if r.a.cp != nil || r.a.det != nil {
+		return false
+	}
+	marked := false
+	for n, id := range r.c.ids {
+		if _, down := r.a.down[id]; !down && r.logFull(n) {
+			r.a.down[id], r.tainted[id], marked = r.c.s.Time(), true, true
+		}
+	}
+	return marked
 }

@@ -129,6 +129,7 @@ type primaryRun struct {
 	// resend has each client write as its own session, sending a write again under its request ID until it has a final answer, and name its oldest outstanding one.
 	resend bool
 	ended  bool
+	fill   *filler
 	ops    map[core.RequestID]faultOp
 	// version is the versions primaries ordered each write under, more than one only for a write sent again after
 	// peering dropped one, kept each activated interval's decision, and tainted the disks that may lack writes.
@@ -474,7 +475,7 @@ func (r *primaryRun) inject() {
 		}
 	case 2:
 		for _, m := range ms {
-			if n := c.node(m.Disk); !moving && m.Mark == MarkDown && n >= 0 && c.s.Node(uint32(n)).Up() {
+			if n := c.node(m.Disk); !moving && m.Mark == MarkDown && n >= 0 && c.s.Node(uint32(n)).Up() && !r.logFull(n) {
 				delete(a.down, m.Disk)
 				if r.returns && r.rng.Chance(1, 2) {
 					a.edits = append(a.edits, Edit{PG: pg0, Disks: r.order(m.Disk, 0)})
@@ -695,7 +696,7 @@ func (r *primaryRun) readEach(x *chunkHist) {
 func (r *primaryRun) tend() {
 	c := r.c
 	r.rot.replaceFailed()
-	if len(c.asks) > r.a.seen || len(c.activations) > r.a.acts || r.a.due() {
+	if r.failFull() || len(c.asks) > r.a.seen || len(c.activations) > r.a.acts || r.a.due() {
 		r.publish()
 	}
 }
@@ -762,13 +763,15 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		var empty Table
 		tbl, _, _ = Next(&empty, &Inputs{Pools: a.pools()})
 	}
+	geos, drawn := primaryDisks(seed, plant == nil && rot == nil && !real && !resend, rot.geometry(t))
 	c := newRClusterOnDisks(t, tbl, s, func(cfg *Config) {
+		drawn(cfg)
 		cfg.Log.MaxRecordBytes, cfg.ScrubPeriod = 3*core.BlockSize, rot.scrubPeriod()
 		// A quarter of the seeds keep two rounds in flight, so a crash can leave a gap in the log and a traced run reaches the gap half of the spec's LostAbove; none of them is a planted bug's seed.
 		if seed%8 == 4 || seed%8 == 7 {
 			cfg.Log.CommitDepth = 2
 		}
-	}, rot.geometry(t))
+	}, geos...)
 	c.cl.dups = dups
 	if real {
 		a.attach(c)
@@ -843,12 +846,10 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		r.clients = append(r.clients, pc)
 		c.addClient(pc)
 	}
-	busy := func() bool {
-		return slices.ContainsFunc(r.clients, func(pc *primaryClient) bool { return pc.left > 0 })
-	}
+	r.fill = primaryFiller(c, geos, r.clients)
 	for range 3_000_000 {
 		r.tend()
-		if !busy() && c.quiet() || !c.step() {
+		if !r.busy() && c.quiet() || !c.step() {
 			break
 		}
 		if c.found != nil && !r.runOn {
@@ -856,7 +857,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		}
 		rot.inject()
 		// In the leaving variant a lever pulled while a down mark waits stacks on the PG as it was, and every leaving member's crash lands after the clients end.
-		if busy() && !(crashLeaving && a.cutting()) && r.rng.Chance(1, 40) && (c.active() || r.duringPeering && r.rng.Chance(1, 10)) && !slices.ContainsFunc(r.members(), func(m Member) bool { return m.Mark == MarkUp && !r.running(m) }) {
+		if r.busy() && !(crashLeaving && a.cutting()) && r.rng.Chance(1, 40) && (c.active() || r.duringPeering && r.rng.Chance(1, 10)) && !slices.ContainsFunc(r.members(), func(m Member) bool { return m.Mark == MarkUp && !r.running(m) }) {
 			r.inject()
 		}
 	}
