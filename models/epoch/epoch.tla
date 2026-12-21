@@ -3259,9 +3259,9 @@ RemovalKeepsCopies ==
 \* holds them all and lists nothing, is no more a source than that member: only
 \* a disk that also holds the versions peering kept counts (ServesCommitted).
 \* A holder down only because its log is full is not dead: it stays a source (26).
-\* Nor is it claimed while every up member holds the newest acknowledged version
-\* in doubt, rot having taken the copy each held, until a decision makes the disk
-\* a source of the members (FormerSources).
+\* Nor is it claimed while an up member holds the newest acknowledged version in
+\* doubt, rot having taken its copy, and every other up member lists the chunk,
+\* until a decision makes the disk a source of the members (FormerSources).
 HoldsAckedOf(d, c, A) ==
     LET want == Content(c, UNION {Chain(c, v) : v \in A})
         got == Content(c, dlog[d][c] \ Uncopied(d, c))
@@ -3289,7 +3289,8 @@ NoStranded ==
            want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
        IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ ServesCommitted(d, c))
           => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
-             \/ UpIn(p, Cur(p)) # {} /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c))
+             \/ /\ \E d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c))
+                /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
              \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
 
 \* 19. An activated primary has a source: for a chunk with an acknowledged
