@@ -208,8 +208,9 @@ type plants struct {
 	// judge by the size held before the grant (the recall model's rules 2 and 3 at once),
 	// truncHeldSize judges only the resize so, sizeOwn commits the node's own end as the size, below
 	// another node's committed end, and appendAtKernel writes an O_APPEND WRITE at the offset the
-	// kernel sent.
-	lockKeepsAttrs, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel bool
+	// kernel sent, and keyDropsAsked drops the kernel's attributes as a settle finds a key while
+	// an attribute request of the file is in hand.
+	lockKeepsAttrs, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked bool
 	// startUnsized leaves the size out of what a mount's start takes from the volume's record, and
 	// overQuota lets a write grow the volume past the room its last sum left.
 	startUnsized, overQuota bool

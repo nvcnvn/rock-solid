@@ -98,7 +98,8 @@ CONSTANTS
     TruncateWaitsAppend,    \* a truncate commits only while the file's append key is free
     GrantDropsAttrs,        \* a lock grant drops the kernel's attributes of the file
     GrantRefetches,         \* and the daemon's own: its next READ fetches them
-    GrantTruncFetches       \* and its next truncate compares against the size so fetched
+    GrantTruncFetches,      \* and its next truncate compares against the size so fetched
+    SettleSparesAsked       \* a successor's settle of the key keeps an answer in flight
 
 \* Not modelled beside a truncate: mapped reads, whose oracle keeps a floor for a cut region
 \* (hist.mfl) where a read() loses it, so a mapped read of the zeros a truncate left would count
@@ -110,7 +111,8 @@ ASSUME MaxTruncates = 0 \/ (/\ MaxMaps = 0 /\ SizeBeforeAck
 NoPage == -1
 \* No attribute request in flight. One in flight, for a read of region r that must return
 \* at least fl, is "ok" until the node's attribute version moves: "local" if a write on the
-\* node moved it (the window step 4 leaves open), else "stale".
+\* node moved it (the window step 4 leaves open), "open" if the holder's open did, "settle" if
+\* a successor's settle of the key did, else "stale".
 \* rd is FALSE for a stat's, which reads nothing.
 NoFetch == [st |-> "none", r |-> 0, fl |-> 0, rd |-> FALSE]
 \* An append's state on its node: "took" the key (and read the size r), "stored" its bytes
@@ -367,7 +369,7 @@ AttrReply(n) ==
                  !.staleCTO = @ \/ (f.rd /\ v < hist.floor[n][f.r]),
                  !.zero = @ \/ (f.rd /\ v = 0 /\ f.r \in Unstored),
                  !.staleOwn = @ \/ (f.rd /\ OwnNewer(n, f.r, v) /\ ~(~take /\ OwnAppend(n, f.r))),
-                 !.staleLock = @ \/ (f.rd /\ f.st \in {"ok", "open"} /\ StaleLock(n, f.r, v)),
+                 !.staleLock = @ \/ (f.rd /\ f.st \in {"ok", "open", "settle"} /\ StaleLock(n, f.r, v)),
                  !.mfl[n] = IF take /\ mp[n] THEN Floors ELSE @]
     /\ fetch' = [fetch EXCEPT ![n] = NoFetch]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
@@ -1191,6 +1193,23 @@ ReadUnderLock(n, r) ==
                    amsg, hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused,
                    evicted, fenced, rereg, tier2, held, avars, mp, budget, tvars, lk>>
 
+\* A successor adopting the holder's mount settles the key it finds: it drops the kernel's
+\* attributes again, as it cannot tell whether its predecessor's drop at the grant reached the
+\* kernel, but (SettleSparesAsked) not while the kernel's attribute request is out, whose
+\* answer it fetches after the key; a drop makes the kernel discard that answer ("settle") and
+\* read on with the size and pages it held (issue #321). The code spares only a request it has
+\* read and the kernel did not resend: for a resent or unread one it drops, which this action
+\* leaves out, the rest of #311. Grant needs no request out, so a grant never spares.
+Settle(n) ==
+    /\ lk = n /\ Serving(n) /\ budget.k > 0
+    /\ ~(SettleSparesAsked /\ fetch[n].st # "none")
+    /\ budget' = [budget EXCEPT !.k = @ - 1]
+    /\ attr' = [attr EXCEPT ![n] = FALSE]
+    /\ fetch' = Moved(n, "settle")
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
+                   hc, hd, pc, ksize, kmt, kpo, dflags, buf, iw, oq, wq, lease, paused, evicted,
+                   fenced, rereg, tier2, held, avars, mp, hist, tvars, lk>>
+
 \* (not GrantTruncFetches) the holder's truncate to s, the size its daemon judges by, is taken
 \* for a no-op and returns, while storage holds more: the previous holder's extension.
 TruncateSkipped(n, s) ==
@@ -1203,7 +1222,7 @@ TruncateSkipped(n, s) ==
                    evicted, fenced, rereg, tier2, held, avars, mp, tvars, lk>>
 
 LockStep ==
-    \/ \E n \in Nodes : Grant(n) \/ Unlock(n)
+    \/ \E n \in Nodes : Grant(n) \/ Unlock(n) \/ Settle(n)
     \/ \E n \in Nodes, r \in Regions : ReadUnderLock(n, r)
     \/ \E n \in Nodes, s \in TruncSizes : TruncateSkipped(n, s)
 
@@ -1260,7 +1279,7 @@ TypeOK ==
     /\ lk \in Nodes \cup {"none"}
     /\ hc \in [Nodes -> 0 .. MaxHandles] /\ hd \in [Nodes -> 0 .. MaxHandles]
     /\ store \in [Regions -> 0 .. MaxWrites]
-    /\ fetch \in [Nodes -> [st : {"none", "ok", "stale", "local", "open"}, r : Regions,
+    /\ fetch \in [Nodes -> [st : {"none", "ok", "stale", "local", "open", "settle"}, r : Regions,
                             fl : 0 .. MaxWrites, rd : BOOLEAN]]
 
 \* No stale read in WriteShared mode: while two nodes have the file open and one of them

@@ -2,6 +2,8 @@ package fsclient
 
 import (
 	"bytes"
+	"encoding/binary"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -508,5 +510,132 @@ func TestAnOpenFetchedBeforeTheGrantLeavesTheLockedReadToFetch(t *testing.T) {
 	h.ok(open)
 	if got := h.read(ino, fh, 0, 8); !bytes.Equal(got, words(1, 0, 8)) {
 		t.Errorf("under the lock the file reads %x, not the previous holder's %x", got, words(1, 0, 8))
+	}
+}
+
+// A successor adopting a mount whose process holds a log's lock settles the key it finds while
+// the holder's kernel has a GETATTR in hand, the revalidation of its read of the log under the
+// lock: the kernel takes that answer, so its read goes on with the size the other node's append,
+// let go of before the grant, and its own reached. Planted keyDropsAsked, the settle drops the
+// kernel's attributes, which makes it discard the answer and read on with the size it held
+// (issue #321).
+func TestASettleKeepsTheAnswerOfAnAttributeRequestInHand(t *testing.T) {
+	for _, planted := range []bool{false, true} {
+		h := newMount(t, Config{})
+		ino, fh := h.create(meta.RootInode, "log")
+		b := otherNode(h)
+		bfh := b.open(ino).Fh
+		b.ok(b.send(lk(fuseproto.OpSetlkw, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, false)))
+		b.ok(b.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: bfh, Size: 4, Data: []byte("bbbb"), Flags: openAppend}))
+		b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockUnlock, false)))
+		b.settle()
+		h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("aaaa"), Flags: openAppend}))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 9}))
+		h.held = true
+		h.successor(h.m.Handles(nil), h.m.Locks(nil))
+		h.m.plant.keyDropsAsked = planted
+		h.replies = nil
+		g := h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: fh})
+		h.held = false
+		reads := h.reads
+		h.reads = nil
+		for _, rd := range reads {
+			h.answerRead(rd)
+			h.serve()
+		}
+		_, _, a, err := fuseproto.DecodeAttrOut(h.ok(g))
+		if taken := err == nil && a.Size == 8 && !h.invalidated(ino); taken == planted {
+			t.Errorf("keyDropsAsked %v: the read's revalidation answers size %d (%v), dropped by the settle %v; want 8, taken", planted, a.Size, err, h.invalidated(ino))
+		}
+	}
+}
+
+// A live grant on a node whose kernel has one process's GETATTR answer written but not yet
+// applied (the requesting thread applies it when it wakes: fuse_do_getattr) and another
+// process's GETATTR in hand. The first answer carries the size from before the previous holder
+// let go. The grant must still write an inval after that answer, so the kernel discards it
+// however late its thread wakes; otherwise the woken thread installs the old size with a fresh
+// timeout and the second answer, sent before that, is the one discarded (attr_version), so the
+// holder reads without the previous holder's writes.
+func TestAGrantDropsAnAnswerWrittenBeforeTheKey(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	b.ok(b.send(lk(fuseproto.OpSetlkw, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, false)))
+	// P1's stat, answered before B's appends are let go of: size 0, a timeout.
+	g1 := h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, PID: 11})
+	valid, validNsec, a1, err := fuseproto.DecodeAttrOut(h.ok(g1))
+	if err != nil || a1.Size != 0 || valid == 0 && validNsec == 0 {
+		t.Fatalf("P1's answer %+v valid %d.%d %v: want size 0 with a timeout", a1, valid, validNsec, err)
+	}
+	b.ok(b.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: bfh, Size: 4, Data: []byte("bbbb"), Flags: openAppend}))
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockUnlock, false)))
+	b.settle()
+
+	h.replies = nil
+	h.held = true
+	g2 := h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: fh, PID: 12})
+	attrReads := h.reads
+	h.reads = nil
+	l := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false))
+	h.settle()
+	h.ok(l)
+	dropped := h.invalidated(ino)
+	h.reads = append(h.reads, attrReads...)
+	h.settle()
+	h.held = false
+	_, _, a2, err := fuseproto.DecodeAttrOut(h.ok(g2))
+	if err != nil || a2.Size != 4 {
+		t.Fatalf("P2's answer %+v %v, want size 4", a2, err)
+	}
+	if !dropped {
+		t.Errorf("the grant wrote no inval after P1's answer of size 0, so P1's late-woken thread installs size 0 under the lock")
+	}
+}
+
+// A GETATTR in hand at a live grant whose fetch the MetaStore served before the previous holder
+// let go, its answer arriving after the key: the holder's SETLKW was read first and polled the key
+// while B held it, so no request read after the GETATTR's fetch makes it stale. Whether or not the
+// grant spares the kernel's attributes for it, the answer must be fetched again after the key.
+func TestAnAnswerInHandAtAPolledGrantIsFetchedAfterTheKey(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "log")
+	b := otherNode(h)
+	bfh := b.open(ino).Fh
+	b.ok(b.send(lk(fuseproto.OpSetlkw, ino, bfh, 2, 0, wholeFile, fuseproto.LockWrite, false)))
+	b.ok(b.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: bfh, Size: 4, Data: []byte("bbbb"), Flags: openAppend}))
+	h.replies = nil
+	h.held = true
+	l := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false))
+	h.settle()
+	polls := h.reads
+	h.reads = nil
+	g := h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: fh, PID: 12})
+	attrReads := h.reads
+	h.reads = polls
+	served := make([][]meta.KV, len(attrReads))
+	for i, rd := range attrReads {
+		served[i] = h.scanNow(rd)
+	}
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, bfh, 2, 0, wholeFile, fuseproto.LockUnlock, false)))
+	b.settle()
+	answered := func() bool {
+		return slices.ContainsFunc(h.replies, func(r []byte) bool { return binary.LittleEndian.Uint64(r[8:]) == l })
+	}
+	for !answered() && h.pollOnce() {
+	}
+	h.ok(l)
+	dropped := h.invalidated(ino)
+	for i, rd := range attrReads {
+		h.m.ReadDone(&h.ctx, rd.Token, served[i], &h.out)
+	}
+	h.serve()
+	h.settle()
+	h.held = false
+	_, _, a, err := fuseproto.DecodeAttrOut(h.ok(g))
+	if err != nil || a.Size != 4 {
+		t.Errorf("the GETATTR in hand at the grant answers size %d (%v), the grant dropped the kernel's attributes %v; want 4", a.Size, err, dropped)
 	}
 }

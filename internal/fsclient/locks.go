@@ -458,7 +458,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		if was == 0 && fl.key != 0 {
 			// The session holds a key the mount did not know of: a Lock Txn whose answer was
 			// lost, its resend failing on the key the first copy put, or a predecessor's.
-			m.keyTaken(o, out)
+			m.keyTaken(o, true, out)
 		}
 		fl.foreign = fl.key != 0 && !bytes.Equal(val, m.writer())
 		if m.beforeListing(o, fl) {
@@ -514,7 +514,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		if fl.key == 0 {
-			m.keyTaken(o, out)
+			m.keyTaken(o, false, out)
 		}
 		fl.key, fl.foreign = o.lmode, false
 		m.granted(o, fl, out)
@@ -585,11 +585,18 @@ func (m *Machine) commitLost(o *op, errno fuseproto.Errno, out *Output) {
 
 // keyTaken drops the kernel's attributes of o's file and the node's own, so its next READ, as a
 // direct handle's or a copy's that no GETATTR goes before, and O_APPEND write fetch them, once the
-// session takes the file's lock key.
-func (m *Machine) keyTaken(o *op, out *Output) {
+// session takes the file's lock key. A settle, which finds the key already held, spares the
+// kernel's while it holds an attribute request of the file that the kernel sent finding the ones
+// it held expired (asksAttr), as Resumed does: the answer, fetched after the key, carries what the
+// key's last holders let go of, and a drop would make the kernel discard it and read on with its
+// old size (issue #321). A grant spares nothing: the kernel may hold an answer written before the
+// key whose thread has not woken, which only a drop makes it discard.
+func (m *Machine) keyTaken(o *op, settle bool, out *Output) {
 	n := m.node(o.req.NodeID)
 	if !m.plant.lockKeepsAttrs {
-		out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, -1, 0)
+		if m.plant.keyDropsAsked || !settle || !m.asksAttr(o.req.NodeID) {
+			out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, -1, 0)
+		}
 		n.appendFetch = true
 	}
 	if !m.plant.lockKeepsSize {
