@@ -4105,7 +4105,7 @@ LostAllPlans == LostPlans \cup LostDownPlans
 LostFillSourcePlans == WithFlags(FillSourceRestartPlans, {"lostrec"})
 \* RotTwoChunksPlans writes chunk 1, then chunk 2 once the first is acknowledged,
 \* both of PG 2: a restart after one rots may cut the other's undecided version.
-RotTwoChunksPlans == {[Plan(<<>>, <<OneWhole[1], [OneWhole[1] EXCEPT !.c = 2, !.after = 1]>>, {"rot", "restart"}) EXCEPT !.k = 2]}
+RotTwoChunksPlans == {[Plan(<<>>, <<OneWhole[1], [OneWhole[1] EXCEPT !.c = 2, !.after = 1]>>, {"rot", "restart"}) EXCEPT !.k = 4]}
 \* HeaderRotPlans: two acknowledged writes on all three members, and the header
 \* of a member's newest record rots before it restarts, while the other members
 \* hold the version whole. HeaderRotDownPlans: one write on all three, members 3
@@ -4117,7 +4117,7 @@ RotEveryCopyPlans == {[Plan(<<>>, [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]],
 \* FormerSourcePlans: PG 2 moves its member 3 to disk 1, one write reaches the
 \* three, the move ends, and the write rots on both members, which restart:
 \* the removal's peering hears only the former member 3 hold it whole.
-FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "restart"}) EXCEPT !.k = 2]}
+FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "restart"}) EXCEPT !.k = 4]}
 RotRefillPlans ==
     LET w == <<Partial2[1], [Partial2[1] EXCEPT !.after = 1], [Partial2[2] EXCEPT !.after = 2]>>
     IN {[x EXCEPT !.k = 2] : x \in WithFlags({Plan(RefillDone.m, w, {})}, {"rot"})}
