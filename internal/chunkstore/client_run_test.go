@@ -439,10 +439,10 @@ func TestPlantedClientBugsBreakTheClientRun(t *testing.T) {
 		plant clientPlants
 		inv   string
 	}{
-		{"a write sent again under a new ID", 23, seeds.For(6, 99), clientPlants{resendNewID: true}, invStaleOnlyHeard},
-		{"a refusal taken as final", 0, seeds.For(94, 99), clientPlants{refusedFinal: true}, invClientAnswers},
-		{"a write naming its own ID as the oldest", 0, seeds.For(76, 99), clientPlants{oldestOwn: true}, invStaleOnlyHeard},
-		{"a refused write completed OK", 0, seeds.For(94, 99), clientPlants{refusedOK: true}, invClientAnswers},
+		{"a write sent again under a new ID", 52, seeds.For(6, 99), clientPlants{resendNewID: true}, invStaleOnlyHeard},
+		{"a refusal taken as final", 1, seeds.For(94, 99), clientPlants{refusedFinal: true}, invClientAnswers},
+		{"a write naming its own ID as the oldest", 2, seeds.For(76, 99), clientPlants{oldestOwn: true}, invStaleOnlyHeard},
+		{"a refused write completed OK", 1, seeds.For(94, 99), clientPlants{refusedOK: true}, invClientAnswers},
 		{"a write sent again after its final answer", 0, seeds.For(99, 99), clientPlants{keepAnswered: true}, invClientAnswers},
 	} {
 		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {

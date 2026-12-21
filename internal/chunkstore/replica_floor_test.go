@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // A client write whose floor is above the store's session table is never ordered below it: it waits
@@ -172,11 +173,23 @@ func TestNoFencedHoldersWriteCommitsAfterAReadAtItsFloorMissedIt(t *testing.T) {
 
 // Planted, a primary that serves a read while a version of its chunk ordered below the read's floor
 // waits to commit (the sessions model's neg-read-settle-skipped) lets the next holder's read miss the
-// fenced holder's write that is then acknowledged.
+// fenced holder's write that is then acknowledged, here and in the old-table client run at seed 18.
 func TestPlantedReadUnsettledBreaksTheLockRead(t *testing.T) {
 	t.Parallel()
 	if err := readAroundAHeldWrite(t, true); err == nil {
 		t.Fatal("the planted primary served the read at the floor while a write ordered below it waited")
+	}
+	breaksTheOldTableRun(t, 18, seeds.For(4, 200), func(r *readRun) { r.d.replicaPlants.readUnsettled = true })
+}
+
+// breaksTheOldTableRun fails t unless plant, set in the old-table client run, breaks its lock read
+// at one of n seeds from first.
+func breaksTheOldTableRun(t *testing.T, first uint64, n int, plant func(*readRun)) {
+	budget := seeds.Budget{Seeds: plantBudget}
+	if !seeds.Catch(t, &budget, first, n, func(seed uint64) (bool, error) {
+		return breaks(runReadRun(t, seed, true, true, &readPlant{inv: invLockRead, set: func(r *readRun) { r.oldTable = true; plant(r) }}), invLockRead)
+	}) {
+		t.Fatalf("no seed of %d from %d of the old-table client run broke %q", n, first, invLockRead)
 	}
 }
 
@@ -231,12 +244,14 @@ func TestNoFencedHoldersFailedWriteAppearsAfterAReadAtItsFloorMissedIt(t *testin
 }
 
 // Planted, a primary that serves a read naming a floor while its interval ends over a failed
-// version (the sessions model's neg-read-after-fail) lets the next holder's data change under it.
+// version (the sessions model's neg-read-after-fail) lets the next holder's data change under it,
+// here and in the old-table client run at seed 11.
 func TestPlantedReadAfterFailBreaksTheLockRead(t *testing.T) {
 	t.Parallel()
 	if err := readAroundAFailedWrite(t, true); err == nil {
 		t.Fatal("the planted primary served the read at the floor while its interval ended")
 	}
+	breaksTheOldTableRun(t, 11, seeds.For(1, 200), func(r *readRun) { r.d.replicaPlants.readAfterFail = true })
 }
 
 func readAroundAFailedWrite(t *testing.T, readAfterFail bool) error {

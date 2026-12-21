@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/clock"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -83,6 +84,14 @@ type readRun struct {
 	fz       *fuzzer
 	// last is the placement table the first writer holds from its fence on.
 	last *Table
+	// failRng, in a fence run whose writers are clients, draws holdAt, when the other disk nodes'
+	// sends to disk node held start to be held, until heldTo, and failed, the node whose next disk
+	// write fails, until it reboots; -1 for none.
+	failRng *core.Rand
+	held    int
+	heldTo  core.Tick
+	holdAt  core.Tick
+	failed  int
 }
 
 // readVersion is a read's PG and chunk and, once answered OK, the version it returned.
@@ -512,6 +521,12 @@ func (r *readRun) fenceFirst() {
 // disk up holds it.
 func (r *readRun) tendSessions(die core.Tick, second *core.Tick) {
 	c, now := r.d.rcluster, r.d.s.Time()
+	if now >= r.holdAt {
+		r.holdAt = math.MaxInt64
+		if r.faulted < 0 && len(r.back) == 0 {
+			r.holdPrimary()
+		}
+	}
 	if now < die {
 		return
 	}
@@ -521,6 +536,16 @@ func (r *readRun) tendSessions(die core.Tick, second *core.Tick) {
 			r.due = append(r.due, now+core.Tick(r.rng.Below(uint64(RetryAfter))))
 		}
 	}
+	if n := r.failed; n >= 0 && now >= r.heldTo && c.s.Node(uint32(n)).Up() && c.reps[n].Store().Err() != nil {
+		c.s.Reboot(uint32(n))
+		r.failed = -1
+	}
+	if r.held >= 0 && now >= r.heldTo {
+		for k := range c.reps {
+			c.s.Queue(uint32(k), uint32(r.held), 0)
+		}
+		r.held = -1
+	}
 	for n := range c.reps {
 		if c.s.Node(uint32(n)).Up() && !r.d.cut[n] && now >= r.due[n] && c.reps[n].Store().Sessions().Version < c.sessions.Version {
 			r.fenceNode(n)
@@ -528,6 +553,41 @@ func (r *readRun) tendSessions(die core.Tick, second *core.Tick) {
 	}
 	if *second == math.MaxInt64 && r.fenced(false) {
 		*second = now
+		if r.held >= 0 {
+			r.heldTo = now + 2_000_000
+		}
+	}
+}
+
+// holdPrimary holds the other disk nodes' sends to the one that leads the most PGs for 4 to 6 s, or,
+// once the second writer starts, until 2 s after it, so that versions of the fenced holder ordered
+// before the fence wait to commit, and an interval that ends waits to peer, while the next holder
+// reads at its floor. In half the runs it also fails another node's next disk write and leaves that
+// node's sends unheld, so the primary hears a version fail and its interval ends; that node reboots
+// once the hold ends. The hold starts only while no fault runs, and no fault starts until it ends:
+// held answers keep the writes of a run cut across the fence from completing, the shape the
+// below-floor plants need, and a cut during the hold lets the held versions settle before the next
+// holder reads.
+func (r *readRun) holdPrimary() {
+	c := r.d.rcluster
+	n := len(c.reps)
+	r.held = int(r.failRng.Below(uint64(n)))
+	most := 0
+	for k, rep := range c.reps {
+		if l := len(slices.DeleteFunc(slices.Clone(rep.leads), func(l lead) bool { return !l.serving })); l > most {
+			r.held, most = k, l
+		}
+	}
+	d := 4_000_000 + core.Tick(r.failRng.Below(2_000_000))
+	r.heldTo = c.s.Time() + d
+	if r.failRng.Chance(1, 2) {
+		r.failed = (r.held + 1 + int(r.failRng.Below(uint64(n-1)))) % n
+		c.s.Node(uint32(r.failed)).Disk(0).Inject(sim.Fault{Effect: sim.FailIO, When: sim.Once(sim.OnKind(core.ActDiskWrite))})
+	}
+	for k := range c.reps {
+		if k != r.held && k != r.failed {
+			c.s.Queue(uint32(k), uint32(r.held), d)
+		}
 	}
 }
 
@@ -576,7 +636,10 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 	set := noisy()
 	r := &readRun{rng: core.NewRand(seed ^ 0x4ead), reads: map[core.RequestID]readVersion{}, writes: map[core.RequestID]incWrite{}, acked: map[chunkVersion]bool{}, faulted: -1,
 		fence: fence, applied: map[*Store]map[uint64]bool{}, reqSession: map[opKey]uint64{}, verSession: map[chunkVersion]uint64{},
-		nextReads: map[core.RequestID]core.ChunkID{}, lowRead: map[core.ChunkID]uint64{}}
+		nextReads: map[core.RequestID]core.ChunkID{}, lowRead: map[core.ChunkID]uint64{}, held: -1, failed: -1, holdAt: math.MaxInt64}
+	if fence && clients {
+		r.failRng = core.NewRand(seed ^ 0xfa11)
+	}
 	r.returns = r.rng.Chance(1, 2)
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
@@ -652,6 +715,9 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 	r.tables = append(r.tables, c.table)
 	now := c.s.Time()
 	die := now + 4_000_000 + core.Tick(r.rng.Below(8_000_000))
+	if r.failRng != nil && r.failRng.Chance(1, 2) {
+		r.holdAt = die - core.Tick(r.failRng.Below(500_000))
+	}
 	first := &incWriter{r: r, rng: r.rng.Fork(), session: 1, inc: 1, start: now, stop: die, at: map[core.RequestID]core.Tick{}, ops: map[core.RequestID]faultOp{}, hello: true}
 	second := &incWriter{r: r, rng: r.rng.Fork(), session: 1, inc: 2, start: die + core.Tick(r.rng.Below(1_000_000)), stop: now + 25_000_000, at: map[core.RequestID]core.Tick{}, ops: map[core.RequestID]faultOp{}}
 	if fence {
@@ -719,7 +785,7 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 		switch now := c.s.Time(); {
 		case r.faulted >= 0 && now >= r.until:
 			r.heal()
-		case r.faulted < 0 && len(r.back) == 0 && now >= r.next && now < end:
+		case r.faulted < 0 && len(r.back) == 0 && now >= r.next && now < end && r.held < 0:
 			r.inject()
 		}
 		if !c.step() {
