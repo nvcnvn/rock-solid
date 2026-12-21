@@ -528,3 +528,32 @@ func TestARottenCountOfTheLastHeaderIsLost(t *testing.T) {
 		t.Fatalf("recovery %v, lost %d, durable %d; want acknowledged LSN 5 lost", res.err, res.lost, res.durable)
 	}
 }
+
+// Records 3 and 4 lie end to end in one segment, records 5 and 6 behind them name both durable, and both headers
+// rotted while the node was down. Recovery cannot tell record 3's length, so it searches the rest of the segment for
+// the next header; record 4's, rotted too, fails there as it would where record 3 ended. Each rotted header hides its
+// own record, so both are lost and 5 and 6 replay, as when the two lie in different segments.
+func TestTwoRottedHeadersInARowAreTwoLostRecords(t *testing.T) {
+	for name, at := range map[string]int{"first sector": 60, "offset": 13} {
+		t.Run(name, func(t *testing.T) {
+			h := formatted(t, gib, testConfig(0))
+			h.twoBlockWrites(6)
+			for lsn, lba := range map[uint64]core.LBA{3: 71, 4: 74} {
+				if hdr, err := h.headerAt(lba); err != nil || hdr.Record.LSN != lsn {
+					t.Fatalf("header at %d: %+v %v; want LSN %d", lba, hdr.Record, err, lsn)
+				}
+			}
+			h.crashLanding()
+			h.disk.FlipBit(71, 60, 1)
+			h.disk.FlipBit(74, at, 1)
+			res := h.recover(disklog.ModeOpen)
+			lost := make([]uint64, len(res.lostRecords))
+			for i, l := range res.lostRecords {
+				lost[i] = l.LSN
+			}
+			if got := res.lsns(); res.err != nil || !slices.Equal(lost, []uint64{3, 4}) || !slices.Equal(got, []uint64{1, 2, 5, 6}) {
+				t.Fatalf("recovery %v replayed %v, lost %v; want 3 and 4 lost, 1, 2, 5 and 6 replayed", res.err, got, lost)
+			}
+		})
+	}
+}
