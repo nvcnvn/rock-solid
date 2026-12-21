@@ -40,11 +40,13 @@ type recoverChunk struct {
 	urgent bool
 	write  bool
 	// full is the members, by place, down for a full log that hold the kept version clean, which serve as sources, or, once
-	// no source is left, that a read is to find out about. former is a disk outside the interval that replied holding it
-	// clean, read once no member can serve it, at place maxMembers; 0 for none, or once it answered without it.
-	full   uint8
-	former uint32
+	// no source is left, that a read is to find out about. formerLacks is the lead's formers, by place, that answered a
+	// read without the kept version whole.
+	full, formerLacks uint8
 }
+
+// maxFormers is the most former disks a lead reads a chunk from: formerLacks has a bit for each.
+const maxFormers = 8
 
 // recovery is a chunk being recovered onto the members at places targets: its image read from disk
 // from at slot src of the members, by store request read or by network request rid from the loop at
@@ -109,6 +111,31 @@ func (r *Replica) planRecovery(l *lead, pr *peering, e *PGEntry) {
 		r.st.Cover(l.pg.Pool, t.chunk, l.interval)
 	}
 	r.fullSources(l, pr, e)
+	l.formers = l.formers[:0]
+	for _, d := range r.peerDisksOf(e, r.peerDisks[:0]) {
+		if len(l.formers) < maxFormers && !r.plant.formerNoSource && !slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == d }) {
+			l.formers = append(l.formers, d)
+		}
+	}
+}
+
+// fullSources marks, for each chunk of the lead's todo, the members down for a full log that replied holding its kept
+// version clean.
+func (r *Replica) fullSources(l *lead, pr *peering, e *PGEntry) {
+	l.downReplied, l.fullGone, l.reading, l.silent, l.overdue = 0, 0, 0, 0, 0
+	for _, rp := range pr.replies {
+		s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == rp.disk })
+		if s < 0 || s >= maxMembers || e.Members[s].Mark != MarkDown {
+			continue
+		}
+		l.downReplied |= 1 << s
+		for i := range rp.chunks {
+			c := &rp.chunks[i]
+			if j, ok := slices.BinarySearchFunc(l.todo, c.Chunk, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) }); ok && fullSource(c, l.todo[j].kept) {
+				l.todo[j].full |= 1 << s
+			}
+		}
+	}
 }
 
 // degraded is how far the lead's PG is from whole: its members not up and those still lacking a
@@ -252,9 +279,10 @@ func (r *Replica) recoverWork(ctx *core.Context, out *ReplicaOutput) {
 // startRecovery reads chunk j of lead i's list from a source, an up member of the interval that
 // holds the kept version and lacks nothing of it, or a member down for a full log that held it clean at peering: the primary itself if it can, even one that lists
 // the chunk only for versions of its own its index never mapped, else the first such member, up ones before full ones,
-// those a read already failed at last. A chunk no member keeps anything of needs no source, and one no member can be a source of
-// is unfound, left listed for this interval; one whose sources the replica cannot reach yet is
-// tried again at the next retry.
+// those a read already failed at last. A chunk no member keeps anything of needs no source. One no member can be a source of
+// is read at the kept version from the lead's first reachable former that has not answered without it, whether or not
+// its decision heard that disk, and is unfound, left listed for this interval, once none is left; one whose sources the
+// replica cannot reach yet is tried again at the next retry.
 func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput) {
 	l := &r.leads[i]
 	_, e := r.table.entry(l.pg)
@@ -296,9 +324,16 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 			src = s
 		}
 	}
-	if !clean && t.former != 0 {
-		if clean = true; r.reachable(t.former) {
-			src = maxMembers
+	var former uint32
+	if !clean {
+		for f, d := range l.formers {
+			if t.formerLacks&(1<<f) != 0 {
+				continue
+			}
+			if clean = true; r.reachable(d) {
+				src, former = maxMembers, d
+				break
+			}
 		}
 	}
 	switch {
@@ -322,7 +357,7 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 		t.wait, r.waits = true, true
 		return
 	}
-	if rc.from = t.former; src < maxMembers {
+	if rc.from = former; src < maxMembers {
 		rc.from = e.Members[src].Disk
 	}
 	if rc.from == r.cfg.Disk && r.st.Sessions().Next == 0 {
@@ -565,7 +600,7 @@ func (r *Replica) unread(l *lead, e *PGEntry, t *recoverChunk) uint8 {
 
 // recoveryRead takes the image recovery k read, in buf, or its failure: the chunk is tried again
 // at the next retry, without the source if its image failed its checksum (rotten). A chunk the lead
-// left unfound is found once a read of it succeeds, from a member down for a full log.
+// left unfound is found once a read of it succeeds, from a member down for a full log or a former.
 func (r *Replica) recoveryRead(ctx *core.Context, k int, buf core.IOBuf, ok, rotten bool, out *ReplicaOutput) {
 	if rc := r.recs[k]; r.lead(rc.pg) >= 0 && r.leads[r.lead(rc.pg)].interval == rc.interval {
 		l := &r.leads[r.lead(rc.pg)]
@@ -589,8 +624,8 @@ func (r *Replica) recoveryRead(ctx *core.Context, k int, buf core.IOBuf, ok, rot
 			t.wait, t.failed, r.waits = true, t.failed|1<<rc.src, true
 			if rotten {
 				t.rotten |= 1 << rc.src
-				if j, ok := slices.BinarySearchFunc(l.kept, t.chunk, func(k keptChunk, c core.ChunkID) int { return compareChunk(k.chunk, c) }); ok && rc.src == maxMembers {
-					t.former, l.kept[j].unfound = 0, !r.plant.neverUnfound
+				if f := slices.Index(l.formers, rc.from); rc.src == maxMembers && f >= 0 {
+					t.formerLacks |= 1 << f
 				}
 			}
 		}

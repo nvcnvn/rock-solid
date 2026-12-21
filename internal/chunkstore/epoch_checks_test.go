@@ -576,7 +576,7 @@ func (x *epochChecks) activations() error {
 	return nil
 }
 
-// sources checks each activated lead of its table's interval: a chunk it kept that it lacks, and does not call unfound, has an up member listing nothing, a member down for a full log holding it clean as its peering report counts it, a disk outside the interval its decision heard hold it clean that still does, or one not running to say; while the disk record has lost no disk, an unfound one with an acknowledged write has a member of any mark that held the newest clean when it was acknowledged (as its store next served, if it did not then) or since a recovery and lists nothing, or only a version above it that it lacks as that version's primary, or one not running to say (property 19).
+// sources checks each activated lead of its table's interval: a chunk it kept that it lacks, and does not call unfound, has an up member listing nothing, a member down for a full log holding it clean as its peering report counts it, a former of the lead that has not answered without it and holds it clean, or one not running to say; while the disk record has lost no disk, an unfound one with an acknowledged write has such a former or a member of any mark that held the newest clean when it was acknowledged (as its store next served, if it did not then) or since a recovery and lists nothing, or only a version above it that it lacks as that version's primary, or one not running to say (property 19).
 func (x *epochChecks) sources() error {
 	x.note()
 	claimed := !x.tears && x.rec != nil && !slices.ContainsFunc(x.rec.Disks(), func(d RecordedDisk) bool { return d.Gone })
@@ -600,7 +600,7 @@ func (x *epochChecks) sources() error {
 				if x.claim != nil && k.unfound {
 					a = x.claim(k.chunk, a, k.kept, l.interval)
 				}
-				if k.unfound && claimed && a != 0 && !slices.ContainsFunc(e.Members, func(m Member) bool { return x.canSource(m, l.pg, k.chunk, a) }) {
+				if k.unfound && claimed && a != 0 && !slices.ContainsFunc(e.Members, func(m Member) bool { return x.canSource(m, l.pg, k.chunk, a) }) && !x.formerSource(l, k.chunk, k.kept) {
 					f := x.c.facts(k.chunk, x.c.versions(k.chunk, a, ^uint64(0)), memberDisks(e.Members)...)
 					f.From = x.c.intervalAt(l.pg)
 					return factsf(f, "%s: disk %d calls %v unfound with every disk kept, no member holding its acknowledged %#x", invHasSource, r.cfg.Disk, k.chunk, a)
@@ -661,21 +661,24 @@ func (x *epochChecks) fullSource(p int, l *lead, s int, m Member, ch core.ChunkI
 	return c.ListedIn == 0 && max(c.Whole, gatedWhole(st, ch)) == v && c.Version <= v
 }
 
-// formerSource reports whether lead l reads chunk ch's kept version v from a disk outside its interval that its decision
-// heard hold v clean: the disk holds v as its newest whole and lists nothing, or runs no store to say. A read it answers
-// without v calls the chunk unfound.
+// formerSource reports whether lead l reads chunk ch's kept version v from one of its formers that has not answered
+// without it: the disk holds v as its newest whole and lists nothing, or runs no store to say.
 func (x *epochChecks) formerSource(l *lead, ch core.ChunkID, v uint64) bool {
 	j, ok := slices.BinarySearchFunc(l.todo, ch, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) })
-	if !ok || l.todo[j].former == 0 {
-		return false
+	for f, d := range l.formers {
+		if !ok || l.todo[j].formerLacks&(1<<f) != 0 {
+			continue
+		}
+		n := x.c.node(d)
+		if n < 0 || x.c.reps[n] == nil || !x.c.reps[n].Store().Serving() {
+			return true
+		}
+		st := x.c.reps[n].Store()
+		if c, _ := st.Index().Chunk(testPool, ch); c.ListedIn == 0 && max(c.Whole, gatedWhole(st, ch)) == v && c.Version <= v {
+			return true
+		}
 	}
-	n := x.c.node(l.todo[j].former)
-	if n < 0 || x.c.reps[n] == nil || !x.c.reps[n].Store().Serving() {
-		return true
-	}
-	st := x.c.reps[n].Store()
-	c, _ := st.Index().Chunk(testPool, ch)
-	return c.ListedIn == 0 && max(c.Whole, gatedWhole(st, ch)) == v && c.Version <= v
+	return false
 }
 
 // reads reports whether primary node p can have a recovery read answered by node q: both run unpaused, no partition
