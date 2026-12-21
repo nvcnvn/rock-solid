@@ -33,7 +33,7 @@ TCnt(v) == v % TBase
 \* restart: a refusal of a version of its interval by a store that serves, an
 \* mfail line, has no step. That no step, not UnchangedIntervalAccepts, which
 \* a budget for "mfail" leaves silent on refusals, is what rejects one.
-TPlanSet == {[free |-> FALSE, m |-> TPlan, w |-> TWrites, f |-> {"restart", "format", "ownfail", "lateask", "mfail", "lose", "trim", "past", "late", "fill", "rot"},
+TPlanSet == {[free |-> FALSE, m |-> TPlan, w |-> TWrites, f |-> {"restart", "format", "ownfail", "lateask", "mfail", "lose", "trim", "past", "late", "fill", "rot", "formers"},
               t |-> 0, k |-> 100000, s |-> 100000]}
 TMaint == [p \in TPG |-> FALSE]
 TRates == [n \in TNode |-> {1000}]

@@ -181,6 +181,10 @@ vars == <<ctlVars, nodeVars, priVars, dataVars, leaseVars, clockVars, raftVars>>
 Writes == plan.w
 \* The plan's Raft group, with a voter on every node.
 Raft == "raft" \in plan.f
+\* Recovery reads former disks (FormerSources) only in traces and plans that set
+\* "formers": the reads at every retry take the other configurations past their
+\* time budget.
+Formers == "formers" \in plan.f
 
 Range(s) == {s[j] : j \in 1..Len(s)}
 Mem(p, i) == Range(ivs[p][i].mem)
@@ -1239,7 +1243,7 @@ PeerOn(n, p, J, P, U) ==
                   /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
                   /\ \A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss}
         former == UNION {UpIn(p, i) : i \in L..k - 1} \ Mem(p, k)
-        fs == [c \in Chunk |-> IF c \in unf THEN former ELSE {}]
+        fs == [c \in Chunk |-> IF Formers /\ c \in unf THEN former ELSE {}]
     IN /\ UpIn(p, k) \subseteq J
        /\ \A i \in NeedIv(p, k, L, GuAt(n, p)) : V \cap UpIn(p, i) # {}
        /\ LapseFor(J, p, k)
@@ -3289,7 +3293,8 @@ NoStranded ==
            want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
        IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ ServesCommitted(d, c))
           => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
-             \/ /\ \E d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c))
+             \/ /\ Formers
+                /\ \E d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c))
                 /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
              \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
 
@@ -4123,7 +4128,7 @@ RotEveryCopyPlans == {[Plan(<<>>, [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]],
 \* FormerSourcePlans: PG 2 moves its member 3 to disk 1, one write reaches the
 \* three, the move ends, and then (aftermoves) the write rots on both members, which restart:
 \* the removal's peering hears only the former member 3 hold it whole.
-FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "restart", "aftermoves"}) EXCEPT !.k = 4]}
+FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "restart", "aftermoves", "formers"}) EXCEPT !.k = 4]}
 RotRefillPlans ==
     LET w == <<Partial2[1], [Partial2[1] EXCEPT !.after = 1], [Partial2[2] EXCEPT !.after = 2]>>
     IN {[x EXCEPT !.k = 2] : x \in WithFlags({Plan(RefillDone.m, w, {})}, {"rot"})}
