@@ -12,7 +12,7 @@ import (
 // more than a heartbeat interval of leased time after the fence; the count restarts at the stall's
 // end (TestSeed11266StillStallsAcrossTheAckRound).
 func TestAStallSpanningTheAcknowledgmentRoundRestartsItsCount(t *testing.T) {
-	if err := sessionRun(t, 11266, sessionPlants{}, clientPlants{}, ""); err != nil {
+	if err := sessionRun(t, 11266, sessionPlants{}, clientPlants{}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -22,7 +22,7 @@ func TestAStallSpanningTheAcknowledgmentRoundRestartsItsCount(t *testing.T) {
 // next step, a run step (100 ms) later, then fences it 158 ms after that wait: 20.257 s after the
 // start on the leader's clocks.
 func TestADeadClientsSessionStartedAtAFailoverIsFencedInTime(t *testing.T) {
-	if err := sessionRun(t, 16488, sessionPlants{}, clientPlants{}, ""); err != nil {
+	if err := sessionRun(t, 16488, sessionPlants{}, clientPlants{}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 }

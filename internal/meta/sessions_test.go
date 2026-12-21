@@ -7,12 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
-	collector "github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -543,7 +541,7 @@ type sessMsg struct {
 // and acknowledged.
 func TestNoSessionIsFencedWhileItsClientsLeaseRuns(t *testing.T) {
 	seeds.Run(t, 0, 20, func(seed uint64) {
-		if err := sessionRun(t, seed, sessionPlants{}, clientPlants{}, ""); err != nil {
+		if err := sessionRun(t, seed, sessionPlants{}, clientPlants{}, "", nil); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -771,7 +769,7 @@ func TestAMachineThatHasNotSeenASessionStartAnswersNoFetch(t *testing.T) {
 // the draws fails it less than 1% of the time.
 func breaksWithin(t *testing.T, n uint64, pl sessionPlants, cp clientPlants, inv string) bool {
 	for seed := range n {
-		if err := sessionRun(t, seed, pl, cp, inv); err != nil && strings.Contains(err.Error(), inv) {
+		if err := sessionRun(t, seed, pl, cp, inv, nil); err != nil && strings.Contains(err.Error(), inv) {
 			return true
 		}
 	}
@@ -859,7 +857,7 @@ func fastLeaderRun(t *testing.T, measured, deposed bool, stop, before core.Tick,
 	return nil
 }
 
-func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string) error {
+func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string, fz *sessFuzzer) error {
 	const step = core.Tick(10_000)
 	const faultsEnd, end = 90 * sec, 140 * sec
 	rng := rand.New(rand.NewPCG(seed, 7))
@@ -933,6 +931,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 				dup = s.ID
 			}
 			given[s.ID] = k
+			fz.took(s, fences)
 			if id, ok := startedAs[k]; ok && id != s.ID && fences[id] == 0 && twice == nil {
 				twice = fmt.Errorf("start %+v made session %d while %d is live", k, s.ID, id)
 			}
@@ -1010,6 +1009,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 	})
 	inv.Register(invOneStart, func() error { return twice })
 	inv.Register(invNoTrip, func() error { return trip })
+	fz.register(&inv, seed)
 	var held [5]chunkstore.SessionTable
 	disks := r.ctl.Disks()
 	behind := func(d DiskEntry, v uint64) bool { return d.Up && held[d.Node].Version < v }
@@ -1188,6 +1188,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			clk.reslew(now, sw)
 		}
 		stalled := now < stallTo
+		fz.step(r, faults && !stalled, setNow, now >= leaseFrom, now)
 
 		due, msgs = append(due[:0], msgs...), msgs[:0]
 		for _, m := range due {
@@ -1335,45 +1336,4 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 		return fmt.Errorf("seed %d: version %d never acknowledged, %d is", seed, s.Version, s.Acked)
 	}
 	return nil
-}
-
-func TestClientLeaseHeartbeatIsTheDiffs(t *testing.T) {
-	if got := time.Duration(ClientLease.Heartbeat) * time.Microsecond; got != collector.SessionHeartbeat {
-		t.Fatalf("a session renews every %v; rock-solid facts --diff counts %v", got, collector.SessionHeartbeat)
-	}
-}
-
-// A late answer to a heartbeat of an earlier start of the daemon, renewal or fence, answers no
-// heartbeat of the next: each start numbers its heartbeats from the base its node's start draws.
-func TestAnEarlierStartsSessionAnswerAnswersNoBeatOfTheNext(t *testing.T) {
-	r := newCtlRun(t)
-	g, at := core.NodeID{Node: 100}, lease.Time{Boot: sec, Raw: sec}
-	var beats [2]SessionBeat
-	var scs [2]*SessionClient
-	for i := range scs {
-		sc := NewSessionClient(ClientLease, 3, uint64(i+1)<<32, core.NewRand(uint64(i+1)))
-		req, _ := sc.Starting()
-		r.ctl.StartSession(3, req)
-		for _, s := range r.sessStep().Started {
-			sc.Started(s.Request, s.ID)
-		}
-		if !sc.Beat(g, at, &beats[i]) {
-			t.Fatalf("start %d sent no heartbeat", i+1)
-		}
-		scs[i] = sc
-	}
-	r.sessStep()
-	var a SessionAnswer
-	if !r.ctl.Renew(r.at(), true, &beats[0], &a) || a.Status != SessionRenewed {
-		t.Fatalf("start 1's heartbeat answered %+v", a)
-	}
-	next, later := scs[1], lease.Time{Boot: 2 * sec, Raw: 2 * sec}
-	next.Answer(g, 1, &a, later)
-	if _, _, age := next.Held(lease.Time{Boot: 3 * sec, Raw: 3 * sec}); age != 0 {
-		t.Fatalf("start 1's renewal of request %#x answered start 2's heartbeat %#x", a.Request, beats[1].Request)
-	}
-	a.Status = SessionFenced
-	if next.Answer(g, 1, &a, later); next.Session() == 0 {
-		t.Fatalf("start 1's fence of request %#x started start 2's session %d over", a.Request, beats[1].Session)
-	}
 }

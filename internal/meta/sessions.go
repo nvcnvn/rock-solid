@@ -176,9 +176,10 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 	}
 	*a = SessionAnswer{Request: b.Request, Raw: t.Raw, Status: SessionFenced, Issuer: c.issuer, Grants: a.Grants[:0]}
 	if !c.live(b.Session) {
-		_, inTable := slices.BinarySearchFunc(c.sess.Sessions, b.Session, cmpSession)
-		c.grant(t.Boot, b, inTable, false, a)
-		return true
+		if _, inTable := slices.BinarySearchFunc(c.sess.Sessions, b.Session, cmpSession); !inTable || !c.plant.fencedRenews {
+			c.grant(t.Boot, b, inTable, false, a)
+			return true
+		}
 	}
 	i, _ := slices.BinarySearchFunc(c.sess.Sessions, b.Session, cmpSession)
 	if e := &c.sess.Sessions[i]; b.Incarnation > e.Incarnation {
@@ -195,7 +196,7 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 		tm.req, tm.aRaw = b.Request, t.Raw
 	}
 	a.Status = SessionHeld
-	if !tm.evict {
+	if !tm.evict || c.plant.evictedRenews {
 		tm.at, tm.wait, a.Status = t, wait, SessionRenewed
 	}
 	c.grant(t.Boot, b, true, !tm.evict, a)
@@ -338,6 +339,10 @@ type sessionPlants struct {
 	// leaves the pool's inputs, so refill deletes its members, up, in the table that adds their
 	// replacements.
 	replaceUp bool
+	// fencedRenews, evictedRenews and fencedStarts are the protocol fuzzer's: the leader renews a
+	// fenced session still in its table or one it is evicting, or answers a start sent again with
+	// the session it started, though fenced.
+	fencedRenews, evictedRenews, fencedStarts bool
 }
 
 // due reports whether the session's wait has passed on both of the leader's clocks at t.
@@ -430,7 +435,9 @@ func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *Contro
 		return false, nil
 	}
 	c.starts = slices.DeleteFunc(c.starts, func(s SessionStart) bool {
-		i := slices.IndexFunc(c.sess.Sessions, func(e SessionEntry) bool { return e.Node == s.Node && e.Start == s.Request && e.Fenced == 0 })
+		i := slices.IndexFunc(c.sess.Sessions, func(e SessionEntry) bool {
+			return e.Node == s.Node && e.Start == s.Request && (e.Fenced == 0 || c.plant.fencedStarts)
+		})
 		if i >= 0 {
 			s.ID = c.sess.Sessions[i].ID
 			out.Started = append(out.Started, s)
