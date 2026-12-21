@@ -1,11 +1,13 @@
 package chunkstore
 
 import (
+	"bytes"
 	"errors"
 	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -298,9 +300,24 @@ func (rr *rotRun) held(found, err error) error {
 	return err
 }
 
-// recordOf is the chunk versions node n maps in the record whose header is at header.
+// recordOf is the chunk versions node n logged or maps in the record whose header is at header: a later write in the
+// same record can supersede a version's blocks, leaving it unmapped but in the record.
 func (rr *rotRun) recordOf(n int, header core.LBA) []ChunkVersion {
 	var with []ChunkVersion
+	if header != 0 {
+		st, d := rr.r.c.reps[n].Store(), rr.r.c.s.Node(uint32(n)).Disk(0)
+		seg, at := uint32(uint64(header)/uint64(st.sb.SegmentBlocks)), uint32(uint64(header)%uint64(st.sb.SegmentBlocks))
+		if sh, err := disklog.DecodeSegmentHeader(d.Read(st.sb.LBA(seg, 0), 1)); err == nil {
+			left := st.sb.SegmentBlocks - at
+			if h, err := disklog.DecodeHeader(d.Read(header, uint64(left)), disklog.Place{LogID: st.sb.LogID, Seq: sh.Seq, Offset: at}, left, nil); err == nil {
+				for _, e := range h.Entries {
+					if e.Version != 0 && !slices.Contains(with, ChunkVersion{e.Chunk, e.Version}) {
+						with = append(with, ChunkVersion{e.Chunk, e.Version})
+					}
+				}
+			}
+		}
+	}
 	for _, ch := range rr.r.chunks {
 		for _, e := range rr.r.c.reps[n].Store().ix.overlapping(nil, testPool, ch, 0, 0, int(rr.r.span/core.BlockSize)) {
 			if header != 0 && e.Header == header && !slices.Contains(with, ChunkVersion{ch, e.Version}) {
@@ -309,4 +326,72 @@ func (rr *rotRun) recordOf(n int, header core.LBA) []ChunkVersion {
 		}
 	}
 	return with
+}
+
+// Regression (#335, seed 8001197 of the rot run): rep2, both disks stalled. X goes out; Y, then Z a millisecond later,
+// both of X's block, queue behind X's round and share the next record on each member, Z's block superseding Y's; all
+// three are acknowledged. The run rots that record's block, Z's, on both members, and both restart: replay drops the
+// record in doubt, and the decision keeps X. Y is lost on every copy by the run's own rot on its record, and is excused.
+func TestRotOnARecordExcusesAVersionItsLaterWriteSuperseded(t *testing.T) {
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
+	c := s.c
+	ch := chunkIn(pg0, 1, 0)
+	r := &primaryRun{c: c, chunks: [2]core.ChunkID{ch, ch}, ops: map[core.RequestID]faultOp{}, version: map[core.RequestID][]uint64{},
+		kept: map[uint32][]keptChunk{}, sent: map[[2]uint64]Update{}, acked: map[blockVersion][]byte{}, errs: map[string]error{}}
+	r.rot = &rotRun{r: r}
+	c.onPass = r.pass
+	c.record()
+	ms := s.members()
+	p, q := c.node(ms[0].Disk), c.node(ms[1].Disk)
+	submit := func(off, n uint32, fill byte) core.RequestID {
+		data := bytes.Repeat([]byte{fill}, int(n))
+		id := c.write(pg0, ch, off, data)
+		r.ops[id] = faultOp{c: ch, off: off, n: uint32(len(data)), data: data}
+		return id
+	}
+	acked := func(ids ...core.RequestID) {
+		for _, id := range ids {
+			if rp, ok := s.answered(id, 10_000_000); !ok || rp.Status != StatusOK {
+				t.Fatalf("write %d answered %+v %v", id, rp, ok)
+			}
+		}
+		c.settle()
+	}
+	hang := func(on bool) {
+		for _, n := range []int{p, q} {
+			c.s.Node(uint32(n)).Disk(0).Hang(on)
+		}
+	}
+	hang(true)
+	idX := submit(0, core.BlockSize, 0xaa)
+	c.runFor(5_000)
+	idY := submit(1000, 64, 0xbb)
+	c.runFor(1_000)
+	idZ := submit(2000, 64, 0xcc)
+	c.runFor(5_000)
+	hang(false)
+	acked(idX, idY, idZ)
+	z := c.newest(p, ch)
+	x, y := z-2, z-1
+	for _, n := range []int{p, q} {
+		r.rot.rotAt(n, ch, 0, sim.DamageRead)
+	}
+	for _, n := range []int{p, q} {
+		c.s.Crash(uint32(n), func(int, int, core.LBA) bool { return false })
+		c.s.Restart(uint32(n))
+	}
+	s.tick(30_000_000)
+	if k, ok := r.decision(ch, intervalOf(y)); !ok || k != x {
+		t.Fatalf("the decision after Y (%#x) and Z (%#x) kept %#x (%v), want X (%#x): their record is in doubt on both", y, z, k, ok, x)
+	}
+	if r.ackedKept(idY, y) {
+		t.Errorf("the check counts dropped Y (%#x) among the kept writes", y)
+	}
+	if err := r.errs[invAckedKept]; err != nil {
+		t.Errorf("Y (%#x) shared Z's (%#x) record, which rotted on every copy, and the check fails: %v", y, z, err)
+	}
 }
