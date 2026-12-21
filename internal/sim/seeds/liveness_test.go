@@ -81,6 +81,8 @@ var owed = map[string]bool{
 	"TestNoOwnerEvictsARunningClientWhileTheOldOwnerIsCutOff":               true,
 	"TestNoPGServesReadsFromTwoPrimaries":                                   true,
 	"TestNoSessionIsFencedWhileItsClientsLeaseRuns":                         true,
+	"TestTheProtocolFuzzerRenewsNoFencedOrEvictedSession":                   true,
+	"TestTheProtocolFuzzerEndsNoGracePeriodWithAStaleTerm":                  true,
 	"TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts":           true,
 	"TestNodesRunAFencedVoterFirstInANodesListMarksNoLiveDiskDown":          true,
 	"TestNodesRunAStoppedLeadersSuccessorMarksNoLiveDiskDown":               true,

@@ -23,7 +23,7 @@ func stallOwed(owed map[uint64]core.Tick) map[uint64]core.Tick {
 func TestSeed11266StillStallsAcrossTheAckRound(t *testing.T) {
 	stallKeepsOwed = true
 	defer func() { stallKeepsOwed = false }()
-	err := sessionRun(t, 11266, sessionPlants{}, clientPlants{}, "")
+	err := sessionRun(t, 11266, sessionPlants{}, clientPlants{}, "", nil)
 	if err == nil || !strings.Contains(err.Error(), "is still in the table") {
 		t.Fatalf("seed 11266 no longer replays its stall: %v", err)
 	}
