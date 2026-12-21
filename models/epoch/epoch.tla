@@ -2931,7 +2931,8 @@ EndTransfer(n) ==
 \* the copy only where its map still holds the block at the bad copy's version
 \* (Mend). A repair writes no record of a version and changes no map, so it is
 \* a stutter of the protocol (RepairStutters), and every copy it writes holds
-\* its version's bytes (RightBytes). With "rot3" only disk 3 rots.
+\* its version's bytes (RightBytes). With "rot3" only disk 3 rots; with "rotlate",
+\* only once the plan's membership changes are done.
 \* RepairAnyVersion takes any member's copy; RepairLate maps it over whatever
 \* version the disk holds the block at once the answer comes, as a copy entry
 \* whose source LBA a newer version reused would.
@@ -2943,6 +2944,7 @@ RotBlock(d, c, b) ==
     LET v == Content(c, MapOf(d, c))[b]
     IN /\ dnode[d] # 0
        /\ "rot3" \in plan.f => d = 3
+       /\ "rotlate" \in plan.f => step > Len(plan.m)
        /\ v # 0
        /\ ~Damaged(d, c, b, MapOf(d, c))
        /\ Fault("rot")
@@ -4117,7 +4119,7 @@ RotEveryCopyPlans == {[Plan(<<>>, [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]],
 \* FormerSourcePlans: PG 2 moves its member 3 to disk 1, one write reaches the
 \* three, the move ends, and the write rots on both members, which restart:
 \* the removal's peering hears only the former member 3 hold it whole.
-FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "restart"}) EXCEPT !.k = 4]}
+FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "rotlate", "restart"}) EXCEPT !.k = 4]}
 RotRefillPlans ==
     LET w == <<Partial2[1], [Partial2[1] EXCEPT !.after = 1], [Partial2[2] EXCEPT !.after = 2]>>
     IN {[x EXCEPT !.k = 2] : x \in WithFlags({Plan(RefillDone.m, w, {})}, {"rot"})}
