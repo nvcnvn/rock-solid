@@ -7,6 +7,12 @@
                                 stage=landed only when origin/main holds the branch or its gate; --by-hand says it landed in another
                                 form, and the table shows that somebody said so
   lane.py free                  open checklist items, and which of them name a path a lane works on
+  lane.py ready LANE COMMIT     its review passed at COMMIT, refused as ship refuses a tip that differs from it by more than a rebase; a
+                                later change of stage clears it
+  lane.py plan [--go]           where the ready lanes gate, oldest first, and why: a protocol lane (one that changes models/) alone, the rest in
+                                batches of up to 4 with no package shared. A lane joins the queue's last gate only while it is a batch that
+                                has started no job, with room and no package shared (it is built anew and its runs cancelled), else a gate
+                                of its own after it; nothing started and no other gate in the queue changes. --go sends them by ship and batch
   lane.py ship LANE --reviewed COMMIT [--on main|GATE]
                                 sends a reviewed branch to the gate: a clean tree, rebased if need be onto the gate in flight (or onto GATE, or
                                 main), no private value, lint, pushed as gate/<lane>, its lander started. It stops at the first that fails; run again
@@ -29,7 +35,7 @@ Typed: the stage, the next step, the note. Read: the worktree, the tip and the l
 agents' transcripts, a process that runs in the worktree), the gate's state (the file of runs ghrun.sh's waiters share) and whether it
 landed (origin/main as last fetched). The paths a lane plans to touch are lanes/<branch>.txt in the state folder, one a line, with `note: <other
 branch> <path> ...` for an overlap that was looked at. The table is lanes.json there, its log runs/lanes.log."""
-import contextlib, fcntl, glob, json, os, re, shlex, subprocess, sys, time
+import contextlib, fcntl, glob, json, os, re, shlex, signal, subprocess, sys, time
 
 DEV = os.path.dirname(os.path.abspath(__file__))
 ENV = dict(l.split("=", 1) for l in subprocess.run([f"{DEV}/env.sh"], capture_output=True, text=True, check=True).stdout.splitlines())
@@ -303,7 +309,8 @@ def in_flight(lanes, runs):
     last = {r["head_branch"][5:]: r for r in sorted(runs, key=lambda r: r["id"])
             if r["path"].endswith("/gate.yml") and (r.get("head_branch") or "").startswith("gate/")}
     names = {l["gate"] for l in lanes.values() if l["stage"] == "gate" and l.get("gate")}
-    states = {n: gate(n, runs) for n in names | {n for n, r in last.items() if r["status"] != "completed"}}
+    retired = {l["gate"] for l in lanes.values() if l["stage"] == "stopped" and l.get("gate")} - names
+    states = {n: gate(n, runs) for n in names | {n for n, r in last.items() if r["status"] != "completed"} - retired}
     good = {n: sha for n, (sha, state) in states.items() if sha and state != "landed" and not state.startswith("FAILED")}
     failed = {sha for sha, state in states.values() if state.startswith("FAILED")} | \
              {r["head_sha"] for r in last.values() if r["status"] == "completed" and r["conclusion"] != "success"}
@@ -385,7 +392,7 @@ def fetch():
     must("fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/gate/*:refs/remotes/origin/gate/*", timeout=180)
 
 
-def ship(name, reviewed, on):
+def ship(name, reviewed, on, pushed=None):
     l = read()["lanes"].get(name) or stop(f"no lane {name}: lane.py set {name} stage=review")
     members = l.get("members", {})
     if not os.access(ENV["hosts"], os.R_OK):
@@ -464,6 +471,8 @@ def ship(name, reviewed, on):
     must("update-ref", f"refs/remotes/origin/gate/{to}", tip)
     log(f"{name}: shipped {tip[:9]} as gate/{to} on {under} {base[:9]}, reviewed at {full[:9]}")
     print(f"lane: pushed gate/{to} at {tip[:9]} on {under}:\n{git('log', '--format=%h %s', f'{base}..{tip}')}", flush=True)
+    if pushed:
+        pushed(to)
     lander(name)
 
 
@@ -531,7 +540,7 @@ def plan(name, reviewed, force, on, old_gate=None):
     return under, base, commits
 
 
-def build(name, reviewed, under, base, commits, on):
+def build(name, reviewed, under, base, commits, on, pushed=None):
     """build cherry-picks the planned commits onto base, on a branch and worktree name, records the batch, and ships it. ship picks the
     base again under its lock and rebases onto a gate pushed meanwhile."""
     path = f"{MAIN}/.claude/worktrees/{name}"
@@ -544,7 +553,7 @@ def build(name, reviewed, under, base, commits, on):
             run("git", "branch", "-D", name)
             stop(f"{n} does not cherry-pick onto the lanes before it on {under}; the batch is gone: batch {n} apart, or rebase it\n{out}")
     change(name, {"stage": "review", "note": "lanes: " + " ".join(commits), "members": {n: reviewed[n] for n in commits}})
-    ship(name, must("rev-parse", "HEAD", cwd=path), on)
+    ship(name, must("rev-parse", "HEAD", cwd=path), on, pushed)
 
 
 def batch(name, specs, force, dry, on):
@@ -576,6 +585,12 @@ def failed_packages(run_id):
     return pkgs
 
 
+def again(name, lanes):
+    """again returns the name of a batch built anew: NAME-2, or the next number free."""
+    stem = re.sub(r"-\d+$", "", name)
+    return next(n for n in (f"{stem}-{i}" for i in range(2, 1000)) if n not in lanes and not git("rev-parse", "-q", "--verify", f"refs/heads/{n}"))
+
+
 def batch_drop(name, drop, force):
     """batch_drop sends the lane, and the lanes stacked on it, back to their authors after their batch failed, and ships the batch again
     without them. It changes nothing before the new batch's checks pass, so after one that stopped it runs again."""
@@ -605,8 +620,7 @@ def batch_drop(name, drop, force):
     tips = {n: git("rev-parse", "-q", "--verify", f"refs/heads/{lanes[n]['branch']}") for n in members}
     above = [n for n in members if n != drop and tips[n] and drop in beneath(lanes, n, tips[n], l["base"])]
     rest = {n: c for n, c in members.items() if n != drop and n not in above}
-    stem = re.sub(r"-\d+$", "", name)
-    new = next(n for n in (f"{stem}-{i}" for i in range(2, 1000)) if n not in lanes and not git("rev-parse", "-q", "--verify", f"refs/heads/{n}"))
+    new = again(name, lanes)
     planned = plan(new, rest, True, None, l["gate"]) if rest else None
     why = f"run {ids} failed {' '.join(pkgs) or 'with no package named'}"
     change(drop, {"stage": "fixing", "gate": "", "next": "fix it, have the fix reviewed, and batch it again", "note": f"dropped from {name}: {why}"})
@@ -618,6 +632,213 @@ def batch_drop(name, drop, force):
         print(f"lane: {new} is {name} without {' and '.join([drop] + above)}; if it stops, fix what it says and run lane.py batch-drop {name} {drop} "
               "again", flush=True)
         build(new, rest, *planned, None)
+
+
+# ---------------------------------------------------------------- the plan
+
+FULL = 4  # lanes a batch holds
+BOOKING = ("changes", "wait", "plan", "gate")  # gate.yml's jobs that plan and book: changes starts at once, the verdict last
+
+
+def ready(name, reviewed):
+    """ready marks a reviewed lane for plan, at the commit that was reviewed."""
+    l = read()["lanes"].get(name) or stop(f"no lane {name}: lane.py set {name} stage=review")
+    if l["stage"] not in WORKED:
+        stop(f"{name} is {l['stage']}: a lane is ready before its gate")
+    full = commit_id(reviewed)
+    tip = git("rev-parse", "-q", "--verify", f"refs/heads/{l['branch']}") or stop(f"no branch {l['branch']}")
+    fetch()
+    if odd := same(full, tip, must("rev-parse", "origin/main")):
+        stop(f"{l['branch']} at {tip[:9]} is not what was reviewed at {full[:9]}:\n{odd}\nHave the difference reviewed, then ready it at {tip[:9]}")
+    change(name, {"ready": {"commit": full, "at": time.time()}, "next": "ready: lane.py plan"})
+
+
+def started(name, sha, runs, since):
+    """started says why gate/<name>, pushed at since, counts as started, or nothing: a run of posix, maelstrom or getting-started under way
+    (they start at the push), a job of its gate run that checks something, no run yet a moment after the push, or no answer from GitHub."""
+    mine = gate_runs(name, sha, runs)
+    if not mine:
+        return "was pushed under 2 minutes ago, before GitHub shows its runs" if time.time() - since < 120 else ""
+    if other := sorted(w for w, r in mine.items() if w != "gate" and r["status"] in ("in_progress", "completed")):
+        return f"has a {' and '.join(other)} run under way"
+    if "gate" not in mine:
+        return ""
+    rc, out = run("gh", "api", f"repos/{REPO}/actions/runs/{mine['gate']['id']}/jobs?per_page=100", timeout=120)
+    try:
+        jobs = json.loads(out)["jobs"] if rc == 0 else None
+    except ValueError:
+        jobs = None
+    if jobs is None:
+        return f"has started a job as far as anyone knows: GitHub does not say ({out[:100]})"
+    return "has started a job" if any(j["name"].split(" (")[0] not in BOOKING and (j["status"] == "in_progress" or j.get("conclusion") not in (None, "skipped"))
+                                      for j in jobs) else ""
+
+
+def fresh(taken):
+    """fresh returns a new batch's name, b<month><day><letters>, which no lane, branch or gate has."""
+    stem, letters = "b" + time.strftime("%m%d"), "abcdefghijklmnopqrstuvwxyz"
+    return next(n for n in (stem + c for c in [*letters, *(a + b for a in letters for b in letters)])
+                if n not in taken and not git("rev-parse", "-q", "--verify", f"refs/heads/{n}")
+                and not git("rev-parse", "-q", "--verify", f"refs/remotes/origin/gate/{n}"))
+
+
+def plan_gates(go):
+    """plan_gates decides the gates of the ready lanes, says why, and with go sends them: a protocol lane gates alone, the others join
+    the queue's last gate while it is a batch that has started no job, with room and no package shared, else batches of their own
+    after it, oldest ready first. What has started, and every gate but the last, is never changed: a batch rebuilt there would
+    rebuild every gate stacked on it."""
+    lanes = read()["lanes"]
+    ready = sorted((n for n, l in lanes.items() if l.get("ready") and l["stage"] in WORKED), key=lambda n: lanes[n]["ready"]["at"])
+    if not ready:
+        return print("lane: no lane is ready: lane.py ready LANE COMMIT, once its review is done")
+    fetch()
+    under, base = base_of("", {}, None)
+    runs = runs_file()
+    tail = next((n for n, l in lanes.items() if l.get("members") and l["stage"] == "gate" and under == f"gate/{l.get('gate')}"), None)
+    room, closed = 0, ""
+    if under == "main":
+        closed = "the queue is empty"
+    elif not tail:
+        closed = f"{under}, the queue's last gate, is no batch"
+    elif len(lanes[tail]["members"]) >= FULL:
+        closed = f"{tail}, the queue's last gate, is full"
+    elif why := started(lanes[tail]["gate"], base, runs, lanes[tail]["since"]):
+        closed = f"{tail}, the queue's last gate, {why}"
+    else:
+        room = FULL - len(lanes[tail]["members"])
+    print(f"lane: the queue ends at {under} ({base[:9]})" + (f": {closed}" if closed else
+          f", batch {tail} of {' '.join(lanes[tail]['members'])}, which has started no job"))
+
+    waits, tips, below = {}, {}, {}
+    for n in ready:
+        l = lanes[n]
+        tip = git("rev-parse", "-q", "--verify", f"refs/heads/{l['branch']}")
+        if not tip:
+            waits[n] = f"there is no branch {l['branch']}"
+        elif odd := same(l["ready"]["commit"], tip, base):
+            waits[n] = f"at {tip[:9]} it is not what was ready at {l['ready']['commit'][:9]}: once reviewed, lane.py ready {n} {tip[:9]}"
+        else:
+            under_it = list(beneath(lanes, n, tip, base))
+            if notready := [b for b in under_it if b not in ready]:
+                waits[n] = f"it holds commits of {' and '.join(notready)}, not ready"
+            tips[n], below[n] = tip, [b for b in under_it if b in ready]
+    while late := [n for n in tips if n not in waits and any(b in waits for b in below[n])]:
+        for n in late:
+            waits[n] = f"it is stacked on {' and '.join(b for b in below[n] if b in waits)}, which waits"
+    tips = {n: t for n, t in tips.items() if n not in waits}
+    commits = picks(tips, base) if tips else {}
+    files = {n: files_of(cs) for n, cs in commits.items()}
+    for n, cs in commits.items():
+        if not cs:
+            waits[n] = f"{under} holds all of it already"
+    pkgs = {n: {p for p in map(package, fs) if p} for n, fs in files.items()}
+    below = {n: [b for b in bs if b in commits and b not in waits] for n, bs in below.items()}
+
+    gates = []  # in the order they queue: {"name", "lanes", "pkgs", "alone", "rebuilds"}
+    if room:
+        members = lanes[tail]["members"]
+        gates.append({"name": again(tail, lanes), "lanes": [], "rebuilds": tail, "alone": False,
+                      "pkgs": {p for f in files_of([c for cs in picks(members, lanes[tail]["base"]).values() for c in cs]) for p in [package(f)] if p}})
+    where, why = {}, {}
+    todo = [n for n in ready if n in commits and n not in waits]
+    while todo:
+        n = next(n for n in todo if all(b in where for b in below[n]))  # a stacked lane after the lanes under it
+        todo.remove(n)
+        floor = max((where[b] for b in below[n]), default=0)
+        if alone := gated_alone(files[n]):
+            gates.append({"name": n, "lanes": [n], "alone": True})
+            where[n], why[n] = len(gates) - 1, f"gates alone: it changes {' '.join(alone[:4])}"
+            continue
+        no = [closed] if closed else []
+        if below[n]:
+            no.append(f"it goes after {' and '.join(below[n])}, under it")
+        for i, g in enumerate(gates):
+            size = len(g["lanes"]) + (len(lanes[g["rebuilds"]]["members"]) if g.get("rebuilds") else 0)
+            label = g.get("rebuilds") or g["name"]
+            if g["alone"]:
+                continue
+            if i < floor:
+                no.append(f"{label} comes before {' and '.join(below[n])}")
+            elif size >= FULL:
+                no.append(f"{label} is full")
+            elif shared := both(pkgs[n], g["pkgs"]):
+                no.append(f"it shares {' '.join(sorted(shared)[:3])} with {label}")
+            else:
+                g["lanes"].append(n)
+                g["pkgs"] |= pkgs[n]
+                where[n] = i
+                why[n] = (f"joins {label}, the queue's last gate, as {g['name']}: no job started, room, no package shared" if g.get("rebuilds")
+                          else f"goes in batch {g['name']}" + (": " + "; ".join(no) if no else ""))
+                break
+        else:
+            gates.append({"name": fresh(set(lanes) | {g["name"] for g in gates}), "lanes": [n], "pkgs": set(pkgs[n]), "alone": False})
+            where[n], why[n] = len(gates) - 1, f"goes in new batch {gates[-1]['name']}" + (": " + "; ".join(no) if no else "")
+    for n in ready:
+        print(f"lane: {n} " + (why[n] if n in why else f"waits: {waits[n]}"))
+    gates = [g for g in gates if g["lanes"]]
+    on = under
+    print("lane: the gates to send, in order:" if gates else "lane: no gate to send")
+    for g in gates:
+        old = lanes[g["rebuilds"]]["members"] if g.get("rebuilds") else {}
+        if old:
+            on = named(lanes[g["rebuilds"]]["base"])
+        print(f"  {g['name']} on {on}: {' '.join([*old, *g['lanes']])}" + (f" (rebuilds {g['rebuilds']}, whose runs are cancelled)" if old else ""))
+        on = g["name"]
+    if not go:
+        return
+    on = under
+    for g in gates:
+        reviewed = {n: lanes[n]["ready"]["commit"] for n in g["lanes"]}
+        if g["alone"]:
+            ship(g["name"], reviewed[g["name"]], on)
+        elif g.get("rebuilds"):
+            rebuild(g["rebuilds"], g["name"], reviewed, base)
+        else:
+            build(g["name"], reviewed, *plan(g["name"], reviewed, False, on), on)
+        on = "gate/" + read()["lanes"][g["name"]]["gate"]
+
+
+def named(base):
+    """named returns what --on calls a gate's base: main, or the gate at it."""
+    if ancestor(base, "origin/main"):
+        return "main"
+    gate = git("for-each-ref", "--format=%(refname:lstrip=4)", "--points-at", base, "refs/remotes/origin/gate/").split("\n")[0]
+    return f"gate/{gate}" if gate else stop(f"no gate is at {base[:9]}, which a gate in flight is on")
+
+
+def rebuild(old, new, joining, sha):
+    """rebuild builds the batch old, the queue's last gate, anew as new with the lanes joining it, on old's base. Only once new's gate is
+    pushed are old's runs cancelled, its lander stopped and the batch stopped: a rebuild that stops before leaves old as it was, and
+    new gone."""
+    l = read()["lanes"][old]
+    on = named(l["base"])
+    reviewed = l["members"] | joining
+
+    def retire(to):
+        for pid in landers(l["gate"], processes()):
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGTERM)
+        left = []
+        for r in gate_runs(l["gate"], sha, runs_file()).values():
+            if r["status"] != "completed":
+                rc, out = run("env", "CANCEL_BY=lane", f"{DEV}/cancel.sh", str(r["id"]), f"lane.py plan rebuilds {old} as {new} with {' '.join(joining)}",
+                              timeout=600)
+                if rc:
+                    left.append(f"{r['id']} ({out[:100]})")
+        change(old, {"stage": "stopped", "next": "", "note": f"lanes: {' '.join(l['members'])}; rebuilt as {new} with {' '.join(joining)}"})
+        if left:
+            print(f"lane: CANCEL BY HAND, or gate/{l['gate']} may land beside gate/{to}: scripts/dev/cancel.sh for run {' and '.join(left)}")
+    planned = plan(new, reviewed, False, on, l["gate"])
+    try:
+        build(new, reviewed, *planned, on, retire)
+    except SystemExit:
+        if read()["lanes"].get(new, {}).get("stage") != "gate":
+            run("git", "worktree", "remove", "--force", f"{MAIN}/.claude/worktrees/{new}")
+            run("git", "branch", "-D", new)
+            with table() as t:
+                t["lanes"].pop(new, None)
+            print(f"lane: the rebuild stopped before its push: {old} goes on as it was, and {new} is gone")
+        raise
 
 
 # ---------------------------------------------------------------- the watchdog
@@ -841,6 +1062,7 @@ def change(name, pairs):
             if k == "stage" and l["stage"] != v:
                 l["since"] = time.time()
                 l.pop("by_hand", None)
+                l.pop("ready", None)  # of the stage before
             if k == "gate":
                 l.pop("base", None)  # of the gate before, which ship chose
             l[k] = v
@@ -889,6 +1111,10 @@ def main(a):
         batch(a[1], specs, "--force" in args, "--dry" in args, on)
     elif a[0] == "batch-drop" and a[3:] in ([], ["--force"]) and len(a) >= 3:
         batch_drop(a[1], a[2], len(a) == 4)
+    elif a[0] == "ready" and len(a) == 3:
+        ready(a[1], a[2])
+    elif a in (["plan"], ["plan", "--go"]):
+        plan_gates(len(a) == 2)
     elif a[0] == "lander" and len(a) == 2:
         lander(a[1])
     elif a in (["watch"], ["watch", "--dry"]):

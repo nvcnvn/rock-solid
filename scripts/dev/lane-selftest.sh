@@ -555,6 +555,125 @@ lane batch-drop s1 sg && bad "a rebuild whose lint fails"; has "it says to run i
 lane batch-drop s1 sg || bad "the second run did not ship"
 [ "$(r log --format=%s "$(tip main)..s1-3" | tr '\n' '|')" = "internal/si/i.go: one|" ] || bad "s1-3's commits: $(r log --oneline "$(tip main)..s1-3")"
 lane; has "the lower lane" '^sg +fixing '; has "the upper goes with it" '^sh +review .* on sg, dropped from s1 with it$'; has "the rest" '^si +gate .* s1-3: '
+# Plan, on lanes replayed from 2026-12-20/21: each lane's commit as main holds it (git show --name-only), its paths written on a branch of
+# its own. tail305 and roll301 on it -> tail305 alone, roll301 after it, as they gated; lin304 voter302 -> b1221k; slot189 mem303 -> b1221l.
+# Two differ, by today's rules: conform291 changes models/epoch/trace_epoch.tla, so it gates alone (b1221j took it with idle244 by hand,
+# before batch refused a lane under models/), and flake306 and lintfast both change lane.py and its selftest, which b1221i took together
+# by hand: plan keeps batch's rule and sends lintfast in a batch after.
+rm -f "$T/state/lanes.json"; runs 1 0 completed success main; r checkout -q main; r merge -q --ff-only origin/main
+replay() {
+	local p
+	branch "$1" "$2"
+	for p in "${@:3}"; do mkdir -p "$(dirname "$T/wt/$1/$p")"; echo "$1" >"$T/wt/$1/$p"; done
+	w "$1" add -A; w "$1" commit -qm "$1 replayed"; lane set "$1" stage=review
+}
+replay tail305 main models/epoch/ci-rot-two-chunks.cfg models/epoch/epoch.tla scripts/model-times.tsv
+replay roll301 tail305 cmd/rock-solid/adopt_linux.go cmd/rock-solid/adopt_linux_test.go cmd/rock-solid/csi.go cmd/rock-solid/csi_test.go \
+	cmd/rock-solid/main.go cmd/rock-solid/mount_linux.go cmd/rock-solid/review301_linux_test.go cmd/rock-solid/review301_test.go \
+	cmd/rock-solid/review301b_linux_test.go docs/design/file-frontend-ops.md docs/operator/how-to/upgrade.md docs/operator/reference/cli.md \
+	internal/frontend/fuse/review301_linux_test.go internal/frontend/fuse/review301_test.go internal/frontend/fuse/state.go internal/frontend/fuse/statenewer_test.go
+replay lin304 main internal/chunkstore/chunkhist_cases_test.go internal/chunkstore/chunkhist_test.go internal/chunkstore/rot_faults_test.go
+replay voter302 main cmd/rock-solid/ctl_linux.go cmd/rock-solid/ctl_linux_test.go docs/design/operating.md internal/meta/ctlask.go internal/meta/ctlask_node_test.go
+replay slot189 main docs/design/log-cleaning.md internal/chunkstore/live.go internal/chunkstore/repair.go internal/chunkstore/repair_test.go \
+	internal/chunkstore/slot_floor_wait_test.go internal/chunkstore/slots_regress_test.go internal/chunkstore/store.go
+replay mem303 main internal/fsclient/fsclient_test.go internal/fsclient/lockrun_test.go
+replay conform291 main docs/design/protocol-models.md internal/chunkstore/conform_test.go internal/chunkstore/repair_test.go \
+	internal/chunkstore/rot_faults_test.go internal/trace/record.go internal/trace/record_test.go models/epoch/trace_epoch.tla scripts/conform.sh \
+	tools/tracedata/lines.go tools/tracedata/main.go tools/tracedata/main_test.go
+replay idle244 main internal/loop/looptest/idle_test.go internal/loop/looptest/store_loop_test.go internal/node/nodes_faultcost_test.go
+replay flake306 main scripts/dev/lane-selftest.sh scripts/dev/lane.py
+replay lintfast main .github/workflows/gate.yml .github/workflows/lint-full.yml docs/design/testing-clusters.md scripts/dev/lane-selftest.sh \
+	scripts/dev/lane.py scripts/dev/pregate.sh scripts/dev/selftest.sh scripts/gate-branch-test.sh scripts/gate-branch.sh scripts/gate-plan.sh \
+	scripts/lint.sh scripts/test-health.tsv tools/sweep/health.go
+replay audit240 main cmd/rock-solid/admin.go cmd/rock-solid/admin_test.go docs/design/ctl-lost-log.md internal/meta/ctlask.go \
+	internal/meta/ctlask_node_test.go internal/node/node.go internal/node/node_move_test.go internal/node/nodes_audit_test.go \
+	internal/node/nodes_fenced_test.go internal/node/nodes_run_test.go internal/node/nodes_sweep_test.go
+B='b[0-9]{4}[a-z]'
+lane plan; has "nothing ready" '^lane: no lane is ready'
+lane ready roll301 "$(tip roll301^)"; has "a commit that was not reviewed" "^lane: stopped: roll301 at .* is not what was reviewed"
+lane set tail305 stage=gate; lane ready tail305 "$(tip tail305)"; has "a lane at the gate" '^lane: stopped: tail305 is gate'; lane set tail305 stage=review
+# readied NAME...: the lanes ready in that order. unready NAME...: back to review.
+readied() { local n; for n in "$@"; do lane ready "$n" "$(tip "$n")" || bad "$n not ready"; done; }
+unready() { local n; for n in "$@"; do lane set "$n" stage=building; lane set "$n" stage=review; done; }
+readied tail305 roll301; lane plan
+has "an empty queue" "^lane: the queue ends at main \($(tip main | cut -c1-9)\): the queue is empty$"
+has "tail305" '^lane: tail305 gates alone: it changes models/epoch/ci-rot-two-chunks.cfg models/epoch/epoch.tla$'
+has "roll301" "^lane: roll301 goes in new batch $B: the queue is empty; it goes after tail305, under it$"
+has "their order" "^  tail305 on main: tail305$"; has "roll301 after it" "^  $B on tail305: roll301$"
+unready tail305 roll301; lane plan; has "a stage change ends ready" '^lane: no lane is ready'
+readied lin304 voter302; lane plan; has "b1221k" "^  $B on main: lin304 voter302$"; has "voter302's reason" "^lane: voter302 goes in batch $B: the queue is empty$"
+unready lin304 voter302; readied slot189 mem303; lane plan; has "b1221l" "^  $B on main: slot189 mem303$"
+unready slot189 mem303; readied conform291 idle244; lane plan
+has "conform291 by its trace spec" '^lane: conform291 gates alone: it changes models/epoch/trace_epoch.tla$'; has "idle244" "^  $B on conform291: idle244$"
+# up, stacked on lintfast, shares nothing with flake306's batch, but goes after lintfast, in its batch.
+branch up lintfast; change up internal/up/u.go one; lane set up stage=review
+unready conform291 idle244; readied flake306 lintfast audit240 up; lane plan
+has "flake306 and audit240" "^  $B on main: flake306 audit240$"; has "lintfast after, and up with it" "^  $B on $B: lintfast up$"
+has "lintfast's reason" "^lane: lintfast goes in new batch $B: the queue is empty; it shares scripts/dev/lane-selftest.sh scripts/dev/lane.py with $B$"
+unready flake306 lintfast audit240 up
+readied lintfast mem303 slot189 roll301; lane plan; has "roll301 waits for tail305" '^lane: roll301 waits: it holds commits of tail305, not ready$'
+has "three that share nothing" "^  $B on main: lintfast mem303 slot189$"
+unready lintfast mem303 slot189 roll301
+r checkout -q main; for n in $(r for-each-ref --format='%(refname:lstrip=2)' refs/heads/ | grep -vx main); do lane set "$n" stage=stopped; done
+# The queue: a lane joins the last gate in the queue while it is a batch that has started no job, has room and shares no package; a
+# started one, a full one, one it shares a package with or a lone lane's makes a new batch after it; a protocol lane gates alone, last.
+# jobs STATE: the jobs of every run, a seeds job in that state beside the jobs that only plan and book, which start at once.
+printf '#!/bin/bash\necho "$*" >>"$T/cancels"\n' >"$T/repo/scripts/dev/cancel.sh"; chmod +x "$T/repo/scripts/dev/cancel.sh"
+r add -A; r commit -qm "cancel stub"; r push -q origin main; : >"$T/cancels"
+jobs() { echo "{\"jobs\":[{\"name\":\"changes\",\"status\":\"completed\",\"conclusion\":\"success\"},{\"name\":\"plan\",\"status\":\"in_progress\"},
+	{\"name\":\"conform\",\"status\":\"completed\",\"conclusion\":\"skipped\"},{\"name\":\"seeds (1)\",\"status\":\"$1\"}]}" >"$T/jobs.json"; }
+for n in qa qb qc qd qf z1 z2 z3 z4 z5; do branch $n; change $n "internal/$n/a.go" one; lane set $n stage=review; done
+branch qe; change qe internal/qd/e.go one; lane set qe stage=review; branch qg; change qg models/q/q.tla one; lane set qg stage=review
+readied qa qb; lane plan --go || bad "the first batch was not sent"
+QA=$(r for-each-ref --format='%(refname:lstrip=4)' refs/remotes/origin/gate/ | grep -E "^$B$")
+[ -n "$QA" ] && [ "$(r log --format=%s "$(tip main)..origin/gate/$QA" | tr '\n' '|')" = "internal/qb/a.go: one|internal/qa/a.go: one|" ] || bad "the first batch: $(gates)"
+jobs queued; runs 90 "$(tip "$QA")" in_progress '' "gate/$QA"
+readied qc; lane plan
+has "an unstarted batch at the tail" "^lane: the queue ends at gate/$QA \(.*\), batch $QA of qa qb, which has started no job$"
+has "qc joins it" "^lane: qc joins $QA, the queue's last gate, as $QA-2: no job started, room, no package shared$"
+has "rebuilt" "^  $QA-2 on main: qa qb qc \(rebuilds $QA, whose runs are cancelled\)$"
+# A rebuild whose lint fails changes nothing: the tail keeps its gate, its run and its members, and the new batch is gone.
+touch "$T/lint-fails"; lane plan --go && bad "a rebuild whose lint fails was sent"; rm "$T/lint-fails"
+has "it says so" "^lane: the rebuild stopped before its push: $QA goes on as it was, and $QA-2 is gone$"
+[ ! -s "$T/cancels" ] || bad "a rebuild that stopped cancelled the tail's run: $(cat "$T/cancels")"
+lane; has "the tail as it was" "^$QA +gate .* $QA: running gate"; has "its member as it was" "^qa +gate .* $QA: running gate .* lands with $QA +in batch $QA$"
+hasnt "the new batch" "^$QA-2 "; ! r rev-parse -q --verify "refs/heads/$QA-2" >/dev/null || bad "the new batch's branch is left"
+# Once the new gate is pushed, the tail's runs are cancelled and its lander stopped.
+/bin/sleep 300 & pid=$!; echo "$pid 1 00:10 /bin/bash scripts/dev/land-after.sh $QA x $(tip main)" >"$T/ps"
+lane plan --go || bad "the rebuild was not sent"
+kill -0 $pid 2>/dev/null && { bad "the old lander still runs"; kill $pid; }; rm "$T/ps"
+[ "$(cat "$T/cancels")" = "90 lane.py plan rebuilds $QA as $QA-2 with qc" ] || bad "the queued run was not cancelled: $(cat "$T/cancels")"
+[ "$(r log --format=%s "$(tip main)..$QA-2" | tr '\n' '|')" = "internal/qc/a.go: one|internal/qb/a.go: one|internal/qa/a.go: one|" ] || bad "$QA-2: $(gates)"
+lane; has "the old batch" "^$QA +stopped .* rebuilt as $QA-2 with qc$"; has "a member" "^qa +gate .* $QA-2: .* lands with $QA-2"; has "the new one" "^qc +gate .* $QA-2: "
+# posix starts at the push: a gate whose posix run is under way has started, though every job of its gate run waits.
+jobs queued; printf '{"workflow_runs":[{"id":91,"path":".github/workflows/gate.yml","head_sha":"%s","status":"in_progress","conclusion":"","head_branch":"gate/%s"},
+	{"id":93,"path":".github/workflows/posix.yml","head_sha":"%s","status":"in_progress","conclusion":"","head_branch":"gate/%s"}]}' \
+	"$(tip "$QA-2")" "$QA-2" "$(tip "$QA-2")" "$QA-2" >"$T/runs.json"; rm -f "$T/state/runs/gh-runs.json"*
+readied qd; lane plan; has "a posix run" "^lane: the queue ends at gate/$QA-2 \(.*\): $QA-2, the queue's last gate, has a posix run under way$"; unready qd
+jobs in_progress; runs 91 "$(tip "$QA-2")" in_progress '' "gate/$QA-2"; : >"$T/cancels"
+readied qd; lane plan; has "a started gate" "^lane: the queue ends at gate/$QA-2 \(.*\): $QA-2, the queue's last gate, has started a job$"
+has "qd makes a batch" "^lane: qd goes in new batch $B: $QA-2, the queue's last gate, has started a job$"
+lane plan --go || bad "qd's batch was not sent"; [ ! -s "$T/cancels" ] || bad "a started gate was cancelled: $(cat "$T/cancels")"
+QD=$(lane; sed -n 's/^qd  *gate .*  \([^ :]*\): .*/\1/p' <<<"$out"); [ -n "$QD" ] || bad "qd's gate: $out"
+[ "$(r log --format=%s "$(tip "$QA-2")..$QD" | tr '\n' '|')" = "internal/qd/a.go: one|" ] || bad "$QD is not on $QA-2: $(gates)"
+readied qf; lane plan
+has "a gate just pushed" "^lane: the queue ends at gate/$QD \(.*\): $QD, the queue's last gate, was pushed under 2 minutes ago, before GitHub shows its runs$"; unready qf
+# Two gates wait, neither started: the head stays as it is. qe shares qd's package, qf joins, qg gates alone at the tail.
+jobs queued; runs 91 "$(tip "$QA-2")" in_progress '' "gate/$QA-2" 92 "$(tip "$QD")" in_progress '' "gate/$QD"
+readied qe qf qg; lane plan
+has "qe" "^lane: qe goes in new batch $B: it shares internal/qd with $QD$"; has "qf" "^lane: qf joins $QD, the queue's last gate, as $QD-2: "
+has "qg" '^lane: qg gates alone: it changes models/q/q.tla$'
+has "the order" "^  $QD-2 on gate/$QA-2: qd qf \(rebuilds $QD, whose runs are cancelled\)$"; has "qe next" "^  $B on $QD-2: qe$"; has "qg last" "^  qg on $B: qg$"
+hasnt "the head" "$QA-2 \(rebuilds"
+lane plan --go || bad "the three gates were not sent"
+[ "$(cat "$T/cancels")" = "92 lane.py plan rebuilds $QD as $QD-2 with qf" ] || bad "only the tail's run is cancelled: $(cat "$T/cancels")"
+[ "$(r log --format=%s "$(tip "$QA-2")..origin/gate/qg" | tr '\n' '|')" = "models/q/q.tla: one|internal/qd/e.go: one|internal/qf/a.go: one|internal/qd/a.go: one|" ] ||
+	bad "the gates' stack: $(r log --oneline "$(tip "$QA-2")..origin/gate/qg")"
+lane; has "qg at the gate" '^qg +gate .* qg: '
+# The tail is a lone lane's gate: a new batch after it. Four lanes fill a batch: the fifth goes in the next, and later in a new one.
+readied z1 z2 z3 z4 z5; lane plan; has "a lone gate at the tail" "^lane: the queue ends at gate/qg \(.*\): gate/qg, the queue's last gate, is no batch$"
+has "a full batch" "^lane: z5 goes in new batch $B: gate/qg, the queue's last gate, is no batch; $B is full$"
+unready z5; lane plan --go || bad "z1-z4 were not sent"; readied z5; lane plan; has "the full tail" "^lane: the queue ends at .*, the queue's last gate, is full$"
 [ -z "$(grep -vE '^(api|run list|run view --job 90[12] --log)' "$T/calls")" ] || bad "gh was asked to do something: $(grep -vE '^(api|run list)' "$T/calls")"
 
 [ $fail = 0 ] && echo "lane-selftest: ok"

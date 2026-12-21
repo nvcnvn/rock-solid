@@ -5,7 +5,7 @@ what it does and how to run it; run them from your own worktree, whose committed
 
 | Script | What for |
 | --- | --- |
-| `lane.py` | the table of the work under way: each lane's stage, last sign of life, gate and next step; sends a reviewed branch to the gate; looks for what is stuck |
+| `lane.py` | the table of the work under way: each lane's stage, last sign of life, gate and next step; decides which reviewed lanes gate alone or together, and sends them; looks for what is stuck |
 | `pregate.sh` (`pregate-run.sh`) | what the gate will check of a change, once before review and after each fix round |
 | `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners; while none has room it asks each again every 10 s |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
@@ -31,12 +31,29 @@ names the lanes that share one. A lane reads as landed when `origin/main` holds 
 scripts/dev/lane.py                                            # the table
 scripts/dev/lane.py set bug12 stage=review next="second check" # adds or changes a line; gate=bug12 for a gate pushed by hand
 scripts/dev/lane.py free                                       # open checklist items no lane works on
-scripts/dev/lane.py ship bug12 --reviewed 4f2a91c              # to the gate, once its review is done
-scripts/dev/lane.py batch b1221a bug12:4f2a91c ui30:9c01d2e   # several reviewed lanes through one gate; --dry shows the plan
+scripts/dev/lane.py ready bug12 4f2a91c                        # its review is done at that commit
+scripts/dev/lane.py plan                                       # which ready lanes gate alone, which batch, where they queue; --go sends them
+scripts/dev/lane.py ship bug12 --reviewed 4f2a91c              # one lane to the gate by hand
+scripts/dev/lane.py batch b1221a bug12:4f2a91c ui30:9c01d2e   # several reviewed lanes through one gate by hand; --dry shows the plan
 scripts/dev/lane.py batch-drop b1221a ui30                     # after the batch failed in ui30's package: b1221a-2 without it
 scripts/dev/lane.py lander bug12                               # its lander again, after one that died
 scripts/dev/lane.py watch --dry                                # what is stuck now, writing nothing
 ```
+
+`plan` is the way to the gate. `ready` marks the commit a review passed, under the check `ship` makes (the tip, or a rebase of it that
+changed nothing); a later change of stage clears it. `plan` takes the ready lanes, oldest first, and says for each where it goes and why:
+a lane that changes `models/` gates alone; the others go in batches of up to 4 with no package shared, a lane stacked on another after
+it, and a lane left on its own goes as a batch of one, which a later lane can join. `plan --go` sends them through `ship` and `batch`,
+each gate on the one before, with all their checks.
+
+While gates wait for runners, nothing that has started is reshuffled. A new lane joins the last gate in the queue only while that gate
+is a batch that has started nothing, has room and shares no package with it: `--go` builds the batch anew with it and, once the new
+gate is pushed, cancels the old gate's queued runs and stops its lander; a rebuild that stops before its push leaves the old gate as
+it was. Otherwise the lane gets a batch of its own, or a lone gate, at the tail. A gate has started once a posix, maelstrom or
+getting-started run of it is under way (they start at the push), or its gate run has a job beyond `changes`, `wait`, `plan` and the
+verdict (which only plan and book); in its first 2 minutes, before GitHub shows its runs, it counts as started. When several gates
+wait, the first is never changed: that would rebuild every gate stacked on it, and it is the next to get runners. There is no jumping
+the queue: a fix for lost data waits its turn like any other lane.
 
 `ship` takes the branch only at the commit that was reviewed, named by its id, or at a rebase of it that changed nothing, and not with
 commits of another lane that has not shipped. It rebases onto the gate in flight, or main, runs the private check and lint, pushes
