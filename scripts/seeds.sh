@@ -27,11 +27,14 @@ GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
 GOMEMLIMIT=${GOMEMLIMIT:-1GiB}
 export GOTOOLCHAIN GOMEMLIMIT
 
-# package, test, seeds
+# package, test, seeds. Off the list until #319 is fixed: internal/chunkstore
+# TestReplicatedWritesSurviveFaultsOnASmallMemberDisk breaks the mapped-answers and one-version invariants on about 3
+# fresh seeds in 2,000; its own seeds 0-19 pass in its package's go test.
 tests="
 internal/sim/toy TestTheFixedProtocolKeepsEveryAcknowledgedWrite 10000
 internal/sim TestFaultsKeepTheDriverContractAndTheResumedRule 2000
 internal/sim TestFileHistoriesKeepCloseToOpen 10000
+internal/sim TestTwoRunsOfASeedGiveByteIdenticalTraces 50
 internal/core TestPoolIsFirstFit 10000
 internal/lease TestNoLeaseOutlastsItsGrant 10000
 internal/raftshard TestRaftRunsReplayFromTheirSeed 2000
@@ -40,6 +43,7 @@ internal/raftshard TestAReplacementNeverStallsProposals 2000
 internal/raftshard TestAVoterRestartedMidSwapKeepsTheConfigurationItKnewCommitted 2000
 internal/raftshard TestCommittedEntriesSurviveCrashesOnTheDiskLog 2000
 internal/raftshard TestCommittedEntriesSurviveRoundsFailedForRoom 2000
+internal/raftshard TestALeaderRestartedInPlaceFailsOverOnTheLapse 20
 internal/meta TestTxnsMatchTheOracle 10000
 internal/meta TestReplayedRequestsReturnTheirFirstFinalResult 10000
 internal/meta TestResentFSOpsReturnTheirFirstFinalResult 5000
@@ -54,10 +58,18 @@ internal/disklog TestQuarantinedSegmentsAreNeverReused 500
 internal/disklog TestSlotRoundsKeepTheTraceRules 300
 internal/disklog TestRandomCrashesOverChunkSlotsOpen 300
 internal/disklog TestDamagedSegmentHeadersNeverLoseARoundUnseen 2000
+internal/disklog TestABitFlipInARecordFailsItsChecksum 20
+internal/disklog TestAFailedWriteOrFlushIsFinalForTheOpenLog 20
+internal/disklog TestEveryItemIsAcknowledgedOnAFailSlowDisk 10
+internal/disklog TestStalledCheckpointBoundsReplay 10
+internal/disklog TestTheFirstFlushFailedOnEverySeedKeepsTheFailureRule 100
 internal/chunkstore TestReplayPastPendingWrites 2000
 internal/chunkstore TestRestartsKeepTheHeldWritesOfPGsDecidedApart 400
 internal/chunkstore TestP7SplitsAPoolWithWritesInFlight 400
 internal/lsm TestMetamorphic 1000
+internal/lsm TestMemtableMatchesModel 12
+internal/lsm TestRangeRemovalsMatchModel 60
+internal/lsm TestViewsCopyOnWrite 6
 internal/chunkstore TestMetamorphic 1000
 internal/chunkstore TestCleanerSurvivesCrashes 500
 internal/chunkstore TestOverwritesOnASmallDiskKeepTheCleanersInvariants 800
@@ -99,6 +111,10 @@ internal/chunkstore TestASlowDiskIsNotMarkedStalled 300
 internal/chunkstore TestAClonedDiskIsRefused 30
 internal/chunkstore TestGiveUpsUnderFaultsLoseOnlyWhatIsLost 200
 internal/chunkstore TestWriteAdmissionHoldsAt90And95PercentFull 4
+internal/chunkstore TestAbsentFreezeE3 50
+internal/chunkstore TestADiskCutOffBrieflyRejoinsAfterTheHeal 6
+internal/chunkstore TestCrashBetweenRunAndManifest 4
+internal/chunkstore TestRangeRemovalsMatchPointRemovals 6
 internal/loop/looptest TestSteppedLoopsReplayFromTheirSeed 200
 internal/meta TestTheDiskRecordKeepsItsIdentitiesAcrossFailovers 2000
 internal/loop/looptest TestSteppedResumedComesOncePerStop 2000
@@ -113,6 +129,7 @@ internal/meta TestReadsSeeEveryTxnAcknowledgedBeforeThem 2000
 internal/meta TestTheProtocolFuzzerKeepsTheMetadataServersInvariants 2000
 internal/meta TestAnOrphanIsNeverFreedWhileALiveSessionHasItOpen 2000
 internal/meta TestNoOwnerEvictsARunningClientWhileTheOldOwnerIsCutOff 2000
+internal/meta TestCheckedTxnsDecodeToThemselves 2000
 internal/loop/nettest TestSuiteOnTheSimulatedNetwork 100
 internal/driver/tcp TestHeldSendsInterleavedKeepOrderAndFreeEveryBuffer 200
 internal/fsclient TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes 150
@@ -139,6 +156,7 @@ internal/node TestAResumedProcessEndsItsLeaseBeforeItsMountsSession 30
 internal/node TestAStoppedStorageProcessResumesEveryLoop 30
 internal/node TestARestartedProcessAdoptsOrMountsAnew 10000
 internal/node TestADriveThatKeepsFlickeringEndsOutAndLosesNoWrite 20
+internal/node TestNodesRunAFencedVoterFirstInANodesListMarksNoLiveDiskDown 4
 cmd/rock-solid TestUpgradeTakesTheNextNodeOnlyWhenHealthy 2000
 "
 
