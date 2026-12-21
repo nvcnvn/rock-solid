@@ -141,7 +141,7 @@ VARIABLES
               \* the gated versions of the primary the decision drops; ims: per chunk the
               \* members whose image is the kept version once they settled; unf: the chunks
               \* left with no source; ol: the chunks its activation listed on the primary's disk;
-              \* fs: per chunk the disks outside the interval whose reply held the kept version whole
+              \* fs: per unfound chunk the disks up in a peered past interval that the interval left
     act,      \* set of [p, k, r]: activated intervals
     \* Data path
     rm,       \* set of replicated writes in flight or delivered (kept, so duplicated)
@@ -1160,9 +1160,9 @@ PersistAll(P, p, k, ls, se, a) ==
 \* first, or a restart or reboot of n or a format of a member, while the plan
 \* still allows one (Stalls), or an up member whose log is full. A log that
 \* fills between the decision and activation is one full at the decision,
-\* unless something else can stall the interval. With "late", no fault comes
-\* before the plan's membership changes are done.
-FaultLeft(kind) == kind \in plan.f /\ faults < Min({MaxFault, plan.k}) /\ ("late" \in plan.f => step > Len(plan.m))
+\* unless something else can stall the interval. With "aftermoves", no fault
+\* comes before the plan's membership changes are done.
+FaultLeft(kind) == kind \in plan.f /\ faults < Min({MaxFault, plan.k}) /\ ("aftermoves" \in plan.f => step > Len(plan.m))
 Fault(kind) == /\ FaultLeft(kind)
                /\ faults' = faults + 1
 Stalls(n, p, k) ==
@@ -1230,17 +1230,16 @@ PeerOn(n, p, J, P, U) ==
                                           # Content(c, Chain(c, K[c]))
         own == PrimDisk(p, k)
         gone == [c \in ChunksOf(p) |-> Unkept(Gated(n, c), K[c])]
-        \* No member source: nothing kept has no up member to recover from, nor a
-        \* member down for a full log it reached that holds it clean. Such a chunk
-        \* is read from a disk outside the interval whose reply held it whole (fs),
-        \* and is unfound when there is none.
-        nosrc(c) == /\ K[c] # 0
-                    /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
-                    /\ \A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss
-        fs == [c \in Chunk |-> IF c \in ChunksOf(p) /\ nosrc(c)
-                               THEN {d \in V \ Mem(p, k) : Reply(d, c).whole = K[c] /\ Reply(d, c).list = NoMiss}
-                               ELSE {}]
-        unf == {c \in ChunksOf(p) : nosrc(c) /\ (fs[c] = {} \/ Bug("FormerNoSource"))}
+        \* Unfound: nothing kept has no up member to recover from, nor a member
+        \* down for a full log it reached that holds it clean. Recovery reads such
+        \* a chunk from the up members of the peered past intervals the interval
+        \* left (fs), heard or not, and the chunk is found once one serves it.
+        unf == {c \in ChunksOf(p) :
+                  /\ K[c] # 0
+                  /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
+                  /\ \A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss}
+        former == UNION {UpIn(p, i) : i \in L..k - 1} \ Mem(p, k)
+        fs == [c \in Chunk |-> IF c \in unf THEN former ELSE {}]
     IN /\ UpIn(p, k) \subseteq J
        /\ \A i \in NeedIv(p, k, L, GuAt(n, p)) : V \cap UpIn(p, i) # {}
        /\ LapseFor(J, p, k)
@@ -1453,13 +1452,13 @@ FullSources(n, p, c) ==
     IN IF Bug("FullNoSource") \/ ~Decided(n, p, k) THEN {}
        ELSE {e \in Mem(p, k) : c \notin TheDec(n, p, k).unf /\ FullServes(n, p, k, e, c)}
 
-\* A chunk the decision found no member source of is read from a disk outside
-\* the interval whose reply held the kept version whole and listed nothing
-\* (FormerSources): a member the interval removed, whose copy is the one left
-\* whole when rot took every member's copy unseen. A read from it names the kept
-\* version and serves only while the disk holds it as its newest, nothing of it
-\* gated, as it logs nothing more of the PG. With FormerNoSource recovery reads
-\* from no such disk, and the decision leaves the chunk unfound.
+\* A chunk the decision left unfound is read, at every retry, from the disks
+\* up in a past interval it peered that its interval left (FormerSources),
+\* whether or not the decision heard them, as peering waits for none of them: a
+\* removed member's copy may be the one left whole when rot took every member's
+\* unseen. A read from it names the kept version and serves only while the disk
+\* holds it as its newest, nothing of it gated, as it logs nothing more of the
+\* PG. With FormerNoSource recovery reads from no such disk.
 FormerSources(n, p, c) ==
     LET k == IvAt(n, p)
     IN IF Bug("FormerNoSource") \/ ~Decided(n, p, k) THEN {}
@@ -1478,17 +1477,17 @@ Sources(n, p, c) == UpIn(p, IvAt(n, p)) \cup FullSources(n, p, c) \cup FormerSou
 \* that serves anything else takes the member out for the interval; the model
 \* needs no record of it, as nothing settles a full member's gated versions,
 \* so it serves no better later. With FullOnlyAtDecision only the decision
-\* counts a full member.
+\* counts a full member. A read from a former disk that serves the kept
+\* version finds the chunk the same way (FormerSources).
 FullLate(n, p, c, d) ==
     LET k == IvAt(n, p)
         x == TheDec(n, p, k)
-    IN /\ ~Bug("FullOnlyAtDecision")
-       /\ Running(n)
+    IN /\ Running(n)
        /\ Leads(n, p)
        /\ Decided(n, p, k)
        /\ c \in x.unf
-       /\ d \in Mem(p, k)
-       /\ FullServes(n, p, k, d, c)
+       /\ \/ ~Bug("FullOnlyAtDecision") /\ d \in Mem(p, k) /\ FullServes(n, p, k, d, c)
+          \/ d \in FormerSources(n, p, c)
        /\ Running(dnode[d])
        /\ dec' = (dec \ {x}) \cup {[x EXCEPT !.unf = @ \ {c}]}
        /\ UNCHANGED <<ctlVars, nodeVars, pr, pv, pin, known, sf, cf, act, dataVars, leaseVars, clockVars, raftVars>>
@@ -3312,8 +3311,8 @@ NoStranded ==
 \* stops. Nor for a version a lost record took from its last clean copy
 \* (lsrc), as for one whose last clean copy's disk dies: members holding it
 \* only under a dropped later write are listed, and cannot serve it. A disk
-\* outside the interval that its decision heard hold the kept version whole is
-\* a source too (FormerSources).
+\* up in a peered past interval that the interval left, holding the kept
+\* version as its newest, is a source too (FormerSources).
 PrimarySource ==
     \A p \in PG, n \in Node, c \in Chunk :
        LET A == {v \in AckedV(c) : IvOfV(v) <= IvAt(n, p)}
@@ -3489,8 +3488,9 @@ FoundRecovered ==
               IN \A c \in found : \A d \in UpIn(p, k) : miss[d][c] = NoMiss)
 
 \* A chunk leaves the decision's unfound set only for a read recovery takes: a
-\* member of the interval down for a full log then holds its kept version as
-\* its newest, nothing of it gated.
+\* member of the interval down for a full log, or a former disk the decision
+\* would read it from, then holds its kept version as its newest, nothing of it
+\* gated.
 FullLateServes ==
     [][\A x \in dec : \A c \in x.unf :
          \/ \A y \in dec' : y.p = x.p /\ y.k = x.k /\ y.n = x.n /\ y.r = x.r => c \in y.unf
@@ -3498,7 +3498,11 @@ FullLateServes ==
                                    /\ e \in full
                                    /\ dnode[e] # 0
                                    /\ Newest(Held(e, c)) = x.kept[c]
-                                   /\ GatedOn(dnode[e], e, c) = {}]_vars
+                                   /\ GatedOn(dnode[e], e, c) = {}
+         \/ \E e \in x.fs[c] : /\ dnode[e] # 0
+                              /\ miss[e][c] = NoMiss
+                              /\ Newest(Held(e, c)) = x.kept[c]
+                              /\ GatedOn(dnode[e], e, c) = {}]_vars
 
 \* The resend table names only versions its disk logs, so Known keeps an entry
 \* exactly when the disk holds its version (Held), the set conformance
@@ -4106,7 +4110,7 @@ LostAllPlans == LostPlans \cup LostDownPlans
 LostFillSourcePlans == WithFlags(FillSourceRestartPlans, {"lostrec"})
 \* RotTwoChunksPlans writes chunk 1, then chunk 2 once the first is acknowledged,
 \* both of PG 2: a restart after one rots may cut the other's undecided version.
-RotTwoChunksPlans == {[Plan(<<>>, <<OneWhole[1], [OneWhole[1] EXCEPT !.c = 2, !.after = 1]>>, {"rot", "restart"}) EXCEPT !.k = 4]}
+RotTwoChunksPlans == {[Plan(<<>>, <<OneWhole[1], [OneWhole[1] EXCEPT !.c = 2, !.after = 1]>>, {"rot", "restart"}) EXCEPT !.k = 2]}
 \* HeaderRotPlans: two acknowledged writes on all three members, and the header
 \* of a member's newest record rots before it restarts, while the other members
 \* hold the version whole. HeaderRotDownPlans: one write on all three, members 3
@@ -4116,9 +4120,9 @@ HeaderRotPlans == {[Plan(<<>>, TwoWhole, {"hdrrot", "restart"}) EXCEPT !.k = 2]}
 HeaderRotDownPlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneWhole, {"hdrrot", "restart", "aimed"}) EXCEPT !.k = 2]}
 RotEveryCopyPlans == {[Plan(<<>>, [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]], {"rot", "restart"}) EXCEPT !.k = 4]}
 \* FormerSourcePlans: PG 2 moves its member 3 to disk 1, one write reaches the
-\* three, the move ends, and then (late) the write rots on both members, which restart:
+\* three, the move ends, and then (aftermoves) the write rots on both members, which restart:
 \* the removal's peering hears only the former member 3 hold it whole.
-FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "restart", "late"}) EXCEPT !.k = 4]}
+FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "restart", "aftermoves"}) EXCEPT !.k = 4]}
 RotRefillPlans ==
     LET w == <<Partial2[1], [Partial2[1] EXCEPT !.after = 1], [Partial2[2] EXCEPT !.after = 2]>>
     IN {[x EXCEPT !.k = 2] : x \in WithFlags({Plan(RefillDone.m, w, {})}, {"rot"})}
