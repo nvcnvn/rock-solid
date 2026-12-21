@@ -40,8 +40,10 @@ type recoverChunk struct {
 	urgent bool
 	write  bool
 	// full is the members, by place, down for a full log that hold the kept version clean, which serve as sources, or, once
-	// no source is left, that a read is to find out about.
-	full uint8
+	// no source is left, that a read is to find out about. former is a disk outside the interval that replied holding it
+	// clean, read once no member can serve it, at place maxMembers; 0 for none, or once it answered without it.
+	full   uint8
+	former uint32
 }
 
 // recovery is a chunk being recovered onto the members at places targets: its image read from disk
@@ -107,25 +109,6 @@ func (r *Replica) planRecovery(l *lead, pr *peering, e *PGEntry) {
 		r.st.Cover(l.pg.Pool, t.chunk, l.interval)
 	}
 	r.fullSources(l, pr, e)
-}
-
-// fullSources marks, for each chunk of the lead's todo, the members down for a full log that replied holding its kept
-// version clean.
-func (r *Replica) fullSources(l *lead, pr *peering, e *PGEntry) {
-	l.downReplied, l.fullGone, l.reading, l.silent, l.overdue = 0, 0, 0, 0, 0
-	for _, rp := range pr.replies {
-		s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == rp.disk })
-		if s < 0 || s >= maxMembers || e.Members[s].Mark != MarkDown {
-			continue
-		}
-		l.downReplied |= 1 << s
-		for i := range rp.chunks {
-			c := &rp.chunks[i]
-			if j, ok := slices.BinarySearchFunc(l.todo, c.Chunk, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) }); ok && fullSource(c, l.todo[j].kept) {
-				l.todo[j].full |= 1 << s
-			}
-		}
-	}
 }
 
 // degraded is how far the lead's PG is from whole: its members not up and those still lacking a
@@ -313,6 +296,11 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 			src = s
 		}
 	}
+	if !clean && t.former != 0 {
+		if clean = true; r.reachable(t.former) {
+			src = maxMembers
+		}
+	}
 	switch {
 	case src < 0 && r.plant.clearNoSource:
 		r.recoverEmpty(ctx, t, rc, out)
@@ -334,13 +322,16 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 		t.wait, r.waits = true, true
 		return
 	}
-	if e.Members[src].Disk == r.cfg.Disk && r.st.Sessions().Next == 0 {
+	if rc.from = t.former; src < maxMembers {
+		rc.from = e.Members[src].Disk
+	}
+	if rc.from == r.cfg.Disk && r.st.Sessions().Next == 0 {
 		t.wait, r.waits = true, true
 		r.askSessions(out)
 		return
 	}
-	t.busy, rc.src, rc.from = true, src, e.Members[src].Disk
-	if e.Members[src].Mark != MarkUp {
+	t.busy, rc.src = true, src
+	if src < maxMembers && e.Members[src].Mark != MarkUp {
 		l.reading |= 1 << src
 	}
 	if r.plant.coverAtRead {
@@ -355,6 +346,9 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 		rc.rid, rc.source, rc.sent = core.RequestID(r.nextID), r.addr(rc.from), lease.Now(ctx)
 		r.recs = append(r.recs, rc)
 		rd := Read{ID: rc.rid, PG: PGFields{Epoch: r.table.Epoch, PG: l.pg, Interval: l.interval}, Chunk: t.chunk, Len: core.ChunkSize, Recover: true}
+		if src == maxMembers {
+			rd.HasAt, rd.At = true, t.kept
+		}
 		r.frame = AppendRead(r.frame[:0], &rd)
 		a := core.Action{Kind: core.ActNetSend, Peer: rc.source}
 		a.Msg.Len = uint16(copy(a.Msg.Body[:], r.frame))
@@ -595,6 +589,9 @@ func (r *Replica) recoveryRead(ctx *core.Context, k int, buf core.IOBuf, ok, rot
 			t.wait, t.failed, r.waits = true, t.failed|1<<rc.src, true
 			if rotten {
 				t.rotten |= 1 << rc.src
+				if j, ok := slices.BinarySearchFunc(l.kept, t.chunk, func(k keptChunk, c core.ChunkID) int { return compareChunk(k.chunk, c) }); ok && rc.src == maxMembers {
+					t.former, l.kept[j].unfound = 0, !r.plant.neverUnfound
+				}
 			}
 		}
 		return
@@ -690,7 +687,7 @@ func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out
 		r.park(ctx, ev, rd.PG.Epoch, out)
 		return true
 	}
-	ok := e != nil && r.lead(rd.PG.PG) < 0 && rd.PG.Interval == e.Interval && (r.plant.readOldDisk || slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == r.cfg.Disk }))
+	ok := e != nil && r.lead(rd.PG.PG) < 0 && rd.PG.Interval == e.Interval && (r.plant.readOldDisk || rd.HasAt || slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == r.cfg.Disk }))
 	if ok {
 		d, has := e.primary()
 		ok = has && r.addr(d) == ev.Peer
@@ -907,6 +904,9 @@ func (r *Replica) recoverReply(ctx *core.Context, peer core.NodeID, rp *Response
 			if rp.Status == StatusMissing || rp.Status == StatusRefused || ok && rp.Version != t.kept {
 				ok, rotten = false, true
 			}
+		}
+		if rc.src == maxMembers && !lags && (!ok || rp.Version != l.todo[rc.todo].kept) {
+			ok, rotten = false, true
 		}
 	}
 	r.recoveryRead(ctx, k, buf, ok, rotten, out)

@@ -93,6 +93,7 @@ func wireCases() []wireCase {
 		{"recover", &Update{Kind: KindRecover, ID: 14, PG: wirePG, Chunk: wireChunk, Len: core.ChunkSize, Version: v, Source: 3}, 3 * core.BlockSize},
 		{"recover_marker", &Update{Kind: KindRecover, ID: 14, PG: wirePG, Chunk: wireChunk, Len: core.ChunkSize, Version: v}, 0},
 		{"recover_read", &Read{ID: 15, PG: wirePG, Chunk: wireChunk, Len: core.ChunkSize, Recover: true}, 0},
+		{"recover_read_at", &Read{ID: 15, PG: wirePG, Chunk: wireChunk, Len: core.ChunkSize, Recover: true, HasAt: true, At: v}, 0},
 		{"read_reply_recovery", &Response{Kind: KindReadReply, ID: 15, Version: v}, core.BlockSize + core.ChunkSize},
 	}
 }
@@ -478,7 +479,6 @@ func TestWireRejectsBadFields(t *testing.T) {
 		mustMalformed(t, what, AppendUpdate(nil, &u), c.data)
 	}
 	mustMalformed(t, "a recovery read of part of a chunk", AppendRead(nil, &Read{PG: wirePG, Len: core.BlockSize, Recover: true}), 0)
-	mustMalformed(t, "a recovery read at a version", AppendRead(nil, &Read{PG: wirePG, Len: core.ChunkSize, HasAt: true, At: 1<<32 | 1, Recover: true}), 0)
 
 	for what, p := range map[string]*Peering{
 		"peering request for disk 0":         {Kind: KindPeer, PG: wirePG},

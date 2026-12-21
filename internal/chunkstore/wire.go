@@ -524,7 +524,7 @@ func DecodeRead(b []byte, data int, rd *Read) error {
 	if !rd.Recover {
 		rd.Floor = r.u64()
 	}
-	if !validRange(rd.Off, rd.Len) || rd.Recover && (rd.Off != 0 || rd.Len != core.ChunkSize || rd.HasAt) {
+	if !validRange(rd.Off, rd.Len) || rd.Recover && (rd.Off != 0 || rd.Len != core.ChunkSize) {
 		r.bad = true
 	}
 	return r.done(err)

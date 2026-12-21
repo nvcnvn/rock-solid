@@ -430,6 +430,9 @@ type replicaPlants struct {
 	coverAtRead bool
 	// fullNoSource reads no recovery from a member down for a full log, fullOnlyAtDecision none the decision did not count (the epoch change model's FullNoSource, FullOnlyAtDecision); trustPG takes a request's PG as its client names it, not by its chunk's hash.
 	fullNoSource, fullOnlyAtDecision, trustPG bool
+	// formerNoSource reads no recovery from a disk outside the interval whose peering reply held the kept version whole
+	// (the epoch change model's FormerNoSource).
+	formerNoSource bool
 	// copyPastGrants copies onto a disk into the room the grants outstanding on it were promised,
 	// copyBeforeGrants before the grants it holds are as of the interval; grantsUncounted admits a
 	// plain write against a member's fill alone, its pool's grants left out.

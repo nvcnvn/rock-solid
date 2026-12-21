@@ -140,8 +140,11 @@ func (s *strandedChunk) disk(d uint32) Chunk { return s.c.listed(s.c.node(d), s.
 
 func noPlant(*replicaPlants) {}
 
-// keepPastMember leaves the moved chunk unfound: the removed disk vetoes Y, and the old primary, Y's image, is listed.
-func keepPastMember(p *replicaPlants) { p.keepPastMember, p.listImageHolder = true, true }
+// keepPastMember leaves the moved chunk unfound: the removed disk vetoes Y, the old primary, Y's image, is listed, and
+// the removed disk, holding X clean, is no source.
+func keepPastMember(p *replicaPlants) {
+	p.keepPastMember, p.listImageHolder, p.formerNoSource = true, true, true
+}
 
 // X was acknowledged, no disk was lost: after the primary restarts or moves, on every seed the members hold the chunk clean, and X reads. The removed disk's copy is not needed.
 func TestAnAcknowledgedWriteReadsAfterAMove(t *testing.T) {
@@ -183,7 +186,7 @@ func TestNeverUnfoundBreaksTheSourceInvariant(t *testing.T) {
 	r := seededSoleRun(t, 1, 2, 3)
 	r.c.planted = true
 	watchEpochs(r.c, nil)
-	movedPrimary(t, r, core.BlockSize, func(p *replicaPlants) { p.keepPastMember, p.listImageHolder, p.neverUnfound = true, true, true })
+	movedPrimary(t, r, core.BlockSize, func(p *replicaPlants) { p.keepPastMember, p.listImageHolder, p.neverUnfound, p.formerNoSource = true, true, true, true })
 	if r.c.found == nil || !strings.Contains(r.c.found.Error(), invHasSource) {
 		t.Fatalf("found %v", r.c.found)
 	}
@@ -262,7 +265,7 @@ func TestAWriteOnAnUnfoundChunkKeepsTheWayBack(t *testing.T) {
 // With writeOnUnfound a whole-block write to the unfound chunk is not answered unfound: the primary lists the chunk, so the write waits for recovery, which has no source, and its client never hears.
 func TestWriteOnUnfoundHoldsAWriteForEver(t *testing.T) {
 	t.Parallel()
-	s := movedPrimary(t, seededSoleRun(t, 1, 2, 3), core.BlockSize, func(p *replicaPlants) { p.keepPastMember, p.listImageHolder, p.writeOnUnfound = true, true, true })
+	s := movedPrimary(t, seededSoleRun(t, 1, 2, 3), core.BlockSize, func(p *replicaPlants) { p.keepPastMember, p.listImageHolder, p.writeOnUnfound, p.formerNoSource = true, true, true, true })
 	c := s.c
 	z := c.write(pg0, s.ch, 2*core.BlockSize, bytes.Repeat([]byte{0x44}, core.BlockSize))
 	if rp, ok := s.answered(z, 60_000_000); ok {

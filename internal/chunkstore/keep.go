@@ -90,7 +90,8 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 			return leftOff(&c.ChunkPeer, k.kept) || isImage(&replies[c.reply], &c.ChunkPeer, k.kept, replies[c.reply].disk == own, plant)
 		}) && !plant.neverUnfound &&
 			!slices.ContainsFunc(g, func(c replyChunk) bool {
-				return vouches(&replies[c.reply], plant) && downIn(e, replies[c.reply].disk) && fullSource(&c.ChunkPeer, k.kept)
+				r := &replies[c.reply]
+				return vouches(r, plant) && downIn(e, r.disk) && fullSource(&c.ChunkPeer, k.kept) || formerSource(e, r, &c.ChunkPeer, k.kept, plant)
 			})
 		dst = append(dst, k)
 		for i := range replies {
@@ -140,6 +141,38 @@ func isImage(r *peerReply, c *ChunkPeer, v uint64, primary bool, plant replicaPl
 // fullSource reports whether a member down for a full log can serve chunk c's kept version v: it holds v clean and says
 // its log is full. It settled nothing of the decision, so it serves v only as it holds it now.
 func fullSource(c *ChunkPeer, v uint64) bool { return c.Full && clean(c, v) }
+
+// formerSource reports whether a disk outside e's interval can serve chunk c's kept version v, as a member the interval
+// removed whose copy is the one left whole when rot took every member's unseen: its reply vouches and holds v clean. It
+// logs nothing more of the PG, so a recovery read naming v finds it as the reply did, or answers that it lacks it.
+func formerSource(e *PGEntry, r *peerReply, c *ChunkPeer, v uint64, plant replicaPlants) bool {
+	return !plant.formerNoSource && vouches(r, plant) && clean(c, v) && !slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == r.disk })
+}
+
+// fullSources marks, for each chunk of the lead's todo, the members down for a full log that replied holding its kept
+// version clean, and the first disk outside the interval that did (formerSource).
+func (r *Replica) fullSources(l *lead, pr *peering, e *PGEntry) {
+	l.downReplied, l.fullGone, l.reading, l.silent, l.overdue = 0, 0, 0, 0, 0
+	for _, rp := range pr.replies {
+		s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == rp.disk })
+		if s >= 0 && (s >= maxMembers || e.Members[s].Mark != MarkDown) {
+			continue
+		}
+		if s >= 0 {
+			l.downReplied |= 1 << s
+		}
+		for i := range rp.chunks {
+			c := &rp.chunks[i]
+			j, ok := slices.BinarySearchFunc(l.todo, c.Chunk, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) })
+			switch {
+			case ok && s >= 0 && fullSource(c, l.todo[j].kept):
+				l.todo[j].full |= 1 << s
+			case ok && s < 0 && l.todo[j].former == 0 && formerSource(e, &rp, c, l.todo[j].kept, r.plant):
+				l.todo[j].former = rp.disk
+			}
+		}
+	}
+}
 
 // downIn reports whether disk is a member of e's interval marked down.
 func downIn(e *PGEntry, disk uint32) bool {
