@@ -51,9 +51,8 @@ InOrder(prim, loggers, a, b) ==
     /\ run'[b] = run[b] \/ run[a] > 1
 \* Only disk 2 passes a lost record: one on each copy destroys every copy of the acknowledged write, which no rule helps.
 SpecOneLoss == Init /\ [][Next /\ \A d \in Disk \ {2} : lost'[d] \subseteq lost[d]]_vars
-\* The restarted primary decides in one more interval: it starts once both restarted. SpecDisprovedWide lets it start,
-\* and either member restart first.
-SpecDisproved == Init /\ [][Next /\ InOrder(3, {1, 2}, 2, 1) /\ (tbl' = tbl \/ Len(tbl) # 3 \/ run[1] > 1)]_vars
+\* deep-unfound-disproved: either member restarts first, and one more interval may start.
+SpecDisproved == Init /\ [][Next /\ InOrder(3, {1, 2}, 2, 1)]_vars
 SpecDisprovedWide == Init /\ [][Next /\ InAnyRestartOrder(3, {1, 2}, {1, 2})]_vars
 SpecFormerDropped == Init /\ [][Next /\ InOrder(2, {1}, 3, 2) /\ Held2(3) <= 1]_vars
 \* ci-former-left, neg-former-forgotten: a write whole on the three disks of a move rots on the two that stay,
@@ -72,4 +71,19 @@ ForgottenOrder ==
     /\ run'[3] = run[3] \/ run[1] > 1
     /\ (run'[1] = run[1] /\ run'[2] = run[2]) \/ \A x \in dec : x.k < 3
 SpecForgotten == Init /\ [][Next /\ ForgottenOrder]_vars
+
+\* ci-former-stale: x is whole on the three disks of a move, and y, ordered after it, on the two that stay. y rots on
+\* disk 2, which restarts, then disk 1 past a lost record: y is kept for it, unfound, while disk 3, still named,
+\* holds x whole. Recovery takes nothing from disk 3, as x is not the kept version.
+FormerStalePlans ==
+    {[Plan(MoveOut3, TwoOnPG2, {"rot", "norot3", "lostrec", "restart", "aftermoves", "formers"}) EXCEPT !.k = 3]}
+StaleOrder ==
+    /\ vers' = vers \/ \A n \in 1..2 : ep[n] = IF vers = {} THEN 2 ELSE 3
+    /\ step # 2 \/ step' = 2 \/ \A d \in 1..3 : Held2(d) = 1
+    /\ \A d \in Disk : rot'[d] \subseteq rot[d] \/ (d = 2 /\ Held2(1) = 2 /\ Held2(2) = 2)
+    /\ \A d \in Disk \ {1} : lost'[d] \subseteq lost[d]
+    /\ run'[3] = run[3]
+    /\ run'[2] = run[2] \/ rot[2] # {}
+    /\ run'[1] = run[1] \/ run[2] > 1
+SpecFormerStale == Init /\ [][Next /\ StaleOrder]_vars
 =============================================================================
