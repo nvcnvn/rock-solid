@@ -452,7 +452,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 	if err != nil {
 		return err
 	}
-	ops = c.voterOps(c.exportOps(ops, n), n)
+	ops = c.endDeletions(c.voterOps(c.exportOps(ops, n), n), n, p)
 	pre, diskV := len(ops), n.diskV
 	ops = c.memberOps(ops, n)
 	var staged []Op
@@ -633,7 +633,7 @@ func (c *Control) Answer(st *State, a *Answer, out *ControlOutput) error {
 		c.asks = slices.DeleteFunc(c.asks, func(a chunkstore.PGInterval) bool { return splitOf(&c.table, a.PG.Pool) == c.table.Epoch })
 	}
 	if p.mapStaged {
-		c.stagedMap = nil
+		c.stagedMap, c.lists = nil, nil
 	}
 	if p.ctlStaged {
 		c.stagedCtl = nil

@@ -38,7 +38,9 @@ var purgeWithin = 30 * Interval
 type purgeRun struct {
 	*nodesRun
 	// vols is how many volumes the run makes, each in a pool of its own.
-	vols    int
+	vols int
+	// group is the filesystem group, fsGroup until a restore replaces it.
+	group   uint64
 	mount   core.NodeID
 	cl      *chunkstore.Client
 	cout    chunkstore.ClientOutput
@@ -77,7 +79,7 @@ func newPurgeRun(t testing.TB, seed uint64, p purgePlants) *purgeRun {
 }
 
 func newPurgeRunOf(t testing.TB, seed uint64, p purgePlants, d runDisk) *purgeRun {
-	r := &purgeRun{nodesRun: newNodesRunOf(t, seed, loopPlants{purge: p}, d), vols: 1}
+	r := &purgeRun{nodesRun: newNodesRunOf(t, seed, loopPlants{purge: p}, d), vols: 1, group: fsGroup}
 	r.inv.Record(invPunch, &r.punchErr)
 	r.inv.Record(invPurged, &r.purgeErr)
 	r.sent, r.begin, r.made = r.checkPunch, r.mark, map[*devMachine]*punchMark{}
@@ -172,7 +174,7 @@ func (r *purgeRun) leader() (*devMachine, *meta.RoundShard) {
 			if dm.dl.D == nil {
 				continue
 			}
-			a := dm.dl.D.Meta(fsGroup)
+			a := dm.dl.D.Meta(r.group)
 			if a != nil && a.Err() == nil && a.Shard() != nil && a.Shard().Raft().Leader() == a.ReplicaID() && a.Shard().Raft().LeaseRead(&ctx) {
 				if a != r.lastLead && r.lastLead != nil {
 					r.failovers++
@@ -239,7 +241,7 @@ func (r *purgeRun) commit(what string, vol uint32, done func(a *meta.RoundShard)
 		to := core.NodeID{Node: dm.sr.id, Loop: dm.dl.Cfg.Loop}
 		r.s.Node(r.mount.Node).Call(r.mount, func(ctx *core.Context, acts []core.Action) []core.Action {
 			s := core.Action{Kind: core.ActNetSend, Peer: to}
-			if err := meta.EncodeTxn(ctx.Pool, fsGroup, r.token, &fs.Txn, &s.Msg); err != nil {
+			if err := meta.EncodeTxn(ctx.Pool, r.group, r.token, &fs.Txn, &s.Msg); err != nil {
 				r.t.Fatal(err)
 			}
 			return append(acts, s)

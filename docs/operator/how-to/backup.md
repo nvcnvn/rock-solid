@@ -26,16 +26,17 @@ metadata that names it.
 ## Restore
 
 **When:** the metadata is damaged (an export fails its checks, `status` reads SAFETY CHECK FAILED on a
-metadata rule) or a metadata group lost the majority of its voters' disks.
+metadata rule), a metadata group lost the majority of its voters' disks, or somebody deleted a volume or
+files that you want back.
 
 A restore loses every metadata change since the export: a file created after it is gone, and a file
 deleted after it may have lost its bytes. The control plane itself is not restored, and must be running.
 
 **Before you start:**
 
-- **A volume deleted after the export is not saved by a restore.** It comes back in the metadata, but the disks
-  go on freeing its chunks, so its files lose their bytes, and its writes are refused until every disk has
-  freed them ([#392](https://github.com/nvcnvn/rock-solid/issues/392)).
+- **To get back a deleted volume or file, stop every storage node now, before anything else.** The disks free
+  its data from the moment it is deleted, and what they freed is gone. What is left when the last storage
+  node stops comes back: the restore ends the deletion.
 - **Every node and control-plane voter must run the version of the `rock-solid` you restore with, or a newer
   one.** Finish an upgrade first: a storage node of an older version serves clients from the metadata while it
   is still empty. The command stops when it meets one.
@@ -67,15 +68,19 @@ can be restored 63 times; the command refuses the 64th before it changes anythin
     $ rock-solid meta restore -from /var/backups/rock-solid/20261205T031700Z.rsx -ctl $CTL -peers $PEERS
     ```
 
-    It says what the restore loses, from the time the export was written, and asks you to confirm (`-yes`
-    skips it). It waits up to 20 seconds for the last clients to be counted as gone, then replaces every
-    metadata group with an empty one, waits (up to `-timeout`, 10 minutes) for you to start the storage
+    It says what the restore loses, from the time the export was written, names each volume of the export
+    whose data the disks are freeing now, and asks you to confirm (`-yes` skips it). It waits up to 20
+    seconds for the last clients to be counted as gone, then replaces every metadata group with an empty
+    one, waits (up to `-timeout`, 10 minutes) for you to start the storage
     nodes again, and loads the groups from the export (up to `-timeout` again). Until it prints
     `the restore is done`, the metadata answers no client: mounts and volume creates wait.
 
 4. Start the storage nodes and the mounters (on Kubernetes, `helm upgrade` the release with the same file
    and chart version), and the workloads once the command of step 3 has printed `the restore is done`.
 5. **Check:** `status` reads as before the failure, and `explain group` lists each metadata group led.
+   A restored file reads zeros where its data was freed, with no error, and nothing lists those files yet
+   ([#400](https://github.com/nvcnvn/rock-solid/issues/400)): compare the files of a volume the command
+   named, and any file deleted since the export, with another copy or by the application's own checks.
 
 **If the command stops before it is done**, `status` reads UNAVAILABLE and says `restore unfinished`. Nothing
 is lost: stop the storage nodes and mounters again and run step 3 again, from the same export. It starts over.

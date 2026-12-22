@@ -49,6 +49,27 @@ func (c *Control) RestoreGroups(above uint64) (uint64, error) {
 	return top, c.SetShardMap(&m)
 }
 
+// restores reports whether the staged map is a restore's.
+func (c *Control) restores() bool {
+	return c.stagedMap != nil && c.stagedMap.Generation() != c.smap.Generation()
+}
+
+// endDeletions appends to ops, for the Txn that commits a restore's map, the end of every volume
+// deletion the session table lists, in a new version of it: the restored metadata says which
+// volumes are being deleted, and its groups' leaders name those again.
+func (c *Control) endDeletions(ops []Op, n *ctlState, p *commit) []Op {
+	if !c.restores() || len(c.sess.Deleting) == 0 || c.plant.restoreKeepsListing {
+		return ops
+	}
+	n.sess.Version, n.sess.Deleting, p.push = c.sess.Version+1, nil, true
+	k := ctlKey(CtlDeleting, nil)
+	ops = append(ops, guard(sessionKey(0), c.sess.Next != 0, appendSessionHead(nil, &c.sess)), DeleteRange(k, PrefixEnd(k)))
+	if n.sess.Next != 0 {
+		ops = append(ops, Put(sessionKey(0), appendSessionHead(nil, &n.sess)))
+	}
+	return ops
+}
+
 // restored reports whether the committed map holds only data groups past top, which a restore
 // that returned top committed.
 func (c *Control) restored(top uint64) bool {
