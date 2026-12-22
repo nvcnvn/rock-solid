@@ -249,9 +249,9 @@ type loadingRun struct {
 type plants struct {
 	// writeAfterDeleting orders every write of a volume its table lists as being deleted,
 	// strayLanded a member's replicated one; ackBeforeAnswered acknowledges a listing at once, copyLanded without
-	// waiting for the recovery copies taken before it, passBeforeOwnAck sweeps once the table alone acknowledges
-	// (models/voldel's neg-write-after-deleting, neg-stray-landed, neg-ack-before-answered, neg-copy-landed and neg-pass-before-own-ack).
-	writeAfterDeleting, strayLanded, ackBeforeAnswered, copyLanded, passBeforeOwnAck bool
+	// waiting for the recovery copies taken before it, passBeforeOwnAck sweeps once the table alone acknowledges, sweepsUnlisted orders a sweeper's punch of a volume not listed
+	// (models/voldel's neg-write-after-deleting, neg-stray-landed, neg-ack-before-answered, neg-copy-landed, neg-pass-before-own-ack and neg-restore-old-punch).
+	writeAfterDeleting, strayLanded, ackBeforeAnswered, copyLanded, passBeforeOwnAck, sweepsUnlisted bool
 	// writerAtLog puts a gated version's writer into the resend table once logged rather than once
 	// mapped, and removes no entry where its version goes, so a version peering drops keeps its
 	// entry (the epoch change model's KeepDroppedIds).
@@ -733,7 +733,7 @@ func (s *Store) orderWaiting(ctx *core.Context, ci int32, out *Output) {
 		if o.err == nil && o.kind == opWrite && !s.admitWrite(ctx, ci, o) {
 			return
 		}
-		if o.err == nil && o.req.Session != 0 && (o.req.Version == 0 && o.req.Incarnation < s.sessions[o.req.Session] || s.fence.Fenced(o.req.Session) || s.fence.Older(o.req.Session, o.req.Incarnation) || o.req.Version == 0 && s.fence.Version < s.sessionFloor.version) {
+		if o.err == nil && o.req.Session != 0 && (o.req.Version == 0 && o.req.Incarnation < s.sessions[o.req.Session] || s.fence.Fenced(o.req.Session) || s.fence.Older(o.req.Session, o.req.Incarnation) || o.req.Version == 0 && s.fence.Version < s.sessionFloor.version || o.req.Version == 0 && s.sweepEnded(&o.req, cs.pool, cs.id.Volume)) {
 			o.err = ErrFenced
 		}
 		cs.waiting = cs.waiting[:copy(cs.waiting, cs.waiting[1:])]

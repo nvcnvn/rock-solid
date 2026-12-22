@@ -2,6 +2,7 @@ package meta
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -142,4 +143,75 @@ func TestARestoreAskedOfANewLeaderIsRefusedWhileANodeRuns(t *testing.T) {
 	if got := refused(3); got != "" {
 		t.Fatalf("a restore with no node running is refused: %s", got)
 	}
+}
+
+// The restored metadata says which volumes are being deleted, so a restore ends every deletion the
+// session table lists, durably and in the version that commits its map. A node that still holds a
+// replica of a group the restore dropped names a volume by the old metadata and lists nothing; one
+// that holds none lists it again, in a new round.
+func TestARestoreEndsEveryVolumeDeletion(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		plant sessionPlants
+		want  string
+	}{
+		{"fixed", sessionPlants{}, ""},
+		{"neg-restore-keeps-listing", sessionPlants{restoreKeepsListing: true}, "the restore left"},
+		{"neg-restore-named-again", sessionPlants{oldNames: true}, "a node of the dropped group"},
+	} {
+		if err := restoreDeleting(t, c.plant); (err == nil) != (c.want == "") || err != nil && !strings.HasPrefix(err.Error(), c.want) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+func restoreDeleting(t *testing.T, plant sessionPlants) error {
+	r := newHostRun(t)
+	r.lead()
+	r.h.Control().plant = plant
+	if s := r.start(core.NodeID{Node: 9}, 5); len(s) != 1 {
+		t.Fatalf("the client's start answered %+v", s)
+	}
+	v := chunkstore.DeletingVolume{Pool: 1, Volume: 1}
+	node := NodeReport{Node: 2, Meta: true, Opened: []OpenedDisk{{Device: 1, Log: 0x77, Blocks: 1 << 20, Loop: 1}}, Deleting: []chunkstore.DeletingVolume{v, {Pool: 1, Volume: 2}}}
+	table := func() *SessionTable { return r.h.Control().SessionTable() }
+	hear := func(n int) {
+		for range n {
+			r.report(&node)
+			r.run(StepInterval)
+		}
+	}
+	hear(10)
+	before := *table()
+	if len(before.Deleting) != 2 {
+		t.Fatalf("the control plane lists %+v", before.Deleting)
+	}
+	old := r.h.Control().ShardMap().Groups[1].ID
+	r.run(DeadWait + leaderGrace)
+	r.answers()
+	r.admin(1, Admin{Op: AdminRestore})
+	r.run(StepInterval * 5)
+	if got := r.answers(); len(got[1]) != 1 || got[1][0].Refused != "" {
+		t.Fatalf("the restore answered %+v", got)
+	}
+	if got := table(); len(got.Deleting) != 0 || got.Version <= before.Version {
+		return fmt.Errorf("the restore left version %d listing %+v, version %d before it %+v", got.Version, got.Deleting, before.Version, before.Deleting)
+	}
+	node.Replicas = []ReplicaReport{{Group: old, ID: 1}}
+	hear(5)
+	if got := table().Deleting; len(got) != 0 {
+		return fmt.Errorf("a node of the dropped group %d had volumes listed: %+v", old, got)
+	}
+	r.restart(0)
+	r.h = r.hs[0]
+	r.lead()
+	if got := table().Deleting; len(got) != 0 {
+		t.Fatalf("a new leader reads %+v", got)
+	}
+	node.Replicas, node.Deleting = nil, node.Deleting[:1]
+	hear(5)
+	if got := table().Deleting; len(got) != 1 || got[0].Volume != 1 || got[0].Round <= before.Deleting[0].Round || got[0].Swept {
+		t.Fatalf("a volume deleted after the restore is listed %+v, before it %+v", got, before.Deleting)
+	}
+	return nil
 }

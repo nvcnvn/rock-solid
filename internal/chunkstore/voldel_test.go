@@ -232,3 +232,40 @@ func TestAListingBeforeARebuildIsAcknowledgedOnceItsGatedWritesSettle(t *testing
 		}
 	}
 }
+
+// A disk's sweeper that has yet to hear that a metadata restore brought volume 1 back punches it on:
+// a store orders the punch while its table lists the volume, and refuses it once a newer table does
+// not, or before it holds any table; a purger's punch it orders whatever the table lists, and the copy
+// a member gets of a punch ordered before it takes too.
+func TestASweepersPunchIsOrderedOnlyWhileTheVolumeIsListed(t *testing.T) {
+	for _, planted := range []bool{false, true} {
+		h := newHarness(t, testConfig())
+		h.s.plant.sweepsUnlisted = planted
+		h.sync(h.write(chunkC, 0, []byte{1}, 0))
+		punch := func(session, version uint64) error {
+			id := h.change(chunkC)
+			h.send(id, change{c: chunkC, n: core.BlockSize})
+			h.s.Punch(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Len: core.BlockSize, Session: session, Incarnation: 1, Version: version}, &h.out)
+			h.take()
+			h.settle()
+			return h.reply(id).Err
+		}
+		refused := func(when string, want bool) {
+			t.Helper()
+			if err := punch(SweeperSession(3), 0); errors.Is(err, ErrFenced) != (want && !planted) {
+				t.Errorf("planted %v: %s a sweeper's punch answered %v", planted, when, err)
+			}
+			if err := punch(PurgerSession(20), 0); err != nil {
+				t.Errorf("planted %v: %s a purger's punch answered %v", planted, when, err)
+			}
+		}
+		refused("before any table", true)
+		h.s.SetSessions(deletingVolume1(1, 1))
+		refused("while the table lists the volume", false)
+		h.s.SetSessions(SessionTable{Version: 2, Next: 10})
+		refused("once a restore ended the deletion", true)
+		if err := punch(SweeperSession(3), MakeVersion(9, 1)); err != nil {
+			t.Errorf("planted %v: a member's copy of a sweeper's punch answered %v", planted, err)
+		}
+	}
+}
