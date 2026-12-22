@@ -92,7 +92,7 @@ func (m *Machine) room(w *wbuf, base, hi uint64) bool {
 func (m *Machine) count(o *op, n *node) {
 	was, wrote := uncommitted(n), n.wrote
 	n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
-	n.wrote, n.lastWrite = true, max(n.lastWrite, o.now)
+	n.wrote, n.lastWrite, n.writes = true, max(n.lastWrite, o.now), n.writes+1
 	m.changed = m.changed || !wrote || !was && uncommitted(n)
 }
 
