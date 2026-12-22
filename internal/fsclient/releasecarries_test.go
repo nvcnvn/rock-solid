@@ -336,3 +336,36 @@ func TestAFlushInFlightKeepsItsBuffer(t *testing.T) {
 		}
 	}
 }
+
+// A release's commit reads the attributes again once refused. When the mount leaves its session
+// meanwhile, the writes it carried are lost and their handles told, so it commits nothing under the
+// new session: the times another node set since stay.
+func TestACommitTheMountsFenceLeftNothingToCarryKeepsAnotherNodesMtime(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.open(ino)
+	other := otherNode(h)
+	other.entry(other.lookup(meta.RootInode, "f"))
+	ofh := other.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.held = true
+	h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	commit := h.takeSent()
+	h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
+	other.ok(other.write(ino, ofh, 0, words(2, 0, 128)))
+	other.ok(other.sync(fuseproto.OpFlush, ino, ofh))
+	h.answerTxn(commit[0])
+	h.serve()
+	if len(h.reads) == 0 {
+		t.Fatal("the refused commit reads nothing again")
+	}
+	h.m.SetSession(9, &h.out)
+	other.ok(other.send(utimes(ino, 5)))
+	want := other.attr(ino).Mtime
+	h.held = false
+	h.settle()
+	if got := other.attr(ino).Mtime; got != want {
+		t.Errorf("the mtime is %d, another node set %d", got, want)
+	}
+}
