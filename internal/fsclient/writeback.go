@@ -118,7 +118,7 @@ func (m *Machine) buffered(o *op, n *node, out *Output) {
 // and reports whether nothing was left to send. A flush in flight is not sent again.
 func (m *Machine) flush(o *op, n *node, out *Output) bool {
 	w := &n.wb
-	if w.base == w.hi {
+	if w.base == w.hi || m.plant.flushSkipped {
 		return true
 	}
 	m.chunks(o, ChunkCall{Off: w.base, Data: m.pool.Bytes(w.buf)[w.base-w.at : w.hi-w.at], Granted: true}, out)
@@ -134,6 +134,7 @@ func (m *Machine) flushDone(o *op, n *node) {
 	e := o.flushErr
 	o.flush, o.flushed, o.flushErr, m.changed = false, 0, 0, true
 	m.unbuffer(n)
+	m.note(o, trace.FileFlushed, o.req.NodeID, 0)
 	if e != 0 {
 		m.tellLoss(o, e)
 	}

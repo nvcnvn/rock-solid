@@ -12,7 +12,7 @@ func (m *Machine) note(o *op, step trace.FileStep, ino, v uint64) {
 		return
 	}
 	n := m.nodes[ino]
-	m.noted(o, step, ino, v, n != nil && n.wrote || o.began != m.cfg.Session)
+	m.noted(o, step, ino, v, n != nil && n.wrote || o.under != m.cfg.Session)
 }
 
 func (m *Machine) noted(o *op, step trace.FileStep, ino, v uint64, w bool) {
@@ -25,13 +25,13 @@ func (m *Machine) noted(o *op, step trace.FileStep, ino, v uint64, w bool) {
 
 func (m *Machine) record(o *op, step trace.FileStep, ino, v, w uint64) {
 	if m.cfg.Trace != nil {
-		m.cfg.Trace(trace.Record{Name: trace.OutFile, Fields: [trace.MaxFields]uint64{ino, o.began, uint64(step), v, w}})
+		m.cfg.Trace(trace.Record{Name: trace.OutFile, Fields: [trace.MaxFields]uint64{ino, o.under, uint64(step), v, w}})
 	}
 }
 
 // sent records step, a Txn of o's that o.traced names until it is settled: answered, or refused.
 func (m *Machine) sent(o *op, step trace.FileStep, ino, v, w uint64) {
-	o.traced, o.tracedAs = ino, step
+	o.traced, o.tracedAs, o.under = ino, step, m.cfg.Session
 	m.record(o, step, ino, v, w)
 }
 
@@ -39,7 +39,7 @@ func (m *Machine) sent(o *op, step trace.FileStep, ino, v, w uint64) {
 func (m *Machine) asks(o *op, ino uint64) {
 	if o.opening != ino {
 		m.unopened(o)
-		o.opening = ino
+		o.opening, o.under = ino, m.cfg.Session
 		m.record(o, trace.FileOpening, ino, 0, 0)
 	}
 }
@@ -97,9 +97,17 @@ func (m *Machine) freeing(o *op, fl *fileLocks) {
 	m.sent(o, trace.FileFree, fl.ino, 0, 0)
 }
 
-// synced records step, the answer of o if it is a FLUSH or an FSYNC.
+// synced records step of o, its arrival or its answer, if it is a FLUSH or an FSYNC; an FDATASYNC,
+// which may leave an mtime uncommitted, has no arrival and no name in its answer.
 func (m *Machine) synced(o *op, step trace.FileStep) {
-	if o.req.Opcode == fuseproto.OpFlush || o.req.Opcode == fuseproto.OpFsync {
-		m.note(o, step, o.req.NodeID, 0)
+	name := o.req.Unique
+	switch {
+	case o.req.Opcode != fuseproto.OpFlush && o.req.Opcode != fuseproto.OpFsync:
+		return
+	case o.req.Opcode == fuseproto.OpFsync && o.req.OpFlags&fuseproto.FsyncFdatasync != 0:
+		if name = 0; step == trace.FileSync {
+			return
+		}
 	}
+	m.note(o, step, o.req.NodeID, name)
 }

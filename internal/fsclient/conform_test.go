@@ -30,7 +30,7 @@ func (r *fsRun) trace() {
 	r.conform = &fileTrace{fenced: map[uint64]bool{}}
 	for _, d := range r.ds {
 		if d != nil {
-			d.g.cfg.Trace = r.conform.at(r.s, d.n)
+			d.g.cfg.Trace = r.conform.at(r.s, d)
 			if d.g.m != nil {
 				d.g.m.cfg.Trace = d.g.cfg.Trace
 			}
@@ -38,13 +38,19 @@ func (r *fsRun) trace() {
 	}
 }
 
-// at is what records the steps of the mount on n, nil when the run keeps none.
-func (f *fileTrace) at(s *sim.Scheduler, n *sim.Node) func(trace.Record) {
+// at is what records the steps of d's mount, nil when the run keeps none. A daemon whose crash cut
+// its last flush does nothing of what its machine goes on to before the crash comes.
+func (f *fileTrace) at(s *sim.Scheduler, d *daemon) func(trace.Record) {
 	if f == nil {
 		return nil
 	}
 	f.now = s.Time
-	return f.on(n.ID())
+	keep := f.on(d.n.ID())
+	return func(r trace.Record) {
+		if !d.cutDone {
+			keep(r)
+		}
+	}
 }
 
 func (f *fileTrace) on(node uint32) func(trace.Record) {
@@ -139,7 +145,8 @@ func (f *fileTrace) write(t *testing.T, name string) {
 // since, truncates to the size it last saw; node 1 writes and sets the file's times, then closes;
 // and process 1 of node 1 closes the file it locked while process 2 locks it, appends and
 // unlocks, before node 2 takes the lock. Last, node 2 truncates and node 1 is asked to drain while
-// a write of it waits for its raise of the allocation.
+// a write of it waits for its raise of the allocation, a third node fsyncs a write it buffered,
+// and two processes of node 1 lock ranges apart.
 func recallScript(t *testing.T, p plants) *fileTrace {
 	f := &fileTrace{}
 	h := newMount(t, Config{Trace: f.on(1)})
@@ -178,6 +185,9 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	h.ok(w1)
 	c1 := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
 	commit := h.takeSent()
+	if len(commit) == 0 {
+		return f // A plant answered the flush with nothing committed.
+	}
 	h.answerChunk(slow[0])
 	h.serve()
 	h.ok(w2)
@@ -234,6 +244,24 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	h.ok(w)
 	purge()
 	flush(h, fh2)
+
+	buffering := otherNode(h)
+	buffering.m = New(Config{Volume: vol, Session: 9, Mount: 2, SlotLimit: 1 << 20, Grants: granted(0, 16), WriteBack: 1 << 20, Trace: f.on(3)})
+	buffering.m.plant, buffering.m.left = p, meta.SessionLease
+	buffering.m.node(meta.RootInode).attr = rootAttr
+	buffering.entry(buffering.lookup(meta.RootInode, "f"))
+	bfh := buffering.open(ino).Fh
+	buffering.ok(buffering.write(ino, bfh, 512, words(9, 512, 512)))
+	flush(buffering, bfh)
+
+	setlk := func(fh, owner, from, to uint64, typ uint32) {
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, owner, from, to, typ, false)))
+	}
+	setlk(fh, 1, 0, 9, fuseproto.LockWrite)
+	setlk(fh2, 2, 20, 29, fuseproto.LockWrite)
+	h.ok(h.write(ino, fh2, 0, words(10, 0, 64)))
+	setlk(fh2, 2, 20, 29, fuseproto.LockUnlock)
+	setlk(fh, 1, 0, 9, fuseproto.LockUnlock)
 	return f
 }
 
@@ -248,6 +276,8 @@ var recallPlants = []struct {
 	{"truncHeldSize", plants{truncHeldSize: true}},
 	{"timesLeaveWrites", plants{timesLeaveWrites: true}},
 	{"raiseLetsGo", plants{raiseLetsGo: true}},
+	{"syncsNothing", plants{syncsNothing: true}},
+	{"flushSkipped", plants{flushSkipped: true}},
 }
 
 func TestConformScriptedRecall(t *testing.T) {

@@ -84,8 +84,9 @@ type handle struct {
 	// lost, as by a failed flush or a predecessor that gave the kernel the handle while its file
 	// had writes no commit carried, which its next FLUSH or FSYNC fails with. open is the unique
 	// of the request that handed it out (Handle.Open), failed that of the request that took its
-	// errno (Handle.Failed); unheld once the machine releases it (Handle.Unheld); adopted from a predecessor.
-	file, unheld, adopted bool
+	// errno (Handle.Failed); unheld once the machine releases it (Handle.Unheld); adopted from a
+	// predecessor, released if it was Unheld there, its release in the predecessor's trace.
+	file, unheld, adopted, released bool
 	// direct is set when its open answered direct I/O (Handle.Direct).
 	direct       bool
 	lost         fuseproto.Errno

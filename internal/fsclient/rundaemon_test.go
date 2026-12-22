@@ -174,8 +174,9 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 		r.next = r.session + 1
 	}
 	r.version++
-	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Trace: r.conform.at(r.s, n), Volume: vol, Pool: r.pool(), Size: r.volSize, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
+	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Volume: vol, Pool: r.pool(), Size: r.volSize, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
 		session: r.session, live: r.session, up: -1, refusedIDs: map[core.RequestID]bool{}}
+	d.g.cfg.Trace = r.conform.at(r.s, d)
 	if r.writeBack {
 		d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
 	}

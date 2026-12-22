@@ -113,7 +113,7 @@ func (m *Machine) release(o *op, out *Output) {
 	if last && (!m.lock(o, n) || !m.flush(o, n, out)) {
 		return
 	}
-	if file && h.file {
+	if file && h.file && !h.released {
 		m.note(o, trace.FileReleased, h.ino, 0)
 	}
 	delete(m.handles, o.req.Fh)

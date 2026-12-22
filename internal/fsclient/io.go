@@ -644,7 +644,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		if n != nil {
 			n.reached(m.handles[o.req.Fh])
 		}
-		if n == nil || !n.wrote && !m.fenced(&o.req) {
+		if n == nil || (!n.wrote || m.plant.syncsNothing) && !m.fenced(&o.req) {
 			m.empty(o, out)
 			return
 		}

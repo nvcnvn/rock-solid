@@ -29,9 +29,13 @@ const (
 	FileRefused
 	// FileLost: 0 dirty, the mount's claim on the writes no commit carried given up, their handles told.
 	FileLost
-	// FileSynced: 0 dirty, a FLUSH or FSYNC answered with no error.
+	// FileFlushed: 0 dirty, the end of a chunk write of all the write-back buffer held.
+	FileFlushed
+	// FileSync: id dirty, a FLUSH or FSYNC taken.
+	FileSync
+	// FileSynced: id dirty, one answered with no error, id 0 for an FDATASYNC, whose arrival has no record.
 	FileSynced
-	// FileUnsynced: 0 dirty, one answered with an error.
+	// FileUnsynced: id dirty, one answered with an error.
 	FileUnsynced
 	// FileTruncate: size was, a Txn sent that sets a caller's size and leaves a purge entry past it,
 	// was the size the mount compared it with.

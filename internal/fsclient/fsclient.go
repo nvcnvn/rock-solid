@@ -202,8 +202,9 @@ type plants struct {
 	// was sent too, and timesLeaveWrites a utimes leave the writes before it to a later commit.
 	answerClearsLater, timesLeaveWrites bool
 	// raiseLetsGo has a write whose raise of the allocation is answered let go of the file before it
-	// sends its data, so that a drain waiting for the file misses it.
-	raiseLetsGo bool
+	// sends its data, so that a drain waiting for the file misses it. syncsNothing answers a FLUSH
+	// or FSYNC with nothing committed, and flushSkipped commits writes still in the write-back buffer.
+	raiseLetsGo, syncsNothing, flushSkipped bool
 	// lockUnacked frees a fenced session's lock keys before its fence is acknowledged, lockLocal
 	// grants over a conflicting owner of the mount, locksDropped adopts no predecessor's lock, and
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
@@ -405,8 +406,9 @@ type op struct {
 	local             fuseproto.Errno
 	settled, replayed bool
 	// traced is the file of its Txn in flight that a trace has a record of, 0 for none, and
-	// tracedAs that record's step; began is the session the mount had when the request came.
-	traced, began uint64
+	// tracedAs that record's step; under is the session a trace has o's steps under, the mount's
+	// when o came or, later, when it last sent a Txn or an open.
+	traced, under uint64
 	tracedAs      trace.FileStep
 	// opening is the file whose open of o's in flight a trace has a record of, 0 for none.
 	opening uint64
@@ -478,7 +480,7 @@ func (m *Machine) newOp() *op {
 	} else {
 		o = &op{buf: core.NoBuf, src: core.NoBuf}
 	}
-	o.since, o.began = m.tick, m.cfg.Session
+	o.since, o.under = m.tick, m.cfg.Session
 	m.ops = append(m.ops, o)
 	return o
 }
@@ -606,6 +608,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		m.node(r.NodeID).transfer(r, now, h != nil && h.direct)
 	}
 	o.lost = m.lost(r)
+	m.synced(o, trace.FileSync)
 	if r.Opcode == fuseproto.OpFlush {
 		m.unlockOwner(r.NodeID, r.LockOwner, 0, out)
 	}
