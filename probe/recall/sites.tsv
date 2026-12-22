@@ -1,0 +1,52 @@
+1	filter	AppendTake	664	IF b THEN hc[n] > 0 ELSE hd[n] > 0
+2	filter	holders	424	mode = "Ex"
+3	property	TypeOK	1278	mode \in {"none", "Ex", "RS", "WS"}
+4	property	TypeOK	1279	lk \in Nodes \cup {"none"}
+5	property	TypeOK	1280	hc \in [Nodes -> 0 .. MaxHandles]
+6	property	TypeOK	1280	hd \in [Nodes -> 0 .. MaxHandles]
+7	property	TypeOK	1281	store \in [Regions -> 0 .. MaxWrites]
+8	property	TypeOK	1282	fetch \in [Nodes -> [st : {"none", "ok", "stale", "local", "open", "settle"}, r : Regions, fl : 0 .. MaxWrites, rd : BOOLEAN]]
+9	property	AppendsKept	1298	w.a
+10	property	AppendsKept	1298	w.id \notin hist.failed
+11	property	AppendsKept	1299	v.r = w.r
+12	property	AppendsKept	1299	v.id = store[w.r]
+13	property	AppendsKept	1299	v.id >= w.id
+14	property	TruncatedBytesZero	1329	r >= size
+15	property	TruncatedBytesZero	1329	store[r] # 0
+16	property	TruncatedBytesZero	1330	app[n].st = "stored"
+17	property	TruncatedBytesZero	1330	app[n].id = store[r]
+18	property	NoRegrowOverPurge	1334	tf.pz[r] >= 0
+19	property	NoRegrowOverPurge	1334	r < size
+20	property	NoRegrowOverPurge	1335	w.id > tf.pz[r]
+21	property	NoRegrowOverPurge	1335	w.r >= r
+22	filter	used	138	y.ep = ep
+23	filter	used	138	y.ep = ep
+24	property	AppendLive	1343	app[n].st # "none"
+25	property	AppendLive	1343	~fenced[n]
+26	property	AppendLive	1344	app[n].r <= size
+27	property	AppendLive	1344	app[n].id \notin hist.failed
+28	filter	Truncate	1015	Open(m)
+29	filter	Truncate	1015	~fenced[m]
+30	filter	Truncate	1024	x.r >= s
+31	filter	Truncate	1025	app[x].st = "stored"
+32	filter	Truncate	1025	app[x].r >= s
+33	filter	Truncate	1026	r >= s
+34	property	SeenAfterDrain	1350	hc[n] > 0
+35	property	SeenAfterDrain	1350	~fenced[n]
+36	property	SeenAfterDrain	1350	n \notin stale
+37	property	SeenAfterDrain	1350	attr[n]
+38	property	SeenAfterDrain	1350	r < ksize[n]
+39	property	SeenAfterDrain	1351	pc[n][r] # NoPage
+40	property	SeenAfterDrain	1351	pc[n][r] \in hist.failed
+41	filter	DrainFlushed	1063	r < size
+42	filter	DSize	236	buf[n][x] # 0
+43	filter	Write	514	IF b THEN hc[n] > 0 ELSE hd[n] > 0
+44	filter	Newest	241	x.r = r
+45	filter	Newest	241	x.id \notin hist.failed
+46	filter	Newest	242	x.id > hist.t1
+47	filter	SharedWritten	252	Open(n)
+48	filter	Complete	823	IF b THEN hc[n] > 0 ELSE hd[n] > 0
+49	filter	Buffered	298	buf[n][r] # 0
+50	filter	Unstored	301	app[x].st = "sized"
+51	filter	Close	577	IF b THEN hc[n] > 0 ELSE hd[n] > 0
+52	filter	WriteStale	1129	IF b THEN hc[n] > 0 ELSE hd[n] > 0

@@ -1,0 +1,37 @@
+1	filter	new	523	c >= Nth(en, purger.step)
+2	filter	inRun	541	lo <= i
+3	filter	inRun	541	i <= hi
+4	filter	FenceAck	395	w.n # n \/ w.st \in {"raise", "size"}
+5	filter	Claims	163	x.n = n
+6	filter	Claims	163	x.i = i
+7	filter	Claims	163	x.st = "size"
+8	filter	PrimaryChange	572	p.i = i
+9	filter	PrimaryChange	572	p.c = c
+10	filter	PrimaryChange	572	p.term < purger.term
+11	filter	CrashDaemon	433	w.n # n
+12	filter	CrashDaemon	434	x.n = n
+13	filter	CrashDaemon	434	x.st = "land"
+14	filter	FenceIncarnation	446	w.n # n \/ ~w.dead
+15	filter	Pending	465	entry[i] # None
+16	filter	Pending	465	Drained(i) \/ purger.wrote = <<i, entry[i]>>
+17	property	TypeOK	611	size \in [Inodes -> 0 .. FileBytes]
+18	property	TypeOK	612	alloc \in [Inodes -> SUBSET ChunkIds]
+19	property	TypeOK	613	data \in [Inodes -> [Bytes -> {0, 1}]]
+20	property	TypeOK	614	fence \in [Nodes -> {"live", "committed", "applied", "acked", "down"}]
+21	property	TypeOK	615	inc \in [Nodes -> {"ok", "fencing"}]
+22	property	TypeOK	616	opening \in [Nodes -> [Inodes -> {"no", "sent", "answer", "changed"}]]
+23	filter	run	469	lo <= i
+24	filter	run	469	i <= hi
+25	property	TruncatedBytesZero	630	ghost.cut[i][b]
+26	property	TruncatedBytesZero	630	data[i][b] = 1
+27	property	NoChunkOfDeletedInode	638	gone[i]
+28	property	NoChunkOfDeletedInode	638	entry[i] = None
+29	filter	Scan	474	w.i \in run
+30	filter	Scan	474	w.st = "size"
+31	filter	Scan	474	w.b >= size[w.i]
+32	filter	Scan	475	~Acked(w.n)
+33	filter	TruncateDown	310	start < (c + 1) * ChunkBytes
+34	filter	TruncateDown	312	c < CeilChunk(s)
+35	filter	Todo	62	en[1] < (c + 1) * ChunkBytes
+36	filter	Nth	69	d < c
+37	filter	PurgeSend	491	Acked(n)

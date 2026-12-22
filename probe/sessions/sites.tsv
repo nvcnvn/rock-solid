@@ -1,0 +1,18 @@
+1	filter	SendRenewal	285	m.c # c
+2	filter	SendRenewal	286	m.c # c
+3	property	TypeOK	911	term \in 1 .. MaxTerms
+4	property	TypeOK	911	holding \in 0 .. MaxTerms
+5	property	TypeOK	912	fencedAt \in [Clients -> Nat]
+6	property	TypeOK	912	acked <= tver
+7	property	TypeOK	913	\A c \in Clients : cl[c].inflight \in 0 .. MaxInFlight
+8	property	NoFenceWhileLeased	917	~hist.fenceInLease
+9	property	NoFenceWhileLeased	918	\A c \in Clients : ~Live(c) => ~(Leased(c) /\ ~cl[c].stopped /\ ~cl[c].told)
+10	property	NoFenceWhileLeased	918	Leased(c)
+11	property	NoFenceWhileLeased	918	~cl[c].stopped
+12	property	NoFenceWhileLeased	918	~cl[c].told
+13	filter	AtMostOneHolder	949	cl[c].holds # 0
+14	filter	AtMostOneHolder	949	Leased(c)
+15	filter	AtMostOneHolder	949	Acting(c)
+16	filter	due	460	Due(c)
+17	filter	kept	630	o.tag >= activated
+18	filter	Stale	644	SameNode(c, d)

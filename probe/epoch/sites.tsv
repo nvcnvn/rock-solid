@@ -1,0 +1,307 @@
+1	filter	Thaw	2584	hbm[g][n].on \/ gm[g][n].on
+2	property	UnchangedIntervalAccepts	3211	dnode[m.to] > 0
+3	property	UnchangedIntervalAccepts	3211	IvAt(dnode[m.to], m.p) = m.iv
+4	property	UnchangedIntervalAccepts	3212	Accepts(m.to, m)
+5	property	UnchangedIntervalAccepts	3213	"mfail" \in plan.f \/ [c |-> m.c, v |-> m.v] \notin failed[m.to]
+6	filter	Edit	635	to(d) # St(p, Cur(p), d)
+7	property	MergesOnKept	3220	y.p = ChunkPG[x.c]
+8	property	MergesOnKept	3220	y.k = IvOfV(x.v)
+9	property	MergesOnKept	3220	y.n = x.n
+10	property	MergesOnKept	3220	y.r = x.r
+11	property	MergesOnKept	3221	y.kept[x.c] = 0 \/ y.kept[x.c] \in Chain(x.c, x.on)
+12	property	MergesOnKept	3222	x.on = y.kept[x.c] \/ IvOfV(x.on) = y.k
+13	filter	PeerOn	1273	r.n = n
+14	filter	PeerOn	1273	ChunkPG[r.c] = p
+15	filter	PeerOn	1273	r.v \in gone[r.c]
+16	filter	R	1305	persIv[d][p] # k
+17	filter	R	1305	~(Bug("ActivateWithoutFull") /\ d \in full)
+18	filter	R	1305	d \in full
+19	property	TablesForward	3229	e < Len(tbl) => tbl[e + 1][p].iv >= tbl[e][p].iv /\ tbl[e + 1][p].la >= tbl[e][p].la
+20	property	TablesForward	3229	tbl[e + 1][p].iv >= tbl[e][p].iv
+21	property	TablesForward	3229	tbl[e + 1][p].la >= tbl[e][p].la
+22	property	TablesForward	3230	\E x \in act : x.p = p /\ x.k = tbl[e][p].la
+23	property	TablesForward	3230	x.p = p
+24	property	TablesForward	3230	x.k = tbl[e][p].la
+25	filter	I	1308	IsImage(d, p, k, c, K[c]) \/ Bug("FrozenImage")
+26	property	LeaseForms	3239	~Urgent
+27	property	LeaseForms	3241	Needs(h, g)
+28	property	LeaseForms	3242	hs[h][g] >= 0
+29	property	LeaseForms	3243	~dirty[h][g]
+30	property	LeaseForms	3244	1000 * rawR[g] <= 1040 * rawR[h]
+31	property	LeaseForms	3245	1000 * rawR[h] <= 1040 * rawR[g]
+32	property	LeaseForms	3246	now >= hs[h][g] + RateGap + 2
+33	filter	TopRotted	2641	v # 0
+34	filter	TopRotted	2642	IvOfV(v) >= persIv[d][ChunkPG[c]]
+35	filter	TopRotted	2643	\E e \in rot[d] : e.c = c /\ e.v = v /\ e.w = 0 /\ (e.b = 0) = header
+36	filter	TopRotted	2643	e.c = c
+37	filter	TopRotted	2643	e.v = v
+38	filter	TopRotted	2643	e.w = 0
+39	filter	TopRotted	2643	(e.b = 0) = header
+40	filter	Undecided	2648	IvOfV(v) >= persIv[d][ChunkPG[c]]
+41	filter	Trim	1990	g.w # i
+42	filter	top	3256	BlkOf(c, x.v) = b
+43	property	NoResurrectedWrite	3253	Writes[r].re # 0
+44	property	NoResurrectedWrite	3253	Writes[j].after = r
+45	property	NoResurrectedWrite	3253	wst[r] = 2
+46	property	NoResurrectedWrite	3253	wst[j] = 2
+47	filter	Cuts	2655	\A c \in Chunk : k[c] \in {0} \cup Undecided(d, c)
+48	filter	Cuts	2656	(\E c \in Chunk : k[c] # 0) => \E c \in Doubtful(d) : k[c] # 0
+49	filter	TornDoubts	2664	v > Newest(L)
+50	filter	TornDoubts	2665	IvOfV(v) >= persIv[d][ChunkPG[c]]
+51	filter	TornDoubts	2666	d \in UpIn(ChunkPG[c], IvOfV(v))
+52	filter	TornDoubts	2663	y.c = c
+53	filter	dropped	2677	y.c = c
+54	filter	LeftGated	721	~Named(e, p, d)
+55	filter	NeedIv	734	i >= 1
+56	filter	NeedIv	734	LiveCnt(p, i) >= floor(i)
+57	filter	NeedIv	734	UpIn(p, i) # {}
+58	filter	NeedIv	735	IF Bug("SkipPastGiveUp") THEN G = 0 ELSE i > G
+59	filter	I	3320	d \in Mem(p, i)
+60	filter	Persist	1340	ChunkPG[g.c] # x.p
+61	filter	OldPrimaries	747	X \notin {0, n, PrimNode(p, k)}
+62	filter	OldPrimaries	747	IvAt(X, p) < k
+63	filter	Candidates	1377	St(p, Cur(p), d) # "up"
+64	filter	Candidates	1377	dnode[d] # 0
+65	property	NoStranded	3330	AckedV(c) # {}
+66	property	NoStranded	3330	\E d \in Disk : ~Removed(p, d) /\ ServesCommitted(d, c)
+67	property	NoStranded	3330	~Removed(p, d)
+68	property	NoStranded	3330	ServesCommitted(d, c)
+69	property	NoStranded	3332	Formers
+70	property	NoStranded	3333	~\E n \in Node : Decided(n, p, Cur(p))
+71	property	NoStranded	3334	\A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
+72	property	NoStranded	3335	\E d \in UNION {UpIn(p, i) : i \in tbl[Len(tbl)][p].la..Cur(p) - 1} \ Mem(p, Cur(p)) : CanServe(d, c)
+73	property	NoStranded	3336	IvAt(n, p) = Cur(p)
+74	property	NoStranded	3336	\E d \in FormerSources(n, p, c) : CanServe(d, c)
+75	filter	A	3361	IvOfV(v) <= IvAt(n, p)
+76	filter	out	2056	x.n = m.from
+77	filter	out	2056	x.r = m.r
+78	filter	out	2056	x.c = m.c
+79	filter	out	2056	x.v >= m.v
+80	filter	Unfound	1386	y.p = p
+81	filter	Unfound	1386	y.k = Cur(p)
+82	filter	DropsOf	791	x.n = dnode[d]
+83	filter	DropsOf	792	x.p = ChunkPG[c]
+84	filter	DropsOf	793	x.k > rcv[d][c].cut
+85	filter	DropsOf	794	x.r = run[x.n]
+86	filter	DropsOf	795	[p |-> x.p, k |-> x.k, r |-> x.r] \in act
+87	filter	DropsOf	796	y.c = c
+88	property	PrimarySource	3362	\A d \in Node : dnode[d] # 0
+89	property	PrimarySource	3363	ChunkPG[c] = p
+90	property	PrimarySource	3364	Leads(n, p)
+91	property	PrimarySource	3365	pr[n][p].act
+92	property	PrimarySource	3366	A # {}
+93	property	PrimarySource	3367	[c |-> c, v |-> Newest(AckedV(c))] \notin lsrc
+94	property	PrimarySource	3368	Decided(n, p, IvAt(n, p))
+95	property	PrimarySource	3371	HoldsAckedOf(d, c, A)
+96	property	PrimarySource	3372	\/ miss[d][c] = NoMiss \/ /\ miss[d][c] > Newest(A) /\ d = PrimDisk(p, IvOfV(miss[d][c])) /\ miss[d][c] \notin dlog[d][c]
+97	property	PrimarySource	3373	miss[d][c] > Newest(A)
+98	property	PrimarySource	3374	d = PrimDisk(p, IvOfV(miss[d][c]))
+99	property	PrimarySource	3375	miss[d][c] \notin dlog[d][c]
+100	filter	Uncopied	803	IvOfV(v) < rcv[d][c].k
+101	filter	Dropped	3379	y.c = c
+102	filter	Dropped	3379	\E x \in ActDecs : x.p = ChunkPG[c] /\ x.k > IvOfV(y.v) /\ y.v \notin Chain(c, x.kept[c])
+103	filter	Dropped	3380	x.p = ChunkPG[c]
+104	filter	Dropped	3380	x.k > IvOfV(y.v)
+105	filter	Dropped	3380	y.v \notin Chain(c, x.kept[c])
+106	filter	Served	3389	x.n = n
+107	filter	Served	3389	x.c = c
+108	property	ReadsAcked	3398	got[b] >= want[b]
+109	property	ReadsAcked	3398	got[b] \notin gone
+110	filter	FullSources	1474	c \notin TheDec(n, p, k).unf
+111	filter	FullSources	1474	FullServes(n, p, k, e, c)
+112	filter	G	2741	g.v \in dlog'[d][g.c]
+113	filter	G	2742	persIv[d][ChunkPG[g.c]] > 0
+114	filter	G	2743	IvOfV(g.v) >= persIv[d][ChunkPG[g.c]]
+115	filter	keep	840	u <= h
+116	filter	UpIn	192	St(p, i, d) = "up"
+117	filter	FormerSources	1488	dnode[e] # 0
+118	filter	FormerSources	1489	miss[e][c] = NoMiss
+119	filter	FormerSources	1490	Newest(Held(e, c)) = TheDec(n, p, k).kept[c]
+120	filter	FormerSources	1491	Bug("FormerGatedNoSource") => GatedOn(dnode[e], e, c) = {}
+121	filter	LiveCnt	193	St(p, i, d) # "down"
+122	property	IntervalEnds	3413	Leads(n, p)
+123	property	IntervalEnds	3413	pr[n][p].ask
+124	filter	GiveUpsAdopted	842	h.drop
+125	property	AllAnsweredOrBound	3421	\A r \in pend : UpIn(ChunkPG[r.c], Cur(ChunkPG[r.c])) \cap full # {}
+126	property	AllAnsweredOrBound	3421	~TableRoom
+127	filter	J	197	St(p, i, m[j]) = "up"
+128	filter	out	2138	x.n = n
+129	filter	out	2138	x.r = run[n]
+130	filter	out	2138	x.c = c
+131	filter	out	2138	x.v > at
+132	property	GatesSettle	3428	\E x \in act : x.p = p /\ x.k = Cur(p)
+133	property	GatesSettle	3428	x.p = p
+134	property	GatesSettle	3428	x.k = Cur(p)
+135	property	GatesSettle	3428	reqIv[p] # Cur(p)
+136	property	GatesSettle	3429	dnode[d] # 0
+137	property	GatesSettle	3429	Running(dnode[d])
+138	filter	RestartState	2719	~gone(c, v)
+139	filter	RestartState	2721	persIv[d][p] = 0
+140	filter	RestartState	2734	v >= k[c]
+141	filter	RestartState	2734	~hdr(c, v)
+142	filter	RestartState	2735	~gone(g.c, g.v)
+143	filter	RestartState	2736	~gone(e.c, e.v)
+144	filter	RestartState	2750	r.n # n
+145	filter	RestartState	2751	r.n # n
+146	filter	RestartState	2752	r.n # n
+147	filter	Rewritten	1520	e.c # c \/ IvOfV(e.v) >= k
+148	filter	GoneRefusesRecovery	2137	IvOfV(v) = k
+149	filter	ChunksOf	207	ChunkPG[c] = p
+150	property	LeftGatesSettle	3438	Running(n)
+151	property	LeftGatesSettle	3438	n \notin stale
+152	property	LeftGatesSettle	3438	dnode[ddisk[n]] = n
+153	property	LeftGatesSettle	3438	~Named(Len(tbl), p, ddisk[n])
+154	filter	new	3445	a.p = ChunkPG[y.c]
+155	filter	re	3446	pin'[n] # pin[n]
+156	filter	AckedOnMinLive	3461	y.v \in dlog'[d][y.c]
+157	filter	AckedOnMinLive	3461	clean(d)
+158	filter	W	1550	ChunkPG[Writes[i].c] = p
+159	filter	OwnFail	2174	x.c # r.c \/ x.v # r.v
+160	filter	TrueImage	3497	Chain(c, u) \subseteq Held(d, c)
+161	filter	E	1553	g.c = c
+162	filter	E	1553	g.v \in live
+163	filter	E	1554	s # d
+164	filter	E	1554	ChunkPG[g.c] = p
+165	filter	E	1554	g.v \in Held(s, g.c)
+166	filter	E	1555	g.c = c
+167	filter	E	1555	g.v <= K
+168	filter	E	1555	g.v \in Held(s, c)
+169	filter	own	1556	g.c # c \/ g.v \in dlog'[d][c] \/ Bug("KeepDroppedIds")
+170	filter	Adopt	855	LET p == ChunkPG[Writes[y.w].c] IN tbl[e][p].iv = IvAt(n, p) \/ AdoptPr(n, p, e).iv # 0
+171	filter	Adopt	857	r.n # n \/ AdoptPr(n, ChunkPG[r.c], e).iv # 0 \/ Bug("NoDemote")
+172	filter	Adopt	858	r.n # n \/ AdoptPr(n, ChunkPG[r.c], e).iv # 0
+173	filter	Adopt	864	g.c \notin W
+174	filter	Adopt	865	g.c \notin W
+175	filter	Adopt	869	g.c \notin W
+176	filter	Adopt	870	g.c \notin W \/ g.v \in kept[g.c]
+177	filter	Adopt	871	g.c \notin W \/ g.v \in kept[g.c]
+178	filter	Adopt	872	tbl[e][ChunkPG[f.c]].iv = IvOfV(f.v)
+179	filter	Known	893	y.c = c
+180	filter	Known	893	y.v \notin DropsOf(d, c) \cup Uncopied(d, c) \/ Bug("KeepDroppedIds")
+181	filter	RaftReads	287	fby[n][v] >= 0
+182	filter	RaftReads	287	LeaseOK(n, v)
+183	filter	RaftReads	287	hl[n][v].ep = fby[n][v]
+184	filter	found	3530	c \notin TheDec(n, p, k).unf \/ \E e \in Mem(p, k) : FullServes(n, p, k, e, c)
+185	filter	ActDecs	289	[p |-> x.p, k |-> x.k, r |-> x.r] \in act
+186	property	FoundRecovered	3524	Running(n)
+187	property	FoundRecovered	3525	Leads(n, p)
+188	property	FoundRecovered	3526	pr[n][p].act
+189	property	FoundRecovered	3527	Decided(n, p, IvAt(n, p))
+190	property	FoundRecovered	3528	reqIv[p] # IvAt(n, p)
+191	filter	KnownOf	904	WOf(c, v) = x.w
+192	filter	RecoverFrom	1548	v <= K \/ Bug("RecoverFromListed")
+193	filter	RecoverFrom	1549	IvOfV(v) = k
+194	filter	RecoverFrom	1549	v <= at \/ ~Bug("RecoveryCoversAtRead")
+195	filter	RecoverFrom	1558	g.w \notin W
+196	filter	RecoverFrom	1536	IvOfV(v) = k
+197	filter	RecoverFrom	1562	g.c # c
+198	filter	RecoverFrom	1563	g.c # c
+199	filter	RecoverFrom	1564	g.c # c
+200	filter	AllAckedV	299	z.c = c
+201	filter	Vouching	913	p \notin lost[AnsDisk(d)]
+202	filter	AckedV	300	~GivenUp(c, IvOfV(v))
+203	filter	AckedV	300	~LostOnEveryCopy(c, v)
+204	filter	R	306	r.c = c
+205	filter	R	306	r.v = v
+206	filter	RS	950	r[d].decided = LS
+207	filter	Content	312	BlkOf(c, v) = b
+208	filter	EverCommitAt	318	y.p = ChunkPG[c]
+209	filter	EverCommitAt	318	y.kept[c] # 0
+210	filter	doubts	957	~(UpIn(p, IvOfV(u)) \subseteq J \/ Bug("DoubtReachedOnly")) \/ \E d \in J : r[d].whole >= u
+211	filter	CommitAt	319	~GivenUp(c, u.at)
+212	filter	CommitAt	319	~LostOnEveryCopy(c, u.v)
+213	filter	RecoverLate	1615	IvOfV(v) >= x.k
+214	filter	RecoverLate	1616	g.c # c \/ g.v \in dlog'[d][c]
+215	filter	Y	1627	y.n = n
+216	filter	Y	1627	y.p = x.p
+217	filter	Y	1627	y.r = run[n]
+218	filter	Y	1627	y.k > x.k
+219	filter	Y	1627	[p |-> x.p, k |-> y.k, r |-> y.r] \in act
+220	filter	Kept	969	keep(v)
+221	filter	Kept	970	IvOfV(v) >= LS
+222	filter	Kept	970	keep(v)
+223	filter	DoubtedEverywhere	977	UpIn(p, IvOfV(v)) \subseteq J
+224	filter	DoubtedEverywhere	978	\A d \in UpIn(p, IvOfV(v)) : Reply(d, c).doubt >= v /\ Reply(d, c).whole < v
+225	filter	DoubtedEverywhere	978	Reply(d, c).doubt >= v
+226	filter	DoubtedEverywhere	978	Reply(d, c).whole < v
+227	filter	DoubtedEverywhere	976	y.c = c
+228	filter	W	1641	ChunkPG[Writes[i].c] = p
+229	filter	E	1642	g.c = c
+230	filter	E	1642	g.v <= v
+231	filter	E	1642	g.v \in Held(s, c)
+232	filter	GatedOn	1000	x.n = n
+233	filter	GatedOn	1000	x.c = c
+234	filter	GatedOn	1001	y.c = c
+235	filter	GatedOn	1001	y.v \in dlog[d][c]
+236	filter	SettleTop	1021	v <= K
+237	filter	SettleTop	1021	IvOfV(v) = IvOfV(K)
+238	filter	Unkept	1022	v > SettleTop(G, K)
+239	filter	ReplayDrops	1041	persIv[d][p] > 0
+240	filter	ReplayDrops	1041	IvOfV(u) >= persIv[d][p]
+241	filter	ReplayDrops	1042	e[x] # NoMiss
+242	filter	Copies	1050	ls[d][c] = NoMiss
+243	filter	Copies	1050	St(p, k, d) = "maint"
+244	filter	CopyMaps	1647	u <= v
+245	filter	CopyMaps	1648	IvOfV(u) >= x.k
+246	filter	CopyMaps	1650	g.w \notin W
+247	filter	CopyMaps	1650	u.c # c \/ u.v \in dlog'[d][c]
+248	filter	CopyMaps	1653	g.c # c \/ IvOfV(g.v) >= x.k
+249	filter	CopyMaps	1654	g.c # c \/ IvOfV(g.v) >= x.k
+250	filter	CopyMaps	1655	g.c # c \/ IvOfV(g.v) >= x.k
+251	filter	mine	1065	r.n = n
+252	filter	mine	1065	ChunkPG[r.c] = p
+253	filter	ok	1066	r.v <= SettleTop(Gated(n, r.c), K[r.c])
+254	filter	ok	1067	\/ Cardinality(Copies(p, k, ls, r.c)) >= MinLiveOf(p, k) \/ Bug("AckOnLoneCopy")
+255	filter	Activated	1074	r.n = n
+256	filter	Activated	1074	ChunkPG[r.c] = p
+257	filter	OwnListed	1080	own \in DOMAIN ls
+258	filter	OwnListed	1080	c \in DOMAIN ls[own]
+259	filter	OwnListed	1080	ls[own][c] # NoMiss
+260	filter	above	1120	w > v
+261	filter	above	1120	IvOfV(w) = IvOfV(v)
+262	filter	Mend	3025	x.c # e.c \/ x.b # e.b \/ x.v # at
+263	filter	ps	457	d \in Mem(p, Cur(p))
+264	filter	ps	457	Allowed(p, d, St(p, Cur(p), d), to)
+265	filter	LeftPinned	1149	ChunkPG[g.c] = p
+266	filter	P	1775	r.w = i
+267	filter	P	1775	r.n = n
+268	filter	PersistAll	1172	ChunkPG[g.c] # p
+269	filter	PersistAll	1174	ChunkPG[g.c] # p
+270	filter	ApplyFence	1818	g.w # 1
+271	filter	PeerElig	1206	CanAnswer(d, p, k)
+272	filter	out	546	dnode[d] = 0
+273	filter	t	3103	x > now
+274	filter	TornSets	1225	miss[x.d][x.c] = NoMiss
+275	filter	TornSets	1226	\E r \in vers : r.c = x.c /\ r.v > Newest(dlog[x.d][x.c])
+276	filter	TornSets	1226	r.c = x.c
+277	filter	TornSets	1226	r.v > Newest(dlog[x.d][x.c])
+278	filter	ims	1239	Newest(Held(d, c)) # K[c]
+279	filter	ims	1239	IsImage(d, p, k, c, K[c])
+280	filter	src	1242	Newest(Held(y, c)) = K[c]
+281	filter	src	1242	miss[y][c] = NoMiss
+282	filter	src	1243	lists[y][c] = NoMiss
+283	filter	torn	1250	v \in Chain(c, K[c]) \/ [c |-> c, v |-> v] \notin drp[s] \cup ldrp[s]
+284	filter	Refill	588	to(d) # "down"
+285	property	OneReader	3161	x.p = p
+286	property	OneReader	3161	x.k > IvAt(n, p)
+287	property	OneLeaseholder	3165	RaftReads(n)
+288	property	OneLeaseholder	3165	RaftReads(m)
+289	filter	unf	1259	K[c] # 0
+290	filter	unf	1260	\A d \in UpIn(p, k) : lists[d][c] # NoMiss
+291	filter	unf	1261	\A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss
+292	filter	unf	1261	St(p, k, d) = "down"
+293	filter	unf	1261	d \in full
+294	property	NothingCommittedDropped	3178	\A x \in ActDecs : (x.p = ChunkPG[c] /\ x.k > u.at) => u.v \in Chain(c, x.kept[c])
+295	property	NothingCommittedDropped	3178	x.p = ChunkPG[c]
+296	property	NothingCommittedDropped	3178	x.k > u.at
+297	property	NothingCommittedDropped	3179	\A w \in AckedV(c) : w > u.v => u.v \in Chain(c, w)
+298	property	ListlessHoldsKept	3197	dnode[d] # 0
+299	property	ListlessHoldsKept	3197	r.list = NoMiss
+300	property	ListlessHoldsKept	3197	r.whole # 0
+301	property	ListlessHoldsKept	3198	y.p = ChunkPG[c]
+302	property	ListlessHoldsKept	3198	IvOfV(r.whole) < y.k
+303	property	ListlessHoldsKept	3198	y.k <= r.decided
+304	property	OneWritePerVersion	3203	x.c = y.c
+305	property	OneWritePerVersion	3203	x.v = y.v
+306	property	OneWritePerVersion	3203	x.w = y.w
+307	property	OneWritePerVersion	3203	x.on = y.on

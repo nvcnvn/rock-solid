@@ -1,0 +1,52 @@
+1	filter	Propose	772	~CaughtUp(i, p)
+2	filter	f	823	~gone[q]
+3	filter	f	823	p \in heard[q]
+4	filter	Votes	1155	Live(j)
+5	filter	Votes	1155	~Halted(j)
+6	filter	Votes	1155	support[j] \subseteq {i} \cup from
+7	filter	Votes	1155	UpToDate(i, j)
+8	property	TypeOK	1241	term \in [Replicas -> 0 .. MaxTerm]
+9	property	TypeOK	1242	leader \in [Replicas -> BOOLEAN]
+10	property	TypeOK	1243	commit \in [Replicas -> Nat]
+11	property	TypeOK	1243	applied \in [Replicas -> Nat]
+12	property	TypeOK	1243	synced \in [Replicas -> Nat]
+13	property	TypeOK	1244	support \in [Replicas -> SUBSET Replicas]
+14	property	TypeOK	1244	fort \in [Replicas -> SUBSET Replicas]
+15	property	TypeOK	1245	\A r \in Replicas : applied[r] <= commit[r] /\ commit[r] <= Len(log[r])
+16	property	TypeOK	1245	applied[r] <= commit[r]
+17	property	TypeOK	1245	commit[r] <= Len(log[r])
+18	property	TypeOK	1246	\A r \in Replicas : haltAt[r] <= Len(log[r])
+19	property	TypeOK	1247	out \in [Replicas -> BOOLEAN]
+20	property	TypeOK	1247	dead \subseteq Replicas
+21	property	TypeOK	1247	reported \subseteq CurPlan
+22	property	TypeOK	1248	\A r \in Replicas : gone[r] => out[r]
+23	property	TypeOK	1249	heard \in [Replicas -> SUBSET Replicas]
+24	property	TypeOK	1249	lost \subseteq Replicas
+25	property	TypeOK	1249	nolog \subseteq Replicas
+26	property	TypeOK	1250	ask \in [Replicas -> [late: [on: BOOLEAN, t: 0 .. MaxTerm, lt: 0 .. MaxTerm, n: Nat], ans: [Replicas -> [got: BOOLEAN, log: BOOLEAN, h: SUBSET Replicas]], fenced: SUBSET Replicas, fresh: SUBSET Replicas, nl: SUBSET Replicas, me: BOOLEAN, bad: BOOLEAN, prev: SUBSET Replicas, refused: BOOLEAN, old: [on: BOOLEAN, t: 0 .. MaxTerm, lg: Seq([t: 0 .. MaxTerm, cfg: [in: SUBSET Replicas, out: SUBSET Replicas, lrn: SUBSET Replicas], fen: SUBSET Replicas]), c: Nat, h: SUBSET Replicas, o: BOOLEAN]]]
+27	filter	K	1261	log[r][k].t = log[s][k].t
+28	filter	F	647	Live(j)
+29	filter	F	647	~Halted(j)
+30	filter	F	647	term[j] = term[i]
+31	filter	PassesConf	284	\E k \in commit[r] + 1 .. c[r] : IsConf(log'[r][k])
+32	property	CommittedNeverLost	1270	Leads(r)
+33	property	CommittedNeverLost	1270	chosen[k].t < term[r]
+34	property	CommittedNeverLost	1270	k <= Len(log[r])
+35	property	CommittedNeverLost	1270	log[r][k] = chosen[k].e
+36	property	CommittedAgree	1274	k <= Len(chosen)
+37	property	CommittedAgree	1274	log[r][k] = chosen[k].e
+38	filter	Hear	322	<<x, y>> \in P
+39	filter	Hear	322	Cardinality(lost) < MaxWipes \/ y \in nolog
+40	filter	ok	667	m[j] >= n
+41	property	NoneReAdded	1299	i < j
+42	property	NoneReAdded	1299	j < k
+43	property	NoneReAdded	1299	r \in Members(ChosenConfAt(i))
+44	property	NoneReAdded	1299	r \notin Members(ChosenConfAt(j))
+45	filter	Committable	668	ok(n)
+46	filter	Both	334	p[1] # p[2]
+47	property	OneLeaseReader	1316	LeaseRead(i)
+48	property	OneLeaseReader	1316	LeaseRead(j)
+49	property	FencedStayDown	1332	~gone[p]
+50	property	FencedStayDown	1332	r \in Cleared(p)
+51	filter	ActsOn	398	PlanVersions => Members(c) \subseteq Known(P)
+52	filter	Halt	753	haltAt[x] # 0

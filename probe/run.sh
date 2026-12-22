@@ -1,0 +1,21 @@
+#!/bin/bash
+# PART=k/n SECS=30 MODES="sim bfs" probe/run.sh "<glob of model/cfg>"...: each configuration's probes, JOBS at once, one worker each.
+set -u
+cd "$(dirname "$0")"
+../scripts/models.sh fetch || exit 1
+jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-1.7.4.jar
+export jar SECS=${SECS:-30} tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+part=${PART:-1/1}
+for g in "$@"; do ls $g; done | awk -v k=${part%/*} -v n=${part#*/} 'NR % n == k % n' >"$tmp/list"
+for m in ${MODES:-sim bfs}; do sed "s/^/$m /" "$tmp/list"; done >"$tmp/runs"
+one() {
+	mode=$1 cfg=$2; m=${cfg%/*} c=${cfg#*/}; o=$tmp/$mode.$m.$c
+	mod=$(sed -n 's/^\\\* module: *//p' "$cfg" | head -1); flags=
+	[ $mode = bfs ] || flags="-simulate -depth 100"
+	(cd $m && perl -e 'alarm shift; exec @ARGV' $SECS java -Xmx1500m -XX:+UseSerialGC -cp $jar tlc2.TLC $flags -workers ${W:-1} -metadir "$o.meta" -config $c ${mod:-$m}.tla >"$o" 2>&1)
+	rc=$?; rm -rf "$o.meta"
+	echo "RUN $mode $cfg rc=$rc $(grep -o '"DECIDES", [0-9]*' "$o" | grep -o '[0-9]*$' | sort -nu | tr '\n' ',') $(grep -m2 '^Error:' "$o" | tr '\n' ' ' | cut -c1-160)"
+}
+export -f one
+xargs -P "${JOBS:-4}" -L1 bash -c 'one $0 $1' <"$tmp/runs"
