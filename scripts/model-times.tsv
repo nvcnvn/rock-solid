@@ -67,6 +67,10 @@ epoch/ci-lost-image.cfg	480
 epoch/ci-lost-two-blocks.cfg	324
 epoch/ci-lone-clean-maint.cfg	25
 epoch/ci-maint-expiry.cfg	792
+epoch/ci-maint-return.cfg	103
+epoch/ci-maint-return-primary.cfg	245
+epoch/ci-maint-return-primary-live.cfg	460
+epoch/ci-maint-return-then-other.cfg	137
 epoch/ci-moves-faults-at2.cfg	158
 epoch/ci-moves-faults-at2-others.cfg	384
 epoch/ci-moves-faults-from3.cfg	215
