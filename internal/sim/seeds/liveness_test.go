@@ -44,6 +44,10 @@ var noCalls = map[string]string{
 	"TestRangeRemovalsMatchPointRemovals":                 "one index fed records",
 
 	"TestTheFirstFlushFailedOnEverySeedKeepsTheFailureRule": "each item's ticket awaited at the run's end, which fails it without an answer",
+	"TestTxnsMatchTheOracle":                                "one state fed Txns, each result returned by the call",
+	"TestReplayedRequestsReturnTheirFirstFinalResult":       "one state fed Txns, each result returned by the call",
+	"TestResentFSOpsReturnTheirFirstFinalResult":            "one state fed Txns, each result returned by the call",
+	"TestTheDiskRecordKeepsItsIdentitiesAcrossFailovers":    "synchronous calls to the control plane, each proposal settled before the next",
 }
 
 // owed are the seeded runs that send calls and do not check them yet; each is owed by the unticked
@@ -102,11 +106,9 @@ var owed = map[string]bool{
 	"TestRecoveryAndRebuildEqualLiveIndex":                                  true,
 	"TestReplayBuildsScenario":                                              true,
 	"TestReplayPastPendingWrites":                                           true,
-	"TestReplayedRequestsReturnTheirFirstFinalResult":                       true,
 	"TestReplicatedWritesSurviveFaults":                                     true,
 	"TestReplicatedWritesSurviveFaultsInTwoPools":                           true,
 	"TestReplicatedWritesSurviveFaultsOnASmallMemberDisk":                   true,
-	"TestResentFSOpsReturnTheirFirstFinalResult":                            true,
 	"TestRotAmongFaultsIsRepairedOrTrulyLost":                               true,
 	"TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost":                    true,
 	"TestStatusTellsTheTruthAcrossFaults":                                   true,
@@ -115,7 +117,6 @@ var owed = map[string]bool{
 	"TestSubBlockWrites":                                                    true,
 	"TestSubBlockWritesMatchTheByteOracle":                                  true,
 	"TestTheDetectorMarksAFailedDiskDown":                                   true,
-	"TestTheDiskRecordKeepsItsIdentitiesAcrossFailovers":                    true,
 	"TestTheFilesystemWorkloadKeepsItsInvariantsAcrossElections":            true,
 	"TestTheMixedClientsRunKeepsItsInvariants":                              true,
 	"TestTheMountsAdoptionRunKeepsItsInvariants":                            true,
@@ -125,7 +126,6 @@ var owed = map[string]bool{
 	"TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther":    true,
 	"TestTheMountsSizedRunKeepsItsInvariants":                               true,
 	"TestTheTruncateRunKeepsItsInvariants":                                  true,
-	"TestTxnsMatchTheOracle":                                                true,
 	"TestWriteAdmissionHoldsAt90And95PercentFull":                           true,
 	"TestWritesPassTheWriteLimitOnlyWhereAdmitted":                          true,
 }
