@@ -179,6 +179,8 @@ type epochChecks struct {
 	writes  map[core.RequestID]PoolChunk
 	updates map[updateAt]PoolChunk
 	held    map[heldAt]bool
+	// persisted is the version of each chunk a disk held whole, listing nothing of it, as it persisted an interval's decision: the copy an activation counts from the disk's answer, whatever its store does after it.
+	persisted map[persistedAt]uint64
 	// recovering is the recovery writes the store of the replica taking an event had under way before it, which name the
 	// pool of a recovered chunk that its trace note leaves out.
 	recovering []storeReq
@@ -232,6 +234,11 @@ type heldAt struct {
 	node    int
 }
 
+type persistedAt struct {
+	at       diskChunk
+	interval uint32
+}
+
 type memberSeen struct {
 	u        Update
 	ok       bool
@@ -248,7 +255,7 @@ func watchEpochs(c *rcluster, rec *DiskRecord) *epochChecks {
 	x := &epochChecks{c: c, rec: rec, seen: make([]memberSeen, len(c.reps)), epochs: make([]uint64, len(c.reps)),
 		intervals: map[nodePG]uint32{}, activated: map[core.PGID]uint32{}, logs: map[uint32]uint64{},
 		decisions: map[core.PGID]map[uint32][]keptChunk{}, members: map[pgInterval][]Member{}, errs: map[string]error{},
-		writes: map[core.RequestID]PoolChunk{}, updates: map[updateAt]PoolChunk{}, held: map[heldAt]bool{}, acked: map[PoolChunk]uint64{}, clean: map[diskChunk]uint64{}, unread: map[diskChunk]uint64{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
+		writes: map[core.RequestID]PoolChunk{}, updates: map[updateAt]PoolChunk{}, held: map[heldAt]bool{}, persisted: map[persistedAt]uint64{}, acked: map[PoolChunk]uint64{}, clean: map[diskChunk]uint64{}, unread: map[diskChunk]uint64{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
 	for _, inv := range epochInvariants {
 		c.inv.Register(inv, func() error { return x.errs[inv] })
 	}
@@ -318,6 +325,7 @@ func (x *epochChecks) event(d int, ev *core.Event, done bool) {
 	}
 	x.forward(d)
 	x.decided(r)
+	x.persists(d)
 	x.answers(d)
 	x.recovered(d)
 	x.served(d)
@@ -373,6 +381,24 @@ func (x *epochChecks) recovered(d int) {
 	}
 }
 
+// persists notes what node d's disk holds clean of each written chunk of a PG whose decision its last pass persisted.
+func (x *epochChecks) persists(d int) {
+	r := x.c.reps[d]
+	for _, n := range x.c.notes[d] {
+		if n.Name != trace.OutPersisted {
+			continue
+		}
+		for _, ch := range x.writes {
+			if p, ok := r.pgOf(ch); !ok || pgField(p) != n.Fields[0] {
+				continue
+			}
+			if c, _ := r.Store().Index().Chunk(ch.Pool, ch.Chunk); c.ListedIn == 0 {
+				x.persisted[persistedAt{diskChunk{r.cfg.Disk, ch}, uint32(n.Fields[1])}] = c.Whole
+			}
+		}
+	}
+}
+
 // answers notes the versions node d acknowledged as a member in its last pass, and checks the disks holding each version it acknowledged to a client.
 func (x *epochChecks) answers(d int) {
 	passes := x.c.passes[d]
@@ -398,7 +424,7 @@ func (x *epochChecks) answers(d int) {
 	}
 }
 
-// copies checks that version v of ch, which node d acknowledged, is on min_live disks: d's, whose store may have stopped since it logged v, those that acknowledged it or whose index holds it, each only while its index lists nothing of the chunk or it persisted the decision of a later interval than the one answering v (as AckIv has it: v's own once every up member of it logged v, the one d's lead activated in otherwise), and those in maintenance in its interval or d's. The min_live is the lower of those two intervals', for a version acknowledged late across a change of it.
+// copies checks that version v of ch, which node d acknowledged, is on min_live disks: d's, whose store may have stopped since it logged v, those that acknowledged it or whose index holds it, or held it as they persisted the decision of the interval answering v if their store stopped since, each only while its index lists nothing of the chunk or it persisted the decision of a later interval than the one answering v (as AckIv has it: v's own once every up member of it logged v, the one d's lead activated in otherwise), and those in maintenance in its interval or d's. The min_live is the lower of those two intervals', for a version acknowledged late across a change of it.
 func (x *epochChecks) copies(d int, ch PoolChunk, v uint64) {
 	r := x.c.reps[d]
 	p, ok := r.pgOf(ch)
@@ -449,8 +475,11 @@ func (x *epochChecks) copies(d int, ch PoolChunk, v uint64) {
 			if k := (diskChunk{o.cfg.Disk, ch}); holds && c.ListedIn == 0 {
 				x.clean[k] = max(x.clean[k], v)
 			}
-		} else if k := (diskChunk{o.cfg.Disk, ch}); holds && n != d {
-			x.unread[k] = max(x.unread[k], v)
+		} else if k := (diskChunk{o.cfg.Disk, ch}); n != d {
+			holds = holds || x.persisted[persistedAt{k, answer}] >= v
+			if holds {
+				x.unread[k] = max(x.unread[k], v)
+			}
 		}
 		if holds {
 			disks[o.cfg.Disk] = true

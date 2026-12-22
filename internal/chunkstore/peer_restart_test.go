@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -156,7 +157,8 @@ func TestAMemberReplayingAsItsWriteIsAcknowledgedIsItsSource(t *testing.T) {
 
 // rep3, min_live 2, recovery held back: X is acknowledged on every member, then Y on two with the third cut off. A
 // version the third acknowledged while its store did not serve is credited as it serves only as property 19's answer
-// test credits one: not Y, which its store serving lacks, listing nothing, nor X once the decision lists the chunk there.
+// test credits one: not Y, which its store serving lacks, listing nothing, nor X once the decision lists the chunk there,
+// as it serves or by its persisting that decision.
 func TestAServingMemberIsCreditedOnlyForAVersionItHoldsWholeListingNothing(t *testing.T) {
 	t.Parallel()
 	r := seededSoleRun(t, 1, 3, 3)
@@ -190,6 +192,10 @@ func TestAServingMemberIsCreditedOnlyForAVersionItHoldsWholeListingNothing(t *te
 	c.settle()
 	if l := c.listed(tn, ch); l.Whole != xv || l.ListedIn == 0 {
 		t.Fatalf("third member %+v: the shape needs it listing the chunk, holding X whole", l)
+	}
+	_, e := c.table.entry(pg0)
+	if v := x.persisted[persistedAt{k, e.Interval}]; v != 0 {
+		t.Fatalf("the third member persisted a decision listing the chunk, credited with %#x", v)
 	}
 	delete(x.clean, k)
 	x.unread[k] = xv
@@ -234,5 +240,161 @@ func TestAMemberWhoseStoreDroppedItsCreditedVersionIsNoSourceWhileDown(t *testin
 	}
 	if x.canSource(ms[1], pg0, ch, xv) {
 		t.Fatalf("the second member, whose store lost X %#x, is X's source while it replays", xv)
+	}
+}
+
+// stepUntil steps r's cluster until done, handing out a table each millisecond.
+func (r *soleRun) stepUntil(what string, done func() bool) {
+	c := r.c
+	c.t.Helper()
+	next := c.s.Time()
+	for end := next + 100_000_000; !done(); {
+		if c.s.Time() >= next {
+			r.publish()
+			next = c.s.Time() + 1_000
+		}
+		if c.s.Time() > end {
+			c.t.Fatalf("never: %s", what)
+		}
+		if !c.step() {
+			c.runFor(1_000)
+		}
+	}
+}
+
+// decides reports whether node n's serving store has persisted the decision of PG 0's interval past was.
+func (r *soleRun) decides(n int, was uint32) bool {
+	_, e := r.c.table.entry(pg0)
+	st := r.c.reps[n].Store()
+	return e.Interval > was && st.Serving() && st.Index().Decided(testPool, 0, 1) == e.Interval
+}
+
+// rep3, min_live 2, the third member down: the second logs W and crashes before it acknowledges it. Back up, it answers
+// the next interval's peering, persists its decision, and its store stops, by a write in doubt or a crash, before the
+// primary hears so, activates and answers W (#382). W is on two disks: with the primary's lost for good, W reads back
+// from the second's alone, whatever became of the write in doubt, and so it does after a crash right on the peering answer.
+func TestAWriteAnsweredOnADecisionOfAStoppedStoreIsOnItsDisk(t *testing.T) {
+	t.Parallel()
+	const crash, onAnswer = -1, -2
+	for _, stop := range []struct {
+		name    string
+		sectors int
+	}{{"a crash", crash}, {"a crash on the peering answer", onAnswer}, {"a write in doubt that landed", 8}, {"a write in doubt that did not", 0}, {"a write in doubt that tore", 3}} {
+		t.Run(stop.name, func(t *testing.T) {
+			r := seededSoleRun(t, 1, 3, 3)
+			c := r.c
+			x := watchEpochs(c, &r.a.rec)
+			ch := chunkIn(pg0, 1, 0)
+			pc := PoolChunk{testPool, ch}
+			c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
+			c.settle()
+			ms := r.members()
+			bn := c.node(ms[1].Disk)
+			r.lose(ms[2].Disk)
+			r.publish()
+			c.untilActive()
+			c.settle()
+			_, e := c.table.entry(pg0)
+			was, xv := e.Interval, c.newest(bn, ch)
+			id := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
+			for c.newest(bn, ch) == xv {
+				if !c.step() {
+					t.Fatal("the second member never took W")
+				}
+			}
+			w := c.newest(bn, ch)
+			disk := c.s.Node(uint32(bn)).Disk(0)
+			restart := func(landed bool) {
+				c.s.Crash(uint32(bn), func(int, int, core.LBA) bool { return landed })
+				c.s.Restart(uint32(bn))
+			}
+			for disk.Unflushed() == 0 {
+				if !c.step() {
+					t.Fatal("the second member never wrote W")
+				}
+			}
+			restart(true)
+			if stop.sectors == onAnswer {
+				r.stepUntil("the second member's peering answer", func() bool {
+					i := c.reps[c.node(ms[0].Disk)].lead(pg0)
+					if i < 0 {
+						return false
+					}
+					l := &c.reps[c.node(ms[0].Disk)].leads[i]
+					return l.interval > was && l.peer != nil && slices.ContainsFunc(l.peer.replies, func(p peerReply) bool { return p.disk == ms[1].Disk })
+				})
+				if r.decides(bn, was) {
+					t.Fatal("the shape needs the crash before the decision is persisted")
+				}
+				restart(false)
+				r.stepUntil("W's answer", func() bool { _, ok := c.cl.replies[id]; return ok })
+			} else {
+				if x.held[heldAt{pc, w, bn}] {
+					t.Fatal("the shape needs the second member down before it acknowledges W")
+				}
+				if stop.sectors >= 0 {
+					c.s.Queue(uint32(bn), uint32(c.node(ms[0].Disk)), 5_000)
+				}
+				r.stepUntil("the next decision persisted", func() bool { return r.decides(bn, was) })
+				if stop.sectors == crash {
+					restart(false)
+				} else {
+					disk.Inject(sim.Fault{Effect: sim.FailIO, When: sim.Once(sim.OnKind(core.ActDiskWrite))})
+					_, e := c.table.entry(pg0)
+					c.call(bn, func(ctx *core.Context, rep *Replica, out *ReplicaOutput) {
+						rep.persist(ctx, persistReq{peer: rep.addr(ms[0].Disk), pg: pg0, interval: e.Interval}, 1, nil, nil)
+						rep.drain(ctx, out)
+					})
+				}
+				c.until(id)
+				if c.reps[bn].Store().Serving() {
+					t.Fatal("the shape needs W answered while the second member's store is stopped")
+				}
+			}
+			if rp := c.reply(id); rp.Status != StatusOK || rp.Version != w {
+				t.Fatalf("W %#x answered %+v", w, rp)
+			}
+			if stop.sectors >= 0 {
+				if err := c.reps[bn].Store().Err(); !errors.Is(err, ErrInDoubt) || disk.Unflushed() == 0 {
+					t.Fatalf("store stopped by %v, %d blocks undecided: the shape needs a write in doubt", err, disk.Unflushed())
+				}
+				disk.CrashSectors(func(_ int, _ core.LBA, s int) bool { return s < stop.sectors })
+				restart(false)
+			}
+			r.lose(ms[0].Disk)
+			r.back(ms[2].Disk)
+			r.tick(5_000_000)
+			if rp, got := r.read(ch); rp.Status != StatusOK || !bytes.Equal(got[:core.BlockSize], bytes.Repeat([]byte{0x22}, core.BlockSize)) {
+				t.Fatalf("with the primary's disk lost, W reads %+v", rp)
+			}
+		})
+	}
+}
+
+// Planted, a primary that answers OK however few copies a chunk has: W is on its disk alone, and the second member
+// persists the decision listing the chunk and crashes before the primary hears so. That persisted decision is no copy
+// of W: the check finds the lone one.
+func TestADecisionPersistedListingTheChunkIsNoCopy(t *testing.T) {
+	t.Parallel()
+	r := seededSoleRun(t, 1, 3, 3)
+	c := r.c
+	x := watchEpochs(c, &r.a.rec)
+	c.planted = true
+	plantAll(c, func(p *replicaPlants) { p.ackOnLoneCopy = true })
+	ch := chunkIn(pg0, 1, 0)
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
+	c.settle()
+	bn := c.node(r.members()[1].Disk)
+	id := r.loneWrite(ch)
+	_, e := c.table.entry(pg0)
+	r.stepUntil("the decision persisted", func() bool { return r.decides(bn, e.Interval-1) })
+	c.s.Crash(uint32(bn), func(int, int, core.LBA) bool { return false })
+	c.s.Restart(uint32(bn))
+	c.until(id)
+	if rp := c.reply(id); rp.Status != StatusOK || c.reps[bn].Store().Serving() {
+		t.Fatalf("W answered %+v, second member serving %v", rp, c.reps[bn].Store().Serving())
+	}
+	if x.errs[invAckCopies] == nil {
+		t.Fatal("W, acknowledged on the primary's disk alone, passes the check")
 	}
 }
