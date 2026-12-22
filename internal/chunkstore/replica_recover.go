@@ -41,16 +41,17 @@ type recoverChunk struct {
 	urgent bool
 	write  bool
 	// full is the members, by place, down for a full log that hold the kept version clean, which serve as sources, or, once
-	// no source is left, that a read is to find out about. formerLacks is the lead's formers, by place, that answered a
-	// read without the kept version whole.
-	full, formerLacks uint8
+	// no source is left, that a read is to find out about.
+	full uint8
+	// formerLacks is the lead's formers, by place, that answered a read without the kept version whole.
+	formerLacks uint32
 	// empty is set while a member holding the kept version, or no member's holding any, shows the chunk without a block:
 	// its copy only frees room on its targets, so it goes to those with none.
 	empty bool
 }
 
 // maxFormers is the most former disks a lead reads a chunk from: formerLacks has a bit for each.
-const maxFormers = 8
+const maxFormers = 32
 
 // recovery is a chunk being recovered onto the members at places targets: its image read from disk
 // from at slot src of the members, by store request read or by network request rid from the loop at

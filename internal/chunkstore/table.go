@@ -73,6 +73,9 @@ func TableRecords(dst []trace.Record, prev, next *Table) []trace.Record {
 			}
 			dst = append(dst, trace.Record{Name: trace.OutMember, Fields: [trace.MaxFields]uint64{pgField(x.PG), uint64(m.Disk), uint64(m.Mark), leaving}})
 		}
+		for _, d := range x.Entry.Left {
+			dst = append(dst, trace.Record{Name: trace.OutLeft, Fields: [trace.MaxFields]uint64{pgField(x.PG), uint64(d)}})
+		}
 		for _, past := range x.Entry.Past {
 			dst = append(dst, trace.Record{Name: trace.OutPast, Fields: [trace.MaxFields]uint64{pgField(x.PG), uint64(past.Interval), uint64(past.MinLive)}})
 			for _, m := range past.Members {
@@ -110,7 +113,7 @@ func (e *PGEntry) equal(o *PGEntry) bool {
 	return e.Interval == o.Interval && e.Activated == o.Activated && e.Pinned == o.Pinned && e.Recovered == o.Recovered && slices.Equal(e.Members, o.Members) &&
 		slices.EqualFunc(e.Past, o.Past, func(a, b PastInterval) bool {
 			return a.Interval == b.Interval && a.MinLive == b.MinLive && slices.Equal(a.Members, b.Members)
-		}) &&
+		}) && slices.Equal(e.Left, o.Left) &&
 		slices.EqualFunc(e.GiveUps, o.GiveUps, func(a, b GiveUp) bool {
 			return a.Interval == b.Interval && a.All == b.All && a.Drop == b.Drop && slices.Equal(a.Chunks, b.Chunks)
 		})
@@ -212,11 +215,17 @@ func DecodeEntry(b []byte) (PGEntry, error) {
 
 func appendEntry(dst []byte, e *PGEntry) []byte {
 	dst = le.AppendUint32(le.AppendUint32(dst, e.Interval), e.Activated)
-	dst = append(dst, flagIf(e.Pinned, pinnedFlag)|flagIf(e.Recovered, recoveredFlag)|flagIf(len(e.GiveUps) > 0, giveUpFlag))
+	dst = append(dst, flagIf(e.Pinned, pinnedFlag)|flagIf(e.Recovered, recoveredFlag)|flagIf(len(e.GiveUps) > 0, giveUpFlag)|flagIf(len(e.Left) > 0, leftFlag))
 	dst = appendMembers(dst, e.Members)
 	dst = binary.AppendUvarint(dst, uint64(len(e.Past)))
 	for _, pi := range e.Past {
 		dst = appendMembers(append(le.AppendUint32(dst, pi.Interval), pi.MinLive), pi.Members)
+	}
+	if len(e.Left) > 0 {
+		dst = binary.AppendUvarint(dst, uint64(len(e.Left)))
+		for _, d := range e.Left {
+			dst = le.AppendUint32(dst, d)
+		}
 	}
 	if len(e.GiveUps) == 0 {
 		return dst
@@ -232,11 +241,12 @@ func appendEntry(dst []byte, e *PGEntry) []byte {
 	return dst
 }
 
-// The flags byte of a PG entry; an entry with give-ups lists them after its past intervals.
+// The flags byte of a PG entry; an entry lists the disks its PG left, then its give-ups, after its past intervals, each if it has any.
 const (
 	pinnedFlag    = 0x01
 	recoveredFlag = 0x02
 	giveUpFlag    = 0x04
+	leftFlag      = 0x08
 )
 
 // The flags byte of a give-up.
@@ -332,15 +342,15 @@ func (r *reader) deltaPool(epoch uint64) DeltaPool {
 	return p
 }
 
-// entry reads a PG entry: an interval of at least 1, a last activated interval not above it, no leaving member in a recovered interval, past intervals rising from the last activated one to below it, each with a min_live of at least 1, and give-ups of intervals rising from 1 to below it, each of every chunk and none listed or of chunks listed in ascending order.
+// entry reads a PG entry: an interval of at least 1, a last activated interval not above it, no leaving member nor disk the PG left in a recovered interval, past intervals rising from the last activated one to below it, each with a min_live of at least 1, the disks the PG left ascending and none a member, and give-ups of intervals rising from 1 to below it, each of every chunk and none listed or of chunks listed in ascending order.
 func (r *reader) entry() PGEntry {
 	e := PGEntry{Interval: r.u32(), Activated: r.u32()}
 	flags := r.u8()
 	e.Pinned, e.Recovered, e.Members = flags&pinnedFlag != 0, flags&recoveredFlag != 0, r.members()
-	if e.Interval == 0 || e.Activated > e.Interval || flags&^(pinnedFlag|recoveredFlag|giveUpFlag) != 0 {
+	if e.Interval == 0 || e.Activated > e.Interval || flags&^(pinnedFlag|recoveredFlag|giveUpFlag|leftFlag) != 0 {
 		r.bad = true
 	}
-	if e.Recovered && leavingIn(e.Members) > 0 {
+	if e.Recovered && (leavingIn(e.Members) > 0 || flags&leftFlag != 0) {
 		r.bad = true
 	}
 	n := r.uvarint()
@@ -355,6 +365,20 @@ func (r *reader) entry() PGEntry {
 			break
 		}
 		e.Past = append(e.Past, pi)
+	}
+	if flags&leftFlag != 0 && !r.bad {
+		n = r.uvarint()
+		if n == 0 || n*4 > len(r.b) {
+			r.bad = true
+			return e
+		}
+		for i := range n {
+			d := r.u32()
+			if i > 0 && d <= e.Left[i-1] || slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == d }) {
+				r.bad = true
+			}
+			e.Left = append(e.Left, d)
+		}
 	}
 	if flags&giveUpFlag == 0 || r.bad {
 		return e
