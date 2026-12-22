@@ -31,7 +31,7 @@ chmod +x "$T/bin/"*
 rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "hosted refuses past tryrun's cap" "$rc $(grep -c 'hosted has 9 try jobs queued or running, 1 more would pass the cap of 9' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 1 box	pass"
 
-# ci-supply.py --hosted reads poll.py's file and gives 20 askers at one moment no more slots than the cap leaves: 15 try jobs, and 9
+# ci-supply.py --hosted reads poll.py's file and gives 20 askers at one moment no more slots than the cap leaves: of 20 hosted jobs 15 try jobs, and 7
 # once a gate has a job waiting. hub RUN...: the file, as poll.py writes it now; RUN is "id workflow branch minutes-old job-name:status:label...".
 printf '#!/bin/bash\necho "$*" >>"%s"; exit 1\n' "$T/calls" >"$T/bin/gh"; : >"$T/calls"
 printf '#!/bin/bash\n[ -e "%s" ]\n' "$T/shipping" >"$T/bin/pgrep"; chmod +x "$T/bin/"*
@@ -44,16 +44,17 @@ asks() { : >"$T/answers"; for _ in $(seq 20); do "$py" "$here/ci-supply.py" --ho
 fresh() { rm -f "$T/H/runs/hosted-claims.json"; hub "$@"; }
 one="1 try try/x-box-1 5 try:in_progress:ubuntu-latest"
 fresh "$one"; check "20 asks of an idle account" "$(asks)" "14 no 5 0 0 15 15 0"
-fresh "$one"; check "the same of an account of 40" "$(HOSTED_JOBS=40 asks)" "14 no 25 0 0 15 15 0"
+fresh "$one"; check "the same of an account of 40" "$(HOSTED_JOBS=40 asks)" "20 yes 20 0 0 20 30 0"
+touch "$T/shipping"; fresh "$one"; check "the same while lane.py ships a gate" "$(HOSTED_JOBS=40 asks)" "14 no 25 0 0 15 15 0"; rm "$T/shipping"
 fresh "$one"; asks >/dev/null; hub "$one"; check "a pass of the poller just after does not give their slots again" "$(asks)" "0 no 5 0 0 15 15 0"
 fresh "$one"; asks >/dev/null; sed -i.bak -E 's/\[[0-9]+\.[0-9]+/[1000.0/g' "$T/H/runs/hosted-claims.json"
 check "a later pass counts by what GitHub says" "$(asks)" "14 no 5 0 0 15 15 0"
 fresh "$one" "3 try try/y 1"; check "a tryrun just dispatched holds 3 slots before GitHub lists its jobs" "$(asks)" "11 no 5 3 0 15 15 0"
 fresh "$one" "3 try main 20000"; check "a try run queued for good with no job holds no slot" "$(asks)" "14 no 5 0 0 15 15 0"
-touch "$T/shipping"; fresh "$one"; check "20 asks while lane.py ships a gate" "$(asks)" "8 no 11 0 0 9 9 0"; rm "$T/shipping"
+touch "$T/shipping"; fresh "$one"; check "20 asks while lane.py ships a gate" "$(asks)" "6 no 13 0 0 7 7 0"; rm "$T/shipping"
 g="2 gate gate/x 5"
-fresh "$one" "$g test:queued:ubuntu-latest"; check "no slot while a gate's job waits" "$(asks)" "0 no 18 1 0 1 9 1"
-fresh "$one" "$g changes:in_progress:sys2-gate"; check "a gate still planning keeps the low cap" "$(asks)" "8 no 11 0 0 9 9 0"
+fresh "$one" "$g test:queued:ubuntu-latest"; check "no slot while a gate's job waits" "$(asks)" "0 no 18 1 0 1 7 1"
+fresh "$one" "$g changes:in_progress:sys2-gate"; check "a gate still planning keeps the low cap" "$(asks)" "6 no 13 0 0 7 7 0"
 fresh "$one" "$g test:in_progress:ubuntu-latest"; check "a gate whose jobs all run does not" "$(asks)" "14 no 4 0 0 15 15 0"
 fresh "$one" "4 sweep main 5 a:in_progress:ubuntu-latest b:in_progress:ubuntu-latest $(printf 'c%s:in_progress:ubuntu-latest ' $(seq 17) | sed 's/ $//')"
 check "the sweep yields" "$("$py" "$here/ci-supply.py" --hosted 1) $("$py" "$here/ci-supply.py" --hosted 1 | cut -d' ' -f1-4)" "sweep 0 0 19 1 15 0 yes 18 0 0"

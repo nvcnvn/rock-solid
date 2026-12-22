@@ -58,7 +58,7 @@
   step calls one script of `scripts/` that runs the same on any machine, whose size is an environment variable (lint checks it).
 - A job on a self-hosted runner runs only on `push`, `schedule` or `workflow_dispatch`, never on
   `pull_request`: its `runs-on` or `if:` says so.
-- Runners: GitHub hosted (20 jobs across the account), `rs-mac` (two Linux arm64 runners in the Mac's
+- Runners: GitHub hosted (40 jobs across the account), `rs-mac` (two Linux arm64 runners in the Mac's
   Lima VM `rs-ci`, started on demand by `scripts/dev/rs-ci.sh`, which books it in the Mac's ledger), `sys2` and
   `sys2-gate` (the OVH SYS-2 box) and `night` (a lent laptop, when it is on). Every self-hosted runner is
   Linux. The gate's plan places each model job

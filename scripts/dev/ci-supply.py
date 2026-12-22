@@ -19,7 +19,8 @@ KEY = ["-i", ENV["key"], "-o", "IdentitiesOnly=yes"] if ENV["key"] else []
 R = ENV["repo"]
 ONLY = sys.argv[1:] == ["--advice"]
 HOSTED = int(sys.argv[2]) if sys.argv[1:2] == ["--hosted"] else 0
-TRY_BUSY, TRY_IDLE = 9, 15  # of poll.HOSTED_JOBS, 20: a gate that comes to an idle account finds 5 free, and preempt.py makes it more
+# 15 and 30 of 40: a gate has about 21 hosted jobs, so one that comes to an idle account finds half of its runners free, and preempt.py makes it more.
+TRY_BUSY, TRY_IDLE = poll.HOSTED_JOBS * 3 // 8, poll.HOSTED_JOBS * 3 // 4
 
 
 def sh(args, timeout=60):
