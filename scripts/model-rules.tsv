@@ -213,6 +213,7 @@ recall/neg-recall-flush-over-purge	open	Recalls at the daemon
 recall/neg-recall-inval-again	open	Recalls at the daemon
 recall/neg-recall-skips-drain-flush	open	Recalls at the daemon
 recall/neg-recall-spares-held	open	Recalls at the daemon
+recall/neg-release-forgets-peers	fsclient.carriesOnce	TestAReleaseCommittingOnceFailsTheHandOnRun
 recall/neg-rereg-no-mode	open	Cache modes at the owner
 recall/neg-rereg-no-wrote	open	Cache modes under the seeded run
 recall/neg-reval-same-mtime	open	Recalls at the daemon

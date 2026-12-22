@@ -70,6 +70,9 @@ type mixRun struct {
 	// letGos are the history indexes of the calls letting go of a lock, an unlock or a holder's
 	// close, from their invocation.
 	letGos []int
+	// ownCommits are, per daemon, the times its mount committed a file on its own, for a lock it
+	// let go of, to 0 while it does: also as a successor settles its predecessor's, in no call.
+	ownCommits [maxClients][]ownCommitted
 	// logBytes counts the bytes of every append asked for, which bounds the log's size.
 	logBytes int
 	// appendErr, rangeErr and counterErr are the first breaks of their invariants.
@@ -106,6 +109,33 @@ type mixProc struct {
 type rangeClose struct {
 	id uint64
 	at core.Tick
+}
+
+type ownCommitted struct {
+	ino      uint64
+	from, to core.Tick
+}
+
+// seeOwnCommits notes the commits of daemon d's mount's own that began or ended in its pass.
+func (r *fsRun) seeOwnCommits(d *daemon) {
+	if r.mix == nil {
+		return
+	}
+	now, cs := r.s.Time(), r.mix.ownCommits[d.k]
+	open := func(ino uint64) bool { return d.g.m != nil && d.g.m.committing(ino) }
+	for i := range cs {
+		if cs[i].to == 0 && !open(cs[i].ino) {
+			cs[i].to = now
+		}
+	}
+	if d.g.m != nil {
+		for _, o := range d.g.m.ops {
+			if ownCommit(o) && !slices.ContainsFunc(cs, func(c ownCommitted) bool { return c.to == 0 && c.ino == o.req.NodeID }) {
+				cs = append(cs, ownCommitted{ino: o.req.NodeID, from: now})
+			}
+		}
+	}
+	r.mix.ownCommits[d.k] = cs
 }
 
 type counted struct {
@@ -626,7 +656,7 @@ func (r *fsRun) unansweredGrant(pr *runProc, op sim.Op) bool {
 }
 
 // letGoLost reports whether, in the mixed run, a let-go of inode ino by a process of daemon k, an
-// unlock or a close, that ran between from and to, or still runs, ran across a fault, which may
+// unlock or a close, or a commit of its mount's own for one, that ran between from and to, or still runs, ran across a fault, which may
 // have failed its commit: the mount lets go all the same and tells every handle open on the file,
 // whose next fsync or close then reports the loss. It counts a let-go from its call, not from when
 // its process took it in, as a lingering locker may not have yet.
@@ -634,7 +664,13 @@ func (r *fsRun) letGoLost(k int, ino uint64, from, to core.Tick) bool {
 	if r.mix == nil {
 		return false
 	}
-	return slices.ContainsFunc(r.mix.letGos, func(i int) bool {
+	return slices.ContainsFunc(r.mix.ownCommits[k], func(c ownCommitted) bool {
+		end := c.to
+		if end == 0 {
+			end = r.s.Time()
+		}
+		return c.ino == ino && c.from <= to && end >= from && within(r.faultAt[k], c.from, end)
+	}) || slices.ContainsFunc(r.mix.letGos, func(i int) bool {
 		op := r.hist.Ops()[i]
 		end := op.Complete
 		if !op.Done {
@@ -830,5 +866,33 @@ func TestACloseLettingGoOfTheLockAcrossAFaultExcusesTheFilesOtherCloses(t *testi
 	call(0, [sim.OpWords]uint64{sim.FileClose | ino<<8}, int32(EIO))
 	if c := call(1, [sim.OpWords]uint64{sim.FileClose | ino<<8}, int32(EIO)); !r.excused(other, c, int32(EIO)) {
 		t.Error("a close failing EIO after another process's close let go of the file's lock across a fault was not excused")
+	}
+}
+
+// A successor's settle of its predecessor's lock commits the file in no call of a process: a close
+// failing EIO after a fault ran beside that commit is excused, and one after a fault past its end,
+// or after an adoption alone, is not.
+func TestASettlesCommitAcrossAFaultExcusesTheFilesCloses(t *testing.T) {
+	const ino = 0x1c2
+	for _, c := range []struct {
+		faultAt, to core.Tick
+		excused     bool
+	}{{25, 30, true}, {35, 30, false}, {0, 30, false}} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, mix: &mixRun{}, reps: [3]*metaRep{{}, {}, {}}}
+		r.hist = sim.NewHistory(r.s, 16)
+		r.ds = []*daemon{{r: r}}
+		r.adopt.resumed[0] = []core.Tick{20}
+		if c.faultAt != 0 {
+			r.faultAt[0] = []core.Tick{c.faultAt}
+		}
+		r.mix.ownCommits[0] = []ownCommitted{{ino: ino, from: 20, to: c.to}}
+		pr := &runProc{d: r.ds[0], p: &sim.Process{}, open: true, ino: ino, openAt: 10}
+		r.s.Advance(40)
+		i := r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileClose | ino<<8})
+		r.s.Advance(50)
+		r.hist.Complete(i, [sim.OpWords]uint64{uint64(EIO)})
+		if got := r.excused(pr, r.hist.Ops()[i], int32(EIO)); got != c.excused {
+			t.Errorf("a fault at %d beside a settle's commit from 20 to %d: excused %v, want %v", c.faultAt, c.to, got, c.excused)
+		}
 	}
 }
