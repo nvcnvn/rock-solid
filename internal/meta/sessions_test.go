@@ -858,6 +858,14 @@ func fastLeaderRun(t *testing.T, measured, deposed bool, stop, before core.Tick,
 }
 
 func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string, fz *sessFuzzer) error {
+	return sessionRunCalls(t, seed, pl, cp, only, fz, &sim.Calls{})
+}
+
+// sessionRunCalls is sessionRun with calls as its registry of each client's start, at twice the
+// client's number, and heartbeat, one above: a client sends each again until it is answered, so one
+// open for the run's last sessQuiet, with no fault in its last 50 s, has hung.
+func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string, fz *sessFuzzer, calls *sim.Calls) error {
+	const sessQuiet = 10 * sec
 	const step = core.Tick(10_000)
 	const faultsEnd, end = 90 * sec, 140 * sec
 	rng := rand.New(rand.NewPCG(seed, 7))
@@ -941,6 +949,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			}
 			if c := clients[s.Node]; c.sc.Started(s.Request, s.ID) {
 				c.startedAt = now
+				calls.Answer(2 * uint64(s.Node))
 			}
 		}
 	}
@@ -1144,6 +1153,9 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 		if faults && deaths < 2 && rng.IntN(4000) == 0 {
 			if c := clients[rng.IntN(len(clients))]; !c.dead {
 				c.dead, c.diedAt = true, now
+				i := uint64(slices.Index(clients, c))
+				calls.Forget(2 * i)
+				calls.Forget(2*i + 1)
 			}
 			deaths++
 		}
@@ -1198,6 +1210,9 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			}
 			c := clients[m.client]
 			if m.reply {
+				if !c.dead && !stopped(c) {
+					calls.Answer(2*uint64(m.client) + 1)
+				}
 				switch {
 				case c.dead:
 				case stopped(c):
@@ -1231,6 +1246,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			if req, ok := c.sc.Starting(); ok {
 				if !stalled && now >= c.startAt {
 					r.ctl.StartSession(uint32(i), req)
+					calls.Open(2*uint64(i), "start", now)
 					c.startAt = now + sec
 				}
 				continue
@@ -1242,6 +1258,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 			if !c.sc.Beat(gid(c.to), c.clk.at(now), &b) {
 				continue
 			}
+			calls.Open(2*uint64(i)+1, "heartbeat", now)
 			if rng.IntN(20) != 0 {
 				msgs = append(msgs, sessMsg{at: now + ticks(3), client: i, node: c.to, beat: b})
 			}
@@ -1335,5 +1352,14 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 	if s.Acked != s.Version {
 		return fmt.Errorf("seed %d: version %d never acknowledged, %d is", seed, s.Version, s.Acked)
 	}
+	if err := calls.Unanswered(end - sessQuiet); err != nil {
+		return fmt.Errorf("seed %d: %w", seed, err)
+	}
 	return nil
+}
+
+func TestADroppedAnswerFailsTheSessionRun(t *testing.T) {
+	if err := sessionRunCalls(t, 4, sessionPlants{}, clientPlants{}, "", nil, &sim.Calls{Drop: 1}); err == nil || !strings.Contains(err.Error(), "unanswered") {
+		t.Fatalf("a run with an answer dropped: %v", err)
+	}
 }
