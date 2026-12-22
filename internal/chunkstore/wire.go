@@ -282,7 +282,7 @@ type ChunkVersion struct {
 	Version uint64
 }
 
-// ChunkPeer is a chunk as a member reports it to peering: the newest version it holds whole, the newest it logged a record of, and, when Listed, the kept version its missing list names. Full says the member's log is full, so a member down for that alone can still serve the chunk's recovery read. Doubt is the newest version whose record its replay dropped as a torn tail with a bad chunk block, which may have been acknowledged and rotted since, 0 for none.
+// ChunkPeer is a chunk as a member reports it to peering: the newest version it holds whole, the newest it logged a record of, and, when Listed, the kept version its missing list names. Full says the member's log is full, so a member down for that alone can still serve the chunk's recovery read. Doubt is the newest version whose record its replay dropped as a torn tail with a bad chunk block, which may have been acknowledged and rotted since, 0 for none. Empty says the version it holds whole has no block, so a copy of it takes no room.
 type ChunkPeer struct {
 	Chunk  core.ChunkID
 	Whole  uint64
@@ -291,6 +291,7 @@ type ChunkPeer struct {
 	Kept   uint64
 	Full   bool
 	Doubt  uint64
+	Empty  bool
 }
 
 // Peering asks member disk Disk to adopt the interval in PG (KindPeer); the member answers, naming its disk, with the newest interval whose decision it persisted for the PG, 0 for none, each chunk of the PG it logged or lists, and in Images each version a chunk's copy is an image of (KindPeerReply). The primary then hands it its missing list, each chunk's kept version, and in Images the chunks its copy is the kept version's image of (KindPersist), which a KindPersistAck answers once durable with the interval in Decided, and in Missing the image entries the member persisted as listings, its copy no longer their image, or refuses with Decided 0 and the member's own PG fields.
@@ -374,10 +375,11 @@ func appendReported(dst []byte, p *PGReport) []byte {
 	return le.AppendUint32(appendPG(dst, &p.PGFields), p.PGCount)
 }
 
-// peerListed and peerFull are a ChunkPeer's flags, in the byte that carried Listed alone.
+// peerListed, peerFull and peerEmpty are a ChunkPeer's flags, in the byte that carried Listed alone.
 const (
 	peerListed = 1 << iota
 	peerFull
+	peerEmpty
 )
 
 // diskFailed and diskFull are a DiskState's flags, in the byte that carried Failed alone.
@@ -753,6 +755,9 @@ func AppendPeering(dst []byte, p *Peering) []byte {
 		if c.Full {
 			f |= peerFull
 		}
+		if c.Empty {
+			f |= peerEmpty
+		}
 		dst = le.AppendUint64(le.AppendUint64(append(dst, f), c.Kept), c.Doubt)
 	}
 	return appendChunkVersions(appendChunkVersions(dst, p.Missing), p.Images)
@@ -776,8 +781,8 @@ func DecodePeering(b []byte, data int, p *Peering) error {
 	for n := r.count(chunkPeerSize); n > 0; n-- {
 		c := ChunkPeer{Chunk: r.chunk(), Whole: r.u64(), Logged: r.u64()}
 		f := r.u8()
-		c.Listed, c.Full, c.Kept, c.Doubt = f&peerListed != 0, f&peerFull != 0, r.u64(), r.u64()
-		if f > peerListed|peerFull || !validVersion(c.Kept) || !c.Listed && c.Kept != 0 || !validVersion(c.Whole) || !validVersion(c.Logged) || !validVersion(c.Doubt) {
+		c.Listed, c.Full, c.Empty, c.Kept, c.Doubt = f&peerListed != 0, f&peerFull != 0, f&peerEmpty != 0, r.u64(), r.u64()
+		if f > peerListed|peerFull|peerEmpty || !validVersion(c.Kept) || !c.Listed && c.Kept != 0 || !validVersion(c.Whole) || !validVersion(c.Logged) || !validVersion(c.Doubt) {
 			r.bad = true
 		}
 		p.Chunks = append(p.Chunks, c)

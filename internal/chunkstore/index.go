@@ -441,7 +441,7 @@ func (x *Index) recoveryDropped(pool core.PoolID, c core.ChunkID, version uint64
 func (x *Index) EndReplay() { x.unmarked, x.copies = x.unmarked[:0], x.copies[:0] }
 
 // PGChunks appends to dst, in key order, each chunk of PG pg of the pool's pgs PGs that the disk
-// logged or lists, seeking past each chunk's maps: a PG's chunks are one key range.
+// logged or lists, seeking past the rest of each chunk's maps once it shows a block: a PG's chunks are one key range.
 func (x *Index) PGChunks(dst []ChunkPeer, pool core.PoolID, pg, pgs uint32) []ChunkPeer {
 	shift := 64 - bits.TrailingZeros32(pgs)
 	x.lo = binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint32(x.lo[:0], uint32(pool)), uint64(pg)<<shift)
@@ -451,13 +451,11 @@ func (x *Index) PGChunks(dst []ChunkPeer, pool core.PoolID, pg, pgs uint32) []Ch
 		if len(k) < chunkKeySize || core.PoolID(binary.BigEndian.Uint32(k)) != pool || binary.BigEndian.Uint64(k[4:])>>shift != uint64(pg) {
 			break
 		}
-		if ch, ok := decodeChunk(x.it.Value()); len(k) == chunkKeySize && ok {
-			if ch.Version != 0 || ch.ListedIn != 0 {
-				dst = append(dst, ChunkPeer{Chunk: core.ChunkIDFromBytes([core.ChunkIDSize]byte(k[12:])), Whole: ch.Whole, Logged: ch.Version,
-					Listed: ch.ListedIn != 0, Kept: ch.Listed})
-			}
-		}
 		x.hi = append(x.hi[:0], k[:chunkKeySize]...)
+		if ch, ok := decodeChunk(x.it.Value()); len(k) == chunkKeySize && ok && (ch.Version != 0 || ch.ListedIn != 0) {
+			dst = append(dst, ChunkPeer{Chunk: core.ChunkIDFromBytes([core.ChunkIDSize]byte(k[12:])), Whole: ch.Whole, Logged: ch.Version,
+				Listed: ch.ListedIn != 0, Kept: ch.Listed, Empty: ch.Whole != 0 && emptyAfter(&x.it, x.hi)})
+		}
 		if !increment(x.hi) {
 			break
 		}
