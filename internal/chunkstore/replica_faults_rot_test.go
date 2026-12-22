@@ -45,7 +45,7 @@ func (f *faultRun) flip(n int, lba core.LBA) {
 
 // block is block b of ch as node n maps it, the bits rotted on its disk under the record that maps it put back.
 func (f *faultRun) block(n int, ch core.ChunkID, b uint16) []byte {
-	e, ok := f.c.reps[n].Store().Index().Lookup(testPool, ch, b)
+	e, ok := f.c.reps[n].Store().Index().Lookup(f.pg().Pool, ch, b)
 	if !ok || e.LBA == 0 {
 		return make([]byte, core.BlockSize)
 	}

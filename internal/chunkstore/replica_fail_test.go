@@ -836,7 +836,7 @@ func TestAMemberAnswersAVersionItsReplayHoldsBack(t *testing.T) {
 	if rp := c.reply(w); rp.Status != StatusOK {
 		t.Fatalf("the copy of %#x after the restart answered %+v", v, rp)
 	}
-	if b, at, ok := unheld(c.reps[1].Store(), ch, 0, core.BlockSize, v); ok {
+	if b, at, ok := unheld(c.reps[1].Store(), PoolChunk{testPool, ch}, 0, core.BlockSize, v); ok {
 		t.Fatalf("disk 2 acknowledged %#x and holds block %d only at %#x", v, b, at)
 	}
 }
@@ -844,18 +844,18 @@ func TestAMemberAnswersAVersionItsReplayHoldsBack(t *testing.T) {
 // unheld is the first block of off..off+n of chunk c that store s neither maps at version v or later nor holds in a
 // durable record at v or later that it has yet to map, as replay holds one back for the next decision, with the version
 // it maps that block at; ok is false when s holds every block.
-func unheld(s *Store, c core.ChunkID, off, n uint32, v uint64) (b uint16, at uint64, ok bool) {
+func unheld(s *Store, c PoolChunk, off, n uint32, v uint64) (b uint16, at uint64, ok bool) {
 	first, last := spanOf(off, n)
 	for b = first; b <= last; b++ {
-		if e, _ := s.Index().Lookup(testPool, c, b); e.Version < v && !pendingHolds(s, c, b, v) {
+		if e, _ := s.Index().Lookup(c.Pool, c.Chunk, b); e.Version < v && !pendingHolds(s, c, b, v) {
 			return b, e.Version, true
 		}
 	}
 	return 0, 0, false
 }
 
-func pendingHolds(s *Store, c core.ChunkID, b uint16, v uint64) bool {
-	ci, ok := s.chunkOf[PoolChunk{testPool, c}]
+func pendingHolds(s *Store, c PoolChunk, b uint16, v uint64) bool {
+	ci, ok := s.chunkOf[c]
 	if !ok {
 		return false
 	}

@@ -113,7 +113,7 @@ func (r replicatedSubBlocks) run(t *testing.T, seed uint64) error {
 	}
 	ch := chunkIn(pg0, 4, 0)
 	var unread error
-	if x.readBack(uint32(len(want)), ch) != nil {
+	if x.readBack(testPool, uint32(len(want)), ch) != nil {
 		unread = fmt.Errorf("no read back of %v answered", ch)
 	}
 	return errors.Join(sameBytes(c, ch, want), unread, x.check())

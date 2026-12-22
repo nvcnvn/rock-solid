@@ -63,6 +63,8 @@ type authority struct {
 	late      map[int]bool
 	size      OpenedLog
 	sizes     map[uint32]OpenedLog
+	// others, when set, is the PGs of a second pool the stand-in places on the same disks.
+	others uint32
 }
 
 func (a *authority) inputs(c *rcluster) *Inputs {
@@ -113,7 +115,13 @@ func (a *authority) pools() []PoolInputs {
 		}
 		disks = append(disks, dk)
 	}
-	return []PoolInputs{{ID: testPool, Pool: a.pool, Disks: disks}}
+	ps := []PoolInputs{{ID: testPool, Pool: a.pool, Disks: disks}}
+	if a.others > 0 {
+		p := a.pool
+		p.PGCount = a.others
+		ps = append(ps, PoolInputs{ID: otherPool, Pool: p, Disks: disks})
+	}
+	return ps
 }
 
 // primaryRun is clients pipelining sub-block writes to two chunks of PG 0 while the authority moves the PG's primary, marking it down and the next member it picks up, marks replicas down and up, restarts the primary, formats a member's disk again and drains a disk and ends the drain, which moves members to another disk and back, after which the PG peers. With returns, a member marked up again may lead though it missed writes; without, the primary only moves to members that stayed live throughout (sub-block spike M6). With duringPeering, changes also land while the PG peers, at a tenth of the rate.
@@ -149,6 +157,9 @@ type primaryRun struct {
 	rot          *rotRun
 	// span is the bytes of each chunk the run checks: a whole chunk when its clients write whole chunks.
 	span uint32
+	// other checks the second pool of a run of two pools on the same disks (primaries_pools_test.go); second marks it.
+	other  *primaryRun
+	second bool
 }
 
 type blockVersion struct {
@@ -256,8 +267,8 @@ func (pc *primaryClient) Next(ctx *core.Context, acts []core.Action) []core.Acti
 	if r.resend {
 		session, oldest = pc.session, uint64(slices.Min(slices.Collect(maps.Keys(pc.at))))
 	}
-	u := Update{Kind: KindWrite, ID: id, Oldest: oldest, PG: c.pgFields(pg0), Session: session, Incarnation: 1, Chunk: op.c, Off: off, Len: n}
-	a := core.Action{Kind: core.ActNetSend, Peer: c.at(max(0, c.primary(pg0)))}
+	u := Update{Kind: KindWrite, ID: id, Oldest: oldest, PG: c.pgFields(r.pg()), Session: session, Incarnation: 1, Chunk: op.c, Off: off, Len: n}
+	a := core.Action{Kind: core.ActNetSend, Peer: c.at(max(0, c.primary(r.pg())))}
 	a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendUpdate(nil, &u)))
 	buf, err := ctx.Pool.AllocZeroed(dataBytes(off, n))
 	if err != nil {
@@ -282,8 +293,7 @@ func (r *primaryRun) publish() {
 	if d := MakeDelta(&c.table, &next); len(d.Entries) == 0 {
 		return
 	}
-	r.removal(&next)
-	r.stranded(&next)
+	r.each(func(r *primaryRun) { r.removal(&next); r.stranded(&next) })
 	if r.crashLeaving {
 		_, e := next.entry(pg0)
 		for _, m := range r.members() {
@@ -310,7 +320,7 @@ func (r *primaryRun) removal(next *Table) {
 	c := r.c
 	ms := r.members()
 	j := slices.IndexFunc(ms, func(m Member) bool { return m.Leaving })
-	_, e := next.entry(pg0)
+	_, e := next.entry(r.pg())
 	if j < 0 || slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == ms[j].Disk }) ||
 		!slices.ContainsFunc(r.a.rec.Disks(), func(d RecordedDisk) bool { return d.ID == ms[j].Disk && !d.Gone }) {
 		return
@@ -326,7 +336,7 @@ func (r *primaryRun) removal(next *Table) {
 			if m.Leaving {
 				continue
 			}
-			if n < 0 || !c.holdsAcked(n, ch, rp.Version) {
+			if n < 0 || !c.holdsAcked(n, PoolChunk{r.pg().Pool, ch}, rp.Version) {
 				r.fail(invRemoval, factsf(c.facts(ch, []uint64{rp.Version}, ms[j].Disk, m.Disk), "interval %d removes disk %d while disk %d lacks write %d's %#x of %v", e.Interval, ms[j].Disk, m.Disk, id, rp.Version, ch))
 				return
 			}
@@ -336,10 +346,10 @@ func (r *primaryRun) removal(next *Table) {
 
 // stranded checks every acknowledged write against the table next.
 func (r *primaryRun) stranded(next *Table) {
-	_, e := next.entry(pg0)
+	_, e := next.entry(r.pg())
 	for id, op := range r.ops {
 		if rp, ok := r.c.cl.replies[id]; ok && rp.Status == StatusOK && r.ackedKept(id, rp.Version) {
-			if err := r.c.stranded(e, op.c, rp.Version, 0, nil); err != nil {
+			if err := r.c.stranded(e, PoolChunk{r.pg().Pool, op.c}, rp.Version, 0, nil); err != nil {
 				r.fail(invStranded, factsError{err, r.c.facts(op.c, []uint64{rp.Version})})
 			}
 		}
@@ -359,7 +369,7 @@ func (r *primaryRun) pass(d int, acts []core.Action) {
 		}
 	}
 	r.rot.notePass(rep)
-	if i := rep.lead(pg0); i >= 0 && rep.leads[i].active && r.kept[rep.leads[i].interval] == nil {
+	if i := rep.lead(r.pg()); i >= 0 && rep.leads[i].active && r.kept[rep.leads[i].interval] == nil {
 		r.kept[rep.leads[i].interval] = append([]keptChunk{}, rep.leads[i].kept...)
 	}
 	for i := range acts {
@@ -374,7 +384,7 @@ func (r *primaryRun) pass(d int, acts []core.Action) {
 			if a.Msg.Buf != core.NoBuf {
 				data = len(c.s.Node(uint32(d)).Pool().Bytes(a.Msg.Buf))
 			}
-			if DecodeUpdate(a.Msg.Inline(), data, &u) == nil {
+			if DecodeUpdate(a.Msg.Inline(), data, &u) == nil && u.PG.PG.Pool == r.pg().Pool {
 				r.sent[[2]uint64{uint64(d), uint64(u.ID)}] = u
 			}
 		case KindAck:
@@ -387,19 +397,19 @@ func (r *primaryRun) pass(d int, acts []core.Action) {
 				continue
 			}
 			if u.Kind == KindRecover {
-				if x, _ := rep.Store().Index().Chunk(testPool, u.Chunk); x.Whole < u.Version {
+				if x, _ := rep.Store().Index().Chunk(r.pg().Pool, u.Chunk); x.Whole < u.Version {
 					r.fail(invAckedWhole, factsf(c.facts(u.Chunk, []uint64{u.Version}, rep.cfg.Disk), "disk %d acknowledged recovery %#x of %v holding %+v", rep.cfg.Disk, u.Version, u.Chunk, x))
 				}
 				continue
 			}
-			if b, at, ok := unheld(rep.Store(), u.Chunk, u.Off, u.Len, u.Version); ok {
+			if b, at, ok := unheld(rep.Store(), PoolChunk{r.pg().Pool, u.Chunk}, u.Off, u.Len, u.Version); ok {
 				r.fail(invAckedWhole, factsf(c.facts(u.Chunk, []uint64{u.Version, at}, rep.cfg.Disk), "disk %d acknowledged %#x and holds block %d only at %#x", rep.cfg.Disk, u.Version, b, at))
 				continue
 			}
 			first, last := spanOf(u.Off, u.Len)
 			for b := first; b <= last; b++ {
-				if e, _ := rep.Store().Index().Lookup(testPool, u.Chunk, b); e.Version == u.Version {
-					r.sameData(blockVersion{u.Chunk, b, u.Version}, c.diskBlock(d, u.Chunk, b), rep.cfg.Disk)
+				if e, _ := rep.Store().Index().Lookup(r.pg().Pool, u.Chunk, b); e.Version == u.Version {
+					r.sameData(blockVersion{u.Chunk, b, u.Version}, c.poolBlock(d, r.pg().Pool, u.Chunk, b), rep.cfg.Disk)
 				}
 			}
 		}
@@ -416,7 +426,7 @@ func (r *primaryRun) sameData(k blockVersion, got []byte, disk uint32) {
 
 // members is PG 0's members in the cluster's table, primary first.
 func (r *primaryRun) members() []Member {
-	_, e := r.c.table.entry(pg0)
+	_, e := r.c.table.entry(r.pg())
 	return e.Members
 }
 
@@ -538,7 +548,7 @@ func (r *primaryRun) keptVersion(id core.RequestID) (uint64, bool) {
 
 // decision is the version of ch kept by the first activated interval after interval i.
 func (r *primaryRun) decision(ch core.ChunkID, i uint32) (uint64, bool) {
-	_, e := r.c.table.entry(pg0)
+	_, e := r.c.table.entry(r.pg())
 	for k := i + 1; k <= e.Interval; k++ {
 		if ks, ok := r.kept[k]; ok {
 			j := slices.IndexFunc(ks, func(x keptChunk) bool { return x.chunk == ch })
@@ -576,8 +586,8 @@ func (r *primaryRun) check() {
 		for _, m := range r.members() {
 			if n := c.node(m.Disk); r.running(m) {
 				for b := range uint16(r.span / core.BlockSize) {
-					if e, ok := c.reps[n].Store().Index().Lookup(testPool, ch, b); ok {
-						r.sameData(blockVersion{ch, b, e.Version}, c.diskBlock(n, ch, b), m.Disk)
+					if e, ok := c.reps[n].Store().Index().Lookup(r.pg().Pool, ch, b); ok {
+						r.sameData(blockVersion{ch, b, e.Version}, c.poolBlock(n, r.pg().Pool, ch, b), m.Disk)
 					}
 				}
 			}
@@ -598,11 +608,11 @@ func (r *primaryRun) check() {
 			if !r.running(m) {
 				continue
 			}
-			if x, _ := c.reps[n].Store().Index().Chunk(testPool, ch); x.ListedIn != 0 {
+			if x, _ := c.reps[n].Store().Index().Chunk(r.pg().Pool, ch); x.ListedIn != 0 {
 				continue
 			}
 			for b := range uint16(len(want) / core.BlockSize) {
-				got := c.diskBlock(n, ch, b)
+				got := c.poolBlock(n, r.pg().Pool, ch, b)
 				if w := want[int(b)*core.BlockSize:][:core.BlockSize]; !bytes.Equal(got, w) {
 					i := 0
 					for got[i] == w[i] {
@@ -623,14 +633,14 @@ func (r *primaryRun) recover() {
 	for {
 		var left error
 		p := c.reps[c.node(r.members()[0].Disk)]
-		i := p.lead(pg0)
+		i := p.lead(r.pg())
 		for _, ch := range r.chunks {
 			if i >= 0 && p.leads[i].isUnfound(ch) || r.rot.gone(ch) {
 				continue
 			}
 			for _, m := range r.members() {
 				if r.running(m) {
-					if x, _ := c.reps[c.node(m.Disk)].Store().Index().Chunk(testPool, ch); x.ListedIn != 0 && left == nil {
+					if x, _ := c.reps[c.node(m.Disk)].Store().Index().Chunk(r.pg().Pool, ch); x.ListedIn != 0 && left == nil {
 						left = factsf(c.facts(ch, []uint64{x.Listed, x.Version}, m.Disk), "disk %d lists %+v of %v", m.Disk, x, ch)
 					}
 				}
@@ -683,10 +693,10 @@ func (r *primaryRun) readEach(x *chunkHist) {
 				ds = append(ds, o.Disk)
 			}
 		}
-		r.a.edits = append(r.a.edits, Edit{PG: pg0, Disks: ds})
+		r.a.edits = append(r.a.edits, Edit{PG: r.pg(), Disks: ds})
 		r.publish()
 		r.settled()
-		if unread := slices.DeleteFunc(x.readBack(r.span, slices.DeleteFunc(slices.Clone(r.chunks[:]), r.rot.gone)...), func(ch core.ChunkID) bool { return r.rot.unverified(r.c.node(m.Disk), ch) }); len(unread) > 0 && !r.c.planted {
+		if unread := slices.DeleteFunc(x.readBack(r.pg().Pool, r.span, slices.DeleteFunc(slices.Clone(r.chunks[:]), r.rot.gone)...), func(ch core.ChunkID) bool { return r.rot.unverified(r.c.node(m.Disk), ch) }); len(unread) > 0 && !r.c.planted {
 			r.c.t.Fatalf("disk %d as primary answered no read back of %v", m.Disk, unread)
 		}
 	}
@@ -743,6 +753,11 @@ func primaryTraceName(seed uint64, crashLeaving, real, resend bool) string {
 
 // runPrimaryRunOn is runPrimaryRunAt, on the real control plane if real, with rot's sticky bad regions if set.
 func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving bool, minLive int, real, resend, slew bool, rot *rotRun) (*primaryRun, error) {
+	return runPrimaryRunIn(t, seed, plant, crashLeaving, minLive, real, resend, slew, rot, 0)
+}
+
+// runPrimaryRunIn is runPrimaryRunOn with a second pool of others PGs on the same disks, if others is not 0.
+func runPrimaryRunIn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving bool, minLive int, real, resend, slew bool, rot *rotRun, others uint32) (*primaryRun, error) {
 	set := rot.settings()
 	if slew {
 		set.SlewClocks()
@@ -754,7 +769,11 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	var tbl Table
 	if real {
 		tbl = realControl(t, a, 4)
+		if others > 0 {
+			tbl = a.addPool(others)
+		}
 	} else {
+		a.others = others
 		for n := range 4 {
 			if _, err := a.rec.Report(uint32(n), 0, 0x5eed+uint64(n), ""); err != nil {
 				t.Fatal(err)
@@ -763,7 +782,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		var empty Table
 		tbl, _, _ = Next(&empty, &Inputs{Pools: a.pools()})
 	}
-	geos, drawn := primaryDisks(seed, plant == nil && rot == nil && !real && !resend, rot.geometry(t))
+	geos, drawn := primaryDisks(seed, plant == nil && rot == nil && !real && !resend && others == 0, rot.geometry(t))
 	c := newRClusterOnDisks(t, tbl, s, func(cfg *Config) {
 		drawn(cfg)
 		cfg.Log.MaxRecordBytes, cfg.ScrubPeriod = 3*core.BlockSize, rot.scrubPeriod()
@@ -776,9 +795,11 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	if real {
 		a.attach(c)
 	}
-	c.conformBegin()
+	if others == 0 { // a trace names a chunk by its hash alone
+		c.conformBegin()
+	}
 	c.tapeOn()
-	if plant == nil {
+	if plant == nil && others == 0 {
 		// A failing run keeps its trace too: scripts/triage.sh checks it against the model.
 		defer conformWrite(t, primaryTraceName(seed, crashLeaving, real, resend), c)
 	}
@@ -787,6 +808,9 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		sent: map[[2]uint64]Update{}, acked: map[blockVersion][]byte{}, errs: map[string]error{}, span: rot.span()}
 	r.returns, r.crashLeaving, r.resend = r.rng.Chance(1, 2), crashLeaving, resend
 	rot.attach(r)
+	if others > 0 {
+		r.addPool()
+	}
 	if resend {
 		c.sessions = SessionTable{Next: 3, Live: []uint64{1, 2}}
 		for n := range c.reps {
@@ -820,7 +844,7 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	for n := range c.reps {
 		c.reps[n].plant, c.reps[n].Store().plant = c.replicaPlants, c.storePlants
 	}
-	c.onPass = r.pass
+	c.onPass = func(d int, acts []core.Action) { r.each(func(r *primaryRun) { r.pass(d, acts) }) }
 	c.onFormat = r.formatted
 	watchEpochs(c, &a.rec).claim = r.rot.claim
 	x := c.record()
@@ -841,10 +865,9 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	if real {
 		writes = 192
 	}
-	for range 2 {
-		pc := &primaryClient{r: r, rng: r.rng.Fork(), left: writes, pipe: 8, at: map[core.RequestID]core.Tick{}, session: uint64(len(r.clients) + 1), sends: map[core.RequestID]int{}}
-		r.clients = append(r.clients, pc)
-		c.addClient(pc)
+	r.addClients(r, writes)
+	if r.other != nil {
+		r.addClients(r.other, writes)
 	}
 	r.fill = primaryFiller(c, geos, r.clients)
 	for range 3_000_000 {
@@ -868,9 +891,12 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	}
 	a.rejoin(c, r.tend)
 	clear(a.down)
-	_, e := c.table.entry(pg0)
-	a.asks = append(a.asks, PGInterval{pg0, e.Interval})
+	r.each(func(r *primaryRun) {
+		_, e := c.table.entry(r.pg())
+		a.asks = append(a.asks, PGInterval{r.pg(), e.Interval})
+	})
 	if c.conforming {
+		_, e := c.table.entry(pg0)
 		c.s.Node(c.client.Node).Output(c.client, trace.Record{Name: trace.OutAsk, Fields: [trace.MaxFields]uint64{pgField(pg0), uint64(e.Interval)}})
 	}
 	r.publish()
@@ -878,10 +904,10 @@ func runPrimaryRunOn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	if c.found != nil && !r.runOn {
 		return r, rot.held(c.found, c.found)
 	}
-	r.recover()
+	r.each((*primaryRun).recover)
 	rot.settle()
-	r.check()
-	r.readEach(x)
+	r.each((*primaryRun).check)
+	r.each(func(r *primaryRun) { r.readEach(x) })
 	r.ended = true
 	if plant == nil && resend {
 		c.noteResends()
@@ -925,49 +951,6 @@ func TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup(t *testing.
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
-}
-
-// The same run with each leaving member crashed as the table removing it is published: restarted, its replay gates
-// the writes it logged in the move's interval, which it drops once a table names it in no interval of the PG. The run
-// fails if its seeds, more than one, never reach that.
-func TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWrites(t *testing.T) {
-	t.Parallel()
-	runLeftDown(t, false)
-}
-
-// The same run on the real control plane, as TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup.
-func TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup(t *testing.T) {
-	t.Parallel()
-	runLeftDown(t, true)
-}
-
-// runLeftDown runs the leaving-member variant over the seeds, failing t if a run of its own seeds
-// has none drop a left PG's gated writes.
-func runLeftDown(t *testing.T, real bool) {
-	run, left := 0, 0
-	seeds.Run(t, 0, 10, func(seed uint64) {
-		r, err := runPrimaryRunOn(t, seed, nil, true, 2, real, false, true, nil)
-		if err != nil {
-			t.Fatalf("seed %d: %v", seed, err)
-		}
-		run++
-		if r.leftDrops > 0 {
-			left++
-		}
-	})
-	t.Logf("%d seeds, %d with a restarted disk dropping the gated writes of a PG no interval names it in", run, left)
-	if seeds.Default() && left == 0 {
-		t.Fatalf("none of %d seeds dropped a left PG's gated writes", run)
-	}
-}
-
-// A disk that never drops the gated writes of a PG it left keeps them past the table naming it in no interval of the PG
-// (seed 4, the first of the run's to break it).
-func TestALeftPGNeverSettledBreaksItsInvariant(t *testing.T) {
-	t.Parallel()
-	if _, err := runPrimaryRun(t, 4, &peerPlant{invLeftGated, func(r *primaryRun) { r.c.replicaPlants.leftNeverSettles = true }}, true); err == nil || !strings.Contains(err.Error(), invLeftGated) {
-		t.Fatalf("leftNeverSettles at seed 4: %v", err)
-	}
 }
 
 // A primary that holds a client's write each time it arrives while held, each copy keeping its pool

@@ -285,13 +285,13 @@ type plants struct {
 	// leftDropInMemory has DropLeft drop in memory alone, as Settle does (the epoch model's LeftDropInMemory).
 	leftDropInMemory bool
 	// replayCopyAsWrite replays a copy entry as a write of its blocks, mapping them whether or not a map still stores them at the source.
-	replayCopyAsWrite bool
-	mergeCommitted    bool
+	replayCopyAsWrite, mergeCommitted bool
+	// heldPool, when set, is the pool under which Newest and Whole look every chunk up, whatever its own.
+	heldPool core.PoolID
 	// missingPunchFails answers a punch of a chunk with no entry ErrNoVersion, so a purge run
 	// again fails on the chunks it deleted or never had written (the purge model's
 	// neg-missing-punch-fails).
-	missingPunchFails    bool
-	failCheck, failMerge bool
+	missingPunchFails, failCheck, failMerge bool
 	// failChecks fails every flush's run check.
 	failChecks bool
 	// noAdmission admits every chunk write at once, however few segments are free, and

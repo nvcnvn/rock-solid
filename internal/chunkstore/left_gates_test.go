@@ -265,7 +265,7 @@ func TestALeftMemberDropsItsGatedWritesOnceTheirChunkIsResolved(t *testing.T) {
 		copy(ctx.Pool.Bytes(buf), bytes.Repeat([]byte{0x44}, core.ChunkSize))
 		rep.st.Write(ctx, Request{Pool: testPool, ID: 1 << 40, Chunk: l.ch, Len: core.ChunkSize, Buf: buf, Version: MakeVersion(intervalOf(l.z)+1, 1)}, &rep.sout)
 		rep.SetTable(ctx, tbl, out)
-		if !unresolved(rep.st, l.ch) || !slices.Contains(chunksOf(rep.st.Unsettled(nil)), l.ch) {
+		if !unresolved(rep.st, PoolChunk{testPool, l.ch}) || !slices.Contains(chunksOf(rep.st.Unsettled(nil)), l.ch) {
 			t.Fatalf("Z's chunk resolved before the table: %v gated", chunksOf(rep.st.Unsettled(nil)))
 		}
 	})

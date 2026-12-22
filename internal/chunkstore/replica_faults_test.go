@@ -88,6 +88,9 @@ type faultRun struct {
 	// wholeEvery is how many of the clients' writes, on average, it takes to have one write a
 	// whole chunk, when slots is set.
 	wholeEvery uint64
+	// other checks the second pool of a run of two pools on the same disks (faults_pools_test.go); second marks it.
+	other  *faultRun
+	second bool
 }
 
 // slotsSeen is whether a store of the run wrote a chunk slot, and whether one held a slot write
@@ -162,7 +165,7 @@ func (fc *faultClient) Next(ctx *core.Context, acts []core.Action) []core.Action
 	fc.ids = append(fc.ids, id)
 	f.ops[id] = op
 	f.to[id] = f.p()
-	u := Update{Kind: KindPunch, ID: id, Oldest: sendOnceOldest(id), PG: c.pgFields(pg0), Session: 1, Incarnation: 1, Chunk: op.c, Off: op.off, Len: op.n}
+	u := Update{Kind: KindPunch, ID: id, Oldest: sendOnceOldest(id), PG: c.pgFields(f.pg()), Session: 1, Incarnation: 1, Chunk: op.c, Off: op.off, Len: op.n}
 	a := core.Action{Kind: core.ActNetSend, Peer: c.at(f.p())}
 	if op.data != nil {
 		u.Kind = KindWrite
@@ -186,10 +189,10 @@ func (f *faultRun) fail(inv string, err error) {
 
 // p is the node of PG 0's primary in the cluster's table, or of its first member while every member is marked down.
 func (f *faultRun) p() int {
-	if n := f.c.primary(pg0); n >= 0 {
+	if n := f.c.primary(f.pg()); n >= 0 {
 		return n
 	}
-	_, e := f.c.table.entry(pg0)
+	_, e := f.c.table.entry(f.pg())
 	return f.c.node(e.Members[0].Disk)
 }
 
@@ -202,13 +205,13 @@ func (f *faultRun) pass(d int, acts []core.Action) {
 		}
 	}
 	if r := f.c.reps[d]; d == f.p() {
-		if i := r.lead(pg0); i >= 0 && r.leads[i].active && f.kept[r.leads[i].interval] == nil {
+		if i := r.lead(f.pg()); i >= 0 && r.leads[i].active && f.kept[r.leads[i].interval] == nil {
 			f.kept[r.leads[i].interval] = append([]keptChunk{}, r.leads[i].kept...)
 			f.dirty = true
 		}
 		for k, ch := range f.chunks {
 			if ix := r.Store().Index(); ix != nil {
-				if x, _ := ix.Chunk(testPool, ch); x.ListedIn != f.listed[k] {
+				if x, _ := ix.Chunk(f.pg().Pool, ch); x.ListedIn != f.listed[k] {
 					f.listed[k], f.dirty = x.ListedIn, true
 				}
 			}
@@ -231,7 +234,7 @@ func (f *faultRun) pass(d int, acts []core.Action) {
 			if a.Msg.Buf != core.NoBuf {
 				data = len(f.c.s.Node(uint32(d)).Pool().Bytes(a.Msg.Buf))
 			}
-			if DecodeUpdate(a.Msg.Inline(), data, &u) == nil {
+			if DecodeUpdate(a.Msg.Inline(), data, &u) == nil && u.PG.PG.Pool == f.pg().Pool {
 				f.sent[[2]uint64{uint64(d), uint64(u.ID)}] = u
 			}
 		case k == KindReply:
@@ -262,15 +265,18 @@ func (f *faultRun) pass(d int, acts []core.Action) {
 			if !ok {
 				continue
 			}
-			f.sameImage(d, u.Chunk, u.Version)
 			ix := f.c.reps[d].Store().Index()
+			if ix == nil {
+				continue // A rebuild's closing log answered it: replay maps the durable record again, which the end checks see.
+			}
+			f.sameImage(d, u.Chunk, u.Version)
 			if u.Kind == KindRecover {
-				if x, _ := ix.Chunk(testPool, u.Chunk); x.Whole < u.Version {
+				if x, _ := ix.Chunk(f.pg().Pool, u.Chunk); x.Whole < u.Version {
 					f.fail(invAckedWhole, fmt.Errorf("disk %d acknowledged recovery %#x of %v holding %+v", d+1, u.Version, u.Chunk, x))
 				}
 				continue
 			}
-			if b, at, ok := unheld(f.c.reps[d].Store(), u.Chunk, u.Off, u.Len, u.Version); ok {
+			if b, at, ok := unheld(f.c.reps[d].Store(), PoolChunk{f.pg().Pool, u.Chunk}, u.Off, u.Len, u.Version); ok {
 				f.fail(invAckedWhole, factsf(f.c.facts(u.Chunk, []uint64{u.Version, at}, f.c.reps[d].cfg.Disk), "disk %d acknowledged %#x of %v and holds block %d only at %#x", d+1, u.Version, u.Chunk, b, at))
 			}
 		}
@@ -295,7 +301,7 @@ func (f *faultRun) keptRefused(id core.RequestID) (uint64, bool) {
 	}
 	k := uint32(v>>32) + 1
 	for ; f.kept[k] == nil; k++ {
-		if _, e := f.c.table.entry(pg0); k > e.Interval {
+		if _, e := f.c.table.entry(f.pg()); k > e.Interval {
 			return 0, false
 		}
 	}
@@ -359,7 +365,7 @@ func (f *faultRun) maps(n, k int, want []byte) error {
 					gave = a.version
 				}
 			}
-			e, _ := f.c.reps[n].Store().Index().Lookup(testPool, ch, b)
+			e, _ := f.c.reps[n].Store().Index().Lookup(f.pg().Pool, ch, b)
 			return factsf(f.c.facts(ch, f.c.versions(ch, min(gave, e.Version), max(gave, e.Version)), f.c.ids[n]), "disk %d maps byte %d of block %d of %v as %#x at %#x, the writes the primaries answered give %#x at %#x", f.c.ids[n], i, b, ch, got[i], e.Version, want[off], gave)
 		}
 	}
@@ -375,7 +381,7 @@ func (f *faultRun) mapped() error {
 	f.dirty = false
 	want := f.want()
 	for k, ch := range f.chunks {
-		if x, _ := f.c.reps[n].Store().Index().Chunk(testPool, ch); x.ListedIn != 0 {
+		if x, _ := f.c.reps[n].Store().Index().Chunk(f.pg().Pool, ch); x.ListedIn != 0 {
 			continue
 		}
 		if err := f.maps(n, k, want[k]); err != nil {
@@ -389,7 +395,10 @@ func (f *faultRun) mapped() error {
 // same bytes of it as every other disk that answered for v so.
 func (f *faultRun) sameImage(n int, ch core.ChunkID, v uint64) {
 	k := slices.Index(f.chunks[:], ch)
-	if x, _ := f.c.reps[n].Store().Index().Chunk(testPool, ch); k < 0 || x.Version != v || x.Whole != v || x.ListedIn != 0 {
+	if f.c.reps[n].Store().Index() == nil {
+		return
+	}
+	if x, _ := f.c.reps[n].Store().Index().Chunk(f.pg().Pool, ch); k < 0 || x.Version != v || x.Whole != v || x.ListedIn != 0 {
 		return
 	}
 	var img []byte
@@ -420,9 +429,9 @@ func (f *faultRun) publish(t Table) {
 
 // activated reports whether the primary has peered in PG 0's interval in the cluster's table.
 func (f *faultRun) activated() bool {
-	_, e := f.c.table.entry(pg0)
+	_, e := f.c.table.entry(f.pg())
 	r := f.c.reps[f.p()]
-	i := r.lead(pg0)
+	i := r.lead(f.pg())
 	return i >= 0 && r.leads[i].interval == e.Interval && r.leads[i].active
 }
 
@@ -490,13 +499,11 @@ func (f *faultRun) cut(a, b int, d core.Tick) {
 
 // crash crashes node n now, its requests in flight lost if it leads PG 0.
 func (f *faultRun) crash(n int) {
-	if n == f.p() {
-		for id, to := range f.to {
-			if _, ok := f.c.cl.replies[id]; !ok && to == n {
-				f.lost[id] = true
-			}
+	f.each(func(f *faultRun) {
+		if n == f.p() {
+			f.loses(n)
 		}
-	}
+	})
 	f.c.s.CrashRandom(uint32(n))
 }
 
@@ -560,7 +567,8 @@ func (f *faultRun) inject() {
 			f.crash(p)
 		}
 	case 8:
-		if !f.rebuilt && !f.peering && f.rng.Chance(1, 4) && c.s.Node(uint32(p)).Up() && c.reps[p].Store().Serving() {
+		// Off with two pools until #346: a disk rebuilt as the second pool's member asks for no interval.
+		if f.other == nil && !f.rebuilt && !f.peering && f.rng.Chance(1, 4) && c.s.Node(uint32(p)).Up() && c.reps[p].Store().Serving() {
 			f.rebuilt = true
 			c.call(p, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
 				r.st.indexBroken(ctx, lsm.ErrCheck, &r.sout)
@@ -708,14 +716,14 @@ func (f *faultRun) marked() bool {
 
 // recovered reports whether PG 0's primary reported its interval recovered.
 func (f *faultRun) recovered() bool {
-	_, e := f.c.table.entry(pg0)
-	return slices.ContainsFunc(f.c.recovered, func(r PGReport) bool { return r.PG == pg0 && r.Interval == e.Interval })
+	_, e := f.c.table.entry(f.pg())
+	return slices.ContainsFunc(f.c.recovered, func(r PGReport) bool { return r.PG == f.pg() && r.Interval == e.Interval })
 }
 
 // unreadable reports whether every source lead i could recover ch from failed a read of it on a disk whose bits the run rotted: a second fault, which leaves the chunk listed as unfound does.
 func (f *faultRun) unreadable(i int, ch core.ChunkID) bool {
 	r := f.c.reps[f.p()]
-	_, e := r.table.entry(pg0)
+	_, e := r.table.entry(f.pg())
 	for _, t := range r.leads[i].todo {
 		if t.chunk != ch || t.targets == 0 {
 			continue
@@ -739,7 +747,7 @@ func (f *faultRun) settled() error {
 	}
 	want := f.want()
 	r := f.c.reps[f.p()]
-	i := r.lead(pg0)
+	i := r.lead(f.pg())
 	for n := range 3 {
 		if f.gone[n] {
 			continue
@@ -748,7 +756,7 @@ func (f *faultRun) settled() error {
 			if i >= 0 && (r.leads[i].isUnfound(ch) || f.unreadable(i, ch)) {
 				continue
 			}
-			if x, _ := f.c.reps[n].Store().Index().Chunk(testPool, ch); x.ListedIn != 0 {
+			if x, _ := f.c.reps[n].Store().Index().Chunk(f.pg().Pool, ch); x.ListedIn != 0 {
 				return fmt.Errorf("%s: disk %d lists %+v of %v", invRecovered, f.c.ids[n], x, ch)
 			}
 			if err := f.maps(n, k, want[k]); err != nil {
@@ -790,6 +798,9 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 	if real {
 		tbl = realControl(t, a, 3)
 	}
+	if disks == sharedDisks {
+		tbl = a.addPool(otherPGs(seed))
+	}
 	c := newRClusterOnDisks(t, tbl, s, faultConfig(disks), geos...)
 	f := &faultRun{a: a, t: t, c: c, rng: core.NewRand(seed ^ 0xfa17), chunks: [2]core.ChunkID{chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)},
 		ops: map[core.RequestID]faultOp{}, replied: map[core.RequestID]int{}, sent: map[[2]uint64]Update{}, flips: map[flipAt]rot{},
@@ -807,18 +818,15 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 	}
 	watchEpochs(c, &f.a.rec).tears = true
 	c.tapeOn()
-	c.onPass = f.passRestarted
-	c.cl.lost = func(peer core.NodeID) {
-		for id, to := range f.to {
-			if _, ok := c.cl.replies[id]; !ok && to == int(peer.Node) {
-				f.lost[id] = true
-			}
-		}
+	if disks == sharedDisks {
+		f.addPool(seed)
 	}
+	c.onPass = func(d int, acts []core.Action) { f.each(func(f *faultRun) { f.passRestarted(d, acts) }) }
+	c.cl.lost = func(peer core.NodeID) { f.each(func(f *faultRun) { f.loses(int(peer.Node)) }) }
 	for _, inv := range []string{invAckedWhole, invOneReply, invOneVersion, invSlots, invReuse} {
 		c.inv.Register(inv, func() error { return f.errs[inv] })
 	}
-	c.inv.Register(invMappedAnswers, f.mapped)
+	c.inv.Register(invMappedAnswers, func() error { return f.both((*faultRun).mapped) })
 	c.inv.Register(invUsage, c.usage)
 	if plant != nil {
 		plant.set(c)
@@ -836,7 +844,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		if !f.ended {
 			return nil
 		}
-		return f.settled()
+		return f.both((*faultRun).settled)
 	})
 	c.inv.Register(invHeldOrdered, func() error {
 		if !f.ended {
@@ -889,6 +897,9 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		fcs = append(fcs, fc)
 		c.addClient(fc)
 	}
+	if f.other != nil {
+		fcs = append(fcs, f.other.clients(clients, writes)...)
+	}
 	busy := func() bool {
 		return sched.pending() || slices.ContainsFunc(fcs, func(fc *faultClient) bool { return fc.left > 0 })
 	}
@@ -901,7 +912,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		sched.apply(f)
 		if c.quiet() && !f.peering && !down() || !c.step() {
 			calm := len(f.heals) == 0 && f.crashes == [3]core.Tick{} && !f.peering && len(c.asks) == f.asked && !down()
-			if calm && f.marked() && (!busy() && f.recovered() && c.inactive() == nil && !c.askOpen() || idle >= 60) {
+			if calm && f.marked() && (!busy() && f.allRecovered() && c.inactive() == nil && !c.askOpen() || idle >= 60) {
 				break
 			}
 			f.tend(true)
@@ -919,17 +930,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		}
 		f.tend(false)
 	}
-	for id := core.RequestID(1); id <= c.nextID; id++ {
-		if _, ok := f.ops[id]; ok && f.replied[id] != 1 && !(f.replied[id] == 0 && f.lost[id]) {
-			f.fail(invOneReply, fmt.Errorf("request %d answered %d times", id, f.replied[id]))
-		}
-	}
-	for _, ch := range x.readBack(2*faultSpan, f.chunks[:]...) {
-		if i := c.reps[f.p()].lead(pg0); !f.rotted(f.p()) && (i < 0 || !f.unreadable(i, ch)) && plant == nil {
-			t.Fatalf("no read back of %v answered, though the primary's bits are whole and a source holds it unrotted", ch)
-		}
-	}
-	f.dirty, f.ended = true, true
+	f.each(func(f *faultRun) { f.answeredAll(x, plant != nil) })
 	if err := c.inv.Check(); err != nil {
 		if plant == nil {
 			t.Fatal(err)

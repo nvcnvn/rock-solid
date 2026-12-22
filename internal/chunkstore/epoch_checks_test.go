@@ -68,12 +68,12 @@ func (c *rcluster) leftGated() error {
 		if rep == nil || !c.s.Node(uint32(n)).Up() || !rep.st.Serving() {
 			continue
 		}
-		p := c.table.pool(testPool)
-		if p == nil {
-			continue
-		}
-		for _, ch := range chunksOf(rep.st.Unsettled(nil)) {
-			i := core.PGIndexOf(ch.Hash(), uint32(len(p.PGs)))
+		for _, ch := range rep.st.Unsettled(nil) {
+			p := c.table.pool(ch.Pool)
+			if p == nil {
+				continue
+			}
+			i := core.PGIndexOf(ch.Chunk.Hash(), uint32(len(p.PGs)))
 			if !unresolved(rep.st, ch) && !namesDisk(&p.PGs[i], c.ids[n]) {
 				return factsf(c.facts(core.ChunkID{}, nil, c.ids[n]), "%s: disk %d keeps %v of PG %d gated", invLeftGated, c.ids[n], ch, i)
 			}
@@ -89,8 +89,8 @@ func namesDisk(e *PGEntry, disk uint32) bool {
 }
 
 // unresolved reports whether a write or punch of chunk c in st waits to be ordered or has records neither durable nor failed.
-func unresolved(st *Store, c core.ChunkID) bool {
-	ci, ok := st.chunkOf[PoolChunk{testPool, c}]
+func unresolved(st *Store, c PoolChunk) bool {
+	ci, ok := st.chunkOf[c]
 	if !ok {
 		return false
 	}
@@ -176,11 +176,14 @@ type epochChecks struct {
 	members   map[pgInterval][]Member
 	errs      map[string]error
 	// writes is the chunk of each client write or punch a primary took, updates of each member update a node took; held the disks that acknowledged each version, which a disk restarting cannot show by its index.
-	writes  map[core.RequestID]core.ChunkID
-	updates map[updateAt]core.ChunkID
+	writes  map[core.RequestID]PoolChunk
+	updates map[updateAt]PoolChunk
 	held    map[heldAt]bool
+	// recovering is the recovery writes the store of the replica taking an event had under way before it, which name the
+	// pool of a recovered chunk that its trace note leaves out.
+	recovering []storeReq
 	// acked is the newest version of each chunk acknowledged to a client; clean the newest each disk held listing nothing of the chunk as it was acknowledged or as a recovery brought it; unread the newest each disk acknowledged as a member while its store, not serving, could not show it clean.
-	acked  map[core.ChunkID]uint64
+	acked  map[PoolChunk]uint64
 	clean  map[diskChunk]uint64
 	unread map[diskChunk]uint64
 	// rcvs is the version and interval of each disk's last recovery of an acknowledged chunk, the epoch model's rcv.
@@ -210,7 +213,7 @@ type rcvAt struct {
 
 type diskChunk struct {
 	disk  uint32
-	chunk core.ChunkID
+	chunk PoolChunk
 }
 
 type nodePG struct {
@@ -224,7 +227,7 @@ type updateAt struct {
 }
 
 type heldAt struct {
-	chunk   core.ChunkID
+	chunk   PoolChunk
 	version uint64
 	node    int
 }
@@ -245,7 +248,7 @@ func watchEpochs(c *rcluster, rec *DiskRecord) *epochChecks {
 	x := &epochChecks{c: c, rec: rec, seen: make([]memberSeen, len(c.reps)), epochs: make([]uint64, len(c.reps)),
 		intervals: map[nodePG]uint32{}, activated: map[core.PGID]uint32{}, logs: map[uint32]uint64{},
 		decisions: map[core.PGID]map[uint32][]keptChunk{}, members: map[pgInterval][]Member{}, errs: map[string]error{},
-		writes: map[core.RequestID]core.ChunkID{}, updates: map[updateAt]core.ChunkID{}, held: map[heldAt]bool{}, acked: map[core.ChunkID]uint64{}, clean: map[diskChunk]uint64{}, unread: map[diskChunk]uint64{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
+		writes: map[core.RequestID]PoolChunk{}, updates: map[updateAt]PoolChunk{}, held: map[heldAt]bool{}, acked: map[PoolChunk]uint64{}, clean: map[diskChunk]uint64{}, unread: map[diskChunk]uint64{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
 	for _, inv := range epochInvariants {
 		c.inv.Register(inv, func() error { return x.errs[inv] })
 	}
@@ -267,7 +270,7 @@ func (x *epochChecks) fail(inv string, err error) {
 // logging reports whether replica r has a store request for member update u under way.
 func logging(r *Replica, u *Update) bool {
 	return slices.ContainsFunc(r.reqs, func(q storeReq) bool {
-		return q.kind == reqMember && q.chunk == u.Chunk && q.version == u.Version && !q.recover
+		return q.kind == reqMember && q.pg.Pool == u.PG.PG.Pool && q.chunk == u.Chunk && q.version == u.Version && !q.recover
 	})
 }
 
@@ -276,6 +279,7 @@ func (x *epochChecks) event(d int, ev *core.Event, done bool) {
 	r := x.c.reps[d]
 	if !done {
 		x.seen[d] = memberSeen{}
+		x.recovering = slices.DeleteFunc(append(x.recovering[:0], r.reqs...), func(q storeReq) bool { return !q.recover && q.kind != reqRecover })
 		if ev.Kind != core.EvNetRecv || ev.Msg.Len < headSize {
 			return
 		}
@@ -292,18 +296,19 @@ func (x *epochChecks) event(d int, ev *core.Event, done bool) {
 		if DecodeUpdate(ev.Msg.Inline(), data, &u) != nil {
 			return
 		}
+		ch := PoolChunk{u.PG.PG.Pool, u.Chunk}
 		if !member {
-			x.writes[u.ID] = u.Chunk
+			x.writes[u.ID] = ch
 			return
 		}
-		x.updates[updateAt{d, u.ID}] = u.Chunk
-		s := memberSeen{u: u, ok: true, newest: r.st.Newest(testPool, u.Chunk), next: r.nextID, logging: logging(r, &u)}
+		x.updates[updateAt{d, u.ID}] = ch
+		s := memberSeen{u: u, ok: true, newest: r.st.Newest(ch.Pool, u.Chunk), next: r.nextID, logging: logging(r, &u)}
 		if _, e := r.table.entry(u.PG.PG); e != nil {
 			s.interval = e.Interval
 			s.up = slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == r.cfg.Disk && m.Mark == MarkUp })
 		}
 		s.failed = slices.ContainsFunc(r.failed, func(f failedVer) bool {
-			return f.chunk == u.Chunk && uint32(f.version>>32) == u.PG.Interval && f.version <= u.Version
+			return f.pg.Pool == ch.Pool && f.chunk == u.Chunk && uint32(f.version>>32) == u.PG.Interval && f.version <= u.Version
 		})
 		x.seen[d] = s
 		return
@@ -327,9 +332,9 @@ func (x *epochChecks) served(d int) {
 	st := o.Store()
 	for ch := range x.acked {
 		k := diskChunk{o.cfg.Disk, ch}
-		if c, _ := st.Index().Chunk(testPool, ch); c.Whole < x.clean[k] {
+		if c, _ := st.Index().Chunk(ch.Pool, ch.Chunk); c.Whole < x.clean[k] {
 			whole := c.Whole
-			if ci, ok := st.chunkOf[PoolChunk{testPool, ch}]; ok {
+			if ci, ok := st.chunkOf[ch]; ok {
 				whole, _ = st.gatedHeld(&st.chunks[ci], whole, 0)
 			}
 			x.clean[k] = min(x.clean[k], whole)
@@ -340,7 +345,7 @@ func (x *epochChecks) served(d int) {
 			continue
 		}
 		delete(x.unread, k)
-		if c, _ := o.Store().Index().Chunk(testPool, k.chunk); c.ListedIn == 0 && max(c.Whole, gatedWhole(o.Store(), k.chunk)) >= v {
+		if c, _ := o.Store().Index().Chunk(k.chunk.Pool, k.chunk.Chunk); c.ListedIn == 0 && max(c.Whole, gatedWhole(o.Store(), k.chunk)) >= v {
 			x.clean[k] = max(x.clean[k], v)
 		}
 	}
@@ -354,12 +359,14 @@ func (x *epochChecks) recovered(d int) {
 			continue
 		}
 		for ch := range x.acked {
-			if ch.Hash() != n.Fields[0] {
+			if ch.Chunk.Hash() != n.Fields[0] || !slices.ContainsFunc(x.recovering, func(q storeReq) bool {
+				return PoolChunk{q.pg.Pool, q.chunk} == ch && q.source == uint32(n.Fields[2]) && q.interval == uint32(n.Fields[3])
+			}) {
 				continue
 			}
 			k := diskChunk{o.cfg.Disk, ch}
 			x.rcvs[k] = rcvAt{n.Fields[1], uint32(n.Fields[3])}
-			if c, _ := o.Store().Index().Chunk(testPool, ch); c.ListedIn == 0 && c.Whole >= n.Fields[1] {
+			if c, _ := o.Store().Index().Chunk(ch.Pool, ch.Chunk); c.ListedIn == 0 && c.Whole >= n.Fields[1] {
 				x.clean[k] = max(x.clean[k], n.Fields[1])
 			}
 		}
@@ -392,9 +399,9 @@ func (x *epochChecks) answers(d int) {
 }
 
 // copies checks that version v of ch, which node d acknowledged, is on min_live disks: d's, whose store may have stopped since it logged v, those that acknowledged it or whose index holds it, each only while its index lists nothing of the chunk or it persisted the decision of a later interval than the one answering v (as AckIv has it: v's own once every up member of it logged v, the one d's lead activated in otherwise), and those in maintenance in its interval or d's. The min_live is the lower of those two intervals', for a version acknowledged late across a change of it.
-func (x *epochChecks) copies(d int, ch core.ChunkID, v uint64) {
+func (x *epochChecks) copies(d int, ch PoolChunk, v uint64) {
 	r := x.c.reps[d]
-	p, ok := r.pgOf(PoolChunk{testPool, ch})
+	p, ok := r.pgOf(ch)
 	if !ok {
 		return
 	}
@@ -437,7 +444,7 @@ func (x *epochChecks) copies(d int, ch core.ChunkID, v uint64) {
 		}
 		holds := x.held[heldAt{ch, v, n}] || n == d
 		if o.Store().Serving() {
-			c, _ := o.Store().Index().Chunk(testPool, ch)
+			c, _ := o.Store().Index().Chunk(ch.Pool, ch.Chunk)
 			holds = (holds || c.Whole >= v) && (c.ListedIn == 0 || o.Store().Index().Decided(p.Pool, p.Index, uint32(len(pool.PGs))) > answer)
 			if k := (diskChunk{o.cfg.Disk, ch}); holds && c.ListedIn == 0 {
 				x.clean[k] = max(x.clean[k], v)
@@ -450,7 +457,7 @@ func (x *epochChecks) copies(d int, ch core.ChunkID, v uint64) {
 		}
 	}
 	if len(disks) < need {
-		x.fail(invAckCopies, factsf(x.c.facts(ch, []uint64{v}, memberDisks(e.Members)...), "disk %d acknowledged %#x of %v on disks %v, min_live %d", r.cfg.Disk, v, ch, slices.Sorted(maps.Keys(disks)), need))
+		x.fail(invAckCopies, factsf(x.c.facts(ch.Chunk, []uint64{v}, memberDisks(e.Members)...), "disk %d acknowledged %#x of %v on disks %v, min_live %d", r.cfg.Disk, v, ch, slices.Sorted(maps.Keys(disks)), need))
 	}
 }
 
@@ -536,7 +543,7 @@ func (x *epochChecks) decided(r *Replica) {
 func (x *epochChecks) uncopied(l *lead) {
 	for _, kc := range l.kept {
 		for k, rc := range x.rcvs {
-			if k.chunk == kc.chunk && l.interval > rc.interval && kc.kept < rc.version && intervalOf(x.clean[k]) < rc.interval {
+			if k.chunk == (PoolChunk{l.pg.Pool, kc.chunk}) && l.interval > rc.interval && kc.kept < rc.version && intervalOf(x.clean[k]) < rc.interval {
 				x.clean[k] = 0
 			}
 		}
@@ -599,7 +606,7 @@ func (x *epochChecks) sources() error {
 				}) && !x.formerSource(l, k.chunk, k.kept) {
 					return factsf(x.c.facts(k.chunk, []uint64{k.kept}, memberDisks(e.Members)...), "%s: disk %d keeps %#x of %v, every up member lists it", invHasSource, r.cfg.Disk, k.kept, k.chunk)
 				}
-				a := x.acked[k.chunk]
+				a := x.acked[PoolChunk{l.pg.Pool, k.chunk}]
 				if x.claim != nil && k.unfound {
 					a = x.claim(k.chunk, a, k.kept, l.interval)
 				}
@@ -619,17 +626,17 @@ func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked u
 	if m.Mark != MarkUp && acked == 0 {
 		return false
 	}
-	held := x.clean[diskChunk{m.Disk, ch}] >= acked
+	held := x.clean[diskChunk{m.Disk, PoolChunk{pg.Pool, ch}}] >= acked
 	n := x.c.node(m.Disk)
 	if n < 0 || x.c.reps[n] == nil || !x.c.reps[n].Store().Serving() {
 		return held
 	}
 	o := x.c.reps[n]
-	c, _ := o.Store().Index().Chunk(testPool, ch)
+	c, _ := o.Store().Index().Chunk(pg.Pool, ch)
 	if acked == 0 {
 		return c.ListedIn == 0
 	}
-	whole := max(c.Whole, gatedWhole(o.Store(), ch))
+	whole := max(c.Whole, gatedWhole(o.Store(), PoolChunk{pg.Pool, ch}))
 	return held && whole >= acked && (c.ListedIn == 0 || c.Listed > acked && whole < c.Listed && x.prims[pgInterval{pg, intervalOf(c.Listed)}] == m.Disk)
 }
 
@@ -660,8 +667,8 @@ func (x *epochChecks) fullSource(p int, l *lead, s int, m Member, ch core.ChunkI
 		return true
 	}
 	st := x.c.reps[n].Store()
-	c, _ := st.Index().Chunk(testPool, ch)
-	return c.ListedIn == 0 && max(c.Whole, gatedWhole(st, ch)) == v && c.Version <= v
+	c, _ := st.Index().Chunk(l.pg.Pool, ch)
+	return c.ListedIn == 0 && max(c.Whole, gatedWhole(st, PoolChunk{l.pg.Pool, ch})) == v && c.Version <= v
 }
 
 // formerSource reports whether lead l reads chunk ch's kept version v from one of its formers that has not answered
@@ -677,7 +684,7 @@ func (x *epochChecks) formerSource(l *lead, ch core.ChunkID, v uint64) bool {
 			return true
 		}
 		st := x.c.reps[n].Store()
-		if c, _ := st.Index().Chunk(testPool, ch); c.ListedIn == 0 && max(c.Whole, gatedWhole(st, ch)) == v && c.Version <= v {
+		if c, _ := st.Index().Chunk(l.pg.Pool, ch); c.ListedIn == 0 && max(c.Whole, gatedWhole(st, PoolChunk{l.pg.Pool, ch})) == v && c.Version <= v {
 			return true
 		}
 	}
@@ -730,8 +737,8 @@ func (x *epochChecks) identities() error {
 
 // gatedWhole is the newest version of ch that store s holds whole among its gated writes and
 // punches, as its peering report would count them, of those whose records are durable, 0 for none.
-func gatedWhole(s *Store, ch core.ChunkID) uint64 {
-	ci, ok := s.chunkOf[PoolChunk{testPool, ch}]
+func gatedWhole(s *Store, ch PoolChunk) uint64 {
+	ci, ok := s.chunkOf[ch]
 	if !ok {
 		return 0
 	}

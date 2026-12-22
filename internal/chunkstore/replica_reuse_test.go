@@ -30,7 +30,7 @@ func (f *faultRun) mapsOwnCRCs(n int) error {
 	st := f.c.reps[n].Store()
 	for _, ch := range f.chunks {
 		for b := range uint16(core.BlocksPerChunk) {
-			e, ok := st.Index().Lookup(testPool, ch, b)
+			e, ok := st.Index().Lookup(f.pg().Pool, ch, b)
 			if !ok || e.LBA == 0 {
 				continue
 			}

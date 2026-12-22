@@ -21,14 +21,15 @@ func runFaultsOn(t *testing.T, seed uint64, clients, writes int, plant *faultPla
 	return runFaultsWith(t, seed, clients, writes, plant, disks, real, nil, slew)
 }
 
-// faultDisks is how the fault run cuts its disks: as a 1 GiB disk's default, with chunk slots, or
-// with one member on a small disk whose log runs the config a node scales to it.
+// faultDisks is how the fault run cuts its disks: as a 1 GiB disk's default, with chunk slots,
+// with one member on a small disk whose log runs the config a node scales to it, or as the default with a second pool.
 type faultDisks uint8
 
 const (
 	plainDisks faultDisks = iota
 	slotDisks
 	smallMember
+	sharedDisks
 )
 
 // faultConfig is the store config of a fault run on disks: 3-block records, or on a small
