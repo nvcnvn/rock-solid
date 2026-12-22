@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -453,6 +454,15 @@ func bySend(a, b pairMsg) int { return cmp.Compare(a.sent, b.sent) }
 // firstLease is the most real time a pair no fault touches, on 1 ms round trips, takes to hold a lease after the first request its grantor grants: rate_gap on a holder raw clock up to 4% slow, two round trips, and three steps of the run.
 var firstLease = cfg.RateGap*100/96 + 2*2_000 + 3*10_000
 
+// pairFaultFor is the real time a pair run has faults for, and pairQuiet the time without after: a stop
+// of the grantor or its holder of up to 6.1 s from the faults' last moment, a restart wait of a
+// lease on clocks up to 27% slow, and 2 s more. An ask waits pairAnswer at most from then.
+const (
+	pairFaultFor = core.Tick(60_000_000)
+	pairQuiet    = core.Tick(16_000_000)
+	pairAnswer   = core.Tick(2_000_000)
+)
+
 // runPair runs a holder and a grantor for 60 s of real time with random clock rates, renewals and
 // heartbeats; in three seeds of four, requests and heartbeats lost for up to 8 s at a time, at
 // times from just after a grant, the grantor's VM stopped, the grantor rebooted, its raw rate
@@ -464,8 +474,11 @@ var firstLease = cfg.RateGap*100/96 + 2*2_000 + 3*10_000
 // shows, and lost heartbeats after one); the fourth delivers the grantor's messages in the order
 // sent, as a peer's arrive, and the others in the order they arrive. It returns the first time the holder holds a lease while
 // its grantor neither keeps the grant nor, having rebooted while it ran, waits; or, in a quiet
-// seed with raw rates within 4%, a step check that tripped.
-func runPair(seed uint64, pl plants, c Config) error {
+// seed with raw rates within 4%, a step check that tripped; or, once the faults stopped and
+// pairQuiet ran, the holder's asks since it last held a lease on a grant, if none gave it one.
+func runPair(seed uint64, pl plants, c Config) error { return runPairCalls(seed, pl, c, &sim.Calls{}) }
+
+func runPairCalls(seed uint64, pl plants, c Config, calls *sim.Calls) error {
 	rng := core.NewRand(seed)
 	pick := func(lim int64) int64 { return int64(rng.Below(uint64(2*lim+1))) - lim }
 	rawLim := int64(100_000)
@@ -502,9 +515,10 @@ func runPair(seed uint64, pl plants, c Config) error {
 	hide := c.Resume != 0 || pl == plants{}
 	var keepUntil, firstAsk, hideAfter core.Tick
 	leased := false
-	lost := func() bool { return !quiet && real >= keepUntil && (real < cutUntil || rng.Chance(1, 20)) }
-	for real < 60_000_000 {
-		if !quiet && real >= cutUntil && real >= keepUntil && rng.Chance(1, 2000) {
+	faults := func() bool { return !quiet && real < pairFaultFor }
+	lost := func() bool { return faults() && real >= keepUntil && (real < cutUntil || rng.Chance(1, 20)) }
+	for real < pairFaultFor+pairQuiet {
+		if faults() && real >= cutUntil && real >= keepUntil && rng.Chance(1, 2000) {
 			cutUntil = real + core.Tick(rng.Below(8_000_000))
 		}
 		gUp, hUp := real >= gDownUntil, real >= hDownUntil
@@ -512,7 +526,7 @@ func runPair(seed uint64, pl plants, c Config) error {
 			gStopped = false
 			g.Resumed(rng.Uint64())
 		}
-		if !quiet && gUp && hUp {
+		if faults() && gUp && hUp {
 			switch {
 			case rng.Chance(1, 20_000):
 				p := core.Tick(100_000 + rng.Below(6_000_000))
@@ -571,6 +585,9 @@ func runPair(seed uint64, pl plants, c Config) error {
 				tripped = h.OnHeartbeat(grantor, m.run, m.raw, hc.at(real))
 			} else {
 				tripped = h.OnGrant(grantor, m.gr, hc.at(real))
+				if h.Valid(grantor, hc.at(real)) {
+					calls.Answer(0)
+				}
 				if !quiet && real >= keepUntil && rng.Chance(1, 30) {
 					cutUntil = max(cutUntil, real+core.Tick(rng.Below(8_000_000)))
 				}
@@ -599,6 +616,7 @@ func runPair(seed uint64, pl plants, c Config) error {
 		if h.Due(grantor, ht) && (quiet || rng.Chance(9, 10)) {
 			id++
 			h.Ask(grantor, id, ht)
+			calls.Open(0, "lease ask", real)
 			d1, d2 := delay(), delay()
 			if gUp && real+d1 >= gDownUntil && !lost() {
 				if sup, ok := g.Grant(holder, 1, 1, gc.at(real+d1)); ok && !lost() {
@@ -616,7 +634,14 @@ func runPair(seed uint64, pl plants, c Config) error {
 		}
 		real += core.Tick(1 + rng.Below(10_000))
 	}
-	return nil
+	return calls.Unanswered(real - pairAnswer)
+}
+
+// A grant whose answer is lost fails the pair run.
+func TestADroppedAnswerFailsThePairRun(t *testing.T) {
+	if err := runPairCalls(0, plants{}, cfg, &sim.Calls{Drop: 3}); err == nil || !strings.Contains(err.Error(), "still unanswered") {
+		t.Fatalf("an ask without its grant passes the run: %v", err)
+	}
 }
 
 // Random clock rates per node, random renewal timing and heartbeats, requests and heartbeats lost for up to 8 s at a time, VM stops, reboots and suspends: no holder's lease ever ends after its grantor's count or the restart wait that covers it, with BOOTTIME slewed up to 22.6% and raw rates within 100 ppm, or raw within 4% and BOOTTIME slewed or at the raw rate, from the first lease; and no step check trips between a pair no fault touched.
