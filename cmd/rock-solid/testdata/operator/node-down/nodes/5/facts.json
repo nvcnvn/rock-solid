@@ -18,7 +18,7 @@
     "rate_blocks_per_s": 0,
     "share_percent": 100,
     "tokens_blocks": 3315,
-    "window_age_us": 10640499,
+    "window_age_us": 11523201,
     "window_freed_blocks": 0,
     "window_spent_blocks": 0
    },
@@ -54,7 +54,7 @@
    "index_over_limit_age_us": 0,
    "index_run_limit": 3,
    "index_runs": 1,
-   "log": "11697860625778796333",
+   "log": "239891228279511",
    "log_fill": {
     "floor_index": "replica 2 of group 8",
     "floor_index_lsn": 2,
@@ -73,7 +73,7 @@
     "free_segments": 4091,
     "full": false,
     "lent_segments": 0,
-    "named_lsn": 11,
+    "named_lsn": 12,
     "naming": "",
     "newest_replay_lsn": 2,
     "persisting_missing_lists": 0,
@@ -161,7 +161,7 @@
     "rate_blocks_per_s": 0,
     "share_percent": 100,
     "tokens_blocks": 3318,
-    "window_age_us": 10640550,
+    "window_age_us": 11523253,
     "window_freed_blocks": 0,
     "window_spent_blocks": 0
    },
@@ -197,7 +197,7 @@
    "index_over_limit_age_us": 0,
    "index_run_limit": 3,
    "index_runs": 0,
-   "log": "4312775216440299822",
+   "log": "109284335410594",
    "log_fill": {
     "floor_index": "",
     "floor_index_lsn": 0,
@@ -212,7 +212,7 @@
    },
    "log_space": {
     "decision_room": true,
-    "durable_lsn": 5,
+    "durable_lsn": 6,
     "free_segments": 4094,
     "full": false,
     "lent_segments": 0,
@@ -227,7 +227,7 @@
    },
    "log_writes": {
     "data_blocks": 0,
-    "disk_blocks": 6
+    "disk_blocks": 7
    },
    "loop": 2,
    "member_ack_p99": null,
@@ -300,15 +300,15 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3727108,
+   "given_left_us": 3341437,
    "given_support": 1,
-   "held_left_us": 2258632,
+   "held_left_us": 2536339,
    "held_support": 1,
    "loop": 1,
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 4,
-   "rate_bound_ppm": 966259,
+   "rate_bound_ppm": 964974,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
@@ -322,13 +322,13 @@
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 6,
-   "rate_bound_ppm": 991682,
+   "rate_bound_ppm": 992565,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3311605,
+   "given_left_us": 3609900,
    "given_support": 1,
    "held_left_us": 0,
    "held_support": 0,
@@ -342,15 +342,15 @@
    "widened": false
   },
   {
-   "given_left_us": 3727108,
+   "given_left_us": 3341437,
    "given_support": 1,
-   "held_left_us": 2258630,
+   "held_left_us": 2537336,
    "held_support": 1,
    "loop": 2,
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 4,
-   "rate_bound_ppm": 966259,
+   "rate_bound_ppm": 964973,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
@@ -358,13 +358,13 @@
   {
    "given_left_us": 0,
    "given_support": 0,
-   "held_left_us": 2258630,
+   "held_left_us": 2537336,
    "held_support": 1,
    "loop": 2,
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 5,
-   "rate_bound_ppm": 1000015,
+   "rate_bound_ppm": 1000016,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
@@ -378,7 +378,7 @@
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 6,
-   "rate_bound_ppm": 991682,
+   "rate_bound_ppm": 992559,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
@@ -390,11 +390,11 @@
    "last_no_buffer_run_bytes": 0,
    "loop": 0,
    "no_buffer_closes": 0,
-   "pool_bytes": 83951616,
+   "pool_bytes": 94437376,
    "pool_largest_free_bytes": 33300480,
    "pool_live_buffers": 4,
    "pool_refused": 0,
-   "pool_reserve_bytes": 50397184,
+   "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
    "pool_used_bytes": 253952,
    "pool_wait_bytes": 0,
@@ -406,12 +406,12 @@
    "last_no_buffer_run_bytes": 0,
    "loop": 1,
    "no_buffer_closes": 0,
-   "pool_bytes": 83951616,
+   "pool_bytes": 94437376,
    "pool_largest_free_bytes": 33300480,
    "pool_live_buffers": 4,
    "pool_recovery_bytes": 11038720,
    "pool_refused": 0,
-   "pool_reserve_bytes": 50397184,
+   "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
    "pool_used_bytes": 253952,
    "pool_wait_bytes": 0,
@@ -423,12 +423,12 @@
    "last_no_buffer_run_bytes": 0,
    "loop": 2,
    "no_buffer_closes": 0,
-   "pool_bytes": 83951616,
+   "pool_bytes": 94437376,
    "pool_largest_free_bytes": 33300480,
    "pool_live_buffers": 4,
    "pool_recovery_bytes": 11038720,
    "pool_refused": 0,
-   "pool_reserve_bytes": 50397184,
+   "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
    "pool_used_bytes": 253952,
    "pool_wait_bytes": 0,
@@ -449,6 +449,7 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
    "pg": 0,
    "pool": 1,
@@ -471,28 +472,7 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
-   "peering_persist": false,
-   "pg": 1,
-   "pool": 1,
-   "primary_writes": 0,
-   "read_lease_left_us": 0,
-   "role": "member",
-   "short": 0,
-   "state": "",
-   "unfound": 0
-  },
-  {
-   "activated": 3,
-   "active": false,
-   "decided": 3,
-   "disk": 2,
-   "down_replied": 0,
-   "full_gone": 0,
-   "in_flight_writes": 0,
-   "interval": 3,
-   "lacking": 0,
-   "oldest_write_age_us": 0,
-   "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
    "pg": 2,
    "pool": 1,
@@ -504,6 +484,29 @@
    "unfound": 0
   },
   {
+   "activated": 3,
+   "active": false,
+   "decided": 3,
+   "disk": 2,
+   "down_replied": 0,
+   "full_gone": 0,
+   "in_flight_writes": 0,
+   "interval": 3,
+   "lacking": 0,
+   "oldest_write_age_us": 0,
+   "peering_asked": 0,
+   "peering_given_up": false,
+   "peering_persist": false,
+   "pg": 3,
+   "pool": 1,
+   "primary_writes": 0,
+   "read_lease_left_us": 0,
+   "role": "member",
+   "short": 0,
+   "state": "",
+   "unfound": 0
+  },
+  {
    "activated": 2,
    "active": false,
    "decided": 2,
@@ -515,6 +518,7 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
    "pg": 4,
    "pool": 1,
@@ -537,8 +541,9 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
-   "pg": 5,
+   "pg": 6,
    "pool": 1,
    "primary_writes": 0,
    "read_lease_left_us": 0,
@@ -559,8 +564,9 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
-   "pg": 6,
+   "pg": 7,
    "pool": 1,
    "primary_writes": 0,
    "read_lease_left_us": 0,
@@ -581,6 +587,7 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
    "pg": 0,
    "pool": 1,
@@ -603,11 +610,12 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
    "pg": 1,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2258630,
+   "read_lease_left_us": 2537336,
    "role": "primary",
    "short": 0,
    "state": "active",
@@ -625,11 +633,12 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
    "pg": 3,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2258630,
+   "read_lease_left_us": 2537336,
    "role": "primary",
    "short": 0,
    "state": "active",
@@ -647,6 +656,7 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
    "pg": 4,
    "pool": 1,
@@ -669,11 +679,12 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
    "pg": 5,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2258630,
+   "read_lease_left_us": 2537336,
    "role": "primary",
    "short": 0,
    "state": "active",
@@ -691,11 +702,12 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
    "pg": 7,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2258630,
+   "read_lease_left_us": 2537336,
    "role": "primary",
    "short": 0,
    "state": "active",
@@ -705,7 +717,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 39789415,
+  "boottime_us": 39524633,
   "flags": null,
   "hosts": [
    {
@@ -735,7 +747,7 @@
    }
   ],
   "id": 5,
-  "monotonic_raw_us": 39856736,
+  "monotonic_raw_us": 38851877,
   "release": 1,
   "roles": [
    "storage"
@@ -761,7 +773,7 @@
    "leader": 1,
    "leader_changes": [
     {
-     "age_us": 23428431,
+     "age_us": 23164699,
      "leader": 1,
      "term": 1
     }
@@ -821,7 +833,7 @@
         "mark": "down"
        },
        {
-        "disk": 2,
+        "disk": 1,
         "leaving": false,
         "mark": "up"
        }
@@ -865,7 +877,7 @@
         "mark": "down"
        },
        {
-        "disk": 1,
+        "disk": 2,
         "leaving": false,
         "mark": "up"
        }
@@ -909,7 +921,7 @@
         "mark": "down"
        },
        {
-        "disk": 2,
+        "disk": 1,
         "leaving": false,
         "mark": "up"
        }
@@ -953,7 +965,7 @@
         "mark": "down"
        },
        {
-        "disk": 1,
+        "disk": 2,
         "leaving": false,
         "mark": "up"
        }

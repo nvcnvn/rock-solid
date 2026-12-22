@@ -176,7 +176,7 @@ func printLoss(stdout io.Writer, a *meta.Admin, unfound uint32) {
 		_, _ = fmt.Fprintf(stdout, "the %d chunks its primary reports unfound go back to the newest version a member left holds whole, or are dropped where none does\n", unfound)
 		return
 	}
-	_, _ = fmt.Fprintln(stdout, "its primary reports no chunk unfound, so if the interval never activated every chunk is kept as the members left hold it, and a write only the lost disks held is gone")
+	_, _ = fmt.Fprintln(stdout, "its primary reports no chunk unfound, so if the interval never activated every chunk goes on from what the disks left hold: one may read as it was before its last writes, and a write only the lost disks held is gone. A chunk a disk left holds but cannot prove, as it found a record of its log lost, reads as an error until a second give-up takes that copy as it is")
 }
 
 // printDone prints what command a, answered an, did; for a give-up, an.Unfound is the chunks its PG's primary reported
@@ -208,7 +208,10 @@ func printDone(stdout io.Writer, a *meta.Admin, an *meta.AdminAnswer) {
 		case g.All && g.Drop:
 			_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d given up, every chunk reverted\n", a.Pool, a.PG, g.Interval)
 		case g.All:
-			_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d given up, every chunk kept as its members hold it\n", a.Pool, a.PG, g.Interval)
+			_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d given up, every chunk kept as the disks left hold it\n", a.Pool, a.PG, g.Interval)
+			if len(g.Hear) > 0 {
+				_, _ = fmt.Fprintf(stdout, "it now waits to hear from every disk left, %s, as each may hold the only copy of a write: bring back one that is off, or if it is lost for good run rock-solid disk lost with its number, then this command again; explain pg %d.%d names the disks still silent\n", diskList(g.Hear), a.Pool, a.PG)
+			}
 		default:
 			_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d given up, %d chunks reverted\n", a.Pool, a.PG, g.Interval, len(g.Chunks))
 		}
@@ -222,6 +225,14 @@ func printDone(stdout io.Writer, a *meta.Admin, an *meta.AdminAnswer) {
 			_, _ = fmt.Fprintf(stdout, "%d more chunks stay unfound: give up again\n", int(an.Unfound)-n)
 		}
 	}
+}
+
+func diskList(ds []uint32) string {
+	var names []string
+	for _, d := range ds {
+		names = append(names, fmt.Sprintf("disk %d", d))
+	}
+	return strings.Join(names, ", ")
 }
 
 // parseAdmin parses `disk lost|remove|drain|undrain <disk>`, `disk failed`, `pool <pool> [settings]`, `pg give-up <pool> <pg>`,

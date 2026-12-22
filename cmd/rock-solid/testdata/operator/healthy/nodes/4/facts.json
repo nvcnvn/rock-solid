@@ -18,7 +18,7 @@
     "rate_blocks_per_s": 0,
     "share_percent": 100,
     "tokens_blocks": 3315,
-    "window_age_us": 8020814,
+    "window_age_us": 6807254,
     "window_freed_blocks": 0,
     "window_spent_blocks": 0
    },
@@ -54,7 +54,7 @@
    "index_over_limit_age_us": 0,
    "index_run_limit": 3,
    "index_runs": 0,
-   "log": "2733720587530486956",
+   "log": "189699738095067",
    "log_fill": {
     "floor_index": "the chunk index",
     "floor_index_lsn": 0,
@@ -69,7 +69,7 @@
    },
    "log_space": {
     "decision_room": true,
-    "durable_lsn": 17,
+    "durable_lsn": 16,
     "free_segments": 4091,
     "full": false,
     "lent_segments": 0,
@@ -84,7 +84,7 @@
    },
    "log_writes": {
     "data_blocks": 12,
-    "disk_blocks": 34
+    "disk_blocks": 33
    },
    "loop": 1,
    "member_ack_p99": null,
@@ -157,43 +157,43 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3726702,
+   "given_left_us": 3729822,
    "given_support": 1,
-   "held_left_us": 2193204,
+   "held_left_us": 2156593,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 39945,
+   "margin_ppm": 38130,
    "peer_loop": 1,
    "peer_node": 5,
-   "rate_bound_ppm": 1034945,
+   "rate_bound_ppm": 1033130,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3726701,
+   "given_left_us": 3730786,
    "given_support": 1,
-   "held_left_us": 2193204,
+   "held_left_us": 2156593,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 39945,
+   "margin_ppm": 38130,
    "peer_loop": 2,
    "peer_node": 5,
-   "rate_bound_ppm": 1034945,
+   "rate_bound_ppm": 1033130,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 2898154,
+   "given_left_us": 3860889,
    "given_support": 1,
-   "held_left_us": 2229589,
+   "held_left_us": 2187425,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 30849,
+   "margin_ppm": 30422,
    "peer_loop": 1,
    "peer_node": 6,
-   "rate_bound_ppm": 1025849,
+   "rate_bound_ppm": 1025422,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
@@ -205,11 +205,11 @@
    "last_no_buffer_run_bytes": 0,
    "loop": 0,
    "no_buffer_closes": 0,
-   "pool_bytes": 83951616,
-   "pool_largest_free_bytes": 33427456,
+   "pool_bytes": 161546240,
+   "pool_largest_free_bytes": 100536320,
    "pool_live_buffers": 2,
    "pool_refused": 0,
-   "pool_reserve_bytes": 50397184,
+   "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
    "pool_used_bytes": 126976,
    "pool_wait_bytes": 0,
@@ -221,12 +221,12 @@
    "last_no_buffer_run_bytes": 0,
    "loop": 1,
    "no_buffer_closes": 0,
-   "pool_bytes": 83951616,
-   "pool_largest_free_bytes": 33427456,
+   "pool_bytes": 161546240,
+   "pool_largest_free_bytes": 100536320,
    "pool_live_buffers": 2,
    "pool_recovery_bytes": 11038720,
    "pool_refused": 0,
-   "pool_reserve_bytes": 50397184,
+   "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
    "pool_used_bytes": 126976,
    "pool_wait_bytes": 0,
@@ -247,14 +247,38 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
    "pg": 0,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2193204,
+   "read_lease_left_us": 2156593,
    "role": "primary",
    "short": 0,
    "state": "recovered",
+   "unfound": 0
+  },
+  {
+   "activated": 2,
+   "active": false,
+   "decided": 2,
+   "disk": 1,
+   "down_replied": 0,
+   "full_gone": 0,
+   "in_flight_writes": 0,
+   "interval": 2,
+   "lacking": 0,
+   "oldest_write_age_us": 0,
+   "peering_asked": 0,
+   "peering_given_up": false,
+   "peering_persist": false,
+   "pg": 1,
+   "pool": 1,
+   "primary_writes": 0,
+   "read_lease_left_us": 0,
+   "role": "member",
+   "short": 0,
+   "state": "",
    "unfound": 0
   },
   {
@@ -269,36 +293,15 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
    "pg": 2,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2193204,
+   "read_lease_left_us": 2156593,
    "role": "primary",
    "short": 0,
    "state": "recovered",
-   "unfound": 0
-  },
-  {
-   "activated": 2,
-   "active": false,
-   "decided": 2,
-   "disk": 1,
-   "down_replied": 0,
-   "full_gone": 0,
-   "in_flight_writes": 0,
-   "interval": 2,
-   "lacking": 0,
-   "oldest_write_age_us": 0,
-   "peering_asked": 0,
-   "peering_persist": false,
-   "pg": 3,
-   "pool": 1,
-   "primary_writes": 0,
-   "read_lease_left_us": 0,
-   "role": "member",
-   "short": 0,
-   "state": "",
    "unfound": 0
   },
   {
@@ -313,33 +316,12 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
    "pg": 4,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2193204,
-   "role": "primary",
-   "short": 0,
-   "state": "recovered",
-   "unfound": 0
-  },
-  {
-   "activated": 2,
-   "active": true,
-   "decided": 2,
-   "disk": 1,
-   "down_replied": 0,
-   "full_gone": 0,
-   "in_flight_writes": 0,
-   "interval": 2,
-   "lacking": 0,
-   "oldest_write_age_us": 0,
-   "peering_asked": 0,
-   "peering_persist": false,
-   "pg": 6,
-   "pool": 1,
-   "primary_writes": 0,
-   "read_lease_left_us": 2193204,
+   "read_lease_left_us": 2156593,
    "role": "primary",
    "short": 0,
    "state": "recovered",
@@ -357,21 +339,45 @@
    "lacking": 0,
    "oldest_write_age_us": 0,
    "peering_asked": 0,
+   "peering_given_up": false,
    "peering_persist": false,
-   "pg": 7,
+   "pg": 5,
    "pool": 1,
    "primary_writes": 0,
    "read_lease_left_us": 0,
    "role": "member",
    "short": 0,
    "state": "",
+   "unfound": 0
+  },
+  {
+   "activated": 2,
+   "active": true,
+   "decided": 2,
+   "disk": 1,
+   "down_replied": 0,
+   "full_gone": 0,
+   "in_flight_writes": 0,
+   "interval": 2,
+   "lacking": 0,
+   "oldest_write_age_us": 0,
+   "peering_asked": 0,
+   "peering_given_up": false,
+   "peering_persist": false,
+   "pg": 6,
+   "pool": 1,
+   "primary_writes": 0,
+   "read_lease_left_us": 2156593,
+   "role": "primary",
+   "short": 0,
+   "state": "recovered",
    "unfound": 0
   }
  ],
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 23747215,
+  "boottime_us": 22791086,
   "flags": null,
   "hosts": [
    {
@@ -401,7 +407,7 @@
    }
   ],
   "id": 4,
-  "monotonic_raw_us": 23747441,
+  "monotonic_raw_us": 22791312,
   "release": 1,
   "roles": [
    "storage",
@@ -440,7 +446,7 @@
    "leader": 1,
    "leader_changes": [
     {
-     "age_us": 7763116,
+     "age_us": 6806274,
      "leader": 1,
      "term": 1
     }
@@ -456,7 +462,7 @@
     "running": true,
     "stalled_us": 0
    },
-   "slowest_round_us": 1000,
+   "slowest_round_us": 1713,
    "term": 1,
    "voters": [
     1,
@@ -470,8 +476,8 @@
   "grants": null,
   "id": 1,
   "incarnation": 1,
-  "lease_left_us": 8334911,
-  "renewal_age_us": 564990
+  "lease_left_us": 8291020,
+  "renewal_age_us": 608880
  },
  "table": {
   "epoch": 4,
@@ -516,7 +522,7 @@
         "mark": "up"
        },
        {
-        "disk": 2,
+        "disk": 1,
         "leaving": false,
         "mark": "up"
        }
@@ -560,7 +566,7 @@
         "mark": "up"
        },
        {
-        "disk": 1,
+        "disk": 2,
         "leaving": false,
         "mark": "up"
        }
@@ -604,7 +610,7 @@
         "mark": "up"
        },
        {
-        "disk": 2,
+        "disk": 1,
         "leaving": false,
         "mark": "up"
        }
@@ -648,7 +654,7 @@
         "mark": "up"
        },
        {
-        "disk": 1,
+        "disk": 2,
         "leaving": false,
         "mark": "up"
        }

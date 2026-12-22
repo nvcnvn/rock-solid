@@ -422,10 +422,11 @@ type Member struct {
 	ReadLease core.Tick `json:"read_lease_left_us"`
 	// PeerWaits are the disks a primary's peering asked and has not heard from: for its request,
 	// or once it decided, with PeerPersist, for their persisted missing lists; PeerAsked is how
-	// many times it asked them in that step.
+	// many times it asked them in that step, and PeerGivenUp whether an operator's give-up has it wait for every disk left.
 	PeerWaits   []uint32 `json:"peering_waits,omitempty"`
 	PeerAsked   uint32   `json:"peering_asked"`
 	PeerPersist bool     `json:"peering_persist"`
+	PeerGivenUp bool     `json:"peering_given_up"`
 	// DownReplied is the places of an active primary's down members whose peering reply its decision
 	// counted, and FullGone those that refused a recovery read at its table and interval: formatted again.
 	DownReplied uint8 `json:"down_replied"`

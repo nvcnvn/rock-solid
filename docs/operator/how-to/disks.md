@@ -118,8 +118,8 @@ under a new ID.
 ## Give up chunks no disk holds
 
 **When:** `status` names a PG with unfound chunks (UNAVAILABLE, or DEGRADED while the PG peers again) or a PG
-`Blocked`, and every disk that could hold them is lost for good. This loses data: each chunk goes back to the newest version a disk left holds
-whole, so the writes after it are gone, and a chunk no disk holds is emptied. Restore the files they
+`Blocked`, and every disk that could hold them is lost for good. This can lose data: each chunk goes back to the newest version a disk left holds
+whole, so the writes after it are gone, and a chunk no disk holds reads as zeros. Restore the files they
 belong to from your own backups if those writes matter.
 
 1. `rock-solid explain pg 1.3` names the chunks and the disks that might still hold them. Bring any of
@@ -135,4 +135,14 @@ belong to from your own backups if those writes matter.
     again for those.
 
 3. **Check:** `explain pg 1.3` no longer lists unfound chunks, and `status` no longer reads UNAVAILABLE
-   for it.
+   for it. After a give-up of a `Blocked` PG, chunks may still be unfound: see below.
+
+**If a `Blocked` PG keeps peering after the give-up:** it waits until every disk not declared lost has
+answered, because any of them may hold the only copy of a write; `status` and `explain pg` name the ones still
+silent. Bring them back, or [declare one lost](#replace-a-dead-disk) if it will never return and run `pg give-up` again.
+
+**If a `Blocked` PG comes back with unfound chunks:** a disk that is left holds them but cannot prove
+they are complete, because it found a record of its log lost (`disk_lost_record`). Their reads fail
+rather than return data that may be wrong. The PG's other chunks work. Run the same `pg give-up` a
+second time to take them as they are: each of those chunks then reads as that disk holds it, which may
+mix newer blocks with older ones, so check or restore the files they belong to.

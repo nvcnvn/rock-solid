@@ -18,10 +18,10 @@ checked against the current build, so they read exactly as yours will.
 <!-- run: node-down -->
 ```console
 $ rock-solid status
-default · 2026-12-01 09:00:33 UTC · read 5 of 6 nodes
+default · 2026-12-01 09:00:32 UTC · read 5 of 6 nodes
 releases  1 on node-1, node-2, node-3, node-4, node-5; node-6 (can't reach)
 DEGRADED
-Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps. 6 PGs with fewer clean copies than they should have. Next: rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns.
+Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps. 6 PGs with fewer clean copies than they should have. Next: rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:20 UTC unless it returns.
 → next: rock-solid explain pg 1.1
 now
   ■ 6 PGs with fewer clean copies than they should have · pg_short
@@ -31,7 +31,7 @@ now
   ■ node-6 is down in the cluster map · member_down
       → bring the node back before its refill starts · rock-solid explain node node-6
 coming up
-  ■ rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns · rebuild_pending
+  ■ rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:20 UTC unless it returns · rebuild_pending
       → bring the disk back before its rebuild starts · rock-solid explain disk 4
 nodes     2 up, node-6 down (cluster map); can't reach node-6
 pgs       8: 2 with all copies, 6 short, 0 at risk, 0 unavailable, 0 unknown; 0 recovering
@@ -67,8 +67,8 @@ primary  acting: disk 3 (node-5), the first member up
 copy                   mark         data          recovery source
 disk 3 (node-5)        up, primary  clean         yes: up, holds every kept version clean
 disk 4 (node-6)        down, copy   -             no: down, silent; recovery reads only up members and those down for a full log
-disk 2 (node-5)        up, copy     clean         yes: up, holds every kept version clean
-next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns
+disk 1 (node-4)        up, copy     clean         yes: up, holds every kept version clean
+next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:20 UTC unless it returns
 raw      interval 3
 ```
 
@@ -83,14 +83,14 @@ fills it in when the disk returns.
 $ rock-solid explain disk 4
 disk 4  down, on node-6
 state    degraded: down in the cluster map
-down     since 2026-12-01 09:00:21 UTC
+down     since 2026-12-01 09:00:20 UTC
 cause    silent: no heartbeat for node_down_after, or no answer to a probe
 rejoin   at its next normal heartbeat
-heard    2026-12-01 09:00:16 UTC, 1 marks within flap_window
+heard    2026-12-01 09:00:15 UTC, 1 marks within flap_window
 writes   not reported: its node was not read, or its report does not name it
 now      6 PGs with fewer clean copies than they should have
 now      node-6 is down in the cluster map
-next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns
+next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:20 UTC unless it returns
 pgs      1.1 1.2 1.3 1.5 1.6 1.7
 if lost  every PG it holds keeps two clean copies or more
 ```
@@ -110,8 +110,8 @@ With node-6 down, stopping node-5 would leave some chunks with one copy:
 ```console
 $ rock-solid node safe-to-stop 5
 node-5: not safe to stop
-  PG 1.1: node-5 holds its last clean copy
-  PG 1.5: node-5 holds its last clean copy
+  PG 1.3: node-5 holds its last clean copy
+  PG 1.7: node-5 holds its last clean copy
   metadata group 8: stopping node-5 leaves 1 of 3 voters up, no majority
 ```
 
@@ -135,6 +135,7 @@ uses it.
   another member of each PG up; usually it clears by itself within seconds. A PG that stays stuck had
   no other member up while the disk was: `explain disk` names the PGs and `explain pg` what its
   peering waits on. Bring one of them back; if none will return, [give the chunks up](disks.md#give-up-chunks-no-disk-holds).
+  Chunks that disk cannot prove then stay unfound until a second give-up.
 - **A disk rebuilding its index** (`disk_rebuilding`): the disk's store found its chunk index damaged
   and rebuilds it from its log. It serves nothing meanwhile, so its PGs run a copy short, and its lost
   PGs aren't known until it finishes. It clears by itself in about the time a restart of the node
