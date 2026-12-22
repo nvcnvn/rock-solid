@@ -34,8 +34,14 @@ go build -o "$work/rock-solid" ./cmd/rock-solid
 echo "== kernel tests"
 (cd "$work" && sudo env CI="${CI:-}" RS_FUSE_DIR="$work" "$work/fuse.test" -test.count=1 -test.v) | tee "$work/fuse.out"
 ! grep -- '--- SKIP' "$work/fuse.out" || { echo "fuse-review: internal/frontend/fuse skipped a test as root" >&2; exit 1; }
-(cd "$work" && sudo env CI="${CI:-}" RS_FUSE_DIR="$work" RS_URING_DIR="$work" "$work/cmd.test" -test.run '^(TestAMount(CreatesWritesReadsAndUnlinksThroughTheKernel|NobodyServesLeavesNothingMounted|OnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill|WhoseStateWriteFailsIsReleasedBeforeItsReplies)|TestMkdirEndsBesideAClientFromBeforeARestore|TestAHolderThatExitsMailsHolderLost|TestARestore(dClusterServesEveryFileWrittenBeforeItsExport|AfterMoreWritesListsTheNewerChunksNoRestoredInodeNames|GivesNoFileOrVolumeAnIDUsedBefore|UnderAPausedClientAndVolumeCreatesHandsOutNoExportedID))$' -test.count=1 -test.v -test.timeout 20m) | tee "$work/cmd.out"
-[ "$(grep -c '^--- PASS: ' "$work/cmd.out")" = 10 ] || { echo "fuse-review: cmd/rock-solid's ten root tests did not all run and pass" >&2; exit 1; }
+tests=$(echo TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel TestAMountNobodyServesLeavesNothingMounted \
+	TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies \
+	TestMkdirEndsBesideAClientFromBeforeARestore TestAHolderThatExitsMailsHolderLost \
+	TestARestoredClusterServesEveryFileWrittenBeforeItsExport TestARestoreAfterMoreWritesListsTheNewerChunksNoRestoredInodeNames \
+	TestARestoreGivesNoFileOrVolumeAnIDUsedBefore TestARestoreUnderAPausedClientAndVolumeCreatesHandsOutNoExportedID \
+	TestARestoreEndsTheDeletionOfAVolumeAndNamesIt)
+(cd "$work" && sudo env CI="${CI:-}" RS_FUSE_DIR="$work" RS_URING_DIR="$work" "$work/cmd.test" -test.run "^(${tests// /|})\$" -test.count=1 -test.v -test.timeout 20m) | tee "$work/cmd.out"
+[ "$(grep -c '^--- PASS: ' "$work/cmd.out")" = "$(wc -w <<<"$tests" | tr -d ' ')" ] || { echo "fuse-review: cmd/rock-solid's root tests did not all run and pass" >&2; exit 1; }
 [ "${1:-}" != kernel ] || exit 0
 
 echo "== ctl and node from the shell"

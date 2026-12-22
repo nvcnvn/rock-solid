@@ -32,7 +32,7 @@ func TestUpgradeLeavesAMountDaemonToItsMounterPod(t *testing.T) {
 }
 
 // Review upgradewalk, blocker 2: a test that skips unless run as root runs only in
-// scripts/fuse-review.sh, which names each in its -test.run and counts their passes; one left out
+// scripts/fuse-review.sh, which lists each and counts their passes; one left out
 // runs nowhere, so its item is ticked on a test no runner ever ran.
 func TestFuseReviewRunsEveryRootTest(t *testing.T) {
 	script, err := os.ReadFile("../../scripts/fuse-review.sh")
@@ -52,13 +52,13 @@ func TestFuseReviewRunsEveryRootTest(t *testing.T) {
 			}
 		}
 	}
-	line := regexp.MustCompile(`"\$work/cmd\.test" -test\.run '([^']+)'`).FindSubmatch(script)
-	if line == nil {
-		t.Fatal("no cmd.test run in scripts/fuse-review.sh")
+	list := regexp.MustCompile(`(?s)\ntests=\$\(echo ([^)]+)\)\n`).FindSubmatch(script)
+	if list == nil {
+		t.Fatal("no list of root tests in scripts/fuse-review.sh")
 	}
-	run := regexp.MustCompile(string(line[1]))
+	run := strings.Fields(string(list[1]))
 	for _, name := range root {
-		if !run.MatchString(name) {
+		if !slices.Contains(run, name) {
 			t.Errorf("%s skips unless root and scripts/fuse-review.sh does not run it", name)
 		}
 	}

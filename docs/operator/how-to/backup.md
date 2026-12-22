@@ -25,57 +25,86 @@ metadata that names it.
 
 ## Restore
 
-**When:** the metadata is damaged (an export fails its checks, `status` reads SAFETY CHECK FAILED on a
-metadata rule) or a metadata group lost the majority of its voters' disks.
+**When:** somebody deleted a volume or files that you want back, the metadata is damaged (an export fails its
+checks, `status` reads SAFETY CHECK FAILED on a metadata rule), or a metadata group lost the majority of its
+voters' disks.
 
-A restore loses every metadata change since the export: a file created after it is gone, and a file
-deleted after it may have lost its bytes. The control plane itself is not restored, and must be running.
+It takes the metadata of the whole cluster back to the export ([what that loses](#what-a-restore-loses)). You decide
+at step 4: until then nothing is changed, and starting everything again undoes steps 1 and 2.
 
-**Before you start:**
+**If something was deleted, do step 1 now and read on afterwards:** the disks free its data from the moment it is
+deleted, until the last storage node stops.
 
-- **A volume deleted after the export is not saved by a restore.** It comes back in the metadata, but the disks
-  go on freeing its chunks, so its files lose their bytes, and its writes are refused until every disk has
-  freed them ([#392](https://github.com/nvcnvn/rock-solid/issues/392)).
-- **Every node and control-plane voter must run the version of the `rock-solid` you restore with, or a newer
-  one.** Finish an upgrade first: a storage node of an older version serves clients from the metadata while it
-  is still empty. The command stops when it meets one.
-
-Restored files keep their inode numbers, so NFS handles and backup tools that track files by inode still
-know them. New files and volumes get numbers never used before: the next volume's ID jumps by millions. A cluster
-can be restored 63 times; the command refuses the 64th before it changes anything.
-
-1. Stop every workload that mounts a volume (`kubectl scale ... --replicas=0`, then wait until
-   `kubectl get volumeattachment` lists none of the driver's), then every mounter and every storage
-   node. On Kubernetes, delete their DaemonSets; `helm upgrade` makes them again in step 4:
+1. Stop every storage node. On Kubernetes, delete their DaemonSets; `helm upgrade` makes them again in step 5:
 
     ```sh
-    kubectl -n rock-solid delete ds rs-mounter
     kubectl -n rock-solid delete ds -l app.kubernetes.io/name=rock-solid-storage
     ```
 
-2. Pick the newest `.rsx` file in the export directory with a `.verified` beside it. On each host, list
-   the chunks on its stopped disks that the export names no file for, to look at before anything frees
-   them:
+    Power off a node you cannot reach: left running, it goes on freeing data whose every copy is on such nodes.
 
-    ```console
-    $ rock-solid meta restore -from /var/backups/rock-solid/20261205T031700Z.rsx -disks /dev/disk/by-id/nvme-EXAMPLE
+2. Stop every workload that mounts a volume, then every mounter:
+
+    ```sh
+    kubectl scale ... --replicas=0
+    kubectl -n rock-solid delete ds rs-mounter
     ```
 
-3. On one host, with the control plane up:
+    Do not wait for the pods: with the storage stopped, one with unwritten data may stay `Terminating` until step 5.
+    Off Kubernetes, stop the applications and every client daemon.
+
+3. Pick the newest `.rsx` file with a `.verified` beside it in the export directory, or, for something deleted, the
+   newest one written before that.
+
+4. On one host, with the control plane up:
 
     ```console
     $ rock-solid meta restore -from /var/backups/rock-solid/20261205T031700Z.rsx -ctl $CTL -peers $PEERS
     ```
 
-    It says what the restore loses, from the time the export was written, and asks you to confirm (`-yes`
-    skips it). It waits up to 30 seconds for the last clients to be counted as gone, then replaces every
-    metadata group with an empty one, waits (up to `-timeout`, 10 minutes) for you to start the storage
-    nodes again, and loads the groups from the export (up to `-timeout` again). Until it prints
-    `the restore is done`, the metadata answers no client: mounts and volume creates wait.
+    It says what the restore loses, names each volume it brings back whose data the disks were freeing, and asks you
+    to confirm (`-yes` skips it). **Keep its output:** step 6 needs those names. It may then say that it waits, up to
+    30 seconds, for the last clients and nodes to be counted as gone.
 
-4. Start the storage nodes and the mounters (on Kubernetes, `helm upgrade` the release with the same file
-   and chart version), and the workloads once the command of step 3 has printed `the restore is done`.
-5. **Check:** `status` reads as before the failure, and `explain group` lists each metadata group led.
+5. Once it says `start the storage nodes`, start them and the mounters (on Kubernetes, `helm upgrade` the release with
+   the same file and chart version), within `-timeout` (10 minutes). Until it prints `the restore is done`, mounts and
+   volume creates wait. Then wait until `kubectl get volumeattachment` lists none of the driver's, and start the
+   workloads. A pod that still stays `Terminating` holds a [hung
+   mount](troubleshoot.md#io-hangs-on-a-mount-after-its-mounter-restarted).
 
-**If the command stops before it is done**, `status` reads UNAVAILABLE and says `restore unfinished`. Nothing
-is lost: stop the storage nodes and mounters again and run step 3 again, from the same export. It starts over.
+6. **Check:** `status` reads as before the failure, and `explain group` lists each metadata group led. Then compare
+   with another copy, or by the application's own checks, the files of every volume deleted since the export,
+   whether the command named it or not (it cannot name one already freed whole), and every file deleted since. Where data
+   was freed, a file reads zeros, with no error, and nothing lists those files yet
+   ([#400](https://github.com/nvcnvn/rock-solid/issues/400)).
+
+**If the command stops before it is done**, `status` reads UNAVAILABLE and says `restore unfinished`. Nothing more
+is lost: stop the storage nodes and mounters again and run step 4 again, from the same export. It starts over. The
+second run cannot name the volumes again, so the names the first one printed still count.
+
+### What a restore loses
+
+- **Every metadata change since the export:** a file created after it is gone, and so is what applications had not
+  yet synced when the storage stopped.
+- **What the disks freed** of a deleted file or volume before the last storage node stopped. At most 16 more chunks a
+  disk for each volume, whose freeing was already on its way, may go after that.
+
+Restored files keep their inode numbers, so NFS handles and backup tools that track files by inode still
+know them. New files and volumes get numbers never used before: the next volume's ID jumps by millions.
+
+### Limits
+
+- **Every node and control-plane voter must run the version of the `rock-solid` you restore with, or a newer
+  one.** Finish an upgrade first: a storage node of an older version serves clients from the metadata while it
+  is still empty. The command stops when it meets one.
+- The control plane itself is not restored, and must be running.
+- A cluster can be restored 63 times; the command refuses the 64th before it changes anything.
+
+### List the chunks the export does not name
+
+Between steps 3 and 4, on each host, this lists the chunks on its stopped disks that belong to no file of the export,
+such as those of files created since. It changes nothing:
+
+```console
+$ rock-solid meta restore -from /var/backups/rock-solid/20261205T031700Z.rsx -disks /dev/disk/by-id/nvme-EXAMPLE
+```

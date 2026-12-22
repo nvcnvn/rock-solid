@@ -323,6 +323,10 @@ type sessionPlants struct {
 	answerOnCommit                                                               bool
 	// lostNoReset is voldel's: a disk declared lost starts no new round of a volume's sweeps.
 	lostNoReset bool
+	// restoreKeepsListing and oldNames are voldel's neg-restore-keeps-listing and neg-restore-named-again:
+	// a metadata restore leaves the volumes listed as being deleted, or a node that holds a replica of a
+	// group a restore dropped lists the volumes it names.
+	restoreKeepsListing, oldNames bool
 	// noHeadCheck is not the model's: a session Txn without its check of the table's head.
 	noHeadCheck bool
 	// lateGrace is not the model's: a new leader's failover grace runs 5 s late.

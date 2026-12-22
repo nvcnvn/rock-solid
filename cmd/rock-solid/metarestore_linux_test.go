@@ -343,7 +343,9 @@ func TestARestoreGivesNoFileOrVolumeAnIDUsedBefore(t *testing.T) {
 	}
 	life(0)
 	for n := 1; n <= 2; n++ {
-		r.restore(path)
+		if said := r.restore(path); strings.Contains(said, namedBefore) != (n > 1) {
+			t.Errorf("restore %d of the cluster said:\n%s", n, said)
+		}
 		r.mountClient()
 		r.expect(kept)
 		if got, err := os.ReadFile(filepath.Join(r.mnt, "gone")); err == nil && slices.ContainsFunc(got, func(b byte) bool { return b != 0 && b != 7 }) {

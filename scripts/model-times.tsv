@@ -424,6 +424,8 @@ sessions/ci-restart.cfg	100
 sessions/neg-answer-on-commit.cfg	8
 sessions/neg-late-unlock.cfg	2
 sessions/neg-window-per-run.cfg	2
+voldel/ci-restore.cfg	181
+voldel/ci-restore-faults.cfg	401
 voters/ci-ask-rounds-5.cfg	171
 voters/ci-die-live.cfg	21
 voters/ci-drop-learner.cfg	188

@@ -47,6 +47,13 @@ func (t *SessionTable) deleting(pool core.PoolID, v core.VolumeID) *DeletingVolu
 	return nil
 }
 
+// sweepEnded reports whether rq is a sweeper's punch of volume v of pool that the store's table does
+// not list as being deleted: a metadata restore brought the volume back, and the sweeper's disk has
+// yet to hear of it.
+func (s *Store) sweepEnded(rq *Request, pool core.PoolID, v core.VolumeID) bool {
+	return sweeps(rq.Session) && !s.fence.Deletes(pool, v) && !s.plant.sweepsUnlisted
+}
+
 func cmpDeleting(a, b DeletingVolume) int {
 	if a.Pool != b.Pool {
 		return cmp.Compare(a.Pool, b.Pool)
@@ -84,6 +91,9 @@ const purgerSessions = 1 << 63
 // shard's Raft term as their incarnation, so a primary that has seen a newer term refuses an older
 // one's with ErrFenced when it orders them, as it does an older incarnation's.
 func PurgerSession(group uint64) uint64 { return purgerSessions | group }
+
+// sweeps reports whether session is a disk's sweepers'.
+func sweeps(session uint64) bool { return session>>62 == 3 }
 
 // SweeperSession is the session of the sweepers of disk: a purger session the session table never
 // fences, apart from every shard group's while group IDs stay below 2^62.

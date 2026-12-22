@@ -57,7 +57,7 @@ sequenceDiagram
     SL->>SL: DropVolume, checked on the deleting record
 ```
 
-The record, still naming the pool, stays until the drop. A volume leaves the session table once it is swept, the table's oldest live session started after it was listed, and no node's latest heartbeat names its record deleting. A block volume (phase 8) is deleted by the same sweep: the sweep is keyed on the volume ID, so it finds a block volume's chunks `(volume_id, 0, k)` too, and it already fences the volume's writers and waits for down and lost disks. Purging the chunks `0 .. size ÷ CHUNK_SIZE` instead was rejected: a purge entry lives in a filesystem volume's slot, which a block volume has none of, and a purge has no writer fence. A volume that still has snapshots or clones keeps the chunks they need (see [Deletion](block-and-snapshots.md#snapshots-and-clones)).
+The record, still naming the pool, stays until the drop. A volume leaves the session table once it is swept, the table's oldest live session started after it was listed, and no node's latest heartbeat names its record deleting; a metadata restore [ends its deletion](safe-operations.md#a-restore-ends-every-volume-deletion) at once. A block volume (phase 8) is deleted by the same sweep: the sweep is keyed on the volume ID, so it finds a block volume's chunks `(volume_id, 0, k)` too, and it already fences the volume's writers and waits for down and lost disks. Purging the chunks `0 .. size ÷ CHUNK_SIZE` instead was rejected: a purge entry lives in a filesystem volume's slot, which a block volume has none of, and a purge has no writer fence. A volume that still has snapshots or clones keeps the chunks they need (see [Deletion](block-and-snapshots.md#snapshots-and-clones)).
 
 ## Promises
 

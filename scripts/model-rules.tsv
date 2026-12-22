@@ -302,6 +302,9 @@ voldel/neg-done-on-send	chunkstore.sweptOnSend	TestPlantedSweepBugLeavesAChunk
 voldel/neg-lost-no-reset	meta.lostNoReset	TestALostDiskStartsANewRound
 voldel/neg-local-delete	none	A Sweeper has no path that deletes a disk's own copy: every chunk it finds goes to Client.Punch, which the PG's primary orders as a version above the chunk's
 voldel/neg-pass-before-own-ack	chunkstore.passBeforeOwnAck	TestASweepStartsOnceTheTableAndTheDisksOwnStoreAcknowledgeTheRound
+voldel/neg-restore-keeps-listing	meta.restoreKeepsListing	TestARestoreEndsEveryVolumeDeletion
+voldel/neg-restore-named-again	meta.oldNames	TestARestoreEndsEveryVolumeDeletion
+voldel/neg-restore-old-punch	chunkstore.sweepsUnlisted	TestASweepersPunchIsOrderedOnlyWhileTheVolumeIsListed
 voldel/neg-stray-landed	chunkstore.strayLanded	TestAListedVolumesWriteIsRefusedAndItsPunchOrdered
 voldel/neg-up-disks-only	chunkstore.upMembersOnly	TestADiskMarkedDownIsNotSweptPastItsChunks
 voldel/neg-write-after-deleting	chunkstore.writeAfterDeleting	TestPlantedListingBugsLeaveAChunk

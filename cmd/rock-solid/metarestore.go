@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -38,7 +39,17 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 	if len(cfg.Ctls) == 0 {
 		return nil
 	}
-	_, _ = fmt.Fprintf(stdout, "every metadata group is replaced by the export's, written %s: a metadata change since is lost, a file created since is gone and one deleted since may have lost its bytes. A volume deleted since comes back, but the disks go on freeing its chunks, so its files lose their bytes. Every node and control-plane voter must run this version or a newer one: finish an upgrade first. Stop every storage node and unmount every client first: the restore is refused while one still reports, and a client cut off or paused now keeps names and open files the restore drops, so mount it again before it is used\n", at.Format(time.RFC3339))
+	_, _ = fmt.Fprintf(stdout, "every metadata group is replaced by the export's, written %s: a metadata change since is lost, a file created since is gone and a file or volume deleted since comes back without the bytes the disks have freed. Every node and control-plane voter must run this version or a newer one: finish an upgrade first. Stop every storage node and unmount every client first: the restore is refused while one still reports, and a client cut off or paused now keeps names and open files the restore drops, so mount it again before it is used\n", at.Format(time.RFC3339))
+	holed, again, err := deletionsEnded(cfg)
+	switch {
+	case err != nil:
+		_, _ = fmt.Fprintf(stdout, "which volumes of the export the disks are freeing now is not known (%v): the files of one may come back with holes, which read as zeros\n", err)
+	case len(holed) > 0:
+		_, _ = fmt.Fprintf(stdout, "the disks are freeing these volumes of the export now, which the restore ends: %s. What they free until every storage node is stopped is gone, so stop the nodes at once\n", strings.Join(holed, ", "))
+	}
+	if again {
+		_, _ = fmt.Fprint(stdout, namedBefore)
+	}
 	if err := confirm(stdin, stdout, cfg.Yes); err != nil {
 		return err
 	}
@@ -86,8 +97,111 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 	case err != nil:
 		return unfinished(err)
 	}
+	if len(holed) > 0 {
+		_, _ = fmt.Fprintf(stdout, "these volumes were being deleted, so a file of theirs may have holes, which read as zeros: %s. Compare their files with another copy before you use them\n", strings.Join(holed, ", "))
+	}
+	if again {
+		_, _ = fmt.Fprint(stdout, namedBefore)
+	}
 	_, _ = fmt.Fprintln(stdout, "the restore is done: mount the clients again")
 	return nil
+}
+
+// namedBefore is what a restore says of one run before it, which ended the deletions this one would
+// name.
+const namedBefore = "this cluster was restored before: if that run stopped before it was done, the volumes it named count too, as their files may have holes\n"
+
+// deletionsEnded names each volume the export holds alive that the control plane lists as being
+// deleted, whose deletion the restore ends, and reports whether a restore replaced the metadata
+// groups before.
+func deletionsEnded(cfg metaConfig) (vols []string, again bool, err error) {
+	quick := cfg.adminConfig
+	quick.Timeout = min(attemptWait, cfg.Timeout)
+	t, err := fetchSessions(quick, time.Now().Add(quick.Timeout))
+	if err != nil {
+		return nil, false, err
+	}
+	var m meta.Membership
+	if _, err := sendAdmin(quick, &meta.Admin{Op: meta.AdminMembership}, &m); err != nil {
+		return nil, false, err
+	}
+	again = (&meta.ShardMap{Groups: m.Plans}).Generation() > 0
+	if len(t.Deleting) == 0 {
+		return nil, again, nil
+	}
+	var ids []uint32
+	names := map[uint32]string{}
+	err = readExport(cfg.From, func(b *meta.ExportBlock) error {
+		for _, kv := range b.KVs {
+			var k meta.Key
+			if meta.DecodeKey(kv.Key, &k) != nil || k.Space != meta.SpaceVolume {
+				continue
+			}
+			switch {
+			case k.Tag == meta.VolumeName && len(kv.Value) == 8:
+				names[uint32(binary.BigEndian.Uint64(kv.Value))] = " (" + string(k.Name) + ")"
+			case k.Tag == meta.VolumeRecord && k.Volume != 0:
+				if v, err := meta.DecodeVolume(kv.Value); err == nil && !v.Deleting && t.Deletes(v.Pool, core.VolumeID(k.Volume)) {
+					ids = append(ids, k.Volume)
+				}
+			}
+		}
+		return nil
+	})
+	for _, id := range ids {
+		vols = append(vols, fmt.Sprintf("volume %d%s", id, names[id]))
+	}
+	return vols, again, err
+}
+
+// fetchSessions asks each control-plane voter in turn, until end, for the session table, which
+// only the leader answers with.
+func fetchSessions(cfg adminConfig, end time.Time) (chunkstore.SessionTable, error) {
+	last := errors.New("no voter tried")
+	for time.Now().Before(end) {
+		for _, v := range cfg.Ctls {
+			t, err := trySessions(cfg.Group, v, end)
+			if err == nil {
+				return t, nil
+			}
+			last = fmt.Errorf("voter %d at %v: %w", v.Node, v.Addr, err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return chunkstore.SessionTable{}, last
+}
+
+func trySessions(group uint64, v voter, end time.Time) (t chunkstore.SessionTable, err error) {
+	pool := core.NewPool([][]byte{make([]byte, tcp.MaxData+core.BlockSize)}, 0)
+	c, err := tcp.Dial(v.Addr, core.NodeID{Node: 1<<31 | rand.Uint32()>>1}, pool, time.Until(end))
+	if err != nil {
+		return t, err
+	}
+	defer func() { _ = c.Close() }()
+	var msg core.Msg
+	if err := meta.EncodeSessionFetch(pool, group, 1, &msg); err != nil {
+		return t, err
+	}
+	if err := c.Send(&msg); err != nil {
+		return t, err
+	}
+	for {
+		if err := c.Recv(end, &msg); err != nil {
+			return t, err
+		}
+		g, kind, _, ok := meta.Peek(&msg)
+		switch {
+		case !ok || g != group:
+		case kind == meta.KindSessions:
+			err := meta.DecodeSessions(pool, &msg, &t)
+			freeMsg(pool, &msg)
+			return t, err
+		case kind == meta.KindLeader:
+			freeMsg(pool, &msg)
+			return t, errors.New("it does not lead the control plane")
+		}
+		freeMsg(pool, &msg)
+	}
 }
 
 // unfinished is a restore that err stopped once the groups were replaced.

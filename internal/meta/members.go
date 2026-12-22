@@ -175,8 +175,10 @@ func (c *Control) Heartbeat(now core.Tick, nr *NodeReport, out *ControlOutput) e
 	}
 	n.sessV, n.unacked, n.swept, n.failed, n.reps = nr.Sessions, append(n.unacked[:0], nr.Unacked...), append(n.swept[:0], nr.Swept...), append(n.failed[:0], nr.Failed...), n.reps[:0]
 	n.deleting = append(n.deleting[:0], nr.Deleting...)
-	for _, d := range nr.Deleting {
-		c.list(d.Pool, d.Volume)
+	if !c.restores() && !c.holdsDropped(nr.Replicas) || c.plant.oldNames {
+		for _, d := range nr.Deleting {
+			c.list(d.Pool, d.Volume)
+		}
 	}
 	for _, r := range nr.Replicas {
 		r.Voters = slices.Clone(r.Voters)
@@ -311,6 +313,16 @@ func (c *Control) Deletes(node uint32, leased bool, dst []ReplicaRef) []ReplicaR
 		}
 	}
 	return dst
+}
+
+// holdsDropped reports whether reps holds a replica of a group a committed map dropped. Its node
+// may still lead that group, and name the deletions of volumes a restore brought back, until it
+// takes the map and has deleted the replica.
+func (c *Control) holdsDropped(reps []ReplicaReport) bool {
+	return slices.ContainsFunc(reps, func(r ReplicaReport) bool {
+		_, ok := c.group(r.Group)
+		return !ok && r.Group <= c.highestGroup()
+	})
 }
 
 func (c *Control) deletes(reps []ReplicaReport, storage bool, dst []ReplicaRef) []ReplicaRef {
