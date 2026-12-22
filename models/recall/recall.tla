@@ -14,9 +14,7 @@
 \* past its size, and drops the answer to a request sent before its attribute version
 \* moved. A node has one attribute request in flight at a time, as Tier 1's second rule
 \* fetches a second request's answer after both were read. A write is one step, so
-\* FUSE_I_SIZE_UNSTABLE's window is left out, as is a write acknowledged while a commit of the
-\* node built before it is in flight (issue #369; a commit is one step too, but for a lock
-\* release's under SplitRelease), and a local write leaves the node's
+\* FUSE_I_SIZE_UNSTABLE's window is left out, and a local write leaves the node's
 \* attributes trusted where the kernel marks them stale, which would only drop pages sooner.
 \* The step does keep what that window does to the written page: the kernel unlocks a page
 \* it copied a write-through into before the WRITE is answered, so an attribute answer
@@ -37,17 +35,19 @@
 \* the writes its holders let go of to the next holder on any node: a release commits the
 \* holder's buffered writes, and a grant drops what the node cached of the file's attributes.
 \* The session's key is the node's: other processes of the node take and let go of the lock
-\* under it with no word to the owner, also while a release's commit is in flight, which
-\* SplitRelease gives a step of its own; without it a release is one step, and no process of
-\* the node writes between its commit and the key's end. A successor's release of a key whose
-\* last writes its predecessor left uncommitted is left out.
+\* under it with no word to the owner, also while a release's commit is in flight. A commit is
+\* one step, but under SplitCommit, where the daemon sends it, it lands at the owner, and its
+\* answer comes back, each a step with the node's other processes writing between; so is a
+\* release there: it starts, waits for its commits, and the key is freed. An unlock without
+\* SplitCommit is one step. A successor's release of a key whose last writes its predecessor left
+\* uncommitted is left out.
 \* Each rule the design states is a BOOLEAN constant: the ci
 \* and deep configurations set every one TRUE, and each negative configuration turns one off.
 \*
 \* Taken as one step, though the code takes several, and why that is safe or what checks it:
-\* - A commit (Close, Fsync, Fdatasync, Unlock, a recall's flush): the Txn is sent, the node serves
-\*   on, the answer lands. Not safe by itself: a write acknowledged in between must still be
-\*   committed by its own close (issue #369).
+\* - A commit (Close, Fsync, Fdatasync, Unlock, a recall's flush) without SplitCommit: the daemon
+\*   sends it, serves on, and takes its answer. Not safe by itself, so the lock configurations set
+\*   SplitCommit, and the conformance traces always do; a recall's flush is one step in all.
 \* - Truncate: the daemon reads the size, then its Txn checks what it read. The read must be of the
 \*   committed size, not one the node held from before (issue #370).
 \* - A node's processes, handles and requests in flight: one holder, one append and one attribute
@@ -72,7 +72,7 @@ CONSTANTS
     TruncSizes,            \* and the sizes, in regions, one may set
     MaxLocks,              \* grants of the file's lock
     MaxSetTimes,           \* utimes that set the mtime back to the one before a node's writes
-    SplitRelease,          \* a release's commit is in flight while the node goes on
+    SplitCommit,           \* a commit is in flight while the node goes on
     Tier2AtStart           \* the format level brings Tier 2 from the start (else Raise)
 
 CONSTANTS
@@ -123,8 +123,10 @@ CONSTANTS
     GrantTruncFetches,      \* and its next truncate compares against the size so fetched
     SettleSparesAsked,      \* a successor's settle of the key keeps an answer in flight
     SetBackSeen,            \* a node shows its kernel a write whose mtime a utimes set back
-    ReleaseCarriesPeers     \* a release commits again what another process of the node let go
+    ReleaseCarriesPeers,    \* a release commits again what another process of the node let go
                             \* of while its commit was in flight, before the key is free
+    AnswerClearsSent        \* a commit's answer ends the node's claim on the writes it was sent
+                            \* with, and on none acknowledged since
 
 \* Not modelled beside a truncate: mapped reads, whose oracle keeps a floor for a cut region
 \* (hist.mfl) where a read() loses it, so a mapped read of the zeros a truncate left would count
@@ -145,10 +147,16 @@ NoFetch == [st |-> "none", r |-> 0, fl |-> 0, rd |-> FALSE]
 \* given as the bytes land, the offset ko the kernel's size gave it and whether its handle
 \* is cached.
 NoAppend == [st |-> "none", r |-> 0, id |-> 0, ko |-> 0, c |-> FALSE]
-\* No release in flight. One is on from its commit's send until the key is free or another
-\* process of the node holds the lock (peer): sn is the write of each region its commit
-\* carries, again whether a peer let go since that was sent.
-NoRel == [on |-> FALSE, sn |-> [r \in Regions |-> 0], peer |-> FALSE, again |-> FALSE]
+\* No release in flight. One is on from its start until the key is free or stays with another
+\* process of the node, which holds the lock while peer is TRUE. due is "owed" while a process has
+\* let go and no commit was sent since, "sent" from the commit that carries what it wrote until the
+\* answer (a commit refused or lost is owed again), then "no".
+NoRel == [on |-> FALSE, peer |-> FALSE, due |-> "no"]
+\* No commit in flight. One is on from its send until its answer, with the write of each region
+\* it was sent with, sn, the size it compares with the owner's, was, and the one it sets, to;
+\* landed says that the owner took it. One with no mt sets the size alone, as the one a write
+\* past the file's allocation sends does.
+NoCommit == [on |-> FALSE, landed |-> FALSE, mt |-> FALSE, sn |-> [r \in Regions |-> 0], was |-> 0, to |-> 0]
 \* No purge pending.
 NoCut == -1
 NoDrain == [on |-> FALSE, wait |-> {}]
@@ -207,7 +215,10 @@ VARIABLES
                         \* since: their daemons may still hold the size from before it
     hdrop,              \* (not DropBesideDrain) nodes whose recall's step 2 a drain holds
     lk,                 \* the node holding the file's lock, or "none"
-    rel,                \* (SplitRelease) the release of it in flight, or NoRel
+    rel,                \* (SplitCommit) the release of it in flight, or NoRel
+    cm,                 \* (SplitCommit) per node, its commit in flight, or NoCommit
+    mark,               \* (SplitCommit) per node, whether its daemon holds writes no commit of
+                        \* the mtime carried, which its next close, fsync or release sends
     tf                  \* history: a purge zeroed a write it had not cut (lost), a daemon
                         \* served the cut bytes of a write-shared file (win), and per region
                         \* the number of the last write before the purge that zeroed it, or -1 (pz)
@@ -218,7 +229,7 @@ tvars == <<cut, drain, dr, stale, hdrop, tf>>
 rvars == <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
            hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
            rereg, tier2, held, avars, mp, budget, hist>>
-vars == <<rvars, tvars, lk, rel>>
+vars == <<rvars, tvars, lk, rel, cm, mark>>
 
 Init ==
     /\ store = [r \in Regions |-> 0]
@@ -248,6 +259,7 @@ Init ==
     /\ cut = NoCut /\ drain = NoDrain
     /\ dr = [n \in Nodes |-> [st |-> "no", ep |-> 0, pd |-> FALSE, cl |-> 0]]
     /\ stale = {} /\ hdrop = {} /\ lk = "none" /\ rel = NoRel
+    /\ cm = [n \in Nodes |-> NoCommit] /\ mark = [n \in Nodes |-> FALSE]
     /\ tf = [lost |-> FALSE, win |-> FALSE, pz |-> [r \in Regions |-> -1]]
     /\ hist = [acked |-> {}, failed |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
@@ -567,7 +579,7 @@ Write(n, r) ==
                        /\ IF m = "WS" THEN WriterDrop(n) ELSE UNCHANGED attr
                        /\ iw' = [iw EXCEPT ![n] = TRUE]
                        /\ DoWrite(n, r, cachedHandle, IF m = "WS" THEN WSWriter(n) ELSE Flags(m))
-                    /\ UNCHANGED <<members, mode, pend, rmsg, wq>>
+                       /\ UNCHANGED <<members, mode, pend, rmsg, wq>>
     /\ UNCHANGED <<epoch, grace, amsg, hc, hd, oq, lease, paused, evicted, fenced, rereg>>
 
 \* (not SizeBeforeAck) the size of an acknowledged extension is committed.
@@ -595,7 +607,7 @@ FlushBuf(n, bump) ==
 LetGo(n, cl) ==
     [Superseded(cl, Buffered(n)) EXCEPT ![n] =
         [r \in Regions |-> IF \E w \in hist.acked : /\ w.n = n /\ w.r = r /\ w.id = Flushed(n)[r]
-                                                 /\ w.id \notin hist.failed
+                                                    /\ w.id \notin hist.failed
                            THEN Flushed(n)[r] ELSE @[r]]]
 
 \* close() of a handle; the last one flushes the buffer, commits the mtime of a file the
@@ -608,7 +620,8 @@ Close(n) ==
          IF cachedHandle THEN hc' = [hc EXCEPT ![n] = @ - 1] /\ UNCHANGED hd
                          ELSE hd' = [hd EXCEPT ![n] = @ - 1] /\ UNCHANGED hc
     /\ IF hc[n] + hd[n] = 1
-       THEN /\ FlushBuf(n, iw[n])
+       THEN /\ ~cm[n].on
+            /\ FlushBuf(n, iw[n])
             /\ LET M == members \ {n}
                    W == wrote \ {n}
                IN /\ members' = M /\ wrote' = W
@@ -623,19 +636,21 @@ Close(n) ==
 
 \* fsync(): the daemon flushes its buffer and commits the size and mtime; the file stays open.
 Fsync(n) ==
-    /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ (Buffered(n) # {} \/ DSize(n) > size)
+    /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ (Buffered(n) # {} \/ DSize(n) > size) /\ ~cm[n].on
     /\ FlushBuf(n, TRUE)
     /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = Superseded(@, Buffered(n))]
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                    ksize, fetch, dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, budget>>
 
 \* cl with what processes of n let go of, or a utimes on n commits, a floor from then on: under
-\* SplitRelease its commit is still to come, and a grant on another node, once the key is free,
-\* asks for it.
+\* SplitCommit the commit may be still to come, and a grant on another node, once the key is free,
+\* asks for it. Of a write whose commit landed, it is what storage holds, as a writer under no lock
+\* may have stored over it since.
 Owes(n, cl) ==
     [cl EXCEPT ![n] = [r \in Regions |->
-        IF \E w \in hist.acked : /\ w.n = n /\ w.r = r /\ w.id = Flushed(n)[r] /\ w.id \notin hist.failed
-        THEN Flushed(n)[r] ELSE @[r]]]
+        LET id == IF buf[n][r] \in hist.bufd[n] THEN buf[n][r] ELSE store[r]
+        IN IF \E w \in hist.acked : w.n = n /\ w.r = r /\ w.id = id /\ w.id \notin hist.failed
+           THEN id ELSE @[r]]]
 
 \* utimes() after n's writes, Tier 1 alone: the daemon flushes its buffer and commits the size with the
 \* time it is given, here the mtime from before the writes, which the other kernels may still
@@ -650,6 +665,7 @@ Owes(n, cl) ==
 \* TestALockCarriesAWriteWhoseMtimeWasSetBackAfterAFetchTheKernelNeverSaw.
 SetTimes(n) ==
     /\ ~tier2 /\ budget.s > 0 /\ Open(n) /\ Serving(n) /\ iw[n] /\ dr[n].st = "no" /\ app[n].st = "none"
+    /\ ~cm[n].on
     /\ budget' = [budget EXCEPT !.s = @ - 1]
     /\ store' = Flushed(n) /\ size' = DSize(n)
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
@@ -662,7 +678,7 @@ SetTimes(n) ==
 \* fdatasync(): the daemon flushes its buffer, first committing a new mtime if it owes one,
 \* and commits the size, with the mtime, only when the flushed writes extend it.
 Fdatasync(n) ==
-    /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ (Buffered(n) # {} \/ DSize(n) > size)
+    /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ (Buffered(n) # {} \/ DSize(n) > size) /\ ~cm[n].on
     /\ LET owed == SyncMtime /\ dflags[n].mt
        IN /\ store' = [r \in Regions |-> IF buf[n][r] # 0 THEN buf[n][r] ELSE store[r]]
           /\ size' = DSize(n)
@@ -795,10 +811,12 @@ AppendCommit(n) ==
 \* stops buffering, so that its first write registers, and keeps its cache: the file
 \* becomes ReadShared. A drain of the file on the node shares the flush: a recall that
 \* finds the drain's flush in flight waits for it, and never for the drain's answer, which
-\* holds new writes and attribute changes the kernel asks for but not step 2.
+\* holds new writes and attribute changes the kernel asks for but not step 2. As every flush, it
+\* waits for the node's commit in flight, which would land older bytes over it.
 Recalled(n, msg) ==
     /\ msg \in rmsg /\ msg.to = n /\ Serving(n)
     /\ SharedFlush => dr[n].st # "flush"
+    /\ ~cm[n].on
     /\ rmsg' = rmsg \ {msg}
     /\ LET full == ~msg.q \/ iw[n]
            flush == RecallFlush /\ dr[n].st # "flush"
@@ -1005,7 +1023,7 @@ RecallMembers(W) ==
 \* in full if one holds the file Exclusive beside others.
 EndGrace ==
     /\ grace
-    /\ GraceUntilReregistered => \A n \in Nodes : ~rereg[n] \/ fenced[n]
+    /\ GraceUntilReregistered => \A n \in Nodes : rereg[n] => fenced[n]
     /\ grace' = FALSE
     /\ held' = {}
     /\ IF tier2 /\ held \cap members # {} /\ Cardinality(members) >= 2
@@ -1065,13 +1083,14 @@ AttrExpire(n) ==
 \* flight on a live node: one would store at an offset the truncate moved, or have stored
 \* bytes it cut. A fenced appender's key is free, and the bytes it stored past the size are
 \* cut. The kernel's inode lock keeps a truncate behind an append on its own node.
-Truncate(n, s) ==
-    /\ Serving(n) /\ budget.t > 0 /\ s < size /\ dr[n].st = "no" /\ app[n].st = "none"
+\* (The trace check has entry FALSE for a file with nothing past s to purge.)
+TruncateTo(n, s, entry) ==
+    /\ ~entry => (cut = NoCut /\ \A r \in Regions : r >= s => store[r] = 0)
+    /\ Serving(n) /\ budget.t > 0 /\ s < size /\ dr[n].st = "no" /\ app[n].st = "none" /\ ~cm[n].on
     /\ TruncateWaitsAppend => akey = "none"
     /\ budget' = [budget EXCEPT !.t = @ - 1]
     /\ size' = s
-    /\ cut' = s
-    /\ drain' = NoDrain
+    /\ IF entry THEN cut' = s /\ drain' = NoDrain ELSE UNCHANGED <<cut, drain>>
     /\ stale' = (stale \ {n}) \cup {m \in Nodes \ {n} : Open(m) /\ ~fenced[m]}
     /\ dr' = [m \in Nodes |-> IF m \in stale' THEN dr[m] ELSE [dr[m] EXCEPT !.cl = 0]]
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> IF r >= s THEN 0 ELSE @[r]]]
@@ -1089,11 +1108,12 @@ Truncate(n, s) ==
     /\ UNCHANGED <<store, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
                    dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held,
                    avars, mp, hdrop, tf>>
+Truncate(n, s) == TruncateTo(n, s, TRUE)
 
 \* Before the purger runs the entry it asks the owner to drain the file, and the owner asks
 \* every member, out of its grace period; a truncate since starts the drain again.
 DrainAsk ==
-    /\ cut # NoCut /\ ~drain.on /\ ~grace /\ \A n \in Nodes : ~rereg[n] \/ fenced[n]
+    /\ cut # NoCut /\ ~drain.on /\ ~grace /\ \A n \in Nodes : rereg[n] => fenced[n]
     /\ drain' = [on |-> TRUE, wait |-> members]
     /\ UNCHANGED <<rvars, cut, dr, stale, hdrop, tf>>
 
@@ -1102,7 +1122,7 @@ DrainAsk ==
 \* An ask also comes when the owner waits for none from the node: sent again after the
 \* node's answer, or for an earlier truncate, or after the purge ran.
 DrainTake(n) ==
-    /\ Serving(n) /\ dr[n].st = "no"
+    /\ Serving(n) /\ dr[n].st = "no" /\ ~cm[n].on
     /\ \/ drain.on /\ n \in drain.wait /\ UNCHANGED budget
        \/ /\ ~(drain.on /\ n \in drain.wait) /\ Open(n) /\ budget.r > 0
           /\ budget' = [budget EXCEPT !.r = @ - 1]
@@ -1116,7 +1136,7 @@ DrainTake(n) ==
 \* their claim on it until the answer.
 DrainFlushed(n) ==
     /\ dr[n].st = "flush" /\ Serving(n)
-    /\ dr' = [dr EXCEPT ![n].st = "held", ![n].cl = DSize(n)]
+    /\ dr' = [dr EXCEPT ![n].st = "held", ![n].cl = SetMax({@} \cup {r + 1 : r \in Buffered(n)})]
     /\ store' = [r \in Regions |-> IF buf[n][r] # 0 THEN buf[n][r] ELSE store[r]]
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
     /\ hist' = [hist EXCEPT !.bufd[n] = {},
@@ -1226,73 +1246,135 @@ Grant(n) ==
                                ELSE 0]]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
-                   rereg, tier2, held, avars, mp, tvars>>
+                   rereg, tier2, held, avars, mp, tvars, cm, mark>>
 
-\* (not SplitRelease) The holder lets go: the daemon commits its buffered writes, the size, and the mtime of a
-\* file the node wrote, as a close does, before the key is free; what it let go of is a close
-\* floor.
+\* (not SplitCommit) The holder lets go: the daemon commits its buffered writes, the size, and the
+\* mtime of a file the node wrote, as a close does, before the key is free; what it let go of is a
+\* close floor.
 Unlock(n) ==
-    /\ ~SplitRelease /\ lk = n /\ Serving(n) /\ dr[n].st = "no" /\ app[n].st = "none"
+    /\ ~SplitCommit /\ lk = n /\ Serving(n) /\ dr[n].st = "no" /\ app[n].st = "none"
     /\ lk' = "none"
     /\ FlushBuf(n, iw[n])
     /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = LetGo(n, @)]
     /\ PurgeFirst
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                    ksize, fetch, dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg,
-                   tier2, held, avars, mp, budget, tvars, rel>>
+                   tier2, held, avars, mp, budget, tvars, rel, cm, mark>>
 
-\* (SplitRelease) The holder lets go: its daemon sends the commit of the writes it buffers.
-ReleaseSend(n) ==
-    /\ SplitRelease /\ lk = n /\ ~rel.on /\ Serving(n) /\ dr[n].st = "no" /\ app[n].st = "none"
-    /\ rel' = [NoRel EXCEPT !.on = TRUE, !.sn = buf[n]]
+\* (SplitCommit) The holder lets go: its daemon starts to release the key.
+ReleaseStart(n) ==
+    /\ SplitCommit /\ lk = n /\ ~rel.on /\ Serving(n) /\ app[n].st = "none"
+    /\ rel' = [on |-> TRUE, peer |-> FALSE, due |-> "owed"]
     /\ hist' = [hist EXCEPT !.closed = Owes(n, @)]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted,
-                   fenced, rereg, tier2, held, avars, mp, budget, tvars, lk>>
+                   fenced, rereg, tier2, held, avars, mp, budget, tvars, lk, cm, mark>>
 
-\* Another process of the node takes the lock while the release's commit is in flight: the
-\* key is still the node's, so nothing is asked of the owner and nothing dropped.
+\* Another process of the node takes the lock while a release is in flight: the key is still
+\* the node's, so nothing is asked of the owner and nothing dropped.
 PeerLock(n) ==
     /\ lk = n /\ rel.on /\ ~rel.peer /\ Open(n) /\ Serving(n) /\ budget.k > 0
     /\ rel' = [rel EXCEPT !.peer = TRUE]
     /\ budget' = [budget EXCEPT !.k = @ - 1]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted,
-                   fenced, rereg, tier2, held, avars, mp, hist, tvars, lk>>
+                   fenced, rereg, tier2, held, avars, mp, hist, tvars, lk, cm, mark>>
 
-\* And lets go of it before the commit landed: the closing process still counts as a holder,
-\* so this one's unlock returns with nothing sent.
+\* And lets go of it before the release ended: the closing process still counts as a holder,
+\* so this one's unlock returns with nothing sent, and the release owes its writes a commit.
 PeerUnlock(n) ==
     /\ lk = n /\ rel.peer /\ Serving(n) /\ app[n].st = "none"
-    /\ rel' = [rel EXCEPT !.peer = FALSE, !.again = TRUE]
+    /\ rel' = [rel EXCEPT !.peer = FALSE, !.due = IF ReleaseCarriesPeers THEN "owed" ELSE @]
     /\ hist' = [hist EXCEPT !.closed = Owes(n, @)]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted,
-                   fenced, rereg, tier2, held, avars, mp, budget, tvars, lk>>
+                   fenced, rereg, tier2, held, avars, mp, budget, tvars, lk, cm, mark>>
 
-\* The commit lands with the writes it was sent with, but for those a flush of the node stored
-\* since. The key stays with a process that took the lock meanwhile, and with the release
-\* while a peer let go of writes the commit left buffered, which it commits next; else it is
-\* free.
-ReleaseLand(n) ==
-    /\ lk = n /\ rel.on /\ Serving(n) /\ dr[n].st = "no"
-    /\ LET S == {r \in Regions : rel.sn[r] # 0 /\ buf[n][r] # 0}
-           left == [r \in Regions |-> IF buf[n][r] = rel.sn[r] THEN 0 ELSE buf[n][r]]
-           more == ReleaseCarriesPeers /\ rel.again /\ \E r \in Regions : left[r] # 0
-       IN /\ store' = [r \in Regions |-> IF r \in S THEN rel.sn[r] ELSE store[r]]
-          /\ buf' = [buf EXCEPT ![n] = left]
-          /\ size' = Max(size, SetMax({r + 1 : r \in S}))
-          /\ IF iw[n] \/ S # {} THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
-          /\ hist' = [hist EXCEPT !.bufd[n] = @ \ {w.id : w \in {x \in hist.acked : x.id <= rel.sn[x.r]}},
-                                  !.closed = [Superseded(@, S) EXCEPT ![n] =
-                                      [r \in Regions |-> IF r \in S THEN Max(hist.closed[n][r], rel.sn[r])
-                                                         ELSE hist.closed[n][r]]]]
-          /\ rel' = IF ~rel.peer /\ more THEN [NoRel EXCEPT !.on = TRUE, !.sn = left] ELSE NoRel
-          /\ lk' = IF rel.peer \/ more THEN n ELSE "none"
+\* The key is freed once a commit of what each process let go of is answered, or none is left to
+\* send; a commit sent after, of a writer under no lock, may still be in flight. Or it stays with
+\* the process of the node that took the lock meanwhile, and the release is over.
+MayFree(n) == rel.due = "no" \/ (rel.due = "owed" /\ ~mark[n])
+ReleaseEnd(n) ==
+    /\ lk = n /\ rel.on /\ Serving(n)
+    /\ ~rel.peer => MayFree(n)
+    /\ rel' = NoRel
+    /\ lk' = IF rel.peer THEN n ELSE "none"
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
+                   hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted,
+                   fenced, rereg, tier2, held, avars, mp, budget, hist, tvars, cm, mark>>
+
+\* (SplitCommit) A close, an fsync or a release has the daemon send a commit of the writes the
+\* node acknowledged so far and has not committed, over size w as the daemon holds it, with a
+\* new mtime if mt.
+CommitSend(n, w, mt) ==
+    /\ SplitCommit /\ ~cm[n].on /\ mark[n] /\ Serving(n) /\ dr[n].st = "no"
+    /\ cm' = [cm EXCEPT ![n] = [on |-> TRUE, landed |-> FALSE, mt |-> mt, sn |-> buf[n], was |-> w,
+                                to |-> SetMax({w, dr[n].cl} \cup {r + 1 : r \in Buffered(n)})]]
+    /\ rel' = IF lk = n /\ mt /\ rel.due = "owed" THEN [rel EXCEPT !.due = "sent"] ELSE rel
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
+                   hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted,
+                   fenced, rereg, tier2, held, avars, mp, budget, hist, tvars, lk, mark>>
+
+\* It lands: storage takes the writes it was sent with, their size and a new mtime, if the
+\* file still has the size it compares.
+CommitLand(n) ==
+    /\ cm[n].on /\ ~cm[n].landed /\ Serving(n) /\ size = cm[n].was
+    /\ cm' = [cm EXCEPT ![n].landed = TRUE]
+    /\ LET S == {r \in Regions : cm[n].sn[r] # 0}
+       IN /\ store' = [r \in Regions |-> IF r \in S THEN cm[n].sn[r] ELSE store[r]]
+          /\ size' = cm[n].to
+          /\ hist' = [hist EXCEPT !.closed = [Superseded(@, S) EXCEPT ![n] = hist.closed[n]],
+                                  !.bufd[n] = @ \ {w.id : w \in {x \in hist.acked : x.id <= cm[n].sn[x.r]}}]
+    /\ IF cm[n].mt THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
     /\ PurgeFirst
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
-                   ksize, fetch, dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg,
-                   tier2, held, avars, mp, budget, tvars>>
+                   ksize, fetch, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
+                   tier2, held, avars, mp, budget, tvars, lk, rel, mark>>
+
+\* Else the owner refuses it, and the daemon reads the size again and sends the next.
+CommitRefused(n) ==
+    /\ cm[n].on /\ ~cm[n].landed /\ Serving(n) /\ size # cm[n].was
+    /\ cm' = [cm EXCEPT ![n] = NoCommit]
+    /\ rel' = IF lk = n /\ rel.due = "sent" THEN [rel EXCEPT !.due = "owed"] ELSE rel
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
+                   hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted,
+                   fenced, rereg, tier2, held, avars, mp, budget, hist, tvars, lk, mark>>
+
+\* The daemon takes its answer: the node has nothing more to commit of the writes it was sent
+\* with. One acknowledged since waits for the next commit.
+CommitAnswer(n) ==
+    /\ cm[n].on /\ cm[n].landed /\ Serving(n)
+    /\ cm' = [cm EXCEPT ![n] = NoCommit]
+    /\ rel' = IF lk = n /\ rel.due = "sent" THEN [rel EXCEPT !.due = "no"] ELSE rel
+    /\ buf' = [buf EXCEPT ![n] = [r \in Regions |->
+                  IF ~AnswerClearsSent \/ @[r] = cm[n].sn[r] THEN 0 ELSE @[r]]]
+    /\ mark' = [mark EXCEPT ![n] = ~cm[n].mt \/ \E r \in Regions : buf'[n][r] # 0]
+    /\ dr' = [dr EXCEPT ![n].cl = IF mark'[n] THEN @ ELSE 0]
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
+                   hc, hd, pc, attr, kvars, dflags, iw, oq, wq, lease, paused, evicted,
+                   fenced, rereg, tier2, held, avars, mp, budget, hist, cut, drain,
+                   stale, hdrop, tf, lk>>
+
+\* No answer comes, or a refusal: it landed or not, as the daemon that sent it died and a
+\* successor adopted its mount, or the owner refused it. The node commits the writes again, or
+\* ends its claim on them and tells every handle of the file of the loss, as a release does. A
+\* successor whose predecessor died with writes past the size it had committed tells the loss
+\* too, but still owes the mtime of what storage holds of them (owes), and owes it again if it
+\* dies before every handle was told, with nothing written since.
+CommitLost(n, drop, owes) ==
+    /\ SplitCommit /\ budget.l > 0 /\ Serving(n) /\ (cm[n].on \/ mark[n] \/ (owes /\ Open(n)))
+    /\ budget' = [budget EXCEPT !.l = @ - 1]
+    /\ cm' = [cm EXCEPT ![n] = NoCommit]
+    /\ rel' = IF lk = n /\ rel.due = "sent" THEN [rel EXCEPT !.due = "owed"] ELSE rel
+    /\ IF drop
+       THEN /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
+            /\ mark' = [mark EXCEPT ![n] = owes]
+            /\ hist' = [hist EXCEPT !.failed = @ \cup hist.bufd[n], !.bufd[n] = {},
+                                    !.closed[n] = [r \in Regions |-> IF @[r] \in hist.bufd[n] THEN 0 ELSE @[r]]]
+       ELSE UNCHANGED <<buf, hist, mark>>
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
+                   hc, hd, pc, attr, kvars, dflags, iw, oq, wq, lease, paused, evicted,
+                   fenced, rereg, tier2, held, avars, mp, tvars, lk>>
 
 \* A READ that reaches the holder's daemon with no attribute request before it: a direct
 \* handle's, or a COPY_FILE_RANGE from the file through any handle. The daemon reads storage
@@ -1304,7 +1386,7 @@ ReadUnderLock(n, r) ==
                    ELSE IF r < ksize[n] THEN store[r] ELSE 0)
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
                    amsg, hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused,
-                   evicted, fenced, rereg, tier2, held, avars, mp, budget, tvars, lk, rel>>
+                   evicted, fenced, rereg, tier2, held, avars, mp, budget, tvars, lk, rel, cm, mark>>
 
 \* A successor adopting the holder's mount settles the key it finds: it drops the kernel's
 \* attributes again, as it cannot tell whether its predecessor's drop at the grant reached the
@@ -1321,7 +1403,7 @@ Settle(n) ==
     /\ fetch' = Moved(n, "settle")
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, ksize, kmt, kpo, dflags, buf, iw, oq, wq, lease, paused, evicted,
-                   fenced, rereg, tier2, held, avars, mp, hist, tvars, lk, rel>>
+                   fenced, rereg, tier2, held, avars, mp, hist, tvars, lk, rel, cm, mark>>
 
 \* (not GrantTruncFetches) the holder's truncate to s, the size its daemon judges by, is taken
 \* for a no-op and returns, while storage holds more: the previous holder's extension.
@@ -1332,11 +1414,13 @@ TruncateSkipped(n, s) ==
     /\ hist' = [hist EXCEPT !.staleLock = TRUE]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
                    amsg, hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused,
-                   evicted, fenced, rereg, tier2, held, avars, mp, tvars, lk, rel>>
+                   evicted, fenced, rereg, tier2, held, avars, mp, tvars, lk, rel, cm, mark>>
 
 LockStep ==
     \/ \E n \in Nodes : \/ Grant(n) \/ Unlock(n) \/ Settle(n)
-                        \/ ReleaseSend(n) \/ PeerLock(n) \/ PeerUnlock(n) \/ ReleaseLand(n)
+                        \/ ReleaseStart(n) \/ PeerLock(n) \/ PeerUnlock(n) \/ ReleaseEnd(n)
+                        \/ CommitSend(n, size, TRUE) \/ CommitLand(n) \/ CommitRefused(n) \/ CommitAnswer(n)
+                        \/ CommitLost(n, FALSE, FALSE) \/ \E owes \in BOOLEAN : CommitLost(n, TRUE, owes)
     \/ \E n \in Nodes, r \in Regions : ReadUnderLock(n, r)
     \/ \E n \in Nodes, s \in TruncSizes : TruncateSkipped(n, s)
 
@@ -1344,7 +1428,7 @@ LockStep ==
 
 Steps ==
     \/ /\ \/ /\ \/ \E n \in Nodes, r \in Regions : ReadCached(n, r) \/ ReadDirect(n, r) \/ Write(n, r)
-                \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ Fsync(n) \/ Fdatasync(n) \/ SetTimes(n)
+                \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ SetTimes(n)
                                     \/ AttrReply(n)
                                     \/ Pause(n) \/ LeaseEnd(n) \/ Renew(n) \/ Evict(n)
                                     \/ AttrExpire(n) \/ TimeoutAnswer(n) \/ Resend(n)
@@ -1377,7 +1461,22 @@ Steps ==
                         \/ \E r \in Regions : ReadStale(n, r) \/ WriteStale(n, r)
     \/ DrainAsk \/ Punch
 
-Next == \/ Steps /\ UNCHANGED <<lk, rel>>
+\* An fsync commits the mtime of the node's writes, an fdatasync only when it commits one.
+Syncs ==
+    /\ \E n \in Nodes : \/ Fsync(n) /\ mark' = [mark EXCEPT ![n] = FALSE]
+                        \/ /\ Fdatasync(n)
+                           /\ mark' = [mark EXCEPT ![n] = @ /\ ~(size' # size \/ (SyncMtime /\ dflags[n].mt))]
+    /\ UNCHANGED <<tier2, held, avars, mp, tvars>>
+    /\ PurgeFirst
+
+\* The mark after any other step: set by a write the node acknowledges in it, cleared by a last
+\* close and a utimes.
+Marked == [n \in Nodes |-> /\ SplitCommit
+                           /\ \/ \E w \in hist'.acked \ hist.acked : w.n = n
+                              \/ mark[n] /\ ~(iw[n] /\ ~iw'[n])]
+
+Next == \/ Steps /\ mark' = Marked /\ UNCHANGED <<lk, rel, cm>>
+        \/ Syncs /\ UNCHANGED <<lk, rel, cm>>
         \/ LockStep
 
 Spec == Init /\ [][Next]_vars
@@ -1391,7 +1490,10 @@ NodeSymmetry == Permutations(Nodes)
 TypeOK ==
     /\ mode \in {"none", "Ex", "RS", "WS"}
     /\ lk \in Nodes \cup {"none"}
-    /\ rel \in [on : BOOLEAN, sn : [Regions -> 0 .. MaxWrites], peer : BOOLEAN, again : BOOLEAN]
+    /\ rel \in [on : BOOLEAN, peer : BOOLEAN, due : {"no", "owed", "sent"}]
+    /\ cm \in [Nodes -> [on : BOOLEAN, landed : BOOLEAN, mt : BOOLEAN, sn : [Regions -> 0 .. MaxWrites],
+                         was : Nat, to : Nat]]
+    /\ mark \in [Nodes -> BOOLEAN]
     /\ hc \in [Nodes -> 0 .. MaxHandles] /\ hd \in [Nodes -> 0 .. MaxHandles]
     /\ store \in [Regions -> 0 .. MaxWrites]
     /\ fetch \in [Nodes -> [st : {"none", "ok", "stale", "local", "open", "settle"}, r : Regions \cup {0},
@@ -1425,10 +1527,18 @@ MappedFresh == ~hist.staleMap
 \* or drain's drop made the kernel discard is left out (cache-coherence.md, Locks).
 LockCarriesWrites == ~hist.staleLock
 
-\* (SplitRelease) While a release's commit is in flight and another process of the node holds
-\* the lock, the key stays the node's until a fence frees it. Once the commit landed, the model
+\* (SplitCommit) While a release is in flight and another process of the node holds
+\* the lock, the key stays the node's until a fence frees it. Once the release ended, the model
 \* no longer knows which process holds it.
 PeerKeepsKey == [][rel.peer /\ ~LockFree => lk' = lk]_vars
+
+\* Every write a node acknowledged and has not committed is one it still owes a commit, unless a
+\* truncate cut it or its handles were told of its loss: a close that finds nothing to commit
+\* returns with every write before it committed.
+UncommittedOwed ==
+    \A n \in Nodes : \A w \in hist.acked :
+        w.id \in hist.bufd[n] /\ w.id \notin hist.failed =>
+            buf[n][w.r] >= w.id /\ (SplitCommit => mark[n])
 
 \* A read on a node returns the bytes its own write stored there, or newer, until another
 \* write is stored over them.
@@ -1448,7 +1558,7 @@ NeverDeletesNewer == ~tf.lost
 TruncatedBytesZero ==
     cut = NoCut => \A r \in Regions : r >= size /\ store[r] # 0 =>
                       \E n \in Nodes : \/ app[n].st = "stored" /\ app[n].id = store[r]
-                                      \/ r < dr[n].cl
+                                       \/ r < dr[n].cl
 
 \* No size grows over the zeros a purge left but by a write acknowledged since, at or past them.
 NoRegrowOverPurge == \A r \in Regions : tf.pz[r] >= 0 /\ r < size =>
