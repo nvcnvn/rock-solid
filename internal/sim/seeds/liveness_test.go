@@ -49,7 +49,7 @@ var noCalls = map[string]string{
 	"TestResentFSOpsReturnTheirFirstFinalResult":                   "one state fed Txns, each result returned by the call",
 	"TestTheDiskRecordKeepsItsIdentitiesAcrossFailovers":           "synchronous calls to the control plane, each proposal settled before the next",
 	"TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts":  "node heartbeats only, every node and replica settled within a bound of each heal, which fails the run otherwise",
-	"TestAuditorQuietOnAHaltedReplica":                             "node heartbeats only, every node and replica settled within a bound of each heal, which fails the run otherwise",
+	"TestAuditorQuietOnAHaltedReplica":                             "node heartbeats only, every node and replica but the one voter it halts settled within a bound of each heal, which fails the run otherwise",
 	"TestAuditorQuietOnPassingSeeds":                               "node heartbeats only, every node and replica settled within a bound of each heal, which fails the run otherwise",
 	"TestStatusTellsTheTruthAcrossFaults":                          "node heartbeats only, every node and replica settled within a bound of each heal, which fails the run otherwise",
 	"TestNodesRunAStoppedLeadersSuccessorMarksNoLiveDiskDown":      "node heartbeats only, every node and replica settled within a bound of the faults, which fails the run otherwise",
@@ -64,7 +64,7 @@ var noCalls = map[string]string{
 	"TestStickyBadRegionsAreRepairedAndNoAcknowledgedWriteIsLost":  "each write and read awaited in turn, which fails the run without an answer",
 	"TestStickyBadRegionsOnSlotDisksAreRepaired":                   "each write and read awaited in turn, which fails the run without an answer",
 	"TestALeftMemberSettledEarlyLosesAnAcknowledgedWrite":          "one write, awaited at the run's end, which fails it without an answer",
-	"TestARefillLeavesTheGrantsTheirRoomOnTheRealGroup":            "each granted flush answered within 2 s, or the run fails",
+	"TestARefillLeavesTheGrantsTheirRoomOnTheRealGroup":            "each granted flush answered within 2 s, or the run fails; its plain writes are load, refused past write_limit, and none waits for one",
 	"TestNoGrantIsRaisedWhileARefillCopies":                        "each granted flush awaited in turn, the run failing on one that does not land",
 }
 
