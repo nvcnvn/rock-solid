@@ -124,3 +124,15 @@ func (r *Replica) noteFailed(f failedVer) {
 		r.failed = append(r.failed, f)
 	}
 }
+
+// memberAck is the answer to the write q names, as the store finished it in rp, before a refusal's epoch and interval.
+func (r *Replica) memberAck(q *storeReq, rp Reply, fill uint64) Response {
+	resp := Response{Kind: KindAck, Status: statusOf(rp.Err), Version: rp.Version, Fill: fill}
+	switch {
+	case r.plant.ackFailedWrite && rp.Err != nil && r.st.Err() != nil:
+		resp.Status, resp.Version = StatusOK, q.version
+	case resp.Status == StatusMismatch || resp.Status == StatusDeleted:
+		resp.Status = StatusRefused
+	}
+	return resp
+}

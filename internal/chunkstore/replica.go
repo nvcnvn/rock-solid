@@ -498,6 +498,9 @@ type replicaPlants struct {
 	noDegradedHold bool
 	writeOnLister  bool
 	listerOrders   bool
+	// ackFailedWrite has a member whose disk failed answer OK to the write that failed, as if it
+	// had stored it.
+	ackFailedWrite bool
 	// recoverSelfOnly has the primary recover only its own copies, never a member's;
 	// recoverFromListed has a primary that lacks a chunk serve its recovery; clearNoSource clears a
 	// list with an empty image when no member can serve the chunk; goneWhileUp refuses one version
@@ -1596,10 +1599,7 @@ func (r *Replica) finished(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 		if q.recover {
 			fill = r.freshFill(ctx)
 		}
-		resp := Response{Kind: KindAck, Status: statusOf(rp.Err), Version: rp.Version, Fill: fill}
-		if resp.Status == StatusMismatch || resp.Status == StatusDeleted {
-			resp.Status = StatusRefused
-		}
+		resp := r.memberAck(&q, rp, fill)
 		if resp.Status != StatusOK {
 			ref := r.refusal(q.pg)
 			resp.Version, resp.Epoch, resp.Interval = 0, ref.Epoch, ref.Interval
