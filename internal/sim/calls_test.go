@@ -3,6 +3,8 @@ package sim
 import (
 	"strings"
 	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 func TestOpenCallsAnsweredAfterQuiet(t *testing.T) {
@@ -35,4 +37,25 @@ func TestOpenCallsAnsweredAfterQuiet(t *testing.T) {
 	if d.Unanswered(1) == nil {
 		t.Fatal("the planted second answer was taken")
 	}
+}
+
+// A check with no call to judge fails its run: none sent by the cut-off, or every one forgotten.
+func TestACheckThatJudgesNoCallFails(t *testing.T) {
+	var c Calls
+	judgesNone := func(cutoff core.Tick, why string) {
+		t.Helper()
+		if err := c.Unanswered(cutoff); err == nil || !strings.Contains(err.Error(), "no call") {
+			t.Fatalf("%s: %v", why, err)
+		}
+	}
+	judgesNone(100, "no call sent")
+	c.Open(1, "write", 40)
+	c.Answer(1)
+	judgesNone(30, "the one call sent after the cut-off")
+	if err := c.Unanswered(40); err != nil {
+		t.Fatal(err)
+	}
+	c.Open(2, "write", 50)
+	c.ForgetAll()
+	judgesNone(100, "the run ended on its client's crash")
 }

@@ -30,9 +30,9 @@ var clientAddr = core.NodeID{Node: Nodes}
 // NewCluster makes a cluster on a scheduler seeded with seed and set, with bug planted in every node.
 func NewCluster(seed uint64, set sim.Settings, ops int, bug Bug) *Cluster {
 	s := sim.New(seed, set)
-	c := &Cluster{s: s, history: sim.NewHistory(s, ops), next: 1, ops: uint64(ops), checked: make([]bool, ops)}
+	c := &Cluster{s: s, history: sim.NewHistory(s, ops+1), next: 1, ops: uint64(ops), checked: make([]bool, ops+1)}
 	c.history.Replies(reply)
-	disk := []sim.DiskSpec{{Blocks: uint64(ops) + 1, Settings: sim.DefaultDiskSettings()}}
+	disk := []sim.DiskSpec{{Blocks: uint64(ops) + 2, Settings: sim.DefaultDiskSettings()}}
 	for id := range uint32(Nodes) {
 		s.AddNode(sim.DefaultClock, disk, func(n *sim.Node) {
 			c.boots[id]++
@@ -138,10 +138,13 @@ func (c *Cluster) Run(max int) error {
 // Calls is the client's open writes, which a crash of the primary forgets.
 func (c *Cluster) Calls() *sim.Calls { return &c.calls }
 
-// Settle stops the faults, steps up to max steps or until quiet has passed, and reports a write
-// open when the faults stopped that is still unanswered.
+// Settle stops the faults, sends one write more, as a crash of the primary may have left none open,
+// steps up to max steps or until quiet has passed, and reports a write open by then that is still
+// unanswered.
 func (c *Cluster) Settle(max int, quiet core.Tick) error {
 	end := c.s.StopFaults()
+	c.ops++
+	c.calls.Open(c.ops, "write", end)
 	for range max {
 		if c.s.Time() > end+quiet || !c.s.Step() {
 			break

@@ -12,13 +12,17 @@ import (
 // answers it as its answer arrives and forgets the calls of a client that crashed or gave up; once
 // its faults stop and a quiet period as long as every bound it relies on has run, Unanswered
 // reports every call still open that was sent by a cut-off: the time its faults stopped, or its
-// end less that quiet period, which checks the calls it sent once the faults stopped too.
+// end less that quiet period, which checks the calls it sent once the faults stopped too. It fails
+// a run that had no such call to judge.
 type Calls struct {
 	open []openCall
 	// Drop plants a lost answer: the Drop-th answer, counted from 1, leaves its call open for good,
 	// though the client sends the call again under its ID and that is answered.
 	Drop    int
 	answers int
+	// first is when the first sent of the calls answered since the last ForgetAll was sent, if judged.
+	first  core.Tick
+	judged bool
 }
 
 type openCall struct {
@@ -45,6 +49,9 @@ func (c *Calls) Answer(id uint64) {
 		c.open[i].lost = true
 		return
 	}
+	if at := c.open[i].at; !c.judged || at < c.first {
+		c.first, c.judged = at, true
+	}
 	c.open = append(c.open[:i], c.open[i+1:]...)
 }
 
@@ -56,12 +63,13 @@ func (c *Calls) Forget(id uint64) {
 }
 
 // ForgetAll closes every open call unanswered, for a run whose one client crashed.
-func (c *Calls) ForgetAll() { c.open = c.open[:0] }
+func (c *Calls) ForgetAll() { c.open, c.judged = c.open[:0], false }
 
 // Len is the calls open.
 func (c *Calls) Len() int { return len(c.open) }
 
-// Unanswered reports the calls opened at or before cutoff that are still open.
+// Unanswered reports the calls opened at or before cutoff that are still open, or that none was opened
+// by then and answered since the last ForgetAll.
 func (c *Calls) Unanswered(cutoff core.Tick) error {
 	var b strings.Builder
 	n := 0
@@ -72,6 +80,9 @@ func (c *Calls) Unanswered(cutoff core.Tick) error {
 		if n++; n <= 8 {
 			b.WriteString(fmt.Sprintf(" %s %d sent at %v;", o.what, o.id, o.at))
 		}
+	}
+	if n == 0 && (!c.judged || c.first > cutoff) {
+		return fmt.Errorf("the run had no call sent by %v to judge", cutoff)
 	}
 	if n == 0 {
 		return nil
