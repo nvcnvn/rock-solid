@@ -433,6 +433,9 @@ func TestALeaderRestartedInPlaceFailsOverOnTheLapse(t *testing.T) {
 		if !c.done || c.campaignAt == 0 || c.campaignAt-c.crashedAt > bound {
 			t.Fatalf("seed %d: crashed at %d, a follower campaigned at %d, past %d, or no later value applied (%v)", seed, c.crashedAt, c.campaignAt, bound, c.done)
 		}
+		if err := c.unanswered(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
 	})
 }
 
