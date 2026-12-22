@@ -1686,6 +1686,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "peering_given_up": {
+          "type": "boolean"
+        },
         "peering_persist": {
           "type": "boolean"
         },

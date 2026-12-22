@@ -67,6 +67,11 @@ SpecBy1W1R3 == Init /\ [][By1Restarting(1, 3)]_vars
 SpecBy1W2R1 == Init /\ [][By1Restarting(2, 1)]_vars
 SpecBy1W2R2 == Init /\ [][By1Restarting(2, 2)]_vars
 SpecBy1W2R3 == Init /\ [][By1Restarting(2, 3)]_vars
+\* The interval-1 part again, by the write the first version ordered is of, for a plan with no restart, and the rest.
+FirstBy1Of(i) == Next /\ (vers # {} \/ \A r \in vers' : IvOfV(r.v) <= 1 /\ r.w = i)
+SpecFirstBy1W1 == Init /\ [][FirstBy1Of(1)]_vars
+SpecFirstBy1W2 == Init /\ [][FirstBy1Of(2)]_vars
+SpecFirstAfter1 == Init /\ [][FirstOrderIn(LAMBDA k : k > 1)]_vars
 \* The interval-1 part again, for a plan that may restart a node more than
 \* once: by the plan step the first restart comes at, any restart allowed
 \* after it; a behavior with no restart is in SpecBy1NoRestart.

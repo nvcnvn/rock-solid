@@ -1,0 +1,82 @@
+---------------------------- MODULE epoch_giveup ----------------------------
+\* epoch, with the plans of a give-up beside a lost record, which leaves a disk that can prove none of what it holds (#399).
+EXTENDS epoch
+
+\* PG 1 on disks 1 and 2, with a min_live of 1. Disk 1 misses interval 2, whose one member, disk 2, is lost for good; it
+\* comes back beside disk 3, which is new, may restart past the record of a write, and the stopped PG is given up. A chunk
+\* left unfound then is given up in turn.
+AwayThenLost ==
+    <<Mark(1, "down"), Tab(1, <<1, 3, 2>>, <<"up", "up", "down">>, {2}), LostM(2), GiveUpM(1), GiveUpM(1)>>
+GiveUpLostPlans == {[Plan(AwayThenLost, TwoWhole, {"lostrec", "restart", "aimed1"}) EXCEPT !.k = 1]}
+\* The same with two writes to two blocks of the chunk: the second may outlive the first in a disk's log.
+TwoBlocks == <<[OneWhole[1] EXCEPT !.whole = FALSE], [OneWhole[1] EXCEPT !.whole = FALSE, !.blk = 2, !.after = 1]>>
+Blocks2 == [c \in Chunks1 |-> 2]
+GiveUpLostBlocksPlans == {[Plan(AwayThenLost, TwoBlocks, {"lostrec", "restart", "aimed1"}) EXCEPT !.k = 1]}
+\* The order that keeps the search within its budget: the first write is acknowledged on both disks before disk 1 is
+\* down, interval 2 activates before the next table, disk 1 restarts only between the loss of disk 2 and the give-up (a later
+\* restart that no table notices leaves it the same; GiveUpWindowPlans has one that is noticed), and a node adopts only the newest table.
+AwayOrder ==
+    /\ step' = step \/ step # 1 \/ wst[1] = 2
+    /\ step' = step \/ step # 2 \/ \E n \in Node : pr[n][1].act /\ pr[n][1].iv = 2
+    /\ run' = run \/ step = 4
+    /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
+SpecAway == Init /\ [][Next /\ AwayOrder]_vars
+
+\* AwayThenLost with no lost record, and disk 1 marked down after the give-up, before or after the interval after it peers: it
+\* comes back, or is lost too and the PG given up again. Disk 3, which is new, must not go on without it.
+Window == SubSeq(AwayThenLost, 1, 4) \o <<Mark(1, "down")>>
+GiveUpWindowPlans == {[Plan(Window \o <<Mark(1, "up")>>, OneWhole, {}) EXCEPT !.k = 1],
+                      [Plan(Window \o <<LostM(1), GiveUpM(1)>>, OneWhole, {}) EXCEPT !.k = 1]}
+\* Disk 1 stays marked down, and restarts once. AwayOrder holds up to the give-up alone: from there on disk 1 restarts at
+\* any point, before the down mark or after it, and a node adopts any table in turn. Peering asks a disk marked down too.
+GiveUpRestartPlans == {[Plan(Window, OneWhole, {"restart", "aimed1"}) EXCEPT !.k = 1, !.s = 1]}
+SpecAwayThenFree == Init /\ [][Next /\ (step > 4 \/ (AwayOrder /\ run' = run))]_vars
+\* Disk 1 restarts while it is marked down, and only then comes back up.
+GiveUpBackPlans == {[Plan(Window \o <<Mark(1, "up")>>, OneWhole, {"restart", "aimed1"}) EXCEPT !.k = 1, !.s = 1]}
+DownRestart ==
+    /\ step' = step \/ step # 1 \/ wst[1] = 2
+    /\ step' = step \/ step # 2 \/ \E n \in Node : pr[n][1].act /\ pr[n][1].iv = 2
+    /\ step' = step \/ step # 6 \/ run[1] = 2
+    /\ run' = run \/ step = 6
+    /\ reqIv' = reqIv \/ run[1] = 2
+    /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
+SpecDownRestart == Init /\ [][Next /\ DownRestart]_vars
+\* The give-up beside an answer the client never hears, so that it sends the write again: AwayOrder with the write
+\* acknowledged whether or not the client heard. The disk left goes down and comes back, or, with a lost record,
+\* restarts between the loss of disk 2 and the give-up.
+LoseOrder ==
+    /\ step' = step \/ step # 1 \/ ackd # {}
+    /\ step' = step \/ step # 2 \/ \E n \in Node : pr[n][1].act /\ pr[n][1].iv = 2
+    /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
+GiveUpLosePlans == {[Plan(Window \o <<Mark(1, "up")>>, OneWhole, {"lose"}) EXCEPT !.k = 1]}
+SpecLose == Init /\ [][Next /\ LoseOrder]_vars
+GiveUpLoseLostPlans == {[Plan(AwayThenLost, OneWhole, {"lostrec", "restart", "aimed1", "lose"}) EXCEPT !.k = 1]}
+SpecLoseLost == Init /\ [][Next /\ LoseOrder /\ (run' = run \/ step = 4)]_vars
+\* PG 1 on disk 1 alone. It moves to disk 2, which recovers and is lost, and disk 3, which is new, is given the stopped PG:
+\* disk 1, which the PG left, still holds the write, and the table names it until an interval without it has recovered.
+OnDisk1 == [p \in PGs |-> <<1>>]
+GiveUpLeftPlans == {[Plan(<<AddM(1, 1, 2), RemoveM(1), Tab(1, <<3, 2>>, <<"up", "down">>, {2}), LostM(2), GiveUpM(1)>>,
+                          OneWhole, {"formers"}) EXCEPT !.k = 1, !.s = 1]}
+\* Only the stopped PG is given up: Unfound still counts a chunk recovery has since read from a disk the PG left.
+LeftOrder ==
+    /\ step' = step \/ step # 1 \/ wst[1] = 2
+    /\ step' = step \/ step # 5 \/ Stopped(1)
+    /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
+SpecLeft == Init /\ [][Next /\ LeftOrder]_vars
+
+\* PG 2 on disks 2 and 3, a write acknowledged on each of its two chunks. Chunk 2's rots on disk 2, which restarts, and
+\* disk 3 restarts past a lost record: chunk 2 is unfound, chunk 1 whole on both. Chunk 2 is given up, and both disks
+\* restart past a lost record before the next peering: nothing says what the activated interval kept of chunk 1.
+WholeOf(c) == [OneWhole[1] EXCEPT !.c = c]
+GiveUpFoundLostPlans == {[Plan(<<GiveUpM(2)>>, <<WholeOf(1), WholeOf(2)>>, {"rot", "norot3", "lostrec", "restart"}) EXCEPT !.k = 5, !.s = 1]}
+OnePerDisk == [c \in Chunks2 |-> 1]
+FoundOrder ==
+    /\ \A d \in Disk : \A e \in rot'[d] \ rot[d] : d = 2 /\ e.c = 2 /\ wst[1] = 2 /\ wst[2] = 2
+    /\ run'[1] = run[1]
+    /\ run'[2] = run[2] \/ (run[2] = 1 /\ rot[2] # {}) \/ (step = 2 /\ run[2] = 2)
+    /\ run'[3] = run[3] \/ (run[3] = 1 /\ run[2] = 2) \/ (step = 2 /\ run[3] = 2 /\ run[2] = 3)
+    /\ step' = step \/ run[3] = 2
+    /\ run' = run \/ ~\E x \in dec : x.k = Len(tbl) /\ x.k > 1
+    /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
+SpecFound == Init /\ [][Next /\ FoundOrder]_vars
+=============================================================================

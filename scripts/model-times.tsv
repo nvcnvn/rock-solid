@@ -44,10 +44,9 @@ epoch/ci-full.cfg	55
 epoch/ci-gates-left.cfg	147
 epoch/ci-gates-left-back.cfg	992
 epoch/ci-gates.cfg	6
-epoch/ci-giveup-removed.cfg	689
+epoch/ci-giveup-restart.cfg	345
 epoch/ci-giveup-revert.cfg	215
 epoch/ci-giveup-stopped.cfg	295
-epoch/ci-giveup-two-chunks.cfg	1007
 epoch/ci-header-rot-down.cfg	316
 epoch/ci-header-rot.cfg	26
 epoch/ci-held-above.cfg	650

@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 
@@ -37,9 +38,12 @@ func checkGiveUp(pg core.PGID, e *PGEntry, gone func(uint32) bool, lead *LeadSta
 	g := PGGiveUp{PG: pg, GiveUp: GiveUp{Interval: e.Interval}}
 	switch {
 	case !activated && !e.stopped(gone) && !plant.giveUpNotStopped, activated && !plant.giveUpFound && (!active || len(lead.Chunks) == 0):
+		if hear := e.mustHear(); !activated && len(hear) > 0 {
+			return PGGiveUp{}, fmt.Errorf("%w: after its last give-up it waits to hear from every disk left, %v; bring back one that is off, or if it is lost for good declare it so and give the PG up again", ErrNothingLost, hear)
+		}
 		return PGGiveUp{}, ErrNothingLost
 	case !activated:
-		g.All = true
+		g.All, g.Hear = true, e.left(gone)
 	case plant.giveUpFound:
 		g.All, g.Drop = true, true
 	default:
@@ -54,20 +58,20 @@ func (t *Table) Entry(pg core.PGID) *PGEntry {
 	return e
 }
 
-// stopped reports whether e's current interval never activated and an interval its peering needs, one since the last
-// activated and the newest give-up with min_live live members and one up, has no up member left.
+// stopped reports whether e's current interval never activated and an interval its peering needs (peersFrom) with
+// min_live live members and one up, has no up member left, or a disk it must hear (mustHear) is gone.
 func (e *PGEntry) stopped(gone func(uint32) bool) bool {
 	if e.Activated == e.Interval {
 		return false
 	}
 	for _, p := range e.Past {
 		x := PGEntry{Members: p.Members}
-		if _, up := x.primary(); up && p.Interval >= e.Activated && p.Interval > e.givenUp() && x.live() >= int(p.MinLive) &&
+		if _, up := x.primary(); up && p.Interval >= e.peersFrom() && x.live() >= int(p.MinLive) &&
 			!slices.ContainsFunc(p.Members, func(m Member) bool { return m.Mark == MarkUp && !gone(m.Disk) }) {
 			return true
 		}
 	}
-	return false
+	return slices.ContainsFunc(e.mustHear(), gone)
 }
 
 // dropBit marks the store requests that drop a chunk a give-up records, numbered apart from the others.

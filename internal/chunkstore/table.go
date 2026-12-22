@@ -115,7 +115,7 @@ func (e *PGEntry) equal(o *PGEntry) bool {
 			return a.Interval == b.Interval && a.MinLive == b.MinLive && slices.Equal(a.Members, b.Members)
 		}) && slices.Equal(e.Left, o.Left) &&
 		slices.EqualFunc(e.GiveUps, o.GiveUps, func(a, b GiveUp) bool {
-			return a.Interval == b.Interval && a.All == b.All && a.Drop == b.Drop && slices.Equal(a.Chunks, b.Chunks)
+			return a.Interval == b.Interval && a.All == b.All && a.Drop == b.Drop && slices.Equal(a.Chunks, b.Chunks) && slices.Equal(a.Hear, b.Hear)
 		})
 }
 
@@ -222,21 +222,29 @@ func appendEntry(dst []byte, e *PGEntry) []byte {
 		dst = appendMembers(append(le.AppendUint32(dst, pi.Interval), pi.MinLive), pi.Members)
 	}
 	if len(e.Left) > 0 {
-		dst = binary.AppendUvarint(dst, uint64(len(e.Left)))
-		for _, d := range e.Left {
-			dst = le.AppendUint32(dst, d)
-		}
+		dst = appendDisks(dst, e.Left)
 	}
 	if len(e.GiveUps) == 0 {
 		return dst
 	}
 	dst = binary.AppendUvarint(dst, uint64(len(e.GiveUps)))
 	for _, g := range e.GiveUps {
-		dst = append(le.AppendUint32(dst, g.Interval), flagIf(g.All, allFlag)|flagIf(g.Drop, dropFlag))
+		dst = append(le.AppendUint32(dst, g.Interval), flagIf(g.All, allFlag)|flagIf(g.Drop, dropFlag)|flagIf(len(g.Hear) > 0, hearFlag))
 		dst = binary.AppendUvarint(dst, uint64(len(g.Chunks)))
 		for _, c := range g.Chunks {
 			dst = c.AppendTo(dst)
 		}
+		if len(g.Hear) > 0 {
+			dst = appendDisks(dst, g.Hear)
+		}
+	}
+	return dst
+}
+
+func appendDisks(dst []byte, ds []uint32) []byte {
+	dst = binary.AppendUvarint(dst, uint64(len(ds)))
+	for _, d := range ds {
+		dst = le.AppendUint32(dst, d)
 	}
 	return dst
 }
@@ -249,10 +257,11 @@ const (
 	leftFlag      = 0x08
 )
 
-// The flags byte of a give-up.
+// The flags byte of a give-up; one of a stopped PG lists the disks left to hear after its chunks.
 const (
 	allFlag  = 0x01
 	dropFlag = 0x02
+	hearFlag = 0x04
 )
 
 func flagIf(on bool, flag uint8) uint8 {
@@ -342,7 +351,7 @@ func (r *reader) deltaPool(epoch uint64) DeltaPool {
 	return p
 }
 
-// entry reads a PG entry: an interval of at least 1, a last activated interval not above it, no leaving member nor disk the PG left in a recovered interval, past intervals rising from the last activated one to below it, each with a min_live of at least 1, the disks the PG left ascending and none a member, and give-ups of intervals rising from 1 to below it, each of every chunk and none listed or of chunks listed in ascending order.
+// entry reads a PG entry: an interval of at least 1, a last activated interval not above it, no leaving member nor disk the PG left in a recovered interval, past intervals rising from the last activated one to below it, each with a min_live of at least 1, the disks the PG left ascending and none a member, and give-ups of intervals rising from 1 to below it, each of every chunk and none listed or of chunks listed in ascending order, and one that drops none with the disks left to hear ascending, if any.
 func (r *reader) entry() PGEntry {
 	e := PGEntry{Interval: r.u32(), Activated: r.u32()}
 	flags := r.u8()
@@ -367,17 +376,9 @@ func (r *reader) entry() PGEntry {
 		e.Past = append(e.Past, pi)
 	}
 	if flags&leftFlag != 0 && !r.bad {
-		n = r.uvarint()
-		if n == 0 || n*4 > len(r.b) {
+		e.Left = r.disks()
+		if slices.ContainsFunc(e.Members, func(m Member) bool { return slices.Contains(e.Left, m.Disk) }) {
 			r.bad = true
-			return e
-		}
-		for i := range n {
-			d := r.u32()
-			if i > 0 && d <= e.Left[i-1] || slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == d }) {
-				r.bad = true
-			}
-			e.Left = append(e.Left, d)
 		}
 	}
 	if flags&giveUpFlag == 0 || r.bad {
@@ -392,7 +393,7 @@ func (r *reader) entry() PGEntry {
 		gf := r.u8()
 		g.All, g.Drop = gf&allFlag != 0, gf&dropFlag != 0
 		cs := r.uvarint()
-		if r.bad || gf&^(allFlag|dropFlag) != 0 || g.Interval <= e.givenUp() || g.Interval >= e.Interval || g.All != (cs == 0) || cs*core.ChunkIDSize > len(r.b) {
+		if r.bad || gf&^(allFlag|dropFlag|hearFlag) != 0 || gf&hearFlag != 0 && g.Drop || g.Interval <= e.givenUp() || g.Interval >= e.Interval || g.All != (cs == 0) || cs*core.ChunkIDSize > len(r.b) {
 			r.bad = true
 			break
 		}
@@ -403,9 +404,28 @@ func (r *reader) entry() PGEntry {
 			}
 			g.Chunks = append(g.Chunks, c)
 		}
+		if gf&hearFlag != 0 {
+			g.Hear = r.disks()
+		}
 		e.GiveUps = append(e.GiveUps, g)
 	}
 	return e
+}
+
+// disks reads a list of at least one disk, ascending.
+func (r *reader) disks() []uint32 {
+	n := r.uvarint()
+	if n == 0 || n*4 > len(r.b) {
+		r.bad = true
+		return nil
+	}
+	ds := make([]uint32, n)
+	for i := range ds {
+		if ds[i] = r.u32(); i > 0 && ds[i] <= ds[i-1] {
+			r.bad = true
+		}
+	}
+	return ds
 }
 
 // uvarint reads a count in its shortest varint encoding.

@@ -330,14 +330,19 @@ func (p peerView) copyLeft(ch core.ChunkID, v uint64, k uint32, bad []rotRegion)
 }
 
 // forLost reports whether the peering kept v of ch for a disk up in v's interval that answered lost: no other reply holds
-// v or a later version whole and one holds v in doubt, but the lost one, which can prove neither, may hold v acknowledged.
+// v or a later version whole and one holds v in doubt, but the lost one, which can prove neither, may hold v acknowledged. Or
+// another reply only lists v, that disk's own copy gone, unproven since a lost record or never recovered, and the lost one,
+// which it was to be recovered from, holds v in doubt.
 // A reply of a disk up in v's interval that holds none of v proves no client heard OK for it, so nothing is kept for the lost one.
 func (p peerView) forLost(ch core.ChunkID, v uint64) bool {
-	doubt, lost := false, false
+	doubt, listed, unproven, lost, lostDoubt := false, false, false, false, false
 	for i := range p.replies {
 		r := &p.replies[i]
 		if r.lost {
-			lost = lost || upIn(&p.e, r.disk, intervalOf(v))
+			if upIn(&p.e, r.disk, intervalOf(v)) {
+				lost = true
+				lostDoubt = lostDoubt || slices.ContainsFunc(r.chunks, func(c ChunkPeer) bool { return c.Chunk == ch && c.Doubt == v })
+			}
 			continue
 		}
 		holds := false
@@ -346,16 +351,19 @@ func (p peerView) forLost(ch core.ChunkID, v uint64) bool {
 				continue
 			}
 			if c.Whole >= v {
-				return false
+				if !c.Listed || c.Kept < v {
+					return false
+				}
+				unproven = true
 			}
-			doubt = doubt || c.Doubt == v
+			doubt, listed = doubt || c.Doubt == v, listed || c.Listed && c.Kept == v
 			holds = c.Doubt >= v || c.Listed && c.Kept >= v
 		}
 		if !holds && upIn(&p.e, r.disk, intervalOf(v)) {
 			return false
 		}
 	}
-	return doubt && lost
+	return lost && (doubt && !unproven || listed && lostDoubt)
 }
 
 // claim is the acknowledged version of ch that property 19 claims a source of when interval k activates keeping kept

@@ -122,6 +122,7 @@ var exactWire = func() map[string]nodeWireCodec {
 		"admin_voter_addr":     adminCodec(Admin{Op: AdminVoterAddr, Node: 5, Addr: "10.0.0.15:7000"}),
 		"admin_answer":         adminAnswerCodec(AdminAnswer{Refused: "no", Failed: []FailedDevice{{Node: 2, Device: 1 << 40}}}),
 		"admin_answer_give_up": adminAnswerCodec(AdminAnswer{GiveUp: chunkstore.GiveUp{Interval: 9, All: true, Drop: true, Chunks: []core.ChunkID{{Volume: 1, Inode: 2, Index: 3}}}, Unfound: 70}),
+		"admin_answer_hear":    adminAnswerCodec(AdminAnswer{GiveUp: chunkstore.GiveUp{Interval: 9, All: true, Hear: []uint32{4, 7}}}),
 		"admin_answer_preview": adminAnswerCodec(AdminAnswer{Preview: &chunkstore.Delta{Epoch: 2, Pools: []chunkstore.DeltaPool{{ID: 1, Replicas: 2, MinLive: 1, PGCount: 2}}}}),
 		"admin_answer_did":     adminAnswerCodec(AdminAnswer{Did: "disk 4: done"}),
 	}

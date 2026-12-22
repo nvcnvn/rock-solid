@@ -135,6 +135,7 @@ uses it.
   another member of each PG up; usually it clears by itself within seconds. A PG that stays stuck had
   no other member up while the disk was: `explain disk` names the PGs and `explain pg` what its
   peering waits on. Bring one of them back; if none will return, [give the chunks up](disks.md#give-up-chunks-no-disk-holds).
+  Chunks that disk cannot prove then stay unfound until a second give-up.
 - **A disk rebuilding its index** (`disk_rebuilding`): the disk's store found its chunk index damaged
   and rebuilds it from its log. It serves nothing meanwhile, so its PGs run a copy short, and its lost
   PGs aren't known until it finishes. It clears by itself in about the time a restart of the node

@@ -64,7 +64,8 @@
       ],
       "peering_waits": [],
       "peering_asked": 0,
-      "peering_persist": false
+      "peering_persist": false,
+      "peering_given_up": false
     },
     "mounts": [
       {

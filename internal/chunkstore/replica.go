@@ -457,8 +457,7 @@ type replicaPlants struct {
 	keepDoubted    bool
 	writeOnUnfound bool
 	neverUnfound   bool
-	// skipPastGiveUp has peering of a PG given up skip every past interval, not only those up to the give-up.
-	skipPastGiveUp                                       bool
+	giveUpPlants
 	forgetImage                                          bool
 	listImageHolder                                      bool
 	listPastRestart, writePastRestart, joinAcrossRebuild bool
