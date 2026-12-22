@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
-	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
@@ -215,11 +215,11 @@ func TestARestoreWaitsForEverySessionToBeFenced(t *testing.T) {
 	if s := r.start(core.NodeID{Node: 9}, 5); len(s) != 1 {
 		t.Fatalf("the client's start answered %+v", s)
 	}
-	r.run(chunkstore.NodeDownAfter + StepInterval)
+	r.run(leaderGrace)
 	r.answers()
 	r.admin(1, Admin{Op: AdminRestore})
 	r.run(StepInterval)
-	if got := r.answers(); len(got[1]) != 1 || got[1][0].Refused == "" {
+	if got := r.answers(); len(got[1]) != 1 || !strings.Contains(got[1][0].Refused, "session") {
 		t.Fatalf("a restore with a live session answered %+v", got)
 	}
 	r.run(DeadWait + StepInterval*5)

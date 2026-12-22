@@ -245,12 +245,12 @@ func TestARestoreTakenBesideAPendingReplacementKeepsIt(t *testing.T) {
 	r.ctl.fence([]uint32{103})
 	r.step(in)
 	h := &CtlHost{shard: r.c.n[r.l].s, ctl: r.ctl, group: 1}
-	r.now += chunkstore.NodeDownAfter + StepInterval
+	r.now += leaderGrace
 	r.ctl.begin(r.now)
 	if err := h.replaceVoter(103, Replica{ID: 4, Node: 104}, "10.0.0.4:7000"); err != nil {
 		t.Fatal(err)
 	}
-	if !r.propose(&ControlInputs{Now: r.now}) {
+	if !r.propose(&ControlInputs{Now: r.now, Raw: r.now}) {
 		t.Fatal("the replacement was not proposed")
 	}
 	r.ctl.begin(r.now)

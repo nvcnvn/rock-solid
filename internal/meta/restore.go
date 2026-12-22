@@ -15,10 +15,14 @@ var ErrNodesReport = errors.New("meta: nodes still report to the control plane; 
 // range, under an ID past every one a committed map held, with no voters, so placement boots it
 // as the first data group, and which serve nobody until loaded (Load); it returns the highest of
 // those IDs, or above when that is higher. It refuses with ErrNodesReport while a node was heard
-// within NodeDownAfter, as of the last begin, or a client session is not fenced, since a paused
+// within NodeDownAfter, as of the last begin, while a new leader waits for nodes that still talk to
+// the one before, or a client session is not fenced, since a paused
 // client that came back under it would go on holding files and locks the restored group does not
 // know; and past MaxGeneration.
 func (c *Control) RestoreGroups(above uint64) (uint64, error) {
+	if c.now < c.grace.Boot || c.seen.Raw < c.grace.Raw {
+		return 0, fmt.Errorf("%w: this control-plane leader is new, and hears from every node that runs only once it moves here", ErrNodesReport)
+	}
 	if len(c.nodes) > 0 {
 		return 0, fmt.Errorf("%w: %d heard within node_down_after", ErrNodesReport, len(c.nodes))
 	}
