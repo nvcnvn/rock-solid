@@ -31,6 +31,7 @@ import (
 // and the highest term each replica of crashGroup sent, each removal and whether the device
 // answered an ask about it Gone, and each owner's part of a checkpoint.
 type metaCrash struct {
+	calls  sim.Calls
 	t      *testing.T
 	nm     *nodeMetas
 	cfg    chunkstore.Config
@@ -648,6 +649,14 @@ func (c *metaCrash) check(when string) {
 // crashes the process every 40, a third of the time once it settles, and within 100 steps of the
 // learner taking a snapshot.
 func metaCrashRun(t *testing.T, seed uint64, ops int) metaCrashCounts {
+	c := newMetaCrashRun(t, seed, ops)
+	if err := c.serves(); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
+	return c.c
+}
+
+func newMetaCrashRun(t *testing.T, seed uint64, ops int) *metaCrash {
 	cfg := shardReplay()
 	geo, err := disklog.GeometryFor(storetest.DiskBytes)
 	if err != nil {
@@ -705,7 +714,7 @@ func metaCrashRun(t *testing.T, seed uint64, ops int) metaCrashCounts {
 		}
 		c.crash(fmt.Sprintf("seed %d, crash after op %d", seed, op))
 	}
-	return c.c
+	return c
 }
 
 // [property] MetaStore replicas on a device loop, single voters and the learner of a group whose
