@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -34,13 +35,17 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 	if len(cfg.Ctls) == 0 {
 		return nil
 	}
-	_, _ = fmt.Fprintf(stdout, "every metadata group is replaced by the export's, written %s: a metadata change since is lost, a file created since is gone and one deleted since may have lost its bytes\n", at.Format(time.RFC3339))
+	_, _ = fmt.Fprintf(stdout, "every metadata group is replaced by the export's, written %s: a metadata change since is lost, a file created since is gone and one deleted since may have lost its bytes; a client still mounted keeps names the restore drops, so unmount every one first\n", at.Format(time.RFC3339))
 	if err := confirm(stdin, stdout, cfg.Yes); err != nil {
+		return err
+	}
+	restore := meta.Admin{Op: meta.AdminRestore}
+	if restore.Above, err = groupsAbove(cfg); err != nil {
 		return err
 	}
 	end := time.Now().Add(cfg.Timeout)
 	for {
-		an, err := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminRestore}, nil)
+		an, err := sendAdmin(cfg.adminConfig, &restore, nil)
 		if err != nil {
 			return err
 		}
@@ -69,13 +74,43 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 	return loadExport(cfg, &m, end, stdout)
 }
 
+// groupsAbove is the group ID the restore's new groups must be above for their generation to be
+// one no ID handed out so far is in, 0 when the control plane's next group ID is. It refuses a
+// restore past the last generation, before anything is replaced.
+func groupsAbove(cfg metaConfig) (uint64, error) {
+	var m meta.Membership
+	if _, err := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminMembership}, &m); err != nil {
+		return 0, err
+	}
+	var lowest uint64
+	err := readExport(cfg.From, func(b *meta.ExportBlock) error {
+		for _, kv := range b.KVs {
+			gen, err := meta.RestoreGeneration(kv.Key, kv.Value)
+			if err != nil {
+				return err
+			}
+			lowest = max(lowest, gen)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return (&meta.ShardMap{Groups: m.Plans}).RestoreAbove(lowest)
+}
+
 // loadExport puts every pair of the export's metadata groups into the groups of m that route it,
-// in Txns of one group each, up to their size limit, printing each group's count.
+// the ID counters moved to the groups' generation, in Txns of one group each, up to their size
+// limit, printing each group's count. The volume ID counter goes first, so that a volume created
+// while the rest loads takes no ID used before.
 func loadExport(cfg metaConfig, m *meta.Membership, end time.Time, stdout io.Writer) error {
 	sm := meta.ShardMap{Groups: m.Plans}
 	counts := map[uint64]uint64{}
 	var t meta.Txn
-	at := uint64(0)
+	at, gen := uint64(0), sm.Generation()
+	if gen == 0 || gen > meta.MaxGeneration {
+		return fmt.Errorf("the new groups are in generation %d of the cluster's IDs, not 1 to %d", gen, meta.MaxGeneration)
+	}
 	flush := func() error {
 		if len(t.Ops) == 0 {
 			return nil
@@ -88,6 +123,30 @@ func loadExport(cfg metaConfig, m *meta.Membership, end time.Time, stdout io.Wri
 		t.Ops = t.Ops[:0]
 		return nil
 	}
+	put := func(key, value []byte) error {
+		op := meta.Put(slices.Clone(key), slices.Clone(value))
+		one := meta.Txn{Ops: []meta.Op{op}}
+		g, err := sm.Route(&one)
+		if err != nil {
+			return fmt.Errorf("pair %x: %w", key, err)
+		}
+		if g == at {
+			t.Ops = append(t.Ops, op)
+			if _, err := t.Check(); err == nil {
+				return nil
+			}
+			t.Ops = t.Ops[:len(t.Ops)-1]
+		}
+		if err := flush(); err != nil {
+			return err
+		}
+		at, t.Ops = g, append(t.Ops, op)
+		return nil
+	}
+	first := meta.VolumeCounter(gen)
+	if err := put(first.Key, first.Value); err != nil {
+		return err
+	}
 	ctl := false
 	err := readExport(cfg.From, func(b *meta.ExportBlock) error {
 		if b.Kind == meta.ExportGroup {
@@ -97,23 +156,12 @@ func loadExport(cfg metaConfig, m *meta.Membership, end time.Time, stdout io.Wri
 			return nil
 		}
 		for _, kv := range b.KVs {
-			op := meta.Put(slices.Clone(kv.Key), slices.Clone(kv.Value))
-			one := meta.Txn{Ops: []meta.Op{op}}
-			g, err := sm.Route(&one)
-			if err != nil {
-				return fmt.Errorf("pair %x: %w", kv.Key, err)
+			if bytes.Equal(kv.Key, first.Key) {
+				continue
 			}
-			if g == at {
-				t.Ops = append(t.Ops, op)
-				if _, err := t.Check(); err == nil {
-					continue
-				}
-				t.Ops = t.Ops[:len(t.Ops)-1]
-			}
-			if err := flush(); err != nil {
+			if err := put(kv.Key, meta.RestoreValue(kv.Key, kv.Value, gen)); err != nil {
 				return err
 			}
-			at, t.Ops = g, append(t.Ops, op)
 		}
 		return nil
 	})

@@ -33,14 +33,14 @@ func (m *Machine) needSlots(out *Output) {
 	}
 }
 
-// inode takes a new inode ID in dir's slot, or for a directory sequence 1 of a fresh slot;
+// inode takes a new inode ID in dir's slot, or for a directory the first of a fresh slot;
 // false holds the request until a reservation lands.
 func (m *Machine) inode(o *op, dir bool, out *Output) bool {
 	if dir {
-		s, ok := m.alloc.Slot()
+		id, ok := m.alloc.Directory()
 		m.needSlots(out)
 		if ok {
-			o.child, o.fresh, o.slot = uint64(s)<<meta.SeqBits|1, true, s
+			o.child, o.fresh = id, true
 			return true
 		}
 		if !m.alloc.NoSlots() {

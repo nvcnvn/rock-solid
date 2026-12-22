@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 )
@@ -11,16 +12,20 @@ var ErrNodesReport = errors.New("meta: nodes still report to the control plane; 
 
 // RestoreGroups stages the shard map with each data group replaced by a new, empty one over the same
 // range, under an ID past every one a committed map held, with no voters, so placement boots it
-// as the first data group; it returns the highest of those IDs. It refuses with ErrNodesReport while a node was
-// heard within NodeDownAfter, as of the last begin.
-func (c *Control) RestoreGroups() (uint64, error) {
+// as the first data group; it returns the highest of those IDs, or above when that is higher. It
+// refuses with ErrNodesReport while a node was heard within NodeDownAfter, as of the last begin, and
+// past MaxGeneration.
+func (c *Control) RestoreGroups(above uint64) (uint64, error) {
 	if len(c.nodes) > 0 {
 		return 0, fmt.Errorf("%w: %d heard within node_down_after", ErrNodesReport, len(c.nodes))
 	}
 	if len(c.smap.Groups) < 2 {
 		return 0, errors.New("meta: the shard map has no data group to restore")
 	}
-	top := c.highestGroup()
+	top := max(c.highestGroup(), above)
+	if err := generationLeft(top - c.smap.Groups[0].ID); err != nil {
+		return 0, err
+	}
 	m := ShardMap{Groups: []Group{c.smap.Groups[0]}}
 	for i, g := range c.smap.Groups[1:] {
 		m.Groups = append(m.Groups, Group{ID: top + 1 + uint64(i), Start: g.Start})
@@ -37,4 +42,105 @@ func (c *Control) restored(top uint64) bool {
 		}
 	}
 	return true
+}
+
+// Every ID a counter hands out names its generation, in the high bits of an inode's sequence
+// number and of a volume ID: 0 until the first metadata restore, then a higher one at each. An
+// export holds the counters as they were, so a restore moves each into a generation of its own,
+// past every ID handed out since. The free-slot counter holds its generation above its slot, for
+// a fresh slot's sequence numbers, since a slot may be handed out again.
+const (
+	genBits        = 6
+	seqGenShift    = SeqBits - genBits
+	freeGenShift   = 32
+	volumeGenShift = 32 - genBits
+
+	// MaxGeneration is the last generation, and so the most metadata restores of one cluster.
+	MaxGeneration = 1<<genBits - 1
+)
+
+// Generation is the generation the IDs of the groups m names are in: how far the first data
+// group's ID is past the one it had at first boot, since every restore takes a higher one.
+func (m *ShardMap) Generation() uint64 {
+	if len(m.Groups) < 2 || m.Groups[1].ID <= m.Groups[0].ID {
+		return 0
+	}
+	return m.Groups[1].ID - m.Groups[0].ID - 1
+}
+
+// RestoreAbove is the group ID the groups of a restore over m must be above for their generation to
+// be at least lowest, the highest RestoreGeneration of the export's pairs, 0 when the next group ID
+// is; it refuses a restore past MaxGeneration.
+func (m *ShardMap) RestoreAbove(lowest uint64) (uint64, error) {
+	if len(m.Groups) == 0 {
+		return 0, errors.New("meta: the control plane has no shard map to restore")
+	}
+	ctl, top := m.Groups[0].ID, uint64(0)
+	for _, g := range m.Groups {
+		top = max(top, g.ID)
+	}
+	if err := generationLeft(max(lowest, top-ctl)); err != nil {
+		return 0, err
+	}
+	if lowest <= top-ctl {
+		return 0, nil
+	}
+	return ctl + lowest, nil
+}
+
+func generationLeft(gen uint64) error {
+	if gen > MaxGeneration {
+		return fmt.Errorf("meta: this restore would be generation %d of the cluster's file numbers and volume IDs, which hold %d: restoring would hand out IDs of lost files again", gen, MaxGeneration)
+	}
+	return nil
+}
+
+// genShift is where the ID counter at key holds its generation; false for a key that is none.
+func genShift(key []byte) (uint, bool) {
+	var k Key
+	switch {
+	case DecodeKey(key, &k) != nil:
+	case k.Space == SpaceFS && k.Tag == SlotNext:
+		return seqGenShift, true
+	case k.Space == SpaceFS && k.Tag == SlotFree:
+		return freeGenShift, true
+	case k.Space == SpaceVolume && k.Tag == VolumeRecord && k.Volume == 0:
+		return volumeGenShift, true
+	}
+	return 0, false
+}
+
+// RestoreGeneration is the lowest generation a restore may load an export's pair in, 0 for a pair
+// that is no ID counter: past every ID the counter handed out since the export, if those were
+// fewer than half a generation holds.
+func RestoreGeneration(key, value []byte) (uint64, error) {
+	shift, ok := genShift(key)
+	switch {
+	case !ok:
+		return 0, nil
+	case len(value) != 8:
+		return 0, fmt.Errorf("meta: the ID counter at key %x holds %d bytes, not 8", key, len(value))
+	}
+	return (binary.BigEndian.Uint64(value)>>(shift-1)+1)>>1 + 1, nil
+}
+
+// RestoreValue is the value a restore in generation gen loads for an export's pair: value, or for
+// an ID counter its first ID in gen.
+func RestoreValue(key, value []byte, gen uint64) []byte {
+	shift, ok := genShift(key)
+	if !ok {
+		return value
+	}
+	next := gen << shift
+	if shift == freeGenShift {
+		next |= uint64(binary.BigEndian.Uint32(value[4:]))
+	}
+	return binary.BigEndian.AppendUint64(nil, next)
+}
+
+// VolumeCounter is the volume ID counter's pair as a restore in generation gen loads it, which an
+// export from before the first volume lacks.
+func VolumeCounter(gen uint64) KV {
+	key, _ := AppendKey(nil, &Key{Space: SpaceVolume, Tag: VolumeRecord})
+	return KV{Key: key, Value: RestoreValue(key, nil, gen)}
 }

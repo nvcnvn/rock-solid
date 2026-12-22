@@ -84,13 +84,17 @@ func (a *Allocator) SlotFull(slot uint32) bool {
 	return b.full && b.cur[0] == b.cur[1] && b.spare[0] == b.spare[1]
 }
 
-// Adopt takes sequences 2 … InodeBatch + 1 of a slot this daemon's Mkdir took fresh.
-func (a *Allocator) Adopt(slot uint32) { a.slot(slot).add(2, 2+InodeBatch, 1<<SeqBits) }
+// Adopt takes the InodeBatch sequences after directory child's, whose slot this daemon's Mkdir took fresh.
+func (a *Allocator) Adopt(child uint64) {
+	next := child&seqMask + 1
+	a.slot(slotOf(child)).add(next, next+InodeBatch, 1<<SeqBits)
+}
 
-// Slot takes the next reserved slot; false when none is left.
-func (a *Allocator) Slot() (uint32, bool) {
+// Directory takes the next reserved slot and returns its first inode ID, a new directory's; false
+// when none is left.
+func (a *Allocator) Directory() (uint64, bool) {
 	s, ok := a.slots.take()
-	return uint32(s), ok
+	return s&(1<<SlotBits-1)<<SeqBits | s>>freeGenShift<<seqGenShift | 1, ok
 }
 
 // NeedSlots reports that the caller should reserve slots now, as NeedInodes does. Until Free,
@@ -111,8 +115,8 @@ func (a *Allocator) FreeRead(present bool) {
 
 // SlotsReserved takes a reservation whose Update returned end, on a shard whose slots end at limit.
 func (a *Allocator) SlotsReserved(end uint64, limit uint32) {
-	limit = min(limit, 1<<SlotBits)
-	a.slots.add(end-SlotBatch, min(end, uint64(limit)), uint64(limit))
+	last := end>>freeGenShift<<freeGenShift | uint64(min(limit, 1<<SlotBits))
+	a.slots.add(end-SlotBatch, min(end, last), last)
 }
 
 // SlotsFailed ends a slot reservation that got no answer.

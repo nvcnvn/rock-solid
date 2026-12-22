@@ -111,7 +111,7 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 		err = wrap(c.GiveUp(ctx.Now, pg, w.a.Interval), "PG %s", pgName(pg))
 	case w.a.Op == AdminRestore:
 		c.begin(ctx.Now)
-		w.top, err = c.RestoreGroups()
+		w.top, err = c.RestoreGroups(w.a.Above)
 	case w.a.Op == AdminEdit:
 		pg := core.PGID{Pool: w.a.Pool, Index: w.a.PG}
 		err = wrap(c.Edit(chunkstore.Edit{PG: pg, Disks: w.a.Disks, Pinned: w.a.Pin}), "PG %s", pgName(pg))
