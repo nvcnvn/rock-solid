@@ -218,13 +218,23 @@ const (
 	copyShortGap   = 3 * fillHeld
 )
 
+// copyFullHold is how long a store first counts as full for want of room for a copy, each time after twice as
+// long as the last up to copyFullMax, unless its free segments hold the copy sooner: a down disk is sent
+// no delete, so it has to come back to be given room.
+const (
+	copyFullHold = 5 * 60 * core.Tick(1_000_000)
+	copyFullMax  = 12 * copyFullHold
+)
+
 // copyShort is a run of recovery copies refused for room with none as large landing between: its
 // first refusal and its last, the blocks of the largest, and whether it lasted copyShortAfter,
-// when the store counts as full until its free segments hold that copy.
+// when the store counts as full until its free segments hold that copy, or for hold since last. hold
+// outlives the run until a copy as large lands or has room.
 type copyShort struct {
 	since, last core.Tick
 	blocks      int
 	full        bool
+	hold        core.Tick
 }
 
 // copyFits reports whether the log has room for a recovery copy of n blocks whole, or would once every
@@ -242,13 +252,20 @@ func (s *Store) copyFits(n int) bool {
 	return room >= need
 }
 
-// copyRefused notes a recovery copy of n blocks refused for room, at the time cl.refusedAt has.
+// copyRefused notes a recovery copy of n blocks refused for room, at the time cl.refusedAt has; one of none
+// says nothing of the room a copy needs.
 func (s *Store) copyRefused(n int) {
+	if n == 0 {
+		return
+	}
 	c, at := &s.copies, max(s.cl.refusedAt, 1)
 	if c.since == 0 || !c.full && at-c.last > copyShortGap {
-		*c = copyShort{since: at}
+		*c = copyShort{since: at, hold: c.hold}
 	}
-	c.last, c.blocks, c.full = at, max(c.blocks, n), c.full || at-c.since >= copyShortAfter
+	c.last, c.blocks = at, max(c.blocks, n)
+	if !c.full && at-c.since >= copyShortAfter {
+		c.full, c.hold = true, min(max(2*c.hold, copyFullHold), copyFullMax)
+	}
 }
 
 // copyEnded notes how recovery write o ended once all its items are resolved.
@@ -268,11 +285,15 @@ func (s *Store) copyEnded(o *op) {
 }
 
 // checkCopyRoom ends the store's count as full for want of room for a copy once its free segments
-// hold that copy: cleaning yet to be done is not counted, so that a disk marked down comes back to
-// take the copy rather than to be marked down again.
-func (s *Store) checkCopyRoom() {
-	if s.copies.full && s.unavailable() == nil && s.log.CopyCost(uint64(s.copies.blocks)) <= s.log.WriteRoom() {
-		s.copies = copyShort{}
+// hold that copy, or for now once it lasted its hold: cleaning yet to be done is not counted, so that a disk
+// marked down comes back to take the copy rather than to be marked down again.
+func (s *Store) checkCopyRoom(now core.Tick) {
+	switch c := &s.copies; {
+	case !c.full || s.unavailable() != nil:
+	case s.log.CopyCost(uint64(c.blocks)) <= s.log.WriteRoom():
+		*c = copyShort{}
+	case now-min(c.last, now) >= c.hold:
+		*c = copyShort{blocks: c.blocks, hold: c.hold}
 	}
 }
 

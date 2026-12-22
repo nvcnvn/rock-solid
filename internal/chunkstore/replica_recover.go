@@ -44,6 +44,9 @@ type recoverChunk struct {
 	// no source is left, that a read is to find out about. formerLacks is the lead's formers, by place, that answered a
 	// read without the kept version whole.
 	full, formerLacks uint8
+	// empty is set while a member holding the kept version, or no member's holding any, shows the chunk without a block:
+	// its copy only frees room on its targets, so it goes to those with none.
+	empty bool
 }
 
 // maxFormers is the most former disks a lead reads a chunk from: formerLacks has a bit for each.
@@ -82,13 +85,13 @@ func (r *Replica) planRecovery(l *lead, pr *peering, e *PGEntry) {
 			continue
 		}
 		for _, cv := range rp.list {
-			l.todo = append(l.todo, recoverChunk{chunk: cv.Chunk, kept: cv.Version, targets: 1 << s})
+			l.todo = append(l.todo, recoverChunk{chunk: cv.Chunk, kept: cv.Version, targets: 1 << s, empty: cv.Version == 0})
 		}
 	}
 	if s := slot(r.cfg.Disk); s >= 0 && s < maxMembers {
 		for _, k := range pr.kept {
 			if k.lacking {
-				l.todo = append(l.todo, recoverChunk{chunk: k.chunk, kept: k.kept, targets: 1 << s})
+				l.todo = append(l.todo, recoverChunk{chunk: k.chunk, kept: k.kept, targets: 1 << s, empty: k.kept == 0})
 			}
 		}
 	}
@@ -103,6 +106,14 @@ func (r *Replica) planRecovery(l *lead, pr *peering, e *PGEntry) {
 		n++
 	}
 	l.todo = l.todo[:n]
+	for _, rp := range pr.replies {
+		for i := range rp.chunks {
+			c := &rp.chunks[i]
+			if j, ok := slices.BinarySearchFunc(l.todo, c.Chunk, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) }); ok && c.Empty && leftOff(c, l.todo[j].kept) {
+				l.todo[j].empty = true
+			}
+		}
+	}
 	for i := range l.todo {
 		t := &l.todo[i]
 		for s := range maxMembers {
@@ -139,12 +150,12 @@ func (l *lead) next(busy uint8) (j int, urgent bool) {
 			t.urgent, t.write = false, false
 			l.urgent = slices.Delete(l.urgent, k, k+1)
 			continue
-		case !t.busy && !t.wait && (t.write || !l.roomless && l.copyable(t, busy)):
+		case !t.busy && !t.wait && (t.write || l.copyable(t, busy)):
 			return l.urgent[k], true
 		}
 		k++
 	}
-	if l.roomless || l.lacking()&^l.full&^busy == 0 || l.dry && busy&l.dryBusy == l.dryBusy {
+	if l.lacking()&^l.full&^busy == 0 || l.dry && busy&l.dryBusy == l.dryBusy {
 		return -1, false
 	}
 	from := max(l.cursor, l.scan)
@@ -175,12 +186,12 @@ func (l *lead) lacking() uint8 {
 	return p
 }
 
-// copyable reports whether chunk t has a target with room and none a copy under way writes to,
+// copyable reports whether chunk t has a target with room, or needs none, and no target a copy under way writes to,
 // at places busy: a member's log takes a client write after the records ahead of it, so it
 // queues behind one chunk of this replica's recovery, not maxRecoveries.
 func (l *lead) copyable(t *recoverChunk, busy uint8) bool {
 	c := t.targets &^ l.full
-	return c != 0 && c&busy == 0
+	return (!l.roomless || t.empty) && c != 0 && c&busy == 0
 }
 
 // pending is the place in todo of chunk c while a member still lacks it, or -1.
@@ -265,7 +276,11 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 	_, e := r.table.entry(l.pg)
 	t := &l.todo[j]
 	copies := t.targets
-	if !t.write && !r.plant.copyPastGrants {
+	if t.empty && !t.write && r.roomRefused(ctx, e, t.targets, 0) != 0 {
+		t.wait = true
+		return
+	}
+	if !t.empty && !t.write && !r.plant.copyPastGrants {
 		if r.grantsAsOf < l.learned && !r.plant.copyBeforeGrants {
 			l.roomless = true
 			return

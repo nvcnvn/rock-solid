@@ -485,3 +485,80 @@ func TestReplayDoubtsNoVersionBeforeTheDisksDecision(t *testing.T) {
 		t.Fatalf("in doubt %+v, want version 6.1 alone", got)
 	}
 }
+
+// A member tells peering which chunks hold no block as clients read them now, a snapshot's blocks not
+// counted, and a write its PG has not decided is one. It gives up on one punched in many pieces, which costs peering
+// a walk of them all: such a chunk is reported as one with blocks.
+func TestPeeringHearsWhichChunksHoldNoBlock(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testConfig())
+	h.merging = true
+	h.sync(h.persist(0, 1, 2, nil))
+	want := map[core.ChunkID]bool{chunk(1): false, chunk(2): true, chunk(3): false, chunk(4): true, chunk(5): false, chunk(6): true, chunk(7): false}
+	for c := range uint32(7) {
+		h.sync(h.write(chunk(c+1), 0, fill(4*core.BlockSize, 1), 0))
+	}
+	h.sync(h.punch(chunk(2), 0, core.ChunkSize, 0))
+	h.sync(h.punch(chunk(3), 0, 2*core.BlockSize, 0))
+	h.sync(h.punch(chunk(3), 3*core.BlockSize, core.ChunkSize-3*core.BlockSize, 0))
+	h.sync(h.punch(chunk(4), 0, core.ChunkSize, 1))
+	h.sync(h.punch(chunk(5), 0, core.ChunkSize, 0))
+	for b := range uint32(emptyWalk) {
+		h.sync(h.punch(chunk(6), b*core.BlockSize, core.BlockSize, 0))
+		h.sync(h.punch(chunk(7), b*core.BlockSize, core.BlockSize, 0))
+	}
+	h.sync(h.punch(chunk(7), emptyWalk*core.BlockSize, core.BlockSize, 0))
+	h.gated(chunk(5), 0, fill(core.BlockSize, 2), 2)
+	h.settle()
+	got, _ := h.peerState(0, 1)
+	for _, c := range got {
+		if e, ok := want[c.Chunk]; !ok || c.Empty != e {
+			t.Errorf("chunk %v is reported empty %v, want %v", c.Chunk, c.Empty, e)
+		}
+		delete(want, c.Chunk)
+	}
+	if len(want) > 0 {
+		t.Errorf("not reported: %v", want)
+	}
+}
+
+// The copy of a chunk only frees room on its target, and goes past the count of the room there, when no member holds
+// any version of it or one that holds the kept version shows it without a block; not when a member lacks the kept
+// version and its older one has none.
+func TestACopyOnlyFreesRoomWhenTheKeptVersionHasNoBlock(t *testing.T) {
+	t.Parallel()
+	ch := chunkIn(pg0, 1, 0)
+	for _, tc := range []struct {
+		name           string
+		kept           uint64
+		source, target ChunkPeer
+		want           bool
+	}{
+		{"no version kept", 0, ChunkPeer{}, ChunkPeer{Logged: 3}, true},
+		{"the kept version has no block", 5, ChunkPeer{Whole: 5, Logged: 5, Empty: true}, ChunkPeer{Whole: 3, Logged: 3}, true},
+		{"it has some", 5, ChunkPeer{Whole: 5, Logged: 5}, ChunkPeer{Whole: 3, Logged: 3}, false},
+		{"only the lacking member's version has none", 5, ChunkPeer{Whole: 5, Logged: 5}, ChunkPeer{Whole: 3, Logged: 3, Empty: true}, false},
+	} {
+		for _, own := range []bool{false, true} {
+			c := newRCluster(t, rtable(1, 2))
+			c.call(0, func(_ *core.Context, r *Replica, _ *ReplicaOutput) {
+				l := &r.leads[r.lead(pg0)]
+				_, e := r.table.entry(pg0)
+				tc.source.Chunk, tc.target.Chunk = ch, ch
+				target, source := peerReply{disk: 3, chunks: []ChunkPeer{tc.target}}, peerReply{disk: 1, chunks: []ChunkPeer{tc.source}}
+				pr := &peering{}
+				if own {
+					target.disk, source.disk = 1, 3
+					pr.kept = []keptChunk{{chunk: ch, kept: tc.kept, lacking: true}}
+				} else {
+					target.list = []ChunkVersion{{Chunk: ch, Version: tc.kept}}
+				}
+				pr.replies = []peerReply{target, source}
+				r.planRecovery(l, pr, e)
+				if len(l.todo) != 1 || l.todo[0].empty != tc.want {
+					t.Errorf("%s, the primary lacks it %v: planned %+v, want one with empty %v", tc.name, own, l.todo, tc.want)
+				}
+			})
+		}
+	}
+}

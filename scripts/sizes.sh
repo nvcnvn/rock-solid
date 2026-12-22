@@ -19,7 +19,7 @@ internal/disklog/recovery.go 1044
 internal/meta/sessions_test.go 1267
 internal/loop/looptest/node_metas_test.go 1297
 internal/meta/ctlhost_test.go 1301
-internal/chunkstore/index.go 1128
+internal/chunkstore/index.go 1126
 internal/raftshard/host.go 1171
 internal/loop/looptest/round_test.go 1148
 internal/meta/members_test.go 1038
