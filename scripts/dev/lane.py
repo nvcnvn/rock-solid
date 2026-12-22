@@ -47,7 +47,7 @@ TABLE, LOG, FINDINGS = f"{STATE}/lanes.json", f"{STATE}/runs/lanes.log", f"{STAT
 STAGES = ("building", "review", "fixing", "gate", "landed", "stopped")
 WORKED, ENDED = STAGES[:3], STAGES[4:]
 os.environ["PATH"] += ":/usr/sbin:/sbin"  # launchd's jobs lack them: lsof, sysctl
-SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"] + (["-i", ENV["key"], "-o", "IdentitiesOnly=yes"] if ENV["key"] else [])
+SSH = ENV["ssh"].split() + ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
 os.environ["GIT_SSH_COMMAND"] = shlex.join(SSH)
 
 
