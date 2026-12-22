@@ -603,12 +603,12 @@ func (m *Machine) drain(o *op, out *Output) {
 // commits only while no purge is pending, its Txn checking the entry absent, and waits for one a
 // truncate the node took may have left, during which the truncate's drain cuts the writes sent
 // before it; reading the attributes again, it reads the entry with them and waits only while it
-// finds one, unless it is left with no writes to commit meanwhile. One whose handle's session the
-// mount left before it builds its Txn fails EIO, as the owner may have purged past its writes
-// without that drain. A resent one whose first send's commit landed commits again under a replay
-// ID of its own: writes acknowledged while that send was in flight need a later mtime, and the
-// replayed result is not what its Txn would have set. An FDATASYNC whose writes leave the size as
-// it is commits nothing: POSIX asks it for what reading the data back needs, and the mtime waits
+// finds one. Left with no writes meanwhile, as by a fence, it commits nothing. One whose handle's
+// session the mount left before it builds its Txn fails EIO, as the owner may have purged past its
+// writes without that drain. A resent one whose first send's commit landed commits again under a
+// replay ID of its own: writes acknowledged while that send was in flight need a later mtime, and
+// the replayed result is not what its Txn would have set. An FDATASYNC whose writes leave the size
+// as it is commits nothing: POSIX asks it for what reading the data back needs, and the mtime waits
 // for the next commit.
 func (m *Machine) commit(o *op, out *Output) {
 	ino := o.req.NodeID
@@ -654,6 +654,10 @@ func (m *Machine) commit(o *op, out *Output) {
 		if o.step == 1 {
 			if _, ok := m.took(o, ino); !ok {
 				n.wrote, m.changed = false, true
+				m.empty(o, out)
+				return
+			}
+			if !n.wrote {
 				m.empty(o, out)
 				return
 			}
