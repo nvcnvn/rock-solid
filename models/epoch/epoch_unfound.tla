@@ -21,6 +21,10 @@ DisprovedPlans ==
 FormerDroppedPlans ==
     {[Plan(MoveOut3, TwoOnPG2, {"ownfail", "rot", "norot3", "restart", "aftermoves", "formers"}) EXCEPT !.k = 4]}
 
+\* ci-unfound-ahead: y reaches disk 3 and fails on disk 2's own log, so disk 3 is listed for x; it restarts, which
+\* drops y, and disk 2 restarts past the lost record of x.
+AheadPlans == {[Plan(<<>>, TwoOnPG2, {"ownfail", "lostrec", "restart"}) EXCEPT !.k = 4]}
+
 \* Peering hears every disk it may, so a version it keeps in doubt has no holder left to wait for.
 PeerHearsAll(n, p) ==
     /\ PeerOpen(n, p)
