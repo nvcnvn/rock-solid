@@ -1073,7 +1073,7 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 		// A client's VM stands still with every clock frozen, and resumes; a control-plane node's
 		// rate rises within the headroom a margin leaves, once a run.
 		if faults && cf.IntN(6000) == 0 {
-			if c := clients[cf.IntN(len(clients))]; !c.dead && !stopped(c) {
+			if c := clients[cf.IntN(len(clients))]; !c.dead && now > c.stopTo {
 				c.stopTo, c.stood = now+sec+core.Tick(cf.IntN(2500))*step, true
 				c.clk.set(now, 0, 0)
 			}
