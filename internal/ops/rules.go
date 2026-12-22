@@ -43,7 +43,7 @@ var Rules = []Rule{
 	{"pg_unknown", Degraded, "which PGs neither their primary nor the leader reports", "#health-states", "reach the PG's primary or a control-plane voter"},
 	{"group_short", Degraded, "each group's voters up and placed", "#metadata-layer-metastore", "bring a voter's node back"},
 	{"electing", Degraded, "the control-plane voters that answered, none a leader under its lease, or a metadata group's voters read with a majority up, none naming a leader, for less than a failover", "#health-states", "wait for the election, then reach a voter if it lasts"},
-	{"maintenance", Degraded, "the table's maintenance marks", "#pools-and-redundancy", "end the maintenance once the node is back"},
+	{"maintenance", Degraded, "the table's maintenance marks", "#pools-and-redundancy", "none if the node is still to stop or away: the mark ends once it is back; end it by hand if the node is up and no longer to stop"},
 	{"halted_replica", Degraded, "each replica's halt index", "#daemon-restart-and-upgrade", "replace the halted replica"},
 	{"failed_device", Degraded, "each storage node's devices that failed to open, recover or format", "#node-facts", "if it never held rock-solid data and is meant for the cluster, zero its first 64 MiB and restart the node; if it held or may have, treat it as a dead disk, zeroing it only once no PG needs it; otherwise take it off the node's -device list"},
 	{"failing_disk", Degraded, "SMART critical warning, media errors, the store's I/O errors and checksum failures, and the detector's stalled and slow marks", "#alerts-and-capacity", "drain the disk"},

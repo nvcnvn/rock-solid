@@ -50,6 +50,9 @@ func (c *Control) detect(now core.Tick) {
 				// A clock that reads less than the age could not count it; the disk refills at once.
 				c.refills = append(c.refills, e.ID)
 			}
+		} else if e.Maint && e.Cause == chunkstore.DownSilent {
+			// The record holds a disk in maintenance up while it is away (holdDown), and its silence as its cause.
+			ds[i].Up, ds[i].DownSince = false, now
 		} else if markedDown(&c.table, e.ID) && names(&c.table, e.ID, false) {
 			// A step over several tables holds the record up until the last PG's mark, so it names no cause: the disk is held as if stalled, and no flicker counted.
 			ds[i].Up, ds[i].DownSince, ds[i].Cause, ds[i].Weighed = false, now, chunkstore.DownStalled, true
@@ -120,10 +123,14 @@ func (c *Control) diskView(live []chunkstore.RecordedDisk, now core.Tick) []Disk
 	return v
 }
 
-// bare is e without what is written only beside another change: a cause found later and ages that grow, a down disk's within an AgeStep.
+// bare is e without what is written only beside another change: a cause found later, but for the silence of a disk in maintenance, whose return ends the mark, and ages that grow, a down disk's within an AgeStep.
 func bare(e DiskEntry) []byte {
 	e.Age = e.Age / AgeStep * AgeStep
-	e.Health = chunkstore.Health{Out: e.Out}
+	h := chunkstore.Health{Out: e.Out}
+	if e.Maint && e.Cause == chunkstore.DownSilent {
+		h.Cause = e.Cause
+	}
+	e.Health = h
 	return appendDisk(nil, &e)
 }
 
@@ -156,12 +163,19 @@ func (c *Control) memberOps(ops []Op, n *ctlState) []Op {
 
 // holdDown keeps up in v each disk committed up that a PG of v's table still names live, as a table
 // cut short of its last PG's mark leaves it, and reports whether it kept any: the session table's
-// acknowledgment counts a disk down in the record as holding every version.
+// acknowledgment counts a disk down in the record as holding every version. One in maintenance has as
+// its cause only whether its node was silent, which is all a later leader reads of it.
 func (c *Control) holdDown(n *ctlState) bool {
 	held := false
 	for i := range min(len(n.disks), len(c.disks)) {
 		if d := &n.disks[i]; c.disks[i].Up && !d.Up && !d.Gone && names(&n.table, d.ID, false) {
 			d.Up, d.Age, held = true, 0, true
+			if d.Maint {
+				d.Cause = 0
+				if c.det.Silent(d.ID) {
+					d.Cause = chunkstore.DownSilent
+				}
+			}
 		}
 	}
 	return held

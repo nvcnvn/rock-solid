@@ -84,7 +84,7 @@ func (w *watched) inherit(r *RecordedDisk, now core.Tick) {
 		return
 	}
 	w.down, w.since, w.cause, w.damped, w.out = true, r.DownSince, max(r.Cause, DownSilent), r.Damped, r.Out
-	w.inherited = w.cause != DownSilent
+	w.inherited, w.silent = w.cause != DownSilent, w.cause == DownSilent
 	w.normal, w.normalFrom = w.inherited || w.damped, w.since
 	w.judged, w.counted = r.Weighed, r.Weighed
 	switch {

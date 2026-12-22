@@ -921,7 +921,7 @@ func TestNodeActionsShowOnNodeAndDiskLines(t *testing.T) {
 	for _, c := range []struct{ text, want string }{
 		{st.Text(), "node-3 down and out of service"},
 		{node2, ", maintenance until " + until(30*60_000_000)},
-		{disk2, "maint    until " + until(30*60_000_000) + ", or node maintenance -end"},
+		{disk2, "maint    until " + until(30*60_000_000) + ", or sooner: once the node is back, or by node maintenance -end"},
 		{node3, "node-3  down, out of service"},
 		{disk3, "hold     refills held until " + until(2*3600_000_000) + ", or node hold -end"},
 	} {

@@ -31,6 +31,7 @@ var noCalls = map[string]string{
 	"TestHeldSendsInterleavedKeepOrderAndFreeEveryBuffer": "one-way sends, each checked received in order",
 	"TestUpgradeTakesTheNextNodeOnlyWhenHealthy":          "synchronous calls to a fake cluster",
 	"TestADriveThatKeepsFlickeringEndsOutAndLosesNoWrite": "writes and reads each awaited at the run's end, which fails it without an answer",
+	"TestMaintainedNodeRebootsWithoutARefill":             "writes and reads each awaited at the run's end, which fails it without an answer",
 	"TestOverwritesOnASmallDiskKeepTheCleanersInvariants": "one store fed writes, each reply awaited by settleReply, which fails the run without one",
 	"TestRestartsKeepTheHeldWritesOfPGsDecidedApart":      "one store fed writes, run until none is left to finish",
 	"TestTwoRunsOfASeedGiveByteIdenticalTraces":           "two runs of one seed compared byte for byte",

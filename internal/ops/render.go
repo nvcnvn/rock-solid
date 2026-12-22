@@ -507,7 +507,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			b.WriteString(strings.TrimSuffix("drain    under way: "+d.ClassDrain, ": ") + "\n")
 		}
 		if d.Maintenance {
-			b.WriteString(fmt.Sprintf("maint    until %s, or node maintenance -end\n", ago(-int64(d.MaintenanceLeftUs))))
+			b.WriteString(fmt.Sprintf("maint    until %s, or sooner: once the node is back, or by node maintenance -end\n", ago(-int64(d.MaintenanceLeftUs))))
 		}
 		if d.Hold {
 			b.WriteString(fmt.Sprintf("hold     refills held until %s, or node hold -end\n", ago(-int64(d.HoldLeftUs))))
