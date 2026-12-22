@@ -371,8 +371,10 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 // the copies in flight to each at a chunk each and its live blocks as last reported, which a member
 // sums afresh for each recovery write it acknowledges: copying stops short of the room the grants
 // promised, whatever the leader saw when it granted them. A disk whose size the replica has not
-// learned has no room until it does. A chunk a client write waits on is copied regardless, since
-// stopping it would hold that write.
+// learned has no room until it does, and one that refused a recovery write for room has none for
+// fillHeld after: the count leaves out its log's own segments, and the refusal ends the interval,
+// so copying again at once would take a new interval at every round trip. A chunk a client write
+// waits on is copied regardless, since stopping it would hold that write.
 func (r *Replica) noRoom(ctx *core.Context, e *PGEntry, targets uint8) uint8 {
 	var no uint8
 	for s, m := range e.Members {
@@ -380,7 +382,7 @@ func (r *Replica) noRoom(ctx *core.Context, e *PGEntry, targets uint8) uint8 {
 		if s >= maxMembers || targets&(1<<s) == 0 {
 			continue
 		}
-		if d.blocks == 0 {
+		if d.blocks == 0 || d.noSpace != 0 && ctx.Now-min(d.noSpace, ctx.Now) < fillHeld {
 			no |= 1 << s
 			continue
 		}
