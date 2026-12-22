@@ -181,6 +181,9 @@ func TestRecoveryAndRebuildEqualLiveIndex(t *testing.T) {
 				t.Fatalf("seed %d: rebuilt pools' live blocks %v, the store kept %v", seed, got, pools)
 			}
 		}
+		if err := h.serves(recoveryChunks...); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
 		if w.slots {
 			slots.add(len(h.slotData) > 0, replayed, false)
 		}
@@ -239,6 +242,9 @@ func TestCrashBetweenRunAndManifest(t *testing.T) {
 		restart(h)
 		if h.loaded.LSN <= lost {
 			t.Fatalf("seed %d: recovered from manifest %+v, not one after the manifest at LSN %d", seed, h.loaded, lost)
+		}
+		if err := h.serves(recoveryChunks...); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
 }
@@ -312,6 +318,9 @@ func crashCycles(t *testing.T, seed uint64, plant plants, st *oracleStats) error
 	r := core.NewRand(seed)
 	replayed := false
 	err := violated(func() { replayed = crashCycle(t, h, w, r, seed, st) })
+	if err == nil {
+		err = h.serves(recoveryChunks...)
+	}
 	if w.slots {
 		st.slots.add(len(h.slotData) > 0, replayed, false)
 	}

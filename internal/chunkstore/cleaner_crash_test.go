@@ -97,7 +97,7 @@ func cleanerCrashLog(t *testing.T, seed uint64, plant plants, logPlant disklog.P
 	h.disk.CrashRandom(r)
 	h.crashAt = -1
 	h.cfg.CleanFree = 0
-	return h, freed, h.sliced(violated(func() {
+	err := h.sliced(violated(func() {
 		if !h.reopen(disklog.ModeOpen) {
 			t.Fatalf("seed %d: recovery stopped: %v", seed, h.s.Err())
 		}
@@ -106,6 +106,10 @@ func cleanerCrashLog(t *testing.T, seed uint64, plant plants, logPlant disklog.P
 		h.phase("the index rebuilt")
 		h.rebuild()
 	}))
+	if err == nil {
+		err = h.serves(cleanChunks...)
+	}
+	return h, freed, err
 }
 
 // [property] Crashes at any action of a workload that the cleaner keeps writing on a small disk

@@ -325,6 +325,7 @@ func (h *harness) reopen(mode disklog.Mode) bool {
 			h.expectIndex(invReplay)
 		}
 	}
+	h.calls.ForgetAll()
 	h.queue, h.out = nil, Output{}
 	h.abandoned, h.held = h.pool.Live(), nil
 	closeStore(h.t, h.s, h.pages)

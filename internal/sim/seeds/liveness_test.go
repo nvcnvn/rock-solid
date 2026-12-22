@@ -54,12 +54,14 @@ var noCalls = map[string]string{
 	"TestNodesRunAFencedVoterFirstInANodesListMarksNoLiveDiskDown": "node heartbeats only, every node and replica settled within a bound of the faults, which fails the run otherwise",
 	"TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles":       "each change, chunk write and purge entry awaited within a bound, which fails the run otherwise",
 	"TestARestartedProcessAdoptsOrMountsAnew":                      "one process fed events, a mount not held within a bound of its holder's start failing the run",
+	"TestWriteAdmissionHoldsAt90And95PercentFull":                  "one store fed writes, each awaited by its writer, the run failing if it stops with one outstanding",
+	"TestReplayPastPendingWrites":                                  "one index fed records",
+	"TestAClientKeepsItsRequestIDRules":                            "one client fed answers, every byte written counted completed at the run's end, which fails it otherwise",
 }
 
 // owed are the seeded runs that send calls and do not check them yet; each is owed by the unticked
 // sub-item of "Liveness after faults in every seeded run" in docs/checklist/phase-6-testing.md.
 var owed = map[string]bool{
-	"TestAClientKeepsItsRequestIDRules":                                     true,
 	"TestAClonedDiskIsRefused":                                              true,
 	"TestADiskCutOffBrieflyRejoinsAfterTheHeal":                             true,
 	"TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWrites":               true,
@@ -73,8 +75,6 @@ var owed = map[string]bool{
 	"TestAStoppedNodesDiskIsNotMarkedStalled":                               true,
 	"TestChunkClientsNextHolderOnAnOldTable":                                true,
 	"TestChunkClientsWriteAcrossPrimaryChangesAndAFence":                    true,
-	"TestCleanerSurvivesCrashes":                                            true,
-	"TestCrashBetweenRunAndManifest":                                        true,
 	"TestGiveUpsUnderFaultsLoseOnlyWhatIsLost":                              true,
 	"TestMetaReplicasOnADeviceCheckpointCompactAndRecover":                  true,
 	"TestNoChunkOfADeletedVolumeOutlivesItsSweep":                           true,
@@ -86,20 +86,13 @@ var owed = map[string]bool{
 	"TestPeeringKeepsAcknowledgedWritesAcrossPrimaries":                     true,
 	"TestPeeringKeepsAcknowledgedWritesAcrossPrimariesAtMinLiveOne":         true,
 	"TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup":       true,
-	"TestRaftShardsOnTheStoreCheckpointCompactAndRecover":                   true,
-	"TestRaftShardsRetainAtMostTheirShare":                                  true,
-	"TestReadsCompletingOutOfOrderReadWhatWasWritten":                       true,
-	"TestRecoveriesMatchTheCrashOracle":                                     true,
-	"TestRecoveryAndRebuildEqualLiveIndex":                                  true,
 	"TestReplayBuildsScenario":                                              true,
-	"TestReplayPastPendingWrites":                                           true,
 	"TestReplicatedWritesSurviveFaults":                                     true,
 	"TestReplicatedWritesSurviveFaultsOnASmallMemberDisk":                   true,
 	"TestRotAmongFaultsIsRepairedOrTrulyLost":                               true,
 	"TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost":                    true,
 	"TestStickyBadRegionsAreRepairedAndNoAcknowledgedWriteIsLost":           true,
 	"TestStickyBadRegionsOnSlotDisksAreRepaired":                            true,
-	"TestSubBlockWrites":                                                    true,
 	"TestSubBlockWritesMatchTheByteOracle":                                  true,
 	"TestTheDetectorMarksAFailedDiskDown":                                   true,
 	"TestTheMixedClientsRunKeepsItsInvariants":                              true,
@@ -110,7 +103,6 @@ var owed = map[string]bool{
 	"TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther":    true,
 	"TestTheMountsSizedRunKeepsItsInvariants":                               true,
 	"TestTheTruncateRunKeepsItsInvariants":                                  true,
-	"TestWriteAdmissionHoldsAt90And95PercentFull":                           true,
 	"TestWritesPassTheWriteLimitOnlyWhereAdmitted":                          true,
 }
 

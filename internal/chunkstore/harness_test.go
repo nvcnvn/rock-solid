@@ -67,6 +67,7 @@ type harness struct {
 	replies map[uint64]Reply
 	order   []uint64
 	nextID  uint64
+	calls   sim.Calls
 	acts    []core.Action
 	seqOf   map[uint32]uint64
 	// slotData is each chunk slot's data as its newest write sent it, by the slot's first LBA.
@@ -348,6 +349,7 @@ func (h *harness) take() {
 			h.t.Fatalf("request %d answered twice", r.ID)
 		}
 		h.replies[r.ID] = r
+		h.calls.Answer(r.ID)
 		h.order = append(h.order, r.ID)
 		if _, ok := h.changes[r.ID]; ok && r.Err == nil && r.Version != 0 && !h.light {
 			if !h.replied(r.ID) {
@@ -794,6 +796,7 @@ func (h *harness) repliesSurvive() {
 
 func (h *harness) id() uint64 {
 	h.nextID++
+	h.calls.Open(h.nextID, "request", h.ctx.Now)
 	return h.nextID
 }
 
