@@ -586,8 +586,9 @@ const invPurgeMisses = "a purge never misses a chunk written before a crash"
 type scanner func(start, end []byte, limit int, r *meta.ScanResult) error
 
 // purgeMisses checks that every chunk wrote names as holding data of an inode lies in the
-// inode's allocation, or, once the inode is removed, within its purge entry.
-func purgeMisses(scan scanner, wrote map[uint64]map[uint64]bool) error {
+// inode's allocation, or, once the inode is removed, within its purge entry, freed's once the purger
+// removed it.
+func purgeMisses(scan scanner, wrote map[uint64]map[uint64]bool, freed map[uint64]meta.Purge) error {
 	for _, ino := range slices.Sorted(maps.Keys(wrote)) {
 		k, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino, Tag: meta.InodeAttr})
 		var r meta.ScanResult
@@ -606,6 +607,9 @@ func purgeMisses(scan scanner, wrote map[uint64]map[uint64]bool) error {
 			var err error
 			e, err = meta.DecodePurge(r.KVs[0].Value)
 			entry = err == nil
+		}
+		if f, ok := freed[ino]; ok && !attr {
+			e, entry = f, true
 		}
 		for _, chunk := range slices.Sorted(maps.Keys(wrote[ino])) {
 			if attr && a.Holds(chunk, chunk) || entry && e.Start == 0 && e.End > chunk && (chunk < e.HoleLo || chunk >= e.HoleHi) {
@@ -892,7 +896,7 @@ func TestATruncateGrowsAFileCutTwiceByAnotherNode(t *testing.T) {
 			m.serve()
 		}
 		key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
-		h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+		h.punch(ino, key)
 	}
 
 	h.ok(h.write(ino, fh, 0, words(2, 0, 512)))

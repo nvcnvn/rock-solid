@@ -337,6 +337,7 @@ func (d *daemon) act(a *core.Action) {
 			d.created(&a.Msg)
 			d.lapseAtRaise()
 			d.crashAtCommit()
+			d.settles()
 		case !ok && a.Peer.Node >= devAt(0).Node && a.Peer.Node < firstClient:
 			d.wrote(&a.Msg)
 		}
@@ -933,12 +934,12 @@ func (r *fsRun) fence(d *daemon) {
 	r.take(d)
 }
 
-// evict fences d's session: at once, or in the truncate run and in one whose steps the recall model
+// evict fences d's session: at once, or in a run that purges and in one whose steps the recall model
 // checks as the control plane does, once the daemon, cut off from renewing until past its lease's
 // end, has let its lease run out, since a drain that ends at the fence, and the model, rely on the
 // fenced daemon committing nothing after it.
 func (r *fsRun) evict(d *daemon) {
-	if !r.truncating && r.conform == nil {
+	if !r.purging && r.conform == nil {
 		r.fence(d)
 		return
 	}

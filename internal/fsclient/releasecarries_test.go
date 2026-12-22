@@ -144,7 +144,7 @@ func TestAReleaseWaitsForNoWriterOutsideTheLock(t *testing.T) {
 			if i == 8 {
 				t.Fatalf("closes %v: the key is held after %d commits, each with a write of another process under no lock in it", closes, i)
 			}
-			w := h.write(ino, fh2, 128, words(uint64(i), 0, 8))
+			w := h.write(ino, fh2, 64, words(uint64(i), 0, 8))
 			h.chunksLand()
 			h.ok(w)
 			for _, s := range h.takeSent() {

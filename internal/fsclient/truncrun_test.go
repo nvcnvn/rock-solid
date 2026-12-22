@@ -37,8 +37,13 @@ type truncGhost struct {
 	inos []uint64
 	// slow is the first purge from settleFrom that ended past purgeWait after its last cut.
 	slow error
-	// truncates counts the cuts seen, and words the words of reads checked against them.
-	truncates, words int
+	// truncates counts the cuts seen, words the words of reads checked against them, and settles the
+	// settles, which cut nothing; settle is each file's last.
+	truncates, words, settles int
+	settle                    map[uint64]cut
+	// attr is each file's attributes in the current state, and changed when they last changed.
+	attr    map[uint64]meta.Attr
+	changed map[uint64]core.Tick
 }
 
 // cut is a purge entry from size the current state took at at, for the truncate called at asked,
@@ -60,20 +65,25 @@ type ghostWrite struct {
 	called, under core.Tick
 	synced        core.Tick
 	lost          bool
+	// died is when its daemon crashed, 0 until then, and size the largest its file had from its call
+	// to that, or as a Txn the daemon had sent committed it later: no client committed its bytes past it.
+	died core.Tick
+	size uint64
 }
 
-// look reads the attributes of ino, and its purge entry if there is one, from s.
+// lateLand is how long past a crash a chunk write the daemon had sent may still land.
+const lateLand = core.Tick(20_000)
+
+// look reads the attributes of ino, if s holds it, and its purge entry if there is one.
 func (r *fsRun) look(s *meta.Shard, ino uint64) (a meta.Attr, p meta.Purge, pending, ok bool) {
 	k, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino, Tag: meta.InodeAttr})
-	if s.Scan(k, append(k, 0), 1, &r.scan) != nil || len(r.scan.KVs) != 1 || meta.DecodeAttr(r.scan.KVs[0].Value, &a) != nil {
-		return a, p, false, false
-	}
+	ok = s.Scan(k, append(k, 0), 1, &r.scan) == nil && len(r.scan.KVs) == 1 && meta.DecodeAttr(r.scan.KVs[0].Value, &a) == nil
 	k, _ = meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
 	if s.Scan(k, append(k, 0), 1, &r.scan) == nil && len(r.scan.KVs) == 1 {
 		p, err := meta.DecodePurge(r.scan.KVs[0].Value)
-		return a, p, err == nil, true
+		return a, p, err == nil, ok
 	}
-	return a, p, false, true
+	return a, p, false, ok
 }
 
 // watch adds ino, if not 0, to the inodes observe looks at.
@@ -110,12 +120,30 @@ func (r *fsRun) observe() {
 			continue
 		}
 		live = append(live, ino)
+		if g.attr[ino] != a {
+			g.attr[ino], g.changed[ino] = a, now
+		}
 		was, seen := g.size[ino]
 		start, had := g.start[ino], g.pending[ino]
-		g.size[ino], g.pending[ino], g.start[ino] = a.Size, pending, p.Start
+		g.size[ino], g.start[ino] = a.Size, p.Start
+		if a.Size > was {
+			r.covers(ino, a.Size)
+		}
 		if pending && a.Size > p.Start && g.err == nil {
 			g.err = r.inodeErrorf(ino, "inode %#x's size %d at %d passes its pending purge from %d", ino, a.Size, now, p.Start)
 		}
+		last, settled := g.settle[ino]
+		switch settles := pending && p.Settles; {
+		case settles && (!settled || last.purged != 0):
+			g.settles++
+			g.settle[ino] = cut{at: now, size: p.Start}
+		case !settles && settled && last.purged == 0:
+			last.purged = now
+			g.settle[ino] = last
+			g.late(r, ino, last)
+		}
+		pending = pending && !p.Settles
+		g.pending[ino] = pending
 		cs := g.cuts[ino]
 		if pending && (!had || p.Start < start) {
 			asked := now
@@ -140,11 +168,18 @@ func (r *fsRun) observe() {
 				cs[j].purged = now
 			}
 		}
-		if n := len(cs); n > 0 && cs[n-1].purged == now && cs[n-1].at >= settleFrom && now-cs[n-1].at > purgeWait && g.slow == nil {
-			g.slow = r.inodeErrorf(ino, "inode %#x's purge from %d, cut at %d, ended at %d", ino, cs[n-1].size, cs[n-1].at, now)
+		if n := len(cs); n > 0 && cs[n-1].purged == now {
+			g.late(r, ino, cs[n-1])
 		}
 	}
 	g.inos = live
+}
+
+// late notes c, a purge of ino that just ended, if it is the first from settleFrom past purgeWait.
+func (g *truncGhost) late(r *fsRun, ino uint64, c cut) {
+	if c.at >= settleFrom && c.purged-c.at > purgeWait && g.slow == nil {
+		g.slow = r.inodeErrorf(ino, "inode %#x's purge from %d, put at %d, ended at %d", ino, c.size, c.at, c.purged)
+	}
 }
 
 // grewPast is what a growth of ino to size past cut c names: the sizes; the daemons of the writes
@@ -270,7 +305,7 @@ func (pr *runProc) truncNext() {
 			}
 			n := 8 * int64(rng.Range(1, 1024))
 			r.ids++
-			w := &ghostWrite{op: len(r.hist.Ops()), daemon: pr.d.k, ino: pr.ino, off: uint64(off), end: uint64(off + n), called: pr.truncCalled, under: pr.truncAt}
+			w := &ghostWrite{op: len(r.hist.Ops()), daemon: pr.d.k, ino: pr.ino, off: uint64(off), end: uint64(off + n), called: pr.truncCalled, under: pr.truncAt, size: r.tg.size[pr.ino]}
 			r.tg.writes[r.ids] = w
 			r.tg.byIno[pr.ino] = append(r.tg.byIno[pr.ino], w)
 			r.tape.Record(pr.ino, uint64(off+n), pr.d.k, "client %d on daemon %d: write %d bytes at %d of %s (inode %#x)", pr.client, pr.d.k, n, off, pr.name, pr.ino)
@@ -299,8 +334,60 @@ func (r *fsRun) refusedUnder(k int, ino, off, end uint64, since, until core.Tick
 	return false
 }
 
-// checkRead checks what pr's read at off returned, in a handle opened after the cuts it is checked
-// against: no word another node's write wrote before a cut lies at or past the cut's size, and no
+// covers notes that inode ino grew to size. That commits the bytes below it of every write but those
+// of a crashed daemon, whose own Txn it is only when size is the end of one of its writes, or of a
+// write's part in a chunk, or that of a truncate that never returned.
+func (r *fsRun) covers(ino, size uint64) {
+	cut := slices.ContainsFunc(r.hist.Ops(), func(op sim.Op) bool {
+		return op.Input[0] == sim.FileTruncate|ino<<8 && op.Input[1] == size && !op.Done
+	})
+	ws := r.tg.byIno[ino]
+	for _, w := range ws {
+		if w.died == 0 || cut || slices.ContainsFunc(ws, func(x *ghostWrite) bool {
+			return x.died == w.died && (size == x.end || size%core.ChunkSize == 0 && x.off < size && size < x.end)
+		}) {
+			w.size = max(w.size, size)
+		}
+	}
+}
+
+// died notes that daemon k crashed at at.
+func (g *truncGhost) died(k int, at core.Tick) {
+	for _, w := range g.writes {
+		if w.daemon == k && w.died == 0 {
+			w.died = at
+		}
+	}
+}
+
+// stale reports whether no read may show byte o of w: its daemon crashed with the byte past the size,
+// and no write or truncate that reaches past it may have looked at its gap before the byte landed. One
+// called by lateLand past the crash may have, unless it was committed before w's call, or its own
+// daemon crashed no later than w's. Nor is it stale under a later write that failed, whose range is no
+// gap, until #409: what the disk held there shows once the size covers it.
+func (r *fsRun) stale(w *ghostWrite, o uint64) bool {
+	if w.died == 0 || o < w.size {
+		return false
+	}
+	ops := r.hist.Ops()
+	from, until := ops[w.op].Invoke, w.died+lateLand
+	if slices.ContainsFunc(r.tg.byIno[w.ino], func(x *ghostWrite) bool {
+		return x.off <= o && o < x.end && ops[x.op].Invoke > from && (x.lost || r.refusedUnder(x.daemon, x.ino, x.off, x.end, ops[x.op].Invoke, r.s.Time()))
+	}) {
+		return false
+	}
+	if slices.ContainsFunc(r.tg.byIno[w.ino], func(x *ghostWrite) bool {
+		return x.end > o && ops[x.op].Invoke <= until && (x.synced == 0 || x.synced > from) && (x.died == 0 || x.died > w.died)
+	}) {
+		return false
+	}
+	return !slices.ContainsFunc(ops, func(op sim.Op) bool {
+		return op.Input[0] == sim.FileTruncate|w.ino<<8 && op.Input[1] > o && op.Invoke <= until && !(op.Done && op.Complete < from)
+	})
+}
+
+// checkRead checks what pr's read at off returned: no word a crashed client left past the size
+// (stale), and, in a handle opened after the cuts it is checked against, no word another node's write wrote before a cut lies at or past the cut's size, and no
 // word an fsync or close of a write's handle covered before the open is zero or short of what the
 // read asked for, unless a cut at or below it came while the write was in flight, its call's tick
 // included, or before the writer's node took it, by a truncate of its own process or the end of
@@ -323,6 +410,10 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 			return
 		}
 		wo := r.hist.Ops()[w.op]
+		if r.stale(w, o) {
+			r.tg.err = r.inodeErrorf(ino, "client %d read at %d of inode %#x the word of write %d, whose daemon crashed at %d with the size at most %d", pr.client, o, ino, v>>32, w.died, w.size)
+			return
+		}
 		for _, c := range cs {
 			if w.daemon != pr.d.k && c.size <= o && wo.Done && wo.Complete < c.at && c.at < pr.openAt {
 				r.tg.err = r.inodeErrorf(ino, "client %d read at %d of inode %#x the word of write %d, which returned at %d before the cut to %d at %d", pr.client, o, ino, v>>32, wo.Complete, c.size, c.at)
@@ -434,8 +525,8 @@ const (
 // shard's leader running its purger.
 func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r := newFSRunJitter(t, seed, p, truncJitter)
-	r.truncating, r.tape = true, sim.NewTape(r.s)
-	r.tg = truncGhost{size: map[uint64]uint64{}, start: map[uint64]uint64{}, pending: map[uint64]bool{}, cuts: map[uint64][]cut{}, explained: map[int]bool{},
+	r.truncating, r.purging, r.tape = true, true, sim.NewTape(r.s)
+	r.tg = truncGhost{size: map[uint64]uint64{}, start: map[uint64]uint64{}, pending: map[uint64]bool{}, cuts: map[uint64][]cut{}, explained: map[int]bool{}, settle: map[uint64]cut{}, attr: map[uint64]meta.Attr{}, changed: map[uint64]core.Tick{},
 		writes: map[uint64]*ghostWrite{}, byIno: map[uint64][]*ghostWrite{}}
 	return r
 }
@@ -444,31 +535,32 @@ func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 // files under the mount run's faults, writing back on odd seeds, so that writes land at their
 // flush, but each fence only once its daemon's lease ran out, while the shard's leader purges: no
 // read in a handle opened after a truncate the state applied finds a word the other node wrote
-// before it at or past its size, none finds zero where a write an fsync covered stood, with none
-// failing between, unless a truncate could cut it, and after a truncate the size grows only by
+// before it at or past its size, none finds a word a crashed client left past the size, none finds
+// zero where a write an fsync covered stood, with none failing between, unless a truncate could cut
+// it, and after a truncate the size grows only by
 // what writes and truncates since reach, never past a pending purge's start, which is the size of
 // a truncate of the file called by then, nor does the size an fsync or close returning 0 leaves
 // fall short of a write it covered, the daemons taking some drain asks again once their purge
-// ran. Once faults heal, each purge ends within purgeWait of its
-// last cut, and a call that may wait for a purge is timed from its end. Writing back, devices
-// refuse some buffered flushes for space.
+// ran. Once faults heal, each purge ends within purgeWait of its last cut, a call that may wait for a
+// purge is timed from its end or the file's last change, and none waits longer than callWait. Writing back, devices refuse some
+// buffered flushes for space.
 func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
-	var truncates, words, refused int
+	var truncates, words, refused, settles int
 	seeds.Run(t, 1, 10, func(seed uint64) {
 		r := newTruncRun(t, seed, plants{})
 		r.writeBack = seed%2 == 1
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-		truncates, words = truncates+r.tg.truncates, words+r.tg.words
+		truncates, words, settles = truncates+r.tg.truncates, words+r.tg.words, settles+r.tg.settles
 		for _, m := range r.refusedAt {
 			for _, ts := range m {
 				refused += len(ts)
 			}
 		}
 	})
-	if seeds.Default() && (truncates < 1400 || words < 2150000 || refused < 30) {
-		t.Fatalf("%d truncates seen, %d words read, %d buffered flushes refused", truncates, words, refused)
+	if seeds.Default() && (truncates < 1400 || words < 2150000 || refused < 30 || settles < 1) {
+		t.Fatalf("%d truncates seen, %d words read, %d buffered flushes refused, %d settles", truncates, words, refused, settles)
 	}
 }
 
@@ -477,7 +569,8 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 // (neg-no-cut); an extension that does not wait for the purge (neg-extend-over-purge); a purge
 // that does not wait for the openers' drains (neg-no-drain), writing back, with writes landing at
 // their flush; a drain ask with no purge pending that cuts the writes acknowledged since
-// (neg-drain-late-ask), caught on about 94 seeds in 100. Writing through, the run catches
+// (neg-drain-late-ask), caught on about 94 seeds in 100; a gap that holds bytes gone over without a
+// settle (neg-extend-unsettled), which shows a crashed client's. Writing through, the run catches
 // no-drain about once in 300 seeds; meta's TestAPurgeOfAnOpenFileWaitsForItsDrain has it.
 func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
@@ -492,6 +585,7 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		{plants{lateAskCuts: true}, 19, seeds.For(4, 40), false},
 		{plants{noDrain: true}, 3, seeds.For(18, 300), true},
 		{plants{shortRead: true}, 0, seeds.For(40, 40), false},
+		{plants{unsettled: true}, 7, seeds.For(7, 20), true},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newTruncRun(t, seed, c.p)
@@ -501,6 +595,15 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		}) {
 			t.Errorf("planted %+v, writing back %v: the scan from seed %d broke no %q", c.p, c.writeBack, c.seed, invTruncCut)
 		}
+	}
+}
+
+// A call that settles its file again and again, each purge ending in time, fails the truncate run.
+func TestACallThatSettlesForEverFailsTheTruncateRun(t *testing.T) {
+	r := newTruncRun(t, 0, plants{settlesOn: true})
+	r.inv.Only(invLive)
+	if ok, err := breaks(r.run(), invLive); !ok {
+		t.Fatalf("broke no %q: %v", invLive, err)
 	}
 }
 
@@ -582,8 +685,8 @@ func TestAPurgeNoTruncateAskedForFailsTheTruncateRun(t *testing.T) {
 	}
 }
 
-// staleTruncated is a file of r whose every truncate returned, the last to its current size, its
-// purge ended, and that holds no pending purge: a purge entry from its size now is one no truncate asks for.
+// staleTruncated is a file of r whose every truncate returned, those to its current size each with a
+// cut taken, its purge ended, and that holds no pending purge: a purge entry from its size now is one no truncate asks for.
 func (r *fsRun) staleTruncated() (ino, size uint64, ok bool) {
 	for _, f := range r.files {
 		ino := f.ino
@@ -592,11 +695,11 @@ func (r *fsRun) staleTruncated() (ino, size uint64, ok bool) {
 			continue
 		}
 		matched, open := false, false
-		for _, op := range r.hist.Ops() {
+		for i, op := range r.hist.Ops() {
 			if op.Input[0] != sim.FileTruncate|ino<<8 {
 				continue
 			}
-			if !op.Done || op.Output[0] != 0 {
+			if !op.Done || op.Output[0] != 0 || op.Input[1] == size && !r.tg.explained[i] {
 				open = true
 			}
 			matched = matched || op.Input[1] == size
@@ -610,7 +713,7 @@ func (r *fsRun) staleTruncated() (ino, size uint64, ok bool) {
 
 // A purge entry from a file's size, after every truncate of it returned and the one to that size
 // took its cut and purged, is one no truncate asks for, as a truncate's Txn applied twice would
-// leave: it fails the truncate run. Seed 0 reaches the shape at inode 0x2, size 18984.
+// leave: it fails the truncate run.
 func TestAStrayPurgeAtAnOldTruncatesSizeFailsTheTruncateRun(t *testing.T) {
 	for seed := uint64(0); seed < 8; seed++ {
 		r := newTruncRun(t, seed, plants{})
@@ -632,4 +735,61 @@ func TestAStrayPurgeAtAnOldTruncatesSizeFailsTheTruncateRun(t *testing.T) {
 		}
 	}
 	t.Fatal("no seed reached a file whose truncates all returned and purged")
+}
+
+// waitFrom is when a call or request on ino that began at from has waited since, as live counts
+// it: one that may wait for the file's purge, purges, from the end of the file's last purge or the
+// last change of its attributes, as either has a call that sets the size look and try again, and
+// not at all, false, while a purge is pending, as settled bounds that. One that waited longer than
+// callWait from settleFrom waits from its start, as it may do so for ever.
+func (r *fsRun) waitFrom(ino uint64, purges bool, from core.Tick) (core.Tick, bool) {
+	if !purges || r.s.Time()-max(from, settleFrom) > callWait {
+		return from, true
+	}
+	for _, c := range r.lastPurges(ino) {
+		if c.purged == 0 {
+			return 0, false
+		}
+		from = max(from, c.purged)
+	}
+	return max(from, r.tg.changed[ino]), true
+}
+
+// lastPurges is ino's last cut and its last settle, of those it had.
+func (r *fsRun) lastPurges(ino uint64) []cut {
+	cs := r.tg.cuts[ino]
+	cs = slices.Clone(cs[max(len(cs), 1)-1:])
+	if c, ok := r.tg.settle[ino]; ok {
+		cs = append(cs, c)
+	}
+	return cs
+}
+
+// settled checks that no purge entry of a file a process or a name holds, cut or settled from
+// settleFrom on, was pending longer than purgeWait after its last cut or settle.
+func (r *fsRun) settled() error {
+	if r.tg.slow != nil || !r.ended {
+		return r.tg.slow
+	}
+	check := func(ino uint64) error {
+		for _, c := range r.lastPurges(ino) {
+			if c.purged == 0 && r.s.Time()-max(c.at, settleFrom) > purgeWait {
+				return r.inodeErrorf(ino, "inode %#x's purge from %d has been pending since %d", ino, c.size, c.at)
+			}
+		}
+		return nil
+	}
+	for _, f := range r.files {
+		if err := check(f.ino); err != nil {
+			return err
+		}
+	}
+	for _, d := range r.ds {
+		for _, pr := range d.procs {
+			if err := check(pr.ino); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
