@@ -8,52 +8,112 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// A mkdir sent before a restore, its answer lost, whose connection's loss the client notices only
-// once it has a new session and the restored group's map, fails: sent again to the restored group
-// it would make its slot's counter anew, and the slot's lost files' inode numbers with it. One whose
-// session goes on is sent again.
-func TestAMkdirSentBeforeARestoreIsNotSentToTheRestoredGroup(t *testing.T) {
-	for _, session := range []uint64{7, 8} {
-		h := newMount(t, Config{})
-		h.mkdir(meta.RootInode, "first")
-		g, out := h.gate(7)
-		at := core.NodeID{Node: 77, Loop: 1}
-		mapped := func(group uint64) {
-			g.SetMembership(&h.ctx, []meta.Group{{ID: 1}, {ID: group, Start: []byte{meta.SpaceVolume}, Voters: []meta.Replica{{ID: 1, Node: at.Node, Disk: 9}}}}, []meta.DiskAddr{{Disk: 9, At: at}}, out)
-		}
-		sent := func(group uint64) (n int) {
-			for i := range out.Actions {
-				a := &out.Actions[i]
-				if to, kind, _, ok := meta.Peek(&a.Msg); a.Kind == core.ActNetSend && ok && kind == meta.KindTxn && to == group {
-					n++
+// A request sent before a restore, its answer lost, whose connection's loss the client notices only
+// once it has a new session and the restored group's map, fails: sent again to the restored group a
+// mkdir would make its slot's counter anew, and the slot's lost files' inode numbers with it, and a
+// lock would leave the key of a session that is gone. One whose session goes on is sent again.
+func TestNothingSentBeforeARestoreReachesTheRestoredGroup(t *testing.T) {
+	const root = meta.RootInode
+	for _, c := range []struct {
+		name string
+		req  func(ino, fh, dir uint64) fuseproto.Request
+	}{
+		{"mkdir", func(_, _, _ uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpMkdir, NodeID: root, Name: []byte("n"), Mode: 0o755}
+		}},
+		{"create", func(_, _, _ uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: root, Name: []byte("n"), Mode: uint32(meta.ModeFile | 0o644)}
+		}},
+		{"symlink", func(_, _, _ uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpSymlink, NodeID: root, Name: []byte("n"), NewName: []byte("to")}
+		}},
+		{"unlink", func(_, _, _ uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: root, Name: []byte("f")}
+		}},
+		{"rmdir", func(_, _, _ uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpRmdir, NodeID: root, Name: []byte("d")}
+		}},
+		{"rename", func(_, _, dir uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpRename, NodeID: root, Name: []byte("f"), NewDir: dir, NewName: []byte("g")}
+		}},
+		{"link", func(ino, _, _ uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: root, OldNodeID: ino, Name: []byte("l")}
+		}},
+		{"chmod", func(ino, _, _ uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: 0o600}}
+		}},
+		{"truncate", func(ino, _, _ uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 40}}
+		}},
+		{"setxattr", func(ino, _, _ uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpSetxattr, NodeID: ino, Name: []byte("user.a"), Data: []byte("v"), Size: 1}
+		}},
+		{"fsync", func(ino, fh, _ uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}
+		}},
+		{"flock", func(ino, fh, _ uint64) fuseproto.Request {
+			return lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)
+		}},
+		{"fcntl lock", func(ino, fh, _ uint64) fuseproto.Request {
+			return lk(fuseproto.OpSetlk, ino, fh, 1, 0, 9, fuseproto.LockWrite, false)
+		}},
+	} {
+		for _, session := range []uint64{7, 8} {
+			h := newMount(t, Config{})
+			dir := h.mkdir(root, "d")
+			ino, fh := h.create(root, "f")
+			g, out := h.gate(7)
+			h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+			at := core.NodeID{Node: 77, Loop: 1}
+			mapped := func(group uint64) {
+				g.SetMembership(&h.ctx, []meta.Group{{ID: 1}, {ID: group, Start: []byte{meta.SpaceVolume}, Voters: []meta.Replica{{ID: 1, Node: at.Node, Disk: 9}}}}, []meta.DiskAddr{{Disk: 9, At: at}}, out)
+			}
+			sent := func(group uint64) (n int) {
+				for i := range out.Actions {
+					a := &out.Actions[i]
+					if to, kind, _, ok := meta.Peek(&a.Msg); a.Kind == core.ActNetSend && ok && kind == meta.KindTxn && to == group {
+						n++
+					}
 				}
+				return n
 			}
-			return n
-		}
-		mapped(2)
-		h.held = true
-		u := h.send(fuseproto.Request{Opcode: fuseproto.OpMkdir, NodeID: meta.RootInode, Name: []byte("d"), Mode: 0o755})
-		if len(h.sent) != 1 {
-			t.Fatalf("a mkdir sent %d Txns", len(h.sent))
-		}
-		g.txn(&h.ctx, h.sent[0])
-		if sent(2) != 1 {
-			t.Fatal("the mkdir's Txn did not go to its group's leader")
-		}
-		g.SetSession(&h.ctx, session, meta.SessionLease, out)
-		mapped(3)
-		out.Reset()
-		g.OnEvent(&h.ctx, &core.Event{Kind: core.EvPeerLost, Peer: at}, out)
-		if session == 7 {
-			if sent(3) != 1 {
-				t.Fatal("a mkdir whose session goes on was not sent again")
+			mapped(2)
+			h.held = true
+			u := h.send(c.req(ino, fh, dir))
+			for len(h.sent) == 0 && len(h.reads) > 0 {
+				rs := h.reads
+				h.reads = nil
+				for _, rd := range rs {
+					h.answerRead(rd)
+				}
+				h.serve()
 			}
-			continue
-		}
-		h.out.Replies = out.Replies
-		h.serve()
-		if h.errno(u, EIO); sent(3) != 0 {
-			t.Fatal("a mkdir from before the restore was sent to the restored group")
+			if len(h.sent) != 1 {
+				t.Fatalf("a %s sent %d Txns", c.name, len(h.sent))
+			}
+			g.txn(&h.ctx, h.sent[0])
+			if sent(2) != 1 {
+				t.Fatalf("the %s's Txn did not go to its group's leader", c.name)
+			}
+			g.SetSession(&h.ctx, session, meta.SessionLease, out)
+			mapped(3)
+			replies := out.Replies
+			out.Replies = nil
+			out.Reset()
+			g.OnEvent(&h.ctx, &core.Event{Kind: core.EvPeerLost, Peer: at}, out)
+			if session == 7 {
+				if sent(3) != 1 {
+					t.Errorf("a %s whose session goes on was not sent again", c.name)
+				}
+				continue
+			}
+			if n := sent(3); n != 0 {
+				t.Errorf("a %s from before the restore was sent to the restored group", c.name)
+				continue
+			}
+			h.out.Replies = append(replies, out.Replies...)
+			h.serve()
+			h.errno(u, EIO)
 		}
 	}
 }
