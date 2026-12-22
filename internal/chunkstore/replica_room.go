@@ -37,7 +37,7 @@ func (r *Replica) disk(d uint32) *diskInfo {
 // sums afresh for each recovery write it acknowledges: copying stops short of the room the grants
 // promised, whatever the leader saw when it granted them. A disk whose size the replica has not
 // learned has no room until it does, and one that refused a recovery write for room has none while
-// roomRefused says so. A chunk a client write waits on is copied regardless, since stopping it would
+// roomRefused says so. A chunk with no block, whose copy only frees room, is not counted, and one a client write waits on is copied regardless, since stopping it would
 // hold that write.
 func (r *Replica) noRoom(ctx *core.Context, e *PGEntry, targets uint8) uint8 {
 	no := r.roomRefused(ctx, e, targets, core.BlocksPerChunk)

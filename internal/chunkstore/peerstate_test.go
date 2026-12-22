@@ -485,3 +485,33 @@ func TestReplayDoubtsNoVersionBeforeTheDisksDecision(t *testing.T) {
 		t.Fatalf("in doubt %+v, want version 6.1 alone", got)
 	}
 }
+
+// A member tells peering which chunks hold no block as clients read them now, a snapshot's blocks not
+// counted, and a write its PG has not decided is one.
+func TestPeeringHearsWhichChunksHoldNoBlock(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testConfig())
+	h.merging = true
+	h.sync(h.persist(0, 1, 2, nil))
+	want := map[core.ChunkID]bool{chunk(1): false, chunk(2): true, chunk(3): false, chunk(4): true, chunk(5): false}
+	for c := range uint32(5) {
+		h.sync(h.write(chunk(c+1), 0, fill(4*core.BlockSize, 1), 0))
+	}
+	h.sync(h.punch(chunk(2), 0, core.ChunkSize, 0))
+	h.sync(h.punch(chunk(3), 0, 2*core.BlockSize, 0))
+	h.sync(h.punch(chunk(3), 3*core.BlockSize, core.ChunkSize-3*core.BlockSize, 0))
+	h.sync(h.punch(chunk(4), 0, core.ChunkSize, 1))
+	h.sync(h.punch(chunk(5), 0, core.ChunkSize, 0))
+	h.gated(chunk(5), 0, fill(core.BlockSize, 2), 2)
+	h.settle()
+	got, _ := h.peerState(0, 1)
+	for _, c := range got {
+		if e, ok := want[c.Chunk]; !ok || c.Empty != e {
+			t.Errorf("chunk %v is reported empty %v, want %v", c.Chunk, c.Empty, e)
+		}
+		delete(want, c.Chunk)
+	}
+	if len(want) > 0 {
+		t.Errorf("not reported: %v", want)
+	}
+}
