@@ -9,6 +9,8 @@ import (
 
 // giveUpPlants is the bugs planted in what peering takes of a PG given up and of a member answering lost.
 type giveUpPlants struct {
+	// lostHoldsZero leaves a member answering lost off the list of a chunk kept at 0, though it may hold a version of it.
+	lostHoldsZero bool
 	// skipPastGiveUp has peering of a PG given up skip every past interval, not only those up to the give-up.
 	skipPastGiveUp bool
 	// skipPastFound has it skip the activated interval whose unfound chunks were given up; giveUpKeepsActivated has the last activated interval fix older versions though it was given up; lostCopyWiped takes no candidate from a disk answering lost then.
@@ -72,7 +74,7 @@ func upAt(e *PGEntry, r *peerReply, i uint32) bool {
 	return i < e.Activated && r.decided == i || upIn(e, r.disk, i)
 }
 
-// keep is the keep rule over the replies peering of e's interval reached, appending to dst each chunk a reply names, in chunk order, and setting the list of each reply from an up member of the interval. LS, the newest interval whose decision a reached member persisted and, unless an operator gave it up (decisionGivenUp), at least e's last activated one, fixes every version below it: a member that persisted LS lists the version LS kept or, listing nothing, holds it as its newest below LS. A version of LS or later is kept unless a reached member up in its interval holds neither it nor a later version nor a listing of one, with the exceptions of keeps, and every version a kept one rests on is kept. A version in doubt counts as held: its record's block may have rotted after it was acknowledged, and the member, holding less, is listed and refilled. Members report their newest whole version, which suffices beside the version in doubt: the newest kept version is the newest whole version of some reached member, since a later interval that took writes activated, so its members persisted it and LS would be at least it, unless a member that lost it holds it in doubt while the others hold it only below a newer version; so a version in doubt is a candidate too, unless sourced finds it lost on every copy. One kept that no reply holds whole nor as its image gives way to the oldest later version of its interval a reply holds whole (heldAbove). A member is left off the list only if it lists nothing and holds the kept version as its newest whole one, or as its image (isImage), for which it gets an image entry.
+// keep is the keep rule over the replies peering of e's interval reached, appending to dst each chunk a reply names, in chunk order, and setting the list of each reply from an up member of the interval. LS, the newest interval whose decision a reached member persisted and, unless an operator gave it up (decisionGivenUp), at least e's last activated one, fixes every version below it: a member that persisted LS lists the version LS kept or, listing nothing, holds it as its newest below LS. A version of LS or later is kept unless a reached member up in its interval holds neither it nor a later version nor a listing of one, with the exceptions of keeps, and every version a kept one rests on is kept. A version in doubt counts as held: its record's block may have rotted after it was acknowledged, and the member, holding less, is listed and refilled. Members report their newest whole version, which suffices beside the version in doubt: the newest kept version is the newest whole version of some reached member, since a later interval that took writes activated, so its members persisted it and LS would be at least it, unless a member that lost it holds it in doubt while the others hold it only below a newer version; so a version in doubt is a candidate too, unless sourced finds it lost on every copy. One kept that no reply holds whole nor as its image gives way to the oldest later version of its interval a reply holds whole (heldAbove). A member is left off the list only if it lists nothing and holds the kept version as its newest whole one, or as its image (isImage), for which it gets an image entry. One answering lost claims version 0 of a chunk whose version it names in doubt, which is no proof that it holds none: it is listed for 0 too, or it would keep the version the decision drops.
 func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, plant replicaPlants) ([]replyChunk, []keptChunk) {
 	ls, given := e.peersFrom(), e.decisionGivenUp()
 	switch {
@@ -128,7 +130,7 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 				if k.kept != 0 {
 					r.list = append(r.list, cv)
 				}
-			case leftOff(&g[j].ChunkPeer, k.kept) || plant.relistNever && g[j].Whole == k.kept && g[j].Logged == k.kept || plant.noListAbove && g[j].Whole > k.kept && !g[j].Listed:
+			case leftOff(&g[j].ChunkPeer, k.kept) && !(k.kept == 0 && r.lost && g[j].Doubt != 0 && !plant.lostHoldsZero) || plant.relistNever && g[j].Whole == k.kept && g[j].Logged == k.kept || plant.noListAbove && g[j].Whole > k.kept && !g[j].Listed:
 			case isImage(r, &g[j].ChunkPeer, k.kept, r.disk == own, plant):
 				r.imaged = append(r.imaged, cv)
 			default:

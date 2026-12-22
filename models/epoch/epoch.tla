@@ -1091,9 +1091,12 @@ DoubtedEverywhere(p, J, c) ==
 \* A member's missing-list entry: the kept version, unless it holds it as its
 \* newest and lists nothing. Only recovery removes an entry: a member that
 \* still lists a chunk may hold a dropped version's bytes under a newer write.
-\* One that proves no version whole is listed even for 0, as it may hold one.
+\* One past a lost record that names a version in doubt is listed even for 0:
+\* that it claims none whole is no proof that it holds none, and off the list it
+\* would keep the version the decision drops (LostHoldsZero).
 Entry(d, c, K) ==
-    IF \/ /\ ~Unproven(d, c) /\ Newest(Held(d, c)) = K
+    IF \/ /\ IF K = 0 /\ ChunkPG[c] \in lost[d] /\ dbt[d][c] # 0 THEN Bug("LostHoldsZero")
+             ELSE ~Unproven(d, c) /\ Newest(Held(d, c)) = K
           /\ (miss[d][c] = NoMiss \/ Bug("PeeringClearsMissing"))
        \/ Bug("NoListAbove") /\ Newest(Held(d, c)) > K /\ miss[d][c] = NoMiss
     THEN NoMiss ELSE K
@@ -4461,6 +4464,11 @@ RotDownPlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneW
 LostPlans == {[Plan(<<>>, TwoWhole, {"lostrec", "restart"}) EXCEPT !.k = 2]}
 LostDownPlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneWhole, {"lostrec", "restart", "aimed"}) EXCEPT !.k = 2]}
 LostAllPlans == LostPlans \cup LostDownPlans
+\* LostDroppedPlans: on PG 2, a write reaches disk 3 and fails on disk 2's own
+\* log, so no client hears of it; disk 3 restarts past a record lost before the
+\* write, and the interval that drops the write is followed by another (#386).
+LostDroppedPlans ==
+    {[Plan(<<>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"ownfail", "lostrec", "lostother", "restart"}) EXCEPT !.k = 3]}
 \* HeldReplyPlans: member 3, which leads PG 1 (Mem3Back), is down for a write and back; member 2
 \* restarts past the write's record after it answered 3's peering, or once 3
 \* recovers from it (#395). HeldReplyShort leaves out the refusals ("past"), for the negatives.

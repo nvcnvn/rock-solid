@@ -854,7 +854,6 @@ func runPrimaryRunIn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	c.onFormat = r.formatted
 	epochs := watchEpochs(c, &a.rec)
 	epochs.claim = r.rot.claim
-	r.rot.holdOffReoffered(epochs)
 	x := c.record()
 	c.inv.Register(invLinearizable, func() error {
 		if !r.ended {
