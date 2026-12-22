@@ -10,6 +10,9 @@
 #   scripts/dev/tryrun.sh scripts/gate-test.sh ./internal/meta ./internal/lease   the same of the gate's own tests of them
 #   scripts/dev/tryrun.sh SEEDS=500 scripts/seeds.sh TestFoo      variables before the command pass through,
 #   scripts/dev/tryrun.sh env SEEDS=500 scripts/seeds.sh TestFoo  with or without env
+#   JOBS=3 scripts/dev/tryrun.sh scripts/models.sh ci epoch     each job runs its share of the configurations, evened by
+#                                                       scripts/model-times.tsv; one job unless JOBS asks for more. A job
+#                                                       ends at 60 minutes, and all of epoch's take about 17 hours
 # Any other command runs in one job. It pushes HEAD to try/<worktree name> (force), dispatches main's try
 # workflow to check it out, waits in line, first come, first served, while a gate run has a job waiting for a runner or the account's try jobs would
 # pass their cap (ci-supply.py --hosted: 15 while a gate needs the account's other runners, else 30), cancels the seed sweep when it
@@ -44,6 +47,7 @@ word=$1
 while [[ $word == *=* ]]; do shift; word=${1:-}; done
 case $word in
 scripts/seeds.sh | scripts/gate-test.sh | go) jobs=${JOBS:-$MAX_JOBS} ;;
+scripts/models.sh) jobs=${JOBS:-1} ;;
 *) jobs=1 ;;
 esac
 ((jobs >= 1 && jobs <= MAX_JOBS)) || { echo "tryrun: JOBS must be 1 to $MAX_JOBS" >&2; exit 2; }

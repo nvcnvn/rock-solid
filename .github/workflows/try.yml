@@ -1,8 +1,9 @@
 # An agent's mid-work check of the commit sha, pushed to the try/<name> branch, started by tryrun.sh from
 # main, so a change to this file reaches every branch once it lands: runs one command split across the
-# parts' jobs, scripts/seeds.sh by each test's seeds and go test by package; any other command runs in
-# the first job alone. runner picks hosted runners or one of the self-hosted classes, rs-mac (the Mac's Lima
-# VM rs-ci, Linux arm64) or sys2 (the SYS-2, Linux amd64); tryrun.sh picks a free one by default.
+# parts' jobs, scripts/seeds.sh by each test's seeds, go test by package and scripts/models.sh ci by
+# configuration; any other command runs in the first job alone. runner picks hosted runners or one of the
+# self-hosted classes, rs-mac (the Mac's Lima VM rs-ci, Linux arm64) or sys2 (the SYS-2, Linux amd64);
+# tryrun.sh picks a free one by default.
 # A ci run of scripts/models.sh saves each configuration's pass under the cache key the gate's plan would look up
 # on that tree (the passes job), so a gate of the same tree skips it.
 name: try
@@ -50,8 +51,11 @@ jobs:
         part: ${{ fromJSON(inputs.parts) }}
     runs-on: ${{ inputs.runner != 'hosted' && fromJSON(format('["self-hosted", "{0}"]', inputs.runner)) || 'ubuntu-latest' }}
     timeout-minutes: 60
+    # An output a part, as the parts share the job's; tryrun.sh's MAX_JOBS is 3.
     outputs:
-      passes: ${{ steps.passes.outputs.passes }}
+      passes0: ${{ steps.passes.outputs.passes0 }}
+      passes1: ${{ steps.passes.outputs.passes1 }}
+      passes2: ${{ steps.passes.outputs.passes2 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,16 +98,17 @@ jobs:
         if: ${{ !cancelled() && steps.command.outcome != 'skipped' }}
         env:
           COMMAND: ${{ inputs.command }}
+          SHARD: ${{ strategy.job-index }}
         run: .ci/scripts/try-part.sh --passes "$RUNNER_TEMP/models.log" "$COMMAND" >>"$GITHUB_OUTPUT"
 
   # Saves the try job's passes, one cache entry a configuration as the gate's models job saves them, 16 a job.
   passes:
     needs: try
-    if: ${{ !cancelled() && needs.try.outputs.passes != '' && needs.try.outputs.passes != '[]' }}
+    if: ${{ !cancelled() && (needs.try.outputs.passes0 != '' || needs.try.outputs.passes1 != '' || needs.try.outputs.passes2 != '') }}
     name: passes (${{ strategy.job-index }})
     strategy:
       matrix:
-        include: ${{ fromJSON(needs.try.outputs.passes) }}
+        include: ${{ fromJSON(format('[{0}{1}{2}{3}{4}]', needs.try.outputs.passes0, needs.try.outputs.passes0 != '' && (needs.try.outputs.passes1 != '' || needs.try.outputs.passes2 != '') && ',' || '', needs.try.outputs.passes1, needs.try.outputs.passes1 != '' && needs.try.outputs.passes2 != '' && ',' || '', needs.try.outputs.passes2)) }}
     runs-on: ubuntu-latest
     steps:
       # This workflow's own scripts, main's when dispatched from there: sha may predate them.

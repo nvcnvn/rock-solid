@@ -89,6 +89,26 @@ is "the gate's tests, the raft fork's in the first part" "env scripts/gate-test.
 is "the gate's rest, which is not split" "no package in this part" "$(part 1 2 'scripts/gate-test.sh rest')"
 is "seeds.sh, which splits its own seeds" "env scripts/seeds.sh TestA" "$(part 1 2 'scripts/seeds.sh TestA')"
 is "another command's second part" "only the first part runs scripts/lint.sh" "$(part 1 2 scripts/lint.sh)"
+printf 'm/ci.cfg\t100\nm/neg-x.cfg\t50\nn/ci.cfg\t40\n' >scripts/model-times.tsv
+touch models/m/neg-{x,y}.cfg models/n/ci.cfg
+# models WHAT WANT SHARD SHARDS COMMAND
+models() { is "models.sh $1" "$2" "$(part "$3" "$4" "$5" 2>/dev/null)"; }
+models "first part, the unlisted configuration" "env A=1 scripts/models.sh ci m/neg-y.cfg" 0 2 'A=1 scripts/models.sh ci m models/n/ci.cfg'
+models "second part, the rest, one named twice" "env scripts/models.sh ci m/ci.cfg m/neg-x.cfg n/ci.cfg" 1 2 'scripts/models.sh ci m models/n/ci.cfg n'
+# A sort that orders otherwise in any locale but C.
+mkdir sortbin && printf '#!/bin/bash\n[ "${LC_ALL:-}" = C ] || set -- -r "$@"\nexec %s "$@"\n' "$(command -v sort)" >sortbin/sort && chmod +x sortbin/sort
+PATH=$PWD/sortbin:$PATH models "two of one length, the same split in every locale" "env scripts/models.sh ci m/neg-y.cfg" 0 2 'scripts/models.sh ci m/neg-y.cfg m/neg-z.cfg'
+models "every model by default, one without negatives once" "env scripts/models.sh ci m/neg-x.cfg n/ci.cfg" 2 3 scripts/models.sh
+models "a model that is not there" "env scripts/models.sh ci gone" 0 2 'scripts/models.sh ci gone'
+models "a part past the configurations" "no configuration in this part" 1 2 'scripts/models.sh ci m/ci.cfg'
+models "in one part, as it is" "env scripts/models.sh ci m" 0 1 'scripts/models.sh ci m'
+models "in another mode" "only the first part runs scripts/models.sh sim m" 1 2 'scripts/models.sh sim m'
+# A gate-plan.sh whose --passes prints $PASSES.
+printf '#!/bin/bash\ncase $1 in\n--passes) echo "$PASSES" ;;\nesac\n' >scripts/gate-plan.sh && chmod +x scripts/gate-plan.sh
+partpasses() { PASSES=$1 SHARD=2 "$repo/scripts/try-part.sh" --passes models.log 'scripts/models.sh ci m'; }
+is "a part's passes, for the workflow to join" 'passes2={"keys":["k"]},{"keys":["l"]}' "$(partpasses '[{"keys":["k"]},{"keys":["l"]}]')"
+is "a part with no pass" "passes2=" "$(partpasses '[]')"
+rm scripts/gate-plan.sh
 printf '#!/bin/bash\necho "testing: warning: no tests to run"\n' >wrap && chmod +x wrap
 ! RS_WRAP=./wrap "$repo/scripts/try-part.sh" 'go test -run TestGone ./internal/a' >/dev/null || fail "a -run filter that matches no test passed"
 
