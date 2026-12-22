@@ -48,6 +48,8 @@ chmod +x "$T/bin/gh"
 py=$(type -ap python3 | sed -n 2p)
 for _ in 1 2 3 4 5; do "$py" "$here/ci-supply.py" --hosted >>"$T/answers" & done; wait
 check "five asks of hosted's slots" "$(sort -u "$T/answers") $(grep -c '' "$T/calls")" "19 0 0 1 3"
+rm "$T/H/runs/hosted.txt"; "$py" "$here/ci-supply.py" --hosted >>"$T/answers"
+check "a later ask reads a started try run's jobs from the file" "$(sort -u "$T/answers") $(grep -c '' "$T/calls")" "19 0 0 1 5"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo "$PEAK" ;; esac\n' >"$T/bin/ssh"
 rm "$T/bin/sleep" "$T/bin/python3" "$T/bin/gh"
 

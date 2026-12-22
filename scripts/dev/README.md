@@ -105,7 +105,9 @@ So `boxrun.sh`, `tryrun.sh`, `deeprun.sh` and `land-after.sh` learn how their ru
 newest 100 runs, asked for at most once a minute by whichever waiter looks first. A refused request is "no answer yet": the
 waiter says so once and goes on waiting. The scripts that decide about every active run (`preempt.py`, `ci-supply.py`,
 `tryrun.sh` when it looks for room) and `../land.sh` ask by themselves, as 100 runs reach back only a few hours; the hosted
-slots every waiting boxrun asks for (`ci-supply.py --hosted`) are shared from `runs/hosted.txt` for a minute.
+slots every waiting boxrun asks for (`ci-supply.py --hosted`) are shared from `runs/hosted.txt` for a minute. The job list of each active
+run, the largest use, is asked for once a minute for `preempt.py` and `ci-supply.py` together (`ghjobs.py`, `runs/jobs/`), and
+every 4 minutes for a try run whose jobs have all started.
 
 ## Logs and state
 

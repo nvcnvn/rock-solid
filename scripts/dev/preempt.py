@@ -17,6 +17,8 @@ import json, os, statistics, subprocess, sys, time
 from collections import Counter, defaultdict
 from datetime import datetime
 
+import ghjobs
+
 ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh")],
                                                    capture_output=True, text=True, check=True).stdout.splitlines())
 R = ENV["repo"]
@@ -290,7 +292,7 @@ def live(act):
     ks = {r["klass"] for r in runs}
     if not any(not e.get("done") and e["klass"] != 3 for e in state["runs"].values()) and (not ks or max(ks) == min(ks)):
         return save(spath, state)
-    jobs = [job_of(j, now) for r in runs for j in api(f"repos/{R}/actions/runs/{r['id']}/jobs?per_page=100").get("jobs", [])]
+    jobs = [job_of(j, now) for r in runs for j in ghjobs.jobs(ENV, r["id"], r["wf"], lambda a: gh(*a[1:])[1])]
     cancels, requeues, holds = decide(runs, jobs, cap, history(), state, now)
     os.makedirs(f"{H}/runs/preempt-held", exist_ok=True)
     for r, pools, why in cancels:

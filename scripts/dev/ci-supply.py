@@ -8,6 +8,8 @@ Read-only: it never cancels, reruns or kills anything; an ADVICE line says what 
 import calendar, json, os, subprocess, sys, time
 from collections import Counter
 
+import ghjobs
+
 ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh")],
                                                    capture_output=True, text=True, check=True).stdout.splitlines())
 KEY = ["-i", ENV["key"], "-o", "IdentitiesOnly=yes"] if ENV["key"] else []
@@ -90,19 +92,18 @@ for run in (r for r in runs if r["status"] != "completed"):
     if wf in ("try", "models") and br == "main" and run["displayTitle"] != wf:
         br = run["displayTitle"].split()[1]
     rr, rq, mq = Counter(), Counter(), 0
-    for page in api(f"repos/{R}/actions/runs/{rid}/jobs?per_page=100"):
-        for j in page.get("jobs", []):
-            if j["status"] == "completed":
-                continue
-            c = cls(j["labels"])
-            if j["status"] == "queued":
-                # These workflows' hosted jobs past their max-parallel wait on the run, not for a runner.
-                rq[c] += 1; queued[c] += not (wf in ("models", "sqlite", "sweep", "sweep-night") and c == "hosted")
-                if wf == "gate" and c == "rs-mac" and time.time() - calendar.timegm(time.strptime(j["created_at"], "%Y-%m-%dT%H:%M:%SZ")) > 600:
-                    mac_stuck[rid] = br
-                mq += c == "hosted" and j["name"].startswith("models")
-            else:
-                rr[c] += 1; running[c] += 1
+    for j in ghjobs.jobs(ENV, rid, wf, sh):
+        if j["status"] == "completed":
+            continue
+        c = cls(j["labels"])
+        if j["status"] == "queued":
+            # These workflows' hosted jobs past their max-parallel wait on the run, not for a runner.
+            rq[c] += 1; queued[c] += not (wf in ("models", "sqlite", "sweep", "sweep-night") and c == "hosted")
+            if wf == "gate" and c == "rs-mac" and time.time() - calendar.timegm(time.strptime(j["created_at"], "%Y-%m-%dT%H:%M:%SZ")) > 600:
+                mac_stuck[rid] = br
+            mq += c == "hosted" and j["name"].startswith("models")
+        else:
+            rr[c] += 1; running[c] += 1
     desc = " ".join([f"{c} run {n}" for c, n in rr.items()] + [f"{c} queued {n}" for c, n in rq.items()]) or "waiting"
     lines.append(f"  {rid} {wf} {br} (since {run['createdAt'][11:16]}Z): {desc}")
     if wf == "gate" and mq:
