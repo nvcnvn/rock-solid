@@ -43,7 +43,27 @@ func (r *fsRun) purged() error {
 	if s == nil || r.truncating {
 		return nil
 	}
-	return purgeMisses(s.Scan, r.last)
+	return purgeMisses(s.Scan, r.last, r.freed)
+}
+
+// noteFreed notes the purge entry of each file the daemons wrote that s holds no more, before the
+// purger that is about to run on s removes it.
+func (r *fsRun) noteFreed(s *meta.Shard) {
+	for ino := range r.last {
+		if _, noted := r.freed[ino]; noted {
+			continue
+		}
+		if _, p, pending, ok := r.look(s, ino); !ok && pending {
+			r.freed[ino] = p
+		}
+	}
+}
+
+// settles notes that a daemon settles a file, from which on the shard's leader runs its purger.
+// Before that a run without truncates keeps every purge entry, so that purged sees what each one
+// covers; after it, noteFreed notes the deleted files'.
+func (d *daemon) settles() {
+	d.r.purging = d.r.purging || slices.ContainsFunc(d.g.m.ops, func(o *op) bool { return o.look.settling })
 }
 
 // current is the state of an up replica that has applied every entry any replica has, if any.

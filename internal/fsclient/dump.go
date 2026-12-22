@@ -221,6 +221,10 @@ func stepName(o *op) string {
 		return "answer"
 	case o.retrying:
 		return "retry"
+	case o.look.busy:
+		return "look"
+	case o.look.settling:
+		return "settle"
 	case stepNames[o.step] != "":
 		return stepNames[o.step]
 	}

@@ -524,6 +524,8 @@ func TestAWriteMadeWhileTheMountTakesANewSessionSendsNoFreedBuffer(t *testing.T)
 	h := newMount(t, Config{Pool: 1, Grants: granted(1, 2), WriteBack: 1 << 20})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.ok(h.sync(fuseproto.OpFlush, ino, fh))
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
 	h.held = true
 	u := h.write(ino, fh, 64, make([]byte, 3*core.BlockSize))
 	if len(h.chunks) != 1 || !h.chunks[0].Granted {

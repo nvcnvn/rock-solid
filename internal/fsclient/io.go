@@ -133,7 +133,8 @@ func errnoOf(s chunkstore.Status) fuseproto.Errno {
 // inode's purge, which frees the allocation's chunks, misses. While a drain of the file runs it
 // waits behind it as a raise does, so it is sent under the attributes the drain takes, and an
 // extension or a raise, which commits the node's writes past the size, waits for a purge a
-// truncate the node took may have left pending, which would zero them.
+// truncate the node took may have left pending, which would zero them. One past a gap that may
+// hold bytes looks at them first.
 func (m *Machine) write(o *op, data []byte, out *Output) {
 	if len(data) > 0 && m.appending(o, data, out) {
 		return
@@ -157,7 +158,7 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 		m.buffered(o, n, out)
 		return
 	}
-	if n.wb.buf == core.NoBuf && !past(o, n) && !n.draining && (!extends(o, n) || !m.unpurged(n)) || m.plant.raiseAfterWrite {
+	if n.wb.buf == core.NoBuf && !past(o, n) && !n.draining && (!extends(o, n) || !m.unpurged(n) && !m.gap(o, n, o.req.NodeID, o.req.Offset)) || m.plant.raiseAfterWrite {
 		o.step = writeChunk
 		m.note(o, trace.FileSent, o.req.NodeID, end)
 		m.through(o)
@@ -258,6 +259,9 @@ func (m *Machine) raised(o *op, out *Output) {
 			m.unlock(o, out)
 			o.step = writePurge
 			m.purge(o, ino, retry, out)
+			return
+		}
+		if m.looks(o, n, ino, o.req.Offset, out) {
 			return
 		}
 		if !past(o, n) {
@@ -509,6 +513,12 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		return
 	}
 	o := w.o
+	if o.look.busy {
+		delete(m.waits, c.Token)
+		o.pending--
+		m.peeked(o, c, out)
+		return
+	}
 	if o.pending--; o.pending == 0 {
 		delete(m.waits, c.Token)
 	}
@@ -595,6 +605,9 @@ func (m *Machine) drain(o *op, out *Output) {
 		rd := &out.Reads[len(out.Reads)-1]
 		rd.Reg, rd.Session, rd.Mount, rd.Term = meta.RegDrained, m.cfg.Session, m.cfg.Mount, o.ask.Term
 		rd.Drain, rd.Mark = o.ask.ID, n.written
+		if m.plant.markHeld {
+			rd.Mark = max(rd.Mark, n.attr.Size)
+		}
 		m.note(o, trace.FileDrain, ino, o.ask.Term)
 		o.step = drainAnswer
 	case drainAnswer:
@@ -602,7 +615,7 @@ func (m *Machine) drain(o *op, out *Output) {
 		if _, ok := m.took(o, ino); ok {
 			m.change(n)
 			p, err := meta.DecodePurge(o.got[3].v)
-			cuts := o.got[3].ok && !(err == nil && p.Settles)
+			cuts := o.got[3].ok && (err != nil || !p.Settles || m.plant.settleCuts)
 			if (cuts || m.plant.lateAskCuts) && !m.plant.noCut {
 				n.written = 0
 			}

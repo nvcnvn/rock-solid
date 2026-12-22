@@ -28,13 +28,13 @@ func blocks(a, b uint64) uint64 {
 }
 
 // buffer takes o's write of data into its file's buffer and reports whether it did: only with no
-// other request changing the file's attributes, no drain, its handle's session live, alloc_end and any
-// purge it waits for behind it, within one chunk and joining the bytes buffered there, within the
+// other request changing the file's attributes, no drain, its handle's session live, alloc_end, any
+// purge it waits for and any gap it looks at behind it, within one chunk and joining the bytes buffered there, within the
 // mount's share of the loop's pool and under the node's space grant.
 func (m *Machine) buffer(o *op, n *node, data []byte) bool {
 	off, end := o.req.Offset, o.req.Offset+uint64(len(data))
 	w := &n.wb
-	if m.cfg.Grants == nil || n.busy != nil && n.busy != o || n.draining || m.fenced(&o.req) || past(o, n) || extends(o, n) && m.unpurged(n) ||
+	if m.cfg.Grants == nil || n.busy != nil && n.busy != o || n.draining || m.fenced(&o.req) || past(o, n) || extends(o, n) && (m.unpurged(n) || m.gap(o, n, o.req.NodeID, off)) ||
 		off/core.ChunkSize != (end-1)/core.ChunkSize {
 		return false
 	}

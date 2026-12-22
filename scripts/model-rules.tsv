@@ -162,7 +162,7 @@ sessions/neg-release-floor-lost	fsclient.releaseFloorLost	TestPlantedReleaseFloo
 sessions/neg-release-floor-early	fsclient.releaseFloorEarly	TestPlantedReleaseFloorEarlyNamesTooOldAFloor
 sessions/neg-downgrade-floor-lost	fsclient.downgradeFloorLost	TestPlantedDowngradeFloorLostNamesTooOldAFloor
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun
-purge/neg-extend-unsettled	open	A raise of the size never shows uncommitted bytes
+purge/neg-extend-unsettled	fsclient.unsettled	TestARaiseOverADeadClientsUncommittedBytesReadsZeros
 purge/neg-forget-first-only	meta.forgetFirstOnly	TestATruncateEqualToAnOldProgressIsDrained
 purge/neg-grace-by-time	meta.graceByTime	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-handle-on-first-answer	fsclient.handOutFirst	TestPlantedMountBugsFailTheMountsRun
@@ -178,10 +178,10 @@ purge/neg-purger-no-term	meta.noTerm	TestAPurgersPunchCarriesItsTerm
 purge/neg-raise-after-write	fsclient.raiseAfterWrite	TestARaiseAfterItsChunkWriteFailsTheMountsRun
 purge/neg-release-on-commit	meta.releaseOnCommit	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-settle-ignores-marks	meta.ignoreMarks	TestASettleSparesWhatLiveMountsWrote
-purge/neg-look-held	open	A raise of the size never shows uncommitted bytes
-purge/neg-look-unread	open	A raise of the size never shows uncommitted bytes
-purge/neg-mark-held-size	open	A raise of the size never shows uncommitted bytes
-purge/neg-settle-cuts-claims	open	A raise of the size never shows uncommitted bytes
+purge/neg-look-held	fsclient.lookOnce	TestALookCoversWhatTheAllocationGained
+purge/neg-look-unread	fsclient.lookUnread	TestALookCoversWhatTheAllocationGained
+purge/neg-mark-held-size	fsclient.markHeld	TestASettleIsNotSparedByAStaleLargerSize
+purge/neg-settle-cuts-claims	fsclient.settleCuts	TestASettlesDrainKeepsTheWritesPastTheSize
 purge/neg-drain-in-grace	meta.drainInGrace	TestAnOwnerInItsGracePeriodRunsNoSettle
 purge/neg-drain-any-answer	meta.anyDrainAnswer	TestALateDrainAnswerCountsForNoLaterDrain
 purge/neg-skip-partial-block	meta.skipPartialBlock	TestPlantedPurgerBugsLeaveChunksOrLoseBytes

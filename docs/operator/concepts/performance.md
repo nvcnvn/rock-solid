@@ -24,7 +24,8 @@ stated:
 Every write rock-solid acknowledges is durable, so a 4K write costs about one drive flush: 0.4 ms on a
 consumer drive, far less on drives with power-loss protection. Reads of a file cached on the node run at
 page-cache speed. Metadata-heavy work (many small files) pays a replicated commit per create or unlink,
-which is where it is slowest against a local filesystem.
+which is where it is slowest against a local filesystem. Several nodes writing interleaved strides into one
+file are slow while its size is still growing: set the size first (`truncate -s`).
 
 ## Sizing
 

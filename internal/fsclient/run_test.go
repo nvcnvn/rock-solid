@@ -28,7 +28,7 @@ const (
 	invDirs         = "each directory's P names the one directory holding its entry, and its nlink is 2 plus its subdirectories"
 	invErrno        = "every system call of the run succeeds, or fails EIO under a fault injected while it ran, or, a read or copy, since its handle opened, or, writing back, any call but an open or a write ENOSPC under a refused flush since its handle opened or last failed"
 	invLossReported = "a write lost after it was acknowledged fails the next fsync or close of each handle of its file open on its node then"
-	invLive         = "once faults heal, no system call or request waits longer than liveWait, or than that past the end of the purge it may wait for"
+	invLive         = "once faults heal, no system call or request waits longer than liveWait, or than that past the end of the purge it may wait for or the file's last change, or than callWait in all"
 	invSettled      = "once faults heal, no purge entry stays pending longer than purgeWait after its last cut"
 	invIDs          = "a fenced session's chunk client numbers its requests above every ID the old one took"
 	invReadErr      = "a Read answered with an error that lasts fails its request, and one answered with any other goes again"
@@ -87,6 +87,9 @@ const (
 	liveWait = core.Tick(100_000)
 	// purgeWait is how long a purge entry may be pending after its last cut, from settleFrom.
 	purgeWait = core.Tick(100_000)
+	// callWait is how long a system call or a request may wait from settleFrom, whatever purges end
+	// meanwhile.
+	callWait = core.Tick(1_000_000)
 	// runLease is a daemon's session lease from its last renewal, maxCut the longest it is cut off
 	// from renewing, and leaseTimer its timer for the cut's end.
 	runLease                = core.Tick(1_000_000)
@@ -182,7 +185,9 @@ type fsRun struct {
 	nodeOf     []int
 	maxApplied uint64
 	// last is, per inode, the chunks the daemon called writes of.
-	last    map[uint64]map[uint64]bool
+	last map[uint64]map[uint64]bool
+	// freed is the purge entry each deleted file had when the purger could first run it.
+	freed   map[uint64]meta.Purge
 	creates map[uint64]string
 	// sizes are, per inode, the most any writer of it wrote.
 	sizes  map[uint64]int64
@@ -281,9 +286,10 @@ type fsRun struct {
 	// lossErr is the first fsync or close that missed a lost write's EIO.
 	lossErr error
 	scan    meta.ScanResult
-	// truncating runs the truncate workload and the purger, whose ghost state tg holds.
-	truncating bool
-	tg         truncGhost
+	// truncating runs the truncate workload, whose ghost state tg holds, and purging the purger: from
+	// the start then, else once a daemon settles a file.
+	truncating, purging bool
+	tg                  truncGhost
 	// mix runs the mixed clients' profiles, whose state it holds.
 	mix *mixRun
 	adoptRun
@@ -346,7 +352,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	set.PoolBytes = 64 << 20
 	set.PartitionNum, set.PartitionDen = 1, 4000
 	set.SlewClocks()
-	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]map[uint64]bool{},
+	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]map[uint64]bool{}, freed: map[uint64]meta.Purge{},
 		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, names: map[uint64]string{}, freedReads: map[int]bool{}, droppedReads: map[int]bool{},
 		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}, sizeRun: sizeRun{sizing: size != 0, volSize: size}}
 	r.files = [2]runFile{{name: "a"}, {name: "b"}}
@@ -517,62 +523,24 @@ func (r *fsRun) live() error {
 		at := realtime + int64(d.n.Context().Now)*1000
 		for _, o := range d.g.m.ops {
 			c := o.req.Opcode
-			from, ok := r.waitFrom(o.req.NodeID, c == fuseproto.OpSetattr || c == fuseproto.OpWrite || c == fuseproto.OpFsync || c == fuseproto.OpFlush, 0)
+			from, ok := r.waitFrom(o.req.NodeID, c == fuseproto.OpSetattr || c == fuseproto.OpWrite || c == fuseproto.OpFsync || c == fuseproto.OpFlush, now-core.Tick((at-o.now)/1000))
 			if c == fuseproto.OpSetlkw {
 				from = max(from, r.lockMoved(o.req.NodeID)+LockPollMax)
 			}
 			if o.req.Opcode < opDrain && ok {
 				requests++
-				calls.Open(requests<<32, fmt.Sprintf("node %d's request %+v at step %d, with %d Txns in flight,", d.n.ID(), o.req, o.step, len(d.g.txns)), max(from, now-core.Tick((at-o.now)/1000)))
+				calls.Open(requests<<32, fmt.Sprintf("node %d's request %+v at step %d, with %d Txns in flight,", d.n.ID(), o.req, o.step, len(d.g.txns)), from)
 			}
 		}
 	}
 	return calls.Unanswered(now - liveWait - 1)
 }
 
-// waitFrom is when a call or request on ino that began at from has waited since, as live counts
-// it: one that may wait for the file's purge, purges, from the end of the file's last purge, and
-// not at all, false, while a purge is pending, as settled bounds that.
-func (r *fsRun) waitFrom(ino uint64, purges bool, from core.Tick) (core.Tick, bool) {
-	cs := r.tg.cuts[ino]
-	if !purges || len(cs) == 0 {
-		return from, true
-	}
-	c := cs[len(cs)-1]
-	return max(from, c.purged), c.purged != 0
-}
-
-// settled checks that no purge entry of a file a process or a name holds, cut from settleFrom on,
-// was pending longer than purgeWait after its last cut.
-func (r *fsRun) settled() error {
-	if r.tg.slow != nil || !r.ended {
-		return r.tg.slow
-	}
-	check := func(ino uint64) error {
-		if cs := r.tg.cuts[ino]; len(cs) > 0 && cs[len(cs)-1].purged == 0 && r.s.Time()-max(cs[len(cs)-1].at, settleFrom) > purgeWait {
-			return r.inodeErrorf(ino, "inode %#x's purge from %d has been pending since %d", ino, cs[len(cs)-1].size, cs[len(cs)-1].at)
-		}
-		return nil
-	}
-	for _, f := range r.files {
-		if err := check(f.ino); err != nil {
-			return err
-		}
-	}
-	for _, d := range r.ds {
-		for _, pr := range d.procs {
-			if err := check(pr.ino); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 // crash crashes daemon d's node, leaving its mount to its successor in the adoption run.
 func (r *fsRun) crash(d *daemon) {
 	r.crashed()
 	r.tape.Record(0, 0, d.k, "daemon %d crashes", d.k)
+	r.tg.died(d.k, r.s.Time())
 	r.keep(d)
 	// A setup request the crash left in flight may still apply, after the next start's: the
 	// file goes on under a new name, which only the next start touches.
