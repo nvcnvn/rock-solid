@@ -284,16 +284,6 @@ func disks(ms []member) []uint64 {
 	return d
 }
 
-// leftOf is the disks the PG of e, an entry committed after old, has left if no recovered report was recorded with it.
-func leftOf(old, e *entry) []uint64 {
-	if e.interval == old.interval {
-		return old.left
-	}
-	left := append(slices.Clone(old.left), disks(old.members)...)
-	slices.Sort(left)
-	return minus(slices.Compact(left), disks(e.members))
-}
-
 // classify appends the spec's table changes for one committed table: its folds, of activated and of recovered reports, then its membership changes.
 // A fold is a line of its own since the spec's folds are tables that start no interval, which a membership change always does.
 // A reorder of a PG with at most one mark changed is one Edit, as the placement's Next makes it. Any other table of several of a
@@ -400,23 +390,6 @@ func (g *gen) memberList(ms []member) (mem, ms2 string) {
 		k = append(k, `"`+marks(m.mark)+`"`)
 	}
 	return "<<" + strings.Join(d, ", ") + ">>", "<<" + strings.Join(k, ", ") + ">>"
-}
-
-// tableLine has the check compare the entries of the code's table with the spec's after the changes classify named.
-func (g *gen) tableLine(changed []uint64) {
-	var rows []string
-	for _, f := range changed {
-		e := g.entries[f]
-		mem, ms := g.memberList(e.members)
-		var ps []string
-		for _, x := range e.past {
-			pm, pk := g.memberList(x.members)
-			ps = append(ps, fmt.Sprintf("[iv |-> %d, ml |-> %d, mem |-> %s, marks |-> %s]", x.interval, x.minLive, pm, pk))
-		}
-		rows = append(rows, fmt.Sprintf("[p |-> %d, iv |-> %d, la |-> %d, ml |-> %d, lv |-> %s, left |-> %s, mem |-> %s, marks |-> %s, past |-> <<%s>>]",
-			g.pg(f), e.interval, e.activated, e.minLive, g.diskSet(leavingOf(e)), g.diskSet(e.left), mem, ms, strings.Join(ps, ", ")))
-	}
-	g.line(`k |-> "table", rows |-> <<%s>>`, strings.Join(rows, ", "))
 }
 
 func leavingOf(e *entry) []uint64 {
