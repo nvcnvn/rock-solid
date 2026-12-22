@@ -45,6 +45,8 @@ type recoverChunk struct {
 	full uint8
 	// formerLacks is the lead's formers, by place, that answered a read without the kept version whole.
 	formerLacks uint32
+	// formerFailed is those whose last read failed or timed out, passed over while another is untried.
+	formerFailed uint32
 	// empty is set while a member holding the kept version, or no member's holding any, shows the chunk without a block:
 	// its copy only frees room on its targets, so it goes to those with none.
 	empty bool
@@ -318,14 +320,20 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 		}
 	}
 	var former uint32
-	formers := false
+	formers, next := false, -1
 	for f, d := range l.formers {
 		if !clean && t.formerLacks&(1<<f) == 0 {
-			if formers = true; r.reachable(d) {
-				src, former = maxMembers, d
-				break
+			formers = true
+			if r.reachable(d) && (next < 0 || t.formerFailed&(1<<next) != 0 && t.formerFailed&(1<<f) == 0) {
+				next = f
 			}
 		}
+	}
+	if next >= 0 {
+		if t.formerFailed&(1<<next) != 0 {
+			t.formerFailed = 0
+		}
+		src, former = maxMembers, l.formers[next]
 	}
 	switch {
 	case src < 0 && r.plant.clearNoSource:
@@ -574,8 +582,12 @@ func (r *Replica) recoveryRead(ctx *core.Context, k int, buf core.IOBuf, version
 			t.wait, t.failed, r.waits = true, t.failed|1<<rc.src, true
 			if rotten {
 				t.rotten |= 1 << rc.src
-				if f := slices.Index(l.formers, rc.from); rc.src == maxMembers && f >= 0 {
+			}
+			if f := slices.Index(l.formers, rc.from); rc.src == maxMembers && f >= 0 {
+				if rotten {
 					t.formerLacks |= 1 << f
+				} else {
+					t.formerFailed |= 1 << f
 				}
 			}
 		}
