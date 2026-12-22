@@ -908,11 +908,15 @@ func runPrimaryRunIn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	rot.settle()
 	r.each((*primaryRun).check)
 	r.each(func(r *primaryRun) { r.readEach(x) })
-	r.ended = true
 	if plant == nil && resend {
 		c.noteResends()
 	}
-	if err := c.inv.Check(); err != nil {
+	unserved := c.unserved(plant != nil, r.tend)
+	if plant != nil || !c.poolHeld() {
+		r.settled()
+	}
+	r.ended = true
+	if err := cmp.Or(unserved, c.inv.Check()); err != nil {
 		return r, rot.held(c.found, c.sliced(err))
 	}
 	return r, rot.held(c.found, c.found)

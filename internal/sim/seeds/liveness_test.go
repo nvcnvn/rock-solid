@@ -59,47 +59,17 @@ var noCalls = map[string]string{
 	"TestWriteAdmissionHoldsAt90And95PercentFull":                  "one store fed writes, each awaited by its writer, the run failing if it stops with one outstanding",
 	"TestReplayPastPendingWrites":                                  "one index fed records",
 	"TestAClientKeepsItsRequestIDRules":                            "one client fed answers, every byte written counted completed at the run's end, which fails it otherwise",
-}
-
-// owed are the seeded runs that send calls and do not check them yet; each is owed by the unticked
-// sub-item of "Liveness after faults in every seeded run" in docs/checklist/phase-6-testing.md.
-var owed = map[string]bool{
-	"TestAClonedDiskIsRefused":                                              true,
-	"TestADiskCutOffBrieflyRejoinsAfterTheHeal":                             true,
-	"TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWrites":               true,
-	"TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup": true,
-	"TestALeftMemberSettledEarlyLosesAnAcknowledgedWrite":                   true,
-	"TestARefillLeavesTheGrantsTheirRoomOnTheRealGroup":                     true,
-	"TestASlowDiskIsNotMarkedStalled":                                       true,
-	"TestAStoppedNodesDiskIsNotMarkedStalled":                               true,
-	"TestChunkClientsNextHolderOnAnOldTable":                                true,
-	"TestChunkClientsWriteAcrossPrimaryChangesAndAFence":                    true,
-	"TestGiveUpsUnderFaultsLoseOnlyWhatIsLost":                              true,
-	"TestNoChunkOfADeletedVolumeOutlivesItsSweep":                           true,
-	"TestNoFencedSessionsWriteIsApplied":                                    true,
-	"TestNoGrantIsRaisedWhileARefillCopies":                                 true,
-	"TestNoPGServesReadsFromTwoPrimaries":                                   true,
-	"TestP7SplitsAPoolWithWritesInFlight":                                   true,
-	"TestPeeringKeepsAcknowledgedWritesAcrossPrimaries":                     true,
-	"TestPeeringKeepsAcknowledgedWritesAcrossPrimariesAtMinLiveOne":         true,
-	"TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup":       true,
-	"TestPeeringKeepsAcknowledgedWritesInTwoPools":                          true,
-	"TestReplayBuildsScenario":                                              true,
-	"TestReplicatedWritesSurviveFaults":                                     true,
-	"TestReplicatedWritesSurviveFaultsInTwoPools":                           true,
-	"TestReplicatedWritesSurviveFaultsOnASmallMemberDisk":                   true,
-	"TestRotAmongFaultsIsRepairedOrTrulyLost":                               true,
-	"TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost":                    true,
-	"TestStickyBadRegionsAreRepairedAndNoAcknowledgedWriteIsLost":           true,
-	"TestStickyBadRegionsOnSlotDisksAreRepaired":                            true,
-	"TestSubBlockWritesMatchTheByteOracle":                                  true,
-	"TestTheDetectorMarksAFailedDiskDown":                                   true,
-	"TestWritesPassTheWriteLimitOnlyWhereAdmitted":                          true,
+	"TestP7SplitsAPoolWithWritesInFlight":                          "each write awaited in its round, which fails the run without an answer",
+	"TestSubBlockWritesMatchTheByteOracle":                         "every write awaited at the run's end, which fails it without an answer",
+	"TestStickyBadRegionsAreRepairedAndNoAcknowledgedWriteIsLost":  "each write and read awaited in turn, which fails the run without an answer",
+	"TestStickyBadRegionsOnSlotDisksAreRepaired":                   "each write and read awaited in turn, which fails the run without an answer",
+	"TestALeftMemberSettledEarlyLosesAnAcknowledgedWrite":          "one write, awaited at the run's end, which fails it without an answer",
+	"TestARefillLeavesTheGrantsTheirRoomOnTheRealGroup":            "each granted flush answered within 2 s, or the run fails",
+	"TestNoGrantIsRaisedWhileARefillCopies":                        "each granted flush awaited in turn, the run failing on one that does not land",
 }
 
 // Every seeded run in scripts/seeds.sh checks its calls are answered after its quiet period: its
-// test reaches a call of sim.Calls.Unanswered through its package's functions, unless it sends no
-// call or is owed.
+// test reaches a call of sim.Calls.Unanswered through its package's functions, unless it is in noCalls.
 func TestEverySeededRunChecksLiveness(t *testing.T) {
 	b, err := os.ReadFile("../../../scripts/seeds.sh")
 	if err != nil {
@@ -122,27 +92,17 @@ func TestEverySeededRunChecksLiveness(t *testing.T) {
 		reaches := p.reaches(test, "Unanswered")
 		_, exempt := noCalls[test]
 		switch {
-		case reaches && (exempt || owed[test]):
-			t.Errorf("%s %s checks liveness: take it off noCalls or owed", dir, test)
-		case !reaches && !exempt && !owed[test]:
+		case reaches && exempt:
+			t.Errorf("%s %s checks liveness: take it off noCalls", dir, test)
+		case !reaches && !exempt:
 			t.Errorf("%s %s never checks its calls with sim.Calls.Unanswered", dir, test)
 		}
 	}
-	for _, m := range []map[string]bool{owed, keys(noCalls)} {
-		for test := range m {
-			if !listed[test] {
-				t.Errorf("%s is no seeded run in scripts/seeds.sh: take it off noCalls or owed", test)
-			}
+	for test := range noCalls {
+		if !listed[test] {
+			t.Errorf("%s is no seeded run in scripts/seeds.sh: take it off noCalls", test)
 		}
 	}
-}
-
-func keys(m map[string]string) map[string]bool {
-	k := map[string]bool{}
-	for n := range m {
-		k[n] = true
-	}
-	return k
 }
 
 // pkgFuncs is the functions and methods of a package and its tests, by full name.

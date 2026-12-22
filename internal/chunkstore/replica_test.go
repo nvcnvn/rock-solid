@@ -56,6 +56,8 @@ type rcluster struct {
 	lost           map[[2]core.NodeID]int
 	// conforming is set once the run records a conformance trace, noted once its first table was recorded.
 	conforming, noted bool
+	// traced is the length of the trace conformWrite keeps, or 0 for all of it.
+	traced int
 	// declared is the disks declared lost, which no longer count as able to serve.
 	declared map[uint32]bool
 	orderErr error
@@ -640,7 +642,7 @@ func (c *rcluster) update(pgf PGFields, ch core.ChunkID, off uint32, data []byte
 	id = u.ID
 	u.Oldest = max(u.Oldest, sendOnceOldest(id))
 	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
-		a := core.Action{Kind: core.ActNetSend, Peer: c.at(int(lead) - 1)}
+		a := core.Action{Kind: core.ActNetSend, Peer: c.at(c.node(lead))}
 		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendUpdate(nil, &u)))
 		if u.Kind == KindWrite {
 			buf, err := ctx.Pool.AllocZeroed(dataBytes(u.Off, u.Len))

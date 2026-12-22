@@ -419,6 +419,11 @@ func runLimit(t *testing.T, seed uint64, plant string) error {
 	if !planted && r.noSpace == 0 {
 		t.Fatalf("seed %d: no write was refused for space", seed)
 	}
+	if !planted {
+		if err := c.serves(d.tend, nil); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	}
 	ended = true
 	return c.inv.Check()
 }

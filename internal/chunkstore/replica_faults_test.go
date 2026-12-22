@@ -937,6 +937,9 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		}
 		f.tend(false)
 	}
+	if err := c.unserved(plant != nil, func() { f.tend(false) }); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
 	f.each(func(f *faultRun) { f.answeredAll(x, plant != nil) })
 	if err := c.inv.Check(); err != nil {
 		if plant == nil {

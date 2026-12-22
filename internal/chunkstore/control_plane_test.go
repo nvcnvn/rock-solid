@@ -330,6 +330,11 @@ func cloneRun(t *testing.T, seed uint64, plant bool) (bool, error) {
 	var d uint32
 	var n int
 	var clone uint64
+	tend := func() {
+		if len(c.asks) > a.seen || len(c.activations) > a.acts || a.due() {
+			a.publish(c)
+		}
+	}
 	for s.Time() < end && c.found == nil {
 		if d == 0 && s.Time() >= at {
 			_, e := c.table.entry(core.PGID{Pool: testPool, Index: uint32(rng.Below(4))})
@@ -344,9 +349,7 @@ func cloneRun(t *testing.T, seed uint64, plant bool) (bool, error) {
 			clone = a.rec.Disks()[d-1].Log
 			a.opened[uint32(n)] = []OpenedLog{{Device: 1, Log: clone}}
 		}
-		if len(c.asks) > a.seen || len(c.activations) > a.acts || a.due() {
-			a.publish(c)
-		}
+		tend()
 		if !c.step() {
 			break
 		}
@@ -357,6 +360,9 @@ func cloneRun(t *testing.T, seed uint64, plant bool) (bool, error) {
 	refused := slices.ContainsFunc(a.refused, func(err error) bool { return errors.Is(err, ErrLogRefused) })
 	if c.found != nil {
 		return refused, c.found
+	}
+	if err := c.serves(tend, nil); err != nil && !plant {
+		return refused, err
 	}
 	return refused, c.inv.Check()
 }

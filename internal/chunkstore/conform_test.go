@@ -140,7 +140,11 @@ func conformWrite(t *testing.T, name string, c *rcluster) {
 	if dir == "" {
 		return
 	}
-	if err := os.WriteFile(filepath.Join(dir, name+".trace"), c.s.Trace(), 0o644); err != nil {
+	tr := c.s.Trace()
+	if c.traced > 0 {
+		tr = tr[:c.traced]
+	}
+	if err := os.WriteFile(filepath.Join(dir, name+".trace"), tr, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

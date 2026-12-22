@@ -795,6 +795,20 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 			return c.found
 		}
 	}
+	if plant == nil || plant.inv == "" {
+		session, inc := second.session, second.inc
+		if fence {
+			// A session of its own, as the writers' name their outstanding requests to the stores.
+			session, inc = c.sessions.Next, 1
+			c.sessions.Version, c.sessions.Next, c.sessions.Live = c.sessions.Version+1, session+1, append(slices.Clone(c.sessions.Live), session)
+			for n := range c.reps {
+				c.reps[n].Store().SetSessions(c.sessions)
+			}
+		}
+		if err := c.serves(d.tend, func(u *Update) { u.Session, u.Incarnation = session, inc }); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	}
 	if r.verErr == nil {
 		r.verErr = r.lost()
 	}
