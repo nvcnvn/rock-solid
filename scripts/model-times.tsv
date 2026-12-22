@@ -320,6 +320,8 @@ purge/neg-unchecked-removal.cfg	3
 purge/neg-unlink-open.cfg	1
 recall/ci-append-fence.cfg	162
 recall/ci-append.cfg	203
+recall/ci-commit.cfg	20
+recall/ci-commit-drain.cfg	29
 recall/ci-drain-append.cfg	65
 recall/ci-drain-resend.cfg	175
 recall/ci-drain-tail.cfg	27
@@ -340,6 +342,7 @@ recall/ci-set-times.cfg	133
 recall/ci.cfg	231
 recall/neg-ack-any-recall.cfg	2
 recall/neg-ack-before-size.cfg	1
+recall/neg-answer-clears-later.cfg	2
 recall/neg-answer-early.cfg	1
 recall/neg-any-ack.cfg	4
 recall/neg-append-no-key.cfg	2
@@ -370,7 +373,7 @@ recall/neg-recall-flush-over-purge.cfg	1
 recall/neg-recall-inval-again.cfg	1
 recall/neg-recall-skips-drain-flush.cfg	6
 recall/neg-recall-spares-held.cfg	2
-recall/neg-release-forgets-peers.cfg	5
+recall/neg-release-forgets-peers.cfg	266
 recall/neg-rereg-no-mode.cfg	2
 recall/neg-rereg-no-wrote.cfg	24
 recall/neg-reval-same-mtime.cfg	2
