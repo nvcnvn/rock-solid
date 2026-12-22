@@ -394,8 +394,7 @@ const storePoolBytes = 16 << 20
 func (c *rcluster) work(ctx *core.Context, d int, out *ReplicaOutput) {
 	for {
 		st := c.reps[d].Store()
-		// Off once admission refused for want of room until #333: merges then eat the room the cleaner frees.
-		if m := st.MergeDue(); m != nil && st.cl.refused != RefusedRoom {
+		if m := st.MergeDue(); m != nil {
 			m.Run()
 			if c.reps[d].InstallMerge(ctx, m, out) == nil {
 				c.merges++

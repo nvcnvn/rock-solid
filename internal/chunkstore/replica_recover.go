@@ -263,6 +263,10 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 	_, e := r.table.entry(l.pg)
 	t := &l.todo[j]
 	copies := t.targets
+	if t.write && r.roomRefused(ctx, e, t.targets) != 0 {
+		r.refuseHeldFor(ctx, i, t.chunk, out)
+		t.write = false
+	}
 	if !t.write && !r.plant.copyPastGrants {
 		if r.grantsAsOf < l.learned && !r.plant.copyBeforeGrants {
 			l.roomless = true
@@ -371,10 +375,12 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 // the copies in flight to each at a chunk each and its live blocks as last reported, which a member
 // sums afresh for each recovery write it acknowledges: copying stops short of the room the grants
 // promised, whatever the leader saw when it granted them. A disk whose size the replica has not
-// learned has no room until it does. A chunk a client write waits on is copied regardless, since
-// stopping it would hold that write.
+// learned has no room until it does, and one that refused a recovery write for room has none for
+// fillHeld after: the count leaves out its log's own segments, and the refusal ends the interval,
+// so copying again at once would take a new interval at every round trip. A chunk a client write
+// waits on is copied regardless, since stopping it would hold that write.
 func (r *Replica) noRoom(ctx *core.Context, e *PGEntry, targets uint8) uint8 {
-	var no uint8
+	no := r.roomRefused(ctx, e, targets)
 	for s, m := range e.Members {
 		d := r.disk(m.Disk)
 		if s >= maxMembers || targets&(1<<s) == 0 {
@@ -386,6 +392,18 @@ func (r *Replica) noRoom(ctx *core.Context, e *PGEntry, targets uint8) uint8 {
 		}
 		live := r.copyFill(ctx, m.Disk)
 		if live+d.reserve+(r.copyingTo(m.Disk, true)+1)*core.BlocksPerChunk+(1+ReuseBudget)*r.grantsOn(m.Disk) > d.blocks {
+			no |= 1 << s
+		}
+	}
+	return no
+}
+
+// roomRefused is the disks in targets, by place in e's members, that refused a recovery write for
+// want of room within fillHeld.
+func (r *Replica) roomRefused(ctx *core.Context, e *PGEntry, targets uint8) uint8 {
+	var no uint8
+	for s, m := range e.Members {
+		if d := r.disk(m.Disk); s < maxMembers && targets&(1<<s) != 0 && d.noSpace != 0 && ctx.Now-min(d.noSpace, ctx.Now) < fillHeld {
 			no |= 1 << s
 		}
 	}
@@ -888,6 +906,24 @@ func (r *Replica) releaseHeld(ctx *core.Context, i int, c core.ChunkID, out *Rep
 		r.retake(ctx, h, out)
 	}
 	r.replaying = was
+}
+
+// refuseHeldFor answers StatusNoSpace to the client writes lead i holds on chunk c, whose copy a
+// target refused for want of room: copying again at once would end another interval.
+func (r *Replica) refuseHeldFor(ctx *core.Context, i int, c core.ChunkID, out *ReplicaOutput) {
+	l := &r.leads[i]
+	l.held = slices.DeleteFunc(l.held, func(h heldMsg) bool {
+		frame, data := Frame(ctx.Pool, &h.msg)
+		var u Update
+		if DecodeUpdate(frame, data, &u) != nil || u.Chunk != c {
+			return false
+		}
+		r.reply(ctx, h.peer, u.ID, Response{Status: StatusNoSpace}, out)
+		if h.msg.Buf != core.NoBuf {
+			ctx.Pool.Free(h.msg.Buf)
+		}
+		return true
+	})
 }
 
 // recoverReply takes a member's answer to a recovery read, reporting whether it was one; it takes

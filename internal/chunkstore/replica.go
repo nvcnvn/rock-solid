@@ -313,6 +313,8 @@ type diskInfo struct {
 	copiedAt core.Tick
 	lat      core.LatHist
 	waited   core.Tick
+	// noSpace is when the disk last refused a recovery write for want of room, 0 for never.
+	noSpace core.Tick
 }
 
 // ReuseBudget is k, the grants' worth of flushes a daemon reuses its grant for between answered
@@ -1417,6 +1419,9 @@ func (r *Replica) logged(ctx *core.Context, l Reply, out *ReplicaOutput) {
 		r.vers[i].u.Version, r.vers[i].ordered = l.Version, true
 	}
 	if l.Err != nil {
+		if r.vers[i].recover && errors.Is(l.Err, disklog.ErrNoSpace) {
+			r.disk(r.cfg.Disk).noSpace = max(ctx.Now, 1)
+		}
 		r.ownFailed(ctx, i, out)
 		return
 	}
@@ -1456,6 +1461,9 @@ func (r *Replica) ack(ctx *core.Context, peer core.NodeID, rp *Response, out *Re
 		v.acked |= 1 << k
 		r.tryCommit(ctx, i)
 	case rp.Status != StatusOK:
+		if rp.Status == StatusNoSpace && v.recover {
+			r.disk(v.members[k]).noSpace = max(ctx.Now, 1)
+		}
 		if rp.Status == StatusRefused && rp.Epoch > r.table.Epoch {
 			r.fetch(rp.Epoch, false, out)
 		}
