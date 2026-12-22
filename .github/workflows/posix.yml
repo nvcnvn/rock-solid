@@ -70,7 +70,7 @@ jobs:
       - run: |
           sudo apt-get update -q
           sudo apt-get install -yq autoconf automake libtool-bin make gcc xfsprogs xfslibs-dev uuid-dev \
-            libattr1-dev libacl1-dev libaio-dev liburing-dev libcap-dev attr acl bc
+            libattr1-dev libacl1-dev libaio-dev liburing-dev libcap-dev attr acl bc rsync
       - run: scripts/fuse-review.sh kernel
         env:
           RS_FUSE_BASE: ${{ runner.temp }}/fuse

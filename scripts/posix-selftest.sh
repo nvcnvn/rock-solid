@@ -86,6 +86,11 @@ for rc in 0 1; do
 		{ echo "posix-selftest FAIL: an eof run whose posix-eof exits $rc: posix.sh failed" >&2; failed=1; }
 done
 
+# A tool posix-tools.py cannot find fails the run.
+rm -rf "$t/repo" && mkdir "$t/repo" && git archive HEAD | tar -x -C "$t/repo"
+sed -i 's|"rsync", "-t"|"nosuchtool", "-t"|' "$t/repo/scripts/posix-tools.py"
+run "a tools run with a tool missing" "$t/repo" tools
+
 # fetch takes the pinned commit from the next URL when one fails, as git.kernel.org did on 12-09.
 (
 	src=$t/fetch
