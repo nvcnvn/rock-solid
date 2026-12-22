@@ -150,11 +150,12 @@ VARIABLES
     sf,       \* SUBSET Node: the nodes holding the session table that fences write 1's session
     cf,       \* SUBSET Node: the nodes that copied from a source holding that table, or from
               \* one that copied so, and order no client write until the table reaches them
-    dec,      \* set of [p, k, n, r, kept, gone, ims, torn, unf, ol, fs, lw]: peering decisions; gone: per chunk
+    dec,      \* set of [p, k, n, r, kept, gone, ims, torn, unf, ol, fs, kl, lw]: peering decisions; gone: per chunk
               \* the gated versions of the primary the decision drops; ims: per chunk the
               \* members whose image is the kept version once they settled; unf: the chunks
               \* left with no source; ol: the chunks its activation listed on the primary's disk;
               \* fs: per unfound chunk the disks the PG left that the table names (Left)
+              \* kl: the unfound chunks it kept a version of for a lost member (KeptForLost)
               \* lw: the chunks it listed on a member that could serve the kept version (CouldServe)
     act,      \* set of [p, k, r]: activated intervals
     \* Data path
@@ -404,7 +405,7 @@ Init ==
     /\ cf = {}
     /\ dec = {[p |-> p, k |-> 1, n |-> InitMem[p][1], r |-> 1, kept |-> [c \in Chunk |-> 0],
                 gone |-> [c \in ChunksOf(p) |-> {}], ims |-> [c \in ChunksOf(p) |-> {}], unf |-> {}, ol |-> {},
-                dl |-> [c \in Chunk |-> {}], fs |-> [c \in Chunk |-> {}], lw |-> {}] : p \in PG}
+                dl |-> [c \in Chunk |-> {}], fs |-> [c \in Chunk |-> {}], kl |-> {}, lw |-> {}] : p \in PG}
     /\ act = {[p |-> p, k |-> 1, r |-> 1] : p \in PG}
     /\ rm = {}
     /\ vers = {}
@@ -1292,6 +1293,18 @@ TornSets(n, p) ==
                    /\ \E r \in vers : r.c = x.c /\ r.v > Newest(dlog[x.d][x.c])}
     ELSE {{}}
 
+\* Peering over J, of which V vouches, keeps v of c for a member up in v's
+\* interval that answered lost: no member of V holds it whole, one holds it in
+\* doubt, and the lost one, which can prove neither, may hold it acknowledged.
+\* The chunk is rightly unfound until an operator gives it up, though members
+\* hold every version a client heard OK for. Not so once a member of V up in v's
+\* interval holds none of it: no client heard OK for v then, the lost one or not.
+KeptForLost(p, J, V, c, v) ==
+    /\ \E d \in V : Reply(d, c).doubt = v
+    /\ \A d \in V : Reply(d, c).whole < v
+    /\ \A d \in V \cap UpIn(p, IvOfV(v)) : Reply(d, c).doubt >= v \/ Reply(d, c).list >= v
+    /\ UpIn(p, IvOfV(v)) \cap (J \ V) # {}
+
 PeerOn(n, p, J, P, U) ==
     LET k == IvAt(n, p)
         L == LaAt(n, p)
@@ -1332,6 +1345,7 @@ PeerOn(n, p, J, P, U) ==
        /\ dec' = dec \cup {[p |-> p, k |-> k, n |-> n, r |-> run[n], kept |-> K,
                             gone |-> gone, ims |-> ims, unf |-> unf, ol |-> OwnListed(own, lists),
                             dl |-> [c \in Chunk |-> IF c \in ChunksOf(p) THEN DoubtedEverywhere(p, V, c) ELSE {}], fs |-> fs,
+                            kl |-> {c \in unf : KeptForLost(p, J, V, c, K[c])},
                             lw |-> {c \in ChunksOf(p) : \E d \in UpIn(p, k) : lists[d][c] # NoMiss /\ CouldServe(d, c, K[c])}]}
        /\ bad' = IF torn THEN bad \cup {"torn"} ELSE bad
        /\ UNCHANGED lsrc
@@ -3373,6 +3387,13 @@ RemovalKeepsCopies ==
                /\ \A c \in ChunksOf(p) : \A v \in AckedV(c) : \A d \in Range(x.mem) \ x.lv :
                     v \in dlog[d][c] /\ miss[d][c] = NoMiss]_vars
 
+\* A decision x keeps of c the version a peering, its own or the earlier one
+\* that fixed it, kept for a lost member (KeptForLost).
+\* No excuse while a disk the PG left that x names holds that version: recovery reads it from there.
+ForLost(x, c) ==
+    /\ \E y \in dec : y.p = x.p /\ c \in y.kl /\ y.kept[c] = x.kept[c]
+    /\ ~\E e \in x.fs[c] : dnode[e] # 0 /\ miss[e][c] = NoMiss /\ Newest(Held(e, c)) = x.kept[c]
+
 \* A decision that keeps x's version of c listed a member that could serve it (CouldServe).
 ListedSource(x, c) == \E y \in dec : y.p = x.p /\ y.kept[c] = x.kept[c] /\ c \in y.lw
 
@@ -3414,7 +3435,9 @@ Removed(p, d) ==
        /\ Max(I) < Len(ivs[p])
        /\ \A e \in Mem(p, Max(I) + 1) : dnode[e] = 0
 
-\* A lost member proves neither, so it counts there as one in doubt.
+\* A lost member proves neither, so it counts there as one in doubt. Nor is it
+\* claimed of a chunk a decision left unfound for a lost member (KeptForLost),
+\* but a disk the table names then holds the acknowledged writes, for a give-up.
 NoStranded ==
     \A c \in Chunk :
        LET p == ChunkPG[c]
@@ -3426,6 +3449,8 @@ NoStranded ==
                 /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss \/ p \in lost[d]
                 /\ \E d \in Left(Len(tbl), p) : CanServe(d, c)
              \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
+             \/ \E x \in dec : x.p = p /\ x.k \in {Cur(p), Cur(p) - 1} /\ c \in x.unf /\ ForLost(x, c)
+                /\ \E d \in Disk : Named(Len(tbl), p, d) /\ HoldsAcked(d, c)
 
 \* 19. An activated primary has a source: for a chunk with an acknowledged
 \* write of its interval or before, a member of its interval can serve them
@@ -3447,6 +3472,8 @@ NoStranded ==
 \* (lsrc), as for one whose last copy's disk dies. A disk
 \* the PG left that the table names, holding the kept version as its newest, is
 \* a source too (FormerSources).
+\* Nor is one claimed of a chunk whose kept version a peering kept for a lost
+\* member (KeptForLost), this decision's or the earlier one that fixed it.
 \* A member that lists the chunk only as its copy was ahead counts until it
 \* restarts, though it serves nothing before: the store cannot take back what it
 \* mapped over the kept version, and its next replay does (AheadStaysListed).
@@ -3461,7 +3488,8 @@ PrimarySource ==
            /\ pr[n][p].act
            /\ A # {}
            /\ [c |-> c, v |-> Newest(AckedV(c))] \notin lsrc
-           /\ Decided(n, p, IvAt(n, p)))
+           /\ Decided(n, p, IvAt(n, p))
+           /\ ~(c \in TheDec(n, p, IvAt(n, p)).unf /\ ForLost(TheDec(n, p, IvAt(n, p)), c)))
           => \/ \E d \in FormerSources(n, p, c) : HoldsAckedOf(d, c, A)
              \/ \E d \in Mem(p, IvAt(n, p)) :
                    /\ HoldsAckedOf(d, c, A)
