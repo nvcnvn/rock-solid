@@ -18,7 +18,7 @@ echo "$path" >>"$T/calls"
 read -r bad how <"$T/bad" 2>/dev/null
 f="$T/hub/$(tr '?&' '__' <<<"$path")"
 answer() { printf 'HTTP/2.0 %s\r\nEtag: %s\r\nX-Ratelimit-Remaining: %s\r\nX-Ratelimit-Reset: 4102444800\r\n\r\n' "$1" "$2" "$(cat "$T/left" 2>/dev/null || echo 4000)"; }
-[ "$path" != "$bad" ] || [ "$how" = cut ] || { answer "403 Forbidden" ""; echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
+{ [ "$path" != "$bad" ] && { [ ! -e "$T/bad-all" ] || [[ $path != */jobs* ]]; }; } || [ "$how" = cut ] || { answer "403 Forbidden" ""; echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
 [ -e "$f" ] || { answer "404 Not Found" ""; exit 1; }
 etag="W/\"Ab$(cksum <"$f" | cut -d' ' -f1)\""
 [ "$tag" != "$etag" ] || { echo 304 >>"$T/free"; answer "304 Not Modified" "$etag"; exit 1; }
@@ -41,16 +41,17 @@ G=$T/state/runs/github.json
 gate=$(run 5 gate gate/a in_progress 600) try=$(run 6 try try/x-box-1 in_progress 300) dead=$(run 2 try main queued 900000)
 list status=queued_per_page=100 "$dead"; list status=in_progress_per_page=100 "$gate" "$try"
 mv "$T/hub/actions/runs_status=queued_per_page=100" "$T/hub/actions/x"; mv "$T/hub/actions/x" "$T/hub/actions/runs_status=queued_per_page=100"
+list status=pending_per_page=100 "$(run 1 sweep-night main pending 7200)"; jobs 1 x 0
 list per_page=100 "$try" "$gate" "$(run 4 gate gate/old completed 400000)"
 jobs 5 queued 130 1; jobs 5 queued 130 2; jobs 6 in_progress; jobs 2 x 0
 echo '{"runners":[{"id":1,"name":"r","status":"online","busy":false,"labels":[{"name":"sys2"}]}]}' >"$T/hub/actions/runners_per_page=100"
 echo '[{"head":{"ref":"pr1"}}]' >"$T/hub/pulls_state=open_per_page=100"
 
 check "a first pass" "$(pass) $(asked) $(jq -r '"\([.runs[].id] | join(" ")) | \(.jobs["5"] | length) \(.jobs["6"][0].labels[0]) \(.runners[0].labels[0].name) \(.pulls[0]) [\(.mac_runners)] \(.left)"' "$G")" \
-	" 10 0 6 5 4 | 130 ubuntu-latest sys2 pr1 [] 4000"
-check "a pass when nothing changed costs one request, the missing variable" "$(pass) $(asked) $(jq -c '[.hours[][]] | [.[0], .[1]]' "$G")" " 9 8 [11,8]"
+	" 12 0 6 5 4 1 | 130 ubuntu-latest sys2 pr1 [] 4000"
+check "a pass when nothing changed costs one request, the missing variable" "$(pass) $(asked) $(jq -c '[.hours[][]] | [.[0], .[1]]' "$G")" " 11 10 [13,10]"
 jobs 6 completed; list status=in_progress_per_page=100 "$gate"; list per_page=100 "$(run 6 try try/x-box-1 completed 300)"
-check "a gate run off the newest list is kept, a run that ended loses its jobs" "$(pass)$(jq -r '"\([.runs[] | "\(.id):\(.status)"] | join(" ")) \(.jobs | keys | join(","))"' "$G")" "6:completed 5:in_progress 2,5"
+check "a gate run off the newest list is kept, a run that ended loses its jobs" "$(pass)$(jq -r '"\([.runs[] | "\(.id):\(.status)"] | join(" ")) \(.jobs | keys | join(","))"' "$G")" "6:completed 5:in_progress 1:pending 1,2,5"
 list status=in_progress_per_page=100; run 5 gate gate/a completed 600 >"$T/hub/actions/runs/5.x"; rm -rf "$T/hub/actions/runs/5"; mv "$T/hub/actions/runs/5.x" "$T/hub/actions/runs/5"
 check "a gate that ended off the list is asked for by itself, once" "$(pass)$(grep -c 'runs/5$' "$T/calls") $(jq -r '.runs[] | select(.id == 5).status' "$G") $(pass)$(grep -c 'runs/5$' "$T/calls")" "1 completed 0"
 
@@ -61,7 +62,10 @@ for how in refuse cut; do
 	echo "actions/runs/7/jobs?per_page=100&page=1 $how" >"$T/bad"; rm -rf "$T/hub/actions/runs/5"; jobs 5 queued
 	check "a job list that GitHub answers with $how" "$(pass | cut -c1-32) $([ "$(cat "$G")" = "$was" ] && echo kept)" "refused: actions/runs/7/jobs?per kept"
 done
-rm "$T/bad"
+rm "$T/bad"; pass >/dev/null
+jobs 7 in_progress; echo "actions/runs/5/jobs?per_page=100&page=1 refuse" >"$T/bad"
+check "one run's refused job list leaves its last one, and the pass goes on" "$(pass) $(jq -r '"\(.jobs["5"][0].status) \(.jobs["7"][0].status) \(.jobs_at["5"] < .at) \(.jobs_at["7"] == .at)"' "$G")" " queued in_progress true true"
+touch "$T/bad-all"; was=$(cat "$G"); check "two refused stop it" "$(pass | cut -c1-21) $([ "$(cat "$G")" = "$was" ] && echo kept)" "refused: actions/runs kept"; rm "$T/bad" "$T/bad-all"
 echo 100 >"$T/left"; pass >/dev/null; check "the last requests are left to others" "$(pass | cut -c1-32) $(asked)" "refused: 100 requests left until 0 0"
 jq '.at = now - 370' "$G" >"$T/x"; mv "$T/x" "$G"; : >"$T/calls"
 check "a reader of an old file" "$("$here/ci-supply.py" --hosted 1 2>&1 | sed 's/until.*//')" "ci-supply: runs/github.json is 6 min old: $(cut -c1-5 "$G.err") 100 requests left "

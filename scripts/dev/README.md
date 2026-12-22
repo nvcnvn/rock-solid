@@ -109,7 +109,7 @@ A script asks GitHub itself only to act (push, dispatch, cancel, rerun), to read
 last look at the very commit before it lands must not be a minute old. `health.py`, every 6 hours, and `report.py`, by hand, read history
 the file does not hold.
 
-A pass that GitHub refuses in any part writes nothing. While the file is over 3 minutes old every waiter waits, says why once and
+A pass that GitHub refuses in any part writes nothing, but for one run's job list, whose last answer stands. While the file is over 3 minutes old every waiter waits, says why once and
 takes no hosted slot; none asks by itself, as all of them doing so is what used the hour up. The watchdog reports it
 (`requests`, `poller`), and `loops.sh status` says whether the loop runs.
 

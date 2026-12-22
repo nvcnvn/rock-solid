@@ -108,7 +108,7 @@ class Asker:
 
 
 def poll(env):
-    """poll asks GitHub how everything stands, writes the file and returns it, or raises Refused and leaves it: an answer of a part is none."""
+    """poll asks GitHub how everything stands, writes the file and returns it, or raises Refused and leaves it: an answer of a part is none, one run's job list aside."""
     path, now = f"{env['state']}/runs/github.json", time.time()
     was, state = load(path, {}), load(path + ".state", {})
     ask, hours = Asker(env, state), state.get("hours", {})
@@ -116,7 +116,7 @@ def poll(env):
         if state.get("left", FEW) < FEW and now < state.get("reset", 0):
             raise Refused(f"{state['left']} requests left until {time.strftime('%H:%M', time.localtime(state['reset']))}")
         runs_of = lambda b: [pick(RUN)(r) for r in b["workflow_runs"]]
-        active = {r["id"]: r for st in ("queued", "in_progress") for r in ask.get(f"actions/runs?status={st}&per_page=100", runs_of) or []}
+        active = {r["id"]: r for st in ("queued", "in_progress", "pending") for r in ask.get(f"actions/runs?status={st}&per_page=100", runs_of) or []}
         newest = {r["id"]: r for r in ask.get("actions/runs?per_page=100", runs_of) or []}
         if not newest:
             raise Refused("no runs in the answer")
@@ -142,9 +142,22 @@ def poll(env):
                     ask.has[k] = ask.had[k]
             else:
                 ids.append(rid)
+        def asked(rid):
+            try:
+                return ask.jobs(rid)
+            except Refused as e:
+                return e
+
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
-            for rid, js in zip(ids, pool.map(ask.jobs, ids)):
-                jobs[rid], at[rid] = js, now
+            got = dict(zip(ids, pool.map(asked, ids)))
+        refused = [rid for rid, js in got.items() if isinstance(js, Refused)]
+        for rid, js in got.items():
+            jobs[rid], at[rid] = js, now
+            if rid in refused:
+                # One run's list that GitHub keeps refusing stops nobody: its last one stands. Two refused are GitHub's trouble, not a run's.
+                if len(refused) > 1 or rid not in was.get("jobs", {}):
+                    raise js
+                jobs[rid], at[rid] = was["jobs"][rid], was["jobs_at"][rid]
     except Refused as e:
         with open(path + ".err", "w") as f:
             f.write(f"{time.strftime('%H:%M')} {e}\n")
