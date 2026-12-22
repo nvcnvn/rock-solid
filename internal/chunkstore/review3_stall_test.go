@@ -32,7 +32,9 @@ func TestReview3AStallBehindTheHeldWritesReadEndsWithIt(t *testing.T) {
 						ids = append(ids, x.h.write(chunk(1+uint32(x.r.Below(2))), uint32(x.r.Below(16))*4*core.BlockSize, fill(4*core.BlockSize, 1), 0))
 					}
 				}
-				isRelog := func(a core.Action) bool { return a.Kind == core.ActDiskRead && a.IO&cleanIOBit != 0 && a.IO&relogIOBit != 0 }
+				isRelog := func(a core.Action) bool {
+					return a.Kind == core.ActDiskRead && a.IO&cleanIOBit != 0 && a.IO&relogIOBit != 0
+				}
 				for round := 0; round < 60; round++ {
 					send(32)
 					var out []core.Action

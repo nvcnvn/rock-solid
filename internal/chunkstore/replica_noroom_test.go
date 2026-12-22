@@ -328,12 +328,16 @@ func (d *shortRun) put(ch core.ChunkID, blocks int) {
 	}
 }
 
+var rv3Pieces = 1
+
 func (d *shortRun) delete(ch core.ChunkID) {
 	d.t.Helper()
 	_, e := d.table.entry(d.pg)
-	w := d.update(PGFields{Epoch: d.table.Epoch, PG: d.pg, Interval: e.Interval}, ch, 0, nil, core.ChunkSize, nil)
-	if !d.answered(w, 20*sec) || d.reply(w).Status != StatusOK {
-		d.t.Fatalf("delete of %v answered %+v", ch, d.cl.replies[w])
+	for i := range uint32(rv3Pieces) {
+		w := d.update(PGFields{Epoch: d.table.Epoch, PG: d.pg, Interval: e.Interval}, ch, i*core.ChunkSize/uint32(rv3Pieces), nil, core.ChunkSize/uint32(rv3Pieces), nil)
+		if !d.answered(w, 20*sec) || d.reply(w).Status != StatusOK {
+			d.t.Fatalf("delete of %v answered %+v", ch, d.cl.replies[w])
+		}
 	}
 }
 
