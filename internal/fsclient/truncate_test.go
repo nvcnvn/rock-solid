@@ -132,6 +132,45 @@ func TestADrainAnswersOnceTheFilesChunkWritesLanded(t *testing.T) {
 	}
 }
 
+// A drain that waits behind a WRITE's raise of the allocation answers once that WRITE's bytes landed
+// too: the owner purges once the openers answered, and the purge would zero an acknowledged write
+// that its answer did not count.
+func TestADrainBehindAWritesRaiseAnswersOnceItLanded(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		cfg  Config
+	}{
+		{"through", Config{}},
+		{"writing back", Config{Grants: granted(0, 2), WriteBack: 1 << 20}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newMount(t, c.cfg)
+			ino, fh := h.create(meta.RootInode, "f")
+			h.held = true
+			h.write(ino, fh, core.ChunkSize, []byte("after its raise"))
+			if len(h.sent) != 1 || len(h.chunks) != 0 {
+				t.Fatalf("%d Txns and %d chunk writes in flight, want the raise alone", len(h.sent), len(h.chunks))
+			}
+			h.m.Drain(&h.ctx, ino, 1, &h.out)
+			h.serve()
+			h.answerTxn(h.sent[0])
+			h.serve()
+			drained := func() bool {
+				return slices.ContainsFunc(h.regs, func(rd Read) bool { return rd.Reg == meta.RegDrained })
+			}
+			if len(h.chunks) != 1 || drained() {
+				t.Fatalf("%d chunk writes in flight, drain answered %v", len(h.chunks), drained())
+			}
+			h.held = false
+			h.answerChunk(h.chunks[0])
+			h.serve()
+			if !drained() {
+				t.Fatal("no drain answer once the write landed")
+			}
+		})
+	}
+}
+
 // A drain's attributes are the machine's own change: a GETATTR's fetch read before the drain took
 // them, and answered after, is fetched again rather than bring back the size the truncate cut.
 func TestAGetattrFetchFromBeforeADrainIsNotTaken(t *testing.T) {
