@@ -740,8 +740,13 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	o := w.o
 	o.pending--
 	if errResend(err) {
-		m.sendTxn(o, out)
-		return
+		// A metadata restore waits for the sessions before it to be fenced, so what one of them sent
+		// must not reach the restored group: a mkdir would give lost files' inode numbers again.
+		if o.fs.Txn.Replay == nil || o.mreq.Session == m.cfg.Session {
+			m.sendTxn(o, out)
+			return
+		}
+		err = meta.ErrFenced
 	}
 	switch o.req.Opcode {
 	case opReserveInodes:
