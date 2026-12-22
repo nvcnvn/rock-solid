@@ -8,6 +8,7 @@ trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/state/runs" "$T/home/.claude/bin" "$T/repo/scripts" "$T/repo/.github/workflows"
 export T HOME=$T/home RS_DEV_STATE=$T/state RS_DEV_HOSTS=$T/none GITHUB_REPOSITORY=o/r GHRUN_CANCEL_LOG=$T/cancelled.log GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@x GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@x
+unset JOBS # boxrun.sh sets it, and tryrun.sh splits a run by it
 fail=0
 check() { [ "$2" = "$3" ] || { echo "FAIL $1: got '$2', want '$3'"; fail=1; }; }
 
