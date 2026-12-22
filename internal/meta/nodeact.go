@@ -11,8 +11,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
-// The node actions are docs/design/operator-tools.md's Actions; the maintenance mark's expiry is
-// models/epoch/epoch.tla's MarkDisk from maint to down, the out-of-service fact
+// The node actions are docs/design/operator-tools.md's Actions; the maintenance mark's end is
+// models/epoch/epoch.tla's MarkDisk from maint, to up at the node's return and to down at the deadline, the out-of-service fact
 // models/sessions/sessions.tla's StageStart, CommitStart, StageFact and CommitFact.
 
 var (
@@ -36,10 +36,12 @@ var (
 	ErrNoRefillDisk = errors.New("meta: no eligible disk can take some member of the node")
 )
 
-// diskMark is an operator's maintenance mark on a disk, or with hold a hold of its refills, until a time on the leader's clock.
+// diskMark is an operator's maintenance mark on a disk, or with hold a hold of its refills, until a time on the leader's clock
+// or, for a maintenance mark, the disk's return: away is set once the detector had the disk silent for node_down_after under it.
 type diskMark struct {
 	disk  uint32
 	hold  bool
+	away  bool
 	until core.Tick
 }
 
@@ -64,8 +66,8 @@ func (c *Control) unmark(id uint32, hold bool, now core.Tick) bool {
 }
 
 // expire takes the marks from the committed record once, each ending its time left after now, then
-// ends each mark due at now: a maintenance mark on a disk the detector holds down leaves it down
-// from the mark's end, from which refill_after counts.
+// ends each mark due at now or whose disk was away and this detector has heard up again: a maintenance mark on a disk
+// the detector holds down leaves it down from the mark's end, from which refill_after counts.
 func (c *Control) expire(now core.Tick) {
 	if !c.marksRead {
 		c.marksRead = true
@@ -76,6 +78,14 @@ func (c *Control) expire(now core.Tick) {
 			if e.Hold {
 				c.marks = append(c.marks, diskMark{disk: e.ID, hold: true, until: now + e.HoldLeft})
 			}
+		}
+	}
+	for i := range c.marks {
+		m := &c.marks[i]
+		if mark, _ := c.det.Mark(m.disk); mark == chunkstore.MarkDown {
+			m.away = m.away || !m.hold && c.det.Silent(m.disk)
+		} else if m.away && c.det.Known(m.disk) {
+			m.until = min(m.until, now)
 		}
 	}
 	for _, m := range slices.Clone(c.marks) {
@@ -99,8 +109,8 @@ func (c *Control) nodeDisks(node uint32) []uint32 {
 
 // Maintenance takes an operator's maintenance mark at now on every disk of node for d, or with end
 // ends it, which the next Step commits: the node's members are marked in maintenance whatever the
-// detector says until the mark ends, then up if the detector has them up and down from the end
-// otherwise. ErrUnknownNode for a node with no disk; ErrNodeNotUp while a disk of it not in
+// detector says until the mark ends, at its time or once the node is back after node_down_after of
+// silence, then up if the detector has them up and down from the end otherwise. ErrUnknownNode for a node with no disk; ErrNodeNotUp while a disk of it not in
 // maintenance is down; ErrGroupMajority when a metadata group with a voter on it would keep no
 // majority of up voters without it; ErrLastCleanCopy, unless force, when a PG may hold a chunk's
 // last clean copy on it. An end of no mark passes, so an operator may repeat it.

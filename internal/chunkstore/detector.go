@@ -37,6 +37,8 @@ type watched struct {
 	cause DownCause
 	// inherited is set for a disk the record had down for a stall or a failure until it is up: even a first stall waits slow_disk_window then.
 	inherited bool
+	// silent is set once it was not heard from for node_down_after since it last went down, as a probe unanswered for member_timeout does not show.
+	silent bool
 	// out holds the disk down for its flickers until an operator takes it back; counted is set once its last down mark was weighed as one.
 	out, counted bool
 	flickers     []core.Tick
@@ -124,6 +126,12 @@ func (d *Detector) Mark(id uint32) (Mark, core.Tick) {
 		return MarkDown, w.since
 	}
 	return MarkUp, 0
+}
+
+// Silent reports whether disk id is down and was not heard from for node_down_after since it went down, by this detector or, for a disk recorded down as silent, an earlier leader's.
+func (d *Detector) Silent(id uint32) bool {
+	w := d.watch(id)
+	return w != nil && w.down && w.silent
 }
 
 // SetDownSince counts disk id, held down, as down since since, the count placement reads.
@@ -466,6 +474,7 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 		if now-w.heard >= NodeDownAfter && (w.known || now >= due) {
 			w.normal = false
 			d.markDown(id, w, now, DownSilent)
+			w.silent = true
 		} else if !w.down {
 			soonest(due)
 		}
@@ -488,7 +497,7 @@ func (d *Detector) markDown(id uint32, w *watched, now core.Tick, cause DownCaus
 		}
 		return
 	}
-	w.down, w.since, w.cause, w.slow, w.normal, w.probe, w.counted = true, now, cause, false, false, 0, false
+	w.down, w.since, w.cause, w.slow, w.normal, w.probe, w.counted, w.silent = true, now, cause, false, false, 0, false, false
 	if len(w.marks) == FlapCount {
 		w.marks = w.marks[1:]
 	}
