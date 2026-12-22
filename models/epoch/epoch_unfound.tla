@@ -6,7 +6,7 @@ EXTENDS epoch
 TwoOnPG2 == [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]]
 MoveOut3 == <<AddM(2, 3, 1), RemoveM(2)>>
 
-\* neg-unfound-doubt-beside-lost: PG 2 on disks 2 and 3; x, then y once x is acknowledged. y rots on
+\* ci-unfound-doubt-beside-lost: PG 2 on disks 2 and 3; x, then y once x is acknowledged. y rots on
 \* disk 3, which restarts holding it in doubt over x whole, and disk 2 restarts past a lost record.
 DoubtBesideLostPlans == {[Plan(<<>>, TwoOnPG2, {"rot", "lostrec", "restart"}) EXCEPT !.k = 3]}
 
