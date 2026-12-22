@@ -1281,10 +1281,12 @@ TornSets(n, p) ==
 \* interval that answered lost: no member of V holds it whole, one holds it in
 \* doubt, and the lost one, which can prove neither, may hold it acknowledged.
 \* The chunk is rightly unfound until an operator gives it up, though members
-\* hold every version a client heard OK for.
+\* hold every version a client heard OK for. Not so once a member of V up in v's
+\* interval holds none of it: no client heard OK for v then, the lost one or not.
 KeptForLost(p, J, V, c, v) ==
     /\ \E d \in V : Reply(d, c).doubt = v
     /\ \A d \in V : Reply(d, c).whole < v
+    /\ \A d \in V \cap UpIn(p, IvOfV(v)) : Reply(d, c).doubt >= v \/ Reply(d, c).list >= v
     /\ UpIn(p, IvOfV(v)) \cap (J \ V) # {}
 
 PeerOn(n, p, J, P, U) ==

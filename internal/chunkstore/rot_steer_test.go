@@ -222,6 +222,7 @@ func (p peerView) copyLeft(ch core.ChunkID, v uint64, k uint32, bad []rotRegion)
 
 // forLost reports whether the peering kept v of ch for a disk up in v's interval that answered lost: no other reply holds
 // v or a later version whole and one holds v in doubt, but the lost one, which can prove neither, may hold v acknowledged.
+// A reply of a disk up in v's interval that holds none of v proves no client heard OK for it, so nothing is kept for the lost one.
 func (p peerView) forLost(ch core.ChunkID, v uint64) bool {
 	doubt, lost := false, false
 	for i := range p.replies {
@@ -230,11 +231,19 @@ func (p peerView) forLost(ch core.ChunkID, v uint64) bool {
 			lost = lost || upIn(&p.e, r.disk, intervalOf(v))
 			continue
 		}
+		holds := false
 		for _, c := range r.chunks {
-			if c.Chunk == ch && c.Whole >= v {
+			if c.Chunk != ch {
+				continue
+			}
+			if c.Whole >= v {
 				return false
 			}
-			doubt = doubt || c.Chunk == ch && c.Doubt == v
+			doubt = doubt || c.Doubt == v
+			holds = c.Doubt >= v || c.Listed && c.Kept >= v
+		}
+		if !holds && upIn(&p.e, r.disk, intervalOf(v)) {
+			return false
 		}
 	}
 	return doubt && lost
