@@ -18,7 +18,7 @@
 # A runner admits runs while they fit beside what runs there, in its own ledger (~/runs/res, a copy of the
 # Mac's res): the Mac's Lima VM rs-ci (rs-ci.sh; arm64, 10 cpu / 18 GB less its two GitHub runners, 4 cpu
 # each while busy and 12 GB always, so 6 GB at most), which boxrun starts when it is down and waits for up to 2 minutes before hosted, the Lima VM rs-test while it is up (arm64, 6 cpu / 14 GB, no java, so
-# no TLC), a run in either booking its cpu in the Mac's ledger too, the lent laptop lap (amd64, 8 of 14
+# no TLC), a run that fits either booking its cpu in the Mac's ledger too, seeds.sh with fewer processes when less is free there, the lent laptop lap (amd64, 8 of 14
 # threads / 8 GB; a night sweep job there is cancelled for the run) and the SYS-2 box (amd64, work.slice's 8 threads / 20 GB less the soak, the posix
 # suites and the jobs of its two GitHub runners). Runs at once on one runner have worktrees of their own.
 # BOXRUN_RUNNER names the runners to try, in order, every 10 s (default "rs-ci rs-test lap box hosted local", with lap
@@ -31,8 +31,8 @@
 # placed again on the other runners, never hosted again in that call. local: once hosted has no slot either,
 # the Mac itself, in a worktree of its own, when its ledger (res) admits the run (macOS: Linux-only tests skip). A
 # runner that refuses prints why (its ledger, other tenants, a GitHub job, the heavy lock, hosted's queue) at first and every 5 minutes.
-# The Mac's ledger keeps a waiting boxrun's place in line as one entry named after the first booking it refused, often "in
-# rs-ci": `res ls` shows that entry for as long as the run waits anywhere, not a run tied to rs-ci. Each start goes to
+# The Mac's ledger keeps the place in line of a waiting boxrun whose booking it refused itself, as one entry named after the first such
+# booking, often "in rs-ci", which is no run tied to rs-ci. Each start goes to
 # runs/run-queue.tsv, each end to runs/boxrun-results.tsv (when, commit, runner, worktree, command, pass, fail
 # or lost, seconds run), so an agent's own runs count as evidence. The body is one block, read whole before it runs, so an edit never reaches a run.
 {
@@ -134,7 +134,15 @@ book() {
 		p=$(((cap * 1024 - 1024) / per))
 		((p <= procs)) || p=$procs
 		((p >= 1)) || return 1
-		[ "$kind" != seeds ] || [ -n "${BOXRUN_CPU:-}" ] || cpu=$p
+		if [ "$kind" = seeds ] && [ -z "${BOXRUN_CPU:-}" ]; then
+			# The Mac's free cpu, when less than the run wants, is taken rather than waited for; under half of it only after a
+			# minute, when hosted had no slot either.
+			case $1 in rs-* | local)
+				cap=$(~/.claude/bin/res ls 2>/dev/null | sed -nE '1s/.*free ([0-9]+).*/\1/p')
+				((${cap:-0} < 1 || cap >= p || (cap * 2 < p && $(date +%s) - start < 60))) || p=$cap ;;
+			esac
+			cpu=$p
+		fi
 		mem=${BOXRUN_MEM:-$(((p * per + 2047) / 1024))}
 		lim=${per}MiB
 		booking="$cpu cpu $mem GB: $p of $procs processes at $(gbs $per) GB"
@@ -285,9 +293,15 @@ exit \$rc' sh $cmd"
 	[ -z "${BOXRUN_DRY:-}" ] || job=true
 	# ssh's own messages go to $sshlog, so a failure to connect, when the run never started, is told from the run's output.
 	: >"$sshlog"
-	# shellcheck disable=SC2046 # sshcmd prints a command and its options
-	${res[@]+"${res[@]}"} $(sshcmd "$r") -E "$sshlog" "$(host "$r")" "set -e; . ~/.profile; set +e
-echo \$\$ >$pidf; find ~/runs -maxdepth 1 -name 'boxrun-*.pid*' -mmin +1440 -delete 2>/dev/null
+	local rc=0
+	# in_ledger <job> [what runs it on the Mac] runs the job on the runner if its ledger admits it.
+	in_ledger() {
+		local job=$1 pid=''
+		shift
+		[ "$job" = true ] || pid="echo \$\$ >$pidf; "
+		# shellcheck disable=SC2046 # sshcmd prints a command and its options
+		"$@" $(sshcmd "$r") -E "$sshlog" "$(host "$r")" "set -e; . ~/.profile; set +e
+${pid}find ~/runs -maxdepth 1 -name 'boxrun-*.pid*' -mmin +1440 -delete 2>/dev/null
 t=0 m=0
 $tenants
 export RES_CPU=\$((${cap% *} - t)) RES_MEM_GB=\$((${cap#* } - m))
@@ -295,9 +309,13 @@ BOXRUN=1 ~/runs/res run --now --cpu $cpu --mem $mem --name $name -- $job; rc=\$?
 [ \$rc != 75 ] || [ -z '$why' ] || echo \"boxrun: $r has no room for $cpu cpu $mem GB: \$(~/runs/res ls | head -1) (after \$t cpu \$m GB for jobs outside its ledger)\$(w=\$(~/runs/res ls | grep -c '^  waiting'); [ \$w = 0 ] || echo \", \$w older runs waiting\")\$(pgrep -x Runner.Worker >/dev/null && echo ', a GitHub job runs')\$(flock -n -s $lock true || echo ', the heavy lock is held alone')\" >&2
 [ \$rc != 75 ] || rm -f $pidf*
 exit \$rc" </dev/null &
-	# bash runs a trap only between foreground commands; waiting on a background ssh lets an interrupt in at once.
-	local rc=0
-	wait $! || rc=$?
+		# bash runs a trap only between foreground commands; waiting on a background ssh lets an interrupt in at once.
+		wait $! || rc=$?
+	}
+	# A VM is asked first whether the run fits it, and the Mac's ledger only then: the Mac's refusal keeps the run a place in the
+	# Mac's line, which others wait behind, and a run that waits for the VM's memory takes none.
+	[ ${#res[@]} = 0 ] || in_ledger true
+	if [ $rc = 0 ]; then in_ledger "$job" ${res[@]+"${res[@]}"}; else res=(); fi
 	[ ! -s "$sshlog" ] || cat "$sshlog" >&2
 	[ $rc != 75 ] || [ -z "$why" ] || [ ${#res[@]} = 0 ] || echo "boxrun: $r books its $cpu cpu on the Mac too: $(~/.claude/bin/res ls | head -1)" >&2
 	return $rc

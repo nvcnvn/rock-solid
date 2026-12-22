@@ -155,6 +155,26 @@ EOF
 printf '#!/bin/bash\necho >>"%s"; [ $(grep -c "" "%s") -lt 5 ] || kill -TERM $PPID\n' "$T/naps" "$T/naps" >"$T/bin/sleep"; chmod +x "$T/bin/sleep"
 rc=0; BOXRUN_RETRY=0 BOXRUN_RUNNER="lap box" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "a runner that did not answer is tried again" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 lap	pass"
+# The Mac's ledger is asked only for a run its VM has room for, so one that waits for the VM's memory holds up nobody there; seeds.sh
+# takes the cpu that is free on the Mac.
+cat >"$HOME/.claude/bin/res" <<EOF
+#!/bin/bash
+[ "\$1" != ls ] || { echo "capacity 12 cpu 52 GB; running 9 cpu 1 GB; free \$(cat "$T/free") cpu 51 GB"; exit 0; }
+echo "\$4" >>"$T/booked"
+while [ "\$1" != -- ]; do shift; done; shift; exec "\$@"
+EOF
+chmod +x "$HOME/.claude/bin/res"; echo 3 >"$T/free"; : >"$T/booked"; : >"$T/naps"
+cat >"$T/bin/ssh" <<EOF
+#!/bin/bash
+case "\$*" in *"; kb="*) echo 0; exit 0 ;; *"res run --now"*) ;; *) exit 0 ;; esac
+[ ! -e "$T/full" ] || exit 75
+echo "\$*" | grep -o 'env JOBS=[0-9]* scripts/seeds.sh' >>"$T/cmd"; exit 0
+EOF
+printf '#!/bin/bash\necho >>"%s"; [ $(grep -c "" "%s") -lt 5 ] || rm -f "%s"\n' "$T/naps" "$T/naps" "$T/full" >"$T/bin/sleep"
+touch "$T/full"; rc=0; BOXRUN_RUNNER=rs-test bash "$script" JOBS=4 scripts/seeds.sh TestA >"$T/out" 2>&1 </dev/null || rc=$?
+check "a full VM's waiters take no place on the Mac, and seeds take its free cpu" "$rc $(xargs <"$T/booked") $(tail -1 "$T/cmd")" "0 3 env JOBS=3 scripts/seeds.sh"
+echo 1 >"$T/free"; : >"$T/booked"; BOXRUN_RUNNER=rs-test bash "$script" JOBS=4 scripts/seeds.sh TestA >"$T/out" 2>&1 </dev/null
+check "but under half of what they want not at once" "$(xargs <"$T/booked")" 4
 # Interrupted while its hosted run is held, boxrun cancels the run and lifts the hold, so preempt.py does not rerun it.
 ended in_progress; rm -f "$held" "$T/H/rerun-done"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0; exit 0 ;; esac\nexit 75\n' >"$T/bin/ssh"
