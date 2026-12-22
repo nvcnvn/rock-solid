@@ -13,7 +13,7 @@ one() {
 	mode=$1 cfg=$2; m=${cfg%/*} c=${cfg#*/}; o=$tmp/$mode.$m.$c
 	mod=$(sed -n 's/^\\\* module: *//p' "$cfg" | head -1); flags=
 	[ $mode = bfs ] || flags="-simulate -depth 100"
-	(cd $m && perl -e 'alarm shift; exec @ARGV' $SECS java -Xmx1500m -XX:+UseSerialGC -cp $jar tlc2.TLC $flags -workers ${W:-1} -metadir "$o.meta" -config $c ${mod:-$m}.tla >"$o" 2>&1)
+	(cd $m && perl -e 'alarm shift; exec @ARGV' $SECS java -Xmx1000m -XX:+UseSerialGC -cp $jar tlc2.TLC $flags -workers ${W:-1} -metadir "$o.meta" -config $c ${mod:-$m}.tla >"$o" 2>&1)
 	rc=$?; rm -rf "$o.meta"
 	echo "RUN $mode $cfg rc=$rc $(grep -o '"DECIDES", [0-9]*' "$o" | grep -o '[0-9]*$' | sort -nu | tr '\n' ',') $(grep -m2 '^Error:' "$o" | tr '\n' ' ' | cut -c1-160)"
 }
