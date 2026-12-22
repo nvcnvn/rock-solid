@@ -175,6 +175,8 @@ type plants struct {
 	// (neg-extend-over-purge), and lateAskCuts cuts them at an ask with no purge of the file
 	// pending (neg-drain-late-ask).
 	noCut, extendOverPurge, lateAskCuts bool
+	// unsettled goes on over a gap that holds bytes (neg-extend-unsettled).
+	unsettled bool
 	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
 	// shortRead answers a READ of a page from 16 KiB on, every other one, empty, short of the size.
 	noDrain, shortRead bool
@@ -399,6 +401,7 @@ type op struct {
 	flush, granting, sized bool
 	flushed                uint64
 	flushErr               fuseproto.Errno
+	look                   look
 	// lmode is the mode a lock request gives the session's key, under lsess; intr is set once the
 	// kernel interrupts it, committed once it committed the file's writes before weakening it, and
 	// dropped once it dropped its owner's flock until the key settles, and retrying once a settle
@@ -741,6 +744,10 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	o.pending--
 	if errResend(err) {
 		m.sendTxn(o, out)
+		return
+	}
+	if o.look.settling {
+		m.settleDone(o, r, err, out)
 		return
 	}
 	switch o.req.Opcode {
