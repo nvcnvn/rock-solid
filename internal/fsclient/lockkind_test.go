@@ -61,6 +61,36 @@ func TestBlockingLocksInACycleAnswerEDEADLK(t *testing.T) {
 	h.ok(first)
 }
 
+// GETLK from other open files names an open file's OFD lock only over its bytes, never to the open
+// file itself, and not once its last close is read, though the release's Txn is still in flight:
+// xfstests' generic/478 asks right after the close (#211).
+func TestAGetlkNamesAnOFDLockOnlyWhereItConflicts(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	ofd := h.open(ino).Fh
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, ofd, 9, 0, 9, fuseproto.LockWrite, false)))
+	want := func(when string, owner, start, end uint64, typ uint32) {
+		t.Helper()
+		g := h.send(lk(fuseproto.OpGetlk, ino, fh, owner, start, end, fuseproto.LockWrite, false))
+		h.held = false
+		h.settle()
+		h.serve()
+		if _, body := h.reply(g); le.Uint32(body[16:]) != typ {
+			t.Errorf("%s: GETLK of [%d, %d] by owner %d answered type %d, want %d", when, start, end, owner, le.Uint32(body[16:]), typ)
+		}
+	}
+	want("held", 8, 5, 24, fuseproto.LockWrite)
+	want("held", 8, 20, 29, fuseproto.LockUnlock)
+	want("held", 9, 0, 9, fuseproto.LockUnlock)
+	h.held = true
+	h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: ofd})
+	if len(h.sent) == 0 {
+		t.Fatal("no release Txn in flight")
+	}
+	want("closing", 8, 0, 9, fuseproto.LockUnlock)
+	want("closed", 8, 0, 9, fuseproto.LockUnlock)
+}
+
 // An OFD lock's owner is its open file, which no FLUSH names: the open file's RELEASE frees it,
 // before and after a restart, as Linux frees OFD locks at the description's last close, while a
 // process's fcntl lock taken through another open file of the file stays.
