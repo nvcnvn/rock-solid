@@ -295,6 +295,9 @@ func tornMiddle(t *testing.T, seed uint64, plant func(*disklog.Recovery)) (*reco
 	for range r.Range(1, 6) {
 		h.put(disklog.Hot, write())
 	}
+	if err := h.allAnswered(nil); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
 	acked := h.log.DurableLSN()
 	for range cfg.CommitDepth {
 		h.submit(disklog.Hot, write())

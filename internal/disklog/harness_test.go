@@ -85,6 +85,8 @@ type harness struct {
 	opened map[uint32]uint64
 	// tickets is the items submitted through the harness.
 	tickets *ticketBook
+	// calls is the same items for the liveness check, allAnswered, at a run's end.
+	calls sim.Calls
 	// noted is each round in flight that the oracle was handed, by LSN.
 	noted map[uint64]notedRound
 	// crashed is what was in flight when the last log was dropped, until a recovery settles it.
@@ -303,6 +305,12 @@ func (h *harness) absorb() {
 		ev.Data = slices.Clone(ev.Data)
 		h.events = append(h.events, ev)
 		h.tickets.answer(ev, h.oracle != nil)
+		switch ev.Kind {
+		case disklog.Durable, disklog.InDoubt, disklog.Failed:
+			for _, t := range ev.Tickets {
+				h.calls.Answer(uint64(t))
+			}
+		}
 		if h.oracle != nil && ev.Kind == disklog.Durable {
 			n := h.noted[ev.LSN]
 			delete(h.noted, ev.LSN)
@@ -552,9 +560,23 @@ func (h *harness) submit(s disklog.Stream, it disklog.Item) disklog.Ticket {
 	if err != nil {
 		h.t.Fatalf("submit %+v: %v", it.Entry, err)
 	}
-	h.tickets.track(t, it.Entry)
+	h.track(t, it.Entry)
 	h.absorb()
 	return t
+}
+
+// track records an item submitted under ticket t, which an event must answer.
+func (h *harness) track(t disklog.Ticket, e disklog.Entry) {
+	h.tickets.track(t, e)
+	h.calls.Open(uint64(t), "ticket", h.ctx.Now)
+}
+
+// allAnswered completes every action, and each checkpoint of n, unless nil, that items wait behind,
+// and reports the items still unanswered: with the disk idle nothing is left to answer them.
+func (h *harness) allAnswered(n *node) error {
+	for h.run(); n != nil && h.log.Queued() > 0 && n.step(); h.run() {
+	}
+	return h.calls.Unanswered(h.ctx.Now)
 }
 
 func (h *harness) wantTrace(want ...string) {

@@ -103,7 +103,7 @@ func (s *sweep) offer(stream disklog.Stream, it disklog.Item) disklog.Ticket {
 		h.pool.Free(it.Buf)
 		return disklog.NoTicket
 	}
-	h.tickets.track(t, it.Entry)
+	h.track(t, it.Entry)
 	h.absorb()
 	return t
 }

@@ -24,7 +24,7 @@ func (h *harness) submitCopy(it disklog.Item) disklog.Ticket {
 		h.t.Fatalf("copy %+v: %v", it.Entry, err)
 	}
 	tk := tks[0]
-	h.tickets.track(tk, it.Entry)
+	h.track(tk, it.Entry)
 	h.absorb()
 	return tk
 }
@@ -74,7 +74,7 @@ func TestCopiesHandedOverTogetherShareARecord(t *testing.T) {
 		t.Fatalf("%d tickets for %d copies: %v", len(tks), len(items), err)
 	}
 	for i, tk := range tks {
-		h.tickets.track(tk, items[i].Entry)
+		h.track(tk, items[i].Entry)
 	}
 	h.absorb()
 	h.run()

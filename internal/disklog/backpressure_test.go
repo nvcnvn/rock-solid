@@ -128,6 +128,9 @@ func TestStalledCheckpointBoundsReplay(t *testing.T) {
 			}
 			h.run()
 		}
+		if err := h.allAnswered(n); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
 		if len(h.eventsOf(disklog.Failed)) != 0 {
 			t.Fatalf("seed %d: %+v", seed, h.eventsOf(disklog.Failed))
 		}
