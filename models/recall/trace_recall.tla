@@ -63,8 +63,8 @@ Carried(a, c) == [a EXCEPT !.syncs = IF c.mt THEN {[s EXCEPT !.due = @ /\ ~s.sen
 
 \* A daemon goes on until it learns of its session's fence. What it sends since changes nothing, and
 \* an answer it takes is to a request that landed before: a lock it is told of was its own at the
-\* fence, or free, so that its request could land right before it; an
-\* answer to a commit sent since would be to one the fence did not stop.
+\* fence, or free, so that its request could land right before it; one it finds gone is, as the
+\* fence freed it; an answer to a commit sent since would be to one the fence did not stop.
 Late(l) ==
     LET n == l.n
         a == ask[n]
@@ -75,7 +75,6 @@ Late(l) ==
              [] l.k = "sync" -> SyncComes(l)
              [] l.k = "synced" -> Synced(l)
              [] l.k \in {"truncated", "timed"} -> a.tx = "done" /\ a.s = l.v /\ UNCHANGED ask
-             [] l.k = "unlocked" -> lk # n /\ UNCHANGED ask
              [] l.k \in {"locked", "settled"} -> a.key /\ UNCHANGED ask
              [] OTHER -> UNCHANGED ask
 

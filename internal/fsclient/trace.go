@@ -87,16 +87,6 @@ func (m *Machine) covered(o *op, fl *fileLocks) {
 	}
 }
 
-// freeing records the Txn that deletes the key, and the release it ends if no unlock started one, as
-// a successor's of a key no lock it adopted needs.
-func (m *Machine) freeing(o *op, fl *fileLocks) {
-	if fl.releasing == nil {
-		fl.releasing = o
-		m.note(o, trace.FileUnlock, fl.ino, 0)
-	}
-	m.sent(o, trace.FileFree, fl.ino, 0, 0)
-}
-
 // synced records step of o, its arrival or its answer, if it is a FLUSH or an FSYNC; an FDATASYNC,
 // which may leave an mtime uncommitted, has no arrival and no name in its answer.
 func (m *Machine) synced(o *op, step trace.FileStep) {

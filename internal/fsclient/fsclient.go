@@ -217,6 +217,9 @@ type plants struct {
 	// truncShownSkipped takes a truncate to the size of the node's own uncommitted writes for one
 	// that changes nothing.
 	truncShownSkipped bool
+	// freesFirst has a release free the key before it commits the file's writes, and settleFreesFirst
+	// the recall script's last daemon do so for the key its predecessor left.
+	freesFirst, settleFreesFirst bool
 	// raiseLetsGo has a write whose raise of the allocation is answered let go of the file before it
 	// sends its data, so that a drain waiting for the file misses it. syncsNothing answers a FLUSH
 	// or FSYNC with nothing committed, and flushSkipped commits writes still in the write-back buffer.
