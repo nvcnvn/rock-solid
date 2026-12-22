@@ -408,6 +408,25 @@ func TestAFileHandleOfAFileWhoseAttributesDoNotDecodeFailsEIO(t *testing.T) {
 	h.errno(h.lookup(ino, "."), EIO)
 }
 
+// A listing's ".." names the parent at a daemon that has not looked the directory up through it,
+// as one restarted since, or one whose kernel reached the directory by its file handle.
+func TestDotDotNamesTheParentAfterARestart(t *testing.T) {
+	h := newMount(t, Config{})
+	d := h.mkdir(meta.RootInode, "d")
+	sub := h.mkdir(d, "sub")
+	h.create(sub, "f")
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	for dir, want := range map[uint64]uint64{sub: d, d: meta.RootInode, meta.RootInode: meta.RootInode} {
+		fh, _ := fuseproto.DecodeOpen(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpendir, NodeID: dir})))
+		b := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpReaddirplus, NodeID: dir, Fh: fh.Fh, Size: 4096}))
+		b = b[fuseproto.DirentPlusSize(1):]
+		if got := binary.LittleEndian.Uint64(b[128:]); got != want {
+			t.Errorf("%#x lists .. as %#x, want %#x", dir, got, want)
+		}
+	}
+}
+
 // Two lookups of a deleted file's handle in flight at once are both answered, one of them from the
 // other's fetch.
 func TestTwoLookupsOfADeletedFilesHandleAreBothAnswered(t *testing.T) {

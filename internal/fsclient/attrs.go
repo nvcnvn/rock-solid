@@ -553,8 +553,8 @@ const readdirLimit = 1024
 // readdir answers READDIRPLUS with "." and ".." first, as Linux file systems list them, then the
 // directory's names and types, each with node ID 0, which the kernel takes as a name whose
 // attributes it must look up: so `ls -l` sends a LOOKUP per name, as a regular file's entry timeout
-// of 0 makes it do anyway, and a directory listing costs one scan. ".." names the parent the node
-// holds, or the directory itself when it holds none, as the root's does.
+// of 0 makes it do anyway, and a directory listing costs one scan. ".." names the parent, read when
+// the node holds none, or the directory itself at the root and once the directory is gone.
 func (m *Machine) readdir(o *op, out *Output) {
 	h := m.handles[o.req.Fh]
 	if h == nil {
@@ -576,8 +576,14 @@ func (m *Machine) readdir(o *op, out *Output) {
 		o.vbuf = m.bound(o.vbuf, dir, meta.InodeEntry+1)
 		limit := min(readdirLimit, int(min(skip, readdirLimit))+int(o.req.Size)/fuseproto.DirentPlusSize(1)+1)
 		out.Reads = append(out.Reads, Read{Token: m.token(o, -1, waitRead), Start: o.vbuf[:start:start], End: o.vbuf[start:], Limit: limit})
+		if o.req.Offset < 2 {
+			m.up(o, dir, out)
+		}
 		o.step = 1
 		return
+	}
+	if o.req.Offset < 2 {
+		m.gotUp(o, dir)
 	}
 	if skip >= uint64(len(o.scan)) && len(o.scan) == readdirLimit && skipped(h, o.scan, resume) {
 		o.vbuf, o.scan, o.step = o.vbuf[:0], o.scan[:0], 0
