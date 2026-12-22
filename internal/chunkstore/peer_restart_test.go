@@ -134,7 +134,7 @@ func TestAMemberReplayingAsItsWriteIsAcknowledgedIsItsSource(t *testing.T) {
 	bn := c.node(ms[1].Disk)
 	y := c.newest(bn, ch) + 1
 	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
-	for !x.held[heldAt{ch, y, bn}] {
+	for !x.held[heldAt{PoolChunk{testPool, ch}, y, bn}] {
 		if !c.step() {
 			t.Fatal("the second member never acknowledged Y")
 		}
@@ -146,10 +146,10 @@ func TestAMemberReplayingAsItsWriteIsAcknowledgedIsItsSource(t *testing.T) {
 		t.Fatalf("answer %+v, second member serving %v: the shape needs Y acknowledged while its replay runs", c.reply(id), c.reps[bn].Store().Serving())
 	}
 	c.settle()
-	if l := c.listed(bn, ch); max(l.Whole, gatedWhole(c.reps[bn].Store(), ch)) != y || l.ListedIn != 0 {
+	if l := c.listed(bn, ch); max(l.Whole, gatedWhole(c.reps[bn].Store(), PoolChunk{testPool, ch})) != y || l.ListedIn != 0 {
 		t.Fatalf("second member %+v: the shape needs it holding Y whole, in its index or gated by its replay, listing nothing", l)
 	}
-	if !x.canSource(ms[1], pg0, ch, x.acked[ch]) {
+	if !x.canSource(ms[1], pg0, ch, x.acked[PoolChunk{testPool, ch}]) {
 		t.Fatalf("the second member, holding acknowledged Y %#x whole and listing nothing, is no source of it", y)
 	}
 }
@@ -167,7 +167,7 @@ func TestAServingMemberIsCreditedOnlyForAVersionItHoldsWholeListingNothing(t *te
 	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
 	c.settle()
 	ms := r.members()
-	tn, k := c.node(ms[2].Disk), diskChunk{ms[2].Disk, ch}
+	tn, k := c.node(ms[2].Disk), diskChunk{ms[2].Disk, PoolChunk{testPool, ch}}
 	xv := c.newest(tn, ch)
 	r.lose(ms[2].Disk)
 	r.publish()
@@ -212,13 +212,13 @@ func TestAMemberWhoseStoreDroppedItsCreditedVersionIsNoSourceWhileDown(t *testin
 	c.settle()
 	ms := r.members()
 	bn := c.node(ms[1].Disk)
-	xv := x.acked[ch]
+	xv := x.acked[PoolChunk{testPool, ch}]
 	c.s.Crash(uint32(bn), func(int, int, core.LBA) bool { return false })
 	c.s.Restart(uint32(bn))
 	c.settle()
 	st := c.reps[bn].Store()
-	if l := c.listed(bn, ch); !st.Serving() || l.Whole != 0 || gatedWhole(st, ch) != xv || x.clean[diskChunk{ms[1].Disk, ch}] < xv {
-		t.Fatalf("second member %+v gated %#x: the shape needs it serving X %#x gated, credited clean", l, gatedWhole(st, ch), xv)
+	if l := c.listed(bn, ch); !st.Serving() || l.Whole != 0 || gatedWhole(st, PoolChunk{testPool, ch}) != xv || x.clean[diskChunk{ms[1].Disk, PoolChunk{testPool, ch}}] < xv {
+		t.Fatalf("second member %+v gated %#x: the shape needs it serving X %#x gated, credited clean", l, gatedWhole(st, PoolChunk{testPool, ch}), xv)
 	}
 	cs := &st.chunks[st.chunkOf[PoolChunk{testPool, ch}]]
 	for _, oi := range cs.pending {

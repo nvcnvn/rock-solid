@@ -30,15 +30,7 @@ func newTwoPools(t *testing.T, otherPGs uint32) *twoPools {
 	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},
 		down: map[uint32]core.Tick{}, drain: map[uint32]bool{}, opened: map[uint32][]OpenedLog{}}
 	realControl(t, a, 4)
-	p := a.pool
-	spec := PoolSpec{Replicas: &p.Replicas, MinLive: &p.MinLive, FailureDomain: p.FailureDomain, MaxPerDomain: &p.MaxPerDomain,
-		Locality: p.Locality, Overcommit: &p.Overcommit, WriteLimit: &p.WriteLimit, PGCount: &p.PGCount}
-	spec.PGCount = &otherPGs
-	if err := a.cp.SetPool(otherPool, spec); err != nil {
-		t.Fatal(err)
-	}
-	a.cp.Commit(0, 0)
-	c := newRClusterOnDisks(t, a.committed(), sim.New(1, sim.DefaultSettings()), nil, geo)
+	c := newRClusterOnDisks(t, a.addPool(otherPGs), sim.New(1, sim.DefaultSettings()), nil, geo)
 	a.attach(c)
 	x := &twoPools{a: a, c: c, r: &soleRun{c: c, a: a, isolated: map[uint32]bool{}, acked: map[core.ChunkID]uint64{}}, chunks: map[core.PGID][]core.ChunkID{}}
 	for _, pool := range []core.PoolID{testPool, otherPool} {
@@ -57,6 +49,19 @@ func newTwoPools(t *testing.T, otherPGs uint32) *twoPools {
 		}
 	})
 	return x
+}
+
+// addPool has a's real control plane place a second pool of pgs PGs on the same disks, its other
+// settings the first's, and returns the table then committed.
+func (a *authority) addPool(pgs uint32) Table {
+	p := a.pool
+	spec := PoolSpec{Replicas: &p.Replicas, MinLive: &p.MinLive, FailureDomain: p.FailureDomain, MaxPerDomain: &p.MaxPerDomain,
+		Locality: p.Locality, Overcommit: &p.Overcommit, WriteLimit: &p.WriteLimit, PGCount: &pgs}
+	if err := a.cp.SetPool(otherPool, spec); err != nil {
+		a.t.Fatal(err)
+	}
+	a.cp.Commit(0, 0)
+	return a.committed()
 }
 
 func (x *twoPools) pgs(pool core.PoolID) uint32 {

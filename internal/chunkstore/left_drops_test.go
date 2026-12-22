@@ -3,10 +3,12 @@ package chunkstore
 import (
 	"bytes"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 func leftDropPeer(t *testing.T, h *harness, pg, pgs uint32, z core.ChunkID) ChunkPeer {
@@ -188,4 +190,47 @@ func TestLeftDropPersistOfAnotherPGKeepsTheDropPending(t *testing.T) {
 		t.Fatalf("%+v: Y %#x came back over X %#x", p, y, x)
 	}
 	h.holds()
+}
+
+// The peering run with each leaving member crashed as the table removing it is published: restarted, its replay gates
+// the writes it logged in the move's interval, which it drops once a table names it in no interval of the PG. The run
+// fails if its seeds, more than one, never reach that.
+func TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWrites(t *testing.T) {
+	t.Parallel()
+	runLeftDown(t, false)
+}
+
+// The same run on the real control plane, as TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup.
+func TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup(t *testing.T) {
+	t.Parallel()
+	runLeftDown(t, true)
+}
+
+// runLeftDown runs the leaving-member variant over the seeds, failing t if a run of its own seeds
+// has none drop a left PG's gated writes.
+func runLeftDown(t *testing.T, real bool) {
+	run, left := 0, 0
+	seeds.Run(t, 0, 10, func(seed uint64) {
+		r, err := runPrimaryRunOn(t, seed, nil, true, 2, real, false, true, nil)
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		run++
+		if r.leftDrops > 0 {
+			left++
+		}
+	})
+	t.Logf("%d seeds, %d with a restarted disk dropping the gated writes of a PG no interval names it in", run, left)
+	if seeds.Default() && left == 0 {
+		t.Fatalf("none of %d seeds dropped a left PG's gated writes", run)
+	}
+}
+
+// A disk that never drops the gated writes of a PG it left keeps them past the table naming it in no interval of the PG
+// (seed 4, the first of the run's to break it).
+func TestALeftPGNeverSettledBreaksItsInvariant(t *testing.T) {
+	t.Parallel()
+	if _, err := runPrimaryRun(t, 4, &peerPlant{invLeftGated, func(r *primaryRun) { r.c.replicaPlants.leftNeverSettles = true }}, true); err == nil || !strings.Contains(err.Error(), invLeftGated) {
+		t.Fatalf("leftNeverSettles at seed 4: %v", err)
+	}
 }

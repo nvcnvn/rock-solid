@@ -25,7 +25,7 @@ type scripted struct {
 }
 
 func linearizable(ops []scripted) bool {
-	x := &chunkHist{chunks: []core.ChunkID{{}}, activated: map[PGInterval]bool{}, decided: map[chunkInterval]uint64{}}
+	x := &chunkHist{chunks: []PoolChunk{{}}, activated: map[PGInterval]bool{}, decided: map[chunkInterval]uint64{}}
 	var recorded []sim.Op
 	var pops []porcupine.Operation
 	for i, o := range ops {
@@ -224,7 +224,7 @@ func TestAHistoryFailureNamesItsVersionAndTheLostWrites(t *testing.T) {
 	op := func(o histOp, out [sim.OpWords]uint64) int {
 		o.chunk = ch
 		c.runFor(10)
-		i := x.h.Invoke(0, [sim.OpWords]uint64{o.kind, x.key(ch), uint64(o.off)<<32 | uint64(o.n), uint64(len(x.ops))})
+		i := x.h.Invoke(0, [sim.OpWords]uint64{o.kind, x.key(PoolChunk{testPool, ch}), uint64(o.off)<<32 | uint64(o.n), uint64(len(x.ops))})
 		x.ops = append(x.ops, o)
 		c.runFor(10)
 		x.h.Complete(i, out)

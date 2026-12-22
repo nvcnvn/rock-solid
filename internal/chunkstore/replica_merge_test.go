@@ -11,7 +11,12 @@ import (
 
 // diskBlock is block b of chunk ch as disk d's index maps it, read off its disk; zeros if unmapped.
 func (c *rcluster) diskBlock(d int, ch core.ChunkID, b uint16) []byte {
-	e, ok := c.reps[d].Store().Index().Lookup(testPool, ch, b)
+	return c.poolBlock(d, testPool, ch, b)
+}
+
+// poolBlock is diskBlock of a chunk of pool.
+func (c *rcluster) poolBlock(d int, pool core.PoolID, ch core.ChunkID, b uint16) []byte {
+	e, ok := c.reps[d].Store().Index().Lookup(pool, ch, b)
 	if !ok || e.LBA == 0 {
 		return make([]byte, core.BlockSize)
 	}

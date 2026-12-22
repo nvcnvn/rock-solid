@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"cmp"
 	"math"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -62,6 +63,7 @@ func (s *Store) memberFailed(o *op) {
 
 // Newest is chunk c of pool's newest ordered version, counting the versions a member was handed and has yet to order and a primary's versions whose records failed, whose numbers are never given again: not the newest version the disk holds whole.
 func (s *Store) Newest(pool core.PoolID, c core.ChunkID) uint64 {
+	pool = cmp.Or(s.plant.heldPool, pool)
 	if ci, ok := s.chunkOf[PoolChunk{pool, c}]; ok {
 		cs := &s.chunks[ci]
 		v := cs.version
@@ -79,6 +81,7 @@ func (s *Store) Newest(pool core.PoolID, c core.ChunkID) uint64 {
 
 // Whole is the newest version of chunk c of pool the disk holds whole, mapped or gated: none for a chunk logged after a lost record while its PG is lost, which peering reports whole at no version, and none while the store does not serve.
 func (s *Store) Whole(pool core.PoolID, c core.ChunkID) uint64 {
+	pool = cmp.Or(s.plant.heldPool, pool)
 	if s.unavailable() != nil || s.lostAfter(pool, c) {
 		return 0
 	}

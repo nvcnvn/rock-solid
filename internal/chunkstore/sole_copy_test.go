@@ -81,7 +81,7 @@ func newSoleRunOn(t *testing.T, replicas, minLive, disks int, real bool) *soleRu
 		r.noteKept()
 		_, e := c.table.entry(pg0)
 		for ch, vs := range r.ackedOf(e) {
-			if err := c.stranded(e, ch, slices.Max(vs), r.keptOf(e, ch), r.removed); err != nil {
+			if err := c.stranded(e, PoolChunk{testPool, ch}, slices.Max(vs), r.keptOf(e, ch), r.removed); err != nil {
 				return err
 			}
 		}
@@ -132,7 +132,7 @@ func (r *soleRun) removalLeavesAMember() error {
 }
 
 // stranded reports a disk that can serve version v of ch, holding it and listing nothing of it, in a PG none of whose members in e can, up or down; a member crashed or replaying says nothing, and a disk declared lost, one below kept, a version peering kept above v, or, if removed is set, one it reports removed is not counted.
-func (c *rcluster) stranded(e *PGEntry, ch core.ChunkID, v, kept uint64, removed func(d uint32) bool) error {
+func (c *rcluster) stranded(e *PGEntry, ch PoolChunk, v, kept uint64, removed func(d uint32) bool) error {
 	held := uint32(0)
 	for n := range c.reps {
 		member := slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == c.ids[n] })
@@ -146,7 +146,7 @@ func (c *rcluster) stranded(e *PGEntry, ch core.ChunkID, v, kept uint64, removed
 			}
 			continue
 		}
-		if x, _ := idx.Chunk(testPool, ch); x.ListedIn == 0 && x.Whole >= v {
+		if x, _ := idx.Chunk(ch.Pool, ch.Chunk); x.ListedIn == 0 && x.Whole >= v {
 			if member {
 				return nil
 			}

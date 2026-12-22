@@ -59,7 +59,7 @@ type chunkHist struct {
 	h       *sim.History
 	ops     []histOp
 	byID    map[core.RequestID]int
-	chunks  []core.ChunkID
+	chunks  []PoolChunk
 	clients uint32
 	// acked is the versions each chunk's writes and punches were answered OK with, in order;
 	// activated each interval of a PG a primary activated, and decided the version of each chunk its
@@ -70,7 +70,7 @@ type chunkHist struct {
 }
 
 type chunkInterval struct {
-	chunk    core.ChunkID
+	chunk    PoolChunk
 	interval uint32
 }
 
@@ -106,7 +106,7 @@ func (r recorded) Next(ctx *core.Context, acts []core.Action) []core.Action {
 	return acts
 }
 
-func (x *chunkHist) key(ch core.ChunkID) uint64 {
+func (x *chunkHist) key(ch PoolChunk) uint64 {
 	i := slices.Index(x.chunks, ch)
 	if i < 0 {
 		i = len(x.chunks)
@@ -146,7 +146,7 @@ func (x *chunkHist) invoke(ctx *core.Context, client uint32, a *core.Action) {
 	if _, again := x.byID[id]; again {
 		return
 	}
-	x.byID[id] = x.h.Invoke(client, [sim.OpWords]uint64{op.kind, x.key(op.chunk), uint64(op.off)<<32 | uint64(op.n), uint64(len(x.ops))})
+	x.byID[id] = x.h.Invoke(client, [sim.OpWords]uint64{op.kind, x.key(PoolChunk{op.pg.Pool, op.chunk}), uint64(op.off)<<32 | uint64(op.n), uint64(len(x.ops))})
 	x.ops = append(x.ops, op)
 }
 
@@ -189,7 +189,7 @@ func (x *chunkHist) ordered(r *Replica) {
 		if k := (PGInterval{l.pg, l.interval}); l.active && !x.activated[k] {
 			x.activated[k] = true
 			for _, kc := range l.kept {
-				x.decided[chunkInterval{kc.chunk, l.interval}] = kc.kept
+				x.decided[chunkInterval{PoolChunk{l.pg.Pool, kc.chunk}, l.interval}] = kc.kept
 			}
 		}
 	}
@@ -231,23 +231,23 @@ func (x *chunkHist) settle(ops []sim.Op) {
 func (x *chunkHist) fate(op *histOp, v uint64, top uint32) (kept, dropped bool) {
 	for k := uint32(v>>32) + 1; k <= top; k++ {
 		if x.activated[PGInterval{op.pg, k}] {
-			kept = v <= x.decided[chunkInterval{op.chunk, k}]
+			kept = v <= x.decided[chunkInterval{PoolChunk{op.pg.Pool, op.chunk}, k}]
 			return kept, !kept
 		}
 	}
 	return false, false
 }
 
-// readBack reads the first n bytes of each chunk at its PG's primary, recorded, once the run has
+// readBack reads the first n bytes of each chunk of pool at its PG's primary, recorded, once the run has
 // settled: it steps the cluster until each read is answered or 100,000 steps pass, and reads again
 // every 200 ms, up to 20 times, until one is answered OK or unfound, the open question on recovery
 // sources across overlapping faults. It returns the chunks none was, which the check leaves
 // unchecked.
-func (x *chunkHist) readBack(n uint32, chunks ...core.ChunkID) []core.ChunkID {
+func (x *chunkHist) readBack(pool core.PoolID, n uint32, chunks ...core.ChunkID) []core.ChunkID {
 	c := x.c
 	var unread []core.ChunkID
 	for _, ch := range chunks {
-		pg := core.PGID{Pool: testPool, Index: core.PGIndexOf(ch.Hash(), uint32(len(c.table.Pools[0].PGs)))}
+		pg := core.PGID{Pool: pool, Index: core.PGIndexOf(ch.Hash(), uint32(len(c.table.pool(pool).PGs)))}
 		read := false
 		for try := 0; try < 20 && !read; try++ {
 			if try > 0 {
@@ -435,7 +435,7 @@ func (x *chunkHist) check() error {
 		o, op := x.h.Ops()[i], x.ops[i]
 		var lost []byte
 		for j, q := range x.ops {
-			if q.lostAt != 0 && q.chunk == op.chunk {
+			if q.lostAt != 0 && q.pg.Pool == op.pg.Pool && q.chunk == op.chunk {
 				lost = fmt.Appendf(lost, "; operation %d at %s, judged lost on every copy at %d, is left out", j, ver(x.h.Ops()[j].Output[0]), q.lostAt)
 			}
 		}
@@ -454,7 +454,7 @@ func (x *chunkHist) readsAfterLosses(ops []sim.Op) error {
 			continue
 		}
 		for j, q := range x.ops {
-			if q.kind == histRead && q.chunk == op.chunk && ops[j].Invoke < op.lostAt {
+			if q.kind == histRead && q.pg.Pool == op.pg.Pool && q.chunk == op.chunk && ops[j].Invoke < op.lostAt {
 				return fmt.Errorf("%s: operation %d of %v, lost on every copy, is left out of the check, and read %d was invoked at %d, before its loss was judged at %d", invLinearizable, i, op.chunk, j, ops[j].Invoke, op.lostAt)
 			}
 		}

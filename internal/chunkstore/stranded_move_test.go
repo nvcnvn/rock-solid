@@ -510,12 +510,12 @@ func tornSoleHolder(t *testing.T, r *soleRun, plant func(*replicaPlants)) (core.
 	c.s.Partition(uint32(pa), uint32(c.node(d)), true)
 	x := c.listed(pa, ch).Whole
 	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, 128*core.BlockSize))
-	for gatedWhole(c.reps[pa].Store(), ch) <= x {
+	for gatedWhole(c.reps[pa].Store(), PoolChunk{testPool, ch}) <= x {
 		if !c.step() {
 			t.Fatal("the primary never held X2 whole")
 		}
 	}
-	x2 := gatedWhole(c.reps[pa].Store(), ch)
+	x2 := gatedWhole(c.reps[pa].Store(), PoolChunk{testPool, ch})
 	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x33}, 128*core.BlockSize))
 	for !holdsInPart(c.reps[pa].Store(), ch, x2) {
 		if !c.step() {
@@ -567,13 +567,13 @@ func TestATornMemberHoldingTheKeptVersionIsItsSource(t *testing.T) {
 // replay, gated whole until the PG's next decision, as its peering report names it and the epoch model's dlog counts it.
 // A store still recovering or replaying its log, or draining before it does, counts as holding it: its index maps only
 // part of what its log holds until it serves.
-func (c *rcluster) holdsAcked(n int, ch core.ChunkID, v uint64) bool {
+func (c *rcluster) holdsAcked(n int, ch PoolChunk, v uint64) bool {
 	s := c.reps[n].Store()
 	if s.phase != serving && s.phase != failed {
 		return true
 	}
-	x, _ := s.Index().Chunk(testPool, ch)
-	return x.ListedIn == 0 && max(x.Version, s.Settled(testPool, ch)) >= v
+	x, _ := s.Index().Chunk(ch.Pool, ch.Chunk)
+	return x.ListedIn == 0 && max(x.Version, s.Settled(ch.Pool, ch.Chunk)) >= v
 }
 
 // Regression (#162, seed 1112 of TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup): a rep2 PG drains
@@ -611,7 +611,7 @@ func TestAMoveEndingWhileAMemberHoldsAnAcknowledgedWriteGatedKeepsIt(t *testing.
 	if x := c.listed(n, ch); x.Version >= y {
 		t.Fatalf("new member %+v: the shape needs its index short of Y %#x", x, y)
 	}
-	if !c.holdsAcked(n, ch, y) {
+	if !c.holdsAcked(n, PoolChunk{testPool, ch}, y) {
 		t.Fatalf("the new member holds acknowledged Y %#x gated, yet counts as lacking it", y)
 	}
 	r.publish()
@@ -658,7 +658,7 @@ func TestAMoveEndingWhileAMemberReplaysAnAcknowledgedWriteKeepsIt(t *testing.T) 
 	if x := c.listed(n, ch); x.Version >= y {
 		t.Fatalf("new member %+v: the shape needs its index short of Y %#x", x, y)
 	}
-	if !c.holdsAcked(n, ch, y) {
+	if !c.holdsAcked(n, PoolChunk{testPool, ch}, y) {
 		t.Fatalf("the new member, replaying the log that holds acknowledged Y %#x, counts as lacking it", y)
 	}
 	r.publish()
