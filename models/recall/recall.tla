@@ -1565,7 +1565,7 @@ TruncatedBytesZero ==
     cut = NoCut => \A r \in Regions : r >= size /\ store[r] # 0 =>
                       \E n \in Nodes : \/ app[n].st = "stored" /\ app[n].id = store[r]
                                        \/ r < dr[n].cl
-                                       \/ store[r] \in hist.failed /\ store[r] > tf.pz[r]
+                                       \/ SplitCommit /\ store[r] \in hist.failed /\ store[r] > tf.pz[r]
 
 \* No size grows over the zeros a purge left but by a write acknowledged since, at or past them.
 NoRegrowOverPurge == \A r \in Regions : tf.pz[r] >= 0 /\ r < size =>
