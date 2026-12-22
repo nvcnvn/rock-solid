@@ -174,7 +174,6 @@ func TestALockCarriesAWriteAnExtendingCommitLandedOn(t *testing.T) {
 // A lock carries another node's write past a successor that does not know the mtime its
 // predecessor showed.
 func TestALockCarriesAWriteAfterASuccessorForgotTheShownMtime(t *testing.T) {
-	t.Skip("owed by phase-6-testing.md's **A successor shows no mtime below its predecessor's**")
 	h, k, w, r := markedFile(t, 2)
 	ino := h.m.handles[r.Fh()].ino
 	r.Read(0, 2*sim.PageSize)
