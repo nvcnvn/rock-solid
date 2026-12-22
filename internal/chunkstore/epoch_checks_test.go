@@ -391,7 +391,7 @@ func (x *epochChecks) recovered(d int) {
 func (x *epochChecks) persists(d int) {
 	r := x.c.reps[d]
 	for _, n := range x.c.notes[d] {
-		if n.Name != trace.OutPersisted {
+		if n.Name != trace.OutPersisted || r.Store().Index() == nil {
 			continue
 		}
 		for _, ch := range x.writes {

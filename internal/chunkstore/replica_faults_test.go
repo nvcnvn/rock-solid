@@ -567,8 +567,7 @@ func (f *faultRun) inject() {
 			f.crash(p)
 		}
 	case 8:
-		// Off with two pools until #346: a disk rebuilt as the second pool's member asks for no interval.
-		if f.other == nil && !f.rebuilt && !f.peering && f.rng.Chance(1, 4) && c.s.Node(uint32(p)).Up() && c.reps[p].Store().Serving() {
+		if !f.rebuilt && !f.peering && f.rng.Chance(1, 4) && c.s.Node(uint32(p)).Up() && c.reps[p].Store().Serving() {
 			f.rebuilt = true
 			c.call(p, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
 				r.st.indexBroken(ctx, lsm.ErrCheck, &r.sout)

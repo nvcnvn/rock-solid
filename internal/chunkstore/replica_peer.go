@@ -466,6 +466,19 @@ func (r *Replica) unready() uint64 {
 	return 1
 }
 
+// membersAsk asks for the next interval of every PG this disk is a member of but does not lead, as a restart does: its store rebuilt its index, and what it replayed waits for a decision.
+func (r *Replica) membersAsk(out *ReplicaOutput) {
+	for pi := range r.table.Pools {
+		p := &r.table.Pools[pi]
+		for i := range p.PGs {
+			e := &p.PGs[i]
+			if d, ok := e.primary(); (!ok || d != r.cfg.Disk) && slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == r.cfg.Disk }) {
+				r.memberAsk(core.PGID{Pool: p.ID, Index: uint32(i)}, e.Interval, out)
+			}
+		}
+	}
+}
+
 // memberAsk asks, once, for the interval after interval of a PG this disk is a member of, whose lists and writes its store's run takes no more.
 func (r *Replica) memberAsk(pg core.PGID, interval uint32, out *ReplicaOutput) {
 	a := PGFields{Epoch: r.table.Epoch, PG: pg, Interval: interval}
