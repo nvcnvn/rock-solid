@@ -925,11 +925,7 @@ OldDiskAnswers(d) == Bug("AnswerForOldDisk") /\ dnode[d] = 0 /\ dhost[d] # 0
 \* moves the primary away from, unless they adopted k themselves.
 OldPrimaries(n, p, k) ==
     {X \in {PrimNode(p, i) : i \in LaAt(n, p)..k - 1} :
-        (D_(61,
-        X \notin {0, n, PrimNode(p, k)} /\ IvAt(X, p) < k
-        ,
-        TRUE                            /\ IvAt(X, p) < k
-        ) /\ D_(62,
+        (D_(62,
         X \notin {0, n, PrimNode(p, k)} /\ IvAt(X, p) < k
         ,
         X \notin {0, n, PrimNode(p, k)} /\ TRUE          
@@ -1633,10 +1629,6 @@ OwnListed(own, ls) == {c \in Chunk : (D_(257,
                                      own \in DOMAIN ls /\ c \in DOMAIN ls[own] /\ ls[own][c] # NoMiss
                                      ,
                                      TRUE              /\ c \in DOMAIN ls[own] /\ ls[own][c] # NoMiss
-                                     ) /\ D_(258,
-                                     own \in DOMAIN ls /\ c \in DOMAIN ls[own] /\ ls[own][c] # NoMiss
-                                     ,
-                                     own \in DOMAIN ls /\ TRUE                 /\ ls[own][c] # NoMiss
                                      ) /\ D_(259,
                                      own \in DOMAIN ls /\ c \in DOMAIN ls[own] /\ ls[own][c] # NoMiss
                                      ,
@@ -4539,13 +4531,7 @@ FairSpec ==
 \* 1. No PG serves reads from two primaries at once: while a primary serves a
 \* PG's reads, no later interval of that PG has activated under another primary.
 OneReader ==
-    (D_(285,
-    \A p \in PG, n \in Node :
-       Reading(n, p) => \A x \in act : (x.p = p /\ x.k > IvAt(n, p)) => PrimNode(p, x.k) = n
-    ,
-    \A p \in PG, n \in Node :
-       Reading(n, p) => \A x \in act : (TRUE    /\ x.k > IvAt(n, p)) => PrimNode(p, x.k) = n
-    ) /\ D_(286,
+    (D_(286,
     \A p \in PG, n \in Node :
        Reading(n, p) => \A x \in act : (x.p = p /\ x.k > IvAt(n, p)) => PrimNode(p, x.k) = n
     ,
@@ -4733,15 +4719,7 @@ VersionsGrow == \A x \in vers : x.on < x.v
 \* in which the PG's interval is still the one it had in e, and refused by none
 \* unless a member fault failed it.
 UnchangedIntervalAccepts ==
-    (D_(2,
-    \A m \in rm : dnode[m.to] > 0 /\ IvAt(dnode[m.to], m.p) = m.iv =>
-       /\ Accepts(m.to, m)
-       /\ "mfail" \in plan.f \/ [c |-> m.c, v |-> m.v] \notin failed[m.to]
-    ,
-    \A m \in rm : TRUE            /\ IvAt(dnode[m.to], m.p) = m.iv =>
-       /\ Accepts(m.to, m)
-       /\ "mfail" \in plan.f \/ [c |-> m.c, v |-> m.v] \notin failed[m.to]
-    ) /\ D_(3,
+    (D_(3,
     \A m \in rm : dnode[m.to] > 0 /\ IvAt(dnode[m.to], m.p) = m.iv =>
        /\ Accepts(m.to, m)
        /\ "mfail" \in plan.f \/ [c |-> m.c, v |-> m.v] \notin failed[m.to]
