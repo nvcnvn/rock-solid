@@ -65,6 +65,10 @@ func (c *rcluster) servesCalls(calls *sim.Calls, tend func(), edit func(*Update)
 		}
 	}
 	start := c.s.StopFaults()
+	// A write fault the run armed and no write of it met would fail one of the check's.
+	for n := range c.reps {
+		c.s.Node(uint32(n)).Disk(0).ClearFaults()
+	}
 	var pgs []core.PGID
 	for _, p := range c.table.Pools {
 		for i := range p.PGs {
@@ -120,6 +124,24 @@ func TestADroppedAnswerFailsTheClusterRuns(t *testing.T) {
 	}
 	if err := d.servesCalls(&sim.Calls{Drop: 3}, d.tend, nil); err == nil || !strings.Contains(err.Error(), "still unanswered") {
 		t.Fatalf("a request without its answer passes the run: %v", err)
+	}
+}
+
+// A write fault left armed at the end of a run does not fire in its closing check, which would stop a settled disk.
+func TestAnArmedWriteFaultDoesNotStopADiskInTheClosingCheck(t *testing.T) {
+	t.Parallel()
+	d := newDCluster(t, 1, sim.DefaultSettings())
+	d.run(3 * sec)
+	for n := range d.reps {
+		d.s.Node(uint32(n)).Disk(0).Inject(sim.Fault{Effect: sim.FailIO, When: sim.Once(sim.OnKind(core.ActDiskWrite))})
+	}
+	if err := d.serves(d.tend, nil); err != nil {
+		t.Fatal(err)
+	}
+	for n, r := range d.reps {
+		if st := r.Store(); !st.Serving() || st.Err() != nil {
+			t.Fatalf("disk %d does not serve after the closing check: %v", d.ids[n], st.Err())
+		}
 	}
 }
 
