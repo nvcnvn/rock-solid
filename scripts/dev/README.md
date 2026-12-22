@@ -103,11 +103,20 @@ runners.
 GitHub answers 5,000 requests an hour for the whole account, and a dozen waits that each asked for their own run once used them up.
 So `boxrun.sh`, `tryrun.sh`, `deeprun.sh` and `land-after.sh` learn how their runs stand from one file, `runs/gh-runs.json`: the
 newest 100 runs, asked for at most once a minute by whichever waiter looks first. A refused request is "no answer yet": the
-waiter says so once and goes on waiting. The scripts that decide about every active run (`preempt.py`, `ci-supply.py`,
-`tryrun.sh` when it looks for room) and `../land.sh` ask by themselves, as 100 runs reach back only a few hours; the hosted
-slots every waiting boxrun asks for (`ci-supply.py --hosted`) are shared from `runs/hosted.txt` for a minute. The job list of each active
+waiter says so once and goes on waiting. The scripts that decide about every active run (`preempt.py`, `ci-supply.py`)
+and `../land.sh` ask by themselves, as 100 runs reach back only a few hours; the hosted slots every waiting boxrun and tryrun
+asks for are counted once for all of them (below). The job list of each active
 run, the largest use, is asked for once a minute for `preempt.py` and `ci-supply.py` together (`ghjobs.py`, `runs/jobs/`), and
 every 4 minutes for a try run whose jobs have all started.
+
+## Who gets a hosted runner
+
+GitHub runs 20 hosted jobs at once for the account, and gates come first. `ci-supply.py --hosted N` gives slots to agents' runs: at most 9
+try jobs queued or running while a gate's jobs wait or are about to come, 15 otherwise, and none while a gate has a hosted job
+queued. It takes the slots it gives off the count in `runs/hosted-slots.txt` under a lock, so forty waiters asking at one moment
+share what is free rather than each take all of it. Waiting tryruns stand in line in `runs/try-line/`, first come, first served, and a boxrun
+younger than one of them leaves it the slots; boxruns have no line among themselves, as each may start on another machine first.
+`preempt.py` cancels a try run for a gate only in its first 15 minutes, and reruns the jobs it cut off.
 
 ## Logs and state
 

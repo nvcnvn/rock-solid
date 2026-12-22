@@ -26,7 +26,7 @@
 # rs-ci. A runner that does not answer is not tried again in that call. A
 # lost connection fails the run (exit 255), its result unknown; boxrun stops the remote run if it can reach it, and
 # tries the next runner when the run had not started there. hosted: when no runner admitted the run within 30 s and GitHub's hosted runners have a slot free
-# (ci-supply.py --hosted; a gate's queued jobs come first, the seed sweep yields), the run goes there as one
+# (ci-supply.py --hosted; a gate's queued jobs and older tryruns come first, the seed sweep yields), the run goes there as one
 # try job (4 cpu / 16 GB, amd64), and prints the command's output when it ends; one that preempt.py cancels for a gate is
 # placed again on the other runners, never hosted again in that call. local: once hosted has no slot either,
 # the Mac itself, in a worktree of its own, when its ledger (res) admits the run (macOS: Linux-only tests skip). A
@@ -319,19 +319,11 @@ local_run() {
 	return $rc
 }
 
-# hosted runs the command as one try job on GitHub's hosted runners when one is free and their try jobs are under tryrun.sh's cap
-# of 9 across agents (a gate keeps the rest), else returns 75.
+# hosted runs the command as one try job on GitHub's hosted runners when ghrun_hosted gives it a slot (a gate's jobs and
+# older tryruns come first), else returns 75.
 hosted() {
-	local free queued sweep tries
 	git cat-file -e HEAD:.github/workflows/try.yml 2>/dev/null || return 75
-	read -r free queued sweep tries <<<"$(python3 "$here/ci-supply.py" --hosted)" || return 75
-	[ -n "$tries" ] || return 75
-	if ((free < 1)); then
-		((queued == 0 && sweep > 0)) || { [ -z "$why" ] || echo "boxrun: hosted has no free slot: $queued jobs queued for its 20" >&2; return 75; }
-		echo "boxrun: cancelling the seed sweep for a hosted slot" >&2
-		ghrun_cancel_sweep
-	fi
-	((tries < 9)) || { [ -z "$why" ] || echo "boxrun: hosted has $tries try jobs queued or running, at the cap of 9" >&2; return 75; }
+	ghrun_hosted 1 "$start" || { [ -z "$why" ] || echo "boxrun: $refused" >&2; return 75; }
 	# ghrun_branch takes HEAD, which may have moved since the call: the run is the call's commit.
 	local asked=$sha
 	ghrun_branch "try/$who-box-$tag"
@@ -339,7 +331,7 @@ hosted() {
 	ghrun_push
 	ghrun_dispatch try.yml -f command="env CI_LIMIT=\${CI_LIMIT:-2000} $cmd" -f parts="[0]"
 	cur=hosted
-	echo "boxrun: dispatched to hosted ($free slots free), run $id at ${sha:0:8}; output comes when it ends" >&2
+	echo "boxrun: dispatched to hosted, run $id at ${sha:0:8}; output comes when it ends" >&2
 	ghrun_started "$id"
 	started=$(date +%s)
 	echo "boxrun: hosted (run $id) at ${sha:0:8}, waited $((started - start)) s: https://github.com/$dev_repo/actions/runs/$id" >&2

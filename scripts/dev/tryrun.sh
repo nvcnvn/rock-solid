@@ -11,9 +11,9 @@
 #   scripts/dev/tryrun.sh SEEDS=500 scripts/seeds.sh TestFoo      variables before the command pass through,
 #   scripts/dev/tryrun.sh env SEEDS=500 scripts/seeds.sh TestFoo  with or without env
 # Any other command runs in one job. It pushes HEAD to try/<worktree name> (force), dispatches main's try
-# workflow to check it out, waits while a gate run has a job waiting for a runner or the account's try jobs would
-# pass TOTAL_CAP (the gate needs the other runners of the account's 20), cancels the seed sweep when its
-# jobs and the try jobs would pass it, watches the run, prints each job's result and the tail of each failed job's log,
+# workflow to check it out, waits in line, first come, first served, while a gate run has a job waiting for a runner or the account's try jobs would
+# pass their cap (ci-supply.py --hosted: 9 while a gate needs the account's other runners, else 15), cancels the seed sweep when it
+# holds the slots it needs, watches the run, prints each job's result and the tail of each failed job's log,
 # and deletes the branch. JOBS=n asks for fewer jobs. A newer run on the same branch cancels the older; TRY_SUFFIX=x
 # pushes try/<worktree name>-x instead, so runs from one worktree can go side by side.
 # RUNNER=hosted|rs-mac|sys2|auto (default auto) picks where the jobs run. auto takes a self-hosted runner
@@ -22,14 +22,14 @@
 # seeds.sh and go test an idle Mac runner (Linux, in the Lima VM rs-ci) first, then sys2; else hosted, behind any gate.
 # seeds.sh and go test skip rs-mac while an online runner labelled rs-mac is not an rs-ci one: a macOS runner
 # builds no *_linux_test.go file and runs internal/node's seeds ten times slower.
-# The gate and TOTAL_CAP waits apply only to hosted runners.
+# The line, the gates and the cap hold back only a run on hosted.
 # The body is one block, read whole before it runs, so an edit to this file never reaches a run
 # (ghrun.sh, which it sources, is read at its start).
 {
 set -euo pipefail
 . "$(dirname "$0")/ghrun.sh"
 MAX_JOBS=3
-TOTAL_CAP=9
+asked=$(date +%s)
 [ $# -gt 0 ] || { echo "usage: $0 <command...>" >&2; exit 2; }
 # "env A=1 cmd" is sent as "A=1 cmd", the form the try workflow reads past to find seeds.sh or go.
 [[ $1 != env || ${2:-} != *=* ]] || shift
@@ -81,59 +81,21 @@ if [ "$RUNNER" = auto ]; then
 fi
 parts=$(seq 0 $((jobs - 1)) | paste -s -d, -)
 
-# busy prints the try jobs, then the sweep jobs, queued or running; a try run whose jobs are not listed
-# yet counts as MAX_JOBS, and a sweep run not yet down to its record job as the 6 its plan starts.
-busy() {
-	local wf n id ids c q
-	for wf in try.yml sweep.yml; do
-		n=0
-		q="if .jobs == [] then $MAX_JOBS else [.jobs[] | select(.status != \"completed\")] | length end"
-		[ $wf = try.yml ] || q='if .jobs == [] or any(.jobs[]; .status != "completed" and .name != "record") then 6 else 1 end'
-		ids=$(ghrun_ask run list --workflow $wf --limit 50 --json databaseId,status \
-			-q '.[] | select(.status != "completed") | .databaseId') || return 1
-		for id in $ids; do
-			c=$(ghrun_ask api "repos/$dev_repo/actions/runs/$id/jobs?per_page=100" -q "$q") || return 1
-			n=$((n + c))
-		done
-		printf '%s ' $n
-	done
-}
-
-# gates prints the gate runs started (latest attempt) in the last 2 hours that are queued or have a job queued for a hosted
-# runner; one waiting only on a self-hosted runner gains nothing from a try run stepping aside, and an older one is stuck
-# (sys2-gate down, a Mac runner gone) and must not hold try runs off.
-gates() {
-	local n=0 id ids since
-	since=$(dev_ago 7200)
-	ids=$(ghrun_ask run list --workflow gate.yml --limit 50 --json databaseId,status,startedAt \
-		-q ".[] | select(.status != \"completed\" and .startedAt >= \"$since\") | .databaseId") || return 1
-	for id in $ids; do
-		[ "$(ghrun_ask api "repos/$dev_repo/actions/runs/$id/jobs?per_page=100" -q '.jobs == [] or any(.jobs[]; (.status == "queued" or .status == "waiting") and (.labels == [] or any(.labels[]; startswith("ubuntu"))))')" = false ] || n=$((n + 1))
-	done
-	echo $n
-}
-
 ghrun_push
-while [ "$RUNNER" = hosted ]; do
-	g=$(gates)
-	if ((g > 0)); then
-		echo "tryrun: $g gate runs wait for runners; checking again in 120 s" >&2
-	else
-		b=$(busy)
-		read -r t sw <<<"$b"
-		if ((t + jobs <= TOTAL_CAP)); then
-			((t + sw + jobs <= TOTAL_CAP)) || { echo "tryrun: cancelling the sweep's $sw jobs" >&2; ghrun_cancel_sweep; }
-			break
-		fi
-		echo "tryrun: $t try jobs queued or running, $jobs more would pass the cap of $TOTAL_CAP; checking again in 120 s" >&2
-	fi
-	sleep 120
+refused='' said=''
+[ "$RUNNER" != hosted ] || while :; do
+	ghrun_line "$jobs" hosted "$asked"
+	if ghrun_hosted $jobs "$asked" queue; then break; fi
+	[ "$refused" = "$said" ] || echo "tryrun: $(date +%H:%M): $refused; looking again every 30 s" >&2
+	said=$refused
+	sleep 30
 done
 
 runner=()
 [ "$RUNNER" = hosted ] || runner=(-f runner="$RUNNER")
 ghrun_dispatch try.yml -f command="$cmd" -f parts="[$parts]" ${runner[@]+"${runner[@]}"}
 echo "tryrun: run $id on $branch at ${sha:0:12} in $jobs jobs on $RUNNER: $cmd" >&2
+rm -f "${ghrun_ticket:-}"
 echo "tryrun: https://github.com/$dev_repo/actions/runs/$id" >&2
 
 ghrun_wait "$id"

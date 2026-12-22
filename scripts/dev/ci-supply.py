@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""ci-supply.py [--advice|--hosted]: runner supply and job demand for rock-solid's CI, plus the box's heavy lock and the Mac's
+"""ci-supply.py [--advice|--hosted N [queue]]: runner supply and job demand for rock-solid's CI, plus the box's heavy lock and the Mac's
 ledger, boxrun's queue times, then ADVICE lines for work that could be placed better. --advice prints only the ADVICE lines
-(for polling); --hosted prints only "free queued sweep tries": hosted slots free, hosted jobs queued, hosted jobs the sweep holds,
-try jobs queued or running on hosted, and nothing when GitHub refuses a request, as no answer is not a free slot. Its answer is
-shared for 60 s (runs/hosted.txt): every waiting boxrun asks it, and the account's 5,000 API calls an hour serve gates first.
+(for polling); --hosted N says whether N try jobs may go to hosted now, and prints only "yes|sweep|no free queued sweep tries cap gates":
+sweep is yes once the seed sweep is cancelled; then hosted slots free, hosted jobs queued, hosted jobs the sweep holds, try jobs
+queued or running on hosted, the cap on those, and gate runs with a hosted job queued, while which it says no. The cap is TRY_BUSY while a
+gate's jobs wait or are to come (its plan, or lane.py's lint before its push, is under way), else TRY_IDLE; with queue, N jobs within TRY_BUSY may go though no slot is
+free, to wait at GitHub. It prints nothing when GitHub refuses a request, as no answer is not a free slot. What it counted is
+shared until 60 s after it was asked or last given out (runs/hosted-slots.txt), less the slots given out since: every waiting boxrun
+and tryrun asks it, twenty at one moment, and the account's 5,000 API calls an hour serve gates first.
 Read-only: it never cancels, reruns or kills anything; an ADVICE line says what the coordinator could do."""
 import calendar, json, os, subprocess, sys, time
 from collections import Counter
@@ -15,7 +19,8 @@ ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname
 KEY = ["-i", ENV["key"], "-o", "IdentitiesOnly=yes"] if ENV["key"] else []
 R = ENV["repo"]
 ONLY = sys.argv[1:] == ["--advice"]
-HOSTED = sys.argv[1:] == ["--hosted"]
+HOSTED = int(sys.argv[2]) if sys.argv[1:2] == ["--hosted"] else 0
+TRY_BUSY, TRY_IDLE = 9, 15  # of 20: a gate that comes to an idle account finds 5 free, and preempt.py makes it more
 
 
 def sh(args, timeout=60):
@@ -55,14 +60,33 @@ def say(*a):
 
 if HOSTED:
     import fcntl
-    cache = f"{ENV['state']}/runs/hosted.txt"
+    cache = f"{ENV['state']}/runs/hosted-slots.txt"
     lock = open(cache + ".lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
+
+    def answer(free, queued, sweep, tries, cap, gates):
+        """answer prints the answer and, when it is not no, takes the slots off what the next caller reads."""
+        fits = not gates and tries + HOSTED <= cap
+        word = "yes" if fits and free >= HOSTED else "sweep" if fits and sweep and not queued else "no"
+        if word == "no" and fits and sys.argv[3:] == ["queue"] and tries + HOSTED <= TRY_BUSY:
+            word = "sweep" if sweep else "yes"
+        print(word, free, queued, sweep, tries, cap, gates)
+        if word != "no":
+            free, tries = free - HOSTED, tries + HOSTED
+            keep(free, queued, 0 if word == "sweep" else sweep, tries, cap, gates)
+        sys.exit(0)
+
+    def keep(*counts):
+        with open(cache + ".tmp", "w") as f:
+            print(*counts, file=f)
+        os.replace(cache + ".tmp", cache)
+
     try:
         if time.time() - os.path.getmtime(cache) < 60:
-            print(open(cache).read(), end="")
-            sys.exit(0)
-    except OSError:
+            with open(cache) as f:
+                kept = [int(x) for x in f.read().split()]
+            answer(*kept)
+    except (OSError, ValueError, TypeError):
         pass
 
 online, busy, running, queued = Counter(), Counter(), Counter(), Counter()
@@ -74,8 +98,9 @@ for page in [] if HOSTED else api(f"repos/{R}/actions/runners"):
 
 # Every run not yet done, as gate-plan.sh lists them: the newest 40 of all runs left out long models, conform and night runs.
 runs = [r for st in ("queued", "in_progress") for r in json.loads(sh(["gh", "run", "list", "-R", R, "--status", st, "--limit", "100",
-        "--json", "databaseId,workflowName,headBranch,displayTitle,event,status,createdAt"]) or "[]")]
+        "--json", "databaseId,workflowName,headBranch,displayTitle,event,status,createdAt,startedAt"]) or "[]")]
 lines, gate_q, hogs, stale, sweep_hosted, try_hosted, mac_stuck = [], {}, [], [], 0, 0, {}
+gates_wait = gates_come = 0
 gates = [r for r in runs if r["workflowName"] == "gate" and r["status"] != "completed"]
 open_prs = set() if HOSTED else {p["headRefName"] for p in
                                       json.loads(sh(["gh", "pr", "list", "-R", R, "--state", "open", "--json", "headRefName"]) or "[]")}
@@ -92,7 +117,11 @@ for run in (r for r in runs if r["status"] != "completed"):
     if wf in ("try", "models") and br == "main" and run["displayTitle"] != wf:
         br = run["displayTitle"].split()[1]
     rr, rq, mq = Counter(), Counter(), 0
-    for j in ghjobs.jobs(ENV, rid, wf, sh):
+    listed = ghjobs.jobs(ENV, rid, wf, sh)
+    if HOSTED and wf == "try" and not listed:  # just dispatched: a boxrun's one job, or up to tryrun.sh's 3
+        n = 1 if "-box-" in br else 3
+        rq["hosted"] += n; queued["hosted"] += n
+    for j in listed:
         if j["status"] == "completed":
             continue
         c = cls(j["labels"])
@@ -108,6 +137,13 @@ for run in (r for r in runs if r["status"] != "completed"):
     lines.append(f"  {rid} {wf} {br} (since {run['createdAt'][11:16]}Z): {desc}")
     if wf == "gate" and mq:
         gate_q[rid] = (mq, br)
+    # A gate run older than 2 hours is stuck on a runner that is gone, and holds nobody off.
+    if (wf == "gate" or (wf in ("posix", "maelstrom", "getting-started") and br.startswith("gate/"))) \
+            and time.time() - calendar.timegm(time.strptime(run.get("startedAt") or run["createdAt"], "%Y-%m-%dT%H:%M:%SZ")) < 7200:
+        gates_wait += rq["hosted"] > 0
+        # While its wait job runs, up to an hour, its plan and model jobs are not about to come.
+        going = {j["name"] for j in listed if j["status"] != "completed"}
+        gates_come += not listed or (bool(going & {"changes", "plan"}) and "wait" not in going)
     sweep_hosted += rr["hosted"] if wf == "sweep" else 0
     try_hosted += rr["hosted"] + rq["hosted"] if wf == "try" else 0
     # Agents' try runs and deeprun's dispatched models runs (each on a try/ branch) are dev work, never hogs; a models run
@@ -117,12 +153,11 @@ for run in (r for r in runs if r["status"] != "completed"):
         hogs.append(f"{rid} {what} holds {rr['hosted']} hosted")
 
 if HOSTED:
-    answer = f"{20 - running['hosted'] - queued['hosted']} {queued['hosted']} {sweep_hosted} {try_hosted}\n"
-    with open(cache + ".tmp", "w") as f:
-        f.write(answer)
-    os.replace(cache + ".tmp", cache)
-    print(answer, end="")
-    sys.exit(0)
+    pushing = subprocess.run(["pgrep", "-f", r"lane\.py (ship|batch|batch-drop|plan --go)( |$)"], capture_output=True).returncode == 0
+    counts = (20 - running["hosted"] - queued["hosted"], queued["hosted"], sweep_hosted, try_hosted,
+              TRY_BUSY if gates_wait or gates_come or pushing else TRY_IDLE, gates_wait)
+    keep(*counts)
+    answer(*counts)
 
 say("class      online busy | running queued")
 for c in ("hosted", "rs-mac", "sys2", "sys2-gate", "night"):

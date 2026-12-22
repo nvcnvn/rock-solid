@@ -26,13 +26,13 @@ check "a pattern books -p" "$(dry go test -p 3 ./...)" "3 cpu 7 GB: 3 of 3 proce
 # Hosted refuses while try jobs fill tryrun's cap; the box admits on its third ask.
 printf '#!/bin/bash\necho >>"%s"\n' "$T/sleeps" >"$T/bin/sleep"; : >"$T/sleeps"; : >"$T/H/runs/boxrun-results.tsv"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0; exit 0 ;; esac\n[ $(grep -c "" "%s") -ge 3 ] || exit 75\n' "$T/sleeps" >"$T/bin/ssh"
-printf '#!/bin/bash\ncase "$*" in *ci-supply.py\\ --hosted) echo 5 0 0 9 ;; *) exec "%s" "$@" ;; esac\n' "$(type -ap python3 | sed -n 2p)" >"$T/bin/python3"
+printf '#!/bin/bash\ncase "$*" in *ci-supply.py\\ --hosted*) echo no 5 0 0 9 9 0 ;; *) exec "%s" "$@" ;; esac\n' "$(type -ap python3 | sed -n 2p)" >"$T/bin/python3"
 chmod +x "$T/bin/"*
 rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
-check "hosted refuses past tryrun's cap" "$rc $(grep -c 'hosted has 9 try jobs queued or running, at the cap of 9' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 1 box	pass"
+check "hosted refuses past tryrun's cap" "$rc $(grep -c 'hosted has 9 try jobs queued or running, 1 more would pass the cap of 9' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 1 box	pass"
 
-# ci-supply.py --hosted asks GitHub once a minute for every boxrun waiting on it: five asks are one list of each state and one
-# job list per run under way. A try job queued or running counts toward tryrun's cap.
+# ci-supply.py --hosted asks GitHub once a minute for every boxrun waiting on it: 20 asks at one moment are one list of each state and one
+# job list per run under way, and get no more slots than the cap leaves: 15, and 9 once a gate has a job waiting.
 : >"$T/calls"
 cat >"$T/bin/gh" <<EOF
 #!/bin/bash
@@ -46,10 +46,24 @@ esac
 EOF
 chmod +x "$T/bin/gh"
 py=$(type -ap python3 | sed -n 2p)
-for _ in 1 2 3 4 5; do "$py" "$here/ci-supply.py" --hosted >>"$T/answers" & done; wait
-check "five asks of hosted's slots" "$(sort -u "$T/answers") $(grep -c '' "$T/calls")" "19 0 0 1 3"
-rm "$T/H/runs/hosted.txt"; "$py" "$here/ci-supply.py" --hosted >>"$T/answers"
-check "a later ask reads a started try run's jobs from the file" "$(sort -u "$T/answers") $(grep -c '' "$T/calls")" "19 0 0 1 5"
+printf '#!/bin/bash\n[ -e "%s" ]\n' "$T/shipping" >"$T/bin/pgrep"; chmod +x "$T/bin/pgrep"
+asks() { : >"$T/answers"; : >"$T/calls"; for _ in $(seq 20); do "$py" "$here/ci-supply.py" --hosted 1 >>"$T/answers" & done; wait; echo "$(grep -c ^yes "$T/answers") $(sort -k5n "$T/answers" | tail -1) $(grep -c '' "$T/calls")"; }
+check "20 asks of an idle account" "$(asks)" "14 no 5 0 0 15 15 0 3"
+rm "$T/H/runs/hosted-slots.txt"
+check "a later ask reads a started try run's jobs from the file" "$(asks)" "14 no 5 0 0 15 15 0 2"
+rm "$T/H/runs/hosted-slots.txt"; touch "$T/shipping"
+check "20 asks while lane.py ships a gate" "$(asks)" "8 no 11 0 0 9 9 0 2"
+rm "$T/H/runs/hosted-slots.txt" "$T/shipping"
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+gate() { rm -rf "$T/H/runs/hosted-slots.txt" "$T/H/runs/jobs"; sed -i.bak -e '/runs\/2\/jobs/d' -e "s|^\"run list\"\*) .*|\"run list\"*) echo '[{\"databaseId\": 2, \"workflowName\": \"gate\", \"headBranch\": \"gate/x\", \"displayTitle\": \"x\", \"event\": \"push\", \"status\": \"queued\", \"createdAt\": \"$now\", \"startedAt\": \"$now\"}]' ;;\n*runs/2/jobs*) echo '{\"jobs\": [$1]}' ;;|" "$T/bin/gh"; }
+job() { echo "{\\\"status\\\": \\\"$2\\\", \\\"labels\\\": [\\\"$3\\\"], \\\"name\\\": \\\"$1\\\", \\\"created_at\\\": \\\"$now\\\"}" | sed 's/\\//g'; }
+gate "$(job 'test (a)' queued ubuntu-latest)"
+check "no slot while a gate's job waits" "$(asks | cut -d' ' -f1-8)" "0 no 18 1 0 1 9 1"
+gate "$(job changes in_progress sys2-gate)"
+check "a gate still planning keeps the low cap" "$(asks | cut -d' ' -f1-8)" "8 no 11 0 0 9 9 0"
+gate "$(job 'test (a)' in_progress ubuntu-latest)"
+check "a gate whose jobs all run does not" "$(asks | cut -d' ' -f1-8)" "14 no 4 0 0 15 15 0"
+rm -f "$T/bin/pgrep" "$T/bin/gh.bak"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo "$PEAK" ;; esac\n' >"$T/bin/ssh"
 rm "$T/bin/sleep" "$T/bin/python3" "$T/bin/gh"
 
@@ -83,7 +97,7 @@ echo >>"$T/sleeps"; [ \$(wc -l <"$T/sleeps") -lt 200 ] || ! rm "$held" 2>/dev/nu
 EOF
 cat >"$T/bin/python3" <<EOF
 #!/bin/bash
-case "\$*" in *ci-supply.py\ --hosted) echo 1 0 0 0 ;; *) exec "$(command -v python3)" "\$@" ;; esac
+case "\$*" in *ci-supply.py\ --hosted*) echo yes 1 0 0 0 15 0 ;; *) exec "$(command -v python3)" "\$@" ;; esac
 EOF
 cat >"$T/bin/gh" <<'EOF'
 #!/bin/bash
@@ -110,9 +124,9 @@ check "a preempted hosted run preempt.py reruns is waited for" "$rc $(grep -c 'p
 # Hosted refusing says why, at first and every 5 minutes.
 : >"$T/sleeps"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0; exit 0 ;; esac\n[ $(wc -l <"%s") -ge 3 ] || exit 75\n' "$T/sleeps" >"$T/bin/ssh"
-printf '#!/bin/bash\ncase "$*" in *ci-supply.py\\ --hosted) echo 0 3 0 0 ;; *) exec "%s" "$@" ;; esac\n' "$(type -ap python3 | sed -n 2p)" >"$T/bin/python3"
+printf '#!/bin/bash\ncase "$*" in *ci-supply.py\\ --hosted*) echo no 0 3 0 0 15 0 ;; *) exec "%s" "$@" ;; esac\n' "$(type -ap python3 | sed -n 2p)" >"$T/bin/python3"
 rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
-check "hosted says why it refuses" "$rc $(grep -c 'hosted has no free slot: 3 jobs queued for its 20' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 1 box	pass"
+check "hosted says why it refuses" "$rc $(grep -c 'hosted has 0 free slots for 1 jobs: 3 jobs queued for its 20' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 1 box	pass"
 
 # A run waits on no one runner: each pass asks each runner again, so it starts on the first that has room, here the box on
 # its third ask while lap keeps refusing.
@@ -149,7 +163,7 @@ check "a runner that did not answer is tried again" "$rc $(cut -f3,6 "$T/H/runs/
 # Interrupted while its hosted run is held, boxrun cancels the run and lifts the hold, so preempt.py does not rerun it.
 touch "$T/H/inprog"; rm -f "$held" "$T/H/rerun-done" "$T/H/runs/gh-runs.json"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0; exit 0 ;; esac\nexit 75\n' >"$T/bin/ssh"
-printf '#!/bin/bash\ncase "$*" in *ci-supply.py\\ --hosted) echo 1 0 0 0 ;; *) exec "%s" "$@" ;; esac\n' "$(type -ap python3 | sed -n 2p)" >"$T/bin/python3"
+printf '#!/bin/bash\ncase "$*" in *ci-supply.py\\ --hosted*) echo yes 1 0 0 0 15 0 ;; *) exec "%s" "$@" ;; esac\n' "$(type -ap python3 | sed -n 2p)" >"$T/bin/python3"
 printf '#!/bin/bash\ntouch "%s"; kill -TERM $PPID\n' "$held" >"$T/bin/sleep"
 rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "an interrupted boxrun lifts its hosted run's hold" "$rc $(ls "$held" 2>/dev/null)" "130 "

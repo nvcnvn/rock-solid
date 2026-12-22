@@ -170,6 +170,21 @@ for c in success:0:pass: success:0:pass:third0 failure:1:fail:third1 cancelled:2
 	reset; echo $c >"$T/conclusion"; echo "$m" >"$T/mode"
 	RUNNER=hosted scripts/dev/tryrun.sh true >"$T/out" 2>&1 </dev/null; check "a tryrun that ends $c, refused: ${m:-no}" $? $rc
 done
+# First come, first served: an older tryrun in the line holds back a tryrun, and a boxrun from hosted, until it is gone; one whose process
+# is gone, or a younger one, holds back nobody.
+/bin/sleep 100 & old=$!; (:) & dead=$!; wait $dead
+for c in "$old 1000000 300" "$dead 1000000 0" "$old 1000002 0"; do
+	read -r pid at waits <<<"$c"
+	for what in try box; do
+		reset; pass 1; mkdir -p "$T/state/runs/try-line"; echo "3 hosted" >"$T/state/runs/try-line/$at-$pid"
+		echo '(($(cat "$T/clock") < 1000300)) || rm -f "$T/state/runs/try-line/"*-'"$old" >"$T/onsleep"
+		if [ $what = try ]; then RUNNER=hosted scripts/dev/tryrun.sh true >"$T/out" 2>&1 </dev/null; else box; fi
+		check "a $what run behind the line's $c" "$? $(($(cut -d' ' -f1 "$T/dispatched") - 1000000 >= waits && $(cut -d' ' -f1 "$T/dispatched") - 1000000 <= waits + 120))" "0 1"
+	done
+done
+kill $old; wait $old 2>/dev/null
+check "a tryrun leaves the line" "$(find "$T/state/runs/try-line" -type f ! -name "*-$old")" ""
+
 reset; QUEUED=600 ENDS=1500 box; check "calls of a hosted boxrun, 10 minutes queued and 15 running: the list, and the rest" "$(lists) $(grep -vc 'runs?per_page=100$' "$T/calls")" "26 8"
 
 la() { scripts/dev/land-after.sh top x "$base" >"$T/out" 2>&1 </dev/null; }

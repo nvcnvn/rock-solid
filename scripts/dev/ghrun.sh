@@ -3,7 +3,7 @@
 # HEAD, pushed to a try/ branch. ghrun_branch <branch> names it and sets sha; ghrun_push pushes it, deleted
 # again on exit; ghrun_workflow <workflow> sets wf_ref and wf_yaml; ghrun_dispatch <workflow> [gh workflow
 # run flags] sets id; ghrun_started <id> and ghrun_wait <id> wait, the second setting conclusion; ghrun_tails <id> prints each
-# failed job's log tail; ghrun_cancel_sweep; ghrun_cancel <id> <workflow name> <branch> <reason>.
+# failed job's log tail; ghrun_hosted <jobs> <asked> [queue] takes hosted slots; ghrun_line and ghrun_ahead keep tryrun.sh's line; ghrun_cancel_sweep; ghrun_cancel <id> <workflow name> <branch> <reason>.
 # Every waiter reads its run's status from one file they share, $ghrun_runs (ghrun_refresh), so a wait costs no request of its own.
 # A request GitHub refuses is never an answer: ghrun_ask asks again.
 # Messages start with the sourcing script's name.
@@ -105,6 +105,45 @@ ghrun_branch() {
 
 ghrun_delete() {
 	git push -q --force-with-lease="$ref:$sha" origin ":$ref" 2>/dev/null || true
+	rm -f "${ghrun_ticket:-}"
+}
+
+# The line of waiting tryruns, first come, first served: a file each, <when it asked>-<pid>, holding "<jobs> <the runners it would
+# take>". ghrun_line <jobs> <runners> <asked> joins it, and again at each look, as a file 10 minutes old is taken for a dead one's;
+# ghrun_ahead <runner> <asked> [free] prints how many older ones wait for that runner, of those whose jobs fit free.
+ghrun_line() {
+	mkdir -p "$dev_state/runs/try-line"
+	ghrun_ticket=$dev_state/runs/try-line/$3-$$
+	echo "$1 $2" >"$ghrun_ticket"
+}
+ghrun_ahead() {
+	local f n=0 jobs on
+	for f in "$dev_state/runs/try-line"/*; do
+		[ "$f" != "${ghrun_ticket:-}" ] && [ -n "$(find "$f" -mmin -10 2>/dev/null)" ] && kill -0 "${f##*-}" 2>/dev/null && read -r jobs on <"$f" 2>/dev/null || continue
+		[[ " $on " == *" $1 "* && $(basename "$f") < "$2-$$" ]] && ((jobs <= ${3:-jobs})) || continue
+		n=$((n + 1))
+	done
+	echo $n
+}
+
+# ghrun_hosted <jobs> <asked> [queue] takes that many of the hosted slots try jobs may have now (ci-supply.py --hosted), cancelling
+# the seed sweep for them if need be; else it fails and sets refused to why.
+# shellcheck disable=SC2034 # refused is the caller's
+ghrun_hosted() {
+	local n got free queued tries cap gates
+	n=$(ghrun_ahead hosted "$2")
+	((n == 0)) || { refused="hosted has $n older tryruns waiting"; return 1; }
+	read -r got free queued _ tries cap gates <<<"$(python3 "$(dirname "${BASH_SOURCE[0]}")/ci-supply.py" --hosted "$1" ${3:+"$3"} 2>/dev/null)" || true
+	case $got in
+	yes) return 0 ;;
+	sweep) echo "$prog: cancelling the seed sweep for $1 hosted slots" >&2; ghrun_cancel_sweep; return 0 ;;
+	'') refused="hosted: no answer from GitHub yet" ;;
+	*)
+		if ((gates > 0)); then refused="hosted has $gates gate runs waiting for runners"
+		elif ((tries + $1 > cap)); then refused="hosted has $tries try jobs queued or running, $1 more would pass the cap of $cap"
+		else refused="hosted has $free free slots for $1 jobs: $queued jobs queued for its 20"; fi ;;
+	esac
+	return 1
 }
 
 ghrun_push() {
