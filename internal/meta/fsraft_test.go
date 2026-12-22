@@ -2,12 +2,15 @@ package meta
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"maps"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -37,6 +40,13 @@ type fsDaemon struct {
 // resent, and the root's creation resent, and checks the filesystem and replay invariants on the
 // leader's state after every Txn; only, when set, keeps one invariant.
 func fsRaftRun(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only string) error {
+	return fsRaftRunCalls(t, seed, sp, resetRoot, only, &sim.Calls{})
+}
+
+// fsRaftRunCalls is fsRaftRun with calls as its registry of the Txns proposed, by token, sent at the
+// count of Txns before it: each is answered once its round settles, by an error if its replica was
+// deposed, or forgotten if that replica restarted.
+func fsRaftRunCalls(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only string, calls *sim.Calls) error {
 	rng := rand.New(rand.NewPCG(seed, 1))
 	tw := rand.New(rand.NewPCG(seed, 3))
 	c := newGroup(t, 3, false)
@@ -57,11 +67,13 @@ func fsRaftRun(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only s
 	}
 
 	var token uint64
+	var hung error
 	// sendAll proposes txs to the leader in one round and returns each one's result, and whether its answer arrived.
 	sendAll := func(txs []Txn) ([]Result, []bool) {
 		l := c.leader()
 		for _, tx := range txs {
 			token++
+			calls.Open(token, "Txn", core.Tick(token))
 			c.txn(l, tx, token)
 		}
 		switch rng.IntN(10) {
@@ -74,7 +86,11 @@ func fsRaftRun(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only s
 			if rng.IntN(2) == 0 {
 				c.settle()
 			}
-			c.restart(rng.IntN(len(c.n)))
+			down := rng.IntN(len(c.n))
+			c.restart(down)
+			if down == l {
+				calls.ForgetAll()
+			}
 			plant()
 			c.elect()
 			c.heartbeat()
@@ -82,11 +98,16 @@ func fsRaftRun(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only s
 		c.settle()
 		res, known := make([]Result, len(txs)), make([]bool, len(txs))
 		for k := range txs {
-			a, ok := c.n[l].answers[token-uint64(len(txs)-1-k)]
+			tok := token - uint64(len(txs)-1-k)
+			a, ok := c.n[l].answers[tok]
+			if ok {
+				calls.Answer(tok)
+			}
 			if known[k] = ok && a.Err == nil && rng.IntN(10) != 0; known[k] {
 				res[k] = a.Result
 			}
 		}
+		hung = cmp.Or(hung, calls.Unanswered(core.Tick(token)))
 		return res, known
 	}
 	send := func(tx Txn) (Result, bool) {
@@ -382,7 +403,7 @@ func fsRaftRun(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only s
 			}
 		}
 		out = slices.DeleteFunc(out, func(r *fsReq) bool { return r.resend < 0 })
-		if err := inv.Check(); err != nil {
+		if err := cmp.Or(inv.Check(), hung); err != nil {
 			return fmt.Errorf("seed %d: %w", seed, err)
 		}
 		if step%50 == 49 {
@@ -428,5 +449,11 @@ func TestFilesystemPlantsAreCaughtAcrossElections(t *testing.T) {
 		if !caught {
 			t.Errorf("plant %+v, root reset %v passed %d seeds", p.sp, p.resetRoot, p.seeds)
 		}
+	}
+}
+
+func TestADroppedAnswerFailsTheFilesystemRun(t *testing.T) {
+	if err := fsRaftRunCalls(t, 1, statePlants{}, false, "", &sim.Calls{Drop: 1}); err == nil || !strings.Contains(err.Error(), "unanswered") {
+		t.Fatalf("a run with an answer dropped: %v", err)
 	}
 }
