@@ -4,10 +4,12 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim/clock"
 )
 
 // cutFromVoters cuts storage node id from every voter, never from the other storage nodes.
@@ -15,6 +17,24 @@ func (r *nodesRun) cutFromVoters(id uint32) {
 	for v := range r.vs {
 		r.s.Partition(uint32(v)+firstVoter, id, false)
 	}
+}
+
+// twoLeaders is AtMostOneLeader's scripted run: the leader stands still and the other two voters, cut from each
+// other, ask it for its vote until it resumes with both asks waiting, so both campaign in one term; voteEveryone has
+// it grant both.
+func twoLeaders(r *nodesRun) error {
+	if err := r.setup(); err != nil {
+		return err
+	}
+	if err := r.settle(); err != nil {
+		return err
+	}
+	id := func(i int) uint32 { return uint32(i%3) + firstVoter }
+	l := r.leader()
+	r.s.Partition(id(l+1), id(l+2), false)
+	r.s.Pause(id(l), clock.PauseCounted, 3*chunkstore.NodeDownAfter, false)
+	r.until(3*chunkstore.NodeDownAfter+6*Interval, r.stopped)
+	return nil
 }
 
 // staleReader is OneReader's scripted run: on a pool of three copies, node 4, whose one disk leads

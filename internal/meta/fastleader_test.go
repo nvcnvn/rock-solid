@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
+	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
 // A leader whose clocks run 10% fast over its clients' takes over the moment the old leader
@@ -104,4 +105,19 @@ func fastLeaderRun(t *testing.T, measured, deposed bool, stop, before core.Tick,
 		return fmt.Errorf("session %d never fenced", c.id)
 	}
 	return nil
+}
+
+// leader runs the group until a voter leads, and returns it.
+func (r *hostRun) leader() int {
+	r.t.Helper()
+	for range 500 {
+		r.run(raftshard.TickInterval)
+		for i, h := range r.hs {
+			if h.Err() == nil && h.Shard() != nil && h.Shard().Raft().Leader() == uint64(i)+1 {
+				return i
+			}
+		}
+	}
+	r.t.Fatal("no voter leads")
+	return -1
 }

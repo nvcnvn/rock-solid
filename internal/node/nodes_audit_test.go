@@ -233,8 +233,7 @@ func applied(h *meta.CtlHost) uint64 {
 }
 
 // auditPlants are each check's planted bug, each set through its package's setter, the first seed
-// whose run the auditor confirms it on, and the seeds its scan takes. voteEveryone, which the run
-// reaches about once in 220 seeds, runs its seed alone: raftshard's
+// whose run the auditor confirms it on, and the seeds its scan takes. raftshard's
 // TestVotingForEveryCandidateBreaksTheOneLeaderInvariant has the plant break the one-leader
 // invariant, and ops' TestAuditChecksFireOnTheirViolations has AtMostOneLeader fire on two leaders.
 var auditPlants = []struct {
@@ -246,13 +245,13 @@ var auditPlants = []struct {
 	// drive is the scripted run that brings the plant to its check, nil for the nodes run's rounds.
 	drive func(r *nodesRun) error
 }{
-	{"AtMostOneLeader", "raftshard voteEveryone", 965, 1, runDisk{}, func(r *nodesRun) {
+	{"AtMostOneLeader", "raftshard voteEveryone", 1, 1, runDisk{}, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if s := h.Shard(); s != nil && s.Raft() != nil {
 				s.Raft().PlantVoteEveryone()
 			}
 		})
-	}, nil},
+	}, twoLeaders},
 	{"NoFenceWhileLeased", "meta evictAtOnce", 2, seeds.For(35, 60), runDisk{}, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if c := h.Control(); c != nil {

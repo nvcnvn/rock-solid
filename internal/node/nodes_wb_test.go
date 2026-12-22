@@ -811,6 +811,12 @@ func (w *wbRun) run() (wbCounts, error) {
 	}
 	w.started = true
 	w.until(wbGrantWithin, func() bool { return w.grant > 0 })
+	if w.behind != nil {
+		k := 1 + int(w.behind.Below(2))
+		if err := w.leaveBehind(w.ns[k], w.ns[3-k]); err != nil {
+			return w.wbCounts, errors.Join(err, w.inv.Check())
+		}
+	}
 	w.faults(wbFaultFor)
 	for i := range w.cuts {
 		w.cuts[i].healAt = 0
@@ -891,10 +897,11 @@ func (c *wbCounts) short() []string {
 // as the faults end, so its mount takes a new session, whose first heartbeat holds no grant.
 func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 	var all wbCounts
-	wiped := 0
+	wiped, behinds := 0, 0
 	seeds.Run(t, wbFirstSeed, wbSeeds, func(seed uint64) {
 		w := newWbRun(t, seed)
 		w.drawStoreWipes(seed)
+		w.drawBehind(seed)
 		w.wipeOne, w.endPause = true, 2*meta.SessionLease
 		c, err := w.run()
 		if err == nil {
@@ -904,9 +911,9 @@ func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		all.add(c)
-		wiped += len(w.wiped)
+		wiped, behinds = wiped+len(w.wiped), behinds+w.behinds
 	})
-	t.Logf("%+v, %d disks wiped", all, wiped)
+	t.Logf("%+v, %d disks wiped, %d nodes restarted beside a leader left behind", all, wiped, behinds)
 	if s := all.short(); seeds.Default() && len(s) != 0 {
 		t.Errorf("over the seeds no run showed %v", s)
 	}

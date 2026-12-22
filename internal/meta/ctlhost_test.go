@@ -84,6 +84,8 @@ type hostRun struct {
 	down     []bool
 	paused   []bool
 	pass     func(w *hostWork) bool
+	// bootOf, when set, is host i's CLOCK_BOOTTIME, else now, as its raw clock is.
+	bootOf func(i int) core.Tick
 	// asks are the hosts asking their peers before they make a log, nil for one that holds a log.
 	asks []*CtlAsk
 }
@@ -215,6 +217,9 @@ func (r *hostRun) checkState(i int) {
 func (r *hostRun) do(i int, f func(ctx *core.Context, out *CtlHostOutput)) {
 	r.t.Helper()
 	ctx := core.Context{Now: r.now, Raw: r.now, Pool: r.pool}
+	if r.bootOf != nil {
+		ctx.Now = r.bootOf(i)
+	}
 	var o CtlHostOutput
 	f(&ctx, &o)
 	r.checkState(i)
@@ -888,21 +893,6 @@ func TestAVoterRestartedWithOtherVotersTakesItsLogsConfiguration(t *testing.T) {
 	if got, want := r.hs[l].Shard().State().Applied(), r.hs[o].Shard().State().Applied(); got != want {
 		t.Fatalf("the restarted voter applied through %d, the leader through %d", got, want)
 	}
-}
-
-// leader runs the group until a voter leads, and returns it.
-func (r *hostRun) leader() int {
-	r.t.Helper()
-	for range 500 {
-		r.run(raftshard.TickInterval)
-		for i, h := range r.hs {
-			if h.Err() == nil && h.Shard() != nil && h.Shard().Raft().Leader() == uint64(i)+1 {
-				return i
-			}
-		}
-	}
-	r.t.Fatal("no voter leads")
-	return -1
 }
 
 // txnAt hands voter i a Txn from a storage node putting v, and returns its answer, or nil.

@@ -68,6 +68,7 @@ const (
 	invVoters    = "no voter fails"
 	invLoops     = "no device loop loses an event or blocks with work pending"
 	invStart     = "a replica starts on the newest placement table its device's loop was handed"
+	invOlder     = "a restarted replica's first placement table is no older than any an earlier start of its device held"
 	invZeroSend  = "no device sends to the zero address, which names no loop"
 	invUsage     = "every running store's usage table counts the blocks its index refers to"
 	invRestored  = "every MetaStore replica a store restores holds a log contiguous from its base through its commit index"
@@ -98,6 +99,13 @@ type nodesRun struct {
 	// version when the last heal settled.
 	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr, zeroErr, usageErr, stormErr error
 	epoch, sessions                                                                                 uint64
+	// held is the newest table epoch each device's replica held over its starts, and olderErr a start
+	// that began on an older one.
+	held     map[uint64]uint64
+	olderErr error
+	// behind draws the round leaveBehind runs in, none when nil, and behinds counts the restarts it made.
+	behind  *core.Rand
+	behinds int
 	// wipes, when not nil, draws the storage disks a crash wipes, as a drive reimaged or replaced
 	// in its slot before its node restarts; wiped is each wiped device's log before the wipe.
 	// voterWipes draws a voter's: the voter stays fenced, so the run draws no voter fault after it.
@@ -159,7 +167,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	set.MsgType = chunkstore.MsgType
 	set.SlewClocks()
 	set.DrawDups(seed ^ nodesDups)
-	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1, pgs: 8, disk: d}
+	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1, pgs: 8, disk: d, held: map[uint64]uint64{}}
 	r.inv.Register("driver contract", r.s.DriverContract)
 	r.inv.Record(invVoters, &r.voterErr)
 	r.inv.Register(invLoops, r.loopsRun)
@@ -168,6 +176,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	r.inv.Record(invCurrent, &r.currentErr)
 	r.inv.Record(invUp, &r.upErr)
 	r.inv.Record(invStart, &r.startErr)
+	r.inv.Record(invOlder, &r.olderErr)
 	r.inv.Record(invZeroSend, &r.zeroErr)
 	r.inv.Register(invUsage, r.usage)
 	r.inv.Register(invRestored, r.restored)
@@ -193,7 +202,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	}
 	// One seed in 3 slows one storage disk 2 to 100 times for the whole run, never failing, from a
 	// source of its own so a seed that draws none keeps its schedule; the seeds pinned for a bug they
-	// found or a plant they catch (0 to 3, 17, 28, 37, 50, 151, 157, 237, 442, 965, 8679) draw none.
+	// found or a plant they catch (0 to 3, 17, 28, 37, 50, 151, 157, 237, 442, 8679) draw none.
 	if rng := core.NewRand(seed ^ 0x5397); rng.Chance(1, 3) {
 		i := rng.Below(uint64(len(devicesOn)))
 		r.s.Node(uint32(firstStore + i)).Disk(int(rng.Below(uint64(devicesOn[i])))).SetSlow(rng.Range(2, 100))
@@ -472,7 +481,17 @@ func (r *nodesRun) run() error {
 	if err := r.setup(); err != nil {
 		return err
 	}
+	at := -1
+	if r.behind != nil {
+		at = int(r.behind.Below(runRounds))
+	}
 	for i := range runRounds {
+		if i == at {
+			k := int(r.behind.Below(uint64(len(r.ns))))
+			if err := r.leaveBehind(r.ns[k], r.ns[(k+1+int(r.behind.Below(2)))%len(r.ns)]); err != nil {
+				return errors.Join(err, r.inv.Check())
+			}
+		}
 		r.faults()
 		if err := r.heal(i%2 == 0); err != nil {
 			return err
@@ -844,10 +863,11 @@ func runNodes(t *testing.T, seed uint64, p loopPlants) error {
 }
 
 func TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts(t *testing.T) {
-	wiped, voters := 0, 0
+	wiped, voters, behinds := 0, 0, 0
 	seeds.Run(t, 0, 4, func(seed uint64) {
 		r := newNodesRun(t, seed, loopPlants{})
 		r.drawWipes(seed)
+		r.drawBehind(seed)
 		err := r.run()
 		if err == nil {
 			err = r.rejoined()
@@ -855,7 +875,7 @@ func TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-		wiped += len(r.wiped)
+		wiped, behinds = wiped+len(r.wiped), behinds+r.behinds
 		for _, v := range r.vs {
 			if v.wiped {
 				voters++
@@ -863,7 +883,7 @@ func TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts(t *testing.T) {
 			}
 		}
 	})
-	t.Logf("%d storage disks and %d voter disks wiped", wiped, voters)
+	t.Logf("%d storage disks and %d voter disks wiped, %d nodes restarted beside a leader left behind", wiped, voters, behinds)
 }
 
 // Seed 8679 of TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts: the last heal's restart of node 6 keeps

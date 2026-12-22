@@ -730,10 +730,16 @@ func (h *CtlHost) handOut(ctx *core.Context, out *CtlHostOutput) {
 	}
 }
 
-// send sends a node the committed placement table whole, or the delta just committed. One the
-// pool has no buffer for is not sent: the node's replicas find the gap and fetch the table.
+// send sends a node the committed placement table whole, or the delta just committed, only under the
+// leader's lease and on a connection the node's present start opened or took: a restarted node takes
+// its first table as no older than any its previous run held (#357), which a leader cut off from the
+// other voters, or a connect that completes after the restart, would break. One not sent, for the
+// lease or for want of a buffer, leaves the node's replicas to find the gap and fetch the table.
 func (h *CtlHost) send(ctx *core.Context, to core.NodeID, kind byte, out *CtlHostOutput) {
-	a := core.Action{Kind: core.ActNetSend, Peer: to, Reply: true}
+	if !h.leased(ctx) {
+		return
+	}
+	a := core.Action{Kind: core.ActNetSend, Peer: to, Reply: true, Established: true}
 	var err error
 	if kind == KindDelta {
 		err = EncodeDelta(ctx.Pool, h.group, &h.cout.Delta, &a.Msg)

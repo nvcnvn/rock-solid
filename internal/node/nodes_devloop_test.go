@@ -35,6 +35,8 @@ type devMachine struct {
 	// replica runs.
 	handed uint64
 	ran    bool
+	// tabled is whether its replica held a placement table yet.
+	tabled bool
 }
 
 // startDevice starts the loop of the node's k-th device on its k-th disk.
@@ -145,6 +147,7 @@ func (dm *devMachine) done(ctx *core.Context, acts []core.Action) []core.Action 
 			dm.sr.r.startErr = fmt.Errorf("at %d device %#x's replica starts on epoch %d, handed %d", dm.sr.r.s.Time(), dm.dl.Cfg.Device, e, dm.handed)
 		}
 	}
+	dm.tableHeld()
 	if dm.dl.D != nil {
 		var log *disklog.Log
 		if st := dm.dl.D.Store(); st != nil {
@@ -170,6 +173,19 @@ func (dm *devMachine) done(ctx *core.Context, acts []core.Action) []core.Action 
 		}
 	}
 	return append(acts, dm.dl.Out.Actions...)
+}
+
+// tableHeld notes the table the device's replica holds, and stops the run at a start's first one older than an earlier start's.
+func (dm *devMachine) tableHeld() {
+	d, r := dm.dl.D, dm.sr.r
+	if d == nil || d.Replica() == nil || d.Replica().Table().Epoch == 0 {
+		return
+	}
+	e, dev := d.Replica().Table().Epoch, dm.dl.Cfg.Device
+	if !dm.tabled && e < r.held[dev] && r.olderErr == nil {
+		r.olderErr = fmt.Errorf("at %d device %#x's replica restarts on table %d, an earlier start held %d", r.s.Time(), dev, e, r.held[dev])
+	}
+	dm.tabled, r.held[dev] = true, max(r.held[dev], e)
 }
 
 func (dm *devMachine) Read(loop.ConnID, []byte) {}
