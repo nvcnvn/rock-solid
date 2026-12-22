@@ -316,8 +316,9 @@ func DecodePurge(b []byte) (Purge, error) {
 }
 
 // Mtime is what a close or fsync stores: the latest of the writer's time of its last write, the
-// stored mtime plus 1 ns, and the largest mtime the node reported for a write-shared file.
-func Mtime(stored, write, reported int64) int64 { return max(write, stored+1, reported) }
+// stored mtime plus 1 ns, and 1 ns past the largest mtime the node reported past the stored one: its
+// kernel holds that one, and would take the commit's for no change.
+func Mtime(stored, write, reported int64) int64 { return max(write, stored+1, reported+1) }
 
 // Ctime is what a change of a stores as its ctime at now: past a's ctime and mtime, so ctime never
 // returns to a value it had, which an extension's check relies on, and a node shows it moving.

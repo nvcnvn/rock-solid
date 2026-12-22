@@ -679,7 +679,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		o.attr, o.wtime, o.step = b, n.lastWrite, 3
 		if b.Size == a.Size {
 			o.attr.Ctime = a.Ctime
-			m.build(o, o.fs.Touch(ino, a.Size, max(n.lastWrite, n.reported)), out)
+			m.build(o, o.fs.Touch(ino, a.Size, meta.Mtime(0, n.lastWrite, n.reported)), out)
 			return
 		}
 		m.build(o, m.extend(o, ino, &a, &b), out)

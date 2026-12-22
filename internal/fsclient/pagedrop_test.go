@@ -454,6 +454,45 @@ func TestALockCarriesWritesPastTheNodesOwnMtime(t *testing.T) {
 	}
 }
 
+// A lock carries another node's write past this node's own commit: a node shows the kernel an mtime
+// past the stored one; another node, its clock behind, writes the counter page the kernel holds and
+// commits an mtime below the one shown; this node then commits its own write, having fetched
+// nothing since. A process that then takes the lock and reads the counter reads the other's write.
+func TestALockCarriesAWriteThisNodesCommitLandedOn(t *testing.T) {
+	for _, commit := range []struct {
+		name string
+		req  fuseproto.Request
+	}{
+		{"fsync", fuseproto.Request{Opcode: fuseproto.OpFsync}},
+		{"close", fuseproto.Request{Opcode: fuseproto.OpFlush}},
+	} {
+		t.Run(commit.name, func(t *testing.T) {
+			h, k, w, r := markedFile(t, 2)
+			ino := h.m.handles[r.Fh()].ino
+			r.Read(0, 2*sim.PageSize)
+			h.kernel(k, -1)
+			h.now += 5e9
+			w.Write(sim.PageSize, words(7, sim.PageSize, 64))
+			h.kernel(k, -1)
+			r.Read(0, 8)
+			h.kernel(k, -1)
+			copy(h.data[ino], words(8, 0, 8))
+			a := h.attr(ino)
+			a.Mtime++
+			h.setAttr(ino, a)
+			commit.req.NodeID, commit.req.Fh = ino, w.Fh()
+			h.ok(h.send(commit.req))
+			r.Lock(true)
+			h.kernel(k, -1)
+			r.Read(0, 8)
+			h.kernel(k, -1)
+			if want := words(8, 0, 8); !bytes.Equal(r.Data, want) {
+				t.Fatalf("the read under the lock returned %x, not the counter %x the other node committed before the grant", r.Data, want)
+			}
+		})
+	}
+}
+
 // A read whose GETATTR the kernel resent to the mount's successor sees another node's close after
 // a resume: the resume drops the file's attributes, so the kernel discards that GETATTR's answer,
 // which showed the new mtime, and the read must not serve the page it cached before the close.

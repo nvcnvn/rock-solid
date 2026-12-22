@@ -151,7 +151,7 @@ The writer's own node gets no recall. When the owner answers its first write wit
 
 ### Leaving WriteShared
 
-When all but one node have closed the file, the owner returns it to Exclusive with no recall, since no other node is caching. The change counters ran ahead of the stored `mtime`, so a daemon never reports a lower `mtime` for a file than it last did, and each closing node's `close` transaction carries the largest `mtime` it reported ([Modification time](file-frontend.md#client-design)), so a node that sees the file afterwards sees an `mtime` at least as late as any the closed nodes showed.
+When all but one node have closed the file, the owner returns it to Exclusive with no recall, since no other node is caching. The change counters ran ahead of the stored `mtime`, so a daemon never reports a lower `mtime` for a file than it last did, and each closing node's `close` transaction carries one past the largest `mtime` it reported ([Modification time](file-frontend.md#client-design)), so a node that sees the file afterwards sees an `mtime` at least as late as any the closed nodes showed.
 
 ### Restarts, drains and new owners
 
