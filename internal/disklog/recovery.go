@@ -927,7 +927,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			continue
 		}
 		if err != nil {
-			r.badHeader(s, seg, pos, cmp.Or(rot, r.placeRot(img, place, left)))
+			r.badHeader(s, seg, pos, cmp.Or(rot, r.placeRot(img, place, left)), img)
 			st.searching, st.pos = true, pos+1
 			continue
 		}

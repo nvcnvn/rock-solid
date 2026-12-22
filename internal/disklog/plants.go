@@ -12,6 +12,6 @@ type Plants struct {
 	RecoveryForgetsNewest bool
 	// DoubtInMemory has recovery erase a record it drops in doubt rather than mark it.
 	DoubtInMemory bool
-	// HeaderRotUnseen has recovery read a record header whose magic, version, length or place rotted as a torn round's.
+	// HeaderRotUnseen has recovery read a record header whose magic, version, length, place or LSN rotted as a torn round's.
 	HeaderRotUnseen bool
 }
