@@ -31,8 +31,8 @@ git init -q -b main "$T/repo"
 cp -R "$here" "$T/repo/scripts/dev"
 git -C "$T/repo" add -A; git -C "$T/repo" commit -qm one; git -C "$T/repo" update-ref refs/remotes/origin/main HEAD
 dev=$T/repo/scripts/dev
-# github COUNT-OF-forge-RUNNERS: poll.py's file, now.
-github() { jq -n --argjson n "$1" '{at: now, left: 4000, reset: 0, hours: {}, pulls: [], mac_runners: "", runs: [], jobs: {}, runners: [range($n) | {name: "f\(.)", status: "online", busy: false, labels: [{name: "self-hosted"}, {name: "forge"}]}]}' >"$T/state/runs/github.json"; }
+# github COUNT-OF-forge-RUNNERS: poll.py's file, dated an hour ahead: on a loaded machine this test outlasts the 3 minutes it stays fresh.
+github() { jq -n --argjson n "$1" '{at: (now + 3600), left: 4000, reset: 0, hours: {}, pulls: [], mac_runners: "", runs: [], jobs: {}, runners: [range($n) | {name: "f\(.)", status: "online", busy: false, labels: [{name: "self-hosted"}, {name: "forge"}]}]}' >"$T/state/runs/github.json"; }
 
 # One line of the list, one of dev-hosts, and every tool knows the machine.
 printf 'mac self 12 52 - 0:always\nshed server 5 7 forge=2 1:22:00-07:00 -4 -o ConnectTimeout=3\n' >"$T/machines"
