@@ -52,11 +52,7 @@ type nodeMetas struct {
 	removeErr error
 	// slots is the number of the device's replica timer slots that a timer fired in.
 	slots core.TimerID
-	// stall drops each piece the replica of owner stallOwner replies for a checkpoint, which then
-	// never ends; stalled counts them.
-	stall      bool
-	stallOwner uint32
-	stalled    int
+	nodeMetaHooks
 	// askFirst has start ask about replica 1 as the device starts, before its store serves.
 	askFirst bool
 	// cr is the crash run's, nil elsewhere: the store's settings, a voter on loop 0 and what it
@@ -118,8 +114,7 @@ func (m *metaDevice) OnEvent(ctx *core.Context, ev *core.Event, out []core.Actio
 }
 
 func (m *metaDevice) OnReply(_ *loop.Log, r loop.Reply) {
-	if m.nm.stall && r.Kind == loop.ReplyPiece && r.Owner == m.nm.stallOwner {
-		m.nm.stalled++
+	if m.nm.keeps(r) {
 		return
 	}
 	if m.nm.cr != nil {
@@ -150,6 +145,7 @@ func (d metaDeviceDriver) Execute(a *core.Action) {
 		}
 		d.nm.reads = append(d.nm.reads, ra)
 	}
+	d.nm.sent(pool, a)
 	var an meta.Answer
 	if a.Peer == nodeMetaPeer && meta.DecodeAnswer(pool, &a.Msg, &an) == nil {
 		d.nm.answers[an.Token] = an.Err

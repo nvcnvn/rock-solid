@@ -6,6 +6,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/netip"
+	"slices"
 	"sync"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -323,6 +324,8 @@ type deviceMachine struct {
 	p  *storageNode
 	dl node.DeviceLoop
 	lg *loop.Log
+	// closed are the device's closed replicas, each logged as it closed.
+	closed []disklog.Replica
 }
 
 func (m *deviceMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
@@ -343,11 +346,7 @@ func (m *deviceMachine) take(ctx *core.Context, o *node.Output) {
 			}
 		}
 	}
-	if m.dl.Take(ctx, o) {
-		for _, r := range m.dl.D.Unmapped() {
-			log.Printf("device %#x keeps MetaStore replica %d of group %d closed: the shard map names no such group", m.dl.Cfg.Device, r.ID, r.Group)
-		}
-	}
+	m.dl.Take(ctx, o)
 }
 
 func (m *deviceMachine) OnLog(ctx *core.Context, _ *loop.Log, ev *disklog.Event, acts []core.Action) []core.Action {
@@ -378,6 +377,14 @@ func (m *deviceMachine) done(ctx *core.Context, acts []core.Action) []core.Actio
 		m.p.loops[0].mail.post(func(ctx *core.Context) { m.p.nm.take(ctx, m.dl.Cfg.Device, &o) })
 	}
 	if d := m.dl.D; d != nil {
+		if now := d.Unmapped(); !slices.Equal(m.closed, now) {
+			for _, r := range now {
+				if !slices.Contains(m.closed, r) {
+					log.Printf("device %#x keeps MetaStore replica %d of group %d closed: the shard map names no such group", m.dl.Cfg.Device, r.ID, r.Group)
+				}
+			}
+			m.closed = append(m.closed[:0], now...)
+		}
 		nl := m.p.loops[m.dl.Cfg.Loop]
 		for j, ok := d.Due(ctx); ok; j, ok = d.Due(ctx) {
 			m.p.jobs.Go(func() {

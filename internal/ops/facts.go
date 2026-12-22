@@ -787,6 +787,9 @@ type Replica struct {
 	// for hung and steps down: 1 s, doubled for each round in a row past it, up to 4 s.
 	RoundUs     core.Tick `json:"round_us,omitempty"`
 	HungAfterUs core.Tick `json:"hung_after_us,omitempty"`
+	// Closed is that the node keeps the replica closed until its delete, as the shard map names no
+	// such group: it takes no message or timer, so it reports no leader.
+	Closed bool `json:"closed,omitempty"`
 }
 
 // LeaderChange is a leader a replica learned of: its term, its replica ID and how long ago.

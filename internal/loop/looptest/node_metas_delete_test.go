@@ -1,10 +1,14 @@
 package looptest
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/node"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // A delete removes the replica it names, here one no leader reached, and one naming a replica the
@@ -138,5 +142,75 @@ func TestADeleteRemovesAClosedReplicaOfADroppedGroup(t *testing.T) {
 	nm.start([]meta.RoundConfig{cfg})
 	if nm.m.d.Meta(nodeMetaGroup) != nil {
 		t.Fatal("a restart restored the deleted replica")
+	}
+}
+
+// Session 1's mount is live, the device leads groups 10 and 12, and both owners wait on the session
+// to re-register. A membership with no map changes neither group. A map then names 20 in place of
+// 10, so the mount, which takes it too, answers 10's asks no more: two leases on, 10's owner has
+// asked to evict no one, serves no Txn or Read and leaves the disk on its delete. Group 12, which
+// the map still names and the mount never answers, leads, serves and asks.
+func TestTheOwnerOfAGroupTheMapDropsEvictsNoSession(t *testing.T) {
+	nm := newNodeMetas(t)
+	kept := uint64(nodeMetaGroup + 2)
+	next := planOf(nodeMetaGroup+10, 1, 1)
+	next.Voters[0].Disk = 2
+	nm.take(nm.placed(planOf(nodeMetaGroup, 1, 1), planOf(kept, 1, 1)))
+	nm.lead(nodeMetaGroup, kept)
+	nm.take(nm.placed())
+	for _, g := range []uint64{nodeMetaGroup, kept} {
+		if nm.sendTo(g, 1, 10); nm.answers[nm.next] != nil {
+			t.Fatalf("group %d answered %v after a membership with no map", g, nm.answers[nm.next])
+		}
+	}
+	nm.take(node.Output{Hands: []node.Hand{{Device: 7, Answers: nm.m.ask, Table: chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}, Nodes: []uint32{90}}}}})
+
+	nm.take(nm.placed(planOf(kept, 1, 1), next))
+	nm.ticking = true
+	for i := range core.TimerID(2) {
+		nm.l.Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: node.MetaTimer + i})
+	}
+	for end := nm.s.Time() + 2*meta.SessionLease; nm.s.Time() < end; {
+		if !nm.s.Step() {
+			t.Fatal("the kept group's clock stopped")
+		}
+	}
+	nm.ticking = false
+	nm.settle()
+	var f ops.Facts
+	nm.m.d.Facts(nm.l.Context(), &f)
+	asked := func(g uint64) bool {
+		return slices.ContainsFunc(f.Evicted, func(e ops.EvictAsk) bool { return e.Group == g })
+	}
+	if asked(nodeMetaGroup) {
+		t.Fatalf("the owner of a group the map dropped asked to evict a live session: %+v", f.Evicted)
+	}
+	if !asked(kept) {
+		t.Fatal("the owner of the group the map names asked to evict no session that never re-registered")
+	}
+	for _, g := range []uint64{nodeMetaGroup, kept} {
+		var want error
+		if g == nodeMetaGroup {
+			want = meta.NotLeader{Group: g}
+		}
+		if nm.sendTo(g, 1, 10); nm.answers[nm.next] != want {
+			t.Fatalf("group %d answered a Txn %v, want %v", g, nm.answers[nm.next], want)
+		}
+	}
+	nm.postRead(&meta.Read{Start: nm.keys[1], End: append(slices.Clone(nm.keys[1]), 0), Limit: 1})
+	if len(nm.reads) != 1 || nm.reads[0].Err != (meta.NotLeader{Group: nodeMetaGroup}) {
+		t.Fatalf("the dropped group answered a Read %+v", nm.reads)
+	}
+
+	o := nm.placed(planOf(kept, 1, 1), next)
+	o.Deletes = []meta.ReplicaRef{{Group: nodeMetaGroup, ID: 1}, {Group: kept, ID: 1}}
+	nm.take(o)
+	for nm.m.d.Removing() != 0 {
+		if !nm.s.Step() {
+			t.Fatal("the dropped group's replica never left the manifest")
+		}
+	}
+	if nm.m.d.Meta(nodeMetaGroup) != nil || len(nm.m.d.Unmapped()) != 0 || nm.m.d.Meta(kept) == nil {
+		t.Fatalf("the delete left the dropped group's replica, or took the kept one's: closed %v", nm.m.d.Unmapped())
 	}
 }

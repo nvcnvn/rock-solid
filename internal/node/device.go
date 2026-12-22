@@ -170,10 +170,10 @@ type Device struct {
 	// halted; peers the loops hosting their peers, which the chunk replica renews leases with.
 	halts []meta.Halt
 	peers []core.NodeID
-	// unmapped are the replicas a restart restored of a group Metas has no settings for, as the
-	// shard map no longer names it: hosted with no peers, so the store keeps their runs and
-	// checkpoints, but closed, taking no timer and no Raft message, so none votes, appends or
-	// leads, until a delete removes them.
+	// unmapped are the replicas of a group the shard map no longer names, one a restart restored
+	// with no settings in Metas or one that ran when a newer map dropped its group: hosted, so the
+	// store keeps their runs and checkpoints, but closed, taking no timer, Raft message or request,
+	// so none votes, appends, serves or asks a session anything, until a delete removes them.
 	unmapped []disklog.Replica
 	ph       purgeHost
 	sw       sweepHost
@@ -338,8 +338,8 @@ func (d *Device) closed(i int) bool {
 	})
 }
 
-// Unmapped is each MetaStore replica a restart restored closed, as the shard map names no group
-// of it.
+// Unmapped is each MetaStore replica the device keeps closed, as the shard map names no group of
+// it.
 func (d *Device) Unmapped() []disklog.Replica { return d.unmapped }
 
 // Store is the device's store, nil once its start failed.
@@ -391,41 +391,36 @@ func (d *Device) OnEvent(ctx *core.Context, ev *core.Event, out *DeviceOutput) {
 }
 
 // recvGroup hands a MetaStore group's message to the device's replica of the group: a Txn or Read
-// through the server, which answers one for a group hosted nowhere here as NotLeader; an ask about a
-// replica the device does not host, once its store serves and so has restored every replica the
-// disk holds, is answered Gone, unless the device removed it and a restart would still restore
-// it; another message for no replica here, or for a closed one, is dropped.
+// through the server, which answers one for a group hosted nowhere here, or closed, as NotLeader;
+// an ask about a replica the device does not host, once its store serves and so has restored every
+// replica the disk holds, is answered Gone, unless the device removed it and a restart would still
+// restore it; another message for no replica here, or for a closed one, is dropped.
 func (d *Device) recvGroup(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	in := ev.Msg.Inline()
-	var a *meta.RoundShard
-	var shut bool
+	var a, open *meta.RoundShard
+	var s *meta.Shard
 	if len(in) > 9 {
 		group := binary.LittleEndian.Uint64(in[1:])
-		a = d.Meta(group)
-		shut = a != nil && d.closed(d.groups[group])
+		if a = d.Meta(group); a != nil && !d.closed(d.groups[group]) {
+			if open = a; a.Err() == nil {
+				s = a.Shard()
+			}
+		}
 	}
 	var gone core.Action
 	switch group, id, asked := raftshard.Asked(&ev.Msg); {
 	case len(in) > 9 && in[9] == meta.KindTxn:
-		return d.sv.ServeRound(ctx, ev, a, acts)
+		return d.sv.ServeRound(ctx, ev, open, acts)
 	case len(in) > 9 && in[9] == meta.KindRead:
-		var s *meta.Shard
-		if a != nil && a.Err() == nil {
-			s = a.Shard()
-		}
 		return d.sv.ServeRead(ctx, ev, s, acts)
 	case len(in) > 9 && in[9] == meta.KindExport:
-		var s *meta.Shard
-		if a != nil && a.Err() == nil {
-			s = a.Shard()
-		}
 		return d.sv.ServeExport(ctx, ev, s, acts)
 	case asked && d.phase == opened && (a == nil || a.ReplicaID() != id):
 		if d.leftOut(group, id) && raftshard.Gone(&ev.Msg, ev.Peer, &gone) {
 			acts = append(acts, gone)
 		}
-	case a != nil && !shut:
-		return a.OnEvent(ctx, ev, acts)
+	case open != nil:
+		return open.OnEvent(ctx, ev, acts)
 	}
 	free(ctx, &ev.Msg)
 	return acts
@@ -687,6 +682,7 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 	}
 	if o.Member {
 		d.Plans(o.Plans, o.Disks)
+		d.closeDropped(o.Plans)
 		for _, a := range d.metas {
 			if a == nil {
 				continue
@@ -708,6 +704,24 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 	}
 	if o.Delta != nil {
 		d.Delta(ctx, o.Delta, out)
+	}
+}
+
+// closeDropped closes each replica of a group ps, the groups of the newest shard map, does not
+// name. The device hosts only groups a map named, the node takes no map older than its newest, and
+// no map names a dropped group's ID again, so none closed is wanted later. Empty ps is an answer
+// that gave no map, or an older one.
+func (d *Device) closeDropped(ps []meta.Group) {
+	if len(ps) == 0 {
+		return
+	}
+	for i, a := range d.metas {
+		if a == nil || d.closed(i) || slices.ContainsFunc(ps, func(g meta.Group) bool { return g.ID == a.Group() }) {
+			continue
+		}
+		if j, ok := d.groups[a.Group()]; ok && j == i {
+			d.unmapped = append(d.unmapped, disklog.Replica{Group: a.Group(), ID: a.ReplicaID()})
+		}
 	}
 }
 

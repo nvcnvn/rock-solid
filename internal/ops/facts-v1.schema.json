@@ -2087,6 +2087,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "closed": {
+            "type": "boolean"
+          },
           "commit": {
             "minimum": 0,
             "type": "integer"
