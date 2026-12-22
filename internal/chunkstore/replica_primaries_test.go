@@ -912,9 +912,7 @@ func runPrimaryRunIn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		c.noteResends()
 	}
 	unserved := c.unserved(plant != nil, r.tend)
-	if plant != nil || !c.poolHeld() {
-		r.settled()
-	}
+	r.settled()
 	r.ended = true
 	if err := cmp.Or(unserved, c.inv.Check()); err != nil {
 		return r, rot.held(c.found, c.sliced(err))
