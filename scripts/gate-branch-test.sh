@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 XDG_CACHE_HOME=$(mktemp -d)
-export XDG_CACHE_HOME
+export XDG_CACHE_HOME HOSTED_JOBS=20
 trap 'rm -rf "$XDG_CACHE_HOME"' EXIT
 
 # expect COMMIT WHAT STEPS: the plan's run lines name exactly STEPS, and each grep -E pattern after them matches the plan.

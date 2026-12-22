@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 script=${1:-$here/boxrun.sh}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/H/runs" "$T/home/.claude/bin"
-export RS_DEV_STATE=$T/H RS_DEV_HOSTS=$T/hosts HOME=$T/home
+export RS_DEV_STATE=$T/H RS_DEV_HOSTS=$T/hosts HOME=$T/home HOSTED_JOBS=20
 : >"$HOME/.claude/bin/res" # boxrun sends it to the runner
 echo "box dev@box.example" >"$T/hosts"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo "$PEAK" ;; esac\n' >"$T/bin/ssh"
@@ -44,7 +44,8 @@ asks() { : >"$T/answers"; for _ in $(seq 20); do "$py" "$here/ci-supply.py" --ho
 fresh() { rm -f "$T/H/runs/hosted-claims.json"; hub "$@"; }
 one="1 try try/x-box-1 5 try:in_progress:ubuntu-latest"
 fresh "$one"; check "20 asks of an idle account" "$(asks)" "14 no 5 0 0 15 15 0"
-hub "$one"; check "a pass of the poller just after does not give their slots again" "$(asks)" "0 no 5 0 0 15 15 0"
+fresh "$one"; check "the same of an account of 40" "$(HOSTED_JOBS=40 asks)" "14 no 25 0 0 15 15 0"
+fresh "$one"; asks >/dev/null; hub "$one"; check "a pass of the poller just after does not give their slots again" "$(asks)" "0 no 5 0 0 15 15 0"
 fresh "$one"; asks >/dev/null; sed -i.bak -E 's/\[[0-9]+\.[0-9]+/[1000.0/g' "$T/H/runs/hosted-claims.json"
 check "a later pass counts by what GitHub says" "$(asks)" "14 no 5 0 0 15 15 0"
 fresh "$one" "3 try try/y 1"; check "a tryrun just dispatched holds 3 slots before GitHub lists its jobs" "$(asks)" "11 no 5 3 0 15 15 0"

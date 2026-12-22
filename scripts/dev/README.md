@@ -115,7 +115,7 @@ takes no hosted slot; none asks by itself, as all of them doing so is what used 
 
 ## Who gets a hosted runner
 
-GitHub runs 20 hosted jobs at once for the account, and gates come first. `ci-supply.py --hosted N` gives slots to agents' runs: at most 9
+`scripts/dev/hosted-jobs` holds how many hosted jobs run at once for the account (`gate-plan.sh`, `ci-supply.py` and `preempt.py` read it), and gates come first. `ci-supply.py --hosted N` gives slots to agents' runs: at most 9
 try jobs queued or running while a gate's jobs wait or are about to come, 15 otherwise, and none while a gate has a hosted job
 queued. It counts by `runs/github.json`, less the slots given out since that was asked (`runs/hosted-claims.json`), under a lock, so forty
 waiters asking at one moment share what is free rather than each take all of it. Waiting tryruns stand in line in `runs/try-line/`, first come, first served, and a boxrun

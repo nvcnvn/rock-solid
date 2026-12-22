@@ -6,6 +6,8 @@ every run took 140 requests a minute at 47 runs (2026-12-22). runs holds the new
 import concurrent.futures, json, os, re, subprocess, time
 
 OLD = 180
+with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "hosted-jobs")) as f:
+    HOSTED_JOBS = int(os.environ.get("HOSTED_JOBS") or f.read())  # the hosted jobs the account runs at once; gate-plan.sh reads it too
 FEW = 300  # requests left this hour: the rest is for pushes, dispatches and land.sh
 TRY_STARTED = 240  # a try run whose jobs have all started: they can only end, and a run that ended leaves the active ones
 KEEP_GATES = 4 * 86400

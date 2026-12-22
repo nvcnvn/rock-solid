@@ -19,7 +19,7 @@ KEY = ["-i", ENV["key"], "-o", "IdentitiesOnly=yes"] if ENV["key"] else []
 R = ENV["repo"]
 ONLY = sys.argv[1:] == ["--advice"]
 HOSTED = int(sys.argv[2]) if sys.argv[1:2] == ["--hosted"] else 0
-TRY_BUSY, TRY_IDLE = 9, 15  # of 20: a gate that comes to an idle account finds 5 free, and preempt.py makes it more
+TRY_BUSY, TRY_IDLE = 9, 15  # of poll.HOSTED_JOBS, 20: a gate that comes to an idle account finds 5 free, and preempt.py makes it more
 
 
 def sh(args, timeout=60):
@@ -119,7 +119,7 @@ if HOSTED:
         # A run shows at GitHub some seconds after its slots are given out, so those of a pass's last 45 s may not be in it.
         given = [c for c in poll.load(claims, []) if c[0] > SNAP["at"] - 45]
         taken, swept = sum(c[1] for c in given), any(c[2] for c in given)
-        free, tries = 20 - running["hosted"] - queued["hosted"] - taken + swept * sweep_hosted, try_hosted + taken
+        free, tries = poll.HOSTED_JOBS - running["hosted"] - queued["hosted"] - taken + swept * sweep_hosted, try_hosted + taken
         sweep_hosted *= not swept
         cap = TRY_BUSY if gates_wait or gates_come or pushing else TRY_IDLE
         fits = not gates_wait and tries + HOSTED <= cap
@@ -133,7 +133,7 @@ if HOSTED:
 
 say("class      online busy | running queued")
 for c in ("hosted", "rs-mac", "sys2", "sys2-gate", "night"):
-    on = 20 if c == "hosted" else online[c]
+    on = poll.HOSTED_JOBS if c == "hosted" else online[c]
     say(f"{c:<10} {on:>6} {busy[c]:>4} | {running[c]:>7} {queued[c]:>6}")
 hour = [f"{n} at {h[-2:]}h ({same} more unchanged, not counted)" for h, (n, same) in list(SNAP["hours"].items())[-2:]]
 say(f"GitHub requests of the poller: {', '.join(hour)}; {SNAP['left']} left of the account's until {time.strftime('%H:%M', time.localtime(SNAP['reset']))}")

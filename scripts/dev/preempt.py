@@ -273,7 +273,7 @@ def live(act):
     spath = f"{H}/runs/preempt-state{'' if act else '-dry'}.json"
     state = load(spath, {"runs": {}})
     state["runs"] = {k: e for k, e in state["runs"].items() if now - e["at"] < 2 * 86400}
-    cap = {"hosted": 20}
+    cap = {"hosted": poll.HOSTED_JOBS}
     for r in snap["runners"]:
         if r["status"] == "online":
             p = pool(l["name"] for l in r["labels"])

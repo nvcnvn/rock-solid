@@ -20,9 +20,9 @@
 # parts end with the hosted ones' (a slower Mac, which its free cpu does not show, ends them later); sys2 at
 # a hosted one's speed; each behind the jobs other runs have queued or running on its label, 300 s
 # each over that label's runners, and as many hosted
-# ones as take about 600 s each, at most 20 less the gate's test jobs and, with CONFORM=true, its
+# ones as take about 600 s each, at most the account's (HOSTED_JOBS, else scripts/dev/hosted-jobs) less the gate's test jobs and, with CONFORM=true, its
 # conform jobs. A hosted job starts behind the hosted jobs other runs have queued or running, 300 s
-# each over the 20 runners less the nightly models' jobs, while the self-hosted runners take parts the
+# each over the account's runners less the nightly models' jobs, while the self-hosted runners take parts the
 # whole time, so a backed-up account gives them more: a hosted runner's parts are one job, and a
 # self-hosted one's are jobs of at most 900 s it takes in turn. Each job carries its planned seconds, and starts the
 # units of the packages the change touches, or whose tests import a package it touches, before the rest, and of those
@@ -58,7 +58,7 @@
 # Longest first, packed into jobs of at most 16 configurations and 300 s by their seconds in
 # scripts/model-times.tsv, an unlisted one counted as 600 s, so a long check never starts last. Each
 # job then goes to the runner that would end it first, as if every runner took its jobs in turn: the
-# account's 20 hosted ones, as many of them busy for about 900 s as the gate has other hosted jobs (its
+# account's hosted ones, as many of them busy for about 900 s as the gate has other hosted jobs (its
 # test jobs unless CODE=false, its conform jobs with CONFORM=true and SEEDS's hosted seeds jobs), the
 # self-hosted ones busy for the seconds of SEEDS's jobs there, one gone for each hosted job of the
 # nightly models workflow, one busy for 600 s for each hosted job other runs but a sweep (this plan's
@@ -71,6 +71,7 @@
 # (docs/design/testing-clusters.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+hostedjobs=${HOSTED_JOBS:-$(cat scripts/dev/hosted-jobs)}
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 trees=$(mktemp -d)
 trap 'rm -rf "$trees"' EXIT
@@ -418,7 +419,7 @@ fi
 if [ "${1:-}" = --seeds ]; then
 	h=$(grep -cx hosted <<<"$busy" || true) n=$(grep -cx nightly <<<"$busy" || true) q=$(grep -cx queued <<<"$busy" || true)
 	# Running hosted jobs delay ours only while no runner is free, which a queued one shows.
-	wait=$((q > 0 ? h * 300 / (n < 20 ? 20 - n : 1) : 0))
+	wait=$((q > 0 ? h * 300 / (n < hostedjobs ? hostedjobs - n : 1) : 0))
 	fixed=$(gatejobs)
 	seedtimes
 	# A self-hosted job is planned at most 900 s, the --minutes 15 a Mac runner's RS_WRAP books in the Mac's ledger:
@@ -450,7 +451,7 @@ if [ "${1:-}" = --seeds ]; then
 		| ([$units[].secs] | add) as $total
 		| 8 as $macrate
 		| (if $mac > 0 then $bm * 300 / $mac else 0 end) as $dm | ($bs * 300) as $ds
-		| ([1, ([(($total - $mac * $macrate * ([0, 600 + $wait - $dm] | max) - $sys2 * 4 * ([0, 600 + $wait - $ds] | max)) / (4 * 600) | ceil), 20 - $fixed] | min)] | max) as $hosted
+		| ([1, ([(($total - $mac * $macrate * ([0, 600 + $wait - $dm] | max) - $sys2 * 4 * ([0, 600 + $wait - $ds] | max)) / (4 * 600) | ceil), $hostedjobs - $fixed] | min)] | max) as $hosted
 		| reduce $units[] as $u ([range($mac) | {runner: "rs-mac", rate: $macrate, load: ($dm * $macrate), units: []}] + [range($sys2) | {runner: "sys2", rate: 4, load: ($ds * 4), units: []}]
 				+ [range($hosted) | {runner: "hosted", rate: 4, load: ($wait * 4), units: []}];
 			(to_entries | min_by((.value.load + $u.secs) / .value.rate) | .key) as $i
@@ -486,7 +487,7 @@ if [ "${1:-}" = --seeds ]; then
 	# It stops cutting once the plan ends within 120 s, a part, of the floor's end: a queue other runs hold ends the
 	# plan late whatever the fresh seeds, and cutting them then saves nothing.
 	plan() {
-		units "$1" | jq -Rnc --argjson mac "$mac" --argjson sys2 "$sys2" --argjson fixed "$fixed" --argjson wait "$wait" --arg near " $near " \
+		units "$1" | jq -Rnc --argjson hostedjobs "$hostedjobs" --argjson mac "$mac" --argjson sys2 "$sys2" --argjson fixed "$fixed" --argjson wait "$wait" --arg near " $near " \
 			--argjson bm "$(grep -cx rs-mac <<<"$busy" || true)" --argjson bs "$(grep -cx sys2 <<<"$busy" || true)" "$seedsjq"
 	}
 	f=${FRESH_SECS:-600} floor= first=
@@ -527,8 +528,8 @@ jobs=$(printf '%s' "$todo" | jq -Rnc '[inputs | split("\t") | {config: .[0], key
 		| if $i == null then . + [{secs: $c.secs, configs: [$c.config], keys: [$c.key]}]
 		  else .[$i].secs += $c.secs | .[$i].configs += [$c.config] | .[$i].keys += [$c.key] end)
 	| reduce .[] as $j ({out: [], slots: (
-		  [range(20) | {runner: "hosted", speed: 1, max: 1e9, free: ((if . < $other then 900 else 0 end) + (if . >= 20 - $busy.nightly then 3600 elif . >= 20 - $busy.nightly - $busy.running then 600 else 0 end)
-			+ ($busy.hosted - $busy.running) * 300 / 20)}]
+		  [range($hostedjobs) | {runner: "hosted", speed: 1, max: 1e9, free: ((if . < $other then 900 else 0 end) + (if . >= $hostedjobs - $busy.nightly then 3600 elif . >= $hostedjobs - $busy.nightly - $busy.running then 600 else 0 end)
+			+ ($busy.hosted - $busy.running) * 300 / $hostedjobs)}]
 		  + [range($mac) | {runner: "rs-mac", speed: 2, max: 1e9, free: (($seedsmac + $busy.mac * 300 / 2) / $mac)}]
 		  + [range($sys2) | {runner: "sys2", speed: 1, max: 600, free: ($seedssys2 + $busy.sys2 * 300)}])};
 		(.slots | to_entries | map(select(.value.max >= $j.secs)) | min_by(.value.free + $j.secs / .value.speed) | .key) as $i
@@ -536,7 +537,7 @@ jobs=$(printf '%s' "$todo" | jq -Rnc '[inputs | split("\t") | {config: .[0], key
 		| .out += [{name: ($j.configs[0] + (if ($j.configs | length) > 1 then " and \($j.configs | length - 1) more" else "" end)),
 			configs: ($j.configs | join(" ")), keys: ($j.keys | tojson), runner: .slots[$i].runner}])
 	| .out' \
-	--argjson other "$other" --argjson seedsmac "$seedsmac" --argjson seedssys2 "$seedssys2" --argjson mac "$mac" --argjson sys2 "$sys2" \
+	--argjson hostedjobs "$hostedjobs" --argjson other "$other" --argjson seedsmac "$seedsmac" --argjson seedssys2 "$seedssys2" --argjson mac "$mac" --argjson sys2 "$sys2" \
 	--argjson busy "{\"hosted\": $(grep -cx hosted <<<"$busy" || true), \"running\": $(grep -cx running <<<"$busy" || true), \"nightly\": $(grep -cx nightly <<<"$busy" || true), \"mac\": $(grep -cx rs-mac <<<"$busy" || true), \"sys2\": $(grep -cx sys2 <<<"$busy" || true)}")
 n=$(cd models && ls -- */ci*.cfg */neg-*.cfg | grep -c .)
 [ $(($(jq '[.[].configs | split(" ")[]] | length' <<<"$jobs") + skipped)) -eq "$n" ] ||
