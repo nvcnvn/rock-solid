@@ -312,15 +312,21 @@ def ancestor(a, b):
     return run("git", "merge-base", "--is-ancestor", a, b)[0] == 0
 
 
+def passed_by(sha):
+    """passed_by says whether main moved past a gate at sha: it holds a commit the gate has not, of more than blogs/, so land.sh refuses it."""
+    lacks = [l[2:] for l in must("cherry", sha, "origin/main").splitlines() if l[0] == "+"]
+    return any(not f.startswith("blogs/") for c in lacks for f in must("diff-tree", "--no-commit-id", "--name-only", "-r", c).splitlines())
+
+
 def in_flight(lanes, runs):
     """in_flight returns the gates that may still land, {name: commit}: the table's, and any gate/ branch with a gate run under way, less
-    those on a gate that failed."""
+    those on a gate that failed and those main moved past."""
     last = {r["head_branch"][5:]: r for r in sorted(runs, key=lambda r: r["id"])
             if r["path"].endswith("/gate.yml") and (r.get("head_branch") or "").startswith("gate/")}
     names = {l["gate"] for l in lanes.values() if l["stage"] == "gate" and l.get("gate")}
     retired = {l["gate"] for l in lanes.values() if l["stage"] == "stopped" and l.get("gate")} - names
     states = {n: gate(n, runs) for n in names | {n for n, r in last.items() if r["status"] != "completed"} - retired}
-    good = {n: sha for n, (sha, state) in states.items() if sha and state != "landed" and not state.startswith("FAILED")}
+    good = {n: sha for n, (sha, state) in states.items() if sha and state != "landed" and not state.startswith("FAILED") and not passed_by(sha)}
     failed = {sha for sha, state in states.values() if state.startswith("FAILED")} | \
              {r["head_sha"] for r in last.values() if r["status"] == "completed" and r["conclusion"] != "success"}
     failed = [f for f in failed - set(good.values()) if not on_main(f)]
@@ -340,7 +346,8 @@ def beneath(lanes, name, tip, base):
     mine = lanes[name]["branch"]
     for n, l in lanes.items():
         part = git("merge-base", tip, f"refs/heads/{l['branch']}") if l["stage"] not in ENDED and l["branch"] != mine and not l.get("members") else ""
-        if part and "+" in {c[0] for c in must("cherry", base, part).splitlines()} and (made_on(l["branch"], part) or not made_on(mine, part)):
+        # Main's own commits are no lane's, and base may lack some: a gate lands over new ones of blogs/.
+        if part and set(must("rev-list", part, "^origin/main").split()) & {c[2:] for c in must("cherry", base, part).splitlines() if c[0] == "+"} and (made_on(l["branch"], part) or not made_on(mine, part)):
             yield n
 
 
@@ -436,10 +443,12 @@ def ship(name, reviewed, on, pushed=None):
     if sha == tip and state != "landed" and not state.startswith("FAILED"):
         if landers(l["gate"], processes()):
             stop(f"gate/{l['gate']} of this lane may still land, and has its lander")
-        check(tip, l["base"])
-        print(f"lane: gate/{l['gate']} holds {tip[:9]} already, and nothing waits to land it")
-        change(name, {"stage": "gate", "next": "lands by itself"})
-        return lander(name)
+        if not passed_by(sha):
+            check(tip, l["base"])
+            print(f"lane: gate/{l['gate']} holds {tip[:9]} already, and nothing waits to land it")
+            change(name, {"stage": "gate", "next": "lands by itself"})
+            return lander(name)
+        print(f"lane: main moved past gate/{l['gate']}, which cannot land any more")
     under, base = base_of(name, l, on)
     check(tip, base)
     below = [n for n in beneath(read()["lanes"], name, tip, base) if n not in members]
@@ -1033,7 +1042,7 @@ def watch(dry):
     with table() if not dry else contextlib.nullcontext(read()) as t:
         w = t.setdefault("watch", {"open": {}, "unread": {}})
         w["unread"] = {c: [w["unread"].get(c, [now])[0], why] for c, why in unread.items()}
-        found |= {f"unread\t{c}": f"could not look since {ago(at)} ago: {why}" for c, (at, why) in w["unread"].items() if now - at > HOUR}
+        found |= {f"unread\t{c}": f"could not look since {ago(at)} ago: {why}" for c, (at, why) in w["unread"].items() if now - at > HOUR / 4}
         lines = []
         for key, text in found.items():
             f = w["open"].setdefault(key, {"since": now, "told": 0})

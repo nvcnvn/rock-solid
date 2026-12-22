@@ -281,6 +281,20 @@ rm "$T/state/lanes.json"; r merge -q --ff-only first; r push -q origin main; bra
 runs 61 "$(tip first)" completed failure gate/first 63 "$(tip fourth)" in_progress '' gate/fourth
 branch fifth; change fifth fifth.go one; lane set fifth stage=review
 lane ship fifth --reviewed "$(tip fifth)"; has "a failed gate whose commit landed by another" 'on gate/fourth:$'
+# A gate that main moved past by more than blogs/ can't land, though its run goes on: nothing goes on it, and its own lane ships again, rebased.
+rm "$T/state/lanes.json"; runs 1 0 completed success main
+branch past; change past past.go one; lane set past stage=review; lane ship past --reviewed "$(tip past)" --on main || bad "past did not ship"
+branch other; change other other.go one; r merge -q other; r push -q origin main; runs 64 "$(tip past)" in_progress '' gate/past
+branch newer; change newer newer.go one; lane set newer stage=review
+branch beside; change beside beside.go one; lane set beside stage=building
+lane ship newer --reviewed "$(tip newer)"; has "a gate main moved past as the base, or main's commits as another lane's" 'gate/newer at .* on main:$'
+r push -q origin :gate/newer; r update-ref -d refs/remotes/origin/gate/newer; lane set newer stage=stopped gate=
+lane ship past --reviewed "$(tip past)"; has "its lane ships again" '^lane: main moved past gate/past, which cannot land any more$'; has "rebased" 'gate/past-2 at .* on main:$'
+# main ahead of a gate by a blog commit alone: that commit is no other lane's.
+rm "$T/state/lanes.json"; branch blogged; change blogged blogged.go one; r push -q origin blogged:gate/blogged; runs 65 "$(tip blogged)" in_progress '' gate/blogged
+echo post >"$T/repo/blogs/4.md"; r add -A; r commit -qm post4; r push -q origin main
+branch newest; change newest newest.go one; lane set newest stage=review; branch beside2; change beside2 beside2.go one; lane set beside2 stage=building
+lane ship newest --reviewed "$(tip newest)"; has "a blog commit on main" 'on gate/blogged:$'
 # Two ships at once, a branch that moves while lint runs, a cancelled gate.
 rm "$T/state/lanes.json"; runs 1 0 completed success main
 branch busy1; change busy1 busy1.go one; lane set busy1 stage=review
@@ -412,13 +426,13 @@ runs 12 "$(tip fin)" completed failure gate/fin
 case_ "a failed gate" 'gates\|fin\|gate/fin FAILED gate: fix it and ship again' 'r checkout -q main; r merge -q --no-edit fin 2>/dev/null; r push -q origin main'
 lane; has "a landed lane" '^fin +landed +0m '; hasnt "its next step is done" 'fin .*by itself'
 eval "$quiet"
-# GitHub: few requests left; no pass of the poller for 3 minutes. A case that cannot look, here at the box, is told after an hour, and clears nothing.
+# GitHub: few requests left; no pass of the poller for 3 minutes. A case that cannot look, here at the box, is told after 15 minutes, and clears nothing.
 echo 12 >"$T/left"; case_ "few requests left" 'requests\|GitHub\|12 requests left' 'rm "$T/left"'
 touch "$T/refused"; case_ "no pass of the poller" 'requests\|poller\|runs/github.json is missing: ' 'rm "$T/refused"'
 touch "$T/boxdown"; watch; [ -z "$out" ] || bad "one failed look is told at once"
 lane; has "a case that cannot look" '^NOT READ 0m ledger: '
-sed -i.bak -E '/"unread": \{/,/\}/ s/^( *)[0-9]{10}[0-9.]*,/\1 1000,/' "$T/state/lanes.json"
-watch; has "it could not look for over an hour" '^unread\|ledger\|could not look since'
+sed -i.bak -E '/"unread": \{/,/\}/ s/^( *)[0-9]{10}[0-9.]*,/\1 '$(($(date +%s) - 1000))',/' "$T/state/lanes.json"
+watch; has "it could not look for over 15 minutes" '^unread\|ledger\|could not look since'
 rm "$T/boxdown"; watch; has "it looks again" '^unread\|ledger\|cleared'
 echo rs-ci-res >"$T/unloaded"; case_ "a job that is not loaded" 'jobs\|rs-ci-res\|OFF .*install.py agents rs-ci-res' 'rm "$T/unloaded"'
 touch -t 202001010000 "$HOME/.cache/rock-solid/rs-ci.tick"; case_ "a job with no pass" 'jobs\|rs-ci\|STUCK, no pass for' passes
