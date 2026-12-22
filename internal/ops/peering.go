@@ -39,6 +39,33 @@ func (st *Status) peeringLine(p *PGStatus) string {
 	if p.PeerPersist {
 		step = "to persist its missing list"
 	}
+	next := ""
+	if p.PeerGivenUp && !p.PeerPersist {
+		next = "; " + p.givenUpNext()
+	}
+	return fmt.Sprintf("peering  waits on %s %s (asked %d times)%s\n", st.waitedText(p), step, p.PeerAsked, next)
+}
+
+// waits reports whether p's primary was read and is not active yet, whatever the leader calls p.
+func (p *PGStatus) waits() bool { return p.From == "primary" && !p.Known }
+
+// givenUpNext is why PG p, given up, still waits, and what an operator does about it.
+func (p *PGStatus) givenUpNext() string {
+	return fmt.Sprintf("it was given up, and each disk left may hold the only copy of a write: bring back each of these, or if one is lost for good run rock-solid disk lost with its number, then rock-solid pg give-up %d %d again", p.Pool, p.PG)
+}
+
+// givenUpWait names the disks the first PG among pgs that was given up still waits to hear from, "" when none does.
+func (st *Status) givenUpWait(pgs []string) string {
+	for i := range st.PGs {
+		if p := &st.PGs[i]; p.waits() && p.PeerGivenUp && !p.PeerPersist && len(p.PeerWaits) > 0 && slices.Contains(pgs, fmt.Sprintf("%d.%d", p.Pool, p.PG)) {
+			return fmt.Sprintf("; PG %d.%d waits on %s: %s", p.Pool, p.PG, st.waitedText(p), p.givenUpNext())
+		}
+	}
+	return ""
+}
+
+// waitedText names the disks PG p's peering primary waits on.
+func (st *Status) waitedText(p *PGStatus) string {
 	var on []string
 	for _, w := range st.peeringWaited(p) {
 		node, full := "node unknown", ""
@@ -50,7 +77,7 @@ func (st *Status) peeringLine(p *PGStatus) string {
 		}
 		on = append(on, fmt.Sprintf("%s (disk %d%s)", node, w.Disk, full))
 	}
-	return fmt.Sprintf("peering  waits on %s %s (asked %d times)\n", strings.Join(on, ", "), step, p.PeerAsked)
+	return strings.Join(on, ", ")
 }
 
 // WaitedDisk is a disk a PG's peering waits on: its node, 0 when no disk read names it, and

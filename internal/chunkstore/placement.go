@@ -39,12 +39,13 @@ type PastInterval struct {
 	Members  []Member
 }
 
-// GiveUp is an operator's give-up recorded in a PG's entry: the interval given up, up to which peering skips the PG's intervals, and the chunks it may lose, every chunk of the PG with All or else Chunks in ascending order. With Drop, for an interval that activated, every node drops those chunks on adopting the first table that holds the record.
+// GiveUp is an operator's give-up recorded in a PG's entry: the interval given up, up to which peering skips the PG's intervals, and the chunks it may lose, every chunk of the PG with All or else Chunks in ascending order. With Drop, for an interval that activated, every node drops those chunks on adopting the first table that holds the record. Hear, for a stopped PG, is the disks the table named then that were not gone, in ascending order: each may hold the only copy of a write, so the next peering waits to hear from every one (mustHear).
 type GiveUp struct {
 	Interval uint32
 	All      bool
 	Drop     bool
 	Chunks   []core.ChunkID
+	Hear     []uint32
 }
 
 // PGEntry is a PG's entry in the placement table: its members with the primary first, its interval, its last activated interval, the intervals since, whether an operator pinned it, whether its primary reported the interval recovered, its give-ups in ascending order, and the disks it left since it last recovered, in ascending order: one may hold the only whole copy of a chunk, which recovery then reads from it.
@@ -63,6 +64,21 @@ type PGEntry struct {
 func (e *PGEntry) Names(disk uint32) bool {
 	in := func(ms []Member) bool { return slices.ContainsFunc(ms, func(m Member) bool { return m.Disk == disk }) }
 	return in(e.Members) || slices.Contains(e.Left, disk) || slices.ContainsFunc(e.Past, func(p PastInterval) bool { return in(p.Members) })
+}
+
+// left is the disks e names that are not gone, in ascending order.
+func (e *PGEntry) left(gone func(uint32) bool) []uint32 {
+	ds := slices.Clone(e.Left)
+	for _, m := range e.Members {
+		ds = append(ds, m.Disk)
+	}
+	for _, p := range e.Past {
+		for _, m := range p.Members {
+			ds = append(ds, m.Disk)
+		}
+	}
+	slices.Sort(ds)
+	return slices.DeleteFunc(slices.Compact(ds), gone)
 }
 
 // leftSince is the disks an interval of members leaves behind, given left, those its PG left before, and was, the members of the interval it ends.
@@ -87,6 +103,29 @@ func (e *PGEntry) givenUp() uint32 {
 		return 0
 	}
 	return e.GiveUps[len(e.GiveUps)-1].Interval
+}
+
+// decisionGivenUp reports whether an operator gave up e's last activated interval with the stopped ones after it, so that no disk peering reaches need say what that interval decided.
+func (e *PGEntry) decisionGivenUp() bool {
+	return len(e.GiveUps) > 0 && !e.GiveUps[len(e.GiveUps)-1].Drop && e.Activated <= e.givenUp()
+}
+
+// mustHear is the disks peering of e's interval waits to hear from whatever their marks, those the give-up of the last activated interval left to hear (GiveUp.Hear); none when no such give-up is e's newest, or an older build recorded it.
+func (e *PGEntry) mustHear() []uint32 {
+	if !e.decisionGivenUp() {
+		return nil
+	}
+	return e.GiveUps[len(e.GiveUps)-1].Hear
+}
+
+// peersFrom is the oldest past interval peering of e's interval reaches: the last activated one, or the one after a newer give-up of a stopped PG. A give-up that drops chunks an activated interval left unfound says nothing of the PG's others, so peering still reaches that interval.
+func (e *PGEntry) peersFrom() uint32 {
+	switch g := e.givenUp(); {
+	case e.decisionGivenUp():
+		return g + 1
+	default:
+		return max(e.Activated, g)
+	}
 }
 
 // PoolTable is a pool's part of the placement table: the settings its intervals depend on, the

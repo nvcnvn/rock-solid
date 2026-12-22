@@ -122,7 +122,7 @@ func (r *Replica) askPeers(i int, again bool, out *ReplicaOutput) {
 	}
 }
 
-// peerDisksOf appends the disks peering of e's interval asks: the up members of the interval and of its past intervals since the last activated one.
+// peerDisksOf appends the disks peering of e's interval asks: the up members of the interval and of its past intervals since the last activated one, and those a give-up left to hear, whatever their marks.
 func (r *Replica) peerDisksOf(e *PGEntry, dst []uint32) []uint32 {
 	add := func(ms []Member) {
 		for _, m := range ms {
@@ -137,13 +137,37 @@ func (r *Replica) peerDisksOf(e *PGEntry, dst []uint32) []uint32 {
 			add(p.Members)
 		}
 	}
+	for _, d := range r.mustHear(e) {
+		if !slices.Contains(dst, d) {
+			dst = append(dst, d)
+		}
+	}
 	return dst
 }
 
-// peers reports whether peering of e's interval reaches past interval k: one since the last activated and after the newest give-up.
+func (r *Replica) mustHear(e *PGEntry) []uint32 {
+	if r.plant.giveUpSkipsSilent {
+		return nil
+	}
+	return e.mustHear()
+}
+
+// heardLeft reports whether replies hold an answer, lost or not, of every disk a give-up left to hear, or a vouching one that persisted a decision made after the give-up, which heard them itself. The later decision of one answering lost does not count, as the keep rule takes no list from it.
+func (r *Replica) heardLeft(e *PGEntry, replies []peerReply) bool {
+	hear := r.mustHear(e)
+	return !slices.ContainsFunc(hear, func(d uint32) bool {
+		return !slices.ContainsFunc(replies, func(p peerReply) bool { return p.disk == d })
+	}) || slices.ContainsFunc(replies, func(p peerReply) bool { return vouches(&p, r.plant) && p.decided > e.givenUp() })
+}
+
+// peers reports whether peering of e's interval reaches past interval k (peersFrom).
 func (r *Replica) peers(e *PGEntry, k uint32) bool {
-	return k >= e.Activated && k < e.Interval && (!r.plant.stopPreviousOnly || k+1 == e.Interval) && (!r.plant.lastActivatedOnly || k == e.Activated) &&
-		(k > e.givenUp() && !r.plant.skipPastGiveUp || e.givenUp() == 0)
+	from := e.peersFrom()
+	if r.plant.skipPastFound {
+		from = max(from, e.givenUp()+1)
+	}
+	return k >= from && k < e.Interval && (!r.plant.stopPreviousOnly || k+1 == e.Interval) && (!r.plant.lastActivatedOnly || k == e.Activated) &&
+		(!r.plant.skipPastGiveUp || e.givenUp() == 0)
 }
 
 func (r *Replica) queueAsk(a peerAsk) {
@@ -275,7 +299,7 @@ func (r *Replica) peerReplied(ctx *core.Context, peer core.NodeID, p *Peering, o
 	}
 }
 
-// peerReply records disk's answer to the lead's peering and decides once every up member of the interval answered and a member up in each past interval that could have taken writes did, not answering lost: those since the last activated one with min_live live members and one up.
+// peerReply records disk's answer to the lead's peering and decides once every up member of the interval answered and a member up in each past interval that could have taken writes did, not answering lost: those since the last activated one with min_live live members and one up. After a give-up of a stopped PG it waits for the disks left too (heardLeft).
 func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interval uint32, id core.RequestID, decided uint32, run uint64, lost bool, chunks []ChunkPeer, images []ChunkVersion, out *ReplicaOutput) {
 	i := r.lead(pg)
 	if i < 0 {
@@ -306,7 +330,7 @@ func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interv
 		}
 		return all
 	}
-	if !answered(e.Members, true) {
+	if !answered(e.Members, true) || !r.heardLeft(e, pr.replies) {
 		return
 	}
 	for _, past := range e.Past {
@@ -674,6 +698,12 @@ func (r *Replica) PeeringWaits(pg core.PGID, interval uint32, dst []uint32) (wai
 		}
 	}
 	return dst, pr.asked, true
+}
+
+// HearsDisksLeft reports whether pg's peering waits for every disk an operator's give-up left to hear.
+func (r *Replica) HearsDisksLeft(pg core.PGID) bool {
+	_, e := r.table.entry(pg)
+	return len(r.mustHear(e)) > 0
 }
 
 // sameMembersAt reports, under the sameMembers plant, whether e's past interval k had the disks of its current members, in order.

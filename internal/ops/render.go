@@ -357,7 +357,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 			b.WriteString(fmt.Sprintf("%-22s %-12s %-13s %s\n", fmt.Sprintf("disk %d (%s)", m.Disk, NodeName(m.Node)), m.Mark+", "+role, data, st.sourceText(&p, m)+m.readsText()))
 		}
-		if p.From == "primary" && !p.Known {
+		if p.waits() {
 			b.WriteString(st.peeringLine(&p))
 		}
 		b.WriteString(unfoundLines(&p))

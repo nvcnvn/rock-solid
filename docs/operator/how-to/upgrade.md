@@ -41,7 +41,9 @@ not of older ones.
 4. **Check:** `rock-solid status` reads HEALTHY and its `releases` line lists one build.
 5. If the new build's release, the number on that `releases` line, is above the cluster's format level,
    run `rock-solid upgrade --finalize -ctl $CTL`. New record kinds are written only from then on, and an
-   older build refuses to start, so there is no going back after it.
+   older build refuses to start, so there is no going back after it. Run no `pg give-up` before that, unless you
+   need the data back at once: its record names the disks to wait for, which a build before this one cannot read. Daemons
+   still on the old build then follow no later change of the cluster, and you cannot go back to it.
 
 ## Outside Kubernetes
 

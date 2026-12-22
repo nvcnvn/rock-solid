@@ -20,7 +20,7 @@
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "2733720587530486956",
+    "log": "189699738095067",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 4,
@@ -35,7 +35,7 @@
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "11697860625778796333",
+    "log": "239891228279511",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -50,7 +50,7 @@
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "4312775216440299822",
+    "log": "109284335410594",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -60,12 +60,12 @@
     "class": "ssd",
     "device": "1536",
     "disk": 4,
-    "down_age_us": 89424,
+    "down_age_us": 90468,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "3050500353977767079",
+    "log": "35256572386452",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 6,
@@ -192,7 +192,7 @@
          "mark": "down"
         },
         {
-         "disk": 2,
+         "disk": 1,
          "leaving": false,
          "mark": "up"
         }
@@ -236,7 +236,7 @@
          "mark": "down"
         },
         {
-         "disk": 1,
+         "disk": 2,
          "leaving": false,
          "mark": "up"
         }
@@ -280,7 +280,7 @@
          "mark": "down"
         },
         {
-         "disk": 2,
+         "disk": 1,
          "leaving": false,
          "mark": "up"
         }
@@ -324,7 +324,7 @@
          "mark": "down"
         },
         {
-         "disk": 1,
+         "disk": 2,
          "leaving": false,
          "mark": "up"
         }
@@ -355,7 +355,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 399417,
+    "heard_age_us": 798062,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -370,7 +370,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 840781,
+    "heard_age_us": 505755,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -385,7 +385,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 840781,
+    "heard_age_us": 505755,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -393,7 +393,7 @@
    {
     "cause": "silent",
     "disk": 4,
-    "down_age_us": 11300086,
+    "down_age_us": 11450468,
     "flaps": 1,
     "flicker": {
      "count": 0,
@@ -401,7 +401,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 16300086,
+    "heard_age_us": 16450468,
     "mark": "down",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -410,12 +410,12 @@
   "evictions": null,
   "nodes": [
    {
-    "heard_age_us": 399524,
+    "heard_age_us": 798169,
     "node": 4,
     "release": 1
    },
    {
-    "heard_age_us": 840892,
+    "heard_age_us": 505735,
     "node": 5,
     "release": 1
    }
@@ -574,29 +574,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3703927,
+   "given_left_us": 3383989,
    "given_support": 1,
-   "held_left_us": 2883895,
+   "held_left_us": 1927161,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 18744,
+   "margin_ppm": 20593,
    "peer_loop": 0,
    "peer_node": 1,
-   "rate_bound_ppm": 1013744,
+   "rate_bound_ppm": 1015593,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3194730,
+   "given_left_us": 3196990,
    "given_support": 1,
-   "held_left_us": 2801315,
+   "held_left_us": 1849897,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 39389,
+   "margin_ppm": 39909,
    "peer_loop": 0,
    "peer_node": 3,
-   "rate_bound_ppm": 1034389,
+   "rate_bound_ppm": 1034909,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
@@ -608,11 +608,11 @@
    "last_no_buffer_run_bytes": 0,
    "loop": 0,
    "no_buffer_closes": 0,
-   "pool_bytes": 83951616,
+   "pool_bytes": 94437376,
    "pool_largest_free_bytes": 33427456,
    "pool_live_buffers": 2,
    "pool_refused": 0,
-   "pool_reserve_bytes": 50397184,
+   "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
    "pool_used_bytes": 126976,
    "pool_wait_bytes": 0,
@@ -624,7 +624,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 41413651,
+  "boottime_us": 40362989,
   "flags": null,
   "hosts": [
    {
@@ -639,7 +639,7 @@
    }
   ],
   "id": 2,
-  "monotonic_raw_us": 38676753,
+  "monotonic_raw_us": 37706911,
   "release": 1,
   "roles": [
    "control-plane"
@@ -677,7 +677,7 @@
    "leader": 2,
    "leader_changes": [
     {
-     "age_us": 31108286,
+     "age_us": 30057624,
      "leader": 2,
      "term": 1
     }
