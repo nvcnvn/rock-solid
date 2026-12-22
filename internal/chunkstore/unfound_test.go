@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -206,18 +207,140 @@ func TestAVersionInDoubtAFormerDiskProvesUnacknowledgedIsDropped(t *testing.T) {
 // restart then drops Y and leaves it holding X whole, still listed; the primary restarts past the lost record of X. Disk 2 is X's
 // one copy and serves it (#354, seeds 34300608 and 34400634 of the rot run).
 func TestAMemberListedForAWriteItDroppedServesTheKeptVersion(t *testing.T) {
-	t.Skip("#354: replay leaves a member listed for a write it dropped")
-	c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
-	c.orderY(2)
-	x := c.top(1, c.ch)
-	c.restart(1)
-	c.loseTop(1, x)
-	c.s.Node(0).Disk(0).StickyBad(x.LBA, x.LBA, sim.DamageRead)
-	c.interval(2, 0, Member{Disk: 1}, Member{Disk: 2})
-	c.restart(2)
-	c.restart(1)
-	c.interval(3, 0, Member{Disk: 1}, Member{Disk: 2})
-	c.readsAcked()
+	run := func(plant bool) unfoundRig {
+		c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
+		c.storePlants.aheadStaysListed = plant
+		c.orderY(2)
+		x := c.top(1, c.ch)
+		c.restart(1)
+		c.loseTop(1, x)
+		c.s.Node(0).Disk(0).StickyBad(x.LBA, x.LBA, sim.DamageRead)
+		c.interval(2, 0, Member{Disk: 1}, Member{Disk: 2})
+		c.restart(2)
+		c.restart(1)
+		c.interval(3, 0, Member{Disk: 1}, Member{Disk: 2})
+		return c
+	}
+	run(false).readsAcked()
+	if run(true).acknowledged() {
+		t.Fatal("with aheadStaysListed the chunk still reads")
+	}
+}
+
+// As above, but disk 2 restarts between its answer to peering and the list the decision gives it, so it holds X and Y only
+// gated when it persists the list, and drops Y at once. The listing still says that the copy was only ahead, also once one
+// more interval lists disk 2 again, now holding exactly X: its next restart ends it. No recovery reaches disk 2.
+func TestAMemberListedForAGatedWriteServesTheKeptVersion(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
+		c.orderY(2)
+		x := c.top(1, c.ch)
+		c.restart(1)
+		c.loseTop(1, x)
+		c.s.Node(0).Disk(0).StickyBad(x.LBA, x.LBA, sim.DamageRead)
+		held, late := false, true
+		c.drop = func(n int, a *core.Action) bool {
+			if n != 0 || a.Kind != core.ActNetSend || a.Msg.Len < headSize {
+				return false
+			}
+			k := Kind(a.Msg.Body[1])
+			held = held || k == KindPersist
+			return k == KindPersist && late || k == KindRecover
+		}
+		c.publish(c.next(func(t *Table) { setInterval(t, pg0, 2) }), false)
+		for i := 0; !held; i++ {
+			if i > 1_000_000 || !c.step() {
+				t.Fatal("the primary sent disk 2 no list")
+			}
+		}
+		c.restart(2)
+		late = false
+		for i := 0; i < 1_000_000 && !c.active() && c.step(); i++ {
+		}
+		c.runFor(3 * RetryAfter)
+		if c.listed(1, c.ch).ListedIn != 2 {
+			t.Fatalf("disk 2 is not listed for X in interval 2, so the test shows nothing: %+v", c.listed(1, c.ch))
+		}
+		k := uint32(3)
+		if again {
+			c.interval(k, 0, Member{Disk: 1}, Member{Disk: 2})
+			k++
+		}
+		c.restart(2)
+		c.restart(1)
+		c.interval(k, 0, Member{Disk: 1}, Member{Disk: 2})
+		c.drop = nil
+		if !c.acknowledged() {
+			t.Errorf("with one more interval %v, the chunk stays unfound though disk 2 holds X whole", again)
+		}
+	}
+}
+
+// The same, but disk 2 logs enough of another chunk for a checkpoint between the decision that lists it and its restart, so
+// its replay starts past that decision.
+func TestAnAheadListingPastACheckpointEndsAtARestart(t *testing.T) {
+	for _, writes := range []int{0, 40} {
+		tbl := rtable(1, 2)
+		tbl.Pools[0].Replicas = 2
+		tbl.Pools[0].PGs[0].Members = []Member{{Disk: 1}, {Disk: 2}}
+		c := unfoundRig{newRClusterWith(t, tbl, sim.New(1, sim.DefaultSettings()), func(cfg *Config) { cfg.Log.MaxReplayBytes = 64 * core.BlockSize }), chunkIn(pg0, 1, 0)}
+		c.acked(c.ch, 7)
+		c.orderY(2)
+		x := c.top(1, c.ch)
+		c.restart(1)
+		c.s.Node(0).Disk(0).StickyBad(x.LBA, x.LBA, sim.DamageRead)
+		held, late := false, true
+		c.drop = func(n int, a *core.Action) bool {
+			if n != 0 || a.Kind != core.ActNetSend || a.Msg.Len < headSize {
+				return false
+			}
+			k := Kind(a.Msg.Body[1])
+			held = held || k == KindPersist
+			return k == KindPersist && late || k == KindRecover
+		}
+		c.publish(c.next(func(t *Table) { setInterval(t, pg0, 2) }), false)
+		for i := 0; !held; i++ {
+			if i > 1_000_000 || !c.step() {
+				t.Fatal("the primary sent disk 2 no list")
+			}
+		}
+		c.restart(2)
+		late = false
+		for i := 0; i < 1_000_000 && !c.active() && c.step(); i++ {
+		}
+		c.runFor(3 * RetryAfter)
+		other := chunkIn(pg0, 1, 1)
+		for i := range writes {
+			id := c.write(pg0, other, uint32(i%32)*core.BlockSize*8, bytes.Repeat([]byte{byte(i)}, 8*core.BlockSize))
+			c.until(id)
+			if rp := c.reply(id); rp.Status != StatusOK {
+				t.Fatalf("write %d answered %+v", i, rp)
+			}
+		}
+		c.runFor(RetryAfter)
+		x = c.top(1, c.ch)
+		c.loseTop(1, x)
+		c.s.Node(0).Disk(0).StickyBad(x.LBA, x.LBA, sim.DamageRead)
+		c.restart(2)
+		c.restart(1)
+		c.interval(3, 0, Member{Disk: 1}, Member{Disk: 2})
+		c.drop = nil
+		if !c.acknowledged() {
+			t.Errorf("after %d writes of another chunk, X stays unfound though disk 2 holds it whole", writes)
+		}
+	}
+}
+
+// A give-up ends a listing, and with it what the listing said of the copy.
+func TestAGiveUpEndsAnAheadListing(t *testing.T) {
+	x := newIndex(t)
+	c := chunkIn(pg0, 1, 0)
+	v := MakeVersion(1, 1)
+	x.putChunk(testPool, c, Chunk{Version: v, Whole: v, Listed: v, ListedIn: 2, Ahead: true})
+	x.revert(&disklog.Entry{Kind: disklog.EntryDropped, Pool: testPool, Chunk: c, Version: v, Interval: 2})
+	if ch, _ := x.Chunk(testPool, c); ch.ListedIn != 0 || ch.Ahead {
+		t.Errorf("after the give-up: %+v", ch)
+	}
 }
 
 // Y is acknowledged on both members. It rots on disk 2, which restarts holding it in doubt over X, and disk 1 restarts past the
@@ -239,5 +362,35 @@ func TestAVersionInDoubtBesideALostMemberIsUnfoundUntilAGiveUp(t *testing.T) {
 	c.giveUp(3)
 	if st, b := readBlock(c.rcluster, c.ch); st != StatusOK || b[0] != 8 {
 		t.Fatalf("after the give-up Y reads as status %v, byte %#x", st, b[:min(1, len(b))])
+	}
+}
+
+// X writes block 0 and Y block 1, both acknowledged. Disk 2 restarts past the lost record of X, so it is listed for Y, which it
+// holds as its newest version, over a gap. No recovery reaches it. Its next restart may not end that listing: with disk 1's
+// copy rotted, block 0 of disk 2 is older than X.
+func TestAMemberListedForALostRecordStaysListedAfterARestart(t *testing.T) {
+	c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
+	lost := c.top(2, c.ch)
+	id := c.write(pg0, c.ch, core.BlockSize, bytes.Repeat([]byte{8}, core.BlockSize))
+	c.until(id)
+	if rp := c.reply(id); rp.Status != StatusOK {
+		t.Fatalf("Y answered %+v", rp)
+	}
+	c.settle()
+	c.loseTop(2, lost)
+	c.restart(2)
+	c.drop = func(n int, a *core.Action) bool {
+		return n == 0 && a.Kind == core.ActNetSend && a.Msg.Len >= headSize && Kind(a.Msg.Body[1]) == KindRecover
+	}
+	c.interval(2, 0, Member{Disk: 1}, Member{Disk: 2})
+	was := c.listed(1, c.ch)
+	if was.ListedIn == 0 {
+		t.Fatalf("disk 2 is not listed after the lost record, so the test shows nothing: %+v", was)
+	}
+	c.restart(2)
+	if now := c.listed(1, c.ch); now.ListedIn == 0 {
+		t.Errorf("disk 2 held %+v over a gap; after a restart it lists nothing: %+v", was, now)
+	} else {
+		t.Logf("listed: %+v, after the restart %+v", was, now)
 	}
 }
