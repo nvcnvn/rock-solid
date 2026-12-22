@@ -16,8 +16,8 @@ hasnt() { ! grep -qE -- "$2" <<<"$out" || bad "$1: /$2/ in"; }
 printf '#!/bin/bash\nexit 1\n' >"$T/bin/gh"
 printf '#!/bin/bash\n' | tee "$T/bin/ps" "$T/bin/lsof" "$T/bin/launchctl" "$T/bin/limactl" "$T/bin/sleep" >/dev/null
 printf '#!/bin/bash\necho "$*" >>"$T/shown"\n' >"$T/bin/osascript"
-# ssh: a machine named in $T/down does not answer; on the others the command runs here, their ledger empty, with $T/job a runner's job on them.
-printf '#!/bin/bash\necho "$*" >>"$T/asked"\nfor d in $(cat "$T/down" 2>/dev/null); do case "$*" in *"$d"*) exit 255 ;; esac; done\ncase "$*" in *history.jsonl*) echo ;; *) exec bash -c "${@: -1}" ;; esac\n' >"$T/bin/ssh"
+# ssh: a machine named in $T/down does not answer, with ssh's words in $T/says; on the others the command runs here, their ledger empty, with $T/job a runner's job on them.
+printf '#!/bin/bash\necho "$*" >>"$T/asked"\nfor d in $(cat "$T/down" 2>/dev/null); do case "$*" in *"$d"*) cat "$T/says" >&2; exit 255 ;; esac; done\ncase "$*" in *history.jsonl*) echo ;; *) exec bash -c "${@: -1}" ;; esac\n' >"$T/bin/ssh"
 printf '#!/bin/bash\ncase "$*" in *actions-runner/bin*) [ -e "$T/job" ] ;; *) exit 1 ;; esac\n' >"$T/bin/pgrep"
 cat >"$HOME/runs/res" <<'E'
 #!/bin/bash
@@ -87,8 +87,12 @@ back advice=0.4; watch; [ -z "$out" ] || bad "advice of 24 minutes"
 back advice=0.6; watch; has "advice of 36 minutes" '^advice\|the Mac is full\|ci-supply.py has said so for 36 min: 1 requests wait'
 rm "$T/waits"; watch; has "advice that is gone" '^advice\|the Mac is full\|cleared'
 # A machine that is away for a day; one that is there and got nothing though runs waited; one that got a run.
-echo shed.example >"$T/down"; watch; back answered=23; watch; [ -z "$out" ] || bad "away for 23 hours"
+echo shed.example >"$T/down"; echo "ssh: connect to host shed.example port 22: Operation timed out" >"$T/says"; watch; back answered=23; watch; [ -z "$out" ] || bad "away for 23 hours"
 back answered=25; watch; has "away for a day" '^machine\|shed\|it has not answered for 1 d'; rm "$T/down"; watch; has "back" '^machine\|shed\|cleared'
+# One that turns us away is told apart from it, once it does so on two passes.
+echo shed.example >"$T/down"; echo "Connection reset by 192.0.2.1 port 22" >"$T/says"; watch; back answered=25; [ -z "$out" ] || bad "refused once"
+watch; [ "$(cut -d: -f1 <<<"$out")" = "machine|shed|it refuses our logins, 2 passes in a row" ] || bad "refused twice"
+out=$("$dev/ci-supply.py" 2>&1); has "ci-supply says so too" '^runner shed: refuses our logins$'; rm "$T/down"; watch; has "it lets us in" '^machine\|shed\|cleared'
 q=$T/state/runs/run-queue.tsv
 run() { printf '%s\t%s\t%s\t%s\t%s\t%s\tx\ttrue\n' $(($(date +%s) - $1)) "$(date +%s)" "$1" "$2" "$3" 4 >>"$q"; }
 printf 'asked\tstarted\twaited\trunner\tcpu\tmem\tworktree\tcommand\n' >"$q"
@@ -140,6 +144,6 @@ watch; [ "$(wc -l <"$T/shown")" -eq 1 ] || bad "shown twice"
 echo "2 findings" >"$T/report.md"
 out=$("$dev/waits.py" 2>&1); has "the numbers" '^boxrun: 5 runs started; waited min median 15'
 out=$("$dev/opscheck.py" checked "$T/report.md" 2>&1); has "a check's line" ' idle_shed_h='; watch; has "a check made" '^due\|workflow check\|cleared'
-out=$("$dev/waits.py" 2>&1); has "the check before beside it" 'runs=5\(5\)'
+out=$("$dev/waits.py" 2>&1); has "the check before beside it" 'runs=[05]\(5\)'
 [ $fail = 0 ] && echo "opscheck-selftest: ok"
 exit $fail

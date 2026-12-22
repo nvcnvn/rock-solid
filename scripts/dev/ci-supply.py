@@ -215,9 +215,9 @@ for name, m in MACHINES.items():
     if not m.ssh:
         say(f"runner {name}: no line in dev-hosts (scripts/dev/README.md)")
         continue
-    cpu, gb, text = free(m) or (0, 0, "")
-    say(f"runner {name}: {text or 'unreachable or no ledger'}")
-    if text and any(w[0] <= cpu and w[1] <= gb for w in stuck):
+    cpu, gb, text = free(m)
+    say(f"runner {name}: {text}")
+    if any(w[0] <= cpu and w[1] <= gb for w in stuck):
         room.append(f"{name} ({cpu} cpu {gb} GB)")
 if room:
     advise("the Mac is full", f"{len(stuck)} requests wait 5+ min for the Mac ({'; '.join(w[3][:50] for w in stuck[:4])}) while there is room on {', '.join(room)}: "

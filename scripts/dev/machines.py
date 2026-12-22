@@ -24,15 +24,19 @@ def runners(env):
     return dict(sum((Counter(m.runners) for m in machines(env).values()), Counter()))
 
 
+AWAY, REFUSES, NO_LEDGER = "does not answer", "refuses our logins", "has no ledger (~/runs/res)"
+
+
 def free(m):
     """free returns the cpu and GB a machine has for one more boxrun now, by the reckoning boxrun.sh places runs with (dev_room), and that as
-    text; its whole size and no text when it has no ledger, None when it does not answer."""
+    text; 0, 0 and one of the three above when it cannot say."""
     room = subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh"), "room", m.name], capture_output=True, text=True, check=True).stdout
     try:
         p = subprocess.run(m.ssh[:1] + ["-o", "ConnectTimeout=10"] + m.ssh[1:] + [room + "room"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=40)
     except subprocess.TimeoutExpired:
-        return None
+        return 0, 0, AWAY
     if p.returncode == 255:
-        return None
+        # sshd is there and turns us away: a wrong key, or an address it drops for a while (PerSourcePenalties, MaxStartups).
+        return 0, 0, REFUSES if re.search(r"(closed|reset) by|Permission denied|Not allowed at this time|verification failed", p.stderr) else AWAY
     n = re.search(r"free (-?\d+) cpu (-?\d+) GB", p.stdout)
-    return (int(n[1]), int(n[2]), p.stdout.strip()) if n else (m.cpu, m.gb, "")
+    return (int(n[1]), int(n[2]), p.stdout.strip()) if n else (0, 0, NO_LEDGER)

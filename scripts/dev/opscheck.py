@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """opscheck.py: the daily tools and machines, checked by themselves. The watchdog (lane.py watch) runs its three cases every 10 minutes:
   advice    a line of ci-supply.py --advice that has stood for 30 minutes
-  machine   a machine of dev-hosts that has not answered for a day, or answers and got no boxrun for a day while runs that fit what
-            boxrun.sh finds free there waited over 10 minutes; and one that dev-hosts or GitHub's runners name otherwise than the list
-            (the file machines) does
+  machine   a machine of dev-hosts that has not answered for a day, that refuses our logins on two passes, or that answers and got no boxrun
+            for a day while runs that fit what boxrun.sh finds free there waited over 10 minutes; and one that dev-hosts or GitHub's
+            runners name otherwise than the list (the file machines) does
   due       no workflow check for 3 days, or for one when the machines, the runners or a workflow changed since: workflow-check.md is its brief
 lane.py listen waits for a finding by listen below, and the watchdog shows the user one that stood 30 minutes with nobody listening.
   opscheck.py checked REPORT    a check is done, its findings in REPORT: appends its line (time, setup, numbers of waits.py, REPORT) to
@@ -12,7 +12,7 @@ What the cases remember is runs/opscheck.json there, each answer of a machine a 
 import concurrent.futures, contextlib, glob, os, subprocess, sys, time
 
 import poll
-from machines import free, machines, runners
+from machines import AWAY, NO_LEDGER, REFUSES, free, machines, runners
 
 DEV = os.path.dirname(os.path.abspath(__file__))
 DAY, STANDS, WAITED = 86400, 1800, 600
@@ -67,21 +67,27 @@ def cases(env, dry):
             ran = max([s["ran"]] + [at for at, _, on, *_ in queue if on == m.name])
             if ran > s["ran"]:
                 s.update(ran=ran, missed=0)
-            if answers[m.name]:
+            cpu_free, gb_free, text = answers[m.name]
+            s["refused"] = s.get("refused", 0) + 1 if text == REFUSES else 0
+            if s["refused"] > 1:
+                yield m.name, f"it {REFUSES}, {s['refused']} passes in a row: ssh -v to it, and its sshd's log (journalctl -u ssh)"
+            elif text == NO_LEDGER:
+                yield m.name, f"it answers and {NO_LEDGER}, so boxrun.sh cannot use it"
+            elif text not in (AWAY, REFUSES):
                 if now - s["answered"] < PASS:
-                    s["missed"] += sum(waited >= WAITED and on != m.name and cpu <= answers[m.name][0] and gb <= answers[m.name][1] for _, waited, on, cpu, gb in fresh)
+                    s["missed"] += sum(waited >= WAITED and on != m.name and cpu <= cpu_free and gb <= gb_free for _, waited, on, cpu, gb in fresh)
                 s["answered"] = now
                 if now - ran > DAY and s["missed"]:
                     yield m.name, f"it answers and got no boxrun for {(now - ran) / DAY:.0f} d, while {s['missed']} runs that fit it waited 10+ min: " \
                                   f"BOXRUN_RUNNER={m.name} BOXRUN_DRY=1 scripts/dev/boxrun.sh true"
-            elif now - s["answered"] > DAY:
+            elif text == AWAY and now - s["answered"] > DAY:
                 yield m.name, f"it has not answered for {(now - s['answered']) / DAY:.0f} d: wake it, or take its line out of dev-hosts"
         keep()
         if not dry and answers:
             with open(f"{state}/runs/answers.tsv", "a") as f:
                 if not f.tell():
                     f.write("time\tmachine\tanswers\n")
-                f.writelines(f"{now:.0f}\t{n}\t{a is not None:d}\n" for n, a in answers.items())
+                f.writelines(f"{now:.0f}\t{n}\t{a[2] not in (AWAY, REFUSES):d}\n" for n, a in answers.items())
 
     def due(lanes, procs):
         last = (rows(f"{state}/workflow-check.tsv") or [None])[-1]
