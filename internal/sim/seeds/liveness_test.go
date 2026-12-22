@@ -98,7 +98,6 @@ var owed = map[string]bool{
 	"TestRaftShardsOnTheStoreCheckpointCompactAndRecover":                   true,
 	"TestRaftShardsRetainAtMostTheirShare":                                  true,
 	"TestReadsCompletingOutOfOrderReadWhatWasWritten":                       true,
-	"TestReadsSeeEveryTxnAcknowledgedBeforeThem":                            true,
 	"TestRecoveriesMatchTheCrashOracle":                                     true,
 	"TestRecoveryAndRebuildEqualLiveIndex":                                  true,
 	"TestReplayBuildsScenario":                                              true,

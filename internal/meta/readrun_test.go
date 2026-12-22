@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"go.etcd.io/raft/v3/raftpb"
@@ -65,7 +66,12 @@ type readRun struct {
 	onBoot func(*Server)
 	// tail is how long the run goes on once it stops drawing faults at readFor, at quiet.
 	tail, quiet core.Tick
+	calls       sim.Calls
 }
+
+// readCalm is the most the run goes on past its faults for a call sent before to be answered: a cut
+// leader's connection failing, an election and a lease.
+const readCalm = core.Tick(10_000_000)
 
 // readKey is key k of the run.
 func readKey(k int) []byte { return attr(1, 2, uint64(k)+1) }
@@ -96,7 +102,7 @@ func newReadRun(t testing.TB, seed uint64, p readPlants) *readRun {
 var storageClock = sim.Clock{Now: 5_000_000, Raw: 5_000_226}
 
 func (r *readRun) run() error {
-	for steps := 0; r.s.Time() < readFor+r.tail; steps++ {
+	for steps := 0; r.s.Time() < readFor+r.tail || r.s.Time() < readFor+readCalm && r.waiting(); steps++ {
 		if r.s.Time() < readFor {
 			r.faults()
 		} else if r.quiet == 0 {
@@ -117,8 +123,22 @@ func (r *readRun) run() error {
 	if r.served == 0 {
 		return errors.New("no Read was answered")
 	}
+	if err := r.calls.Unanswered(r.quiet); err != nil {
+		return err
+	}
 	return r.checks.ran()
 }
+
+// waiting stops the faults, unless they are, and reports whether a call sent before is unanswered.
+func (r *readRun) waiting() bool {
+	if r.quiet == 0 {
+		r.quiet = r.s.StopFaults()
+	}
+	return r.calls.Unanswered(r.quiet) != nil
+}
+
+// call is client c's call of token among the run's.
+func (c *readClient) call(token uint64) uint64 { return uint64(c.i)<<56 | token }
 
 // leader is the replica that leads the newest term, or -1.
 func (r *readRun) leader() int {
@@ -310,6 +330,7 @@ func (c *readClient) send(ctx *core.Context) {
 			r.t.Fatal(err)
 		}
 		c.inflight[k], c.txns[tok] = true, readTxn{k, r.next}
+		r.calls.Open(c.call(tok), "Txn", r.s.Time())
 	}
 	if len(c.reads) < 4 {
 		tok, err := c.c.Read(ctx, &Read{Start: readKey(0), End: readKey(readKeys), Limit: 100}, &c.out)
@@ -317,6 +338,7 @@ func (c *readClient) send(ctx *core.Context) {
 			r.t.Fatal(err)
 		}
 		c.reads[tok] = r.acked
+		r.calls.Open(c.call(tok), "Read", r.s.Time())
 	}
 }
 
@@ -329,6 +351,7 @@ func (c *readClient) settle() {
 			continue
 		}
 		delete(c.txns, a.Token)
+		r.calls.Answer(c.call(a.Token))
 		c.inflight[tx.key] = false
 		if a.Err == nil {
 			r.acked[tx.key] = max(r.acked[tx.key], tx.val)
@@ -340,6 +363,7 @@ func (c *readClient) settle() {
 			continue
 		}
 		delete(c.reads, a.Token)
+		r.calls.Answer(c.call(a.Token))
 		if a.Err != nil {
 			continue
 		}
@@ -382,5 +406,13 @@ func TestPlantedLeaseReadBugsBreakTheMetaReadRun(t *testing.T) {
 		if !caught {
 			t.Errorf("plant %+v passed 5 seeds", p)
 		}
+	}
+}
+
+func TestADroppedAnswerFailsTheReadRun(t *testing.T) {
+	r := newReadRun(t, 1, readPlants{})
+	r.calls.Drop = 5
+	if err := r.run(); err == nil || !strings.Contains(err.Error(), "unanswered") {
+		t.Fatalf("a run with an answer dropped: %v", err)
 	}
 }
