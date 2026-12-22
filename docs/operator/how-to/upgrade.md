@@ -105,6 +105,14 @@ and the mount's calls wait. Either:
 
 A build from before 2026-12-21 doesn't refuse: it adopts the older copy without saying so.
 
+A build from before 2026-12-23 can't take over a mount a newer build made, only one made before the
+upgrade: the newer mount lets programs open files by handle, which the older build can't answer. That
+mount's daemon exits and restarts, logging
+`not adopted, left to the holder: fsclient: the mount's saved INIT parameters differ from this daemon's`,
+and the mount's calls wait; `-adopt-older-state` doesn't help. Put the node back on the newer build, which
+takes the mount over as it was. To go back for good, stop the pods using the volume on that node first
+(`kubectl drain`, or unmount it on a host), then start them again on the older build.
+
 Going back to a build from before 2026-12-18 on a node whose last restart listed `disk_lost_record`:
 let the newer build run there a minute first. That build checkpoints the disk as it opens; the older one,
 started before that checkpoint, can open the disk short of writes it acknowledged without saying so.

@@ -441,8 +441,8 @@ func (p *Process) Open(name string, flags uint32) {
 // OpenInode opens the file the kernel holds as node ino without a LOOKUP, as a reopen through
 // /proc/self/fd/N or open_by_handle_at does: a path that jumps through /proc is only weakly
 // revalidated (complete_walk, fs/namei.c), which FUSE does not define, and fuse_get_dentry
-// (inode.c) takes a held inode as it is. A node the kernel does not hold fails with ESTALE, as
-// without export_support.
+// (inode.c) takes a held inode as it is. A node the kernel does not hold fails with ESTALE:
+// the simulated kernel looks no "." up.
 func (p *Process) OpenInode(ino uint64, flags uint32) {
 	if p.file != nil {
 		panic("sim: process opens a second file")

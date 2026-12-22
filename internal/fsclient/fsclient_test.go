@@ -65,7 +65,7 @@ func newMount(t testing.TB, cfg Config) *mount {
 	if err := s.Apply(&f.Txn, &r); err != nil || r.FailedCheck != -1 {
 		t.Fatal(err, r)
 	}
-	cfg.Volume, cfg.Session, cfg.Mount = vol, 7, 1
+	cfg.Volume, cfg.Session, cfg.Mount, cfg.Exported = vol, 7, 1, true
 	if cfg.SlotLimit == 0 {
 		cfg.SlotLimit = 1 << 20
 	}

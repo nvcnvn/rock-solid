@@ -334,3 +334,97 @@ func TestReaddirplusAtLLONGMAXListsNothing(t *testing.T) {
 		t.Fatalf("listed %d bytes of names", len(b))
 	}
 }
+
+// open_by_handle_at of a file or directory that left the kernel's cache looks "." up at its node
+// ID, and ".." at a directory's to reach the root (fuse_get_dentry and fuse_get_parent,
+// fs/fuse/inode.c). A daemon restarted since answers both from the store.
+func TestAFileHandleFindsItsInodeAfterADaemonRestart(t *testing.T) {
+	h := newMount(t, Config{})
+	d := h.mkdir(meta.RootInode, "d")
+	sub := h.mkdir(d, "sub")
+	ino, fh := h.create(sub, "f")
+	h.ok(h.write(ino, fh, 0, []byte("abc")))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	for _, c := range []struct {
+		at   uint64
+		name string
+		want uint64
+	}{{ino, ".", ino}, {sub, ".", sub}, {sub, "..", d}, {d, "..", meta.RootInode}, {meta.RootInode, ".", meta.RootInode}, {meta.RootInode, "..", meta.RootInode}} {
+		if e := h.entry(h.lookup(c.at, c.name)); e.NodeID != c.want || e.Attr.Ino != c.want {
+			t.Errorf("%q at %#x answered node %#x, inode %#x; want %#x", c.name, c.at, e.NodeID, e.Attr.Ino, c.want)
+		}
+	}
+	o := h.open(ino)
+	if got := h.read(ino, o.Fh, 0, 8); string(got) != "abc" {
+		t.Errorf("the file opened by its handle reads %q", got)
+	}
+}
+
+// A handle outlives its file: ENOENT, which the kernel gives the caller as ESTALE, whether the
+// file awaits its purge, held open by another node, or is gone, and for an ID no file can have,
+// as a client of an NFS re-export may forge. A failed lookup leaves no node behind.
+func TestAFileHandleOfADeletedFileFindsNothing(t *testing.T) {
+	h := newMount(t, Config{})
+	d := h.mkdir(meta.RootInode, "d")
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
+	if e := h.entry(h.lookup(ino, ".")); e.NodeID != ino || e.Attr.Nlink != 0 {
+		t.Errorf("an unlinked file this mount holds open answered %+v", e)
+	}
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRmdir, NodeID: meta.RootInode, Name: []byte("d")}))
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.setAttr(ino, meta.Attr{Mode: 0o100644})
+	next, _ := h.create(meta.RootInode, "f")
+	for _, at := range []uint64{ino, d, next + 1<<20} {
+		h.errno(h.lookup(at, "."), ENOENT)
+		if h.m.nodes[at] != nil {
+			t.Errorf("a failed lookup of %#x left its node", at)
+		}
+	}
+	h.errno(h.lookup(d, ".."), ENOENT)
+	h.held = true
+	for _, at := range []uint64{0, 5 << meta.SeqBits} {
+		for _, name := range []string{".", ".."} {
+			if u := h.lookup(at, name); len(h.take()) != 0 {
+				t.Errorf("%q at %#x, no file's ID, sent a Read, which the router refuses", name, at)
+			} else {
+				h.errno(u, ENOENT)
+			}
+		}
+	}
+}
+
+// A handle of a file whose attributes do not decode is EIO, not a file that is gone.
+func TestAFileHandleOfAFileWhoseAttributesDoNotDecodeFailsEIO(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	h.apply(&meta.Txn{Ops: []meta.Op{meta.Put(h.m.key(nil, ino, meta.InodeAttr, nil), []byte("corrupt"))}})
+	h.errno(h.lookup(ino, "."), EIO)
+}
+
+// Two lookups of a deleted file's handle in flight at once are both answered, one of them from the
+// other's fetch.
+func TestTwoLookupsOfADeletedFilesHandleAreBothAnswered(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	h.held = true
+	a, b := h.lookup(ino, "."), h.lookup(ino, ".")
+	h.held = false
+	for _, rd := range h.take() {
+		h.answerRead(rd)
+	}
+	h.serve()
+	h.errno(a, ENOENT)
+	h.errno(b, ENOENT)
+	if h.m.Pending() != 0 {
+		t.Errorf("%d requests left", h.m.Pending())
+	}
+}

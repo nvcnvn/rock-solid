@@ -4,6 +4,7 @@ package fuseproto
 const (
 	FlagAsyncRead      = 1 << 0
 	FlagPosixLocks     = 1 << 1
+	FlagExportSupport  = 1 << 4
 	FlagBigWrites      = 1 << 5
 	FlagFlockLocks     = 1 << 10
 	FlagAutoInvalData  = 1 << 12

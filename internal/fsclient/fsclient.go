@@ -69,6 +69,9 @@ type Config struct {
 	WriteBack int
 	// Size is the volume's size in bytes, which WRITEs may not extend its files past; 0 for none.
 	Size uint64
+	// Exported is that the kernel's connection has FUSE_EXPORT_SUPPORT, so that entries carry a
+	// generation: without it the kernel holds inodes an older daemon gave generation 0.
+	Exported bool
 }
 
 // Read asks for the keys of [Start, End), at most Limit, from the shard leader's lease reads; Reg

@@ -314,14 +314,28 @@ func lower(n *node, ino, size uint64, out *Output) {
 	n.written = min(n.written, size)
 }
 
+// lookup answers LOOKUP: of a name, or of "." and ".." at a node ID, by which the kernel opens a file
+// handle whose inode it no longer holds (fuse_get_dentry, fs/fuse/inode.c). The ID then comes from
+// the handle's holder, so it may name a deleted file, or none a volume can have.
 func (m *Machine) lookup(o *op, out *Output) {
+	dir, self, up := o.req.NodeID, string(o.req.Name) == ".", string(o.req.Name) == ".."
 	switch o.step {
 	case 0:
-		if len(o.req.Name) > NameMax {
+		switch {
+		case len(o.req.Name) > NameMax:
 			m.fail(o, ENAMETOOLONG, out)
 			return
+		case (self || up) && dir<<(64-meta.SeqBits) == 0:
+			m.fail(o, ENOENT, out)
+			return
+		case self || up && dir == meta.RootInode:
+			m.resolved(o, dir, 0, out)
+			return
+		case up:
+			m.get(o, 0, dir, meta.InodeParent, nil, out)
+		default:
+			m.get(o, 0, dir, meta.InodeEntry, o.req.Name, out)
 		}
-		m.get(o, 0, o.req.NodeID, meta.InodeEntry, o.req.Name, out)
 		o.step = 1
 	case 1:
 		if !o.got[0].ok {
@@ -329,20 +343,28 @@ func (m *Machine) lookup(o *op, out *Output) {
 			return
 		}
 		child, mode, err := meta.DecodeEntry(o.got[0].v)
+		if up {
+			child, err = meta.DecodeParent(o.got[0].v)
+		}
 		if err != nil {
 			m.fail(o, EIO, out)
 			return
 		}
-		o.child, o.mode, o.resolved = child, mode, true
-		n := m.node(child)
-		n.last = max(n.last, o.seq)
-		m.fetch(o, child, mode == meta.ModeDir, out)
-		o.step = 2
+		m.resolved(o, child, mode, out)
 	case 2:
 		if !m.current(o, out) {
 			return
 		}
 		n, ok := m.took(o, o.child)
+		if self && (!ok || m.unregistered(n)) {
+			errno := ENOENT
+			if !ok && o.got[0].ok {
+				errno = EIO
+			}
+			m.fail(o, errno, out)
+			m.drop(dir, m.node(dir))
+			return
+		}
 		if !ok {
 			o.step, o.resolved = 0, false
 			m.run(o, out)
@@ -357,6 +379,15 @@ func (m *Machine) lookup(o *op, out *Output) {
 		out.Replies = fuseproto.AppendEntry(out.Replies, o.req.Unique, &e)
 		m.end(o, out)
 	}
+}
+
+// resolved fetches the attributes LOOKUP o answers with, once it knows which inode it names.
+func (m *Machine) resolved(o *op, child, mode uint64, out *Output) {
+	o.child, o.mode, o.resolved = child, mode, true
+	n := m.node(child)
+	n.last = max(n.last, o.seq)
+	m.fetch(o, child, mode == meta.ModeDir, out)
+	o.step = 2
 }
 
 func (m *Machine) getattr(o *op, out *Output) {
@@ -686,10 +717,17 @@ func fuseAttr(ino uint64, a *meta.Attr) fuseproto.Attr {
 }
 
 // entry is ino's entry with attributes a, given to the kernel after the request's lookup counted.
+// The generation, which a file handle carries beside the ID, is the volume's: IDs are never reused
+// within a volume, but every volume numbers its first files alike. The kernel wants the root's to be
+// 0, and one that changes under an inode it holds makes the inode bad (fuse_iget, fs/fuse/inode.c).
 func (m *Machine) entry(ino uint64, a *meta.Attr) fuseproto.Entry {
 	dropping(m.node(ino), a, 1)
 	ev, av := m.timeouts(ino, a.Mode)
-	return fuseproto.Entry{NodeID: ino, EntryValid: ev.sec, EntryValidNsec: ev.nsec, AttrValid: av.sec, AttrValidNsec: av.nsec, Attr: fuseAttr(ino, a)}
+	var gen uint64
+	if m.cfg.Exported && ino != meta.RootInode {
+		gen = uint64(m.cfg.Volume)
+	}
+	return fuseproto.Entry{NodeID: ino, Generation: gen, EntryValid: ev.sec, EntryValidNsec: ev.nsec, AttrValid: av.sec, AttrValidNsec: av.nsec, Attr: fuseAttr(ino, a)}
 }
 
 // revalidation reports a GETATTR or STATX of ino through a handle (FUSE_GETATTR_FH): a read's or

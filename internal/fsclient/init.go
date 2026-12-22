@@ -15,11 +15,11 @@ const MaxWrite = 128 << 10
 // requests in a crash, or SETXATTR_EXT, whose longer SETXATTR body the codec does not decode.
 const wanted = fuseproto.FlagAsyncRead | fuseproto.FlagBigWrites | fuseproto.FlagAutoInvalData |
 	fuseproto.FlagDoReaddirplus | fuseproto.FlagParallelDirops | fuseproto.FlagMaxPages | fuseproto.FlagAsyncDIO |
-	fuseproto.FlagPosixLocks | fuseproto.FlagFlockLocks
+	fuseproto.FlagPosixLocks | fuseproto.FlagFlockLocks | fuseproto.FlagExportSupport
 
 // optional are the flags of wanted an older daemon did not take, so a mount it negotiated without
 // them is adopted as negotiated.
-const optional = fuseproto.FlagAsyncDIO | fuseproto.FlagPosixLocks | fuseproto.FlagFlockLocks
+const optional = fuseproto.FlagAsyncDIO | fuseproto.FlagPosixLocks | fuseproto.FlagFlockLocks | fuseproto.FlagExportSupport
 
 // maxBackground is how many background requests, async direct I/O's pieces and readahead, the
 // kernel keeps at the daemon in place of its default 12: a 32-deep ring's 128 KiB pieces twice

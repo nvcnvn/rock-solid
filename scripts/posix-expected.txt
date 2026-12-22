@@ -242,7 +242,6 @@ rock-solid xfstests:generic/419 not run: No encryption support for fuse
 rock-solid xfstests:generic/421 not run: No encryption support for fuse
 rock-solid xfstests:generic/424 not run: file system doesn't support any of /usr/bin/chattr +a/+c/+d/+i
 rock-solid xfstests:generic/425 not run: xfs_io fiemap -a failed (old kernel/wrong fs?)
-rock-solid xfstests:generic/426 #210: open_by_handle_at fails with ESTALE
 rock-solid xfstests:generic/427 not run: Filesystem fuse not supported in _scratch_mkfs_sized
 rock-solid xfstests:generic/434 known issue: the mount is nodev (MS_NODEV, internal/frontend/fuse/mount_linux.go), so a device node on it does not open
 rock-solid xfstests:generic/440 not run: No encryption support for fuse
@@ -257,12 +256,10 @@ rock-solid xfstests:generic/458 not run: Reflink not supported by scratch filesy
 rock-solid xfstests:generic/462 not run: rock-solid:3 fuse does not support -o dax
 rock-solid xfstests:generic/463 not run: Reflink not supported by test filesystem type: fuse
 rock-solid xfstests:generic/466 not run: require rock-solid:3 to be valid block disk
-rock-solid xfstests:generic/467 #210: open_by_handle_at fails with ESTALE
 rock-solid xfstests:generic/468 not run: fuse does not support shutdown
 rock-solid xfstests:generic/470 not run: This test requires a valid $LOGWRITES_DEV
 rock-solid xfstests:generic/472 known issue: the kernel's FUSE cannot hold a swap file (not run: swapfiles are not supported)
 rock-solid xfstests:generic/474 not run: fuse does not support shutdown
-rock-solid xfstests:generic/477 #210: open_by_handle_at fails with ESTALE
 rock-solid xfstests:generic/479 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/480 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/481 not run: require rock-solid:3 to be valid block disk
@@ -451,7 +448,6 @@ rock-solid xfstests:generic/741 not run: require rock-solid:3 to be valid block 
 rock-solid xfstests:generic/742 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/745 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/752 not run: xfs_io exchangerange not supported on fuse
-rock-solid xfstests:generic/756 #210: open_by_handle_at fails with ESTALE
 rock-solid xfstests:generic/757 not run: This test requires a valid $LOGWRITES_DEV
 rock-solid xfstests:generic/764 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/765 not run: write atomic not supported by this block device
@@ -463,7 +459,6 @@ rock-solid xfstests:generic/770 not run: require rock-solid:3 to be valid block 
 rock-solid xfstests:generic/771 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/775 not run: multi-block atomic writes not supported by this filesystem
 rock-solid xfstests:generic/776 not run: write atomic not supported by this block device
-rock-solid xfstests:generic/777 fails: - output mismatch | open_by_handle($work/test/file000000) returned 116 incorrectly on a linked file!
 rock-solid xfstests:generic/779 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/780 not run: file_getattr not supported for regular files on fuse
 rock-solid xfstests:generic/781 not run: require rock-solid:3 to be valid block disk

@@ -687,6 +687,7 @@ func (g *Mount) feed(ctx *core.Context, f func(o *Output)) {
 	defer g.outs.put()
 	o.Reset()
 	g.m.left = remaining(g.until, ctx.Now)
+	g.m.cfg.Exported = g.params.Daemon.Flags&fuseproto.FlagExportSupport != 0
 	f(o)
 	g.raiseFloor(g.m.floor)
 	for i := range o.Chunks {
