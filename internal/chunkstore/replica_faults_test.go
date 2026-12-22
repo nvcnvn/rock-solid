@@ -900,7 +900,12 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 	down := func() bool {
 		return slices.ContainsFunc([]int{0, 1, 2}, func(n int) bool { return !f.gone[n] && (!c.s.Node(uint32(n)).Up() || !c.reps[n].Store().Serving()) })
 	}
-	idle := 0
+	idle, peak := 0, 0
+	defer func() {
+		if peak > 360 {
+			t.Errorf("hang345 seed %d: %d quiet passes in a row", seed, peak)
+		}
+	}()
 	for range 2_000_000 {
 		sched.apply(f)
 		if c.quiet() && !f.peering && !down() || !c.step() {
@@ -909,6 +914,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 				break
 			}
 			f.tend(true)
+			peak = max(peak, idle+1)
 			if idle++; calm {
 				c.runFor(RetryAfter)
 			}

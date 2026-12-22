@@ -908,6 +908,7 @@ func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
+		t.Logf("hang345 seed %d: %+v", seed, c)
 		all.add(c)
 		wiped += len(w.wiped)
 	})
