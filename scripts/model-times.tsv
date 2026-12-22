@@ -328,6 +328,8 @@ recall/ci-failover.cfg	196
 recall/ci-handles.cfg	28
 recall/ci-kernel.cfg	129
 recall/ci-lock.cfg	24
+recall/ci-lock-peers.cfg	336
+recall/ci-lock-peers-size.cfg	236
 recall/ci-lock-size.cfg	116
 recall/ci-lock-trunc.cfg	135
 recall/ci-mapped.cfg	142
@@ -367,6 +369,7 @@ recall/neg-recall-flush-over-purge.cfg	1
 recall/neg-recall-inval-again.cfg	1
 recall/neg-recall-skips-drain-flush.cfg	6
 recall/neg-recall-spares-held.cfg	2
+recall/neg-release-forgets-peers.cfg	5
 recall/neg-rereg-no-mode.cfg	2
 recall/neg-rereg-no-wrote.cfg	24
 recall/neg-reval-same-mtime.cfg	2
