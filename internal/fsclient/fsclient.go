@@ -359,14 +359,15 @@ type op struct {
 	// resolved is a LOOKUP that has read its entry; again a request retried after a check failed;
 	// lost a FLUSH or FSYNC that commits and then answers its handle's lost writes' EIO; cached
 	// one whose Txn conditions came from the machine's caches, which a failed check sends again
-	// from fresh reads, under a replay ID of its own when the check was final.
+	// from fresh reads, under a replay ID of its own when the check was final. writes is the
+	// node's count of writes the commit was built with.
 	resolved bool
 	again    bool
 	lost     fuseproto.Errno
 	cached   bool
 	over     uint64
 	omode    uint64
-	wtime    int64
+	writes   uint64
 	fields   [6]meta.Field
 	child    uint64
 	mode     uint64
