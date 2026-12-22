@@ -569,7 +569,7 @@ func (d *daemon) routedRoot() {
 func (d *daemon) next() {
 	r := d.r
 	if d.step == len(d.steps) {
-		if d.ready {
+		if d.ready || r.unready && r.s.Time() > runFor-core.Tick(5_000_000) {
 			return
 		}
 		d.ready = true

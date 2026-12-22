@@ -749,3 +749,17 @@ func TestARunEndingOnAReadItsFilesFreeCutShortKeepsCloseToOpen(t *testing.T) {
 		t.Fatalf("a read the free of its file cut short, the run's last: %v", err)
 	}
 }
+
+// A mount whose setup never ends after a late restart, whose processes so make no call, fails the
+// mounts' run.
+func TestAMountNeverReadyFailsTheMountsRun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
+	if !seeds.Catch(t, &budget, 0, seeds.For(20, 59), func(seed uint64) (bool, error) {
+		r := newFSRun(t, seed, plants{})
+		r.unready = true
+		r.inv.Only(invLive)
+		return breaks(r.run(), "the setup of the mount of node")
+	}) {
+		t.Fatal("no seed failed on a mount never ready")
+	}
+}
