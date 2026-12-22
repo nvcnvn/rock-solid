@@ -16,6 +16,7 @@ one() {
 	(cd $m && perl -e 'alarm shift; exec @ARGV' $SECS java -Xmx1000m -XX:+UseSerialGC -cp $jar tlc2.TLC $flags -workers ${W:-1} -metadir "$o.meta" -config $c ${mod:-$m}.tla >"$o" 2>&1)
 	rc=$?; rm -rf "$o.meta"
 	echo "RUN $mode $cfg rc=$rc $(grep -o '"DECIDES", [0-9]*' "$o" | grep -o '[0-9]*$' | sort -nu | tr '\n' ',') $(grep -m2 '^Error:' "$o" | tr '\n' ' ' | cut -c1-160)"
+	! grep -q 'threw an unexpected\|^Error: Evaluating' "$o" || echo "ERR $mode $cfg $(grep -o 'failed to evaluate.*\|Attempted[^.]*\|[Ll]ine [0-9]*, col[a-z]* [0-9]* to' "$o" | tail -40 | tr '\n' ';')"
 }
 export -f one
 xargs -P "${JOBS:-4}" -L1 bash -c 'one $0 $1' <"$tmp/runs"
