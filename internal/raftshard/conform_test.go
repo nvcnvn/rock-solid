@@ -173,8 +173,27 @@ func TestConformScriptedReplacement(t *testing.T) {
 	conformWrite(t, "voters-scripted-replacement", c)
 }
 
-// The replacement run of TestVoterReplacementRunsReplayFromTheirSeed, under the Raft runs' faults
-// with its first leader crashed, one trace per seed.
+// moves are the plans that take a promotion alone: a group of one that grows to three, and a lone
+// voter moved, which the voter that takes its place then removes alone.
+var moves = []struct {
+	name string
+	to   []uint64
+}{{"grow", []uint64{1, 2, 3}}, {"move", []uint64{2}}}
+
+// Each of moves with no fault, to its end.
+func TestConformScriptedMoves(t *testing.T) {
+	for _, m := range moves {
+		c := newMoveCluster(1, plants{}, sim.DefaultSettings(), 1, m.to, false, false)
+		c.conform = true
+		if c.run(t, 1); !c.done {
+			t.Fatalf("%s: on its plan at %d, removed %v, the last replica caught up %v", m.name, c.rep.swappedAt, c.rep.removed, c.rep.caughtUp)
+		}
+		conformWrite(t, "voters-scripted-"+m.name, c)
+	}
+}
+
+// The replacement run of TestVoterReplacementRunsReplayFromTheirSeed and each of moves, under the
+// Raft runs' faults with its first leader crashed, one trace of each per seed.
 func TestConformReplacementSeeds(t *testing.T) {
 	seeds.Run(t, 0, 10, func(seed uint64) {
 		c := newReplaceCluster(seed, plants{}, faults(), true, false)
@@ -183,6 +202,14 @@ func TestConformReplacementSeeds(t *testing.T) {
 			t.Fatalf("seed %d: swapped at %d, removed %v, the new replica caught up %v", seed, c.rep.swappedAt, c.rep.removed, c.rep.caughtUp)
 		}
 		conformWrite(t, fmt.Sprintf("voters-replace-%d", seed), c)
+		for _, m := range moves {
+			c := newMoveCluster(seed, plants{}, faults(), 1, m.to, true, false)
+			c.conform = true
+			if c.run(t, seed); !c.done {
+				t.Fatalf("seed %d: %s: on its plan at %d, removed %v, the last replica caught up %v", seed, m.name, c.rep.swappedAt, c.rep.removed, c.rep.caughtUp)
+			}
+			conformWrite(t, fmt.Sprintf("voters-%s-%d", m.name, seed), c)
+		}
 	})
 }
 
@@ -227,6 +254,7 @@ var conformPlants = []struct {
 	}, 0, invDurableCommit},
 	{"hard-state-old", plants{oldHardState: true}, regressCluster, 0, invOneLeader},
 	{"disloyal", plants{disloyal: true}, replaceCluster, 0, invOneLeaseReader},
+	{"promote-eager", plants{eager: true}, growCluster, 0, invCaughtUp},
 }
 
 // Keeps, for scripts/conform.sh plants, each plant's run on the first seed from its own whose run

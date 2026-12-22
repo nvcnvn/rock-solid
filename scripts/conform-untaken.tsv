@@ -78,8 +78,6 @@ voters	DeleteOnPlan	-	enabled only with DeleteOnCommitted off
 voters	Fence	-	meta's Control proposes it, for a lost log, which no traced run has
 voters	HandOffFails	-	needs a halted leader stepping down in the term its hand-off failed in, as the halted-silent plant's baseline does
 voters	Hang	-	no traced run hangs a disk under a running node
-voters	Promote	-	the traces have one plan, which swaps one voter for another
-voters	Remove	-	the traces have one plan, which swaps one voter for another
 voters	Reset	-	the trace spec maps no in-place restart
 voters	Restore	-	the traces are of raftshard groups, which start with every log made, never lose one and never get an old one back
 voters	Start	-	the traces are of raftshard groups, which start with every log made, never lose one and never get an old one back

@@ -40,6 +40,12 @@ Line(l) ==
     \/ /\ l.k = "swap"
        /\ \E a, d \in Replicas : Swap(l.i, a, d)
        /\ log'[l.i][Len(log'[l.i])].cfg = l.cfg
+    \/ /\ l.k = "promote"
+       /\ \E p \in Replicas : Promote(l.i, p)
+       /\ log'[l.i][Len(log'[l.i])].cfg = l.cfg
+    \/ /\ l.k = "remove"
+       /\ \E x \in Replicas : Remove(l.i, x)
+       /\ log'[l.i][Len(log'[l.i])].cfg = l.cfg
     \/ /\ l.k = "leave"
        /\ Leave(l.i)
        /\ log'[l.i][Len(log'[l.i])].cfg = l.cfg

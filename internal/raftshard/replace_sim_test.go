@@ -182,7 +182,7 @@ func (c *simCluster) replace() {
 			if r != nil && r.s != nil {
 				r.s.SetPlan(p.plan)
 				if !recorded && c.s.Node(uint32(r.id)).Up() {
-					r.output(trace.OutRaftPlan, [trace.MaxFields]uint64{bits(planned(p.plan))})
+					r.output(trace.OutRaftPlan, [trace.MaxFields]uint64{bits(planned(p.plan)), 1<<(p.voters+1) - 2})
 					recorded = true
 				}
 			}

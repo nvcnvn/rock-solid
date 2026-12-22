@@ -475,6 +475,10 @@ func (g *gen) state(id int, pass uint64, f [trace.MaxFields]uint64) {
 			kind = "swap"
 		case was.out != 0:
 			kind = "leave"
+		case c.in&^was.in != 0:
+			kind = "promote"
+		case (was.in|was.lrn)&^(c.in|c.lrn) != 0:
+			kind = "remove"
 		}
 		g.line(id, `[k |-> "%s", i |-> %d, cfg |-> %s]`, kind, id, c.tla())
 	}
@@ -722,6 +726,9 @@ func write(w io.Writer, module string, recs []trace.Record) {
 	var failed []uint64
 	prev := make([]uint64, nodes)
 	for _, rec := range recs {
+		if rec.Name == trace.OutRaftPlan {
+			g.boot.in = rec.Fields[1]
+		}
 		if rec.Name != trace.OutRaftState {
 			continue
 		}

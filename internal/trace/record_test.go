@@ -78,7 +78,7 @@ var everyName = []string{
 	"1000255 2 output pass=81 RaftSnap index=111 term=1 voters=14 outgoing=0 learners=16",
 	"1000255 2 output pass=81 RaftState term=2 lead=2 commit=9 applied=8 flags=1",
 	"1000256 2 output pass=82 RaftForced to=4",
-	"1000256 2 output pass=82 RaftPlan voters=26",
+	"1000256 2 output pass=82 RaftPlan voters=26 boot=14",
 	"1000256 2 output pass=82 RaftSupport lead=2 fort=24 end=0",
 	"1000257 2 output pass=83 Reanswer chunk=9 version=4294967298 id=5",
 	"1000258 2 output pass=84 Stale id=5 chunk=9 identity=4294967297",

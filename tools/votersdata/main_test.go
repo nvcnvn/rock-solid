@@ -84,6 +84,31 @@ func TestAnAppendPassesOnlyAppliesAndPrefixesOfItsLeader(t *testing.T) {
 	}
 }
 
+// A change of one voter, a learner promoted or a voter removed, is a line of its own kind, in a group
+// that boots the voters its plan's record names.
+func TestAChangeOfOneVoterAloneIsAPromoteOrARemove(t *testing.T) {
+	ls := steps(t,
+		"0 0.0 output RaftPlan voters=6 boot=2",
+		"0 0.0 output RaftEntry index=2 term=1 kind=1 change=0",
+		"0 0.0 output RaftState term=1 lead=1 commit=2 applied=2 flags=1",
+		"0 0.0 output RaftEntry index=3 term=1 kind=2 change=49665",
+		"0 0.0 output RaftState term=1 lead=1 commit=3 applied=3 flags=1",
+		"0 0.0 output RaftEntry index=4 term=1 kind=2 change=513",
+		"0 0.0 output RaftState term=1 lead=1 commit=4 applied=4 flags=1",
+		"0 0.0 output RaftEntry index=5 term=1 kind=2 change=16897",
+		"0 0.0 output RaftState term=1 lead=1 commit=5 applied=5 flags=1",
+		"0 1.0 output RaftState term=1 lead=0 commit=0 applied=0 flags=0")
+	for _, want := range []string{
+		`[k |-> "addlearner", i |-> 1, cfg |-> [in |-> {1}, out |-> {}, lrn |-> {2}]]`,
+		`[k |-> "promote", i |-> 1, cfg |-> [in |-> {1, 2}, out |-> {}, lrn |-> {}]]`,
+		`[k |-> "remove", i |-> 1, cfg |-> [in |-> {1}, out |-> {}, lrn |-> {}]]`,
+	} {
+		if !slices.Contains(ls, want) {
+			t.Errorf("no line %s in:\n%s", want, strings.Join(ls, "\n"))
+		}
+	}
+}
+
 // An append the leader sent before it crashed, taken after the follower applied, is placed
 // before the crash: the follower's apply still holds with the commit the append moves.
 func TestAnAppendSentBeforeItsLeaderStoppedPassesTheFollowersApply(t *testing.T) {

@@ -63,7 +63,7 @@ actions() {
 }
 actions '' models/voters/voters.tla 0 ''
 actions 's/^Hang\(r\) ==/Stall(r) ==/; s/\bHang\(r\)/Stall(r)/' models/voters/voters.tla 1 "voters's Next takes Stall,"
-actions 's/ swap Swap / /' scripts/conform.sh 1 "voters's Next takes Swap,"
+actions 's/ promote Promote / /' scripts/conform.sh 1 "voters's Next takes Promote,"
 actions 's/^epoch\tRotHeader\t.*//' scripts/conform-untaken.tsv 1 "epoch's Next takes RotHeader,"
 actions 's/^(epoch\tRotHeader\t-\t).*/$1/' scripts/conform-untaken.tsv 1 "epoch's Next takes RotHeader,"
 actions 's/ RotHeader\(d, c\)$/ TRUE/' models/epoch/epoch.tla 1 "RotHeader is no action of epoch's Next"

@@ -72,7 +72,7 @@ kinds() {
 			"grant RoundTrip beat Beat sendhb SendHb recvhb RecvHb suspend Suspend wake Wake hide Wake pause Freeze thaw Thaw tick Tick held check"
 		;;
 	voters)
-		echo "elect Elect transfer Transfer addlearner AddLearner swap Swap leave Leave replicate Replicate commit Commit" \
+		echo "elect Elect transfer Transfer addlearner AddLearner promote Promote swap Swap leave Leave remove Remove replicate Replicate commit Commit" \
 			"apply Apply removed Apply notice Notice delete Delete crash Crash restart Restart halt Halt die Die" \
 			"fortify Fortify lapse Lapse askleader AskLeader handofffails HandOffFails"
 		;;
@@ -621,7 +621,7 @@ if [ "${1:-}" = plants ]; then
 	go build -o "$tmp/votersdata" ./tools/votersdata
 	each plain "$tmp"/traces/voters-*.trace
 	# The voter plants whose trace TLC rejects at the planted step; the others may pass.
-	caught=" campaign-unapplied restart-commit-at-base hard-state-old voter-first eager joint-one-half one-at-a-time delete-on-plan notice-any-index notice-non-member disloyal "
+	caught=" campaign-unapplied restart-commit-at-base hard-state-old voter-first eager joint-one-half one-at-a-time delete-on-plan notice-any-index notice-non-member disloyal promote-eager "
 	for f in "$tmp"/traces/voters-*.trace; do
 		name=$(basename "$f" .trace)
 		dir=$tmp/check/$name

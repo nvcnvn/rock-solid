@@ -167,8 +167,8 @@ const (
 	OutRaftState
 	// OutRaftForced, a test asking a leading replica to hand its leadership to replica to: to.
 	OutRaftForced
-	// OutRaftPlan, a test handing the replicas the voters a replacement plans: voters, a bit set
-	// by replica ID.
+	// OutRaftPlan, a test handing the replicas the voters it plans: voters boot, bit sets by
+	// replica ID, boot the voters the group started with.
 	OutRaftPlan
 	// OutRaftSupport, a replica's support after a pass that changed it: lead fort end; lead is the
 	// leader of its term it supports now, or 0, fort, while it leads, the bit set by replica ID of
@@ -376,7 +376,7 @@ var schemas = [numNames]schema{
 	OutRaftSnap:       {"RaftSnap", KindOutput, []field{{"index", typeNum}, {"term", typeNum}, {"voters", typeNum}, {"outgoing", typeNum}, {"learners", typeNum}}},
 	OutRaftState:      {"RaftState", KindOutput, []field{{"term", typeNum}, {"lead", typeNum}, {"commit", typeNum}, {"applied", typeNum}, {"flags", typeNum}}},
 	OutRaftForced:     {"RaftForced", KindOutput, []field{{"to", typeNum}}},
-	OutRaftPlan:       {"RaftPlan", KindOutput, []field{{"voters", typeNum}}},
+	OutRaftPlan:       {"RaftPlan", KindOutput, []field{{"voters", typeNum}, {"boot", typeNum}}},
 	OutRaftSupport:    {"RaftSupport", KindOutput, []field{{"lead", typeNum}, {"fort", typeNum}, {"end", typeNum}}},
 	OutReanswer:       {"Reanswer", KindOutput, []field{fChunk, fVer, {"id", typeNum}}},
 	OutStale:          {"Stale", KindOutput, []field{{"id", typeNum}, fChunk, {"identity", typeNum}}},
