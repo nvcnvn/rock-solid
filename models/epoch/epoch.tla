@@ -3460,8 +3460,9 @@ PrimarySource ==
 
 \* 29. Peering leaves no chunk unfound that an up member could serve: where it
 \* does, no up member lists nothing and holds the kept version or, resting on it
-\* and not dropped by an earlier decision (LS), a later one of its interval.
-FoundWhereHeld == [][\A x \in dec' \ dec : \A c \in x.unf, d \in UpIn(x.p, x.k) :
+\* and not dropped by an earlier decision (LS), a later one of its interval. One
+\* that answered lost cannot tell what it misses, so its copy does not count.
+FoundWhereHeld == [][\A x \in dec' \ dec : \A c \in x.unf, d \in Vouching(x.p, UpIn(x.p, x.k)) :
     LET LS == Max({persIv[e][x.p] : e \in Mem(x.p, x.k)} \cup {LaAt(x.n, x.p)})
         w == Newest(Held(d, c))
     IN \/ miss[d][c] # NoMiss
