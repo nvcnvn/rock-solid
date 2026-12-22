@@ -634,8 +634,7 @@ func (c *Control) exit(x diskExit) error {
 	return c.rec.Lost(x.id)
 }
 
-// names reports whether a PG of t names disk id: with past, as a member or in
-// an interval since its last activated one; without, as a member of its current interval not marked
+// names reports whether a PG of t names disk id: with past, as PGEntry.Names does; without, as a member of its current interval not marked
 // down, which the epoch model's Lost needs.
 func names(t *chunkstore.Table, id uint32, past bool) bool { return naming(t, id, past) > 0 }
 
@@ -644,10 +643,8 @@ func naming(t *chunkstore.Table, id uint32, past bool) int {
 	n := 0
 	for _, pt := range t.Pools {
 		for _, e := range pt.PGs {
-			if slices.ContainsFunc(e.Members, func(m chunkstore.Member) bool { return m.Disk == id && (past || m.Mark != chunkstore.MarkDown) }) ||
-				past && slices.ContainsFunc(e.Past, func(p chunkstore.PastInterval) bool {
-					return slices.ContainsFunc(p.Members, func(m chunkstore.Member) bool { return m.Disk == id })
-				}) {
+			if slices.ContainsFunc(e.Members, func(m chunkstore.Member) bool { return m.Disk == id && m.Mark != chunkstore.MarkDown }) ||
+				past && e.Names(id) {
 				n++
 			}
 		}

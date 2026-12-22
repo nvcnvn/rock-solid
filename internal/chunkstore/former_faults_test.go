@@ -160,3 +160,35 @@ func TestAnUnreachableFormerStillLetsTheChunkTurnUnfound(t *testing.T) {
 		}
 	}
 }
+
+// The removal's interval activates without hearing disk 4, and one more interval of the same members, as a restart asks
+// for, starts before the cut heals. Disk 4 still holds the write whole, and the table names it until an interval recovers,
+// so the write reads back, and disk 4 is forgotten once it was copied (#334).
+func TestAFormerAfterOneMoreIntervalIsStillRead(t *testing.T) {
+	t.Parallel()
+	run := func(forget bool) (*rcluster, Status, byte) {
+		return formerFaultRun(t, false, func(c *rcluster, _ uint32) {
+			c.replicaPlants.forgetLeftAtActivation = forget
+			for _, r := range c.reps {
+				r.plant.forgetLeftAtActivation = forget
+			}
+		}, func(c *rcluster, _ uint32) {
+			c.publish(c.next(func(t *Table) { setInterval(t, pg0, 3) }), true)
+			c.runFor(2 * RetryAfter)
+		})
+	}
+	c, st, b := run(false)
+	if st != StatusOK || b != 7 {
+		t.Fatalf("after one more interval: status %v, byte %#x", st, b)
+	}
+	if _, e := c.table.entry(pg0); !e.Names(4) {
+		t.Fatalf("the table forgot disk 4 before the interval recovered: %+v", e)
+	}
+	c.publish(c.next(func(*Table) {}), true)
+	if _, e := c.table.entry(pg0); !e.Recovered || e.Names(4) {
+		t.Fatalf("the table still names disk 4 after the interval recovered: %+v", e)
+	}
+	if _, st, _ := run(true); st == StatusOK {
+		t.Fatal("with forgetLeftAtActivation the write still reads back")
+	}
+}

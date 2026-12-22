@@ -143,11 +143,25 @@ func (c unfoundRig) hears(r *Replica, disk uint32) bool {
 	return i >= 0 && r.leads[i].peer != nil && slices.ContainsFunc(r.leads[i].peer.replies, func(p peerReply) bool { return p.disk == disk })
 }
 
+// plant sets plants in every disk's replica, now and after a restart.
+func (c unfoundRig) plant(set func(*replicaPlants)) {
+	set(&c.replicaPlants)
+	for _, r := range c.reps {
+		set(&r.plant)
+	}
+}
+
+// acknowledged reports whether the chunk reads as X or as the later Y.
+func (c unfoundRig) acknowledged() bool {
+	st, b := readBlock(c.rcluster, c.ch)
+	return st == StatusOK && (b[0] == 7 || b[0] == 8)
+}
+
 // readsAcked fails the test unless the chunk reads as X or as the later Y.
 func (c unfoundRig) readsAcked() {
 	c.t.Helper()
-	st, b := readBlock(c.rcluster, c.ch)
-	if st != StatusOK || b[0] != 7 && b[0] != 8 {
+	if !c.acknowledged() {
+		st, _ := readBlock(c.rcluster, c.ch)
 		n, _ := c.reps[c.primary(pg0)].Unfound(pg0)
 		c.t.Fatalf("acknowledged X reads as status %v (%d chunks unfound), with every disk up", st, n)
 	}
@@ -157,29 +171,41 @@ func (c unfoundRig) readsAcked() {
 // gated. Disk 2 holds Y, which rests on X, whole. The decision may keep neither X, whole on disk 3 alone, with both members
 // listed for it, nor call the chunk unfound once disk 3 drops its copy (#337, seed 429640521245 of the rot run).
 func TestAVersionWholeOnAFormerDiskAloneGivesWayToAMembersLaterOne(t *testing.T) {
-	t.Skip("#337: the decision keeps a version whole on a former disk alone")
-	c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3, Leaving: true})
-	c.orderY(2)
-	c.rotAt(0, c.ch, 0, sim.DamageRead)
-	c.restart(3)
-	c.crash(1)
-	c.interval(2, 3, Member{Disk: 1}, Member{Disk: 2})
-	c.readsAcked()
+	run := func(set func(*replicaPlants)) unfoundRig {
+		c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3, Leaving: true})
+		c.plant(set)
+		c.orderY(2)
+		c.rotAt(0, c.ch, 0, sim.DamageRead)
+		c.restart(3)
+		c.crash(1)
+		c.interval(2, 3, Member{Disk: 1}, Member{Disk: 2})
+		return c
+	}
+	run(func(*replicaPlants) {}).readsAcked()
+	if run(func(p *replicaPlants) { p.heldByFormer, p.forgetLeftAtActivation = true, true }).acknowledged() {
+		t.Fatal("with heldByFormer and forgetLeftAtActivation the chunk still reads")
+	}
 }
 
 // Y reaches disks 2 and 3 but not the leaving primary, so no client heard it. Y rots on disk 2, which restarts holding it in
 // doubt over X, and disk 3 restarts past the lost record of Y. The old primary proves Y was never acknowledged, so peering
 // keeps X rather than Y, which no disk holds whole (#355, seed 34500925 of the rot run).
 func TestAVersionInDoubtAFormerDiskProvesUnacknowledgedIsDropped(t *testing.T) {
-	t.Skip("#355: a version in doubt counts as held against a former disk's veto")
-	c := newUnfoundRig(t, Member{Disk: 1, Leaving: true}, Member{Disk: 2}, Member{Disk: 3})
-	c.orderY(2, 3)
-	c.rotAt(1, c.ch, 0, sim.DamageRead)
-	c.loseTop(3, c.top(3, c.ch))
-	c.restart(1, 3)
-	c.crash(2)
-	c.interval(2, 1, Member{Disk: 2}, Member{Disk: 3})
-	c.readsAcked()
+	run := func(set func(*replicaPlants)) unfoundRig {
+		c := newUnfoundRig(t, Member{Disk: 1, Leaving: true}, Member{Disk: 2}, Member{Disk: 3})
+		c.plant(set)
+		c.orderY(2, 3)
+		c.rotAt(1, c.ch, 0, sim.DamageRead)
+		c.loseTop(3, c.top(3, c.ch))
+		c.restart(1, 3)
+		c.crash(2)
+		c.interval(2, 1, Member{Disk: 2}, Member{Disk: 3})
+		return c
+	}
+	run(func(*replicaPlants) {}).readsAcked()
+	if run(func(p *replicaPlants) { p.keepDoubted = true }).acknowledged() {
+		t.Fatal("with keepDoubted the chunk still reads")
+	}
 }
 
 // Y reaches disk 2 alone, and X's record header rots on the primary. The next interval keeps X and lists disk 2 for it, whose

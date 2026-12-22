@@ -139,6 +139,7 @@ RowMatches(r) ==
        /\ \A j \in 1..Len(r.mem) : x.st[r.mem[j]] = r.marks[j]
        /\ x.lv = r.lv
        /\ x.ml = r.ml
+       /\ Left(Len(tbl), r.p) = (r.left \cup UNION {Range(y.mem) : y \in Range(r.past)}) \ Range(r.mem)
        /\ {y.iv : y \in Range(r.past)} = Decided1(r.la)..r.iv - 1
        /\ \A y \in Range(r.past) :
             /\ ivs[r.p][y.iv].mem = y.mem
@@ -251,6 +252,9 @@ Line(l) ==
     \/ /\ l.k = "fold"
        /\ Reactive
        /\ tbl'[Len(tbl')][l.p].la = l.iv
+    \/ /\ l.k = "foldrec"
+       /\ Reactive
+       /\ tbl'[Len(tbl')][l.p].rc # tbl[Len(tbl)][l.p].rc
     \/ /\ l.k = "renew"
        /\ Reactive
        /\ Cur(l.p) < tbl'[Len(tbl')][l.p].iv

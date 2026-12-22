@@ -151,7 +151,7 @@ type lead struct {
 	// busy, so none walks again while they stay busy, until a copy ends or a retry.
 	roomless, dry bool
 	full          uint8
-	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to, silent those a read failed at since the last retry, and overdue those a read timed out at since they last answered. formers is the disks up in a past interval the decision peered that the interval left, up to maxFormers, which recovery reads a chunk no member can serve from in turn.
+	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to, silent those a read failed at since the last retry, and overdue those a read timed out at since they last answered. formers is the disks the PG left that the table names, up to maxFormers, which recovery reads a chunk no member can serve from in turn.
 	downReplied, fullGone, reading, silent, overdue, dryBusy uint8
 	formers                                                  []uint32
 }
@@ -422,8 +422,10 @@ type replicaPlants struct {
 	memberNoAsk      bool
 	leftNeverSettles bool
 	settleLeftEarly  bool
-	sendEpoch        bool
-	sameMembers      bool
+	// forgetLeftAtActivation has a table name no disk a PG left before its last activated interval, recovered or not.
+	forgetLeftAtActivation bool
+	sendEpoch              bool
+	sameMembers            bool
 	// stopPreviousOnly has peering reach only the interval just before its own, and lastActivatedOnly
 	// only the last activated one; ownInterval decides
 	// each version by the members of its own interval alone; activateEarly activates before every
@@ -447,8 +449,10 @@ type replicaPlants struct {
 	// primary's copy for its image though the version its last recovery was logged under is dropped; keepBelowHeld keeps a version no member holds whole nor as its image though a later one of its interval rests on it.
 	listerVetoes, forgetDoubt, doubtReachedOnly, lostCounts bool
 	keepPastMember                                          bool
-	writeOnUnfound                                          bool
-	neverUnfound                                            bool
+	// heldByFormer keeps a version while any disk peering reached holds it whole; keepDoubted one every up member holds only in doubt though another disk proves it unacknowledged.
+	heldByFormer, keepDoubted bool
+	writeOnUnfound            bool
+	neverUnfound              bool
 	// skipPastGiveUp has peering of a PG given up skip every past interval, not only those up to the give-up.
 	skipPastGiveUp                          bool
 	forgetImage                             bool
@@ -735,7 +739,7 @@ func (r *Replica) splitOff(ctx *core.Context, prev, t *Table, out *ReplicaOutput
 	return gone
 }
 
-// dropLeft drops the store's gated versions of each PG the table names this disk in no interval of since the last activated one, as a decision keeping none of them would: peering reaches only those intervals' members and recovery reads only the current one's, so no decision of the PG comes here again, and gated they would hold the replay point and their segments for good. A chunk whose records are not yet resolved, or a store still replaying, waits for a later drain.
+// dropLeft drops the store's gated versions of each PG the table no longer names this disk in, as a decision keeping none of them would: peering and recovery reach only disks it names (PGEntry.Names), so no decision of the PG comes here again, and gated they would hold the replay point and their segments for good. A chunk whose records are not yet resolved, or a store still replaying, waits for a later drain.
 func (r *Replica) dropLeft(ctx *core.Context) {
 	r.leftDue = !r.st.Serving()
 	if r.leftDue || r.plant.leftNeverSettles {
@@ -754,19 +758,26 @@ func (r *Replica) dropLeft(ctx *core.Context) {
 	}
 }
 
-// names reports whether the table names this disk in PG pg's current interval or in one since its last activated; a PG it lacks counts as naming it.
+// names reports whether the table names this disk in PG pg (PGEntry.Names); a PG it lacks counts as naming it.
 func (r *Replica) names(pg core.PGID) bool {
 	_, e := r.table.entry(pg)
 	if e == nil {
 		return true
 	}
-	in := func(ms []Member) bool {
-		return slices.ContainsFunc(ms, func(m Member) bool { return m.Disk == r.cfg.Disk })
+	return slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == r.cfg.Disk }) ||
+		!r.plant.settleLeftEarly && slices.Contains(r.leftBy(e), r.cfg.Disk)
+}
+
+// leftBy returns the disks e names that are no member: those its PG left since it last recovered, and in its past intervals.
+func (r *Replica) leftBy(e *PGEntry) []uint32 {
+	left := e.Left
+	if r.plant.forgetLeftAtActivation {
+		left = nil
 	}
-	if in(e.Members) {
-		return true
+	for _, p := range e.Past {
+		left = leftSince(left, p.Members, e.Members)
 	}
-	return !r.plant.settleLeftEarly && slices.ContainsFunc(e.Past, func(p PastInterval) bool { return p.Interval >= e.Activated && in(p.Members) })
+	return left
 }
 
 // demote refuses the clients of the versions this disk ordered as the primary of a PG it no longer leads, since peering decides whether those versions stay. The store keeps them gated: the next decision this disk persists for the PG settles them.

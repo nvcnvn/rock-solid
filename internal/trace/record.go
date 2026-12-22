@@ -243,6 +243,8 @@ const (
 	// whose extent holds the bad blocks, which may lie outside them, and version the version the disk's live map
 	// stores that extent at.
 	OutRot
+	// OutLeft is a disk the PG of the OutEntry before it left since it last recovered: pg disk.
+	OutLeft
 	numNames
 )
 
@@ -400,6 +402,7 @@ var schemas = [numNames]schema{
 	OutBaseAnswer:     {"BaseAnswer", KindOutput, []field{fChunk, fVer, {"block", typeNum}, {"node", typeNum}, {"status", typeNum}}},
 	OutBaseEnd:        {"BaseEnd", KindOutput, []field{fChunk, fVer, {"block", typeNum}, {"how", typeNum}}},
 	OutRot:            {"Rot", KindOutput, []field{fDisk, fChunk, {"block", typeNum}, fVer}},
+	OutLeft:           {"Left", KindOutput, []field{fPG, fDisk}},
 }
 
 // persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and
