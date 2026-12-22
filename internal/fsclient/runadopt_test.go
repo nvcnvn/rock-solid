@@ -27,7 +27,8 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 // by client and open, an adoption listed Lost, failedAt the history's index of each fsync or close
 // that failed as lost with no fault to excuse it, and unclaimed those listed Lost that no process held, by node until its
 // daemon's next start, handed out again to an OPEN the crash left in flight; resumed the times of
-// the adoptions that resumed their session, by node, faults kept apart from faultAt, and woke the
+// the adoptions that resumed their session, by node, faults kept apart from faultAt, at those of
+// every adoption, and woke the
 // times each node resumed from a stop, and each successor took a state whose Sleep its node's
 // clocks had slept past, as the sim tells. adoptions, cuts and
 // failed count the adoptions, the crashes that cut a state's flush and the calls failed as lost.
@@ -39,7 +40,7 @@ type adoptRun struct {
 		lostOpens               map[lostOpen]bool
 		failedAt                map[int]bool
 		unclaimed               [maxClients]map[uint64]bool
-		resumed, woke           [maxClients][]core.Tick
+		resumed, woke, at       [maxClients][]core.Tick
 		err                     error
 		adoptions, cuts, failed int
 	}
@@ -173,6 +174,7 @@ func (r *fsRun) adopted(d, old *daemon) {
 	now := r.s.Time()
 	r.tape.Record(0, 0, d.k, "daemon %d adopts its predecessor's mount (session %d, its state's %d)", d.k, old.live, old.stSession)
 	d.resumed = old.resumed
+	r.adopt.at[d.k] = append(r.adopt.at[d.k], now)
 	if old.live != old.stSession {
 		r.faultAt[d.k] = append(r.faultAt[d.k], now)
 		r.takes[d.k] = append(r.takes[d.k], now)
