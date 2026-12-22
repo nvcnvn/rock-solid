@@ -88,7 +88,6 @@ var owed = map[string]bool{
 	"TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts":           true,
 	"TestNodesRunAFencedVoterFirstInANodesListMarksNoLiveDiskDown":          true,
 	"TestNodesRunAStoppedLeadersSuccessorMarksNoLiveDiskDown":               true,
-	"TestOnceAPurgeSettlesNoChunkOfADeletedInodeRemains":                    true,
 	"TestP7SplitsAPoolWithWritesInFlight":                                   true,
 	"TestPeeringKeepsAcknowledgedWritesAcrossPrimaries":                     true,
 	"TestPeeringKeepsAcknowledgedWritesAcrossPrimariesAtMinLiveOne":         true,
