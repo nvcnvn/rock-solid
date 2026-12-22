@@ -326,8 +326,8 @@ func TestCreateMkdirLinkSymlink(t *testing.T) {
 	target := bytes.Repeat([]byte("t"), 4095)
 	link := ino(2, 7)
 	h.ok(h.f.Create(photos, h.up(photos), b("ln"), link, &symlinkA, target, 30*second))
-	if n := len(h.keysOf(link)); n != 1+5 {
-		t.Fatalf("a 4,095-byte target took %d values, want 5 and the attributes", n)
+	if n := len(h.keysOf(link)); n != 2+5 {
+		t.Fatalf("a 4,095-byte target took %d values, want 5, the attributes and the birth time", n)
 	}
 	head, _ := h.s.tree.Get(h.key(link, InodeTarget, ""))
 	m, got, err := DecodeHead(head)
@@ -696,8 +696,8 @@ func TestLocks(t *testing.T) {
 	h.ok(h.f.Lock(f, LockShared, 4, nil, nil, 0, 0))
 	h.ok(h.f.Lock(f, LockExclusive, 4, []Holder{{LockShared, 4, true, nil}}, nil, 0, 0))
 	h.ok(h.f.Lock(f, LockShared, 4, []Holder{{LockExclusive, 4, true, nil}}, nil, 0, 0))
-	if ks := h.keysOf(f); len(ks) != 2 || !h.has(mustKey(&Key{Space: SpaceFS, Volume: 5, Inode: f, Tag: InodeLock, Mode: LockShared, Session: 4})) {
-		t.Fatalf("after LOCK_SH, LOCK_EX, LOCK_SH by one session: %q, want the attributes and l/s/4", ks)
+	if ks := h.keysOf(f); len(ks) != 3 || !h.has(mustKey(&Key{Space: SpaceFS, Volume: 5, Inode: f, Tag: InodeLock, Mode: LockShared, Session: 4})) {
+		t.Fatalf("after LOCK_SH, LOCK_EX, LOCK_SH by one session: %q, want the attributes, the birth time and l/s/4", ks)
 	}
 	h.ok(h.f.Unlock(f, LockShared, 4, nil, nil, 0))
 
@@ -739,11 +739,11 @@ func TestXattrsAndCaseIndex(t *testing.T) {
 	}
 	forkHead, _ := h.s.tree.Get(h.key(f, InodeXattr, "user.fork"))
 	h.ok(h.f.SetXattr(f, h.read(f), h.up(f), b("user.fork"), b("small"), bytes.Clone(forkHead), false, 0))
-	if ks := h.keysOf(f); len(ks) != 3 {
+	if ks := h.keysOf(f); len(ks) != 4 {
 		t.Fatalf("a shorter value left %d keys: its old pieces must go", len(ks))
 	}
 	h.ok(h.f.RemoveXattr(f, h.read(f), h.up(f), b("user.fork"), b("\x00small"), 0))
-	if ks := h.keysOf(f); len(ks) != 2 {
+	if ks := h.keysOf(f); len(ks) != 3 {
 		t.Fatal("removexattr")
 	}
 	// XATTR_CREATE fails, final, on a name there; any other set, not final, on a head that changed.

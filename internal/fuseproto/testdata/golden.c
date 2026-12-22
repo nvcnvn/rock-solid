@@ -345,6 +345,12 @@ int main(void)
 	put(&sxo, sizeof(sxo));
 	emit("statx_reply");
 
+	sxo.stat.mask |= 0x800 /* STATX_BTIME */;
+	sxo.stat.btime = (struct fuse_sx_time){.tv_sec = 1700000000, .tv_nsec = 14};
+	out(0, 0x188);
+	put(&sxo, sizeof(sxo));
+	emit("statx_birth_reply");
+
 	struct fuse_open_out oo = {.fh = 7, .open_flags = FOPEN_DIRECT_IO};
 	out(0, 0x15a);
 	put(&oo, sizeof(oo));

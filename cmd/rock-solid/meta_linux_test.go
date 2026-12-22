@@ -87,8 +87,8 @@ func TestMetaExportVerifiesAndKeepsTheVerifiedOne(t *testing.T) {
 			}
 		}
 		return nil
-	}); err != nil || fileKeys != 1 {
-		t.Fatalf("the export holds %d keys of the file, want its attributes: %v", fileKeys, err)
+	}); err != nil || fileKeys != 2 {
+		t.Fatalf("the export holds %d keys of the file, want its attributes and birth time: %v", fileKeys, err)
 	}
 
 	ghost, err := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: 1, Inode: sub, Tag: meta.InodeEntry, Name: []byte("ghost")})

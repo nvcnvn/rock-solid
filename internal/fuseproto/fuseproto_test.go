@@ -191,6 +191,9 @@ func TestWriteDataStaysInItsFrame(t *testing.T) {
 	}
 }
 
+// birth7 is entry7's birth time.
+var birth7 = Time{Sec: 1700000000, Nsec: 14}
+
 var entry7 = Entry{NodeID: 7, Generation: 3, EntryValid: 1, AttrValid: 2, EntryValidNsec: 500, AttrValidNsec: 600, Attr: attr(7)}
 
 func attr(ino uint64) Attr {
@@ -208,11 +211,12 @@ func TestGoldenRepliesEncode(t *testing.T) {
 		"init_reply": AppendInit(nil, 2, &InitOut{Major: 7, Minor: 45, MaxReadahead: 131072,
 			Flags:         FlagAsyncRead | FlagParallelDirops | FlagMaxPages | FlagInitExt | FlagAutoInvalData,
 			MaxBackground: 16, CongestionThreshold: 12, MaxWrite: 128 << 10, TimeGran: 1, MaxPages: 32}),
-		"entry_reply":  AppendEntry(nil, 0x800000000000014a, &entry7),
-		"attr_reply":   AppendAttr(nil, 0x154, 2, 600, &entry7.Attr),
-		"statx_reply":  AppendStatx(nil, 0x188, 2, 600, &entry7.Attr),
-		"open_reply":   AppendOpen(nil, 0x15a, Open{Fh: 7, Flags: OpenDirectIO}),
-		"create_reply": AppendCreate(nil, 0x158, &entry7, Open{Fh: 7, Flags: OpenKeepCache}),
+		"entry_reply":       AppendEntry(nil, 0x800000000000014a, &entry7),
+		"attr_reply":        AppendAttr(nil, 0x154, 2, 600, &entry7.Attr),
+		"statx_reply":       AppendStatx(nil, 0x188, 2, 600, &entry7.Attr, nil),
+		"statx_birth_reply": AppendStatx(nil, 0x188, 2, 600, &entry7.Attr, &birth7),
+		"open_reply":        AppendOpen(nil, 0x15a, Open{Fh: 7, Flags: OpenDirectIO}),
+		"create_reply":      AppendCreate(nil, 0x158, &entry7, Open{Fh: 7, Flags: OpenKeepCache}),
 		"read_reply": func() []byte {
 			b := append(make([]byte, OutHeaderSize), "w0:00001"...)
 			PutDataReply(b, 0x15c)
@@ -371,7 +375,7 @@ func TestDecodeAndReplyAllocateNothing(t *testing.T) {
 		},
 		"statx": func() {
 			_ = Decode(frames["statx"], &r)
-			out = AppendStatx(out[:0], r.Unique, 1, 0, &entry7.Attr)
+			out = AppendStatx(out[:0], r.Unique, 1, 0, &entry7.Attr, &birth7)
 		},
 		"lookup": func() {
 			_ = Decode(frames["lookup"], &r)

@@ -180,17 +180,31 @@ func AppendAttr(dst []byte, unique, valid uint64, validNsec uint32, a *Attr) []b
 	return appendAttr(dst, a)
 }
 
-// StatxBasic is STATX_BASIC_STATS, the fields a STATX reply fills: every one but the birth time.
-const StatxBasic = 0x7ff
+// StatxBasic is STATX_BASIC_STATS, the fields every STATX reply fills, and StatxBtime STATX_BTIME,
+// the birth time.
+const (
+	StatxBasic = 0x7ff
+	StatxBtime = 0x800
+)
 
-// AppendStatx appends the reply of STATX: a's fields as fuse_statx_out with mask StatxBasic,
-// cached for valid seconds and validNsec.
-func AppendStatx(dst []byte, unique, valid uint64, validNsec uint32, a *Attr) []byte {
+// Time is a time since the Unix epoch.
+type Time struct {
+	Sec  uint64
+	Nsec uint32
+}
+
+// AppendStatx appends the reply of STATX: a's fields as fuse_statx_out with mask StatxBasic, and
+// the birth time unless nil, cached for valid seconds and validNsec.
+func AppendStatx(dst []byte, unique, valid uint64, validNsec uint32, a *Attr, birth *Time) []byte {
+	mask, btime := uint32(StatxBasic), [2]uint64{}
+	if birth != nil {
+		mask, btime = mask|StatxBtime, [2]uint64{birth.Sec, uint64(birth.Nsec)}
+	}
 	dst = appendOutHeader(dst, statxOutSize, 0, unique)
 	dst = le.AppendUint64(dst, valid)
 	dst = le.AppendUint32(dst, validNsec)
 	dst = append(dst, make([]byte, 4+16)...)
-	dst = le.AppendUint32(dst, StatxBasic)
+	dst = le.AppendUint32(dst, mask)
 	dst = le.AppendUint32(dst, a.Blksize)
 	dst = le.AppendUint64(dst, 0)
 	dst = le.AppendUint32(dst, a.Nlink)
@@ -201,7 +215,7 @@ func AppendStatx(dst []byte, unique, valid uint64, validNsec uint32, a *Attr) []
 	for _, v := range [...]uint64{a.Ino, a.Size, a.Blocks, 0} {
 		dst = le.AppendUint64(dst, v)
 	}
-	for _, t := range [...][2]uint64{{a.Atime, uint64(a.AtimeNsec)}, {}, {a.Ctime, uint64(a.CtimeNsec)}, {a.Mtime, uint64(a.MtimeNsec)}} {
+	for _, t := range [...][2]uint64{{a.Atime, uint64(a.AtimeNsec)}, btime, {a.Ctime, uint64(a.CtimeNsec)}, {a.Mtime, uint64(a.MtimeNsec)}} {
 		dst = le.AppendUint64(le.AppendUint64(dst, t[0]), t[1])
 	}
 	dst = le.AppendUint32(dst, a.Rdev>>8&0xfff)

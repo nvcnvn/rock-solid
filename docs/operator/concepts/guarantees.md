@@ -23,6 +23,8 @@ line is linked; this page says what to expect.
   ([Sessions and fencing](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/sessions.md#sessions-and-fencing))
 - **A PVC's size is a quota** on the sum of its files' sizes: a write past it fails with `ENOSPC`, and `df`
   shows it as the volume's size.
+- **`stat` shows when a file was made** (its birth time), except for files made by a build from before
+  2026-12-23, which show none.
 - **A mount survives its daemon's restart,** through the descriptor holder in the CSI node plugin pod.
 - **A planned stop can't lose data by itself:** `node maintenance` and `node safe-to-stop` refuse a stop
   that would take a chunk's last clean copy or a metadata group's majority.
