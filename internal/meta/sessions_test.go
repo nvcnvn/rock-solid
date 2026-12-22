@@ -946,7 +946,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 	}
 	commit := func(in *ControlInputs) {
 		in.Now, firstStep = r.now, min(firstStep, now)
-		proposed := r.propose(in)
+		proposed := r.propose(fz.pool(r, in))
 		take(r.started)
 		if !proposed {
 			return
@@ -1274,7 +1274,7 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 					if !faults || lag.IntN(3) == 0 {
 						held[n] = r.ctl.SessionTable().Storage()
 					}
-					r.heartbeat(&NodeReport{Node: n, Meta: true, Opened: []OpenedDisk{{Device: devOf(n), Log: logOf(n)}}, Sessions: held[n].Version})
+					r.heartbeat(&NodeReport{Node: n, Meta: true, Opened: []OpenedDisk{{Device: devOf(n), Log: logOf(n), Blocks: 1 << 28}}, Sessions: held[n].Version})
 					r.beat(n, 0, false)
 				}
 				r.event(0, nil)

@@ -177,7 +177,7 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 	*a = SessionAnswer{Request: b.Request, Raw: t.Raw, Status: SessionFenced, Issuer: c.issuer, Grants: a.Grants[:0]}
 	if !c.live(b.Session) {
 		if _, inTable := slices.BinarySearchFunc(c.sess.Sessions, b.Session, cmpSession); !inTable || !c.plant.fencedRenews {
-			c.grant(t.Boot, b, inTable, false, a)
+			c.grant(t.Boot, b, inTable, c.plant.fencedGrants, a)
 			return true
 		}
 	}
@@ -199,7 +199,7 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 	if !tm.evict || c.plant.evictedRenews {
 		tm.at, tm.wait, a.Status = t, wait, SessionRenewed
 	}
-	c.grant(t.Boot, b, true, !tm.evict, a)
+	c.grant(t.Boot, b, true, !tm.evict || c.plant.evictedGrants, a)
 	return true
 }
 
@@ -343,6 +343,9 @@ type sessionPlants struct {
 	// fenced session still in its table or one it is evicting, or answers a start sent again with
 	// the session it started, though fenced.
 	fencedRenews, evictedRenews, fencedStarts bool
+	// fencedGrants and evictedGrants are the protocol fuzzer's: the leader grants space to a fenced
+	// session still in its table, or to one it is evicting.
+	fencedGrants, evictedGrants bool
 }
 
 // due reports whether the session's wait has passed on both of the leader's clocks at t.
