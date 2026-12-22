@@ -514,17 +514,18 @@ LeaveState(ap) ==
 
 LeaveInit == LeaveState(3)
 \* The base voters run, Kept leading term 1, its empty entry committed and applied on each, and
-\* the replicas the plan adds hold no log yet, those of L asking.
+\* the replicas the plan adds hold no log yet, those of L asking: a base
+\* voter of L lost its log after that entry, which the leader counts it holding.
 RunningLost(L) ==
-    /\ term = [r \in Replicas |-> IF r \in BaseVoters THEN 1 ELSE 0]
+    /\ term = [r \in Replicas |-> IF r \in BaseVoters \ L THEN 1 ELSE 0]
     /\ leader = [r \in Replicas |-> r = Kept]
-    /\ log = [r \in Replicas |-> IF r \in BaseVoters THEN <<Entry(1, NoConf)>> ELSE <<>>]
-    /\ commit = [r \in Replicas |-> IF r \in BaseVoters THEN 1 ELSE 0]
+    /\ log = [r \in Replicas |-> IF r \in BaseVoters \ L THEN <<Entry(1, NoConf)>> ELSE <<>>]
+    /\ commit = [r \in Replicas |-> IF r \in BaseVoters \ L THEN 1 ELSE 0]
     /\ applied = commit
     /\ match = [r \in Replicas |->
                   IF r = Kept THEN [k \in Replicas |-> IF k \in BaseVoters THEN 1 ELSE 0] ELSE NoMatch]
     /\ hbCommit = [r \in Replicas |-> 0]
-    /\ up = [r \in Replicas |-> r \in BaseVoters \ Stopped]
+    /\ up = [r \in Replicas |-> r \in BaseVoters \ (Stopped \cup L)]
     /\ gone = [r \in Replicas |-> FALSE]
     /\ crashes = 0
     /\ resets = 0
@@ -540,14 +541,14 @@ RunningLost(L) ==
     /\ dead = {}
     /\ reported = {}
     /\ heard = [r \in Replicas |->
-                  IF r = Kept THEN BaseVoters \ {Kept} ELSE IF r \in BaseVoters THEN {Kept} ELSE {}]
+                  IF r = Kept THEN BaseVoters \ {Kept} ELSE IF r \in BaseVoters \ L THEN {Kept} ELSE {}]
     /\ lost = L
-    /\ nolog = Replicas \ BaseVoters
+    /\ nolog = (Replicas \ BaseVoters) \cup L
     /\ ask = [r \in Replicas |-> Idle]
 
 RunningInit == RunningLost({})
-\* RunningInit, the replicas the plan adds asking as StartLost's do.
-AddedAskInit == RunningLost(Plan \ BaseVoters)
+\* RunningInit, the voters the plan drops and those it adds asking.
+ReplacedAskInit == RunningLost((BaseVoters \ Plan) \cup (Plan \ BaseVoters))
 
 \* LeaveUnappliedInit is LeaveInit with the voters other than the dropped one yet to apply the
 \* joint configuration they know committed, so none of the plan's voters has reported, whatever
@@ -1180,13 +1181,13 @@ FairCrash(r) == Leads(r) /\ Crash(r)
 FairWipe(r) == r \notin Plan /\ ~Leads(r) /\ BaseVoters \cap nolog = {} /\ Wipe(r)
 FairHalt(r) == Leads(r) /\ Halt(r)
 
+\* The replicas whose answers come in steps of their own: none with Ask = "once".
+Askers == IF Ask = "once" THEN {} ELSE Replicas
 FairNext ==
     \/ LiveSteps \/ LiveElect
     \/ \E r \in Replicas : LiveTransfer(r) \/ FairCrash(r) \/ FairHalt(r) \/ Die(r) \/ Hang(r) \/ FairWipe(r)
     \/ \E l, i \in Replicas : HandOffFails(l, i)
-    \/ \E r, p \in Replicas : Answer(r, p)
-\* The replicas whose answers come in steps of their own: none with Ask = "once".
-Askers == IF Ask = "once" THEN {} ELSE Replicas
+    \/ \E r \in Askers, p \in Replicas : Answer(r, p)
 Fairness ==
     /\ WF_vars(LiveElect)
     /\ \A l \in Replicas : WF_vars(LiveTransfer(l))
@@ -1196,7 +1197,7 @@ Fairness ==
     /\ \A r \in Replicas : WF_vars(\E l \in Replicas : AskLeader(r, l))
     /\ \A r \in Askers : WF_vars(\E p \in Replicas : Answer(r, p))
     /\ \A i, p \in Replicas : WF_vars(AddLearner(i, p))
-    /\ \A i \in Replicas : WF_vars(\E l, d \in Replicas : Swap(i, l, d) \/ Promote(i, l))
+    /\ \A i \in Replicas : WF_vars((\E l, d \in Replicas : Swap(i, l, d)) \/ \E l \in Replicas : Promote(i, l))
     /\ \A i \in Replicas : WF_vars(\E x \in Replicas : Remove(i, x))
 
 FairSpec == Init /\ [][FairNext]_vars /\ Fairness
@@ -1259,10 +1260,8 @@ LeaveHoldersDown == \A r \in Replicas : ~up[r] => r \in {Dropped} \cup ((BaseVot
 \* No replica holds a joint configuration (a state constraint): learners come and go, voters stay.
 NoSwap == \A r \in Replicas : \A k \in 1 .. Len(log[r]) : log[r][k].cfg.out = {}
 
-\* The voters the plan keeps are interchangeable (safety configurations only), and from RunningInit
-\* those it drops.
+\* The voters the plan keeps are interchangeable (safety configurations only).
 Symmetry == Permutations(BaseVoters \cap Plan)
-DroppedSymmetry == Permutations(BaseVoters \ Plan)
 
 TypeOK ==
     /\ term \in [Replicas -> 0 .. MaxTerm]
