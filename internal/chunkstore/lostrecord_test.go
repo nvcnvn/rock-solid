@@ -116,13 +116,13 @@ func TestARottenHeaderMidLogLosesNoAcknowledgedWrite(t *testing.T) {
 	}
 }
 
-// The primary's record of acknowledged v2, its log's last, has a bit of its header's magic, log ID or sequence rot
-// before a restart (#315): its first sector, with its place set back, still checks, so the replay passes the record as
+// The primary's record of acknowledged v2, its log's last, has a bit of its header's magic, log ID, sequence or LSN rot
+// before a restart (#315, #353): its first sector, with that field set back, still checks, so the replay passes the record as
 // lost rather than drop it as a torn round's, and the primary answers peering lost while the other member holds v2
 // whole. Peering keeps v2 and refills the primary.
 func TestARottenHeaderOnTheLastRecordLosesNoAcknowledgedWrite(t *testing.T) {
 	t.Parallel()
-	for _, at := range []int{0, 16, 24} {
+	for _, at := range []int{0, 16, 24, 33} {
 		t.Run(fmt.Sprint(at), func(t *testing.T) {
 			t.Parallel()
 			geo, err := disklog.GeometryFor(diskBytes)

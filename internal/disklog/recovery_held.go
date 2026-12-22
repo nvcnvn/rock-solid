@@ -594,7 +594,7 @@ func (r *Recovery) again(s int, seg, pos uint32) bool {
 func (r *Recovery) noHeader(s int, seg, pos uint32, rot uint64) {
 	lba := r.sb.LBA(seg, pos)
 	if rot != 0 {
-		r.badHeader(s, seg, pos, rot)
+		r.badHeader(s, seg, pos, rot, nil)
 		return
 	}
 	if slices.Contains(r.unread, lba) {
