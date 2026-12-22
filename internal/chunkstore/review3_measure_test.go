@@ -57,6 +57,9 @@ func TestReview3ManyWritesAtOnceOnADiskFarPastItsRoom(t *testing.T) {
 
 var rv3Reset = rv3
 
+// rv3After is how many of 50 writes one at a time, with none in flight, fail after rv3Busy's own did.
+var rv3After int
+
 func rv3Many(t *testing.T, seed uint64, free, together int) (failed int) {
 	x := newHeldRun(t)
 	x.r = core.NewRand(seed)
@@ -206,6 +209,17 @@ func rv3Busy(t *testing.T, geo disklog.Geometry, blocks, lag int, held bool, chu
 		put(int(r.Below(uint64(chunks))), int(r.Below(uint64(per))))
 	}
 	w := float64(h.s.writtenBytes() - from)
+	if was := failed; was > 0 {
+		commit(0)
+		failed = 0
+		for range 50 {
+			put(int(r.Below(uint64(chunks))), int(r.Below(uint64(per))))
+			commit(0)
+		}
+		rv3After, failed = failed, was
+	} else {
+		rv3After = 0
+	}
 	return float64(h.s.cl.relog.bytes-again) / w, float64(h.s.log.DurableBytes()-dur) / w, failed, n
 }
 
@@ -218,9 +232,15 @@ func TestReview3TheEdgeOfABusyDisk(t *testing.T) {
 		geo = disklog.Geometry{SegmentBlocks: 256, SegmentCount: 96}
 	}
 	at := int(geo.DiskBlocks()) * 38 / 100 / 128
-	for _, blocks := range []int{1, 4} {
-		for _, lag := range []int{4, 16, 64} {
-			for chunks := at - 3; chunks <= at+2; chunks++ {
+	env := func(k string, def int) int {
+		if n, err := strconv.Atoi(os.Getenv(k)); err == nil {
+			return n
+		}
+		return def
+	}
+	for _, blocks := range []int{env("RV3_BLOCKS", 1)} {
+		for _, lag := range []int{env("RV3_LAG", 16)} {
+			for chunks := at - 2; chunks <= at+1; chunks++ {
 				line := ""
 				for _, v := range vs {
 					rv3.div, rv3.noShort, rv3.noWait = v.div, v.noShort, v.noWait
@@ -228,12 +248,15 @@ func TestReview3TheEdgeOfABusyDisk(t *testing.T) {
 					for seed := range uint64(rv3Seeds(2)) {
 						r, _, f, _ := rv3Busy(t, geo, blocks, lag, false, chunks, 592000+seed)
 						line += " " + strconv.Itoa(f)
+						if rv3After > 0 {
+							line += "/" + strconv.Itoa(rv3After)
+						}
 						if r > 0.5 {
 							line += "(relogs " + strconv.FormatFloat(r, 'f', 1, 64) + "x)"
 						}
 					}
 				}
-				t.Logf("seg %d blocks %d lag %d chunks %d (%.1f%%): failed of 4000%s", geo.SegmentBlocks, blocks, lag, chunks, float64(chunks*12800)/float64(geo.DiskBlocks()), line)
+				t.Logf("seg %d blocks %d lag %d chunks %d (%.1f%%): failed of 4000/of 50 alone after%s", geo.SegmentBlocks, blocks, lag, chunks, float64(chunks*12800)/float64(geo.DiskBlocks()), line)
 			}
 		}
 	}
