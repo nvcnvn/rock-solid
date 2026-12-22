@@ -37,6 +37,11 @@ const (
 // every planned voter applied the plan's configuration, the node of the cut-off replica, if that
 // replica learned its removal, deletes it.
 type replacement struct {
+	// voters is how many of the first nodes boot the group, 0 standing for simNodes, and to the plan's
+	// voters, or nil for the replacement: with to, no node is cut off and dead is the lone voter the
+	// plan moves, or -1 for a group that grows.
+	voters                                                int
+	to                                                    []uint64
 	crash, pauseD, early, cutLeader, outgoing, wedge, die bool
 	cutAt, planDelay, healDelay                           core.Tick
 	dead                                                  int
@@ -129,6 +134,32 @@ func newReplaceCluster(seed uint64, p plants, set sim.Settings, crash, pauseD bo
 		wedge: rng.Chance(1, 2), die: rng.Chance(1, 2)}, nil)
 }
 
+// newMoveCluster runs a group of the first voters nodes whose plan is the voters to from 1 to 4 s in:
+// a lone voter moved, or a group that grows. crash and pauseD are newReplaceCluster's.
+func newMoveCluster(seed uint64, p plants, set sim.Settings, voters int, to []uint64, crash, pauseD bool) *simCluster {
+	rng := core.NewRand(seed ^ 0x7e91ace)
+	r := &replacement{voters: voters, to: to, crash: crash, pauseD: pauseD, dead: -1, swapBy: -1, regressed: -1, wedged: -1,
+		cutAt: 1 << 62, healed: true, planAt: 1_000_000 + core.Tick(rng.Below(3_000_001))}
+	if !slices.Contains(to, 1) {
+		r.dead = 0
+	}
+	return newCluster(seed, p, set, r, nil)
+}
+
+func growCluster(seed uint64, p plants) *simCluster {
+	return newMoveCluster(seed, p, sim.DefaultSettings(), 1, []uint64{1, 2, 3}, false, true)
+}
+
+// A one-voter group whose leader promotes a learner alone only as it moves never reaches its plan.
+func TestAGroupThatPromotesALearnerAloneOnlyToMoveNeverGrows(t *testing.T) {
+	if !growCluster(0, plants{growsNever: true}).breaks(t, 0, invNewLeader) {
+		t.Fatal("the group reached its plan")
+	}
+	if c := growCluster(0, plants{}).run(t, 0); !c.done {
+		t.Fatalf("without the plant, on its plan at %d, done %v", c.rep.swappedAt, c.done)
+	}
+}
+
 // replace moves the replacement on after a step: cut a follower off, hand every replica the plan, reconnect the removed one.
 func (c *simCluster) replace() {
 	p := c.rep
@@ -140,13 +171,12 @@ func (c *simCluster) replace() {
 	case p.dead < 0 && now >= p.cutAt && slices.ContainsFunc(c.reps[:simNodes], func(r *simReplica) bool { return r != nil && r.leads }):
 		p.dead = slices.IndexFunc(c.reps[:simNodes], func(r *simReplica) bool { return r.leads == p.cutLeader })
 		p.planAt = now + p.planDelay
-	case p.dead >= 0 && p.plan == nil && now >= p.planAt:
-		for i := range simNodes {
-			if i != p.dead {
+	case (p.dead >= 0 || p.to != nil) && p.plan == nil && now >= p.planAt:
+		for i := range len(c.reps) {
+			if p.to == nil && i != p.dead || slices.Contains(p.to, uint64(i)+1) {
 				p.plan = append(p.plan, Peer{ID: uint64(i) + 1, Node: core.NodeID{Node: uint32(i)}})
 			}
 		}
-		p.plan = append(p.plan, Peer{ID: simNodes + 1, Node: core.NodeID{Node: simNodes}})
 		recorded := !c.conform
 		for _, r := range c.reps {
 			if r != nil && r.s != nil {
@@ -158,8 +188,9 @@ func (c *simCluster) replace() {
 			}
 		}
 		p.last = now
-		if nd := c.s.Node(simNodes); p.pauseD && nd.Up() && !nd.Paused() {
-			c.s.Pause(simNodes, clock.Suspend, 2_000_000, false)
+		last := uint32(len(c.reps) - 1)
+		if nd := c.s.Node(last); p.pauseD && nd.Up() && !nd.Paused() {
+			c.s.Pause(last, clock.Suspend, 2_000_000, false)
 		}
 	case !p.healed && p.regressed < 0 && (p.early && p.plan != nil && now >= p.planAt+p.healDelay || p.swappedAt != 0 && now >= p.swappedAt+1_000_000):
 		p.healed = true
@@ -193,7 +224,7 @@ func (c *simCluster) replace() {
 			p.halted, p.haltedShard = true, c.reps[p.wedged].s
 		}
 	}
-	if p.plan != nil && !p.deleted && c.reps[p.dead].s.removed && !slices.ContainsFunc(p.plan, func(v Peer) bool { return !p.holds(c.reps[v.ID-1]) }) {
+	if p.plan != nil && p.dead >= 0 && !p.deleted && c.reps[p.dead].s.removed && !slices.ContainsFunc(p.plan, func(v Peer) bool { return !p.holds(c.reps[v.ID-1]) }) {
 		d := c.reps[p.dead]
 		p.deleted, d.deleted, d.leads = true, true, false
 	}
@@ -316,7 +347,7 @@ func (c *simCluster) applied(r *simReplica, index, v uint64) {
 	if p == nil {
 		return
 	}
-	if r.id == simNodes && p.sinceSwap != 0 && v >= p.sinceSwap {
+	if r.id == len(c.reps)-1 && p.sinceSwap != 0 && v >= p.sinceSwap {
 		p.caughtUp = true
 	}
 	if now := c.s.Time(); p.plan != nil && p.swappedAt == 0 && r.id != p.dead && index > p.top {

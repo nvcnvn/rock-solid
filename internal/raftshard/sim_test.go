@@ -182,7 +182,7 @@ func newSimClusterOn(seed uint64, p plants, set sim.Settings) *simCluster {
 }
 
 // newCluster runs a group of three, with rep a fourth node whose fresh replica, ID 4, replaces
-// one of the three, and with disk each replica on a disk log.
+// one of the three, or the voters and the plan rep names, and with disk each replica on a disk log.
 func newCluster(seed uint64, p plants, set sim.Settings, rep *replacement, disk *diskRun) *simCluster {
 	set.MsgType = simMsgType
 	c := &simCluster{s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, next: 1, leaders: map[uint64]int{}, rep: rep, crashes: disk == nil && (rep == nil || rep.crash), disk: disk}
@@ -198,9 +198,13 @@ func newCluster(seed uint64, p plants, set sim.Settings, rep *replacement, disk 
 	c.inv.Register(invOnlyRemoved, func() error { return c.removed })
 	c.inv.Register(invTransferEnds, func() error { return c.unended })
 	c.inv.Register(invOneConf, func() error { return c.confSplit })
-	nodes := simNodes
+	nodes, voters := simNodes, simNodes
 	if rep != nil {
 		nodes++
+		if rep.to != nil {
+			nodes, voters = int(slices.Max(rep.to)), rep.voters
+		}
+		rep.voters = voters
 		c.inv.Register(invNewLeader, c.newLeader)
 		c.inv.Register(invHaltedStill, c.haltedStill)
 	}
@@ -214,8 +218,8 @@ func newCluster(seed uint64, p plants, set sim.Settings, rep *replacement, disk 
 	}
 	for id := range nodes {
 		// Without a disk log the storage outlives crashes: it is what the replica's rounds made durable.
-		c.storage[id] = bootStorage(simNodes)
-		if id == simNodes {
+		c.storage[id] = bootStorage(voters)
+		if id >= voters {
 			c.storage[id] = NewStorage()
 		}
 		c.s.AddNode(sim.DefaultClock, disks, func(n *sim.Node) { c.boot(n, id) })
@@ -671,7 +675,7 @@ func (r *simReplica) finish(ctx *core.Context, acts []core.Action) []core.Action
 	if hs, _, _ := r.s.cfg.Storage.InitialState(); hs.Commit < max(r.confAt, r.kept) && c.forgot == nil {
 		c.forgot = fmt.Errorf("replica %d would restart at commit index %d, having applied a configuration change at %d and up to %d before its last durable round", r.id, hs.Commit, r.confAt, r.kept)
 	}
-	c.done = c.afterCrash && (c.rep == nil || c.rep.removed && c.rep.caughtUp) && (c.disk == nil || c.disk.crashes == diskCrashes)
+	c.done = c.afterCrash && (c.rep == nil || (c.rep.removed || c.rep.dead < 0) && c.rep.caughtUp) && (c.disk == nil || c.disk.crashes == diskCrashes)
 	st := r.s.rn.BasicStatus()
 	r.leads = st.RaftState == raft.StateLeader && !r.deleted
 	if !r.leads {

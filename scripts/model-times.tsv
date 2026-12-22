@@ -427,6 +427,9 @@ sessions/neg-window-per-run.cfg	2
 voters/ci-ask-rounds-5.cfg	171
 voters/ci-die-live.cfg	21
 voters/ci-drop-learner.cfg	188
+voters/ci-grow.cfg	38
+voters/ci-grow-live.cfg	9
+voters/ci-grow-three.cfg	256
 voters/ci-halt-live.cfg	12
 voters/ci-halt.cfg	815
 voters/ci-hang-live.cfg	127
@@ -434,6 +437,8 @@ voters/ci-lease.cfg	311
 voters/ci-leave-die-live.cfg	324
 voters/ci-leave.cfg	144
 voters/ci-live-moved.cfg	308
+voters/ci-lone.cfg	31
+voters/ci-lone-live.cfg	15
 voters/ci-live.cfg	12
 voters/ci-maint.cfg	162
 voters/ci-maint-live.cfg	72
@@ -463,6 +468,7 @@ voters/neg-delete-unrecorded.cfg	162
 voters/neg-delete-waits-on-deleted.cfg	308
 voters/neg-eager.cfg	10
 voters/neg-fence-wedge.cfg	4
+voters/neg-grow-never.cfg	4
 voters/neg-halted-keeps-leading.cfg	3
 voters/neg-halted-silent.cfg	2
 voters/neg-hung-keeps-lease.cfg	1

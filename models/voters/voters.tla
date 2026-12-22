@@ -801,9 +801,27 @@ Swap(i, l, d) ==
     /\ CatchUpFirst => match[i][l] >= hbCommit[i]
     /\ Propose(i, Conf((c.in \ {d}) \cup {l}, c.in, c.lrn \ {l}), {l})
 
+\* A caught-up planned learner joins the voters alone, one change without a joint configuration, once
+\* the plan drops no voter but the leader: a group that grows, or a lone voter moving. A leader the
+\* plan drops does so only while no planned replica votes, and hands its leadership on otherwise.
+\* The invariants need the catch-up bar and one change at a time (CanChange); the other conditions only
+\* narrow what a leader does, so a trace alone shows that they are the code's.
+Grows == TRUE \* Never: only a lone voter moving promotes a learner alone
+Never == FALSE
+Promote(i, l) ==
+    LET c == LastConf(i) IN
+    /\ CanChange(i) /\ c.out = {}
+    /\ \E P \in ActsOn(c) :
+          l \in c.lrn \cap P /\ c.in \ P \subseteq {i} /\ ((Grows /\ i \in P) \/ c.in \cap P = {})
+    /\ CatchUpFirst => match[i][l] >= hbCommit[i]
+    /\ Propose(i, Conf(c.in \cup {l}, {}, c.lrn \ {l}), {l})
+
 \* A leader removes a learner its plan dropped, once every replica the plan names is a member, and
 \* a voter its plan dropped, but itself, once every replica the plan names is a voter and no learner
-\* is left: one change, without a joint configuration.
+\* is left: one change, without a joint configuration. No plan of the control plane has fewer voters than
+\* the group, so of voters only a lone one that moved is removed so; three voters going to two are
+\* unchecked. The invariants need only that the plan dropped x; the other conditions of the voter's
+\* case narrow what a leader does.
 Remove(i, x) ==
     LET c == LastConf(i) IN
     /\ CanChange(i) /\ c.out = {}
@@ -1135,6 +1153,7 @@ LiveSteps ==
     \/ \E r, l \in Replicas : AskLeader(r, l)
     \/ \E i, p \in Replicas : AddLearner(i, p)
     \/ \E i, l, d \in Replicas : Swap(i, l, d)
+    \/ \E i, l \in Replicas : Promote(i, l)
     \/ \E i, x \in Replicas : Remove(i, x)
     \/ \E r \in Replicas : Delete(r)
 
@@ -1180,7 +1199,7 @@ Fairness ==
     /\ \A r \in Replicas : WF_vars(Apply(r)) /\ WF_vars(Restart(r)) /\ WF_vars(Start(r)) /\ WF_vars(Sync(r))
     /\ \A r \in Replicas : WF_vars(\E l \in Replicas : AskLeader(r, l))
     /\ \A i, p \in Replicas : WF_vars(AddLearner(i, p))
-    /\ \A i \in Replicas : WF_vars(\E l, d \in Replicas : Swap(i, l, d))
+    /\ \A i \in Replicas : WF_vars((\E l, d \in Replicas : Swap(i, l, d)) \/ \E l \in Replicas : Promote(i, l))
     /\ \A i \in Replicas : WF_vars(\E x \in Replicas : Remove(i, x))
 
 FairSpec == Init /\ [][FairNext]_vars /\ Fairness

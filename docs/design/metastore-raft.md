@@ -76,6 +76,7 @@ sequenceDiagram
 | Learner that never catches up, replica never started or cut off | Replaced once it has not held its plan for `refill_after` while a majority does | (no spec checks this yet) `TestAFailoverStartsAStuckVotersCountOver` and the stuck-voter tests beside it (`internal/meta/members_test.go`) |
 | Drive moved to another node | Placed again under a new ID and swapped out | `ci-live-moved`, `deep-live-moved` |
 | Replacement joins as a voter, or is promoted before it caught up | Learner first, promoted only once caught up | `neg-voter-first`, `neg-eager` |
+| A group that grows, or a lone voter moved | The learner is promoted alone, as the plan drops no voter but the leader; a lone voter that moved is then removed alone by the one that took its place | `ci-grow`, `ci-grow-live`, `ci-grow-three`, `neg-grow-never`; `ci-lone`, `ci-lone-live` |
 | Two changes in flight, campaign with a committed change unapplied, a joint quorum counting one half | One change at a time; etcd-raft's rules kept | `neg-one-at-a-time`, `neg-campaign-unapplied`, `neg-joint-one-half` |
 | Leader acts on a stale plan, or removes a dropped learner before adding the planned replicas | `Shard.stale`: fresh IDs order plans; every planned replica is added first | `PlanVersions`, `AddsFirst`, `NoneReAdded`; `ci-drop-learner`; `neg-stale-plan`, `neg-remove-first` |
 | Replica misses its own removal | Asks its peers; a peer answers a non-member's message | `LearnsOnlyRemoved`; `neg-notice-any-index`, `neg-notice-non-member` |

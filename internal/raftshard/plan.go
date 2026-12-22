@@ -149,7 +149,7 @@ func (s *Shard) change(commit uint64) (raftpb.ConfChangeV2, bool) {
 		cc := one(raftpb.ConfChangeRemoveNode, s.conf.Voters[dropped])
 		cc.Changes = append(cc.Changes, raftpb.ConfChangeSingle{Type: raftpb.ConfChangeAddNode, NodeID: ready})
 		return cc, true
-	case ready != 0:
+	case ready != 0 && (!s.plant.growsNever || !planned(s.cfg.ID)):
 		return one(raftpb.ConfChangeAddNode, ready), true
 	case dropped >= 0 && len(s.conf.Learners) == 0:
 		return one(raftpb.ConfChangeRemoveNode, s.conf.Voters[dropped]), true
