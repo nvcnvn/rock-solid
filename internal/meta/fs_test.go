@@ -256,6 +256,13 @@ func TestReservations(t *testing.T) {
 	if _, ok := d.Slot(); ok || !d.NoSlots() {
 		t.Fatal("a shard past its last slot must have none")
 	}
+	// The one shard's limit is above the last slot a slot number holds.
+	var e Allocator
+	e.NeedSlots()
+	e.SlotsReserved(1<<SlotBits+SlotBatch, 1<<32-1)
+	if s, ok := e.Slot(); ok || !e.NoSlots() {
+		t.Fatalf("slot %#x, past the last, was handed out", s)
+	}
 }
 
 // A shard from slot 100 whose f no split wrote, reserved from by one fresh Allocator after
