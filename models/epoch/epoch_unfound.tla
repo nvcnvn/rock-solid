@@ -78,8 +78,9 @@ SpecForgotten == Init /\ [][Next /\ ForgottenOrder]_vars
 FormerStalePlans ==
     {[Plan(MoveOut3, TwoOnPG2, {"rot", "norot3", "lostrec", "restart", "aftermoves", "formers"}) EXCEPT !.k = 3]}
 StaleOrder ==
-    /\ vers' = vers \/ \A n \in 1..2 : ep[n] = IF vers = {} THEN 2 ELSE 3
+    /\ vers' = vers \/ \A n \in 1..2 : IvAt(n, 2) = IF vers = {} THEN 2 ELSE 3
     /\ step # 2 \/ step' = 2 \/ \A d \in 1..3 : Held2(d) = 1
+    /\ tbl' = tbl \/ Len(tbl) # 2 \/ step' = 3
     /\ \A d \in Disk : rot'[d] \subseteq rot[d] \/ (d = 2 /\ Held2(1) = 2 /\ Held2(2) = 2)
     /\ \A d \in Disk \ {1} : lost'[d] \subseteq lost[d]
     /\ run'[3] = run[3]

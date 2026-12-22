@@ -2738,11 +2738,13 @@ TornDoubts(d, c, L) ==
 \* it lists nothing of c, or lists it only as its copy was ahead (Ahead). A
 \* later write above them is no matter: peering keeps it, or drops it and the
 \* next restart gives the copy back. A member that lists c for a gap, or as it
-\* answered lost, cannot tell what it holds and does not count.
+\* answered lost, cannot tell what it holds and does not count, nor does a disk
+\* the table no longer names, which nothing reads.
 HoldsWhole(e, c) ==
     LET want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
         got == Content(c, dlog[e][c] \ Uncopied(e, c))
     IN /\ miss[e][c] = NoMiss \/ c \in ahd[e]
+       /\ Named(Len(tbl), ChunkPG[c], e)
        /\ \A b \in 1..Blocks[c] : got[b] >= want[b]
 
 \* With "lostrec", a replay may pass a record it cannot read whose LSN a later
@@ -3442,6 +3444,9 @@ NoStranded ==
 \* a source too (FormerSources).
 \* Nor is one claimed of a chunk whose kept version a peering kept for a lost
 \* member (KeptForLost), this decision's or the earlier one that fixed it.
+\* A member that lists the chunk only as its copy was ahead counts until it
+\* restarts, though it serves nothing before: the store cannot take back what it
+\* mapped over the kept version, and its next replay does (AheadStaysListed).
 PrimarySource ==
     \A p \in PG, n \in Node, c \in Chunk :
        LET A == {v \in AckedV(c) : IvOfV(v) <= IvAt(n, p)}
@@ -3457,6 +3462,7 @@ PrimarySource ==
              \/ \E d \in Mem(p, IvAt(n, p)) :
                    /\ HoldsAckedOf(d, c, A)
                    /\ \/ miss[d][c] = NoMiss
+                      \/ c \in ahd[d] /\ \E g \in rdrp[d] : g.c = c
                       \/ /\ miss[d][c] > Newest(A)
                          /\ d = PrimDisk(p, IvOfV(miss[d][c]))
                          /\ miss[d][c] \notin dlog[d][c]
