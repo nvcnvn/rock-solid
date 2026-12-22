@@ -282,6 +282,8 @@ type plants struct {
 	// decision marker map the versions replay held back that its decision dropped; lostReplayClears has a decision marker
 	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears); ignoreImageFlag has replay ignore image entries.
 	mapOnReplay, replayForgetsDrops, lostReplayClears, ignoreImageFlag bool
+	// aheadStaysListed leaves a chunk listed for a write replay dropped.
+	aheadStaysListed bool
 	// leftDropInMemory has DropLeft drop in memory alone, as Settle does (the epoch model's LeftDropInMemory).
 	leftDropInMemory bool
 	// replayCopyAsWrite replays a copy entry as a write of its blocks, mapping them whether or not a map still stores them at the source.
@@ -1902,6 +1904,9 @@ func (s *Store) settleHeld(d *disklog.Entry) {
 				s.ix.recoveryDropped(d.Pool, c, run[k].entry.Version)
 			}
 		}
+	}
+	for _, c := range s.ix.ahead {
+		s.ix.caughtDown(d.Pool, c)
 	}
 }
 

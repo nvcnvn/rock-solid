@@ -212,18 +212,24 @@ func TestAVersionInDoubtAFormerDiskProvesUnacknowledgedIsDropped(t *testing.T) {
 // restart then drops Y and leaves it holding X whole, still listed; the primary restarts past the lost record of X. Disk 2 is X's
 // one copy and serves it (#354, seeds 34300608 and 34400634 of the rot run).
 func TestAMemberListedForAWriteItDroppedServesTheKeptVersion(t *testing.T) {
-	t.Skip("#354: replay leaves a member listed for a write it dropped")
-	c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
-	c.orderY(2)
-	x := c.top(1, c.ch)
-	c.restart(1)
-	c.loseTop(1, x)
-	c.s.Node(0).Disk(0).StickyBad(x.LBA, x.LBA, sim.DamageRead)
-	c.interval(2, 0, Member{Disk: 1}, Member{Disk: 2})
-	c.restart(2)
-	c.restart(1)
-	c.interval(3, 0, Member{Disk: 1}, Member{Disk: 2})
-	c.readsAcked()
+	run := func(plant bool) unfoundRig {
+		c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
+		c.storePlants.aheadStaysListed = plant
+		c.orderY(2)
+		x := c.top(1, c.ch)
+		c.restart(1)
+		c.loseTop(1, x)
+		c.s.Node(0).Disk(0).StickyBad(x.LBA, x.LBA, sim.DamageRead)
+		c.interval(2, 0, Member{Disk: 1}, Member{Disk: 2})
+		c.restart(2)
+		c.restart(1)
+		c.interval(3, 0, Member{Disk: 1}, Member{Disk: 2})
+		return c
+	}
+	run(false).readsAcked()
+	if run(true).acknowledged() {
+		t.Fatal("with aheadStaysListed the chunk still reads")
+	}
 }
 
 // Y is acknowledged on both members. It rots on disk 2, which restarts holding it in doubt over X, and disk 1 restarts past the
