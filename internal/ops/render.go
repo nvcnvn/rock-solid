@@ -510,7 +510,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			b.WriteString(fmt.Sprintf("maint    until %s, or sooner: once the node is back, or by node maintenance -end\n", ago(-int64(d.MaintenanceLeftUs))))
 		}
 		if d.Hold {
-			b.WriteString(fmt.Sprintf("hold     refills held until %s, or node hold -end\n", ago(-int64(d.HoldLeftUs))))
+			b.WriteString(fmt.Sprintf("hold     refills held until %s, or sooner: once the node is back, or by node hold -end\n", ago(-int64(d.HoldLeftUs))))
 		}
 		if d.Failing != "" {
 			b.WriteString(fmt.Sprintf("failing  %s\n", d.Failing))

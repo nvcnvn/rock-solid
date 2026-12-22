@@ -37,7 +37,7 @@ var (
 )
 
 // diskMark is an operator's maintenance mark on a disk, or with hold a hold of its refills, until a time on the leader's clock
-// or, for a maintenance mark, the disk's return: away is set once the detector had the disk silent for node_down_after under it.
+// or the disk's return: away is set once the detector had the disk down under it, for a maintenance mark as silent for node_down_after.
 type diskMark struct {
 	disk  uint32
 	hold  bool
@@ -83,7 +83,7 @@ func (c *Control) expire(now core.Tick) {
 	for i := range c.marks {
 		m := &c.marks[i]
 		if mark, _ := c.det.Mark(m.disk); mark == chunkstore.MarkDown {
-			m.away = m.away || !m.hold && c.det.Silent(m.disk)
+			m.away = m.away || m.hold || c.det.Silent(m.disk)
 		} else if m.away && c.det.Known(m.disk) {
 			m.until = min(m.until, now)
 		}
@@ -256,8 +256,8 @@ func (c *Control) downNode(ids []uint32) bool {
 	return true
 }
 
-// Hold holds the refills of node's down disks past refill_after until now+d, or with end ends the
-// hold, which the next Step commits; a member of a PG below min_live still refills after
+// Hold holds the refills of node's down disks past refill_after until now+d, each disk's until it is
+// up if that is sooner, or with end ends the hold, which the next Step commits; a member of a PG below min_live still refills after
 // degraded_refill_after. ErrUnknownNode for a node with no disk; ErrNodeNotDown unless every disk
 // of it is down. An end of no hold passes.
 func (c *Control) Hold(now core.Tick, node uint32, d core.Tick, end bool) error {

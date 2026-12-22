@@ -923,7 +923,7 @@ func TestNodeActionsShowOnNodeAndDiskLines(t *testing.T) {
 		{node2, ", maintenance until " + until(30*60_000_000)},
 		{disk2, "maint    until " + until(30*60_000_000) + ", or sooner: once the node is back, or by node maintenance -end"},
 		{node3, "node-3  down, out of service"},
-		{disk3, "hold     refills held until " + until(2*3600_000_000) + ", or node hold -end"},
+		{disk3, "hold     refills held until " + until(2*3600_000_000) + ", or sooner: once the node is back, or by node hold -end"},
 	} {
 		if !strings.Contains(c.text, c.want) {
 			t.Errorf("want %q in:\n%s", c.want, c.text)

@@ -89,7 +89,7 @@ func (v *view) rebuildWhen(st *Status, d *DiskStatus) (int, string) {
 	case d.Maintenance:
 		return n, "waits for its maintenance mark, which ends " + at(int64(d.MaintenanceLeftUs)) + ", or once the node is back"
 	case d.Hold && after == chunkstore.RefillAfter:
-		return n, "is held until " + at(int64(d.HoldLeftUs))
+		return n, "is held until " + at(int64(d.HoldLeftUs)) + ", or until it returns"
 	case after > age:
 		return n, "starts " + at(int64(after-age)) + " unless it returns"
 	}
