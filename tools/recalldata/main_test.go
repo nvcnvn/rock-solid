@@ -1,0 +1,94 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/trace"
+)
+
+func rec(session uint64, step trace.FileStep, v, w uint64) trace.Record {
+	return trace.Record{Name: trace.OutFile, Fields: [trace.MaxFields]uint64{9, session, uint64(step), v, w}}
+}
+
+// A write leaves the size at its end, a truncate names both sizes it compares, and a fence ends
+// the session's lease first; a session with no step on the file is no node.
+func TestAModuleNamesTheRunsSizesByRank(t *testing.T) {
+	fence := rec(7, trace.FileFenced, 0, 0)
+	fence.Fields[0] = 0
+	other := rec(3, trace.FileFenced, 0, 0)
+	other.Fields[0] = 0
+	m, err := module("m", []trace.Record{rec(7, trace.FileWrote, 8192, 1), other, rec(8, trace.FileTruncate, 4096, 8192), rec(7, trace.FileRefused, uint64(trace.FileFree), 0), fence})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`TNodes == {"s7", "s8"}`, "TRegions == 0 .. 2\n", "TMaxLapses == 1\n",
+		`[k |-> "wrote", n |-> "s7", v |-> 3, dirty |-> TRUE],
+[k |-> "truncate", n |-> "s8", v |-> 2, was |-> 3, dirty |-> TRUE],
+[k |-> "refused", n |-> "s7", of |-> "free", dirty |-> FALSE],
+[k |-> "lapsed", n |-> "s7", dirty |-> TRUE],
+[k |-> "fenced", n |-> "s7", dirty |-> TRUE]`,
+	} {
+		if !strings.Contains(m, want) {
+			t.Errorf("no %q in\n%s", want, m)
+		}
+	}
+}
+
+func TestALockTheSpecDoesNotHaveCutsTheTrace(t *testing.T) {
+	for name, r := range map[string]trace.Record{
+		"a shared lock":  rec(7, trace.FileLocked, uint64(meta.LockShared), 0),
+		"a flock":        rec(7, trace.FileLocked, uint64(meta.LockExclusive|meta.LockFlock), 0),
+		"a changed mode": rec(7, trace.FileRekeyed, uint64(meta.LockExclusive), 0),
+	} {
+		m, err := module("m", []trace.Record{rec(7, trace.FileSynced, 0, 0), r, rec(7, trace.FileLost, 0, 0)})
+		if err != nil || !strings.Contains(m, `"synced"`) || strings.Contains(m, `"lost"`) || !strings.Contains(m, "Cut at record 2 of 3") {
+			t.Errorf("%s: %v\n%s", name, err, m)
+		}
+	}
+}
+
+func TestAStepWithNoSpecActionStops(t *testing.T) {
+	two := []trace.Record{rec(7, trace.FileSynced, 0, 0), rec(7, trace.FileSynced, 0, 0)}
+	two[1].Fields[0] = 10
+	for name, recs := range map[string][]trace.Record{
+		"a shared lock":   {rec(7, trace.FileLocked, uint64(meta.LockShared), 0)},
+		"a flock":         {rec(7, trace.FileLocked, uint64(meta.LockExclusive|meta.LockFlock), 0)},
+		"a changed mode":  {rec(7, trace.FileRekeyed, uint64(meta.LockExclusive), 0)},
+		"another record":  {{Name: trace.OutTable}},
+		"two files":       two,
+		"no step at all":  nil,
+		"an unknown step": {rec(7, 99, 0, 0)},
+	} {
+		if m, err := module("m", recs); err == nil {
+			t.Errorf("%s: gives a module\n%s", name, m)
+		}
+	}
+}
+
+// A FLUSH or FSYNC and its answer share a number, and an FDATASYNC's answer has 0.
+func TestASyncsAnswerNamesItsArrival(t *testing.T) {
+	m, err := module("m", []trace.Record{rec(7, trace.FileSync, 90, 1), rec(7, trace.FileSync, 40, 1), rec(7, trace.FileSynced, 0, 1), rec(7, trace.FileUnsynced, 40, 1), rec(7, trace.FileSynced, 90, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"sync", n |-> "s7", id |-> 1,`, `"sync", n |-> "s7", id |-> 2,`, `"synced", n |-> "s7", id |-> 0,`,
+		`"unsynced", n |-> "s7", id |-> 2,`, `"synced", n |-> "s7", id |-> 1,`,
+	} {
+		if !strings.Contains(m, want) {
+			t.Errorf("no %q in\n%s", want, m)
+		}
+	}
+}
+
+// Every step has a line but a change of the key's mode, which the spec does not have.
+func TestEveryStepButARekeyHasAKind(t *testing.T) {
+	for s := trace.FileOpening; s <= trace.FileFenced; s++ {
+		if _, ok := kinds[s]; ok == (s == trace.FileRekeyed) {
+			t.Errorf("step %d: has a kind: %v", s, ok)
+		}
+	}
+}

@@ -40,7 +40,7 @@ owed() {
 	case $1 in
 	internal/chunkstore | internal/lease | internal/raftshard) echo "**Spec conformance of the untraced protocols** (docs/checklist/phase-4.md)" ;;
 	internal/meta | internal/node) echo "**Purge and session conformance** (docs/checklist/phase-6.md)" ;;
-	internal/fsclient) echo "**Recall conformance** (docs/checklist/phase-7.md)" ;;
+	internal/fsclient) echo "**Recall conformance, cache modes** (docs/checklist/phase-7.md)" ;;
 	*) echo "none: no model covers \`$1\`" ;;
 	esac
 }
@@ -109,7 +109,7 @@ Replay, at the commit: \`$replay\`."
 	trace=$(ls "$work/traces"/*.trace 2>/dev/null | head -1 || true)
 	if [ -z "$trace" ]; then
 		class=no-model-trace
-		report="Triage: **$class**. \`$test\` seed $seed at ${commit:0:12} (failed again) leaves no protocol trace a mapping tool reads (\`tools/tracedata\`, \`tools/leasedata\`, \`tools/votersdata\`), so no model checks this run. Owed by: $(owed "$pkg").
+		report="Triage: **$class**. \`$test\` seed $seed at ${commit:0:12} (failed again) leaves no protocol trace a mapping tool reads (\`tools/tracedata\`, \`tools/leasedata\`, \`tools/votersdata\`, \`tools/recalldata\`), so no model checks this run. Owed by: $(owed "$pkg").
 
 Replay, at the commit: \`$replay\`; a run that leaves a trace writes \`\$dir/*.trace\`."
 		post
@@ -119,7 +119,7 @@ Replay, at the commit: \`$replay\`; a run that leaves a trace writes \`\$dir/*.t
 fi
 
 base=$(basename "$trace" .trace)
-case $base in voters-*) m=voters ;; *) m=epoch ;; esac
+case $base in voters-*) m=voters ;; recall-*) m=recall ;; *) m=epoch ;; esac
 rc=0
 KEEP=$work/conform TLC_SECONDS=${TRIAGE_SECONDS:-600} ledger 1 3 "conform $base" scripts/conform.sh "$trace" >"$work/conform.log" 2>&1 || rc=$?
 verdict=$(head -1 "$work/conform/check/$base/verdict" 2>/dev/null || grep -m1 "FAIL\|ok " "$work/conform.log" || echo "no verdict: conform.sh exited $rc")
@@ -131,7 +131,7 @@ ok*) class=outside-model ;;
 *) if [ -n "$inv" ] && grep -q "^$inv ==" "models/$m/$m.tla"; then class=protocol-suspect; else class=code-drift; fi ;;
 esac
 if grep -q ": no data$" "$work/conform.log"; then
-	why=$(grep -m1 -E '^(tracedata|leasedata|votersdata): ' "$work/conform.log" || echo "the mapping tool stopped")
+	why=$(grep -m1 -E '^(tracedata|leasedata|votersdata|recalldata): ' "$work/conform.log" || echo "the mapping tool stopped")
 	case $why in
 	*"no table in the trace" | *"has no protocol step" | *"has no Raft step")
 		class=no-model-trace verdict="$why: the run took no protocol step its trace records (it failed before the protocol ran, or the code logs none of its steps), so no model checks it" ;;

@@ -1,0 +1,275 @@
+---------------------------- MODULE trace_recall ----------------------------
+\* Trace validation of the recall model's Tier 1: TLC checks that the steps the mounts of a run
+\* took on one file, as tools/recalldata writes them into module trace_data, are a behavior of
+\* recall.tla. Each line names the spec action that takes it; what the record observed is
+\* checked against the state the action leaves. No protocol rule lives here: see "From spec to
+\* code" in docs/design/protocol-models.md. Variables no line observes, as every kernel's, stay
+\* free.
+\*
+\* A mount records a Txn's send and its answer, and it lands at the owner somewhere between: a
+\* step with no line (Lands), which TLC places. So are the owner's own steps, the ask of a drain
+\* and the purge. ask holds, per node, the requests in flight whose landing no spec variable
+\* does: a truncate or utimes (tx), the deletion of the lock's key (free), the answer to a drain
+\* (dr), the opens sent (asks) and those landed and not answered (opens), and the chunk writes sent
+\* and not yet ended (fly). told says that a close or fsync reported an error since the node's last
+\* write, key that the node's fence found the lock its own or free, and late that it sent a commit
+\* after the fence. buffered says that the write-back buffer holds writes, and syncs has each FLUSH
+\* and FSYNC in hand: due while a write acknowledged before it came may have no commit answered, and
+\* sent once a commit that carries them all was sent, lost if the mount gave them up meanwhile.
+\*
+\* A line is dirty when the mount holds writes no commit carried: a mount that says it holds
+\* none while the spec's node does has lost their commit, whatever step lost it.
+\*
+\* A run whose line no state could take ends with the last "line" printed; TraceIncomplete is an
+\* invariant whose violation is the pass.
+
+EXTENDS recall, Sequences, trace_data
+
+VARIABLES line, ask,
+    took    \* the spec action of the last step, for the run's coverage
+
+tvs == <<line, ask, took>>
+
+Idle == [tx |-> "no", s |-> 0, c |-> 0, free |-> FALSE, dr |-> "no", cut |-> FALSE, sz |-> 0, fly |-> 0, asks |-> 0, opens |-> 0, told |-> FALSE,
+         key |-> FALSE, late |-> FALSE, buffered |-> FALSE, syncs |-> {}]
+
+\* The spec's frames of the steps used here.
+InSteps == UNCHANGED <<tier2, held, avars, mp, tvars, lk, rel, cm>> /\ PurgeFirst /\ HoldsWrites
+AsStep == InSteps /\ mark' = Marked
+Rest == UNCHANGED <<lk, rel, cm, mark>>
+
+Ask(n, a) == ask' = [ask EXCEPT ![n] = a]
+Same == UNCHANGED vars
+
+\* A write is one step of the spec, from its send to its end.
+Wrote(l) == Write(l.n, l.v - 1) /\ AsStep
+
+\* A FLUSH or FSYNC comes. A commit in flight carries every write acknowledged so far, or one came
+\* since it was sent.
+SyncComes(l) ==
+    LET n == l.n
+    IN  Ask(n, [ask[n] EXCEPT !.syncs = @ \cup {[id |-> l.id, due |-> mark[n], lost |-> FALSE,
+                   sent |-> cm[n].on /\ cm[n].mt /\ \A r \in Regions : buf[n][r] \in {0, cm[n].sn[r]}]}])
+
+\* It is answered with no error: every write acknowledged before it came has a commit answered, and
+\* none was given up.
+Synced(l) ==
+    LET n == l.n
+    IN  /\ l.id = 0 \/ \E s \in ask[n].syncs : s.id = l.id /\ ~s.lost /\ (~s.due \/ ~mark[n])
+        /\ Ask(n, [ask[n] EXCEPT !.syncs = {s \in @ : s.id # l.id}])
+
+\* Commit c's answer settles what the FLUSHes and FSYNCs it was sent for wait for.
+Carried(a, c) == [a EXCEPT !.syncs = IF c.mt THEN {[s EXCEPT !.due = @ /\ ~s.sent] : s \in @} ELSE @]
+
+\* A daemon goes on until it learns of its session's fence. What it sends since changes nothing, and
+\* an answer it takes is to a request that landed before: a lock it is told of was its own at the
+\* fence, or free, so that its request could land right before it; an
+\* answer to a commit sent since would be to one the fence did not stop.
+Late(l) ==
+    LET n == l.n
+        a == ask[n]
+    IN  /\ Same /\ took' = "stutter"
+        /\ CASE l.k \in {"commit", "raise"} -> Ask(n, [a EXCEPT !.late = TRUE])
+             [] l.k \in {"truncate", "resize", "times"} -> Ask(n, [a EXCEPT !.tx = "late"])
+             [] l.k = "committed" -> cm[n].landed /\ cm[n].to = l.v /\ ~a.late /\ Ask(n, Carried(a, cm[n]))
+             [] l.k = "sync" -> SyncComes(l)
+             [] l.k = "synced" -> Synced(l)
+             [] l.k \in {"truncated", "timed"} -> a.tx = "done" /\ a.s = l.v /\ UNCHANGED ask
+             [] l.k = "unlocked" -> lk # n /\ UNCHANGED ask
+             [] l.k \in {"locked", "settled"} -> a.key /\ UNCHANGED ask
+             [] OTHER -> UNCHANGED ask
+
+Line(l) ==
+    LET n == l.n
+        a == ask[n]
+    \* An open takes effect at the owner between the two lines, where a truncate may come before or
+    \* after it (OpenLands).
+    IN  \/ /\ l.k = "opening"
+           /\ Same /\ Ask(n, [a EXCEPT !.asks = @ + 1]) /\ took' = "stutter"
+        \/ /\ l.k = "opened"
+           /\ a.opens > 0 /\ Same /\ Ask(n, [a EXCEPT !.opens = @ - 1]) /\ took' = "stutter"
+        \/ /\ l.k = "refused" /\ l.of = "opening"
+           /\ a.asks > 0 /\ Same /\ Ask(n, [a EXCEPT !.asks = @ - 1]) /\ took' = "stutter"
+        \/ /\ l.k = "released"
+           /\ mark[n] => l.dirty /\ hc[n] + hd[n] > 1
+           /\ Close(n)
+           /\ UNCHANGED <<tier2, held, avars, mp, cut, dr, hdrop, tf, lk, rel, cm>>
+           /\ PurgeFirst
+           /\ mark' = Marked
+           /\ UNCHANGED ask /\ took' = "Close"
+        \* The answer of a drain is one step of the spec: no write starts within it.
+        \/ /\ l.k = "sent"
+           /\ a.dr = "no" /\ Same
+           /\ Ask(n, [a EXCEPT !.fly = @ + 1]) /\ took' = "stutter"
+        \/ /\ l.k = "unwritten"
+           /\ Same /\ Ask(n, [a EXCEPT !.fly = @ - 1]) /\ took' = "stutter"
+        \/ /\ l.k = "wrote"
+           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.fly = @ - 1, !.told = FALSE]) /\ took' = "Write"
+        \/ /\ l.k = "buffered"
+           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.told = FALSE, !.buffered = TRUE]) /\ took' = "Write"
+        \* No commit, truncate or drain goes ahead of the writes the buffer holds.
+        \/ /\ l.k = "flushed"
+           /\ Same /\ Ask(n, [a EXCEPT !.buffered = FALSE]) /\ took' = "stutter"
+        \/ /\ l.k \in {"commit", "raise"}
+           /\ CommitSend(n, l.was, l.k = "commit") /\ cm'[n].to = l.v
+           /\ l.k = "commit" => ~a.buffered
+           /\ Ask(n, [a EXCEPT !.syncs = IF l.k = "commit" THEN {[s EXCEPT !.sent = TRUE] : s \in @} ELSE @])
+           /\ took' = "CommitSend"
+        \/ /\ l.k = "committed"
+           /\ cm[n].to = l.v /\ CommitAnswer(n)
+           /\ Ask(n, Carried(a, cm[n])) /\ took' = "CommitAnswer"
+        \* The owner refuses a commit for the size it compares, or for a change the spec does not
+        \* have, of the allocation or the ctime.
+        \/ /\ l.k = "refused" /\ l.of \in {"commit", "raise"}
+           /\ \/ CommitRefused(n) /\ took' = "CommitRefused"
+              \/ cm[n].on /\ CommitLost(n, FALSE, FALSE) /\ took' = "CommitLost"
+           /\ UNCHANGED ask
+        \/ /\ l.k = "refused" /\ l.of \in {"truncate", "resize", "times"}
+           /\ Same /\ Ask(n, [a EXCEPT !.tx = "no"]) /\ took' = "stutter"
+        \/ /\ l.k = "refused" /\ l.of = "free"
+           /\ Same /\ UNCHANGED ask /\ took' = "stutter"
+        \/ /\ l.k = "refused" /\ l.of = "drain"
+           /\ dr[n].st = "no" /\ Same /\ Ask(n, [a EXCEPT !.dr = "no"]) /\ took' = "stutter"
+        \/ /\ l.k = "lost"
+           /\ IF mark[n] THEN CommitLost(n, TRUE, FALSE) /\ took' = "CommitLost" ELSE Same /\ took' = "stutter"
+           /\ Ask(n, [a EXCEPT !.buffered = FALSE, !.syncs = {[s EXCEPT !.lost = @ \/ (mark[n] /\ s.due)] : s \in @}])
+        \/ /\ l.k = "sync"
+           /\ Same /\ SyncComes(l) /\ took' = "stutter"
+        \/ /\ l.k = "synced"
+           /\ Same /\ Synced(l) /\ took' = "stutter"
+        \/ /\ l.k = "unsynced"
+           /\ Same /\ Ask(n, [a EXCEPT !.told = TRUE, !.syncs = {s \in @ : s.id # l.id}]) /\ took' = "stutter"
+        \/ /\ l.k \in {"truncate", "resize", "times"}
+           /\ a.tx = "no" /\ ~a.buffered /\ Same
+           /\ Ask(n, [a EXCEPT !.tx = l.k, !.s = l.v, !.c = l.was]) /\ took' = "stutter"
+        \/ /\ l.k \in {"truncated", "timed"}
+           /\ a.tx = "done" /\ a.s = l.v /\ Same
+           /\ Ask(n, [a EXCEPT !.tx = "no"]) /\ took' = "stutter"
+        \/ /\ l.k = "locked"
+           /\ Grant(n) /\ UNCHANGED ask /\ took' = "Grant"
+        \* The key was a predecessor's, or this mount's own of a Txn whose answer was lost.
+        \/ /\ l.k = "settled"
+           /\ IF lk = n THEN Settle(n) /\ took' = "Settle" ELSE Grant(n) /\ took' = "Grant"
+           /\ UNCHANGED ask
+        \* The spec tells who holds the key in a release alone: outside one, another range or process of
+        \* the node locks and unlocks under a key it holds.
+        \/ /\ l.k = "lockshared"
+           /\ IF rel.on /\ ~rel.peer THEN PeerLock(n) /\ took' = "PeerLock" ELSE lk = n /\ Same /\ took' = "stutter"
+           /\ UNCHANGED ask
+        \/ /\ l.k = "unlockshared"
+           /\ IF rel.peer THEN PeerUnlock(n) /\ took' = "PeerUnlock" ELSE lk = n /\ Same /\ took' = "stutter"
+           /\ UNCHANGED ask
+        \* A release goes on after a refusal under another request of the mount.
+        \/ /\ l.k = "unlock"
+           /\ IF lk = n /\ rel.on THEN Same /\ took' = "stutter" ELSE ReleaseStart(n) /\ took' = "ReleaseStart"
+           /\ UNCHANGED ask
+        \/ /\ l.k = "kept"
+           /\ rel.peer /\ ReleaseEnd(n) /\ UNCHANGED ask /\ took' = "ReleaseEnd"
+        \* The daemon decides to free the key here, whatever it has in flight lands first. One whose
+        \* answer was lost it sends again, though the first may have landed.
+        \/ /\ l.k = "free"
+           /\ IF lk = n THEN MayFree(n) ELSE a.free
+           /\ Same /\ Ask(n, [a EXCEPT !.free = TRUE]) /\ took' = "stutter"
+        \/ /\ l.k = "unlocked"
+           /\ lk # n /\ Same /\ Ask(n, [a EXCEPT !.free = FALSE]) /\ took' = "stutter"
+        \* Every write sent before the answer ended.
+        \/ /\ l.k = "drain"
+           /\ a.fly = 0 /\ ~a.buffered /\ a.dr = "no" /\ Same
+           /\ Ask(n, [a EXCEPT !.dr = "asked"]) /\ took' = "stutter"
+        \/ /\ l.k = "drained"
+           /\ a.dr = "answered" /\ a.cut = l.cut /\ a.sz = l.v /\ Same
+           /\ Ask(n, [a EXCEPT !.dr = "no"]) /\ took' = "stutter"
+        \* What the predecessor had in flight has no answer; lost says that it died with writes the
+        \* successor tells the handles of the file are lost.
+        \/ /\ l.k = "adopted"
+           /\ IF cm[n].on \/ l.lost THEN CommitLost(n, l.lost, l.lost) /\ took' = "CommitLost" ELSE Same /\ took' = "stutter"
+           /\ Ask(n, [Idle EXCEPT !.free = a.free, !.told = a.told])
+        \/ /\ l.k = "lapsed"
+           /\ LeaseEnd(n) /\ AsStep /\ UNCHANGED ask /\ took' = "LeaseEnd"
+        \/ /\ l.k = "fenced"
+           /\ Fence(n)
+           /\ UNCHANGED <<tier2, held, mp, cut, tf>> /\ Rest
+           /\ Ask(n, [a EXCEPT !.key = lk = n \/ LockFree]) /\ took' = "Fence"
+
+\* A truncate that grows the file, by a node that may have it open or not. The recall model has none,
+\* as what may lie past the size is purge.tla's: here it is the size it leaves, once no purge is due.
+Grows(n, s) ==
+    /\ s > size /\ size' = s /\ PurgeFirst /\ Serving(n) /\ dr[n].st = "no" /\ ~cm[n].on
+    /\ MtimeMoves
+    /\ UNCHANGED <<store, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
+                   ksize, fetch, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
+                   tier2, held, avars, mp, budget, hist, tvars, lk, rel, cm, mark>>
+
+\* A truncate lands: the size the mount compared with s is the one it knows, of its own writes too.
+\* One to a size no smaller than the file's that its own uncommitted writes pass commits them first:
+\* the code does both in the one Txn, and its next commit still carries the mtime, so the mark
+\* stays. One to the size the mount knows changes none, also where that is its own writes' and
+\* another node cut the file lower since: the client takes it for done, and the size is lost (issue #394).
+TruncateLands(n) ==
+    LET a == ask[n]
+        done == Ask(n, [a EXCEPT !.tx = "done"])
+    IN  /\ a.tx \in {"truncate", "resize"} /\ DSize(n) = a.c
+        /\ \/ a.s = a.c /\ Same /\ done /\ took' = "stutter"
+           \/ a.s > a.c /\ Grows(n, a.s) /\ done /\ took' = "Grows"
+           \/ a.s < size /\ TruncateTo(n, a.s, a.tx = "truncate") /\ Rest /\ done /\ took' = "Truncate"
+           \/ a.s >= size /\ a.s < a.c /\ Fsync(n) /\ InSteps /\ UNCHANGED <<mark, ask>> /\ took' = "Fsync"
+
+OpenLands(n) ==
+    LET a == ask[n]
+    IN  /\ a.asks > 0
+        /\ IF Open(n) THEN OpenMore(n) ELSE OpenFirst(n)
+        /\ UNCHANGED hd \* A cached handle: the lines do not tell, and nothing they check does.
+        /\ AsStep /\ Ask(n, [a EXCEPT !.asks = @ - 1, !.opens = @ + 1]) /\ took' = "Open"
+
+\* A utimes lands, committing the node's writes, if it has any uncommitted.
+TimesLand(n) ==
+    LET a == ask[n]
+    IN  /\ a.tx = "times" /\ size = a.c
+        /\ IF mark[n] THEN SetTimes(n) /\ size' = a.s /\ AsStep /\ took' = "SetTimes"
+                      ELSE Same /\ took' = "stutter"
+        /\ Ask(n, [a EXCEPT !.tx = "done"])
+
+\* The answer to an ask that found the file closed, whose node the owner waits for no more, is a read
+\* of its attributes.
+DrainLands(n) ==
+    LET a == ask[n]
+        answered == Ask(n, [a EXCEPT !.dr = "answered", !.cut = cut # NoCut, !.sz = size])
+    IN  /\ a.dr = "asked"
+        /\ \/ ~Open(n) /\ dr[n].st = "no" /\ Same /\ answered /\ took' = "stutter"
+           \/ DrainTake(n) /\ Rest /\ UNCHANGED ask /\ took' = "DrainTake"
+           \/ DrainFlushed(n) /\ Rest /\ UNCHANGED ask /\ took' = "DrainFlushed"
+           \/ /\ DrainAnswer(n) /\ Rest /\ answered /\ took' = "DrainAnswer"
+
+\* A last release ends the node's claim on writes no commit carried only after a close or fsync
+\* since the last of them reported an error.
+GivesUp(l) ==
+    /\ l.k = "released" /\ l.dirty /\ hc[l.n] + hd[l.n] = 1 /\ ask[l.n].told /\ mark[l.n]
+    /\ CommitLost(l.n, TRUE, FALSE) /\ UNCHANGED ask /\ took' = "CommitLost"
+
+Lands ==
+    \/ \E n \in Nodes : \/ CommitLand(n) /\ UNCHANGED ask /\ took' = "CommitLand"
+                        \/ /\ ask[n].free /\ ~rel.peer /\ ReleaseEnd(n)
+                           /\ UNCHANGED ask /\ took' = "ReleaseEnd"
+                        \/ OpenLands(n) \/ TruncateLands(n) \/ TimesLand(n) \/ DrainLands(n)
+    \/ DrainAsk /\ Rest /\ UNCHANGED ask /\ took' = "DrainAsk"
+    \/ Punch /\ Rest /\ UNCHANGED ask /\ took' = "Punch"
+
+TraceInit == Init /\ line = 1 /\ ask = [n \in Nodes |-> Idle] /\ took = "" /\ TLCSet(1, 0)
+
+TraceNext ==
+    \/ /\ line <= Len(Trace)
+       /\ LET l == Trace[line]
+          IN IF fenced[l.n] THEN Late(l) ELSE Line(l) /\ (~l.dirty => ~mark'[l.n])
+       /\ line' = line + 1
+    \/ line <= Len(Trace) /\ (Lands \/ GivesUp(Trace[line])) /\ UNCHANGED line
+
+TraceSpec == TraceInit /\ [][TraceNext]_<<vars, tvs>>
+
+\* A state's name leaves out what allows or forbids no line: the coverage name, what the kernels hold,
+\* the floors of reads, when a purge ran, and the budgets, which the data module makes ample.
+TraceView == <<store, size, members, hc, dflags, buf, iw, lease, fenced, hist.acked, hist.failed, hist.bufd,
+               cut, drain, dr, stale, tf.lost, lk, rel, cm, mark, line, ask>>
+
+Progress == IF line > TLCGet(1) THEN TLCSet(1, line) /\ PrintT(<<"line", line>>) ELSE TRUE
+TraceIncomplete == line <= Len(Trace)
+=============================================================================

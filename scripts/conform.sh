@@ -1,11 +1,12 @@
 #!/bin/bash
 # Spec conformance: runs the simulator's conformance traces and has the TLC scripts/models.sh pins check each is a behavior
 # of its model ("From spec to code" in docs/design/protocol-models.md): a trace named voters-* of models/voters/voters.tla,
-# any other of models/epoch/epoch.tla. Not part of lint; the conform workflow runs it nightly, and the gate
+# recall-* of models/recall/recall.tla, any other of models/epoch/epoch.tla. Not part of lint; the conform workflow runs it nightly, and the gate
 # workflow for a change to a path in scripts/conform-paths.
 #   scripts/conform.sh                  every trace of TestConform*, or of the test RUN names, seeded
 #                                       ones over COUNT seeds from FIRST (default 0): by default 10 of
-#                                       the epoch model's, 50 of the voter model's
+#                                       the epoch model's, 50 of the voter model's,
+#                                       10 of each of the recall model's runs
 #   scripts/conform.sh file.trace ...   those traces alone
 #   scripts/conform.sh plants           traces can fail: on each of COUNT seeds (default 10) from FIRST
 #                                       (default 0) whose unplanted trace passes, each plant of PLANTS
@@ -19,8 +20,11 @@
 #                                       trace and its unplanted baseline, failing when a baseline fails,
 #                                       a trace gives no data or verdict, or a plant whose rule the check
 #                                       catches passes; then the lease plants, as the epoch plants but
-#                                       failing too when a plant trace gives no data or verdict
+#                                       failing too when a plant trace gives no data or verdict; then the
+#                                       recall plants
 #   scripts/conform.sh plants lease     the lease plants alone
+#   scripts/conform.sh plants recall    the recall plants alone: the file client's scripted trace passes, and
+#                                       under each of them is rejected at a line
 #   scripts/conform.sh plants resend|slow|rest|rest1|rest2
 #                                       a part of the plants: the resend plants; the primary-change
 #                                       plants of pslow, then the late repair, voter and lease plants; the other
@@ -32,6 +36,7 @@
 # ends the run, unordered; plants ignore it, as their traces are meant to fail.
 # DEADLINE=seconds ends the run that long after it starts: a trace still unchecked then gives no verdict,
 # so every line prints before a job's timeout, and the run fails.
+# CONFORM_FILES (default 4) is how many files of each of the recall model's runs give a trace.
 # KEEP=dir keeps the traces and data, and skips a check whose spec and data have not changed.
 # SPEC_SET="Name = value; ..." sets constants of the trace's configuration: a spec variant, as a
 # negative configuration's, for scripts/triage-test.sh.
@@ -93,7 +98,7 @@ rm -f "$tmp/late"
 
 # model prints the model trace $1 is checked against, and spec the name of its trace spec: a lease trace's is
 # trace_lease, of the epoch model.
-model() { case $(basename "$1") in voters-*) echo voters ;; *) echo epoch ;; esac; }
+model() { case $(basename "$1") in voters-*) echo voters ;; recall-*) echo recall ;; *) echo epoch ;; esac; }
 spec() { case $(basename "$1") in lease-*) echo lease ;; *) model "$1" ;; esac; }
 
 # steps prints a data module's trace lines.
@@ -104,7 +109,7 @@ data() {
 	name=$(basename "$1" .trace)
 	dir=$tmp/check/$name
 	mkdir -p "$dir"
-	case $(spec "$1") in voters) tool=votersdata ;; lease) tool=leasedata ;; *) tool=tracedata ;; esac
+	case $(spec "$1") in voters) tool=votersdata ;; recall) tool=recalldata ;; lease) tool=leasedata ;; *) tool=tracedata ;; esac
 	if ! "$tmp/$tool" "$1" >"$dir/data.new"; then
 		rm -f "$dir/data.new" "$dir/verdict"
 		return 1
@@ -166,6 +171,9 @@ check() {
 			steps "$dir/trace_data.tla" | sed -n "${at}p"
 		} >"$dir/verdict"
 	elif [ -n "$depth" ]; then
+		# A trace spec whose steps between lines are the search's to place prints each line it reaches.
+		at=$(sed -n 's/^<<"line", \([0-9]*\)>>$/\1/p' "$dir/out" | tail -1)
+		depth=${at:-$depth}
 		{
 			echo "no step for line $depth of $total, ${secs}s"
 			steps "$dir/trace_data.tla" | sed -n "${depth}p"
@@ -187,6 +195,12 @@ check() {
 cover() {
 	dir=$tmp/check/$(basename "$1" .trace)
 	m=$(model "$1")
+	# The recall trace spec names the action of each step itself.
+	if [ "$m" = recall ]; then
+		sed -n 's/^\/\\ took = "\([A-Za-z][A-Za-z]*\)"$/\1/p' "$dir/out" | sort | uniq -c |
+			awk '$2 == "stutter" { print "- line 0", $1; next } { print $2, "line", $1, 0 }' >"$dir/cover"
+		return
+	fi
 	{
 		[ "$m" = voters ] || sed -n '/^TPlan ==/,/^TWrites ==/p' "$dir/trace_data.tla" | sed -n '/^TWrites/d;s/^[^"]*"\([a-z]*\)".*/P \1/p'
 		steps "$dir/trace_data.tla" | sed -e 's/^[^"]*"\([a-z]*\)".*heard |-> FALSE.*/L \1.lost/;t' -e 's/^[^"]*"\([a-z]*\)".*/L \1/'
@@ -250,6 +264,17 @@ coverage() {
 				never = ""
 				for (i = 1; i <= n; i++) if (!(a[i] in done)) never = never " " a[i]
 				print "voters never taken:" never
+			}
+			if ("recall" in m) {
+				n = split("Open Write Close CommitSend CommitLand CommitAnswer CommitRefused CommitLost Fsync SetTimes Grant Settle ReleaseStart PeerLock PeerUnlock ReleaseEnd " \
+					"Truncate Grows DrainAsk DrainTake DrainFlushed DrainAnswer Punch LeaseEnd Fence", a)
+				# Of the spec, no line is a read (ReadCached, AttrReply, ReadDirect, ReadUnderLock, ReadStale, MapRead,
+				# Map, Stat, AttrExpire) or a pause; the steps of the cache modes and the append key (Recalled to
+				# RaiseDone, AppendTake to AppendCommit, WriteStale) are not built, nor is an owner failover recorded.
+				# PeerUnlock: the code ends a release as kept once another process has the lock, before that one unlocks.
+				never = ""
+				for (i = 1; i <= n; i++) if (!(a[i] in done)) never = never " " a[i]
+				print "recall never taken:" never
 			}
 			if (!("epoch" in m)) exit
 			# Untaken, with why: Persist, compressed into Peer; CounterOut, which needs a chunk at 1,000,000 versions;
@@ -442,9 +467,34 @@ leaseplants() {
 	coverage "$tmp"/traces/lease-[0-9]*.trace
 }
 
-if [ "${1:-}" = plants ] && [ "${2:-}" = lease ]; then
+# recallplants checks the file client's scripted trace, and that it is rejected at a line under each rule of
+# internal/fsclient's recallPlants taken from the code.
+recallplants() {
+	rm -f "$tmp"/traces/*
+	CONFORM_DIR=$tmp/traces go test -count=1 ./internal/fsclient -run '^(TestConformScriptedRecall|TestRecallPlantsKeepTraces)$'
+	go build -o "$tmp/recalldata" ./tools/recalldata
+	each plain "$tmp"/traces/recall-*.trace
+	if ! grep -q '^ok' "$tmp/check/recall-scripted/line"; then
+		echo "FAIL recall plants: no evidence, their baseline fails: $(head -1 "$tmp/check/recall-scripted/line")"
+		failed=1
+		return
+	fi
+	for f in "$tmp"/traces/recall-plant-*.trace; do
+		name=$(basename "$f" .trace)
+		line=$(tr '\n' ' ' <"$tmp/check/$name/line")
+		case $line in
+		*": no step for line "* | *": invariant "*" broken by line "*) echo "${name#recall-plant-}: caught, ${line#*"$name: "}" ;;
+		*)
+			echo "FAIL ${name#recall-plant-}: a plant expected rejected at a line, $line"
+			failed=1
+			;;
+		esac
+	done
+}
+
+if [ "${1:-}" = plants ] && { [ "${2:-}" = lease ] || [ "${2:-}" = recall ]; }; then
 	failed=0
-	leaseplants
+	"${2}plants"
 	! late || failed=1
 	exit $failed
 fi
@@ -612,6 +662,7 @@ if [ "${1:-}" = plants ]; then
 	done
 	coverage "$tmp"/traces/voters-*.trace
 	leaseplants
+	recallplants
 	! late || failed=1
 	exit $failed
 fi
@@ -623,11 +674,14 @@ if [ $# -eq 0 ]; then
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/raftshard \
 		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-50}"
 	CONFORM_DIR=$tmp/traces go test -run "${RUN:-TestConform}" ./internal/lease -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
+	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/fsclient \
+		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
 	set -- "$tmp"/traces/*.trace
 fi
 go build -o "$tmp/tracedata" ./tools/tracedata
 go build -o "$tmp/votersdata" ./tools/votersdata
 go build -o "$tmp/leasedata" ./tools/leasedata
+go build -o "$tmp/recalldata" ./tools/recalldata
 
 each plain "$@"
 failed=0
