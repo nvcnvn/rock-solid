@@ -62,7 +62,7 @@ export GOFLAGS="${GOFLAGS:+$GOFLAGS }-parallel=2"
 kinds() {
 	case $1 in
 	epoch)
-		echo "fold Fold renew Renew adopt Adopt send Send order Order logged Deliver ownlogged OwnLogged committed Answer maydeliver Deliver unready MemberFail" \
+		echo "fold Fold foldrec FoldRecovered renew Renew adopt Adopt send Send order Order logged Deliver ownlogged OwnLogged committed Answer maydeliver Deliver unready MemberFail" \
 			"gone GoneRefuses pastrefused PastRefuses gonerecover GoneRefusesRecovery mayfail OwnFail ownfail OwnFail full FullRefuses" \
 			"fill Fill failfull FailFull fullread FullLate restart Restart format Format recovered Recover recoveredlate RecoverOver recoveredlate.none RecoverLate" \
 			"mayrecover Recover mayreplay RecoverReplay reported ReportRecovered ask AskNext restartask RestartAsk peer Peer activate Activate plan.mark MarkDisk" \

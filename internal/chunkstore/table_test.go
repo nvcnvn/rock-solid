@@ -3,6 +3,7 @@ package chunkstore
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -90,7 +91,7 @@ func TestDeltaBases(t *testing.T) {
 	}
 }
 
-// A truncated delta, an entry for a PG past its pool's count, an interval number that goes backwards, two leaving members, a leaving member in a recovered interval, a disk listed twice and an unknown entry flag are malformed.
+// A truncated delta, an entry for a PG past its pool's count, an interval number that goes backwards, two leaving members, a leaving member in a recovered interval, a disk listed twice, a disk the PG left named twice, in a recovered interval or as a member, and an unknown entry flag are malformed.
 func TestMalformedDeltas(t *testing.T) {
 	prev := fullTable(16, 3)
 	next := fullTable(16, 3)
@@ -110,8 +111,11 @@ func TestMalformedDeltas(t *testing.T) {
 		t.Fatalf("an interval going backwards: %v", err)
 	}
 	for name, leave := range map[string]func(e *PGEntry){
-		"a leaving member in a recovered interval": func(e *PGEntry) { e.Members[0].Leaving, e.Recovered = true, true },
-		"a disk listed twice":                      func(e *PGEntry) { e.Members[1].Disk = e.Members[0].Disk },
+		"a leaving member in a recovered interval":   func(e *PGEntry) { e.Members[0].Leaving, e.Recovered = true, true },
+		"a disk listed twice":                        func(e *PGEntry) { e.Members[1].Disk = e.Members[0].Disk },
+		"a disk the PG left in a recovered interval": func(e *PGEntry) { e.Left, e.Recovered = []uint32{99}, true },
+		"a member among the disks the PG left":       func(e *PGEntry) { e.Left = []uint32{e.Members[0].Disk} },
+		"a disk the PG left named twice":             func(e *PGEntry) { e.Left = []uint32{99, 99} },
 	} {
 		bad := fullTable(16, 3)
 		bad.Epoch = 2
@@ -123,6 +127,13 @@ func TestMalformedDeltas(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	left := fullTable(16, 3)
+	left.Epoch = 2
+	left.Pools[0].PGs[3].Interval, left.Pools[0].PGs[3].Left = 2, []uint32{98, 99}
+	d2 := MakeDelta(&prev, &left)
+	if got, err := DecodeDelta(AppendDelta(nil, &d2)); err != nil || !slices.Equal(got.Entries[0].Entry.Left, []uint32{98, 99}) {
+		t.Fatalf("the disks the PG left: %+v, %v", got.Entries, err)
+	}
 	late := d
 	late.Pools = []DeltaPool{d.Pools[0]}
 	late.Pools[0].Split = late.Epoch + 1
@@ -130,7 +141,7 @@ func TestMalformedDeltas(t *testing.T) {
 		t.Fatalf("a split after the delta's epoch: %v", err)
 	}
 	flags := AppendDelta(nil, &d)
-	flags[len(flags)-len(appendEntry(nil, &d.Entries[0].Entry))+8] = 0x04
+	flags[len(flags)-len(appendEntry(nil, &d.Entries[0].Entry))+8] = 0x10
 	if _, err := DecodeDelta(flags); !errors.Is(err, ErrMalformed) {
 		t.Fatalf("an unknown entry flag: %v", err)
 	}

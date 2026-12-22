@@ -151,7 +151,7 @@ type lead struct {
 	// busy, so none walks again while they stay busy, until a copy ends or a retry.
 	roomless, dry bool
 	full          uint8
-	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to, silent those a read failed at since the last retry, and overdue those a read timed out at since they last answered. formers is the disks up in a past interval the decision peered that the interval left, up to maxFormers, which recovery reads a chunk no member can serve from in turn.
+	// downReplied is the places of the down members whose peering reply the decision counted or that answered a recovery read, fullGone those that refused a read at this table and interval, a disk formatted again, reading those a read is out to, silent those a read failed at since the last retry, and overdue those a read timed out at since they last answered. formers is the disks the PG left that the table names, up to maxFormers, which recovery reads a chunk no member can serve from in turn.
 	downReplied, fullGone, reading, silent, overdue, dryBusy uint8
 	formers                                                  []uint32
 }
@@ -422,8 +422,10 @@ type replicaPlants struct {
 	memberNoAsk      bool
 	leftNeverSettles bool
 	settleLeftEarly  bool
-	sendEpoch        bool
-	sameMembers      bool
+	// forgetLeftAtActivation has a table name no disk a PG left before its last activated interval, recovered or not.
+	forgetLeftAtActivation bool
+	sendEpoch              bool
+	sameMembers            bool
 	// stopPreviousOnly has peering reach only the interval just before its own, and lastActivatedOnly
 	// only the last activated one; ownInterval decides
 	// each version by the members of its own interval alone; activateEarly activates before every
@@ -733,40 +735,6 @@ func (r *Replica) splitOff(ctx *core.Context, prev, t *Table, out *ReplicaOutput
 	}
 	r.recs = slices.DeleteFunc(r.recs, func(rc recovery) bool { return split(rc.pg.Pool) })
 	return gone
-}
-
-// dropLeft drops the store's gated versions of each PG the table names this disk in no interval of since the last activated one, as a decision keeping none of them would: peering reaches only those intervals' members and recovery reads only the current one's, so no decision of the PG comes here again, and gated they would hold the replay point and their segments for good. A chunk whose records are not yet resolved, or a store still replaying, waits for a later drain.
-func (r *Replica) dropLeft(ctx *core.Context) {
-	r.leftDue = !r.st.Serving()
-	if r.leftDue || r.plant.leftNeverSettles {
-		return
-	}
-	r.pending = r.st.Unsettled(r.pending[:0])
-	for _, c := range r.pending {
-		if pg, ok := r.pgOf(c); !ok || r.names(pg) {
-			continue
-		}
-		if err := r.st.DropLeft(ctx, c.Pool, c.Chunk, &r.sout); err != nil {
-			r.leftDue = true
-		} else {
-			r.leftDropped++
-		}
-	}
-}
-
-// names reports whether the table names this disk in PG pg's current interval or in one since its last activated; a PG it lacks counts as naming it.
-func (r *Replica) names(pg core.PGID) bool {
-	_, e := r.table.entry(pg)
-	if e == nil {
-		return true
-	}
-	in := func(ms []Member) bool {
-		return slices.ContainsFunc(ms, func(m Member) bool { return m.Disk == r.cfg.Disk })
-	}
-	if in(e.Members) {
-		return true
-	}
-	return !r.plant.settleLeftEarly && slices.ContainsFunc(e.Past, func(p PastInterval) bool { return p.Interval >= e.Activated && in(p.Members) })
 }
 
 // demote refuses the clients of the versions this disk ordered as the primary of a PG it no longer leads, since peering decides whether those versions stay. The store keeps them gated: the next decision this disk persists for the PG settles them.

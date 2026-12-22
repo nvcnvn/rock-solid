@@ -47,7 +47,7 @@ type GiveUp struct {
 	Chunks   []core.ChunkID
 }
 
-// PGEntry is a PG's entry in the placement table: its members with the primary first, its interval, its last activated interval, the intervals since, whether an operator pinned it, whether its primary reported the interval recovered, and its give-ups in ascending order.
+// PGEntry is a PG's entry in the placement table: its members with the primary first, its interval, its last activated interval, the intervals since, whether an operator pinned it, whether its primary reported the interval recovered, its give-ups in ascending order, and the disks it left since it last recovered, in ascending order: one may hold the only whole copy of a chunk, which recovery then reads from it.
 type PGEntry struct {
 	Members   []Member
 	Interval  uint32
@@ -56,6 +56,29 @@ type PGEntry struct {
 	Pinned    bool
 	Recovered bool
 	GiveUps   []GiveUp
+	Left      []uint32
+}
+
+// Names reports whether e names disk: as a member, in an interval since the last activated one, or among the disks the PG left since it last recovered.
+func (e *PGEntry) Names(disk uint32) bool {
+	in := func(ms []Member) bool { return slices.ContainsFunc(ms, func(m Member) bool { return m.Disk == disk }) }
+	return in(e.Members) || slices.Contains(e.Left, disk) || slices.ContainsFunc(e.Past, func(p PastInterval) bool { return in(p.Members) })
+}
+
+// leftSince is the disks an interval of members leaves behind, given left, those its PG left before, and was, the members of the interval it ends.
+func leftSince(left []uint32, was, members []Member) []uint32 {
+	left = slices.Clone(left)
+	for _, m := range was {
+		left = append(left, m.Disk)
+	}
+	slices.Sort(left)
+	left = slices.DeleteFunc(slices.Compact(left), func(d uint32) bool {
+		return slices.ContainsFunc(members, func(m Member) bool { return m.Disk == d })
+	})
+	if len(left) == 0 {
+		return nil
+	}
+	return left
 }
 
 // givenUp is the interval of e's newest give-up, 0 for none.
@@ -343,7 +366,7 @@ func nextPool(old *PoolTable, in *PoolInputs, all *Inputs, moved int) (PoolTable
 		if !split && r.PG.Pool == in.ID && int(r.PG.Index) < n && (!asked[r.PG.Index] || all.plant.removePastAsk) {
 			if e := &pl.entries[r.PG.Index]; (r.Interval == e.Interval || all.plant.oldReport && r.Interval < e.Interval) && recovers(e.Members) {
 				e.dropLeaving()
-				e.Recovered = true
+				e.Recovered, e.Left = true, nil
 			}
 		}
 	}
@@ -369,7 +392,7 @@ func nextPool(old *PoolTable, in *PoolInputs, all *Inputs, moved int) (PoolTable
 		if b.Interval > 0 {
 			e.Past = append(e.Past, PastInterval{Interval: b.Interval, MinLive: ran, Members: b.Members})
 		}
-		e.Interval, e.Recovered = b.Interval+1, false
+		e.Interval, e.Recovered, e.Left = b.Interval+1, false, leftSince(e.Left, b.Members, e.Members)
 	}
 	return PoolTable{ID: in.ID, Replicas: uint8(p.Replicas), MinLive: uint8(p.MinLive), PGs: pl.entries}, moves
 }

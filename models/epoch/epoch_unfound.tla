@@ -45,4 +45,20 @@ InOrder(prim, loggers, a, b) ==
     /\ run'[b] = run[b] \/ run[a] > 1
 SpecDisproved == Init /\ [][Next /\ InOrder(3, {1, 2}, 2, 1)]_vars
 SpecFormerDropped == Init /\ [][Next /\ InOrder(2, {1}, 3, 2) /\ Held2(3) <= 1]_vars
+\* ci-former-left, neg-former-forgotten: a write whole on the three disks of a move rots on the two that stay,
+\* after the move, and both restart before the next decision, which leaves it unfound. The interval activates, the
+\* next table records that, and one more table is free: another interval, or the recovery's record. Disk 3 may
+\* restart in between, which gates its copy.
+ForgottenOrder ==
+    /\ vers' = vers \/ \A n \in Node : ep[n] = 2
+    /\ step # 2 \/ step' = 2 \/ \A d \in 1..3 : Held2(d) = 1
+    /\ tbl' = tbl \/ CASE Len(tbl) = 2 -> step' = 3
+                       [] Len(tbl) = 3 -> tbl'[4][2].la = 3
+                       [] OTHER -> TRUE
+    /\ \A d \in 1..2 : rot'[d] \subseteq rot[d] \/ d = 2 \/ rot[2] # {}
+    /\ run'[2] = run[2] \/ rot[1] # {}
+    /\ run'[1] = run[1] \/ run[2] > 1
+    /\ run'[3] = run[3] \/ run[1] > 1
+    /\ (run'[1] = run[1] /\ run'[2] = run[2]) \/ \A x \in dec : x.k < 3
+SpecForgotten == Init /\ [][Next /\ ForgottenOrder]_vars
 =============================================================================

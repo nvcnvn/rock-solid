@@ -232,35 +232,20 @@ func TestADiskLostMidCopyLeavesNoChunkOfADeletedVolume(t *testing.T) {
 	t.Logf("%d seeds lost the disk mid-copy, %d of them with another disk hung", copied, hung)
 }
 
-// Model voldel's neg-lost-no-reset and neg-copy-landed on real nodes: a loss that starts no new
-// round counts the reports made before the copies landed, and a store that acknowledges the new
-// round with a copy still on its way to its disk reports a sweep that missed it. Each scan's rate
-// was measured over 200 seeds.
+// Model voldel's neg-lost-no-reset on real nodes: a loss that starts no new round counts the reports made before the
+// copies landed. The scan's rate was measured over 200 seeds. A store that acknowledges the round with a copy on its way
+// (neg-copy-landed) breaks nothing here: the round waits for each PG that left the lost disk to recover, which lands them.
 func TestPlantedLostDiskBugsLeaveAChunk(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
-	for _, p := range []struct {
-		name  string
-		seed  uint64
-		n     int
-		plant func(r *lostRun)
-	}{
-		{"a loss that starts no round", 0, seeds.For(145, 200), func(r *lostRun) {
-			plantEvery(r.nodesRun, func(h *meta.CtlHost) {
-				if c := h.Control(); c != nil {
-					c.PlantLostNoReset()
-				}
-			})
-		}},
-		{"a round acknowledged with a copy on its way", 1, seeds.For(14, 200), func(r *lostRun) {
-			r.planted = func() { r.stores(func(d *Device) { d.Store().PlantCopyLanded() }) }
-		}},
-	} {
-		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {
-			r := newLostRun(t, seed)
-			p.plant(r)
-			return breaks(r.run(), invLostSwept)
-		}) {
-			t.Errorf("%s: the scan from seed %d broke no %q", p.name, p.seed, invLostSwept)
-		}
+	if !seeds.Catch(t, &budget, 0, seeds.For(145, 200), func(seed uint64) (bool, error) {
+		r := newLostRun(t, seed)
+		plantEvery(r.nodesRun, func(h *meta.CtlHost) {
+			if c := h.Control(); c != nil {
+				c.PlantLostNoReset()
+			}
+		})
+		return breaks(r.run(), invLostSwept)
+	}) {
+		t.Errorf("a loss that starts no round: the scan from seed 0 broke no %q", invLostSwept)
 	}
 }
