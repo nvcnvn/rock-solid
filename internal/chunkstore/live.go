@@ -181,7 +181,7 @@ func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
 	for seg := uint32(1); seg < s.sb.SegmentCount; seg++ {
 		u, _ := s.log.Usage(seg)
 		live := uint64(u.Live)
-		if u.State == disklog.SegmentUsed && u.Newest > floor && u.Newest <= rp && s.log.CopyCost(live)+moveCost(live)+1 < uint64(s.sb.SegmentBlocks) {
+		if u.State == disklog.SegmentUsed && u.Newest > floor && u.Newest <= rp && s.copyCost(live)+moveCost(live)+1 < uint64(s.sb.SegmentBlocks) {
 			oldest = cmp.Or(min(oldest, u.Newest), u.Newest)
 		}
 	}

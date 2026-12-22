@@ -268,6 +268,7 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 	c.inv.Register(invNoZeroSend, func() error { return c.zeroErr })
 	c.inv.Register(invOneHeldCopy, c.oneHeldCopy)
 	s.PoolAtLeast(storePoolBytes)
+	s.PoolCleaningAtLeast(CleaningReserve(testConfig()))
 	disks := 0
 	for _, p := range tbl.Pools {
 		for _, e := range p.PGs {

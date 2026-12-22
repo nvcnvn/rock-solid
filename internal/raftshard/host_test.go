@@ -72,7 +72,9 @@ func (r *rig) checkpoint() uint64 {
 
 func newRig(t testing.TB) *rig {
 	r := &rig{t: t, disk: sim.NewDisk(rigGeometry.DiskBlocks())}
-	r.ctx = core.Context{Now: 1, Raw: 1, Pool: sim.NewPool(8<<20, 0)}
+	pool := sim.NewPool(8<<20+4*core.BlockSize, 0)
+	pool.ReserveCleaning(0, 4*core.BlockSize)
+	r.ctx = core.Context{Now: 1, Raw: 1, Pool: pool}
 	log, err := disklog.Format(&r.ctx, rigConfig(), disklog.Superblock{LogID: 7, Geometry: rigGeometry}, 1, &r.out)
 	if err != nil {
 		t.Fatal(err)

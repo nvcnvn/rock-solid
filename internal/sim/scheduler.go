@@ -76,6 +76,8 @@ type Settings struct {
 	PoolLive  int
 	// PoolReserve is the bytes each node's pool holds past PoolBytes that only AllocReserved hands out.
 	PoolReserve int
+	// PoolCleaning is the bytes past those that only AllocCleaning hands out.
+	PoolCleaning int
 	// PoolOn raises a node's PoolBytes, by node ID.
 	PoolOn map[uint32]int
 	// NetDelay is every message's least delay and NetJitter the most a seeded draw adds per message.
@@ -690,8 +692,8 @@ func (n *Node) start() {
 		n.clockAt, n.stepped, n.rebooted = s.now, false, false
 	}
 	n.up = true
-	n.pool, n.received = NewPool(max(s.set.PoolBytes, s.set.PoolOn[n.id])+s.set.PoolReserve, s.set.PoolLive), n.received[:0]
-	n.pool.Reserve(s.set.PoolReserve)
+	n.pool, n.received = NewPool(max(s.set.PoolBytes, s.set.PoolOn[n.id])+s.set.PoolReserve+s.set.PoolCleaning, s.set.PoolLive), n.received[:0]
+	n.pool.ReserveCleaning(s.set.PoolReserve, s.set.PoolCleaning)
 	n.boot(n)
 }
 
@@ -773,10 +775,6 @@ func (s *Scheduler) unlisted(id core.NodeID) bool {
 	n := s.nodes[id.Node]
 	return n.unlisted || n.unlistedLoops[id.Loop]
 }
-
-// PoolAtLeast raises the pool each node takes at its next start to n bytes, if smaller; the pool
-// draws no randomness, so a run whose pool never ran out keeps its schedule.
-func (s *Scheduler) PoolAtLeast(n int) { s.set.PoolBytes = max(s.set.PoolBytes, n) }
 
 // Pool is the buffer pool of the node's current incarnation.
 func (n *Node) Pool() *Pool { return n.pool }
