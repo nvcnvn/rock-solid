@@ -457,7 +457,7 @@ MarkDisk(d, to) ==
     /\ LET ps == {p \in PG : d \in Mem(p, Cur(p)) /\ Allowed(p, d, St(p, Cur(p), d), to)}
            y == [p \in PG |-> [ivs[p][Cur(p)] EXCEPT !.st[d] = to]]
        IN /\ ps # {}
-          /\ IF Bug("ExpiryKeepsInterval") /\ to = "down" /\ \E p \in ps : St(p, Cur(p), d) = "maint"
+          /\ IF to = "up" /\ \E p \in ps : St(p, Cur(p), d) = "maint"
              THEN /\ Commit(tbl[Len(tbl)])
                   /\ ivs' = [p \in PG |-> IF p \in ps THEN [ivs[p] EXCEPT ![Cur(p)] = y[p]] ELSE ivs[p]]
              ELSE NewIntervals(ps, y)
