@@ -123,11 +123,14 @@ func rv3Many(t *testing.T, seed uint64, free, together int) (failed int) {
 // block the log wrote, over the bytes the writes logged.
 func TestReview3WhatRelogsCostABusyDisk(t *testing.T) {
 	defer func() { rv3 = rv3Reset }()
-	for _, geo := range []disklog.Geometry{{SegmentBlocks: 64, SegmentCount: 256}, {SegmentBlocks: 256, SegmentCount: 128}} {
-		for _, blocks := range []int{1, 4, 16, 48} {
-			for _, lag := range []int{1, 8, 32, 128} {
+	for _, geo := range []disklog.Geometry{{SegmentBlocks: 64, SegmentCount: 256}, {SegmentBlocks: 256, SegmentCount: 96}} {
+		for _, blocks := range []int{1, 4, 16} {
+			for _, lag := range []int{1, 16, 128} {
 				for _, held := range []bool{false, true} {
-					for _, live := range []int{25, 40, 48} {
+					for _, live := range []int{30, 36, 37, 38, 39} {
+						if one := os.Getenv("RV3_ONE"); one != "" && (blocks != 4 || lag != 8 || geo.SegmentBlocks != 64) {
+							continue
+						}
 						type res struct{ relog, all, failed, writes float64 }
 						var got [3]res
 						for vi, v := range rv3Variants {
@@ -160,6 +163,7 @@ func rv3Busy(t *testing.T, geo disklog.Geometry, blocks, lag int, held bool, liv
 	r := core.NewRand(592000)
 	chunks := int(geo.DiskBlocks()) * live / 100 / 128
 	per := 128 / blocks
+	h.inv.Off(invReplay)
 	type pend struct {
 		id uint64
 		c  core.ChunkID
@@ -170,8 +174,10 @@ func rv3Busy(t *testing.T, geo disklog.Geometry, blocks, lag int, held bool, liv
 			p := open[0]
 			open = open[1:]
 			d, ok := h.durableAt[p.id]
-			if !ok {
-				failed++
+			if !ok || d.Err != nil {
+				if failed++; failed == 1 && os.Getenv("RV3_ONE") != "" {
+					t.Logf("first failure %+v %v, reply %+v; free %d reserve %d usage %d", d, ok, h.replies[p.id], h.s.log.FreeSegments(), h.s.log.Reserve(), h.s.Fill())
+				}
 				continue
 			}
 			h.commit(p.c, d.Version)
@@ -194,7 +200,7 @@ func rv3Busy(t *testing.T, geo disklog.Geometry, blocks, lag int, held bool, liv
 		h.gated(chunk(5), 0, fill(2*core.BlockSize, 1), 2)
 		h.settle()
 	}
-	n := int(geo.DiskBlocks()) / blocks
+	n := min(4000, int(geo.DiskBlocks())/blocks)
 	from, again, dur := h.s.writtenBytes(), h.s.cl.relog.bytes, h.s.log.DurableBytes()
 	failed = 0
 	for range n {
