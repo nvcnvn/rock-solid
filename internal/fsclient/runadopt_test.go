@@ -181,6 +181,7 @@ func (r *fsRun) adopted(d, old *daemon) {
 	d.resumed = old.resumed
 	r.adopt.all[d.k] = append(r.adopt.all[d.k], adoption{now, slices.Clone(old.stLocks)})
 	if old.live != old.stSession {
+		r.endFences(d.k)
 		r.faultAt[d.k] = append(r.faultAt[d.k], now)
 		r.takes[d.k] = append(r.takes[d.k], now)
 		return

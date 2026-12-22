@@ -658,26 +658,20 @@ func (r *fsRun) mixFacts(ino uint64, from core.Tick, clients ...uint32) sim.Fact
 	return f
 }
 
-// holdersApart checks that no two holds of one file's lock overlap, but where either holder may
-// no longer rely on it: its daemon took a new session or was fenced or went down during the hold,
-// or its process died with its daemon (ponytail: a dead process's hold is excused whole, not cut
-// at its crash; record crash times if a lock bug hides there).
 // lockLost reports whether daemon k's session may have lost its locks between from and to: a new
 // session taken, an abort, or a fence whose replicas may not yet refuse the old session, while
-// another node's locker frees its key. A fence's window a take left open, as a lapse's is, ends
-// at the next take.
+// another node's locker frees its key.
 func (r *fsRun) lockLost(k int, from, to core.Tick) bool {
 	return within(r.takes[k], from, to) || within(r.aborts[k], from, to) ||
 		slices.ContainsFunc(r.untaken[k], func(u [2]core.Tick) bool {
-			if u[1] == 0 {
-				if i, _ := slices.BinarySearch(r.takes[k], u[0]); i < len(r.takes[k]) {
-					u[1] = r.takes[k][i]
-				}
-			}
 			return u[0] <= to && (u[1] == 0 || u[1] >= from)
 		})
 }
 
+// holdersApart checks that no two holds of one file's lock overlap, but where either holder may
+// no longer rely on it: its daemon took a new session or was fenced or went down during the hold,
+// or its process died with its daemon (ponytail: a dead process's hold is excused whole, not cut
+// at its crash; record crash times if a lock bug hides there).
 func (r *fsRun) holdersApart() error {
 	m, now := r.mix, r.s.Time()
 	relies := func(h hold) (core.Tick, bool) {
@@ -764,6 +758,51 @@ func TestPlantedBugsFailTheMixedClientsRun(t *testing.T) {
 			return breaks(r.run(), c.inv)
 		}) {
 			t.Errorf("planted %+v: the scan from seed %d broke no %q", c.p, c.seed, c.inv)
+		}
+	}
+}
+
+// A session fenced in the tick its daemon took it holds no lock another node's process must wait
+// for: the fence frees its key, so a grant to that process, once the fence is acknowledged, is no
+// second holder (issue #372). Two holds that overlap with no fence, or once the daemon took its
+// next session, are.
+func TestASessionFencedAsItStartsHoldsNoLockApart(t *testing.T) {
+	const ino = 0x102
+	for _, c := range []struct {
+		name                string
+		fenced              bool
+		next, first, second core.Tick
+		apart               bool
+	}{
+		{"fenced as it starts", true, 0, 110, 150, true},
+		{"never fenced", false, 0, 110, 150, false},
+		{"under the session after the fenced one", true, 200, 210, 250, false},
+	} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 2, nodeOf: []int{0, 1}, mix: &mixRun{}, reps: [3]*metaRep{{}, {}, {}}}
+		r.hist = sim.NewHistory(r.s, 16)
+		r.ds = []*daemon{{r: r}, {r: r, k: 1}}
+		take := func(at core.Tick) {
+			r.s.Advance(at)
+			r.endFences(0)
+			r.takes[0] = append(r.takes[0], at)
+		}
+		fence := func() { r.untaken[0] = append(r.untaken[0], [2]core.Tick{r.s.Time(), 0}) }
+		r.s.Advance(50)
+		fence()
+		take(100)
+		if c.fenced {
+			fence()
+		}
+		if c.next != 0 {
+			take(c.next)
+		}
+		r.s.Advance(400)
+		r.mix.holds = []hold{
+			{pr: &runProc{d: r.ds[0], client: 0}, k: 0, ino: ino, from: c.first, to: 300},
+			{pr: &runProc{d: r.ds[1], client: 1}, k: 1, ino: ino, from: c.second, to: 350},
+		}
+		if err := r.holdersApart(); (err == nil) != c.apart {
+			t.Errorf("%s: the check finds %v", c.name, err)
 		}
 	}
 }

@@ -243,7 +243,7 @@ type fsRun struct {
 	refusing [maxClients]map[core.RequestID]bool
 	// takes are, per client node, the times its daemon took a new session: a handle opened before
 	// one fails EIO after it. untaken are the times from each fence the replicas may have been
-	// handed before the daemon took its new session to that take, 0 until it did. aborts are the
+	// handed before the daemon took its new session to that take, 0 until it did (endFences). aborts are the
 	// times its daemon or node went down with no successor to take its mount: its processes and buffer die.
 	takes, aborts [maxClients][]core.Tick
 	untaken       [maxClients][][2]core.Tick

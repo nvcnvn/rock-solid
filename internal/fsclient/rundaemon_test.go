@@ -166,6 +166,9 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	old := r.adopt.kept[k]
 	r.adopt.kept[k], r.adopt.unclaimed[k] = nil, nil
 	r.incs++
+	if old == nil {
+		r.endFences(k)
+	}
 	if old == nil || old.live != old.stSession {
 		r.session++
 		r.next = r.session + 1
@@ -908,6 +911,7 @@ func (r *fsRun) injects(id uint32) bool {
 // in flight, or once an owner refuses the old session as fenced, if either comes first.
 func (r *fsRun) fence(d *daemon) {
 	r.version++
+	r.tape.Record(0, 0, d.k, "the control plane fences daemon %d's session %d", d.k, d.live)
 	d.live = 0
 	if r.rng.Chance(1, 2) {
 		if d.takeAt == 0 {
@@ -939,11 +943,18 @@ func (r *fsRun) evict(d *daemon) {
 	d.fenceLapse = true
 }
 
+// endFences ends the fence windows of client node k still open: its daemon has a new session.
+func (r *fsRun) endFences(k int) {
+	for i := range r.untaken[k] {
+		if u := &r.untaken[k][i]; u[1] == 0 {
+			u[1] = r.s.Time()
+		}
+	}
+}
+
 // take hands daemon d its node's session, abandoning the old one's chunk client.
 func (r *fsRun) take(d *daemon) {
-	if u := r.untaken[d.k]; d.takeAt != 0 && len(u) > 0 && u[len(u)-1][1] == 0 {
-		u[len(u)-1][1] = r.s.Time()
-	}
+	r.endFences(d.k)
 	r.session++
 	if d.lapseFenced {
 		r.lapseFences++
