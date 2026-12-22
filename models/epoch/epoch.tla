@@ -1749,14 +1749,15 @@ RecoverReplay(n, c, x, s) ==
 \* A primary that activated reports, on its next heartbeat, that every member
 \* of its interval but a leaving one is up and lists nothing. The model sends
 \* the report only while a member leaves or the table names a disk the PG left,
-\* the times the leader's reading it changes more than a mark.
+\* the times the leader's reading it changes more than a mark, and in the second
+\* case only while a table can still record it.
 ReportRecovered(n, p) ==
     LET k == IvAt(n, p)
         x == ivs[p][k]
     IN /\ Running(n)
        /\ Leads(n, p)
        /\ pr[n][p].act
-       /\ x.lv # {} \/ (Formers /\ Left(ep[n], p) # {})
+       /\ x.lv # {} \/ (Formers /\ Left(ep[n], p) # {} /\ (plan.free \/ TableRoom))
        /\ Rep(n, p, k) \notin recd
        /\ \A d \in Mem(p, k) \ x.lv : St(p, k, d) = "up" /\ \A c \in ChunksOf(p) : miss[d][c] = NoMiss
        /\ recd' = recd \cup {Rep(n, p, k)}
