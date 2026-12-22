@@ -75,7 +75,7 @@ drop the one that fails.
 
 `night-dispatch.sh` runs `lane.py watch` every 10 minutes. It reports and never stops, cancels or restarts anything: a command under one of
 these scripts that should take seconds and still runs after 10 minutes, or such an ssh that `boxrun.sh` did not start; a request that waits over 10 minutes though it fits, on the Mac or
-the server; a lane with no sign of life for an hour; a gate that failed, lost its lander, or has not landed hours after it was sent; under
+the server; a runner that waiting runs name and that is gone; a lane with no sign of life for an hour; a gate that failed, lost its lander, or has not landed hours after it was sent; under
 1,000 GitHub requests left, or no answer from GitHub in 3 minutes; a launchd job that is not loaded or makes no pass. A new finding is a line of `findings.tsv` in the state folder (time, case, lane or program, what
 to look at), repeated after a day, with one more line when it clears. A session follows it with `tail -n0 -F`; the table shows the
 open ones, what the watchdog had no way to read, and when it last ran, as does `loops.sh status`.

@@ -894,23 +894,50 @@ def ledger(lanes, procs):
             again = stuck_head(where, *look())
             if again and again["pid"] == head["pid"]:
                 yield where, f"'{head['name'][:60]}' has waited {ago(head['since'])} for {head['cpu']:g} cpu {head['mem']:g} GB, which are free: res ls"
+    for lines in waiting_boxruns():
+        refused = {}
+        for l in lines:
+            m = re.match(r"boxrun: (\S+) has no room for (\S+) cpu (\S+) GB: .* free (\S+) cpu (\S+) GB", l)
+            if m:
+                need, has = (float(m[2]), float(m[3])), (float(m[4]), float(m[5]) - .5)
+                refused.setdefault(m[1], []).append(need[0] <= has[0] and need[1] <= has[1] and "held alone" not in l)
+        for runner, fits in refused.items():
+            if len(fits) > 2 and all(fits[-2:]):  # it says so once every 5 minutes
+                yield f"boxrun on {runner}", f"'{lines[0][8:68].strip()}' is refused for over 10 min though it fits: res ls there"
+
+
+def waiting_boxruns():
+    """waiting_boxruns yields what each boxrun that has not started said, line by line."""
     for path in glob.glob(f"{STATE}/runs/failed/.run.*"):
         with contextlib.suppress(OSError):  # the run ended
             if time.time() - os.path.getmtime(path) > 720:
                 continue
             with open(path, errors="replace") as f:
                 lines = [l for l in f if l.startswith("boxrun: ")]
-            if any(re.search(r", waited \d+ s|dispatched to", l) for l in lines):
-                continue
-            refused = {}
-            for l in lines:
-                m = re.match(r"boxrun: (\S+) has no room for (\S+) cpu (\S+) GB: .* free (\S+) cpu (\S+) GB", l)
-                if m:
-                    need, has = (float(m[2]), float(m[3])), (float(m[4]), float(m[5]) - .5)
-                    refused.setdefault(m[1], []).append(need[0] <= has[0] and need[1] <= has[1] and "held alone" not in l)
-            for runner, fits in refused.items():
-                if len(fits) > 2 and all(fits[-2:]):  # it says so once every 5 minutes
-                    yield f"boxrun on {runner}", f"'{lines[0][8:68].strip()}' is refused for over 10 min though it fits: res ls there"
+            if lines and not any(re.search(r", waited \d+ s|dispatched to", l) for l in lines):
+                yield lines
+
+
+def away(lanes, procs):
+    """A runner that waiting work names is gone: one a boxrun was refused by and now cannot reach, the VM rs-test stopped, or a class of
+    GitHub's self-hosted runners with a job queued 10 minutes and none online (but night's laptop, away by day)."""
+    waits = {}
+    for lines in waiting_boxruns():
+        had = set()
+        for m in filter(None, (re.match(r"boxrun: (\S+) (has no room|unreachable|could not be reached)", l) for l in lines)):
+            had |= {m[1]} if m[2] == "has no room" else set()
+            if m[1] in had:
+                waits.setdefault(m[1], {})[id(lines)] = m[2] != "has no room"
+    for runner, gone in waits.items():
+        if all(gone.values()) or runner == "rs-test" and run("limactl", "list", "--format", "{{.Status}}", "rs-test")[1].strip() == "Stopped":
+            yield runner, f"{len(gone)} waiting boxruns name it and it is gone" + (": rs-test.sh up" if runner == "rs-test" else "")
+    with contextlib.suppress(poll.Old):  # requests tells that
+        snap = poll.read(ENV)
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 600))
+        for c in ("rs-mac", "sys2", "sys2-gate"):
+            n = sum(j["status"] == "queued" and c in j["labels"] and j["created_at"] < since for js in snap["jobs"].values() for j in js)
+            if n and not any(r["status"] == "online" and c in [l["name"] for l in r["labels"]] for r in snap["runners"]):
+                yield c, f"{n} GitHub jobs wait over 10 min for it and no such runner is online"
 
 
 def quiet(lanes, procs):
@@ -982,7 +1009,7 @@ def jobs(lanes, procs):
 
 def watch(dry):
     lanes, procs, found, unread = read()["lanes"], processes(), {}, {}
-    for case in hung, ledger, quiet, gates, requests, jobs:
+    for case in hung, ledger, away, quiet, gates, requests, jobs:
         try:
             for who, text in case(lanes, procs):
                 found[f"{case.__name__}\t{who}"] = text

@@ -11,7 +11,16 @@ H=$(cd "$(dirname "$0")" && pwd)
 log=$HOME/.lima/rs-test.log lock=$HOME/.lima/rs-test.hold.lock
 # inside: a short question to the guest, under a time limit, as a limactl shell can hang before it reaches it.
 inside() { dev_limit 60 limactl shell --workdir / rs-test "$@"; }
-running() { [ "$(limactl list --format '{{.Status}}' rs-test)" = Running ]; }
+# running: Lima calls a VM Broken when its host agent answers late, as under load, so an answer but Stopped counts from the third.
+running() {
+	local s
+	for _ in 1 2 3; do
+		s=$(limactl list --format '{{.Status}}' rs-test) || true
+		case $s in Running) return 0 ;; Stopped) return 1 ;; esac
+		sleep 10
+	done
+	return 1
+}
 # stop: once no boxrun run is in the VM (pgrep's 1; any failure to tell counts as busy), but at once when ssh no longer
 # reaches the guest.
 stop() {

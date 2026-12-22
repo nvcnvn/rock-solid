@@ -44,7 +44,8 @@ r remote add origin "$T/origin.git"; r push -q origin main; r fetch -q origin
 polled() {
 	rm -f "$T/state/runs/github.json"; [ ! -e "$T/refused" ] || return 0
 	jq --argjson now "$(date +%s)" --argjson left "$(cat "$T/left" 2>/dev/null || echo 4000)" --slurpfile j <(cat "$T/jobs.json" 2>/dev/null || echo '{"jobs": []}') \
-		'{at: $now, left: $left, reset: 0, runs: .workflow_runs, jobs: ([.workflow_runs[] | select(.status != "completed") | {key: "\(.id)", value: $j[0].jobs}] | from_entries)}' \
+		--arg on "$(cat "$T/online" 2>/dev/null)" '{at: $now, left: $left, reset: 0, runs: .workflow_runs, jobs: ([.workflow_runs[] | select(.status != "completed") | {key: "\(.id)", value: [$j[0].jobs[] | {labels: [], created_at: "2026-12-22T00:00:00Z"} + .]}] | from_entries),
+		runners: [$on | select(. != "") | {status: "online", labels: [{name: .}]}]}' \
 		"$T/runs.json" >"$T/state/runs/github.json"
 }
 lane() { polled; out=$("$T/repo/scripts/dev/lane.py" "$@" 2>&1); }
@@ -370,6 +371,17 @@ no() { echo "boxrun: box has no room for 4 cpu 6 GB: capacity 8 cpu 20 GB; runni
 log=$T/state/runs/failed/.run.abc
 { echo "boxrun: go test ./x"; no 2; no 7; no 7; } >"$log"
 case_ "boxrun refused with room" "ledger\\|boxrun on box\\|'go test ./x' is refused" 'rm "$log"'
+# A runner that waiting runs name and that is gone: rs-test stopped, one that no longer answers, a class of GitHub's with none online.
+printf '#!/bin/bash\ncat "$T/vm"\n' >"$T/bin/limactl"; chmod +x "$T/bin/limactl"; echo Running >"$T/vm"
+{ echo "boxrun: go test ./x"; no 2 | sed 's/ box / rs-test /'; } >"$log"
+watch; [ -z "$out" ] || bad "rs-test runs"
+echo Stopped >"$T/vm"; case_ "rs-test stopped" 'away\|rs-test\|1 waiting boxruns name it and it is gone: rs-test.sh up' 'rm "$log"'
+{ echo "boxrun: go test ./x"; echo "boxrun: lap unreachable"; } >"$log"; watch; [ -z "$out" ] || bad "a runner that never was there"
+{ no 2 | sed 's/ box / lap /'; echo "boxrun: lap could not be reached; the run never started there"; } >>"$log"
+case_ "a runner that left" 'away\|lap\|1 waiting boxruns' 'rm "$log"'
+echo '{"jobs": [{"name": "models (a)", "status": "queued", "labels": ["self-hosted", "rs-mac"]}]}' >"$T/jobs.json"; cp "$T/runs.json" "$T/runs.was"; runs 9 x in_progress "" main
+case_ "a class with no runner online" 'away\|rs-mac\|1 GitHub jobs wait' 'echo rs-mac >"$T/online"'
+rm "$T/jobs.json" "$T/online"; mv "$T/runs.was" "$T/runs.json"
 { echo "boxrun: go test ./x"; no 7; no 7; no 2; } >"$log"; watch; [ -z "$out" ] || bad "a refusal for want of room"
 { echo "boxrun: go test ./x"; no 7; no 7; no 7 ", the heavy lock is held alone"; } >"$log"; watch; [ -z "$out" ] || bad "a refusal for the heavy lock"
 { echo "boxrun: go test ./x"; no 7; no 7; no 7; echo "boxrun: box (b) at 1, waited 700 s, 4 cpu"; } >"$log"; watch; [ -z "$out" ] || bad "a run that started"

@@ -7,7 +7,7 @@ T=$(mktemp -d); mkdir -p $T/bin $T/home/.lima
 cat >$T/bin/limactl <<S
 #!/bin/bash
 case \$1 in
-list) [ "\$2" = -q ] && echo rs-test || { [ -e $T/vm ] && echo Running || echo Stopped; } ;;
+list) [ "\$2" = -q ] && echo rs-test || { rm $T/broken 2>/dev/null && echo Broken || { [ -e $T/vm ] && echo Running || echo Stopped; }; } ;;
 start) [ ! -e $T/vm ] || exit 1; touch $T/vm; [ ! -e $T/startfail ] ;;
 stop) echo stop >>$T/stops; rm -f $T/vm ;;
 shell) [ ! -e $T/unreachable ] || exit 255
@@ -26,6 +26,8 @@ stops() { cat $T/stops 2>/dev/null | wc -l | tr -d " "; }
 hold & a=$!; /bin/sleep 1
 touch $T/run; hold & b=$!; wait $b
 check "a second hold stops nothing" "$(stops)" 0
+touch $T/broken; /bin/sleep 1; rm $T/run; /bin/sleep 1; touch $T/run
+check "one late answer of the host agent ends nothing" "$(stops) $(ls $T/broken 2>/dev/null)" "0 "
 kill $a; /bin/sleep 1
 check "no stop while a run is in the VM" "$(stops)" 0
 rm $T/run; wait $a; check "stopped once idle" "$(stops)" 1
