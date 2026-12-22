@@ -63,6 +63,8 @@ type fileLocks struct {
 	refused error
 	busy    *op
 	waiting []*op
+	// turn counts the changes of owners, for the writes an owner let go of since a commit (carry).
+	turn uint64
 }
 
 func lockMode(typ uint32) byte {
@@ -338,7 +340,7 @@ func (m *Machine) fileLocks(ino uint64, kind byte, add bool) *fileLocks {
 		return nil
 	}
 	// ponytail: a linear search of the files locked; index them if a mount locks many at once.
-	fl := &fileLocks{ino: ino, kind: kind}
+	fl := &fileLocks{ino: ino, kind: kind, turn: 1}
 	m.locks = append(m.locks, fl)
 	return fl
 }
@@ -410,12 +412,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		_, o.lmode = fl.after(o.req.LockOwner, &o.req)
-		if n := m.nodes[o.req.NodeID]; o.lmode < fl.key && !o.committed && n != nil && n.wrote {
-			o.committed = true
-			m.ownRequest(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: o.req.NodeID, Fh: o.req.Fh}, o.now, out)
-		}
-		if o.committed && m.committing(o.req.NodeID) {
-			fl.waiting = append(fl.waiting, o)
+		if m.carry(o, fl, out) {
 			return
 		}
 		settle := o.req.Unique == 0 && o.req.LockOwner == 0
@@ -461,6 +458,9 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.keyTaken(o, true, out)
 		}
 		fl.foreign = fl.key != 0 && !bytes.Equal(val, m.writer())
+		if m.carry(o, fl, out) {
+			return
+		}
 		if m.beforeListing(o, fl) {
 			m.waitListing(o, fl, out)
 			return
@@ -523,6 +523,31 @@ func (m *Machine) setlk(o *op, out *Output) {
 	}
 }
 
+// carry has o, which lowers fl's key, wait for a commit of the file's writes before it does, and
+// reports whether o waits, its scan of the keys to go again after. The commit carries every write
+// an owner of the mount made before it let go: one that locks and lets go while o waits commits
+// nothing itself, o's owner still holding the key, so o commits again. A process writing under no
+// lock asks for no further commit, which would never end.
+func (m *Machine) carry(o *op, fl *fileLocks, out *Output) bool {
+	turn := fl.turn
+	if m.plant.carriesOnce {
+		turn = 1
+	}
+	if o.lmode >= fl.key && !(m.plant.carriesOnce && o.carried != 0) {
+		return false
+	}
+	if n := m.nodes[o.req.NodeID]; o.carried != turn && n != nil && n.wrote {
+		o.carried = turn
+		m.ownRequest(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: o.req.NodeID, Fh: o.req.Fh}, o.now, out)
+	}
+	if o.carried == 0 || !m.committing(o.req.NodeID) {
+		return false
+	}
+	o.step = 0
+	fl.waiting = append(fl.waiting, o)
+	return true
+}
+
 // poll has o read the file's keys again from step 0 after a wait that doubles each time up to
 // LockPollMax, letting the file's other lock requests through meanwhile.
 func (m *Machine) poll(o *op, fl *fileLocks, out *Output) {
@@ -570,12 +595,13 @@ func ownCommit(o *op) bool { return o.req.Unique == 0 && o.req.Opcode == fusepro
 
 // commitLost ends the node's claim on the writes a release's failed commit, o, carried: the lock
 // lets go all the same, so the next holder may write past the committed size, and a later commit
-// of the claim would raise the size over its bytes. Every handle open on the file hears of the
-// loss, ENOSPC for space and EIO otherwise.
+// of the claim would raise the size over its bytes, or a later flush of the node's buffer write
+// over them. Every handle open on the file hears of the loss, ENOSPC for space and EIO otherwise.
 func (m *Machine) commitLost(o *op, errno fuseproto.Errno, out *Output) {
 	if n := m.nodes[o.req.NodeID]; n != nil {
 		lower(n, o.req.NodeID, 0, out)
 		n.wrote = false
+		m.unbuffer(n)
 	}
 	if errno != ENOSPC {
 		errno = EIO
@@ -631,6 +657,7 @@ func (m *Machine) granted(o *op, fl *fileLocks, out *Output) {
 	default:
 		fl.owners = append(fl.owners, w)
 	}
+	fl.turn++
 	m.changed = true
 	m.empty(o, out)
 }
@@ -708,6 +735,7 @@ func (m *Machine) dropFlock(r *fuseproto.Request) bool {
 		return false
 	}
 	fl.owners = slices.Delete(fl.owners, i, i+1)
+	fl.turn++
 	m.changed = true
 	return true
 }
