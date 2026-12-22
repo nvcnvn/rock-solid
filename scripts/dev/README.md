@@ -14,7 +14,7 @@ what it does and how to run it; run them from your own worktree, whose committed
 | `cancel.sh` | cancels a GitHub run by hand, logged |
 | `ci-supply.py`, `health.py`, `report.py` | runners free and jobs waiting now; the test pipeline over the last hours; open items, issues and tests |
 | `rs-ci.sh`, `rs-test.sh` (`*.yaml`) | the Mac's two Lima VMs; `../mac-runners.sh` offers the first one's GitHub runners to gates |
-| `loops.sh`, `preempt-loop.sh` (`preempt.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, cancel lesser runs while a gate waits (never a daily suite's scheduled run), start the night sweep and run the watchdog |
+| `loops.sh`, `preempt-loop.sh` (`preempt.py`, `poll.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, ask GitHub how the runs stand for every other script (`poll.py`), cancel lesser runs while a gate waits (never a daily suite's scheduled run), start the night sweep and run the watchdog |
 | `env.sh` | where state, hosts and the key are, for the others |
 | `install.py` | once per Mac: the old paths of these scripts run the main checkout's, and the LaunchAgents |
 | `selftest.sh` (`*-selftest.sh`) | the tools' own tests, stubbed; lint runs it when one of them changes |
@@ -76,7 +76,7 @@ drop the one that fails.
 `night-dispatch.sh` runs `lane.py watch` every 10 minutes. It reports and never stops, cancels or restarts anything: a command under one of
 these scripts that should take seconds and still runs after 10 minutes, or such an ssh that `boxrun.sh` did not start; a request that waits over 10 minutes though it fits, on the Mac or
 the server; a lane with no sign of life for an hour; a gate that failed, lost its lander, or has not landed hours after it was sent; under
-1,000 GitHub requests left; a launchd job that is not loaded or makes no pass. A new finding is a line of `findings.tsv` in the state folder (time, case, lane or program, what
+1,000 GitHub requests left, or no answer from GitHub in 3 minutes; a launchd job that is not loaded or makes no pass. A new finding is a line of `findings.tsv` in the state folder (time, case, lane or program, what
 to look at), repeated after a day, with one more line when it clears. A session follows it with `tail -n0 -F`; the table shows the
 open ones, what the watchdog had no way to read, and when it last ran, as does `loops.sh status`.
 
@@ -98,23 +98,27 @@ private  sams-laptop example-corp.test
 Without the file, or a line of it, a script says what is missing and works with what needs no host: the Mac's VMs and GitHub's
 runners.
 
-## Waiting for GitHub
+## Asking GitHub
 
-GitHub answers 5,000 requests an hour for the whole account, and a dozen waits that each asked for their own run once used them up.
-So `boxrun.sh`, `tryrun.sh`, `deeprun.sh` and `land-after.sh` learn how their runs stand from one file, `runs/gh-runs.json`: the
-newest 100 runs, asked for at most once a minute by whichever waiter looks first. A refused request is "no answer yet": the
-waiter says so once and goes on waiting. The scripts that decide about every active run (`preempt.py`, `ci-supply.py`)
-and `../land.sh` ask by themselves, as 100 runs reach back only a few hours; the hosted slots every waiting boxrun and tryrun
-asks for are counted once for all of them (below). The job list of each active
-run, the largest use, is asked for once a minute for `preempt.py` and `ci-supply.py` together (`ghjobs.py`, `runs/jobs/`), and
-every 4 minutes for a try run whose jobs have all started.
+GitHub answers 5,000 requests an hour for the whole account, and scripts that each asked how every run stands once used 140 a minute.
+So one asks for all: the pass `preempt-loop.sh` makes each minute fetches the runs, their jobs, the runners and the open pull requests
+(`poll.py`) and writes them to `runs/github.json`; every other script reads that file. GitHub does not count an answer that is "not
+modified" since the last one, so a pass costs what changed; `ci-supply.py` prints the count of the last two hours.
+
+A script asks GitHub itself only to act (push, dispatch, cancel, rerun), to read a run that has ended, and in `../land.sh`, whose
+last look at the very commit before it lands must not be a minute old. `health.py`, every 6 hours, and `report.py`, by hand, read history
+the file does not hold.
+
+A pass that GitHub refuses in any part writes nothing. While the file is over 3 minutes old every waiter waits, says why once and
+takes no hosted slot; none asks by itself, as all of them doing so is what used the hour up. The watchdog reports it
+(`requests`, `poller`), and `loops.sh status` says whether the loop runs.
 
 ## Who gets a hosted runner
 
 GitHub runs 20 hosted jobs at once for the account, and gates come first. `ci-supply.py --hosted N` gives slots to agents' runs: at most 9
 try jobs queued or running while a gate's jobs wait or are about to come, 15 otherwise, and none while a gate has a hosted job
-queued. It takes the slots it gives off the count in `runs/hosted-slots.txt` under a lock, so forty waiters asking at one moment
-share what is free rather than each take all of it. Waiting tryruns stand in line in `runs/try-line/`, first come, first served, and a boxrun
+queued. It counts by `runs/github.json`, less the slots given out since that was asked (`runs/hosted-claims.json`), under a lock, so forty
+waiters asking at one moment share what is free rather than each take all of it. Waiting tryruns stand in line in `runs/try-line/`, first come, first served, and a boxrun
 younger than one of them leaves it the slots; boxruns have no line among themselves, as each may start on another machine first.
 `preempt.py` cancels a try run for a gate only in its first 15 minutes, and reruns the jobs it cut off.
 

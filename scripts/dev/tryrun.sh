@@ -60,13 +60,13 @@ if [ "$RUNNER" = auto ]; then
 	scripts/models.sh | scripts/seeds.sh | scripts/gate-test.sh | go) suits="rs-mac sys2" ;;
 	*) suits= ;;
 	esac
-	runners=$(gh api "repos/$dev_repo/actions/runners" 2>/dev/null || true)
+	runners=$(dev_github '{runners}' || true)
 	online=$(jq -r '.runners[] | select(any(.labels[]; .name == "sys2")) | .status' <<<"$runners" 2>/dev/null || true)
 	if [ "$word" != scripts/models.sh ] && [ "$(jq '[.runners[] | select(.status == "online" and any(.labels[]; .name == "rs-mac")
 		and all(.labels[]; .name != "rs-ci"))] | length' <<<"$runners" 2>/dev/null)" != 0 ]; then
 		suits=${suits/rs-mac /}
 	fi
-	free=$(MAC_RUNNERS=$(gh variable get MAC_RUNNERS 2>/dev/null || true) SYS2_ONLINE=$([ "$online" = online ] && echo yes) \
+	free=$(MAC_RUNNERS=$(dev_github -r .mac_runners || true) GH_SNAPSHOT=$ghrun_runs SYS2_ONLINE=$([ "$online" = online ] && echo yes) \
 		GH_REPO=$dev_repo "$(git rev-parse --show-toplevel)/scripts/gate-plan.sh" --self-hosted 2>/dev/null || true)
 	if [[ -n $suits && $free =~ ^rs-mac\ ([0-9]+)\ sys2\ ([0-9]+)$ ]]; then
 		for r in $suits; do

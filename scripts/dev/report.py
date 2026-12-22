@@ -8,6 +8,8 @@
 import argparse, json, os, re, subprocess, statistics, sys
 from datetime import datetime, timezone
 
+import poll
+
 ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh")],
                                                    capture_output=True, text=True, check=True).stdout.splitlines())
 REPO = ENV["main"]
@@ -87,11 +89,13 @@ def tests():
     if mins:
         print(f"  passing gate run, start to finish (last {len(mins)}): median {statistics.median(mins):.0f} m, "
               f"fastest {mins[0]:.0f} m, slowest {mins[-1]:.0f} m")
-    live = json.loads(sh("gh", "run", "list", "--repo", GH, "--workflow", "gate.yml", "--status",
-                         "in_progress", "--json", "headBranch,createdAt") or "[]")
+    try:
+        live = [r for r in poll.read(ENV)["runs"] if r["path"].endswith("/gate.yml") and r["status"] == "in_progress"]
+    except poll.Old as e:
+        return print(f"  gates under way: {e}")
     now = datetime.now(timezone.utc)
     for r in live:
-        print(f"  running: {r['headBranch']} for {(now - p(r['createdAt'])).total_seconds() / 60:.0f} m")
+        print(f"  running: {r['head_branch']} for {(now - p(r['created_at'])).total_seconds() / 60:.0f} m")
 
 
 def health():

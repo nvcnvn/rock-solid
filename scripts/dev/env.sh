@@ -40,6 +40,10 @@ dev_gone() {
 	"$@" >/dev/null 2>&1 || rc=$?
 	((rc > 0 && rc < 124 || rc == 255))
 }
+# dev_github <jq arguments>: what poll.py last wrote of GitHub's runs; it fails when that is over 3 minutes old or missing.
+dev_github() {
+	jq -e --argjson now "$(date +%s)" '$now - .at <= 180' "$dev_state/runs/github.json" >/dev/null 2>&1 && jq "$@" "$dev_state/runs/github.json"
+}
 dev_ago() {
 	local t=$(($(date +%s) - $1))
 	date -u -r $t +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d @$t +%Y-%m-%dT%H:%M:%SZ

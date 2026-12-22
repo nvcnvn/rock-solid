@@ -31,42 +31,33 @@ chmod +x "$T/bin/"*
 rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "hosted refuses past tryrun's cap" "$rc $(grep -c 'hosted has 9 try jobs queued or running, 1 more would pass the cap of 9' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 1 box	pass"
 
-# ci-supply.py --hosted asks GitHub once a minute for every boxrun waiting on it: 20 asks at one moment are one list of each state and one
-# job list per run under way, and get no more slots than the cap leaves: 15, and 9 once a gate has a job waiting.
-: >"$T/calls"
-cat >"$T/bin/gh" <<EOF
-#!/bin/bash
-echo "\$*" >>"$T/calls"
-case "\$*" in
-*"--status in_progress"*) echo '[{"databaseId": 1, "workflowName": "try", "headBranch": "main", "displayTitle": "try try/x-box-1 s", "event": "workflow_dispatch", "status": "in_progress", "createdAt": "2026-12-21T00:00:00Z"}]' ;;
-"run list"*) echo '[]' ;;
-*runs/1/jobs*) echo '{"jobs": [{"status": "in_progress", "labels": ["ubuntu-latest"], "name": "try (0)", "created_at": "2026-12-21T00:00:00Z"}]}' ;;
-*) exit 1 ;;
-esac
-EOF
-chmod +x "$T/bin/gh"
+# ci-supply.py --hosted reads poll.py's file and gives 20 askers at one moment no more slots than the cap leaves: 15 try jobs, and 9
+# once a gate has a job waiting. hub RUN...: the file, as poll.py writes it now; RUN is "id workflow branch minutes-old job-name:status:label...".
+printf '#!/bin/bash\necho "$*" >>"%s"; exit 1\n' "$T/calls" >"$T/bin/gh"; : >"$T/calls"
+printf '#!/bin/bash\n[ -e "%s" ]\n' "$T/shipping" >"$T/bin/pgrep"; chmod +x "$T/bin/"*
+hub() { printf '%s\n' "$@" | jq -Rsc '(split("\n") | map(select(. != "") | split(" "))) as $r | {at: (now - '"${AGO:-0}"'), left: 4000, reset: 0, hours: {}, pulls: [], mac_runners: "", runners: [],
+	runs: [$r[] | {id: (.[0] | tonumber), path: ".github/workflows/\(.[1]).yml", head_branch: .[2], display_title: "\(.[1]) \(.[2]) s", event: "push", status: "in_progress",
+		created_at: (now - (.[3] | tonumber) * 60 | todate), run_started_at: (now - (.[3] | tonumber) * 60 | todate)}],
+	jobs: ([$r[] | {key: .[0], value: [.[4:][] | split(":") | {name: .[0], status: .[1], labels: [.[2]], created_at: (now | todate)}]}] | from_entries)}' >"$T/H/runs/github.json"; }
 py=$(type -ap python3 | sed -n 2p)
-printf '#!/bin/bash\n[ -e "%s" ]\n' "$T/shipping" >"$T/bin/pgrep"; chmod +x "$T/bin/pgrep"
-asks() { : >"$T/answers"; : >"$T/calls"; for _ in $(seq 20); do "$py" "$here/ci-supply.py" --hosted 1 >>"$T/answers" & done; wait; echo "$(grep -c ^yes "$T/answers") $(sort -k5n "$T/answers" | tail -1) $(grep -c '' "$T/calls")"; }
-check "20 asks of an idle account" "$(asks)" "14 no 5 0 0 15 15 0 3"
-rm "$T/H/runs/hosted-slots.txt"
-check "a later ask reads a started try run's jobs from the file" "$(asks)" "14 no 5 0 0 15 15 0 2"
-rm "$T/H/runs/hosted-slots.txt"; touch "$T/shipping"
-check "20 asks while lane.py ships a gate" "$(asks)" "8 no 11 0 0 9 9 0 2"
-rm "$T/H/runs/hosted-slots.txt" "$T/shipping"
-now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-gate() { rm -rf "$T/H/runs/hosted-slots.txt" "$T/H/runs/jobs"; sed -i.bak -e '/runs\/2\/jobs/d' -e "s|^\"run list\"\*) .*|\"run list\"*) echo '[{\"databaseId\": 2, \"workflowName\": \"gate\", \"headBranch\": \"gate/x\", \"displayTitle\": \"x\", \"event\": \"push\", \"status\": \"queued\", \"createdAt\": \"$now\", \"startedAt\": \"$now\"}]' ;;\n*runs/2/jobs*) echo '{\"jobs\": [$1]}' ;;|" "$T/bin/gh"; }
-job() { echo "{\\\"status\\\": \\\"$2\\\", \\\"labels\\\": [\\\"$3\\\"], \\\"name\\\": \\\"$1\\\", \\\"created_at\\\": \\\"$now\\\"}" | sed 's/\\//g'; }
-rm -f "$T/H/runs/hosted-slots.txt"; cp "$T/bin/gh" "$T/gh.was"; sed -i.bak 's|^"run list"\*) .*|"run list"*) echo '"'"'[{"databaseId": 3, "workflowName": "try", "headBranch": "main", "displayTitle": "try", "event": "workflow_dispatch", "status": "queued", "createdAt": "2026-12-07T19:20:54Z"}]'"'"' ;;\n*runs/3/jobs*) echo '"'"'{"jobs": []}'"'"' ;;|' "$T/bin/gh"
-check "a try run queued for good with no job holds no slot" "$(asks | cut -d' ' -f1-8)" "14 no 5 0 0 15 15 0"
-mv "$T/gh.was" "$T/bin/gh"
-gate "$(job 'test (a)' queued ubuntu-latest)"
-check "no slot while a gate's job waits" "$(asks | cut -d' ' -f1-8)" "0 no 18 1 0 1 9 1"
-gate "$(job changes in_progress sys2-gate)"
-check "a gate still planning keeps the low cap" "$(asks | cut -d' ' -f1-8)" "8 no 11 0 0 9 9 0"
-gate "$(job 'test (a)' in_progress ubuntu-latest)"
-check "a gate whose jobs all run does not" "$(asks | cut -d' ' -f1-8)" "14 no 4 0 0 15 15 0"
-rm -f "$T/bin/pgrep" "$T/bin/gh.bak"
+asks() { : >"$T/answers"; for _ in $(seq 20); do "$py" "$here/ci-supply.py" --hosted 1 >>"$T/answers" 2>&1 & done; wait; echo "$(grep -c ^yes "$T/answers") $(sort -k5n "$T/answers" | tail -1)"; }
+fresh() { rm -f "$T/H/runs/hosted-claims.json"; hub "$@"; }
+one="1 try try/x-box-1 5 try:in_progress:ubuntu-latest"
+fresh "$one"; check "20 asks of an idle account" "$(asks)" "14 no 5 0 0 15 15 0"
+hub "$one"; check "a pass of the poller just after does not give their slots again" "$(asks)" "0 no 5 0 0 15 15 0"
+fresh "$one"; asks >/dev/null; sed -i.bak -E 's/\[[0-9]+\.[0-9]+/[1000.0/g' "$T/H/runs/hosted-claims.json"
+check "a later pass counts by what GitHub says" "$(asks)" "14 no 5 0 0 15 15 0"
+fresh "$one" "3 try try/y 1"; check "a tryrun just dispatched holds 3 slots before GitHub lists its jobs" "$(asks)" "11 no 5 3 0 15 15 0"
+fresh "$one" "3 try main 20000"; check "a try run queued for good with no job holds no slot" "$(asks)" "14 no 5 0 0 15 15 0"
+touch "$T/shipping"; fresh "$one"; check "20 asks while lane.py ships a gate" "$(asks)" "8 no 11 0 0 9 9 0"; rm "$T/shipping"
+g="2 gate gate/x 5"
+fresh "$one" "$g test:queued:ubuntu-latest"; check "no slot while a gate's job waits" "$(asks)" "0 no 18 1 0 1 9 1"
+fresh "$one" "$g changes:in_progress:sys2-gate"; check "a gate still planning keeps the low cap" "$(asks)" "8 no 11 0 0 9 9 0"
+fresh "$one" "$g test:in_progress:ubuntu-latest"; check "a gate whose jobs all run does not" "$(asks)" "14 no 4 0 0 15 15 0"
+fresh "$one" "4 sweep main 5 a:in_progress:ubuntu-latest b:in_progress:ubuntu-latest $(printf 'c%s:in_progress:ubuntu-latest ' $(seq 17) | sed 's/ $//')"
+check "the sweep yields" "$("$py" "$here/ci-supply.py" --hosted 1) $("$py" "$here/ci-supply.py" --hosted 1 | cut -d' ' -f1-4)" "sweep 0 0 19 1 15 0 yes 18 0 0"
+AGO=200 fresh "$one"; check "no slot, and no request, from an old file" "$(asks | cut -c1-47) $(cat "$T/calls")" "0 ci-supply: runs/github.json is 3 min old: is  "
+rm -f "$T/bin/pgrep"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo "$PEAK" ;; esac\n' >"$T/bin/ssh"
 rm "$T/bin/sleep" "$T/bin/python3" "$T/bin/gh"
 
@@ -102,13 +93,14 @@ cat >"$T/bin/python3" <<EOF
 #!/bin/bash
 case "\$*" in *ci-supply.py\ --hosted*) echo yes 1 0 0 0 15 0 ;; *) exec "$(command -v python3)" "\$@" ;; esac
 EOF
+ended() { jq -n --arg s "$1" '{at: (now + 3600), runs: [{id: 77, path: ".github/workflows/try.yml", head_branch: "main", status: $s}], jobs: {}}' >"$T/H/runs/github.json"; }
+ended completed
 cat >"$T/bin/gh" <<'EOF'
 #!/bin/bash
 case "$*" in
 *contents/.github/workflows/*) printf 'on:\n  workflow_dispatch:\n    inputs:\n      sha:\n' ;;
 "workflow run"*) echo >>"$RS_DEV_STATE/dispatches" ;;
 "run list"*) echo 77 ;;
-"api repos/"*"/actions/runs?per_page=100") [ -e "$RS_DEV_STATE/inprog" ] && echo '{"workflow_runs": [{"id": 77, "path": ".github/workflows/try.yml", "head_branch": "main", "head_sha": "x", "status": "in_progress", "conclusion": null}]}' || echo '{"workflow_runs": [{"id": 77, "path": ".github/workflows/try.yml", "head_branch": "main", "head_sha": "x", "status": "completed", "conclusion": "cancelled"}]}' ;;
 "api repos/"*"/actions/runs/77") [ -e "$RS_DEV_STATE/rerun-done" ] && echo '{"status": "completed", "conclusion": "success"}' || echo '{"status": "completed", "conclusion": "cancelled"}' ;;
 "api repos/"*"/actions/runs/77/jobs"*) echo '{"jobs": []}' ;;
 *) exit 0 ;;
@@ -164,7 +156,7 @@ printf '#!/bin/bash\necho >>"%s"; [ $(grep -c "" "%s") -lt 5 ] || kill -TERM $PP
 rc=0; BOXRUN_RETRY=0 BOXRUN_RUNNER="lap box" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "a runner that did not answer is tried again" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 lap	pass"
 # Interrupted while its hosted run is held, boxrun cancels the run and lifts the hold, so preempt.py does not rerun it.
-touch "$T/H/inprog"; rm -f "$held" "$T/H/rerun-done" "$T/H/runs/gh-runs.json"
+ended in_progress; rm -f "$held" "$T/H/rerun-done"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0; exit 0 ;; esac\nexit 75\n' >"$T/bin/ssh"
 printf '#!/bin/bash\ncase "$*" in *ci-supply.py\\ --hosted*) echo yes 1 0 0 0 15 0 ;; *) exec "%s" "$@" ;; esac\n' "$(type -ap python3 | sed -n 2p)" >"$T/bin/python3"
 printf '#!/bin/bash\ntouch "%s"; kill -TERM $PPID\n' "$held" >"$T/bin/sleep"

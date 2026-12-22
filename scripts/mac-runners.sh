@@ -26,20 +26,13 @@ stop_heartbeat() {
 }
 # rs_mac_jobs prints how many gate jobs are queued or running on the rs-mac label.
 rs_mac_jobs() {
-  local ids id jobs=
-  ids=$(gh run list --repo nvcnvn/rock-solid --workflow gate.yml --status queued --limit 100 --json databaseId -q '.[].databaseId' &&
-    gh run list --repo nvcnvn/rock-solid --workflow gate.yml --status in_progress --limit 100 --json databaseId -q '.[].databaseId') || return 1
-  for id in $ids; do
-    jobs+=$(gh api --paginate "repos/nvcnvn/rock-solid/actions/runs/$id/jobs?per_page=100" \
-      -q '.jobs[] | select(.status != "completed" and any(.labels[]; . == "rs-mac")) | .id') || return 1
-    jobs+=$'\n'
-  done
-  grep -c . <<<"$jobs" || true
+  dev_github '. as $g | [.runs[] | select((.path | endswith("/gate.yml")) and .status != "completed") | $g.jobs["\(.id)"] // [] | .[]
+    | select(.status != "completed" and any(.labels[]; . == "rs-mac"))] | length'
 }
 # beat [GB]: one pass of the heartbeat, inline so that killing the heartbeat leaves no pass running.
 beat() {
   local bad online n=$n_runners
-  read -r bad online < <(gh api repos/nvcnvn/rock-solid/actions/runners -q '[.runners[] | select(.status == "online")]
+  read -r bad online < <(dev_github -r '[.runners[] | select(.status == "online")]
     | "\([.[] | select(any(.labels[]; .name == "rs-mac") and all(.labels[]; .name != "rs-ci"))] | length) \([.[] | select(any(.labels[]; .name == "rs-ci"))] | length)"')
   [ "$bad" = 0 ] || { echo "mac-runners: a runner labelled rs-mac is not rs-ci; not offered" >&2; return 1; }
   # With the VM up (no GB), only the runners GitHub has online: a service systemd calls active may not be.

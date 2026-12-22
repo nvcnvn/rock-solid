@@ -14,14 +14,12 @@ bad() { echo "FAIL $1"; printf '%s\n' "$out" | sed 's/^/     /'; fail=1; }
 has() { grep -qE -- "$2" <<<"$out" || bad "$1: no /$2/ in"; }
 hasnt() { ! grep -qE -- "$2" <<<"$out" || bad "$1: /$2/ in"; }
 
-# gh: $T/runs.json holds the runs; $T/refused makes it refuse; LEFT is what its headers say is left. ps: $T/ps. lsof: $T/cwd.
+# gh: $T/runs.json holds the runs; $T/refused makes it refuse; $T/left is what its headers say is left. ps: $T/ps. lsof: $T/cwd.
 cat >"$T/bin/gh" <<'S'
 #!/bin/bash
 echo "$*" >>"$T/calls"
-head() { printf 'HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: %s\r\n\r\n' "$(cat "$T/left" 2>/dev/null || echo 4000)"; }
-case "$*" in "api -i "*) [ -e "$T/offline" ] || head ;; esac
 [ ! -e "$T/refused" ] || { echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
-case "$*" in *"actions/runs?"*) cat "$T/runs.json" ;; "api -i "*) echo '{}' ;; *"/jobs?"*) cat "$T/jobs.json" ;; "run view --job "*) cat "$T/job.$4.log" ;; *) exit 1 ;; esac
+case "$*" in *"/jobs?"*) cat "$T/jobs.json" ;; "run view --job "*) cat "$T/job.$4.log" ;; *) exit 1 ;; esac
 S
 printf '#!/bin/bash\ncat "$T/ps" 2>/dev/null\n' >"$T/bin/ps"
 printf '#!/bin/bash\ncat "$T/cwd" 2>/dev/null\n' >"$T/bin/lsof"
@@ -42,8 +40,15 @@ printf 'a\nb\nc\nd\ne\n' >"$T/repo/internal/base.go"
 printf -- '- [ ] **Meta work.** (`internal/meta`)\n- [ ] **Core work.** (`internal/core`)\n' >"$T/repo/docs/checklist/phase-1.md"
 r add -A; r commit -qm base
 r remote add origin "$T/origin.git"; r push -q origin main; r fetch -q origin
-lane() { out=$("$T/repo/scripts/dev/lane.py" "$@" 2>&1); }
-# runs ID SHA STATUS CONCLUSION [BRANCH]...: what GitHub says, all of gate.yml, asked for again by the next command.
+# polled: poll.py's file as its pass writes it from what GitHub says now, every run under way with the jobs of $T/jobs.json; a refused pass leaves none.
+polled() {
+	rm -f "$T/state/runs/github.json"; [ ! -e "$T/refused" ] || return 0
+	jq --argjson now "$(date +%s)" --argjson left "$(cat "$T/left" 2>/dev/null || echo 4000)" --slurpfile j <(cat "$T/jobs.json" 2>/dev/null || echo '{"jobs": []}') \
+		'{at: $now, left: $left, reset: 0, runs: .workflow_runs, jobs: ([.workflow_runs[] | select(.status != "completed") | {key: "\(.id)", value: $j[0].jobs}] | from_entries)}' \
+		"$T/runs.json" >"$T/state/runs/github.json"
+}
+lane() { polled; out=$("$T/repo/scripts/dev/lane.py" "$@" 2>&1); }
+# runs ID SHA STATUS CONCLUSION [BRANCH]...: what GitHub says, all of gate.yml.
 runs() {
 	local one=''
 	while [ $# -gt 0 ]; do
@@ -51,7 +56,6 @@ runs() {
 		shift 5
 	done
 	echo "{\"workflow_runs\":[${one#,}]}" >"$T/runs.json"
-	rm -f "$T/state/runs/gh-runs.json"*
 }
 runs 1 0 completed success main
 now=$(date +%s)
@@ -89,7 +93,7 @@ runs 5 "$(r rev-parse alpha)" in_progress '' gate/alpha; lane; has "a running ga
 echo cmd/a >>"$T/state/lanes/beta.txt"
 runs 5 "$(r rev-parse alpha)" completed failure gate/alpha; lane; has "its paths count until it lands" 'OVERLAP: alpha and beta both touch cmd/a$'; has "a failed gate" 'alpha: FAILED gate '
 runs 1 0 completed success main; lane; has "a gate older than the file's runs" 'alpha: unknown '
-touch "$T/refused"; rm -f "$T/state/runs/gh-runs.json"*; lane; has "no answer" '^GATE: no answer from GitHub'; rm "$T/refused"
+touch "$T/refused"; lane; has "no answer" '^GATE: no answer from GitHub'; rm "$T/refused"
 mkdir "$T/repo/blogs"; echo post >"$T/repo/blogs/1.md"; r add -A; r commit -qm post
 r cherry-pick alpha >/dev/null; r push -q origin main
 lane; has "landed, rebased" 'alpha: landed '; hasnt "a landed lane's paths" OVERLAP
@@ -159,8 +163,7 @@ touch "$T/lint-fails"; refused "lint" 'lint failed' gamma --reviewed "$(tip gamm
 change gamma internal/g.go shed.example; refused "a private value" 'the private check failed' gamma --reviewed "$(tip gamma)"
 hasnt "the private value is not printed" 'shed'
 w gamma reset -q --hard HEAD^
-touch "$T/refused"; rm -f "$T/state/runs/gh-runs.json"*; refused "no answer from GitHub" 'GitHub does not say' gamma --reviewed "$(tip gamma)"; rm "$T/refused"
-rm -f "$T/state/runs/gh-runs.json"*
+touch "$T/refused"; refused "no answer from GitHub" 'GitHub does not say' gamma --reviewed "$(tip gamma)"; rm "$T/refused"
 main=$(tip main)
 lane ship gamma --reviewed "$(tip gamma)" || bad "gamma did not ship"
 [ "$(gates | grep '^gate/gamma ')" = "gate/gamma $(tip gamma)" ] || bad "gate/gamma is not the tip"
@@ -385,14 +388,14 @@ runs 12 "$(tip fin)" completed failure gate/fin
 case_ "a failed gate" 'gates\|fin\|gate/fin FAILED gate: fix it and ship again' 'r checkout -q main; r merge -q --no-edit fin 2>/dev/null; r push -q origin main'
 lane; has "a landed lane" '^fin +landed +0m '; hasnt "its next step is done" 'fin .*by itself'
 eval "$quiet"
-# GitHub: few requests left, read off a refused answer too; no answer at all is told after an hour, and clears nothing.
-echo 12 >"$T/left"; touch "$T/refused"
-watch; has "few requests left" '^requests\|GitHub\|12 requests left'
-touch "$T/offline"; watch; [ -z "$out" ] || bad "no answer cleared a finding"
-lane; has "a case that cannot look" '^NOT READ 0m requests: '
+# GitHub: few requests left; no pass of the poller for 3 minutes. A case that cannot look, here at the box, is told after an hour, and clears nothing.
+echo 12 >"$T/left"; case_ "few requests left" 'requests\|GitHub\|12 requests left' 'rm "$T/left"'
+touch "$T/refused"; case_ "no pass of the poller" 'requests\|poller\|runs/github.json is missing: ' 'rm "$T/refused"'
+touch "$T/boxdown"; watch; [ -z "$out" ] || bad "one failed look is told at once"
+lane; has "a case that cannot look" '^NOT READ 0m ledger: '
 sed -i.bak -E '/"unread": \{/,/\}/ s/^( *)[0-9]{10}[0-9.]*,/\1 1000,/' "$T/state/lanes.json"
-watch; has "it could not look for over an hour" '^unread\|requests\|could not look since'
-rm "$T/offline" "$T/refused" "$T/left"; watch; has "both clear" '^requests\|GitHub\|cleared'; has "both clear" '^unread\|requests\|cleared'
+watch; has "it could not look for over an hour" '^unread\|ledger\|could not look since'
+rm "$T/boxdown"; watch; has "it looks again" '^unread\|ledger\|cleared'
 echo rs-ci-res >"$T/unloaded"; case_ "a job that is not loaded" 'jobs\|rs-ci-res\|OFF .*install.py agents rs-ci-res' 'rm "$T/unloaded"'
 touch -t 202001010000 "$HOME/.cache/rock-solid/rs-ci.tick"; case_ "a job with no pass" 'jobs\|rs-ci\|STUCK, no pass for' passes
 # The same thing again after a day; --dry writes nothing; the watchdog's own silence, in the table and in loops.sh.
@@ -490,7 +493,6 @@ rm "$T/race"
 git -C "$T/repo" push -q origin "$G3:refs/heads/gate/g3"; git -C "$T/repo" fetch -q origin
 "$LANEPY" set g3 stage=gate gate=g3 >/dev/null
 echo "{\"workflow_runs\":[{\"id\":7,\"path\":\".github/workflows/gate.yml\",\"head_sha\":\"$G3\",\"status\":\"in_progress\",\"conclusion\":\"\",\"head_branch\":\"gate/g3\"}]}" >"$T/runs.json"
-rm -f "$T/state/runs/gh-runs.json"*
 H
 chmod +x "$T/repo/.git/hooks/post-commit"; touch "$T/race"
 lane batch x6 "q1:$(tip q1)" "q2:$(tip q2)" || bad "x6 did not ship"
@@ -648,7 +650,7 @@ lane; has "the old batch" "^$QA +stopped .* rebuilt as $QA-2 with qc$"; has "a m
 # posix starts at the push: a gate whose posix run is under way has started, though every job of its gate run waits.
 jobs queued; printf '{"workflow_runs":[{"id":91,"path":".github/workflows/gate.yml","head_sha":"%s","status":"in_progress","conclusion":"","head_branch":"gate/%s"},
 	{"id":93,"path":".github/workflows/posix.yml","head_sha":"%s","status":"in_progress","conclusion":"","head_branch":"gate/%s"}]}' \
-	"$(tip "$QA-2")" "$QA-2" "$(tip "$QA-2")" "$QA-2" >"$T/runs.json"; rm -f "$T/state/runs/gh-runs.json"*
+	"$(tip "$QA-2")" "$QA-2" "$(tip "$QA-2")" "$QA-2" >"$T/runs.json"
 readied qd; lane plan; has "a posix run" "^lane: the queue ends at gate/$QA-2 \(.*\): $QA-2, the queue's last gate, has a posix run under way$"; unready qd
 jobs in_progress; runs 91 "$(tip "$QA-2")" in_progress '' "gate/$QA-2"; : >"$T/cancels"
 readied qd; lane plan; has "a started gate" "^lane: the queue ends at gate/$QA-2 \(.*\): $QA-2, the queue's last gate, has started a job$"

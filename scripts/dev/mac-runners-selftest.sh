@@ -18,8 +18,10 @@ case $(cut -c$((n)) "$T/answers") in h) trap '' ALRM TERM; /bin/sleep 30 ;; o) e
 S
 cat >"$T/bin/gh" <<'S'
 #!/bin/bash
-case "$*" in *actions/runners*) echo 0 2 ;; "variable set"*) echo "$*" >>"$T/offers" ;; esac
+case "$*" in "variable set"*) echo "$*" >>"$T/offers" ;; esac
 S
+mkdir -p "$T/state/runs"
+jq -n '{at: now, runs: [], jobs: {}, runners: [range(2) | {status: "online", labels: [{name: "rs-mac"}, {name: "rs-ci"}]}]}' >"$T/state/runs/github.json"
 printf '#!/bin/bash\necho "$1" >>"$T/slept"\n' >"$T/bin/sleep"
 printf '#!/bin/bash\necho "capacity 12 cpu 52 GB; running 0 cpu 0 GB; free 12 cpu 52 GB"\n' >"$HOME/.claude/bin/res"
 chmod +x "$T/bin/"* "$HOME/.claude/bin/res"

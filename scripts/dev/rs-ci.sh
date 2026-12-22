@@ -57,12 +57,7 @@ stop() {
 }
 # rs_mac_wanted: whether a job of any run, queued or in progress, waits for an rs-mac runner.
 rs_mac_wanted() {
-	local id
-	for id in $(for s in queued in_progress; do gh run list --repo $repo --status $s --limit 20 --json databaseId -q '.[].databaseId'; done | sort -u); do
-		[ -z "$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=100" \
-			-q '.jobs[] | select(.status == "queued" and any(.labels[]; . == "rs-mac")) | .id')" ] || return 0
-	done
-	return 1
+	dev_github -e 'any(.jobs[][]; .status == "queued" and any(.labels[]; . == "rs-mac"))' >/dev/null
 }
 case ${1:-} in
 install)
@@ -74,7 +69,7 @@ tick)
 	busy=$state/rs-ci.busy
 	if ! running; then
 		pgrep -qf "rs-ci.sh (vm|up)" && exit 0
-		# GitHub's API at most every 3 minutes: a pass costs 2 calls and one per active run, of 5,000 an hour.
+		# At most every 3 minutes, as the offer below is a request of its own.
 		[ -z "$(find "$state/rs-ci.polled" -mmin -3 2>/dev/null)" ] || exit 0
 		touch "$state/rs-ci.polled"
 		if rs_mac_wanted; then

@@ -4,7 +4,7 @@
 # again on exit; ghrun_workflow <workflow> sets wf_ref and wf_yaml; ghrun_dispatch <workflow> [gh workflow
 # run flags] sets id; ghrun_started <id> and ghrun_wait <id> wait, the second setting conclusion; ghrun_tails <id> prints each
 # failed job's log tail; ghrun_hosted <jobs> <asked> [queue] takes hosted slots; ghrun_line and ghrun_ahead keep tryrun.sh's line; ghrun_cancel_sweep; ghrun_cancel <id> <workflow name> <branch> <reason>.
-# Every waiter reads its run's status from one file they share, $ghrun_runs (ghrun_refresh), so a wait costs no request of its own.
+# Every waiter reads its run's status from poll.py's file, so a wait costs no request.
 # A request GitHub refuses is never an answer: ghrun_ask asks again.
 # Messages start with the sourcing script's name.
 prog=$(basename "$0" .sh)
@@ -27,55 +27,26 @@ ghrun_ask() {
 	done
 }
 
-# The newest 100 runs, {at: the time asked, runs: [{id, path, head_branch, head_sha, status, conclusion}]}.
-ghrun_runs=$dev_state/runs/gh-runs.json
+# The runs as poll.py's one pass a minute writes them (preempt-loop.sh); no waiter asks GitHub how a run stands.
+ghrun_runs=$dev_state/runs/github.json
 
-# ghrun_refresh asks GitHub for $ghrun_runs, one request, when nobody has for 60 s, refused or not; whoever takes the lock asks,
-# and the others go on with the file there is. An answer that is refused, cut short or empty leaves the file, and its age, as they
-# were. The lock is the kernel's, so it ends with its holder however that ends.
-ghrun_refresh() {
-	(
-		set +e -o pipefail
-		exec 9>"$ghrun_runs.lock"
-		perl -MFcntl=:flock -e 'open(my $l, ">&=", 9) or exit 1; exit(flock($l, LOCK_EX | LOCK_NB) ? 0 : 1)' || exit 0
-		now=$(date +%s) last=0
-		[ ! -s "$ghrun_runs.asked" ] || last=$(cat "$ghrun_runs.asked")
-		((now - last >= 60 || now < last)) || exit 0
-		echo "$now" >"$ghrun_runs.asked"
-		dev_limit 60 gh api "repos/$dev_repo/actions/runs?per_page=100" 2>"$ghrun_runs.err" 9>&- |
-			jq -ce --argjson at "$now" 'if (.workflow_runs | length) > 0 then {at: $at, runs: [.workflow_runs[] | {id, path, head_branch, head_sha, status, conclusion}]}
-				else error("no runs in the answer") end' >"$ghrun_runs.new" 2>>"$ghrun_runs.err" 9>&- &&
-			mv "$ghrun_runs.new" "$ghrun_runs"
-	)
-	return 0
-}
-
-# ghrun_fresh refreshes the file and fails while it is over 150 s old, saying so once an outage. Call it and what uses it outside $( ),
+# ghrun_fresh fails while the file is over 3 minutes old, saying so once an outage. Call it and what uses it outside $( ),
 # which would lose that it was said.
 ghrun_fresh() {
-	local at
-	ghrun_refresh
-	at=$(jq -r .at "$ghrun_runs" 2>/dev/null) || at=
-	if (($(date +%s) - ${at:-0} <= 150)); then ghrun_said=; return 0; fi
-	[ -n "${ghrun_said:-}" ] || [ ! -s "$ghrun_runs.err" ] ||
-		{ ghrun_said=1; echo "$prog: $(date +%H:%M): no answer from GitHub yet, waiting: $(head -1 "$ghrun_runs.err")" >&2; }
+	if dev_github .at >/dev/null; then ghrun_said=; return 0; fi
+	[ -n "${ghrun_said:-}" ] ||
+		{ ghrun_said=1; echo "$prog: $(date +%H:%M): no answer from GitHub in 3 minutes, waiting: $(head -1 "$ghrun_runs.err" 2>/dev/null || echo "is preempt-loop.sh running? scripts/dev/loops.sh status")" >&2; }
 	return 1
 }
 
-# ghrun_status <id> sets run_status, from the file, else, for a run older than the 100 in it, from GitHub, at
-# most every 2 minutes. 1: no answer yet; 2: there is no such run.
+# ghrun_status <id> sets run_status, from the file, or fails: no answer yet. A run older than its newest that it does not hold is
+# not under way: it has ended, or GitHub no longer has it.
 ghrun_status() {
 	local got
 	run_status=''
 	ghrun_fresh || return 1
 	got=$(jq -r --argjson id "$1" '[.runs[] | select(.id == $id)][0] as $r | if $r then $r.status
-		elif $id > ([.runs[].id] | max) then "new" else "off" end' "$ghrun_runs") || return 1
-	if [ "$got" = off ]; then
-		(($(date +%s) - ${ghrun_asked:-0} >= 120)) || return 1
-		ghrun_asked=$(date +%s)
-		got=$(gh api "repos/$dev_repo/actions/runs/$1" -q .status 2>&1) ||
-			{ [[ $got != *"HTTP 404"* ]] || return 2; return 1; }
-	fi
+		elif $id > ([.runs[].id] | max) then "new" else "completed" end' "$ghrun_runs") || return 1
 	[ "$got" != new ] || return 1
 	run_status=$got
 }
@@ -137,7 +108,7 @@ ghrun_hosted() {
 	case $got in
 	yes) return 0 ;;
 	sweep) echo "$prog: cancelling the seed sweep for $1 hosted slots" >&2; ghrun_cancel_sweep; return 0 ;;
-	'') refused="hosted: no answer from GitHub yet" ;;
+	'') refused="hosted: no answer from GitHub in 3 minutes" ;;
 	*)
 		if ((gates > 0)); then refused="hosted has $gates gate runs waiting for runners"
 		elif ((tries + $1 > cap)); then refused="hosted has $tries try jobs queued or running, $1 more would pass the cap of $cap"
@@ -184,11 +155,8 @@ ghrun_dispatch() {
 # ghrun_started <id> returns once a job of the run has a runner: GitHub calls a run in progress from its first job's start, up to
 # 90 s before the caller reads it here. Of a run of several jobs the others may still be queued.
 ghrun_started() {
-	local rc
 	while :; do
-		rc=0
-		ghrun_status "$1" || rc=$?
-		[ $rc != 2 ] || return 0
+		ghrun_status "$1" || true
 		case $run_status in in_progress | completed) return 0 ;; esac
 		sleep 30
 	done
@@ -201,12 +169,10 @@ ghrun_started() {
 # reruns it; a hold past 4 h is taken as abandoned. ghrun_wait <id> give-up returns 3 on a run held and not yet taken, for a
 # caller that runs it elsewhere.
 ghrun_wait() {
-	local held="$dev_state/runs/preempt-held/$1" rc run jobs
+	local held="$dev_state/runs/preempt-held/$1" run jobs
 	conclusion=
 	while :; do
-		rc=0
-		ghrun_status "$1" || rc=$?
-		[ $rc != 2 ] || return 0
+		ghrun_status "$1" || true
 		[ "$run_status" != completed ] || [ -z "${2:-}" ] || [ ! -e "$held" ] || return 3
 		# The hold is read before the run: preempt.py asks for the rerun and then lifts it.
 		if [ "$run_status" = completed ] && [ -z "$(find "$held" "$held.rerun" -mmin -240 2>/dev/null)" ]; then
@@ -244,10 +210,9 @@ ghrun_tails() {
 # to agents' runs, and records a cancelled range as incomplete.
 ghrun_cancel_sweep() {
 	local id
-	for id in $(gh run list --workflow sweep.yml --limit 50 --json databaseId,status \
-		-q '.[] | select(.status != "completed") | .databaseId'); do
-		[ "$(gh run view "$id" --json jobs -q '.jobs == [] or any(.jobs[]; .status != "completed" and .name != "record")')" = false ] ||
-			ghrun_cancel "$id" sweep main "the sweep yields hosted runners to an agent's run" || true
+	for id in $(dev_github -r '.jobs as $j | .runs[] | select((.path | endswith("/sweep.yml")) and .status != "completed") | .id
+		| select(($j["\(.)"] // []) | . == [] or any(.[]; .status != "completed" and .name != "record"))'); do
+		ghrun_cancel "$id" sweep main "the sweep yields hosted runners to an agent's run" || true
 	done
 }
 

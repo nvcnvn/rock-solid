@@ -11,10 +11,10 @@ export PATH=/opt/homebrew/bin:/usr/bin:/bin
 . "$(dirname "$0")/env.sh"
 dev_limit 480 "$(dirname "$0")/lane.py" watch >/dev/null || echo "$(date '+%Y-%m-%dT%H:%M%z') the watchdog's pass failed (124: it was cut short)" >&2
 R=$dev_repo
-idle=$(gh api "repos/$R/actions/runners" -q \
-	'[.runners[] | select(any(.labels[]; .name == "night")) | select(.status == "online" and (.busy | not))] | length')
+idle=$(dev_github \
+	'[.runners[] | select(any(.labels[]; .name == "night")) | select(.status == "online" and (.busy | not))] | length') || exit 0
 [ "$idle" -gt 0 ] || exit 0
-active=$(gh run list -R "$R" -w sweep-night.yml -L 20 --json status -q '[.[] | select(.status != "completed")] | length')
+active=$(dev_github '[.runs[] | select((.path | endswith("/sweep-night.yml")) and .status != "completed")] | length')
 [ "$active" = 0 ] || exit 0
 ! grep -q '^ *waiting .* boxrun ' <<<"$(~/.claude/bin/res ls 2>/dev/null)" || exit 0
 gh workflow run sweep-night.yml -R "$R" --ref main

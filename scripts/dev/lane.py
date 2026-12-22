@@ -37,11 +37,13 @@ landed (origin/main as last fetched). The paths a lane plans to touch are lanes/
 branch> <path> ...` for an overlap that was looked at. The table is lanes.json there, its log runs/lanes.log."""
 import contextlib, fcntl, glob, json, os, re, shlex, signal, subprocess, sys, time
 
+import poll
+
 DEV = os.path.dirname(os.path.abspath(__file__))
 ENV = dict(l.split("=", 1) for l in subprocess.run([f"{DEV}/env.sh"], capture_output=True, text=True, check=True).stdout.splitlines())
 MAIN, STATE, REPO = ENV["main"], ENV["state"], ENV["repo"]
 HOME = os.path.expanduser("~")
-TABLE, LOG, RUNS, FINDINGS = f"{STATE}/lanes.json", f"{STATE}/runs/lanes.log", f"{STATE}/runs/gh-runs.json", f"{STATE}/findings.tsv"
+TABLE, LOG, FINDINGS = f"{STATE}/lanes.json", f"{STATE}/runs/lanes.log", f"{STATE}/findings.tsv"
 STAGES = ("building", "review", "fixing", "gate", "landed", "stopped")
 WORKED, ENDED = STAGES[:3], STAGES[4:]
 os.environ["PATH"] += ":/usr/sbin:/sbin"  # launchd's jobs lack them: lsof, sysctl
@@ -159,14 +161,10 @@ def on_main(sha):
 
 
 def runs_file():
-    """runs_file returns GitHub's newest 100 runs from the file ghrun.sh's waiters share, refreshed if a minute old, or None without a
-    recent one."""
-    run("bash", "-c", '. "$1"; ghrun_refresh', "lane", f"{DEV}/ghrun.sh", timeout=90)
+    """runs_file returns GitHub's runs from poll.py's file: the newest, those under way and the gates of 4 days, or None while it is old."""
     try:
-        with open(RUNS) as f:
-            r = json.load(f)
-        return r["runs"] if time.time() - r["at"] < 600 else None
-    except (OSError, ValueError):
+        return poll.read(ENV)["runs"]
+    except poll.Old:
         return None
 
 
@@ -193,9 +191,6 @@ def gate_runs(name, sha, runs):
     def ours(r):
         return r["head_sha"] == sha and r.get("head_branch") == f"gate/{name}"
     mine = [r for r in runs or [] if ours(r)]
-    if runs is not None and not any(r["path"].endswith("/gate.yml") for r in mine):
-        with contextlib.suppress(ValueError):
-            mine = [r for r in json.loads(run("gh", "api", f"repos/{REPO}/actions/runs?head_sha={sha}&per_page=100")[1])["workflow_runs"] if ours(r)]
     return {os.path.basename(r["path"])[:-4]: r for r in sorted(mine, key=lambda r: r["id"])}
 
 
@@ -663,13 +658,12 @@ def started(name, sha, runs, since):
         return f"has a {' and '.join(other)} run under way"
     if "gate" not in mine:
         return ""
-    rc, out = run("gh", "api", f"repos/{REPO}/actions/runs/{mine['gate']['id']}/jobs?per_page=100", timeout=120)
     try:
-        jobs = json.loads(out)["jobs"] if rc == 0 else None
-    except ValueError:
-        jobs = None
+        jobs = poll.read(ENV)["jobs"].get(str(mine["gate"]["id"]))
+    except poll.Old as e:
+        return f"has started a job as far as anyone knows: GitHub does not say ({e})"
     if jobs is None:
-        return f"has started a job as far as anyone knows: GitHub does not say ({out[:100]})"
+        return "has ended"
     return "has started a job" if any(j["name"].split(" (")[0] not in BOOKING and (j["status"] == "in_progress" or j.get("conclusion") not in (None, "skipped"))
                                       for j in jobs) else ""
 
@@ -967,11 +961,14 @@ def gates(lanes, procs):
 
 
 def requests(lanes, procs):
-    """Under 1,000 of the hour's GitHub requests are left, by the headers of a real answer, a refusal's too (preempt.py's left_of says why)."""
-    head = dict(re.findall(r"(?mi)^(x-ratelimit-\w+): (\d+)", run("gh", "api", "-i", f"repos/{REPO}")[1].lower()))
-    left = int(head["x-ratelimit-remaining"])
-    if left < 1000:
-        yield "GitHub", f"{left} requests left until {time.strftime('%H:%M', time.localtime(int(head.get('x-ratelimit-reset', 0))))}: see what asks so often"
+    """Under 1,000 of the hour's GitHub requests are left, or the one pass that asks GitHub for every script has not written for 3 minutes."""
+    try:
+        snap = poll.read(ENV)
+    except poll.Old as e:
+        yield "poller", f"{e}: every wait stands still"
+        return
+    if snap["left"] < 1000:
+        yield "GitHub", f"{snap['left']} requests left until {time.strftime('%H:%M', time.localtime(snap['reset']))}: see what asks so often"
 
 
 def jobs(lanes, procs):
@@ -1050,7 +1047,7 @@ def show(everything):
     for line in overlaps(live, everything):
         print("OVERLAP: " + line)
     if runs is None:
-        print("GATE: no answer from GitHub for over 10 minutes, so a gate's state may be old")
+        print("GATE: no answer from GitHub for over 3 minutes, so a gate's state may be old")
     show_findings(t)
 
 

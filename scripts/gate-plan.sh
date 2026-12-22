@@ -6,7 +6,8 @@
 # Reads EVENT, MAC_RUNNERS, RECHECK, GH_REPO, CODE, CONFORM and SEEDS, the --seeds plan; appends what it decided to
 # GITHUB_STEP_SUMMARY.
 # gate-plan.sh --self-hosted prints instead how many rs-mac and sys2 runners take a job now by the same
-# rules ("rs-mac 1 sys2 0"), for tryrun.sh, which sets SYS2_ONLINE=yes where systemctl can't tell.
+# rules ("rs-mac 1 sys2 0"), for tryrun.sh, which sets SYS2_ONLINE=yes where systemctl can't tell and GH_SNAPSHOT, the file of
+# scripts/dev/poll.py, to read the runs under way from rather than ask GitHub.
 # gate-plan.sh --earlier prints the push gate runs in progress or queued, started before this one (GITHUB_RUN_ID),
 # that have a configuration at one of this tree's cache keys; gate-plan.sh --wait ID... returns once none
 # of those runs has its plan or a model job left, or after an hour, so this run's plan finds their
@@ -353,6 +354,11 @@ fi
 # sys2 is also the conform and conform-explore runner: it takes nothing while a run of either is queued or
 # running, nor in the hour before either's cron, as one starting after this plan could hold its jobs for hours.
 mac=0 sys2=0 busy=
+# jobs_of <run> <jq filter of a job>
+jobs_of() {
+	if [ -n "${GH_SNAPSHOT:-}" ]; then jq -r --arg id "$1" '.jobs[$id] // [] | .[] | '"$2" "$GH_SNAPSHOT"
+	else gh api --paginate "repos/$GH_REPO/actions/runs/$1/jobs?per_page=100" -q ".jobs[] | $2"; fi
+}
 if [ "${EVENT:-}" != pull_request ] && [ $api = up ]; then
 	mac=0
 	# MAC_RUNNERS is "N@epoch:F", the Mac's runner count, the heartbeat scripts/mac-runners.sh refreshes every
@@ -373,7 +379,8 @@ if [ "${EVENT:-}" != pull_request ] && [ $api = up ]; then
 		done
 	done < <(sed -nE 's/^ *- cron: "([0-9]+) ([0-9]+) [^ ]+ [^ ]+ ([^ "]+)".*/\1 \2 \3/p' .github/workflows/conform.yml .github/workflows/conform-explore.yml 2>/dev/null)
 	for w in conform.yml conform-explore.yml; do
-		runs=$(gh run list --workflow $w --limit 20 --json status -q '.[] | select(.status != "completed") | .status') || sys2=0
+		if [ -n "${GH_SNAPSHOT:-}" ]; then runs=$(jq -r --arg w "/$w" '.runs[] | select((.path | endswith($w)) and .status != "completed") | .status' "$GH_SNAPSHOT") || sys2=0
+		else runs=$(gh run list --workflow $w --limit 20 --json status -q '.[] | select(.status != "completed") | .status') || sys2=0; fi
 		[ -z "${runs:-}" ] || sys2=0
 	done
 	# The plan runs on the box, where a sys2 job shares work.slice's 8 threads at Nice 19 with the soak, boxrun's
@@ -384,14 +391,18 @@ if [ "${EVENT:-}" != pull_request ] && [ $api = up ]; then
 	if [ -n "$load" ] && awk -v l="$load" 'BEGIN { exit !(l > 6) }'; then sys2=0; fi
 	me=${GITHUB_RUN_ID:-0}
 	q='.[] | [.databaseId, .workflowName] | @tsv'
-	others=$(gh run list --status queued --limit 100 --json databaseId,workflowName -q "$q" &&
-		gh run list --status in_progress --limit 100 --json databaseId,workflowName -q "$q") || mac=0 sys2=0 others=
+	if [ -n "${GH_SNAPSHOT:-}" ]; then
+		others=$(jq -r '[.runs[] | select(.status != "completed") | {databaseId: .id, workflowName: (.path | split("/")[-1] | rtrimstr(".yml"))}] | '"$q" "$GH_SNAPSHOT") || mac=0 sys2=0 others=
+	else
+		others=$(gh run list --status queued --limit 100 --json databaseId,workflowName -q "$q" &&
+			gh run list --status in_progress --limit 100 --json databaseId,workflowName -q "$q") || mac=0 sys2=0 others=
+	fi
 	while IFS=$'\t' read -r id workflow; do
 		[ -n "$id" ] && [ "$id" != "$me" ] && [ "$workflow" != sweep ] || continue
 		# A models job holds its runner for hours, and its queued hosted ones but plan wait on its max-parallel, not for a runner.
 		sel='select(.status != "completed")'
 		[ "$workflow" != models ] || sel='select(.status == "in_progress" or (.status != "completed" and (.name == "plan" or any(.labels[]; . == "self-hosted"))))'
-		labels=$(gh api --paginate "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" -q ".jobs[] | $sel"'
+		labels=$(jobs_of "$id" "$sel"'
 			| if any(.labels[]; . == "self-hosted") then .labels[] | select(. == "rs-mac" or . == "sys2")
 			  else "hosted", (if .status == "in_progress" then "running" else "queued" end) end') ||
 			{ mac=0 sys2=0; break; }

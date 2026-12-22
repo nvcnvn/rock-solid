@@ -5,7 +5,7 @@
 # Exits 1 when a completed run failed, counting a run that cancelled itself after a failed job (gate.yml's fail-fast) as failed.
 # Exits 1 too when base's newest gate run ended with a failed step of a job other than gate while waiting: gate/<suffix>'s open
 # runs on its tip at start, or on a head that holds base, are cancelled then (logged in runs/cancelled.log), not left to fail or pass for nothing.
-# It learns of that run's end from the file ghrun.sh's waiters share. A request GitHub refuses is asked again, never taken for a failed run.
+# It learns of that run's end from poll.py's file. A request GitHub refuses is asked again, never taken for a failed run.
 . "$(dirname "$0")/ghrun.sh"
 cd "$dev_main" || exit; GIT_SSH_COMMAND=$(dev_ssh); export GIT_SSH_COMMAND
 f=$(git rev-parse "$3"); b=$1; tip=$(git ls-remote origin refs/heads/gate/$b | cut -f1)
@@ -15,9 +15,6 @@ basefailed() {
   local run steps
   ghrun_fresh || return 1
   run=$(jq -r --arg sha $f '[.runs[] | select(.head_sha == $sha and .path == ".github/workflows/gate.yml")] | max_by(.id) // empty | "\(.id) \(.status) \(.conclusion)"' "$ghrun_runs")
-  # Older than the 100 runs of the file.
-  [ -n "$run" ] || run=$(gh run list --repo $dev_repo --workflow gate.yml --commit $f --json databaseId,createdAt,status,conclusion \
-    -q 'sort_by(.createdAt) | last // empty | "\(.databaseId) \(.status) \(.conclusion)"' 2>/dev/null)
   case $run in *" completed success" | "") return 1 ;; *" completed "*) ;; *) return 1 ;; esac
   fid=${run%% *}
   steps=$(gh api --paginate "repos/$dev_repo/actions/runs/$fid/jobs?per_page=100" -q '.jobs[] | select(.name != "gate") | .steps[]? | select(.conclusion == "failure") | .name' 2>/dev/null) && [ -n "$steps" ]
@@ -28,7 +25,7 @@ until m=$(git ls-remote origin main | cut -f1); [ "$m" = $f ]; do
   git merge-base --is-ancestor $f $m 2>/dev/null && { echo "main $m moved past base $f: rebase gate/$b onto main and push again"; exit 2; }
   if basefailed; then
     git fetch -q origin gate/$b 2>/dev/null
-    ghrun_ask run list --repo $dev_repo --branch gate/$b --json databaseId,status,headSha -q '.[] | select(.status != "completed") | "\(.databaseId) \(.headSha)"' |
+    dev_github -r --arg b gate/$b '.runs[] | select(.head_branch == $b and .status != "completed") | "\(.id) \(.head_sha)"' |
     while read -r id h; do
       [ "$h" = "$tip" ] || git merge-base --is-ancestor $f $h 2>/dev/null || continue
       gh run cancel $id --repo $dev_repo >/dev/null </dev/null || { echo "run $id of gate/$b was not cancelled"; continue; }
@@ -39,9 +36,11 @@ until m=$(git ls-remote origin main | cut -f1); [ "$m" = $f ]; do
   sleep 120
 done
 echo "base landed"
+# land.sh asks GitHub itself about the very commit, so it is run only once none of the gate's runs is under way.
+until ghrun_fresh && [ "$(dev_github --arg b gate/$b --arg t "$tip" '[.runs[] | select(.head_branch == $b and .head_sha == $t and .status != "completed")] | length')" = 0 ]; do sleep 60; done
 until out=$(scripts/land.sh $b 2>&1); rc=$?; echo "$out" | tail -3; [ $rc = 0 ]; do
   grep -q 'does not fast-forward' <<<"$out" && { echo "gate/$b does not fast-forward main: rebase and regate"; exit 2; }
-  for id in $(gh run list --repo $dev_repo --branch gate/$b --json databaseId,status,conclusion -q '.[]|select(.status=="completed" and .conclusion!="success" and .conclusion!="skipped")|.databaseId'); do
+  for id in $(dev_github -r --arg b gate/$b '.runs[]|select(.head_branch==$b and .status=="completed" and .conclusion!="success" and .conclusion!="skipped")|.id'); do
     n=$(gh run view $id --repo $dev_repo --json conclusion,jobs -q '[.conclusion=="failure" or any(.jobs[]; .conclusion=="failure")]|.[0]')
     [ "$n" = true ] && { echo "run $id failed on $b"; exit 1; }
   done

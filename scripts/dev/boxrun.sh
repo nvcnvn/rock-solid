@@ -257,8 +257,7 @@ pgrep -f 'actions-runner-gate/bin/Runner[.]Worker' >/dev/null && t=\$((t + 2)) m
 		wait='t=0; while pgrep -x Runner.Worker >/dev/null; do [ $t -lt 120 ] || { echo "boxrun: the night sweep job did not end" >&2; exit 75; }; sleep 5; t=$((t + 5)); done; '
 		if [ -z "${BOXRUN_DRY:-}" ] && $(sshcmd lap) "$(host lap)" "flock -n $lock true && pgrep -x Runner.Worker >/dev/null" </dev/null; then
 			echo "boxrun: cancelling the laptop's night sweep" >&2
-			# By status: a run queued while the runner was off can be a day older than the latest 20.
-			for id in $(for st in in_progress queued pending; do gh run list --workflow sweep-night.yml --status $st --json databaseId -q '.[].databaseId'; done); do
+			for id in $(dev_github -r '.runs[] | select((.path | endswith("/sweep-night.yml")) and .status != "completed") | .id'); do
 				ghrun_cancel "$id" sweep-night main "boxrun takes the laptop" || true
 			done
 		fi ;;

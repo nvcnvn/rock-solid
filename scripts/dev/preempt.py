@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """preempt.py [--act] [--selftest]: GitHub Actions has no job priority, so this adds it by cancelling.
-One pass per call; dry-run (print decisions, cancel nothing) unless --act. Classes, highest first:
+One pass per call, with --act the one that asks GitHub for all the tools (poll.py); dry-run (print decisions, cancel nothing) unless --act. Classes, highest first:
   0 gate, and posix/maelstrom/getting-started on a gate/ branch; 1 agents' try and try/ models (tryrun, deeprun, boxrun's
   spill); 2 nightly models/conform/sqlite/retriage and the rest of posix/maelstrom/getting-started; 3 sweep, sweep-night.
   release, pages and anything else are never cancelled and never ask for room. Nor is the daily run of a suite whose health
@@ -17,7 +17,7 @@ import json, os, statistics, subprocess, sys, time
 from collections import Counter, defaultdict
 from datetime import datetime
 
-import ghjobs
+import poll
 
 ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh")],
                                                    capture_output=True, text=True, check=True).stdout.splitlines())
@@ -213,15 +213,6 @@ def api(path):
     return json.loads(out) if rc == 0 and out else {}
 
 
-def left_of(answer):
-    """left_of returns the requests left this hour by the headers of a gh api -i answer, refused or not, and its body, {} when refused;
-    0 left when it has none. The rate_limit endpoint is not asked: on 2026-12-17 it said 497 used while every other answer said 5,000."""
-    rc, out, _ = answer
-    head, _, body = out.replace("\r", "").partition("\n\n")
-    left = next((int(l.split(":")[1]) for l in head.splitlines() if l.lower().startswith("x-ratelimit-remaining:")), 0)
-    return left, json.loads(body) if rc == 0 and body else {}
-
-
 def load(path, default):
     try:
         with open(path) as f:
@@ -273,26 +264,22 @@ def live(act):
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     mode = "ACT" if act else "DRY"
     say = lambda m: print(f"{stamp} {mode} {m}", flush=True)
-    left, runners = left_of(gh("api", "-i", f"repos/{R}/actions/runners?per_page=100"))
-    if left < 1000 or not runners:
-        return say(f"skip: {left} API calls left this hour")
+    try:
+        snap = poll.poll(ENV | {"state": H}) if act else poll.read(ENV | {"state": H})
+    except (poll.Refused, poll.Old) as e:
+        return say(f"skip: {e}")
+    if snap["left"] < 1000:
+        return say(f"skip: {snap['left']} API calls left this hour")
     spath = f"{H}/runs/preempt-state{'' if act else '-dry'}.json"
     state = load(spath, {"runs": {}})
     state["runs"] = {k: e for k, e in state["runs"].items() if now - e["at"] < 2 * 86400}
     cap = {"hosted": 20}
-    for r in runners["runners"]:
+    for r in snap["runners"]:
         if r["status"] == "online":
             p = pool(l["name"] for l in r["labels"])
             cap[p] = cap.get(p, 0) + 1
-    runs = [run_of(r) for st in ("queued", "in_progress")
-            for r in api(f"repos/{R}/actions/runs?status={st}&per_page=100").get("workflow_runs", [])]
-    runs = [r for r in runs if r["klass"] is not None]
-    # The account's 5,000 API calls an hour are shared with gates and agents: with no lower class beside a higher one and
-    # no rerun pending, nothing can be decided, so no job lists are read.
-    ks = {r["klass"] for r in runs}
-    if not any(not e.get("done") and e["klass"] != 3 for e in state["runs"].values()) and (not ks or max(ks) == min(ks)):
-        return save(spath, state)
-    jobs = [job_of(j, now) for r in runs for j in ghjobs.jobs(ENV, r["id"], r["wf"], lambda a: gh(*a[1:])[1])]
+    runs = [r for r in map(run_of, (r for r in snap["runs"] if r["status"] in ("queued", "in_progress"))) if r["klass"] is not None]
+    jobs = [job_of(j, now) for r in runs for j in snap["jobs"].get(str(r["id"]), [])]
     cancels, requeues, holds = decide(runs, jobs, cap, history(), state, now)
     os.makedirs(f"{H}/runs/preempt-held", exist_ok=True)
     for r, pools, why in cancels:
@@ -405,11 +392,6 @@ def selftest():
         c, _, holds = decide([mk(1, "gate", "gate/a"), raw(8, wf, ev)], jobs3, {"hosted": 1}, {f"{wf}/suite": 9000}, {"runs": {}}, now)
         assert [r["id"] for r, _, _ in c] == ([8] if cancelled else []), (wf, ev, c)
         assert cancelled or "8 " + wf + " main (a daily run, never cancelled)" in holds[0], holds
-    # The brake reads the headers of the answer it got, a refused one's too.
-    head = "HTTP/2.0 {}\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: {}\r\n\r\n{}"
-    assert left_of((0, head.format("200 OK", 3776, '{"runners": []}'), "")) == (3776, {"runners": []})
-    assert left_of((1, head.format("403 Forbidden", 0, '{"message": "API rate limit exceeded"}'), "")) == (0, {})
-    assert left_of((1, "", "no network")) == (0, {})
     # cancel re-reads the run and leaves it when GitHub names another workflow or branch, or it has ended.
     global api, gh
     sent, real = [], (api, gh)
@@ -431,15 +413,15 @@ def selftest_live():
     """live() with GitHub stubbed: a run cancelled earlier is rerun only while its hold is there when preempt.py takes it,
     whether its waiter lifted the hold before preempt.py ran or while it decided."""
     import tempfile
-    global H, api, gh, left_of, history, decide
-    saved = H, api, gh, left_of, history, decide
+    global H, api, gh, history, decide
+    saved = H, api, gh, history, decide, poll.poll
     tmp = tempfile.TemporaryDirectory()
     H = tmp.name
     hold = f"{H}/runs/preempt-held/3"
     os.makedirs(os.path.dirname(hold))
     reruns = []
     gh = lambda *a: (a[:2] == ("run", "rerun") and reruns.append(a[2]), (0, "", ""))[1]
-    left_of = lambda _: (5000, {"runners": []})
+    poll.poll = lambda env: {"runners": [], "runs": [], "jobs": {}, "left": 5000}
     api = lambda path: {"workflow_runs": [], "jobs": []}
     history = lambda: {}
     try:
@@ -448,11 +430,11 @@ def selftest_live():
                 json.dump({"runs": {"3": {"at": time.time(), "wf": "try", "branch": "try/x-box-1", "klass": 1, "pools": ["hosted"]}}}, f)
             if lift != "before":
                 open(hold, "w").close()
-            decide = (lambda *a, **k: (os.remove(hold), saved[5](*a, **k))[1]) if lift == "during" else saved[5]
+            decide = (lambda *a, **k: (os.remove(hold), saved[4](*a, **k))[1]) if lift == "during" else saved[4]
             live(True)
             assert reruns == (["3"] if lift == "never" else []) and not os.listdir(os.path.dirname(hold)), (lift, reruns)
     finally:
-        H, api, gh, left_of, history, decide = saved
+        H, api, gh, history, decide, poll.poll = saved
         tmp.cleanup()
 
 

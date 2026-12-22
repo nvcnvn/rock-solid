@@ -21,14 +21,30 @@ cat >"$T/bin/sleep" <<'S'
 #!/bin/bash
 echo $(($(cat "$T/clock") + $1)) >"$T/clock"
 [ ! -e "$T/onsleep" ] || . "$T/onsleep"
+(($(cat "$T/clock") - $(cat "$T/polled" 2>/dev/null || echo 0) < 60)) || polled
 S
-# gh: each call is a line of $T/calls. $T/mode: refused (403), third0 to third2 (every third call refused, from that one), cut (a body that ends early),
-# empty, none (no runs), hang. Runs are $T/runs/<id>, the API's fields; run 900 is the dispatched one, queued until QUEUED
+# polled: a pass of poll.py, whose own test is poll-selftest.sh: it writes what GitHub says now, unless refused. sleep calls it each minute.
+# The clock starts at the true time, as the Python tools read that.
+polled() {
+	cat "$T/clock" >"$T/polled"
+	[ "$(cat "$T/mode" 2>/dev/null)" != refused ] || { echo "API rate limit exceeded" >"$T/state/runs/github.json.err"; return; }
+	gh pass >/dev/null 2>&1
+	# shellcheck disable=SC2046 # the files have plain names
+	jq -n --argjson at "$(cat "$T/clock")" --slurpfile r <(cat "$T/runners" 2>/dev/null || echo '{"runners": []}') '($at | todate) as $now
+		| [inputs | {f: (input_filename | split("/")[-1]), v: .}] as $all | {at: $at, runners: $r[0].runners, pulls: [], mac_runners: "2@1", left: 4000, reset: 0, hours: {},
+		runs: ([$all[] | select(.f | endswith(".jobs") | not).v] | sort_by(-.id)[:100] | map({event: "x", created_at: $now, run_started_at: $now} + .)),
+		jobs: ([$all[] | select(.f | endswith(".jobs")) | {key: .f[:-5], value: [.v.jobs[] | {labels: ["ubuntu-latest"], created_at: "2026-12-17T08:00:00Z"} + .]}] | from_entries)}' \
+		/dev/null $(find "$T/runs" -type f ! -name '*.bak') >"$T/state/runs/github.json"
+}
+export -f polled
+# gh: each call but a pass is a line of $T/calls. $T/mode: refused (403), third0 to third2 (every third call refused, from that one), cut (a body that ends early),
+# Runs are $T/runs/<id>, the API's fields; run 900 is the dispatched one, queued until QUEUED
 # seconds after the dispatch and ended ENDS after it.
 cat >"$T/bin/gh" <<'S'
 #!/bin/bash
-echo "$*" >>"$T/calls"
+[ "$1" = pass ] || echo "$*" >>"$T/calls"
 mode=$(cat "$T/mode" 2>/dev/null)
+[ "$1" != pass ] || mode=
 [[ $mode != third* ]] || (($(wc -l <"$T/calls") % 3 != ${mode#third})) || mode=refused
 [ "$mode" != hang ] || { touch "$T/hanging"; exec /bin/sleep 20; }
 if [ "$mode" = refused ]; then
@@ -72,10 +88,10 @@ esac
 S
 chmod +x "$T/bin/"*
 export PATH=$T/bin:$PATH QUEUED=120 ENDS=300
-reset() { rm -rf "$T/runs" "$T/calls" "$T/mode" "$T/dispatched" "$T/onsleep" "$T/cancels" "$T/hanging" "$T/state"; mkdir -p "$T/runs" "$T/state/runs"; echo 1000000 >"$T/clock"; echo success >"$T/conclusion"; : >"$T/calls"; }
+C0=$(/bin/date +%s); export C0
+reset() { rm -rf "$T/runs" "$T/calls" "$T/mode" "$T/dispatched" "$T/onsleep" "$T/cancels" "$T/hanging" "$T/state"; mkdir -p "$T/runs" "$T/state/runs"; echo $C0 >"$T/clock"; rm -f "$T/polled"; echo success >"$T/conclusion"; : >"$T/calls"; }
 run() { echo "{\"id\":$1,\"path\":\".github/workflows/$2.yml\",\"head_branch\":\"$3\",\"display_title\":\"${6:-x}\",\"head_sha\":\"$4\",\"status\":\"${5%:*}\",\"conclusion\":\"${5#*:}\"}" >"$T/runs/$1"; }
 pass() { echo $(($(cat "$T/clock") + $1)) >"$T/clock"; }
-lists() { grep -c 'runs?per_page=100' "$T/calls"; }
 reset
 . "$here/ghrun.sh"
 
@@ -84,7 +100,7 @@ run 48475987829 gate gate/slotrot-f87cbd m completed:cancelled
 echo '{"jobs":[{"name":"test (rest)","conclusion":"cancelled"},{"name":"gate","conclusion":"failure"}]}' | jq '.jobs[] += {started_at: "2026-12-17T08:00:00Z", completed_at: null}' >"$T/runs/48475987829.jobs"
 run 48479738391 try main m in_progress: "try try/imagesrc-sw10 464f140f127ce8bd4266fb7a2174f693fa6817f2"
 echo '{"jobs":[]}' >"$T/runs/48479738391.jobs"
-ghrun_wait 48475987829 >"$T/out"
+polled; ghrun_wait 48475987829 >"$T/out"
 check "conclusion of a gate a failed job cancelled" "$conclusion" failure
 check "its jobs" "$(tail -1 "$T/out")" "gate failure 0 min"
 ghrun_cancel 48479738391 try try/imagesrc-sw9 test 2>/dev/null
@@ -95,58 +111,37 @@ ghrun_cancel 48479738391 try try/imagesrc-sw10 "selftest"
 check "try run on its branch" "$(cat "$T/cancels" 2>/dev/null)" 48479738391
 check "cancel logged" "$(cut -d' ' -f2- "$GHRUN_CANCEL_LOG")" "ghrun-selftest: cancelled run 48479738391 try try/imagesrc-sw10: selftest"
 
-# 12 waiters, each looking every 30 s at the same moment, for 10 minutes: a request a minute in all.
-reset
-for i in 1 2 3 4 5 6 7 8 9 10 11 12; do run $((100 + i)) try main m in_progress:; done
+# 12 waiters, each looking every 30 s for 10 minutes, ask GitHub nothing.
+reset; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do run $((100 + i)) try main m in_progress:; done; polled
 for _ in $(seq 20); do
 	for i in 1 2 3 4 5 6 7 8 9 10 11 12; do (ghrun_status $((100 + i)); echo "$run_status" >>"$T/seen") & done
-	wait; pass 30
+	wait; sleep 30
 done
-check "requests of 12 waiters in 10 minutes" "$(lists) $(wc -l <"$T/calls" | tr -d ' ')" "10 10"
-check "what they read after the first moment" "$(tail -n +13 "$T/seen" | sort | uniq -c | xargs)" "228 in_progress"
+check "requests of 12 waiters in 10 minutes" "$(wc -l <"$T/calls" | tr -d ' ') $(sort "$T/seen" | uniq -c | xargs)" "0 240 in_progress"
 
-# A waiter killed while it holds the lock and gh hangs: the next one asks.
-reset; run 101 try main m in_progress:
-echo hang >"$T/mode"
-perl -e 'setpgrp; exec @ARGV' bash -c '. "$1/ghrun.sh"; ghrun_status 101' x "$here" & w=$!
-while [ ! -e "$T/hanging" ]; do /bin/sleep 0.1; done
-ghrun_refresh; check "one asks while it holds the lock" "$(lists)" 1
-kill -9 -$w; wait $w 2>/dev/null
-rm "$T/mode"; pass 61
-ghrun_status 101; check "after a killed waiter" "$? $run_status" "0 in_progress"
-
-# Refused for 5 minutes: the file stays, then stops counting as an answer; it is said once, and the requests stay one a minute.
-echo refused >"$T/mode"; : >"$T/calls"; was=$(cat "$ghrun_runs"); : >"$T/err"
-for _ in $(seq 10); do pass 30; ghrun_status 101 2>>"$T/err"; done
-check "refused for 5 minutes" "$? ${run_status:-none} $(lists) $(wc -l <"$T/err" | tr -d ' ')" "1 none 5 1"
-check "a refusal leaves the file" "$(cat "$ghrun_runs")" "$was"
-rm "$T/mode"; run 101 try main m completed:success; pass 60; ghrun_status 101
+# Refused for 5 minutes: the file counts as an answer for 3, then the waiter waits, says why once, and still asks nothing itself.
+echo refused >"$T/mode"; : >"$T/err"; : >"$T/seen"
+for _ in $(seq 10); do sleep 30; if ghrun_status 101 2>>"$T/err"; then echo yes; else echo no; fi >>"$T/seen"; done
+check "refused for 5 minutes" "$(uniq -c "$T/seen" | xargs) $(grep -c 'waiting: API rate limit exceeded' "$T/err") $(wc -l <"$T/calls" | tr -d ' ')" "6 yes 4 no 1 0"
+rm "$T/mode"; run 101 try main m completed:success; sleep 60; ghrun_status 101
 check "answered again" "$? $run_status" "0 completed"
-for m in cut empty none; do
-	was=$(cat "$ghrun_runs"); echo $m >"$T/mode"; pass 61; ghrun_refresh
-	check "an answer that is $m" "$(cat "$ghrun_runs")" "$was"; rm "$T/mode"
-done
-
-# A run off the list is asked for by itself, every 2 minutes; one GitHub does not have is gone; one newer than the list waits for the next.
-reset; for i in $(seq 200 299); do run $i try main m completed:success; done; run 150 models main m in_progress:
-for _ in $(seq 20); do ghrun_status 150 && echo "$run_status" >>"$T/off"; pass 30; done
-check "a run off the list" "$(sort "$T/off" | uniq -c | xargs) $(grep -c 'runs/150' "$T/calls") $(lists)" "5 in_progress 5 10"
-pass 120; ghrun_status 140; check "a run GitHub does not have" $? 2
-run 300 try main m queued:; ghrun_status 300; check "a run newer than the list" $? 1
-pass 60; ghrun_status 300; check "a run newer than the list, a minute later" "$? $run_status" "0 queued"
+# A run the file does not hold has ended when it is older than the file's newest, and is not there yet when newer.
+ghrun_status 90; check "a run off the file" "$? $run_status" "0 completed"
+run 300 try main m queued:; ghrun_status 300; check "a run newer than the file" $? 1
+sleep 60; ghrun_status 300; check "a run newer than the file, a minute later" "$? $run_status" "0 queued"
 
 # preempt.py's rerun: the list still says cancelled when the hold is lifted.
 reset; run 101 try main m completed:cancelled; echo '{"jobs":[]}' >"$T/runs/101.jobs"; mkdir -p "$T/state/runs/preempt-held"; touch "$T/state/runs/preempt-held/101"
-ghrun_refresh; run 101 try main m in_progress:; rm "$T/state/runs/preempt-held/101"
-echo '(($(cat "$T/clock") < 1000300)) || sed -i.bak "s/in_progress/completed/; s/\"conclusion\":\"\"/\"conclusion\":\"success\"/" "$T/runs/101"; rm -f "$T/runs/"*.bak' >"$T/onsleep"
+polled; run 101 try main m in_progress:; rm "$T/state/runs/preempt-held/101"
+echo '(($(cat "$T/clock") < C0 + 300)) || sed -i.bak "s/in_progress/completed/; s/\"conclusion\":\"\"/\"conclusion\":\"success\"/" "$T/runs/101"; rm -f "$T/runs/"*.bak' >"$T/onsleep"
 ghrun_wait 101; check "a run rerun after the list was read" "$conclusion" success
 # A held run is waited through until its rerun ends, by a waiter that gives up on a held run too once preempt.py has taken the
 # hold to rerun it (<id>.rerun).
 for c in "102 102" "103 103.rerun give-up"; do
 	read -r id hold up <<<"$c"
 	reset; run "$id" try main m completed:cancelled; echo '{"jobs":[]}' >"$T/runs/$id.jobs"; mkdir -p "$T/state/runs/preempt-held"; touch "$T/state/runs/preempt-held/$hold"
-	echo "(( \$(cat \"\$T/clock\") < 1000300 )) || { rm -f \"\$T/state/runs/preempt-held/$hold\"; sed -i.bak s/cancelled/success/ \"\$T/runs/$id\"; }" >"$T/onsleep"
-	rc=0; ghrun_wait "$id" $up >/dev/null || rc=$?
+	echo "(( \$(cat \"\$T/clock\") < C0 + 300 )) || { rm -f \"\$T/state/runs/preempt-held/$hold\"; sed -i.bak s/cancelled/success/ \"\$T/runs/$id\"; }" >"$T/onsleep"
+	polled; rc=0; ghrun_wait "$id" $up >/dev/null || rc=$?
 	check "a held run, waited on ${up:-without give-up}" "$rc $conclusion" "0 success"
 done
 
@@ -162,34 +157,34 @@ chmod +x "$T/repo/scripts/"*.sh
 cd "$T/repo" || exit
 git init -q --bare -b main "$T/origin"; git init -q -b main .; git add -A; git commit -qm main; git remote add origin "$T/origin"; git push -q origin main
 git checkout -qb lane; echo a >a; git add a; git commit -qm base; base=$(git rev-parse HEAD); echo b >a; git commit -qam top; git push -q origin lane:gate/top
-box() { BOXRUN_RUNNER=hosted scripts/dev/boxrun.sh true >"$T/out" 2>&1 </dev/null; }
+box() { polled; BOXRUN_RUNNER=hosted scripts/dev/boxrun.sh true >"$T/out" 2>&1 </dev/null; }
 for c in success:0:pass: success:0:pass:third0 failure:1:fail:third1 cancelled:255:lost:third2; do
 	IFS=: read -r c rc word m <<<"$c"
 	reset; echo $c >"$T/conclusion"; echo "$m" >"$T/mode"
 	box; check "a hosted boxrun that ends $c, refused: ${m:-no}" "$? $(grep -c '^the output$' "$T/out") $(tail -1 "$T/state/runs/boxrun-results.tsv" | cut -f6)" "$rc 1 $word"
 	reset; echo $c >"$T/conclusion"; echo "$m" >"$T/mode"
-	RUNNER=hosted scripts/dev/tryrun.sh true >"$T/out" 2>&1 </dev/null; check "a tryrun that ends $c, refused: ${m:-no}" $? $rc
+	polled; RUNNER=hosted scripts/dev/tryrun.sh true >"$T/out" 2>&1 </dev/null; check "a tryrun that ends $c, refused: ${m:-no}" $? $rc
 done
 # First come, first served: an older tryrun in the line holds back a tryrun, and a boxrun from hosted, until it is gone; one whose process
 # is gone, or a younger one, holds back nobody.
 /bin/sleep 100 & old=$!; (:) & dead=$!; wait $dead
-for c in "$old 1000000 300" "$dead 1000000 0" "$old 1000002 0"; do
+for c in "$old $C0 300" "$dead $C0 0" "$old $((C0 + 2)) 0"; do
 	read -r pid at waits <<<"$c"
 	for what in try box; do
 		reset; pass 1; mkdir -p "$T/state/runs/try-line"; echo "3 hosted" >"$T/state/runs/try-line/$at-$pid"
-		echo '(($(cat "$T/clock") < 1000300)) || rm -f "$T/state/runs/try-line/"*-'"$old" >"$T/onsleep"
-		if [ $what = try ]; then RUNNER=hosted scripts/dev/tryrun.sh true >"$T/out" 2>&1 </dev/null; else box; fi
-		check "a $what run behind the line's $c" "$? $(($(cut -d' ' -f1 "$T/dispatched") - 1000000 >= waits && $(cut -d' ' -f1 "$T/dispatched") - 1000000 <= waits + 120))" "0 1"
+		echo '(($(cat "$T/clock") < C0 + 300)) || rm -f "$T/state/runs/try-line/"*-'"$old" >"$T/onsleep"
+		if [ $what = try ]; then polled; RUNNER=hosted scripts/dev/tryrun.sh true >"$T/out" 2>&1 </dev/null; else box; fi
+		check "a $what run behind the line's $c" "$? $(($(cut -d' ' -f1 "$T/dispatched") - C0 >= waits && $(cut -d' ' -f1 "$T/dispatched") - C0 <= waits + 120))" "0 1"
 	done
 done
 kill $old; wait $old 2>/dev/null
 check "a tryrun leaves the line" "$(find "$T/state/runs/try-line" -type f ! -name "*-$old")" ""
 
-reset; QUEUED=600 ENDS=1500 box; check "calls of a hosted boxrun, 10 minutes queued and 15 running: the list, and the rest" "$(lists) $(grep -vc 'runs?per_page=100$' "$T/calls")" "26 8"
+reset; QUEUED=600 ENDS=1500 box; check "calls of a hosted boxrun, 10 minutes queued and 15 running" "$(wc -l <"$T/calls" | tr -d ' ')" 6
 
-la() { scripts/dev/land-after.sh top x "$base" >"$T/out" 2>&1 </dev/null; }
+la() { polled; scripts/dev/land-after.sh top x "$base" >"$T/out" 2>&1 </dev/null; }
 reset; echo refused >"$T/mode"; yes | head -2 >"$T/landfail"; run 77 gate gate/base "$base" in_progress:
-echo '(($(cat "$T/clock") < 1000600)) || git -C "$T/repo" push -q origin '"$base"':main 2>/dev/null' >"$T/onsleep"
+echo '(($(cat "$T/clock") < C0 + 600)) || { rm -f "$T/mode"; git -C "$T/repo" push -q origin '"$base"':main 2>/dev/null; }' >"$T/onsleep"
 la; check "land-after refused for 10 minutes, then land.sh refused twice" "$? $(grep -c 'failed' "$T/out") $(tail -1 "$T/out" | cut -c1-5)" "0 0 main="
 git push -qf origin main
 for m in "" third0 third1 third2; do
