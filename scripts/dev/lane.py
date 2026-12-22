@@ -926,7 +926,8 @@ def ledger(lanes, procs):
                 need, has = (float(m[2]), float(m[3])), (float(m[4]), float(m[5]) - .5)
                 refused.setdefault(m[1], []).append(need[0] <= has[0] and need[1] <= has[1] and "held alone" not in l)
         for runner, fits in refused.items():
-            if len(fits) > 2 and all(fits[-2:]):  # it says so once every 5 minutes
+            # Runs on the Mac and in its VM wait in the Mac's one line, whose head is looked at above; behind it, room for one is not a fault.
+            if runner not in ("local", "rs-ci") and len(fits) > 2 and all(fits[-2:]):  # it says so once every 5 minutes
                 yield f"boxrun on {runner}", f"'{lines[0][8:68].strip()}' is refused for over 10 min though it fits: res ls there"
 
 

@@ -402,6 +402,8 @@ case_ "the box's ledger" "ledger\\|the box's ledger\\|'go test' has waited 11m" 
 no() { echo "boxrun: box has no room for 4 cpu 6 GB: capacity 8 cpu 20 GB; running 1 cpu 1 GB; free $1 cpu 19 GB (after 0 cpu 0 GB for jobs outside its ledger)${2:-}"; }
 log=$T/state/runs/failed/.run.abc
 { echo "boxrun: go test ./x"; no 2; no 7; no 7; } >"$log"
+for r in local rs-ci; do { echo "boxrun: go test ./x"; no 2; no 7; no 7; } | sed "s/ box / $r /" >"$log"; watch; [ -z "$out" ] || bad "a run behind others in the Mac's line, $r"; done
+{ echo "boxrun: go test ./x"; no 2; no 7; no 7; } >"$log"
 case_ "boxrun refused with room" "ledger\\|boxrun on box\\|'go test ./x' is refused" 'rm "$log"'
 # A runner that waiting runs name and that is gone: rs-test stopped, one that no longer answers, a class of GitHub's with none online.
 printf '#!/bin/bash\ncat "$T/vm"\n' >"$T/bin/limactl"; chmod +x "$T/bin/limactl"; echo Running >"$T/vm"
