@@ -252,7 +252,7 @@ func sourced(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant re
 	})
 }
 
-// keeps reports whether peering keeps v: every reached member up in its interval holds v or later, whole or listed. A member lacking it gives way when dropping v would leave a source listing the chunk: when an up member of e's interval holds v clean and the one lacking it lists the chunk or, up in e's interval, logged part of a version above its newest whole one, its say worth no more than the part, or when every up member of e's interval holds v, so the one lacking it is a disk recovery cannot read.
+// keeps reports whether peering keeps v: every reached member up in its interval holds v or later, whole or listed. A member lacking it gives way when dropping v would leave a source listing the chunk: when an up member of e's interval holds v clean and the one lacking it lists the chunk or, up in e's interval, logged part of a version above its newest whole one, its say worth no more than the part, or when every up member of e's interval holds v, one of them it or a later version whole, so the one lacking it is a disk recovery cannot read. A version they all hold only in doubt goes: the one lacking it proves no client heard OK for it.
 func keeps(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant replicaPlants) bool {
 	lister, other := false, false
 	for i, r := range replies {
@@ -278,7 +278,9 @@ func keeps(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant repl
 			return false
 		}
 	}
-	return true
+	return plant.keepDoubted || slices.ContainsFunc(g, func(c replyChunk) bool {
+		return c.Whole >= v && vouches(&replies[c.reply], plant) && upIn(e, replies[c.reply].disk, e.Interval)
+	})
 }
 
 // holds reports whether reply i of the chunk's group holds v or later, whole, listed or in doubt.
