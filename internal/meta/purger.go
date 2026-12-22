@@ -50,7 +50,7 @@ type PurgePunch struct {
 // entry was added or a drain answered since its pass began, which then goes on from the lists' start
 // rather than wait; refused, that a punch of its last run failed, whose wait no wake cuts short;
 // from, where the next scan of the cursor's slot starts, past the long entry that just had its turn;
-// wrote, the entry its last record of progress wrote, and others, that a wake came or a run of other
+// wrote, the entry its last record of progress wrote, until a run with it is removed, and others, that a wake came or a run of other
 // entries started since; hints, the slots a wake named, which a scan reads before the pass, hinted,
 // that the last scan's run came from them, so the next goes on with the pass, and hkey the keys a
 // hint's read spans. passAt is when the pass from the lists' start began, passSlots the slots it
@@ -105,11 +105,12 @@ type runEntry struct {
 // (neg-progress-before-punch), punches that carry no term (neg-purger-no-term), punches sent once
 // the lease lapsed (neg-purger-no-lease), a run removed without its checks
 // (neg-unchecked-removal), a first punch that leaves the rest of its partial block
-// (neg-skip-partial-block), an entry run before the file's drain ended (neg-no-drain), and punches
-// that name no session-table floor (neg-punch-no-floor); truncAtChunk is FS's, for the runs that
-// build truncates.
+// (neg-skip-partial-block), an entry run before the file's drain ended (neg-no-drain), punches
+// that name no session-table floor (neg-punch-no-floor), and a removed run that forgets the record
+// of progress of its first entry alone (neg-forget-first-only); truncAtChunk is FS's, for the runs
+// that build truncates.
 type purgePlants struct {
-	progressBeforePunch, noTerm, noLease, uncheckedRemoval, skipPartialBlock, noDrain, noFloor, truncAtChunk bool
+	progressBeforePunch, noTerm, noLease, uncheckedRemoval, skipPartialBlock, noDrain, noFloor, forgetFirstOnly, truncAtChunk bool
 }
 
 // PlantNoDrain plants neg-no-drain, for the runs of other packages that build a server.
@@ -346,7 +347,11 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 			p.run, p.woken, p.others = p.run[:0], true, false
 		}
 	default:
-		if bytes.Equal(p.run[0].key, p.wrote.key) {
+		gone := p.run
+		if sv.pplant.forgetFirstOnly {
+			gone = gone[:1]
+		}
+		if slices.ContainsFunc(gone, func(e runEntry) bool { return bytes.Equal(e.key, p.wrote.key) }) {
 			p.wrote.key = p.wrote.key[:0]
 		}
 		p.run, p.pending = p.run[:0], 0

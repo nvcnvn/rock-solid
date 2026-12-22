@@ -162,6 +162,7 @@ sessions/neg-release-floor-lost	fsclient.releaseFloorLost	TestPlantedReleaseFloo
 sessions/neg-release-floor-early	fsclient.releaseFloorEarly	TestPlantedReleaseFloorEarlyNamesTooOldAFloor
 sessions/neg-downgrade-floor-lost	fsclient.downgradeFloorLost	TestPlantedDowngradeFloorLostNamesTooOldAFloor
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun
+purge/neg-forget-first-only	meta.forgetFirstOnly	TestATruncateEqualToAnOldProgressIsDrained
 purge/neg-grace-by-time	meta.graceByTime	TestPlantedRegistryBugsFreeAnOpenOrphan
 purge/neg-handle-on-first-answer	fsclient.handOutFirst	TestPlantedMountBugsFailTheMountsRun
 purge/neg-missing-punch-fails	chunkstore.missingPunchFails	TestAPurgeRunAgainPunchesMissingChunks
