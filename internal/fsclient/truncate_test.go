@@ -872,3 +872,42 @@ func TestAWriteIntoTheHoleWaitsForAPurgeAsAnExtensionDoes(t *testing.T) {
 		t.Fatalf("the write into the hole left the allocation %+v", a)
 	}
 }
+
+// A drain that cuts a node's uncommitted writes leaves it no claim on the file's size: once another
+// node truncates the file lower, a truncate back up to the size the drain cut at grows it.
+func TestATruncateGrowsAFileCutTwiceByAnotherNode(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	other := otherNode(h)
+	other.entry(other.lookup(meta.RootInode, "f"))
+	ofh := other.open(ino).Fh
+	other.ok(other.write(ino, ofh, 0, words(1, 0, 256)))
+	other.ok(other.sync(fuseproto.OpFlush, ino, ofh))
+	truncate := func(h *mount, size uint64) {
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: size}}))
+	}
+	purge := func() {
+		for _, m := range []*mount{h, other} {
+			m.m.Drain(&m.ctx, ino, 1, &m.out)
+			m.serve()
+		}
+		key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+		h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	}
+
+	h.ok(h.write(ino, fh, 0, words(2, 0, 512)))
+	truncate(other, 128)
+	purge()
+	truncate(other, 64)
+	h.held = true
+	grow := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 128}})
+	h.settle()
+	purge()
+	for h.held = false; h.pollOnce(); {
+	}
+	h.settle()
+	h.ok(grow)
+	if got := other.getattrSize(ino); got != 128 {
+		t.Errorf("the file is %d bytes after a truncate to 128 returned", got)
+	}
+}

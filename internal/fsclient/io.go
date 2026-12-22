@@ -599,7 +599,7 @@ func (m *Machine) drain(o *op, out *Output) {
 		if _, ok := m.took(o, ino); ok {
 			m.change(n)
 			if (o.got[3].ok || m.plant.lateAskCuts) && !m.plant.noCut {
-				n.written = min(n.written, n.attr.Size)
+				n.written = 0
 			}
 			m.noted(o, trace.FileDrained, ino, n.attr.Size, o.got[3].ok)
 			if shown(n).Size < was {
