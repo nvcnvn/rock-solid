@@ -484,9 +484,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 	case -1:
 		cut := s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == s.Size && s.Size < shown(n).Size
-		n.attr = o.attr
+		n.stored(&o.attr)
 		m.change(n)
-		if s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0 {
+		if s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0 && o.req.Opcode != fuseproto.OpFallocate {
 			n.reported = 0
 		}
 		if cut {

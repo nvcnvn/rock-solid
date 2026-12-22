@@ -679,7 +679,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		o.attr, o.wtime, o.step = b, n.lastWrite, 3
 		if b.Size == a.Size {
 			o.attr.Ctime = a.Ctime
-			m.build(o, o.fs.Touch(ino, a.Size, max(n.lastWrite, n.reported)), out)
+			m.build(o, o.fs.Touch(ino, a.Size, meta.Mtime(0, n.lastWrite, n.reported)), out)
 			return
 		}
 		m.build(o, m.extend(o, ino, &a, &b), out)
@@ -688,11 +688,8 @@ func (m *Machine) commit(o *op, out *Output) {
 			m.rerun(o, EIO, out)
 			return
 		}
-		n.attr = o.attr
+		n.stored(&o.attr)
 		m.change(n)
-		if n.reported <= n.attr.Mtime {
-			n.reported = 0
-		}
 		if n.lastWrite <= o.wtime && n.written <= o.attr.Size {
 			n.wrote, n.written, m.changed = false, 0, true
 		}

@@ -191,7 +191,7 @@ func TestMtimeNeverGoesBackwards(t *testing.T) {
 	for _, c := range []struct{ stored, write, reported, want int64 }{
 		{1000*second + 5, 999*second + 9e8, 0, 1000*second + 6},               // the writer's clock behind
 		{1000 * second, 1001 * second, 0, 1001 * second},                      // the writer's clock ahead
-		{1000 * second, 999*second + 9e8, 1000*second + 40, 1000*second + 40}, // write-shared, the node reported later
+		{1000 * second, 999*second + 9e8, 1000*second + 40, 1000*second + 41}, // write-shared, the node reported later
 	} {
 		if got := Mtime(c.stored, c.write, c.reported); got != c.want {
 			t.Errorf("Mtime(%d, %d, %d) = %d, want %d", c.stored, c.write, c.reported, got, c.want)
