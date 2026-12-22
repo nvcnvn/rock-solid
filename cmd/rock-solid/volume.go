@@ -171,9 +171,7 @@ func createVolume(cfg volumeConfig, now int64) (uint32, error) {
 }
 
 // showVolumes prints the record of volume cfg.Show, of the volume CSI named cfg.ShowName, or with
-// cfg.List of every volume the ID counter has handed out that still has one, each with its CSI
-// name and the client node IDs claimed for its mounts. It fetches the membership once. Listing,
-// each volume's read has its own deadline, and one that fails is noted after the rest.
+// cfg.List of every volume, each with its CSI name and the client node IDs claimed for its mounts.
 func showVolumes(cfg volumeConfig, stdout io.Writer) error {
 	end := time.Now().Add(cfg.Timeout)
 	var m meta.Membership
@@ -181,76 +179,56 @@ func showVolumes(cfg volumeConfig, stdout io.Writer) error {
 	if err := f.ReadVolume(); err != nil {
 		return err
 	}
-	g, err := placed(cfg, &m, &f.Txn, end)
+	if _, err := placed(cfg, &m, &f.Txn, end); err != nil {
+		return err
+	}
+	kvs, err := scanVolumes(cfg.Peers, &m, []byte{meta.SpaceVolume}, end)
 	if err != nil {
 		return err
 	}
-	r, err := sendTxn(cfg.Peers, &m, g, &f.Txn, end)
-	if err != nil {
-		return err
-	}
-	names, err := scanVolumes(cfg.Peers, &m, meta.VolumeName, end)
-	if err != nil {
-		return err
-	}
-	claims, err := scanVolumes(cfg.Peers, &m, meta.VolumeClient, end)
-	if err != nil {
-		return err
-	}
-	named := map[uint32]string{}
-	for _, kv := range names {
+	var records, claims []meta.KV
+	named, id := map[uint32]string{}, cfg.Show
+	for _, kv := range kvs {
 		var k meta.Key
-		if meta.DecodeKey(kv.Key, &k) == nil && len(kv.Value) == 8 {
-			named[uint32(binary.BigEndian.Uint64(kv.Value))] = string(k.Name)
-		}
-	}
-	first, last := cfg.Show, cfg.Show
-	switch {
-	case cfg.ShowName != "":
-		i := slices.IndexFunc(names, func(kv meta.KV) bool {
-			var k meta.Key
-			return meta.DecodeKey(kv.Key, &k) == nil && string(k.Name) == cfg.ShowName
-		})
-		if i < 0 || len(names[i].Value) != 8 {
-			return fmt.Errorf("no volume is named %s", cfg.ShowName)
-		}
-		first = uint32(binary.BigEndian.Uint64(names[i].Value))
-		last = first
-	case cfg.List:
-		first, last = 1, 0
-		if len(r.Actual) == 8 {
-			last = uint32(min(binary.BigEndian.Uint64(r.Actual)-1, math.MaxUint32))
-		}
-	}
-	var failed []string
-	var lastErr error
-	// ponytail: one Txn per ID ever handed out; a scan of volume/ once there are thousands.
-	for id := uint64(first); id <= uint64(last); id++ {
-		b, err := readVolume(cfg, &m, uint32(id))
 		switch {
-		case err != nil && cfg.List:
-			failed, lastErr = append(failed, strconv.FormatUint(id, 10)), err
-			continue
-		case err != nil:
-			return err
-		case b == nil && cfg.List:
-			continue
-		case b == nil:
-			return fmt.Errorf("volume %d does not exist", id)
+		case meta.DecodeKey(kv.Key, &k) != nil:
+		case k.Tag == meta.VolumeRecord && k.Volume != 0:
+			records = append(records, kv)
+		case k.Tag == meta.VolumeClient:
+			claims = append(claims, kv)
+		case k.Tag == meta.VolumeName && len(kv.Value) == 8:
+			v := uint32(binary.BigEndian.Uint64(kv.Value))
+			if named[v] = string(k.Name); cfg.ShowName == string(k.Name) {
+				id = v
+			}
 		}
-		v, err := meta.DecodeVolume(b)
+	}
+	if cfg.ShowName != "" && id == 0 {
+		return fmt.Errorf("no volume is named %s", cfg.ShowName)
+	}
+	found := false
+	for _, kv := range records {
+		var k meta.Key
+		if err := meta.DecodeKey(kv.Key, &k); err != nil {
+			return err
+		}
+		if !cfg.List && k.Volume != id {
+			continue
+		}
+		found = true
+		v, err := meta.DecodeVolume(kv.Value)
 		if err != nil {
-			return fmt.Errorf("volume %d: %w", id, err)
+			return fmt.Errorf("volume %d: %w", k.Volume, err)
 		}
 		name, deleting := "", ""
-		if n, ok := named[uint32(id)]; ok {
+		if n, ok := named[k.Volume]; ok {
 			name = " (" + n + ")"
 		}
 		if v.Deleting {
 			deleting = ", deleting"
 		}
-		_, _ = fmt.Fprintf(stdout, "volume %d%s: pool %d, size %d bytes, case_index %t%s\n", id, name, v.Pool, v.Size, v.CaseIndex, deleting)
-		suffix := "/" + strconv.FormatUint(id, 10)
+		_, _ = fmt.Fprintf(stdout, "volume %d%s: pool %d, size %d bytes, case_index %t%s\n", k.Volume, name, v.Pool, v.Size, v.CaseIndex, deleting)
+		suffix := "/" + strconv.FormatUint(uint64(k.Volume), 10)
 		for _, kv := range claims {
 			var k meta.Key
 			if meta.DecodeKey(kv.Key, &k) == nil && strings.HasSuffix(string(kv.Value), suffix) {
@@ -258,8 +236,8 @@ func showVolumes(cfg volumeConfig, stdout io.Writer) error {
 			}
 		}
 	}
-	if len(failed) > 0 {
-		_, _ = fmt.Fprintf(stdout, "volumes %s not read: %v\n", strings.Join(failed, ", "), lastErr)
+	if !cfg.List && !found {
+		return fmt.Errorf("volume %d does not exist", id)
 	}
 	return nil
 }
@@ -278,7 +256,7 @@ func resizeVolume(cfg volumeConfig, stdout io.Writer) error {
 		if _, err := placed(cfg, &m, &f.Txn, end); err != nil {
 			return err
 		}
-		names, err := scanVolumes(cfg.Peers, &m, meta.VolumeName, end)
+		names, err := scanVolumes(cfg.Peers, &m, []byte{meta.SpaceVolume, 0, 0, 0, 0, meta.VolumeName}, end)
 		if err != nil {
 			return err
 		}
@@ -304,30 +282,8 @@ func resizeVolume(cfg volumeConfig, stdout io.Writer) error {
 	return nil
 }
 
-// readVolume reads volume id's record from the group m places it in, nil if it has none.
-func readVolume(cfg volumeConfig, m *meta.Membership, id uint32) ([]byte, error) {
-	f := meta.FS{Volume: id}
-	if err := f.ReadVolume(); err != nil {
-		return nil, err
-	}
-	g, err := target(m, 0, &f.Txn)
-	if err != nil {
-		return nil, err
-	}
-	r, err := sendTxn(cfg.Peers, m, g, &f.Txn, time.Now().Add(cfg.Timeout))
-	if err != nil || r.FailedCheck == -1 {
-		return nil, err
-	}
-	return r.Actual, nil
-}
-
-// scanVolumes reads every key under volume/{0}/ with tag.
-func scanVolumes(peers []voter, m *meta.Membership, tag byte, end time.Time) ([]meta.KV, error) {
-	k, err := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceVolume, Tag: tag, Name: []byte{0}, ID: 1})
-	if err != nil {
-		return nil, err
-	}
-	prefix := k[:6]
+// scanVolumes reads every key with prefix, under volume/.
+func scanVolumes(peers []voter, m *meta.Membership, prefix []byte, end time.Time) ([]meta.KV, error) {
 	smap := meta.ShardMap{Groups: m.Plans}
 	id, err := smap.RouteScan(prefix, meta.PrefixEnd(prefix))
 	if err != nil {
