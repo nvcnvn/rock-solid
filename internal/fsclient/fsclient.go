@@ -203,9 +203,10 @@ type plants struct {
 	// predecessor, and releaseFloorLost raises none when it unlocks a predecessor's lock, and
 	// releaseFloorEarly raises it to the node's acknowledged version as its scan returns, and
 	// downgradeFloorLost raises none when it lowers a predecessor's exclusive lock to shared, and
-	// settleLost never lowers a key a request left stronger than its owners need.
+	// settleLost never lowers a key a request left stronger than its owners need, and carriesOnce
+	// lowers a key once one commit ended, without the writes other owners let go of meanwhile.
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost,
-	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, settleLost bool
+	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, settleLost, carriesOnce bool
 	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file,
 	// lockKeepsSize without dropping the daemon's own, so its READ and its SETATTR's resize both
 	// judge by the size held before the grant (the recall model's rules 2 and 3 at once),
@@ -401,18 +402,19 @@ type op struct {
 	flushed                uint64
 	flushErr               fuseproto.Errno
 	// lmode is the mode a lock request gives the session's key, under lsess; intr is set once the
-	// kernel interrupts it, committed once it committed the file's writes before weakening it, and
-	// dropped once it dropped its owner's flock until the key settles, and retrying once a settle
-	// of the key goes again after a refusal that clears (settleAgain); lpoll is how long a SETLKW held out by another session waits to read the keys again, and
-	// ppoll how long an extension has waited polling its file's pending purge entry.
-	lmode     byte
-	lsess     uint64
-	intr      bool
-	committed bool
-	dropped   bool
-	retrying  bool
-	lpoll     core.Tick
-	ppoll     core.Tick
+	// kernel interrupts it, carried the turn of the file's locks when the last commit it waited for
+	// before weakening the key began (carry), 0 for none, dropped once it dropped its owner's flock
+	// until the key settles, and retrying once a settle of the key goes again after a refusal that
+	// clears (settleAgain); lpoll is how long a SETLKW held out by another session waits to read
+	// the keys again, and ppoll how long an extension has waited polling its file's pending purge entry.
+	lmode    byte
+	lsess    uint64
+	intr     bool
+	carried  uint64
+	dropped  bool
+	retrying bool
+	lpoll    core.Tick
+	ppoll    core.Tick
 }
 
 // New is a mount's machine.

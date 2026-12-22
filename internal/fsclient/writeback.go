@@ -8,7 +8,9 @@ import (
 // wbuf is a file's write-back buffer: the acknowledged bytes [base, hi) of one chunk no flush has
 // sent yet, held in buf from file offset at, and the blocks counted against the grant for them.
 // One a flush in flight sent stays until the flush completes, empty (base == hi): the chunk
-// client copies the bytes only when the call is made.
+// client copies the bytes only when it takes the call, which it may refuse for want of pool until
+// a later tick. The flush's request holds the file until then, so no write joins the buffer or
+// grows it, and unbuffer, the one other place that frees it, leaves it to flushDone.
 type wbuf struct {
 	buf          core.IOBuf
 	size         int
@@ -123,11 +125,9 @@ func (m *Machine) flush(o *op, n *node, out *Output) bool {
 // the file's handles.
 func (m *Machine) flushDone(o *op, n *node) {
 	m.cfg.Grants.Flushed(m.cfg.Pool, o.flushed)
-	if w := &n.wb; w.buf != core.NoBuf && w.base == w.hi {
-		m.unbuffer(n)
-	}
 	e := o.flushErr
 	o.flush, o.flushed, o.flushErr, m.changed = false, 0, 0, true
+	m.unbuffer(n)
 	if e != 0 {
 		m.tellLoss(o, e)
 	}
@@ -160,10 +160,11 @@ func (m *Machine) through(o *op) {
 	}
 }
 
-// unbuffer drops n's buffer, its bytes counted flushed.
+// unbuffer drops n's buffer, its bytes counted flushed, unless a flush in flight sends it: that has
+// every byte, and flushDone drops it.
 func (m *Machine) unbuffer(n *node) {
 	w := &n.wb
-	if w.buf == core.NoBuf {
+	if w.buf == core.NoBuf || n.busy != nil && n.busy.flush {
 		return
 	}
 	m.cfg.Grants.Flushed(m.cfg.Pool, w.charged)

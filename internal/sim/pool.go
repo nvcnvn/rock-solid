@@ -4,7 +4,8 @@ import "github.com/nvcnvn/rock-solid/internal/core"
 
 const poison = 0xA5
 
-// Pool is the simulator's buffer pool: core.Pool over one Go slice, poisoning every fresh buffer.
+// Pool is the simulator's buffer pool: core.Pool over one Go slice, poisoning every fresh buffer and
+// every freed one, so a use after free reads neither its old bytes nor zeros.
 type Pool struct{ *core.Pool }
 
 // NewPool makes a pool of capacityBytes in whole blocks with at most maxLive buffers out, 0 meaning no cap.
@@ -22,15 +23,37 @@ func (p *Pool) AllocReserved(n int) (core.IOBuf, error) { return p.poison(p.Pool
 // AllocCleaning is Alloc that may take the blocks kept for cleaning too.
 func (p *Pool) AllocCleaning(n int) (core.IOBuf, error) { return p.poison(p.Pool.AllocCleaning(n)) }
 
+// Free is core.Pool's, poisoning the buffer unless it is kept or quarantined, as a driver may still
+// use one then.
+func (p *Pool) Free(b core.IOBuf) {
+	mem, used := p.Bytes(b), p.Used()
+	p.Pool.Free(b)
+	if p.Used() < used {
+		fill(mem)
+	}
+}
+
+// Release is core.Pool's, poisoning the buffer if that frees it.
+func (p *Pool) Release(b core.IOBuf) {
+	mem, used := p.Bytes(b), p.Used()
+	p.Pool.Release(b)
+	if p.Used() < used {
+		fill(mem)
+	}
+}
+
 func (p *Pool) poison(b core.IOBuf, err error) (core.IOBuf, error) {
 	if err != nil {
 		return core.NoBuf, err
 	}
-	mem := p.Bytes(b)
+	fill(p.Bytes(b))
+	return b, nil
+}
+
+func fill(mem []byte) {
 	for i := range mem {
 		mem[i] = poison
 	}
-	return b, nil
 }
 
 // PoolAtLeast raises the pool each node takes at its next start to n bytes, if smaller; the pool
