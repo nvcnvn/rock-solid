@@ -365,6 +365,58 @@ func TestAVersionInDoubtBesideALostMemberIsUnfoundUntilAGiveUp(t *testing.T) {
 	}
 }
 
+// The rot run's checks excuse an unfound chunk kept for a lost member only while no reply disproves the version: disk 3,
+// up in the write's interval and holding only the version before it, proves no client heard OK for it, which leaves an
+// unfound chunk with no excuse (keepDoubted).
+func TestAVersionALeftDiskDisprovesIsNotKeptForALostMember(t *testing.T) {
+	x, y := uint64(2)<<32|17, uint64(2)<<32|18
+	c := chunkIn(pg0, 1, 1)
+	in2 := []Member{{Disk: 3}, {Disk: 1}, {Disk: 2}}
+	e := PGEntry{Interval: 3, Activated: 1, Members: in2[1:], Past: []PastInterval{{Interval: 2, MinLive: 1, Members: in2}}}
+	lost := peerReply{disk: 1, lost: true}
+	doubts := peerReply{disk: 2, chunks: []ChunkPeer{{Chunk: c, Whole: x, Logged: x, Doubt: y}}}
+	for name, tc := range map[string]struct {
+		replies []peerReply
+		want    bool
+	}{
+		"disk 3 not heard":        {[]peerReply{lost, doubts}, true},
+		"disk 3 without it":       {[]peerReply{lost, doubts, {disk: 3, chunks: []ChunkPeer{{Chunk: c, Whole: x, Logged: x}}}}, false},
+		"disk 3 empty":            {[]peerReply{lost, doubts, {disk: 3}}, false},
+		"disk 3 in doubt too":     {[]peerReply{lost, doubts, {disk: 3, chunks: []ChunkPeer{{Chunk: c, Whole: x, Logged: x, Doubt: y}}}}, true},
+		"no member answered lost": {[]peerReply{doubts}, false},
+	} {
+		if got := (peerView{e: e, replies: tc.replies}).forLost(c, y); got != tc.want {
+			t.Errorf("%s: kept for a lost member %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// That excuse covers only the version kept: the acknowledged one before it is still claimed unless a disk the decision's
+// table names held it whole, for a give-up to bring back.
+func TestAChunkKeptForALostMemberStillClaimsItsAcknowledgedVersion(t *testing.T) {
+	x, y := uint64(2)<<32|17, uint64(2)<<32|18
+	c := chunkIn(pg0, 1, 1)
+	in2 := []Member{{Disk: 1}, {Disk: 2}}
+	whole := []ChunkVersion{{c, x}}
+	quiet := rtable(1, 2)
+	quiet.Pools[0].PGs[0].Members = nil
+	for name, tc := range map[string]struct {
+		held map[uint32][]ChunkVersion
+		want uint64
+	}{
+		"a member holds it":              {map[uint32][]ChunkVersion{1: nil, 2: whole}, 0},
+		"a member does not serve":        {map[uint32][]ChunkVersion{2: nil}, 0},
+		"only a disk not named holds it": {map[uint32][]ChunkVersion{1: nil, 2: nil, 3: whole}, x},
+	} {
+		p := peerView{held: tc.held, e: PGEntry{Interval: 3, Members: in2, Past: []PastInterval{{Interval: 2, MinLive: 1, Members: in2}}},
+			replies: []peerReply{{disk: 1, lost: true}, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Whole: x, Logged: x, Doubt: y}}}}}
+		rr := &rotRun{r: &primaryRun{c: &rcluster{table: quiet}}, peers: map[uint32]peerView{3: p}}
+		if got := rr.claim(c, x, y, 3); got != tc.want {
+			t.Errorf("%s: claims %#x, want %#x", name, got, tc.want)
+		}
+	}
+}
+
 // X writes block 0 and Y block 1, both acknowledged. Disk 2 restarts past the lost record of X, so it is listed for Y, which it
 // holds as its newest version, over a gap. No recovery reaches it. Its next restart may not end that listing: with disk 1's
 // copy rotted, block 0 of disk 2 is older than X.
