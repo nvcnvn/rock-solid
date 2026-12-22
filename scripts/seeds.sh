@@ -31,6 +31,8 @@ export GOTOOLCHAIN GOMEMLIMIT
 # TestAStoppedStorageProcessResumesEveryLoop breaks invWbReregistered on fresh seeds (100714 of 100000-101999); its own
 # seeds 1-3 pass in its package's go test; internal/sim/seeds checks its row when it comes back.
 tests="
+internal/chunkstore TestZZPoolHistories 600
+internal/chunkstore TestZZPoolHistoriesBig 60
 internal/sim/toy TestTheFixedProtocolKeepsEveryAcknowledgedWrite 10000
 internal/sim TestFaultsKeepTheDriverContractAndTheResumedRule 2000
 internal/sim TestFileHistoriesKeepCloseToOpen 10000
