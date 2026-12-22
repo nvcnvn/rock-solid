@@ -1,6 +1,7 @@
 package disklog
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -377,7 +378,9 @@ type headerlessMark struct {
 // before then must find the mark or the hole again. A slot segment a round in flight opened again,
 // which recovery frees, it lists as used and empty instead, so that no lane or slot takes it before then.
 // It keeps too the newest LSN a mark names durable that neither the manifest nor a record the log keeps names.
-// A headerless mark is held so only while it alone vouches for a record kept with a rotted chunk block.
+// It holds one headerless mark, of those naming the newest LSN durable, while only such marks vouch for a record kept
+// with a rotted chunk block: each power cut before the checkpoint that ends the hold leaves another, and holding them
+// all would leave it no free segment.
 func (r *Recovery) heldMarks(l *Log) markState {
 	var held markState
 	floor := max(r.manifestPos.LSN, r.keptDurable)
@@ -385,8 +388,9 @@ func (r *Recovery) heldMarks(l *Log) markState {
 		held.durable = r.markDurable
 	}
 	segs := slices.Clone(r.markSegs)
-	for _, m := range r.headerless {
-		if r.keptRot > floor && m.durable >= r.keptRot {
+	if r.keptRot > floor && len(r.headerless) > 0 {
+		m := slices.MaxFunc(r.headerless, func(a, b headerlessMark) int { return cmp.Compare(a.durable, b.durable) })
+		if m.durable >= r.keptRot {
 			held.durable, segs = max(held.durable, m.durable), append(segs, m.segment)
 		}
 	}
