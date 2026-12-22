@@ -1,6 +1,6 @@
 #!/bin/bash
 # env.sh: where the scripts of scripts/dev keep their state and which hosts and key they use. Sourced, it sets the dev_ names
-# below; run, it prints main=, state=, repo=, hosts=, key=, box=, lap=, lap2= and ssh= (dev_ssh) lines, which the Python scripts read.
+# below; run, it prints main=, state=, repo=, hosts=, key= and ssh= (dev_ssh) lines and one a machine, which the Python scripts read (machines.py).
 #   dev_main   the repository's main checkout, whichever worktree the script is in
 #   dev_state  logs and state, outside git (runs/ under it): RS_DEV_STATE, else Claude Code's folder of the main checkout,
 #              ~/.claude/projects/<its path, every / and . a ->/handoff
@@ -11,6 +11,10 @@
 #   dev_ssh         the ssh command with the file's key, plain ssh without one. It names the user's config, as ssh then skips the
 #                   system's: a VPN client's file there can probe port 22 before each login (NetBird's does), and sshd refuses for a
 #                   while an address that opens many connections and never logs in
+#   dev_machines [REACH...]   the names in the list of machines (the file machines, or RS_DEV_MACHINES), of those reaches or all
+#   dev_machine NAME COLUMN   its value there: reach cpu gb runners fleet ssh
+#   dev_ssh_to NAME, dev_host NAME   the ssh command to a machine, and its destination: nothing when dev-hosts has no line for it
+#   dev_fleet       the list as tools/fleet reads it: name cpu gb reserve policy, then local or the ssh command
 #   dev_limit SECONDS COMMAND...   runs the command, killing it and what it started after SECONDS (exit 124), as macOS has no
 #                   timeout and limactl ignores an alarm
 #   dev_gone COMMAND...   asks a guest a question that cannot fail there; true only when ssh or limactl says it has no guest to ask.
@@ -35,6 +39,36 @@ dev_ssh() {
 	[ -r "$f" ] || f=/dev/null
 	echo "ssh -F $f${k:+ -i $k -o IdentitiesOnly=yes}"
 }
+dev_list=${RS_DEV_MACHINES:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/machines}
+dev_machines() {
+	local n reach _
+	while read -r n reach _; do
+		case $n in '' | '#'*) continue ;; esac
+		case " ${*:-$reach} " in *" $reach "*) echo "$n" ;; esac
+	done <"$dev_list"
+}
+dev_machine() {
+	local n reach cpu gb runners fleet ssh
+	# shellcheck disable=SC2034 # each is read by its name, ${!2}
+	while read -r n reach cpu gb runners fleet ssh; do
+		[ "$n" != "$1" ] || { echo "${!2}"; return; }
+	done <"$dev_list"
+}
+dev_ssh_to() {
+	local s
+	case $(dev_machine "$1" reach) in vm) s="ssh -F $HOME/.lima/$1/ssh.config" ;; lent | server) s=$(dev_ssh) ;; *) return 0 ;; esac
+	echo "$s $(dev_machine "$1" ssh)"
+}
+dev_host() { case $(dev_machine "$1" reach) in vm) echo "lima-$1" ;; lent | server) dev_conf "$1" ;; esac; }
+dev_fleet() {
+	local n f how
+	for n in $(dev_machines); do
+		f=$(dev_machine "$n" fleet) how=local
+		[ "$f" != - ] || continue
+		[ "$(dev_machine "$n" reach)" = self ] || { [ -n "$(dev_host "$n")" ] || continue; how="$(dev_ssh_to "$n") $(dev_host "$n")"; }
+		echo "$n $(dev_machine "$n" cpu) $(dev_machine "$n" gb) ${f%%:*} ${f#*:} $how"
+	done
+}
 dev_limit() {
 	perl -e '$s = shift; defined($p = fork) or exit 127; if (!$p) { setpgrp; exec @ARGV or exit 127 }
 		$SIG{ALRM} = sub { kill "KILL", -$p; waitpid $p, 0; exit 124 }; alarm $s; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
@@ -53,5 +87,11 @@ dev_ago() {
 	date -u -r $t +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d @$t +%Y-%m-%dT%H:%M:%SZ
 }
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-	printf '%s\n' "main=$dev_main" "state=$dev_state" "repo=$dev_repo" "hosts=$dev_hosts" "key=$(dev_conf key)" "box=$(dev_conf box)" "lap=$(dev_conf lap)" "lap2=$(dev_conf lap2)" "ssh=$(dev_ssh)"
+	case ${1:-} in fleet) dev_fleet; exit ;; esac
+	printf '%s\n' "main=$dev_main" "state=$dev_state" "repo=$dev_repo" "hosts=$dev_hosts" "key=$(dev_conf key)" "ssh=$(dev_ssh)"
+	while read -r n reach cpu gb runners _; do
+		case $n in '' | '#'*) continue ;; esac
+		h=$(dev_host "$n")
+		echo "machine.$n=$reach $cpu $gb $runners${h:+ $(dev_ssh_to "$n") $h}"
+	done <"$dev_list"
 fi

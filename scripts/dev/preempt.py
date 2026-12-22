@@ -6,7 +6,7 @@ One pass per call, with --act the one that asks GitHub for all the tools (poll.p
   release, pages and anything else are never cancelled and never ask for room. Nor is the daily run of a suite whose health
   figure counts each night (posix, sqlite, conform, maelstrom, getting-started on a schedule on main): it asks for room as a
   nightly, and holds its slots against a gate, which waits for it. Nightly models is cancelled and rerun.
-Per runner pool (hosted, rs-mac, sys2, sys2-gate, night), jobs of class 0-2 queued over GRACE ask lower classes for room:
+Per runner pool (hosted, and each label of the list of machines), jobs of class 0-2 queued over GRACE ask lower classes for room:
 the cheapest runs first (lowest class, then most slots freed per job-minute lost), only as many slots as are missing.
 Sweep goes anytime, and a try run whose running jobs are all on self-hosted runners; a try or nightly run otherwise only if each of its running jobs has more than 10 (try) or 30 (nightly) minutes
 left by its job name's median successful duration (unknown history: kept). A cancelled try or nightly run is rerun (failed
@@ -18,11 +18,13 @@ from collections import Counter, defaultdict
 from datetime import datetime
 
 import poll
+from machines import runners
 
 ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh")],
                                                    capture_output=True, text=True, check=True).stdout.splitlines())
 R = ENV["repo"]
 H = ENV["state"]
+CLASSES = tuple(runners(ENV))
 GRACE, MAX_CANCELS = 180, 5
 JOB_LEFT, NIGHTLY_LEFT, SUNK, NO_HIST_SUNK = 600, 1800, 900, 600
 WAITS_ON_RUN = {"models": 5, "sqlite": 2, "retriage": 3}  # max-parallel: queued past it waits on the run, not a runner
@@ -37,7 +39,7 @@ def ts(s):
 
 def pool(labels):
     s = set(labels)
-    for c in ("rs-mac", "sys2-gate", "sys2", "night"):
+    for c in CLASSES:
         if c in s:
             return c
     return "hosted" if any(l.startswith("ubuntu") for l in s) else "other"

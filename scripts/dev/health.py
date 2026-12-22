@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """health.py [--hours 6] [--end 2026-12-08T18:00+07:00] [--dry]: test-pipeline health for the window ending --end (default now).
 Appends one row to runs/pipeline-health.tsv (--dry: don't) and prints at most 6 lines: the row in words, then FLAGs (a fixed
-threshold crossed, or over 1.5x its median in the last 7 days of rows). Run every 6 hours; ~45 s; needs gh and ssh (box, lap).
+threshold crossed, or over 1.5x its median in the last 7 days of rows). Run every 6 hours; ~45 s; needs gh and ssh (the list of machines).
 Sources: GitHub runs created 8 h before the window to its end and their jobs (a 502 is retried once; failures count in `missing`),
-main's commits (landed = the gate's sha is on main), runs/run-queue.tsv, res histories of the Mac, box and laptop (an
+main's commits (landed = the gate's sha is on main), runs/run-queue.tsv, res histories of the Mac and every machine reached by ssh (an
 unreachable host is skipped and named), runs/ci-util.tsv (runners online), subagent transcripts (agent_wall_h, first to last).
 Gate = runs on gate/* branches. Time to first failure (ttf) = a failed push's run attempt start -> its first failed check step. Job queue = created -> started (or cancelled, or now). agent_q_h = boxrun waits + res waits of
 rock-solid runs (not boxrun, fleet or the rs-mac runners) + GitHub queue of tryrun and deeprun runs, summed over calls. It misses
@@ -11,6 +11,8 @@ tryrun's wait before dispatch ("gates come first") and waits abandoned before a 
 """
 import argparse, concurrent.futures as cf, glob, json, math, os, statistics, subprocess, time
 from datetime import datetime, timezone, timedelta
+
+from machines import machines, runners
 
 ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh")],
                                                    capture_output=True, text=True, check=True).stdout.splitlines())
@@ -21,10 +23,8 @@ TSV = f"{H}/runs/pipeline-health.tsv"
 for _f in ("ci-util.tsv", "run-queue.tsv"):  # none yet on a new machine
     open(f"{H}/runs/{_f}", "a").close()
 TZ = timezone(timedelta(hours=7))
-SELF_HOSTED = {"rs-mac": 2, "sys2": 1, "sys2-gate": 1}
-MAC_CPU = 12  # the Mac ledger's capacity
-SSH = ENV["ssh"].split() + ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
-HOSTS = {"box": ENV["box"], "lap": ENV["lap"]}
+MACHINES, SELF_HOSTED = machines(ENV), runners(ENV)
+HOSTS = {n: m.ssh for n, m in MACHINES.items() if m.reach in ("lent", "server")}
 COLS = ("end hours gates_pushed gates_landed gates_failed landable_med_m landable_p90_m "
         "q_hosted_med_m q_hosted_p90_m q_rsmac_med_m q_rsmac_p90_m q_sys2_med_m q_sys2_p90_m q_sys2gate_med_m q_sys2gate_p90_m "
         "hosted_h_gate hosted_h_models hosted_h_try hosted_h_sweep hosted_h_other hosted_h_gate_failed "
@@ -75,7 +75,7 @@ def res_history(host):
             return f.read()
     if not HOSTS[host]:
         raise OSError(f"no {host} line in dev-hosts")
-    p = subprocess.run(SSH + [HOSTS[host], "cat ~/.cache/claude-res/history.jsonl"], capture_output=True, text=True, timeout=40)
+    p = subprocess.run(HOSTS[host] + ["cat ~/.cache/claude-res/history.jsonl"], capture_output=True, text=True, timeout=40)
     if p.returncode:
         raise OSError(f"{host} unreachable")
     return p.stdout
@@ -111,12 +111,12 @@ def job_class(j):
     lab = j.get("labels") or []
     if "self-hosted" not in lab:
         return "hosted"
-    return next((k for k in ("sys2-gate", "rs-mac", "night", "sys2") if k in lab), "self-other")
+    return next((k for k in SELF_HOSTED if k in lab), "self-other")
 
 
 def measure(start, end, now):
     pool = cf.ThreadPoolExecutor(16)
-    hist_f = {h: pool.submit(res_history, h) for h in ("mac", "box", "lap")}
+    hist_f = {h: pool.submit(res_history, h) for h in ("mac", *HOSTS)}
     main_f = pool.submit(pages, f"repos/{REPO}/commits?sha=main&since={iso(start - 86400)}", None)
     runs = pages(f"repos/{REPO}/actions/runs?created={iso(start - 8 * 3600)}..{iso(end)}", "workflow_runs")
     # 100 jobs a page 502s on big runs.
@@ -217,8 +217,8 @@ def measure(start, end, now):
         t = start + 60 * i
         u = min(util, key=lambda x: abs(x[0] - t), default=None)
         on = {"rs-mac": u[1], "sys2": u[2]} if u and abs(u[0] - t) < 1800 else SELF_HOSTED
-        allowed = {"rs-mac": min(on["rs-mac"], SELF_HOSTED["rs-mac"], int(max(0, MAC_CPU - macused[i]) // 4)),
-                   "sys2": 0 if conform[i] else min(on["sys2"], 1)}
+        allowed = {"rs-mac": min(on["rs-mac"], SELF_HOSTED["rs-mac"], int(max(0, MACHINES["mac"].cpu - macused[i]) // 4)),
+                   "sys2": 0 if conform[i] else min(on["sys2"], SELF_HOSTED["sys2"])}
         for k in idle:
             idle[k] += max(0, allowed[k] - busy[k][i]) / 60
     row["idle_selfhosted_h"] = sum(idle.values())

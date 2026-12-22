@@ -16,13 +16,15 @@
 # a run its scope stopped for memory prints "OOM at N GB" and records a quarter more than it booked.
 # BOXRUN_DRY=1 prints each runner's booking and whether its ledger admits it now, and runs nothing.
 # A runner admits runs while they fit beside what runs there, in its own ledger (~/runs/res, a copy of the
-# Mac's res): the Mac's Lima VM rs-ci (rs-ci.sh; arm64, 10 cpu / 18 GB less its two GitHub runners, 4 cpu
-# each while busy and 12 GB always, so 6 GB at most, and 12 in all while no job or gate wants them), which boxrun starts when it is down and waits for up to 2 minutes before hosted, the Lima VM rs-test while it is up (arm64, 6 cpu / 14 GB, no java, so
-# no TLC), a run that fits either booking its cpu in the Mac's ledger too, seeds.sh with fewer processes when less is free there, the lent laptop lap (amd64, 8 of 14
-# threads / 8 GB; a night sweep job there is cancelled for the run), the second laptop lap2 (amd64, Linux in Windows, 6 of 8 threads / 9 GB) and the SYS-2 box (amd64, 8 of work.slice's 10 threads / 20 GB less the soak, the posix
-# suites and the jobs of its two GitHub runners). Runs at once on one runner have worktrees of their own.
-# BOXRUN_RUNNER names the runners to try, in order, every 10 s (default "rs-ci rs-test lap lap2 box hosted local", with each
-# laptop only if it answers as the run starts); mac is rs-ci. A runner that does not answer is not tried again in that call. A
+# Mac's res). The runners, their caps and their order are the list in the file machines; what is particular to one:
+# the Mac's Lima VM rs-ci (rs-ci.sh; arm64) keeps 4 cpu for each of its two GitHub runners while busy and 12 GB always, so a run
+# has 6 GB at most, and 12 in all while no job or gate wants them; boxrun starts it when it is down and waits for up to 2 minutes
+# before hosted. The Lima VM rs-test is tried while it is up (arm64, no java, so no TLC). A run that fits either books its cpu in
+# the Mac's ledger too, seeds.sh with fewer processes when less is free there. On a lent machine that is the night sweep's runner
+# (lap) a sweep job is cancelled for the run; lap2 is Linux in Windows. The box (SYS-2, amd64) gives 8 of work.slice's 10
+# threads, less the soak, the posix suites and the jobs of its GitHub runners. Runs at once on one runner have worktrees of their own.
+# BOXRUN_RUNNER names the runners to try, in order, every 10 s (default: the list's, then "hosted local", with each
+# lent machine only if it answers as the run starts); mac is rs-ci. A runner that does not answer is not tried again in that call. A
 # lost connection fails the run (exit 255), its result unknown; boxrun stops the remote run if it can reach it, and
 # tries the next runner when the run had not started there. hosted: when no runner admitted the run within 30 s and GitHub's hosted runners have a slot free
 # (ci-supply.py --hosted; a gate's queued jobs and older tryruns come first, the seed sweep yields), the run goes there as one
@@ -50,7 +52,7 @@ exec > >(tee -a "$runout") 2> >(tee -a "$runout" >&2)
 # <runner> kills that session's process group by the pid it wrote, one file per attempt, and removes its
 # worktree; exit 3 when the attempt wrote none (it never started), 255 when the runner can't be reached.
 remote_stop() {
-	$(sshcmd "$1") -o ConnectTimeout=10 "$(host "$1")" \
+	$(sshcmd "$1") -o ConnectTimeout=10 "$(dev_host "$1")" \
 		"f=$pidf; [ -s \$f ] || exit 3; kill -TERM -\$(cat \$f) 2>/dev/null || sudo -n kill -TERM -\$(cat \$f); rm -f \$f
 sleep 2; cd ~/rock-solid && { flock 9; git worktree remove --force $wt 2>/dev/null; } 9>~/runs/.boxrun-wt.lock; true" </dev/null
 }
@@ -176,7 +178,14 @@ book() {
 gbs() { echo "$(($1 / 1024)).$(($1 % 1024 * 10 / 1024))"; }
 
 # caps <runner>: the cpu and GB its runs share, less what always runs there.
-caps() { case $1 in local) echo $(($(getconf _NPROCESSORS_ONLN) - 2)) $(($(sysctl -n hw.memsize 2>/dev/null || awk '$1 == "MemTotal:" { print $2 * 1024 }' /proc/meminfo) / 1073741824 - 12)) ;; box) echo 8 20 ;; lap) echo 8 8 ;; lap2) echo 6 9 ;; rs-test) echo 6 14 ;; rs-ci) echo 10 6 ;; hosted) echo 4 16 ;; esac; }
+caps() {
+	case $1 in
+	local) echo $(($(getconf _NPROCESSORS_ONLN) - 2)) $(($(sysctl -n hw.memsize 2>/dev/null || awk '$1 == "MemTotal:" { print $2 * 1024 }' /proc/meminfo) / 1073741824 - 12)) ;;
+	hosted) echo 4 16 ;;
+	rs-ci) echo "$(dev_machine rs-ci cpu) $(($(dev_machine rs-ci gb) - 12))" ;;
+	*) echo "$(dev_machine "$1" cpu) $(dev_machine "$1" gb)" ;;
+	esac
+}
 
 # qlog <runner> <started>: one line per run that started, for ci-supply.py's queue summary. A run on a
 # runner is logged when it ends, as boxrun learns only then that the runner admitted it.
@@ -200,22 +209,19 @@ result() {
 sshcmd() {
 	local o="-o BatchMode=yes -o ServerAliveInterval=60 -o ControlPath=none"
 	[ -n "${2:-}" ] || o="-o BatchMode=yes -o ServerAliveInterval=15 -o ControlMaster=auto -o ControlPersist=120 -o ControlPath=~/.ssh/boxrun-%C"
-	case $1 in
-	box) echo "$(dev_ssh) $o -o ConnectTimeout=20" ;;
-	rs-test | rs-ci) echo "ssh $o -o ConnectTimeout=10 -F $HOME/.lima/$1/ssh.config" ;;
-	lap) echo "$(dev_ssh) $o -o ConnectTimeout=5" ;;
-	# Windows drops ssh to its IPv6 addresses, which come first and take the whole timeout each.
-	lap2) echo "$(dev_ssh) $o -4 -o ConnectTimeout=5" ;;
-	esac
+	echo "$(dev_ssh_to "$1") $o"
 }
-host() { case $1 in box | lap | lap2) dev_conf "$1" ;; rs-test | rs-ci) echo "lima-$1" ;; esac; }
 runners() {
 	if [ -n "${BOXRUN_RUNNER:-}" ]; then echo "${BOXRUN_RUNNER//mac/rs-ci}"; return; fi
-	echo rs-ci
-	# rs-test has no java, so TLC runs (models.sh, conform.sh) skip it.
-	case "$args" in *models.sh* | *conform.sh* | *conform-part.sh* | *tlc*) ;; *) [ "$(limactl list --format '{{.Status}}' rs-test 2>/dev/null)" != Running ] || echo rs-test ;; esac
-	[ -z "$laps" ] || printf '%s\n' $laps
-	echo box hosted local
+	local n
+	for n in $(dev_machines vm lent server); do
+		# rs-test has no java, so TLC runs (models.sh, conform.sh) skip it.
+		case $n in rs-test) case "$args" in *models.sh* | *conform.sh* | *conform-part.sh* | *tlc*) continue ;; esac
+			[ "$(limactl list --format '{{.Status}}' rs-test 2>/dev/null)" = Running ] || continue ;; esac
+		case $(dev_machine "$n" reach):" $laps " in lent:*" $n "*) ;; lent:*) continue ;; esac
+		echo "$n"
+	done
+	echo hosted local
 }
 
 # prepare pushes the commit, origin/main for lint's model gate, and the ledger to the runner, and clears
@@ -225,7 +231,7 @@ runners() {
 pushc() {
 	local try
 	for try in 1 2 3; do
-		GIT_SSH_COMMAND="$(sshcmd "$1")" git push -q --receive-pack='flock ~/.boxrun-push.lock git-receive-pack' "$(host "$1"):rock-solid" "+$sha:refs/boxrun/$sha" "+refs/remotes/origin/main:refs/remotes/origin/main" && return 0
+		GIT_SSH_COMMAND="$(sshcmd "$1")" git push -q --receive-pack='flock ~/.boxrun-push.lock git-receive-pack' "$(dev_host "$1"):rock-solid" "+$sha:refs/boxrun/$sha" "+refs/remotes/origin/main:refs/remotes/origin/main" && return 0
 		sleep $((try * 3))
 	done
 	return 1
@@ -236,7 +242,7 @@ prepare() {
 		return 75
 	fi
 	pushc "$1" &&
-		$(sshcmd "$1") "$(host "$1")" "set -e; mkdir -p ~/runs; cat >~/runs/res.$tag; chmod +x ~/runs/res.$tag; mv ~/runs/res.$tag ~/runs/res
+		$(sshcmd "$1") "$(dev_host "$1")" "set -e; mkdir -p ~/runs; cat >~/runs/res.$tag; chmod +x ~/runs/res.$tag; mv ~/runs/res.$tag ~/runs/res
 cd ~/rock-solid
 # Worktree adds and removals of concurrent runs share one lock.
 exec 9>~/runs/.boxrun-wt.lock; flock 9
@@ -252,36 +258,34 @@ attempt() {
 	local r=$1 waited=$2 res=() cap lock="\$HOME/.cache/rock-solid/heavy.lock" wait='' tenants=''
 	shift 2
 	[ "$r" != local ] || { local_run "$waited"; return; }
-	case $r in
-	box)
+	cap="$(dev_machine "$r" cpu) $(dev_machine "$r" gb)"
+	case $r,$(dev_machine "$r" runners) in
+	box,*)
 		# Old boxrun.sh runs take boxrun.lock alone; the soak holds the heavy lock for good.
 		# 8 of the slice's 10 threads: its 12 are 6 cores, and conform's slowest trace beside runs is near its limit (testing-clusters.md).
-		cap="8 20" lock="\$HOME/.cache/rock-solid/boxrun.lock"
+		lock="\$HOME/.cache/rock-solid/boxrun.lock"
 		# Each soak run, --forever's or a one-off under another base, has one control-plane voter.
 		tenants="s=\$(ps -C rock-solid -o args= | grep -c ' ctl .*/run[.][0-9-]*/recorder-1'); t=\$((t + s)) m=\$((m + 2 * s))
 pgrep -f 'scripts/posix[.]sh' >/dev/null && t=\$((t + 1)) m=\$((m + 2))
 pgrep -f 'actions-runner/bin/Runner[.]Worker' >/dev/null && t=\$((t + 4)) m=\$((m + 10))
 pgrep -f 'actions-runner-gate/bin/Runner[.]Worker' >/dev/null && t=\$((t + 2)) m=\$((m + 4))" ;;
-	lap)
-		cap="8 8"
+	*,night=*)
 		# The laptop's night sweep job waits while an agent's run holds the heavy lock (sweep-night.yml); one
 		# already running is cancelled, the parts it finished recorded and the rest swept by a later run, and the run waits for its job to
 		# end. Each side checks for the other after showing itself, so the two never run at once.
 		wait='t=0; while pgrep -x Runner.Worker >/dev/null; do [ $t -lt 120 ] || { echo "boxrun: the night sweep job did not end" >&2; exit 75; }; sleep 5; t=$((t + 5)); done; '
-		if [ -z "${BOXRUN_DRY:-}" ] && $(sshcmd lap) "$(host lap)" "flock -n $lock true && pgrep -x Runner.Worker >/dev/null" </dev/null; then
+		if [ -z "${BOXRUN_DRY:-}" ] && $(sshcmd "$r") "$(dev_host "$r")" "flock -n $lock true && pgrep -x Runner.Worker >/dev/null" </dev/null; then
 			echo "boxrun: cancelling the laptop's night sweep" >&2
 			for id in $(dev_github -r '.runs[] | select((.path | endswith("/sweep-night.yml")) and .status != "completed") | .id'); do
 				ghrun_cancel "$id" sweep-night main "boxrun takes the laptop" || true
 			done
 		fi ;;
-	lap2) cap="6 9" ;;
-	rs-test)
-		cap="6 14"
+	rs-test,*)
 		res=(~/.claude/bin/res run --now --cpu "$cpu" --mem 1 --name "rock-solid boxrun in rs-test: ${*:1:6}" --) ;;
-	rs-ci)
+	rs-ci,*)
 		# Its memory is booked in the Mac's ledger while it runs (rs-ci.sh), and its runners' jobs book their cpu there.
 		# Its runners' jobs come at any time and book no memory here, so theirs counts always (MemoryMax 7 GiB each).
-		cap="10 18" tenants="j=\$(pgrep -cx Runner.Worker); t=\$((t + 4 * j)) m=12"
+		tenants="j=\$(pgrep -cx Runner.Worker); t=\$((t + 4 * j)) m=12"
 		res=(~/.claude/bin/res run --now --cpu "$cpu" --mem 0 --name "rock-solid boxrun in rs-ci: ${*:1:6}" --) ;;
 	esac
 	# $wt is this process's own: a retry on the same runner after a killed attempt (preempted for a gate) finds
@@ -306,7 +310,7 @@ exit \$rc' sh $cmd"
 		shift
 		[ "$job" = true ] || { pid="echo \$\$ >$pidf; " own=own; }
 		# shellcheck disable=SC2046 # sshcmd prints a command and its options
-		"$@" $(sshcmd "$r" $own) -E "$sshlog" "$(host "$r")" "set -e; . ~/.profile; set +e
+		"$@" $(sshcmd "$r" $own) -E "$sshlog" "$(dev_host "$r")" "set -e; . ~/.profile; set +e
 ${pid}find ~/runs -maxdepth 1 -name 'boxrun-*.pid*' -mmin +1440 -delete 2>/dev/null
 t=0 m=0
 $tenants
@@ -398,7 +402,7 @@ hosted() {
 # says so; it records the peak per key for the next run's booking.
 peak() {
 	local out kb oom limit mb k v top='' hi=0
-	out=$($(sshcmd "$1") -o ConnectTimeout=10 "$(host "$1")" "f=$pidf; kb=\$(tail -1 \$f.peak 2>/dev/null); u=\$(cat \$f.cg 2>/dev/null); u=\${u##*/}; rm -f \$f.peak \$f.cg
+	out=$($(sshcmd "$1") -o ConnectTimeout=10 "$(dev_host "$1")" "f=$pidf; kb=\$(tail -1 \$f.peak 2>/dev/null); u=\$(cat \$f.cg 2>/dev/null); u=\${u##*/}; rm -f \$f.peak \$f.cg
 o=; case \$u in run-*.scope) for s in --user --system; do [ \"\$(systemctl \$s show -p Result --value \$u 2>/dev/null)\" = oom-kill ] && o=\"oom \$(systemctl \$s show -p MemoryMax --value \$u)\" && break; done ;; esac
 echo \"\${kb:-0}\" \$o" </dev/null 2>/dev/null) || return 0
 	read -r kb oom limit <<<"$out"
@@ -426,13 +430,13 @@ echo \"\${kb:-0}\" \$o" </dev/null 2>/dev/null) || return 0
 
 # The laptops come and go, and a push to one while it is away fails only after three tries: one question tells.
 laps=
-for r in lap lap2; do
-	[ -n "${BOXRUN_RUNNER:-}" ] || [ -z "$(host "$r")" ] || ! $(sshcmd "$r") "$(host "$r")" true </dev/null >/dev/null 2>&1 || laps="$laps $r"
+for r in $(dev_machines lent); do
+	[ -n "${BOXRUN_RUNNER:-}" ] || [ -z "$(dev_host "$r")" ] || ! $(sshcmd "$r") "$(dev_host "$r")" true </dev/null >/dev/null 2>&1 || laps="$laps $r"
 done
 
 down=" "
 for r in $(runners); do
-	case $r in box | lap | lap2) [ -n "$(host "$r")" ] || { echo "boxrun: not trying $r: no '$r' line in $dev_hosts (scripts/dev/README.md)" >&2; down="$down$r "; } ;; esac
+	case $(dev_machine "$r" reach) in lent | server) [ -n "$(dev_host "$r")" ] || { echo "boxrun: not trying $r: no '$r' line in $dev_hosts (scripts/dev/README.md)" >&2; down="$down$r "; } ;; esac
 done
 
 down0=$down

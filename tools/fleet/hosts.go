@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// host is one line of the fleet file: name, the cores and GB of memory the fleet may take there at
+// host is one line of what scripts/dev/env.sh fleet makes of the list of machines: name, the cores and GB of memory the fleet may take there at
 // most, cores always left to its owner, its policy and how to reach it ("local" or an ssh command).
 type host struct {
 	name    string
@@ -31,7 +31,7 @@ func parseHosts(r io.Reader) ([]host, error) {
 			continue
 		}
 		if len(f) < 6 {
-			return nil, fmt.Errorf("fleet file line %d: want name cores mem-gb reserve policy ssh..., got %q", n, line)
+			return nil, fmt.Errorf("fleet list line %d: want name cores mem-gb reserve policy ssh..., got %q", n, line)
 		}
 		h := host{name: f[0], policy: f[4]}
 		var err error
@@ -46,18 +46,18 @@ func parseHosts(r io.Reader) ([]host, error) {
 			_, err = window(h.policy, time.Time{})
 		}
 		if err != nil {
-			return nil, fmt.Errorf("fleet file line %d: %v", n, err)
+			return nil, fmt.Errorf("fleet list line %d: %v", n, err)
 		}
 		switch {
 		case len(f) == 6 && f[5] == "local":
 		case f[5] == "ssh" && len(f) > 6:
 			h.ssh = f[5:]
 		default:
-			return nil, fmt.Errorf("fleet file line %d: reach a host by \"local\" or an ssh command, not %q", n, strings.Join(f[5:], " "))
+			return nil, fmt.Errorf("fleet list line %d: reach a host by \"local\" or an ssh command, not %q", n, strings.Join(f[5:], " "))
 		}
 		for _, o := range hosts {
 			if o.name == h.name {
-				return nil, fmt.Errorf("fleet file line %d: host %s twice", n, h.name)
+				return nil, fmt.Errorf("fleet list line %d: host %s twice", n, h.name)
 			}
 		}
 		hosts = append(hosts, h)

@@ -1,5 +1,5 @@
 // Command fleet keeps the idle cores of every machine we have running the seed sweep's fleet lane
-// (docs/design/testing-fleet.md). One loop on the Mac reads the fleet file, asks each host every
+// (docs/design/testing-fleet.md). One loop on the Mac reads the list of machines, asks each host every
 // minute how many cores sit idle, and starts there a chunk of at most about 15 minutes sized to them:
 // a part of a sweep range (tools/sweep next -fleet) run by scripts/fleet-chunk.sh in a worktree of
 // the commit swept. A finished chunk is fetched and recorded from the Mac (scripts/sweep-record.sh),
@@ -14,7 +14,7 @@
 //	fleet record [-dir d] [-repo r] [-dry-run] <chunk-id>   records a finished chunk kept in d/out
 //	fleet mutate [-dir d] [-repo r] [-ref origin/main] [-sites re] <model or package dir> [cfg or test...]   queues a mutation run
 //
-// The directory (default ~/.cache/rock-solid/fleet) holds the fleet file "hosts", state.json, the
+// The directory (default ~/.cache/rock-solid/fleet) holds state.json, the
 // chunks' log chunks.tsv, worktrees in wt/, fetched chunks in out/ and mutation runs in mutate/.
 package main
 
@@ -85,7 +85,7 @@ func run(args []string) error {
 	fl := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	f := &fleet{}
 	fl.StringVar(&f.dir, "dir", filepath.Join(home, ".cache/rock-solid/fleet"), "the fleet's directory")
-	fl.StringVar(&f.repo, "repo", ".", "the checkout whose origin the fleet sweeps")
+	fl.StringVar(&f.repo, "repo", ".", "the checkout whose origin the fleet sweeps and whose scripts/dev/machines lists the hosts")
 	fl.StringVar(&f.ref, "ref", "origin/main", "the commit swept, fetched from origin when it is origin/main")
 	fl.BoolVar(&f.dryRun, "dry-run", false, "record no ledger row and open no issue: print them")
 	fl.Float64Var(&f.minutes, "minutes", 15, "the CPU minutes per core a chunk is sized to")
@@ -167,9 +167,11 @@ func run(args []string) error {
 }
 
 func (f *fleet) load() error {
-	b, err := os.ReadFile(filepath.Join(f.dir, "hosts"))
+	list := exec.Command(filepath.Join(f.repo, "scripts/dev/env.sh"), "fleet")
+	list.Stderr = os.Stderr
+	b, err := list.Output()
 	if err != nil {
-		return fmt.Errorf("%v: write the fleet file, a line per host (docs/design/testing-fleet.md)", err)
+		return fmt.Errorf("the list of machines: %v", err)
 	}
 	if f.hosts, err = parseHosts(bytes.NewReader(b)); err != nil {
 		return err

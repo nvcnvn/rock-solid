@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""ci-supply.py [--advice|--hosted N [queue]]: runner supply and job demand for rock-solid's CI, plus the box's heavy lock and the Mac's
+"""ci-supply.py [--advice|--advice-keys|--hosted N [queue]]: runner supply and job demand for rock-solid's CI, plus the box's heavy lock and the Mac's
 ledger, boxrun's queue times, then ADVICE lines for work that could be placed better. --advice prints only the ADVICE lines
-(for polling); --hosted N says whether N try jobs may go to hosted now, and prints only "yes|sweep|no free queued sweep tries cap gates":
+(for polling), --advice-keys the same as "key<TAB>text" for the watchdog (opscheck.py); --hosted N says whether N try jobs may go to hosted now, and prints only "yes|sweep|no free queued sweep tries cap gates":
 sweep is yes once the seed sweep is cancelled; then hosted slots free, hosted jobs queued, hosted jobs the sweep holds, try jobs
 queued or running on hosted, the cap on those, and gate runs with a hosted job queued, while which it says no. The cap is TRY_BUSY while a
 gate's jobs wait or are to come (its plan, or lane.py's lint before its push, is under way), else TRY_IDLE; with queue, N jobs within TRY_BUSY may go though no slot is
@@ -12,14 +12,14 @@ import calendar, json, os, re, subprocess, sys, time
 from collections import Counter
 
 import poll
+from machines import machines, runners
 
 ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh")],
                                                    capture_output=True, text=True, check=True).stdout.splitlines())
-KEY = ENV["ssh"].split()[1:]
-# boxrun.sh's shared connection (sshcmd): sshd drops new ones at random once ten are being opened.
-KEY += ["-o", "ControlMaster=auto", "-o", "ControlPersist=120", "-o", "ControlPath=~/.ssh/boxrun-%C"]
+MACHINES, CLASSES = machines(ENV), tuple(runners(ENV))
 R = ENV["repo"]
-ONLY = sys.argv[1:] == ["--advice"]
+KEYS = sys.argv[1:] == ["--advice-keys"]
+ONLY = KEYS or sys.argv[1:] == ["--advice"]
 HOSTED = int(sys.argv[2]) if sys.argv[1:2] == ["--hosted"] else 0
 # 15 and 30 of 40: a gate has about 21 hosted jobs, so one that comes to an idle account finds half of its runners free, and preempt.py makes it more.
 TRY_BUSY, TRY_IDLE = poll.HOSTED_JOBS * 3 // 8, poll.HOSTED_JOBS * 3 // 4
@@ -35,7 +35,7 @@ def sh(args, timeout=60):
 
 def cls(labels):
     s = set(labels)
-    for c in ("rs-mac", "sys2-gate", "sys2", "night"):
+    for c in CLASSES:
         if c in s:
             return c
     return "hosted" if any(l.startswith("ubuntu") for l in s) else "other"
@@ -135,7 +135,7 @@ if HOSTED:
     sys.exit(0)
 
 say("class      online busy | running queued")
-for c in ("hosted", "rs-mac", "sys2", "sys2-gate", "night"):
+for c in ("hosted", *CLASSES):
     on = poll.HOSTED_JOBS if c == "hosted" else online[c]
     say(f"{c:<10} {on:>6} {busy[c]:>4} | {running[c]:>7} {queued[c]:>6}")
 hour = [f"{n} at {h[-2:]}h ({same} more unchanged, not counted)" for h, (n, same) in list(SNAP["hours"].items())[-2:]]
@@ -145,6 +145,13 @@ for l in lines:
     say(l)
 
 advice = []
+
+
+def advise(key, text):
+    """advise adds a line; its key stays the same while the cause does, though the counts in the text change."""
+    advice.append((key, text))
+
+
 # Idle by the gate plan's own rules (the Mac's ledger, conform on sys2, the box's load), as tryrun.sh asks: an online
 # runner the plan would refuse is no reason to re-plan.
 free = sh(["env", f"MAC_RUNNERS={SNAP['mac_runners']}", f"GH_SNAPSHOT={ENV['state']}/runs/github.json",
@@ -153,37 +160,43 @@ free = sh(["env", f"MAC_RUNNERS={SNAP['mac_runners']}", f"GH_SNAPSHOT={ENV['stat
 idle = " ".join(f"{c}:{n}" for c, n in zip(free[::2], free[1::2]) if n != "0")
 for rid, (n, br) in gate_q.items():
     if idle and n >= 5:
-        advice.append(f"ADVICE: gate run {rid} ({br}) has {n} model jobs queued for hosted while self-hosted idle: {idle}. "
+        advise(f"replan {rid}", f"gate run {rid} ({br}) has {n} model jobs queued for hosted while self-hosted idle: {idle}. "
                       f"Re-plan: scripts/dev/cancel.sh {rid} 're-plan', then gh run rerun {rid} (passes stay cached; test and seeds rerun). Ask the user first.")
 if len(gate_q) >= 2:
-    advice.append(f"ADVICE: {len(gate_q)} gate runs have model jobs queued at once ({', '.join(b for _, b in gate_q.values())}). "
+    advise("models queued twice", f"{len(gate_q)} gate runs have model jobs queued at once ({', '.join(b for _, b in gate_q.values())}). "
                   "A stacked one re-checks its base's uncached configs: rerun it after the base's models finish.")
-for c in ("rs-mac", "sys2", "sys2-gate", "night"):
+for c in CLASSES:
     if queued[c] and not online[c]:
-        advice.append(f"ADVICE: {queued[c]} jobs queued on {c} with no online runner; they wait until GitHub drops them at 24 h.")
+        advise(f"{c} offline", f"{queued[c]} jobs queued on {c} with no online runner; they wait until GitHub drops them at 24 h.")
 for rid, br in mac_stuck.items():
     if not online["rs-mac"]:
-        advice.append(f"ADVICE: gate run {rid} ({br}) has a job queued 10+ min for rs-mac, which is offline: scripts/dev/cancel.sh {rid} 'rs-mac offline', then "
+        advise(f"rs-mac {rid}", f"gate run {rid} ({br}) has a job queued 10+ min for rs-mac, which is offline: scripts/dev/cancel.sh {rid} 'rs-mac offline', then "
                       f"gh run rerun {rid} once it shows cancelled. A full rerun plans again in its changes job, on hosted once the "
                       "Mac's heartbeat is 10 min stale; gh run rerun --failed would keep the Mac matrix.")
 for rid, br, why in stale:
-    advice.append(f"ADVICE: gate run {rid} ({br}) is superseded: {why}. It holds runners for nothing: scripts/dev/cancel.sh {rid} 'superseded'.")
+    advise(f"superseded {rid}", f"gate run {rid} ({br}) is superseded: {why}. It holds runners for nothing: scripts/dev/cancel.sh {rid} 'superseded'.")
 if gate_q:
-    advice += [f"ADVICE: {h} while a gate queues hosted jobs (dev work first)." for h in hogs]
+    for h in hogs:
+        advise(f"hosted {h.split()[0]}", f"{h} while a gate queues hosted jobs (dev work first).")
 
-box = "" if not ENV["box"] else sh(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", *KEY, ENV["box"], r'''
+def ask(m, command):
+    """ask returns what the machine answers, "" for none; a VM is asked too, as boxrun.sh asks it."""
+    return sh(m.ssh[:1] + ["-o", "ConnectTimeout=5"] + m.ssh[1:] + [command], timeout=20) if m.ssh else ""
+
+
+box = "" if "box" not in MACHINES else ask(MACHINES["box"], r'''
 held=free; flock -n ~/.cache/rock-solid/heavy.lock true || held=held
 echo "lock $held, load $(cut -d' ' -f1-3 /proc/loadavg)"
-~/runs/res ls | sed -nE 's/^  (running|backfill) .* ([0-9]+)m  pid [0-9]+  (.*)/  \2 min \3/p' | cut -c1-120'''], timeout=20).strip()
+~/runs/res ls | sed -nE 's/^  (running|backfill) .* ([0-9]+)m  pid [0-9]+  (.*)/  \2 min \3/p' | cut -c1-120''').strip()
 say("")
 say("box: " + (box or "unreachable"))
 if box.startswith("lock held"):
     for l in box.splitlines()[1:]:
         if int(l.split()[0]) >= 90:
-            advice.append(f"ADVICE: box lock held; a run there for 90+ min: {l.strip()} — check it is dev work, not a deep/heavy run blocking agents.")
+            advise("box lock", f"box lock held; a run there for 90+ min: {l.strip()} — check it is dev work, not a deep/heavy run blocking agents.")
             break
 stuck = []
-mac = sh([__import__("os").path.expanduser("~/.claude/bin/res"), "ls"]).splitlines()
+mac = sh([os.path.expanduser("~/.claude/bin/res"), "ls"]).splitlines()
 if mac:
     # boxrun.sh asks every machine in turn and leaves an entry at each, so only a request made on the Mac itself is stuck there.
     waits = [re.match(r"\s*waiting\s+(\d+) cpu\s+(\d+) GB\s+(\d+)m\s+pid \d+\s+(.*)", l) for l in mac]
@@ -192,28 +205,23 @@ if mac:
     say(f"mac: {mac[0]}; waiting {len(waits)}, of them {sum('boxrun' in w[3] for w in waits)} boxruns that try other machines too")
 
 # boxrun.sh's runners, each with its own ledger (~/runs/res) of the runs it admitted.
-HOME = os.path.expanduser("~")
 room = []
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "boxrun.sh")) as f:
-    CAPS = {n: (int(c), int(g)) for n, c, g in re.findall(r"([\w-]+)\) echo (\d+) (\d+) ;;", f.read())}
-for name, ssh in (("box", KEY + [ENV["box"]]),
-                  ("lap", KEY + [ENV["lap"]]),
-                  ("lap2", ["-4"] + KEY + [ENV["lap2"]]),
-                  ("rs-test", ["-F", f"{HOME}/.lima/rs-test/ssh.config", "lima-rs-test"])):
+for name, m in MACHINES.items():
+    # rs-ci's are entries of the Mac's ledger above, and it starts only for work.
+    if m.reach == "self" or name == "rs-ci":
+        continue
     if ONLY and not stuck:
         break
-    if not ssh[-1]:
+    if not m.ssh:
         say(f"runner {name}: no line in dev-hosts (scripts/dev/README.md)")
         continue
-    out = sh(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"] + ssh +
-             ["[ -x ~/runs/res ] && ~/runs/res ls | awk 'NR > 1 { n++; c += $2; m += $4 } END { print n + 0, c + 0, m + 0 }'"],
-             timeout=20).split()
-    cpu, gb = [c - int(b) for c, b in zip(CAPS.get(name, ()), out[1:])] or (0, 0)
+    out = ask(m, "[ -x ~/runs/res ] && ~/runs/res ls | awk 'NR > 1 { n++; c += $2; m += $4 } END { print n + 0, c + 0, m + 0 }'").split()
+    cpu, gb = (m.cpu - int(out[1]), m.gb - int(out[2])) if len(out) == 3 else (0, 0)
     say(f"runner {name}: " + (f"boxrun runs {out[0]}, {out[1]} cpu {out[2]} GB booked, {cpu} cpu {gb} GB free" if len(out) == 3 else "unreachable or no ledger"))
     if any(w[0] <= cpu and w[1] <= gb for w in stuck):
         room.append(f"{name} ({cpu} cpu {gb} GB)")
 if room:
-    advice.append(f"ADVICE: {len(stuck)} requests wait 5+ min for the Mac ({'; '.join(w[3][:50] for w in stuck[:4])}) while there is room on {', '.join(room)}: "
+    advise("the Mac is full", f"{len(stuck)} requests wait 5+ min for the Mac ({'; '.join(w[3][:50] for w in stuck[:4])}) while there is room on {', '.join(room)}: "
                   "a package, seed or TLC run among them goes through scripts/dev/boxrun.sh; lint and pregate stay.")
 
 # Queue time: from boxrun.sh's call to its run's start on a runner or a hosted job.
@@ -240,7 +248,7 @@ with open(log, "a") as f:
 say(subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "loops.sh")], capture_output=True, text=True).stdout.strip())
 if not ONLY:
     print()
-for a in advice:
-    print(a)
+for key, a in advice:
+    print(f"{key}\t{a}" if KEYS else f"ADVICE: {a}")
 if not ONLY and not advice:
     print("no advice: nothing to place better")

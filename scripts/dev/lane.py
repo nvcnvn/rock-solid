@@ -38,11 +38,13 @@ branch> <path> ...` for an overlap that was looked at. The table is lanes.json t
 import contextlib, fcntl, glob, json, os, re, shlex, signal, subprocess, sys, time
 
 import poll
+from machines import machines
 
 DEV = os.path.dirname(os.path.abspath(__file__))
 ENV = dict(l.split("=", 1) for l in subprocess.run([f"{DEV}/env.sh"], capture_output=True, text=True, check=True).stdout.splitlines())
 MAIN, STATE, REPO = ENV["main"], ENV["state"], ENV["repo"]
 HOME = os.path.expanduser("~")
+MACHINES = machines(ENV)
 TABLE, LOG, FINDINGS = f"{STATE}/lanes.json", f"{STATE}/runs/lanes.log", f"{STATE}/findings.tsv"
 STAGES = ("building", "review", "fixing", "gate", "landed", "stopped")
 WORKED, ENDED = STAGES[:3], STAGES[4:]
@@ -855,7 +857,7 @@ def hung(lanes, procs):
             above.append(procs[parent][2])
             parent = procs[parent][0]
         if m[1] == "ssh":
-            hosts = [h for h in (ENV["box"], ENV["lap"], "lima-rs-") if h]
+            hosts = [m.ssh[-1] for m in MACHINES.values() if m.ssh]
             if any("boxrun.sh" in c or "/fleet/fleet " in c for c in above) or above and SHORT.match(above[0]):  # git's own ssh is told as git
                 continue
         else:
@@ -886,8 +888,8 @@ def ledger(lanes, procs):
             return free, f.read()
 
     def box():
-        return run(*SSH, ENV["box"], "~/runs/res ls | head -1; cat ~/.cache/claude-res/ledger.json")[1].partition("\n")[::2]
-    for where, look in [("the Mac's ledger", mac)] + ([("the box's ledger", box)] if ENV["box"] else []):
+        return run(*MACHINES["box"].ssh, "~/runs/res ls | head -1; cat ~/.cache/claude-res/ledger.json")[1].partition("\n")[::2]
+    for where, look in [("the Mac's ledger", mac)] + ([("the box's ledger", box)] if "box" in MACHINES and MACHINES["box"].ssh else []):
         head = stuck_head(where, *look())
         if head:
             run("sleep", "45")  # a waiter asks again within 40 s of room
@@ -920,7 +922,7 @@ def waiting_boxruns():
 
 def away(lanes, procs):
     """A runner that waiting work names is gone: one a boxrun was refused by and now cannot reach, the VM rs-test stopped, or a class of
-    GitHub's self-hosted runners with a job queued 10 minutes and none online (but night's laptop, away by day)."""
+    GitHub's self-hosted runners with a job queued 10 minutes and none online (but a lent machine's, away at times)."""
     waits = {}
     for lines in waiting_boxruns():
         had = set()
@@ -934,7 +936,7 @@ def away(lanes, procs):
     with contextlib.suppress(poll.Old):  # requests tells that
         snap = poll.read(ENV)
         since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 600))
-        for c in ("rs-mac", "sys2", "sys2-gate"):
+        for c in (c for m in MACHINES.values() if m.reach != "lent" for c in m.runners):
             n = sum(j["status"] == "queued" and c in j["labels"] and j["created_at"] < since for js in snap["jobs"].values() for j in js)
             if n and not any(r["status"] == "online" and c in [l["name"] for l in r["labels"]] for r in snap["runners"]):
                 yield c, f"{n} GitHub jobs wait over 10 min for it and no such runner is online"

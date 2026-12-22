@@ -4,7 +4,7 @@ The seed sweep's rate of new bugs per thousand seed-hours ([Testing strategy](te
 
 ## A sweep chunk, end to end
 
-1. Every minute the loop on the Mac (`tools/fleet`) asks each host in the fleet file, over ssh, how many of its cores and how much memory are idle.
+1. Every minute the loop on the Mac (`tools/fleet`) asks each host in the list of machines, over ssh, how many of its cores and how much memory are idle.
 2. For a host with idle cores, the fleet lane of `tools/sweep` picks the first block of seed units that no ledger row and no running chunk holds, as many units as those cores run in a chunk's minutes.
 3. The Mac pushes the head of main into the host's `~/rock-solid`, makes a worktree of that commit there, and starts `scripts/fleet-chunk.sh`, which runs `scripts/seeds.sh` over the chunk's units on its cores.
 4. Every 30 seconds the loop probes every host again; a host whose owner came back has its chunk ended (see [Promises](#promises)).
@@ -33,7 +33,7 @@ The seed sweep's rate of new bugs per thousand seed-hours ([Testing strategy](te
 
 ## How it works
 
-**A coordinator pulls; hosts get only code.** One loop on the Mac reads the fleet file, probes the hosts and starts chunks. A borrowed machine joins with an ssh key, Go and git on its `PATH` (from `~/.profile`), and a line in the fleet file; the fleet makes its clone. Rejected: a GitHub self-hosted runner per machine, as the night lane has. A runner takes one job whatever its idle cores, needs a token that can write to the repository on a machine we only borrow, and has no notion of its owner coming back. The night lane's runner moves onto the fleet once the fleet sweeps its lane.
+**A coordinator pulls; hosts get only code.** One loop on the Mac reads the list of machines, probes the hosts and starts chunks. A borrowed machine joins with an ssh key, Go and git on its `PATH` (from `~/.profile`), and a line in the list; the fleet makes its clone. Rejected: a GitHub self-hosted runner per machine, as the night lane has. A runner takes one job whatever its idle cores, needs a token that can write to the repository on a machine we only borrow, and has no notion of its owner coming back. The night lane's runner moves onto the fleet once the fleet sweeps its lane.
 
 **Idle.** On Linux a host's idle cores are its threads less its 1-minute load, rounded up, at most the cores its line gives the fleet, less the cores it reserves for its owner; its memory is `MemAvailable`, at most its line's. On the Mac they are what the resource ledger (`res`) leaves free after every waiting request, and a chunk there reserves its cores through `res run`, so agents and the fleet share one ledger and the fleet never queues ahead of an agent. A host whose line names a window (`22:00-07:00`, the Mac's local time, spanning midnight if it ends before it starts) counts no idle core outside it; an `idle-only` host counts none while anything else runs there (a load of 1 or more, or another reservation in `res`). On a host with `~/runs/capped` (the box, the laptop) a chunk runs under its cap, as boxrun runs do; the laptop's cap refuses while its night runner is active. Rejected: sampling `/proc/stat` for busy time, which needs two reads a probe apart for what the load average already gives.
 
@@ -57,7 +57,7 @@ The merge gate moves off GitHub onto the fleet: GitHub's hosted runners keep the
 - **A unit of work is a command at an exact commit** in a clean worktree on its host, pushed there as a chunk's commit is now, with the cores and memory it needs; one host may run several units when they fit. A gate part is sized by the job it replaces, not by idle cores, and waits for a host that fits.
 - **Its result is a record the Mac posts**: a sweep chunk's is a ledger row and issues; a gate part's is a GitHub commit status on its commit, so `scripts/land.sh` lands on the statuses the fleet posted as it does on workflow runs now.
 - **A gate result is evidence bound to its commit.** Before and after the run the host checks that `HEAD` and `HEAD^{tree}` are the commit and tree expected and that `git status --porcelain` is empty; the log starts with the commit, tree, host and its Go, TLC and kernel versions, and is kept on the Mac under the commit with its hash. The Mac alone posts the status on that sha, carrying the hash and a link to the log; hosts never hold a GitHub token.
-- **Only trusted hosts run gate parts**: the fleet file gains a column, `trusted` yes or no, rather than a list in the code. Ours are trusted (the Mac, the SYS-2 box, the Mac's Lima VMs, and the laptop within its policy and under its cap); machines borrowed later are not, and only sweep.
+- **Only trusted hosts run gate parts**: the list of machines gains a column, `trusted` yes or no, rather than a list in the code. Ours are trusted (the Mac, the SYS-2 box, the Mac's Lima VMs, and the laptop within its policy and under its cap); machines borrowed later are not, and only sweep.
 - Not yet decided: whether a gate part retried on another host after its host failed counts as one run, and how a gate part reaches a host with the root it needs (`posix`, the soak).
 
 ## Operating it
@@ -66,15 +66,9 @@ The merge gate moves off GitHub onto the fleet: GitHub's hosted runners keep the
 
 The loop is the binary built when it started, whose commit `status` prints, and runs the scripts of the commit each chunk runs at: `scripts/fleet-chunk.sh` keeps its arguments, so a loop older or newer than the commit launches it alike.
 
-Everything the fleet keeps is in `~/.cache/rock-solid/fleet` (`FLEET_DIR`): the fleet file `hosts`, `state.json`, a line per chunk in `chunks.tsv`, the Mac's worktrees, the chunks fetched back, `triage/`, and a directory per mutation run in `mutate/`, holding its slices' tables, `report.md` once every unit has run, `fault-<host>` naming a slice that failed there (its output kept in `out/`) and `failed` once two hosts' have. A failed chunk's directory stays with its seeds log and dump.
+Everything the fleet keeps is in `~/.cache/rock-solid/fleet` (`FLEET_DIR`): `state.json`, a line per chunk in `chunks.tsv`, the Mac's worktrees, the chunks fetched back, `triage/`, and a directory per mutation run in `mutate/`, holding its slices' tables, `report.md` once every unit has run, `fault-<host>` naming a slice that failed there (its output kept in `out/`) and `failed` once two hosts' have. A failed chunk's directory stays with its seeds log and dump.
 
-The fleet file, a line per host: name, the most cores and GB of memory the fleet takes there, the cores always left to its owner, its policy (`always`, `idle-only` or a window), and how to reach it (`local` for the Mac, or an ssh command whose last word is the destination, since the push to the host splits it there; put a port in the `-p` option before it):
-
-```
-mac   12 52 0 always      local
-sys2   8 20 1 always      ssh -i ~/.ssh/<key> -o IdentitiesOnly=yes claude@<box>
-lap    8  8 0 22:00-07:00 ssh -i ~/.ssh/<key> -o IdentitiesOnly=yes <user>@<laptop>
-```
+The hosts are the lines of `scripts/dev/machines`, the list every daily tool reads, whose `fleet` column is not `-`; it gives the cores always left to the host's owner and its policy (`always`, `idle-only` or a window), and the cores and GB the fleet takes at most are the machine's own. A host's address is in the private `dev-hosts` file. The loop reads the list as it starts: after a change of it, `scripts/dev/loops.sh off fleet`, then `on fleet`.
 
 Open: hosts run seeds at different speeds per core, and a chunk is sized at the hosted runners' speed, so a slower host overruns its minutes; a measured speed per host would size it.
 
@@ -82,7 +76,7 @@ Open: hosts run seeds at different speeds per core, and a chunk is sized at the 
 
 | What | Where |
 | --- | --- |
-| The loop: probes, yields, chunks, slices, triage | `tools/fleet` (`main.go`, `hosts.go` the fleet file and idle cores, `mutate.go` the slices) |
+| The loop: probes, yields, chunks, slices, triage | `tools/fleet` (`main.go`, `hosts.go` the hosts and idle cores, `mutate.go` the slices) |
 | Picking a fleet chunk's units, recording it | `tools/sweep` (`fleetBase`, `fleetUnits`), `scripts/sweep-record.sh` |
 | Start, stop, status, queue a mutation run | `scripts/fleet.sh` |
 | One chunk on a host | `scripts/fleet-chunk.sh`; slices `scripts/mutate-part.sh`, `scripts/gomut-part.sh` |

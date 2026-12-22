@@ -234,7 +234,7 @@ func (f *fleet) startMut(ctx context.Context, h host, st *hostState, cores int, 
 		return false, nil
 	}
 	// The loop cuts a slice after its minutes; one listed longer, on a host that stopped answering or
-	// left the fleet file, runs nowhere the fleet sees, and is only held by that host.
+	// left the list of machines, runs nowhere the fleet sees, and is only held by that host.
 	lost := time.Duration(f.minutes*float64(time.Minute)) + 3*time.Minute
 	runs, over := f.mutRuns()
 	for i, r := range runs {

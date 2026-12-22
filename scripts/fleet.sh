@@ -1,6 +1,6 @@
 #!/bin/bash
 # Starts, stops or shows the fleet (tools/fleet), which keeps the idle cores of every host in its
-# fleet file sweeping seeds (docs/design/testing-fleet.md).
+# list of machines (scripts/dev/machines, read as the loop starts) sweeping seeds (docs/design/testing-fleet.md).
 #   fleet.sh start [run flags]   builds tools/fleet from this checkout and runs its loop in the background
 #   fleet.sh stop                ends the loop, which first ends every chunk it runs and records none
 #   fleet.sh status              the loop binary's commit; per host: cores, idle now, what runs since when,
@@ -10,7 +10,7 @@
 #                                run of a spec (tools/specmut) or a Go package (tools/gomut), which Linux
 #                                hosts run in slices between sweep chunks; its report lands in the fleet
 #                                directory
-# FLEET_DIR (default ~/.cache/rock-solid/fleet) holds the fleet file, hosts; FLEET_SSH_KEY (default
+# FLEET_DIR (default ~/.cache/rock-solid/fleet) holds its state; FLEET_SSH_KEY (default
 # the key scripts/dev/README.md's private file names) reaches GitHub.
 set -euo pipefail
 cd "$(dirname "$0")/.."
