@@ -1,6 +1,6 @@
 ## Go
 - Run `scripts/lint.sh` before every commit: gofmt, go vet, the sans-IO analyzer, staticcheck,
-  govulncheck, the dependency license check, the model gate, private values (`scripts/private-check.sh`), file sizes, the path-triggered checks' paths (`scripts/dep-paths.sh`), the workflows' steps (`scripts/workflow-steps.sh`), and the tests of
+  govulncheck, the dependency license check, the model gate, private values (`scripts/private-check.sh`), TLA+ lists out of line (`scripts/tla-lists.py`), file sizes, the path-triggered checks' paths (`scripts/dep-paths.sh`), the workflows' steps (`scripts/workflow-steps.sh`), and the tests of
   model-gate, sizes, dep-paths, the workflows' scripts, land, private-check, the daily tools, the plants analyzer, gate-branch's plan, conform's plant verdicts, the SQLite helper, the seeded runs' liveness registry and the operator
   pages (`cmd/rock-solid`'s docs tests) when the change touches what they read, in the gate too; `scripts/lint.sh --full` runs them all, nightly on main (`lint-full.yml`). Fix the code rather than
   suppressing a finding; when a `//lint:ignore` is right, give its reason.
