@@ -78,7 +78,6 @@ var owed = map[string]bool{
 	"TestNoChunkOfADeletedVolumeOutlivesItsSweep":                           true,
 	"TestNoFencedSessionsWriteIsApplied":                                    true,
 	"TestNoGrantIsRaisedWhileARefillCopies":                                 true,
-	"TestNoGrantedFlushIsRefusedForSpace":                                   true,
 	"TestNoLeaseOutlastsItsGrant":                                           true,
 	"TestNoPGServesReadsFromTwoPrimaries":                                   true,
 	"TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts":           true,

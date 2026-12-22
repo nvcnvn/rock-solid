@@ -117,6 +117,13 @@ const (
 // delayed heartbeats and fills, primaries reporting each table's PGs recovered at its next step, daemons cut off from the leader that stream under their grants
 // until fenced, and space freed, checking the invariants after every 10 ms step.
 func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants, dp grantClientPlants, only ...string) error {
+	return grantsRunCalls(t, seed, tight, pools, pl, dp, &sim.Calls{}, only...)
+}
+
+// grantsRunCalls is grantsRun with calls as its registry of each daemon's heartbeat, by the daemon's
+// number: one sends another every second, so with no fault in the run's last 20 s one open for the
+// last 10 has hung.
+func grantsRunCalls(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants, dp grantClientPlants, calls *sim.Calls, only ...string) error {
 	const step = core.Tick(10_000)
 	const faultsEnd, end = 40 * sec, 60 * sec
 	rng := rand.New(rand.NewPCG(seed, 9))
@@ -246,6 +253,7 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 		if faults && deaths < 4 && rng.IntN(deathOdds) == 0 {
 			g := gs[rng.IntN(len(gs))]
 			g.dead, g.idle = true, rng.IntN(2) == 0
+			calls.Forget(uint64(slices.Index(gs, g)))
 			deaths++
 		}
 
@@ -260,6 +268,7 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 				r.event(uint32(m.node), chunkstore.AppendReport(nil, &chunkstore.Report{ID: 1, Disks: []chunkstore.DiskState{{Log: logOf(uint32(m.node)), Fill: m.fill}}}))
 			case grantReply:
 				g := gs[m.daemon]
+				calls.Answer(uint64(m.daemon))
 				if g.dead || g.fenced || !g.gc.Answer(&m.ans) {
 					continue
 				}
@@ -313,6 +322,9 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 			g.req++
 			b := SessionBeat{Session: g.id, Request: g.req, Sent: now, Answered: g.answered, Arrived: g.arrived}
 			g.gc.Beat(&b)
+			if !g.dead {
+				calls.Open(uint64(i), "heartbeat", now)
+			}
 			if !g.dead && rng.IntN(20) != 0 {
 				msgs = append(msgs, grantMsg{at: now + ticks(3), daemon: i, node: g.to, kind: grantBeat, beat: b})
 			}
@@ -351,6 +363,9 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 		if err := inv.Check(); err != nil {
 			return fmt.Errorf("seed %d: %w", seed, err)
 		}
+	}
+	if err := calls.Unanswered(end - 10*sec); err != nil {
+		return fmt.Errorf("seed %d: %w", seed, err)
 	}
 	return nil
 }
@@ -472,5 +487,11 @@ func TestPlantedDaemonGrantBugsOverrun(t *testing.T) {
 		}) {
 			t.Errorf("%s broke nothing in the scan from seed %d of the tight run with two pools", c.name, c.seed)
 		}
+	}
+}
+
+func TestADroppedAnswerFailsTheGrantsRun(t *testing.T) {
+	if err := grantsRunCalls(t, 0, false, 1, grantPlants{}, grantClientPlants{}, &sim.Calls{Drop: 1}); err == nil || !strings.Contains(err.Error(), "unanswered") {
+		t.Fatalf("a run with an answer dropped: %v", err)
 	}
 }
