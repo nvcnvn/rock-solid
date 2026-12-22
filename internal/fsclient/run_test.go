@@ -479,6 +479,8 @@ func (r *fsRun) live() error {
 		return nil
 	}
 	now := r.s.Time()
+	var calls sim.Calls
+	requests := uint64(0)
 	for _, d := range r.ds {
 		if !d.n.Up() {
 			continue
@@ -493,8 +495,8 @@ func (r *fsRun) live() error {
 			if k == sim.FileLock {
 				from = max(from, r.lockMoved(op.Input[0]>>8))
 			}
-			if ok && now-from > liveWait {
-				return fmt.Errorf("client %d's system call %+v has waited %d µs", pr.client, op, now-from)
+			if ok {
+				calls.Open(uint64(pr.client), fmt.Sprintf("system call %+v of client", op), from)
 			}
 		}
 		at := realtime + int64(d.n.Context().Now)*1000
@@ -504,12 +506,13 @@ func (r *fsRun) live() error {
 			if c == fuseproto.OpSetlkw {
 				from = max(from, r.lockMoved(o.req.NodeID))
 			}
-			if waited := min(at-o.now, int64(now-from)*1000); o.req.Opcode < opDrain && ok && waited > int64(liveWait)*1000 {
-				return fmt.Errorf("node %d's request %+v at step %d has waited %d µs, with %d Txns in flight", d.n.ID(), o.req, o.step, waited/1000, len(d.g.txns))
+			if o.req.Opcode < opDrain && ok {
+				requests++
+				calls.Open(requests<<32, fmt.Sprintf("node %d's request %+v at step %d, with %d Txns in flight,", d.n.ID(), o.req, o.step, len(d.g.txns)), max(from, now-core.Tick((at-o.now)/1000)))
 			}
 		}
 	}
-	return nil
+	return calls.Unanswered(now - liveWait - 1)
 }
 
 // waitFrom is when a call or request on ino that began at from has waited since, as live counts
