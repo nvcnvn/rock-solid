@@ -85,6 +85,8 @@ type grantDaemon struct {
 	pool                 core.PoolID
 	dead, fenced, idle   bool
 	writeRate, flushRate uint64
+	// served is the last time it held a grant or sent a heartbeat asking for none.
+	served core.Tick
 }
 
 // landable is the most g can still land under its grant: what it holds buffered, or what its
@@ -117,8 +119,19 @@ const (
 // delayed heartbeats and fills, primaries reporting each table's PGs recovered at its next step, daemons cut off from the leader that stream under their grants
 // until fenced, and space freed, checking the invariants after every 10 ms step.
 func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants, dp grantClientPlants, only ...string) error {
+	return grantsRunCalls(t, seed, tight, pools, pl, dp, &sim.Calls{}, only...)
+}
+
+// grantsRunCalls is grantsRun with calls as its registry of each daemon's heartbeat, by the daemon's
+// number: one sends another every second, so with no fault in the run's last 20 s one open for the
+// last 10 has hung.
+func grantsRunCalls(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants, dp grantClientPlants, calls *sim.Calls, only ...string) error {
 	const step = core.Tick(10_000)
 	const faultsEnd, end = 40 * sec, 60 * sec
+	// A daemon that asks and holds no grant at the end is given until last, writing calmly so that the
+	// asks fit the disks, to hold one: a dead daemon's grant keeps its room until its session is
+	// evicted and the fills cover its flushes.
+	const last, calmly = faultsEnd + DeadWait + 20*sec, 64
 	rng := rand.New(rand.NewPCG(seed, 9))
 	ticks := func(n int) core.Tick { return core.Tick(rng.IntN(n+1)) * step }
 
@@ -224,7 +237,10 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 
 	var msgs, due []grantMsg
 	nextFail := 5*sec + ticks(500)
-	for now = step; now < end; now += step {
+	waiting := func() int {
+		return slices.IndexFunc(gs, func(g *grantDaemon) bool { return !g.dead && !g.fenced && g.served+10*sec < now })
+	}
+	for now = step; now < end || now < last && waiting() >= 0; now += step {
 		faults := now < faultsEnd
 		r.now, r.raw = now, now
 		if old != nil && now >= oldTo {
@@ -246,6 +262,7 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 		if faults && deaths < 4 && rng.IntN(deathOdds) == 0 {
 			g := gs[rng.IntN(len(gs))]
 			g.dead, g.idle = true, rng.IntN(2) == 0
+			calls.Forget(uint64(slices.Index(gs, g)))
 			deaths++
 		}
 
@@ -260,6 +277,7 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 				r.event(uint32(m.node), chunkstore.AppendReport(nil, &chunkstore.Report{ID: 1, Disks: []chunkstore.DiskState{{Log: logOf(uint32(m.node)), Fill: m.fill}}}))
 			case grantReply:
 				g := gs[m.daemon]
+				calls.Answer(uint64(m.daemon))
 				if g.dead || g.fenced || !g.gc.Answer(&m.ans) {
 					continue
 				}
@@ -287,7 +305,14 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 			if g.fenced {
 				continue
 			}
-			if w := rng.Uint64N(g.writeRate + 1); !g.idle && (int(now/sec)+i)%4 != 0 && !g.gc.Buffer(g.pool, w, now) {
+			if grant, _, _ := g.gc.Granted(g.pool); grant > 0 {
+				g.served = now
+			}
+			rate := g.writeRate
+			if now >= end {
+				rate /= calmly
+			}
+			if w := rng.Uint64N(rate + 1); !g.idle && (int(now/sec)+i)%4 != 0 && !g.gc.Buffer(g.pool, w, now) {
 				pick(g.pool).land(w, false)
 			}
 			if _, buffered, _ := g.gc.Granted(g.pool); buffered > 0 {
@@ -313,6 +338,12 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 			g.req++
 			b := SessionBeat{Session: g.id, Request: g.req, Sent: now, Answered: g.answered, Arrived: g.arrived}
 			g.gc.Beat(&b)
+			if len(b.Pools) == 0 || b.Pools[0].Ask == 0 {
+				g.served = now
+			}
+			if !g.dead {
+				calls.Open(uint64(i), "heartbeat", now)
+			}
 			if !g.dead && rng.IntN(20) != 0 {
 				msgs = append(msgs, grantMsg{at: now + ticks(3), daemon: i, node: g.to, kind: grantBeat, beat: b})
 			}
@@ -326,6 +357,9 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 				d := &ds[i]
 				if now%(10*sec) == 0 {
 					d.target = d.blocks * (60 + rng.Uint64N(41)) / 100
+					if !faults {
+						d.target = d.blocks * 60 / 100
+					}
 				}
 				if d.live > d.target && rng.IntN(2) == 0 {
 					d.live -= rng.Uint64N(d.live - d.target + 1)
@@ -351,6 +385,12 @@ func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants,
 		if err := inv.Check(); err != nil {
 			return fmt.Errorf("seed %d: %w", seed, err)
 		}
+	}
+	if err := calls.Unanswered(now - 10*sec); err != nil {
+		return fmt.Errorf("seed %d: %w", seed, err)
+	}
+	if i := waiting(); i >= 0 {
+		return fmt.Errorf("seed %d: daemon %d asks and holds no grant from %v to %v", seed, i, gs[i].served, now)
 	}
 	return nil
 }
@@ -472,5 +512,11 @@ func TestPlantedDaemonGrantBugsOverrun(t *testing.T) {
 		}) {
 			t.Errorf("%s broke nothing in the scan from seed %d of the tight run with two pools", c.name, c.seed)
 		}
+	}
+}
+
+func TestADroppedAnswerFailsTheGrantsRun(t *testing.T) {
+	if err := grantsRunCalls(t, 0, false, 1, grantPlants{}, grantClientPlants{}, &sim.Calls{Drop: 1}); err == nil || !strings.Contains(err.Error(), "unanswered") {
+		t.Fatalf("a run with an answer dropped: %v", err)
 	}
 }
