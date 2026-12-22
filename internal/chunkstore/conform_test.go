@@ -422,7 +422,7 @@ var conformPlants = []struct {
 	{"mapOnReplay", func(r *primaryRun) { r.c.storePlants.mapOnReplay = true }},
 	{"mapOnDemote", func(r *primaryRun) { r.c.replicaPlants.mapOnDemote = true }},
 	{"listImageHolder", func(r *primaryRun) { r.c.replicaPlants.listImageHolder = true }},
-	{"frozenImage", func(r *primaryRun) { r.c.replicaPlants.frozenImage = true }},
+	{"listPastRestart", func(r *primaryRun) { r.c.replicaPlants.listPastRestart = true }},
 	{"ignoreImageFlag", func(r *primaryRun) { r.c.storePlants.ignoreImageFlag = true }},
 	{"replayForgetsDrops", func(r *primaryRun) { r.c.storePlants.replayForgetsDrops = true }},
 }

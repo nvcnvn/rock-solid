@@ -275,7 +275,8 @@ Line(l) ==
        /\ \/ UNCHANGED vars
           \/ \E m \in {x \in rm : x.to = ddisk[l.n] /\ x.c = l.c /\ x.v = l.v} : Deliver(m)
     \/ /\ l.k = "unready"
-       /\ \E m \in {x \in rm : x.to = ddisk[l.n] /\ x.c = l.c /\ x.v = l.v} : MemberFail(m)
+       /\ \E m \in {x \in rm : x.to = ddisk[l.n] /\ x.c = l.c /\ x.v = l.v} :
+            IF Heard(m.to, m.p, m.iv) THEN MemberFail(m) ELSE UnheardRefuses(m)
     \/ /\ l.k = "pastrefused"
        /\ \E m \in {x \in rm : dhost[x.to] = l.n /\ x.c = l.c /\ x.v = l.v} : PastRefuses(m)
     \/ /\ l.k = "gone"

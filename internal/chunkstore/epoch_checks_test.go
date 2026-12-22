@@ -195,11 +195,6 @@ type epochChecks struct {
 	claim func(ch core.ChunkID, a, kept uint64, interval uint32) uint64
 }
 
-type pgInterval struct {
-	pg       core.PGID
-	interval uint32
-}
-
 type rcvAt struct {
 	version  uint64
 	interval uint32
@@ -461,7 +456,7 @@ func (x *epochChecks) judge(d int, s *memberSeen) {
 	if !s.logging && logging(r, u) && u.PG.Interval < s.interval {
 		x.fail(invLateLog, factsf(x.c.facts(u.Chunk, []uint64{u.Version}, r.cfg.Disk), "disk %d logs %#x of %v tagged with interval %d, its table at %d", r.cfg.Disk, u.Version, u.Chunk, u.PG.Interval, s.interval))
 	}
-	if u.PG.Interval != s.interval || !s.up || s.failed || u.Version <= s.newest || r.nextID != s.next || r.st.Sessions().Fenced(u.Session) {
+	if u.PG.Interval != s.interval || !s.up || s.failed || u.Version <= s.newest || !r.mayJoin(u.PG.PG, u.PG.Interval) || r.nextID != s.next || r.st.Sessions().Fenced(u.Session) {
 		return
 	}
 	passes := x.c.passes[d]

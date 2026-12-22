@@ -265,12 +265,15 @@ type Replica struct {
 	leaseID  uint64
 	beatAt   core.Tick
 	// answers is the peering requests this disk has yet to answer as a member, peerAt when PeerTimer is armed for, seen the table epoch each holder last reported, persists the missing lists its store persists, drops the chunks it drops for give-ups; peerID numbers peering's requests, persists and drops.
-	answers    []peerAsk
-	peerAt     core.Tick
-	seen       []seenEpoch
-	persists   []persistReq
-	drops      []giveUpDrop
-	peerID     uint64
+	answers  []peerAsk
+	peerAt   core.Tick
+	seen     []seenEpoch
+	persists []persistReq
+	drops    []giveUpDrop
+	peerID   uint64
+	// run names the store's run in its answers to peering, one more as it rebuilds its index, and joined is the intervals whose lists it persisted in it.
+	run        uint64
+	joined     []pgInterval
 	peerDisks  []uint32
 	peerChunks []ChunkPeer
 	peerImages []ChunkVersion
@@ -443,8 +446,9 @@ type replicaPlants struct {
 	// reached member outside the interval veto a version every up member holds; writeOnUnfound
 	// orders a write to an unfound chunk; neverUnfound leaves a chunk with no source neither recovering nor unfound;
 	// forgetImage lists the primary's copy though it is the kept version's image, listImageHolder another
-	// member's; frozenImage has a member persist the image entries the decision gave it though its copy
-	// is no longer their image, a restart past a lost record having taken the kept version; mapOnDemote
+	// member's; listPastRestart has a member persist a list made from what an earlier run of its store answered,
+	// writePastRestart take the writes of an interval it persisted no list of in this run; sourceUnproven reads a
+	// recovery's source whatever version it has; lostHoldsZero has a lost reply's version 0 count as held; mapOnDemote
 	// maps a demoted primary's gated versions as a member's; imageOverDroppedRecovery takes the
 	// primary's copy for its image though the version its last recovery was logged under is dropped; keepBelowHeld keeps a version no member holds whole nor as its image though a later one of its interval rests on it.
 	listerVetoes, forgetDoubt, doubtReachedOnly, lostCounts bool
@@ -457,7 +461,8 @@ type replicaPlants struct {
 	skipPastGiveUp                          bool
 	forgetImage                             bool
 	listImageHolder                         bool
-	frozenImage                             bool
+	listPastRestart, writePastRestart       bool
+	sourceUnproven, lostHoldsZero           bool
 	mapOnDemote                             bool
 	imageOverDroppedRecovery, keepBelowHeld bool
 	// fenceOnArrival refuses an older incarnation's or fenced session's write when it reaches the
@@ -532,7 +537,7 @@ func NewReplica(cfg ReplicaConfig, st *Store) *Replica {
 	}
 	lc.Resume = max(lc.Resume, lease.DefaultConfig.Resume)
 	base := cfg.Seed % (1 << 23) << 32
-	r := &Replica{cfg: cfg, st: st, lcfg: lc, rng: core.NewRand(cfg.Seed), holder: cfg.Holder, grantor: cfg.Grantor, nextID: base, leaseID: base, peerID: base}
+	r := &Replica{cfg: cfg, st: st, lcfg: lc, rng: core.NewRand(cfg.Seed), holder: cfg.Holder, grantor: cfg.Grantor, nextID: base, leaseID: base, peerID: base, run: max(cfg.Seed, 1)}
 	if r.holder == nil {
 		r.holder = lease.NewHolder(lc)
 	}
@@ -658,6 +663,10 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 	r.failed = slices.DeleteFunc(r.failed, func(f failedVer) bool {
 		_, e := r.table.entry(f.pg)
 		return e == nil || e.Interval != uint32(f.version>>32)
+	})
+	r.joined = slices.DeleteFunc(r.joined, func(j pgInterval) bool {
+		_, e := t.entry(j.pg)
+		return e == nil || e.Interval != j.interval
 	})
 	r.asks = slices.DeleteFunc(r.asks, func(a PGFields) bool {
 		_, e := t.entry(a.PG)
@@ -1159,6 +1168,9 @@ func (r *Replica) memberUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 			refuse = true
 		}
 	}
+	if !refuse && u.PG.Interval == e.Interval && !r.mayJoin(u.PG.PG, u.PG.Interval) {
+		refuse, unready = true, 1
+	}
 	if refuse {
 		if e != nil && u.PG.Interval == e.Interval {
 			var reason, rec uint64
@@ -1522,7 +1534,7 @@ func (r *Replica) finished(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 		r.recoveryWritten(ctx, q, rp, out)
 	case reqRecoverRead:
 		if k := slices.IndexFunc(r.recs, func(rc recovery) bool { return rc.read == rp.ID }); k >= 0 {
-			r.recoveryRead(ctx, k, rp.Buf, rp.Err == nil, errors.Is(rp.Err, disklog.ErrBadChecksum), out)
+			r.recoveryRead(ctx, k, rp.Buf, rp.Version, rp.Err == nil, errors.Is(rp.Err, disklog.ErrBadChecksum), out)
 		} else {
 			freeBuf(ctx, rp.Buf)
 		}

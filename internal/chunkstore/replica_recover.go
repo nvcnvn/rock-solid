@@ -529,13 +529,17 @@ func (r *Replica) unread(l *lead, e *PGEntry, t *recoverChunk) uint8 {
 }
 
 // recoveryRead takes the image recovery k read, in buf, or its failure: the chunk is tried again
-// at the next retry, without the source if its image failed its checksum (rotten). A chunk the lead
+// at the next retry, without the source if its image failed its checksum (rotten) or is of a version that is neither the
+// kept one nor the interval's, as the image would be stored as the kept one's. A chunk the lead
 // left unfound is found once a read of it succeeds, from a member down for a full log or a former.
-func (r *Replica) recoveryRead(ctx *core.Context, k int, buf core.IOBuf, ok, rotten bool, out *ReplicaOutput) {
+func (r *Replica) recoveryRead(ctx *core.Context, k int, buf core.IOBuf, version uint64, ok, rotten bool, out *ReplicaOutput) {
 	if rc := r.recs[k]; r.lead(rc.pg) >= 0 && r.leads[r.lead(rc.pg)].interval == rc.interval {
 		l := &r.leads[r.lead(rc.pg)]
 		l.reading &^= 1 << rc.src
 		t := &l.todo[rc.todo]
+		if ok && version != t.kept && intervalOf(version) != rc.interval && !r.plant.sourceUnproven {
+			ok, rotten = false, true
+		}
 		if j, found := slices.BinarySearchFunc(l.kept, t.chunk, func(k keptChunk, c core.ChunkID) int { return compareChunk(k.chunk, c) }); ok && found && l.kept[j].unfound {
 			l.kept[j].unfound = false
 			out.note(trace.OutFullRead, t.chunk.Hash(), uint64(rc.from), 0, 0, 0)
@@ -644,7 +648,7 @@ func (r *Replica) retryReads(ctx *core.Context, out *ReplicaOutput) {
 // recoveryAsked serves a recovery read from the PG's primary in the PG's current interval, if this
 // disk is a member of it or the read names a version: the chunk's live image as a recovery buffer, with the version it
 // maps, or the named one's when its gated versions hold that whole as the newest, StatusMissing while the
-// chunk is on this disk's missing list or the disk is down in it with a log that is not full or a version logged above
+// chunk is on this disk's missing list, was logged after a record its replay lost, or the disk is down in it with a log that is not full or a version logged above
 // the mapped one, gated, as its peering reply would count it, or StatusUnfound if the image fails its checksum. A disk formatted again at a member's loop answers no read
 // for the member's old disk ID. It reports whether it parked the read for a newer table.
 func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out *ReplicaOutput) (parked bool) {
@@ -667,7 +671,7 @@ func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out
 	if r.st.Sessions().Next == 0 && r.parkSessions(ctx, ev, PoolChunk{rd.PG.PG.Pool, rd.Chunk}, 0, out) {
 		return true
 	}
-	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 || downIn(e, r.cfg.Disk) && (!r.st.Full() || r.st.LoggedAbove(rd.PG.PG.Pool, rd.Chunk)) {
+	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 || r.st.lostAfter(rd.PG.PG.Pool, rd.Chunk) && !r.plant.sourceUnproven || downIn(e, r.cfg.Disk) && (!r.st.Full() || r.st.LoggedAbove(rd.PG.PG.Pool, rd.Chunk)) {
 		rp := Response{Kind: KindReadReply, Status: StatusMissing}
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false
@@ -887,7 +891,7 @@ func (r *Replica) recoverReply(ctx *core.Context, peer core.NodeID, rp *Response
 			ok, rotten = false, true
 		}
 	}
-	r.recoveryRead(ctx, k, buf, ok, rotten, out)
+	r.recoveryRead(ctx, k, buf, rp.Version, ok, rotten, out)
 	return true
 }
 
@@ -895,7 +899,7 @@ func (r *Replica) recoverReply(ctx *core.Context, peer core.NodeID, rp *Response
 func (r *Replica) recoverLost(ctx *core.Context, peer core.NodeID, out *ReplicaOutput) {
 	for k := len(r.recs) - 1; k >= 0; k-- {
 		if rc := r.recs[k]; rc.rid != 0 && rc.source == peer {
-			r.recoveryRead(ctx, k, core.NoBuf, false, false, out)
+			r.recoveryRead(ctx, k, core.NoBuf, 0, false, false, out)
 		}
 	}
 }
