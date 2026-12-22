@@ -449,8 +449,10 @@ type replicaPlants struct {
 	// primary's copy for its image though the version its last recovery was logged under is dropped; keepBelowHeld keeps a version no member holds whole nor as its image though a later one of its interval rests on it.
 	listerVetoes, forgetDoubt, doubtReachedOnly, lostCounts bool
 	keepPastMember                                          bool
-	writeOnUnfound                                          bool
-	neverUnfound                                            bool
+	// keepDoubted keeps a version every up member holds only in doubt though another disk proves it unacknowledged.
+	keepDoubted    bool
+	writeOnUnfound bool
+	neverUnfound   bool
 	// skipPastGiveUp has peering of a PG given up skip every past interval, not only those up to the give-up.
 	skipPastGiveUp                          bool
 	forgetImage                             bool

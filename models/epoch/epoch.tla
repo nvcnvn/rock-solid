@@ -972,9 +972,12 @@ Reply(d, c) ==
 \* chunk: a reached member up in k holds the version clean, its newest, listing
 \* nothing and not in U, and the member lacking it lists the chunk, or is in U,
 \* holding part of a later version, its say worth no more than the part; or
-\* every up member of k holds the version, so the one lacking it is a disk
-\* recovery cannot read; a member up in k outside J, answering lost, holds
-\* every version. ListerVetoes and KeepPastMember remove them.
+\* every up member of k holds the version, one of them it or a later one whole,
+\* so the one lacking it is a disk recovery cannot read; a member up in k
+\* outside J, answering lost, holds every version. A version they all hold only
+\* in doubt goes: the one lacking it proves no client heard OK for it.
+\* ListerVetoes and KeepPastMember remove the two cases; KeepDoubted keeps one
+\* held only in doubt.
 Kept(p, L, J, c, k, U) ==
     LET r == [d \in J |-> Reply(d, c)]
         LS == Max({r[d].decided : d \in J} \cup {L})
@@ -995,7 +998,9 @@ Kept(p, L, J, c, k, U) ==
                            \/ holds(d, v)
                            \/ r[d].list # NoMiss
                            \/ [d |-> d, c |-> c] \in U
-                   \/ ~Bug("KeepPastMember") /\ \A d \in UpIn(p, k) : holds(d, v)
+                   \/ /\ ~Bug("KeepPastMember")
+                      /\ \A d \in UpIn(p, k) : holds(d, v)
+                      /\ Bug("KeepDoubted") \/ \E d \in J \cap UpIn(p, k) : r[d].whole >= v
     IN IF Bug("DecideByOwnInterval")
        THEN Newest({v \in wholes \cup listed : keep(v)})
        ELSE Newest({base} \cup {v \in wholes \cup doubts : IvOfV(v) >= LS /\ keep(v)})
@@ -3357,6 +3362,7 @@ Removed(p, d) ==
        /\ Max(I) < Len(ivs[p])
        /\ \A e \in Mem(p, Max(I) + 1) : dnode[e] = 0
 
+\* A lost member proves neither, so it counts there as one in doubt.
 NoStranded ==
     \A c \in Chunk :
        LET p == ChunkPG[c]
@@ -3365,7 +3371,7 @@ NoStranded ==
           => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
              \/ /\ Formers
                 /\ ~\E n \in Node : Decided(n, p, Cur(p))
-                /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
+                /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss \/ p \in lost[d]
                 /\ \E d \in Left(Len(tbl), p) : CanServe(d, c)
              \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
 
