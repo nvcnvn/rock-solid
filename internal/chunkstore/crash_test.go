@@ -27,7 +27,8 @@ type frozenBlocks struct {
 // every earlier cut no earlier freeze kept, whatever version it names. A write or punch of an
 // interval at or past its PG's newest decision is held, durable and not visible, until the next
 // decision marker of the PG maps or drops it. A drop removes the chunk whole unless it holds or lists
-// something of a later interval.
+// something of a later interval. A listing that says the copy was only ahead ends at its marker if the copy is then
+// whole at exactly the version listed.
 type storeModel struct {
 	chunks map[core.ChunkID]Chunk
 	live   map[blockKey][]byte
@@ -75,21 +76,31 @@ func (m *storeModel) Apply(r writtenRecord) {
 				}
 			}
 			m.frozen[e.Chunk] = append(m.frozen[e.Chunk], f)
-		case disklog.EntryMissing:
+		case disklog.EntryMissing, disklog.EntryAhead:
 			m.unmarked = append(m.unmarked, e)
 		case disklog.EntryDecision:
+			var ahead []core.ChunkID
 			m.unmarked = slices.DeleteFunc(m.unmarked, func(u disklog.Entry) bool {
 				if u.Interval != e.Interval || core.PGIndexOf(u.Chunk.Hash(), uint32(e.Length)) != e.Owner {
 					return false
 				}
 				ch := m.chunks[u.Chunk]
-				ch.Listed, ch.ListedIn = u.Version, u.Interval
+				ch.Listed, ch.ListedIn, ch.Ahead = u.Version, u.Interval, u.Kind == disklog.EntryAhead
 				m.chunks[u.Chunk] = ch
+				if ch.Ahead {
+					ahead = append(ahead, u.Chunk)
+				}
 				return true
 			})
 			k := pgKey{e.Pool, e.Owner, uint32(e.Length)}
 			m.decided[k] = max(m.decided[k], e.Interval)
 			m.settleHeld(e)
+			for _, c := range ahead {
+				if ch := m.chunks[c]; ch.Version == ch.Listed && ch.Whole == ch.Listed && ch.Recovered <= ch.Listed {
+					ch.Listed, ch.ListedIn, ch.Ahead = 0, 0, false
+					m.chunks[c] = ch
+				}
+			}
 		case disklog.EntryRecovered:
 			for j := len(m.held) - 1; j >= 0; j-- {
 				if h := &m.held[j].entry; h.Chunk == e.Chunk && h.Version == e.Version {
@@ -105,7 +116,7 @@ func (m *storeModel) Apply(r writtenRecord) {
 				ch.Whole = mapped
 			}
 			if ch.ListedIn <= e.Interval {
-				ch.Listed, ch.ListedIn = 0, 0
+				ch.Listed, ch.ListedIn, ch.Ahead = 0, 0, false
 			}
 			m.chunks[e.Chunk] = ch
 		case disklog.EntryDropped:
@@ -113,7 +124,7 @@ func (m *storeModel) Apply(r writtenRecord) {
 			if ch, ok := m.chunks[e.Chunk]; ch.after(e.Interval) || !ok {
 				break
 			} else if e.Version != 0 {
-				ch.Listed, ch.ListedIn = 0, 0
+				ch.Listed, ch.ListedIn, ch.Ahead = 0, 0, false
 				m.chunks[e.Chunk] = ch
 				break
 			}
