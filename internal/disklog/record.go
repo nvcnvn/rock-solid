@@ -64,6 +64,7 @@ const (
 	EntryDropped
 	EntryWriter
 	EntryResend
+	EntryAhead
 )
 
 // BlobKind says what a blob payload holds; the codec carries it without checking it.
@@ -137,6 +138,11 @@ func MissingEntry(pool core.PoolID, chunk core.ChunkID, version uint64, interval
 	return Entry{Kind: EntryMissing, Pool: pool, Chunk: chunk, Version: version, Interval: interval}
 }
 
+// AheadEntry is a missing-list entry of a PG member that held the chunk whole above version and listed it for no gap, so it lacks only what the decision dropped: a replay that drops that too leaves it holding version whole, unlisted.
+func AheadEntry(pool core.PoolID, chunk core.ChunkID, version uint64, interval uint32) Entry {
+	return Entry{Kind: EntryAhead, Pool: pool, Chunk: chunk, Version: version, Interval: interval}
+}
+
 // ImageEntry is a missing-list entry of a PG member whose copy is the image of version, which the peering of interval
 // kept: it lists nothing, and its decision drops the versions the member holds above version.
 func ImageEntry(pool core.PoolID, chunk core.ChunkID, version uint64, interval uint32) Entry {
@@ -204,7 +210,7 @@ func (e *Entry) wireSize() (int, error) {
 		n = freezeEntrySize
 	case EntryBlob:
 		n = blobEntrySize
-	case EntryMissing, EntryImage, EntryRecovered, EntryDropped:
+	case EntryMissing, EntryAhead, EntryImage, EntryRecovered, EntryDropped:
 		n = missingEntrySize
 	case EntryDecision:
 		n = decisionEntrySize
@@ -232,6 +238,8 @@ func (e *Entry) ofKind() Entry {
 		return FreezeEntry(e.Pool, e.Chunk, e.Version, e.Epoch)
 	case EntryMissing:
 		return MissingEntry(e.Pool, e.Chunk, e.Version, e.Interval)
+	case EntryAhead:
+		return AheadEntry(e.Pool, e.Chunk, e.Version, e.Interval)
 	case EntryImage:
 		return ImageEntry(e.Pool, e.Chunk, e.Version, e.Interval)
 	case EntryRecovered:
@@ -252,7 +260,7 @@ func (e *Entry) ofKind() Entry {
 // them.
 func (e *Entry) valid() bool {
 	switch e.Kind {
-	case EntryMissing, EntryImage, EntryDropped:
+	case EntryMissing, EntryAhead, EntryImage, EntryDropped:
 		return e.Interval != 0
 	case EntryRecovered:
 		return e.Interval != 0 && uint32(e.Version>>32) <= e.Interval
@@ -458,7 +466,7 @@ func appendEntries(dst []byte, entries []Entry) []byte {
 			dst = append(dst, byte(e.BlobKind))
 			dst = binary.LittleEndian.AppendUint32(dst, e.Owner)
 			dst = binary.LittleEndian.AppendUint64(dst, e.Length)
-		case EntryMissing, EntryImage, EntryRecovered, EntryDropped:
+		case EntryMissing, EntryAhead, EntryImage, EntryRecovered, EntryDropped:
 			dst = binary.LittleEndian.AppendUint32(dst, uint32(e.Pool))
 			dst = e.Chunk.AppendTo(dst)
 			dst = binary.LittleEndian.AppendUint64(dst, e.Version)
@@ -545,7 +553,7 @@ func decodeEntry(b []byte, e *Entry) (int, error) {
 		e.Owner = binary.LittleEndian.Uint32(b[2:])
 		e.Length = binary.LittleEndian.Uint64(b[6:])
 		return blobEntrySize, nil
-	case EntryMissing, EntryImage, EntryRecovered, EntryDropped:
+	case EntryMissing, EntryAhead, EntryImage, EntryRecovered, EntryDropped:
 		if len(b) < missingEntrySize {
 			return 0, ErrMalformed
 		}
@@ -837,7 +845,7 @@ func entrySize(k EntryKind) int {
 		return freezeEntrySize
 	case EntryBlob:
 		return blobEntrySize
-	case EntryMissing, EntryImage, EntryRecovered, EntryDropped:
+	case EntryMissing, EntryAhead, EntryImage, EntryRecovered, EntryDropped:
 		return missingEntrySize
 	case EntryDecision:
 		return decisionEntrySize
