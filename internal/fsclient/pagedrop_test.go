@@ -268,7 +268,6 @@ func TestASuccessorsFirstWriteOfAnAdoptedFileByAThreadMovesItsMtime(t *testing.T
 
 // A successor never shows a lower mtime than its predecessor showed.
 func TestASuccessorShowsNoMtimeBelowItsPredecessors(t *testing.T) {
-	t.Skip("owed by phase-6-testing.md's **A successor shows no mtime below its predecessor's**")
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
@@ -725,5 +724,87 @@ func TestASuccessorOfNoSuspendDropsNothing(t *testing.T) {
 	g.SetSession(ctx, 7, meta.SessionLease, &out)
 	if want := fuseproto.AppendInvalInode(nil, 6, -1, 0); !bytes.Equal(out.Replies, want) {
 		t.Fatalf("after a VMClock disruption the successor replied %x, not the drop %x", out.Replies, want)
+	}
+}
+
+// A read after a write() on the same node returns its bytes though the daemon restarts between them:
+//   - the write's page 1 leaves the cache in its fill window, and another process's read puts the
+//     old bytes back;
+//   - the WRITE is answered, and the daemon crashes before the kernel fetches the attributes that
+//     carry the mtime the WRITE moved;
+//   - a successor adopts the handles, and the other process reads page 1 again.
+func TestAReadAfterAWriteWhosePageLeftTheCacheReturnsItAcrossARestart(t *testing.T) {
+	for _, restarts := range []int{0, 1, 2} {
+		h, k, _, _, o, want := writeWhosePageLeftTheCache(t, false)
+		for range restarts {
+			handles := h.m.Handles(nil)
+			h.restart()
+			h.m.nextFh = 1 << 40
+			h.m.adopt(handles, &h.out)
+			h.serve()
+		}
+		o.Read(sim.PageSize, 8)
+		h.kernel(k, -1)
+		if o.Busy() || o.Errno != 0 || !bytes.Equal(o.Data, want[:8]) {
+			t.Errorf("%d restarts: a read after the node's write returned %x (errno %d, busy %v) over it, want its %x", restarts, o.Data, o.Errno, o.Busy(), want[:8])
+		}
+	}
+}
+
+// Each successor shows a file with writes no commit carried an mtime the kernel was not shown
+// before, whether the stored one is behind the node's clock or ahead of it, and leaves that of a
+// file whose writes are committed.
+func TestEachSuccessorShowsANewMtimeForUncommittedWritesOnly(t *testing.T) {
+	for _, ahead := range []int64{0, 1e12} {
+		h := newMount(t, Config{})
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+		a := h.attr(ino)
+		a.Mtime += ahead
+		h.setAttr(ino, a)
+		h.mtime(ino)
+		h.rw(ino, fh, 0, 64)
+		restart := func() int64 {
+			h.now += 1234567
+			handles := h.m.Handles(nil)
+			h.restart()
+			h.m.nextFh = 1 << 40
+			h.m.adopt(handles, &h.out)
+			h.serve()
+			return h.mtime(ino)
+		}
+		seen := map[int64]bool{h.mtime(ino): true}
+		for i := range 3 {
+			m := restart()
+			if seen[m] || m <= h.attr(ino).Mtime {
+				t.Errorf("stored %d ahead: successor %d shows mtime %d, shown before or not past the stored %d", ahead, i+1, m, h.attr(ino).Mtime)
+			}
+			seen[m] = true
+		}
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
+		if m, stored := restart(), h.attr(ino).Mtime; m != stored {
+			t.Errorf("stored %d ahead: a successor shows mtime %d of a file with no uncommitted write, stored %d", ahead, m, stored)
+		}
+	}
+}
+
+// A successor's first write of an adopted file moves its mtime though the stored one is ahead of
+// the node's clock, which the successor does not know until it reads the attributes.
+func TestASuccessorsFirstWriteMovesAnMtimeAheadOfItsClock(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	a := h.attr(ino)
+	a.Mtime += 1e12
+	h.setAttr(ino, a)
+	before := h.mtime(ino)
+	h.restart()
+	h.m.nextFh = 1 << 40
+	h.m.adopt([]Handle{{Fh: fh, Ino: ino}}, &h.out)
+	h.ok(h.write(ino, fh, 0, words(2, 0, 64)))
+	if h.mtime(ino) == before {
+		t.Fatal("the successor's first write left the mtime")
 	}
 }
