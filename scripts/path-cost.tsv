@@ -15,3 +15,6 @@ voldel/pathcost-delete	8	5
 voldel/pathcost-delete-crash	10	5
 voters/pathcost-swap	16	9
 voters/pathcost-swap-crash	19	11
+purge/pathcost-append	7	2
+purge/pathcost-extend	2	1
+purge/pathcost-gap	8	2
