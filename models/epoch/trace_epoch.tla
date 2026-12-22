@@ -282,7 +282,7 @@ Line(l) ==
     \/ /\ l.k = "gone"
        /\ \E m \in {x \in rm : dhost[x.to] = l.n /\ x.c = l.c /\ x.v = l.v} :
             IF [c |-> l.c, v |-> l.v] \in failed[m.to] THEN UNCHANGED vars ELSE GoneRefuses(m)
-    \/ /\ l.k = "gonerecover"
+    \/ /\ l.k \in {"gonerecover", "unreadyrecover"}
        /\ LET p == ChunkPG[l.c]
           IN IF \E n \in Node : Running(n) /\ Leads(n, p) /\ pr[n][p].act /\ IvAt(n, p) = IvAt(l.n, p)
              THEN \E n \in Node, d \in Disk :

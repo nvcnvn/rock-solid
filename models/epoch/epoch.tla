@@ -1400,7 +1400,7 @@ Activate(n, p) ==
        /\ PrimNode(p, k) = n
        /\ Decided(n, p, k)
        /\ \A d \in R : /\ dnode[d] # 0 /\ Running(dnode[d]) /\ IvAt(dnode[d], p) = k /\ d \notin full
-                      /\ Heard(d, p, k) \/ Bug("ListPastRestart")
+                       /\ Heard(d, p, k) \/ Bug("ListPastRestart")
        /\ PersistAll(R, p, k, lists, se, TRUE)
        /\ UNCHANGED ownw
        /\ Activated(n, p, k, K, lists)
@@ -2234,7 +2234,8 @@ GoneRefuses(m) ==
     /\ Refused(m)
     /\ UNCHANGED faults
 
-\* It refuses a recovery write for the old disk too. As a failed version does,
+\* It refuses a recovery write for the old disk too, and with "past" so does a
+\* member that restarted (UnheardRefuses). As a failed version does,
 \* the refusal ends the interval at the primary, which refuses the chunk's
 \* versions ordered after the recovery write, and the next interval recovers
 \* the chunk.
@@ -2246,7 +2247,7 @@ GoneRefusesRecovery(n, c, d) ==
        /\ pr[n][p].act
        /\ d \in UpIn(p, k)
        /\ miss[d][c] # NoMiss
-       /\ dnode[d] = 0
+       /\ dnode[d] = 0 \/ ("past" \in plan.f /\ ~Heard(d, p, k))
        /\ dhost[d] # 0
        /\ Running(dhost[d])
        /\ IvAt(dhost[d], p) = k
