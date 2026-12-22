@@ -81,7 +81,6 @@ var owed = map[string]bool{
 	"TestNoChunkOfADeletedVolumeOutlivesItsSweep":                           true,
 	"TestNoFencedSessionsWriteIsApplied":                                    true,
 	"TestNoGrantIsRaisedWhileARefillCopies":                                 true,
-	"TestNoLeaseOutlastsItsGrant":                                           true,
 	"TestNoPGServesReadsFromTwoPrimaries":                                   true,
 	"TestP7SplitsAPoolWithWritesInFlight":                                   true,
 	"TestPeeringKeepsAcknowledgedWritesAcrossPrimaries":                     true,
