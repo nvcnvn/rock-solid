@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
 const (
@@ -160,8 +161,16 @@ func (s *Store) charging(now core.Tick) (float64, bool) {
 // admitWrite charges the chunk's next write its blocks, or holds it back, keeping it first among
 // the chunk's operations, when the bucket is empty, the write is larger than the floor's stock, or
 // the write of a chunk held before it waits. A
-// recovery write that relays logs nothing here and takes no token.
+// recovery write that relays logs nothing here and takes no token; one whose copy does not fit fails
+// NoSpace.
 func (s *Store) admitWrite(ctx *core.Context, ci int32, o *op) bool {
+	if o.req.Recover && !o.req.Relay {
+		if n := recoveryBlocks(ctx.Pool, o.req.Buf); !s.copyFits(n) {
+			s.cl.refused, s.cl.refusedAt, o.err = RefusedRoom, ctx.Now, disklog.ErrNoSpace
+			s.copyRefused(n)
+			return true
+		}
+	}
 	a := &s.adm
 	_, charged := s.charging(ctx.Now)
 	charged = charged && !s.plant.noAdmission && !o.req.Relay

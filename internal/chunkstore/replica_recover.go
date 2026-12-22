@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
@@ -50,8 +51,8 @@ const maxFormers = 8
 
 // recovery is a chunk being recovered onto the members at places targets: its image read from disk
 // from at slot src of the members, by store request read or by network request rid from the loop at
-// source, then its recovery write, store request req, ordered and sent like any write. A from of 0
-// is a recovery that needs no source.
+// source, then its recovery write, store request req, of an image of that many blocks, ordered and
+// sent like any write. A from of 0 is a recovery that needs no source.
 type recovery struct {
 	pg       core.PGID
 	interval uint32
@@ -63,6 +64,7 @@ type recovery struct {
 	rid      core.RequestID
 	source   core.NodeID
 	req      uint64
+	blocks   int
 	sent     lease.Time
 }
 
@@ -366,32 +368,6 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 	}
 }
 
-// noRoom is the disks in targets, by place in e's members, that would not still hold their log
-// reserve plus (1 + k) × the grants outstanding on their pools free after one more chunk, counting
-// the copies in flight to each at a chunk each and its live blocks as last reported, which a member
-// sums afresh for each recovery write it acknowledges: copying stops short of the room the grants
-// promised, whatever the leader saw when it granted them. A disk whose size the replica has not
-// learned has no room until it does. A chunk a client write waits on is copied regardless, since
-// stopping it would hold that write.
-func (r *Replica) noRoom(ctx *core.Context, e *PGEntry, targets uint8) uint8 {
-	var no uint8
-	for s, m := range e.Members {
-		d := r.disk(m.Disk)
-		if s >= maxMembers || targets&(1<<s) == 0 {
-			continue
-		}
-		if d.blocks == 0 {
-			no |= 1 << s
-			continue
-		}
-		live := r.copyFill(ctx, m.Disk)
-		if live+d.reserve+(r.copyingTo(m.Disk, true)+1)*core.BlocksPerChunk+(1+ReuseBudget)*r.grantsOn(m.Disk) > d.blocks {
-			no |= 1 << s
-		}
-	}
-	return no
-}
-
 // leavingAt is the places of e's leaving members.
 func leavingAt(e *PGEntry) uint8 {
 	var lv uint8
@@ -401,27 +377,6 @@ func leavingAt(e *PGEntry) uint8 {
 		}
 	}
 	return lv
-}
-
-// copyFill is the live blocks recovery counts disk at: this disk's summed now, a member's as it last
-// reported them but no lower than the fresh sum of its last recovery acknowledgment within fillEvery,
-// since a client write's acknowledgment after it can carry a sum up to fillEvery old.
-func (r *Replica) copyFill(ctx *core.Context, disk uint32) uint64 {
-	if disk == r.cfg.Disk {
-		return r.freshFill(ctx)
-	}
-	d := r.disk(disk)
-	if d.copiedAt != 0 && ctx.Now-d.copiedAt < fillEvery {
-		return max(d.live, d.copied)
-	}
-	return d.live
-}
-
-// roomFreed lets the leads a target without room stopped look for copies again.
-func (r *Replica) roomFreed() {
-	for i := range r.leads {
-		r.leads[i].roomless, r.leads[i].full, r.leads[i].dry = false, 0, false
-	}
 }
 
 // copyingTo is how many recoveries under way write to disk; with reading false, leaving out the reads out to a member
@@ -737,6 +692,9 @@ func (r *Replica) recoveryWritten(ctx *core.Context, q storeReq, rp Reply, out *
 		r.release(ctx, i)
 	}
 	if rp.Err != nil {
+		if errors.Is(rp.Err, disklog.ErrNoSpace) {
+			r.noteNoSpace(ctx, r.cfg.Disk, rp.ID)
+		}
 		freeBuf(ctx, rp.Buf)
 		if k := slices.IndexFunc(r.recs, func(rc recovery) bool { return rc.req == rp.ID }); k >= 0 {
 			if i := r.lead(r.recs[k].pg); i >= 0 {
@@ -765,6 +723,14 @@ func (r *Replica) orderRecovery(ctx *core.Context, k int, buf core.IOBuf, out *R
 	l := &r.leads[i]
 	p, e := r.table.entry(rc.pg)
 	t := &l.todo[rc.todo]
+	rc.blocks = recoveryBlocks(ctx.Pool, buf)
+	if rc.targets &^= r.roomRefused(ctx, e, rc.targets, rc.blocks); rc.targets == 0 {
+		freeBuf(ctx, buf)
+		r.endRecovery(k, false)
+		t.write = false
+		r.refuseHeldOn(ctx, i, t.chunk, out)
+		return
+	}
 	self := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == r.cfg.Disk })
 	rc.read, rc.rid = 0, 0
 	rc.req = r.newReq(storeReq{kind: reqRecover, pg: rc.pg, chunk: t.chunk, source: rc.from, interval: rc.interval})

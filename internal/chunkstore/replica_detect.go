@@ -27,6 +27,7 @@ func (r *Replica) diskState(ctx *core.Context) DiskState {
 	// ponytail: a disk holding more than MaxDiskPools pools' data reports the lowest-numbered ones, and the leader counts the
 	// rest as other pools' data: their capacity and balanced figures come out low, as does their held data, so CannotReprotect
 	// may stay clear when it should be raised and Unbalanced be raised falsely. Carry more pools if a disk ever holds that many.
+	r.st.checkCopyRoom()
 	pools := r.poolLive[:min(len(r.poolLive), MaxDiskPools)]
 	return DiskState{Log: r.cfg.Log, Fill: fill, Oldest: r.st.Oldest(ctx.Now, ctx.Stood), Failed: r.st.Err() != nil, Full: r.st.Full(), Pools: pools}
 }
@@ -36,7 +37,11 @@ func (r *Replica) storeHealth(ctx *core.Context, out *ReplicaOutput) {
 	if full := r.st.Full(); full != r.stFull {
 		r.stFull = full
 		if full {
-			out.note(trace.OutFull, 0, 0, 0, 0, 0)
+			var decides uint64
+			if !r.st.full {
+				decides = 1
+			}
+			out.note(trace.OutFull, decides, 0, 0, 0, 0)
 		}
 	}
 	if r.st.Err() != nil {

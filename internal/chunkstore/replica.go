@@ -301,20 +301,6 @@ type Replica struct {
 	waitAt    core.Tick
 }
 
-// diskInfo is what a replica knows of a disk: its size and log reserve, its live blocks as it last reported them, and when it last acknowledged a write with them on both clocks, and, as a member of PGs this disk leads, its acknowledgment latencies since the last heartbeat and when it was last reported for a wait past member_timeout.
-type diskInfo struct {
-	blocks   uint64
-	reserve  uint64
-	live     uint64
-	ackedAt  core.Tick
-	ackedRaw core.Tick
-	// copied is the live blocks the disk summed afresh for the last recovery write it acknowledged, at copiedAt.
-	copied   uint64
-	copiedAt core.Tick
-	lat      core.LatHist
-	waited   core.Tick
-}
-
 // ReuseBudget is k, the grants' worth of flushes a daemon reuses its grant for between answered
 // heartbeats, so that a disk must keep room for (1 + k) × the grants outstanding.
 const ReuseBudget = 2
@@ -333,13 +319,6 @@ type diskSlots struct {
 
 // fillEvery is how often a replica sums its disk's live blocks for the fill it reports: 100 ms.
 const fillEvery = core.Tick(100_000)
-
-func (r *Replica) disk(d uint32) *diskInfo {
-	if int(d) >= len(r.disks) {
-		r.disks = append(r.disks, make([]diskInfo, int(d)+1-len(r.disks))...)
-	}
-	return &r.disks[d]
-}
 
 func (r *Replica) pool(id core.PoolID) *poolInfo {
 	for i := range r.pools {
@@ -1417,6 +1396,9 @@ func (r *Replica) logged(ctx *core.Context, l Reply, out *ReplicaOutput) {
 		r.vers[i].u.Version, r.vers[i].ordered = l.Version, true
 	}
 	if l.Err != nil {
+		if r.vers[i].recover && errors.Is(l.Err, disklog.ErrNoSpace) {
+			r.noteNoSpace(ctx, r.cfg.Disk, l.ID)
+		}
 		r.ownFailed(ctx, i, out)
 		return
 	}
@@ -1456,6 +1438,9 @@ func (r *Replica) ack(ctx *core.Context, peer core.NodeID, rp *Response, out *Re
 		v.acked |= 1 << k
 		r.tryCommit(ctx, i)
 	case rp.Status != StatusOK:
+		if rp.Status == StatusNoSpace && v.recover {
+			r.noteNoSpace(ctx, v.members[k], req)
+		}
 		if rp.Status == StatusRefused && rp.Epoch > r.table.Epoch {
 			r.fetch(rp.Epoch, false, out)
 		}

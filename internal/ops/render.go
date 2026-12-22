@@ -563,8 +563,11 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		}
 		if s := d.Space; s.ReserveSegments != 0 && (s.Full || d.Cause == "full" || d.storeFull()) {
 			full := "full: a PG's decision has no room"
-			if !s.Full {
+			switch {
+			case !s.Full:
 				full = "not full by its own facts"
+			case s.DecisionRoom:
+				full = "full: a recovery copy has no room"
 			}
 			lent := "free"
 			if s.LentSegments > 0 {
@@ -883,7 +886,7 @@ func (d *DiskStatus) rejoinText() string {
 	case "silent":
 		cause = "silent: no heartbeat for node_down_after, or no answer to a probe"
 	case "full":
-		cause = "its log is full: no room for a peering decision even in the reserve segment lent to decisions; held down while its heartbeats say full"
+		cause = "its log is full: no room for a peering decision even in the reserve segment lent to decisions, or for a recovery copy it kept refusing; held down while its heartbeats say full"
 	case "stalled":
 		cause = "stalled once: its oldest I/O passed member_timeout, or a probe showed it so; a first stall within flap_window is not counted as failing"
 	case "failed":

@@ -209,6 +209,72 @@ func recoveryBlocks(pool core.BufPool, buf core.IOBuf) int {
 	return len(b)/core.BlockSize - recoveryHead(recoveryRecords(b))
 }
 
+// copyShortAfter is how long the store refuses recovery copies for room before it reports itself
+// full, and copyShortGap the longest time between two refusals of one such run: a copy a client
+// write waits on comes again within fillHeld and that client's ClientRetryMax.
+const (
+	copyShortAfter = 2 * fillHeld
+	copyShortGap   = 3 * fillHeld
+)
+
+// copyShort is a run of recovery copies refused for room with none as large landing between: its
+// first refusal and its last, the blocks of the largest, and whether it lasted copyShortAfter,
+// when the store counts as full until its free segments hold that copy.
+type copyShort struct {
+	since, last core.Tick
+	blocks      int
+	full        bool
+}
+
+// copyFits reports whether the log has room for a recovery copy of n blocks whole, or would once every
+// used segment worth cleaning is clean; index segments are left out, as cleaning one rewrites whole runs
+// elsewhere. One that does not fit is refused before any of it is logged: a member maps the part logged
+// before room ran out, which then takes the room the next try needs, and a try or two more leave
+// the log no room for a PG's decision.
+func (s *Store) copyFits(n int) bool {
+	need, room := s.log.CopyCost(uint64(n)), s.log.WriteRoom()
+	for seg := uint32(1); seg < s.sb.SegmentCount && room < need; seg++ {
+		if u, stream := s.log.Usage(seg); u.State == disklog.SegmentUsed && stream != disklog.Meta {
+			room += uint64(s.sb.SegmentBlocks-1) - min(s.log.CopyCost(uint64(u.Live)), uint64(s.sb.SegmentBlocks-1))
+		}
+	}
+	return room >= need
+}
+
+// copyRefused notes a recovery copy of n blocks refused for room, at the time cl.refusedAt has.
+func (s *Store) copyRefused(n int) {
+	c, at := &s.copies, max(s.cl.refusedAt, 1)
+	if c.since == 0 || !c.full && at-c.last > copyShortGap {
+		*c = copyShort{since: at}
+	}
+	c.last, c.blocks, c.full = at, max(c.blocks, n), c.full || at-c.since >= copyShortAfter
+}
+
+// copyEnded notes how recovery write o ended once all its items are resolved.
+func (s *Store) copyEnded(o *op) {
+	n := 0
+	for i := range o.items {
+		if e := &o.items[i].entry; e.Kind == disklog.EntryWrite {
+			n += int(e.Count)
+		}
+	}
+	switch {
+	case errors.Is(o.err, disklog.ErrNoSpace):
+		s.copyRefused(n)
+	case o.err == nil && n > 0 && n >= s.copies.blocks:
+		s.copies = copyShort{}
+	}
+}
+
+// checkCopyRoom ends the store's count as full for want of room for a copy once its free segments
+// hold that copy: cleaning yet to be done is not counted, so that a disk marked down comes back to
+// take the copy rather than to be marked down again.
+func (s *Store) checkCopyRoom() {
+	if s.copies.full && s.unavailable() == nil && s.log.CopyCost(uint64(s.copies.blocks)) <= s.log.WriteRoom() {
+		s.copies = copyShort{}
+	}
+}
+
 // recoverItems builds a recovery write's items: unless it relays, a write of each run of the blocks
 // its buffer carries, copied into buffers from the pool's reserve, and a punch of each run of holes,
 // and then the entry that ends it. At the primary the blocks a gated write of the interval ordered before it covers are left out first,

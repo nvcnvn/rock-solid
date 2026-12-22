@@ -271,6 +271,28 @@ func TestRunMapsAFullDisksStepsToTheSpecsFullActions(t *testing.T) {
 	}
 }
 
+// A disk full for refusing recovery copies logs until it is marked down, so its fill comes with the mark, whether or not
+// it logs a decision between.
+func TestRunFillsADiskThatRefusedCopiesAtItsMark(t *testing.T) {
+	const pg = 7
+	table := func(epoch, iv, mark uint64) []trace.Record {
+		return []trace.Record{rec(9, trace.OutTable, epoch), rec(9, trace.OutEntry, pg, iv, 1, 2),
+			rec(9, trace.OutMember, pg, 1, 0, 0), rec(9, trace.OutMember, pg, 2, mark, 0), rec(9, trace.OutMember, pg, 3, 0, 0)}
+	}
+	recs := append(table(1, 1, 0), rec(1, trace.OutFull, 1))
+	recs = append(append(recs, rec(0, trace.OutAdopt, 1)), table(2, 2, 1)...)
+	g := newGen()
+	g.run(recs)
+	kind := regexp.MustCompile(`k \|-> "([a-z]+)"`)
+	var kinds []string
+	for _, l := range g.lines {
+		kinds = append(kinds, kind.FindStringSubmatch(l)[1])
+	}
+	if want := []string{"adopt", "fill", "failfull", "table"}; !slices.Equal(kinds, want) {
+		t.Errorf("kinds %q, want %q", kinds, want)
+	}
+}
+
 func TestRunLetsACrashMapAPrimarysOwnCopyOfAnIntervalItLeft(t *testing.T) {
 	const pg, c, v = 7, 9, 1<<32 | 1
 	for _, left := range []bool{false, true} {

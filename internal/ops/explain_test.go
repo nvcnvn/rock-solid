@@ -356,6 +356,17 @@ func TestExplainDiskGivesTheAdmissionBucket(t *testing.T) {
 	}
 }
 
+func TestExplainDiskSaysAFullStoreHasNoRoomForACopy(t *testing.T) {
+	c := degraded()
+	c.unread = slices.DeleteFunc(c.unread, func(n uint32) bool { return n == 3 })
+	k := &c.node(3).Disks[slices.IndexFunc(c.node(3).Disks, func(d Disk) bool { return d.Disk == 3 })]
+	k.Space = LogSpace{FreeSegments: 9, ReserveSegments: 8, Full: true, DecisionRoom: true}
+	c.node(10).Leader.Disks[2].Cause = "full"
+	if s, _ := c.status().Explain("disk", "3"); !strings.Contains(s, "store    full: a recovery copy has no room: 9 segments free") {
+		t.Errorf("explain disk of a disk that refuses recovery copies:\n%s", s)
+	}
+}
+
 func TestExplainDiskGivesAFullStoresSide(t *testing.T) {
 	c := degraded()
 	c.unread = slices.DeleteFunc(c.unread, func(n uint32) bool { return n == 3 })
