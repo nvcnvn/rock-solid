@@ -664,8 +664,8 @@ func (c *Control) goneDisks() uint32 {
 	return n
 }
 
-// namesGone reports whether a PG of pool names a disk gone from the record, as a member or in an
-// interval since its last activated one, so a member may still take a copy read from it.
+// namesGone reports whether a PG of pool names a disk gone from the record (PGEntry.Names), so a member may still take a
+// copy read from it.
 func (c *Control) namesGone(pool core.PoolID) bool {
 	i := slices.IndexFunc(c.table.Pools, func(pt chunkstore.PoolTable) bool { return pt.ID == pool })
 	if i < 0 {
