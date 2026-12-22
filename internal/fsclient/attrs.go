@@ -7,6 +7,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // fetch reads ino's attributes into slot 0 with the heads of its first xattrs, and a directory's
@@ -26,6 +27,7 @@ func (m *Machine) fetch(o *op, ino uint64, dir bool, out *Output) {
 // opening reads ino's attributes as fetch does, and registers the mount's open of it at its owner
 // under o's session.
 func (m *Machine) opening(o *op, ino uint64, out *Output) {
+	m.asks(o, ino)
 	m.fetch(o, ino, false, out)
 	m.reg(meta.RegOpen, o.mreq.Session, out)
 }
@@ -110,6 +112,9 @@ func (m *Machine) release(o *op, out *Output) {
 	last := file && m.opens(n) == 1
 	if last && (!m.lock(o, n) || !m.flush(o, n, out)) {
 		return
+	}
+	if file && h.file {
+		m.note(o, trace.FileReleased, h.ino, 0)
 	}
 	delete(m.handles, o.req.Fh)
 	m.freeFh = append(m.freeFh, h)
@@ -516,6 +521,8 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		}
 		fh = m.handle(ino, true)
 		m.handles[fh].open = o.req.Unique &^ fuseproto.UniqueResend
+		o.opening = 0
+		m.note(o, trace.FileOpened, ino, 0)
 	}
 	if n.owed && flags&fuseproto.OpenKeepCache == 0 {
 		m.handles[fh].drops = n.reported

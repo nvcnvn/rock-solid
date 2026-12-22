@@ -7,6 +7,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // Handle is a file handle the kernel holds, which a successor adopting the mount takes: its number,
@@ -107,6 +108,13 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 		m.files = append(m.files, a.Fh)
 	}
 	m.changed = true
+	for _, ino := range m.held {
+		var lost uint64
+		if m.nodes[ino].lossy {
+			lost = 1
+		}
+		m.note(&op{began: m.cfg.Session}, trace.FileAdopted, ino, lost)
+	}
 	for _, a := range handles {
 		if a.Unheld && !a.Fenced {
 			m.unheld(a.Fh, out)

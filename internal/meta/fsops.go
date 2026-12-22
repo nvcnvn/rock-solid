@@ -765,6 +765,21 @@ func (f *FS) Truncate(inode uint64, old, b *Attr, pending *Purge) error {
 	return f.setAttr(inode, old, b, pending, true, false)
 }
 
+// Cuts reports whether Truncate, given the same, leaves the inode a purge entry.
+func (f *FS) Cuts(old *Attr, size uint64, pending *Purge) bool {
+	_, due := f.cuts(old, size, pending)
+	return due
+}
+
+func (f *FS) cuts(old *Attr, size uint64, pending *Purge) (Purge, bool) {
+	r := Purge{size, old.AllocEnd, old.HoleLo, old.HoleHi}
+	if f.truncAtChunk {
+		r.Start = Chunks(size) * core.ChunkSize
+	}
+	r = r.trim()
+	return r, pending != nil || !r.empty() || size > old.Size
+}
+
 func (f *FS) setAttr(inode uint64, old, b *Attr, pending *Purge, cut, extend bool) error {
 	f.begin(slotOf(inode))
 	k := f.key(inode, InodeAttr, nil)
@@ -775,12 +790,7 @@ func (f *FS) setAttr(inode uint64, old, b *Attr, pending *Purge, cut, extend boo
 	}
 	if cut {
 		n.cut(Chunks(n.Size))
-		r := Purge{n.Size, old.AllocEnd, old.HoleLo, old.HoleHi}
-		if f.truncAtChunk {
-			r.Start = Chunks(n.Size) * core.ChunkSize
-		}
-		r = r.trim()
-		if pending != nil || !r.empty() || n.Size > old.Size {
+		if r, due := f.cuts(old, n.Size, pending); due {
 			f.purge(inode, pending, r)
 		}
 	}

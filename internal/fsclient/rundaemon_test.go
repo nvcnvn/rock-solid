@@ -174,7 +174,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 		r.next = r.session + 1
 	}
 	r.version++
-	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Volume: vol, Pool: r.pool(), Size: r.volSize, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
+	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Trace: r.conform.at(r.s, n), Volume: vol, Pool: r.pool(), Size: r.volSize, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
 		session: r.session, live: r.session, up: -1, refusedIDs: map[core.RequestID]bool{}}
 	if r.writeBack {
 		d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
@@ -932,11 +932,12 @@ func (r *fsRun) fence(d *daemon) {
 	r.take(d)
 }
 
-// evict fences d's session: at once, or in the truncate run as the control plane does, once the
-// daemon, cut off from renewing until past its lease's end, has let its lease run out, since a
-// drain that ends at the fence relies on the fenced daemon committing nothing after it.
+// evict fences d's session: at once, or in the truncate run and in one whose steps the recall model
+// checks as the control plane does, once the daemon, cut off from renewing until past its lease's
+// end, has let its lease run out, since a drain that ends at the fence, and the model, rely on the
+// fenced daemon committing nothing after it.
 func (r *fsRun) evict(d *daemon) {
-	if !r.truncating {
+	if !r.truncating && r.conform == nil {
 		r.fence(d)
 		return
 	}

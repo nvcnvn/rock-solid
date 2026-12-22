@@ -163,6 +163,7 @@ func (m *metaRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
 	m.out.Answers = m.out.Answers[:0]
 	if ask := m.sv.FetchSessions(); ask != 0 {
 		if t, ok := m.r.acked(); ok {
+			m.r.conform.table(&t)
 			m.sv.SetSessions(&t, ask)
 		}
 	}

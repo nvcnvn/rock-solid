@@ -15,6 +15,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // The errnos the machine answers with.
@@ -72,6 +73,8 @@ type Config struct {
 	// Exported is that the kernel's connection has FUSE_EXPORT_SUPPORT, so that entries carry a
 	// generation: without it the kernel holds inodes an older daemon gave generation 0.
 	Exported bool
+	// Trace takes the machine's records, trace.OutFile's; nil records none.
+	Trace func(trace.Record)
 }
 
 // Read asks for the keys of [Start, End), at most Limit, from the shard leader's lease reads; Reg
@@ -195,6 +198,12 @@ type plants struct {
 	// flushDropped fails a flush the chunk client refused for want of pool rather than sending it
 	// again.
 	lossToOwnOnly, lossToAll, lossKept, flushDropped bool
+	// answerClearsLater has a commit's answer clear the mark of the writes acknowledged since it
+	// was sent too, and timesLeaveWrites a utimes leave the writes before it to a later commit.
+	answerClearsLater, timesLeaveWrites bool
+	// raiseLetsGo has a write whose raise of the allocation is answered let go of the file before it
+	// sends its data, so that a drain waiting for the file misses it.
+	raiseLetsGo bool
 	// lockUnacked frees a fenced session's lock keys before its fence is acknowledged, lockLocal
 	// grants over a conflicting owner of the mount, locksDropped adopts no predecessor's lock, and
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
@@ -395,6 +404,12 @@ type op struct {
 	// answered a Txn of, and replayed one its replay record answered.
 	local             fuseproto.Errno
 	settled, replayed bool
+	// traced is the file of its Txn in flight that a trace has a record of, 0 for none, and
+	// tracedAs that record's step; began is the session the mount had when the request came.
+	traced, began uint64
+	tracedAs      trace.FileStep
+	// opening is the file whose open of o's in flight a trace has a record of, 0 for none.
+	opening uint64
 	// rereads counts a pieced read's reads again from its head.
 	rereads int
 	// flush is set while a flush of its file's buffer that it sent is in flight, of flushed
@@ -463,7 +478,7 @@ func (m *Machine) newOp() *op {
 	} else {
 		o = &op{buf: core.NoBuf, src: core.NoBuf}
 	}
-	o.since = m.tick
+	o.since, o.began = m.tick, m.cfg.Session
 	m.ops = append(m.ops, o)
 	return o
 }
@@ -489,6 +504,7 @@ func (m *Machine) done(o *op) {
 }
 
 func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
+	m.refused(o)
 	if m.fenced(&o.req) {
 		errno = EIO
 	} else if m.unsure(o) {
@@ -500,12 +516,16 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 		fh = m.resent(&o.req)
 	}
 	if o.req.Unique != 0 {
+		m.synced(o, trace.FileUnsynced)
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, errno)
 	} else if ownCommit(o) {
 		m.commitLost(o, errno, out)
 	} else if fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false); fl != nil && locking(o) && o.req.LockOwner != 0 {
 		// A close's unlock lets go as Linux does, and its key is settled after it (weaken).
 		o.dropped = true
+		if fl.releasing == o {
+			fl.releasing = nil
+		}
 		m.granted(o, fl, out)
 		return
 	}
@@ -519,8 +539,10 @@ func (m *Machine) empty(o *op, out *Output) {
 	switch {
 	case o.req.Unique == 0:
 	case o.lost != 0:
+		m.synced(o, trace.FileUnsynced)
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, o.lost)
 	default:
+		m.synced(o, trace.FileSynced)
 		out.Replies = fuseproto.AppendEmpty(out.Replies, o.req.Unique)
 	}
 	m.end(o, out)
@@ -774,6 +796,9 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		return
 	}
 	o.settled, o.replayed = true, r.Replayed
+	if r.FailedCheck >= 0 {
+		m.refused(o)
+	}
 	// A resent request's replayed failure indexes the Txn of a first send that may have been
 	// another process's, which this one, rebuilt from what it read, need not match. That send
 	// applied nothing, so the request runs again, under an ID whose record decides.
@@ -853,6 +878,7 @@ func entryKey(key []byte) bool {
 // errno.
 func (m *Machine) failed(o *op, out *Output) {
 	if o.req.Opcode == opDrain {
+		m.note(o, trace.FileRefused, o.req.NodeID, uint64(trace.FileDrain))
 		m.node(o.req.NodeID).draining = false
 		m.end(o, out)
 		return

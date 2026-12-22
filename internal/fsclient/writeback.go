@@ -3,6 +3,7 @@ package fsclient
 import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // wbuf is a file's write-back buffer: the acknowledged bytes [base, hi) of one chunk no flush has
@@ -96,6 +97,11 @@ func (m *Machine) count(o *op, n *node) {
 	n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
 	n.wrote, n.lastWrite, n.writes = true, max(n.lastWrite, o.now), n.writes+1
 	m.changed = m.changed || !wrote || !was && uncommitted(n)
+	step := trace.FileWrote
+	if o.step != writeChunk {
+		step = trace.FileBuffered
+	}
+	m.note(o, step, o.req.NodeID, o.req.Offset+uint64(o.req.Size))
 }
 
 // buffered answers a buffered WRITE, once a write that fills its chunk flushed it.

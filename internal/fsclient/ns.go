@@ -7,6 +7,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // up reads directory dir's parent into slot 0 unless the node holds it and o is no retry;
@@ -386,6 +387,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 	}
 	n := m.node(ino)
 	s := &o.req.Setattr
+	was := shown(n).Size
 	resize := s.Valid&fuseproto.AttrSize != 0 && (!m.plant.truncHeldSize || s.Size != shown(n).Size)
 	switch o.step {
 	case writePurge:
@@ -403,7 +405,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if resize && !m.fits(o, n, s.Size, nil, out) || !m.lock(o, n) {
 			return
 		}
-		o.carry = n.wrote && o.req.Opcode == fuseproto.OpSetattr && s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0
+		o.carry = n.wrote && !m.plant.timesLeaveWrites && o.req.Opcode == fuseproto.OpSetattr && s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0
 		if (resize || o.carry) && !m.flush(o, n, out) {
 			return
 		}
@@ -429,6 +431,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 		if o.req.Opcode == fuseproto.OpFallocate {
 			s.Size = max(s.Size, shown(n).Size)
+		}
+		if resize {
+			was = shown(n).Size
 		}
 		b, f := a, o.fields[:0]
 		switch resize = resize && s.Size != shown(n).Size; {
@@ -488,6 +493,16 @@ func (m *Machine) setattr(o *op, out *Output) {
 		o.attr, o.writes = b, n.writes
 		o.step = 3
 		switch {
+		case s.Valid&fuseproto.AttrSize != 0:
+			step := trace.FileResize
+			if m.cfg.Trace != nil && resize && b.Size < shown(n).Size && o.fs.Cuts(&a, b.Size, pending) {
+				step = trace.FileTruncate
+			}
+			m.sent(o, step, ino, s.Size, was)
+		case s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0 && a.Mode&meta.ModeType == meta.ModeFile:
+			m.sent(o, trace.FileTimes, ino, b.Size, a.Size)
+		}
+		switch {
 		case a.Mode&meta.ModeType == meta.ModeDir:
 			m.build(o, o.fs.SetDirAttr(ino, n.parent, o.now, f...), out)
 		case resize && b.Size < shown(n).Size:
@@ -497,6 +512,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 	case -1:
 		if o.carry && o.replayed && o.req.Unique&fuseproto.UniqueResend != 0 {
+			m.refused(o)
 			s.Valid &= fuseproto.AttrMtime | fuseproto.AttrMtimeNow
 			m.rerun(o, EIO, out)
 			return
@@ -513,6 +529,11 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if o.carry {
 			m.committed(o, n)
 		}
+		step := trace.FileTimed
+		if s.Valid&fuseproto.AttrSize != 0 {
+			step = trace.FileTruncated
+		}
+		m.answered(o, step, n.attr.Size)
 		switch {
 		case o.trunc:
 			m.handOut(o, n, ino, true, out)

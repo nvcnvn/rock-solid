@@ -1,0 +1,318 @@
+package fsclient
+
+import (
+	"cmp"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+	"github.com/nvcnvn/rock-solid/internal/trace"
+)
+
+// fileTrace keeps the OutFile records of a run's mounts, in the order they were made.
+type fileTrace struct {
+	now    func() core.Tick
+	recs   []trace.Record
+	fenced map[uint64]bool
+}
+
+// trace has the run's daemons, those already booted too, record their steps.
+func (r *fsRun) trace() {
+	r.conform = &fileTrace{fenced: map[uint64]bool{}}
+	for _, d := range r.ds {
+		if d != nil {
+			d.g.cfg.Trace = r.conform.at(r.s, d.n)
+			if d.g.m != nil {
+				d.g.m.cfg.Trace = d.g.cfg.Trace
+			}
+		}
+	}
+}
+
+// at is what records the steps of the mount on n, nil when the run keeps none.
+func (f *fileTrace) at(s *sim.Scheduler, n *sim.Node) func(trace.Record) {
+	if f == nil {
+		return nil
+	}
+	f.now = s.Time
+	return f.on(n.ID())
+}
+
+func (f *fileTrace) on(node uint32) func(trace.Record) {
+	return func(r trace.Record) {
+		r.Node = node
+		if f.now != nil {
+			r.Tick = f.now()
+		}
+		f.recs = append(f.recs, r)
+	}
+}
+
+// table records the fence of each session t shows gone, as the files' owner takes t: from then on
+// it refuses the session's Txns, which no mount records.
+func (f *fileTrace) table(t *chunkstore.SessionTable) {
+	if f == nil {
+		return
+	}
+	for s := uint64(1); s < t.Next; s++ {
+		if !f.fenced[s] && !slices.Contains(t.Live, s) {
+			f.fenced[s] = true
+			f.on(0)(trace.Record{Sim: true, Name: trace.OutFile, Fields: [trace.MaxFields]uint64{0, s, uint64(trace.FileFenced)}})
+		}
+	}
+}
+
+// conformRecords is how long a file's trace gets before it is cut, as TLC's time grows with the square
+// of it: what a run's first records show is a behavior, or not, whatever follows.
+const conformRecords = 400
+
+// write keeps the trace for scripts/conform.sh, one file for each file of the run, as the recall
+// model is of one: the CONFORM_FILES (default 4) that the most sessions wrote, busiest first.
+func (f *fileTrace) write(t *testing.T, name string) {
+	t.Helper()
+	dir := os.Getenv("CONFORM_DIR")
+	if dir == "" {
+		return
+	}
+	files := 4
+	if v := os.Getenv("CONFORM_FILES"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = n
+	}
+	type file struct {
+		ino           uint64
+		steps         int
+		seen, writers map[uint64]bool
+	}
+	var fs []*file
+	for _, r := range f.recs {
+		ino, session, step := r.Fields[0], r.Fields[1], trace.FileStep(r.Fields[2])
+		if ino == 0 {
+			continue
+		}
+		i := slices.IndexFunc(fs, func(x *file) bool { return x.ino == ino })
+		if i < 0 {
+			i, fs = len(fs), append(fs, &file{ino: ino, seen: map[uint64]bool{}, writers: map[uint64]bool{}})
+		}
+		fs[i].steps++
+		fs[i].seen[session] = true
+		if step == trace.FileWrote || step == trace.FileBuffered {
+			fs[i].writers[session] = true
+		}
+	}
+	slices.SortStableFunc(fs, func(a, b *file) int {
+		return cmp.Or(cmp.Compare(len(b.writers), len(a.writers)), cmp.Compare(b.steps, a.steps))
+	})
+	for i, x := range fs[:min(files, len(fs))] {
+		var b []byte
+		n := 0
+		for _, r := range f.recs {
+			if n < conformRecords && (r.Fields[0] == x.ino || r.Fields[0] == 0 && x.seen[r.Fields[1]]) {
+				b = append(r.Append(b), '\n')
+				n++
+			}
+		}
+		to := name
+		if i > 0 {
+			to = fmt.Sprintf("%s-%d", name, i+1)
+		}
+		if err := os.WriteFile(filepath.Join(dir, to+".trace"), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// recallScript is two nodes on one file. A slow write of node 1's is acknowledged while another
+// process's commit is in flight, then closed; node 2 appends and node 1, which has not looked
+// since, truncates to the size it last saw; node 1 writes and sets the file's times, then closes;
+// and process 1 of node 1 closes the file it locked while process 2 locks it, appends and
+// unlocks, before node 2 takes the lock. Last, node 2 truncates and node 1 is asked to drain while
+// a write of it waits for its raise of the allocation.
+func recallScript(t *testing.T, p plants) *fileTrace {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	h.m.plant = p
+	ino, fh := h.create(meta.RootInode, "f")
+	fh2 := h.open(ino).Fh
+	other := otherNode(h)
+	other.m.cfg.Trace = f.on(2)
+	other.entry(other.lookup(meta.RootInode, "f"))
+	ofh := other.open(ino).Fh
+	flush := func(h *mount, fh uint64) {
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	}
+
+	purge := func() {
+		for _, m := range []*mount{h, other} {
+			m.m.Drain(&m.ctx, ino, 1, &m.out)
+			m.serve()
+		}
+		key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+		h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+	}
+	truncate := func(h *mount, size uint64) {
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: size}}))
+	}
+
+	h.ok(h.write(ino, fh, 0, words(1, 0, 8192)))
+	flush(h, fh)
+
+	h.held = true
+	w2 := h.write(ino, fh2, 4096, words(3, 4096, 4096))
+	slow := h.chunks
+	h.chunks = nil
+	w1 := h.write(ino, fh, 0, words(2, 0, 4096))
+	h.chunksLand()
+	h.ok(w1)
+	c1 := h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh})
+	commit := h.takeSent()
+	h.answerChunk(slow[0])
+	h.serve()
+	h.ok(w2)
+	h.answerTxn(commit[0])
+	h.serve()
+	h.held = false
+	h.settle()
+	h.ok(c1)
+	flush(h, fh2)
+
+	other.ok(other.write(ino, ofh, 8192, words(4, 8192, 4096)))
+	flush(other, ofh)
+	truncate(h, 8192)
+	purge()
+
+	h.ok(h.write(ino, fh, 0, words(5, 0, 512)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMtime, Mtime: 1}}))
+	flush(h, fh)
+
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.ok(h.write(ino, fh, 8192, words(6, 8192, 64)))
+	h.held = true
+	h.send(closing(ino, fh, 1, false))
+	commit = h.takeSent()
+	h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh2, 2, 0, wholeFile, fuseproto.LockWrite, false)))
+	w := h.write(ino, fh2, 8256, words(7, 8256, 64))
+	h.chunksLand()
+	h.ok(w)
+	unlock := h.send(lk(fuseproto.OpSetlk, ino, fh2, 2, 0, wholeFile, fuseproto.LockUnlock, false))
+	h.answerTxn(commit[0])
+	h.serve()
+	slices.Reverse(h.sent)
+	h.held = false
+	h.settle()
+	h.ok(unlock)
+	other.ok(other.send(lk(fuseproto.OpSetlkw, ino, ofh, 3, 0, wholeFile, fuseproto.LockWrite, false)))
+	other.ok(other.send(lk(fuseproto.OpSetlk, ino, ofh, 3, 0, wholeFile, fuseproto.LockUnlock, false)))
+
+	h.held = true
+	w = h.write(ino, fh2, core.ChunkSize, words(8, 0, 64))
+	if len(h.sent) == 0 {
+		return f // A plant left the file another size, whose write waits for no raise.
+	}
+	raise := h.takeSent()[0]
+	landed := h.apply(raise.Txn)
+	truncate(other, 4096)
+	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.serve()
+	h.m.TxnDone(&h.ctx, raise.Token, &landed, nil, &h.out)
+	h.serve()
+	h.held = false
+	h.chunksLand()
+	h.settle()
+	h.ok(w)
+	purge()
+	flush(h, fh2)
+	return f
+}
+
+// recallPlants are the rules of the recall model whose loss scripts/conform.sh plants recall
+// expects its check to reject the script for.
+var recallPlants = []struct {
+	name string
+	p    plants
+}{
+	{"carriesOnce", plants{carriesOnce: true}},
+	{"answerClearsLater", plants{answerClearsLater: true}},
+	{"truncHeldSize", plants{truncHeldSize: true}},
+	{"timesLeaveWrites", plants{timesLeaveWrites: true}},
+	{"raiseLetsGo", plants{raiseLetsGo: true}},
+}
+
+func TestConformScriptedRecall(t *testing.T) {
+	recallScript(t, plants{}).write(t, "recall-scripted")
+}
+
+// clearsLater reports whether a commit's answer left its node with nothing to commit though it had
+// acknowledged a write since it sent the commit.
+func clearsLater(f *fileTrace) bool {
+	later := map[uint64]bool{}
+	for _, r := range f.recs {
+		switch session := r.Fields[1]; trace.FileStep(r.Fields[2]) {
+		case trace.FileCommit:
+			later[session] = false
+		case trace.FileWrote, trace.FileBuffered:
+			later[session] = true
+		case trace.FileCommitted:
+			if later[session] && r.Fields[4] == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Planted answerClearsLater, a commit's answer clears the mark of a write acknowledged since, whose
+// own close then commits nothing.
+func TestAnAnswerClearingLaterWritesFailsTheScript(t *testing.T) {
+	if clearsLater(recallScript(t, plants{})) {
+		t.Error("a commit's answer cleared the mark of a write acknowledged since it was sent")
+	}
+	if !clearsLater(recallScript(t, plants{answerClearsLater: true})) {
+		t.Error("the plant cleared no mark of a later write")
+	}
+}
+
+// Keeps, for scripts/conform.sh plants recall, the script's trace under each plant.
+func TestRecallPlantsKeepTraces(t *testing.T) {
+	for _, c := range recallPlants {
+		recallScript(t, c.p).write(t, "recall-plant-"+c.name)
+	}
+}
+
+// The mixed clients run, whose locks, appends, closes, fences and adoptions the check reads.
+func TestConformRecallMixed(t *testing.T) {
+	seeds.Run(t, 1, 2, func(seed uint64) {
+		r := newMixRun(t, seed, plants{})
+		r.lapsing, r.adopting, r.writeBack = seed%2 == 1, seed%4 == 2, seed%3 == 0
+		r.trace()
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		r.conform.write(t, fmt.Sprintf("recall-mixed-%d", seed))
+	})
+}
+
+// The truncate run, whose truncates, drains and fsyncs the check reads.
+func TestConformRecallTruncate(t *testing.T) {
+	seeds.Run(t, 1, 2, func(seed uint64) {
+		r := newTruncRun(t, seed, plants{})
+		r.writeBack = seed%2 == 1
+		r.trace()
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		r.conform.write(t, fmt.Sprintf("recall-truncate-%d", seed))
+	})
+}

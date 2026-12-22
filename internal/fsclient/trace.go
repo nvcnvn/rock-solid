@@ -1,0 +1,105 @@
+package fsclient
+
+import (
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/trace"
+)
+
+// note records step of o on file ino, whose third value is whether the node holds writes no commit
+// carried: it may, for all the node knows, of a session it left.
+func (m *Machine) note(o *op, step trace.FileStep, ino, v uint64) {
+	if m.cfg.Trace == nil {
+		return
+	}
+	n := m.nodes[ino]
+	m.noted(o, step, ino, v, n != nil && n.wrote || o.began != m.cfg.Session)
+}
+
+func (m *Machine) noted(o *op, step trace.FileStep, ino, v uint64, w bool) {
+	var b uint64
+	if w {
+		b = 1
+	}
+	m.record(o, step, ino, v, b)
+}
+
+func (m *Machine) record(o *op, step trace.FileStep, ino, v, w uint64) {
+	if m.cfg.Trace != nil {
+		m.cfg.Trace(trace.Record{Name: trace.OutFile, Fields: [trace.MaxFields]uint64{ino, o.began, uint64(step), v, w}})
+	}
+}
+
+// sent records step, a Txn of o's that o.traced names until it is settled: answered, or refused.
+func (m *Machine) sent(o *op, step trace.FileStep, ino, v, w uint64) {
+	o.traced, o.tracedAs = ino, step
+	m.record(o, step, ino, v, w)
+}
+
+// asks records that o asks to open file ino, once however often it asks.
+func (m *Machine) asks(o *op, ino uint64) {
+	if o.opening != ino {
+		m.unopened(o)
+		o.opening = ino
+		m.record(o, trace.FileOpening, ino, 0, 0)
+	}
+}
+
+// unopened records that the open o asked for gives it no handle.
+func (m *Machine) unopened(o *op) {
+	if ino := o.opening; ino != 0 {
+		o.opening = 0
+		m.note(o, trace.FileRefused, ino, uint64(trace.FileOpening))
+	}
+}
+
+// refused records that o's Txn, if one of those sent names, did not commit as sent, or may have
+// with no answer to say so.
+func (m *Machine) refused(o *op) {
+	m.unopened(o)
+	if ino := o.traced; ino != 0 {
+		o.traced = 0
+		m.note(o, trace.FileRefused, ino, uint64(o.tracedAs))
+	}
+}
+
+// answered records step, the answer of the Txn o sent.
+func (m *Machine) answered(o *op, step trace.FileStep, v uint64) {
+	if ino := o.traced; ino != 0 {
+		o.traced = 0
+		m.note(o, step, ino, v)
+	}
+}
+
+// covered records a lock or unlock of o's that the session's key covers and stays as it is. An unlock
+// a successor takes before it read whether there is a key has no record: the release it leads to has.
+func (m *Machine) covered(o *op, fl *fileLocks) {
+	switch {
+	case lockMode(o.req.Lock.Type) != 0:
+		m.note(o, trace.FileLockShared, fl.ino, uint64(fl.kind|fl.key))
+	case fl.releasing == o && fl.key == 0:
+		fl.releasing = nil
+		m.note(o, trace.FileUnlocked, fl.ino, 0)
+	case fl.releasing == o:
+		fl.releasing = nil
+		m.note(o, trace.FileKept, fl.ino, 0)
+	case fl.key != 0 && fl.owner(o.req.LockOwner) >= 0:
+		m.note(o, trace.FileUnlockShared, fl.ino, 0)
+	}
+}
+
+// freeing records the Txn that deletes the key, and the release it ends if no unlock started one, as
+// a successor's of a key no lock it adopted needs.
+func (m *Machine) freeing(o *op, fl *fileLocks) {
+	if fl.releasing == nil {
+		fl.releasing = o
+		m.note(o, trace.FileUnlock, fl.ino, 0)
+	}
+	m.sent(o, trace.FileFree, fl.ino, 0, 0)
+}
+
+// synced records step, the answer of o if it is a FLUSH or an FSYNC.
+func (m *Machine) synced(o *op, step trace.FileStep) {
+	if o.req.Opcode == fuseproto.OpFlush || o.req.Opcode == fuseproto.OpFsync {
+		m.note(o, step, o.req.NodeID, 0)
+	}
+}
