@@ -191,6 +191,20 @@ touch "$T/full"; rc=0; BOXRUN_RUNNER=rs-test bash "$script" JOBS=4 scripts/seeds
 check "a full VM's waiters take no place on the Mac, and seeds take its free cpu" "$rc $(xargs <"$T/booked") $(tail -1 "$T/cmd")" "0 3 env JOBS=3 scripts/seeds.sh"
 echo 1 >"$T/free"; : >"$T/booked"; BOXRUN_RUNNER=rs-test bash "$script" JOBS=4 scripts/seeds.sh TestA >"$T/out" 2>&1 </dev/null
 check "but under half of what they want not at once" "$(xargs <"$T/booked")" 4
+# rs-ci lends a run the memory of one of its GitHub runners while they are idle and no gate plans; m is what the VM keeps back.
+cat >"$T/bin/ssh" <<EOF
+#!/bin/bash
+case "\$*" in *"; kb="*) echo 0; exit 0 ;; *"res run --now"*) ;; *) exit 0 ;; esac
+case "\$*" in *" m=6"*) exit 0 ;; *) exit 75 ;; esac
+EOF
+printf '#!/bin/bash\ncase "$*" in *lane*) exit 1 ;; esac\n' >"$T/bin/pgrep"; chmod +x "$T/bin/pgrep"
+printf '#!/bin/bash\necho >>"%s"; [ $(grep -c "" "%s") -lt 5 ] || kill -TERM $PPID\n' "$T/naps" "$T/naps" >"$T/bin/sleep"
+mkdir -p "$HOME/.cache/rock-solid"; touch "$HOME/.cache/rock-solid/rs-ci.ready"
+lent() { : >"$T/booked"; : >"$T/naps"; rc=0; BOXRUN_RUNNER=rs-ci bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?; echo "$rc $(grep -c '' "$T/booked")"; }
+hub "2 gate gate/x 5 test:in_progress:ubuntu-latest"; check "an idle runner's memory is lent" "$(lent)" "0 1"
+hub "2 gate gate/x 5 plan:in_progress:sys2-gate"; check "not while a gate plans" "$(lent)" "130 0"
+hub "2 try try/x 5 try:queued:rs-mac"; check "not while a job wants the runner" "$(lent)" "130 0"
+rm "$T/bin/pgrep"; ended completed
 # Interrupted while its hosted run is held, boxrun cancels the run and lifts the hold, so preempt.py does not rerun it.
 ended in_progress; rm -f "$held" "$T/H/rerun-done"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0; exit 0 ;; esac\nexit 75\n' >"$T/bin/ssh"

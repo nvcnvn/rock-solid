@@ -17,7 +17,7 @@
 # BOXRUN_DRY=1 prints each runner's booking and whether its ledger admits it now, and runs nothing.
 # A runner admits runs while they fit beside what runs there, in its own ledger (~/runs/res, a copy of the
 # Mac's res): the Mac's Lima VM rs-ci (rs-ci.sh; arm64, 10 cpu / 18 GB less its two GitHub runners, 4 cpu
-# each while busy and 12 GB always, so 6 GB at most), which boxrun starts when it is down and waits for up to 2 minutes before hosted, the Lima VM rs-test while it is up (arm64, 6 cpu / 14 GB, no java, so
+# each while busy and 12 GB always, so 6 GB at most, and 12 in all while no job or gate wants them), which boxrun starts when it is down and waits for up to 2 minutes before hosted, the Lima VM rs-test while it is up (arm64, 6 cpu / 14 GB, no java, so
 # no TLC), a run that fits either booking its cpu in the Mac's ledger too, seeds.sh with fewer processes when less is free there, the lent laptop lap (amd64, 8 of 14
 # threads / 8 GB; a night sweep job there is cancelled for the run) and the SYS-2 box (amd64, work.slice's 8 threads / 20 GB less the soak, the posix
 # suites and the jobs of its two GitHub runners). Runs at once on one runner have worktrees of their own.
@@ -319,10 +319,23 @@ exit \$rc" </dev/null &
 	# The runner is asked first whether the run fits it, and the Mac's ledger only then: the Mac's refusal keeps the run a place in the
 	# Mac's line, which others wait behind, and a run that waits for the VM's memory takes none.
 	in_ledger true
+	# One idle GitHub runner's 6 GB are lent to a run; the entry's name tells mac-runners.sh to offer gates one runner fewer meanwhile.
+	if [ "$r:$rc" = rs-ci:75 ] && macs_idle; then
+		rc=0 tenants=${tenants/m=12/m=6}
+		res=("${res[@]/boxrun in rs-ci:/boxrun in rs-ci (lent):}")
+		in_ledger true
+	fi
 	if [ $rc = 0 ]; then in_ledger "$job" ${res[@]+"${res[@]}"}; else res=(); fi
 	[ ! -s "$sshlog" ] || cat "$sshlog" >&2
 	[ $rc != 75 ] || [ -z "$why" ] || [ ${#res[@]} = 0 ] || echo "boxrun: $r books its $cpu cpu on the Mac too: $(~/.claude/bin/res ls | head -1)" >&2
 	return $rc
+}
+
+# macs_idle says whether no job for the Mac's GitHub runners is queued, under way or about to be planned.
+macs_idle() {
+	! pgrep -f 'lane\.py (ship|batch|batch-drop|plan --go)( |$)' >/dev/null && dev_github -e '.jobs as $j | [.runs[] | select(.status != "completed")
+		| {gate: (.path | endswith("/gate.yml")), jobs: [$j["\(.id)"] // [] | .[] | select(.status != "completed")], none: (($j["\(.id)"] // []) == [])}]
+		| all(.[]; all(.jobs[]; .labels | index("rs-mac") | not) and ((.gate | not) or (.none or any(.jobs[]; .name == "changes" or .name == "wait" or .name == "plan") | not)))' >/dev/null
 }
 
 # local_run <waited s> runs the command on the Mac itself, in a worktree of its own, if the Mac's ledger admits it

@@ -37,6 +37,8 @@ beat() {
   [ "$bad" = 0 ] || { echo "mac-runners: a runner labelled rs-mac is not rs-ci; not offered" >&2; return 1; }
   # With the VM up (no GB), only the runners GitHub has online: a service systemd calls active may not be.
   [ -n "${1:-}" ] || n=${online:-0}
+  # A boxrun in the VM has one idle runner's memory (scripts/dev/boxrun.sh).
+  ! grep -q ' boxrun in rs-ci (lent): ' <<<"$("$HOME/.claude/bin/res" ls 2>/dev/null)" || n=$((n - 1))
   [ "$n" -gt 0 ] || { echo "mac-runners: no rs-ci runner online; not offered" >&2; return 1; }
   # The ledger's cpu less every entry but the runners' own jobs and the fleet's, whose chunk ends within a
   # minute of a runner's job waiting in the ledger (tools/fleet); and its free memory.

@@ -412,6 +412,12 @@ for c in "1 2 0 no" "0 0 35 no" "0 0 34 2" "0 1 - 1" "0 0 - no"; do
 	[ "$(sed 's/@.*//' "$hb/out" 2>/dev/null || echo no)" = "$want" ] ||
 		{ echo "gate-branch-test: mac-runners.sh beat with $bad non-rs-ci and $online rs-ci runners online and ${gb:-no} GB wanted of 34 free: offered \"$(cat "$hb/out" 2>/dev/null)\", want $want" >&2; exit 1; }
 done
+# While a boxrun has one runner's memory, one runner fewer is offered.
+hbrunners 0 2; rm -f "$hb/out"
+cp "$hb/home/.claude/bin/res" "$hb/home/.claude/bin/res.bak"
+awk '/^L$/ && !d { print "  running     2 cpu     0 GB     1m  pid 5  rock-solid boxrun in rs-ci (lent): x"; d = 1 } { print }' "$hb/home/.claude/bin/res.bak" >"$hb/home/.claude/bin/res"
+env HOME="$hb/home" RS_DEV_STATE="$hb/state" HB_OUT="$hb/out" PATH="$hb/bin:$PATH" scripts/mac-runners.sh beat 2>/dev/null || true
+[ "$(sed 's/@.*//' "$hb/out" 2>/dev/null)" = 1 ] || { echo "gate-branch-test: mac-runners.sh beat beside a lent boxrun: \"$(cat "$hb/out" 2>/dev/null)\", want 1 runner" >&2; exit 1; }
 
 # Other runs: a sweep, 3, which the gate has just cancelled; gate run 4, on a commit before the TLC
 # runner, so it shares no cache key; a try run, 5; gate runs 7, on this tree with one spec changed, and 8,
