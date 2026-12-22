@@ -54,6 +54,7 @@ var goldenKeys = map[string]Key{
 	"volume/0/record":       {Space: SpaceVolume, Tag: VolumeRecord},
 	"volume/0/name/pvc-a":   {Space: SpaceVolume, Tag: VolumeName, Name: b("pvc-a")},
 	"volume/0/client/7":     {Space: SpaceVolume, Tag: VolumeClient, ID: 7},
+	"volume/0/load":         {Space: SpaceVolume, Tag: VolumeLoad},
 	"fs/1/0:1/a":            fsKey(1, ino(0, 1), InodeAttr),
 	"fs/5/2:1/a":            fsKey(5, ino(2, 1), InodeAttr),
 	"fs/5/2:3/x/user.big":   with(fsKey(5, ino(2, 3), InodeXattr), func(k *Key) { k.Name = b("user.big") }),

@@ -3,10 +3,14 @@ package node
 import (
 	"testing"
 
+	"go.etcd.io/raft/v3/raftpb"
+
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/raftshard"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -53,5 +57,43 @@ func TestADeviceLoopAnswersWhatComesBeforeItsDeviceStarts(t *testing.T) {
 		meta.DecodeAnswer(pool, &acts[0].Msg, &a) != nil || a.Token != 3 || a.Err != want ||
 		meta.DecodeReadAnswer(pool, &acts[1].Msg, &ra) != nil || ra.Token != 4 || ra.Err != want {
 		t.Fatalf("answered %+v: %+v, %+v", acts, a, ra)
+	}
+}
+
+// The facts of a restored group's replica say the group waits for its load, as status reads them;
+// those of a group no restore made do not.
+func TestAReplicasFactsSayItsGroupIsBeingRestored(t *testing.T) {
+	for _, restored := range []bool{false, true} {
+		st := raftshard.NewStorage()
+		if err := st.ApplySnapshot(raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: 1, Term: 1, ConfState: raftpb.ConfState{Voters: []uint64{1}}}}); err != nil {
+			t.Fatal(err)
+		}
+		cfg := meta.Config{Tree: lsm.Config{MaxPiece: 64 << 10}, Restored: restored}
+		cfg.Raft = raftshard.Config{ID: 1, Group: 21, Storage: st, Seed: 1}
+		sh, err := meta.NewShard(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := core.Context{Now: 7_000_000, Raw: 7_000_000}
+		if r := replicaFacts(&ctx, sh, 0, nil, nil)[0]; r.Restoring != restored || (r.RestoreIdleUs != 0) != restored {
+			t.Errorf("a replica restored %v reports %+v", restored, r)
+		}
+		sh.Close()
+	}
+}
+
+// A device starts the replicas of data groups a metadata restore made as such, by the shard map it
+// starts with, so a restart in the middle of the load finds them closed; no other group's.
+func TestADeviceStartsARestoredGroupsReplicaAsOne(t *testing.T) {
+	for restores := range uint64(3) {
+		ctx := core.Context{Now: 1, Raw: 1, Pool: sim.NewPool(16<<20, 0)}
+		dl := DeviceLoop{Cfg: DeviceConfig{Device: 7, Blocks: devBlocks, Store: storetest.Config(), Seed: 1, Group: group, Ctl: ctl}}
+		plans := []meta.Group{{ID: group}, {ID: group + 1 + restores, Start: []byte{meta.SpaceVolume}}}
+		if !dl.Take(&ctx, &Output{Member: true, Plans: plans}) || len(dl.Cfg.Metas) != 1 {
+			t.Fatalf("the device started with %d data groups' settings", len(dl.Cfg.Metas))
+		}
+		if at, later := dl.Cfg.Metas[0].Shard.Restored, dl.D.cfg.metaOf(plans).Shard.Restored; at != (restores > 0) || later != at {
+			t.Errorf("after %d restores the group's replica starts as a restore's: %v, one hosted later: %v", restores, at, later)
+		}
 	}
 }

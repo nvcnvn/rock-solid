@@ -366,3 +366,136 @@ func TestARestoreGivesNoFileOrVolumeAnIDUsedBefore(t *testing.T) {
 		}
 	}
 }
+
+// Through the kernel, a client stopped (SIGSTOP), as in a paused VM, while its cluster is restored,
+// and running again before the restore has loaded anything, with volumes created all the while: the
+// restore waits for the client's session to be fenced, no file or volume made then or later takes
+// the ID of one of the export, whose files keep their bytes, and the client's open handles, of a
+// restored file and of a lost one, write nothing. `volume list` then ends, whatever IDs are skipped.
+func TestARestoreUnderAPausedClientAndVolumeCreatesHandsOutNoExportedID(t *testing.T) {
+	r := newRestoreRun(t)
+	other, err := os.MkdirTemp(os.Getenv("RS_FUSE_DIR"), "paused")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Unmount(other, unix.MNT_DETACH); _ = os.Remove(other) })
+	var out output
+	client := startNode(t, fmt.Sprintf("-node 3 -ctl 1=127.0.0.1:%d -group %d -listen 127.0.0.1:%d -peers 2=127.0.0.1:%d -role client -mount 1:%s",
+		r.base, ctlGroup, freeBase(t, 1), r.base+1, other), &out)
+	if !within(60*time.Second, func() bool { return mounted(other) }) {
+		t.Fatalf("the client never mounted; it said:\n%s", out.String())
+	}
+	kept, inos := map[string][]byte{}, map[uint64]string{meta.RootInode: "the root"}
+	create := func(name string) (*os.File, uint64, error) {
+		f, err := os.OpenFile(filepath.Join(other, name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+		if err != nil {
+			return nil, 0, err
+		}
+		st, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return nil, 0, err
+		}
+		return f, st.Sys().(*syscall.Stat_t).Ino, nil
+	}
+	var held *os.File
+	// Up to where the next create but one asks for another reservation.
+	for i, last := 0, uint64(0); last < 57; i++ {
+		name := fmt.Sprint("kept", i)
+		kept[name] = bytes.Repeat([]byte{byte(i + 1)}, 8192)
+		f, ino, err := create(name)
+		if err == nil {
+			_, err = f.Write(kept[name])
+		}
+		if err == nil {
+			err = f.Sync()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last, inos[ino] = ino, name; held == nil {
+			held = f
+		} else {
+			_ = f.Close()
+		}
+	}
+	path := r.export()
+	lost, ino, err := create("lost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inos[ino] = "lost"
+
+	group := func() (id uint64) {
+		onCtl(t, r.pc, func(_ *core.Context, c *meta.Control) bool {
+			if c != nil {
+				id = c.ShardMap().Groups[1].ID
+			}
+			return true
+		})
+		return id
+	}
+	_ = client.Process.Signal(syscall.SIGSTOP)
+	old, stop, ended := group(), make(chan struct{}), make(chan struct{}, 3)
+	each := func(every time.Duration, do func(n int)) {
+		defer func() { ended <- struct{}{} }()
+		for n := 0; ; n++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(every):
+				do(n)
+			}
+		}
+	}
+	made := 0
+	makeFile := func(name string) {
+		f, ino, err := create(name)
+		if err != nil {
+			return
+		}
+		if made++; inos[ino] != "" {
+			t.Errorf("%s has the inode number %#x of %s", name, ino, inos[ino])
+		}
+		inos[ino] = name
+		_ = f.Close()
+	}
+	go each(5*time.Millisecond, func(n int) { makeFile(fmt.Sprint("during", n)) })
+	go each(100*time.Millisecond, func(int) {
+		if _, said := volume(r.base, r.base+1, "-pool", "1", "-size", "1073741824"); strings.Contains(said, "volume 1 created") {
+			t.Errorf("a volume created across the restore took the exported one's ID: %s", said)
+		}
+	})
+	go func() {
+		for group() == old {
+			time.Sleep(50 * time.Millisecond)
+		}
+		_ = client.Process.Signal(syscall.SIGCONT)
+		ended <- struct{}{}
+	}()
+	r.restore(path)
+	time.Sleep(2 * time.Second)
+	close(stop)
+	for range 3 {
+		<-ended
+	}
+	during := made
+	for n := range 150 {
+		makeFile(fmt.Sprint("after", n))
+	}
+	if made-during != 150 {
+		t.Errorf("the client made %d of 150 files after the restore; it said:\n%s", made-during, out.String())
+	}
+	for name, f := range map[string]*os.File{"kept0": held, "lost": lost} {
+		_, err := f.WriteAt([]byte("late"), 100)
+		if err := errors.Join(err, f.Sync()); err == nil {
+			t.Errorf("a write through the handle of %s, open since before the restore, was taken", name)
+		}
+	}
+	var said bytes.Buffer
+	if code := runVolume(strings.Fields(fmt.Sprintf("volume list -ctl 1=127.0.0.1:%d -group %d -peers 2=127.0.0.1:%d", r.base, ctlGroup, r.base+1)), &said, &said); code != 0 || !strings.HasPrefix(said.String(), "volume 1: ") {
+		t.Errorf("volume list exited %d: %s", code, said.String())
+	}
+	r.mountClient()
+	r.expect(kept)
+}

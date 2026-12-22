@@ -2224,6 +2224,13 @@
             },
             "type": "object"
           },
+          "restore_idle_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "restoring": {
+            "type": "boolean"
+          },
           "round_us": {
             "minimum": 0,
             "type": "integer"

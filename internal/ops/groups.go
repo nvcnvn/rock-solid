@@ -46,6 +46,8 @@ type GroupStatus struct {
 	// leaderless is whether a metadata group's voters read name no leader while a majority is up,
 	// and electing whether that alone keeps it from Healthy, within a failover's budget.
 	leaderless, electing bool
+	// restore is the rule of a group a metadata restore made and has not loaded whole, empty for any other.
+	restore string
 }
 
 // VoterChange is a control-plane voter's replacement or deletion: its node, whether it is done, and
@@ -229,7 +231,9 @@ func (v *view) groups() []GroupStatus {
 			s.seats = [][]seat{v.half(g.Group, ids, seats, heard)}
 		}
 		s.rate(uint32(len(g.Voters)), live, causes)
-		s.Purge, s.purgeBad = v.purger(g.Group)
+		if lead == nil || !lead.Restoring {
+			s.Purge, s.purgeBad = v.purger(g.Group)
+		}
 		if n := len(g.Voters); s.Health == Healthy && n < groupVoters {
 			s.Health, s.Text = Degraded, fmt.Sprintf("%d of %d voters placed, so one node stopping leaves it without a majority: a cluster needs three nodes that hold metadata", n, groupVoters)
 		}
@@ -247,6 +251,14 @@ func (v *view) groups() []GroupStatus {
 			}
 		}
 		s.Text += hangNear(lead)
+		if lead != nil && lead.Restoring && s.Leader != 0 && !s.NoMajority {
+			s.Health, s.restore = Unavailable, "restore_loading"
+			s.Text = "restore loading: it answers no client until rock-solid meta restore ends"
+			if idle := us(lead.RestoreIdleUs); idle > restoreIdle {
+				s.restore = "restore_unfinished"
+				s.Text = fmt.Sprintf("restore unfinished: nothing loaded for %s, and it answers no client until rock-solid meta restore is run again, from the same export", idle.Round(time.Second))
+			}
+		}
 		// A voter at term 0 with nothing committed is one no leader reached, so the group's
 		// configuration may not hold it: the voters that can elect are the others.
 		if n := uint32(len(g.Voters)) - blanks; s.Health == Unavailable && s.Leader == 0 && len(lost) > 0 && 2*(n-uint32(len(lost))) <= n {
@@ -757,6 +769,9 @@ func (v *view) voterChanges(group uint64, lead *Replica) []VoterChange {
 // purgeStallAfter is how long a purger may hold entries without finishing one before `status` says so: past
 // recall_timeout plus session_lease (40 s), the longest a file's drain waits on a silent mount.
 const purgeStallAfter = time.Minute
+
+// restoreIdle is how long a load that a restore runs may send nothing before status calls the restore unfinished.
+const restoreIdle = 30 * time.Second
 
 // purgeSeen is how long a purger holds entries unfinished before `facts --diff` shows a row: a purge normally
 // ends within 100 ms of its last change.

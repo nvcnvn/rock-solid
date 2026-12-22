@@ -151,7 +151,7 @@ func (sv *Server) drainNow(ctx *core.Context, s *Shard, acts []core.Action) []co
 
 func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) error, dst []PurgePunch) []PurgePunch {
 	i := slices.IndexFunc(sv.purgers, func(p purger) bool { return p.group == s.group })
-	if s.raft.Leader() != s.id || s.halted != 0 {
+	if !s.serving() {
 		if i >= 0 {
 			sv.purgers = slices.Delete(sv.purgers, i, i+1)
 		}
