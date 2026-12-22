@@ -68,6 +68,8 @@ line is linked; this page says what to expect.
   file while it writes, of the same kind the readers take (`flock` and `fcntl` locks never conflict); that
   includes `truncate`, `chmod`, `chown`, `touch`, `fallocate`, `copy_file_range` and opening with
   `O_TRUNC`. No mount option turns it off. ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
+- **`fallocate` reserves no space.** It sets a file's size, punches holes and zeroes ranges, but a later write
+  to the file can still fail with `ENOSPC` when the pool is full.
 - **Quotas are checked against a sum up to 5 s old** on each node, so writers on several nodes can
   overshoot a PVC's size by a few seconds' writes.
 - **Rolling upgrades only between builds that keep the wire:** daemons of two builds talk only while

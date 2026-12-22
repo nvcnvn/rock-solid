@@ -16,16 +16,20 @@ const (
 // that the volume's size has room for it. A punch flushes the node's buffered writes to the file,
 // zeroes the range below the size and alloc_end, its ends outside the hole, as fresh attributes
 // give them, through the chunks' punches, then sets the mtime as a SETATTR does, so another node's next open drops its
-// cache of the file. Its range may pass the largest file.
+// cache of the file. Its range may pass the largest file. A zero range is a punch, as neither
+// reserves space. Without KEEP_SIZE it first checks that the volume's size has room, zeroes past
+// the size too, where a write no commit counted may have left bytes, then raises the size to its end.
 func (m *Machine) fallocate(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
 	off, end := o.req.Offset, o.req.Offset+o.req.Length
-	punch := o.req.OpFlags == fuseproto.FallocPunchHole|fuseproto.FallocKeepSize
+	grows := o.req.OpFlags&fuseproto.FallocKeepSize == 0
+	zero := o.req.OpFlags&^fuseproto.FallocKeepSize == fuseproto.FallocZeroRange
+	punch := zero || o.req.OpFlags == fuseproto.FallocPunchHole|fuseproto.FallocKeepSize
 	switch {
 	case o.req.Setattr.Valid != 0:
 		m.setattr(o, out)
-	case end < off || end > core.ChunkSize<<32 && !punch:
+	case end < off || end > core.ChunkSize<<32 && (grows || !punch):
 		m.fail(o, EFBIG, out)
 	case o.req.OpFlags == fuseproto.FallocKeepSize:
 		grow := end - min(end, shown(n).Size)
@@ -38,11 +42,15 @@ func (m *Machine) fallocate(o *op, out *Output) {
 	case o.req.OpFlags != 0 && !punch:
 		m.fail(o, EOPNOTSUPP, out)
 	case o.step == fallocPunched:
-		o.step = 0
+		// The bytes are zeroed, so a file truncated meanwhile is not refused for space.
+		o.step, o.sized = 0, true
 		o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrMtimeNow}
+		if grows && end > shown(n).Size {
+			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrMtimeNow, Size: end}
+		}
 		m.setattr(o, out)
-	case o.step == 0:
-		if m.lock(o, n) && m.flush(o, n, out) {
+	case o.step == 0 || o.step == writeQuota:
+		if (o.step == 0 || m.fits(o, n, end, nil, out)) && m.lock(o, n) && m.flush(o, n, out) {
 			m.fetch(o, ino, false, out)
 			o.step = fallocFetched
 		}
@@ -57,8 +65,14 @@ func (m *Machine) fallocate(o *op, out *Output) {
 			m.fail(o, EIO, out)
 			return
 		}
+		if zero && grows && !m.fits(o, n, end, nil, out) {
+			return
+		}
 		a := shown(n)
-		stop := min(end, a.Size, a.AllocEnd*core.ChunkSize)
+		stop := min(end, a.AllocEnd*core.ChunkSize)
+		if !zero || !grows {
+			stop = min(stop, a.Size)
+		}
 		if lo, hi := a.HoleLo*core.ChunkSize, a.HoleHi*core.ChunkSize; lo < hi {
 			// A partial punch of a chunk in the hole writes a zero block there, which no purge,
 			// skipping the hole, frees.
@@ -70,7 +84,7 @@ func (m *Machine) fallocate(o *op, out *Output) {
 			}
 		}
 		switch {
-		case !punch && end > a.Size:
+		case grows && end > a.Size && (!punch || off >= stop):
 			o.step = 0
 			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: end}
 			m.setattr(o, out)
