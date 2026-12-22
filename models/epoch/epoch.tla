@@ -1064,8 +1064,8 @@ Degraded(p, k, c) == \E d \in UpIn(p, k) : miss[d][c] # NoMiss
 Activated(n, p, k, K, ls) ==
     LET mine == {r \in pend : r.n = n /\ ChunkPG[r.c] = p}
         ok == {r \in mine : /\ r.v <= SettleTop(Gated(n, r.c), K[r.c])
-                             /\ \/ Cardinality(Copies(p, k, ls, r.c)) >= MinLiveOf(p, k)
-                                \/ Bug("AckOnLoneCopy")}
+                            /\ \/ Cardinality(Copies(p, k, ls, r.c)) >= MinLiveOf(p, k)
+                               \/ Bug("AckOnLoneCopy")}
     IN /\ ~\E r \in ownw' : r.n = n /\ ChunkPG[r.c] = p
        /\ pr' = [pr EXCEPT ![n][p] = [@ EXCEPT !.act = TRUE, !.srv = TRUE]]
        /\ act' = act \cup {[p |-> p, k |-> k, r |-> run[n]]}
@@ -1486,9 +1486,9 @@ FormerSources(n, p, c) ==
     LET k == IvAt(n, p)
     IN IF Bug("FormerNoSource") \/ ~Decided(n, p, k) THEN {}
        ELSE {e \in TheDec(n, p, k).fs[c] : /\ dnode[e] # 0
-                                          /\ miss[e][c] = NoMiss
-                                          /\ Newest(Held(e, c)) = TheDec(n, p, k).kept[c]
-                                          /\ Bug("FormerGatedNoSource") => GatedOn(dnode[e], e, c) = {}}
+                                           /\ miss[e][c] = NoMiss
+                                           /\ Newest(Held(e, c)) = TheDec(n, p, k).kept[c]
+                                           /\ Bug("FormerGatedNoSource") => GatedOn(dnode[e], e, c) = {}}
 
 Sources(n, p, c) == UpIn(p, IvAt(n, p)) \cup FullSources(n, p, c) \cup FormerSources(n, p, c)
 
@@ -2026,7 +2026,7 @@ Deliver(m) ==
        /\ r.w # 1 \/ dnode[d] \notin sf
        /\ \/ Bug("LogOutOfOrder")
           \/ \A m2 \in rm : (/\ m2.to = d /\ m2.c = m.c /\ m2.from = m.from /\ m2.r = m.r
-                              /\ m2.v < m.v /\ Accepts(d, m2))
+                             /\ m2.v < m.v /\ Accepts(d, m2))
                               => \/ m2.v \in dlog[d][m.c]
                                  \/ Bug("LogPastFailed") /\ [c |-> m.c, v |-> m2.v] \in failed[d]
        /\ dlog' = logs
@@ -3538,14 +3538,14 @@ FullLateServes ==
     [][\A x \in dec : \A c \in x.unf :
          \/ \A y \in dec' : y.p = x.p /\ y.k = x.k /\ y.n = x.n /\ y.r = x.r => c \in y.unf
          \/ \E e \in Mem(x.p, x.k) : /\ St(x.p, x.k, e) = "down"
-                                   /\ e \in full
-                                   /\ dnode[e] # 0
-                                   /\ Newest(Held(e, c)) = x.kept[c]
-                                   /\ GatedOn(dnode[e], e, c) = {}
+                                     /\ e \in full
+                                     /\ dnode[e] # 0
+                                     /\ Newest(Held(e, c)) = x.kept[c]
+                                     /\ GatedOn(dnode[e], e, c) = {}
          \/ \E e \in x.fs[c] : /\ dnode[e] # 0
-                              /\ miss[e][c] = NoMiss
-                              /\ Newest(Held(e, c)) = x.kept[c]
-                              /\ GatedOn(dnode[e], e, c) = {}]_vars
+                               /\ miss[e][c] = NoMiss
+                               /\ Newest(Held(e, c)) = x.kept[c]
+                               /\ GatedOn(dnode[e], e, c) = {}]_vars
 
 \* The resend table names only versions its disk logs, so Known keeps an entry
 \* exactly when the disk holds its version (Held), the set conformance
