@@ -9,20 +9,25 @@ import (
 // Question 4: a disk with no room missed a delete made in that many pieces, each a power of two of blocks.
 func TestReview3ADeleteInPiecesOnADiskWithNoRoom(t *testing.T) {
 	defer func() { rv3Pieces = 1 }()
+	defer func() { rv3Walk = 16 }()
 	for _, own := range []bool{false, true} {
-		for _, pieces := range []int{1, 16, 32, 256} {
-			rv3Pieces = pieces
-			d := newShortRun(t, returnSegments, 16, true, own, true)
-			marks, from, whole := d.marks(), d.s.Time(), false
-			st := d.reps[d.small].Store
-			for d.s.Time() < from+3*60*60*sec {
-				d.run(sec)
-				_, down := d.det.Down(d.id)
-				if whole = !down && d.listed(d.small, d.missed).ListedIn == 0 && d.listed(d.small, d.old).ListedIn == 0; whole {
-					break
+		for _, known := range []bool{false, true} {
+			for _, rv3Walk = range []int{16, 1 << 20} {
+				for _, pieces := range []int{16, 32} {
+					rv3Pieces = pieces
+					d := newShortRun(t, returnSegments, 16, known, own, true)
+					marks, from, whole := d.marks(), d.s.Time(), false
+					st := d.reps[d.small].Store
+					for d.s.Time() < from+3*60*60*sec {
+						d.run(sec)
+						_, down := d.det.Down(d.id)
+						if whole = !down && d.listed(d.small, d.missed).ListedIn == 0 && d.listed(d.small, d.old).ListedIn == 0; whole {
+							break
+						}
+					}
+					t.Logf("primary %v, %d pieces: whole %v after %d s, marks changed %d times, %d blocks held, limit %d, room known %v", own, pieces, whole, (d.s.Time()-from)/sec, d.marks()-marks, st().Fill(), rv3Walk, known)
 				}
 			}
-			t.Logf("primary %v, %d pieces: whole %v after %d s, marks changed %d times, %d blocks held", own, pieces, whole, (d.s.Time()-from)/sec, d.marks()-marks, st().Fill())
 		}
 	}
 }

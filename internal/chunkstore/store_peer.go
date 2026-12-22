@@ -68,13 +68,15 @@ func (s *Store) peerGated(dst []ChunkPeer, from int, cs *chunkState) []ChunkPeer
 // emptyWalk is the most punched runs of a chunk emptyAfter reads: each chunk of a peering reply costs the disk's loop that.
 const emptyWalk = 16
 
+var rv3Walk = emptyWalk
+
 // emptyAfter reports whether the live map of the chunk with key prefix, whose entry it stands on, holds no
 // block: none was written, or every one was punched since. One of more than emptyWalk punched runs is taken to
 // hold some. It leaves it past the entry.
 func emptyAfter(it *lsm.Iter, prefix []byte) bool {
 	n := 0
 	for ok := it.Next(); ok && len(it.Key()) >= frozenKeySize && bytes.HasPrefix(it.Key(), prefix) && binary.BigEndian.Uint64(it.Key()[chunkKeySize:]) == 0; ok = it.Next() {
-		if e, ok := decodeExtent(it.Key(), it.Value()); ok && e.LBA != 0 || n == emptyWalk {
+		if e, ok := decodeExtent(it.Key(), it.Value()); ok && e.LBA != 0 || n == rv3Walk {
 			return false
 		}
 		n++
