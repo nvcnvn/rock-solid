@@ -446,7 +446,7 @@ def ship(name, reviewed, on, pushed=None):
         check(tip, base, before)
     if ancestor(tip, base):
         stop(f"{under} holds all of {l['branch']} already")
-    res = [f"{HOME}/.claude/bin/res", "run", "--cpu", "4", "--mem", "4", "--minutes", "5", "--name", f"rock-solid {name}: lint", "--"]
+    res = [f"{HOME}/.claude/bin/res", "run", "--first", "--cpu", "4", "--mem", "4", "--minutes", "5", "--name", f"rock-solid {name}: lint", "--"]
     for what, cmd in ("the private check", [f"{DEV}/../private-check.sh"]), ("lint", res + ["scripts/lint.sh"]):
         print(f"lane: {what}", flush=True)
         if subprocess.run(cmd, cwd=path, stdin=subprocess.DEVNULL).returncode:
