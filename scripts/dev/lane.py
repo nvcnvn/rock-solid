@@ -341,13 +341,14 @@ def made_on(branch, sha):
 
 def beneath(lanes, name, tip, base):
     """beneath returns the lanes not ended whose commits the tip holds and base does not: their review is not this lane's. Where two branches
-    part, the commits below are the one's that made the last of them, so a lane stacked on this one is not beneath it. A batch is
-    never beneath: its commits are its members' picks, and a pick made in the second of its lane's own commit is that commit."""
+    part, the commits below are the one's that made the last of them, so a lane stacked on this one is not beneath it, not even when a
+    reset put this one at its tip, which its reflog does not show as made here. A batch is never beneath: its commits are its members' picks, and a pick made in the second of its lane's own commit is that commit."""
     mine = lanes[name]["branch"]
     for n, l in lanes.items():
         part = git("merge-base", tip, f"refs/heads/{l['branch']}") if l["stage"] not in ENDED and l["branch"] != mine and not l.get("members") else ""
         # Main's own commits are no lane's, and base may lack some: a gate lands over new ones of blogs/.
-        if part and set(must("rev-list", part, "^origin/main").split()) & {c[2:] for c in must("cherry", base, part).splitlines() if c[0] == "+"} and (made_on(l["branch"], part) or not made_on(mine, part)):
+        if part and set(must("rev-list", part, "^origin/main").split()) & {c[2:] for c in must("cherry", base, part).splitlines() if c[0] == "+"} and \
+                (made_on(l["branch"], part) or part != tip and not made_on(mine, part)):
             yield n
 
 

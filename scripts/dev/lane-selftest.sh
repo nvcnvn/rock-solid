@@ -312,6 +312,12 @@ rm "$T/state/lanes.json"; runs 1 0 completed success main
 branch low2; change low2 low2.go one; lane set low2 stage=review; branch up2 low2; change up2 up2.go one; lane set up2 stage=review; change low2 low2.go two
 lane ship low2 --reviewed "$(tip low2)" --on main || bad "the lane under another did not ship"
 refused "a lane at the gate under it, shipped to main" 'up2 holds commits of low2' up2 --reviewed "$(tip up2)" --on main
+# Commits reworded in a detached worktree, the branch reset to them: they are its own, though a lane is stacked on it. At another lane's tip they are not.
+branch low3; change low3 low3.go one; w low3 checkout -q --detach; w low3 commit -q --amend -m reworded; reworded=$(w low3 rev-parse HEAD)
+w low3 checkout -q low3; w low3 reset -q --hard "$reworded"; lane set low3 stage=review
+branch up3 low3; change up3 up3.go one; lane set up3 stage=building; branch twin up3; lane set twin stage=review
+refused "a branch at another lane's own commit" 'twin holds commits of .*up3' twin --reviewed "$(tip twin)" --on main
+lane set twin stage=stopped; lane ship low3 --reviewed "$reworded" --on main || bad "a lane reset to its reworded commits did not ship"
 # A push that is refused leaves the table as it was; a ship killed before its push took is done over; without the private file none starts.
 hook=$T/origin.git/hooks/pre-receive
 branch nope; change nope nope.go one; lane set nope stage=review
