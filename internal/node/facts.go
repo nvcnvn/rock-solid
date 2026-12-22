@@ -315,6 +315,9 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	*r = ops.Replica{Group: group, ID: id, Loop: loop, Term: st.Term, Leader: st.Lead, Commit: st.Commit, Applied: sh.State().Applied(),
 		Lease: sh.Raft().LeaseRead(ctx), HaltIndex: sh.Halted(), HaltCause: sh.HaltCause().String(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0],
 		LeaderChanges: r.LeaderChanges[:0]}
+	if on, idle := sh.Restoring(ctx.Now); on {
+		r.Restoring, r.RestoreIdleUs = true, idle
+	}
 	for _, c := range sh.LeaderChanges() {
 		if c.Term != 0 {
 			r.LeaderChanges = append(r.LeaderChanges, ops.LeaderChange{Term: c.Term, Leader: c.Leader, AgeUs: ctx.Now - min(c.At, ctx.Now)})

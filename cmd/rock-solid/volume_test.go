@@ -75,4 +75,10 @@ func TestAnUnansweredCreateMayHaveMadeItsVolume(t *testing.T) {
 	if _, err := sendTxn(silent, &m, &g, &txn, time.Now().Add(time.Second)); err == nil || errors.Is(err, errUnanswered) {
 		t.Fatalf("a create never sent got %v", err)
 	}
+	refused := func(core.BufPool, netip.AddrPort, core.NodeID, uint64, time.Time) (bool, error, error) {
+		return true, meta.NotLeader{Group: 2}, nil
+	}
+	if err := toLeader(silent, &m, &g, time.Now().Add(time.Second), refused); err == nil || errors.Is(err, errUnanswered) {
+		t.Fatalf("a create every voter refused, as in a group a restore has not loaded, got %v", err)
+	}
 }

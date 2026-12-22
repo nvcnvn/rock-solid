@@ -48,6 +48,8 @@ type DeviceConfig struct {
 	Rounds *loop.Log
 	Metas  []meta.RoundConfig
 	Meta   meta.RoundConfig
+	// bootGeneration is the generation a test's cluster boots its first data group in, 0 for any other.
+	bootGeneration uint64
 }
 
 // DeviceOutput is what a call into a Device asks of its loop and of the node's machine: actions;
@@ -749,6 +751,7 @@ func (d *Device) Plans(ps []meta.Group, ds []meta.DiskAddr) {
 		return
 	}
 	k := slices.IndexFunc(ds, func(a meta.DiskAddr) bool { return a.Log == d.log })
+	tmpl := d.cfg.metaOf(ps)
 	for i := range ps {
 		g := &ps[i]
 		if g.ID == d.cfg.Group {
@@ -773,7 +776,7 @@ func (d *Device) Plans(ps []meta.Group, ds []meta.DiskAddr) {
 		if j < 0 || slices.Contains(d.deleted, meta.ReplicaRef{Group: g.ID, ID: g.Voters[j].ID}) {
 			continue
 		}
-		cfg := MetaSettings(d.cfg.Meta, g, ds)
+		cfg := MetaSettings(tmpl, g, ds)
 		cfg.Shard.Raft.ID, cfg.Owner = g.Voters[j].ID, d.freeOwner()
 		_ = d.AddMeta(cfg)
 	}
@@ -886,6 +889,14 @@ func MetaSettingsOf(tmpl meta.RoundConfig, ctlGroup uint64, ps []meta.Group, ds 
 		}
 	}
 	return cs
+}
+
+// metaOf is c's Meta for the groups of a shard map ps, whose data groups a metadata restore made
+// if they are past the first generation.
+func (c *DeviceConfig) metaOf(ps []meta.Group) meta.RoundConfig {
+	m := c.Meta
+	m.Shard.Restored = (&meta.ShardMap{Groups: ps}).Generation() > c.bootGeneration
+	return m
 }
 
 // Authority points the replica's reports at the control-plane voter at.

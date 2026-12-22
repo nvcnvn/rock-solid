@@ -94,7 +94,7 @@ func (m *DeviceLoop) Take(ctx *core.Context, o *Output) bool {
 	raft.Seed, raft.Holder = rng.Uint64(), lease.NewHolder(lease.DefaultConfig)
 	raft.Grantor = lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), lease.Now(ctx))
 	m.Cfg.Meta.Shard.CheckBudget = &meta.CheckBudget{}
-	m.Cfg.Metas = MetaSettingsOf(m.Cfg.Meta, m.Cfg.Group, o.Plans, o.Disks)
+	m.Cfg.Metas = MetaSettingsOf(m.Cfg.metaOf(o.Plans), m.Cfg.Group, o.Plans, o.Disks)
 	m.D = NewDevice(ctx, m.Cfg, &m.Out)
 	m.D.ph.plants = m.plants.purge
 	m.D.Take(ctx, &m.early, &m.Out)

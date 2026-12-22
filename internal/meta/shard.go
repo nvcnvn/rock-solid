@@ -38,6 +38,8 @@ type Config struct {
 	// Release is the format level this build writes, 0 for a test's that takes part in none: a
 	// control-plane host stops once its group commits a higher one.
 	Release uint32
+	// Restored is whether a metadata restore made the group, which serves nobody until its load ends.
+	Restored bool
 }
 
 // Answer is the outcome of the Txn proposed under Token.
@@ -85,6 +87,9 @@ type Shard struct {
 	newest   byte
 	cmp      checker
 	leads    [leaderChangesKept]LeaderChange
+	// closed is a group a restore made and has not loaded whole, and loadAt when this replica last took a Txn of the load, or started.
+	closed bool
+	loadAt core.Tick
 }
 
 // leaderChangesKept is how many leader changes a replica keeps for its facts.
@@ -139,6 +144,7 @@ func NewShard(cfg Config) (*Shard, error) {
 		return nil, err
 	}
 	s.haltIfNamed()
+	s.closed = cfg.Restored && s.state.unloaded()
 	return s, nil
 }
 
@@ -153,7 +159,7 @@ func (s *Shard) State() *State { return s.state }
 
 // Start starts the replica's clock, as raftshard.Shard.Start.
 func (s *Shard) Start(ctx *core.Context, out *Output) {
-	s.out = out
+	s.out, s.loadAt = out, ctx.Now
 	s.raft.Start(ctx, &out.Raft)
 }
 
@@ -185,7 +191,7 @@ func (s *Shard) Durable(ctx *core.Context, round uint64, out *Output) {
 
 // Txn proposes t, which an Answer under token settles, or refuses it with ErrServerToken for a
 // token with ServerToken set, Check's error, ErrReplayTagged, a NotLeader off the leader, halted
-// or not, or ErrHalted at a halted leader.
+// or not, and for all but a load's Txns in a closed group, or ErrHalted at a halted leader.
 func (s *Shard) Txn(ctx *core.Context, t *Txn, token uint64, out *Output) error {
 	if token&ServerToken != 0 {
 		return ErrServerToken
@@ -223,6 +229,12 @@ func (s *Shard) gather(ctx *core.Context, t *Txn, token uint64, out *Output) err
 	if s.halted != 0 {
 		return ErrHalted
 	}
+	if s.closed {
+		if !loads(t) {
+			return s.notLeader()
+		}
+		s.loadAt = ctx.Now
+	}
 	if len(s.batch)+n > maxBatchBytes {
 		s.propose(ctx)
 	}
@@ -232,6 +244,15 @@ func (s *Shard) gather(ctx *core.Context, t *Txn, token uint64, out *Output) err
 	s.batch = appendTxn(s.batch, t)
 	s.queued = append(s.queued, token)
 	return nil
+}
+
+// serving reports whether the replica leads its group and has not halted, and no restore has yet to load the group.
+func (s *Shard) serving() bool { return s.raft.Leader() == s.id && s.halted == 0 && !s.closed }
+
+// Restoring reports whether a restore made the group and has not loaded it whole, and how long
+// ago this replica last took a Txn of the load, or started.
+func (s *Shard) Restoring(now core.Tick) (bool, core.Tick) {
+	return s.closed, now - min(s.loadAt, now)
 }
 
 // notLeader is the replica's refusal of what only a leader serves: its term and the leader it
@@ -296,7 +317,7 @@ func (s *Shard) Report(dst []uint64) ReplicaReport {
 // Deleting appends to dst, while the replica leads its group, the pool and ID of each volume record
 // in its state that says deleting, which its node's heartbeat names for the control plane to list.
 func (s *Shard) Deleting(dst []chunkstore.DeletingVolume) []chunkstore.DeletingVolume {
-	if s.raft.Leader() != s.id || s.halted != 0 {
+	if !s.serving() {
 		return dst
 	}
 	var r ScanResult
@@ -374,6 +395,11 @@ func (s *Shard) takeBuf() []byte {
 
 // apply restores a snapshot and applies committed entries as the Raft replica hands them over; a halted replica takes neither.
 func (s *Shard) apply(snap raftpb.Snapshot, ents []raftpb.Entry) {
+	s.applyAll(snap, ents)
+	s.closed = s.closed && s.state.unloaded()
+}
+
+func (s *Shard) applyAll(snap raftpb.Snapshot, ents []raftpb.Entry) {
 	if s.halted != 0 && !s.cmp.plant.applyPastHalt {
 		return
 	}

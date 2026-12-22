@@ -136,6 +136,12 @@ var scenarios = map[string]func(c *cluster){
 	},
 	"older_spec": func(c *cluster) { c.kube = behind() },
 	"group_lost": lostVoter,
+	"restore_loading": func(c *cluster) {
+		c.node(1).Replicas[0].Restoring, c.node(1).Replicas[0].RestoreIdleUs = true, 2_000_000
+	},
+	"restore_unfinished": func(c *cluster) {
+		c.node(1).Replicas[0].Restoring, c.node(1).Replicas[0].RestoreIdleUs = true, 60_000_000
+	},
 	"session_evicting": func(c *cluster) {
 		c.node(10).Leader.Evictions = []Eviction{{Session: 1, Node: 1, FenceInUs: 9_000_000}}
 	},
@@ -585,6 +591,16 @@ func TestStatusSaysFlapDampingHoldsADownNode(t *testing.T) {
 	want = "■ node-3 is down in the cluster map; flap damping holds disk 3, which a PG cannot serve without and placement cannot refill, so it rejoins at the leader's next pass once its heartbeats are normal · member_down"
 	if got := cl.status().Text(); !strings.Contains(got, want) {
 		t.Errorf("with a PG needing the disk status says\n%s\nwant it to hold\n%s", got, want)
+	}
+}
+
+// The leader of a group a restore has not loaded runs no purger, by design: the restore is the item.
+func TestAGroupBeingRestoredIsNotFlaggedForItsPurger(t *testing.T) {
+	cl := newCluster(1)
+	r := &cl.node(1).Replicas[0]
+	r.Restoring, r.Purge = true, &PurgeFacts{HasTable: true}
+	if st := cl.status(); !st.Fires("restore_loading") || st.Fires("purge_stalled") || strings.Contains(st.Text(), "purger") {
+		t.Errorf("status of a group being restored:\n%s", st.Text())
 	}
 }
 

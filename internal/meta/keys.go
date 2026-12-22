@@ -34,14 +34,15 @@ const (
 )
 
 // The tags under volume/{id}/; volume/{0}/record is the volume ID counter, volume/{0}/name/{name}
-// the ID of the volume a CSI create named, and volume/{0}/client/{node} the owner of a client node
-// ID CSI drew.
+// the ID of the volume a CSI create named, volume/{0}/client/{node} the owner of a client node
+// ID CSI drew, and volume/{0}/load, in each group a restore made, how far its load is (Load).
 const (
 	VolumeAttach byte = iota + 1
 	VolumeSnap
 	VolumeRecord
 	VolumeName
 	VolumeClient
+	VolumeLoad
 )
 
 // An inode's tags, at sequence 1 and above: a, x, t, l, d, c, P and b.
@@ -129,7 +130,7 @@ const (
 
 var (
 	ctlLayouts    = [...]layout{CtlPool: rest, CtlPlacement: rest, CtlMembership: rest, CtlSession: id, CtlFormat: rest, CtlShardMap: rest, CtlDeleting: rest, CtlNode: rest, CtlAudit: rest, CtlExport: rest, CtlVoters: rest}
-	volumeLayouts = [...]layout{VolumeAttach: empty, VolumeSnap: id, VolumeRecord: empty, VolumeName: name, VolumeClient: id}
+	volumeLayouts = [...]layout{VolumeAttach: empty, VolumeSnap: id, VolumeRecord: empty, VolumeName: name, VolumeClient: id, VolumeLoad: empty}
 	fsLayouts     = [...]layout{
 		InodeAttr: empty, InodeXattr: name, InodeTarget: empty, InodeLock: lock, InodeEntry: name, InodeFolded: name, InodeParent: empty, InodeBirth: empty,
 		SlotNext: empty, SlotUsed: empty, SlotOrphan: id, SlotPurge: id, SlotReplay: replay, SlotFree: empty, SlotSum: empty,

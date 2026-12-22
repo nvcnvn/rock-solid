@@ -767,8 +767,13 @@ type Replica struct {
 	HaltAgeUs core.Tick `json:"halt_age_us,omitempty"`
 	// Error is why a replica stopped for good, a round, its runs or its blobs failing; it reports
 	// nothing else. NamingRetries is how often its disk failed the round naming it for room.
-	Error         string     `json:"error,omitempty" name:"no"`
-	NamingRetries uint32     `json:"naming_retries,omitempty"`
+	Error         string `json:"error,omitempty" name:"no"`
+	NamingRetries uint32 `json:"naming_retries,omitempty"`
+	// Restoring is whether a metadata restore made the group and has not loaded it whole, so that
+	// its leader serves nobody, and RestoreIdleUs how long ago this replica, if it leads, last took
+	// a Txn of the load, or started.
+	Restoring     bool       `json:"restoring,omitempty"`
+	RestoreIdleUs core.Tick  `json:"restore_idle_us,omitempty"`
 	Followers     []Follower `json:"followers,omitempty"`
 	// Voters are the replica's applied configuration's voters, its incoming half while joint.
 	Voters   []uint64 `json:"voters,omitempty"`

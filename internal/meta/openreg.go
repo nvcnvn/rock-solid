@@ -224,12 +224,12 @@ func (g *registry) look(at inodeAt) {
 	}
 }
 
-// own returns s's ownership of its group while s leads it, and nil otherwise. A replica that does
+// own returns s's ownership of its group while s leads it, unless a restore has yet to load it, and nil otherwise. A replica that does
 // not lead drops the group's opens, which the next leader serves; one that starts to lead in a
 // term drops those of an older one, asks for a session table, and starts its grace period.
 func (g *registry) own(s *Shard) *ownership {
 	i := slices.IndexFunc(g.owners, func(o ownership) bool { return o.group == s.group })
-	leads, term := s.raft.Leader() == s.id, s.raft.Term()
+	leads, term := s.raft.Leader() == s.id && !s.closed, s.raft.Term()
 	if i >= 0 && leads && g.owners[i].term == term {
 		return &g.owners[i]
 	}

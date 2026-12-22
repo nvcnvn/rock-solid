@@ -392,7 +392,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-group` | `1` | the control-plane group's ID |
 | `-node` |  | the fenced voter replace-voter replaces |
 | `-peers` |  | the storage nodes as node=host:port of their first loop, comma-separated |
-| `-timeout` | `30s` | how long to keep trying each group; for restore, how long to wait for the nodes, 10m unless given |
+| `-timeout` | `30s` | how long to keep trying each group; for restore, how long to wait for the nodes, and then for the load, 10m unless given |
 | `-to` |  | the directory exports go to |
 | `-voter` |  | the voter voter-addr corrects, at its new address, as node=host:port |
 | `-weekly` | `4` | how many weeks to keep a verified export of |

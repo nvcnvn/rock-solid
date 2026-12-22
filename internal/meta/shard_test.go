@@ -62,6 +62,8 @@ type group struct {
 	// every is the replicas' consistency_interval, and plant the comparison bugs each replica plants.
 	every core.Tick
 	plant comparePlants
+	// restored is whether a metadata restore made the group.
+	restored bool
 	// slowFrom, once set, has CLOCK_MONOTONIC_RAW run a tenth slower than CLOCK_BOOTTIME from then, as
 	// a time daemon's slew can.
 	slowFrom core.Tick
@@ -121,7 +123,7 @@ func (c *group) start(i int) {
 			c.t.Fatalf("replica %d kept %d bytes of page slabs once closed", i, r.pages.Out)
 		}
 	}
-	cfg := Config{Raft: raftshard.Config{Group: 5, ID: uint64(i) + 1, Storage: r.st, Seed: uint64(i), Timer: 1}, Tree: lsm.Config{MaxPiece: 64 << 10, Check: true, Pages: &r.pages}, CheckEvery: c.every}
+	cfg := Config{Raft: raftshard.Config{Group: 5, ID: uint64(i) + 1, Storage: r.st, Seed: uint64(i), Timer: 1}, Tree: lsm.Config{MaxPiece: 64 << 10, Check: true, Pages: &r.pages}, CheckEvery: c.every, Restored: c.restored}
 	for j := range c.n {
 		cfg.Raft.Peers = append(cfg.Raft.Peers, raftshard.Peer{ID: uint64(j) + 1, Node: core.NodeID{Node: uint32(j)}})
 	}

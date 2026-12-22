@@ -93,3 +93,46 @@ func TestAFileMadeAfterARestoreReadsNoLostFilesBytes(t *testing.T) {
 		})
 	}
 }
+
+// A client from before a restore comes back under a new session, as the restore waited for its old
+// one to be fenced: its handles of a restored file and of a lost one write nothing, nor does any
+// file while a process relies on a lock the restored metadata does not hold; and the files it then
+// makes from the numbers it had reserved have none another daemon makes.
+func TestAClientFromBeforeARestoreWritesNothingUnderWhatItHeld(t *testing.T) {
+	const size = 4096
+	h := newMount(t, Config{})
+	kept, kfh := h.create(meta.RootInode, "kept")
+	h.ok(h.write(kept, kfh, 0, bytes.Repeat([]byte{1}, size)))
+	h.ok(h.sync(fuseproto.OpFsync, kept, kfh))
+	export := h.exported()
+	h.ok(h.send(lk(fuseproto.OpSetlk, kept, kfh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	lost, lfh := h.create(meta.RootInode, "lost")
+	h.ok(h.write(lost, lfh, 0, bytes.Repeat([]byte{2}, size)))
+	h.ok(h.sync(fuseproto.OpFsync, lost, lfh))
+
+	h.restored(export, 1)
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	chunks := len(h.data[lost])
+	for ino, fh := range map[uint64]uint64{kept: kfh, lost: lfh} {
+		h.errno(h.write(ino, fh, 0, bytes.Repeat([]byte{3}, size)), EIO)
+	}
+	fh := h.open(kept).Fh
+	h.errno(h.write(kept, fh, 0, bytes.Repeat([]byte{3}, size)), EIO)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: kept, Fh: kfh, LockOwner: 1, OpFlags: fuseproto.ReleaseFlockUnlock}))
+	if got := h.read(kept, fh, 0, size); !bytes.Equal(got, bytes.Repeat([]byte{1}, size)) || len(h.data[lost]) != chunks {
+		t.Fatalf("the restored file reads %x after writes under what the client held", got[:8])
+	}
+
+	made := map[uint64]string{kept: "kept", lost: "lost"}
+	for _, who := range []string{"the client", "another daemon"} {
+		for i := range 100 {
+			ino, _ := h.create(meta.RootInode, fmt.Sprint(who, i))
+			if made[ino] != "" {
+				t.Fatalf("%s's file %d has the inode number %#x of %s", who, i, ino, made[ino])
+			}
+			made[ino] = who
+		}
+		h.restart()
+	}
+}
