@@ -181,11 +181,13 @@ kill $old; wait $old 2>/dev/null
 check "a tryrun leaves the line" "$(find "$T/state/runs/try-line" -type f ! -name "*-$old")" ""
 
 # A tryrun that waits for hosted, here for a gate's queued job, goes to an rs-mac runner once the plan counts one free; a second one that
-# looks before GitHub shows the first's job does not follow it there.
+# looks before GitHub shows the first's job does not follow it there. It runs in an older branch's tree, whose own plan is not asked.
+git worktree add -q -b older "$T/older"; echo 'echo "$0" >>"$T/older-asked"' >"$T/older/scripts/gate-plan.sh"; git -C "$T/older" commit -qam older
 reset; rm -f "$T/ran" "$T/plan"; run 80 gate gate/x m in_progress:; echo '{"jobs":[{"name":"test","status":"queued"}]}' >"$T/runs/80.jobs"; polled
 echo '(($(cat "$T/clock") < C0 + 400)) || echo "rs-mac 1 sys2 0" >"$T/plan"; (($(cat "$T/clock") < C0 + 900)) || echo "{\"jobs\":[]}" >"$T/runs/80.jobs"' >"$T/onsleep"
-scripts/dev/tryrun.sh scripts/models.sh ci epoch >"$T/out" 2>&1 </dev/null
+(cd "$T/older" && "$T/repo/scripts/dev/tryrun.sh" scripts/models.sh ci epoch) >"$T/out" 2>&1 </dev/null
 check "a waiting tryrun takes an rs-mac runner that falls idle" "$? $(grep -c 'runner=rs-mac' "$T/ran") $(($(cut -d' ' -f1 "$T/dispatched") <= C0 + 460))" "0 1 1"
+check "an older branch's plan is not asked" "$(cat "$T/older-asked" 2>/dev/null)" ""
 reset; rm -f "$T/ran"; polled; echo "$C0" >"$T/state/runs/took-rs-mac"
 scripts/dev/tryrun.sh scripts/models.sh ci epoch >"$T/out" 2>&1 </dev/null
 check "one runner is not taken twice" "$? $(grep -c 'runner=rs-mac' "$T/ran")" "0 0"

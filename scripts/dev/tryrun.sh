@@ -12,12 +12,12 @@
 #   scripts/dev/tryrun.sh env SEEDS=500 scripts/seeds.sh TestFoo  with or without env
 # Any other command runs in one job. It pushes HEAD to try/<worktree name> (force), dispatches main's try
 # workflow to check it out, waits in line, first come, first served, while a gate run has a job waiting for a runner or the account's try jobs would
-# pass their cap (ci-supply.py --hosted: 9 while a gate needs the account's other runners, else 15), cancels the seed sweep when it
+# pass their cap (ci-supply.py --hosted: 15 while a gate needs the account's other runners, else 30), cancels the seed sweep when it
 # holds the slots it needs, watches the run, prints each job's result and the tail of each failed job's log,
 # and deletes the branch. JOBS=n asks for fewer jobs. A newer run on the same branch cancels the older; TRY_SUFFIX=x
 # pushes try/<worktree name>-x instead, so runs from one worktree can go side by side.
 # RUNNER=hosted|rs-mac|sys2|auto (default auto) picks where the jobs run. auto takes a self-hosted runner
-# with a free slot for every job, at each look while it waits, by the gate plan's rules (scripts/gate-plan.sh --self-hosted; fewer would run every
+# with a free slot for every job, at each look while it waits, by the gate plan's rules (main's gate-plan.sh --self-hosted, never an older branch's, which may ask GitHub itself; fewer would run every
 # seed in one job past try.yml's 60 min): for scripts/models.sh,
 # seeds.sh and go test an idle Mac runner (Linux, in the Lima VM rs-ci) first, then sys2; else hosted, behind any gate.
 # seeds.sh and go test skip rs-mac while an online runner labelled rs-mac is not an rs-ci one: a macOS runner
@@ -72,7 +72,7 @@ choose() {
 	[ -n "$suits" ] || return 1
 	online=$(dev_github -r 'if any(.runners[]; .status == "online" and any(.labels[]; .name == "sys2")) then "yes" else "" end') || return 1
 	free=$(MAC_RUNNERS=$(dev_github -r .mac_runners) GH_SNAPSHOT=$ghrun_runs SYS2_ONLINE=$online \
-		GH_REPO=$dev_repo "$(git rev-parse --show-toplevel)/scripts/gate-plan.sh" --self-hosted 2>/dev/null || true)
+		GH_REPO=$dev_repo "$(dirname "$0")/../gate-plan.sh" --self-hosted 2>/dev/null || true)
 	[[ $free =~ ^rs-mac\ ([0-9]+)\ sys2\ ([0-9]+)$ ]] || return 1
 	for r in $suits; do
 		n=${BASH_REMATCH[1]}
