@@ -266,7 +266,6 @@ rock-solid xfstests:generic/470 not run: This test requires a valid $LOGWRITES_D
 rock-solid xfstests:generic/472 known issue: the kernel's FUSE cannot hold a swap file (not run: swapfiles are not supported)
 rock-solid xfstests:generic/474 not run: fuse does not support shutdown
 rock-solid xfstests:generic/477 #210: open_by_handle_at fails with ESTALE
-rock-solid xfstests:generic/478 #211: F_OFD_GETLK reports a conflict where the lock could be placed
 rock-solid xfstests:generic/479 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/480 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/481 not run: require rock-solid:3 to be valid block disk
