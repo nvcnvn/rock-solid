@@ -196,33 +196,6 @@ func TestConformScriptedDuplicateIsASend(t *testing.T) {
 	conformWrite(t, "scripted-duplicate", c)
 }
 
-// loneCopyTrace is the trace of a primary that keeps leading with W on its log alone: disk 2 down, W on its way to disk 3 when disk 3 goes too and disk 2 comes back. It reports W's answer.
-func loneCopyTrace(t *testing.T, plant bool) (*rcluster, Response) {
-	c := newRCluster(t, rtable(1, 2))
-	c.replicaPlants.ackOnLoneCopy = plant
-	for _, r := range c.reps {
-		r.plant = c.replicaPlants
-	}
-	c.conformBegin()
-	ch := chunkIn(pg0, 1, 0)
-	block := make([]byte, core.BlockSize)
-	c.until(c.write(pg0, ch, 0, block))
-	c.settle()
-	c.publish(c.next(members(Member{Disk: 1}, Member{Disk: 2, Mark: MarkDown}, Member{Disk: 3})), true)
-	c.settle()
-	c.s.Partition(0, 2, false)
-	block[0] = 1
-	w := c.write(pg0, ch, 0, block)
-	c.runFor(5_000)
-	c.publish(c.next(members(Member{Disk: 1}, Member{Disk: 2, Mark: MarkDown}, Member{Disk: 3, Mark: MarkDown})), false)
-	c.publish(c.next(members(Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3, Mark: MarkDown})), false)
-	c.until(w)
-	rp := c.reply(w)
-	c.s.Heal(0, 2)
-	c.settle()
-	return c, rp
-}
-
 // A kept version with too few copies is refused at activation, its client resends, and the spec takes the whole run.
 func TestConformScriptedLoneCopy(t *testing.T) {
 	t.Parallel()

@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -203,5 +204,153 @@ func TestAPrimaryAsksAMemberLearnedAfterItsTableForALease(t *testing.T) {
 	c.runFor(lease.DefaultConfig.Lease + 500_000)
 	if st := c.readStatus(pg0, chunkIn(pg0, 4, 0)); st != StatusOK {
 		t.Fatalf("a read: %v", st)
+	}
+}
+
+// A primary that adopts a table giving its PG to another member tells the disks peering asks so, though it leads no PG after it:
+// they join the new interval at once rather than wait for the lease they granted it to run out, and the PG takes a write well
+// within a heartbeat, whether the old primary stays a member, is marked down while it runs, or leaves for another disk, and
+// with another table on the heels of the first, or the pool split in the same one.
+func TestAPlannedPrimaryChangeWaitsForNoLease(t *testing.T) {
+	t.Parallel()
+	for name, move := range map[string]func(e *PGEntry){
+		"stays":  func(e *PGEntry) { e.Members[0], e.Members[1] = e.Members[1], e.Members[0] },
+		"down":   func(e *PGEntry) { e.Members[0].Mark = MarkDown },
+		"leaves": func(e *PGEntry) { e.Members = e.Members[1:] },
+	} {
+		for _, with := range []string{"alone", "another table after it", "its pool split in it"} {
+			c := newRCluster(t, rtable(1, 2))
+			c.runFor(lease.DefaultConfig.Heartbeat + 200_000)
+			moved := c.s.Time()
+			next, pgs := cloneTable(c.table), uint32(1)
+			if with == "its pool split in it" {
+				next, pgs = split(next), 2
+				for i := range next.Pools[0].PGs {
+					e := &next.Pools[0].PGs[i]
+					e.Members = slices.Clone(e.Members)
+					move(e)
+				}
+			} else {
+				next.Epoch++
+				_, e := next.entry(pg0)
+				setInterval(&next, pg0, e.Interval+1)
+				move(e)
+			}
+			c.publish(next, with != "another table after it")
+			if with == "another table after it" {
+				c.publish(c.next(func(*Table) {}), true)
+			}
+			id := c.write(pg0, chunkIn(pg0, pgs, 0), 0, []byte{7})
+			c.until(id)
+			if rp := c.reply(id); rp.Status != StatusOK {
+				t.Fatalf("%s, %s: a write after the change: %+v", name, with, rp)
+			}
+			if waited := c.s.Time() - moved; waited > lease.DefaultConfig.Heartbeat/2 {
+				t.Errorf("the old primary %s, %s: the PG took no write for %d µs after a table moved its primary", name, with, waited)
+			}
+		}
+	}
+}
+
+// Every heartbeat names a table its sender adopted, not a newer one it only heard of: members take the epoch as proof.
+func TestAHeartbeatNamesOnlyAnAdoptedTable(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(1, 2))
+	beats := 0
+	c.onPass = func(d int, acts []core.Action) {
+		for i := range acts {
+			a := &acts[i]
+			var hb Heartbeat
+			if a.Kind != core.ActNetSend || a.Msg.Len < headSize || Kind(a.Msg.Body[1]) != KindHeartbeat || DecodeHeartbeat(a.Msg.Inline(), 0, &hb) != nil {
+				continue
+			}
+			beats++
+			if hb.Epoch > c.reps[d].table.Epoch {
+				t.Errorf("disk %d heartbeats table %d and holds %d", d+1, hb.Epoch, c.reps[d].table.Epoch)
+			}
+		}
+	}
+	c.hand(c.next(func(t *Table) { mark(t, pg0, 1, MarkDown) }), 0)
+	c.runFor(3 * lease.DefaultConfig.Heartbeat)
+	if beats < 4 {
+		t.Fatalf("%d heartbeats", beats)
+	}
+}
+
+// readUnder reads the first byte of ch from node to, under table t.
+func (c *rcluster) readUnder(t Table, pg core.PGID, ch core.ChunkID, to int) (Status, byte) {
+	c.t.Helper()
+	now := c.table
+	c.table = t
+	id := c.read(pg, ch, 0, 1, to)
+	c.table = now
+	c.until(id)
+	rp := c.reply(id)
+	if rp.Status != StatusOK {
+		return rp.Status, 0
+	}
+	return rp.Status, c.cl.data[id][0]
+}
+
+// A grantor's news of the table a holder's earlier run adopted says nothing of the table its next run holds.
+func TestAHeartbeatOfAnEarlierRunDoesNotEndTheNextRunsLease(t *testing.T) {
+	t.Parallel()
+	restartsOnAnOlderTable(t, 1)
+}
+
+// The same with a second PG the disk keeps leading, whose lease requests carry the news without the heartbeat.
+func TestALeaseRequestOfAnEarlierRunDoesNotEndTheNextRunsLease(t *testing.T) {
+	t.Parallel()
+	restartsOnAnOlderTable(t, 4)
+}
+
+// restartsOnAnOlderTable has disk 1, of pgs PGs, adopt table 3, which takes pg0 from it, restart onto table 1, and lead pg0 again under
+// table 2 before the others adopt 3: once they acknowledge a write it serves no older byte.
+func restartsOnAnOlderTable(t *testing.T, pgs uint32) {
+	c := newRCluster(t, rtable(pgs, 2))
+	ch := chunkIn(pg0, pgs, 0)
+	t1 := c.table
+	t2 := c.next(func(t *Table) {
+		_, e := t.entry(pg0)
+		setInterval(t, pg0, e.Interval+1)
+		e.Members[1], e.Members[2] = e.Members[2], e.Members[1]
+	})
+	c.table = t2
+	t3 := c.next(func(t *Table) { mark(t, pg0, 1, MarkDown) })
+	c.hand(t3, 0)
+	c.runFor(lease.DefaultConfig.Heartbeat + 200_000)
+	c.table = t1
+	c.s.CrashRandom(0)
+	c.s.Restart(0)
+	c.runFor(lease.DefaultConfig.Lease + 500_000)
+	c.publish(t2, true)
+	c.runFor(500_000)
+	id := c.write(pg0, ch, 0, []byte{1})
+	c.until(id)
+	if rp := c.reply(id); rp.Status != StatusOK {
+		t.Fatalf("the first write: %+v", rp)
+	}
+	if st, b := c.readUnder(t2, pg0, ch, 0); st != StatusOK || b != 1 {
+		t.Fatalf("the old primary's read before the move: %v, %d", st, b)
+	}
+	c.hand(t3, 1, 2)
+	moved := c.s.Time()
+	for range 60 {
+		c.runFor(100_000)
+		id = c.write(pg0, ch, 0, []byte{2})
+		c.until(id)
+		if c.reply(id).Status == StatusOK {
+			break
+		}
+	}
+	if rp := c.reply(id); rp.Status != StatusOK {
+		t.Fatalf("the second write: %+v", rp)
+	}
+	t.Logf("the new primary took a write %d µs after the move", c.s.Time()-moved)
+	if err := c.oneReader(1); err != nil {
+		t.Error(err)
+	}
+	if st, b := c.readUnder(t2, pg0, ch, 0); st == StatusOK && b != 2 {
+		t.Errorf("the old primary served byte %d after 2 was acknowledged", b)
 	}
 }

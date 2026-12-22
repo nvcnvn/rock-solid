@@ -701,7 +701,7 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 	r.dropWaiting(ctx, out)
 	r.dropRecoveries(old, gone)
 	r.noteGrantors()
-	r.armLease(ctx, out)
+	r.tellMembers(ctx, out)
 	r.demote(ctx, out)
 	r.leftDue = true
 	if first && r.st.Sessions().Next == 0 {

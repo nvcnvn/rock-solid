@@ -462,7 +462,100 @@ func noDemoteTrace(t *testing.T, plant bool) error {
 	return c.found
 }
 
-// Each planted bug whose counterexample needs a trace no seeded run reaches breaks its invariant on that trace, which the correct code passes.
+// serveAfterOtherTrace is neg-serve-after-other-primary's trace: byte 1 is acknowledged under primary P (disk 2); interval 2, which P never
+// hears of, makes Q (disk 3) primary with P in maintenance, and byte 2 is acknowledged there; interval 3 makes P primary
+// again and reaches P alone, so Q grants it a lease but answers no peering. A read at P then returns byte 1.
+func serveAfterOtherTrace(t *testing.T, plant bool) error {
+	c := plantedPG2(t, func(p *replicaPlants) { p.serveAfterOther = plant })
+	ch := chunkIn(pg0, 1, 0)
+	write := func(b byte) {
+		id := c.write(pg0, ch, 0, []byte{b})
+		c.until(id)
+		if rp := c.reply(id); rp.Status != StatusOK {
+			t.Fatalf("the write of %d answered %+v", b, rp)
+		}
+	}
+	write(1)
+	c.settle()
+	c.s.Partition(1, 2, false)
+	c.hand(c.next(members(Member{Disk: 3}, Member{Disk: 2, Mark: MarkMaint})), 0, 2)
+	c.untilActive()
+	write(2)
+	c.s.Heal(1, 2)
+	c.hand(c.next(members(Member{Disk: 2}, Member{Disk: 3})), 1)
+	c.runFor(3 * lease.DefaultConfig.Heartbeat)
+	id := c.read(pg0, ch, 0, 1, 1)
+	c.runFor(500_000)
+	if rp, ok := c.cl.replies[id]; ok && rp.Status == StatusOK && c.cl.data[id][0] != 2 {
+		return &sim.Violation{Name: invLinearizable, Err: fmt.Errorf("a read returned %d after 2 was acknowledged", c.cl.data[id][0])}
+	}
+	return c.found
+}
+
+// fenceOnArrivalTrace is neg-fence-on-arrival's trace: primary P (disk 2) lists the chunk, as interval 2 wrote it on Q alone; it holds a
+// partial-block write of incarnation 1 until recovery brings the base, and orders a whole-block one of incarnation 2,
+// which waits too without listerOrders. The held write is ordered once the base is in, after its successor's.
+func fenceOnArrivalTrace(t *testing.T, plant bool) error {
+	c := plantedPG2(t, func(p *replicaPlants) { p.fenceOnArrival, p.listerOrders = plant, plant })
+	recovers := func(on bool) {
+		for _, r := range c.reps {
+			r.plant.noRecovery = !on
+		}
+	}
+	writes := map[core.RequestID]incWrite{}
+	c.inv.Register(invIncarnation, func() error { return c.incarnations(writes, invIncarnation) })
+	ch := chunkIn(pg0, 1, 0)
+	recovers(false)
+	c.publish(c.next(members(Member{Disk: 3}, Member{Disk: 2, Mark: MarkDown})), false)
+	c.publish(c.next(func(t *Table) { t.Pools[0].MinLive = 1; setInterval(t, pg0, 3) }), true)
+	c.until(c.incWrite(writes, ch, 1, 1))
+	c.publish(c.next(members(Member{Disk: 2}, Member{Disk: 3})), true)
+	if l := &c.reps[1].leads[0]; !l.lacks(ch) {
+		t.Fatal("P does not lack the chunk")
+	}
+	old := c.update(c.pgFields(pg0), ch, 10, []byte{2}, 0, nil)
+	writes[old] = incWrite{inc: 1, chunk: ch}
+	c.runFor(10_000)
+	c.hello(1, 2)
+	c.incWrite(writes, ch, 2, 3)
+	c.runFor(100_000)
+	recovers(true)
+	c.runFor(3 * RetryAfter)
+	if _, ok := c.cl.replies[old]; !ok {
+		t.Fatal("incarnation 1's write was never answered")
+	}
+	return c.found
+}
+
+// loneCopyTrace is the trace of a primary that keeps leading with W on its log alone: disk 2 down, W on its way to disk 3 when disk 3 goes too and disk 2 comes back. It reports W's answer.
+func loneCopyTrace(t *testing.T, plant bool) (*rcluster, Response) {
+	c := newRCluster(t, rtable(1, 2))
+	c.replicaPlants.ackOnLoneCopy, c.planted = plant, plant
+	for _, r := range c.reps {
+		r.plant = c.replicaPlants
+	}
+	watchEpochs(c, nil)
+	c.conformBegin()
+	ch := chunkIn(pg0, 1, 0)
+	block := make([]byte, core.BlockSize)
+	c.until(c.write(pg0, ch, 0, block))
+	c.settle()
+	c.publish(c.next(members(Member{Disk: 1}, Member{Disk: 2, Mark: MarkDown}, Member{Disk: 3})), true)
+	c.settle()
+	c.s.Partition(0, 2, false)
+	block[0] = 1
+	w := c.write(pg0, ch, 0, block)
+	c.runFor(5_000)
+	c.publish(c.next(members(Member{Disk: 1}, Member{Disk: 2, Mark: MarkDown}, Member{Disk: 3, Mark: MarkDown})), false)
+	c.publish(c.next(members(Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3, Mark: MarkDown})), false)
+	c.until(w)
+	rp := c.reply(w)
+	c.s.Heal(0, 2)
+	c.settle()
+	return c, rp
+}
+
+// Each planted bug whose counterexample needs a trace no seeded run reaches, or few do, breaks its invariant on that trace, which the correct code passes.
 func TestPlantedBugsBreakTheirTraces(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -483,6 +576,12 @@ func TestPlantedBugsBreakTheirTraces(t *testing.T) {
 		{"logged past a failed version", invKeptWritten, logPastFailedTrace},
 		{"ordered past a failed version", invSendOrder, orderPastFailedTrace},
 		{"pending versions left unanswered on demotion", invOneReply, noDemoteTrace},
+		{"served on after another primary led", invLinearizable, serveAfterOtherTrace},
+		{"incarnation checked on arrival", invIncarnation, fenceOnArrivalTrace},
+		{"acknowledged on a lone copy", invAckCopies, func(t *testing.T, plant bool) error {
+			c, _ := loneCopyTrace(t, plant)
+			return c.found
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.trace(t, false); err != nil {
