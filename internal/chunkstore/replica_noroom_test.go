@@ -209,81 +209,236 @@ func TestAChunkCopiedPastADiskThatRefusedIsCopiedToItLater(t *testing.T) {
 	}
 }
 
+// A disk that refused even the copy of a deleted chunk, which has no block, gets it once fillHeld has passed, in
+// the same interval, and the primary serves on meanwhile.
+func TestADeletedChunkRefusedForRoomIsCopiedLater(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(1, 2))
+	ch, other := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1)
+	c.writeWhole(pg0, ch, 0, 4, 1)
+	marks := func(m Mark) Table {
+		return c.next(func(t *Table) {
+			_, e := t.entry(pg0)
+			setInterval(t, pg0, e.Interval+1)
+			e.Members[2].Mark = m
+		})
+	}
+	c.publish(marks(MarkDown), true)
+	p := c.update(c.pgFields(pg0), ch, 0, nil, core.ChunkSize, nil)
+	c.settle()
+	if rp := c.reply(p); rp.Status != StatusOK {
+		t.Fatalf("the delete answered %+v", rp)
+	}
+	refused := func() {
+		c.call(0, func(ctx *core.Context, r *Replica, _ *ReplicaOutput) {
+			r.disk(3).noSpace, r.disk(3).noSpaceOf = max(ctx.Now, 1), 0
+		})
+	}
+	up := marks(MarkUp)
+	refused()
+	c.publish(up, true)
+	refused()
+	w := c.write(pg0, other, 0, bytes.Repeat([]byte{2}, core.BlockSize))
+	c.runFor(sec)
+	if rp := c.reply(w); rp.Status != StatusOK || c.listed(2, ch).ListedIn == 0 {
+		t.Fatalf("a second after the refusal the write to another chunk is answered %+v and the deleted one is listed in %d", rp, c.listed(2, ch).ListedIn)
+	}
+	c.runFor(3 * fillHeld)
+	if on, k := c.listed(2, ch).ListedIn, c.pgFields(pg0).Interval; on != 0 || k != 3 {
+		t.Fatalf("the deleted chunk is listed in %d, in interval %d of the PG, want none in 3", on, k)
+	}
+}
+
+// shortRun is a cluster with the real detector whose disk id, on node small, is back from an outage
+// that missed a whole chunk its small log cannot take: it holds old, and lacks missed.
+type shortRun struct {
+	*dcluster
+	t           *testing.T
+	id          uint32
+	small       int
+	pg          core.PGID
+	old, missed core.ChunkID
+}
+
+// newShortRun has the disk, of the given segments, take records of that many blocks and, with own set, lead the PG. With known
+// set every primary knows its room, as production's heartbeats have them, and with deleted set the client
+// deletes old during the outage.
+func newShortRun(t *testing.T, segments uint32, record uint64, known, own, deleted bool) *shortRun {
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tiny := disklog.Geometry{SegmentBlocks: smallSegmentBlocks, SegmentCount: segments}
+	id, geos := uint32(3), []disklog.Geometry{geo, geo, tiny}
+	if own {
+		id, geos = 1, []disklog.Geometry{tiny, geo, geo}
+	}
+	d := &shortRun{t: t, id: id, pg: core.PGID{Pool: testPool}, dcluster: newDClusterOnDisks(t, 1, sim.DefaultSettings(), false, func(cfg *Config) {
+		x := disklog.DefaultConfig().ScaledTo(tiny.DiskBlocks() * core.BlockSize)
+		cfg.Log.NoReserve, cfg.Log.Reserve = false, 0
+		cfg.Log.MaxReplayBytes, cfg.Log.CompactionStepBytes = x.MaxReplayBytes, x.CompactionStepBytes
+		cfg.Log.MaxRecordBytes, cfg.CleanFree = record*core.BlockSize, smallCleanFree
+	}, geos...)}
+	d.faulty[id] = true
+	d.run(3 * sec)
+	d.small = d.node(id)
+	for ; (d.primary(d.pg) == d.small) != own; d.pg.Index++ {
+	}
+	if known {
+		room := d.reps[d.small].Store().Room()
+		for n := range d.reps {
+			d.call(n, func(_ *core.Context, r *Replica, _ *ReplicaOutput) {
+				r.SetDisk(id, tiny.DiskBlocks(), tiny.DiskBlocks()-room)
+			})
+		}
+	}
+	d.old, d.missed = chunkIn(d.pg, 4, 1), chunkIn(d.pg, 4, 0)
+	d.put(d.old, 832+int(segments-noRoomSegments)*smallSegmentBlocks)
+	others := []uint32{uint32(d.node(id%3 + 1)), uint32(d.node((id+1)%3 + 1)), d.rcluster.auth.Node, d.rcluster.client.Node}
+	for _, k := range others {
+		d.s.Partition(uint32(d.small), k, false)
+	}
+	d.cut = map[int]bool{d.small: true}
+	d.run(NodeDownAfter + 5*sec)
+	d.put(d.missed, core.BlocksPerChunk)
+	if deleted {
+		d.delete(d.old)
+	}
+	for _, k := range others {
+		d.s.Heal(uint32(d.small), k)
+	}
+	delete(d.cut, d.small)
+	d.call(d.small, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetTable(ctx, d.table, out) })
+	for end := d.s.Time() + 60*sec; d.listed(d.small, d.missed).ListedIn == 0; d.run(10_000) {
+		if d.s.Time() > end {
+			t.Fatalf("disk %d never came back to the PG", id)
+		}
+	}
+	return d
+}
+
+func (d *shortRun) put(ch core.ChunkID, blocks int) {
+	d.t.Helper()
+	const step = 64
+	for b := 0; b < blocks; b += step {
+		w := d.write(d.pg, ch, uint32(b)*core.BlockSize, bytes.Repeat([]byte{1}, step*core.BlockSize))
+		if !d.answered(w, 5*sec) || d.reply(w).Status != StatusOK {
+			d.t.Fatalf("write at block %d of %v answered %+v", b, ch, d.cl.replies[w])
+		}
+	}
+}
+
+func (d *shortRun) delete(ch core.ChunkID) {
+	d.t.Helper()
+	_, e := d.table.entry(d.pg)
+	w := d.update(PGFields{Epoch: d.table.Epoch, PG: d.pg, Interval: e.Interval}, ch, 0, nil, core.ChunkSize, nil)
+	if !d.answered(w, 20*sec) || d.reply(w).Status != StatusOK {
+		d.t.Fatalf("delete of %v answered %+v", ch, d.cl.replies[w])
+	}
+}
+
+// persist writes data to the start of chunk ch as a client does, sending a refused write again, and
+// fails the test unless it is OK within bound.
+func (d *shortRun) persist(ch core.ChunkID, data []byte, bound core.Tick) {
+	d.t.Helper()
+	from := d.s.Time()
+	w := d.write(d.pg, ch, 0, data)
+	for retry := core.Tick(ClientRetryAfter); d.s.Time() < from+bound; {
+		d.run(retry)
+		rp, ok := d.cl.replies[w]
+		if ok && final(rp.Status) {
+			break
+		}
+		if ok {
+			retry = min(2*retry, ClientRetryMax)
+			d.resend(w, d.pg, ch, 0, data)
+		}
+	}
+	if rp, ok := d.cl.replies[w]; !ok || rp.Status != StatusOK {
+		d.t.Fatalf("%d s after it was sent the write is answered %v, %+v", bound/sec, ok, rp)
+	}
+}
+
 // A member whose disk never gets room holds a client write to a chunk it lacks for a bounded time:
 // its store, still refusing the copy copyShortAfter after it first did, says it is full, the
-// detector marks it down, and the write is OK on the other members, never NoSpace. The disk stays
-// down, as only its free segments holding the copy bring it back, so it is marked once.
+// detector marks it down, and the write is OK on the other members, never NoSpace. Nothing makes
+// room, so with writes to the chunk going on the disk comes back only to be marked down again, ever more rarely.
 func TestAWriteWaitingOnAMemberWithNoRoomIsAnsweredWithoutIt(t *testing.T) {
 	t.Parallel()
 	for _, record := range []uint64{3, 16} {
-		geo, err := disklog.GeometryFor(diskBytes)
-		if err != nil {
-			t.Fatal(err)
-		}
-		tiny := disklog.Geometry{SegmentBlocks: smallSegmentBlocks, SegmentCount: noRoomSegments}
-		d := newDClusterOnDisks(t, 1, sim.DefaultSettings(), false, func(cfg *Config) {
-			x := disklog.DefaultConfig().ScaledTo(tiny.DiskBlocks() * core.BlockSize)
-			cfg.Log.NoReserve, cfg.Log.Reserve = false, 0
-			cfg.Log.MaxReplayBytes, cfg.Log.CompactionStepBytes = x.MaxReplayBytes, x.CompactionStepBytes
-			cfg.Log.MaxRecordBytes, cfg.CleanFree = record*core.BlockSize, smallCleanFree
-		}, geo, geo, tiny)
-		d.faulty[3] = true
-		d.run(3 * sec)
-		small := d.node(3)
-		pg := core.PGID{Pool: testPool}
-		for ; d.primary(pg) == small; pg.Index++ {
-		}
-		old, missed := chunkIn(pg, 4, 1), chunkIn(pg, 4, 0)
-		put := func(ch core.ChunkID, blocks int) {
-			const step = 64
-			for b := 0; b < blocks; b += step {
-				w := d.write(pg, ch, uint32(b)*core.BlockSize, bytes.Repeat([]byte{1}, step*core.BlockSize))
-				if !d.answered(w, 5*sec) || d.reply(w).Status != StatusOK {
-					t.Fatalf("write at block %d of %v answered %+v", b, ch, d.cl.replies[w])
+		t.Run(fmt.Sprintf("records of %d blocks", record), func(t *testing.T) {
+			t.Parallel()
+			d := newShortRun(t, noRoomSegments, record, false, false, false)
+			const bound = copyShortAfter + 3*fillHeld
+			data, marks := bytes.Repeat([]byte{3}, core.BlockSize), d.marks()
+			d.persist(d.missed, data, bound)
+			if st, down := d.det.Down(3); !down || !st.Full {
+				t.Fatalf("the write is OK with disk 3 down %v, %+v", down, st)
+			}
+			for end := d.s.Time() + 180*60*sec; d.s.Time() < end; d.run(20 * sec) {
+				d.persist(d.missed, data, bound)
+			}
+			if n := d.marks() - marks; n > 12 {
+				t.Fatalf("disk 3's mark changed %d times in 3 h with no room", n)
+			}
+		})
+	}
+}
+
+// returnSegments is a disk whose primaries count room for a whole chunk on it once it holds no other.
+const returnSegments = noRoomSegments + 3
+
+// A disk marked down for having no room for a copy comes back by itself once its data is deleted,
+// takes the deletes it missed and then the copy, whether it is a member or leads the PG, and whether the
+// primaries know its room; the deletes reach it though a chunk it has no room for comes before them.
+func TestADiskWithNoRoomReturnsOnceItsDataIsDeleted(t *testing.T) {
+	t.Parallel()
+	for _, own := range []bool{false, true} {
+		for _, known := range []bool{false, true} {
+			t.Run(fmt.Sprintf("primary %v, room known %v", own, known), func(t *testing.T) {
+				t.Parallel()
+				d := newShortRun(t, returnSegments, 16, known, own, false)
+				d.persist(d.missed, bytes.Repeat([]byte{3}, core.BlockSize), copyShortAfter+4*fillHeld)
+				if _, down := d.det.Down(d.id); !down {
+					t.Fatal("the disk is up after refusing the copy")
 				}
+				d.delete(d.old)
+				d.wholeWithin(20 * 60 * sec)
+			})
+		}
+	}
+}
+
+// A disk back from an outage takes the deletes it missed though the primary counts no room on it
+// for the chunk it also missed, and then has the room for that chunk: it is never marked down.
+func TestADiskWithNoRoomTakesTheDeletesItMissed(t *testing.T) {
+	t.Parallel()
+	for _, own := range []bool{false, true} {
+		t.Run(fmt.Sprintf("primary %v", own), func(t *testing.T) {
+			t.Parallel()
+			d := newShortRun(t, returnSegments, 16, true, own, true)
+			marks := d.marks()
+			d.wholeWithin(60 * sec)
+			if n := d.marks() - marks; n != 0 {
+				t.Fatalf("the disk's mark changed %d times", n)
 			}
+		})
+	}
+}
+
+// wholeWithin fails the test unless within limit the disk is up and lacks neither chunk, with old's
+// blocks freed.
+func (d *shortRun) wholeWithin(limit core.Tick) {
+	d.t.Helper()
+	st := d.reps[d.small].Store
+	for end := d.s.Time() + limit; ; d.run(sec) {
+		ds, down := d.det.Down(d.id)
+		if !down && d.listed(d.small, d.missed).ListedIn == 0 && d.listed(d.small, d.old).ListedIn == 0 && st().Fill() < core.BlocksPerChunk+2*smallSegmentBlocks {
+			return
 		}
-		put(old, 832)
-		others := []uint32{uint32(d.node(1)), uint32(d.node(2)), d.rcluster.auth.Node, d.rcluster.client.Node}
-		for _, k := range others {
-			d.s.Partition(uint32(small), k, false)
-		}
-		d.cut = map[int]bool{small: true}
-		d.run(NodeDownAfter + 5*sec)
-		put(missed, core.BlocksPerChunk)
-		for _, k := range others {
-			d.s.Heal(uint32(small), k)
-		}
-		delete(d.cut, small)
-		d.call(small, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetTable(ctx, d.table, out) })
-		for end := d.s.Time() + 60*sec; d.listed(small, missed).ListedIn == 0; d.run(10_000) {
-			if d.s.Time() > end {
-				t.Fatal("disk 3 never came back to the PG")
-			}
-		}
-		const bound = copyShortAfter + 3*fillHeld
-		data, marks, from := bytes.Repeat([]byte{3}, core.BlockSize), d.marks(), d.s.Time()
-		w := d.write(pg, missed, 0, data)
-		for retry := core.Tick(ClientRetryAfter); d.s.Time() < from+bound; {
-			d.run(retry)
-			rp, ok := d.cl.replies[w]
-			if ok && final(rp.Status) {
-				break
-			}
-			if ok {
-				retry = min(2*retry, ClientRetryMax)
-				d.resend(w, pg, missed, 0, data)
-			}
-		}
-		if rp, ok := d.cl.replies[w]; !ok || rp.Status != StatusOK {
-			t.Fatalf("records of %d blocks: %d s after it was sent the write is answered %v, %+v", record, bound/sec, ok, rp)
-		}
-		if st, down := d.det.Down(3); !down || !st.Full {
-			t.Fatalf("records of %d blocks: the write is OK with disk 3 down %v, %+v", record, down, st)
-		}
-		d.run(2 * FlapWindow)
-		if n := d.marks() - marks; n != 1 {
-			t.Fatalf("records of %d blocks: disk 3's mark changed %d times in 20 min with no room", record, n)
+		if d.s.Time() > end {
+			d.t.Fatalf("%d s later the disk is down %v, %+v, holds %d blocks and lists the chunk it missed in %d and the deleted one in %d",
+				limit/sec, down, ds, st().Fill(), d.listed(d.small, d.missed).ListedIn, d.listed(d.small, d.old).ListedIn)
 		}
 	}
 }

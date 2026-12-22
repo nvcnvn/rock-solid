@@ -53,21 +53,50 @@ func TestAStoreWhoseCopiesKeepFailingForRoomIsFull(t *testing.T) {
 	}
 }
 
-// A store that counts as full for want of room for a copy says so until its free segments hold it, and no longer.
-func TestAStoreFullForACopyEndsOnceItsFreeSegmentsHoldIt(t *testing.T) {
+// A store that counts as full for want of room for a copy says so until its free segments hold it, or, as a
+// down disk is sent no delete that could make room, for a while: 5 minutes at first, twice as long each time
+// it is short of room again, up to an hour, and 5 minutes again after a copy as large landed, not a smaller one.
+func TestAStoreFullForACopyEndsOnceItsFreeSegmentsHoldItOrAfterAWhile(t *testing.T) {
 	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	c.call(0, func(ctx *core.Context, r *Replica, _ *ReplicaOutput) {
-		s := r.Store()
-		room := int(s.log.WriteRoom())
-		for _, tc := range []struct {
-			blocks int
-			full   bool
-		}{{room, true}, {core.BlocksPerChunk, false}} {
-			s.copies = copyShort{since: 1, last: ctx.Now, blocks: tc.blocks, full: true}
-			if got := r.diskState(ctx).Full; got != tc.full {
-				t.Errorf("a copy of %d blocks refused, room for %d: full %v, want %v", tc.blocks, room, got, tc.full)
+		s, now := r.Store(), ctx.Now
+		refused := func(blocks int) {
+			for range 3 {
+				s.cl.refusedAt = now
+				s.copyRefused(blocks)
+				now += copyShortAfter / 2
 			}
+			now = s.cl.refusedAt
+			if !s.Full() {
+				t.Fatalf("copies of %d blocks refused for %d s and the store is not full", blocks, copyShortAfter/sec)
+			}
+		}
+		if refused(core.BlocksPerChunk); s.log.CopyCost(core.BlocksPerChunk) > s.log.WriteRoom() {
+			t.Fatal("the log has no room for a chunk")
+		}
+		if s.checkCopyRoom(now); s.Full() {
+			t.Error("full with room for the copy it refused")
+		}
+		room := int(s.log.WriteRoom())
+		for i, minutes := range []core.Tick{5, 10, 20, 40, 60, 60, 5} {
+			if i == 6 {
+				var landed op
+				for n := 0; n < room; n += core.BlocksPerChunk {
+					landed.items = append(landed.items, item{entry: disklog.WriteEntry(testPool, chunkIn(pg0, 4, 0), 1, 0, core.BlocksPerChunk)})
+				}
+				s.copyEnded(&landed)
+			}
+			refused(room)
+			now += minutes*60*sec - 1
+			if s.checkCopyRoom(now); !s.Full() {
+				t.Errorf("time %d: not full %d minutes after the last refusal", i, minutes)
+			}
+			now++
+			if s.checkCopyRoom(now); s.Full() {
+				t.Errorf("time %d: still full %d minutes after the last refusal", i, minutes)
+			}
+			s.copyEnded(&op{items: []item{{entry: disklog.WriteEntry(testPool, chunkIn(pg0, 4, 0), 1, 0, 1)}}})
 		}
 	})
 }

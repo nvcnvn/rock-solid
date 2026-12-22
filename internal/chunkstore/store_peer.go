@@ -1,11 +1,14 @@
 package chunkstore
 
 import (
+	"bytes"
+	"encoding/binary"
 	"math"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/lsm"
 )
 
 // PeerState appends to dst what a member reports to peering of PG pg of pool's pgs PGs: each
@@ -58,7 +61,19 @@ func (s *Store) peerGated(dst []ChunkPeer, from int, cs *chunkState) []ChunkPeer
 	}
 	c := &dst[j]
 	c.Whole, c.Logged = s.gatedHeld(cs, c.Whole, c.Logged)
+	c.Empty = false
 	return dst
+}
+
+// emptyAfter reports whether the live map of the chunk with key prefix, whose entry it stands on, holds no
+// block: none was written, or every one was punched since. It leaves it past the entry.
+func emptyAfter(it *lsm.Iter, prefix []byte) bool {
+	for ok := it.Next(); ok && len(it.Key()) >= frozenKeySize && bytes.HasPrefix(it.Key(), prefix) && binary.BigEndian.Uint64(it.Key()[chunkKeySize:]) == 0; ok = it.Next() {
+		if e, ok := decodeExtent(it.Key(), it.Value()); ok && e.LBA != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // gatedHeld folds chunk cs's gated writes and punches into whole and logged, the newest version the disk holds whole
