@@ -9,6 +9,18 @@
 \* that can arrive late; MetaStore transactions are single steps. Each rule the design
 \* states is a BOOLEAN constant: the ci and deep configurations set every rule TRUE, and each
 \* negative configuration changes one.
+\*
+\* Taken as one step, though the code takes several, and why that is safe or what checks it:
+\* - Raise, CommitSize, the truncates, Unlink, FreeOrphan, RecordProgress and RemoveRun: a read, then
+\*   a Txn that checks what was read, so a change in between fails it.
+\* - StartWrite sees the pending entry itself. The daemon goes by the last read that found none, sent
+\*   after it took the newest attributes; a truncate since is met by its drain, which waits for the
+\*   chunk write and cuts its claim.
+\* - Drained: the owner's ask, each mount's flush and wait, and its answer, counted per term. The
+\*   mount and purge runs check the steps; no configuration here does.
+\* - Land with its answer: the claim counts from the answer, and the drain waits for it.
+\* - FenceApply: every storage node at once; the sessions model takes them one by one.
+\* - A purged range is one entry per inode, each punch a message of its own.
 
 EXTENDS Naturals, FiniteSets, TLC
 

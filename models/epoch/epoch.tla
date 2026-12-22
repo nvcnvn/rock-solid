@@ -9,6 +9,17 @@
 \*
 \* Each element of Bugs removes or breaks one rule; a negative configuration
 \* sets one and names the property it must violate.
+\*
+\* Taken as one step, though the code takes several, and why that is safe or what checks it:
+\* - Order: the primary gives a version its number, sends it to the members and logs it. A crash that
+\*   keeps the members' copies and not its own is a restart that drops it (mayfail in a trace).
+\* - A client's read: the lease is checked, then the disk is read. The bytes are those the index named
+\*   at the check, so the read orders there; the seeded runs' byte oracle checks it.
+\* - Peer: a list from each member, one answer at a time, each naming the interval it answers.
+\* - Fetch and Mend are apart, as a write may land between them.
+\* - A node has one disk to start with, and leases are per pair of nodes; in the code both are per
+\*   device loop, which is a node here.
+\* - A round trip of a renewal, in configurations without the clocks (RoundTrip).
 
 EXTENDS Integers, Sequences, FiniteSets, TLC
 

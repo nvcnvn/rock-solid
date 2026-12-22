@@ -31,6 +31,14 @@
 \* reports; the spec reads the releases themselves, as a voter restarted between its report and the
 \* commit stops as a node does, which is availability again. A cluster's voters start on one
 \* release, and a voter restarts on another only once the level is committed.
+\*
+\* Taken as one step, though the code takes several, and why that is safe or what checks it:
+\* - Finalize: the level is checked as it is asked for and again as its Txn is built. A report from an
+\*   older release while that Txn is in flight stops that node or voter, which is availability.
+\* - Boot: the first leader's Txn, checked the same way.
+\* - Learn: a node is one process with one level, whatever its count of disks.
+\* - Hear marks the disk up in the step that hears the report; the code's mark is a later Txn, which
+\*   only holds finalize to fewer nodes than were heard from.
 
 EXTENDS Integers, Sequences, FiniteSets, TLC
 

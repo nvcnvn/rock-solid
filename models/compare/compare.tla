@@ -14,6 +14,12 @@
 \* changed key. A hash is the state itself, so two states collide only when equal.
 \* Each rule the design states is a BOOLEAN constant: the ci and deep configurations set
 \* every one TRUE, and each negative configuration turns one off.
+\*
+\* Taken as one step, though the code takes several, and why that is safe or what checks it:
+\* - Hash: bounded steps over a view taken at the marker, which later writes do not touch.
+\* - Decide: the verdict is proposed and applied later. A replica that installs a snapshot in between
+\*   is halted though it is whole again, as here when its report is older than its install.
+\* - Mark, Write: proposed and applied later, in the log's order, which is the order here.
 
 EXTENDS Integers, Sequences, FiniteSets, TLC
 

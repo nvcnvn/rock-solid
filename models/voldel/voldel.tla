@@ -15,6 +15,16 @@
 \* waits until no PG that named the disk can still take a copy read from it, so no copy is taken
 \* from a lost disk. Each rule the design states is a BOOLEAN constant: the ci configurations set
 \* every rule TRUE, and each negative configuration changes one.
+\*
+\* Taken as one step, though the code takes several, and why that is safe or what checks it:
+\* - Delete: the record's Txn, the listing, and each store's acknowledgment. Until a store holds the
+\*   listing it takes writes as before, and it sweeps only once the table and it acknowledged it.
+\* - StartPass: the pass reads the index in many turns. Only a recovery copy can land behind it, whose
+\*   source punches the chunk through the PG's primary on this disk too.
+\* - EndPass: the report travels in a heartbeat and names its round, so one from before a disk was
+\*   lost counts for nothing.
+\* - Gone: the reports are judged in the control plane's Txn; a shard's leader drops the record in
+\*   one of its own, once a session table marks the volume swept.
 
 EXTENDS Naturals, FiniteSets, TLC
 

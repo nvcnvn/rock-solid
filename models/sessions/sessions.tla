@@ -20,6 +20,18 @@
 \* saturate at Cap, the leader's count at its largest threshold. Each rule the design
 \* states is a BOOLEAN constant: the ci and deep configurations set every one TRUE, and
 \* each negative configuration turns one off.
+\*
+\* Taken as one step, though the code takes several, and why that is safe or what checks it:
+\* - Grant, Release, Downgrade: the keys are read, then the Txn checks each. The client is one holder:
+\*   the recall model has the writes its processes make while a release's commit is in flight.
+\* - Unlock waits for every write of the client. The code waits for none: a write not yet returned
+\*   when its own process unlocks is not under the lock, and an acknowledged one is stored
+\*   or in the buffer the release flushes.
+\* - Write: the lease is checked as it is sent. The mount holds requests, Txns and chunk writes while
+\*   the lease has lapsed, one that had waited since before the lapse too.
+\* - Read: the primary checks its lease and floor, then reads its disk. The bytes are those its index
+\*   named at the check, so the read orders there.
+\* - A client is a daemon with one mount and one session, as the code runs it.
 
 EXTENDS Integers, FiniteSets, TLC
 
