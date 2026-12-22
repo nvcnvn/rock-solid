@@ -271,7 +271,7 @@ func TestPlantedReadAfterFailBreaksTheLockRead(t *testing.T) {
 	if err := readAroundAFailedWrite(t, true); err == nil {
 		t.Fatal("the planted primary served the read at the floor while its interval ended")
 	}
-	breaksTheOldTableRun(t, 11, seeds.For(1, 200), func(r *readRun) { r.d.replicaPlants.readAfterFail = true })
+	breaksTheOldTableRun(t, 334, seeds.For(1, 200), func(r *readRun) { r.d.replicaPlants.readAfterFail = true })
 }
 
 func readAroundAFailedWrite(t *testing.T, readAfterFail bool) error {

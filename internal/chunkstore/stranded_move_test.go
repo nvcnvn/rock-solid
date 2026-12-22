@@ -93,14 +93,29 @@ func restartPastTheMove(t *testing.T, r *soleRun) {
 
 // movedPrimary is the model's NoStranded counterexample on real placement, as neg-keep-past-member has it: after yPastTheLeaving one table removes the leaving member and puts the new one, which holds Y logged, first. Its peering reaches the leaving member through a past interval. That member lacks Y, which every up member holds, so peering keeps Y; under plant it vetoes Y instead, and each member lists the chunk.
 func movedPrimary(t *testing.T, r *soleRun, yOff uint32, plant func(*replicaPlants)) *strandedChunk {
+	return movedPrimaryHearing(t, r, yOff, plant, true)
+}
+
+// movedPrimaryHearing is movedPrimary, the decision made after the removed disk's answer if heard, else before it: cut off from
+// the old primary as the table moves it, the removed disk waits out the lease it granted it before it answers.
+func movedPrimaryHearing(t *testing.T, r *soleRun, yOff uint32, plant func(*replicaPlants), heard bool) *strandedChunk {
 	s := yPastTheLeaving(t, r, yOff, plant)
 	c := s.c
+	p, l, n := uint32(c.node(s.primary)), uint32(c.node(s.leaving)), uint32(c.node(s.added))
+	if heard {
+		c.s.Heal(p, l)
+	}
 	s.a.edits = append(s.a.edits, Edit{PG: pg0, Disks: []uint32{s.added, s.primary}})
 	s.publish()
 	if ms := s.members(); len(ms) != 2 || ms[0].Disk != s.added {
 		t.Fatalf("no move of the primary: members %v", ms)
 	}
-	c.s.Heal(uint32(c.node(s.primary)), uint32(c.node(s.leaving)))
+	if heard {
+		c.s.Queue(p, n, 50_000)
+	}
+	c.runFor(200_000)
+	c.s.Queue(p, n, 0)
+	c.s.Heal(p, l)
 	s.tick(10_000_000)
 	return s
 }
@@ -153,6 +168,9 @@ func TestAnAcknowledgedWriteReadsAfterAMove(t *testing.T) {
 		func(seed uint64, yOff uint32) *strandedChunk { return strandedMove(t, seed, yOff, noPlant) },
 		func(seed uint64, yOff uint32) *strandedChunk {
 			return movedPrimary(t, seededSoleRun(t, seed, 2, 3), yOff, noPlant)
+		},
+		func(seed uint64, yOff uint32) *strandedChunk {
+			return movedPrimaryHearing(t, seededSoleRun(t, seed, 2, 3), yOff, noPlant, false)
 		},
 	}
 	for seed := uint64(1); seed <= strandSeeds; seed++ {
