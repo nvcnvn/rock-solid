@@ -1197,8 +1197,10 @@ Fairness ==
     /\ \A r \in Replicas : WF_vars(\E l \in Replicas : AskLeader(r, l))
     /\ \A r \in Askers : WF_vars(\E p \in Replicas : Answer(r, p))
     /\ \A i, p \in Replicas : WF_vars(AddLearner(i, p))
-    /\ \A i \in Replicas : WF_vars((\E l, d \in Replicas : Swap(i, l, d)) \/ \E l \in Replicas : Promote(i, l))
-    /\ \A i \in Replicas : WF_vars(\E x \in Replicas : Remove(i, x))
+    \* CanChange, a conjunct of each change, first: TLC then tries no pair at a replica that proposes none.
+    /\ \A i \in Replicas : WF_vars(CanChange(i) /\ \/ \E l, d \in Replicas : Swap(i, l, d)
+                                                  \/ \E l \in Replicas : Promote(i, l))
+    /\ \A i \in Replicas : WF_vars(CanChange(i) /\ \E x \in Replicas : Remove(i, x))
 
 FairSpec == Init /\ [][FairNext]_vars /\ Fairness
 
