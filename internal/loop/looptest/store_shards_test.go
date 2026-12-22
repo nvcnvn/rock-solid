@@ -858,8 +858,18 @@ func shardCrashRun(t *testing.T, seed uint64, ops int, slew bool) (c crashCounts
 			}
 		}
 	}
+	// The run's last crash ended every request and round, so the check needs new ones.
+	sh.r.Write(storetest.Chunk(0), 0, storetest.Fill(core.BlockSize, 1), 0)
+	for i := range sh.shards {
+		sh.act(i, 1)
+	}
 	if err := sh.r.Unanswered(); err != nil {
 		t.Fatalf("seed %d: %v", seed, err)
+	}
+	for i, rr := range sh.shards {
+		if rr.left > 0 || rr.flush > rr.done {
+			t.Fatalf("seed %d: shard %d has %d rounds to propose and round %d of %d durable after the last crash", seed, i, rr.left, rr.done, rr.flush)
+		}
 	}
 	note()
 	for _, rr := range sh.shards {
