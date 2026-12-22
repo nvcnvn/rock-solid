@@ -109,7 +109,6 @@ var owed = map[string]bool{
 	"TestSubBlockWrites":                                                    true,
 	"TestSubBlockWritesMatchTheByteOracle":                                  true,
 	"TestTheDetectorMarksAFailedDiskDown":                                   true,
-	"TestTheFilesystemWorkloadKeepsItsInvariantsAcrossElections":            true,
 	"TestTheMixedClientsRunKeepsItsInvariants":                              true,
 	"TestTheMountsAdoptionRunKeepsItsInvariants":                            true,
 	"TestTheMountsAdoptionRunKeepsItsInvariantsCopying":                     true,
