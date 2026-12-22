@@ -45,14 +45,24 @@ Why these, and what the cluster does meanwhile: [Metadata exports and safe opera
 3. Stop the node, do the work, start it again. On Kubernetes, `kubectl drain` comes after the mark: it
    moves the workloads but leaves the rock-solid pods running and tells rock-solid nothing;
    `kubectl uncordon` the node once it is back.
-4. Once `status` lists the node up again, end the mark; until then its PGs keep writing to fewer
-   copies and `status` reads DEGRADED, however long the node has been back:
-
-    ```console
-    $ rock-solid node maintenance 6 -end -ctl $CTL
-    ```
-
+4. Do nothing more: the mark ends by itself when the node is back, and its disks copy the writes they
+   missed. It also ends at the time you gave, back or not.
 5. **Check:** `rock-solid status` reads as before.
+
+If you plan several restarts, mark the node again before each one: the mark ends the first time the node is
+back.
+
+If `status` still reads DEGRADED for the maintenance once the node is back, end the mark yourself. That
+happens when:
+
+- **You did not stop the node after all**, or it was away for less than 5 seconds. Its PGs keep writing to
+  fewer copies until the mark's time.
+- **One of its drives did not come back.** That drive stays marked, and is not rebuilt, until the mark's
+  time. Once you end the mark, the drive counts as down and its rebuild starts 10 minutes later.
+
+```console
+$ rock-solid node maintenance 6 -end -ctl $CTL
+```
 
 Under `rep2`, or with another member down, the PGs write to a single copy while the node is marked:
 [Small or unusual setups](../concepts/guarantees.md#small-or-unusual-setups).
@@ -64,7 +74,8 @@ Under `rep2`, or with another member down, the PGs write to a single copy while 
 `explain disk <disk>` says since when and when its rebuild starts: `refill_after` (10 minutes) after the
 down mark, 1 minute for a PG that stopped taking writes. Then:
 
-- **It is coming back** but will take longer than that: hold the rebuild until then.
+- **It is coming back** but will take longer than that: hold the rebuild until then. The
+  hold ends once the node is back.
 
     ```console
     $ rock-solid node hold 6 -for 2h -ctl $CTL
