@@ -541,19 +541,21 @@ const (
 	drainAnswer
 )
 
-// Drain takes the ask of the owner of term that the mount drain ino: take the attributes of the
+// Drain takes an owner's ask that the mount drain a file: take the attributes of the
 // file's pending purge, and answer once every chunk write it sent under older ones returned. It
 // holds the file's attribute changes and new WRITEs meanwhile.
-func (m *Machine) Drain(ctx *core.Context, ino, term uint64, out *Output) {
+func (m *Machine) Drain(ctx *core.Context, a *meta.DrainAsk, out *Output) {
 	m.pool, m.tick = ctx.Pool, ctx.Now
 	o := m.newOp()
-	o.req.Opcode, o.req.NodeID, o.over = opDrain, ino, term
+	o.req.Opcode, o.req.NodeID, o.ask = opDrain, a.Inode, *a
 	m.run(o, out)
 }
 
 // drain moves a drain on: it waits for the file's attributes and its chunk writes in flight,
 // answers with a RegDrained read of the attributes, and takes them, the bytes it wrote past
-// their size cut by the truncate while the read shows the file's purge entry pending. The owner
+// their size cut by the truncate while the read shows the file's purge entry pending. A settle's
+// entry cuts none: the answer names the end of them, its mark, which no write moves until the entry
+// is gone. The owner
 // sends an ask again until it counts the answer, so one may come after the purge ran, when the
 // bytes past the size are writes acknowledged since. A size it showed the kernel that they lower drops the kernel's
 // attributes, as lower does.
@@ -578,13 +580,15 @@ func (m *Machine) drain(o *op, out *Output) {
 		}
 		m.fetch(o, ino, false, out)
 		rd := &out.Reads[len(out.Reads)-1]
-		rd.Reg, rd.Session, rd.Mount, rd.Term = meta.RegDrained, m.cfg.Session, m.cfg.Mount, o.over
+		rd.Reg, rd.Session, rd.Mount, rd.Term = meta.RegDrained, m.cfg.Session, m.cfg.Mount, o.ask.Term
+		rd.Drain, rd.Mark = o.ask.ID, max(n.attr.Size, n.written)
 		o.step = drainAnswer
 	case drainAnswer:
 		was := shown(n).Size
 		if _, ok := m.took(o, ino); ok {
 			m.change(n)
-			if (o.got[3].ok || m.plant.lateAskCuts) && !m.plant.noCut {
+			p, err := meta.DecodePurge(o.got[3].v)
+			if (o.got[3].ok && !(err == nil && p.Settles) || m.plant.lateAskCuts) && !m.plant.noCut {
 				n.written = min(n.written, n.attr.Size)
 			}
 			if shown(n).Size < was {

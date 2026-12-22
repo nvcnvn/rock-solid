@@ -235,6 +235,9 @@ type Read struct {
 	Session    uint64
 	Mount      uint32
 	Term       uint64
+	// Drain is the drain a RegDrained answers, by its ask's ID, and Mark the end of the writes the
+	// mount acknowledged past the size it holds, or that size.
+	Drain, Mark uint64
 }
 
 // A Read's Reg: none, an open, a release, a re-registration of an open, the end of a session's
@@ -249,6 +252,17 @@ const (
 )
 
 const regLen = 1 + 8 + 4 + 8
+
+// regLen is the bytes r's registration takes past its bounds.
+func (r *Read) regLen() int {
+	switch r.Reg {
+	case RegNone:
+		return 0
+	case RegDrained:
+		return regLen + 16
+	}
+	return regLen
+}
 
 // check reports the Scan error a leader would refuse r with: ErrLimit, or ErrTooLarge for a bound
 // longer than MaxKey + 1 bytes.
@@ -285,9 +299,7 @@ func EncodeRead(pool core.BufPool, group, token uint64, r *Read, msg *core.Msg) 
 	if r.End != nil {
 		n += bytesLen(r.End)
 	}
-	if r.Reg != RegNone {
-		n += regLen
-	}
+	n += r.regLen()
 	dst, err := frameMsg(pool, group, KindRead, token, n, msg)
 	if err != nil {
 		return err
@@ -301,6 +313,9 @@ func EncodeRead(pool core.BufPool, group, token uint64, r *Read, msg *core.Msg) 
 	dst = binary.AppendUvarint(dst, limit)
 	if r.Reg != RegNone {
 		dst = le.AppendUint64(le.AppendUint32(le.AppendUint64(append(dst, r.Reg), r.Session), r.Mount), r.Term)
+	}
+	if r.Reg == RegDrained {
+		dst = le.AppendUint64(le.AppendUint64(dst, r.Drain), r.Mark)
 	}
 	if len(dst) != n {
 		panic("meta: a Read's encoding is not the size counted")
@@ -324,9 +339,15 @@ func DecodeRead(pool core.BufPool, msg *core.Msg, r *Read) error {
 	}
 	limit := d.uvarint()
 	*r = Read{Start: start, End: end, Limit: int(limit)}
-	tail := len(d.b) == regLen
+	tail := len(d.b) > 0
 	if tail {
-		r.Reg, r.Session, r.Mount, r.Term = d.b[0], le.Uint64(d.b[1:]), le.Uint32(d.b[9:]), le.Uint64(d.b[13:])
+		if r.Reg = d.b[0]; len(d.b) != r.regLen() {
+			return ErrMalformed
+		}
+		if r.Reg == RegDrained {
+			r.Drain, r.Mark = le.Uint64(d.b[regLen:]), le.Uint64(d.b[regLen+8:])
+		}
+		r.Session, r.Mount, r.Term = le.Uint64(d.b[1:]), le.Uint32(d.b[9:]), le.Uint64(d.b[13:])
 		d.b = nil
 	}
 	if d.bad || len(d.b) != 0 || present > 1 || limit > MaxScanBytes || tail && r.Reg == RegNone {

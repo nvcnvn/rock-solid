@@ -95,10 +95,12 @@ type purgeHint struct {
 // purgeHints bounds the slots a purger remembers to read first; a wake past it waits for the pass.
 const purgeHints = 64
 
-// runEntry is a purge entry of a run: its key and the entry as the purger last read or wrote it.
+// runEntry is a purge entry of a run: its key, the entry as the purger last read or wrote it, and
+// what of it the purger punches, all but the bytes a settle spares.
 type runEntry struct {
 	key  []byte
 	read Purge
+	work Purge
 }
 
 // purgePlants are bugs a test plants: progress recorded while punches before it are in flight
@@ -106,10 +108,11 @@ type runEntry struct {
 // the lease lapsed (neg-purger-no-lease), a run removed without its checks
 // (neg-unchecked-removal), a first punch that leaves the rest of its partial block
 // (neg-skip-partial-block), an entry run before the file's drain ended (neg-no-drain), and punches
-// that name no session-table floor (neg-punch-no-floor); truncAtChunk is FS's, for the runs that
+// that name no session-table floor (neg-punch-no-floor), and a settle run as a cut
+// (neg-settle-ignores-marks); truncAtChunk is FS's, for the runs that
 // build truncates.
 type purgePlants struct {
-	progressBeforePunch, noTerm, noLease, uncheckedRemoval, skipPartialBlock, noDrain, noFloor, truncAtChunk bool
+	progressBeforePunch, noTerm, noLease, uncheckedRemoval, skipPartialBlock, noDrain, noFloor, ignoreMarks, truncAtChunk bool
 }
 
 // PlantNoDrain plants neg-no-drain, for the runs of other packages that build a server.
@@ -191,7 +194,7 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 	}
 	for p.at < len(p.run) {
 		e := &p.run[p.at]
-		if p.step == e.read.Count() {
+		if p.step == e.work.Count() {
 			if len(p.flight) > 0 {
 				return dst
 			}
@@ -205,10 +208,10 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 		if len(p.flight) == sv.window || p.step > 0 && p.step%sv.every == 0 {
 			return dst
 		}
-		c := e.read.Chunk(p.step)
+		c := e.work.Chunk(p.step)
 		off := uint32(0)
-		if c == e.read.Start/core.ChunkSize {
-			off = uint32(e.read.Start % core.ChunkSize)
+		if c == e.work.Start/core.ChunkSize {
+			off = uint32(e.work.Start % core.ChunkSize)
 			if sv.pplant.skipPartialBlock {
 				off = (off + core.BlockSize - 1) / core.BlockSize * core.BlockSize
 			}
@@ -282,11 +285,11 @@ func (sv *Server) purgeTxn(ctx *core.Context, submit func(*Txn, uint64) error, p
 		sv.pbuf = AppendPurge(sv.pbuf, e)
 		return sv.pbuf[n:len(sv.pbuf):len(sv.pbuf)]
 	}
-	sv.pbuf = slices.Grow(sv.pbuf, (len(p.run)+1)*PurgeHoleBytes)
+	sv.pbuf = slices.Grow(sv.pbuf, (len(p.run)+1)*(PurgeHoleBytes+1))
 	if progress {
 		e := &p.run[p.at]
 		t.Ops = append(t.Ops, Check(e.key, val(e.read), false),
-			Put(e.key, val(e.read.From(p.step))))
+			Put(e.key, val(e.work.From(p.step))))
 	} else {
 		for i, e := range p.run {
 			if sv.pplant.uncheckedRemoval {
@@ -338,7 +341,8 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 	case t.progress:
 		e := &p.run[p.at]
 		again := bytes.Equal(e.key, p.wrote.key) && !p.others
-		e.read, p.step, p.progressed = e.read.From(p.step), 0, true
+		e.work = e.work.From(p.step)
+		e.read, p.step, p.progressed = e.work, 0, true
 		p.wrote = runEntry{key: append(p.wrote.key[:0], e.key...), read: e.read}
 		if !again {
 			k := decodePurgeKey(e.key)
@@ -508,7 +512,12 @@ func (sv *Server) takeRun(s *Shard, p *purger, volume uint32, head int, hinted b
 		p.pending++
 		wrote := e == p.wrote.read && bytes.Equal(kv.Key, p.wrote.key)
 		long := e.Count() > sv.every
-		if at := (inodeAt{s.group, volume, binary.BigEndian.Uint64(kv.Key[head:])}); hinted && long || !wrote && !sv.reg.drained(s, at, e) && !sv.pplant.noDrain {
+		mark, drained := uint64(0), wrote
+		if !drained && !(hinted && long) {
+			mark, drained = sv.reg.drained(s, inodeAt{s.group, volume, binary.BigEndian.Uint64(kv.Key[head:])}, e)
+			drained = drained || sv.pplant.noDrain
+		}
+		if hinted && long || !drained {
 			if len(p.run) > 0 {
 				break
 			}
@@ -518,7 +527,11 @@ func (sv *Server) takeRun(s *Shard, p *purger, volume uint32, head int, hinted b
 			p.woken = true
 			break
 		}
-		p.run = append(p.run, runEntry{key: slices.Clone(kv.Key), read: e})
+		work := e
+		if e.Settles && !sv.pplant.ignoreMarks {
+			work = e.past(mark)
+		}
+		p.run = append(p.run, runEntry{key: slices.Clone(kv.Key), read: e, work: work})
 	}
 }
 

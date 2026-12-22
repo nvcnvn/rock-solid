@@ -864,6 +864,7 @@ func FuzzDecodeFSValues(f *testing.F) {
 	sparse.Size, sparse.AllocEnd, sparse.HoleLo, sparse.HoleHi = 9*core.ChunkSize, 9, 2, 7
 	f.Add(AppendAttr(nil, &sparse))
 	f.Add(AppendPurge(nil, Purge{Start: 5000, End: 9, HoleLo: 2, HoleHi: 7}))
+	f.Add(AppendPurge(nil, Purge{Start: 5000, End: 9, HoleLo: 2, HoleHi: 7, Settles: true}))
 	f.Fuzz(func(t *testing.T, v []byte) {
 		var a Attr
 		if DecodeAttr(v, &a) == nil && !bytes.Equal(AppendAttr(nil, &a), v) {
