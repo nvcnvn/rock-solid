@@ -116,6 +116,7 @@ func (r *Replica) planRecovery(l *lead, pr *peering, e *PGEntry) {
 	}
 	for i := range l.todo {
 		t := &l.todo[i]
+		t.empty = true
 		for s := range maxMembers {
 			if t.targets&(1<<s) != 0 {
 				l.listed[s]++
