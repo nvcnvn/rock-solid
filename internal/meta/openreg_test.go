@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"runtime"
@@ -22,6 +23,8 @@ type owner struct {
 	sv   *Server
 	fs   FS
 	sent []core.Action
+	// mark is what its mounts answer a drain with, and drain the drain they name, the last if 0.
+	mark, drain uint64
 }
 
 const regFile = 5
@@ -117,6 +120,9 @@ func (o *owner) msg(encode func(pool core.BufPool, m *core.Msg) error) core.Even
 // re-registration with the leader's term, and returns its answer.
 func (o *owner) ask(reg byte, session uint64) ReadAnswer {
 	rd := Read{Start: o.attrKey(regFile), End: append(o.attrKey(regFile), 0), Limit: 1, Reg: reg, Session: session, Mount: 1, Term: o.c.n[o.l].s.raft.Term()}
+	if reg == RegDrained {
+		rd.Drain, rd.Mark = cmp.Or(o.drain, o.sv.reg.lastDrain), o.mark
+	}
 	ev := o.msg(func(pool core.BufPool, m *core.Msg) error { return EncodeRead(pool, o.c.n[o.l].s.group, 7, &rd, m) })
 	var acts []core.Action
 	o.step(func(ctx *core.Context, out *Output) { acts = o.sv.ServeRead(ctx, &ev, o.c.n[o.l].s, nil) })
@@ -616,7 +622,7 @@ func (o *owner) purge() []PurgePunch {
 func (o *owner) drains() []uint64 {
 	var ids []uint64
 	for i := range o.sent {
-		if _, session, term, _, inode, err := DecodeDrain(o.c.n[o.l].pool, &o.sent[i].Msg); err == nil && term == o.c.n[o.l].s.raft.Term() && inode == regFile {
+		if _, session, a, err := DecodeDrain(o.c.n[o.l].pool, &o.sent[i].Msg); err == nil && a.Term == o.c.n[o.l].s.raft.Term() && a.Inode == regFile {
 			ids = append(ids, session)
 		}
 	}

@@ -263,7 +263,7 @@ func (f *FS) remove(inode uint64, a *Attr, pending *Purge) {
 	f.op(Check(f.key(inode, InodeAttr, nil), f.attr(a), false))
 	f.op(DeleteRange(f.bound(inode), f.bound(inode+1)))
 	if pending != nil || a.AllocEnd > 0 {
-		f.purge(inode, pending, Purge{0, a.AllocEnd, a.HoleLo, a.HoleHi}.trim())
+		f.purge(inode, pending, a.Allocated(0))
 	}
 	if a.Mode&ModeType == ModeFile {
 		f.used(inode, -a.Size)
@@ -772,11 +772,10 @@ func (f *FS) Cuts(old *Attr, size uint64, pending *Purge) bool {
 }
 
 func (f *FS) cuts(old *Attr, size uint64, pending *Purge) (Purge, bool) {
-	r := Purge{size, old.AllocEnd, old.HoleLo, old.HoleHi}
+	r := old.Allocated(size)
 	if f.truncAtChunk {
-		r.Start = Chunks(size) * core.ChunkSize
+		r = old.Allocated(Chunks(size) * core.ChunkSize)
 	}
-	r = r.trim()
 	return r, pending != nil || !r.empty() || size > old.Size
 }
 
@@ -796,6 +795,25 @@ func (f *FS) setAttr(inode uint64, old, b *Attr, pending *Purge, cut, extend boo
 	}
 	f.op(Put(k, f.attr(&n)))
 	f.used(inode, n.Size-old.Size)
+	return f.end()
+}
+
+// Settle has the bytes of inode's allocation past its size purged, but for those below the highest
+// mark of a mount that has it open: a purge entry that Settles, put while none is pending and the
+// attributes are still a, whose ctime it moves so that every node that reads them next sees them
+// changed and reads the entry before it extends the file.
+func (f *FS) Settle(inode uint64, a *Attr, now int64) error {
+	b := *a
+	b.Ctime = Ctime(a, now)
+	if err := f.Extend(inode, a, &b); err != nil {
+		return err
+	}
+	e := a.Allocated(a.Size)
+	e.Settles = true
+	k := f.slotKey(slotOf(inode), SlotPurge, inode)
+	start := len(f.buf)
+	f.buf = AppendPurge(f.buf, e)
+	f.op(Put(k, f.val(start)))
 	return f.end()
 }
 
