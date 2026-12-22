@@ -171,6 +171,55 @@ func (rr *rotRun) tail() {
 	}
 }
 
+// wholeNow is what each serving disk's store holds whole of PG 0's chunks now, a version bad on a block or not, mapped or,
+// after a restart, gated until a decision.
+func (rr *rotRun) wholeNow() map[uint32][]ChunkVersion {
+	c, h := rr.r.c, map[uint32][]ChunkVersion{}
+	for n, rep := range c.reps {
+		if !c.s.Node(uint32(n)).Up() || !rep.Store().Serving() {
+			continue
+		}
+		d := c.ids[n]
+		h[d] = []ChunkVersion{}
+		for _, ch := range rr.r.chunks {
+			x, _ := rep.Store().Index().Chunk(testPool, ch)
+			h[d] = append(h[d], ChunkVersion{ch, max(x.Whole, rep.Store().Settled(testPool, ch))})
+		}
+	}
+	return h
+}
+
+// lostBefore reports whether a peering of an interval after v's and before last, decided and then overtaken by a table
+// before it activated, already found version v of ch lost on every copy by the run's rot (rotted): members may settle
+// that decision and so forget their doubt before the next peering asks. As it widens what the check excuses, no word of
+// a member is enough: each disk that was up in an interval from v's to that peering's was serving as it decided, and
+// held no copy of v whole but one the run made bad.
+func (rr *rotRun) lostBefore(ch core.ChunkID, v uint64, last uint32) bool {
+	for k := intervalOf(v) + 1; k < last; k++ {
+		if rr.rotted(ch, v, k) && !rr.peers[k].copyLeft(ch, v, k, rr.regions) {
+			return true
+		}
+	}
+	return false
+}
+
+// copyLeft reports whether a disk up in an interval from v's to k held v whole as the peering of k decided, the run
+// not having made it bad there, or was not serving, so nothing says it did not.
+func (p peerView) copyLeft(ch core.ChunkID, v uint64, k uint32, bad []rotRegion) bool {
+	for i := intervalOf(v); i <= k; i++ {
+		for _, m := range membersIn(&p.e, i) {
+			held, serving := p.held[m.Disk]
+			if m.Mark != MarkUp || serving && !slices.ContainsFunc(held, func(x ChunkVersion) bool { return x.Chunk == ch && x.Version >= v }) {
+				continue
+			}
+			if !serving || !slices.ContainsFunc(bad, func(g rotRegion) bool { return g.disk == m.Disk && g.chunk == ch && g.version == v }) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // claim is the acknowledged version of ch that property 19 claims a source of when interval k activates keeping kept
 // of ch unfound, given a, the newest acknowledged, or 0 for none: none once a member maps a block of ch bad with no
 // good copy (gone), else the newest acknowledged version the run has not judged lost (lostAt). It holds off #312 for

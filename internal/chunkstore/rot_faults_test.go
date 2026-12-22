@@ -577,15 +577,15 @@ func TestABaseFetchAcrossATableChangeListsNothingItDidNotAsk(t *testing.T) {
 	}
 }
 
-// everyCopyRun is a rep2 PG under the rot run's check of acknowledged writes: X then Y acknowledged on both members,
-// the block of Y bad on both, made so by the rot run if recorded and behind its back if not, both members restarted,
-// and the cluster run until the next decision. It returns the run and X's and Y's writes and versions.
-func everyCopyRun(t *testing.T, recorded bool) (r *primaryRun, idX, idY core.RequestID, x, y uint64) {
+// everyCopyRestart is a rep2 PG under the rot run's check of acknowledged writes: X then Y acknowledged on both members,
+// the block of Y bad on the first copies of them, made so by the rot run if recorded and behind its back if not, and
+// both members restarted. It returns the run and X's and Y's writes and versions.
+func everyCopyRestart(t *testing.T, recorded bool, copies int) (s *soleRun, r *primaryRun, idX, idY core.RequestID, x, y uint64) {
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
+	s = seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
 	c := s.c
 	ch := chunkIn(pg0, 1, 0)
 	r = &primaryRun{c: c, chunks: [2]core.ChunkID{ch, ch}, ops: map[core.RequestID]faultOp{}, version: map[core.RequestID][]uint64{},
@@ -607,7 +607,7 @@ func everyCopyRun(t *testing.T, recorded bool) (r *primaryRun, idX, idY core.Req
 	}
 	idX, x = write(0xaa)
 	idY, y = write(0xcc)
-	for _, n := range []int{p, q} {
+	for _, n := range []int{p, q}[:copies] {
 		if recorded {
 			r.rot.rotAt(n, ch, 0, sim.DamageRead)
 		} else {
@@ -618,8 +618,14 @@ func everyCopyRun(t *testing.T, recorded bool) (r *primaryRun, idX, idY core.Req
 		c.s.Crash(uint32(n), func(int, int, core.LBA) bool { return false })
 		c.s.Restart(uint32(n))
 	}
+	return s, r, idX, idY, x, y
+}
+
+// everyCopyRun is everyCopyRestart with the cluster run until the next decision.
+func everyCopyRun(t *testing.T, recorded bool) (r *primaryRun, idX, idY core.RequestID, x, y uint64) {
+	s, r, idX, idY, x, y := everyCopyRestart(t, recorded, 2)
 	s.tick(30_000_000)
-	if k, ok := r.decision(ch, intervalOf(y)); !ok || k != x {
+	if k, ok := r.decision(r.chunks[0], intervalOf(y)); !ok || k != x {
 		t.Fatalf("the decision after Y (%#x) kept %#x (%v), want X (%#x): Y is in doubt on both members", y, k, ok, x)
 	}
 	return r, idX, idY, x, y
@@ -775,6 +781,8 @@ type peerView struct {
 	id      core.RequestID
 	e       PGEntry
 	replies []peerReply
+	// held is what each serving disk held whole of the PG's chunks as the peering decided, whatever its reply said.
+	held map[uint32][]ChunkVersion
 }
 
 // notePass records, from a pass of rep, each version a primary ordered first and the peering its lead of PG 0 decided
@@ -799,7 +807,7 @@ func (rr *rotRun) notePass(rep *Replica) {
 	if l.active || l.peer == nil || !l.peer.decided || rr.peers[l.interval].id == l.peer.id && rr.peers[l.interval].replies != nil {
 		return
 	}
-	v := peerView{id: l.peer.id, replies: slices.Clone(l.peer.replies)}
+	v := peerView{id: l.peer.id, replies: slices.Clone(l.peer.replies), held: rr.wholeNow()}
 	if _, at := rep.table.entry(l.pg); at != nil {
 		v.e = *at
 		v.e.Members, v.e.Past = slices.Clone(at.Members), slices.Clone(at.Past)
@@ -870,7 +878,7 @@ func (rr *rotRun) rotted(ch core.ChunkID, v uint64, k uint32) bool {
 }
 
 // ackedKept checks that the first activated interval after acknowledged write id's version v kept it, unless the rot
-// run lost v on every copy, which leaves the write out of the history's check, and reports whether v counts among the
+// run lost v on every copy (rotted, lostBefore), which leaves the write out of the history's check, and reports whether v counts among the
 // kept writes.
 func (r *primaryRun) ackedKept(id core.RequestID, v uint64) bool {
 	ch := r.ops[id].c
@@ -878,7 +886,7 @@ func (r *primaryRun) ackedKept(id core.RequestID, v uint64) bool {
 	if !decided || v <= k {
 		return true
 	}
-	if !r.rot.rotted(ch, v, r.decidedIn(intervalOf(v))) {
+	if last := r.decidedIn(intervalOf(v)); !r.rot.rotted(ch, v, last) && !r.rot.lostBefore(ch, v, last) {
 		r.fail(invAckedKept, factsf(r.c.facts(ch, []uint64{v, k}), "write %d acknowledged as %#x, interval %d kept %#x", id, v, intervalOf(v), k))
 	} else if x := r.c.hist; x != nil {
 		if i, ok := x.byID[id]; ok && x.ops[i].lostAt == 0 {
