@@ -531,6 +531,12 @@ RecordProgress ==
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, writes, punches,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags>>
 
+\* Removing a run forgets the record of progress of any entry in it: the file may grow and be cut
+\* to an equal entry, which is another truncate's and owes its own drain. A negative configuration
+\* replaces this with ForgetFirstOnly.
+Forgotten(run) == run
+ForgetFirstOnly(run) == {SetMin(run)}
+
 \* It removes the consumed run with one range removal, checking that each entry still holds
 \* what it read and that each gap between them is empty. A failed check removes nothing,
 \* and the purger reads the list again.
@@ -545,7 +551,7 @@ RemoveRun ==
                    THEN [i \in Inodes |-> IF i \in inRun THEN None ELSE entry[i]]
                    ELSE entry
     /\ purger' = [purger EXCEPT !.on = FALSE,
-                     !.wrote = IF @ # None /\ @[1] = SetMin(purger.run) THEN None ELSE @]
+                     !.wrote = IF @ # None /\ @[1] \in Forgotten(purger.run) THEN None ELSE @]
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, writes, punches,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags>>
 

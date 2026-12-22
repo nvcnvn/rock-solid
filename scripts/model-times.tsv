@@ -289,6 +289,7 @@ format/neg-keep-running.cfg	1
 format/neg-no-halt.cfg	18
 format/neg-old-ctl-leads.cfg	1
 format/neg-write-ungated.cfg	1
+purge/ci-again.cfg	123
 purge/ci-create.cfg	9
 purge/ci-extend.cfg	29
 purge/ci-fence.cfg	214
@@ -298,6 +299,7 @@ purge/ci-orphan.cfg	4
 purge/ci-runs.cfg	204
 purge/ci-write.cfg	87
 purge/neg-extend-over-purge.cfg	1
+purge/neg-forget-first-only.cfg	65
 purge/neg-grace-by-time.cfg	1
 purge/neg-handle-on-first-answer.cfg	1
 purge/neg-missing-punch-fails.cfg	7
