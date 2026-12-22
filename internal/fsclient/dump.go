@@ -423,3 +423,7 @@ func (g *Mount) Fact(now core.Tick, f *ops.Mount) {
 		f.Locks = "node-local until remount"
 	}
 }
+
+// LocksRefused counts the times another session's lock key refused a lock request, a waiting
+// SETLKW once per try.
+func (m *Machine) LocksRefused() uint64 { return m.locksRefused }

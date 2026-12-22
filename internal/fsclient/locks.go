@@ -415,10 +415,6 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		_, o.lmode = fl.after(o.req.LockOwner, &o.req)
-		if o.lmode == 0 && fl.key != 0 && fl.releasing == nil {
-			fl.releasing = o
-			m.note(o, trace.FileUnlock, fl.ino, 0)
-		}
 		if m.carry(o, fl, out) {
 			return
 		}
@@ -439,7 +435,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		if o.lmode == 0 && !settle && !o.again && !fl.adopted {
 			_ = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, m.writer(), nil, 0)
 			o.step = 2
-			m.freeing(o, fl)
+			m.sent(o, trace.FileFree, fl.ino, 0, 0)
 			m.sendTxn(o, out)
 			return
 		}
@@ -520,7 +516,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		default:
 			o.step = 2
 			if o.lmode == 0 {
-				m.freeing(o, fl)
+				m.sent(o, trace.FileFree, fl.ino, 0, 0)
 			}
 			m.sendTxn(o, out)
 		}
@@ -552,6 +548,13 @@ func (m *Machine) setlk(o *op, out *Output) {
 // nothing itself, o's owner still holding the key, so o commits again. A process writing under no
 // lock asks for no further commit, which would never end.
 func (m *Machine) carry(o *op, fl *fileLocks, out *Output) bool {
+	if o.lmode == 0 && fl.key != 0 && fl.releasing == nil {
+		fl.releasing = o
+		m.note(o, trace.FileUnlock, fl.ino, 0)
+	}
+	if m.plant.freesFirst && o.lmode == 0 {
+		return false
+	}
 	turn := fl.turn
 	if m.plant.carriesOnce {
 		turn = 1
@@ -993,7 +996,3 @@ func releasing(o *op, fl *fileLocks, owner uint64) bool {
 func unlocking(o *op, fl *fileLocks, owner uint64) bool {
 	return o.req.Opcode == fuseproto.OpSetlk && o.req.Lock.Type == fuseproto.LockUnlock && o.req.NodeID == fl.ino && lockKind(&o.req) == fl.kind && o.req.LockOwner == owner
 }
-
-// LocksRefused counts the times another session's lock key refused a lock request, a waiting
-// SETLKW once per try.
-func (m *Machine) LocksRefused() uint64 { return m.locksRefused }
