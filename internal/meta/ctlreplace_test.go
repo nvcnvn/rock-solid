@@ -254,7 +254,7 @@ func TestARestoreTakenBesideAPendingReplacementKeepsIt(t *testing.T) {
 		t.Fatal("the replacement was not proposed")
 	}
 	r.ctl.begin(r.now)
-	if _, err := r.ctl.RestoreGroups(); err != nil {
+	if _, err := r.ctl.RestoreGroups(0); err != nil {
 		t.Fatal(err)
 	}
 	if a := r.answer(); a.Err != nil || a.Result.FailedCheck >= 0 {

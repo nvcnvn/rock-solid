@@ -75,12 +75,31 @@ func TestARestoreAfterTheHighestGroupWasDroppedHandsOutAnIDAboveIt(t *testing.T)
 		t.Fatalf("a map naming the dropped group 3 again was answered %v", err)
 	}
 	r.ctl = r.load(r.l)
-	top, err := r.ctl.RestoreGroups()
+	top, err := r.ctl.RestoreGroups(0)
 	if err != nil || top != 3 {
 		t.Fatalf("the restore answered %d, %v; want the dropped group's 3", top, err)
 	}
 	r.step(&ControlInputs{Now: r.now})
 	if gs := r.ctl.ShardMap().Groups; len(gs) != 2 || gs[1].ID != 4 {
 		t.Fatalf("the map after the restore is %+v, want group 2 replaced by group 4", gs)
+	}
+}
+
+// A restore told to number its groups above an ID does, and the next numbers past those.
+func TestARestoreNumbersItsGroupsAboveTheIDItIsGiven(t *testing.T) {
+	r := newCtlRun(t)
+	if err := r.ctl.SetShardMap(twoGroups()); err != nil {
+		t.Fatal(err)
+	}
+	r.step(&ControlInputs{Now: r.now})
+	for _, c := range [][2]uint64{{7, 8}, {3, 9}, {0, 10}} {
+		r.ctl = r.load(r.l)
+		if _, err := r.ctl.RestoreGroups(c[0]); err != nil {
+			t.Fatal(err)
+		}
+		r.step(&ControlInputs{Now: r.now})
+		if got := r.ctl.ShardMap().Groups[1].ID; got != c[1] {
+			t.Fatalf("a restore above %d made group %d, want %d", c[0], got, c[1])
+		}
 	}
 }

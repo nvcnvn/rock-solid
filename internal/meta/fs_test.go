@@ -210,12 +210,12 @@ func TestReservations(t *testing.T) {
 		t.Fatal("a slot reservation is one Update in a Txn of its own")
 	}
 	h.reserveSlots(&a, 0, 1<<SlotBits)
-	if s, _ := a.Slot(); s != 17 {
-		t.Fatalf("the second reservation's first slot is %d, want 17: the root's f starts at 1", s)
+	photos, _ := a.Directory()
+	if photos != ino(17, 1) {
+		t.Fatalf("the second reservation's first directory is %x, want slot 17's: the root's f starts at 1", photos)
 	}
-	photos := ino(17, 1)
 	h.mkdir(RootInode, "photos", photos)
-	a.Adopt(17)
+	a.Adopt(photos)
 	if h.counter(17, SlotNext) != 66 || h.attr(RootInode).Nlink != 3 {
 		t.Fatalf("n %d, root nlink %d after a mkdir in a fresh slot", h.counter(17, SlotNext), h.attr(RootInode).Nlink)
 	}
@@ -253,15 +253,15 @@ func TestReservations(t *testing.T) {
 	var d Allocator
 	d.NeedSlots()
 	d.SlotsReserved(1<<SlotBits+SlotBatch, 1<<SlotBits)
-	if _, ok := d.Slot(); ok || !d.NoSlots() {
+	if _, ok := d.Directory(); ok || !d.NoSlots() {
 		t.Fatal("a shard past its last slot must have none")
 	}
 	// The one shard's limit is above the last slot a slot number holds.
 	var e Allocator
 	e.NeedSlots()
 	e.SlotsReserved(1<<SlotBits+SlotBatch, 1<<32-1)
-	if s, ok := e.Slot(); ok || !e.NoSlots() {
-		t.Fatalf("slot %#x, past the last, was handed out", s)
+	if d, ok := e.Directory(); ok || !e.NoSlots() {
+		t.Fatalf("a slot past the last was handed out as directory %#x", d)
 	}
 }
 
@@ -276,8 +276,8 @@ func TestShardWithoutFreeKeyHandsOutNoSlot(t *testing.T) {
 			t.Fatal("a fresh Allocator must ask for slots")
 		}
 		h.reserveSlots(&a, lowest, limit)
-		if s, ok := a.Slot(); ok || !a.NoSlots() || a.NeedSlots() {
-			t.Fatalf("reservation %d on a shard with no f handed out slot %d", i, s)
+		if s, ok := a.Directory(); ok || !a.NoSlots() || a.NeedSlots() {
+			t.Fatalf("reservation %d on a shard with no f handed out directory %x", i, s)
 		}
 		if h.has(h.slotKey(lowest, SlotFree, 0)) {
 			t.Fatalf("reservation %d on a shard with no f wrote f = %d", i, h.counter(lowest, SlotFree))
@@ -827,7 +827,7 @@ func TestReplayedMkdir(t *testing.T) {
 func TestFSBuildsAllocateNothing(t *testing.T) {
 	f := FS{Volume: 5, CaseIndex: true, Req: &Request{Session: 7, Mount: 1, ID: 9}}
 	var a Allocator
-	a.Adopt(2)
+	a.Adopt(ino(2, 1))
 	pending := Purge{Start: 5000, End: 4}
 	r := Rename{SrcDir: ino(2, 1), DstDir: ino(3, 1), Src: b("a"), Dst: b("b"), Child: ino(2, 5), ChildMode: ModeDir, Over: ino(3, 9), OverAttr: &plain, Ancestors: []Ancestor{{ino(3, 1), RootInode}}}
 	held := []Holder{{LockShared, 3, false, nil}, {LockExclusive, 4, false, nil}}
@@ -841,7 +841,7 @@ func TestFSBuildsAllocateNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := testing.AllocsPerRun(100, func() {
-		a.Adopt(2)
+		a.Adopt(ino(2, 1))
 		i, _ := a.Inode(2)
 		_ = f.Create(ino(2, 1), RootInode, name, i, &plain, nil, 1)
 		_ = f.Unlink(ino(2, 1), name, i, &big, 1)
@@ -896,7 +896,7 @@ func BenchmarkBuildCreate(b *testing.B) {
 	b.ReportAllocs()
 	for i := range b.N {
 		if i%InodeBatch == 0 {
-			a.Adopt(2)
+			a.Adopt(ino(2, 1))
 		}
 		in, _ := a.Inode(2)
 		f.Req.ID = uint64(i)

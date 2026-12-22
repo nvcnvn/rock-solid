@@ -128,7 +128,7 @@ func fsRaftRunCalls(t testing.TB, seed uint64, sp statePlants, resetRoot bool, o
 	var ds [3]fsDaemon
 	ids := map[uint64]bool{RootInode: true}
 	var cur int
-	var fresh uint32
+	var fresh uint64
 	var idErr, replayErr error
 	w := &fsWork{h: h, now: rootDir.Mtime}
 	moved := map[uint64]bool{}
@@ -136,9 +136,8 @@ func fsRaftRunCalls(t testing.TB, seed uint64, sp statePlants, resetRoot bool, o
 		d := &ds[cur]
 		id, ok := uint64(0), false
 		if mkdir {
-			var s uint32
-			if s, ok = d.a.Slot(); ok {
-				id, fresh = ino(s, 1), s
+			if id, ok = d.a.Directory(); ok {
+				fresh = id
 			}
 			d.slots = d.slots || d.a.NeedSlots()
 			if !ok && !d.a.NoSlots() {
@@ -263,7 +262,7 @@ func fsRaftRunCalls(t testing.TB, seed uint64, sp statePlants, resetRoot bool, o
 		build  func() (Txn, bool)
 		resend int
 		first  *Result
-		fresh  uint32
+		fresh  uint64
 		unsure bool
 		// moves is the entry a link or cross-directory rename puts its inode at.
 		moves fsEntry

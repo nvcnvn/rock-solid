@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +31,7 @@ type restoreRun struct {
 	dir, dev string
 	mnt      string
 	node     *exec.Cmd
+	client   *exec.Cmd
 	out      *output
 	cfg      metaConfig
 }
@@ -120,12 +122,16 @@ func (r *restoreRun) export() string {
 	return filepath.Join(r.cfg.To, at.Format(exportNameLayout)+".rsx")
 }
 
-// restore kills the node, restores from the export at path listing the node's disk, starts the
+// restore kills the node and the client, restores from the export at path listing the node's disk, starts the
 // node again once the map holds new groups, and returns what the restore said.
 func (r *restoreRun) restore(path string) string {
 	r.t.Helper()
-	_ = r.node.Process.Kill()
-	_ = r.node.Wait()
+	for _, p := range []*exec.Cmd{r.client, r.node} {
+		if p != nil {
+			_ = p.Process.Kill()
+			_ = p.Wait()
+		}
+	}
 	if err := unix.Unmount(r.mnt, unix.MNT_DETACH); err != nil {
 		r.t.Fatal(err)
 	}
@@ -137,6 +143,16 @@ func (r *restoreRun) restore(path string) string {
 		return err == nil
 	}) {
 		r.t.Fatal("the killed node's disk stayed held")
+	}
+	var old uint64
+	onCtl(r.t, r.pc, func(_ *core.Context, c *meta.Control) bool {
+		if c != nil {
+			old = c.ShardMap().Groups[1].ID
+		}
+		return true
+	})
+	if old == 0 {
+		r.t.Fatal("the control plane does not lead")
 	}
 	cfg := r.cfg
 	cfg.From, cfg.Disks = path, []string{r.dev}
@@ -150,7 +166,7 @@ func (r *restoreRun) restore(path string) string {
 			return true
 		default:
 		}
-		return onCtl(r.t, r.pc, func(_ *core.Context, c *meta.Control) bool { return c != nil && c.ShardMap().Groups[1].ID != dataGroup })
+		return onCtl(r.t, r.pc, func(_ *core.Context, c *meta.Control) bool { return c != nil && c.ShardMap().Groups[1].ID != old })
 	}) {
 		r.t.Fatalf("the map never took new groups; the restore said:\n%s", said.String())
 	}
@@ -171,7 +187,7 @@ func (r *restoreRun) restore(path string) string {
 			}
 			reps, restored := c.Reported(2), c.ShardMap().Groups[1].ID
 			return slices.ContainsFunc(reps, func(rp meta.ReplicaReport) bool { return rp.Group == restored }) &&
-				!slices.ContainsFunc(reps, func(rp meta.ReplicaReport) bool { return rp.Group == dataGroup })
+				!slices.ContainsFunc(reps, func(rp meta.ReplicaReport) bool { return rp.Group == old })
 		})
 	}) {
 		r.t.Fatalf("the node never hosted the restored group's replica alone; it said:\n%s", out.String())
@@ -183,7 +199,7 @@ func (r *restoreRun) restore(path string) string {
 func (r *restoreRun) mountClient() {
 	r.t.Helper()
 	var out output
-	startNode(r.t, fmt.Sprintf("-node 3 -ctl 1=127.0.0.1:%d -group %d -listen 127.0.0.1:%d -peers 2=127.0.0.1:%d -role client -mount 1:%s",
+	r.client = startNode(r.t, fmt.Sprintf("-node 3 -ctl 1=127.0.0.1:%d -group %d -listen 127.0.0.1:%d -peers 2=127.0.0.1:%d -role client -mount 1:%s",
 		r.base, ctlGroup, freeBase(r.t, 1), r.base+1, r.mnt), &out)
 	if !within(60*time.Second, func() bool { return mounted(r.mnt) }) {
 		r.t.Fatalf("the client never mounted %s; it said:\n%s", r.mnt, out.String())
@@ -261,5 +277,92 @@ func TestARestoreAfterMoreWritesListsTheNewerChunksNoRestoredInodeNames(t *testi
 	r.expect(files)
 	if _, err := os.Stat(filepath.Join(r.mnt, "d/new")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a file made after the export: %v", err)
+	}
+}
+
+// Through the kernel, 100 files and a volume made after an export are lost by two restores of it.
+// After each, new files take none of the lost ones' inode numbers and, extended without a write,
+// read zeros to their end; no lost file's handle opens; a new volume takes no lost one's ID; and a file of the export unlinked
+// since reads an error, zeros or its own bytes.
+func TestARestoreGivesNoFileOrVolumeAnIDUsedBefore(t *testing.T) {
+	r := newRestoreRun(t)
+	kept := filesOf(map[string]int{"kept": 5000})
+	r.write(kept)
+	r.write(map[string][]byte{"gone": bytes.Repeat([]byte{7}, 8192)})
+	path := r.export()
+	if err := os.Remove(filepath.Join(r.mnt, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	inodes, volumes, handles := map[uint64]string{}, map[string]string{}, map[string]unix.FileHandle{}
+	take := func(name string, f *os.File) {
+		t.Helper()
+		st, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ino := st.Sys().(*syscall.Stat_t).Ino
+		if was := inodes[ino]; was != "" {
+			t.Errorf("%s has the inode number %#x of %s", name, ino, was)
+		}
+		inodes[ino] = name
+	}
+	life := func(n int) {
+		for i := range 100 {
+			name := fmt.Sprintf("life%d-%d", n, i)
+			f, err := os.OpenFile(filepath.Join(r.mnt, name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+			if err != nil {
+				t.Fatalf("%v; the node said:\n%s", err, r.out.String())
+			}
+			take(name, f)
+			if handles[name], _, err = unix.NameToHandleAt(unix.AT_FDCWD, f.Name(), 0); err != nil {
+				t.Fatal(err)
+			}
+			if i%10 == 0 {
+				if err := f.Truncate(core.ChunkSize); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := os.ReadFile(f.Name()); err != nil || !bytes.Equal(got, make([]byte, core.ChunkSize)) {
+					t.Errorf("%s, never written, reads %d bytes, not all zero: %v", name, len(got), err)
+				}
+			}
+			if _, err := f.WriteAt(bytes.Repeat([]byte{0xa5}, 8192), 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(f.Sync(), f.Close()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		code, said := volume(r.base, r.base+1, "-pool", "1", "-size", "1073741824")
+		if code != 0 {
+			t.Fatalf("the create exited %d: %s", code, said)
+		}
+		if was := volumes[said]; was != "" {
+			t.Errorf("life %d's volume create said what %s's did: %s", n, was, said)
+		}
+		volumes[said] = fmt.Sprintf("life %d", n)
+	}
+	life(0)
+	for n := 1; n <= 2; n++ {
+		r.restore(path)
+		r.mountClient()
+		r.expect(kept)
+		if got, err := os.ReadFile(filepath.Join(r.mnt, "gone")); err == nil && slices.ContainsFunc(got, func(b byte) bool { return b != 0 && b != 7 }) {
+			t.Errorf("the file unlinked since the export reads another's bytes")
+		}
+		lost := maps.Clone(handles)
+		life(n)
+		dir, err := os.Open(r.mnt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, h := range lost {
+			if fd, err := unix.OpenByHandleAt(int(dir.Fd()), h, unix.O_RDONLY); err == nil {
+				_ = unix.Close(fd)
+				t.Errorf("the handle of %s, lost by restore %d, opens a file", name, n)
+			}
+		}
+		if err := dir.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
