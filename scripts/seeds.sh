@@ -29,7 +29,7 @@ export GOTOOLCHAIN GOMEMLIMIT
 
 # package, test, seeds. Off the list until #332 is fixed: internal/node
 # TestAStoppedStorageProcessResumesEveryLoop breaks invWbReregistered on fresh seeds (100714 of 100000-101999); its own
-# seeds 1-3 pass in its package's go test; its owed entry in internal/sim/seeds/liveness_test.go comes back with its row.
+# seeds 1-3 pass in its package's go test; internal/sim/seeds checks its row when it comes back.
 tests="
 internal/sim/toy TestTheFixedProtocolKeepsEveryAcknowledgedWrite 10000
 internal/sim TestFaultsKeepTheDriverContractAndTheResumedRule 2000

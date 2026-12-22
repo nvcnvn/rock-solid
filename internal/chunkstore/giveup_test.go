@@ -416,6 +416,15 @@ func giveUpRun(t *testing.T, seed uint64) (int, error) {
 	if r.c.found != nil {
 		return gave, r.c.found
 	}
+	published := r.c.s.Time()
+	if err := r.c.serves(func() {
+		if r.c.s.Time() >= published+sec {
+			published = r.c.s.Time()
+			r.publish()
+		}
+	}, nil); err != nil {
+		return gave, err
+	}
 	if err := r.c.inv.Check(); err != nil {
 		return gave, err
 	}

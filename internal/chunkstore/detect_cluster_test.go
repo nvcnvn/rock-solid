@@ -326,6 +326,9 @@ func runDetection(t *testing.T, seed uint64, fault diskFault, disk uint32, noise
 	if cl.ok == before {
 		t.Fatalf("seed %d: no write completed after disk %d was marked down", seed, disk)
 	}
+	if err := d.serves(d.tend, nil); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
 }
 
 // Each seed fails one disk of a loaded rep3 cluster: its node is cut off from every other, its I/O hangs or its log fails, on a clean network and clocks or, every other nine seeds, on noisy ones with a stop of the detector's node. The detector marks it down within the bound of its fault and no other disk, and the PGs take writes again. Fail-slow is judged on the latencies primaries report (TestAFailSlowDiskIsMarkedDown): the simulator advances its one clock to each completion it takes, so a slow disk delays the other disks' completions in flight as much as its own.
@@ -430,6 +433,9 @@ func TestADiskCutOffBrieflyRejoinsAfterTheHeal(t *testing.T) {
 		if m, since := d.det.Mark(disk); m == MarkDown {
 			t.Fatalf("seed %d: disk %d cut off 2.5 s, still down 2 s after the heal, since %d", seed, disk, since)
 		}
+		if err := d.serves(d.tend, nil); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
 	})
 }
 
@@ -452,6 +458,9 @@ func TestAStoppedNodesDiskIsNotMarkedStalled(t *testing.T) {
 		if m, since := d.det.Mark(disk); m == MarkDown {
 			t.Fatalf("seed %d: disk %d stopped %d µs, still down 3 s after, since %d", seed, disk, stop, since)
 		}
+		if err := d.serves(d.tend, nil); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
 	})
 }
 
@@ -472,6 +481,9 @@ func TestASlowDiskIsNotMarkedStalled(t *testing.T) {
 		d.run(4 * MemberTimeoutAfter)
 		if cl.ok == ok {
 			t.Fatalf("seed %d: no write completed while disk %d ran slow", seed, disk)
+		}
+		if err := d.serves(d.tend, nil); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
 }

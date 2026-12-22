@@ -929,6 +929,9 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 			t.Fatalf("no read back of %v answered, though the primary's bits are whole and a source holds it unrotted", ch)
 		}
 	}
+	if err := c.unserved(plant != nil, func() { f.tend(false) }); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
 	f.dirty, f.ended = true, true
 	if err := c.inv.Check(); err != nil {
 		if plant == nil {
