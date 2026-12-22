@@ -46,7 +46,9 @@ func TestFallocateFromAnotherNode(t *testing.T) {
 	}
 	h.errno(h.fallocate(ino, fh, 0, size+1, 0), ENOSPC)
 	h.errno(h.fallocate(ino, fh, 0, size+1, fuseproto.FallocKeepSize), ENOSPC)
-	h.errno(h.fallocate(ino, fh, 0, 4096, 0x10), EOPNOTSUPP)
+	for _, mode := range []uint32{fuseproto.FallocPunchHole, 0x08, 0x20, 0x40, fuseproto.FallocZeroRange | fuseproto.FallocPunchHole, fuseproto.FallocZeroRange | 0x20} {
+		h.errno(h.fallocate(ino, fh, 0, 4096, mode), EOPNOTSUPP)
+	}
 
 	before := h.attr(ino)
 	h.now += 1e9

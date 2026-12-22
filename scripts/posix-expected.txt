@@ -3,8 +3,7 @@
 # NFS does not list is a gap, whose why names its issue (#N) or starts "known issue".
 rock-solid xfstests:generic/003 fails: - output mismatch | ERROR: access time has not been updated after accessing file1 first time
 rock-solid xfstests:generic/004 not run: O_TMPFILE is not supported
-rock-solid xfstests:generic/008 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
-rock-solid xfstests:generic/009 not run: xfs_io fzero failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/009 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/012 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/014 #209: st_blocks counts a written 4 MiB chunk whole (not run: sparse files do not work as expected)
 rock-solid xfstests:generic/015 not run: Filesystem fuse not supported in _scratch_mkfs_sized
@@ -17,7 +16,6 @@ rock-solid xfstests:generic/025 not run: kernel doesn't support renameat2 syscal
 rock-solid xfstests:generic/026 not run: fuse does not define maximum ACL count
 rock-solid xfstests:generic/031 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/032 not run: xfs_io fiemap failed (old kernel/wrong fs?)
-rock-solid xfstests:generic/033 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
 rock-solid xfstests:generic/034 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/039 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/040 not run: require rock-solid:3 to be valid block disk
@@ -45,7 +43,7 @@ rock-solid xfstests:generic/082 not run: Quota user tools not installed
 rock-solid xfstests:generic/090 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/092 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/094 not run: xfs_io fiemap failed (old kernel/wrong fs?)
-rock-solid xfstests:generic/096 not run: xfs_io fzero failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/096 not run: Filesystem fuse not supported in _scratch_mkfs_sized
 rock-solid xfstests:generic/099 fails: - output mismatch | -rwxrw-r--+ id1 id2 file1
 rock-solid xfstests:generic/101 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/104 not run: require rock-solid:3 to be valid block disk
@@ -261,7 +259,6 @@ rock-solid xfstests:generic/463 not run: Reflink not supported by test filesyste
 rock-solid xfstests:generic/466 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/467 #210: open_by_handle_at fails with ESTALE
 rock-solid xfstests:generic/468 not run: fuse does not support shutdown
-rock-solid xfstests:generic/469 not run: xfs_io fzero failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/470 not run: This test requires a valid $LOGWRITES_DEV
 rock-solid xfstests:generic/472 known issue: the kernel's FUSE cannot hold a swap file (not run: swapfiles are not supported)
 rock-solid xfstests:generic/474 not run: fuse does not support shutdown
@@ -294,7 +291,7 @@ rock-solid xfstests:generic/507 not run: file system doesn't support chattr +ASa
 rock-solid xfstests:generic/508 not run: lsattr not supported by test filesystem type: fuse
 rock-solid xfstests:generic/509 not run: O_TMPFILE is not supported
 rock-solid xfstests:generic/510 not run: require rock-solid:3 to be valid block disk
-rock-solid xfstests:generic/511 not run: xfs_io fzero failed (old kernel/wrong fs?)
+rock-solid xfstests:generic/511 not run: Filesystem fuse not supported in _scratch_mkfs_sized
 rock-solid xfstests:generic/512 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/513 not run: Reflink not supported by scratch filesystem type: fuse
 rock-solid xfstests:generic/514 not run: Reflink not supported by scratch filesystem type: fuse
@@ -363,7 +360,6 @@ rock-solid xfstests:generic/605 not run: rock-solid:3 fuse does not support -o d
 rock-solid xfstests:generic/606 not run: rock-solid:3 fuse does not support -o dax=always
 rock-solid xfstests:generic/607 not run: xfs_io chattr +x failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/608 not run: rock-solid:3 fuse does not support -o dax=always
-rock-solid xfstests:generic/610 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
 rock-solid xfstests:generic/612 not run: Reflink not supported by test filesystem type: fuse
 rock-solid xfstests:generic/613 not run: No encryption support for fuse
 rock-solid xfstests:generic/614 not run: test requires delayed allocation buffered writes
@@ -410,7 +406,6 @@ rock-solid xfstests:generic/677 not run: require rock-solid:3 to be valid block 
 rock-solid xfstests:generic/679 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/681 not run: Quota user tools not installed
 rock-solid xfstests:generic/682 not run: Quota user tools not installed
-rock-solid xfstests:generic/685 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
 rock-solid xfstests:generic/686 not run: xfs_io finsert failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/687 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/689 not run: idmapped mounts not support by fuse
@@ -458,7 +453,6 @@ rock-solid xfstests:generic/745 not run: require rock-solid:3 to be valid block 
 rock-solid xfstests:generic/752 not run: xfs_io exchangerange not supported on fuse
 rock-solid xfstests:generic/756 #210: open_by_handle_at fails with ESTALE
 rock-solid xfstests:generic/757 not run: This test requires a valid $LOGWRITES_DEV
-rock-solid xfstests:generic/758 #208: no FALLOC_FL_ZERO_RANGE (not run: xfs_io fzero failed)
 rock-solid xfstests:generic/764 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/765 not run: write atomic not supported by this block device
 rock-solid xfstests:generic/766 not run: fuse does not support shutdown

@@ -88,7 +88,7 @@ func TestAFallocateDropsSetuidAndSetgidAsLinuxDoes(t *testing.T) {
 		{"owner", caller, group, true},
 		{"root", 0, 0, false},
 	}
-	falloc := []uint32{0, fuseproto.FallocKeepSize, fuseproto.FallocPunchHole | fuseproto.FallocKeepSize}
+	falloc := []uint32{0, fuseproto.FallocKeepSize, fuseproto.FallocPunchHole | fuseproto.FallocKeepSize, fuseproto.FallocZeroRange, fuseproto.FallocZeroRange | fuseproto.FallocKeepSize}
 	for _, c := range callers {
 		for _, mode := range []uint32{0o6666, 0o6676, 0o6766, 0o6777, 0o6755, 0o6775, 0o2755, 0o2666} {
 			for _, flags := range falloc {
