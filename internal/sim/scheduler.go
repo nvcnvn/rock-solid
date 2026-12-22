@@ -692,7 +692,7 @@ func (n *Node) start() {
 		n.clockAt, n.stepped, n.rebooted = s.now, false, false
 	}
 	n.up = true
-	n.pool, n.received = NewPool(max(s.set.PoolBytes, s.set.PoolOn[n.id])+s.set.PoolReserve+s.set.PoolCleaning, s.set.PoolLive), n.received[:0]
+	n.pool, n.received = NewPool(min(max(s.set.PoolBytes, s.set.PoolOn[n.id]), 10<<20)+s.set.PoolReserve+s.set.PoolCleaning, s.set.PoolLive), n.received[:0]
 	n.pool.ReserveCleaning(s.set.PoolReserve, s.set.PoolCleaning)
 	n.boot(n)
 }
