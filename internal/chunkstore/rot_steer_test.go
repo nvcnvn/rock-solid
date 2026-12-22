@@ -484,9 +484,9 @@ func lacksWitness(e *PGEntry, replies []peerReply, ids []uint32) bool {
 	})
 }
 
-// held is err, but none once stuck or holdOffReoffered held the run off.
+// held is err, but none once stuck held the run off.
 func (rr *rotRun) held(found, err error) error {
-	if errors.Is(found, errLostWitness) || errors.Is(found, errReoffered) {
+	if errors.Is(found, errLostWitness) {
 		return nil
 	}
 	return err
