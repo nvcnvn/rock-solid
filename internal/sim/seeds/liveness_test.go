@@ -83,8 +83,6 @@ var owed = map[string]bool{
 	"TestNoGrantedFlushIsRefusedForSpace":                                   true,
 	"TestNoLeaseOutlastsItsGrant":                                           true,
 	"TestNoPGServesReadsFromTwoPrimaries":                                   true,
-	"TestNoSessionIsFencedWhileItsClientsLeaseRuns":                         true,
-	"TestTheProtocolFuzzerRenewsNoFencedOrEvictedSession":                   true,
 	"TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts":           true,
 	"TestNodesRunAFencedVoterFirstInANodesListMarksNoLiveDiskDown":          true,
 	"TestNodesRunAStoppedLeadersSuccessorMarksNoLiveDiskDown":               true,

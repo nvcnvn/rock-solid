@@ -15,7 +15,8 @@ import (
 // end less that quiet period, which checks the calls it sent once the faults stopped too.
 type Calls struct {
 	open []openCall
-	// Drop plants a lost answer: the Drop-th answer, counted from 1, leaves its call open.
+	// Drop plants a lost answer: the Drop-th answer, counted from 1, leaves its call open for good,
+	// though the client sends the call again under its ID and that is answered.
 	Drop    int
 	answers int
 }
@@ -24,22 +25,24 @@ type openCall struct {
 	id   uint64
 	what string
 	at   core.Tick
+	lost bool
 }
 
 // Open records call id, what it asks, sent at at; opening an open id again keeps its first send.
 func (c *Calls) Open(id uint64, what string, at core.Tick) {
 	if c.index(id) < 0 {
-		c.open = append(c.open, openCall{id, what, at})
+		c.open = append(c.open, openCall{id: id, what: what, at: at})
 	}
 }
 
 // Answer closes call id, if open: a second answer to one call is the protocol's to judge, not liveness's.
 func (c *Calls) Answer(id uint64) {
 	i := c.index(id)
-	if i < 0 {
+	if i < 0 || c.open[i].lost {
 		return
 	}
 	if c.answers++; c.answers == c.Drop {
+		c.open[i].lost = true
 		return
 	}
 	c.open = append(c.open[:i], c.open[i+1:]...)
