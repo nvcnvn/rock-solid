@@ -158,10 +158,11 @@ func DecodeAttrOut(b []byte) (valid uint64, validNsec uint32, a Attr, err error)
 }
 
 // DecodeStatxOut decodes the body of a STATX reply as the kernel takes it: the attributes when
-// its mask holds StatxBasic, the rdev from its major and minor.
-func DecodeStatxOut(b []byte) (valid uint64, validNsec uint32, a Attr, err error) {
+// its mask holds StatxBasic, the rdev from its major and minor, and the birth time, nil when the
+// mask lacks StatxBtime.
+func DecodeStatxOut(b []byte) (valid uint64, validNsec uint32, a Attr, birth *Time, err error) {
 	if len(b) != statxOutSize || le.Uint32(b[32:])&StatxBasic != StatxBasic {
-		return 0, 0, Attr{}, ErrReply
+		return 0, 0, Attr{}, nil, ErrReply
 	}
 	x := b[32:]
 	a = Attr{Blksize: le.Uint32(x[4:]), Nlink: le.Uint32(x[16:]), UID: le.Uint32(x[20:]), GID: le.Uint32(x[24:]),
@@ -170,7 +171,10 @@ func DecodeStatxOut(b []byte) (valid uint64, validNsec uint32, a Attr, err error
 		Mtime: le.Uint64(x[112:]), MtimeNsec: le.Uint32(x[120:])}
 	major, minor := le.Uint32(x[128:]), le.Uint32(x[132:])
 	a.Rdev = minor&0xff | major<<8 | minor&^0xff<<12
-	return le.Uint64(b), le.Uint32(b[8:]), a, nil
+	if le.Uint32(x)&StatxBtime != 0 {
+		birth = &Time{Sec: le.Uint64(x[80:]), Nsec: le.Uint32(x[88:])}
+	}
+	return le.Uint64(b), le.Uint32(b[8:]), a, birth, nil
 }
 
 // DecodeOpen decodes the body of an OPEN reply.

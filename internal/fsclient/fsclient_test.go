@@ -546,7 +546,7 @@ func TestPerCallAnswersOfOpcodesTheKernelRemembers(t *testing.T) {
 	if b := h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpListxattr, NodeID: ino, Size: 100})); len(b) != 0 {
 		t.Fatalf("listxattr %x", b)
 	}
-	_, _, a, err := fuseproto.DecodeStatxOut(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpStatx, NodeID: ino})))
+	_, _, a, _, err := fuseproto.DecodeStatxOut(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpStatx, NodeID: ino})))
 	if err != nil || a.Ino != ino || a.Mode != uint32(meta.ModeFile|0o644) {
 		t.Fatalf("statx %+v %v", a, err)
 	}

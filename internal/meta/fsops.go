@@ -152,6 +152,13 @@ func (f *FS) attr(a *Attr) []byte {
 	return f.val(start)
 }
 
+// newInode puts inode's first attributes a, and its birth time, a's ctime, under a key no later Txn
+// changes; an inode of a build from before that key has none.
+func (f *FS) newInode(inode uint64, a *Attr) {
+	f.op(Put(f.key(inode, InodeAttr, nil), f.attr(a)))
+	f.op(Put(f.key(inode, InodeBirth, nil), f.u64(TimeField(a.Ctime))))
+}
+
 func (f *FS) u64(n uint64) []byte {
 	start := len(f.buf)
 	f.buf = binary.BigEndian.AppendUint64(f.buf, n)
@@ -297,7 +304,7 @@ func (f *FS) root(a *Attr) {
 	if !f.resetRoot {
 		f.op(CheckAbsent(n, true))
 	}
-	f.op(Put(f.key(RootInode, InodeAttr, nil), f.attr(a)))
+	f.newInode(RootInode, a)
 	f.op(Put(n, f.u64(2)))
 	f.op(Put(f.slotKey(0, SlotFree, 0), f.u64(1)))
 	f.op(Put(f.slotKey(0, SlotSum, 0), f.u64(0)))
@@ -499,7 +506,7 @@ func (f *FS) live(dir, up uint64) {
 func (f *FS) Create(dir, up uint64, name []byte, child uint64, a *Attr, target []byte, now int64) error {
 	f.begin(slotOf(dir))
 	f.create(dir, up, name, child, a.Mode, now)
-	f.op(Put(f.key(child, InodeAttr, nil), f.attr(a)))
+	f.newInode(child, a)
 	if a.Mode&ModeType == ModeSymlink {
 		f.split(child, InodeTarget, nil, target, 0)
 	}
@@ -537,7 +544,7 @@ func (f *FS) Mkdir(dir, up uint64, name []byte, child uint64, a *Attr, fresh boo
 		f.op(CheckAbsent(n, false))
 		f.op(Put(n, f.u64(2+InodeBatch)))
 	}
-	f.op(Put(f.key(child, InodeAttr, nil), f.attr(a)))
+	f.newInode(child, a)
 	f.op(Put(f.key(child, InodeParent, nil), f.u64(dir)))
 	f.made(dir, name, child)
 	return f.end()

@@ -915,7 +915,7 @@ func TestTheOrphanScanSkipsLaterBuildsKeys(t *testing.T) {
 		later := mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: inodes[i], Tag: InodeLock, Mode: LockExclusive, Session: 7})
 		later[len(later)-9] = LockFloorMode + 1
 		tag := mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: inodes[i], Tag: InodeAttr})
-		tag[len(tag)-1] = InodeParent + 1
+		tag[len(tag)-1] = InodeBirth + 1
 		slot := mustKey(&Key{Space: SpaceFS, Volume: 1, Inode: inodes[i] &^ seqMask, Tag: SlotOrphan, ID: 1})
 		slot[13] = SlotSum + 1
 		tx.Ops = append(tx.Ops, Put(later, nil), Put(tag, nil), Put(slot, nil))

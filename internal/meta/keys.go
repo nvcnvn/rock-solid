@@ -44,7 +44,7 @@ const (
 	VolumeClient
 )
 
-// An inode's tags, at sequence 1 and above: a, x, t, l, d, c and P.
+// An inode's tags, at sequence 1 and above: a, x, t, l, d, c, P and b.
 const (
 	InodeAttr byte = iota + 1
 	InodeXattr
@@ -53,6 +53,7 @@ const (
 	InodeEntry
 	InodeFolded
 	InodeParent
+	InodeBirth
 )
 
 // A slot's tags, at sequence 0: n, u, o, p, r, f and s.
@@ -130,7 +131,7 @@ var (
 	ctlLayouts    = [...]layout{CtlPool: rest, CtlPlacement: rest, CtlMembership: rest, CtlSession: id, CtlFormat: rest, CtlShardMap: rest, CtlDeleting: rest, CtlNode: rest, CtlAudit: rest, CtlExport: rest, CtlVoters: rest}
 	volumeLayouts = [...]layout{VolumeAttach: empty, VolumeSnap: id, VolumeRecord: empty, VolumeName: name, VolumeClient: id}
 	fsLayouts     = [...]layout{
-		InodeAttr: empty, InodeXattr: name, InodeTarget: empty, InodeLock: lock, InodeEntry: name, InodeFolded: name, InodeParent: empty,
+		InodeAttr: empty, InodeXattr: name, InodeTarget: empty, InodeLock: lock, InodeEntry: name, InodeFolded: name, InodeParent: empty, InodeBirth: empty,
 		SlotNext: empty, SlotUsed: empty, SlotOrphan: id, SlotPurge: id, SlotReplay: replay, SlotFree: empty, SlotSum: empty,
 	}
 	// sizes is each layout's length after the tag and piece number, -1 for a variable one.

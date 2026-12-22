@@ -367,6 +367,9 @@ func (m *Machine) getattr(o *op, out *Output) {
 	}
 	if o.step == 0 {
 		m.fetch(o, ino, false, out)
+		if o.req.Opcode == fuseproto.OpStatx && o.req.StatxMask&fuseproto.StatxBtime != 0 {
+			m.get(o, birthSlot, ino, meta.InodeBirth, nil, out)
+		}
 		o.step = 1
 		return
 	}
@@ -375,6 +378,7 @@ func (m *Machine) getattr(o *op, out *Output) {
 	}
 	var a meta.Attr
 	var valid timeout
+	var born fuseproto.Time
 	n, ok := m.took(o, ino)
 	switch {
 	case ok:
@@ -390,11 +394,26 @@ func (m *Machine) getattr(o *op, out *Output) {
 	}
 	fa := fuseAttr(ino, &a)
 	if o.req.Opcode == fuseproto.OpStatx {
-		out.Replies = fuseproto.AppendStatx(out.Replies, o.req.Unique, valid.sec, valid.nsec, &fa)
+		out.Replies = fuseproto.AppendStatx(out.Replies, o.req.Unique, valid.sec, valid.nsec, &fa, birth(o, &born))
 	} else {
 		out.Replies = fuseproto.AppendAttr(out.Replies, o.req.Unique, valid.sec, valid.nsec, &fa)
 	}
 	m.end(o, out)
+}
+
+// birthSlot is the slot a STATX reads its inode's birth time into, one share leaves alone: the time
+// never changes, so a STATX that takes another's fetch keeps its own read of it.
+const birthSlot = 2
+
+// birth puts the birth time o read in t and returns it, nil for a request that asked for none or an
+// inode that has none.
+func birth(o *op, t *fuseproto.Time) *fuseproto.Time {
+	at, err := meta.DecodeBirth(o.got[birthSlot].v)
+	if !o.got[birthSlot].ok || err != nil {
+		return nil
+	}
+	t.Sec, t.Nsec = split(at)
+	return t
 }
 
 // removedDir reports a directory the kernel holds, which o found gone: an rmdir or a rename

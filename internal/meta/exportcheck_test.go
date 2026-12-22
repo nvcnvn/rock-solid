@@ -120,7 +120,7 @@ func TestExportCheckSkipsLaterBuildsKeys(t *testing.T) {
 	must(h.s.tree.Put(lock, nil))
 	must(h.s.tree.Put(mustKey(&Key{Space: SpaceFS, Volume: 5, Inode: ino(1, 3), Tag: InodeLock, Mode: LockFloorMode}), nil))
 	tag := h.key(ino(1, 3), InodeAttr, "")
-	tag[len(tag)-1] = InodeParent + 1
+	tag[len(tag)-1] = InodeBirth + 1
 	must(h.s.tree.Put(tag, nil))
 	if f := exportCheck(h); len(f) != 0 {
 		t.Fatalf("findings on a later build's keys: %q", f)

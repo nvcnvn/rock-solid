@@ -195,6 +195,15 @@ func DecodeParent(b []byte) (uint64, error) {
 	return binary.BigEndian.Uint64(b), nil
 }
 
+// DecodeBirth is a b key's value, the inode's birth time as TimeField gives it; ErrBadValue when b
+// is none.
+func DecodeBirth(b []byte) (int64, error) {
+	if len(b) != 8 {
+		return 0, ErrBadValue
+	}
+	return TimeOf(binary.BigEndian.Uint64(b)), nil
+}
+
 // Purge is a purge entry: every byte from Start to the end of chunk End - 1 is to be freed, but
 // for chunks HoleLo up to HoleHi, which hold no data; the hole, if any, lies within the entry.
 type Purge struct {
