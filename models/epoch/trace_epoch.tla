@@ -60,7 +60,7 @@ KeptBelowTorn(r) ==
 \* logged above it.
 RecoveryTorn(r) ==
     \E i \in 1..line - 1 : /\ Trace[i].k = "mayrecover" /\ Trace[i].n = dnode[r.d]
-                          /\ Trace[i].c = r.c /\ Trace[i].v = r.logged
+                           /\ Trace[i].c = r.c /\ Trace[i].v = r.logged
 
 \* The versions in doubt after a restart line's replay: those the disk's next
 \* reply reports (dbt), or, where none comes before the doubt ends or the node
