@@ -141,7 +141,7 @@ VARIABLES
               \* the gated versions of the primary the decision drops; ims: per chunk the
               \* members whose image is the kept version once they settled; unf: the chunks
               \* left with no source; ol: the chunks its activation listed on the primary's disk;
-              \* fs: per unfound chunk the disks up in a peered past interval that the interval left
+              \* fs: per unfound chunk the disks the PG left that the table names (Left)
     act,      \* set of [p, k, r]: activated intervals
     \* Data path
     rm,       \* set of replicated writes in flight or delivered (kept, so duplicated)
@@ -199,6 +199,17 @@ PrimDisk(p, i) ==
 PrimNode(p, i) == IF PrimDisk(p, i) = 0 THEN 0 ELSE dnode[PrimDisk(p, i)]
 IvAt(n, p) == tbl[ep[n]][p].iv
 LaAt(n, p) == tbl[ep[n]][p].la
+\* Table e names disk d in p from the older of its last activated interval (la)
+\* and its last recovered one (rc) on: peering of a later interval reaches the
+\* members since la, and recovery reads those since rc until an interval has
+\* recovered, however many intervals activate before that. Plans without
+\* "formers" record no rc, and have la stand for it. ForgetLeftAtActivation has
+\* it in every plan.
+Named(e, p, d) ==
+    LET t == tbl[e][p]
+        from == IF Formers /\ ~Bug("ForgetLeftAtActivation") THEN Min({t.la, t.rc}) ELSE t.la
+    IN \E i \in from..t.iv : d \in Mem(p, i)
+Left(e, p) == {d \in Disk : Named(e, p, d) /\ d \notin Mem(p, tbl[e][p].iv)}
 GuMax(G) == IF G = {} THEN 0 ELSE Max({g.k : g \in G})
 GuAt(n, p) == GuMax(tbl[ep[n]][p].gu)
 Cur(p) == tbl[Len(tbl)][p].iv
@@ -336,7 +347,7 @@ InitIv(p) ==[mem |-> InitMem[p], st |-> [d \in Disk |-> IF d \in Node THEN "up" 
              ml |-> MinLive[p]]
 
 Init ==
-    /\ tbl = <<[p \in PG |-> [iv |-> 1, la |-> 1, gu |-> {}, sp |-> 0]]>>
+    /\ tbl = <<[p \in PG |-> [iv |-> 1, la |-> 1, gu |-> {}, sp |-> 0, rc |-> 1]]>>
     /\ ivs = [p \in PG |-> <<InitIv(p)>>]
     /\ reqIv = [p \in PG |-> 0]
     /\ plan \in Plans
@@ -536,7 +547,8 @@ Remove(p) ==
     LET x == ivs[p][Cur(p)]
     IN /\ x.lv # {}
        /\ Reported(p) \/ Bug("RemoveBeforeRecovered")
-       /\ NewIntervals({p}, [q \in PG |-> [x EXCEPT !.mem = Without(@, x.lv), !.lv = {}]])
+       /\ Commit([tbl[Len(tbl)] EXCEPT ![p].iv = Cur(p) + 1, ![p].rc = IF Formers THEN Cur(p) ELSE @])
+       /\ ivs' = [ivs EXCEPT ![p] = Append(@, [x EXCEPT !.mem = Without(@, x.lv), !.lv = {}])]
        /\ UNCHANGED <<reqIv, reports, recd>>
 
 \* A leaving member whose disk left the pool goes with no report, the others
@@ -618,6 +630,16 @@ Fold(p, k) ==
     /\ k > tbl[Len(tbl)][p].la
     /\ \E r \in reports : For(r, p) /\ r.k = k
     /\ Commit([tbl[Len(tbl)] EXCEPT ![p].la = Max({k, tbl[Len(tbl)][p].la})])
+    /\ UNCHANGED <<ivs, reqIv, reports, recd>>
+
+\* The leader records a recovered report of the current interval in a table that
+\* starts no interval. From then on no recovery needs a disk the PG left before
+\* it. The model takes the step only while the table names such a disk.
+FoldRecovered(p) ==
+    /\ "fold" \in Moves
+    /\ Left(Len(tbl), p) # {}
+    /\ Reported(p)
+    /\ Commit([tbl[Len(tbl)] EXCEPT ![p].rc = Cur(p)])
     /\ UNCHANGED <<ivs, reqIv, reports, recd>>
 
 \* An operator's edit orders a PG's members anew, and the table that holds it
@@ -703,18 +725,16 @@ TableRoom == /\ plan.free \/ Len(tbl) - step < plan.s
 \* Renewals a primary asks for and folds of activation reports.
 Reactive ==
     /\ TableRoom
-    /\ \E p \in PG : Renew(p) \/ \E k \in 1..Cur(p) : Fold(p, k)
+    /\ \E p \in PG : Renew(p) \/ FoldRecovered(p) \/ \E k \in 1..Cur(p) : Fold(p, k)
     /\ UNCHANGED <<plan, step, nodeVars, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 -----------------------------------------------------------------------------
-\* Whether table e names disk d in an interval of p since the last activated
-\* one. Peering reaches only those intervals' members and recovery reads only
-\* the current one's, and a table's last activated interval never goes back, so
-\* once e names d in none, nothing reads d's versions of p again: d's store
-\* drops its gated versions of p, as a decision keeping none of them would.
-\* With SettleLeftEarly it drops them once e's current interval leaves d out;
-\* with LeftNeverSettles, never.
-Named(e, p, d) == \E i \in tbl[e][p].la..tbl[e][p].iv : d \in Mem(p, i)
+\* A disk p left that table e still names (Left) may hold the one whole copy of a
+\* chunk. Peering and recovery read no disk the table no longer names, and it
+\* names none of them again but as a member, so d's store then drops its gated
+\* versions of p, as a decision keeping none of them would. With
+\* SettleLeftEarly it drops them once e's current interval leaves d out; with
+\* LeftNeverSettles, never.
 LeftGated(G, e, d) ==
     {g \in G : LET p == ChunkPG[g.c] IN
                  IF Bug("SettleLeftEarly") THEN d \notin Mem(p, tbl[e][p].iv)
@@ -941,9 +961,12 @@ Reply(d, c) ==
 \* chunk: a reached member up in k holds the version clean, its newest, listing
 \* nothing and not in U, and the member lacking it lists the chunk, or is in U,
 \* holding part of a later version, its say worth no more than the part; or
-\* every up member of k holds the version, so the one lacking it is a disk
-\* recovery cannot read; a member up in k outside J, answering lost, holds
-\* every version. ListerVetoes and KeepPastMember remove them.
+\* every up member of k holds the version, one of them it or a later one whole,
+\* so the one lacking it is a disk recovery cannot read; a member up in k
+\* outside J, answering lost, holds every version. A version they all hold only
+\* in doubt goes: the one lacking it proves no client heard OK for it.
+\* ListerVetoes and KeepPastMember remove the two cases; KeepDoubted keeps one
+\* held only in doubt.
 Kept(p, L, J, c, k, U) ==
     LET r == [d \in J |-> Reply(d, c)]
         LS == Max({r[d].decided : d \in J} \cup {L})
@@ -964,7 +987,9 @@ Kept(p, L, J, c, k, U) ==
                            \/ holds(d, v)
                            \/ r[d].list # NoMiss
                            \/ [d |-> d, c |-> c] \in U
-                   \/ ~Bug("KeepPastMember") /\ \A d \in UpIn(p, k) : holds(d, v)
+                   \/ /\ ~Bug("KeepPastMember")
+                      /\ \A d \in UpIn(p, k) : holds(d, v)
+                      /\ Bug("KeepDoubted") \/ \E d \in J \cap UpIn(p, k) : r[d].whole >= v
     IN IF Bug("DecideByOwnInterval")
        THEN Newest({v \in wholes \cup listed : keep(v)})
        ELSE Newest({base} \cup {v \in wholes \cup doubts : IvOfV(v) >= LS /\ keep(v)})
@@ -1107,26 +1132,35 @@ IsImage(d, p, k, c, K) ==
     /\ IF d = PrimDisk(p, k) THEN ~Bug("ForgetImage") ELSE ~Bug("ListImageHolder")
 
 \* The version peering over V keeps in place of v, a version of LS or later
-\* that no member of V holds whole nor any up member of k as its image, as
-\* when the one member that held it whole lost its last record to rot and
-\* holds it in doubt while the others hold it only below a later version they
-\* mapped: the oldest version of v's interval above it that a member of V
-\* holds whole. It rests on v, so its holder is a source; keeping a version
-\* later than any acknowledged is safe, and a member lacking it is listed and
-\* refilled. An image counts with no Bug flag: those list or skip a holder
-\* this should take as v's image.
+\* that no up member of k can serve, whole and unlisted or as its image: the
+\* oldest version of v's interval above it that an up member can. So it is when
+\* the member that held v whole lost its last record to rot and holds it in
+\* doubt, while the others hold it only below a later version they mapped.
+\* Another disk that holds v whole, one the PG left, keeps it no longer: it may
+\* never come back, and recovery reads it only then. With no up member to serve
+\* one above, v stays where some member of V holds it whole; where none does,
+\* the oldest above that a member of V holds takes its place. The version taken
+\* rests on v, so its holder is a source of both; keeping a version later than
+\* any acknowledged is safe, and a member lacking it is listed and refilled. An
+\* image counts with no Bug flag: those list or skip a holder this should take
+\* as v's image. HeldByFormer keeps v while any member of V holds it whole.
 HeldAbove(p, k, L, V, c, v) ==
     LET LS == Max({Reply(d, c).decided : d \in V} \cup {L})
-        above == {w \in {Reply(d, c).whole : d \in V} : w > v /\ IvOfV(w) = IvOfV(v)}
+        wholes == {Reply(d, c).whole : d \in V}
+        serves(w) == \E d \in V \cap UpIn(p, k) : Reply(d, c).whole = w /\ Reply(d, c).list = NoMiss
+        above == {w \in wholes : w > v /\ IvOfV(w) = IvOfV(v)}
+        served == {w \in above : serves(w)}
+        take == IF v \in wholes THEN IF Bug("HeldByFormer") THEN {} ELSE served
+                ELSE IF served # {} THEN served ELSE above
         image(d) == /\ miss[d][c] = NoMiss
                     /\ Newest(Held(d, c) \ Unkept(Unmapped(d, c), v)) = v
                     /\ rcv[d][c].v <= v
     IN IF /\ v # 0
           /\ IvOfV(v) >= LS
-          /\ above # {}
-          /\ \A d \in V : Reply(d, c).whole # v
+          /\ take # {}
+          /\ ~serves(v)
           /\ \A d \in UpIn(p, k) : ~image(d)
-       THEN Min(above) ELSE v
+       THEN Min(take) ELSE v
 
 \* A member's entry as a decision with image members I persists it: the
 \* missing list's (Lists) and the version its store settles at (Settles).
@@ -1253,14 +1287,13 @@ PeerOn(n, p, J, P, U) ==
         gone == [c \in ChunksOf(p) |-> Unkept(Gated(n, c), K[c])]
         \* Unfound: nothing kept has no up member to recover from, nor a member
         \* down for a full log it reached that holds it clean. Recovery reads such
-        \* a chunk from the up members of the peered past intervals the interval
-        \* left (fs), heard or not, and the chunk is found once one serves it.
+        \* a chunk from the disks the PG left that the table names (fs), heard
+        \* or not, and the chunk is found once one serves it.
         unf == {c \in ChunksOf(p) :
                   /\ K[c] # 0
                   /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
                   /\ \A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss}
-        former == UNION {UpIn(p, i) : i \in L..k - 1} \ Mem(p, k)
-        fs == [c \in Chunk |-> IF Formers /\ c \in unf THEN former ELSE {}]
+        fs == [c \in Chunk |-> IF Formers /\ c \in unf THEN Left(ep[n], p) ELSE {}]
     IN /\ UpIn(p, k) \subseteq J
        /\ \A i \in NeedIv(p, k, L, GuAt(n, p)) : V \cap UpIn(p, i) # {}
        /\ LapseFor(J, p, k)
@@ -1474,7 +1507,7 @@ FullSources(n, p, c) ==
        ELSE {e \in Mem(p, k) : c \notin TheDec(n, p, k).unf /\ FullServes(n, p, k, e, c)}
 
 \* A chunk the decision left unfound is read, at every retry, from the disks
-\* up in a past interval it peered that its interval left (FormerSources),
+\* the PG left that the decision's table names (Left, FormerSources),
 \* whether or not the decision heard them, as peering waits for none of them: a
 \* removed member's copy may be the one left whole when rot took every member's
 \* unseen. A read from it names the kept version and serves only while the disk
@@ -1684,14 +1717,15 @@ RecoverReplay(n, c, x, s) ==
 
 \* A primary that activated reports, on its next heartbeat, that every member
 \* of its interval but a leaving one is up and lists nothing. The model sends
-\* the report only while a member leaves, the one time the leader reads it.
+\* the report only while a member leaves or the table names a disk the PG left,
+\* the times the leader's reading it changes more than a mark.
 ReportRecovered(n, p) ==
     LET k == IvAt(n, p)
         x == ivs[p][k]
     IN /\ Running(n)
        /\ Leads(n, p)
        /\ pr[n][p].act
-       /\ x.lv # {}
+       /\ x.lv # {} \/ (Formers /\ Left(ep[n], p) # {})
        /\ Rep(n, p, k) \notin recd
        /\ \A d \in Mem(p, k) \ x.lv : St(p, k, d) = "up" /\ \A c \in ChunksOf(p) : miss[d][c] = NoMiss
        /\ recd' = recd \cup {Rep(n, p, k)}
@@ -3300,8 +3334,8 @@ RemovalKeepsCopies ==
 \* A holder down only because its log is full is not dead: it stays a source (26).
 \* Nor is it claimed while, before any decision of the current interval, every
 \* up member holds the newest acknowledged version in doubt or lists the chunk
-\* and a disk up in a past interval since the last activation that the interval
-\* left holds it: the decision reads it from there (FormerSources).
+\* and a disk the PG left that the table names holds it: the decision reads it
+\* from there (FormerSources).
 HoldsAckedOf(d, c, A) ==
     LET want == Content(c, UNION {Chain(c, v) : v \in A})
         got == Content(c, dlog[d][c] \ Uncopied(d, c))
@@ -3332,7 +3366,7 @@ NoStranded ==
              \/ /\ Formers
                 /\ ~\E n \in Node : Decided(n, p, Cur(p))
                 /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
-                /\ \E d \in UNION {UpIn(p, i) : i \in tbl[Len(tbl)][p].la..Cur(p) - 1} \ Mem(p, Cur(p)) : CanServe(d, c)
+                /\ \E d \in Left(Len(tbl), p) : CanServe(d, c)
              \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
 
 \* 19. An activated primary has a source: for a chunk with an acknowledged
@@ -3354,8 +3388,8 @@ NoStranded ==
 \* stops. Nor for a version a lost record took from its last clean copy
 \* (lsrc), as for one whose last clean copy's disk dies: members holding it
 \* only under a dropped later write are listed, and cannot serve it. A disk
-\* up in a peered past interval that the interval left, holding the kept
-\* version as its newest, is a source too (FormerSources).
+\* the PG left that the table names, holding the kept version as its newest, is
+\* a source too (FormerSources).
 PrimarySource ==
     \A p \in PG, n \in Node, c \in Chunk :
        LET A == {v \in AckedV(c) : IvOfV(v) <= IvAt(n, p)}
@@ -3373,6 +3407,15 @@ PrimarySource ==
                       \/ /\ miss[d][c] > Newest(A)
                          /\ d = PrimDisk(p, IvOfV(miss[d][c]))
                          /\ miss[d][c] \notin dlog[d][c]
+
+\* 29. Peering leaves no chunk unfound that an up member could serve: where it
+\* does, no up member lists nothing and holds the kept version or, resting on it
+\* and not dropped by an earlier decision (LS), a later one of its interval.
+FoundWhereHeld == [][\A x \in dec' \ dec : \A c \in x.unf, d \in UpIn(x.p, x.k) :
+    LET LS == Max({persIv[e][x.p] : e \in Mem(x.p, x.k)} \cup {LaAt(x.n, x.p)})
+        w == Newest(Held(d, c))
+    IN \/ miss[d][c] # NoMiss
+       \/ w # x.kept[c] /\ (w < x.kept[c] \/ IvOfV(w) # IvOfV(x.kept[c]) \/ IvOfV(w) < LS)]_vars
 
 \* The versions of c a later activated decision does not rest on.
 Dropped(c) ==

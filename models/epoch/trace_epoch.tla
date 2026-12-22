@@ -351,7 +351,7 @@ Line(l) ==
        /\ \/ UNCHANGED vars
           \/ \E x \in OwnDec(l) : l.v = x.kept[l.c] /\ RecoverReplay(l.n, l.c, x, l.s)
     \/ /\ l.k = "reported"
-       /\ IF ivs[l.p][l.iv].lv = {} \/ \E r \in recd : r.p = l.p /\ r.k = l.iv
+       /\ IF (ivs[l.p][l.iv].lv = {} /\ Left(ep[l.n], l.p) = {}) \/ \E r \in recd : r.p = l.p /\ r.k = l.iv
           THEN UNCHANGED vars
           ELSE IvAt(l.n, l.p) = l.iv /\ ReportRecovered(l.n, l.p)
     \/ /\ l.k = "ask"
