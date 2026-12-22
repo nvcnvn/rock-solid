@@ -43,7 +43,22 @@ func (r *fsRun) purged() error {
 	if s == nil || r.truncating {
 		return nil
 	}
-	return purgeMisses(s.Scan, r.last)
+	wrote := r.last
+	if r.purging {
+		wrote = maps.Clone(wrote)
+		maps.DeleteFunc(wrote, func(ino uint64, _ map[uint64]bool) bool {
+			_, _, _, ok := r.look(s, ino)
+			return !ok
+		})
+	}
+	return purgeMisses(s.Scan, wrote)
+}
+
+// settles notes that a daemon settles a file, from which on the shard's leader runs its purger.
+// Before that a run without truncates keeps every purge entry, so that purged sees what each one
+// covers; after it, purged checks only the files that still exist.
+func (d *daemon) settles() {
+	d.r.purging = d.r.purging || slices.ContainsFunc(d.g.m.ops, func(o *op) bool { return o.look.settling })
 }
 
 // current is the state of an up replica that has applied every entry any replica has, if any.

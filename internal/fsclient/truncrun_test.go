@@ -37,8 +37,10 @@ type truncGhost struct {
 	inos []uint64
 	// slow is the first purge from settleFrom that ended past purgeWait after its last cut.
 	slow error
-	// truncates counts the cuts seen, and words the words of reads checked against them.
-	truncates, words int
+	// truncates counts the cuts seen, words the words of reads checked against them, and settles the
+	// settles, which cut nothing.
+	truncates, words, settles int
+	settling                  map[uint64]bool
 }
 
 // cut is a purge entry from size the current state took at at, for the truncate called at asked,
@@ -112,10 +114,19 @@ func (r *fsRun) observe() {
 		live = append(live, ino)
 		was, seen := g.size[ino]
 		start, had := g.start[ino], g.pending[ino]
-		g.size[ino], g.pending[ino], g.start[ino] = a.Size, pending, p.Start
+		g.size[ino], g.start[ino] = a.Size, p.Start
 		if pending && a.Size > p.Start && g.err == nil {
 			g.err = r.inodeErrorf(ino, "inode %#x's size %d at %d passes its pending purge from %d", ino, a.Size, now, p.Start)
 		}
+		if settles := pending && p.Settles; settles {
+			if !g.settling[ino] {
+				g.settles++
+			}
+			g.settling[ino], pending = true, false
+		} else {
+			delete(g.settling, ino)
+		}
+		g.pending[ino] = pending
 		cs := g.cuts[ino]
 		if pending && (!had || p.Start < start) {
 			asked := now
@@ -434,8 +445,8 @@ const (
 // shard's leader running its purger.
 func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r := newFSRunJitter(t, seed, p, truncJitter)
-	r.truncating, r.tape = true, sim.NewTape(r.s)
-	r.tg = truncGhost{size: map[uint64]uint64{}, start: map[uint64]uint64{}, pending: map[uint64]bool{}, cuts: map[uint64][]cut{}, explained: map[int]bool{},
+	r.truncating, r.purging, r.tape = true, true, sim.NewTape(r.s)
+	r.tg = truncGhost{size: map[uint64]uint64{}, start: map[uint64]uint64{}, pending: map[uint64]bool{}, cuts: map[uint64][]cut{}, explained: map[int]bool{}, settling: map[uint64]bool{},
 		writes: map[uint64]*ghostWrite{}, byIno: map[uint64][]*ghostWrite{}}
 	return r
 }
@@ -453,22 +464,22 @@ func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 // last cut, and a call that may wait for a purge is timed from its end. Writing back, devices
 // refuse some buffered flushes for space.
 func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
-	var truncates, words, refused int
+	var truncates, words, refused, settles int
 	seeds.Run(t, 1, 10, func(seed uint64) {
 		r := newTruncRun(t, seed, plants{})
 		r.writeBack = seed%2 == 1
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-		truncates, words = truncates+r.tg.truncates, words+r.tg.words
+		truncates, words, settles = truncates+r.tg.truncates, words+r.tg.words, settles+r.tg.settles
 		for _, m := range r.refusedAt {
 			for _, ts := range m {
 				refused += len(ts)
 			}
 		}
 	})
-	if seeds.Default() && (truncates < 1400 || words < 2150000 || refused < 30) {
-		t.Fatalf("%d truncates seen, %d words read, %d buffered flushes refused", truncates, words, refused)
+	if seeds.Default() && (truncates < 1400 || words < 2150000 || refused < 30 || settles < 1) {
+		t.Fatalf("%d truncates seen, %d words read, %d buffered flushes refused, %d settles", truncates, words, refused, settles)
 	}
 }
 
@@ -582,8 +593,8 @@ func TestAPurgeNoTruncateAskedForFailsTheTruncateRun(t *testing.T) {
 	}
 }
 
-// staleTruncated is a file of r whose every truncate returned, the last to its current size, its
-// purge ended, and that holds no pending purge: a purge entry from its size now is one no truncate asks for.
+// staleTruncated is a file of r whose every truncate returned, those to its current size each with a
+// cut taken, its purge ended, and that holds no pending purge: a purge entry from its size now is one no truncate asks for.
 func (r *fsRun) staleTruncated() (ino, size uint64, ok bool) {
 	for _, f := range r.files {
 		ino := f.ino
@@ -592,11 +603,11 @@ func (r *fsRun) staleTruncated() (ino, size uint64, ok bool) {
 			continue
 		}
 		matched, open := false, false
-		for _, op := range r.hist.Ops() {
+		for i, op := range r.hist.Ops() {
 			if op.Input[0] != sim.FileTruncate|ino<<8 {
 				continue
 			}
-			if !op.Done || op.Output[0] != 0 {
+			if !op.Done || op.Output[0] != 0 || op.Input[1] == size && !r.tg.explained[i] {
 				open = true
 			}
 			matched = matched || op.Input[1] == size
@@ -610,7 +621,7 @@ func (r *fsRun) staleTruncated() (ino, size uint64, ok bool) {
 
 // A purge entry from a file's size, after every truncate of it returned and the one to that size
 // took its cut and purged, is one no truncate asks for, as a truncate's Txn applied twice would
-// leave: it fails the truncate run. Seed 0 reaches the shape at inode 0x2, size 18984.
+// leave: it fails the truncate run.
 func TestAStrayPurgeAtAnOldTruncatesSizeFailsTheTruncateRun(t *testing.T) {
 	for seed := uint64(0); seed < 8; seed++ {
 		r := newTruncRun(t, seed, plants{})

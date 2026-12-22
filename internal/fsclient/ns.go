@@ -374,7 +374,8 @@ func setTime(t uint64, ns uint32) int64 { return int64(t)*1e9 + int64(ns) }
 // file and counts against the volume's size as a WRITE's growth does; a smaller one is a truncate, which
 // cuts the node's own writes past it too; one past the committed size waits while the file's
 // purge is pending, even below the node's own writes, as it commits that size over the purge's
-// range, its Txn checking the entry absent, as the read of it may precede the attributes'. A CREATE with O_TRUNC of a file another node created first truncates it
+// range, its Txn checking the entry absent, as the read of it may precede the attributes', and
+// then looks at the bytes it would show. A CREATE with O_TRUNC of a file another node created first truncates it
 // here, as the kernel, which takes the file for created, sends no SETATTR, and then opens it.
 func (m *Machine) setattr(o *op, out *Output) {
 	ino := o.req.NodeID
@@ -427,6 +428,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 			m.unlock(o, out)
 			o.step = writePurge
 			m.purge(o, ino, pending != nil, out)
+			return
+		}
+		if resize && m.looks(o, n, ino, s.Size, out) {
 			return
 		}
 		b, f := a, o.fields[:0]

@@ -167,7 +167,7 @@ func (m *metaRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
 		}
 	}
 	acts = m.sv.Free(ctx, m.s, &m.out, acts)
-	if m.r.truncating {
+	if m.r.purging {
 		acts, m.punches = m.sv.Purge(ctx, m.s, &m.out, acts, m.punches[:0])
 		acts = m.punch(ctx, acts)
 	}

@@ -279,9 +279,10 @@ type fsRun struct {
 	// lossErr is the first fsync or close that missed a lost write's EIO.
 	lossErr error
 	scan    meta.ScanResult
-	// truncating runs the truncate workload and the purger, whose ghost state tg holds.
-	truncating bool
-	tg         truncGhost
+	// truncating runs the truncate workload, whose ghost state tg holds, and purging the purger: from
+	// the start then, else once a daemon settles a file.
+	truncating, purging bool
+	tg                  truncGhost
 	// mix runs the mixed clients' profiles, whose state it holds.
 	mix *mixRun
 	adoptRun
