@@ -90,6 +90,7 @@ internal/lsm	TestMemtableMatchesModel	1
 internal/lsm	TestMetamorphic	3170
 internal/lsm	TestRangeRemovalsMatchModel	372
 internal/lsm	TestViewsCopyOnWrite	1
+internal/meta	TestAVoterHaltedOnALostLogIsReplacedAcrossFailovers	30
 internal/meta	TestAnOrphanIsNeverFreedWhileALiveSessionHasItOpen	385
 internal/meta	TestCheckedTxnsDecodeToThemselves	1
 internal/meta	TestKeyByteOrderIsLogicalOrder	4
