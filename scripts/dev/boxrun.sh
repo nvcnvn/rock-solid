@@ -19,7 +19,7 @@
 # Mac's res): the Mac's Lima VM rs-ci (rs-ci.sh; arm64, 10 cpu / 18 GB less its two GitHub runners, 4 cpu
 # each while busy and 12 GB always, so 6 GB at most, and 12 in all while no job or gate wants them), which boxrun starts when it is down and waits for up to 2 minutes before hosted, the Lima VM rs-test while it is up (arm64, 6 cpu / 14 GB, no java, so
 # no TLC), a run that fits either booking its cpu in the Mac's ledger too, seeds.sh with fewer processes when less is free there, the lent laptop lap (amd64, 8 of 14
-# threads / 8 GB; a night sweep job there is cancelled for the run) and the SYS-2 box (amd64, work.slice's 8 threads / 20 GB less the soak, the posix
+# threads / 8 GB; a night sweep job there is cancelled for the run) and the SYS-2 box (amd64, 8 of work.slice's 10 threads / 20 GB less the soak, the posix
 # suites and the jobs of its two GitHub runners). Runs at once on one runner have worktrees of their own.
 # BOXRUN_RUNNER names the runners to try, in order, every 10 s (default "rs-ci rs-test lap box hosted local", with lap
 # only from 22:00 to 07:00 on weekdays, and all day on weekends); mac is
@@ -255,6 +255,7 @@ attempt() {
 	case $r in
 	box)
 		# Old boxrun.sh runs take boxrun.lock alone; the soak holds the heavy lock for good.
+		# 8 of the slice's 10 threads: its 12 are 6 cores, and conform's slowest trace beside runs is near its limit (testing-clusters.md).
 		cap="8 20" lock="\$HOME/.cache/rock-solid/boxrun.lock"
 		# Each soak run, --forever's or a one-off under another base, has one control-plane voter.
 		tenants="s=\$(ps -C rock-solid -o args= | grep -c ' ctl .*/run[.][0-9-]*/recorder-1'); t=\$((t + s)) m=\$((m + 2 * s))

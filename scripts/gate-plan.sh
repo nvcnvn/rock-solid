@@ -383,7 +383,7 @@ if [ "${EVENT:-}" != pull_request ] && [ $api = up ]; then
 		else runs=$(gh run list --workflow $w --limit 20 --json status -q '.[] | select(.status != "completed") | .status') || sys2=0; fi
 		[ -z "${runs:-}" ] || sys2=0
 	done
-	# The plan runs on the box, where a sys2 job shares work.slice's 8 threads at Nice 19 with the soak, boxrun's
+	# The plan runs on the box, where a sys2 job shares work.slice's 10 threads at Nice 19 with the soak, boxrun's
 	# runs and the fleet, none of which yields to it: sys2 counts only while the 1-minute load is at most 6, beside
 	# which its four processes still ran seeds faster than a hosted runner's (testing-clusters.md, "Where model jobs run").
 	# SYS2_LOAD, for tests, stands in for the load; no /proc/loadavg (tryrun on the Mac) leaves sys2 as it is.

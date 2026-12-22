@@ -25,7 +25,7 @@ fi
 run=${1:?$usage} mode=${2:?$usage} part=${3:-}
 summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 # The SYS-2 runs a trace about half as fast as the M4 Pro, and a trace that passes in 1,200 s there gets 40 minutes here:
-# seed 391795 passes in 549 s on the M4 Pro and gave no verdict in 20 minutes. Its two runners share one slice of 8 threads
+# seed 391795 passes in 549 s on the M4 Pro and gave no verdict in 20 minutes. Its two runners share one slice of 10 threads
 # and 20 GB, and a gate's jobs can run beside a nightly's, so each runs 4 traces of 2 GB heap: at 6 each, a gate's traces
 # beside a nightly ran 4.5 times slower and missed this limit.
 # DEADLINE is 320 minutes, inside the jobs' timeout of 340: a run slowed by traces that give no verdict still prints every
