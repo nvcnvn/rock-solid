@@ -115,6 +115,18 @@ func (n *node) transfer(r *fuseproto.Request, now int64, direct bool) {
 	}
 }
 
+// stored takes a, which n's own Txn stored. Another node's commit that Txn landed on shows only in
+// a's mtime, so when the kernel was shown one as late while the Txn was in flight, by a WRITE or a
+// fetch, the next shown is 1 ns past that.
+func (n *node) stored(a *meta.Attr) {
+	n.attr = *a
+	if n.reported >= a.Mtime {
+		n.reported++
+	} else {
+		n.reported = 0
+	}
+}
+
 // span is up to four disjoint byte ranges, sorted, each with the thread that read it, 0 once
 // joined with another's; a fifth joins the two closest.
 type span struct {
