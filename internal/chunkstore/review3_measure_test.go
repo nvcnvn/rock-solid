@@ -135,7 +135,7 @@ func TestReview3WhatRelogsCostABusyDisk(t *testing.T) {
 						var got [3]res
 						for vi, v := range rv3Variants {
 							rv3.div, rv3.noShort, rv3.noWait = v.div, v.noShort, v.noWait
-							r, a, f, n := rv3Busy(t, geo, blocks, lag, held, live)
+							r, a, f, n := rv3Busy(t, geo, blocks, lag, held, int(geo.DiskBlocks())*live/100/128, 592000)
 							got[vi] = res{r, a, float64(f), float64(n)}
 						}
 						t.Logf("seg %d blocks %2d lag %3d held %-5v live %d%%: relogged/written main %.3f segment %.3f tip %.3f; log/written main %.2f segment %.2f tip %.2f; failed %v %v %v of %v",
@@ -150,7 +150,7 @@ func TestReview3WhatRelogsCostABusyDisk(t *testing.T) {
 	}
 }
 
-func rv3Busy(t *testing.T, geo disklog.Geometry, blocks, lag int, held bool, live int) (relog, all float64, failed, writes int) {
+func rv3Busy(t *testing.T, geo disklog.Geometry, blocks, lag int, held bool, chunks int, seed uint64) (relog, all float64, failed, writes int) {
 	cfg := testConfig()
 	cfg.Log.MaxReplayBytes = uint64(geo.SegmentCount/12) * uint64(geo.SegmentBlocks) * core.BlockSize
 	cfg.Log.CompactionStepBytes = core.BlockSize
@@ -160,8 +160,7 @@ func rv3Busy(t *testing.T, geo disklog.Geometry, blocks, lag int, held bool, liv
 	h.light, h.merging = true, true
 	h.inv.Off(invReads)
 	h.sync(h.persist(0, 1, 2, nil))
-	r := core.NewRand(592000)
-	chunks := int(geo.DiskBlocks()) * live / 100 / 128
+	r := core.NewRand(seed)
 	per := 128 / blocks
 	h.inv.Off(invReplay)
 	type pend struct {
@@ -208,4 +207,34 @@ func rv3Busy(t *testing.T, geo disklog.Geometry, blocks, lag int, held bool, liv
 	}
 	w := float64(h.s.writtenBytes() - from)
 	return float64(h.s.cl.relog.bytes-again) / w, float64(h.s.log.DurableBytes()-dur) / w, failed, n
+}
+
+// The busy disk at the edge, chunk by chunk of live data, over fresh seeds and with each change alone.
+func TestReview3TheEdgeOfABusyDisk(t *testing.T) {
+	defer func() { rv3 = rv3Reset }()
+	vs := append(rv3Variants[:len(rv3Variants):len(rv3Variants)], rv3Variant{"quarter only", 4, false, true}, rv3Variant{"wait only", 1, false, false})
+	geo := disklog.Geometry{SegmentBlocks: 64, SegmentCount: 256}
+	if os.Getenv("RV3_BIG") != "" {
+		geo = disklog.Geometry{SegmentBlocks: 256, SegmentCount: 96}
+	}
+	at := int(geo.DiskBlocks()) * 38 / 100 / 128
+	for _, blocks := range []int{1, 4} {
+		for _, lag := range []int{4, 16, 64} {
+			for chunks := at - 3; chunks <= at+2; chunks++ {
+				line := ""
+				for _, v := range vs {
+					rv3.div, rv3.noShort, rv3.noWait = v.div, v.noShort, v.noWait
+					line += "; " + v.name
+					for seed := range uint64(rv3Seeds(2)) {
+						r, _, f, _ := rv3Busy(t, geo, blocks, lag, false, chunks, 592000+seed)
+						line += " " + strconv.Itoa(f)
+						if r > 0.5 {
+							line += "(relogs " + strconv.FormatFloat(r, 'f', 1, 64) + "x)"
+						}
+					}
+				}
+				t.Logf("seg %d blocks %d lag %d chunks %d (%.1f%%): failed of 4000%s", geo.SegmentBlocks, blocks, lag, chunks, float64(chunks*12800)/float64(geo.DiskBlocks()), line)
+			}
+		}
+	}
 }
