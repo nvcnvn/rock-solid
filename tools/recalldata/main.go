@@ -39,6 +39,8 @@ var kinds = map[trace.FileStep]kind{
 	trace.FileCommitted:    {"committed", true, false, true},
 	trace.FileRefused:      {"refused", false, false, true},
 	trace.FileLost:         {"lost", false, false, true},
+	trace.FileFlushed:      {"flushed", false, false, true},
+	trace.FileSync:         {"sync", false, false, true},
 	trace.FileSynced:       {"synced", false, false, true},
 	trace.FileUnsynced:     {"unsynced", false, false, true},
 	trace.FileTruncate:     {"truncate", true, true, false},
@@ -100,8 +102,8 @@ func boolTLA(b bool) string {
 var errLock = errors.New("a shared lock, a flock or a change of a lock's mode, which the spec does not have")
 
 // lines are the spec lines of r. A fence is two, the end of the session's lease before it, which
-// no mount records: its session serves nothing from then on.
-func lines(r *trace.Record, s sizes) ([]string, error) {
+// no mount records: its session serves nothing from then on. syncs numbers the FLUSHes and FSYNCs.
+func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 	step, v, w := trace.FileStep(r.Fields[2]), r.Fields[3], r.Fields[4]
 	k, ok := kinds[step]
 	if step == trace.FileRekeyed {
@@ -130,6 +132,12 @@ func lines(r *trace.Record, s sizes) ([]string, error) {
 	}
 	if of != "" {
 		l += fmt.Sprintf(", of |-> %q", of)
+	}
+	if step == trace.FileSync || step == trace.FileSynced || step == trace.FileUnsynced {
+		if _, ok := syncs[v]; !ok {
+			syncs[v] = len(syncs)
+		}
+		l += fmt.Sprintf(", id |-> %d", syncs[v])
 	}
 	if step == trace.FileDrained {
 		l += ", cut |-> " + boolTLA(w != 0)
@@ -166,10 +174,10 @@ func module(name string, recs []trace.Record) (string, error) {
 	if len(recs) == 0 {
 		return "", fmt.Errorf("the trace holds no step of a file")
 	}
-	s := newSizes(recs)
+	s, syncs := newSizes(recs), map[uint64]int{0: 0}
 	cut := ""
 	for i, r := range recs {
-		ls, err := lines(&r, s)
+		ls, err := lines(&r, s, syncs)
 		if err == errLock && i > 0 {
 			cut = fmt.Sprintf("\\* Cut at record %d of %d: %v.\n", i+1, len(recs), err)
 			break

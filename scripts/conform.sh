@@ -271,6 +271,7 @@ coverage() {
 				# Of the spec, no line is a read (ReadCached, AttrReply, ReadDirect, ReadUnderLock, ReadStale, MapRead,
 				# Map, Stat, AttrExpire) or a pause; the steps of the cache modes and the append key (Recalled to
 				# RaiseDone, AppendTake to AppendCommit, WriteStale) are not built, nor is an owner failover recorded.
+				# PeerUnlock: the code ends a release as kept once another process has the lock, before that one unlocks.
 				never = ""
 				for (i = 1; i <= n; i++) if (!(a[i] in done)) never = never " " a[i]
 				print "recall never taken:" never
