@@ -146,10 +146,9 @@ func fullSource(c *ChunkPeer, v uint64) bool { return c.Full && clean(c, v) }
 func (r *Replica) fullSources(l *lead, pr *peering, e *PGEntry) {
 	l.downReplied, l.fullGone, l.reading, l.silent, l.overdue = 0, 0, 0, 0, 0
 	l.formers = l.formers[:0]
-	for _, d := range r.peerDisksOf(e, r.peerDisks[:0]) {
-		if len(l.formers) < maxFormers && !r.plant.formerNoSource && !slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == d }) {
-			l.formers = append(l.formers, d)
-		}
+	if !r.plant.formerNoSource {
+		left := r.leftBy(e)
+		l.formers = append(l.formers, left[:min(len(left), maxFormers)]...)
 	}
 	for _, rp := range pr.replies {
 		s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == rp.disk })

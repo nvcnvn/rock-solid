@@ -32,6 +32,7 @@ type past struct {
 type entry struct {
 	interval, activated, minLive uint64
 	members                      []member
+	left                         []uint64
 	past                         []past
 }
 
@@ -283,8 +284,8 @@ func disks(ms []member) []uint64 {
 	return d
 }
 
-// classify appends the spec's table changes for one committed table: its folds, then its membership changes.
-// A fold is a line of its own since the spec's Fold is a table that starts no interval, which a membership change always does.
+// classify appends the spec's table changes for one committed table: its folds, of activated and of recovered reports, then its membership changes.
+// A fold is a line of its own since the spec's folds are tables that start no interval, which a membership change always does.
 // A reorder of a PG with at most one mark changed is one Edit, as the placement's Next makes it. Any other table of several of a
 // PG's changes is one Refill, which keeps members, marks and leaving members as they were: the harness's final ask on a PG with a
 // leaving member maps there since Edit needs x.lv = 0, a table of several marks since Edit allows one, and a leaving disk's return
@@ -295,6 +296,10 @@ func (g *gen) classify(epoch uint64, changed []uint64, next map[uint64]*entry) {
 		if e.activated > old.activated && e.activated > 1 {
 			g.tables++
 			g.line(`k |-> "fold", p |-> %d, iv |-> %d`, g.pg(f), e.activated)
+		}
+		if !slices.Equal(e.left, leftOf(old, e)) {
+			g.tables++
+			g.line(`k |-> "foldrec", p |-> %d`, g.pg(f))
 		}
 	}
 	marked := map[[2]uint64]bool{}
@@ -385,23 +390,6 @@ func (g *gen) memberList(ms []member) (mem, ms2 string) {
 		k = append(k, `"`+marks(m.mark)+`"`)
 	}
 	return "<<" + strings.Join(d, ", ") + ">>", "<<" + strings.Join(k, ", ") + ">>"
-}
-
-// tableLine has the check compare the entries of the code's table with the spec's after the changes classify named.
-func (g *gen) tableLine(changed []uint64) {
-	var rows []string
-	for _, f := range changed {
-		e := g.entries[f]
-		mem, ms := g.memberList(e.members)
-		var ps []string
-		for _, x := range e.past {
-			pm, pk := g.memberList(x.members)
-			ps = append(ps, fmt.Sprintf("[iv |-> %d, ml |-> %d, mem |-> %s, marks |-> %s]", x.interval, x.minLive, pm, pk))
-		}
-		rows = append(rows, fmt.Sprintf("[p |-> %d, iv |-> %d, la |-> %d, ml |-> %d, lv |-> %s, mem |-> %s, marks |-> %s, past |-> <<%s>>]",
-			g.pg(f), e.interval, e.activated, e.minLive, g.diskSet(leavingOf(e)), mem, ms, strings.Join(ps, ", ")))
-	}
-	g.line(`k |-> "table", rows |-> <<%s>>`, strings.Join(rows, ", "))
 }
 
 func leavingOf(e *entry) []uint64 {
@@ -542,6 +530,8 @@ func (g *gen) tableAt(recs []trace.Record, i int) (epoch uint64, changed []uint6
 			next[r.Fields[0]] = cur
 			changed = append(changed, r.Fields[0])
 			members = &cur.members
+		case trace.OutLeft:
+			cur.left = append(cur.left, r.Fields[1])
 		case trace.OutPast:
 			cur.past = append(cur.past, past{interval: r.Fields[1], minLive: r.Fields[2]})
 			members = &cur.past[len(cur.past)-1].members

@@ -19,7 +19,7 @@ const (
 	invActivates     = "once membership stops changing, every PG whose current interval has at least min_live live members on running nodes activates it"
 	invAckCopies     = "no write is acknowledged on fewer than min_live disks that list nothing of its chunk, a member in maintenance counting as one"
 	invHasSource     = "an activated primary has a source of each chunk it kept, or calls it unfound"
-	invLeftGated     = "no running disk keeps a write gated of a PG its table names it in no interval of since the last activated"
+	invLeftGated     = "no running disk keeps a write gated of a PG its table no longer names it in"
 	invHeldOrdered   = "once the run settles, no active primary holds a client write"
 	invAsks          = "once the run settles, no running primary still leads an interval a failed version or a restart ended"
 )
@@ -74,18 +74,12 @@ func (c *rcluster) leftGated() error {
 				continue
 			}
 			i := core.PGIndexOf(ch.Chunk.Hash(), uint32(len(p.PGs)))
-			if !unresolved(rep.st, ch) && !namesDisk(&p.PGs[i], c.ids[n]) {
+			if !unresolved(rep.st, ch) && !p.PGs[i].Names(c.ids[n]) {
 				return factsf(c.facts(core.ChunkID{}, nil, c.ids[n]), "%s: disk %d keeps %v of PG %d gated", invLeftGated, c.ids[n], ch, i)
 			}
 		}
 	}
 	return nil
-}
-
-// namesDisk reports whether e names disk in its current interval or in a past one since its last activated.
-func namesDisk(e *PGEntry, disk uint32) bool {
-	in := func(ms []Member) bool { return slices.ContainsFunc(ms, func(m Member) bool { return m.Disk == disk }) }
-	return in(e.Members) || slices.ContainsFunc(e.Past, func(p PastInterval) bool { return p.Interval >= e.Activated && in(p.Members) })
 }
 
 // unresolved reports whether a write or punch of chunk c in st waits to be ordered or has records neither durable nor failed.
