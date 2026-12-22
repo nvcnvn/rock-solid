@@ -47,7 +47,7 @@ type persistReq struct {
 	relisted []ChunkVersion
 }
 
-// seenEpoch is the newest table epoch a holder reported in its lease requests.
+// seenEpoch is the newest table epoch a holder reported in its lease requests and heartbeats.
 type seenEpoch struct {
 	peer  core.NodeID
 	epoch uint64

@@ -119,8 +119,35 @@ func (r *Replica) grant(ctx *core.Context, peer core.NodeID, g *Grant, out *Repl
 	r.armLease(ctx, out)
 }
 
-// heartbeat takes a grantor's heartbeat: the holder's step check, and a new run's or a lower raw reading's end of the lease.
+// tellDeposed heartbeats the up members of each PG of leads this disk no longer leads: they join its new interval once they
+// hear this disk adopted it, and a disk that leads no PG with them asks them for no lease that would say so.
+func (r *Replica) tellDeposed(ctx *core.Context, leads []lead, out *ReplicaOutput) {
+	r.holders = r.holders[:0]
+	for _, l := range leads {
+		_, e := r.table.entry(l.pg)
+		if e == nil || r.lead(l.pg) >= 0 {
+			continue
+		}
+		for _, m := range e.Members {
+			if m.Mark == MarkUp && m.Disk != r.cfg.Disk && r.reachable(m.Disk) && !slices.Contains(r.holders, r.addr(m.Disk)) {
+				r.holders = append(r.holders, r.addr(m.Disk))
+			}
+		}
+	}
+	r.beat(ctx, out)
+}
+
+// beat heartbeats each of r.holders.
+func (r *Replica) beat(ctx *core.Context, out *ReplicaOutput) {
+	for _, h := range r.holders {
+		r.frame = AppendHeartbeat(r.frame[:0], &Heartbeat{Epoch: r.table.Epoch, Run: r.grantor.Run(), Raw: ctx.Raw})
+		r.sendFrame(h, out)
+	}
+}
+
+// heartbeat takes a peer's heartbeat: the table it holds, the holder's step check, and a new run's or a lower raw reading's end of the lease.
 func (r *Replica) heartbeat(ctx *core.Context, peer core.NodeID, hb *Heartbeat, out *ReplicaOutput) {
+	r.see(peer, hb.Epoch)
 	r.holder.OnHeartbeat(peer, hb.Run, hb.Raw, lease.Now(ctx))
 	if hb.Epoch > r.table.Epoch {
 		r.fetch(hb.Epoch, false, out)
@@ -158,10 +185,7 @@ func (r *Replica) leaseTick(ctx *core.Context, out *ReplicaOutput) {
 		if len(r.holders) > 0 {
 			r.beatAt = ctx.Now + r.lcfg.Heartbeat
 		}
-		for _, h := range r.holders {
-			r.frame = AppendHeartbeat(r.frame[:0], &Heartbeat{Epoch: r.table.Epoch, Run: r.grantor.Run(), Raw: ctx.Raw})
-			r.sendFrame(h, out)
-		}
+		r.beat(ctx, out)
 	}
 	r.armLease(ctx, out)
 }

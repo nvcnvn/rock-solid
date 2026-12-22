@@ -701,6 +701,7 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 	r.dropWaiting(ctx, out)
 	r.dropRecoveries(old, gone)
 	r.noteGrantors()
+	r.tellDeposed(ctx, old, out)
 	r.armLease(ctx, out)
 	r.demote(ctx, out)
 	r.leftDue = true

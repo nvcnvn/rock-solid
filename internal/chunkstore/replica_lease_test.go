@@ -205,3 +205,26 @@ func TestAPrimaryAsksAMemberLearnedAfterItsTableForALease(t *testing.T) {
 		t.Fatalf("a read: %v", st)
 	}
 }
+
+// A primary that adopts a table giving its PG to another member tells the PG's members so, though it leads no PG after it:
+// they join the new interval at once rather than wait for the lease they granted it to run out, and the PG takes a write
+// well within a heartbeat.
+func TestAPlannedPrimaryChangeWaitsForNoLease(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(1, 2))
+	c.runFor(lease.DefaultConfig.Heartbeat + 200_000)
+	moved := c.s.Time()
+	c.publish(c.next(func(t *Table) {
+		_, e := t.entry(pg0)
+		setInterval(t, pg0, e.Interval+1)
+		e.Members[0], e.Members[1] = e.Members[1], e.Members[0]
+	}), true)
+	id := c.write(pg0, chunkIn(pg0, 1, 0), 0, []byte{7})
+	c.until(id)
+	if rp := c.reply(id); rp.Status != StatusOK {
+		t.Fatalf("a write after the change: %+v", rp)
+	}
+	if waited := c.s.Time() - moved; waited > lease.DefaultConfig.Heartbeat/2 {
+		t.Errorf("the PG took no write for %d µs after a table moved its primary", waited)
+	}
+}
