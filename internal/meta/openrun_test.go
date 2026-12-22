@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"go.etcd.io/raft/v3/raftpb"
@@ -104,6 +105,9 @@ type openRun struct {
 	alone    uint32
 	rejoinAt core.Tick
 	tape     *sim.Tape
+	// calls are the clients' calls, forgotten when a client's node boots; quiet is when the faults stopped.
+	calls sim.Calls
+	quiet core.Tick
 }
 
 type openHeld struct{ inode, session uint64 }
@@ -140,18 +144,15 @@ func newOpenRun(t testing.TB, seed uint64, p regPlants, clocks runClocks) *openR
 	return r
 }
 
-// openCalm is the most the run goes on past openFor with no new fault while no orphan was freed:
-// a crashed leader's failover, a grace period that waits openLease on a session, and that
-// session's fence and its acknowledgment.
+// openCalm is the most the run goes on past openFor with no new fault while no orphan was freed or a
+// call sent before is unanswered: a crashed leader's failover, a grace period that waits openLease on
+// a session, and that session's fence and its acknowledgment.
 const openCalm = core.Tick(10_000_000)
 
 func (r *openRun) run() error { return r.sliced(r.play()) }
 
 func (r *openRun) play() error {
-	for steps := 0; r.s.Time() < openFor || r.freed == 0 && r.s.Time() < openFor+openCalm; steps++ {
-		if r.s.Time() >= openFor {
-			r.calm()
-		}
+	for steps := 0; r.s.Time() < openFor || r.s.Time() < openFor+openCalm && r.unsettled(); steps++ {
 		r.faults()
 		if !r.s.Step() {
 			break
@@ -168,16 +169,22 @@ func (r *openRun) play() error {
 	if r.freed == 0 {
 		return errors.New("no orphan was freed")
 	}
+	if err := r.calls.Unanswered(r.quiet); err != nil {
+		return err
+	}
 	return r.checks.ran()
 }
 
-// calm stops the faults: no client crash or leader move is due again, nor a cut once the one in
-// place heals.
-func (r *openRun) calm() {
-	r.crashAt, r.moveAt = openFor+openCalm, openFor+openCalm
-	if r.healAt == 0 {
-		r.cutAt = openFor + openCalm
+// unsettled stops the faults at its first call, healing every cut, with no client crash, leader
+// move or cut due again, and reports whether the run still has an orphan to free or a call sent
+// before then to answer.
+func (r *openRun) unsettled() bool {
+	if r.quiet == 0 {
+		r.quiet = r.s.StopFaults()
+		r.crashAt, r.moveAt, r.cutAt = openFor+openCalm, openFor+openCalm, openFor+openCalm
+		r.healAt, r.rejoinAt = min(r.healAt, r.quiet), min(r.rejoinAt, r.quiet)
 	}
+	return r.freed == 0 || r.calls.Unanswered(r.quiet) != nil
 }
 
 // check fails once a replica holds a purge entry, made only by freeing an orphan, for an inode
@@ -283,7 +290,9 @@ func (r *openRun) faults() {
 			r.s.Heal(r.cut[0], r.cut[1])
 		}
 		r.healed[r.cut[1]-3] = now
-		r.healAt, r.cutAt = 0, now+core.Tick(r.rng.Below(uint64(openCutGap)))
+		if r.healAt = 0; r.quiet == 0 {
+			r.cutAt = now + core.Tick(r.rng.Below(uint64(openCutGap)))
+		}
 	}
 	if r.healAt == 0 && now >= r.cutAt {
 		if l := r.leader(); l >= 0 {
@@ -510,6 +519,8 @@ const (
 
 func (c *openClient) boot(n *sim.Node) {
 	r := c.r
+	r.calls.Forget(c.call(c.token))
+	r.calls.Forget(c.call(c.rtoken))
 	c.session, c.step, c.open, c.token = r.tab.Next, stepIdle, false, 0
 	c.asked, c.term, c.rtoken, c.rsent, c.again = false, 0, 0, 0, false
 	c.out.Reset()
@@ -532,6 +543,9 @@ func (c *openClient) boot(n *sim.Node) {
 		return append(append(acts, c.out.Actions...), core.Action{Kind: core.ActSetTimer, Timer: openTick, At: ctx.Now + openGap})
 	})
 }
+
+// call is the client's call of token among the run's.
+func (c *openClient) call(token uint64) uint64 { return uint64(c.i)<<56 | token }
 
 func (c *openClient) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	c.out.Reset()
@@ -572,6 +586,7 @@ func (c *openClient) reclaim(ctx *core.Context) {
 		c.r.t.Fatal(err)
 	}
 	c.rtoken, c.rsent = tok, c.r.s.Time()
+	c.r.calls.Open(c.call(tok), "re-registration", c.rsent)
 	c.r.tape.Record(sessionStep(c.session), 0, 3+c.i, "session %d re-registers %s in term %d", c.session, regName(reg, c.inode), c.term)
 }
 
@@ -586,6 +601,7 @@ func (c *openClient) reclaimed(ctx *core.Context) {
 		c.r.regs++
 	}
 	c.out.Reads = slices.Delete(c.out.Reads, i, i+1)
+	c.r.calls.Answer(c.call(c.rtoken))
 	c.rtoken, c.rsent = 0, 0
 	c.r.tape.Record(sessionStep(c.session), 0, 3+c.i, "session %d's re-registration of %s is answered %s", c.session, regName(c.rrd.Reg, c.inode), answerName(err))
 	switch {
@@ -599,6 +615,7 @@ func (c *openClient) reclaimed(ctx *core.Context) {
 			c.r.t.Fatal(err)
 		}
 		c.rtoken, c.rsent = tok, c.r.s.Time()
+		c.r.calls.Open(c.call(tok), "re-registration's end", c.rsent)
 		c.r.tape.Record(sessionStep(c.session), 0, 3+c.i, "session %d re-registers its end in term %d", c.session, c.term)
 		return
 	}
@@ -624,6 +641,7 @@ func (c *openClient) read(ctx *core.Context, start []byte, reg byte, step int) {
 		c.r.t.Fatal(err)
 	}
 	c.token, c.step = tok, step
+	c.r.calls.Open(c.call(tok), "step", c.r.s.Time())
 }
 
 func (c *openClient) txn(ctx *core.Context, step int) {
@@ -632,6 +650,7 @@ func (c *openClient) txn(ctx *core.Context, step int) {
 		c.r.t.Fatal(err)
 	}
 	c.token, c.step = tok, step
+	c.r.calls.Open(c.call(tok), "step", c.r.s.Time())
 }
 
 // act starts the client's next step: a lookup of f when it has nothing open, and otherwise a
@@ -670,6 +689,7 @@ func (c *openClient) settle(ctx *core.Context) {
 	if !got {
 		return
 	}
+	c.r.calls.Answer(c.call(c.token))
 	c.out.Reads, c.out.Answers, c.token = c.out.Reads[:0], c.out.Answers[:0], 0
 	step := c.step
 	c.step = stepIdle
@@ -832,5 +852,15 @@ func TestOpenRunsThatOnceEvictedAClientWhileTheOldOwnerWasCutOff(t *testing.T) {
 func TestAnOrphanIsFreedAfterARunWhoseLeaderKeptFailing(t *testing.T) {
 	if err := newOpenRun(t, 6461, regPlants{}, steadyClocks).run(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An answer the clients never see leaves its call open past the quiet period, which fails the run
+// the open, cut-off and fuzzed runs share.
+func TestADroppedAnswerFailsTheOpenRun(t *testing.T) {
+	r := newOpenRun(t, 1, regPlants{}, slewedClocks)
+	r.calls.Drop = 5
+	if err := r.run(); err == nil || !strings.Contains(err.Error(), "unanswered") {
+		t.Fatalf("a run with an answer dropped: %v", err)
 	}
 }
