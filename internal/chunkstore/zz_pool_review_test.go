@@ -452,6 +452,13 @@ func (l *zzLoad) readAgain(c core.ChunkID, off, n uint32) []byte {
 		if rp := l.replies[id]; !errors.Is(rp.Err, core.ErrPoolExhausted) {
 			return l.bytesOf(id, off, n)
 		}
+		if n > core.BlockSize {
+			var all []byte
+			for at := uint32(0); at < n; at += core.BlockSize {
+				all = append(all, l.readAgain(c, off+at, core.BlockSize)...)
+			}
+			return all
+		}
 		if l.ctx.Now-from > 200*second {
 			l.t.Fatalf("HANG read, no buffer: %s", l.state())
 		}
