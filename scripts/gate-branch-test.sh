@@ -458,9 +458,8 @@ seedsplan "a crowded GitHub" "hosted rs-mac sys2" GITHUB_RUN_ID=6
 # up to 2.25 times their plan: however crowded GitHub is, no Mac job is planned past the 900 s its runner books there.
 cp "$XDG_CACHE_HOME/jobs-5.json" "$XDG_CACHE_HOME/saved-jobs"
 jq -n '[range(140) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
-# Two Macs and sys2 end every part before a hosted job would start.
 for m in 1 2; do
-	seedsplan "140 hosted jobs elsewhere, $m Mac runners" "$([ $m = 2 ] || echo "hosted ")rs-mac sys2" GITHUB_RUN_ID=6 MAC_RUNNERS=$m@1000000
+	seedsplan "140 hosted jobs elsewhere, $m Mac runners" "hosted rs-mac sys2" GITHUB_RUN_ID=6 MAC_RUNNERS=$m@1000000
 	longest=$(jq '[.[] | select(.runner == "rs-mac") | .secs] | max' <<<"$seeds")
 	[ "$longest" -le 900 ] ||
 		{ echo "gate-branch-test: --seeds, 140 hosted jobs elsewhere, $m Mac runners: a Mac job planned for $longest s" >&2; exit 1; }
