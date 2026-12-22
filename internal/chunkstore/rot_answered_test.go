@@ -1,7 +1,6 @@
 package chunkstore
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -45,23 +44,4 @@ func TestPlantedRestartBugsBreakTheAnsweredRun(t *testing.T) {
 func runRotAnswered(t *testing.T, seed uint64, plant *peerPlant) error {
 	_, err := runPrimaryRunOn(t, seed, plant, false, 2, false, false, true, &rotRun{rng: core.NewRand(seed ^ 0x707), answers: true})
 	return err
-}
-
-// errReoffered ends an answered run in which peering kept a version it had dropped: a planted error no check reports.
-var errReoffered = errors.New("held off #386")
-
-// holdOffReoffered ends an answered run, as held, where x sees peering keep a dropped version, until #386: a member past
-// a lost record is not listed for a chunk whose only write peering dropped, and offers it again.
-func (rr *rotRun) holdOffReoffered(x *epochChecks) {
-	if rr == nil || !rr.answers {
-		return
-	}
-	c := rr.r.c
-	c.inv.Off(invKeptAfterDrop)
-	c.inv.Register(errReoffered.Error(), func() error {
-		if x.errs[invKeptAfterDrop] != nil {
-			c.planted, c.found = true, errReoffered
-		}
-		return nil
-	})
 }
