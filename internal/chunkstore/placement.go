@@ -142,9 +142,11 @@ type placementPlants struct {
 	// delete every leaving member once one's disk left the pool.
 	removeOnActivation bool
 	oldReport          bool
-	editKeepsInterval  bool
-	refillSoleHolder   bool
-	dropAllLeaving     bool
+	// removePastAsk removes a leaving member on a report of an interval a member asked to end.
+	removePastAsk     bool
+	editKeepsInterval bool
+	refillSoleHolder  bool
+	dropAllLeaving    bool
 	// swapFull has refill delete a member on a full disk in the table that adds its replacement;
 	// parkUnpaired has it park one with no disk eligible to replace it.
 	swapFull     bool
@@ -162,7 +164,7 @@ type placementPlants struct {
 	reportAcrossSplit bool
 }
 
-// Next computes the table after prev: live marks, settings, splits, asks and activations, leaving members removed on a recovered report for their PG's current interval while its other members stay up, reports and edits ignored in a pool it splits since they name the parent's PG numbers, every missing member refilled, then up to in.Moves balance moves, and each give-up of a PG's current interval whose members, marks and activation the rest leaves as they were. It reports the moves it made. Past in.Budget it makes no moves and holds each pool whose head changes whole, then the other PGs' changes in pool and PG order from in.From, wrapping round, up to the first that would exceed it, which it returns for the next table to start from, leaving that PG and the rest as prev has them.
+// Next computes the table after prev: live marks, settings, splits, asks and activations, leaving members removed on a recovered report for their PG's current interval while its other members stay up and none asked to end it, reports and edits ignored in a pool it splits since they name the parent's PG numbers, every missing member refilled, then up to in.Moves balance moves, and each give-up of a PG's current interval whose members, marks and activation the rest leaves as they were. It reports the moves it made. Past in.Budget it makes no moves and holds each pool whose head changes whole, then the other PGs' changes in pool and PG order from in.From, wrapping round, up to the first that would exceed it, which it returns for the next table to start from, leaving that PG and the rest as prev has them.
 func Next(prev *Table, in *Inputs) (Table, int, *core.PGID) {
 	next, moves := compute(prev, in)
 	if in.Budget <= 0 || next.cut(prev, in) == nil {
@@ -338,7 +340,7 @@ func nextPool(old *PoolTable, in *PoolInputs, all *Inputs, moved int) (PoolTable
 		}
 	}
 	for _, r := range all.Recovered {
-		if !split && r.PG.Pool == in.ID && int(r.PG.Index) < n {
+		if !split && r.PG.Pool == in.ID && int(r.PG.Index) < n && (!asked[r.PG.Index] || all.plant.removePastAsk) {
 			if e := &pl.entries[r.PG.Index]; (r.Interval == e.Interval || all.plant.oldReport && r.Interval < e.Interval) && recovers(e.Members) {
 				e.dropLeaving()
 				e.Recovered = true

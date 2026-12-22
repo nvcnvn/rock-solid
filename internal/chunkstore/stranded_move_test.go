@@ -578,8 +578,8 @@ func (c *rcluster) holdsAcked(n int, ch PoolChunk, v uint64) bool {
 
 // Regression (#162, seed 1112 of TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup): a rep2 PG drains
 // a member to a third disk and the interval recovers. Y is acknowledged on all three; the new member crashes and restarts,
-// its replay gating Y until the PG's next decision, so its index maps only X. The table removing the leaving member keeps
-// Y: the new member holds it, and maps it once the next interval decides.
+// its replay gating Y until the PG's next decision, so its index maps only X. The table removing the leaving member, made
+// before the leader hears the new one's ask for a new interval, keeps Y: the new member holds it, and maps it once the next interval decides.
 func TestAMoveEndingWhileAMemberHoldsAnAcknowledgedWriteGatedKeepsIt(t *testing.T) {
 	t.Parallel()
 	r := seededSoleRun(t, 1, 2, 3)
@@ -614,6 +614,7 @@ func TestAMoveEndingWhileAMemberHoldsAnAcknowledgedWriteGatedKeepsIt(t *testing.
 	if !c.holdsAcked(n, PoolChunk{testPool, ch}, y) {
 		t.Fatalf("the new member holds acknowledged Y %#x gated, yet counts as lacking it", y)
 	}
+	r.a.unheard(c)
 	r.publish()
 	if slices.ContainsFunc(r.members(), func(m Member) bool { return m.Disk == leaving }) {
 		t.Fatalf("no removal: members %v", r.members())
@@ -661,6 +662,7 @@ func TestAMoveEndingWhileAMemberReplaysAnAcknowledgedWriteKeepsIt(t *testing.T) 
 	if !c.holdsAcked(n, PoolChunk{testPool, ch}, y) {
 		t.Fatalf("the new member, replaying the log that holds acknowledged Y %#x, counts as lacking it", y)
 	}
+	r.a.unheard(c)
 	r.publish()
 	if slices.ContainsFunc(r.members(), func(m Member) bool { return m.Disk == leaving }) {
 		t.Fatalf("no removal: members %v", r.members())

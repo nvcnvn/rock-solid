@@ -67,6 +67,9 @@ type authority struct {
 	others uint32
 }
 
+// unheard loses the asks made since the last table on their way to the leader; a replica asks again every RetryAfter.
+func (a *authority) unheard(c *rcluster) { a.seen = len(c.asks) }
+
 func (a *authority) inputs(c *rcluster) *Inputs {
 	in := &Inputs{Now: c.s.Time(), Pools: a.pools(), Edits: a.edits, Asks: a.asks, GiveUps: a.giveUps}
 	a.edits, a.asks, a.giveUps = nil, nil, nil
