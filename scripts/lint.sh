@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the model gate, the check that a commit making a fault or a path cost more states its trade-off (fault-cost.sh), the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), a refusal of private values in what the branch adds (private-check.sh), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
+# Runs the model gate, the check that a commit making a fault or a path cost more states its trade-off (fault-cost.sh), the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), a refusal of private values in what the branch adds (private-check.sh), a refusal of TLA+ lists out of line (tla-lists.py), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, actionlint, known vulnerabilities and dependency licenses,
 # with the pinned tools built once per version and Go installation under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
 # plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts, the sweep's scripts, the daily tools (scripts/dev) and the SQLite helper, the ops test that reads the design, the operator pages' tests,
@@ -50,6 +50,14 @@ touches() {
 	done
 	return 1
 }
+# A TLA+ list out of line changes what its rule says: no .tla the change touches holds one, and under --full none does.
+scripts/tla-lists.py --selftest
+if [ -n "$full" ] || [ -z "$base" ]; then
+	scripts/tla-lists.py
+else
+	specs=$(while IFS= read -r f; do [[ $f != *.tla || $f == third_party/* || ! -f $f ]] || echo "$f"; done <<<"$changed")
+	[ -z "$specs" ] || scripts/tla-lists.py $specs
+fi
 # script_test TEST GLOB...: queues scripts/TEST under --full, with no base, or when a changed path matches a GLOB.
 script_tests=()
 script_test() {
