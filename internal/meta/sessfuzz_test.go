@@ -6,23 +6,42 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
-const invFuzzRenews = "a fenced or evicted session's start or beat renews nothing"
+const invFuzzRenews = "a fenced or evicted session's start or beat renews nothing and is granted no space"
 
 // sessFuzzer is the protocol fuzzer on the session run's leader: while faults run, now and then
 // it picks a session the committed table holds fenced, or one the leader is evicting, and sends
 // the leader that session's heartbeat or, for a fenced one, its daemon's start again, as a
-// daemon that missed its fence would. No answer may renew the session, and no start may be
-// answered with it. It counts what it sent of each kind over every run it joins; nil sends nothing.
+// daemon that missed its fence would, each heartbeat asking for space in the run's pool. No answer
+// may renew the session or grant it space, and no start may be answered with it. It counts what it
+// sent of each kind over every run it joins, and in fencedRoom and evictedRoom the heartbeats sent
+// while the leader had space to grant; nil sends nothing.
 type sessFuzzer struct {
 	rng                     *rand.Rand
 	fenced, evicted, starts int
+	fencedRoom, evictedRoom int
 	err                     error
+}
+
+// pool returns in with the run's five disks, after it staged pool 1 on them, 1 replica, if the
+// table lacks it, and reported its PGs recovered if not, so the leader has space to grant.
+func (f *sessFuzzer) pool(r *ctlRun, in *ControlInputs) *ControlInputs {
+	if f == nil {
+		return in
+	}
+	in.Disks = disks(0, 1, 2, 3, 4)
+	if len(r.ctl.Table().Pools) > 0 {
+		r.heal(true)
+	} else if err := r.ctl.SetPool(1, chunkstore.PoolSpec{Replicas: new(1), MinLive: new(1), PGCount: new(uint32(8))}, in.Disks); err != nil {
+		r.t.Fatal(err)
+	}
+	return in
 }
 
 // register registers the fuzzer's invariant for a run at seed, which draws its messages.
@@ -62,7 +81,7 @@ func (f *sessFuzzer) step(r *ctlRun, on bool, at func() lease.Time, leased bool,
 		}
 		return
 	}
-	b := SessionBeat{Session: e.ID, Incarnation: e.Incarnation}
+	b := SessionBeat{Session: e.ID, Incarnation: e.Incarnation, Pools: []PoolBeat{{Pool: 1, Ask: mib(10)}}}
 	if e.Fenced != 0 {
 		b.Incarnation += f.rng.Uint64N(3)
 	}
@@ -70,12 +89,16 @@ func (f *sessFuzzer) step(r *ctlRun, on bool, at func() lease.Time, leased bool,
 	if !r.ctl.Renew(at(), leased, &b, &a) {
 		return
 	}
-	if e.Fenced != 0 {
-		f.fenced++
-	} else {
-		f.evicted++
+	room := 0
+	if pg := r.ctl.poolGrant(1); pg != nil && !pg.held && r.ctl.limit(pg) > pg.total {
+		room = 1
 	}
-	if a.Status == SessionRenewed && f.err == nil {
+	if e.Fenced != 0 {
+		f.fenced, f.fencedRoom = f.fenced+1, f.fencedRoom+room
+	} else {
+		f.evicted, f.evictedRoom = f.evicted+1, f.evictedRoom+room
+	}
+	if (a.Status == SessionRenewed || a.Grants[0].Grant != 0) && f.err == nil {
 		f.err = fmt.Errorf("%s: session %+v's heartbeat answered %+v at %v", invFuzzRenews, e, a, now)
 	}
 }
@@ -91,8 +114,9 @@ func (c *Control) evicting(id uint64) bool {
 }
 
 // The session run with the protocol fuzzer on its leader: a fenced or evicted session's heartbeat
-// renews nothing, and a fenced session's start sent again is not answered with that session. Over
-// its own seeds the fuzzer sends each kind.
+// renews nothing and is granted no space, and a fenced session's start sent again is not answered
+// with that session. Over its own seeds the fuzzer sends each kind, the heartbeats also while the
+// leader has space to grant.
 func TestTheProtocolFuzzerRenewsNoFencedOrEvictedSession(t *testing.T) {
 	var f sessFuzzer
 	seeds.Run(t, 0, 10, func(seed uint64) {
@@ -100,14 +124,15 @@ func TestTheProtocolFuzzerRenewsNoFencedOrEvictedSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if seeds.Default() && (f.fenced == 0 || f.evicted == 0 || f.starts == 0) {
-		t.Fatalf("the fuzzer sent %d heartbeats of fenced sessions, %d of evicted ones and %d starts", f.fenced, f.evicted, f.starts)
+	sent := fmt.Sprintf("the fuzzer sent %d heartbeats of fenced sessions, %d with space to grant, %d of evicted ones, %d with space to grant, and %d starts", f.fenced, f.fencedRoom, f.evicted, f.evictedRoom, f.starts)
+	if seeds.Default() && (f.fencedRoom == 0 || f.evictedRoom == 0 || f.starts == 0) {
+		t.Fatal(sent)
 	}
-	t.Logf("the fuzzer sent %d heartbeats of fenced sessions, %d of evicted ones and %d starts", f.fenced, f.evicted, f.starts)
+	t.Log(sent)
 }
 
 // With each of the leader's checks removed, the fuzzer's heartbeat or start renews a fenced or
-// evicted session; each scan's rate was measured over 60 seeds.
+// evicted session, or is granted space; each scan's rate was measured over 60 seeds.
 func TestPlantedSessionChecksFailTheFuzzer(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
 	for _, p := range []struct {
@@ -118,6 +143,8 @@ func TestPlantedSessionChecksFailTheFuzzer(t *testing.T) {
 		{"a fenced session still in the table renewed", sessionPlants{fencedRenews: true}, seeds.For(52, 60)},
 		{"a session being evicted renewed", sessionPlants{evictedRenews: true}, seeds.For(60, 60)},
 		{"a fenced session's start answered with it", sessionPlants{fencedStarts: true}, seeds.For(52, 60)},
+		{"a fenced session still in the table granted space", sessionPlants{fencedGrants: true}, seeds.For(52, 60)},
+		{"a session being evicted granted space", sessionPlants{evictedGrants: true}, seeds.For(60, 60)},
 	} {
 		if !seeds.Catch(t, &budget, 0, p.n, func(seed uint64) (bool, error) {
 			err := sessionRun(t, seed, p.pl, clientPlants{}, invFuzzRenews, &sessFuzzer{})
