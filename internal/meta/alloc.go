@@ -111,6 +111,7 @@ func (a *Allocator) FreeRead(present bool) {
 
 // SlotsReserved takes a reservation whose Update returned end, on a shard whose slots end at limit.
 func (a *Allocator) SlotsReserved(end uint64, limit uint32) {
+	limit = min(limit, 1<<SlotBits)
 	a.slots.add(end-SlotBatch, min(end, uint64(limit)), uint64(limit))
 }
 
