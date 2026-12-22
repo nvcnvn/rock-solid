@@ -392,6 +392,12 @@ func (r *Recovery) heldMarks(l *Log) markState {
 		m := slices.MaxFunc(r.headerless, func(a, b headerlessMark) int { return cmp.Compare(a.durable, b.durable) })
 		if m.durable >= r.keptRot {
 			held.durable, segs = max(held.durable, m.durable), append(segs, m.segment)
+			// A misread segment header leaves such a mark at block 1; read again, the lane would go on over it.
+			for i := range l.lanes {
+				if l.lanes[i].asm.segment == m.segment {
+					l.lanes[i].asm = cursor{}
+				}
+			}
 		}
 	}
 	for _, h := range r.holes {

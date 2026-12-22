@@ -1,6 +1,7 @@
 package disklog_test
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -177,4 +178,47 @@ func TestTheMarkHeldNamesTheNewestRecordAnyMarkVouchesFor(t *testing.T) {
 	h.disk.StickyBad(h.geo.LBA(1, 4094), h.geo.LBA(1, 4094), sim.DamageRead)
 	h.disk.Crash(func(_ int, lba core.LBA) bool { return lba >= at && lba < at+core.BlocksPerChunk })
 	h.wantPrefix(h.reopen(), lsnRange(1, 1365))
+}
+
+// 1365's chunk block is rotted and the mark over 1366 vouches for it. That mark lies in segment 2, whose header one start
+// misread as zeros and the next reads again; with two, another mark over 1366 lies in segment 3, and a slot write's data
+// lands on whichever is free. Then a round of the hot lane, 200 blocks, tears in its header. 1365 is still kept.
+func TestALaneDoesNotGoOnOverTheMarkHeld(t *testing.T) {
+	for _, marks := range []int{1, 2} {
+		t.Run(fmt.Sprint(marks), func(t *testing.T) {
+			h := slotHarness(t, 4096, 8, testConfig(0))
+			h.twoBlockWrites(1365)
+			h.submit(disklog.Hot, h.chunkWrite(1365, 0, 2, 1366))
+			h.step(0)
+			h.disk.StickyBad(h.geo.LBA(1, 4094), h.geo.LBA(1, 4094), sim.DamageRead)
+			h.crashLanding(h.geo.LBA(2, 0), h.geo.LBA(2, 1), h.geo.LBA(2, 2), h.geo.LBA(2, 3))
+			head := slices.Clone(h.read(h.geo.LBA(2, 0), 1))
+			h.disk.Put(h.geo.LBA(2, 0), make([]byte, core.BlockSize))
+			h.wantPrefix(h.reopen(), lsnRange(1, 1365))
+			if marks == 2 {
+				h.submit(disklog.Cold, h.chunkWrite(1366, 0, 2, 1366))
+				seg := h.stepOpening()
+				h.crashLanding(h.geo.LBA(seg, 1), h.geo.LBA(seg, 2), h.geo.LBA(seg, 3))
+			}
+			h.disk.Put(h.geo.LBA(2, 0), head)
+			h.disk.Flush()
+			h.wantPrefix(h.reopen(), lsnRange(1, 1365))
+			if marks == 2 {
+				h.submit(disklog.Hot, h.whole(30, 30, chunkData(30, 30)))
+				i := slices.IndexFunc(h.pending, func(p pendingIO) bool { return p.act.Len == core.ChunkSize })
+				at := h.pending[i].act.LBA
+				h.step(i)
+				h.disk.Crash(func(_ int, lba core.LBA) bool { return lba >= at && lba < at+core.BlocksPerChunk })
+				h.wantPrefix(h.reopen(), lsnRange(1, 1365))
+			}
+			h.submit(disklog.Hot, h.chunkWrite(40, 0, 200, 50))
+			at := h.pending[0].act.LBA
+			if uint64(at)%uint64(h.geo.SegmentBlocks) == 0 {
+				at++
+			}
+			h.step(0)
+			h.disk.CrashSectors(func(_ int, lba core.LBA, s int) bool { return lba == at && s == 0 })
+			h.wantPrefix(h.reopen(), lsnRange(1, 1365))
+		})
+	}
 }
