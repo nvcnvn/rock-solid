@@ -133,6 +133,17 @@ case "\$*" in *"; kb="*) echo 0; exit 0 ;; *lap.example*"res run --now"*) echo "
 EOF
 rc=0; BOXRUN_RUNNER="lap box" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "a run whose ssh never connected goes on" "$rc $(grep -c 'lap could not be reached; the run never started there' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 1 box	pass"
+# A runner that did not answer is tried again: lap drops the first connection, the box never has room.
+cat >"$T/bin/ssh" <<EOF
+#!/bin/bash
+log=/dev/null a=("\$@"); for ((i = 0; i < \$#; i++)); do [ "\${a[i]}" != -E ] || log=\${a[i + 1]}; done
+case "\$*" in *"; kb="*) echo 0; exit 0 ;; *"res run --now"*) ;; *) exit 0 ;; esac
+case "\$*" in *lap.example*) ;; *) exit 75 ;; esac
+echo >>"$T/laps"; [ \$(wc -l <"$T/laps") -ge 2 ] || { echo "Connection timed out during banner exchange" >>"\$log"; exit 255; }
+EOF
+printf '#!/bin/bash\necho >>"%s"; [ $(grep -c "" "%s") -lt 5 ] || kill -TERM $PPID\n' "$T/naps" "$T/naps" >"$T/bin/sleep"; chmod +x "$T/bin/sleep"
+rc=0; BOXRUN_RETRY=0 BOXRUN_RUNNER="lap box" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+check "a runner that did not answer is tried again" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 lap	pass"
 # Interrupted while its hosted run is held, boxrun cancels the run and lifts the hold, so preempt.py does not rerun it.
 touch "$T/H/inprog"; rm -f "$held" "$T/H/rerun-done" "$T/H/runs/gh-runs.json"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0; exit 0 ;; esac\nexit 75\n' >"$T/bin/ssh"

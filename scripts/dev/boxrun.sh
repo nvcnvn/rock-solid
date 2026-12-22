@@ -401,6 +401,8 @@ for r in $(runners); do
 	case $r in box | lap) [ -n "$(host "$r")" ] || { echo "boxrun: not trying $r: no '$r' line in $dev_hosts (scripts/dev/README.md)" >&2; down="$down$r "; } ;; esac
 done
 
+down0=$down
+
 if [ -n "${BOXRUN_DRY:-}" ]; then
 	pidf="\$HOME/runs/boxrun-$tag-dry.pid"
 	for r in $(runners); do
@@ -418,11 +420,12 @@ fi
 ready=" "
 said='' vmup='' spill='' why='' preempted=''
 echo "boxrun: $args" >&2
-hosted_at=$((start + 30)) why_at=$start
+hosted_at=$((start + 30)) why_at=$start BOXRUN_RETRY=${BOXRUN_RETRY:-300}
 while :; do
-	# A refusal says why on the first pass and every 5 minutes after.
+	# A refusal says why on the first pass and every 5 minutes after, when a runner that did not answer is tried again:
+	# a pregate's 20 pieces started at once crowd out each other's connections, and a VM can come up later.
 	why=
-	(($(date +%s) < why_at)) || { why=1; why_at=$(($(date +%s) + 300)); }
+	(($(date +%s) < why_at)) || { why=1 down=$down0; why_at=$(($(date +%s) + BOXRUN_RETRY)); }
 	for r in $(runners); do
 		[ "$r" != hosted ] || continue
 		[ "$r" != local ] || [ -n "$spill" ] || continue
