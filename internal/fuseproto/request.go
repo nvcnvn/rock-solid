@@ -72,10 +72,12 @@ const (
 	LockUnlock uint32 = 2
 )
 
-// FALLOCATE's modes (OpFlags), fallocate(2)'s FALLOC_FL_KEEP_SIZE and FALLOC_FL_PUNCH_HOLE.
+// FALLOCATE's modes (OpFlags), fallocate(2)'s FALLOC_FL_KEEP_SIZE, FALLOC_FL_PUNCH_HOLE and
+// FALLOC_FL_ZERO_RANGE.
 const (
 	FallocKeepSize  = 1
 	FallocPunchHole = 2
+	FallocZeroRange = 16
 )
 
 // LSEEK's whences (OpFlags), lseek(2)'s SEEK_DATA and SEEK_HOLE; the kernel answers the others.

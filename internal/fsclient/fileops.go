@@ -16,16 +16,20 @@ const (
 // that the volume's size has room for it. A punch flushes the node's buffered writes to the file,
 // zeroes the range below the size and alloc_end, its ends outside the hole, as fresh attributes
 // give them, through the chunks' punches, then sets the mtime as a SETATTR does, so another node's next open drops its
-// cache of the file. Its range may pass the largest file.
+// cache of the file. Its range may pass the largest file. A zero range is a punch, as neither
+// reserves space, which without KEEP_SIZE then raises the size to its end, once the volume's size is
+// known to have room for it.
 func (m *Machine) fallocate(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
 	off, end := o.req.Offset, o.req.Offset+o.req.Length
-	punch := o.req.OpFlags == fuseproto.FallocPunchHole|fuseproto.FallocKeepSize
+	grows := o.req.OpFlags&fuseproto.FallocKeepSize == 0
+	zero := o.req.OpFlags&^fuseproto.FallocKeepSize == fuseproto.FallocZeroRange
+	punch := zero || o.req.OpFlags == fuseproto.FallocPunchHole|fuseproto.FallocKeepSize
 	switch {
 	case o.req.Setattr.Valid != 0:
 		m.setattr(o, out)
-	case end < off || end > core.ChunkSize<<32 && !punch:
+	case end < off || end > core.ChunkSize<<32 && (grows || !punch):
 		m.fail(o, EFBIG, out)
 	case o.req.OpFlags == fuseproto.FallocKeepSize:
 		grow := end - min(end, shown(n).Size)
@@ -40,9 +44,12 @@ func (m *Machine) fallocate(o *op, out *Output) {
 	case o.step == fallocPunched:
 		o.step = 0
 		o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrMtimeNow}
+		if grows && end > shown(n).Size {
+			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: end}
+		}
 		m.setattr(o, out)
-	case o.step == 0:
-		if m.lock(o, n) && m.flush(o, n, out) {
+	case o.step == 0 || o.step == writeQuota:
+		if (!zero || !grows || m.fits(o, n, end, nil, out)) && m.lock(o, n) && m.flush(o, n, out) {
 			m.fetch(o, ino, false, out)
 			o.step = fallocFetched
 		}
@@ -70,7 +77,7 @@ func (m *Machine) fallocate(o *op, out *Output) {
 			}
 		}
 		switch {
-		case !punch && end > a.Size:
+		case grows && end > a.Size && (!punch || off >= stop):
 			o.step = 0
 			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: end}
 			m.setattr(o, out)
