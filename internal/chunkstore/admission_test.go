@@ -292,7 +292,7 @@ func TestAHeldWriteWaitsOnlyWhileTheCleanerCanFree(t *testing.T) {
 		t.Fatal("the write was not held")
 	}
 	for _, j := range h.held {
-		h.s.freePieces(&h.ctx, j)
+		freePieces(&h.ctx, j.pieces)
 	}
 	h.held = nil
 	h.s.resetCleaner(&h.ctx)

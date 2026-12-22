@@ -28,21 +28,7 @@ func (c *rcluster) unserved(planted bool, tend func()) error {
 		return nil
 	}
 	c.traced = len(c.s.Trace())
-	if err := c.serves(tend, nil); c.found != nil || !c.poolHeld() {
-		return err
-	}
-	return nil
-}
-
-// poolHeld reports a store whose log waits for room with its node's buffers used up, which hangs it: its cleaner gets
-// none to read a victim with. Off until #352: such a run's closing check is excused.
-func (c *rcluster) poolHeld() bool {
-	for n, r := range c.reps {
-		if r != nil && r.st.log != nil && r.st.log.Stalled() && len(r.st.cl.passes) > 0 && c.s.Node(uint32(n)).Pool().Available() < core.BlockSize {
-			return true
-		}
-	}
-	return false
+	return c.serves(tend, nil)
 }
 
 func (c *rcluster) servesCalls(calls *sim.Calls, tend func(), edit func(*Update)) error {

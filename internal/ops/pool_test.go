@@ -62,7 +62,7 @@ func TestAPoolNamesItsRecoveryReserve(t *testing.T) {
 	c.node(1).Loops = []Loop{{Loop: 1, PoolBytes: 88 << 20, Used: 62 << 20, Live: 30, LargestFree: 8 << 20, Refused: 5, ReserveBytes: 24 << 20, ReserveUsed: 2 << 20, RefusedReserve: true}}
 	st := c.status()
 	const want = "loop 1 on node-1: buffer pool 60.0 of 64.0 MiB used in 30 buffers, largest free run 8192 KiB, 5 allocations refused since it started, " +
-		"the last a recovery's, which may take the reserve; recovery reserve 2.0 of 24.0 MiB used"
+		"the last a recovery's, which may take the reserve; reserves 2.0 of 24.0 MiB used"
 	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "buffer_pool_full" })
 	if i < 0 || st.Now[i].Text != want {
 		t.Fatalf("items %+v", st.Now)

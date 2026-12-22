@@ -15,7 +15,17 @@ const (
 	DefaultCleanFree = 16
 	cleanIOBit       = 1 << 62
 	cleanReadDepth   = 16
+	// cleanBatch is the live blocks past which a pass copies what it has read of its victim before it
+	// reads more: a victim of a large disk holds nearly as many as its loop's whole pool.
+	cleanBatch = 2 * core.BlocksPerChunk
 )
+
+// CleaningReserve is the pool blocks, in bytes, a store with settings cfg keeps for the work that
+// frees log space (core.BufPool.AllocCleaning). Two checkpoint pieces, one of this loop's trees and one of a shard on
+// the round driver, may lie in it anywhere, and leave a run for the oldest cleaner pass's next read, of a record at most.
+func CleaningReserve(cfg Config) int {
+	return 5 * int(min(cfg.Log.MaxRecordBytes, disklog.MaxSegmentBytes)) &^ (core.BlockSize - 1)
+}
 
 // cleanPiece is a run of live blocks of one chunk version that the cleaner copies: from block
 // first, read from src on, their checksums at crc in the job's list.
@@ -30,8 +40,8 @@ type cleanPiece struct {
 	buf     core.IOBuf
 }
 
-// CleanJob is the checksum work of copying one victim: the runs of live blocks the owner listed
-// and read, each in a pool buffer of its own, and the checksums their record headers hold.
+// CleanJob is the checksum work of copying one batch of a victim: the runs of live blocks the owner
+// listed and read, each in a pool buffer of its own, and the checksums their record headers hold.
 // CleanDue hands it out once its reads complete and InstallClean takes it back; in between the
 // store touches none of it, so its Run may go to a worker goroutine off the loop. The daemon runs
 // that goroutine; this package starts none.
@@ -41,7 +51,8 @@ type CleanJob struct {
 	bad    bool
 }
 
-// cleanJob is the owner's side of copying one victim, around the job it hands out.
+// cleanJob is the owner's side of copying one victim, around the job it hands out for each batch of
+// the victim's pieces: listed from copied to issued, batched blocks of them, those before copied done.
 type cleanJob struct {
 	CleanJob
 	segment uint32
@@ -49,7 +60,10 @@ type cleanJob struct {
 	records []RecordLive
 	next    int
 	reads   int
+	listed  []cleanPiece
+	copied  int
 	issued  int
+	batched int
 	failed  bool
 	copies  int
 	phase   jobPhase
@@ -58,8 +72,8 @@ type cleanJob struct {
 type jobPhase uint8
 
 // A job reads its victim's segment header, then the headers of its live records, listing their
-// live pieces, then the pieces' data; it is then due, until CleanDue hands it out, and running
-// until InstallClean takes it back, and the copies go out.
+// live pieces, then a batch of the pieces' data; it is then due, until CleanDue hands it out, and
+// running until InstallClean takes it back, and the copies go out, before the next batch is read.
 const (
 	jobHeader jobPhase = iota
 	jobRecords
@@ -377,7 +391,7 @@ func (s *Store) judge(seg uint32, room uint64) (why string, cost uint64, score f
 			steps = 0
 		}
 		cost = s.log.RewriteCost(s.cl.pieces, steps, extra)
-	} else if cost = s.log.CopyCost(uint64(u.Live)); cost > room {
+	} else if cost = s.copyCost(uint64(u.Live)); cost > room {
 		return whyRoom, cost, 0
 	} else if s.ix.SlotHeld(seg) > 0 {
 		return whySlot, cost, 0
@@ -389,6 +403,12 @@ func (s *Store) judge(seg uint32, room uint64) (why string, cost uint64, score f
 	}
 	share := min(float64(u.Live)/float64(geo.SegmentBlocks-1), 1)
 	return whyCandidate, cost, costBenefit(share, s.log.Age(seg))
+}
+
+// copyCost is what the cleaner's copies of live blocks cost the log at most: each batch past the
+// first may end a record early.
+func (s *Store) copyCost(live uint64) uint64 {
+	return s.log.CopyCost(live) + (max(live, 1)-1)/cleanBatch*s.log.CopyCost(1)
 }
 
 // movedEntryBytes estimates what a moved block costs the index: its extent's key and value with
@@ -439,7 +459,7 @@ func (s *Store) startVictim(ctx *core.Context, p *cleanPass) bool {
 		p.cur++
 		return false
 	}
-	p.job = cleanJob{CleanJob: CleanJob{pieces: p.job.pieces[:0], crcs: p.job.crcs[:0]}, segment: seg, records: p.job.records[:0]}
+	p.job = cleanJob{CleanJob: CleanJob{crcs: p.job.crcs[:0]}, segment: seg, records: p.job.records[:0], listed: p.job.listed[:0]}
 	if s.plant.freeLive && u.Live > 0 {
 		_ = s.log.AddLive(seg, -int(u.Live))
 		u.Live = 0
@@ -480,15 +500,20 @@ func (s *Store) advancePass(ctx *core.Context, p *cleanPass) {
 			}
 			j.phase = jobData
 		case jobData:
-			for j.issued < len(j.pieces) && j.reads < cleanReadDepth && !j.failed && !j.bad {
-				if !s.cleanRead(ctx, p, -1, j.issued, j.pieces[j.issued].src, uint32(j.pieces[j.issued].count)) {
-					return
+			short := false
+			for j.issued < len(j.listed) && j.reads < cleanReadDepth && j.batched < cleanBatch && !j.failed && !j.bad {
+				pc := &j.listed[j.issued]
+				if short = !s.cleanRead(ctx, p, -1, j.issued, pc.src, uint32(pc.count)); short {
+					break
 				}
+				j.batched += int(pc.count)
 				j.issued++
 			}
-			if j.reads > 0 || j.issued < len(j.pieces) && !j.failed && !j.bad {
+			// Short of a buffer, the pass copies what it read, which frees its buffers: another pass may wait for them.
+			if j.reads > 0 || short && j.issued == j.copied {
 				return
 			}
+			j.pieces = j.listed[j.copied:j.issued]
 			if !j.failed && !j.bad {
 				j.phase = jobDue
 				return
@@ -497,7 +522,14 @@ func (s *Store) advancePass(ctx *core.Context, p *cleanPass) {
 		case jobDue, jobRunning:
 			return
 		case jobCopies:
-			if j.copies > 0 || s.readsFrom(j.segment) {
+			if j.copies > 0 {
+				return
+			}
+			if !j.failed && !j.bad && j.issued < len(j.listed) {
+				j.copied, j.batched, j.phase = j.issued, 0, jobData
+				continue
+			}
+			if s.readsFrom(j.segment) {
 				return
 			}
 			s.finishVictim(ctx, p)
@@ -543,15 +575,15 @@ func (s *Store) InstallClean(ctx *core.Context, j *CleanJob, out *Output) {
 		}
 	}
 	if p == nil {
-		s.freePieces(ctx, j)
+		freePieces(ctx, j.pieces)
 		return
 	}
 	s.endJob(ctx, p)
 	s.pump(ctx, out)
 }
 
-// endJob ends the current victim's reading and checking: a bad victim is quarantined, and a sound
-// one's copies go to the log.
+// endJob ends the reading and checking of a batch of the current victim: a bad victim is quarantined,
+// and a sound batch's copies go to the log.
 func (s *Store) endJob(ctx *core.Context, p *cleanPass) {
 	j := &p.job
 	if u, _ := s.log.Usage(j.segment); j.bad && u.State != disklog.SegmentQuarantined {
@@ -568,18 +600,22 @@ func (s *Store) endJob(ctx *core.Context, p *cleanPass) {
 
 // cleanRead issues a read of blocks blocks at lba, for record r's header or piece pc's data, or
 // the victim's segment header with neither; it reports false when the pool has no buffer for it
-// yet, and the pass tries again on a later call.
+// yet, and the pass tries again on a later call. The oldest pass may take the cleaning reserve.
 func (s *Store) cleanRead(ctx *core.Context, p *cleanPass, r, pc int, lba core.LBA, blocks uint32) bool {
 	var buf core.IOBuf
-	if pc >= 0 && p.job.pieces[pc].buf != core.NoBuf {
-		buf = p.job.pieces[pc].buf
+	if pc >= 0 && p.job.listed[pc].buf != core.NoBuf {
+		buf = p.job.listed[pc].buf
 	} else {
+		alloc := ctx.Pool.Alloc
+		if len(s.cl.passes) > 0 && p == s.cl.passes[0] {
+			alloc = ctx.Pool.AllocCleaning
+		}
 		var err error
-		if buf, err = ctx.Pool.Alloc(int(blocks) * core.BlockSize); err != nil {
+		if buf, err = alloc(int(blocks) * core.BlockSize); err != nil {
 			return false
 		}
 		if pc >= 0 {
-			p.job.pieces[pc].buf = buf
+			p.job.listed[pc].buf = buf
 		}
 	}
 	var i int
@@ -672,7 +708,7 @@ func (s *Store) listPieces(j *cleanJob, header core.LBA, h *disklog.RecordHeader
 			for b+n < int(e.Count) && n < int(maxCopy) && live[(b+n)/64]&(1<<((b+n)%64)) != 0 {
 				n++
 			}
-			j.pieces = append(j.pieces, cleanPiece{pool: e.Pool, chunk: e.Chunk, version: e.Version, first: e.First + uint16(b), count: uint16(n), src: lba + core.LBA(b), crc: len(j.crcs)})
+			j.listed = append(j.listed, cleanPiece{pool: e.Pool, chunk: e.Chunk, version: e.Version, first: e.First + uint16(b), count: uint16(n), src: lba + core.LBA(b), crc: len(j.crcs)})
 			for k := range n {
 				j.crcs = append(j.crcs, h.DataCRC(int(off)+b+k))
 			}
@@ -681,16 +717,16 @@ func (s *Store) listPieces(j *cleanJob, header core.LBA, h *disklog.RecordHeader
 	}
 }
 
-func (s *Store) freePieces(ctx *core.Context, j *CleanJob) {
-	for k := range j.pieces {
-		if j.pieces[k].buf != core.NoBuf {
-			ctx.Pool.Free(j.pieces[k].buf)
-			j.pieces[k].buf = core.NoBuf
+func freePieces(ctx *core.Context, pieces []cleanPiece) {
+	for k := range pieces {
+		if pieces[k].buf != core.NoBuf {
+			ctx.Pool.Free(pieces[k].buf)
+			pieces[k].buf = core.NoBuf
 		}
 	}
 }
 
-// sendCopies hands the log the job's pieces, in key order, as copy items of the cleaner's lane.
+// sendCopies hands the log the batch's pieces, in key order, as copy items of the cleaner's lane.
 func (s *Store) sendCopies(ctx *core.Context, p *cleanPass) {
 	j := &p.job
 	s.cl.items = s.cl.items[:0]
@@ -708,7 +744,7 @@ func (s *Store) sendCopies(ctx *core.Context, p *cleanPass) {
 	}
 	if err != nil {
 		j.failed = true
-		s.freePieces(ctx, &j.CleanJob)
+		freePieces(ctx, j.pieces)
 	}
 }
 
@@ -756,7 +792,7 @@ func (s *Store) copyResolved(t disklog.Ticket, ev *disklog.Event, i int) bool {
 // and moves the pass on; a victim it cannot free yet stays used and may be chosen again.
 func (s *Store) finishVictim(ctx *core.Context, p *cleanPass) {
 	j := &p.job
-	s.freePieces(ctx, &j.CleanJob)
+	freePieces(ctx, j.listed)
 	s.cl.retry = slices.DeleteFunc(s.cl.retry, func(seg uint32) bool { return seg == j.segment })
 	if !j.failed && !j.bad && s.free(ctx, j.segment) == nil {
 		s.cl.stats.Freed++
@@ -771,7 +807,7 @@ func (s *Store) finishVictim(ctx *core.Context, p *cleanPass) {
 func (s *Store) resetCleaner(ctx *core.Context) {
 	for _, p := range s.cl.passes {
 		if p.job.phase != jobRunning {
-			s.freePieces(ctx, &p.job.CleanJob)
+			freePieces(ctx, p.job.listed)
 		}
 	}
 	s.cl.passes, s.cl.sent, s.cl.sentHead, s.cl.tried = nil, s.cl.sent[:0], 0, false

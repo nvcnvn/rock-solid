@@ -53,6 +53,9 @@ type BufPool interface {
 	// every other holder waits on: a chunk's recovery image, and every copy of it on its way, as a
 	// frame sent or received or a log write.
 	AllocReserved(n int) (IOBuf, error)
+	// AllocCleaning is Alloc that falls back on blocks kept for the work that frees log space, which
+	// writes waiting for that space must never hold.
+	AllocCleaning(n int) (IOBuf, error)
 	// Bytes gives access to a buffer's memory; a freed or stale handle is a fatal error. It may be
 	// called off the loop, as a worker running a job does, for a buffer the loop hands over and
 	// neither frees nor touches until the job comes back, while the loop allocates and frees others.

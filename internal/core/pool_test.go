@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -9,7 +10,7 @@ import (
 
 // TestPoolIsFirstFit checks the pool's slots against a plain first-fit scan over the same
 // allocations, shrinks and frees, with buffers that never cross a region, only AllocReserved's
-// reaching the reserve, which it tries first, and none crossing the reserve's edge, and quarantined buffers whose blocks stay taken, a shrink leaving them
+// reaching the recovery reserve, which it tries first, only AllocCleaning's the cleaning reserve past it, which it tries last, and none crossing either's edge, and quarantined buffers whose blocks stay taken, a shrink leaving them
 // whole; and its use, inside the reserve and out, as facts report it and as Alloc can reach it.
 func TestPoolIsFirstFit(t *testing.T) {
 	seeds.Run(t, 1, 50, func(seed uint64) {
@@ -21,8 +22,8 @@ func TestPoolIsFirstFit(t *testing.T) {
 		}
 		mem[regions-1] = mem[regions-1][:5*BlockSize]
 		p := NewPool(mem, 0)
-		const reserved = 3
-		p.Reserve(reserved*BlockSize - 1)
+		const reserved, cleaning = 4, 2
+		p.ReserveCleaning((reserved-cleaning)*BlockSize-1, cleaning*BlockSize-1)
 		taken := make([]bool, len(p.blocks))
 		var live []IOBuf
 		held := map[IOBuf]bool{}
@@ -96,17 +97,35 @@ func TestPoolIsFirstFit(t *testing.T) {
 				}
 				return -1
 			}
-			alloc, reserve, expect := p.Alloc, false, -1
+			alloc, reserve, expect, kept := p.Alloc, false, -1, len(taken)-cleaning
 			if r.Chance(1, 4) {
-				alloc, reserve, expect = p.AllocReserved, true, firstFit(edge, len(taken))
+				alloc, reserve, expect = p.AllocReserved, true, firstFit(edge, kept)
 			}
 			if expect < 0 {
 				expect = firstFit(0, edge)
+			}
+			if !reserve && r.Chance(1, 4) {
+				if alloc = p.AllocCleaning; expect < 0 {
+					expect = firstFit(kept, len(taken))
+				}
 			}
 			b, err := alloc(want * BlockSize)
 			if expect < 0 {
 				if err == nil {
 					t.Fatalf("step %d: allocated slot %d where first fit finds no run of %d", step, b.Slot, want)
+				}
+				free := len(taken) - reserved - outside
+				if reserve {
+					free = 0
+					for _, x := range taken[:kept] {
+						if !x {
+							free++
+						}
+					}
+				}
+				var full *PoolExhaustedError
+				if !errors.As(err, &full) || full.Available != free*BlockSize {
+					t.Fatalf("step %d: %v, with %d blocks free to it", step, err, free)
 				}
 				refused, refusedReserved = refused+1, reserve
 				continue

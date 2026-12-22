@@ -17,9 +17,10 @@ type Pool struct {
 	live      int
 	refused   int
 	held      []IOBuf
-	// reserved is the blocks at the pool's end that only AllocReserved hands out, and reserveUsed
-	// the bytes of them handed out.
-	reserved, reserveUsed int
+	// reserved is the blocks at the pool's end that Alloc never hands out, reserveUsed the bytes of
+	// them handed out, and cleaning the last of them, which only AllocCleaning hands out, with
+	// cleaningUsed the bytes of those.
+	reserved, reserveUsed, cleaning, cleaningUsed int
 	// refusedReserved is set when the last allocation refused was AllocReserved's.
 	refusedReserved bool
 }
@@ -58,11 +59,15 @@ func NewPool(regions [][]byte, maxLive int) *Pool {
 
 // Alloc hands out n bytes rounded up to whole blocks, with whatever they last held, outside the
 // reserve.
-func (p *Pool) Alloc(n int) (IOBuf, error) { return p.alloc(n, false) }
+func (p *Pool) Alloc(n int) (IOBuf, error) { return p.alloc(n, false, false) }
 
 // AllocReserved is Alloc that takes the reserve first, so a buffer lies wholly in the reserve or
 // wholly outside it.
-func (p *Pool) AllocReserved(n int) (IOBuf, error) { return p.alloc(n, true) }
+func (p *Pool) AllocReserved(n int) (IOBuf, error) { return p.alloc(n, true, false) }
+
+// AllocCleaning is Alloc that takes the blocks ReserveCleaning kept once nothing outside the
+// reserve holds n bytes.
+func (p *Pool) AllocCleaning(n int) (IOBuf, error) { return p.alloc(n, false, true) }
 
 // Reserved reports whether b lies in the reserve.
 func (p *Pool) Reserved(b IOBuf) bool {
@@ -72,18 +77,23 @@ func (p *Pool) Reserved(b IOBuf) bool {
 
 // Reserve keeps the last bytes of the pool, rounded up to whole blocks and at most its last region,
 // for AllocReserved; it is set before the first allocation.
-func (p *Pool) Reserve(bytes int) {
+func (p *Pool) Reserve(bytes int) { p.ReserveCleaning(bytes, 0) }
+
+// ReserveCleaning is Reserve that keeps cleaning bytes more, past those bytes, for AllocCleaning.
+func (p *Pool) ReserveCleaning(bytes, cleaning int) {
 	if p.used != 0 {
 		panic("pool: reserving in a pool already in use")
 	}
-	p.reserved = min((bytes+BlockSize-1)/BlockSize, len(p.blocks)-(len(p.blocks)-1)/p.perRegion*p.perRegion)
+	last := len(p.blocks) - (len(p.blocks)-1)/p.perRegion*p.perRegion
+	p.cleaning = min((cleaning+BlockSize-1)/BlockSize, last)
+	p.reserved = min((bytes+BlockSize-1)/BlockSize+p.cleaning, last)
 }
 
-func (p *Pool) alloc(n int, reserve bool) (IOBuf, error) {
+func (p *Pool) alloc(n int, reserve, cleaning bool) (IOBuf, error) {
 	if n <= 0 {
 		panic(fmt.Sprintf("pool: allocating %d bytes", n))
 	}
-	reserve = reserve && p.reserved > 0
+	reserve = reserve && p.reserved > p.cleaning
 	if p.maxLive > 0 && p.live >= p.maxLive {
 		p.refused, p.refusedReserved = p.refused+1, reserve
 		return NoBuf, &PoolExhaustedError{Requested: n, Reserve: reserve}
@@ -92,26 +102,33 @@ func (p *Pool) alloc(n int, reserve bool) (IOBuf, error) {
 	edge := len(p.blocks) - p.reserved
 	start, ok := 0, false
 	if reserve {
-		start, ok = p.findRun(want, max(edge, p.low), len(p.blocks))
+		start, ok = p.findRun(want, max(edge, p.low), len(p.blocks)-p.cleaning)
 	}
 	if !ok {
 		start, ok = p.findRun(want, p.low, edge)
 	}
+	if !ok && cleaning {
+		start, ok = p.findRun(want, max(len(p.blocks)-p.cleaning, p.low), len(p.blocks))
+	}
 	if !ok {
 		free := p.Available()
 		if reserve {
-			free = len(p.blocks)*BlockSize - p.used
+			free = (len(p.blocks)-p.cleaning)*BlockSize - p.used + p.cleaningUsed
 		}
 		p.refused, p.refusedReserved = p.refused+1, reserve
 		return NoBuf, &PoolExhaustedError{Requested: n, Available: free, Reserve: reserve}
 	}
+	return p.take(start, want), nil
+}
+
+// take hands out the free run of want blocks at start.
+func (p *Pool) take(start, want int) IOBuf {
 	s := &p.blocks[start]
 	s.gen++
 	s.run = uint32(want)
-	p.used += want * BlockSize
-	p.reserveUsed += p.inReserve(start, want)
+	p.account(start, want, BlockSize)
 	p.live++
-	return IOBuf{Slot: uint32(start), Gen: s.gen}, nil
+	return IOBuf{Slot: uint32(start), Gen: s.gen}
 }
 
 // AllocZeroed hands out n bytes rounded up to whole blocks, zeroed.
@@ -192,8 +209,7 @@ func (p *Pool) Shrink(b IOBuf, n int) {
 	case want == int(s.run) || slices.Contains(p.held, b):
 		return
 	}
-	p.used -= (int(s.run) - want) * BlockSize
-	p.reserveUsed -= p.inReserve(int(b.Slot)+want, int(s.run)-want)
+	p.account(int(b.Slot)+want, int(s.run)-want, -BlockSize)
 	s.run = uint32(want)
 	p.low = min(p.low, int(b.Slot)+want)
 }
@@ -224,13 +240,19 @@ func (p *Pool) free(b IOBuf, s *poolBlock) {
 	run := int(s.run)
 	s.run = 0
 	p.low = min(p.low, int(b.Slot))
-	p.used -= run * BlockSize
-	p.reserveUsed -= p.inReserve(int(b.Slot), run)
+	p.account(int(b.Slot), run, -BlockSize)
 }
 
-// inReserve is the bytes of the run of blocks from start that lie in the reserve.
-func (p *Pool) inReserve(start, run int) int {
-	return max(0, start+run-max(start, len(p.blocks)-p.reserved)) * BlockSize
+// account counts the run of blocks from start, which lies in one part of the pool, as handed out,
+// each bytes more, or as given back, each bytes negative.
+func (p *Pool) account(start, run, bytes int) {
+	p.used += run * bytes
+	if start >= len(p.blocks)-p.reserved {
+		p.reserveUsed += run * bytes
+	}
+	if start >= len(p.blocks)-p.cleaning {
+		p.cleaningUsed += run * bytes
+	}
 }
 
 // Quarantine keeps b's blocks, still counted as used, from being handed out again once b is freed.

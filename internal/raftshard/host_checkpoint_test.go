@@ -6,6 +6,7 @@ import (
 
 	"go.etcd.io/raft/v3/raftpb"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
@@ -748,6 +749,59 @@ func (r *rig) remoteFlush(owner uint32, carried []disklog.BlobRef, root, cut, re
 	r.run()
 	r.host.Checkpointed(durable)
 	r.host.Mail(nil)
+}
+
+// The pieces of shards on the round driver go out, and their checkpoint ends, with every ordinary
+// buffer held, as by writes that wait for that very checkpoint, and one at a time, so that they
+// leave the cleaner its share of the reserve; a piece whose checkpoint failed holds back none.
+func TestRemoteShardsPiecesGoOutWithTheOrdinaryPoolHeld(t *testing.T) {
+	r := newRig(t)
+	owners := []uint32{5, 6, 7}
+	for _, o := range owners {
+		r.host.AddRemote(o, 1, uint32(o), disklog.Replica{Group: 3, ID: uint64(o)})
+	}
+	pool := r.ctx.Pool.(*sim.Pool)
+	if _, err := pool.Alloc(pool.LargestFree()); err != nil {
+		t.Fatal(err)
+	}
+	for _, err := pool.Alloc(core.BlockSize); err == nil; _, err = pool.Alloc(core.BlockSize) {
+	}
+	r.host.pieces = []remotePiece{{ticket: 1 << 40, owner: 5}}
+	r.host.FlushFailed(nil)
+	durable, kept := r.host.Log.DurableLSN(), pool.Use().ReserveUsed
+	if err := r.host.Log.BeginCheckpoint(r.host.RemoteIndexes(nil, durable)); err != nil {
+		t.Fatal(err)
+	}
+	r.host.BeginFlush(durable)
+	for _, o := range owners {
+		r.host.RemoteRuns(o, durable, nil, nil)
+		r.host.RemotePiece(o, durable, []byte("piece"), true)
+	}
+	for n := len(r.written); len(r.written) < n+len(owners); {
+		at := len(r.written)
+		if err := r.host.WritePieces(&r.ctx, &r.out); err != nil {
+			t.Fatal(err)
+		}
+		if used := pool.Use().ReserveUsed - kept; used > core.BlockSize {
+			t.Fatalf("%d bytes of the reserve taken at once", used)
+		}
+		r.absorb()
+		r.run()
+		if len(r.written) == at {
+			t.Fatalf("%d of %d pieces went out", at-n, len(owners))
+		}
+	}
+	for _, o := range owners {
+		r.host.RemotePiece(o, durable, nil, false)
+	}
+	if err := r.host.Log.EndCheckpoint(&r.ctx, &r.out); err != nil {
+		t.Fatal(err)
+	}
+	r.absorb()
+	r.run()
+	if r.checkpoints != 1 {
+		t.Fatalf("%d checkpoints ended, want 1", r.checkpoints)
+	}
 }
 
 // A shard whose flush is cut, taken off the round driver or answered cut by its loop or by
