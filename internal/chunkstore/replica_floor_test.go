@@ -160,14 +160,24 @@ func TestAReadAboveTheStoresSessionTableIsNeverServedBelowItsFloor(t *testing.T)
 	}
 }
 
+// heldWrites is where a fenced holder's write waits while the next holder reads around it: at its
+// members, which stored it before the fence and whose answers are held, or on its way to them, held
+// before they stored it and before they take the fence themselves, as in a rack whose disks were
+// marked down, which acknowledges the fence for them, and whose primary alone fetched it.
+var heldWrites = map[string]bool{"answers held": false, "sends held": true}
+
 // A read at its floor, through a primary that holds the fence, never misses a write of the fenced
-// holder that is then acknowledged: here every member stored the write before the fence, their
-// answers reach the primary only after it served the next holder's read, and the read returned
-// the version before it (review readfloor, blocker B1; the sessions model's LockRead).
+// holder that is then acknowledged: the write was ordered before the fence and commits only after
+// the primary took the next holder's read, wherever it waits meanwhile (the sessions model's
+// LockRead).
 func TestNoFencedHoldersWriteCommitsAfterAReadAtItsFloorMissedIt(t *testing.T) {
 	t.Parallel()
-	if err := readAroundAHeldWrite(t, false); err != nil {
-		t.Fatal(err)
+	for name, sends := range heldWrites {
+		t.Run(name, func(t *testing.T) {
+			if err := readAroundAHeldWrite(t, sends, false); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -176,8 +186,10 @@ func TestNoFencedHoldersWriteCommitsAfterAReadAtItsFloorMissedIt(t *testing.T) {
 // fenced holder's write that is then acknowledged, here and in the old-table client run at seed 18.
 func TestPlantedReadUnsettledBreaksTheLockRead(t *testing.T) {
 	t.Parallel()
-	if err := readAroundAHeldWrite(t, true); err == nil {
-		t.Fatal("the planted primary served the read at the floor while a write ordered below it waited")
+	for name, sends := range heldWrites {
+		if err := readAroundAHeldWrite(t, sends, true); err == nil {
+			t.Fatalf("%s: the planted primary served the read at the floor while a write ordered below it waited", name)
+		}
 	}
 	breaksTheOldTableRun(t, 18, seeds.For(4, 200), func(r *readRun) { r.d.replicaPlants.readUnsettled = true })
 }
@@ -193,38 +205,46 @@ func breaksTheOldTableRun(t *testing.T, first uint64, n int, plant func(*readRun
 	}
 }
 
-func readAroundAHeldWrite(t *testing.T, readUnsettled bool) error {
+func readAroundAHeldWrite(t *testing.T, sends, readUnsettled bool) error {
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.until(c.write(pg0, ch, 0, []byte{1}))
 	c.settle()
 	p := c.primary(pg0)
 	c.reps[p].plant.readUnsettled = readUnsettled
-	for m := range c.reps {
-		if m != p {
-			c.s.Queue(uint32(m), uint32(p), 2_000_000)
+	hold := func(d core.Tick) {
+		for m := range c.reps {
+			switch {
+			case m != p && sends:
+				c.s.Queue(uint32(p), uint32(m), d)
+			case m != p:
+				c.s.Queue(uint32(m), uint32(p), d)
+			}
 		}
 	}
+	hold(2_000_000)
 	w := c.write(pg0, ch, 0, []byte{2})
 	c.runFor(100_000)
 	if _, ok := c.cl.replies[w]; ok {
-		t.Fatal("the write was answered while its members' answers are held")
+		t.Fatal("the write was answered while it is held")
 	}
 	for m := range c.reps {
-		if c.newest(m, ch) != c.newest(p, ch) {
+		if stored := c.newest(m, ch) == c.newest(p, ch); m != p && stored == sends {
 			t.Fatalf("disk %d holds %#x of the write ordered as %#x", m+1, c.newest(m, ch), c.newest(p, ch))
 		}
 	}
-	c.setSessions(SessionTable{Version: 9, Acked: 9, Next: 3, Live: []uint64{2}}, 0, 1, 2)
+	fenced := []int{0, 1, 2}
+	if sends {
+		fenced = []int{p}
+	}
+	c.setSessions(SessionTable{Version: 9, Acked: 9, Next: 3, Live: []uint64{2}}, fenced...)
 	read, b := c.floorRead(ch, 9, p)
 	if read.Status != StatusOK {
 		t.Fatalf("the next holder's read at floor 9, its primary holding version 9: %+v", read)
 	}
-	for m := range c.reps {
-		c.s.Queue(uint32(m), uint32(p), 0)
-	}
+	hold(0)
 	c.settle()
-	if rp, ok := c.cl.replies[w]; ok && rp.Status == StatusOK && rp.Version > read.Version {
+	if rp := c.reply(w); rp.Status == StatusOK && rp.Version > read.Version {
 		return fmt.Errorf("the fenced holder's write was acknowledged as %#x after the next holder's read at its floor returned %#x, byte %d", rp.Version, read.Version, b)
 	}
 	return nil
