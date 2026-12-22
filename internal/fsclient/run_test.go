@@ -476,7 +476,8 @@ func (r *fsRun) run() (err error) {
 
 // live checks, at the end of the quiet time, that every running daemon's mount is ready, for its
 // processes make no call until it is, and that no process's system call and no request in the
-// daemons' machines has waited longer than liveWait.
+// daemons' machines has waited longer than liveWait. One for a lock counts from LockPollMax past the file's
+// last let-go, as a SETLKW another session held out may sleep that long before it reads the keys again.
 func (r *fsRun) live() error {
 	if !r.ended {
 		return nil
@@ -505,7 +506,7 @@ func (r *fsRun) live() error {
 			k := op.Input[0] & 0xff
 			from, ok := r.waitFrom(op.Input[0]>>8, k == sim.FileWrite || k == sim.FileFsync || k == sim.FileClose || k == sim.FileTruncate, op.Invoke)
 			if k == sim.FileLock {
-				from = max(from, r.lockMoved(op.Input[0]>>8))
+				from = max(from, r.lockMoved(op.Input[0]>>8)+LockPollMax)
 			}
 			if ok {
 				calls.Open(uint64(pr.client), fmt.Sprintf("system call %+v of client", op), from)
@@ -516,7 +517,7 @@ func (r *fsRun) live() error {
 			c := o.req.Opcode
 			from, ok := r.waitFrom(o.req.NodeID, c == fuseproto.OpSetattr || c == fuseproto.OpWrite || c == fuseproto.OpFsync || c == fuseproto.OpFlush, 0)
 			if c == fuseproto.OpSetlkw {
-				from = max(from, r.lockMoved(o.req.NodeID))
+				from = max(from, r.lockMoved(o.req.NodeID)+LockPollMax)
 			}
 			if o.req.Opcode < opDrain && ok {
 				requests++
