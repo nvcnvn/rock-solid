@@ -1,0 +1,130 @@
+#!/bin/bash
+# opscheck-selftest.sh: a made-up machine shows in every tool that reads the list of machines; then opscheck.py's cases of the watchdog, lane.py listen,
+# the line that says nobody listens and the notification. ssh, gh, launchctl and osascript are stubbed: no request or message leaves the machine.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+T=$(cd "$(mktemp -d)" && pwd -P)
+trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
+mkdir -p "$T/bin" "$T/state/runs/failed" "$T/home/.claude/bin" "$T/repo/scripts" "$T/home/.cache/claude-res" "$T/fleet"
+export T HOME=$T/home RS_DEV_STATE=$T/state RS_DEV_HOSTS=$T/hosts RS_DEV_MACHINES=$T/machines GITHUB_REPOSITORY=o/r GIT_CONFIG_GLOBAL=/dev/null
+export GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@x GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@x
+unset WT_GUARD_OWNER BOXRUN_RUNNER CLAUDE_CODE_SESSION_ID
+fail=0 out=''
+bad() { echo "FAIL $1"; printf '%s\n' "$out" | sed 's/^/     /'; fail=1; }
+has() { grep -qE -- "$2" <<<"$out" || bad "$1: no /$2/ in"; }
+hasnt() { ! grep -qE -- "$2" <<<"$out" || bad "$1: /$2/ in"; }
+printf '#!/bin/bash\nexit 1\n' >"$T/bin/gh"
+printf '#!/bin/bash\n' | tee "$T/bin/ps" "$T/bin/lsof" "$T/bin/launchctl" "$T/bin/limactl" "$T/bin/sleep" >/dev/null
+printf '#!/bin/bash\necho "$*" >>"$T/shown"\n' >"$T/bin/osascript"
+# ssh: a machine named in $T/down does not answer; the others' ledgers are empty.
+printf '#!/bin/bash\necho "$*" >>"$T/asked"\nfor d in $(cat "$T/down" 2>/dev/null); do case "$*" in *"$d"*) exit 255 ;; esac; done\ncase "$*" in *history.jsonl*) echo ;; *) echo 0 0 0 ;; esac\n' >"$T/bin/ssh"
+printf '#!/bin/bash\necho "capacity 12 cpu 52 GB; running 12 cpu 52 GB; free 0 cpu 0 GB"\n[ ! -e "$T/waits" ] || echo "  waiting   3 cpu    4 GB   20m  pid 1  go test"\n' >"$HOME/.claude/bin/res"
+chmod +x "$T/bin/"* "$HOME/.claude/bin/res"
+export PATH=$T/bin:$PATH
+git init -q -b main "$T/repo"
+cp -R "$here" "$T/repo/scripts/dev"
+git -C "$T/repo" add -A; git -C "$T/repo" commit -qm one; git -C "$T/repo" update-ref refs/remotes/origin/main HEAD
+dev=$T/repo/scripts/dev
+# github COUNT-OF-forge-RUNNERS: poll.py's file, now.
+github() { jq -n --argjson n "$1" '{at: now, left: 4000, reset: 0, hours: {}, pulls: [], mac_runners: "", runs: [], jobs: {}, runners: [range($n) | {name: "f\(.)", status: "online", busy: false, labels: [{name: "self-hosted"}, {name: "forge"}]}]}' >"$T/state/runs/github.json"; }
+
+# One line of the list, one of dev-hosts, and every tool knows the machine.
+printf 'mac self 12 52 - 0:always\nshed server 5 7 forge=2 1:22:00-07:00 -4 -o ConnectTimeout=3\n' >"$T/machines"
+echo 'shed dev@shed.example' >"$T/hosts"
+github 2
+cd "$T/repo" || exit 1
+out=$(BOXRUN_DRY=1 "$dev/boxrun.sh" true 2>&1 </dev/null); has "boxrun" '^boxrun: dry shed: 4 cpu 6 GB, fits now'
+has "boxrun's order" 'dry hosted'
+out=$("$dev/ci-supply.py" 2>&1); has "ci-supply" '^runner shed: .* 5 cpu 7 GB free'; has "ci-supply's classes" '^forge +2 '
+touch "$T/waits"; : >"$T/asked"; out=$("$dev/ci-supply.py" --advice-keys 2>&1); has "ci-supply's advice" "^the Mac is full	.*room on shed \(5 cpu 7 GB\)"
+grep -q -- '-4 -o ConnectTimeout=3 dev@shed.example' "$T/asked" || bad "ssh without the list's options: $(cat "$T/asked")"; rm "$T/waits"
+out=$(cd "$dev" && python3 -c 'import health, preempt; print(health.SELF_HOSTED, sorted(health.HOSTS), health.job_class({"labels": ["self-hosted", "forge"]}), preempt.pool(["forge"]))'); has "health and preempt" "^\{'forge': 2\} \['shed'\] forge forge$"
+out=$("$dev/env.sh" fleet); has "the fleet's lines" '^shed 5 7 1 22:00-07:00 ssh -F /dev/null -4 -o ConnectTimeout=3 dev@shed.example$'
+# In the repository itself, the seed fleet's own program reads them.
+[ ! -d "$here/../../tools/fleet" ] || { out=$(cd "$here/../.." && HOME=$(eval echo "~$(id -un)") go run ./tools/fleet status -dir "$T/fleet" 2>&1); has "the fleet" '^shed '; }
+
+# The watchdog: what it told now, of these cases.
+watch() { : >"$T/state/findings.tsv"; "$dev/lane.py" watch >"$T/out" 2>&1; out=$(cut -f2- "$T/state/findings.tsv" | tr '\t' '|' | grep -E '^(advice|machine|due|unread)'); }
+back() { python3 - "$@" <<'P'
+import json, os, sys, time
+p = os.environ["T"] + "/state/runs/opscheck.json"
+s = json.load(open(p))
+m = s["machines"]["shed"]
+for a in sys.argv[1:]:
+    k, h = a.split("=")
+    if k == "advice": s["advice"] = {n: time.time() - float(h) * 3600 for n in s["advice"]}
+    else: m[k] = time.time() - float(h) * 3600
+json.dump(s, open(p, "w"))
+P
+}
+checked() { printf 'time\tsetup\tnumbers\treport\n%s\t%s\n' "$1" "$2" >"$T/state/workflow-check.tsv"; }
+hours() { date -r $(($(date +%s) - $1 * 3600)) +%Y-%m-%dT%H:%M 2>/dev/null || date -d "$1 hours ago" +%Y-%m-%dT%H:%M; }
+watch; [ "$out" = "due|workflow check|none was made yet: start a session with the brief scripts/dev/workflow-check.md" ] || bad "a first pass"
+setup=$(cd "$dev" && python3 -c 'import opscheck, waits; print(opscheck.setup(waits.ENV))')
+checked "$(hours 40)" "$setup"; watch; has "a check of 40 hours ago" '^due\|workflow check\|cleared'
+checked "$(hours 73)" "$setup"; watch; has "a check of 3 days ago" '^due\|workflow check\|the last was 3 d ago: start'
+checked "$(hours 40)" "$setup"; watch; github 3; watch; has "a runner more" '^due\|.* since then changed: runners: '; has "a runner the list lacks" '^machine\|runners forge\|GitHub has 3 .* 2: '
+github 2; watch; echo 'attic dev@attic.example' >>"$T/hosts"; watch; [ "$out" = "machine|attic|dev-hosts has it and scripts/dev/machines does not: no tool uses it; add its line" ] || bad "a machine the list lacks"
+echo 'shed dev@shed.example' >"$T/hosts"; watch
+printf 'lathe lent 1 1 - -\n' >>"$T/machines"; git -C "$T/repo" rm -q --cached scripts/dev/machines; git -C "$T/repo" commit -qm two; git -C "$T/repo" update-ref refs/remotes/origin/main HEAD
+watch; [ -z "$out" ] || bad "a part of the setup that cannot be read"
+# Advice is told once it has stood for 30 minutes.
+touch "$T/waits"; watch; [ -z "$out" ] || bad "advice just given"
+back advice=0.4; watch; [ -z "$out" ] || bad "advice of 24 minutes"
+back advice=0.6; watch; has "advice of 36 minutes" '^advice\|the Mac is full\|ci-supply.py has said so for 36 min: 1 requests wait'
+rm "$T/waits"; watch; has "advice that is gone" '^advice\|the Mac is full\|cleared'
+# A machine that is away for a day; one that is there and got nothing though runs waited; one that got a run.
+echo shed.example >"$T/down"; watch; back answered=23; watch; [ -z "$out" ] || bad "away for 23 hours"
+back answered=25; watch; has "away for a day" '^machine\|shed\|it has not answered for 1 d'; rm "$T/down"; watch; has "back" '^machine\|shed\|cleared'
+q=$T/state/runs/run-queue.tsv
+run() { printf '%s\t%s\t%s\t%s\t%s\t%s\tx\ttrue\n' $(($(date +%s) - $1)) "$(date +%s)" "$1" "$2" "$3" 4 >>"$q"; }
+printf 'asked\tstarted\twaited\trunner\tcpu\tmem\tworktree\tcommand\n' >"$q"
+back ran=30; run 60 hosted 3; run 900 hosted 6; watch; [ -z "$out" ] || bad "no run waited that fits it"
+run 900 hosted 3; back ran=20; watch; [ -z "$out" ] || bad "a run 20 hours ago"
+back ran=30; watch; has "a day without a run" '^machine\|shed\|it answers and got no boxrun for 1 d, while 1 runs that fit it waited'
+run 5 shed 2; watch; has "it got a run" '^machine\|shed\|cleared'
+[ "$(tail -1 "$T/state/runs/answers.tsv" | cut -f2-)" = "shed	1" ] || bad "its answers are not kept"
+
+# Who listens. A command of the coordinator says that nobody does, a lane's own does not, nor does one while a listener lives.
+nobody='^nobody listens to the watchdog: run lane.py listen in the background$'
+out=$("$dev/lane.py" set x stage=building 2>&1); has "nobody listens" "$nobody"
+out=$("$dev/lane.py" 2>&1); has "the table" "$nobody"; [ "$(tail -1 <<<"$out" | grep -c "$nobody")" = 1 ] || bad "not the last line"
+out=$(WT_GUARD_OWNER=x "$dev/lane.py" 2>&1); hasnt "in a lane's own session" "$nobody"
+mkdir -p "$T/state/runs/listeners"; /bin/sleep 0 & dead=$!; wait $dead; touch "$T/state/runs/listeners/$dead"
+out=$("$dev/lane.py" 2>&1); has "a dead listener's heartbeat" "$nobody"
+until_() { local _; for _ in $(seq 100); do ! eval "$1" 2>/dev/null || return 0; /bin/sleep 0.1; done; bad "never: $1"; }
+finding() { printf '2026-12-22T00:00:00+0700\t%s\t%s\t%s\n' "$@" >>"$T/state/findings.tsv"; }
+: >"$T/state/findings.tsv"; rm -f "$T/state/runs/heard"
+out=$("$dev/lane.py" listen 2>&1); has "the first ever, with findings open, ends at once" '^STUCK '
+"$dev/lane.py" listen >"$T/l1" 2>&1 & a=$!
+"$dev/lane.py" listen >"$T/l2" 2>&1 & b=$!
+until_ '[ "$(ls "$T/state/runs/listeners" | wc -l)" -eq 2 ]'
+out=$("$dev/lane.py" 2>&1); hasnt "somebody listens" "$nobody"
+finding gates x "cleared after 5m"; /bin/sleep 2.5; kill -0 $a $b 2>/dev/null || bad "a finding that cleared woke a listener"
+finding gates y "gate/y FAILED"; wait $a $b; out=$(cat "$T/l1"); has "the first listener" 'gates	y	gate/y FAILED'; out=$(cat "$T/l2"); has "the second listener" 'gates	y	gate/y FAILED'
+[ -z "$(ls "$T/state/runs/listeners")" ] || bad "a listener that ended left its heartbeat"
+finding gates z "gate/z FAILED"; out=$("$dev/lane.py" listen 2>&1); has "a finding nobody heard" 'gates	z	'; hasnt "one heard before" 'gates	y	'
+
+# The user is shown what stood 30 minutes with nobody listening, once, and never by --dry.
+checked "$(hours 100)" "$setup"; rm -f "$T/shown"; watch; [ ! -e "$T/shown" ] || bad "shown at once: $(cat "$T/shown")"
+stood() { python3 - <<'P'
+import json, os
+p = os.environ["T"] + "/state/lanes.json"
+t = json.load(open(p))
+for k, f in t["watch"]["open"].items(): f["since"] -= 1900 * k.startswith("due")
+json.dump(t, open(p, "w"))
+P
+}
+stood; "$dev/lane.py" watch --dry >/dev/null 2>&1; [ ! -e "$T/shown" ] || bad "shown by --dry"
+"$dev/lane.py" listen >/dev/null 2>&1 & a=$!; until_ '[ -n "$(ls "$T/state/runs/listeners")" ]'; "$dev/lane.py" watch >/dev/null 2>&1; [ ! -e "$T/shown" ] || bad "shown though somebody listens"
+kill $a; wait $a 2>/dev/null
+watch; out=$(cat "$T/shown" 2>/dev/null); has "a check due, shown" 'the last was 4 d ago.*rock-solid: 1 finding, and nobody listens$'
+watch; [ "$(wc -l <"$T/shown")" -eq 1 ] || bad "shown twice"
+
+# The numbers of a check, and its line.
+echo "2 findings" >"$T/report.md"
+out=$("$dev/waits.py" 2>&1); has "the numbers" '^boxrun: 4 runs started; waited min median 15'
+out=$("$dev/opscheck.py" checked "$T/report.md" 2>&1); has "a check's line" ' idle_shed_h='; watch; has "a check made" '^due\|workflow check\|cleared'
+out=$("$dev/waits.py" 2>&1); has "the check before beside it" 'runs=4\(4\)'
+[ $fail = 0 ] && echo "opscheck-selftest: ok"
+exit $fail

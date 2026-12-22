@@ -13,6 +13,8 @@ what it does and how to run it; run them from your own worktree, whose committed
 | `land-after.sh` | lands a gated branch once the branch under it has landed |
 | `cancel.sh` | cancels a GitHub run by hand, logged |
 | `ci-supply.py`, `health.py`, `report.py` | runners free and jobs waiting now; the test pipeline over the last hours; open items, issues and tests |
+| `opscheck.py`, `waits.py`, `workflow-check.md` | the tools checked by themselves: cases of the watchdog; the numbers of a check; the brief of the session that makes one every 3 days |
+| `machines` (`machines.py`) | the list of machines, which every tool reads |
 | `rs-ci.sh`, `rs-test.sh` (`*.yaml`) | the Mac's two Lima VMs; `../mac-runners.sh` offers the first one's GitHub runners to gates |
 | `loops.sh`, `preempt-loop.sh` (`preempt.py`, `poll.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, ask GitHub how the runs stand for every other script (`poll.py`), cancel lesser runs while a gate waits (never a daily suite's scheduled run), start the night sweep and run the watchdog |
 | `env.sh` | where state, hosts and the key are, for the others |
@@ -38,6 +40,7 @@ scripts/dev/lane.py batch b1221a bug12:4f2a91c ui30:9c01d2e   # several reviewed
 scripts/dev/lane.py batch-drop b1221a ui30                     # after the batch failed in ui30's package: b1221a-2 without it
 scripts/dev/lane.py lander bug12                               # its lander again, after one that died
 scripts/dev/lane.py watch --dry                                # what is stuck now, writing nothing
+scripts/dev/lane.py listen                                     # waits for the watchdog's next finding; run it in the background
 ```
 
 `plan` is the way to the gate. `ready` marks the commit a review passed, under the check `ship` makes (the tip, or a rebase of it that
@@ -76,9 +79,26 @@ drop the one that fails.
 `night-dispatch.sh` runs `lane.py watch` every 10 minutes. It reports and never stops, cancels or restarts anything: a command under one of
 these scripts that should take seconds and still runs after 10 minutes, or such an ssh that `boxrun.sh` did not start; a request that waits over 10 minutes though it fits, on the Mac or
 the server; a runner that waiting runs name and that is gone; a lane with no sign of life for an hour; a gate that failed, lost its lander, or has not landed hours after it was sent; under
-1,000 GitHub requests left, or no answer from GitHub in 3 minutes; a launchd job that is not loaded or makes no pass. A new finding is a line of `findings.tsv` in the state folder (time, case, lane or program, what
-to look at), repeated after a day, with one more line when it clears. A session follows it with `tail -n0 -F`; the table shows the
+1,000 GitHub requests left, or no answer from GitHub in 3 minutes; a launchd job that is not loaded or makes no pass; advice of
+`ci-supply.py` that stands for 30 minutes; a machine that has not answered for a day, or answers and got no boxrun for a day while runs
+that fit it waited; a machine or a GitHub runner the list of machines does not have; a workflow check that is due. A new finding is a line of `findings.tsv` in the state folder (time, case, lane or program, what
+to look at), repeated after a day, with one more line when it clears. The table shows the
 open ones, what the watchdog had no way to read, and when it last ran, as does `loops.sh status`.
+
+A session hears of a finding by `lane.py listen`, run in the background: it ends with the next new one, or at once with those that came
+while nobody listened, and is then run again. While no listener is alive, every command of `lane.py` but the watchdog's ends by saying so
+(not in a lane's own session, where `WT_GUARD_OWNER` is set), and a finding that stood 30 minutes is shown once as a notification of the Mac.
+
+**The workflow check.** Every 3 days, or a day after the last one when the machines, the runners or a workflow changed, the watchdog says that a
+check is due. The coordinator starts a session with the brief `workflow-check.md`, which reads the numbers (`waits.py`), holds every tool
+against the real setup, and reports at most 5 findings without fixing one. `workflow-check.tsv` in the state folder has a line a check.
+
+## The machines
+
+`scripts/dev/machines` is the one list of the machines and their GitHub runners: how each is reached, the cpu and memory our runs share there,
+its runners, and when the seed fleet may use it. `env.sh` reads it for `boxrun.sh`, `pregate.sh`, `ci-supply.py`, `health.py`, `preempt.py`, the watchdog and
+the seed fleet (`tools/fleet`). A new machine is one line there and, unless it is a VM on the Mac, its address in `dev-hosts` under the same name; the fleet reads the list
+when it starts (`loops.sh off fleet`, then `on fleet`). What the machine itself needs is a clone in `~/rock-solid` and `~/runs/capped`, which holds a run to its share and puts Go, and a JDK for TLC, on its `PATH`. The hosted runners are not in it: `hosted-jobs` has their number.
 
 ## Hosts and the key
 
@@ -88,7 +108,7 @@ names another file), mode 600, a setting a line:
 ```
 # The ssh key that reaches GitHub and the hosts below; without this line, ssh's own configuration decides.
 key      ~/.ssh/widget_key
-# The always-on amd64 server, and the lent laptops; lap2 is Linux inside Windows (WSL2).
+# The address of each machine of the list (scripts/dev/machines) that is not on the Mac.
 box      builder@203.0.113.7
 lap      sam@sams-laptop.local
 lap2     sam@sams-other-laptop.local

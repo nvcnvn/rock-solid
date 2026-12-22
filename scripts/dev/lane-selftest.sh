@@ -9,6 +9,8 @@ mkdir -p "$T/bin" "$T/state/runs" "$T/state/lanes" "$T/home/.claude/bin" "$T/hom
 export T HOME=$T/home RS_DEV_STATE=$T/state RS_DEV_HOSTS=$T/hosts GITHUB_REPOSITORY=o/r GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@x GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@x
 : >"$T/hosts"
+export RS_DEV_MACHINES=$T/machines WT_GUARD_OWNER=x # a lane's session, which is not told that nobody listens
+printf 'rs-ci vm 10 18 rs-mac=1 -\nrs-test vm 6 14 - -\nbox server 8 20 - -\n' >"$T/machines"
 fail=0 out=''
 bad() { echo "FAIL $1"; printf '%s\n' "$out" | sed 's/^/     /'; fail=1; }
 has() { grep -qE -- "$2" <<<"$out" || bad "$1: no /$2/ in"; }
@@ -23,11 +25,15 @@ case "$*" in *"/jobs?"*) cat "$T/jobs.json" ;; "run view --job "*) cat "$T/job.$
 S
 printf '#!/bin/bash\ncat "$T/ps" 2>/dev/null\n' >"$T/bin/ps"
 printf '#!/bin/bash\ncat "$T/cwd" 2>/dev/null\n' >"$T/bin/lsof"
+printf '#!/bin/bash\n' >"$T/bin/osascript"
 chmod +x "$T/bin/"*
 export PATH=$T/bin:$PATH
 
 git init -q -b main "$T/repo"
 cp -R "$here" "$T/repo/scripts/dev"
+# opscheck-selftest.sh has the cases of opscheck.py; here they find nothing.
+printf '#!/bin/bash\n' >"$T/repo/scripts/dev/ci-supply.py"
+printf 'time\tsetup\n%s\t\n' "$(date +%Y-%m-%dT%H:%M)" >"$T/state/workflow-check.tsv"
 cp "$here/../private-check.sh" "$here/../model-gate.sh" "$T/repo/scripts/"
 git init -q --bare "$T/origin.git"
 r() { git -C "$T/repo" "$@"; }
@@ -45,7 +51,7 @@ polled() {
 	rm -f "$T/state/runs/github.json"; [ ! -e "$T/refused" ] || return 0
 	jq --argjson now "$(date +%s)" --argjson left "$(cat "$T/left" 2>/dev/null || echo 4000)" --slurpfile j <(cat "$T/jobs.json" 2>/dev/null || echo '{"jobs": []}') \
 		--arg on "$(cat "$T/online" 2>/dev/null)" '{at: $now, left: $left, reset: 0, runs: .workflow_runs, jobs: ([.workflow_runs[] | select(.status != "completed") | {key: "\(.id)", value: [$j[0].jobs[] | {labels: [], created_at: "2026-12-22T00:00:00Z"} + .]}] | from_entries),
-		runners: [$on | select(. != "") | {status: "online", labels: [{name: .}]}]}' \
+		runners: [{status: (if $on == "" then "offline" else "online" end), labels: [{name: "rs-mac"}]}]}' \
 		"$T/runs.json" >"$T/state/runs/github.json"
 }
 lane() { polled; out=$("$T/repo/scripts/dev/lane.py" "$@" 2>&1); }

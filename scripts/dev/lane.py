@@ -31,13 +31,16 @@
   lane.py watch [--dry]         looks for what is stuck, every 10 minutes from night-dispatch.sh; it stops and restarts nothing. Each new finding is
                                 a line of findings.tsv in the state folder (time, case, lane or program, what to look at), again after a day,
                                 and once more when it clears; the open ones are in the table. --dry: says what it finds, and writes nothing
+  lane.py listen                prints what is open, waits for the next new finding, prints it and ends: run it in the background, and again after
+                                each. Findings that came while nobody listened end it at once. While none is alive, every command that changes or
+                                shows the lanes says so at its end (not in a lane's own session), and the user gets a notification of what stood 30 minutes
 Typed: the stage, the next step, the note. Read: the worktree, the tip and the last sign of life (git, wt-guard's claims, the owning
 agents' transcripts, a process that runs in the worktree), the gate's state (the file of runs ghrun.sh's waiters share) and whether it
 landed (origin/main as last fetched). The paths a lane plans to touch are lanes/<branch>.txt in the state folder, one a line, with `note: <other
 branch> <path> ...` for an overlap that was looked at. The table is lanes.json there, its log runs/lanes.log."""
 import contextlib, fcntl, glob, json, os, re, shlex, signal, subprocess, sys, time
 
-import poll
+import opscheck, poll
 from machines import machines
 
 DEV = os.path.dirname(os.path.abspath(__file__))
@@ -1011,7 +1014,7 @@ def jobs(lanes, procs):
 
 def watch(dry):
     lanes, procs, found, unread = read()["lanes"], processes(), {}, {}
-    for case in hung, ledger, away, quiet, gates, requests, jobs:
+    for case in hung, ledger, away, quiet, gates, requests, jobs, *opscheck.cases(ENV, dry):
         try:
             for who, text in case(lanes, procs):
                 found[f"{case.__name__}\t{who}"] = text
@@ -1032,6 +1035,11 @@ def watch(dry):
         for key in [k for k in w["open"] if k not in found and k.split("\t")[0] not in unread]:
             lines.append((key, f"cleared after {ago(w['open'].pop(key)['since'])}"))
         w["at"] = now
+        unheard = [f for f in w["open"].values() if now - f["since"] >= HOUR / 2 and not f.get("shown")]
+        if unheard and not dry and not opscheck.listening(STATE):
+            opscheck.show([f["text"] for f in unheard])
+            for f in unheard:
+                f["shown"] = now
         for n, l in t["lanes"].items():
             if not dry and "gates" not in unread and l["stage"] == "gate" and l.get("gate") and gate(l["gate"], None)[1] == "landed":
                 l.update(stage="landed", since=now)
@@ -1041,6 +1049,19 @@ def watch(dry):
             with open(FINDINGS, "a") as f:
                 f.writelines(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')}\t{k}\t{' '.join(x.split())}\n" for k, x in lines)
     show_findings({"watch": w})
+
+
+def silence():
+    """silence says that the watchdog has made no pass for half an hour, or ''."""
+    at = read().get("watch", {}).get("at", 0)
+    return f"WATCHDOG: SILENT, last pass {ago(at)} ago: scripts/dev/loops.sh status" if time.time() - at > HOUR / 2 else ""
+
+
+def listen():
+    t = read()
+    show_findings(t)
+    sys.stdout.flush()
+    opscheck.listen(STATE, bool(t.get("watch", {}).get("open")), silence)
 
 
 def show_findings(t):
@@ -1145,9 +1166,17 @@ def main(a):
         lander(a[1])
     elif a in (["watch"], ["watch", "--dry"]):
         watch(len(a) == 2)
+    elif a == ["listen"]:
+        listen()
     else:
         sys.exit(__doc__)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    finally:
+        # session.sh names a lane's own session in WT_GUARD_OWNER; the coordinator has none.
+        if sys.argv[1:2] not in (["watch"], ["listen"]) and not os.environ.get("WT_GUARD_OWNER") and not opscheck.listening(STATE):
+            sys.stdout.flush()
+            print("nobody listens to the watchdog: run lane.py listen in the background")
