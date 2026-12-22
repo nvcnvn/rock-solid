@@ -1,0 +1,48 @@
+---------------------------- MODULE epoch_unfound ----------------------------
+\* epoch, with the plans of three decisions that leave a chunk unfound though a disk still holds, or may
+\* hold, its acknowledged bytes (#337, #355, #312).
+EXTENDS epoch
+
+TwoOnPG2 == [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]]
+MoveOut3 == <<AddM(2, 3, 1), RemoveM(2)>>
+
+\* neg-unfound-doubt-beside-lost: PG 2 on disks 2 and 3; x, then y once x is acknowledged. y rots on
+\* disk 3, which restarts holding it in doubt over x whole, and disk 2 restarts past a lost record.
+DoubtBesideLostPlans == {[Plan(<<>>, TwoOnPG2, {"rot", "lostrec", "restart"}) EXCEPT !.k = 3]}
+
+\* neg-unfound-disproved: the move of PG 2 from disk 3, its primary, to disk 1. y reaches disks 2 and 1
+\* and fails on disk 3's own log, so it was never acknowledged; then the same faults on the two members.
+DisprovedPlans ==
+    {[Plan(MoveOut3, TwoOnPG2, {"ownfail", "rot", "norot3", "lostrec", "restart", "aftermoves", "formers"})
+        EXCEPT !.k = 4]}
+
+\* neg-unfound-former-dropped: the same move with disk 2 the primary. y reaches disk 1 alone and fails on
+\* disk 2's own log, x rots on disk 2, and disks 3 and 2 restart: x is whole on disk 3 alone, gated.
+FormerDroppedPlans ==
+    {[Plan(MoveOut3, TwoOnPG2, {"ownfail", "rot", "norot3", "restart", "aftermoves", "formers"}) EXCEPT !.k = 4]}
+
+\* Peering hears every disk it may, so a version it keeps in doubt has no holder left to wait for.
+PeerHearsAll(n, p) ==
+    /\ PeerOpen(n, p)
+    /\ \E P \in PeerPersists(n, p), U \in TornSets(n, p) : PeerOn(n, p, PeerElig(n, p), P, U)
+
+\* The same, and once the move is over it waits for disk 3, which left.
+PeerHearsFormer(n, p) ==
+    /\ IvAt(n, p) > 2 => 3 \in PeerElig(n, p)
+    /\ PeerHearsAll(n, p)
+
+\* The order of the seeds' events, which keeps each search within its budget: both writes are ordered in
+\* the move's interval, the members named log y before the move ends, y fails on its primary, disk 2 rots,
+\* then node a restarts, then node b, all before the next interval's decision. The rest is free.
+Held2(d) == Cardinality(dlog'[d][2])
+InOrder(prim, loggers, a, b) ==
+    /\ vers' = vers \/ \A n \in Node : ep[n] = 2
+    /\ step # 2 \/ step' = 2 \/ \A d \in loggers : Held2(d) = 2
+    /\ \A d \in Disk : rot'[d] \subseteq rot[d] \/ (d = 2 /\ Held2(1) = 2 /\ Held2(prim) = 1)
+    /\ run' = run \/ \A x \in dec : x.k < 3
+    /\ \A n \in Node \ {a, b} : run'[n] = run[n]
+    /\ run'[a] = run[a] \/ rot[2] # {}
+    /\ run'[b] = run[b] \/ run[a] > 1
+SpecDisproved == Init /\ [][Next /\ InOrder(3, {1, 2}, 2, 1)]_vars
+SpecFormerDropped == Init /\ [][Next /\ InOrder(2, {1}, 3, 2) /\ Held2(3) <= 1]_vars
+=============================================================================

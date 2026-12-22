@@ -1,0 +1,223 @@
+package chunkstore
+
+import (
+	"bytes"
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// unfoundRig is a PG at min_live 2, disk 1 its primary, holding X, an acknowledged block of 7s, whole on each member.
+type unfoundRig struct {
+	*rcluster
+	ch core.ChunkID
+}
+
+func newUnfoundRig(t *testing.T, members ...Member) unfoundRig {
+	tbl := rtable(1, 2)
+	tbl.Pools[0].Replicas = 2
+	tbl.Pools[0].PGs[0].Members = members
+	c := unfoundRig{newRCluster(t, tbl), chunkIn(pg0, 1, 0)}
+	c.acked(c.ch, 7)
+	return c
+}
+
+// acked writes a block of fill to ch and waits for its OK.
+func (c unfoundRig) acked(ch core.ChunkID, fill byte) {
+	c.t.Helper()
+	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{fill}, core.BlockSize))
+	c.until(id)
+	if rp := c.reply(id); rp.Status != StatusOK {
+		c.t.Fatalf("the write of %ds answered %+v", fill, rp)
+	}
+	c.settle()
+}
+
+// orderY has the primary order Y, a block of 8s, which only the members in took log: the primary's own write of it fails,
+// and no client hears of it.
+func (c unfoundRig) orderY(took ...uint32) {
+	c.t.Helper()
+	x := c.newest(0, c.ch)
+	c.drop = func(n int, a *core.Action) bool {
+		return n == 0 && a.Kind == core.ActNetSend && a.Msg.Len >= headSize && Kind(a.Msg.Body[1]) == KindReplicaWrite &&
+			!slices.Contains(took, a.Peer.Node+1)
+	}
+	c.s.Node(0).Disk(0).Inject(sim.Fault{Effect: sim.FailIO, When: sim.Once(sim.OnKind(core.ActDiskWrite))})
+	c.write(pg0, c.ch, 0, bytes.Repeat([]byte{8}, core.BlockSize))
+	for _, d := range took {
+		for c.listed(int(d-1), c.ch).Whole == x {
+			if !c.step() {
+				c.t.Fatalf("disk %d never held Y", d)
+			}
+		}
+	}
+	c.drop = nil
+}
+
+// crash restarts each disk's node with nothing in flight landing.
+func (c unfoundRig) crash(disks ...uint32) {
+	for _, d := range disks {
+		c.s.Crash(d-1, func(int, int, core.LBA) bool { return false })
+		c.s.Restart(d - 1)
+	}
+}
+
+// restart is crash, waiting until each disk serves again.
+func (c unfoundRig) restart(disks ...uint32) {
+	c.t.Helper()
+	c.crash(disks...)
+	for _, d := range disks {
+		for i := 0; !c.s.Node(d-1).Up() || c.reps[d-1].Store().phase != serving; i++ {
+			if i > 1_000_000 || !c.step() {
+				c.t.Fatalf("disk %d never served again", d)
+			}
+		}
+	}
+}
+
+// top is the extent disk d maps block 0 of ch from.
+func (c unfoundRig) top(d uint32, ch core.ChunkID) Extent {
+	c.t.Helper()
+	e, ok := c.reps[d-1].Store().Index().Lookup(testPool, ch, 0)
+	if !ok || e.Header == 0 {
+		c.t.Fatalf("disk %d maps no record of block 0", d)
+	}
+	return e
+}
+
+// loseTop has the header of the record e is in rot on disk d, which its next replay passes as a lost record.
+func (c unfoundRig) loseTop(d uint32, e Extent) { c.s.Node(d-1).Disk(0).FlipBit(e.Header, 24, 0x10) }
+
+// interval starts interval k with members, cutting disk heard, if any, off from the primary once its peering heard that disk
+// until the leader recorded the activation.
+func (c unfoundRig) interval(k, heard uint32, members ...Member) {
+	c.t.Helper()
+	c.publish(c.next(func(t *Table) {
+		setInterval(t, pg0, k)
+		_, e := t.entry(pg0)
+		e.Members = members
+	}), false)
+	if heard != 0 {
+		for i := 0; !c.hears(c.reps[c.primary(pg0)], heard); i++ {
+			if i > 1_000_000 || !c.step() {
+				c.t.Fatalf("peering never heard disk %d", heard)
+			}
+		}
+		c.s.Partition(uint32(c.primary(pg0)), heard-1, false)
+	}
+	for i := 0; i < 1_000_000 && !c.active() && c.step(); i++ {
+	}
+	if !c.active() {
+		p := c.reps[c.primary(pg0)]
+		l := &p.leads[p.lead(pg0)]
+		c.t.Fatalf("interval %d did not activate: peer %+v, lost %v %v", k, l.peer, c.reps[0].Store().LostPG(testPool, 0, 1), c.reps[1].Store().LostPG(testPool, 0, 1))
+	}
+	c.publish(c.next(func(t *Table) {
+		_, e := t.entry(pg0)
+		e.Activated, e.Past = k, nil
+	}), true)
+	if heard != 0 {
+		c.s.Heal(uint32(c.primary(pg0)), heard-1)
+	}
+	c.runFor(3 * RetryAfter)
+}
+
+// giveUp has an operator give up the chunk in the current interval, which starts interval k.
+func (c unfoundRig) giveUp(k uint32) {
+	c.publish(c.next(func(t *Table) {
+		_, e := t.entry(pg0)
+		e.GiveUps = append(e.GiveUps, GiveUp{Interval: e.Interval, Drop: true, Chunks: []core.ChunkID{c.ch}})
+		setInterval(t, pg0, k)
+	}), true)
+	c.runFor(3 * RetryAfter)
+}
+
+// hears reports whether the lead's peering of r has disk's answer.
+func (c unfoundRig) hears(r *Replica, disk uint32) bool {
+	if r == nil {
+		return false
+	}
+	i := r.lead(pg0)
+	return i >= 0 && r.leads[i].peer != nil && slices.ContainsFunc(r.leads[i].peer.replies, func(p peerReply) bool { return p.disk == disk })
+}
+
+// readsAcked fails the test unless the chunk reads as X or as the later Y.
+func (c unfoundRig) readsAcked() {
+	c.t.Helper()
+	st, b := readBlock(c.rcluster, c.ch)
+	if st != StatusOK || b[0] != 7 && b[0] != 8 {
+		n, _ := c.reps[c.primary(pg0)].Unfound(pg0)
+		c.t.Fatalf("acknowledged X reads as status %v (%d chunks unfound), with every disk up", st, n)
+	}
+}
+
+// X rots on the primary, Y reaches disk 2 alone, and disk 3 leaves; the primary restarts with X in doubt and disk 3 with X
+// gated. Disk 2 holds Y, which rests on X, whole. The decision may keep neither X, whole on disk 3 alone, with both members
+// listed for it, nor call the chunk unfound once disk 3 drops its copy (#337, seed 429640521245 of the rot run).
+func TestAVersionWholeOnAFormerDiskAloneGivesWayToAMembersLaterOne(t *testing.T) {
+	t.Skip("#337: the decision keeps a version whole on a former disk alone")
+	c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3, Leaving: true})
+	c.orderY(2)
+	c.rotAt(0, c.ch, 0, sim.DamageRead)
+	c.restart(3)
+	c.crash(1)
+	c.interval(2, 3, Member{Disk: 1}, Member{Disk: 2})
+	c.readsAcked()
+}
+
+// Y reaches disks 2 and 3 but not the leaving primary, so no client heard it. Y rots on disk 2, which restarts holding it in
+// doubt over X, and disk 3 restarts past the lost record of Y. The old primary proves Y was never acknowledged, so peering
+// keeps X rather than Y, which no disk holds whole (#355, seed 34500925 of the rot run).
+func TestAVersionInDoubtAFormerDiskProvesUnacknowledgedIsDropped(t *testing.T) {
+	t.Skip("#355: a version in doubt counts as held against a former disk's veto")
+	c := newUnfoundRig(t, Member{Disk: 1, Leaving: true}, Member{Disk: 2}, Member{Disk: 3})
+	c.orderY(2, 3)
+	c.rotAt(1, c.ch, 0, sim.DamageRead)
+	c.loseTop(3, c.top(3, c.ch))
+	c.restart(1, 3)
+	c.crash(2)
+	c.interval(2, 1, Member{Disk: 2}, Member{Disk: 3})
+	c.readsAcked()
+}
+
+// Y reaches disk 2 alone, and X's record header rots on the primary. The next interval keeps X and lists disk 2 for it, whose
+// restart then drops Y and leaves it holding X whole, still listed; the primary restarts past the lost record of X. Disk 2 is X's
+// one copy and serves it (#354, seeds 34300608 and 34400634 of the rot run).
+func TestAMemberListedForAWriteItDroppedServesTheKeptVersion(t *testing.T) {
+	t.Skip("#354: replay leaves a member listed for a write it dropped")
+	c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
+	c.orderY(2)
+	x := c.top(1, c.ch)
+	c.restart(1)
+	c.loseTop(1, x)
+	c.s.Node(0).Disk(0).StickyBad(x.LBA, x.LBA, sim.DamageRead)
+	c.interval(2, 0, Member{Disk: 1}, Member{Disk: 2})
+	c.restart(2)
+	c.restart(1)
+	c.interval(3, 0, Member{Disk: 1}, Member{Disk: 2})
+	c.readsAcked()
+}
+
+// Y is acknowledged on both members. It rots on disk 2, which restarts holding it in doubt over X, and disk 1 restarts past the
+// lost record of another chunk logged before Y, so it claims no version of the chunk whole, though it holds Y. Peering keeps Y,
+// unfound, rather than roll it back to X, and an operator's give-up brings Y back from disk 1 (#312, seed 429657622246 of the
+// rot run). Counting the lost member's reply as a proof it lacks Y would lose the write.
+func TestAVersionInDoubtBesideALostMemberIsUnfoundUntilAGiveUp(t *testing.T) {
+	c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
+	other := chunkIn(pg0, 1, 1)
+	c.acked(other, 9)
+	c.acked(c.ch, 8)
+	c.rotAt(1, c.ch, 0, sim.DamageRead)
+	c.loseTop(1, c.top(1, other))
+	c.restart(1, 2)
+	c.interval(2, 0, Member{Disk: 1}, Member{Disk: 2})
+	if st, b := readBlock(c.rcluster, c.ch); st != StatusUnfound {
+		t.Fatalf("acknowledged Y, whole on no disk that can prove it, reads as status %v, byte %#x", st, b[:min(1, len(b))])
+	}
+	c.giveUp(3)
+	if st, b := readBlock(c.rcluster, c.ch); st != StatusOK || b[0] != 8 {
+		t.Fatalf("after the give-up Y reads as status %v, byte %#x", st, b[:min(1, len(b))])
+	}
+}
