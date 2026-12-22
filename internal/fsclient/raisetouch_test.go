@@ -1,6 +1,8 @@
 package fsclient
 
 import (
+	"bytes"
+	"encoding/binary"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -111,5 +113,86 @@ func TestAChmodFromATrailingClockMovesTheShownCtime(t *testing.T) {
 	}
 	if after := max(a.Ctime, a.Mtime); after <= before {
 		t.Fatalf("shown ctime %d after the chmod, %d before it: %+v", after, before, a)
+	}
+}
+
+// A write that waited for its raise ends right whichever request waits for the file meanwhile and
+// however it leaves: the file is let go of, every request is answered once, and an fsync after it
+// answers 0 only with its bytes stored and their size committed.
+func TestAWriteLeavesItsRaiseWithTheFileLetGoOfWhateverWaits(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		for _, fill := range []bool{false, true} {
+			for _, wait := range []string{"drain", "truncate", "session", "fsync", "drain and truncate"} {
+				cfg := Config{}
+				if back {
+					cfg = Config{Grants: granted(0, 1<<20), WriteBack: 1 << 28}
+				}
+				h := newMount(t, cfg)
+				ino, fh := h.create(meta.RootInode, "f")
+				h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+				data := words(5, 0, 4096)
+				off := uint64(core.ChunkSize)
+				if fill {
+					off = 2*core.ChunkSize - 4096
+				}
+				h.held = true
+				w := h.write(ino, fh, off, data)
+				if len(h.sent) != 1 {
+					t.Fatalf("%d Txns", len(h.sent))
+				}
+				var others []uint64
+				switch wait {
+				case "drain":
+					h.m.Drain(&h.ctx, ino, 1, &h.out)
+				case "truncate", "drain and truncate":
+					if wait != "truncate" {
+						h.m.Drain(&h.ctx, ino, 1, &h.out)
+					}
+					others = append(others, h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 1 << 30}}))
+				case "session":
+					h.m.SetSession(9, &h.out)
+				case "fsync":
+					others = append(others, h.sync(fuseproto.OpFsync, ino, fh))
+				}
+				h.serve()
+				for i := 0; h.step(); i++ {
+					if i > 1000 {
+						t.Fatal("no end")
+					}
+				}
+				h.held = false
+				name := wait
+				answers := func(u uint64) (n int, e int32) {
+					for _, b := range h.replies {
+						if binary.LittleEndian.Uint64(b[8:]) == u {
+							n, e = n+1, int32(binary.LittleEndian.Uint32(b[4:]))
+						}
+					}
+					return
+				}
+				n, e := answers(w)
+				if n != 1 || (e != 0) != (wait == "session") {
+					t.Errorf("%s back %v fill %v: the write was answered %d times, last %d", name, back, fill, n, e)
+				}
+				for _, u := range others {
+					if n, e := answers(u); n != 1 || e != 0 {
+						t.Errorf("%s back %v fill %v: a waiter was answered %d times, last %d", name, back, fill, n, e)
+					}
+				}
+				if nd := h.m.nodes[ino]; nd != nil && (nd.busy != nil || len(nd.queue) > 0 || nd.draining) || h.m.Pending() != 0 {
+					t.Errorf("%s back %v fill %v: the file is still held, %d requests in hand", name, back, fill, h.m.Pending())
+				}
+				if wait == "session" {
+					continue
+				}
+				h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+				if a := h.attr(ino); a.Size < off+4096 || !bytes.Equal(h.data[ino][off:off+4096], data) {
+					t.Errorf("%s back %v fill %v: size %d after the fsync, or other bytes stored", name, back, fill, a.Size)
+				}
+				if h.m.nodes[ino].wrote {
+					t.Errorf("%s back %v fill %v: the write is still uncommitted after the fsync", name, back, fill)
+				}
+			}
+		}
 	}
 }
