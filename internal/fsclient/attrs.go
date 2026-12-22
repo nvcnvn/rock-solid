@@ -273,10 +273,7 @@ func (m *Machine) took(o *op, ino uint64) (*node, bool) {
 		m.seq++
 		n.lowered = m.seq
 	}
-	if o.attr.Mtime != n.attr.Mtime && n.reported >= o.attr.Mtime {
-		n.reported++
-	}
-	n.attr = o.attr
+	m.take(n, &o.attr)
 	n.refetch = n.refetch && m.older(o, ino)
 	n.xbuf, n.xattrs = n.xbuf[:0], n.xattrs[:0]
 	for _, kv := range o.scan {
@@ -294,11 +291,13 @@ func (m *Machine) took(o *op, ino uint64) (*node, bool) {
 }
 
 // shown is the attributes the kernel is given for n: its size counts the node's own writes not yet
-// committed, its mtime one reported past the stored one.
+// committed, its mtime one reported past the stored one, but to reads alone.
 func shown(n *node) meta.Attr {
 	a := n.attr
 	a.Size = max(a.Size, n.written)
-	a.Mtime = max(a.Mtime, n.reported)
+	if !n.hidden {
+		a.Mtime = max(a.Mtime, n.reported)
+	}
 	a.Ctime = max(a.Ctime, a.Mtime)
 	return a
 }
@@ -414,6 +413,9 @@ func (m *Machine) getattr(o *op, out *Output) {
 	switch {
 	case ok:
 		a = shown(n)
+		if revalidation(&o.req, ino) {
+			n.revalidated(m.handles[o.req.Fh], &a)
+		}
 		dropping(n, &a, 0)
 		_, valid = m.timeouts(ino, a.Mode)
 	case removedDir(m.nodes[ino], o):
@@ -514,6 +516,9 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		}
 		fh = m.handle(ino, true)
 		m.handles[fh].open = o.req.Unique &^ fuseproto.UniqueResend
+	}
+	if n.owed && flags&fuseproto.OpenKeepCache == 0 {
+		m.handles[fh].drops = n.reported
 	}
 	if direct := flags&fuseproto.OpenDirectIO != 0; m.handles[fh].direct != direct {
 		m.handles[fh].direct, m.changed = direct, true
@@ -649,6 +654,9 @@ func skipped(h *handle, scan []meta.KV, resume bool) bool {
 // the session lease.
 func (m *Machine) timeouts(ino, mode uint64) (entry, attr timeout) {
 	t := m.cacheFor()
+	if m.node(ino).owed {
+		t = 0
+	}
 	a := timeout{uint64(t) / 1_000_000, uint32(uint64(t)%1_000_000) * 1000}
 	if t > 0 {
 		m.node(ino).given = m.seq

@@ -62,7 +62,7 @@ func (m *Machine) link(o *op, out *Output) {
 		m.build(o, o.fs.Link(dir, m.node(dir).parent, o.req.Name, ino, &o.attr, o.now), out)
 	case -1:
 		n := m.node(ino)
-		n.attr = o.attr
+		m.take(n, &o.attr)
 		if !o.replayed {
 			n.attr.Nlink, n.attr.Ctime = o.attr.Nlink+1, meta.Ctime(&o.attr, o.now)
 		}

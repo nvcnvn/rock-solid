@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // A truncate to the size the daemon last read still truncates what another node appended and
@@ -136,6 +137,92 @@ func TestAResentUtimesKeepsItsMtime(t *testing.T) {
 	}
 }
 
+// touchTo sets ino's mtime by path to ns.
+func touchTo(ino uint64, ns int64) fuseproto.Request {
+	return fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMtime, Mtime: uint64(ns / 1e9), MtimeNsec: uint32(ns % 1e9)}}
+}
+
+// stores has h write value v of the counter in ino and close it.
+func stores(h *mount, ino uint64, v uint64) {
+	fh := h.open(ino).Fh
+	h.ok(h.write(ino, fh, 0, words(v, 0, 8)))
+	h.ok(h.sync(fuseproto.OpFlush, ino, fh))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+}
+
+// setBack stores value v of the counter in ino as another node does that sets the mtime back after.
+func setBack(h *mount, ino uint64, v uint64) {
+	set, other := h.attr(ino).Mtime, otherNode(h)
+	stores(other, ino, v)
+	other.ok(other.send(touchTo(ino, set)))
+}
+
+// underLock is the counter r reads once its lock is granted.
+func underLock(h *mount, k *sim.Mount, r *sim.Process) []byte {
+	r.Lock(true)
+	h.kernel(k, -1)
+	r.Read(0, 8)
+	h.kernel(k, -1)
+	return r.Data
+}
+
+// Another node writes the counter and sets the mtime back, as rsync -t --inplace or touch -r does,
+// again and again: each read under the lock returns the last, a stat between them sees the time the
+// tool set, and a handle opened since costs no fetch a read.
+func TestALockCarriesAWriteWhoseMtimeWasSetBack(t *testing.T) {
+	h, k, _, r := markedFile(t, 2)
+	ino := h.m.handles[r.Fh()].ino
+	r.Read(0, 8)
+	h.kernel(k, -1)
+	set := h.attr(ino).Mtime
+	stat := func() {
+		if got := h.mtime(ino); got != set {
+			t.Errorf("a stat shows mtime %d, %d stored", got, set)
+		}
+	}
+	for v := range uint64(4) {
+		setBack(h, ino, 8+v)
+		if v%2 == 1 {
+			stat()
+		}
+		if got, want := underLock(h, k, r), words(8+v, 0, 8); !bytes.Equal(got, want) {
+			t.Fatalf("the read under the lock returned %x, not %x", got, want)
+		}
+		stat()
+	}
+	for i, closes := range []bool{false, true} {
+		setBack(h, ino, 20+uint64(i))
+		p := k.Process(uint32(9 + i))
+		p.Open("f", 0)
+		h.kernel(k, -1)
+		if closes {
+			p.Close()
+		} else {
+			p.Read(0, 8)
+		}
+		h.kernel(k, -1)
+		if h.m.nodes[ino].owed {
+			t.Errorf("a handle whose open dropped the pages was used (closed: %v), and the node's reads still get no timeout", closes)
+		}
+		if got, want := underLock(h, k, r), words(20+uint64(i), 0, 8); !bytes.Equal(got, want) {
+			t.Errorf("the old handle read %x under the lock, not %x", got, want)
+		}
+	}
+}
+
+// Planted setBackUnseen, a read under the lock returns the page from before such a write.
+func TestAMtimeSetBackUnseenLeavesAnOldPageUnderTheLock(t *testing.T) {
+	h, k, _, r := markedFile(t, 2)
+	h.m.plant.setBackUnseen = true
+	ino := h.m.handles[r.Fh()].ino
+	r.Read(0, 8)
+	h.kernel(k, -1)
+	setBack(h, ino, 8)
+	if got := underLock(h, k, r); bytes.Equal(got, words(8, 0, 8)) {
+		t.Error("the planted bug went unseen")
+	}
+}
+
 // A truncate by path whose answer a crash lost, resent to the successor, cuts nothing another
 // node wrote since it took effect: that node saw the empty file and appended to it.
 func TestAResentTruncateCutsNoRecordWrittenSinceItTookEffect(t *testing.T) {
@@ -167,6 +254,125 @@ func TestAResentTruncateCutsNoRecordWrittenSinceItTookEffect(t *testing.T) {
 		h.ok(h.resend(r))
 		if got := other.getattrSize(ino); got != 64 {
 			t.Errorf("uncommitted write before the truncate %v: the file is %d bytes, the record fsynced after the truncate was 64", wrote, got)
+		}
+	}
+}
+
+// Another node writes the counter and closes, this node's daemon fetches the attributes for a
+// getxattr, whose answer shows the kernel none, and the other node then sets the mtime back, or to
+// 1 ns before, which the next mtime past it is: the read under the lock still returns the write.
+func TestALockCarriesAWriteWhoseMtimeWasSetBackAfterAFetchTheKernelNeverSaw(t *testing.T) {
+	for _, c := range []struct {
+		fetched bool
+		short   int64
+	}{{false, 0}, {true, 0}, {false, 1}, {true, 1}} {
+		h, k, _, r := markedFile(t, 2)
+		ino := h.m.handles[r.Fh()].ino
+		r.Read(0, 8)
+		h.kernel(k, -1)
+		set, other := h.attr(ino).Mtime, otherNode(h)
+		stores(other, ino, 8)
+		if c.fetched {
+			h.ctx.Now += h.m.cacheFor() + 1
+			h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpGetxattr, NodeID: ino, Name: []byte("user.x"), Size: 64}), ENODATA)
+		}
+		other.ok(other.send(touchTo(ino, set-c.short)))
+		if got, want := underLock(h, k, r), words(8, 0, 8); !bytes.Equal(got, want) {
+			t.Errorf("fetched between %v, set %d ns short of the old time: the read under the lock returned %x, not %x", c.fetched, c.short, got, want)
+		}
+	}
+}
+
+// Whatever both nodes do to the times after another node's write under its old mtime, and whatever
+// this node's daemon and kernel were shown of it, in every order of three steps, the read under the lock
+// returns the write.
+func TestALockCarriesAHiddenWriteWhateverMovedTheTimesSince(t *testing.T) {
+	steps := []struct {
+		name string
+		do   func(h, other *mount, r *sim.Process, ino uint64, set int64)
+	}{
+		{"another node's close", func(_, other *mount, _ *sim.Process, ino uint64, _ int64) { stores(other, ino, 8) }},
+		{"another node's touch of the old time", func(_, other *mount, _ *sim.Process, ino uint64, set int64) { other.ok(other.send(touchTo(ino, set))) }},
+		{"another node's touch of an earlier one", func(_, other *mount, _ *sim.Process, ino uint64, set int64) {
+			other.ok(other.send(touchTo(ino, set-7)))
+		}},
+		{"a stat whose answer the kernel discards", func(h, _ *mount, _ *sim.Process, ino uint64, _ int64) { h.mtime(ino) }},
+		{"a stat", func(_, _ *mount, r *sim.Process, _ uint64, _ int64) { r.Stat() }},
+		{"a getxattr", func(h, _ *mount, _ *sim.Process, ino uint64, _ int64) {
+			h.ctx.Now += h.m.cacheFor() + 1
+			h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpGetxattr, NodeID: ino, Name: []byte("user.x"), Size: 64}), ENODATA)
+		}},
+		{"a touch of the old time", func(_, _ *mount, r *sim.Process, _ uint64, set int64) { r.Utimes(set) }},
+		{"a touch of an earlier one", func(_, _ *mount, r *sim.Process, _ uint64, set int64) { r.Utimes(set - 7) }},
+	}
+	n := len(steps)
+	for seq := range n * n * n {
+		h, k, _, r := markedFile(t, 2)
+		ino := h.m.handles[r.Fh()].ino
+		r.Read(0, 8)
+		h.kernel(k, -1)
+		set, other := h.attr(ino).Mtime, otherNode(h)
+		setBack(h, ino, 8)
+		order := []int{seq / n / n, seq / n % n, seq % n}
+		for _, i := range order {
+			steps[i].do(h, other, r, ino, set)
+			h.kernel(k, -1)
+		}
+		if got := underLock(h, k, r); !bytes.Equal(got, words(8, 0, 8)) {
+			t.Errorf("%s, %s, %s: the read under the lock returned %x", steps[order[0]].name, steps[order[1]].name, steps[order[2]].name, got)
+		}
+	}
+}
+
+// A change of the ctime alone, on either node, costs the readers of a cached file nothing: rounds of
+// a stat and a read through a handle open since before it, once a lock's grant dropped the kernel's
+// attributes, find every page, and their attributes are cached again.
+func TestAChangeOfTheCtimeAloneKeepsThePagesCached(t *testing.T) {
+	xattr := func(ino uint64) fuseproto.Request {
+		return fuseproto.Request{Opcode: fuseproto.OpSetxattr, NodeID: ino, Name: []byte("user.x"), Data: []byte("v")}
+	}
+	own := func(o fuseproto.Setattr) func(uint64) fuseproto.Request {
+		return func(ino uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: o}
+		}
+	}
+	for name, change := range map[string]func(ino uint64) fuseproto.Request{
+		"chmod":    own(fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: 0o660}),
+		"chown":    own(fuseproto.Setattr{Valid: fuseproto.AttrUID | fuseproto.AttrGID, UID: 7, GID: 7}),
+		"setxattr": xattr,
+		"link": func(ino uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: meta.RootInode, OldNodeID: ino, Name: []byte("g")}
+		},
+		"rename": func(uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpRename, NodeID: meta.RootInode, NewDir: meta.RootInode, Name: []byte("f"), NewName: []byte("g")}
+		},
+	} {
+		for _, here := range []bool{false, true} {
+			h, k, _, r := markedFile(t, 8)
+			ino := h.m.handles[r.Fh()].ino
+			round := func() {
+				r.Stat()
+				h.kernel(k, -1)
+				for pg := range 8 {
+					r.Read(int64(pg*sim.PageSize), 8)
+					h.kernel(k, -1)
+				}
+			}
+			round()
+			node := h
+			if !here {
+				node = otherNode(h)
+			}
+			node.ok(node.send(change(ino)))
+			r.Lock(true)
+			h.kernel(k, -1)
+			h.kreads = 0
+			for range 5 {
+				round()
+			}
+			if h.kreads != 0 || h.m.nodes[ino].owed {
+				t.Errorf("%s (this node's: %v): %d pages read again in 5 rounds, attributes uncached: %v", name, here, h.kreads, h.m.nodes[ino].owed)
+			}
 		}
 	}
 }

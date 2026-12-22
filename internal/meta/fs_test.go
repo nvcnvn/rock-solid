@@ -162,7 +162,7 @@ func (h *fsT) create(dir uint64, name string, child uint64, a Attr) {
 }
 
 func TestFSValuesRoundTrip(t *testing.T) {
-	a := Attr{Mode: ModeFile | 0o640, Nlink: 3, UID: 1000, GID: 100, Size: 5000, AllocEnd: 1, Atime: -5 * second, Mtime: 1000*second + 5, Ctime: 1 << 62}
+	a := Attr{Mode: ModeFile | 0o640, Nlink: 3, UID: 1000, GID: 100, Size: 5000, AllocEnd: 1, Atime: -5 * second, Mtime: 1000*second + 5, Ctime: 1 << 62, SetBacks: 1<<32 - 1}
 	var d Attr
 	if err := DecodeAttr(AppendAttr(nil, &a), &d); err != nil || d != a {
 		t.Fatalf("attributes %+v came back %+v, %v", a, d, err)

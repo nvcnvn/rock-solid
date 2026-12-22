@@ -212,8 +212,9 @@ type plants struct {
 	// the grant, truncHeldSize judges a SETATTR's resize by the size held, sizeOwn commits the node's own end as the size, below
 	// another node's committed end, and appendAtKernel writes an O_APPEND WRITE at the offset the
 	// kernel sent, and keyDropsAsked drops the kernel's attributes as a settle finds a key while
-	// an attribute request of the file is in hand.
-	lockKeepsAttrs, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked bool
+	// an attribute request of the file is in hand, and setBackUnseen takes a file whose mtime
+	// another node set back after a write for unchanged.
+	lockKeepsAttrs, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked, setBackUnseen bool
 	// startUnsized leaves the size out of what a mount's start takes from the volume's record, and
 	// overQuota lets a write grow the volume past the room its last sum left.
 	startUnsized, overQuota bool

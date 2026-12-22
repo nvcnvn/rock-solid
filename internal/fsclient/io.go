@@ -624,6 +624,9 @@ func (m *Machine) commit(o *op, out *Output) {
 		o.step = 0
 		m.commit(o, out)
 	case 0:
+		if n != nil {
+			n.reached(m.handles[o.req.Fh])
+		}
 		if n == nil || !n.wrote && !m.fenced(&o.req) {
 			m.empty(o, out)
 			return
