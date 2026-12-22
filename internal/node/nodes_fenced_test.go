@@ -58,5 +58,8 @@ func TestNodesRunAFencedVoterFirstInANodesListMarksNoLiveDiskDown(t *testing.T) 
 				}
 			}
 		}
+		if !r.until(settleWithin, r.settled) {
+			t.Fatalf("seed %d: never settled after the restart: %s", seed, r.unsettled())
+		}
 	})
 }

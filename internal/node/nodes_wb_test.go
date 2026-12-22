@@ -115,6 +115,8 @@ type wbRun struct {
 	members []ops.Member
 	wbCounts
 	wbResume
+	// dropAnswer plants a lost answer (sim.Calls.Drop).
+	dropAnswer int
 }
 
 // wbBeat is a heartbeat of node 4: its session, and whether it reported pool 1, that pool's
@@ -859,18 +861,6 @@ func (w *wbRun) giveUpUnfound() {
 // outlasts them.
 func (w *wbRun) running() bool {
 	return !slices.ContainsFunc(w.ns, func(sr *storeRep) bool { return w.s.Node(sr.id).Paused() })
-}
-
-// stuck is the first process whose last call, invoked over half the quiet time before the run's
-// end, has not returned: once the faults stop, every call returns, with or without an error.
-func (w *wbRun) stuck() error {
-	for _, pr := range w.procs {
-		if op := w.hist.Ops()[max(pr.op, 0)]; pr.p.Busy() && op.Invoke+wbQuiet/2 < w.s.Time() {
-			w.t.Logf("mount:\n%s", w.g.Dump(nil))
-			return fmt.Errorf("at %d client %d's call %+v, invoked at %d, has not returned\n%s", w.s.Time(), pr.client, op, op.Invoke, w.ring.write(nil))
-		}
-	}
-	return nil
 }
 
 // wbSeeds is how many seeds TestMountsWriteBackUnderTheLeadersGrants runs from wbFirstSeed: one
