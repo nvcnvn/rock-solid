@@ -102,14 +102,14 @@ func (g *Mount) appendRead(b []byte, s *sentRead) []byte {
 }
 
 // Refusing says why the mount refuses changes, "" while it does not: the process of a lock of a
-// session it left, which still relies on it.
+// session it left, which may still rely on it.
 func (m *Machine) Refusing() string {
 	if len(m.leftLocks) == 0 {
 		return ""
 	}
 	l := m.leftLocks[0]
 	b := strconv.AppendUint([]byte("pid "), uint64(l.PID), 10)
-	b = appendIno(append(b, " relies on a lock of inode "...), l.Ino)
+	b = appendIno(append(b, " may rely on a lock of inode "...), l.Ino)
 	b = append(b, " that its session's fence lost; changes fail until it unlocks or closes the file"...)
 	if len(m.leftLocks) > 1 {
 		b = strconv.AppendInt(append(b, " ("...), int64(len(m.leftLocks)), 10)

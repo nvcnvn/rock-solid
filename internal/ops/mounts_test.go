@@ -289,7 +289,7 @@ func TestAMountWaitingForItsVolumeOrWithNodeLocalLocksShowsInStatus(t *testing.T
 	}
 	c = newCluster(1)
 	scenarios["mount_refusing_changes"](c)
-	if text := c.status().Text(); !strings.Contains(text, "refuses changes: pid 5 relies on a lock of inode 0x6 that its session's fence lost; changes fail until it unlocks or closes the file · mount_refusing_changes") {
+	if text := c.status().Text(); !strings.Contains(text, "refuses changes: pid 5 may rely on a lock of inode 0x6 that its session's fence lost; changes fail until it unlocks or closes the file · mount_refusing_changes") {
 		t.Errorf("status lacks the refusal:\n%s", text)
 	}
 	c = newCluster(1)

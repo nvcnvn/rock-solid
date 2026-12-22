@@ -881,7 +881,7 @@ func TestAMountChangesNothingWhileALockOfItsLeftSessionIsHeld(t *testing.T) {
 		h.serve()
 		fh := h.open(data).Fh
 		h.errno(h.write(data, fh, 0, []byte("10 42102\n")), EIO)
-		if why := h.m.Refusing(); !strings.HasPrefix(why, "pid 1 relies on a lock of inode ") {
+		if why := h.m.Refusing(); !strings.HasPrefix(why, "pid 1 may rely on a lock of inode ") {
 			t.Fatalf("refusing %q", why)
 		}
 		h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpMkdir, NodeID: meta.RootInode, Name: []byte("d"), Mode: 0o755}), EIO)

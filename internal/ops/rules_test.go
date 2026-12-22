@@ -100,7 +100,7 @@ var scenarios = map[string]func(c *cluster){
 	},
 	"mount_refusing_changes": func(c *cluster) {
 		m := &c.node(1).Mounts[0]
-		m.State, m.Error = "refusing changes", "pid 5 relies on a lock of inode 0x6 that its session's fence lost; changes fail until it unlocks or closes the file"
+		m.State, m.Error = "refusing changes", "pid 5 may rely on a lock of inode 0x6 that its session's fence lost; changes fail until it unlocks or closes the file"
 	},
 	"mount_stopped": func(c *cluster) {
 		m := &c.node(1).Mounts[0]
