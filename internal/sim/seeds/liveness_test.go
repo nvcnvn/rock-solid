@@ -78,7 +78,6 @@ var owed = map[string]bool{
 	"TestChunkClientsNextHolderOnAnOldTable":                                true,
 	"TestChunkClientsWriteAcrossPrimaryChangesAndAFence":                    true,
 	"TestGiveUpsUnderFaultsLoseOnlyWhatIsLost":                              true,
-	"TestMetaReplicasOnADeviceCheckpointCompactAndRecover":                  true,
 	"TestNoChunkOfADeletedVolumeOutlivesItsSweep":                           true,
 	"TestNoFencedSessionsWriteIsApplied":                                    true,
 	"TestNoGrantIsRaisedWhileARefillCopies":                                 true,
