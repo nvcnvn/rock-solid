@@ -102,6 +102,15 @@
 \* lapses every grant to and from the node at once, its restart wait counted in. Each rule
 \* the design states is a BOOLEAN constant: the ci and deep configurations set every one
 \* TRUE, and each negative configuration turns one off.
+\*
+\* Taken as one step, though the code takes several, and why that is safe or what checks it:
+\* - An election, an append and a membership question: the message and its answer. etcd-raft's own
+\*   spec checks the first two; a removal, once committed, is never undone, so an answer that says so
+\*   stays true however late.
+\* - Lapse: the leader's count ends first by the lease-time rule, then the support (epoch model).
+\* - Delete: the state goes in several writes. A crash between them is outside this spec;
+\*   the restart tests cover a removal learned and a delete done, not one half done.
+\* - Fence, Propose: a proposal and its apply are apart here too, as entries of the log.
 
 EXTENDS Integers, Sequences, FiniteSets, TLC
 

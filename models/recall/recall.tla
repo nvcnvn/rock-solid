@@ -43,6 +43,19 @@
 \* last writes its predecessor left uncommitted is left out.
 \* Each rule the design states is a BOOLEAN constant: the ci
 \* and deep configurations set every one TRUE, and each negative configuration turns one off.
+\*
+\* Taken as one step, though the code takes several, and why that is safe or what checks it:
+\* - A commit (Close, Fsync, Fdatasync, Unlock, a recall's flush): the Txn is sent, the node serves
+\*   on, the answer lands. Not safe by itself: a write acknowledged in between must still be
+\*   committed by its own close (issue #369).
+\* - Truncate: the daemon reads the size, then its Txn checks what it read. The read must be of the
+\*   committed size, not one the node held from before (issue #370).
+\* - A node's processes, handles and requests in flight: one holder, one append and one attribute
+\*   request at a time. A key the node holds passes between its processes with no step here.
+\* - Grant: the keys are read, then the Txn checks each key and each gap between them; the drop of
+\*   the attributes marks any fetch sent before it as older, so none is taken for the grant's.
+\* - OpenFirst: the owner registers and reads the attributes in one turn.
+\* - Recalls, modes and the append key have no code yet.
 
 EXTENDS Integers, FiniteSets, TLC
 
