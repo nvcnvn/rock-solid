@@ -3,18 +3,32 @@ package sim
 import "github.com/nvcnvn/rock-solid/internal/fuseproto"
 
 // Truncate sets the file's size with ftruncate(2): SETATTR of the size on the handle, attribute
-// changes held off until it is answered, then the reply's attributes taken as fuse_do_setattr
-// (dir.c) takes them: whatever attr_version says, with a timeout of 0 if the attributes changed
-// since the request was sent, and every page dropped only if the size changed, never at a new
-// mtime. The daemon sets the times: a SETATTR of the size carries none (update_mtime, dir.c).
+// changes held off until it is answered, every page dropped only if the size changed. The daemon sets
+// the times: a SETATTR of the size carries none (update_mtime, dir.c).
 func (p *Process) Truncate(size int64) {
 	p.start([OpWords]uint64{FileTruncate | p.held(), uint64(size)})
+	p.file.in.sizeUnstable = true
+	p.setattr(fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrFh, Fh: p.file.fh, Size: uint64(size)}, func(errno int32) {
+		p.file.in.sizeUnstable = false
+		p.finish([OpWords]uint64{uint64(errno)})
+	})
+}
+
+// Utimes sets the file's mtime by path, in no history: SETATTR of the mtime alone.
+func (p *Process) Utimes(ns int64) {
+	p.setattr(fuseproto.Setattr{Valid: fuseproto.AttrMtime, Mtime: uint64(ns / 1e9), MtimeNsec: uint32(ns % 1e9)}, func(int32) {})
+}
+
+// Stat is an fstat(2), in no history: a GETATTR that names no handle, once the attributes expired.
+func (p *Process) Stat() { p.updateAttributes(false, func() {}) }
+
+// setattr sends s and takes the reply's attributes as fuse_do_setattr (dir.c) does: whatever
+// attr_version says, with a timeout of 0 if the attributes changed since the request was sent, and
+// every page dropped only if the size changed, never at a new mtime.
+func (p *Process) setattr(s fuseproto.Setattr, then func(errno int32)) {
 	m, in := p.m, p.file.in
-	in.sizeUnstable = true
 	version := m.attrVersion
-	m.send(&fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: in.id, PID: p.client,
-		Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrFh, Fh: p.file.fh, Size: uint64(size)}}, func(errno int32, body []byte) error {
-		in.sizeUnstable = false
+	m.send(&fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: in.id, PID: p.client, Setattr: s}, func(errno int32, body []byte) error {
 		if errno == 0 {
 			sec, nsec, a, err := fuseproto.DecodeAttrOut(body)
 			if err != nil {
@@ -32,7 +46,7 @@ func (p *Process) Truncate(size int64) {
 				in.invalidate(0, -1)
 			}
 		}
-		p.finish([OpWords]uint64{uint64(errno)})
+		then(errno)
 		return nil
 	})
 }

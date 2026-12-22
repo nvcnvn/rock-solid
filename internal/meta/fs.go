@@ -14,7 +14,7 @@ import (
 
 // The offsets of an inode's attribute fields, each 8 bytes big-endian, under its a key.
 const (
-	AttrMode     uint16 = 8 * iota // file type and permission bits, as st_mode
+	AttrMode     uint16 = 8 * iota // file type and permission bits, as st_mode, and SetBacks in the upper 4 bytes
 	AttrNlink                      // links, a directory's 2 plus its subdirectories
 	AttrUID                        // owner
 	AttrGID                        // group
@@ -63,10 +63,13 @@ var ErrBadValue = errors.New("meta: bad fs value")
 
 // Attr is an inode's attributes. Times are nanoseconds since the Unix epoch. Chunks HoleLo up to
 // HoleHi, below AllocEnd, hold no data either, and a write there raises as one past AllocEnd does.
+// SetBacks counts the calls that set a file's Mtime no later than it was, the only way a change of
+// its bytes can leave Mtime where it was, as every commit of bytes moves it on.
 type Attr struct {
 	Mode, Nlink, UID, GID, Size, AllocEnd uint64
 	Atime, Mtime, Ctime                   int64
 	HoleLo, HoleHi                        uint64
+	SetBacks                              uint32
 }
 
 // Holds reports that chunks first … last may hold data without a raise: below AllocEnd and
@@ -144,7 +147,7 @@ func TimeOf(f uint64) int64 { return int64(f ^ 1<<63) }
 // AppendAttr appends a's encoding to dst.
 func AppendAttr(dst []byte, a *Attr) []byte {
 	be := binary.BigEndian
-	for _, f := range [...]uint64{a.Mode, a.Nlink, a.UID, a.GID, a.Size, a.AllocEnd, TimeField(a.Atime), TimeField(a.Mtime), TimeField(a.Ctime)} {
+	for _, f := range [...]uint64{uint64(a.SetBacks)<<32 | a.Mode, a.Nlink, a.UID, a.GID, a.Size, a.AllocEnd, TimeField(a.Atime), TimeField(a.Mtime), TimeField(a.Ctime)} {
 		dst = be.AppendUint64(dst, f)
 	}
 	if a.HoleLo < a.HoleHi {
@@ -161,7 +164,7 @@ func DecodeAttr(b []byte, a *Attr) error {
 	}
 	be := binary.BigEndian
 	*a = Attr{
-		Mode: be.Uint64(b), Nlink: be.Uint64(b[AttrNlink:]), UID: be.Uint64(b[AttrUID:]), GID: be.Uint64(b[AttrGID:]),
+		Mode: uint64(be.Uint32(b[4:])), SetBacks: be.Uint32(b), Nlink: be.Uint64(b[AttrNlink:]), UID: be.Uint64(b[AttrUID:]), GID: be.Uint64(b[AttrGID:]),
 		Size: be.Uint64(b[AttrSize:]), AllocEnd: be.Uint64(b[AttrAllocEnd:]),
 		Atime: TimeOf(be.Uint64(b[AttrAtime:])), Mtime: TimeOf(be.Uint64(b[AttrMtime:])), Ctime: TimeOf(be.Uint64(b[AttrCtime:])),
 	}

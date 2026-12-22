@@ -475,6 +475,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 		case s.Valid&fuseproto.AttrMtime != 0:
 			b.Mtime = setTime(s.Mtime, s.MtimeNsec)
 		}
+		if s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0 && b.Mtime <= a.Mtime {
+			b.SetBacks++
+		}
 		if b.Mtime != a.Mtime {
 			f = append(f, meta.Field{Off: meta.AttrMtime, V: meta.TimeField(b.Mtime)})
 		}
@@ -502,7 +505,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		n.stored(&o.attr)
 		m.change(n)
 		if s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0 && o.req.Opcode != fuseproto.OpFallocate {
-			n.reported = 0
+			n.reported, n.hidden, n.owed = 0, false, false
 		}
 		if cut {
 			n.written, n.lowered = min(n.written, n.attr.Size), m.seq
@@ -525,7 +528,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			// another node's commit: shown 1 ns short with no timeout, the next fetch's mtime differs
 			// and drops them, so the lock's next holder reads that commit.
 			a.Mtime--
-			n.size, n.mtime = a.Size, a.Mtime
+			n.size, n.mtime, n.top = a.Size, a.Mtime, a.Mtime
 		} else {
 			_, valid = m.timeouts(ino, a.Mode)
 		}

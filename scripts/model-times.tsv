@@ -334,6 +334,7 @@ recall/ci-mapped.cfg	142
 recall/ci-raise-lapse.cfg	304
 recall/ci-raise.cfg	275
 recall/ci-resend.cfg	31
+recall/ci-set-times.cfg	133
 recall/ci.cfg	231
 recall/neg-ack-any-recall.cfg	2
 recall/neg-ack-before-size.cfg	1
@@ -371,6 +372,7 @@ recall/neg-release-forgets-peers.cfg	5
 recall/neg-rereg-no-mode.cfg	2
 recall/neg-rereg-no-wrote.cfg	24
 recall/neg-reval-same-mtime.cfg	2
+recall/neg-set-times-unseen.cfg	3
 recall/neg-settle-drops-asked.cfg	2
 recall/neg-sync-no-mtime.cfg	1
 recall/neg-timeout-answer.cfg	1

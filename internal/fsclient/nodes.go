@@ -37,15 +37,21 @@ type node struct {
 	step      uint64
 	// dropped is set once a reply may have dropped the kernel's pages of it (dropping); reads then
 	// holds the bytes the READs received since the last write-through WRITE asked for. size and
-	// mtime are what the kernel holds, as the replies and its own writes set them; reported is an
-	// mtime the kernel was shown past the stored one.
+	// mtime are what the kernel holds, as the replies and its own writes set them, unless it
+	// discarded one, and top the latest mtime a reply showed it since a SETATTR's; reported is an
+	// mtime the kernel was shown past the stored one. hidden says only reads were shown it, so
+	// a stat is given the stored one; owed that they still are, with no timeout, as the kernel may
+	// hold pages from before a change that left the stored mtime where it was (unseen).
 	dropped bool
 	reads   span
 	// lossy is set once a handle of it took a loss, until an open finds none untold.
 	lossy    bool
 	size     uint64
 	mtime    int64
+	top      int64
 	reported int64
+	hidden   bool
+	owed     bool
 	// busy is the request changing its attributes; queue waits for it. draining holds every
 	// WRITE behind busy while an owner's drain of the file runs.
 	busy     *op
@@ -84,6 +90,8 @@ type handle struct {
 	direct       bool
 	lost         fuseproto.Errno
 	open, failed uint64
+	// drops is the node's reported when its open had the kernel drop the file's pages while owed.
+	drops int64
 	// count is the entries a directory handle returned, the last of its own names last, empty
 	// while it returned only "." and "..".
 	count uint64
@@ -111,6 +119,7 @@ func (n *node) transfer(r *fuseproto.Request, now int64, direct bool) {
 		n.size = max(n.size, hi)
 		if direct || n.reads.overlaps(lo, hi, r.PID) {
 			n.reported = meta.Mtime(max(n.attr.Mtime, n.reported), now, 0)
+			n.hidden, n.owed = false, false
 		}
 		if r.OpFlags&fuseproto.WriteCache == 0 {
 			n.reads.n = 0
@@ -126,7 +135,56 @@ func (n *node) stored(a *meta.Attr) {
 	if n.reported >= a.Mtime {
 		n.reported++
 	} else {
-		n.reported = 0
+		n.reported, n.hidden, n.owed = 0, false, false
+	}
+}
+
+// take takes a, n's attributes as the store holds them, noting a write of another node's that the
+// kernel would not see in them: one after which the mtime is no later than one it was shown, which
+// it may hold. The mtime n held before does not tell, as a fetch for a getxattr or a commit shows the
+// kernel none; one that did not move hides a write only if a call set it back (meta.Attr.SetBacks), so
+// a chmod, chown, link, rename or setxattr, which moves the ctime alone, costs nothing.
+func (m *Machine) take(n *node, a *meta.Attr) {
+	old := n.attr
+	n.attr = *a
+	switch {
+	case old.Mode&meta.ModeType != meta.ModeFile:
+	case a.Mtime == old.Mtime && (a.SetBacks == old.SetBacks || m.plant.setBackUnseen):
+	case max(n.top, n.reported) >= a.Mtime:
+		n.unseen()
+	default:
+		n.owed = false
+	}
+}
+
+// unseen notes a change of n that its stored mtime may not show the kernel, as another node's write
+// followed by a utimes back to the old time: n's reads are shown an mtime no kernel of the node was
+// shown, whose answer drops the pages. A stat is still given the stored one, unless it was shown one
+// past it already. The kernel may discard an answer, so reads are shown it until a request comes
+// through a handle whose open dropped the pages since (reached).
+func (n *node) unseen() {
+	if n.attr.Mode&meta.ModeType != meta.ModeFile {
+		return
+	}
+	n.hidden = n.hidden || n.reported <= n.attr.Mtime
+	n.reported = max(n.attr.Mtime, n.reported) + 1
+	if n.reported == n.mtime {
+		n.reported++
+	}
+	n.owed = n.hidden
+}
+
+// reached notes a request through h, which the kernel sends once h's open is done with the pages.
+func (n *node) reached(h *handle) {
+	n.owed = n.owed && (h == nil || h.drops != n.reported)
+}
+
+// revalidated sets the mtime a, n's attributes shown to a read or lseek through h, is to have.
+func (n *node) revalidated(h *handle, a *meta.Attr) {
+	n.reached(h)
+	if n.owed {
+		a.Mtime = n.reported
+		a.Ctime = max(a.Ctime, a.Mtime)
 	}
 }
 
@@ -188,7 +246,7 @@ func (s *span) overlaps(lo, hi uint64, pid uint32) bool {
 // it holds the inode, past held lookups, at another size or mtime (fuse_change_attributes).
 func dropping(n *node, a *meta.Attr, held uint64) {
 	n.dropped = n.dropped || n.lookups > held && (a.Size != n.size || a.Mtime != n.mtime)
-	n.size, n.mtime = a.Size, a.Mtime
+	n.size, n.mtime, n.top = a.Size, a.Mtime, max(n.top, a.Mtime)
 }
 
 func (m *Machine) node(ino uint64) *node {

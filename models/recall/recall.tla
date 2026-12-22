@@ -58,6 +58,7 @@ CONSTANTS
     MaxTruncates,          \* truncates to a smaller size,
     TruncSizes,            \* and the sizes, in regions, one may set
     MaxLocks,              \* grants of the file's lock
+    MaxSetTimes,           \* utimes that set the mtime back to the one before a node's writes
     SplitRelease,          \* a release's commit is in flight while the node goes on
     Tier2AtStart           \* the format level brings Tier 2 from the start (else Raise)
 
@@ -108,6 +109,7 @@ CONSTANTS
     GrantRefetches,         \* and the daemon's own: its next READ fetches them
     GrantTruncFetches,      \* and its next truncate compares against the size so fetched
     SettleSparesAsked,      \* a successor's settle of the key keeps an answer in flight
+    SetBackSeen,            \* a node shows its kernel a write whose mtime a utimes set back
     ReleaseCarriesPeers     \* a release commits again what another process of the node let go
                             \* of while its commit was in flight, before the key is free
 
@@ -229,7 +231,7 @@ Init ==
     /\ mp = [n \in Nodes |-> FALSE]
     /\ budget = [w |-> MaxWrites, o |-> MaxFailovers, l |-> MaxLost, p |-> MaxPauses,
                  x |-> MaxLapses, r |-> MaxResends, a |-> MaxAppends, m |-> MaxMaps,
-                 t |-> MaxTruncates, k |-> MaxLocks]
+                 t |-> MaxTruncates, k |-> MaxLocks, s |-> MaxSetTimes]
     /\ cut = NoCut /\ drain = NoDrain
     /\ dr = [n \in Nodes |-> [st |-> "no", ep |-> 0, pd |-> FALSE, cl |-> 0]]
     /\ stale = {} /\ hdrop = {} /\ lk = "none" /\ rel = NoRel
@@ -613,6 +615,36 @@ Fsync(n) ==
     /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = Superseded(@, Buffered(n))]
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                    ksize, fetch, dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, budget>>
+
+\* cl with what processes of n let go of, or a utimes on n commits, a floor from then on: under
+\* SplitRelease its commit is still to come, and a grant on another node, once the key is free,
+\* asks for it.
+Owes(n, cl) ==
+    [cl EXCEPT ![n] = [r \in Regions |->
+        IF \E w \in hist.acked : /\ w.n = n /\ w.r = r /\ w.id = Flushed(n)[r] /\ w.id \notin hist.failed
+        THEN Flushed(n)[r] ELSE @[r]]]
+
+\* utimes() after n's writes, Tier 1 alone: the daemon flushes its buffer and commits the size with the
+\* time it is given, here the mtime from before the writes, which the other kernels may still
+\* hold, and counts the writes committed, so no later close moves the mtime for them. The ctime
+\* moves all the same, which an open compares (kpo), and so does the count of the mtimes set
+\* back: with SetBackSeen a node that finds it moved gives its reads an mtime its kernel does not hold,
+\* as if the stored one had moved. A chmod, a rename or an xattr's change, which moves neither the mtime
+\* nor the count, is left out: it asks nothing of the kernel's pages.
+\* kmt is the kernel's own mtime against the stored one, so a rule comparing with what the
+\* daemon last fetched, which a getxattr or a commit does with no word to the kernel, passes here
+\* where it hides a write: the code compares with what its replies showed the kernel, checked by
+\* TestALockCarriesAWriteWhoseMtimeWasSetBackAfterAFetchTheKernelNeverSaw.
+SetTimes(n) ==
+    /\ ~tier2 /\ budget.s > 0 /\ Open(n) /\ Serving(n) /\ iw[n] /\ dr[n].st = "no" /\ app[n].st = "none"
+    /\ budget' = [budget EXCEPT !.s = @ - 1]
+    /\ store' = Flushed(n) /\ size' = DSize(n)
+    /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
+    /\ iw' = [iw EXCEPT ![n] = FALSE]
+    /\ kmt' = [m \in Nodes |-> ~SetBackSeen /\ m # n /\ kmt[m]] /\ kpo' = [m \in Nodes |-> FALSE]
+    /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = Owes(n, Superseded(@, Buffered(n)))]
+    /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
+                   ksize, fetch, dflags, oq, wq, lease, paused, evicted, fenced, rereg>>
 
 \* fdatasync(): the daemon flushes its buffer, first committing a new mtime if it owes one,
 \* and commits the size, with the mtime, only when the flushed writes extend it.
@@ -1196,13 +1228,6 @@ Unlock(n) ==
                    ksize, fetch, dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg,
                    tier2, held, avars, mp, budget, tvars, rel>>
 
-\* What processes of n let go of is the lock's floor from then on, though its commit is still
-\* to come: a grant on another node, once the key is free, asks for it.
-Owes(n, cl) ==
-    [cl EXCEPT ![n] = [r \in Regions |->
-        IF \E w \in hist.acked : /\ w.n = n /\ w.r = r /\ w.id = Flushed(n)[r] /\ w.id \notin hist.failed
-        THEN Flushed(n)[r] ELSE @[r]]]
-
 \* (SplitRelease) The holder lets go: its daemon sends the commit of the writes it buffers.
 ReleaseSend(n) ==
     /\ SplitRelease /\ lk = n /\ ~rel.on /\ Serving(n) /\ dr[n].st = "no" /\ app[n].st = "none"
@@ -1306,7 +1331,7 @@ LockStep ==
 
 Steps ==
     \/ /\ \/ /\ \/ \E n \in Nodes, r \in Regions : ReadCached(n, r) \/ ReadDirect(n, r) \/ Write(n, r)
-                \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ Fsync(n) \/ Fdatasync(n)
+                \/ \E n \in Nodes : \/ OpenFirst(n) \/ OpenMore(n) \/ Fsync(n) \/ Fdatasync(n) \/ SetTimes(n)
                                     \/ AttrReply(n)
                                     \/ Pause(n) \/ LeaseEnd(n) \/ Renew(n) \/ Evict(n)
                                     \/ AttrExpire(n) \/ TimeoutAnswer(n) \/ Resend(n)
