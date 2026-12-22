@@ -2757,6 +2757,8 @@ NoLost == [c |-> 0, v |-> 0]
 LostRecords(d) ==
     {NoLost} \cup IF "lostrec" \in plan.f THEN UNION {{[c |-> c, v |-> v] : v \in dlog[d][c]} : c \in Chunk} ELSE {}
 
+\* Assumed of the code: a restarted node's first table is never older than one
+\* its earlier run held. CtlHost.send keeps it ("Restarts" in docs/design/epochs.md).
 RestartState(n) ==
     /\ run' = [run EXCEPT ![n] = @ + 1]
     /\ pr' = [pr EXCEPT ![n] = [p \in PG |->
