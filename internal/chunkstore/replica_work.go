@@ -88,6 +88,7 @@ func (r *Replica) drainStore(ctx *core.Context, out *ReplicaOutput) {
 			r.leads[i].active, r.leads[i].serving, r.leads[i].asking, r.leads[i].peer = false, false, true, nil
 		}
 		r.recs = r.recs[:0]
+		r.membersAsk(out)
 	}
 	out.Mail = append(out.Mail, r.sout.Mail...)
 	acts := r.sout.Actions
