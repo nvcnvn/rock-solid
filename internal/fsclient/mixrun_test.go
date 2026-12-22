@@ -480,7 +480,8 @@ func attrsDropped(pr *runProc, from core.Tick) bool {
 // logRead checks a read of the whole log under the lock: it holds whole and once every append let
 // go of before the lock's grant, and the process's own append in the hold unless an adoption listed
 // its handle Lost, the loss its next fsync or close reports. A read a fault may cut
-// short goes no further, nor one whose session may have lost the lock since the grant.
+// short goes no further, nor one whose kernel dropped an attribute answer since the grant or whose
+// session may have lost the lock since.
 func (r *fsRun) logRead(pr *runProc, s *mixProc, i int) {
 	m, data := r.mix, pr.p.Data
 	if r.lockLost(pr.d.k, s.grant, r.hist.Ops()[i].Complete) {
@@ -495,7 +496,7 @@ func (r *fsRun) logRead(pr *runProc, s *mixProc, i int) {
 		if a.at >= s.grant || n == 1 {
 			continue
 		}
-		if n == 0 && r.mayStopShort(i, pr.openAt) {
+		if n == 0 && (r.mayStopShort(i, pr.openAt) || attrsDropped(pr, s.grant)) {
 			s.bad = true
 			return
 		}
