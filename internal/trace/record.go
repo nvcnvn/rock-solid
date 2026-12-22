@@ -243,6 +243,8 @@ const (
 	// whose extent holds the bad blocks, which may lie outside them, and version the version the disk's live map
 	// stores that extent at.
 	OutRot
+	// OutFile is a file client's step on a file, by its mount's session: ino session step v w, step a FileStep, which says what v and w are.
+	OutFile
 	numNames
 )
 
@@ -399,6 +401,7 @@ var schemas = [numNames]schema{
 	OutBaseAsk:        {"BaseAsk", KindOutput, []field{fChunk, fVer, {"block", typeNum}, fDisk}},
 	OutBaseAnswer:     {"BaseAnswer", KindOutput, []field{fChunk, fVer, {"block", typeNum}, {"node", typeNum}, {"status", typeNum}}},
 	OutBaseEnd:        {"BaseEnd", KindOutput, []field{fChunk, fVer, {"block", typeNum}, {"how", typeNum}}},
+	OutFile:           {"File", KindOutput, []field{{"ino", typeNum}, {"session", typeNum}, {"step", typeNum}, {"v", typeNum}, {"w", typeNum}}},
 	OutRot:            {"Rot", KindOutput, []field{fDisk, fChunk, {"block", typeNum}, fVer}},
 }
 

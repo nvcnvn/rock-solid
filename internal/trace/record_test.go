@@ -103,6 +103,7 @@ var everyName = []string{
 	"1000266 2 output pass=95 BaseAsk chunk=9 version=4294967298 block=3 disk=1",
 	"1000267 2 output pass=96 BaseAnswer chunk=9 version=4294967298 block=3 node=0 status=5",
 	"1000268 2 output pass=97 BaseEnd chunk=9 version=4294967298 block=3 how=1",
+	"1000269 2 output pass=98 File ino=9 session=7 step=9 v=8192 w=4096",
 	"1000269 0 output pass=98 Rot disk=2 chunk=9 block=3 version=4294967298",
 }
 

@@ -150,6 +150,8 @@ type fsRun struct {
 	adversary *core.Rand
 	// tape records the run's calls and faults, for the steps a failure names.
 	tape *sim.Tape
+	// conform, when set, keeps the daemons' file steps for scripts/conform.sh.
+	conform *fileTrace
 	// writeBack has the daemons buffer WRITEs under a grant they never use up.
 	writeBack bool
 	// zeroOwed has the devices take a granted flush of a file every handle of it on the node owes a
@@ -816,6 +818,7 @@ func (r *fsRun) ack() {
 	if !ok {
 		return
 	}
+	r.conform.table(&t)
 	for _, m := range r.reps {
 		if n := r.s.Node(uint32(m.i)); n.Up() && m.s != nil && m.sess != r.key() {
 			m.sess = r.key()

@@ -1,0 +1,77 @@
+package trace
+
+// FileStep is a step of OutFile. Where w is dirty, it is 1 when the mount holds writes of the file no commit carried.
+type FileStep uint64
+
+// File steps.
+const (
+	// FileOpening: 0 0, an open sent to the file's owner.
+	FileOpening FileStep = iota + 1
+	// FileOpened: 0 dirty, a handle handed out.
+	FileOpened
+	// FileReleased: 0 dirty, a handle released, dirty before what the last release drops.
+	FileReleased
+	// FileSent: end dirty, a write up to byte end sent to its chunks' primaries.
+	FileSent
+	// FileUnwritten: 0 dirty, one that failed, or whose session the mount left.
+	FileUnwritten
+	// FileWrote: end dirty, a write up to byte end acknowledged.
+	FileWrote
+	// FileBuffered: end dirty, a write up to byte end taken into the write-back buffer, acknowledged.
+	FileBuffered
+	// FileRaise: size was, a Txn sent that raises the allocation and, over was, the size to that of the writes so far, with no mtime. A FileCommitted answers it.
+	FileRaise
+	// FileCommit: size was, a Txn sent that commits the writes so far, setting size where it finds was.
+	FileCommit
+	// FileCommitted: size dirty, its answer taken.
+	FileCommitted
+	// FileRefused: step dirty, a Txn or read recorded as step refused, or its answer not to be had.
+	FileRefused
+	// FileLost: 0 dirty, the mount's claim on the writes no commit carried given up, their handles told.
+	FileLost
+	// FileFlushed: 0 dirty, the end of a chunk write of all the write-back buffer held.
+	FileFlushed
+	// FileSync: id dirty, a FLUSH or FSYNC taken.
+	FileSync
+	// FileSynced: id dirty, one answered with no error, id 0 for an FDATASYNC, whose arrival has no record.
+	FileSynced
+	// FileUnsynced: id dirty, one answered with an error.
+	FileUnsynced
+	// FileTruncate: size was, a Txn sent that sets a caller's size and leaves a purge entry past it,
+	// was the size the mount compared it with.
+	FileTruncate
+	// FileResize: as FileTruncate, but it leaves none: the file grows, or has nothing allocated to cut.
+	FileResize
+	// FileTruncated: size dirty, the answer of either taken.
+	FileTruncated
+	// FileTimes: size was, a Txn sent that sets a caller's mtime and commits the writes so far.
+	FileTimes
+	// FileTimed: size dirty, its answer taken.
+	FileTimed
+	// FileLocked: mode dirty, the session's lock key taken, mode as meta.Holder has it.
+	FileLocked
+	// FileSettled: mode dirty, a key found held, a predecessor's or one whose answer was lost.
+	FileSettled
+	// FileRekeyed: mode dirty, the key's mode changed.
+	FileRekeyed
+	// FileLockShared: mode dirty, a lock granted under the key the session holds.
+	FileLockShared
+	// FileUnlockShared: 0 dirty, a lock let go of that leaves the key as it is.
+	FileUnlockShared
+	// FileUnlock: 0 dirty, a release of the key starts.
+	FileUnlock
+	// FileKept: 0 dirty, it ends with the key kept for another process of the mount.
+	FileKept
+	// FileFree: 0 dirty, a Txn sent that deletes the key.
+	FileFree
+	// FileUnlocked: 0 dirty, its answer taken, or the key found gone.
+	FileUnlocked
+	// FileDrain: term dirty, the answer to a drain asked by the owner of term sent.
+	FileDrain
+	// FileDrained: size cut, the attributes read with that answer taken, cut 1 when they show a purge pending.
+	FileDrained
+	// FileAdopted: lost dirty, a successor took over the mount and its handles of the file, lost 1 when it tells one that writes are lost.
+	FileAdopted
+	// FileFenced: 0 0, the session fenced, with ino 0.
+	FileFenced
+)

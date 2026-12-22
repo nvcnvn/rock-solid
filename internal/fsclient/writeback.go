@@ -3,6 +3,7 @@ package fsclient
 import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // wbuf is a file's write-back buffer: the acknowledged bytes [base, hi) of one chunk no flush has
@@ -96,6 +97,11 @@ func (m *Machine) count(o *op, n *node) {
 	n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
 	n.wrote, n.lastWrite, n.writes = true, max(n.lastWrite, o.now), n.writes+1
 	m.changed = m.changed || !wrote || !was && uncommitted(n)
+	step := trace.FileWrote
+	if o.step != writeChunk {
+		step = trace.FileBuffered
+	}
+	m.note(o, step, o.req.NodeID, o.req.Offset+uint64(o.req.Size))
 }
 
 // buffered answers a buffered WRITE, once a write that fills its chunk flushed it.
@@ -112,7 +118,7 @@ func (m *Machine) buffered(o *op, n *node, out *Output) {
 // and reports whether nothing was left to send. A flush in flight is not sent again.
 func (m *Machine) flush(o *op, n *node, out *Output) bool {
 	w := &n.wb
-	if w.base == w.hi {
+	if w.base == w.hi || m.plant.flushSkipped {
 		return true
 	}
 	m.chunks(o, ChunkCall{Off: w.base, Data: m.pool.Bytes(w.buf)[w.base-w.at : w.hi-w.at], Granted: true}, out)
@@ -128,6 +134,7 @@ func (m *Machine) flushDone(o *op, n *node) {
 	e := o.flushErr
 	o.flush, o.flushed, o.flushErr, m.changed = false, 0, 0, true
 	m.unbuffer(n)
+	m.note(o, trace.FileFlushed, o.req.NodeID, 0)
 	if e != 0 {
 		m.tellLoss(o, e)
 	}

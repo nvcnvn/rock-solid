@@ -7,6 +7,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // PurgePoll is how long a Mount holds a polled Read that names no wait, and how long an extension
@@ -158,6 +159,7 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 	}
 	if n.wb.buf == core.NoBuf && !past(o, n) && !n.draining && (!extends(o, n) || !m.unpurged(n)) || m.plant.raiseAfterWrite {
 		o.step = writeChunk
+		m.note(o, trace.FileSent, o.req.NodeID, end)
 		m.through(o)
 		m.chunks(o, ChunkCall{Off: o.req.Offset, Data: data}, out)
 		return
@@ -268,6 +270,9 @@ func (m *Machine) raised(o *op, out *Output) {
 		b.Raise(o.req.Offset/core.ChunkSize, (o.req.Offset+uint64(o.req.Size)-1)/core.ChunkSize, inc)
 		b.Size = max(a.Size, n.written)
 		o.attr, o.step = b, writeRaise
+		if b.Size > a.Size {
+			m.sent(o, trace.FileRaise, ino, b.Size, a.Size)
+		}
 		m.build(o, m.raise(o, ino, &a, &b), out)
 	case writePurge:
 		if !m.purged(o, n) {
@@ -283,6 +288,7 @@ func (m *Machine) raised(o *op, out *Output) {
 	case -1:
 		n.attr = o.attr
 		m.change(n)
+		m.answered(o, trace.FileCommitted, o.attr.Size)
 		n.step = min(maxRaise, max(n.step, 1)*2)
 		m.landed(o, n, out)
 	}
@@ -306,7 +312,11 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 		m.buffered(o, n, out)
 		return
 	}
+	if m.plant.raiseLetsGo {
+		m.unlock(o, out)
+	}
 	o.step = writeChunk
+	m.note(o, trace.FileSent, o.req.NodeID, o.req.Offset+uint64(o.req.Size))
 	m.through(o)
 	m.chunks(o, ChunkCall{Off: o.req.Offset, Data: o.data}, out)
 	m.unlock(o, out)
@@ -316,11 +326,14 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 // not counted for a commit.
 func (m *Machine) wrote(o *op, out *Output) {
 	if o.errno != 0 {
+		m.note(o, trace.FileUnwritten, o.req.NodeID, 0)
 		m.fail(o, o.errno, out)
 		return
 	}
 	n := m.node(o.req.NodeID)
-	if !m.fenced(&o.req) {
+	if m.fenced(&o.req) {
+		m.note(o, trace.FileUnwritten, o.req.NodeID, 0)
+	} else {
 		m.count(o, n)
 	}
 	if m.plant.raiseAfterWrite && past(o, n) {
@@ -579,6 +592,7 @@ func (m *Machine) drain(o *op, out *Output) {
 		m.fetch(o, ino, false, out)
 		rd := &out.Reads[len(out.Reads)-1]
 		rd.Reg, rd.Session, rd.Mount, rd.Term = meta.RegDrained, m.cfg.Session, m.cfg.Mount, o.over
+		m.note(o, trace.FileDrain, ino, o.over)
 		o.step = drainAnswer
 	case drainAnswer:
 		was := shown(n).Size
@@ -587,9 +601,12 @@ func (m *Machine) drain(o *op, out *Output) {
 			if (o.got[3].ok || m.plant.lateAskCuts) && !m.plant.noCut {
 				n.written = 0
 			}
+			m.noted(o, trace.FileDrained, ino, n.attr.Size, o.got[3].ok)
 			if shown(n).Size < was {
 				out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
 			}
+		} else {
+			m.note(o, trace.FileRefused, ino, uint64(trace.FileDrain))
 		}
 		n.draining = false
 		m.end(o, out)
@@ -627,7 +644,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		if n != nil {
 			n.reached(m.handles[o.req.Fh])
 		}
-		if n == nil || !n.wrote && !m.fenced(&o.req) {
+		if n == nil || (!n.wrote || m.plant.syncsNothing) && !m.fenced(&o.req) {
 			m.empty(o, out)
 			return
 		}
@@ -684,6 +701,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		b.Mtime = meta.Mtime(a.Mtime, n.lastWrite, n.reported)
 		b.Ctime = max(a.Ctime, b.Mtime)
 		o.attr, o.writes, o.step = b, n.writes, 3
+		m.sent(o, trace.FileCommit, ino, b.Size, a.Size)
 		if b.Size == a.Size {
 			o.attr.Ctime = a.Ctime
 			m.build(o, o.fs.Touch(ino, a.Size, meta.Mtime(0, n.lastWrite, n.reported)), out)
@@ -692,12 +710,14 @@ func (m *Machine) commit(o *op, out *Output) {
 		m.build(o, m.extend(o, ino, &a, &b), out)
 	case -1:
 		if o.replayed && o.req.Unique&fuseproto.UniqueResend != 0 {
+			m.refused(o)
 			m.rerun(o, EIO, out)
 			return
 		}
 		n.stored(&o.attr)
 		m.change(n)
 		m.committed(o, n)
+		m.answered(o, trace.FileCommitted, o.attr.Size)
 		m.empty(o, out)
 	}
 }
@@ -705,7 +725,7 @@ func (m *Machine) commit(o *op, out *Output) {
 // committed ends n's claim on its writes once o's Txn, which counted o.writes of them, committed them
 // all.
 func (m *Machine) committed(o *op, n *node) {
-	if n.writes == o.writes && n.written <= n.attr.Size {
+	if (n.writes == o.writes || m.plant.answerClearsLater) && n.written <= n.attr.Size {
 		n.wrote, n.written, m.changed = false, 0, true
 	}
 }

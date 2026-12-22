@@ -10,6 +10,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // The errnos of locks.
@@ -63,6 +64,8 @@ type fileLocks struct {
 	refused error
 	busy    *op
 	waiting []*op
+	// releasing is the request whose release of the key a trace has started.
+	releasing *op
 	// turn counts the changes of owners, for the writes an owner let go of since a commit (carry).
 	turn uint64
 }
@@ -412,11 +415,16 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		_, o.lmode = fl.after(o.req.LockOwner, &o.req)
+		if o.lmode == 0 && fl.key != 0 && fl.releasing == nil {
+			fl.releasing = o
+			m.note(o, trace.FileUnlock, fl.ino, 0)
+		}
 		if m.carry(o, fl, out) {
 			return
 		}
 		settle := o.req.Unique == 0 && o.req.LockOwner == 0
 		if o.lmode == fl.key && !settle && !fl.foreign {
+			m.covered(o, fl)
 			m.granted(o, fl, out)
 			return
 		}
@@ -431,6 +439,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		if o.lmode == 0 && !settle && !o.again && !fl.adopted {
 			_ = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, m.writer(), nil, 0)
 			o.step = 2
+			m.freeing(o, fl)
 			m.sendTxn(o, out)
 			return
 		}
@@ -455,6 +464,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		if was == 0 && fl.key != 0 {
 			// The session holds a key the mount did not know of: a Lock Txn whose answer was
 			// lost, its resend failing on the key the first copy put, or a predecessor's.
+			m.note(o, trace.FileSettled, fl.ino, uint64(fl.kind|fl.key))
 			m.keyTaken(o, true, out)
 		}
 		fl.foreign = fl.key != 0 && !bytes.Equal(val, m.writer())
@@ -468,6 +478,9 @@ func (m *Machine) setlk(o *op, out *Output) {
 		var err error
 		switch {
 		case o.lmode == fl.key && (fl.key == 0 || bytes.Equal(val, m.writer())):
+			if fl.key == 0 || was != 0 {
+				m.covered(o, fl)
+			}
 			m.granted(o, fl, out)
 			return
 		case o.lmode == 0 && fl.adopted && m.plant.releaseFloorEarly:
@@ -506,6 +519,9 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.fail(o, EIO, out)
 		default:
 			o.step = 2
+			if o.lmode == 0 {
+				m.freeing(o, fl)
+			}
 			m.sendTxn(o, out)
 		}
 	case -1:
@@ -513,8 +529,15 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.fail(o, EIO, out)
 			return
 		}
-		if fl.key == 0 {
+		switch {
+		case fl.key == 0:
+			m.note(o, trace.FileLocked, fl.ino, uint64(fl.kind|o.lmode))
 			m.keyTaken(o, false, out)
+		case o.lmode == 0:
+			fl.releasing = nil
+			m.answered(o, trace.FileUnlocked, 0)
+		default:
+			m.note(o, trace.FileRekeyed, fl.ino, uint64(fl.kind|o.lmode))
 		}
 		fl.key, fl.foreign = o.lmode, false
 		m.granted(o, fl, out)
@@ -603,6 +626,7 @@ func (m *Machine) commitLost(o *op, errno fuseproto.Errno, out *Output) {
 		n.wrote = false
 		m.unbuffer(n)
 	}
+	m.note(o, trace.FileLost, o.req.NodeID, 0)
 	if errno != ENOSPC {
 		errno = EIO
 	}
