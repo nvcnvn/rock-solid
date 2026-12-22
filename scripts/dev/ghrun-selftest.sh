@@ -78,7 +78,7 @@ case "$args" in
 	jq -r "$q" "$T/runs/$id" ;;
 *actions/runners*) echo '{"runners":[]}' ;;
 *contents/*) printf '      sha:\n      runner:\n' ;;
-"workflow run "*) echo "$(cat "$T/clock") $ref $sha" >"$T/dispatched" ;;
+"workflow run "*) echo "$args" >>"$T/ran"; echo "$(cat "$T/clock") $ref $sha" >"$T/dispatched" ;;
 "run list "*) all_runs | jq -s --arg wf "$wf" --arg sha "$sha" --arg br "$br" "[.[] | select((.path | endswith(\$wf)) and (\$sha == \"\" or .head_sha == \$sha) and (\$br == \"\" or .head_branch == \$br)) | $cli]" | jq -r "$q" ;;
 "run view "*--log*) printf 'try (0)\tRun eval x\t2026Z part 0 of 1: x\ntry (0)\tRun eval x\t2026Z the output\n' ;;
 "run view "*) [ -e "$T/runs/${all[2]}" ] || exit 1; jq -s ".[0] as \$j | .[1] | $cli + {url: \"u\", jobs: \$j.jobs}" "$T/runs/${all[2]}.jobs" "$T/runs/${all[2]}" | jq -r "$q" ;;
@@ -146,7 +146,7 @@ for c in "102 102" "103 103.rerun give-up"; do
 done
 
 # The scripts whole, in a checkout of their own.
-cp -R "$here" "$T/repo/scripts/dev"; echo 'on: x' >"$T/repo/.github/workflows/try.yml"; printf '#!/bin/bash\nexit 0\n' >"$T/repo/scripts/gate-plan.sh"
+cp -R "$here" "$T/repo/scripts/dev"; echo 'on: x' >"$T/repo/.github/workflows/try.yml"; printf '#!/bin/bash\ncat "$T/plan" 2>/dev/null\n' >"$T/repo/scripts/gate-plan.sh"
 # The real land.sh asks by itself; this one is refused as often as $T/landfail has lines.
 cat >"$T/repo/scripts/land.sh" <<'S'
 #!/bin/bash
@@ -179,6 +179,16 @@ for c in "$old $C0 300" "$dead $C0 0" "$old $((C0 + 2)) 0"; do
 done
 kill $old; wait $old 2>/dev/null
 check "a tryrun leaves the line" "$(find "$T/state/runs/try-line" -type f ! -name "*-$old")" ""
+
+# A tryrun that waits for hosted, here for a gate's queued job, goes to an rs-mac runner once the plan counts one free; a second one that
+# looks before GitHub shows the first's job does not follow it there.
+reset; rm -f "$T/ran" "$T/plan"; run 80 gate gate/x m in_progress:; echo '{"jobs":[{"name":"test","status":"queued"}]}' >"$T/runs/80.jobs"; polled
+echo '(($(cat "$T/clock") < C0 + 400)) || echo "rs-mac 1 sys2 0" >"$T/plan"; (($(cat "$T/clock") < C0 + 900)) || echo "{\"jobs\":[]}" >"$T/runs/80.jobs"' >"$T/onsleep"
+scripts/dev/tryrun.sh scripts/models.sh ci epoch >"$T/out" 2>&1 </dev/null
+check "a waiting tryrun takes an rs-mac runner that falls idle" "$? $(grep -c 'runner=rs-mac' "$T/ran") $(($(cut -d' ' -f1 "$T/dispatched") <= C0 + 460))" "0 1 1"
+reset; rm -f "$T/ran"; polled; echo "$C0" >"$T/state/runs/took-rs-mac"
+scripts/dev/tryrun.sh scripts/models.sh ci epoch >"$T/out" 2>&1 </dev/null
+check "one runner is not taken twice" "$? $(grep -c 'runner=rs-mac' "$T/ran")" "0 0"
 
 reset; QUEUED=600 ENDS=1500 box; check "calls of a hosted boxrun, 10 minutes queued and 15 running" "$(wc -l <"$T/calls" | tr -d ' ')" 6
 

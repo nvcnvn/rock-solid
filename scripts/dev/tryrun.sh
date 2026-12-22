@@ -17,12 +17,12 @@
 # and deletes the branch. JOBS=n asks for fewer jobs. A newer run on the same branch cancels the older; TRY_SUFFIX=x
 # pushes try/<worktree name>-x instead, so runs from one worktree can go side by side.
 # RUNNER=hosted|rs-mac|sys2|auto (default auto) picks where the jobs run. auto takes a self-hosted runner
-# with a free slot for every job now by the gate plan's rules (scripts/gate-plan.sh --self-hosted; fewer would run every
+# with a free slot for every job, at each look while it waits, by the gate plan's rules (scripts/gate-plan.sh --self-hosted; fewer would run every
 # seed in one job past try.yml's 60 min): for scripts/models.sh,
 # seeds.sh and go test an idle Mac runner (Linux, in the Lima VM rs-ci) first, then sys2; else hosted, behind any gate.
 # seeds.sh and go test skip rs-mac while an online runner labelled rs-mac is not an rs-ci one: a macOS runner
 # builds no *_linux_test.go file and runs internal/node's seeds ten times slower.
-# The line, the gates and the cap hold back only a run on hosted.
+# The line, the gates and the cap hold back only a run that may go to hosted.
 # The body is one block, read whole before it runs, so an edit to this file never reaches a run
 # (ghrun.sh, which it sources, is read at its start).
 {
@@ -54,38 +54,46 @@ if ! grep -q '^      runner:' <<<"$wf_yaml"; then
 	[ "$RUNNER" = auto ] || [ "$RUNNER" = hosted ] || { echo "tryrun: $wf_ref's try workflow has no runner input (rebase on main)" >&2; exit 2; }
 	RUNNER=hosted
 fi
+suits=
 if [ "$RUNNER" = auto ]; then
-	RUNNER=hosted
-	case $word in
-	scripts/models.sh | scripts/seeds.sh | scripts/gate-test.sh | go) suits="rs-mac sys2" ;;
-	*) suits= ;;
-	esac
-	runners=$(dev_github '{runners}' || true)
-	online=$(jq -r '.runners[] | select(any(.labels[]; .name == "sys2")) | .status' <<<"$runners" 2>/dev/null || true)
-	if [ "$word" != scripts/models.sh ] && [ "$(jq '[.runners[] | select(.status == "online" and any(.labels[]; .name == "rs-mac")
-		and all(.labels[]; .name != "rs-ci"))] | length' <<<"$runners" 2>/dev/null)" != 0 ]; then
+	case $word in scripts/models.sh | scripts/seeds.sh | scripts/gate-test.sh | go) suits="rs-mac sys2" ;; esac
+	# No class has more than two runners.
+	((jobs <= 2)) || suits=
+	if [ "$word" != scripts/models.sh ] && dev_github -e 'any(.runners[]; .status == "online" and any(.labels[]; .name == "rs-mac")
+		and all(.labels[]; .name != "rs-ci"))' >/dev/null; then
 		suits=${suits/rs-mac /}
 	fi
-	free=$(MAC_RUNNERS=$(dev_github -r .mac_runners || true) GH_SNAPSHOT=$ghrun_runs SYS2_ONLINE=$([ "$online" = online ] && echo yes) \
-		GH_REPO=$dev_repo "$(git rev-parse --show-toplevel)/scripts/gate-plan.sh" --self-hosted 2>/dev/null || true)
-	if [[ -n $suits && $free =~ ^rs-mac\ ([0-9]+)\ sys2\ ([0-9]+)$ ]]; then
-		for r in $suits; do
-			n=${BASH_REMATCH[1]}
-			[ $r = rs-mac ] || n=${BASH_REMATCH[2]}
-			if ((n >= jobs)); then
-				RUNNER=$r jobs=$((jobs < n ? jobs : n))
-				break
-			fi
-		done
-	fi
 fi
+
+# choose sets RUNNER to a self-hosted class with room for every job that no older tryrun waits for and none took since the file was
+# written (runs/took-<class>), else fails.
+choose() {
+	local online free r n
+	[ -n "$suits" ] || return 1
+	online=$(dev_github -r 'if any(.runners[]; .status == "online" and any(.labels[]; .name == "sys2")) then "yes" else "" end') || return 1
+	free=$(MAC_RUNNERS=$(dev_github -r .mac_runners) GH_SNAPSHOT=$ghrun_runs SYS2_ONLINE=$online \
+		GH_REPO=$dev_repo "$(git rev-parse --show-toplevel)/scripts/gate-plan.sh" --self-hosted 2>/dev/null || true)
+	[[ $free =~ ^rs-mac\ ([0-9]+)\ sys2\ ([0-9]+)$ ]] || return 1
+	for r in $suits; do
+		n=${BASH_REMATCH[1]}
+		[ $r = rs-mac ] || n=${BASH_REMATCH[2]}
+		((n >= jobs)) && [ "$(ghrun_ahead $r "$asked" "$n")" = 0 ] || continue
+		# A job shows at GitHub some seconds after its run was sent.
+		dev_github -e --argjson t "$(cat "$dev_state/runs/took-$r" 2>/dev/null || echo 0)" '.at - 45 > $t' >/dev/null || continue
+		date +%s >"$dev_state/runs/took-$r"
+		RUNNER=$r
+		return 0
+	done
+	return 1
+}
 parts=$(seq 0 $((jobs - 1)) | paste -s -d, -)
 
 ghrun_push
 refused='' said=''
-[ "$RUNNER" != hosted ] || while :; do
-	ghrun_line "$jobs" hosted "$asked"
-	if ghrun_hosted $jobs "$asked" queue; then break; fi
+[ "$RUNNER" != auto ] && [ "$RUNNER" != hosted ] || while :; do
+	ghrun_line "$jobs" "$suits hosted" "$asked"
+	! choose || break
+	if ghrun_hosted $jobs "$asked" queue; then RUNNER=hosted; break; fi
 	[ "$refused" = "$said" ] || echo "tryrun: $(date +%H:%M): $refused; looking again every 30 s" >&2
 	said=$refused
 	sleep 30
