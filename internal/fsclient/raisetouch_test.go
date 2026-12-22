@@ -143,10 +143,10 @@ func TestAWriteLeavesItsRaiseWithTheFileLetGoOfWhateverWaits(t *testing.T) {
 				var others []uint64
 				switch wait {
 				case "drain":
-					h.m.Drain(&h.ctx, ino, 1, &h.out)
+					h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &h.out)
 				case "truncate", "drain and truncate":
 					if wait != "truncate" {
-						h.m.Drain(&h.ctx, ino, 1, &h.out)
+						h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &h.out)
 					}
 					others = append(others, h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 1 << 30}}))
 				case "session":

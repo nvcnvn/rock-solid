@@ -177,13 +177,13 @@ purge/neg-purger-no-lease	meta.noLease	TestAPurgerSendsNoPunchOnceItsLeaseLapsed
 purge/neg-purger-no-term	meta.noTerm	TestAPurgersPunchCarriesItsTerm
 purge/neg-raise-after-write	fsclient.raiseAfterWrite	TestARaiseAfterItsChunkWriteFailsTheMountsRun
 purge/neg-release-on-commit	meta.releaseOnCommit	TestPlantedRegistryBugsFreeAnOpenOrphan
-purge/neg-settle-ignores-marks	open	A raise of the size never shows uncommitted bytes
+purge/neg-settle-ignores-marks	meta.ignoreMarks	TestASettleSparesWhatLiveMountsWrote
 purge/neg-look-held	open	A raise of the size never shows uncommitted bytes
 purge/neg-look-unread	open	A raise of the size never shows uncommitted bytes
 purge/neg-mark-held-size	open	A raise of the size never shows uncommitted bytes
 purge/neg-settle-cuts-claims	open	A raise of the size never shows uncommitted bytes
-purge/neg-drain-in-grace	open	A raise of the size never shows uncommitted bytes
-purge/neg-drain-any-answer	open	A raise of the size never shows uncommitted bytes
+purge/neg-drain-in-grace	meta.drainInGrace	TestAnOwnerInItsGracePeriodRunsNoSettle
+purge/neg-drain-any-answer	meta.anyDrainAnswer	TestALateDrainAnswerCountsForNoLaterDrain
 purge/neg-skip-partial-block	meta.skipPartialBlock	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-trunc-at-chunk	meta.truncAtChunk	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unchecked-removal	meta.uncheckedRemoval	TestPlantedPurgerBugsLeaveChunksOrLoseBytes

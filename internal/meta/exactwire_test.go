@@ -24,8 +24,10 @@ func TestTheExactWiresRefuseATrailingByte(t *testing.T) {
 		}, func(pool core.BufPool, m *core.Msg) error { _, err := DecodeAdminAnswer(pool, m); return err }},
 		"Reclaim": {func(pool core.BufPool, m *core.Msg) error { return EncodeReclaim(pool, 5, 7, 1<<40, m) },
 			func(pool core.BufPool, m *core.Msg) error { _, _, _, err := DecodeReclaim(pool, m); return err }},
-		"Drain": {func(pool core.BufPool, m *core.Msg) error { return EncodeDrain(pool, 5, 7, 9, 3, 11, m) },
-			func(pool core.BufPool, m *core.Msg) error { _, _, _, _, _, err := DecodeDrain(pool, m); return err }},
+		"Drain": {func(pool core.BufPool, m *core.Msg) error {
+			return EncodeDrain(pool, 5, 7, &DrainAsk{Term: 9, ID: 4, Volume: 3, Inode: 11}, m)
+		},
+			func(pool core.BufPool, m *core.Msg) error { _, _, _, err := DecodeDrain(pool, m); return err }},
 	} {
 		pool := sim.NewPool(1<<20, 0)
 		var m core.Msg

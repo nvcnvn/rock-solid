@@ -52,10 +52,12 @@ const RootInode uint64 = 1
 const EntryBytes = 9
 
 // PurgeBytes is the length of a purge entry's value with no hole: its start byte, then its end
-// chunk; PurgeHoleBytes, with one, then the hole's first chunk and one past its last.
+// chunk; PurgeHoleBytes, with one, then the hole's first chunk and one past its last. A settle's
+// has one byte more, purgeSettle.
 const (
 	PurgeBytes     = 16
 	PurgeHoleBytes = 32
+	purgeSettle    = 1
 )
 
 // ErrBadValue reports an fs/ value that does not decode.
@@ -208,13 +210,20 @@ func DecodeBirth(b []byte) (int64, error) {
 }
 
 // Purge is a purge entry: every byte from Start to the end of chunk End - 1 is to be freed, but
-// for chunks HoleLo up to HoleHi, which hold no data; the hole, if any, lies within the entry.
+// for chunks HoleLo up to HoleHi, which hold no data; the hole, if any, lies within the entry. One
+// that Settles spares the bytes below the highest mark a mount answers its drain with.
 type Purge struct {
 	Start, End, HoleLo, HoleHi uint64
+	Settles                    bool
 }
 
 // Chunks is the number of chunks that hold bytes 0 … size − 1.
 func Chunks(size uint64) uint64 { return size/core.ChunkSize + min(size%core.ChunkSize, 1) }
+
+// Allocated is the bytes from byte from on that a's allocation may hold.
+func (a *Attr) Allocated(from uint64) Purge {
+	return Purge{Start: from, End: a.AllocEnd, HoleLo: a.HoleLo, HoleHi: a.HoleHi}.trim()
+}
 
 // span is the chunks p's range reaches, its hole included.
 func (p Purge) span() span { return span{p.Start / core.ChunkSize, p.End} }
@@ -232,7 +241,15 @@ func (p Purge) Chunk(k uint64) uint64 {
 
 // From is p as it stands once its first k punches are done: starting at the next one's chunk.
 func (p Purge) From(k uint64) Purge {
-	return Purge{p.Chunk(k) * core.ChunkSize, p.End, p.HoleLo, p.HoleHi}.trim()
+	p.Start = p.Chunk(k) * core.ChunkSize
+	return p.trim()
+}
+
+// past is what of p lies at or past byte mark.
+func (p Purge) past(mark uint64) Purge {
+	p.Start = max(p.Start, mark)
+	p.End = max(p.End, p.Start/core.ChunkSize)
+	return p.trim()
 }
 
 // trim is p with its hole cut to the chunks its range reaches.
@@ -252,9 +269,10 @@ func (p Purge) empty() bool { return p.Count() == 0 }
 // starts at or below it, so the union is one range; its hole is the widest run of chunks that
 // neither p nor q punches. The other runs are punched whole, which frees nothing in a chunk
 // that holds no data, but a punch from inside one writes a zero block there: so when the union
-// starts inside a chunk neither punches, the run from that chunk is the hole instead.
+// starts inside a chunk neither punches, the run from that chunk is the hole instead. It settles
+// only if both do: a truncate cuts what a pending settle would spare.
 func (p Purge) Merge(q Purge) Purge {
-	m := Purge{Start: min(p.Start, q.Start), End: max(p.End, q.End)}
+	m := Purge{Start: min(p.Start, q.Start), End: max(p.End, q.End), Settles: p.Settles && q.Settles}
 	var rs [4]span
 	rs[0], rs[1] = p.punched()
 	rs[2], rs[3] = q.punched()
@@ -293,16 +311,23 @@ func AppendPurge(dst []byte, p Purge) []byte {
 	if p.HoleLo < p.HoleHi {
 		dst = binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(dst, p.HoleLo), p.HoleHi)
 	}
+	if p.Settles {
+		dst = append(dst, purgeSettle)
+	}
 	return dst
 }
 
 // DecodePurge decodes a purge entry; ErrBadValue when b is none, frees nothing, or has a hole
 // that is empty or reaches past its range.
 func DecodePurge(b []byte) (Purge, error) {
+	settles := len(b)%2 == 1
+	if settles && b[len(b)-1] == purgeSettle {
+		b = b[:len(b)-1]
+	}
 	if len(b) != PurgeBytes && len(b) != PurgeHoleBytes {
 		return Purge{}, ErrBadValue
 	}
-	p := Purge{Start: binary.BigEndian.Uint64(b), End: binary.BigEndian.Uint64(b[8:])}
+	p := Purge{Start: binary.BigEndian.Uint64(b), End: binary.BigEndian.Uint64(b[8:]), Settles: settles}
 	if p.End > (1<<64-1)/core.ChunkSize {
 		return Purge{}, ErrBadValue
 	}

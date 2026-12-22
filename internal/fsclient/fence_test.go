@@ -572,7 +572,7 @@ func resumedMount(t *testing.T, p plants, handles ...Handle) (ctx *core.Context,
 	g.SetSession(ctx, 7, meta.SessionLease, out)
 	drain = func() {
 		var m core.Msg
-		if err := meta.EncodeDrain(ctx.Pool, runGroup, 7, 1, vol, 5, &m); err != nil {
+		if err := meta.EncodeDrain(ctx.Pool, runGroup, 7, &meta.DrainAsk{Term: 1, Volume: vol, Inode: 5}, &m); err != nil {
 			t.Fatal(err)
 		}
 		out.Reset()
