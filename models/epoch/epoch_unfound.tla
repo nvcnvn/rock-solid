@@ -52,7 +52,7 @@ InOrder(prim, loggers, a, b) ==
 \* Only disk 2 passes a lost record: one on each copy destroys every copy of the acknowledged write, which no rule helps.
 SpecOneLoss == Init /\ [][Next /\ \A d \in Disk \ {2} : lost'[d] \subseteq lost[d]]_vars
 \* The restarted primary decides in one more interval: it starts once both restarted. SpecDisprovedWide lets it start,
-\* and either member restart, in any order.
+\* and either member restart first.
 SpecDisproved == Init /\ [][Next /\ InOrder(3, {1, 2}, 2, 1) /\ (tbl' = tbl \/ Len(tbl) # 3 \/ run[1] > 1)]_vars
 SpecDisprovedWide == Init /\ [][Next /\ InAnyRestartOrder(3, {1, 2}, {1, 2})]_vars
 SpecFormerDropped == Init /\ [][Next /\ InOrder(2, {1}, 3, 2) /\ Held2(3) <= 1]_vars
