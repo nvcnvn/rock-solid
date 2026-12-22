@@ -39,17 +39,22 @@ PeerHearsFormer(n, p) ==
 \* the move's interval, the members named log y before the move ends, y fails on its primary, disk 2 rots,
 \* then node a restarts, then node b, all before the next interval's decision. The rest is free.
 Held2(d) == Cardinality(dlog'[d][2])
-InOrder(prim, loggers, a, b) ==
+InAnyRestartOrder(prim, loggers, A) ==
     /\ vers' = vers \/ \A n \in Node : ep[n] = 2
     /\ step # 2 \/ step' = 2 \/ \A d \in loggers : Held2(d) = 2
     /\ \A d \in Disk : rot'[d] \subseteq rot[d] \/ (d = 2 /\ Held2(1) = 2 /\ Held2(prim) = 1)
     /\ run' = run \/ \A x \in dec : x.k < 3
-    /\ \A n \in Node \ {a, b} : run'[n] = run[n]
-    /\ run'[a] = run[a] \/ rot[2] # {}
+    /\ \A n \in Node \ A : run'[n] = run[n]
+    /\ run' = run \/ rot[2] # {} \/ \E n \in A : run[n] > 1
+InOrder(prim, loggers, a, b) ==
+    /\ InAnyRestartOrder(prim, loggers, {a, b})
     /\ run'[b] = run[b] \/ run[a] > 1
 \* Only disk 2 passes a lost record: one on each copy destroys every copy of the acknowledged write, which no rule helps.
 SpecOneLoss == Init /\ [][Next /\ \A d \in Disk \ {2} : lost'[d] \subseteq lost[d]]_vars
-SpecDisproved == Init /\ [][Next /\ InOrder(3, {1, 2}, 2, 1)]_vars
+\* The restarted primary decides in one more interval: it starts once both restarted. SpecDisprovedWide lets it start,
+\* and either member restart, in any order.
+SpecDisproved == Init /\ [][Next /\ InOrder(3, {1, 2}, 2, 1) /\ (tbl' = tbl \/ Len(tbl) # 3 \/ run[1] > 1)]_vars
+SpecDisprovedWide == Init /\ [][Next /\ InAnyRestartOrder(3, {1, 2}, {1, 2})]_vars
 SpecFormerDropped == Init /\ [][Next /\ InOrder(2, {1}, 3, 2) /\ Held2(3) <= 1]_vars
 \* ci-former-left, neg-former-forgotten: a write whole on the three disks of a move rots on the two that stay,
 \* after the move, and both restart before the next decision, which leaves it unfound. The interval activates, the
