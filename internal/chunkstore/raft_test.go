@@ -162,6 +162,7 @@ type raftRig struct {
 	maxPiece uint64
 	// acked is each shard's commit index the store made durable before the last crash.
 	acked map[uint32]uint64
+	calls sim.Calls
 	wrote uint64
 	// chunkIDs numbers the chunk writes, and failed is the first one's reply that failed.
 	chunkIDs uint64
@@ -215,6 +216,7 @@ func newRaftRig(t *testing.T, cfg Config, geo disklog.Geometry, owners ...uint32
 func (r *raftRig) take() {
 	r.queue = append(r.queue, r.out.Actions...)
 	for _, rp := range r.out.Replies {
+		r.calls.Answer(rp.ID)
 		if rp.Buf != core.NoBuf {
 			r.pool.Free(rp.Buf)
 		}
@@ -276,6 +278,7 @@ func (r *raftRig) deliver(now uint64) {
 		for _, k := range r.shards {
 			if k.owner == h.owner {
 				k.durable(h.round)
+				r.calls.Answer(roundCall(h.owner, h.round))
 			}
 		}
 	}
@@ -344,6 +347,7 @@ func (r *raftRig) write(k *kvShard, n, size int) {
 	k.flush++
 	k.rounds[k.flush] = k.round(n, size)
 	rd := k.rounds[k.flush]
+	r.calls.Open(roundCall(k.owner, k.flush), "round", r.ctx.Now)
 	if err := r.s.WriteRound(&r.ctx, k.owner, k.flush, &rd, &r.out); err != nil {
 		r.t.Fatal(err)
 	}
@@ -357,6 +361,7 @@ func (r *raftRig) crash(rnd *core.Rand) {
 	for _, k := range r.shards {
 		r.acked[k.owner] = k.applied
 	}
+	r.calls.ForgetAll()
 	r.queue, r.timerAt, r.out, r.held = nil, 0, Output{}, nil
 	r.s.Close()
 	r.disk.CrashRandom(rnd)
@@ -424,7 +429,9 @@ func raftCrashRun(t *testing.T, seed uint64, rounds int) (restored, compacted in
 			}
 		}
 	}
-	r.settle()
+	if err := r.serves(); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
 	for _, k := range r.shards {
 		k.check(t)
 	}
@@ -580,6 +587,7 @@ func (r *raftRig) chunkWrite(c core.ChunkID, data []byte) {
 	}
 	copy(r.pool.Bytes(buf), data)
 	r.chunkIDs++
+	r.calls.Open(r.chunkIDs, "chunk write", r.ctx.Now)
 	r.s.Write(&r.ctx, Request{Pool: testPool, ID: r.chunkIDs, Chunk: c, Len: uint32(len(data)), Buf: buf}, &r.out)
 	r.take()
 }
@@ -766,7 +774,9 @@ func raftBoundRun(t *testing.T, seed uint64) {
 			}
 		}
 	}
-	r.settle()
+	if err := r.serves(); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
 	if r.failed != nil {
 		t.Fatalf("a chunk write failed: %+v", r.failed)
 	}
@@ -969,6 +979,7 @@ func TestARestartHandsReplicasTheReplicasItsManifestNames(t *testing.T) {
 
 	r.cfg.Replicas = nil
 	r.s.Close()
+	r.calls.ForgetAll()
 	r.queue, r.timerAt, r.out, r.held = nil, 0, Output{}, nil
 	r.pool = sim.NewPool(32<<20, 0)
 	r.ctx.Pool = r.pool

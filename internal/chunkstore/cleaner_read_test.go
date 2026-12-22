@@ -174,7 +174,9 @@ func readsOutOfOrder(t *testing.T, seed uint64) {
 		}
 		check()
 	}
-	h.settle()
+	if err := h.answered(); err != nil {
+		t.Fatalf("seed %d: %v", seed, err)
+	}
 	check()
 	if st := h.s.CleanStats(); st.Freed < int(cleanGeo.SegmentCount) || st.Copied == 0 {
 		t.Fatalf("the cleaner freed %d segments and copied %d blocks under the reads", st.Freed, st.Copied)

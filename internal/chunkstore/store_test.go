@@ -256,7 +256,7 @@ func subBlockRun(t *testing.T, seed uint64, steps int, plant plants) error {
 	inflight := map[uint64]int{}
 	var clients [2]int
 	seen := 0
-	return violated(func() {
+	err := violated(func() {
 		for step := 0; step < steps || len(inflight) > 0; step++ {
 			c := int(r.Below(2))
 			if step < steps && clients[c] < 8 && r.Chance(1, 2) {
@@ -278,6 +278,10 @@ func subBlockRun(t *testing.T, seed uint64, steps int, plant plants) error {
 			h.holds()
 		}
 	})
+	if err == nil {
+		err = h.answered()
+	}
+	return err
 }
 
 // [property] The spike's M1 and M9 as a regression bar: seeds 0-499 under scripts/seeds.sh, 400
