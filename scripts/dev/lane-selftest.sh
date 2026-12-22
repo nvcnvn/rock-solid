@@ -119,7 +119,13 @@ rm -r "$T/session"
 printf 'p77\nn%s\n' "$T/wt/beta-review/internal" >"$T/cwd"
 echo "   77     1 01:10:00 go test" >"$T/ps"; lane; has "a process" '^beta +building +[0-9]+d +0m '
 echo "   77     1 05:10:00 go test" >"$T/ps"; lane; has "an old process" '^beta +building +[0-9]+d +2h '
-rm "$T/cwd" "$T/ps"
+# A run waits for its turn longer than that beside the lane's session, which writes in a folder named after its worktree.
+printf 'p77\nn%s\np78\nn%s\n' "$T/wt/beta" "$T/wt/beta" >"$T/cwd"
+echo "   77     1 05:10:00 /bin/bash scripts/dev/boxrun.sh scripts/seeds.sh" >"$T/ps"; lane; has "a run whose session is gone" '^beta +building +[0-9]+d +2h '
+echo "   78     1 09:10:00 claude -p You own lane beta" >>"$T/ps"; lane; has "a run its session waits for" '^beta +building +[0-9]+d +0m '
+echo "   78     1 09:10:00 claude -p You own lane beta" >"$T/ps"; lane; has "a session that waits for nothing" '^beta +building +[0-9]+d +2h '
+own=$(dirname "$T")/$(tr -c 'A-Za-z0-9\n' - <<<"$T/wt/beta"); mkdir "$own"; touch "$own/1.jsonl"; lane; has "its transcript" '^beta +building +[0-9]+d +0m '
+rm -r "$own" "$T/cwd" "$T/ps"
 # Another lane's worktree whose name starts with this lane's is not its sign of life.
 cp "$T/state/lanes.json" "$T/lanes.was"; rm "$T/state/lanes.json"
 r worktree add -q -b csi "$T/wt/csi" "$old"; r worktree add -q -b csi-resize "$T/wt/csi-resize" "$old"

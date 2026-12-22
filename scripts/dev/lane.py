@@ -140,14 +140,23 @@ def life(lane, path, procs, others):
             for wt, c in json.load(f).items():
                 if ours(wt):
                     seen += [c["at"]] + [os.path.getmtime(t) for t in glob.glob(f"{os.path.dirname(STATE)}/*/subagents/agent-{c['owner']}.jsonl")]
+    # A lane's own session and its sub-agents write under a folder named after the worktree it started in.
+    for t in glob.glob(f"{os.path.dirname(os.path.dirname(STATE))}/{re.sub('[^A-Za-z0-9]', '-', path)}/**/*.jsonl", recursive=True):
+        with contextlib.suppress(OSError):
+            seen.append(os.path.getmtime(t))
     if time.time() - max(seen) > 3600:
-        # An agent that waits for a run writes nothing. A run over 3 hours old is no sign: it may hang.
-        pid = 0
+        # An agent that waits for a run writes nothing. A process over 3 hours old is no sign, it may hang, but for a run placed or booked
+        # by our tools, which may wait that long for its turn, beside the live session it belongs to.
+        pid, session, placed = 0, False, False
         for l in run("lsof", "-a", "-d", "cwd", "-u", str(os.getuid()), "-Fpn")[1].splitlines():
             if l[:1] == "p":
                 pid = int(l[1:])
-            elif l[:1] == "n" and ours(re.match(re.escape(os.path.dirname(path)) + "/[^/]*|", l[1:])[0]) and procs.get(pid, (0, 1e9))[1] < 3 * 3600:
-                return time.time()
+            elif l[:1] == "n" and ours(re.match(re.escape(os.path.dirname(path)) + "/[^/]*|", l[1:])[0]):
+                _, age, cmd = procs.get(pid, (0, 1e9, ""))
+                session |= bool(re.match(r"(\S*/)?claude( |$)", cmd))
+                placed |= bool(re.match(r"\S*sh \S*(boxrun|tryrun|deeprun)\.sh |\S*[Pp]ython\S* \S*/res run ", cmd))
+                if age < 3 * 3600 or session and placed:
+                    return time.time()
     return max(seen)
 
 
