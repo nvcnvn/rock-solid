@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """opscheck.py: the daily tools and machines, checked by themselves. The watchdog (lane.py watch) runs its three cases every 10 minutes:
   advice    a line of ci-supply.py --advice that has stood for 30 minutes
-  machine   a machine of dev-hosts that has not answered for a day, or answers and got no boxrun for a day while runs that fit it waited over
-            10 minutes; and one that dev-hosts or GitHub's runners name otherwise than the list (the file machines) does
+  machine   a machine of dev-hosts that has not answered for a day, or answers and got no boxrun for a day while runs that fit what
+            boxrun.sh finds free there waited over 10 minutes; and one that dev-hosts or GitHub's runners name otherwise than the list
+            (the file machines) does
   due       no workflow check for 3 days, or for one when the machines, the runners or a workflow changed since: workflow-check.md is its brief
 lane.py listen waits for a finding by listen below, and the watchdog shows the user one that stood 30 minutes with nobody listening.
   opscheck.py checked REPORT    a check is done, its findings in REPORT: appends its line (time, setup, numbers of waits.py, REPORT) to
@@ -11,7 +12,7 @@ What the cases remember is runs/opscheck.json there, each answer of a machine a 
 import concurrent.futures, contextlib, glob, os, subprocess, sys, time
 
 import poll
-from machines import machines, runners
+from machines import free, machines, runners
 
 DEV = os.path.dirname(os.path.abspath(__file__))
 DAY, STANDS, WAITED = 86400, 1800, 600
@@ -56,7 +57,7 @@ def cases(env, dry):
                         for c in {*want, *have} if want.get(c, 0) != have.get(c, 0))
         ours = [m for m in listed.values() if m.reach in ("lent", "server") and m.ssh]
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
-            answers = dict(zip([m.name for m in ours], pool.map(answers_ssh, ours)))
+            answers = dict(zip([m.name for m in ours], pool.map(free, ours)))
         queue = [(float(r[1]), float(r[2]), r[3], float(r[4]), float(r[5])) for r in rows(f"{state}/runs/run-queue.tsv")
                  if len(r) > 5 and r[1].isdigit()]
         fresh = queue[kept.get("queue", len(queue)):]  # a run is written when it ends
@@ -68,7 +69,7 @@ def cases(env, dry):
                 s.update(ran=ran, missed=0)
             if answers[m.name]:
                 if now - s["answered"] < PASS:
-                    s["missed"] += sum(waited >= WAITED and on != m.name and cpu <= m.cpu and gb <= m.gb for _, waited, on, cpu, gb in fresh)
+                    s["missed"] += sum(waited >= WAITED and on != m.name and cpu <= answers[m.name][0] and gb <= answers[m.name][1] for _, waited, on, cpu, gb in fresh)
                 s["answered"] = now
                 if now - ran > DAY and s["missed"]:
                     yield m.name, f"it answers and got no boxrun for {(now - ran) / DAY:.0f} d, while {s['missed']} runs that fit it waited 10+ min: " \
@@ -80,7 +81,7 @@ def cases(env, dry):
             with open(f"{state}/runs/answers.tsv", "a") as f:
                 if not f.tell():
                     f.write("time\tmachine\tanswers\n")
-                f.writelines(f"{now:.0f}\t{n}\t{a:d}\n" for n, a in answers.items())
+                f.writelines(f"{now:.0f}\t{n}\t{a is not None:d}\n" for n, a in answers.items())
 
     def due(lanes, procs):
         last = (rows(f"{state}/workflow-check.tsv") or [None])[-1]
@@ -94,13 +95,6 @@ def cases(env, dry):
             yield "workflow check", f"the last was {age / DAY:.0f} d ago{', and since then changed: ' + ', '.join(changed) if changed else ''}: " \
                                     "start a session with the brief scripts/dev/workflow-check.md"
     return advice, machine, due
-
-
-def answers_ssh(m):
-    try:
-        return subprocess.run(m.ssh + ["true"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40).returncode == 0
-    except subprocess.TimeoutExpired:
-        return False
 
 
 def registered(env):

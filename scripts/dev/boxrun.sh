@@ -255,20 +255,15 @@ find ~/soak -maxdepth 1 -name 'kept.*' -mtime +1 -exec rm -rf {} + 2>/dev/null |
 
 # attempt <runner> <waited s> <command...> runs the command if it fits on the runner now, else exits 75 at once.
 attempt() {
-	local r=$1 waited=$2 res=() cap lock="\$HOME/.cache/rock-solid/heavy.lock" wait='' tenants=''
+	local r=$1 waited=$2 res=() room lock="\$HOME/.cache/rock-solid/heavy.lock" wait=''
 	shift 2
 	[ "$r" != local ] || { local_run "$waited"; return; }
-	cap="$(dev_machine "$r" cpu) $(dev_machine "$r" gb)"
+	room=$(dev_room "$r")
 	case $r,$(dev_machine "$r" runners) in
 	box,*)
 		# Old boxrun.sh runs take boxrun.lock alone; the soak holds the heavy lock for good.
 		# 8 of the slice's 10 threads: its 12 are 6 cores, and conform's slowest trace beside runs is near its limit (testing-clusters.md).
-		lock="\$HOME/.cache/rock-solid/boxrun.lock"
-		# Each soak run, --forever's or a one-off under another base, has one control-plane voter.
-		tenants="s=\$(ps -C rock-solid -o args= | grep -c ' ctl .*/run[.][0-9-]*/recorder-1'); t=\$((t + s)) m=\$((m + 2 * s))
-pgrep -f 'scripts/posix[.]sh' >/dev/null && t=\$((t + 1)) m=\$((m + 2))
-pgrep -f 'actions-runner/bin/Runner[.]Worker' >/dev/null && t=\$((t + 4)) m=\$((m + 10))
-pgrep -f 'actions-runner-gate/bin/Runner[.]Worker' >/dev/null && t=\$((t + 2)) m=\$((m + 4))" ;;
+		lock="\$HOME/.cache/rock-solid/boxrun.lock" ;;
 	*,night=*)
 		# The laptop's night sweep job waits while an agent's run holds the heavy lock (sweep-night.yml); one
 		# already running is cancelled, the parts it finished recorded and the rest swept by a later run, and the run waits for its job to
@@ -284,8 +279,6 @@ pgrep -f 'actions-runner-gate/bin/Runner[.]Worker' >/dev/null && t=\$((t + 2)) m
 		res=(~/.claude/bin/res run --now --cpu "$cpu" --mem 1 --name "rock-solid boxrun in rs-test: ${*:1:6}" --) ;;
 	rs-ci,*)
 		# Its memory is booked in the Mac's ledger while it runs (rs-ci.sh), and its runners' jobs book their cpu there.
-		# Its runners' jobs come at any time and book no memory here, so theirs counts always (MemoryMax 7 GiB each).
-		tenants="j=\$(pgrep -cx Runner.Worker); t=\$((t + 4 * j)) m=12"
 		res=(~/.claude/bin/res run --now --cpu "$cpu" --mem 0 --name "rock-solid boxrun in rs-ci: ${*:1:6}" --) ;;
 	esac
 	# $wt is this process's own: a retry on the same runner after a killed attempt (preempted for a gate) finds
@@ -312,11 +305,9 @@ exit \$rc' sh $cmd"
 		# shellcheck disable=SC2046 # sshcmd prints a command and its options
 		"$@" $(sshcmd "$r" $own) -E "$sshlog" "$(dev_host "$r")" "set -e; . ~/.profile; set +e
 ${pid}find ~/runs -maxdepth 1 -name 'boxrun-*.pid*' -mmin +1440 -delete 2>/dev/null
-t=0 m=0
-$tenants
-export RES_CPU=\$((${cap% *} - t)) RES_MEM_GB=\$((${cap#* } - m))
+$room
 BOXRUN=1 ~/runs/res run --now --cpu $cpu --mem $mem --name $name -- $job; rc=\$?
-[ \$rc != 75 ] || [ -z '$why' ] || echo \"boxrun: $r has no room for $cpu cpu $mem GB: \$(~/runs/res ls | head -1) (after \$t cpu \$m GB for jobs outside its ledger)\$(w=\$(~/runs/res ls | grep -c '^  waiting'); [ \$w = 0 ] || echo \", \$w older runs waiting\")\$(pgrep -x Runner.Worker >/dev/null && echo ', a GitHub job runs')\$(flock -n -s $lock true || echo ', the heavy lock is held alone')\" >&2
+[ \$rc != 75 ] || [ -z '$why' ] || echo \"boxrun: $r has no room for $cpu cpu $mem GB: \$(room)\$(w=\$(~/runs/res ls | grep -c '^  waiting'); [ \$w = 0 ] || echo \", \$w older runs waiting\")\$(pgrep -x Runner.Worker >/dev/null && echo ', a GitHub job runs')\$(flock -n -s $lock true || echo ', the heavy lock is held alone')\" >&2
 [ \$rc != 75 ] || rm -f $pidf*
 exit \$rc" </dev/null &
 		# bash runs a trap only between foreground commands; waiting on a background ssh lets an interrupt in at once.
@@ -327,7 +318,7 @@ exit \$rc" </dev/null &
 	in_ledger true
 	# One idle GitHub runner's 6 GB are lent to a run; the entry's name tells mac-runners.sh to offer gates one runner fewer meanwhile.
 	if [ "$r:$rc" = rs-ci:75 ] && macs_idle; then
-		rc=0 tenants=${tenants/m=12/m=6}
+		rc=0 room=${room/m=12/m=6}
 		res=("${res[@]/boxrun in rs-ci:/boxrun in rs-ci (lent):}")
 		in_ledger true
 	fi

@@ -5,7 +5,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 T=$(cd "$(mktemp -d)" && pwd -P)
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
-mkdir -p "$T/bin" "$T/state/runs/failed" "$T/home/.claude/bin" "$T/repo/scripts" "$T/home/.cache/claude-res" "$T/fleet"
+mkdir -p "$T/bin" "$T/state/runs/failed" "$T/home/.claude/bin" "$T/home/runs" "$T/repo/scripts" "$T/home/.cache/claude-res" "$T/fleet"
 export T HOME=$T/home RS_DEV_STATE=$T/state RS_DEV_HOSTS=$T/hosts RS_DEV_MACHINES=$T/machines GITHUB_REPOSITORY=o/r GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@x GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@x
 unset WT_GUARD_OWNER BOXRUN_RUNNER CLAUDE_CODE_SESSION_ID
@@ -16,10 +16,16 @@ hasnt() { ! grep -qE -- "$2" <<<"$out" || bad "$1: /$2/ in"; }
 printf '#!/bin/bash\nexit 1\n' >"$T/bin/gh"
 printf '#!/bin/bash\n' | tee "$T/bin/ps" "$T/bin/lsof" "$T/bin/launchctl" "$T/bin/limactl" "$T/bin/sleep" >/dev/null
 printf '#!/bin/bash\necho "$*" >>"$T/shown"\n' >"$T/bin/osascript"
-# ssh: a machine named in $T/down does not answer; the others' ledgers are empty.
-printf '#!/bin/bash\necho "$*" >>"$T/asked"\nfor d in $(cat "$T/down" 2>/dev/null); do case "$*" in *"$d"*) exit 255 ;; esac; done\ncase "$*" in *history.jsonl*) echo ;; *) echo 0 0 0 ;; esac\n' >"$T/bin/ssh"
+# ssh: a machine named in $T/down does not answer; on the others the command runs here, their ledger empty, with $T/job a runner's job on them.
+printf '#!/bin/bash\necho "$*" >>"$T/asked"\nfor d in $(cat "$T/down" 2>/dev/null); do case "$*" in *"$d"*) exit 255 ;; esac; done\ncase "$*" in *history.jsonl*) echo ;; *) exec bash -c "${@: -1}" ;; esac\n' >"$T/bin/ssh"
+printf '#!/bin/bash\ncase "$*" in *actions-runner/bin*) [ -e "$T/job" ] ;; *) exit 1 ;; esac\n' >"$T/bin/pgrep"
+cat >"$HOME/runs/res" <<'E'
+#!/bin/bash
+[ "$1" != ls ] || { echo "capacity $RES_CPU cpu $RES_MEM_GB GB; running 0 cpu 0 GB; free $RES_CPU cpu $RES_MEM_GB GB"; exit; }
+[ "$4" -le "$RES_CPU" ] && [ "$6" -le "$RES_MEM_GB" ] || exit 75
+E
 printf '#!/bin/bash\necho "capacity 12 cpu 52 GB; running 12 cpu 52 GB; free 0 cpu 0 GB"\n[ ! -e "$T/waits" ] || echo "  waiting   3 cpu    4 GB   20m  pid 1  go test"\n' >"$HOME/.claude/bin/res"
-chmod +x "$T/bin/"* "$HOME/.claude/bin/res"
+chmod +x "$T/bin/"* "$HOME/.claude/bin/res" "$HOME/runs/res"; touch "$HOME/.profile"
 export PATH=$T/bin:$PATH
 git init -q -b main "$T/repo"
 cp -R "$here" "$T/repo/scripts/dev"
@@ -35,11 +41,18 @@ github 2
 cd "$T/repo" || exit 1
 out=$(BOXRUN_DRY=1 "$dev/boxrun.sh" true 2>&1 </dev/null); has "boxrun" '^boxrun: dry shed: 4 cpu 6 GB, fits now'
 has "boxrun's order" 'dry hosted'
-out=$("$dev/ci-supply.py" 2>&1); has "ci-supply" '^runner shed: .* 5 cpu 7 GB free'; has "ci-supply's classes" '^forge +2 '
+out=$("$dev/ci-supply.py" 2>&1); has "ci-supply" '^runner shed: .* free 5 cpu 7 GB \(after 0 cpu 0 GB for'; has "ci-supply's classes" '^forge +2 '
 touch "$T/waits"; : >"$T/asked"; out=$("$dev/ci-supply.py" --advice-keys 2>&1); has "ci-supply's advice" "^the Mac is full	.*room on shed \(5 cpu 7 GB\)"
 grep -q -- '-4 -o ConnectTimeout=3 dev@shed.example' "$T/asked" || bad "ssh without the list's options: $(cat "$T/asked")"; rm "$T/waits"
 out=$(cd "$dev" && python3 -c 'import health, preempt; print(health.SELF_HOSTED, sorted(health.HOSTS), health.job_class({"labels": ["self-hosted", "forge"]}), preempt.pool(["forge"]))'); has "health and preempt" "^\{'forge': 2\} \['shed'\] forge forge$"
 out=$("$dev/env.sh" fleet); has "the fleet's lines" '^shed 5 7 1 22:00-07:00 ssh -F /dev/null -4 -o ConnectTimeout=3 dev@shed.example$'
+# What runs on a machine outside its ledger, here a runner's job on the box, is off what every tool says is free there.
+cp "$T/machines" "$T/machines.was"; cp "$T/hosts" "$T/hosts.was"; echo 'box server 6 14 - -' >>"$T/machines"; echo 'box dev@box.example' >>"$T/hosts"; touch "$T/waits"
+out=$("$dev/ci-supply.py" --advice-keys 2>&1); has "room on the box" 'room on shed .*, box \(6 cpu 14 GB\)'
+touch "$T/job"; said='free 2 cpu 4 GB \(after 4 cpu 10 GB for jobs outside its ledger\)'
+out=$("$dev/ci-supply.py" 2>&1); has "a job on the box, to ci-supply" "^runner box: .*$said"; has "advice beside it" 'room on shed \(5 cpu 7 GB\):'
+out=$(BOXRUN_RUNNER=box BOXRUN_DRY=1 "$dev/boxrun.sh" true 2>&1 </dev/null); has "a job on the box, to boxrun" "^boxrun: box has no room for 4 cpu 6 GB: .*$said"
+mv "$T/machines.was" "$T/machines"; mv "$T/hosts.was" "$T/hosts"; rm "$T/waits" "$T/job"
 # In the repository itself, the seed fleet's own program reads them.
 [ ! -d "$here/../../tools/fleet" ] || { out=$(cd "$here/../.." && HOME=$(eval echo "~$(id -un)") go run ./tools/fleet status -dir "$T/fleet" 2>&1); has "the fleet" '^shed '; }
 
@@ -80,6 +93,8 @@ q=$T/state/runs/run-queue.tsv
 run() { printf '%s\t%s\t%s\t%s\t%s\t%s\tx\ttrue\n' $(($(date +%s) - $1)) "$(date +%s)" "$1" "$2" "$3" 4 >>"$q"; }
 printf 'asked\tstarted\twaited\trunner\tcpu\tmem\tworktree\tcommand\n' >"$q"
 back ran=30; run 60 hosted 3; run 900 hosted 6; watch; [ -z "$out" ] || bad "no run waited that fits it"
+cp "$HOME/runs/res" "$T/res.was"; printf '#!/bin/bash\necho "capacity 5 cpu 7 GB; running 3 cpu 1 GB; free 2 cpu 6 GB"\n' >"$HOME/runs/res"
+run 900 hosted 3; watch; [ -z "$out" ] || bad "no run waited that fits what it has free"; cp "$T/res.was" "$HOME/runs/res"
 run 900 hosted 3; back ran=20; watch; [ -z "$out" ] || bad "a run 20 hours ago"
 back ran=30; watch; has "a day without a run" '^machine\|shed\|it answers and got no boxrun for 1 d, while 1 runs that fit it waited'
 run 5 shed 2; watch; has "it got a run" '^machine\|shed\|cleared'
@@ -123,8 +138,8 @@ watch; [ "$(wc -l <"$T/shown")" -eq 1 ] || bad "shown twice"
 
 # The numbers of a check, and its line.
 echo "2 findings" >"$T/report.md"
-out=$("$dev/waits.py" 2>&1); has "the numbers" '^boxrun: 4 runs started; waited min median 15'
+out=$("$dev/waits.py" 2>&1); has "the numbers" '^boxrun: 5 runs started; waited min median 15'
 out=$("$dev/opscheck.py" checked "$T/report.md" 2>&1); has "a check's line" ' idle_shed_h='; watch; has "a check made" '^due\|workflow check\|cleared'
-out=$("$dev/waits.py" 2>&1); has "the check before beside it" 'runs=4\(4\)'
+out=$("$dev/waits.py" 2>&1); has "the check before beside it" 'runs=5\(5\)'
 [ $fail = 0 ] && echo "opscheck-selftest: ok"
 exit $fail

@@ -12,7 +12,7 @@ import calendar, json, os, re, subprocess, sys, time
 from collections import Counter
 
 import poll
-from machines import machines, runners
+from machines import free, machines, runners
 
 ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh")],
                                                    capture_output=True, text=True, check=True).stdout.splitlines())
@@ -154,10 +154,10 @@ def advise(key, text):
 
 # Idle by the gate plan's own rules (the Mac's ledger, conform on sys2, the box's load), as tryrun.sh asks: an online
 # runner the plan would refuse is no reason to re-plan.
-free = sh(["env", f"MAC_RUNNERS={SNAP['mac_runners']}", f"GH_SNAPSHOT={ENV['state']}/runs/github.json",
+unused = sh(["env", f"MAC_RUNNERS={SNAP['mac_runners']}", f"GH_SNAPSHOT={ENV['state']}/runs/github.json",
            f"SYS2_ONLINE={'yes' if online['sys2'] else ''}", f"GH_REPO={R}",
            ENV["main"] + "/scripts/gate-plan.sh", "--self-hosted"]).split()
-idle = " ".join(f"{c}:{n}" for c, n in zip(free[::2], free[1::2]) if n != "0")
+idle = " ".join(f"{c}:{n}" for c, n in zip(unused[::2], unused[1::2]) if n != "0")
 for rid, (n, br) in gate_q.items():
     if idle and n >= 5:
         advise(f"replan {rid}", f"gate run {rid} ({br}) has {n} model jobs queued for hosted while self-hosted idle: {idle}. "
@@ -215,10 +215,9 @@ for name, m in MACHINES.items():
     if not m.ssh:
         say(f"runner {name}: no line in dev-hosts (scripts/dev/README.md)")
         continue
-    out = ask(m, "[ -x ~/runs/res ] && ~/runs/res ls | awk 'NR > 1 { n++; c += $2; m += $4 } END { print n + 0, c + 0, m + 0 }'").split()
-    cpu, gb = (m.cpu - int(out[1]), m.gb - int(out[2])) if len(out) == 3 else (0, 0)
-    say(f"runner {name}: " + (f"boxrun runs {out[0]}, {out[1]} cpu {out[2]} GB booked, {cpu} cpu {gb} GB free" if len(out) == 3 else "unreachable or no ledger"))
-    if any(w[0] <= cpu and w[1] <= gb for w in stuck):
+    cpu, gb, text = free(m) or (0, 0, "")
+    say(f"runner {name}: {text or 'unreachable or no ledger'}")
+    if text and any(w[0] <= cpu and w[1] <= gb for w in stuck):
         room.append(f"{name} ({cpu} cpu {gb} GB)")
 if room:
     advise("the Mac is full", f"{len(stuck)} requests wait 5+ min for the Mac ({'; '.join(w[3][:50] for w in stuck[:4])}) while there is room on {', '.join(room)}: "

@@ -15,6 +15,8 @@
 #   dev_machine NAME COLUMN   its value there: reach cpu gb runners fleet ssh
 #   dev_ssh_to NAME, dev_host NAME   the ssh command to a machine, and its destination: nothing when dev-hosts has no line for it
 #   dev_fleet       the list as tools/fleet reads it: name cpu gb reserve policy, then local or the ssh command
+#   dev_room NAME   what a shell on the machine runs before ~/runs/res: it takes what runs outside that ledger off its capacity, and defines
+#                   room, which prints what is free now. boxrun.sh places by it; env.sh room NAME prints it for the others (machines.py)
 #   dev_limit SECONDS COMMAND...   runs the command, killing it and what it started after SECONDS (exit 124), as macOS has no
 #                   timeout and limactl ignores an alarm
 #   dev_gone COMMAND...   asks a guest a question that cannot fail there; true only when ssh or limactl says it has no guest to ask.
@@ -60,6 +62,24 @@ dev_ssh_to() {
 	echo "$s $(dev_machine "$1" ssh)"
 }
 dev_host() { case $(dev_machine "$1" reach) in vm) echo "lima-$1" ;; lent | server) dev_conf "$1" ;; esac; }
+dev_room() {
+	echo 't=0 m=0'
+	case $1 in
+	# Each soak run, --forever's or a one-off under another base, has one control-plane voter.
+	box) cat <<-'E' ;;
+		s=$(ps -C rock-solid -o args= | grep -c ' ctl .*/run[.][0-9-]*/recorder-1'); t=$((t + s)) m=$((m + 2 * s))
+		pgrep -f 'scripts/posix[.]sh' >/dev/null && t=$((t + 1)) m=$((m + 2))
+		pgrep -f 'actions-runner/bin/Runner[.]Worker' >/dev/null && t=$((t + 4)) m=$((m + 10))
+		pgrep -f 'actions-runner-gate/bin/Runner[.]Worker' >/dev/null && t=$((t + 2)) m=$((m + 4))
+	E
+	# Its runners' jobs come at any time and book no memory here, so theirs counts always (MemoryMax 7 GiB each).
+	rs-ci) echo 'j=$(pgrep -cx Runner.Worker); t=$((t + 4 * j)) m=12' ;;
+	esac
+	cat <<-E
+		export RES_CPU=\$(($(dev_machine "$1" cpu) - t)) RES_MEM_GB=\$(($(dev_machine "$1" gb) - m))
+		room() { echo "\$(~/runs/res ls | head -1) (after \$t cpu \$m GB for jobs outside its ledger)"; }
+	E
+}
 dev_fleet() {
 	local n f how
 	for n in $(dev_machines); do
@@ -87,7 +107,7 @@ dev_ago() {
 	date -u -r $t +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d @$t +%Y-%m-%dT%H:%M:%SZ
 }
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-	case ${1:-} in fleet) dev_fleet; exit ;; esac
+	case ${1:-} in fleet) dev_fleet; exit ;; room) dev_room "$2"; exit ;; esac
 	printf '%s\n' "main=$dev_main" "state=$dev_state" "repo=$dev_repo" "hosts=$dev_hosts" "key=$(dev_conf key)" "ssh=$(dev_ssh)"
 	while read -r n reach cpu gb runners _; do
 		case $n in '' | '#'*) continue ;; esac
