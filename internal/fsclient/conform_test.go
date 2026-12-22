@@ -163,7 +163,7 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 
 	purge := func() {
 		for _, m := range []*mount{h, other} {
-			m.m.Drain(&m.ctx, ino, 1, &m.out)
+			m.m.Drain(&m.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &m.out)
 			m.serve()
 		}
 		key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
@@ -234,7 +234,7 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	raise := h.takeSent()[0]
 	landed := h.apply(raise.Txn)
 	truncate(other, 4096)
-	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &h.out)
 	h.serve()
 	h.m.TxnDone(&h.ctx, raise.Token, &landed, nil, &h.out)
 	h.serve()
