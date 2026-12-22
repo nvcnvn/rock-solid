@@ -82,6 +82,8 @@ type Read struct {
 	Session    uint64
 	Mount      uint32
 	Term       uint64
+	// Drain and Mark are meta.Read's.
+	Drain, Mark uint64
 	// Poll holds the Read for After before it is sent, PurgePoll if After is 0.
 	Poll  bool
 	After core.Tick
@@ -362,6 +364,7 @@ type op struct {
 	lost     fuseproto.Errno
 	cached   bool
 	over     uint64
+	ask      meta.DrainAsk
 	omode    uint64
 	wtime    int64
 	fields   [6]meta.Field

@@ -517,9 +517,9 @@ func (d *daemon) release(peer core.NodeID) {
 // askAgainAfter more, as the owner's ask sent again before it counted the daemon's answer comes in
 // once the purge ran.
 func (d *daemon) askAgain(ev *core.Event) {
-	group, session, term, volume, ino, err := meta.DecodeDrain(d.ctx.Pool, &ev.Msg)
+	group, session, a, err := meta.DecodeDrain(d.ctx.Pool, &ev.Msg)
 	var m core.Msg
-	if err != nil || meta.EncodeDrain(d.ctx.Pool, group, session, term, volume, ino, &m) != nil {
+	if err != nil || meta.EncodeDrain(d.ctx.Pool, group, session, &a, &m) != nil {
 		return
 	}
 	at := d.ctx.Now + meta.ReclaimGap + core.Tick(d.r.rng.Below(uint64(askAgainAfter)))

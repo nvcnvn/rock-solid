@@ -569,12 +569,12 @@ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
 			g.reclaim(ctx, group, term)
 		}
 	case ev.Kind == core.EvNetRecv && ev.Msg.Group() && kind == meta.KindDrain:
-		_, session, term, volume, ino, err := meta.DecodeDrain(ctx.Pool, &ev.Msg)
+		_, session, ask, err := meta.DecodeDrain(ctx.Pool, &ev.Msg)
 		if ev.Msg.Buf != core.NoBuf {
 			ctx.Pool.Free(ev.Msg.Buf)
 		}
-		if err == nil && session == g.session && volume == g.cfg.Volume && g.mapped && (!g.unsettled || g.plant.noIncFence) {
-			g.feed(ctx, func(o *Output) { g.m.Drain(ctx, ino, term, o) })
+		if err == nil && session == g.session && ask.Volume == g.cfg.Volume && g.mapped && (!g.unsettled || g.plant.noIncFence) {
+			g.feed(ctx, func(o *Output) { g.m.Drain(ctx, &ask, o) })
 		}
 	case ev.Kind == core.EvTimer && ev.Timer == PollTimer:
 		polls := g.polls
@@ -790,7 +790,7 @@ func (g *Mount) read(ctx *core.Context, rd Read) {
 		h = new(sentRead)
 	}
 	h.token, h.group, h.record = rd.Token, 0, false
-	h.rd = meta.Read{Start: append(h.rd.Start[:0], rd.Start...), End: append(h.rd.End[:0], rd.End...), Limit: rd.Limit, Reg: rd.Reg, Session: rd.Session, Mount: rd.Mount, Term: rd.Term}
+	h.rd = meta.Read{Start: append(h.rd.Start[:0], rd.Start...), End: append(h.rd.End[:0], rd.End...), Limit: rd.Limit, Reg: rd.Reg, Session: rd.Session, Mount: rd.Mount, Term: rd.Term, Drain: rd.Drain, Mark: rd.Mark}
 	if rd.End == nil {
 		h.rd.End = nil
 	}
@@ -883,7 +883,7 @@ func (g *Mount) step(ctx *core.Context, r *reclaim) {
 		h = new(sentRead)
 	}
 	h.token, h.group = 0, r.group
-	h.rd = meta.Read{Start: append(h.rd.Start[:0], rd.Start...), End: append(h.rd.End[:0], rd.End...), Limit: rd.Limit, Reg: rd.Reg, Session: rd.Session, Mount: rd.Mount, Term: rd.Term}
+	h.rd = meta.Read{Start: append(h.rd.Start[:0], rd.Start...), End: append(h.rd.End[:0], rd.End...), Limit: rd.Limit, Reg: rd.Reg, Session: rd.Session, Mount: rd.Mount, Term: rd.Term, Drain: rd.Drain, Mark: rd.Mark}
 	r.busy = true
 	g.send(ctx, h, false)
 }

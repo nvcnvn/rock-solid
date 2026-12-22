@@ -29,7 +29,7 @@ func TestReviewADrainFetchedBeforeTheGrantLeavesTheLockedReadToFetch(t *testing.
 	b := otherNode(h)
 	bfh := b.open(ino).Fh
 	h.held = true
-	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &h.out)
 	h.serve()
 	rds, kvs := h.reads, make([][]meta.KV, len(h.reads))
 	for i, rd := range rds {

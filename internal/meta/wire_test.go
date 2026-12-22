@@ -121,7 +121,7 @@ func fuzzWire(f *testing.F, kind byte, decode func(pool core.BufPool, m *core.Ms
 		case KindAnswer:
 			_ = EncodeAnswer(pool, 5, &Answer{Token: 9, Result: Result{FailedCheck: 0, Actual: v, Updated: []uint64{1}}, Err: NotLeader{Group: 5, Leader: 1}}, &m)
 		case KindRead:
-			_ = EncodeRead(pool, 5, 9, &Read{Start: v, End: append(v, 0), Limit: 3, Reg: byte(len(v)) % 5, Session: 7, Mount: 2, Term: 4}, &m)
+			_ = EncodeRead(pool, 5, 9, &Read{Start: v, End: append(v, 0), Limit: 3, Reg: byte(len(v)) % (RegDrained + 1), Session: 7, Mount: 2, Term: 4, Drain: 6, Mark: 1 << 40}, &m)
 		case KindReadAnswer:
 			_ = EncodeReadAnswer(pool, 5, &ReadAnswer{Token: 9, KVs: []KV{{Key: b("k"), Value: v}, {Key: v, Value: nil}}, More: true}, &m)
 		}
@@ -223,7 +223,8 @@ func TestReadsAndTheirAnswersCrossTheWireWhole(t *testing.T) {
 	long := bytes.Repeat(b("k"), MaxKey+1)
 	for _, rd := range []Read{{Start: b("a"), End: b("b"), Limit: 1}, {Start: nil, End: nil, Limit: MaxScanBytes}, {Start: b("a"), End: []byte{}, Limit: 2},
 		{Start: long, End: long, Limit: 7}, {Start: b("a"), Limit: 1 << 30}, {Start: b("a"), Limit: 1, Reg: RegOpen, Session: 1 << 40, Mount: 3},
-		{Start: long, End: long, Limit: 1, Reg: RegRelease, Session: 2, Mount: 1 << 31}} {
+		{Start: long, End: long, Limit: 1, Reg: RegRelease, Session: 2, Mount: 1 << 31},
+		{Start: b("a"), End: b("b"), Limit: 1, Reg: RegDrained, Session: 2, Mount: 3, Term: 4, Drain: 1 << 50, Mark: 1 << 40}} {
 		var m core.Msg
 		if err := EncodeRead(pool, 5, 9, &rd, &m); err != nil {
 			t.Fatal(err)
@@ -670,6 +671,21 @@ func TestARestartedClientIgnoresItsEarlierStartsAnswers(t *testing.T) {
 	if toks[0] == toks[1] || len(out.Answers) != 0 {
 		t.Fatalf("tokens %x and %x; the new start took %+v", toks[0], toks[1], out.Answers)
 	}
+}
+
+func FuzzDecodeDrain(f *testing.F) {
+	ask := DrainAsk{Term: 1 << 40, ID: 3, Volume: 1 << 31, Inode: 1 << 60}
+	fuzzExactWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeDrain(pool, 5, 7, &ask, m) }, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
+		var again core.Msg
+		g, s, a, err := DecodeDrain(pool, m)
+		if err != nil {
+			return again, false
+		}
+		if err := EncodeDrain(pool, g, s, &a, &again); err != nil {
+			panic(err)
+		}
+		return again, true
+	})
 }
 
 func FuzzDecodeReclaim(f *testing.F) {

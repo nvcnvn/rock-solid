@@ -107,7 +107,7 @@ func TestChainedRaisesAndCutsKeepEveryWrittenChunk(t *testing.T) {
 			if err := DecodeAttr(AppendAttr(nil, &a), &back); err != nil || back != a {
 				t.Fatalf("attributes %+v came back %+v %v", a, back, err)
 			}
-			if p := (Purge{0, a.AllocEnd, a.HoleLo, a.HoleHi}).trim(); punched(p) != allocated(a) {
+			if p := a.Allocated(0); punched(p) != allocated(a) {
 				t.Fatalf("%+v: an unlink punches %b, the allocation is %b", a, punched(p), allocated(a))
 			}
 		}

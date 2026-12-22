@@ -48,7 +48,7 @@ func TestADrainCuttingTheNodesWritesDropsTheKernelsSize(t *testing.T) {
 	h.ok(h.write(ino, fh, 0, []byte("before")))
 	h.truncatedElsewhere(ino)
 	h.replies = nil
-	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &h.out)
 	h.serve()
 	if !h.invalidated(ino) {
 		t.Fatal("the drain left the kernel a size counting the writes it cut")
@@ -70,7 +70,7 @@ func TestADrainLoweringTheStoredSizeDropsTheKernelsSize(t *testing.T) {
 	a.Size = 1
 	h.setAttr(ino, a)
 	h.replies = nil
-	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &h.out)
 	h.serve()
 	if !h.invalidated(ino) {
 		t.Fatal("the drain left the kernel a size the truncate lowered")
@@ -91,7 +91,7 @@ func TestADrainLeavingTheShownSizeKeepsTheKernelsAttributes(t *testing.T) {
 	a.Mtime++
 	h.setAttr(ino, a)
 	h.replies = nil
-	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &h.out)
 	h.serve()
 	if h.invalidated(ino) {
 		t.Fatal("a drain that left the size dropped the kernel's attributes")
@@ -114,7 +114,7 @@ func TestADrainAnswersOnceTheFilesChunkWritesLanded(t *testing.T) {
 			ino, fh := h.create(meta.RootInode, "f")
 			h.held = true
 			h.write(ino, fh, 0, []byte("in flight"))
-			h.m.Drain(&h.ctx, ino, 1, &h.out)
+			h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &h.out)
 			h.serve()
 			drained := func() bool {
 				return slices.ContainsFunc(h.regs, func(rd Read) bool { return rd.Reg == meta.RegDrained })
@@ -149,7 +149,7 @@ func TestAGetattrFetchFromBeforeADrainIsNotTaken(t *testing.T) {
 	a := h.attr(ino)
 	a.Size = 1
 	h.setAttr(ino, a)
-	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &h.out)
 	h.held = false
 	h.serve()
 	h.m.ReadDone(&h.ctx, rd.Token, old, &h.out)
@@ -603,7 +603,7 @@ func TestALateDrainAskCutsNoWrite(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, []byte("before")))
-	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &h.out)
 	h.serve()
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
 	if a := h.attr(ino); a.Size != 6 {

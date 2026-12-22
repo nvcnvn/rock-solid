@@ -367,7 +367,7 @@ func TestAFetchFromBeforeALapseLeavesTheDirectReadFetching(t *testing.T) {
 		t.Fatalf("the handle, flags %#x, read %d bytes before the other node's write, want 6, direct", o.Flags, len(got))
 	}
 	h.held = true
-	h.m.Drain(&h.ctx, ino, 1, &h.out)
+	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &h.out)
 	h.serve()
 	rds := h.take()
 	if len(rds) == 0 {
