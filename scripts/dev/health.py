@@ -23,7 +23,7 @@ for _f in ("ci-util.tsv", "run-queue.tsv"):  # none yet on a new machine
 TZ = timezone(timedelta(hours=7))
 SELF_HOSTED = {"rs-mac": 2, "sys2": 1, "sys2-gate": 1}
 MAC_CPU = 12  # the Mac ledger's capacity
-SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"] + (["-o", "IdentitiesOnly=yes", "-i", ENV["key"]] if ENV["key"] else [])
+SSH = ENV["ssh"].split() + ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
 HOSTS = {"box": ENV["box"], "lap": ENV["lap"]}
 COLS = ("end hours gates_pushed gates_landed gates_failed landable_med_m landable_p90_m "
         "q_hosted_med_m q_hosted_p90_m q_rsmac_med_m q_rsmac_p90_m q_sys2_med_m q_sys2_p90_m q_sys2gate_med_m q_sys2gate_p90_m "

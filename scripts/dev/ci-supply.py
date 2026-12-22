@@ -15,7 +15,7 @@ import poll
 
 ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh")],
                                                    capture_output=True, text=True, check=True).stdout.splitlines())
-KEY = ["-i", ENV["key"], "-o", "IdentitiesOnly=yes"] if ENV["key"] else []
+KEY = ENV["ssh"].split()[1:]
 # boxrun.sh's shared connection (sshcmd): sshd drops new ones at random once ten are being opened.
 KEY += ["-o", "ControlMaster=auto", "-o", "ControlPersist=120", "-o", "ControlPath=~/.ssh/boxrun-%C"]
 R = ENV["repo"]
