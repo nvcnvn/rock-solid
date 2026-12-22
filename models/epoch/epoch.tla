@@ -524,8 +524,12 @@ Rep(n, p, k) == [p |-> p, k |-> k, s |-> tbl[ep[n]][p].sp]
 For(r, p) == Num(r.s, r.p) = Num(Sp(p), p) /\ (r.s = Sp(p) \/ Bug("ReportAcrossSplit"))
 
 \* A recovered report for the PG's current interval; a late one, for an earlier
-\* interval, does nothing.
-Reported(p) == \E r \in recd : For(r, p) /\ (r.k = Cur(p) \/ Bug("AcceptOldReport"))
+\* interval, does nothing, nor does one of an interval a member asked to end: a
+\* restart since the report may have dropped a record that rotted, which the next
+\* interval's peering finds while the leaving member is still a source.
+\* RemovePastAsk takes it.
+Reported(p) == /\ \E r \in recd : For(r, p) /\ (r.k = Cur(p) \/ Bug("AcceptOldReport"))
+               /\ reqIv[p] # Cur(p) \/ Bug("RemovePastAsk")
 
 \* The leader removes the leaving members on a recovered report.
 Remove(p) ==
@@ -1176,8 +1180,10 @@ PersistAll(P, p, k, ls, se, a) ==
 \* still allows one (Stalls), or an up member whose log is full. A log that
 \* fills between the decision and activation is one full at the decision,
 \* unless something else can stall the interval. With "aftermoves", no fault
-\* comes before the plan's membership changes are done.
+\* comes before the plan's membership changes are done; with "afterreport", none
+\* before a recovered report.
 FaultLeft(kind) == kind \in plan.f /\ faults < Min({MaxFault, plan.k}) /\ ("aftermoves" \in plan.f => step > Len(plan.m))
+                   /\ ("afterreport" \in plan.f => recd # {})
 Fault(kind) == /\ FaultLeft(kind)
                /\ faults' = faults + 1
 Stalls(n, p, k) ==
@@ -1712,11 +1718,13 @@ AskNext(n, p) ==
 \* asks for the next interval too, a primary before it peers: the code treats
 \* the first table a new process takes as the one it restarted on. It changes
 \* no rule, so only traces and ci-late-ask, whose plans set "lateask", take it.
+\* With "heard" too, no restart asks at once (RestartState) but here, as the leader
+\* hears it: it may commit a removal in between, on a report from before the restart.
 RestartAsk(n, p) ==
     LET k == IvAt(n, p)
     IN /\ "lateask" \in plan.f
        /\ Running(n)
-       /\ Leads(n, p) \/ (ddisk[n] \in Mem(p, k) /\ PrimNode(p, k) # n)
+       /\ Leads(n, p) \/ (ddisk[n] \in Mem(p, k) /\ (PrimNode(p, k) # n \/ rsIv[n][p] = k))
        /\ run[n] > 1
        /\ ~pr[n][p].act
        /\ ~Decided(n, p, k)
@@ -2694,6 +2702,7 @@ RestartState(n) ==
                  IF PrimNode(p, IvAt(n, p)) = n THEN IvAt(n, p) ELSE rsIv[n][p]]]
     /\ reqIv' = [p \in PG |->
                   IF /\ ddisk[n] \in Mem(p, IvAt(n, p)) /\ IvAt(n, p) = Cur(p)
+                     /\ "heard" \notin plan.f
                      /\ IF PrimNode(p, IvAt(n, p)) = n
                         THEN ~Bug("RestartSameInterval") /\ ~Bug("RestartNoAsk")
                         ELSE ~Bug("MemberNoAsk")
@@ -4168,6 +4177,17 @@ RotEveryCopyPlans == {[Plan(<<>>, [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]],
 \* (norot3), which keeps the check within its budget: a rotted former only
 \* leaves the chunk unfound (TestAFormerRottedTooLeavesTheChunkUnfound).
 FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "norot3", "restart", "aftermoves", "formers"}) EXCEPT !.k = 5]}
+\* RotMovePlans: PG 2 moves its member 3 to disk 1 around one write; once the
+\* interval is reported recovered, a copy on a member that stays rots and a node
+\* restarts, dropping it,
+\* and the restarted member's ask holds the removal off (Reported). With "heard"
+\* the leader hears the ask some time after the restart, and may remove the
+\* leaving member in between: without rot (MoveHeardPlans) every member that
+\* stays holds the write; with it (RotMoveHeardPlans) one may not, as if the rot
+\* came after the removal, and no write is lost.
+RotMovePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "norot3", "restart", "afterreport"}) EXCEPT !.k = 2]}
+RotMoveHeardPlans == WithFlags(RotMovePlans, {"lateask", "heard"})
+MoveHeardPlans == {[x EXCEPT !.f = @ \ {"rot", "norot3"}] : x \in RotMoveHeardPlans}
 RotRefillPlans ==
     LET w == <<Partial2[1], [Partial2[1] EXCEPT !.after = 1], [Partial2[2] EXCEPT !.after = 2]>>
     IN {[x EXCEPT !.k = 2] : x \in WithFlags({Plan(RefillDone.m, w, {})}, {"rot"})}

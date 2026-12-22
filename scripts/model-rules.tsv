@@ -102,7 +102,9 @@ epoch/neg-recovery-covers-at-read	chunkstore.coverAtRead,writeOnLister	TestPlant
 epoch/neg-recover-from-listed	chunkstore.recoverFromListed	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-recover-no-source	chunkstore.clearNoSource	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-refill-sole-holder	chunkstore.refillSoleHolder	TestPlantedPeeringBugsBreakTheOracle
+epoch/neg-remove-before-ask-heard	none	It removes no rule: it shows that ci-rot-moves-heard reaches a removal committed between a restart and the leader hearing its ask, which no rule of the leader prevents
 epoch/neg-remove-before-recovered	chunkstore.removeOnActivation	TestPlantedPeeringBugsBreakTheOracle
+epoch/neg-remove-past-ask	chunkstore.removePastAsk	TestRemovingPastAnAskLowersTheCopiesOfAWrite
 epoch/neg-reorder-after-other-primary	chunkstore.reorderAfterOther	TestPlantedBugsBreakTheirTraces
 epoch/neg-repair-any-version	chunkstore.repairAnyVersion	TestRepairPlantsBreakTheirChecks
 epoch/neg-repair-late	chunkstore.repairLate	TestRepairPlantsBreakTheirChecks

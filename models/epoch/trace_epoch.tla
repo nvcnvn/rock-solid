@@ -33,7 +33,10 @@ TCnt(v) == v % TBase
 \* restart: a refusal of a version of its interval by a store that serves, an
 \* mfail line, has no step. That no step, not UnchangedIntervalAccepts, which
 \* a budget for "mfail" leaves silent on refusals, is what rejects one.
-TPlanSet == {[free |-> FALSE, m |-> TPlan, w |-> TWrites, f |-> {"restart", "format", "ownfail", "lateask", "mfail", "lose", "trim", "past", "late", "fill", "rot", "formers"},
+\* With "heard" RestartAsk is the leader hearing the ask, but a trace writes its line as the member
+\* asks. The stand-in leader hears every ask by its next table; a trace of the real control plane whose
+\* removal commits between the two is rejected at the removal though no rule is broken.
+TPlanSet == {[free |-> FALSE, m |-> TPlan, w |-> TWrites, f |-> {"restart", "format", "ownfail", "lateask", "heard", "mfail", "lose", "trim", "past", "late", "fill", "rot", "formers"},
               t |-> 0, k |-> 100000, s |-> 100000]}
 TMaint == [p \in TPG |-> FALSE]
 TRates == [n \in TNode |-> {1000}]

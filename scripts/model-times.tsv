@@ -79,6 +79,7 @@ epoch/ci-moves-maint-at2.cfg	435
 epoch/ci-moves-maint-late.cfg	205
 epoch/ci-moves-maint.cfg	189
 epoch/ci-moves-refill.cfg	89
+epoch/ci-moves-heard.cfg	686
 epoch/ci-moves.cfg	195
 epoch/ci-parks-lost.cfg	124
 epoch/ci-parks.cfg	149
@@ -132,6 +133,8 @@ epoch/ci-restarts-at3.cfg	1206
 epoch/ci-restarts-moved.cfg	394
 epoch/ci-rot-down.cfg	107
 epoch/ci-rot-every-copy.cfg	70
+epoch/ci-rot-moves.cfg	778
+epoch/ci-rot-moves-heard.cfg	525
 epoch/neg-doubt-reached-only.cfg	41
 epoch/neg-doubt-in-memory.cfg	31
 epoch/ci-rot-refill.cfg	86
@@ -240,6 +243,8 @@ epoch/neg-recovery-covers-at-read.cfg	162
 epoch/neg-recovery-read-old-disk.cfg	16
 epoch/neg-refill-sole-holder.cfg	42
 epoch/neg-remove-before-recovered.cfg	5
+epoch/neg-remove-before-ask-heard.cfg	28
+epoch/neg-remove-past-ask.cfg	26
 epoch/neg-reorder-after-other-primary.cfg	79
 epoch/neg-repair-any-version.cfg	3
 epoch/neg-repair-late.cfg	3
