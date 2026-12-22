@@ -56,7 +56,13 @@ chart)
 	tmp=${RUNNER_TEMP:-$(mktemp -d)}
 	for c in $CHART; do
 		helm package charts/rock-solid --version "$c" --app-version "$APP" -d "$tmp"
-		helm push "$tmp/rock-solid-$c.tgz" "$CHARTS"
+		# ghcr.io can answer "not found" for a manifest right after it took it: a push is the same each time.
+		for try in 1 2 3 4 5; do
+			helm push "$tmp/rock-solid-$c.tgz" "$CHARTS" && continue 2
+			sleep $((try * ${RETRY_WAIT:-5}))
+		done
+		echo "release: chart $c was not taken in $try tries" >&2
+		exit 1
 	done
 	echo "published $IMAGE:{${TAGS// /,}} and $CHARTS/rock-solid --version {${CHART// /,}}" >>"$GITHUB_STEP_SUMMARY"
 	;;
