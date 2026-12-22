@@ -210,7 +210,7 @@ func (x *Index) revert(e *disklog.Entry) {
 		x.drop(e.Pool, e.Chunk)
 		x.forget(e.Pool, e.Chunk, 0, math.MaxUint32)
 	} else {
-		ch.Listed, ch.ListedIn = 0, 0
+		ch.Listed, ch.ListedIn, ch.Ahead = 0, 0, false
 		x.putChunk(e.Pool, e.Chunk, ch)
 		x.forget(e.Pool, e.Chunk, e.Version, math.MaxUint32)
 	}

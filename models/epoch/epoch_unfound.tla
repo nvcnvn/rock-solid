@@ -21,6 +21,10 @@ DisprovedPlans ==
 FormerDroppedPlans ==
     {[Plan(MoveOut3, TwoOnPG2, {"ownfail", "rot", "norot3", "restart", "aftermoves", "formers"}) EXCEPT !.k = 4]}
 
+\* ci-unfound-ahead: y reaches disk 3 and fails on disk 2's own log, so disk 3 is listed for x; it restarts, which
+\* drops y, and disk 2 restarts past the lost record of x.
+AheadPlans == {[Plan(<<>>, TwoOnPG2, {"ownfail", "lostrec", "restart"}) EXCEPT !.k = 4]}
+
 \* Peering hears every disk it may, so a version it keeps in doubt has no holder left to wait for.
 PeerHearsAll(n, p) ==
     /\ PeerOpen(n, p)
@@ -45,6 +49,8 @@ InAnyRestartOrder(prim, loggers, A) ==
 InOrder(prim, loggers, a, b) ==
     /\ InAnyRestartOrder(prim, loggers, {a, b})
     /\ run'[b] = run[b] \/ run[a] > 1
+\* Only disk 2 passes a lost record: one on each copy destroys every copy of the acknowledged write, which no rule helps.
+SpecOneLoss == Init /\ [][Next /\ \A d \in Disk \ {2} : lost'[d] \subseteq lost[d]]_vars
 \* deep-unfound-disproved: either member restarts first, and one more interval may start.
 SpecDisproved == Init /\ [][Next /\ InOrder(3, {1, 2}, 2, 1)]_vars
 SpecDisprovedWide == Init /\ [][Next /\ InAnyRestartOrder(3, {1, 2}, {1, 2})]_vars

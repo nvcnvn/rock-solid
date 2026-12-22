@@ -197,7 +197,7 @@ LostAbove(l) ==
     ELSE TRUE
 
 RecoverLine(l) ==
-    /\ (l.s = 0) = (miss[ddisk[l.n]][l.c] = 0)
+    /\ (l.s = 0) = (CopyOf(l.l, ChunkPG[l.c], l.c, ddisk[l.n]) = 0)
     /\ RecoverFrom(l.l, ChunkPG[l.c], l.c, ddisk[l.n], IF l.s = 0 THEN ddisk[l.n] ELSE l.s, l.v)
 
 \* The entries of chunk c the resend table of disk d answers from. The code
@@ -324,7 +324,7 @@ Line(l) ==
        /\ Leads(l.n, ChunkPG[l.c])
        /\ pr[l.n][ChunkPG[l.c]].act
        /\ IvAt(l.n, ChunkPG[l.c]) = l.iv
-       /\ \E d \in Disk : miss[d][l.c] # NoMiss
+       /\ \E d \in Disk : Lacks(d, l.c)
        /\ UNCHANGED vars
     \/ /\ l.k = "recovered"
        /\ RecoveryOrdered(l)
@@ -332,12 +332,12 @@ Line(l) ==
           THEN IF miss[ddisk[l.n]][l.c] # NoMiss /\ \E x \in OwnDec(l) : CopyKept(l.n, l.c, x, l.v)
                THEN \E x \in OwnDec(l) : RecoverOver(l.n, l.c, x, l.v, IF l.s = 0 THEN ddisk[l.n] ELSE l.s)
                ELSE UNCHANGED vars
-          ELSE IF miss[ddisk[l.n]][l.c] = NoMiss
+          ELSE IF ~Lacks(ddisk[l.n], l.c)
           THEN /\ OwnRecovery(l)
-               /\ \E d \in Disk : miss[d][l.c] # NoMiss \/ [c |-> l.c, v |-> l.v] \in healed
+               /\ \E d \in Disk : Lacks(d, l.c) \/ [c |-> l.c, v |-> l.v] \in healed
                /\ UNCHANGED vars
           ELSE /\ l.iv = IvAt(l.l, ChunkPG[l.c])
-               /\ \/ l.v = miss[ddisk[l.n]][l.c]
+               /\ \/ l.v = CopyOf(l.l, ChunkPG[l.c], l.c, ddisk[l.n])
                   \/ IvOfV(l.v) = IvAt(l.l, ChunkPG[l.c]) /\ l.v <= pv[l.l][l.c]
                /\ RecoverLine(l)
     \/ /\ l.k = "recoveredlate"
@@ -414,7 +414,7 @@ TraceNext ==
     /\ line <= Len(Trace)
     /\ Line(Trace[line])
     /\ line' = line + 1
-    /\ healed' = IF Trace[line].k = "recovered" /\ miss[ddisk[Trace[line].n]][Trace[line].c] # NoMiss
+    /\ healed' = IF Trace[line].k = "recovered" /\ Lacks(ddisk[Trace[line].n], Trace[line].c)
                     /\ ~RecoveryOver(Trace[line])
                  THEN healed \cup {[c |-> Trace[line].c, v |-> Trace[line].v]}
                  ELSE healed
