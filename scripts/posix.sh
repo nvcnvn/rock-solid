@@ -1,6 +1,6 @@
 #!/bin/bash
-# posix.sh [--nfs] [pjdfstest] [fsx] [eof] [xfstests] [xfstests-quick] [cthon] [sqlite] [sqlitefull]: the
-# POSIX, fsx and conformance suites over real FUSE mounts, on Linux as root through sudo (the first four
+# posix.sh [--nfs] [pjdfstest] [fsx] [eof] [xfstests] [tools] [xfstests-quick] [cthon] [sqlite] [sqlitefull]: the
+# POSIX, fsx and conformance suites over real FUSE mounts, on Linux as root through sudo (the first five
 # when none is named). One `rock-solid ctl` and one storage node over a file-backed disk; each mount is
 # served by a client node of its own. --nfs runs `xfstests-quick` and `cthon`, and refuses the other
 # suites, against the kernel's NFS server instead, the baseline rock-solid is held to: each volume an ext4
@@ -13,7 +13,9 @@
 # `xfstests-quick` is xfstests' generic quick group; `cthon` the Connectathon suite's basic, general,
 # special and lock tests on one mount.
 # FSX_OPS sets each fsx run's operations, FSX_SEED their first seed (default 1) and FSX_ARGS the
-# one-client run's output flags (default -q). `eof` is scripts/posix-eof.c.
+# one-client run's output flags (default -q). `eof` is scripts/posix-eof.c. `tools` is
+# scripts/posix-tools.py: cp, install, rsync, tar, touch, a truncate and a locked read over one volume's two
+# mounts, and first over a local directory; a tool that is missing fails it.
 # `sqlite` runs SQLite's own Tcl suite as this user, RS_SQLITE_JOBS (4) test files at a time: `veryquick`
 # from one node, then the test files that start a second process in rollback-journal mode, each second
 # process on another node's mount; `sqlitefull` runs the `full` suite from one node on a sparse 32 GiB
@@ -85,9 +87,9 @@ fi
 
 nfs=
 [ "${1:-}" != --nfs ] || { nfs=1 && shift; }
-suites=${*:-pjdfstest fsx eof xfstests}
+suites=${*:-pjdfstest fsx eof xfstests tools}
 for s in $suites; do
-	case $s in pjdfstest | fsx | eof | xfstests | xfstests-quick | cthon | sqlite | sqlitefull) ;; *) echo "posix.sh: unknown suite $s" >&2 && exit 2 ;; esac
+	case $s in pjdfstest | fsx | eof | xfstests | tools | xfstests-quick | cthon | sqlite | sqlitefull) ;; *) echo "posix.sh: unknown suite $s" >&2 && exit 2 ;; esac
 	[[ -z $nfs || $s == xfstests-quick || $s == cthon ]] || { echo "posix.sh: --nfs runs xfstests-quick and cthon, not $s" >&2 && exit 2; }
 done
 # scripts/posix-expected.txt: a target (rock-solid or nfs), suite:case and why, per line. NFS's are the
@@ -401,6 +403,24 @@ run_eof() {
 	*) echo "posix-eof exited $rc before it read every gap" >&2; exit 1 ;;
 	esac
 	sudo umount "$mnt"
+}
+
+# run_tools records each check of posix-tools.py as tools:<case>, and the same of a local directory as
+# tools:local:<case>, which shows what the tools do on this host. A run that ends early fails.
+run_tools() {
+	echo "== tools: file times, sizes and bytes of everyday tools, two mounts"
+	local t=$work/tools on key r k why
+	mkdir -p "$t/local" "$t/a" "$t/b" "$t/scratch-local" "$t/scratch-volume"
+	smount 1 "$t/a"
+	smount 1 "$t/b"
+	sudo mkdir "$t/a/tools"
+	for on in local volume; do
+		if [ $on = local ]; then set -- "$t/local" "$t/local" && key=tools:local; else set -- "$t/a/tools" "$t/b/tools" && key=tools; fi
+		sudo python3 "$root/scripts/posix-tools.py" "$@" "$t/scratch-$on" >"$t/$on.out" 2>&1 || true
+		while read -r r k why; do case_result "$key:$k" "$r" "$why"; done < <(grep -E '^(pass|fail) ' "$t/$on.out")
+		tail -1 "$t/$on.out" | grep -E '^done [1-9]' || { tail -20 "$t/$on.out"; case_result "$key:done" fail "ended early"; }
+	done
+	sudo umount "$t/a" "$t/b"
 }
 
 # xfstests runs xfstests' check with arguments $1... and records each case it ran, or $XFSTESTS_CASES
