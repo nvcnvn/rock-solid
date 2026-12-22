@@ -58,6 +58,7 @@ func (s *Store) writtenBytes() uint64 {
 // write about as many blocks as the other writes at most, headers aside. One whose record
 // last failed to read keeps its own pace (relogFailed).
 func (s *Store) relogHeld(ctx *core.Context, short bool) {
+	short = short && !rv3.noShort
 	rl, written := &s.cl.relog, s.writtenBytes()
 	due := written >= rl.next
 	if rl.lsn != 0 || rl.reads > 0 || s.phase != serving || len(s.persists) > 0 || !due && !short {
@@ -69,7 +70,7 @@ func (s *Store) relogHeld(ctx *core.Context, short bool) {
 	it, held := s.oldestHeld()
 	lag := s.cfg.Log.MaxReplayBytes
 	if short && it != nil && it.lsn != rl.unreadable {
-		due, lag = true, min(lag, max(held, uint64(s.sb.SegmentBlocks)*core.BlockSize/4))
+		due, lag = true, min(lag, max(held, uint64(s.sb.SegmentBlocks)*core.BlockSize/rv3.div))
 	}
 	if !due || it == nil || held >= s.cfg.Log.MaxReplayBytes || written-min(it.pos, written) < lag || !s.gates(&it.entry) {
 		return
@@ -360,3 +361,9 @@ func (s *Store) leaveUnmapped() {
 		}
 	}
 }
+
+// rv3 switches the reviewed changes off, for the review's measurements.
+var rv3 = struct {
+	div             uint64
+	noShort, noWait bool
+}{div: 4}

@@ -178,7 +178,7 @@ func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
 	if victim || s.log.CopiesStalled() || s.log.CheckpointStalled() {
 		return false
 	}
-	if s.cl.relog.lsn != 0 && !s.cl.relog.sent {
+	if !rv3.noWait && s.cl.relog.lsn != 0 && !s.cl.relog.sent {
 		return true
 	}
 	floor, rp, oldest := s.log.ReplayFloor(), s.replayPoint(), uint64(0)
