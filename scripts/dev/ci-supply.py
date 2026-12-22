@@ -8,7 +8,7 @@ gate's jobs wait or are to come (its plan, or lane.py's lint before its push, is
 free, to wait at GitHub. It counts from poll.py's file, as everything here does, less the slots given out since (runs/hosted-claims.json),
 under a lock: every waiting boxrun and tryrun asks it, twenty at one moment. While that file is old it prints only why.
 Read-only: it never cancels, reruns or kills anything; an ADVICE line says what the coordinator could do."""
-import calendar, json, os, subprocess, sys, time
+import calendar, json, os, re, subprocess, sys, time
 from collections import Counter
 
 import poll
@@ -16,6 +16,8 @@ import poll
 ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh")],
                                                    capture_output=True, text=True, check=True).stdout.splitlines())
 KEY = ["-i", ENV["key"], "-o", "IdentitiesOnly=yes"] if ENV["key"] else []
+# boxrun.sh's shared connection (sshcmd): sshd drops new ones at random once ten are being opened.
+KEY += ["-o", "ControlMaster=auto", "-o", "ControlPersist=120", "-o", "ControlPath=~/.ssh/boxrun-%C"]
 R = ENV["repo"]
 ONLY = sys.argv[1:] == ["--advice"]
 HOSTED = int(sys.argv[2]) if sys.argv[1:2] == ["--hosted"] else 0
@@ -180,17 +182,25 @@ if box.startswith("lock held"):
         if int(l.split()[0]) >= 90:
             advice.append(f"ADVICE: box lock held; a run there for 90+ min: {l.strip()} — check it is dev work, not a deep/heavy run blocking agents.")
             break
+stuck = []
 mac = sh([__import__("os").path.expanduser("~/.claude/bin/res"), "ls"]).splitlines()
 if mac:
-    say(f"mac: {mac[0]}; waiting {sum(l.strip().startswith('waiting') for l in mac)}")
+    # boxrun.sh asks every machine in turn and leaves an entry at each, so only a request made on the Mac itself is stuck there.
+    waits = [re.match(r"\s*waiting\s+(\d+) cpu\s+(\d+) GB\s+(\d+)m\s+pid \d+\s+(.*)", l) for l in mac]
+    waits = [(int(w[1]), int(w[2]), int(w[3]), w[4]) for w in waits if w]
+    stuck = [w for w in waits if "boxrun" not in w[3] and w[2] >= 5]
+    say(f"mac: {mac[0]}; waiting {len(waits)}, of them {sum('boxrun' in w[3] for w in waits)} boxruns that try other machines too")
 
 # boxrun.sh's runners, each with its own ledger (~/runs/res) of the runs it admitted.
 HOME = os.path.expanduser("~")
+room = []
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "boxrun.sh")) as f:
+    CAPS = {n: (int(c), int(g)) for n, c, g in re.findall(r"([\w-]+)\) echo (\d+) (\d+) ;;", f.read())}
 for name, ssh in (("box", KEY + [ENV["box"]]),
                   ("lap", KEY + [ENV["lap"]]),
                   ("lap2", ["-4"] + KEY + [ENV["lap2"]]),
                   ("rs-test", ["-F", f"{HOME}/.lima/rs-test/ssh.config", "lima-rs-test"])):
-    if ONLY:
+    if ONLY and not stuck:
         break
     if not ssh[-1]:
         say(f"runner {name}: no line in dev-hosts (scripts/dev/README.md)")
@@ -198,7 +208,13 @@ for name, ssh in (("box", KEY + [ENV["box"]]),
     out = sh(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"] + ssh +
              ["[ -x ~/runs/res ] && ~/runs/res ls | awk 'NR > 1 { n++; c += $2; m += $4 } END { print n + 0, c + 0, m + 0 }'"],
              timeout=20).split()
-    say(f"runner {name}: " + (f"boxrun runs {out[0]}, {out[1]} cpu {out[2]} GB booked" if len(out) == 3 else "unreachable or no ledger"))
+    cpu, gb = [c - int(b) for c, b in zip(CAPS.get(name, ()), out[1:])] or (0, 0)
+    say(f"runner {name}: " + (f"boxrun runs {out[0]}, {out[1]} cpu {out[2]} GB booked, {cpu} cpu {gb} GB free" if len(out) == 3 else "unreachable or no ledger"))
+    if any(w[0] <= cpu and w[1] <= gb for w in stuck):
+        room.append(f"{name} ({cpu} cpu {gb} GB)")
+if room:
+    advice.append(f"ADVICE: {len(stuck)} requests wait 5+ min for the Mac ({'; '.join(w[3][:50] for w in stuck[:4])}) while there is room on {', '.join(room)}: "
+                  "a package, seed or TLC run among them goes through scripts/dev/boxrun.sh; lint and pregate stay.")
 
 # Queue time: from boxrun.sh's call to its run's start on a runner or a hosted job.
 q = ENV["state"] + "/runs/run-queue.tsv"
