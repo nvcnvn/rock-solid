@@ -2212,7 +2212,7 @@ func (s *Store) nextPiece(ctx *core.Context, out *Output) {
 	if s.phase != serving {
 		return
 	}
-	buf, err := ctx.Pool.Alloc(int(s.log.MaxBlobBytes()))
+	buf, err := ctx.Pool.AllocCleaning(int(s.log.MaxBlobBytes()))
 	s.pieceWait = err != nil
 	if err != nil {
 		return

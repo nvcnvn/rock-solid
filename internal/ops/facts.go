@@ -68,9 +68,9 @@ type Facts struct {
 // (loop.ErrBatchStarved) since the loop started; and the connections its driver closed for
 // no_buffer while each link's closes came within the hour of each other, the newest's age and the
 // pool run its frame waited for; and on a disk's loop, the most its log's recovery holds of the
-// pool at once, which a restart refuses to start without, and the chunk recovery reserve the pool
-// holds, counted in its bytes, the bytes of it in use, and whether the last allocation refused was a
-// recovery's, which may take the reserve.
+// pool at once, which a restart refuses to start without, and the reserves the pool holds for chunk
+// recovery and for cleaning, counted in its bytes, the bytes of them in use, and whether the last
+// allocation refused was a recovery's, which may take its reserve.
 type Loop struct {
 	Loop           uint32    `json:"loop"`
 	PoolBytes      uint64    `json:"pool_bytes"`
@@ -128,7 +128,7 @@ func (l *Loop) Text() string {
 		case l.Refused > 0:
 			last = ", the last outside the reserve"
 		}
-		t += fmt.Sprintf("%s; recovery reserve %.1f of %.1f MiB used", last, mib(l.ReserveUsed), mib(l.ReserveBytes))
+		t += fmt.Sprintf("%s; reserves %.1f of %.1f MiB used", last, mib(l.ReserveUsed), mib(l.ReserveBytes))
 	}
 	if l.RecoveryBytes > 0 {
 		t += fmt.Sprintf(", its disk's recovery taking up to %.1f MiB of it", mib(l.RecoveryBytes))
