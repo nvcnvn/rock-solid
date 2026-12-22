@@ -1858,58 +1858,6 @@ func (s *Store) replay(ev *disklog.Event) error {
 	return nil
 }
 
-// settleHeld settles decision marker d's PG's held versions as Settle does, by the version its list or image entry names for the chunk, else by the newest held whole: those kept are mapped, the others dropped.
-func (s *Store) settleHeld(d *disklog.Entry) {
-	pgs := uint32(d.Length)
-	var pg []item
-	s.held = slices.DeleteFunc(s.held, func(it item) bool {
-		if it.entry.Pool != d.Pool || core.PGIndexOf(it.entry.Chunk.Hash(), pgs) != d.Owner {
-			return false
-		}
-		pg = append(pg, it)
-		return true
-	})
-	pg = s.unindexedBy(d, pg)
-	slices.SortStableFunc(pg, func(a, b item) int { return compareChunk(a.entry.Chunk, b.entry.Chunk) })
-	for len(pg) > 0 {
-		c := pg[0].entry.Chunk
-		n := 1 + slices.IndexFunc(pg[1:], func(it item) bool { return it.entry.Chunk != c })
-		if n == 0 {
-			n = len(pg)
-		}
-		run := pg[:n]
-		pg = pg[n:]
-		keep := uint64(0)
-		if ch, _ := s.ix.Chunk(d.Pool, c); ch.ListedIn == d.Interval {
-			keep = ch.Listed
-		} else if j := slices.IndexFunc(s.ix.imaged, func(cv ChunkVersion) bool { return cv.Chunk == c }); j >= 0 && !s.plant.ignoreImageFlag {
-			keep = s.ix.imaged[j].Version
-		} else {
-			keep = wholeHeld(run, s.plant.settleTorn)
-		}
-		top := keep
-		if !s.plant.settleByNumber {
-			top = 0
-			for _, it := range run {
-				if v := it.entry.Version; v <= keep && intervalOf(v) == intervalOf(keep) {
-					top = max(top, v)
-				}
-			}
-		}
-		for k := range run {
-			if v := run[k].entry.Version; v <= top && (!s.mapsNoTorn() || slices.ContainsFunc(run, func(it item) bool { return it.entry.Version == v && it.entry.Last })) || s.plant.replayForgetsDrops {
-				s.mapItem(&run[k])
-			} else {
-				s.dropSlot(&run[k])
-				s.ix.recoveryDropped(d.Pool, c, run[k].entry.Version)
-			}
-		}
-	}
-	for _, c := range s.ix.ahead {
-		s.ix.caughtDown(d.Pool, c)
-	}
-}
-
 // gateHeld hands the versions replay still holds to the store as gated writes and punches, durable at now and their clients gone, for the next decision to settle.
 func (s *Store) gateHeld(now core.Tick) {
 	s.leaveUnmapped()
