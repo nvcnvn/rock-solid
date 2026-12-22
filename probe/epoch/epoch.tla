@@ -192,33 +192,12 @@ Formers == "formers" \in plan.f
 Range(s) == {s[j] : j \in 1..Len(s)}
 Mem(p, i) == Range(ivs[p][i].mem)
 St(p, i, d) == ivs[p][i].st[d]
-UpIn(p, i) == {d \in Mem(p, i) : (D_(116,
-                                 St(p, i, d) = "up"
-                                 ,
-                                 TRUE              
-                                 ) /\ (
-                                 St(p, i, d) = "up"
-                                 ))
-                                                   }
-LiveCnt(p, i) == Cardinality({d \in Mem(p, i) : (D_(121,
-                                                St(p, i, d) # "down"
-                                                ,
-                                                TRUE                
-                                                ) /\ (
-                                                St(p, i, d) # "down"
-                                                ))
-                                                                    })
+UpIn(p, i) == {d \in Mem(p, i) : St(p, i, d) = "up"}
+LiveCnt(p, i) == Cardinality({d \in Mem(p, i) : St(p, i, d) # "down"})
 UpSeq(p, i) == SelectSeq(ivs[p][i].mem, LAMBDA d : St(p, i, d) = "up")
 PrimDisk(p, i) ==
     LET m == ivs[p][i].mem
-        J == {j \in 1..Len(m) : (D_(127,
-                                St(p, i, m[j]) = "up"
-                                ,
-                                TRUE                 
-                                ) /\ (
-                                St(p, i, m[j]) = "up"
-                                ))
-                                                     }
+        J == {j \in 1..Len(m) : St(p, i, m[j]) = "up"}
     IN IF J = {} THEN 0 ELSE m[Min(J)]
 PrimNode(p, i) == IF PrimDisk(p, i) = 0 THEN 0 ELSE dnode[PrimDisk(p, i)]
 IvAt(n, p) == tbl[ep[n]][p].iv
@@ -228,14 +207,7 @@ GuAt(n, p) == GuMax(tbl[ep[n]][p].gu)
 Cur(p) == tbl[Len(tbl)][p].iv
 GU(p) == GuMax(tbl[Len(tbl)][p].gu)
 MinLiveOf(p, i) == ivs[p][i].ml
-ChunksOf(p) == {c \in Chunk : (D_(149,
-                              ChunkPG[c] = p
-                              ,
-                              TRUE          
-                              ) /\ (
-                              ChunkPG[c] = p
-                              ))
-                                            }
+ChunksOf(p) == {c \in Chunk : ChunkPG[c] = p}
 Running(n) == frz[n] = "run"
 \* Every interval in (from, to] had n as its primary.
 KeptPrimary(n, p, from, to) == \A i \in from + 1..to : PrimNode(p, i) = n
@@ -319,10 +291,6 @@ RaftReads(n) ==
                      fby[n][v] >= 0 /\ LeaseOK(n, v) /\ hl[n][v].ep = fby[n][v]
                      ,
                      TRUE           /\ LeaseOK(n, v) /\ hl[n][v].ep = fby[n][v]
-                     ) /\ D_(182,
-                     fby[n][v] >= 0 /\ LeaseOK(n, v) /\ hl[n][v].ep = fby[n][v]
-                     ,
-                     fby[n][v] >= 0 /\ TRUE          /\ hl[n][v].ep = fby[n][v]
                      ) /\ D_(183,
                      fby[n][v] >= 0 /\ LeaseOK(n, v) /\ hl[n][v].ep = fby[n][v]
                      ,
@@ -332,14 +300,7 @@ RaftReads(n) ==
                      ))
                                                                                }) >= Quorum
 
-ActDecs == {x \in dec : (D_(185,
-                        [p |-> x.p, k |-> x.k, r |-> x.r] \in act
-                        ,
-                        TRUE                                     
-                        ) /\ (
-                        [p |-> x.p, k |-> x.k, r |-> x.r] \in act
-                        ))
-                                                                 }
+ActDecs == {x \in dec : [p |-> x.p, k |-> x.k, r |-> x.r] \in act}
 \* A give-up loses what the intervals it covers held of the chunks it records,
 \* so the properties hold such a chunk's acknowledged version, and one an
 \* activated interval kept, only above them; AllAckedV and EverCommitAt count
@@ -349,19 +310,8 @@ ActDecs == {x \in dec : (D_(185,
 \* last record leaves it: the properties count it as given up.
 GivenUp(c, i) == \E g \in tbl[Len(tbl)][ChunkPG[c]].gu : c \in g.cs /\ g.k >= i
 LostOnEveryCopy(c, v) == \E x \in dec : x.p = ChunkPG[c] /\ v \in x.dl[c]
-AllAckedV(c) == {y.v : y \in {z \in ackd : (D_(200,
-                                           z.c = c
-                                           ,
-                                           TRUE   
-                                           ) /\ (
-                                           z.c = c
-                                           ))
-                                                  }}
-AckedV(c) == {v \in AllAckedV(c) : (D_(202,
-                                   ~GivenUp(c, IvOfV(v)) /\ ~LostOnEveryCopy(c, v)
-                                   ,
-                                   TRUE                  /\ ~LostOnEveryCopy(c, v)
-                                   ) /\ D_(203,
+AllAckedV(c) == {y.v : y \in {z \in ackd : z.c = c}}
+AckedV(c) == {v \in AllAckedV(c) : (D_(203,
                                    ~GivenUp(c, IvOfV(v)) /\ ~LostOnEveryCopy(c, v)
                                    ,
                                    ~GivenUp(c, IvOfV(v)) /\ TRUE                  
@@ -374,31 +324,13 @@ RECURSIVE Chain(_, _)
 \* The versions a version's bytes rest on, following each merge to its base.
 Chain(c, v) ==
     IF v = 0 THEN {}
-    ELSE LET R == {r \in vers : (D_(204,
-                                r.c = c /\ r.v = v
-                                ,
-                                TRUE    /\ r.v = v
-                                ) /\ D_(205,
-                                r.c = c /\ r.v = v
-                                ,
-                                r.c = c /\ TRUE   
-                                ) /\ (
-                                r.c = c /\ r.v = v
-                                ))
-                                                  }
+    ELSE LET R == {r \in vers : r.c = c /\ r.v = v}
          IN IF R = {} THEN {v} ELSE {v} \cup Chain(c, (CHOOSE r \in R : TRUE).on)
 
 BlkOf(c, v) == (CHOOSE r \in vers : r.c = c /\ r.v = v).blk
 WOf(c, v) == (CHOOSE r \in vers : r.c = c /\ r.v = v).w
 \* Per block, the newest version that wrote it.
-Content(c, S) == [b \in 1..Blocks[c] |-> Newest({v \in S : (D_(207,
-                                                           BlkOf(c, v) = b
-                                                           ,
-                                                           TRUE           
-                                                           ) /\ (
-                                                           BlkOf(c, v) = b
-                                                           ))
-                                                                          })]
+Content(c, S) == [b \in 1..Blocks[c] |-> Newest({v \in S : BlkOf(c, v) = b})]
 
 \* Versions committed: acknowledged in their interval, or kept by an activated
 \* interval's peering.
@@ -408,19 +340,11 @@ EverCommitAt(c) ==
                                                                  y.p = ChunkPG[c] /\ y.kept[c] # 0
                                                                  ,
                                                                  TRUE             /\ y.kept[c] # 0
-                                                                 ) /\ D_(209,
-                                                                 y.p = ChunkPG[c] /\ y.kept[c] # 0
-                                                                 ,
-                                                                 y.p = ChunkPG[c] /\ TRUE         
                                                                  ) /\ (
                                                                  y.p = ChunkPG[c] /\ y.kept[c] # 0
                                                                  ))
                                                                                                   }}
-CommitAt(c) == {u \in EverCommitAt(c) : (D_(211,
-                                        ~GivenUp(c, u.at) /\ ~LostOnEveryCopy(c, u.v)
-                                        ,
-                                        TRUE              /\ ~LostOnEveryCopy(c, u.v)
-                                        ) /\ D_(212,
+CommitAt(c) == {u \in EverCommitAt(c) : (D_(212,
                                         ~GivenUp(c, u.at) /\ ~LostOnEveryCopy(c, u.v)
                                         ,
                                         ~GivenUp(c, u.at) /\ TRUE                    
@@ -565,18 +489,7 @@ SetMinLive(p, to) ==
 \* it belongs to; a maintenance mark ends at its deadline as down when the disk
 \* does not heartbeat. With ExpiryKeepsInterval that end keeps the interval.
 MarkDisk(d, to) ==
-    /\ LET ps == {p \in PG : (D_(263,
-                             d \in Mem(p, Cur(p)) /\ Allowed(p, d, St(p, Cur(p), d), to)
-                             ,
-                             TRUE                 /\ Allowed(p, d, St(p, Cur(p), d), to)
-                             ) /\ D_(264,
-                             d \in Mem(p, Cur(p)) /\ Allowed(p, d, St(p, Cur(p), d), to)
-                             ,
-                             d \in Mem(p, Cur(p)) /\ TRUE                               
-                             ) /\ (
-                             d \in Mem(p, Cur(p)) /\ Allowed(p, d, St(p, Cur(p), d), to)
-                             ))
-                                                                                        }
+    /\ LET ps == {p \in PG : d \in Mem(p, Cur(p)) /\ Allowed(p, d, St(p, Cur(p), d), to)}
            y == [p \in PG |-> [ivs[p][Cur(p)] EXCEPT !.st[d] = to]]
        IN /\ ps # {}
           /\ IF Bug("ExpiryKeepsInterval") /\ to = "down" /\ \E p \in ps : St(p, Cur(p), d) = "maint"
@@ -665,14 +578,7 @@ Remove(p) ==
 \* staying: with DropAllLeaving, every leaving member goes with it.
 Drop(p) ==
     LET x == ivs[p][Cur(p)]
-        out == {d \in x.lv : (D_(272,
-                             dnode[d] = 0
-                             ,
-                             TRUE        
-                             ) /\ (
-                             dnode[d] = 0
-                             ))
-                                         }
+        out == {d \in x.lv : dnode[d] = 0}
         R == IF Bug("DropAllLeaving") THEN x.lv ELSE out
     IN /\ out # {}
        /\ NewIntervals({p}, [q \in PG |-> [x EXCEPT !.mem = Without(@, R), !.lv = @ \ R]])
@@ -714,14 +620,7 @@ Refill(p, mem, marks, lv) ==
         y == [x EXCEPT !.mem = mem, !.st = [d \in Disk |-> IF d \in Range(mem) THEN to(d) ELSE @[d]], !.lv = lv]
     IN /\ Len(mem) <= MaxMembers
        /\ lv \subseteq Range(mem)
-       /\ \/ /\ x.lv = {} \/ Cardinality({d \in lv \ x.lv : (D_(284,
-                                                            to(d) # "down"
-                                                            ,
-                                                            TRUE          
-                                                            ) /\ (
-                                                            to(d) # "down"
-                                                            ))
-                                                                          }) <= Cardinality(Range(mem) \ was)
+       /\ \/ /\ x.lv = {} \/ Cardinality({d \in lv \ x.lv : to(d) # "down"}) <= Cardinality(Range(mem) \ was)
              /\ Range(mem) \ lv # {}
           \/ Bug("ParkUnpaired")
        /\ \A d \in was \ Range(mem) : dnode[d] = 0 \/ (d \in x.lv /\ Reported(p))
@@ -768,14 +667,7 @@ Edit(p, mem, marks) ==
        /\ Len(mem) = Len(x.mem)
        /\ Range(mem) = Range(x.mem)
        /\ \A d \in Range(mem) : to(d) = St(p, Cur(p), d) \/ Allowed(p, d, St(p, Cur(p), d), to(d))
-       /\ Cardinality({d \in Range(mem) : (D_(6,
-                                          to(d) # St(p, Cur(p), d)
-                                          ,
-                                          TRUE                    
-                                          ) /\ (
-                                          to(d) # St(p, Cur(p), d)
-                                          ))
-                                                                  }) <= 1
+       /\ Cardinality({d \in Range(mem) : to(d) # St(p, Cur(p), d)}) <= 1
        /\ IF Bug("EditKeepsInterval")
           THEN /\ Commit(tbl[Len(tbl)])
                /\ ivs' = [ivs EXCEPT ![p][Cur(p)] = y]
@@ -859,20 +751,9 @@ Reactive ==
 \* with LeftNeverSettles, never.
 Named(e, p, d) == \E i \in tbl[e][p].la..tbl[e][p].iv : d \in Mem(p, i)
 LeftGated(G, e, d) ==
-    {g \in G : (D_(54,
-               LET p == ChunkPG[g.c] IN
+    {g \in G : LET p == ChunkPG[g.c] IN
                  IF Bug("SettleLeftEarly") THEN d \notin Mem(p, tbl[e][p].iv)
-                 ELSE ~Bug("LeftNeverSettles") /\ ~Named(e, p, d)
-               ,
-               LET p == ChunkPG[g.c] IN
-                 IF Bug("SettleLeftEarly") THEN d \notin Mem(p, tbl[e][p].iv)
-                 ELSE ~Bug("LeftNeverSettles") /\ TRUE           
-               ) /\ (
-               LET p == ChunkPG[g.c] IN
-                 IF Bug("SettleLeftEarly") THEN d \notin Mem(p, tbl[e][p].iv)
-                 ELSE ~Bug("LeftNeverSettles") /\ ~Named(e, p, d)
-               ))
-                                                                 }
+                 ELSE ~Bug("LeftNeverSettles") /\ ~Named(e, p, d)}
 
 -----------------------------------------------------------------------------
 \* Peering
@@ -891,24 +772,12 @@ NeedIv(p, k, L, G) ==
                     ,
                     /\ TRUE   /\ LiveCnt(p, i) >= floor(i) /\ UpIn(p, i) # {}
                     /\ IF Bug("SkipPastGiveUp") THEN G = 0 ELSE i > G
-                    ) /\ D_(56,
-                    /\ i >= 1 /\ LiveCnt(p, i) >= floor(i) /\ UpIn(p, i) # {}
-                    /\ IF Bug("SkipPastGiveUp") THEN G = 0 ELSE i > G
-                    ,
-                    /\ i >= 1 /\ TRUE                      /\ UpIn(p, i) # {}
-                    /\ IF Bug("SkipPastGiveUp") THEN G = 0 ELSE i > G
                     ) /\ D_(57,
                     /\ i >= 1 /\ LiveCnt(p, i) >= floor(i) /\ UpIn(p, i) # {}
                     /\ IF Bug("SkipPastGiveUp") THEN G = 0 ELSE i > G
                     ,
                     /\ i >= 1 /\ LiveCnt(p, i) >= floor(i) /\ TRUE           
                     /\ IF Bug("SkipPastGiveUp") THEN G = 0 ELSE i > G
-                    ) /\ D_(58,
-                    /\ i >= 1 /\ LiveCnt(p, i) >= floor(i) /\ UpIn(p, i) # {}
-                    /\ IF Bug("SkipPastGiveUp") THEN G = 0 ELSE i > G
-                    ,
-                    /\ i >= 1 /\ LiveCnt(p, i) >= floor(i) /\ UpIn(p, i) # {}
-                    /\ TRUE                                          
                     ) /\ (
                     /\ i >= 1 /\ LiveCnt(p, i) >= floor(i) /\ UpIn(p, i) # {}
                     /\ IF Bug("SkipPastGiveUp") THEN G = 0 ELSE i > G
@@ -925,14 +794,7 @@ OldDiskAnswers(d) == Bug("AnswerForOldDisk") /\ dnode[d] = 0 /\ dhost[d] # 0
 \* moves the primary away from, unless they adopted k themselves.
 OldPrimaries(n, p, k) ==
     {X \in {PrimNode(p, i) : i \in LaAt(n, p)..k - 1} :
-        (D_(62,
-        X \notin {0, n, PrimNode(p, k)} /\ IvAt(X, p) < k
-        ,
-        X \notin {0, n, PrimNode(p, k)} /\ TRUE          
-        ) /\ (
-        X \notin {0, n, PrimNode(p, k)} /\ IvAt(X, p) < k
-        ))
-                                                         }
+        X \notin {0, n, PrimNode(p, k)} /\ IvAt(X, p) < k}
 
 \* A disk answers peering of interval k once its node holds a table with k. A
 \* grantor answers no peering of an interval that moves a PG's primary away
@@ -976,82 +838,12 @@ LapseFor(J, p, k) ==
 \* version below it (Uncopied).
 DropsOf(d, c) ==
     UNION {y.gone[c] : y \in {x \in dec :
-              (D_(82,
               /\ x.n = dnode[d]
               /\ x.p = ChunkPG[c]
               /\ x.k > rcv[d][c].cut
               /\ x.r = run[x.n]
-              /\ [p |-> x.p, k |-> x.k, r |-> x.r] \in act
-              ,
-              /\ TRUE          
-              /\ x.p = ChunkPG[c]
-              /\ x.k > rcv[d][c].cut
-              /\ x.r = run[x.n]
-              /\ [p |-> x.p, k |-> x.k, r |-> x.r] \in act
-              ) /\ D_(83,
-              /\ x.n = dnode[d]
-              /\ x.p = ChunkPG[c]
-              /\ x.k > rcv[d][c].cut
-              /\ x.r = run[x.n]
-              /\ [p |-> x.p, k |-> x.k, r |-> x.r] \in act
-              ,
-              /\ x.n = dnode[d]
-              /\ TRUE            
-              /\ x.k > rcv[d][c].cut
-              /\ x.r = run[x.n]
-              /\ [p |-> x.p, k |-> x.k, r |-> x.r] \in act
-              ) /\ D_(84,
-              /\ x.n = dnode[d]
-              /\ x.p = ChunkPG[c]
-              /\ x.k > rcv[d][c].cut
-              /\ x.r = run[x.n]
-              /\ [p |-> x.p, k |-> x.k, r |-> x.r] \in act
-              ,
-              /\ x.n = dnode[d]
-              /\ x.p = ChunkPG[c]
-              /\ TRUE               
-              /\ x.r = run[x.n]
-              /\ [p |-> x.p, k |-> x.k, r |-> x.r] \in act
-              ) /\ D_(85,
-              /\ x.n = dnode[d]
-              /\ x.p = ChunkPG[c]
-              /\ x.k > rcv[d][c].cut
-              /\ x.r = run[x.n]
-              /\ [p |-> x.p, k |-> x.k, r |-> x.r] \in act
-              ,
-              /\ x.n = dnode[d]
-              /\ x.p = ChunkPG[c]
-              /\ x.k > rcv[d][c].cut
-              /\ TRUE          
-              /\ [p |-> x.p, k |-> x.k, r |-> x.r] \in act
-              ) /\ D_(86,
-              /\ x.n = dnode[d]
-              /\ x.p = ChunkPG[c]
-              /\ x.k > rcv[d][c].cut
-              /\ x.r = run[x.n]
-              /\ [p |-> x.p, k |-> x.k, r |-> x.r] \in act
-              ,
-              /\ x.n = dnode[d]
-              /\ x.p = ChunkPG[c]
-              /\ x.k > rcv[d][c].cut
-              /\ x.r = run[x.n]
-              /\ TRUE                                     
-              ) /\ (
-              /\ x.n = dnode[d]
-              /\ x.p = ChunkPG[c]
-              /\ x.k > rcv[d][c].cut
-              /\ x.r = run[x.n]
-              /\ [p |-> x.p, k |-> x.k, r |-> x.r] \in act
-              ))
-                                                          }}
-    \cup {g.v : g \in {y \in drp[d] \cup ldrp[d] : (D_(87,
-                                                   y.c = c
-                                                   ,
-                                                   TRUE   
-                                                   ) /\ (
-                                                   y.c = c
-                                                   ))
-                                                          }}
+              /\ [p |-> x.p, k |-> x.k, r |-> x.r] \in act}}
+    \cup {g.v : g \in {y \in drp[d] \cup ldrp[d] : y.c = c}}
 
 RcvDropped(d, c) ==
     LET r == rcv[d][c]
@@ -1111,14 +903,7 @@ Reverted(d, c) ==
                                                              ))
                                                                    } ELSE {}
     IN IF Bug("RevertNonWhole") /\ miss[d][c] > h THEN keep \cup {miss[d][c]} ELSE keep
-GiveUpsAdopted(n, e) == UNION {g.cs : g \in {h \in UNION {tbl[e][p].gu \ tbl[ep[n]][p].gu : p \in PG} : (D_(124,
-                                                                                                        h.drop
-                                                                                                        ,
-                                                                                                        TRUE  
-                                                                                                        ) /\ (
-                                                                                                        h.drop
-                                                                                                        ))
-                                                                                                              }}
+GiveUpsAdopted(n, e) == UNION {g.cs : g \in {h \in UNION {tbl[e][p].gu \ tbl[ep[n]][p].gu : p \in PG} : h.drop}}
 
 Adopt(n, e) ==
     /\ Running(n)
@@ -1131,46 +916,16 @@ Adopt(n, e) ==
           {IF tbl[e][ChunkPG[Writes[x.w].c]].iv = IvAt(n, ChunkPG[Writes[x.w].c])
            THEN x
            ELSE [x EXCEPT !.hold = IF @ # 0 THEN @ ELSE IvAt(n, ChunkPG[Writes[x.w].c])] :
-             x \in {y \in pin[n] : (D_(170,
-                                   LET p == ChunkPG[Writes[y.w].c]
-                                   IN tbl[e][p].iv = IvAt(n, p) \/ AdoptPr(n, p, e).iv # 0
-                                   ,
-                                   TRUE                           
-                                                                                          
-                                   ) /\ (
-                                   LET p == ChunkPG[Writes[y.w].c]
-                                   IN tbl[e][p].iv = IvAt(n, p) \/ AdoptPr(n, p, e).iv # 0
-                                   ))
-                                                                                          }}]
-    /\ pend' = {r \in pend : (D_(171,
-                             r.n # n \/ AdoptPr(n, ChunkPG[r.c], e).iv # 0 \/ Bug("NoDemote")
-                             ,
-                             TRUE                                                            
-                             ) /\ (
-                             r.n # n \/ AdoptPr(n, ChunkPG[r.c], e).iv # 0 \/ Bug("NoDemote")
-                             ))
-                                                                                             }
-    /\ refd' = {r \in refd : (D_(172,
-                             r.n # n \/ AdoptPr(n, ChunkPG[r.c], e).iv # 0
-                             ,
-                             TRUE                                         
-                             ) /\ (
-                             r.n # n \/ AdoptPr(n, ChunkPG[r.c], e).iv # 0
-                             ))
-                                                                          }
+             x \in {y \in pin[n] : LET p == ChunkPG[Writes[y.w].c]
+                                   IN tbl[e][p].iv = IvAt(n, p) \/ AdoptPr(n, p, e).iv # 0}}]
+    /\ pend' = {r \in pend : r.n # n \/ AdoptPr(n, ChunkPG[r.c], e).iv # 0 \/ Bug("NoDemote")}
+    /\ refd' = {r \in refd : r.n # n \/ AdoptPr(n, ChunkPG[r.c], e).iv # 0}
     /\ LET d == ddisk[n]
            Demoted == {[c |-> r.c, v |-> r.v] : r \in (pend \ pend') \cup (refd \ refd')}
            G == gat[d] \cup {g \in Demoted : ~Bug("MapOnDemote")}
            W == GiveUpsAdopted(n, e)
            kept == [c \in W |-> Reverted(d, c)]
-       IN /\ gat' = [gat EXCEPT ![d] = {g \in G \ LeftGated(G, e, d) : (D_(173,
-                                                                       g.c \notin W
-                                                                       ,
-                                                                       TRUE        
-                                                                       ) /\ (
-                                                                       g.c \notin W
-                                                                       ))
-                                                                                   }]
+       IN /\ gat' = [gat EXCEPT ![d] = {g \in G \ LeftGated(G, e, d) : g.c \notin W}]
           /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ \cup LeftGated(G, e, d) : (D_(174,
                                                                             g.c \notin W
                                                                             ,
@@ -1206,14 +961,7 @@ Adopt(n, e) ==
                                                   g.c \notin W \/ g.v \in kept[g.c]
                                                   ))
                                                                                    }]
-    /\ failed' = [failed EXCEPT ![ddisk[n]] = {f \in @ : (D_(178,
-                                                         tbl[e][ChunkPG[f.c]].iv = IvOfV(f.v)
-                                                         ,
-                                                         TRUE                                
-                                                         ) /\ (
-                                                         tbl[e][ChunkPG[f.c]].iv = IvOfV(f.v)
-                                                         ))
-                                                                                             }]
+    /\ failed' = [failed EXCEPT ![ddisk[n]] = {f \in @ : tbl[e][ChunkPG[f.c]].iv = IvOfV(f.v)}]
     /\ UNCHANGED <<rot, fix, wm, ctlVars, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, lost, mrecv,
                    pv, dec, act, sf, cf, rm, vers, ackd, wst, sends, dmn, bad, lsrc, ownw, leaseVars, clockVars, raftVars>>
 
@@ -1234,18 +982,7 @@ Adopt(n, e) ==
 \* dropped version in Known until recovery's filter: conformance compares the
 \* store's table with this only on chunks the disk does not list.
 Known(d, c) ==
-    {g.v : g \in {y \in ids[d] : (D_(179,
-                                 y.c = c /\ (y.v \notin DropsOf(d, c) \cup Uncopied(d, c) \/ Bug("KeepDroppedIds"))
-                                 ,
-                                 TRUE    /\ (y.v \notin DropsOf(d, c) \cup Uncopied(d, c) \/ Bug("KeepDroppedIds"))
-                                 ) /\ D_(180,
-                                 y.c = c /\ (y.v \notin DropsOf(d, c) \cup Uncopied(d, c) \/ Bug("KeepDroppedIds"))
-                                 ,
-                                 y.c = c /\ (TRUE                                                                 )
-                                 ) /\ (
-                                 y.c = c /\ (y.v \notin DropsOf(d, c) \cup Uncopied(d, c) \/ Bug("KeepDroppedIds"))
-                                 ))
-                                                                                                                   }}
+    {g.v : g \in {y \in ids[d] : y.c = c /\ (y.v \notin DropsOf(d, c) \cup Uncopied(d, c) \/ Bug("KeepDroppedIds"))}}
 AddIds(d, c, v, w) == IF w \in wm[d] THEN ids ELSE [ids EXCEPT ![d] = @ \cup {[c |-> c, v |-> v, w |-> w]}]
 \* A copy from s carries the version of the session table s holds or copied
 \* under, as a floor: disk d's node orders no client write until the fencing
@@ -1256,14 +993,7 @@ CarryFence(s, d) ==
 \* The versions of the write x names that n's resend table knows on its own disk.
 KnownOf(n, x) ==
     LET c == Writes[x.w].c
-    IN {v \in Known(ddisk[n], c) : (D_(191,
-                                   WOf(c, v) = x.w
-                                   ,
-                                   TRUE           
-                                   ) /\ (
-                                   WOf(c, v) = x.w
-                                   ))
-                                                  }
+    IN {v \in Known(ddisk[n], c) : WOf(c, v) = x.w}
 
 AnsDisk(d) == IF OldDiskAnswers(d) THEN ddisk[dhost[d]] ELSE d
 
@@ -1272,14 +1002,7 @@ AnsDisk(d) == IF OldDiskAnswers(d) THEN ddisk[dhost[d]] ELSE d
 \* of any PG, so a lost member vetoes nothing, raises no interval and stands
 \* for none it was up in: peering waits for another member of each, as for
 \* one it did not reach. LostCounts counts a lost reply as any other.
-Vouching(p, J) == IF Bug("LostCounts") THEN J ELSE {d \in J : (D_(201,
-                                                              p \notin lost[AnsDisk(d)]
-                                                              ,
-                                                              TRUE                     
-                                                              ) /\ (
-                                                              p \notin lost[AnsDisk(d)]
-                                                              ))
-                                                                                       }
+Vouching(p, J) == IF Bug("LostCounts") THEN J ELSE {d \in J : p \notin lost[AnsDisk(d)]}
 
 \* A member's reply to peering, for one chunk: its newest whole version, the
 \* kept version it lists (NoMiss for none), the newest interval whose
@@ -1316,14 +1039,7 @@ Reply(d, c) ==
 Kept(p, L, J, c, k, U) ==
     LET r == [d \in J |-> Reply(d, c)]
         LS == Max({r[d].decided : d \in J} \cup {L})
-        RS == {d \in J : (D_(206,
-                         r[d].decided = LS
-                         ,
-                         TRUE             
-                         ) /\ (
-                         r[d].decided = LS
-                         ))
-                                          }
+        RS == {d \in J : r[d].decided = LS}
         base == Newest({IF r[d].list # NoMiss THEN r[d].list
                         ELSE IF IvOfV(r[d].whole) < LS THEN r[d].whole ELSE 0 : d \in RS})
         wholes == {r[d].whole : d \in J} \ {0}
@@ -1349,57 +1065,20 @@ Kept(p, L, J, c, k, U) ==
                            \/ [d |-> d, c |-> c] \in U
                    \/ ~Bug("KeepPastMember") /\ \A d \in UpIn(p, k) : holds(d, v)
     IN IF Bug("DecideByOwnInterval")
-       THEN Newest({v \in wholes \cup listed : (D_(220,
-                                               keep(v)
-                                               ,
-                                               TRUE   
-                                               ) /\ (
-                                               keep(v)
-                                               ))
-                                                      })
-       ELSE Newest({base} \cup {v \in wholes \cup doubts : (D_(221,
-                                                           IvOfV(v) >= LS /\ keep(v)
-                                                           ,
-                                                           TRUE           /\ keep(v)
-                                                           ) /\ D_(222,
-                                                           IvOfV(v) >= LS /\ keep(v)
-                                                           ,
-                                                           IvOfV(v) >= LS /\ TRUE   
-                                                           ) /\ (
-                                                           IvOfV(v) >= LS /\ keep(v)
-                                                           ))
-                                                                                    })
+       THEN Newest({v \in wholes \cup listed : keep(v)})
+       ELSE Newest({base} \cup {v \in wholes \cup doubts : IvOfV(v) >= LS /\ keep(v)})
 
 \* The versions of c that peering over J finds lost to rot or a torn write on
 \* every copy: it reached every member up in the version's interval, and each
 \* holds it in doubt and not whole.
 DoubtedEverywhere(p, J, c) ==
-    {v \in {x.v : x \in {y \in vers : (D_(227,
-                                      y.c = c
-                                      ,
-                                      TRUE   
-                                      ) /\ (
-                                      y.c = c
-                                      ))
-                                             }} :
+    {v \in {x.v : x \in {y \in vers : y.c = c}} :
        (D_(223,
        /\ UpIn(p, IvOfV(v)) \subseteq J
        /\ \A d \in UpIn(p, IvOfV(v)) : Reply(d, c).doubt >= v /\ Reply(d, c).whole < v
        ,
        /\ TRUE                         
        /\ \A d \in UpIn(p, IvOfV(v)) : Reply(d, c).doubt >= v /\ Reply(d, c).whole < v
-       ) /\ D_(224,
-       /\ UpIn(p, IvOfV(v)) \subseteq J
-       /\ \A d \in UpIn(p, IvOfV(v)) : Reply(d, c).doubt >= v /\ Reply(d, c).whole < v
-       ,
-       /\ UpIn(p, IvOfV(v)) \subseteq J
-       /\ TRUE                                                                        
-       ) /\ D_(225,
-       /\ UpIn(p, IvOfV(v)) \subseteq J
-       /\ \A d \in UpIn(p, IvOfV(v)) : Reply(d, c).doubt >= v /\ Reply(d, c).whole < v
-       ,
-       /\ UpIn(p, IvOfV(v)) \subseteq J
-       /\ \A d \in UpIn(p, IvOfV(v)) : TRUE                   /\ Reply(d, c).whole < v
        ) /\ D_(226,
        /\ UpIn(p, IvOfV(v)) \subseteq J
        /\ \A d \in UpIn(p, IvOfV(v)) : Reply(d, c).doubt >= v /\ Reply(d, c).whole < v
@@ -1432,30 +1111,8 @@ Entry(d, c, K) ==
 \* The versions of c n's store keeps gated: those its process ordered and has
 \* not settled, and those a restart's replay or a lost lead left gated.
 GatedOn(n, d, c) ==
-    {r.v : r \in {x \in pend \cup refd : (D_(232,
-                                         x.n = n /\ x.c = c
-                                         ,
-                                         TRUE    /\ x.c = c
-                                         ) /\ D_(233,
-                                         x.n = n /\ x.c = c
-                                         ,
-                                         x.n = n /\ TRUE   
-                                         ) /\ (
-                                         x.n = n /\ x.c = c
-                                         ))
-                                                           }}
-    \cup {g.v : g \in {y \in gat[d] : (D_(234,
-                                      y.c = c /\ y.v \in dlog[d][c]
-                                      ,
-                                      TRUE    /\ y.v \in dlog[d][c]
-                                      ) /\ D_(235,
-                                      y.c = c /\ y.v \in dlog[d][c]
-                                      ,
-                                      y.c = c /\ TRUE              
-                                      ) /\ (
-                                      y.c = c /\ y.v \in dlog[d][c]
-                                      ))
-                                                                   }}
+    {r.v : r \in {x \in pend \cup refd : x.n = n /\ x.c = c}}
+    \cup {g.v : g \in {y \in gat[d] : y.c = c /\ y.v \in dlog[d][c]}}
 Gated(n, c) == GatedOn(n, ddisk[n], c)
 
 \* What a disk's map holds of c for read repair: what its index maps, gated
@@ -1475,26 +1132,8 @@ Damaged(d, c, b, S) == \E e \in rot[d] : e.c = c /\ e.b = b /\ e.w = 0 /\ e.v = 
 \* dropped it and built K on an older version. Settling drops the rest.
 SettleTop(G, K) ==
     IF Bug("SettleByNumber") THEN K
-    ELSE Newest({v \in G : (D_(236,
-                           v <= K /\ IvOfV(v) = IvOfV(K)
-                           ,
-                           TRUE   /\ IvOfV(v) = IvOfV(K)
-                           ) /\ D_(237,
-                           v <= K /\ IvOfV(v) = IvOfV(K)
-                           ,
-                           v <= K /\ TRUE               
-                           ) /\ (
-                           v <= K /\ IvOfV(v) = IvOfV(K)
-                           ))
-                                                        })
-Unkept(G, K) == {v \in G : (D_(238,
-                           v > SettleTop(G, K)
-                           ,
-                           TRUE               
-                           ) /\ (
-                           v > SettleTop(G, K)
-                           ))
-                                              }
+    ELSE Newest({v \in G : v <= K /\ IvOfV(v) = IvOfV(K)})
+Unkept(G, K) == {v \in G : v > SettleTop(G, K)}
 
 \* What disk d's store drops of p when it persists the entries e: its gated
 \* versions of each chunk settled by the kept version, the entry's if it lists
@@ -1517,22 +1156,11 @@ ReplayDrops(d, p, e) ==
                                                persIv[d][p] > 0 /\ IvOfV(u) >= persIv[d][p]
                                                ,
                                                TRUE             /\ IvOfV(u) >= persIv[d][p]
-                                               ) /\ D_(240,
-                                               persIv[d][p] > 0 /\ IvOfV(u) >= persIv[d][p]
-                                               ,
-                                               persIv[d][p] > 0 /\ TRUE                    
                                                ) /\ (
                                                persIv[d][p] > 0 /\ IvOfV(u) >= persIv[d][p]
                                                ))
                                                                                            }, e[c])} :
-           c \in {x \in ChunksOf(p) : (D_(241,
-                                      e[x] # NoMiss
-                                      ,
-                                      TRUE         
-                                      ) /\ (
-                                      e[x] # NoMiss
-                                      ))
-                                                   }}
+           c \in {x \in ChunksOf(p) : e[x] # NoMiss}}
 
 \* The copies of chunk c interval k of p can count under the lists ls: the up
 \* members ls leaves off, which hold the kept version whole and can be its
@@ -1540,21 +1168,7 @@ ReplayDrops(d, p, e) ==
 \* as they do when a write commits. A member that lists the chunk is not counted:
 \* what it reports may rest on a block it lacks.
 Copies(p, k, ls, c) ==
-    {d \in UpIn(p, k) : (D_(242,
-                        ls[d][c] = NoMiss
-                        ,
-                        TRUE             
-                        ) /\ (
-                        ls[d][c] = NoMiss
-                        ))
-                                         } \cup {d \in Mem(p, k) : (D_(243,
-                                                                   St(p, k, d) = "maint"
-                                                                   ,
-                                                                   TRUE                 
-                                                                   ) /\ (
-                                                                   St(p, k, d) = "maint"
-                                                                   ))
-                                                                                        }
+    {d \in UpIn(p, k) : ls[d][c] = NoMiss} \cup {d \in Mem(p, k) : St(p, k, d) = "maint"}
 
 \* A member up in interval k of p lists chunk c in its persisted list, so a
 \* client write to it waits for recovery, at every min_live.
@@ -1569,50 +1183,16 @@ Degraded(p, k, c) == \E d \in UpIn(p, k) : miss[d][c] # NoMiss
 \* of p's kept versions are durable, so an OK it sends rests on one; the
 \* decision drops the rest, which no OK names.
 Activated(n, p, k, K, ls) ==
-    LET mine == {r \in pend : (D_(251,
-                              r.n = n /\ ChunkPG[r.c] = p
-                              ,
-                              TRUE    /\ ChunkPG[r.c] = p
-                              ) /\ D_(252,
-                              r.n = n /\ ChunkPG[r.c] = p
-                              ,
-                              r.n = n /\ TRUE            
-                              ) /\ (
-                              r.n = n /\ ChunkPG[r.c] = p
-                              ))
-                                                         }
-        ok == {r \in mine : (D_(253,
-                            /\ r.v <= SettleTop(Gated(n, r.c), K[r.c])
+    LET mine == {r \in pend : r.n = n /\ ChunkPG[r.c] = p}
+        ok == {r \in mine : /\ r.v <= SettleTop(Gated(n, r.c), K[r.c])
                             /\ \/ Cardinality(Copies(p, k, ls, r.c)) >= MinLiveOf(p, k)
-                               \/ Bug("AckOnLoneCopy")
-                            ,
-                            /\ TRUE                                   
-                            /\ \/ Cardinality(Copies(p, k, ls, r.c)) >= MinLiveOf(p, k)
-                               \/ Bug("AckOnLoneCopy")
-                            ) /\ D_(254,
-                            /\ r.v <= SettleTop(Gated(n, r.c), K[r.c])
-                            /\ \/ Cardinality(Copies(p, k, ls, r.c)) >= MinLiveOf(p, k)
-                               \/ Bug("AckOnLoneCopy")
-                            ,
-                            /\ r.v <= SettleTop(Gated(n, r.c), K[r.c])
-                            /\ TRUE                                                    
-                                                      
-                            ) /\ (
-                            /\ r.v <= SettleTop(Gated(n, r.c), K[r.c])
-                            /\ \/ Cardinality(Copies(p, k, ls, r.c)) >= MinLiveOf(p, k)
-                               \/ Bug("AckOnLoneCopy")
-                            ))
-                                                      }
+                               \/ Bug("AckOnLoneCopy")}
     IN /\ ~\E r \in ownw' : r.n = n /\ ChunkPG[r.c] = p
        /\ pr' = [pr EXCEPT ![n][p] = [@ EXCEPT !.act = TRUE, !.srv = TRUE]]
        /\ act' = act \cup {[p |-> p, k |-> k, r |-> run[n]]}
        /\ reports' = reports \cup {Rep(n, p, k)}
        /\ pend' = pend \ mine
-       /\ refd' = {r \in refd : (D_(255,
-                                ~(r.n = n /\ ChunkPG[r.c] = p)
-                                ,
-                                ~(TRUE    /\ ChunkPG[r.c] = p)
-                                ) /\ D_(256,
+       /\ refd' = {r \in refd : (D_(256,
                                 ~(r.n = n /\ ChunkPG[r.c] = p)
                                 ,
                                 ~(r.n = n /\ TRUE            )
@@ -1629,10 +1209,6 @@ OwnListed(own, ls) == {c \in Chunk : (D_(257,
                                      own \in DOMAIN ls /\ c \in DOMAIN ls[own] /\ ls[own][c] # NoMiss
                                      ,
                                      TRUE              /\ c \in DOMAIN ls[own] /\ ls[own][c] # NoMiss
-                                     ) /\ D_(259,
-                                     own \in DOMAIN ls /\ c \in DOMAIN ls[own] /\ ls[own][c] # NoMiss
-                                     ,
-                                     own \in DOMAIN ls /\ c \in DOMAIN ls[own] /\ TRUE               
                                      ) /\ (
                                      own \in DOMAIN ls /\ c \in DOMAIN ls[own] /\ ls[own][c] # NoMiss
                                      ))
@@ -1676,11 +1252,7 @@ IsImage(d, p, k, c, K) ==
 \* this should take as v's image.
 HeldAbove(p, k, L, V, c, v) ==
     LET LS == Max({Reply(d, c).decided : d \in V} \cup {L})
-        above == {w \in {Reply(d, c).whole : d \in V} : (D_(260,
-                                                        w > v /\ IvOfV(w) = IvOfV(v)
-                                                        ,
-                                                        TRUE  /\ IvOfV(w) = IvOfV(v)
-                                                        ) /\ D_(261,
+        above == {w \in {Reply(d, c).whole : d \in V} : (D_(261,
                                                         w > v /\ IvOfV(w) = IvOfV(v)
                                                         ,
                                                         w > v /\ TRUE               
@@ -1746,23 +1318,9 @@ PersistAll(P, p, k, ls, se, a) ==
     /\ dbt' = [d \in Disk |-> IF d \in P THEN [c \in Chunk |-> IF c \in ChunksOf(p) THEN 0 ELSE dbt[d][c]] ELSE dbt[d]]
     /\ lost' = [d \in Disk |-> IF d \in P THEN lost[d] \ {p} ELSE lost[d]]
     /\ gat' = [d \in Disk |->
-                 IF d = PrimDisk(p, k) /\ a THEN {g \in gat[d] : (D_(268,
-                                                                 ChunkPG[g.c] # p
-                                                                 ,
-                                                                 TRUE            
-                                                                 ) /\ (
-                                                                 ChunkPG[g.c] # p
-                                                                 ))
-                                                                                 }
+                 IF d = PrimDisk(p, k) /\ a THEN {g \in gat[d] : ChunkPG[g.c] # p}
                  ELSE IF d = PrimDisk(p, k) /\ d \in P THEN gat[d] \ Drops(d, p, se[d])
-                 ELSE IF d \in P THEN {g \in gat[d] : (D_(269,
-                                                      ChunkPG[g.c] # p
-                                                      ,
-                                                      TRUE            
-                                                      ) /\ (
-                                                      ChunkPG[g.c] # p
-                                                      ))
-                                                                      }
+                 ELSE IF d \in P THEN {g \in gat[d] : ChunkPG[g.c] # p}
                  ELSE gat[d]]
 
 \* Whether something can stop interval k of p from activating once its
@@ -1794,14 +1352,7 @@ CanStall(n, p, k) == Stalls(n, p, k) \/ UpIn(p, k) \cap full # {}
 \* interval, every member persists and the primary activates at the decision.
 PeerElig(n, p) ==
     LET k == IvAt(n, p)
-    IN {d \in Mem(p, k) \cup UNION {Mem(p, i) : i \in LaAt(n, p)..k - 1} : (D_(271,
-                                                                           CanAnswer(d, p, k)
-                                                                           ,
-                                                                           TRUE              
-                                                                           ) /\ (
-                                                                           CanAnswer(d, p, k)
-                                                                           ))
-                                                                                             }
+    IN {d \in Mem(p, k) \cup UNION {Mem(p, i) : i \in LaAt(n, p)..k - 1} : CanAnswer(d, p, k)}
 
 PeerOpen(n, p) ==
     LET k == IvAt(n, p)
@@ -1826,24 +1377,12 @@ TornSets(n, p) ==
                    ,
                    /\ TRUE                   
                    /\ \E r \in vers : r.c = x.c /\ r.v > Newest(dlog[x.d][x.c])
-                   ) /\ D_(275,
-                   /\ miss[x.d][x.c] = NoMiss
-                   /\ \E r \in vers : r.c = x.c /\ r.v > Newest(dlog[x.d][x.c])
-                   ,
-                   /\ miss[x.d][x.c] = NoMiss
-                   /\ TRUE                                                     
                    ) /\ D_(276,
                    /\ miss[x.d][x.c] = NoMiss
                    /\ \E r \in vers : r.c = x.c /\ r.v > Newest(dlog[x.d][x.c])
                    ,
                    /\ miss[x.d][x.c] = NoMiss
                    /\ \E r \in vers : TRUE      /\ r.v > Newest(dlog[x.d][x.c])
-                   ) /\ D_(277,
-                   /\ miss[x.d][x.c] = NoMiss
-                   /\ \E r \in vers : r.c = x.c /\ r.v > Newest(dlog[x.d][x.c])
-                   ,
-                   /\ miss[x.d][x.c] = NoMiss
-                   /\ \E r \in vers : r.c = x.c /\ TRUE                        
                    ) /\ (
                    /\ miss[x.d][x.c] = NoMiss
                    /\ \E r \in vers : r.c = x.c /\ r.v > Newest(dlog[x.d][x.c])
@@ -1861,25 +1400,10 @@ PeerOn(n, p, J, P, U) ==
         \* leaves off the missing list.
         \* The image members: those the decision would list for versions above
         \* K they never mapped. Activation persists their image entries as decided.
-        ims == [c \in ChunksOf(p) |-> {d \in UpIn(p, k) : (D_(278,
-                                                          Newest(Held(d, c)) # K[c] /\ IsImage(d, p, k, c, K[c])
-                                                          ,
-                                                          TRUE                      /\ IsImage(d, p, k, c, K[c])
-                                                          ) /\ D_(279,
-                                                          Newest(Held(d, c)) # K[c] /\ IsImage(d, p, k, c, K[c])
-                                                          ,
-                                                          Newest(Held(d, c)) # K[c] /\ TRUE                     
-                                                          ) /\ (
-                                                          Newest(Held(d, c)) # K[c] /\ IsImage(d, p, k, c, K[c])
-                                                          ))
-                                                                                                                }]
+        ims == [c \in ChunksOf(p) |-> {d \in UpIn(p, k) : Newest(Held(d, c)) # K[c] /\ IsImage(d, p, k, c, K[c])}]
         lists == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Lists(d, c, K[c], ims[c])]]
         se == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Settles(d, c, K[c], ims[c])]]
-        src(c) == {y \in J : (D_(280,
-                             Newest(Held(y, c)) = K[c] /\ miss[y][c] = NoMiss
-                             ,
-                             TRUE                      /\ miss[y][c] = NoMiss
-                             ) /\ D_(281,
+        src(c) == {y \in J : (D_(281,
                              Newest(Held(y, c)) = K[c] /\ miss[y][c] = NoMiss
                              ,
                              Newest(Held(y, c)) = K[c] /\ TRUE               
@@ -1887,28 +1411,14 @@ PeerOn(n, p, J, P, U) ==
                              Newest(Held(y, c)) = K[c] /\ miss[y][c] = NoMiss
                              ))
                                                                              }
-                     \cup {y \in UpIn(p, k) : (D_(282,
-                                              lists[y][c] = NoMiss
-                                              ,
-                                              TRUE                
-                                              ) /\ (
-                                              lists[y][c] = NoMiss
-                                              ))
-                                                                  }
+                     \cup {y \in UpIn(p, k) : lists[y][c] = NoMiss}
         \* What a source maps once it settled: an image member drops the
         \* versions above K it never mapped, and a version off K's chain its
         \* store dropped, at a decision or when the PG left its disk, stays in
         \* its log but is never mapped.
         settled(s, c) == IF s \in ims[c] THEN dlog[s][c] \ Unkept(Unmapped(s, c), K[c]) ELSE dlog[s][c]
         torn == \E c \in ChunksOf(p) : K[c] # 0 /\
-                  \E s \in src(c) : Content(c, {v \in settled(s, c) : (D_(283,
-                                                                      v \in Chain(c, K[c]) \/ [c |-> c, v |-> v] \notin drp[s] \cup ldrp[s]
-                                                                      ,
-                                                                      TRUE                                                                 
-                                                                      ) /\ (
-                                                                      v \in Chain(c, K[c]) \/ [c |-> c, v |-> v] \notin drp[s] \cup ldrp[s]
-                                                                      ))
-                                                                                                                                           })
+                  \E s \in src(c) : Content(c, {v \in settled(s, c) : v \in Chain(c, K[c]) \/ [c |-> c, v |-> v] \notin drp[s] \cup ldrp[s]})
                                           # Content(c, Chain(c, K[c]))
         own == PrimDisk(p, k)
         gone == [c \in ChunksOf(p) |-> Unkept(Gated(n, c), K[c])]
@@ -1917,31 +1427,7 @@ PeerOn(n, p, J, P, U) ==
         \* a chunk from the up members of the peered past intervals the interval
         \* left (fs), heard or not, and the chunk is found once one serves it.
         unf == {c \in ChunksOf(p) :
-                  (D_(289,
-                  /\ K[c] # 0
-                  /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
-                  /\ \A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss
-                  ,
-                  /\ TRUE    
-                  /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
-                  /\ \A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss
-                  ) /\ D_(290,
-                  /\ K[c] # 0
-                  /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
-                  /\ \A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss
-                  ,
-                  /\ K[c] # 0
-                  /\ TRUE                                      
-                  /\ \A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss
-                  ) /\ D_(291,
-                  /\ K[c] # 0
-                  /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
-                  /\ \A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss
-                  ,
-                  /\ K[c] # 0
-                  /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
-                  /\ TRUE                                                                                                    
-                  ) /\ D_(292,
+                  (D_(292,
                   /\ K[c] # 0
                   /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
                   /\ \A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss
@@ -1949,14 +1435,6 @@ PeerOn(n, p, J, P, U) ==
                   /\ K[c] # 0
                   /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
                   /\ \A d \in V : TRUE                 /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss
-                  ) /\ D_(293,
-                  /\ K[c] # 0
-                  /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
-                  /\ \A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss
-                  ,
-                  /\ K[c] # 0
-                  /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
-                  /\ \A d \in V : St(p, k, d) = "down" /\ TRUE       => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss
                   ) /\ (
                   /\ K[c] # 0
                   /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
@@ -1978,14 +1456,6 @@ PeerOn(n, p, J, P, U) ==
                                 ~(r.n = n /\ ChunkPG[r.c] = p /\ r.v \in gone[r.c])
                                 ,
                                 ~(TRUE    /\ ChunkPG[r.c] = p /\ r.v \in gone[r.c])
-                                ) /\ D_(14,
-                                ~(r.n = n /\ ChunkPG[r.c] = p /\ r.v \in gone[r.c])
-                                ,
-                                ~(r.n = n /\ TRUE             /\ r.v \in gone[r.c])
-                                ) /\ D_(15,
-                                ~(r.n = n /\ ChunkPG[r.c] = p /\ r.v \in gone[r.c])
-                                ,
-                                ~(r.n = n /\ ChunkPG[r.c] = p /\ TRUE             )
                                 ) /\ (
                                 ~(r.n = n /\ ChunkPG[r.c] = p /\ r.v \in gone[r.c])
                                 ))
@@ -2021,11 +1491,7 @@ Peer(n, p) ==
 \* FrozenImage, every image member persists the decision's image entry.
 Activate(n, p) ==
     LET k == IvAt(n, p)
-        R == {d \in UpIn(p, k) : (D_(16,
-                                 persIv[d][p] # k /\ ~(Bug("ActivateWithoutFull") /\ d \in full)
-                                 ,
-                                 TRUE             /\ ~(Bug("ActivateWithoutFull") /\ d \in full)
-                                 ) /\ D_(17,
+        R == {d \in UpIn(p, k) : (D_(17,
                                  persIv[d][p] # k /\ ~(Bug("ActivateWithoutFull") /\ d \in full)
                                  ,
                                  persIv[d][p] # k /\ TRUE                                       
@@ -2122,18 +1588,7 @@ FailFull(d) ==
 
 \* The disks to try bringing back: the members down or in maintenance whose
 \* disks are not gone.
-Candidates(p) == {d \in Mem(p, Cur(p)) : (D_(63,
-                                         St(p, Cur(p), d) # "up" /\ dnode[d] # 0
-                                         ,
-                                         TRUE                    /\ dnode[d] # 0
-                                         ) /\ D_(64,
-                                         St(p, Cur(p), d) # "up" /\ dnode[d] # 0
-                                         ,
-                                         St(p, Cur(p), d) # "up" /\ TRUE        
-                                         ) /\ (
-                                         St(p, Cur(p), d) # "up" /\ dnode[d] # 0
-                                         ))
-                                                                                }
+Candidates(p) == {d \in Mem(p, Cur(p)) : St(p, Cur(p), d) # "up" /\ dnode[d] # 0}
 
 \* A PG is stopped when its current interval has not activated and an interval
 \* its peering needs has no member left.
@@ -2146,10 +1601,6 @@ Unfound(p) == UNION {x.unf : x \in {y \in ActDecs : (D_(80,
                                                     y.p = p /\ y.k = Cur(p)
                                                     ,
                                                     TRUE    /\ y.k = Cur(p)
-                                                    ) /\ D_(81,
-                                                    y.p = p /\ y.k = Cur(p)
-                                                    ,
-                                                    y.p = p /\ TRUE        
                                                     ) /\ (
                                                     y.p = p /\ y.k = Cur(p)
                                                     ))
@@ -2245,10 +1696,6 @@ FullSources(n, p, c) ==
                                c \notin TheDec(n, p, k).unf /\ FullServes(n, p, k, e, c)
                                ,
                                TRUE                         /\ FullServes(n, p, k, e, c)
-                               ) /\ D_(111,
-                               c \notin TheDec(n, p, k).unf /\ FullServes(n, p, k, e, c)
-                               ,
-                               c \notin TheDec(n, p, k).unf /\ TRUE                     
                                ) /\ (
                                c \notin TheDec(n, p, k).unf /\ FullServes(n, p, k, e, c)
                                ))
@@ -2341,14 +1788,7 @@ FullLate(n, p, c, d) ==
 
 \* A recovery write logs its copies of the chunk's versions of intervals before
 \* k afresh: a bad copy of one is gone.
-Rewritten(d, c, k) == rot' = [rot EXCEPT ![d] = {e \in @ : (D_(147,
-                                                           e.c # c \/ IvOfV(e.v) >= k
-                                                           ,
-                                                           TRUE                      
-                                                           ) /\ (
-                                                           e.c # c \/ IvOfV(e.v) >= k
-                                                           ))
-                                                                                     }]
+Rewritten(d, c, k) == rot' = [rot EXCEPT ![d] = {e \in @ : e.c # c \/ IvOfV(e.v) >= k}]
 
 RecoverFrom(n, p, c, d, m, rv) ==
     LET k == IvAt(n, p)
@@ -2383,19 +1823,8 @@ RecoverFrom(n, p, c, d, m, rv) ==
                /\ K = 0 \/ K \in dlog[s][c] \/ old \/ Bug("RecoverNoSource")
                /\ at = Ver(k, 0) \/ Bug("RecoveryCoversAtRead")
                /\ dlog' = [dlog EXCEPT ![d][c] =
-                             {v \in Held(s, c) : (D_(192,
-                                                 v <= K \/ Bug("RecoverFromListed")
-                                                 ,
-                                                 TRUE                              
-                                                 ) /\ (
-                                                 v <= K \/ Bug("RecoverFromListed")
-                                                 ))
-                                                                                   }
-                             \cup {v \in dlog[d][c] : (D_(193,
-                                                      IvOfV(v) = k /\ (v <= at \/ ~Bug("RecoveryCoversAtRead"))
-                                                      ,
-                                                      TRUE         /\ (v <= at \/ ~Bug("RecoveryCoversAtRead"))
-                                                      ) /\ D_(194,
+                             {v \in Held(s, c) : v <= K \/ Bug("RecoverFromListed")}
+                             \cup {v \in dlog[d][c] : (D_(194,
                                                       IvOfV(v) = k /\ (v <= at \/ ~Bug("RecoveryCoversAtRead"))
                                                       ,
                                                       IvOfV(v) = k /\ (TRUE                                   )
@@ -2425,11 +1854,7 @@ RecoverFrom(n, p, c, d, m, rv) ==
                                                                                 g.c = c /\ g.v \in live
                                                                                 ))
                                                                                                        }
-                           ELSE IF Bug("RecoveryWholeRange") THEN {g \in ids[s] : (D_(163,
-                                                                                  s # d /\ ChunkPG[g.c] = p /\ g.v \in Held(s, g.c)
-                                                                                  ,
-                                                                                  TRUE  /\ ChunkPG[g.c] = p /\ g.v \in Held(s, g.c)
-                                                                                  ) /\ D_(164,
+                           ELSE IF Bug("RecoveryWholeRange") THEN {g \in ids[s] : (D_(164,
                                                                                   s # d /\ ChunkPG[g.c] = p /\ g.v \in Held(s, g.c)
                                                                                   ,
                                                                                   s # d /\ TRUE             /\ g.v \in Held(s, g.c)
@@ -2445,26 +1870,11 @@ RecoverFrom(n, p, c, d, m, rv) ==
                                                 g.c = c /\ g.v <= K /\ g.v \in Held(s, c)
                                                 ,
                                                 TRUE    /\ g.v <= K /\ g.v \in Held(s, c)
-                                                ) /\ D_(167,
-                                                g.c = c /\ g.v <= K /\ g.v \in Held(s, c)
-                                                ,
-                                                g.c = c /\ TRUE     /\ g.v \in Held(s, c)
-                                                ) /\ D_(168,
-                                                g.c = c /\ g.v <= K /\ g.v \in Held(s, c)
-                                                ,
-                                                g.c = c /\ g.v <= K /\ TRUE              
                                                 ) /\ (
                                                 g.c = c /\ g.v <= K /\ g.v \in Held(s, c)
                                                 ))
                                                                                          }
-                      own == {g \in ids[d] : (D_(169,
-                                             g.c # c \/ g.v \in dlog'[d][c] \/ Bug("KeepDroppedIds")
-                                             ,
-                                             TRUE                                                   
-                                             ) /\ (
-                                             g.c # c \/ g.v \in dlog'[d][c] \/ Bug("KeepDroppedIds")
-                                             ))
-                                                                                                    }
+                      own == {g \in ids[d] : g.c # c \/ g.v \in dlog'[d][c] \/ Bug("KeepDroppedIds")}
                   IN /\ wm' = [wm EXCEPT ![d] = W]
                      /\ ids' = [ids EXCEPT ![d] = {g \in own \cup E : (D_(195,
                                                                       g.w \notin W
@@ -2477,22 +1887,8 @@ RecoverFrom(n, p, c, d, m, rv) ==
                /\ rcv' = [rcv EXCEPT ![d][c] = [v |-> rv, k |-> k, cut |-> IF s # d \/ \A v \in dlog'[d][c] : IvOfV(v) = k THEN k ELSE @.cut]]
                /\ CarryFence(s, d)
        /\ miss' = [miss EXCEPT ![d][c] = NoMiss]
-       /\ drp' = [drp EXCEPT ![d] = {g \in @ : (D_(197,
-                                               g.c # c
-                                               ,
-                                               TRUE   
-                                               ) /\ (
-                                               g.c # c
-                                               ))
-                                                      }]
-       /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : (D_(198,
-                                                 g.c # c
-                                                 ,
-                                                 TRUE   
-                                                 ) /\ (
-                                                 g.c # c
-                                                 ))
-                                                        }]
+       /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c # c}]
+       /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : (D_(199,
                                                  g.c # c
                                                  ,
@@ -2577,30 +1973,7 @@ RecoverLate(n, c, x) ==
 \* after x.k, whichever primary made it, as the disk settles its gated copy at
 \* that decision once the copy's records are durable.
 CopyKept(n, c, x, v) ==
-    LET Y == {y \in dec : (D_(215,
-                          y.n = n /\ y.p = x.p /\ y.r = run[n] /\ y.k > x.k /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act
-                          ,
-                          TRUE    /\ y.p = x.p /\ y.r = run[n] /\ y.k > x.k /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act
-                          ) /\ D_(216,
-                          y.n = n /\ y.p = x.p /\ y.r = run[n] /\ y.k > x.k /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act
-                          ,
-                          y.n = n /\ TRUE      /\ y.r = run[n] /\ y.k > x.k /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act
-                          ) /\ D_(217,
-                          y.n = n /\ y.p = x.p /\ y.r = run[n] /\ y.k > x.k /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act
-                          ,
-                          y.n = n /\ y.p = x.p /\ TRUE         /\ y.k > x.k /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act
-                          ) /\ D_(218,
-                          y.n = n /\ y.p = x.p /\ y.r = run[n] /\ y.k > x.k /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act
-                          ,
-                          y.n = n /\ y.p = x.p /\ y.r = run[n] /\ TRUE      /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act
-                          ) /\ D_(219,
-                          y.n = n /\ y.p = x.p /\ y.r = run[n] /\ y.k > x.k /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act
-                          ,
-                          y.n = n /\ y.p = x.p /\ y.r = run[n] /\ y.k > x.k /\ TRUE                                     
-                          ) /\ (
-                          y.n = n /\ y.p = x.p /\ y.r = run[n] /\ y.k > x.k /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act
-                          ))
-                                                                                                                        }
+    LET Y == {y \in dec : y.n = n /\ y.p = x.p /\ y.r = run[n] /\ y.k > x.k /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act}
         y == CHOOSE y \in Y : \A z \in Y : y.k <= z.k
         k == persIv[ddisk[n]][x.p]
     IN \/ Y # {} /\ v \notin Unkept({v}, y.kept[c])
@@ -2819,18 +2192,7 @@ Send(i) ==
     LET w == Writes[i]
         p == ChunkPG[w.c]
         n == PrimNode(p, Cur(p))
-        P == {r.v : r \in {r \in pend : (D_(266,
-                                        r.w = i /\ r.n = n
-                                        ,
-                                        TRUE    /\ r.n = n
-                                        ) /\ D_(267,
-                                        r.w = i /\ r.n = n
-                                        ,
-                                        r.w = i /\ TRUE   
-                                        ) /\ (
-                                        r.w = i /\ r.n = n
-                                        ))
-                                                          }}
+        P == {r.v : r \in {r \in pend : r.w = i /\ r.n = n}}
     IN /\ wst[i] # 2
        /\ sends[i] < MaxSend
        /\ Pre(i)
@@ -2873,14 +2235,7 @@ ApplyFence(n) ==
     /\ "fence" \in plan.f \/ ("fence1" \in plan.f /\ n = 1)
     /\ n \notin sf
     /\ sf' = sf \cup {n}
-    /\ ids' = [ids EXCEPT ![ddisk[n]] = {g \in @ : (D_(270,
-                                                   g.w # 1
-                                                   ,
-                                                   TRUE   
-                                                   ) /\ (
-                                                   g.w # 1
-                                                   ))
-                                                          }]
+    /\ ids' = [ids EXCEPT ![ddisk[n]] = {g \in @ : g.w # 1}]
     /\ wm' = [wm EXCEPT ![ddisk[n]] = @ \ {1}]
     /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, lost, mrecv,
                    gat, failed, pr, pv, pin, known, cf, dec, act, dataVars, leaseVars, clockVars, raftVars>>
@@ -3052,14 +2407,7 @@ Trim(d, i) ==
             /\ UNCHANGED wm
        ELSE /\ i \notin wm[d]
             /\ wm' = [wm EXCEPT ![d] = @ \cup {i}]
-    /\ ids' = [ids EXCEPT ![d] = {g \in @ : (D_(41,
-                                            g.w # i
-                                            ,
-                                            TRUE   
-                                            ) /\ (
-                                            g.w # i
-                                            ))
-                                                   }]
+    /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.w # i}]
     /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ldrp, dbt, lost, mrecv,
                    gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
@@ -3125,22 +2473,10 @@ RefusalHeard(m) ==
     LET r == CHOOSE x \in vers : x.c = m.c /\ x.v = m.v /\ x.n = m.from /\ x.r = m.r
     IN /\ LET out == IF r \notin pend THEN {}
                       ELSE IF Bug("FailOnlyOne") THEN {r}
-                      ELSE {x \in pend : (D_(76,
-                                         x.n = m.from /\ x.r = m.r /\ x.c = m.c /\ x.v >= m.v
-                                         ,
-                                         TRUE         /\ x.r = m.r /\ x.c = m.c /\ x.v >= m.v
-                                         ) /\ D_(77,
+                      ELSE {x \in pend : (D_(77,
                                          x.n = m.from /\ x.r = m.r /\ x.c = m.c /\ x.v >= m.v
                                          ,
                                          x.n = m.from /\ TRUE      /\ x.c = m.c /\ x.v >= m.v
-                                         ) /\ D_(78,
-                                         x.n = m.from /\ x.r = m.r /\ x.c = m.c /\ x.v >= m.v
-                                         ,
-                                         x.n = m.from /\ x.r = m.r /\ TRUE      /\ x.v >= m.v
-                                         ) /\ D_(79,
-                                         x.n = m.from /\ x.r = m.r /\ x.c = m.c /\ x.v >= m.v
-                                         ,
-                                         x.n = m.from /\ x.r = m.r /\ x.c = m.c /\ TRUE      
                                          ) /\ (
                                          x.n = m.from /\ x.r = m.r /\ x.c = m.c /\ x.v >= m.v
                                          ))
@@ -3288,14 +2624,7 @@ OwnFail(n, r) ==
        /\ \/ own \in full /\ UNCHANGED faults
           \/ Fault("ownfail")
        /\ dlog' = [dlog EXCEPT ![own][r.c] = @ \ {r.v}]
-       /\ ids' = [ids EXCEPT ![own] = {x \in @ : (D_(159,
-                                                 x.c # r.c \/ x.v # r.v
-                                                 ,
-                                                 TRUE                  
-                                                 ) /\ (
-                                                 x.c # r.c \/ x.v # r.v
-                                                 ))
-                                                                       }]
+       /\ ids' = [ids EXCEPT ![own] = {x \in @ : x.c # r.c \/ x.v # r.v}]
        /\ gat' = [gat EXCEPT ![own] = @ \ {g}]
        /\ pend' = pend \ {r}
        /\ refd' = refd \ {r}
@@ -3705,14 +3034,7 @@ Thaw(n) ==
     /\ hl' = IF frz[n] = "pause" /\ ~Bug("NoEndOnResume") THEN EndAll(n) ELSE hl
     /\ runId' = IF frz[n] = "pause" THEN [runId EXCEPT ![n] = @ + 1] ELSE runId
     /\ arrived' = [arrived EXCEPT ![n] =
-                     IF frz[n] = "stop" THEN {g \in Node : (D_(1,
-                                                           hbm[g][n].on \/ gm[g][n].on
-                                                           ,
-                                                           TRUE                       
-                                                           ) /\ (
-                                                           hbm[g][n].on \/ gm[g][n].on
-                                                           ))
-                                                                                      } ELSE {}]
+                     IF frz[n] = "stop" THEN {g \in Node : hbm[g][n].on \/ gm[g][n].on} ELSE {}]
     /\ UNCHANGED <<ctlVars, nodeVars, priVars, dataVars, gr, rw, now, raw, boot, rawR, bootR,
                    slew, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, dirty, hs,
                    faults, raftVars>>
@@ -3778,26 +3100,6 @@ TopRotted(d, header) ==
                   IN /\ TRUE 
                      /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
                      /\ \E e \in rot[d] : e.c = c /\ e.v = v /\ e.w = 0 /\ (e.b = 0) = header
-                   ) /\ D_(34,
-                   LET v == Newest(dlog[d][c])
-                  IN /\ v # 0
-                     /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
-                     /\ \E e \in rot[d] : e.c = c /\ e.v = v /\ e.w = 0 /\ (e.b = 0) = header
-                   ,
-                   LET v == Newest(dlog[d][c])
-                  IN /\ v # 0
-                     /\ TRUE                             
-                     /\ \E e \in rot[d] : e.c = c /\ e.v = v /\ e.w = 0 /\ (e.b = 0) = header
-                   ) /\ D_(35,
-                   LET v == Newest(dlog[d][c])
-                  IN /\ v # 0
-                     /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
-                     /\ \E e \in rot[d] : e.c = c /\ e.v = v /\ e.w = 0 /\ (e.b = 0) = header
-                   ,
-                   LET v == Newest(dlog[d][c])
-                  IN /\ v # 0
-                     /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
-                     /\ TRUE                                                                 
                    ) /\ D_(36,
                    LET v == Newest(dlog[d][c])
                   IN /\ v # 0
@@ -3808,16 +3110,6 @@ TopRotted(d, header) ==
                   IN /\ v # 0
                      /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
                      /\ \E e \in rot[d] : TRUE    /\ e.v = v /\ e.w = 0 /\ (e.b = 0) = header
-                   ) /\ D_(37,
-                   LET v == Newest(dlog[d][c])
-                  IN /\ v # 0
-                     /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
-                     /\ \E e \in rot[d] : e.c = c /\ e.v = v /\ e.w = 0 /\ (e.b = 0) = header
-                   ,
-                   LET v == Newest(dlog[d][c])
-                  IN /\ v # 0
-                     /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
-                     /\ \E e \in rot[d] : e.c = c /\ TRUE    /\ e.w = 0 /\ (e.b = 0) = header
                    ) /\ D_(38,
                    LET v == Newest(dlog[d][c])
                   IN /\ v # 0
@@ -3828,16 +3120,6 @@ TopRotted(d, header) ==
                   IN /\ v # 0
                      /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
                      /\ \E e \in rot[d] : e.c = c /\ e.v = v /\ TRUE    /\ (e.b = 0) = header
-                   ) /\ D_(39,
-                   LET v == Newest(dlog[d][c])
-                  IN /\ v # 0
-                     /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
-                     /\ \E e \in rot[d] : e.c = c /\ e.v = v /\ e.w = 0 /\ (e.b = 0) = header
-                   ,
-                   LET v == Newest(dlog[d][c])
-                  IN /\ v # 0
-                     /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
-                     /\ \E e \in rot[d] : e.c = c /\ e.v = v /\ e.w = 0 /\ TRUE              
                    ) /\ (
                    LET v == Newest(dlog[d][c])
                   IN /\ v # 0
@@ -3863,13 +3145,7 @@ Undecided(d, c) == {v \in dlog[d][c] : (D_(40,
 Cuts(d) ==
     IF Doubtful(d) = {} THEN {[c \in Chunk |-> 0]}
     ELSE {k \in [Chunk -> {0} \cup UNION {Undecided(d, c) : c \in Chunk}] :
-            (D_(47,
-            /\ \A c \in Chunk : k[c] \in {0} \cup Undecided(d, c)
-            /\ (\E c \in Chunk : k[c] # 0) => \E c \in Doubtful(d) : k[c] # 0
-            ,
-            /\ TRUE                                              
-            /\ (\E c \in Chunk : k[c] # 0) => \E c \in Doubtful(d) : k[c] # 0
-            ) /\ D_(48,
+            (D_(48,
             /\ \A c \in Chunk : k[c] \in {0} \cup Undecided(d, c)
             /\ (\E c \in Chunk : k[c] # 0) => \E c \in Doubtful(d) : k[c] # 0
             ,
@@ -3894,23 +3170,7 @@ TornDoubts(d, c, L) ==
                                            y.c = c
                                            ))
                                                   }} :
-            (D_(49,
-            /\ v > Newest(L)
-            /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
-            /\ d \in UpIn(ChunkPG[c], IvOfV(v))
-            ,
-            /\ TRUE         
-            /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
-            /\ d \in UpIn(ChunkPG[c], IvOfV(v))
-            ) /\ D_(50,
-            /\ v > Newest(L)
-            /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
-            /\ d \in UpIn(ChunkPG[c], IvOfV(v))
-            ,
-            /\ v > Newest(L)
-            /\ TRUE                             
-            /\ d \in UpIn(ChunkPG[c], IvOfV(v))
-            ) /\ D_(51,
+            (D_(51,
             /\ v > Newest(L)
             /\ IvOfV(v) >= persIv[d][ChunkPG[c]]
             /\ d \in UpIn(ChunkPG[c], IvOfV(v))
@@ -3983,23 +3243,9 @@ RestartState(n) ==
            top(c) == Newest(dlog[d][c])
            hdr(c, v) == Bug("HeaderRotUnseen") /\ c \in HeaderRotted(d) /\ v = top(c)
            gone(c, v) == (k[c] # 0 /\ v >= k[c]) \/ (c = X.c /\ v >= X.v) \/ hdr(c, v)
-       IN /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> {v \in dlog[d][c] : (D_(138,
-                                                                              ~gone(c, v)
-                                                                              ,
-                                                                              TRUE       
-                                                                              ) /\ (
-                                                                              ~gone(c, v)
-                                                                              ))
-                                                                                         }]]
+       IN /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> {v \in dlog[d][c] : ~gone(c, v)}]]
           /\ lost' = IF X = NoLost THEN lost
-                     ELSE IF Bug("LostReplayClears") THEN [lost EXCEPT ![d] = {p \in PG : (D_(139,
-                                                                                          persIv[d][p] = 0
-                                                                                          ,
-                                                                                          TRUE            
-                                                                                          ) /\ (
-                                                                                          persIv[d][p] = 0
-                                                                                          ))
-                                                                                                          }]
+                     ELSE IF Bug("LostReplayClears") THEN [lost EXCEPT ![d] = {p \in PG : persIv[d][p] = 0}]
                      ELSE [lost EXCEPT ![d] = PG]
           /\ lsrc' = IF /\ X # NoLost
                         /\ AckedV(X.c) # {}
@@ -4012,11 +3258,7 @@ RestartState(n) ==
           /\ \E torn \in {[c \in Chunk |-> {0} \cup TornDoubts(d, c, dlog'[d][c])]} :
              \E t \in [Chunk -> UNION {torn[c] : c \in Chunk}] :
                /\ \A c \in Chunk : t[c] \in torn[c]
-               /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({IF Bug("DoubtInMemory") THEN 0 ELSE dbt[d][c], t[c]} \cup (IF k[c] # 0 THEN {Newest({v \in dlog[d][c] : (D_(140,
-                                                                                                                                                                          v >= k[c] /\ ~hdr(c, v)
-                                                                                                                                                                          ,
-                                                                                                                                                                          TRUE      /\ ~hdr(c, v)
-                                                                                                                                                                          ) /\ D_(141,
+               /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({IF Bug("DoubtInMemory") THEN 0 ELSE dbt[d][c], t[c]} \cup (IF k[c] # 0 THEN {Newest({v \in dlog[d][c] : (D_(141,
                                                                                                                                                                           v >= k[c] /\ ~hdr(c, v)
                                                                                                                                                                           ,
                                                                                                                                                                           v >= k[c] /\ TRUE      
@@ -4024,37 +3266,13 @@ RestartState(n) ==
                                                                                                                                                                           v >= k[c] /\ ~hdr(c, v)
                                                                                                                                                                           ))
                                                                                                                                                                                                  })} ELSE {}))]]
-          /\ ids' = [ids EXCEPT ![d] = {g \in @ : (D_(142,
-                                                  ~gone(g.c, g.v)
-                                                  ,
-                                                  TRUE           
-                                                  ) /\ (
-                                                  ~gone(g.c, g.v)
-                                                  ))
-                                                                 }]
-          /\ rot' = [rot EXCEPT ![d] = {e \in @ : (D_(143,
-                                                  ~gone(e.c, e.v)
-                                                  ,
-                                                  TRUE           
-                                                  ) /\ (
-                                                  ~gone(e.c, e.v)
-                                                  ))
-                                                                 }]
+          /\ ids' = [ids EXCEPT ![d] = {g \in @ : ~gone(g.c, g.v)}]
+          /\ rot' = [rot EXCEPT ![d] = {e \in @ : ~gone(e.c, e.v)}]
     /\ \E ck \in IF ldrp[ddisk[n]] = {} THEN {FALSE} ELSE BOOLEAN :
        LET d == ddisk[n]
            K == IF ck THEN ldrp[d] ELSE {}
            G == (gat[d] \cup {g \in [c : Chunk, v : UNION {dlog'[d][c] : c \in Chunk}] :
-                                (D_(112,
-                                /\ g.v \in dlog'[d][g.c]
-                                /\ persIv[d][ChunkPG[g.c]] > 0
-                                /\ IvOfV(g.v) >= persIv[d][ChunkPG[g.c]]
-                                /\ ~Bug("MapOnReplay")
-                                ,
-                                /\ TRUE                 
-                                /\ persIv[d][ChunkPG[g.c]] > 0
-                                /\ IvOfV(g.v) >= persIv[d][ChunkPG[g.c]]
-                                /\ ~Bug("MapOnReplay")
-                                ) /\ D_(113,
+                                (D_(113,
                                 /\ g.v \in dlog'[d][g.c]
                                 /\ persIv[d][ChunkPG[g.c]] > 0
                                 /\ IvOfV(g.v) >= persIv[d][ChunkPG[g.c]]
@@ -4063,16 +3281,6 @@ RestartState(n) ==
                                 /\ g.v \in dlog'[d][g.c]
                                 /\ TRUE                       
                                 /\ IvOfV(g.v) >= persIv[d][ChunkPG[g.c]]
-                                /\ ~Bug("MapOnReplay")
-                                ) /\ D_(114,
-                                /\ g.v \in dlog'[d][g.c]
-                                /\ persIv[d][ChunkPG[g.c]] > 0
-                                /\ IvOfV(g.v) >= persIv[d][ChunkPG[g.c]]
-                                /\ ~Bug("MapOnReplay")
-                                ,
-                                /\ g.v \in dlog'[d][g.c]
-                                /\ persIv[d][ChunkPG[g.c]] > 0
-                                /\ TRUE                                 
                                 /\ ~Bug("MapOnReplay")
                                 ) /\ (
                                 /\ g.v \in dlog'[d][g.c]
@@ -4086,30 +3294,9 @@ RestartState(n) ==
           /\ ldrp' = [ldrp EXCEPT ![d] = LeftGated(G, ep[n], d)]
     /\ rdrp' = [rdrp EXCEPT ![ddisk[n]] = {}]
     /\ failed' = [failed EXCEPT ![ddisk[n]] = {}]
-    /\ pend' = {r \in pend : (D_(144,
-                             r.n # n
-                             ,
-                             TRUE   
-                             ) /\ (
-                             r.n # n
-                             ))
-                                    }
-    /\ refd' = {r \in refd : (D_(145,
-                             r.n # n
-                             ,
-                             TRUE   
-                             ) /\ (
-                             r.n # n
-                             ))
-                                    }
-    /\ ownw' = {r \in ownw : (D_(146,
-                             r.n # n
-                             ,
-                             TRUE   
-                             ) /\ (
-                             r.n # n
-                             ))
-                                    }
+    /\ pend' = {r \in pend : r.n # n}
+    /\ refd' = {r \in refd : r.n # n}
+    /\ ownw' = {r \in ownw : r.n # n}
     /\ rw' = [rw EXCEPT ![n] = Clocks /\ ~Bug("NoRestartWait")]
     /\ rlead' = [rlead EXCEPT ![n] = FALSE]
     /\ fort' = [fort EXCEPT ![n] = NoFort]
@@ -4382,14 +3569,7 @@ Mend(d, e) ==
     IN /\ e \in fix[d]
        /\ fix' = [fix EXCEPT ![d] = @ \ {e}]
        /\ rot' = IF cur # at \/ cur = 0 THEN rot
-                 ELSE [rot EXCEPT ![d] = {x \in @ : (D_(262,
-                                                    x.c # e.c \/ x.b # e.b \/ x.v # at
-                                                    ,
-                                                    TRUE                              
-                                                    ) /\ (
-                                                    x.c # e.c \/ x.b # e.b \/ x.v # at
-                                                    ))
-                                                                                      }
+                 ELSE [rot EXCEPT ![d] = {x \in @ : x.c # e.c \/ x.b # e.b \/ x.v # at}
                                          \cup IF e.w = at THEN {} ELSE {[e EXCEPT !.v = at]}]
        /\ UNCHANGED <<notRepair, faults>>
 
@@ -4467,14 +3647,7 @@ LeaseSteps ==
 \* Real time advances to the next time something is due, once nothing waits
 \* to happen now.
 Tick ==
-    LET t == Min({x \in Deadlines : (D_(273,
-                                    x > now
-                                    ,
-                                    TRUE   
-                                    ) /\ (
-                                    x > now
-                                    ))
-                                           } \cup {Infinity}) IN
+    LET t == Min({x \in Deadlines : x > now} \cup {Infinity}) IN
     /\ Clocks
     /\ ~Urgent
     /\ ~ENABLED Protocol
@@ -4531,32 +3704,12 @@ FairSpec ==
 \* 1. No PG serves reads from two primaries at once: while a primary serves a
 \* PG's reads, no later interval of that PG has activated under another primary.
 OneReader ==
-    (D_(286,
     \A p \in PG, n \in Node :
        Reading(n, p) => \A x \in act : (x.p = p /\ x.k > IvAt(n, p)) => PrimNode(p, x.k) = n
-    ,
-    \A p \in PG, n \in Node :
-       Reading(n, p) => \A x \in act : (x.p = p /\ TRUE            ) => PrimNode(p, x.k) = n
-    ) /\ (
-    \A p \in PG, n \in Node :
-       Reading(n, p) => \A x \in act : (x.p = p /\ x.k > IvAt(n, p)) => PrimNode(p, x.k) = n
-    ))
-                                                                                            
 
 \* 2. No two replicas of a shard serve lease reads at once.
 OneLeaseholder ==
-    (D_(287,
     \A n, m \in Node : n # m => ~(RaftReads(n) /\ RaftReads(m))
-    ,
-    \A n, m \in Node : n # m => ~(TRUE         /\ RaftReads(m))
-    ) /\ D_(288,
-    \A n, m \in Node : n # m => ~(RaftReads(n) /\ RaftReads(m))
-    ,
-    \A n, m \in Node : n # m => ~(RaftReads(n) /\ TRUE        )
-    ) /\ (
-    \A n, m \in Node : n # m => ~(RaftReads(n) /\ RaftReads(m))
-    ))
-                                                               
 
 \* 3. A member that adopted a later interval of a PG logs no write tagged
 \* with an earlier one, so the members peering reached stop the intervals
@@ -4568,31 +3721,7 @@ NoLateCompletion == "late" \notin bad
 \* acknowledged version rests on it. That includes a write tagged with an interval that completes after a later
 \* one activated, which peering must have kept.
 NothingCommittedDropped ==
-    (D_(294,
-    \A c \in Chunk : \A u \in CommitAt(c) :
-       /\ \A x \in ActDecs : (x.p = ChunkPG[c] /\ x.k > u.at) => u.v \in Chain(c, x.kept[c])
-       /\ \A w \in AckedV(c) : w > u.v => u.v \in Chain(c, w)
-    ,
-    \A c \in Chunk : \A u \in CommitAt(c) :
-       /\ TRUE                                                                              
-       /\ \A w \in AckedV(c) : w > u.v => u.v \in Chain(c, w)
-    ) /\ D_(295,
-    \A c \in Chunk : \A u \in CommitAt(c) :
-       /\ \A x \in ActDecs : (x.p = ChunkPG[c] /\ x.k > u.at) => u.v \in Chain(c, x.kept[c])
-       /\ \A w \in AckedV(c) : w > u.v => u.v \in Chain(c, w)
-    ,
-    \A c \in Chunk : \A u \in CommitAt(c) :
-       /\ \A x \in ActDecs : (TRUE             /\ x.k > u.at) => u.v \in Chain(c, x.kept[c])
-       /\ \A w \in AckedV(c) : w > u.v => u.v \in Chain(c, w)
-    ) /\ D_(296,
-    \A c \in Chunk : \A u \in CommitAt(c) :
-       /\ \A x \in ActDecs : (x.p = ChunkPG[c] /\ x.k > u.at) => u.v \in Chain(c, x.kept[c])
-       /\ \A w \in AckedV(c) : w > u.v => u.v \in Chain(c, w)
-    ,
-    \A c \in Chunk : \A u \in CommitAt(c) :
-       /\ \A x \in ActDecs : (x.p = ChunkPG[c] /\ TRUE      ) => u.v \in Chain(c, x.kept[c])
-       /\ \A w \in AckedV(c) : w > u.v => u.v \in Chain(c, w)
-    ) /\ D_(297,
+    (D_(297,
     \A c \in Chunk : \A u \in CommitAt(c) :
        /\ \A x \in ActDecs : (x.p = ChunkPG[c] /\ x.k > u.at) => u.v \in Chain(c, x.kept[c])
        /\ \A w \in AckedV(c) : w > u.v => u.v \in Chain(c, w)
@@ -4631,26 +3760,6 @@ ListlessHoldsKept ==
        LET r == Reply(d, c)
        IN (TRUE         /\ r.list = NoMiss /\ r.whole # 0) =>
             \A y \in ActDecs : (y.p = ChunkPG[c] /\ IvOfV(r.whole) < y.k /\ y.k <= r.decided) => r.whole \in Chain(c, y.kept[c])
-    ) /\ D_(299,
-    \A d \in Disk, c \in Chunk :
-       LET r == Reply(d, c)
-       IN (dnode[d] # 0 /\ r.list = NoMiss /\ r.whole # 0) =>
-            \A y \in ActDecs : (y.p = ChunkPG[c] /\ IvOfV(r.whole) < y.k /\ y.k <= r.decided) => r.whole \in Chain(c, y.kept[c])
-    ,
-    \A d \in Disk, c \in Chunk :
-       LET r == Reply(d, c)
-       IN (dnode[d] # 0 /\ TRUE            /\ r.whole # 0) =>
-            \A y \in ActDecs : (y.p = ChunkPG[c] /\ IvOfV(r.whole) < y.k /\ y.k <= r.decided) => r.whole \in Chain(c, y.kept[c])
-    ) /\ D_(300,
-    \A d \in Disk, c \in Chunk :
-       LET r == Reply(d, c)
-       IN (dnode[d] # 0 /\ r.list = NoMiss /\ r.whole # 0) =>
-            \A y \in ActDecs : (y.p = ChunkPG[c] /\ IvOfV(r.whole) < y.k /\ y.k <= r.decided) => r.whole \in Chain(c, y.kept[c])
-    ,
-    \A d \in Disk, c \in Chunk :
-       LET r == Reply(d, c)
-       IN (dnode[d] # 0 /\ r.list = NoMiss /\ TRUE       ) =>
-            \A y \in ActDecs : (y.p = ChunkPG[c] /\ IvOfV(r.whole) < y.k /\ y.k <= r.decided) => r.whole \in Chain(c, y.kept[c])
     ) /\ D_(301,
     \A d \in Disk, c \in Chunk :
        LET r == Reply(d, c)
@@ -4661,26 +3770,6 @@ ListlessHoldsKept ==
        LET r == Reply(d, c)
        IN (dnode[d] # 0 /\ r.list = NoMiss /\ r.whole # 0) =>
             \A y \in ActDecs : (TRUE             /\ IvOfV(r.whole) < y.k /\ y.k <= r.decided) => r.whole \in Chain(c, y.kept[c])
-    ) /\ D_(302,
-    \A d \in Disk, c \in Chunk :
-       LET r == Reply(d, c)
-       IN (dnode[d] # 0 /\ r.list = NoMiss /\ r.whole # 0) =>
-            \A y \in ActDecs : (y.p = ChunkPG[c] /\ IvOfV(r.whole) < y.k /\ y.k <= r.decided) => r.whole \in Chain(c, y.kept[c])
-    ,
-    \A d \in Disk, c \in Chunk :
-       LET r == Reply(d, c)
-       IN (dnode[d] # 0 /\ r.list = NoMiss /\ r.whole # 0) =>
-            \A y \in ActDecs : (y.p = ChunkPG[c] /\ TRUE                 /\ y.k <= r.decided) => r.whole \in Chain(c, y.kept[c])
-    ) /\ D_(303,
-    \A d \in Disk, c \in Chunk :
-       LET r == Reply(d, c)
-       IN (dnode[d] # 0 /\ r.list = NoMiss /\ r.whole # 0) =>
-            \A y \in ActDecs : (y.p = ChunkPG[c] /\ IvOfV(r.whole) < y.k /\ y.k <= r.decided) => r.whole \in Chain(c, y.kept[c])
-    ,
-    \A d \in Disk, c \in Chunk :
-       LET r == Reply(d, c)
-       IN (dnode[d] # 0 /\ r.list = NoMiss /\ r.whole # 0) =>
-            \A y \in ActDecs : (y.p = ChunkPG[c] /\ IvOfV(r.whole) < y.k /\ TRUE            ) => r.whole \in Chain(c, y.kept[c])
     ) /\ (
     \A d \in Disk, c \in Chunk :
        LET r == Reply(d, c)
@@ -4692,19 +3781,7 @@ ListlessHoldsKept ==
 \* 6. No two writes of a chunk get one version, and each version is above the
 \* version it was merged on.
 OneWritePerVersion ==
-    (D_(304,
-    \A x, y \in vers : (x.c = y.c /\ x.v = y.v) => x.w = y.w /\ x.on = y.on
-    ,
-    \A x, y \in vers : (TRUE      /\ x.v = y.v) => x.w = y.w /\ x.on = y.on
-    ) /\ D_(305,
-    \A x, y \in vers : (x.c = y.c /\ x.v = y.v) => x.w = y.w /\ x.on = y.on
-    ,
-    \A x, y \in vers : (x.c = y.c /\ TRUE     ) => x.w = y.w /\ x.on = y.on
-    ) /\ D_(306,
-    \A x, y \in vers : (x.c = y.c /\ x.v = y.v) => x.w = y.w /\ x.on = y.on
-    ,
-    \A x, y \in vers : (x.c = y.c /\ x.v = y.v) => TRUE      /\ x.on = y.on
-    ) /\ D_(307,
+    (D_(307,
     \A x, y \in vers : (x.c = y.c /\ x.v = y.v) => x.w = y.w /\ x.on = y.on
     ,
     \A x, y \in vers : (x.c = y.c /\ x.v = y.v) => x.w = y.w /\ TRUE       
@@ -4719,15 +3796,7 @@ VersionsGrow == \A x \in vers : x.on < x.v
 \* in which the PG's interval is still the one it had in e, and refused by none
 \* unless a member fault failed it.
 UnchangedIntervalAccepts ==
-    (D_(3,
-    \A m \in rm : dnode[m.to] > 0 /\ IvAt(dnode[m.to], m.p) = m.iv =>
-       /\ Accepts(m.to, m)
-       /\ "mfail" \in plan.f \/ [c |-> m.c, v |-> m.v] \notin failed[m.to]
-    ,
-    \A m \in rm : dnode[m.to] > 0 /\ TRUE                          =>
-       /\ Accepts(m.to, m)
-       /\ "mfail" \in plan.f \/ [c |-> m.c, v |-> m.v] \notin failed[m.to]
-    ) /\ D_(4,
+    (D_(4,
     \A m \in rm : dnode[m.to] > 0 /\ IvAt(dnode[m.to], m.p) = m.iv =>
        /\ Accepts(m.to, m)
        /\ "mfail" \in plan.f \/ [c |-> m.c, v |-> m.v] \notin failed[m.to]
@@ -4735,14 +3804,6 @@ UnchangedIntervalAccepts ==
     \A m \in rm : dnode[m.to] > 0 /\ IvAt(dnode[m.to], m.p) = m.iv =>
        /\ TRUE            
        /\ "mfail" \in plan.f \/ [c |-> m.c, v |-> m.v] \notin failed[m.to]
-    ) /\ D_(5,
-    \A m \in rm : dnode[m.to] > 0 /\ IvAt(dnode[m.to], m.p) = m.iv =>
-       /\ Accepts(m.to, m)
-       /\ "mfail" \in plan.f \/ [c |-> m.c, v |-> m.v] \notin failed[m.to]
-    ,
-    \A m \in rm : dnode[m.to] > 0 /\ IvAt(dnode[m.to], m.p) = m.iv =>
-       /\ Accepts(m.to, m)
-       /\ TRUE                                                            
     ) /\ (
     \A m \in rm : dnode[m.to] > 0 /\ IvAt(dnode[m.to], m.p) = m.iv =>
        /\ Accepts(m.to, m)
@@ -4762,16 +3823,6 @@ MergesOnKept ==
     ,
     \A x \in vers : ~Writes[x.w].whole =>
        \A y \in dec : (TRUE               /\ y.k = IvOfV(x.v) /\ y.n = x.n /\ y.r = x.r)
-                        => /\ y.kept[x.c] = 0 \/ y.kept[x.c] \in Chain(x.c, x.on)
-                           /\ x.on = y.kept[x.c] \/ IvOfV(x.on) = y.k
-    ) /\ D_(8,
-    \A x \in vers : ~Writes[x.w].whole =>
-       \A y \in dec : (y.p = ChunkPG[x.c] /\ y.k = IvOfV(x.v) /\ y.n = x.n /\ y.r = x.r)
-                        => /\ y.kept[x.c] = 0 \/ y.kept[x.c] \in Chain(x.c, x.on)
-                           /\ x.on = y.kept[x.c] \/ IvOfV(x.on) = y.k
-    ,
-    \A x \in vers : ~Writes[x.w].whole =>
-       \A y \in dec : (y.p = ChunkPG[x.c] /\ TRUE             /\ y.n = x.n /\ y.r = x.r)
                         => /\ y.kept[x.c] = 0 \/ y.kept[x.c] \in Chain(x.c, x.on)
                            /\ x.on = y.kept[x.c] \/ IvOfV(x.on) = y.k
     ) /\ D_(9,
@@ -4888,27 +3939,7 @@ Monotonic == [][\A n \in Node : ep'[n] >= ep[n]]_vars
 \* rounding, at zero round trips) of first contact and keeps it with no
 \* step-check trip.
 LeaseForms ==
-    (D_(26,
-    Clocks /\ ~Urgent =>
-      \A h, g \in Node :
-        (/\ Needs(h, g)
-         /\ hs[h][g] >= 0
-         /\ ~dirty[h][g]
-         /\ 1000 * rawR[g] <= 1040 * rawR[h]
-         /\ 1000 * rawR[h] <= 1040 * rawR[g]
-         /\ now >= hs[h][g] + RateGap + 2)
-        => LeaseOK(h, g)
-    ,
-    Clocks /\ TRUE    =>
-      \A h, g \in Node :
-        (/\ Needs(h, g)
-         /\ hs[h][g] >= 0
-         /\ ~dirty[h][g]
-         /\ 1000 * rawR[g] <= 1040 * rawR[h]
-         /\ 1000 * rawR[h] <= 1040 * rawR[g]
-         /\ now >= hs[h][g] + RateGap + 2)
-        => LeaseOK(h, g)
-    ) /\ D_(27,
+    (D_(27,
     Clocks /\ ~Urgent =>
       \A h, g \in Node :
         (/\ Needs(h, g)
@@ -4944,26 +3975,6 @@ LeaseForms ==
         (/\ Needs(h, g)
          /\ TRUE         
          /\ ~dirty[h][g]
-         /\ 1000 * rawR[g] <= 1040 * rawR[h]
-         /\ 1000 * rawR[h] <= 1040 * rawR[g]
-         /\ now >= hs[h][g] + RateGap + 2)
-        => LeaseOK(h, g)
-    ) /\ D_(29,
-    Clocks /\ ~Urgent =>
-      \A h, g \in Node :
-        (/\ Needs(h, g)
-         /\ hs[h][g] >= 0
-         /\ ~dirty[h][g]
-         /\ 1000 * rawR[g] <= 1040 * rawR[h]
-         /\ 1000 * rawR[h] <= 1040 * rawR[g]
-         /\ now >= hs[h][g] + RateGap + 2)
-        => LeaseOK(h, g)
-    ,
-    Clocks /\ ~Urgent =>
-      \A h, g \in Node :
-        (/\ Needs(h, g)
-         /\ hs[h][g] >= 0
-         /\ TRUE        
          /\ 1000 * rawR[g] <= 1040 * rawR[h]
          /\ 1000 * rawR[h] <= 1040 * rawR[g]
          /\ now >= hs[h][g] + RateGap + 2)
@@ -5007,26 +4018,6 @@ LeaseForms ==
          /\ 1000 * rawR[g] <= 1040 * rawR[h]
          /\ TRUE                            
          /\ now >= hs[h][g] + RateGap + 2)
-        => LeaseOK(h, g)
-    ) /\ D_(32,
-    Clocks /\ ~Urgent =>
-      \A h, g \in Node :
-        (/\ Needs(h, g)
-         /\ hs[h][g] >= 0
-         /\ ~dirty[h][g]
-         /\ 1000 * rawR[g] <= 1040 * rawR[h]
-         /\ 1000 * rawR[h] <= 1040 * rawR[g]
-         /\ now >= hs[h][g] + RateGap + 2)
-        => LeaseOK(h, g)
-    ,
-    Clocks /\ ~Urgent =>
-      \A h, g \in Node :
-        (/\ Needs(h, g)
-         /\ hs[h][g] >= 0
-         /\ ~dirty[h][g]
-         /\ 1000 * rawR[g] <= 1040 * rawR[h]
-         /\ 1000 * rawR[h] <= 1040 * rawR[g]
-         /\ TRUE                         )
         => LeaseOK(h, g)
     ) /\ (
     Clocks /\ ~Urgent =>
@@ -5178,109 +4169,14 @@ ServesCommitted(d, c) == miss[d][c] = NoMiss /\ HoldsAckedOf(d, c, {u.v : u \in 
 \* members hold every version d held at the removal, so a config checking 18
 \* or 23 with removals and losses checks 13 too.
 Removed(p, d) ==
-    LET I == {i \in 1..Len(ivs[p]) : (D_(59,
-                                     d \in Mem(p, i)
-                                     ,
-                                     TRUE           
-                                     ) /\ (
-                                     d \in Mem(p, i)
-                                     ))
-                                                    }
+    LET I == {i \in 1..Len(ivs[p]) : d \in Mem(p, i)}
     IN /\ I # {}
        /\ d \in ivs[p][Max(I)].lv
        /\ Max(I) < Len(ivs[p])
        /\ \A e \in Mem(p, Max(I) + 1) : dnode[e] = 0
 
 NoStranded ==
-    (D_(65,
-    \A c \in Chunk :
-       LET p == ChunkPG[c]
-           want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
-       IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ ServesCommitted(d, c))
-          => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
-             \/ /\ Formers
-                /\ ~\E n \in Node : Decided(n, p, Cur(p))
-                /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
-                /\ \E d \in UNION {UpIn(p, i) : i \in tbl[Len(tbl)][p].la..Cur(p) - 1} \ Mem(p, Cur(p)) : CanServe(d, c)
-             \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
-    ,
-    \A c \in Chunk :
-       LET p == ChunkPG[c]
-           want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
-       IN (TRUE           /\ \E d \in Disk : ~Removed(p, d) /\ ServesCommitted(d, c))
-          => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
-             \/ /\ Formers
-                /\ ~\E n \in Node : Decided(n, p, Cur(p))
-                /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
-                /\ \E d \in UNION {UpIn(p, i) : i \in tbl[Len(tbl)][p].la..Cur(p) - 1} \ Mem(p, Cur(p)) : CanServe(d, c)
-             \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
-    ) /\ D_(66,
-    \A c \in Chunk :
-       LET p == ChunkPG[c]
-           want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
-       IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ ServesCommitted(d, c))
-          => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
-             \/ /\ Formers
-                /\ ~\E n \in Node : Decided(n, p, Cur(p))
-                /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
-                /\ \E d \in UNION {UpIn(p, i) : i \in tbl[Len(tbl)][p].la..Cur(p) - 1} \ Mem(p, Cur(p)) : CanServe(d, c)
-             \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
-    ,
-    \A c \in Chunk :
-       LET p == ChunkPG[c]
-           want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
-       IN (AckedV(c) # {} /\ TRUE                                                   )
-          => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
-             \/ /\ Formers
-                /\ ~\E n \in Node : Decided(n, p, Cur(p))
-                /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
-                /\ \E d \in UNION {UpIn(p, i) : i \in tbl[Len(tbl)][p].la..Cur(p) - 1} \ Mem(p, Cur(p)) : CanServe(d, c)
-             \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
-    ) /\ D_(67,
-    \A c \in Chunk :
-       LET p == ChunkPG[c]
-           want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
-       IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ ServesCommitted(d, c))
-          => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
-             \/ /\ Formers
-                /\ ~\E n \in Node : Decided(n, p, Cur(p))
-                /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
-                /\ \E d \in UNION {UpIn(p, i) : i \in tbl[Len(tbl)][p].la..Cur(p) - 1} \ Mem(p, Cur(p)) : CanServe(d, c)
-             \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
-    ,
-    \A c \in Chunk :
-       LET p == ChunkPG[c]
-           want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
-       IN (AckedV(c) # {} /\ \E d \in Disk : TRUE           /\ ServesCommitted(d, c))
-          => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
-             \/ /\ Formers
-                /\ ~\E n \in Node : Decided(n, p, Cur(p))
-                /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
-                /\ \E d \in UNION {UpIn(p, i) : i \in tbl[Len(tbl)][p].la..Cur(p) - 1} \ Mem(p, Cur(p)) : CanServe(d, c)
-             \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
-    ) /\ D_(68,
-    \A c \in Chunk :
-       LET p == ChunkPG[c]
-           want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
-       IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ ServesCommitted(d, c))
-          => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
-             \/ /\ Formers
-                /\ ~\E n \in Node : Decided(n, p, Cur(p))
-                /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
-                /\ \E d \in UNION {UpIn(p, i) : i \in tbl[Len(tbl)][p].la..Cur(p) - 1} \ Mem(p, Cur(p)) : CanServe(d, c)
-             \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
-    ,
-    \A c \in Chunk :
-       LET p == ChunkPG[c]
-           want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
-       IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ TRUE                 )
-          => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
-             \/ /\ Formers
-                /\ ~\E n \in Node : Decided(n, p, Cur(p))
-                /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss
-                /\ \E d \in UNION {UpIn(p, i) : i \in tbl[Len(tbl)][p].la..Cur(p) - 1} \ Mem(p, Cur(p)) : CanServe(d, c)
-             \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
-    ) /\ D_(69,
+    (D_(69,
     \A c \in Chunk :
        LET p == ChunkPG[c]
            want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
@@ -5448,41 +4344,7 @@ NoStranded ==
 \* up in a peered past interval that the interval left, holding the kept
 \* version as its newest, is a source too (FormerSources).
 PrimarySource ==
-    (D_(88,
-    \A p \in PG, n \in Node, c \in Chunk :
-       LET A == {v \in AckedV(c) : IvOfV(v) <= IvAt(n, p)}
-       IN (/\ \A d \in Node : dnode[d] # 0
-           /\ ChunkPG[c] = p
-           /\ Leads(n, p)
-           /\ pr[n][p].act
-           /\ A # {}
-           /\ [c |-> c, v |-> Newest(AckedV(c))] \notin lsrc
-           /\ Decided(n, p, IvAt(n, p)))
-          => \/ \E d \in FormerSources(n, p, c) : HoldsAckedOf(d, c, A)
-             \/ \E d \in Mem(p, IvAt(n, p)) :
-                   /\ HoldsAckedOf(d, c, A)
-                   /\ \/ miss[d][c] = NoMiss
-                      \/ /\ miss[d][c] > Newest(A)
-                         /\ d = PrimDisk(p, IvOfV(miss[d][c]))
-                         /\ miss[d][c] \notin dlog[d][c]
-    ,
-    \A p \in PG, n \in Node, c \in Chunk :
-       LET A == {v \in AckedV(c) : IvOfV(v) <= IvAt(n, p)}
-       IN (/\ TRUE                        
-           /\ ChunkPG[c] = p
-           /\ Leads(n, p)
-           /\ pr[n][p].act
-           /\ A # {}
-           /\ [c |-> c, v |-> Newest(AckedV(c))] \notin lsrc
-           /\ Decided(n, p, IvAt(n, p)))
-          => \/ \E d \in FormerSources(n, p, c) : HoldsAckedOf(d, c, A)
-             \/ \E d \in Mem(p, IvAt(n, p)) :
-                   /\ HoldsAckedOf(d, c, A)
-                   /\ \/ miss[d][c] = NoMiss
-                      \/ /\ miss[d][c] > Newest(A)
-                         /\ d = PrimDisk(p, IvOfV(miss[d][c]))
-                         /\ miss[d][c] \notin dlog[d][c]
-    ) /\ D_(89,
+    (D_(89,
     \A p \in PG, n \in Node, c \in Chunk :
        LET A == {v \in AckedV(c) : IvOfV(v) <= IvAt(n, p)}
        IN (/\ \A d \in Node : dnode[d] # 0
@@ -5858,14 +4720,7 @@ PrimarySource ==
                          /\ TRUE                        
     ) /\ (
     \A p \in PG, n \in Node, c \in Chunk :
-       LET A == {v \in AckedV(c) : (D_(75,
-                                   IvOfV(v) <= IvAt(n, p)
-                                   ,
-                                   TRUE                  
-                                   ) /\ (
-                                   IvOfV(v) <= IvAt(n, p)
-                                   ))
-                                                         }
+       LET A == {v \in AckedV(c) : IvOfV(v) <= IvAt(n, p)}
        IN (/\ \A d \in Node : dnode[d] # 0
            /\ ChunkPG[c] = p
            /\ Leads(n, p)
@@ -5885,41 +4740,8 @@ PrimarySource ==
 
 \* The versions of c a later activated decision does not rest on.
 Dropped(c) ==
-    {r.v : r \in {y \in vers : (D_(101,
-                               y.c = c /\ \E x \in ActDecs :
-                    x.p = ChunkPG[c] /\ x.k > IvOfV(y.v) /\ y.v \notin Chain(c, x.kept[c])
-                               ,
-                               TRUE    /\ \E x \in ActDecs :
-                    x.p = ChunkPG[c] /\ x.k > IvOfV(y.v) /\ y.v \notin Chain(c, x.kept[c])
-                               ) /\ D_(102,
-                               y.c = c /\ \E x \in ActDecs :
-                    x.p = ChunkPG[c] /\ x.k > IvOfV(y.v) /\ y.v \notin Chain(c, x.kept[c])
-                               ,
-                               y.c = c /\ TRUE              
-                                                                                          
-                               ) /\ D_(103,
-                               y.c = c /\ \E x \in ActDecs :
-                    x.p = ChunkPG[c] /\ x.k > IvOfV(y.v) /\ y.v \notin Chain(c, x.kept[c])
-                               ,
-                               y.c = c /\ \E x \in ActDecs :
-                    TRUE             /\ x.k > IvOfV(y.v) /\ y.v \notin Chain(c, x.kept[c])
-                               ) /\ D_(104,
-                               y.c = c /\ \E x \in ActDecs :
-                    x.p = ChunkPG[c] /\ x.k > IvOfV(y.v) /\ y.v \notin Chain(c, x.kept[c])
-                               ,
-                               y.c = c /\ \E x \in ActDecs :
-                    x.p = ChunkPG[c] /\ TRUE             /\ y.v \notin Chain(c, x.kept[c])
-                               ) /\ D_(105,
-                               y.c = c /\ \E x \in ActDecs :
-                    x.p = ChunkPG[c] /\ x.k > IvOfV(y.v) /\ y.v \notin Chain(c, x.kept[c])
-                               ,
-                               y.c = c /\ \E x \in ActDecs :
-                    x.p = ChunkPG[c] /\ x.k > IvOfV(y.v) /\ TRUE                          
-                               ) /\ (
-                               y.c = c /\ \E x \in ActDecs :
-                    x.p = ChunkPG[c] /\ x.k > IvOfV(y.v) /\ y.v \notin Chain(c, x.kept[c])
-                               ))
-                                                                                          }}
+    {r.v : r \in {y \in vers : y.c = c /\ \E x \in ActDecs :
+                    x.p = ChunkPG[c] /\ x.k > IvOfV(y.v) /\ y.v \notin Chain(c, x.kept[c])}}
 
 \* 14. A primary serving a PG's reads returns, from a chunk it lists nothing of,
 \* every acknowledged write's bytes and no dropped version's: each block of what
@@ -5928,18 +4750,7 @@ Dropped(c) ==
 \* maps, never a version its store keeps gated. A read of a listed chunk is
 \* refused.
 Served(n, own, c) ==
-    Held(own, c) \ {r.v : r \in {x \in pend \cup (IF Bug("ServeRefused") THEN {} ELSE refd) : (D_(106,
-                                                                                              x.n = n /\ x.c = c
-                                                                                              ,
-                                                                                              TRUE    /\ x.c = c
-                                                                                              ) /\ D_(107,
-                                                                                              x.n = n /\ x.c = c
-                                                                                              ,
-                                                                                              x.n = n /\ TRUE   
-                                                                                              ) /\ (
-                                                                                              x.n = n /\ x.c = c
-                                                                                              ))
-                                                                                                                }}
+    Held(own, c) \ {r.v : r \in {x \in pend \cup (IF Bug("ServeRefused") THEN {} ELSE refd) : x.n = n /\ x.c = c}}
 
 ReadsAcked ==
     (D_(108,
@@ -6002,10 +4813,6 @@ IntervalEnds == \A p \in PG : <>[]((D_(122,
                                    \A n \in Node : Leads(n, p) /\ pr[n][p].ask => reqIv[p] = IvAt(n, p)
                                    ,
                                    \A n \in Node : TRUE        /\ pr[n][p].ask => reqIv[p] = IvAt(n, p)
-                                   ) /\ D_(123,
-                                   \A n \in Node : Leads(n, p) /\ pr[n][p].ask => reqIv[p] = IvAt(n, p)
-                                   ,
-                                   \A n \in Node : Leads(n, p) /\ TRUE         => reqIv[p] = IvAt(n, p)
                                    ) /\ (
                                    \A n \in Node : Leads(n, p) /\ pr[n][p].ask => reqIv[p] = IvAt(n, p)
                                    ))
@@ -6017,34 +4824,13 @@ AllAnswered == <>[](pend = {})
 \* the table bound left no room to mark it down, as Settled's escape: a fold can
 \* take the spare table.
 AllAnsweredOrBound ==
-    <>[]((D_(125,
-         pend = {} \/ ((\A r \in pend : UpIn(ChunkPG[r.c], Cur(ChunkPG[r.c])) \cap full # {}) /\ ~TableRoom)
-         ,
-         pend = {} \/ ((TRUE                                                                ) /\ ~TableRoom)
-         ) /\ D_(126,
-         pend = {} \/ ((\A r \in pend : UpIn(ChunkPG[r.c], Cur(ChunkPG[r.c])) \cap full # {}) /\ ~TableRoom)
-         ,
-         pend = {} \/ ((\A r \in pend : UpIn(ChunkPG[r.c], Cur(ChunkPG[r.c])) \cap full # {}) /\ TRUE      )
-         ) /\ (
-         pend = {} \/ ((\A r \in pend : UpIn(ChunkPG[r.c], Cur(ChunkPG[r.c])) \cap full # {}) /\ ~TableRoom)
-         ))
-                                                                                                            )
+    <>[](pend = {} \/ ((\A r \in pend : UpIn(ChunkPG[r.c], Cur(ChunkPG[r.c])) \cap full # {}) /\ ~TableRoom))
 
 \* 20. A store's gated versions settle: once a PG's current interval activated,
 \* no up member whose node runs keeps a version of the PG gated, unless the
 \* table bound left the new interval asked for unmade.
 GatesSettle ==
-    <>[]((D_(132,
-         \A p \in PG :
-           (\E x \in act : x.p = p /\ x.k = Cur(p)) /\ reqIv[p] # Cur(p) =>
-             \A d \in UpIn(p, Cur(p)) : dnode[d] # 0 /\ Running(dnode[d]) =>
-               \A g \in gat[d] : ChunkPG[g.c] # p \/ g.v \notin dlog[d][g.c]
-         ,
-         \A p \in PG :
-           (TRUE                                  ) /\ reqIv[p] # Cur(p) =>
-             \A d \in UpIn(p, Cur(p)) : dnode[d] # 0 /\ Running(dnode[d]) =>
-               \A g \in gat[d] : ChunkPG[g.c] # p \/ g.v \notin dlog[d][g.c]
-         ) /\ D_(133,
+    <>[]((D_(133,
          \A p \in PG :
            (\E x \in act : x.p = p /\ x.k = Cur(p)) /\ reqIv[p] # Cur(p) =>
              \A d \in UpIn(p, Cur(p)) : dnode[d] # 0 /\ Running(dnode[d]) =>
@@ -6052,26 +4838,6 @@ GatesSettle ==
          ,
          \A p \in PG :
            (\E x \in act : TRUE    /\ x.k = Cur(p)) /\ reqIv[p] # Cur(p) =>
-             \A d \in UpIn(p, Cur(p)) : dnode[d] # 0 /\ Running(dnode[d]) =>
-               \A g \in gat[d] : ChunkPG[g.c] # p \/ g.v \notin dlog[d][g.c]
-         ) /\ D_(134,
-         \A p \in PG :
-           (\E x \in act : x.p = p /\ x.k = Cur(p)) /\ reqIv[p] # Cur(p) =>
-             \A d \in UpIn(p, Cur(p)) : dnode[d] # 0 /\ Running(dnode[d]) =>
-               \A g \in gat[d] : ChunkPG[g.c] # p \/ g.v \notin dlog[d][g.c]
-         ,
-         \A p \in PG :
-           (\E x \in act : x.p = p /\ TRUE        ) /\ reqIv[p] # Cur(p) =>
-             \A d \in UpIn(p, Cur(p)) : dnode[d] # 0 /\ Running(dnode[d]) =>
-               \A g \in gat[d] : ChunkPG[g.c] # p \/ g.v \notin dlog[d][g.c]
-         ) /\ D_(135,
-         \A p \in PG :
-           (\E x \in act : x.p = p /\ x.k = Cur(p)) /\ reqIv[p] # Cur(p) =>
-             \A d \in UpIn(p, Cur(p)) : dnode[d] # 0 /\ Running(dnode[d]) =>
-               \A g \in gat[d] : ChunkPG[g.c] # p \/ g.v \notin dlog[d][g.c]
-         ,
-         \A p \in PG :
-           (\E x \in act : x.p = p /\ x.k = Cur(p)) /\ TRUE              =>
              \A d \in UpIn(p, Cur(p)) : dnode[d] # 0 /\ Running(dnode[d]) =>
                \A g \in gat[d] : ChunkPG[g.c] # p \/ g.v \notin dlog[d][g.c]
          ) /\ D_(136,
@@ -6131,14 +4897,6 @@ LeftGatesSettle ==
          \A n \in Node, p \in PG :
            Running(n) /\ n \notin stale /\ TRUE                /\ ~Named(Len(tbl), p, ddisk[n]) =>
              \A g \in gat[ddisk[n]] : ChunkPG[g.c] # p \/ g.v \notin dlog[ddisk[n]][g.c]
-         ) /\ D_(153,
-         \A n \in Node, p \in PG :
-           Running(n) /\ n \notin stale /\ dnode[ddisk[n]] = n /\ ~Named(Len(tbl), p, ddisk[n]) =>
-             \A g \in gat[ddisk[n]] : ChunkPG[g.c] # p \/ g.v \notin dlog[ddisk[n]][g.c]
-         ,
-         \A n \in Node, p \in PG :
-           Running(n) /\ n \notin stale /\ dnode[ddisk[n]] = n /\ TRUE                          =>
-             \A g \in gat[ddisk[n]] : ChunkPG[g.c] # p \/ g.v \notin dlog[ddisk[n]][g.c]
          ) /\ (
          \A n \in Node, p \in PG :
            Running(n) /\ n \notin stale /\ dnode[ddisk[n]] = n /\ ~Named(Len(tbl), p, ddisk[n]) =>
@@ -6158,14 +4916,7 @@ AckIv(y) ==
                                    a.p = ChunkPG[y.c]
                                    ))
                                                      }
-        re == {n \in Node : (D_(155,
-                            pin'[n] # pin[n]
-                            ,
-                            TRUE            
-                            ) /\ (
-                            pin'[n] # pin[n]
-                            ))
-                                            }
+        re == {n \in Node : pin'[n] # pin[n]}
     IN IF new # {} THEN (CHOOSE a \in new : TRUE).k
        ELSE IF re # {} THEN IvAt(CHOOSE n \in re : TRUE, ChunkPG[y.c])
        ELSE IvOfV(y.v)
@@ -6180,18 +4931,7 @@ AckedOnMinLive == [][\A y \in ackd' \ ackd :
     LET p == ChunkPG[y.c]
         i == AckIv(y)
         clean(d) == miss'[d][y.c] = NoMiss \/ persIv'[d][p] > i
-    IN Cardinality({d \in Mem(p, i) : (D_(156,
-                                      St(p, i, d) = "maint" \/ (y.v \in dlog'[d][y.c] /\ clean(d))
-                                      ,
-                                      St(p, i, d) = "maint" \/ (TRUE                  /\ clean(d))
-                                      ) /\ D_(157,
-                                      St(p, i, d) = "maint" \/ (y.v \in dlog'[d][y.c] /\ clean(d))
-                                      ,
-                                      St(p, i, d) = "maint" \/ (y.v \in dlog'[d][y.c] /\ TRUE    )
-                                      ) /\ (
-                                      St(p, i, d) = "maint" \/ (y.v \in dlog'[d][y.c] /\ clean(d))
-                                      ))
-                                                                                                  })
+    IN Cardinality({d \in Mem(p, i) : St(p, i, d) = "maint" \/ (y.v \in dlog'[d][y.c] /\ clean(d))})
          >= MinLiveOf(p, i)]_vars
 
 \* 22. A write held for its chunk's copies does not wait for ever: recovery
@@ -6295,26 +5035,6 @@ FoundRecovered ==
            (/\ Running(n)
             /\ TRUE       
             /\ pr[n][p].act
-            /\ Decided(n, p, IvAt(n, p))
-            /\ reqIv[p] # IvAt(n, p))
-           => LET k == IvAt(n, p)
-                  found == {c \in ChunksOf(p) : c \notin TheDec(n, p, k).unf \/ \E e \in Mem(p, k) : FullServes(n, p, k, e, c)}
-              IN \A c \in found : \A d \in UpIn(p, k) : miss[d][c] = NoMiss
-         ) /\ D_(188,
-         \A n \in Node, p \in PG :
-           (/\ Running(n)
-            /\ Leads(n, p)
-            /\ pr[n][p].act
-            /\ Decided(n, p, IvAt(n, p))
-            /\ reqIv[p] # IvAt(n, p))
-           => LET k == IvAt(n, p)
-                  found == {c \in ChunksOf(p) : c \notin TheDec(n, p, k).unf \/ \E e \in Mem(p, k) : FullServes(n, p, k, e, c)}
-              IN \A c \in found : \A d \in UpIn(p, k) : miss[d][c] = NoMiss
-         ,
-         \A n \in Node, p \in PG :
-           (/\ Running(n)
-            /\ Leads(n, p)
-            /\ TRUE        
             /\ Decided(n, p, IvAt(n, p))
             /\ reqIv[p] # IvAt(n, p))
            => LET k == IvAt(n, p)
