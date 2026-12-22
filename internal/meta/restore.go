@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -12,12 +13,23 @@ var ErrNodesReport = errors.New("meta: nodes still report to the control plane; 
 
 // RestoreGroups stages the shard map with each data group replaced by a new, empty one over the same
 // range, under an ID past every one a committed map held, with no voters, so placement boots it
-// as the first data group; it returns the highest of those IDs, or above when that is higher. It
-// refuses with ErrNodesReport while a node was heard within NodeDownAfter, as of the last begin, and
-// past MaxGeneration.
+// as the first data group, and which serve nobody until loaded (Load); it returns the highest of
+// those IDs, or above when that is higher. It refuses with ErrNodesReport while a node was heard
+// within NodeDownAfter, as of the last begin, or a client session is not fenced, since a paused
+// client that came back under it would go on holding files and locks the restored group does not
+// know; and past MaxGeneration.
 func (c *Control) RestoreGroups(above uint64) (uint64, error) {
 	if len(c.nodes) > 0 {
 		return 0, fmt.Errorf("%w: %d heard within node_down_after", ErrNodesReport, len(c.nodes))
+	}
+	live := 0
+	for _, e := range c.sess.Sessions {
+		if e.Fenced == 0 {
+			live++
+		}
+	}
+	if live > 0 {
+		return 0, fmt.Errorf("%w: %d client sessions not fenced yet, which each is once its client has been silent for session_lease", ErrNodesReport, live)
 	}
 	if len(c.smap.Groups) < 2 {
 		return 0, errors.New("meta: the shard map has no data group to restore")
@@ -143,4 +155,54 @@ func RestoreValue(key, value []byte, gen uint64) []byte {
 func VolumeCounter(gen uint64) KV {
 	key, _ := AppendKey(nil, &Key{Space: SpaceVolume, Tag: VolumeRecord})
 	return KV{Key: key, Value: RestoreValue(key, nil, gen)}
+}
+
+// Load is one restore's load of a group it made, under a number the restore drew. Until its End
+// applies, the group's leader refuses all but the load's own Txns as a replica that does not lead
+// would, which every client takes for "not now": no session, file, volume or purge starts from a
+// group that is empty or half loaded. A load cut off leaves the group so; a restore run again
+// makes new groups.
+type Load uint64
+
+var loadKey, _ = AppendKey(nil, &Key{Space: SpaceVolume, Tag: VolumeLoad})
+
+// loadEnded is the load key's value once the load ended, shorter than any Load's.
+var loadEnded = []byte{1}
+
+func (l Load) value() []byte { return binary.BigEndian.AppendUint64(nil, uint64(l)) }
+
+// Begin claims the group for the load; Began reads its answer.
+func (l Load) Begin() Txn {
+	return Txn{Ops: []Op{CheckAbsent(loadKey, false), Put(loadKey, l.value())}}
+}
+
+// Began reports whether the group is l's, by this Begin or the same one sent before: not another
+// restore's that runs at once.
+func (l Load) Began(r *Result) bool { return r.FailedCheck == -1 || bytes.Equal(r.Actual, l.value()) }
+
+// Check goes first in each Txn of the load, so that one sent again after the load ended changes nothing.
+func (l Load) Check() Op { return Check(loadKey, l.value(), false) }
+
+// End opens the group, loaded whole; Ended reads its answer.
+func (l Load) End() Txn { return Txn{Ops: []Op{l.Check(), Put(loadKey, loadEnded)}} }
+
+// Ended reports whether the group is open, by this End or the same one sent before.
+func (l Load) Ended(r *Result) bool { return r.FailedCheck == -1 || bytes.Equal(r.Actual, loadEnded) }
+
+// IsLoadKey reports whether key is the record of a group's load, which a restore of an export that
+// holds it leaves out.
+func IsLoadKey(key []byte) bool { return bytes.Equal(key, loadKey) }
+
+// loads reports whether t is a load's.
+func loads(t *Txn) bool { return len(t.Ops) > 0 && IsLoadKey(t.Ops[0].Key) }
+
+// unloaded reports whether the state, of a group a restore made, is not loaded whole: it holds
+// nothing, or a load that has not ended. One an older build's restore loaded holds pairs and no load.
+func (s *State) unloaded() bool {
+	if v, ok := s.tree.Get(loadKey); ok {
+		return !bytes.Equal(v, loadEnded)
+	}
+	s.tree.Iter(&s.it)
+	s.it.SetUpperBound(nil)
+	return !s.it.SeekGE(userStart)
 }

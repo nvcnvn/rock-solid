@@ -827,6 +827,8 @@ func (sv *Server) ServeRead(ctx *core.Context, ev *core.Event, s *Shard, acts []
 
 func (sv *Server) serves(ctx *core.Context, s *Shard) bool {
 	switch {
+	case s.closed:
+		return false
 	case sv.plant.anyReplica:
 		return true
 	case sv.plant.noLease:

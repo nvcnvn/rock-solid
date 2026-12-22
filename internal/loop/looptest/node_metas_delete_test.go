@@ -214,3 +214,12 @@ func TestTheOwnerOfAGroupTheMapDropsEvictsNoSession(t *testing.T) {
 		t.Fatalf("the delete left the dropped group's replica, or took the kept one's: closed %v", nm.m.d.Unmapped())
 	}
 }
+
+// mapOf is a map of plans: a real one names the control-plane group first, one below the first
+// data group it booted. No plans is no map.
+func mapOf(plans []meta.Group) []meta.Group {
+	if len(plans) == 0 {
+		return nil
+	}
+	return append([]meta.Group{{ID: nodeMetaGroup - 1}}, plans...)
+}

@@ -2,15 +2,18 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
@@ -35,7 +38,7 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 	if len(cfg.Ctls) == 0 {
 		return nil
 	}
-	_, _ = fmt.Fprintf(stdout, "every metadata group is replaced by the export's, written %s: a metadata change since is lost, a file created since is gone and one deleted since may have lost its bytes; a client still mounted keeps names the restore drops, so unmount every one first\n", at.Format(time.RFC3339))
+	_, _ = fmt.Fprintf(stdout, "every metadata group is replaced by the export's, written %s: a metadata change since is lost, a file created since is gone and one deleted since may have lost its bytes. A volume deleted since comes back, but the disks go on freeing its chunks, so its files lose their bytes. Every node and control-plane voter must run this version or a newer one: finish an upgrade first. Stop every storage node and unmount every client first: the restore is refused while one still reports, and a client cut off or paused now keeps names and open files the restore drops, so mount it again before it is used\n", at.Format(time.RFC3339))
 	if err := confirm(stdin, stdout, cfg.Yes); err != nil {
 		return err
 	}
@@ -58,20 +61,33 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 		time.Sleep(time.Second)
 	}
 	var m meta.Membership
-	_, _ = fmt.Fprintln(stdout, "every metadata group is replaced by an empty one: start the storage nodes")
+	_, _ = fmt.Fprintln(stdout, "every metadata group is replaced by an empty one, which answers no client until it is loaded: start the storage nodes, and if this command stops before it says the restore is done, run it again")
 	for {
 		if _, err := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminMembership}, &m); err != nil {
-			return err
+			return unfinished(err)
 		}
 		if !slices.ContainsFunc(m.Plans[1:], func(g meta.Group) bool { return len(g.Voters) == 0 }) {
 			break
 		}
 		if time.Now().After(end) {
-			return errors.New("no node took the new groups' voters within -timeout")
+			return unfinished(errors.New("no node took the new groups' voters within -timeout"))
 		}
 		time.Sleep(time.Second)
 	}
-	return loadExport(cfg, &m, end, stdout)
+	err = loadExport(cfg, &m, time.Now().Add(cfg.Timeout), stdout)
+	switch {
+	case errors.Is(err, errOpenGroup):
+		return fmt.Errorf("the restore is unfinished: %w", err)
+	case err != nil:
+		return unfinished(err)
+	}
+	_, _ = fmt.Fprintln(stdout, "the restore is done: mount the clients again")
+	return nil
+}
+
+// unfinished is a restore that err stopped once the groups were replaced.
+func unfinished(err error) error {
+	return fmt.Errorf("the restore is unfinished and the metadata groups answer no client: run it again: %w", err)
 }
 
 // groupsAbove is the group ID the restore's new groups must be above for their generation to be
@@ -99,28 +115,66 @@ func groupsAbove(cfg metaConfig) (uint64, error) {
 	return (&meta.ShardMap{Groups: m.Plans}).RestoreAbove(lowest)
 }
 
+// errOtherRestore is a group of this restore another one loads.
+var errOtherRestore = errors.New("another meta restore runs at once: let one end, then run it again")
+
+// errOpenGroup is a group that serves clients before it is loaded, as a build from before Load does.
+var errOpenGroup = errors.New("runs an older version, which serves clients from a metadata group that is not loaded: stop every storage node and client, finish the upgrade of every node, and run the restore again")
+
+// closedToReads asks each voter of g that answers for one key, which no replica of a group being
+// loaded serves; a build from before Load does, and is errOpenGroup.
+func closedToReads(peers []voter, m *meta.Membership, g *meta.Group, key []byte, end time.Time) error {
+	pool := core.NewPool([][]byte{make([]byte, tcp.MaxData+core.BlockSize)}, 0)
+	self := core.NodeID{Node: 1<<31 | rand.Uint32()>>1}
+	rd := meta.Read{Start: key, End: append(slices.Clone(key), 0), Limit: 1}
+	for _, v := range g.Voters {
+		addr, err := loopAddr(peers, m, v)
+		if err != nil {
+			continue
+		}
+		deadline := time.Now().Add(attemptWait)
+		if deadline.After(end) {
+			deadline = end
+		}
+		a, _, err := tryRead(pool, addr, self, g.ID, rand.Uint64()>>1, &rd, deadline)
+		if err == nil && a.Err == nil {
+			return fmt.Errorf("group %d: node %d %w", g.ID, v.Node, errOpenGroup)
+		}
+	}
+	return nil
+}
+
 // loadExport puts every pair of the export's metadata groups into the groups of m that route it,
 // the ID counters moved to the groups' generation, in Txns of one group each, up to their size
-// limit, printing each group's count. The volume ID counter goes first, so that a volume created
-// while the rest loads takes no ID used before.
+// limit, printing each group's count. The groups serve nobody until the last Txns, which open them.
 func loadExport(cfg metaConfig, m *meta.Membership, end time.Time, stdout io.Writer) error {
 	sm := meta.ShardMap{Groups: m.Plans}
 	counts := map[uint64]uint64{}
-	var t meta.Txn
+	load := meta.Load(rand.Uint64())
 	at, gen := uint64(0), sm.Generation()
 	if gen == 0 || gen > meta.MaxGeneration {
 		return fmt.Errorf("the new groups are in generation %d of the cluster's IDs, not 1 to %d", gen, meta.MaxGeneration)
 	}
+	for i := range m.Plans[1:] {
+		g, t := &m.Plans[1+i], load.Begin()
+		if r, err := sendTxn(cfg.Peers, m, g, &t, end); err != nil || !load.Began(&r) {
+			return fmt.Errorf("group %d: the load's first Txn answered %+v, %w", g.ID, r, cmp.Or(err, errOtherRestore))
+		}
+		if err := closedToReads(cfg.Peers, m, g, t.Ops[0].Key, end); err != nil {
+			return err
+		}
+	}
+	t := meta.Txn{Ops: []meta.Op{load.Check()}}
 	flush := func() error {
-		if len(t.Ops) == 0 {
+		if len(t.Ops) == 1 {
 			return nil
 		}
 		g := &m.Plans[slices.IndexFunc(m.Plans, func(g meta.Group) bool { return g.ID == at })]
 		if r, err := sendTxn(cfg.Peers, m, g, &t, end); err != nil || r.FailedCheck != -1 {
 			return fmt.Errorf("group %d: a load Txn answered %+v, %v", at, r, err)
 		}
-		counts[at] += uint64(len(t.Ops))
-		t.Ops = t.Ops[:0]
+		counts[at] += uint64(len(t.Ops) - 1)
+		t.Ops = t.Ops[:1]
 		return nil
 	}
 	put := func(key, value []byte) error {
@@ -156,7 +210,7 @@ func loadExport(cfg metaConfig, m *meta.Membership, end time.Time, stdout io.Wri
 			return nil
 		}
 		for _, kv := range b.KVs {
-			if bytes.Equal(kv.Key, first.Key) {
+			if bytes.Equal(kv.Key, first.Key) || meta.IsLoadKey(kv.Key) {
 				continue
 			}
 			if err := put(kv.Key, meta.RestoreValue(kv.Key, kv.Value, gen)); err != nil {
@@ -171,7 +225,11 @@ func loadExport(cfg metaConfig, m *meta.Membership, end time.Time, stdout io.Wri
 	if err != nil {
 		return err
 	}
-	for _, g := range m.Plans[1:] {
+	for i := range m.Plans[1:] {
+		g, t := &m.Plans[1+i], load.End()
+		if r, err := sendTxn(cfg.Peers, m, g, &t, end); err != nil || !load.Ended(&r) {
+			return fmt.Errorf("group %d: the load's last Txn answered %+v, %w", g.ID, r, cmp.Or(err, errOtherRestore))
+		}
 		_, _ = fmt.Fprintf(stdout, "group %d: loaded %d keys\n", g.ID, counts[g.ID])
 	}
 	return nil

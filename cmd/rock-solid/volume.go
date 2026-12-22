@@ -394,8 +394,8 @@ func toLeader(peers []voter, m *meta.Membership, g *meta.Group, end time.Time, t
 			deadline = end
 		}
 		out, aErr, err := try(pool, addr, self, token, deadline)
-		sent = sent || out
 		var nl meta.NotLeader
+		sent = sent || out && !errors.As(aErr, &nl)
 		switch {
 		case err != nil:
 			last = fmt.Errorf("replica %d of group %d at %v: %w", v.ID, g.ID, addr, err)

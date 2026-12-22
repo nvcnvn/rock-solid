@@ -1172,7 +1172,7 @@ func planOf(group, boot, id uint64) meta.Group {
 
 // placed is the membership with plans, as the node hands it on.
 func (nm *nodeMetas) placed(plans ...meta.Group) node.Output {
-	return node.Output{Disks: nm.disks(), Plans: plans, Member: true}
+	return node.Output{Disks: nm.disks(), Plans: mapOf(plans), Member: true}
 }
 
 // A plan that places a replica on the device's disk hosts it once: a group's first voter boots
