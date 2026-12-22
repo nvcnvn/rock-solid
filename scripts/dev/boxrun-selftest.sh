@@ -137,6 +137,11 @@ EOF
 rc=0; BOXRUN_RUNNER="lap box" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "a run starts on the runner that frees" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 box	pass"
 
+# The laptop is a runner whenever it answers, and is asked for nothing more when it does not.
+away() { printf '#!/bin/bash\ncase "$*" in *lap.example*) echo >>"%s"; exit %s ;; *"; kb="*) echo 0 ;; esac\n' "$T/lapasks" "$1" >"$T/bin/ssh"; : >"$T/lapasks"; }
+away 0; check "a laptop that answers is tried" "$(BOXRUN_RUNNER='' BOXRUN_DRY=1 bash "$script" true 2>&1 </dev/null | grep -c '^boxrun: dry lap: ')" 1
+away 255; check "one that is away is asked once" "$(BOXRUN_RUNNER='' BOXRUN_DRY=1 bash "$script" true 2>&1 </dev/null | grep -c '^boxrun: dry lap: ') $(grep -c '' "$T/lapasks")" "0 1"
+
 # An attempt whose ssh never connected (ssh's own message, in its -E log) never started: the run goes to the next runner, even
 # when the runner is not reachable to stop it.
 cat >"$T/bin/ssh" <<EOF

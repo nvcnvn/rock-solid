@@ -22,8 +22,7 @@
 # threads / 8 GB; a night sweep job there is cancelled for the run) and the SYS-2 box (amd64, 8 of work.slice's 10 threads / 20 GB less the soak, the posix
 # suites and the jobs of its two GitHub runners). Runs at once on one runner have worktrees of their own.
 # BOXRUN_RUNNER names the runners to try, in order, every 10 s (default "rs-ci rs-test lap box hosted local", with lap
-# only from 22:00 to 07:00 on weekdays, and all day on weekends); mac is
-# rs-ci. A runner that does not answer is not tried again in that call. A
+# only if it answers as the run starts); mac is rs-ci. A runner that does not answer is not tried again in that call. A
 # lost connection fails the run (exit 255), its result unknown; boxrun stops the remote run if it can reach it, and
 # tries the next runner when the run had not started there. hosted: when no runner admitted the run within 30 s and GitHub's hosted runners have a slot free
 # (ci-supply.py --hosted; a gate's queued jobs and older tryruns come first, the seed sweep yields), the run goes there as one
@@ -213,8 +212,7 @@ runners() {
 	echo rs-ci
 	# rs-test has no java, so TLC runs (models.sh, conform.sh) skip it.
 	case "$args" in *models.sh* | *conform.sh* | *conform-part.sh* | *tlc*) ;; *) [ "$(limactl list --format '{{.Status}}' rs-test 2>/dev/null)" != Running ] || echo rs-test ;; esac
-	# The laptop is away on weekdays from 07:00 to 22:00, when its probe fails after three pushes.
-	case $(date +%u%H) in [1-5]0[7-9] | [1-5]1[0-9] | [1-5]2[01]) ;; *) echo lap ;; esac
+	[ -z "$lap" ] || echo lap
 	echo box hosted local
 }
 
@@ -422,6 +420,10 @@ echo \"\${kb:-0}\" \$o" </dev/null 2>/dev/null) || return 0
 		printf '%s\t%s\t%s\t%s\n' "$k" "$v" "$1" "$(date +%s)" >>"$peaks"
 	done
 }
+
+# The laptop comes and goes, and a push to it while it is away fails only after three tries: one question tells.
+lap=
+[ -n "${BOXRUN_RUNNER:-}" ] || [ -z "$(host lap)" ] || ! $(sshcmd lap) "$(host lap)" true </dev/null >/dev/null 2>&1 || lap=1
 
 down=" "
 for r in $(runners); do
