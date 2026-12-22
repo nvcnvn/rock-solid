@@ -441,8 +441,8 @@ type Store struct {
 	// acks is, for each volume fence lists as being deleted, the op sequence its round waits for,
 	// 0 once acknowledged: Acknowledges.
 	acks []uint64
-	// covers is, for each chunk a recovery write waits on at this primary, the blocks the writes of
-	// its interval ordered so far cover; rexts the extents a recovery read reads.
+	// covers is, for each chunk a member of a PG this disk leads lacks, the blocks the writes of its
+	// interval ordered so far cover; rexts the extents a recovery read reads.
 	covers map[PoolChunk]cover
 	rexts  []Extent
 	// cache is the recently merged blocks, held in cacheBuf block for block, replaced in turn from cacheNext.

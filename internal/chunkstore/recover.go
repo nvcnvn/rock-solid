@@ -168,9 +168,10 @@ type cover struct {
 }
 
 // Cover starts tracking the blocks of chunk c of pool that the gated writes and punches of interval
-// ordered from now on cover, which the chunk's recovery write in that interval leaves out. A
+// ordered from now on cover, which the chunk's recovery writes in that interval leave out. A
 // primary starts it, for each chunk its peering left a member lacking, before it orders any write
-// of the interval.
+// of the interval, and ends it with Uncover once no member lacks the chunk: each may get it by a
+// recovery write of its own.
 func (s *Store) Cover(pool core.PoolID, c core.ChunkID, interval uint32) {
 	if s.covers == nil {
 		s.covers = map[PoolChunk]cover{}
@@ -241,7 +242,6 @@ func (s *Store) recoverItems(ctx *core.Context, o *op) error {
 		if !ok || cv.interval != o.req.Interval {
 			panic("chunkstore: a recovery write of a chunk whose covered blocks are not tracked")
 		}
-		delete(s.covers, PoolChunk{pool, c})
 		m.strip(&cv.blocks)
 	}
 	at := func(b uint16) []byte { return src[(head+orig.rank(b))*core.BlockSize:][:core.BlockSize] }

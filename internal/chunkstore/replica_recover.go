@@ -814,9 +814,8 @@ func (r *Replica) recoveryDone(ctx *core.Context, req uint64, ok bool, out *Repl
 }
 
 // endRecovery drops recovery k: done, its chunk's members lack it no longer; failed before its
-// write was ordered, the chunk is tried again. A write that fails ends its interval, and the store
-// no longer tracks what the interval covered in the chunk, so the chunk stays listed until the next
-// interval peers.
+// write was ordered, the chunk is tried again. A write that fails ends its interval, and with it
+// what the store tracks of the chunk, which stays listed until the next interval peers.
 func (r *Replica) endRecovery(k int, ok bool) {
 	r.roomFreed()
 	rc := r.recs[k]
@@ -830,6 +829,7 @@ func (r *Replica) endRecovery(k int, ok bool) {
 	t.busy = false
 	if !ok && rc.req != 0 {
 		t.targets = 0
+		r.st.Uncover(l.pg.Pool, t.chunk)
 		return
 	}
 	if !ok {
@@ -844,6 +844,7 @@ func (r *Replica) endRecovery(k int, ok bool) {
 	if t.targets &^= rc.targets; t.targets != 0 {
 		return
 	}
+	r.st.Uncover(l.pg.Pool, t.chunk)
 	if j, found := slices.BinarySearchFunc(l.kept, t.chunk, func(k keptChunk, c core.ChunkID) int { return compareChunk(k.chunk, c) }); found {
 		l.kept[j].lacking = false
 	}
