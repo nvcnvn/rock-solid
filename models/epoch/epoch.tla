@@ -153,7 +153,7 @@ VARIABLES
     sends,    \* [1..Len(Writes) -> Nat]
     dmn,      \* 1 while the client daemon's first incarnation runs, 2 after its successor starts
     bad,      \* set of names: completions and keeps the properties forbid, seen when they happen
-    lsrc,     \* set of [c, v]: acknowledged versions a lost record took from their last clean copy (ghost)
+    lsrc,     \* set of [c, v]: acknowledged versions a lost record took from the last disk that held them (ghost)
     pend,     \* subset of vers: versions whose client a primary's process has yet to answer
     refd,     \* subset of vers: versions a primary refused that its store keeps gated, unmapped
     ownw,     \* subset of vers: versions whose record on their primary's own disk is not durable yet
@@ -2731,17 +2731,15 @@ TornDoubts(d, c, L) ==
             /\ d \in UpIn(ChunkPG[c], IvOfV(v))}
     ELSE {}
 
-\* Disk e holds a clean copy of c's acknowledged writes, up or down: it lists
-\* nothing of c and holds their bytes with no later version above them but
-\* ones its store dropped, never mapped, as an image member's. A member
-\* holding them only under a later write that peering drops is listed, and
-\* serves them only once recovery rewrote the chunk.
-CleanCopy(e, c) ==
+\* Disk e holds c's acknowledged writes, up or down, and can come to serve them:
+\* it lists nothing of c, or lists it only as its copy was ahead (Ahead). A
+\* later write above them is no matter: peering keeps it, or drops it and the
+\* next restart gives the copy back. A member that lists c for a gap, or as it
+\* answered lost, cannot tell what it holds and does not count.
+HoldsWhole(e, c) ==
     LET want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
         got == Content(c, dlog[e][c] \ Uncopied(e, c))
-        dropped == {g.v : g \in {y \in drp[e] \cup ldrp[e] : y.c = c}}
-    IN /\ miss[e][c] = NoMiss \/ (Bug("AheadStaysListed") /\ c \in ahd[e])
-       /\ Newest(dlog[e][c] \ dropped) <= Newest(AckedV(c))
+    IN /\ miss[e][c] = NoMiss \/ c \in ahd[e]
        /\ \A b \in 1..Blocks[c] : got[b] >= want[b]
 
 \* With "lostrec", a replay may pass a record it cannot read whose LSN a later
@@ -2789,8 +2787,8 @@ RestartState(n) ==
                      ELSE [lost EXCEPT ![d] = PG]
           /\ lsrc' = IF /\ X # NoLost
                         /\ AckedV(X.c) # {}
-                        /\ CleanCopy(d, X.c)
-                        /\ \A e \in Disk \ {d} : ~CleanCopy(e, X.c)
+                        /\ HoldsWhole(d, X.c)
+                        /\ \A e \in Disk \ {d} : ~HoldsWhole(e, X.c)
                      THEN lsrc \cup {[c |-> X.c, v |-> Newest(AckedV(X.c))]}
                      ELSE lsrc
           \* torn is bound by \E rather than LET: TLC evaluates a LET that reads a
@@ -3435,9 +3433,8 @@ NoStranded ==
 \* show it unacknowledged, and the primary, back, lists the chunk for it though
 \* it holds every acknowledged write: it counts as the source. A primary that
 \* lists the chunk and logs the version does not: its write is what the hold
-\* stops. Nor for a version a lost record took from its last clean copy
-\* (lsrc), as for one whose last clean copy's disk dies: members holding it
-\* only under a dropped later write are listed, and cannot serve it. A disk
+\* stops. Nor for a version a lost record took from the last disk that held it
+\* (lsrc), as for one whose last copy's disk dies. A disk
 \* the PG left that the table names, holding the kept version as its newest, is
 \* a source too (FormerSources).
 \* Nor is one claimed of a chunk whose kept version a peering kept for a lost
