@@ -1360,21 +1360,26 @@ CommitAnswer(n) ==
 \* ends its claim on them and tells every handle of the file of the loss, as a release does. A
 \* successor whose predecessor died with writes past the size it had committed tells the loss
 \* too, but still owes the mtime of what storage holds of them (owes), and owes it again if it
-\* dies before every handle was told, with nothing written since.
+\* dies before every handle was told, with nothing written since. The claim ends for the writes a
+\* drain's flush stored past the size too.
 CommitLost(n, drop, owes) ==
     /\ SplitCommit /\ budget.l > 0 /\ Serving(n) /\ (cm[n].on \/ mark[n] \/ (owes /\ Open(n)))
     /\ budget' = [budget EXCEPT !.l = @ - 1]
     /\ cm' = [cm EXCEPT ![n] = NoCommit]
     /\ rel' = IF lk = n /\ rel.due = "sent" THEN [rel EXCEPT !.due = "owed"] ELSE rel
     /\ IF drop
-       THEN /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
-            /\ mark' = [mark EXCEPT ![n] = owes]
-            /\ hist' = [hist EXCEPT !.failed = @ \cup hist.bufd[n], !.bufd[n] = {},
-                                    !.closed[n] = [r \in Regions |-> IF @[r] \in hist.bufd[n] THEN 0 ELSE @[r]]]
-       ELSE UNCHANGED <<buf, hist, mark>>
+       THEN LET claimed == {r \in Regions : /\ size <= r /\ r < dr[n].cl /\ store[r] # 0
+                                            /\ \A m \in Nodes \ {n} : dr[m].cl <= r}
+                gone == hist.bufd[n] \cup {store[r] : r \in claimed}
+            IN /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
+               /\ mark' = [mark EXCEPT ![n] = owes]
+               /\ dr' = [dr EXCEPT ![n].cl = 0]
+               /\ hist' = [hist EXCEPT !.failed = @ \cup gone, !.bufd[n] = {},
+                                       !.closed[n] = [r \in Regions |-> IF @[r] \in gone THEN 0 ELSE @[r]]]
+       ELSE UNCHANGED <<buf, hist, mark, dr>>
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, attr, kvars, dflags, iw, oq, wq, lease, paused, evicted,
-                   fenced, rereg, tier2, held, avars, mp, tvars, lk>>
+                   fenced, rereg, tier2, held, avars, mp, cut, drain, stale, hdrop, tf, lk>>
 
 \* A READ that reaches the holder's daemon with no attribute request before it: a direct
 \* handle's, or a COPY_FILE_RANGE from the file through any handle. The daemon reads storage
@@ -1554,11 +1559,13 @@ NeverDeletesNewer == ~tf.lost
 \* Once the file's purge has run, no region past the size holds bytes, but those an append
 \* in flight stored and has yet to commit the size over, which no truncate cut (AppendLive),
 \* and those a drain's flush stored that its daemon's next commit covers. A fenced daemon's
-\* never commit, as a lost flush's (the design's open question).
+\* never commit, nor does a node that gave its claim up (CommitLost), as a lost flush's (the
+\* design's open question).
 TruncatedBytesZero ==
     cut = NoCut => \A r \in Regions : r >= size /\ store[r] # 0 =>
                       \E n \in Nodes : \/ app[n].st = "stored" /\ app[n].id = store[r]
                                        \/ r < dr[n].cl
+                                       \/ store[r] \in hist.failed /\ store[r] > tf.pz[r]
 
 \* No size grows over the zeros a purge left but by a write acknowledged since, at or past them.
 NoRegrowOverPurge == \A r \in Regions : tf.pz[r] >= 0 /\ r < size =>
