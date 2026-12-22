@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -212,6 +213,10 @@ func (l *zzLoad) decide() {
 			}
 			if rp, ok := l.replies[id]; ok && rp.Err != nil {
 				l.noSpace++
+				break
+			}
+			if slices.ContainsFunc(l.s.ops, func(o op) bool { return o.kind != 0 && o.req.ID == id && o.err != nil }) {
+				l.noSpace++ // no buffer for its members' copy: nothing after it in the chunk is checked
 				break
 			}
 			if !l.step() {
