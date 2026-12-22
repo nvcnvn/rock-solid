@@ -338,7 +338,9 @@ CaughtUp(i, r) == IsPrefix(SubSeq(log[i], 1, hbCommit[i]), log[r])
 
 NoMatch == [r \in Replicas |-> 0]
 
-Init ==
+\* The logs of L were lost before they acted, so each replica of L asks, as every replica of the code
+\* with no log does, whether or not it ever held one.
+StartLost(L) ==
     /\ term = [r \in Replicas |-> 0]
     /\ leader = [r \in Replicas |-> FALSE]
     /\ log = [r \in Replicas |-> <<>>]
@@ -362,9 +364,12 @@ Init ==
     /\ dead = {}
     /\ reported = {}
     /\ heard = [r \in Replicas |-> {}]
-    /\ lost = {}
+    /\ lost = L
     /\ nolog = IF MaxWipes = 0 THEN {} ELSE Replicas
     /\ ask = [r \in Replicas |-> Idle]
+
+Init == StartLost({})
+AllAskInit == StartLost(Replicas)
 
 \* Two states Spec reaches with no crash, every replica having applied the swap's joint
 \* configuration. In JointInit a voter the plan keeps leads term 1, having proposed the
@@ -509,8 +514,8 @@ LeaveState(ap) ==
 
 LeaveInit == LeaveState(3)
 \* The base voters run, Kept leading term 1, its empty entry committed and applied on each, and
-\* the replicas the plan adds hold no log yet.
-RunningInit ==
+\* the replicas the plan adds hold no log yet, those of L asking.
+RunningLost(L) ==
     /\ term = [r \in Replicas |-> IF r \in BaseVoters THEN 1 ELSE 0]
     /\ leader = [r \in Replicas |-> r = Kept]
     /\ log = [r \in Replicas |-> IF r \in BaseVoters THEN <<Entry(1, NoConf)>> ELSE <<>>]
@@ -536,9 +541,13 @@ RunningInit ==
     /\ reported = {}
     /\ heard = [r \in Replicas |->
                   IF r = Kept THEN BaseVoters \ {Kept} ELSE IF r \in BaseVoters THEN {Kept} ELSE {}]
-    /\ lost = {}
+    /\ lost = L
     /\ nolog = Replicas \ BaseVoters
     /\ ask = [r \in Replicas |-> Idle]
+
+RunningInit == RunningLost({})
+\* RunningInit, the replicas the plan adds asking as StartLost's do.
+AddedAskInit == RunningLost(Plan \ BaseVoters)
 
 \* LeaveUnappliedInit is LeaveInit with the voters other than the dropped one yet to apply the
 \* joint configuration they know committed, so none of the plan's voters has reported, whatever
@@ -791,6 +800,17 @@ Swap(i, l, d) ==
     /\ d # i
     /\ CatchUpFirst => match[i][l] >= hbCommit[i]
     /\ Propose(i, Conf((c.in \ {d}) \cup {l}, c.in, c.lrn \ {l}), {l})
+
+\* A caught-up planned learner joins the voters alone, one change without a joint configuration, once
+\* the plan drops no voter but the leader: a group that grows, or a lone voter moving. A leader the
+\* plan drops does so only while no planned replica votes, and hands its leadership on otherwise.
+Promote(i, l) ==
+    LET c == LastConf(i) IN
+    /\ CanChange(i) /\ c.out = {}
+    /\ \E P \in ActsOn(c) :
+          l \in c.lrn \cap P /\ c.in \ P \subseteq {i} /\ (i \in P \/ c.in \cap P = {})
+    /\ CatchUpFirst => match[i][l] >= hbCommit[i]
+    /\ Propose(i, Conf(c.in \cup {l}, {}, c.lrn \ {l}), {l})
 
 \* A leader removes a learner its plan dropped, once every replica the plan names is a member, and
 \* a voter its plan dropped, but itself, once every replica the plan names is a voter and no learner
@@ -1126,6 +1146,7 @@ LiveSteps ==
     \/ \E r, l \in Replicas : AskLeader(r, l)
     \/ \E i, p \in Replicas : AddLearner(i, p)
     \/ \E i, l, d \in Replicas : Swap(i, l, d)
+    \/ \E i, l \in Replicas : Promote(i, l)
     \/ \E i, x \in Replicas : Remove(i, x)
     \/ \E r \in Replicas : Delete(r)
 
@@ -1163,6 +1184,9 @@ FairNext ==
     \/ LiveSteps \/ LiveElect
     \/ \E r \in Replicas : LiveTransfer(r) \/ FairCrash(r) \/ FairHalt(r) \/ Die(r) \/ Hang(r) \/ FairWipe(r)
     \/ \E l, i \in Replicas : HandOffFails(l, i)
+    \/ \E r, p \in Replicas : Answer(r, p)
+\* The replicas whose answers come in steps of their own: none with Ask = "once".
+Askers == IF Ask = "once" THEN {} ELSE Replicas
 Fairness ==
     /\ WF_vars(LiveElect)
     /\ \A l \in Replicas : WF_vars(LiveTransfer(l))
@@ -1170,8 +1194,9 @@ Fairness ==
     /\ \A i \in Replicas : WF_vars(Commit(i)) /\ WF_vars(Leave(i)) /\ WF_vars(Fence(i))
     /\ \A r \in Replicas : WF_vars(Apply(r)) /\ WF_vars(Restart(r)) /\ WF_vars(Start(r)) /\ WF_vars(Sync(r))
     /\ \A r \in Replicas : WF_vars(\E l \in Replicas : AskLeader(r, l))
+    /\ \A r \in Askers : WF_vars(\E p \in Replicas : Answer(r, p))
     /\ \A i, p \in Replicas : WF_vars(AddLearner(i, p))
-    /\ \A i \in Replicas : WF_vars(\E l, d \in Replicas : Swap(i, l, d))
+    /\ \A i \in Replicas : WF_vars(\E l, d \in Replicas : Swap(i, l, d) \/ Promote(i, l))
     /\ \A i \in Replicas : WF_vars(\E x \in Replicas : Remove(i, x))
 
 FairSpec == Init /\ [][FairNext]_vars /\ Fairness
@@ -1234,8 +1259,10 @@ LeaveHoldersDown == \A r \in Replicas : ~up[r] => r \in {Dropped} \cup ((BaseVot
 \* No replica holds a joint configuration (a state constraint): learners come and go, voters stay.
 NoSwap == \A r \in Replicas : \A k \in 1 .. Len(log[r]) : log[r][k].cfg.out = {}
 
-\* The voters the plan keeps are interchangeable (safety configurations only).
+\* The voters the plan keeps are interchangeable (safety configurations only), and from RunningInit
+\* those it drops.
 Symmetry == Permutations(BaseVoters \cap Plan)
+DroppedSymmetry == Permutations(BaseVoters \ Plan)
 
 TypeOK ==
     /\ term \in [Replicas -> 0 .. MaxTerm]
