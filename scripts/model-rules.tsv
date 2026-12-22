@@ -305,3 +305,6 @@ voldel/neg-stray-landed	chunkstore.strayLanded	TestAListedVolumesWriteIsRefusedA
 voldel/neg-up-disks-only	chunkstore.upMembersOnly	TestADiskMarkedDownIsNotSweptPastItsChunks
 voldel/neg-write-after-deleting	chunkstore.writeAfterDeleting	TestPlantedListingBugsLeaveAChunk
 epoch/neg-revert-non-whole	chunkstore.revertNonWhole	TestRevertNonWholeKeepsATornVersion
+epoch/neg-unfound-disproved	open	A version in doubt a former disk proves unacknowledged is dropped
+epoch/neg-unfound-doubt-beside-lost	open	The source checks excuse a version kept for a lost member
+epoch/neg-unfound-former-dropped	open	A version whole on a former disk alone gives way to a member's later one
