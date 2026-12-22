@@ -196,11 +196,15 @@ result() {
 	[ $o = pass ] || { local k; k="$dev_state/runs/failed/$(date +%m%d-%H%M%S)-${sha:0:8}-$1.log"; cp "$runout" "$k"; echo "boxrun: output kept in $k" >&2; }
 }
 
+# sshcmd <runner> [own]: the ssh to it. The short questions of every boxrun share one connection a runner, as sshd drops new ones at
+# random once ten are being opened; a run has its own, so no other's end takes it along.
 sshcmd() {
+	local o="-o BatchMode=yes -o ServerAliveInterval=60 -o ControlPath=none"
+	[ -n "${2:-}" ] || o="-o BatchMode=yes -o ServerAliveInterval=15 -o ControlMaster=auto -o ControlPersist=120 -o ControlPath=~/.ssh/boxrun-%C"
 	case $1 in
-	box) echo "$(dev_ssh) -o BatchMode=yes -o ServerAliveInterval=60" ;;
-	rs-test | rs-ci) echo "ssh -o BatchMode=yes -o ServerAliveInterval=60 -o ConnectTimeout=10 -F $HOME/.lima/$1/ssh.config" ;;
-	lap) echo "$(dev_ssh) -o BatchMode=yes -o ServerAliveInterval=60 -o ConnectTimeout=5" ;;
+	box) echo "$(dev_ssh) $o -o ConnectTimeout=20" ;;
+	rs-test | rs-ci) echo "ssh $o -o ConnectTimeout=10 -F $HOME/.lima/$1/ssh.config" ;;
+	lap) echo "$(dev_ssh) $o -o ConnectTimeout=5" ;;
 	esac
 }
 host() { case $1 in box | lap) dev_conf "$1" ;; rs-test | rs-ci) echo "lima-$1" ;; esac; }
@@ -296,11 +300,11 @@ exit \$rc' sh $cmd"
 	local rc=0
 	# in_ledger <job> [what runs it on the Mac] runs the job on the runner if its ledger admits it.
 	in_ledger() {
-		local job=$1 pid=''
+		local job=$1 pid='' own=''
 		shift
-		[ "$job" = true ] || pid="echo \$\$ >$pidf; "
+		[ "$job" = true ] || { pid="echo \$\$ >$pidf; " own=own; }
 		# shellcheck disable=SC2046 # sshcmd prints a command and its options
-		"$@" $(sshcmd "$r") -E "$sshlog" "$(host "$r")" "set -e; . ~/.profile; set +e
+		"$@" $(sshcmd "$r" $own) -E "$sshlog" "$(host "$r")" "set -e; . ~/.profile; set +e
 ${pid}find ~/runs -maxdepth 1 -name 'boxrun-*.pid*' -mmin +1440 -delete 2>/dev/null
 t=0 m=0
 $tenants
@@ -312,9 +316,9 @@ exit \$rc" </dev/null &
 		# bash runs a trap only between foreground commands; waiting on a background ssh lets an interrupt in at once.
 		wait $! || rc=$?
 	}
-	# A VM is asked first whether the run fits it, and the Mac's ledger only then: the Mac's refusal keeps the run a place in the
+	# The runner is asked first whether the run fits it, and the Mac's ledger only then: the Mac's refusal keeps the run a place in the
 	# Mac's line, which others wait behind, and a run that waits for the VM's memory takes none.
-	[ ${#res[@]} = 0 ] || in_ledger true
+	in_ledger true
 	if [ $rc = 0 ]; then in_ledger "$job" ${res[@]+"${res[@]}"}; else res=(); fi
 	[ ! -s "$sshlog" ] || cat "$sshlog" >&2
 	[ $rc != 75 ] || [ -z "$why" ] || [ ${#res[@]} = 0 ] || echo "boxrun: $r books its $cpu cpu on the Mac too: $(~/.claude/bin/res ls | head -1)" >&2
@@ -451,13 +455,19 @@ while :; do
 			ready="$ready$r " ;;
 		esac
 		rc=0
-		t0=$(date +%s); pidf="\$HOME/runs/boxrun-$tag-$t0.pid"; cur=$r; attempt "$r" $((t0 - start)) "$@" || rc=$?; cur=
+		out0=$(wc -c <"$runout"); t0=$(date +%s); pidf="\$HOME/runs/boxrun-$tag-$t0.pid"; cur=$r; attempt "$r" $((t0 - start)) "$@" || rc=$?; cur=
 		if [ $rc = 255 ] && [ "$r" != local ]; then
 			if grep -qE 'banner exchange|kex_exchange_identification|connect to host|Could not resolve hostname' "$sshlog"; then
 				echo "boxrun: $r could not be reached; the run never started there" >&2; down="$down$r "; continue
 			fi
-			krc=0
-			remote_stop "$r" || krc=$?
+			for _ in 1 2 3; do
+				krc=0
+				remote_stop "$r" || krc=$?
+				[ $krc = 255 ] || break
+				sleep 5
+			done
+			# The run's first act is to say where it runs.
+			[ $krc != 255 ] || grep -q "^boxrun: $r (.*) at " <(tail -c +$((out0 + 1)) "$runout") || krc=3
 			case $krc in
 			3) echo "boxrun: $r dropped the connection before the run started" >&2; down="$down$r "; continue ;;
 			255) echo "boxrun: lost the connection to $r: the run failed, its result unknown, and it may still run there" >&2 ;;

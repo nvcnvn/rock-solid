@@ -155,6 +155,22 @@ EOF
 printf '#!/bin/bash\necho >>"%s"; [ $(grep -c "" "%s") -lt 5 ] || kill -TERM $PPID\n' "$T/naps" "$T/naps" >"$T/bin/sleep"; chmod +x "$T/bin/sleep"
 rc=0; BOXRUN_RETRY=0 BOXRUN_RUNNER="lap box" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "a runner that did not answer is tried again" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 lap	pass"
+# A run dropped before it said where it runs never started, though no one can be asked: it goes on waiting. One dropped later is lost.
+# Asks share a connection; the run has its own.
+cat >"$T/bin/ssh" <<EOF
+#!/bin/bash
+case "\$*" in *"; kb="*) echo 0; exit 0 ;; *"|| exit 3"*) echo "kex_exchange_identification: Connection reset by peer" >&2; exit 255 ;; *"res run --now"*) ;; *) exit 0 ;; esac
+case "\$*" in *"-- true; rc="*) echo "\$*" | grep -o 'ControlPath=[^ ]*' >>"$T/asked"; exit 0 ;; esac
+echo "\$*" | grep -o 'ControlPath=[^ ]*' >>"$T/ran"
+[ ! -e "$T/late" ] || { echo "boxrun: box (b) at x, waited 0 s, y" >&2; exit 255; }
+[ \$(wc -l <"$T/ran") -ge 2 ] || { echo "Connection closed by 192.0.2.1 port 22" >&2; exit 255; }
+EOF
+printf '#!/bin/bash\n:\n' >"$T/bin/sleep"
+rc=0; BOXRUN_RETRY=0 bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+check "a run dropped before it started goes on waiting" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1) $(sort -u "$T/asked") $(sort -u "$T/ran")" "0 box	pass ControlPath=~/.ssh/boxrun-%C ControlPath=none"
+touch "$T/late"; rc=0; BOXRUN_RETRY=0 bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+check "a run dropped once under way is lost" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "255 box	lost"
+
 # The Mac's ledger is asked only for a run its VM has room for, so one that waits for the VM's memory holds up nobody there; seeds.sh
 # takes the cpu that is free on the Mac.
 cat >"$HOME/.claude/bin/res" <<EOF
