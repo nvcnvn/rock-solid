@@ -231,6 +231,9 @@ func stretch(dl, dc core.Tick) core.Tick {
 // PlantEvictAtOnce plants neg-evict-at-once, for the runs of other packages that read a leader's facts.
 func (c *Control) PlantEvictAtOnce() { c.plant.evictAtOnce = true }
 
+// PlantLostNoReset plants neg-lost-no-reset, for the node run that loses a disk.
+func (c *Control) PlantLostNoReset() { c.plant.lostNoReset = true }
+
 // PlantAckReachableOnly plants neg-ack-reachable-only, for the runs of other packages that read a leader's facts.
 func (c *Control) PlantAckReachableOnly() { c.plant.ackReachableOnly = true }
 

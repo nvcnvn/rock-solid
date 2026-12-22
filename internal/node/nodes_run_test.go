@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -135,10 +136,11 @@ type nodesRun struct {
 	ring  *factsRing
 }
 
-// runDisk is how a run sets up its disks: the write_limit of the pools it places, 0 for the
-// default, each storage log's replay window and merge step, 0 for disklog's, and the
+// runDisk is how a run sets up its disks: the replicas of the pools it places, 0 for 2, their
+// write_limit, 0 for the default, each storage log's replay window and merge step, 0 for disklog's, and the
 // consistency_interval of the voters' replicas, 0 for the default.
 type runDisk struct {
+	replicas   int
 	writeLimit uint8
 	replay     uint64
 	checkEvery core.Tick
@@ -496,7 +498,7 @@ func (r *nodesRun) setup() error {
 		placedOn = l
 		r.s.Node(uint32(l)+firstVoter).Call(core.NodeID{Node: uint32(l) + firstVoter}, func(ctx *core.Context, acts []core.Action) []core.Action {
 			c := r.vs[l].h.Control()
-			replicas, pgs, limit := 2, r.pgs, &r.disk.writeLimit
+			replicas, pgs, limit := cmp.Or(r.disk.replicas, 2), r.pgs, &r.disk.writeLimit
 			if *limit == 0 {
 				limit = nil
 			}

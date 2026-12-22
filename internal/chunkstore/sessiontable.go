@@ -153,6 +153,9 @@ func (s *Store) Acknowledges(pool core.PoolID, v core.VolumeID) bool {
 	return s.acks[i] == 0
 }
 
+// PlantCopyLanded plants neg-copy-landed, for the node run that loses a disk.
+func (s *Store) PlantCopyLanded() { s.plant.copyLanded = true }
+
 // Sweeps reports whether the disk may sweep volume v of pool, and the round of the volume's sweeps
 // it is in: the table the store holds lists the volume unswept with that round acknowledged, and
 // the store acknowledges it too, since the table counts a store marked down without its
