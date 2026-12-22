@@ -32,7 +32,8 @@ func TestPlantedRecoveryBugBreaksTheFaultRun(t *testing.T) {
 // member persisted its missing list (neg-activate-before-durable) each drop a write the primary
 // answered; a primary that holds a write to a chunk it called unfound rather than answering it
 // (neg-write-on-unfound) still holds it once the run settles; and a primary whose interval a failed
-// version ended that never asks for the next (neg-never-ask) still leads it once the run settles. A restarted member
+// version ended that never asks for the next (neg-never-ask) still leads it once the run settles; and a member whose
+// disk failed answering OK to the write that failed acknowledges a version it does not hold. A restarted member
 // that never asks (neg-member-no-ask) keeps its replayed writes gated, unmapped, once recovery
 // settles, at a seed of the stand-in authority, which reaches that case far more often than the
 // real control plane.
@@ -53,6 +54,7 @@ func TestPlantedPeeringBugsBreakTheFaultRun(t *testing.T) {
 		{"activated before lists are durable", 5, seeds.For(28, 99), false, faultPlant{invMappedAnswers, func(c *rcluster) { c.replicaPlants.activateEarly = true }}},
 		{"a write held on an unfound chunk", 9, seeds.For(5, 99), false, faultPlant{invHeldOrdered, func(c *rcluster) { c.replicaPlants.writeOnUnfound = true }}},
 		{"no ask after a failed version", 4, seeds.For(43, 99), false, faultPlant{invAsks, func(c *rcluster) { c.replicaPlants.neverAskOnFail = true }}},
+		{"a failed write answered OK", 1, seeds.For(28, 100), false, faultPlant{invAckedWhole, func(c *rcluster) { c.replicaPlants.ackFailedWrite = true }}},
 	} {
 		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {
 			_, err := runFaultsOn(t, seed, 2, 24, &p.faultPlant, false, !p.standIn, true)
