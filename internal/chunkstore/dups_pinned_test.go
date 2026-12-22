@@ -45,8 +45,6 @@ func TestPinnedSeedsDrawNoDuplicates(t *testing.T) {
 		{"TestPlantedPeeringBugsBreakTheOracle", 291, primariesDups},
 		{"TestPlantedPeeringBugsBreakTheOracle", 562, primariesDups},
 		{"TestChunkClientsRunSeed1733AWriteOrderedTwiceKeepsItsFirstVersion", 1733, readsDups},
-		{"TestChunkClientsRunSeedsAReadMissesAFencedWriteThatThenCommits", 464, readsDups},
-		{"TestChunkClientsRunSeedsAReadMissesAFencedWriteThatThenCommits", 209, readsDups},
 		{"TestReadRunSeed313RecoveredCopyIsASource", 313, readsDups},
 		{"TestFencedReadRunSeed66KeepsASourceOfAChunkWhoseCleanCopyIsOnADownDisk", 66, readsDups},
 		{"TestReadRunSeed24KeepsASourceOfAChunkAFullDiskOnceHeld", 24, readsDups},

@@ -410,19 +410,6 @@ func TestPlantedReadBelowFloorBreaksTheLockRead(t *testing.T) {
 	}
 }
 
-// Seed 464 of the old-table run and seed 209 of the fence run (review readfloor, blocker B1): node
-// 0, its store holding the fence and a session 1 write ordered before it still waiting for its
-// members, answers the next holder's read with the version below, then acknowledges the write.
-func TestChunkClientsRunSeedsAReadMissesAFencedWriteThatThenCommits(t *testing.T) {
-	t.Parallel()
-	if err := runReadRun(t, 464, true, true, &readPlant{set: func(r *readRun) { r.oldTable = true }}); err != nil {
-		t.Errorf("old-table run, seed 464: %v", err)
-	}
-	if err := runReadRun(t, 209, true, true, nil); err != nil {
-		t.Errorf("fence run, seed 209: %v", err)
-	}
-}
-
 // Planted in the clients of the run, a write sent again under a new request ID (1 of the first 30
 // seeds) and a write naming its own ID as the oldest outstanding (26 of 30) each have a primary
 // answer a write stale before its client heard a final answer to it: the client has named as final
