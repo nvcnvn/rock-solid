@@ -32,10 +32,18 @@ func (c *rcluster) next(edit func(t *Table)) Table {
 	}
 	for _, r := range c.recovered {
 		if _, e := t.entry(r.PG); e != nil && r.Interval == e.Interval {
-			e.Recovered = true
+			e.Recovered, e.Left = true, nil
 		}
 	}
 	edit(&t)
+	for i := range t.Pools {
+		for j := range t.Pools[i].PGs {
+			e := &t.Pools[i].PGs[j]
+			if _, was := c.table.entry(core.PGID{Pool: t.Pools[i].ID, Index: uint32(j)}); was != nil && was.Interval != e.Interval {
+				e.Left = leftSince(e.Left, was.Members, e.Members)
+			}
+		}
+	}
 	return t
 }
 

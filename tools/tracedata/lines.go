@@ -232,3 +232,30 @@ func (g *gen) rotDoubted(r *trace.Record, rest []trace.Record) bool {
 	}
 	return false
 }
+
+// leftOf is the disks the PG of e, an entry committed after old, has left if no recovered report was recorded with it.
+func leftOf(old, e *entry) []uint64 {
+	if e.interval == old.interval {
+		return old.left
+	}
+	left := append(slices.Clone(old.left), disks(old.members)...)
+	slices.Sort(left)
+	return minus(slices.Compact(left), disks(e.members))
+}
+
+// tableLine has the check compare the entries of the code's table with the spec's after the changes classify named.
+func (g *gen) tableLine(changed []uint64) {
+	var rows []string
+	for _, f := range changed {
+		e := g.entries[f]
+		mem, ms := g.memberList(e.members)
+		var ps []string
+		for _, x := range e.past {
+			pm, pk := g.memberList(x.members)
+			ps = append(ps, fmt.Sprintf("[iv |-> %d, ml |-> %d, mem |-> %s, marks |-> %s]", x.interval, x.minLive, pm, pk))
+		}
+		rows = append(rows, fmt.Sprintf("[p |-> %d, iv |-> %d, la |-> %d, ml |-> %d, lv |-> %s, left |-> %s, mem |-> %s, marks |-> %s, past |-> <<%s>>]",
+			g.pg(f), e.interval, e.activated, e.minLive, g.diskSet(leavingOf(e)), g.diskSet(e.left), mem, ms, strings.Join(ps, ", ")))
+	}
+	g.line(`k |-> "table", rows |-> <<%s>>`, strings.Join(rows, ", "))
+}
