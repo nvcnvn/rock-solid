@@ -1,6 +1,6 @@
 #!/bin/bash
 # env.sh: where the scripts of scripts/dev keep their state and which hosts and key they use. Sourced, it sets the dev_ names
-# below; run, it prints main=, state=, repo=, hosts=, key=, box= and lap= lines, which the Python scripts read.
+# below; run, it prints main=, state=, repo=, hosts=, key=, box=, lap= and lap2= lines, which the Python scripts read.
 #   dev_main   the repository's main checkout, whichever worktree the script is in
 #   dev_state  logs and state, outside git (runs/ under it): RS_DEV_STATE, else Claude Code's folder of the main checkout,
 #              ~/.claude/projects/<its path, every / and . a ->/handoff
@@ -49,5 +49,5 @@ dev_ago() {
 	date -u -r $t +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d @$t +%Y-%m-%dT%H:%M:%SZ
 }
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-	printf '%s\n' "main=$dev_main" "state=$dev_state" "repo=$dev_repo" "hosts=$dev_hosts" "key=$(dev_conf key)" "box=$(dev_conf box)" "lap=$(dev_conf lap)"
+	printf '%s\n' "main=$dev_main" "state=$dev_state" "repo=$dev_repo" "hosts=$dev_hosts" "key=$(dev_conf key)" "box=$(dev_conf box)" "lap=$(dev_conf lap)" "lap2=$(dev_conf lap2)"
 fi

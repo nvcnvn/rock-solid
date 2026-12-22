@@ -174,12 +174,12 @@ while read -r g; do
 	est=$(awk -F'\t' -v g="$g" '$2 == g { if ($3 == "?") u = 1; else s += $3 } END { print s (u ? "+" : "") }' "$t/run")
 	case $g in
 	lint) add lint "$est" "$HOME/.claude/bin/res run --cpu 4 --mem 4 --minutes 5 --name 'rock-solid pregate $branch: lint' -- scripts/lint.sh" "$ids" ;;
-	test\ *) add "${g/ /-}" "$est" "BOXRUN_RUNNER='rs-ci rs-test lap box hosted' $dev_main/scripts/dev/boxrun.sh KEEP_GOING=1 scripts/gate-test.sh $(tr '|' '\n' <<<"$ids" | cut -d' ' -f2 | paste -s -d' ' -)" "$ids" ;;
+	test\ *) add "${g/ /-}" "$est" "BOXRUN_RUNNER='rs-ci rs-test lap lap2 box hosted' $dev_main/scripts/dev/boxrun.sh KEEP_GOING=1 scripts/gate-test.sh $(tr '|' '\n' <<<"$ids" | cut -d' ' -f2 | paste -s -d' ' -)" "$ids" ;;
 	seeds)
 		i=0
 		awk -F'\t' '$2 == "seeds" { print $3 "\t" $1 }' "$t/run" | pack 2400 | while IFS=$'\t' read -r s b; do
 			i=$((i + 1))
-			add "seeds-$i" "$s" "BOXRUN_RUNNER='rs-ci rs-test lap box hosted' $dev_main/scripts/dev/boxrun.sh KEEP_GOING=1 scripts/seeds.sh $(tr '|' '\n' <<<"$b" | cut -d' ' -f3 | sort -u | paste -s -d' ' -)" "$b"
+			add "seeds-$i" "$s" "BOXRUN_RUNNER='rs-ci rs-test lap lap2 box hosted' $dev_main/scripts/dev/boxrun.sh KEEP_GOING=1 scripts/seeds.sh $(tr '|' '\n' <<<"$b" | cut -d' ' -f3 | sort -u | paste -s -d' ' -)" "$b"
 		done ;;
 	conform\ *) add "${g/ /-}" "$est" "$dev_main/scripts/dev/boxrun.sh TLC_SECONDS=1200 scripts/conform-part.sh gate sweep ${g#* }" "$ids" ;;
 	models)

@@ -188,6 +188,7 @@ if mac:
 HOME = os.path.expanduser("~")
 for name, ssh in (("box", KEY + [ENV["box"]]),
                   ("lap", KEY + [ENV["lap"]]),
+                  ("lap2", ["-4"] + KEY + [ENV["lap2"]]),
                   ("rs-test", ["-F", f"{HOME}/.lima/rs-test/ssh.config", "lima-rs-test"])):
     if ONLY:
         break

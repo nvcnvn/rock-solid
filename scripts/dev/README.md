@@ -88,9 +88,10 @@ names another file), mode 600, a setting a line:
 ```
 # The ssh key that reaches GitHub and the hosts below; without this line, ssh's own configuration decides.
 key      ~/.ssh/widget_key
-# The always-on amd64 server, and the lent laptop.
+# The always-on amd64 server, and the lent laptops; lap2 is Linux inside Windows (WSL2).
 box      builder@203.0.113.7
 lap      sam@sams-laptop.local
+lap2     sam@sams-other-laptop.local
 # More words no commit may hold, beside the values above and this machine's and its user's names (scripts/private-check.sh).
 private  sams-laptop example-corp.test
 ```

@@ -19,10 +19,10 @@
 # Mac's res): the Mac's Lima VM rs-ci (rs-ci.sh; arm64, 10 cpu / 18 GB less its two GitHub runners, 4 cpu
 # each while busy and 12 GB always, so 6 GB at most, and 12 in all while no job or gate wants them), which boxrun starts when it is down and waits for up to 2 minutes before hosted, the Lima VM rs-test while it is up (arm64, 6 cpu / 14 GB, no java, so
 # no TLC), a run that fits either booking its cpu in the Mac's ledger too, seeds.sh with fewer processes when less is free there, the lent laptop lap (amd64, 8 of 14
-# threads / 8 GB; a night sweep job there is cancelled for the run) and the SYS-2 box (amd64, 8 of work.slice's 10 threads / 20 GB less the soak, the posix
+# threads / 8 GB; a night sweep job there is cancelled for the run), the second laptop lap2 (amd64, Linux in Windows, 6 of 8 threads / 9 GB) and the SYS-2 box (amd64, 8 of work.slice's 10 threads / 20 GB less the soak, the posix
 # suites and the jobs of its two GitHub runners). Runs at once on one runner have worktrees of their own.
-# BOXRUN_RUNNER names the runners to try, in order, every 10 s (default "rs-ci rs-test lap box hosted local", with lap
-# only if it answers as the run starts); mac is rs-ci. A runner that does not answer is not tried again in that call. A
+# BOXRUN_RUNNER names the runners to try, in order, every 10 s (default "rs-ci rs-test lap lap2 box hosted local", with each
+# laptop only if it answers as the run starts); mac is rs-ci. A runner that does not answer is not tried again in that call. A
 # lost connection fails the run (exit 255), its result unknown; boxrun stops the remote run if it can reach it, and
 # tries the next runner when the run had not started there. hosted: when no runner admitted the run within 30 s and GitHub's hosted runners have a slot free
 # (ci-supply.py --hosted; a gate's queued jobs and older tryruns come first, the seed sweep yields), the run goes there as one
@@ -176,7 +176,7 @@ book() {
 gbs() { echo "$(($1 / 1024)).$(($1 % 1024 * 10 / 1024))"; }
 
 # caps <runner>: the cpu and GB its runs share, less what always runs there.
-caps() { case $1 in local) echo $(($(getconf _NPROCESSORS_ONLN) - 2)) $(($(sysctl -n hw.memsize 2>/dev/null || awk '$1 == "MemTotal:" { print $2 * 1024 }' /proc/meminfo) / 1073741824 - 12)) ;; box) echo 8 20 ;; lap) echo 8 8 ;; rs-test) echo 6 14 ;; rs-ci) echo 10 6 ;; hosted) echo 4 16 ;; esac; }
+caps() { case $1 in local) echo $(($(getconf _NPROCESSORS_ONLN) - 2)) $(($(sysctl -n hw.memsize 2>/dev/null || awk '$1 == "MemTotal:" { print $2 * 1024 }' /proc/meminfo) / 1073741824 - 12)) ;; box) echo 8 20 ;; lap) echo 8 8 ;; lap2) echo 6 9 ;; rs-test) echo 6 14 ;; rs-ci) echo 10 6 ;; hosted) echo 4 16 ;; esac; }
 
 # qlog <runner> <started>: one line per run that started, for ci-supply.py's queue summary. A run on a
 # runner is logged when it ends, as boxrun learns only then that the runner admitted it.
@@ -204,15 +204,17 @@ sshcmd() {
 	box) echo "$(dev_ssh) $o -o ConnectTimeout=20" ;;
 	rs-test | rs-ci) echo "ssh $o -o ConnectTimeout=10 -F $HOME/.lima/$1/ssh.config" ;;
 	lap) echo "$(dev_ssh) $o -o ConnectTimeout=5" ;;
+	# Windows drops ssh to its IPv6 addresses, which come first and take the whole timeout each.
+	lap2) echo "$(dev_ssh) $o -4 -o ConnectTimeout=5" ;;
 	esac
 }
-host() { case $1 in box | lap) dev_conf "$1" ;; rs-test | rs-ci) echo "lima-$1" ;; esac; }
+host() { case $1 in box | lap | lap2) dev_conf "$1" ;; rs-test | rs-ci) echo "lima-$1" ;; esac; }
 runners() {
 	if [ -n "${BOXRUN_RUNNER:-}" ]; then echo "${BOXRUN_RUNNER//mac/rs-ci}"; return; fi
 	echo rs-ci
 	# rs-test has no java, so TLC runs (models.sh, conform.sh) skip it.
 	case "$args" in *models.sh* | *conform.sh* | *conform-part.sh* | *tlc*) ;; *) [ "$(limactl list --format '{{.Status}}' rs-test 2>/dev/null)" != Running ] || echo rs-test ;; esac
-	[ -z "$lap" ] || echo lap
+	[ -z "$laps" ] || printf '%s\n' $laps
 	echo box hosted local
 }
 
@@ -272,6 +274,7 @@ pgrep -f 'actions-runner-gate/bin/Runner[.]Worker' >/dev/null && t=\$((t + 2)) m
 				ghrun_cancel "$id" sweep-night main "boxrun takes the laptop" || true
 			done
 		fi ;;
+	lap2) cap="6 9" ;;
 	rs-test)
 		cap="6 14"
 		res=(~/.claude/bin/res run --now --cpu "$cpu" --mem 1 --name "rock-solid boxrun in rs-test: ${*:1:6}" --) ;;
@@ -421,13 +424,15 @@ echo \"\${kb:-0}\" \$o" </dev/null 2>/dev/null) || return 0
 	done
 }
 
-# The laptop comes and goes, and a push to it while it is away fails only after three tries: one question tells.
-lap=
-[ -n "${BOXRUN_RUNNER:-}" ] || [ -z "$(host lap)" ] || ! $(sshcmd lap) "$(host lap)" true </dev/null >/dev/null 2>&1 || lap=1
+# The laptops come and go, and a push to one while it is away fails only after three tries: one question tells.
+laps=
+for r in lap lap2; do
+	[ -n "${BOXRUN_RUNNER:-}" ] || [ -z "$(host "$r")" ] || ! $(sshcmd "$r") "$(host "$r")" true </dev/null >/dev/null 2>&1 || laps="$laps $r"
+done
 
 down=" "
 for r in $(runners); do
-	case $r in box | lap) [ -n "$(host "$r")" ] || { echo "boxrun: not trying $r: no '$r' line in $dev_hosts (scripts/dev/README.md)" >&2; down="$down$r "; } ;; esac
+	case $r in box | lap | lap2) [ -n "$(host "$r")" ] || { echo "boxrun: not trying $r: no '$r' line in $dev_hosts (scripts/dev/README.md)" >&2; down="$down$r "; } ;; esac
 done
 
 down0=$down
