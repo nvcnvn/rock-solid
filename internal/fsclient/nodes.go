@@ -340,3 +340,19 @@ func (m *Machine) drop(ino uint64, n *node) {
 		delete(m.nodes, ino)
 	}
 }
+
+// made reports whether o's last send was a create's Txn, whose replay record ends with the inode
+// it made.
+func made(o *op) bool {
+	switch o.req.Opcode {
+	case fuseproto.OpCreate, fuseproto.OpMkdir, fuseproto.OpSymlink, fuseproto.OpMknod:
+		return o.step == 3 && !o.trunc
+	}
+	return false
+}
+
+// entryKey reports a directory entry's key, which a case index's folded key is not.
+func entryKey(key []byte) bool {
+	var k meta.Key
+	return meta.DecodeKey(key, &k) == nil && k.Tag == meta.InodeEntry
+}

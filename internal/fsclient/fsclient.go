@@ -182,6 +182,11 @@ type plants struct {
 	// (neg-extend-over-purge), and lateAskCuts cuts them at an ask with no purge of the file
 	// pending (neg-drain-late-ask).
 	noCut, extendOverPurge, lateAskCuts bool
+	// unsettled goes on over a gap that holds bytes (neg-extend-unsettled); lookOnce looks at what the
+	// node held alone (neg-look-held); lookUnread trusts its hole (neg-look-unread); markHeld answers
+	// a drain with the size it holds (neg-mark-held-size); settleCuts drops the claims
+	// (neg-settle-cuts-claims); settlesOn finds bytes in every gap, so that a call settles for ever.
+	unsettled, lookOnce, lookUnread, markHeld, settleCuts, settlesOn bool
 	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
 	// shortRead answers a READ of a page from 16 KiB on, every other one, empty, short of the size.
 	noDrain, shortRead bool
@@ -424,6 +429,7 @@ type op struct {
 	flush, granting, sized bool
 	flushed                uint64
 	flushErr               fuseproto.Errno
+	look                   look
 	// lmode is the mode a lock request gives the session's key, under lsess; intr is set once the
 	// kernel interrupts it, carried the turn of the file's locks when the last commit it waited for
 	// before weakening the key began (carry), 0 for none, dropped once it dropped its owner's flock
@@ -716,6 +722,10 @@ func (m *Machine) ReadDone(ctx *core.Context, token uint64, kvs []meta.KV, out *
 	} else {
 		o.got[w.slot] = got{}
 	}
+	if o.look.busy {
+		m.lookDone(o, out)
+		return
+	}
 	m.run(o, out)
 	if ino != 0 {
 		m.unride(ino, dir, out)
@@ -782,6 +792,10 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 			return
 		}
 		err = meta.ErrFenced
+	}
+	if o.look.settling {
+		m.settleDone(o, r, err, out)
+		return
 	}
 	switch o.req.Opcode {
 	case opReserveInodes:
@@ -868,22 +882,6 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	}
 	o.step = -1
 	m.run(o, out)
-}
-
-// made reports whether o's last send was a create's Txn, whose replay record ends with the inode
-// it made.
-func made(o *op) bool {
-	switch o.req.Opcode {
-	case fuseproto.OpCreate, fuseproto.OpMkdir, fuseproto.OpSymlink, fuseproto.OpMknod:
-		return o.step == 3 && !o.trunc
-	}
-	return false
-}
-
-// entryKey reports a directory entry's key, which a case index's folded key is not.
-func entryKey(key []byte) bool {
-	var k meta.Key
-	return meta.DecodeKey(key, &k) == nil && k.Tag == meta.InodeEntry
 }
 
 // failed ends o, whose Read failed: a drain unanswered, which its owner asks again; an internal

@@ -167,7 +167,7 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 			m.serve()
 		}
 		key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
-		h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+		h.punch(ino, key)
 	}
 	truncate := func(h *mount, size uint64) {
 		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: size}}))

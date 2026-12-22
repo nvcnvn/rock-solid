@@ -210,7 +210,7 @@ func TestAZeroRangeMovesTheMtimeWhenALocalWriteReachesItsEnd(t *testing.T) {
 	for len(h.chunks) == 0 && h.step() {
 	}
 	h.step()
-	w := h.write(ino, other, 8191, []byte{9})
+	w := h.write(ino, other, 4096, pattern(4096))
 	for len(h.chunks) > 0 {
 		c := h.chunks[0]
 		h.chunks = h.chunks[1:]

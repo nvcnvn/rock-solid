@@ -31,14 +31,15 @@ type mount struct {
 	unique uint64
 	now    int64
 	data   map[uint64][]byte
-	// held keeps the calls of the next requests for the test to answer.
-	held    bool
-	regs    []Read
-	reads   []Read
-	txns    []meta.Txn
-	sent    []TxnSend
-	chunks  []ChunkCall
-	replies [][]byte
+	// held keeps the calls of the next requests for the test to answer, but the reads of a gap
+	// unless heldLooks.
+	held, heldLooks bool
+	regs            []Read
+	reads           []Read
+	txns            []meta.Txn
+	sent            []TxnSend
+	chunks          []ChunkCall
+	replies         [][]byte
 	// creds are the credentials of each process ID beyond a request's, none when nil and no
 	// groups and no capability when missing.
 	creds map[uint32]*Creds
@@ -49,6 +50,8 @@ type mount struct {
 	// the mounter's PID namespace (pid_nr_ns in fuse_get_req); kreads counts the READs it sent.
 	noPID  bool
 	kreads int
+	// peers are the mounts a settle's purge drains, which runs once one of them polls the entry.
+	peers []*mount
 }
 
 func newMount(t testing.TB, cfg Config) *mount {
@@ -90,6 +93,9 @@ func (h *mount) apply(t *meta.Txn) meta.Result {
 }
 
 func (h *mount) answerRead(rd Read) {
+	if rd.Poll {
+		h.runSettle(rd.Start)
+	}
 	var r meta.ScanResult
 	if err := h.s.Scan(rd.Start, rd.End, rd.Limit, &r); err != nil {
 		h.t.Fatal(err)
@@ -134,6 +140,9 @@ func (h *mount) answerChunk(c ChunkCall) {
 	for off := c.Off; off < end; off = (off/core.ChunkSize + 1) * core.ChunkSize {
 		n := min(end, (off/core.ChunkSize+1)*core.ChunkSize) - off
 		done := chunkstore.Completion{Token: c.Token, Off: off, Len: uint32(n), Status: chunkstore.StatusOK}
+		if off/core.ChunkSize*core.ChunkSize < uint64(len(b)) {
+			done.Version = 1
+		}
 		if c.Read {
 			buf, err := h.ctx.Pool.AllocZeroed(int(off%core.BlockSize + n))
 			if err != nil {
@@ -172,7 +181,9 @@ func (h *mount) serve() {
 		if h.held {
 			h.reads = append(h.reads, o.Reads...)
 			h.sent = append(h.sent, o.Txns...)
-			h.chunks = append(h.chunks, o.Chunks...)
+			if h.lookedNow(o.Chunks) {
+				continue
+			}
 			return
 		}
 		if len(o.Reads)+len(o.Txns)+len(o.Chunks)+len(o.Openers) == 0 {
@@ -580,7 +591,7 @@ func (h *mount) purgeMisses() error {
 			wrote[ino][c] = true
 		}
 	}
-	return purgeMisses(h.s.Scan, wrote)
+	return purgeMisses(h.s.Scan, wrote, nil)
 }
 
 // A request served from answers the machine has seen before allocates nothing: lookups,
