@@ -57,6 +57,9 @@ rm "$T/H/runs/hosted-slots.txt" "$T/shipping"
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 gate() { rm -rf "$T/H/runs/hosted-slots.txt" "$T/H/runs/jobs"; sed -i.bak -e '/runs\/2\/jobs/d' -e "s|^\"run list\"\*) .*|\"run list\"*) echo '[{\"databaseId\": 2, \"workflowName\": \"gate\", \"headBranch\": \"gate/x\", \"displayTitle\": \"x\", \"event\": \"push\", \"status\": \"queued\", \"createdAt\": \"$now\", \"startedAt\": \"$now\"}]' ;;\n*runs/2/jobs*) echo '{\"jobs\": [$1]}' ;;|" "$T/bin/gh"; }
 job() { echo "{\\\"status\\\": \\\"$2\\\", \\\"labels\\\": [\\\"$3\\\"], \\\"name\\\": \\\"$1\\\", \\\"created_at\\\": \\\"$now\\\"}" | sed 's/\\//g'; }
+rm -f "$T/H/runs/hosted-slots.txt"; cp "$T/bin/gh" "$T/gh.was"; sed -i.bak 's|^"run list"\*) .*|"run list"*) echo '"'"'[{"databaseId": 3, "workflowName": "try", "headBranch": "main", "displayTitle": "try", "event": "workflow_dispatch", "status": "queued", "createdAt": "2026-12-07T19:20:54Z"}]'"'"' ;;\n*runs/3/jobs*) echo '"'"'{"jobs": []}'"'"' ;;|' "$T/bin/gh"
+check "a try run queued for good with no job holds no slot" "$(asks | cut -d' ' -f1-8)" "14 no 5 0 0 15 15 0"
+mv "$T/gh.was" "$T/bin/gh"
 gate "$(job 'test (a)' queued ubuntu-latest)"
 check "no slot while a gate's job waits" "$(asks | cut -d' ' -f1-8)" "0 no 18 1 0 1 9 1"
 gate "$(job changes in_progress sys2-gate)"

@@ -118,7 +118,9 @@ for run in (r for r in runs if r["status"] != "completed"):
         br = run["displayTitle"].split()[1]
     rr, rq, mq = Counter(), Counter(), 0
     listed = ghjobs.jobs(ENV, rid, wf, sh)
-    if HOSTED and wf == "try" and not listed:  # just dispatched: a boxrun's one job, or up to tryrun.sh's 3
+    age = time.time() - calendar.timegm(time.strptime(run.get("startedAt") or run["createdAt"], "%Y-%m-%dT%H:%M:%SZ"))
+    # Just dispatched: a boxrun's one job, or up to tryrun.sh's 3. GitHub also has try runs of 2026-12-07 queued for good with no job.
+    if HOSTED and wf == "try" and not listed and age < 600:
         n = 1 if "-box-" in br else 3
         rq["hosted"] += n; queued["hosted"] += n
     for j in listed:
@@ -139,7 +141,7 @@ for run in (r for r in runs if r["status"] != "completed"):
         gate_q[rid] = (mq, br)
     # A gate run older than 2 hours is stuck on a runner that is gone, and holds nobody off.
     if (wf == "gate" or (wf in ("posix", "maelstrom", "getting-started") and br.startswith("gate/"))) \
-            and time.time() - calendar.timegm(time.strptime(run.get("startedAt") or run["createdAt"], "%Y-%m-%dT%H:%M:%SZ")) < 7200:
+            and age < 7200:
         gates_wait += rq["hosted"] > 0
         # While its wait job runs, up to an hour, its plan and model jobs are not about to come.
         going = {j["name"] for j in listed if j["status"] != "completed"}
