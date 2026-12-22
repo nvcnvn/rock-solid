@@ -245,6 +245,8 @@ const (
 	OutRot
 	// OutFile is a file client's step on a file, by its mount's session: ino session step v w, step a FileStep, which says what v and w are.
 	OutFile
+	// OutLeft is a disk the PG of the OutEntry before it left since it last recovered: pg disk.
+	OutLeft
 	numNames
 )
 
@@ -403,6 +405,7 @@ var schemas = [numNames]schema{
 	OutBaseEnd:        {"BaseEnd", KindOutput, []field{fChunk, fVer, {"block", typeNum}, {"how", typeNum}}},
 	OutFile:           {"File", KindOutput, []field{{"ino", typeNum}, {"session", typeNum}, {"step", typeNum}, {"v", typeNum}, {"w", typeNum}}},
 	OutRot:            {"Rot", KindOutput, []field{fDisk, fChunk, {"block", typeNum}, fVer}},
+	OutLeft:           {"Left", KindOutput, []field{fPG, fDisk}},
 }
 
 // persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and

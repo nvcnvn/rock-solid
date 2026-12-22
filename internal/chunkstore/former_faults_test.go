@@ -160,3 +160,81 @@ func TestAnUnreachableFormerStillLetsTheChunkTurnUnfound(t *testing.T) {
 		}
 	}
 }
+
+// The removal's interval activates without hearing disk 4, and one more interval of the same members, as a restart asks
+// for, starts before the cut heals. Disk 4 still holds the write whole, and the table names it until an interval recovers,
+// so the write reads back, and disk 4 is forgotten once it was copied (#334).
+func TestAFormerAfterOneMoreIntervalIsStillRead(t *testing.T) {
+	t.Parallel()
+	run := func(forget bool) (*rcluster, Status, byte) {
+		return formerFaultRun(t, false, func(c *rcluster, _ uint32) {
+			c.replicaPlants.forgetLeftAtActivation = forget
+			for _, r := range c.reps {
+				r.plant.forgetLeftAtActivation = forget
+			}
+		}, func(c *rcluster, _ uint32) {
+			c.publish(c.next(func(t *Table) { setInterval(t, pg0, 3) }), true)
+			c.runFor(2 * RetryAfter)
+		})
+	}
+	c, st, b := run(false)
+	if st != StatusOK || b != 7 {
+		t.Fatalf("after one more interval: status %v, byte %#x", st, b)
+	}
+	if _, e := c.table.entry(pg0); !e.Names(4) {
+		t.Fatalf("the table forgot disk 4 before the interval recovered: %+v", e)
+	}
+	c.publish(c.next(func(*Table) {}), true)
+	if _, e := c.table.entry(pg0); !e.Recovered || e.Names(4) {
+		t.Fatalf("the table still names disk 4 after the interval recovered: %+v", e)
+	}
+	if _, st, _ := run(true); st == StatusOK {
+		t.Fatal("with forgetLeftAtActivation the write still reads back")
+	}
+}
+
+// Every member's copy of X rots, and the disk that holds it whole left the PG last, after others it left before and never
+// recovered from. A lead reads each of them (up to maxFormers), so X reads back.
+func TestAFormerPastManyOthersIsStillRead(t *testing.T) {
+	const others = 12
+	last := uint32(4 + others)
+	tbl := rtable(1, 2)
+	e := &tbl.Pools[0].PGs[0]
+	e.Members = append(e.Members, Member{Disk: last, Leaving: true})
+	c := newRCluster(t, tbl)
+	ch := chunkIn(pg0, 1, 0)
+	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{7}, core.BlockSize))
+	c.until(id)
+	if rp := c.reply(id); rp.Status != StatusOK {
+		t.Fatalf("the write answered %+v", rp)
+	}
+	c.settle()
+	for d := range 3 {
+		c.rotAt(d, ch, 0, sim.DamageRead)
+		c.s.Crash(uint32(d), func(int, int, core.LBA) bool { return false })
+		c.s.Restart(uint32(d))
+	}
+	for d := range 3 {
+		for i := 0; !c.s.Node(uint32(d)).Up() || c.reps[d].Store().phase != serving; i++ {
+			if i > 1_000_000 || !c.step() {
+				t.Fatalf("disk %d never served again", d+1)
+			}
+		}
+	}
+	c.publish(c.next(func(t *Table) {
+		setInterval(t, pg0, 2)
+		_, e := t.entry(pg0)
+		e.Members = e.Members[:3]
+		for d := uint32(4); d < last; d++ {
+			e.Left = append(e.Left, d)
+		}
+	}), true)
+	st, b := readBlock(c, ch)
+	for i := 0; i < 2*others && st != StatusOK; i++ {
+		c.runFor(RetryAfter)
+		st, b = readBlock(c, ch)
+	}
+	if st != StatusOK || b[0] != 7 {
+		t.Errorf("with %d other disks left before, X on disk %d reads as status %v", others, last, st)
+	}
+}
