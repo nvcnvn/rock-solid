@@ -6,7 +6,7 @@ EXTENDS epoch
 TwoOnPG2 == [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]]
 MoveOut3 == <<AddM(2, 3, 1), RemoveM(2)>>
 
-\* neg-unfound-doubt-beside-lost: PG 2 on disks 2 and 3; x, then y once x is acknowledged. y rots on
+\* ci-unfound-doubt-beside-lost: PG 2 on disks 2 and 3; x, then y once x is acknowledged. y rots on
 \* disk 3, which restarts holding it in doubt over x whole, and disk 2 restarts past a lost record.
 DoubtBesideLostPlans == {[Plan(<<>>, TwoOnPG2, {"rot", "lostrec", "restart"}) EXCEPT !.k = 3]}
 
@@ -71,4 +71,20 @@ ForgottenOrder ==
     /\ run'[3] = run[3] \/ run[1] > 1
     /\ (run'[1] = run[1] /\ run'[2] = run[2]) \/ \A x \in dec : x.k < 3
 SpecForgotten == Init /\ [][Next /\ ForgottenOrder]_vars
+
+\* ci-former-stale: x is whole on the three disks of a move, and y, ordered after it, on the two that stay. y rots on
+\* disk 2, which restarts, then disk 1 past a lost record: y is kept for it, unfound, while disk 3, still named,
+\* holds x whole. Recovery takes nothing from disk 3, as x is not the kept version.
+FormerStalePlans ==
+    {[Plan(MoveOut3, TwoOnPG2, {"rot", "norot3", "lostrec", "restart", "aftermoves", "formers"}) EXCEPT !.k = 3]}
+StaleOrder ==
+    /\ vers' = vers \/ \A n \in 1..2 : IvAt(n, 2) = IF vers = {} THEN 2 ELSE 3
+    /\ step # 2 \/ step' = 2 \/ \A d \in 1..3 : Held2(d) = 1
+    /\ tbl' = tbl \/ Len(tbl) # 2 \/ step' = 3
+    /\ \A d \in Disk : rot'[d] \subseteq rot[d] \/ (d = 2 /\ Held2(1) = 2 /\ Held2(2) = 2)
+    /\ \A d \in Disk \ {1} : lost'[d] \subseteq lost[d]
+    /\ run'[3] = run[3]
+    /\ run'[2] = run[2] \/ rot[2] # {}
+    /\ run'[1] = run[1] \/ run[2] > 1
+SpecFormerStale == Init /\ [][Next /\ StaleOrder]_vars
 =============================================================================

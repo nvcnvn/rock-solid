@@ -220,12 +220,42 @@ func (p peerView) copyLeft(ch core.ChunkID, v uint64, k uint32, bad []rotRegion)
 	return false
 }
 
+// forLost reports whether the peering kept v of ch for a disk up in v's interval that answered lost: no other reply holds
+// v or a later version whole and one holds v in doubt, but the lost one, which can prove neither, may hold v acknowledged.
+// A reply of a disk up in v's interval that holds none of v proves no client heard OK for it, so nothing is kept for the lost one.
+func (p peerView) forLost(ch core.ChunkID, v uint64) bool {
+	doubt, lost := false, false
+	for i := range p.replies {
+		r := &p.replies[i]
+		if r.lost {
+			lost = lost || upIn(&p.e, r.disk, intervalOf(v))
+			continue
+		}
+		holds := false
+		for _, c := range r.chunks {
+			if c.Chunk != ch {
+				continue
+			}
+			if c.Whole >= v {
+				return false
+			}
+			doubt = doubt || c.Doubt == v
+			holds = c.Doubt >= v || c.Listed && c.Kept >= v
+		}
+		if !holds && upIn(&p.e, r.disk, intervalOf(v)) {
+			return false
+		}
+	}
+	return doubt && lost
+}
+
 // claim is the acknowledged version of ch that property 19 claims a source of when interval k activates keeping kept
 // of ch unfound, given a, the newest acknowledged, or 0 for none: none once a member maps a block of ch bad with no
-// good copy (gone), else the newest acknowledged version the run has not judged lost (lostAt). It holds off #312 for
+// good copy (gone), else the newest acknowledged version the run has not judged lost (lostAt). It claims none for
 // a version the decision keeps that no reply of a peering since its interval held whole on a copy the run left good: a
 // whole copy a crash left in doubt beside rotted ones leaves ch unfound, and unfound it stays, as does one whose whole
-// copies all went bad.
+// copies all went bad. Nor does it where a peering kept the version for a lost member (forLost)
+// while a disk its table names held the acknowledged one whole, for a give-up to bring back.
 func (rr *rotRun) claim(ch core.ChunkID, a, kept uint64, k uint32) uint64 {
 	if rr == nil {
 		return a
@@ -241,6 +271,11 @@ func (rr *rotRun) claim(ch core.ChunkID, a, kept uint64, k uint32) uint64 {
 					a = rp.Version
 				}
 			}
+		}
+	}
+	for i := intervalOf(kept); kept > a && i <= k; i++ {
+		if p, ok := rr.peers[i]; ok && p.forLost(ch, kept) && (a == 0 || p.copyLeft(ch, a, i, nil)) {
+			return 0
 		}
 	}
 	for i := intervalOf(a) + 1; a != 0 && kept >= a && i <= k; i++ {
