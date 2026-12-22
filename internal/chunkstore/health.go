@@ -93,7 +93,9 @@ func (s *Store) stopFor(ev *disklog.Event) error {
 // Full reports a log with no room for a PG's decision, even in the reserve segment lent to
 // decisions: a decision's persist failed for room, and the log has had no segment to open for one
 // since. While it is full the store fails with NoSpace each write and persist that does not fit its open segment.
-func (s *Store) Full() bool { return s.full }
+// A store that kept refusing recovery copies for room is full too, though it logs decisions: a client write
+// may wait on such a copy, and goes ahead on the PG's other members once the disk is marked down.
+func (s *Store) Full() bool { return s.full || s.copies.full }
 
 // Erased is how many record headers past the durable end the store's recovery erased: none when
 // the last stop cut no write short.

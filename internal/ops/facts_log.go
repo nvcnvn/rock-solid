@@ -93,7 +93,7 @@ type LogFill struct {
 // store is persisting, and its LSNs: the newest durable record, the manifest a durable segment header
 // names, which a restart loads, and the replay points of the oldest manifest a restart may load,
 // below which the cleaner may take a segment, and of the newest durable one; Full while the store
-// is full (chunkstore.Store.Full), DecisionRoom while a PG's decision may open a segment, and Queued
+// is full (chunkstore.Store.Full), for a decision or, with DecisionRoom, for a recovery copy, DecisionRoom while a PG's decision may open a segment, and Queued
 // the items queued on its lanes, which a write waits behind.
 type LogSpace struct {
 	FreeSegments    uint32 `json:"free_segments"`

@@ -271,6 +271,40 @@ func TestRunMapsAFullDisksStepsToTheSpecsFullActions(t *testing.T) {
 	}
 }
 
+// A disk full for refusing recovery copies logs the writes of its interval until its node adopts the table that marks it
+// down, whichever node adopts that first and though a write is ordered only then, so its fill comes there: a write it logs
+// later stays after the fill, where the spec's Deliver refuses it. A restart before that ends its store's count as full.
+func TestRunFillsADiskThatRefusedCopiesWhereItTakesItsMark(t *testing.T) {
+	const pg, c, v = 7, 9, 1 << 32
+	table := func(epoch, iv, mark uint64) []trace.Record {
+		return []trace.Record{rec(9, trace.OutTable, epoch), rec(9, trace.OutEntry, pg, iv, 1, 2),
+			rec(9, trace.OutMember, pg, 1, 0, 0), rec(9, trace.OutMember, pg, 2, mark, 0), rec(9, trace.OutMember, pg, 3, 0, 0)}
+	}
+	recs := append(table(1, 1, 0), rec(0, trace.OutSend, 1, c, pg, 4096, 1), rec(0, trace.OutSend, 2, c, pg, 4096, 1),
+		rec(0, trace.OutOrder, 1, c, v+1, 1), rec(1, trace.OutAccepted, c, v+1), rec(1, trace.OutFull, 1))
+	recs = append(append(recs, table(2, 2, 1)...), rec(2, trace.OutAdopt, 2), rec(1, trace.OutAdopt, 1), rec(1, trace.OutLogged, c, v+1),
+		rec(0, trace.OutOrder, 2, c, v+2, 1), rec(1, trace.OutAccepted, c, v+2), rec(1, trace.OutLogged, c, v+2))
+	for _, tc := range []struct {
+		name string
+		then []trace.Record
+		want []string
+	}{
+		{"adopts", []trace.Record{rec(1, trace.OutAdopt, 2), rec(1, trace.OutLogged, c, v+3)}, []string{"fill", "adopt", "logged"}},
+		{"restarts", []trace.Record{rec(1, trace.EvCrash), rec(1, trace.OutAdopt, 2)}, []string{"restart", "adopt"}},
+	} {
+		g := newGen()
+		g.run(append(slices.Clone(recs), tc.then...))
+		kind := regexp.MustCompile(`k \|-> "([a-z]+)"`)
+		var kinds []string
+		for _, l := range g.lines {
+			kinds = append(kinds, kind.FindStringSubmatch(l)[1])
+		}
+		if want := append([]string{"send", "send", "order", "plan", "table", "adopt", "logged", "adopt", "logged", "order", "logged"}, tc.want...); !slices.Equal(kinds, want) {
+			t.Errorf("%s: kinds %q, want %q", tc.name, kinds, want)
+		}
+	}
+}
+
 func TestRunLetsACrashMapAPrimarysOwnCopyOfAnIntervalItLeft(t *testing.T) {
 	const pg, c, v = 7, 9, 1<<32 | 1
 	for _, left := range []bool{false, true} {

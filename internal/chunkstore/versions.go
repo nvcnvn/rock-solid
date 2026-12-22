@@ -106,3 +106,49 @@ func (s *Store) lostAfter(pool core.PoolID, c core.ChunkID) bool {
 	}
 	return false
 }
+
+func (s *Store) itemFailed(ctx *core.Context, oi, ii int32, err error, out *Output) bool {
+	o := &s.ops[oi]
+	it := &o.items[ii]
+	it.state = itemFailed
+	if it.buf != core.NoBuf {
+		ctx.Pool.Free(it.buf)
+		it.buf = core.NoBuf
+	}
+	if o.err == nil {
+		o.err = err
+	}
+	s.memberFailed(o)
+	return s.itemDone(oi, out)
+}
+
+// itemDone counts an item of the op resolved and reports whether all are; a failed op gives back
+// the chunk's epoch when its freeze did not become durable, and its version, as giveBack does, when
+// none of its items did, unless it is gated: a primary may have sent a gated version to members, so
+// it is not given back here. Its number can still return once releaseChunk forgets the chunk; the
+// replica ends the interval, and the next numbers from a later one.
+func (s *Store) itemDone(oi int32, out *Output) bool {
+	o := &s.ops[oi]
+	if o.left--; o.left > 0 {
+		return false
+	}
+	if o.req.Recover {
+		s.copyEnded(o)
+	}
+	if o.req.Gated && !o.unsent {
+		out.Logged = append(out.Logged, Reply{ID: o.req.ID, Version: o.version, Err: o.err})
+	}
+	cs := &s.chunks[o.chunk]
+	if o.err != nil {
+		// The log fails with it the writes queued after it, which may hold its bytes; one submitted while
+		// a slot write's freeze is still in a round may stand, unless a member's same interval refused it.
+		if !o.holdsVersion() && !o.req.Gated {
+			s.giveBack(cs, o)
+		}
+		if len(o.items) > 0 && o.items[0].entry.Kind == disklog.EntryFreeze && o.items[0].state != itemDurable {
+			cs.epoch = min(cs.epoch, o.prevEpoch)
+		}
+		s.gateFailed(o, out)
+	}
+	return true
+}

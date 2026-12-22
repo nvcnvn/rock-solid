@@ -66,6 +66,16 @@ func (l *Log) CleanerRoom() uint64 {
 	return room
 }
 
+// WriteRoom is the blocks hot writes can reach: what the hot lane's open segment has left and every
+// free segment outside the reserve, past its segment header.
+func (l *Log) WriteRoom() uint64 {
+	room := uint64(max(l.FreeOutsideReserve(), 0)) * uint64(l.sb.SegmentBlocks-1)
+	if c := l.lanes[laneHot].asm; c.segment != 0 {
+		room += uint64(l.sb.SegmentBlocks - c.next)
+	}
+	return room
+}
+
 // Writes counts the blocks the log has written since it opened: Data those of ordinary items,
 // a chunk slot's whole chunk included, and Disk every block it asked the disk to write.
 type Writes struct {

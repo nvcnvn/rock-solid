@@ -96,7 +96,7 @@ var everyName = []string{
 	"1000000 1.0 output pass=0 LeaseHeld grantor=2 valid=1 live=1",
 	"1000000 1.0 event pass=0 LinkClosed peer=3.1 why=no_buffer errno=0",
 	"1000263 2 output pass=90 OwnFail chunk=9 version=4294967298",
-	"1000263 2 output pass=91 Full",
+	"1000263 2 output pass=91 Full copies=1",
 	"1000263 2 output pass=92 FullRead chunk=9 disk=2",
 	"1000264 2 output pass=93 Repaired chunk=9 block=3 version=4294967298 mapped=4294967298",
 	"1000265 2 output pass=94 PeerDoubt disk=2 chunk=9 doubt=4294967298",

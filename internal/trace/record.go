@@ -219,7 +219,8 @@ const (
 	EvLinkClosed
 	// OutOwnFail, a primary's own log failing a client version it ordered: chunk version.
 	OutOwnFail
-	// OutFull, a disk's store turning Full: its log has no room for a PG's decision.
+	// OutFull, a disk's store turning Full: its log has no room for a PG's decision, or, copies 1, it
+	// kept refusing recovery copies for room and logs decisions still.
 	OutFull
 	// OutFullRead, a primary's recovery read from a member down for a full log serving the kept version of a
 	// chunk it left unfound, which finds the chunk: chunk disk.
@@ -391,7 +392,7 @@ var schemas = [numNames]schema{
 	OutLeaseHeld:      {"LeaseHeld", KindOutput, []field{{"grantor", typeNum}, {"valid", typeBool}, {"live", typeBool}}},
 	EvLinkClosed:      {"LinkClosed", KindEvent, []field{fPeer, {"why", typeClose}, {"errno", typeNum}}},
 	OutOwnFail:        {"OwnFail", KindOutput, []field{fChunk, fVer}},
-	OutFull:           {"Full", KindOutput, nil},
+	OutFull:           {"Full", KindOutput, []field{{"copies", typeNum}}},
 	OutFullRead:       {"FullRead", KindOutput, []field{fChunk, fDisk}},
 	OutRepaired:       {"Repaired", KindOutput, []field{fChunk, {"block", typeNum}, fVer, {"mapped", typeNum}}},
 	OutReplyDoubt:     {"PeerDoubt", KindOutput, []field{fDisk, fChunk, {"doubt", typeNum}}},

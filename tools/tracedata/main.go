@@ -94,6 +94,10 @@ type gen struct {
 	replies   map[[3]uint64]map[uint64]*reply
 	// full holds the spec disks whose store turned Full.
 	full map[uint64]bool
+	// copyFull is those whose store logs still, full for refusing recovery copies, each with the first epoch
+	// that marks it down since, 0 until one does. The spec's full disk logs nothing (Deliver), so its fill waits
+	// for its node to adopt that epoch: until then it logs writes of the interval it is up in.
+	copyFull map[uint64]uint64
 	// decisions holds each [node, pg, interval] an OutDecide named.
 	decisions map[[3]uint64]bool
 	// listedBy holds each [pg, interval, disk, chunk] a decision listed.
@@ -216,6 +220,7 @@ func (g *gen) crash(n int, rest []trace.Record) {
 		g.line(`k |-> "mayfail", n |-> %d, c |-> %d, v |-> %s`, n, g.chunk(own[j][0]), ver(own[j][1]))
 	}
 	g.memberOpen[n], g.ownOpen[n] = nil, nil
+	delete(g.copyFull, g.specDisk(n))
 	for k := range g.landAt {
 		if k[0] == uint64(n) {
 			delete(g.landAt, k)
@@ -359,6 +364,11 @@ func (g *gen) classify(epoch uint64, changed []uint64, next map[uint64]*entry) {
 	}
 	for _, f := range changed {
 		g.entries[f] = next[f]
+		for _, m := range next[f].members {
+			if at, ok := g.copyFull[g.disk(m.disk)]; ok && at == 0 && m.mark == 1 {
+				g.copyFull[g.disk(m.disk)] = epoch
+			}
+		}
 	}
 	g.tableIv[epoch] = map[uint64]uint64{}
 	for f, e := range g.entries {
@@ -392,12 +402,6 @@ func (g *gen) tableLine(changed []uint64) {
 			g.pg(f), e.interval, e.activated, e.minLive, g.diskSet(leavingOf(e)), mem, ms, strings.Join(ps, ", ")))
 	}
 	g.line(`k |-> "table", rows |-> <<%s>>`, strings.Join(rows, ", "))
-}
-
-func (g *gen) planned(item string) {
-	g.plan = append(g.plan, item)
-	g.tables++
-	g.line(`k |-> "plan"`)
 }
 
 func leavingOf(e *entry) []uint64 {
@@ -633,6 +637,13 @@ func (g *gen) run(recs []trace.Record) {
 			}
 			g.heard(func(_ uint64, x refusal) bool { return x.node == n })
 			g.landOpen(n)
+			if d := g.specDisk(n); g.copyFull[d] != 0 && g.copyFull[d] <= r.Fields[0] {
+				delete(g.copyFull, d)
+				if !g.full[d] {
+					g.full[d] = true
+					g.line(`k |-> "fill", d |-> %d`, d)
+				}
+			}
 			e, ok := g.epochs[r.Fields[0]]
 			if !ok {
 				fatal("node %d adopts epoch %d, which no table named", n, r.Fields[0])
@@ -832,6 +843,11 @@ func (g *gen) run(recs []trace.Record) {
 				strings.ToUpper(strconv.FormatBool(g.rotDoubted(r, recs[i:]))))
 		case trace.OutFull:
 			// The store turning Full is the disk's log filling, the spec's Fill.
+			if r.Fields[0] == 1 {
+				g.copyFull[g.specDisk(n)] = 0
+				continue
+			}
+			delete(g.copyFull, g.specDisk(n))
 			g.full[g.specDisk(n)] = true
 			g.line(`k |-> "fill", d |-> %d`, g.specDisk(n))
 		case trace.OutDecide:
@@ -958,7 +974,7 @@ var heardToken = regexp.MustCompile(`@heard[0-9]+@`)
 func newGen() *gen {
 	return &gen{entries: map[uint64]*entry{}, initial: map[uint64]entry{}, wid: map[[2]uint64]int{}, byID: map[uint64]int{}, verWrite: map[[2]uint64]int{}, answer: map[int]string{}, unanswered: map[int]int{}, mergedAt: map[int]int{}, takenAt: map[int]int{}, turnAt: map[int]int{}, lastTurn: map[uint64]int{}, heardOK: map[string]bool{}, watermark: map[[3]uint64]uint64{}, epochs: map[uint64]int{}, replies: map[[3]uint64]map[uint64]*reply{}, decisions: map[[3]uint64]bool{},
 		lists: map[[3]uint64]bool{}, operatorAsk: map[uint64]bool{}, restarted: map[[2]uint64]bool{}, diskIDs: map[uint64]uint64{}, primary: map[uint64]int{}, ownOpen: map[int][][2]uint64{}, memberOpen: map[int][][2]uint64{},
-		activated: map[uint64]uint64{}, tableIv: map[uint64]map[uint64]uint64{}, left: map[[2]uint64]int{}, formatAt: map[uint64]int{}, outOfPool: map[uint64]bool{}, nodeDisk: map[int]uint64{}, recovering: map[int][][4]uint64{}, orderAt: map[[2]uint64]int{}, served: map[[3]uint64]bool{}, landAt: map[[3]uint64]int{}, refused: map[uint64][]refusal{}, past: map[[2]uint64][]string{}, listedBy: map[[4]uint64]bool{}, full: map[uint64]bool{}}
+		activated: map[uint64]uint64{}, tableIv: map[uint64]map[uint64]uint64{}, left: map[[2]uint64]int{}, formatAt: map[uint64]int{}, outOfPool: map[uint64]bool{}, nodeDisk: map[int]uint64{}, recovering: map[int][][4]uint64{}, orderAt: map[[2]uint64]int{}, served: map[[3]uint64]bool{}, landAt: map[[3]uint64]int{}, refused: map[uint64][]refusal{}, past: map[[2]uint64][]string{}, listedBy: map[[4]uint64]bool{}, full: map[uint64]bool{}, copyFull: map[uint64]uint64{}}
 }
 
 func main() {

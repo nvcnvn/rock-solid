@@ -14,6 +14,12 @@ func (g *gen) line(format string, args ...any) {
 	g.lines = append(g.lines, "["+fmt.Sprintf(format, args...)+"]")
 }
 
+func (g *gen) planned(item string) {
+	g.plan = append(g.plan, item)
+	g.tables++
+	g.line(`k |-> "plan"`)
+}
+
 // lineAt writes a line at position at, before the lines already there, and keeps the marked positions on the lines they name.
 func (g *gen) lineAt(at int, format string, args ...any) {
 	if at == len(g.lines) {
