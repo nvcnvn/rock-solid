@@ -150,9 +150,9 @@ const RecallTimeout = core.Tick(30_000_000)
 // grace period; and one that frees orphans in it.
 type regPlants struct {
 	unlinkOpen, releaseOnCommit, graceByTime, openInGrace, orphanInGrace bool
-	// reclaimAnyTerm is the protocol fuzzer's: a re-registration's end counts in the grace period
-	// whatever term it names.
-	reclaimAnyTerm bool
+	// reclaimAnyTerm and reclaimNewerTerm are the protocol fuzzer's: a re-registration's end counts
+	// in the grace period whatever term it names, or if it names one above the owner's.
+	reclaimAnyTerm, reclaimNewerTerm bool
 }
 
 func newRegistry() registry {
@@ -426,7 +426,7 @@ func (g *registry) register(group uint64, rd *Read, kvs []KV, o *ownership) erro
 		return ErrFenced
 	}
 	if rd.Reg == RegReclaimed {
-		if o != nil && o.grace && (o.term == rd.Term || g.plant.reclaimAnyTerm) {
+		if o != nil && o.grace && (o.term == rd.Term || g.plant.reclaimAnyTerm || g.plant.reclaimNewerTerm && rd.Term > o.term) {
 			o.reclaimed(rd.Session)
 		}
 		return nil
