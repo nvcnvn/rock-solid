@@ -31,6 +31,10 @@ metadata rule) or a metadata group lost the majority of its voters' disks.
 A restore loses every metadata change since the export: a file created after it is gone, and a file
 deleted after it may have lost its bytes. The control plane itself is not restored, and must be running.
 
+Restored files keep their inode numbers, so NFS handles and backup tools that track files by inode still
+know them. New files and volumes get numbers never used before: the next volume's ID jumps by millions. A cluster
+can be restored 63 times; the command refuses the 64th before it changes anything.
+
 1. Stop every workload that mounts a volume (`kubectl scale ... --replicas=0`, then wait until
    `kubectl get volumeattachment` lists none of the driver's), then every mounter and every storage
    node. On Kubernetes, delete their DaemonSets; `helm upgrade` makes them again in step 4:
@@ -59,5 +63,5 @@ deleted after it may have lost its bytes. The control plane itself is not restor
     start the storage nodes again, and loads the groups from the export.
 
 4. Start the storage nodes and the mounters (on Kubernetes, `helm upgrade` the release with the same file
-   and chart version), then the workloads.
+   and chart version), and the workloads once the command of step 3 has printed the keys it loaded.
 5. **Check:** `status` reads as before the failure, and `explain group` lists each metadata group led.

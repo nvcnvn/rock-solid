@@ -533,8 +533,8 @@ func (f *FS) create(dir, up uint64, name []byte, child, mode uint64, now int64) 
 }
 
 // Mkdir makes name in dir, whose parent was read as up, the directory child: a sequence of dir's
-// slot or, when fresh, sequence 1 of a slot from the daemon's reservation, whose sequences
-// 2 … InodeBatch + 1 the daemon keeps.
+// slot or, when fresh, the first of a slot from the daemon's reservation (Allocator.Directory), whose
+// next InodeBatch sequences the daemon keeps.
 func (f *FS) Mkdir(dir, up uint64, name []byte, child uint64, a *Attr, fresh bool, now int64) error {
 	f.begin(slotOf(dir))
 	f.create(dir, up, name, child, a.Mode, now)
@@ -542,7 +542,7 @@ func (f *FS) Mkdir(dir, up uint64, name []byte, child uint64, a *Attr, fresh boo
 	if fresh {
 		n := f.slotKey(slotOf(child), SlotNext, 0)
 		f.op(CheckAbsent(n, false))
-		f.op(Put(n, f.u64(2+InodeBatch)))
+		f.op(Put(n, f.u64(child&seqMask+1+InodeBatch)))
 	}
 	f.newInode(child, a)
 	f.op(Put(f.key(child, InodeParent, nil), f.u64(dir)))

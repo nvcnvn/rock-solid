@@ -66,7 +66,7 @@ const (
 // long, whether it Ends the mark, whether to Force it and whether it is a DryRun, answered with its
 // preview, for AdminExported the Export's time, Every and verdict, and for AdminFinalize the format Level, the
 // release of the binary asking, for AdminReplaceVoter the fenced voter's Node, the new Voter and its Addr, host:port, and for
-// AdminVoterAddr the voter's Node and its new Addr;
+// AdminVoterAddr the voter's Node and its new Addr, and for AdminRestore the group ID its new groups must be Above;
 // Audit is what its audit entry records.
 type Admin struct {
 	Op         AdminOp
@@ -85,6 +85,7 @@ type Admin struct {
 	Level      uint32
 	Voter      Replica
 	Addr       string
+	Above      uint64
 	Audit      AuditInfo
 	// reset is the leader's own: the AdminUndrain it took resets a flicker count above 0.
 	reset bool
@@ -163,6 +164,9 @@ func EncodeAdmin(pool core.BufPool, group, request uint64, a *Admin, msg *core.M
 		// Last, so that a leader of a build without it refuses the command as malformed instead of running it.
 		body = append(body, 1)
 	}
+	if a.Op == AdminRestore && a.Above != 0 {
+		body = binary.AppendUvarint(body, a.Above)
+	}
 	return encodeBody(pool, group, KindAdmin, request, body, msg)
 }
 
@@ -234,6 +238,10 @@ func DecodeAdmin(pool core.BufPool, msg *core.Msg) (Admin, error) {
 	if a.Op == AdminUndrain && len(d.b) != 0 {
 		a.DryRun = d.byte() == 1
 		d.bad = d.bad || !a.DryRun
+	}
+	if a.Op == AdminRestore && len(d.b) != 0 {
+		a.Above = d.uvarint()
+		d.bad = d.bad || a.Above == 0
 	}
 	if d.bad || len(d.b) != 0 {
 		return Admin{}, ErrMalformed

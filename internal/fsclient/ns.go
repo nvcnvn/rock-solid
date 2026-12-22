@@ -136,6 +136,9 @@ func (m *Machine) create(o *op, out *Output) {
 			m.fail(o, EINVAL, out)
 			return
 		}
+		if o.fresh {
+			o.child, o.fresh = 0, false
+		}
 		o.step = 1
 		up, bare := m.up(o, dir, out), m.node(dir).attr.Nlink == 0
 		if bare {
@@ -200,7 +203,7 @@ func (m *Machine) create(o *op, out *Output) {
 			return
 		}
 		if o.fresh {
-			m.alloc.Adopt(o.slot)
+			m.alloc.Adopt(o.child)
 		}
 		n := m.node(o.child)
 		n.attr = o.attr
