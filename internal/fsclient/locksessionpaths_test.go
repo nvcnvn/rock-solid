@@ -129,3 +129,37 @@ func TestAPartialDowngradeWithoutTheKeySplitsTheLeftLock(t *testing.T) {
 }
 
 // (b, ponytail) A downgrade over two adjacent ranges its owner holds is refused without the key,
+
+// A lock its predecessor granted, whose answer the crash cut, is kept as left though its resend
+// fails EIO at a session change: the successor cannot tell it from a lock its process held before
+// the request and relies on. The mount changes nothing until that process closes the file, and
+// then serves changes again.
+func TestALeftLockWhoseResendFailedHoldsTheMountsChangesUntilItsClose(t *testing.T) {
+	for _, relock := range []bool{false, true} {
+		h := newMount(t, Config{})
+		ino, fh := h.create(meta.RootInode, "f")
+		other, _ := h.create(meta.RootInode, "g")
+		if relock {
+			h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+		}
+		req := lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)
+		h.ok(h.send(req))
+		h.held = true
+		h.successor(h.m.Handles(nil), h.m.Locks(nil))
+		h.replies = nil
+		req.Unique = h.unique | fuseproto.UniqueResend
+		h.now++
+		h.m.Request(&h.ctx, h.now, &req, &h.out)
+		h.serve()
+		h.m.SetSession(9, &h.out)
+		h.held = false
+		h.settle()
+		h.errno(req.Unique, EIO)
+
+		gfh := h.open(other).Fh
+		w := fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: other, Fh: gfh, Size: 4, Data: []byte("abcd")}
+		h.errno(h.send(w), EIO)
+		h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 1}), EIO)
+		h.ok(h.send(w))
+	}
+}

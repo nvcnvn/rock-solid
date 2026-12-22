@@ -27,10 +27,9 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 // by client and open, an adoption listed Lost, failedAt the history's index of each fsync or close
 // that failed as lost with no fault to excuse it, and unclaimed those listed Lost that no process held, by node until its
 // daemon's next start, handed out again to an OPEN the crash left in flight; resumed the times of
-// the adoptions that resumed their session, by node, faults kept apart from faultAt, and woke the
-// times each node resumed from a stop, and each successor took a state whose Sleep its node's
-// clocks had slept past, as the sim tells. adoptions, cuts and
-// failed count the adoptions, the crashes that cut a state's flush and the calls failed as lost.
+// the adoptions that resumed their session, by node, faults kept apart from faultAt, all
+// every adoption, and woke the times each node resumed from a stop, and each successor took a
+// state whose Sleep its node's clocks had slept past, as the sim tells. adoptions, cuts and failed count the adoptions, the crashes that cut a state's flush and the calls failed as lost.
 // procsUnseen has the end check count no process's handle, a failure scripted for the dump tests.
 type adoptRun struct {
 	adopting, procsUnseen bool
@@ -40,6 +39,7 @@ type adoptRun struct {
 		failedAt                map[int]bool
 		unclaimed               [maxClients]map[uint64]bool
 		resumed, woke           [maxClients][]core.Tick
+		all                     [maxClients][]adoption
 		err                     error
 		adoptions, cuts, failed int
 	}
@@ -48,6 +48,12 @@ type adoptRun struct {
 type lostOpen struct {
 	client uint32
 	at     core.Tick
+}
+
+// adoption is an adoption at at, whose state listed locks.
+type adoption struct {
+	at    core.Tick
+	locks []Lock
 }
 
 // adoptState is a daemon's for its successor: st, stLocks, stFloor, stSession and stSleep the state it last wrote, as its
@@ -173,6 +179,7 @@ func (r *fsRun) adopted(d, old *daemon) {
 	now := r.s.Time()
 	r.tape.Record(0, 0, d.k, "daemon %d adopts its predecessor's mount (session %d, its state's %d)", d.k, old.live, old.stSession)
 	d.resumed = old.resumed
+	r.adopt.all[d.k] = append(r.adopt.all[d.k], adoption{now, slices.Clone(old.stLocks)})
 	if old.live != old.stSession {
 		r.faultAt[d.k] = append(r.faultAt[d.k], now)
 		r.takes[d.k] = append(r.takes[d.k], now)
