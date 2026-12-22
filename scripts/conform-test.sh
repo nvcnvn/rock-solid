@@ -2,7 +2,8 @@
 # Tests how scripts/conform.sh plants lease judges the lease plants, on seed 0 with go, leasedata and java stubbed: a
 # trace's content names the verdict the stub TLC gives it (pass, reject, crash), "nodata" has leasedata fail, and a
 # plant the go stub's STUB map names "missing" leaves no trace. A plant is caught only by a real violation; a missing
-# trace, no data or a TLC crash fails it, and each seed's verdict prints.
+# trace, no data or a TLC crash fails it, and each seed's verdict prints. And that scripts/conform.sh actions names an action
+# added to a model's Next, and one taken from it, until the lists follow.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 d=$(mktemp -d)
@@ -49,6 +50,23 @@ lease() {
 		grep -qE -- "$p" <<<"$out" || { echo "conform-test: $stub: no \"$p\" in:"$'\n'"$out" >&2; failed=1; }
 	done
 }
+# actions SED FILE WANT_STATUS PATTERN: conform.sh actions, in a copy whose FILE SED changed, exits WANT_STATUS and prints PATTERN.
+actions() {
+	local out rc=0
+	rm -rf "$d/copy"
+	mkdir -p "$d/copy/scripts"
+	cp scripts/conform.sh scripts/next-actions.py scripts/conform-untaken.tsv "$d/copy/scripts"
+	cp -R models "$d/copy"
+	perl -pi -e "$1" "$d/copy/$2"
+	out=$("$d/copy/scripts/conform.sh" actions 2>&1) || rc=$?
+	[ "$rc" = "$3" ] && grep -q -- "$4" <<<"$out" || { echo "conform-test: actions after $1: exit $rc, want $3 and \"$4\":"$'\n'"$out" >&2; failed=1; }
+}
+actions '' models/voters/voters.tla 0 ''
+actions 's/^Hang\(r\) ==/Stall(r) ==/; s/\bHang\(r\)/Stall(r)/' models/voters/voters.tla 1 "voters's Next takes Stall,"
+actions 's/ swap Swap / /' scripts/conform.sh 1 "voters's Next takes Swap,"
+actions 's/^epoch\tRotHeader\t.*//' scripts/conform-untaken.tsv 1 "epoch's Next takes RotHeader,"
+actions 's/^(epoch\tRotHeader\t-\t).*/$1/' scripts/conform-untaken.tsv 1 "epoch's Next takes RotHeader,"
+actions 's/ RotHeader\(d, c\)$/ TRUE/' models/epoch/epoch.tla 1 "RotHeader is no action of epoch's Next"
 lease "slowerClock=reject noResumedEnd=same" 0 "^lease slowerClock: caught, rejected on 1 of the 1 " \
 	"^lease-plant-slowerClock-0: rejected, invariant LeaseSafe broken by line 1 of 1" "^lease-plant-noResumedEnd-0: not fired$"
 lease "halfStep=nostep" 0 "^lease halfStep: caught, rejected on 1 of the 1 " "^lease-plant-halfStep-0: rejected, no step for line 1 of 1"

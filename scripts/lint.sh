@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the model gate, the check that a commit making a fault or a path cost more states its trade-off (fault-cost.sh), the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), a refusal of private values in what the branch adds (private-check.sh), a refusal of TLA+ lists out of line (tla-lists.py), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, actionlint, known vulnerabilities and dependency licenses,
-# with the pinned tools built once per version and Go installation under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
+# the check that every action of a traced model's Next is one a trace line names or has a reason (conform.sh actions), with the pinned tools built once per version and Go installation under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
 # plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts, the sweep's scripts, the daily tools (scripts/dev) and the SQLite helper, the ops test that reads the design, the operator pages' tests,
 # internal/ops's golden tests, the path costs of the models it touches (pathcost.sh), the schedules' floors (scripts/test-health.tsv) and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
 # since MODEL_GATE_BASE (the merge base with origin/main by default) touches what they read, the script tests three at a time
@@ -21,6 +21,7 @@ scripts/fault-cost.sh --commits
 scripts/sizes.sh
 scripts/dep-paths.sh --check
 scripts/workflow-steps.sh
+scripts/conform.sh actions
 scripts/private-check.sh
 binaries=$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" -- ':!:third_party/**' ':!:spikes/**' ':!:studies/**' | awk -F'\t' '$1 == "-" {print $3}')
 [ -z "$binaries" ] || { printf 'binary files in the index; build with scripts/build.sh, which writes to bin/:\n%s\n' "$binaries" >&2; exit 1; }
@@ -76,7 +77,7 @@ script_test land-test.sh 'scripts/land*' '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh scripts/dev/hosted-jobs 'scripts/gate-branch*' 'scripts/gate-plan*' scripts/seeds.sh scripts/seed-times.tsv scripts/mac-runners.sh scripts/models.sh scripts/gate-changes.sh .github/workflows/gate.yml .github/workflows/try.yml '.github/workflows/conform*.yml'
 script_test workflow-scripts-test.sh 'scripts/workflow-s*' scripts/gate-changes.sh scripts/gate-verdict.sh scripts/model-passes.sh scripts/try-part.sh scripts/models-nightly.sh scripts/gate-test.sh scripts/raft-tests.sh scripts/conform-part.sh scripts/conform-paths
-script_test conform-test.sh 'scripts/conform*'
+script_test conform-test.sh 'scripts/conform*' scripts/next-actions.py
 script_test sweep-test.sh 'scripts/sweep-*' scripts/retriage.sh scripts/test-health.sh 'tools/sweep/*'
 script_test seeds-full-due-test.sh 'scripts/seeds-full-due*' scripts/seeds.sh scripts/seeds-fresh.sh scripts/sweep-follow.sh scripts/sweep-part.sh .github/workflows/seeds-main.yml 'tools/sweep/*'
 # The queued tests, LINT_JOBS (3) at a time, each one's output shown whole after the last ends.

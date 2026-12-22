@@ -1,0 +1,87 @@
+# The actions of a model's Next that no line of its traces names, and those a trace may leave untaken, with why. scripts/conform.sh
+# actions, which lint runs, fails on an action of Next with neither a line kind there nor a row here.
+# Columns, tab separated: model, action, what takes it under another name (- for nothing), why.
+# The lease traces also reach no second grantor, no stop in place and no running holder whose lease ends before it renews.
+# Known discrepancies: the code renews and the grantor heartbeats on CLOCK_BOOTTIME where the spec does on real time, so a
+# slewed holder fails at its first renewal; the harness heartbeats every holder ever granted, as the spec does, where the code
+# heartbeats only live grants (Grantor.Granting); a window bound pairs other grants than the first and newest of the spec; after
+# a partition the code asks a heartbeat after its last lost ask where the spec asks at once.
+epoch	ApplyFence	-	no traced run does it
+epoch	Ask	-	needs a stopped grantor or a slow pair; the lease traces fault only the holder
+epoch	AskNext	-	its lines find the ask already made
+epoch	BootUp	-	MaxTerm is 0: a trace has no Raft leader
+epoch	CounterOut	-	needs a chunk at 1,000,000 versions
+epoch	Die	-	no traced run does it
+epoch	Elect	-	MaxTerm is 0: a trace has no Raft leader
+epoch	EndTransfer	-	MaxTerm is 0: a trace has no Raft leader
+epoch	EndWait	-	needs a restart in a lease trace
+epoch	Fetch	-	a read repair's record comes once the copy landed and stutters (RepairedMaps): it changes no version
+epoch	Fortify	-	MaxTerm is 0: a trace has no Raft leader
+epoch	FullRefuses	-	the traced full disk is the primary, whose own log fails its writes
+epoch	GiveUpPlanned	-	no traced run does it
+epoch	GoneRefusesRecovery	-	its refusals land after the interval ended
+epoch	Grant	-	needs a stopped grantor or a slow pair; the lease traces fault only the holder
+epoch	GrantRefused	-	needs a grantor in its restart wait or a holder's table older than the grantor's
+epoch	Isolate	-	no traced run does it
+epoch	MemberFail	-	taken only on a refusal by a store not serving, which no traced run reaches
+epoch	Mend	-	a read repair's record comes once the copy landed and stutters (RepairedMaps): it changes no version
+epoch	NetFault	-	needs a partition in a lease trace
+epoch	OpenGrant	-	needs Clocks off, which the epoch traces have, but they record no lease
+epoch	OpenLapse	-	needs Clocks off, which the epoch traces have, but they record no lease
+epoch	Persist	peer	compressed into Peer
+epoch	RateStep	-	needs a rate step; the holder's clocks run exact
+epoch	Reboot	-	needs a restart in a lease trace
+epoch	RecvGrant	-	needs a stopped grantor or a slow pair; the lease traces fault only the holder
+epoch	Refuse	-	has no record
+epoch	RotHeader	-	no traced run damages a record's first sector
+epoch	SetMinLive	-	no traced run does it
+epoch	Split	-	no traced run does it
+epoch	Stale	-	no traced run reaches it
+epoch	StepDown	-	MaxTerm is 0: a trace has no Raft leader
+epoch	Transfer	-	MaxTerm is 0: a trace has no Raft leader
+recall	AckRecv	-	the cache modes are not built
+recall	AppendCommit	-	the append key is not built
+recall	AppendStore	-	the append key is not built
+recall	AppendTake	-	the append key is not built
+recall	AttrExpire	-	no line is a read
+recall	AttrReply	-	no line is a read
+recall	CommitSize	-	enabled only with SizeBeforeAck off
+recall	Complete	-	the cache modes are not built
+recall	EndGrace	-	the cache modes are not built
+recall	Evict	-	the cache modes are not built
+recall	Fdatasync	-	its line checks nothing (Synced), as its arrival has no record; the commit steps take what it commits
+recall	Lose	-	the cache modes are not built
+recall	Map	-	no line is a read
+recall	MapRead	-	no line is a read
+recall	OpenFirst	Open	the trace spec counts both as Open
+recall	OpenMore	Open	the trace spec counts both as Open
+recall	OwnerFailover	-	no trace records an owner failover
+recall	Pause	-	no line is a pause
+recall	PeerUnlock	-	the code ends a release as kept once another process has the lock, before that one unlocks
+recall	Raise	-	the cache modes are not built
+recall	RaiseDone	-	the cache modes are not built
+recall	ReadCached	-	no line is a read
+recall	ReadDirect	-	no line is a read
+recall	ReadStale	-	no line is a read
+recall	ReadUnderLock	-	no line is a read
+recall	Recalled	-	the cache modes are not built
+recall	Renew	-	the cache modes are not built
+recall	Reregister	-	the cache modes are not built
+recall	Resend	-	the cache modes are not built
+recall	Stat	-	no line is a read
+recall	TimeoutAnswer	-	the cache modes are not built
+recall	TruncateSkipped	-	enabled only with GrantTruncFetches off
+recall	Unlock	-	enabled only with SplitCommit off: a release takes steps of its own
+recall	WriteStale	-	the cache modes are not built
+voters	Answer	-	the ask is CtlAsk in meta, which no trace records; the traces have Ask = "once"
+voters	DeleteOnPlan	-	enabled only with DeleteOnCommitted off
+voters	Fence	-	meta's Control proposes it, for a lost log, which no traced run has
+voters	HandOffFails	-	needs a halted leader stepping down in the term its hand-off failed in, as the halted-silent plant's baseline does
+voters	Hang	-	no traced run hangs a disk under a running node
+voters	Promote	-	the traces have one plan, which swaps one voter for another
+voters	Remove	-	the traces have one plan, which swaps one voter for another
+voters	Reset	-	the trace spec maps no in-place restart
+voters	Restore	-	the traces are of raftshard groups, which start with every log made, never lose one and never get an old one back
+voters	Start	-	the traces are of raftshard groups, which start with every log made, never lose one and never get an old one back
+voters	Sync	between lines	the code writes no line when a round is durable, so the search takes it between lines
+voters	Wipe	-	the traces are of raftshard groups, which start with every log made, never lose one and never get an old one back

@@ -30,6 +30,8 @@
 #                                       plants of pslow, then the late repair, voter and lease plants; the other
 #                                       primary-change plants, or those of them named before "o" (rest1)
 #                                       or from it (rest2), as the gate's four jobs run them
+#   scripts/conform.sh actions          only checks, as lint does, that every action of each model's Next is one a trace line
+#                                       names or one scripts/conform-untaken.tsv says why none does
 # Each trace is one light TLC process with its own directory: one worker, HEAP (default 2g), TLC_SECONDS
 # (default 400). JOBS (default 1) of them run at once, and the lines print in order when all are done; with
 # FAIL_FAST=1, as the gate's sweep runs it, the first trace that fails and expected does not list prints its line and
@@ -55,6 +57,56 @@ cd "$(dirname "$0")/.."
 # Many of chunkstore's TestConform* tests are parallel: at go test's default of one per core, the run
 # peaks at 2.4 GB on the M4 Pro; at two it peaks at 0.6 GB and takes no longer.
 export GOFLAGS="${GOFLAGS:+$GOFLAGS }-parallel=2"
+
+# kinds prints the line kinds of model $1's traces, each before the action of the model's Next that takes it.
+kinds() {
+	case $1 in
+	epoch)
+		echo "fold Fold renew Renew adopt Adopt send Send order Order logged Deliver ownlogged OwnLogged committed Answer maydeliver Deliver unready MemberFail" \
+			"gone GoneRefuses pastrefused PastRefuses gonerecover GoneRefusesRecovery mayfail OwnFail ownfail OwnFail full FullRefuses" \
+			"fill Fill failfull FailFull fullread FullLate restart Restart format Format recovered Recover recoveredlate RecoverOver recoveredlate.none RecoverLate" \
+			"mayrecover Recover mayreplay RecoverReplay reported ReportRecovered ask AskNext restartask RestartAsk peer Peer activate Activate plan.mark MarkDisk" \
+			"plan.replace Replace plan.rotate Rotate plan.add Add plan.remove Remove plan.stay Stay plan.drop Drop plan.refill Refill" \
+			"plan.minlive SetMinLive plan.edit Edit lost LostPlanned committed.lost LoseAnswer reanswer Reanswer reanswer.lost LoseReanswer" \
+			"stale Stale trim Trim reanswered check staled check resends check rot RotBlock" \
+			"grant RoundTrip beat Beat sendhb SendHb recvhb RecvHb suspend Suspend wake Wake hide Wake pause Freeze thaw Thaw tick Tick held check"
+		;;
+	voters)
+		echo "elect Elect transfer Transfer addlearner AddLearner swap Swap leave Leave replicate Replicate commit Commit" \
+			"apply Apply removed Apply notice Notice delete Delete crash Crash restart Restart halt Halt die Die" \
+			"fortify Fortify lapse Lapse askleader AskLeader handofffails HandOffFails"
+		;;
+	# Its trace spec names the action of each step itself (took): Open is OpenFirst or OpenMore, Grows is that spec's own.
+	recall) grep -o "took' = \"[A-Z][A-Za-z]*" models/recall/trace_recall.tla | sed 's/.*"//' | grep -vx -e Open -e Grows | sort -u | sed 's/.*/& &/' ;;
+	esac
+}
+
+# actions fails unless each action of the Next of each model with a trace spec, as scripts/next-actions.py reads it, is one a
+# line kind names or has a row, with why, in scripts/conform-untaken.tsv, and each action either names is in Next.
+actions() {
+	local m next named x bad=0
+	for m in $(printf '%s\n' models/*/trace_*.tla | cut -d/ -f2 | sort -u); do
+		next=$(scripts/next-actions.py "$m" | sort -u)
+		named=$({
+			kinds "$m" | tr ' ' '\n' | grep '^[A-Z]' || true
+			awk -F'\t' -v m="$m" '$1 == m && NF == 4 && $4 != "" { print $2 }' scripts/conform-untaken.tsv
+		} | sort -u)
+		for x in $(comm -23 <(echo "$next") <(echo "$named")); do
+			echo "conform.sh: $m's Next takes $x, which no trace line names: give its line kind in kinds, or a row with why no trace takes it in scripts/conform-untaken.tsv" >&2
+			bad=1
+		done
+		for x in $(comm -13 <(echo "$next") <(echo "$named")); do
+			echo "conform.sh: $x is no action of $m's Next, but kinds or scripts/conform-untaken.tsv names it" >&2
+			bad=1
+		done
+	done
+	return $bad
+}
+
+if [ "${1:-}" = actions ]; then
+	actions
+	exit
+fi
 
 jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-$(sed -n 's/^version=//p' scripts/models.sh).jar
 [ -f "$jar" ] || scripts/models.sh fetch
@@ -203,9 +255,9 @@ cover() {
 	fi
 	{
 		[ "$m" = voters ] || sed -n '/^TPlan ==/,/^TWrites ==/p' "$dir/trace_data.tla" | sed -n '/^TWrites/d;s/^[^"]*"\([a-z]*\)".*/P \1/p'
-		steps "$dir/trace_data.tla" | sed -e 's/^[^"]*"\([a-z]*\)".*heard |-> FALSE.*/L \1.lost/;t' -e 's/^[^"]*"\([a-z]*\)".*/L \1/'
+		steps "$dir/trace_data.tla" | sed -e 's/^[^"]*"\([a-z]*\)".*heard |-> FALSE.*/L \1.lost/;t' -e 's/^[^"]*"\(recoveredlate\)".* v |-> 0,.*/L \1.none/;t' -e 's/^[^"]*"\([a-z]*\)".*/L \1/'
 		cat "$dir/out"
-	} | awk -v model="$m" '
+	} | awk -v kinds="$(kinds "$m")" '
 		function step() {
 			if (n > 0) {
 				k = kind[pln == "" ? n : pln]
@@ -216,18 +268,7 @@ cover() {
 			prev = cur; cur = ""; pln = ln; n++
 		}
 		BEGIN {
-			split("fold Fold renew Renew adopt Adopt send Send order Order logged Deliver ownlogged OwnLogged committed Answer maydeliver Deliver unready MemberFail " \
-				"gone GoneRefuses pastrefused PastRefuses gonerecover GoneRefusesRecovery mayfail OwnFail ownfail OwnFail full FullRefuses " \
-				"fill Fill failfull FailFull restart Restart format Format recovered Recover recoveredlate Recover mayrecover Recover mayreplay RecoverReplay " \
-				"reported ReportRecovered ask AskNext restartask RestartAsk peer Peer activate Activate plan.mark MarkDisk " \
-				"plan.replace Replace plan.rotate Rotate plan.add Add plan.remove Remove plan.stay Stay plan.drop Drop plan.refill Refill " \
-				"plan.minlive SetMinLive plan.edit Edit lost Lost committed.lost LoseAnswer reanswer Reanswer reanswer.lost LoseReanswer " \
-				"stale Stale trim Trim reanswered check staled check resends check rot RotBlock " \
-				"grant RoundTrip beat Beat sendhb SendHb recvhb RecvHb suspend Suspend wake Wake hide Wake pause Freeze thaw Thaw tick Tick held check", m)
-			if (model == "voters")
-				split("elect Elect transfer Transfer addlearner AddLearner swap Swap leave Leave replicate Replicate commit Commit " \
-					"apply Apply removed Apply notice Notice delete Delete crash Crash restart Restart halt Halt die Die " \
-					"fortify Fortify lapse Lapse askleader AskLeader handofffails HandOffFails", m)
+			split(kinds, m)
 			for (i = 1; i in m; i += 2) action[m[i]] = m[i + 1]
 		}
 		!on && $1 == "P" && NF == 2 { plan[++np] = $2; next }
@@ -244,64 +285,27 @@ cover() {
 	mv "$dir/cover.new" "$dir/cover"
 }
 
-# coverage prints, summed over the passing traces of the arguments, each action taken with its real steps, and the actions of Next no trace took.
+# coverage prints, summed over the passing traces of the arguments, each action taken with its real steps, and the actions of
+# each model's Next no trace took, but those scripts/conform-untaken.tsv gives another name.
 coverage() {
+	local f m c
+	for m in $(for f in "$@"; do model "$f"; done | sort -u); do
+		scripts/next-actions.py "$m" | sed "s/^/next $m /"
+		awk -F'\t' -v m="$m" '$1 == m && $3 != "-" { print "named", m, $2 }' scripts/conform-untaken.tsv
+	done >"$tmp/next"
 	for f in "$@"; do
 		c=$tmp/check/$(basename "$f" .trace)/cover
 		[ ! -f "$c" ] || sed "s/^/$(model "$f") /" "$c"
 	done | awk '
-		{ m[$1] = 1; $0 = substr($0, length($1) + 2) }
-		{ took[$1 " " $2] += $3; stutter[$1 " " $2] += $4; if ($3) traces[$1 " " $2]++; if ($3) done[$1] = 1 }
+		$1 == "next" { m[$2] = 1; next_[++n] = $2 " " $3; next }
+		$1 == "named" { done[$2 " " $3] = 1; next }
+		{ k = $1 " " $2 " " $3; took[k] += $4; stutter[k] += $5; if ($4) { traces[k]++; done[$1 " " $2] = 1 } }
 		END {
 			for (k in took) print "cover", k, took[k], "real,", stutter[k], "stutter,", traces[k] + 0, "traces"
-			if ("voters" in m) {
-				n = split("Replicate Fortify Commit Leave Apply Restart AskLeader AddLearner Swap Promote Remove Delete DeleteOnPlan Crash Reset Halt Die " \
-					"Notice Elect Transfer HandOffFails Lapse Wipe Start", a)
-				# Untaken, with why: Promote and Remove, as the traces have one plan, which swaps one voter for another; Reset, as the trace spec maps no in-place restart; DeleteOnPlan, enabled only with DeleteOnCommitted off; HandOffFails, which needs a
-				# halted leader stepping down in the term its hand-off failed in, as the halted-silent plant baseline does;
-				# Wipe and Start, as the traces are of raftshard groups, which never lose a log, and start with every log
-				# made; the ask is CtlAsk in meta, which no trace records.
-				never = ""
-				for (i = 1; i <= n; i++) if (!(a[i] in done)) never = never " " a[i]
-				print "voters never taken:" never
-			}
-			if ("recall" in m) {
-				n = split("Open Write Close CommitSend CommitLand CommitAnswer CommitRefused CommitLost Fsync SetTimes Grant Settle ReleaseStart PeerLock PeerUnlock ReleaseEnd " \
-					"Truncate Grows DrainAsk DrainTake DrainFlushed DrainAnswer Punch LeaseEnd Fence", a)
-				# Of the spec, no line is a read (ReadCached, AttrReply, ReadDirect, ReadUnderLock, ReadStale, MapRead,
-				# Map, Stat, AttrExpire) or a pause; the steps of the cache modes and the append key (Recalled to
-				# RaiseDone, AppendTake to AppendCommit, WriteStale) are not built, nor is an owner failover recorded.
-				# PeerUnlock: the code ends a release as kept once another process has the lock, before that one unlocks.
-				never = ""
-				for (i = 1; i <= n; i++) if (!(a[i] in done)) never = never " " a[i]
-				print "recall never taken:" never
-			}
-			if (!("epoch" in m)) exit
-			# Untaken, with why: Persist, compressed into Peer; CounterOut, which needs a chunk at 1,000,000 versions;
-			# MemberFail, taken only on a refusal by a store not serving, and Stale, which no traced run reaches;
-			# FullRefuses, as the traced full disk is the primary, whose own log fails its writes;
-			# AskNext, whose lines find the ask already made; GoneRefusesRecovery, whose refusals land after the
-			# interval ended; Refuse, which has no record; SetMinLive, Die, ApplyFence, Isolate, Split and GiveUp, which no
-			# traced run does; Fortify to StepDown, as MaxTerm is 0. The lease traces have one grantor and fault
-			# only the holder, whose clocks run exact, on pairs whose messages arrive as sent: OpenGrant and
-			# OpenLapse need Clocks off, which the epoch traces have but record no lease of; Ask, Grant and
-			# RecvGrant a stopped grantor or a slow pair; GrantRefused a grantor in its restart wait or a holder
-			# table older than the grantor table; EndWait, Restart and Reboot a restart; RateStep a rate step;
-			# NetFault a partition. Also unreached: a second grantor, a stop in place and a running holder whose
-			# lease ends before it renews. Known discrepancies: the code renews and the grantor heartbeats on
-			# CLOCK_BOOTTIME where the spec does on real time, so a slewed holder fails at its first renewal; the
-			# harness heartbeats every holder ever granted, as the spec does, where the code heartbeats only live
-			# grants (Grantor.Granting); a window bound pairs other grants than the first and newest of the spec;
-			# after a partition the code asks a heartbeat after its last lost ask where the spec asks at once.
-			never = ""
-			n = split("Fold Renew Adopt Peer Activate CounterOut AskNext RestartAsk ReportRecovered Persist Recover Send Order Refuse Deliver PastRefuses OwnLogged Answer " \
-				"Fortify BootUp MarkDisk Replace Rotate Add Remove Drop Stay Refill Lost GiveUp SetMinLive Split Edit Die ApplyFence Isolate MemberFail GoneRefuses GoneRefusesRecovery OwnFail " \
-				"Fill FailFull FullRefuses LoseAnswer Reanswer LoseReanswer Stale Trim OpenGrant OpenLapse Suspend Wake Freeze Thaw RateStep Restart Reboot Format NetFault Elect Transfer StepDown " \
-				"Ask Grant GrantRefused SendHb RecvGrant RecvHb RoundTrip Beat EndWait Tick", a)
-			for (i = 1; i <= n; i++) if (!(a[i] in done)) never = never " " a[i]
-			print "never taken:" never
+			for (i = 1; i <= n; i++) if (!(next_[i] in done)) { split(next_[i], a); never[a[1]] = never[a[1]] " " a[2] }
+			for (x in m) print x, "never taken:" never[x]
 		}
-	' | sort
+	' "$tmp/next" - | sort
 }
 
 # plain leaves trace $1's result line in its directory.
@@ -368,7 +372,7 @@ each() {
 	shift
 	[ $# -gt 0 ] || return 0
 	export -f steps data check cover plain planted
-	export -f model spec baseline excused
+	export -f model spec baseline excused kinds
 	export tmp jar end rplants
 	# In a process group of its own (set -m), which a FAIL_FAST failure ends.
 	set -m
