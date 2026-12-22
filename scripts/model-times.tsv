@@ -444,6 +444,7 @@ voters/ci-maint.cfg	162
 voters/ci-maint-live.cfg	72
 voters/ci-replace-crash-live.cfg	551
 voters/ci-replace-live.cfg	109
+voters/ci-replace-live-rounds.cfg	239
 voters/ci-replace-rounds.cfg	111
 voters/ci-replace-twice.cfg	285
 voters/ci-replace-twice-live.cfg	419
@@ -453,6 +454,7 @@ voters/ci-restart.cfg	524
 voters/ci-restored.cfg	462
 voters/ci-start-live-5.cfg	46
 voters/ci-start-live.cfg	1
+voters/ci-start-live-rounds.cfg	7
 voters/ci-swap.cfg	737
 voters/ci-two-plans-b-leads.cfg	146
 voters/ci-two-plans-live.cfg	30

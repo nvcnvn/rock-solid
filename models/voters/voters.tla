@@ -347,7 +347,9 @@ CaughtUp(i, r) == IsPrefix(SubSeq(log[i], 1, hbCommit[i]), log[r])
 
 NoMatch == [r \in Replicas |-> 0]
 
-Init ==
+\* The logs of L were lost before they acted, so each replica of L asks, as every replica of the code
+\* with no log does, whether or not it ever held one.
+StartLost(L) ==
     /\ term = [r \in Replicas |-> 0]
     /\ leader = [r \in Replicas |-> FALSE]
     /\ log = [r \in Replicas |-> <<>>]
@@ -371,9 +373,12 @@ Init ==
     /\ dead = {}
     /\ reported = {}
     /\ heard = [r \in Replicas |-> {}]
-    /\ lost = {}
+    /\ lost = L
     /\ nolog = IF MaxWipes = 0 THEN {} ELSE Replicas
     /\ ask = [r \in Replicas |-> Idle]
+
+Init == StartLost({})
+AllAskInit == StartLost(Replicas)
 
 \* Two states Spec reaches with no crash, every replica having applied the swap's joint
 \* configuration. In JointInit a voter the plan keeps leads term 1, having proposed the
@@ -518,17 +523,18 @@ LeaveState(ap) ==
 
 LeaveInit == LeaveState(3)
 \* The base voters run, Kept leading term 1, its empty entry committed and applied on each, and
-\* the replicas the plan adds hold no log yet.
-RunningInit ==
-    /\ term = [r \in Replicas |-> IF r \in BaseVoters THEN 1 ELSE 0]
+\* the replicas the plan adds hold no log yet, those of L asking: a base
+\* voter of L lost its log after that entry, which the leader counts it holding.
+RunningLost(L) ==
+    /\ term = [r \in Replicas |-> IF r \in BaseVoters \ L THEN 1 ELSE 0]
     /\ leader = [r \in Replicas |-> r = Kept]
-    /\ log = [r \in Replicas |-> IF r \in BaseVoters THEN <<Entry(1, NoConf)>> ELSE <<>>]
-    /\ commit = [r \in Replicas |-> IF r \in BaseVoters THEN 1 ELSE 0]
+    /\ log = [r \in Replicas |-> IF r \in BaseVoters \ L THEN <<Entry(1, NoConf)>> ELSE <<>>]
+    /\ commit = [r \in Replicas |-> IF r \in BaseVoters \ L THEN 1 ELSE 0]
     /\ applied = commit
     /\ match = [r \in Replicas |->
                   IF r = Kept THEN [k \in Replicas |-> IF k \in BaseVoters THEN 1 ELSE 0] ELSE NoMatch]
     /\ hbCommit = [r \in Replicas |-> 0]
-    /\ up = [r \in Replicas |-> r \in BaseVoters \ Stopped]
+    /\ up = [r \in Replicas |-> r \in BaseVoters \ (Stopped \cup L)]
     /\ gone = [r \in Replicas |-> FALSE]
     /\ crashes = 0
     /\ resets = 0
@@ -544,10 +550,14 @@ RunningInit ==
     /\ dead = {}
     /\ reported = {}
     /\ heard = [r \in Replicas |->
-                  IF r = Kept THEN BaseVoters \ {Kept} ELSE IF r \in BaseVoters THEN {Kept} ELSE {}]
-    /\ lost = {}
-    /\ nolog = Replicas \ BaseVoters
+                  IF r = Kept THEN BaseVoters \ {Kept} ELSE IF r \in BaseVoters \ L THEN {Kept} ELSE {}]
+    /\ lost = L
+    /\ nolog = (Replicas \ BaseVoters) \cup L
     /\ ask = [r \in Replicas |-> Idle]
+
+RunningInit == RunningLost({})
+\* RunningInit, the voters the plan drops and those it adds asking.
+ReplacedAskInit == RunningLost((BaseVoters \ Plan) \cup (Plan \ BaseVoters))
 
 \* LeaveUnappliedInit is LeaveInit with the voters other than the dropped one yet to apply the
 \* joint configuration they know committed, so none of the plan's voters has reported, whatever
@@ -1187,10 +1197,13 @@ FairCrash(r) == Leads(r) /\ Crash(r)
 FairWipe(r) == r \notin Plan /\ ~Leads(r) /\ BaseVoters \cap nolog = {} /\ Wipe(r)
 FairHalt(r) == Leads(r) /\ Halt(r)
 
+\* The replicas whose answers come in steps of their own: none with Ask = "once".
+Askers == IF Ask = "once" THEN {} ELSE Replicas
 FairNext ==
     \/ LiveSteps \/ LiveElect
     \/ \E r \in Replicas : LiveTransfer(r) \/ FairCrash(r) \/ FairHalt(r) \/ Die(r) \/ Hang(r) \/ FairWipe(r)
     \/ \E l, i \in Replicas : HandOffFails(l, i)
+    \/ \E r \in Askers, p \in Replicas : Answer(r, p)
 Fairness ==
     /\ WF_vars(LiveElect)
     /\ \A l \in Replicas : WF_vars(LiveTransfer(l))
@@ -1198,6 +1211,7 @@ Fairness ==
     /\ \A i \in Replicas : WF_vars(Commit(i)) /\ WF_vars(Leave(i)) /\ WF_vars(Fence(i))
     /\ \A r \in Replicas : WF_vars(Apply(r)) /\ WF_vars(Restart(r)) /\ WF_vars(Start(r)) /\ WF_vars(Sync(r))
     /\ \A r \in Replicas : WF_vars(\E l \in Replicas : AskLeader(r, l))
+    /\ \A r \in Askers : WF_vars(\E p \in Replicas \ dead : Answer(r, p))
     /\ \A i, p \in Replicas : WF_vars(AddLearner(i, p))
     /\ \A i \in Replicas : WF_vars((\E l, d \in Replicas : Swap(i, l, d)) \/ \E l \in Replicas : Promote(i, l))
     /\ \A i \in Replicas : WF_vars(\E x \in Replicas : Remove(i, x))
