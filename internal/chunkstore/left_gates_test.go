@@ -253,7 +253,7 @@ func TestALeftMemberDropsItsGatedWritesOnceTheirChunkIsResolved(t *testing.T) {
 	l := newLeftRun(t, 1, noPlant)
 	l.isolated[l.leaving] = true
 	l.tick(10_000_000)
-	if _, e := l.c.table.entry(pg0); namesDisk(e, l.leaving) {
+	if _, e := l.c.table.entry(pg0); e.Names(l.leaving) {
 		t.Fatalf("the table still names the left disk: %+v", e)
 	}
 	tbl := l.c.table
@@ -359,7 +359,7 @@ func TestALeftMembersDroppedWriteSegmentIsCleanedOnceItTakesWrites(t *testing.T)
 			t.Fatalf("write %d never answered", i)
 		}
 	}
-	if _, e := l.c.table.entry(pg0); !namesDisk(e, l.leaving) || st.replayPoint() < at {
+	if _, e := l.c.table.entry(pg0); !e.Names(l.leaving) || st.replayPoint() < at {
 		t.Fatalf("members %+v, replay point %d short of Z at LSN %d", e.Members, st.replayPoint(), at)
 	}
 }
