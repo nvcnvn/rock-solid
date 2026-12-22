@@ -15,8 +15,8 @@ const relogIOBit = 1 << 61
 // among the pending ops, the reads that fetch its record's header and its blocks, the slot it pins
 // while a slot write's header goes out, and once sent, its ticket. An lsn of 0 is none. bytes is
 // what relogs have made durable since the log opened. The store looks for the next only once
-// writtenBytes reaches next, a quarter window after it last looked or a relog failed, at once after one landed: the
-// look scans every op. unreadable is the LSN of the held record whose blocks or header last failed to
+// writtenBytes reaches next, a quarter window after it last looked or a relog failed, at once after one landed, or
+// once the cleaner, short of room, finds no victim: the look scans every op. unreadable is the LSN of the held record whose blocks or header last failed to
 // read or decode, and fails how many times in a row (relogFailed).
 type relog struct {
 	entry      disklog.Entry
@@ -51,14 +51,26 @@ func (s *Store) writtenBytes() uint64 {
 // before the new one would be read, so none is logged once the index holds a decision past the
 // item's interval, or while a persist is in flight: the new record must come before any decision
 // that settles it, and the hot lanes decisions share, which take items in submit order, keep that order.
-func (s *Store) relogHeld(ctx *core.Context) {
-	rl := &s.cl.relog
-	if rl.lsn != 0 || rl.reads > 0 || s.phase != serving || len(s.persists) > 0 || s.writtenBytes() < rl.next {
+//
+// With short set, the disk is short of room and the cleaner has no victim: the held floor may be what keeps
+// every dead block from it, and a full disk writes no more bytes to pace a look. The item then need lag only by
+// a segment and by the blocks held, so relogs write about as many blocks as the other writes at most, headers aside. One whose record
+// last failed to read keeps its own pace (relogFailed).
+func (s *Store) relogHeld(ctx *core.Context, short bool) {
+	rl, written := &s.cl.relog, s.writtenBytes()
+	due := written >= rl.next
+	if rl.lsn != 0 || rl.reads > 0 || s.phase != serving || len(s.persists) > 0 || !due && !short {
 		return
 	}
-	rl.next = s.writtenBytes() + s.cfg.Log.MaxReplayBytes/4
+	if due {
+		rl.next = written + s.cfg.Log.MaxReplayBytes/4
+	}
 	it, held := s.oldestHeld()
-	if it == nil || held >= s.cfg.Log.MaxReplayBytes || s.writtenBytes()-min(it.pos, s.writtenBytes()) < s.cfg.Log.MaxReplayBytes || !s.gates(&it.entry) {
+	lag := s.cfg.Log.MaxReplayBytes
+	if short && it != nil && it.lsn != rl.unreadable {
+		due, lag = true, min(lag, max(held, uint64(s.sb.SegmentBlocks)*core.BlockSize))
+	}
+	if !due || it == nil || held >= s.cfg.Log.MaxReplayBytes || written-min(it.pos, written) < lag || !s.gates(&it.entry) {
 		return
 	}
 	*rl = relog{entry: it.entry, lsn: it.lsn, next: rl.next, bytes: rl.bytes, unreadable: rl.unreadable, fails: rl.fails}

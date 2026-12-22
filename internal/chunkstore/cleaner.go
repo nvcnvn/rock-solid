@@ -230,7 +230,7 @@ func (s *Store) cleanWorkers() int {
 // lane opens a segment or a block dies. It reports whether the cleaner has a victim: whether a pass
 // is still running.
 func (s *Store) clean(ctx *core.Context) bool {
-	s.relogHeld(ctx)
+	s.relogHeld(ctx, false)
 	before := s.cl.stats.Passes
 	for s.cleanRound(ctx) {
 	}
@@ -253,6 +253,7 @@ func (s *Store) cleanRound(ctx *core.Context) bool {
 		}
 		if len(victims) == 0 {
 			s.rest()
+			s.relogHeld(ctx, true)
 			break
 		}
 		s.cl.tried, s.cl.victim, s.cl.victimAt = false, victims[0], ctx.Now
