@@ -282,6 +282,8 @@ type plants struct {
 	// decision marker map the versions replay held back that its decision dropped; lostReplayClears has a decision marker
 	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears); ignoreImageFlag has replay ignore image entries.
 	mapOnReplay, replayForgetsDrops, lostReplayClears, ignoreImageFlag bool
+	// aheadStaysListed leaves a chunk listed for a write replay dropped.
+	aheadStaysListed bool
 	// leftDropInMemory has DropLeft drop in memory alone, as Settle does (the epoch model's LeftDropInMemory).
 	leftDropInMemory bool
 	// replayCopyAsWrite replays a copy entry as a write of its blocks, mapping them whether or not a map still stores them at the source.
@@ -1481,7 +1483,7 @@ func (s *Store) persisted(ctx *core.Context, oi int32, err error, out *Output) {
 func (s *Store) clearListed(d disklog.Entry) {
 	for _, c := range s.ix.PGChunks(nil, d.Pool, d.Owner, uint32(d.Length)) {
 		if ch, _ := s.ix.Chunk(d.Pool, c.Chunk); ch.ListedIn != 0 && ch.ListedIn < d.Interval {
-			ch.Listed, ch.ListedIn = 0, 0
+			ch.Listed, ch.ListedIn, ch.Ahead = 0, 0, false
 			s.ix.putChunk(d.Pool, c.Chunk, ch)
 		}
 	}
@@ -1854,55 +1856,6 @@ func (s *Store) replay(ev *disklog.Event) error {
 		}
 	}
 	return nil
-}
-
-// settleHeld settles decision marker d's PG's held versions as Settle does, by the version its list or image entry names for the chunk, else by the newest held whole: those kept are mapped, the others dropped.
-func (s *Store) settleHeld(d *disklog.Entry) {
-	pgs := uint32(d.Length)
-	var pg []item
-	s.held = slices.DeleteFunc(s.held, func(it item) bool {
-		if it.entry.Pool != d.Pool || core.PGIndexOf(it.entry.Chunk.Hash(), pgs) != d.Owner {
-			return false
-		}
-		pg = append(pg, it)
-		return true
-	})
-	pg = s.unindexedBy(d, pg)
-	slices.SortStableFunc(pg, func(a, b item) int { return compareChunk(a.entry.Chunk, b.entry.Chunk) })
-	for len(pg) > 0 {
-		c := pg[0].entry.Chunk
-		n := 1 + slices.IndexFunc(pg[1:], func(it item) bool { return it.entry.Chunk != c })
-		if n == 0 {
-			n = len(pg)
-		}
-		run := pg[:n]
-		pg = pg[n:]
-		keep := uint64(0)
-		if ch, _ := s.ix.Chunk(d.Pool, c); ch.ListedIn == d.Interval {
-			keep = ch.Listed
-		} else if j := slices.IndexFunc(s.ix.imaged, func(cv ChunkVersion) bool { return cv.Chunk == c }); j >= 0 && !s.plant.ignoreImageFlag {
-			keep = s.ix.imaged[j].Version
-		} else {
-			keep = wholeHeld(run, s.plant.settleTorn)
-		}
-		top := keep
-		if !s.plant.settleByNumber {
-			top = 0
-			for _, it := range run {
-				if v := it.entry.Version; v <= keep && intervalOf(v) == intervalOf(keep) {
-					top = max(top, v)
-				}
-			}
-		}
-		for k := range run {
-			if v := run[k].entry.Version; v <= top && (!s.mapsNoTorn() || slices.ContainsFunc(run, func(it item) bool { return it.entry.Version == v && it.entry.Last })) || s.plant.replayForgetsDrops {
-				s.mapItem(&run[k])
-			} else {
-				s.dropSlot(&run[k])
-				s.ix.recoveryDropped(d.Pool, c, run[k].entry.Version)
-			}
-		}
-	}
 }
 
 // gateHeld hands the versions replay still holds to the store as gated writes and punches, durable at now and their clients gone, for the next decision to settle.
@@ -2482,7 +2435,7 @@ func (s *Store) replayIfLoaded(ctx *core.Context) {
 	if len(s.loading) > 0 || s.phase != recovering {
 		return
 	}
-	if err := s.ix.CheckChunks(); err != nil {
+	if err := s.ix.LoadedChunks(); err != nil {
 		s.recoveryFailed(ctx, err)
 		return
 	}
