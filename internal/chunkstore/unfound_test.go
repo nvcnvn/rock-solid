@@ -253,3 +253,29 @@ func TestAVersionInDoubtBesideALostMemberIsUnfoundUntilAGiveUp(t *testing.T) {
 		t.Fatalf("after the give-up Y reads as status %v, byte %#x", st, b[:min(1, len(b))])
 	}
 }
+
+// The rot run's checks excuse an unfound chunk kept for a lost member only while no reply disproves the version: disk 3,
+// up in the write's interval and holding only the version before it, proves no client heard OK for it, which leaves an
+// unfound chunk with no excuse (keepDoubted).
+func TestAVersionALeftDiskDisprovesIsNotKeptForALostMember(t *testing.T) {
+	x, y := uint64(2)<<32|17, uint64(2)<<32|18
+	c := chunkIn(pg0, 1, 1)
+	in2 := []Member{{Disk: 3}, {Disk: 1}, {Disk: 2}}
+	e := PGEntry{Interval: 3, Activated: 1, Members: in2[1:], Past: []PastInterval{{Interval: 2, MinLive: 1, Members: in2}}}
+	lost := peerReply{disk: 1, lost: true}
+	doubts := peerReply{disk: 2, chunks: []ChunkPeer{{Chunk: c, Whole: x, Logged: x, Doubt: y}}}
+	for name, tc := range map[string]struct {
+		replies []peerReply
+		want    bool
+	}{
+		"disk 3 not heard":        {[]peerReply{lost, doubts}, true},
+		"disk 3 without it":       {[]peerReply{lost, doubts, {disk: 3, chunks: []ChunkPeer{{Chunk: c, Whole: x, Logged: x}}}}, false},
+		"disk 3 empty":            {[]peerReply{lost, doubts, {disk: 3}}, false},
+		"disk 3 in doubt too":     {[]peerReply{lost, doubts, {disk: 3, chunks: []ChunkPeer{{Chunk: c, Whole: x, Logged: x, Doubt: y}}}}, true},
+		"no member answered lost": {[]peerReply{doubts}, false},
+	} {
+		if got := (peerView{e: e, replies: tc.replies}).forLost(c, y); got != tc.want {
+			t.Errorf("%s: kept for a lost member %v, want %v", name, got, tc.want)
+		}
+	}
+}
