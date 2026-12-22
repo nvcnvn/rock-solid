@@ -320,6 +320,9 @@ func zzPoolHistory(t *testing.T, seed uint64) *zzLoad {
 	}
 	cfg.CleanFree = pick(0, 0, 4)
 	poolBytes := pick(2<<20, 4<<20, 8<<20, 16<<20, 64<<20)
+	if min(cfg.Log.MaxRecordBytes, uint64(geo.SegmentBlocks)*core.BlockSize) > 256<<10 {
+		poolBytes = max(poolBytes, 6<<20) // the log's own round buffers take 2 MiB
+	}
 	recovery, cleaning := RecoveryReserve(cfg), CleaningReserve(cfg)
 	mk := func() *sim.Pool {
 		p := sim.NewPool(poolBytes+recovery+cleaning, 0)
@@ -393,6 +396,9 @@ func zzPoolHistory(t *testing.T, seed uint64) *zzLoad {
 		}
 		if l.answers() > 0 {
 			last = l.ctx.Now
+		}
+		if len(l.open) == 0 && len(l.queue) == 0 && l.ctx.Now-last > 120*second {
+			t.Fatalf("NOBUFFER: no write is open, no I/O out, and none gets a buffer: %s", l.state())
 		}
 		l.peakRes = max(l.peakRes, l.pool.Use().ReserveUsed)
 		if l.s.Err() != nil {
