@@ -282,3 +282,57 @@ func TestMaintenanceKeepsAFailedDisksCause(t *testing.T) {
 		t.Fatalf("disk 6, failed and then silent, is committed as %+v", d)
 	}
 }
+
+// A hold ends once its node is back, also at a leader that took over meanwhile, so the node's next
+// failure refills after refill_after.
+func TestHoldEndsWhenTheNodeIsBack(t *testing.T) {
+	for _, failover := range []bool{false, true} {
+		r, in := poolRun(t)
+		r.recoverAll(in)
+		r.run(chunkstore.NodeDownAfter+sec, 0)
+		r.settle(in)
+		if err := r.ctl.Hold(r.now, 0, 60*AgeStep, false); err != nil {
+			t.Fatal(err)
+		}
+		r.settle(in)
+		if failover {
+			r.failover()
+			r.hearAll(0)
+		}
+		r.run(chunkstore.RefillAfter+AgeStep, 0)
+		r.settle(in)
+		if members(r.ctl.Table(), 1) == 0 || !r.disk(1).Hold {
+			t.Fatalf("a held disk was refilled, or its hold ended while it was down: %+v", r.disk(1))
+		}
+		r.back(in)
+		if r.disk(1).Hold {
+			t.Fatalf("the node is back and its disk held: %+v", r.disk(1))
+		}
+		r.recoverAll(in)
+		r.run(chunkstore.NodeDownAfter+chunkstore.RefillAfter+2*sec, 0)
+		r.settle(in)
+		if n := members(r.ctl.Table(), 1); n != 0 {
+			t.Fatalf("%d PGs keep disk 1 refill_after past its next failure", n)
+		}
+	}
+}
+
+// A hold ends at any return: one taken on a disk down for a failed log, whose node never went silent,
+// ends once the disk is up again.
+func TestHoldEndsAfterAFailedLog(t *testing.T) {
+	r, in := poolRun(t)
+	r.recoverAll(in)
+	r.fail(1)
+	r.settle(in)
+	if err := r.ctl.Hold(r.now, 0, 60*AgeStep, false); err != nil {
+		t.Fatal(err)
+	}
+	r.settle(in)
+	if !r.disk(1).Hold {
+		t.Fatal("no hold taken")
+	}
+	r.secs(in, chunkstore.SlowDiskWindow+2*sec)
+	if d := r.disk(1); !d.Up || d.Hold {
+		t.Fatalf("the disk is back, committed as %+v", d)
+	}
+}
