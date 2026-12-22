@@ -690,7 +690,9 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		n.attr = o.attr
 		m.change(n)
-		if n.reported <= n.attr.Mtime {
+		if n.reported >= n.attr.Mtime {
+			n.reported++
+		} else {
 			n.reported = 0
 		}
 		if n.lastWrite <= o.wtime && n.written <= o.attr.Size {
