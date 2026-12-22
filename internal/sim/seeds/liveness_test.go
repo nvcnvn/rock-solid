@@ -38,6 +38,7 @@ var noCalls = map[string]string{
 	"TestRangeRemovalsMatchModel":                         "one tree fed operations",
 	"TestViewsCopyOnWrite":                                "one tree fed operations",
 	"TestCheckedTxnsDecodeToThemselves":                   "a decoder",
+	"TestADiskLostMidCopyLeavesNoChunkOfADeletedVolume":   "the mount's writes each awaited before the faults, and the run fails unless every PG recovers and the volume's record goes",
 	"TestAbsentFreezeE3":                                  "one index fed records",
 	"TestRangeRemovalsMatchPointRemovals":                 "one index fed records",
 }
