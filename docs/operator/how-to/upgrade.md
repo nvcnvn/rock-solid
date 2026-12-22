@@ -77,8 +77,7 @@ to stop, or a node that did not come back within `--wait` (30 minutes). Exit cod
 at a node, 3 paused, 4 refused before restarting anything.
 
 1. Fix what it names. If it stopped at a node that did not come back, that node is still in
-   maintenance, so status can't read HEALTHY: once the node is back, end the mark with
-   `rock-solid node maintenance <node> -end -ctl $CTL` (or wait for its deadline).
+   maintenance, so status can't read HEALTHY: the mark ends once the node is back.
 2. `rock-solid upgrade --resume` continues from that node. A plain run starts over and says what the
    earlier walk did.
 

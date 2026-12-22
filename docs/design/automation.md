@@ -52,7 +52,7 @@ What no script checks stays with the reviewer: whether the setting named has any
 | --- | --- | --- |
 | It would act against the operator's intent | The action's named override, audited | `cmd/rock-solid` `TestDryRunSendsThePreviewAlone`, `TestActionsNeedTheLeader` |
 | It cannot act (no disk to refill on, a hold, a mark) | `status` names what holds it instead of a past deadline | `internal/ops` `TestStatusRebuildWithNowhereToGo` |
-| A maintenance mark outlives the stop it was for | The mark ends at its deadline in a new interval | `models/epoch` `ci-maint-expiry.cfg`, `neg-expiry-keeps-interval`; `TestMaintenanceExpiryStartsInterval` |
+| A maintenance mark or a hold outlives the stop it was for | Each ends once the node is back, or at its deadline, the mark in a new interval | `models/epoch` `ci-maint-return*.cfg`, `ci-maint-expiry.cfg`, `neg-expiry-keeps-interval`; `TestMaintenanceEndsWhenTheNodeIsBack`, `TestMaintenanceExpiryStartsInterval`, `TestHoldEndsWhenTheNodeIsBack` |
 | A refill would drop a chunk's only holder | Placement refills only beside it | `models/epoch` `ci-refills*.cfg`, `neg-refill-sole-holder`; `TestPlantedPeeringBugsBreakTheOracle` |
 | An action would lose data | Not automatic: only an operator's command (`internal/meta/ctladmin.go`) reaches it | (no spec checks this yet) |
 
@@ -63,7 +63,7 @@ What no script checks stays with the reviewer: whether the setting named has any
 | Mark a silent or stalled disk down | The leader's [failure detector](failure-detection.md#failure-detection) | `node maintenance <node> --for` before a planned stop | `explain disk`: cause, flap damping |
 | Take a disk that keeps flickering out of use | The leader's [failure detector](failure-detection.md#failure-detection), at the pool's `flicker_limit` | `disk undrain` to take it back, the pool's `flicker_limit` (0 for never) and `flicker_window` | `status` from the third flicker, `explain disk`, an alert |
 | Refill a down disk's members after `refill_after` | Placement | `node hold --for` to wait longer, `node refill` to start now, the pool's `refill_after` | `status` "next", `explain disk` |
-| End a maintenance mark or a hold when the node is back (not built) | The leader, at the first good heartbeat after `node_down_after` of silence ([Writes and `min_live`](pools.md#pools-and-redundancy)) | `--end`, the deadline; a node that never goes silent keeps its mark | `explain node`, `explain disk` |
+| End a maintenance mark or a hold when the node is back | The leader: a mark at the first good heartbeat after `node_down_after` of silence ([Writes and `min_live`](pools.md#pools-and-redundancy)), a hold as soon as the disk is up again | `--end`, the deadline; a node that never goes silent keeps its mark | `explain node`, `explain disk` |
 | Retire a drive formatted again on the same device | The leader, at the first report of the device's new log: the old disk is gone and its members refill at once | None: the old drive's data is gone | `explain disk` on the old ID: retired, and which disk its drive reports as |
 | Format a drive whose superblocks read zeros, refuse any other | The storage node at start | Zero the drive, or leave it out of the node's devices | `disk failed`, `status` |
 | Place, replace and balance metadata voters and PG members | Placement | `pg pin`, `disk drain`, `disk undrain` | `explain pg`, `explain group` |
@@ -72,7 +72,7 @@ What no script checks stays with the reviewer: whether the setting named has any
 | Restart daemons whose spec or build changed, one at a time | `rock-solid upgrade`, starting only from Healthy and taking the next node once the last is back and `status` reads Healthy | `--pause`, `--resume`, `--skip`; taking each node only once `safe-to-stop` answers yes, and `--force` for one node, audited, are not built | `status`: each pod running an older spec, each daemon's build |
 | Learn every storage node's address (not built) | The cluster map, from each node's own report | A `-peers` entry, which wins over the map | `explain node`: the address each peer is dialed at |
 
-The rows not built are checklist items: [Maintenance ends when the node is back](../checklist/phase-6-operating.md#phase-6-operating-the-cluster), [Rolling upgrade](../checklist/phase-6-restarts.md#phase-6-restarts-kubernetes-and-smb) and [Daemons learn storage nodes' addresses from the cluster map](../checklist/phase-6-repair.md#phase-6-metadata-repair-automation-and-overrides). Until they are, the [install guide](../operator/how-to/install.md) says what an operator does by hand.
+The rows not built are checklist items: [Rolling upgrade](../checklist/phase-6-restarts.md#phase-6-restarts-kubernetes-and-smb) and [Daemons learn storage nodes' addresses from the cluster map](../checklist/phase-6-repair.md#phase-6-metadata-repair-automation-and-overrides). Until they are, the [install guide](../operator/how-to/install.md) says what an operator does by hand.
 
 ## Decisions
 
