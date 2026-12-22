@@ -145,10 +145,14 @@ func (n *node) stored(a *meta.Attr) {
 // it may hold. The mtime n held before does not tell, as a fetch for a getxattr or a commit shows the
 // kernel none; one that did not move hides a write only if a call set it back (meta.Attr.SetBacks), so
 // a chmod, chown, link, rename or setxattr, which moves the ctime alone, costs nothing.
-func (m *Machine) take(n *node, a *meta.Attr) {
+// The first a successor takes of a file with writes to show (adopt, transfer) moves its mtime at now
+// past the stored one: the kernel may hold that one, or any its predecessors showed past it.
+func (m *Machine) take(n *node, a *meta.Attr, now int64) {
 	old := n.attr
 	n.attr = *a
 	switch {
+	case old.Mtime == 0 && n.reported != 0:
+		n.reported = max(n.reported, now, a.Mtime+1+now%1e6)
 	case old.Mode&meta.ModeType != meta.ModeFile:
 	case a.Mtime == old.Mtime && (a.SetBacks == old.SetBacks || m.plant.setBackUnseen):
 	case max(n.top, n.reported) >= a.Mtime:
