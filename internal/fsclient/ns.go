@@ -376,6 +376,8 @@ func setTime(t uint64, ns uint32) int64 { return int64(t)*1e9 + int64(ns) }
 // purge is pending, even below the node's own writes, as it commits that size over the purge's
 // range, its Txn checking the entry absent, as the read of it may precede the attributes'. A CREATE with O_TRUNC of a file another node created first truncates it
 // here, as the kernel, which takes the file for created, sends no SETATTR, and then opens it.
+// A size is compared with the one its own fetch reads, never the one held, which another node's
+// close may have passed.
 func (m *Machine) setattr(o *op, out *Output) {
 	ino := o.req.NodeID
 	if o.trunc {
@@ -383,7 +385,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 	}
 	n := m.node(ino)
 	s := &o.req.Setattr
-	resize := s.Valid&fuseproto.AttrSize != 0 && (s.Size != shown(n).Size || n.refetch && !m.plant.truncHeldSize)
+	resize := s.Valid&fuseproto.AttrSize != 0 && (!m.plant.truncHeldSize || s.Size != shown(n).Size)
 	switch o.step {
 	case writePurge:
 		if !m.purged(o, n) {
@@ -423,6 +425,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if o.req.Opcode == fuseproto.OpFallocate {
 			s.Size = max(s.Size, shown(n).Size)
 		}
+		resize = resize && s.Size != shown(n).Size
 		if resize && s.Size > a.Size && !m.purged(o, n) {
 			m.unlock(o, out)
 			o.step = writePurge

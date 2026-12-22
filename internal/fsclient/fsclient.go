@@ -208,9 +208,8 @@ type plants struct {
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost,
 	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, settleLost, carriesOnce bool
 	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file,
-	// lockKeepsSize without dropping the daemon's own, so its READ and its SETATTR's resize both
-	// judge by the size held before the grant (the recall model's rules 2 and 3 at once),
-	// truncHeldSize judges only the resize so, sizeOwn commits the node's own end as the size, below
+	// lockKeepsSize without dropping the daemon's own, so its READ judges by the size held before
+	// the grant, truncHeldSize judges a SETATTR's resize by the size held, sizeOwn commits the node's own end as the size, below
 	// another node's committed end, and appendAtKernel writes an O_APPEND WRITE at the offset the
 	// kernel sent, and keyDropsAsked drops the kernel's attributes as a settle finds a key while
 	// an attribute request of the file is in hand.
