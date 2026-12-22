@@ -112,6 +112,7 @@ func driveRandomly(h *harness, r *core.Rand, items int) []disklog.Ticket {
 				continue
 			}
 			tickets = append(tickets, tk)
+			h.track(tk, it.Entry)
 			h.absorb()
 			continue
 		}
@@ -122,6 +123,9 @@ func driveRandomly(h *harness, r *core.Rand, items int) []disklog.Ticket {
 			}
 		}
 		h.step(ready[r.Below(uint64(len(ready)))])
+	}
+	if err := h.allAnswered(nil); err != nil {
+		h.t.Fatal(err)
 	}
 	return tickets
 }
@@ -429,6 +433,9 @@ func TestABitFlipInARecordFailsItsChecksum(t *testing.T) {
 				continue
 			}
 			h.put(disklog.Hot, h.chunkWrite(uint32(i), 0, uint16(r.Range(1, 3)), uint64(i+1)))
+		}
+		if err := h.allAnswered(nil); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
 		}
 		type placed struct {
 			ev          disklog.Event

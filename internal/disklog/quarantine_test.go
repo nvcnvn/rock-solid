@@ -98,6 +98,9 @@ func TestQuarantinedSegmentsAreNeverReused(t *testing.T) {
 				noSpace = noSpace || errors.Is(ev.Err, disklog.ErrNoSpace)
 			}
 		}
+		if err := h.allAnswered(n); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
 		for _, s := range damaged {
 			if !bytes.Equal(h.read(h.geo.LBA(s, 0), uint64(h.geo.SegmentBlocks)), saved[s]) {
 				t.Fatalf("seed %d: quarantined segment %d was written", seed, s)

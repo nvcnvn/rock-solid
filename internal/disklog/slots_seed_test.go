@@ -48,7 +48,9 @@ func TestSlotRoundsKeepTheTraceRules(t *testing.T) {
 				h.step(ready[r.Below(uint64(len(ready)))])
 			}
 		}
-		h.run()
+		if err := h.allAnswered(nil); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
 		for _, ev := range h.eventsOf(disklog.Durable) {
 			for _, e := range ev.Entries {
 				if e.Kind == disklog.EntrySlot {

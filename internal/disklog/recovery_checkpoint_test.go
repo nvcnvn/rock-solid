@@ -115,7 +115,7 @@ func (o *owners) checkpoint(indexes []disklog.CheckpointIndex, flushed ...uint32
 		if err != nil {
 			h.t.Fatal(err)
 		}
-		h.tickets.track(t, disklog.BlobEntry(disklog.BlobRun, owner, 8))
+		h.track(t, disklog.BlobEntry(disklog.BlobRun, owner, 8))
 		h.absorb()
 		tickets[owner] = t
 	}

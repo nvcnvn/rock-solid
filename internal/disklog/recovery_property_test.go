@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -32,13 +33,16 @@ const (
 	plantHole
 	// plantStaleRun makes a checkpoint's run leave out the record at its replay LSN (RocksDB #11148).
 	plantStaleRun
+	// plantDropAnswer loses the answer of an item submitted after the last recovery.
+	plantDropAnswer
 )
 
 // crashSeed runs four cycles of random items, merge pieces on 1 to 4 lanes, checkpoints and disk completions, each ended
 // by a crash that lands every unflushed block with probability 1/2, and checks every
 // recovery against the crash oracle. It runs on a node of the scheduler, whose trace it
 // returns with the harness, and returns the first recovery the oracle rejects. With a bug
-// planted it stops after the first cycle's recoveries, before any check but the oracle's.
+// planted in recovery it stops after the first cycle's recoveries, before any check but the oracle's.
+// It ends with items submitted after the last recovery, each of which must be answered.
 func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (*harness, error) {
 	r := core.NewRand(seed)
 	disk := [3]uint64{1024, 4096, 1 << 16}[r.Below(3)]
@@ -130,7 +134,7 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (*ha
 			if err != nil {
 				t.Fatalf("seed %d: merge piece: %v", seed, err)
 			}
-			h.tickets.track(tk, disklog.BlobEntry(disklog.BlobRun, indexOwner, uint64(size)))
+			h.track(tk, disklog.BlobEntry(disklog.BlobRun, indexOwner, uint64(size)))
 			h.absorb()
 			return
 		case k < 6:
@@ -164,7 +168,7 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (*ha
 		if err != nil {
 			t.Fatalf("seed %d: submit %+v: %v", seed, it.Entry, err)
 		}
-		h.tickets.track(tk, it.Entry)
+		h.track(tk, it.Entry)
 		h.absorb()
 	}
 
@@ -226,7 +230,7 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (*ha
 		if err := oracleCheck(res); err != nil {
 			return h, fmt.Errorf("seed %d cycle %d: open: %w", seed, cycle, err)
 		}
-		if plant != plantNone {
+		if plant != plantNone && plant != plantDropAnswer {
 			return h, nil
 		}
 		if h.disk.Unflushed() != 0 {
@@ -293,6 +297,15 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (*ha
 			}
 		}
 		n.live, n.running, n.failed = res.index, false, false
+	}
+	if plant == plantDropAnswer {
+		h.calls = sim.Calls{Drop: 3}
+	}
+	for range 20 {
+		submitOne()
+	}
+	if err := h.allAnswered(n); err != nil {
+		return h, fmt.Errorf("seed %d: %w", seed, err)
 	}
 	return h, nil
 }
@@ -361,6 +374,13 @@ func TestRandomCrashesKeepAcknowledgedRecords(t *testing.T) {
 		t.Fatalf("seeds missed a case: %+v", st)
 	}
 	t.Logf("%+v", st)
+}
+
+func TestADroppedAnswerFailsTheCrashRun(t *testing.T) {
+	t.Parallel()
+	if _, err := crashSeed(t, 1, &crashStats{}, plantDropAnswer); err == nil || !strings.Contains(err.Error(), "unanswered") {
+		t.Fatalf("a run with an answer dropped: %v", err)
+	}
 }
 
 // FuzzRecover damages bytes of a log written with checkpoints and checks that recovery

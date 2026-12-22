@@ -188,7 +188,7 @@ func (h *harness) copyTrial(counts []uint16, source core.LBA, segment, block uin
 		h.t.Fatal(err)
 	}
 	for i, tk := range tks {
-		h.tickets.track(tk, items[i].Entry)
+		h.track(tk, items[i].Entry)
 	}
 	h.absorb()
 	h.run()

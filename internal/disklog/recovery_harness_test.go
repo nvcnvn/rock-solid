@@ -284,7 +284,7 @@ func (n *node) step() bool {
 		h.pool.Free(buf)
 		h.t.Fatalf("checkpoint piece: %v", err)
 	}
-	h.tickets.track(t, disklog.BlobEntry(disklog.BlobRun, indexOwner, uint64(len(piece))))
+	h.track(t, disklog.BlobEntry(disklog.BlobRun, indexOwner, uint64(len(piece))))
 	n.ticket = t
 	n.off += len(chunk)
 	h.absorb()
@@ -308,7 +308,7 @@ func (n *node) mergeStep() {
 	if err != nil {
 		h.t.Fatalf("merge piece: %v", err)
 	}
-	h.tickets.track(t, disklog.BlobEntry(disklog.BlobRun, runOwner, size))
+	h.track(t, disklog.BlobEntry(disklog.BlobRun, runOwner, size))
 	n.mergeTicket = t
 	h.absorb()
 }
@@ -378,6 +378,7 @@ func (h *harness) resetIO() {
 		clear(h.tickets.unanswered)
 		h.tickets.log = nil
 	}
+	h.calls.ForgetAll()
 	h.pending = nil
 	h.trace = nil
 	h.events = nil
