@@ -2,12 +2,12 @@ package seeds
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
+	"go/types"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/tools/go/packages"
 )
 
 // noCalls are the seeded runs that send no call whose answer they wait for, or await each one in a
@@ -174,54 +174,67 @@ func keys(m map[string]string) map[string]bool {
 	return k
 }
 
-type pkgFuncs struct{ funcs map[string][]*ast.FuncDecl }
+// pkgFuncs is the functions and methods of a package and its tests, by full name.
+type pkgFuncs struct{ funcs map[string]pkgFunc }
+
+type pkgFunc struct {
+	decl *ast.FuncDecl
+	info *types.Info
+}
 
 func parsePkg(t *testing.T, dir string) *pkgFuncs {
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no Go files in %s: %v", dir, err)
+	pkgs, err := packages.Load(&packages.Config{Mode: packages.LoadSyntax, Tests: true}, dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	p := &pkgFuncs{funcs: map[string][]*ast.FuncDecl{}}
-	fs := token.NewFileSet()
-	for _, name := range files {
-		f, err := parser.ParseFile(fs, name, nil, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatal(err)
+	p := &pkgFuncs{funcs: map[string]pkgFunc{}}
+	for _, pkg := range pkgs {
+		for _, err := range pkg.Errors {
+			t.Fatalf("%s: %v", dir, err)
 		}
-		for _, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
-				p.funcs[fd.Name.Name] = append(p.funcs[fd.Name.Name], fd)
+		for _, f := range pkg.Syntax {
+			for _, d := range f.Decls {
+				if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
+					p.funcs[pkg.TypesInfo.Defs[fd.Name].(*types.Func).FullName()] = pkgFunc{fd, pkg.TypesInfo}
+				}
 			}
 		}
 	}
 	return p
 }
 
-// reaches reports whether from, through every function or method of the package it names (by name
-// alone, so a method reaches each of that name), calls a method target.
-func (p *pkgFuncs) reaches(from, target string) bool {
-	seen := map[string]bool{from: true}
-	queue := []string{from}
+// reaches reports whether test, through every function or method of the package it names, called or
+// passed on, calls a method target.
+func (p *pkgFuncs) reaches(test, target string) bool {
+	seen := map[string]bool{}
+	var queue []string
+	for name, f := range p.funcs {
+		if f.decl.Recv == nil && f.decl.Name.Name == test {
+			seen[name] = true
+			queue = append(queue, name)
+		}
+	}
 	for len(queue) > 0 {
-		name := queue[0]
+		f := p.funcs[queue[0]]
 		queue = queue[1:]
 		found := false
-		for _, fd := range p.funcs[name] {
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.CallExpr:
-					if s, ok := n.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == target {
-						found = true
-					}
-				case *ast.Ident:
-					if _, ok := p.funcs[n.Name]; ok && !seen[n.Name] {
-						seen[n.Name] = true
-						queue = append(queue, n.Name)
+		ast.Inspect(f.decl.Body, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				if s, ok := n.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == target {
+					found = true
+				}
+			case *ast.Ident:
+				if fn, ok := f.info.Uses[n].(*types.Func); ok {
+					name := fn.Origin().FullName()
+					if _, ok := p.funcs[name]; ok && !seen[name] {
+						seen[name] = true
+						queue = append(queue, name)
 					}
 				}
-				return !found
-			})
-		}
+			}
+			return !found
+		})
 		if found {
 			return true
 		}
