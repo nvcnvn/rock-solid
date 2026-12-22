@@ -232,6 +232,55 @@ func TestAMemberListedForAWriteItDroppedServesTheKeptVersion(t *testing.T) {
 	}
 }
 
+// As above, but disk 2 restarts between its answer to peering and the list the decision gives it, so it holds X and Y only
+// gated when it persists the list, and drops Y at once. The listing still says that the copy was only ahead, also once one
+// more interval lists disk 2 again, now holding exactly X: its next restart ends it. No recovery reaches disk 2.
+func TestAMemberListedForAGatedWriteServesTheKeptVersion(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
+		c.orderY(2)
+		x := c.top(1, c.ch)
+		c.restart(1)
+		c.loseTop(1, x)
+		c.s.Node(0).Disk(0).StickyBad(x.LBA, x.LBA, sim.DamageRead)
+		held, late := false, true
+		c.drop = func(n int, a *core.Action) bool {
+			if n != 0 || a.Kind != core.ActNetSend || a.Msg.Len < headSize {
+				return false
+			}
+			k := Kind(a.Msg.Body[1])
+			held = held || k == KindPersist
+			return k == KindPersist && late || k == KindRecover
+		}
+		c.publish(c.next(func(t *Table) { setInterval(t, pg0, 2) }), false)
+		for i := 0; !held; i++ {
+			if i > 1_000_000 || !c.step() {
+				t.Fatal("the primary sent disk 2 no list")
+			}
+		}
+		c.restart(2)
+		late = false
+		for i := 0; i < 1_000_000 && !c.active() && c.step(); i++ {
+		}
+		c.runFor(3 * RetryAfter)
+		if c.listed(1, c.ch).ListedIn != 2 {
+			t.Fatalf("disk 2 is not listed for X in interval 2, so the test shows nothing: %+v", c.listed(1, c.ch))
+		}
+		k := uint32(3)
+		if again {
+			c.interval(k, 0, Member{Disk: 1}, Member{Disk: 2})
+			k++
+		}
+		c.restart(2)
+		c.restart(1)
+		c.interval(k, 0, Member{Disk: 1}, Member{Disk: 2})
+		c.drop = nil
+		if !c.acknowledged() {
+			t.Errorf("with one more interval %v, the chunk stays unfound though disk 2 holds X whole", again)
+		}
+	}
+}
+
 // Y is acknowledged on both members. It rots on disk 2, which restarts holding it in doubt over X, and disk 1 restarts past the
 // lost record of another chunk logged before Y, so it claims no version of the chunk whole, though it holds Y. Peering keeps Y,
 // unfound, rather than roll it back to X, and an operator's give-up brings Y back from disk 1 (#312, seed 429657622246 of the

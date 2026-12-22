@@ -1190,13 +1190,15 @@ LeftPinned(d, p) ==
 \* above the kept version and listed them for no gap: what it lists them for is
 \* only the versions the decision drops, which its index maps and cannot take
 \* back. A replay drops them (rdrp), and then the copy is the kept version's.
+\* Gated ones the store drops at once, and the copy stays listed until a replay:
+\* a decision that lists it again before then, at the kept version, finds it so.
 \* A disk that answered lost cannot say that it had no gap.
 Ahead(d, p, e) ==
     {c \in ChunksOf(p) :
        /\ e[c] # NoMiss
        /\ miss[d][c] = NoMiss \/ c \in ahd[d]
        /\ p \notin lost[d]
-       /\ Newest(Held(d, c)) > e[c]}
+       /\ Newest(Held(d, c)) > e[c] \/ (c \in ahd[d] /\ Newest(Held(d, c)) = e[c])}
 
 \* The members in P persist, with interval k, their lists from ls and the
 \* versions se settles at, and their stores drop by se the versions of p they

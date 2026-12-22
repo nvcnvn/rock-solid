@@ -434,7 +434,7 @@ func foldDoubt(dst []ChunkPeer, from int, e *disklog.Entry, pool core.PoolID, pg
 }
 
 // Persist logs the missing list the peering of interval decided for PG pg of pool's pgs PGs,
-// each chunk's kept version, as an ahead entry where the disk lists nothing or was only ahead before and holds the chunk whole above it, then an image entry for each chunk of image, which settles the chunk at its version but lists nothing,
+// each chunk's kept version, as an ahead entry where the disk lists nothing and holds the chunk whole above it, gated or not, or was only ahead before and holds it whole at it or above, then an image entry for each chunk of image, which settles the chunk at its version but lists nothing,
 // and one at the newest whole version of each other chunk of the PG that DropLeft dropped versions of, and after it the PG's decision marker, and answers id once all are
 // durable, as the index takes them together: replay after a crash takes a list only with its
 // marker, so a disk persists a decision whole or not at all. A PG count that is not a power of two,
@@ -458,7 +458,7 @@ func (s *Store) Persist(ctx *core.Context, id uint64, pool core.PoolID, pg, pgs,
 		e := disklog.MissingEntry(pool, m.Chunk, m.Version, interval)
 		if ch, _ := s.ix.Chunk(pool, m.Chunk); i >= len(missing) {
 			e.Kind = disklog.EntryImage
-		} else if (ch.ListedIn == 0 || ch.Ahead) && ch.Whole > m.Version && !lost {
+		} else if whole := s.newestWhole(pool, m.Chunk); !lost && (ch.ListedIn == 0 && whole > m.Version || ch.Ahead && whole >= m.Version) {
 			e.Kind = disklog.EntryAhead
 		}
 		o.items = append(o.items, item{entry: e})
