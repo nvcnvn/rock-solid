@@ -110,9 +110,9 @@ Going back to a build from before 2026-12-18 on a node whose last restart listed
 let the newer build run there a minute first. That build checkpoints the disk as it opens; the older one,
 started before that checkpoint, can open the disk short of writes it acknowledged without saying so.
 
-Going back to a build from before 2026-12-20, once a file lock has changed hands after a fenced
-client or a restarted daemon: that build's export check reads the file's lock floor as `key … does
-not decode`, so its walk refuses (exit 4), its scheduled metadata exports are marked `.failed` and
+Going back to a build from before 2026-12-20, once a newer build has made any file, or a file lock has
+changed hands after a fenced client or a restarted daemon: that build's export check reads the file's
+birth time or lock floor as `key … does not decode`, so its walk refuses (exit 4), its scheduled metadata exports are marked `.failed` and
 its `meta restore` refuses them. The metadata is fine. Run the walk, and a restore, with the newer
 `rock-solid` binary, whose check skips keys of a kind it never writes.
 

@@ -306,7 +306,6 @@ rock-solid xfstests:generic/520 not run: require rock-solid:3 to be valid block 
 rock-solid xfstests:generic/525 not run: filesystem does not support huge file size
 rock-solid xfstests:generic/526 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/527 not run: require rock-solid:3 to be valid block disk
-rock-solid xfstests:generic/528 #212: statx reports no birth time (not run)
 rock-solid xfstests:generic/530 not run: fuse does not support shutdown
 rock-solid xfstests:generic/531 not run: O_TMPFILE is not supported
 rock-solid xfstests:generic/534 not run: require rock-solid:3 to be valid block disk
