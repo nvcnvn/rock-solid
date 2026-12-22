@@ -377,7 +377,8 @@ func setTime(t uint64, ns uint32) int64 { return int64(t)*1e9 + int64(ns) }
 // range, its Txn checking the entry absent, as the read of it may precede the attributes'. A CREATE with O_TRUNC of a file another node created first truncates it
 // here, as the kernel, which takes the file for created, sends no SETATTR, and then opens it.
 // A size is compared with the one its own fetch reads, never the one held, which another node's
-// close may have passed.
+// close may have passed. A file's mtime set by the caller commits the node's writes acknowledged
+// before it, their size included, so no later commit moves it back to their time.
 func (m *Machine) setattr(o *op, out *Output) {
 	ino := o.req.NodeID
 	if o.trunc {
@@ -399,12 +400,16 @@ func (m *Machine) setattr(o *op, out *Output) {
 			m.fail(o, EFBIG, out)
 			return
 		}
-		if resize && !m.fits(o, n, s.Size, nil, out) || !m.lock(o, n) || resize && !m.flush(o, n, out) {
+		if resize && !m.fits(o, n, s.Size, nil, out) || !m.lock(o, n) {
+			return
+		}
+		o.carry = n.wrote && o.req.Opcode == fuseproto.OpSetattr && s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0
+		if (resize || o.carry) && !m.flush(o, n, out) {
 			return
 		}
 		o.step = 1
 		m.fetch(o, ino, o.again || n.attr.Mode&meta.ModeType == meta.ModeDir, out)
-		if resize {
+		if resize || o.carry {
 			m.purge(o, ino, false, out)
 		}
 	case 1:
@@ -425,14 +430,19 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if o.req.Opcode == fuseproto.OpFallocate {
 			s.Size = max(s.Size, shown(n).Size)
 		}
-		resize = resize && s.Size != shown(n).Size
-		if resize && s.Size > a.Size && !m.purged(o, n) {
+		b, f := a, o.fields[:0]
+		switch resize = resize && s.Size != shown(n).Size; {
+		case resize:
+			b.Size = s.Size
+		case o.carry:
+			b.Size = shown(n).Size
+		}
+		if b.Size > a.Size && !m.purged(o, n) {
 			m.unlock(o, out)
 			o.step = writePurge
 			m.purge(o, ino, pending != nil, out)
 			return
 		}
-		b, f := a, o.fields[:0]
 		if s.Valid&fuseproto.AttrMode != 0 {
 			b.Mode = a.Mode&meta.ModeType | uint64(s.Mode)&^meta.ModeType
 		}
@@ -472,10 +482,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			b.Mtime = meta.Mtime(a.Mtime, o.now, n.reported)
 		}
 		b.Ctime = meta.Ctime(&a, o.now)
-		if resize {
-			b.Size = s.Size
-		}
-		o.attr = b
+		o.attr, o.writes = b, n.writes
 		o.step = 3
 		switch {
 		case a.Mode&meta.ModeType == meta.ModeDir:
@@ -486,6 +493,11 @@ func (m *Machine) setattr(o *op, out *Output) {
 			m.build(o, m.extend(o, ino, &a, &b), out)
 		}
 	case -1:
+		if o.carry && o.replayed && o.req.Unique&fuseproto.UniqueResend != 0 {
+			s.Valid &= fuseproto.AttrMtime | fuseproto.AttrMtimeNow
+			m.rerun(o, EIO, out)
+			return
+		}
 		cut := s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == s.Size && s.Size < shown(n).Size
 		n.stored(&o.attr)
 		m.change(n)
@@ -494,6 +506,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 		if cut {
 			n.written, n.lowered = min(n.written, n.attr.Size), m.seq
+		}
+		if o.carry {
+			m.committed(o, n)
 		}
 		switch {
 		case o.trunc:
