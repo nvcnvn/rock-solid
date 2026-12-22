@@ -90,11 +90,13 @@ type hole struct {
 	seg    uint32
 	lo, hi uint64
 	used   bool
-	// rot is the LSN of the header that failed here when its first sector rotted after it landed, else 0: as it reads,
-	// or, once fillHoles took the hole for it, the missing LSN it had.
-	rot uint64
-	// hdr is the header that failed here when it still names its place, nil otherwise.
-	hdr []byte
+	// rot is the LSN of the header that failed here when its first sector rotted after it landed, else 0: the one it
+	// had when proven, or once fillHoles took the hole for it, else as it reads.
+	rot    uint64
+	proven bool
+	// first, unless 0, is the first of the commit_depth LSNs that header may have had, when it reads one it cannot have
+	// had and no missing LSN took the hole yet.
+	first uint64
 	// ents is the entries of the record here whose header checked and a blob block failed, else nil.
 	ents []Entry
 }
@@ -124,40 +126,36 @@ func (r *Recovery) rotted(g uint64) bool {
 	return slices.ContainsFunc(r.holes, func(h hole) bool { return r.rottedAt(&h, g) })
 }
 
-// rottedAt reports that the header that failed at h rotted and was missing LSN g's: it reads g, or checks once its LSN
-// field is set to g, so that field alone rotted, which a torn header does not. One that rotted, reads an LSN it cannot
-// have had and checks with none it can, rotted in that field and another: it is taken for g's when it can have had g,
-// as a loss reported for a round that was in flight costs a refill, and a lost one unreported an acknowledged write. A
-// round goes out only once the one commit_depth before it is durable, so a header naming LSN d durable has one of the
-// commit_depth LSNs after d.
+// rottedAt reports that the header that failed at h rotted and was missing LSN g's, or may have been: one whose LSN no
+// checksum proves is taken for g's when it reads g, or an LSN it cannot have had and can have had g, as a loss reported
+// for a round that was in flight costs a refill, and a lost one unreported an acknowledged write. It cannot have had g
+// when it names an older LSN durable than a record before g does.
 func (r *Recovery) rottedAt(h *hole, g uint64) bool {
-	if h.rot == g || lsnChecks(h.hdr, g) {
-		return true
-	}
-	if h.hdr == nil || !sectorRotted(h.hdr) || slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.lsn == g }) {
-		return false
-	}
-	d := binary.LittleEndian.Uint64(h.hdr[recDurable:])
-	can := func(lsn uint64) bool { return lsn > d && lsn-d <= uint64(r.cfg.CommitDepth) }
-	if !can(g) || can(h.rot) {
-		return false
-	}
-	for lsn := d + 1; can(lsn); lsn++ {
-		if lsnChecks(h.hdr, lsn) {
-			return false
-		}
-	}
-	return true
+	return h.rot == g || h.first > r.keptDurable && h.first <= g && g-h.first < uint64(r.cfg.CommitDepth) &&
+		!slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.lsn == g })
 }
 
-// lsnChecks reports whether record header hdr checks against the checksum it holds once its LSN field is set to lsn.
-func lsnChecks(hdr []byte, lsn uint64) bool {
-	if hdr == nil {
-		return false
-	}
+// provenLSN is the LSN record header hdr, which failed to decode, had when it landed, 0 if that does not show: it checks
+// against the checksum it holds with that LSN, or with that LSN as it reads and another durable one, so that field
+// alone rotted, which a torn header does not. A round goes out only once the one depth before it is durable, so a header
+// naming LSN d durable has one of the depth LSNs after d.
+func provenLSN(hdr []byte, depth uint64) uint64 {
 	c := slices.Clone(hdr)
-	binary.LittleEndian.PutUint64(c[recLSN:], lsn)
-	return core.GetCRC32C(c[recCRC:]) == headerCRC(c, recCRC)
+	checks := func(lsn, durable uint64) bool {
+		binary.LittleEndian.PutUint64(c[recLSN:], lsn)
+		binary.LittleEndian.PutUint64(c[recDurable:], durable)
+		return core.GetCRC32C(c[recCRC:]) == headerCRC(c, recCRC)
+	}
+	lsn, durable := binary.LittleEndian.Uint64(hdr[recLSN:]), binary.LittleEndian.Uint64(hdr[recDurable:])
+	for n := uint64(1); n <= depth; n++ {
+		if checks(durable+n, durable) {
+			return durable + n
+		}
+		if n <= lsn && checks(lsn, lsn-n) {
+			return lsn
+		}
+	}
+	return 0
 }
 
 // decodeHeader is DecodeHeader where a header that fails its checksum is judged by its first
@@ -238,7 +236,13 @@ func sectorRotted(c []byte) bool {
 func (r *Recovery) badHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 	h := hole{lane: s, seg: seg, lo: r.lanes[s].lastLSN + 1, hi: openHole, rot: rot}
 	if len(img) > 0 && string(img[:len(recordMagic)]) == recordMagic && !r.cfg.Plants.HeaderRotUnseen {
-		h.hdr = slices.Clone(img[:min(len(img), int(binary.LittleEndian.Uint16(img[recHeaderBlocks:]))*core.BlockSize)])
+		hdr, depth := img[:min(len(img), int(binary.LittleEndian.Uint16(img[recHeaderBlocks:]))*core.BlockSize)], uint64(r.cfg.CommitDepth)
+		first := binary.LittleEndian.Uint64(img[recDurable:]) + 1
+		if lsn := provenLSN(hdr, depth); lsn != 0 {
+			h.rot, h.proven = lsn, true
+		} else if sectorRotted(hdr) && (rot < first || rot-first >= depth) {
+			h.first = first
+		}
 	}
 	r.holes = append(r.holes, h)
 	r.halves = append(r.halves, foundHeader{segment: seg, block: pos})
@@ -256,24 +260,34 @@ func (r *Recovery) placeHoles(s int, lsn uint64) {
 	}
 }
 
+// rank orders the holes that may hide missing LSN m: a header proven to have had it, one that rotted and may have, one
+// that names no LSN, one that names another.
+func (r *Recovery) rank(h *hole, m uint64) int {
+	switch rotted := r.rottedAt(h, m); {
+	case rotted && h.proven:
+		return 0
+	case rotted:
+		return 1
+	case h.rot == 0:
+		return 2
+	}
+	return 3
+}
+
 // fillHoles reports whether each missing LSN from g up to lsn has an unused hole placed to hide it,
-// and uses them, one whose header rotted and had that LSN first: a hole elsewhere in the log hides no record of
+// and uses them, those likeliest to have hidden it first (rank): a hole elsewhere in the log hides no record of
 // these LSNs.
 func (r *Recovery) fillHoles(g, lsn uint64) bool {
 	var pick []int
 	for m := g; m < lsn; m++ {
-		best := -1
+		best, rank := -1, 0
 		for i := range r.holes {
 			h := &r.holes[i]
 			if h.used || h.lo > m || m > h.hi || slices.Contains(pick, i) {
 				continue
 			}
-			if r.rottedAt(h, m) {
-				best = i
-				break
-			}
-			if best < 0 {
-				best = i
+			if n := r.rank(h, m); best < 0 || n < rank {
+				best, rank = i, n
 			}
 		}
 		if best < 0 {
@@ -286,7 +300,7 @@ func (r *Recovery) fillHoles(g, lsn uint64) bool {
 		if m := g + uint64(k); r.rottedAt(h, m) {
 			h.rot = m
 		}
-		h.used = true
+		h.used, h.first = true, 0
 	}
 	return true
 }

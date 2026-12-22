@@ -25,6 +25,7 @@ var noCalls = map[string]string{
 	"TestMetamorphic":                                     "one store fed operations",
 	"TestRandomCrashesOverChunkSlotsOpen":                 "one log fed disk completions, each recovery run to its end",
 	"TestDamagedSegmentHeadersNeverLoseARoundUnseen":      "one log fed disk completions, each recovery run to its end",
+	"TestRotAndPowerCutsAreToldApart":                     "one log fed disk completions, each recovery run to its end",
 	"TestSteppedResumedComesOncePerStop":                  "one loop fed timers and clock faults",
 	"TestSteppedLoopsReplayFromTheirSeed":                 "one-way messages, each counted received",
 	"TestSuiteOnTheSimulatedNetwork":                      "its Txn calls each awaited by Rig.Run, which fails the case without an answer",

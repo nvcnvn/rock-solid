@@ -61,6 +61,7 @@ internal/disklog	TestOracleCatchesReplayPastATornRound	470
 internal/disklog	TestQuarantinedSegmentsAreNeverReused	88
 internal/disklog	TestRandomCrashesKeepAcknowledgedRecords	673
 internal/disklog	TestRandomCrashesOverChunkSlotsOpen	100
+internal/disklog	TestRotAndPowerCutsAreToldApart	80
 internal/disklog	TestSlotRoundsKeepTheTraceRules	1081
 internal/disklog	TestStalledCheckpointBoundsReplay	12
 internal/disklog	TestTheFirstFlushFailedOnEverySeedKeepsTheFailureRule	16
