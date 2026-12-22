@@ -15,7 +15,7 @@
 \* write, key that the node's fence found the lock its own or free, and late that it sent a commit
 \* after the fence. buffered says that the write-back buffer holds writes, and syncs has each FLUSH
 \* and FSYNC in hand: due while a write acknowledged before it came may have no commit answered, and
-\* sent once a commit that carries them all was sent.
+\* sent once a commit that carries them all was sent, lost if the mount gave them up meanwhile.
 \*
 \* A line is dirty when the mount holds writes no commit carried: a mount that says it holds
 \* none while the spec's node does has lost their commit, whatever step lost it.
@@ -48,13 +48,14 @@ Wrote(l) == Write(l.n, l.v - 1) /\ AsStep
 \* since it was sent.
 SyncComes(l) ==
     LET n == l.n
-    IN  Ask(n, [ask[n] EXCEPT !.syncs = @ \cup {[id |-> l.id, due |-> mark[n],
+    IN  Ask(n, [ask[n] EXCEPT !.syncs = @ \cup {[id |-> l.id, due |-> mark[n], lost |-> FALSE,
                    sent |-> cm[n].on /\ cm[n].mt /\ \A r \in Regions : buf[n][r] \in {0, cm[n].sn[r]}]}])
 
-\* It is answered with no error: every write acknowledged before it came has a commit answered.
+\* It is answered with no error: every write acknowledged before it came has a commit answered, and
+\* none was given up.
 Synced(l) ==
     LET n == l.n
-    IN  /\ l.id = 0 \/ ~mark[n] \/ \E s \in ask[n].syncs : s.id = l.id /\ ~s.due
+    IN  /\ l.id = 0 \/ \E s \in ask[n].syncs : s.id = l.id /\ ~s.lost /\ (~s.due \/ ~mark[n])
         /\ Ask(n, [ask[n] EXCEPT !.syncs = {s \in @ : s.id # l.id}])
 
 \* Commit c's answer settles what the FLUSHes and FSYNCs it was sent for wait for.
@@ -131,7 +132,7 @@ Line(l) ==
            /\ dr[n].st = "no" /\ Same /\ Ask(n, [a EXCEPT !.dr = "no"]) /\ took' = "stutter"
         \/ /\ l.k = "lost"
            /\ IF mark[n] THEN CommitLost(n, TRUE, FALSE) /\ took' = "CommitLost" ELSE Same /\ took' = "stutter"
-           /\ Ask(n, [a EXCEPT !.buffered = FALSE])
+           /\ Ask(n, [a EXCEPT !.buffered = FALSE, !.syncs = {[s EXCEPT !.lost = @ \/ (mark[n] /\ s.due)] : s \in @}])
         \/ /\ l.k = "sync"
            /\ Same /\ SyncComes(l) /\ took' = "stutter"
         \/ /\ l.k = "synced"
