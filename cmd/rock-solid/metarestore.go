@@ -46,7 +46,7 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 	if restore.Above, err = groupsAbove(cfg); err != nil {
 		return err
 	}
-	end := time.Now().Add(cfg.Timeout)
+	end, waits := time.Now().Add(cfg.Timeout), -1
 	for {
 		an, err := sendAdmin(cfg.adminConfig, &restore, nil)
 		if err != nil {
@@ -55,8 +55,13 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 		if an.Refused == "" {
 			break
 		}
-		if !strings.Contains(an.Refused, meta.ErrNodesReport.Error()) || time.Now().After(end) {
+		why := slices.IndexFunc([]error{meta.ErrNewLeader, meta.ErrNodesReport}, func(e error) bool { return strings.Contains(an.Refused, e.Error()) })
+		if why < 0 || time.Now().After(end) {
 			return fmt.Errorf("the control plane refused the restore: %s", an.Refused)
+		}
+		if why != waits {
+			_, _ = fmt.Fprintf(stdout, "waiting for the control plane to take the restore, up to %v: %s\n", cfg.Timeout, an.Refused)
+			waits = why
 		}
 		time.Sleep(time.Second)
 	}

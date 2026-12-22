@@ -11,16 +11,22 @@ import (
 // drops runs on until its node stops, and its purger would free chunks the restored metadata names.
 var ErrNodesReport = errors.New("meta: nodes still report to the control plane; stop every storage node and client first")
 
+// ErrNewLeader refuses a restore while the leader is too new to have heard from every node that runs.
+var ErrNewLeader = errors.New("meta: this control-plane leader is new, and has yet to hear which storage nodes run; keep every storage node and client stopped")
+
 // RestoreGroups stages the shard map with each data group replaced by a new, empty one over the same
 // range, under an ID past every one a committed map held, with no voters, so placement boots it
 // as the first data group, and which serve nobody until loaded (Load); it returns the highest of
 // those IDs, or above when that is higher. It refuses with ErrNodesReport while a node was heard
 // within NodeDownAfter, as of the last begin, or a client session is not fenced, since a paused
 // client that came back under it would go on holding files and locks the restored group does not
-// know; and past MaxGeneration.
+// know; with ErrNewLeader while nodes may still talk to the leader before this one; and past MaxGeneration.
 func (c *Control) RestoreGroups(above uint64) (uint64, error) {
 	if len(c.nodes) > 0 {
 		return 0, fmt.Errorf("%w: %d heard within node_down_after", ErrNodesReport, len(c.nodes))
+	}
+	if left := max(c.grace.Boot-min(c.grace.Boot, c.now), c.grace.Raw-min(c.grace.Raw, c.seen.Raw)); left > 0 {
+		return 0, fmt.Errorf("%w: ask again in %d s", ErrNewLeader, (left+999_999)/1_000_000)
 	}
 	live := 0
 	for _, e := range c.sess.Sessions {

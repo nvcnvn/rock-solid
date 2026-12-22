@@ -68,7 +68,7 @@ can be restored 63 times; the command refuses the 64th before it changes anythin
     ```
 
     It says what the restore loses, from the time the export was written, and asks you to confirm (`-yes`
-    skips it). It waits up to 20 seconds for the last clients to be counted as gone, then replaces every
+    skips it). It waits up to 30 seconds for the last clients to be counted as gone, then replaces every
     metadata group with an empty one, waits (up to `-timeout`, 10 minutes) for you to start the storage
     nodes again, and loads the groups from the export (up to `-timeout` again). Until it prints
     `the restore is done`, the metadata answers no client: mounts and volume creates wait.
