@@ -39,7 +39,7 @@ func linearizable(ops []scripted) bool {
 		pops = append(pops, porcupine.Operation{Input: in, Call: o.call, Output: lincheck.Result{Done: o.ret != 0, Output: o.out}, Return: ret, Metadata: i})
 	}
 	x.prepare(recorded)
-	return porcupine.CheckOperations(x.model(), pops)
+	return porcupine.CheckOperationsTimeout(x.model(), pops, checkTimeout) == porcupine.Ok
 }
 
 // write is a write of data at off called at call and answered OK as ver at ret, or, with ret 0,
@@ -81,6 +81,12 @@ func readAt(s scripted, ver uint64) scripted {
 // the operation that follows it.
 func TestTheChunkModel(t *testing.T) {
 	v1, v2, v3 := MakeVersion(1, 1), MakeVersion(1, 2), MakeVersion(1, 3)
+	// Tried in the order of their calls, the write goes before the read of v1, and the check then takes back each set of
+	// the 40 reads before it takes back the write.
+	overlapped := []scripted{write(0, "a", 1, 2, v1), write(0, "b", 3, 100, v2), read(0, "a", 4, 50, v1)}
+	for i := range int64(40) {
+		overlapped = append(overlapped, read(0, "b", 5+i, 60+i, v2))
+	}
 	for _, c := range []struct {
 		name    string
 		legal   []scripted
@@ -105,6 +111,8 @@ func TestTheChunkModel(t *testing.T) {
 			read(0, "b", 9, 10, v2), "a read of the lost write"},
 		{"versions without a gap", []scripted{write(0, "a", 1, 2, v1), write(0, "b", 3, 4, v2), write(0, "c", 5, 6, MakeVersion(2, 1))},
 			write(0, "d", 7, 8, MakeVersion(2, 3)), "a version skipping 2.2"},
+		{"many reads beside a write called before a read of the version it replaces", overlapped,
+			read(0, "a", 61, 101, v1), "a read of the replaced version after a read of the new one"},
 	} {
 		if !linearizable(c.legal) {
 			t.Errorf("%s: rejected", c.name)
@@ -140,7 +148,7 @@ func TestPlantedBugsBreakChunkHistories(t *testing.T) {
 		{"M2", 0, seeds.For(99, 99), func(seed uint64) error {
 			return replicatedSubBlocks{clients: 1, pipeline: 4, writes: 8, maxLen: 300, span: core.BlockSize, mergeCommitted: true}.run(t, seed)
 		}},
-		{"M7", 35, seeds.For(10, 99), func(seed uint64) error {
+		{"M7", 41, seeds.For(10, 99), func(seed uint64) error {
 			return runPrimaries(t, seed, &peerPlant{invLinearizable, func(r *primaryRun) { r.c.storePlants.settleSubset = true }})
 		}},
 	} {

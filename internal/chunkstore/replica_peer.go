@@ -47,19 +47,20 @@ type persistReq struct {
 	relisted []ChunkVersion
 }
 
-// seenEpoch is the newest table epoch a holder reported in its lease requests.
+// seenEpoch is the newest table epoch a holder reported in its lease requests and heartbeats.
 type seenEpoch struct {
 	peer  core.NodeID
 	epoch uint64
 }
 
-// see records the table epoch holder peer reported.
-func (r *Replica) see(peer core.NodeID, epoch uint64) {
+// see records the table epoch holder peer reported, and returns the record.
+func (r *Replica) see(peer core.NodeID, epoch uint64) *seenEpoch {
 	i, ok := slices.BinarySearchFunc(r.seen, peer, func(s seenEpoch, p core.NodeID) int { return compareNode(s.peer, p) })
 	if !ok {
 		r.seen = slices.Insert(r.seen, i, seenEpoch{peer: peer})
 	}
 	r.seen[i].epoch = max(r.seen[i].epoch, epoch)
+	return &r.seen[i]
 }
 
 func (r *Replica) seenEpoch(peer core.NodeID) uint64 {

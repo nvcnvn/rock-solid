@@ -1,8 +1,10 @@
 package chunkstore
 
 import (
+	"cmp"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"slices"
 	"time"
 
@@ -366,6 +368,7 @@ func (x *chunkHist) model() porcupine.Model {
 						}
 					}
 				}
+				x.inVersionOrder(part)
 			}
 			return slices.DeleteFunc(parts, func(p []porcupine.Operation) bool { return len(p) == 0 })
 		},
@@ -401,6 +404,42 @@ func (x *chunkHist) model() porcupine.Model {
 		},
 		Equal: func(a, b any) bool { return sameState(a.(*modelState), b.(*modelState)) },
 		Hash:  func(s any) uint64 { return s.(*modelState).ver },
+	}
+}
+
+// inVersionOrder moves the call of each operation of a chunk that showed a version to the latest call of those that showed a
+// lower one, as it takes effect after them, and calls those of one instant in the order of their versions. Both admit the same
+// orders; without them a write tried before a read of the version it replaces has the check take back each set of the reads
+// after it first, 2 to the power of their number.
+func (x *chunkHist) inVersionOrder(part []porcupine.Operation) {
+	shown := func(o *porcupine.Operation) uint64 {
+		if r := o.Output.(lincheck.Result); r.Done && !x.ops[o.Input.([sim.OpWords]uint64)[3]].hasAt {
+			return r.Output[0]
+		}
+		return math.MaxUint64
+	}
+	isRead := func(o *porcupine.Operation) int {
+		return b2i(x.ops[o.Input.([sim.OpWords]uint64)[3]].kind == histRead)
+	}
+	slices.SortStableFunc(part, func(a, b porcupine.Operation) int {
+		return cmp.Or(cmp.Compare(shown(&a), shown(&b)), isRead(&a)-isRead(&b))
+	})
+	n := int64(len(part)) + 1
+	var version uint64
+	var lower, latest int64
+	for i := range part {
+		o := &part[i]
+		if v := shown(o); v != math.MaxUint64 {
+			if v != version {
+				version, lower = v, latest
+			}
+			o.Call = min(max(o.Call, lower), o.Return)
+			latest = max(latest, o.Call)
+		}
+		o.Call = o.Call*n + int64(i)
+		if o.Return != math.MaxInt64 {
+			o.Return = o.Return*n + n - 1
+		}
 	}
 }
 

@@ -345,6 +345,40 @@ func TestAFullSourceFormattedAgainBehindACutLeavesItsChunksUnfoundOnceHealed(t *
 	}
 }
 
+// Peering decides without a down member, so the full disk's answer may come after the decision, which then calls the
+// chunk whose one clean copy it holds unfound. The primary's next retry reads it there: the chunk is found again within a
+// second, with nothing asked of an operator, and reads the newest acknowledged write.
+func TestAFullSourceHeardAfterTheDecisionIsFoundAtTheNextRetry(t *testing.T) {
+	t.Parallel()
+	d, i := fullMember(t, 1, nil)
+	_, e := d.table.entry(pg0)
+	next, ch := d.node(e.Members[1].Disk), fullChunk(i-1)
+	d.s.Queue(uint32(d.node(fullDisk)), uint32(next), 200_000)
+	unfound := func() bool {
+		j := d.reps[next].lead(pg0)
+		return j >= 0 && d.reps[next].leads[j].active && d.reps[next].leads[j].isUnfound(ch)
+	}
+	for end := d.s.Time() + 6*sec; !unfound(); d.run(1_000) {
+		if d.s.Time() > end {
+			t.Fatal("the decision never called the full disk's chunk unfound")
+		}
+	}
+	d.s.Queue(uint32(d.node(fullDisk)), uint32(next), 0)
+	from := d.s.Time()
+	for unfound() && d.s.Time() < from+6*sec {
+		d.run(1_000)
+	}
+	took := d.s.Time() - from
+	t.Logf("unfound for %d µs", took)
+	if took > RetryAfter+100_000 {
+		t.Errorf("the chunk stayed unfound for %d µs", took)
+	}
+	r, want := readFullChunk(t, d, i, nil)
+	if !d.answered(r, 2*sec) || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
+		t.Fatalf("a read of the chunk found again: %+v, want bytes %d", d.cl.replies[r], want)
+	}
+}
+
 // decidedWithFullSource runs fullMember until PG 0 activated without fullDisk, recovery off, its decision counting
 // fullDisk the source of some chunk, and the source check on.
 func decidedWithFullSource(t *testing.T) *dcluster {
@@ -356,12 +390,17 @@ func decidedWithFullSource(t *testing.T) *dcluster {
 	for _, r := range d.reps {
 		r.plant.noRecovery = true
 	}
+	// Peering waits for no answer of a down member, so the other member's comes late enough to let the full disk's in.
+	_, e := d.table.entry(pg0)
+	last, next := uint32(d.node(e.Members[2].Disk)), uint32(d.node(e.Members[1].Disk))
+	d.s.Queue(last, next, 200_000)
 	for end := d.s.Time() + RetryAfter + 6*sec; d.activatedWithout() != nil; d.run(100_000) {
 		if d.s.Time() > end {
 			t.Fatalf("PG 0 never activated without disk %d", fullDisk)
 		}
 	}
-	_, e := d.table.entry(pg0)
+	d.s.Queue(last, next, 0)
+	_, e = d.table.entry(pg0)
 	l := d.reps[d.primary(pg0)].leadIn(pg0, e.Interval)
 	s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == fullDisk })
 	if !slices.ContainsFunc(l.todo, func(c recoverChunk) bool { return c.full&(1<<s) != 0 }) {
