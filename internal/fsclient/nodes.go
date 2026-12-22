@@ -27,10 +27,13 @@ type node struct {
 	// opened is the attributes its last open saw, which say whether the kernel's pages are current.
 	opened meta.Attr
 	// written is the end of the writes acknowledged since the size was last committed; wrote and
-	// lastWrite say whether there were any and the wall-clock time of the last.
+	// lastWrite say whether there were any and the wall-clock time the last was sent. writes counts
+	// every write acknowledged, which a commit compares: one sent before the last can be
+	// acknowledged after it.
 	written   uint64
 	wrote     bool
 	lastWrite int64
+	writes    uint64
 	step      uint64
 	// dropped is set once a reply may have dropped the kernel's pages of it (dropping); reads then
 	// holds the bytes the READs received since the last write-through WRITE asked for. size and
