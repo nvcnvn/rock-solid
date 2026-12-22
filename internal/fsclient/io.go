@@ -690,9 +690,15 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		n.stored(&o.attr)
 		m.change(n)
-		if n.writes == o.writes && n.written <= o.attr.Size {
-			n.wrote, n.written, m.changed = false, 0, true
-		}
+		m.committed(o, n)
 		m.empty(o, out)
+	}
+}
+
+// committed ends n's claim on its writes once o's Txn, which counted o.writes of them, committed them
+// all.
+func (m *Machine) committed(o *op, n *node) {
+	if n.writes == o.writes && n.written <= n.attr.Size {
+		n.wrote, n.written, m.changed = false, 0, true
 	}
 }

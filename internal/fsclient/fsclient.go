@@ -380,7 +380,9 @@ type op struct {
 	// asked is a CREATE that asked for its opener's credentials, known that it has them in creds;
 	// trunc one with O_TRUNC that truncates the file it opens as a SETATTR of size 0 would.
 	asked, known, trunc bool
-	creds               Creds
+	// carry is a SETATTR of times that commits the node's writes acknowledged before it.
+	carry bool
+	creds Creds
 	// xval is a SETXATTR's value.
 	xval []byte
 	// anc is a rename's ancestors of its new parent, climb the next to read, and waitP whether
