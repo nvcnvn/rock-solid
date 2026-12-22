@@ -72,7 +72,8 @@ const (
 // terms it saw, the punches in flight to it failed. One file in purgeKeepOdds outlives the late
 // punches sent while it was written. Before an unlink, and at the end after purgeQuiet for the
 // purges to settle, the invariant: each file reads back every byte written to it that no truncate
-// cut; at the end also the purge list is empty and no chunk of an unlinked file has a live block.
+// cut; at the end also the purge list is empty, no chunk of an unlinked file has a live block, and
+// an operation started once the faults stopped was answered.
 type purgeRun struct {
 	t     testing.TB
 	s     *sim.Scheduler
@@ -102,6 +103,8 @@ type purgeRun struct {
 	punched int
 	// unlinks is the inode each unlink proposed unlinks, by its Txn's token.
 	unlinks map[uint64]uint64
+	// calls are the run's operations, each forgotten once it stops waiting for the answer.
+	calls sim.Calls
 }
 
 // flightPunch is a punch in the network: the replica and boot it came from, and when it lands.
@@ -163,20 +166,22 @@ func newPurgeRun(t testing.TB, seed uint64, p purgePlants, over bool, clocks run
 }
 
 func (r *purgeRun) run() error {
-	settled := false
+	settled, asked := false, false
 	for r.s.Time() < purgeFor+purgeQuiet {
 		if r.s.Time() < purgeFor {
 			r.faults()
 		} else {
 			r.heal()
 			if l := r.leader(); !settled && l >= 0 && (r.op == nil || r.s.Time()-r.op.at >= purgeWait) {
-				if r.op != nil {
-					r.op.f.pend, r.op = r.op, nil
-				}
+				r.abandon()
 				for _, f := range r.files {
 					r.attr(l, f)
 				}
 				settled = true
+			}
+			if settled && !asked {
+				r.act()
+				asked = r.op != nil
 			}
 		}
 		r.land()
@@ -186,6 +191,12 @@ func (r *purgeRun) run() error {
 	}
 	if err := cmp.Or(r.lost, r.check()); err != nil {
 		return &sim.Violation{Name: invPurged, Err: err}
+	}
+	if !asked {
+		return errors.New("no operation started once the faults stopped")
+	}
+	if err := r.calls.Unanswered(purgeFor + purgeQuiet/2); err != nil {
+		return err
 	}
 	if err := r.checks.watch(r.reps[0].s, r.reps[1].s, r.reps[2].s); err != nil {
 		return &sim.Violation{Name: invCompareAgrees, Err: err}
@@ -206,11 +217,19 @@ func (r *purgeRun) faults() {
 		r.move()
 	}
 	if r.op != nil && now-r.op.at >= purgeWait {
-		r.op.f.pend, r.op = r.op, nil
+		r.abandon()
 	}
 	if r.op == nil && now >= r.opAt {
 		r.opAt = now + core.Tick(r.rng.Below(uint64(purgeGap)))
 		r.act()
+	}
+}
+
+// abandon leaves the operation in flight, if any, to what a later read of its file shows.
+func (r *purgeRun) abandon() {
+	if r.op != nil {
+		r.calls.Forget(r.op.token)
+		r.op.f.pend, r.op = r.op, nil
 	}
 }
 
@@ -469,6 +488,7 @@ func (r *purgeRun) act() {
 		m.out.Reset()
 		if err := m.s.Txn(ctx, &r.fs.Txn, o.token, &m.out); err == nil {
 			r.op = o
+			r.calls.Open(o.token, "operation", o.at)
 			if o.kind == opUnlink {
 				r.unlinks[o.token] = o.f.ino
 			}
@@ -524,6 +544,7 @@ func (r *purgeRun) answered(m *purgeRep, a *Answer) {
 	if o == nil || a.Token != o.token {
 		return
 	}
+	r.calls.Answer(o.token)
 	r.op = nil
 	switch {
 	case a.Err != nil:
@@ -877,5 +898,13 @@ func TestAPurgersStateCountsPendingEntriesAndTheTimeSinceItMoved(t *testing.T) {
 	o.step(func(ctx *core.Context, out *Output) { o.sv.Purge(ctx, o.c.n[o.l].s, out, nil, nil) })
 	if running, pending, stalled := state(); !running || pending != 0 || stalled != 0 {
 		t.Fatalf("after its entry was removed, the purger is running %v with %d pending, stalled %d", running, pending, stalled)
+	}
+}
+
+func TestADroppedAnswerFailsThePurgeRun(t *testing.T) {
+	r := newPurgeRun(t, 1, purgePlants{}, false, slewedClocks)
+	r.calls.Drop = 5
+	if err := r.run(); err == nil || !strings.Contains(err.Error(), "unanswered") {
+		t.Fatalf("a run with an answer dropped: %v", err)
 	}
 }
