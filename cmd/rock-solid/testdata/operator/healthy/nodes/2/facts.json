@@ -20,7 +20,7 @@
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "2733720587530486956",
+    "log": "189699738095067",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 4,
@@ -35,7 +35,7 @@
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "11697860625778796333",
+    "log": "239891228279511",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -50,7 +50,7 @@
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "4312775216440299822",
+    "log": "109284335410594",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -65,7 +65,7 @@
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "3050500353977767079",
+    "log": "35256572386452",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 6,
@@ -192,7 +192,7 @@
          "mark": "up"
         },
         {
-         "disk": 2,
+         "disk": 1,
          "leaving": false,
          "mark": "up"
         }
@@ -236,7 +236,7 @@
          "mark": "up"
         },
         {
-         "disk": 1,
+         "disk": 2,
          "leaving": false,
          "mark": "up"
         }
@@ -280,7 +280,7 @@
          "mark": "up"
         },
         {
-         "disk": 2,
+         "disk": 1,
          "leaving": false,
          "mark": "up"
         }
@@ -324,7 +324,7 @@
          "mark": "up"
         },
         {
-         "disk": 1,
+         "disk": 2,
          "leaving": false,
          "mark": "up"
         }
@@ -355,7 +355,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 809241,
+    "heard_age_us": 855252,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -370,7 +370,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 400816,
+    "heard_age_us": 396921,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -385,7 +385,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 400816,
+    "heard_age_us": 396921,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -400,7 +400,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 105495,
+    "heard_age_us": 255984,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -409,17 +409,17 @@
   "evictions": null,
   "nodes": [
    {
-    "heard_age_us": 809349,
+    "heard_age_us": 855359,
     "node": 4,
     "release": 1
    },
    {
-    "heard_age_us": 400925,
+    "heard_age_us": 397030,
     "node": 5,
     "release": 1
    },
    {
-    "heard_age_us": 105627,
+    "heard_age_us": 256092,
     "node": 6,
     "release": 1
    }
@@ -578,29 +578,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3155315,
+   "given_left_us": 3129309,
    "given_support": 1,
-   "held_left_us": 2082942,
+   "held_left_us": 2133473,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 17630,
+   "margin_ppm": 17636,
    "peer_loop": 0,
    "peer_node": 1,
-   "rate_bound_ppm": 1012630,
+   "rate_bound_ppm": 1012636,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3662896,
+   "given_left_us": 3669790,
    "given_support": 1,
-   "held_left_us": 1979034,
+   "held_left_us": 2029565,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 43607,
+   "margin_ppm": 43613,
    "peer_loop": 0,
    "peer_node": 3,
-   "rate_bound_ppm": 1038607,
+   "rate_bound_ppm": 1038613,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
@@ -612,11 +612,11 @@
    "last_no_buffer_run_bytes": 0,
    "loop": 0,
    "no_buffer_closes": 0,
-   "pool_bytes": 83951616,
+   "pool_bytes": 94437376,
    "pool_largest_free_bytes": 33427456,
    "pool_live_buffers": 2,
    "pool_refused": 0,
-   "pool_reserve_bytes": 50397184,
+   "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
    "pool_used_bytes": 126976,
    "pool_wait_bytes": 0,
@@ -628,7 +628,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 25219060,
+  "boottime_us": 24168505,
   "flags": null,
   "hosts": [
    {
@@ -643,7 +643,7 @@
    }
   ],
   "id": 2,
-  "monotonic_raw_us": 23727900,
+  "monotonic_raw_us": 22758156,
   "release": 1,
   "roles": [
    "control-plane"
@@ -681,7 +681,7 @@
    "leader": 2,
    "leader_changes": [
     {
-     "age_us": 14913695,
+     "age_us": 13863140,
      "leader": 2,
      "term": 1
     }

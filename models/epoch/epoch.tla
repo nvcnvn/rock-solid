@@ -97,8 +97,9 @@ Infinity == MaxTime + 1
 VARIABLES
     \* Control plane and tables
     tbl,      \* Seq([PG -> [iv, la, gu, sp]]): every committed table; sp: its pool's splits; gu: the PG's give-ups,
-              \* each [k, cs, drop]: the interval it covers the PG's intervals up to, the
-              \* chunks it may lose, and whether members revert them
+              \* each [k, cs, drop, hear]: the interval it covers the PG's intervals up to, the
+              \* chunks it may lose, whether members revert them, and the disks
+              \* the next peering waits to hear from
     ivs,      \* [PG -> Seq([mem: Seq(Disk), st: [Disk -> mark], lv: SUBSET Disk, ml: Nat])]:
               \* each interval's members, leaving members and min_live
     reqIv,    \* [PG -> Nat]: the interval whose primary asked for a new one
@@ -166,7 +167,8 @@ VARIABLES
     sends,    \* [1..Len(Writes) -> Nat]
     dmn,      \* 1 while the client daemon's first incarnation runs, 2 after its successor starts
     bad,      \* set of names: completions and keeps the properties forbid, seen when they happen
-    lsrc,     \* set of [c, v]: acknowledged versions a lost record took from the last disk that held them (ghost)
+    lsrc,     \* set of [c, v, last, d] (ghost): with last, acknowledged versions a lost record took from the last disk
+              \* that held them (d 0); without, in plans with a give-up, each version one took from disk d (MayMix)
     pend,     \* subset of vers: versions whose client a primary's process has yet to answer
     refd,     \* subset of vers: versions a primary refused that its store keeps gated, unmapped
     ownw,     \* subset of vers: versions whose record on their primary's own disk is not durable yet
@@ -226,7 +228,6 @@ Named(e, p, d) ==
     IN \E i \in from..t.iv : d \in Mem(p, i)
 Left(e, p) == {d \in Disk : Named(e, p, d) /\ d \notin Mem(p, tbl[e][p].iv)}
 GuMax(G) == IF G = {} THEN 0 ELSE Max({g.k : g \in G})
-GuAt(n, p) == GuMax(tbl[ep[n]][p].gu)
 Cur(p) == tbl[Len(tbl)][p].iv
 GU(p) == GuMax(tbl[Len(tbl)][p].gu)
 MinLiveOf(p, i) == ivs[p][i].ml
@@ -770,14 +771,38 @@ LeftGated(G, e, d) ==
 
 \* The intervals a new primary of k must stop, from the last activated one L:
 \* those that could accept writes, with the min_live they ran under live and
-\* one member up, the primary. It skips those up to G, which an operator gave
-\* up; with SkipPastGiveUp, every one once the PG was given up.
-NeedIv(p, k, L, G) ==
-    LET from == IF Bug("StopPreviousOnly") THEN k - 1 ELSE L
-        ivl == IF Bug("ReachLastActivatedOnly") THEN {L} ELSE from..k - 1
+\* one member up, the primary. It skips those up to the one an operator gave
+\* up while k was stopped; a give-up of chunks an activated interval k left
+\* unfound says nothing of the PG's other chunks, so peering still reaches k,
+\* as the last activated one (SkipPastFound skips it). With SkipPastGiveUp it
+\* skips every one once the PG was given up.
+LastGu(e, p) == CHOOSE g \in tbl[e][p].gu : g.k = GuMax(tbl[e][p].gu)
+PeerFrom(e, p) ==
+    LET L == tbl[e][p].la
+    IN IF tbl[e][p].gu = {} \/ L > LastGu(e, p).k THEN L
+       ELSE IF LastGu(e, p).drop /\ ~Bug("SkipPastFound") THEN LastGu(e, p).k
+       ELSE LastGu(e, p).k + 1
+\* Whether an operator gave up the last activated interval of p in table e with
+\* the rest: whatever it decided, no disk peering reaches need say.
+DecisionGivenUp(e, p) == tbl[e][p].gu # {} /\ ~LastGu(e, p).drop /\ tbl[e][p].la <= LastGu(e, p).k
+\* The disks peering of p in table e must hear, whatever their mark, as each may
+\* hold the only copy of a write the given-up intervals took: those its newest
+\* give-up recorded, while the last activated interval is given up. With
+\* GiveUpSkipsSilent it waits for none.
+MustHear(e, p) == IF DecisionGivenUp(e, p) /\ ~Bug("GiveUpSkipsSilent") THEN LastGu(e, p).hear ELSE {}
+\* The interval that fixes every older version by the table alone, for want of
+\* a reached member that persisted a later one: none, once it was given up.
+\* With GiveUpKeepsActivated it stays the last activated one.
+FixedBy(e, p) ==
+    IF DecisionGivenUp(e, p) /\ ~Bug("GiveUpKeepsActivated") THEN 0
+    ELSE Max({tbl[e][p].la} \cup {g.k : g \in {x \in tbl[e][p].gu : x.drop}})
+NeedIv(p, k, e) ==
+    LET L == PeerFrom(e, p)
+        from == IF Bug("StopPreviousOnly") THEN Max({k - 1, L}) ELSE L
+        ivl == IF Bug("ReachLastActivatedOnly") THEN {L} \cap 0..k - 1 ELSE from..k - 1
         floor(i) == MinLiveOf(p, IF Bug("CurrentMinLive") THEN k ELSE i)
     IN {i \in ivl : /\ i >= 1 /\ LiveCnt(p, i) >= floor(i) /\ UpIn(p, i) # {}
-                    /\ IF Bug("SkipPastGiveUp") THEN G = 0 ELSE i > G}
+                    /\ ~Bug("SkipPastGiveUp") \/ tbl[e][p].gu = {}}
 
 \* A format moves a node to a new disk ID but not to a new address, so a message
 \* for the old ID still reaches the node, which ignores it. With
@@ -964,6 +989,16 @@ Heard(d, p, k) == rsIv[dnode[d]][p] # k
 \* one it did not reach. LostCounts counts a lost reply as any other.
 Vouching(p, J) == IF Bug("LostCounts") THEN J ELSE {d \in J : p \notin lost[AnsDisk(d)]}
 
+\* Whether peering that reached J, of which V vouches, heard the disks a give-up
+\* left to hear (MustHear): each answered,
+\* lost or not, or a vouching one persisted a decision made after the give-up,
+\* which heard them itself. One answering lost raises no interval (LS), so its
+\* later decision, whose lists peering would not use, does not count.
+HeardLeft(e, p, J, V) ==
+    MustHear(e, p) # {} =>
+        \/ MustHear(e, p) \subseteq J
+        \/ \E d \in V : persIv[AnsDisk(d)][p] > LastGu(e, p).k
+
 \* A member's reply to peering, for one chunk: its newest whole version, the
 \* kept version it lists (NoMiss for none), the newest interval whose
 \* decision it persisted and the newest version its replay left in doubt (0 for
@@ -1007,23 +1042,34 @@ Reply(d, c) ==
 \* in doubt goes: the one lacking it proves no client heard OK for it.
 \* ListerVetoes and KeepPastMember remove the two cases; KeepDoubted keeps one
 \* held only in doubt.
-Kept(p, L, J, c, k, U) ==
+\* X are the members peering reached that answered lost, once the decision that
+\* fixed the older versions was given up: they still prove nothing, but no other
+\* disk need say what they hold, so their versions are candidates too, which a
+\* reply in J can veto. A version one of them only maps is kept with no source,
+\* unfound rather than read as zeros. LostCopyWiped leaves them out. The table
+\* lists no interval before the last activated one, la, whose versions are
+\* candidates only then: one that took a write had activated, so its up members
+\* in J are those that persisted its decision (up), and others may be unreached.
+\* (Init gives interval 1's marker to every disk, so up asks for a member too.)
+Kept(p, la, L, J, X, c, k, U) ==
     LET r == [d \in J |-> Reply(d, c)]
         LS == Max({r[d].decided : d \in J} \cup {L})
         RS == {d \in J : r[d].decided = LS}
         base == Newest({IF r[d].list # NoMiss THEN r[d].list
                         ELSE IF IvOfV(r[d].whole) < LS THEN r[d].whole ELSE 0 : d \in RS})
-        wholes == {r[d].whole : d \in J} \ {0}
+        lr == [d \in X |-> Reply(d, c)]
+        wholes == ({r[d].whole : d \in J} \cup {lr[d].whole : d \in X}) \ {0}
         listed == {r[d].list : d \in J} \ {NoMiss, 0}
         doubts == IF Bug("ForgetDoubt") THEN {}
-                  ELSE {u \in {r[d].doubt : d \in J} \ {0} :
-                          ~(UpIn(p, IvOfV(u)) \subseteq J \/ Bug("DoubtReachedOnly")) \/ \E d \in J : r[d].whole >= u}
+                  ELSE {u \in ({r[d].doubt : d \in J} \cup {lr[d].doubt : d \in X}) \ {0} :
+                          ~((IvOfV(u) >= la /\ UpIn(p, IvOfV(u)) \subseteq J) \/ Bug("DoubtReachedOnly")) \/ \E d \in J : r[d].whole >= u}
         holds(d, v) == d \notin J \/ r[d].whole >= v \/ r[d].list >= v \/ (r[d].doubt >= v /\ ~Bug("ForgetDoubt"))
-        keep(v) == \/ \A d \in J \cap UpIn(p, IvOfV(v)) : holds(d, v)
+        up(v) == {d \in J \cap UpIn(p, IvOfV(v)) : IvOfV(v) >= la \/ r[d].decided = IvOfV(v)}
+        keep(v) == \/ \A d \in up(v) : holds(d, v)
                    \/ /\ ~Bug("ListerVetoes")
                       /\ \E d \in J \cap UpIn(p, k) :
                            r[d].whole = v /\ r[d].list = NoMiss /\ [d |-> d, c |-> c] \notin U
-                      /\ \A d \in J \cap UpIn(p, IvOfV(v)) :
+                      /\ \A d \in up(v) :
                            \/ holds(d, v)
                            \/ r[d].list # NoMiss
                            \/ [d |-> d, c |-> c] \in U
@@ -1297,7 +1343,7 @@ CanStall(n, p, k) == Stalls(n, p, k) \/ UpIn(p, k) \cap full # {}
 \* interval, every member persists and the primary activates at the decision.
 PeerElig(n, p) ==
     LET k == IvAt(n, p)
-    IN {d \in Mem(p, k) \cup UNION {Mem(p, i) : i \in LaAt(n, p)..k - 1} : CanAnswer(d, p, k)}
+    IN {d \in Mem(p, k) \cup UNION {Mem(p, i) : i \in LaAt(n, p)..k - 1} \cup MustHear(ep[n], p) : CanAnswer(d, p, k)}
 
 PeerOpen(n, p) ==
     LET k == IvAt(n, p)
@@ -1322,25 +1368,38 @@ TornSets(n, p) ==
 
 \* Peering over J, of which V vouches, keeps v of c for a member up in v's
 \* interval that answered lost: no member of V holds it whole, one holds it in
-\* doubt, and the lost one, which can prove neither, may hold it acknowledged.
+\* doubt, and the lost one, which can prove neither, may hold it acknowledged. Or
+\* one of V only lists it, its own copy gone, unproven since a lost record or never
+\* recovered, and the lost one, which it was to be recovered from, holds it in doubt.
 \* The chunk is rightly unfound until an operator gives it up, though members
 \* hold every version a client heard OK for. Not so once a member of V up in v's
 \* interval holds none of it: no client heard OK for v then, the lost one or not.
 KeptForLost(p, J, V, c, v) ==
-    /\ \E d \in V : Reply(d, c).doubt = v
-    /\ \A d \in V : Reply(d, c).whole < v
+    /\ \/ /\ \E d \in V : Reply(d, c).doubt = v
+          /\ \A d \in V : Reply(d, c).whole < v
+       \/ /\ \E d \in V : Reply(d, c).list = v
+          /\ \E d \in (J \ V) \cap UpIn(p, IvOfV(v)) : Reply(d, c).doubt = v
+          /\ \A d \in V : Reply(d, c).whole < v \/ Reply(d, c).list >= v
     /\ \A d \in V \cap UpIn(p, IvOfV(v)) : Reply(d, c).doubt >= v \/ Reply(d, c).list >= v
     /\ UpIn(p, IvOfV(v)) \cap (J \ V) # {}
 
+\* Whether an operator gave up version v of c, which disk e holds without the
+\* versions S it rests on, and lost records took each of S from e: what the disks then
+\* keep of v may mix its blocks with older ones, which is what the second
+\* give-up of such a chunk accepts.
+TookByLoss(e, c, S) == S \subseteq {g.v : g \in {y \in lsrc : y.c = c /\ ~y.last /\ y.d = e}}
+MayMix(e, c, v, S) == S # {} /\ TookByLoss(e, c, S) /\ \E g \in tbl[Len(tbl)][ChunkPG[c]].gu : g.drop /\ c \in g.cs /\ g.k >= IvOfV(v)
+
 PeerOn(n, p, J, P, U) ==
     LET k == IvAt(n, p)
-        L == LaAt(n, p)
+        L == FixedBy(ep[n], p)
         V == Vouching(p, J)
+        X == IF DecisionGivenUp(ep[n], p) /\ ~Bug("LostCopyWiped") THEN J \ V ELSE {}
     \* K, ims, lists and se are bound by \E rather than LET: TLC evaluates a LET
     \* here again at each use, and each of these uses the ones before many times.
     \* The image members ims: those the decision would list for versions above
     \* K they never mapped. Activation persists their image entries as decided.
-    IN \E K \in {[c \in Chunk |-> IF c \in ChunksOf(p) THEN HeldAbove(p, k, L, V, c, Kept(p, L, V, c, k, U)) ELSE 0]} :
+    IN \E K \in {[c \in Chunk |-> IF c \in ChunksOf(p) THEN HeldAbove(p, k, L, V, c, Kept(p, LaAt(n, p), L, V, X, c, k, U)) ELSE 0]} :
        \E ims \in {[c \in ChunksOf(p) |-> {d \in UpIn(p, k) : Newest(Held(d, c)) # K[c] /\ IsImage(d, p, k, c, K[c])}]} :
        \E lists \in {[d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Lists(d, c, K[c], ims[c])]]} :
        \E se \in {[d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Settles(d, c, K[c], ims[c])]]} :
@@ -1356,8 +1415,9 @@ PeerOn(n, p, J, P, U) ==
         settled(s, c) == IF s \in ims[c] THEN dlog[s][c] \ Unkept(Unmapped(s, c), K[c]) ELSE dlog[s][c]
         torn == \E c \in ChunksOf(p) : K[c] # 0 /\
                   \E chain \in {Chain(c, K[c])}, s \in src(c) :
-                     Content(c, {v \in settled(s, c) : v \in chain \/ [c |-> c, v |-> v] \notin drp[s] \cup ldrp[s]})
-                       # Content(c, chain)
+                     /\ Content(c, {v \in settled(s, c) : v \in chain \/ [c |-> c, v |-> v] \notin drp[s] \cup ldrp[s]})
+                          # Content(c, chain)
+                     /\ ~MayMix(s, c, K[c], chain \ settled(s, c))
         own == PrimDisk(p, k)
         gone == [c \in ChunksOf(p) |-> Unkept(Gated(n, c), K[c])]
         \* Unfound: nothing kept has no up member to recover from, nor a member
@@ -1370,7 +1430,8 @@ PeerOn(n, p, J, P, U) ==
                   /\ \A d \in V : St(p, k, d) = "down" /\ d \in full => Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss}
         fs == [c \in Chunk |-> IF Formers /\ c \in unf THEN Left(ep[n], p) ELSE {}]
     IN /\ UpIn(p, k) \subseteq J
-       /\ \A i \in NeedIv(p, k, L, GuAt(n, p)) : V \cap UpIn(p, i) # {}
+       /\ \A i \in NeedIv(p, k, ep[n]) : V \cap UpIn(p, i) # {}
+       /\ HeardLeft(ep[n], p, J, V)
        /\ LapseFor(J, p, k)
        /\ dec' = dec \cup {[p |-> p, k |-> k, n |-> n, r |-> run[n], kept |-> K,
                             gone |-> gone, ims |-> ims, unf |-> unf, ol |-> OwnListed(own, lists),
@@ -1490,10 +1551,12 @@ FailFull(d) ==
 Candidates(p) == {d \in Mem(p, Cur(p)) : St(p, Cur(p), d) # "up" /\ dnode[d] # 0}
 
 \* A PG is stopped when its current interval has not activated and an interval
-\* its peering needs has no member left.
+\* its peering needs has no member left, or a disk it must hear (MustHear) is
+\* gone: only another give-up ends that wait.
 Stopped(p) ==
     /\ ~\E a \in act : a.p = p /\ a.k = Cur(p)
-    /\ \E i \in NeedIv(p, Cur(p), tbl[Len(tbl)][p].la, GU(p)) : \A d \in UpIn(p, i) : dnode[d] = 0
+    /\ \/ \E i \in NeedIv(p, Cur(p), Len(tbl)) : \A d \in UpIn(p, i) : dnode[d] = 0
+       \/ \E d \in MustHear(Len(tbl), p) : dnode[d] = 0
 
 \* The chunks the activated peering of the current interval left unfound.
 Unfound(p) == UNION {x.unf : x \in {y \in ActDecs : y.p = p /\ y.k = Cur(p)}}
@@ -1505,7 +1568,9 @@ Unfound(p) == UNION {x.unf : x \in {y \in ActDecs : y.p = p /\ y.k = Cur(p)}}
 \* has not activated, since peering cannot tell which chunks the skipped
 \* intervals wrote, else the chunks k's peering left unfound, which every node
 \* reverts on adopting the first table that holds the record (Adopt), so that
-\* peering keeps the newest version a member holds whole. It is refused while the PG has a candidate,
+\* peering keeps the newest version a member holds whole. For a stopped PG it also records
+\* the disks the next peering must hear, each the table names whose disk is not
+\* gone: the operator accepts the silence of the gone ones alone. It is refused while the PG has a candidate,
 \* and unless the PG is stopped or k left chunks unfound. With GiveUpFound it
 \* takes any activated interval and gives up every chunk; with
 \* GiveUpWithCandidate it ignores candidates; with GiveUpNotStopped it takes an
@@ -1522,7 +1587,8 @@ GiveUp(p, k) ==
           \/ Bug("GiveUpFound") /\ ~open
           \/ Bug("GiveUpNotStopped") /\ open
        /\ Commit([tbl[Len(tbl)] EXCEPT ![p].iv = k + 1,
-                    ![p].gu = @ \cup {[k |-> k, cs |-> IF open THEN ChunksOf(p) ELSE GiveUpDrops(p), drop |-> ~open]}])
+                    ![p].gu = @ \cup {[k |-> k, cs |-> IF open THEN ChunksOf(p) ELSE GiveUpDrops(p), drop |-> ~open,
+                                       hear |-> IF open THEN {d \in Disk : Named(Len(tbl), p, d) /\ dnode[d] # 0} ELSE {}]}])
        /\ ivs' = [ivs EXCEPT ![p] = Append(@, @[k])]
        /\ UNCHANGED <<reqIv, reports, recd, plan, nodeVars, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
@@ -2883,12 +2949,14 @@ RestartState(n) ==
           /\ lost' = IF X = NoLost THEN lost
                      ELSE IF Bug("LostReplayClears") THEN [lost EXCEPT ![d] = {p \in PG : persIv[d][p] = 0}]
                      ELSE [lost EXCEPT ![d] = PG]
-          /\ lsrc' = IF /\ X # NoLost
-                        /\ AckedV(X.c) # {}
-                        /\ HoldsWhole(d, X.c)
-                        /\ \A e \in Disk \ {d} : ~HoldsWhole(e, X.c)
-                     THEN lsrc \cup {[c |-> X.c, v |-> Newest(AckedV(X.c))]}
-                     ELSE lsrc
+          /\ lsrc' = lsrc
+                \cup (IF X.c # 0 /\ \E i \in 1..Len(plan.m) : plan.m[i].k = "giveup"
+                      THEN {[c |-> X.c, v |-> X.v, last |-> FALSE, d |-> d]} ELSE {})
+                \cup (IF /\ X # NoLost
+                         /\ AckedV(X.c) # {}
+                         /\ HoldsWhole(d, X.c)
+                         /\ \A e \in Disk \ {d} : ~HoldsWhole(e, X.c)
+                       THEN {[c |-> X.c, v |-> Newest(AckedV(X.c)), last |-> TRUE, d |-> 0]} ELSE {})
           \* torn is bound by \E rather than LET: TLC evaluates a LET that reads a
           \* primed variable again at each use, here once for each candidate t.
           /\ \E torn \in {[c \in Chunk |->
@@ -3301,7 +3369,8 @@ Spec == Init /\ [][Next]_vars
 \* outstanding for Activated, so this is weaker than weak fairness of Peer.
 PeerReady(n, p) ==
     /\ PeerOpen(n, p)
-    /\ \A i \in NeedIv(p, IvAt(n, p), LaAt(n, p), GuAt(n, p)) : Vouching(p, PeerElig(n, p)) \cap UpIn(p, i) # {}
+    /\ \A i \in NeedIv(p, IvAt(n, p), ep[n]) : Vouching(p, PeerElig(n, p)) \cap UpIn(p, i) # {}
+    /\ HeardLeft(ep[n], p, PeerElig(n, p), Vouching(p, PeerElig(n, p)))
     /\ ~\E r \in ownw : r.n = n /\ ChunkPG[r.c] = p
 PeerReadyEnabled == \A n \in Node, p \in PG : PeerReady(n, p) => ENABLED <<Peer(n, p)>>_vars
 
@@ -3567,7 +3636,7 @@ PrimarySource ==
            /\ Leads(n, p)
            /\ pr[n][p].act
            /\ A # {}
-           /\ [c |-> c, v |-> Newest(AckedV(c))] \notin lsrc
+           /\ [c |-> c, v |-> Newest(AckedV(c)), last |-> TRUE, d |-> 0] \notin lsrc
            /\ Decided(n, p, IvAt(n, p))
            /\ ~(c \in TheDec(n, p, IvAt(n, p)).unf /\ ForLost(TheDec(n, p, IvAt(n, p)), c)))
           => \/ \E d \in FormerSources(n, p, c) : HoldsAckedOf(d, c, A)
@@ -3586,15 +3655,18 @@ PrimarySource ==
 \* and not dropped by an earlier decision (LS), a later one of its interval. One
 \* that answered lost cannot tell what it misses, so its copy does not count.
 FoundWhereHeld == [][\A x \in dec' \ dec : \A c \in x.unf, d \in Vouching(x.p, UpIn(x.p, x.k)) :
-    LET LS == Max({persIv[e][x.p] : e \in Mem(x.p, x.k)} \cup {LaAt(x.n, x.p)})
+    LET LS == Max({persIv[e][x.p] : e \in Mem(x.p, x.k)} \cup {FixedBy(ep[x.n], x.p)})
         w == Newest(Held(d, c))
     IN \/ miss[d][c] # NoMiss
        \/ w # x.kept[c] /\ (w < x.kept[c] \/ IvOfV(w) # IvOfV(x.kept[c]) \/ IvOfV(w) < LS)]_vars
 
-\* The versions of c a later activated decision does not rest on.
+\* The versions of c a later activated decision does not rest on. A give-up of
+\* the stopped PG gives up that decision too, which no disk left need have
+\* persisted: a write it dropped may come back. One of unfound chunks does not.
+StoppedGivenUp(c, i) == \E g \in tbl[Len(tbl)][ChunkPG[c]].gu : ~g.drop /\ c \in g.cs /\ g.k >= i
 Dropped(c) ==
     {r.v : r \in {y \in vers : y.c = c /\ \E x \in ActDecs :
-                    x.p = ChunkPG[c] /\ x.k > IvOfV(y.v) /\ y.v \notin Chain(c, x.kept[c])}}
+                    x.p = ChunkPG[c] /\ ~StoppedGivenUp(c, x.k) /\ x.k > IvOfV(y.v) /\ y.v \notin Chain(c, x.kept[c])}}
 
 \* 14. A primary serving a PG's reads returns, from a chunk it lists nothing of,
 \* every acknowledged write's bytes and no dropped version's: each block of what
@@ -3712,13 +3784,23 @@ GiveUpOnlyLost == [][\A p \in PG : (GU(p))' > GU(p) =>
 \* 28. A give-up keeps what a disk holds whole: a node adopting a table that
 \* gives a chunk up keeps, of its disk's copy, the newest version it holds a
 \* true image of, every version that one rests on held, and nothing it did
-\* not hold.
+\* not hold. Where lost records took all that its newest lacks
+\* the disk cannot tell, and keeps that one (MayMix).
 TrueImage(d, c) == Newest({u \in Held(d, c) : Chain(c, u) \subseteq Held(d, c)})
 GiveUpKeepsImage == [][\A n \in Node : ep'[n] > ep[n] =>
     LET d == ddisk[n]
     IN \A c \in GiveUpsAdopted(n, ep'[n]) :
          /\ Held(d, c)' \subseteq Held(d, c)
-         /\ Newest(Held(d, c)') = TrueImage(d, c)]_vars
+         /\ LET h == Newest(Held(d, c))
+            IN Newest(Held(d, c)') = IF TookByLoss(d, c, Chain(c, h) \ Held(d, c)) THEN h ELSE TrueImage(d, c)]_vars
+
+\* 30. Nor does the peering after a give-up of a stopped PG lose a write that a
+\* disk still holds, though the intervals it skips may have decided past it: it
+\* keeps every acknowledged version held by a disk its table names that is not
+\* gone, a member or not, up or not, to serve it or, where that disk cannot
+\* prove it, to leave the chunk unfound.
+GiveUpKeepsHeld == [][\A x \in dec' \ dec : DecisionGivenUp(ep[x.n], x.p) =>
+    \A c \in ChunksOf(x.p), d \in {e \in Disk : Named(ep[x.n], x.p, e) /\ dnode[e] # 0} : AllAckedV(c) \cap Held(d, c) \subseteq Chain(c, x.kept[c])]_vars
 
 \* 24. A client write takes effect once, however often it is sent: no two
 \* committed versions of a chunk carry the same write. A reissue under a new

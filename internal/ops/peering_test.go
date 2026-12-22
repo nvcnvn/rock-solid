@@ -72,3 +72,26 @@ func TestPeeringNamesAMemberWhoseLogIsFull(t *testing.T) {
 		t.Fatalf("explain pg names a full log on a disk with room:\n%s", s)
 	}
 }
+
+// A PG given up waits for every disk left: status and explain pg name the silent one and what to do, also once the leader has called the PG stopped for waiting so long.
+func TestAGivenUpPGNamesTheDiskItWaitsFor(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		c := newCluster(1)
+		m := &c.node(1).Members[0]
+		m.Active, m.State, m.PeerWaits, m.PeerAsked, m.PeerGivenUp = false, "peering", []uint32{3}, 40, true
+		if stopped {
+			c.node(10).Leader.Pools[0].Blocked = []Blocked{{PG: 0, Stopped: true}}
+		}
+		st := c.status()
+		want := "node-3 (disk 3): it was given up, and each disk left may hold the only copy of a write: bring back each of these, or if one is lost for good run rock-solid disk lost with its number, then rock-solid pg give-up 1 0 again"
+		if !slices.ContainsFunc(st.Now, func(it Item) bool { return strings.Contains(it.Text, "PG 1.0 waits on "+want) }) {
+			t.Errorf("stopped %v: status lacks %q: %+v", stopped, want, st.Now)
+		}
+		if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, "\npeering  waits on node-3 (disk 3) to answer (asked 40 times); it was given up") {
+			t.Errorf("stopped %v: explain pg: %v\n%s", stopped, err, s)
+		}
+		if d, _ := st.ExplainDoc("pg", "1.0"); len(d.PeeringWaited) != 1 || d.PeeringWaited[0].Disk != 3 {
+			t.Errorf("stopped %v: explain pg -o json's peering wait: %+v", stopped, d.PeeringWaited)
+		}
+	}
+}

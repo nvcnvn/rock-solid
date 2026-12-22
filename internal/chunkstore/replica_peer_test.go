@@ -328,6 +328,15 @@ func TestPeeringSkipsGivenUpIntervals(t *testing.T) {
 	if r.peers(e, 4) {
 		t.Fatal("skipPastGiveUp reaches interval 4")
 	}
+	// Interval 3 activated, and some chunks it left unfound were given up: only it can say what the others hold.
+	found := &PGEntry{Interval: 4, Activated: 1, GiveUps: []GiveUp{{Interval: 3, Drop: true}}}
+	r = Replica{}
+	if r.peers(found, 2) || !r.peers(found, 3) {
+		t.Fatalf("interval 2 reached %v, 3 %v", r.peers(found, 2), r.peers(found, 3))
+	}
+	if r.plant.skipPastFound = true; r.peers(found, 3) {
+		t.Fatal("skipPastFound reaches interval 3")
+	}
 }
 
 // A peering primary names the members it has not heard from and how often it asked them, as its

@@ -351,9 +351,18 @@ func EncodeAdminAnswer(pool core.BufPool, group, request uint64, a *AdminAnswer,
 		if g.Drop {
 			flags |= 2
 		}
+		if len(g.Hear) > 0 {
+			flags |= 4
+		}
 		body = binary.AppendUvarint(append(binary.AppendUvarint(body, uint64(g.Interval)), flags), uint64(len(g.Chunks)))
 		for _, c := range g.Chunks {
 			body = c.AppendTo(body)
+		}
+		if len(g.Hear) > 0 {
+			body = binary.AppendUvarint(body, uint64(len(g.Hear)))
+			for _, d := range g.Hear {
+				body = binary.AppendUvarint(body, uint64(d))
+			}
 		}
 		body = binary.AppendUvarint(body, uint64(a.Unfound))
 	} else if a.Preview != nil {
@@ -398,7 +407,7 @@ func DecodeAdminAnswer(pool core.BufPool, msg *core.Msg) (AdminAnswer, error) {
 	if k != 0 && !d.bad {
 		g := &a.GiveUp
 		flags := d.byte()
-		d.bad = d.bad || flags > 3
+		d.bad = d.bad || flags > 7
 		g.Interval, g.All, g.Drop = uint32(k), flags&1 != 0, flags&2 != 0
 		for n := d.count(); n > 0 && !d.bad; n-- {
 			if len(d.b) < core.ChunkIDSize {
@@ -407,6 +416,14 @@ func DecodeAdminAnswer(pool core.BufPool, msg *core.Msg) (AdminAnswer, error) {
 			}
 			g.Chunks = append(g.Chunks, core.ChunkIDFromBytes([core.ChunkIDSize]byte(d.b)))
 			d.b = d.b[core.ChunkIDSize:]
+		}
+		if flags&4 != 0 {
+			for n := d.count(); n > 0 && !d.bad; n-- {
+				k := d.uvarint()
+				d.bad = d.bad || k > math.MaxUint32
+				g.Hear = append(g.Hear, uint32(k))
+			}
+			d.bad = d.bad || len(g.Hear) == 0
 		}
 		n := d.uvarint()
 		d.bad = d.bad || n > math.MaxUint32

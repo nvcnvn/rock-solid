@@ -436,11 +436,15 @@ func TestAVersionALeftDiskDisprovesIsNotKeptForALostMember(t *testing.T) {
 		replies []peerReply
 		want    bool
 	}{
-		"disk 3 not heard":        {[]peerReply{lost, doubts}, true},
-		"disk 3 without it":       {[]peerReply{lost, doubts, {disk: 3, chunks: []ChunkPeer{{Chunk: c, Whole: x, Logged: x}}}}, false},
-		"disk 3 empty":            {[]peerReply{lost, doubts, {disk: 3}}, false},
-		"disk 3 in doubt too":     {[]peerReply{lost, doubts, {disk: 3, chunks: []ChunkPeer{{Chunk: c, Whole: x, Logged: x, Doubt: y}}}}, true},
-		"no member answered lost": {[]peerReply{doubts}, false},
+		"disk 3 not heard":                             {[]peerReply{lost, doubts}, true},
+		"disk 3 without it":                            {[]peerReply{lost, doubts, {disk: 3, chunks: []ChunkPeer{{Chunk: c, Whole: x, Logged: x}}}}, false},
+		"disk 3 empty":                                 {[]peerReply{lost, doubts, {disk: 3}}, false},
+		"disk 3 in doubt too":                          {[]peerReply{lost, doubts, {disk: 3, chunks: []ChunkPeer{{Chunk: c, Whole: x, Logged: x, Doubt: y}}}}, true},
+		"no member answered lost":                      {[]peerReply{doubts}, false},
+		"disk 2 only lists it, the lost one doubts it": {[]peerReply{{disk: 1, lost: true, chunks: []ChunkPeer{{Chunk: c, Doubt: y}}}, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Listed: true, Kept: y}}}}, true},
+		"disk 2 lists it and holds it unproven, the lost one doubts it": {[]peerReply{{disk: 1, lost: true, chunks: []ChunkPeer{{Chunk: c, Doubt: y}}}, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Whole: y, Logged: y, Listed: true, Kept: y}}}}, true},
+		"disk 2 holds it whole, the lost one doubts it":                 {[]peerReply{{disk: 1, lost: true, chunks: []ChunkPeer{{Chunk: c, Doubt: y}}}, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Whole: y, Logged: y}}}}, false},
+		"disk 2 only lists it, the lost one says nothing of it":         {[]peerReply{lost, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Listed: true, Kept: y}}}}, false},
 	} {
 		if got := (peerView{e: e, replies: tc.replies}).forLost(c, y); got != tc.want {
 			t.Errorf("%s: kept for a lost member %v, want %v", name, got, tc.want)

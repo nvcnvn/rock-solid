@@ -168,15 +168,20 @@ func TestDeltaCarriesEveryNewPG(t *testing.T) {
 }
 
 func givenUpTwice() []GiveUp {
-	return []GiveUp{{Interval: 1, All: true}, {Interval: 2, Drop: true, Chunks: []core.ChunkID{{Volume: 1, Index: 3}, {Volume: 1, Index: 9}}}}
+	return []GiveUp{{Interval: 1, All: true, Hear: []uint32{1, 7}}, {Interval: 2, Drop: true, Chunks: []core.ChunkID{{Volume: 1, Index: 3}, {Volume: 1, Index: 9}}}}
 }
 
-// An entry's give-ups encode after its past intervals and decode back; out of order, of every chunk and some listed, or of no chunk listed, they are malformed.
+// An entry's give-ups encode after its past intervals and decode back; out of order, of every chunk and some listed, of no chunk listed, or with the disks left to hear out of order or beside a drop, they are malformed.
 func TestGiveUpEncoding(t *testing.T) {
 	e := PGEntry{Interval: 3, Activated: 1, Members: []Member{{Disk: 1}}, GiveUps: givenUpTwice()}
 	got, err := DecodeEntry(AppendEntry(nil, &e))
 	if err != nil || !got.equal(&e) {
 		t.Fatalf("decoded %+v, %v", got, err)
+	}
+	unheard := e
+	unheard.GiveUps = slices.Clone(e.GiveUps)
+	if unheard.GiveUps[0].Hear = nil; unheard.equal(&e) {
+		t.Error("a give-up without its disks left to hear equals one with them, so a delta would leave them out")
 	}
 	for name, gs := range map[string][]GiveUp{
 		"descending":      {e.GiveUps[1], e.GiveUps[0]},
@@ -184,6 +189,8 @@ func TestGiveUpEncoding(t *testing.T) {
 		"none listed":     {{Interval: 1, Drop: true}},
 		"chunks reversed": {{Interval: 1, Chunks: []core.ChunkID{e.GiveUps[1].Chunks[1], e.GiveUps[1].Chunks[0]}}},
 		"current":         {{Interval: 3, All: true}},
+		"heard reversed":  {{Interval: 1, All: true, Hear: []uint32{7, 1}}},
+		"drops and heard": {{Interval: 1, All: true, Drop: true, Hear: []uint32{1}}},
 	} {
 		bad := e
 		bad.GiveUps = gs
