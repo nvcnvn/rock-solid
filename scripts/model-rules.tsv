@@ -317,6 +317,7 @@ voters/neg-joint-report-counts	meta.jointCounts	TestCountingJointReportsDeletesW
 voters/neg-ask-newest	meta.newestAnswers	TestAVoterOnItsNewestAnswersStartsOnOneTakenBeforeAPeerHeardANoLogVoter
 voters/neg-lost-log-rejoins	meta.lostLogRejoins	TestAVoterThatSkipsTheAskAfterItVotedElectsTwoLeaders
 voters/neg-transfer-keeps-lease	raftshard.transferKeepsLease	TestALeaderInMaintenanceHandsOffToAVoterNotInIt
+epoch/neg-lost-dropped-returns	chunkstore.lostHoldsZero	TestLostHoldsZeroBringsADroppedWriteBack
 epoch/neg-give-up-found	chunkstore.giveUpFound	TestPlantedGiveUpBugsLoseWrites
 epoch/neg-give-up-candidate	chunkstore.giveUpWithCandidate	TestPlantedGiveUpBugsLoseWrites
 epoch/neg-skip-past-give-up	chunkstore.skipPastGiveUp	TestPeeringPastAGiveUpKeepsLaterWrites

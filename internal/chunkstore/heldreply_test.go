@@ -369,7 +369,7 @@ func TestAMemberWhoseIndexIsRebuiltBeforeItsRecoveryAsksForTheNextInterval(t *te
 	}
 }
 
-// The three runs with a record after the lost one, which its replay then knows of. Under CONFORM_PLANTS naming a plant its
+// The runs with a record after the lost one, which its replay then knows of. Under CONFORM_PLANTS naming a plant its
 // run's trace is kept too, for the spec to reject.
 func TestConformScriptedLostAnswer(t *testing.T) {
 	t.Parallel()
@@ -381,6 +381,7 @@ func TestConformScriptedLostAnswer(t *testing.T) {
 		{"listPastRestart", staleAnswer, func(p *replicaPlants) { p.listPastRestart = true }},
 		{"writePastRestart", laterWrite, func(p *replicaPlants) { p.writePastRestart = true }},
 		{"sourceUnproven", lostSource, func(p *replicaPlants) { p.sourceUnproven = true }},
+		{"lostHoldsZero", lostDroppedTrace, func(p *replicaPlants) { p.lostHoldsZero = true }},
 	} {
 		c, err := x.run(t, false, nil)
 		if err != nil {

@@ -664,7 +664,7 @@ if [ "${1:-}" = plants ]; then
 		fi
 	}
 	scripted repairLate TestConformScriptedRepair scripted-repair scripted-repair-late
-	for p in listPastRestart writePastRestart sourceUnproven; do
+	for p in listPastRestart writePastRestart sourceUnproven lostHoldsZero; do
 		scripted $p TestConformScriptedLostAnswer scripted-$p-base scripted-$p
 	done
 	rm -f "$tmp"/traces/*
