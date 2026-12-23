@@ -16,12 +16,13 @@ for p in sys.argv[1:]:
         if not call:
             end[pid] = t
             if "SIGABRT" in rest: abrt[pid] = t
-    master, done = ev[0][1], 0
+    # A phase's trace holds every postmaster the suite started; each writes postmaster.pid.
+    masters, done = {e[1] for e in ev if e[3].endswith('/postmaster.pid')}, 0
     for t, pid, call, f, rest in ev:
         if call not in ("fsync", "fdatasync") or "= -1 EIO" not in rest or t < done or not 0 <= abrt.get(pid, 0) - t < 2: continue
         d = re.search(r"<([\d.]+)>\s*$", rest)
         t += float(d[1]) if d else 0
-        others = [q for q in first if q not in (pid, master) and first[q] < t and t < end.get(q, 9e12)]
+        others = [q for q in first if q != pid and q not in masters and first[q] < t and t < end.get(q, 9e12)]
         stop = max([end.get(q, t) for q in others] + [t])
         same = [e for e in ev if t < e[0] <= stop and e[1] in others and e[3] == f and e[2].startswith("pwrite")]
         wal = [e for e in ev if t < e[0] <= stop and e[1] in others and "pg_wal" in e[3] and e[2].startswith("pwrite") and "= -1" not in e[4]]
