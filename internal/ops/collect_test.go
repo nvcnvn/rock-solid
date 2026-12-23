@@ -463,6 +463,14 @@ func TestDataSafetyBesideAnotherHeadline(t *testing.T) {
 	if st := c.status(); strings.Contains(st.Summary, "PGs:") {
 		t.Fatalf("a PG headline repeats the PGs' safety: %q", st.Summary)
 	}
+	for _, lost := range []Mount{{UnreadableFiles: []uint64{42}}, {LostFiles: 1}} {
+		c = newCluster(1)
+		m := &c.node(1).Mounts[0]
+		m.UnreadableFiles, m.LostFiles, m.Locks = lost.UnreadableFiles, lost.LostFiles, "node-local until remount"
+		if st := c.status(); st.State != Degraded || !strings.HasPrefix(st.Summary, "A mount lost writes") || strings.Contains(st.Summary, "Data is safe") {
+			t.Fatalf("%s beside lost writes: %q", st.Name, st.Summary)
+		}
+	}
 }
 
 // A seed address that does not answer and that no node names is no node: outside the count, as an address.

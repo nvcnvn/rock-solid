@@ -2,6 +2,7 @@ package node
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -31,7 +32,10 @@ type swarmMount struct {
 		handles        []fsclient.Handle
 		locks          []fsclient.Lock
 		sleep          fsclient.Sleep
+		unreported     []fsclient.Unreported
 	}
+	// lossWindows excuse a read or fsync through a handle opened after the loss.
+	lossWindows
 	// session is the mount's session, leaseEnd when, on the node's CLOCK_BOOTTIME, its lease surely
 	// still runs, and leaves each time the mount left a session or its lease ran out.
 	session  uint64
@@ -55,8 +59,9 @@ type swarmMount struct {
 	rp      chunkstore.Response
 }
 
-// sent notes the chunk writes of the mount's output.
+// sent notes the losses the mount holds and the chunk writes of its output.
 func (m *swarmMount) sent(c *core.Context) {
+	m.see(m.g, m.w.s.Time())
 	for i := range m.out.Actions {
 		a := &m.out.Actions[i]
 		if a.Kind != core.ActNetSend || a.Msg.Group() {
@@ -94,6 +99,7 @@ func (m *swarmMount) newKernel() {
 	m.procs = m.w.newProcs(m)
 	m.held, m.mounted, m.session, m.leaseEnd, m.resumed = false, false, 0, 0, false
 	m.leaves, m.lost, m.lostAt = append(m.leaves, m.w.s.Time()), map[uint64]bool{}, map[uint64]core.Tick{}
+	m.lossWindows = lossWindows{}
 }
 
 func (m *swarmMount) start(sr *storeRep, n *sim.Node, l0 core.NodeID) {
@@ -119,6 +125,7 @@ func (m *swarmMount) adopt(ctx *core.Context, acts []core.Action) []core.Action 
 	inc := Incarnation(ctx)
 	m.g.Resume(m.st.session, inc, m.st.params, m.st.handles, m.st.locks, m.st.floor)
 	m.g.ResumeSleep(m.st.sleep)
+	m.g.ResumeUnreported(slices.Clone(m.st.unreported))
 	for _, h := range m.st.handles {
 		if h.Lost {
 			m.lost[h.Fh], m.lostAt[h.Ino] = true, m.w.s.Time()
@@ -157,6 +164,7 @@ func (m *swarmMount) writeState() {
 	m.st.session, m.st.floor = m.g.Session(), 0
 	m.st.params, _ = m.g.Params()
 	m.st.handles, m.st.sleep = m.g.Handles(m.st.handles[:0]), m.g.Sleep()
+	m.st.unreported = m.g.Unreported(m.st.unreported[:0])
 	if m.st.locks = m.g.Locks(m.st.locks[:0]); len(m.st.locks) > 0 {
 		m.st.floor = m.g.LockFloor()
 	}
