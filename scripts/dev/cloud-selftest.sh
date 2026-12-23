@@ -134,6 +134,11 @@ git checkout -qb cloud/secret; printf -- '-----BEGIN %s KEY-----\n' PRIVATE >k; 
 "$dev/cloud-push.sh" >"$T/out" 2>&1; check "nor sends a private value" "$? $(git ls-remote origin refs/heads/cloud/secret)" "1 "
 git checkout -q main; "$dev/cloud-push.sh" >"$T/out" 2>&1; check "nor another branch" $? 2
 
+# pregate.sh's end, its log kept.
+mkdir "$T/pre"; printf 'lint\t1\ttrue\tlint\ntest-a\t1\techo "boxrun: local (x) at 1"\ttest ./a\n' >"$T/pre/runs"
+(. "$dev/env.sh"; dev_limit 20 bash -c 'set -euo pipefail; . "$0/env.sh"; dev_keep_log pregate; t=$T/pre logs=$T/pre ledger=$T/pre/ledger head=abc; . "$0/pregate-run.sh"' "$dev") >"$T/out" 2>&1
+check "pregate ends, and its checks ran here" "$? $(awk '$4 == "ok" { print $1 $2 }' "$T/out" | paste -s -d' ' -)" "0 lintlocal test-alocal"
+
 # The coordinator's.
 : >"$T/calls"
 while read -r c; do
