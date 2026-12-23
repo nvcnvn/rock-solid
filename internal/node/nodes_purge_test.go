@@ -165,6 +165,18 @@ func (r *purgeRun) took(acts []core.Action) []core.Action {
 	return append(acts, r.cout.Actions...)
 }
 
+// threeVoters reports whether the filesystem group's leader applied a configuration of three voters:
+// a new group starts with fewer and takes the others once they caught up, and until then a run that
+// wipes one disk (wipeOne) may take its majority, which waits for an operator.
+func (r *purgeRun) threeVoters() bool {
+	_, a := r.leader()
+	if a == nil {
+		return false
+	}
+	_, conf := a.Shard().Raft().Applied()
+	return len(conf.Voters) == 3 && len(conf.VotersOutgoing) == 0
+}
+
 // leader is the device hosting the filesystem group's leader with its lease, and that replica.
 func (r *purgeRun) leader() (*devMachine, *meta.RoundShard) {
 	for _, sr := range r.ns {
