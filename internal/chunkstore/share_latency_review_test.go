@@ -3,6 +3,8 @@ package chunkstore
 import (
 	"fmt"
 	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 // Review of #362: one client keeps 32 MiB in flight to four disks, 16 PGs, three copies of each write: how long its slowest write takes,
@@ -29,6 +31,42 @@ func TestReviewOneClientsSlowestWrite(t *testing.T) {
 					t.Logf("%d writes, %d MiB/s, the slowest %d ms, %d refused", done, done*blocks/256/3, worst/1000, s.refused)
 				})
 			}
+		}
+	}
+}
+
+// Review of #362: 64 writers of a block and 6 of 1 MiB to each of two PGs of disk 1, whose member disk 4 is well or 20 times slower: the
+// slowest answer of each kind, without and with the share and the line. It reports, and fails for nothing.
+func TestReviewSmallWritersBesideLargeOnes(t *testing.T) {
+	for _, slow := range []uint64{1, 20} {
+		for _, share := range []bool{false, true} {
+			t.Run(fmt.Sprintf("disk 4 %d times slower, share %v", slow, share), func(t *testing.T) {
+				tbl := rtable(2, 2)
+				tbl.Pools[0].PGs[0].Members = []Member{{Disk: 1}, {Disk: 2}, {Disk: 4}}
+				tbl.Pools[0].PGs[1].Members = []Member{{Disk: 1}, {Disk: 2}, {Disk: 3}}
+				s := reviewLoad(t, tbl, share, 32<<20)
+				s.s.Node(3).Disk(0).SetSlow(slow)
+				for pg := range uint32(2) {
+					s.add(pg, 1, 64)
+					s.add(pg, 256, 6)
+				}
+				s.run(10 * sec)
+				for pg := range uint32(2) {
+					for _, blocks := range []int{1, 256} {
+						var done, none int
+						var worst core.Tick
+						for _, q := range s.reqs {
+							if q.pg.Index == pg && q.blocks == blocks {
+								if done, worst = done+q.done, max(worst, q.worst); q.done == 0 {
+									none++
+								}
+							}
+						}
+						t.Logf("PG %d, %d blocks: %d writes, the slowest %d ms, %d writers with no answer", pg, blocks, done, worst/1000, none)
+					}
+				}
+				t.Logf("%d refused", s.refused)
+			})
 		}
 	}
 }
