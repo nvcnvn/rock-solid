@@ -46,8 +46,9 @@ type GroupStatus struct {
 	// leaderless is whether a metadata group's voters read name no leader while a majority is up,
 	// and electing whether that alone keeps it from Healthy, within a failover's budget.
 	leaderless, electing bool
-	// restore is the rule of a group a metadata restore made and has not loaded whole, empty for any other.
-	restore string
+	// held is the rule of a group whose leader answers clients nothing for now, one a metadata restore has not
+	// loaded whole or one that waits for a session table, empty for any other.
+	held string
 }
 
 // VoterChange is a control-plane voter's replacement or deletion: its node, whether it is done, and
@@ -251,11 +252,14 @@ func (v *view) groups() []GroupStatus {
 			}
 		}
 		s.Text += hangNear(lead)
+		if wait := v.waitsSessions(lead); wait != "" {
+			s.Health, s.held, s.Text = Unavailable, "sessions_behind", wait
+		}
 		if lead != nil && lead.Restoring && s.Leader != 0 && !s.NoMajority {
-			s.Health, s.restore = Unavailable, "restore_loading"
+			s.Health, s.held = Unavailable, "restore_loading"
 			s.Text = "restore loading: it answers no client until rock-solid meta restore ends"
 			if idle := us(lead.RestoreIdleUs); idle > restoreIdle {
-				s.restore = "restore_unfinished"
+				s.held = "restore_unfinished"
 				s.Text = fmt.Sprintf("restore unfinished: nothing loaded for %s, and it answers no client until rock-solid meta restore is run again, from the same export", idle.Round(time.Second))
 			}
 		}

@@ -79,6 +79,22 @@ func (v *view) drainWait(d *DrainWait) string {
 	return text + "the node has not answered, and is evicted once it says nothing for recall_timeout"
 }
 
+// sessionsWaitMin is how long a leader waits for a session table before status says so: a fetch takes a round trip.
+const sessionsWaitMin = 3 * time.Second
+
+// waitsSessions says that lead, a group's leader read or nil, holds its clients' requests until its node has a newer
+// session table, and what to look at.
+func (v *view) waitsSessions(lead *Replica) string {
+	if lead == nil || us(lead.SessionsWaitUs) < sessionsWaitMin {
+		return ""
+	}
+	text := fmt.Sprintf("its leader has held clients' requests for %s until its node has the session table's version %d", us(lead.SessionsWaitUs).Round(time.Second), lead.SessionsWant)
+	if v.ctl != nil && v.ctl.Sessions.Version < lead.SessionsWant {
+		return text + fmt.Sprintf(", which the control plane, at version %d, does not have", v.ctl.Sessions.Version)
+	}
+	return text + ": check that the node reaches the control-plane leader"
+}
+
 // fenceLacks names the storage nodes that keep the newest session table from being acknowledged: those with a disk
 // up that hold an older one, and those not read.
 func (v *view) fenceLacks() string {

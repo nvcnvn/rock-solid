@@ -146,6 +146,9 @@ var scenarios = map[string]func(c *cluster){
 	"restore_unfinished": func(c *cluster) {
 		c.node(1).Replicas[0].Restoring, c.node(1).Replicas[0].RestoreIdleUs = true, 60_000_000
 	},
+	"sessions_behind": func(c *cluster) {
+		c.node(1).Replicas[0].SessionsWant, c.node(1).Replicas[0].SessionsWaitUs = 99, 9_000_000
+	},
 	"session_evicting": func(c *cluster) {
 		c.node(10).Leader.Evictions = []Eviction{{Session: 1, Node: 1, FenceInUs: 9_000_000}}
 	},

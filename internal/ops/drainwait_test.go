@@ -3,6 +3,8 @@ package ops
 import (
 	"strings"
 	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 // What status says of the oldest drain is what ends it: a fence the storage nodes named have not taken, a PG short of
@@ -48,6 +50,29 @@ func TestStatusSaysWhatEndsAPurgesWait(t *testing.T) {
 		c.set(cl)
 		if got := cl.status().Text(); !strings.Contains(got, c.want) {
 			t.Errorf("%s: status\n%s\nwant it to hold\n%s", c.name, got, c.want)
+		}
+	}
+}
+
+// status names a group's leader that has held its clients' requests for a session table a few seconds, with the
+// version it waits for, and says when no newer one exists; a wait of a fetch's round trip shows nothing.
+func TestStatusSaysWhichSessionTableALeaderWaitsFor(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		want uint64
+		wait core.Tick
+		has  uint64
+		text string
+	}{
+		{"a table the control plane has", 7, 12_000_000, 8, "its leader has held clients' requests for 12s until its node has the session table's version 7: check that the node reaches the control-plane leader"},
+		{"one it never had", 7, 12_000_000, 2, "the session table's version 7, which the control plane, at version 2, does not have"},
+		{"a fetch's round trip", 7, 2_000, 8, ""},
+	} {
+		cl := newCluster(1)
+		cl.node(1).Replicas[0].SessionsWant, cl.node(1).Replicas[0].SessionsWaitUs = c.want, c.wait
+		cl.node(10).Ctl.Sessions.Version = c.has
+		if got := cl.status().Text(); c.text != "" && !strings.Contains(got, c.text) || c.text == "" && strings.Contains(got, "session table's version") {
+			t.Errorf("%s: status\n%s\nwant it to hold %q", c.name, got, c.text)
 		}
 	}
 }
