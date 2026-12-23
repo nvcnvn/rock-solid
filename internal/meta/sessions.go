@@ -27,11 +27,20 @@ const DeadWait = 2 * SessionLease
 // heartbeat interval.
 const stallAfter = core.Tick(2_000_000)
 
+// maxRestarts is how many restarts in a row keep a daemon from being evicted: an upgrade, its way
+// back and one more. A daemon that restarts for ever, which may be sooner than any of its
+// incarnations is acknowledged, would else never go.
+const maxRestarts = 3
+
 // maxSessionOps is the most session keys one Txn writes; what is left commits in the next.
 const maxSessionOps = 8192
 
 // ErrUnknownSession reports an eviction of a session that is not live.
 var ErrUnknownSession = errors.New("meta: unknown session")
+
+// ErrBarred reports an eviction of a session the control plane itself kept from serving until less
+// than a session_lease ago.
+var ErrBarred = errors.New("meta: the control plane kept the session from serving")
 
 // SessionStatus is what the leader answers a session heartbeat.
 type SessionStatus uint8
@@ -117,7 +126,9 @@ type SessionStart struct {
 
 // sessTimer is the leader's count for a live session: when it last renewed it, or started counting
 // it; its wait, 0 until measured; the highest request it answered and the raw time of its first
-// answer to it; and an eviction, with the node that first asked for it and when.
+// answer to it; an eviction, with the node that first asked for it and when; the last ask refused,
+// likewise; the table version of its incarnation that waits to be acknowledged, 0 while none does;
+// until when such a wait keeps it from being evicted; and its restarts in a row.
 type sessTimer struct {
 	id      uint64
 	at      lease.Time
@@ -127,6 +138,12 @@ type sessTimer struct {
 	evict   bool
 	evictBy uint32
 	evictAt core.Tick
+
+	refusedBy uint32
+	refusedAt core.Tick
+	raised    uint64
+	excused   core.Tick
+	restarts  int
 }
 
 // SessionTable is the committed session table.
@@ -239,15 +256,40 @@ func (c *Control) PlantLostNoReset() { c.plant.lostNoReset = true }
 func (c *Control) PlantAckReachableOnly() { c.plant.ackReachableOnly = true }
 
 // Evict stops renewing session id, as node by asks at now (CLOCK_BOOTTIME), which is fenced once
-// its lease runs out on the leader's clocks.
+// its lease runs out on the leader's clocks. It refuses with ErrBarred, and the owner asks again,
+// while the session may be silent for a wait of the control plane's own: no session could renew, or
+// its incarnation, one of its first maxRestarts in a row, was not acknowledged, until less than a
+// session_lease ago. A fence would then wait for the same storage nodes as the incarnation.
 func (c *Control) Evict(id uint64, by uint32, now core.Tick) error {
 	if !c.live(id) {
 		return ErrUnknownSession
 	}
-	if tm := c.timer(id, c.seen); !tm.evict {
+	tm := c.timer(id, c.seen)
+	few := tm.restarts <= maxRestarts || c.plant.barEachRestart
+	if (now < c.excused || few && (now < tm.excused || tm.raised != 0)) && !c.plant.evictBarred {
+		tm.refusedBy, tm.refusedAt = by, max(now, 1)
+		return ErrBarred
+	}
+	if !tm.evict {
 		tm.evict, tm.evictBy, tm.evictAt = true, by, now
 	}
 	return nil
+}
+
+// bar follows at now whether tm's session, e, waits for its raised incarnation to be acknowledged. Its
+// restarts are in a row until one comes a RecallTimeout after the last excuse ended, as an owner that
+// still waited asked in that time.
+func (c *Control) bar(tm *sessTimer, e *SessionEntry, now core.Tick) {
+	switch waits := e.Raised > c.sess.Acked; {
+	case waits && e.Raised != tm.raised:
+		if tm.raised == 0 && now >= tm.excused+RecallTimeout {
+			tm.restarts = 0
+		}
+		tm.raised = e.Raised
+		tm.restarts++
+	case !waits && tm.raised != 0:
+		tm.raised, tm.excused = 0, now+SessionLease
+	}
 }
 
 func (c *Control) live(id uint64) bool {
@@ -295,7 +337,10 @@ func (c *Control) stall(t lease.Time) {
 	c.seen = t
 }
 
+// restart starts every session's count over at t, and with it the lease each may serve before an
+// owner's ask evicts it.
 func (c *Control) restart(t lease.Time) {
+	c.excused = t.Boot + SessionLease
 	for i := range c.timers {
 		c.timers[i].at = t
 	}
@@ -322,6 +367,10 @@ type sessionPlants struct {
 	deadWaitLease, countOnOwnClock, answerWithoutLease, evictAtOnce, noFullLease bool
 	releaseOnCommit, ackReachableOnly, ackWaitsDown                              bool
 	answerOnCommit                                                               bool
+	// evictBarred and barEachRestart are the asks model's neg-evict-barred and neg-bar-each-restart: an
+	// eviction is taken whatever the control plane made its session wait for, or refused for the wait
+	// for an incarnation however many restarts came before it in a row.
+	evictBarred, barEachRestart bool
 	// lostNoReset is voldel's: a disk declared lost starts no new round of a volume's sweeps.
 	lostNoReset bool
 	// restoreKeepsListing and oldNames are voldel's neg-restore-keeps-listing and neg-restore-named-again:
@@ -391,6 +440,17 @@ func (c *Control) Evicting(t lease.Time, f func(id uint64, by uint32, since, lef
 	}
 }
 
+// Refused calls f with each live session whose eviction this leader last refused less than two
+// RecallTimeouts before now, in which an owner that still waits asks again: the node that asked, when,
+// and whether the session's incarnation is still not acknowledged.
+func (c *Control) Refused(now core.Tick, f func(id uint64, by uint32, at core.Tick, waits bool)) {
+	for i := range c.timers {
+		if tm := &c.timers[i]; tm.refusedAt != 0 && !tm.evict && now-min(tm.refusedAt, now) < 2*RecallTimeout && c.live(tm.id) {
+			f(tm.id, tm.refusedBy, tm.refusedAt, tm.raised != 0)
+		}
+	}
+}
+
 // acknowledged reports whether every node with a disk committed up holds session-table version
 // v and, given d, acknowledges d's round.
 func (c *Control) acknowledged(v uint64, d *chunkstore.DeletingVolume) bool {
@@ -439,6 +499,7 @@ func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *Contro
 		if j < len(c.timers) && c.timers[j].id == e.ID {
 			tm = c.timers[j]
 		}
+		c.bar(&tm, &e, t.Boot)
 		timers = append(timers, tm)
 	}
 	c.timers = timers

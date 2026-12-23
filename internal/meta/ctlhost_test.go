@@ -1166,7 +1166,7 @@ func TestAnOwnersAskToEvictReachesTheControl(t *testing.T) {
 	r := newHostRun(t)
 	r.lead()
 	started := r.start(core.NodeID{Node: 9, Loop: 2}, 5)
-	if len(started) != 1 {
+	if r.run(SessionLease); len(started) != 1 {
 		t.Fatalf("started %+v", started)
 	}
 	beat := func() SessionStatus {

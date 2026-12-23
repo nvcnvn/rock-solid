@@ -49,6 +49,7 @@ var noCalls = map[string]string{
 	"TestReplayedRequestsReturnTheirFirstFinalResult":              "one state fed Txns, each result returned by the call",
 	"TestResentFSOpsReturnTheirFirstFinalResult":                   "one state fed Txns, each result returned by the call",
 	"TestTheDiskRecordKeepsItsIdentitiesAcrossFailovers":           "synchronous calls to the control plane, each proposal settled before the next",
+	"TestOnlyADaemonThatKeepsRestartingIsEvicted":                  "each heartbeat answered by the call, a daemon left without answers evicted, which fails the run, as does an eviction not taken within a bound",
 	"TestNodesKeepTheirReplicasCurrentAcrossFailoversAndRestarts":  "node heartbeats only, every node and replica settled within a bound of each heal, which fails the run otherwise",
 	"TestAuditorQuietOnAHaltedReplica":                             "node heartbeats only, every node and replica but the one voter it halts settled within a bound of each heal, which fails the run otherwise",
 	"TestAuditorQuietOnPassingSeeds":                               "node heartbeats only, every node and replica settled within a bound of each heal, which fails the run otherwise",

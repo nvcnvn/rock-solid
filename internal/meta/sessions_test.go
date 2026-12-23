@@ -765,11 +765,11 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 
 // sessionRunCalls is sessionRun with calls as its registry of each client's start, at twice the
 // client's number, and heartbeat, one above: a client sends each again until it is answered, so one
-// open for the run's last sessQuiet, with no fault in its last 50 s, has hung.
+// open for the run's last sessQuiet, with no fault in its last 50 s, has hung. Its leaders take
+// every ask to evict, as the sessions model does: a fence must be safe whenever its eviction comes.
 func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string, fz *sessFuzzer, calls *sim.Calls) error {
-	const sessQuiet = 10 * sec
-	const step = core.Tick(10_000)
-	const faultsEnd, end = 90 * sec, 140 * sec
+	const step, faultsEnd, end, sessQuiet = core.Tick(10_000), 90 * sec, 140 * sec, 10 * sec
+	pl.evictBarred = true
 	rng := rand.New(rand.NewPCG(seed, 7))
 	lag := rand.New(rand.NewPCG(seed, 8))
 	part := rand.New(rand.NewPCG(seed, 9))
