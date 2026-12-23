@@ -95,7 +95,11 @@ func (u *upgradeRun) step() {
 		}
 	}
 	u.check()
-	if now := r.s.Time(); u.working && now >= u.next {
+	switch now := r.s.Time(); {
+	case !u.working:
+		// A finalize asked for before the operator's last repair may commit after it, and stops a node rolled back meanwhile.
+		u.putBack(now + 2*Interval)
+	case now >= u.next:
 		u.next = now + Interval/2 + core.Tick(u.rng.Below(uint64(2*Interval)))
 		u.act(now)
 	}
@@ -137,24 +141,32 @@ func (u *upgradeRun) check() {
 	}
 }
 
-// act restarts a node whose process stopped on release 2, else asks the leader to finalize, or restarts one node
-// on the other release: a voter only while the other two are up.
-func (u *upgradeRun) act(now core.Tick) {
-	r := u.r
-	end := now + 10*Interval
+// putBack restarts on release 2, by end, a node whose process stopped for its release, and reports whether there was one.
+func (u *upgradeRun) putBack(end core.Tick) bool {
 	stopped := uint32(0)
 	u.each(func(id uint32) {
 		if u.stopped(id) {
 			stopped = id
 		}
 	})
-	if stopped != 0 {
-		u.stops++
-		if stopped >= firstStore {
-			u.nodeStops++
-		}
-		u.rel[stopped] = 2
-		r.crash(stopped, 100_000+core.Tick(u.rng.Below(uint64(Interval))), end)
+	if stopped == 0 {
+		return false
+	}
+	u.stops++
+	if stopped >= firstStore {
+		u.nodeStops++
+	}
+	u.rel[stopped] = 2
+	u.r.crash(stopped, 100_000+core.Tick(u.rng.Below(uint64(Interval))), end)
+	return true
+}
+
+// act puts back a stopped node, else asks the leader to finalize, or restarts one node on the other release: a voter
+// only while the other two are up.
+func (u *upgradeRun) act(now core.Tick) {
+	r := u.r
+	end := now + 10*Interval
+	if u.putBack(end) {
 		return
 	}
 	if u.rng.Chance(1, 4) {
