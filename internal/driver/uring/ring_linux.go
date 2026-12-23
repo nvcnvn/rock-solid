@@ -274,7 +274,7 @@ func (r *Ring) open(path string, flags int, fua bool) (*Disk, error) {
 		_ = unix.Close(fd)
 		return nil, fmt.Errorf("uring: sizing %s: %w", path, err)
 	}
-	if size%core.BlockSize != 0 {
+	if size == 0 || size%core.BlockSize != 0 {
 		_ = unix.Close(fd)
 		return nil, fmt.Errorf("uring: opening %s: %w: %d bytes", path, ErrNotBlocks, size)
 	}
@@ -536,8 +536,8 @@ func (r *Ring) Waiting() bool {
 // InFlight is the entries submitted and not yet reaped.
 func (r *Ring) InFlight() int { return int(r.inflight) }
 
-// ErrNotBlocks reports a disk file whose size is not whole blocks.
-var ErrNotBlocks = errors.New("uring: size is not whole blocks")
+// ErrNotBlocks reports a disk whose size is not one or more whole blocks.
+var ErrNotBlocks = errors.New("uring: size is not one or more whole blocks")
 
 // CreateFile makes a disk file of size bytes, every byte written, and makes it and its directory
 // entry durable, so later writes into it are overwrites that commit no file system journal.
