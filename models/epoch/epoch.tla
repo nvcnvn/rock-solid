@@ -126,9 +126,10 @@ VARIABLES
     rdrp,     \* [Disk -> SUBSET [c, v]]: versions a replay drops at a decision marker, mapped until a restart
     ahd,      \* [Disk -> SUBSET Chunk]: chunks a disk lists only as its copy was ahead of the kept version (Ahead),
               \* and stays there once a restart ended that listing, until its primary recovers it (Lacks)
-    ldrp,     \* [Disk -> SUBSET [c, v]]: gated versions a store dropped of a PG that left its disk, or with
-              \* IgnoreImageFlag at an image entry, until a restart
-    mrecv,    \* [Disk -> SUBSET [p, k, ent, se]]: with ActivateBeforeDurable, lists not yet durable
+    ldrp,     \* [Disk -> SUBSET [c, v]]: gated versions a store dropped, until a restart: of a PG that left its
+              \* disk, one an earlier marker kept (Marked), or with IgnoreImageFlag at an image entry
+    mrecv,    \* [Disk -> SUBSET [p, k, ent, se, pin]]: with "inflight", or ActivateBeforeDurable, lists a disk
+              \* logs that are not durable yet
     gat,      \* [Disk -> SUBSET [c, v]]: versions a store keeps gated, unsettled, after a restart or a lost lead
     failed,   \* [Disk -> SUBSET [c, v]]: versions of its current intervals a member refused or
               \* failed, in memory only
@@ -755,16 +756,32 @@ Reactive ==
 AskUnanswered(p) == reqIv[p] = Cur(p) /\ ~TableRoom
 
 -----------------------------------------------------------------------------
+\* Version g is of an interval before the newest whose decision disk d persisted
+\* for its PG. If d still keeps it gated, that decision kept it: d is the primary
+\* that persisted it, and it maps only at an activation that never came. A
+\* replay maps g at that decision's marker, so what d drops of it later comes
+\* back with a restart, until a recovery of the chunk.
+Marked(d, g) == IvOfV(g.v) < persIv[d][ChunkPG[g.c]]
+
 \* A disk p left that table e still names (Left) may hold the one whole copy of a
 \* chunk. Peering and recovery read no disk the table no longer names, and it
 \* names none of them again but as a member, so d's store then drops its gated
 \* versions of p, as a decision keeping none of them would. With
 \* SettleLeftEarly it drops them once e's current interval leaves d out; with
-\* LeftNeverSettles, never.
+\* LeftNeverSettles, never. A marked version it maps instead, as a restart
+\* would, so that d answers its next peering with it; with LeftOverMarker it
+\* drops that too.
 LeftGated(G, e, d) ==
     {g \in G : LET p == ChunkPG[g.c] IN
                  IF Bug("SettleLeftEarly") THEN d \notin Mem(p, tbl[e][p].iv)
                  ELSE ~Bug("LeftNeverSettles") /\ ~Named(e, p, d)}
+
+\* While d logs a decision of p, which versions a replay will map is not settled:
+\* the drop waits until the decision is durable (Persist), and with
+\* LeftDropBesidePersist it does not, so it drops one the marker then keeps.
+DropWaits(d, g) == /\ "inflight" \in plan.f
+                   /\ \E x \in mrecv[d] : x.p = ChunkPG[g.c]
+                   /\ ~Bug("LeftDropBesidePersist")
 
 -----------------------------------------------------------------------------
 \* Peering
@@ -823,13 +840,15 @@ OldPrimaries(n, p, k) ==
 \* the primary decides, so the model takes the answers at the decision.
 \* With lease expiry left open, the grants a member knows of to such nodes
 \* lapse when it answers, as if it waited them out; a grant it forgot in a
-\* restart blocks it until it lapses on its own.
+\* restart blocks it until it lapses on its own. Nor does a disk answer while a
+\* list of its is in flight to its log.
 CanAnswer(d, p, k) ==
     LET n == IF OldDiskAnswers(d) THEN dhost[d] ELSE dnode[d]
     IN /\ n # 0
        /\ Running(n)
        /\ ~rw[n]
        /\ IvAt(n, p) = k
+       /\ "inflight" \in plan.f => mrecv[d] = {}
        /\ \A X \in OldPrimaries(n, p, k) :
             IF Clocks THEN ~GrantKnown(n, X) ELSE ~(GrantLive(n, X) /\ gr[n][X].fg)
 
@@ -929,10 +948,11 @@ Adopt(n, e) ==
     /\ LET d == ddisk[n]
            Demoted == {[c |-> r.c, v |-> r.v] : r \in (pend \ pend') \cup (refd \ refd')}
            G == gat[d] \cup {g \in Demoted : ~Bug("MapOnDemote")}
+           L == {g \in LeftGated(G, e, d) : ~DropWaits(d, g)}
            W == GiveUpsAdopted(n, e)
            kept == [c \in W |-> Reverted(d, c)]
-       IN /\ gat' = [gat EXCEPT ![d] = {g \in G \ LeftGated(G, e, d) : g.c \notin W}]
-          /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ \cup LeftGated(G, e, d) : g.c \notin W}]
+       IN /\ gat' = [gat EXCEPT ![d] = {g \in G \ L : g.c \notin W}]
+          /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ \cup {x \in L : ~Marked(d, x) \/ Bug("LeftOverMarker")} : g.c \notin W}]
           /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> IF c \in W THEN kept[c] ELSE @[c]]]
           /\ rcv' = [rcv EXCEPT ![d] = [c \in Chunk |-> IF c \in W /\ kept[c] = {} THEN NoRcv ELSE @[c]]]
           /\ miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF c \in W THEN NoMiss ELSE @[c]]]
@@ -1212,10 +1232,14 @@ TheDec(n, p, k) == CHOOSE x \in dec : x.p = p /\ x.k = k /\ x.n = n /\ x.r = run
 \* model, and a version behind the floor comes back mapped, not gated.
 Unmapped(d, c) == GatedOn(dnode[d], d, c)
 
+\* A decision keeping K has d drop no version of c that a replay maps again.
+NoneMarked(d, c, K) == \A v \in Unkept(Unmapped(d, c), K) : ~Marked(d, [c |-> c, v |-> v])
+
 \* Whether d's copy of c is the image of the kept version K: it lists nothing,
 \* holds K once settling drops the versions above it it never mapped, and its
 \* last recovery was logged at or below K (a recovery under a version above K
-\* loses the copied versions with that version). Settling leaves it K's
+\* loses the copied versions with that version), and none of those above K is
+\* marked (ImageOverMarker takes it for K's image then). Settling leaves it K's
 \* image, so its entry is an image entry: persisted so that replay drops those
 \* versions at the marker, but no listing; it serves, is a source and holds no
 \* write. ListImageHolder lists such a member that is not the primary,
@@ -1225,16 +1249,20 @@ IsImage(d, p, k, c, K) ==
     /\ ~Unproven(d, c)
     /\ \/ Newest(Held(d, c) \ Unkept(Unmapped(d, c), K)) = K
        \/ Bug("MergeOnDropped") /\ d = PrimDisk(p, k) /\ K \in dlog[d][c] \cup {0}
+    /\ \/ NoneMarked(d, c, K)
+       \/ Bug("ImageOverMarker")
     /\ \/ rcv[d][c].v <= K
        \/ Bug("ImageOverDroppedRecovery") /\ d = PrimDisk(p, k)
     /\ IF d = PrimDisk(p, k) THEN ~Bug("ForgetImage") ELSE ~Bug("ListImageHolder")
 
 \* Disk d lists nothing of c and holds v once settling drops the versions above
-\* it that it never mapped: its running store can serve v.
+\* it that it never mapped, none marked: its store can serve v, restarted too.
 CouldServe(d, c, v) ==
     /\ miss[d][c] = NoMiss
     /\ ~Unproven(d, c)
     /\ Newest(Held(d, c) \ Unkept(Unmapped(d, c), v)) = v
+    /\ \/ NoneMarked(d, c, v)
+       \/ Bug("ImageOverMarker")
     /\ rcv[d][c].v <= v
 
 \* The version peering over V keeps in place of v, a version of LS or later
@@ -1274,7 +1302,11 @@ ReplayEntry(ls, se) == IF Bug("IgnoreImageFlag") THEN ls ELSE se
 \* mapped (LeftDropInMemory). With IgnoreImageFlag replay reads no image entry.
 LeftPinned(d, p) ==
     IF Bug("LeftDropInMemory") \/ Bug("IgnoreImageFlag") THEN {}
-    ELSE {g \in ldrp[d] : ChunkPG[g.c] = p}
+    ELSE {g \in ldrp[d] : ChunkPG[g.c] = p /\ ~Marked(d, g)}
+
+\* What disk d's store drops of p for good when it persists the entries e: a
+\* marked version it drops in memory alone.
+PinnedDrops(d, p, e) == {g \in Drops(d, p, e) : ~Marked(d, g)}
 
 \* The chunks of p that disk d lists by the entries e, though it held them whole
 \* above the kept version and listed them for no gap: what it lists them for is
@@ -1300,10 +1332,10 @@ PersistAll(P, p, k, ls, se, a) ==
                    ELSE miss[d]]
     /\ persIv' = [d \in Disk |-> IF d \in P THEN [persIv[d] EXCEPT ![p] = k] ELSE persIv[d]]
     /\ drp' = [d \in Disk |-> IF d \in P
-                  THEN drp[d] \cup Drops(d, p, ReplayEntry(ls[d], se[d])) \cup LeftPinned(d, p)
+                  THEN drp[d] \cup PinnedDrops(d, p, ReplayEntry(ls[d], se[d])) \cup LeftPinned(d, p)
                   ELSE drp[d]]
     /\ ldrp' = [d \in Disk |-> IF d \in P
-                   THEN (ldrp[d] \ LeftPinned(d, p)) \cup (Drops(d, p, se[d]) \ Drops(d, p, ReplayEntry(ls[d], se[d])))
+                   THEN (ldrp[d] \ LeftPinned(d, p)) \cup (Drops(d, p, se[d]) \ PinnedDrops(d, p, ReplayEntry(ls[d], se[d])))
                    ELSE ldrp[d]]
     /\ rdrp' = [d \in Disk |-> IF d \in P
                   THEN rdrp[d] \cup ReplayDrops(d, p, ReplayEntry(ls[d], se[d]))
@@ -1361,6 +1393,13 @@ PeerOpen(n, p) ==
 PeerPersists(n, p) ==
     LET k == IvAt(n, p)
     IN IF Stalls(n, p, k) THEN SUBSET (UpIn(p, k) \ full) ELSE {UpIn(p, k) \ full}
+
+\* With "inflight", the up members of k outside P whose stores log their lists as
+\* the primary decides, durable later (Persist) or lost to a restart: the
+\* primary, which logs its own at once, and any others.
+InFlight(p, k, P) ==
+    IF "inflight" \notin plan.f THEN {{}}
+    ELSE {F \in SUBSET (UpIn(p, k) \ (P \cup full)) : PrimDisk(p, k) \in P \cup full \cup F}
 
 TornSets(n, p) ==
     IF TornLists
@@ -1449,7 +1488,7 @@ PeerOn(n, p, J, P, U) ==
        /\ ownw' = {r \in ownw : ~(r.n = n /\ ChunkPG[r.c] = p /\ r.v \in gone[r.c])}
        /\ IF Bug("ActivateBeforeDurable")
           THEN /\ mrecv' = [d \in Disk |-> IF d \in UpIn(p, k)
-                               THEN mrecv[d] \cup {[p |-> p, k |-> k, ent |-> lists[d], se |-> se[d]]}
+                               THEN mrecv[d] \cup {[p |-> p, k |-> k, ent |-> lists[d], se |-> se[d], pin |-> LeftPinned(d, p)]}
                                ELSE mrecv[d]]
                /\ Activated(n, p, k, K, lists)
                /\ UNCHANGED <<rot, fix, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, gat>>
@@ -1457,7 +1496,11 @@ PeerOn(n, p, J, P, U) ==
           THEN /\ PersistAll(P, p, k, lists, se, FALSE)
                /\ reports' = IF Bug("ReportBeforeActivate") THEN reports \cup {Rep(n, p, k)}
                              ELSE reports
-               /\ UNCHANGED <<pr, act, mrecv, pend, refd, ackd, wst>>
+               /\ \E F \in InFlight(p, k, P) :
+                    mrecv' = [d \in Disk |-> IF d \in F
+                                THEN mrecv[d] \cup {[p |-> p, k |-> k, ent |-> lists[d], se |-> se[d], pin |-> LeftPinned(d, p)]}
+                                ELSE mrecv[d]]
+               /\ UNCHANGED <<pr, act, pend, refd, ackd, wst>>
           ELSE /\ PersistAll(P, p, k, lists, se, TRUE)
                /\ Activated(n, p, k, K, lists)
                /\ UNCHANGED mrecv
@@ -1488,6 +1531,7 @@ Activate(n, p) ==
        /\ ~pr[n][p].act
        /\ PrimNode(p, k) = n
        /\ Decided(n, p, k)
+       /\ "inflight" \in plan.f => \A d \in UpIn(p, k) : mrecv[d] = {}
        /\ \A d \in R : /\ dnode[d] # 0 /\ Running(dnode[d]) /\ IvAt(dnode[d], p) = k /\ d \notin full
                        /\ Heard(d, p, k) \/ Bug("ListPastRestart")
        /\ PersistAll(R, p, k, lists, se, TRUE)
@@ -1498,23 +1542,30 @@ Activate(n, p) ==
                       dlog, rcv, mrecv, failed, pv, pin, known, sf, cf, rm, vers, sends, dmn, bad, lsrc, leaseVars,
                       clockVars, raftVars>>
 
-\* With ActivateBeforeDurable, a member persists its list after activation,
-\* and a restart loses a list it has not persisted yet.
+\* A list a disk logs turns durable, or a restart loses it. With "inflight" the
+\* disk's node may hold a later table by then, even one that no longer names the
+\* disk, whose drop waited for it (DropWaits); the store settles by the list, and
+\* pins the drops it had made as it began to log (pin). With
+\* ActivateBeforeDurable a member persists its list after activation.
 Persist(d) ==
     \E x \in mrecv[d] :
        /\ dnode[d] # 0
        /\ Running(dnode[d])
-       /\ IvAt(dnode[d], x.p) = x.k
+       /\ IvAt(dnode[d], x.p) = x.k \/ "inflight" \in plan.f
        /\ d \notin full
        /\ miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF c \in ChunksOf(x.p) THEN x.ent[c] ELSE miss[d][c]]]
        /\ persIv' = [persIv EXCEPT ![d][x.p] = x.k]
-       /\ drp' = [drp EXCEPT ![d] = @ \cup Drops(d, x.p, ReplayEntry(x.ent, x.se)) \cup LeftPinned(d, x.p)]
-       /\ ldrp' = [ldrp EXCEPT ![d] = (@ \ LeftPinned(d, x.p)) \cup (Drops(d, x.p, x.se) \ Drops(d, x.p, ReplayEntry(x.ent, x.se)))]
+       /\ drp' = [drp EXCEPT ![d] = @ \cup PinnedDrops(d, x.p, ReplayEntry(x.ent, x.se)) \cup x.pin]
        /\ rdrp' = [rdrp EXCEPT ![d] = @ \cup ReplayDrops(d, x.p, ReplayEntry(x.ent, x.se))]
        /\ ahd' = [ahd EXCEPT ![d] = (@ \ ChunksOf(x.p)) \cup Ahead(d, x.p, x.ent)]
        /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> IF c \in ChunksOf(x.p) THEN 0 ELSE dbt[d][c]]]
        /\ lost' = [lost EXCEPT ![d] = @ \ {x.p}]
-       /\ gat' = [gat EXCEPT ![d] = {g \in @ : ChunkPG[g.c] # x.p}]
+       /\ LET G == IF "inflight" \in plan.f /\ d = PrimDisk(x.p, x.k) THEN gat[d] \ Drops(d, x.p, x.se)
+                   ELSE {g \in gat[d] : ChunkPG[g.c] # x.p}
+              L == LeftGated(G, ep[dnode[d]], d)
+          IN /\ gat' = [gat EXCEPT ![d] = G \ L]
+             /\ ldrp' = [ldrp EXCEPT ![d] = (@ \ x.pin) \cup (Drops(d, x.p, x.se) \ PinnedDrops(d, x.p, ReplayEntry(x.ent, x.se)))
+                                               \cup {g \in L : ~Marked(d, g)'}]
        /\ mrecv' = [mrecv EXCEPT ![d] = mrecv[d] \ {x}]
        /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, failed, priVars,
                       dataVars, leaseVars, clockVars, raftVars>>
@@ -2861,6 +2912,7 @@ NetFault(h, g, to) ==
 \* primary's own failed write before it, tore on the disk is in doubt the same
 \* way (TornDoubts). With "stop2",
 \* only node 3 restarts; with "aimed", only node 2; with "aimed1", only node 1;
+\* with "inflight", a decision's records turn durable in a step of their own;
 \* with "last", only once the plan's changes are all made.
 TopRotted(d, header) ==
     {c \in Chunk : LET v == Newest(dlog[d][c])
@@ -2975,7 +3027,7 @@ RestartState(n) ==
     /\ \E ck \in IF ldrp[ddisk[n]] = {} THEN {FALSE} ELSE BOOLEAN :
        LET d == ddisk[n]
            K == IF ck THEN ldrp[d] ELSE {}
-           G == (gat[d] \cup {g \in [c : Chunk, v : UNION {dlog'[d][c] : c \in Chunk}] :
+           G == ({g \in gat[d] : ~Marked(d, g)} \cup {g \in [c : Chunk, v : UNION {dlog'[d][c] : c \in Chunk}] :
                                 /\ g.v \in dlog'[d][g.c]
                                 /\ persIv[d][ChunkPG[g.c]] > 0
                                 /\ IvOfV(g.v) >= persIv[d][ChunkPG[g.c]]
@@ -4286,6 +4338,16 @@ LeftBackPlans == {[Plan(<<Tab(2, <<2, 3, 1>>, <<"up", "down", "up">>, {3}), Remo
 \* decision it persisted once back.
 LeftLeadBackPlans == {Plan(<<Tab(2, <<3, 2, 1>>, <<"up", "up", "up">>, {3}), RemoveM(2),
                              Tab(2, <<2, 1, 3>>, <<"up", "up", "up">>, {})>>, <<Partial2[1]>>, {"restart", "stop2", "settled", "last"})}
+\* ci-decided-unactivated: PG 2's primary 2 persists the decision of an interval
+\* without member 1, which kept a write 1 never logged, and the next table ends
+\* that interval before it activates and leaves 2 out; member 1 has peering drop
+\* the write. The disk leads again, then restarts. ci-decided-then-left: the
+\* table has 2 leave instead, down, and the PG drops it before it comes back.
+Decided2 == Mark(1, "down")
+UnactivatedPlans == {Plan(<<Decided2, Tab(2, <<2, 3, 1>>, <<"down", "up", "up">>, {}), Mark(2, "up")>>, <<Partial2[1]>>, {"restart", "aimed", "last"})}
+UnactivatedLeftPlans == {Plan(<<Decided2, Tab(2, <<3, 1, 2>>, <<"up", "up", "down">>, {2}), RemoveM(2),
+                                Tab(2, <<2, 3, 1>>, <<"up", "up", "up">>, {})>>, <<Partial2[1]>>, {"restart", "aimed", "last"})}
+LeftInFlightPlans == WithFlags(UnactivatedLeftPlans, {"inflight"})
 \* neg-settle-left-early: a replica restarted and swapped out in one table
 \* (ReplaceUp), then the primary in maintenance, so the swapped-out replica
 \* answers peering of the next interval. A replica leaves the current interval
