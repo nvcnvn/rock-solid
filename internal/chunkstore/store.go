@@ -387,12 +387,14 @@ type Store struct {
 	erased int
 	gated  []uint32
 
-	checkpointing                  bool
-	piece                          disklog.Ticket
-	inPiece                        bool
-	piecesOut                      int
-	replayLSN, stallFor            uint64
-	retryAfter, retried, failedNow bool
+	checkpointing       bool
+	piece               disklog.Ticket
+	inPiece             bool
+	piecesOut           int
+	replayLSN, stallFor uint64
+	// failed is set when a checkpoint fails, until a due one begins in its place, and retryAfter until
+	// a round is durable.
+	failed, retryAfter bool
 	// full is set when a decision's persist fails for room, until the log may open a segment for one.
 	full   bool
 	copies copyShort
@@ -1657,7 +1659,6 @@ func (s *Store) deliver(ctx *core.Context, f *fetch, o *op) {
 }
 
 func (s *Store) pump(ctx *core.Context, out *Output) {
-	s.failedNow = false
 	i := 0
 	for {
 		for ; i < len(s.lout.Events); i++ {
@@ -1757,13 +1758,13 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 			panic("chunkstore: checkpoint done with no flush running: " + err.Error())
 		}
 		s.piecesDead(dead)
-		s.checkpointing, s.rebuilt, s.retried = false, false, false
+		s.checkpointing, s.rebuilt = false, false
 		s.watchRuns(ctx.Now, false)
 		s.shardsCheckpointed(ctx, out)
 	case disklog.CheckpointFailed:
 		s.piecesDead(s.ix.Tree().FlushFailed())
 		s.shardFlushesFailed()
-		s.checkpointing, s.inPiece, s.piecesOut, s.retryAfter, s.failedNow, s.pieceWait, s.piecesDone = false, false, 0, true, true, false, false
+		s.checkpointing, s.inPiece, s.piecesOut, s.retryAfter, s.failed, s.pieceWait, s.piecesDone = false, false, 0, true, true, false, false
 	case disklog.ManifestLoaded:
 		s.manifestLoaded(ctx)
 	case disklog.BlobRead:
@@ -2121,6 +2122,7 @@ func (s *Store) beginCheckpoint(ctx *core.Context, due bool, out *Output) {
 	tree := s.ix.Tree()
 	froze, err, replayLSN := false, error(nil), s.replayPoint()
 	if due {
+		s.failed = false
 		s.ix.Pass(replayLSN)
 		froze, err = tree.BeginFlush()
 	} else {

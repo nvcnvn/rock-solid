@@ -72,6 +72,38 @@ func (r *rig) flushTree(owner uint32, tree *lsm.Tree, failAt int) (wrote, dead [
 	return wrote, nil
 }
 
+// mergedRig is a host with owner 6's shard on the round driver, whose tree has a merge step and a
+// memtable for the next checkpoint to write.
+func mergedRig(t *testing.T) (*rig, *lsm.Tree) {
+	r := newRig(t)
+	r.host.AddRemote(6, 1, 6, disklog.Replica{Group: 3, ID: 6})
+	tree, err := lsm.New(lsm.Config{MaxPiece: 512})
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(k string) {
+		if err := tree.Put([]byte(k), bytes.Repeat([]byte("v"), 200)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 4 {
+		put(fmt.Sprint("a", i))
+		r.flushTree(6, tree, 0)
+	}
+	c := tree.PickCompaction()
+	if c == nil {
+		t.Fatal("no merge due")
+	}
+	c.Run()
+	if err := tree.Install(c); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 4 {
+		put(fmt.Sprint("b", i))
+	}
+	return r, tree
+}
+
 // A checkpoint fails for want of room at each piece of a shard on the round driver's flush, which
 // writes its merge's result and then its memtable's run: before a run is whole, between the two, and
 // after the last with the shard's word that it is done still on its way. The tree keeps every run it
@@ -81,32 +113,7 @@ func (r *rig) flushTree(owner uint32, tree *lsm.Tree, failAt int) (wrote, dead [
 func TestAFailedCheckpointKeepsTheRunsAShardsTreeKeeps(t *testing.T) {
 	kept, freed := 0, 0
 	for failAt := 1; ; failAt++ {
-		r := newRig(t)
-		r.host.AddRemote(6, 1, 6, disklog.Replica{Group: 3, ID: 6})
-		tree, err := lsm.New(lsm.Config{MaxPiece: 512})
-		if err != nil {
-			t.Fatal(err)
-		}
-		put := func(k string) {
-			if err := tree.Put([]byte(k), bytes.Repeat([]byte("v"), 200)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		for i := range 4 {
-			put(fmt.Sprint("a", i))
-			r.flushTree(6, tree, 0)
-		}
-		c := tree.PickCompaction()
-		if c == nil {
-			t.Fatal("no merge due")
-		}
-		c.Run()
-		if err := tree.Install(c); err != nil {
-			t.Fatal(err)
-		}
-		for i := range 4 {
-			put(fmt.Sprint("b", i))
-		}
+		r, tree := mergedRig(t)
 		wrote, dead := r.flushTree(6, tree, failAt)
 		if len(wrote) < failAt {
 			break
@@ -129,5 +136,30 @@ func TestAFailedCheckpointKeepsTheRunsAShardsTreeKeeps(t *testing.T) {
 	}
 	if kept == 0 || freed == 0 {
 		t.Fatalf("the failed checkpoints kept %d pieces and freed %d, want some of each", kept, freed)
+	}
+}
+
+// A shard leaves the disk between a checkpoint that failed and the next. The pieces its tree kept for
+// that one, which no manifest names, die with those a manifest does, or they would hold their room
+// until a restart.
+func TestARemovedShardsPiecesOfAFailedCheckpointDie(t *testing.T) {
+	for failAt := 1; ; failAt++ {
+		r, tree := mergedRig(t)
+		wrote, dead := r.flushTree(6, tree, failAt)
+		if len(wrote) < failAt {
+			t.Fatal("no failed checkpoint left a piece the tree keeps")
+		}
+		kept := slices.DeleteFunc(slices.Clone(wrote), func(p disklog.BlobRef) bool { return slices.Contains(dead, p) })
+		if len(kept) == 0 {
+			continue
+		}
+		r.host.RemoveRemote(6, 0)
+		gone := r.host.Gone(nil)
+		for _, p := range kept {
+			if !slices.Contains(gone, p) {
+				t.Fatalf("the removed shard's dead pieces %v lack %v, which its tree kept", gone, p)
+			}
+		}
+		return
 	}
 }

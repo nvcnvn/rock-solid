@@ -190,7 +190,7 @@ func (s *Store) failStalled(ctx *core.Context) {
 	if s.cl.noVictim != nil {
 		s.cl.noVictim()
 	}
-	s.cl.refused, s.cl.refusedAt, s.retried = RefusedRoom, ctx.Now, false
+	s.cl.refused, s.cl.refusedAt = RefusedRoom, ctx.Now
 	s.log.FailStalled(ctx, &s.lout)
 }
 

@@ -439,9 +439,6 @@ func (a *RoundShard) Mail(ctx *core.Context, m *loop.Mail, out []core.Action) []
 		}
 		a.piece()
 	case loop.MailFlushFailed:
-		if !a.manifested && !a.named || a.snapFlush {
-			a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyFull, Owner: a.cfg.Owner})
-		}
 		a.snapFlush = false
 		if a.flushing {
 			a.flushing = false
@@ -585,9 +582,7 @@ func (a *RoundShard) beginFlush(cp uint64) {
 		a.mark, a.conf, a.snapFrozen = mark, conf, a.snapTaken
 	}
 	if a.snapTaken && !a.snapNaming {
-		if a.snapFlush = a.snapFrozen || a.plant.snapAnyFlush; !a.snapFlush {
-			a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyFull, Owner: a.cfg.Owner})
-		}
+		a.snapFlush = a.snapFrozen || a.plant.snapAnyFlush
 	}
 	a.flushing = true
 	a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyRuns, Owner: a.cfg.Owner, LSN: cp, Refs: slices.Clone(tree.CarriedRuns()), Bounds: slices.Clone(tree.Bounds())})

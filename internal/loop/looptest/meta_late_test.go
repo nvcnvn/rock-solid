@@ -66,7 +66,6 @@ func lateReply(t *testing.T, before int, plant bool) (ran bool, lost string) {
 	// fail hands the store the pieces held back, one at a time, until one finds no room.
 	fail := func() bool {
 		log.SetNoRoom(true)
-		defer log.SetNoRoom(false)
 		for was := failed; failed == was; {
 			if len(pieces) == 0 {
 				return false
@@ -92,16 +91,16 @@ func lateReply(t *testing.T, before int, plant bool) (ran bool, lost string) {
 	if !fail() {
 		return false, ""
 	}
-	sh.propose(1, 1, 60)
+	// With no room still, the store begins the second once the round of this Txn is durable.
 	holdLate = true
-	sh.r.S.RemoteFull()
+	sh.propose(1, 1, 60)
 	pass()
 	if len(late) != 1 || len(late[0].Data) > 0 || !fail() {
 		return false, ""
 	}
 	holdLate, slow = false, true
+	log.SetNoRoom(false)
 	base, was := log.DurableLSN(), manifests
-	sh.r.S.RemoteFull()
 	log.Hold()
 	sh.r.Write(storetest.Chunk(1), 0, storetest.Fill(core.BlockSize, 7), 0)
 	if log.DurableLSN() != base || len(asks) == 0 && log.CheckpointDue() {

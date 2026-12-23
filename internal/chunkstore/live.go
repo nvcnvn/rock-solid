@@ -167,14 +167,16 @@ func (s *Store) floorDue() bool {
 	return s.replayPoint() >= oldest
 }
 
-// nextCheckpoint begins the checkpoint wanted, if none runs. After one failed it waits for a round to be
-// durable, or, with items waiting and no round in flight to end that wait, for the next call: begun
-// again in the call it failed in (failedNow), it would fail the same way, and so on without end.
+// nextCheckpoint begins the checkpoint wanted, if none runs. After one failed it waits until a round is
+// durable or the log has what that one lacked (disklog.Log.CheckpointRetry), so a pass of the loop,
+// which calls the store again while a replica on it replies, begins no failing one twice. The next is due
+// in the failed one's place, so nobody asks again. As it writes only the memtables that one froze, it
+// takes no ask (fullDue): one made since stands for the checkpoint after it.
 func (s *Store) nextCheckpoint(ctx *core.Context, out *Output) {
-	if s.checkpointing || s.failedNow || s.retryAfter && (s.log.InFlight() > 0 || s.log.Queued() == 0) {
+	if s.checkpointing || s.retryAfter && !s.log.CheckpointRetry() {
 		return
 	}
-	if due := s.log.CheckpointDue() || s.fullDue() || s.floorDue(); due || s.stepUnnamed() || s.raft != nil && s.raft.GoneWaiting() {
+	if due := s.log.CheckpointDue() || s.failed || s.fullDue() || s.floorDue(); due || s.stepUnnamed() || s.raft != nil && s.raft.GoneWaiting() {
 		s.beginCheckpoint(ctx, due, out)
 	}
 }
@@ -186,8 +188,7 @@ func (s *Store) nextCheckpoint(ctx *core.Context, out *Output) {
 // them has a segment header name it, if that gets the log going. A stall whose checkpoint did not
 // pass them, held by an unmapped write or another owner, is not cured that way again. Nor does a stall fail
 // while the store reads the held item it is to log again, which may move that floor. A stall with a
-// checkpoint due begins it if a segment is free, once until it fails the items: behind one that failed for
-// room every item stalls, so nothing would become durable for the store to try again after.
+// checkpoint due begins it if a segment is free: behind one that failed for room every item stalls.
 func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
 	if victim || s.log.CopiesStalled() || s.log.CheckpointStalled() {
 		return false
@@ -195,8 +196,7 @@ func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
 	if s.cl.relog.lsn != 0 && !s.cl.relog.sent {
 		return true
 	}
-	if !s.checkpointing && !s.retried && s.log.CheckpointDue() && s.log.FreeSegments() > 0 {
-		s.retried = true
+	if !s.checkpointing && s.log.CheckpointDue() && s.log.FreeSegments() > 0 {
 		s.beginCheckpoint(ctx, true, out)
 		return s.checkpointing
 	}

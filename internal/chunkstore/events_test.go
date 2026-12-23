@@ -216,10 +216,12 @@ func TestAStoreWithRoomAgainTakesWrites(t *testing.T) {
 	t.Logf("at %d steps the store was left behind", behind)
 }
 
-// A checkpoint fails for want of room while a write waits for the pass to end, as a loop holds its
-// log until then, with a place for it in the open segment and nothing in flight. The store tries that
-// checkpoint at most once in a call, so the pass ends. The write is then answered done, whether a
-// segment was freed before the pass ended or not, and once one is, a checkpoint ends without a restart.
+// Two writes overlap on a disk with no free segment and a checkpoint due. The first is durable, and the
+// second, with a place for it in the open segment, waits for the pass that hears so to end, as a loop
+// holds its log until then. The checkpoint fails for room, and the loop calls the store again and again
+// in that pass, as it does while a replica on it replies. The store begins the checkpoint once, so the
+// pass ends. The write is then answered done, whether a segment was freed before the pass ended or not,
+// and once one is, a checkpoint ends without a restart.
 func TestAWriteBesideACheckpointThatFailsForRoomIsAnswered(t *testing.T) {
 	cfg := testConfig()
 	cfg.Log.MaxReplayBytes = 8 * core.BlockSize
@@ -228,21 +230,16 @@ func TestAWriteBesideACheckpointThatFailsForRoomIsAnswered(t *testing.T) {
 		for full := range 8 {
 			h := newHarnessOn(t, cfg, disklog.Geometry{SegmentBlocks: 16, SegmentCount: 1024})
 			tries := 0
-			h.s.cl.noVictim = func() {
-				if tries++; tries > 1 {
-					t.Fatalf("after %d writes: a checkpoint failed for room twice in one call", n)
-				}
-			}
-			write := func() uint64 {
-				tries = 0
-				return h.write(chunkC, 0, fill(core.BlockSize, byte(n)), 0)
-			}
-			pass := func() {
-				tries = 0
-				h.s.log.Release(&h.ctx, &h.s.lout)
+			h.s.cl.noVictim = func() { tries++ }
+			write := func() uint64 { return h.write(chunkC, 0, fill(core.BlockSize, byte(n)), 0) }
+			call := func() {
 				h.s.OnLog(&h.ctx, nil, &h.out)
 				h.take()
-				for tries = 0; h.step(); tries = 0 {
+			}
+			release := func() {
+				h.s.log.Release(&h.ctx, &h.s.lout)
+				call()
+				for h.step() {
 				}
 			}
 			for range n {
@@ -251,11 +248,21 @@ func TestAWriteBesideACheckpointThatFailsForRoomIsAnswered(t *testing.T) {
 			h.s.log.SetNoRoom(true)
 			manifest := h.s.log.Manifest().LSN
 			for i := range full + 1 {
+				write()
 				h.s.log.Hold()
 				id, freed := write(), i == full
-				waits := tries == 1 && h.s.log.Queued() > 0
+				tries = 0
+				for tries == 0 && h.step() {
+				}
+				waits := tries > 0 && h.s.log.Queued() > 0
+				for range 3 {
+					call()
+				}
+				if tries > 1 {
+					t.Fatalf("after %d writes: a checkpoint failed for room %d times in one pass", n, tries)
+				}
 				h.s.log.SetNoRoom(!freed)
-				pass()
+				release()
 				if waits {
 					waited[freed]++
 					h.ok(id)
@@ -263,7 +270,7 @@ func TestAWriteBesideACheckpointThatFailsForRoomIsAnswered(t *testing.T) {
 			}
 			for range 10 {
 				id := write()
-				pass()
+				h.settle()
 				h.ok(id)
 			}
 			if h.s.log.Manifest().LSN == manifest {
@@ -274,6 +281,7 @@ func TestAWriteBesideACheckpointThatFailsForRoomIsAnswered(t *testing.T) {
 	if waited[false] == 0 || waited[true] == 0 {
 		t.Fatalf("checkpoints failed with a write waiting, by whether a segment was then freed: %v, want some of each", waited)
 	}
+	t.Logf("checkpoints failed with a write waiting, by whether a segment was then freed: %v", waited)
 }
 
 // Items in flight when the disk fails are never acknowledged: they report ErrInDoubt, queued ones

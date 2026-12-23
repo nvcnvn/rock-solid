@@ -389,6 +389,9 @@ func TestAReplicaStartedAgainSendsASnapshotAsLeader(t *testing.T) {
 			case m.Type == raftpb.MsgHeartbeat:
 				f.post(raftpb.Message{Type: raftpb.MsgHeartbeatResp, From: m.To, Term: m.Term})
 			case m.Type == raftpb.MsgSnap:
+				if m.Snapshot == nil || len(m.Snapshot.Data) == 0 {
+					t.Fatalf("the snapshot sent carries no state: %+v", m.Snapshot)
+				}
 				return
 			}
 		}

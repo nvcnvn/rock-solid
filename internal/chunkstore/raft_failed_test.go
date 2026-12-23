@@ -1,6 +1,10 @@
 package chunkstore
 
-import "testing"
+import (
+	"testing"
+
+	"go.etcd.io/raft/v3/raftpb"
+)
 
 // A due checkpoint that fails leaves each shard named with the replay LSN of the last that ended,
 // so a step checkpoint after it pairs the runs it carries with the replay LSN they were marked at.
@@ -53,5 +57,36 @@ func TestADueCheckpointAfterAFailedOneCompactsAShardToWhatItWrites(t *testing.T)
 	}
 	if again := begin(); mark == 0 || k.applied == applied || again != mark {
 		t.Fatalf("the shard at %d froze its memtable at %d; the next checkpoint compacts it to %d", k.applied, mark, again)
+	}
+}
+
+// unmoved is a hosted shard whose mark its tree already holds, so that a checkpoint finds no memtable
+// of it to freeze.
+type unmoved struct{ *kvShard }
+
+func (u unmoved) Mark() (uint64, raftpb.ConfState) { return u.applied, kvConf }
+
+// A due checkpoint that finds nothing of a hosted shard to freeze, as its runs hold all it applied,
+// compacts the shard's log to that.
+func TestADueCheckpointWithNothingToFreezeCompactsAShardToItsMark(t *testing.T) {
+	r := newRaftRig(t, raftConfig(), raftGeometry, 7)
+	k := r.shards[0]
+	r.write(k, 4, 4000)
+	r.settle()
+	r.s.RemoteFull()
+	r.chunkWrite(chunkC, []byte{1})
+	r.settle()
+	r.s.shards[0].sh = unmoved{k}
+	for _, due := range []bool{false, true} {
+		if _, err := r.s.beginShards(&r.ctx, due, r.s.log.DurableLSN(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if k.tree.Frozen() {
+			t.Fatal("the shard's tree had a memtable to freeze")
+		}
+		if due && r.s.shards[0].compact != k.applied {
+			t.Fatalf("the shard's log compacts to %d, its runs holding %d", r.s.shards[0].compact, k.applied)
+		}
+		r.s.shardFlushesFailed()
 	}
 }
