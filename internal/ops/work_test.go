@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -66,5 +67,21 @@ func TestAStuckMergeOrCleanerIsNamed(t *testing.T) {
 		if !strings.Contains(st.Now[0].Text, c.contains) || d.State != Degraded || !strings.Contains(strings.Join(d.Concerns, "; "), c.contains) {
 			t.Errorf("%s: item %q, disk state %d with %q", c.why, st.Now[0].Text, d.State, d.Concerns)
 		}
+	}
+}
+
+// A PG the leader holds stopped is one whose primary still peers: explain pg names the disk it waits on, as an
+// operator with every node up has nothing else to go by.
+func TestExplainPGNamesWhatAStoppedPGWaitsOn(t *testing.T) {
+	c := newCluster(1)
+	c.node(10).Leader.Pools[0].Blocked = []Blocked{{PG: 0, Stopped: true}}
+	m := &c.node(1).Members[0]
+	m.Active, m.State, m.PeerWaits, m.PeerAsked = false, "peering", []uint32{3}, 8
+	st := c.status()
+	if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, "\nstate    stopped") || !strings.Contains(s, "\npeering  waits on node-3 (disk 3) to answer (asked 8 times)\n") {
+		t.Errorf("explain pg: %v\n%s", err, s)
+	}
+	if d, _ := st.ExplainDoc("pg", "1.0"); !slices.Equal(d.PeeringWaited, []WaitedDisk{{Disk: 3, Node: 3}}) {
+		t.Errorf("explain pg -o json's peering wait: %+v", d.PeeringWaited)
 	}
 }

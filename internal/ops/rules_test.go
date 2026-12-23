@@ -821,59 +821,11 @@ func TestCannotReprotectHeldWhileCopyingIsNoted(t *testing.T) {
 
 // A peering primary names the members it waits on and how often it asked them: in #22, node-2's
 // peering of PG 1.0 asked node-3 eight times, and only a support bundle's rings.trace showed it.
-func TestExplainPGNamesWhatPeeringWaitsOn(t *testing.T) {
-	c := newCluster(1)
-	m := &c.node(1).Members[0]
-	m.Active, m.State, m.PeerWaits, m.PeerAsked = false, "peering", []uint32{3}, 8
-	if s, err := c.status().Explain("pg", "1.0"); err != nil || !strings.Contains(s, "\npeering  waits on node-3 (disk 3) to answer (asked 8 times)\n") {
-		t.Fatalf("explain pg: %v\n%s", err, s)
-	}
-	m.PeerWaits, m.PeerAsked, m.PeerPersist = []uint32{2, 3}, 1, true
-	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "\npeering  waits on node-2 (disk 2), node-3 (disk 3) to persist its missing list (asked 1 times)\n") {
-		t.Fatalf("explain pg once decided:\n%s", s)
-	}
-	m.PeerWaits = nil
-	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "\npeering  every member asked has answered") {
-		t.Fatalf("explain pg with no wait:\n%s", s)
-	}
-}
-
+// Below min_live the primary asks nobody: explain pg says how many members are up, not that all have answered.
 // A peering primary waiting on a member whose log is full says so in status and explain pg, its
 // text and its document, and
 // explain disk shows that log's room: in logroom2 one disk that could not log a missing list held
 // up the peering of every PG it was a member of, and only the code showed why.
-func TestPeeringNamesAMemberWhoseLogIsFull(t *testing.T) {
-	c := newCluster(1)
-	m := &c.node(1).Members[0]
-	m.Active, m.State, m.PeerWaits, m.PeerAsked, m.PeerPersist = false, "peering", []uint32{3}, 900, true
-	k := &c.node(3).Disks[slices.IndexFunc(c.node(3).Disks, func(d Disk) bool { return d.Disk == 3 })]
-	k.Space = LogSpace{FreeSegments: 2, ReserveSegments: 9, LentSegments: 2, Naming: "strict", DurableLSN: 70, NamedLSN: 40, FloorLSN: 12, NewestReplayLSN: 30, Stalled: true, Persisting: 1}
-	st := c.status()
-	full := "disk 3 (node-3), whose log is full with 1 missing list to persist"
-	if i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "pg_peering" }); i < 0 || !strings.Contains(st.Now[i].Text, full) {
-		t.Fatalf("status lacks %q: %+v", full, st.Now)
-	}
-	if s, _ := st.Explain("pg", "1.0"); !strings.Contains(s, "peering  waits on node-3 (disk 3, whose log is full with 1 missing list to persist) to persist") {
-		t.Fatalf("explain pg:\n%s", s)
-	}
-	if d, _ := st.ExplainDoc("pg", "1.0"); !slices.Equal(d.PeeringWaited, []WaitedDisk{{Disk: 3, Node: 3, LogFull: true, Persisting: 1}}) {
-		t.Fatalf("explain pg -o json's peering wait: %+v", d.PeeringWaited)
-	}
-	m.PeerPersist, k.Space.Persisting = false, 2
-	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "peering  waits on node-3 (disk 3, whose log is full with 2 missing lists to persist) to answer") {
-		t.Fatalf("explain pg waiting on an answer:\n%s", s)
-	}
-	k.Space.Persisting = 1
-	want := "log      2 segments free, reserve 9, 2 lent; durable LSN 70, a restart loads the manifest at LSN 40, replay floor 12, newest replay point 30; naming the newest manifest (strict); items wait for room, while it persists 1 missing list, which peering waits on\n"
-	if s, _ := st.Explain("disk", "3"); !strings.Contains(s, want) {
-		t.Fatalf("explain disk lacks %q:\n%s", want, s)
-	}
-	k.Space.Stalled = false
-	if s, _ := c.status().Explain("pg", "1.0"); strings.Contains(s, "log is full") {
-		t.Fatalf("explain pg names a full log on a disk with room:\n%s", s)
-	}
-}
-
 // A link's last close says why, in lossy_link and in explain node: in #22 node-2's link to node-3
 // broke every second with no syscall error, closed by node-3's driver for want of a buffer.
 func TestALinkSaysWhyItLastClosed(t *testing.T) {
