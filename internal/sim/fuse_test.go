@@ -877,7 +877,7 @@ func runFiles(t testing.TB, seed uint64, set func(*daemon)) (*sim.History, error
 				d.held = append(d.held[:i], d.held[i+1:]...)
 				d.deliver(a)
 			} else if len(d.queue) > 0 {
-				i := r.Below(uint64(len(d.queue)))
+				i := d.pick(int(r.Below(uint64(len(d.queue)))))
 				f := d.queue[i]
 				d.queue = append(d.queue[:i], d.queue[i+1:]...)
 				if d.lag && r.Chance(1, 4) {
