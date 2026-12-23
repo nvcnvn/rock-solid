@@ -77,6 +77,12 @@ var faultScenarios = []faultScenario{
 		c.r.s.CrashFor(c.node, 40*Interval)
 		c.r.crash(uint32(c.r.leader())+firstVoter, 20*Interval, c.r.s.Time()+20*Interval)
 	}},
+	{"leader-and-primary-die", 6, 60 * Interval, false, func(c *costRun) {
+		c.onlyPrimariesOn(c.node)
+		c.run(Interval)
+		c.r.s.CrashFor(c.node, 40*Interval)
+		c.r.crash(uint32(c.r.leader())+firstVoter, 20*Interval, c.r.s.Time()+20*Interval)
+	}},
 }
 
 // costRow is what a scenario cost: how long the worst PG's writes were stopped, over the run and from the

@@ -67,3 +67,66 @@ func TestAMachineThatDiesStopsWritesNoLongerWhenItLedTheControlPlane(t *testing.
 		})
 	})
 }
+
+// A live storage node cut off from every voter but the leader, which then dies: its disks may be marked down, as it reaches no
+// leader, but once the cut heals they are back up and its writes go on by themselves.
+func TestANodeCutFromTheNewLeaderAloneComesBackOnceTheCutHeals(t *testing.T) {
+	threeMachines(t)
+	t.Run("run", func(t *testing.T) {
+		seeds.Run(t, 0, 6, func(seed uint64) {
+			c := newCostRun(t, seed)
+			c.pause = costPause
+			c.node = firstStore + 1 + uint32(seed%3)
+			c.run(costLead)
+			l := uint32(c.r.leader())
+			cut := func(f func(voter uint32)) {
+				for v := range uint32(len(c.r.vs)) {
+					if v != l {
+						f(v + firstVoter)
+					}
+				}
+			}
+			cut(func(v uint32) { c.r.s.Partition(c.node, v, false) })
+			// The cut is 0 to 7.5 s old as the leader dies, and heals 3 to 12 s after.
+			c.run(core.Tick(seed%4) * 2_500_000)
+			c.r.crash(l+firstVoter, 60*Interval, c.r.s.Time()+60*Interval)
+			c.run(core.Tick(3+seed%10) * Interval)
+			cut(func(v uint32) { c.r.s.Heal(c.node, v) })
+			healed := c.r.s.Time()
+			c.within("a disk is down or a PG short of copies", func() bool {
+				lead := c.r.leader()
+				if lead < 0 {
+					return false
+				}
+				pt := &c.r.vs[lead].h.Control().Table().Pools[0]
+				for i := range pt.PGs {
+					if !whole(pt, i) {
+						return false
+					}
+				}
+				return !c.anyDown() && c.row.leaders >= 2
+			})
+			took := c.r.s.Time() - healed
+			t.Logf("seed %d: whole %.1f s after the cut healed, %d marks", seed, float64(took)/1e6, c.row.downs)
+			if took > 2*meta.MoveAfter {
+				t.Errorf("seed %d: %.1f s after the cut healed until every disk was up and every PG whole", seed, float64(took)/1e6)
+			}
+			c.verify()
+			if c.row.lost != 0 {
+				t.Errorf("seed %d: %d acknowledged writes lost", seed, c.row.lost)
+			}
+			if err := c.r.inv.Check(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+}
+
+func (c *costRun) anyDown() bool {
+	for _, up := range c.up {
+		if !up {
+			return true
+		}
+	}
+	return false
+}
