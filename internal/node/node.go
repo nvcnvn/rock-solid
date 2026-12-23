@@ -461,7 +461,7 @@ func (n *Node) Err() error { return n.err }
 
 // OnEvent takes a session or placement table or a delete from a control-plane voter, dropping one from any
 // other peer, the leader the voter it talks to names, or a timer. A lost connection to that voter
-// moves the node to the next, as does a heartbeat MoveAfter on either clock since it last answered with a
+// moves the node to the next, a membership from another voter to that one, and to the next again a heartbeat MoveAfter on either clock since it last answered with a
 // membership, the node moved to it or the node's clocks resumed; a fetch goes again only on a move
 // or FetchTimer, both at most once an Interval, since while the driver backs off each send fails at
 // once with another loss.
@@ -555,6 +555,8 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 				}
 				return
 			}
+			// Only a leader under its lease answers with one.
+			n.move(ctx, ev.Peer, true, out)
 			if ev.Peer == n.Ctl() {
 				n.served = lease.Time{Boot: ctx.Now, Raw: ctx.Raw}
 				n.members, n.memberAt = n.members+1, ctx.Now
@@ -664,7 +666,7 @@ func (n *Node) Take(ctx *core.Context, device uint64, o *DeviceOutput, out *Outp
 	}
 }
 
-// heartbeat sends the control plane the node's report, and a fetch of the session table while the
+// heartbeat sends every control-plane voter the node's report, and the one it talks to a fetch of the session table while the
 // leader's last answer named a newer acknowledged version than the node holds, and arms the next.
 func (n *Node) heartbeat(ctx *core.Context, out *Output) {
 	nr := &n.report
@@ -689,9 +691,12 @@ func (n *Node) heartbeat(ctx *core.Context, out *Output) {
 		nr.Deleting = union(nr.Deleting, r.deleting)
 		nr.Swept = append(nr.Swept, r.swept...)
 	}
-	a := core.Action{Kind: core.ActNetSend, Peer: n.Ctl(), Reply: true}
-	if meta.EncodeNodeReport(ctx.Pool, n.cfg.Group, nr, &a.Msg) == nil {
-		out.Actions = append(out.Actions, a)
+	// Every voter hears every node, so the next leader knows at once which fell silent with this one.
+	for _, at := range n.cfg.Ctls {
+		a := core.Action{Kind: core.ActNetSend, Peer: at, Reply: true}
+		if meta.EncodeNodeReport(ctx.Pool, n.cfg.Group, nr, &a.Msg) == nil {
+			out.Actions = append(out.Actions, a)
+		}
 	}
 	// The push that acknowledges a version's fences goes once, and the report names the version
 	// only, so a lost one would hold a lock waiting on a fenced holder's key until the next version.

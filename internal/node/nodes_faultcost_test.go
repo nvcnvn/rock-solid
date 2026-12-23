@@ -164,8 +164,10 @@ func (c *costRun) slow(ds ...*sim.Disk) {
 func newCostRun(t *testing.T, seed uint64) *costRun {
 	r := newNodesRun(t, seed, loopPlants{})
 	r.noMount = true
-	for i := range devicesOn {
-		r.s.Node(uint32(firstStore + i)).Disk(0).SetSlow(1)
+	for i, n := range devicesOn {
+		if n > 0 {
+			r.s.Node(uint32(firstStore + i)).Disk(0).SetSlow(1)
+		}
 	}
 	if err := r.setup(); err != nil {
 		t.Fatal(err)

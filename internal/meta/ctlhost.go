@@ -168,12 +168,12 @@ var errHeaderless = errors.New("meta: this voter dropped the end of its log as w
 // ctlOwner is the owner the group's blobs carry on the host's disk log.
 const ctlOwner = 1
 
-// heardNode is a node heard from: the loop it reported from, when, and the loop of each disk its
+// heardNode is a node heard from: the loop it reported from, when on both clocks, and the loop of each disk its
 // last report opened.
 type heardNode struct {
-	at    core.NodeID
-	heard core.Tick
-	loops []diskLoop
+	at         core.NodeID
+	heard, raw core.Tick
+	loops      []diskLoop
 }
 
 type diskLoop struct {
@@ -462,7 +462,7 @@ func (h *CtlHost) report(ctx *core.Context, ev *core.Event, out *CtlHostOutput) 
 		h.nodes = slices.Insert(h.nodes, i, heardNode{})
 	}
 	n := &h.nodes[i]
-	n.at, n.heard, n.loops = ev.Peer, ctx.Now, n.loops[:0]
+	n.at, n.heard, n.raw, n.loops = ev.Peer, ctx.Now, ctx.Raw, n.loops[:0]
 	for _, o := range h.nr.Opened {
 		n.loops = append(n.loops, diskLoop{log: o.Log, loop: o.Loop})
 	}
@@ -948,7 +948,7 @@ func (h *CtlHost) lead(ctx *core.Context, out *CtlHostOutput) {
 		return
 	}
 	h.seeRecord(ctx.Now, out)
-	c.recordAt, c.recordLate = h.recordAt, h.recordLate
+	c.recordAt, c.recordLate, c.quiet = h.recordAt, h.recordLate, h.quietNodes(ctx)
 	h.ctl, h.unread, h.reportAt = c, false, 0
 	h.reportOwn(ctx, out)
 }

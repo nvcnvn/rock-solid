@@ -163,6 +163,7 @@ type nodeState struct {
 // the error, and its device is listed failed with those the node reports.
 func (c *Control) Heartbeat(now core.Tick, nr *NodeReport, out *ControlOutput) error {
 	c.begin(now)
+	c.spoke(now, nr.Node)
 	c.refused = slices.DeleteFunc(c.refused, func(n nodeState) bool { return n.id == nr.Node })
 	i, ok := slices.BinarySearchFunc(c.nodes, nr.Node, func(n nodeState, id uint32) int { return cmp.Compare(n.id, id) })
 	if !ok {

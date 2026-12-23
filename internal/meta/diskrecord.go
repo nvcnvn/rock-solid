@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 )
 
 // AgeStep is how often a down disk's age commits by itself: it is written again each time it grows by a step, and with every
@@ -26,7 +27,8 @@ type DiskEntry struct {
 // detect starts the failure detector over the committed record at now. Every detector of a lease
 // marks a disk it has not yet heard from silent only once both clocks show MoveAfter, a heartbeat
 // and node_down_after since the first one started: a node talking to the old leader, or sent to it
-// by a follower that has not heard of the failover, waits MoveAfter there if it fell silent.
+// by a follower that has not heard of the failover, waits MoveAfter there if it fell silent. The
+// disks of a node in c.quiet, which spoke to this voter until it fell silent, get no such wait.
 func (c *Control) detect(now core.Tick) {
 	ds := make([]chunkstore.RecordedDisk, len(c.disks))
 	gap := core.Tick(0)
@@ -67,6 +69,9 @@ func (c *Control) detect(now core.Tick) {
 		}
 	}
 	c.det.Await(&c.grace)
+	for _, n := range c.quiet {
+		c.eachDiskOf(n.id, func(id uint32) { c.det.Quiet(id, n.last) })
+	}
 	if c.pin == nil {
 		disks := c.poolDisks(c.AppendDisks(nil))
 		for _, cp := range c.pools {
@@ -77,6 +82,46 @@ func (c *Control) detect(now core.Tick) {
 	for _, id := range c.resets {
 		c.det.TakeBack(id)
 	}
+}
+
+// eachDiskOf calls f with each disk the record has on node.
+func (c *Control) eachDiskOf(node uint32, f func(id uint32)) {
+	for _, d := range c.rec.Disks() {
+		if d.Node == node && !d.Gone {
+			f(d.ID)
+		}
+	}
+}
+
+// spoke ends the silence of node, one of c.quiet's, at its first report to this leader.
+func (c *Control) spoke(now core.Tick, node uint32) {
+	i := slices.IndexFunc(c.quiet, func(n quietNode) bool { return n.id == node })
+	if i < 0 {
+		return
+	}
+	c.quiet = slices.Delete(c.quiet, i, i+1)
+	c.eachDiskOf(node, func(id uint32) { c.det.Spoke(id, now) })
+}
+
+// quietNode is a node that spoke to this voter before it led and not since, and when it last did.
+type quietNode struct {
+	id   uint32
+	last lease.Time
+}
+
+// quietNodes are the nodes that spoke to this voter within MoveAfter, a failover's budget, on both its clocks. Every live
+// node reports to every voter, so one that died with the old leader needs no grace: it counts as silent from its last
+// report, or from the end of this loop's latest stop, with a heartbeat left at least. One silent here for longer may have
+// spoken to the old leader until it died, over a link this voter lacks, and keeps the grace.
+func (h *CtlHost) quietNodes(ctx *core.Context) []quietNode {
+	var quiet []quietNode
+	age := min(ctx.Now-ctx.Stood, chunkstore.NodeDownAfter-chunkstore.RetryAfter)
+	for _, n := range h.nodes {
+		if ctx.Now < n.heard+MoveAfter && ctx.Raw < n.raw+MoveAfter {
+			quiet = append(quiet, quietNode{n.at.Node, lease.Time{Boot: max(n.heard, ctx.Now-min(age, ctx.Now)), Raw: max(n.raw, ctx.Raw-min(age, ctx.Raw))}})
+		}
+	}
+	return quiet
 }
 
 // liveRecord is the record with each disk's mark from the detector.
