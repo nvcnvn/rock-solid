@@ -49,7 +49,7 @@ type walk struct {
 }
 
 type walkCounts struct {
-	Begun, Failed, FailedAfterRun, Ended, Late, SameBase, Snaps, SnapBehindFrozen, InPlace, Crashes, CrashFull, CrashInFlush, CrashAfterFail, AckedAfterFail, Lives int
+	Begun, Failed, FailedAfterRun, Ended, Late, SameBase, Snaps, SnapBehindFrozen, InPlace, Crashes, CrashFull, CrashInFlush, CrashAfterFail, AckedAfterFail, Lives, Near, FrozenLeft int
 }
 
 func (c *walkCounts) add(o walkCounts) {
@@ -68,6 +68,8 @@ func (c *walkCounts) add(o walkCounts) {
 	c.CrashAfterFail += o.CrashAfterFail
 	c.AckedAfterFail += o.AckedAfterFail
 	c.Lives += o.Lives
+	c.Near += o.Near
+	c.FrozenLeft += o.FrozenLeft
 }
 
 func snapKey(i uint64) []byte { return []byte(fmt.Sprintf("\x01snap%06d", i)) }
@@ -108,6 +110,8 @@ func (w *walk) hooks() {
 			w.failedCP[i][w.flushCP[i]] = true
 			if s := w.reps[i].a.Shard(); s != nil && !s.State().Tree().Frozen() {
 				w.n.FailedAfterRun++
+			} else if s != nil {
+				w.n.FrozenLeft++
 			}
 		case raftshard.MailCheckpointed:
 			w.n.Ended++
@@ -247,11 +251,66 @@ func (w *walk) txns(k int) {
 	}
 }
 
+// chunkWrite sends a write, half the time one that waits for a pass of the loop to end, as those that
+// reach the store within a pass do.
 func (w *walk) chunkWrite() {
+	if w.rnd.Below(2) == 0 {
+		w.r.S.Log().Hold()
+	}
 	w.r.Write(storetest.Chunk(uint32(1+w.rnd.Below(3))), 0, storetest.Fill(core.BlockSize*int(1+w.rnd.Below(3)), 7), 0)
 }
 
+// near takes, in order, most of the steps of one of the orders that lost something before, with any
+// number of the scheduler's steps between them.
+func (w *walk) near() {
+	i := int(w.rnd.Below(2))
+	ask := func() { w.r.S.RemoteFull(); w.chunkWrite() }
+	full, free := func() { w.room(false) }, func() { w.room(true) }
+	more := func() { w.entries(); w.txns(2) }
+	slow, prompt := func() { w.slowR[i] = true }, func() { w.slowR[i] = false; w.give(i, 1000) }
+	orders := [][]func(){
+		{more, ask, full, free, more, ask, w.chunkWrite, w.crash},
+		{more, ask, full, free, w.snapshot, ask, w.chunkWrite, w.crash},
+		{more, ask, full, free, w.snapshot, ask, w.chunkWrite, w.chunkWrite, w.crash},
+		{more, slow, ask, full, free, more, ask, func() { w.give(i, 1) }, func() { w.give(i, 1) }, w.chunkWrite, prompt},
+		{more, slow, ask, func() { w.give(i, 2) }, full, free, w.chunkWrite, func() { w.give(i, 1) }, func() { w.give(i, 1) }, prompt, w.crash},
+		{more, ask, full, more, w.chunkWrite, w.chunkWrite, free, ask, w.crash},
+	}
+	k := w.rnd.Below(uint64(len(orders)))
+	w.say("near %d of %d", k, i)
+	w.n.Near++
+	for _, f := range orders[k] {
+		if w.rnd.Below(8) == 0 {
+			continue
+		}
+		f()
+		w.inStep = 0
+		w.poke()
+		w.steps([]uint64{0, 3, 10, 30, 100, 2000}[w.rnd.Below(6)])
+	}
+}
+
+// keeps fails the walk if a replica's tree keeps a piece in a segment the log counts none in.
+func (w *walk) keeps() {
+	log := w.r.S.Log()
+	for i, rep := range w.reps {
+		if rep.a.Shard() == nil || rep.a.Err() != nil {
+			continue
+		}
+		for _, ref := range rep.a.Shard().State().Tree().Pieces(nil) {
+			if !log.HoldsPiece(ref.Segment) {
+				w.t.Fatalf("the log counts no piece in segment %d, though replica %d keeps one there", ref.Segment, i)
+			}
+		}
+	}
+}
+
 func (w *walk) op() {
+	defer w.keeps()
+	if w.rnd.Below(6) == 0 {
+		w.near()
+		return
+	}
 	acked := w.acked
 	switch x := w.rnd.Below(24); {
 	case x < 4:
