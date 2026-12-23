@@ -129,9 +129,29 @@ func (h *mount) answerTxn(s TxnSend) {
 	h.m.TxnDone(&h.ctx, s.Token, &r, nil, &h.out)
 }
 
+// waitsAreOwed checks that each answer the machine waits for is one its request counts, a chunk call's aside: that
+// of a request that ended would go to the next one to take its place.
+func (h *mount) waitsAreOwed() {
+	h.t.Helper()
+	n := map[*op]int{}
+	for _, w := range h.m.waits {
+		n[w.o]++
+	}
+	for _, o := range h.m.ops {
+		if n[o] > o.pending {
+			h.t.Fatalf("a %v waits for %d answers and %d are owed", o.req.Opcode, o.pending, n[o])
+		}
+		delete(n, o)
+	}
+	if len(n) > 0 {
+		h.t.Fatalf("%d requests that ended are owed answers", len(n))
+	}
+}
+
 // serve answers what the machine emitted until it emits nothing more, or keeps it when held.
 func (h *mount) serve() {
 	for {
+		h.waitsAreOwed()
 		o := h.out
 		h.out = Output{}
 		for b := o.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {

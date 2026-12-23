@@ -252,21 +252,6 @@ func mayOpen(a *meta.Attr, r *fuseproto.Request, c *Creds) bool {
 	return bits&want == want
 }
 
-// rerun sends o, whose first send failed, from step 0 again under a replay ID of its own, its
-// unique with bit 0 set, which the kernel never sets in a request's: the first ID's record would
-// answer the failed check again. A resent request's failure decided before the store answers
-// asks that ID's record. A second loss answers errno.
-func (m *Machine) rerun(o *op, errno fuseproto.Errno, out *Output) {
-	if o.mreq.ID&1 != 0 && !o.opens {
-		m.fail(o, errno, out)
-		return
-	}
-	o.mreq.ID |= 1
-	o.opens = false
-	o.step, o.settled = 0, false
-	m.run(o, out)
-}
-
 // child decodes the entry read into slot 0; false when absent, with the request failed ENOENT.
 func (m *Machine) child(o *op, out *Output) bool {
 	if !o.got[0].ok {
@@ -289,15 +274,17 @@ func tookAttr(o *op, s int, a *meta.Attr) bool {
 
 // unlink serves UNLINK and RMDIR. A first send takes the entry the last LOOKUP read and the
 // file's attributes while the machine's caches hold them, and reads only what they miss: the Txn
-// checks both, and a failed check of either, not emptiness, sends it again from fresh reads.
+// checks both, and a failed check of either, not emptiness, sends it again from fresh reads. One that then
+// finds another directory answers ESTALE: the kernel would take the one it looked up for removed.
 func (m *Machine) unlink(o *op, out *Output) {
 	dir, rmdir := o.req.NodeID, o.req.Opcode == fuseproto.OpRmdir
 	cache := !o.again && o.mreq.ID&1 == 0 && o.req.Unique&fuseproto.UniqueResend == 0
+	cached := false
 	switch o.step {
 	case 0:
 		l := &m.looked
-		o.cached = cache && m.tick < l.until && l.dir == dir && bytes.Equal(l.name, o.req.Name) && (l.mode == meta.ModeDir) == rmdir
-		if !o.cached {
+		cached = cache && m.tick < l.until && l.dir == dir && bytes.Equal(l.name, o.req.Name) && (l.mode == meta.ModeDir) == rmdir
+		if !cached {
 			m.get(o, 0, dir, meta.InodeEntry, o.req.Name, out)
 			o.step = 1
 			return
@@ -305,19 +292,22 @@ func (m *Machine) unlink(o *op, out *Output) {
 		o.child, o.mode = l.child, l.mode
 		fallthrough
 	case 1:
-		if !o.cached && !m.child(o, out) {
+		was := o.child
+		if !cached && !m.child(o, out) {
 			return
 		}
 		switch n := m.nodes[o.child]; {
 		case rmdir && o.mode != meta.ModeDir:
 			m.fail(o, ENOTDIR, out)
+		case rmdir && was != 0 && was != o.child:
+			m.fail(o, ESTALE, out)
 		case rmdir:
 			o.step = 3
 			m.build(o, o.fs.Rmdir(dir, o.req.Name, o.child, o.now), out)
 		case o.mode == meta.ModeDir:
 			m.fail(o, EISDIR, out)
 		case cache && n != nil && m.tick < n.xUntil:
-			o.attr, o.cached, o.step = n.attr, true, 3
+			o.attr, o.step = n.attr, 3
 			m.build(o, o.fs.Unlink(dir, o.req.Name, o.child, &o.attr, o.now), out)
 		default:
 			m.get(o, 0, o.child, meta.InodeAttr, nil, out)
@@ -327,6 +317,10 @@ func (m *Machine) unlink(o *op, out *Output) {
 		if !tookAttr(o, 0, &o.attr) {
 			o.step, o.again = 0, true
 			m.run(o, out)
+			return
+		}
+		if m.sticky(o, dir) && o.attr.UID != uint64(o.req.UID) {
+			m.fail(o, ESTALE, out)
 			return
 		}
 		o.step = 3
