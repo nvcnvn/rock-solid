@@ -45,7 +45,7 @@ func TestATxnIsALineOfWhatTheFirstReplicaToApplyItLeft(t *testing.T) {
 }
 
 // A session is fenced, and its fence acknowledged, once the owner's own table shows it, a new owner's from
-// its start; a file freed in a grace period is named by the line of the owner whose it is.
+// its start; a file freed in a grace period by an earlier owner's Txn is named by the line of the newest.
 func TestAFenceIsALineOnceTheOwnersTableShowsIt(t *testing.T) {
 	d := lines(t, rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(1, 0, trace.PurgeOwns, 2, 0, 0), rec(1, 0, trace.PurgeGraceEnds, 2, 0, 0),
 		rec(0, 0, trace.PurgeFences, 5, 3, 0), rec(2, 0, trace.PurgeTable, 3, 3, 0), rec(1, 0, trace.PurgeTable, 3, 2, 0),
@@ -59,6 +59,11 @@ func TestAFenceIsALineOnceTheOwnersTableShowsIt(t *testing.T) {
 [k |-> "txn", n |-> ""`
 	if !strings.Contains(d, want) {
 		t.Errorf("no %q in\n%s", want, d)
+	}
+	d = lines(t, rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(2, 0, trace.PurgeOwns, 4, 0, 0), rec(2, 0, trace.PurgeTxn, 8, 3<<32, 0), rec(2, 7, trace.PurgeSize, 0, 0, 0),
+		rec(2, 0, trace.PurgeTxn, 9, 4<<32, 0), rec(2, 7, trace.PurgeGone, 0, 0, 0))
+	if want := `[k |-> "own", late |-> {}]`; !strings.Contains(d, want) {
+		t.Errorf("no %q for a file the owner itself freed in\n%s", want, d)
 	}
 }
 

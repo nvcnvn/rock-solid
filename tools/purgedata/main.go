@@ -105,9 +105,11 @@ type module struct {
 	recs  []trace.Record
 	bytes map[uint64][]uint64
 	cut   bool
-	// owned is the line of the newest owner's start, and freed the files a Txn it did not propose freed since.
+	// owned is the line of the newest owner's start, and freed the files a Txn of an earlier term freed since.
 	owned int
 	freed []uint64
+	// txnTerm is the term the Txn at hand was proposed in.
+	txnTerm uint64
 }
 
 func node(session uint64) string { return fmt.Sprintf("s%d", session) }
@@ -341,7 +343,7 @@ func (m *module) read(recs []trace.Record) error {
 			flush(i)
 		}
 		if r.Name == trace.OutPurge && trace.PurgeStep(r.Fields[1]) == trace.PurgeTxn {
-			by = r.Fields[4]
+			by, m.txnTerm = r.Fields[4], r.Fields[3]>>32
 		}
 		if m.raised[i] {
 			m.writing = append(m.writing, write{r.Fields[1], r.Fields[0], m.byteOf(i)})
@@ -471,7 +473,7 @@ func (m *module) left(r *trace.Record) error {
 	case trace.PurgeAlloc:
 		f.end, f.holeLo, f.holeHi = a, b, c
 	case trace.PurgeGone:
-		if m.grace && f.there && !f.gone {
+		if m.grace && m.txnTerm < m.term && f.there && !f.gone {
 			m.freed = append(m.freed, r.Fields[0])
 		}
 		f.gone = f.there
