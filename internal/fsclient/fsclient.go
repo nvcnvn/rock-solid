@@ -434,6 +434,7 @@ type op struct {
 	lsess    uint64
 	intr     bool
 	carried  uint64
+	left     uint64 // the inode stepReread reads
 	dropped  bool
 	retrying bool
 	lpoll    core.Tick
@@ -801,7 +802,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	// another process's, which this one, rebuilt from what it read, need not match. That send
 	// applied nothing, so the request runs again, under an ID whose record decides.
 	f := r.FailedCheck
-	foreign := f >= 0 && r.Replayed && o.req.Unique&fuseproto.UniqueResend != 0
+	foreign := f >= 0 && o.foreign()
 	if foreign && o.mreq.ID&1 == 0 {
 		o.again, o.local = true, 0
 		m.rerun(o, EIO, out)
@@ -835,8 +836,13 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		return
 	}
 	if r.Replayed && made(o) && len(r.Updated) > 0 {
-		o.child, o.fresh, o.step = r.Updated[len(r.Updated)-1], false, createReplayed
-		m.get(o, 0, o.child, meta.InodeAttr, nil, out)
+		o.child, o.fresh = r.Updated[len(r.Updated)-1], false
+		m.readLeft(o, o.child, out)
+		return
+	}
+	if o.foreign() && o.req.Opcode == fuseproto.OpWrite {
+		m.refused(o)
+		m.readLeft(o, o.req.NodeID, out)
 		return
 	}
 	if o.fs.Txn.Ops[0].Kind == meta.OpCheckField {
@@ -906,6 +912,17 @@ func (m *Machine) run(o *op, out *Output) {
 	}
 	if o.step == 0 {
 		o.vbuf, o.scan = o.vbuf[:0], o.scan[:0]
+	}
+	if o.step == stepReread {
+		if m.older(o, o.left) {
+			m.readLeft(o, o.left, out)
+			return
+		}
+		if _, ok := m.took(o, o.left); !ok {
+			m.fail(o, ENOENT, out)
+			return
+		}
+		o.step = -1
 	}
 	switch o.req.Opcode {
 	case opSum:
