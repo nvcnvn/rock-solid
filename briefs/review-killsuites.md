@@ -1,0 +1,21 @@
+# Review of the kill suites (fsstress and PostgreSQL while daemons are killed), with their runs
+You are alone on a cloud machine with 4 CPUs and 15 GB, as root. The project is rock-solid, a distributed file system in Go; its daemon serves a FUSE mount. You fix nothing. A coordinator reads your result; nobody answers questions meanwhile.
+THE BRANCH: origin/cloud/base-killsuites, tip 62829f8dd. Its top commit is a wrapper for runs (scripts/kills-cloud.sh, scripts/kills-try.sh) that never lands. To review are the three below it: 9e236caf9 (the line of an adopted mount says what the daemon's death left open), c659191c6 (the suites), ee63c2a2b (posix.yml). Under them, from 099475670's ancestor 8d91c2418 on, is the fix of #494 (58beea26d and six below it), reviewed elsewhere: read it only to understand.
+WHAT IT IS: fsstress and pgbench run on real mounts while their daemon, or the server, is killed again and again; then the data is checked. It found that PostgreSQL lost committed rows after a kill of the daemon (#494): 6 to 7 of 10 rounds without the fix.
+FIRST: `git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/cloud/*:refs/remotes/origin/cloud/*"` (with --unshallow if the clone is shallow). Our tools for a cloud machine are on origin/cloud/base-devmac-3: make a worktree of it and run its scripts/dev/cloud-setup.sh once (as root). Read CLAUDE.md. Start long programs without nohup; one heavy thing at a time, as the suites depend on timing.
+RUNS, in this order (say PASSED or FAILED for each, with time)
+1. scripts/kills-cloud.sh 1: one full pgbench-kills round with the fix. Then as many more rounds as fit in two hours beside nothing else. Count for each phase: kills, kills that lost a write, PANICs, lost rows.
+2. As a user that is not root, scripts/posix-kills-selftest.sh pgbench-kills, then the same for fsstress-kills: the planted bugs must be caught. Do the pgbench one three times: a planted bug missed once is a finding.
+3. A full fsstress-kills.
+4. scripts/lint.sh with MODEL_GATE_BASE=58beea26d (govulncheck is skipped here: fine); the tests of the changed packages.
+REVIEW, by runs where you can
+- Can a suite pass without having tested anything? No kill met a call in flight, no kill lost a write, the server never started, a check that compares nothing, an error swallowed by a pipe. Break each such thing by hand once and see the suite fail.
+- Can it fail with no fault of ours: timing, a full disk, a slow machine, a port in use, PostgreSQL 16 and 18, `sync` of Ubuntu 26.04? Each false alarm in a gate costs an hour.
+- Does its end leave the machine clean when it fails or is stopped: mounts, daemons, postgres, files? Run it twice in a row, and once with an interrupt in the middle.
+- Which loss would it not see? Compare with the ways #494 names (an fsync that says nothing, an old page read, an old size read), and with one more: a truncate or a rename lost.
+- The workflow: does it run only on push, schedule or workflow_dispatch, when does it run, how long, what does it cost the gate? What does a failure leave for the person who looks at it?
+- The product part (adopt_linux.go, daemon.go, firstsent.go): is the new log line right, and true for a person at 3 in the morning?
+- Names, comments, the text in docs/design/testing.md: true, plain, no more than needed. Files by topic: 390 lines of shell and 351 of Python, is the split clear?
+FINDINGS: each with file and line, a repro, a suggested fix, BLOCKING or MINOR, run or only read. A verdict LAND or FIX for each of the three commits.
+PUSH only one new branch `cloud/review-killsuites`, from the tip: your changes in commits that start with "review:", interim results in PROGRESS.md after each run, and at the very end CLOUD-REPORT.md in the last commit: verdicts first, then blocking findings, minor ones, the table of rounds. No force, no other branch, never main, delete nothing, start no workflow, open no issue, pull request or comment. Set the git author to the one of the newest commit on origin/main. No tokens, keys or addresses in what you push. Keep the session busy while runs go on: this machine is paused when you are idle.
+LAST MESSAGE: verdicts, blocking findings, rounds and lost rows, in under 12 lines. Take up to five hours.
