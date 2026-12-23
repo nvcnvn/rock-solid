@@ -840,8 +840,8 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		}
 		return
 	}
-	if r.Replayed && made(o) && o.req.Flags&oTrunc != 0 && len(r.Updated) < updates(&o.fs.Txn) {
-		// The first send truncated a file the name no longer holds: the kernel walks the path again.
+	if r.Replayed && o.trunc && (len(r.Updated) == 0 || r.Updated[len(r.Updated)-1] != o.child) {
+		// The first send opened another file, which the name no longer holds: the kernel walks the path again.
 		m.fail(o, ESTALE, out)
 		return
 	}

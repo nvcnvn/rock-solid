@@ -52,6 +52,7 @@ func TestAnOpenThatTruncatesSentAgainCutsTheFileOnce(t *testing.T) {
 		}
 		return func(t *meta.Txn) bool { return t.Ops[0].Kind == meta.OpCheck && string(t.Ops[0].Key) == string(k) }
 	}
+	creates := func(tx *meta.Txn) bool { return tx.Ops[0].Kind == meta.OpCheck && tx.Ops[0].Absent }
 	open := fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644), Flags: 2 | oTrunc}
 	start := func(t *testing.T) (*mount, uint64, uint64, TxnSend) {
 		h := newMount(t, Config{})
@@ -132,6 +133,47 @@ func TestAnOpenThatTruncatesSentAgainCutsTheFileOnce(t *testing.T) {
 		// The kernel walks the path again on ESTALE, and makes the file under a new request.
 		h.errno(u, ESTALE)
 	})
+	// The first send cut the name's file, or made it once its old one was gone, and another node then
+	// renamed a file of its own over the name: that one is not what the first send opened, and its
+	// bytes are not the empty file an open with O_TRUNC promises. The kernel walks the path again.
+	for _, made := range []bool{false, true} {
+		t.Run(fmt.Sprintf("another node renamed a file over the name, the first send made its file %t", made), func(t *testing.T) {
+			h := newMount(t, Config{})
+			o := h.beside(5)
+			h.mkdir(meta.RootInode, "warm")
+			holds := func(name string, size uint64) uint64 {
+				ino, _ := o.create(meta.RootInode, name)
+				a := h.attr(ino)
+				a.Size = size
+				h.setAttr(ino, a)
+				return ino
+			}
+			f := holds("f", old)
+			h.held = true
+			u := h.send(open)
+			want := truncates(h, f)
+			if made {
+				want = creates
+				h.answerTxn(h.until(want))
+				o.ok(o.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
+			}
+			first := h.until(want)
+			if r := h.apply(first.Txn); r.FailedCheck != -1 {
+				t.Fatal(r)
+			}
+			g := holds("tmp", later)
+			o.ok(o.rename(meta.RootInode, "tmp", meta.RootInode, "f"))
+			u = again(h, u, false)
+			h.until(never)
+			h.errno(u, ESTALE)
+			if got := h.attr(g).Size; got != later {
+				t.Fatalf("the renamed file holds %d bytes, want %d", got, later)
+			}
+			u = h.send(open)
+			h.until(never)
+			opened(h, u, g, 0)
+		})
+	}
 	// The name goes and comes back while the open looks at it, so its create went under both replay
 	// IDs and none is left for the cut: the kernel walks the path again on ESTALE and cuts the file
 	// under a request of its own.
@@ -150,7 +192,6 @@ func TestAnOpenThatTruncatesSentAgainCutsTheFileOnce(t *testing.T) {
 					t.Fatal(r)
 				}
 			}
-			creates := func(tx *meta.Txn) bool { return tx.Ops[0].Kind == meta.OpCheck && tx.Ops[0].Absent }
 			first := h.until(creates)
 			h.answerTxn(first)
 			unlink()

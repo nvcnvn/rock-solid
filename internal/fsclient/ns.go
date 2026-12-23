@@ -199,7 +199,11 @@ func (m *Machine) create(o *op, out *Output) {
 		m.build(o, err, out)
 	case createReplayed:
 		if !tookAttr(o, 0, &o.attr) {
-			m.fail(o, ENOENT, out)
+			errno := ENOENT
+			if o.req.Opcode == fuseproto.OpCreate && o.req.Flags&(oTrunc|oExcl) == oTrunc {
+				errno = ESTALE
+			}
+			m.fail(o, errno, out)
 			return
 		}
 		o.step = -1
@@ -515,6 +519,13 @@ func (m *Machine) setattr(o *op, out *Output) {
 			m.sent(o, trace.FileTimes, ino, b.Size, a.Size)
 		}
 		switch {
+		case o.trunc:
+			if resize && b.Size < shown(n).Size {
+				o.fs.Truncate(ino, &a, &o.attr, pending)
+			} else {
+				o.fs.SetAttr(ino, &a, &o.attr, nil)
+			}
+			m.build(o, o.fs.Names(ino, &o.attr), out)
 		case a.Mode&meta.ModeType == meta.ModeDir:
 			m.build(o, o.fs.SetDirAttr(ino, n.parent, o.now, f...), out)
 		case resize && b.Size < shown(n).Size:
