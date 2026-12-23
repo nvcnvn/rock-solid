@@ -73,6 +73,10 @@ done
 expected+=("sqlite2:multiplex2.test:multiplex-1.1.4 may pass, a race: a lock on the multiplex VFS's first file leaves the other node's pages of its other chunk files stale for up to the attribute timeout (#128)")
 expected+=("sqlite:backup_ioerr.test:job runs past the hour each test file gets (1,515 s on the box's ext4)")
 
+expected+=("pgbench-kills:late-fsync #494: an fsync through a file opened after a daemon's crash reports no write lost at it")
+expected+=("pgbench-kills:[dlb]*:commits may pass, a race: #494 loses a page PostgreSQL's checkpointer synced after a daemon's crash")
+expected+=("pgbench-kills:[dlb]*:amcheck may pass, a race: #494 loses a page, as above")
+
 # mount-helper is the `mount` xfstests calls (put first in its PATH): a fuse.rock-solid mount of
 # rock-solid:<volume> starts a client node serving it, after stopping the one that served the
 # mount point before; any other mount goes to mount(8), a remount of ours too, without a mount.fuse helper.
