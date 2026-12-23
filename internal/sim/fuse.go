@@ -488,22 +488,6 @@ func (p *Process) write(off int64, data []byte) {
 	p.fill()
 }
 
-// Fsync sends FSYNC (fuse_fsync, file.c); a daemon answering ENOSYS gets none again.
-func (p *Process) Fsync() {
-	p.start([OpWords]uint64{FileFsync | p.held()})
-	if p.m.noFsync {
-		p.finish([OpWords]uint64{})
-		return
-	}
-	p.m.send(&fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: p.file.in.id, PID: p.client, Fh: p.file.fh}, func(errno int32, _ []byte) error {
-		if errno == enosys {
-			p.m.noFsync, errno = true, 0
-		}
-		p.finish([OpWords]uint64{uint64(errno)})
-		return nil
-	})
-}
-
 // CopyRange copies n bytes of the file at src to dst with copy_file_range(2), both through the
 // handle it holds, the ranges apart (generic_copy_file_checks, fs/read_write.c): COPY_FILE_RANGE,
 // or first COPY_FILE_RANGE_64 where the kernel has it, with attribute changes held off while it

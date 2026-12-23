@@ -602,7 +602,11 @@ func (pr *wbProc) next() {
 	case pr.left > 0:
 		pr.left--
 		if pr.id != 0 && rng.Chance(1, 2) {
-			p.Fsync()
+			if pr.written/8%2 == 0 {
+				p.Fdatasync()
+			} else {
+				p.Fsync()
+			}
 			return
 		}
 		p.Read(8*int64(rng.Below(uint64(w.sizes[pr.file]+sim.PageSize)/8)), 8*int(rng.Range(1, 8<<10)))
