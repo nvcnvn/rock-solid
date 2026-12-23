@@ -36,8 +36,11 @@ def file_errno(c):
 def keep(db, to):
     """Copies the database and its journal as they are; by another process, as closing the file here would drop its locks."""
     for end in "", "-journal":
-        if os.path.exists(db + end):
-            subprocess.run(["cp", db + end, to + end], timeout=60, check=False)
+        try:
+            if os.path.exists(db + end):
+                subprocess.run(["cp", db + end, to + end], timeout=60, check=False)
+        except subprocess.TimeoutExpired:
+            print(f"no whole copy of {db + end}: cp took over 60 s", file=sys.stderr, flush=True)
 
 
 def tx(c, who, seq):
@@ -76,8 +79,8 @@ def write(db, who, acked, stop):
             primary = "_".join(e.sqlite_errorname.split("_")[:2])
             if primary == "SQLITE_CORRUPT":
                 no, kept = file_errno(c), f"{acked}-{began}-db"
+                print(f"{e}: the file's last errno {no}, to be copied to {kept}", file=sys.stderr, flush=True)
                 keep(db, kept)
-                print(f"{e}: the file's last errno {no}, a copy in {kept}", file=sys.stderr, flush=True)
                 if no == errno.EIO:
                     primary, e = "SQLITE_IOERR", f"disk I/O error: a read() gave EIO, the database as it was is in {kept}"
             code = {"SQLITE_IOERR": 3, "SQLITE_CANTOPEN": 3, "SQLITE_BUSY": 4, "SQLITE_LOCKED": 4}.get(primary)

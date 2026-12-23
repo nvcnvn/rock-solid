@@ -223,15 +223,19 @@ restarts, and the scrub's next pass finds them again
 SQLite gives this error for a damaged file, and also when a read of a healthy one fails with `EIO`. The
 second is what to expect after a node was cut off, asleep or stopped for longer than its session lease:
 files opened before that fail with `EIO` ([Guarantees and limits](../concepts/guarantees.md)). Don't
-delete or restore the database on the message alone. Restart the program, so that it opens the file again,
-and check it:
+delete or restore the database on the message alone.
+
+1. Stop the program, and every other one that uses the database.
+2. Copy the database, and its `-journal` or `-wal` file if there is one, before anything opens it again:
+   the next program that does applies that file and deletes it.
+3. Check the database:
 
 ```console
 $ sqlite3 <database> "PRAGMA integrity_check"
 ```
 
-`ok` means the file is whole, and an interrupted transaction was rolled back. Anything else is damage:
-keep a copy of the database and its `-journal` file, and [collect a support bundle](#collect-a-support-bundle).
+`ok` means the file is whole, and an interrupted transaction was rolled back: start the program again.
+Anything else is damage: keep the copies, and [collect a support bundle](#collect-a-support-bundle).
 
 ### A disk's segments stay in use after a delete
 

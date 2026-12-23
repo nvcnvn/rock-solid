@@ -32,9 +32,11 @@ python3 "$py" write db b acked-b stop >out 2>&1 || rc=$?
 [ "$rc" != 3 ] || { echo "a corrupt page exited 3, which the soak excuses after a fault: $(cat out)"; exit 1; }
 
 cp good db
+for cp in works hangs; do
+rm -f acked-c*
 rc=0
-python3 - "$py" >out 2>&1 <<'E' || rc=$?
-import ctypes, errno, os, sys
+python3 - "$py" $cp >out 2>&1 <<'E' || rc=$?
+import ctypes, errno, os, subprocess, sys
 import _sqlite3
 
 lib = ctypes.CDLL(_sqlite3.__file__)
@@ -63,9 +65,17 @@ def breaks(db):
     return c
 
 
+def hangs(argv, timeout, **_):
+    raise subprocess.TimeoutExpired(argv, timeout)
+
+
 sqlite.connect = breaks
+if sys.argv[2] == "hangs":
+    subprocess.run = hangs
 sqlite.write("db", "c", "acked-c", "stop")
 E
-[ "$rc" = 3 ] || { echo "a read() failing EIO exited $rc, not 3: $(cat out)"; exit 1; }
-cmp good acked-c-*-db || { echo "no copy of the database was kept"; exit 1; }
+[ "$rc" = 3 ] || { echo "a read() failing EIO exited $rc, not 3, where the copy $cp: $(cat out)"; exit 1; }
+grep -q 'errno 5' out || { echo "the errno is not printed where the copy $cp: $(cat out)"; exit 1; }
+[ $cp = hangs ] || cmp good acked-c-*-db || { echo "no copy of the database was kept"; exit 1; }
+done
 echo "sqlite-test: ok"
