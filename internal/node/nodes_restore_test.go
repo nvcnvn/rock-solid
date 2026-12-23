@@ -126,13 +126,18 @@ func (r *purgeRun) deleteVolume() error {
 func TestARestoredVolumeKeepsEveryChunkItsDeletionHadNotFreed(t *testing.T) {
 	for _, stands := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stands=%v", stands), func(t *testing.T) {
-			r := newPurgeRun(t, 0, purgePlants{})
-			if err := r.prepare(); err != nil {
-				t.Fatal(err)
+			var r *purgeRun
+			var still *storeRep
+			// Node 5 has two of the four disks, so a copy of every PG: while it stands still no sweep commits.
+			for seed := uint64(0); seed < 20 && (still == nil || still == r.ns[1]); seed++ {
+				r = newPurgeRun(t, seed, purgePlants{})
+				if err := r.prepare(); err != nil {
+					t.Fatal(err)
+				}
+				dm, _ := r.leader()
+				still = dm.sr
 			}
 			kvs := r.export()
-			dm, _ := r.leader()
-			still := dm.sr
 			first := r.ns[0]
 			if first == still {
 				first = r.ns[2]

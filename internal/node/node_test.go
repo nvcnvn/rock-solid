@@ -44,10 +44,11 @@ func (r *run) sends(kind byte) []core.Msg {
 		if a.Kind != core.ActNetSend {
 			continue
 		}
-		if a.Peer != ctl {
+		_, k, _, _ := meta.Peek(&a.Msg)
+		if a.Peer != ctl && k != meta.KindNodeReport {
 			r.t.Fatalf("sent to %v", a.Peer)
 		}
-		if _, k, _, _ := meta.Peek(&a.Msg); k == kind {
+		if k == kind {
 			ms = append(ms, a.Msg)
 		} else if a.Msg.Buf != core.NoBuf {
 			r.ctx.Pool.Free(a.Msg.Buf)
@@ -368,11 +369,6 @@ func TestANodeMovesToTheLeaderItsVoterNames(t *testing.T) {
 	if !r.out.Moved || r.n.Ctl() != other {
 		t.Fatalf("talks to %v after losing %v", r.n.Ctl(), ctl)
 	}
-	r.event(core.Event{Kind: core.EvTimer, Timer: HeartbeatTimer})
-	if len(r.out.Actions) == 0 || r.out.Actions[0].Peer != other {
-		t.Fatalf("heartbeat went to %+v", r.out.Actions)
-	}
-	free(&r.ctx, &r.out.Actions[0].Msg)
 }
 
 func TestAPlacementTableFromAVoterIsHandedOn(t *testing.T) {

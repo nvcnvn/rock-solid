@@ -5,7 +5,7 @@
   "moves_to_next_voter_in_us": 0,
   "reports_to": 0,
   "session_table_version": 0,
-  "shard_map_version": 4,
+  "shard_map_version": 3,
   "table_epoch": 4
  },
  "ctl": {
@@ -28,14 +28,14 @@
    },
    {
     "class": "ssd",
-    "device": "1280",
+    "device": "1281",
     "disk": 2,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "239891228279511",
+    "log": "109284335410594",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -43,14 +43,14 @@
    },
    {
     "class": "ssd",
-    "device": "1281",
+    "device": "1280",
     "disk": 3,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "109284335410594",
+    "log": "239891228279511",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -148,7 +148,7 @@
     ]
    }
   ],
-  "shard_map_version": 4,
+  "shard_map_version": 3,
   "table": {
    "epoch": 4,
    "pools": [
@@ -346,29 +346,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3256035,
+   "given_left_us": 3335917,
    "given_support": 1,
-   "held_left_us": 2058526,
+   "held_left_us": 2090305,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 2,
-   "rate_bound_ppm": 987566,
+   "rate_bound_ppm": 987563,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3665628,
+   "given_left_us": 3667619,
    "given_support": 1,
-   "held_left_us": 1975842,
+   "held_left_us": 2007637,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 30671,
+   "margin_ppm": 30667,
    "peer_loop": 0,
    "peer_node": 3,
-   "rate_bound_ppm": 1025671,
+   "rate_bound_ppm": 1025667,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": true
@@ -395,7 +395,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 23001576,
+  "boottime_us": 23969798,
   "flags": null,
   "hosts": [
    {
@@ -410,7 +410,7 @@
    }
   ],
   "id": 1,
-  "monotonic_raw_us": 22982046,
+  "monotonic_raw_us": 22980055,
   "release": 1,
   "roles": [
    "control-plane"
@@ -428,22 +428,22 @@
  },
  "replicas": [
   {
-   "applied": 12,
-   "commit": 12,
+   "applied": 11,
+   "commit": 11,
    "group": 7,
    "hung_after_us": 1000000,
    "id": 1,
-   "leader": 2,
+   "leader": 3,
    "leader_changes": [
     {
-     "age_us": 12976830,
-     "leader": 2,
+     "age_us": 13941340,
+     "leader": 3,
      "term": 1
     }
    ],
    "leader_lease": false,
    "loop": 0,
-   "slowest_round_us": 1010,
+   "slowest_round_us": 1094,
    "term": 1,
    "voters": [
     1,
