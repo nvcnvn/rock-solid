@@ -194,6 +194,10 @@ func (m *mount) logCallers() {
 func (m *mount) logLosses() {
 	m.losses = m.Losses(m.losses[:0])
 	for _, l := range m.losses {
+		if l.Unread {
+			log.Printf("mount %s: volume %d: inode %#x lost writes no fsync has reported, so reads of it fail (%v) until one does; sync reports it: %s", m.path, m.Volume(), l.Ino, unix.EIO, ops.SyncLost(m.path, l.Ino))
+			continue
+		}
 		log.Printf("mount %s: volume %d: writes to inode %#x were lost with no program left to tell (%v)", m.path, m.Volume(), l.Ino, unix.Errno(l.Errno))
 	}
 	if n := m.Forgotten(); n > m.forgotten {
