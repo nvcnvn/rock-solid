@@ -503,11 +503,11 @@ recallplants() {
 
 # purgeplants checks the traces of the purge model's runs, and that under each plant of internal/meta's
 # registryPlants and runPlants and internal/fsclient's truncatePlants some seed's is rejected at a line. A plant changes few seeds' runs, so one alone may pass.
-# With an argument it checks the one trace of each rule of purgeScripts and of internal/fsclient's scriptedTruncPlants
-# instead, which seconds do.
+# With an argument it checks the one trace of each rule of purgeScripts, of internal/fsclient's scriptedTruncPlants
+# and of internal/node's late punch instead, which seconds do.
 purgeplants() {
 	local tests='TestConformPurge.*|TestPurge(Truncate)?PlantsKeepTraces' pkgs='./internal/meta ./internal/fsclient'
-	[ -z "${1:-}" ] || { tests=TestConformScriptedPurge; }
+	[ -z "${1:-}" ] || { tests='TestConformScriptedPurge.*' pkgs+=' ./internal/node'; }
 	rm -f "$tmp"/traces/*
 	CONFORM_DIR=$tmp/traces CONFORM_PLANTS=${1:-} GOMEMLIMIT=4GiB go test -count=1 -timeout 60m $pkgs \
 		-run "^($tests)\$" -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
@@ -735,6 +735,7 @@ if [ $# -eq 0 ]; then
 		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-50}"
 	CONFORM_DIR=$tmp/traces go test -run "${RUN:-TestConform}" ./internal/lease -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
 	CONFORM_DIR=$tmp/traces go test -run "${RUN:-TestConform}" ./internal/meta -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
+	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/node -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/fsclient \
 		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
 	set -- "$tmp"/traces/*.trace

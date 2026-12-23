@@ -21,6 +21,8 @@ const (
 	PurgeEntryHole
 	// PurgeNoEntry: 0 0 0, no purge entry pending.
 	PurgeNoEntry
+	// PurgeNoEntries: first last 0, no purge entry pending of any file from first to last.
+	PurgeNoEntries
 
 	// PurgeBegins: session 0 0, a session in the control plane's table from now on.
 	PurgeBegins
@@ -55,10 +57,12 @@ const (
 	PurgePunch
 	// PurgePunched: token ok 0, its answer.
 	PurgePunched
+	// PurgeStays: chunk 0 0, a file's entry left on the list, out of its run, as its chunk's punch was not answered in time.
+	PurgeStays
 
 	// PurgeWrote: end 0 0, a run's own write of a file up to byte end reached the chunk's store.
 	PurgeWrote
-	// PurgeLanded: chunk<<32|offset incarnation ok, a punch reached a store, which took it or, ok 0, refused it.
+	// PurgeLanded: chunk<<32|offset incarnation token, a punch reached a store, which took it or, token 0, refused it.
 	PurgeLanded
 	// PurgeFresh: chunk 0 0, the store of a file's chunk restarted: it knows no purger's term.
 	PurgeFresh
