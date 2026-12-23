@@ -52,12 +52,15 @@ Txn(l) ==
        ELSE \/ \E i \in Inodes : \/ Unlink(i) /\ took' = "Unlink"
                                  \/ FreeOrphan(i) /\ took' = "FreeOrphan"
                                  \/ TruncateDown(i, l.f[i].size) /\ took' = "TruncateDown"
-                                 \/ \E n \in Nodes : By(l, n) /\ TruncateUp(n, i, l.f[i].size) /\ took' = "TruncateUp"
+                                 \/ /\ l.up
+                                    /\ \E n \in Nodes : /\ By(l, n) /\ ~\E w \in writes : w.n = n /\ w.i = i /\ w.st = "up"
+                                                        /\ TruncateUp(n, i, l.f[i].size)
+                                    /\ took' = "TruncateUp"
             \/ \E w \in writes : /\ By(l, w.n)
                                  /\ \/ w.st = "raise" /\ Raise(w) /\ took' = "Raise"
                                     \/ CommitSize(w) /\ took' = "CommitSize"
                                     \/ CommitUp(w) /\ took' = "CommitUp"
-                                    \/ Settle(w) /\ took' = "Settle"
+                                    \/ (\E c \in l.by : w.n = c[1] /\ w.b = c[2]) /\ Settle(w) /\ took' = "Settle"
             \/ RecordProgress /\ took' = "RecordProgress" /\ purger'.on = GoesOn
             \/ RemoveRun /\ took' = "RemoveRun"
     /\ Left(l) /\ UNCHANGED kept
@@ -124,25 +127,30 @@ Line(l) ==
        /\ UNCHANGED kept
     \/ /\ l.k = "drain" /\ DrainStart(l.i) /\ Cardinality(purger'.drain[l.i].wait) = l.waits
        /\ took' = "DrainStart" /\ UNCHANGED kept
-    \* An ask for a settle that ended drops nothing: the spec has none left.
+    \* An ask for a settle that ended drops nothing: the spec has none left. Nor does one that finds the file closed,
+    \* as no claim outlives a close.
     \/ /\ l.k = "answer"
-       /\ LET ks == {k \in purger.asks : k.n = l.n /\ k.i = l.i}
+       /\ LET ks == {k \in purger.asks : k.n = l.n /\ k.i = l.i /\ (l.n \in reg[l.i] \/ l.i \in opens[l.n])}
           IN IF ks # {} THEN (\E k \in ks : DrainAnswer(k)) /\ took' = "DrainAnswer" ELSE Same /\ took' = "stutter"
        /\ UNCHANGED kept
     \* A mark below the entry's start spares nothing.
     \/ /\ l.k = "counted"
-       /\ \E a \in purger.answers :
-             /\ a.n = l.n /\ a.i = l.i /\ DrainTake(a)
-             /\ LET en == purger.drain[l.i].en IN en[3] => Max(a.mark, en[1]) = Max(l.mark, en[1])
-       /\ took' = "DrainTake" /\ UNCHANGED kept
+       /\ LET en == purger.drain[l.i].en
+          IN IF l.n \in reg[l.i]
+             THEN /\ \E a \in purger.answers :
+                        a.n = l.n /\ a.i = l.i /\ DrainTake(a) /\ (en[3] => Max(a.mark, en[1]) = Max(l.mark, en[1]))
+                  /\ took' = "DrainTake"
+             \* The spec waits for no node that closed the file since the drain began, whose answer has no mark.
+             ELSE Same /\ took' = "stutter" /\ (en[3] => l.mark <= en[1])
+       /\ UNCHANGED kept
     \/ /\ l.k = "heard"
        /\ IF purger.at[l.n][l.i] # None THEN DrainHeard(l.n, l.i) /\ took' = "DrainHeard" ELSE Same /\ took' = "stutter"
        /\ UNCHANGED kept
     \/ l.k = "wrote" /\ \E w \in writes : w.i = l.i /\ w.b = l.b /\ Land(w) /\ took' = "Land" /\ UNCHANGED kept
 
-\* A close whose owner failed before it heard: the next one has no open of it.
+\* A close that no owner heard of.
 Unheard(n, i) ==
-    /\ <<n, i>> \in closing /\ n \notin reg[i]
+    /\ <<n, i>> \in closing
     /\ Close(n, i) /\ took' = "Close" /\ closing' = closing \ {<<n, i>>} /\ UNCHANGED <<re, born, young, sent>>
 
 \* A run's own write of byte b of file i, up to its chunk write or the Txn that raises the allocation for it.
@@ -172,16 +180,27 @@ Settles(l, i) == l.f[i].entry # None /\ l.f[i].entry[3] /\ entry[i] # l.f[i].ent
 Looking == /\ line <= Len(Trace) /\ Trace[line].k = "txn"
            /\ \E i \in Inodes : Settles(Trace[line], i)
 
-\* What the client of a Txn did before it.
-ClientAside(l) ==
+FirstChunks(i) == TCreated[i]
+\* The purger keeps purge_window punches in flight, which the spec bounds at 2 for its state count alone.
+AnyWindow == Chunks
+
+\* What the client that settles file i did before it: c is its node, the last byte of its write or of the size it
+\* sets, and whether it writes.
+SettleAside(c, i) ==
+    LET ws == {w \in writes : w.n = c[1] /\ w.i = i /\ w.b = c[2] /\ w.st = IF c[3] THEN "raise" ELSE "up"}
+    IN  \/ /\ ws = {}
+           /\ IF c[3] THEN StartWrite(c[1], i, c[2]) /\ took' = "StartWrite"
+              ELSE TruncateUp(c[1], i, c[2] + 1) /\ took' = "TruncateUp"
+        \/ \E w \in ws : Look(w) /\ took' = "Look"
+
+\* What node n, the client of a Txn, did before it.
+ClientAside(l, n) ==
     \E i \in Inodes :
-       \/ /\ ~(l.f[i].alloc \subseteq alloc[i]) \/ Settles(l, i)
-          /\ ~\E w \in writes : w.n = l.n /\ w.i = i /\ w.st = "raise"
-          /\ \E b \in IF Settles(l, i) THEN Bytes ELSE {l.b} : StartWrite(l.n, i, b)
-          /\ took' = "StartWrite"
-       \/ Settles(l, i) /\ \E w \in writes : w.n = l.n /\ w.i = i /\ Look(w) /\ took' = "Look"
+       \/ /\ ~(l.f[i].alloc \subseteq alloc[i])
+          /\ ~\E w \in writes : w.n = n /\ w.i = i /\ w.b = l.b /\ w.st = "raise"
+          /\ StartWrite(n, i, l.b) /\ took' = "StartWrite"
        \* It commits what it claims, of attributes it read again after a change, and a truncate may cut that size at once.
-       \/ \E w \in writes : /\ w.n = l.n /\ w.i = i /\ l.f[i].size > size[i]
+       \/ \E w \in writes : /\ w.n = n /\ w.i = i /\ l.f[i].size > size[i]
                             /\ w.av # aver[i] \/ l.f[i].size <= w.b
                             /\ CommitSize(w) /\ took' = "CommitSize"
 
@@ -190,14 +209,23 @@ NextFile ==
     /\ purger.on /\ purger.run # purger.done /\ purger.step = NPunches(Work(SetMin(purger.run \ purger.done)))
     /\ PurgeSend /\ took' = "PurgeSend"
 
+\* Whether a later line has file i settled.
+SettledLater(i) == \E j \in line .. Len(Trace) :
+    Trace[j].k = "txn" /\ Trace[j].f[i].entry # None /\ Trace[j].f[i].entry[3]
+
 Between(l) ==
+    \* A write of a client that crashed has no line of where it landed, which a later settle finds.
+    \/ /\ l.k = "ack" /\ \E w \in writes : w.n = l.n /\ SettledLater(w.i) /\ Land(w)
+       /\ took' = "Land" /\ UNCHANGED kept
     \/ l.k = "ack" /\ FenceApply(l.n) /\ took' = "FenceApply" /\ UNCHANGED kept
     \/ l.k = "open" /\ opening[l.n][l.i] = "changed" /\ Answer(l.n, l.i) /\ took' = "Answer" /\ UNCHANGED kept
-    \/ l.k = "reclaimed" /\ \E i \in Inodes \ re[l.n] : Unheard(l.n, i)
+    \/ l.k = "reclaimed" /\ \E i \in Inodes \ re[l.n] : l.n \notin reg[i] /\ Unheard(l.n, i)
+    \* A client opens a file again once its close was answered: with an error if the registration is still there.
     \/ l.k = "opening" /\ Unheard(l.n, l.i)
-    \/ l.k = "txn" /\ \E i \in Inodes, n \in Nodes : l.f[i].gone /\ Unheard(n, i)
+    \/ l.k = "txn" /\ \E i \in Inodes, n \in Nodes : l.f[i].gone /\ n \notin reg[i] /\ Unheard(n, i)
     \/ l.k = "txn" /\ TWriters # <<>> /\ WritesAside(l) /\ UNCHANGED kept
-    \/ l.k = "txn" /\ l.n \in Nodes /\ ClientAside(l) /\ UNCHANGED kept
+    \/ l.k = "txn" /\ l.n \in Nodes /\ ClientAside(l, l.n) /\ UNCHANGED kept
+    \/ l.k = "txn" /\ (\E i \in Inodes, c \in l.by : Settles(l, i) /\ SettleAside(c, i)) /\ UNCHANGED kept
     \/ /\ l.k = "sent" /\ ~\E w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "raise"
        /\ StartWrite(l.n, l.i, l.b) /\ took' = "StartWrite" /\ UNCHANGED kept
     \/ /\ l.k = "wrote" /\ UNCHANGED kept
@@ -211,7 +239,7 @@ Between(l) ==
     \* The drain of a file nobody has open waits for no answer.
     \/ /\ l.k = "scan" /\ UNCHANGED kept
        /\ \E i \in l.run : reg[i] = {} /\ ~Resumed(i) /\ DrainStart(i) /\ took' = "DrainStart"
-    \/ l.k = "own" /\ \E i \in l.late, n \in Nodes : Unheard(n, i)
+    \/ l.k = "own" /\ \E i \in l.late, n \in Nodes : n \notin reg[i] /\ Unheard(n, i)
     \* The Txn that frees an orphan was proposed by the owner before, and applied in the grace period of this one.
     \/ l.k = "own" /\ \E i \in l.late : FreeOrphan(i) /\ took' = "FreeOrphan" /\ UNCHANGED kept
     \/ /\ grace /\ young \ rereg # {}
