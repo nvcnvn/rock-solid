@@ -192,7 +192,7 @@ func (r *fsRun) adopted(d, old *daemon) {
 
 // resume writes FUSE_NOTIFY_RESEND, then resumes old's state at d, first in its first pass, and
 // checks the processes against it (listed). Setup's handles the state lists are released among
-// d's setup steps, as nothing resends setup's requests: a CREATE answered or in flight at the
+// d's setup steps, as nothing resends setup's requests but a chmod (fileCall): a CREATE answered or in flight at the
 // crash would otherwise leave its handle open, and a Lost one a loss no process is ever told.
 func (r *fsRun) resume(d, old *daemon) {
 	if err := d.mount.Write(fuseproto.AppendResend(nil)); err != nil {
@@ -210,6 +210,11 @@ func (r *fsRun) resume(d, old *daemon) {
 	}
 	r.adopt.adoptions++
 	r.listed(d, old.st)
+	if old.waiting && old.steps[old.step-1].Opcode == fuseproto.OpSetattr {
+		rq := old.steps[old.step-1]
+		rq.Unique = (setupUnique + 2*d.stepsBefore) | fuseproto.UniqueResend
+		d.steps = append(d.steps, rq)
+	}
 	for _, h := range old.st {
 		if h.Open >= setupUnique && !h.Unheld {
 			d.steps = append(d.steps, fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: h.Ino, Fh: h.Fh})

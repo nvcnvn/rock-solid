@@ -8,7 +8,7 @@ const (
 	// PurgeTxn: index i session, the i-th Txn of the log's entry at index applied, by a mount of
 	// session, 0 for a server's own. What it left of each file it names follows.
 	PurgeTxn PurgeStep = iota + 1
-	// PurgeSize: size links 0, a file's size and its links.
+	// PurgeSize: size links ctime, what a file has of each.
 	PurgeSize
 	// PurgeAlloc: end hole holeEnd, the chunks its allocation holds.
 	PurgeAlloc

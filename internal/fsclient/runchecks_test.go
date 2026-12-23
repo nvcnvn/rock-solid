@@ -13,6 +13,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 const invExportCheck = "once the run is quiet, the shard's metadata passes an export's checks (meta.ExportCheck): entries, link counts, each slot's byte counter against its files' sizes and the shard's sum against the counters, orphans and purges"
@@ -781,5 +782,35 @@ func TestAMountNeverReadyFailsTheMountsRun(t *testing.T) {
 		return breaks(r.run(), "the setup of the mount of node")
 	}) {
 		t.Fatal("no seed failed on a mount never ready")
+	}
+}
+
+const invHeldStored = "the size and ctime a node holds for a file are ones its owner stored together"
+
+// storedPair is a file's size and the ctime stored with it.
+type storedPair struct {
+	ino, size uint64
+	ctime     int64
+}
+
+// note takes what a Txn left of a file from rec, a replica's record.
+func (r *fsRun) note(rec *trace.Record) {
+	if f := &rec.Fields; trace.PurgeStep(f[1]) == trace.PurgeSize {
+		r.stored[storedPair{f[0], f[2], int64(f[4])}] = true
+	}
+}
+
+// heldStored notes a file whose size and ctime, as daemon d holds them, no Txn stored together. A drain
+// cuts d's writes by the ctime they were sent under, which says whether d had taken the truncate only if the
+// size it held with it is the one the file had then.
+func (r *fsRun) heldStored(d *daemon) {
+	if d.g.m == nil || r.unheld != nil {
+		return
+	}
+	for _, ino := range slices.Sorted(maps.Keys(d.g.m.nodes)) {
+		if a := &d.g.m.nodes[ino].attr; a.Mode&meta.ModeType == meta.ModeFile && !r.stored[storedPair{ino, a.Size, a.Ctime}] {
+			r.unheld = r.inodeErrorf(ino, "daemon %d holds size %d and ctime %d of inode %#x at %d, which no Txn stored together", d.k, a.Size, a.Ctime, ino, r.s.Time())
+			return
+		}
 	}
 }

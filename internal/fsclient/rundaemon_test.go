@@ -276,6 +276,7 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 		d.member()
 	}
 	d.flush()
+	d.r.heldStored(d)
 	d.r.seeUntold(d)
 	d.r.seeOwnCommits(d)
 	if d.r.truncating && d.g.m != nil {
@@ -604,7 +605,7 @@ func (d *daemon) next() {
 			r.gaps[f.name] = append(r.gaps[f.name], [2]core.Tick{r.s.Time(), 0})
 		}
 	}
-	rq.Unique = setupUnique + 2*(d.stepsBefore+uint64(d.step))
+	rq.Unique = max(rq.Unique, setupUnique+2*(d.stepsBefore+uint64(d.step)))
 	d.frame = fuseproto.AppendRequest(d.frame[:0], &rq)
 	if err := d.g.Request(d.ctx, d.realtime(), d.frame, &d.out); err != nil {
 		panic(err)
@@ -820,7 +821,7 @@ func (d *daemon) answer(ev *core.Event, tok uint64) {
 
 // reply writes a reply to the mount, or takes a setup reply and sends setup's next request.
 func (d *daemon) reply(frame []byte) {
-	if u := binary.LittleEndian.Uint64(frame[8:]); u < setupUnique || u&fuseproto.UniqueResend != 0 {
+	if u := binary.LittleEndian.Uint64(frame[8:]); u&^fuseproto.UniqueResend < setupUnique {
 		// Setup's requests, which the kernel never sent, open files it may not hold.
 		switch err := d.mount.Write(frame); {
 		case errors.Is(err, sim.ErrWedged):

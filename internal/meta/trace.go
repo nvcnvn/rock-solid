@@ -63,7 +63,7 @@ func (s *Shard) traceTxn(index uint64, i int) {
 		case k.Tag == InodeAttr && len(sc.KVs) == 0:
 			s.trace.note(k.Inode, trace.PurgeGone, 0, 0, 0)
 		case k.Tag == InodeAttr:
-			s.trace.note(k.Inode, trace.PurgeSize, a.Size, a.Nlink, 0)
+			s.trace.note(k.Inode, trace.PurgeSize, a.Size, a.Nlink, uint64(a.Ctime))
 			s.trace.note(k.Inode, trace.PurgeAlloc, a.AllocEnd, a.HoleLo, a.HoleHi)
 		case len(sc.KVs) == 0:
 			s.trace.note(k.ID, trace.PurgeNoEntry, 0, 0, 0)
