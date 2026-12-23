@@ -56,6 +56,8 @@
    "index_runs": 1,
    "log": "239891228279511",
    "log_fill": {
+    "checkpoint_failed_age_us": 0,
+    "failed_checkpoints": 0,
     "floor_index": "replica 2 of group 8",
     "floor_index_lsn": 2,
     "last_victim": 0,
@@ -199,6 +201,8 @@
    "index_runs": 0,
    "log": "109284335410594",
    "log_fill": {
+    "checkpoint_failed_age_us": 0,
+    "failed_checkpoints": 0,
     "floor_index": "",
     "floor_index_lsn": 0,
     "last_victim": 0,

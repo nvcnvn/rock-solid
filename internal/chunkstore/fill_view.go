@@ -17,8 +17,9 @@ const (
 // blocks its used segments hold; the first victim of the cleaner's last pass and when it began, 0
 // for none since the store opened; while no pass runs, room is short and no segment is a
 // candidate, the reason that keeps the most segments from the cleaner, with their count; the index
-// with the lowest replay point in the newest checkpoint, and that point; and why admission last
-// refused a write, past write_limit or failed for want of room, and when, "" for never.
+// with the lowest replay point in the newest checkpoint, and that point; why admission last
+// refused a write, past write_limit or failed for want of room, and when, "" for never; and the
+// checkpoints that failed since the store opened, and when the last did.
 type FillView struct {
 	UsedBlocks       uint64
 	Victim           uint32
@@ -29,6 +30,13 @@ type FillView struct {
 	FloorIndexLSN    uint64
 	Refused          string
 	RefusedAt        core.Tick
+	Checkpoints      FailedCheckpoints
+}
+
+// FailedCheckpoints counts the checkpoints that failed since the store opened, the last at At.
+type FailedCheckpoints struct {
+	Count uint64
+	At    core.Tick
 }
 
 // FillView is the store's FillView, zero before its log opens.
@@ -38,7 +46,7 @@ func (s *Store) FillView() FillView {
 	}
 	sp := s.log.Space()
 	v := FillView{UsedBlocks: uint64(s.sb.Geometry.SegmentCount-1-sp.Free) * uint64(s.sb.SegmentBlocks),
-		Victim: s.cl.victim, VictimAt: s.cl.victimAt, Refused: s.cl.refused, RefusedAt: s.cl.refusedAt}
+		Victim: s.cl.victim, VictimAt: s.cl.victimAt, Refused: s.cl.refused, RefusedAt: s.cl.refusedAt, Checkpoints: s.cpFailed}
 	if len(s.cl.passes) == 0 && s.roomShort() {
 		v.NoVictim, v.NoVictimSegments = s.noVictim()
 	}
