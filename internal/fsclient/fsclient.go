@@ -223,6 +223,9 @@ type plants struct {
 	// cutUnmarked has the answer of the node's own call bring another node's cut unmarked, so an
 	// extension does not wait for its purge.
 	cutUnmarked bool
+	// truncShownSkipped takes a truncate to the size of the node's own uncommitted writes for one
+	// that changes nothing.
+	truncShownSkipped bool
 	// raiseLetsGo has a write whose raise of the allocation is answered let go of the file before it
 	// sends its data, so that a drain waiting for the file misses it. syncsNothing answers a FLUSH
 	// or FSYNC with nothing committed, and flushSkipped commits writes still in the write-back buffer.

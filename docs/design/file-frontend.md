@@ -189,6 +189,7 @@ Each operation moves the parent directory's `mtime` and `ctime`, and `mkdir`, `r
 | An attribute read's or a commit's answer arrives after a newer one | [The later attributes stay](#late-answers) | `models/recall`: `CloseToOpen`, `NeverOlderThanShown` (`neg-late-attrs`, `neg-late-commit`) |
 | A drain's or a commit's answer arrives after the answer of a rename or `setxattr` | [No `ctime` beside older attributes](#late-answers) | `models/recall`: `NeverDeletesNewer`, `NeverOlderThanShown` (`neg-late-drain`, `neg-late-rename`) |
 | A `setxattr` or link brings another node's cut before the drain does | [Its answer marks the change](#late-answers) | `models/recall`: `NeverDeletesNewer` (`neg-late-call`) |
+| A truncate to the size of the node's own uncommitted writes, beside another node's truncate | [It commits that size](freeing-space.md#freeing-space) | `models/recall`: `TruncateHolds` (`neg-truncate-shown`) |
 | Writer fenced after an `fdatasync` that committed no `mtime` | The first store after a Tier 2 open or recall commits one | `models/recall`: `NoStaleReadWriteShared` (`neg-sync-no-mtime`, `neg-writer-no-mtime`) |
 | Wall clocks disagree or step back | `mtime` = max(clock, stored + 1 ns, largest reported) | (no spec checks this yet; `TestMtimeNeverGoesBackwards`) |
 | Pool full | No grant; writes go through and `write()` answers `ENOSPC` | (no spec checks this yet; `TestNoRoomGrantsOnlyWhatIsBuffered`) |

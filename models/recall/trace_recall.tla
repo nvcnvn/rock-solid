@@ -203,16 +203,15 @@ Grows(n, s) ==
 \* A truncate lands: the size the mount compared with s is the one it knows, of its own writes too.
 \* One to a size no smaller than the file's that its own uncommitted writes pass commits them first:
 \* the code does both in the one Txn, and its next commit still carries the mtime, so the mark
-\* stays. One to the size the mount knows changes none, also where that is its own writes' and
-\* another node cut the file lower since: the client takes it for done, and the size is lost (issue #394).
+\* stays. One to the size of those writes commits them too, and one to the size the file has changes none.
 TruncateLands(n) ==
     LET a == ask[n]
         done == Ask(n, [a EXCEPT !.tx = "done"])
     IN  /\ a.tx \in {"truncate", "resize"} /\ DSize(n) = a.c
-        /\ \/ a.s = a.c /\ Same /\ done /\ took' = "stutter"
+        /\ \/ a.s = a.c /\ a.s = size /\ Same /\ done /\ took' = "stutter"
            \/ a.s > a.c /\ Grows(n, a.s) /\ done /\ took' = "Grows"
            \/ a.s < size /\ TruncateTo(n, a.s, a.tx = "truncate") /\ Rest /\ done /\ took' = "Truncate"
-           \/ a.s >= size /\ a.s < a.c /\ Fsync(n) /\ InSteps /\ UNCHANGED <<mark, ask>> /\ took' = "Fsync"
+           \/ a.s >= size /\ a.s <= a.c /\ DSize(n) > size /\ Fsync(n) /\ InSteps /\ UNCHANGED <<mark, ask>> /\ took' = "Fsync"
 
 OpenLands(n) ==
     LET a == ask[n]

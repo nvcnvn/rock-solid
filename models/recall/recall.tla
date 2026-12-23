@@ -128,6 +128,7 @@ CONSTANTS
     DrainDrops,             \* a drain that lowers the size a kernel holds drops its attributes
     AppendWaitsPurge,       \* an append takes its key only once no purge is pending
     TruncateWaitsAppend,    \* a truncate commits only while the file's append key is free
+    TruncateSetsShown,      \* a truncate to the size of the node's own uncommitted writes commits it
     GrantDropsAttrs,        \* a lock grant drops the kernel's attributes of the file
     GrantRefetches,         \* and the daemon's own: its next READ fetches them
     GrantTruncFetches,      \* and its next truncate compares against the size so fetched
@@ -249,8 +250,9 @@ VARIABLES
     mark,               \* (SplitCommit) per node, whether its daemon holds writes no commit of
                         \* the mtime carried, which its next close, fsync or release sends
     tf                  \* history: a purge zeroed a write it had not cut (lost), a daemon
-                        \* served the cut bytes of a write-shared file (win), and per region
-                        \* the number of the last write before the purge that zeroed it, or -1 (pz)
+                        \* served the cut bytes of a write-shared file (win), per region
+                        \* the number of the last write before the purge that zeroed it, or -1
+                        \* (pz), and the size a truncate returned at with none committed (sz)
 VARIABLE late           \* (LateAttrs) per node, the attributes on their way, and those held
 
 kvars == <<ksize, kmt, kpo, fetch>>
@@ -291,7 +293,7 @@ Init ==
     /\ stale = {} /\ hdrop = {} /\ lk = "none" /\ rel = NoRel
     /\ cm = [n \in Nodes |-> NoCommit] /\ mark = [n \in Nodes |-> FALSE]
     /\ late = [n \in Nodes |-> NoLate]
-    /\ tf = [lost |-> FALSE, win |-> FALSE, pz |-> [r \in Regions |-> -1]]
+    /\ tf = [lost |-> FALSE, win |-> FALSE, pz |-> [r \in Regions |-> -1], sz |-> 0]
     /\ hist = [acked |-> {}, failed |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
                bufd |-> [n \in Nodes |-> {}], staleWS |-> FALSE, staleCTO |-> FALSE,
@@ -1159,10 +1161,22 @@ TruncateTo(n, s, entry) ==
            !.closed = Superseded(@, {r \in Regions : r >= s}),
            !.floor = [m \in Nodes |-> [r \in Regions |-> IF r >= s THEN 0 ELSE @[m][r]]],
            !.lfl = [m \in Nodes |-> [r \in Regions |-> IF r >= s THEN 0 ELSE @[m][r]]]]
+    /\ tf' = [tf EXCEPT !.sz = 0]
     /\ UNCHANGED <<store, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
                    dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held,
-                   avars, mp, hdrop, tf>>
+                   avars, mp, hdrop>>
 Truncate(n, s) == TruncateTo(n, s, TRUE)
+
+\* (not TruncateSetsShown) truncate() to the size the node's uncommitted writes reach, which is
+\* the one it shows, is taken for done and returns. With the rule it commits them, as Fsync does.
+TruncateShown(n) ==
+    /\ ~TruncateSetsShown /\ Open(n) /\ Serving(n) /\ budget.t > 0 /\ DSize(n) > size
+    /\ dr[n].st = "no" /\ ~cm[n].on
+    /\ budget' = [budget EXCEPT !.t = @ - 1]
+    /\ tf' = [tf EXCEPT !.sz = DSize(n)]
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc,
+                   hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
+                   rereg, tier2, held, avars, mp, hist, cut, drain, dr, stale, hdrop>>
 
 \* Before the purger runs the entry it asks the owner to drain the file, and the owner asks
 \* every member, out of its grace period; a truncate since starts the drain again.
@@ -1615,16 +1629,25 @@ Steps ==
     \/ /\ OwnerFailover
        /\ UNCHANGED <<avars, mp, cut, dr, stale, hdrop, tf>>
     \/ \E n \in Nodes : \/ \E s \in TruncSizes : Truncate(n, s)
+                        \/ TruncateShown(n)
                         \/ DrainTake(n) \/ DrainFlushed(n) \/ DrainAnswer(n) \/ DrainLate(n)
                         \/ \E r \in Regions : ReadStale(n, r) \/ WriteStale(n, r)
     \/ DrainAsk \/ Punch
+
+\* truncate() to the size the node shows, which its uncommitted writes reach, commits them as an fsync
+\* does (TruncateSetsShown). TruncateHolds asks for that size from then on: a configuration that checks
+\* it replaces NotesShown, and every other leaves the size unnoted, a state fewer.
+NotesShown == FALSE
+NotesTruncateShown == TRUE
 
 \* An fsync commits the mtime of the node's writes, an fdatasync only when it commits one.
 Syncs ==
     /\ \E n \in Nodes : \/ Fsync(n) /\ mark' = [mark EXCEPT ![n] = FALSE]
                         \/ /\ Fdatasync(n)
                            /\ mark' = [mark EXCEPT ![n] = @ /\ ~(size' # size \/ (SyncMtime /\ dflags[n].mt))]
-    /\ UNCHANGED <<tier2, held, avars, mp, tvars>>
+    /\ \/ UNCHANGED tf
+       \/ NotesShown /\ \E n \in Nodes : DSize(n) = size' /\ size' > size /\ dr[n].st = "no" /\ tf' = [tf EXCEPT !.sz = size']
+    /\ UNCHANGED <<tier2, held, avars, mp, cut, drain, dr, stale, hdrop>>
     /\ PurgeFirst
 
 \* The mark after any other step: set by a write the node acknowledges in it, cleared by a last
@@ -1730,6 +1753,10 @@ TruncatedBytesZero ==
                       \E n \in Nodes : \/ app[n].st = "stored" /\ app[n].id = store[r]
                                        \/ r < dr[n].cl
                                        \/ SplitCommit /\ store[r] \in hist.failed /\ store[r] > tf.pz[r]
+
+\* A truncate that returned set the file's size: until another cuts it, the file is as long, or the
+\* node has still to commit a size that is.
+TruncateHolds == size >= tf.sz \/ \E n \in Nodes : DSize(n) >= tf.sz
 
 \* No size grows over the zeros a purge left but by a write acknowledged since, at or past them.
 NoRegrowOverPurge == \A r \in Regions : tf.pz[r] >= 0 /\ r < size =>
