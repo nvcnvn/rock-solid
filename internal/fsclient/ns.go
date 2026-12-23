@@ -564,6 +564,10 @@ func (m *Machine) setattr(o *op, out *Output) {
 			o.trunc = false
 			m.readLeft(o, ino, out)
 			return
+		case o.trunc && o.unheard:
+			o.trunc, o.unheard, o.step = false, false, createRegistered
+			m.opening(o, ino, out)
+			return
 		case o.trunc:
 			m.handOut(o, n, ino, true, out)
 			return
