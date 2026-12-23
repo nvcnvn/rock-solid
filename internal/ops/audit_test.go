@@ -293,6 +293,43 @@ func TestLeaseOverlapBounds(t *testing.T) {
 	}
 }
 
+// While the leader moves PGs from node 4 to node 5, each read finds node 4 leading a PG that node 5
+// leads by its own read, 2 ms later. Node 4 left as it took the newer table, before its lease
+// would have run out, so two such reads confirm nothing; node 4 still leading in the old interval
+// once node 5 was read leading in the new one is a second reader.
+func TestAPrimaryThatLeftBeforeItsLeaseRanOutIsNoSecondReader(t *testing.T) {
+	leads := func(disk uint32, interval uint32, pgs ...uint32) []Member {
+		var ms []Member
+		for _, pg := range pgs {
+			ms = append(ms, Member{Disk: disk, Pool: 1, PG: pg, Interval: interval, Activated: interval, Role: "primary", ReadLease: 3_000_000})
+		}
+		return ms
+	}
+	for _, s := range []struct {
+		name string
+		old  []uint32
+		want string
+	}{{"gone from the moved PG", []uint32{1}, Unknown}, {"still leading it", []uint32{0, 1}, Failed}} {
+		c := newAuditCluster()
+		c.n4.Members, c.n5.Members = leads(1, 3, 0, 1), leads(2, 5, 0)
+		first := c.reads()
+		c.n4.Members, c.n5.Members = leads(1, 3, s.old...), leads(2, 5, 0, 1)
+		second := c.reads()
+		for i := range second {
+			second[i].Sent, second[i].Got = second[i].Sent+1_000_000, second[i].Got+1_000_000
+		}
+		au := audit(nil, first)
+		au.Confirm(audit(first, second))
+		if got := results(au)["OneReader"]; got != s.want {
+			t.Errorf("node 4 %s: %s, not %s\n%s", s.name, got, s.want, au.Text())
+		}
+		au = audit(first, second)
+		if got := results(au)["OneReader"]; (got == Failed) != (s.want == Failed) {
+			t.Errorf("node 4 %s, against the last read: %s", s.name, got)
+		}
+	}
+}
+
 func TestAuditExplainsEachCheck(t *testing.T) {
 	au := audit(nil, newAuditCluster().reads())
 	for _, k := range checks {
