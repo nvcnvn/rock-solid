@@ -104,6 +104,8 @@ type module struct {
 	// another: the one that first sent the request, which may be fenced, and the spec's fenced node takes no step.
 	// A Txn that the key's own session sent and that applies after this one's is taken for this one's.
 	resent map[uint64]uint64
+	// handles counts what a session has open of a file: the spec's node opens a file once, and closes it with the last.
+	handles map[resize]int
 	// commits are the commits of writes sent and unanswered.
 	commits []resize
 	// recs are the records read, bytes the last byte of each write a client sent, and cut that the lines end at a settle
@@ -291,7 +293,7 @@ func (m *module) read(recs []trace.Record) error {
 	m.fenced, m.acked = map[uint64]bool{}, map[uint64]bool{}
 	m.was, m.raised, m.settlers = map[uint64][]past{}, map[int]bool{}, map[uint64][]string{}
 	m.resent = map[uint64]uint64{}
-	m.resized, m.stale, m.drains = map[resize]bool{}, map[uint64]uint64{}, map[uint64]uint64{}
+	m.handles, m.resized, m.stale, m.drains = map[resize]int{}, map[resize]bool{}, map[uint64]uint64{}, map[uint64]uint64{}
 	for _, ino := range m.files {
 		f := created(recs, ino)
 		m.now[ino], m.created = &f, append(m.created, fmt.Sprint(f.end))
@@ -593,7 +595,15 @@ func (m *module) fileStep(n int, r *trace.Record) error {
 		m.writing = slices.Delete(m.writing, i, i+1)
 	case step == trace.FileDrain && m.counts(n):
 		m.line("answer", "n |-> %q, i |-> %d, now |-> %s", node(session), m.file(ino), boolTLA(r.Fields[3] == m.drains[ino]))
+	case step == trace.FileReleased && m.handles[resize{session, ino, 0}] > 1:
+		m.handles[resize{session, ino, 0}]--
 	case fileLines[step] != "":
+		switch step {
+		case trace.FileOpened:
+			m.handles[resize{session, ino, 0}]++
+		case trace.FileReleased:
+			delete(m.handles, resize{session, ino, 0})
+		}
 		m.line(fileLines[step], "n |-> %q, i |-> %d", node(session), m.file(ino))
 	case step == trace.FileResends:
 		m.resent[r.Fields[3]|r.Fields[4]<<32] = session

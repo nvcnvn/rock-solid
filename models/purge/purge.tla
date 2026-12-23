@@ -464,10 +464,12 @@ Land(w) ==
                    reg, grace, rereg, fence, inc, purger, budget, flags, held>>
 
 \* A live node's chunk write may fail, for a disk's error or a base it could not read, with its bytes stored
-\* or not: its call fails, and no commit covers it. It counts as a crash.
+\* or not: its call fails, and no commit covers it. A call may fail before that write too, when a read it needs
+\* fails. It counts as a crash.
 WriteFails(w) ==
-    /\ w \in writes /\ w.st = "land" /\ ~w.dead /\ Live(w.n) /\ budget.c > 0
-    /\ \/ /\ data' = [data EXCEPT ![w.i][w.b] = 1]
+    /\ w \in writes /\ w.st \in {"raise", "land"} /\ ~w.dead /\ Live(w.n) /\ budget.c > 0
+    /\ \/ /\ w.st = "land"
+          /\ data' = [data EXCEPT ![w.i][w.b] = 1]
           /\ exists' = [exists EXCEPT ![w.i][ChunkOf(w.b)] = TRUE]
           /\ ghost' = [ghost EXCEPT !.cut[w.i][w.b] = FALSE, !.junk[w.i][w.b] = ~w.ext /\ w.b >= size[w.i] /\ ~HoldsAttrs]
           /\ writes' = {IF x.i = w.i THEN [x EXCEPT !.bad = @ \ {w.b}] ELSE x : x \in Outdated(writes \ {w}, w.i, ChunkOf(w.b))}

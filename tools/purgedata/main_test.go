@@ -171,6 +171,17 @@ func TestAWriteOfAnOpenAnsweredBeforeAPurgeEntryFollowsItsAnswer(t *testing.T) {
 	}
 }
 
+// A file that a client has open twice is released with its last handle.
+func TestAFileIsReleasedWithItsLastHandle(t *testing.T) {
+	d := lines(t, rec(0, 0, trace.PurgeBegins, 5, 0, 0), step(7, 5, trace.FileOpened), step(7, 5, trace.FileOpened),
+		step(7, 5, trace.FileReleased), step(7, 5, trace.FileOpening), step(7, 5, trace.FileReleased),
+		step(7, 5, trace.FileOpened), step(7, 5, trace.FileReleased))
+	of := func(k string) string { return `[k |-> "` + k + `", n |-> "s5", i |-> 1]` }
+	if want := strings.Join([]string{of("opened"), of("opened"), of("opening"), of("released"), of("opened"), of("released")}, ",\n"); !strings.Contains(d, want) {
+		t.Errorf("no %q in\n%s", want, d)
+	}
+}
+
 // The line of a settle names the calls that sent one since the file's last, each with its last byte and whether it writes.
 // The write of the crashed client whose bytes it settles, though it ends where the write that settles it does, has the last
 // byte that was found; when that write's client lives, the lines end before the settle.
