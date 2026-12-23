@@ -101,6 +101,7 @@ The files in reading order, each with its sections:
   - [Testing the design decisions](testing-clusters.md#testing-the-design-decisions): Traces, not logs
 - [Home cluster: three unlike machines under load](testing-home-cluster.md)
   - A run · Decisions · What it cannot tell
+- [The swarm run](testing-swarm.md)
 - [The testing fleet](testing-fleet.md)
   - How it works · Operating it · Next: the gate on the fleet
 - [Alternatives considered](alternatives.md)
