@@ -32,7 +32,8 @@ import (
 // handles whose next request fails (fenced, or lost: MountHandle), LostFiles the files whose acknowledged writes
 // were lost after their last close, with no process left to be told, since its daemon started, ForgottenLosses the files whose loss
 // it forgot since then, past the 65,536 it keeps, so that no fsync reports it, UnreadableFiles the inodes a read failed of in the last 10 minutes
-// because they lost writes no fsync has failed with (at most MaxMountLines), and Latency the times it took to answer the
+// because they lost writes no fsync has failed with (at most MaxMountLines), ForgottenCalls the calls it failed because a metadata shard took
+// them for late copies of answered ones, which only a bug brings about, and Latency the times it took to answer the
 // requests it finished in the same window as AnsweredPerSec, by bucket of half an octave (core.LatHist).
 type Mount struct {
 	Volume       uint32   `json:"volume"`
@@ -66,6 +67,7 @@ type Mount struct {
 	LostFiles       uint64         `json:"lost_files,omitempty"`
 	ForgottenLosses uint64         `json:"forgotten_losses,omitempty"`
 	UnreadableFiles []uint64       `json:"unreadable_files,omitempty"`
+	ForgottenCalls  uint64         `json:"forgotten_calls,omitempty"`
 	Latency         []LatencyCount `json:"latency_us"`
 }
 
@@ -134,6 +136,7 @@ type MountStatus struct {
 	LostFiles       uint64    `json:"lost_files,omitempty"`
 	ForgottenLosses uint64    `json:"forgotten_losses,omitempty"`
 	UnreadableFiles []uint64  `json:"unreadable_files,omitempty"`
+	ForgottenCalls  uint64    `json:"forgotten_calls,omitempty"`
 	LatencyP99Us    core.Tick `json:"latency_p99_us"`
 	LatencyRequests uint32    `json:"latency_requests"`
 	Health          State     `json:"health"`
@@ -175,7 +178,7 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 				SessionAgeUs: m.SessionAgeUs, Previous: m.Previous, PreviousFencedAgeUs: m.PreviousFencedAgeUs,
 				Oldest: m.Oldest, OldestAgeUs: m.OldestAgeUs, Ops: m.Ops, Handles: m.Handles, Answered: m.Answered,
 				AnsweredPerSec: m.AnsweredPerSec, CacheUs: m.CacheUs, Strict: m.Strict, RateKnown: m.RateKnown, CacheKnown: m.CacheKnown,
-				Pods: []string{}, OpenHandles: m.OpenHandles, BufferedBytes: m.BufferedBytes, PendingErrors: m.PendingErrors, LostFiles: m.LostFiles, ForgottenLosses: m.ForgottenLosses, UnreadableFiles: m.UnreadableFiles}
+				Pods: []string{}, OpenHandles: m.OpenHandles, BufferedBytes: m.BufferedBytes, PendingErrors: m.PendingErrors, LostFiles: m.LostFiles, ForgottenLosses: m.ForgottenLosses, UnreadableFiles: m.UnreadableFiles, ForgottenCalls: m.ForgottenCalls}
 			s.LatencyP99Us, s.LatencyRequests = p99(m.Latency)
 			switch {
 			case v.fenced(f.Session.ID):
@@ -486,6 +489,9 @@ func (st *Status) mountLines(m *MountStatus) string {
 	}
 	for _, ino := range m.UnreadableFiles {
 		b.WriteString(fmt.Sprintf("unreadable inode %#x lost writes no fsync has reported, so reads of it fail with EIO; on its node, where an input/output error is the report, then open it again: %s\n", ino, SyncLost(m.Path, ino)))
+	}
+	if m.ForgottenCalls > 0 {
+		b.WriteString(fmt.Sprintf("bug      %s failed with EIO, taken for late copies of answered ones; please report it\n", count(int(m.ForgottenCalls), "call")))
 	}
 	if m.LatencyRequests > 0 {
 		b.WriteString(fmt.Sprintf("latency  p99 %s over the %d requests it finished in the rate's window\n", us(m.LatencyP99Us), m.LatencyRequests))
