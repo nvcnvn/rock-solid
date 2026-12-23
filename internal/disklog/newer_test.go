@@ -35,26 +35,42 @@ func TestRecoveryRefusesWhatALaterReleaseWrote(t *testing.T) {
 		// lba is where the header is, once put wrote what the case needs past the log's five records.
 		lba func(h *harness) core.LBA
 		n   uint64
+		// rot damages another header of the segment at seg, which leaves the later release's to a search.
+		rot func(h *harness, seg core.LBA)
 	}{
-		{"the last record's kind", 56, 200, func(*harness) core.LBA { return last }, 5},
-		{"an earlier record's kind", 56, 200, func(*harness) core.LBA { return last - 4 }, 5},
-		{"a write's flag", 56 + 33, 0x80, func(*harness) core.LBA { return last }, 5},
-		{"a record's version", 4, 2, func(*harness) core.LBA { return last }, 5},
+		{"the last record's kind", 56, 200, func(*harness) core.LBA { return last }, 5, nil},
+		{"an earlier record's kind", 56, 200, func(*harness) core.LBA { return last - 4 }, 5, nil},
+		{"a write's flag", 56 + 33, 0x80, func(*harness) core.LBA { return last }, 5, nil},
+		{"a record's version", 4, 2, func(*harness) core.LBA { return last }, 5, nil},
 		{"a blob's kind", 57, 200, func(h *harness) core.LBA {
 			h.put(disklog.Hot, h.blob(disklog.BlobRaftEntries, 1, 100, 1))
 			evs := h.eventsOf(disklog.Durable)
 			return evs[len(evs)-1].LBA
-		}, 6},
+		}, 6, nil},
 		{"a segment's version", 8, 2, func(h *harness) core.LBA {
-			return h.geo.LBA(uint32(uint64(last)/uint64(h.geo.SegmentBlocks)), 0)
-		}, 5},
+			return last / core.LBA(h.geo.SegmentBlocks) * core.LBA(h.geo.SegmentBlocks)
+		}, 5, nil},
+		{"the only record behind a rotted one", 56, 200, func(*harness) core.LBA { return last }, 5, func(h *harness, _ core.LBA) {
+			h.disk.FlipBit(last-4, 20, 1)
+		}},
+		{"a record of a segment whose header rotted", 56, 200, func(*harness) core.LBA { return last }, 5, func(h *harness, seg core.LBA) {
+			h.disk.FlipBit(seg, 20, 1)
+		}},
+		{"the first record of a segment whose header is gone", 56, 200, func(h *harness) core.LBA {
+			return last/core.LBA(h.geo.SegmentBlocks)*core.LBA(h.geo.SegmentBlocks) + 1
+		}, 5, func(h *harness, seg core.LBA) {
+			h.disk.Put(seg, make([]byte, core.BlockSize))
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := rotLog(t)
 			lba := c.lba(h)
 			h.crashLanding()
-			own := slices.Clone(h.read(lba, 1))
+			own := slices.Clone(h.read(0, h.disk.Blocks()))
 			putWhole(h, lba, c.at, c.v)
+			if c.rot != nil {
+				c.rot(h, last/core.LBA(h.geo.SegmentBlocks)*core.LBA(h.geo.SegmentBlocks))
+			}
 			before := slices.Clone(h.read(0, h.disk.Blocks()))
 			res := h.recover(disklog.ModeOpen)
 			if !errors.Is(res.err, disklog.ErrBadVersion) {
@@ -63,7 +79,7 @@ func TestRecoveryRefusesWhatALaterReleaseWrote(t *testing.T) {
 			if slices.ContainsFunc(res.trace, func(s string) bool { return strings.HasPrefix(s, "write ") }) || !bytes.Equal(h.read(0, h.disk.Blocks()), before) {
 				t.Fatalf("a refused recovery changed the disk: %q", res.trace)
 			}
-			h.disk.Put(lba, own)
+			h.disk.Put(0, own)
 			if res = h.recover(disklog.ModeOpen); res.err != nil || res.lost != 0 {
 				t.Fatalf("the release that wrote it: %v, lost %d", res.err, res.lost)
 			}
