@@ -49,7 +49,10 @@
 \*   sends it, serves on, and takes its answer. Not safe by itself, so the lock configurations set
 \*   SplitCommit, and the conformance traces always do; a recall's flush is one step in all.
 \* - A daemon's death (CommitLost) takes its commit in flight with it. That one on its way lands at
-\*   no later step is the rule sessions_txn.tla checks, as FencedRefused is here for a fence.
+\*   no later step is the rule sessions_txn.tla checks.
+\* - A fenced node's commit on its way ends at the lock's next grant. In the code it may land until the
+\*   new holder's first look at the file, which has the owner refuse it from then on; the holder shows
+\*   and sends nothing of the file before that look, so a landing between is one before the grant.
 \* - Truncate: the daemon reads the size, then its Txn checks what it read. The read must be of the
 \*   committed size, not one the node held from before (issue #370).
 \* - A node's processes, handles and requests in flight: one holder, one append and one attribute
@@ -147,8 +150,9 @@ CONSTANTS
     CommitInOrder,          \* nor do those a commit's answer brings
     HeldWhole,              \* a daemon holds a state the owner had: a rename's answer, which tells
                             \* the new ctime alone, moves nothing it holds
-    FencedRefused,          \* no commit lands once its node's fence let another node in: the owner
-                            \* refuses it (models/sessions/sessions_txn.tla has how)
+    FencedRefused,          \* no commit of a fenced node lands once another node holds the lock: the
+                            \* owner refuses it (models/sessions/sessions_txn.tla has how). Under no
+                            \* lock one may land at any time, if the file is as it compares
     CallMarksCut            \* the answer of a setxattr or link that landed on another node's change
                             \* marks it as a read's does, so an extension waits for its purge
 
@@ -180,9 +184,9 @@ NoAppend == [st |-> "none", r |-> 0, id |-> 0, ko |-> 0, c |-> FALSE]
 NoRel == [on |-> FALSE, peer |-> FALSE, due |-> "no"]
 \* No commit in flight. One is on from its send until its answer, with the write of each region
 \* it was sent with, sn, the size it compares with the owner's, was, and the one it sets, to;
-\* landed says that the owner took it. One with no mt sets the size alone, as the one a write
-\* past the file's allocation sends does.
-NoCommit == [on |-> FALSE, landed |-> FALSE, mt |-> FALSE, sn |-> [r \in Regions |-> 0], was |-> 0, to |-> 0]
+\* landed says that the owner took it, over that another node was granted the lock since its node's
+\* fence. One with no mt sets the size alone, as the one a write past the file's allocation sends does.
+NoCommit == [on |-> FALSE, landed |-> FALSE, over |-> FALSE, mt |-> FALSE, sn |-> [r \in Regions |-> 0], was |-> 0, to |-> 0]
 \* (LateAttrs) Attributes, a ctime and a size, on their way to a daemon that has taken none. ans is the
 \* answer to its kernel's request as it was served, or NoAttrs, and same says that its mtime is the one
 \* the kernel holds; own is another read's of the daemon, as a READ's after a lease lapse, a getxattr's
@@ -315,7 +319,7 @@ Init ==
     /\ cm = [n \in Nodes |-> NoCommit] /\ mark = [n \in Nodes |-> FALSE]
     /\ late = [n \in Nodes |-> NoLate]
     /\ tf = [lost |-> FALSE, win |-> FALSE, pz |-> [r \in Regions |-> -1], sz |-> 0, own |-> [n \in Nodes |-> -1]]
-    /\ hist = [acked |-> {}, failed |-> {}, spared |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
+    /\ hist = [acked |-> {}, failed |-> {}, spared |-> {}, back |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
                bufd |-> [n \in Nodes |-> {}], staleWS |-> FALSE, staleCTO |-> FALSE,
                on |-> Tier2AtStart, t1 |-> 0, zero |-> FALSE,
@@ -354,8 +358,9 @@ Taken(n, a) == IF AttrsInOrder /\ Newer(late[n].known, a) THEN late[n].known ELS
 Bring(l, from, a) == [l EXCEPT !.known = a, !.mk = @ \/ l.known # from]
 Take(l, from, a) == IF AttrsInOrder /\ Newer(l.known, a) THEN l ELSE Bring(l, from, a)
 \* Every write acknowledged under Tier 2 and neither lost to a fence nor cut by a truncate,
-\* per region: Tier 1's concurrent buffered writes end as the last flush stores them.
-Newest(r) == SetMax({w.id : w \in {x \in hist.acked : x.r = r /\ x.id \notin hist.failed
+\* per region: Tier 1's concurrent buffered writes end as the last flush stores them. One that landed
+\* after its fence (CommitLand) is promised to no reader outside the lock: its handles were told EIO.
+Newest(r) == SetMax({w.id : w \in {x \in hist.acked : x.r = r /\ x.id \notin hist.failed \cup hist.back
                                                      /\ x.id > hist.t1}})
 \* What a node's mapped reads must return once it fetches attributes while it maps the file:
 \* each region's newest write once Tier 2 is on.
@@ -1407,9 +1412,11 @@ Grant(n) ==
     /\ hist' = [hist EXCEPT !.lfl[n] = [r \in Regions |->
                                IF buf[n][r] = 0 THEN SetMax({hist.closed[m][r] : m \in Nodes \ {n}})
                                ELSE 0]]
+    /\ cm' = [m \in Nodes |-> IF ~fenced[m] \/ ~cm[m].on THEN cm[m]
+                              ELSE IF FencedRefused THEN NoCommit ELSE [cm[m] EXCEPT !.over = TRUE]]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
-                   rereg, tier2, held, avars, mp, tvars, cm, mark>>
+                   rereg, tier2, held, avars, mp, tvars, mark>>
 
 \* (not SplitCommit) The holder lets go: the daemon commits its buffered writes, the size, and the
 \* mtime of a file the node wrote, as a close does, before the key is free; what it let go of is a
@@ -1473,7 +1480,7 @@ ReleaseEnd(n) ==
 \* new mtime if mt.
 CommitSend(n, w, mt) ==
     /\ SplitCommit /\ ~cm[n].on /\ mark[n] /\ Serving(n) /\ dr[n].st = "no"
-    /\ cm' = [cm EXCEPT ![n] = [on |-> TRUE, landed |-> FALSE, mt |-> mt, sn |-> buf[n], was |-> w,
+    /\ cm' = [cm EXCEPT ![n] = [on |-> TRUE, landed |-> FALSE, over |-> FALSE, mt |-> mt, sn |-> buf[n], was |-> w,
                                 to |-> SetMax({w, dr[n].cl} \cup {r + 1 : r \in Buffered(n)})]]
     /\ rel' = IF lk = n /\ mt /\ rel.due = "owed" THEN [rel EXCEPT !.due = "sent"] ELSE rel
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
@@ -1482,34 +1489,31 @@ CommitSend(n, w, mt) ==
 
 \* It lands: storage takes the writes it was sent with, their size and a new mtime, if the
 \* file still has the size it compares, and, one that moves the size, the ctime. It is on its way
-\* whatever its node does, so it lands beside a node that stands still or whose lease ran out.
+\* whatever its node does, so it lands beside a node that stands still, whose lease ran out or whose
+\* session is fenced, where a later write of another node has replaced the bytes it covers. The handles
+\* of a fenced node were told EIO, which does not say that the write never happened: until another node
+\* was granted the lock (over) it may, and is then none that was lost. A truncate whose purge ended since
+\* moved the ctime, which one that moves the size compares: a live node's drain has seen to that, a fenced
+\* one's was waited for no more.
 Compares(n) == size = cm[n].was /\ (LateAttrs /\ cm[n].to # cm[n].was => late[n].cc = Stored.c)
+CutSince(n) == {r \in Regions : fenced[n] /\ cm[n].sn[r] # 0 /\ cm[n].sn[r] <= tf.pz[r]}
 CommitLand(n) ==
-    /\ cm[n].on /\ ~cm[n].landed /\ ~fenced[n] /\ Compares(n)
+    /\ cm[n].on /\ ~cm[n].landed /\ Compares(n)
+    /\ cm[n].to # cm[n].was => CutSince(n) = {}
     /\ cm' = [cm EXCEPT ![n].landed = TRUE]
-    /\ LET S == {r \in Regions : cm[n].sn[r] # 0}
-       IN /\ store' = [r \in Regions |-> IF r \in S THEN cm[n].sn[r] ELSE store[r]]
+    /\ LET S == {r \in Regions : cm[n].sn[r] # 0} \ CutSince(n)
+           back == IF fenced[n] /\ ~cm[n].over THEN {cm[n].sn[r] : r \in S} ELSE {}
+       IN /\ store' = [r \in Regions |-> IF r \notin S THEN store[r]
+                                          ELSE IF fenced[n] THEN Max(store[r], cm[n].sn[r]) ELSE cm[n].sn[r]]
           /\ size' = cm[n].to
           /\ hist' = [hist EXCEPT !.closed = [Superseded(@, S) EXCEPT ![n] = hist.closed[n]],
+                                  !.failed = @ \ back, !.back = @ \cup back,
                                   !.bufd[n] = @ \ {w.id : w \in {x \in hist.acked : x.id <= cm[n].sn[x.r]}}]
     /\ IF cm[n].mt THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
     /\ PurgeFirst
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                    ksize, fetch, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
                    tier2, held, avars, mp, budget, tvars, lk, rel, mark>>
-
-\* (not FencedRefused) A commit sent before the fence reaches the owner after it: the size it carries
-\* covers the bytes its node stored, which a later write there has replaced.
-CommitLandLate(n) ==
-    /\ ~FencedRefused /\ cm[n].on /\ ~cm[n].landed /\ fenced[n] /\ Compares(n)
-    /\ cm' = [cm EXCEPT ![n].landed = TRUE]
-    /\ store' = [r \in Regions |-> Max(store[r], cm[n].sn[r])]
-    /\ size' = cm[n].to
-    /\ IF cm[n].mt THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
-    /\ PurgeFirst
-    /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
-                   ksize, fetch, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
-                   tier2, held, avars, mp, budget, hist, tvars, lk, rel, mark>>
 
 \* Else the owner refuses it, and the daemon reads the size again and sends the next.
 CommitRefused(n) ==
@@ -1605,7 +1609,7 @@ TruncateSkipped(n, s) ==
 LockStep ==
     \/ \E n \in Nodes : \/ Grant(n) \/ Unlock(n) \/ Settle(n)
                         \/ ReleaseStart(n) \/ PeerLock(n) \/ PeerUnlock(n, FALSE) \/ ReleaseEnd(n)
-                        \/ CommitSend(n, size, TRUE) \/ CommitLand(n) \/ CommitLandLate(n)
+                        \/ CommitSend(n, size, TRUE) \/ CommitLand(n)
                         \/ CommitRefused(n) \/ CommitAnswer(n)
                         \/ CommitLost(n, FALSE, FALSE) \/ \E owes \in BOOLEAN : CommitLost(n, TRUE, owes)
     \/ \E n \in Nodes, r \in Regions : ReadUnderLock(n, r)
@@ -1788,7 +1792,7 @@ TypeOK ==
     /\ mode \in {"none", "Ex", "RS", "WS"}
     /\ lk \in Nodes \cup {"none"}
     /\ rel \in [on : BOOLEAN, peer : BOOLEAN, due : {"no", "owed", "sent"}]
-    /\ cm \in [Nodes -> [on : BOOLEAN, landed : BOOLEAN, mt : BOOLEAN, sn : [Regions -> 0 .. MaxWrites],
+    /\ cm \in [Nodes -> [on : BOOLEAN, landed : BOOLEAN, over : BOOLEAN, mt : BOOLEAN, sn : [Regions -> 0 .. MaxWrites],
                          was : Nat, to : Nat]]
     /\ mark \in [Nodes -> BOOLEAN]
     /\ hc \in [Nodes -> 0 .. MaxHandles] /\ hd \in [Nodes -> 0 .. MaxHandles]
