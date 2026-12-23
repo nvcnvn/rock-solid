@@ -395,3 +395,26 @@ func TestARunningPodWhoseSessionWentAwayIsNotCalledWaitingSinceScheduled(t *test
 		t.Fatalf("a running pod scheduled 1m ago whose session is gone is not degraded:\n%s", st.Text())
 	}
 }
+
+// A mount that fails reads of files whose lost writes no fsync reported says so in status, with the
+// command that ends it, and explain mount names each file.
+func TestExplainMountNamesTheFilesALossMakesUnreadable(t *testing.T) {
+	c := newCluster(1)
+	m := &c.node(1).Mounts[0]
+	m.UnreadFiles = []uint64{0x2a}
+	one := "fails reads of inode 0x2a, which lost writes no fsync has reported; on that node: " + SyncLost(m.Path, 0x2a) + " · mount_unread"
+	if text := c.status().Text(); !strings.Contains(text, one) {
+		t.Fatalf("status lacks %q:\n%s", one, text)
+	}
+	m.UnreadFiles = append(m.UnreadFiles, 0x2b)
+	st := c.status()
+	if text := st.Text(); !strings.Contains(text, "fails reads of 2 files, which lost writes no fsync has reported; on that node: ") {
+		t.Fatalf("status of two such files:\n%s", text)
+	}
+	ex, err := st.Explain("mount", "3")
+	for _, ino := range m.UnreadFiles {
+		if err != nil || !strings.Contains(ex, SyncLost(m.Path, ino)+"\n") {
+			t.Errorf("explain mount lacks the command for inode %#x: %v\n%s", ino, err, ex)
+		}
+	}
+}

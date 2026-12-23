@@ -29,7 +29,8 @@ import (
 // whether the mount caches nothing, and CacheKnown that the node gives them (a release before does not); OpenHandles
 // its file and directory handles, BufferedBytes the pool bytes its write-back buffers hold, PendingErrors its file
 // handles whose next request fails (fenced, or lost: MountHandle), LostFiles the files whose acknowledged writes
-// were lost after their last close, with no process left to be told, since its daemon started, and Latency the times it took to answer the
+// were lost after their last close, with no process left to be told, since its daemon started, UnreadFiles the inodes a read failed of in the last 10 minutes
+// because they lost writes no fsync has failed with (at most MaxMountLines), and Latency the times it took to answer the
 // requests it finished in the same window as AnsweredPerSec, by bucket of half an octave (core.LatHist).
 type Mount struct {
 	Volume       uint32   `json:"volume"`
@@ -60,6 +61,7 @@ type Mount struct {
 	BufferedBytes uint64         `json:"buffered_bytes"`
 	PendingErrors uint32         `json:"pending_errors"`
 	LostFiles     uint64         `json:"lost_files,omitempty"`
+	UnreadFiles   []uint64       `json:"unread_files,omitempty"`
 	Latency       []LatencyCount `json:"latency_us"`
 }
 
@@ -126,6 +128,7 @@ type MountStatus struct {
 	BufferedBytes   uint64    `json:"buffered_bytes"`
 	PendingErrors   uint32    `json:"pending_errors"`
 	LostFiles       uint64    `json:"lost_files,omitempty"`
+	UnreadFiles     []uint64  `json:"unread_files,omitempty"`
 	LatencyP99Us    core.Tick `json:"latency_p99_us"`
 	LatencyRequests uint32    `json:"latency_requests"`
 	Health          State     `json:"health"`
@@ -167,7 +170,7 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 				SessionAgeUs: m.SessionAgeUs, Previous: m.Previous, PreviousFencedAgeUs: m.PreviousFencedAgeUs,
 				Oldest: m.Oldest, OldestAgeUs: m.OldestAgeUs, Ops: m.Ops, Handles: m.Handles, Answered: m.Answered,
 				AnsweredPerSec: m.AnsweredPerSec, CacheUs: m.CacheUs, Strict: m.Strict, RateKnown: m.RateKnown, CacheKnown: m.CacheKnown,
-				Pods: []string{}, OpenHandles: m.OpenHandles, BufferedBytes: m.BufferedBytes, PendingErrors: m.PendingErrors, LostFiles: m.LostFiles}
+				Pods: []string{}, OpenHandles: m.OpenHandles, BufferedBytes: m.BufferedBytes, PendingErrors: m.PendingErrors, LostFiles: m.LostFiles, UnreadFiles: m.UnreadFiles}
 			s.LatencyP99Us, s.LatencyRequests = p99(m.Latency)
 			switch {
 			case v.fenced(f.Session.ID):
@@ -337,6 +340,12 @@ func p99(counts []LatencyCount) (core.Tick, uint32) {
 // status raises it: a publish takes seconds.
 const MountWaitBound = core.Tick(300_000_000)
 
+// SyncLost is the command that has inode ino of the mount at path report the writes it lost, after
+// which it reads as it is.
+func SyncLost(path string, ino uint64) string {
+	return fmt.Sprintf("find %s -xdev -inum %d -exec sync {} ';'", path, ino)
+}
+
 // mountRules are the rules m raises, with what an item says of it after its name and node.
 func mountRules(m MountStatus) []struct{ id, what string } {
 	var out []struct{ id, what string }
@@ -364,6 +373,13 @@ func mountRules(m MountStatus) []struct{ id, what string } {
 	}
 	if m.Locks != "" {
 		add("mount_locks_local", "takes locks on its node only, until it is mounted again")
+	}
+	if n := len(m.UnreadFiles); n > 0 {
+		what := fmt.Sprintf("fails reads of inode %#x, which lost writes no fsync has reported", m.UnreadFiles[0])
+		if n > 1 {
+			what = fmt.Sprintf("fails reads of %d files, which lost writes no fsync has reported", n)
+		}
+		add("mount_unread", what+"; on that node: "+SyncLost(m.Path, m.UnreadFiles[0]))
 	}
 	return out
 }
@@ -459,6 +475,9 @@ func (st *Status) mountLines(m *MountStatus) string {
 	}
 	if m.LostFiles > 0 {
 		b.WriteString(fmt.Sprintf("lost     writes to %s, with no program left to tell; its daemon's log names each since it started\n", count(int(m.LostFiles), "file")))
+	}
+	for _, ino := range m.UnreadFiles {
+		b.WriteString(fmt.Sprintf("unread   inode %#x lost writes no fsync has reported, so reads of it fail with EIO; on its node: %s\n", ino, SyncLost(m.Path, ino)))
 	}
 	if m.LatencyRequests > 0 {
 		b.WriteString(fmt.Sprintf("latency  p99 %s over the %d requests it finished in the rate's window\n", us(m.LatencyP99Us), m.LatencyRequests))

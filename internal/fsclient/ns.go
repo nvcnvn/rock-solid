@@ -333,7 +333,9 @@ func (m *Machine) unlink(o *op, out *Output) {
 		m.build(o, o.fs.Unlink(dir, o.req.Name, o.child, &o.attr, o.now), out)
 	case -1:
 		if n := m.nodes[o.child]; !o.replayed && n != nil && n.attr.Nlink > 0 {
-			n.attr.Nlink--
+			if n.attr.Nlink--; n.attr.Nlink == 0 {
+				m.reported(o.child)
+			}
 			m.change(n)
 		}
 		m.empty(o, out)
@@ -553,6 +555,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 		if cut {
 			n.written, n.lowered = min(n.written, s.Size), m.seq
+		}
+		if s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == 0 {
+			m.reported(ino)
 		}
 		if o.carry {
 			m.committed(o, n)

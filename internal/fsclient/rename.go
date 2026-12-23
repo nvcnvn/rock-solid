@@ -110,7 +110,9 @@ func (m *Machine) rename(o *op, out *Output) {
 			return
 		}
 		if n := m.nodes[o.over]; o.over != o.child && n != nil && n.attr.Nlink > 0 {
-			n.attr.Nlink--
+			if n.attr.Nlink--; n.attr.Nlink == 0 {
+				m.reported(o.over)
+			}
 			m.change(n)
 		}
 		if n := m.nodes[o.child]; o.child != 0 && o.over != o.child && n != nil {

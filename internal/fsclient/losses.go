@@ -3,7 +3,9 @@ package fsclient
 import (
 	"slices"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
@@ -49,30 +51,58 @@ const MaxUnreported = 1 << 16
 func (m *Machine) lose(ino uint64, e fuseproto.Errno) {
 	m.changed = true
 	if i := m.unreportedOf(ino); i >= 0 {
-		m.unreported[i].Errno = e
+		m.unreported[i].errno = e
 		return
 	}
 	if len(m.unreported) == MaxUnreported {
 		m.unreported = slices.Delete(m.unreported, 0, 1)
 	}
-	m.unreported = append(m.unreported, Loss{ino, e})
+	m.unreported = append(m.unreported, unreported{ino: ino, errno: e})
 }
 
 func (m *Machine) unreportedOf(ino uint64) int {
-	return slices.IndexFunc(m.unreported, func(l Loss) bool { return l.Ino == ino })
+	return slices.IndexFunc(m.unreported, func(l unreported) bool { return l.ino == ino })
 }
 
 // owe has h, which an open of ino hands out, fail its next FSYNC with a loss of the file no FSYNC
-// reported yet. Its reads and its close do not fail: it never held the lost bytes.
+// reported yet. Its close does not fail: it never held the lost bytes.
 func (m *Machine) owe(h *handle, ino uint64) {
 	if i := m.unreportedOf(ino); i >= 0 && !m.plant.lateFsyncClean {
-		h.owes = m.unreported[i].Errno
+		h.owes = m.unreported[i].errno
 	}
+}
+
+// unreadable reports whether a read of ino fails, through any handle: it lost writes no FSYNC reported.
+// What the chunks hold is from before them, and a program that changes such bytes and writes them back
+// makes the loss its own: PostgreSQL logs the whole old page with its change, and replaying that log
+// drops the lost change even once a checkpoint's fsync failed.
+func (m *Machine) unreadable(ino uint64) bool {
+	i := m.unreportedOf(ino)
+	if i < 0 || m.plant.lateReadServed {
+		return false
+	}
+	l := &m.unreported[i]
+	if l.refused == 0 {
+		m.losses = append(m.losses, Loss{Ino: ino, Errno: l.errno, Unread: true})
+	}
+	l.refused = max(m.tick, 1)
+	return true
+}
+
+// unreadFiles appends to dst the files a read failed of lately, as of now (unreadable).
+func (m *Machine) unreadFiles(now core.Tick, dst []uint64) []uint64 {
+	for _, l := range m.unreported {
+		if l.refused != 0 && now < l.refused+unreadFor && len(dst) < ops.MaxMountLines {
+			dst = append(dst, l.ino)
+		}
+	}
+	return dst
 }
 
 // reported ends the wait of ino's loss, which an FSYNC fails with. A FLUSH does not end it: close(2)'s
 // error goes unread by many programs, and by a process's exit, as NFS's close reports a writeback
-// error without marking it seen (nfs_file_flush).
+// error without marking it seen (nfs_file_flush). A cut to no bytes and the last name's removal end it
+// too: what was lost is not in the file any more.
 func (m *Machine) reported(ino uint64) {
 	if i := m.unreportedOf(ino); i >= 0 {
 		m.unreported, m.changed = slices.Delete(m.unreported, i, i+1), true
@@ -101,7 +131,7 @@ func (m *Machine) dropped(n *node, ino uint64) {
 // Unreported appends to dst the losses no FSYNC reported, which a successor takes.
 func (m *Machine) Unreported(dst []Unreported) []Unreported {
 	for _, l := range m.unreported {
-		dst = append(dst, Unreported{Ino: l.Ino})
+		dst = append(dst, Unreported{Ino: l.ino})
 	}
 	for _, fh := range m.files {
 		h := m.handles[fh]
@@ -143,11 +173,24 @@ func (g *Mount) Unreported(dst []Unreported) []Unreported {
 }
 
 // Loss is a file whose acknowledged writes the mount lost once no process had it open to be told,
-// and why.
+// and why, or, Unread, one a read failed of as no FSYNC reported what it lost.
 type Loss struct {
-	Ino   uint64
-	Errno fuseproto.Errno
+	Ino    uint64
+	Errno  fuseproto.Errno
+	Unread bool
 }
+
+// unreported is a file's loss no FSYNC reported: errno what it fails with, and refused when a read
+// last failed for it, 0 for none.
+type unreported struct {
+	ino     uint64
+	errno   fuseproto.Errno
+	refused core.Tick
+}
+
+// unreadFor is how long after a read failed for a loss the mount's facts name the file. One nobody
+// reads troubles nobody, as one deleted since on another node.
+const unreadFor = core.Tick(600_000_000)
 
 // unheard counts the loss of what was written to ino if no handle that could write is open to report
 // it, and says whether so: a program that only reads need not look at the error its close returns. A
@@ -158,8 +201,8 @@ func (m *Machine) unheard(ino uint64, errno fuseproto.Errno) bool {
 			return false
 		}
 	}
-	if !slices.ContainsFunc(m.losses, func(l Loss) bool { return l.Ino == ino }) {
-		m.losses = append(m.losses, Loss{ino, errno})
+	if !slices.ContainsFunc(m.losses, func(l Loss) bool { return l.Ino == ino && !l.Unread }) {
+		m.losses = append(m.losses, Loss{Ino: ino, Errno: errno})
 		m.lostFiles++
 	}
 	return true
