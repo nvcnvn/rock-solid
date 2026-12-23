@@ -216,6 +216,8 @@ type voterRep struct {
 	wiped bool
 	ask   *meta.CtlAsk
 	rng   *core.Rand
+	// grantor is the running host's, which grants the leader its lease.
+	grantor *lease.Grantor
 }
 
 func ctlLog() disklog.Config {
@@ -261,8 +263,10 @@ func (v *voterRep) config(ctx *core.Context) meta.Config {
 	if err := st.ApplySnapshot(raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: 1, Term: 1, ConfState: cs}}); err != nil {
 		v.r.t.Fatal(err)
 	}
-	return meta.Config{Raft: raftshard.Config{Group: runGroup, ID: uint64(v.id), Peers: peers, Storage: st, Seed: v.rng.Uint64(), Timer: 1,
-		Holder: lease.NewHolder(lease.DefaultConfig), Grantor: lease.NewGrantor(lease.DefaultConfig, v.rng.Uint64(), lease.Now(ctx))},
+	seed := v.rng.Uint64()
+	v.grantor = lease.NewGrantor(lease.DefaultConfig, v.rng.Uint64(), lease.Now(ctx))
+	return meta.Config{Raft: raftshard.Config{Group: runGroup, ID: uint64(v.id), Peers: peers, Storage: st, Seed: seed, Timer: 1,
+		Holder: lease.NewHolder(lease.DefaultConfig), Grantor: v.grantor},
 		Tree: lsm.Config{MaxPiece: 32 << 10, StepBytes: int(ctlLog().CompactionStepBytes), Pages: &v.pages}, CheckEvery: v.r.disk.checkEvery, Release: v.r.disk.up.release(v.id, 0)}
 }
 
@@ -720,6 +724,21 @@ func (r *nodesRun) settle() error {
 // session fetch, and every storage node talks to it, each device's replica running.
 func (r *nodesRun) settled() bool { return r.unsettled() == "" }
 
+// granting counts the voters that would grant the leader its lease now, itself among them: with one
+// halted, the lease ends once another restarts, until that one's restart wait is over.
+func (r *nodesRun) granting() int {
+	n := 0
+	for _, v := range r.vs {
+		if v.h == nil || v.h.Shard() == nil || v.h.Shard().Halted() != 0 || !r.s.Node(v.id).Up() {
+			continue
+		}
+		if ctx := r.s.Node(v.id).Context(); !v.grantor.Waiting(lease.Now(&ctx)) {
+			n++
+		}
+	}
+	return n
+}
+
 func (r *nodesRun) unsettled() string {
 	l := r.leader()
 	if l < 0 {
@@ -727,6 +746,9 @@ func (r *nodesRun) unsettled() string {
 	}
 	if ctx := r.s.Node(uint32(l) + firstVoter).Context(); !r.vs[l].h.Shard().Raft().LeaseRead(&ctx) {
 		return fmt.Sprintf("voter %d leads without its lease", l)
+	}
+	if n := r.granting(); n < 2 {
+		return fmt.Sprintf("%d voters grant leases, so voter %d cannot renew its own", n, l)
 	}
 	for _, sr := range r.ns {
 		if !r.s.Node(sr.id).Up() {
