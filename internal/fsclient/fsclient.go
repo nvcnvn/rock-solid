@@ -199,8 +199,8 @@ type plants struct {
 	// lossToOwnOnly sets a failed flush's EIO on the flushing request's handle alone, lossToAll on
 	// every handle of the mount, lossKept reports it at every FLUSH and FSYNC rather than once, and
 	// flushDropped fails a flush the chunk client refused for want of pool rather than sending it
-	// again.
-	lossToOwnOnly, lossToAll, lossKept, flushDropped bool
+	// again. lateFsyncClean has a handle opened after a loss take none of it.
+	lossToOwnOnly, lossToAll, lossKept, flushDropped, lateFsyncClean bool
 	// answerClearsLater has a commit's answer clear the mark of the writes acknowledged since it
 	// was sent too, and timesLeaveWrites a utimes leave the writes before it to a later commit.
 	answerClearsLater, timesLeaveWrites bool
@@ -331,9 +331,12 @@ type Machine struct {
 	lockRng      *core.Rand
 	locksRefused uint64
 	// losses are the writes lost with no handle open to report it since the last Losses, and
-	// lostFiles how many the machine ever counted.
-	losses    []Loss
-	lostFiles uint64
+	// lostFiles how many the machine ever counted. unreported are the losses no FSYNC reported,
+	// and forgotten how many it let go of past MaxUnreported.
+	losses     []Loss
+	unreported unreportedList
+	forgotten  uint64
+	lostFiles  uint64
 	// gone is set once the kernel ended the mount's connection (Gone).
 	gone bool
 	// leftLocks are the locks owners took under a session the mount has left: the fence freed
@@ -472,9 +475,8 @@ func (m *Machine) SetSession(session uint64, out *Output) {
 	left := session != m.cfg.Session
 	for _, ino := range m.held {
 		n := m.nodes[ino]
-		n.lossy = n.lossy || left && unsaved(n)
-		if left && n.wrote {
-			m.unheard(ino, EIO)
+		if left {
+			m.dropped(n, ino)
 		}
 		lower(n, ino, 0, out)
 		n.wrote = false
@@ -632,6 +634,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 	}
 	m.mutating(o)
 	if m.fenced(r) || len(m.leftLocks) > 0 && changes(r) {
+		m.refusedSync(r)
 		m.fail(o, EIO, out)
 		return
 	}

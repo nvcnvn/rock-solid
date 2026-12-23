@@ -235,7 +235,7 @@ func stepName(o *op) string {
 
 // marks is how handle fh stands as operators read it: adopted from a predecessor, fenced (of a
 // session the mount left, failing every request), lost (its next FLUSH or FSYNC fails EIO for
-// writes acknowledged and lost), unsynced (its file holds acknowledged writes a crash would lose)
+// writes acknowledged and lost), unreported (its next FSYNC alone does), unsynced (its file holds acknowledged writes a crash would lose)
 // or unheld (released, its deregistration unanswered); "" for none of these.
 func (m *Machine) marks(fh uint64) string {
 	h := m.handles[fh]
@@ -248,6 +248,7 @@ func (m *Machine) marks(fh uint64) string {
 		on   bool
 		mark string
 	}{{h.adopted, "adopted"}, {fenced, "fenced"}, {!fenced && h.lost != 0, "lost"},
+		{!fenced && h.lost == 0 && h.owes != 0, "unreported"},
 		{!fenced && h.lost == 0 && n != nil && (uncommitted(n) || n.wb.buf != core.NoBuf), "unsynced"}, {h.unheld, "unheld"}} {
 		if k.on {
 			marks = append(marks, k.mark)
@@ -275,6 +276,7 @@ func (m *Machine) fact(now core.Tick, f *ops.Mount) {
 	}
 	f.CacheUs, f.Strict, f.CacheKnown = m.cacheFor(), m.cfg.Strict, true
 	f.OpenHandles, f.BufferedBytes, f.LostFiles = uint32(len(m.handles)), uint64(m.wbBytes), m.lostFiles
+	f.ForgottenLosses = m.forgotten
 	for _, fh := range m.files {
 		if h := m.handles[fh]; h != nil && (h.lost != 0 || h.session != m.cfg.Session) {
 			f.PendingErrors++

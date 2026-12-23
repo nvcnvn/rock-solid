@@ -161,6 +161,7 @@ func (m *Machine) flushDone(o *op, n *node, out *Output) {
 // report before the failure. A commit of the mount's own, a release's, takes no report: it has no
 // process to hand it to.
 func (m *Machine) tellLoss(o *op, e fuseproto.Errno) {
+	m.lose(m.dataIno(o), e)
 	for _, fh := range m.files {
 		if h := m.handles[fh]; (h.ino == m.dataIno(o) || m.plant.lossToAll) && h.session == m.cfg.Session && (!m.plant.lossToOwnOnly || fh == o.req.Fh) {
 			h.lost, m.changed = e, true

@@ -149,6 +149,9 @@ func (d *Daemon) Fact(now core.Tick, f *ops.Mount) { d.g.Fact(now, f) }
 // Losses appends to dst the writes the mount lost with no process left to be told since its last call.
 func (d *Daemon) Losses(dst []fsclient.Loss) []fsclient.Loss { return d.g.Losses(dst) }
 
+// Forgotten is how many losses no fsync reported the mount let go of (fsclient.Mount.Forgotten).
+func (d *Daemon) Forgotten() uint64 { return d.g.Forgotten() }
+
 // Open appends to dst the inode of each file the kernel has open, once each.
 func (d *Daemon) Open(dst []uint64) []uint64 {
 	for _, h := range d.g.Handles(nil) {
@@ -194,6 +197,7 @@ func (d *Daemon) Adopt(ctx *core.Context, dev Device, st *State, state int, inc 
 	d.g.Resume(st.Session, inc, st.Params, st.Handles, st.Locks, st.Floor)
 	d.g.ResumeSleep(st.Sleep)
 	d.g.ResumeFirstSent(st.FirstSent)
+	d.g.ResumeUnreported(st.Unreported)
 	d.state, d.st.Seq = state, st.Seq
 	if err := dev.Write(fuseproto.AppendResend(nil)); err != nil {
 		return err
