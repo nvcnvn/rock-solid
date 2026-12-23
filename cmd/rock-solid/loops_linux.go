@@ -13,11 +13,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// mountWriteBack is the bytes of its loop's pool a mount buffers WRITEs in; the loop's pool
+// grows by twice that, as the chunk client copies each flush into the pool again. Only a test sets it.
+var mountWriteBack = 32 << 20
+
 const (
 	poolBytes = 64 << 20
-	// mountWriteBack is the bytes of its loop's pool a mount buffers WRITEs in; the loop's pool
-	// grows by twice that, as the chunk client copies each flush into the pool again.
-	mountWriteBack = 32 << 20
 	// pageRegion is the regions a loop's page slab maps, for its trees' memtable pages.
 	pageRegion  = 64 << 20
 	ringEntries = 256

@@ -94,23 +94,10 @@ func mapped(path string) ([]byte, error) {
 	return m, unix.Close(fd)
 }
 
-// On a control plane, a storage node and a client node, both mounting volume 1: what a program
-// writes to a file after the kernel sent the file's last FLUSH is read by the next open on the
-// other node, which had the file cached, and by a stat there, once the last RELEASE is served. A
-// store to a mapping whose descriptor is closed comes so, at its munmap or its process's death,
-// and a file opened, written and closed in an io_uring's own table, whose close sends no FLUSH.
-// Needs root and RS_FUSE_DIR.
-func TestWhatIsWrittenAfterAFilesLastFlushIsSeenOnTheOtherNodeOnceClosed(t *testing.T) {
-	if path := os.Getenv("RS_DIRTY_MAPPING"); path != "" {
-		m, err := mapped(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		copy(m, "stored")
-		fmt.Println("dirty")
-		time.Sleep(time.Minute)
-		return
-	}
+// twoMounts mounts volume 1 on a storage node and on a client node beside it, each a process of its
+// own, and returns the mounts. It skips without root and RS_FUSE_DIR.
+func twoMounts(t *testing.T) (mnts [2]string) {
+	t.Helper()
 	base0 := os.Getenv("RS_FUSE_DIR")
 	switch {
 	case base0 == "":
@@ -118,7 +105,6 @@ func TestWhatIsWrittenAfterAFilesLastFlushIsSeenOnTheOtherNodeOnceClosed(t *test
 	case os.Geteuid() != 0:
 		testenv.Skip(t, "mounting with allow_other needs root")
 	}
-	var mnts [2]string
 	for i := range mnts {
 		var err error
 		if mnts[i], err = os.MkdirTemp(base0, "mnt"); err != nil {
@@ -129,7 +115,7 @@ func TestWhatIsWrittenAfterAFilesLastFlushIsSeenOnTheOtherNodeOnceClosed(t *test
 	dir := testDir(t)
 	base := freeBase(t, 5)
 	pc, _ := runCtlOn(t, dir, base, true)
-	dev := filepath.Join(dir, "lateclose-dev")
+	dev := filepath.Join(dir, "two-mounts-dev")
 	device(t, dev, false)
 	var outs [2]output
 	args := fmt.Sprintf("-ctl 1=127.0.0.1:%d -group %d", base, ctlGroup)
@@ -158,7 +144,27 @@ func TestWhatIsWrittenAfterAFilesLastFlushIsSeenOnTheOtherNodeOnceClosed(t *test
 	if !within(60*time.Second, func() bool { return mounted(mnts[0]) && mounted(mnts[1]) }) {
 		t.Fatalf("the nodes never mounted; they said:\n%s\n%s", outs[0].String(), outs[1].String())
 	}
+	return mnts
+}
 
+// On a control plane, a storage node and a client node, both mounting volume 1: what a program
+// writes to a file after the kernel sent the file's last FLUSH is read by the next open on the
+// other node, which had the file cached, and by a stat there, once the last RELEASE is served. A
+// store to a mapping whose descriptor is closed comes so, at its munmap or its process's death,
+// and a file opened, written and closed in an io_uring's own table, whose close sends no FLUSH.
+// Needs root and RS_FUSE_DIR.
+func TestWhatIsWrittenAfterAFilesLastFlushIsSeenOnTheOtherNodeOnceClosed(t *testing.T) {
+	if path := os.Getenv("RS_DIRTY_MAPPING"); path != "" {
+		m, err := mapped(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copy(m, "stored")
+		fmt.Println("dirty")
+		time.Sleep(time.Minute)
+		return
+	}
+	mnts := twoMounts(t)
 	before := bytes.Repeat([]byte("before "), 4096/7)
 	check := func(t *testing.T, name string, write func(t *testing.T, path string)) {
 		a, b := filepath.Join(mnts[0], name), filepath.Join(mnts[1], name)
