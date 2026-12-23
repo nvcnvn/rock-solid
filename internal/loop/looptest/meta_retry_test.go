@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"go.etcd.io/raft/v3/raftpb"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
@@ -63,6 +66,59 @@ func TestAFullReplicaWhoseCheckpointFailedTakesTxnsOnceThereIsRoom(t *testing.T)
 			t.Fatalf("the replica refused %d Txns after its disk had room again", n)
 		}
 		sh.write()
+	}
+}
+
+// A full follower asked for a checkpoint, and its round fails for room before it hears that the
+// checkpoint ended. It starts again in place and forgets that checkpoint's mark, so its log stays full,
+// and as it takes no entry its commit never moves. It asks again all the same, and its log compacts.
+func TestAFullReplicaStartedAgainInPlaceAsksForACheckpointAgain(t *testing.T) {
+	f := newMetaFollower(t)
+	a, log := f.reps[1].a, f.r.S.Log()
+	// An entry of no Txn: its one byte is the replica's share. The replica asks as the entry lands, and
+	// again once it is committed: the checkpoint that covers it is held back.
+	at := f.last + 1
+	var held []raftshard.Mail
+	hold := false
+	f.r.Mail = func(m *raftshard.Mail) {
+		hold = hold || m.Kind == raftshard.MailFlush && a.Storage().HardState().Commit == at
+		switch {
+		case m.Kind == raftshard.MailShare:
+		case hold && (len(held) > 0 || m.Kind == raftshard.MailCheckpointed):
+			held = append(held, *m)
+		default:
+			f.mail(m)
+		}
+	}
+	f.lg.Send(1, loop.Mail{Shard: a.ID(), Kind: loop.MailShare, Share: 1})
+	f.send(raftpb.Message{Type: raftpb.MsgApp, From: 2, Term: 2, LogTerm: 1, Index: f.last, Commit: at, Entries: []raftpb.Entry{{Term: 2, Index: at, Data: []byte{1}}}})
+	before, term := a.Shard(), uint64(3)
+	if len(held) == 0 || before.State().Applied() != at || a.Storage().Base().Index == at {
+		t.Fatalf("%d mails held back, the follower applied to %d, want its log's end", len(held), before.State().Applied())
+	}
+	log.SetNoRoom(true)
+	for ; a.Shard() == before; term++ {
+		if term == 200 {
+			t.Fatalf("the follower did not start again: %v", a.Err())
+		}
+		f.r.Write(storetest.Chunk(100), 0, storetest.Fill(32<<10, 3), 0)
+		f.send(raftpb.Message{Type: raftpb.MsgHeartbeat, From: 2, Term: term})
+	}
+	log.SetNoRoom(false)
+	for i := range held {
+		f.mail(&held[i])
+	}
+	f.r.Mail = func(m *raftshard.Mail) {
+		if m.Kind != raftshard.MailShare {
+			f.mail(m)
+		}
+	}
+	f.send(raftpb.Message{Type: raftpb.MsgHeartbeat, From: 2, Term: term, Commit: at})
+	for range 5 {
+		f.write()
+	}
+	if a.Err() != nil || a.Storage().Base().Index != at {
+		t.Fatalf("the follower's log starts at %d, want %d, its error %v", a.Storage().Base().Index, at, a.Err())
 	}
 }
 
