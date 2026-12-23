@@ -101,10 +101,13 @@ type RoundShard struct {
 }
 
 // roundPlants are bugs a test plants, each a rule of the checkpoint model left out.
-type roundPlants struct{ markNewest bool }
+type roundPlants struct{ markNewest, markKept bool }
 
 // PlantMarkNewest plants a log that compacts to the newest applied index, whatever the checkpoint wrote.
 func (a *RoundShard) PlantMarkNewest() { a.plant.markNewest = true }
+
+// PlantMarkKept plants a replica started again in place whose log still compacts to the mark of a checkpoint before.
+func (a *RoundShard) PlantMarkKept() { a.plant.markKept = true }
 
 // NewRoundShard puts the replica cfg describes on l, its rounds going to lg; the disk's store
 // knows it by its owner and the ShardID it returns (chunkstore.Store.AddRemote) within the same
@@ -375,12 +378,17 @@ func forRoom(err error) bool {
 // state, which applied only entries of those, as a process restart restores them: the messages
 // the failed round held never went out, and every Txn it holds is answered dropped. It keeps the
 // fortification it gave its leader, which no restart wait ends. A snapshot round that failed is
-// forgotten, as its leader sends the snapshot again.
+// forgotten, as its leader sends the snapshot again, and so is the compaction to the mark of a
+// checkpoint still running or of one whose manifest is durable: Raft applies again from the
+// storage's base, so the log may not lose those entries first; the next checkpoint compacts.
 func (a *RoundShard) restart(ctx *core.Context) {
 	old := a.shard.Raft()
 	a.shard.drop(&a.out)
 	a.state.endCheck()
 	a.shard, a.snap, a.snapRound = nil, raftpb.Snapshot{}, 0
+	if !a.plant.markKept {
+		a.mark = 0
+	}
 	if a.start(ctx); a.shard != nil {
 		a.shard.Raft().Restarted(old)
 	}
