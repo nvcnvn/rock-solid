@@ -14,6 +14,8 @@ VERSION=v0.2.4
 SHA256=301ec71d6b12af0d765edb413f5cf5aa1046b5609bd4e31376a0b549548e5799
 JAR_SHA256=7d35db06546a737134a4dd4eb3b7dfb0955537df992d922d18cc716080853f67
 TIME_LIMIT=${TIME_LIMIT:-30}
+# The checker searches orders of the operations, which on a history that has none can take hours: a run past this many seconds has no result.
+RUN_LIMIT=${RUN_LIMIT:-240}
 dir=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/maelstrom/$VERSION
 jar=$dir/maelstrom/lib/maelstrom.jar
 tmp=$(mktemp -d)
@@ -41,7 +43,7 @@ run() {
 	local bin=$1 n=$2
 	results=$dir/store/latest/results.edn
 	rm -f "$dir/store/latest"
-	(cd "$dir" && java -Xmx2g -Djava.awt.headless=true -jar "$jar" test -w lin-kv \
+	(cd "$dir" && perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$RUN_LIMIT" java -Xmx2g -Djava.awt.headless=true -jar "$jar" test -w lin-kv \
 		--bin "$tmp/$bin" --node-count "$n" --time-limit "$TIME_LIMIT" --rate 100 --concurrency 2n \
 		--nemesis partition --nemesis-interval 5 >"$dir/last.log" 2>&1) || true
 	if [ ! -f "$results" ]; then
