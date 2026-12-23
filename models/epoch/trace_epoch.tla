@@ -80,6 +80,12 @@ RestartLost(l) ==
     LET d == ddisk[l.n]
     IN /\ \A p \in PG : l.lost[p] >= 0 => (p \in lost'[d]) = (l.lost[p] = 1)
        /\ (\A p \in PG : l.lost[p] < 1) => lost' = lost
+\* The records it tries, in place of LostRecords: on a disk not lost already, only
+\* a line that answers lost takes one. Restarting once per logged version for
+\* RestartLost to rule out took minutes a line.
+TLostRecords(d) ==
+    IF lost[d] # PG /\ \A p \in PG : Trace[line].lost[p] < 1 THEN {NoLost}
+    ELSE {NoLost, OtherRecord} \cup UNION {{[c |-> c, v |-> v] : v \in dlog[d][c]} : c \in Chunk}
 
 \* On a chunk the disk lists, the store's replay may drop fewer of the versions
 \* it logged than Held does: ReplayDrops gates every version past the disk's
