@@ -75,6 +75,7 @@ Late(l) ==
              [] l.k = "synced" -> Synced(l)
              [] l.k \in {"truncated", "timed"} -> a.tx = "done" /\ a.s = l.v /\ UNCHANGED ask
              [] l.k \in {"locked", "settled"} -> a.key /\ UNCHANGED ask
+             [] l.k = "shown" -> Serving(n) /\ UNCHANGED ask
              [] OTHER -> UNCHANGED ask
 
 Line(l) ==
@@ -186,6 +187,9 @@ Line(l) ==
            /\ Ask(n, [Idle EXCEPT !.free = a.free])
         \/ /\ l.k = "lapsed"
            /\ LeaseEnd(n) /\ AsStep /\ UNCHANGED ask /\ took' = "LeaseEnd"
+        \* An attribute answer (AttrReply), recorded only from a mount whose lease ran out.
+        \/ /\ l.k = "shown"
+           /\ Serving(n) /\ Same /\ UNCHANGED ask /\ took' = "stutter"
         \/ /\ l.k = "fenced"
            /\ Fence(n)
            /\ UNCHANGED <<tier2, held, mp, cut, tf>> /\ Rest
