@@ -254,6 +254,7 @@ func (o *statusOracle) step() {
 		}
 		if c := o.r.vs[l].h.Control(); c.Table().Epoch != o.epoch {
 			o.placed(c.Table(), c.Disks())
+			o.intervals(c.Table(), now)
 		}
 	}
 	if o.uneven {
@@ -287,6 +288,22 @@ func (o *statusOracle) placed(t *chunkstore.Table, disks []meta.DiskEntry) {
 	}
 	ns := slices.Sorted(maps.Values(slots))
 	o.epoch, o.uneven = t.Epoch, len(ns) > 0 && ns[0] != ns[len(ns)-1]
+}
+
+// intervals reads t's PGs as the leader commits it, so a table whose leader stops before the next
+// status counts: a PG whose interval changed, as placement moved a member, peers by design.
+func (o *statusOracle) intervals(t *chunkstore.Table, now core.Tick) {
+	prev := o.pgs
+	o.pgs = nil
+	for _, p := range t.Pools {
+		for i, e := range p.PGs {
+			g := pgTruth{pool: p.ID, pg: i, minLive: int(p.MinLive), interval: e.Interval, members: slices.Clone(e.Members)}
+			if j := len(o.pgs); j < len(prev) && prev[j].pool == g.pool && prev[j].pg == g.pg && prev[j].interval != g.interval {
+				o.affected[fmt.Sprintf("rock-solid explain pg %d.%d", g.pool, g.pg)] = now
+			}
+			o.pgs = append(o.pgs, g)
+		}
+	}
 }
 
 // faultDisk hangs a storage disk or fails its I/O for 0.5 to 8.5 s, and for truthDetect and up
@@ -489,18 +506,6 @@ func (o *statusOracle) truth(now core.Tick) {
 		if c.Granted(runPool) > 0 {
 			o.affected[granted] = now
 		}
-		// A PG whose interval changed, as placement moved a member, peers by design.
-		prev := o.pgs
-		o.pgs = nil
-		for _, p := range c.Table().Pools {
-			for i, e := range p.PGs {
-				t := pgTruth{pool: p.ID, pg: i, minLive: int(p.MinLive), interval: e.Interval, members: slices.Clone(e.Members)}
-				if j := len(o.pgs); j < len(prev) && prev[j].pool == t.pool && prev[j].pg == t.pg && prev[j].interval != t.interval {
-					o.affected[fmt.Sprintf("rock-solid explain pg %d.%d", t.pool, t.pg)] = now
-				}
-				o.pgs = append(o.pgs, t)
-			}
-		}
 	}
 	broken := map[string]string{}
 	affect := func(target string) { o.affected["rock-solid explain "+target] = now }
@@ -605,6 +610,7 @@ func (o *statusOracle) truth(now core.Tick) {
 			o.affected[metaGroups] = now
 		}
 	}
+	deadOf := map[string][]uint32{}
 	for _, p := range o.pgs {
 		live, dead, silent, never, pmarked := 0, []uint32{}, true, true, core.Tick(math.MaxUint64)
 		for _, m := range p.members {
@@ -626,6 +632,7 @@ func (o *statusOracle) truth(now core.Tick) {
 		if live < p.minLive {
 			broken[fmt.Sprintf("pg %d.%d", p.pool, p.pg)] = fmt.Sprintf("PG %d.%d has %d live members, below min_live %d, disks %v serving nothing", p.pool, p.pg, live, p.minLive, dead)
 			unread[fmt.Sprintf("pg %d.%d", p.pool, p.pg)] = silent && len(dead) > 0
+			deadOf[fmt.Sprintf("pg %d.%d", p.pool, p.pg)] = dead
 			// A PG's key is judged apart from its disks' keys, so it takes their excuse: the
 			// leader denies it once it marks a dead member's disk down.
 			unheard[fmt.Sprintf("pg %d.%d", p.pool, p.pg)] = never && len(dead) > 0
@@ -645,6 +652,16 @@ func (o *statusOracle) truth(now core.Tick) {
 			o.broken[k], o.unheard[k] = now, unheard[k]
 		}
 		o.why[k] = why
+	}
+	// A PG that lost one disk as another came back began a new fault with that loss.
+	for k, dead := range deadOf {
+		first := now
+		for _, d := range dead {
+			first = min(first, o.broken[fmt.Sprintf("disk %d", d)])
+		}
+		if len(dead) > 0 && first > o.broken[k] {
+			o.broken[k], o.unheard[k] = first, unheard[k]
+		}
 	}
 	for i, at := range o.ran {
 		if k := controlPlane + " voter " + ops.NodeName(uint32(i)+firstVoter); o.broken[k] != 0 {
