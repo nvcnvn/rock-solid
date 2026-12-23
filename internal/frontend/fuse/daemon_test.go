@@ -212,7 +212,7 @@ func TestAnOpenersCredentialsComeFromItsProcStatus(t *testing.T) {
 	if parseStatus([]byte("Groups:\t5\n"), &c) {
 		t.Fatal("a status without CapEff parsed")
 	}
-	if New(Config{}).opener(1<<31) != nil {
+	if New(Config{}).opener(fsclient.Opener{PID: 1 << 31}) != nil {
 		t.Fatal("a process that does not exist has credentials")
 	}
 }

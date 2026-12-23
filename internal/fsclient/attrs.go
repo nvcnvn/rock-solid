@@ -489,6 +489,7 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		fh = m.handle(ino, true)
 		h := m.handles[fh]
 		h.open, h.readOnly = o.req.Unique&^fuseproto.UniqueResend, o.req.Flags&openWrites == 0 && !m.plant.readersWait
+		h.odirect = o.req.Flags&openDirect != 0
 		o.opening = 0
 		m.note(o, trace.FileOpened, ino, 0)
 	}

@@ -213,9 +213,12 @@ func TestAFlushOrSetattrWaitingForAPurgeAcrossAFenceFails(t *testing.T) {
 			h.held = true
 			u := h.send(tc.req(ino, fh))
 			h.m.SetSession(8, &Output{})
-			for i := 0; i < 10 && len(h.reads) > 0; i++ {
+			for i := 0; i < 10 && len(h.reads)+len(h.openers) > 0; i++ {
+				for _, p := range h.openers {
+					h.m.OpenerDone(&h.ctx, p.Token, &Creds{Call: CallTruncate}, &h.out)
+				}
 				rs := h.reads
-				h.reads = nil
+				h.reads, h.openers = nil, nil
 				for _, rd := range rs {
 					h.answerRead(rd)
 				}
@@ -621,7 +624,7 @@ func TestAResumeDropsAFileWhoseHeldGetattrWasResent(t *testing.T) {
 	}
 	var order []string
 	ctx.Slept = core.ResumeThreshold
-	g.Flush(ctx, out, func(uint32) *Creds { return nil }, func() {
+	g.Flush(ctx, out, func(Opener) *Creds { return nil }, func() {
 		order = append(order, fmt.Sprintf("state slept %d", g.Sleep().Slept))
 	}, func([]byte) { order = append(order, "reply") })
 	if want := []string{"state slept 0", "reply", fmt.Sprintf("state slept %d", core.ResumeThreshold)}; !slices.Equal(order, want) {

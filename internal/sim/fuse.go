@@ -84,6 +84,8 @@ type Mount struct {
 	processing []sent
 	// closing are the file handles a close let go of whose RELEASE is not yet answered.
 	closing map[uint64]bool
+	// undoing are the processes whose failed direct call the kernel undoes (Undoing).
+	undoing map[uint32]bool
 
 	ready, autoInval, bigWrites, noFlush, noFsync, posixLocks, noCopy64 bool
 	maxWrite, maxPages                                                  int64
