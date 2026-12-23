@@ -1,0 +1,165 @@
+--- FAIL: TestTheTruncateRunKeepsItsInvariants (0.25s)
+    truncrun_test.go:579: seed 322146334098: invariant "an extension never exposes a byte a truncate cut off, nor loses one written under it": client 22 read at 24944 of inode 0x46 the word of write 17, whose daemon crashed at 4273437 with the size at most 11048
+        operations on inode 0x46, the last 47 of 47 up to op 84:
+          op 24 client 0 open flags 0x2 invoked 3547835 returned 3559644 errno 0 inode 0x46
+          op 27 client 0 write [2992, +5784) word 0x700000176 invoked 3559644 not returned
+          op 32 client 14 open flags 0x2 invoked 3582524 returned 3598760 errno 0 inode 0x46
+          op 33 client 14 read [1104, +6224) invoked 3598760 returned 3598760 errno 0 got 0
+          op 35 client 14 read [544, +224) invoked 3598987 returned 3598987 errno 0 got 0
+          op 37 client 14 write [16576, +4048) word 0x900000818 invoked 3599666 returned 3911784 errno 0 wrote 4048
+          op 39 client 14 read [6952, +6776) invoked 3911784 returned 3922116 errno 0 got 6776 least-id 18446744073709551615 first-zero 6952
+          op 40 client 14 fsync invoked 3922116 returned 3927003 errno 0
+          op 41 client 14 read [512, +8160) invoked 3927003 returned 3929046 errno 0 got 8160 least-id 18446744073709551615 first-zero 512
+          op 42 client 14 fsync invoked 3929046 returned 3929046 errno 0
+          op 43 client 14 close invoked 3929789 returned 3929789 errno 0
+          op 44 client 14 open flags 0x2 invoked 3929898 returned 3940602 errno 0 inode 0x46
+          op 45 client 14 write [15856, +1784) word 0xa000007be invoked 3940602 returned 3948843 errno 0 wrote 1784
+          op 46 client 14 write [19464, +1880) word 0xb00000981 invoked 3948843 returned 3956035 errno 0 wrote 1880
+          op 47 client 14 read [8480, +7688) invoked 3956035 returned 3961406 errno 0 got 3808 least-id 18446744073709551615 first-zero 8480
+          op 48 client 14 read [13232, +7000) invoked 3961406 returned 3966134 errno 0 got 7000 least-id 9 first-zero 13232
+          op 49 client 14 read [21632, +3072) invoked 3966134 returned 3966134 errno 0 got 0
+          op 50 client 14 read [2952, +2416) invoked 3968098 returned 3973034 errno 0 got 2416 least-id 18446744073709551615 first-zero 2952
+          op 51 client 14 close invoked 3973034 returned 3978394 errno 0
+          op 52 client 15 open flags 0x2 invoked 3979261 returned 3988297 errno 0 inode 0x46
+          op 53 client 15 read [14528, +536) invoked 3988297 returned 3989737 errno 0 got 536 least-id 18446744073709551615 first-zero 14528
+          op 54 client 15 write [23512, +7336) word 0xc00000b7b invoked 3990275 returned 3999488 errno 0 wrote 7336
+          op 55 client 15 fsync invoked 3999488 returned 4004439 errno 0
+          op 56 client 15 truncate size 24384 invoked 4004439 returned 4015499 errno 0
+          op 57 client 15 write [1784, +4064) word 0xd000000df invoked 4015499 returned 4020535 errno 0 wrote 4064
+          op 58 client 15 write [6088, +5016) word 0xe000002f9 invoked 4020535 returned 4026934 errno 0 wrote 5016
+          op 59 client 15 close invoked 4026934 returned 4031745 errno 0
+          op 60 client 12 open flags 0x2 invoked 4032097 returned 4046090 errno 0 inode 0x46
+          op 61 client 12 fsync invoked 4046090 returned 4046090 errno 0
+          op 62 client 12 write [2544, +6328) word 0xf0000013e invoked 4047188 returned 4052929 errno 0 wrote 6328
+          op 63 client 12 truncate size 26352 invoked 4052929 returned 4186568 errno 0
+          op 64 client 12 read [18648, +5888) invoked 4186568 returned 4193133 errno 0 got 5888 least-id 9 first-zero 21344
+          op 65 client 12 fsync invoked 4193133 returned 4198410 errno 0
+          op 66 client 12 read [3392, +1840) invoked 4198410 returned 4205052 errno 0 got 1840 least-id 15 first-zero 5232
+          op 67 client 12 truncate size 11048 invoked 4205052 returned 4213691 errno 0
+          op 68 client 12 read [28824, +344) invoked 4213691 returned 4217860 errno 0 got 0
+          op 69 client 12 close invoked 4217860 returned 4217860 errno 0
+          op 70 client 14 open flags 0x2 invoked 4217933 returned 4227877 errno 0 inode 0x46
+          op 71 client 14 read [17512, +2928) invoked 4227877 returned 4227877 errno 0 got 0
+          op 72 client 14 write [28864, +6960) word 0x1000000e18 invoked 4228611 not returned
+          op 74 client 19 open flags 0x2 invoked 4247410 returned 4260360 errno 0 inode 0x46
+          op 75 client 19 read [36736, +4016) invoked 4260360 returned 4260360 errno 0 got 0
+          op 76 client 19 fsync invoked 4261870 returned 4261870 errno 0
+          op 77 client 19 write [24944, +5112) word 0x1100000c2e invoked 4262171 returned 4270213 errno 0 wrote 3728
+          op 79 client 19 close invoked 4270213 not returned
+          op 82 client 22 open flags 0x2 invoked 4281285 returned 4294887 errno 0 inode 0x46
+          op 83 client 22 read [24120, +7064) invoked 4294887 returned 4297126 errno 0 got 4552 least-id 17 first-zero 24120
+        state:
+        step 26004 time 4488707
+        node 0 up gen 0 boot 9371898
+          timer 1 loop 1 at boot 9380000
+          meta replica 0 term 1 leader 2 applied 64 sessions 34359738376
+        node 1 up gen 0 boot 9298162
+          timer 1 loop 1 at boot 9300000
+          timer 1668050548 loop 1 at boot 11292781
+          msg from 0.1 to loop 1 at 4490598 reply inline 30 group 5 kind 0 token 81065995918115848
+          meta replica 1 term 1 leader 2 applied 64 sessions 34359738376
+        node 2 up gen 3 boot 9518593
+          timer 1718841972 loop 0 at boot 10301894
+          timer 1718973285 loop 0 at boot 10301894
+          timer 1668050548 loop 0 at boot 11323483
+          timer 1718840435 loop 0 at boot 11218843 stale
+          timer 1718840435 loop 0 at boot 11218889 stale
+          timer 1718840435 loop 0 at boot 11218973 stale
+          timer 1718840435 loop 0 at boot 11219030 stale
+          timer 1718840435 loop 0 at boot 11219054 stale
+          timer 1718840435 loop 0 at boot 11219091 stale
+          timer 1718840435 loop 0 at boot 11219091 stale
+          timer 1718840435 loop 0 at boot 11219098 stale
+          timer 1718840435 loop 0 at boot 11219118 stale
+          timer 1718840435 loop 0 at boot 11219123 stale
+          timer 1718840435 loop 0 at boot 11219144 stale
+          timer 1718840435 loop 0 at boot 11219175 stale
+          timer 1718840435 loop 0 at boot 11219191 stale
+          timer 1718840435 loop 0 at boot 11219211 stale
+          timer 1718840435 loop 0 at boot 11219211 stale
+          timer 1718840435 loop 0 at boot 11219282 stale
+          timer 1718840435 loop 0 at boot 11219345 stale
+          timer 1718840435 loop 0 at boot 11219345 stale
+          timer 1718840435 loop 0 at boot 11219359 stale
+          timer 1718840435 loop 0 at boot 11219416 stale
+          timer 1718840435 loop 0 at boot 11219453 stale
+          timer 1718840435 loop 0 at boot 11219465 stale
+          timer 1718840435 loop 0 at boot 11219470 stale
+          timer 1718840435 loop 0 at boot 11219488 stale
+          timer 1718840435 loop 0 at boot 11219504 stale
+          timer 1718840435 loop 0 at boot 11219530 stale
+          timer 1718840435 loop 0 at boot 11219596 stale
+          timer 1718840435 loop 0 at boot 11219614 stale
+          timer 1718840435 loop 0 at boot 11219627 stale
+          timer 1718840435 loop 0 at boot 11219644 stale
+          timer 1718840435 loop 0 at boot 11219644 stale
+          timer 1718840435 loop 0 at boot 11219667 stale
+          timer 1718840435 loop 0 at boot 11219670 stale
+          timer 1718840435 loop 0 at boot 11219727 stale
+          timer 1718840435 loop 0 at boot 11219761 stale
+          timer 1718840435 loop 0 at boot 11219796 stale
+          timer 1718840435 loop 0 at boot 11219818 stale
+          timer 1718840435 loop 0 at boot 11219841 stale
+          timer 1718840435 loop 0 at boot 11219843 stale
+          timer 1 loop 1 at boot 9521890
+          timer 1718840435 loop 0 at boot 11219872
+          disk fsync io 15 lba 0 loop 1
+          meta replica 2 term 1 leader 2 applied 64 sessions 34359738376
+          daemon 1 ready session 7 live 7 inc 0 lease-end 10291891 state-session 0
+          process 20 fh 9 node 0x48 in write since 4479456
+          process 21 fh 0 node 0x0
+          process 22 fh 8 node 0x46 in read since 4481306
+          process 23 fh 0 node 0x0
+          mount inc 12 session 7 resumed 0 resumed-inc 0 settled dead 0 fenced 0 lease-until 10291891 waiting 0
+          lapse holds txns 0 writes 0 frames 0 refused 0
+          machine session 7 lease-left 776034 blocked 0 parked 0 behind 0
+          op WRITE 0x9c node 0x48 fh 9 step 11 pending 1 waits chunk session 7
+          op READ 0xa2 node 0x46 fh 8 step 12 pending 1 waits chunk session 7
+          handle fh 8 node 0x46 open 0x6e Wrote session 7
+          handle fh 9 node 0x48 open 0x9a session 7
+          kernel queued
+          kernel processing WRITE 0x9c node 0x48 READ 0xa2 node 0x46
+          kernel closing fh
+        node 3 up gen 0 boot 4602441
+          timer 1920234105 loop 0 at boot 5005974
+          timer 1919971956 loop 0 at boot 5005974
+          disk read io 9223372036854775808 lba 132 loop 0
+          device 0 opened table 34359738376
+        node 4 up gen 0 boot 4901460
+          timer 1919971956 loop 0 at boot 5005788
+          timer 1920234105 loop 0 at boot 5005788
+          msg from 2.0 to loop 0 at 4487628 inline 71 other
+          device 1 opened table 34359738376
+        node 5 up gen 0 boot 4935001
+          timer 1919971956 loop 0 at boot 5005528
+          timer 1920234105 loop 0 at boot 5005528
+          device 2 opened table 34359738376
+        node 6 up gen 1 boot 4464368
+          timer 1718841972 loop 0 at boot 4555101
+          timer 1718973285 loop 0 at boot 4555101
+          timer 1668050548 loop 0 at boot 5247262
+          timer 1718840435 loop 0 at boot 5297962 stale
+          timer 1718840435 loop 0 at boot 5297920 stale
+          timer 1718840435 loop 0 at boot 5297920 stale
+          timer 1718840435 loop 0 at boot 5297920
+          daemon 0 ready session 3 live 0 inc 0 lease-end 0 state-session 0
+          process 8 fh 3 node 0x42 in write since 2151595
+          process 9 fh 4 node 0x43 in write since 2155943
+          process 10 fh 0 node 0x0
+          process 11 fh 0 node 0x0
+          mount inc 6 session 3 resumed 0 resumed-inc 0 settled dead 0 fenced 0 lease-until 4161826 waiting 1
+          lapse holds txns 0 writes 0 frames 1 refused 0
+          machine session 3 lease-left 28295 blocked 0 parked 0 behind 0
+          op WRITE 0x12 node 0x42 fh 3 step 11 pending 1 waits chunk session 3
+          op WRITE 0x16 node 0x43 fh 4 step 11 pending 1 waits chunk session 3
+          handle fh 3 node 0x42 open 0xa session 3
+          handle fh 4 node 0x43 open 0x14 session 3
+          kernel queued
+          kernel processing WRITE 0x12 node 0x42 WRITE 0x16 node 0x43
+          kernel closing fh
+         (kernel 5.15.227, adversary false)
+    seeds.go:70: replay: go test ./internal/fsclient -run '^TestTheTruncateRunKeepsItsInvariants$' -seed 322146334098 -seeds.first=322146334050
+FAIL
+FAIL	github.com/nvcnvn/rock-solid/internal/fsclient	0.621s
+FAIL
+FAIL internal/fsclient TestTheTruncateRunKeepsItsInvariants over 1 seeds

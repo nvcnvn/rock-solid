@@ -145,6 +145,59 @@ FAIL internal/node TestPlanted over part 1/3 of 300 seeds
 	}
 }
 
+// Issue 462's log: a state of 150 lines stands between the invariant that broke and the end. The issue quotes the invariant's
+// line above the log's end and names it in the title, and the next failure finds the issue by that title.
+func TestAnIssueSaysWhatBrokeAboveALongState(t *testing.T) {
+	log, err := os.ReadFile("testdata/issue-462.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	part := writePart(t, filepath.Join(dir, "part"), string(log), "60 4 1", "", "")
+	record := []string{"record", "-ledger", filepath.Join(dir, "ledger.tsv"), "-commit", "24bfff1aac3a9de8", "-jobs", "1", "-run", "u"}
+	const title = "sweep: TestTheTruncateRunKeepsItsInvariants fails at 24bfff1aac3a: an extension never exposes a byte a truncate cut off, nor loses one written unde"
+	out := sweep(t, append(record, "-dry-run", "-range", "3", part)...)
+	above, _, _ := strings.Cut(out, "<details>")
+	for _, want := range []string{
+		`--title "` + title + `" --label`,
+		"What broke:\n\n```\ntruncrun_test.go:579: seed 322146334098: invariant \"an extension never exposes a byte a truncate cut off, nor loses one written under it\": client 22 read at 24944 of inode 0x46 ",
+	} {
+		if !strings.Contains(above, want) {
+			t.Errorf("above the log's end the issue lacks %q:\n%s", want, above)
+		}
+	}
+	// gh answers the search from a list of one closed issue, through sweep's own filter.
+	stub := "#!/bin/bash\necho \"$1 $2\" >>\"$DIR/log\"\n[ \"$1 $2\" != \"issue list\" ] || jq -r \"${@: -1}\" <<<\"[{\\\"number\\\": 462, \\\"state\\\": \\\"CLOSED\\\", \\\"title\\\": \\\"$TITLE\\\"}]\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DIR", dir)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	for i, old := range []string{title, "sweep: TestTheTruncateRunKeepsItsInvariants fails at 24bfff1aac3a"} {
+		t.Setenv("TITLE", old)
+		sweep(t, append(record, "-range", strconv.Itoa(4+i), part)...)
+	}
+	if calls, _ := os.ReadFile(filepath.Join(dir, "log")); strings.Contains(string(calls), "issue create") || strings.Count(string(calls), "issue comment") != 2 {
+		t.Errorf("two repeats at the commit of a closed issue did not comment on it:\n%s", calls)
+	}
+}
+
+// What broke is a line the test wrote: not the replay, not a subtest's header, and nothing when the log has none.
+func TestWhatBrokeIsALineOfTheTest(t *testing.T) {
+	const replay = "    seeds.go:70: replay: go test ./internal/x -run '^TestX$' -seed 5"
+	for _, c := range []struct{ log, broke, why string }{
+		{"--- FAIL: TestX (0.1s)\n    --- FAIL: TestX/a (0.1s)\n        x_test.go:9: block 8 is `gone`\n        more", "x_test.go:9: block 8 is `gone`", "block 8 is 'gone'"},
+		{"--- FAIL: TestX (0.1s)\n" + replay + "\n    x_test.go:9: late", "x_test.go:9: late", "late"},
+		{"--- FAIL: TestX (0.1s)\n    x_test.go:9: note\npanic: lost\n" + replay, "panic: lost", "panic: lost"},
+		{"--- FAIL: TestX (0.1s)\n" + replay, "", noMessage},
+		{"    x_test.go:9: a log of a test that passed", "", noMessage},
+	} {
+		if got := broke(strings.Split(c.log, "\n")); got != c.broke || why(got) != c.why {
+			t.Errorf("%q broke %q (%q), want %q (%q)", c.log, got, why(got), c.broke, c.why)
+		}
+	}
+}
+
 // seeds-main.yml records its full run of the gate's seeds at main as range 0, and its issue names the landings.
 func TestAFullRunOfTheGatesSeedsRecordsRangeZeroAndItsLandings(t *testing.T) {
 	dir := t.TempDir()
