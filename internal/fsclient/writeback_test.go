@@ -429,6 +429,10 @@ func (r *fsRun) refuse(ctx *core.Context, ev *core.Event) (core.Action, bool) {
 		return core.Action{}, false
 	}
 	ino, now := uint64(u.Chunk.Inode), r.s.Time()
+	if m := r.ds[k].g.m; m != nil && m.nodes[ino] != nil && m.nodes[ino].busy != nil && m.nodes[ino].busy.flush {
+		// Not a write of a mount that ended since, which owes the one after it nothing.
+		r.lostAgain(k, ino)
+	}
 	if r.refusedAt[k] == nil {
 		r.refusedAt[k] = map[uint64][]core.Tick{}
 	}

@@ -33,6 +33,8 @@ type runProc struct {
 	name   string
 	ino    uint64
 	openAt core.Tick
+	// openedAt is when its open returned.
+	openedAt core.Tick
 	// closed is the handle its last close closes; direct is set when its open's answer was direct I/O.
 	closed uint64
 	direct bool
@@ -98,6 +100,7 @@ func (pr *runProc) next() {
 	if pr.open && pr.ino == 0 && p.Errno == 0 {
 		op := r.hist.Ops()[pr.op]
 		pr.ino, pr.direct = op.Output[1], op.Output[2]&fuseproto.OpenDirectIO != 0
+		pr.openedAt = op.Complete
 		r.opened(pr)
 		if pr.id != 0 {
 			pr.size = max(pr.size, r.sizes[pr.ino])
@@ -134,6 +137,7 @@ func (pr *runProc) next() {
 	if r.writeBack && !pr.silent {
 		r.lossReported(pr)
 	}
+	r.lateReported(pr)
 	pr.silent = false
 	if pr.closing {
 		if f := &r.files[pr.file]; f.writer == pr {

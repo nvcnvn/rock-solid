@@ -41,6 +41,7 @@ type mount struct {
 	missing, waiting, logged string
 	since, loggedAt          core.Tick
 	losses                   []fsclient.Loss
+	forgotten                uint64
 	detached                 bool
 }
 
@@ -184,6 +185,10 @@ func (m *mount) logLosses() {
 	m.losses = m.Losses(m.losses[:0])
 	for _, l := range m.losses {
 		log.Printf("mount %s: volume %d: writes to inode %#x were lost with no program left to tell (%v)", m.path, m.Volume(), l.Ino, unix.Errno(l.Errno))
+	}
+	if n := m.Forgotten(); n > m.forgotten {
+		log.Printf("mount %s: volume %d: forgot the lost writes of %d files, the oldest past the %d files it keeps: no fsync reports them", m.path, m.Volume(), n-m.forgotten, fsclient.MaxUnreported)
+		m.forgotten = n
 	}
 }
 
