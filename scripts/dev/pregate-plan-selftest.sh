@@ -108,4 +108,9 @@ REACHED='internal/c internal/d' plan; tests "embedded files beside another packa
 # A change of scripts that reaches no package plans no go test.
 git checkout -q --detach "$PREGATE_BASE"; echo '# new' >>scripts/other.sh; git add -A; git commit -qm 'a script'
 REACHED=' ' plan; tests "a script" ""; says 'no go test: the change reaches no package'
+# Model runs are even and hold about 600 s of the Mac's times, at most 4 of them until they pass 900 s each.
+git checkout -q --detach "$PREGATE_BASE"; for i in 1 2 3 4 5 6 7 8 9; do echo "\* new $i" >>models/m/ci-$i.cfg; done; git add -A; git commit -qm 'nine configurations'
+packs() { for i in 1 2 3 4 5 6 7 8 9; do printf 'm/ci-%s.cfg\t%s\n' $i $1; done >scripts/model-times.tsv; git commit -qam "$1 s each"; plan; sed -nE 's/^  models-[0-9]+ +([0-9]+) .*/\1/p' "$t/out" | paste -s -d' ' -; }
+for c in "60:36" "100:33 27" "300:60 40 40 40"; do got=$(packs ${c%%:*}); [ "$got" = "${c#*:}" ] || { echo "pregate-plan-selftest: nine configurations of ${c%%:*} s: model runs of $got cpu-min, want ${c#*:}" >&2; cat "$t/out" >&2; exit 1; }; done
+[ "$(packs 700 | wc -w)" -eq 7 ] || { echo "pregate-plan-selftest: model runs past 900 s each:" >&2; cat "$t/out" >&2; exit 1; }
 echo "pregate-plan-selftest: ok"

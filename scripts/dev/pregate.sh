@@ -15,7 +15,8 @@
 #   conform  scripts/conform-part.sh, the gate's own, for the scripted traces, when the change touches a path in
 #            scripts/conform-paths; its plants only the gate runs
 #          + for seeds 0 to 39
-#   models   scripts/models.sh ci, boxruns of at most 1,200 s of scripts/model-times.tsv, for uncached configurations: those
+#   models   scripts/models.sh ci, even boxruns of about 600 s of scripts/model-times.tsv, the Mac's seconds, as a hosted runner takes
+#            twice that (gate-plan.sh's speed), at most 4 of them until they pass 900 s each (its job ends at 60 minutes), for uncached configurations: those
 #            the change adds or edits; for a model whose .tla it changes also the two quickest ci ones, and the negative ones of
 #            the rules it touches (touched()), quickest first up to TOUCHED_CAP (60) cpu-minutes
 #          + every other one of a model the change touches, unless they come to more than MODELS_CAP (240) cpu-minutes
@@ -203,12 +204,19 @@ while IFS=$'\t' read -r id group est mode; do
 done <"$t/checks"
 
 off_mac="$(dev_machines vm lent server | paste -s -d' ' -) hosted"
-# Runs: one per group; seeds and models packed, longest first, into boxruns of at most 2,400 s and 1,200 s of their tables.
+# Runs: one per group; seeds packed, longest first, into boxruns of at most 2,400 s of their table, models dealt to even ones.
 : >"$t/runs"
 add() { printf '%s\t%s\t%s\t%s\n' "$@" >>"$t/runs"; } # add NAME EST-CPU-SECONDS COMMAND IDS(|-separated)
 pack() { # pack CAP: "seconds<TAB>id" lines into bins of at most CAP seconds, "seconds<TAB>id|id..." a bin
 	sort -t$'\t' -k1,1rn | awk -F'\t' -v cap="$1" '{ for (i = 1; i <= n && s[i] + $1 > cap; i++); if (i > n) n = i; s[i] += $1; c[i] = c[i] (c[i] == "" ? "" : "|") $2 }
 		END { for (i = 1; i <= n; i++) print s[i] "\t" c[i] }'
+}
+deal() { # deal: "seconds<TAB>id" lines, longest first, each to the least of as many bins as the header says; pack's output
+	sort -t$'\t' -k1,1rn | awk -F'\t' '{ s[NR] = $1; id[NR] = $2; sum += $1 }
+		function up(x) { return int(x) + (x > int(x)) }
+		END { n = up(sum / 600); if (n > 4) n = 4; if (n < up(sum / 900)) n = up(sum / 900); if (n < 1) n = 1; if (n > NR) n = NR
+			for (j = 1; j <= NR; j++) { m = 1; for (i = 2; i <= n; i++) if (t[i] < t[m]) m = i; t[m] += s[j]; c[m] = c[m] (c[m] == "" ? "" : "|") id[j] }
+			for (i = 1; i <= n; i++) print t[i] "\t" c[i] }'
 }
 while read -r g; do
 	ids=$(awk -F'\t' -v g="$g" '$2 == g { print $1 }' "$t/run" | paste -s -d'|' -)
@@ -225,7 +233,7 @@ while read -r g; do
 	conform\ *) add "${g/ /-}" "$est" "$dev_main/scripts/dev/boxrun.sh TLC_SECONDS=1200 scripts/conform-part.sh gate sweep ${g#* }" "$ids" ;;
 	models)
 		i=0
-		awk -F'\t' '$2 == "models" { print $3 / 4 "\t" $1 }' "$t/run" | pack 1200 | while IFS=$'\t' read -r s b; do
+		awk -F'\t' '$2 == "models" { print $3 / 4 "\t" $1 }' "$t/run" | deal | while IFS=$'\t' read -r s b; do
 			i=$((i + 1))
 			add "models-$i" "$((s * 4))" "$dev_main/scripts/dev/boxrun.sh scripts/models.sh ci $(tr '|' '\n' <<<"$b" | cut -d' ' -f2 | paste -s -d' ' -)" "$b"
 		done ;;
