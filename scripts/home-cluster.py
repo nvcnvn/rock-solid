@@ -15,6 +15,7 @@ BASE = os.environ.get("RS_HOME_BASE") or os.path.expanduser("~/.cache/rock-solid
 HEAL, FLAP, HANG, GRACE = 300, 600, 300, 60  # seconds: to be healthy again; more while damped; a workload silent; errors after a heal
 # Past a machine's base: the voter, the storage node's own loop and its disk's, one port on, and the admin ports.
 PORTS = VOTER, NODE, _, VOTER_ADMIN, NODE_ADMIN, CLIENT_ADMIN = 0, 10, 11, 50, 51, 52
+USER_TIMEOUT = 10  # after which the daemons' TCP gives up on a peer that answers nothing (internal/driver/tcp)
 DEAD_MAN = 1800  # an agent that heard no controller this long stops its daemons
 EIO_KINDS = ("kill-client", "cut", "pause", "gone")  # faults that may fail calls on their own machine's mount
 
@@ -400,7 +401,7 @@ class Machine:
         self.base = 21000 + 100 * i
         self.waits, self.n, self.io, self.link = {}, 0, threading.Lock(), None
         self.heard, self.tunnel, self.cut, self.mount, self.offsets = time.monotonic(), None, False, False, {}
-        self.gone, self.resting, self.pushed = 0.0, (), set()
+        self.broken, self.gone, self.resting, self.pushed = False, 0.0, (), set()
         self.last = {}
 
     def port(self, k):
@@ -495,15 +496,19 @@ class Machine:
         cmd = f"p=$(cat {d}/tunnel.pid 2>/dev/null); [ -z \"$p\" ] || [ $p = $PPID ] || kill $p 2>/dev/null; echo $PPID >{d}/tunnel.pid; echo up; exec cat"
         clear = f"p=$(cat {d}/tunnel.pid 2>/dev/null); [ -z \"$p\" ] || kill $p 2>/dev/null; true"
         while not self.run.over:
+            if self.cut:
+                time.sleep(0.5)
+                continue
             try:
                 self.shell(clear, 30)
             except subprocess.TimeoutExpired:
                 continue
+            self.broken = False
             with open(f"{self.run.dir}/tunnel-{self.name}.log", "ab") as log:
-                self.tunnel = subprocess.Popen([self.ssh[0], "-o", "ExitOnForwardFailure=yes", *fwd, *self.ssh[1:], cmd], stdin=subprocess.PIPE, stdout=log, stderr=log)
+                self.tunnel = subprocess.Popen([self.ssh[0], "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=2", "-o", f"ServerAliveCountMax={USER_TIMEOUT // 2}", *fwd, *self.ssh[1:], cmd], stdin=subprocess.PIPE, stdout=log, stderr=log)
             began = time.time()
             self.tunnel.wait()
-            if not self.run.over:
+            if not self.run.over and not self.cut and not self.broken:
                 self.run.log(f"the tunnel to {self.name} ended after {time.time() - began:.0f} s; connecting again")
                 self.run.outage(self, time.time() - 30, time.time() + 5)
                 time.sleep(3)
@@ -513,7 +518,16 @@ class Machine:
         if self.local:
             self.run.ip("-n", self.run.ns + "-hub", "link", "set", f"p{self.i}", "down" if on else "up")
         elif self.tunnel and self.tunnel.poll() is None:
+            # Silent at first, as a dead link. A daemon's TCP ends such a connection after USER_TIMEOUT, but here it
+            # ends at an sshd beside it that still answers, so the tunnel's own end must stand for that.
             self.tunnel.send_signal(signal.SIGSTOP if on else signal.SIGCONT)
+            if on:
+                threading.Timer(USER_TIMEOUT, self.end_tunnel, [self.tunnel]).start()
+
+    def end_tunnel(self, t):
+        if self.cut and t is self.tunnel:
+            self.broken = True
+            t.kill()
 
 
 PROBE = r'''
