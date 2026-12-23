@@ -218,37 +218,42 @@ func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
 const enodev = 19
 
 // seeUntold notes, per file of d's node, the windows in which its machine fails a cached handle's
-// READ for another handle's untold loss (Machine.untold), at the end of each of d's passes.
+// READ for another handle's untold loss (Machine.untold), and those in which it holds a loss no
+// fsync reported, at the end of each of d's passes.
 func (r *fsRun) seeUntold(d *daemon) {
 	m := d.g.m
 	if m == nil {
 		return
 	}
 	if r.untoldWin[d.k] == nil {
-		r.untoldWin[d.k] = map[uint64][][2]core.Tick{}
+		r.untoldWin[d.k], r.adopt.unreported[d.k] = map[uint64][][2]core.Tick{}, map[uint64][][2]core.Tick{}
 	}
-	now := r.s.Time()
 	for ino, n := range m.nodes {
-		ws := r.untoldWin[d.k][ino]
-		open := len(ws) > 0 && ws[len(ws)-1][1] == 0
-		switch untold := m.untold(n, ino); {
-		case untold && !open:
-			r.untoldWin[d.k][ino] = append(ws, [2]core.Tick{now, 0})
-		case !untold && open:
-			ws[len(ws)-1][1] = now
-		}
+		r.window(r.untoldWin[d.k], ino, m.untold(n, ino))
+		r.window(r.adopt.unreported[d.k], ino, m.unreported.of(ino) != nil)
+	}
+}
+
+// window opens ino's window in wins at now if on and none is open, and closes an open one if not.
+func (r *fsRun) window(wins map[uint64][][2]core.Tick, ino uint64, on bool) {
+	ws := wins[ino]
+	switch open := len(ws) > 0 && ws[len(ws)-1][1] == 0; {
+	case on && !open:
+		wins[ino] = append(ws, [2]core.Tick{r.s.Time(), 0})
+	case !on && open:
+		ws[len(ws)-1][1] = r.s.Time()
 	}
 }
 
 // besideUntold reports whether op, a call of pr, ran while its node's machine failed cached READs
 // of its file for another handle's untold loss.
 func (r *fsRun) besideUntold(pr *runProc, op sim.Op) bool {
-	for _, w := range r.untoldWin[pr.d.k][pr.ino] {
-		if w[0] <= op.Complete && (w[1] == 0 || w[1] >= op.Invoke) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(r.untoldWin[pr.d.k][pr.ino], func(w [2]core.Tick) bool { return overlaps(w, op.Invoke, op.Complete) })
+}
+
+// overlaps reports whether window w, open still if it ends at 0, overlaps [from, to].
+func overlaps(w [2]core.Tick, from, to core.Tick) bool {
+	return w[0] <= to && (w[1] == 0 || w[1] >= from)
 }
 
 // excused reports a call that failed with errno under a fault the run injected: EIO under a fault
@@ -263,7 +268,7 @@ func (r *fsRun) besideUntold(pr *runProc, op sim.Op) bool {
 // from the fstat sizing a mapping, which names no handle, of a file on a handle that session
 // fenced, as its owner may have freed the file; EIO from a read through a cached handle while
 // another handle of its file on the node held a loss untold; EIO or ENOSPC from an fsync through a handle
-// opened after a loss no fsync reported (lateLoss); ENODEV from a mapped read of a handle the daemon
+// opened after a loss no fsync reported (lossPending); ENODEV from a mapped read of a handle the daemon
 // opened for direct I/O, as it does while a handle of the file holds a loss; EIO or ENOENT on a file
 // unlinked since its open while the replicas may hold a fence its daemon has not taken, as its
 // owner may free the file while the daemon still serves it; EIO while a process of its mount
@@ -302,7 +307,7 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if errno == int32(EIO) && (kind == sim.FileRead || kind == sim.FileMapRead) && !pr.direct && r.besideUntold(pr, op) {
 		return true
 	}
-	if (errno == int32(EIO) || errno == int32(ENOSPC)) && kind == sim.FileFsync && r.lateLoss(pr) {
+	if (errno == int32(EIO) || errno == int32(ENOSPC)) && kind == sim.FileFsync && r.lossPending(k, pr.ino, pr.openAt, pr.openedAt, pr.op) {
 		return true
 	}
 	if errno == enodev && kind == sim.FileMapRead && pr.direct {
