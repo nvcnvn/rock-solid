@@ -67,11 +67,13 @@ type watched struct {
 	stallFrom, stallIO                core.Tick
 	// judged is set once its last stall was weighed against its pool.
 	judged bool
-	// full is set while its heartbeats say its log is full.
-	full bool
+	// full is set while its heartbeats say its log is full, and short while they say it only refuses recovery copies;
+	// then keptAt is when a PG last needed it, valid once kept.
+	full, short, kept bool
+	keptAt            core.Tick
 }
 
-// Detector is the control-plane leader's failure detection: it marks a disk down when its heartbeats stop for node_down_after, when its oldest unfinished I/O passes member_timeout or its log fails or is full, holding a full disk down while it stays full, when a probe sent on a primary's member_timeout report finds it so or goes unanswered for member_timeout, all at once, and when its acknowledgment latency stays above slow_disk_factor times its pool's median for slow_disk_window unless a PG would drop below min_live; it marks it up once it has been normal long enough, holding a flapping disk down, and taking one that keeps flickering out of use.
+// Detector is the control-plane leader's failure detection: it marks a disk down when its heartbeats stop for node_down_after, when its oldest unfinished I/O passes member_timeout or its log fails or is full, holding a full disk down while it stays full, but for one that only refuses recovery copies while a PG needs it, when a probe sent on a primary's member_timeout report finds it so or goes unanswered for member_timeout, all at once, and when its acknowledgment latency stays above slow_disk_factor times its pool's median for slow_disk_window unless a PG would drop below min_live; it marks it up once it has been normal long enough, holding a flapping disk down, and taking one that keeps flickering out of use.
 type Detector struct {
 	rec      *DiskRecord
 	disks    []watched
@@ -308,7 +310,8 @@ func (d *Detector) wake(now core.Tick) {
 }
 
 // report takes a heartbeat from the loop at peer: each disk it names is heard from, marked down if stalled, failed or full, even below min_live, and judged for rejoining; each member latency it carries is judged against the pool.
-// A full disk stays down while its heartbeats say full: peered in again it would fail the decision's persist.
+// A full disk stays down while its heartbeats say full: peered in again it would fail the decision's persist. One that only
+// refuses recovery copies persists decisions, so it is up while keepShort says.
 func (d *Detector) report(now core.Tick, peer core.NodeID, rp *Report) {
 	for _, s := range rp.Disks {
 		id, w := d.byLog(s.Log)
@@ -317,7 +320,8 @@ func (d *Detector) report(now core.Tick, peer core.NodeID, rp *Report) {
 		}
 		w.heard, w.addr, w.known = now, peer, true
 		w.full = s.Full && !d.noFullFail
-		if s.Failed || s.Oldest >= MemberTimeoutAfter || w.full {
+		w.short = w.full && s.Short
+		if s.Failed || s.Oldest >= MemberTimeoutAfter || w.full && !d.keepShort(id, w, now) {
 			cause := DownStalled
 			switch {
 			case s.Failed:
@@ -345,6 +349,33 @@ func (d *Detector) report(now core.Tick, peer core.NodeID, rp *Report) {
 			d.judge(l.Disk, w, now)
 		}
 	}
+}
+
+// keepShort reports whether disk id, whose store refuses recovery copies for want of room, is to be up all the same: while
+// marking it down leaves, or has left, a PG below min_live, and for slow_disk_window after, as a slow disk is marked down only once
+// slow that long, so a member that comes and goes does not take it down and up with it.
+func (d *Detector) keepShort(id uint32, w *watched, now core.Tick) bool {
+	if !w.short {
+		w.kept = false
+		return false
+	}
+	needed := !w.down && !d.keepsMinLive(id)
+	if w.down {
+		needed, _ = d.Held(id, now)
+	}
+	if needed {
+		w.kept, w.keptAt = true, now
+	}
+	return needed || !w.down && w.kept && now-w.keptAt < SlowDiskWindow
+}
+
+// ShortKept is the first PG that would drop below min_live were disk id marked down for refusing recovery copies for want of
+// room, false for a disk that does not, or is down.
+func (d *Detector) ShortKept(id uint32) (core.PGID, bool) {
+	if w := d.watch(id); w == nil || !w.short || w.down {
+		return core.PGID{}, false
+	}
+	return d.needs(id)
 }
 
 // timedOut probes the disk a primary waited on past member_timeout, unless it is down, a probe of it is out or no heartbeat gave its loop's address yet, which its first heartbeat, due within a second, then stands for.
@@ -489,7 +520,7 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 // markDown marks disk id down for cause at now, holding it down if this is its FlapCount-th mark within FlapWindow; a disk already down keeps its since and takes the longer cause.
 func (d *Detector) markDown(id uint32, w *watched, now core.Tick, cause DownCause) {
 	if cause == DownSilent {
-		w.full = false
+		w.full, w.short = false, false
 	}
 	if w.down {
 		if cause.failed() || !w.cause.failed() {
@@ -587,19 +618,25 @@ func (d *Detector) slower(id uint32, took, now core.Tick) bool {
 
 // keepsMinLive reports whether marking disk id down leaves every PG it is a live member of, leaving or not, with at least min_live live members, by the table's marks and the detector's own.
 func (d *Detector) keepsMinLive(id uint32) bool {
+	_, needed := d.needs(id)
+	return !needed
+}
+
+// needs is the first PG that marking disk id down leaves below min_live, as keepsMinLive judges it, false for none.
+func (d *Detector) needs(id uint32) (core.PGID, bool) {
 	if d.table == nil {
-		return true
+		return core.PGID{}, false
 	}
 	for pi := range d.table.Pools {
 		p := &d.table.Pools[pi]
 		for i := range p.PGs {
 			e := &p.PGs[i]
 			if slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == id && m.Mark != MarkDown }) && d.live(e)-1 < int(p.MinLive) {
-				return false
+				return core.PGID{Pool: p.ID, Index: uint32(i)}, true
 			}
 		}
 	}
-	return true
+	return core.PGID{}, false
 }
 
 // live counts e's members that neither the table nor the detector has down.

@@ -601,6 +601,19 @@
             },
             "type": "object"
           },
+          "short_of_room_kept": {
+            "properties": {
+              "pg": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pool": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "slow_kept": {
             "type": "boolean"
           },

@@ -130,6 +130,9 @@ var scenarios = map[string]func(c *cluster){
 		c.node(10).Ctl.VotersFenced = []uint32{11}
 	},
 	"rebuild_pending": func(c *cluster) { c.down(3, 0) },
+	"disk_short_of_room": func(c *cluster) {
+		c.node(10).Leader.Disks[0].ShortKept = &PGName{Pool: 1, PG: 0}
+	},
 	"disk_rebuilding": func(c *cluster) { c.node(1).Disks[0].Store = "replaying" },
 	"disk_lost_record": func(c *cluster) {
 		c.node(1).Disks[0].Floor = ReplayFloor{Lost: 9, LostPGs: []PGName{{Pool: 1, PG: 0}}}

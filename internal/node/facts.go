@@ -531,6 +531,9 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 				ld.StallAgeUs, ld.StallIOUs = now-min(st.At, now), st.IO
 			}
 			ld.SlowKept = slices.Contains(det.Slow(), d.ID)
+			if pg, ok := det.ShortKept(d.ID); ok {
+				ld.ShortKept = &ops.PGName{Pool: uint32(pg.Pool), PG: pg.Index}
+			}
 			fl := det.Flicker(d.ID, now)
 			ld.Flicker = ops.Flicker{Count: uint32(fl.Count), Limit: uint32(fl.Limit), WindowUs: fl.Window, Out: fl.Out, Kept: fl.Kept}
 			if fl.Out {

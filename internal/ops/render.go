@@ -518,6 +518,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if d.SlowKept {
 			b.WriteString("slow     kept up though slower than slow_disk_factor times its pool's median for slow_disk_window: marking it down would leave a PG below min_live, so writes wait on it\n")
 		}
+		if d.ShortKept != nil {
+			b.WriteString("room     " + shortKept(d.ShortKept) + "\n")
+		}
 		if f := d.Floor; f.Held && (f.WindowBytes != 0 && f.LagBytes >= f.WindowBytes || f.CleanerShort) {
 			what := "an unmapped write"
 			if f.Gated {

@@ -143,6 +143,10 @@ uses it.
   file open and must finish its writes of it before the cut data is freed, and a write that extends the file
   waits too; the line says what holds node-4 up, so bring back the disks of the PG it names, or, if it says that
   PG is active, check that node's network to the PG's primary.
+- **A disk short of room** (`disk_short_of_room`): the disk missed a chunk while it was away and has no
+  room for its copy. Another member of a PG is away too, so the PG would stop without this disk, and it
+  stays up. Writes to that one chunk wait, however long that takes; everything else goes on. Delete data
+  to free space on the disk, add a disk to the pool, or bring the other member back.
 - **SAFETY CHECK FAILED:** the [auditor](../reference/health.md#safety-check-failed) saw something the
   protocol forbids. Take a [support bundle](#collect-a-support-bundle) before anything else, and open an
   issue with it.

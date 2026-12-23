@@ -148,6 +148,9 @@ func (v *view) items(st *Status) {
 		if i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == d.Node }); d.Mark == "down" && (i < 0 || st.Nodes[i].Mark != "down") {
 			st.Now = append(st.Now, item("member_down", fmt.Sprintf("disk %d (%s) is down in the cluster map", d.Disk, NodeName(d.Node)), explainDisk(d.Disk)))
 		}
+		if d.ShortKept != nil {
+			st.Now = append(st.Now, item("disk_short_of_room", fmt.Sprintf("disk %d (%s) %s", d.Disk, NodeName(d.Node), shortKept(d.ShortKept)), explainDisk(d.Disk)))
+		}
 		if d.rebuilding() {
 			st.Now = append(st.Now, item("disk_rebuilding", fmt.Sprintf("disk %d (%s) %s", d.Disk, NodeName(d.Node), rebuildingText(d.Store)), explainDisk(d.Disk)))
 		}

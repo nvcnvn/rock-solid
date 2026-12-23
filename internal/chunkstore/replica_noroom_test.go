@@ -440,6 +440,56 @@ func TestADiskWithNoRoomTakesADeleteInManyPiecesItMissed(t *testing.T) {
 	}
 }
 
+// A disk that refuses the copy of a chunk it lacks stays up while its PG's other member is away, so the PG goes on taking
+// writes to the chunks the disk holds; only those to the chunk it lacks wait, for the member's return.
+func TestADiskWithNoRoomKeepsItsPGServingAtMinLive(t *testing.T) {
+	t.Parallel()
+	d := newShortRun(t, noRoomSegments, 16, true, false, 0)
+	data := bytes.Repeat([]byte{3}, core.BlockSize)
+	away := uint32(1)
+	if d.primary(d.pg) == d.node(away) {
+		away = 2
+	}
+	a := d.node(away)
+	d.faulty[away] = true
+	w := d.write(d.pg, d.missed, 0, data)
+	cut := func(on bool) {
+		others := []uint32{d.rcluster.auth.Node, d.rcluster.client.Node}
+		for k := range d.reps {
+			if k != a {
+				others = append(others, uint32(k))
+			}
+		}
+		for _, k := range others {
+			if on {
+				d.s.Partition(uint32(a), k, false)
+			} else {
+				d.s.Heal(uint32(a), k)
+			}
+		}
+	}
+	cut(true)
+	d.cut = map[int]bool{a: true}
+	d.run(NodeDownAfter + 5*sec)
+	marks := d.marks()
+	for i := range 60 {
+		d.persist(d.old, data, 5*sec)
+		d.run(sec)
+		if rp, ok := d.cl.replies[w]; ok && final(rp.Status) {
+			t.Fatalf("%d s on, the write to the chunk the disk lacks is answered %+v", i, rp)
+		} else if ok {
+			d.resend(w, d.pg, d.missed, 0, data)
+		}
+	}
+	if !d.reps[d.small].Store().CopyShort() || d.marks() != marks {
+		t.Fatalf("after 60 s the disk is short of room %v, and its mark changed %d times", d.reps[d.small].Store().CopyShort(), d.marks()-marks)
+	}
+	cut(false)
+	delete(d.cut, a)
+	d.call(a, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetTable(ctx, d.table, out) })
+	d.persist(d.missed, data, SlowDiskWindow+copyShortAfter+4*fillHeld)
+}
+
 // wholeWithin fails the test unless within limit the disk is up and lacks neither chunk, with old's
 // blocks freed.
 func (d *shortRun) wholeWithin(limit core.Tick) {

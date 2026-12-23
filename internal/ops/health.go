@@ -203,7 +203,7 @@ type DiskStatus struct {
 	ClassDrain string `json:"class_drain" name:"no"`
 	// Cause is why the leader holds a down disk down, "failed" (a stall found failed, a failed log or fail-slow), "stalled" (a stall not yet found failed), "full" (its log is full) or "silent"
 	// (no heartbeat or probe answer), "" while
-	// no leader that holds the disk down was read. Damped, Normal, NormalAgeUs, Needed and Refilled are what the disk's rejoin waits on, and SlowKept, as LeaderDisk says.
+	// no leader that holds the disk down was read. Damped, Normal, NormalAgeUs, Needed and Refilled are what the disk's rejoin waits on, and SlowKept and ShortKept, as LeaderDisk says.
 	Cause       string    `json:"cause" name:"no"`
 	Damped      bool      `json:"damped"`
 	Normal      bool      `json:"normal"`
@@ -211,6 +211,7 @@ type DiskStatus struct {
 	Needed      bool      `json:"needed_by_pg"`
 	Refilled    bool      `json:"refilled_elsewhere"`
 	SlowKept    bool      `json:"slow_kept"`
+	ShortKept   *PGName   `json:"short_of_room_kept,omitempty"`
 	Flicker     Flicker   `json:"flicker"`
 	// StallAgeUs and StallIOUs are the age of the disk's last stall and of its oldest I/O then, as LeaderDisk says.
 	StallAgeUs core.Tick `json:"stall_age_us,omitempty"`
@@ -633,7 +634,7 @@ func (v *view) disks() []DiskStatus {
 			for i, l := range v.leader.Disks {
 				if l.Disk == d.Disk {
 					ld = &v.leader.Disks[i]
-					s.HeardAgeUs, s.NotHeard, s.Flaps, s.SlowKept, s.StallAgeUs, s.StallIOUs, s.Flicker = l.HeardAgeUs, l.NotHeard, l.Flaps, l.SlowKept, l.StallAgeUs, l.StallIOUs, l.Flicker
+					s.HeardAgeUs, s.NotHeard, s.Flaps, s.SlowKept, s.ShortKept, s.StallAgeUs, s.StallIOUs, s.Flicker = l.HeardAgeUs, l.NotHeard, l.Flaps, l.SlowKept, l.ShortKept, l.StallAgeUs, l.StallIOUs, l.Flicker
 					if l.Mark == "down" {
 						s.DownAgeUs = l.DownAgeUs
 						s.Cause, s.Damped, s.Normal, s.NormalAgeUs, s.Needed, s.Refilled = l.Cause, l.Damped, l.Normal, l.NormalAgeUs, l.Needed, l.Refilled

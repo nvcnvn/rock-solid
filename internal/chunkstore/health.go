@@ -97,6 +97,9 @@ func (s *Store) stopFor(ev *disklog.Event) error {
 // may wait on such a copy, and goes ahead on the PG's other members once the disk is marked down.
 func (s *Store) Full() bool { return s.full || s.copies.full }
 
+// CopyShort reports a Full store that only kept refusing recovery copies for room: its log has room for decisions.
+func (s *Store) CopyShort() bool { return s.copies.full && !s.full }
+
 // Erased is how many record headers past the durable end the store's recovery erased: none when
 // the last stop cut no write short.
 func (s *Store) Erased() int { return s.erased }

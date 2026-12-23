@@ -29,7 +29,7 @@ func (r *Replica) diskState(ctx *core.Context) DiskState {
 	// may stay clear when it should be raised and Unbalanced be raised falsely. Carry more pools if a disk ever holds that many.
 	r.st.checkCopyRoom(ctx.Now)
 	pools := r.poolLive[:min(len(r.poolLive), MaxDiskPools)]
-	return DiskState{Log: r.cfg.Log, Fill: fill, Oldest: r.st.Oldest(ctx.Now, ctx.Stood), Failed: r.st.Err() != nil, Full: r.st.Full(), Pools: pools}
+	return DiskState{Log: r.cfg.Log, Fill: fill, Oldest: r.st.Oldest(ctx.Now, ctx.Stood), Failed: r.st.Err() != nil, Full: r.st.Full(), Short: r.st.CopyShort(), Pools: pools}
 }
 
 // storeHealth notes the store turning Full, and refuses what the primary holds once the store failed.

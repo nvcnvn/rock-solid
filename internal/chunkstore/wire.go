@@ -219,8 +219,9 @@ type DiskState struct {
 	Fill   uint64
 	Oldest core.Tick
 	Failed bool
-	// Full is set while the disk's store is Full.
+	// Full is set while the disk's store is Full, and Short beside it while the store is CopyShort.
 	Full  bool
+	Short bool
 	Pools []PoolLive
 }
 
@@ -383,10 +384,11 @@ const (
 	peerEmpty
 )
 
-// diskFailed and diskFull are a DiskState's flags, in the byte that carried Failed alone.
+// diskFailed, diskFull and diskShort are a DiskState's flags, in the byte that carried Failed alone.
 const (
 	diskFailed = 1 << iota
 	diskFull
+	diskShort
 )
 
 func diskFlags(d DiskState) byte {
@@ -396,6 +398,9 @@ func diskFlags(d DiskState) byte {
 	}
 	if d.Full {
 		f |= diskFull
+	}
+	if d.Short {
+		f |= diskShort
 	}
 	return f
 }
@@ -670,10 +675,10 @@ func DecodeReport(b []byte, data int, rp *Report) error {
 			pools = rp.Disks[:len(rp.Disks)+1][len(rp.Disks)].Pools[:0]
 		}
 		d := DiskState{Log: r.u64(), Fill: r.u64(), Oldest: core.Tick(r.u64())}
-		if f := r.u8(); f > diskFull|diskFailed {
+		if f := r.u8(); f > diskShort|diskFull|diskFailed || f&diskShort != 0 && f&diskFull == 0 {
 			r.bad = true
 		} else {
-			d.Failed, d.Full = f&diskFailed != 0, f&diskFull != 0
+			d.Failed, d.Full, d.Short = f&diskFailed != 0, f&diskFull != 0, f&diskShort != 0
 		}
 		d.Pools = r.pools(pools)
 		rp.Disks = append(rp.Disks, d)

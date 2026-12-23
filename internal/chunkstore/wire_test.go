@@ -73,6 +73,7 @@ func wireCases() []wireCase {
 			Disks: []DiskState{{Log: 0x0123456789abcdef, Fill: 1000, Oldest: 40, Pools: []PoolLive{{Pool: 1, Live: 600}}}, {Log: 2, Fill: 5, Oldest: 1_500_000, Failed: true}},
 			Leads: []LeadState{{PG: wirePG.PG, PGCount: 64, Interval: 41, Active: true, Unfound: 2, Lacking: 7, Short: 5, Chunks: []core.ChunkID{{Volume: 1, Index: 2}, {Volume: 1, Index: 5}}}, {PG: core.PGID{Pool: 1, Index: 18}, PGCount: 64, Interval: 3}}}, 0},
 		{"report_full", &Report{ID: 9, Disks: []DiskState{{Log: 2, Fill: 5, Oldest: 40, Full: true}}}, 0},
+		{"report_short", &Report{ID: 9, Disks: []DiskState{{Log: 2, Fill: 5, Oldest: 40, Full: true, Short: true}}}, 0},
 		{"member_timeout", &MemberTimeout{ID: 10, PG: wirePG, Disk: 3}, 0},
 		{"probe", &Probe{ID: 11, Disk: 3}, 0},
 		{"probe_reply", &ProbeReply{ID: 11, Log: 0x0123456789abcdef, Oldest: 1_500_000, Failed: true}, 0},
@@ -463,6 +464,7 @@ func TestWireRejectsBadFields(t *testing.T) {
 	} {
 		mustMalformed(t, what, padded(AppendReport(nil, &Report{Disks: []DiskState{{Log: 1, Fill: 1000, Pools: pools}}})), 0)
 	}
+	mustMalformed(t, "a disk short of room for copies that is not full", padded(AppendReport(nil, &Report{Disks: []DiskState{{Log: 1, Short: true}}})), 0)
 	rec := Update{Kind: KindRecover, PG: wirePG, Len: core.ChunkSize, Version: 1<<32 | 1}
 	for what, c := range map[string]struct {
 		edit func(u *Update)

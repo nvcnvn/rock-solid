@@ -1119,6 +1119,19 @@
               "refilled_elsewhere": {
                 "type": "boolean"
               },
+              "short_of_room_kept": {
+                "properties": {
+                  "pg": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "pool": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
               "slow_in_flap_window": {
                 "type": "boolean"
               },
