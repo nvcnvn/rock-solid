@@ -131,6 +131,8 @@ type plants struct {
 	// staleKept drops the whole stale check: attributes fetched before the machine's own change,
 	// or before a later request for the inode, are written as fetched.
 	staleKept bool
+	// lapsedAttrs answers a LOOKUP or GETATTR while the session lease has lapsed.
+	lapsedAttrs bool
 	// readPastWrite sends a READ without waiting for the WRITEs of its bytes sent before it,
 	// resentUnsorted serves the requests the kernel resent in the order it resent them, and
 	// lastingMissing takes a Read answered with an error that lasts as finding no key.
@@ -288,8 +290,8 @@ type Machine struct {
 	// appends are the O_APPEND WRITEs placed and in hand, or not yet known to be answered.
 	appends []placed
 	// left is the session lease's time left at the call in hand, parked the READs whose
-	// chunks answered once it had run out, to read again when it runs, and ran seq when it last
-	// ran again, before which every fetch is stale.
+	// chunks, and the LOOKUPs and GETATTRs whose fetch, answered once it had run out, to read again
+	// when it runs, and ran seq when it last ran again, before which every fetch is stale.
 	left   core.Tick
 	parked []*op
 	ran    uint64
