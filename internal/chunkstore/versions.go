@@ -56,9 +56,28 @@ func (s *Store) giveBack(cs *chunkState, o *op) {
 
 // memberFailed notes that op o failed if it is a member's, so the chunk's later versions of its interval are refused from then on.
 func (s *Store) memberFailed(o *op) {
-	if cs := &s.chunks[o.chunk]; o.req.Version != 0 && (cs.failed == 0 || o.req.Version < cs.failed) {
-		cs.failed = o.req.Version
+	if o.req.Version != 0 {
+		s.chunks[o.chunk].versionFailed(o.req.Version)
 	}
+}
+
+// versionFailed notes that version v failed. An older interval's changes nothing: the chunk takes no more of that interval's versions once a later one's was ordered.
+func (cs *chunkState) versionFailed(v uint64) {
+	if intervalOf(v) > intervalOf(cs.failed) || intervalOf(v) == intervalOf(cs.failed) && v < cs.failed {
+		cs.failed = v
+	}
+}
+
+// pastFailed is why the chunk takes no write or punch r in the interval of a version of it that failed: nil if it may.
+func (cs *chunkState) pastFailed(r *Request) error {
+	switch {
+	case cs.failed == 0:
+	case r.Version > cs.failed && intervalOf(r.Version) == intervalOf(cs.failed):
+		return ErrVersion
+	case r.Gated && !r.Recover && r.Interval == intervalOf(cs.failed):
+		return ErrDropped
+	}
+	return nil
 }
 
 // Newest is chunk c of pool's newest ordered version, counting the versions a member was handed and has yet to order and a primary's versions whose records failed, whose numbers are never given again: not the newest version the disk holds whole.
@@ -119,6 +138,10 @@ func (s *Store) itemFailed(ctx *core.Context, oi, ii int32, err error, out *Outp
 		o.err = err
 	}
 	s.memberFailed(o)
+	if o.req.Gated && !o.req.Recover && !o.unsent {
+		// Members may hold the version, and other records of it may still be in a round.
+		s.chunks[o.chunk].versionFailed(o.version)
+	}
 	return s.itemDone(oi, out)
 }
 
@@ -141,7 +164,7 @@ func (s *Store) itemDone(oi int32, out *Output) bool {
 	cs := &s.chunks[o.chunk]
 	if o.err != nil {
 		// The log fails with it the writes queued after it, which may hold its bytes; one submitted while
-		// a slot write's freeze is still in a round may stand, unless a member's same interval refused it.
+		// a slot write's freeze is still in a round may stand, unless a member's or a primary's same interval refused it.
 		if !o.holdsVersion() && !o.req.Gated {
 			s.giveBack(cs, o)
 		}
