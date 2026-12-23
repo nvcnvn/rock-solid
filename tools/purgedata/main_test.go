@@ -80,7 +80,7 @@ func TestAPurgeIsALineOfItsRunAndOneForEachPunchThatLands(t *testing.T) {
 		rec(1, 0, trace.PurgeTxn, 9, 0, 2), rec(1, 7, trace.PurgeSize, at+50, 1, 0), rec(1, 7, trace.PurgeEntry, at+50, 2, 0),
 		rec(1, 7, trace.PurgeRun, 0, 0, at+50),
 		rec(1, 7, trace.PurgePunch, p, 1, term), rec(0, 7, trace.PurgeLanded, p, term, 0),
-		rec(1, 7, trace.PurgePunch, p, 2, term), rec(0, 7, trace.PurgeLanded, p, term, 1), rec(1, 0, trace.PurgePunched, 2, 1, 0),
+		rec(1, 7, trace.PurgePunch, p, 2, term), rec(0, 7, trace.PurgeLanded, p, term, 2), rec(1, 0, trace.PurgePunched, 2, 1, 0),
 		rec(0, 7, trace.PurgeFresh, 1, 0, 0))
 	for _, want := range []string{`, b |-> 4, up |-> FALSE, by |-> {}],
 [k |-> "wrote", i |-> 1, b |-> 4],
@@ -367,6 +367,36 @@ func TestATraceTheToolCannotReadStops(t *testing.T) {
 	} {
 		if d, err := data("m", recs); err == nil {
 			t.Errorf("%s: gives a module\n%s", name, d)
+		}
+	}
+}
+
+// A file the purger leaves is a line with the chunk it stopped at. The punch it gave up lands under its own number,
+// though a later one of the same chunk is in flight.
+func TestAFileLeftIsALineAndItsLatePunchLandsAsItself(t *testing.T) {
+	d := lines(t, rec(1, 0, trace.PurgeOwns, 2, 0, 0), rec(1, 7, trace.PurgeEntry, 0, 1, 0),
+		rec(1, 7, trace.PurgeRun, 0, 1, 0), rec(1, 7, trace.PurgePunch, 0, 1, 2), rec(1, 7, trace.PurgeStays, 0, 0, 0),
+		rec(1, 7, trace.PurgeRun, 0, 1, 0), rec(1, 7, trace.PurgePunch, 0, 2, 2), rec(0, 7, trace.PurgeLanded, 0, 2, 2), rec(0, 7, trace.PurgeLanded, 0, 2, 1))
+	for _, want := range []string{`[k |-> "stay", i |-> 1, c |-> 0],
+[k |-> "scan"`, `[k |-> "land", t |-> 2],
+[k |-> "land", t |-> 1]
+`} {
+		if !strings.Contains(d, want) {
+			t.Errorf("no %q in\n%s", want, d)
+		}
+	}
+}
+
+// A removal of a range takes the entry of each file in it, named or not; one of other files is no step of the trace.
+func TestARemovedRangeTakesTheEntriesInIt(t *testing.T) {
+	recs := []trace.Record{rec(1, 0, trace.PurgeOwns, 2, 0, 0), rec(1, 0, trace.PurgeTxn, 8, 0, 0), rec(1, 7, trace.PurgeEntry, 0, 1, 0)}
+	for _, c := range []struct {
+		first, last uint64
+		txns        int
+	}{{5, 9, 2}, {8, 9, 1}} {
+		d := lines(t, pick(append(recs[:3:3], rec(1, 0, trace.PurgeTxn, 9, 0, 0), rec(1, 0, trace.PurgeNoEntries, c.first, c.last, 0)))...)
+		if n := strings.Count(d, `"txn"`); n != c.txns || strings.Contains(d, "entry |-> None") != (c.txns == 2) {
+			t.Errorf("a removal of files %d to %d: %d txns in\n%s", c.first, c.last, n, d)
 		}
 	}
 }
