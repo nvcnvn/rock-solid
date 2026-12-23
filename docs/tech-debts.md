@@ -5,6 +5,11 @@
 - **Why:** the runtime behaviour the [Runtime in Go](design/modularity.md#runtime-in-go) rules are measured against (scheduler, collector) changes between releases, and each linter release adds checks, so unpinned versions would change performance or break the build without any code change.
 - **Remove when:** never removed, only bumped. Bump the toolchain and the tools together, fix new findings and rerun the hot-path benchmarks in the same change.
 
+## Version pin: shellcheck 0.11.0 on a cloud machine, whose git is too old for one test
+- **Where:** `shellcheck_new` in `scripts/dev/cloud-setup.sh`; the skip of `batch-selftest.sh` in `scripts/dev/selftest.sh`
+- **Why:** a cloud session's machine is Ubuntu 24.04. Its shellcheck 0.9.0 reports as an error a function defined below its first use, which is right in `lane-selftest.sh` and passes on the Mac's version; the release's file is checked by its SHA-256. Its git 2.43 has no `cherry-pick --empty=drop`, which `lane.py batch` needs and 24.04's own archive does not offer, so that test is left out there, and said so.
+- **Remove when:** the image is an Ubuntu whose own shellcheck is 0.10 or newer and whose git is 2.45 or newer.
+
 ## Version pin: `github.com/zeebo/xxh3` v1.1.0
 - **Where:** `go.mod`; `ChunkID.Hash` in `internal/core/ids.go`
 - **Why:** the PG hash is disk format, and XXH3-64 is not in the standard library. The module is pure Go with assembly for amd64 and matches the reference XXH3 output; its one indirect dependency, `klauspost/cpuid`, selects the assembly path.
