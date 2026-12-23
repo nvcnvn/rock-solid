@@ -376,6 +376,37 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	return f
 }
 
+// lateWriter is a release that reads the file's keys first, as its mount adopted the file's locks: the commit in flight as
+// the process lets go leaves the mount nothing to commit, and another process, under no lock, writes before the key is freed.
+func lateWriter(t *testing.T) *fileTrace {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	ino, fh := h.create(meta.RootInode, "f")
+	fh2 := h.open(ino).Fh
+	h.held = true
+	h.successor(h.m.Handles(nil), []Lock{{Ino: ino}})
+	lock := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false))
+	h.held = false
+	h.settle()
+	h.ok(lock)
+	h.ok(h.write(ino, fh, 0, pattern(64)))
+	h.held = true
+	fsync := h.sync(fuseproto.OpFsync, ino, fh)
+	h.settleToTxn()
+	commit := h.takeSent()
+	unlock := h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	h.answerTxn(commit[0])
+	h.serve()
+	w := h.write(ino, fh2, 0, pattern(64))
+	h.chunksLand()
+	h.ok(w)
+	h.held = false
+	h.settle()
+	h.ok(fsync)
+	h.ok(unlock)
+	return f
+}
+
 // written is the trace of the steps of one file, each a session, a step and its two values.
 func written(steps [][4]uint64) *fileTrace {
 	f := &fileTrace{}
@@ -447,6 +478,7 @@ var recallPlants = []struct {
 func TestConformScriptedRecall(t *testing.T) {
 	recallScript(t, plants{}).write(t, "recall-scripted")
 	twoPeers(true).write(t, "recall-scripted-peers")
+	lateWriter(t).write(t, "recall-scripted-late-writer")
 }
 
 // clearsLater reports whether a commit's answer left its node with nothing to commit though it had
