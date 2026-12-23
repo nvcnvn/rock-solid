@@ -176,6 +176,10 @@ sessions/neg-txn-floor-skipped	meta.skipped	TestALeaderBehindATxnsFloorHoldsIt
 sessions/neg-txn-floor-not-logged	meta.notLogged	TestTheNextLeaderKnowsTheFloorOfTheLast
 sessions/neg-txn-read-unsettled	meta.readUnsettled	TestAReadPastAFenceSeesWhatTheLeaderTookBefore
 sessions/neg-txn-restart-floor	fsclient.succeedsUnseen	TestAMountServesOnceItsPredecessorIsSeenGone
+sessions/neg-bye-leased	meta.byeLeased	TestAGoodbyeFencesTheSessionAtOnce
+sessions/neg-bye-handoff	node.byeHandedOver	TestAMountASuccessorMayTakeKeepsItsSession
+sessions/neg-bye-late	meta.byeAnyInc	TestALateGoodbyeFencesNoSuccessor
+sessions/neg-bye-old-lease	meta.byeAnyLease	TestALateGoodbyeFencesNoSuccessor
 purge/neg-close-late	meta.anyInc	TestALateRegistrationOfAnEarlierStartCountsForNothing
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-extend-unsettled	fsclient.unsettled	TestARaiseOverADeadClientsUncommittedBytesReadsZeros

@@ -58,6 +58,7 @@ func (m *procMount) Quit(_ *core.Context, acts []core.Action) []core.Action {
 	return acts
 }
 func (m *procMount) Detached() bool              { return m.detached }
+func (m *procMount) Lives() bool                 { return m.initialized && !m.gone }
 func (m *procMount) Owing(dst []uint64) []uint64 { return append(dst, m.owing...) }
 
 func newProc(m Mount, holder bool) *Process {

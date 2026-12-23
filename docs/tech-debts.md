@@ -165,6 +165,11 @@
 - **Why:** the control plane keys a disk's device by the drive's stable identity ([A disk is its log](design/epochs.md#epoch-changes-and-failure-detection)), and nothing reads a drive's World Wide Name (WWN) or serial yet, so the process hashes the path the operator gives in `-device` and relies on it naming the same drive at every start, as a `/dev/disk/by-id` link does. A path like `/dev/sdb` can name another drive after a reboot, and a drive with no unique identity is not refused.
 - **Remove when:** the node reads each block device's WWN or serial, refuses a drive with none or one shared with another device, and reports that as `OpenedDisk.Device`.
 
+## Workaround: a session heartbeat may end before its goodbye flag
+- **Where:** `DecodeSessionBeat` in `internal/meta/nodewire.go`
+- **Why:** an upgrade moves the voters first, so a leader of the new build hears daemons built before the [goodbye](design/sessions.md#goodbye). Refusing their heartbeats would fence each of them after `dead_wait` and fail every program on its mount. A heartbeat without the byte means "not leaving".
+- **Remove when:** v0.1.0 freezes the wire format: require the byte, and delete `TestAHeartbeatOfABuildBeforeTheGoodbyeIsNotLeaving`.
+
 ## Workaround: no admin authentication
 - **Where:** the operator name in `ctl/audit/` entries (`cmd/rock-solid`'s `operator`), and `rock-solid ui`'s `--actions` gate (`newUI` in `cmd/rock-solid/ui.go`, [Actions](design/operator-tools.md#actions))
 - **Why:** v1 trusts the cluster network and no daemon port authenticates ([Goals](design/overview.md#goals)), so nothing can tell who sent a command. A UI bound off localhost therefore serves actions only when asked to, and the audit log records the name the operator's machine declares.
@@ -188,7 +193,7 @@
 ## Workaround: CSI mounts are a client daemon per volume
 - **Where:** `internal/csi/mounter.go`; `rock-solid csi mounter` in `cmd/rock-solid/csi.go`
 - **Why:** a daemon mounts one volume, given at its start, and a session ends its re-registration once, which is right for one mount ([key layout](design/metastore-keys.md#metastore-keys-and-transactions)). So the node's mounter runs `rock-solid node -role client -mount` per staged volume, each a session with a node ID drawn from the node's name and the volume, which two mounts of a cluster share with odds of about n² ÷ 2³² for n mounts. Two daemons on one node ID would share a node in the control plane's heartbeats and session table, so `ControllerPublishVolume` claims each ID and refuses the second mount, whose pod then waits with the claim's owner in its event.
-- **Remove when:** a daemon serves several mounts on one session. The mounter's socket call stays; its children go.
+- **Remove when:** a daemon serves several mounts on one session. The mounter's socket call stays; its children go. That daemon must find every one of its mounts ended before it says [goodbye](design/sessions.md#goodbye), since they share the session.
 
 ## Workaround: CSI DeleteVolume leaves the volume's chunks and record
 - **Where:** `Controller.DeleteVolume` in `internal/csi/controller.go`

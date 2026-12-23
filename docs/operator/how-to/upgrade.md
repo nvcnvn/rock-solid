@@ -152,6 +152,7 @@ everything stopped:
    `kubectl get volumeattachment` lists none of the driver's.
 2. Take a metadata export ([Back up and restore metadata](backup.md)) and check it verified.
 3. Upgrade the chart, then delete every daemon pod: `kubectl -n rock-solid delete pod -l rock-solid.io/node`
-   and the `rs-mounter-*` and `rs-csi-node-*` pods. On hosts, stop every `rock-solid` process and start
-   each on the new binary.
+   and the `rs-mounter-*` and `rs-csi-node-*` pods. On hosts, stop every `rock-solid` process, those that
+   mount a volume before the control plane's, and start each on the new binary. A mount that stops with
+   the control plane already down can't end its session, and the first open afterwards may wait about 20 s.
 4. **Check:** `rock-solid status` reads as before, then start the workloads again, and finalize as above.

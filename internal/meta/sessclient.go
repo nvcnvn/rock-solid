@@ -33,15 +33,19 @@ type SessionClient struct {
 	answered uint64
 	arrived  core.Tick
 	grantors []core.NodeID
-	plant    clientPlants
+	// leaving is set once the daemon stops for good, and byeAt when its goodbye may go next.
+	leaving bool
+	byeAt   core.Tick
+	plant   clientPlants
 }
 
 // clientPlants are bugs a test plants in a session's client, each the sessions model's
 // counterexample of the same name: a lease counted from an answer's arrival, one that does not end
 // lease_drift early, leases kept across Resumed, the step check at 1 + lease_drift / 2, and one
-// rate window per leader node across its runs; and a lease counted on CLOCK_BOOTTIME alone.
+// rate window per leader node across its runs, and a lease kept past the goodbye; and a lease counted
+// on CLOCK_BOOTTIME alone.
 type clientPlants struct {
-	countFromReply, noDrift, ignoreResumed, fixedStepCheck, windowPerNode, bootOnly bool
+	countFromReply, noDrift, ignoreResumed, fixedStepCheck, windowPerNode, bootOnly, byeLeased bool
 }
 
 // NewSessionClient is the session client of a daemon on node, holding leases under cfg, which
@@ -55,7 +59,7 @@ func NewSessionClient(cfg lease.Config, node uint32, base uint64, rng *core.Rand
 
 // over starts a new session: no lease, requests numbered above every earlier one, and a new start
 // request of 64 random bits, so that no earlier daemon's start on the node, whose session may still
-// be in the table, is taken for it.
+// be in the table, is taken for it. A client that is leaving asks for none (Starting).
 func (s *SessionClient) over() {
 	s.inc, s.settled = 1, true
 	s.id, s.start, s.first, s.last = 0, s.rng.Uint64(), s.base|(s.seq+1), 0
@@ -79,7 +83,7 @@ func (s *SessionClient) Settled() bool { return s.settled }
 
 // Starting is the start request to send while the session starts, the same each time it is sent
 // again, so that the leader starts one session however often it arrives.
-func (s *SessionClient) Starting() (uint64, bool) { return s.start, s.id == 0 }
+func (s *SessionClient) Starting() (uint64, bool) { return s.start, s.id == 0 && !s.leaving }
 
 // Started takes the answer to a start request, and reports whether it was the one outstanding.
 func (s *SessionClient) Started(request, id uint64) bool {
@@ -151,6 +155,35 @@ func (s *SessionClient) beat(leader core.NodeID, t lease.Time, b *SessionBeat) {
 		s.grantors = append(s.grantors, leader)
 	}
 	*b = SessionBeat{Session: s.id, Incarnation: s.inc, Request: req, Sent: t.Raw, Answered: s.answered, Arrived: s.arrived, Pools: b.Pools[:0]}
+}
+
+// Leave ends the client's lease, for a daemon that stops for good and sends nothing more under its
+// session: from boot time at on it says goodbye, so that the leader need not wait for the lease to
+// run out. No answer gives it a lease again, as it names no grantor any more: it sends no heartbeat
+// but Goodbye.
+func (s *SessionClient) Leave(at core.Tick) {
+	s.leaving, s.byeAt = true, at
+	if !s.plant.byeLeased {
+		s.grantors = s.grantors[:0]
+	}
+}
+
+// Left reports whether a client that is leaving has no session any more.
+func (s *SessionClient) Left() bool { return s.leaving && s.id == 0 }
+
+// Leaving reports whether the client is leaving, and the boot time its goodbye may go next.
+func (s *SessionClient) Leaving() (core.Tick, bool) { return s.byeAt, s.leaving }
+
+// Goodbye fills b with the client's goodbye if one is due at t, sent again each rate_gap until the
+// leader answers that the session is fenced; issuer is the leader lease the daemon last heard from.
+func (s *SessionClient) Goodbye(t lease.Time, issuer Issuer, b *SessionBeat) bool {
+	if s.id == 0 || t.Boot < s.byeAt {
+		return false
+	}
+	s.seq++
+	s.last, s.byeAt = s.base|s.seq&0xffffffff, t.Boot+s.cfg.RateGap
+	*b = SessionBeat{Session: s.id, Incarnation: s.inc, Request: s.last, Sent: t.Raw, Issuer: issuer, Pools: b.Pools[:0], Leaving: true}
+	return true
 }
 
 // Answer takes leader's answer a, from its loop's run ID run, arriving at t. A renewal is a grant to

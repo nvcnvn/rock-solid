@@ -357,6 +357,18 @@ func (n *Node) Fenced(ctx *core.Context, session uint64, out *Output) {
 	}
 }
 
+// Leave ends the node's session for good, its lease now and the session itself by a goodbye to the
+// leader from boot time at on (meta.SessionClient.Leave).
+func (n *Node) Leave(ctx *core.Context, at core.Tick, out *Output) {
+	if n.sess != nil {
+		n.sess.Leave(at)
+		n.session(ctx, out)
+	}
+}
+
+// Left reports whether the node holds no session, once it left.
+func (n *Node) Left() bool { return n.sess == nil || n.sess.Left() }
+
 // Grants is the node's space grants, which its mounts buffer under.
 func (n *Node) Grants() *meta.GrantClient { return &n.grants }
 
@@ -372,15 +384,21 @@ func (n *Node) GrantsDue(ctx *core.Context, out *Output) {
 	}
 }
 
-// session sends the session's start, again each Interval until answered, or its heartbeat to the
-// voter the node talks to when one is due, and arms SessionTimer for the next.
+// session sends the session's start, again each Interval until answered, its heartbeat, or, once the
+// node is leaving, its goodbye, to the voter the node talks to when one is due, and arms SessionTimer
+// for the next.
 func (n *Node) session(ctx *core.Context, out *Output) {
 	if n.sess == nil {
 		return
 	}
 	var at core.Tick
 	a := core.Action{Kind: core.ActNetSend, Peer: n.Ctl(), Reply: true}
-	if req, ok := n.sess.Starting(); ok {
+	if _, ok := n.sess.Leaving(); ok {
+		if n.sess.Goodbye(lease.Now(ctx), n.grants.Issuer(), &n.beat) && meta.EncodeSessionBeat(ctx.Pool, n.cfg.Group, &n.beat, &a.Msg) == nil {
+			out.Actions = append(out.Actions, a)
+		}
+		at, _ = n.sess.Leaving()
+	} else if req, ok := n.sess.Starting(); ok {
 		if (ctx.Now >= n.startAt || req != n.sent) && meta.EncodeSessionStart(ctx.Pool, n.cfg.Group, req, &a.Msg) == nil {
 			n.startAt, n.sent = ctx.Now+Interval, req
 			out.Actions = append(out.Actions, a)

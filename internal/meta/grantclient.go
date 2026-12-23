@@ -132,6 +132,9 @@ func (g *GrantClient) Beat(b *SessionBeat) {
 	g.session = b.Session
 }
 
+// Issuer is the leader lease the daemon last heard from.
+func (g *GrantClient) Issuer() Issuer { return g.from }
+
 // Answer takes the answer a to a heartbeat, if its request is newer than the last answer taken and
 // its issuer not older than the one held: each pool's grant, its reuse budget counted from the
 // heartbeat's send, and none in a pool that no longer keeps that heartbeat. A fence ends every grant. It reports whether it took a.

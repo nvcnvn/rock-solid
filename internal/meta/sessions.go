@@ -57,7 +57,8 @@ const (
 // SessionBeat is a client daemon's session heartbeat: its session and incarnation, this heartbeat's
 // request ID, above every earlier send of the session's, and its CLOCK_MONOTONIC_RAW when it sent
 // this heartbeat; with the request ID of the last answer it got and that answer's arrival on the
-// same clock, the issuer of the grants it holds, and what it says of each pool.
+// same clock, the issuer of the grants it holds, and what it says of each pool. One that is Leaving
+// renews nothing: the daemon ended its lease, stops for good and asks for its session's fence.
 type SessionBeat struct {
 	Session, Incarnation, Request uint64
 	Sent                          core.Tick
@@ -65,6 +66,7 @@ type SessionBeat struct {
 	Arrived                       core.Tick
 	Issuer                        Issuer
 	Pools                         []PoolBeat
+	Leaving                       bool
 }
 
 // SessionAnswer is the leader's answer to the heartbeat Request: its CLOCK_MONOTONIC_RAW when it
@@ -126,15 +128,17 @@ type SessionStart struct {
 
 // sessTimer is the leader's count for a live session: when it last renewed it, or started counting
 // it; its wait, 0 until measured; the highest request it answered and the raw time of its first
-// answer to it; an eviction, with the node that first asked for it and when; the last ask refused,
-// likewise; the table version of its incarnation that waits to be acknowledged, 0 while none does;
-// until when such a wait keeps it from being evicted; and its restarts in a row.
+// answer to it; whether its daemon left; an eviction, with the node that first asked for it and
+// when; the last ask refused, likewise; the table version of its incarnation that waits to be
+// acknowledged, 0 while none does; until when such a wait keeps it from being evicted; and its
+// restarts in a row.
 type sessTimer struct {
 	id      uint64
 	at      lease.Time
 	wait    core.Tick
 	req     uint64
 	aRaw    core.Tick
+	left    bool
 	evict   bool
 	evictBy uint32
 	evictAt core.Tick
@@ -200,6 +204,11 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 		}
 	}
 	i, _ := slices.BinarySearchFunc(c.sess.Sessions, b.Session, cmpSession)
+	if b.Leaving {
+		c.farewell(t, b, c.sess.Sessions[i].Incarnation)
+		a.Status = SessionHeld
+		return true
+	}
 	if e := &c.sess.Sessions[i]; b.Incarnation > e.Incarnation {
 		c.raise(SessionEntry{ID: b.Session, Incarnation: b.Incarnation})
 	} else if e.Raised <= c.sess.Acked || c.plant.answerOnCommit {
@@ -214,11 +223,25 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 		tm.req, tm.aRaw = b.Request, t.Raw
 	}
 	a.Status = SessionHeld
-	if !tm.evict || c.plant.evictedRenews {
+	if !tm.evict && !tm.left || c.plant.evictedRenews {
 		tm.at, tm.wait, a.Status = t, wait, SessionRenewed
 	}
-	c.grant(t.Boot, b, true, !tm.evict || c.plant.evictedGrants, a)
+	c.grant(t.Boot, b, true, !tm.evict && !tm.left || c.plant.evictedGrants, a)
 	return true
+}
+
+// farewell takes b, the goodbye of a daemon that ended its lease, and has the next Step fence its
+// session, inc the incarnation the table gives it. It takes none of an older incarnation than the
+// newest it heard, whose successor may hold a lease, nor one whose daemon has not heard from this
+// leader lease, which may not know yet of a successor an earlier leader renewed. Such a daemon
+// learns the lease from the answer and asks again.
+func (c *Control) farewell(t lease.Time, b *SessionBeat, inc uint64) {
+	if i := slices.IndexFunc(c.raises, func(r SessionEntry) bool { return r.ID == b.Session }); i >= 0 {
+		inc = max(inc, c.raises[i].Incarnation)
+	}
+	if (b.Incarnation >= inc || c.plant.byeAnyInc) && (b.Issuer == c.issuer || c.plant.byeAnyLease) {
+		c.timer(b.Session, t).left = true
+	}
 }
 
 // raise stages r's incarnation of its session for the next Step to commit, the newest staged of each.
@@ -310,8 +333,8 @@ func (c *Control) timer(id uint64, t lease.Time) *sessTimer {
 
 // sessClock restarts every count at t after a stall, and at the start of a leader lease: a new
 // leader's first, since renewals lived only in the old leader's memory, or one regained, since no
-// session could renew in between. A lease's start also forgets every eviction, as the model's
-// Elect does; owners ask again. Grants start over at a lease lost or regained, under a new issuer.
+// session could renew in between. A lease's start also forgets every eviction and goodbye, as the
+// model's Elect does; owners and daemons ask again. Grants start over at a lease lost or regained, under a new issuer.
 func (c *Control) sessClock(t lease.Time, leased bool) {
 	c.stall(t)
 	if leased != c.leased {
@@ -322,7 +345,7 @@ func (c *Control) sessClock(t lease.Time, leased bool) {
 			c.restart(t)
 		}
 		for i := range c.timers {
-			c.timers[i].evict = false
+			c.timers[i].evict, c.timers[i].left = false, false
 		}
 		c.issuer.Start = max(t.Raw, c.issuer.Start+1)
 	}
@@ -400,6 +423,10 @@ type sessionPlants struct {
 	// fenced session still in its table or one it is evicting, or answers a start sent again with
 	// the session it started, though fenced.
 	fencedRenews, evictedRenews, fencedStarts bool
+	// byeAnyInc and byeAnyLease are the sessions model's neg-bye-late and neg-bye-old-lease: the
+	// leader takes the goodbye of an incarnation older than the newest it heard, or one that names
+	// an earlier leader lease.
+	byeAnyInc, byeAnyLease bool
 	// fencedGrants and evictedGrants are the protocol fuzzer's: the leader grants space to a fenced
 	// session still in its table, or to one it is evicting.
 	fencedGrants, evictedGrants bool
@@ -414,7 +441,7 @@ func (c *Control) due(tm *sessTimer, t lease.Time) bool {
 // waitOf is the wait after the session's last renewal before it may be fenced.
 func (c *Control) waitOf(tm *sessTimer) core.Tick {
 	switch {
-	case c.plant.evictAtOnce && tm.evict:
+	case tm.left, c.plant.evictAtOnce && tm.evict:
 		return 0
 	case c.plant.countOnOwnClock:
 		return SessionLease

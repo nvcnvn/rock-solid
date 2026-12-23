@@ -605,11 +605,17 @@ func EncodeSessionBeat(pool core.BufPool, group uint64, b *SessionBeat, msg *cor
 			body = binary.AppendUvarint(body, v)
 		}
 	}
+	leaving := byte(0)
+	if b.Leaving {
+		leaving = 1
+	}
+	body = append(body, leaving)
 	return encodeBody(pool, group, KindSessionBeat, b.Request, body, msg)
 }
 
 // DecodeSessionBeat decodes a session heartbeat into b, reusing its Pools; one that does not
-// decode, names session 0 or request 0, or a pool ID over 32 bits, is ErrMalformed.
+// decode, names session 0 or request 0, a pool ID over 32 bits, or a Leaving neither 0 nor 1, is ErrMalformed. One that ends before Leaving,
+// an older build's, is not leaving.
 func DecodeSessionBeat(pool core.BufPool, msg *core.Msg, b *SessionBeat) error {
 	_, _, request, _ := Peek(msg)
 	body, err := msgBody(pool, KindSessionBeat, msg)
@@ -626,7 +632,12 @@ func DecodeSessionBeat(pool core.BufPool, msg *core.Msg, b *SessionBeat) error {
 		d.bad = d.bad || id > 0xffffffff
 		b.Pools = append(b.Pools, p)
 	}
-	if d.bad || b.Session == 0 || request == 0 {
+	var leaving uint64
+	if len(d.b) > 0 {
+		leaving = d.uvarint()
+	}
+	b.Leaving = leaving == 1
+	if d.bad || leaving > 1 || b.Session == 0 || request == 0 {
 		b.Pools = b.Pools[:0]
 		return ErrMalformed
 	}

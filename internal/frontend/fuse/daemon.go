@@ -277,6 +277,10 @@ func (d *Daemon) Quit(ctx *core.Context, acts []core.Action) []core.Action {
 // Serving reports whether the device is attached and the kernel has not ended its connection.
 func (d *Daemon) Serving() bool { return d.buf != core.NoBuf && d.broken == nil }
 
+// Lives reports whether the kernel still holds the mount, as it does one whose device failed the
+// daemon, which a successor may take from the holder.
+func (d *Daemon) Lives() bool { return d.buf != core.NoBuf && !errors.Is(d.broken, ErrGone) }
+
 // Owing appends to dst the inodes a stop still waits for (fsclient.Mount.Owing).
 func (d *Daemon) Owing(dst []uint64) []uint64 { return d.g.Owing(dst) }
 

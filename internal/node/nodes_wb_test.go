@@ -113,6 +113,7 @@ type wbRun struct {
 	members []ops.Member
 	wbCounts
 	wbResume
+	wbBye
 	// dropAnswer plants a lost answer (sim.Calls.Drop).
 	dropAnswer int
 }

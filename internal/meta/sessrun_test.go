@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -45,17 +46,33 @@ type runClient struct {
 	startedAt, diedAt core.Tick
 	mode              byte
 	lockSess          uint64
+	// issuer is the leader lease it last heard, leaving set while it stops for good, until leftTo at
+	// the latest, byeSess the session it left then, and starts the daemons that ran its session before it.
+	issuer  Issuer
+	byeSess uint64
+	leaving bool
+	leftTo  core.Tick
+	starts  int
 }
 
-// sessMsg is a heartbeat to control-plane node, or the answer from node's run, arriving at at.
+// sessMsg is a heartbeat of the client's start to control-plane node, or the answer from node's run,
+// arriving at at.
 type sessMsg struct {
 	at     core.Tick
 	client int
 	node   int
 	run    uint64
 	reply  bool
+	start  int
 	beat   SessionBeat
 	ans    SessionAnswer
+}
+
+// hear notes the leader lease of an answer the client got, as GrantClient.Answer does.
+func (c *runClient) hear(a *SessionAnswer) {
+	if cmp.Or(cmp.Compare(a.Issuer.Term, c.issuer.Term), cmp.Compare(a.Issuer.Start, c.issuer.Start)) > 0 {
+		c.issuer = a.Issuer
+	}
 }
 
 // No session is fenced while its client's own lease, counted by lease.Holder on clocks at their own
@@ -237,14 +254,15 @@ func breaksWithin(t *testing.T, n uint64, pl sessionPlants, cp clientPlants, inv
 }
 
 func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string, fz *sessFuzzer) error {
-	return sessionRunCalls(t, seed, pl, cp, only, fz, &sim.Calls{})
+	return sessionRunCalls(t, seed, pl, cp, only, fz, &sim.Calls{}, nil)
 }
 
 // sessionRunCalls is sessionRun with calls as its registry of each client's start, at twice the
 // client's number, and heartbeat, one above: a client sends each again until it is answered, so one
 // open for the run's last sessQuiet, with no fault in its last 50 s, has hung. Its leaders take
 // every ask to evict, as the sessions model does: a fence must be safe whenever its eviction comes.
-func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string, fz *sessFuzzer, calls *sim.Calls) error {
+// With by, some daemons stop for good.
+func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string, fz *sessFuzzer, calls *sim.Calls, by *byeRuns) error {
 	const step, faultsEnd, end, sessQuiet = core.Tick(10_000), 90 * sec, 140 * sec, 10 * sec
 	pl.evictBarred = true
 	rng := rand.New(rand.NewPCG(seed, 7))
@@ -588,7 +606,11 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 				continue
 			}
 			c := clients[m.client]
+			if m.reply && m.start != c.starts {
+				continue
+			}
 			if m.reply {
+				c.hear(&m.ans)
 				if !c.dead && !stopped(c) {
 					calls.Answer(2*uint64(m.client) + 1)
 				}
@@ -614,12 +636,15 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 				if cf.IntN(10) == 0 {
 					d = core.Tick(1+cf.IntN(100)) * step
 				}
-				msgs = append(msgs, sessMsg{at: now + d, client: m.client, node: m.node, run: runs[m.node], reply: true, ans: a})
+				msgs = append(msgs, sessMsg{at: now + d, client: m.client, node: m.node, run: runs[m.node], reply: true, start: m.start, ans: a})
 			}
 		}
 
 		for i, c := range clients {
 			if c.dead || stopped(c) {
+				continue
+			}
+			if msgs = by.step(msgs, c, i, r.l, now, faults); c.dead || c.leaving {
 				continue
 			}
 			if req, ok := c.sc.Starting(); ok {
@@ -639,11 +664,11 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 			}
 			calls.Open(2*uint64(i)+1, "heartbeat", now)
 			if rng.IntN(20) != 0 {
-				msgs = append(msgs, sessMsg{at: now + ticks(3), client: i, node: c.to, beat: b})
+				msgs = append(msgs, sessMsg{at: now + ticks(3), client: i, node: c.to, start: c.starts, beat: b})
 			}
 		}
 		for _, c := range clients {
-			if c.dead || stopped(c) || c.sc.Session() == 0 || lk.IntN(150) != 0 {
+			if c.dead || c.leaving || stopped(c) || c.sc.Session() == 0 || lk.IntN(150) != 0 {
 				continue
 			}
 			if c.lockSess != c.sc.Session() {
@@ -738,7 +763,7 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 }
 
 func TestADroppedAnswerFailsTheSessionRun(t *testing.T) {
-	if err := sessionRunCalls(t, 4, sessionPlants{}, clientPlants{}, "", nil, &sim.Calls{Drop: 1}); err == nil || !strings.Contains(err.Error(), "unanswered") {
+	if err := sessionRunCalls(t, 4, sessionPlants{}, clientPlants{}, "", nil, &sim.Calls{Drop: 1}, nil); err == nil || !strings.Contains(err.Error(), "unanswered") {
 		t.Fatalf("a run with an answer dropped: %v", err)
 	}
 }

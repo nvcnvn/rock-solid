@@ -39,6 +39,9 @@ type Mount interface {
 	// Detached reports whether the mount was off its path at Quit while its connection still lasts,
 	// in which the kernel may send writes made before the unmount.
 	Detached() bool
+	// Lives reports whether a mount was attached whose connection the kernel has not ended, though
+	// its device may have failed.
+	Lives() bool
 }
 
 // ErrMountGone is a mount whose connection the kernel ended.
@@ -51,7 +54,16 @@ const HoldRetry core.Tick = 1_000_000
 // CSI mounter gives a daemon before it kills it.
 const QuitWait core.Tick = 8_000_000
 
-// QuitTimer ends that wait.
+// ByeWait is how long a process that stops for good tries to end its session once its mount's
+// commits ended, and how far past QuitWait it runs at most: still less than the mounter's 10 s.
+const ByeWait core.Tick = 1_000_000
+
+// CacheTrust outlasts every attribute timeout the kernel holds once the mount's lease ended: 1 s,
+// counted up to 22.6% slow, less than 0.1 s after the reply ("How a session ends" in
+// docs/design/sessions.md).
+const CacheTrust core.Tick = 1_500_000
+
+// QuitTimer ends each of those waits.
 const QuitTimer core.TimerID = 0x70717569
 
 // Step is what a process's driver does for it after a call, off the machine.
@@ -89,8 +101,12 @@ type Process struct {
 	// GaveUp are the inodes whose commits had not ended after QuitWait.
 	GaveUp []uint64
 
-	quitAt                   core.Tick
-	quitting, stopped        bool
+	quitAt            core.Tick
+	quitting, stopped bool
+	// handed is set once a successor could take the mount from the holder, byeFrom and byeUntil when
+	// the process says goodbye for its session and gives up, 0 before it leaves.
+	handed                   bool
+	byeFrom, byeUntil        core.Tick
 	taken, mounted, ended    bool
 	held, holding, releasing bool
 	holdAt                   core.Tick
@@ -100,8 +116,10 @@ type Process struct {
 type procPlants struct {
 	// resumeSession hands the mount the node's session first in a resume's pass too (#43),
 	// releaseFirst releases a mount that ended ahead of the hold in flight (a0bae76f), and
-	// keepHeld ignores a restarted holder's close.
-	resumeSession, releaseFirst, keepHeld bool
+	// keepHeld ignores a restarted holder's close. byeHandedOver is the sessions model's
+	// neg-bye-handoff, a goodbye for a mount a successor may take, and byeThenServe serves the mount
+	// on after the goodbye.
+	resumeSession, releaseFirst, keepHeld, byeHandedOver, byeThenServe bool
 }
 
 // Taking reports, once, before the first Begin, whether the driver takes the mount back from the
@@ -121,7 +139,7 @@ func Incarnation(ctx *core.Context) uint64 { return uint64(ctx.Now) }
 // Adopt resumes session, the adopted mount's, under inc, once the mount adopted it: the process
 // does not mount again.
 func (p *Process) Adopt(session, inc uint64) {
-	p.Cfg.Resume, p.Cfg.Incarnation, p.mounted = session, inc, true
+	p.Cfg.Resume, p.Cfg.Incarnation, p.mounted, p.handed = session, inc, true, true
 }
 
 // Stop stops the process for err, mounting nothing more.
@@ -135,7 +153,8 @@ func (p *Process) Stop(err error) {
 
 // Quit has the process stop once its mount committed what its open files are owed, at the next pass
 // if they are owed nothing, not before a detached mount's connection ended, and after QuitWait at
-// the latest. It mounts nothing more.
+// the latest. A process whose mount no successor can take ends its session first (leaves). It
+// mounts nothing more.
 func (p *Process) Quit(ctx *core.Context) {
 	if p.quitAt == 0 {
 		p.mounted, p.quitAt = true, ctx.Now+QuitWait
@@ -152,12 +171,37 @@ func (p *Process) quit(ctx *core.Context, acts []core.Action) []core.Action {
 		acts = append(acts, core.Action{Kind: core.ActSetTimer, Timer: QuitTimer, At: p.quitAt})
 	}
 	owing := p.Mount.Owing(nil)
-	if (len(owing) > 0 || p.Mount.Detached()) && ctx.Now < p.quitAt {
+	if p.byeUntil == 0 && (len(owing) > 0 || p.Mount.Detached()) && ctx.Now < p.quitAt {
+		return acts
+	}
+	if p.byeUntil == 0 && len(owing) == 0 && p.leaves() {
+		p.byeFrom = ctx.Now
+		if p.Mount.Lives() {
+			p.byeFrom += CacheTrust
+		}
+		p.byeUntil = min(p.byeFrom, p.quitAt) + ByeWait
+		p.N.Leave(ctx, p.byeFrom, &p.Out)
+		acts = append(acts, core.Action{Kind: core.ActSetTimer, Timer: QuitTimer, At: p.byeUntil})
+	}
+	if ctx.Now < p.byeUntil && !p.N.Left() {
 		return acts
 	}
 	p.GaveUp = owing
 	p.Stop(nil)
 	return acts
+}
+
+// leaves reports whether the process, as it stops, ends its session rather than leave it to its lease:
+// only with its mount's connection ended, or one no holder ever had, which ends with the process.
+// Otherwise a successor may take the mount and resume the session, which every program on it needs.
+func (p *Process) leaves() bool {
+	return !p.Mount.Lives() || !p.handed && !p.Mount.Detached() || p.plants.byeHandedOver
+}
+
+// said reports whether the process said goodbye, after which nothing may go under its session: the
+// mount gets nothing more, so that it sends no request it holds again.
+func (p *Process) said(ctx *core.Context) bool {
+	return p.byeUntil != 0 && ctx.Now >= p.byeFrom && !p.plants.byeThenServe
 }
 
 // Mounted reports whether the process mounted or adopted its mount.
@@ -167,6 +211,9 @@ func (p *Process) Mounted() bool { return p.mounted && p.Err == nil }
 // driver called Begin first. It leaves the node's actions in Out.
 func (p *Process) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	m := p.Mount
+	if m != nil && p.said(ctx) {
+		return p.leave(ctx, ev, acts)
+	}
 	resumed := ev != nil && ev.Kind == core.EvResumed
 	if m != nil && (!resumed || p.plants.resumeSession) {
 		acts = p.session(ctx, acts)
@@ -191,6 +238,20 @@ func (p *Process) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action)
 		acts = m.Resumed(ctx, acts)
 	}
 	return p.take(ctx, acts)
+}
+
+// leave makes a pass of a process that said goodbye: the node's part alone.
+func (p *Process) leave(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
+	switch {
+	case ev == nil, ev.Kind == core.EvTimer && ev.Timer == QuitTimer:
+	case p.mounts(ev):
+		if ev.Kind == core.EvNetRecv {
+			free(ctx, &ev.Msg)
+		}
+	default:
+		p.N.OnEvent(ctx, ev, &p.Out)
+	}
+	return p.quit(ctx, acts)
 }
 
 // mounts reports whether ev is the mount's: a message or lost connection of a peer other than a
@@ -245,12 +306,13 @@ func (p *Process) take(ctx *core.Context, acts []core.Action) []core.Action {
 	return p.quit(ctx, acts)
 }
 
-// hold hands the mount to the holder once the kernel's INIT is answered, and not before holdAt.
+// hold hands the mount to the holder once the kernel's INIT is answered, and not before holdAt, nor
+// once the process set out to end the session a successor would need.
 func (p *Process) hold(ctx *core.Context) {
-	if !p.Holder || p.held || p.ended || !p.mounted || p.Err != nil || ctx.Now < p.holdAt || !p.Mount.Initialized() {
+	if !p.Holder || p.held || p.ended || p.byeUntil != 0 || !p.mounted || p.Err != nil || ctx.Now < p.holdAt || !p.Mount.Initialized() {
 		return
 	}
-	p.held, p.holding = true, true
+	p.held, p.holding, p.handed = true, true, true
 	p.Steps = append(p.Steps, StepHold)
 }
 
