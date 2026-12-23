@@ -61,12 +61,12 @@ func (m *Machine) link(o *op, out *Output) {
 		o.child, o.step = ino, 3
 		m.build(o, o.fs.Link(dir, m.node(dir).parent, o.req.Name, ino, &o.attr, o.now), out)
 	case -1:
-		n := m.node(ino)
+		n, from := m.node(ino), o.attr
 		if !o.replayed {
 			o.attr.Nlink, o.attr.Ctime = o.attr.Nlink+1, meta.Ctime(&o.attr, o.now)
 		}
 		if !m.passed(n, &o.attr) {
-			m.take(n, &n.attr, &o.attr, o.now)
+			m.take(n, &from, &o.attr, o.now)
 		}
 		n.lookups++
 		a := shown(n)

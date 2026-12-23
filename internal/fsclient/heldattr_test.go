@@ -261,6 +261,9 @@ func TestAWriteAfterACutTheNodesOwnCallBroughtOutlivesThePurge(t *testing.T) {
 		{"chmod", func(h *mount, ino uint64) uint64 {
 			return h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: 0o600}})
 		}},
+		{"link", func(h *mount, ino uint64) uint64 {
+			return h.send(fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: meta.RootInode, OldNodeID: ino, Name: []byte("g")})
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := writeAfterACut(t, plants{}, c.ask); got != "new" {
