@@ -887,6 +887,10 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "eviction_refused": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "handles": {
             "items": {
               "properties": {

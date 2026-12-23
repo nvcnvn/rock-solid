@@ -588,6 +588,8 @@ type Leader struct {
 	PGs       []LeadPG     `json:"pgs"`
 	Pools     []PoolState  `json:"pools"`
 	Evictions []Eviction   `json:"evictions"`
+	// Refused are the asks to evict a session the leader refused lately.
+	Refused []RefusedEviction `json:"refused_evictions,omitempty"`
 	// StagedCtl is the control-plane group's voters as a replacement the leader took stages them,
 	// none once they commit, and StagedAddr the new voter's address.
 	StagedCtl  []Voter `json:"staged_ctl_voters"`

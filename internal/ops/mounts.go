@@ -83,7 +83,7 @@ const (
 // remount" for a mount whose locks exclude nothing beyond its node; SessionAgeUs, Previous and
 // PreviousFencedAgeUs its session's history, Oldest and OldestAgeUs its request in hand the
 // longest, and its requests in hand, marked handles, answers and cache time, as Mount has them; Evicted who asked to evict the session it lost, its own once cut
-// off or else its previous one, and why, "" when no node read asked. A CSI mount's daemon has no
+// off or else its previous one, and why, "" when no node read asked; Refused who asked lately to evict the session it has, and why the leader did not. A CSI mount's daemon has no
 // admin port: its session reads "not read", and a pod's claim no mount on its node serves reads
 // "no session", each on KubeNode, the Kubernetes node its client node ID is drawn for
 // (core.ClientNode); WaitingUs is how long the longest-waiting pending pod of a "no session" mount
@@ -108,6 +108,7 @@ type MountStatus struct {
 	Oldest              string    `json:"oldest_in_hand,omitempty" name:"no"`
 	OldestAgeUs         core.Tick `json:"oldest_age_us,omitempty"`
 	Evicted             string    `json:"evicted,omitempty" name:"no"`
+	Refused             string    `json:"eviction_refused,omitempty" name:"no"`
 	WaitingUs           core.Tick `json:"waiting_us,omitempty"`
 	Lost                bool      `json:"lost_session,omitempty"`
 
@@ -176,8 +177,11 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 			}
 			if s.State == "cut off" {
 				s.Evicted = v.evicted(s.Session)
-			} else if s.Previous != 0 {
-				s.Evicted = v.evicted(s.Previous)
+			} else {
+				if s.Previous != 0 {
+					s.Evicted = v.evicted(s.Previous)
+				}
+				s.Refused = v.refused(s.Session)
 			}
 			s.KubeNode = kubeNode
 			if k := v.in.Kube; k != nil {
@@ -207,6 +211,8 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 				}
 				if e.Fenced != 0 {
 					m.State, m.Evicted = "cut off", v.evicted(e.ID)
+				} else {
+					m.Refused = v.refused(e.ID)
 				}
 				m.Health = mountHealth(m)
 				out = append(out, m)
@@ -521,6 +527,9 @@ func (st *Status) explainMounts(b *strings.Builder, kind, name string, ago func(
 		}
 		if m.Evicted != "" {
 			b.WriteString("evicted  " + m.Evicted + "\n")
+		}
+		if m.Refused != "" {
+			b.WriteString("refused  " + m.Refused + "\n")
 		}
 		if m.Oldest != "" {
 			b.WriteString(fmt.Sprintf("oldest   %s, in hand for %s\n", m.Oldest, inHandFor(m.OldestAgeUs)))

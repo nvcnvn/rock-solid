@@ -24,6 +24,34 @@ type DrainWait struct {
 	PG       *PGName   `json:"pg,omitempty"`
 }
 
+// RefusedEviction is an ask to evict a live session that the leader refused, as the control plane itself kept the
+// session from serving until lately: the node that last asked, how long ago, and whether the session's restarted
+// daemon still waits for the storage nodes to hold the session table. The leader forgets it a minute after the last ask.
+type RefusedEviction struct {
+	Session uint64    `json:"session"`
+	AskedBy uint32    `json:"asked_by"`
+	AgeUs   core.Tick `json:"age_us"`
+	Waits   bool      `json:"incarnation_waits"`
+}
+
+// refused says who asked to evict session and why the leader did not, with the storage nodes its daemon waits for,
+// "" when the leader refused no ask lately.
+func (v *view) refused(session uint64) string {
+	if v.leader == nil {
+		return ""
+	}
+	i := slices.IndexFunc(v.leader.Refused, func(r RefusedEviction) bool { return r.Session == session })
+	if i < 0 {
+		return ""
+	}
+	r := v.leader.Refused[i]
+	text := fmt.Sprintf("%s asked to evict it %s ago and the control-plane leader refused, as ", NodeName(r.AskedBy), us(r.AgeUs).Round(time.Second))
+	if r.Waits {
+		return text + "its restarted daemon serves again only once every storage node with a disk up holds the newest session table" + v.fenceLacks()
+	}
+	return text + "it had only just let the session serve again; a node that still does not answer is evicted at a later ask"
+}
+
 // drainWait says which mount the purger waits for, for how long, what ends the wait and what to do when nothing will.
 func (v *view) drainWait(d *DrainWait) string {
 	node, fenced := d.Node, d.Fenced || v.fenced(d.Session)
@@ -44,6 +72,9 @@ func (v *view) drainWait(d *DrainWait) string {
 		return text + "the node runs and its I/O of the file waits on " + v.drainPG(d.PG, node)
 	case d.Node == 0:
 		return text + "the session table the leader holds lists no node for it yet, and it is asked once a newer one does"
+	}
+	if r := v.refused(d.Session); r != "" {
+		return text + "the node has not answered; " + r
 	}
 	return text + "the node has not answered, and is evicted once it says nothing for recall_timeout"
 }

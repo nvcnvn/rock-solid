@@ -498,6 +498,10 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 		}
 		l.Evictions = append(l.Evictions, e)
 	})
+	l.Refused = l.Refused[:0]
+	c.Refused(now, func(id uint64, by uint32, at core.Tick, waits bool) {
+		l.Refused = append(l.Refused, ops.RefusedEviction{Session: id, AskedBy: by, AgeUs: now - min(at, now), Waits: waits})
+	})
 	c.EachHeard(func(node, release uint32, heard core.Tick) {
 		l.Nodes = append(l.Nodes, ops.LeaderNode{Node: node, Release: release, HeardAgeUs: now - min(heard, now)})
 	})
