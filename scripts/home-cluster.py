@@ -234,8 +234,8 @@ def tool(*cmd, **kw):
 
 
 def build(go, src, to, cache, home):
-    """Builds one command with home's downloaded modules and nothing from the network."""
-    tool(go, "build", "-p", "1", "-o", to, "./tools/filehist", cwd=src,
+    """Builds a command that needs only the standard library, so no machine needs downloaded modules, and nothing comes from the network."""
+    tool(go, "build", "-p", "1", "-o", to, "./tools/fleet", cwd=src,
          env={**os.environ, "GOCACHE": cache, "GOPATH": f"{home}/go", "GOFLAGS": "-buildvcs=false", "GOPROXY": "off", "GOTOOLCHAIN": "local"})
 
 
@@ -562,7 +562,7 @@ for t in python3 git rsync systemd-run unshare ip; do p=$(command -v $t); echo "
 
 class Run:
     def __init__(self, a):
-        self.a, self.over, self.faults, self.problem = a, False, [], None
+        self.a, self.over, self.faults, self.problem, self.unbuilt = a, False, [], None, []
         self.phase, self.began, self.alarms, self.expected, self.oks = "starting", time.time(), [], collections.Counter(), collections.Counter()
         self.lock = threading.Lock()
         self.dir = f"{BASE}/run.{time.strftime('%Y%m%d-%H%M%S')}"
@@ -876,11 +876,12 @@ class Run:
                 if n in m.has and m.has[n] == "-":
                     continue
                 stop, env = f"{m.dir}/stop", {}
-                if n == "git" and m.has["go"] != "-":
-                    t = m.sh(f"python3 home-cluster.py trybuild {m.has['go']} {shlex.quote(m.home)}", 900)
+                if n == "git":
+                    t = m.sh(f"python3 home-cluster.py trybuild {m.has['go']} {shlex.quote(m.home)}", 900) if m.has["go"] != "-" else {"rc": 1, "out": "no Go"}
                     if t["rc"] == 0:
                         env = {"RS_HOME_GO": m.has["go"]}
                     else:
+                        self.unbuilt.append(m.name)
                         self.log(f"{m.name}: cannot build Go here, so its git load only clones: {t['out'].strip()}")
                 argv = (["bin/filehist", "run", "-dir", "mnt/w/hist", "-o", "w-hist.hist", "-client", str(m.i), "-stop", stop, "-seed", str(self.a.seed)] if n == "hist"
                         else [sys.executable if m.local else "python3", "home-cluster.py", "work", n, f"{m.dir}/mnt/w", m.name, stop, m.home])
@@ -1219,6 +1220,7 @@ class Run:
         lines += [f"  {n} was gone {s / 60:.0f} min" for n, s in gone.items()] + [f"  no round of {k}" for k in idle]
         bare = [m.name for m in self.ms if not m.mount]
         lines.append(f"  mounts: {', '.join(m.name for m in self.ms if m.mount) or 'none'}" + (f"; NONE ON {', '.join(bare)}" if bare else ""))
+        lines += [f"  NO GO BUILD ON {', '.join(self.unbuilt)}: the git load only cloned there"] if self.unbuilt else []
         done = [f for f in self.faults if f["planned"]]
         lines.append(f"  faults: {len(done)}" + (" (" + ", ".join(f"{k} {n}" for k, n in collections.Counter(f["kind"] for f in done).items()) + ")" if done else "")
                      + f"; slowest back to healthy: {max([f.get('healthy', 0) for f in done], default=0)} s; unplanned outages: {len(self.faults) - len(done)}")
