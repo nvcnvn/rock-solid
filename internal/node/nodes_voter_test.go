@@ -30,6 +30,8 @@ type voterRep struct {
 	wiped bool
 	ask   *meta.CtlAsk
 	rng   *core.Rand
+	// grantor is the running host's, which grants the leader its lease.
+	grantor *lease.Grantor
 }
 
 func ctlLog() disklog.Config {
@@ -75,8 +77,10 @@ func (v *voterRep) config(ctx *core.Context) meta.Config {
 	if err := st.ApplySnapshot(raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: 1, Term: 1, ConfState: cs}}); err != nil {
 		v.r.t.Fatal(err)
 	}
-	return meta.Config{Raft: raftshard.Config{Group: runGroup, ID: uint64(v.id), Peers: peers, Storage: st, Seed: v.rng.Uint64(), Timer: 1,
-		Holder: lease.NewHolder(lease.DefaultConfig), Grantor: lease.NewGrantor(lease.DefaultConfig, v.rng.Uint64(), lease.Now(ctx))},
+	seed := v.rng.Uint64()
+	v.grantor = lease.NewGrantor(lease.DefaultConfig, v.rng.Uint64(), lease.Now(ctx))
+	return meta.Config{Raft: raftshard.Config{Group: runGroup, ID: uint64(v.id), Peers: peers, Storage: st, Seed: seed, Timer: 1,
+		Holder: lease.NewHolder(lease.DefaultConfig), Grantor: v.grantor},
 		Tree: lsm.Config{MaxPiece: 32 << 10, StepBytes: int(ctlLog().CompactionStepBytes), Pages: &v.pages}, CheckEvery: v.r.disk.checkEvery, Release: v.r.disk.up.release(v.id, 0)}
 }
 
