@@ -265,6 +265,9 @@ type fsRun struct {
 	// refusing is, per client node and chunk write ID, whether devices refuse that write: decided
 	// at its first arrival, so that no resend of a refused write lands.
 	refusing [maxClients]map[core.RequestID]bool
+	// ownCommits are, per daemon, the times its mount committed a file on its own, for a lock or a
+	// handle it let go of, to 0 while it does: also as a successor settles its predecessor's, in no call.
+	ownCommits [maxClients][]ownCommitted
 	// takes are, per client node, the times its daemon took a new session: a handle opened before
 	// one fails EIO after it. untaken are the times from each fence the replicas may have been
 	// handed before the daemon took its new session to that take, 0 until it did (endFences). aborts are the
