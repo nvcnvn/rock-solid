@@ -575,3 +575,9 @@ voters/neg-reset-forgets-support.cfg	5
 voters/neg-restart-commit-at-base.cfg	12
 voters/neg-transfer-keeps-lease.cfg	8
 voters/neg-voter-first.cfg	8
+replay/ci.cfg	10
+replay/ci-three.cfg	20
+replay/neg-mark-in-memory.cfg	1
+replay/neg-no-mark.cfg	1
+replay/neg-no-window.cfg	1
+replay/neg-remove-marks.cfg	1
