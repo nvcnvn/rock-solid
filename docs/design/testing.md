@@ -153,7 +153,7 @@ One seeded run holds the whole system: three voters, three storage nodes, and a 
 
 **What a seed draws, before the run starts** (`drawSwarm`): which kinds of fault and which jobs are on, each with an even chance, since a run with everything on hides what one kind alone would show; copies, `write_limit`, replay window, write-back and how late messages arrive; and the whole plan of faults. Three faults in four come at a moment a call waits for its answer, and half bring a second fault within 3 s, because bugs between layers need two things at once. One seed in 8 has no fault. The plan being data, a fault can be left out and the seed run again: `-swarm.reduce` does so while the run fails the same way, and prints what is left.
 
-**Once the faults stop,** every call must return within 20 s, every placement group be active, a new file go through each mount to the other, and some disk hold each chunk version that was acknowledged.
+**Once the faults stop,** every call must return within 20 s, or that long after the refill where flap damping holds a disk down, every placement group be active, a new file go through each mount to the other, and some disk hold each chunk version that was acknowledged.
 
 **What a call may fail with** is what the design allows: `EIO` once its mount left its session or a killed daemon took buffered writes with it, `ENOSPC` when a disk refused the write. Excused calls are counted, and the test fails when they are more than a few, or when over its seeds a fault, a job or a check never took effect: a run that excuses everything finds nothing.
 
@@ -161,9 +161,9 @@ One seeded run holds the whole system: three voters, three storage nodes, and a 
 
 **What it does not find yet.** Its planted bugs (`swarmPlants`) lie in the lock's release, the chunk write's commit and a primary's recovery. Three known bugs of the same layers go unseen when planted:
 
-- A lock's key freed without what a neighbour wrote meanwhile (#367) needs two processes of a mount under one `flock`. The log job locks with `fcntl` alone, whose release waits for that commit, so the run never makes the case; `flock` comes first of what is left to build.
-- A cut-off leader that hands a restarting node an old table (#357) needs a leader cut off, a newer table taken, that node restarted and the old leader asked first. The run makes each, but the order is too rare; `TestALeaderLeftBehindSendsNoOlderTable` holds it.
-- A restarted replica that asks for no new interval breaks no call: it takes a write in flight on some members only as the primary restarts, and a later read of just those blocks. The epoch model and the replica's own tests hold it.
+- A lock's key freed without what a neighbour wrote meanwhile (#367) needs a process to take the lock, write and let go while the commit of its neighbour's close is still under way. The run's commits land sooner than that. It takes a commit that is late while later calls pass it, which comes first of what is left to build; the client's own hand-on run (`TestAReleaseCommittingOnceFailsTheHandOnRun`) has such commits and holds it.
+- A cut-off leader that hands a restarting node an old table (#357) needs a leader cut off, a newer table taken, that node restarted and the old leader asked first. The run makes each, but its second faults come before a new leader leads, so the order is too rare; `TestALeaderLeftBehindSendsNoOlderTable` holds it.
+- A restarted replica that asks for no new interval breaks no call: it takes a write of the primary's last run that reaches a member after that member answered the new peering. The run's cut links lose messages and never hold them. The epoch model and the replica's own tests hold it.
 
 Rejected: growing the write-back run instead, whose checks follow one mount's grants and whose pinned seeds each new draw would move; and drawing each fault as the run goes, which ties the faults to the schedule, so none can be left out.
 
