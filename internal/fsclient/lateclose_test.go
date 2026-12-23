@@ -651,7 +651,7 @@ func TestAWriteThroughAnotherHandleDuringALastReleasesCommitIsCommitted(t *testi
 // next open on either node reads what such a close's file was written with.
 func TestAMountsHistoriesKeepTheirInvariantsClosingSilently(t *testing.T) {
 	seeds.Run(t, 1, 10, func(seed uint64) {
-		r := newFSRun(t, seed, plants{})
+		r := newDrawnRun(t, seed, plants{})
 		r.silent, r.writeBack = true, seed%2 == 0
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)

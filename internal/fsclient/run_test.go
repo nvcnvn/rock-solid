@@ -26,7 +26,7 @@ const (
 	invSlot         = "a file's entry is in its directory's slot"
 	invAncestor     = "no directory is its own ancestor"
 	invDirs         = "each directory's P names the one directory holding its entry, and its nlink is 2 plus its subdirectories"
-	invErrno        = "every system call of the run succeeds, or fails EIO under a fault injected while it ran, or, a read or copy, since its handle opened, or, writing back, any call but an open or a write ENOSPC under a refused flush since its handle opened or last failed"
+	invErrno        = "every system call of the run succeeds, or fails EIO under a fault injected while it ran, or, a read or copy, since its handle opened, or, writing back, any call but an open or a write ENOSPC under a refused flush since its handle opened or last failed, or a write or copy ENOSPC under a full disk's refusal of its bytes while it ran"
 	invLossReported = "a write lost after it was acknowledged fails the next fsync or close of each handle of its file open on its node then"
 	invLive         = "once faults heal, no system call or request waits longer than liveWait, or than that past the end of the purge it may wait for or the file's last change, or than callWait in all"
 	invSettled      = "once faults heal, no purge entry stays pending longer than purgeWait after its last cut"
@@ -139,7 +139,8 @@ var leaseGrantor core.NodeID
 // Each daemon holds each read's send for up to readLatency, so requests arrive during fetches and
 // the machine's stale-attribute rule runs, and one Read answer in answerOdds for up to
 // answerLatency, with what its connection brings after it, so a fetch answered before another
-// node's commit may come in after a later LOOKUP.
+// node's commit may come in after a later LOOKUP. A run made by newDrawnRun may have small disks,
+// which another client's writes fill to their write_limit.
 type fsRun struct {
 	t     testing.TB
 	s     *sim.Scheduler
@@ -304,6 +305,7 @@ type fsRun struct {
 	tg        truncGhost
 	// mix runs the mixed clients' profiles, whose state it holds.
 	mix *mixRun
+	diskRun
 	adoptRun
 	sizeRun
 }
@@ -362,11 +364,11 @@ func newFSRun(t testing.TB, seed uint64, p plants) *fsRun { return newFSRunJitte
 
 // newFSRunJitter is newFSRun with each message's delay drawn up to jitter past the network's least.
 func newFSRunJitter(t testing.TB, seed uint64, p plants, jitter core.Tick) *fsRun {
-	return newFSRunOn(t, seed, p, jitter, drawKernel, 0)
+	return newFSRunOn(t, seed, p, jitter, drawKernel, 0, bigDisks)
 }
 
-// newFSRunOn is newFSRunJitter with the mounts' kernel and adversary drawn by draw, over a volume of size bytes, 0 for none.
-func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func(seed uint64) (sim.Kernel, *core.Rand), size uint64) *fsRun {
+// newFSRunOn is newFSRunJitter with the mounts' kernel and adversary drawn by draw, over a volume of size bytes, 0 for none, the devices' disks as disks has them.
+func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func(seed uint64) (sim.Kernel, *core.Rand), size uint64, disks diskDraw) *fsRun {
 	set := sim.DefaultSettings()
 	set.NetJitter = jitter
 	set.PoolBytes = 64 << 20
@@ -374,7 +376,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	set.SlewClocks()
 	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]map[uint64]bool{}, freed: map[uint64]meta.Purge{},
 		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, names: map[uint64]string{}, freedReads: map[int]bool{}, droppedReads: map[int]bool{},
-		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}, sizeRun: sizeRun{sizing: size != 0, volSize: size}}
+		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}, diskRun: diskRun{copied: map[uint64]int64{}}, sizeRun: sizeRun{sizing: size != 0, volSize: size}}
 	r.files = [2]runFile{{name: "a"}, {name: "b"}}
 	r.ds = make([]*daemon, 2)
 	r.kernel, r.adversary = draw(seed)
@@ -414,8 +416,8 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 		r.s.AddNode(storageClock, []sim.DiskSpec{{Blocks: 16, Settings: sim.DefaultDiskSettings()}}, r.reps[i].boot)
 	}
 	for i := range 3 {
-		r.devs[i] = &devRep{r: r, i: i}
-		r.s.AddNode(sim.DefaultClock, []sim.DiskSpec{{Blocks: runBlocks, Settings: sim.DefaultDiskSettings()}}, func(n *sim.Node) {
+		r.devs[i] = &devRep{r: r, i: i, blocks: disks.blocks[i], fl: diskFill{at: disks.fillAt}}
+		r.s.AddNode(sim.DefaultClock, []sim.DiskSpec{{Blocks: disks.blocks[i], Settings: sim.DefaultDiskSettings()}}, func(n *sim.Node) {
 			r.devs[i].boot(n)
 			n.Start(sim.MachineFunc(sink), nil)
 		})
@@ -490,7 +492,13 @@ func (r *fsRun) run() (err error) {
 			}
 			r.s.Take(cs[r.rng.Below(uint64(len(cs)))])
 		}
+		if r.until != nil && r.until() {
+			return nil
+		}
 		r.tend()
+		for _, dv := range r.devs {
+			dv.fill()
+		}
 		r.sized()
 		if steps%2000 == 1999 {
 			if err := r.inv.Check(); err != nil {
@@ -742,7 +750,7 @@ func (r *fsRun) tend() {
 	ds := make([]meta.DiskAddr, 3)
 	tbl := runTable()
 	for i, dv := range r.devs {
-		ds[i] = meta.DiskAddr{Disk: uint32(i) + 1, Log: dv.log, At: devAt(i), Blocks: runBlocks, Reserve: dv.reserve}
+		ds[i] = meta.DiskAddr{Disk: uint32(i) + 1, Log: dv.log, At: devAt(i), Blocks: dv.blocks, Reserve: dv.reserve}
 	}
 	for i, dv := range r.devs {
 		n := r.s.Node(devAt(i).Node)
@@ -854,7 +862,7 @@ func (r *fsRun) crashed() {
 func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 	var abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables, readyDown int
 	seeds.Run(t, 1, 20, func(seed uint64) {
-		r := newFSRun(t, seed, plants{})
+		r := newDrawnRun(t, seed, plants{})
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}

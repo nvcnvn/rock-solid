@@ -209,6 +209,9 @@ type devRep struct {
 	opened  bool
 	// table is the key of the session table the device was handed.
 	table uint64
+	// blocks is its disk's size, and fl the disk's filler if it is small.
+	blocks uint64
+	fl     diskFill
 }
 
 func (dv *devRep) boot(n *sim.Node) {
@@ -219,7 +222,7 @@ func (dv *devRep) boot(n *sim.Node) {
 		cfg := storetest.Config()
 		cfg.Log.NoReserve = false
 		dv.out.Reset()
-		dv.d = nodepkg.NewDevice(ctx, nodepkg.DeviceConfig{Device: uint64(dv.i) + 1, Blocks: runBlocks, Class: "ssd", Loop: 0, Store: cfg,
+		dv.d = nodepkg.NewDevice(ctx, nodepkg.DeviceConfig{Device: uint64(dv.i) + 1, Blocks: dv.blocks, Class: "ssd", Loop: 0, Store: cfg,
 			Seed: rng.Uint64(), Group: 1, Ctl: core.NodeID{Node: devAt(dv.i).Node, Loop: 1}}, &dv.out)
 		return dv.finish(ctx, acts)
 	})
@@ -250,7 +253,15 @@ func (dv *devRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
 	if dv.out.Failed {
 		panic(fmt.Sprintf("device %d failed", dv.i))
 	}
-	return append(acts, dv.out.Actions...)
+	if dv.small() {
+		dv.jobs(ctx)
+	}
+	for i := range dv.out.Actions {
+		if !dv.filled(ctx, &dv.out.Actions[i]) {
+			acts = append(acts, dv.out.Actions[i])
+		}
+	}
+	return acts
 }
 
 // move has the shard's leader hand its leadership to another replica at moveAt, while both daemons

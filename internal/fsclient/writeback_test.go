@@ -232,10 +232,11 @@ func TestAFailedFlushReachesEachHandleOnce(t *testing.T) {
 
 // The mounts' run with their WRITEs buffered keeps its invariants: a flush the chunk client
 // refuses for want of pool is sent again, and one a device refuses for space fails its handles'
-// next FLUSH or FSYNC as the processes expect of a lost write.
+// next FLUSH or FSYNC as the processes expect of a lost write. Once a disk of a seed that draws small
+// ones is full, the pool grants nothing, so writes go through and the disk refuses those that add data.
 func TestAMountsHistoriesKeepTheirInvariantsWritingBack(t *testing.T) {
 	seeds.Run(t, 1, 20, func(seed uint64) {
-		r := newFSRun(t, seed, plants{})
+		r := newDrawnRun(t, seed, plants{})
 		r.writeBack = true
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)

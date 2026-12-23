@@ -64,6 +64,10 @@ type runProc struct {
 	// of its handle failed, as its writes may be lost: it copies no more.
 	copied                      copyRange
 	copying, backing, untrusted bool
+	// reach is how far the file may have reached before its last write, or its copies before its last
+	// copy, and wait how much longer a full disk's refusal has it idle before its next call.
+	reach int64
+	wait  core.Tick
 }
 
 func (pr *runProc) Ready() bool {
@@ -83,6 +87,7 @@ func (pr *runProc) Next(ctx *core.Context, acts []core.Action) []core.Action {
 		if pr.linger != 0 && pr.open {
 			pr.wake += core.Tick(pr.d.r.rng.Below(uint64(pr.linger)))
 		}
+		pr.wake, pr.wait = pr.wake+pr.wait, 0
 	})
 }
 
@@ -130,6 +135,9 @@ func (pr *runProc) next() {
 			pr.size, pr.left = pr.written, 0
 		}
 	}
+	if op := r.hist.Ops(); pr.open && pr.op < len(op) {
+		pr.refusedWrite(op[pr.op])
+	}
 	pr.noteRead()
 	if r.writeBack && !pr.silent {
 		r.lossReported(pr)
@@ -173,7 +181,7 @@ func (pr *runProc) next() {
 	case pr.id != 0 && pr.written < pr.size && (pr.left == 0 || rng.Chance(3, 4)):
 		n := min(pr.size-pr.written, 8*int64(rng.Range(1, 1024)))
 		p.Write(pr.written, words(pr.id, pr.written, int(n)))
-		pr.written, pr.writing = pr.written+n, true
+		pr.written, pr.writing, pr.reach = pr.written+n, true, r.sizes[pr.ino]
 		r.sizes[pr.ino] = max(r.sizes[pr.ino], pr.written)
 	case r.copying && pr.id != 0 && !pr.untrusted && pr.left > 0 && pr.written >= 8 && rng.Chance(1, 3):
 		pr.copyCall()

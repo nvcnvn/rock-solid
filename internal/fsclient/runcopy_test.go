@@ -28,7 +28,7 @@ func (r *fsRun) copies() {
 
 // copyCall copies a range of the words pr wrote to copyAt past it, or reads its last copy back.
 func (pr *runProc) copyCall() {
-	rng := pr.d.r.rng
+	r, rng := pr.d.r, pr.d.r.rng
 	if c := pr.copied; c.n > 0 && rng.Chance(1, 2) {
 		pr.backing = true
 		pr.p.Read(c.dst, c.n)
@@ -36,7 +36,8 @@ func (pr *runProc) copyCall() {
 	}
 	src := 8 * int64(rng.Below(uint64(pr.written)/8))
 	n := 8 * int(rng.Range(1, min(1024, uint64(pr.written-src)/8)))
-	pr.copying = true
+	pr.copying, pr.reach = true, r.copied[pr.ino]
+	r.copied[pr.ino] = max(pr.reach, copyAt+src+int64(n))
 	pr.p.CopyRange(src, copyAt+src, n)
 }
 
@@ -99,7 +100,7 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsCopyingOnTheirFoundSeeds(t *testi
 // The crash run, its writers copying too, writing through.
 func TestAMountsHistoriesKeepTheirInvariantsCopying(t *testing.T) {
 	seeds.Run(t, 1, 10, func(seed uint64) {
-		r := newFSRun(t, seed, plants{})
+		r := newDrawnRun(t, seed, plants{})
 		r.copies()
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
