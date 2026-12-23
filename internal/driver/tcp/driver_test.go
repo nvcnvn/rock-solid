@@ -3,6 +3,7 @@ package tcp
 import (
 	"bytes"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/loop/looptest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/testenv"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
@@ -96,6 +98,9 @@ func newRig(t *testing.T, n int, poolBytes int) *rig { return newRigOn(t, n, poo
 
 func newRigOn(t testing.TB, n int, poolBytes int, tcp bool) *rig {
 	t.Helper()
+	if _, err := net.InterfaceByName("loopback0"); tcp && err == nil {
+		testenv.Skip(t, "WSL2's mirrored network sends 127.0.0.1 through Windows, so what a loop sends is not there at the next pass")
+	}
 	s := sim.New(1, sim.Settings{PoolBytes: 1 << 20})
 	r := &rig{t: t, s: s, tcp: tcp}
 	// t.TempDir's path can pass the 104 bytes a unix socket's path holds on macOS.
