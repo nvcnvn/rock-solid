@@ -6,7 +6,7 @@ what it does and how to run it; run them from your own worktree, whose committed
 | Script | What for |
 | --- | --- |
 | `lane.py` | the table of the work under way: each lane's stage, last sign of life, gate and next step; decides which reviewed lanes gate alone or together, and sends them; looks for what is stuck |
-| `pregate.sh` (`pregate-run.sh`) | what the gate will check of a change, once before review and after each fix round |
+| `pregate.sh` (`pregate-run.sh`) | the part of the gate's checks a change is most likely to fail, once before review and after each fix round; its last line names what it left to the gate, `--full` runs that too (all but the gate's fresh seeds and a few it names), `--dry` prints the plan and both sizes |
 | `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners; while none has room it asks each again every 10 s |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
 | `testsum.sh` | what a log's run really ran, so a green run that ran nothing shows |

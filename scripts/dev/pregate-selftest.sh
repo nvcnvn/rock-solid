@@ -17,7 +17,7 @@ row test-bad 'printf "ok  \texample.com/m/a\t1s\n--- FAIL: TestB (0s)\nFAIL\texa
 row test-killed 'printf "ok  \texample.com/m/cmd/rock-solid\t90s\n"; exit 137' 'test ./cmd/rock-solid'
 row conform-last true 'conform 0-39'
 rc=0
-(logs=$t/logs ledger=$t/ledger head=abc; . "$H/pregate-run.sh") >out 2>err || rc=$?
+(logs=$t/logs ledger=$t/ledger head=abc branch=b full='' est=7 walls=$t/walls gate_only='NOT checked here: x'; . "$H/pregate-run.sh") >out 2>err || rc=$?
 bad() { echo "pregate-selftest: $1" >&2; cat out err >&2; exit 1; }
 [ $rc = 1 ] || bad "exit $rc, want 1"
 want() { grep -qE "$1" out || bad "no row like: $1"; }
@@ -27,6 +27,8 @@ want '^seeds-dead +[?] +[?]  lost, not run: kill -9 [$]PPID; '
 want '^models-mute .*  FAIL see the log; '
 want "^test-bad .*  FAIL go test -count=1 -run '.*TestB.*' ./b; "
 want '^conform-last .*  ok$'
+[ "$(tail -1 out)" = 'NOT checked here: x' ] || bad "the end does not name what was left to the gate"
+[ "$(cut -f2-7 walls)" = "$(printf 'b\tabc\t\t0\t7\t1')" ] || { cat walls >&2; bad "no line of its minutes"; }
 [ "$(cut -f1 ledger)" = "$(printf '%s\n' lint 'test ./a' 'conform 0-39')" ] || { cat ledger >&2; bad "the wrong passes recorded"; }
 # Two runs of one branch at once: the older one's late pass is not the newer one's result.
 one() { # one HEAD SECONDS-OF-SEEDS RC-OF-SEEDS SECONDS-OF-LINT

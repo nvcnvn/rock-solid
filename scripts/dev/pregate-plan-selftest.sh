@@ -1,6 +1,7 @@
 #!/bin/bash
 # pregate-plan-selftest.sh: pregate.sh --dry in a throwaway module whose gate-plan.sh --tests fails: it ends with an error or runs the
-# tests, and never says that the change reaches none or that a changed package is untouched.
+# tests, and never says that the change reaches none or that a changed package is untouched. Then what the default leaves to the gate, and
+# that it says so, against --full.
 here=$(cd "$(dirname "$0")" && pwd)
 t=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$t"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@x GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@x RS_DEV_STATE=$t/state RS_DEV_HOSTS=$t/none GOWORK=off GOFLAGS=-mod=mod
@@ -18,7 +19,7 @@ S
 cat >scripts/gate-plan.sh <<'S'
 #!/bin/bash
 case $1 in
---tests) echo "gate-plan: jq: error" >&2; exit 1 ;;
+--tests) [ -n "${TESTS_PLAN:-}" ] || { echo "gate-plan: jq: error" >&2; exit 1; }; echo "packages with tests the change reaches: $TESTS_PLAN" >>"$GITHUB_STEP_SUMMARY" ;;
 --seeds) echo "${SEEDS_PLAN:-[]}" ;;
 esac
 S
@@ -37,7 +38,74 @@ planned "a change of internal/a since its pass"
 # Seeds past what the box takes at once still go through boxrun, never tryrun, which waits behind every gate on hosted.
 printf './internal/a\tTestX\t30000\n' >scripts/seed-times.tsv; git commit -qam 'a long seeded test'
 rm "$t/state/runs/pregate/lane.tsv"
-SEEDS_PLAN='[{"units": "./internal/a TestX"}]' scripts/dev/pregate.sh --dry >"$t/out" 2>&1
+TESTS_PLAN=internal/a SEEDS_PLAN='[{"units": "./internal/a TestX"}]' scripts/dev/pregate.sh --full --dry >"$t/out" 2>&1
 grep -q '^  seeds-1 .*boxrun[.]sh KEEP_GOING=1 scripts/seeds.sh TestX$' "$t/out" && ! grep -q tryrun "$t/out" ||
 	{ echo "pregate-plan-selftest: long seeds not planned as a boxrun:" >&2; cat "$t/out" >&2; exit 1; }
+# A protocol change: test TestMine edited, TestReached only reached; the spec's Merge edited, which holds the plants of two rules (one named in Bugs, one
+# a switch), and its comment and list of constants name a third; Go's plant of a fourth in an edited function, of a fifth in another.
+git checkout -q main; git checkout -qb proto
+cat >scripts/gate-changes.sh <<'S'
+#!/bin/bash
+git diff --name-only "$2" HEAD >"$1/changed"; : >"$1/seeds.diff"; echo code=true; echo conform=true
+S
+cat >scripts/gate-plan.sh <<'S'
+#!/bin/bash
+case ${1:-} in
+--tests) echo "packages with tests the change reaches: internal/a internal/b" >>"$GITHUB_STEP_SUMMARY" ;;
+--seeds) echo '[{"units": "./internal/a TestMine"}, {"units": "./internal/b TestReached"}]' ;;
+"") printf '[{"configs": "%s"}]' "$(cd models && ls m/*.cfg | paste -s -d" " -)" ;;
+esac
+S
+mkdir -p models/m
+printf 'Constants\nCONSTANT Bugs, Cut, Never\n\\* NamedInAComment\nMerge ==\n  /\\ Bug("InBugs")\n  /\\ Cut\n  /\\ x = 1 \\* NamedInAComment\nOther ==\n  Bug("Elsewhere")\n' >models/m/m.tla
+for c in ci-slow ci-fast ci-mid ci-new neg-bugs neg-cut neg-comment neg-elsewhere neg-go neg-go-elsewhere; do printf 'Bugs = {}\nCut = TRUE\nNever = FALSE\n' >models/m/$c.cfg; done
+bug() { sed -i.bak "s/{}/{\"$2\"}/" models/m/$1.cfg; }
+bug neg-bugs InBugs; bug neg-comment NamedInAComment; bug neg-elsewhere Elsewhere; sed -i.bak 's/Cut = TRUE/Cut = FALSE/' models/m/neg-cut.cfg; sed -i.bak 's/Never = FALSE/Never = TRUE/' models/m/neg-comment.cfg; rm models/m/*.bak
+printf 'm/neg-go\ta.goPlant,other\tTestX\nm/neg-go-elsewhere\ta.farPlant\tTestX\nm/neg-cut\topen\t"x"\n' >scripts/model-rules.tsv
+printf 'm/%s.cfg\t%s\n' ci-slow 900 ci-fast 10 ci-mid 20 neg-bugs 60 neg-cut 90 neg-comment 5 neg-elsewhere 5 neg-go 30 neg-go-elsewhere 5 >scripts/model-times.tsv
+printf 'package a\nfunc near() {\n\tif p.goPlant {\n\t}\n\tx := 1\n\t_ = x\n}\nfunc far() { _ = p.farPlant }\nvar p struct{ goPlant, farPlant bool }\n' >internal/a/p.go
+printf 'package a\nimport "testing"\nfunc TestMine(t *testing.T) {\n\tt.Log()\n\tt.Log(1)\n}\n' >internal/a/mine_test.go
+git add -A; git commit -qm protocol; from=$(git rev-parse HEAD)
+sed -i.bak 's/x = 1/x = 2/; s/NamedInAComment/NamedInAComment too/; s/Never$/Never, More/' models/m/m.tla; sed -i.bak 's/x := 1/x := 2/' internal/a/p.go; sed -i.bak 's/Log(1)/Log(2)/' internal/a/mine_test.go
+echo '\* new' >>models/m/ci-new.cfg; rm models/m/*.bak internal/a/*.bak; git commit -qam 'the change'
+export PREGATE_BASE=$from
+plan() { scripts/dev/pregate.sh --dry "$@" >"$t/out" 2>&1 || { echo "pregate-plan-selftest: --dry $*:" >&2; cat "$t/out" >&2; exit 1; }; }
+ran() { grep -E '^  (seeds|conform|models)-' "$t/out" | grep -oE 'Test[A-Z][a-z]+|sweep [a-z0-9-]+|m/[a-z-]+[.]cfg' | sed 's/^sweep //' | LC_ALL=C sort | paste -s -d' ' -; }
+want() { [ "$(ran)" = "$2" ] || { echo "pregate-plan-selftest: $1 runs: $(ran); want: $2" >&2; cat "$t/out" >&2; exit 1; }; }
+says() { grep -qE -- "$1" "$t/out" || { echo "pregate-plan-selftest: nothing says $1:" >&2; cat "$t/out" >&2; exit 1; }; }
+plan; want "the default" "TestMine m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/neg-bugs.cfg m/neg-cut.cfg m/neg-go.cfg scripted"
+says 'NOT checked here, left to the gate: .* 1 seeded tests it neither adds nor edits .* conform seeds 0 to 39; 4 model configurations'
+says 'by default [0-9]+ cpu-min [(]1 of 6 model configurations guessed at 600 s[)], with --full [0-9]+ [(]1 of 10 '
+TOUCHED_CAP=7 plan; want "a cap of 7 minutes" "TestMine m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/neg-bugs.cfg m/neg-go.cfg scripted"
+says 'past TOUCHED_CAP 7: m/neg-cut.cfg;?'
+all="0-39 TestMine TestReached m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/ci-slow.cfg m/neg-bugs.cfg m/neg-comment.cfg m/neg-cut.cfg m/neg-elsewhere.cfg m/neg-go-elsewhere.cfg m/neg-go.cfg scripted"
+plan --full; want "--full" "$all"
+MODELS_CAP=1 plan --full; want "--full past its cap" "0-39 TestMine TestReached m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/neg-bugs.cfg m/neg-cut.cfg m/neg-go.cfg scripted"
+# A seeded test the change adds, and one it enters in seeds.sh's list, are its own as an edited one is.
+git checkout -qb adds; printf 'package b\nimport "testing"\nfunc TestReached(t *testing.T) {}\n' >internal/b/reached_test.go; git add -A; git commit -qm 'a new seeded test'
+plan; want "a seeded test it adds" "TestMine TestReached m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/neg-bugs.cfg m/neg-cut.cfg m/neg-go.cfg scripted"
+git checkout -q proto; git checkout -qb lists; sed -i.bak 's/: >"$1\/seeds.diff"/echo "+internal\/b TestReached 5" >"$1\/seeds.diff"/' scripts/gate-changes.sh; rm scripts/*.bak; git commit -qam 'a test entered in the list'
+plan; want "a seeded test it enters in the list" "TestMine TestReached m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/neg-bugs.cfg m/neg-cut.cfg m/neg-go.cfg scripted"
+# A package that reaches the change through another (c imports b, which imports a) is named as left to the gate, and run with --full or when
+# go.mod or gate-test.sh changes; a changed file that a package embeds, also one now gone, is a change of that package.
+git checkout -q proto; mkdir -p internal/c/ui; printf 'package c\nimport _ "example.com/m/internal/b"\n' >internal/c/c.go; cp internal/b/x_test.go internal/c/; sed -i.bak 's/^package b/package c/' internal/c/x_test.go; rm internal/c/*.bak
+echo 1 >internal/c/ui/a.js; echo 1 >internal/c/ui/b.js; mkdir internal/d; echo 'package d' >internal/d/d.go; sed 's/^package b/package d/' internal/b/x_test.go >internal/d/x_test.go
+sed -i.bak 's/internal\/a internal\/b"/${REACHED:-internal\/a internal\/b internal\/c}"/' scripts/gate-plan.sh; rm scripts/*.bak; git add -A; git commit -qm 'packages c and d'
+PREGATE_BASE=$(git rev-parse HEAD)
+tested() { sed -n 's/^  test-.*gate-test[.]sh //p' "$t/out" | tr ' ' '\n' | LC_ALL=C sort | paste -s -d' ' -; }
+tests() { [ "$(tested)" = "$2" ] || { echo "pregate-plan-selftest: $1 tests: $(tested); want: $2" >&2; cat "$t/out" >&2; exit 1; }; }
+all="./internal/a ./internal/b ./internal/c ./internal/d"
+echo '// a change' >>internal/a/p.go; git commit -qam 'a change of a'
+plan; tests "a change of a" "./internal/a ./internal/b"; says 'left to the gate:.* the go tests of 1 packages it reaches through others: ./internal/c(;|$)'
+plan --full; tests "--full" "./internal/a ./internal/b ./internal/c"
+REACHED=all plan; tests "a change of a beside one that reaches all" "./internal/a ./internal/b"; says 'the go tests of 2 packages it reaches through others: ./internal/c ./internal/d(;|$)'
+for f in go.mod scripts/gate-test.sh; do
+	git checkout -q --detach "$PREGATE_BASE"; echo '// a change' >>internal/a/p.go; { [ $f = go.mod ] && echo '// new' || echo '# new'; } >>$f; git commit -qam "$f and a"
+	REACHED=all plan; tests "$f" "$all"
+done
+git checkout -q --detach "$PREGATE_BASE"; echo 2 >internal/c/ui/a.js; git rm -q internal/c/ui/b.js; echo '// a change' >>internal/d/d.go; git commit -qam 'an embedded file changed, one gone, beside package d'
+REACHED='internal/c internal/d' plan; tests "embedded files beside another package" "./internal/c ./internal/d"
+# A change of scripts that reaches no package plans no go test.
+git checkout -q --detach "$PREGATE_BASE"; echo '# new' >>scripts/other.sh; git add -A; git commit -qm 'a script'
+REACHED=' ' plan; tests "a script" ""; says 'no go test: the change reaches no package'
 echo "pregate-plan-selftest: ok"

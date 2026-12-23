@@ -1,30 +1,38 @@
 #!/bin/bash
-# pregate.sh [--dry]: run once from your worktree before review, and again after each fix round. At the committed HEAD it
-# runs what the gate runs for the change since origin/main (PREGATE_BASE=<rev> sets another base), less the gate's fresh
-# seeds, so a gate then fails only on those:
+# pregate.sh [--full] [--dry]: run once from your worktree before review, and again after each fix round. At the committed HEAD it
+# runs the part of the gate's checks that the change itself is most likely to fail, for the change since origin/main
+# (PREGATE_BASE=<rev> sets another base), and ends with what it left to the gate. --full adds the lines marked +, and then a
+# gate fails only on its fresh seeds:
 #   lint     scripts/lint.sh on the Mac through res; it runs each --full test whose inputs the change touches
-#   test     scripts/gate-test.sh, the gate's own, over the changed packages and their direct importers (every package when
-#            the change has none and gate-plan's reached() says all, as for go.mod), past a failure, one boxrun per gate
-#            test job they fall in; none when the change is documents and specs only
-#   seeds    scripts/seeds.sh over the seeded tests gate-plan.sh --seeds plans, each at its own seeds (range 0): boxruns
+#   test     scripts/gate-test.sh, the gate's own, over the changed packages and their direct importers, past a failure, one
+#            boxrun per gate test job they fall in; a file belongs to the package of the nearest directory above it, as what a
+#            package embeds or keeps in testdata does. Every package for a change of go.mod, go.sum or gate-test.sh, or of
+#            no package when gate-plan's reached() says all; none when the change is documents and specs only
+#          + the other packages reached() names
+#   seeds    scripts/seeds.sh over the seeded tests the change adds or edits, each at its own seeds (range 0): boxruns
 #            of at most 2,400 s of scripts/seed-times.tsv, on the package tests' runners, hosted last
-#   conform  scripts/conform-part.sh, the gate's own, for the scripted traces and seeds 0 to 39, when the change touches a
-#            path in scripts/conform-paths; its plants only the gate runs
-#   models   scripts/models.sh ci for the configurations the gate's model plan has uncached in a model the change
-#            touches, boxruns of at most 1,200 s of scripts/model-times.tsv; past MODELS_CAP (240) cpu-minutes, as a
-#            .tla change makes its whole model uncached, only the configurations the change edits
+#          + the others gate-plan.sh --seeds plans for the change
+#   conform  scripts/conform-part.sh, the gate's own, for the scripted traces, when the change touches a path in
+#            scripts/conform-paths; its plants only the gate runs
+#          + for seeds 0 to 39
+#   models   scripts/models.sh ci, boxruns of at most 1,200 s of scripts/model-times.tsv, for uncached configurations: those
+#            the change adds or edits; for a model whose .tla it changes also the two quickest ci ones, and the negative ones of
+#            the rules it touches (touched()), quickest first up to TOUCHED_CAP (60) cpu-minutes
+#          + every other one of a model the change touches, unless they come to more than MODELS_CAP (240) cpu-minutes
 # and names what only the gate runs: the posix, maelstrom and getting-started workflows the change triggers, a workflow
 # change. Everything starts at once; one table follows (pregate-run.sh): check, where it ran, seconds, and ok, FAIL with
 # a replay line, or "lost, not run" with its command when its runner was lost.
 # Each pass (per package, seeded test, configuration) goes to runs/pregate/<branch>.tsv with its commit. A rerun skips
 # a check whose inputs the commits since its pass leave alone: a package or seeded test they don't reach (reached()), no
 # conform path, no file of the configuration's key; lint reruns on any change. Logs: runs/pregate/<branch>-logs/<time>/.
-# --dry prints the plan, each check's estimated cpu-minutes and what a rerun skips, and runs nothing.
+# --dry prints the plan, each check's estimated cpu-minutes, the size with and without --full, how many configurations have no
+# recorded time (they count as 600 s), and what a rerun skips, and runs nothing. Each run adds its minutes on the clock, its waits
+# for a machine included, to runs/pregate/wall.tsv.
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 . "$H/env.sh"
-dry=
-case ${1:-} in --dry) dry=1 ;; "") ;; *) echo "usage: $0 [--dry]" >&2; exit 2 ;; esac
+dry='' full=''
+for a; do case $a in --dry) dry=1 ;; --full) full=1 ;; *) echo "usage: $0 [--full] [--dry]" >&2; exit 2 ;; esac; done
 cd "$(git rev-parse --show-toplevel)"
 [ -x scripts/gate-test.sh ] || { echo "pregate: this branch is from before scripts/gate-test.sh: rebase it on origin/main" >&2; exit 2; }
 [ -n "$dry" ] || git diff --quiet HEAD -- || { echo "pregate: uncommitted changes: commit first, the runs test HEAD" >&2; exit 2; }
@@ -65,11 +73,28 @@ matches() { # matches NAME GLOB...: whether a file NAME's change holds matches a
 	return 1
 }
 
+# touched MODEL: the negative configurations of MODEL whose rule the change touches: a function or definition it edits holds the plant
+# that removes the rule, in the code (scripts/model-rules.tsv) or in the spec, where it is a name in Bugs or a switch no ci configuration has so.
+touched() {
+	local go tla
+	go=$(git diff -U0 -W "$base" HEAD -- '*.go' ':!*_test.go' | { grep -oE '\.[A-Za-z0-9]+' || true; } | tr -d . | sort -u)
+	# The list of constants names every rule's switch, and comments name some.
+	tla=$(git diff -U0 -W "$base" HEAD -- "models/$1/*.tla" | sed 's/\\\*.*//' |
+		awk '/^[ +-](CONSTANT|VARIABLE|ASSUME)/ { d = 1 } /^[ +-][A-Za-z][^=]*==/ { d = 0 } !d' | { grep -oE '[A-Za-z0-9]+' || true; } | sort -u)
+	{
+		awk -F'\t' -v m="$1/" 'index($1, m) == 1 { for (i = 2; i < NF; i += 2) if ($i ~ /[.]/) {
+			sub(/^[^.]*[.]/, "", $i); n = split($i, p, ","); for (j = 1; j <= n; j++) print "go", $1, p[j] } }' scripts/model-rules.tsv
+		find "models/$1" -name 'ci*.cfg' -o -name 'neg-*.cfg' | sort | xargs awk 'FILENAME ~ /\/ci[^\/]*$/ { if (/= (TRUE|FALSE)/) ci[$1 $3]; next }
+			/= (TRUE|FALSE)/ && !(($1 $3) in ci) { w[$1] } /Bugs *=/ { k = split($0, q, "\""); for (i = 2; i <= k; i += 2) w[q[i]] }
+			{ f = FILENAME; gsub(/^models\/|[.]cfg$/, "", f); for (x in w) print "tla", f, x; split("", w) }'
+	} | awk 'FILENAME != "-" { in_[(FILENAME == ARGV[1] ? "go" : "tla") $1]; next } ($1 $3) in in_ { print $2 ".cfg" }' <(echo "$go") <(echo "$tla") - | sort -u
+}
 [ "$base" != "$head" ] || { echo "pregate: no change from ${base:0:12}"; exit 0; }
 diffs "$base" all
 code=$(sed -n 's/^code=//p' "$t/all.kind")
 
-# checks: "id<TAB>group<TAB>est cpu-seconds", the id what the ledger records a pass of.
+# checks: "id<TAB>group<TAB>est cpu-seconds<TAB>mode", the id what the ledger records a pass of; mode full: with --full alone, gate:
+# in neither.
 : >"$t/checks"
 printf 'lint\tlint\t120\n' >>"$t/checks"
 if [ $code = true ]; then
@@ -79,18 +104,18 @@ if [ $code = true ]; then
 	# The raft fork is a module of its own, one name to gate-test.sh.
 	echo ./third_party/raft >>"$t/imports"
 	own=$({ grep -E '^(internal|cmd|tools|third_party)/' "$t/all.changed"; ! grep -qx scripts/raft-tests.sh "$t/all.changed" || echo third_party/raft/x; } |
-		sed -E 's|^(third_party/raft)/.*|\1/x|; s|/testdata/.*|/x|; s|/[^/]*$||' | sort -u | sed 's|^|./|' |
-		grep -xF "$(cut -d' ' -f1 "$t/imports")" || true)
-	if [ -n "$own" ]; then
+		awk 'NR == FNR { p[$1]; next } { f = "./" $0; while (sub(/\/[^\/]*$/, "", f)) if (f in p && f != ".") { print f; break } }' "$t/imports" - | sort -u || true)
+	r=$(reached all)
+	if [ "$r" = all ]; then
+		cut -d' ' -f1 "$t/imports" | while read -r p; do ! compgen -G "$p/*_test.go" >/dev/null || echo "$p"; done >"$t/reach"
+	else
+		{ grep -v '^none' <<<"$r" | grep . || true; } | sed 's|^|./|' >"$t/reach"
+	fi
+	if [ -n "$own" ] && ! grep -qxE 'go\.(mod|sum)|scripts/gate-test\.sh' "$t/all.changed"; then
 		{ echo "$own"; own=$own awk 'BEGIN { n = split(ENVIRON["own"], o, "\n"); for (i = 1; i <= n; i++) p[o[i]] = 1 }
 			{ for (i = 2; i <= NF; i++) if ($i in p) { print $1; next } }' "$t/imports"; } | sort -u >"$t/pkgs"
 	else
-		r=$(reached all)
-		if [ "$r" = all ]; then
-			cut -d' ' -f1 "$t/imports" >"$t/pkgs"
-		else
-			{ grep -v '^none' <<<"$r" || true; } | sed 's|^|./|' >"$t/pkgs"
-		fi
+		cp "$t/reach" "$t/pkgs"
 	fi
 	[ -s "$t/pkgs" ] || no_tests=" no go test: the change reaches no package with tests;"
 	# A package's seconds: its share of the newest boxrun pass of a go test naming it with no -run, at the 3 cpu go test books.
@@ -98,20 +123,26 @@ if [ $code = true ]; then
 			for (i = 1; i <= n; i++) if (w[i] ~ /^\.\//) p[++k] = w[i]
 			for (i = 1; i <= k; i++) s[p[i]] = int($7 / k) }
 		END { for (q in s) print q "\t" s[q] }' "$dev_state/runs/boxrun-results.tsv" >"$t/pkg-secs"
-	while read -r p; do
+	{ sed 's/$/ -/' "$t/pkgs"; { grep -vxFf "$t/pkgs" "$t/reach" || true; } | sed 's/$/ full/'; } | while read -r p mode; do
 		case $p in ./internal/chunkstore) g=chunkstore ;; ./cmd/rock-solid) g=rock-solid ;; ./internal/lsm | ./internal/fsclient) g=lsm-fsclient ;; *) g=rest ;; esac
 		s=$(awk -F'\t' -v p="$p" '$1 == p { print $2 * 3 }' "$t/pkg-secs")
-		printf 'test %s\ttest %s\t%s\n' "$p" "$g" "${s:-?}"
-	done <"$t/pkgs" >>"$t/checks"
+		printf 'test %s\ttest %s\t%s\t%s\n' "$p" "$g" "${s:-?}" "${mode#-}"
+	done >>"$t/checks"
+	# The tests of the change's own hunks: a line of one it adds, or git's note of the function a hunk stands in; and the lines of seeds.sh's list.
+	{ git diff -U0 "$base" HEAD -- '*_test.go' | sed -nE 's/^(@@ .* @@ |\+)func (Test[A-Za-z0-9_]+)\(.*/\2/p'
+		sed -n '/^+/s/[^A-Za-z0-9_]/\n/gp' "$t/all.seeds" | sed -n '/^Test/p'; } | sort -u >"$t/mine"
 	EVENT=pull_request CHANGED_FILE=$t/all.changed SEEDS_DIFF=$t/all.seeds GITHUB_STEP_SUMMARY=/dev/null scripts/gate-plan.sh --seeds |
 		jq -r '.[].units' | awk 'NF <= 4 { print $1, $2 }' | sort -u | while read -r p n; do
 		s=$(awk -F'\t' -v p="$p" -v n="$n" '$1 == p && $2 == n { print $3 }' scripts/seed-times.tsv)
-		printf 'seed %s %s\tseeds\t%s\n' "$p" "$n" "${s:-600}"
+		printf 'seed %s %s\tseeds\t%s\t%s\n' "$p" "$n" "${s:-600}" "$(grep -qxF "$n" "$t/mine" || echo full)"
 	done >>"$t/checks"
 fi
 gate_only=
 if grep -qx conform=true "$t/all.kind"; then
-	printf 'conform %s\tconform %s\t?\n' scripted scripted 0-39 0-39 >>"$t/checks"
+	for g in scripted 0-39; do # its newest pass, at the 3 cpu a conform run books
+		s=$(awk -F'\t' -v g="$g" '$6 == "pass" && $5 ~ ("conform-part[.]sh gate sweep " g "$") { s = $7 * 3 } END { print s }' "$dev_state/runs/boxrun-results.tsv")
+		printf 'conform %s\tconform %s\t%s\t%s\n' "$g" "$g" "${s:-?}" "$([ $g = scripted ] || echo full)"
+	done >>"$t/checks"
 	gate_only=" the conformance plants;"
 fi
 modelglobs() { # modelglobs CFG: the files of CFG's key in gate-plan.sh's keys()
@@ -122,22 +153,28 @@ if matches all 'models/*' scripts/models.sh; then
 		# shellcheck disable=SC2046
 		(set -f; matches all $(modelglobs "$c")) || continue
 		s=$(awk -v c="$c" '$1 == c { print $2 }' scripts/model-times.tsv)
+		[ -n "$s" ] || echo "model $c" >>"$t/guessed"
 		printf 'model %s\tmodels\t%s\n' "$c" "$((${s:-600} * 4))"
 	done >"$t/models"
-	# Past MODELS_CAP cpu-minutes (a .tla change makes its whole model uncached) only the configurations the change edits run.
-	msecs=$(awk -F'\t' '{ s += $3 } END { print s + 0 }' "$t/models")
-	if ((msecs > ${MODELS_CAP:-240} * 60)); then
-		awk -F'\t' 'NR == FNR { e["model " substr($0, 8)]; next } $1 in e' <(grep '^models/' "$t/all.changed") "$t/models" >"$t/models.mine"
-		gate_models=" $(($(awk "END { print NR }" "$t/models") - $(awk "END { print NR }" "$t/models.mine"))) model configurations ($((msecs / 60)) cpu-min in all, past MODELS_CAP ${MODELS_CAP:-240}), on the gate's hosted runners;"
-		mv "$t/models.mine" "$t/models"
-	fi
-	cat "$t/models" >>"$t/checks"
+	sed -n 's|^models/|model |p' "$t/all.changed" >"$t/edited"
+	{ cat "$t/edited"
+		sed -nE 's|^model ([^/]*)/.*[.]tla$|\1|p' "$t/edited" | sort -u | while read -r m; do
+			sed -n "\\|^model $m/ci|p" "$t/models" | sort -t$'\t' -k3,3n | awk -F'\t' 'NR <= 2 { print $1 }'
+			touched "$m" | sed 's/^/model /' | awk -F'\t' 'NR == FNR { n[$1]; next } $1 in n' - "$t/models" | sort -t$'\t' -k3,3n |
+				awk -F'\t' -v cap="${TOUCHED_CAP:-60}" -v past="$t/past" '(s += $3) <= cap * 60 { print $1; next } { print $1 >>past }'
+		done; } >"$t/short"
+	awk -F'\t' -v OFS='\t' -v cap="${MODELS_CAP:-240}" 'FILENAME == ARGV[1] { q[$1]; next } { row[++n] = $0; id[n] = $1; if (!($1 in q)) rest += $3 }
+		END { for (i = 1; i <= n; i++) print row[i], ((id[i] in q) ? "" : (rest > cap * 60) ? "gate" : "full") }' "$t/short" "$t/models" >>"$t/checks"
 fi
+
+touch "$t/guessed" "$t/past"
 
 # Skip a check whose last pass is at an ancestor of HEAD whose diff to HEAD leaves its inputs alone.
 : >"$t/run"
+: >"$t/left"
+: >"$t/sizes"
 : >"$t/skip"
-while IFS=$'\t' read -r id group est; do
+while IFS=$'\t' read -r id group est mode; do
 	c=$(awk -F'\t' -v id="$id" '$1 == id { c = $2 } END { print c }' "$ledger")
 	need=1
 	if [ -n "$c" ] && git merge-base --is-ancestor "$c" HEAD 2>/dev/null; then
@@ -159,7 +196,10 @@ while IFS=$'\t' read -r id group est; do
 			esac
 		fi
 	fi
-	if [ -n "$need" ]; then printf '%s\t%s\t%s\n' "$id" "$group" "$est" >>"$t/run"; else printf '%s\t%s\n' "$id" "${c:0:9}" >>"$t/skip"; fi
+	if [ -n "$need" ]; then
+		printf '%s\t%s\t%s\n' "$id" "$mode" "$est" >>"$t/sizes"
+		case $full:$mode in *:gate | :full) printf '%s\t%s\t%s\n' "$group" "$est" "$id" >>"$t/left" ;; *) printf '%s\t%s\t%s\n' "$id" "$group" "$est" >>"$t/run" ;; esac
+	else printf '%s\t%s\n' "$id" "${c:0:9}" >>"$t/skip"; fi
 done <"$t/checks"
 
 off_mac="$(dev_machines vm lent server | paste -s -d' ' -) hosted"
@@ -192,7 +232,13 @@ while read -r g; do
 	esac
 done < <(cut -f2 "$t/run" | awk '!seen[$0]++')
 
-gate_only+=${gate_models:-}
+gate_only+=$(awk -F'\t' '{ n[$1]++; s[$1] += $2 } sub(/^test /, "", $3) { p = p " " $3; k++ } END {
+	if (k) printf " the go tests of %d packages it reaches through others:%s;", k, p
+	if ("seeds" in n) printf " %d seeded tests it neither adds nor edits (%d cpu-min);", n["seeds"], s["seeds"] / 60
+	if ("conform 0-39" in n) printf " conform seeds 0 to 39%s;", (s["conform 0-39"] ? sprintf(" (%d cpu-min)", s["conform 0-39"] / 60) : "")
+	if ("models" in n) printf " %d model configurations (%d cpu-min);", n["models"], s["models"] / 60 }' "$t/left")
+past=$(awk -F'\t' 'NR == FNR { p[$1]; next } $3 in p { sub(/^model /, "", $3); print $3 }' "$t/past" "$t/left" | paste -s -d' ' -)
+[ -z "$past" ] || gate_only+=" among them rules the change touches, past TOUCHED_CAP ${TOUCHED_CAP:-60}: $past;"
 for w in posix maelstrom getting-started; do
 	globs=$(awk '/^  push:/ { p = 1 } p && /^    paths:/ { q = 1; next } q && /^      - / { print $2; next } q { exit }' ".github/workflows/$w.yml")
 	# shellcheck disable=SC2086
@@ -203,14 +249,21 @@ matches all '.github/workflows/*' && gate_only+=" a workflow change (the gate ru
 echo "pregate: $branch at ${head:0:9}, change from ${base:0:9}: $(grep -c . "$t/all.changed") files, code=$code"
 [ ! -s "$t/skip" ] || awk -F'\t' '{ n[$2]++; k = $1; sub(/ .*/, "", k); kinds[$2] = kinds[$2] (index(kinds[$2], k) ? "" : " " k) }
 	END { for (c in n) print "  skip " n[c] " checks (" substr(kinds[c], 2) ") that passed at " c ", untouched since" }' "$t/skip"
-[ -z "$gate_only" ] || echo "  gate only:${gate_only%;}"
+gate_only=${gate_only:+NOT checked here, left to the gate:${gate_only%;}}
+[ -z "$gate_only" ] || echo "  $gate_only"
 [ -z "${no_tests:-}" ] || echo " ${no_tests%;}"
 if [ -n "$dry" ]; then
 	awk -F'\t' '{ u = sub(/\+$/, "", $2); printf "  %-18s %5.0f%s cpu-min  %s\n", $1, $2 / 60, u ? "+" : " ", $3; s += $2; uu += u }
 		END { printf "  total %.0f cpu-min%s\n", s / 60, uu ? ", more for the + ones (no past run to go by)" : "" }' "$t/runs"
+	awk -F'\t' 'FILENAME == ARGV[1] { g[$1]; next } $2 != "gate" { k = $1 ~ /^model /; f += $3; m[1] += k; o[1] += $1 in g; if ($2 == "") { s += $3; m[0] += k; o[0] += $1 in g } }
+		function guess(i) { return o[i] ? sprintf(" (%d of %d model configurations guessed at 600 s)", o[i], m[i]) : "" }
+		END { printf "  by default %.0f cpu-min%s, with --full %.0f%s\n", s / 60, guess(0), f / 60, guess(1) }' "$t/guessed" "$t/sizes"
 	exit 0
 fi
 [ -s "$t/runs" ] || { echo "pregate: nothing to run"; exit 0; }
 
+walls=$dev_state/runs/pregate/wall.tsv
+[ -s "$walls" ] || printf 'ended\tbranch\tcommit\tmode\tminutes\testimated cpu-min\texit\n' >"$walls"
+est=$(awk -F'\t' '{ s += $2 } END { printf "%.0f", s / 60 }' "$t/runs")
 # shellcheck source=/dev/null
 . "$H/pregate-run.sh"
