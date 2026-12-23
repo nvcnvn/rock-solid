@@ -113,6 +113,9 @@ func (m *Machine) rename(o *op, out *Output) {
 			n.attr.Nlink--
 			m.change(n)
 		}
+		if o.over != 0 && o.over != o.child && o.attr.Nlink == 1 {
+			m.nameGone(o.over)
+		}
 		if n := m.nodes[o.child]; o.child != 0 && o.over != o.child && n != nil {
 			if m.plant.ctimeAlone {
 				n.attr.Ctime = max(n.attr.Ctime, o.now)

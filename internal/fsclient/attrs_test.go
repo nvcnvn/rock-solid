@@ -338,6 +338,7 @@ func TestADirectReadAfterALapseSeesACloseBeforeIt(t *testing.T) {
 	if o.Flags&fuseproto.OpenDirectIO == 0 {
 		t.Fatalf("an open while fh holds an untold loss answered flags %#x, want direct I/O", o.Flags)
 	}
+	h.errno(h.sync(fuseproto.OpFsync, ino, o.Fh), EIO)
 	if got := h.read(ino, o.Fh, 0, 2048); len(got) != 6 {
 		t.Fatalf("the direct handle read %d bytes before the other node's write, want 6", len(got))
 	}
@@ -363,6 +364,7 @@ func TestAFetchFromBeforeALapseLeavesTheDirectReadFetching(t *testing.T) {
 	h.ok(h.write(ino, fh, 6, []byte("after")))
 	h.successor(h.m.Handles(nil), nil)
 	o := h.open(ino)
+	h.errno(h.sync(fuseproto.OpFsync, ino, o.Fh), EIO)
 	if got := h.read(ino, o.Fh, 0, 2048); len(got) != 6 || o.Flags&fuseproto.OpenDirectIO == 0 {
 		t.Fatalf("the handle, flags %#x, read %d bytes before the other node's write, want 6, direct", o.Flags, len(got))
 	}

@@ -138,6 +138,7 @@ func (pr *runProc) next() {
 		r.lossReported(pr)
 	}
 	r.lateReported(pr)
+	r.lateRead(pr)
 	pr.silent = false
 	if pr.closing {
 		if f := &r.files[pr.file]; f.writer == pr {
