@@ -206,6 +206,31 @@ func (d *Driver) unload(c loop.ConnID) bool {
 	return true
 }
 
+// unheard reports whether cs is a dial whose peer's hello was not read yet.
+func (d *Driver) unheard(cs *conn) bool { return cs.dialed && !d.peers[cs.peer].known }
+
+// unloadHeard unloads c, a dial whose first frame was read, before it reads on, as what it reads takes
+// room of the pool; it reports whether to, and otherwise keeps rest, read and not yet decoded. The wait
+// for the hello was no wait for a buffer, so a hold counts from now.
+func (d *Driver) unloadHeard(c loop.ConnID, rest []byte) bool {
+	cs := d.conn(c)
+	if cs == nil {
+		return false
+	}
+	if cs.held = false; d.unload(c) {
+		return true
+	}
+	if cs = d.conn(c); cs == nil || len(rest) == 0 {
+		return false
+	}
+	if !d.admits(len(rest)) {
+		d.fail(c, trace.CloseNoBuffer)
+		return false
+	}
+	cs.stash = append(cs.stash, rest...)
+	return false
+}
+
 // unloadNext queues the next of the frames c holds, reporting whether it could: data in place, and
 // the inline bytes before it in a pool buffer as large as the pool's longest free run, or from the
 // reserve when a recovery's image waits behind them.
