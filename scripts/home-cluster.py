@@ -693,7 +693,21 @@ class Run:
             raise Failed(f"{m.name}: its agent ended: {said[-400:]}")
         return said == "up"
 
+    def stale(self):
+        """Removes the network namespaces of this folder's runs whose controller died; those of nobody it knows are only named."""
+        there = {l.split()[0] for l in out("ip", "netns", "list").stdout.splitlines() if l.startswith("rs-hc")}
+        for d in os.listdir(BASE):
+            s = run_state(f"{BASE}/{d}")
+            if s and d != os.path.basename(self.dir) and not s["alive"]:
+                for n in [n for n in there if n.startswith(s["ns"])]:
+                    self.ip("netns", "del", n)
+                    there.discard(n)
+                    self.log(f"removed namespace {n}, left by {d}")
+        if there:
+            self.log("namespaces of another folder's runs are here, left alone:", *sorted(there))
+
     def netns(self):
+        self.stale()
         self.ip("netns", "add", self.ns + "-hub")
         for a in ("link set lo up", "link add br0 type bridge", "link set br0 up"):
             self.ip("-n", self.ns + "-hub", *a.split())
@@ -1180,15 +1194,21 @@ class Run:
             self.fail(f"{e}" if isinstance(e, Failed) else f"{f.__name__}: {e!r}")
 
 
+def run_state(d):
+    """A run's state with whether its controller lives; None for a folder without one."""
+    try:
+        s = json.load(open(f"{d}/state.json"))
+    except (OSError, ValueError):
+        return None
+    s["alive"] = "home-cluster" in out("ps", "-p", str(s["pid"]), "-o", "command=").stdout
+    return s
+
+
 def newest():
-    runs = sorted(d for d in os.listdir(BASE) if d.startswith("run.")) if os.path.isdir(BASE) else []
-    if not runs or not os.path.exists(f"{BASE}/{runs[-1]}/state.json"):
+    runs = sorted(d for d in os.listdir(BASE) if d.startswith("run.") and run_state(f"{BASE}/{d}")) if os.path.isdir(BASE) else []
+    if not runs:
         sys.exit("home-cluster: no run here")
-    d = f"{BASE}/{runs[-1]}"
-    s = json.load(open(f"{d}/state.json"))
-    # The state's age tells too: a pid is taken again after a restart of this machine.
-    s["alive"] = time.time() - s["at"] < 600 and out("ps", "-p", str(s["pid"]), "-o", "command=").stdout.count("home-cluster") > 0
-    return d, s
+    return f"{BASE}/{runs[-1]}", run_state(f"{BASE}/{runs[-1]}")
 
 
 def status():
@@ -1274,16 +1294,13 @@ def main():
         a.minutes = 60 * 24
     os.makedirs(BASE, exist_ok=True)
     try:
+        if a.command != "check" and any(s["alive"] and not s["phase"].startswith("over") for d in os.listdir(BASE) if (s := run_state(f"{BASE}/{d}"))):
+            raise Failed("a run is under way: scripts/home-cluster.sh status")
         r = Run(a)
         if a.command == "check":
             ok = r.check()
             shutil.rmtree(r.dir)
             return 0 if ok else 1
-        try:
-            if newest()[1]["alive"] and not newest()[1]["phase"].startswith("over"):
-                raise Failed("a run is under way: scripts/home-cluster.sh status")
-        except SystemExit:
-            pass
         r.state()
         signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
         return r.go()
