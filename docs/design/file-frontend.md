@@ -217,4 +217,4 @@ Each operation moves the parent directory's `mtime` and `ctime`, and `mkdir`, `r
 | A flush fails after acknowledgment | Data dropped; one error per handle; reads fail until told | (no spec checks this yet; `TestAFailedFlushReachesEachHandleOnce`) |
 | Pool memory short for a flush | Bytes kept; flush sent again next pass | (no spec checks this yet) |
 | Fence or failure between the `WRITE`s of one `write()` | Short `write()`, then `EIO` | (no spec checks this yet; `TestAWriteSplitByAFenceReturnsShortAndItsCloseFails`) |
-| A namespace request resent after a restart | Replay record answers; accepted wrong answers above | (no spec checks this yet; `TestAResentRequestWhoseLookupsNowFailGetsItsReplayRecordsResult`, `TestAResentUnlinkWhoseNameIsNowADirectoryAnswersItsRecord`) |
+| A namespace request resent after a restart | Replay record answers; accepted wrong answers above | (no spec checks this yet; `TestAResentRequestWhoseLookupsNowFailGetsItsReplayRecordsResult`, `TestAResentUnlinkWhoseNameIsNowADirectoryAnswersItsRecord`, `TestEveryCallResentAfterARestartAnswersAsItsFirstSendDid`) |

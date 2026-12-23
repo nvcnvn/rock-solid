@@ -154,7 +154,7 @@ func (m *Machine) dump(b []byte, name func(token uint64, k waitKind) string) []b
 				sep = ", "
 			}
 		}
-		b = strconv.AppendUint(append(b, " session "...), o.mreq.Session, 10)
+		b = strconv.AppendUint(append(b, " session "...), o.session, 10)
 		b = append(b, '\n')
 	}
 	for _, h := range m.Handles(nil) {
@@ -266,7 +266,7 @@ func (m *Machine) fact(now core.Tick, f *ops.Mount) {
 			break
 		}
 		f.Ops = append(f.Ops, ops.MountOp{Op: string(appendOpcode(nil, o.req.Opcode)), Inode: o.req.NodeID, Fh: o.req.Fh, Step: stepName(o),
-			Pending: uint32(o.pending), AgeUs: now - min(o.since, now), Session: o.mreq.Session, Handle: m.marks(o.req.Fh)})
+			Pending: uint32(o.pending), AgeUs: now - min(o.since, now), Session: o.session, Handle: m.marks(o.req.Fh)})
 	}
 	for _, fh := range m.files {
 		if mk := m.marks(fh); mk != "" && len(f.Handles) < ops.MaxMountLines {
@@ -348,7 +348,7 @@ func (m *Machine) handleSession(fh uint64) uint64 {
 	}
 	for _, o := range m.ops {
 		if o.req.Opcode == fuseproto.OpRelease && o.req.Fh == fh {
-			return o.mreq.Session
+			return o.session
 		}
 	}
 	return 0
