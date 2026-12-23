@@ -243,6 +243,75 @@ func TestAMemberWhoseStoreDroppedItsCreditedVersionIsNoSourceWhileDown(t *testin
 	}
 }
 
+// Disk 1, which left the PG, maps X under Y, which it holds gated, and disk 2, the one member, lists the chunk. A kept X
+// counts disk 1 as its source until the epoch model does (#406). Another version it does not map has none, nor has X once disk
+// 1 answered without it, and an unfound chunk whose acknowledged version is the gated Y stays an error.
+func TestAFormerThatMapsTheKeptVersionUnderAGatedOneIsItsSource(t *testing.T) {
+	c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
+	w := c.newest(0, c.ch)
+	x := watchEpochs(c.rcluster, &DiskRecord{})
+	c.acked(c.ch, 8)
+	pc := PoolChunk{testPool, c.ch}
+	xv := x.acked[pc]
+	c.s.Partition(0, 1, true)
+	c.write(pg0, c.ch, 0, bytes.Repeat([]byte{9}, core.BlockSize))
+	c.runFor(5_000)
+	st := c.reps[0].Store()
+	yv := gatedWhole(st, pc)
+	if l := c.listed(0, c.ch); l.Whole != xv || l.Version != xv || l.ListedIn != 0 || yv <= xv || w >= xv {
+		t.Fatalf("disk 1 has %+v with %#x gated, want X %#x mapped under Y, above %#x", l, yv, xv, w)
+	}
+	r := c.reps[1]
+	r.st.Index().putChunk(testPool, c.ch, Chunk{Version: xv, Whole: xv, Listed: xv, ListedIn: 1})
+	r.table = cloneTable(r.table)
+	_, e := r.table.entry(pg0)
+	e.Members = []Member{{Disk: 2}}
+	for _, tc := range []struct {
+		name        string
+		kept, acked uint64
+		unfound     bool
+		lacks       uint32
+		ok          bool
+	}{
+		{"X kept", xv, xv, false, 0, true},
+		{"X kept, disk 1 answered without it", xv, xv, false, 1, false},
+		{"another version kept", w, w, false, 0, false},
+		{"X kept and unfound, Y acknowledged", xv, yv, true, 0, false},
+	} {
+		x.acked[pc] = tc.acked
+		l := lead{pg: pg0, interval: e.Interval, active: true, formers: []uint32{1}}
+		l.kept = []keptChunk{{chunk: c.ch, kept: tc.kept, unfound: tc.unfound, lacking: true}}
+		l.todo = []recoverChunk{{chunk: c.ch, kept: tc.kept, formerLacks: tc.lacks}}
+		r.leads = []lead{l}
+		if err := x.sources(); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+// By their replies to a decision keeping v, a member that lists nothing and holds v whole, or as the image under later
+// versions it never mapped, could serve v; one that mapped a later version or lists the chunk could not.
+func TestADecisionThatListsAMemberThatCouldServeIsNoted(t *testing.T) {
+	ch, v, y := chunkIn(pg0, 1, 0), MakeVersion(1, 1), MakeVersion(1, 2)
+	kept := []ChunkVersion{{ch, v}}
+	for _, tc := range []struct {
+		c      ChunkPeer
+		images []ChunkVersion
+		want   bool
+	}{
+		{ChunkPeer{Chunk: ch, Whole: v, Logged: y}, nil, true},
+		{ChunkPeer{Chunk: ch, Whole: y, Logged: y}, kept, true},
+		{ChunkPeer{Chunk: ch, Whole: y, Logged: y}, nil, false},
+		{ChunkPeer{Chunk: ch, Whole: v, Logged: v, Listed: true}, kept, false},
+	} {
+		x := &epochChecks{listedSource: map[keptAt]bool{}}
+		x.listed(&lead{pg: pg0, peer: &peering{decided: true, replies: []peerReply{{disk: 2, chunks: []ChunkPeer{tc.c}, images: tc.images, list: kept}}}})
+		if got := x.listedSource[keptAt{PoolChunk{testPool, ch}, v}]; got != tc.want {
+			t.Errorf("%+v with images %v: noted %v", tc.c, tc.images, got)
+		}
+	}
+}
+
 // stepUntil steps r's cluster until done, handing out a table each millisecond.
 func (r *soleRun) stepUntil(what string, done func() bool) {
 	c := r.c

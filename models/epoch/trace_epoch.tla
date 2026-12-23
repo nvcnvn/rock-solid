@@ -36,7 +36,7 @@ TCnt(v) == v % TBase
 \* With "heard" RestartAsk is the leader hearing the ask, but a trace writes its line as the member
 \* asks. The stand-in leader hears every ask by its next table; a trace of the real control plane whose
 \* removal commits between the two is rejected at the removal though no rule is broken.
-TPlanSet == {[free |-> FALSE, m |-> TPlan, w |-> TWrites, f |-> {"restart", "format", "ownfail", "lateask", "heard", "mfail", "lose", "trim", "past", "late", "fill", "rot", "formers"},
+TPlanSet == {[free |-> FALSE, m |-> TPlan, w |-> TWrites, f |-> {"restart", "format", "ownfail", "lateask", "heard", "mfail", "lose", "trim", "past", "late", "fill", "rot", "formers", "lostrec", "lostother"},
               t |-> 0, k |-> 100000, s |-> 100000]}
 TMaint == [p \in TPG |-> FALSE]
 TRates == [n \in TNode |-> {1000}]
@@ -73,6 +73,14 @@ RestartDoubts(l) ==
          THEN dbt'[d][c] = l.dbt[c]
          ELSE dbt'[d][c] \in {dbt[d][c], Max({dbt[d][c], Newest(dlog[d][c])})}
 
+\* The record a restart line's replay passed as lost: the code cannot tell which,
+\* so the trace tries each the disk held, and only where the disk's next reply for
+\* a PG answers lost (1; 0 where it does not, -1 where none comes).
+RestartLost(l) ==
+    LET d == ddisk[l.n]
+    IN /\ \A p \in PG : l.lost[p] >= 0 => (p \in lost'[d]) = (l.lost[p] = 1)
+       /\ (\A p \in PG : l.lost[p] < 1) => lost' = lost
+
 \* On a chunk the disk lists, the store's replay may drop fewer of the versions
 \* it logged than Held does: ReplayDrops gates every version past the disk's
 \* persisted decision, where the store holds back only those past its replay
@@ -94,15 +102,17 @@ ReplyMatches(l) ==
            \/ /\ r.logged > r.whole
               /\ r.list # NoMiss
               /\ RecoveryTorn(r)
+           \/ Unproven(AnsDisk(r.d), r.c) /\ r.logged = Newest(Held(AnsDisk(r.d), r.c))
         /\ Reply(r.d, r.c).list = r.list
         /\ Reply(r.d, r.c).doubt = r.doubt
+        /\ (ChunkPG[r.c] \in lost[AnsDisk(r.d)]) = r.lost
         /\ Decided1(Reply(r.d, r.c).decided) = Decided1(r.decided)
 
 \* The decision's U: the up members whose reply shows a version logged above the
-\* newest whole one, listing nothing.
+\* newest whole one, listing nothing. A lost one's say counts for nothing.
 TornIn(l) ==
     {[d |-> r.d, c |-> r.c] :
-       r \in {y \in l.rep : y.logged > y.whole /\ y.list = NoMiss /\ y.d \in UpIn(l.p, l.iv)}}
+       r \in {y \in l.rep : y.logged > y.whole /\ y.list = NoMiss /\ ~y.lost /\ y.d \in UpIn(l.p, l.iv)}}
 
 \* The decision's lists: PeerOn's, its image members (ims) listing nothing. The
 \* spec's replay gates every version past a disk's persisted decision, where the
@@ -275,13 +285,14 @@ Line(l) ==
        /\ \/ UNCHANGED vars
           \/ \E m \in {x \in rm : x.to = ddisk[l.n] /\ x.c = l.c /\ x.v = l.v} : Deliver(m)
     \/ /\ l.k = "unready"
-       /\ \E m \in {x \in rm : x.to = ddisk[l.n] /\ x.c = l.c /\ x.v = l.v} : MemberFail(m)
+       /\ \E m \in {x \in rm : x.to = ddisk[l.n] /\ x.c = l.c /\ x.v = l.v} :
+            IF Heard(m.to, m.p, m.iv) THEN MemberFail(m) ELSE UnheardRefuses(m)
     \/ /\ l.k = "pastrefused"
        /\ \E m \in {x \in rm : dhost[x.to] = l.n /\ x.c = l.c /\ x.v = l.v} : PastRefuses(m)
     \/ /\ l.k = "gone"
        /\ \E m \in {x \in rm : dhost[x.to] = l.n /\ x.c = l.c /\ x.v = l.v} :
             IF [c |-> l.c, v |-> l.v] \in failed[m.to] THEN UNCHANGED vars ELSE GoneRefuses(m)
-    \/ /\ l.k = "gonerecover"
+    \/ /\ l.k \in {"gonerecover", "unreadyrecover"}
        /\ LET p == ChunkPG[l.c]
           IN IF \E n \in Node : Running(n) /\ Leads(n, p) /\ pr[n][p].act /\ IvAt(n, p) = IvAt(l.n, p)
              THEN \E n \in Node, d \in Disk :
@@ -315,6 +326,7 @@ Line(l) ==
     \/ /\ l.k = "restart"
        /\ Restart(l.n)
        /\ RestartDoubts(l)
+       /\ RestartLost(l)
     \/ /\ l.k = "format"
        /\ Format(l.n)
     \/ /\ l.k = "lost"

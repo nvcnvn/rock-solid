@@ -23,7 +23,7 @@ epoch	GoneRefusesRecovery	-	its refusals land after the interval ended
 epoch	Grant	-	needs a stopped grantor or a slow pair; the lease traces fault only the holder
 epoch	GrantRefused	-	needs a grantor in its restart wait or a holder's table older than the grantor's
 epoch	Isolate	-	no traced run does it
-epoch	MemberFail	-	taken only on a refusal by a store not serving, which no traced run reaches
+epoch	MemberFail	-	an unready line takes it for a store a disk fault stopped or one that rebuilds in place, which no traced run has
 epoch	Mend	-	a read repair's record comes once the copy landed and stutters (RepairedMaps): it changes no version
 epoch	NetFault	-	needs a partition in a lease trace
 epoch	OpenGrant	-	needs Clocks off, which the epoch traces have, but they record no lease

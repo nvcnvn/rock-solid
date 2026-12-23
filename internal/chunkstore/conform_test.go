@@ -367,7 +367,7 @@ var conformPlants = []struct {
 	{"keepID", func(r *primaryRun) { r.a.keepID = true }},
 	{"resendNewestFirst", func(r *primaryRun) { r.c.replicaPlants.resendNewestFirst = true }},
 	{"mergeWhileLacking", func(r *primaryRun) { r.c.replicaPlants.mergeWhileLacking, r.c.replicaPlants.listerOrders = true, true }},
-	{"mergeOnDropped", func(r *primaryRun) { r.c.replicaPlants.mergeOnDropped = true }},
+	{"mergeOnDropped", func(r *primaryRun) { r.c.replicaPlants.mergeOnDropped, r.c.replicaPlants.listerOrders = true, true }},
 	{"editKeepsInterval", func(r *primaryRun) { r.a.plant.editKeepsInterval = true }},
 	{"relistNever", func(r *primaryRun) { r.c.replicaPlants.relistNever, r.c.storePlants.clearListed = true, true }},
 	{"lastActivatedOnly", func(r *primaryRun) { r.c.replicaPlants.lastActivatedOnly = true }},
@@ -384,10 +384,12 @@ var conformPlants = []struct {
 	{"settleByNumber", func(r *primaryRun) { r.c.storePlants.settleByNumber = true }},
 	{"settleSubset", func(r *primaryRun) { r.c.storePlants.settleSubset = true }},
 	{"recoverSelfOnly", func(r *primaryRun) { r.c.replicaPlants.recoverSelfOnly = true }},
-	{"recoverFromListed", func(r *primaryRun) { r.c.replicaPlants.recoverFromListed = true }},
+	{"recoverFromListed", func(r *primaryRun) {
+		r.c.replicaPlants.recoverFromListed, r.c.replicaPlants.sourceUnproven = true, true
+	}},
 	{"clearNoSource", func(r *primaryRun) { r.c.replicaPlants.clearNoSource = true }},
 	{"goneWhileUp", func(r *primaryRun) { r.c.replicaPlants.goneWhileUp = true }},
-	{"readOldDisk", func(r *primaryRun) { r.c.replicaPlants.readOldDisk = true }},
+	{"readOldDisk", func(r *primaryRun) { r.c.replicaPlants.readOldDisk, r.c.replicaPlants.sourceUnproven = true, true }},
 	{"listerVetoes", func(r *primaryRun) { r.c.replicaPlants.listerVetoes = true }},
 	{"keepPastMember", func(r *primaryRun) { r.c.replicaPlants.keepPastMember = true }},
 	{"writeOnUnfound", func(r *primaryRun) { r.c.replicaPlants.writeOnUnfound = true }},
@@ -395,7 +397,7 @@ var conformPlants = []struct {
 	{"mapOnReplay", func(r *primaryRun) { r.c.storePlants.mapOnReplay = true }},
 	{"mapOnDemote", func(r *primaryRun) { r.c.replicaPlants.mapOnDemote = true }},
 	{"listImageHolder", func(r *primaryRun) { r.c.replicaPlants.listImageHolder = true }},
-	{"frozenImage", func(r *primaryRun) { r.c.replicaPlants.frozenImage = true }},
+	{"listPastRestart", func(r *primaryRun) { r.c.replicaPlants.listPastRestart = true }},
 	{"ignoreImageFlag", func(r *primaryRun) { r.c.storePlants.ignoreImageFlag = true }},
 	{"replayForgetsDrops", func(r *primaryRun) { r.c.storePlants.replayForgetsDrops = true }},
 }

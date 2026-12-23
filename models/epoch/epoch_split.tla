@@ -43,6 +43,11 @@ SpecIn4 == Init /\ [][RestartIn(4, 4)]_vars
 SpecIn5 == Init /\ [][RestartIn(5, 5)]_vars
 SpecIn6on == Init /\ [][RestartIn(6, Len(plan.m) + 1)]_vars
 SpecNoRestart == Init /\ [][Next /\ run' = run]_vars
+\* SpecIn2 again, by how many versions were ordered before the plan's first
+\* step, which every later state keeps in vers: at most one, or more; a
+\* behavior that never takes the step is in the second.
+SpecIn2Upto1 == Init /\ [][RestartIn(2, 2) /\ (step > 1 \/ Cardinality(vers') <= 1)]_vars
+SpecIn2From2 == Init /\ [][RestartIn(2, 2) /\ (step' = step \/ step > 1 \/ Cardinality(vers) > 1)]_vars
 
 \* For a plan with no restart, by the interval the first version is ordered
 \* in, which every later state keeps in vers. A behavior that orders nothing is

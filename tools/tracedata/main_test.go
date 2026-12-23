@@ -172,8 +172,8 @@ func TestRunWritesAReplysDoubtInItsPeerLine(t *testing.T) {
 	if peer < 0 {
 		t.Fatalf("no peer line: lines %q", g.lines)
 	}
-	for _, want := range []string{"[d |-> 1, c |-> 1, whole |-> " + ver(v) + ", logged |-> " + ver(v) + ", list |-> -1, decided |-> 1, doubt |-> 0]",
-		"[d |-> 2, c |-> 1, whole |-> 0, logged |-> 0, list |-> -1, decided |-> 1, doubt |-> " + ver(v+1) + "]"} {
+	for _, want := range []string{"[d |-> 1, c |-> 1, whole |-> " + ver(v) + ", logged |-> " + ver(v) + ", list |-> -1, decided |-> 1, doubt |-> 0, lost |-> FALSE]",
+		"[d |-> 2, c |-> 1, whole |-> 0, logged |-> 0, list |-> -1, decided |-> 1, doubt |-> " + ver(v+1) + ", lost |-> FALSE]"} {
 		if !strings.Contains(g.lines[peer], want) {
 			t.Errorf("peer line %q lacks %q", g.lines[peer], want)
 		}
