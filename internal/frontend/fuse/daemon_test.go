@@ -555,7 +555,7 @@ func TestAnAdoptingDaemonWritesResendFirstAndRefusesOtherParameters(t *testing.T
 	if n, _ := unix.Read(fds[0], b); n > 0 {
 		t.Fatalf("wrote %x after refusing", b[:n])
 	}
-	st.Seq = 5
+	st.Seq, st.FirstSent = 5, []fsclient.FirstSent{{Session: 5, Last: 6}}
 	state := tempState(t)
 	for _, u := range []uint64{6, 4} {
 		if _, err := unix.Write(fds[0], fuseproto.AppendRequest(nil, &fuseproto.Request{Opcode: fuseproto.OpGetattr, Unique: u | fuseproto.UniqueResend, NodeID: 1})); err != nil {
@@ -575,8 +575,8 @@ func TestAnAdoptingDaemonWritesResendFirstAndRefusesOtherParameters(t *testing.T
 		t.Fatalf("the adopted mount's parameters %+v, %v", p, ok)
 	}
 	d.writeState()
-	if got, err := ReadState(state); err != nil || got.Seq != 6 || got.Session != 7 {
-		t.Fatalf("the adopted daemon's first state write %+v, %v, want seq 6 in its predecessor's memfd", got, err)
+	if got, err := ReadState(state); err != nil || got.Seq != 6 || got.Session != 7 || !slices.Equal(got.FirstSent, st.FirstSent) {
+		t.Fatalf("the adopted daemon's first state write %+v, %v, want seq 6 in its predecessor's memfd, with the session the requests in hand were first sent under", got, err)
 	}
 }
 

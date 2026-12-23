@@ -45,6 +45,7 @@ var noCalls = map[string]string{
 	"TestRangeRemovalsMatchPointRemovals":                 "one index fed records",
 
 	"TestTheFirstFlushFailedOnEverySeedKeepsTheFailureRule":            "each item's ticket awaited at the run's end, which fails it without an answer",
+	"TestEveryCallResentAfterARestartAnswersAsItsFirstSendDid":         "one mount's calls, each awaited at the run's end, which fails it without an answer",
 	"TestTxnsMatchTheOracle":                                           "one state fed Txns, each result returned by the call",
 	"TestReplayedRequestsReturnTheirFirstFinalResult":                  "one state fed Txns, each result returned by the call",
 	"TestResentFSOpsReturnTheirFirstFinalResult":                       "one state fed Txns, each result returned by the call",

@@ -86,10 +86,15 @@ at a node, 3 paused, 4 refused before restarting anything.
 ## Going back
 
 Before `--finalize`, go back the same way: the chart's previous version (or the previous binary) and a
-new walk. The older daemons take over the mounts, except, rarely, one where a process still holds a file
-it opened while lost writes to it were not yet reported
-([Guarantees](../concepts/guarantees.md#what-does-not-yet)), or a lock on a file whose lock once passed
-from a fenced client. That mount's daemon exits and restarts, logging
+new walk. The older daemons take over the mounts, except, rarely, one where:
+
+- a process still holds a file it opened while lost writes to it were not yet reported
+  ([Guarantees](../concepts/guarantees.md#what-does-not-yet));
+- a process still holds a lock on a file whose lock once passed from a fenced client; or
+- the node lost its session, by being cut off or down for longer than its lease (10 s), and calls made
+  before that are still waiting for an answer (a wait for a file lock doesn't count).
+
+That mount's daemon exits and restarts, logging
 `not adopted, left to the holder: fuse: the mount's state of write N is of version V, newer than this release reads`,
 and the mount's calls wait. Either:
 
@@ -101,10 +106,13 @@ and the mount's calls wait. Either:
   daemon recorded last: files opened just before the restart, which the older daemon doesn't know are
   open; locks taken just before it, so two programs, on this node or another, may then hold the same
   lock and overwrite each other's data, while other nodes may wait for such a lock until the mount
-  ends; and attributes the kernel was to read again. Stop the programs that lock files on that node
-  first, or take the first way ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#the-holder)).
+  ends; attributes the kernel was to read again; and that a waiting call was first sent under a lost
+  session, so the older daemon may do that call a second time: a create answers `File exists`, and a
+  remove or rename can take away a file another node has since put under the name. Stop the programs that
+  lock files on that node first, or take the first way ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#the-holder)).
   The older daemon's first write replaces the newer copy, so going back to the newer build afterwards
-  doesn't bring it back.
+  doesn't bring it back. Once the newer daemon has recorded such a state twice, there is no older copy
+  and the flag changes nothing: use the first way out.
 
 A build from before 2026-12-21 doesn't refuse: it adopts the older copy without saying so.
 

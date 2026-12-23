@@ -17,19 +17,29 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// A mount's state, with closed files that owe a commit and so under the current version, reads back as written, and one cut short, as by a crash in its write, or with a
+// A mount's state, with closed files that owe a commit, a lock floor and the sessions its requests were
+// first sent under, and so under the current version, reads back as written, and one cut short, as by a crash in its write, or with a
 // byte changed, is refused rather than misread.
 func TestAStateReadsBackAndACutOrChangedOneIsRefused(t *testing.T) {
 	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Open: 12, Lost: true, AttrLost: 1<<63 - 1}, {Fh: 1 << 40, Ino: 2}, {Fh: 5, Ino: 9, Fenced: true}, {Fh: 6, Ino: 9, Unheld: true}, {Fh: 9, Ino: 9, Unheld: true, Wrote: true, Direct: true}, {Fh: 10, Ino: 9, Unheld: true, Lost: true}, {Fh: 7, Ino: 9, Lost: true, Direct: true}, {Fh: 8, Ino: 9, Direct: true}},
 		Locks: []fsclient.Lock{{Ino: 9, Owner: 1 << 60, Fh: 3, Start: 5, End: 1<<64 - 1, PID: 77, Mode: meta.LockExclusive}, {Ino: 10}, {Ino: 10, Owner: 3, Fh: 1 << 40, PID: 77, Mode: meta.LockFlock | meta.LockShared}, {Ino: 11, Mode: meta.LockFlock},
-			{Ino: 12, Owner: 4, Fh: 9, PID: 78, End: 1<<64 - 1, Mode: meta.LockFlock | meta.LockExclusive, Left: true}}, Floor: 1<<50 + 3}
+			{Ino: 12, Owner: 4, Fh: 9, PID: 78, End: 1<<64 - 1, Mode: meta.LockFlock | meta.LockExclusive, Left: true}}, Floor: 1<<50 + 3, FirstSent: []fsclient.FirstSent{{Session: 5, Last: 40}, {Session: 6, Last: 1<<63 - 2}}}
 	b := AppendState(nil, &st)
 	got, err := DecodeState(append(b, "an older, longer state's tail"...))
-	if binary.LittleEndian.Uint32(b) != stateVersion || err != nil || got.Seq != st.Seq || got.Session != st.Session || got.Params != st.Params || !slices.Equal(got.Handles, st.Handles) || !slices.Equal(got.Locks, st.Locks) || got.Floor != st.Floor {
+	if binary.LittleEndian.Uint32(b) != stateVersion || err != nil || got.Seq != st.Seq || got.Session != st.Session || got.Params != st.Params || !slices.Equal(got.Handles, st.Handles) || !slices.Equal(got.Locks, st.Locks) || got.Floor != st.Floor || !slices.Equal(got.FirstSent, st.FirstSent) {
 		t.Fatalf("read back %+v, %v", got, err)
 	}
-	if _, err := DecodeState(b[:len(b)-1]); err == nil {
-		t.Fatal("a cut state read back")
+	for n := range b {
+		if _, err := DecodeState(b[:n]); err == nil {
+			t.Fatalf("a state cut at byte %d of %d read back", n, len(b))
+		}
+	}
+	fd := tempState(t)
+	if _, err := unix.Pwrite(fd, b, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadState(fd); err != nil || !slices.Equal(got.FirstSent, st.FirstSent) || got.Floor != st.Floor {
+		t.Fatalf("read back from the memfd %+v, %v", got, err)
 	}
 	b[20]++
 	if _, err := DecodeState(b); err == nil {
@@ -71,7 +81,7 @@ func TestAStateWithAFloorIsWrittenAsTheReleaseBeforeOwedCommits(t *testing.T) {
 		t.Fatalf("a state of version %d read back %+v, %v", binary.LittleEndian.Uint32(b), got, err)
 	}
 	for _, mark := range []byte{markOwes, markOwesLost} {
-		for v := uint32(statePrev); v < stateVersion; v++ {
+		for v := uint32(statePrev); v < stateOwes; v++ {
 			c := AppendState(nil, &State{Seq: 4, Session: 7, Handles: st.Handles})
 			if v == stateFloor {
 				c = slices.Clone(b)
@@ -101,6 +111,21 @@ func TestAStateOfVersion8KeepsItsBytes(t *testing.T) {
 }
 
 const state8 = "0800000004000000000000000700000000000000070000002d0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003000000030000000000000009000000000000000000000000000000000000000000000000000000000000000504000000000000000a000000000000000000000000000000000000000000000000000000000000000605000000000000000b000000000000000c0000000000000000000000000000000000000000000000000100000009000000000000000500000000000000050000000000000009000000000000004d00000002050000000000000003000000000000000be329c4"
+
+// The bytes of version 9 stay as they are too.
+func TestAStateOfVersion9KeepsItsBytes(t *testing.T) {
+	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Unheld: true, Wrote: true}}, Floor: 3, FirstSent: []fsclient.FirstSent{{Session: 5, Last: 40}, {Session: 6, Last: 46}}}
+	want, _ := hex.DecodeString(state9)
+	got, err := DecodeState(want)
+	if b := AppendState(nil, &st); !bytes.Equal(b, want) {
+		t.Fatalf("written as %x", b)
+	}
+	if err != nil || !slices.Equal(got.Handles, st.Handles) || got.Floor != 3 || !slices.Equal(got.FirstSent, st.FirstSent) {
+		t.Fatalf("read back %+v, %v", got, err)
+	}
+}
+
+const state9 = "0900000004000000000000000700000000000000070000002d00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000300000000000000090000000000000000000000000000000000000000000000000000000000000005000000000300000000000000020000000500000000000000280000000000000006000000000000002e000000000000006839aed5"
 
 // A state's Sleep reads back from the memfd, and a release that reads none adopts the state all
 // the same, taking the Sleep for an older state's tail: the state less it is what the previous
@@ -195,6 +220,7 @@ func tempState(t *testing.T) int {
 func FuzzDecodeState(f *testing.F) {
 	f.Add(AppendState(nil, &State{Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Lost: true}, {Fh: 4, Ino: 9, Fenced: true}, {Fh: 5, Ino: 9, AttrLost: 12}, {Fh: 6, Ino: 9, Wrote: true, Direct: true}}, Locks: []fsclient.Lock{{Ino: 9, Owner: 3, End: 9, Mode: meta.LockShared}, {Ino: 9}}, Floor: 4}))
 	f.Add(AppendState(nil, &State{Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9}}, Sleep: fsclient.Sleep{Slept: 3_000_000, Marker: 2, Known: true}}))
+	f.Add(AppendState(nil, &State{Session: 7, Floor: 4, FirstSent: []fsclient.FirstSent{{Session: 5, Last: 6}, {Session: 6, Last: 8}}}))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		st, err := DecodeState(b)
 		if err != nil {

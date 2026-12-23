@@ -70,6 +70,7 @@ type adoptState struct {
 	stSession, raised, stepsBefore uint64
 	stFloor                        uint64
 	stSleep                        Sleep
+	stSent                         []FirstSent
 	given, cutting, cutDone        bool
 	adoptsCut                      bool
 	cutAfter, cutBefore            int
@@ -127,7 +128,7 @@ func (r *fsRun) abort(d *daemon) {
 
 // snapshot writes the mount's state, as the daemon writes its memfd.
 func (d *daemon) snapshot() {
-	d.st, d.stSession, d.stSleep = d.g.Handles(d.st[:0]), d.g.Session(), d.g.Sleep()
+	d.st, d.stSession, d.stSleep, d.stSent = d.g.Handles(d.st[:0]), d.g.Session(), d.g.Sleep(), d.g.FirstSent(nil)
 	d.stLocks, d.stFloor = d.g.Locks(d.stLocks[:0]), 0
 	if len(d.stLocks) > 0 {
 		d.stFloor = d.g.LockFloor()
@@ -206,6 +207,7 @@ func (r *fsRun) resume(d, old *daemon) {
 	p, _ := old.g.Params()
 	d.g.Resume(old.stSession, inc, p, old.st, old.stLocks, old.stFloor)
 	d.g.ResumeSleep(old.stSleep)
+	d.g.ResumeFirstSent(old.stSent)
 	if c := d.n.Context(); old.stSleep.Known && (c.Slept-old.stSleep.Slept >= core.ResumeThreshold || c.Marker != old.stSleep.Marker) {
 		r.adopt.woke[d.k] = append(r.adopt.woke[d.k], r.s.Time())
 	}
