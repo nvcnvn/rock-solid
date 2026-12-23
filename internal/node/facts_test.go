@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"reflect"
 	"slices"
 	"testing"
@@ -360,6 +361,34 @@ func TestANodeCountsTheSessionTablesItRefusesAsMalformed(t *testing.T) {
 	r.n.Facts(&r.ctx, &f)
 	if f.Map.SessionsMalformed != 1 || f.Map.Sessions != 2 {
 		t.Fatalf("facts after one malformed table and one good %+v", f.Map)
+	}
+}
+
+// A frame a disk cannot decode is counted in its facts by kind: one whose first byte is no wire version of this
+// release, one of a kind only a later release knows, and a heartbeat with a field a later release appended.
+func TestADiskCountsTheFramesItCannotDecode(t *testing.T) {
+	d := writing(newDevRun(t, sim.NewDisk(devBlocks)))
+	beat := chunkstore.AppendHeartbeat(nil, &chunkstore.Heartbeat{Run: 1, Raw: 1})
+	version, kind := bytes.Clone(beat), bytes.Clone(beat)
+	version[0], kind[1] = 9, 200
+	recv := func(frame []byte) {
+		ev := core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: 9, Loop: 1}}
+		ev.Msg.Len = uint16(copy(ev.Msg.Body[:], frame))
+		d.onEvent(&ev)
+		d.take()
+	}
+	recv(beat)
+	var f ops.Facts
+	if d.d.Facts(&d.ctx, &f); len(f.Dropped) != 0 {
+		t.Fatalf("after a heartbeat of this release the disk dropped %+v", f.Dropped)
+	}
+	recv(version)
+	recv(kind)
+	recv(append(beat, 1))
+	f = ops.Facts{}
+	d.d.Facts(&d.ctx, &f)
+	if want := []ops.DroppedFrames{{Loop: 3, Kind: "unknown", Frames: 2}, {Loop: 3, Kind: "heartbeat", Frames: 1}}; !slices.Equal(f.Dropped, want) {
+		t.Fatalf("the disk dropped %+v, want %+v", f.Dropped, want)
 	}
 }
 

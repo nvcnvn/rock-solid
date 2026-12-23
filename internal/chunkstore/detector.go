@@ -89,7 +89,11 @@ type Detector struct {
 	rep      Report
 	// noFullFail plants a detector that takes a heartbeat saying full as normal.
 	noFullFail bool
+	undecoded  Undecoded
 }
+
+// Undecoded counts the frames the detector dropped because they did not decode.
+func (d *Detector) Undecoded() *Undecoded { return &d.undecoded }
 
 // NewDetector watches the disks of rec from start, the beginning of this leader's lease: a disk not heard from by start plus node_down_after is marked down then, and a disk rec has down stays down from when rec says, for the cause rec says. It numbers its probes above *probes, the last probe ID sent from its address, and keeps *probes the last it sent: a probe answer matches by ID alone, so a late one to an earlier detector's probe must name none of this one's.
 func NewDetector(rec *DiskRecord, start core.Tick, probes *uint64) *Detector {
@@ -276,22 +280,22 @@ func (d *Detector) recv(ctx *core.Context, ev *core.Event, out []core.Action) []
 	frame, data := Frame(ctx.Pool, &ev.Msg)
 	defer freeBuf(ctx, ev.Msg.Buf)
 	kind, err := Peek(frame)
-	if err != nil {
+	if !d.undecoded.OK(kind, err) {
 		return out
 	}
 	switch kind {
 	case KindReport:
-		if DecodeReport(frame, data, &d.rep) == nil {
+		if d.undecoded.OK(kind, DecodeReport(frame, data, &d.rep)) {
 			d.report(ctx.Now, ev.Peer, &d.rep)
 		}
 	case KindMemberTimeout:
 		var mt MemberTimeout
-		if DecodeMemberTimeout(frame, data, &mt) == nil {
+		if d.undecoded.OK(kind, DecodeMemberTimeout(frame, data, &mt)) {
 			out = d.timedOut(ctx.Now, &mt, out)
 		}
 	case KindProbeReply:
 		var pr ProbeReply
-		if DecodeProbeReply(frame, data, &pr) == nil {
+		if d.undecoded.OK(kind, DecodeProbeReply(frame, data, &pr)) {
 			d.probed(ctx.Now, &pr)
 		}
 	}

@@ -304,6 +304,19 @@ func TestExplainNodeCountsSendsLostWithNoConnection(t *testing.T) {
 	}
 }
 
+// Explain node names the frames each loop dropped because they did not decode, by kind.
+func TestExplainNodeCountsFramesThatDidNotDecode(t *testing.T) {
+	c := newCluster(1)
+	f := c.node(2)
+	for loop := range uint32(2) {
+		f.Add(&Facts{Dropped: []DroppedFrames{{Loop: loop, Kind: "heartbeat", Frames: 40}}})
+	}
+	want := "\ndropped  loop 0: 40 frames of kind heartbeat that did not decode\ndropped  loop 1: 40 frames of kind heartbeat that did not decode\n"
+	if s, err := c.status().Explain("node", "node-2"); err != nil || !strings.Contains(s, want) {
+		t.Fatalf("explain node: %v\n%s", err, s)
+	}
+}
+
 // Every status item shows its rule's action beside its explain command, not only the first
 // item's command on the "next" line.
 func TestStatusItemsShowTheirRulesAction(t *testing.T) {

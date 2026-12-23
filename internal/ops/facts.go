@@ -50,6 +50,8 @@ type Facts struct {
 	Unanswered []uint32 `json:"unanswered_loops"`
 	// Links are the node's connections to its peers that broke in the last hour.
 	Links []Link `json:"links"`
+	// Dropped are the frames its loops dropped because they did not decode.
+	Dropped []DroppedFrames `json:"dropped_frames,omitempty"`
 	// Pairs are the lease pairs of the node's loops with their peers' loops.
 	Pairs []Pair `json:"loop_pairs"`
 	// Loops are the node's event loops and their buffer pools.
@@ -821,21 +823,6 @@ type PurgeFacts struct {
 	Drain     *DrainWait `json:"drain,omitempty"`
 }
 
-// DrainWait is a purge entry's wait on a mount that has the file open: the mount's session and node, the file, how
-// long the drain has run, whether the leader's session table shows the session fenced, so only the fence's
-// acknowledgment is waited for, and whether the mount last said a write of the file is still in flight, which keeps it
-// from being evicted, and to which PG, or said nothing.
-type DrainWait struct {
-	Session  uint64    `json:"session"`
-	Node     uint32    `json:"node"`
-	Volume   uint32    `json:"volume"`
-	Inode    uint64    `json:"inode"`
-	ForUs    core.Tick `json:"for_us"`
-	Fenced   bool      `json:"fenced"`
-	Flushing bool      `json:"flushing"`
-	PG       *PGName   `json:"pg,omitempty"`
-}
-
 // Follower is a follower's match index, as its leader tracks it, whether its fortification of
 // the leader's term runs now, and whether it is a learner, which counts toward no majority.
 type Follower struct {
@@ -900,7 +887,7 @@ type Listed struct {
 	Kept  uint64 `json:"kept,string" name:"no"`
 }
 
-// Add appends p's parts that one loop answers: its disks, members, replicas, loops, evictions asked and links, a
+// Add appends p's parts that one loop answers: its disks, members, replicas, loops, dropped frames, evictions asked and links, a
 // link to a node already named keeping the most breaks any loop saw, since one fault breaks every
 // loop's link at once, the newest break and close, and the longest hold and every loop's held
 // bytes, the no_buffer closes summed with the newest's age, the sends lost summed with the newest's age and why, and its table if newer.
@@ -933,6 +920,7 @@ func (f *Facts) Add(p *Facts) {
 	f.Replicas = append(f.Replicas, p.Replicas...)
 	f.Pairs = append(f.Pairs, p.Pairs...)
 	f.Loops = append(f.Loops, p.Loops...)
+	f.Dropped = append(f.Dropped, p.Dropped...)
 	f.Evicted = append(f.Evicted, p.Evicted...)
 	if p.Table.Epoch > f.Table.Epoch {
 		f.Table = p.Table
@@ -943,7 +931,7 @@ func (f *Facts) Add(p *Facts) {
 // hands out ones its loop keeps.
 func (f *Facts) Reset() {
 	*f = Facts{Node: Node{Roles: f.Node.Roles[:0], Flags: f.Node.Flags[:0], Hosts: f.Node.Hosts[:0]},
-		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0], Links: f.Links[:0], Pairs: f.Pairs[:0], Loops: f.Loops[:0], Evicted: f.Evicted[:0]}
+		Disks: f.Disks[:0], Members: f.Members[:0], Replicas: f.Replicas[:0], Mounts: f.Mounts[:0], Links: f.Links[:0], Dropped: f.Dropped[:0], Pairs: f.Pairs[:0], Loops: f.Loops[:0], Evicted: f.Evicted[:0]}
 }
 
 // ErrSchema reports an answer that names a schema other than the one asked for.

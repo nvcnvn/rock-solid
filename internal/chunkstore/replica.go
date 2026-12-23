@@ -254,16 +254,16 @@ type Replica struct {
 	wantSessions, expiring         bool
 	sessionAsk, answered, unparked uint64
 	// holder is the leases this disk holds as a primary, from the loops in grantors, which also holds the loops in shared; grantor the grants it gives; leaseAt when LeaseTimer is armed for, 0 when it is not; beatAt when the next heartbeat to its holders is due.
-	holder   *lease.Holder
-	grantor  *lease.Grantor
-	lcfg     lease.Config
-	rng      *core.Rand
-	grantors []core.NodeID
-	shared   []core.NodeID
-	holders  []core.NodeID
-	leaseAt  core.Tick
-	leaseID  uint64
-	beatAt   core.Tick
+	holder          *lease.Holder
+	grantor         *lease.Grantor
+	lcfg            lease.Config
+	rng             *core.Rand
+	grantors        []core.NodeID
+	shared          []core.NodeID
+	holders         []core.NodeID
+	undecoded       Undecoded
+	leaseID         uint64
+	leaseAt, beatAt core.Tick
 	// answers is the peering requests this disk has yet to answer as a member, peerAt when PeerTimer is armed for, seen the table epoch each holder last reported, persists the missing lists its store persists, drops the chunks it drops for give-ups; peerID numbers peering's requests, persists and drops.
 	answers  []peerAsk
 	peerAt   core.Tick
@@ -917,68 +917,68 @@ func (r *Replica) recv(ctx *core.Context, ev *core.Event, out *ReplicaOutput) {
 	frame, data := Frame(ctx.Pool, &ev.Msg)
 	buf := ev.Msg.Buf
 	kind, err := Peek(frame)
-	if err != nil {
+	if !r.undecoded.OK(kind, err) {
 		freeBuf(ctx, buf)
 		return
 	}
 	switch kind {
 	case KindHello:
 		var h Hello
-		if DecodeHello(frame, data, &h) == nil {
+		if r.undecoded.OK(kind, DecodeHello(frame, data, &h)) {
 			r.st.SeeIncarnation(h.Session, h.Incarnation)
 		}
 	case KindWrite, KindPunch:
 		var u Update
-		if DecodeUpdate(frame, data, &u) != nil {
+		if !r.undecoded.OK(kind, DecodeUpdate(frame, data, &u)) {
 			break
 		}
 		r.clientUpdate(ctx, ev, &u, out)
 		return
 	case KindReplicaWrite, KindReplicaPunch, KindRecover:
 		var u Update
-		if DecodeUpdate(frame, data, &u) != nil {
+		if !r.undecoded.OK(kind, DecodeUpdate(frame, data, &u)) {
 			break
 		}
 		r.memberUpdate(ctx, ev, &u, out)
 		return
 	case KindRead, KindRecoverRead:
 		var rd Read
-		if DecodeRead(frame, data, &rd) == nil && r.read(ctx, ev, &rd, out) {
+		if r.undecoded.OK(kind, DecodeRead(frame, data, &rd)) && r.read(ctx, ev, &rd, out) {
 			return
 		}
 	case KindAck:
 		var rp Response
-		if DecodeResponse(frame, data, &rp) == nil {
+		if r.undecoded.OK(kind, DecodeResponse(frame, data, &rp)) {
 			r.ack(ctx, ev.Peer, &rp, out)
 		}
 	case KindReadReply:
 		var rp Response
-		if DecodeResponse(frame, data, &rp) == nil && (r.baseReply(ctx, ev.Peer, &rp, buf, out) || r.recoverReply(ctx, ev.Peer, &rp, buf, out)) {
+		if r.undecoded.OK(kind, DecodeResponse(frame, data, &rp)) && (r.baseReply(ctx, ev.Peer, &rp, buf, out) || r.recoverReply(ctx, ev.Peer, &rp, buf, out)) {
 			return
 		}
 	case KindLeaseRequest:
 		var lr LeaseRequest
-		if DecodeLeaseRequest(frame, data, &lr) == nil {
+		if r.undecoded.OK(kind, DecodeLeaseRequest(frame, data, &lr)) {
 			r.leaseRequest(ctx, ev.Peer, &lr, out)
 		}
 	case KindGrant:
 		var g Grant
-		if DecodeGrant(frame, data, &g) == nil {
+		if r.undecoded.OK(kind, DecodeGrant(frame, data, &g)) {
 			r.grant(ctx, ev.Peer, &g, out)
 		}
 	case KindHeartbeat:
 		var hb Heartbeat
-		if DecodeHeartbeat(frame, data, &hb) == nil {
+		if r.undecoded.OK(kind, DecodeHeartbeat(frame, data, &hb)) {
 			r.heartbeat(ctx, ev.Peer, &hb, out)
 		}
 	case KindProbe:
 		var p Probe
-		if DecodeProbe(frame, data, &p) == nil {
+		if r.undecoded.OK(kind, DecodeProbe(frame, data, &p)) {
 			r.probe(ctx, ev.Peer, &p, out)
 		}
 	case KindPeer, KindPeerReply, KindPersist, KindPersistAck:
 		p := &r.peerMsg
-		if DecodePeering(frame, data, p) != nil {
+		if !r.undecoded.OK(kind, DecodePeering(frame, data, p)) {
 			break
 		}
 		switch {

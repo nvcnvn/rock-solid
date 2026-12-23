@@ -973,6 +973,26 @@
       },
       "type": "array"
     },
+    "dropped_frames": {
+      "items": {
+        "properties": {
+          "frames": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
+          "loop": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "evictions_asked": {
       "items": {
         "properties": {
