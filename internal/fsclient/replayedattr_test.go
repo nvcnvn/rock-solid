@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -22,6 +23,48 @@ func (h *mount) unanswered(r fuseproto.Request) (fuseproto.Request, *meta.Txn) {
 	t := h.sent[0].Txn
 	h.sent = nil
 	return r, t
+}
+
+// A daemon crashes once its chmod committed, before the answer, and its successor is answered from the
+// replay record. The node then writes past the size, and another node, its clock behind, or the file
+// dated in the future, truncates the file: the truncate's drain cuts that write.
+func TestAWriteAfterAReplayedChmodIsCutByATruncate(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		mtime  uint64
+		behind int64
+	}{{"clocks agree", 0, 0}, {"mtime in the future", 1000, 0}, {"truncating node 1 s behind", 0, 1e9}} {
+		h := newMount(t, Config{})
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, pattern(1024)))
+		h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+		other := otherNode(h)
+		other.entry(other.lookup(meta.RootInode, "f"))
+		other.open(ino)
+		if c.mtime != 0 {
+			h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMtime, Mtime: c.mtime}}))
+		}
+		hs := h.m.Handles(nil)
+		chmod, txn := h.unanswered(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: 0o600}})
+		h.apply(txn)
+		h.now += 1000
+		h.successor(hs, nil)
+		b := h.ok(h.resend(chmod))
+		if _, _, a, err := fuseproto.DecodeAttrOut(b); err != nil || a.Mode&0o777 != 0o600 {
+			t.Errorf("%s: the chmod answers mode %o, %v", c.name, a.Mode, err)
+		}
+		if held, stored := h.m.node(ino).attr, h.attr(ino); held != stored {
+			t.Errorf("%s: the node holds %+v, the owner %+v", c.name, held, stored)
+		}
+		h.ok(h.write(ino, fh, 1024, bytes.Repeat([]byte{0xee}, 4096)))
+		other.now = h.now - c.behind
+		other.resize(ino, 512)
+		h.drainLosing(h.ask(ino), false)
+		h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+		if a := h.attr(ino); a.Size != 512 {
+			t.Errorf("%s: the file is %d bytes long after truncate(512)", c.name, a.Size)
+		}
+	}
 }
 
 // A daemon crashes with the raise of a write into a file's hole sent, and its successor, whose own raise

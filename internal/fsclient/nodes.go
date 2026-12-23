@@ -404,6 +404,30 @@ func (m *Machine) readLeft(o *op, ino uint64, out *Output) {
 	m.fetch(o, ino, false, out)
 }
 
+// byAnother reads what o's Txn left (readLeft), and reports whether o's last step waits for it. That of a call
+// not named here gets no attributes, so it can hold none that its Txn did not store.
+func (m *Machine) byAnother(o *op, out *Output) bool {
+	switch o.req.Opcode {
+	case fuseproto.OpFlush, fuseproto.OpFsync:
+		return false
+	case fuseproto.OpSetattr, fuseproto.OpFallocate:
+		if o.carry {
+			return false
+		}
+		m.answered(o, timesOrSize(&o.req.Setattr), o.attr.Size)
+	case fuseproto.OpWrite:
+		m.refused(o)
+	case fuseproto.OpLink:
+		m.readLeft(o, o.req.OldNodeID, out)
+		return true
+	default:
+		o.attr = meta.Attr{}
+		return false
+	}
+	m.readLeft(o, o.req.NodeID, out)
+	return true
+}
+
 // entryKey reports a directory entry's key, which a case index's folded key is not.
 func entryKey(key []byte) bool {
 	var k meta.Key
