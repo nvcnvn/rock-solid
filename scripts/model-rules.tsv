@@ -125,6 +125,8 @@ epoch/neg-member-no-ask	chunkstore.memberNoAsk	TestAMemberThatNeverAsksKeepsItsR
 epoch/neg-left-never-settles	chunkstore.leftNeverSettles	TestALeftPGNeverSettledBreaksItsInvariant
 epoch/neg-settle-left-early	chunkstore.settleLeftEarly	TestALeftMemberSettledEarlyLosesAnAcknowledgedWrite
 epoch/neg-left-drop-in-memory	chunkstore.leftDropInMemory	TestALeftDropInMemoryRevivesTheDroppedWrite
+epoch/neg-left-over-marker	chunkstore.leftOverMarker	TestLeftOverMarkerRevivesTheDroppedWrite
+epoch/neg-left-drop-beside-persist	chunkstore.leftDropBesidePersist	TestLeftDropBesidePersistRevivesTheDroppedWrite
 epoch/neg-restart-same-interval	chunkstore.peerInOldInterval	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-step-half-drift	lease.halfStep	TestPlantedLeaseBugsBreakThePair
 epoch/neg-step-on-grants-only	lease.stepOnGrantsOnly	TestPlantedLeaseBugsBreakThePair
@@ -283,6 +285,7 @@ epoch/neg-settle-by-number	chunkstore.settleByNumber	TestPlantedBugsBreakTheirTr
 epoch/neg-write-on-unfound	chunkstore.writeOnUnfound	TestWriteOnUnfoundHoldsAWriteForEver
 epoch/neg-forget-image	chunkstore.forgetImage	TestForgetImageLeavesTheChunkUnfound
 epoch/neg-list-image-holder	chunkstore.listImageHolder	TestListImageHolderLeavesTheChunkUnfound
+epoch/neg-image-over-marker	chunkstore.imageOverMarker	TestImageOverMarkerRevivesTheDroppedWrite
 epoch/neg-map-on-replay	chunkstore.mapOnReplay	TestReplayRollbackPlantsLoseX
 epoch/neg-map-on-demote	chunkstore.mapOnDemote	TestReplayRollbackPlantsLoseX
 epoch/neg-ignore-image-flag	chunkstore.ignoreImageFlag	TestReplayRollbackPlantsLoseX
