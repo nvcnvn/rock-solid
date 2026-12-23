@@ -149,6 +149,10 @@ uses it.
   for ..."): another node lost its session, a node's daemon restarted, or a volume is being deleted, and the
   group's leader must hear so from the control plane before it serves on. It takes milliseconds; if it lasts, bring the control plane back, or fix the network between
   the leader's node, which `explain group` names, and the control plane. Changes to files wait meanwhile and none is lost.
+- **A deleted or truncated file's space can't be freed yet** (`purge_stalled`, "it can't free chunk 4 of inode
+  0x2a"): the chunk's PG does not serve, or no disk that is up holds the chunk's newest copy. A write that
+  extends that file waits; other files are not held up. Bring back the disks `explain pg` names; if none will
+  return, [give the chunks up](disks.md#give-up-chunks-no-disk-holds). It clears within seconds after that.
 - **SAFETY CHECK FAILED:** the [auditor](../reference/health.md#safety-check-failed) saw something the
   protocol forbids. Take a [support bundle](#collect-a-support-bundle) before anything else, and open an
   issue with it.

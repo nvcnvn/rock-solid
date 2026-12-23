@@ -27,6 +27,14 @@ const (
 // the writes' window.
 const readIDs = core.RequestID(1) << 63
 
+// PlainID is a client's request ID without the bit that marks a read's.
+func PlainID(id core.RequestID) core.RequestID { return id &^ readIDs }
+
+// ClientRead reports whether frame, which Peek takes, answers a client's read, not one of a chunk replica's.
+func ClientRead(frame []byte) bool {
+	return Kind(frame[1]) == KindReadReply && len(frame) >= 10 && core.RequestID(le.Uint64(frame[2:]))&readIDs != 0
+}
+
 // ErrClientRange reports a client request of no bytes or past the last chunk a file may have.
 var ErrClientRange = errors.New("chunkstore: client request of no bytes or past a file's last chunk")
 
@@ -34,12 +42,14 @@ var ErrClientRange = errors.New("chunkstore: client request of no bytes or past 
 // first. A session incarnation has one Client: its request IDs and the resend table's trim by the
 // oldest outstanding are the incarnation's, so IDBase sets apart clients that share an address:
 // of different incarnations, or of different starts of a process, whose late answers arrive at
-// the next. Timer is the timer its resends go on, ClientTimer if 0.
+// the next. Timer is the timer its resends go on, ClientTimer if 0. With Unfound, an update answered
+// unfound completes so, rather than being sent again.
 type ClientConfig struct {
 	Session     uint64
 	Incarnation uint64
 	IDBase      core.RequestID
 	Timer       core.TimerID
+	Unfound     bool
 }
 
 // File names a file's chunks: its volume's pool, the volume and the inode.
@@ -178,6 +188,14 @@ func (c *Client) Abandon(ctx *core.Context, out *ClientOutput) {
 	}
 	c.writes, c.queued, c.reads = c.writes[:0], c.queued[:0], c.reads[:0]
 	c.reap(ctx, true)
+}
+
+// DropPunch forgets the punch of token, sending it no more. A copy still under way may land until its
+// primary orders a later request of the client, which names an oldest one above it: whoever drops a punch
+// sends another of the chunk before it relies on what the chunk holds.
+func (c *Client) DropPunch(token uint64) {
+	is := func(op clientOp) bool { return op.token == token && op.kind == KindPunch }
+	c.writes, c.queued = slices.DeleteFunc(c.writes, is), slices.DeleteFunc(c.queued, is)
 }
 
 // SetFloor raises the session-table version every read, write and punch the client sends names as
@@ -329,7 +347,7 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 	}
 	op := &(*ops)[i]
 	switch {
-	case rp.Status == StatusRefused && !(c.plant.refusedFinal && rp.Kind == KindReply) || rp.Kind == KindReply && rp.Status == StatusUnfound:
+	case rp.Status == StatusRefused && !(c.plant.refusedFinal && rp.Kind == KindReply) || rp.Kind == KindReply && rp.Status == StatusUnfound && !c.cfg.Unfound:
 		if ev.Peer != op.peer {
 			break
 		}

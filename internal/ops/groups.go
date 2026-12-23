@@ -782,12 +782,15 @@ const restoreIdle = 30 * time.Second
 // ends within 100 ms of its last change.
 const purgeSeen = time.Second
 
-// held is how long p's purger has finished no entry, or its oldest drain has waited if longer: entries of other
-// files end meanwhile.
+// held is how long p's purger has finished no entry, or its oldest drain or entry left has waited if longer: entries
+// of other files end meanwhile.
 func (p *PurgeFacts) held() time.Duration {
 	us := p.StalledUs
 	if p.Drain != nil {
 		us = max(us, p.Drain.ForUs)
+	}
+	if p.Left != nil {
+		us = max(us, p.Left.ForUs)
 	}
 	return time.Duration(us) * time.Microsecond
 }
@@ -828,6 +831,9 @@ func (v *view) purger(group uint64) (string, bool) {
 	}
 	if d := p.Drain; d != nil {
 		text += "; it waits for " + v.drainWait(d)
+	}
+	if l := p.Left; l != nil {
+		text += "; " + v.purgeLeft(l)
 	}
 	return text, p.held() >= purgeStallAfter
 }

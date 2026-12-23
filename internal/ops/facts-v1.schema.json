@@ -2305,6 +2305,47 @@
               "has_table": {
                 "type": "boolean"
               },
+              "left": {
+                "properties": {
+                  "chunk": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "files": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "for_us": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "inode": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "pg": {
+                    "properties": {
+                      "pg": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "pool": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "unfound": {
+                    "type": "boolean"
+                  },
+                  "volume": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
               "no_table_us": {
                 "minimum": 0,
                 "type": "integer"
