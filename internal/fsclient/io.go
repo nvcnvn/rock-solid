@@ -401,6 +401,9 @@ func (m *Machine) syncWrite(o *op, out *Output) {
 // not counted for a commit.
 func (m *Machine) wrote(o *op, out *Output) {
 	if o.errno != 0 {
+		if m.plant.refusedCounted && o.errno == ENOSPC && !m.fenced(&o.req) {
+			m.count(o, m.node(o.req.NodeID))
+		}
 		m.wroteAt(o, trace.FileUnwritten, o.req.Offset, o.req.Offset+uint64(o.req.Size))
 		m.fail(o, o.errno, out)
 		return
@@ -667,7 +670,7 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		b := ctx.Pool.Bytes(c.Buf)[c.Off%core.BlockSize:]
 		reply := m.pool.Bytes(o.buf)[:fuseproto.OutHeaderSize+int(o.req.Size)]
 		copy(reply[fuseproto.OutHeaderSize+int(c.Off-o.req.Offset):], b[:min(len(b), int(c.Len))])
-	case c.Status == chunkstore.StatusOK:
+	case c.Status == chunkstore.StatusOK, c.Status == chunkstore.StatusNoSpace && (m.plant.refusedAcked || m.plant.refusedSyncAcked && o.req.Opcode == fuseproto.OpWrite && m.mustSync(o)):
 	default:
 		o.errno = errnoOf(c.Status)
 	}

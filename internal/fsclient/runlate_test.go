@@ -96,12 +96,12 @@ func (r *fsRun) lossPending(k int, ino uint64, from, by core.Tick, i int) bool {
 
 // toldTwice reports whether pr's last sync that failed since its open is a write whose error may not have
 // been its handle's report, so that the next fails too: one through a direct handle (lostToWrite), or one
-// that a fault failed by itself.
+// that a fault or a full disk failed by itself.
 func (r *fsRun) toldTwice(pr *runProc) bool {
 	ops := r.hist.Ops()
 	for i := pr.op - 1; i >= 0 && ops[i].Invoke >= pr.openedAt; i-- {
 		if kind := ops[i].Input[0] & 0xff; ops[i].Client == pr.client && ops[i].Output[0] != 0 && (kind == sim.FileFsync || sim.Syncs(ops[i])) {
-			return kind != sim.FileFsync && (pr.direct || r.faulted(pr.d.k, ops[i].Invoke, ops[i].Complete))
+			return kind != sim.FileFsync && (pr.direct || r.faulted(pr.d.k, ops[i].Invoke, ops[i].Complete) || ops[i].Output[0] == uint64(ENOSPC) && r.refusedThrough(pr.d.k, ops[i]))
 		}
 	}
 	return false
