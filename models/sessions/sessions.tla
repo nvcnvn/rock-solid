@@ -24,7 +24,7 @@
 \* Taken as one step, though the code takes several, and why that is safe or what checks it:
 \* - Grant, Release, Downgrade: the keys are read, then the Txn checks each. The client is one holder:
 \*   the recall model has the writes its processes make while a release's commit is in flight.
-\* - Unlock waits for every write of the client. The code waits for none: a write not yet returned
+\* - Unlock waits for every write of the client's daemon. The code waits for none: a write not yet returned
 \*   when its own process unlocks is not under the lock, and an acknowledged one is stored
 \*   or in the buffer the release flushes.
 \* - Write: the lease is checked as it is sent. The mount holds requests, Txns and chunk writes while
@@ -49,7 +49,9 @@ CONSTANTS
     WithLock,       \* clients contend for one lock
     MaxTerms, MaxReboots, MaxRises, MaxStops, MaxStalls, MaxEvicts, MaxCrashes,
     MaxPartitions, MaxWrites, MaxReads, MaxInFlight, MaxLost, MaxRestarts,
-    MaxUnlocks,     \* unlocks a live holder sends once its writes are answered
+    MaxUnlocks,     \* unlocks a live holder sends once its daemon's writes are answered
+    StateLags,      \* the state a restarted daemon adopts is the one before its predecessor took
+                    \* the lock (BOOLEAN)
     NewSessions,    \* sessions a fenced client of the same node may start later, at first absent
     OnNode          \* sessions of the node an operator may mark out of service
 
@@ -95,6 +97,9 @@ CONSTANTS
                             \* lock's floor
     ReleaseFloorListsInc,   \* to the version of a session table that lists its incarnation
                             \* (FALSE: to its node's acknowledged version, which may predate it)
+    FoundKeyInherited,      \* a successor that finds its predecessor's lock key, one the state it
+                            \* adopted did not list, gives it back as it does a listed one (FALSE:
+                            \* by a plain unlock, which raises no floor)
     DowngradeKeepsFloor     \* a successor that lowers its predecessor's lock to shared raises
                             \* the lock's floor as a release does
 
@@ -182,7 +187,7 @@ Init ==
                 wkey |-> None, wn |-> 0, B |-> None, hs |-> 0, ra |-> 0, gt |-> 0,
                 stopped |-> FALSE, crashed |-> FALSE, told |-> FALSE,
                 holds |-> IF WithLock /\ c = FirstClient THEN 1 ELSE 0, inflight |-> 0,
-                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> 0, rd |-> 0, floor |-> 0, nv |-> 0]]
+                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> 0, rd |-> 0, floor |-> 0, nv |-> 0, heir |-> 0]]
     /\ rate \in [Leaders -> Rates]
     /\ run = [n \in Leaders |-> 1]
     /\ rose = [n \in Leaders |-> FALSE]
@@ -373,14 +378,20 @@ CrashClient(c) ==
 \* A daemon that dies releasing the lock, its writes answered, as a release commits them first,
 \* leaves its unlock in flight, to land at any later step; the successor holds the lock no more
 \* and serves the unlock again (Release).
+\* heir is 1 while the successor knows the lock's key for its predecessor's, 2 while the state it
+\* adopted lists no such lock (StateLags), as an operator who has it adopt an older copy allows: it
+\* names no floor then, and leaves the key alone until a process asks for the lock (Find).
 RestartClient(c) ==
     /\ Acting(c) /\ Live(c) /\ budget.restart > 0
-    /\ \E releasing \in IF lockHolder = c /\ ~\E w \in writes : w.c = c THEN BOOLEAN ELSE {FALSE} :
-        cl' = [cl EXCEPT ![c].inc = @ + 1, ![c].settled = FALSE, ![c].on = FALSE, ![c].out = -1,
+    /\ \E releasing \in IF lockHolder = c /\ ~\E w \in writes : w.c = c THEN BOOLEAN ELSE {FALSE},
+          missed \in {lockHolder = c /\ (StateLags \/ cl[c].heir = 2)} :
+        /\ ~(releasing /\ missed)
+        /\ cl' = [cl EXCEPT ![c].inc = @ + 1, ![c].settled = FALSE, ![c].on = FALSE, ![c].out = -1,
                          ![c].wn = 0, ![c].B = None,
-                         ![c].floor = IF HandoffKeepsFloor THEN @ ELSE cl[c].nv,
+                         ![c].floor = IF missed THEN 0 ELSE IF HandoffKeepsFloor THEN @ ELSE cl[c].nv,
                          ![c].late = IF releasing THEN cl[c].inc ELSE 0,
-                         ![c].holds = IF releasing THEN 0 ELSE @]
+                         ![c].heir = IF lockHolder # c THEN 0 ELSE IF missed THEN 2 ELSE 1,
+                         ![c].holds = IF releasing \/ missed THEN 0 ELSE @]
     /\ budget' = [budget EXCEPT !.restart = @ - 1]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor,
                    hist>>
@@ -391,7 +402,7 @@ Settle(c) ==
     /\ Acting(c) /\ Active /\ ~cl[c].settled /\ incs[c].inc = cl[c].inc
     /\ IncAfterAck => incs[c].at <= acked
     /\ cl' = [cl EXCEPT ![c].settled = TRUE,
-                        ![c].kinc = IF lockHolder = c THEN cl[c].inc ELSE @]
+                        ![c].kinc = IF lockHolder = c /\ cl[c].heir # 2 THEN cl[c].inc ELSE @]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor,
                    budget, hist>>
 
@@ -404,10 +415,10 @@ Settle(c) ==
 \* most the newest. The node's acknowledged version, read as the release's scan returns, may lag
 \* it: that scan may return before the successor settles, and its node's table lag the leader's.
 Release(c) ==
-    /\ WithLock /\ lockHolder = c /\ Acting(c) /\ cl[c].settled /\ cl[c].inc > 1
+    /\ WithLock /\ lockHolder = c /\ Acting(c) /\ cl[c].settled /\ cl[c].inc > 1 /\ cl[c].heir # 2
     /\ ~\E w \in writes : w.c = c /\ w.inc = cl[c].inc
     /\ lockHolder' = 0
-    /\ cl' = [cl EXCEPT ![c].holds = 0]
+    /\ cl' = [cl EXCEPT ![c].holds = 0, ![c].heir = 0]
     /\ \E v \in IF ReleaseFloorListsInc THEN incs[c].at .. tver ELSE cl[c].floor .. acked :
           lockFloor' = IF ReleaseKeepsFloor THEN Max(lockFloor, v) ELSE lockFloor
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, budget, hist>>
@@ -417,20 +428,32 @@ Release(c) ==
 \* it, as after a release. The predecessor's writes may still land, so the downgrade raises
 \* the lock's floor as the release does. Only reads tell a downgrade from a release.
 Downgrade(c) ==
-    /\ MaxReads > 0 /\ WithLock /\ lockHolder = c /\ Acting(c) /\ cl[c].settled /\ cl[c].inc > 1
+    /\ MaxReads > 0 /\ WithLock /\ lockHolder = c /\ Acting(c) /\ cl[c].settled /\ cl[c].inc > 1 /\ cl[c].heir # 2
     /\ ~\E w \in writes : w.c = c /\ w.inc = cl[c].inc
     /\ lockHolder' = 0
-    /\ cl' = [cl EXCEPT ![c].holds = 0, ![c].rd = cl[c].holds]
+    /\ cl' = [cl EXCEPT ![c].holds = 0, ![c].heir = 0, ![c].rd = cl[c].holds]
     /\ \E v \in incs[c].at .. tver :
           lockFloor' = IF DowngradeKeepsFloor THEN Max(lockFloor, v) ELSE lockFloor
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, budget, hist>>
+
+\* A process of a settled successor asks for the lock, and the scan finds the key of a predecessor
+\* that the adopted state did not list: the successor rewrites it to name itself, reads the lock's
+\* floor, and knows it for its predecessor's by the daemon the key named.
+Find(c) ==
+    /\ WithLock /\ lockHolder = c /\ Acting(c) /\ cl[c].settled /\ cl[c].heir = 2
+    /\ \E v \in 0 .. acked :
+          cl' = [cl EXCEPT ![c].holds = lockGen, ![c].kinc = cl[c].inc,
+                           ![c].floor = IF LockKeepsFloor THEN Max(v, lockFloor) ELSE v,
+                           ![c].heir = IF FoundKeyInherited THEN 1 ELSE 0]
+    /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor,
+                   budget, hist>>
 
 \* The dead daemon's unlock lands, and frees the key if it is still the session's.
 LateUnlock(c) ==
     /\ WithLock /\ cl[c].late # 0 /\ lockHolder = c
     /\ UnlockChecksInc => cl[c].kinc = cl[c].late
     /\ lockHolder' = 0
-    /\ cl' = [cl EXCEPT ![c].late = 0]
+    /\ cl' = [cl EXCEPT ![c].late = 0, ![c].heir = 0]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, lockFloor, budget, hist>>
 
 -----------------------------------------------------------------------------
@@ -822,19 +845,23 @@ Grant(c) ==
     /\ \E v \in cl[c].floor .. acked :
        /\ \/ lockHolder = 0
           \/ lockHolder # 0 /\ IF ReleaseOnAck THEN FencedIn(v, lockHolder) ELSE ~Live(lockHolder)
-       /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1, ![c].kinc = cl[c].inc, ![c].nv = IF HandoffKeepsFloor THEN 0 ELSE v,
+       /\ cl' = [cl EXCEPT ![c].holds = lockGen + 1, ![c].kinc = cl[c].inc, ![c].heir = 0, ![c].nv = IF HandoffKeepsFloor THEN 0 ELSE v,
                            ![c].floor = IF LockKeepsFloor THEN Max(v, lockFloor) ELSE v]
        /\ lockFloor' = IF LockKeepsFloor /\ lockHolder # 0 THEN Max(v, lockFloor) ELSE lockFloor
     /\ lockHolder' = c
     /\ lockGen' = lockGen + 1
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, budget, hist>>
 
-\* A live holder unlocks once its writes are answered: its unlock deletes its key.
+\* A live holder unlocks once its own daemon's writes are answered: its unlock deletes its key. A
+\* restarted daemon cannot see its predecessor's writes in flight, so the guard counts none of
+\* them, and a key the daemon inherited goes only through Release, which raises the floor that
+\* keeps such a write from landing after the next holder's.
 Unlock(c) ==
     /\ WithLock /\ lockHolder = c /\ Acting(c) /\ cl[c].holds # 0 /\ budget.unlock > 0
-    /\ ~\E w \in writes : w.c = c
+    /\ ~\E w \in writes : w.c = c /\ w.inc = cl[c].inc
+    /\ cl[c].heir = 0
     /\ lockHolder' = 0
-    /\ cl' = [cl EXCEPT ![c].holds = 0]
+    /\ cl' = [cl EXCEPT ![c].holds = 0, ![c].heir = 0]
     /\ budget' = [budget EXCEPT !.unlock = @ - 1]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, lockFloor, hist>>
 
@@ -892,7 +919,7 @@ Next ==
     \/ Tick
     \/ \E c \in Clients : \/ SendRenewal(c) \/ RenewNow(c) \/ Stop(c) \/ Resume(c) \/ CrashClient(c)
                           \/ Evict(c) \/ Write(c) \/ Read(c) \/ Grant(c) \/ StageStart(c)
-                          \/ RestartClient(c) \/ Settle(c) \/ Release(c) \/ Downgrade(c)
+                          \/ RestartClient(c) \/ Find(c) \/ Settle(c) \/ Release(c) \/ Downgrade(c)
                           \/ RaiseInc(c)
                           \/ LateUnlock(c) \/ LetGo(c) \/ Unlock(c)
     \/ \E c \in Clients, m \in rep : Answer(c, m)
