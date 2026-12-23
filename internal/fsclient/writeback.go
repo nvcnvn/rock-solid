@@ -103,6 +103,7 @@ func (m *Machine) count(o *op, n *node) {
 	if o.step == writeChunk {
 		n.wb.landed = max(n.wb.landed, end)
 	}
+	n.raised = min(n.raised, n.written)
 	if end >= n.written {
 		n.written, n.wctime = end, o.wctime
 	}
