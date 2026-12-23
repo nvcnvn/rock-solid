@@ -284,8 +284,8 @@ type plants struct {
 	mapOnReplay, replayForgetsDrops, lostReplayClears, ignoreImageFlag bool
 	// aheadStaysListed leaves a chunk listed for a write replay dropped.
 	aheadStaysListed bool
-	// leftDropInMemory has DropLeft drop in memory alone, as Settle does (the epoch model's LeftDropInMemory).
-	leftDropInMemory bool
+	// leftDropInMemory has DropLeft drop in memory alone, as Settle does (the epoch model's LeftDropInMemory). imageOverMarker takes a copy for the image of a version below a gated one an earlier decision marker kept; leftOverMarker has DropLeft drop such a one too, and leftDropBesidePersist one whose marker is in flight.
+	leftDropInMemory, imageOverMarker, leftOverMarker, leftDropBesidePersist bool
 	// replayCopyAsWrite replays a copy entry as a write of its blocks, mapping them whether or not a map still stores them at the source.
 	replayCopyAsWrite, mergeCommitted bool
 	// heldPool, when set, is the pool under which Newest and Whole look every chunk up, whatever its own.

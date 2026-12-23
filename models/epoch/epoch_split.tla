@@ -83,4 +83,21 @@ SpecBy1Restart1 == Init /\ [][By1FirstRestartIn(1, 1)]_vars
 SpecBy1Restart2 == Init /\ [][By1FirstRestartIn(2, 2)]_vars
 SpecBy1Restart3on == Init /\ [][By1FirstRestartIn(3, Len(plan.m) + 1)]_vars
 SpecBy1NoRestart == Init /\ [][FirstOrderIn(LAMBDA k : k <= 1) /\ run' = run]_vars
+\* UnactivatedLeftPlans along its story alone: member 1 goes down once the write
+\* is ordered, primary 2 is cut off with its decision persisted and its interval
+\* not activated, and comes back once the interval without it activated and its
+\* store holds the table that left it out. deep-decided-then-left takes the
+\* changes at any other point.
+DecidedThenLeft ==
+    CASE step = 1 -> vers # {}
+      [] step = 2 -> persIv[2][2] = 2 /\ ~\E a \in act : a.p = 2 /\ a.k = 2
+      [] step = 4 -> ep[2] = Len(tbl) /\ \E a \in act : a.p = 2 /\ a.k = Cur(2)
+      [] OTHER -> TRUE
+SpecDecidedLeft == Init /\ [][Next /\ (step' = step \/ DecidedThenLeft)]_vars
+\* The same story with primary 2's decision still in flight to its log as the PG leaves it: the records turn durable
+\* at any later point, or are lost to its restart. The other members' lists are durable as they were decided, or asked for later.
+LeftInFlight ==
+    /\ \A d \in Disk \ {2} : mrecv'[d] = {}
+    /\ step' = step \/ IF step = 2 THEN \E x \in mrecv[2] : x.k = 2 ELSE DecidedThenLeft
+SpecLeftInFlight == Init /\ [][Next /\ LeftInFlight]_vars
 =============================================================================
