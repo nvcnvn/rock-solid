@@ -392,7 +392,9 @@ type Store struct {
 	inPiece             bool
 	piecesOut           int
 	replayLSN, stallFor uint64
-	retryAfter          bool
+	// failed is set when a checkpoint fails, until a due one begins in its place, and retryAfter until
+	// a round is durable.
+	failed, retryAfter bool
 	// full is set when a decision's persist fails for room, until the log may open a segment for one.
 	full   bool
 	copies copyShort
@@ -1712,8 +1714,10 @@ func (s *Store) housekeep(ctx *core.Context, out *Output) {
 		if !s.checkpointing {
 			s.removeShards()
 		}
-		if !s.checkpointing && (!s.retryAfter || s.log.InFlight() == 0 && s.log.Queued() > 0) {
-			if due := s.log.CheckpointDue() || s.fullDue() || s.floorDue(); due || s.stepUnnamed() || s.raft != nil && s.raft.GoneWaiting() {
+		if !s.checkpointing && (!s.retryAfter || s.log.CheckpointRetry()) {
+			// The next is due in a failed one's place, so nobody asks again. As it writes only the memtables
+			// that one froze, it takes no ask (fullDue): one made since stands for the checkpoint after it.
+			if due := s.log.CheckpointDue() || s.failed || s.fullDue() || s.floorDue(); due || s.stepUnnamed() || s.raft != nil && s.raft.GoneWaiting() {
 				s.beginCheckpoint(ctx, due, out)
 			}
 		}
@@ -1766,7 +1770,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 	case disklog.CheckpointFailed:
 		s.piecesDead(s.ix.Tree().FlushFailed())
 		s.shardFlushesFailed()
-		s.checkpointing, s.inPiece, s.piecesOut, s.retryAfter, s.pieceWait, s.piecesDone = false, false, 0, true, false, false
+		s.checkpointing, s.inPiece, s.piecesOut, s.retryAfter, s.failed, s.pieceWait, s.piecesDone = false, false, 0, true, true, false, false
 	case disklog.ManifestLoaded:
 		s.manifestLoaded(ctx)
 	case disklog.BlobRead:
@@ -2124,6 +2128,7 @@ func (s *Store) beginCheckpoint(ctx *core.Context, due bool, out *Output) {
 	tree := s.ix.Tree()
 	froze, err, replayLSN := false, error(nil), s.replayPoint()
 	if due {
+		s.failed = false
 		s.ix.Pass(replayLSN)
 		froze, err = tree.BeginFlush()
 	} else {

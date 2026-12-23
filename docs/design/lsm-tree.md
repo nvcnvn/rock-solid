@@ -33,7 +33,7 @@ Continues [On-disk format](on-disk-format.md#on-disk-format). Every index on a d
 
 ## Failure classes
 
-No TLA+ spec covers the tree; its Go tests, metamorphic ones included, check each class.
+No TLA+ spec covers the tree, only what a shard may claim once its flush ends; its Go tests, metamorphic ones included, check each class.
 
 | Failure | Mechanism | Checked by |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ No TLA+ spec covers the tree; its Go tests, metamorphic ones included, check eac
 | A flush or merge loses, adds or misorders entries | Run checks fail it; the index is rebuilt | (no spec checks this yet) `TestFlushCountCheck`, `TestMergeCountCheck`, `TestMergeOrderCheck`, `TestRunCheckRebuilds` |
 | A piece on disk fails its CRC32C during a rebuild | The rebuild fails `Corrupt`, for repair from a replica | (no spec checks this yet) `TestRebuildFromADamagedRunIsCorrupt` |
 | A check fails again before a checkpoint completes after a rebuild | The store stops: the fault is not in the log | (no spec checks this yet) `TestARunCheckFailingAfterARebuildStopsTheStore` |
-| A checkpoint fails | The frozen memtable and each merge step written whole are kept for the next; each checkpoint has its own number, so a shard's late reply to the failed one is not taken for the next, which may begin at the same LSN; the tree alone says which pieces are dead, and the log drops one that lands later | (no spec checks this yet) `TestFlushFailedKeepsFrozen`, `TestFailedCheckpointDuringSteps`, `TestALateReplyToAFailedCheckpointLosesNothing` (the checkpoint model's `neg-late-reply`), `TestAFailedCheckpointKeepsTheRunsAShardsTreeKeeps`, `TestAPieceThatLandsAfterItsCheckpointFailedIsDead` |
+| A checkpoint fails | The frozen memtable and each merge step written whole are kept for the next, which compacts a shard's log only to the frozen memtable's mark; each checkpoint has its own number, so a shard's late reply to the failed one is not taken for the next, which may begin at the same LSN; the tree alone says which pieces are dead, and the log drops one that lands later | [checkpoint model](../../models/checkpoint/checkpoint.tla) `HoldsAcked`, for the mark and the late reply; `TestFlushFailedKeepsFrozen`, `TestFailedCheckpointDuringSteps`, `TestALateReplyToAFailedCheckpointLosesNothing`, `TestAFailedCheckpointKeepsTheRunsAShardsTreeKeeps`, `TestAPieceThatLandsAfterItsCheckpointFailedIsDead`, `TestACheckpointAfterAFailedOneKeepsTheEntriesItDoesNotWrite` |
 | A crash between merge steps | A restart resumes past the bound | (no spec checks this yet) `TestRestartBetweenSteps` |
 | A filter skips the run holding a range removal | Filters hold no fragments; fragments are checked regardless | (no spec checks this yet) `TestFilterHoldsNoFragments` |
 | Merges stop: a worker never returns its step, or no worker takes one | `status` raises `disk_work_stuck` once a step has been out a minute, or the runs have stayed over the most the tree keeps that long with no step of its merges installed ([Runtime in Go](modularity.md#runtime-in-go)) | (no spec checks this yet) `TestHeldJobsAndAnIndexOverItsLimitShowInTheFacts`, `TestAMergeInstallingStepsKeepsTheIndexClockDown`, `TestAShardsMergeStepsLeaveTheIndexClockRunning`, `TestAStuckMergeOrCleanerIsNamed` |
