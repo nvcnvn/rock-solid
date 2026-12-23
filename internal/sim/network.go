@@ -405,3 +405,14 @@ func (s *Scheduler) violate(it *item) {
 		s.contract = fmt.Errorf("loop %d.%d freed buffer %+v of a send to %d.%d while the network still held it", it.from.Node, it.from.Loop, it.act.Msg.Buf, it.node, it.loop)
 	}
 }
+
+// DriverContract is the first time a machine broke the driver contract the network checks: it freed a
+// send's buffer before the network was done with it, or had a message to send that no link carries.
+func (s *Scheduler) DriverContract() error {
+	for _, n := range s.nodes {
+		if u := n.pool; s.contract == nil && u != nil && u.Unsent() > 0 {
+			s.contract = fmt.Errorf("node %d did not send %d messages over %d bytes", n.id, u.Unsent(), core.MaxMsgData)
+		}
+	}
+	return s.contract
+}

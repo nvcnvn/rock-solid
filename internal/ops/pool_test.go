@@ -95,3 +95,30 @@ func TestALoopStarvedOfAFrameRaisesItsPool(t *testing.T) {
 		t.Fatalf("explain node: %v\n%s", err, s)
 	}
 }
+
+// A message its sender could not send for its size is named with its loop or its link: 32 PGs stayed
+// stopped for hours because their members' answers were over a link's limit, and no view said so.
+func TestSendsOverALimitNameTheirLoopAndLink(t *testing.T) {
+	c := newCluster(2)
+	scenarios["over_message_limit"](c)
+	st := c.status()
+	const link = "closed 40 times with more to send than a link holds, the last 3s ago"
+	const loop = "7 messages not sent since it started, over the 16 MiB one may carry, the longest 18.0 MiB"
+	var texts []string
+	for _, it := range st.Now {
+		if it.Rule == "over_message_limit" {
+			texts = append(texts, it.Text)
+		}
+	}
+	if !slices.Equal(texts, []string{"node-1's link to node-2 " + link, "loop 2 on node-1: " + loop}) {
+		t.Fatalf("items %q", texts)
+	}
+	if s, err := st.Explain("node", "node-1"); err != nil || !strings.Contains(s, link) || !strings.Contains(s, loop) {
+		t.Fatalf("explain node: %v\n%s", err, s)
+	}
+	c.node(1).Links[0].OverLimitAgeUs = 60e6
+	c.node(1).Loops = nil
+	if st := c.status(); slices.ContainsFunc(st.Now, func(it Item) bool { return it.Rule == "over_message_limit" }) {
+		t.Fatalf("a close of a minute ago still shows: %+v", st.Now)
+	}
+}

@@ -71,6 +71,7 @@ var Rules = []Rule{
 	{"older_spec", Healthy, "each daemon pod's controller-revision-hash against the newest ControllerRevision its DaemonSet owns", "#daemon-restart-and-upgrade", "delete the pod when its node may restart, or run rock-solid upgrade"},
 	{"buffer_pool_full", Degraded, "each loop's buffer pool use and its links' closes for want of a buffer", "#node-facts", "collect a support bundle, whose rings.trace shows what the loop took buffers for, then restart the node to free them; a mount node's restart fails the write-back it buffers"},
 	{"lossy_link", Degraded, "each node's broken connections to its peers in the last hour, when each last broke, and why each last closed", "#roadmap-and-open-questions", "check the network between the two nodes"},
+	{"over_message_limit", Degraded, "each node's links closed with more to send than a link holds, and the messages its loops did not send for their length", "#node-facts", "if it lasts for minutes, collect a support bundle and report it: what these messages carry does not get through, and a restart sends the same again"},
 	{"safety_check_failed", SafetyFailed, "the auditor's violations", "#the-auditor", "collect a support bundle before changing anything"},
 	{"not_enough_read", NotEnoughRead, "no control-plane voter read, and the disks of the newest table the nodes read hold", "#health-states", "reach a control-plane voter or more nodes"},
 	{"no_control_plane_read", Degraded, "whether a control-plane voter that can read the control record answered", "#the-collector", "reach a control-plane voter"},
@@ -404,6 +405,9 @@ func (v *view) ruleItems(st *Status) {
 				}
 				st.Now = append(st.Now, item("lossy_link", text, explainNode(f.Node.ID)))
 			}
+			if l.OverLimit >= 2 && l.OverLimitAgeUs < linkHeld {
+				st.Now = append(st.Now, item("over_message_limit", fmt.Sprintf("%s's link to %s %s", NodeName(f.Node.ID), NodeName(l.Node), l.OverLimitText()), explainNode(f.Node.ID)))
+			}
 		}
 	}
 	for _, f := range v.read {
@@ -412,6 +416,9 @@ func (v *view) ruleItems(st *Status) {
 			// tracks how long its pool has been that full.
 			if l.Full() || l.Starved(linkHeld) || l.StarvedBatches > 0 {
 				st.Now = append(st.Now, item("buffer_pool_full", fmt.Sprintf("loop %d on %s: %s", l.Loop, NodeName(f.Node.ID), l.Text()), explainNode(f.Node.ID)))
+			}
+			if l.TooLong > 0 {
+				st.Now = append(st.Now, item("over_message_limit", fmt.Sprintf("loop %d on %s: %s", l.Loop, NodeName(f.Node.ID), l.TooLongText()), explainNode(f.Node.ID)))
 			}
 		}
 	}

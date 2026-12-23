@@ -507,6 +507,19 @@ func TestFreeingASendsBufferEarlyBreaksTheDriverContract(t *testing.T) {
 	}
 }
 
+func TestAMessageTooLongToSendBreaksTheDriverContract(t *testing.T) {
+	c := newCluster(1, sim.DefaultSettings(), nodes(2)...)
+	c.ping(0, 1)
+	c.settle(t)
+	if err := c.s.DriverContract(); err != nil {
+		t.Fatal(err)
+	}
+	c.s.Node(0).Pool().TooLong(core.MaxMsgData + 1)
+	if c.s.DriverContract() == nil {
+		t.Fatal("a message no link carries passed")
+	}
+}
+
 // A message's copy outlives its sender's buffer: losing it names it as it was sent.
 func TestALostCopyOfAFreedBufferKeepsItsType(t *testing.T) {
 	set := sim.DefaultSettings()

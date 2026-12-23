@@ -182,6 +182,7 @@ func steady(doc, last []byte) []byte {
 		l := &f.Links[i]
 		l.SendsLost, l.SendLostAgeUs = stickBand(at(was.Links, i).SendsLost, l.SendsLost), 0
 		l.NoBuffer, l.NoBufferAgeUs = uint32(stickBand(uint64(at(was.Links, i).NoBuffer), uint64(l.NoBuffer))), 0
+		l.OverLimit, l.OverLimitAgeUs = uint32(stickBand(uint64(at(was.Links, i).OverLimit), uint64(l.OverLimit))), 0
 	}
 	for i := range f.Dropped {
 		f.Dropped[i].Frames = stickBand(at(was.Dropped, i).Frames, f.Dropped[i].Frames)

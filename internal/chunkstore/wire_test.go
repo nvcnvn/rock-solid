@@ -717,3 +717,19 @@ func TestTraceNamesMessages(t *testing.T) {
 		t.Fatalf("a group message is %q", got)
 	}
 }
+
+func TestAttachRefusesAFrameNoLinkCarries(t *testing.T) {
+	pool := core.NewPool([][]byte{make([]byte, 2*core.MaxMsgData)}, 0)
+	var m core.Msg
+	if err := Attach(pool, &m, make([]byte, core.MaxMsgData), core.NoBuf); err != nil || pool.Use().TooLong != 0 {
+		t.Fatalf("the longest frame: %v, %+v", err, pool.Use())
+	}
+	pool.Free(m.Buf)
+	m = core.Msg{}
+	if err := Attach(pool, &m, make([]byte, core.MaxMsgData+1), core.NoBuf); err != ErrFrameTooLong {
+		t.Fatalf("a frame a byte over: %v", err)
+	}
+	if u := pool.Use(); u.TooLong != 1 || u.Longest != core.MaxMsgData+1 || u.Live != 0 {
+		t.Fatalf("pool %+v", u)
+	}
+}

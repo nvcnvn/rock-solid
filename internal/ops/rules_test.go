@@ -112,6 +112,10 @@ var scenarios = map[string]func(c *cluster){
 	"buffer_pool_full": func(c *cluster) {
 		c.node(1).Loops = []Loop{{Loop: 2, PoolBytes: 64 << 20, Used: 63 << 20, Live: 10512, LargestFree: 8 << 10, Refused: 312}}
 	},
+	"over_message_limit": func(c *cluster) {
+		c.node(1).Links = []Link{{Node: 2, OverLimit: 40, OverLimitAgeUs: 3e6}}
+		c.node(1).Loops = []Loop{{Loop: 2, PoolBytes: 64 << 20, TooLong: 7, Longest: 18 << 20}}
+	},
 	"no_control_plane_read": func(c *cluster) { c.unread = append(c.unread, 10) },
 	"electing":              func(c *cluster) { c.node(10).Replicas[0].Lease = false },
 	"no_leader":             func(c *cluster) { c.node(10).Replicas[0].Lease = false; c.noLead = Failover + time.Second },

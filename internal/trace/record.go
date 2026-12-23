@@ -493,6 +493,9 @@ const (
 
 var closeText = []string{"none", "peer_closed", "reset", "timeout", "error", "no_buffer", "too_big", "queue_full", "bad_frame", "replaced"}
 
+// OverLimit reports a close for more than a link holds or a message carries.
+func (c Close) OverLimit() bool { return c == CloseTooBig || c == CloseQueueFull }
+
 // Own reports a close for one of the driver's own limits or checks, not the socket's.
 func (c Close) Own() bool { return c >= CloseNoBuffer }
 

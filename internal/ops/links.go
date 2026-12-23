@@ -29,6 +29,8 @@ type Link struct {
 	HeldReserveBytes uint64    `json:"held_reserve_bytes"`
 	NoBuffer         uint32    `json:"no_buffer_closes"`
 	NoBufferAgeUs    core.Tick `json:"last_no_buffer_age_us"`
+	OverLimit        uint32    `json:"over_limit_closes"`
+	OverLimitAgeUs   core.Tick `json:"last_over_limit_age_us"`
 	SendsLost        uint64    `json:"sends_lost"`
 	SendLostAgeUs    core.Tick `json:"last_send_lost_age_us"`
 	SendLost         string    `json:"last_send_lost" name:"no"`
@@ -52,6 +54,16 @@ func (l *Link) Held() string {
 		s += fmt.Sprintf(", %.1f MiB of it a recovery's image", float64(l.HeldReserveBytes)/(1<<20))
 	}
 	return s
+}
+
+// OverLimitText is the link's closes over a limit as status and explain print them.
+func (l *Link) OverLimitText() string {
+	return fmt.Sprintf("closed %d times with more to send than a link holds, the last %s ago", l.OverLimit, us(l.OverLimitAgeUs))
+}
+
+// TooLongText is the messages the loop did not send for their length as status and explain print them.
+func (l *Loop) TooLongText() string {
+	return fmt.Sprintf("%d messages not sent since it started, over the %d MiB one may carry, the longest %.1f MiB", l.TooLong, core.MaxMsgData>>20, float64(l.Longest)/(1<<20))
 }
 
 // DroppedFrames is how many frames of one kind a loop dropped because they did not decode, unknown for one of another

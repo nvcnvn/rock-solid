@@ -70,6 +70,8 @@ type BufPool interface {
 	Keep(b IOBuf)
 	// Release drops a reference Keep took.
 	Release(b IOBuf)
+	// TooLong notes a message of n bytes, over MaxMsgData, that was not sent.
+	TooLong(n int)
 	// LargestFree is the most bytes one Alloc can take now, a walk of the pool, off the data path.
 	LargestFree() int
 	// Size is the bytes Alloc can ever hand out: the pool's, less its reserve.
