@@ -113,8 +113,8 @@ ghrun_hosted() {
 	sweep) echo "$prog: cancelling the seed sweep for $1 hosted slots" >&2; ghrun_cancel_sweep; return 0 ;;
 	'') refused="hosted: no answer from GitHub in 3 minutes" ;;
 	*)
-		if [ -n "$dev_cloud" ] && ((gates == 0)); then refused="hosted has $tries jobs of this machine queued or running, of $cap it may have, and $free free slots"
-		elif ((gates > 0)); then refused="hosted has $gates gate runs waiting for runners"
+		if ((gates > 0)); then refused="hosted has $gates gate runs waiting for runners"
+		elif [ -n "$dev_cloud" ] && ((cap == 3)); then refused="hosted has $tries jobs of this machine queued or running, $1 more would pass its 3"
 		elif ((tries + $1 > cap)); then refused="hosted has $tries try jobs queued or running, $1 more would pass the cap of $cap"
 		else refused="hosted has $free free slots for $1 jobs: $queued jobs queued for its 20"; fi ;;
 	esac
