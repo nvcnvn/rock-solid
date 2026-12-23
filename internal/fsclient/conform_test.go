@@ -44,11 +44,7 @@ func (r *fsRun) trace() {
 func (r *fsRun) tracePurges() {
 	r.trace()
 	r.conform.now, r.conform.purges = r.s.Time, true
-	for _, m := range r.reps {
-		if m.s != nil {
-			m.traced()
-		}
-	}
+	r.traced()
 	for _, d := range r.ds {
 		if d != nil {
 			r.conform.begins(d.session)
