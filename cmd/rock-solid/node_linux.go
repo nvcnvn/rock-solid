@@ -341,7 +341,7 @@ type deviceMachine struct {
 }
 
 func (m *deviceMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
-	m.dl.Out.Reset()
+	m.dl.Begin(ctx)
 	m.p.loops[m.dl.Cfg.Loop].mail.run(ctx)
 	if !wake(ev) {
 		m.dl.OnEvent(ctx, ev)

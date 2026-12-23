@@ -167,7 +167,9 @@ func (c *costRun) slow(ds ...*sim.Disk) {
 	}
 }
 
-func newCostRun(t *testing.T, seed uint64) *costRun {
+func newCostRun(t *testing.T, seed uint64) *costRun { return newCostRunOf(t, seed, 3) }
+
+func newCostRunOf(t *testing.T, seed uint64, copies int) *costRun {
 	r := newNodesRun(t, seed, loopPlants{})
 	r.noMount = true
 	for i, n := range devicesOn {
@@ -178,7 +180,7 @@ func newCostRun(t *testing.T, seed uint64) *costRun {
 	if err := r.setup(); err != nil {
 		t.Fatal(err)
 	}
-	r.rep3()
+	r.copies(copies)
 	if err := r.settle(); err != nil {
 		t.Fatal(err)
 	}

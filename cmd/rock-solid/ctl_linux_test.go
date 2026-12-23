@@ -19,6 +19,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
+	"github.com/nvcnvn/rock-solid/internal/driver/uring"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/meta"
@@ -685,12 +686,12 @@ func TestAVoterIsDialedAtEachOfItsAddressesInTurn(t *testing.T) {
 	}
 }
 
-// A voter started without -format whose log open fails at once (an empty disk file) exits with the
+// A voter started without -format whose log open fails at once (a disk of no blocks) exits with the
 // error, rather than stay up as a voter whose format failed does.
 func TestAVoterWhoseOpenFailsWithoutFormatExits(t *testing.T) {
 	t.Parallel()
 	disk := filepath.Join(testDir(t), "ctl-open-fails")
-	if err := os.WriteFile(disk, nil, 0o600); err != nil {
+	if err := os.WriteFile(disk, make([]byte, core.BlockSize), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Remove(disk) })
@@ -698,8 +699,9 @@ func TestAVoterWhoseOpenFailsWithoutFormatExits(t *testing.T) {
 	cfg.Listen = cfg.Voters[0].Addr
 	p, err := newCtl(cfg)
 	if err != nil {
-		t.Fatalf("newCtl refused the empty file before Run: %v", err)
+		t.Fatal(err)
 	}
+	p.m.disk = &uring.Disk{}
 	done := make(chan error, 1)
 	go func() { done <- p.Run() }()
 	select {

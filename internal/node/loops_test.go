@@ -1,6 +1,7 @@
 package node
 
 import (
+	"errors"
 	"testing"
 
 	"go.etcd.io/raft/v3/raftpb"
@@ -8,6 +9,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
@@ -30,6 +32,48 @@ func TestADeviceStartsWithWhatTheNodeHandedItBefore(t *testing.T) {
 	}
 	if d := dl.D; d.auth != at || d.table.Epoch != 4 || d.dropped != 5 {
 		t.Fatalf("the device started reporting to %+v on epoch %d, a delta of epoch %d dropped", d.auth, d.table.Epoch, d.dropped)
+	}
+}
+
+// The restart wait counts from the loop's start, not from the first membership, which a control plane that restarted with
+// the node sends only after its own: the two waits run beside each other. A loop never begun waits from the membership.
+func TestTheRestartWaitCountsFromTheLoopsStart(t *testing.T) {
+	const start = 100 * Interval
+	for _, begun := range []bool{true, false} {
+		pool := sim.NewPool(16<<20, 0)
+		at := func(d core.Tick) *core.Context { return &core.Context{Now: start + d, Raw: start + d, Pool: pool} }
+		dl := DeviceLoop{Cfg: DeviceConfig{Device: 7, Blocks: devBlocks, Store: storetest.Config(), Seed: 1, Group: group, Ctl: ctl}}
+		if begun {
+			dl.Begin(at(0))
+			dl.Begin(at(Interval))
+		}
+		took := at(3 * Interval)
+		dl.Take(took, &Output{Member: true})
+		want := start + lease.DefaultConfig.Lease
+		if !begun {
+			want += 3 * Interval
+		}
+		if end := dl.Cfg.Meta.Shard.Raft.Grantor.WaitEnd(lease.Now(took)); end != want {
+			t.Errorf("begun %v: the wait ends %d µs after the start, want %d", begun, end-start, want-start)
+		}
+	}
+}
+
+// The restart wait counts from Begin, so a loop does not begin before the daemon claimed its device, or failed to.
+func TestADevicesLoopDoesNotBeginBeforeItsDeviceIsClaimed(t *testing.T) {
+	for _, c := range []struct {
+		cfg    DeviceConfig
+		panics bool
+	}{{DeviceConfig{}, true}, {DeviceConfig{Blocks: devBlocks}, false}, {DeviceConfig{Err: errors.New("busy")}, false}} {
+		func() {
+			defer func() {
+				if r := recover(); (r != nil) != c.panics {
+					t.Errorf("Begin with %d blocks and error %v: panic %v", c.cfg.Blocks, c.cfg.Err, r)
+				}
+			}()
+			dl := DeviceLoop{Cfg: c.cfg}
+			dl.Begin(&core.Context{Now: 1, Raw: 1})
+		}()
 	}
 }
 
