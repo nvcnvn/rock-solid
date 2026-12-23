@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -124,4 +125,107 @@ func TestAFailedDirectWriteCutsNothingOfTheOtherNodes(t *testing.T) {
 			lock(1, unix.F_UNLCK)
 		})
 	}
+}
+
+// Two nodes write ranges of their own of one file with O_DIRECT and no lock. Node 1's page at 12 MiB is
+// acknowledged, not synced, as node 0's 2 MiB write at 4 KiB finds the volume full midway and its
+// kernel undoes it. Node 1's fsync then answers 0: its page is there, and node 0 stats, reads and
+// appends by the size it gave the file. Needs root and RS_FUSE_DIR.
+func TestAFailedDirectWriteLeavesTheOtherNodesUnsyncedPage(t *testing.T) {
+	const page, volume, far = 4096, 1 << 30, 12 << 20
+	mnts := twoMounts(t)
+	open := func(i int, flags int) int {
+		t.Helper()
+		fd, err := unix.Open(filepath.Join(mnts[i], "ranges"), unix.O_RDWR|unix.O_CREAT|unix.O_DIRECT|flags, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Close(fd) })
+		return fd
+	}
+	put := func(fd int, call uint64, off int64) {
+		t.Helper()
+		if n, err := unix.Pwrite(fd, aligned(call, page), off); n != page || err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	sync := func(fd int) {
+		t.Helper()
+		if err := unix.Fsync(fd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mine := open(0, 0)
+	put(mine, 1, 0)
+	sync(mine)
+	other := open(1, 0)
+	put(other, 2, far)
+
+	fill, err := os.Create(filepath.Join(mnts[0], "fill"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fill.Close(); _ = os.Remove(fill.Name()) })
+	if err := unix.Fallocate(int(fill.Fd()), 0, 0, volume-1<<20); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := unix.Pwrite(mine, aligned(3, 2<<20), page); err != unix.ENOSPC {
+		t.Fatalf("the call on a full volume answered %d, %v, want ENOSPC", n, err)
+	}
+	sync(other)
+	for i, fd := range []int{mine, other} {
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil || st.Size != far+page {
+			t.Errorf("node %d sees %d bytes, %v, want %d", i, st.Size, err, far+page)
+		}
+		got := aligned(0, page)
+		if n, err := unix.Pread(fd, got, far); n != page || err != nil || !bytes.Equal(got, aligned(2, page)) {
+			t.Errorf("node %d reads %d bytes, %v, of the page node 1 synced, or not that page", i, n, err)
+		}
+	}
+	if err := unix.Ftruncate(int(fill.Fd()), 0); err != nil {
+		t.Fatal(err)
+	}
+	app := open(0, unix.O_APPEND)
+	// The mount goes by the volume's room as it last read it.
+	n, err := unix.Write(app, aligned(4, page))
+	for end := time.Now().Add(20 * time.Second); err == unix.ENOSPC && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		n, err = unix.Write(app, aligned(4, page))
+	}
+	if n != page || err != nil {
+		t.Fatal(n, err)
+	}
+	sync(app)
+	got := aligned(0, 2*page)
+	if n, err := unix.Pread(mine, got, far); n != 2*page || err != nil || !bytes.Equal(got, append(aligned(2, page), aligned(4, page)...)) {
+		t.Errorf("node 0's append after it: %d bytes, %v, from node 1's page on, or not both pages", n, err)
+	}
+}
+
+// Two nodes each write three quarters of a volume with O_DIRECT, the first not calling fsync: the second is
+// refused once the volume is full but for what two raises of the first's allocation add. Needs root and
+// RS_FUSE_DIR.
+func TestDirectGrowthCountsInTheVolumesSizeOnTheOtherNode(t *testing.T) {
+	const page, chunk, volume, raises = 4096, 4 << 20, 1 << 30, 2 * 16 * 4 << 20
+	mnts := twoMounts(t)
+	var ends [2]int64
+	for i, mnt := range mnts {
+		fd, err := unix.Open(filepath.Join(mnt, []string{"a", "b"}[i]), unix.O_RDWR|unix.O_CREAT|unix.O_DIRECT, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Close(fd) })
+		for off := int64(chunk - page); off < volume*3/4; off += chunk {
+			if _, err := unix.Pwrite(fd, aligned(1, page), off); err == unix.ENOSPC && i == 1 {
+				break
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			ends[i] = off + page
+		}
+	}
+	if sum := ends[0] + ends[1]; sum > volume+raises {
+		t.Errorf("the volume of %d MiB holds files of %d and %d MiB", volume>>20, ends[0]>>20, ends[1]>>20)
+	}
+	t.Logf("node 0 wrote %d MiB of the volume's %d, then node 1 %d", ends[0]>>20, volume>>20, ends[1]>>20)
 }

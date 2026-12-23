@@ -30,28 +30,35 @@ func (m *Machine) asksCall(o *op, out *Output) bool {
 	return true
 }
 
-// undoes sets what o, a SETATTR of n's size with n's attributes just read, cuts to. The kernel's own
-// truncate names the size it held as its write failed, so every byte this node acknowledged before
-// lies under it, or as far past it as the node moved its appends (node.shift): it cuts down to there,
-// and to nothing another node committed, which the kernel may not have heard of, and never grows the
-// file, which another node may have cut. A program's cuts as asked. One that may be either fails,
-// reported by false, if it would cut bytes the kernel was not told of: the kernel drops the answer to
-// its own, and a program that then asks the size may cut.
-func (m *Machine) undoes(o *op, n *node) bool {
+// undone takes o, a SETATTR of n's size with n's attributes just read, for the kernel's own if a write
+// call sent it, and lowers what n shows past the committed size. The kernel names the size it held as
+// its write failed, so every byte this node acknowledged before lies under it, or as far past it as the
+// node moved its appends (node.shift). Nothing is sent: a truncate would have every node drop what
+// it wrote past its size and has not committed. What the failed call stored stays, unread past the size
+// as a dead client's is.
+func (m *Machine) undone(o *op, n *node) bool {
+	if !o.asked || o.creds.Call != CallWrite || m.plant.undoCuts {
+		return false
+	}
+	n.written, n.failed, m.changed = min(n.written, o.from+n.shift), false, true
+	return true
+}
+
+// mayUndo reports that o, whose caller the driver can't tell, may be the kernel's own and take away
+// what is not the failed call's: bytes another node committed and the kernel was not told of, or,
+// if a direct write of the file failed or o was sent before a restart, any. The kernel drops the answer
+// to its own; a program that then asks the size may cut.
+func (m *Machine) mayUndo(o *op, n *node) bool {
 	s := &o.req.Setattr
 	h := m.handles[s.Fh]
-	if o.req.Opcode != fuseproto.OpSetattr || !o.asked || o.creds.Call == CallTruncate || m.plant.undoCuts {
-		return true
+	if !o.asked || o.creds.Call != CallUnknown || m.plant.undoCuts || h == nil || !h.odirect {
+		return false
 	}
 	size := shown(n).Size
 	keep := min(max(o.from+n.shift, n.others), size)
-	if o.creds.Call == CallWrite {
-		s.Size = keep
-		return true
-	}
-	if s.Size >= keep || h == nil || !h.odirect || n.told >= keep && !n.failed && o.req.Unique&fuseproto.UniqueResend == 0 {
-		return true
+	if s.Size >= size || (s.Size >= keep || n.told >= keep) && !n.failed && o.req.Unique&fuseproto.UniqueResend == 0 {
+		return false
 	}
 	n.failed = false
-	return false
+	return true
 }
