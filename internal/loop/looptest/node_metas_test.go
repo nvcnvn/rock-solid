@@ -30,7 +30,7 @@ import (
 // over the wire from peer, and the device's answers are kept by token, with the group each token
 // was sent to. Raft timers reach the device only while ticking, so the loop settles.
 type nodeMetas struct {
-	t       *testing.T
+	t       testing.TB
 	sd      *storetest.SimDisk
 	s       *sim.Scheduler
 	l       *loop.Loop
@@ -201,12 +201,12 @@ func metaTemplate() meta.RoundConfig {
 }
 
 // bootAt is the storage of a group's one voter whose configuration is at index.
-func bootAt(t *testing.T, index uint64) *raftshard.Storage {
+func bootAt(t testing.TB, index uint64) *raftshard.Storage {
 	return bootOf(t, index, raftpb.ConfState{Voters: []uint64{1}})
 }
 
 // bootOf is the storage of a group's voter whose configuration cs is at index.
-func bootOf(t *testing.T, index uint64, cs raftpb.ConfState) *raftshard.Storage {
+func bootOf(t testing.TB, index uint64, cs raftpb.ConfState) *raftshard.Storage {
 	storage := raftshard.NewStorage()
 	if err := storage.ApplySnapshot(raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: index, Term: 1, ConfState: cs}}); err != nil {
 		t.Fatal(err)
@@ -412,7 +412,7 @@ func TestADeviceServesReadsOfTheGroupsItLeads(t *testing.T) {
 	}
 }
 
-func key(t *testing.T, k *meta.Key) []byte {
+func key(t testing.TB, k *meta.Key) []byte {
 	b, err := meta.AppendKey(nil, k)
 	if err != nil {
 		t.Fatal(err)
