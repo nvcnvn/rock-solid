@@ -210,11 +210,12 @@ St(p, i, d) == ivs[p][i].st[d]
 UpIn(p, i) == {d \in Mem(p, i) : St(p, i, d) = "up"}
 LiveCnt(p, i) == Cardinality({d \in Mem(p, i) : St(p, i, d) # "down"})
 UpSeq(p, i) == SelectSeq(ivs[p][i].mem, LAMBDA d : St(p, i, d) = "up")
-PrimDisk(p, i) ==
+NoneUp(p, i) == \A j \in 1..Len(ivs[p][i].mem) : St(p, i, ivs[p][i].mem[j]) # "up"
+FirstUp(p, i) ==
     LET m == ivs[p][i].mem
-        J == {j \in 1..Len(m) : St(p, i, m[j]) = "up"}
-    IN IF J = {} THEN 0 ELSE m[Min(J)]
-PrimNode(p, i) == IF PrimDisk(p, i) = 0 THEN 0 ELSE dnode[PrimDisk(p, i)]
+    IN m[CHOOSE j \in 1..Len(m) : St(p, i, m[j]) = "up" /\ \A h \in 1..j - 1 : St(p, i, m[h]) # "up"]
+PrimDisk(p, i) == IF NoneUp(p, i) THEN 0 ELSE FirstUp(p, i)
+PrimNode(p, i) == IF NoneUp(p, i) THEN 0 ELSE dnode[FirstUp(p, i)]
 IvAt(n, p) == tbl[ep[n]][p].iv
 LaAt(n, p) == tbl[ep[n]][p].la
 \* Table e names disk d in p from the older of its last activated interval (la)
@@ -2475,9 +2476,9 @@ NewEp(g, h) ==
 
 OpenGrant(g, h) ==
     /\ ~Clocks
+    /\ ~(GrantLive(g, h) /\ hl[h][g].has /\ ~gr[g][h].fg)
     /\ Needs(h, g)
     /\ CanGrant(g, h)
-    /\ ~(GrantLive(g, h) /\ hl[h][g].has /\ ~gr[g][h].fg)
     /\ gr' = [gr EXCEPT ![g][h] = [@ EXCEPT !.ep = NewEp(g, h), !.live = TRUE, !.fg = FALSE]]
     /\ hl' = [hl EXCEPT ![h][g] = [@ EXCEPT !.has = TRUE, !.ep = NewEp(g, h)]]
     /\ UNCHANGED <<ctlVars, nodeVars, priVars, dataVars, rw, clockVars, raftVars>>
@@ -3334,17 +3335,23 @@ Repair ==
 
 \* Steps that follow from the state: with two clocks per node they happen
 \* before time passes, so that time multiplies only the choices below.
+\* Leads and OwnCopy are conditions of the steps under them, named first as TLC
+\* would work out every other condition for each disk and version. The step
+\* says each again, so spec mutation that drops one of the two changes nothing.
 Protocol ==
     \/ Reactive
     \/ \E n \in Node \ stale : \E e \in {ep[n] + 1, Len(tbl)} : Adopt(n, e)
     \/ \E n \in Node, p \in PG : Peer(n, p) \/ Activate(n, p) \/ CounterOut(n, p) \/ AskNext(n, p) \/ RestartAsk(n, p)
                                  \/ ReportRecovered(n, p)
     \/ \E d \in Disk : Persist(d) \/ FailFull(d)
-    \/ \E n \in Node, p \in PG, c \in Chunk, d \in Disk : Recover(n, p, c, d) \/ FullLate(n, p, c, d)
+    \/ \E n \in Node, p \in PG :
+         /\ Leads(n, p)
+         /\ \E c \in Chunk, d \in Disk : Recover(n, p, c, d) \/ FullLate(n, p, c, d)
     \/ \E n \in Node, c \in Chunk, x \in dec :
-         \/ RecoverLate(n, c, x)
-         \/ \E v \in {x.kept[c]} \cup {r.v : r \in vers}, s \in Disk : RecoverOver(n, c, x, v, s)
-         \/ \E s \in Disk : RecoverReplay(n, c, x, s)
+         /\ OwnCopy(n, c, x)
+         /\ \/ RecoverLate(n, c, x)
+            \/ \E v \in {x.kept[c]} \cup {r.v : r \in vers}, s \in Disk : RecoverOver(n, c, x, v, s)
+            \/ \E s \in Disk : RecoverReplay(n, c, x, s)
     \/ \E i \in 1..Len(Writes) : Send(i)
     \/ \E n \in Node : \E x \in pin[n] : Order(n, x) \/ Reanswer(n, x) \/ Stale(n, x) \/ Refuse(n, x)
     \/ \E m \in rm : Deliver(m) \/ PastRefuses(m) \/ FullRefuses(m) \/ UnheardRefuses(m)
@@ -3369,7 +3376,7 @@ Choices ==
     \/ \E n \in Node : ApplyFence(n)
     \/ \E n \in Node : Isolate(n)
     \/ \E m \in rm : MemberFail(m) \/ GoneRefuses(m)
-    \/ \E n \in Node, c \in Chunk, d \in Disk : GoneRefusesRecovery(n, c, d)
+    \/ \E n \in Node, c \in Chunk : Leads(n, ChunkPG[c]) /\ \E d \in Disk : GoneRefusesRecovery(n, c, d)
     \/ \E n \in Node, r \in ownw : OwnFail(n, r)
     \/ \E r \in pend : LoseAnswer(r)
     \/ \E n \in Node : \E x \in pin[n] : LoseReanswer(n, x)
@@ -3382,7 +3389,7 @@ Choices ==
          to \in plan.f \cup (IF "heal" \in plan.f THEN {"ok"} ELSE {})
          /\ Target(h) /\ Target(g) /\ (Raft => 1 \in {h, g})
          /\ NetFault(h, g, to)
-    \/ \E n \in Node, Q \in SUBSET Node, forced \in BOOLEAN : Elect(n, Q, forced)
+    \/ Raft /\ \E n \in Node, Q \in SUBSET Node, forced \in BOOLEAN : Elect(n, Q, forced)
     \/ \E n, v \in Node : Transfer(n, v)
     \/ \E n \in Node : EndTransfer(n)
     \/ \E n \in Node : StepDown(n)
@@ -4039,10 +4046,9 @@ RefillDone == Plan(<<Mark(3, "down"), AddM(2, 3, 1), RemoveM(2)>>, Partial2, {})
 RefillBack == Plan(<<Mark(3, "down"), AddM(2, 3, 1), Mark(2, "down"), Mark(2, "up"), RemoveM(2)>>, Partial2, {})
 RefillStay == Plan(<<Mark(3, "down"), AddM(2, 3, 1), Mark(2, "down"), Mark(3, "up"), StayM(2, 3, 2), RemoveM(2)>>, Partial2, {})
 Refilled(x) == [x EXCEPT !.f = {"restart", "format"}]
-\* ci-refills-stay, -primary, -down-restart and -two fit 5 minutes with one partial
-\* write; the -second configurations of the last two have the other.
+\* ci-refills-stay, -primary, -down-restart and -two take one partial write. The
+\* other alone, to block 2, is the same with the blocks renamed: no rule orders them.
 OneWrite(x) == [x EXCEPT !.w = <<Partial2[1]>>]
-SecondWrite(x) == [x EXCEPT !.w = <<Partial2[2]>>]
 RefillPlans == WithFlags({Refilled(RefillDone)}, {"past", "late"})
 \* ci-image: Y on the primary alone, dropped while the member is down, so the
 \* primary holds X as its image; the member's disk is formatted and replaced,
@@ -4084,10 +4090,9 @@ ImageRestartCutPlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, Partial2, {"restar
 ReplayDropsPlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, Partial2, {"restart", "aimed", "format"})
                       EXCEPT !.k = 2]}
 RefillBackDownPlans == {Refilled(RefillBack)}
-\* ci-refills-down splits deep-refills-down by fault, and the restart by write.
+\* ci-refills-down splits deep-refills-down by fault.
 RefillDownFormatPlans == WithFlags({[RefillBack EXCEPT !.f = {"format"}]}, {"late"})
 RefillDownRestartPlans == WithFlags({[OneWrite(RefillBack) EXCEPT !.f = {"restart"}]}, {"past", "late"})
-RefillDownRestartSecond == WithFlags({[SecondWrite(RefillBack) EXCEPT !.f = {"restart"}]}, {"past", "late"})
 \* deep-refills-stay restarts any node; ci-refills-stay node 2, the first primary,
 \* and ci-refills-stay-node1 node 1, with the plan's faults otherwise kept. Node 3's
 \* restart does not fit 5 minutes, with or without folds or with a chunk counter
@@ -4114,7 +4119,6 @@ RefillTogether == Plan(<<Mark(3, "down"), Mark(2, "down"),
 RefillLostSecond == Plan(<<Mark(3, "down"), AddM(2, 3, 1), Mark(2, "down"), LostM(3),
                            Tab(2, <<1, 4, 2>>, <<"up", "up", "down">>, {2}), Mark(2, "up"), RemoveM(2)>>, Partial2, {})
 RefillTwoPlans == WithFlags({OneWrite(RefillSecond)}, {"past", "late"})
-RefillTwoSecond == WithFlags({SecondWrite(RefillSecond)}, {"past", "late"})
 RefillSecondPlans == {RefillSecond}
 RefillTogetherPlans == WithFlags({RefillTogether}, {"past", "late"})
 RefillLostPlans == {RefillLostSecond}
@@ -4243,11 +4247,11 @@ ListerPrimaryPlans == {Plan(<<Mark(3, "down"), Mark(3, "up"), Rot(1)>>, Partial,
 \* again. ci-resend-held: the chunk left one clean copy, as in HeldPlans.
 \* ci-resend-recovered: a member down for the writes, back, recovered and made
 \* primary; marked down, it may refuse a write sent before ("past").
-\* ci-resend-recovered-late: the same with late copies in place of "past", apart
-\* so each fits the ci budget (ci-resend-held takes both). The recovered plans
+\* The recovered plans
 \* send X alone: with Y as well, neg-resend-recovery-ids passed 4 million
 \* states in 10 minutes unbroken. ci-resend-trim: the refusal and the recovered
-\* plans with trimming. neg-resend-recovery-live-only needs Y
+\* plans with late copies and trimming, a step a behavior may leave out, so it
+\* holds those with none too. neg-resend-recovery-live-only needs Y
 \* to overwrite X, so its member comes back as primary in one table.
 Resend == <<[c |-> 1, blk |-> 1, whole |-> TRUE, inc |-> 0, re |-> 0, after |-> 0],
             [c |-> 1, blk |-> 1, whole |-> TRUE, inc |-> 0, re |-> 0, after |-> 0]>>
@@ -4255,12 +4259,11 @@ ResendPlans == {Plan(<<Rot(1)>>, Resend, {"lose"}), Plan(<<>>, Resend, {"lose", 
 ResendFailPlans == WithFlags({Plan(<<>>, Resend, {"lose", "mfail"})}, {"past", "late"})
 ResendHeldPlans == WithFlags({Plan(<<Mark(3, "down"), Mark(3, "up"), Mark(2, "down")>>, <<Resend[1]>>, {"lose"})}, {"past", "late"})
 ResendRecoveredPlans == {Plan(<<Mark(2, "down"), Mark(2, "up"), Rot(1)>>, <<Resend[1]>>, {"lose", "past"})}
-ResendRecoveredLatePlans == {Plan(<<Mark(2, "down"), Mark(2, "up"), Rot(1)>>, <<Resend[1]>>, {"lose", "late"})}
-\* ci-resend-fence: X sent with member 2 down, its answer lost; member 2 back
+\* neg-resend-fence: X sent with member 2 down, its answer lost; member 2 back
 \* and recovered, then member 1 down, so that 2 leads, X sent again, and X's
 \* session fenced on node 1: a copy from node 1 once it holds the fence
-\* carries no entry of X (neg-resend-fence); ci-resend-fence-trim: the same
-\* with "trim", whose copy carries no watermark either.
+\* carries no entry of X. ci-resend-fence-trim: the same with "trim", whose copy
+\* carries no watermark either; a behavior that trims nothing is in it too.
 ResendFencePlans == {Plan(<<Mark(2, "down"), Mark(2, "up"), Mark(1, "down")>>, <<Resend[1]>>, {"lose", "fence1"})}
 ResendFenceTrimPlans == WithFlags(ResendFencePlans, {"trim"})
 ResendOverwrittenPlans == {Plan(<<Mark(2, "down"), Tab(1, <<2, 1, 3>>, <<"up", "up", "up">>, {})>>, Resend, {})}
@@ -4292,21 +4295,18 @@ PeerPlans == PeerPlansReplica \cup PeerPlansPrimary
 PrimaryBackPlans == {PrimaryBack}
 PrimaryAwayPlans == {PrimaryAway}
 RestartPlans == {Reformatted, ReplicaThenMaint, Restarted, DownBackMoved}
-\* ci-restarts-at1..3 and ci-restarts-moved split them, each under the budget.
-\* ReplicaThenMaint, whose moved replica stays a leaving member, is past the
-\* budget beside the others: at step 1 ci-restarts-at1-maint checks it alone
-\* with node 2 restarting and ci-restarts-at1-maint13 with node 1 or 3; at
-\* step 2 ci-restarts-at2 checks it with node 1 restarting,
-\* ci-restarts-at2-maint with node 2 and ci-restarts-at2-maint3 with node 3.
-\* With one fault at most, a behavior restarts one node or none, so the parts
-\* cover it all.
+\* ci-restarts-moved checks the largest, and ci-restarts-at1..3 the others by the
+\* plan step the one restart comes at. Reformatted restarts no node and Restarted
+\* has no change, so ci-restarts-at1, which takes every behavior with no restart
+\* or one at step 1, holds both whole; at steps 2 and 3 ReplicaThenMaint alone
+\* is left. At step 2 it is split by the node that restarts: 1 in
+\* ci-restarts-at2, 2 or 3 in ci-restarts-at2-maint. With one fault at most, a
+\* behavior restarts one node or none.
 RestartPlansMoved == {DownBackMoved}
 RestartPlansStill == WithFlags(RestartPlans \ RestartPlansMoved, {"late"})
 RestartPlansMaint == WithFlags({ReplicaThenMaint}, {"late"})
-RestartPlansAt1 == RestartPlansStill \ RestartPlansMaint
-RestartPlansAt2 == RestartPlansAt1 \cup WithFlags(RestartPlansMaint, {"aimed1"})
-RestartPlansAt2Maint == WithFlags(RestartPlansMaint, {"aimed"})
-RestartPlansAt2Maint3 == WithFlags(RestartPlansMaint, {"stop2"})
+RestartPlansMaint1 == WithFlags(RestartPlansMaint, {"aimed1"})
+RestartPlansMaint23 == WithFlags(RestartPlansMaint, {"aimed"}) \cup WithFlags(RestartPlansMaint, {"stop2"})
 \* neg-report-before-activate: ReplicaThenMaint with no restart. The decision
 \* of the interval that adds disk 1 stalls once the maintenance table follows
 \* it, so the new member never gets the kept write's list.

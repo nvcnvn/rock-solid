@@ -4,23 +4,15 @@
 \* ordered in.
 EXTENDS epoch
 
-\* Next with a restart only while the plan is at step 1, step 2, or step 3 or
-\* later. Restart is a choice, never a Protocol step, so fairness is unchanged:
-\* a behavior of Spec or FairSpec with its one restart is in the part of the
-\* step it came at, and one with none is in every part.
+\* Next with a restart only while the plan is at step 1. Restart is a choice,
+\* never a Protocol step, so fairness is unchanged.
 NextAt1 == Next /\ (run' = run \/ step = 1)
-NextAt2 == Next /\ (run' = run \/ step = 2)
-NextAt3 == Next /\ (run' = run \/ step >= 3)
 SpecAt1 == Init /\ [][NextAt1]_vars
-SpecAt2 == Init /\ [][NextAt2]_vars
-SpecAt3 == Init /\ [][NextAt3]_vars
 
 \* By the node that restarts first: a behavior whose first restart is of a
 \* node in N is in the part of N, any restart allowed after it; one with none
 \* is in every part.
 RestartOnly(N) == (\E n \in Node : run[n] > 1) \/ \A n \in Node \ N : run'[n] = run[n]
-SpecAt1Node2 == Init /\ [][NextAt1 /\ RestartOnly({2})]_vars
-SpecAt1Others == Init /\ [][NextAt1 /\ RestartOnly({1, 3})]_vars
 SpecNode1 == Init /\ [][Next /\ RestartOnly({1})]_vars
 SpecNode2 == Init /\ [][Next /\ RestartOnly({2})]_vars
 SpecNode3 == Init /\ [][Next /\ RestartOnly({3})]_vars
@@ -29,7 +21,7 @@ SpecNode3 == Init /\ [][Next /\ RestartOnly({3})]_vars
 \* to hi, and no plan step past hi before one; or no restart. A behavior with
 \* its one restart is in the part of its step, one with none in NoRestart; at
 \* step 2 a part may take node 2's restart or another's.
-\* Stopping the plan breaks fairness, so a FairSpec configuration uses NextAt.
+\* Stopping the plan breaks fairness, so a FairSpec configuration uses NextAt1.
 RestartIn(lo, hi) == /\ Next
                      /\ run' = run \/ step \in lo..hi
                      /\ step' <= hi \/ \E n \in Node : run[n] > 1
