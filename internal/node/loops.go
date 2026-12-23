@@ -15,6 +15,7 @@ type NodeLoop struct {
 	Cfg Config
 	N   *Node
 	Out Output
+	sv  meta.Server
 }
 
 // Begin empties Out for a new call and starts the node at the loop's first.
@@ -80,15 +81,29 @@ func (m *DeviceLoop) OnEvent(ctx *core.Context, ev *core.Event) {
 	case m.D != nil:
 		m.D.OnEvent(ctx, ev, &m.Out)
 	case ev.Kind != core.EvNetRecv:
-	case ev.Msg.Group() && len(ev.Msg.Inline()) > 9 && ev.Msg.Inline()[9] == meta.KindTxn:
-		m.Out.Actions = m.sv.ServeRound(ctx, ev, nil, m.Out.Actions)
-	case ev.Msg.Group() && len(ev.Msg.Inline()) > 9 && ev.Msg.Inline()[9] == meta.KindRead:
-		m.Out.Actions = m.sv.ServeRead(ctx, ev, nil, m.Out.Actions)
-	case ev.Msg.Group() && len(ev.Msg.Inline()) > 9 && ev.Msg.Inline()[9] == meta.KindExport:
-		m.Out.Actions = m.sv.ServeExport(ctx, ev, nil, m.Out.Actions)
 	default:
-		free(ctx, &ev.Msg)
+		var ok bool
+		if m.Out.Actions, ok = notHere(ctx, &m.sv, ev, m.Out.Actions); !ok {
+			free(ctx, &ev.Msg)
+		}
 	}
+}
+
+// notHere answers ev, if a Txn, Read or export for a metadata group, as a server with no replica of
+// it, and reports whether it was one: its sender has no timeout, so one dropped waits for good.
+func notHere(ctx *core.Context, sv *meta.Server, ev *core.Event, acts []core.Action) ([]core.Action, bool) {
+	if ev.Kind != core.EvNetRecv || !ev.Msg.Group() {
+		return acts, false
+	}
+	switch _, kind, _, _ := meta.Peek(&ev.Msg); kind {
+	case meta.KindTxn:
+		return sv.ServeRound(ctx, ev, nil, acts), true
+	case meta.KindRead:
+		return sv.ServeRead(ctx, ev, nil, acts), true
+	case meta.KindExport:
+		return sv.ServeExport(ctx, ev, nil, acts), true
+	}
+	return acts, false
 }
 
 // OnLog hands the device an event of its store's log.
