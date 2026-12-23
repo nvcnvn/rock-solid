@@ -218,6 +218,21 @@ is not counted lost: the next read or scrub pass tries it again. The daemon forg
 restarts, and the scrub's next pass finds them again
 ([Read repair and scrub](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/chunkstore.md#read-repair-and-scrub)).
 
+### SQLite says "database disk image is malformed"
+
+SQLite gives this error for a damaged file, and also when a read of a healthy one fails with `EIO`. The
+second is what to expect after a node was cut off, asleep or stopped for longer than its session lease:
+files opened before that fail with `EIO` ([Guarantees and limits](../concepts/guarantees.md)). Don't
+delete or restore the database on the message alone. Restart the program, so that it opens the file again,
+and check it:
+
+```console
+$ sqlite3 <database> "PRAGMA integrity_check"
+```
+
+`ok` means the file is whole, and an interrupted transaction was rolled back. Anything else is damage:
+keep a copy of the database and its `-journal` file, and [collect a support bundle](#collect-a-support-bundle).
+
 ### A disk's segments stay in use after a delete
 
 Deleted data leaves the pool's stored and free figures and its disks' fill as soon as the delete is made,
