@@ -363,6 +363,27 @@ func (r *purgeRun) run() error {
 	return r.finish(purgeFiles)
 }
 
+// addrs is the longest list of the disks' loops a device was told.
+func (r *purgeRun) addrs() []meta.DiskAddr {
+	var addrs []meta.DiskAddr
+	for _, s := range r.ns {
+		for _, dm := range s.dms {
+			if dm.dl.D != nil && len(dm.dl.D.ph.addrs) > len(addrs) {
+				addrs = dm.dl.D.ph.addrs
+			}
+		}
+	}
+	return addrs
+}
+
+// handAddrs hands the mount's client the disks' loops. A disk that just joined may be in the table
+// before a heartbeat's answer brings its loop, so the run hands them again while writes wait, as a node does its mount.
+func (r *purgeRun) handAddrs() {
+	for _, a := range r.addrs() {
+		r.cl.SetAddr(a.Disk, a.At)
+	}
+}
+
 // handTable hands the mount's client the leader's placement table once the client asked for one
 // newer than its own and the leader holds one, as a node's table fetch would: a write refused for
 // an older epoch waits for that table.
@@ -388,15 +409,7 @@ func (r *purgeRun) write() error {
 	sr := r.ns[0]
 	ctx4 := r.s.Node(sr.id).Context()
 	session, _ := sr.nl.N.Session(&ctx4)
-	var addrs []meta.DiskAddr
-	for _, s := range r.ns {
-		for _, dm := range s.dms {
-			if dm.dl.D != nil && len(dm.dl.D.ph.addrs) > len(addrs) {
-				addrs = dm.dl.D.ph.addrs
-			}
-		}
-	}
-	if session == 0 || len(addrs) == 0 {
+	if session == 0 || len(r.addrs()) == 0 {
 		return errors.New("no session or disk addresses for the mount")
 	}
 	table := *r.vs[r.nodesRun.leader()].h.Control().Table()
@@ -406,9 +419,7 @@ func (r *purgeRun) write() error {
 	}
 	r.s.Node(r.mount.Node).Call(r.mount, func(ctx *core.Context, acts []core.Action) []core.Action {
 		r.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: session, Incarnation: 1})
-		for _, a := range addrs {
-			r.cl.SetAddr(a.Disk, a.At)
-		}
+		r.handAddrs()
 		r.cout.Reset()
 		r.cl.SetTable(ctx, table, &r.cout)
 		for vol := range r.vols {
@@ -423,7 +434,7 @@ func (r *purgeRun) write() error {
 		}
 		return append(acts, r.cout.Actions...)
 	})
-	if !r.until(setupWithin, func() bool { r.handTable(); return r.written == r.vols*r.files*fileChunks }) {
+	if !r.until(setupWithin, func() bool { r.handAddrs(); r.handTable(); return r.written == r.vols*r.files*fileChunks }) {
 		return fmt.Errorf("at %d %d of the mount's writes were answered", r.s.Time(), r.written)
 	}
 	return nil
