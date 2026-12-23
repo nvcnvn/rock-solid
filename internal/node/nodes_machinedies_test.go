@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
@@ -169,6 +170,32 @@ func TestAStopOfTheWholeNetworkHasANewLeaderMarkNoLiveDiskDown(t *testing.T) {
 			}
 			if c.anyDown() {
 				t.Errorf("seed %d: a disk is still down 25 s after the network is back", seed)
+			}
+		})
+	})
+}
+
+// Every machine of a cluster of one-copy PGs restarts at once, as one machine with the only voter does: its storage node's
+// restart wait runs beside the voter's, not after it, and each write waits for one of them, an election and a table.
+func TestAWriteWaitsOutOneRestartWaitWhenVoterAndStoreRestartTogether(t *testing.T) {
+	was := devicesOn
+	devicesOn = []int{0, 1, 1}
+	t.Cleanup(func() { devicesOn = was })
+	t.Run("run", func(t *testing.T) {
+		seeds.Run(t, 0, 6, func(seed uint64) {
+			c := newCostRunOf(t, seed, 1)
+			c.pause = costPause
+			c.onlyPrimariesOn(c.node)
+			c.run(costLead)
+			c.r.s.CrashFor(c.node, 300_000)
+			for v := range c.r.vs {
+				c.r.crash(uint32(v)+firstVoter, 300_000, c.r.s.Time()+Interval)
+			}
+			c.run(20 * Interval)
+			longest := c.longestPause()
+			t.Logf("seed %d: longest pause %.1f s", seed, float64(longest)/1e6)
+			if longest > 2*lease.DefaultConfig.Lease+Interval {
+				t.Errorf("seed %d: writes waited %.1f s", seed, float64(longest)/1e6)
 			}
 		})
 	})

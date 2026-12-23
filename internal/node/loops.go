@@ -37,7 +37,7 @@ func (m *NodeLoop) Take(ctx *core.Context, device uint64, o *DeviceOutput) {
 // node's loop takes. Until the Device starts the loop keeps the voter the node last moved to and
 // the newest placement table and delta, which the Device takes as it starts, answers a Txn or
 // Read as a server with no replica of its group does, and drops other messages. Cfg.Meta's tree
-// is the caller's; the loop draws its Raft seed and leases at the start.
+// is the caller's; the loop draws its Raft seed and leases as the Device starts.
 type DeviceLoop struct {
 	Cfg    DeviceConfig
 	D      *Device
@@ -45,6 +45,9 @@ type DeviceLoop struct {
 	early  Output
 	sv     meta.Server
 	plants loopPlants
+	// began is the loop's first Begin, which the restart wait counts from: the device was claimed
+	// before it, so no earlier run grants a lease past it.
+	began lease.Time
 }
 
 type loopPlants struct {
@@ -53,6 +56,22 @@ type loopPlants struct {
 	dropPreStartTable, keepFirstVoter bool
 	// purge are the device's.
 	purge purgePlants
+}
+
+// Begin empties Out for a new call and notes when the loop's first came. It panics unless the caller opened the device, which
+// claims it, and so knows its Blocks, or failed to.
+func (m *DeviceLoop) Begin(ctx *core.Context) {
+	if m.Cfg.Blocks == 0 && m.Cfg.Err == nil {
+		panic("node: a device's loop began before its device was claimed")
+	}
+	m.Out.Reset()
+	m.note(ctx)
+}
+
+func (m *DeviceLoop) note(ctx *core.Context) {
+	if m.began == (lease.Time{}) {
+		m.began = lease.Now(ctx)
+	}
 }
 
 // OnEvent hands the device ev.
@@ -89,10 +108,11 @@ func (m *DeviceLoop) Take(ctx *core.Context, o *Output) bool {
 		m.keep(o)
 		return false
 	}
+	m.note(ctx)
 	rng := core.NewRand(^m.Cfg.Seed)
 	raft := &m.Cfg.Meta.Shard.Raft
 	raft.Seed, raft.Holder = rng.Uint64(), lease.NewHolder(lease.DefaultConfig)
-	raft.Grantor = lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), lease.Now(ctx))
+	raft.Grantor = lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), m.began)
 	m.Cfg.Meta.Shard.CheckBudget = &meta.CheckBudget{}
 	m.Cfg.Metas = MetaSettingsOf(m.Cfg.metaOf(o.Plans), m.Cfg.Group, o.Plans, o.Disks)
 	m.D = NewDevice(ctx, m.Cfg, &m.Out)
