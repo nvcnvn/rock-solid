@@ -100,7 +100,9 @@ type Mount struct {
 	// slept is the Sleep the kernel's attributes are good for (Sleep); woke is set by a drop of
 	// them until the flush that writes it.
 	slept Sleep
-	woke  bool
+	// resumedSent are the sessions the predecessor left with requests in hand (FirstSent).
+	resumedSent []FirstSent
+	woke        bool
 	// adopted is the handles the predecessor gave the kernel, until the machine takes them.
 	adopted []Handle
 	// adoptedLocks is the locks the predecessor's owners held, until the machine takes them.
@@ -330,14 +332,6 @@ func (g *Mount) Session() uint64 {
 // incarnations; the next SetSession serves what the mount held.
 func (g *Mount) Settled() { g.unsettled = false }
 
-// resentOrder is a held frame's unique if the kernel resent it, else past every unique.
-func resentOrder(frame []byte) uint64 {
-	if u := binary.LittleEndian.Uint64(frame[8:]); u&fuseproto.UniqueResend != 0 {
-		return u &^ fuseproto.UniqueResend
-	}
-	return 1<<64 - 1
-}
-
 // Params are the INIT parameters the mount negotiated, false before the kernel's INIT: a
 // successor adopting the mount checks them (Adopt).
 func (g *Mount) Params() (fuseproto.Params, bool) { return g.params, g.inited }
@@ -417,6 +411,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		}
 	}
 	g.history.Took = ctx.Now
+	prev := g.Session()
 	g.session, g.reclaims = session, g.reclaims[:0]
 	if !g.slept.Known {
 		g.slept = Sleep{Slept: ctx.Slept, Marker: ctx.Marker, Known: true}
@@ -427,8 +422,9 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		cfg.Session = session
 		g.m = New(cfg)
 		g.m.nextFh, g.m.lockVal, g.m.inc = g.resumedInc, binary.BigEndian.AppendUint64(nil, g.resumedInc), g.resumedInc
-		g.m.floor, g.m.gen = g.resumedFloor, g.smap.Generation()
+		g.m.floor, g.m.gen, g.m.firstSent = g.resumedFloor, g.smap.Generation(), g.resumedSent
 	}
+	g.leaves(prev)
 	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
 	if session != g.resumed {
 		g.unsettled = false
@@ -684,6 +680,7 @@ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32
 		g.m.changed = false
 		state()
 	}
+	g.forgetSent()
 }
 
 // feed runs f on the machine and makes the calls its output asks for, the chunk calls first, as

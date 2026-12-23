@@ -30,7 +30,7 @@ func (m *Machine) fetch(o *op, ino uint64, dir bool, out *Output) {
 func (m *Machine) opening(o *op, ino uint64, out *Output) {
 	m.asks(o, ino)
 	m.fetch(o, ino, false, out)
-	m.reg(meta.RegOpen, o.mreq.Session, out)
+	m.reg(meta.RegOpen, o.session, out)
 }
 
 // reg makes the Read just sent an open or a release of the file by this mount under session.
@@ -464,7 +464,7 @@ func (m *Machine) open(o *op, out *Output) {
 // handle of the file holds a loss not yet reported (untold). An open registered under a session
 // the mount has since left fails EIO, as its handle would.
 func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) {
-	if o.mreq.Session != m.cfg.Session && !m.plant.handOutStale {
+	if o.session != m.cfg.Session && !m.plant.handOutStale {
 		m.fail(o, EIO, out)
 		return
 	}

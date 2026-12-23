@@ -336,6 +336,10 @@ type Machine struct {
 	// their keys, but each owner's process relies on its lock until it lets go, and may write
 	// meanwhile through a file it opens under the next session, so the mount changes nothing.
 	leftLocks []Lock
+	// firstSent are the sessions the mount left with requests in hand, lastID the highest number of
+	// a request the machine took.
+	firstSent []FirstSent
+	lastID    uint64
 }
 
 type op struct {
@@ -392,8 +396,10 @@ type op struct {
 	slot     uint32
 	attr     meta.Attr
 	mreq     meta.Request
-	fs       meta.FS
-	errno    fuseproto.Errno
+	// session is the mount's when it took the request.
+	session uint64
+	fs      meta.FS
+	errno   fuseproto.Errno
 	// asked is a CREATE that asked for its opener's credentials, known that it has them in creds;
 	// trunc one with O_TRUNC that truncates the file it opens as a SETATTR of size 0 would.
 	asked, known, trunc bool
@@ -646,29 +652,6 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 	m.run(o, out)
 }
 
-// mutating gives o's Txns its replay key.
-func (m *Machine) mutating(o *op) {
-	o.mreq = meta.Request{Session: m.cfg.Session, Mount: m.cfg.Mount, ID: o.req.Unique &^ fuseproto.UniqueResend}
-	o.fs.Volume, o.fs.CaseIndex, o.fs.Req = m.cfg.Volume, m.cfg.CaseIndex, &o.mreq
-}
-
-// oldest is the lowest request ID in hand, or 0, which drops no record, while resending: the
-// kernel requeues the dead daemon's requests ahead of every new one, but by hash bucket, not by
-// ID (fs/fuse/dev.c fuse_resend), so a lower one may be unread yet. The mount's own requests carry
-// no replay key and hold none back, though a commit may wait for a purge for long.
-func (m *Machine) oldest() uint64 {
-	if m.resending {
-		return 0
-	}
-	low := uint64(1<<64 - 1)
-	for _, o := range m.ops {
-		if o.req.Opcode < opReserveSlots && o.req.Unique != 0 {
-			low = min(low, o.req.Unique&^fuseproto.UniqueResend)
-		}
-	}
-	return low
-}
-
 func (m *Machine) sendTxn(o *op, out *Output) {
 	if o.fs.Txn.Replay != nil {
 		o.mreq.Oldest = m.oldest()
@@ -763,7 +746,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		// A metadata restore waits for the sessions before it to be fenced, so what one of them sent
 		// must not reach the restored group: a mkdir would give lost files' inode numbers again. Only a
 		// reservation is of no session: it carries no replay record and no lock's session, and is no settle.
-		if o.fs.Txn.Replay == nil && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.mreq.Session) == m.cfg.Session {
+		if o.fs.Txn.Replay == nil && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.session) == m.cfg.Session {
 			m.sendTxn(o, out)
 			return
 		}
