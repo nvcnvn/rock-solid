@@ -386,6 +386,7 @@ recall/ci-handles.cfg	28
 recall/ci-kernel.cfg	129
 recall/ci-late-attrs.cfg	210
 recall/ci-late-lock.cfg	25
+recall/ci-lock-fence.cfg	330
 recall/ci-lock.cfg	24
 recall/ci-lock-peers.cfg	336
 recall/ci-lock-peers-size.cfg	236
@@ -412,6 +413,7 @@ recall/neg-drain-inval-again.cfg	14
 recall/neg-drain-late-ask.cfg	1
 recall/neg-drain-no-drop.cfg	1
 recall/neg-evict-at-once.cfg	1
+recall/neg-fenced-commit-lands.cfg	2
 recall/neg-grace-by-time.cfg	1
 recall/neg-grant-keeps-attrs.cfg	1
 recall/neg-grant-keeps-size.cfg	1
@@ -443,6 +445,8 @@ recall/neg-rereg-no-wrote.cfg	24
 recall/neg-reval-same-mtime.cfg	2
 recall/neg-set-times-unseen.cfg	3
 recall/neg-settle-drops-asked.cfg	2
+recall/neg-sync-no-mtime-lock.cfg	5
+recall/neg-sync-no-mtime-open.cfg	4
 recall/neg-sync-no-mtime.cfg	1
 recall/neg-timeout-answer.cfg	1
 recall/neg-truncate-cuts-append.cfg	3
@@ -457,6 +461,8 @@ sessions/ci-lease.cfg	91
 sessions/ci-read.cfg	9
 sessions/ci-read-fail.cfg	108
 sessions/ci-rates.cfg	117
+sessions/ci-txn-fence.cfg	89
+sessions/ci-txn-restart.cfg	24
 sessions/ci-unlock.cfg	548
 sessions/neg-ack-reachable-only.cfg	354
 sessions/neg-ack-waits-down.cfg	1
@@ -478,6 +484,11 @@ sessions/neg-read-settle-skipped.cfg	2
 sessions/neg-release-on-commit.cfg	2
 sessions/neg-replica-no-check.cfg	1
 sessions/neg-two-holders.cfg	1
+sessions/neg-txn-floor-not-logged.cfg	5
+sessions/neg-txn-floor-skipped.cfg	5
+sessions/neg-txn-not-refused.cfg	5
+sessions/neg-txn-read-unsettled.cfg	5
+sessions/neg-txn-restart-floor.cfg	5
 sessions/neg-unlock-floor-lost.cfg	23
 sessions/neg-handoff-floor-lost.cfg	87
 sessions/neg-release-floor-lost.cfg	10
