@@ -433,6 +433,9 @@ func (m *Machine) byAnother(o *op, out *Output) bool {
 	case fuseproto.OpFlush, fuseproto.OpFsync:
 		return false
 	case fuseproto.OpCreate:
+		if m.plant.replayCuts {
+			return false
+		}
 		// An O_TRUNC's cut (TxnDone took a create's own record before). It is the predecessor's, older than
 		// every write this daemon acknowledged; the purge of one of this daemon's own, whose answer was lost,
 		// ends their claim by its drain.
