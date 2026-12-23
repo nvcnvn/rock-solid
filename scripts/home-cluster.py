@@ -972,8 +972,27 @@ class Run:
                 f["healthy"] = round(took)
                 self.log(f"healed; healthy after {took:.0f} s")
 
+    def during(self, f):
+        """The operator's views half a minute into a fault, when a call still waiting is past every failover."""
+        self.sleep(30)
+        if f["healed"]:
+            return
+        rc, text = self.status()
+        for cmd in ("explain mount 1", "facts --diff"):
+            for m in self.ms:
+                if m.name != f["on"] and m.mount:
+                    try:
+                        text += f"\n==== {cmd}\n" + m.ask("sh", 45, script=f"rock-solid {cmd} -nodes {self.admins} -kubectl none", timeout=30)["out"]
+                        break
+                    except (Down, Failed):
+                        continue
+        if not f["healed"]:
+            with open(f"{self.dir}/during-{self.faults.index(f):02}-{f['kind']}-{f['on']}.txt", "w") as o:
+                o.write(text)
+
     def one(self, m, p, f):
         kind = p["kind"]
+        threading.Thread(target=self.during, args=(f,), daemon=True).start()
         if kind.startswith("kill-"):
             n = kind[5:]
             adopted = "grep -c 'adopted at' logs/client.log"
