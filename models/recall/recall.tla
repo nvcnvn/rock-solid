@@ -317,8 +317,11 @@ Serving(n) == ~paused[n] /\ lease[n] /\ ~fenced[n]
 \* and the claim a drain's flush kept.
 DSizeAt(n, s) == Max(Max(s, dr[n].cl), SetMax({r + 1 : r \in {x \in Regions : buf[n][x] # 0}}))
 DSize(n) == DSizeAt(n, size)
-\* What the daemon reads for region r: its buffer, else storage clamped to the size it knows.
-DVAt(n, r, s) == IF buf[n][r] # 0 THEN buf[n][r] ELSE IF r < Max(s, dr[n].cl) THEN store[r] ELSE 0
+\* What the daemon reads for region r: its buffer until a commit of it landed, else storage, where another
+\* node may have written since, clamped to the size it knows.
+DVAt(n, r, s) ==
+    IF buf[n][r] # 0 /\ ~(cm[n].landed /\ buf[n][r] <= cm[n].sn[r]) THEN buf[n][r]
+    ELSE IF r < Max(s, dr[n].cl) THEN store[r] ELSE 0
 \* The size it last read of storage: what storage holds, but under LateAttrs.
 Known(n) == IF LateAttrs THEN late[n].known.s ELSE size
 DV(n, r) == DVAt(n, r, Known(n))
