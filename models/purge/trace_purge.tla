@@ -40,6 +40,9 @@ Left(l) ==
 
 Now(i) == [size |-> size[i], alloc |-> alloc[i], linked |-> linked[i], gone |-> gone[i], entry |-> entry[i]]
 
+\* What sent is once the purger leaves the file it is at: the punches of its term are old.
+Aged == [t \in DOMAIN sent |-> IF sent[t].term = purger.term THEN [sent[t] EXCEPT !.old = TRUE] ELSE sent[t]]
+
 \* The purger sends its next punch in the run it is in, rather than read the list anew.
 GoesOn == \E j \in line .. Len(Trace) : Trace[j].k = "punch" /\ \A h \in line .. j : Trace[h].k # "scan"
 
@@ -69,8 +72,10 @@ Txn(l) ==
                                     \/ CommitUp(w) /\ took' = "CommitUp"
                                     \/ (\E c \in l.by : w.n = c[1] /\ w.b = c[2]) /\ Settle(w) /\ took' = "Settle"
             \/ RecordProgress /\ took' = "RecordProgress" /\ purger'.on = GoesOn
+            \/ PurgeSkip /\ took' = "PurgeSkip"
             \/ RemoveRun /\ took' = "RemoveRun"
-    /\ Left(l) /\ UNCHANGED kept
+    /\ Left(l) /\ UNCHANGED sessions
+    /\ sent' = IF took' = "PurgeSkip" THEN Aged ELSE sent
 
 \* Whether node n has file i open, with no close of it on its way.
 Holds(n, i) == i \in opens[n] /\ <<n, i>> \notin closing
@@ -127,6 +132,14 @@ Line(l) ==
        /\ LET p == [i |-> l.i, c |-> l.c, lo |-> l.lo, term |-> purger.term, old |-> FALSE, fl |-> l.fl]
           IN PurgeSend /\ p \notin punches /\ p \in punches' /\ sent' = sent @@ (l.t :> p)
        /\ took' = "PurgeSend" /\ UNCHANGED sessions
+    \* The purger leaves a file it can't free now: every punch before the one it stopped at landed. Where it first recorded
+    \* how far it got, that Txn's line has the spec's step.
+    \/ /\ l.k = "stay" /\ UNCHANGED sessions
+       /\ \/ /\ purger.on /\ purger.run # purger.done /\ l.i = SetMin(purger.run \ purger.done)
+             /\ ~\E p \in punches : p.i = l.i /\ ~p.old /\ p.term = purger.term /\ p.c < l.c
+             /\ PurgeSkip /\ UNCHANGED entry /\ took' = "PurgeSkip" /\ sent' = Aged
+          \/ /\ l.i \notin purger.run /\ purger.wrote # None /\ purger.wrote[1] = l.i /\ ChunkOf(purger.wrote[2][1]) = l.c
+             /\ Same /\ took' = "stutter" /\ UNCHANGED sent
     \/ /\ l.k = "land"
        /\ sent[l.t].term >= seen[sent[l.t].i][sent[l.t].c]
        /\ PunchLand(sent[l.t]) /\ took' = "PunchLand" /\ UNCHANGED kept

@@ -203,15 +203,36 @@ var purgeScripts = []struct {
 		o.file.Size = end
 		o.setAttr(&a)
 		o.unlink()
-		for range 8 {
-			var ps []PurgePunch
-			for range 2 {
-				o.step(func(ctx *core.Context, out *Output) { _, ps = o.sv.Purge(ctx, o.c.n[o.l].s, out, nil, ps) })
+		o.purges(8, func(PurgePunch) bool { return false })
+	}},
+	// Of three files the second has a chunk no disk serves at first: the purger records how far it got, leaves it
+	// between the others, and frees it once the disk is back.
+	{"removeLeft", regPlants{}, purgePlants{removeLeft: true}, func(o *owner, _ regPlants) {
+		o.sv.window = 1
+		for _, ino := range []uint64{regFile - 1, regFile + 1} {
+			a := Attr{Mode: ModeFile | 0o644, Nlink: 1, AllocEnd: 1}
+			if err := o.fs.Create(RootInode, RootInode, fmt.Appendf(nil, "f%d", ino), ino, &a, nil, 1); err != nil {
+				o.t.Fatal(err)
 			}
-			for _, p := range ps {
-				o.sv.Punched(p.Token, true)
-			}
+			o.propose()
+			o.conform.note(ino, trace.PurgeWrote, 10, 0, 0)
+			b := a
+			b.Size = 10
+			o.setAttrOf(ino, &a, &b)
+			o.setAttrOf(ino, &b, &Attr{Mode: a.Mode, Nlink: 1})
 		}
+		const end = 2*core.ChunkSize + 1
+		a := o.file
+		o.file.AllocEnd = 3
+		o.setAttr(&a)
+		o.conform.note(regFile, trace.PurgeWrote, end, 0, 0)
+		a = o.file
+		o.file.Size = end
+		o.setAttr(&a)
+		o.unlink()
+		o.purges(8, func(p PurgePunch) bool { return p.Inode == regFile && p.Index == 1 })
+		o.sv.PurgeAgain(o.c.n[o.l].s.group)
+		o.purges(8, func(PurgePunch) bool { return false })
 	}},
 	{"forgetsWaiter", regPlants{forgetsWaiter: true}, purgePlants{}, func(o *owner, _ regPlants) {
 		o.begin()
@@ -239,6 +260,23 @@ var purgeScripts = []struct {
 	}},
 }
 
+// purges has the purger run n times, every punch answered but one stuck reports, which its host gives up.
+func (o *owner) purges(n int, stuck func(PurgePunch) bool) {
+	for range n {
+		var ps []PurgePunch
+		for range 2 {
+			o.step(func(ctx *core.Context, out *Output) { _, ps = o.sv.Purge(ctx, o.c.n[o.l].s, out, nil, ps) })
+		}
+		for _, p := range ps {
+			if stuck(p) {
+				o.sv.PunchLeft(p.Token, LeftUnfound)
+			} else {
+				o.sv.Punched(p.Token, true)
+			}
+		}
+	}
+}
+
 var twoLive = chunkstore.SessionTable{Version: 1, Acked: 1, Next: 3, Live: []uint64{1, 2}, Nodes: []uint32{3, 4}}
 
 // begin starts sessions 1 and 2.
@@ -250,8 +288,10 @@ func (o *owner) begin() {
 }
 
 // setAttr gives the file, which had old, what o.file has.
-func (o *owner) setAttr(old *Attr) {
-	if err := o.fs.SetAttr(regFile, old, &o.file, nil); err != nil {
+func (o *owner) setAttr(old *Attr) { o.setAttrOf(regFile, old, &o.file) }
+
+func (o *owner) setAttrOf(ino uint64, old, a *Attr) {
+	if err := o.fs.SetAttr(ino, old, a, nil); err != nil {
 		o.t.Fatal(err)
 	}
 	o.propose()
