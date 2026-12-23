@@ -28,6 +28,8 @@ epoch/ci-answers-node3.cfg	250
 epoch/ci-answers.cfg	140
 epoch/ci-asks.cfg	53
 epoch/ci-bounce.cfg	1088
+epoch/ci-decided-then-left.cfg	463
+epoch/ci-decided-unactivated.cfg	480
 epoch/ci-edits-reorder.cfg	375
 epoch/ci-edits.cfg	312
 epoch/ci-faults-more.cfg	182
@@ -152,6 +154,8 @@ epoch/ci-rot-moves.cfg	778
 epoch/ci-rot-moves-heard.cfg	525
 epoch/neg-doubt-reached-only.cfg	41
 epoch/neg-doubt-in-memory.cfg	31
+epoch/neg-image-over-marker.cfg	242
+epoch/neg-left-over-marker.cfg	240
 epoch/ci-rot-refill.cfg	86
 epoch/ci-rot-torn.cfg	200
 epoch/ci-rot-twice.cfg	390

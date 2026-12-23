@@ -110,7 +110,7 @@ func (s *Store) gatedHeld(cs *chunkState, whole, logged uint64) (uint64, uint64)
 // versions its copy is an image of: a decision keeping one leaves the disk holding it clean once it settles away the
 // gated versions above it, which this process never mapped. They are the newest version its index maps whole and each
 // gated one it holds whole above it, at or above its last recovery's version, which goes with the copied blocks if a
-// decision drops it; none below an ungated write it holds, which settling leaves to map. A chunk the store holds whole at no version, logged after a lost record, has none.
+// decision drops it; none below an ungated write it holds, which settling leaves to map, nor below a marked one, which replay maps. A chunk the store holds whole at no version, logged after a lost record, has none.
 func (s *Store) Images(pool core.PoolID, pg, pgs uint32, peer []ChunkPeer, dst []ChunkVersion) []ChunkVersion {
 	lost := s.LostPG(pool, pg, pgs)
 	for i := range peer {
@@ -141,7 +141,7 @@ func (s *Store) images(pool core.PoolID, c core.ChunkID, dst []ChunkVersion) []C
 			return dst
 		case o.version <= ch.Whole:
 		default:
-			if !o.req.Gated {
+			if !o.req.Gated || s.marked(pool, c, o.version) && !s.plant.imageOverMarker {
 				dst = dst[:start]
 			}
 			if o.version >= ch.Recovered {
@@ -224,13 +224,17 @@ func (s *Store) gateFailed(o *op, out *Output) {
 // gates reports whether replay holds entry e back: a write, punch or writer of an interval at or past the
 // newest decision the disk persisted for a PG holding its chunk, at any PG count.
 func (s *Store) gates(e *disklog.Entry) bool {
-	if !heldKind(e.Kind) || s.plant.mapOnReplay {
-		return false
-	}
+	return heldKind(e.Kind) && !s.plant.mapOnReplay && !s.marked(e.Pool, e.Chunk, e.Version)
+}
+
+// marked reports whether version v of chunk c is of an interval before the newest decision the disk persisted for the
+// chunk's PG, or it persisted none: replay maps v by that decision's marker, and no later image entry takes it back. One
+// still gated is a primary's that persisted the decision keeping v and never activated its interval.
+func (s *Store) marked(pool core.PoolID, c core.ChunkID, v uint64) bool {
 	// ponytail: up to 32 index lookups per replayed entry; cache per PG if replay time matters.
 	const finest = 1 << 31
-	d := s.ix.Decided(e.Pool, core.PGIndexOf(e.Chunk.Hash(), finest), finest)
-	return d != 0 && intervalOf(e.Version) >= d
+	d := s.ix.Decided(pool, core.PGIndexOf(c.Hash(), finest), finest)
+	return d == 0 || intervalOf(v) < d
 }
 
 // Settle is peering's decision on chunk c of pool's gated writes and punches not mapped yet, given as the version keep it kept: those on keep's chain, at keep or below it in keep's interval, and every one before such a one, are mapped in version order, and the others dropped, never mapped, even if committed, the chunk's version and snapshot epoch given back to what the first dropped one found. One ordered in an earlier interval than keep's with none of keep's interval after it is dropped even if keep is above it by number, since an interval this disk missed may have dropped it and built keep on an older version. It returns the newest version it keeps, 0 for none. Dropped records stay in the log until recovery supersedes their blocks, and the caller numbers the chunk's next versions from a later interval, since members may have logged the dropped ones. It returns ErrUnresolved, settling nothing, while a write or punch of the chunk waits to be ordered or has records neither durable nor failed.
@@ -238,18 +242,41 @@ func (s *Store) Settle(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep
 	return s.settle(ctx, pool, c, keep, true, out)
 }
 
-// DropLeft is Settle keeping nothing, for a PG the table names the disk in no interval of since its last activated one,
+// DropLeft is Settle keeping nothing but the marked versions, for a PG the table names the disk in no interval of since its last activated one,
 // and has the disk's next decision persisted for the chunk's PG log an image entry at the chunk's newest whole version:
 // replay holds the dropped records only up to that PG's next marker, which would otherwise settle them at the newest it
-// holds, as the disk lists nothing there.
+// holds, as the disk lists nothing there. The marked ones it maps, as a restart would, so that the disk answers its next
+// peering with them. It returns ErrUnresolved also while a decision of the PG is in flight to the log, which marks what it
+// keeps once durable.
 func (s *Store) DropLeft(ctx *core.Context, pool core.PoolID, c core.ChunkID, out *Output) error {
-	if _, err := s.settle(ctx, pool, c, 0, true, out); err != nil {
+	if s.deciding(pool, c) && !s.plant.leftDropBesidePersist {
+		return ErrUnresolved
+	}
+	keep := uint64(0)
+	if ci, ok := s.chunkOf[PoolChunk{pool, c}]; ok && !s.plant.leftOverMarker {
+		for _, oi := range s.chunks[ci].pending {
+			if o := &s.ops[oi]; o.req.Gated && !o.dropped && s.marked(pool, c, o.version) {
+				keep = max(keep, o.version)
+			}
+		}
+	}
+	if _, err := s.settle(ctx, pool, c, keep, true, out); err != nil {
 		return err
 	}
 	if pc := (PoolChunk{pool, c}); !s.plant.leftDropInMemory && !slices.Contains(s.leftDrops, pc) {
 		s.leftDrops = append(s.leftDrops, pc)
 	}
 	return nil
+}
+
+// deciding reports whether a decision of chunk c's PG is in flight to the log.
+func (s *Store) deciding(pool core.PoolID, c core.ChunkID) bool {
+	e := disklog.Entry{Pool: pool, Chunk: c}
+	return slices.ContainsFunc(s.persists, func(oi int32) bool {
+		items := s.ops[oi].items
+		d := &items[len(items)-1].entry
+		return d.Kind == disklog.EntryDecision && ofPG(&e, d.Pool, d.Owner, uint32(d.Length))
+	})
 }
 
 // recoveredLog is the log a recovery opened. Past a lost record that may hold what the index
