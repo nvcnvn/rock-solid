@@ -51,27 +51,23 @@ type truncGhost struct {
 type cut struct {
 	at, asked, purged core.Tick
 	size              uint64
-	// took is when each daemon ended a drain that began since at, 0 until then.
-	took [maxClients]core.Tick
+	// ctime is the file's then, and took when each daemon first held attributes of it or later, 0 until then.
+	ctime int64
+	took  [maxClients]core.Tick
 }
 
-// noteDrains notes, for each file a process of d's holds, the drain d's machine began, and once that
-// ends, the cuts it took.
-func (d *daemon) noteDrains() {
-	now := d.r.s.Time()
+// noteTaken notes, for each file a process of d's holds, the cuts whose ctime the attributes d's machine
+// holds have reached. That a drain ended does not tell: one whose read failed took nothing.
+func (d *daemon) noteTaken() {
 	for _, pr := range d.procs {
 		n := d.g.m.nodes[pr.ino]
-		from, on := d.drains[pr.ino]
-		switch {
-		case n == nil || n.draining == on:
-		case n.draining:
-			d.drains[pr.ino] = now
-		default:
-			delete(d.drains, pr.ino)
-			for i := range d.r.tg.cuts[pr.ino] {
-				if c := &d.r.tg.cuts[pr.ino][i]; c.at < from && c.took[d.k] == 0 {
-					c.took[d.k] = now
-				}
+		if n == nil {
+			continue
+		}
+		cs := d.r.tg.cuts[pr.ino]
+		for i := range cs {
+			if c := &cs[i]; c.took[d.k] == 0 && n.attr.Ctime >= c.ctime {
+				c.took[d.k] = d.r.s.Time()
 			}
 		}
 	}
@@ -177,7 +173,7 @@ func (r *fsRun) observe() {
 				g.err = r.inodeErrorf(ino, "inode %#x took a purge from %d at %d that no truncate to %d called by then and explaining no other cut asks for", ino, p.Start, now, p.Start)
 			}
 			g.truncates++
-			cs = append(cs, cut{at: now, asked: asked, size: p.Start})
+			cs = append(cs, cut{at: now, asked: asked, size: p.Start, ctime: a.Ctime})
 			g.cuts[ino] = cs
 		}
 		if seen && a.Size > was && len(cs) > 0 && g.err == nil {
@@ -479,8 +475,8 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 // w was in flight, its call's tick included, or before w's node took it, by a truncate of its own
 // process or the end of its purge. Its process's truncate took c if it was c's own, or was called
 // after c: one called before and returned after c may have committed before it, unaware of it. Its
-// node took c too at the drain of it (cut.took); a late ask's cut comes after the purge, which this
-// does not excuse.
+// node took c too once it held its attributes (cut.took); a late ask's cut comes after the purge, which
+// this does not excuse.
 func (r *fsRun) mayCut(w *ghostWrite, o uint64, cuts []cut) bool {
 	invoke := r.hist.Ops()[w.op].Invoke
 	return slices.ContainsFunc(cuts, func(c cut) bool {
