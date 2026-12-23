@@ -80,12 +80,14 @@ tlc() {
 	shift 2
 	local start=$SECONDS module
 	module=$(sed -n 's/^\\\* module: *//p' "models/$model/$cfg" | head -1)
+	# TLC unpacks its standard modules into java.io.tmpdir and deletes them on exit, so a shared one fails a parse beside it.
+	mkdir -p "$tmp/java"
 	(cd "models/$model" && perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$limit" \
-		java -Xmx"${HEAP:-4g}" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
+		java -Xmx"${HEAP:-4g}" -Djava.io.tmpdir="$tmp/java" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
 		-workers "${WORKERS:-4}" -metadir "$tmp/meta" -config "$cfg" "$@" "${module:-$model}.tla") \
 		>"$tmp/out" 2>&1 && status=0 || status=$?
 	secs=$((SECONDS - start))
-	rm -rf "$tmp/meta"
+	rm -rf "$tmp/meta" "$tmp/java"
 	return $status
 }
 
