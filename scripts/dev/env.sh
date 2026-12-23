@@ -1,11 +1,18 @@
 #!/bin/bash
 # env.sh: where the scripts of scripts/dev keep their state and which hosts and key they use. Sourced, it sets the dev_ names
-# below; run, it prints main=, state=, repo=, hosts=, key= and ssh= (dev_ssh) lines and one a machine, which the Python scripts read (machines.py).
+# below; run, it prints main=, state=, repo=, cloud=, hosts=, key= and ssh= (dev_ssh) lines and one a machine, which the Python scripts read (machines.py).
+#   dev_cloud  1 on a cloud session's machine, else empty: Claude Code sets CLAUDE_CODE_REMOTE=true there and nowhere else, and a session of
+#              the Mac driven from a phone has none. RS_DEV_CLOUD, empty or 1, says it instead, for the tests. There, the list of machines is
+#              this one alone, the ledger is cloud-res.py, and what only the coordinator's Mac may do refuses (dev_refuse)
 #   dev_main   the repository's main checkout, whichever worktree the script is in
 #   dev_state  logs and state, outside git (runs/ under it): RS_DEV_STATE, else Claude Code's folder of the main checkout,
 #              ~/.claude/projects/<its path, every / and . a ->/handoff
 #   dev_repo   owner/name on GitHub: GITHUB_REPOSITORY, else from the origin remote
 #   dev_hosts  the private file of hosts and keys, never in git: RS_DEV_HOSTS, else ~/.config/rock-solid/dev-hosts
+#   dev_who    what a run is called by, in try/ branches and the tables: the worktree's folder, but on a cloud machine, where every
+#              session's is the same, its branch
+#   dev_keep_log NAME   on a cloud machine, copies what the script prints from here on to runs/logs/<time>-NAME.log, kept a week: the session that
+#              started it may end, or be paused, before it does
 #   dev_conf NAME   prints NAME's value there (README.md has the format), nothing when it has none
 #   dev_need NAME   the same, or says what is missing and returns 1
 #   dev_ssh         the ssh command with the file's key, plain ssh without one. It names the user's config, as ssh then skips the
@@ -17,16 +24,39 @@
 #   dev_fleet       the list as tools/fleet reads it: name cpu gb reserve policy, then local or the ssh command
 #   dev_room NAME   what a shell on the machine runs before ~/runs/res: it takes what runs outside that ledger off its capacity, and defines
 #                   room, which prints what is free now. boxrun.sh places by it; env.sh room NAME prints it for the others (machines.py)
+#   dev_github JQ-ARGUMENTS...   what is known of GitHub's runs (poll.py); it fails when that is over 3 minutes old
 #   dev_limit SECONDS COMMAND...   runs the command, killing it and what it started after SECONDS (exit 124), as macOS has no
 #                   timeout and limactl ignores an alarm
 #   dev_gone COMMAND...   asks a guest a question that cannot fail there; true only when ssh or limactl says it has no guest to ask.
 #                   A time limit or a signal (124 and up) is no answer, which is never a reason to stop a VM
 #   dev_ago SECONDS   the UTC time that long ago, as GitHub writes one
+dev_cloud=${RS_DEV_CLOUD-$([ "${CLAUDE_CODE_REMOTE:-}" != true ] || echo 1)}
+dev_refuse() {
+	echo "$1: this is for the coordinator, on the Mac, and nothing was done: a cloud session checks its work and pushes its cloud/ branch (scripts/dev/README.md, \"On a cloud machine\")" >&2
+	exit 2
+}
+case $dev_cloud:$(basename -- "$0") in
+1:land-after.sh | 1:loops.sh | 1:preempt-loop.sh | 1:night-dispatch.sh | 1:rs-ci.sh | 1:rs-test.sh | 1:mac-runners.sh) dev_refuse "$(basename -- "$0")" ;;
+esac
 dev_main=$(dirname "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)")
 dev_state=${RS_DEV_STATE:-$HOME/.claude/projects/$(tr /. -- <<<"$dev_main")/handoff}
 dev_repo=${GITHUB_REPOSITORY:-$(git -C "$dev_main" remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/]+/[^/]+)$#\1#' || true)}
 dev_hosts=${RS_DEV_HOSTS:-$HOME/.config/rock-solid/dev-hosts}
 mkdir -p "$dev_state/runs"
+dev_who() {
+	local b
+	if [ -z "$dev_cloud" ]; then basename "$(git rev-parse --show-toplevel)"; return; fi
+	b=$(git symbolic-ref --short -q HEAD || echo "cloud-$(git rev-parse --short HEAD)")
+	tr -c 'A-Za-z0-9._\n-' - <<<"$b"
+}
+dev_keep_log() {
+	[ -n "$dev_cloud" ] || return 0
+	mkdir -p "$dev_state/runs/logs"
+	find "$dev_state/runs/logs" -type f -mtime +7 -delete
+	dev_log=$dev_state/runs/logs/$(date +%m%d-%H%M%S)-$1-$$.log
+	exec > >(tee -a "$dev_log") 2> >(tee -a "$dev_log" >&2)
+	echo "$(basename "$0" .sh): log kept in $dev_log" >&2
+}
 dev_conf() { [ ! -r "$dev_hosts" ] || awk -v n="$1" -v h="$HOME" '$1 == n { sub(/^[^ \t]+[ \t]+/, ""); sub(/^~/, h); print; exit }' "$dev_hosts"; }
 dev_need() {
 	local v
@@ -42,6 +72,15 @@ dev_ssh() {
 	echo "ssh -F $f${k:+ -i $k -o IdentitiesOnly=yes}"
 }
 dev_list=${RS_DEV_MACHINES:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/machines}
+if [ -n "$dev_cloud" ]; then
+	# The ledger has this name on the Mac too, for the scripts outside this folder.
+	[ -x ~/.claude/bin/res ] || { mkdir -p ~/.claude/bin && ln -sfn "$dev_main/scripts/dev/cloud-res.py" ~/.claude/bin/res; }
+	if [ -z "${RS_DEV_MACHINES:-}" ]; then
+		dev_list=$dev_state/machines
+		dev_new=$(mktemp "$dev_list.XXXXXX")
+		~/.claude/bin/res ls | sed -nE '1s/^capacity ([0-9]+) cpu ([0-9]+) GB.*/cloud self \1 \2 - -/p' >"$dev_new" && mv "$dev_new" "$dev_list"
+	fi
+fi
 dev_machines() {
 	local n reach _
 	while read -r n reach _; do
@@ -98,8 +137,9 @@ dev_gone() {
 	"$@" >/dev/null 2>&1 || rc=$?
 	((rc > 0 && rc < 124 || rc == 255))
 }
-# dev_github <jq arguments>: what poll.py last wrote of GitHub's runs; it fails when that is over 3 minutes old or missing.
 dev_github() {
+	# On the Mac preempt-loop.sh writes the file; here the scripts that read it do, one a minute between them.
+	[ -z "$dev_cloud" ] || python3 "$(dirname "${BASH_SOURCE[0]}")/poll.py" || return 1
 	jq -e --argjson now "$(date +%s)" '$now - .at <= 180' "$dev_state/runs/github.json" >/dev/null 2>&1 && jq "$@" "$dev_state/runs/github.json"
 }
 dev_ago() {
@@ -108,7 +148,7 @@ dev_ago() {
 }
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	case ${1:-} in fleet) dev_fleet; exit ;; room) dev_room "$2"; exit ;; esac
-	printf '%s\n' "main=$dev_main" "state=$dev_state" "repo=$dev_repo" "hosts=$dev_hosts" "key=$(dev_conf key)" "ssh=$(dev_ssh)"
+	printf '%s\n' "main=$dev_main" "state=$dev_state" "repo=$dev_repo" "cloud=$dev_cloud" "hosts=$dev_hosts" "key=$(dev_conf key)" "ssh=$(dev_ssh)"
 	while read -r n reach cpu gb runners _; do
 		case $n in '' | '#'*) continue ;; esac
 		h=$(dev_host "$n")

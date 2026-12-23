@@ -8,9 +8,12 @@
 README.md has the way back."""
 import os, plistlib, shlex, shutil, subprocess, sys, time
 
+from machines import refuse_on_cloud
+
 DEV = os.path.dirname(os.path.abspath(__file__))
 ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(DEV, "env.sh")], capture_output=True, text=True,
                                                    check=True).stdout.splitlines())
+refuse_on_cloud(ENV)
 HOME, MAIN, STATE = os.path.expanduser("~"), ENV["main"], ENV["state"]
 TOOLS, AGENTS, OLD = f"{MAIN}/scripts/dev", f"{HOME}/Library/LaunchAgents", f"{STATE}/scripts-old"
 BREW = "/opt/homebrew/bin:/usr/bin:/bin"

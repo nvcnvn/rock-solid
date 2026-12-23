@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 unset WORKERS HEAP CI_LIMIT # boxrun.sh sets them, and gate-plan.sh --passes counts a pass by them
 XDG_CACHE_HOME=$(mktemp -d)
-export XDG_CACHE_HOME HOSTED_JOBS=20
+export XDG_CACHE_HOME HOSTED_JOBS=20 RS_DEV_CLOUD=
 trap 'rm -rf "$XDG_CACHE_HOME"' EXIT
 
 # expect COMMIT WHAT STEPS: the plan's run lines name exactly STEPS, and each grep -E pattern after them matches the plan.

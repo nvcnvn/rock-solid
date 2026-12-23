@@ -29,7 +29,7 @@ while IFS=$'\t' read -r name _ cmd ids; do
 	[ ! -s "$logs/$name.rc" ] || read -r rc secs <"$logs/$name.rc"
 	log=$logs/$name.log
 	where=$(sed -nE 's/^boxrun: ([a-z0-9-]+) \(.*/\1/p; s/^tryrun: run [0-9]+ on .* on ([a-z0-9-]+):.*/\1/p' "$log" | tail -1)
-	[ "$name" != lint ] || where=mac
+	[ "$name" != lint ] || where=${dev_cloud:+local} where=${where:-mac}
 	if [ "$rc" = 255 ]; then
 		fail=1
 		printf '%-18s %-8s %6s  %s\n' "$name" "${where:-?}" "$secs" "lost, not run: $cmd; $log"
@@ -47,7 +47,7 @@ while IFS=$'\t' read -r name _ cmd ids; do
 	fi | sort -u | while read -r id; do record "$id"; done
 	if [ "$rc" = 0 ]; then
 		result=ok
-		[ "$where" != local ] || result="ok on macOS, where Linux-only tests skip"
+		[ "$where" != local ] || [ -n "${dev_cloud:-}" ] || result="ok on macOS, where Linux-only tests skip"
 	else
 		fail=1
 		case $name in

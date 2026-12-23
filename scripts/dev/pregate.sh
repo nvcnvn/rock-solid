@@ -3,7 +3,7 @@
 # runs the part of the gate's checks that the change itself is most likely to fail, for the change since origin/main
 # (PREGATE_BASE=<rev> sets another base), and ends with what it left to the gate. --full adds the lines marked +, and then a
 # gate fails only on its fresh seeds:
-#   lint     scripts/lint.sh on the Mac through res; it runs each --full test whose inputs the change touches
+#   lint     scripts/lint.sh on this machine through res; it runs each --full test whose inputs the change touches
 #   test     scripts/gate-test.sh, the gate's own, over the changed packages and their direct importers, past a failure, one
 #            boxrun per gate test job they fall in; a file belongs to the package of the nearest directory above it, as what a
 #            package embeds or keeps in testdata does. Every package for a change of go.mod, go.sum or gate-test.sh, or of
@@ -29,6 +29,7 @@
 # --dry prints the plan, each check's estimated cpu-minutes, the size with and without --full, how many configurations have no
 # recorded time (they count as 600 s), and what a rerun skips, and runs nothing. Each run adds its minutes on the clock, its waits
 # for a machine included, to runs/pregate/wall.tsv.
+# On a cloud machine every other check runs on that machine or, while it is full, on the 3 hosted jobs it may have.
 # --models runs the ci and negative configurations named, and nothing else, on GitHub's hosted runners alone: only a pass from there is
 # cached under the key the gate's plan skips on, which lane.py ready and ship ask for. They run again though another machine passed them.
 set -euo pipefail
@@ -53,6 +54,7 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
 off_mac="$(dev_machines vm lent server | paste -s -d' ' -) hosted"
+[ -z "$dev_cloud" ] || off_mac="local hosted"
 # Runs: one per group; seeds packed, longest first, into boxruns of at most 2,400 s of their table, models dealt to even ones.
 : >"$t/runs"
 add() { printf '%s\t%s\t%s\t%s\n' "$@" >>"$t/runs"; } # add NAME EST-CPU-SECONDS COMMAND IDS(|-separated)
@@ -79,6 +81,7 @@ walls=$dev_state/runs/pregate/wall.tsv
 # go_on runs the checks in $t/runs and ends with their result.
 go_on() {
 	[ -s "$t/runs" ] || { echo "pregate: nothing to run"; exit 0; }
+	dev_keep_log pregate
 	[ -s "$walls" ] || printf 'ended\tbranch\tcommit\tmode\tminutes\testimated cpu-min\texit\n' >"$walls"
 	est=$(awk -F'\t' '{ s += $2 } END { printf "%.0f", s / 60 }' "$t/runs")
 	# shellcheck source=/dev/null
