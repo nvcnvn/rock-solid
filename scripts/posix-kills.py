@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """posix-kills.py: the checks of scripts/posix-kills.sh.
 
   calls short|lapse OUT...   read fsstress -v outputs and fail on a call a restart must not fail. Each process works in
@@ -8,7 +9,7 @@
   commits CHECK DIR          read check.sql's output and pgbench's logs (seen.<run>.*, in DIR) and fail on a
                              transaction pgbench saw commit that the table lacks or holds twice, on one no client can
                              have sent, and on balances that do not add up
-  selftest                   both checks fail on what they are for
+  --selftest                 both checks fail on what they are for
 """
 import collections, errno, glob, os, re, sys, tempfile
 
@@ -109,7 +110,7 @@ def selftest():
 
 if __name__ == "__main__":
     cmd, args = sys.argv[1], sys.argv[2:]
-    if cmd == "selftest":
+    if cmd == "--selftest":
         selftest()
     else:
         sys.exit(bool({"calls": lambda: calls(args[0], args[1:]), "commits": lambda: commits(*args)}[cmd]()))
