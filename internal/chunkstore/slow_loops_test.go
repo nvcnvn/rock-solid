@@ -94,6 +94,7 @@ func slowRestart(t *testing.T, seed uint64, whole core.Tick, behind bool) {
 	for !c.s.Node(2).Up() {
 		d.run(100_000)
 	}
+	c.inv.Register(invStepComes, c.stepComes)
 	d.slowPeering(per, per*(chunks+1))
 	healthy := func() bool {
 		for id := range uint32(3) {

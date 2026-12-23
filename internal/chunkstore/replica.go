@@ -273,7 +273,7 @@ type Replica struct {
 	peerID   uint64
 	// run names the store's run in its answers to peering, one more as it rebuilds its index, and joined is the newest interval of each PG whose list it persisted in it, by PG.
 	run        uint64
-	joined     []pgInterval
+	joined     []joined
 	peerDisks  []uint32
 	peerChunks []ChunkPeer
 	peerImages []ChunkVersion
@@ -558,7 +558,7 @@ func (r *Replica) SetAddr(disk uint32, addr core.NodeID) {
 		r.addrs = append(r.addrs, make([]core.NodeID, int(disk)+1-len(r.addrs))...)
 		r.known = append(r.known, make([]bool, int(disk)+1-len(r.known))...)
 	}
-	r.addrs[disk], r.known[disk] = addr, true
+	r.addrs[disk], r.known[disk], r.pager.due = addr, true, true
 	r.noteGrantors()
 }
 
@@ -709,7 +709,7 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 	r.noteGrantors()
 	r.tellMembers(ctx, out)
 	r.demote(ctx, out)
-	r.leftDue = true
+	r.leftDue, r.pager.due = true, true
 	if first && r.st.Sessions().Next == 0 {
 		r.askSessions(out)
 	}
@@ -804,7 +804,7 @@ func (r *Replica) Activate(ctx *core.Context, pg core.PGID, interval uint32, out
 	if r.unsettled = r.Unsettled(pg, r.unsettled[:0]); len(r.unsettled) > 0 {
 		return ErrUnresolved
 	}
-	r.leads[i].active, r.leads[i].serving, r.leads[i].peer = true, true, nil
+	r.leads[i].active, r.leads[i].serving, r.leads[i].peer, r.pager.due = true, true, nil, true
 	out.note(trace.OutActivate, pgField(pg), uint64(interval), 0, 0, 0)
 	held := r.leads[i].held
 	r.leads[i].held = nil

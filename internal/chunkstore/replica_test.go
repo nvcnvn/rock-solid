@@ -554,11 +554,29 @@ func (c *rcluster) settle() {
 	c.t.Fatal("the cluster did not settle")
 }
 
-// quiet reports whether every step pending is a periodic timer: a replica asking the control plane again.
+// quiet reports whether every step pending is a periodic timer: a replica asking the control plane again, or a disk that left peering unanswered.
 func (c *rcluster) quiet() bool {
+	again := c.peersAgain()
 	return c.s.Idle(func(id core.TimerID) bool {
-		return id == RetryTimer || id == LeaseTimer || id == ReportTimer || id == DetectTimer || id == ControlTimer || id == ScrubTimer
+		return id == PeerTimer && again || id == RetryTimer || id == LeaseTimer || id == ReportTimer || id == DetectTimer || id == ControlTimer || id == ScrubTimer
 	})
+}
+
+// peersAgain reports whether each PeerTimer armed only asks a disk again for what it left unanswered before.
+func (c *rcluster) peersAgain() bool {
+	for n, r := range c.reps {
+		if r == nil || r.peerAt == 0 || !c.s.Node(uint32(n)).Up() {
+			continue
+		}
+		asks := func(out, late bool, since core.Tick) bool { return out && late && since+RetryAfter == r.peerAt }
+		if len(r.pager.asks) > 0 || len(r.pager.lists) > 0 || !slices.ContainsFunc(r.leads, func(l lead) bool {
+			return l.peer != nil && (slices.ContainsFunc(l.peer.gathers, func(g gather) bool { return asks(g.out, g.late, g.since) }) ||
+				slices.ContainsFunc(l.peer.replies, func(rp peerReply) bool { return asks(rp.out, rp.late, rp.since) }))
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *rcluster) step() bool {

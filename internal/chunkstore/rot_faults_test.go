@@ -723,11 +723,21 @@ func TestRotOffTheLostRecordDoesNotExcuseIt(t *testing.T) {
 // Y of ch (1.2) in flight together, all acknowledged on both members. The run rots O's record on both, and both
 // restart; replay drops O and Y behind it. Y is lost on every copy by the run's own rot, and is excused.
 func TestRotOnAnotherChunksEarlierRecordExcusesTheVersionDroppedBehindIt(t *testing.T) {
+	first, n := uint64(1), seeds.For(6, 16)
+	for seed := first; !rotOnTheRecordBefore(t, seed); seed++ {
+		if seed == first+uint64(n)-1 {
+			t.Fatalf("none of %d seeds has O and Y in flight together on both members", n)
+		}
+	}
+}
+
+// rotOnTheRecordBefore is the run at seed, or false if O and Y were not in flight together on both members.
+func rotOnTheRecordBefore(t *testing.T, seed uint64) bool {
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, func(cfg *Config) { cfg.Log.MaxRecordBytes, cfg.Log.CommitDepth = 3*core.BlockSize, 2 })
+	s := seededSoleRunOn(t, seed, 2, 3, sim.DefaultSettings(), geo, func(cfg *Config) { cfg.Log.MaxRecordBytes, cfg.Log.CommitDepth = 3*core.BlockSize, 2 })
 	c := s.c
 	ch, other := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1)
 	r := &primaryRun{c: c, chunks: [2]core.ChunkID{ch, other}, ops: map[core.RequestID]faultOp{}, version: map[core.RequestID][]uint64{},
@@ -758,10 +768,20 @@ func TestRotOnAnotherChunksEarlierRecordExcusesTheVersionDroppedBehindIt(t *test
 		return id
 	}
 	idO, idY := submit(other, 0xbb), submit(ch, 0xcc)
+	together := map[int]bool{}
 	for _, id := range []core.RequestID{idO, idY} {
-		if rp, ok := s.answered(id, 10_000_000); !ok || rp.Status != StatusOK {
-			t.Fatalf("write %d answered %+v %v", id, rp, ok)
+		for i := 0; i < 100_000 && c.cl.replies[id] == (Response{}); i++ {
+			c.step()
+			for _, n := range []int{p, q} {
+				together[n] = together[n] || c.reps[n].Store().Log().InFlight() == 2
+			}
 		}
+		if rp := c.reply(id); rp.Status != StatusOK {
+			t.Fatalf("write %d answered %+v", id, rp)
+		}
+	}
+	if !together[p] || !together[q] {
+		return false
 	}
 	c.settle()
 	o, y := c.newest(p, other), c.newest(p, ch)
@@ -789,6 +809,7 @@ func TestRotOnAnotherChunksEarlierRecordExcusesTheVersionDroppedBehindIt(t *test
 	if err := c.hist.check(); err != nil {
 		t.Errorf("Y and O lost on every copy, and the history check fails the reads back: %v", err)
 	}
+	return true
 }
 
 // peerView is what a lead's peering decided on: its PG's entry then and the replies it reached.

@@ -46,11 +46,14 @@ file are slow while its size is still growing: set the size first (`truncate -s`
   held at the budget less the buffers mapped outside it. 0, the default, sets no bound.
   After a restart, leave room for the PGs to agree on their data again: about 0.4 GB for each disk that
   leads a million chunks and 1.2 GB for one that leads 5 million; with a disk just replaced, 0.8 GB for a
-  million (measured in a simulator). A file takes a
+  million; and while a disk that all its PGs must hear from stays silent, 0.6 GB for a million and 3.3 GB for
+  5 million (measured in a simulator). A file takes a
   chunk for every 4 MiB, at least one, and each is led by one of the disks that hold it.
 - **CPU after a restart:** a restarted node's PGs agree on their data before they serve again, which may take
   up to a minute on a slow processor. `status` lists them under `now` as `pg_peering`; it is working while
-  their number falls, as they come back one after another.
+  their number falls, as they come back one after another. If it does not fall and disks keep going down and up, a
+  PG has too many chunks for the processor, from about 100,000 on a fast one and 10,000 on one ten times slower:
+  such a PG may never finish, and more PGs (`pg_count`) make each smaller.
 - **Local disk:** 1 GiB per voter for its log, and up to 2 GiB of flight-recorder files per daemon under
   `/var/lib/rock-solid` (`-recorder-bytes`, kept 7 days).
 - **Network:** every write crosses the network once per copy; 10 GbE or faster suits it.

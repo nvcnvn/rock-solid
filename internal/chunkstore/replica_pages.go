@@ -16,10 +16,11 @@ type peerSizes struct{ page, part, window, pgs int }
 // member's loop while it reads the index, and other PGs' reads and writes wait for that.
 var defaultPeerSizes = peerSizes{page: 800, part: 2600, window: 16, pgs: 4}
 
-// pager is a replica's side of peering in pages: the requests it has yet to answer, the pass it last took a step in, the number its answers carry (Peering.Answer), the
+// pager is a replica's side of peering in pages: whether anything came since peerSend last looked that may let it send, the requests it has yet to answer, the pass it last took a step in, the number its answers carry beside their PG's lists (answerOf), the
 // pages and parts under way by disk, the missing lists it has some parts of, and those it has whole and is to persist.
 type pager struct {
 	peerSizes
+	due      bool
 	asks     []peerAsk
 	stepAt   core.Tick
 	answerNo uint64
@@ -30,10 +31,10 @@ type pager struct {
 
 // pagePlants remove one rule each of peering in pages (the peerpages model's negative configurations): mixAnswers puts pages of two
 // runs or answer numbers together, pageOfAnyPeering takes a page of an earlier peering or interval, silentAnswer leaves
-// the number as it was when the answer changed, halfAnswers counts a member from its first page, mixLists puts parts of two lists together, and
+// the number as it was when a left disk dropped versions and silentList when a list was logged, halfAnswers counts a member from its first page, mixLists puts parts of two lists together, and
 // firstPartLogs persists a list at its first part.
 type pagePlants struct {
-	mixAnswers, pageOfAnyPeering, silentAnswer, halfAnswers, mixLists, firstPartLogs bool
+	mixAnswers, pageOfAnyPeering, silentAnswer, silentList, halfAnswers, mixLists, firstPartLogs bool
 }
 
 // gather is what a peering holds of disk's answer until it has the last page: the run and the answer number the pages
@@ -55,6 +56,7 @@ func (r *Replica) takePage(ctx *core.Context, disk uint32, p *Peering, out *Repl
 	if i < 0 {
 		return
 	}
+	r.pager.due = true
 	l := &r.leads[i]
 	if l.peer == nil || l.peer.decided || (l.peer.id != p.ID || l.interval != p.PG.Interval) && !r.plant.pageOfAnyPeering {
 		return
@@ -80,7 +82,12 @@ func (r *Replica) takePage(ctx *core.Context, disk uint32, p *Peering, out *Repl
 
 // peerSend asks for the next page of every answer and sends the next part of every list whose last one was taken, as far as
 // peerSizes.window lets it: first pages and lists before later pages, so a small PG waits for no large one, what went unanswered last, so what a member cannot answer yet keeps the window from no other PG, and PGs in order, so the first is served soon.
+// Its walk over every PG is skipped until due: each event of the loop comes here, client writes to other PGs too.
 func (r *Replica) peerSend(ctx *core.Context, out *ReplicaOutput) {
+	if !r.pager.due {
+		return
+	}
+	r.pager.due = false
 	if !slices.ContainsFunc(r.leads, func(l lead) bool { return l.peer != nil }) {
 		return
 	}
@@ -250,6 +257,7 @@ type listParts struct {
 // false says another took it, and has the next pass come at once.
 func (r *Replica) step(ctx *core.Context, out *ReplicaOutput) bool {
 	if r.pager.stepAt == ctx.Now {
+		r.pager.due = true
 		r.armPeer(ctx, ctx.Now+1, out)
 		return false
 	}

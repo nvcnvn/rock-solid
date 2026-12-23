@@ -872,7 +872,7 @@ func (n *Node) pass(l uint32, ev *core.Event, f func(ctx *core.Context, out []co
 	n.passes[l]++
 	ctx := n.Context()
 	lp := &n.loops[l]
-	lp.stand(s.now, &ctx)
+	n.stand(l, &ctx)
 	cur := n.clock.Read(s.now)
 	if core.Resumed(lp.last, cur, core.ResumeThreshold) {
 		resumed := core.Event{Kind: core.EvResumed}

@@ -103,13 +103,12 @@ func (r *Replica) peerWork(ctx *core.Context, out *ReplicaOutput) {
 	r.peerSend(ctx, out)
 	r.persistWhole(ctx, out)
 	r.answerPeers(ctx, out)
-	if r.pager.stepAt == ctx.Now {
-		r.peerSend(ctx, out)
-	}
+	r.peerSend(ctx, out)
 }
 
 // askPeers has peering ask every up member of the lead's interval and of the past intervals since its last activated one, its own disk locally, and the interval's down members, which it does not wait for, but none that answered.
 func (r *Replica) askPeers(i int) {
+	r.pager.due = true
 	pr := r.leads[i].peer
 	pr.asked++
 	_, e := r.table.entry(r.leads[i].pg)
@@ -236,7 +235,7 @@ func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
 		r.pager.asks = slices.Delete(r.pager.asks, i, i+1)
 		r.pager.stepAt = ctx.Now
 		r.peerImages = r.st.Images(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)), chunks, r.peerImages[:0])
-		m := &Peering{Kind: KindPeerReply, ID: a.id, PG: PGFields{Epoch: r.table.Epoch, PG: a.pg, Interval: a.interval}, Disk: a.disk, Decided: decided, Run: r.run, Answer: r.pager.answerNo, Page: a.page,
+		m := &Peering{Kind: KindPeerReply, ID: a.id, PG: PGFields{Epoch: r.table.Epoch, PG: a.pg, Interval: a.interval}, Disk: a.disk, Decided: decided, Run: r.run, Answer: r.answerOf(a.pg), Page: a.page,
 			Lost: r.st.LostPG(a.pg.Pool, a.pg.Index, uint32(len(p.PGs))), Last: !more, Chunks: chunks, Images: r.peerImages}
 		if a.local {
 			r.takePage(ctx, r.cfg.Disk, m, out)
@@ -288,7 +287,7 @@ func (r *Replica) armPeer(ctx *core.Context, at core.Tick, out *ReplicaOutput) {
 // peerTick takes PeerTimer; a stale firing does nothing.
 func (r *Replica) peerTick(ctx *core.Context) {
 	if r.peerAt != 0 && ctx.Now >= r.peerAt {
-		r.peerAt = 0
+		r.peerAt, r.pager.due = 0, true
 	}
 }
 
@@ -377,6 +376,7 @@ func noteReply(pg core.PGID, interval, disk, decided uint32, lost bool, chunks [
 // decide applies the keep rule to the replies; every up member of the interval then persists its missing list, this disk's own included (sendParts).
 func (r *Replica) decide(ctx *core.Context, i int, out *ReplicaOutput) {
 	l := &r.leads[i]
+	r.pager.due = true
 	pr := l.peer
 	_, e := r.table.entry(l.pg)
 	pr.all, pr.kept = keep(e, pr.replies, pr.all, pr.kept[:0], r.plant)
@@ -426,20 +426,36 @@ func (r *Replica) mayJoin(pg core.PGID, interval uint32) bool {
 	return r.plant.writePastRestart || ok && r.joined[i].interval == interval
 }
 
-func joinedPG(j pgInterval, pg core.PGID) int { return comparePG(j.pg, pg) }
+// joined is the newest interval of a PG whose list this run of the store persisted, and how many of its lists, one more for each
+// a primary that peers in it again has it persist: each changes what this disk says of the PG.
+type joined struct {
+	pgInterval
+	lists uint64
+}
+
+func joinedPG(j joined, pg core.PGID) int { return comparePG(j.pg, pg) }
+
+// answerOf numbers what this disk says of the PG: anew once that changed without a new run or interval.
+func (r *Replica) answerOf(pg core.PGID) uint64 {
+	if i, ok := slices.BinarySearchFunc(r.joined, pg, joinedPG); ok && !r.plant.silentList {
+		return r.pager.answerNo + r.joined[i].lists
+	}
+	return r.pager.answerNo
+}
 
 // join notes that this run of the store persisted the list of the PG's interval.
 func (r *Replica) join(pg core.PGID, interval uint32) {
 	i, ok := slices.BinarySearchFunc(r.joined, pg, joinedPG)
 	if !ok {
-		r.joined = slices.Insert(r.joined, i, pgInterval{pg, interval})
+		r.joined = slices.Insert(r.joined, i, joined{pgInterval: pgInterval{pg: pg}})
 	}
 	r.joined[i].interval = max(r.joined[i].interval, interval)
+	r.joined[i].lists++
 }
 
 // endJoined forgets the intervals the table has ended, and the parts of their lists.
 func (r *Replica) endJoined() {
-	r.joined = slices.DeleteFunc(r.joined, func(j pgInterval) bool {
+	r.joined = slices.DeleteFunc(r.joined, func(j joined) bool {
 		_, e := r.table.entry(j.pg)
 		return e == nil || e.Interval != j.interval
 	})
@@ -513,7 +529,7 @@ func (r *Replica) persisted(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 		return
 	}
 	q := r.persists[j]
-	r.persists = slices.Delete(r.persists, j, j+1)
+	r.persists, r.pager.due = slices.Delete(r.persists, j, j+1), true
 	if rp.Err == nil {
 		out.note(trace.OutPersisted, pgField(q.pg), uint64(q.interval), uint64(r.cfg.Disk), 0, 0)
 		if q.run == r.run || r.plant.joinAcrossRebuild {
@@ -560,6 +576,7 @@ func (r *Replica) persistAck(peer core.NodeID, p *Peering, out *ReplicaOutput) {
 	}
 	if p.More {
 		if rs := r.leads[i].peer.replies; r.leads[i].peer.decided {
+			r.pager.due = true
 			if j := slices.IndexFunc(rs, func(rp peerReply) bool { return rp.disk == p.Disk }); j >= 0 && (p.Page == rs[j].part+1 || p.Page == 0) {
 				rs[j].part, rs[j].out, rs[j].late = p.Page, false, false
 			}
@@ -572,7 +589,7 @@ func (r *Replica) persistAck(peer core.NodeID, p *Peering, out *ReplicaOutput) {
 // persistAcked counts disk's list persisted.
 func (r *Replica) persistAcked(pg core.PGID, interval uint32, disk uint32) {
 	if i := r.lead(pg); i >= 0 && r.leads[i].peer != nil && r.leads[i].peer.decided && r.leads[i].interval == interval && !slices.Contains(r.leads[i].peer.acked, disk) {
-		r.leads[i].peer.acked = append(r.leads[i].peer.acked, disk)
+		r.leads[i].peer.acked, r.pager.due = append(r.leads[i].peer.acked, disk), true
 		if j := slices.IndexFunc(r.leads[i].peer.replies, func(rp peerReply) bool { return rp.disk == disk }); j >= 0 {
 			r.leads[i].peer.replies[j].out = false
 		}
@@ -593,6 +610,9 @@ func (r *Replica) tryActivate(ctx *core.Context, i int, out *ReplicaOutput) {
 		}
 	}
 	r.unsettled = r.Unsettled(l.pg, r.unsettled[:0])
+	if !r.step(ctx, out) {
+		return
+	}
 	for _, c := range r.unsettled {
 		var kept uint64
 		if j, ok := slices.BinarySearchFunc(pr.kept, c, func(k keptChunk, c core.ChunkID) int { return compareChunk(k.chunk, c) }); ok {
@@ -602,10 +622,12 @@ func (r *Replica) tryActivate(ctx *core.Context, i int, out *ReplicaOutput) {
 			r.refuseWaiting(ctx, l.pg.Pool, c, r.refusal(l.pg), out)
 		}
 		if r.settle(ctx, l.pg.Pool, c, kept) != nil {
-			return
+			break
 		}
 	}
-	if r.unsettled = r.Unsettled(l.pg, r.unsettled[:0]); len(r.unsettled) > 0 || !r.step(ctx, out) {
+	if r.unsettled = r.Unsettled(l.pg, r.unsettled[:0]); len(r.unsettled) > 0 {
+		// It waits for its log, not for a pass: the step is another's.
+		r.pager.stepAt = 0
 		return
 	}
 	var own []ChunkVersion
@@ -614,7 +636,7 @@ func (r *Replica) tryActivate(ctx *core.Context, i int, out *ReplicaOutput) {
 	}
 	for j := range pr.kept {
 		k := &pr.kept[j]
-		k.lacking = r.lacks(l.pg.Pool, *k) || slices.ContainsFunc(own, func(cv ChunkVersion) bool { return cv.Chunk == k.chunk }) && !r.plant.mergeOnDropped
+		k.lacking = r.lacks(l.pg.Pool, *k) || names(own, k.chunk) && !r.plant.mergeOnDropped
 		k.unfound = k.unfound && k.lacking
 	}
 	r.planRecovery(l, pr, e)

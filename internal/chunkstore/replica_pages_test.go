@@ -159,6 +159,7 @@ func TestAPrimaryAsksForFirstPagesFirstWithinEachDisksWindow(t *testing.T) {
 	}
 	asked := func(now core.Tick) (got [][3]uint32) {
 		var out ReplicaOutput
+		r.pager.due = true
 		r.peerSend(&core.Context{Now: now}, &out)
 		for i := range out.Actions {
 			var p Peering
@@ -210,6 +211,7 @@ func TestAPrimaryGathersFewPGsPastTheirFirstPagesAtOnce(t *testing.T) {
 	}
 	asked := func(now core.Tick) (pgs []uint32) {
 		var out ReplicaOutput
+		r.pager.due = true
 		r.peerSend(&core.Context{Now: now}, &out)
 		for i := range out.Actions {
 			var p Peering

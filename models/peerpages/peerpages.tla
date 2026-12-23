@@ -26,6 +26,7 @@ CONSTANTS        \* the rules, TRUE in ci; each negative configuration sets one 
     SameAnswer,  \* pages of one member are put together only under one run and answer number
     SameIv,      \* a page counts only in the interval it was asked for in
     ChangeNumbered, \* a member raises its answer's number when it changes without a restart
+    ListNumbered, \* and when it logs a list, which changes what it says too
     WholeCounts, \* the primary decides from the members whose last page it has, and no others
     OneDecision, \* a member puts together only parts of one decision, each right behind the one before it
     LastLogs,    \* a member logs a list once it has the last part, not before
@@ -49,9 +50,10 @@ VARIABLES
     pages, parts, \* messages on their way, for good
     acked,   \* the parts of the current decision the member acknowledged
     buf,     \* the parts the member U put together, in memory
+    newest,  \* the newest peering whose list U logged, 0 for none
     log      \* what the lists U logged were made of, as Judged says
 
-vars == <<iv, list, stamp, was, restarts, changes, pid, got, seen, dec, pages, parts, acked, buf, log>>
+vars == <<iv, list, stamp, was, restarts, changes, pid, got, seen, dec, pages, parts, acked, buf, newest, log>>
 primary == <<pid, got, seen, acked>>
 
 Hist(l, s) == {[m |-> m, s |-> s[m], l |-> l[m]] : m \in Members}
@@ -65,7 +67,7 @@ Init ==
     /\ pid = 1
     /\ got = [m \in Members |-> <<>>]
     /\ seen = [m \in Members |-> None]
-    /\ dec = {} /\ pages = {} /\ parts = {} /\ acked = 0 /\ buf = <<>> /\ log = {}
+    /\ dec = {} /\ pages = {} /\ parts = {} /\ acked = 0 /\ buf = <<>> /\ newest = 0 /\ log = {}
 
 Decided == \E d \in dec : d.pid = pid
 
@@ -74,7 +76,7 @@ Decided == \E d \in dec : d.pid = pid
 Answer(m) ==
     /\ ~Decided /\ Len(got[m]) < Pages
     /\ pages' = pages \cup {[m |-> m, iv |-> iv, pid |-> pid, s |-> stamp[m], at |-> Len(got[m]) + 1, v |-> list[m][Len(got[m]) + 1]]}
-    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, primary, dec, parts, buf, log>>
+    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, primary, dec, parts, buf, newest, log>>
 
 \* The primary peers afresh. Old is the pages it could still take, were they not of another peering.
 Old == IF SameIv THEN {} ELSE {p \in pages : p.iv < iv}
@@ -95,7 +97,7 @@ Take(p) ==
        ELSE /\ got' = [got EXCEPT ![p.m] = <<>>]
             /\ seen' = [seen EXCEPT ![p.m] = None]
     /\ pages' = pages \ {p}
-    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, pid, acked, dec, parts, buf, log>>
+    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, pid, acked, dec, parts, buf, newest, log>>
 
 \* The primary decides once it has U whole. F may have stopped answering at any page.
 Decide ==
@@ -106,17 +108,19 @@ Decide ==
     /\ pages' = {}
     /\ got' = [m \in Members |-> <<>>]
     /\ seen' = [m \in Members |-> None]
-    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, pid, acked, parts, buf, log>>
+    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, pid, acked, parts, buf, newest, log>>
 
 \* The primary sends U the part behind the last one acknowledged.
 Send ==
     /\ Decided /\ acked < Parts
     /\ parts' = parts \cup {[pid |-> pid, r |-> (CHOOSE d \in dec : d.pid = pid).r, at |-> acked + 1, last |-> acked + 1 = Parts]}
-    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, primary, dec, pages, buf, log>>
+    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, primary, dec, pages, buf, newest, log>>
 
 \* Judged is whether a list logged now is one whole decision's, made from an answer of this run.
 \* U takes a part: the first of a decision starts a list, and one right behind the parts it has goes
-\* on. With the last it logs the list as one operation (the epoch model's PersistAll).
+\* on. With the last it logs the list as one operation (the epoch model's PersistAll), which changes what it
+\* says: the decision of a primary's earlier run may land while the next one gathers pages. An older
+\* decision's list landing behind a newer one's leaves the list, to keep the states finite.
 Judged(b) == [r |-> stamp[U].r > 1, without |-> \E d \in dec : d.pid = b[1].pid /\ F \notin d.count,
               one |-> Len(b) = Parts /\ \A j \in 1..Len(b) : b[j].at = j /\ b[j].pid = b[1].pid,
               ran |-> \E d \in dec : d.pid = b[1].pid /\ d.r = stamp[U].r]
@@ -128,15 +132,23 @@ Collect(q) ==
            b == IF q.at = 1 THEN <<q>> ELSE Append(buf, q)
        IN /\ q.at = 1 \/ on
           /\ buf' = b
-          /\ log' = IF q.last \/ ~LastLogs THEN log \cup {Judged(b)} ELSE log
-    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, primary, dec, pages, parts>>
+          /\ IF q.last \/ ~LastLogs
+             THEN /\ log' = log \cup {Judged(b)}
+                  /\ IF q.pid > newest
+                     THEN /\ newest' = q.pid
+                          /\ list' = [list EXCEPT ![U] = [c \in 1..Pages |-> @[c] + 1]]
+                          /\ stamp' = [stamp EXCEPT ![U].a = IF ListNumbered THEN @ + 1 ELSE @]
+                          /\ was' = was \cup Hist(list', stamp')
+                     ELSE UNCHANGED <<newest, list, stamp, was>>
+             ELSE UNCHANGED <<log, newest, list, stamp, was>>
+    /\ UNCHANGED <<iv, restarts, changes, primary, dec, pages, parts>>
 
 \* U acknowledges a part it holds, and the last one once the list is logged.
 Ack ==
     /\ Decided /\ acked < Parts
     /\ Len(buf) > acked /\ buf[acked + 1].pid = pid
     /\ acked' = acked + 1
-    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, pid, got, seen, dec, pages, parts, buf, log>>
+    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, pid, got, seen, dec, pages, parts, buf, newest, log>>
 
 \* A member's list changes at the chunks C, together: with a restart, whose replay may have lost what the answer
 \* claimed, or without, as a disk the PG left drops the versions it held gated.
@@ -150,7 +162,7 @@ Change(m, C) ==
           /\ stamp' = [stamp EXCEPT ![m].a = IF ChangeNumbered THEN @ + 1 ELSE @]
           /\ UNCHANGED buf
     /\ was' = was \cup Hist(list', stamp')
-    /\ UNCHANGED <<iv, primary, dec, pages, parts, log>>
+    /\ UNCHANGED <<iv, primary, dec, pages, parts, newest, log>>
 
 \* A new interval, whose writes since may have changed every list. The member's answers have the same
 \* stamp: the interval tells them apart.
@@ -161,12 +173,12 @@ NewIv ==
     /\ was' = Hist(list', stamp)
     /\ dec' = {} /\ parts' = {} /\ buf' = <<>>
     /\ pages' = IF SameIv THEN {} ELSE pages
-    /\ UNCHANGED <<stamp, restarts, changes, log>>
+    /\ UNCHANGED <<stamp, restarts, changes, newest, log>>
 
 \* The primary restarts and peers again in the same interval: its decision may be another one.
 PrimaryRestart ==
     /\ pid < MaxPrimary /\ Again /\ pages' = Old
-    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, dec, parts, buf, log>>
+    /\ UNCHANGED <<iv, list, stamp, was, restarts, changes, dec, parts, buf, newest, log>>
 
 Next ==
     \/ \E m \in Members : Answer(m) \/ \E C \in SUBSET (1..Pages) \ {{}} : Change(m, C)

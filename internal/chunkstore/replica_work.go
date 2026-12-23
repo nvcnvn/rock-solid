@@ -87,7 +87,7 @@ func (r *Replica) drainStore(ctx *core.Context, out *ReplicaOutput) {
 		for i := range r.leads {
 			r.leads[i].active, r.leads[i].serving, r.leads[i].asking, r.leads[i].peer = false, false, true, nil
 		}
-		r.recs, r.pager.lists = r.recs[:0], nil
+		r.recs, r.pager.lists, r.pager.due = r.recs[:0], nil, true
 		r.membersAsk(out)
 	}
 	out.Mail = append(out.Mail, r.sout.Mail...)
