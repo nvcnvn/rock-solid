@@ -88,6 +88,9 @@ func (m *Machine) create(o *op, out *Output) {
 		m.opening(o, o.child, out)
 		o.step = createOpened
 	case createOpened:
+		if m.lapsed(o) {
+			return
+		}
 		if m.stale(o, o.child) {
 			m.opening(o, o.child, out)
 			return

@@ -62,6 +62,14 @@ func (m *Machine) record(o *op, step trace.FileStep, ino, v, w uint64) {
 	}
 }
 
+// attrsAnswered records that o, a LOOKUP or GETATTR, answers with ino's attributes while no lease runs.
+func (m *Machine) attrsAnswered(o *op, ino uint64) {
+	if m.left == 0 {
+		o.under = m.cfg.Session
+		m.note(o, trace.FileShown, ino, 0)
+	}
+}
+
 // sent records step, a Txn of o's that o.traced names until it is settled: answered, or refused.
 func (m *Machine) sent(o *op, step trace.FileStep, ino, v, w uint64) {
 	o.traced, o.tracedAs, o.under = ino, step, m.cfg.Session
