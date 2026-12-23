@@ -152,6 +152,8 @@ type runDisk struct {
 	writeLimit uint8
 	replay     uint64
 	checkEvery core.Tick
+	// up is the run's rolling upgrade, nil for none.
+	up *upgradeRun
 }
 
 func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
@@ -273,7 +275,7 @@ func (v *voterRep) config(ctx *core.Context) meta.Config {
 	}
 	return meta.Config{Raft: raftshard.Config{Group: runGroup, ID: uint64(v.id), Peers: peers, Storage: st, Seed: v.rng.Uint64(), Timer: 1,
 		Holder: lease.NewHolder(lease.DefaultConfig), Grantor: lease.NewGrantor(lease.DefaultConfig, v.rng.Uint64(), lease.Now(ctx))},
-		Tree: lsm.Config{MaxPiece: 32 << 10, StepBytes: int(ctlLog().CompactionStepBytes), Pages: &v.pages}, CheckEvery: v.r.disk.checkEvery}
+		Tree: lsm.Config{MaxPiece: 32 << 10, StepBytes: int(ctlLog().CompactionStepBytes), Pages: &v.pages}, CheckEvery: v.r.disk.checkEvery, Release: v.r.disk.up.release(v.id, 0)}
 }
 
 func (v *voterRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
@@ -290,7 +292,7 @@ func (v *voterRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action
 		return append(acts, v.out.Actions...)
 	}
 	v.h.OnEvent(ctx, ev, &v.out)
-	if err := v.h.Err(); err != nil && v.r.voterErr == nil {
+	if err := v.h.Err(); err != nil && v.r.voterErr == nil && !v.r.disk.up.refused(v.id, err) {
 		v.r.voterErr = fmt.Errorf("at %d: %w", v.r.s.Time(), err)
 	}
 	return append(acts, v.out.Actions...)
@@ -326,7 +328,7 @@ func (b *mailbox) Next(ctx *core.Context, acts []core.Action) []core.Action {
 func (sr *storeRep) boot(n *sim.Node) {
 	sr.r.boots[n.ID()]++
 	sr.id = n.ID()
-	sr.nl = Process{NodeLoop: NodeLoop{Cfg: Config{Node: sr.id, Release: 1, Ctls: sr.ctls, Group: runGroup, Seed: n.Fork().Uint64(), Session: sr.session}}}
+	sr.nl = Process{NodeLoop: NodeLoop{Cfg: Config{Node: sr.id, Release: sr.r.disk.up.release(sr.id, 1), Ctls: sr.ctls, Group: runGroup, Seed: n.Fork().Uint64(), Session: sr.session}}}
 	if sr.wb != nil {
 		sr.nl.Mount, sr.nl.WriteBack = sr.wb, wbWriteBack
 	}
