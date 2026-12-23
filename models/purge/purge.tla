@@ -129,6 +129,37 @@ vars == <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, wr
 Written == InitSize
 OneByte == 1
 
+\* A metadata restore brings a file back at an older size and allocation, over its chunks as they are
+\* now: the bytes past its size, and those of every chunk outside its allocation, may be ones written
+\* since. A configuration replaces Restored with Restoring to start from such a file.
+Restored == FALSE
+Restoring == TRUE
+
+\* What makes those bytes read as zeros, in a restored file alone. A read of a chunk outside the
+\* allocation gives zeros without asking the disks (HidesUnheld). A write that raises the allocation
+\* over a chunk first clears it (ClearsFirst): it reads the version of each chunk it adds (Peek), reads
+\* the attributes again, which shows whether another node added and wrote the chunk before that version
+\* was read (ClearsReread), and punches each chunk that exists on condition that it is still at that
+\* version (ClearsVersioned), so that a punch that is late, doubled or its sender's last spares what
+\* was written since. Each negative configuration replaces one with Not.
+HidesUnheld == TRUE
+ClearsFirst == TRUE
+ClearsReread == TRUE
+ClearsVersioned == TRUE
+Not == FALSE
+Hidden(i, b) == Restored /\ HidesUnheld /\ ChunkOf(b) \notin alloc[i]
+
+\* A write's clear: the chunks it adds, those of them whose version it read and that are still at it,
+\* whether one is no longer, the version of the attributes it went by, and how far it is.
+NoClear == [cs |-> {}, old |-> {}, late |-> FALSE, av |-> 0, st |-> "no"]
+\* Chunk c of inode i takes a new version: a clear that read the one before, or sent its punch, has
+\* nothing left to do to it and learns so from the punch's answer.
+Outdated(ws, i, c) ==
+    IF ~Restored \/ ~ClearsVersioned THEN ws
+    ELSE {IF x.i = i /\ c \in x.clear.old THEN [x EXCEPT !.clear.old = @ \ {c}, !.clear.late = TRUE] ELSE x : x \in ws}
+\* A clear's punch is one of term 0, which no purger has.
+Refused(ps, i, c) == IF ClearsVersioned THEN {p \in ps : ~(p.term = 0 /\ p.i = i /\ p.c = c)} ELSE ps
+
 Init ==
     /\ size = [i \in Inodes |-> InitSize]
     \* A create commits alloc_end 1, so a new file's first chunk needs no raise.
@@ -137,8 +168,8 @@ Init ==
     /\ linked = [i \in Inodes |-> TRUE]
     /\ orphan = [i \in Inodes |-> FALSE]
     /\ gone = [i \in Inodes |-> FALSE]
-    /\ data = [i \in Inodes |-> [b \in Bytes |-> IF b < Written THEN 1 ELSE 0]]
-    /\ exists = [i \in Inodes |-> [c \in ChunkIds |-> c < CeilChunk(Written)]]
+    /\ data = [i \in Inodes |-> [b \in Bytes |-> IF b < Written \/ Restored THEN 1 ELSE 0]]
+    /\ exists = [i \in Inodes |-> [c \in ChunkIds |-> c < CeilChunk(Written) \/ Restored]]
     /\ seen = [i \in Inodes |-> [c \in ChunkIds |-> 0]]
     /\ entry = [i \in Inodes |-> None]
     /\ writes = {}
@@ -156,7 +187,7 @@ Init ==
                  drain |-> [i \in Inodes |-> None], answers |-> {}]
     /\ budget = [w |-> MaxWrites, t |-> MaxTruncates, u |-> MaxUnlinks, c |-> MaxCrashes,
                  f |-> MaxFences, o |-> MaxFailovers, p |-> MaxPrimaryChanges]
-    /\ ghost = [cut |-> [i \in Inodes |-> [b \in Bytes |-> FALSE]],
+    /\ ghost = [cut |-> [i \in Inodes |-> [b \in Bytes |-> Restored /\ ChunkOf(b) \notin alloc[i]]],
                 junk |-> [i \in Inodes |-> [b \in Bytes |-> FALSE]],
                 acked |-> [i \in Inodes |-> [b \in Bytes |-> b < Written]]]
     /\ flags = [rerunFailed |-> FALSE, lost |-> FALSE, exposed |-> FALSE]
@@ -183,7 +214,7 @@ ApplyPunch(i, c, lo) ==
          /\ flags' = [flags EXCEPT !.lost = @ \/ LosesAcked(i, lo, (c + 1) * ChunkBytes)]
 
 Exposes(d, i, lo, hi) ==
-    \E b \in Bytes : InRange(b, lo, hi) /\ d[i][b] = 1 /\ (ghost.cut[i][b] \/ ghost.junk[i][b])
+    \E b \in Bytes : InRange(b, lo, hi) /\ d[i][b] = 1 /\ ~Hidden(i, b) /\ (ghost.cut[i][b] \/ ghost.junk[i][b])
 
 Live(n) == fence[n] = "live"
 Acked(n) == fence[n] \in {"acked", "down"}
@@ -196,7 +227,7 @@ Claims(n, i) == {x \in writes : x.n = n /\ x.i = i /\ x.st = "size"}
 \* The bytes past the size a live node claims, and the ones left there by a write no node will
 \* commit: its daemon died, its session was fenced, or its last close gave it up.
 Claimed(i) == {x.b : x \in {y \in writes : y.i = i /\ y.st = "size" /\ ~Acked(y.n)}}
-Stale(i) == {b \in Bytes : b >= size[i] /\ data[i][b] = 1} \ Claimed(i)
+Stale(i) == {b \in Bytes : b >= size[i] /\ data[i][b] = 1 /\ ~Hidden(i, b)} \ Claimed(i)
 
 \* Whether a node acts on the attributes it holds: those of its open, its last transaction, its last
 \* drain and the reads its rules make, which another node may have changed since. A configuration
@@ -311,7 +342,7 @@ Close(n, i) ==
 StartWrite(n, i, b) ==
     LET h == Held(n, i)
         w == [id |-> budget.w, n |-> n, i |-> i, b |-> b, ext |-> b >= h[1], av |-> h[3], dead |-> FALSE,
-              look |-> "no", seen |-> {}, fresh |-> FALSE, bad |-> {}, st |-> IF RaiseBeforeWrite THEN "raise" ELSE "land"]
+              look |-> "no", seen |-> {}, fresh |-> FALSE, bad |-> {}, clear |-> NoClear, st |-> IF RaiseBeforeWrite THEN "raise" ELSE "land"]
     IN
     /\ i \in opens[n] /\ Ready(n) /\ budget.w > 0 /\ ~gone[i]
     /\ ~(ExtendFinishesPurge /\ entry[i] # None /\ (b >= h[1] \/ ChunkOf(b) \notin h[2]))
@@ -337,12 +368,18 @@ Advance(w, st) == IF st = "done" THEN writes \ {w} ELSE (writes \ {w}) \cup {[w 
 \* With DrainBeforePurge, the daemon sends its chunk write under the newest size it took,
 \* which stands for a drain having handed it a truncate's new size: so a write that has
 \* become an extension waits for a pending purge too.
+Ranges(w) == {lo .. e - 1 : lo \in 0 .. ChunkOf(w.b), e \in ChunkOf(w.b) + 1 .. Chunks}
+Clearing == Restored /\ ClearsFirst
+\* A raise may go on once every chunk it adds that existed is punched, by its own punch, under the
+\* attributes its transaction checks.
+Cleared(w, h) == w.clear.st # "no" /\ w.clear.old = {} /\ ~w.clear.late /\ w.clear.av = h[3]
+
 Raise(w) ==
     /\ w \in writes /\ w.st = "raise"
     /\ gone[w.i] \/ w.b < Held(w.n, w.i)[1] \/ MayRaise(w)
     /\ LET h == Held(w.n, w.i)
            w2 == IF DrainBeforePurge THEN [w EXCEPT !.ext = w.b >= h[1], !.av = h[3], !.seen = {}, !.fresh = FALSE,
-                                                       !.bad = Answers(w)]
+                                                       !.bad = Answers(w), !.clear = NoClear]
                  ELSE w
        IN IF gone[w.i]
           THEN writes' = writes \ {w} /\ UNCHANGED <<size, alloc, aver, ghost, flags>>
@@ -358,8 +395,8 @@ Raise(w) ==
           ELSE LET c == Claims(w.n, w.i)
                    hi == Max(size[w.i], Mark(w.n, w.i))
                IN /\ ~(ExtendFinishesPurge /\ entry[w.i] # None)
-                  /\ \E lo \in 0 .. ChunkOf(w.b), e \in ChunkOf(w.b) + 1 .. Chunks :
-                        alloc' = [alloc EXCEPT ![w.i] = @ \cup lo .. e - 1]
+                  /\ Clearing => Cleared(w, h)
+                  /\ \E cs \in IF Clearing THEN {w.clear.cs} ELSE Ranges(w) : alloc' = [alloc EXCEPT ![w.i] = @ \cup cs]
                   /\ aver' = [aver EXCEPT ![w.i] = @ + 1]
                   /\ size' = [size EXCEPT ![w.i] = hi]
                   /\ ghost' = [ghost EXCEPT !.acked[w.i] = [b \in Bytes |-> @[b] \/ \E x \in c : x.b = b]]
@@ -386,9 +423,50 @@ Land(w) ==
             /\ ghost' = [ghost EXCEPT !.cut[w.i][w.b] = FALSE,
                                       !.junk[w.i][w.b] = ~w.ext /\ w.b >= size[w.i] /\ ~HoldsAttrs,
                                       !.acked[w.i][w.b] = ~w.ext /\ ~w.dead /\ w.b < size[w.i] /\ ~Acked(w.n)]
-            /\ writes' = {IF x.i = w.i THEN [x EXCEPT !.bad = @ \ {w.b}] ELSE x : x \in Advance(w, AfterLand(w))}
-    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, seen, entry, punches, opens, opening,
+            /\ writes' = {IF x.i = w.i THEN [x EXCEPT !.bad = @ \ {w.b}] ELSE x : x \in Outdated(Advance(w, AfterLand(w)), w.i, ChunkOf(w.b))}
+    /\ punches' = IF fence[w.n] \in {"applied", "acked"} THEN punches ELSE Refused(punches, w.i, ChunkOf(w.b))
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, seen, entry, opens, opening,
                    reg, grace, rereg, fence, inc, purger, budget, flags, held>>
+
+Clears(w, c) == writes' = (writes \ {w}) \cup {[w EXCEPT !.clear = c]}
+\* A write that has looked at its gap reads the version of each chunk it is about to add.
+Peek(w) ==
+    /\ Clearing /\ w \in writes /\ w.st = "raise" /\ w.clear.st = "no" /\ Live(w.n) /\ ~gone[w.i]
+    /\ LET h == Held(w.n, w.i)
+       IN /\ ChunkOf(w.b) \notin h[2] /\ (w.b < h[1] \/ MayRaise(w))
+          /\ \E r \in Ranges(w) : LET cs == r \ h[2]
+                                  IN Clears(w, [cs |-> cs, old |-> {c \in cs : exists[w.i][c]}, late |-> FALSE, av |-> h[3], st |-> "peeked"])
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, punches,
+                   opens, opening, reg, grace, rereg, held, fence, inc, purger, budget, ghost, flags>>
+
+\* It then reads the attributes: as they were, it sends the punches of the chunks that exist; if not,
+\* it starts over from the ones it read.
+SendClears(w) ==
+    /\ w \in writes /\ w.clear.st = "peeked" /\ (w.clear.old # {} \/ w.clear.late) /\ Live(w.n)
+    /\ IF ClearsReread /\ aver[w.i] # w.clear.av
+       THEN Clears(w, NoClear) /\ UNCHANGED punches
+       ELSE /\ Clears(w, [w.clear EXCEPT !.st = "sent"])
+            /\ punches' = punches \cup {[i |-> w.i, c |-> c, lo |-> c * ChunkBytes, term |-> 0, fl |-> {}, w |-> w.id] : c \in w.clear.old}
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, opens, opening,
+                   reg, grace, rereg, fence, inc, purger, budget, ghost, flags>>
+    /\ Takes(IF ClearsReread THEN {w.n} ELSE {}, w.i)
+
+\* A clear's punch lands whenever its chunk is still at its version, its sender live or not.
+LandClear(p) ==
+    /\ p \in punches /\ p.term = 0
+    /\ ApplyPunch(p.i, p.c, p.lo)
+    /\ punches' = Refused(punches \ {p}, p.i, p.c)
+    /\ writes' = Outdated({IF x.id = p.w THEN [x EXCEPT !.clear.old = @ \ {p.c}] ELSE x : x \in writes}, p.i, p.c)
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, seen, entry, opens, opening, reg, grace,
+                   rereg, held, fence, inc, purger, budget, ghost>>
+
+\* One told that a chunk had moved on, or whose node took other attributes since, starts over.
+ClearAgain(w) ==
+    /\ w \in writes /\ w.clear.st # "no" /\ Live(w.n)
+    /\ w.clear.av # Held(w.n, w.i)[3] \/ (w.clear.st = "sent" /\ w.clear.late /\ w.clear.old = {})
+    /\ Clears(w, NoClear)
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, punches,
+                   opens, opening, reg, grace, rereg, held, fence, inc, purger, budget, ghost, flags>>
 
 \* A raise over a gap first reads the gap, with no purge pending, and a write that needs them the
 \* attributes beside it. Bytes there are a live node's claims or stale, which it cannot tell apart, so
@@ -481,7 +559,7 @@ TruncateUp(n, i, s) ==
     /\ ~gone[i] /\ budget.t > 0 /\ s > size[i] /\ Ready(n)
     /\ ~(ExtendFinishesPurge /\ entry[i] # None)
     /\ LET w0 == [id |-> MaxWrites + budget.t, n |-> n, i |-> i, b |-> s - 1, ext |-> TRUE,
-                        av |-> 0, dead |-> FALSE, look |-> "no", seen |-> {}, fresh |-> FALSE, bad |-> {}, st |-> "up"]
+                        av |-> 0, dead |-> FALSE, look |-> "no", seen |-> {}, fresh |-> FALSE, bad |-> {}, clear |-> NoClear, st |-> "up"]
            w == IF MustLook(w0, Current(i)) THEN Looked(w0, Current(i)) ELSE [w0 EXCEPT !.bad = Bad(w0)]
        IN IF ~Looks
           THEN /\ size' = [size EXCEPT ![i] = s]
@@ -749,8 +827,10 @@ PurgeSend ==
 \* A punch reaches its primary, which rejects it if it has seen a newer purger term. It
 \* fetches the session table first if it lacks a fence acknowledged when the punch was sent.
 PunchLand(p) ==
-    /\ p \in punches
-    /\ punches' = punches \ {p}
+    /\ p \in punches /\ p.term # 0
+    /\ LET lands == ~(PurgerTermFence /\ p.term < seen[p.i][p.c]) /\ exists[p.i][p.c]
+       IN /\ punches' = IF lands THEN Refused(punches \ {p}, p.i, p.c) ELSE punches \ {p}
+          /\ writes' = IF lands THEN Outdated(writes, p.i, p.c) ELSE writes
     /\ fence' = IF PunchFloor THEN [n \in Nodes |-> IF n \in p.fl /\ fence[n] = "down" THEN "acked" ELSE fence[n]]
                 ELSE fence
     /\ IF PurgerTermFence /\ p.term < seen[p.i][p.c]
@@ -758,7 +838,7 @@ PunchLand(p) ==
        ELSE /\ ApplyPunch(p.i, p.c, p.lo)
             /\ seen' = [seen EXCEPT ![p.i][p.c] = Max(@, p.term)]
     /\ purger' = IF purger.on /\ p.term = purger.term THEN [purger EXCEPT !.out = @ - 1] ELSE purger
-    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, entry, writes, opens, opening, reg,
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, entry, opens, opening, reg,
                    grace, rereg, inc, budget, ghost, held>>
 
 \* Through a long entry it records progress: the entry, checked to still hold what it read,
@@ -829,7 +909,7 @@ PrimaryChange(i, c) ==
     /\ budget.p > 0 /\ seen[i][c] # 0
     /\ seen' = [seen EXCEPT ![i][c] = 0]
     /\ punches' = IF PurgerLease
-                  THEN {p \in punches : ~(p.i = i /\ p.c = c /\ p.term < purger.term)}
+                  THEN {p \in punches : ~(p.i = i /\ p.c = c /\ p.term \in 1 .. purger.term - 1)}
                   ELSE punches
     /\ budget' = [budget EXCEPT !.p = @ - 1]
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, entry, writes, opens,
@@ -842,6 +922,7 @@ Next ==
     \/ \E n \in Nodes, i \in Inodes, b \in WriteOffsets : StartWrite(n, i, b)
     \/ \E w \in writes : Raise(w) \/ Land(w) \/ Look(w) \/ Settle(w)
                          \/ CommitSize(w) \/ CommitUp(w)
+                         \/ Peek(w) \/ SendClears(w) \/ ClearAgain(w)
     \/ \E i \in Inodes, s \in TruncSizes : TruncateDown(i, s) \/ \E n \in Nodes : TruncateUp(n, i, s)
     \/ \E i \in Inodes : Unlink(i) \/ FreeOrphan(i)
     \/ \E n \in Nodes : \/ FenceCommit(n) \/ FenceApply(n) \/ FenceAck(n)
@@ -851,7 +932,7 @@ Next ==
     \/ \E i \in Inodes : DrainStart(i) \/ \E n \in Nodes : DrainAnswer(n, i)
     \/ \E a \in purger.answers : DrainTake(a)
     \/ Scan \/ PurgeSend \/ RecordProgress \/ RemoveRun \/ CrashPurger
-    \/ \E p \in punches : PunchLand(p)
+    \/ \E p \in punches : PunchLand(p) \/ LandClear(p)
     \/ \E i \in Inodes, c \in ChunkIds : PrimaryChange(i, c)
 
 Spec == Init /\ [][Next]_vars
@@ -887,11 +968,12 @@ RerunSafe == ~flags.rerunFailed
 \* or unlink that cut it, and an extending write's byte is on disk when it is acknowledged.
 NeverDeletesNewer == ~flags.lost
 
-\* Once a file's purge has run, no byte a truncate or unlink cut off is non-zero on disk.
+\* Once a file's purge has run, no byte a truncate or unlink cut off is non-zero on disk. In a restored
+\* file the bytes that no read reaches, in chunks outside its allocation, may be.
 TruncatedBytesZero ==
     \A i \in Inodes :
         entry[i] = None
-            => \A b \in Bytes : ~(ghost.cut[i][b] /\ data[i][b] = 1)
+            => \A b \in Bytes : ~(ghost.cut[i][b] /\ data[i][b] = 1 /\ ~Hidden(i, b))
 
 \* An extension never exposes a byte a truncate cut off, one a write that read an older size
 \* landed past the size, nor one left there before it began by a write no node will commit.
