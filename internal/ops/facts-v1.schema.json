@@ -1892,6 +1892,10 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "forgotten_calls": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "handles": {
             "items": {
               "properties": {

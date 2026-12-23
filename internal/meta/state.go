@@ -3,6 +3,7 @@ package meta
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 
 	"go.etcd.io/raft/v3/raftpb"
@@ -22,6 +23,7 @@ type State struct {
 	it      lsm.Iter
 	val     []byte
 	rec     []byte
+	mk      []byte
 	keys    [][]byte
 	hk      [len(haltedPrefix) + 8]byte
 	chk     stateCheck
@@ -32,10 +34,14 @@ type State struct {
 
 // statePlants are bugs a test plants: a replay record ignored, a failed check that is not final
 // stored as the request's result, a restore from runs that takes the base for the applied index,
-// and an Update that sets where it should bump, as another release might apply it.
+// an Update that sets where it should bump, as another release might apply it, and records dropped
+// with no mark kept of how far (the replay model's neg-no-mark).
 type statePlants struct {
-	replayIgnored, nonFinalStored, appliedIsBase, bumpAsSet bool
+	replayIgnored, nonFinalStored, appliedIsBase, bumpAsSet, noMark bool
 }
+
+// PlantNoMark plants a state that keeps no mark of the records it drops, for the runs of other packages.
+func (s *State) PlantNoMark() { s.plant.noMark = true }
 
 // markKey holds the index applied and the log's base in key space 0, which no Txn, scan or
 // snapshot reaches, so the runs a checkpoint flushes carry them; userStart is the first key a Txn
@@ -109,15 +115,30 @@ func (s *State) Close() {
 // Applied is the index of the last entry applied.
 func (s *State) Applied() uint64 { return s.applied }
 
-// Apply evaluates t, which passed Check, into r, whose slices it reuses; ErrMalformed when t's replay key holds no record.
+// ErrForgotten refuses a request below the oldest its mount named in the slot since: a late copy of
+// one whose answer was heard, its record dropped.
+var ErrForgotten = errors.New("meta: a late copy of a request answered before")
+
+// Apply evaluates t, which passed Check, into r, whose slices it reuses; ErrMalformed when t's
+// replay key holds no record, and ErrForgotten when its record was dropped.
 func (s *State) Apply(t *Txn, r *Result) error {
 	// A replay record found answers the request and nothing changes. Otherwise every check runs
 	// against the state before t, then, if all pass, every write in list order; the mount's
-	// records below Oldest are dropped, and the result is stored under the replay key when final.
+	// records below Oldest are dropped, the mark they went below kept in their place, and the
+	// result is stored under the replay key when final.
 	// A client can write any key, so a replay key may hold a value that is no record.
+	mark := uint64(0)
 	if t.Replay != nil && !s.plant.replayIgnored {
 		if v, ok := s.tree.Get(t.Replay); ok {
 			return decodeRecord(v, r)
+		}
+		var ok bool
+		if mark, ok = s.heard(t.Replay); !ok {
+			return ErrMalformed
+		}
+		if binary.BigEndian.Uint64(t.Replay[len(t.Replay)-requestBytes:]) < mark {
+			r.FailedCheck, r.Actual, r.Updated, r.Replayed = -1, nil, r.Updated[:0], false
+			return ErrForgotten
 		}
 	}
 	r.FailedCheck, r.Actual, r.Updated, r.Replayed = -1, nil, r.Updated[:0], false
@@ -136,16 +157,38 @@ func (s *State) Apply(t *Txn, r *Result) error {
 	if t.Replay == nil {
 		return nil
 	}
-	if t.Oldest > 0 {
+	if t.Oldest > mark {
 		end := binary.BigEndian.AppendUint64(append(s.rec[:0], t.Replay[:len(t.Replay)-requestBytes]...), t.Oldest)
 		must(s.tree.DeleteRange(end[:len(end)-requestBytes], end))
 		s.rec = end
+		if !s.plant.noMark {
+			must(s.tree.Put(s.heardKey(t.Replay), end[len(end)-requestBytes:]))
+		}
 	}
 	if final {
 		s.rec = appendRecord(s.rec[:0], r)
 		must(s.tree.Put(t.Replay, s.rec))
 	}
 	return nil
+}
+
+// heardKey is where the mark of the records beside replay key k is, under request 0, which no mount
+// sends: the oldest request a Txn applied in the slot named, below which its mount heard every answer.
+func (s *State) heardKey(k []byte) []byte {
+	s.mk = append(append(s.mk[:0], k[:len(k)-requestBytes]...), zeros[:requestBytes]...)
+	return s.mk
+}
+
+// heard is the mark beside replay key k, 0 for none; false for a value that is none.
+func (s *State) heard(k []byte) (uint64, bool) {
+	v, ok := s.tree.Get(s.heardKey(k))
+	if !ok {
+		return 0, true
+	}
+	if len(v) != requestBytes {
+		return 0, false
+	}
+	return binary.BigEndian.Uint64(v), true
 }
 
 // check evaluates a Check, CheckEmpty or CheckField, and on a failed Check or CheckField sets r's Actual to the key's value.
