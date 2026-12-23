@@ -453,7 +453,7 @@ type op struct {
 	lsess    uint64
 	intr     bool
 	carried  uint64
-	left     uint64 // the inode stepReread reads
+	left     uint64 // the inode stepReread or stepShown reads
 	unheard  bool   // a new owner asked for the opens since a CREATE that cuts its file registered it
 	dropped  bool
 	retrying bool
@@ -915,6 +915,9 @@ func (m *Machine) internalDone(o *op, out *Output) {
 // run moves o on from its step, once every answer it waits for is in.
 func (m *Machine) run(o *op, out *Output) {
 	if o.pending > 0 {
+		return
+	}
+	if o.step == stepShown && !m.tookShown(o, out) {
 		return
 	}
 	if o.errno != 0 {

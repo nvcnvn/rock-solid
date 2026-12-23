@@ -56,6 +56,8 @@ const (
 	// the daemon lost the answer to made it, not the one this send drew, and another node may have
 	// truncated it since, so an extension waits to read its purge entry absent.
 	stepReread
+	// stepShown is any call's whose Txn landed (showable).
+	stepShown
 )
 
 // create serves CREATE, MKDIR, SYMLINK and MKNOD.
@@ -124,7 +126,7 @@ func (m *Machine) create(o *op, out *Output) {
 		}
 		m.handOut(o, n, o.child, true, out)
 	case createRegistered:
-		if m.older(o, o.child) {
+		if m.older(o, o.child) || o.unheard && m.stale(o, o.child) {
 			m.opening(o, o.child, out)
 			return
 		}
@@ -136,6 +138,9 @@ func (m *Machine) create(o *op, out *Output) {
 		if !o.got[0].ok || a.Nlink == 0 && m.opens(m.node(o.child)) == 0 {
 			m.fail(o, ESTALE, out)
 			return
+		}
+		if o.unheard {
+			m.took(o, o.child)
 		}
 		m.handOut(o, m.node(o.child), o.child, true, out)
 	case 0:
@@ -564,15 +569,22 @@ func (m *Machine) setattr(o *op, out *Output) {
 			o.trunc = false
 			m.readLeft(o, ino, out)
 			return
-		case o.trunc && o.unheard:
-			o.trunc, o.unheard, o.step = false, false, createRegistered
-			m.opening(o, ino, out)
-			return
-		case o.trunc:
-			m.handOut(o, n, ino, true, out)
-			return
 		case o.req.Opcode == fuseproto.OpFallocate:
 			m.empty(o, out)
+			return
+		}
+		if !m.showable(o, ino, out) {
+			return
+		}
+		fallthrough
+	case stepShown:
+		if o.unheard {
+			o.trunc, o.step = false, createRegistered
+			m.opening(o, ino, out)
+			return
+		}
+		if o.trunc {
+			m.handOut(o, n, ino, true, out)
 			return
 		}
 		a := shown(n)
