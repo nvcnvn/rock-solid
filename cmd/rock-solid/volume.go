@@ -453,7 +453,7 @@ func loopAddr(peers []voter, m *meta.Membership, v meta.Replica) (netip.AddrPort
 // tryTxn sends t under token to the loop at addr and waits until deadline for its answer; it
 // reports whether it sent t.
 func tryTxn(pool core.BufPool, addr netip.AddrPort, self core.NodeID, group, token uint64, t *meta.Txn, deadline time.Time) (meta.Answer, bool, error) {
-	c, err := tcp.Dial(addr, self, pool, time.Until(deadline))
+	c, err := tcp.Dial(addr, self, pool, deadline)
 	if err != nil {
 		return meta.Answer{}, false, err
 	}
@@ -483,7 +483,7 @@ func tryTxn(pool core.BufPool, addr netip.AddrPort, self core.NodeID, group, tok
 // tryRead sends r under token to the loop at addr and waits until deadline for its answer, whose
 // keys and values it copies; it reports whether it sent r.
 func tryRead(pool core.BufPool, addr netip.AddrPort, self core.NodeID, group, token uint64, r *meta.Read, deadline time.Time) (meta.ReadAnswer, bool, error) {
-	c, err := tcp.Dial(addr, self, pool, time.Until(deadline))
+	c, err := tcp.Dial(addr, self, pool, deadline)
 	if err != nil {
 		return meta.ReadAnswer{}, false, err
 	}
