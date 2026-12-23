@@ -187,3 +187,67 @@ func TestTheFactsNameAFencedMountsDrain(t *testing.T) {
 		}
 	}
 }
+
+// A mount whose session no table the owner holds lists yet is not asked to drain, so its silence
+// tells nothing: it is evicted only recall_timeout after a newer table had the owner ask it.
+func TestAMountIsEvictedOnlyForSilenceSinceItsFirstAsk(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}, Nodes: []uint32{3}})
+	o.reg(RegOpen, 2)
+	o.cut(3, 3)
+	if ps := o.purge(); len(ps) != 0 {
+		t.Fatalf("the purger sent %v", ps)
+	}
+	asked := 0
+	run := func(d core.Tick) (evicted []uint64) {
+		for range 10 {
+			o.later(d / 10)
+			asked += len(o.drains())
+			evicted = append(evicted, o.sv.Evictions(nil)...)
+		}
+		return evicted
+	}
+	if got := run(2 * RecallTimeout); asked != 0 || len(got) != 0 {
+		t.Fatalf("asked %d times, sessions %v were asked evicted, want neither for a mount no table lists", asked, got)
+	}
+	o.table(chunkstore.SessionTable{Version: 2, Acked: 2, Next: 3, Live: []uint64{1, 2}, Nodes: []uint32{3, 4}})
+	if got := run(RecallTimeout / 2); asked == 0 || len(got) != 0 {
+		t.Fatalf("half of recall_timeout after the first of %d asks sessions %v were asked evicted", asked, got)
+	}
+	if got := run(RecallTimeout); !slices.Equal(got, []uint64{2}) {
+		t.Fatalf("past recall_timeout of asks unanswered, sessions %v were asked evicted, want 2", got)
+	}
+}
+
+// A table of the same version read before a session's start may replace the one that listed it. The owner can then ask
+// the mount no more, so its silence tells nothing until a table lists it again.
+func TestAMountIsNotEvictedWhileTheTableNoLongerListsIt(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	newer := chunkstore.SessionTable{Version: 1, Acked: 1, Next: 3, Live: []uint64{1, 2}, Nodes: []uint32{3, 4}}
+	o.table(newer)
+	o.reg(RegOpen, 2)
+	o.cut(3, 3)
+	o.purge()
+	run := func(d core.Tick) (asked int, evicted []uint64) {
+		for range 10 {
+			o.later(d / 10)
+			asked += len(o.drains())
+			evicted = append(evicted, o.sv.Evictions(nil)...)
+		}
+		return asked, evicted
+	}
+	if asked, _ := run(ReclaimGap * 10); asked == 0 {
+		t.Fatal("the listed mount was not asked")
+	}
+	o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}, Nodes: []uint32{3}})
+	if asked, evicted := run(2 * RecallTimeout); asked != 0 || len(evicted) != 0 {
+		t.Fatalf("asked %d times, sessions %v were asked evicted while no table listed the mount, want neither", asked, evicted)
+	}
+	if o.sv.FetchSessions() == 0 {
+		t.Fatal("no newer table is asked for")
+	}
+	o.table(newer)
+	if asked, evicted := run(2 * RecallTimeout); asked == 0 || len(evicted) == 0 {
+		t.Fatalf("listed again and silent, the mount was asked %d times and sessions %v asked evicted", asked, evicted)
+	}
+}

@@ -128,10 +128,11 @@ type drain struct {
 	asked core.Tick
 }
 
-// awaited is a mount a drain waits on, how long the owner has waited since it last heard of it or
-// asked to evict it, and whether what it heard was that a disk has yet to answer it, for chunk.
+// awaited is a mount a drain waits on, whether the owner has asked it, how long it has waited since
+// it first did or saw it fenced, last heard of the mount or asked to evict it, and whether what it heard was that a disk has yet to answer it, for chunk.
 type awaited struct {
 	opener
+	asked    bool
 	waited   waited
 	flushing bool
 	chunk    uint32
@@ -398,7 +399,8 @@ func (g *registry) drained(s *Shard, at inodeAt, e Purge) (mark uint64, done boo
 // every ReclaimGap, to loop 0 of its session's node, and asks the control plane to evict a session
 // not heard of for recall, again each recall, as for an unanswered recall; ran is as for
 // progress. A mount whose session the table does not list yet, and has not fenced, is asked once a
-// newer table lists it: the drain asks for one, as a grace period does. A drain of another term is
+// newer table lists it, and its silence counts from then: the drain asks for one, as a grace period does. An older table
+// of the same version may take a listed session back, and the count then stands still too. A drain of another term is
 // dropped.
 func (g *registry) drainAsks(now core.Tick, o *ownership, ran waited, recall core.Tick, acts []core.Action, pool core.BufPool) []core.Action {
 	g.drains = slices.DeleteFunc(g.drains, func(d drain) bool { return d.at.group == o.group && d.term != o.term })
@@ -412,6 +414,9 @@ func (g *registry) drainAsks(now core.Tick, o *ownership, ran waited, recall cor
 		}
 		for j := range d.wait {
 			w := &d.wait[j]
+			if g.holds(w.session) && (!w.asked || !slices.Contains(g.sess.Live, w.session)) {
+				continue
+			}
 			if w.waited.add(ran); w.waited.past(recall) {
 				w.waited, w.flushing = waited{}, false
 				g.evict(EvictAsk{Session: w.session, Group: o.group, Volume: d.at.volume, Inode: d.at.inode, At: now})
@@ -421,7 +426,8 @@ func (g *registry) drainAsks(now core.Tick, o *ownership, ran waited, recall cor
 			continue
 		}
 		d.asked = now
-		for _, w := range d.wait {
+		for i := range d.wait {
+			w := &d.wait[i]
 			j := slices.Index(g.sess.Live, w.session)
 			if j < 0 {
 				if g.fetch == 0 && g.holds(w.session) {
@@ -432,7 +438,7 @@ func (g *registry) drainAsks(now core.Tick, o *ownership, ran waited, recall cor
 			}
 			a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: g.sess.Nodes[j]}}
 			if EncodeDrain(pool, d.at.group, w.session, &DrainAsk{Term: d.term, ID: d.id, Volume: d.at.volume, Inode: d.at.inode}, &a.Msg) == nil {
-				acts = append(acts, a)
+				acts, w.asked = append(acts, a), true
 			}
 		}
 	}
