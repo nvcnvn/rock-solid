@@ -178,7 +178,7 @@ type epochChecks struct {
 	// recovering is the recovery writes the store of the replica taking an event had under way before it, which name the
 	// pool of a recovered chunk that its trace note leaves out.
 	recovering []storeReq
-	// acked is the newest version of each chunk acknowledged to a client; clean the newest each disk held listing nothing of the chunk as it was acknowledged or as a recovery brought it; unread the newest each disk acknowledged as a member while its store, not serving, could not show it clean.
+	// acked is the newest version of each chunk acknowledged to a client; clean the newest each disk held, mapped or gated, listing nothing of the chunk as it was acknowledged or as a recovery brought it; unread the newest each disk acknowledged as a member while its store, not serving, could not show it clean.
 	acked  map[PoolChunk]uint64
 	clean  map[diskChunk]uint64
 	unread map[diskChunk]uint64
@@ -477,8 +477,9 @@ func (x *epochChecks) copies(d int, ch PoolChunk, v uint64) {
 		holds := x.held[heldAt{ch, v, n}] || n == d
 		if o.Store().Serving() {
 			c, _ := o.Store().Index().Chunk(ch.Pool, ch.Chunk)
+			clean := c.ListedIn == 0 && (holds || max(c.Whole, gatedWhole(o.Store(), ch)) >= v)
 			holds = (holds || c.Whole >= v) && (c.ListedIn == 0 || o.Store().Index().Decided(p.Pool, p.Index, uint32(len(pool.PGs))) > answer)
-			if k := (diskChunk{o.cfg.Disk, ch}); holds && c.ListedIn == 0 {
+			if k := (diskChunk{o.cfg.Disk, ch}); clean {
 				x.clean[k] = max(x.clean[k], v)
 			}
 		} else if k := (diskChunk{o.cfg.Disk, ch}); n != d {
