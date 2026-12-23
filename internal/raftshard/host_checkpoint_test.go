@@ -727,20 +727,20 @@ func (r *rig) remoteFlush(owner uint32, carried []disklog.BlobRef, root, cut, re
 		r.t.Fatal(err)
 	}
 	r.host.BeginFlush(durable)
-	r.host.RemoteRuns(owner, durable, carried, nil)
-	r.host.RemotePiece(owner, durable, []byte("piece"), root)
+	r.host.RemoteRuns(owner, r.host.cp, carried, nil)
+	r.host.RemotePiece(owner, r.host.cp, []byte("piece"), root)
 	if err := r.host.WritePieces(&r.ctx, &r.out); err != nil {
 		r.t.Fatal(err)
 	}
 	r.absorb()
 	r.run()
 	if cut {
-		r.host.RemotePiece(owner, durable, nil, true)
+		r.host.RemotePiece(owner, r.host.cp, nil, true)
 	}
 	if removed {
 		r.host.RemoveRemote(owner, 0)
 	} else if !cut {
-		r.host.RemotePiece(owner, durable, nil, false)
+		r.host.RemotePiece(owner, r.host.cp, nil, false)
 	}
 	if err := r.host.Log.EndCheckpoint(&r.ctx, &r.out); err != nil {
 		r.t.Fatal(err)
@@ -774,8 +774,8 @@ func TestRemoteShardsPiecesGoOutWithTheOrdinaryPoolHeld(t *testing.T) {
 	}
 	r.host.BeginFlush(durable)
 	for _, o := range owners {
-		r.host.RemoteRuns(o, durable, nil, nil)
-		r.host.RemotePiece(o, durable, []byte("piece"), true)
+		r.host.RemoteRuns(o, r.host.cp, nil, nil)
+		r.host.RemotePiece(o, r.host.cp, []byte("piece"), true)
 	}
 	for n := len(r.written); len(r.written) < n+len(owners); {
 		at := len(r.written)
@@ -792,7 +792,7 @@ func TestRemoteShardsPiecesGoOutWithTheOrdinaryPoolHeld(t *testing.T) {
 		}
 	}
 	for _, o := range owners {
-		r.host.RemotePiece(o, durable, nil, false)
+		r.host.RemotePiece(o, r.host.cp, nil, false)
 	}
 	if err := r.host.Log.EndCheckpoint(&r.ctx, &r.out); err != nil {
 		t.Fatal(err)
@@ -824,5 +824,35 @@ func TestARemoteShardWhoseFlushIsCutKeepsTheRunsItsCheckpointBegan(t *testing.T)
 		if got := r.host.remote[0].runs; !reflect.DeepEqual(got, began) {
 			t.Fatalf("cut %v, removed %v: a restart names shard 6 with runs %v, want %v, those the checkpoint running at the cut began with", c.cut, c.removed, got, began)
 		}
+	}
+}
+
+// A checkpoint fails and the next begins with no record durable in between, so at the same base,
+// while the shard's word that it wrote all it has for the first is still on its way. The shard has
+// written nothing for the second: that must not end before the shard's own answer to it, or its
+// manifest would leave out what the shard's memtable holds.
+func TestALateReplyToAFailedCheckpointIsNotTakenForTheNext(t *testing.T) {
+	r := newRig(t)
+	r.host.AddRemote(6, 1, 6, disklog.Replica{Group: 3, ID: 6})
+	base := r.host.Log.DurableLSN()
+	begin := func() uint64 {
+		r.host.BeginFlush(base)
+		mail := r.host.Mail(nil)
+		if m := mail[len(mail)-1]; m.Kind == MailFlush {
+			return m.Base
+		}
+		t.Fatalf("the shard was mailed %+v, want a flush last", mail)
+		return 0
+	}
+	first := begin()
+	r.host.FlushFailed(nil)
+	second := begin()
+	r.host.RemotePiece(6, first, nil, false)
+	if !r.host.Flushing() {
+		t.Fatal("the second checkpoint took the shard's reply to the first as its own")
+	}
+	r.host.RemotePiece(6, second, nil, false)
+	if r.host.Flushing() {
+		t.Fatal("the second checkpoint did not take the shard's reply to it")
 	}
 }
