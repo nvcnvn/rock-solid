@@ -10,7 +10,8 @@ export RS_DEV_STATE=$T/H RS_DEV_HOSTS=$T/hosts HOME=$T/home HOSTED_JOBS=20
 : >"$HOME/.claude/bin/res" # boxrun sends it to the runner
 echo "box dev@box.example" >"$T/hosts"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo "$PEAK" ;; esac\n' >"$T/bin/ssh"
-printf '#!/bin/bash\n[ "$1" = push ] || exec "$(type -ap git | sed -n 2p)" "$@"\n' >"$T/bin/git"
+# This checkout's own commits hold the made-up hosts below, so ghrun_push's private check gets none to read; ghrun-selftest.sh tests it.
+printf '#!/bin/bash\n[ "$1 $2" != "merge-base origin/main" ] || { echo "$3"; exit; }\n[ "$1" = push ] || exec "$(type -ap git | sed -n 2p)" "$@"\n' >"$T/bin/git"
 chmod +x "$T/bin/"*
 # The stubs below are the machine; this one adds the last line a machine prints, unless the stub lost the connection (255) or $T/mute is there.
 mkdir "$T/wrap"

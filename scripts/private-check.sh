@@ -1,9 +1,9 @@
 #!/bin/bash
 # Refuses a private value in what the branch adds: the repository is public, and a pushed commit stays readable after a later
-# one removes the value. lint runs it.
-#   scripts/private-check.sh [base]   reads every commit since base (default: the merge base with origin/main), its message,
+# one removes the value. lint runs it, and scripts/dev/ghrun.sh before it pushes a try/ branch.
+#   scripts/private-check.sh [base [commit]]   reads every commit since base (default: the merge base with origin/main), its message,
 #                                     its names and e-mails and each line, binaries' too, and file name it adds, then the
-#                                     uncommitted and untracked files
+#                                     uncommitted and untracked files; with a commit, those up to it in place of HEAD, and no file
 # It refuses private keys and access tokens by their shape everywhere, and, where the private file of scripts/dev exists
 # (~/.config/rock-solid/dev-hosts, or RS_DEV_HOSTS; scripts/dev/README.md has its format), gmail addresses and home paths, that
 # file's hosts, key names and `private` words, this machine's name and its user's. A link to a message on
@@ -18,9 +18,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'echo "private-check: could not read the change" >&2' ERR
 
-base=${1:-}
+base=${1:-} tip=${2:-HEAD}
 if [ -z "$base" ] && git rev-parse -q --verify 'origin/main^{commit}' >/dev/null; then
-	base=$(git merge-base origin/main HEAD)
+	base=$(git merge-base origin/main "$tip")
 elif [ -z "$base" ]; then
 	echo "private-check: no origin/main: read only the uncommitted and untracked files, no commit" >&2
 fi
@@ -38,7 +38,7 @@ added() { tr -d '\0' | at=$1 awk 'BEGIN { at = ENVIRON["at"] }
 diffs="--text --no-ext-diff --no-textconv --no-color --no-renames -U0"
 {
 	if [ -n "$base" ]; then
-		commits=$(git rev-list "$base..HEAD")
+		commits=$(git rev-list "$base..$tip")
 		for c in $commits; do
 			git log -1 --format='%an%n%cn%n%ae%n%ce%n%B' "$c" | tr -d '\0' |
 				awk -v at="${c:0:9}" '{ print at (NR < 3 ? " a name" : NR < 5 ? " e-mail" : " message") "\t" $0 }'
@@ -46,14 +46,16 @@ diffs="--text --no-ext-diff --no-textconv --no-color --no-renames -U0"
 			git diff-tree --cc --root --no-commit-id $diffs "$c" | added "${c:0:9}"
 		done
 	fi
-	# shellcheck disable=SC2086
-	git diff $diffs HEAD | added worktree
-	git ls-files -z --others --exclude-standard | while IFS= read -r -d '' f; do
-		n=${f//[$'\t\n']/ }
-		printf 'untracked a file name\t%s\n' "$n"
-		if [ -L "$f" ]; then readlink "$f"; elif [ -f "$f" ]; then cat "$f"; else echo "private-check: an untracked repository is not read" >&2; fi |
-			tr -d '\0' | at="untracked $n" awk '{ print ENVIRON["at"] "\t" $0 }'
-	done
+	if [ $# -lt 2 ]; then
+		# shellcheck disable=SC2086
+		git diff $diffs HEAD | added worktree
+		git ls-files -z --others --exclude-standard | while IFS= read -r -d '' f; do
+			n=${f//[$'\t\n']/ }
+			printf 'untracked a file name\t%s\n' "$n"
+			if [ -L "$f" ]; then readlink "$f"; elif [ -f "$f" ]; then cat "$f"; else echo "private-check: an untracked repository is not read" >&2; fi |
+				tr -d '\0' | at="untracked $n" awk '{ print ENVIRON["at"] "\t" $0 }'
+		done
+	fi
 } >"$tmp/added"
 
 # "kind<TAB>text" a line, matched whatever its case.

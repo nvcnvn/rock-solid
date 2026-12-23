@@ -1,7 +1,7 @@
 #!/bin/bash
 # ghrun.sh, sourced by tryrun.sh, deeprun.sh, boxrun.sh and land-after.sh: runs a workflow on GitHub at the worktree's committed
 # HEAD, pushed to a try/ branch. ghrun_branch <branch> names it and sets sha; ghrun_push pushes it, deleted
-# again on exit; ghrun_workflow <workflow> sets wf_ref and wf_yaml; ghrun_dispatch <workflow> [gh workflow
+# again on exit, unless private-check.sh finds a private value in it; ghrun_workflow <workflow> sets wf_ref and wf_yaml; ghrun_dispatch <workflow> [gh workflow
 # run flags] sets id; ghrun_started <id> and ghrun_wait <id> wait, the second setting conclusion; ghrun_tails <id> prints each
 # failed job's log tail; ghrun_hosted <jobs> <asked> [queue] takes hosted slots; ghrun_line and ghrun_ahead keep tryrun.sh's line; ghrun_cancel_sweep; ghrun_cancel <id> <workflow name> <branch> <reason>.
 # Every waiter reads its run's status from poll.py's file, so a wait costs no request.
@@ -117,7 +117,11 @@ ghrun_hosted() {
 	return 1
 }
 
+# The branch is public from the push on, so what it adds to main is checked first, by sha: HEAD may have moved, and no other file is sent.
 ghrun_push() {
+	local base
+	base=$(git merge-base origin/main "$sha") && "$(dirname "${BASH_SOURCE[0]}")/../private-check.sh" "$base" "$sha" >&2 ||
+		{ echo "$prog: not pushing ${sha:0:12} to $branch, which is public: the private check did not pass it, see above" >&2; exit 2; }
 	git push -q --force origin "$sha:$ref" 2>&1 | { grep -v "^remote:" || true; } >&2
 	trap ghrun_delete EXIT
 }

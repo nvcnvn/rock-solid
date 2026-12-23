@@ -78,4 +78,9 @@ commit '++ b/farmhand'; expect "a line that reads as a file header" ' f: a priva
 printf 'a\0b farmhand\n' >"new bin"; expect "an untracked binary" 'untracked new bin: a private word'
 git checkout -qb side; commit side 'a side' g; git checkout -q main; commit x; git merge -q --no-commit side; echo farmhand >>g; git add -A; git commit -qm 'a merge'
 git rm -q g; git commit -qm 'remove it'; git branch -qD side; expect "a value only a merge adds" ' g: a private word'
+# Of a commit named, what it holds is read, and neither HEAD's commits nor the worktree.
+git reset -q --hard "$base"; git clean -qfd; commit 'by farmhand'; held=$(git rev-parse HEAD); git reset -q --hard "$base"
+! "$check" "$base" "$held" >"$t/out" 2>&1 && grep -q ' f: a private word' "$t/out" || { echo "private-check-test: a value in a commit HEAD does not hold passed" >&2; exit 1; }
+commit x; clean=$(git rev-parse HEAD); commit 'by farmhand'; echo farmhand >new
+"$check" "$base" "$clean" >"$t/out" 2>&1 || { echo "private-check-test: a clean commit is refused for what is beside it:" >&2; cat "$t/out" >&2; exit 1; }
 echo "private-check-test: ok"

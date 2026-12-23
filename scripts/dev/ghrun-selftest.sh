@@ -148,7 +148,7 @@ for c in "102 102" "103 103.rerun give-up"; do
 done
 
 # The scripts whole, in a checkout of their own.
-cp -R "$here" "$T/repo/scripts/dev"; echo 'on: x' >"$T/repo/.github/workflows/try.yml"; printf '#!/bin/bash\ncat "$T/plan" 2>/dev/null\n' >"$T/repo/scripts/gate-plan.sh"
+cp -R "$here" "$T/repo/scripts/dev"; cp "$here/../private-check.sh" "$T/repo/scripts/"; echo 'on: x' >"$T/repo/.github/workflows/try.yml"; printf '#!/bin/bash\ncat "$T/plan" 2>/dev/null\n' >"$T/repo/scripts/gate-plan.sh"
 # The real land.sh asks by itself; this one is refused as often as $T/landfail has lines.
 cat >"$T/repo/scripts/land.sh" <<'S'
 #!/bin/bash
@@ -159,6 +159,17 @@ chmod +x "$T/repo/scripts/"*.sh
 cd "$T/repo" || exit
 git init -q --bare -b main "$T/origin"; git init -q -b main .; git add -A; git commit -qm main; git remote add origin "$T/origin"; git push -q origin main
 git checkout -qb lane; echo a >a; git add a; git commit -qm base; base=$(git rev-parse HEAD); echo b >a; git commit -qam top; git push -q origin lane:gate/top
+# A try/ branch is pushed only when the commit it takes adds no private value to main, in a file or its name; the place is told, never the value.
+printf '#!/bin/bash\necho "$1" >>"$T/pushed"\n' >"$T/origin/hooks/update"; chmod +x "$T/origin/hooks/update"; echo 'private farmhand' >"$T/words"
+git fetch -q origin; top=$(git rev-parse HEAD)
+for c in "clean:x:clean" "name:x:farmhand.txt" "content:by farmhand:held"; do
+	IFS=: read -r what text file <<<"$c"
+	echo "$text" >"$file"; git add "$file"; git commit -qm more; asked=$(git rev-parse HEAD); git reset -q --hard "$top"; : >"$T/pushed"
+	(export RS_DEV_HOSTS=$T/words; ghrun_branch try/x; sha=$asked; ghrun_push) >"$T/out" 2>&1; rc=$?
+	want="2 0 1 0"; [ $what != clean ] || want="0 2 0 0"
+	check "a push, a private value planted: $what" "$rc $(grep -c try/x "$T/pushed") $(grep -c "${asked:0:9}.*: a private word" "$T/out") $(grep -c farmhand "$T/out")" "$want"
+done
+rm "$T/origin/hooks/update"
 box() { polled; BOXRUN_RUNNER=hosted scripts/dev/boxrun.sh true >"$T/out" 2>&1 </dev/null; }
 for c in success:0:pass: success:0:pass:third0 failure:1:fail:third1 cancelled:255:lost:third2; do
 	IFS=: read -r c rc word m <<<"$c"
