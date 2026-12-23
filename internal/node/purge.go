@@ -138,7 +138,7 @@ func (d *Device) purgeOut(ctx *core.Context, out *DeviceOutput) {
 	ph := &d.ph
 	ph.answered = ph.answered || len(ph.out.Done) > 0
 	for _, c := range ph.out.Done {
-		d.sv.Punched(c.Token, c.Status == chunkstore.StatusOK || c.Status == chunkstore.StatusUnfound)
+		d.sv.Punched(c.Token, c.Status == chunkstore.StatusOK)
 		freeBuf(ctx, c.Buf)
 	}
 	d.clientSends(&ph.out, out)
