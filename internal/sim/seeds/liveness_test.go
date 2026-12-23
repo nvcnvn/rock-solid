@@ -63,6 +63,7 @@ var noCalls = map[string]string{
 	"TestWriteAdmissionHoldsAt90And95PercentFull":                  "one store fed writes, each awaited by its writer, the run failing if it stops with one outstanding",
 	"TestReplayPastPendingWrites":                                  "one index fed records",
 	"TestAClientKeepsItsRequestIDRules":                            "one client fed answers, every byte written counted completed at the run's end, which fails it otherwise",
+	"TestPeeringOnASlowNodeEndsAfterARestart":                      "each write awaited in turn, all PGs active and all disks up within a bound, which fails the run otherwise",
 	"TestP7SplitsAPoolWithWritesInFlight":                          "each write awaited in its round, which fails the run without an answer",
 	"TestAVoterHaltedOnALostLogIsReplacedAcrossFailovers":          "node reports only, the halted voter's replacement within a bound of refill_after and of the faults, which fails the run otherwise",
 	"TestSubBlockWritesMatchTheByteOracle":                         "every write awaited at the run's end, which fails it without an answer",
