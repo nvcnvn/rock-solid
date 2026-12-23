@@ -11,21 +11,6 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
-// wbServer makes a pass of node 4's process for each request the kernel queued, with
-// wbReadyTimer, as the loop's driver delivers fuse.ReadyTimer while the device holds requests.
-type wbServer wbRun
-
-// wbReadyTimer has the mount serve one request the kernel queued.
-const wbReadyTimer core.TimerID = 0x77627264
-
-func (s *wbServer) Ready() bool { return len(s.frames) > 0 }
-
-func (s *wbServer) Next(ctx *core.Context, acts []core.Action) []core.Action {
-	sr := s.sr
-	sr.nl.Begin(ctx)
-	return sr.nodeDone(ctx, sr.nl.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: wbReadyTimer}, acts))
-}
-
 // wbProc is a process of the mount: it opens a file and either, as the file's one writer, writes
 // it whole and past its end in up to 128 KiB writes, or reads it, fsyncing or reading up to three
 // times, then closes it, idle up to 2 ms between calls.
@@ -203,9 +188,9 @@ func (w *wbRun) lostUnheard(ino, off, n uint64) bool {
 }
 
 // whole is the newest version of chunk c each store's disk holds whole.
-func (w *wbRun) whole(c core.ChunkID) []uint64 {
+func (r *nodesRun) whole(c core.ChunkID) []uint64 {
 	var vs []uint64
-	for _, sr := range w.ns {
+	for _, sr := range r.ns {
 		for _, dm := range sr.dms {
 			if d := dm.dl.D; d != nil && d.Store() != nil {
 				vs = append(vs, d.Store().Whole(runPool, c))

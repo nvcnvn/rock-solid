@@ -213,9 +213,11 @@ func (dm *devMachine) Execute(a *core.Action) {
 }
 
 // runDisk is how a run sets up its disks: the replicas of the pools it places, 0 for 2, their
-// write_limit, 0 for the default, each storage log's replay window and merge step, 0 for disklog's, and the
-// consistency_interval of the voters' replicas, 0 for the default.
+// write_limit, 0 for the default, each storage log's replay window and merge step, 0 for disklog's, the
+// consistency_interval of the voters' replicas, 0 for the default, and the most the network delays a message
+// beyond its least delay.
 type runDisk struct {
+	jitter     core.Tick
 	replicas   int
 	writeLimit uint8
 	replay     uint64

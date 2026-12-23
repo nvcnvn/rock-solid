@@ -10,10 +10,6 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
-// wbBye is node 4's clean stop: unmounted once the kernel ended the mount's connection, exited once
-// its process stopped.
-type wbBye struct{ unmounted, exited bool }
-
 var (
 	// openWithin bounds a program's first open after a restart, from the mount on: the requests of
 	// an open and a few of their retries.
@@ -94,7 +90,7 @@ func (r *byeRun) restart() {
 	if !r.until(byeWithin, n.Up) {
 		r.t.Fatal("node 4 is not back")
 	}
-	n.AddActor(core.NodeID{Node: r.sr.id}, (*wbServer)(r.wbRun))
+	n.AddActor(core.NodeID{Node: r.sr.id}, &mountServer{r.simMount, r.sr})
 	if !r.until(byeWithin, func() bool { return r.mounted }) {
 		r.t.Fatalf("at %d not mounted again: %q", r.s.Time(), r.g.VolumeMissing())
 	}
