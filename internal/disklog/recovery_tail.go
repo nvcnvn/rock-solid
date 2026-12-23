@@ -161,7 +161,11 @@ func provenLSN(hdr []byte, depth uint64) uint64 {
 // decodeHeader is DecodeHeader where a header that fails its checksum is judged by its first
 // sector (decodeSectorHeader); rot is its LSN when that sector rotted after it landed.
 func decodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (h RecordHeader, rot uint64, err error) {
-	if h, err = DecodeHeader(img, at, blocksLeft, entries); !errors.Is(err, ErrBadChecksum) {
+	h, err = DecodeHeader(img, at, blocksLeft, entries)
+	if err == nil && slices.ContainsFunc(h.Entries, func(e Entry) bool { return e.BlobKind > BlobManifestPiece }) {
+		err = ErrBadVersion
+	}
+	if !errors.Is(err, ErrBadChecksum) {
 		return h, 0, err
 	}
 	h, rotted, err := decodeSectorHeader(img, at, blocksLeft, entries)

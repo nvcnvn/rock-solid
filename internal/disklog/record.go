@@ -628,9 +628,6 @@ func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (Rec
 	if len(img) < preludeSize {
 		return RecordHeader{}, ErrTruncated
 	}
-	if binary.LittleEndian.Uint16(img[recVersion:]) != FormatVersion {
-		return RecordHeader{}, ErrBadVersion
-	}
 	headerBlocks := uint32(binary.LittleEndian.Uint16(img[recHeaderBlocks:]))
 	if headerBlocks == 0 {
 		return RecordHeader{}, ErrMalformed
@@ -642,6 +639,9 @@ func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (Rec
 	h := img[:hlen]
 	if core.GetCRC32C(h[recCRC:]) != headerCRC(h, recCRC) && !clearsPastSector(h) {
 		return RecordHeader{}, ErrBadChecksum
+	}
+	if binary.LittleEndian.Uint16(h[recVersion:]) != FormatVersion {
+		return RecordHeader{}, ErrBadVersion
 	}
 	rec := Record{
 		Place: Place{

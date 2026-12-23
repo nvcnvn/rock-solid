@@ -218,6 +218,24 @@ func TestAFailedDeviceSaysWhetherItHeldData(t *testing.T) {
 	if k := held(disk, 0); k.State != "open" || k.HeldData != "" {
 		t.Fatalf("a blank drive: %+v", k)
 	}
+	written := sim.NewDisk(devBlocks)
+	w := writing(newDevRun(t, written))
+	if !w.write(1) {
+		t.Fatal("the write was not acknowledged")
+	}
+	w.pagesBack()
+	record := core.LBA(devBlocks) - 1
+	for string(written.Read(record, 1)[:4]) != "RSRC" {
+		record--
+	}
+	later := bytes.Clone(written.Read(record, 1))
+	later[4]++
+	clear(later[8:12])
+	core.PutCRC32C(later[8:], core.CRC32C(later))
+	written.Put(record, later)
+	if k := held(written, 0); k.State != "failed" || !strings.Contains(k.Error, "a later release wrote") || k.HeldData != "yes" {
+		t.Errorf("a drive with a record a later release wrote: %+v", k)
+	}
 	disk.Put(0, bytes.Repeat([]byte{0xa5}, core.BlockSize))
 	if k := held(disk, 0); k.State != "failed" || !strings.Contains(k.Error, "copy") || k.HeldData != "yes" {
 		t.Errorf("a formatted drive whose block 0 is junk: %+v", k)

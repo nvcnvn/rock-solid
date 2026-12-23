@@ -49,6 +49,7 @@ Continues [On-disk format](on-disk-format.md#on-disk-format). Every write append
 | Usage counts drift across a crash | Recounted from the index at every open | (no spec checks this yet) `TestSlotsFreedOnceTheFloorPassedThemStayFreeAfterARestart` |
 | A write is lost after its freeze | The version is frozen again at the later epoch | [chunk epochs spike](spikes.md#appendix-chunk-epochs-spike) model; `TestAbsentFreezeScenarios` |
 | A node on an older release after the format level rises | It stops, is never marked up | `KindsWithinLevel`, `NoOldRunning`, `LevelNeverDown` in `models/format` `ci.cfg`; `neg-write-ungated`, `neg-keep-running` |
+| An older release started on a disk a later one wrote | Recovery refuses the disk and changes nothing on it | `ReadsOnlyKnown` in `models/format`; `TestRecoveryRefusesWhatALaterReleaseWrote` |
 | Block 0 is unreadable, torn, reused or zeroed | The [superblock table](#superblock-repair) | (no spec checks this yet) `TestSuperblockCopy*`, `TestAResizedDiskWithBlock0ZeroedIsNeverCalledBlank` |
 
 ## What is live
@@ -126,6 +127,8 @@ The frozen version shares every block the write did not touch with the live vers
 ## Upgrades
 
 Segment headers, record headers, sorted runs and manifests carry a format version. Until the first release no disk holds data worth keeping, so the format is version 1 and changes in place, its golden fixtures rewritten; from the first release on, every change takes a new version. A new form of log entry takes an entry kind of its own rather than changing an entry's size, so old records still decode. The chunk index's values make no such promise: a chunk entry that does not decode fails the open that loads its run, and the node reports the device failed, as for a corrupt log.
+
+Every later version keeps a header's magic, version, length and checksum where version 1 has them. A header whose checksum holds landed whole, so one with a version, kind or flag this release does not know is a later release's, never rot or a torn write, and recovery [refuses the disk](disk-recovery.md#disk-recovery) without writing to it. The first release must do so already: it is the old release of the first upgrade.
 
 A daemon reads the current and the previous format, but writes the new one only after the operator raises the cluster's format level (a `ctl/` key, `models/format/format.tla`) once every node runs the new release; the control-plane leader refuses a level that a node heard from within `node_down_after` runs below, or before it has heard from every node with a disk up, both when the operator sets it and again when it commits. A node on an older release that heartbeats after the raise is not marked up, and a condition names it, as Ceph's monitor ignores the boot of an OSD below its minimum release. Until the level is raised, rolling back is safe. The cleaner rewrites old segments over time.
 
