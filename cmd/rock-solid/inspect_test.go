@@ -12,6 +12,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
 func init() { heldWait = 0 }
@@ -115,6 +116,9 @@ func TestInspectShowsTheCleanersView(t *testing.T) {
 	in, err := inspect(image(t, d), 1)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if id := r.S.Log().Superblock().LogID; in.Disk.Log != disklog.LogDigest(id) || in.Disk.Log == id {
+		t.Errorf("inspect shows log %d, the log ID is %d", in.Disk.Log, id)
 	}
 	c := in.Cleaner
 	if s := c.Space; s.ReserveSegments == 0 || s.FreeSegments <= s.ReserveSegments || s.DurableLSN == 0 || s.Stalled {

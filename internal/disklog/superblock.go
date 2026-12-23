@@ -1,6 +1,7 @@
 package disklog
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -21,6 +22,18 @@ const (
 type Superblock struct {
 	LogID uint64
 	Geometry
+}
+
+// LogDigest is what facts, inspect and daemon logs show of log ID id, 48 bits of its SHA-256 and 0 for none: enough to
+// tell a cluster's disks apart, while the ID itself would let a client write data that passes for the log's headers.
+func LogDigest(id uint64) uint64 {
+	if id == 0 {
+		return 0
+	}
+	var b [8]byte
+	binary.BigEndian.PutUint64(b[:], id)
+	sum := sha256.Sum256(b[:])
+	return binary.BigEndian.Uint64(sum[:]) >> 16
 }
 
 // AppendSuperblock appends the superblock encoded as one zero-padded block.

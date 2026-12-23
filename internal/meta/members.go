@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 )
 
@@ -209,7 +210,7 @@ func (c *Control) Heartbeat(now core.Tick, nr *NodeReport, out *ControlOutput) e
 	for k, o := range nr.Opened {
 		onDevice := func(x OpenedDisk) bool { return x.Device == o.Device }
 		if slices.IndexFunc(nr.Opened, onDevice) != k || slices.ContainsFunc(nr.Opened[k+1:], onDevice) {
-			refuse(o.Device, fmt.Errorf("meta: log %#x on node %d shares device %#x: %w", o.Log, nr.Node, o.Device, chunkstore.ErrLogRefused))
+			refuse(o.Device, fmt.Errorf("meta: log %d on node %d shares device %#x: %w", disklog.LogDigest(o.Log), nr.Node, o.Device, chunkstore.ErrLogRefused))
 			continue
 		}
 		ds := c.rec.Disks()
@@ -217,7 +218,7 @@ func (c *Control) Heartbeat(now core.Tick, nr *NodeReport, out *ControlOutput) e
 			continue
 		}
 		if _, err := c.rec.Report(nr.Node, o.Device, o.Log, o.Class); err != nil {
-			refuse(o.Device, fmt.Errorf("meta: log %#x on node %d: %w", o.Log, nr.Node, err))
+			refuse(o.Device, fmt.Errorf("meta: log %d on node %d: %w", disklog.LogDigest(o.Log), nr.Node, err))
 		}
 	}
 	for _, o := range nr.Opened {
