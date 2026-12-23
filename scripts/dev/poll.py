@@ -7,7 +7,7 @@ A cloud machine has no such loop, and cannot read the Mac's file: there every re
 however many they are; so does this file run as a program. GitHub refuses a cloud session the runners and MAC_RUNNERS, which stay empty there."""
 import concurrent.futures, fcntl, json, os, re, subprocess, sys, time
 
-OLD, EACH = 180, 60
+OLD, EACH = 180, int(os.environ.get("POLL_EACH") or 60)
 with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "hosted-jobs")) as f:
     HOSTED_JOBS = int(os.environ.get("HOSTED_JOBS") or f.read())  # the hosted jobs the account runs at once; gate-plan.sh reads it too
 FEW = 300  # requests left this hour: the rest is for pushes, dispatches and land.sh

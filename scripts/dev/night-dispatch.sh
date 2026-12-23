@@ -7,8 +7,8 @@
 # One line per dispatch in ~/Library/Logs/rs-night-dispatch.log.
 set -euo pipefail
 export PATH=/opt/homebrew/bin:/usr/bin:/bin
-"$(dirname "$0")/loops.sh" heal || true # the fleet and the preempt loop, if stuck
 . "$(dirname "$0")/env.sh"
+"$(dirname "$0")/loops.sh" heal || true # the fleet and the preempt loop, if stuck
 dev_limit 480 "$(dirname "$0")/lane.py" watch >/dev/null || echo "$(date '+%Y-%m-%dT%H:%M%z') the watchdog's pass failed (124: it was cut short)" >&2
 R=$dev_repo
 idle=$(dev_github \

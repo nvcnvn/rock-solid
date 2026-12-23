@@ -158,7 +158,8 @@ if HOSTED:
             word = "sweep" if sweep_hosted else "yes"
         if word != "no":
             poll.save(claims, given + [[time.time(), HOSTED, word == "sweep"]])
-    print(word, free, queued["hosted"], sweep_hosted, tries, cap, gates_wait)
+    # In one write, as twenty answers go to one file in the tests: print makes one a word under PYTHONUNBUFFERED.
+    sys.stdout.write(" ".join(map(str, (word, free, queued["hosted"], sweep_hosted, tries, cap, gates_wait))) + "\n")
     sys.exit(0)
 
 say("class      online busy | running queued")

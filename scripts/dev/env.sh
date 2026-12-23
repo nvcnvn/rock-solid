@@ -36,7 +36,7 @@ dev_refuse() {
 	exit 2
 }
 case $dev_cloud:$(basename -- "$0") in
-1:land.sh | 1:land-after.sh | 1:loops.sh | 1:preempt-loop.sh | 1:night-dispatch.sh | 1:rs-ci.sh | 1:rs-test.sh | 1:mac-runners.sh) dev_refuse "$(basename -- "$0")" ;;
+1:land-after.sh | 1:loops.sh | 1:preempt-loop.sh | 1:night-dispatch.sh | 1:rs-ci.sh | 1:rs-test.sh | 1:mac-runners.sh) dev_refuse "$(basename -- "$0")" ;;
 esac
 dev_main=$(dirname "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)")
 dev_state=${RS_DEV_STATE:-$HOME/.claude/projects/$(tr /. -- <<<"$dev_main")/handoff}
@@ -77,7 +77,8 @@ if [ -n "$dev_cloud" ]; then
 	[ -x ~/.claude/bin/res ] || { mkdir -p ~/.claude/bin && ln -sfn "$dev_main/scripts/dev/cloud-res.py" ~/.claude/bin/res; }
 	if [ -z "${RS_DEV_MACHINES:-}" ]; then
 		dev_list=$dev_state/machines
-		~/.claude/bin/res ls | sed -nE '1s/^capacity ([0-9]+) cpu ([0-9]+) GB.*/cloud self \1 \2 - -/p' >"$dev_list.$$" && mv "$dev_list.$$" "$dev_list"
+		dev_new=$(mktemp "$dev_list.XXXXXX")
+		~/.claude/bin/res ls | sed -nE '1s/^capacity ([0-9]+) cpu ([0-9]+) GB.*/cloud self \1 \2 - -/p' >"$dev_new" && mv "$dev_new" "$dev_list"
 	fi
 fi
 dev_machines() {

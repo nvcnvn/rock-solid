@@ -593,7 +593,7 @@ while :; do
 		# After a loss there another machine is tried, if one was reached at all.
 		if { [ -z "$preempted" ] || [ "$ready" = " " ]; } && (($(date +%s) >= hosted_at)); then
 			{ book hosted && hosted "$@"; } || spill=1
-			hosted_at=$(($(date +%s) + 60))
+			hosted_at=$(($(date +%s) + ${BOXRUN_HOSTED_RETRY:-60}))
 		fi ;;
 	*" local "*) [ "$ready" != " " ] && (($(date +%s) < start + 30)) || spill=1 ;;
 	*) [ "$ready$later" != " " ] || { echo "boxrun: no runner reachable" >&2; exit 255; } ;;
