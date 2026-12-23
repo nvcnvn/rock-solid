@@ -211,7 +211,7 @@ func TestAMissingListFromBeforeTheSplitIsRefused(t *testing.T) {
 	}
 	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
 		a := core.Action{Kind: core.ActNetSend, Peer: c.loops[c.node(2)]}
-		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendPeering(nil, &Peering{Kind: KindPersist, ID: 77, PG: old, Disk: 2, Run: c.reps[c.node(2)].run})))
+		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendPeering(nil, &Peering{Kind: KindPersist, ID: 77, Last: true, PG: old, Disk: 2, Run: c.reps[c.node(2)].run})))
 		return append(acts, a)
 	})
 	c.runFor(10_000_000)
@@ -343,7 +343,7 @@ func TestAMemberBehindASplitWaitsForItWithAPGPastItsCount(t *testing.T) {
 		f := PGFields{Epoch: s.Epoch, PG: pg5, Interval: s.Entry(pg5).Interval}
 		c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
 			a := core.Action{Kind: core.ActNetSend, Peer: c.loops[d]}
-			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendPeering(nil, &Peering{Kind: kind, ID: 77, PG: f, Disk: 2, Run: c.reps[d].run})))
+			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendPeering(nil, &Peering{Kind: kind, ID: 77, PG: f, Disk: 2, Run: c.reps[d].run, Last: kind == KindPersist})))
 			return append(acts, a)
 		})
 		c.runFor(100_000)
@@ -369,7 +369,7 @@ func TestAMemberBehindASplitParksOneCopyOfARetriedMissingList(t *testing.T) {
 	for i := range uint32(12) {
 		missing = append(missing, ChunkVersion{Chunk: chunkIn(pg1, 8, i), Version: 1<<32 | 1})
 	}
-	frame := AppendPeering(nil, &Peering{Kind: KindPersist, ID: 77, PG: ahead(s), Disk: 2, Run: c.reps[d].run, Missing: missing})
+	frame := AppendPeering(nil, &Peering{Kind: KindPersist, ID: 77, Last: true, PG: ahead(s), Disk: 2, Run: c.reps[d].run, Missing: missing})
 	if len(frame) <= core.MaxInlineMsg {
 		t.Fatalf("a %d-byte missing list travels inline", len(frame))
 	}

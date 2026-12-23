@@ -14,18 +14,20 @@ const PeerTimer core.TimerID = 0x70656572
 // persistBit marks the store requests that persist a missing list, numbered apart from the others.
 const persistBit = 1 << 63
 
-// peering is a primary's peering of its lead's interval: the request ID its messages carry, the times it sent its requests, or once it decided its lists, the replies it reached, and once it decided, each chunk's kept version, in chunk order, and the up members that persisted their lists.
+// peering is a primary's peering of its lead's interval: the request ID its messages carry, the times it sent its requests, or once it decided its lists, the answers it has some pages of, the replies it reached, and once it decided, each chunk's kept version, in chunk order, and the up members that persisted their lists.
 type peering struct {
 	id      core.RequestID
 	asked   uint32
+	gathers []gather
 	replies []peerReply
 	decided bool
 	kept    []keptChunk
 	acked   []uint32
+	on      bool
 	all     []replyChunk
 }
 
-// peerAsk is a peering request a member has yet to answer: from a primary's loop, or from this disk's own lead when local.
+// peerAsk is a peering request a member has yet to answer: from a primary's loop, or from this disk's own lead when local, for page page, behind chunk after.
 type peerAsk struct {
 	peer     core.NodeID
 	id       core.RequestID
@@ -34,6 +36,8 @@ type peerAsk struct {
 	interval uint32
 	local    bool
 	disk     uint32
+	page     uint32
+	after    core.ChunkID
 }
 
 // persistReq is a missing list the store is persisting, for a primary's loop or, when local, this disk's own lead.
@@ -81,10 +85,14 @@ func (r *Replica) peerWork(ctx *core.Context, out *ReplicaOutput) {
 		if l.peer == nil {
 			r.peerID++
 			l.peer = &peering{id: core.RequestID(r.peerID)}
-			r.askPeers(i, false, out)
+			r.askPeers(i)
 		}
 	}
+	r.peerSend(ctx, out)
 	r.answerPeers(ctx, out)
+	if r.pager.readAt == ctx.Now {
+		r.peerSend(ctx, out)
+	}
 	for i := range r.leads {
 		if l := &r.leads[i]; !l.active && l.peer != nil && l.peer.decided {
 			r.tryActivate(ctx, i, out)
@@ -92,24 +100,15 @@ func (r *Replica) peerWork(ctx *core.Context, out *ReplicaOutput) {
 	}
 }
 
-// askPeers sends peering's request to every up member of the lead's interval and of the past intervals since its last activated one, its own disk asked locally, and to the interval's down members, which it does not wait for; with again, only to those that have not answered.
-func (r *Replica) askPeers(i int, again bool, out *ReplicaOutput) {
-	l := &r.leads[i]
-	l.peer.asked++
-	_, e := r.table.entry(l.pg)
+// askPeers has peering ask every up member of the lead's interval and of the past intervals since its last activated one, its own disk locally, and the interval's down members, which it does not wait for, but none that answered.
+func (r *Replica) askPeers(i int) {
+	pr := r.leads[i].peer
+	pr.asked++
+	_, e := r.table.entry(r.leads[i].pg)
 	ask := func(disk uint32) {
-		if again && slices.ContainsFunc(l.peer.replies, func(p peerReply) bool { return p.disk == disk }) {
-			return
+		if !slices.ContainsFunc(pr.gathers, func(g gather) bool { return g.disk == disk }) && !slices.ContainsFunc(pr.replies, func(p peerReply) bool { return p.disk == disk }) {
+			pr.gathers = append(pr.gathers, gather{disk: disk})
 		}
-		if disk == r.cfg.Disk {
-			r.queueAsk(peerAsk{id: l.peer.id, epoch: r.table.Epoch, pg: l.pg, interval: l.interval, local: true})
-			return
-		}
-		if !r.reachable(disk) {
-			return
-		}
-		r.frame = AppendPeering(r.frame[:0], &Peering{Kind: KindPeer, ID: l.peer.id, PG: PGFields{Epoch: r.table.Epoch, PG: l.pg, Interval: l.interval}, Disk: disk})
-		r.sendFrame(r.addr(disk), out)
 	}
 	r.peerDisks = r.peerDisksOf(e, r.peerDisks[:0])
 	for _, d := range r.peerDisks {
@@ -171,13 +170,13 @@ func (r *Replica) peers(e *PGEntry, k uint32) bool {
 }
 
 func (r *Replica) queueAsk(a peerAsk) {
-	for i := range r.answers {
-		if q := &r.answers[i]; q.peer == a.peer && q.local == a.local && q.pg == a.pg {
+	for i := range r.pager.asks {
+		if q := &r.pager.asks[i]; q.peer == a.peer && q.local == a.local && q.pg == a.pg {
 			*q = a
 			return
 		}
 	}
-	r.answers = append(r.answers, a)
+	r.pager.asks = append(r.pager.asks, a)
 }
 
 // peerAsked takes a primary's peering request: one for another disk, which this loop's disk replaced, is ignored, one tagged with a newer table than the replica's waits for that table, and one for an older interval is ignored, as the primary learns of the newer table from the control plane.
@@ -189,25 +188,33 @@ func (r *Replica) peerAsked(ctx *core.Context, ev *core.Event, p *Peering, out *
 		r.park(ctx, ev, p.PG.Epoch, out)
 		return true
 	case e != nil && p.PG.Interval == e.Interval:
-		r.queueAsk(peerAsk{peer: ev.Peer, id: p.ID, epoch: p.PG.Epoch, pg: p.PG.PG, interval: p.PG.Interval, disk: p.Disk})
+		r.queueAsk(peerAsk{peer: ev.Peer, id: p.ID, epoch: p.PG.Epoch, pg: p.PG.PG, interval: p.PG.Interval, disk: p.Disk, page: p.Page, after: p.After})
 	}
 	return false
 }
 
-// answerPeers answers each peering request it may: in the PG's current interval, once the restart wait is over and every chunk of the PG a give-up drops is dropped, no grant to a primary the interval moves away from runs, and the store has resolved every write of the PG and every list it persists.
+// answerPeers answers the first peering request it may, one a pass, since a page reads the index for milliseconds: in the PG's current interval, once the restart wait is over and every chunk of the PG a give-up drops is dropped, no grant to a primary the interval moves away from runs, and the store has resolved every write of the PG and every list it persists.
 func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
-	for i := 0; i < len(r.answers); {
-		a := r.answers[i]
+	for i := 0; i < len(r.pager.asks); {
+		if r.pager.readAt == ctx.Now {
+			r.armPeer(ctx, ctx.Now+1, out)
+			return
+		}
+		a := r.pager.asks[i]
 		p, e := r.table.named(PGFields{Epoch: a.epoch, PG: a.pg, Interval: a.interval})
 		if e == nil || e.Interval != a.interval {
-			r.answers = slices.Delete(r.answers, i, i+1)
+			r.pager.asks = slices.Delete(r.pager.asks, i, i+1)
 			continue
 		}
 		if r.dropping(a.pg) || !r.mayPeer(ctx, e, out) {
 			i++
 			continue
 		}
-		chunks, decided, err := r.st.PeerState(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)), r.peerChunks[:0])
+		var after *core.ChunkID
+		if a.page > 0 {
+			after = &a.after
+		}
+		chunks, decided, more, err := r.st.PeerPage(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)), after, r.pager.page, r.peerChunks[:0])
 		r.peerChunks = chunks
 		if err != nil {
 			i++
@@ -218,14 +225,17 @@ func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
 				chunks[j].Full = true
 			}
 		}
-		r.answers = slices.Delete(r.answers, i, i+1)
-		lost := r.st.LostPG(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)))
+		r.pager.asks = slices.Delete(r.pager.asks, i, i+1)
+		r.pager.readAt = ctx.Now
 		r.peerImages = r.st.Images(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)), chunks, r.peerImages[:0])
+		m := &Peering{Kind: KindPeerReply, ID: a.id, PG: PGFields{Epoch: r.table.Epoch, PG: a.pg, Interval: a.interval}, Disk: a.disk, Decided: decided, Run: r.run, Answer: r.pager.answerNo, Page: a.page,
+			Lost: r.st.LostPG(a.pg.Pool, a.pg.Index, uint32(len(p.PGs))), Last: !more, Chunks: chunks, Images: r.peerImages}
 		if a.local {
-			r.peerReply(ctx, r.cfg.Disk, a.pg, a.interval, a.id, decided, r.run, lost, chunks, r.peerImages, out)
+			r.takePage(ctx, r.cfg.Disk, m, out)
+			r.armPeer(ctx, ctx.Now+1, out)
 			continue
 		}
-		r.frame = AppendPeering(r.frame[:0], &Peering{Kind: KindPeerReply, ID: a.id, PG: PGFields{Epoch: r.table.Epoch, PG: a.pg, Interval: a.interval}, Disk: a.disk, Decided: decided, Run: r.run, Lost: lost, Chunks: chunks, Images: r.peerImages})
+		r.frame = AppendPeering(r.frame[:0], m)
 		r.sendLong(ctx, a.peer, out)
 	}
 }
@@ -295,24 +305,16 @@ func (r *Replica) peerReplied(ctx *core.Context, peer core.NodeID, p *Peering, o
 		return
 	}
 	if r.peerDisks = r.peerDisksOf(e, r.peerDisks[:0]); slices.Contains(r.peerDisks, p.Disk) || downIn(e, p.Disk) {
-		r.peerReply(ctx, p.Disk, p.PG.PG, p.PG.Interval, p.ID, p.Decided, p.Run, p.Lost, p.Chunks, p.Images, out)
+		r.takePage(ctx, p.Disk, p, out)
 	}
 }
 
-// peerReply records disk's answer to the lead's peering and decides once every up member of the interval answered and a member up in each past interval that could have taken writes did, not answering lost: those since the last activated one with min_live live members and one up. After a give-up of a stopped PG it waits for the disks left too (heardLeft).
-func (r *Replica) peerReply(ctx *core.Context, disk uint32, pg core.PGID, interval uint32, id core.RequestID, decided uint32, run uint64, lost bool, chunks []ChunkPeer, images []ChunkVersion, out *ReplicaOutput) {
-	i := r.lead(pg)
-	if i < 0 {
-		return
-	}
+// peerReply records a member's whole answer to the lead's peering and decides once every up member of the interval answered and a member up in each past interval that could have taken writes did, not answering lost: those since the last activated one with min_live live members and one up. After a give-up of a stopped PG it waits for the disks left too (heardLeft).
+func (r *Replica) peerReply(ctx *core.Context, i int, rp peerReply, out *ReplicaOutput) {
 	l := &r.leads[i]
-	pr := l.peer
-	if pr == nil || pr.id != id || l.interval != interval || pr.decided {
-		return
-	}
-	noteReply(pg, interval, disk, decided, lost, chunks, out)
-	rp := peerReply{disk: disk, decided: decided, run: run, lost: lost, chunks: slices.Clone(chunks), images: slices.Clone(images)}
-	if j := slices.IndexFunc(pr.replies, func(p peerReply) bool { return p.disk == disk }); j >= 0 {
+	pr, pg := l.peer, l.pg
+	noteReply(pg, l.interval, rp.disk, rp.decided, rp.lost, rp.chunks, out)
+	if j := slices.IndexFunc(pr.replies, func(p peerReply) bool { return p.disk == rp.disk }); j >= 0 {
 		pr.replies[j] = rp
 	} else {
 		pr.replies = append(pr.replies, rp)
@@ -364,13 +366,13 @@ func noteReply(pg core.PGID, interval, disk, decided uint32, lost bool, chunks [
 	}
 }
 
-// decide applies the keep rule to the replies and has every up member of the interval persist its missing list, this disk's own included.
+// decide applies the keep rule to the replies; every up member of the interval then persists its missing list, this disk's own included (sendParts).
 func (r *Replica) decide(ctx *core.Context, i int, out *ReplicaOutput) {
 	l := &r.leads[i]
 	pr := l.peer
 	_, e := r.table.entry(l.pg)
 	pr.all, pr.kept = keep(e, pr.replies, pr.all, pr.kept[:0], r.plant)
-	pr.decided, pr.asked = true, 0
+	pr.decided, pr.asked, pr.gathers = true, 1, nil
 	out.note(trace.OutDecide, pgField(l.pg), uint64(l.interval), 0, 0, 0)
 	for j := range pr.kept {
 		out.note(trace.OutKept, pr.kept[j].chunk.Hash(), pr.kept[j].kept, 0, 0, 0)
@@ -385,34 +387,12 @@ func (r *Replica) decide(ctx *core.Context, i int, out *ReplicaOutput) {
 	if r.plant.reportDecided {
 		out.Activations = append(out.Activations, r.reportOf(l.pg, l.interval))
 	}
-	r.persistLists(ctx, i, out)
 }
 
 // lacks reports whether the primary's index may differ from the version k keeps of a chunk of pool: it maps another, or holds that one only in part.
 func (r *Replica) lacks(pool core.PoolID, k keptChunk) bool {
 	x, _ := r.st.Index().Chunk(pool, k.chunk)
 	return (x.Version != k.kept || x.Whole != k.kept) && !(r.plant.mergeOnDropped && x.Version > k.kept)
-}
-
-// persistLists sends each up member of the interval that has not persisted its list the list again, persisting this disk's own unless it is in flight.
-func (r *Replica) persistLists(ctx *core.Context, i int, out *ReplicaOutput) {
-	l := &r.leads[i]
-	pr := l.peer
-	pr.asked++
-	p, e := r.table.entry(l.pg)
-	for _, rp := range pr.replies {
-		if !upIn(e, rp.disk, e.Interval) || slices.Contains(pr.acked, rp.disk) {
-			continue
-		}
-		if rp.disk != r.cfg.Disk {
-			r.frame = AppendPeering(r.frame[:0], &Peering{Kind: KindPersist, ID: pr.id, PG: PGFields{Epoch: r.table.Epoch, PG: l.pg, Interval: l.interval}, Disk: rp.disk, Run: rp.run, Missing: rp.list, Images: rp.imaged})
-			r.sendLong(ctx, r.addr(rp.disk), out)
-			continue
-		}
-		if !slices.ContainsFunc(r.persists, func(q persistReq) bool { return q.local && q.pg == l.pg && q.interval == l.interval }) {
-			r.persist(ctx, persistReq{pg: l.pg, interval: l.interval, local: true}, uint32(len(p.PGs)), rp.list, rp.imaged)
-		}
-	}
 }
 
 // persist has the store persist a missing list for q and an image entry for each chunk of image.
@@ -449,11 +429,15 @@ func (r *Replica) join(pg core.PGID, interval uint32) {
 	r.joined[i].interval = max(r.joined[i].interval, interval)
 }
 
-// endJoined forgets the intervals the table has ended.
+// endJoined forgets the intervals the table has ended, and the parts of their lists.
 func (r *Replica) endJoined() {
 	r.joined = slices.DeleteFunc(r.joined, func(j pgInterval) bool {
 		_, e := r.table.entry(j.pg)
 		return e == nil || e.Interval != j.interval
+	})
+	r.pager.parts = slices.DeleteFunc(r.pager.parts, func(l listParts) bool {
+		_, e := r.table.entry(l.pg)
+		return e == nil || e.Interval != l.interval
 	})
 }
 
@@ -503,8 +487,11 @@ func (r *Replica) persistAsked(ctx *core.Context, ev *core.Event, p *Peering, ou
 			r.memberAsk(p.PG.PG, e.Interval, out)
 		}
 		r.persistAnswer(ctx, ev.Peer, p.ID, p.PG.PG, 0, out)
+	case slices.ContainsFunc(r.persists, func(q persistReq) bool { return q.peer == ev.Peer && q.msgID == p.ID && q.pg == p.PG.PG }):
 	default:
-		r.persist(ctx, persistReq{peer: ev.Peer, msgID: p.ID, pg: p.PG.PG, interval: p.PG.Interval}, uint32(len(pt.PGs)), p.Missing, p.Images)
+		if missing, images, whole := r.takePart(ctx, ev.Peer, p, out); whole {
+			r.persist(ctx, persistReq{peer: ev.Peer, msgID: p.ID, pg: p.PG.PG, interval: p.PG.Interval}, uint32(len(pt.PGs)), missing, images)
+		}
 	}
 	return false
 }
@@ -551,7 +538,7 @@ func (r *Replica) persistAnswer(ctx *core.Context, peer core.NodeID, id core.Req
 
 // persistAck takes a member's acknowledgment of its missing list, from the loop that owns the disk it names.
 func (r *Replica) persistAck(peer core.NodeID, p *Peering, out *ReplicaOutput) {
-	if p.Decided == 0 {
+	if p.Decided == 0 && !p.More {
 		if p.PG.Epoch > r.table.Epoch {
 			r.fetch(p.PG.Epoch, false, out)
 		}
@@ -561,6 +548,14 @@ func (r *Replica) persistAck(peer core.NodeID, p *Peering, out *ReplicaOutput) {
 	if _, e := r.table.named(p.PG); e == nil || i < 0 || r.leads[i].peer == nil || r.leads[i].peer.id != p.ID || p.Disk == r.cfg.Disk || !r.reachable(p.Disk) || r.addr(p.Disk) != peer {
 		return
 	}
+	if p.More {
+		if rs := r.leads[i].peer.replies; r.leads[i].peer.decided {
+			if j := slices.IndexFunc(rs, func(rp peerReply) bool { return rp.disk == p.Disk }); j >= 0 && (p.Page == rs[j].part+1 || p.Page == 0) {
+				rs[j].part, rs[j].out, rs[j].late = p.Page, false, false
+			}
+		}
+		return
+	}
 	r.persistAcked(p.PG.PG, p.Decided, p.Disk)
 }
 
@@ -568,6 +563,9 @@ func (r *Replica) persistAck(peer core.NodeID, p *Peering, out *ReplicaOutput) {
 func (r *Replica) persistAcked(pg core.PGID, interval uint32, disk uint32) {
 	if i := r.lead(pg); i >= 0 && r.leads[i].peer != nil && r.leads[i].peer.decided && r.leads[i].interval == interval && !slices.Contains(r.leads[i].peer.acked, disk) {
 		r.leads[i].peer.acked = append(r.leads[i].peer.acked, disk)
+		if j := slices.IndexFunc(r.leads[i].peer.replies, func(rp peerReply) bool { return rp.disk == disk }); j >= 0 {
+			r.leads[i].peer.replies[j].out = false
+		}
 	}
 }
 
@@ -618,7 +616,7 @@ func (r *Replica) tryActivate(ctx *core.Context, i int, out *ReplicaOutput) {
 	out.Activations = append(out.Activations, r.reportOf(pg, k))
 }
 
-// peerRetry sends again, every RetryAfter, what peering has not had answered: requests before the decision, lists after it, and the activations no table has recorded.
+// peerRetry reports again, every RetryAfter, the activations no table has recorded, and has peering ask the members a new table names; peerSend times what each was asked for.
 func (r *Replica) peerRetry(ctx *core.Context, out *ReplicaOutput) {
 	for i := range r.leads {
 		l := &r.leads[i]
@@ -627,9 +625,9 @@ func (r *Replica) peerRetry(ctx *core.Context, out *ReplicaOutput) {
 		case l.active && e.Activated < l.interval:
 			out.Activations = append(out.Activations, r.reportOf(l.pg, l.interval))
 		case l.peer != nil && !l.peer.decided:
-			r.askPeers(i, true, out)
+			r.askPeers(i)
 		case l.peer != nil:
-			r.persistLists(ctx, i, out)
+			l.peer.asked++
 		}
 	}
 }

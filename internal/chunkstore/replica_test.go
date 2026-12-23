@@ -21,6 +21,10 @@ import (
 // rcluster is replicas on simulated nodes, disk d on node d − 1, a client on the last node, and the test as the control plane: it publishes tables and ends peering.
 type rcluster struct {
 	t *testing.T
+	// sizes cut each replica's peering messages; tiny ones by default, so most PGs take several.
+	sizes peerSizes
+	// paged is the answers wholePages checked.
+	paged map[pagedAnswer]bool
 	// filled is set once a store refused a write for want of a free segment or past write_limit, or failed to log a decision for room.
 	filled bool
 	s      *sim.Scheduler
@@ -269,6 +273,8 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 	c.inv.Register(invSendOrder, func() error { return c.orderErr })
 	c.inv.Register(invNoZeroSend, func() error { return c.zeroErr })
 	c.inv.Register(invOneHeldCopy, c.oneHeldCopy)
+	c.sizes, c.paged = peerSizes{page: 2, part: 2, window: 3, pgs: 1}, map[pagedAnswer]bool{}
+	c.inv.Register(invWholePages, c.wholePages)
 	s.PoolAtLeast(storePoolBytes)
 	s.PoolCleaningAtLeast(CleaningReserve(testConfig()))
 	disks := 0
@@ -358,7 +364,7 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 				st.plant = c.storePlants
 				st.SetSessions(c.sessions)
 				c.reps[d] = NewReplica(ReplicaConfig{Disk: c.ids[d], Seed: seed, Start: lease.Now(ctx), Log: c.logs[d], Restarted: !fresh}, st)
-				c.reps[d].plant = c.replicaPlants
+				c.reps[d].plant, c.reps[d].pager.peerSizes = c.replicaPlants, c.sizes
 				if c.intake == nil {
 					// No leader's answer hands this replica grants: it copies against none.
 					c.reps[d].grantsAsOf = math.MaxUint64
