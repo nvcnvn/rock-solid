@@ -81,7 +81,8 @@ case "$args" in
 *contents/*) printf '      sha:\n      runner:\n' ;;
 "workflow run "*) echo "$args" >>"$T/ran"; echo "$(cat "$T/clock") $ref $sha" >"$T/dispatched" ;;
 "run list "*) all_runs | jq -s --arg wf "$wf" --arg sha "$sha" --arg br "$br" "[.[] | select((.path | endswith(\$wf)) and (\$sha == \"\" or .head_sha == \$sha) and (\$br == \"\" or .head_branch == \$br)) | $cli]" | jq -r "$q" ;;
-"run view "*--log*) printf 'try (0)\tRun eval x\t2026Z part 0 of 1: x\ntry (0)\tRun eval x\t2026Z the output\n' ;;
+"run view "*--log*) printf 'try (0)\tRun eval x\t2026Z %s\n' "part 0 of 1: x" "the output"
+	[ "$(cat "$T/conclusion")" != success ] || printf 'try (0)\tRun eval x\t2026Z part 0 of 1 passed\n' ;;
 "run view "*) [ -e "$T/runs/${all[2]}" ] || exit 1; jq -s ".[0] as \$j | .[1] | $cli + {url: \"u\", jobs: \$j.jobs}" "$T/runs/${all[2]}.jobs" "$T/runs/${all[2]}" | jq -r "$q" ;;
 "run cancel "*) echo "${all[2]}" >>"$T/cancels" ;;
 *) echo "gh stub: $args" >&2; exit 2 ;;

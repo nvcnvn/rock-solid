@@ -540,7 +540,8 @@ while :; do
 	case " $(runners | xargs) " in
 	*" hosted "*)
 		[ "$ready" != " " ] || [ -n "$vmup" ] || hosted_at=0
-		if [ -z "$preempted" ] && (($(date +%s) >= hosted_at)); then
+		# After a loss there another machine is tried, if one was reached at all.
+		if { [ -z "$preempted" ] || [ "$ready" = " " ]; } && (($(date +%s) >= hosted_at)); then
 			{ book hosted && hosted "$@"; } || spill=1
 			hosted_at=$(($(date +%s) + 120))
 		fi ;;

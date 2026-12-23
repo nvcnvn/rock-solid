@@ -134,6 +134,9 @@ touch "$T/H/nolog"; : >"$T/sleeps"; : >"$T/H/dispatches"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0 ;; *) [ -s "%s" ] || exit 75 ;; esac\n' "$T/H/dispatches" >"$T/bin/ssh"
 rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "a hosted run without the last line did not pass" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -2 | xargs) $(grep -c '' "$T/H/dispatches")" "0 hosted lost box pass 1"
+: >"$T/sleeps"; : >"$T/H/dispatches"; rc=0
+BOXRUN_RUNNER=hosted perl -e 'alarm 60; exec @ARGV' bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+check "a run for hosted alone that stays without its last line is given up at the third loss" "$rc $(grep -c 'given up' "$T/out") $(grep -c '' "$T/H/dispatches")" "255 1 3"
 rm "$T/H/nolog"
 
 # With no BOXRUN_RUNNER the list's machines, a line each, come before hosted, which is asked all the same.
