@@ -28,10 +28,6 @@ CLOUD_JOBS = 3
 TRY_BUSY, TRY_IDLE = poll.HOSTED_JOBS * 3 // 8, poll.HOSTED_JOBS * 3 // 4
 
 
-if ENV["cloud"] and ONLY:
-    sys.exit("ci-supply.py --advice: this is for the coordinator, on the Mac: a cloud session places only its own runs")
-
-
 def sh(args, timeout=60):
     try:
         p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)

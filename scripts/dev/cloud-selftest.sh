@@ -158,6 +158,7 @@ dev/preempt.py --act
 dev/health.py
 dev/waits.py
 dev/opscheck.py checked land.sh
+dev/ci-supply.py --advice
 dev/lane.py ship x --reviewed 1234567
 dev/lane.py batch x y:1234567
 dev/lane.py plan --go
