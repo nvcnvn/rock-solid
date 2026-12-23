@@ -99,6 +99,48 @@ deleted, until the last storage node stops.
 is lost: stop the storage nodes and mounters again and run step 5 again, from the same export. It starts over. The
 second run cannot name the volumes again, so the names the first one printed still count.
 
+### Free the space of what a restore lost
+
+**When:** a restore is done, you checked its files (step 7), and you want nothing newer than its export back. The data of
+files and volumes made after the export is still on the disks, and stays there until you free it. After that no newer
+export brings it back.
+
+1. Copy the lists of step 4, one per storage host, to one host. If you skipped that step, stop the storage nodes and
+   clients once more and run it then, with the export you restored.
+
+2. Start with a dry run. With every storage node up, run this and answer `n`, which changes nothing:
+
+    ```console
+    $ rock-solid meta free-lost -lists lost-host-a.txt,lost-host-b.txt -ctl $CTL -peers $PEERS
+    volume 5: 12 lost files to free, 1 files it has and keeps
+    volume 9: lost whole, so every chunk of it is freed, listed or not
+    this frees the data of 12 files and 1 volumes for good: no other export brings them back after it. To keep some, answer no and delete from every host's list the lines of the file, or for a volume lost whole all lines of the volume
+    run it? [y/N]
+    ```
+
+    A lost file has no name any more, only the volume and inode number in its lines. Each host with a copy of it lists
+    it, so delete its lines from every list. A volume lost whole is kept only once no list has a line of it.
+
+    Look up what a volume lost whole was before you answer `y`. On Kubernetes its PersistentVolume is still there, with
+    the volume's number as its handle:
+
+    ```console
+    $ kubectl get pv -o custom-columns=VOLUME:.spec.csi.volumeHandle,NAMESPACE:.spec.claimRef.namespace,CLAIM:.spec.claimRef.name
+    ```
+
+3. When it frees what you expect and no more, run the same command and answer `y`. If it stops midway, run it again.
+
+**Check:** the pool's used space in `status` falls over the next minutes, and nothing else in `status` changes.
+
+**What it never touches**, whatever the lists say:
+
+- Files and volumes the cluster has, those made since the restore too.
+- Data past the end of a restored file that had grown after the export. It goes as the file grows over it, or if you run the
+  command again after deleting the file.
+- Anything at all, if a list names a disk that no node reports now. Bring the node or disk back and run it again. If the
+  disk is gone for good, delete the lines with its `log` number, which the message names. Another cluster's list is refused
+  the same way: leave it out.
+
 ### What a restore loses
 
 - **Every metadata change since the export:** a file created after it is gone, and so is what applications had not
@@ -138,4 +180,6 @@ It can also miss:
 It can name a file that lost nothing: one an application punched a hole in, or cut and grew again, before the export; or
 one a disk that was away for a while last knew as deleted.
 
-It also lists each chunk that belongs to no file of the export (`unnamed chunk`), such as those of files created since.
+It also lists each chunk that belongs to no file of the export (`unnamed chunk`), such as those of files created since,
+which you can [free later](#free-the-space-of-what-a-restore-lost). It does not look in a pool that no volume of the export
+uses.

@@ -132,7 +132,7 @@ func listDisks(path string, disks []string, stdout io.Writer) error {
 			continue
 		}
 		ex.disks = slices.DeleteFunc(ex.disks, func(e meta.DiskEntry) bool { return e.Log == log })
-		listUnnamed(d, ex.files, held[first:], stdout)
+		listUnnamed(d, log, ex.files, held[first:], stdout)
 		read++
 	}
 	if read == 0 {
@@ -152,22 +152,26 @@ func listDisks(path string, disks []string, stdout io.Writer) error {
 	return unread
 }
 
-// listUnnamed prints each chunk disk holds data of that files do not name.
-func listUnnamed(disk string, files map[fileID]*fileChunks, held []chunkstore.HeldChunk, stdout io.Writer) {
+// unnamedLine is how listUnnamed prints a chunk and readLists reads one back. The log is the disk's, a
+// random number by which the cluster knows the disk, so that no other cluster takes the line for its own.
+const unnamedLine = "unnamed chunk: log %#x pool %d volume %d inode %#x chunk %d"
+
+// listUnnamed prints each chunk disk, whose log is log, holds data of that files do not name.
+func listUnnamed(disk string, log uint64, files map[fileID]*fileChunks, held []chunkstore.HeldChunk, stdout io.Writer) {
 	var data int
-	var unnamed []core.ChunkID
+	var unnamed []chunkstore.HeldChunk
 	for _, h := range held {
 		if !h.Data {
 			continue
 		}
 		data++
 		if f := files[fileID{h.Chunk.Volume, h.Chunk.Inode}]; f == nil || !f.names(uint64(h.Chunk.Index)) {
-			unnamed = append(unnamed, h.Chunk)
+			unnamed = append(unnamed, h)
 		}
 	}
 	_, _ = fmt.Fprintf(stdout, "disk %s: %d chunks, %d of them named by no inode of the export\n", disk, data, len(unnamed))
-	for _, c := range unnamed {
-		_, _ = fmt.Fprintf(stdout, "  unnamed chunk: volume %d inode %#x chunk %d\n", c.Volume, c.Inode, c.Index)
+	for _, h := range unnamed {
+		_, _ = fmt.Fprintf(stdout, "  "+unnamedLine+"\n", log, h.Pool, h.Chunk.Volume, uint64(h.Chunk.Inode), h.Chunk.Index)
 	}
 }
 

@@ -375,10 +375,11 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-size` |  | the volume's size in bytes |
 | `-timeout` | `30s` | how long to keep trying |
 
-## meta export, meta restore, meta replace-voter, meta voter-addr
+## meta export, meta restore, meta free-lost, meta replace-voter, meta voter-addr
 
 - `rock-solid meta export`: write a verified export of all metadata
 - `rock-solid meta restore`: load every metadata group from an export, with the storage nodes and clients stopped
+- `rock-solid meta free-lost`: free the chunks of files and volumes a restore lost, from the lists its -disks printed
 - `rock-solid meta replace-voter`: replace a control-plane voter whose disk was lost
 - `rock-solid meta voter-addr`: correct the address the voters dial a voter at
 
@@ -390,6 +391,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-every` | `24h0m0s` | how often the export runs |
 | `-from` |  | the export a restore loads |
 | `-group` | `1` | the control-plane group's ID |
+| `-lists` |  | the files free-lost reads, each the saved output of restore's -disks on one host, comma-separated |
 | `-node` |  | the fenced voter replace-voter replaces |
 | `-peers` |  | the storage nodes as node=host:port of their first loop, comma-separated |
 | `-timeout` | `30s` | how long to keep trying each group; for restore, how long to wait for the nodes, and then for the load, 10m unless given |
@@ -397,7 +399,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-voter` |  | the voter voter-addr corrects, at its new address, as node=host:port |
 | `-weekly` | `4` | how many weeks to keep a verified export of |
 | `-with` |  | the voter replace-voter adds, as node=host:port |
-| `-yes` |  | restore: skip the confirm |
+| `-yes` |  | restore and free-lost: skip the confirm |
 
 ## upgrade
 
