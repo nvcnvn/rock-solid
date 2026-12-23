@@ -462,7 +462,8 @@ func (m *Machine) open(o *op, out *Output) {
 
 // handOut gives o a handle of ino, answering an OPEN, or a CREATE with ino's entry; keep_cache
 // only when the attributes are those of the node's previous open, and direct I/O while another
-// handle of the file holds a loss not yet reported (untold). An open registered under a session
+// handle of the file holds a loss not yet reported (untold), but for an O_DSYNC open: the kernel
+// sends the FSYNC such a write ends with only for a cached handle (fuse_direct_write_iter, 6.18). An open registered under a session
 // the mount has since left fails EIO, as its handle would.
 func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) {
 	if o.session != m.cfg.Session && !m.plant.handOutStale {
@@ -476,7 +477,7 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 	if n.opened == n.attr && !create {
 		flags = fuseproto.OpenKeepCache
 	}
-	if m.untold(n, ino) {
+	if m.untold(n, ino) && o.req.Flags&openDsync == 0 {
 		flags |= fuseproto.OpenDirectIO
 	}
 	n.dropped = n.dropped || flags&fuseproto.OpenKeepCache == 0 && n.lookups > 0 && n.opened != meta.Attr{}
@@ -490,6 +491,7 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		h := m.handles[fh]
 		h.open, h.readOnly = o.req.Unique&^fuseproto.UniqueResend, o.req.Flags&openWrites == 0 && !m.plant.readersWait
 		h.odirect = o.req.Flags&openDirect != 0
+		m.owe(h, ino)
 		o.opening = 0
 		m.note(o, trace.FileOpened, ino, 0)
 	}
