@@ -175,7 +175,7 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 		nl.pages = loop.NewSlab(pageRegion)
 		nl.pages.OnMap = p.limit.add
 		dm.dl.Cfg.Store.Pages = nl.pages
-		dm.dl.Cfg.Meta.Shard.Tree = metaTree(dm.dl.Cfg.Store)
+		dm.dl.Cfg.Meta.Shard.Tree, dm.dl.Cfg.Meta.Shard.Release = metaTree(dm.dl.Cfg.Store), release
 		if nl.ring, err = uring.New(nl.pool, ringEntries); err != nil {
 			return err
 		}

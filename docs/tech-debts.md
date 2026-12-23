@@ -160,11 +160,6 @@
 - **Why:** Docker Desktop's kernel (6.12 linuxkit) is built without `CONFIG_HIGH_RES_TIMERS`, so a timerfd fires on the next 1 ms tick: a 20 µs timer was 980 µs late at p50, which put the loops' proposal timers and the simulated disk's 0.95 ms completions a tick apart and measured the tick, not the rounds. A goroutine spinning on its own thread posts the proposals and writes the disk's eventfd instead, at a core's CPU, which the run subtracts.
 - **Remove when:** the run moves to a Linux host or VM whose kernel has `CONFIG_HIGH_RES_TIMERS`; then the proposals come from each loop's own timer and the disk's completions from a timerfd.
 
-## Workaround: a replayed `Result` read by older daemons
-- **Where:** `internal/meta/wire.go`: an Answer's `Actual` presence byte 2 for a `Result` its replay record answered (`Result.Replayed`)
-- **Why:** an older `DecodeAnswer` rejects presence byte 2 as malformed, and `Client.OnEvent` turns an Answer that does not decode into `ErrProposalDropped`, so an older daemon sends the `Txn` again under the same replay key, the record answers with byte 2 again, and the request never ends. A `Txn` meets its record on any retry after a lost answer, so in a rolling upgrade an older daemon would loop until its node is upgraded. Before the first release no two releases run together, and the format level under `ctl/format/` is not built yet.
-- **Remove when:** the format level gates the replayed answer: a shard answers byte 2 only once the cluster's format level says every daemon decodes it ([upgrades](design/file-frontend-ops.md#daemon-restart-and-upgrade)).
-
 ## Workaround: a device's identity is its path
 - **Where:** `deviceID` in `cmd/rock-solid/node_linux.go`
 - **Why:** the control plane keys a disk's device by the drive's stable identity ([A disk is its log](design/epochs.md#epoch-changes-and-failure-detection)), and nothing reads a drive's World Wide Name (WWN) or serial yet, so the process hashes the path the operator gives in `-device` and relies on it naming the same drive at every start, as a `/dev/disk/by-id` link does. A path like `/dev/sdb` can name another drive after a reboot, and a drive with no unique identity is not refused.

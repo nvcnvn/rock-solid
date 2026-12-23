@@ -574,13 +574,10 @@ func TestADeposedLeadersCommittedTxnIsAnsweredWithItsResult(t *testing.T) {
 	}
 }
 
-// newerFormat is an entry format a newer release would add.
-const newerFormat = verdictFormat + 1
-
-// proposeNewer has replica i propose, as a newer release would, an entry of newerFormat holding
-// t, which only replicas whose newest format is newerFormat decode, and returns its index.
+// proposeNewer has replica i propose, as a newer release would, an entry of laterFormat holding
+// t, which only replicas whose newest format is laterFormat decode, and returns its index.
 func (c *group) proposeNewer(i int, t Txn) uint64 {
-	data := appendTxn([]byte{newerFormat}, &t)
+	data := appendTxn([]byte{laterFormat}, &t)
 	c.call(i, func(ctx *core.Context, out *Output) {
 		if err := c.n[i].s.Raft().Propose(ctx, data, &out.Raft); err != nil {
 			c.t.Fatal(err)
@@ -596,7 +593,7 @@ func TestAFollowerHaltsAtAnEntryItCannotDecode(t *testing.T) {
 	c := newGroup(t, 3, false)
 	l := c.elect()
 	g, f := (l+1)%3, (l+2)%3
-	c.n[l].s.newest, c.n[g].s.newest = newerFormat, newerFormat
+	c.n[l].s.newest, c.n[g].s.newest = laterFormat, laterFormat
 	c.txn(l, ops(Put(b("a"), b("1"))), 1)
 	c.settle()
 	at := c.proposeNewer(l, ops(Put(b("x"), b("1"))))
@@ -638,7 +635,7 @@ func TestAHaltedLeaderHandsOverItsLeadership(t *testing.T) {
 	l := c.elect()
 	for i := range c.n {
 		if i != l {
-			c.n[i].s.newest = newerFormat
+			c.n[i].s.newest = laterFormat
 		}
 	}
 	c.txn(l, ops(Put(b("a"), b("1"))), 1)
@@ -725,7 +722,7 @@ func TestAHaltedFollowerTakesNoAppends(t *testing.T) {
 	c := newGroup(t, 3, false)
 	l := c.elect()
 	g, f := (l+1)%3, (l+2)%3
-	c.n[l].s.newest, c.n[g].s.newest = newerFormat, newerFormat
+	c.n[l].s.newest, c.n[g].s.newest = laterFormat, laterFormat
 	c.proposeNewer(l, ops(Put(b("x"), b("1"))))
 	c.settle()
 	last, _ := c.n[f].st.LastIndex()
@@ -789,7 +786,7 @@ func TestAHaltedFollowerRestoresNoSnapshot(t *testing.T) {
 	c := newGroup(t, 3, false)
 	l := c.elect()
 	g, f := (l+1)%3, (l+2)%3
-	c.n[l].s.newest, c.n[g].s.newest = newerFormat, newerFormat
+	c.n[l].s.newest, c.n[g].s.newest = laterFormat, laterFormat
 	c.proposeNewer(l, ops(Put(b("x"), b("1"))))
 	c.settle()
 	c.txn(l, ops(Put(b("a"), b("1"))), 1)
@@ -814,7 +811,7 @@ func TestAHaltedLeaderBuildsNoSnapshotData(t *testing.T) {
 	c := newGroup(t, 3, false)
 	l := c.elect()
 	f := (l + 2) % 3
-	c.n[f].s.newest = newerFormat
+	c.n[f].s.newest = laterFormat
 	c.txn(l, ops(Put(b("a"), b("1"))), 1)
 	c.settle()
 	c.cut[f] = true
