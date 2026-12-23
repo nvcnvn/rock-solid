@@ -226,3 +226,27 @@ func TestARestoredCountersValuesAreFrozen(t *testing.T) {
 		}
 	}
 }
+
+// A restored file's allocation holds every chunk below its size, whatever the export knew as a hole,
+// and what it held past the size; a directory's attributes and an empty file's are as they were.
+func TestARestoredFileHoldsEveryChunkBelowItsSize(t *testing.T) {
+	key, err := AppendKey(nil, &Key{Space: SpaceFS, Volume: 1, Inode: 7, Tag: InodeAttr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const c = core.ChunkSize
+	for _, tc := range []struct{ was, want Attr }{
+		{Attr{Mode: ModeFile, Size: 5*c + 1, AllocEnd: 1}, Attr{Mode: ModeFile, Size: 5*c + 1, AllocEnd: 6}},
+		{Attr{Mode: ModeFile, Size: 5 * c, AllocEnd: 9, HoleLo: 1, HoleHi: 8}, Attr{Mode: ModeFile, Size: 5 * c, AllocEnd: 9, HoleLo: 5, HoleHi: 8}},
+		{Attr{Mode: ModeFile, Size: 5 * c, AllocEnd: 9, HoleLo: 1, HoleHi: 5}, Attr{Mode: ModeFile, Size: 5 * c, AllocEnd: 9}},
+		{Attr{Mode: ModeFile, Size: 5 * c, AllocEnd: 3, HoleLo: 2, HoleHi: 3}, Attr{Mode: ModeFile, Size: 5 * c, AllocEnd: 5}},
+		{Attr{Mode: ModeFile, Size: 100, AllocEnd: 4, HoleLo: 1, HoleHi: 3}, Attr{Mode: ModeFile, Size: 100, AllocEnd: 4, HoleLo: 1, HoleHi: 3}},
+		{Attr{Mode: ModeFile}, Attr{Mode: ModeFile}},
+		{Attr{Mode: ModeDir, Size: 4096}, Attr{Mode: ModeDir, Size: 4096}},
+	} {
+		var got Attr
+		if err := DecodeAttr(RestoreValue(key, AppendAttr(nil, &tc.was), 3), &got); err != nil || got != tc.want {
+			t.Errorf("%+v is loaded as %+v, %v, want %+v", tc.was, got, err, tc.want)
+		}
+	}
+}

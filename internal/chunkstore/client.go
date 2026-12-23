@@ -86,6 +86,7 @@ type clientOp struct {
 	file    uint64
 	buf     core.IOBuf
 	granted bool
+	expect  uint64
 	sent    bool
 	again   bool
 	peer    core.NodeID
@@ -208,22 +209,27 @@ func (c *Client) SetTable(ctx *core.Context, t Table, out *ClientOutput) {
 // with granted, under the node's space grant. It copies data into pool buffers and fails, issuing
 // nothing, when the pool has no room.
 func (c *Client) Write(ctx *core.Context, token uint64, f File, off uint64, data []byte, granted bool, out *ClientOutput) error {
-	return c.update(ctx, token, f, off, uint64(len(data)), data, granted, out)
+	return c.update(ctx, token, f, off, uint64(len(data)), data, granted, 0, out)
 }
 
 // Punch zeroes n bytes at off of file f, one punch per chunk it covers, each completing on its own.
 func (c *Client) Punch(ctx *core.Context, token uint64, f File, off, n uint64, out *ClientOutput) error {
-	return c.update(ctx, token, f, off, n, nil, false, out)
+	return c.PunchAt(ctx, token, f, off, n, 0, out)
 }
 
-func (c *Client) update(ctx *core.Context, token uint64, f File, off, n uint64, data []byte, granted bool, out *ClientOutput) error {
+// PunchAt is Punch that a chunk no longer at version at, when it is not 0, answers StatusMismatch.
+func (c *Client) PunchAt(ctx *core.Context, token uint64, f File, off, n, at uint64, out *ClientOutput) error {
+	return c.update(ctx, token, f, off, n, nil, false, at, out)
+}
+
+func (c *Client) update(ctx *core.Context, token uint64, f File, off, n uint64, data []byte, granted bool, expect uint64, out *ClientOutput) error {
 	if !inFile(off, n) {
 		return ErrClientRange
 	}
 	first := len(c.queued)
 	for done := uint64(0); done < n; {
 		op := part(token, f, off+done, n-done)
-		op.granted = granted
+		op.granted, op.expect = granted, expect
 		if data != nil {
 			op.kind = KindWrite
 			buf, err := ctx.Pool.Alloc(dataBytes(op.off, op.n))
@@ -459,7 +465,7 @@ func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) bool {
 		c.frame = AppendRead(c.frame[:0], &Read{ID: op.id, PG: f, Chunk: op.chunk, Off: op.off, Len: op.n, Floor: c.floor})
 	} else {
 		u := Update{Kind: op.kind, ID: op.id, PG: f, Session: c.cfg.Session, Incarnation: c.cfg.Incarnation,
-			Chunk: op.chunk, Off: op.off, Len: op.n, Granted: op.granted, Oldest: uint64(c.oldest(op)), Floor: c.floor}
+			Chunk: op.chunk, Off: op.off, Len: op.n, Granted: op.granted, HasExpect: op.expect != 0, Expect: op.expect, Oldest: uint64(c.oldest(op)), Floor: c.floor}
 		if c.cfg.Session >= purgerSessions && op.kind == KindPunch {
 			u.Shard, u.Term = c.cfg.Session&^purgerSessions, c.cfg.Incarnation
 		}

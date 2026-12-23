@@ -31,6 +31,8 @@ type mount struct {
 	unique uint64
 	now    int64
 	data   map[uint64][]byte
+	// vers counts each chunk's versions, once it was written or punched.
+	vers map[core.ChunkID]uint64
 	// held keeps the calls of the next requests for the test to answer, but the reads of a gap
 	// unless heldLooks.
 	held, heldLooks bool
@@ -76,7 +78,7 @@ func newMount(t testing.TB, cfg Config) *mount {
 	m.left = meta.SessionLease
 	// The kernel asks for the root's attributes before anything is made in it.
 	m.node(meta.RootInode).attr = rootAttr
-	return &mount{t: t, m: m, s: s, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: 1_000_000_000, data: map[uint64][]byte{}}
+	return &mount{t: t, m: m, s: s, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: 1_000_000_000, data: map[uint64][]byte{}, vers: map[core.ChunkID]uint64{}}
 }
 
 // apply applies t as a shard does, refusing it first if it does not pass Check.
@@ -123,38 +125,6 @@ func (h *mount) scanNow(rd Read) []meta.KV {
 func (h *mount) answerTxn(s TxnSend) {
 	r := h.apply(s.Txn)
 	h.m.TxnDone(&h.ctx, s.Token, &r, nil, &h.out)
-}
-
-func (h *mount) answerChunk(c ChunkCall) {
-	b := h.data[uint64(c.File.Inode)]
-	if c.Punch != 0 {
-		clear(b[min(c.Off, uint64(len(b))):min(c.Off+c.Punch, uint64(len(b)))])
-	} else if !c.Read {
-		if end := c.Off + uint64(len(c.Data)); end > uint64(len(b)) {
-			b = append(b, make([]byte, end-uint64(len(b)))...)
-		}
-		copy(b[c.Off:], c.Data)
-		h.data[uint64(c.File.Inode)] = b
-	}
-	end := c.Off + c.len()
-	for off := c.Off; off < end; off = (off/core.ChunkSize + 1) * core.ChunkSize {
-		n := min(end, (off/core.ChunkSize+1)*core.ChunkSize) - off
-		done := chunkstore.Completion{Token: c.Token, Off: off, Len: uint32(n), Status: chunkstore.StatusOK}
-		if off/core.ChunkSize*core.ChunkSize < uint64(len(b)) {
-			done.Version = 1
-		}
-		if c.Read {
-			buf, err := h.ctx.Pool.AllocZeroed(int(off%core.BlockSize + n))
-			if err != nil {
-				h.t.Fatal(err)
-			}
-			if off < uint64(len(b)) {
-				copy(h.ctx.Pool.Bytes(buf)[off%core.BlockSize:], b[off:min(uint64(len(b)), off+n)])
-			}
-			done.Buf = buf
-		}
-		h.m.ChunkDone(&h.ctx, &done, &h.out)
-	}
 }
 
 // serve answers what the machine emitted until it emits nothing more, or keeps it when held.

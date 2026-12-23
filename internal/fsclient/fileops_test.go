@@ -281,7 +281,7 @@ func (h *mount) beside(i uint64) *mount {
 	m := New(cfg)
 	m.left = meta.SessionLease
 	m.node(meta.RootInode).attr = rootAttr
-	return &mount{t: h.t, m: m, s: h.s, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: h.now, data: h.data}
+	return &mount{t: h.t, m: m, s: h.s, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: h.now, data: h.data, vers: h.vers}
 }
 
 // Four nodes close a file they wrote inside of, each close's Txn built on the same attributes
