@@ -314,6 +314,7 @@ format/neg-no-halt.cfg	18
 format/neg-old-ctl-leads.cfg	1
 format/neg-write-ungated.cfg	1
 purge/ci-again.cfg	123
+purge/ci-close-late.cfg	2
 purge/ci-create.cfg	9
 purge/ci-drain-held.cfg	150
 purge/ci-drain-owner.cfg	8
@@ -340,6 +341,7 @@ purge/ci-settle-owner.cfg	82
 purge/ci-settle-primary.cfg	35
 purge/ci-settle.cfg	109
 purge/ci-write.cfg	87
+purge/neg-close-late.cfg	1
 purge/neg-drain-any-answer.cfg	10
 purge/neg-drain-in-grace.cfg	6
 purge/neg-extend-over-purge.cfg	1
