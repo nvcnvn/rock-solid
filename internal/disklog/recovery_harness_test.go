@@ -531,6 +531,9 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 		h.t.Fatalf("recovery began with %q, want a settling flush", h.trace)
 	}
 	res.trace = h.trace[1:]
+	if res.err != nil && strings.Contains(res.err.Error(), "a later release wrote") && !strings.HasPrefix(h.t.Name(), "TestReview") && !strings.HasPrefix(h.t.Name(), "TestRecoveryRefuses") {
+		h.t.Fatalf("a damaged disk of this release was refused as a later one's: %v", res.err)
+	}
 	if res.err != nil {
 		if h.pool.Live() != 0 {
 			h.t.Fatalf("%d buffers live after a failed recovery", h.pool.Live())
