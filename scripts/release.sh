@@ -12,6 +12,8 @@
 # from the variables GitHub sets: GITHUB_REF_TYPE (default branch), GITHUB_REF_NAME (the checked-out branch),
 # GITHUB_EVENT_NAME (workflow_dispatch), GITHUB_SHA (HEAD), GITHUB_REPOSITORY and GITHUB_REPOSITORY_OWNER.
 #   GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.2.3 GITHUB_EVENT_NAME=push scripts/release.sh names
+# Every command refuses a release's tag, any v* but v0.0.0-*, while the tests still have -frozen.update, which rewrites
+# the encodings a release freezes ("Compatibility starts at the first release" in docs/design/file-frontend-ops.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 GITHUB_SHA=${GITHUB_SHA:-$(git rev-parse HEAD)}
@@ -28,6 +30,14 @@ case $GITHUB_REF_TYPE/$GITHUB_EVENT_NAME in
 tag/*) v=${GITHUB_REF_NAME#v}; TAGS=$v CHART=$v APP=$v ;;
 branch/push) TAGS="main sha-$short 0.0.0-edge" CHART="0.0.0-main-$short 0.0.0-edge" APP=sha-$short ;;
 *) b=$(printf %s "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9' -); TAGS=$b-$short CHART=0.0.0-$b-$short APP=$b-$short ;;
+esac
+case $GITHUB_REF_TYPE/$GITHUB_REF_NAME in
+tag/v0.0.0-*) ;;
+tag/*)
+	if flag=$(grep -rn --include='*.go' '"frozen\.update"' internal); then
+		echo "release: $GITHUB_REF_NAME is a release, and the frozen encodings can still be rewritten: the commit before its tag removes the flag at $flag" >&2
+		exit 1
+	fi ;;
 esac
 IMAGE=ghcr.io/$owner/rock-solid CHARTS=oci://ghcr.io/$owner/charts
 case ${1:-} in login | image | chart | release)
