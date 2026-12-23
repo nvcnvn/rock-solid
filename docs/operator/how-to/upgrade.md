@@ -99,7 +99,10 @@ and the mount's calls wait. Either:
   Kubernetes, to the `rs-mounter` DaemonSet's args, then delete that node's `rs-mounter` pod), and
   remove it once the log reads `adopted under -adopt-older-state`. That copy may lack what the newer
   daemon recorded last: files opened just before the restart, which the older daemon doesn't know are
-  open, and attributes the kernel was to read again ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#the-holder)).
+  open; locks taken just before it, so two programs, on this node or another, may then hold the same
+  lock and overwrite each other's data, while other nodes may wait for such a lock until the mount
+  ends; and attributes the kernel was to read again. Stop the programs that lock files on that node
+  first, or take the first way ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#the-holder)).
   The older daemon's first write replaces the newer copy, so going back to the newer build afterwards
   doesn't bring it back.
 
