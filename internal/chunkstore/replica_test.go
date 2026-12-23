@@ -479,6 +479,13 @@ func (c *rcluster) call(d int, f func(ctx *core.Context, r *Replica, out *Replic
 	})
 }
 
+// join has every replica take part in PG pg's interval as if it had persisted the interval's list, for a test that activates it by hand.
+func (c *rcluster) join(pg core.PGID, interval uint32) {
+	for _, r := range c.reps {
+		r.join(pg, interval)
+	}
+}
+
 // publish hands every replica t and, with activate, runs the cluster until every PG a running replica leads has peered.
 func (c *rcluster) publish(t Table, activate bool) {
 	c.noteTable(&t)
