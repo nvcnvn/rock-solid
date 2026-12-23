@@ -6,15 +6,17 @@
                              call on a file it holds finds it missing, and none loses its connection. EIO is owed only
                              by a call on file data, whose writes a kill lost; past the lease (lapse) any call may take
                              it, and what a process then holds is unknown to it, so a missing file is let pass after one.
-  commits CHECK DIR          read check.sql's output and pgbench's logs (seen.<run>.*, in DIR) and fail on a
+  commits CHECK DIR [LOG...] read check.sql's output and pgbench's logs (seen.<run>.*, in DIR) and fail on a
                              transaction pgbench saw commit that the table lacks or holds twice, on one no client can
-                             have sent, and on balances that do not add up
+                             have sent, on one whose history row is gone, and on balances that do not add up; for a
+                             history row gone, print from the LOGs (PostgreSQL's and the kills', in UTC) the kills and
+                             the checkpoints after its commit, with each fsync of its file that succeeded
   latefsync FILE OTHER S PID write FILE's block, kill daemon PID at once and make S.killed; once S.go exists, fsync FILE
                              through a new descriptor, the first still open, and fail when that returned 0 and OTHER,
                              the file on another node, lacks the block
   --selftest                 both checks fail on what they are for
 """
-import collections, errno, glob, os, re, signal, sys, tempfile, time
+import collections, datetime, errno, glob, os, re, signal, sys, tempfile, time
 
 MAKES = {"creat", "mkdir", "mknod", "symlink", "link"}
 NAMES = MAKES | {"unlink", "rmdir", "rename", "stat", "readlink", "getdents", "chown"}
@@ -59,31 +61,59 @@ def calls(away, outs):
     return len(bad)
 
 
-def commits(check, logs):
-    rows, sums = collections.Counter(), None
+def after(k, at, path, events):
+    """Prints what befell history row k's file from its commit at time `at` to the second checkpoint after the next kill."""
+    at = datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%F %T.%f")[:23]
+    print(f"   {k} was seen to commit at {at}; its file is {path}; then:")
+    lines = sorted(l.rstrip() for e in events for l in open(e, errors="replace") if re.match(r"\d{4}-", l) and l[:23] >= at)
+    killed = done = 0
+    for l in lines:
+        if "daemon is killed" in l:
+            killed += 1
+        elif "checkpoint complete" in l:
+            done += bool(killed)
+        elif not re.search(r"checkpoint starting|PANIC|FATAL.*recovery|redo (starts|done)", l) and f"file={path} " not in l:
+            continue
+        print("     " + l[:330])
+        if done == 2:
+            break
+
+
+def commits(check, logs, *events):
+    rows, history, files, sums = collections.Counter(), set(), {}, None
     for line in open(check):
         f = line.split()
         if f[:1] == ["seen"]:
             rows[tuple(map(int, f[1:]))] += 1
+        elif f[:1] == ["history"]:
+            history.add(tuple(map(int, f[1:])))
+        elif f[:1] == ["file"]:
+            files[f[1]] = f[2]
         elif f[:1] == ["sums"]:
             sums = f[1:]
-    acked = collections.Counter()
+    acked, when = collections.Counter(), {}
     for p in glob.glob(os.path.join(logs, "seen.*")):
         run = int(os.path.basename(p).split(".")[1])
         for line in open(p):
-            acked[run, int(line.split()[0])] += 1
+            f = line.split()
+            acked[run, int(f[0])] += 1
+            when[run, int(f[0]), acked[run, int(f[0])]] = int(f[4]) + int(f[5]) / 1e6
     lost = [(r, c, s) for (r, c), n in acked.items() for s in range(1, n + 1) if (r, c, s) not in rows]
     twice = [k for k, n in rows.items() if n > 1]
     # A client's last transaction may have committed with its answer lost.
     extra = [k for k in rows if k[2] > acked[k[:2]] + 1]
+    gone = sorted(k for k in rows if k not in history)
     n = sum(acked.values())
     print(f"   {n} transactions seen to commit, {len(lost)} lost, {len(rows) - n + len(lost)} committed unseen, {len(twice)} twice; balances {sums}")
-    for what, l in ("lost", lost), ("twice", twice), ("never sent", extra):
+    for what, l in ("lost", lost), ("twice", twice), ("never sent", extra), ("committed, its history row gone", gone):
         if l:
             print(f"   {what} (run, client, number): {sorted(l)[:10]}")
+    for k in gone[:3]:
+        if k in when:
+            after(k, when[k], files.get("pgbench_history", "?"), events)
     if not n:
         print("   pgbench saw no transaction commit")
-    return len(lost) + len(twice) + len(extra) + (sums is None or len(set(sums)) != 1) + (not n)
+    return len(lost) + len(twice) + len(extra) + len(gone) + (sums is None or len(set(sums)) != 1) + (not n)
 
 
 def latefsync(path, other, s, pid):
@@ -130,7 +160,8 @@ def selftest():
         with open(f"{d}/seen/seen.1.77", "w") as f:
             f.write("0 1 900 0 1 1\n0 2 900 0 1 2\n3 1 900 0 1 1\n")
         rows = ["sums 5 5 5 5", "seen 1 0 1", "seen 1 0 2", "seen 1 3 1", "seen 1 3 2"]
-        for lines, want in [(rows, 0), (rows[:2] + rows[3:], 1), (rows + ["seen 1 0 1"], 1), (rows + ["seen 1 0 4"], 1), (["sums 5 5 4 5"] + rows[1:], 1), (rows[1:], 1)]:
+        rows += [r.replace("seen", "history") for r in rows[1:]]
+        for lines, want in [(rows, 0), (rows[:2] + rows[3:], 1), (rows[:-1], 1), (rows + ["seen 1 0 1"], 1), (rows + ["seen 1 0 4", "history 1 0 4"], 1), (["sums 5 5 4 5"] + rows[1:], 1), (rows[1:], 1)]:
             got = commits(out(*lines)[0], f"{d}/seen")
             assert got == want, (lines, got)
     print("posix-kills: selftest ok")

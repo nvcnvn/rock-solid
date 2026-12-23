@@ -26,6 +26,7 @@ adoptions() { grep -c ' adopted at ' "$(daemon_log "$1")" || true; }
 
 # kill_daemon kills the daemon that serves mount $1, one that is already gone failing the phase.
 kill_daemon() {
+	date -u '+%F %T.%3N UTC the daemon is killed' >>"$work/kills.log"
 	sudo kill -KILL "$(cat "$work/pids/$(tr / _ <<<"$1")")" 2>/dev/null || { echo "the daemon of $1 was gone before its kill" >>"$work/kills.bad"; return 1; }
 }
 
@@ -164,6 +165,7 @@ pg_load() {
 
 # pg_new makes a new database on mount $pgmnt, so that no round finds what an earlier one broke.
 pg_new() {
+	touch "$work/kills.log"
 	sudo rm -rf "$pgmnt/pg" "$work/seen"
 	mkdir "$work/seen"
 	echo 0 >"$work/pg.run"
@@ -179,6 +181,9 @@ min_wal_size = 32MB
 max_wal_size = 64MB
 checkpoint_timeout = 30s
 checkpoint_warning = 0
+# A line for each file a checkpoint synced.
+log_min_messages = debug1
+log_timezone = 'UTC'
 END
 	pg_up && "$pgbin/pgbench" -h "$work/pg" -U rs -i -q -s 10 postgres >>"$work/pgbench.log" 2>&1 &&
 		"$pgbin/psql" -h "$work/pg" -U rs -Xq -c 'CREATE TABLE seen (run int, client int, seq int, PRIMARY KEY (run, client, seq))' postgres
@@ -224,7 +229,7 @@ pg_round() {
 	pgmnt=$([ "$pgmnt" = "$work/kills-a" ] && echo "$work/kills-b" || echo "$work/kills-a")
 	pg_up || { tail -30 "$work/pg.log"; case_result "$key:recovery" fail "PostgreSQL did not recover" && return 1; }
 	if "$pgbin/psql" -h "$work/pg" -U rs -XAtq -F ' ' -v ON_ERROR_STOP=1 -f "$work/check.sql" postgres >"$work/pg-check.out" 2>"$work/pg-check.err" &&
-		python3 "$root/scripts/posix-kills.py" commits "$work/pg-check.out" "$work/seen"; then
+		python3 "$root/scripts/posix-kills.py" commits "$work/pg-check.out" "$work/seen" "$work/pg.log" "$work/kills.log"; then
 		case_result "$key:commits" pass
 	else
 		cat "$work/pg-check.err"
@@ -270,7 +275,7 @@ BEGIN;
 UPDATE pgbench_accounts SET abalance = abalance + :delta WHERE aid = :aid;
 UPDATE pgbench_tellers SET tbalance = tbalance + :delta WHERE tid = :tid;
 UPDATE pgbench_branches SET bbalance = bbalance + :delta WHERE bid = :bid;
-INSERT INTO pgbench_history (tid, bid, aid, delta, mtime) VALUES (:tid, :bid, :aid, :delta, CURRENT_TIMESTAMP);
+INSERT INTO pgbench_history (tid, bid, aid, delta, mtime, filler) VALUES (:tid, :bid, :aid, :delta, CURRENT_TIMESTAMP, ':run/:client_id/:seq');
 INSERT INTO seen VALUES (:run, :client_id, :seq);
 COMMIT;
 END
@@ -279,6 +284,8 @@ SET enable_indexscan = off; SET enable_indexonlyscan = off; SET enable_bitmapsca
 SELECT 'sums', (SELECT sum(abalance) FROM pgbench_accounts), (SELECT sum(tbalance) FROM pgbench_tellers),
 	(SELECT sum(bbalance) FROM pgbench_branches), (SELECT coalesce(sum(delta), 0) FROM pgbench_history);
 SELECT 'seen', run, client, seq FROM seen;
+SELECT 'history', replace(trim(filler), '/', ' ') FROM pgbench_history;
+SELECT 'file', relname, pg_relation_filepath(oid) FROM pg_class WHERE relname ~ '^(pgbench_|seen)';
 END
 	late_fsync
 	for ((round = 1; round <= ${KILLS_ROUNDS:-1}; round++)); do

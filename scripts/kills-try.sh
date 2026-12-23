@@ -3,6 +3,10 @@
 sudo apt-get update -q >/dev/null; sudo apt-get install -yq autoconf automake libtool-bin make gcc xfsprogs xfslibs-dev uuid-dev libattr1-dev libacl1-dev libaio-dev liburing-dev libcap-dev attr acl bc rsync postgresql >/dev/null
 uname -r
 export RS_POSIX_BASE=$HOME/pk
+if [ "$1" = soak ]; then
+	FSX_OPS=200 scripts/posix.sh fsx && RS_SOAK_MINUTES=30 RS_SOAK_FAULTS=kill-client RS_SOAK_BASE=$HOME/pk scripts/soak.sh
+	exit
+fi
 scripts/posix.sh "$@"; rc=$?
 for k in "$RS_POSIX_BASE"/kept.*; do [ -d "$k" ] || continue
 	for f in "$k"/node-1*.log; do echo "#### $f"; grep '^20[0-9][0-9]/' "$f" | cut -c1-250 | head -60; done
