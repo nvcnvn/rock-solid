@@ -1,0 +1,55 @@
+2026-12-23 20:31:21.904 UTC [7664] LOG:  checkpoint complete: wrote 129 buffers (6.3%); 0 WAL file(s) added, 0 removed, 2 recycled; write=2.257 s, sync=0.066 s, total=2.354 s; sync files=43, longest=0.006 s, average=0.002 s; dista
+2026-12-23 20:31:22.060 UTC [7664] LOG:  checkpoint starting: wal
+2026-12-23 20:31:25.406 UTC [7739] ERROR:  could not read block 12089 in file "base/5/16396": Input/output error
+2026-12-23 20:31:25.426 UTC [7738] ERROR:  could not seek to end of file "base/5/16396": Input/output error
+2026-12-23 20:31:25.426 UTC [7733] ERROR:  could not read block 16099 in file "base/5/16396": Input/output error
+2026-12-23 20:31:25.428 UTC [7735] ERROR:  could not seek to end of file "base/5/16396": Input/output error
+2026-12-23 20:31:25.430 UTC [7737] ERROR:  could not read block 11488 in file "base/5/16396": Input/output error
+    ... 3 more like it, the last: 2026-12-23 20:31:25.435
+2026-12-23 20:31:25.478 UTC [7838] FATAL:  could not read block 8 in file "base/5/1259": Input/output error
+    ... 957 more like it, the last: 2026-12-23 20:31:48.713
+2026-12-23 20:31:50.678 UTC [7664] PANIC:  could not fsync file "base/5/2703": Input/output error
+2026-12-23 20:31:50.682 UTC [12957] FATAL:  could not read block 8 in file "base/5/1259": Input/output error
+2026-12-23 20:31:50.697 UTC [7662] LOG:  checkpointer process (PID 7664) was terminated by signal 6: Aborted
+2026-12-23 20:31:50.697 UTC [7662] LOG:  terminating any other active server processes
+2026-12-23 20:31:50.700 UTC [7662] LOG:  all server processes terminated; reinitializing
+2026-12-23 20:31:50.713 UTC [12977] LOG:  database system was interrupted; last known up at 2026-12-23 20:31:21 UTC
+2026-12-23 20:31:50.714 UTC [12980] FATAL:  the database system is in recovery mode
+    ... 1 more like it, the last: 2026-12-23 20:31:50.722
+2026-12-23 20:31:51.233 UTC [12993] FATAL:  the database system is in recovery mode
+2026-12-23 20:31:51.369 UTC [12977] DEBUG:  checkpoint record is at 0/AE1DBF0
+2026-12-23 20:31:51.371 UTC [12977] DEBUG:  redo record is at 0/90AB028; shutdown false
+2026-12-23 20:31:51.371 UTC [12977] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:31:51.381 UTC [12977] LOG:  redo starts at 0/90AB028
+2026-12-23 20:31:51.745 UTC [12998] FATAL:  the database system is not yet accepting connections
+    ... 9 more like it, the last: 2026-12-23 20:31:56.366
+2026-12-23 20:31:56.397 UTC [12977] FATAL:  could not read block 18 in file "base/5/16409": Input/output error
+2026-12-23 20:31:56.397 UTC [12977] CONTEXT:  WAL redo at 0/C1E5DB0 for Btree/INSERT_LEAF: off: 152; blkref #0: rel 1663/5/16409, blk 18
+2026-12-23 20:31:56.427 UTC [7662] LOG:  startup process (PID 12977) exited with exit code 1
+2026-12-23 20:31:56.427 UTC [7662] LOG:  terminating any other active server processes
+2026-12-23 20:31:56.431 UTC [7662] LOG:  shutting down due to startup process failure
+2026-12-23 20:31:56.435 UTC [7662] LOG:  database system is shut down
+2026-12-23 20:31:56.915 UTC [13131] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 20:31:56.915 UTC [13131] LOG:  listening on Unix socket "/home/rsrun/pk/run.WNGDM3/pg/.s.PGSQL.5432"
+2026-12-23 20:31:56.936 UTC [13135] LOG:  database system was interrupted while in recovery at 2026-12-23 20:31:51 UTC
+2026-12-23 20:31:57.392 UTC [13142] FATAL:  the database system is starting up
+2026-12-23 20:31:57.562 UTC [13135] DEBUG:  checkpoint record is at 0/AE1DBF0
+2026-12-23 20:31:57.564 UTC [13135] DEBUG:  redo record is at 0/90AB028; shutdown false
+2026-12-23 20:31:57.564 UTC [13135] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:31:57.572 UTC [13135] LOG:  redo starts at 0/90AB028
+2026-12-23 20:31:57.903 UTC [13147] FATAL:  the database system is not yet accepting connections
+    ... 5 more like it, the last: 2026-12-23 20:32:00.467
+2026-12-23 20:32:00.497 UTC [13135] FATAL:  could not read block 2453 in file "base/5/16404": Input/output error
+2026-12-23 20:32:00.497 UTC [13135] CONTEXT:  WAL redo at 0/AC052E8 for Btree/INSERT_LEAF: off: 85; blkref #0: rel 1663/5/16404, blk 2453
+2026-12-23 20:32:00.524 UTC [13131] LOG:  startup process (PID 13135) exited with exit code 1
+2026-12-23 20:32:00.524 UTC [13131] LOG:  terminating any other active server processes
+2026-12-23 20:32:00.525 UTC [13131] LOG:  shutting down due to startup process failure
+2026-12-23 20:32:00.530 UTC [13131] LOG:  database system is shut down
+2026-12-23 20:32:01.009 UTC [13254] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 20:32:01.010 UTC [13254] LOG:  listening on Unix socket "/home/rsrun/pk/run.WNGDM3/pg/.s.PGSQL.5432"
+2026-12-23 20:32:01.029 UTC [13258] LOG:  database system was interrupted while in recovery at 2026-12-23 20:31:57 UTC
+2026-12-23 20:32:01.491 UTC [13265] FATAL:  the database system is starting up
+2026-12-23 20:32:01.608 UTC [13258] DEBUG:  checkpoint record is at 0/AE1DBF0
+2026-12-23 20:32:01.609 UTC [13258] DEBUG:  redo record is at 0/90AB028; shutdown false
+2026-12-23 20:32:01.609 UTC [13258] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:32:01.618 UTC [13258] LOG:  redo starts at 0/90AB028
