@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -31,6 +32,8 @@ type storageNode struct {
 	facts facts
 	// jobs are the merge steps and cleaner jobs running off the device loops.
 	jobs sync.WaitGroup
+	// stopping is set by the first Stop.
+	stopping atomic.Bool
 }
 
 type nodeLoop struct {
@@ -167,7 +170,7 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 	var d loop.Driver = td
 	if dm == nil && p.cfg.Mount != 0 {
 		p.nm.mnt = newMount(p.cfg, td, &p.nm.nl)
-		p.nm.mnt.stop, p.nm.nl.Mount = p.Stop, p.nm.mnt
+		p.nm.mnt.stop, p.nm.nl.Mount = p.stopLoops, p.nm.mnt
 		d = p.nm.mnt.drv
 	}
 	if dm != nil {
@@ -240,8 +243,17 @@ func (p *storageNode) Run() error {
 	return p.nm.nl.Err
 }
 
-// Stop ends Run.
+// Stop ends Run, once a mount committed what its open files are owed (node.Process.Quit); a second
+// call ends it at once.
 func (p *storageNode) Stop() {
+	if p.nm.mnt != nil && !p.stopping.Swap(true) {
+		p.loops[0].mail.post(p.nm.nl.Quit)
+		return
+	}
+	p.stopLoops()
+}
+
+func (p *storageNode) stopLoops() {
 	for _, nl := range p.loops {
 		nl.l.Stop()
 	}

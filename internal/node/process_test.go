@@ -18,7 +18,10 @@ import (
 // kernel's INIT is answered, and gone once the kernel ended its connection.
 type procMount struct {
 	ready, initialized, gone bool
+	detached                 bool
 	events                   []core.Event
+	quits                    int
+	owing                    []uint64
 }
 
 const procTimer core.TimerID = 0x70726f63
@@ -49,6 +52,13 @@ func (m *procMount) OnEvent(_ *core.Context, ev *core.Event, acts []core.Action)
 	}
 	return acts, nil
 }
+
+func (m *procMount) Quit(_ *core.Context, acts []core.Action) []core.Action {
+	m.quits++
+	return acts
+}
+func (m *procMount) Detached() bool              { return m.detached }
+func (m *procMount) Owing(dst []uint64) []uint64 { return append(dst, m.owing...) }
 
 func newProc(m Mount, holder bool) *Process {
 	return &Process{NodeLoop: NodeLoop{Cfg: Config{Node: 1, Release: 1, Ctls: []core.NodeID{{Node: 9}}, Group: runGroup, Seed: 1}}, Mount: m, Holder: holder}

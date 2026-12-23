@@ -18,20 +18,20 @@ import (
 
 // HolderRelease is a Mounter's Release through the descriptor holder at sock.
 func HolderRelease(sock string) func(path string) error {
-	return func(path string) error { return fuse.Release(sock, path) }
+	return func(path string) error { return fuse.Release(sock, filepath.Clean(path)) }
 }
 
 // HostFS is NodeFS on the host's mount table.
 type HostFS struct{}
 
 // Mounted reports whether path is a mount point, by the mount table rather than a stat of path:
-// a stat of a FUSE mount whose descriptor the holder keeps waits until a daemon serves it again.
+// a stat of a FUSE mount whose descriptor the holder keeps waits until a daemon serves it again, and
+// one by the daemon that serves it for ever.
 func Mounted(path string) bool {
-	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err != nil {
+	path, ok := mountPoint(path)
+	if !ok {
 		return false
 	}
-	path = filepath.Join(dir, filepath.Base(path))
 	b, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
 		return false
@@ -42,6 +42,28 @@ func Mounted(path string) bool {
 		}
 	}
 	return false
+}
+
+// mountPoint is path as the mount table names it, its links followed as mount(2) does, false if a
+// directory on the way is missing or the links loop. The last element is read with readlink, which the
+// kernel refuses on a FUSE mount's root without asking its daemon.
+func mountPoint(path string) (string, bool) {
+	for range 40 {
+		path = filepath.Clean(path)
+		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			return "", false
+		}
+		path = filepath.Join(dir, filepath.Base(path))
+		to, err := os.Readlink(path)
+		if err != nil {
+			return path, true
+		}
+		if path = to; !filepath.IsAbs(to) {
+			path = filepath.Join(dir, to)
+		}
+	}
+	return "", false
 }
 
 // mountinfoEscapes undoes the octal escapes of /proc/self/mountinfo's mount points.

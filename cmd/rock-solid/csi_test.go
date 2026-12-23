@@ -25,3 +25,14 @@ func TestMounterStartsClientDaemons(t *testing.T) {
 		}
 	}
 }
+
+// A mount path means the same to every user of it, the descriptor holder's key and the mount table
+// included, however the flag writes it.
+func TestAMountPathIsCleanedAtTheFlag(t *testing.T) {
+	for _, path := range []string{"/mnt/v1", "/mnt/v1/", "/mnt//v1/.", "/mnt/x/../v1"} {
+		cfg, err := parseNode(strings.Fields("-node 2 -ctl 1=127.0.0.1:7000 -listen 127.0.0.1:7100 -role client -mount 1:" + path))
+		if err != nil || cfg.MountPath != "/mnt/v1" {
+			t.Errorf("%s: mount path %q, %v", path, cfg.MountPath, err)
+		}
+	}
+}

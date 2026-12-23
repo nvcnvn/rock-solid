@@ -206,16 +206,22 @@ func main() {
 		log.Print(err)
 		os.Exit(cmp.Or(code, 1))
 	}
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sig
-		p.Stop()
-	}()
+	stopOnSignal(p)
 	if err := p.Run(); err != nil {
 		log.Print(err)
 		os.Exit(exitStatus(err))
 	}
+}
+
+// stopOnSignal stops p on each SIGINT or SIGTERM.
+func stopOnSignal(p daemon) {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		for range sig {
+			p.Stop()
+		}
+	}()
 }
 
 // exitDeleted is the exit status of a control-plane voter whose group deleted it: it exits so at
@@ -522,7 +528,7 @@ func parseNode(args []string) (nodeConfig, error) {
 		if !ok || err != nil || id == 0 || !filepath.IsAbs(path) {
 			return cfg, fmt.Errorf("-mount %q is not volume:path with a volume above 0 and an absolute path", *mount)
 		}
-		cfg.Mount, cfg.MountPath = uint32(id), path
+		cfg.Mount, cfg.MountPath = uint32(id), filepath.Clean(path)
 	}
 	if *role != "storage" && *role != "meta" && *role != "client" {
 		return cfg, fmt.Errorf("-role %q is not storage, meta or client", *role)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -37,13 +38,14 @@ var ErrGone = errors.New("fuse: the mount's connection is gone")
 // one reply.
 type Device struct{ Fd int }
 
-// Read reads one request into b, 0 when none waits.
+// Read reads one request into b, 0 when none waits. The kernel answers ECONNABORTED, not ENODEV, to a
+// read that had a request in hand as the connection ended, which it drops.
 func (d Device) Read(b []byte) (int, error) {
 	n, err := unix.Read(d.Fd, b)
 	switch {
 	case err == unix.EAGAIN || err == unix.EINTR:
 		return 0, nil
-	case err == unix.ENODEV:
+	case err == unix.ENODEV || err == unix.ECONNABORTED:
 		return 0, ErrGone
 	case err != nil:
 		return 0, err
@@ -146,6 +148,16 @@ func (d *Daemon) Fact(now core.Tick, f *ops.Mount) { d.g.Fact(now, f) }
 
 // Losses appends to dst the writes the mount lost with no process left to be told since its last call.
 func (d *Daemon) Losses(dst []fsclient.Loss) []fsclient.Loss { return d.g.Losses(dst) }
+
+// Open appends to dst the inode of each file the kernel has open, once each.
+func (d *Daemon) Open(dst []uint64) []uint64 {
+	for _, h := range d.g.Handles(nil) {
+		if !slices.Contains(dst, h.Ino) {
+			dst = append(dst, h.Ino)
+		}
+	}
+	return dst
+}
 
 // Fd is the device's descriptor.
 func (d *Daemon) Fd() int { return d.dev.Fd }
@@ -252,12 +264,34 @@ func (d *Daemon) Serve(ctx *core.Context, acts []core.Action) ([]core.Action, er
 	return d.serve(ctx, acts, batch)
 }
 
+// Quit reads the device dry, which finds a connection the kernel ended, then starts committing what
+// the mount's open files are owed before the daemon stops (fsclient.Mount.Quit).
+func (d *Daemon) Quit(ctx *core.Context, acts []core.Action) []core.Action {
+	acts, _ = d.serve(ctx, acts, -1)
+	d.out.Reset()
+	d.g.Quit(ctx, time.Now().UnixNano(), &d.out)
+	return d.flush(ctx, acts)
+}
+
+// Serving reports whether the device is attached and the kernel has not ended its connection.
+func (d *Daemon) Serving() bool { return d.buf != core.NoBuf && d.broken == nil }
+
+// Owing appends to dst the inodes a stop still waits for (fsclient.Mount.Owing).
+func (d *Daemon) Owing(dst []uint64) []uint64 { return d.g.Owing(dst) }
+
 // serve reads and serves up to limit requests from the device, or all it holds for a limit below 0;
-// none before Attach.
+// none before Attach. Once the kernel ended the connection it reads the device no more, whose
+// descriptor the driver closes, and has the mount release what is open (fsclient.Mount.Gone).
 func (d *Daemon) serve(ctx *core.Context, acts []core.Action, limit int) ([]core.Action, error) {
 	for i := 0; i != limit && d.broken == nil && d.buf != core.NoBuf; i++ {
 		buf := ctx.Pool.Bytes(d.buf)[:ReadBuffer]
 		n, err := d.dev.Read(buf)
+		if errors.Is(err, ErrGone) {
+			d.broken = err
+			d.out.Reset()
+			d.g.Gone(ctx, &d.out)
+			return d.flush(ctx, acts), err
+		}
 		if err != nil {
 			return acts, err
 		}

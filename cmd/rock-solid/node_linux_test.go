@@ -43,6 +43,7 @@ func TestNodeProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stopOnSignal(p)
 	if err := p.Run(); err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -21,6 +22,23 @@ func TestMountedReadsTheMountTable(t *testing.T) {
 	}
 	if got := mountinfoEscapes.Replace(`/a\040b\134c`); got != `/a b\c` {
 		t.Fatalf("unescaped %q", got)
+	}
+}
+
+// A mount is found by every path mount(2) takes to it: with a slash at its end, through a link, a
+// relative one and one of a link's own included.
+func TestAMountIsFoundByAnyPathThatNamesIt(t *testing.T) {
+	dir := t.TempDir()
+	for name, to := range map[string]string{"abs": "/proc", "again": "abs", "root": "/", "loop": "loop", "plain": dir} {
+		if err := os.Symlink(to, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]bool{"/proc": true, "/proc/": true, dir + "/abs": true, dir + "/abs/": true, dir + "/again": true,
+		dir + "/root/proc": true, dir + "/loop": false, dir + "/plain": false, dir + "/none/x": false} {
+		if got := Mounted(path); got != want {
+			t.Errorf("%s: mounted %v, want %v", path, got, want)
+		}
 	}
 }
 

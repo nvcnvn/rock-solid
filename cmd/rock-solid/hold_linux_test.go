@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,8 +97,8 @@ func TestAMountNotAdoptedLeavesTheNodeAFreshSession(t *testing.T) {
 }
 
 // adoptedMount is a mount adopted from a predecessor, on a datagram pair standing in for
-// /dev/fuse, whose holder listens at sock, with its process and a context.
-func adoptedMount(t *testing.T, sock string) (*mount, *node.Process, *core.Context) {
+// /dev/fuse, whose holder listens at sock, with its process and a context; the kernel holds handles.
+func adoptedMount(t *testing.T, sock string, handles ...fsclient.Handle) (*mount, *node.Process, *core.Context) {
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +123,7 @@ func adoptedMount(t *testing.T, sock string) (*mount, *node.Process, *core.Conte
 	}
 	t.Cleanup(k.Close)
 	m.mail = &mail{in: loop.New(loop.Config{Node: 2}, k, nil, m.drv).Inbox()}
-	st := fuse.State{Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: o}}
+	st := fuse.State{Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: o}, Handles: handles}
 	if err := m.Adopt(ctx, fuse.Device{Fd: fds[1]}, &st, int(readOnly.Fd()), 9); err != nil {
 		t.Fatal(err)
 	}
@@ -183,4 +186,22 @@ func TestAHolderThatExitsMailsHolderLost(t *testing.T) {
 		t.Fatalf("the holder exited and the loop was mailed %d calls, not the process's HolderLost", len(fs))
 	}
 	m.mail.run(ctx)
+}
+
+// A stop held to its limit by a file still open on the unmounted mount, with no commit owed, logs that
+// and the file; one whose mount is still in place, or whose connection ended, logs nothing.
+func TestAStopHeldByAnOpenFileOfAnUnmountedMountNamesIt(t *testing.T) {
+	for _, detached := range []bool{true, false} {
+		var b bytes.Buffer
+		log.SetOutput(&b)
+		t.Cleanup(func() { log.SetOutput(os.Stderr) })
+		m, pr, ctx := adoptedMount(t, "", fsclient.Handle{Fh: 2, Ino: 0x9a}, fsclient.Handle{Fh: 3, Ino: 0x9a})
+		stopped := 0
+		m.stop, m.detached = func() { stopped++ }, detached
+		pr.Steps = []node.Step{node.StepStop}
+		m.do(ctx, pr)
+		if stopped != 1 || strings.Contains(b.String(), "files still open on the unmounted mount: inodes [0x9a]") != detached {
+			t.Errorf("detached %v: stopped %d times, log %q", detached, stopped, b.String())
+		}
+	}
 }

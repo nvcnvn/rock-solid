@@ -83,6 +83,8 @@ type Mount struct {
 	writes       []heldWrite
 	held         []TxnSend
 	dead, fenced uint64
+	// gone is set once the kernel ended the connection (Gone).
+	gone bool
 	// history is the session before this one and when the mount took this one and learned its fence.
 	history SessionHistory
 	deadAt  core.Tick
@@ -262,6 +264,7 @@ func (g *Mount) replay(ctx *core.Context) {
 		}
 	}
 	g.waiting = g.waiting[:0]
+	g.releaseGone(ctx)
 }
 
 // Resume takes over session from a predecessor that negotiated INIT p, under incarnation inc,

@@ -40,7 +40,7 @@ type Loss struct {
 // file with several losses before the mount logs them counts once.
 func (m *Machine) unheard(ino uint64, errno fuseproto.Errno) bool {
 	for _, fh := range m.files {
-		if h := m.handles[fh]; h.ino == ino && h.session == m.cfg.Session && !h.unheld && !h.readOnly {
+		if h := m.handles[fh]; !m.gone && h.ino == ino && h.session == m.cfg.Session && !h.unheld && !h.readOnly {
 			return false
 		}
 	}

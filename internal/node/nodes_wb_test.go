@@ -250,6 +250,11 @@ func (w *wbRun) SetPools(pools []meta.PoolGrant)              { w.g.SetPools(poo
 func (w *wbRun) WantsTable() bool                             { return w.g.WantsTable() }
 func (w *wbRun) Ready() bool                                  { return w.g.Ready() }
 
+// Quit starts nothing: the run stops no process gracefully.
+func (w *wbRun) Quit(_ *core.Context, acts []core.Action) []core.Action { return acts }
+func (w *wbRun) Detached() bool                                         { return false }
+func (w *wbRun) Owing(dst []uint64) []uint64                            { return dst }
+
 func (w *wbRun) Initialized() bool {
 	_, ok := w.g.Params()
 	return ok

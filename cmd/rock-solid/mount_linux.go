@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/csi"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/frontend/fuse"
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
@@ -40,6 +41,7 @@ type mount struct {
 	missing, waiting, logged string
 	since, loggedAt          core.Tick
 	losses                   []fsclient.Loss
+	detached                 bool
 }
 
 // logAfter is how long a mount waits before its log says why, and stuckAfter how long it may take
@@ -62,6 +64,16 @@ func (m *mount) Initialized() bool {
 	_, ok := m.Params()
 	return ok
 }
+
+// Quit notes whether the mount is off its path, then has the daemon commit what is owed.
+func (m *mount) Quit(ctx *core.Context, acts []core.Action) []core.Action {
+	m.detached = !csi.Mounted(m.path)
+	return m.Daemon.Quit(ctx, acts)
+}
+
+// Detached reports whether the mount was off its path at Quit and the kernel has not ended its
+// connection yet, as it does once the last file is closed and written back.
+func (m *mount) Detached() bool { return m.detached && m.Serving() }
 
 // OnEvent hands the daemon ev, serving its device on a ReadyTimer; a device that failed is closed.
 func (m *mount) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) ([]core.Action, error) {
@@ -96,6 +108,11 @@ func (m *mount) do(ctx *core.Context, p *node.Process) {
 		case node.StepRelease:
 			go func() { _ = m.release(m.holder, nil) }()
 		case node.StepStop:
+			if n := len(p.GaveUp); n > 0 {
+				log.Printf("mount %s: volume %d: stopped after %v with writes to %d files not committed yet: inodes %#x", m.path, m.Volume(), node.QuitWait.Duration(), n, p.GaveUp[:min(n, 32)])
+			} else if inos := m.Open(nil); p.Err == nil && m.Detached() {
+				log.Printf("mount %s: volume %d: stopped after %v with files still open on the unmounted mount: inodes %#x", m.path, m.Volume(), node.QuitWait.Duration(), inos[:min(len(inos), 32)])
+			}
 			m.stop()
 		}
 	}

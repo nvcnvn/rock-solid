@@ -27,6 +27,10 @@ line is linked; this page says what to expect.
 - **`stat` shows when a file was made** (its birth time), except for files made by a build from before
   2026-12-23, which show none.
 - **A mount survives its daemon's restart,** through the descriptor holder in the CSI node plugin pod.
+- **What a pod wrote last is there once its volume is unmounted,** files it had mapped included. If the
+  cluster does not answer within 8 seconds, the daemon stops all the same and its log names the files.
+  On kernels before 6.16 this does not cover writes through a shared mapping (`mmap`) that the program
+  did not `msync` before it exited.
 - **A planned stop can't lose data by itself:** `node maintenance` and `node safe-to-stop` refuse a stop
   that would take a chunk's last clean copy or a metadata group's majority.
 

@@ -224,7 +224,8 @@ type plants struct {
 	// releaseWaits answers a RELEASE only once its commit ended, and unheldForgets has a successor
 	// release a handle whose RELEASE was answered with no word of the commit its file owes.
 	// readersWait has the FLUSH of a handle opened read-only commit what others wrote.
-	raiseLetsGo, syncsNothing, flushSkipped, releaseDropsWrites, releaseWaits, unheldForgets, readersWait bool
+	// goneKeeps releases no handle once the mount's connection ended.
+	raiseLetsGo, syncsNothing, flushSkipped, releaseDropsWrites, releaseWaits, unheldForgets, readersWait, goneKeeps bool
 	// lockUnacked frees a fenced session's lock keys before its fence is acknowledged, lockLocal
 	// grants over a conflicting owner of the mount, locksDropped adopts no predecessor's lock, and
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
@@ -326,6 +327,8 @@ type Machine struct {
 	// lostFiles how many the machine ever counted.
 	losses    []Loss
 	lostFiles uint64
+	// gone is set once the kernel ended the mount's connection (Gone).
+	gone bool
 	// leftLocks are the locks owners took under a session the mount has left: the fence freed
 	// their keys, but each owner's process relies on its lock until it lets go, and may write
 	// meanwhile through a file it opens under the next session, so the mount changes nothing.
@@ -367,7 +370,7 @@ type op struct {
 	// lost a FLUSH or FSYNC that commits and then answers its handle's lost writes' EIO; cached
 	// one whose Txn conditions came from the machine's caches, which a failed check sends again
 	// from fresh reads, under a replay ID of its own when the check was final. writes is the
-	// node's count of writes the commit was built with.
+	// node's count of writes the commit was built with; quits marks a commit Quit started.
 	resolved bool
 	again    bool
 	lost     fuseproto.Errno
@@ -376,6 +379,7 @@ type op struct {
 	ask      meta.DrainAsk
 	omode    uint64
 	writes   uint64
+	quits    bool
 	fields   [6]meta.Field
 	child    uint64
 	mode     uint64
@@ -523,7 +527,9 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 		m.synced(o, trace.FileUnsynced)
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, errno)
 	} else if ownCommit(o) {
-		m.commitLost(o, errno, out)
+		if !o.quits {
+			m.commitLost(o, errno, out)
+		}
 	} else if fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false); fl != nil && locking(o) && o.req.LockOwner != 0 {
 		// A close's unlock lets go as Linux does, and its key is settled after it (weaken).
 		o.dropped = true
@@ -555,7 +561,7 @@ func (m *Machine) empty(o *op, out *Output) {
 // end ends o once its reply is out, handing its inode to the next request waiting for it.
 func (m *Machine) end(o *op, out *Output) {
 	m.unlock(o, out)
-	write, commit, ino := o.req.Opcode == fuseproto.OpWrite, ownCommit(o), o.req.NodeID
+	write, commit, kernels, ino := o.req.Opcode == fuseproto.OpWrite, ownCommit(o), o.req.Unique != 0, o.req.NodeID
 	m.done(o)
 	if write {
 		m.wroteFile(ino, out)
@@ -567,6 +573,9 @@ func (m *Machine) end(o *op, out *Output) {
 			}
 		}
 		m.committedFile(ino, out)
+	}
+	if m.gone && kernels {
+		m.releaseGone(out)
 	}
 }
 

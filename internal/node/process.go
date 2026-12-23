@@ -32,6 +32,13 @@ type Mount interface {
 	// OnEvent hands the mount one of its events. An error ends the mount: ErrMountGone once the
 	// kernel ended its connection.
 	OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) ([]core.Action, error)
+	// Quit starts committing what the mount's open files are owed, and Owing appends to dst the
+	// inodes whose commits a stop still waits for.
+	Quit(ctx *core.Context, acts []core.Action) []core.Action
+	Owing(dst []uint64) []uint64
+	// Detached reports whether the mount was off its path at Quit while its connection still lasts,
+	// in which the kernel may send writes made before the unmount.
+	Detached() bool
 }
 
 // ErrMountGone is a mount whose connection the kernel ended.
@@ -39,6 +46,13 @@ var ErrMountGone = errors.New("node: the mount's connection is gone")
 
 // HoldRetry is how long after a failed hold a process tries again: a second.
 const HoldRetry core.Tick = 1_000_000
+
+// QuitWait is how long a process asked to quit waits for its mount's commits: less than the 10 s the
+// CSI mounter gives a daemon before it kills it.
+const QuitWait core.Tick = 8_000_000
+
+// QuitTimer ends that wait.
+const QuitTimer core.TimerID = 0x70717569
 
 // Step is what a process's driver does for it after a call, off the machine.
 type Step uint8
@@ -72,6 +86,11 @@ type Process struct {
 	// Err is why the process stopped.
 	Err error
 
+	// GaveUp are the inodes whose commits had not ended after QuitWait.
+	GaveUp []uint64
+
+	quitAt                   core.Tick
+	quitting, stopped        bool
 	taken, mounted, ended    bool
 	held, holding, releasing bool
 	holdAt                   core.Tick
@@ -110,8 +129,35 @@ func (p *Process) Stop(err error) {
 	if p.Err == nil {
 		p.Err = err
 	}
-	p.mounted = true
+	p.mounted, p.stopped = true, true
 	p.Steps = append(p.Steps, StepStop)
+}
+
+// Quit has the process stop once its mount committed what its open files are owed, at the next pass
+// if they are owed nothing, not before a detached mount's connection ended, and after QuitWait at
+// the latest. It mounts nothing more.
+func (p *Process) Quit(ctx *core.Context) {
+	if p.quitAt == 0 {
+		p.mounted, p.quitAt = true, ctx.Now+QuitWait
+	}
+}
+
+func (p *Process) quit(ctx *core.Context, acts []core.Action) []core.Action {
+	if p.quitAt == 0 || p.stopped {
+		return acts
+	}
+	if !p.quitting {
+		p.quitting = true
+		acts = p.Mount.Quit(ctx, acts)
+		acts = append(acts, core.Action{Kind: core.ActSetTimer, Timer: QuitTimer, At: p.quitAt})
+	}
+	owing := p.Mount.Owing(nil)
+	if (len(owing) > 0 || p.Mount.Detached()) && ctx.Now < p.quitAt {
+		return acts
+	}
+	p.GaveUp = owing
+	p.Stop(nil)
+	return acts
 }
 
 // Mounted reports whether the process mounted or adopted its mount.
@@ -126,7 +172,7 @@ func (p *Process) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action)
 		acts = p.session(ctx, acts)
 	}
 	switch {
-	case ev == nil:
+	case ev == nil, ev.Kind == core.EvTimer && ev.Timer == QuitTimer:
 	case m != nil && p.mounts(ev):
 		var err error
 		if acts, err = m.OnEvent(ctx, ev, acts); err != nil && !p.ended {
@@ -196,7 +242,7 @@ func (p *Process) take(ctx *core.Context, acts []core.Action) []core.Action {
 		p.Steps = append(p.Steps, StepAttach)
 	}
 	p.hold(ctx)
-	return acts
+	return p.quit(ctx, acts)
 }
 
 // hold hands the mount to the holder once the kernel's INIT is answered, and not before holdAt.
