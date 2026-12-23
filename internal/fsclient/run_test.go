@@ -318,6 +318,7 @@ type fsRun struct {
 	mix *mixRun
 	adoptRun
 	sizeRun
+	swapRun
 }
 
 // runFile is a name of the root directory: its inode and the handle writing it.

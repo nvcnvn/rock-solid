@@ -379,8 +379,7 @@ type op struct {
 	purgeAt uint64
 	// resolved is a LOOKUP that has read its entry; again a request retried after a check failed;
 	// lost a FLUSH or FSYNC that commits and then answers its handle's lost writes' EIO; cached
-	// one whose Txn conditions came from the machine's caches, which a failed check sends again
-	// from fresh reads, under a replay ID of its own when the check was final. writes is the
+	// one whose Txn conditions came from the machine's caches. writes is the
 	// node's count of writes the commit was built with, and wctime the ctime of the attributes a
 	// WRITE was sent or buffered under; quits marks a commit Quit started.
 	resolved bool
@@ -818,10 +817,6 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		return
 	} else if foreign && !made(o) {
 		m.fail(o, EIO, out)
-		return
-	} else if f >= 0 && o.cached && o.fs.Txn.Ops[f].Final && o.fs.Txn.Ops[f].Kind != meta.OpCheckEmpty {
-		o.again = true
-		m.rerun(o, EIO, out)
 		return
 	} else if f >= 0 {
 		c := &o.fs.Txn.Ops[f]
