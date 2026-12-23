@@ -211,3 +211,17 @@ func (dm *devMachine) Execute(a *core.Action) {
 	}
 	dm.disk.Execute(a)
 }
+
+// runDisk is how a run sets up its disks: the replicas of the pools it places, 0 for 2, their
+// write_limit, 0 for the default, each storage log's replay window and merge step, 0 for disklog's, and the
+// consistency_interval of the voters' replicas, 0 for the default.
+type runDisk struct {
+	replicas   int
+	writeLimit uint8
+	replay     uint64
+	checkEvery core.Tick
+	// unmounted has no storage node start a client session.
+	unmounted bool
+	// up is the run's rolling upgrade, nil for none.
+	up *upgradeRun
+}

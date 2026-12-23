@@ -886,7 +886,7 @@ func decodeCtl(kvs []KV) (ctlState, error) {
 				bad = len(v) != 24
 				if !bad {
 					s.sess.Next, s.sess.Version, s.sess.Acked = bigEndian.Uint64(v), bigEndian.Uint64(v[8:]), bigEndian.Uint64(v[16:])
-					bad = s.sess.Next < 2 || s.sess.Acked > s.sess.Version
+					bad = s.sess.Next == 0 || s.sess.Acked > s.sess.Version
 				}
 			} else {
 				e, err := decodeSession(id, v)

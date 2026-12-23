@@ -110,7 +110,7 @@ Configurations are in `models/sessions`; each `neg-` configuration removes one r
 | A process still relying on a lock the fence freed | Left locks refuse changes | `LockOrder` | `ci-fence` (`RefuseWhileStale`) |
 | A node's pods moved while its kubelet lags | Out-of-service fact | `NoWriteAfterOutOfService` | `ci-out-of-service`, `ci-out-of-service-race` |
 | A start's answer lost, or sent to a new leader | The start request kept in the entry | None (no spec checks this yet) | `TestAStartSentAgainMakesOneSession` |
-| A replica opened with no table, or a write from a session newer than its table | In-memory fence table; fetch from a leader whose own commit passed | None (no spec checks this yet) | `TestAWriteFromASessionNewerThanTheTableWaitsForIt`, `TestAFetchIsAnsweredOnlyUnderTheLeaderLease` |
+| A replica opened with no table, or a write from a session newer than its table | In-memory fence table; fetch from a leader whose own commit passed, whose table names a next session ID of at least 1 even before the first session, as a store takes 0 for no table and drops what is pushed to it | None (no spec checks this yet) | `TestAWriteFromASessionNewerThanTheTableWaitsForIt`, `TestAFetchIsAnsweredOnlyUnderTheLeaderLease`, `TestAFirstSessionThatNeverWroteIsFenced`, `TestAVolumeNobodyEverMountedIsDeleted` |
 | A suspend the kernel's timeouts do not see | Attribute timeouts cut 25 ms short; attributes dropped on `Resumed` | None (no spec checks this yet: the kernel cache is not modelled) | `TestNoTimeoutReachesPastTheSessionLease`, `TestAResumeDropsAFileWhoseHeldGetattrWasResent`, `TestAReadOnAResentGetattrAcrossAResumeServesNoStalePage` |
 
 ## Map

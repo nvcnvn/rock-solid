@@ -144,18 +144,6 @@ type nodesRun struct {
 	ring  *factsRing
 }
 
-// runDisk is how a run sets up its disks: the replicas of the pools it places, 0 for 2, their
-// write_limit, 0 for the default, each storage log's replay window and merge step, 0 for disklog's, and the
-// consistency_interval of the voters' replicas, 0 for the default.
-type runDisk struct {
-	replicas   int
-	writeLimit uint8
-	replay     uint64
-	checkEvery core.Tick
-	// up is the run's rolling upgrade, nil for none.
-	up *upgradeRun
-}
-
 func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
 	return newNodesRunOf(t, seed, p, runDisk{})
 }
@@ -195,7 +183,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	}
 	for i, devs := range devicesOn {
 		k := int(r.rng.Below(uint64(len(ctls))))
-		sr := &storeRep{r: r, ctls: append(slices.Clone(ctls[k:]), ctls[:k]...), session: i == 0}
+		sr := &storeRep{r: r, ctls: append(slices.Clone(ctls[k:]), ctls[:k]...), session: i == 0 && !d.unmounted}
 		var specs []sim.DiskSpec
 		for range devs {
 			specs = append(specs, sim.DiskSpec{Blocks: runBlocks, Settings: sim.DefaultDiskSettings()})
