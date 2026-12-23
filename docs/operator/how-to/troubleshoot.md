@@ -146,8 +146,8 @@ uses it.
   to evict node-4, whose daemon restarted, check the storage nodes named after "not yet": node-4 serves again
   once they reach that leader.
 - **A metadata group waits for the session table** (`sessions_behind`, "its leader has held clients' requests
-  for ..."): another node lost its session, and the group's leader must hear so from the control plane before it
-  serves on. It takes milliseconds; if it lasts, bring the control plane back, or fix the network between
+  for ..."): another node lost its session, a node's daemon restarted, or a volume is being deleted, and the
+  group's leader must hear so from the control plane before it serves on. It takes milliseconds; if it lasts, bring the control plane back, or fix the network between
   the leader's node, which `explain group` names, and the control plane. Changes to files wait meanwhile and none is lost.
 - **SAFETY CHECK FAILED:** the [auditor](../reference/health.md#safety-check-failed) saw something the
   protocol forbids. Take a [support bundle](#collect-a-support-bundle) before anything else, and open an

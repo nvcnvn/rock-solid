@@ -52,6 +52,7 @@ recall	AppendTake	-	the append key is not built
 recall	AttrExpire	-	no line is a read
 recall	AttrReply	-	no line is a read
 recall	AttrServe	-	enabled only with LateAttrs on: no line is a read
+recall	CommitLandLate	-	enabled only with FencedRefused off: the leader refuses a fenced session's commit
 recall	CommitSize	-	enabled only with SizeBeforeAck off
 recall	Complete	-	the cache modes are not built
 recall	DrainLate	-	enabled only with LateAttrs on: DrainAnswer takes both ends
