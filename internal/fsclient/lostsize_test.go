@@ -165,7 +165,7 @@ func TestANewSessionShowsTheCommittedSize(t *testing.T) {
 // read through such a handle only where the kernel cut it at a failed READ, catches it.
 func TestALostReadAnsweredShortFailsTheAdoptionRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, 7, seeds.For(51, 60), func(seed uint64) (bool, error) {
+	if !seeds.Catch(t, &budget, 19, seeds.For(23, 60), func(seed uint64) (bool, error) {
 		run := func(wide bool) (bool, error) {
 			r := newFSRun(t, seed, plants{lostReadShort: true})
 			r.adopting, r.writeBack, r.wideLossExcuse = true, true, wide
@@ -180,7 +180,7 @@ func TestALostReadAnsweredShortFailsTheAdoptionRun(t *testing.T) {
 		wide, _ := run(true)
 		return !wide, err
 	}) {
-		t.Errorf("the scan from seed 7 broke no %q", invCloseToOpen)
+		t.Errorf("the scan from seed 19 broke no %q", invCloseToOpen)
 	}
 }
 

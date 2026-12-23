@@ -136,6 +136,28 @@ func TestAShortReadCutsTheSizeAsItsKernelDoes(t *testing.T) {
 	}
 }
 
+// The answer to a mount's first LOOKUP, written after a later LOOKUP's newer one, leaves the size
+// that one gave: attr_version starts at 1, and a reply is taken unchecked only for 0.
+func TestAMountsFirstLookupAnsweredLateLeavesTheNewerSize(t *testing.T) {
+	c := newMounts(t, 1, 1, cached(sim.Linux6_18))
+	f, d := c.file("f", words(1, 0, 8)), c.d[0]
+	d.staleAttrs = true
+	p, q := c.proc(0), c.proc(0)
+	c.pump()
+	p.Open("f", oRDONLY)
+	d.take()
+	d.hold(d.queue[0])
+	d.queue = nil
+	f.write(0, words(2, 0, sim.PageSize))
+	c.do(q, func() { q.Open("f", oRDONLY) })
+	d.deliver(d.held[0])
+	d.held = nil
+	c.pump()
+	if got := c.do(q, func() { q.Read(0, sim.PageSize) }); len(got) != sim.PageSize {
+		t.Errorf("read %d bytes, want the %d the newer LOOKUP gave", len(got), sim.PageSize)
+	}
+}
+
 // From 6.18 copy_file_range sends COPY_FILE_RANGE_64 and, once the daemon answers it ENOSYS, sends
 // COPY_FILE_RANGE instead, then and from then on.
 func TestACopyFallsBackFromTheWideCopy(t *testing.T) {
