@@ -4363,6 +4363,11 @@ LostAllPlans == LostPlans \cup LostDownPlans
 \* recovers from it (#395). HeldReplyShort leaves out the refusals ("past"), for the negatives.
 HeldReplyShort == {Plan(<<Mark(3, "down"), Mark(3, "up")>>, OneWhole, {"lostrec", "restart", "aimed", "last"})}
 HeldReplyPlans == WithFlags(HeldReplyShort, {"past"})
+\* RestartGapPlans: two writes to two blocks of a chunk, the second sent once the
+\* first is acknowledged; member 2 restarts past the first's record between
+\* them, and leads the next interval, member 1 down (#396).
+RestartGapPlans == {[Plan(<<Mark(1, "down")>>, <<[OneWhole[1] EXCEPT !.whole = FALSE], [OneWhole[1] EXCEPT !.whole = FALSE, !.blk = 2, !.after = 1]>>,
+                          {"lostrec", "restart", "aimed", "past"}) EXCEPT !.k = 1]}
 LostFillSourcePlans == WithFlags(FillSourceRestartPlans, {"lostrec"})
 \* RotTwoChunksPlans writes chunk 1, then chunk 2 once the first is acknowledged,
 \* both of PG 2: a restart after one rots may cut the other's undecided version.

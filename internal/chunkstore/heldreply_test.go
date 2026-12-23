@@ -124,6 +124,21 @@ func staleAnswer(t *testing.T, last bool, plant func(p *replicaPlants)) (*rclust
 	return c, nil
 }
 
+// laterWrite restarts disk 2 past the record of the acknowledged 8s and, before its ask for the next interval is granted,
+// has the chunk's next write, of another block, reach it in the same interval.
+func laterWrite(t *testing.T, last bool, plant func(p *replicaPlants)) (*rcluster, error) {
+	c, ch, other := heldReplyCluster(t, plant)
+	heldReplyWrite(c, ch, 8)
+	if !last {
+		heldReplyWrite(c, other, 9)
+	}
+	heldReplyLose(c, ch)
+	c.write(pg0, ch, core.BlockSize, slices.Repeat([]byte{5}, core.BlockSize))
+	c.runFor(3 * RetryAfter)
+	heldReplyInterval(c, 2, Member{Disk: 2}, Member{Disk: 1}, Member{Disk: 3})
+	return c, c.acked(ch, "disk 2 leading interval 2")
+}
+
 // lostSource has disk 3, down for the acknowledged 8s, lead interval 3 and list the chunk. Disk 2 answered holding them
 // whole and persisted its list, then restarts past their record: it is the one member disk 3 reaches, and maps the 7s.
 func lostSource(t *testing.T, last bool, plant func(p *replicaPlants)) (*rcluster, error) {
@@ -179,6 +194,33 @@ func gapSource(t *testing.T, last bool, plant func(p *replicaPlants)) (*rcluster
 	return c, c.acked(ch, "disk 3 leading interval 4")
 }
 
+// listInFlight rebuilds disk 2's index past the record of the acknowledged 8s while its list of interval 2 is on its way to
+// the disk: the list becomes durable in a run that did not answer the peering, and the chunk's next write reaches disk 2.
+func listInFlight(t *testing.T, last bool, plant func(p *replicaPlants)) (*rcluster, error) {
+	c, ch, other := heldReplyCluster(t, plant)
+	heldReplyWrite(c, ch, 8)
+	if !last {
+		heldReplyWrite(c, other, 9)
+	}
+	e, ok := c.reps[1].Store().Index().Lookup(testPool, ch, 0)
+	if !ok || e.Header == 0 {
+		t.Fatal("disk 2 maps no record of the 8s")
+	}
+	heldReplyTable(c, 2, false, Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3})
+	for len(c.reps[1].persists) == 0 {
+		if !c.step() {
+			t.Fatal("disk 2 was handed no list")
+		}
+	}
+	c.s.Node(1).Disk(0).FlipBit(e.Header, 24, 0x10)
+	c.rebuildIndex(1)
+	c.runFor(RetryAfter)
+	c.write(pg0, ch, core.BlockSize, slices.Repeat([]byte{5}, core.BlockSize))
+	c.runFor(4 * RetryAfter)
+	heldReplyInterval(c, 3, Member{Disk: 2}, Member{Disk: 1}, Member{Disk: 3})
+	return c, c.acked(ch, "disk 2 leading interval 3")
+}
+
 type heldReplyRun func(t *testing.T, last bool, plant func(p *replicaPlants)) (*rcluster, error)
 
 // eachWithout runs run with the lost record at the log's tail and under a later one: it must pass, and fail in one of the
@@ -203,6 +245,11 @@ func TestAMemberThatLostAWriteAfterItAnsweredPeeringIsNoSourceOfIt(t *testing.T)
 	eachWithout(t, staleAnswer, func(p *replicaPlants) { p.listPastRestart, p.sourceUnproven = true, true })
 }
 
+// Were it taken, disk 2 would hold the newest version without the one under it (#396).
+func TestAMemberThatLostAWriteTakesNoLaterOneOfItsInterval(t *testing.T) {
+	eachWithout(t, laterWrite, func(p *replicaPlants) { p.writePastRestart = true })
+}
+
 // Were it asked, disk 3 would hold the 7s as the version of the 8s.
 func TestARecoverySourcePastALostRecordIsNone(t *testing.T) {
 	eachWithout(t, lostSource, func(p *replicaPlants) { p.sourceUnproven = true })
@@ -211,6 +258,31 @@ func TestARecoverySourcePastALostRecordIsNone(t *testing.T) {
 // Its version is the one asked for, so only what its replay passed tells.
 func TestARecoverySourceWithAGapUnderTheKeptVersionIsNone(t *testing.T) {
 	eachWithout(t, gapSource, func(p *replicaPlants) { p.sourceOverGap = true })
+}
+
+// Were the list to count for the run after it, disk 2 would take a write above the one it lost.
+func TestAListInFlightAcrossARebuildJoinsNothing(t *testing.T) {
+	eachWithout(t, listInFlight, func(p *replicaPlants) { p.joinAcrossRebuild = true })
+}
+
+// Disk 2 persists each list again and again, as its acknowledgment is lost.
+func TestAMemberJoinsAnIntervalOnce(t *testing.T) {
+	c, _, _ := heldReplyCluster(t, nil)
+	n := 0
+	c.drop = func(d int, a *core.Action) bool {
+		lost := d == 1 && a.Kind == core.ActNetSend && a.Msg.Len >= headSize && Kind(a.Msg.Body[1]) == KindPersistAck
+		if lost {
+			n++
+		}
+		return lost
+	}
+	for k := uint32(2); k < 4; k++ {
+		heldReplyTable(c, k, false, Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3})
+		c.runFor(20 * RetryAfter)
+		if j := c.reps[1].joined; n < 4 || len(j) != 1 || !c.reps[1].mayJoin(pg0, k) || c.reps[1].mayJoin(pg0, k-1) {
+			t.Fatalf("after %d acknowledgments lost, disk 2 joined %+v; want interval %d alone", n, j, k)
+		}
+	}
 }
 
 // Disk 2 rebuilds its index from its log, no process restarting, between its answer to peering and the list made from it:
@@ -237,7 +309,27 @@ func TestAMemberWhoseIndexIsRebuiltAfterItsAnswerAsksForTheNextInterval(t *testi
 	}
 }
 
-// The runs with a record after the lost one, which its replay then knows of. Under CONFORM_PLANTS naming a plant its
+// Disk 3, back with the acknowledged 8s to recover, rebuilds its index in the active interval before their copy comes: it
+// refuses the copy and asks for the next interval, which recovers it.
+func TestAMemberWhoseIndexIsRebuiltBeforeItsRecoveryAsksForTheNextInterval(t *testing.T) {
+	c, ch, _ := heldReplyCluster(t, nil)
+	heldReplyInterval(c, 2, Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3, Mark: MarkDown})
+	heldReplyWrite(c, ch, 8)
+	c.reps[0].plant.noRecovery = true
+	heldReplyInterval(c, 3, Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3})
+	c.rebuildIndex(2)
+	c.reps[0].plant.noRecovery = false
+	c.runFor(4 * RetryAfter)
+	if a := c.reps[2].asks; c.listed(2, ch).ListedIn == 0 || len(a) != 1 || a[0].Interval != 3 {
+		t.Fatalf("disk 3 has %+v and asks %+v, want the chunk listed and one ask for the interval after 3", c.listed(2, ch), a)
+	}
+	heldReplyInterval(c, 4, Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3})
+	if b := c.diskBlock(2, ch, 0)[0]; b != 8 || c.listed(2, ch).ListedIn != 0 {
+		t.Fatalf("disk 3 has %+v with byte %d after interval 4", c.listed(2, ch), b)
+	}
+}
+
+// The three runs with a record after the lost one, which its replay then knows of. Under CONFORM_PLANTS naming a plant its
 // run's trace is kept too, for the spec to reject.
 func TestConformScriptedLostAnswer(t *testing.T) {
 	t.Parallel()
@@ -247,6 +339,7 @@ func TestConformScriptedLostAnswer(t *testing.T) {
 		set   func(p *replicaPlants)
 	}{
 		{"listPastRestart", staleAnswer, func(p *replicaPlants) { p.listPastRestart = true }},
+		{"writePastRestart", laterWrite, func(p *replicaPlants) { p.writePastRestart = true }},
 		{"sourceUnproven", lostSource, func(p *replicaPlants) { p.sourceUnproven = true }},
 	} {
 		c, err := x.run(t, false, nil)

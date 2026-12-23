@@ -622,6 +622,7 @@ func TestActivateWaitsForEveryPendingVersionToBeSettled(t *testing.T) {
 			t.Fatalf("Activate once 1.1 was dropped: %v", err)
 		}
 	})
+	c.join(pg0, 2)
 	next := c.write(pg0, ch, 1, []byte{2})
 	c.settle()
 	if rp := c.reply(next); rp.Status != StatusOK || rp.Version != MakeVersion(2, 1) {
@@ -702,6 +703,7 @@ func TestNoReplicaSendsToAMemberWithNoKnownLoop(t *testing.T) {
 		e.Members = slices.Insert(e.Members, 1, Member{Disk: 9})
 		e.Interval = 2
 	}), false)
+	c.join(pg0, 2)
 	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.Activate(ctx, pg0, 2, out) })
 	e, _ := c.reps[0].Store().Index().Lookup(testPool, ch, 2)
 	c.s.Node(0).Disk(0).FlipBit(e.BlockLBA(2), 4000, 1)

@@ -201,8 +201,11 @@ func TestAMemberAcceptsOnlyThePGsCurrentInterval(t *testing.T) {
 	}
 	c.publish(c.next(func(t *Table) { t.Epoch = 12; setInterval(t, pg7, 43) }), true)
 	c.settle()
-	if rp := c.reply(id); rp.Status != StatusOK {
-		t.Fatalf("tag 43 once PG 7 is at 43: %+v", rp)
+	if rp := c.reply(id); rp.Status != StatusRefused || rp.Interval != 43 {
+		t.Fatalf("tag 43 as PG 7 comes to 43, no list of it persisted: %+v", rp)
+	}
+	if rp := c.reply(send(12, 43)); rp.Status != StatusOK {
+		t.Fatalf("tag 43 once PG 7 is active in 43: %+v", rp)
 	}
 	id = send(13, 44)
 	c.publish(c.next(func(t *Table) { t.Epoch = 13; setInterval(t, pg7, 45) }), true)
