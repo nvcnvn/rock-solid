@@ -39,7 +39,7 @@ type node struct {
 	wrote     bool
 	lastWrite int64
 	writes    uint64
-	// step is the chunks of its last raise of the allocation, raised what written was then, or the least since.
+	// step is how many chunks its next raise of the allocation adds, raised what written was at its last, or the least since.
 	step, raised uint64
 	// dropped is set once a reply may have dropped the kernel's pages of it (dropping); reads then
 	// holds the bytes the READs received since the last write-through WRITE asked for. size and

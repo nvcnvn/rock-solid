@@ -214,6 +214,36 @@ func TestASettleNamesTheCallsThatSentOne(t *testing.T) {
 	}
 }
 
+// The lines end before a settle that found bytes no write explains but one that a truncate cut before, or one of the
+// settler's own, which it looks past.
+func TestASettleIsNotExplainedByACutWriteOrTheSettlersOwn(t *testing.T) {
+	file := func(session uint64, s trace.FileStep, v, w uint64) trace.Record {
+		r := step(7, session, s)
+		r.Fields[3], r.Fields[4] = v, w
+		return r
+	}
+	entry := func(index, settles uint64) []trace.Record {
+		return []trace.Record{rec(1, 0, trace.PurgeTxn, index, 0, 0), rec(1, 7, trace.PurgeSize, 100, 1, 0), rec(1, 7, trace.PurgeEntry, 100, 1, settles),
+			rec(1, 0, trace.PurgeTxn, index+1, 0, 0), rec(1, 7, trace.PurgeNoEntry, 0, 0, 0)}
+	}
+	for _, tc := range []struct {
+		name  string
+		by    uint64
+		cut   bool
+		lines int
+	}{{"another's write", 5, false, 2}, {"a write cut since", 5, true, 2}, {"the settler's own", 6, false, 0}} {
+		recs := []trace.Record{rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(0, 0, trace.PurgeBegins, 6, 0, 0),
+			file(tc.by, trace.FileSent, 150, 0), file(tc.by, trace.FileWrote, 150, 0)}
+		if tc.cut {
+			recs = append(recs, entry(8, 0)...)
+		}
+		recs = append(recs, file(6, trace.FileSettles, 300, 200<<1|1))
+		if got := strings.Count(lines(t, append(recs, entry(10, 1)...)...), `"txn"`); got != tc.lines {
+			t.Errorf("%s: %d Txn lines, want %d", tc.name, got, tc.lines)
+		}
+	}
+}
+
 // A Txn that grows a file to a size its session set says so; one that commits a write's end does not.
 func TestATxnThatSetsALargerSizeSaysSo(t *testing.T) {
 	r := step(7, 5, trace.FileResize)

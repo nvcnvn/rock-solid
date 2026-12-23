@@ -84,10 +84,9 @@ line is linked; this page says what to expect.
 - **A large `O_DIRECT` append cut by a daemon restart can land in the wrong place,** when the call is so
   large that Linux had not sent all of it yet (about 8 MiB). The next `fsync` fails with `EIO`; write the
   record again.
-- **On an `O_DIRECT` file, some programs' `ftruncate` can fail with `EIO`:** those
-  that call it through io_uring, and every program on a node where `kernel.yama.ptrace_scope` is 3. After a
-  failed write Linux sends a truncate of its own that looks the same, and there the daemon can't tell the two
-  apart. Read the file's size (`fstat`), then call it again. Once the system has refused the daemon that
+- **On an `O_DIRECT` file, some programs' `ftruncate` can fail with `EIO`:** those that call it through
+  io_uring, and every program on a node where `kernel.yama.ptrace_scope` is 3. After a failed write Linux
+  sends a truncate of its own that looks the same, and there the daemon can't tell the two apart. Read the file's size (`fstat`), then call it again. Once the system has refused the daemon that
   look at a program, the mount's log and its `callers` fact (`rock-solid facts <node>`) say so.
   In those same cases, and for 32-bit programs, one very rare loss is left. All of this must happen: the file
   is open with `O_DIRECT`; another node adds to it; a write past the old end then fails on this node;
