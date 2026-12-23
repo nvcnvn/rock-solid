@@ -1,0 +1,140 @@
+package node
+
+import (
+	"fmt"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// The jobs a swarm run's process may have.
+const (
+	jobLog = iota
+	jobNames
+	jobFile
+	jobSync
+	swarmJobs
+)
+
+var jobNamesOf = [swarmJobs]string{"log", "names", "file", "commit"}
+
+const (
+	flagsRead   = 0
+	flagsWrite  = 2
+	flagsCreate = 0o302
+	flagsAppend = 0o2002
+	// swarmHoldPace is what of its pace a process waits at most between its calls while it holds the log's
+	// lock: the fastest does its work within the commit of a neighbour's close.
+	swarmHoldPace = 40
+)
+
+// swarmPaces are the longest waits between two calls a process may draw: where every process of a node
+// always waits for a lock, the node never lets go of it.
+var swarmPaces = [...]core.Tick{8_000, 40_000, 300_000}
+
+// swarmProc is a process of a swarm run, doing one job for its life: next makes its next call, step
+// says where in the job it is.
+type swarmProc struct {
+	w         *swarmRun
+	m         *swarmMount
+	p         *sim.Process
+	client    uint32
+	slot, job int
+	rng       *core.Rand
+	wake      core.Tick
+	pace      core.Tick
+	// op is its last call in the history, -1 before the first and once taken; openAt when it opened its
+	// file, fh its handle.
+	op     int
+	step   int
+	openAt core.Tick
+	fh     uint64
+	log    logProc
+	file   fileProc
+	sync   syncProc
+	// failed is set once a call on its open file failed, after which it closes the file, and closed once
+	// it has nothing more to do in a run that drains.
+	failed, closed bool
+}
+
+// fileName is the file the process is at, empty for the names job, whose files hold no chunk.
+func (p *swarmProc) fileName() string {
+	switch p.job {
+	case jobLog:
+		return swarmLogName
+	case jobFile:
+		return fmt.Sprintf("%s%d", swarmFileName, p.file.file)
+	case jobSync:
+		return fmt.Sprintf("%s%d", swarmSyncName, p.sync.slot)
+	}
+	return ""
+}
+
+func (p *swarmProc) Ready() bool {
+	return p.w.jobsRun(p) && !p.p.Busy() && p.w.err == nil && p.w.s.Time() >= p.wake
+}
+
+func (p *swarmProc) Next(_ *core.Context, acts []core.Action) []core.Action {
+	h := p.w.hist
+	if p.op >= 0 {
+		op := h.Ops()[p.op]
+		p.op = -1
+		if !p.took(op) {
+			return acts
+		}
+	}
+	before := len(h.Ops())
+	[swarmJobs]func(){p.logNext, p.nameNext, p.fileNext, p.syncNext}[p.job]()
+	if len(h.Ops()) > before {
+		p.op = before
+	}
+	idle := p.pace
+	if p.job == jobLog && p.step != logLock {
+		idle /= swarmHoldPace
+	}
+	p.wake = p.w.s.Time() + core.Tick(p.rng.Below(uint64(idle)))
+	p.m.drain()
+	return acts
+}
+
+// took takes the result of the process's last call, and reports whether the run goes on: a call that
+// failed with no excuse ends it.
+func (p *swarmProc) took(op sim.Op) bool {
+	e, kind := int32(op.Output[0]), op.Input[0]&0xff
+	p.w.calls++
+	opens := kind == sim.FileOpen || kind == sim.FileCreate
+	if opens && e == 0 {
+		p.openAt, p.fh = op.Invoke, p.p.Fh()
+		delete(p.m.lost, p.fh)
+	}
+	names := opens || kind == sim.FileUnlink || kind == sim.FileRename
+	switch {
+	case e == 0:
+	case names && p.job == jobNames && (e == int32(fsclient.ENOENT) || e == int32(fsclient.EEXIST) || e == int32(fsclient.ESTALE)):
+	case e == int32(fsclient.EIO):
+		from := op.Invoke
+		if !names {
+			from = p.openAt
+		}
+		if !p.m.left(from) && (names || p.m.lostAt[op.Input[0]>>8] < from) {
+			p.w.fail(fmt.Errorf("client %d on mount %d: %s fails EIO, its mount in one session and no write of the file lost since %d", p.client, p.m.k, swarmCall(op), from))
+			return false
+		}
+		p.w.excused++
+	case e == int32(fsclient.ENOSPC) && !names && p.m.noSpaceAt >= p.openAt:
+		p.w.noSpace++
+	default:
+		p.w.fail(fmt.Errorf("client %d on mount %d: %s fails with errno %d", p.client, p.m.k, swarmCall(op), e))
+		return false
+	}
+	switch p.job {
+	case jobLog:
+		p.logTook(op)
+	case jobFile:
+		p.fileTook(op)
+	case jobSync:
+		p.syncTook(op)
+	}
+	return p.w.err == nil
+}

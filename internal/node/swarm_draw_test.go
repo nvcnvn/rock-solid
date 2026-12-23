@@ -1,0 +1,107 @@
+package node
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+const (
+	swarmMounts = 2
+	swarmProcs  = 3
+	// swarmClient is the client-only node, after the purge run's.
+	swarmClient = 8
+	// swarmFor is how long the faults last, and pairWithin how soon after a fault a second may follow it.
+	swarmFor   core.Tick = 60_000_000
+	pairWithin core.Tick = 3_000_000
+	// longestShort is the longest a killed daemon is away that comes back within its lease.
+	longestShort core.Tick = 3_000_000
+)
+
+// swarmDraw is what a seed draws before its run starts: the faults and jobs that are on, each with
+// chance 1/2, each process's job, the cluster's and the mounts' settings and the plan.
+type swarmDraw struct {
+	faults [swarmFaults]bool
+	jobs   [swarmMounts * swarmProcs]int
+	every  core.Tick
+	disk   runDisk
+	// writeBack is what each mount may buffer, 0 for none.
+	writeBack int
+	plan      []fault
+}
+
+// swarmJitters are how late a message may be in a run: with none, calls that take the same steps keep in step,
+// and one node's calls seldom overtake each other.
+var swarmJitters = [...]core.Tick{0, 500, 5_000}
+
+func drawSwarm(seed uint64) swarmDraw {
+	rng := core.NewRand(seed ^ 0x5a4b)
+	var d swarmDraw
+	var kinds, jobs []int
+	if !rng.Chance(1, 8) {
+		kinds = drawOn(rng, swarmFaults)
+	}
+	jobs = drawOn(rng, swarmJobs)
+	d.disk = runDisk{replicas: 2 + int(rng.Below(2)), writeLimit: []uint8{0, 15}[rng.Below(2)], replay: []uint64{0, 4 << 20}[rng.Below(2)]}
+	d.disk.jitter = swarmJitters[rng.Below(uint64(len(swarmJitters)))]
+	if rng.Chance(3, 4) {
+		d.writeBack = swarmWriteBack
+	}
+	for i := range d.jobs {
+		d.jobs[i] = jobs[rng.Below(uint64(len(jobs)))]
+	}
+	// Only an even slot's process writes a commit file.
+	if i := slices.Index(d.jobs[:], jobSync); i%2 == 1 {
+		d.jobs[i-1], d.jobs[i] = d.jobs[i], d.jobs[i-1]
+	}
+	for _, k := range kinds {
+		d.faults[k] = true
+	}
+	d.every = []core.Tick{15_000_000, 5_000_000}[rng.Below(2)]
+	for at := core.Tick(rng.Below(uint64(d.every))); len(kinds) > 0 && at < swarmFor; at += core.Tick(rng.Range(1, 2*uint64(d.every))) {
+		k := int(rng.Below(uint64(len(kinds))))
+		d.plan = append(d.plan, drawFault(rng, kinds[k], at))
+		if rng.Chance(1, 2) {
+			if len(kinds) > 1 {
+				k = (k + 1 + int(rng.Below(uint64(len(kinds)-1)))) % len(kinds)
+			}
+			at += core.Tick(rng.Below(uint64(pairWithin)))
+			d.plan = append(d.plan, drawFault(rng, kinds[k], at))
+		}
+	}
+	return d
+}
+
+// drawOn is each of n kinds with chance 1/2, and one of them if none came.
+func drawOn(rng *core.Rand, n int) []int {
+	var on []int
+	for i := range n {
+		if rng.Chance(1, 2) {
+			on = append(on, i)
+		}
+	}
+	if len(on) == 0 {
+		on = append(on, int(rng.Below(uint64(n))))
+	}
+	return on
+}
+
+func (d *swarmDraw) String() string {
+	var b strings.Builder
+	b.WriteString("faults:")
+	for k, on := range d.faults {
+		if on {
+			b.WriteString(" " + faultNames[k] + ",")
+		}
+	}
+	fmt.Fprintf(&b, " one every %d s; %d copies, write_limit %d, replay window %d, write-back %d, messages up to %d us late; jobs:", d.every/1_000_000, d.disk.replicas, d.disk.writeLimit, d.disk.replay, d.writeBack, d.disk.jitter)
+	for _, j := range d.jobs {
+		b.WriteString(" " + jobNamesOf[j])
+	}
+	for _, f := range d.plan {
+		b.WriteString("\n  " + f.String())
+	}
+	return b.String()
+}
