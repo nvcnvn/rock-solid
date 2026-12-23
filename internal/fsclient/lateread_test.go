@@ -122,6 +122,9 @@ func TestWhatEndsTheReadsALossFails(t *testing.T) {
 			if e := h.readErrno(ino, late); (e == 0) != c.ends {
 				t.Fatalf("a read after it answered errno %d; it ends the failing: %v", e, c.ends)
 			}
+			if e := h.readErrno(ino, h.openAs(ino, rdwr).Fh); (e == 0) != c.ends {
+				t.Fatalf("a read of a handle opened after it, as by /proc/self/fd, answered errno %d; it ends the failing: %v", e, c.ends)
+			}
 			if got := facts(0); c.ends && len(got) != 0 {
 				t.Fatalf("the facts still name %d", got)
 			}

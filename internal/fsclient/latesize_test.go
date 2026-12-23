@@ -68,3 +68,29 @@ func TestNoHandleLearnsTheSizeFromBeforeALoss(t *testing.T) {
 		})
 	}
 }
+
+// With every handle of the loss closed too, a LOOKUP and a stat leave the kernel no attributes that the
+// next open's lseek would take the size from.
+func TestAStatBesideALossWithNoHandleOpenIsNotCached(t *testing.T) {
+	h, ino, fh := losing(t)
+	h.lookup(meta.RootInode, "f")
+	h.crash()
+	h.close(ino, fh, EIO)
+	if e := h.entry(h.lookup(meta.RootInode, "f")); e.AttrValid != 0 || e.AttrValidNsec != 0 {
+		t.Fatalf("LOOKUP gave attributes good for %d s %d ns", e.AttrValid, e.AttrValidNsec)
+	}
+	if valid, nsec, _, _ := fuseproto.DecodeAttrOut(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))); valid != 0 || nsec != 0 {
+		t.Fatalf("GETATTR gave attributes good for %d s %d ns", valid, nsec)
+	}
+}
+
+// The writer's own handle gets no size once another handle's fsync reported the loss, until its own did.
+func TestAnothersReportGivesTheWriterNoSize(t *testing.T) {
+	h, ino, fh := losing(t)
+	h.crash()
+	size := fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: fh}
+	h.errno(h.sync(fuseproto.OpFsync, ino, h.openAs(ino, rdonly).Fh), EIO)
+	h.errno(h.send(size), EIO)
+	h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
+	h.ok(h.send(size))
+}
