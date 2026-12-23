@@ -67,6 +67,7 @@ func (m *Machine) lose(ino uint64, e fuseproto.Errno) {
 func (m *Machine) owe(h *handle, ino uint64) {
 	if l := m.unreported.of(ino); l != nil && !m.plant.lateFsyncClean {
 		h.owes = l.errno
+		m.node(ino).lossy = true
 	}
 }
 
@@ -86,12 +87,30 @@ func (m *Machine) unreadable(ino uint64) bool {
 	return true
 }
 
-// sizeless reports whether ino's size fails too: writes that extended the file may be among the lost
-// ones, and a program that adds a block at the size from before them writes over what they held.
-// PostgreSQL does, by lseek(SEEK_END), and its log then empties the block of the committed rows. The
-// GETATTR of an fstat or a stat names no handle, as the one of an open's permission check
+// sizeless is the errno ino's size fails with through handle fh, or 0: writes that extended the file may
+// be among the lost ones, and a program that adds a block at the size from before them writes over what
+// they held. PostgreSQL does, by lseek(SEEK_END), and its log then empties the block of the committed
+// rows. The GETATTR of an fstat or a stat names no handle, as the one of an open's permission check
 // (fuse_perm_getattr), which must work for an fsync to report the loss, so those get that size.
-func (m *Machine) sizeless(ino uint64) bool { return !m.plant.lateSizeServed && m.unreadable(ino) }
+// A handle not told of a loss since reported gets no size either. It counts the refusal, as unreadable.
+func (m *Machine) sizeless(ino, fh uint64) fuseproto.Errno {
+	h := m.handles[fh]
+	switch {
+	case h != nil && h.lost != 0:
+		return h.lost
+	case m.unreadable(ino) || h != nil && m.unsynced(h):
+		return EIO
+	}
+	return 0
+}
+
+// unsynced reports whether h, opened before an FSYNC through another handle reported the file's loss, or
+// told by a FLUSH alone, still waits for its own to: until then its reads and its size fail. The
+// process that got the error stops, as PostgreSQL's checkpointer panics, but not yet the others that
+// had the file open, which could still build on the old bytes.
+func (m *Machine) unsynced(h *handle) bool {
+	return h.owes != 0 && !m.plant.reportTellsAll && !m.plant.lateReadServed
+}
 
 // unreadableFiles appends to dst the files a read failed of lately, as of now (unreadable).
 func (m *Machine) unreadableFiles(now core.Tick, dst []uint64) []uint64 {
@@ -105,8 +124,7 @@ func (m *Machine) unreadableFiles(now core.Tick, dst []uint64) []uint64 {
 
 // reported ends the wait of ino's loss, which an FSYNC fails with. A FLUSH does not end it: close(2)'s
 // error goes unread by many programs, and by a process's exit, as NFS's close reports a writeback
-// error without marking it seen (nfs_file_flush). A cut to no bytes ends it too: what was lost is not in the
-// file any more.
+// error without marking it seen (nfs_file_flush).
 func (m *Machine) reported(ino uint64) {
 	if m.unreported.of(ino) != nil {
 		m.unreported.drop(ino)
@@ -117,6 +135,9 @@ func (m *Machine) reported(ino uint64) {
 // nameGone lets go of the loss of ino, whose last name was removed, unless a handle can read the file still,
 // or one that an open under way may yet hand out.
 func (m *Machine) nameGone(ino uint64) {
+	if m.plant.removalEndsLoss {
+		m.lossGone(ino)
+	}
 	if m.unreported.of(ino) == nil || slices.ContainsFunc(m.files, func(fh uint64) bool { return m.handles[fh].ino == ino }) ||
 		slices.ContainsFunc(m.ops, func(o *op) bool {
 			return o.req.Opcode == fuseproto.OpOpen && o.req.NodeID == ino || o.req.Opcode == fuseproto.OpCreate && o.child == ino
@@ -124,6 +145,20 @@ func (m *Machine) nameGone(ino uint64) {
 		return
 	}
 	m.reported(ino)
+}
+
+// lossGone ends what an FSYNC of ino's handles owes and the failing of their reads, once the file was cut to
+// no bytes: what was lost is not in it any more.
+func (m *Machine) lossGone(ino uint64) {
+	m.reported(ino)
+	if n := m.nodes[ino]; n == nil || !n.lossy {
+		return
+	}
+	for _, fh := range m.files {
+		if h := m.handles[fh]; h.ino == ino && h.owes != 0 {
+			h.owes, m.changed = 0, true
+		}
+	}
 }
 
 // refusedSync takes r, a request a handle of a session the mount left fails: an FSYNC reports with that
@@ -141,7 +176,9 @@ func (m *Machine) dropped(n *node, ino uint64) {
 	}
 	if unsaved(n) {
 		n.lossy = true
-		m.lose(ino, EIO)
+		if !m.plant.leftForgetsLoss {
+			m.lose(ino, EIO)
+		}
 	}
 }
 
@@ -173,6 +210,7 @@ func (m *Machine) adoptUnreported(ls []Unreported) {
 			m.reported(l.Ino)
 		} else if h := m.handles[l.Fh]; h != nil && h.ino == l.Ino {
 			h.owes = EIO
+			m.node(l.Ino).lossy = true
 		}
 	}
 }

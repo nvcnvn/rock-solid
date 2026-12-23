@@ -367,9 +367,11 @@ func (m *Machine) getattr(o *op, out *Output) {
 		m.fail(o, EIO, out)
 		return
 	}
-	if revalidation(&o.req, ino) && m.sizeless(ino) {
-		m.fail(o, EIO, out)
-		return
+	if revalidation(&o.req, ino) {
+		if e := m.sizeless(ino, o.req.Fh); e != 0 {
+			m.fail(o, e, out)
+			return
+		}
 	}
 	if o.step == 0 {
 		m.fetch(o, ino, false, out)
@@ -465,8 +467,8 @@ func (m *Machine) open(o *op, out *Output) {
 }
 
 // handOut gives o a handle of ino, answering an OPEN, or a CREATE with ino's entry; keep_cache
-// only when the attributes are those of the node's previous open, and direct I/O while another
-// handle of the file holds a loss not yet reported (untold), but for an O_DSYNC open: the kernel
+// only when the attributes are those of the node's previous open, and direct I/O while the file has
+// a loss no FSYNC reported or a handle not told of one (untold), but for an O_DSYNC open: the kernel
 // sends the FSYNC such a write ends with only for a cached handle (fuse_direct_write_iter, 6.18). An open registered under a session
 // the mount has since left fails EIO, as its handle would.
 func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) {
@@ -481,7 +483,7 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 	if n.opened == n.attr && !create {
 		flags = fuseproto.OpenKeepCache
 	}
-	if m.untold(n, ino) && o.req.Flags&openDsync == 0 {
+	if (m.unreported.of(ino) != nil || m.untold(n, ino)) && o.req.Flags&openDsync == 0 {
 		flags |= fuseproto.OpenDirectIO
 	}
 	n.dropped = n.dropped || flags&fuseproto.OpenKeepCache == 0 && n.lookups > 0 && n.opened != meta.Attr{}
@@ -516,7 +518,7 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 	m.end(o, out)
 }
 
-// untold reports whether a handle of n, file ino, holds a loss it has not reported, or is one of a
+// untold reports whether a handle of n, file ino, has a loss to be told of still, or is one of a
 // session the mount left whose writes it dropped. The pages a cached handle's READ fills are the
 // whole file's, and a read through such a handle takes them without a READ the machine would fail,
 // so the bytes before a lost write would read as its data: until each is told or released, a
@@ -526,12 +528,20 @@ func (m *Machine) untold(n *node, ino uint64) bool {
 		return false
 	}
 	for _, fh := range m.files {
-		if h := m.handles[fh]; h.ino == ino && (h.lost != 0 || h.session != m.cfg.Session) {
+		if h := m.handles[fh]; h.ino == ino && (h.lost != 0 || m.unsynced(h) || h.session != m.cfg.Session) {
 			return true
 		}
 	}
 	n.lossy = false
 	return false
+}
+
+// untoldCached reports whether one of the handles untold counts takes the kernel's pages, or may.
+func (m *Machine) untoldCached(n *node, ino uint64) bool {
+	return m.untold(n, ino) && slices.ContainsFunc(m.files, func(fh uint64) bool {
+		h := m.handles[fh]
+		return h.ino == ino && (h.session != m.cfg.Session || !h.direct && (h.lost != 0 || m.unsynced(h)))
+	})
 }
 
 // readdirLimit bounds the entries one READDIRPLUS scans.
@@ -637,7 +647,7 @@ func skipped(h *handle, scan []meta.KV, resume bool) bool {
 // the size from them without a GETATTR to fail.
 func (m *Machine) timeouts(ino, mode uint64) (entry, attr timeout) {
 	t := m.cacheFor()
-	if m.node(ino).owed || m.unreported.of(ino) != nil && !m.plant.lateSizeServed {
+	if m.node(ino).owed || m.unreported.of(ino) != nil || m.untold(m.node(ino), ino) {
 		t = 0
 	}
 	a := timeout{uint64(t) / 1_000_000, uint32(uint64(t)%1_000_000) * 1000}
