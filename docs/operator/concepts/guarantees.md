@@ -66,12 +66,14 @@ line is linked; this page says what to expect.
   pool fills with writes still buffered, the program is told at its next `fsync` or `close` (`EIO`, or
   `ENOSPC` for space). Before that, a read on that node can end short with no error; after a full pool the
   file keeps its size and the lost bytes read as zeros. Check the result of `fsync` and `close`, as on any
-  filesystem. Every process that had the file open on that node then gets errors from its reads, `EIO`
+  filesystem. A program that opens the file on that node after the loss is told too, at its first `fsync`,
+  until one `fsync` of the file there has failed: so a database whose checkpoint syncs files other processes
+  wrote, such as PostgreSQL, learns of the loss and recovers from its log. Every process that had the file open on that node then gets errors from its reads, `EIO`
   once told, until all of them are told, each at its `fsync`, `close` or exit; usually that waits for the
   writer to close the file. A process that opens the file meanwhile reads it, uncached, across a daemon
   restart too, so reopening the file is how a told reader reads on at once; it cannot map the file shared
   (`mmap` fails `ENODEV`). A private mapping (`MAP_PRIVATE`) made then still goes through the cache and
-  can hand the old bytes to a process not yet told. ([Errors after acknowledgment](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#errors-after-acknowledgment))
+  can hand the old bytes to a process not yet told. ([Errors after acknowledgment](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/lost-writes.md#lost-writes))
 - **Appending to one file from several nodes needs the file's lock** around each append (`flock` or
   `fcntl`), as on NFS; without it two nodes' records can land over each other. Under the lock each record
   lands whole after the previous holder's, but the file offset the append leaves (`lseek(fd, 0, SEEK_CUR)`)

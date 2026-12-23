@@ -109,7 +109,8 @@ type Mount struct {
 	resumedSent []FirstSent
 	woke        bool
 	// adopted is the handles the predecessor gave the kernel, until the machine takes them.
-	adopted []Handle
+	adopted    []Handle
+	unreported []Unreported
 	// adoptedLocks is the locks the predecessor's owners held, until the machine takes them.
 	adoptedLocks []Lock
 
@@ -421,6 +422,10 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		}
 		g.feed(ctx, func(o *Output) { g.m.adopt(g.adopted, o) })
 		g.adopted = nil
+	}
+	if first {
+		g.m.adoptUnreported(g.unreported)
+		g.unreported = nil
 	}
 	if g.adoptedLocks != nil && session == g.resumed {
 		g.feed(ctx, func(o *Output) { g.m.adoptLocks(g.adoptedLocks, o) })

@@ -147,8 +147,8 @@ type MountOp struct {
 
 // MountHandle is a file handle with a mark: adopted from a predecessor, fenced (of a session the
 // mount left, failing every request), lost (its next FLUSH or FSYNC fails EIO for writes
-// acknowledged and lost), unsynced (acknowledged writes a crash would lose) or unheld (released,
-// its deregistration unanswered), comma-separated.
+// acknowledged and lost), unreported (its next fsync alone does), unsynced (acknowledged writes a crash
+// would lose) or unheld (released, its deregistration unanswered), comma-separated.
 type MountHandle struct {
 	Fh    uint64 `json:"fh"`
 	Inode uint64 `json:"inode,string" name:"no"`

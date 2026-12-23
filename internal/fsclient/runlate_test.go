@@ -1,0 +1,94 @@
+package fsclient
+
+import (
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+)
+
+// lostAgain notes that acknowledged writes to ino were lost on daemon k's node now.
+func (r *fsRun) lostAgain(k int, ino uint64) {
+	if r.adopt.lossAt[k] == nil {
+		r.adopt.lossAt[k] = map[uint64][]core.Tick{}
+	}
+	r.adopt.lossAt[k][ino] = append(r.adopt.lossAt[k][ino], r.s.Time())
+}
+
+// syncFailed reports whether an fsync of ino on daemon k's node, but for the op at not, that failed
+// or has not returned ran at any time in [from, to], or, whole, wholly inside it.
+func (r *fsRun) syncFailed(k int, ino uint64, from, to core.Tick, not int, whole bool) bool {
+	for i, op := range r.hist.Ops() {
+		if i == not || op.Input[0] != sim.FileFsync|ino<<8 || r.nodeOf[op.Client] != k || op.Done && op.Output[0] == 0 {
+			continue
+		}
+		if whole && op.Done && op.Invoke >= from && op.Complete <= to || !whole && op.Invoke <= to && (!op.Done || op.Complete >= from) {
+			return true
+		}
+	}
+	return false
+}
+
+// lateOwed reports whether pr's last call, an fsync, must fail with a loss of before its handle's
+// open: no fsync of the file on the node reported the loss before that open returned, nor did an
+// earlier one of the handle's.
+func (r *fsRun) lateOwed(pr *runProc) (core.Tick, bool) {
+	ops, at := r.hist.Ops(), core.Tick(0)
+	for i := pr.op - 1; i >= 0 && ops[i].Invoke >= pr.openedAt; i-- {
+		if ops[i].Client == pr.client && ops[i].Input[0]&0xff == sim.FileFsync && ops[i].Output[0] != 0 {
+			return 0, false
+		}
+	}
+	for _, t := range r.adopt.lossAt[pr.d.k][pr.ino] {
+		if t < pr.openAt && !within(r.aborts[pr.d.k], t, pr.openAt) {
+			at = t
+		}
+	}
+	return at, at != 0 && !r.syncFailed(pr.d.k, pr.ino, at, pr.openedAt, pr.op, false)
+}
+
+// lateLoss reports whether pr's last call, an fsync, may fail with a loss of before its handle's
+// open, or of its session's end, that no fsync reported by then.
+func (r *fsRun) lateLoss(pr *runProc) bool {
+	k := pr.d.k
+	for _, ts := range [][]core.Tick{r.adopt.lossAt[k][pr.ino], r.takes[k]} {
+		for _, t := range ts {
+			if t <= pr.openedAt && !r.syncFailed(k, pr.ino, t, pr.openAt, pr.op, true) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// lateReported checks pr's last call, if an fsync that returned 0, against the losses of before its
+// handle's open.
+func (r *fsRun) lateReported(pr *runProc) {
+	if pr.op >= len(r.hist.Ops()) || pr.p.Errno != 0 || pr.ino == 0 || r.lossErr != nil {
+		return
+	}
+	op := r.hist.Ops()[pr.op]
+	if op.Client != pr.client || op.Input[0]&0xff != sim.FileFsync {
+		return
+	}
+	if at, owed := r.lateOwed(pr); owed {
+		r.lossErr = r.inodeErrorf(pr.ino, "client %d's %s returned though a write of its file was lost at %d, before its open at %d, and no fsync reported it", pr.client, appendOp(nil, pr.op, op), at, pr.openAt)
+	}
+}
+
+// Planted, a handle opened after a loss that takes none of it lets its fsync return 0 with the loss
+// reported to nobody.
+func TestALateHandlesCleanFsyncFailsTheMountsRun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
+	for name, adopting := range map[string]bool{"refused": false, "crashed": true} {
+		if !seeds.Catch(t, &budget, 0, seeds.For(40, 59), func(seed uint64) (bool, error) {
+			r := newFSRun(t, seed, plants{lateFsyncClean: true})
+			r.writeBack, r.adopting = true, adopting
+			r.inv.Only(invLossReported)
+			return breaks(r.run(), invLossReported)
+		}) {
+			t.Errorf("%s: the scan from seed 0 broke no %q", name, invLossReported)
+		}
+	}
+}

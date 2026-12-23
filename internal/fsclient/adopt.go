@@ -95,6 +95,9 @@ func unsaved(n *node) bool { return uncommitted(n) || n.wb.buf != core.NoBuf }
 // it drops.
 func (m *Machine) adopt(handles []Handle, out *Output) {
 	for _, a := range handles {
+		if a.Lost {
+			m.lose(a.Ino, EIO)
+		}
 		if a.Fenced && a.Unheld {
 			continue
 		}
@@ -138,7 +141,9 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 // lost is the errno of a FLUSH or FSYNC on a handle whose acknowledged writes were lost, 0 if
 // none: a failed flush's, or EIO for writes the predecessor lost. It fails the request once, as a
 // kernel reports a lost writeback once to each open file, at its next fsync or close, and again,
-// EIO, when resent: a crash may have cut that reply after the state that cleared Lost.
+// EIO, when resent: a crash may have cut that reply after the state that cleared Lost. One a FLUSH
+// reported still fails the handle's next FSYNC: that FLUSH may be of a copy of the descriptor in
+// another process, whose exit read no error (owes).
 // The resent one reports writes lost at that crash too, as a kernel folds every writeback error
 // before an fsync returns into its EIO, so the handle is Lost no more. A WRITE does not fail: the
 // kernel drops its error when an earlier part of the same call was written, as one the
@@ -154,10 +159,16 @@ func (m *Machine) lost(r *fuseproto.Request) fuseproto.Errno {
 	switch {
 	case h == nil:
 		return 0
-	case h.failed != u && h.lost == 0:
+	case h.failed != u && h.lost == 0 && (h.owes == 0 || r.Opcode == fuseproto.OpFlush):
 		return 0
 	}
-	e := cmp.Or(h.lost, EIO)
+	e := cmp.Or(h.lost, h.owes, EIO)
+	if r.Opcode == fuseproto.OpFsync {
+		h.owes = 0
+		m.reported(h.ino)
+	} else if h.lost != 0 {
+		h.owes = h.lost
+	}
 	h.lost, h.failed, m.changed = 0, u, true
 	if m.plant.lossKept {
 		h.lost = e
