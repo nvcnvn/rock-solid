@@ -173,3 +173,23 @@ func TestReviewReadingAPageAndLoggingAListAreOnePassEach(t *testing.T) {
 		t.Log(fmt.Sprintf("PG of %7d chunks: longest page read %v, list handed to the log in one call %v", n, page, took))
 	}
 }
+
+// What each event of a loop pays while PGs it leads wait for an answer: peerSend runs after every one, a client's write to
+// another PG too.
+func BenchmarkReviewPeerSendWhilePGsWait(b *testing.B) {
+	for _, pgs := range []uint32{1, 32, 128, 512} {
+		b.Run(fmt.Sprint(pgs), func(b *testing.B) {
+			x := newReviewCost(pgs, 1, true)
+			var out ReplicaOutput
+			ctx := core.Context{Now: 1}
+			for range 200 {
+				x.r.peerSend(&ctx, &out)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				out.Reset()
+				x.r.peerSend(&ctx, &out)
+			}
+		})
+	}
+}
