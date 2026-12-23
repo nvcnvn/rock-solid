@@ -1,11 +1,11 @@
 {
  "cluster_map": {
-  "membership_age_us": 242798,
-  "memberships": 14,
-  "moves_to_next_voter_in_us": 7257202,
-  "reports_to": 2,
+  "membership_age_us": 242998,
+  "memberships": 16,
+  "moves_to_next_voter_in_us": 7257002,
+  "reports_to": 3,
   "session_table_version": 0,
-  "shard_map_version": 4,
+  "shard_map_version": 3,
   "table_epoch": 4
  },
  "disks": [
@@ -18,7 +18,7 @@
     "rate_blocks_per_s": 0,
     "share_percent": 100,
     "tokens_blocks": 3315,
-    "window_age_us": 8080835,
+    "window_age_us": 9007139,
     "window_freed_blocks": 0,
     "window_spent_blocks": 6
    },
@@ -69,11 +69,11 @@
    },
    "log_space": {
     "decision_room": true,
-    "durable_lsn": 14,
+    "durable_lsn": 16,
     "free_segments": 4091,
     "full": false,
     "lent_segments": 0,
-    "named_lsn": 10,
+    "named_lsn": 12,
     "naming": "",
     "newest_replay_lsn": 2,
     "persisting_missing_lists": 0,
@@ -84,7 +84,7 @@
    },
    "log_writes": {
     "data_blocks": 8,
-    "disk_blocks": 30
+    "disk_blocks": 32
    },
    "loop": 1,
    "member_ack_p99": null,
@@ -157,41 +157,41 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3462603,
+   "given_left_us": 2923881,
    "given_support": 1,
-   "held_left_us": 1830874,
+   "held_left_us": 2817103,
    "held_support": 1,
    "loop": 1,
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 4,
-   "rate_bound_ppm": 974072,
+   "rate_bound_ppm": 975245,
    "shortest_round_trip_us": 102,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3772987,
+   "given_left_us": 3722102,
    "given_support": 1,
-   "held_left_us": 1818470,
+   "held_left_us": 2806963,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 13101,
-   "peer_loop": 1,
+   "margin_ppm": 12535,
+   "peer_loop": 2,
    "peer_node": 5,
-   "rate_bound_ppm": 1008101,
+   "rate_bound_ppm": 1007535,
    "shortest_round_trip_us": 102,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3772987,
+   "given_left_us": 3722203,
    "given_support": 1,
    "held_left_us": 0,
    "held_support": 0,
    "loop": 1,
    "margin_ppm": 0,
-   "peer_loop": 2,
+   "peer_loop": 1,
    "peer_node": 5,
    "rate_bound_ppm": 0,
    "shortest_round_trip_us": 0,
@@ -205,11 +205,11 @@
    "last_no_buffer_run_bytes": 0,
    "loop": 0,
    "no_buffer_closes": 0,
-   "pool_bytes": 83951616,
+   "pool_bytes": 94437376,
    "pool_largest_free_bytes": 33427456,
    "pool_live_buffers": 2,
    "pool_refused": 0,
-   "pool_reserve_bytes": 50397184,
+   "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
    "pool_used_bytes": 126976,
    "pool_wait_bytes": 0,
@@ -221,12 +221,12 @@
    "last_no_buffer_run_bytes": 0,
    "loop": 1,
    "no_buffer_closes": 0,
-   "pool_bytes": 83951616,
+   "pool_bytes": 94437376,
    "pool_largest_free_bytes": 33427456,
    "pool_live_buffers": 2,
    "pool_recovery_bytes": 11038720,
    "pool_refused": 0,
-   "pool_reserve_bytes": 50397184,
+   "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
    "pool_used_bytes": 126976,
    "pool_wait_bytes": 0,
@@ -371,7 +371,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 24081040,
+  "boottime_us": 23243103,
   "flags": null,
   "hosts": [
    {
@@ -401,7 +401,7 @@
    }
   ],
   "id": 6,
-  "monotonic_raw_us": 24229558,
+  "monotonic_raw_us": 23243329,
   "release": 1,
   "roles": [
    "storage"
@@ -427,7 +427,7 @@
    "leader": 1,
    "leader_changes": [
     {
-     "age_us": 7802770,
+     "age_us": 9007159,
      "leader": 1,
      "term": 1
     }
@@ -487,7 +487,7 @@
         "mark": "up"
        },
        {
-        "disk": 2,
+        "disk": 1,
         "leaving": false,
         "mark": "up"
        }
@@ -531,7 +531,7 @@
         "mark": "up"
        },
        {
-        "disk": 1,
+        "disk": 2,
         "leaving": false,
         "mark": "up"
        }
@@ -575,7 +575,7 @@
         "mark": "up"
        },
        {
-        "disk": 2,
+        "disk": 1,
         "leaving": false,
         "mark": "up"
        }
@@ -619,7 +619,7 @@
         "mark": "up"
        },
        {
-        "disk": 1,
+        "disk": 2,
         "leaving": false,
         "mark": "up"
        }

@@ -155,7 +155,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	set.PoolCleaning = slices.Max(devicesOn) * chunkstore.CleaningReserve(storetest.Config())
 	// The mount's node grows its pool by twice its write-back, as the daemon grows its mount loop's.
 	set.PoolOn = map[uint32]int{firstStore: set.PoolBytes + 2*wbWriteBack}
-	set.MsgType = chunkstore.MsgType
+	set.MsgType, set.FailAfter = chunkstore.MsgType, failAfter
 	set.SlewClocks()
 	set.DrawDups(seed ^ nodesDups)
 	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1, pgs: 8, disk: d, held: map[uint64]uint64{}}
@@ -191,12 +191,12 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 		r.ns = append(r.ns, sr)
 		r.s.AddNode(runClock, specs, sr.boot)
 	}
-	// One seed in 3 slows one storage disk 2 to 100 times for the whole run, never failing, from a
-	// source of its own so a seed that draws none keeps its schedule; the seeds pinned for a bug they
-	// found or a plant they catch (0 to 3, 17, 28, 37, 50, 151, 157, 237, 442, 8679) draw none.
+	// One seed in 3 slows one storage disk 2 to 100 times for the whole run, never failing, from a source of its own so a seed that draws none
+	// keeps its schedule; the seeds pinned for a bug they found or a plant they catch (0 to 3, 17, 28, 37, 50, 151, 157, 237, 442, 8679) draw none.
 	if rng := core.NewRand(seed ^ 0x5397); rng.Chance(1, 3) {
-		i := rng.Below(uint64(len(devicesOn)))
-		r.s.Node(uint32(firstStore + i)).Disk(int(rng.Below(uint64(devicesOn[i])))).SetSlow(rng.Range(2, 100))
+		if i := rng.Below(uint64(len(devicesOn))); devicesOn[i] > 0 {
+			r.s.Node(uint32(firstStore + i)).Disk(int(rng.Below(uint64(devicesOn[i])))).SetSlow(rng.Range(2, 100))
+		}
 	}
 	return r
 }

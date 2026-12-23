@@ -21,3 +21,4 @@ drive-slow-100x	21.3	21.3	0.0	1.0	8.2	81.5	0
 all-drives-slow-100x	0.0	0.0	0.0	0.0	0.0	0.0	0
 leader-dies-disk-down	7.3	0.0	1.0	1.0	8.0	63.3	0
 leader-and-node-die	8.6	3.6	1.0	1.0	8.0	40.6	0
+leader-and-primary-die	8.6	3.6	1.0	1.0	4.1	39.8	0
