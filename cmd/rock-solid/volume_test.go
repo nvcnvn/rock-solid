@@ -45,14 +45,15 @@ func TestACreateWaitsForAMembershipThatPlacesIt(t *testing.T) {
 	}
 }
 
-// A create sent and never answered may have made its volume, which the error says; one never sent
-// did not.
+// A create sent and never answered may have made its volume, which the error says; one never sent, to a
+// leader that says no hello or that cannot be reached, did not.
 func TestAnUnansweredCreateMayHaveMadeItsVolume(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = l.Close() }()
+	hello := make(chan bool, 1)
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -60,14 +61,28 @@ func TestAnUnansweredCreateMayHaveMadeItsVolume(t *testing.T) {
 				return
 			}
 			defer func() { _ = c.Close() }()
+			if <-hello {
+				// The dialer's own hello, sent back, is one.
+				b := make([]byte, 1<<10)
+				if n, err := c.Read(b); err != nil {
+					t.Error(err)
+				} else if _, err := c.Write(b[:n]); err != nil {
+					t.Error(err)
+				}
+			}
 		}
 	}()
 	m := meta.Membership{Disks: []meta.DiskAddr{{Disk: 1, At: core.NodeID{Node: 2}}}}
 	g := meta.Group{ID: 2, Voters: []meta.Replica{{ID: 1, Node: 2, Disk: 1}}}
 	txn := meta.Txn{Ops: []meta.Op{meta.Put([]byte{meta.SpaceVolume, 1}, []byte{1})}}
 	silent := []voter{{Node: 2, Addr: netip.MustParseAddrPort(l.Addr().String())}}
+	hello <- true
 	if _, err := sendTxn(silent, &m, &g, &txn, time.Now().Add(time.Second)); !errors.Is(err, errUnanswered) {
 		t.Fatalf("a create sent to a silent leader got %v", err)
+	}
+	hello <- false
+	if _, err := sendTxn(silent, &m, &g, &txn, time.Now().Add(time.Second)); err == nil || errors.Is(err, errUnanswered) {
+		t.Fatalf("a create for a leader that says no hello got %v", err)
 	}
 	if err := l.Close(); err != nil {
 		t.Fatal(err)

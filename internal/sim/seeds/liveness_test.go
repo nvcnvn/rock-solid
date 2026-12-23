@@ -44,6 +44,7 @@ var noCalls = map[string]string{
 	"TestAbsentFreezeE3":                                  "one index fed records",
 	"TestRangeRemovalsMatchPointRemovals":                 "one index fed records",
 
+	"TestLoopsThatDialEachOtherAtAnyTimeKeepOrderAndHearEachOther": "one-way messages, the last each way heard within a bound of the last break, which fails the run otherwise",
 	"TestTheFirstFlushFailedOnEverySeedKeepsTheFailureRule":        "each item's ticket awaited at the run's end, which fails it without an answer",
 	"TestEveryCallResentAfterARestartAnswersAsItsFirstSendDid":     "one mount's calls, each awaited at the run's end, which fails it without an answer",
 	"TestUndoingADirectCallKeepsBothNodesBytesAndSizes":            "two mounts' calls, each awaited in turn, which fails the run without an answer",

@@ -2,6 +2,7 @@ package tcp
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 	"unsafe"
 
@@ -472,3 +473,102 @@ func helloBothWays(t *testing.T, n int) {
 func TestALongerHelloIsAcceptedOnADialAndInTheAnswer(t *testing.T) { helloBothWays(t, 40) }
 
 func TestASixteenByteHelloStillWorksBothWays(t *testing.T) { helloBothWays(t, helloLen) }
+
+// The bytes of a connection its sender gave up reach the peer after the next connection's: the hello on it
+// ends the newer connection, and no message comes behind it, so the peer takes nothing twice or out of
+// order. With sendUnheard planted the old connection's message comes after the newer one's.
+func TestAConnectionReadLateCarriesNoMessage(t *testing.T) {
+	for _, plant := range []bool{false, true} {
+		r := newRig(t, 2, 1<<20)
+		a, b := r.nodes[0], r.nodes[1]
+		a.d.sendUnheard = plant
+		away, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.SetNonblock(away[0], true); err != nil {
+			t.Fatal(err)
+		}
+		dial := a.d.cfg.Dial
+		a.d.cfg.Dial = func(p core.NodeID) (int, error) {
+			a.d.cfg.Dial = dial
+			return away[0], nil
+		}
+		send := func(inline string) {
+			for range 3 {
+				r.retry()
+			}
+			a.send(b.id, inline, nil, true)
+			a.fire()
+			r.step(20)
+		}
+		send("old")
+		old := make([]byte, 1<<10)
+		n, err := unix.Read(away[1], old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Close(away[1]); err != nil {
+			t.Fatal(err)
+		}
+		r.step(3)
+		send("new")
+		late, err := dialUnix(b.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := unix.Write(late, old[:n]); err != nil {
+			t.Fatal(err)
+		}
+		r.step(20)
+		if err := unix.Close(late); err != nil {
+			t.Fatal(err)
+		}
+		r.step(20)
+		send("last")
+		var got []string
+		for _, ev := range b.m.recvs {
+			got = append(got, string(ev.Msg.Inline()))
+		}
+		want := []string{"new", "last"}
+		if plant {
+			want = []string{"new", "old", "last"}
+		}
+		if !slices.Equal(got, want) || len(a.m.lost) != 2 {
+			t.Fatalf("planted %v: b got %q, want %q; a lost %v", plant, got, want, a.m.lost)
+		}
+	}
+}
+
+// What a peer sent on its connection before the one named last is dropped: read after a message of the
+// newer connection, it would come out of order, as it does with keepOlder planted.
+func TestAConnectionThePeerReplacedDeliversNothing(t *testing.T) {
+	for _, plant := range []bool{false, true} {
+		r := newRig(t, 1, 1<<20)
+		b := r.nodes[0]
+		b.d.keepOlder = plant
+		var fd [2]int
+		for i := range fd {
+			var err error
+			if fd[i], err = dialUnix(b.path); err != nil {
+				t.Fatal(err)
+			}
+			defer unix.Close(fd[i])
+			if _, err := unix.Write(fd[i], helloOf(core.NodeID{Node: 9}, helloLen)); err != nil {
+				t.Fatal(err)
+			}
+			r.step(5)
+		}
+		_, err := unix.Write(fd[1], encode(kindMsg, []byte("new"), nil))
+		r.step(5)
+		_, oldErr := unix.Write(fd[0], encode(kindMsg, []byte("old"), nil))
+		r.step(5)
+		want := 1
+		if plant {
+			want = 2
+		}
+		if len(b.m.recvs) != want || err != nil || (oldErr != nil) == plant {
+			t.Fatalf("planted %v: b received %d messages, want %d; writing new: %v, old: %v", plant, len(b.m.recvs), want, err, oldErr)
+		}
+	}
+}
