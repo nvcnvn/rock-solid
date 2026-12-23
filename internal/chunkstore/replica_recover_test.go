@@ -307,40 +307,12 @@ func TestARecoveryDroppedWithItsVersionLeavesTheCopyLacking(t *testing.T) {
 }
 
 func readAfterDroppedRecovery(t *testing.T, imageOverDroppedRecovery bool) (Response, []byte) {
-	tbl := rtable(4, 1)
-	_, e := tbl.entry(pg0)
-	e.Members = []Member{{Disk: 2}, {Disk: 1, Mark: MarkDown}, {Disk: 3}}
-	c := newRCluster(t, tbl)
-	plantAll(c, func(p *replicaPlants) { p.writeOnLister = true })
-	ch := chunkIn(pg0, 4, 0)
-	c.writeWhole(pg0, ch, 0, 2, 0x11)
-	c.reps[1].plant.noRecovery = true
-	c.publish(c.next(func(t *Table) {
-		setInterval(t, pg0, 2)
-		_, e := t.entry(pg0)
-		e.Members = []Member{{Disk: 2}, {Disk: 1}, {Disk: 3}}
-	}), true)
-	w1 := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x33}, core.BlockSize))
-	c.until(w1)
-	c.s.Partition(1, 2, false)
-	c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
-	for range 100_000 {
-		if c.listed(0, ch).Version > c.reply(w1).Version || !c.step() {
-			break
-		}
-	}
-	c.reps[1].plant.noRecovery = false
-	for range 100_000 {
-		if c.listed(0, ch).ListedIn == 0 || !c.step() {
-			break
-		}
-	}
-	c.runFor(50_000)
+	c, ch, w1 := recoveredUnderW2(t, func(*rcluster) {})
 	c.replicaPlants.imageOverDroppedRecovery = imageOverDroppedRecovery
 	c.s.CrashRandom(0)
 	c.s.Restart(0)
 	c.runFor(RetryAfter)
-	if x, w := c.listed(0, ch), c.listed(2, ch); x.ListedIn != 0 || x.Recovered != x.Version || x.Version <= c.reply(w1).Version || w.Version != c.reply(w1).Version {
+	if x, w := c.listed(0, ch), c.listed(2, ch); x.ListedIn != 0 || x.Recovered != x.Version || x.Version <= w1 || w.Version != w1 {
 		t.Fatalf("disk 1 %+v, disk 3 %+v: the shape needs disk 1 recovered under W2 and disk 3 lacking W2", x, w)
 	}
 	c.publish(c.next(func(t *Table) {
