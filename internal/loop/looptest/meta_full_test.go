@@ -74,6 +74,28 @@ func (d *fullDisk) end(c *metaCrash) {
 	}
 }
 
+// goesOn gives the settled run a Txn for each voter on the device and a few chunk writes, and fails it
+// unless a checkpoint ends, as the disk has room. A store that stopped, as one does whose naming round
+// under a removed shard's owner failed for room, waits for its restart.
+func (d *fullDisk) goesOn(c *metaCrash) {
+	if d == nil || !c.nm.m.d.Store().Serving() {
+		return
+	}
+	for _, g := range c.hosted() {
+		c.post(g, 1, 100)
+	}
+	log := c.nm.m.d.Store().Log()
+	for manifest, n := log.Manifest().LSN, 0; log.Manifest().LSN == manifest; n++ {
+		if n == 6 {
+			c.t.Fatalf("no checkpoint ended in %d writes with %d segments free", n, log.FreeSegments())
+		}
+		c.nm.m.d.Store().RemoteFull()
+		c.nm.l.Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: crashWriteTimer, IO: 1})
+		c.nm.settle()
+		c.observe()
+	}
+}
+
 // replied takes a shard's reply for a checkpoint, running whether the one before it neither ended
 // nor failed as far as the shard's replies told.
 func (d *fullDisk) replied(r *loop.Reply, running bool) {
@@ -107,7 +129,7 @@ func metaFullRun(t testing.TB, seed uint64, plant bool) (*metaCrash, *fullDisk) 
 // [property] The replicas of TestMetaReplicasOnADeviceCheckpointCompactAndRecover on a disk that
 // runs out of room now and then, so that checkpoints fail at every point of a replica's flush, keep
 // all that run checks: the disk opens after each crash, every replica restarts with what it
-// answered, and each group serves at the end.
+// answered, and each group serves at the end; and a checkpoint ends once a settled disk has room.
 func TestMetaReplicasOnADiskThatFillsRecover(t *testing.T) {
 	var failed, kept int
 	seeds.Run(t, 0, 4, func(seed uint64) {
