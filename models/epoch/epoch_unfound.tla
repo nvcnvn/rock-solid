@@ -87,4 +87,13 @@ StaleOrder ==
     /\ run'[2] = run[2] \/ rot[2] # {}
     /\ run'[1] = run[1] \/ run[2] > 1
 SpecFormerStale == Init /\ [][Next /\ StaleOrder]_vars
+
+\* ci-former-lost and its negatives: the write is taken in the interval that has the disk to come beside the one to leave,
+\* once every node is in it; the disk that leaves never restarts; each restart passes a lost record. The write may still
+\* be on its way as the member goes, and every order of the losses and the reports after that stays in.
+LostOrder ==
+    /\ vers' = vers \/ \A n \in Node : IvAt(n, 2) = 2
+    /\ run'[3] = run[3]
+    /\ run' = run \/ \E d \in 1..2 : dlog'[d] # dlog[d]
+SpecFormerLost == Init /\ [][Next /\ LostOrder]_vars
 =============================================================================

@@ -37,6 +37,7 @@ epoch/ci-faults-own-maint.cfg	620
 epoch/ci-faults-own-restart.cfg	315
 epoch/ci-faults.cfg	762
 epoch/ci-former-left.cfg	130
+epoch/ci-former-lost.cfg	452
 epoch/ci-former-source.cfg	571
 epoch/ci-former-stale.cfg	103
 epoch/ci-full-moved.cfg	18
@@ -212,6 +213,8 @@ epoch/neg-forget-doubt.cfg	8
 epoch/neg-forget-image.cfg	107
 epoch/neg-former-forgotten.cfg	33
 epoch/neg-former-gated.cfg	115
+epoch/neg-former-lost-no-ask.cfg	5
+epoch/neg-former-lost-no-source.cfg	5
 epoch/neg-former-no-source.cfg	102
 epoch/neg-former-stranded.cfg	101
 epoch/neg-fresh-grant-no-table-check.cfg	55
