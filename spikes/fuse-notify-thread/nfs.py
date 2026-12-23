@@ -2,13 +2,13 @@
 network and UTS namespaces of its own, so each has its own NFS client state and page cache. Needs root, nfsd, the NFS
 client, veth and dm-delay. leases=0 has the server grant no delegation, without which a client revalidates at each open
 and drops its pages at each lock.
-usage: python3 nfs.py <out dir of build.sh> [ext4|staged|same|two]... [secs=N] [rounds=N] [leases=1]"""
+usage: python3 nfs.py <out dir of build.sh> [ext4|staged|same|two]... [secs=N] [rounds=N] [leases=1] [lockers=N]"""
 import ctypes, fcntl, mmap, os, platform, struct, subprocess, sys, threading, time
 
 PG = 4096
 ARGS = dict(a.split("=") for a in sys.argv[2:] if "=" in a)
 OUT, PARTS = os.path.abspath(sys.argv[1]), [a for a in sys.argv[2:] if "=" not in a] or ["ext4", "staged", "same", "two"]
-SECS, ROUNDS, LEASES = (int(ARGS.get(k, d)) for k, d in (("secs", 30), ("rounds", 40), ("leases", 0)))
+SECS, ROUNDS, LEASES, LOCKERS = (int(ARGS.get(k, d)) for k, d in (("secs", 30), ("rounds", 40), ("leases", 0), ("lockers", 1)))
 W = os.path.join(OUT, "nfs")
 A, B = os.path.join(W, "a"), os.path.join(W, "b")
 
@@ -171,13 +171,13 @@ X = (("X1 16 pages, 4 readers, 1 mapped reader, 2 openers, writes up to 3 pages"
 
 
 def stress(path, args):
-    r = subprocess.run([f"{OUT}/stress", path, str(SECS)] + [str(x) for x in args] + ["1"],
+    r = subprocess.run([f"{OUT}/stress", path, str(SECS)] + [str(x) for x in args] + [str(LOCKERS)],
                        capture_output=True, text=True, timeout=SECS + 120)
     print(r.stdout.rstrip() + "\n" + r.stderr.rstrip())
 
 
 def same(args):
-    """The README's X1 and X2 on client A with a locker, while client B rewrites a page past those checked every 2 ms."""
+    """The README's X1 and X2 on client A with lockers, while client B rewrites a page past those checked every 2 ms."""
     pages, fb = args[0], os.path.join(B, "f")
     with open(fb, "wb") as f:
         f.write(b"\0" * (pages + 1) * PG)
@@ -207,7 +207,7 @@ def two(mode, noise):
 
 def main():
     print(f"# kernel {platform.release()} {platform.machine()}, {os.cpu_count()} CPUs, {sh('mount.nfs -V').strip()}, "
-          f"leases-enable={LEASES}, {time.strftime('%Y-%m-%d')}", flush=True)
+          f"leases-enable={LEASES}, lockers={LOCKERS}, {time.strftime('%Y-%m-%d')}", flush=True)
     try:
         setup()
         for title, args in X if "ext4" in PARTS else ():

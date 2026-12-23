@@ -1,0 +1,173 @@
+## run.py staged control
+# kernel 7.0.0-56-generic x86_64, libfuse fusermount3 version: 3.14.0, 2026-12-23
+
+=== S1 plain read after the write
+ rule=none
+   R2 read page 0 inside the window: True, got=b'A'; write() took 355 ms
+  [STALE] read of page 0 after the write returned: got=b'A'x4096 want=b'B'x4096
+   read=3 write=1 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.149
+ rule=mtime
+   R2 read page 0 inside the window: True, got=b'A'; write() took 351 ms
+  [OK ] read of page 0 after the write returned: got=b'B'x4096 want=b'B'x4096
+   read=4 write=1 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.171
+ rule=notify
+   R2 read page 0 inside the window: True, got=b'A'; write() took 362 ms
+  [OK ] read of page 0 after the write returned: got=b'B'x4096 want=b'B'x4096
+   read=4 write=1 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.196
+
+=== S2 the read's GETATTR overlaps the writer's next write (#185)
+ rule=none
+   R2 read page 0 inside the window: True, got=b'A'; write() took 351 ms
+  [STALE] read of page 0 after the write returned: got=b'A'x4096 want=b'B'x4096
+   read=3 write=2 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.268
+ rule=mtime
+   R2 read page 0 inside the window: True, got=b'A'; write() took 363 ms
+  [STALE] read of page 0 after the write returned: got=b'A'x4096 want=b'B'x4096
+   read=4 write=2 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.310
+ rule=notify
+   R2 read page 0 inside the window: True, got=b'A'; write() took 368 ms
+  [OK ] read of page 0 after the write returned: got=b'B'x4096 want=b'B'x4096
+   read=5 write=2 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.389
+
+=== M1 read through a shared mapping
+ rule=none
+   R2 read page 0 inside the window: True, got=b'A'; write() took 353 ms
+  [STALE] read of page 0 after the write returned: got=b'A'x4096 want=b'B'x4096
+   read=3 write=1 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.410
+ rule=mtime
+   R2 read page 0 inside the window: True, got=b'A'; write() took 346 ms
+  [STALE] read of page 0 after the write returned: got=b'A'x4096 want=b'B'x4096
+   read=3 write=1 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.424
+ rule=notify
+   R2 read page 0 inside the window: True, got=b'A'; write() took 354 ms
+  [OK ] read of page 0 after the write returned: got=b'B'x4096 want=b'B'x4096
+   read=4 write=1 fired=1 getattr=4 open=4 deadlock=0 cpu_s=0.442
+
+=== X1 16 pages, 4 readers, 1 mapped reader, 2 openers back to back, 30 s
+ rule=none
+  [STALE] pread read off=31488 len=8128: word at 36312 (page 8 +3544) got=22 want>=34
+  [STALE] pread read off=33928 len=5224: word at 36312 (page 8 +3544) got=22 want>=34
+  [STALE] pread read off=36784 len=4080: word at 36784 (page 8 +4016) got=24 want>=34
+  [STALE] pread read off=10544 len=6280: word at 12056 (page 2 +3864) got=174 want>=182
+  writes=13053 reads=57149 stale=151 mmap_reads=77194 mmap_stale=406 opens=11157 stale_on_partial_last_page=47
+   daemon: read=46497 write=16570 fired=6263 getattr=57149 open=11164 deadlock=0 cpu_s=47.029 | fired_write_us n=6263 p50=120.8 p99=2972.1 max=13237.4 | plain_write_us n=10307 p50=109.4 p99=2434.9 max=15830.2 | inval_us n=0 | after_us n=0; cpu 46.58 s, 315.99 us/op
+ rule=mtime
+  [STALE] mmap read off=42920 len=6752: word at 49152 (page 12 +0) got=359 want>=408
+  [STALE] mmap read off=14032 len=1376: word at 14032 (page 3 +1744) got=801 want>=803
+  [STALE] pread read off=12864 len=5488: word at 12864 (page 3 +576) got=801 want>=803
+  [STALE] mmap read off=12312 len=3208: word at 12312 (page 3 +24) got=801 want>=803
+  writes=12264 reads=37883 stale=24 mmap_reads=43040 mmap_stale=149 opens=9616 stale_on_partial_last_page=4
+   daemon: read=47429 write=16445 fired=6157 getattr=37883 open=9623 deadlock=0 cpu_s=89.259 | fired_write_us n=6157 p50=122.7 p99=3214.1 max=11844.6 | plain_write_us n=10288 p50=100.9 p99=2721.8 max=23234.0 | inval_us n=0 | after_us n=0; cpu 42.22 s, 453.09 us/op
+
+=== X2 16 pages, 4 readers, 2 openers, 1-page writes, 30 s
+ rule=none
+  [STALE] pread read off=44320 len=5064: word at 47520 (page 11 +2464) got=1405 want>=1408
+  [STALE] pread read off=52752 len=1696: word at 52752 (page 12 +3600) got=3082 want>=3090
+  [STALE] pread read off=13984 len=7328: word at 16296 (page 3 +4008) got=3933 want>=3962
+  [STALE] pread read off=33096 len=5800: word at 33096 (page 8 +328) got=5534 want>=5579
+  writes=15971 reads=44796 stale=10 mmap_reads=0 mmap_stale=0 opens=15722 stale_on_partial_last_page=4
+   daemon: read=50527 write=20501 fired=5193 getattr=44796 open=15728 deadlock=0 cpu_s=139.581 | fired_write_us n=5193 p50=120.8 p99=2968.8 max=12340.8 | plain_write_us n=15308 p50=106.7 p99=2691.9 max=10032.2 | inval_us n=0 | after_us n=0; cpu 50.31 s, 827.95 us/op
+ rule=mtime
+  [STALE] pread read off=32432 len=4248: word at 36640 (page 8 +3872) got=5245 want>=5249
+  writes=15927 reads=37533 stale=1 mmap_reads=0 mmap_stale=0 opens=15136 stale_on_partial_last_page=0
+   daemon: read=49137 write=20976 fired=5052 getattr=37533 open=15142 deadlock=0 cpu_s=188.320 | fired_write_us n=5052 p50=128.6 p99=2765.6 max=9955.2 | plain_write_us n=15924 p50=112.0 p99=2436.7 max=9303.8 | inval_us n=0 | after_us n=0; cpu 48.73 s, 911.52 us/op
+
+## nfs.py ext4 staged same two secs=45 rounds=30
+# kernel 7.0.0-56-generic x86_64, 4 CPUs, mount.nfs: (linux nfs-utils 2.6.4), leases-enable=0, 2026-12-23
+# 10.185.1.1:/root/out/nfs/export /root/out/nfs/a nfs4 rw,relatime,vers=4.2,rsize=1048576,wsize=1048576,namlen=255,hard,fatal_neterrors=ENETDOWN:ENETUNREACH,proto=tcp,timeo=600,retrans=2,sec=sys,clientaddr=10.185.1.2,local_lock=none,addr=10.185.1.1 0 0
+# 10.185.2.1:/root/out/nfs/export /root/out/nfs/b nfs4 rw,relatime,vers=4.2,rsize=1048576,wsize=1048576,namlen=255,hard,fatal_neterrors=ENETDOWN:ENETUNREACH,proto=tcp,timeo=600,retrans=2,sec=sys,clientaddr=10.185.2.2,local_lock=none,addr=10.185.2.1 0 0
+
+=== EX1 16 pages, 4 readers, 1 mapped reader, 2 openers, writes up to 3 pages, on ext4, 45 s (expected: 0 stale)
+  writes=807725 reads=2603698 stale=0 mmap_reads=2674683 mmap_stale=0 opens=2730252 stale_on_partial_last_page=0
+  locks=27195
+
+=== EX2 16 pages, 4 readers, 2 openers, 1-page writes, on ext4, 45 s (expected: 0 stale)
+  writes=1805139 reads=3159250 stale=0 mmap_reads=0 mmap_stale=0 opens=3183573 stale_on_partial_last_page=0
+  locks=29236
+
+=== NS1 R1 and R2 read() (expected: 0 stale)
+  stale=0 of 30 rounds; R2 returned before the write() in 0, with the new bytes in 0; pages dropped in 30; write() p50 360 ms
+
+=== NS2 R1 a mapped read, R2 read() (expected: 0 stale)
+  stale=0 of 30 rounds; R2 returned before the write() in 0, with the new bytes in 0; pages dropped in 30; write() p50 360 ms
+
+=== NM1 R1 and R2 mapped reads (expected: 0 stale)
+  stale=0 of 30 rounds; R2 returned before the write() in 30, with the new bytes in 30; pages dropped in 30; write() p50 359 ms
+
+=== NX1 16 pages, 4 readers, 1 mapped reader, 2 openers, writes up to 3 pages, on one NFS client, 45 s (expected: 0 stale)
+  writes=14770 reads=529959 stale=0 mmap_reads=4152783 mmap_stale=0 opens=15292 stale_on_partial_last_page=0
+  locks=429
+  client B's changes=1453; client A's page drops=428
+
+=== NX2 16 pages, 4 readers, 2 openers, 1-page writes, on one NFS client, 45 s (expected: 0 stale)
+  writes=12210 reads=311167 stale=0 mmap_reads=0 mmap_stale=0 opens=22364 stale_on_partial_last_page=0
+  locks=790
+  client B's changes=1895; client A's page drops=787
+
+=== NT-open writer on client A, 3 readers on client B, 45 s (expected: 0 stale)
+  open: writes=1971 reads=36475 stale=0 reads_that_saw_a_newer_write=4659 noise=3395015
+  client B's page drops=1971
+
+=== NT-lock writer on client A, 3 readers on client B, 45 s (expected: 0 stale)
+  lock: writes=1759 reads=1355 stale=0 reads_that_saw_a_newer_write=648 noise=3725364
+  client B's page drops=3033
+
+=== NT-slot writer on client A, 3 readers on client B, 45 s (expected: 0 stale)
+  slot: writes=1835 reads=6130 stale=0 reads_that_saw_a_newer_write=589 noise=1353826
+  client B's page drops=6640
+
+=== NT-held writer on client A, 3 readers on client B, 45 s (expected: stale, NFS promises nothing)
+  [STALE] off=55296 len=8704: word at 55296 got=1 want>=3
+  [STALE] off=56832 len=8704: word at 56832 got=1 want>=3
+  [STALE] off=57856 len=5120: word at 57856 got=1 want>=3
+  held: writes=3522 reads=3020603 stale=2916257 reads_that_saw_a_newer_write=115 noise=0
+  client B's page drops=16
+
+## nfs.py same two secs=30 leases=1
+# kernel 7.0.0-56-generic x86_64, 4 CPUs, mount.nfs: (linux nfs-utils 2.6.4), leases-enable=1, 2026-12-23
+# 10.185.1.1:/root/out/nfs/export /root/out/nfs/a nfs4 rw,relatime,vers=4.2,rsize=1048576,wsize=1048576,namlen=255,hard,fatal_neterrors=ENETDOWN:ENETUNREACH,proto=tcp,timeo=600,retrans=2,sec=sys,clientaddr=10.185.1.2,local_lock=none,addr=10.185.1.1 0 0
+# 10.185.2.1:/root/out/nfs/export /root/out/nfs/b nfs4 rw,relatime,vers=4.2,rsize=1048576,wsize=1048576,namlen=255,hard,fatal_neterrors=ENETDOWN:ENETUNREACH,proto=tcp,timeo=600,retrans=2,sec=sys,clientaddr=10.185.2.2,local_lock=none,addr=10.185.2.1 0 0
+
+=== NX1 16 pages, 4 readers, 1 mapped reader, 2 openers, writes up to 3 pages, on one NFS client, 30 s (expected: 0 stale)
+  writes=9444 reads=315242 stale=0 mmap_reads=2250850 mmap_stale=0 opens=9754 stale_on_partial_last_page=0
+  locks=268
+  client B's changes=908; client A's page drops=268
+
+=== NX2 16 pages, 4 readers, 2 openers, 1-page writes, on one NFS client, 30 s (expected: 0 stale)
+  writes=6502 reads=191534 stale=0 mmap_reads=0 mmap_stale=0 opens=14074 stale_on_partial_last_page=0
+  locks=510
+  client B's changes=1173; client A's page drops=510
+
+=== NT-open writer on client A, 3 readers on client B, 30 s (expected: 0 stale)
+  open: writes=1247 reads=23832 stale=0 reads_that_saw_a_newer_write=2973 noise=2212267
+  client B's page drops=1240
+
+=== NT-lock writer on client A, 3 readers on client B, 30 s (expected: 0 stale)
+  lock: writes=986 reads=987 stale=0 reads_that_saw_a_newer_write=374 noise=2262215
+  client B's page drops=1920
+
+=== NT-slot writer on client A, 3 readers on client B, 30 s (expected: 0 stale)
+  slot: writes=702 reads=4111 stale=0 reads_that_saw_a_newer_write=280 noise=923308
+  client B's page drops=4180
+
+=== NT-held writer on client A, 3 readers on client B, 30 s (expected: stale, NFS promises nothing)
+  [STALE] off=46592 len=6144: word at 51712 got=1 want>=3
+  [STALE] off=48640 len=7168: word at 51712 got=1 want>=3
+  [STALE] off=40960 len=12288: word at 51712 got=1 want>=3
+  held: writes=1943 reads=4307850 stale=4151249 reads_that_saw_a_newer_write=68 noise=0
+  client B's page drops=12
+
+## nfs.py same secs=90 lockers=8
+# kernel 7.0.0-56-generic x86_64, 4 CPUs, mount.nfs: (linux nfs-utils 2.6.4), leases-enable=0, lockers=8, 2026-12-23
+# 10.185.1.1:/root/out/nfs/export /root/out/nfs/a nfs4 rw,relatime,vers=4.2,rsize=1048576,wsize=1048576,namlen=255,hard,fatal_neterrors=ENETDOWN:ENETUNREACH,proto=tcp,timeo=600,retrans=2,sec=sys,clientaddr=10.185.1.2,local_lock=none,addr=10.185.1.1 0 0
+# 10.185.2.1:/root/out/nfs/export /root/out/nfs/b nfs4 rw,relatime,vers=4.2,rsize=1048576,wsize=1048576,namlen=255,hard,fatal_neterrors=ENETDOWN:ENETUNREACH,proto=tcp,timeo=600,retrans=2,sec=sys,clientaddr=10.185.2.2,local_lock=none,addr=10.185.2.1 0 0
+
+=== NX1 16 pages, 4 readers, 1 mapped reader, 2 openers, writes up to 3 pages, on one NFS client, 90 s (expected: 0 stale)
+  writes=16621 reads=516526 stale=0 mmap_reads=3683965 mmap_stale=0 opens=18787 stale_on_partial_last_page=0
+  locks=6364
+  client B's changes=2393; client A's page drops=1699
+
+=== NX2 16 pages, 4 readers, 2 openers, 1-page writes, on one NFS client, 90 s (expected: 0 stale)
+  writes=11934 reads=273799 stale=0 mmap_reads=0 mmap_stale=0 opens=20746 stale_on_partial_last_page=0
+  locks=6930
+  client B's changes=2198; client A's page drops=1684
