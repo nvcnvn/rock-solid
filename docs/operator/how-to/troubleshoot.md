@@ -161,6 +161,17 @@ uses it.
   for ..."): another node lost its session, a node's daemon restarted, or a volume is being deleted, and the
   group's leader must hear so from the control plane before it serves on. It takes milliseconds; if it lasts, bring the control plane back, or fix the network between
   the leader's node, which `explain group` names, and the control plane. Changes to files wait meanwhile and none is lost.
+- **A deleted or truncated file's space can't be freed yet** (`purge_stalled`, "it can't free chunk 4 of inode
+  0x2a"): a write that extends that file waits; other files are not held up. The line says why:
+  - *The PG does not serve*, or *no disk that is up holds the chunk's newest copy*: bring back the disks
+    `explain pg` names. If none will return, you can [give the chunks up](disks.md#give-up-chunks-no-disk-holds),
+    but that takes every unfound chunk of the PG, those of files still in use too, which lose their last writes.
+    When only a deleted file waits, and nobody needs its space, leave it.
+  - *The PG refuses to free it*: one of its disks is full. [Add a disk](disks.md#add-a-disk) to the pool, so that chunks move off it.
+  - *The PG is active but does not answer in time*: its disks are all there. Check the network from the node the
+    line names to the PG's primary, and that node's disks for a slow one.
+
+  It clears within seconds once the PG takes the request again, or within a few minutes when several PGs were slow.
 - **SAFETY CHECK FAILED:** the [auditor](../reference/health.md#safety-check-failed) saw something the
   protocol forbids. Take a [support bundle](#collect-a-support-bundle) before anything else, and open an
   issue with it.
