@@ -8,6 +8,8 @@ Machine: 4 CPUs, 15 GB, Linux 6.18, PostgreSQL 16 (apt.postgresql.org has no 18 
 | kills-cloud.sh 4, rounds 2 to 5 | FAILED: late-read, late-read-open, nothing else | 2343 s | 4 of 6 pass | 12 daemon phases: 132 kills, 62 met a call, 44 PANICs; 0 lost rows in all 24 phases |
 | late cases alone, regexp corrected to `sync -d` | PASSED | 50 s | 6 of 6 pass | |
 | late cases alone, build that never buffers a write | FAILED, as it should | 116 s | 5 of 6 say "no crash lost a write" | |
+| kills-cloud.sh 4, rounds 6 to 9 | FAILED: late-read, late-read-open, nothing else | 2353 s | 4 of 6 pass | 0 lost rows in all 24 phases |
+| a PostgreSQL that cannot start | FAILED, as it should (server:start) | 268 s | | a Python traceback in the output |
 
 Found so far:
 - BLOCKING (run): late-read and late-read-open cannot pass. The product prints `sync -d {}` since 58beea26d; scripts/posix-kills.py:278 looks for `sync {}`.
