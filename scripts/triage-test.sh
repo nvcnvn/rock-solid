@@ -3,9 +3,10 @@
 # leaves no protocol trace, or one with no protocol step, is no-model-trace; a seed that passes is
 # not-reproduced; an issue with no replay at a commit of origin/main is triage-failed; a voter plant's
 # trace, which the spec rejects, is code-drift, and triage-error when TLC cannot start; the same trace
-# on the spec variant of neg-eager.cfg is protocol-suspect, as is a merge plant's trace whose break an
-# AtEnd wrapper checks, and the near-trace search from each finds its invariant broken within its depth. Not part of lint: it runs a seed of
-# a Go test and TLC, each reserved through the resource ledger.
+# on the spec variant of neg-eager.cfg is protocol-suspect, as is an epoch plant's trace whose break an
+# AtEnd wrapper checks, and the near-trace search from each finds its invariant broken within its depth. Not part of lint: it runs seeds of
+# Go tests and TLC, each reserved through the resource ledger; lint-full.yml runs it nightly.
+#   scripts/triage-test.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -87,16 +88,17 @@ expect "a planted rule" "add-label code-drift" "$tmp/drift"
 HEAP=1m scripts/triage.sh -dry-run -trace "$trace" >"$tmp/crash" 2>&1 || true
 expect "TLC that crashes" "add-label triage-error" "$tmp/crash"
 
-# An invariant the epoch trace spec checks once the trace is taken, through an AtEnd wrapper, is the
-# model's (suspect-review blocker 1): on its spec variant, the mergeOnDropped plant's seed 8 breaks
-# MergesOnKept at its last line.
-mkdir "$tmp/merge"
-CONFORM_DIR=$tmp/merge CONFORM_PLANTS=mergeOnDropped GOMEMLIMIT=3GiB go test -count=1 -parallel 2 ./internal/chunkstore -run '^TestPlantsKeepTraces$' \
-	-seeds.first 8 -seeds 1 >"$tmp/go" 2>&1 || { cat "$tmp/go"; exit 1; }
-SPEC_SET='Bugs = {"ListerOrders", "MergeOnDropped"}' WORKERS=2 HEAP=3g NEAR_SECONDS=300 \
-	scripts/triage.sh -dry-run -trace "$tmp/merge/mergeOnDropped-8.trace" >"$tmp/atend" 2>&1 || true
+# An invariant the epoch trace spec checks once the trace is taken, through an AtEnd wrapper, is the model's (suspect-review blocker 1): on its
+# spec variant, the reportDecided plant breaks TablesForward at its trace's last line, on every seed, as a primary that reports each interval it
+# decided soon reports one that never activated.
+mkdir "$tmp/report"
+CONFORM_DIR=$tmp/report CONFORM_PLANTS=reportDecided GOMEMLIMIT=3GiB go test -count=1 -parallel 2 ./internal/chunkstore -run '^TestPlantsKeepTraces$' \
+	-seeds.first 0 -seeds 1 >"$tmp/go" 2>&1 || { cat "$tmp/go"; exit 1; }
+SPEC_SET='Bugs = {"ReportBeforeActivate"}' WORKERS=2 HEAP=3g NEAR_SECONDS=300 \
+	scripts/triage.sh -dry-run -trace "$tmp/report/reportDecided-0.trace" >"$tmp/atend" 2>&1 || true
 expect "an invariant checked at the trace's end" "add-label protocol-suspect" "$tmp/atend"
-expect "its near search, from before the first state breaking it" "MergesOnKept: [A-Z]" "$tmp/atend"
+expect "it broke at the last line" 'invariant TablesForward broken by line \([0-9]*\) of \1,' "$tmp/atend"
+expect "its near search, from before the first state breaking it" "TablesForward: [A-Z]" "$tmp/atend"
 if grep -qE '(/var/folders|/tmp)/' "$tmp/atend"; then
 	echo "FAIL the comment names a path of this machine:"
 	cat "$tmp/atend"
@@ -106,4 +108,5 @@ else echo "ok   the comment names no path of this machine"; fi
 SPEC_SET="CatchUpFirst = FALSE" WORKERS=2 HEAP=3g NEAR_SECONDS=300 scripts/triage.sh -dry-run -trace "$trace" >"$tmp/suspect" 2>&1 || true
 expect "the rule's spec variant" "add-label protocol-suspect" "$tmp/suspect"
 expect "the near-trace search" "VotersCaughtUp: " "$tmp/suspect"
+[ $failed = 1 ] || echo "triage-test: ok"
 exit $failed

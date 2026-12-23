@@ -25,4 +25,4 @@ SQLite's full tests on a mount (sqlitefull, 6 parts, Friday)	sqlite.yml	schedule
 Consistency checker over a simulated network (nightly maelstrom)	maelstrom.yml	schedule	.	^node, \d+ nodes:.*:valid\? true	2	26	cluster sizes passed
 The getting-started page's commands (nightly)	getting-started.yml	schedule	.	^getting-started.sh: all \d+ steps passed	1	26	run(s) passed
 Open random-seed bugs tried again (daily retriage)	retriage.yml	schedule	.	^(Triage of .*|retriage: no open sweep issue)	1	26	report(s)
-Every lint check and script test on main (nightly lint-full)	lint-full.yml	schedule	^lint$	^lint: every check passed, every test with it$	1	26	run(s) passed
+Every lint check and script test on main, and the test of the sweep issues' labels (nightly lint-full)	lint-full.yml	schedule	^(lint|triage)$	^(lint: every check passed, every test with it|triage-test: ok)$	2	26	jobs passed
