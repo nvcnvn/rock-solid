@@ -66,7 +66,7 @@ const (
 	FileFree
 	// FileUnlocked: 0 dirty, its answer taken, or the key found gone.
 	FileUnlocked
-	// FileDrain: term dirty, the answer to a drain asked by the owner of term sent.
+	// FileDrain: term|drain<<32 dirty, the answer to a drain asked by the owner of term sent.
 	FileDrain
 	// FileDrained: size cut, the attributes read with that answer taken, cut 1 when they show a truncate's purge pending.
 	FileDrained

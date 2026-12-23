@@ -108,6 +108,8 @@ type module struct {
 	// owned is the line of the newest owner's start, and freed the files a Txn of an earlier term freed since.
 	owned int
 	freed []uint64
+	// drains are the newest drain of each file, as FileDrain names it.
+	drains map[uint64]uint64
 	// txnTerm is the term the Txn at hand was proposed in.
 	txnTerm uint64
 }
@@ -282,7 +284,7 @@ func (m *module) read(recs []trace.Record) error {
 	m.now, m.fences, m.tables = map[uint64]*file{}, map[uint64]uint64{}, map[uint32]table{}
 	m.fenced, m.acked = map[uint64]bool{}, map[uint64]bool{}
 	m.was, m.raised, m.settlers = map[uint64][]past{}, map[int]bool{}, map[uint64][]string{}
-	m.resized, m.stale = map[resize]bool{}, map[uint64]uint64{}
+	m.resized, m.stale, m.drains = map[resize]bool{}, map[uint64]uint64{}, map[uint64]uint64{}
 	for _, ino := range m.files {
 		f := created(recs, ino)
 		m.now[ino], m.created = &f, append(m.created, fmt.Sprint(f.end))
@@ -376,22 +378,23 @@ func raised(old, f file) bool {
 	return false
 }
 
-// byteOf is the spec's byte of the write that record i, a FileSent, sent: its last. One that never ended, as its client
-// crashed, and whose bytes a later settle found has the last byte that it found, as the write that settled them may end
+// byteOf is the spec's byte of the write that record i, a FileSent, sent: its last. One that failed, or never ended,
+// as its client crashed, and whose bytes a later settle found has the last byte that it found, as the write that settled them may end
 // where it does.
 func (m *module) byteOf(i int) uint64 {
 	w := &m.recs[i]
-	end, settled := w.Fields[3], false
+	end, settled, failed := w.Fields[3], false, false
 	for j := i + 1; j < len(m.recs); j++ {
 		r := &m.recs[j]
 		if r.Fields[0] != w.Fields[0] {
 			continue
 		}
-		if r.Fields[1] == w.Fields[1] && (fileStep(r, trace.FileUnwritten) || fileStep(r, trace.FileWrote) && r.Fields[3] == w.Fields[3]) {
+		failed = failed || r.Fields[1] == w.Fields[1] && fileStep(r, trace.FileUnwritten)
+		if r.Fields[1] == w.Fields[1] && !failed && fileStep(r, trace.FileWrote) && r.Fields[3] == w.Fields[3] {
 			end = w.Fields[3]
 			break
 		}
-		if stale := r.Fields[4] >> 1; fileStep(r, trace.FileSettles) && stale <= end && !settled {
+		if stale := r.Fields[4] >> 1; fileStep(r, trace.FileSettles) && stale <= end && (stale-1)/core.ChunkSize == (end-1)/core.ChunkSize && !settled {
 			end, settled = stale, true
 		}
 	}
@@ -461,6 +464,61 @@ func (m *module) landed(ok bool, is func(p punch) bool) {
 	}
 }
 
+// earlier writes the lines of the punches that landed before the one record n answers, though their answers come later:
+// those of an older purger on the same chunk, as the store refuses them after a newer one's.
+func (m *module) earlier(n int) {
+	i := slices.IndexFunc(m.sent, m.answered(&m.recs[n]))
+	if i < 0 {
+		return
+	}
+	p := m.sent[i]
+	type number struct {
+		node  uint32
+		token uint64
+	}
+	anew := map[number]bool{}
+	for j := range m.recs[n+1:] {
+		r := &m.recs[n+1+j]
+		if r.Name != trace.OutPurge {
+			continue
+		}
+		switch step := trace.PurgeStep(r.Fields[1]); {
+		case step == trace.PurgePunch:
+			anew[number{r.Node, r.Fields[3]}] = true
+		case step == trace.PurgePunched && r.Fields[3] != 0 && !anew[number{r.Node, r.Fields[2]}]:
+			is := m.answered(r)
+			m.landed(true, func(q punch) bool {
+				return is(q) && q.ino == p.ino && q.at>>32 == p.at>>32 && q.incarnation < p.incarnation
+			})
+		}
+	}
+}
+
+// answered reports whether r is the answer to a punch.
+func (m *module) answered(r *trace.Record) func(punch) bool {
+	return func(p punch) bool { return p.node == r.Node && p.token == r.Fields[2] }
+}
+
+// counts reports whether the owner may have counted the answer to a drain that record n sent. One refused before keeps
+// its node's claims, and the owner asks again.
+func (m *module) counts(n int) bool {
+	d := &m.recs[n]
+	for i := range m.recs[n+1:] {
+		r := &m.recs[n+1+i]
+		if r.Fields[0] != d.Fields[0] {
+			continue
+		}
+		if r.Name == trace.OutPurge && trace.PurgeStep(r.Fields[1]) == trace.PurgeCounted && r.Fields[2] == d.Fields[1] {
+			return true
+		}
+		if r.Name == trace.OutFile && r.Fields[1] == d.Fields[1] && (fileStep(r, trace.FileDrained) ||
+			fileStep(r, trace.FileRefused) && trace.FileStep(r.Fields[3]) == trace.FileDrain) {
+			return fileStep(r, trace.FileDrained)
+		}
+	}
+	return true
+}
+
 // left takes what a Txn left of a file.
 func (m *module) left(r *trace.Record) error {
 	f, a, b, c := m.now[r.Fields[0]], r.Fields[2], r.Fields[3], r.Fields[4]
@@ -489,7 +547,7 @@ func (m *module) left(r *trace.Record) error {
 
 // fileLines are the lines of a client's steps. Its Txns are lines where they apply.
 var fileLines = map[trace.FileStep]string{trace.FileOpening: "opening", trace.FileOpened: "opened", trace.FileReleased: "released",
-	trace.FileDrain: "answer", trace.FileDrained: "heard"}
+	trace.FileDrained: "heard"}
 
 func (m *module) fileStep(n int, r *trace.Record) error {
 	ino, session, step := r.Fields[0], r.Fields[1], trace.FileStep(r.Fields[2])
@@ -505,10 +563,10 @@ func (m *module) fileStep(n int, r *trace.Record) error {
 		if i < 0 {
 			return fmt.Errorf("session %d has no write of file %d in flight", session, ino)
 		}
-		m.line("stored", "n |-> %q, i |-> %d, b |-> %d", node(session), m.file(ino), m.writing[i].at)
+		m.line("stored", "n |-> %q, i |-> %d, b |-> %d, ok |-> %s", node(session), m.file(ino), m.writing[i].at, boolTLA(step == trace.FileWrote))
 		m.writing = slices.Delete(m.writing, i, i+1)
-	case step == trace.FileRefused && trace.FileStep(r.Fields[3]) == trace.FileDrain:
-		m.line("heard", "n |-> %q, i |-> %d", node(session), m.file(ino))
+	case step == trace.FileDrain && m.counts(n):
+		m.line("answer", "n |-> %q, i |-> %d, now |-> %s", node(session), m.file(ino), boolTLA(r.Fields[3] == m.drains[ino]))
 	case fileLines[step] != "":
 		m.line(fileLines[step], "n |-> %q, i |-> %d", node(session), m.file(ino))
 	case step == trace.FileResize:
@@ -597,8 +655,11 @@ func (m *module) step(n int, r *trace.Record) error {
 		m.line("punch", "i |-> %d, c |-> %d, lo |-> %d, t |-> %d, own |-> %s, fl |-> {%s}", i, a>>32,
 			m.at(a>>32*core.ChunkSize+a&(1<<32-1)), m.punches, boolTLA(r.Node == m.owner && c&(1<<32-1) == m.term), strings.Join(fl, ", "))
 	case trace.PurgePunched:
+		if !m.lands && b != 0 {
+			m.earlier(n)
+		}
 		if !m.lands || b == 0 {
-			m.landed(b != 0, func(p punch) bool { return p.node == r.Node && p.token == a })
+			m.landed(b != 0, m.answered(r))
 		}
 	case trace.PurgeLanded:
 		m.landed(c != 0, func(p punch) bool { return p.ino == r.Fields[0] && p.at == a && p.incarnation == b })
@@ -638,6 +699,7 @@ func (m *module) step(n int, r *trace.Record) error {
 	case trace.PurgeClose:
 		m.line("close", "n |-> %q, i |-> %d", by, i)
 	case trace.PurgeDrain:
+		m.drains[r.Fields[0]] = m.term | a<<32
 		m.line("drain", "i |-> %d, waits |-> %d", i, b)
 	case trace.PurgeCounted:
 		m.line("counted", "n |-> %q, i |-> %d, mark |-> %d", by, i, m.at(c))
