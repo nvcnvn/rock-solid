@@ -259,10 +259,16 @@ func (m *Mount) resend() {
 func pqHash(unique uint64) uint64 { return (unique &^ 1) * 0x61C8864680B583EB >> 56 }
 
 func (m *Mount) send(r *fuseproto.Request, then func(errno int32, body []byte) error) {
-	m.unique += 2 // fuse_get_unique_locked (dev.c): FUSE_REQ_ID_STEP
-	r.Unique = m.unique
+	r.Unique = m.Number() // fuse_get_unique_locked (dev.c): FUSE_REQ_ID_STEP
 	m.queue = append(m.queue, fuseproto.AppendRequest(nil, r))
 	m.replies[r.Unique] = then
+}
+
+// Number takes the next request ID for a request the run makes in the kernel's place, which it hands
+// the daemon after those the kernel holds.
+func (m *Mount) Number() uint64 {
+	m.unique += 2
+	return m.unique
 }
 
 func (m *Mount) block(f func()) { m.blocked = append(m.blocked, f) }

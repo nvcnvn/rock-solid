@@ -3,6 +3,7 @@ package fsclient
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"slices"
 	"testing"
 
@@ -29,6 +30,8 @@ type mount struct {
 	ctx    core.Context
 	out    Output
 	unique uint64
+	// others counts the machines otherNode made.
+	others uint64
 	now    int64
 	data   map[uint64][]byte
 	// vers counts each chunk's versions, once it was written or punched.
@@ -123,7 +126,13 @@ func (h *mount) scanNow(rd Read) []meta.KV {
 }
 
 func (h *mount) answerTxn(s TxnSend) {
-	r := h.apply(s.Txn)
+	var r meta.Result
+	if err := h.s.Apply(s.Txn, &r); errors.Is(err, meta.ErrForgotten) {
+		h.m.TxnDone(&h.ctx, s.Token, nil, err, &h.out)
+		return
+	} else if err != nil {
+		h.t.Fatal(err)
+	}
 	h.m.TxnDone(&h.ctx, s.Token, &r, nil, &h.out)
 }
 

@@ -173,6 +173,7 @@ type Scheduler struct {
 	connID   uint64
 	cuts     []link
 	queues   []link
+	late     lateCopies
 	choices  []Choice
 	out      []core.Action
 	trace    []byte
@@ -207,6 +208,8 @@ type item struct {
 	// reserve is set on a recovery's image (core.Action.Reserve), which the receiver takes into its
 	// pool's reserve.
 	reserve bool
+	// late is set on a late copy (LateCopies), on no connection.
+	late bool
 }
 
 // Node is one simulated node: its clocks, disks and buffer pool, and the loops and actors of its current incarnation.

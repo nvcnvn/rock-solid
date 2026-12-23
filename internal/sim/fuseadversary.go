@@ -15,7 +15,8 @@ import (
 //     come from different processes, a process waiting on its own, or one is a RELEASE, which
 //     waits behind max_background (fuse_request_send_background, dev.c); any of them could have
 //     been queued first, as a process may be preempted after its last step and before it queues
-//     its request. An INTERRUPT goes before every request, and resent requests before the rest
+//     its request. One queued first has the lowest ID, taken under the queue's lock
+//     (fuse_dev_queue_req). An INTERRUPT goes before every request, and resent requests before the rest
 //     (fuse_dev_do_read and fuse_resend, dev.c).
 //   - Before a read of the device, it may drop a page no request holds, clean as every page
 //     without writeback_cache is, as reclaim does (shrink_folio_list, mm/vmscan.c, unmapping a
@@ -47,7 +48,20 @@ func (m *Mount) pick() int {
 	if i := slices.IndexFunc(m.queue, func(f []byte) bool { return binary.LittleEndian.Uint64(f[8:])&fuseproto.UniqueResend != 0 }); i >= 0 {
 		return i
 	}
-	return int(m.adv.Below(uint64(len(m.queue))))
+	i := int(m.adv.Below(uint64(len(m.queue))))
+	m.first(i)
+	return i
+}
+
+// first gives request i of the queue its lowest ID, as had it been queued first, and each one before it the next's.
+func (m *Mount) first(i int) {
+	for j := i - 1; j >= 0; j-- {
+		a, b := m.queue[i][8:], m.queue[j][8:]
+		ua, ub := binary.LittleEndian.Uint64(a), binary.LittleEndian.Uint64(b)
+		m.replies[ua], m.replies[ub] = m.replies[ub], m.replies[ua]
+		binary.LittleEndian.PutUint64(a, ub)
+		binary.LittleEndian.PutUint64(b, ua)
+	}
 }
 
 func (m *Mount) mischief() {

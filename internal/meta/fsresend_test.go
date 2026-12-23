@@ -243,7 +243,7 @@ func fsResendRun(t *testing.T, seed uint64) error {
 	h.f.CaseIndex = seed%2 == 0
 	w := &fsWork{h: h}
 	rng := rand.New(rand.NewPCG(seed, 1))
-	return resendRun(t, h.s, rng, 300, func(mount uint32, id, oldest uint64) func() (Txn, bool) {
+	return resendRun(t, h.s, seed, rng, 300, func(mount uint32, id, oldest uint64) func() (Txn, bool) {
 		return w.request(rng, Request{Session: 7, Mount: mount, ID: id, Oldest: oldest})
 	})
 }
@@ -256,7 +256,7 @@ func TestResentFSOpsAreSent(t *testing.T) {
 		h := newFS(t)
 		w := &fsWork{h: h}
 		rng := rand.New(rand.NewPCG(seed, 1))
-		err := resendRun(t, h.s, rng, 300, func(mount uint32, id, oldest uint64) func() (Txn, bool) {
+		err := resendRun(t, h.s, seed, rng, 300, func(mount uint32, id, oldest uint64) func() (Txn, bool) {
 			send := w.request(rng, Request{Session: 7, Mount: mount, ID: id, Oldest: oldest})
 			var replay, first []byte
 			return func() (Txn, bool) {

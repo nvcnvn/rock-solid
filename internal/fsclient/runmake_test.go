@@ -64,6 +64,9 @@ func (mk *maker) done(call string, errno int32) {
 	if errno != 0 && errno != int32(EIO) && r.errnoErr == nil {
 		r.errnoErr = fmt.Errorf("on daemon %d, process %d's %s of %q, a name of its own, failed with errno %d", mk.d.k, mk.pid, call, mk.name, errno)
 	}
+	if r.gone != nil && call == "unlink" && errno == 0 {
+		r.gone[mk.name] = true
+	}
 	mk.busy, mk.made = false, !mk.made && errno == 0
 }
 
