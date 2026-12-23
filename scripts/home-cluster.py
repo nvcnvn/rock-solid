@@ -318,7 +318,15 @@ def work_sqlite(d, me, stop, _):
         # A failed transaction prints "<Unix time it began> ..." itself, and exits 3 or 4.
         rc = subprocess.run([sys.executable, "sqlite.py", "write", f"{d}/db", f"{me}.{i}", "w-sqlite.acked", stop], check=False).returncode
         if rc not in (0, 3, 4):
-            print(f"BAD the SQLite writer exits {rc}", flush=True)
+            # Diagnosis: a writer that wakes from a pause can read a malformed database. Is it the file, or what this kernel caches?
+            print(f"SQLITE the writer exits {rc}", flush=True)
+            for n in range(4):
+                time.sleep((0, 5, 20, 30)[n])
+                if n == 3:
+                    subprocess.run(["sh", "-c", "echo 3 >/proc/sys/vm/drop_caches"], check=False)
+                c = subprocess.run([sys.executable, "sqlite.py", "check", f"{d}/db"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+                print(f"SQLITE check {n}{', caches dropped' if n == 3 else ''}: exit {c.returncode}: {(c.stdout.strip().splitlines() or [''])[-1][:300]}", flush=True)
+            subprocess.run(["sh", "-c", f"dd if={d}/db of=logs/db-{me}-{i}-direct iflag=direct bs=1M; cp {d}/db logs/db-{me}-{i}-cached; ls -la {d}/ | grep ' db'"], check=False)
         time.sleep(1)
 
 
@@ -1103,6 +1111,11 @@ class Run:
         self.history()
         if not self.a.faults:  # diagnosis: the job has 60 minutes
             self.compare(mounts, "every machine up")
+        if self.a.suite == "night" and self.a.faults:
+            for m in mounts:
+                self.push(m, f"{m.name}-w-sqlite.acked")
+                x = m.sh(f"python3 sqlite.py check mnt/w/db {m.name}-w-sqlite.acked; grep SQLITE logs/w-sqlite.log", 1200)
+                self.log(f"SQLite from {m.name}:", x["out"].strip()[-1200:])
         if self.a.suite == "night" and not self.a.faults:
             for m in mounts:
                 acks = [f"{x.name}-w-sqlite.acked" for x in mounts]
