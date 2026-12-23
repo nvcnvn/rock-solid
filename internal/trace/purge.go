@@ -5,8 +5,8 @@ type PurgeStep uint64
 
 // Purge steps. A step of a group rather than of a file has ino 0.
 const (
-	// PurgeTxn: index i session, the i-th Txn of the log's entry at index applied, by a mount of
-	// session, 0 for a server's own. What it left of each file it names follows.
+	// PurgeTxn: index i|term<<32 session, the i-th Txn of the log's entry of term at index applied,
+	// by a mount of session, 0 for a server's own. What it left of each file it names follows.
 	PurgeTxn PurgeStep = iota + 1
 	// PurgeSize: size links ctime, what a file has of each.
 	PurgeSize

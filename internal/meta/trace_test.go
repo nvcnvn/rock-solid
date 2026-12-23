@@ -61,7 +61,7 @@ func TestAServerWithNoTraceRecordsForFree(t *testing.T) {
 	if n := testing.AllocsPerRun(100, func() {
 		sv.reg.trace.note(1, trace.PurgePunch, core.ChunkSize, 2, 3)
 		sv.traceRun(&p)
-		s.traceTxn(1, 0)
+		s.traceTxn(1, 0, 1)
 	}); n != 0 {
 		t.Fatalf("%v allocations", n)
 	}
