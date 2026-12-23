@@ -53,7 +53,7 @@ func (m *Machine) Reclaim(dst []uint64) []uint64 {
 		}
 		if n := m.nodes[ino]; n != nil && (o.req.Opcode == fuseproto.OpOpen || o.req.Opcode == fuseproto.OpCreate) && !m.plant.handOutFirst {
 			m.change(n)
-			o.unheard = o.trunc
+			o.unheard = o.unheard || o.trunc
 		}
 	}
 	return append(dst, m.held...)
@@ -104,18 +104,65 @@ func (m *Machine) stale(o *op, ino uint64) bool {
 	if m.plant.staleKept {
 		return false
 	}
-	if m.older(o, ino) || m.node(ino).last > o.fetch {
+	if o.step == stepShown {
+		return m.ran > o.fetch || m.overtaken(ino, o.fetch)
+	}
+	return m.older(o, ino) || m.node(ino).last > o.fetch || m.looking(o.fetch)
+}
+
+// looking reports a LOOKUP read after seq that has not yet read its entry, and so may name any inode.
+func (m *Machine) looking(seq uint64) bool {
+	return slices.ContainsFunc(m.ops, func(p *op) bool { return p.req.Opcode == fuseproto.OpLookup && !p.resolved && p.seq > seq })
+}
+
+// overtaken reports a request read after seq that waits for ino's attributes.
+func (m *Machine) overtaken(ino, seq uint64) bool {
+	return slices.ContainsFunc(m.ops, func(p *op) bool {
+		i, _ := attrWait(p)
+		return i == ino && p.seq > seq
+	})
+}
+
+// showable reports whether o, whose Txn landed or needs none (undone), may answer with the attributes held of ino. The kernel
+// takes those of a SETATTR, LINK or CREATE unchecked, and then drops the answers to the attribute requests
+// it sent before, so beside a later one, or in a lapse, o first reads them again (stepShown), as current
+// has a LOOKUP do. It counts only requests that wait for ino's attributes: they take one fetch together,
+// where a file's READs could keep o from ever answering.
+func (m *Machine) showable(o *op, ino uint64, out *Output) bool {
+	if m.left > 0 && !m.overtaken(ino, o.seq) {
 		return true
 	}
-	for _, p := range m.ops {
-		if p.req.Opcode == fuseproto.OpLookup && !p.resolved && p.seq > o.fetch {
-			return true
-		}
-	}
+	o.left, o.step = ino, stepShown
+	m.fetch(o, ino, false, out)
 	return false
 }
 
-// current reports whether o, a LOOKUP or GETATTR with its fetch answered, may answer with the
+// tookShown takes what showable read, and reports whether o goes on to its answer. The change landed, so a
+// file since gone, or a Read that failed, leaves o the attributes held.
+func (m *Machine) tookShown(o *op, out *Output) bool {
+	if o.errno != 0 {
+		o.errno, o.got[0] = 0, got{}
+		return true
+	}
+	if !m.current(o, out) {
+		return false
+	}
+	m.took(o, o.left)
+	return true
+}
+
+// landedEntry is the entry of ino, a file there before o, whose Txn landed. Its attributes get no timeout
+// beside a later LOOKUP that may name ino, whose answer the kernel drops, or when showable's read failed: the
+// next stat or read asks again.
+func (m *Machine) landedEntry(o *op, ino uint64, a *meta.Attr) fuseproto.Entry {
+	e := m.entry(ino, a)
+	if m.looking(o.seq) || o.step == stepShown && !o.got[0].ok {
+		e.AttrValid, e.AttrValidNsec = 0, 0
+	}
+	return e
+}
+
+// current reports whether o, which attrWait names, with its fetch answered, may answer with the
 // attributes it fetched. It first hands them to the requests riding on an earlier fetch of the
 // same attributes. When they are stale, o waits for another's fetch of them sent after its own, or
 // fetches them again. A file other requests keep coming for has no round trip free of them, so
@@ -124,9 +171,10 @@ func (m *Machine) stale(o *op, ino uint64) bool {
 // first: the riders sent after o answer here, before o, and the rest after o's reply. The kernel
 // drops an attribute answer with every one sent before it (attr_version), and a reader whose
 // answer it drops reads on from its cache, so the answer it takes must have dropped the pages by
-// then. While the session lease has lapsed o waits, parked, for Leased, which fetches again: the
-// mount holds the requests read since (Mount.Request), which stale does not see, and an answer
-// from before the lapse would have the kernel drop theirs.
+// then. Only a SETATTR of the size answers before them all: until its answer the kernel takes no
+// attributes of the file (FUSE_I_SIZE_UNSTABLE). While the session lease has lapsed o waits, parked,
+// for Leased, which fetches again: the mount holds the requests read since (Mount.Request), which
+// stale does not see, and an answer from before the lapse would have the kernel drop theirs.
 func (m *Machine) current(o *op, out *Output) bool {
 	if m.lapsed(o) {
 		return false
@@ -134,7 +182,9 @@ func (m *Machine) current(o *op, out *Output) bool {
 	ino, dir := attrWait(o)
 	m.share(o, ino, dir)
 	if !m.stale(o, ino) {
-		m.runWoken(o.seq, out)
+		if !resizes(o) {
+			m.runWoken(o.seq, out)
+		}
 		return true
 	}
 	o.rides = m.sharer(o, ino, dir)
@@ -154,14 +204,16 @@ func (m *Machine) lapsed(o *op) bool {
 	return true
 }
 
-// attrWait is the inode whose attributes o waits for to answer a LOOKUP or GETATTR, and whether
-// as a directory, which reads its parent too; 0 for any other request or step.
+// attrWait is the inode whose attributes o waits for to answer a LOOKUP or GETATTR, or a request whose
+// Txn landed (showable), and whether as a directory, which reads its parent too; 0 for any other.
 func attrWait(o *op) (uint64, bool) {
 	switch {
 	case o.req.Opcode == fuseproto.OpLookup && o.step == 2:
 		return o.child, o.mode == meta.ModeDir
 	case (o.req.Opcode == fuseproto.OpGetattr || o.req.Opcode == fuseproto.OpStatx) && o.step == 1:
 		return o.req.NodeID, false
+	case o.step == stepShown:
+		return o.left, false
 	}
 	return 0, false
 }
@@ -214,11 +266,15 @@ func (m *Machine) unride(ino uint64, dir bool, out *Output) {
 	m.runWoken(0, out)
 }
 
-// runWoken runs the requests share or unride woke that the machine read after request seq, each
-// once. Each that answers runs those read after it first, so they answer latest-read first.
+func resizes(o *op) bool {
+	return o.req.Opcode == fuseproto.OpSetattr && o.req.Setattr.Valid&fuseproto.AttrSize != 0
+}
+
+// runWoken runs the requests share or unride woke that the machine read after request seq, or that set
+// the size, each once. Each that answers runs those read after it first, so they answer latest-read first.
 func (m *Machine) runWoken(seq uint64, out *Output) {
 	for i := 0; i < len(m.ops); {
-		if p := m.ops[i]; p.woken && p.seq > seq {
+		if p := m.ops[i]; p.woken && (p.seq > seq || resizes(p)) {
 			p.woken = false
 			m.run(p, out)
 			i = 0
@@ -519,6 +575,9 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		n.lookups++
 		a := shown(n)
 		e := m.entry(ino, &a)
+		if o.trunc || o.unheard || o.replayed {
+			e = m.landedEntry(o, ino, &a)
+		}
 		out.Replies = fuseproto.AppendCreate(out.Replies, o.req.Unique, &e, fuseproto.Open{Fh: fh, Flags: flags})
 	} else {
 		out.Replies = fuseproto.AppendOpen(out.Replies, o.req.Unique, fuseproto.Open{Fh: fh, Flags: flags})
