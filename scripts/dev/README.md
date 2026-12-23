@@ -6,7 +6,7 @@ your own worktree, whose committed HEAD they check.
 
 | Script | What for |
 | --- | --- |
-| `lane.py` | the table of the work under way: each lane's stage, last sign of life, gate and next step; decides which reviewed lanes gate alone or together, and sends them; looks for what is stuck |
+| `lane.py` (`lanecloud.py`) | the table of the work under way: each lane's stage, last sign of life, gate and next step; decides which reviewed lanes gate alone or together, and sends them; takes in what cloud sessions push; looks for what is stuck |
 | `pregate.sh` (`pregate-run.sh`) | the part of the gate's checks a change is most likely to fail, once before review and after each fix round; its last line names what it left to the gate, `--full` runs that too (all but the gate's fresh seeds and a few it names), `--models` runs only the model configurations named, on hosted, `--dry` prints the plan and both sizes |
 | `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners; while none has room it asks each again every 10 s |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
@@ -44,7 +44,7 @@ goes to a hosted runner once there was no room for 30 s.
 | `cancel.sh` | any run | the runs this machine started (`runs/own-runs.tsv`) |
 | `ci-supply.py` | runners, queue, ledgers, advice | the hosted queue, this machine's hosted jobs and ledger; `--advice` refuses |
 | `lane.py` | whole | the table, `free` and `plan`, which know only this machine's state; what changes a lane or sends one refuses |
-| `selftest.sh` | whole | leaves out `lane-selftest.sh` where git is older than 2.45, and says so |
+| `selftest.sh` | whole | leaves out `batch-selftest.sh` where git is older than 2.45, and says so |
 | `cloud-setup.sh`, `cloud-push.sh` | setup refuses; the push takes a `cloud/` branch anywhere | whole |
 | `../land.sh`, `land-after.sh`, `loops.sh`, `preempt-loop.sh`, `preempt.py`, `night-dispatch.sh`, `install.py`, `health.py`, `waits.py`, `opscheck.py`, `rs-ci.sh`, `rs-test.sh`, `../mac-runners.sh` | the coordinator's | refuse, and do nothing |
 
@@ -80,6 +80,9 @@ scripts/dev/lane.py plan                                       # which ready lan
 scripts/dev/lane.py ship bug12 --reviewed 4f2a91c              # one lane to the gate by hand
 scripts/dev/lane.py batch b1221a bug12:4f2a91c ui30:9c01d2e   # several reviewed lanes through one gate by hand; --dry shows the plan
 scripts/dev/lane.py batch-drop b1221a ui30                     # after the batch failed in ui30's package: b1221a-2 without it
+scripts/dev/lane.py fetch cloud/disks                          # what a cloud session pushed there, as lane disks; again for its new commits
+scripts/dev/lane.py publish bug12                              # bug12 as cloud/base-bug12, for a cloud session to start on
+scripts/dev/lane.py restack ui30                               # ui30 onto what it stands on, after that was rebased or changed
 scripts/dev/lane.py lander bug12                               # its lander again, after one that died
 scripts/dev/lane.py watch --dry                                # what is stuck now, writing nothing
 scripts/dev/lane.py listen                                     # waits for the watchdog's next finding; run it in the background
@@ -127,7 +130,7 @@ drop the one that fails.
 
 `night-dispatch.sh` runs `lane.py watch` every 10 minutes. It reports and never stops, cancels or restarts anything: a command under one of
 these scripts that should take seconds and still runs after 10 minutes, or such an ssh that `boxrun.sh` did not start; a request that waits over 10 minutes though it fits, on the Mac or
-the server; a runner that waiting runs name and that is gone; a lane with no sign of life for an hour; a gate that failed (with its cause, by `gatecause.py`), lost its lander, or has not landed hours after it was sent; a gate's run that GitHub
+the server; a runner that waiting runs name and that is gone; a lane with no sign of life for an hour, or a cloud session's with no push for 3; a gate that failed (with its cause, by `gatecause.py`), lost its lander, or has not landed hours after it was sent; a gate's run that GitHub
 left queued with no job for 30 minutes, with the command that starts another, whose pass `land.sh` then counts; under
 1,000 GitHub requests left, or no answer from GitHub in 3 minutes; a launchd job that is not loaded or makes no pass; advice of
 `ci-supply.py` that stands for 30 minutes; a machine that has not answered for a day, refuses our logins on two passes, or answers and got no boxrun for a day while runs
@@ -143,6 +146,51 @@ while nobody listened, and is then run again. While no listener is alive, every 
 **The workflow check.** Every 3 days, or a day after the last one when the machines, the runners or a workflow changed, the watchdog says that a
 check is due. The coordinator starts a session with the brief `workflow-check.md`, which reads the numbers (`waits.py`), holds every tool
 against the real setup, and reports at most 5 findings without fixing one. `workflow-check.tsv` in the state folder has a line a check.
+
+## Lanes in the cloud
+
+Only branches on origin pass between a cloud session and the Mac. The coordinator starts one with a brief as its prompt, since no script
+can, and puts it in the table: `lane.py set disks stage=building cloud=cloud/disks`. LIFE then says when that
+branch last moved (`push 40m`), as fetched every 10 minutes by the watchdog, until the session's report was fetched; the same `set` again
+says that a new session works on the lane.
+
+`fetch` makes the lane and its worktree at the session's commits. The session's last commit is `CLOUD-REPORT.md` alone: it never enters the
+lane, its text goes to `cloud-disks.md` in the state folder, and its presence turns the stage to `review`. From there it is a lane like any other, for
+`ready`, `plan`, `ship` and `batch`. Another fetch adds the commits that are new, also on a lane that was rebased since. When the Mac added
+commits too, it takes none and lists both sides: pick the cloud's by hand and fetch again, or let the next session start from
+`publish`. It refuses a branch that was rewritten, or holds a merge.
+
+Work stacks both ways. `publish` pushes a Mac lane, after the private check, as a branch that never moves: a lane that changed gets
+`cloud/base-bug12-2`. A session starts there, on `gate/<name>` or on main, not on another session's branch, which moves and holds a report. Where
+a session stacked two branches of its own, fetch the lower one first.
+`fetch` records what its lane stands on; for a Mac lane built on another lane, `restack ui30 disks` does. After the lower lane was
+changed, the table says `STACK: ui30 stands on disks as it was at ...`, and `ship` and `batch` refuse the old commits. `restack
+ui30` then moves its own commits over, one lane at a time from the bottom up; a review holds when the move left them unchanged, which it checks. After a gate under
+it failed: `restack ui30 main`, or the gate made anew. A session at work keeps the base it started from: restack after its fetch.
+
+**The brief.** Nobody answers a session and it sees none of our notes, so the brief holds all of it:
+
+```
+You are a lane session of the rock-solid project (a distributed file system in Go), alone on a cloud machine with 4 CPUs, 15 GB and root.
+FUSE mounts, loop devices and network namespaces work; KVM and tc netem do not. A coordinator reads your result later; nobody answers
+questions meanwhile, so decide and write down why.
+THE ITEM: <the checklist item or issue, by file and title>. Built already: <...>. Left, and yours: <...>.
+FIRST: read CLAUDE.md and follow it, and "On a cloud machine" in scripts/dev/README.md. Run scripts/dev/cloud-setup.sh. Set the git author to that of the
+newest commit on origin/main. Work on a new branch cloud/<name> from <origin/main, or the line that lane.py publish prints>.
+WHAT IT MUST SHOW: <the outcomes, numbered; the plant that must make the test fail; the numbers to measure>.
+IF SOMETHING FAILS: decide with evidence whether the test or the product is wrong. <Fix it, or write its replay command and steps and leave
+it.> A possible loss of acknowledged data goes to the top of the report.
+CHECKS: <the packages' tests, the number of fresh seeds>, scripts/lint.sh, scripts/dev/pregate.sh once at the end.
+PUSH: only with scripts/dev/cloud-push.sh, at each milestone, the first within an hour: what is not pushed is lost with
+the machine. Add commits, no merge and no rebase of what was pushed. A pushed message that turns out wrong: correct it in the report. Never another branch, never a force push, never a deletion. No pull request, issue or
+comment; no workflow started but by tryrun.sh, boxrun.sh and deeprun.sh <or: none at all>. Use none of the account's connectors. Keep the session busy until
+you are done: the machine is paused while it is idle.
+AT THE END: commit messages in plain words: what was missing, what is there now, what came out. Then CLOUD-REPORT.md as a last commit of its
+own: what was done, checks run with their times, what was not checked, what the machine lacked, what you waited for. Your last message: the
+same in under 20 lines, with the branch's tip. No tokens, keys, host names or e-mail addresses in either.
+```
+
+Two pieces of work are two briefs, or two branches named in one.
 
 ## The machines
 

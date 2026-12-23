@@ -9,7 +9,7 @@ SHARED = ["-o", "BatchMode=yes", "-o", "ControlMaster=auto", "-o", "ControlPersi
 
 
 # What only the coordinator's Mac does, by script: these commands of it, or all of it. The shell scripts' list is in env.sh.
-COORDINATOR = {"ci-supply.py": ("--advice", "--advice-keys"), "lane.py": ("set", "ready", "ship", "batch", "batch-drop", "lander", "watch", "listen"),
+COORDINATOR = {"ci-supply.py": ("--advice", "--advice-keys"), "lane.py": ("set", "ready", "ship", "batch", "batch-drop", "fetch", "publish", "restack", "lander", "watch", "listen"),
                **dict.fromkeys(("health.py", "install.py", "opscheck.py", "preempt.py", "waits.py"))}
 
 
