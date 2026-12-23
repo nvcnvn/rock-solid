@@ -56,6 +56,16 @@ func fill(mem []byte) {
 	}
 }
 
+// PoolSize is what a node's pool holds: Bytes for any Alloc, and past them Reserve and Cleaning as Settings has them.
+type PoolSize struct{ Bytes, Reserve, Cleaning int }
+
+func (set *Settings) poolOf(id uint32) PoolSize {
+	if p, ok := set.Pools[id]; ok {
+		return p
+	}
+	return PoolSize{max(set.PoolBytes, set.PoolOn[id]), set.PoolReserve, set.PoolCleaning}
+}
+
 // PoolAtLeast raises the pool each node takes at its next start to n bytes, if smaller; the pool
 // draws no randomness, so a run whose pool never ran out keeps its schedule.
 func (s *Scheduler) PoolAtLeast(n int) { s.set.PoolBytes = max(s.set.PoolBytes, n) }
