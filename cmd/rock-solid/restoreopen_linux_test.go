@@ -43,7 +43,7 @@ func TestALoadStopsWhereAnEmptyGroupServesClients(t *testing.T) {
 		t.Fatalf("a load of a group that serves clients ended with %v", err)
 	}
 	kvs, err := scanVolumes(cfg.Peers, &m, []byte{meta.SpaceVolume}, end)
-	if err != nil || len(kvs) != 1 || !meta.IsLoadKey(kvs[0].Key) {
+	if err != nil || len(kvs) != 1 || !meta.IsGroupKey(kvs[0].Key) {
 		t.Fatalf("the group holds %+v, %v; want the load's record alone", kvs, err)
 	}
 }

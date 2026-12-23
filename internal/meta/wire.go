@@ -38,7 +38,7 @@ var le = binary.LittleEndian
 // wireErrs are the errors an Answer carries, by code; code 1 is a NotLeader. Any other error
 // travels as raft.ErrProposalDropped, which promises nothing about whether the Txn applied.
 var wireErrs = [...]error{nil, nil, raft.ErrProposalDropped, ErrMalformed, ErrHalted, ErrNoOps, ErrTooLarge,
-	ErrEmptyRange, ErrBadOp, ErrBadReplay, ErrReplayTagged, ErrOverloaded, ErrFenced, ErrGrace}
+	ErrEmptyRange, ErrBadOp, ErrBadReplay, ErrReplayTagged, ErrOverloaded, ErrFenced, ErrGrace, ErrBehind}
 
 const (
 	codeNotLeader = 1
@@ -117,11 +117,12 @@ func EncodeTxn(pool core.BufPool, group, token uint64, t *Txn, msg *core.Msg) er
 	if err != nil {
 		return err
 	}
+	n += t.From.len()
 	dst, err := frameMsg(pool, group, KindTxn, token, n, msg)
 	if err != nil {
 		return err
 	}
-	if len(appendTxn(dst, t)) != n {
+	if len(appendTxn(appendSender(dst, &t.From), t)) != n {
 		panic("meta: a Txn's encoding is not the size Check gives")
 	}
 	return nil
@@ -132,6 +133,9 @@ func EncodeTxn(pool core.BufPool, group, token uint64, t *Txn, msg *core.Msg) er
 func DecodeTxn(pool core.BufPool, msg *core.Msg, t *Txn) error {
 	b, err := msgBody(pool, KindTxn, msg)
 	if err != nil {
+		return err
+	}
+	if b, err = decodeSender(b, &t.From); err != nil {
 		return err
 	}
 	if rest, err := decodeTxn(b, t); err != nil || len(rest) != 0 {
@@ -241,6 +245,9 @@ type Read struct {
 	// RegDraining's: the index of a chunk of the file that a disk has yet to answer the mount for.
 	Drain, Mark uint64
 	Chunk       uint32
+	// Floor is the sender's session table's: the leader answers only once its own is as new, and once
+	// every Txn it took under an older one applied.
+	Floor uint64
 }
 
 // A Read's Reg: none, an open, a release, a re-registration of an open, the end of a session's
@@ -302,7 +309,7 @@ func EncodeRead(pool core.BufPool, group, token uint64, r *Read, msg *core.Msg) 
 		return err
 	}
 	limit := uint64(min(r.Limit, MaxScanBytes))
-	n := bytesLen(r.Start) + 1 + uvarintLen(limit)
+	n := bytesLen(r.Start) + 1 + uvarintLen(limit) + uvarintLen(r.Floor)
 	if r.End != nil {
 		n += bytesLen(r.End)
 	}
@@ -317,7 +324,7 @@ func EncodeRead(pool core.BufPool, group, token uint64, r *Read, msg *core.Msg) 
 	} else {
 		dst = appendBytes(append(dst, 1), r.End)
 	}
-	dst = binary.AppendUvarint(dst, limit)
+	dst = binary.AppendUvarint(binary.AppendUvarint(dst, limit), r.Floor)
 	if r.Reg != RegNone {
 		dst = le.AppendUint64(le.AppendUint32(le.AppendUint64(append(dst, r.Reg), r.Session), r.Mount), r.Term)
 	}
@@ -347,8 +354,8 @@ func DecodeRead(pool core.BufPool, msg *core.Msg, r *Read) error {
 	if present == 1 {
 		end = d.bytes()
 	}
-	limit := d.uvarint()
-	*r = Read{Start: start, End: end, Limit: int(limit)}
+	limit, floor := d.uvarint(), d.uvarint()
+	*r = Read{Start: start, End: end, Limit: int(limit), Floor: floor}
 	tail := len(d.b) > 0
 	if tail {
 		if r.Reg = d.b[0]; len(d.b) != r.regLen() {
@@ -710,16 +717,24 @@ type Server struct {
 	Held   int
 	Lease  core.Tick
 	Recall core.Tick
-	next   uint64
-	waits  map[uint64]wait
-	held   map[uint64]int
-	t      Txn
-	a      Answer
-	rd     Read
-	ra     ReadAnswer
-	scan   ScanResult
-	plant  readPlants
-	reg    registry
+	// Ctl marks the control plane's own server, whose group no session's Txn reaches: it holds no
+	// session table, and keeps no floor.
+	Ctl   bool
+	next  uint64
+	waits map[uint64]wait
+	held  map[uint64]int
+	t     Txn
+	a     Answer
+	rd    Read
+	ra    ReadAnswer
+	scan  ScanResult
+	plant readPlants
+	reg   registry
+	// behind are the messages held for a session table or a floor, and ready unhold's scratch; ft is
+	// the Txn that raises a floor.
+	behind, ready []heldMsg
+	ft            Txn
+	fplant        floorPlants
 	// purgers are the purgers of the groups whose leader the server serves, pending their Txns
 	// awaiting answers, and pt and pbuf the Txn they propose.
 	purgers []purger
@@ -774,6 +789,15 @@ func (sv *Server) Serve(ctx *core.Context, ev *core.Event, s *Shard, out *Output
 	case s == nil:
 		err = NotLeader{Group: group}
 	default:
+		var held bool
+		if held, err = sv.admits(ctx, ev, group, s); held {
+			return acts
+		} else if err != nil {
+			break
+		}
+		if o := sv.reg.own(s); o != nil {
+			sv.raiseFloor(o, func(t *Txn, token uint64) error { return s.submit(ctx, t, token, out) })
+		}
 		sv.next++
 		local := ServerToken | sv.next
 		if err = s.submit(ctx, &sv.t, local, out); err == nil {
@@ -797,6 +821,12 @@ func (sv *Server) ServeRound(ctx *core.Context, ev *core.Event, a *RoundShard, a
 	case sv.held[group] >= sv.Held:
 		err = ErrOverloaded
 	default:
+		var held bool
+		if held, err = sv.admits(ctx, ev, group, a.Shard()); held {
+			return acts
+		} else if err != nil {
+			break
+		}
 		sv.next++
 		local := ServerToken | sv.next
 		sv.waits[local] = sv.wait(group, ev.Peer, token)
@@ -827,6 +857,11 @@ func (sv *Server) ServeRead(ctx *core.Context, ev *core.Event, s *Shard, acts []
 		err = NotLeader{Group: group}
 	case !sv.serves(ctx, s):
 		err = s.notLeader()
+	case sv.waitsToRead(ctx, s):
+		if sv.hold(ctx, ev, group, sv.rd.Floor, true) {
+			return acts
+		}
+		err = ErrBehind
 	default:
 		if err = s.Scan(sv.rd.Start, sv.rd.End, sv.rd.Limit, &sv.scan); err == nil {
 			sv.ra.KVs, sv.ra.More = sv.scan.KVs, sv.scan.More
@@ -859,6 +894,15 @@ func (sv *Server) ServeRead(ctx *core.Context, ev *core.Event, s *Shard, acts []
 	return acts
 }
 
+// waitsToRead reports whether s's leader must hold sv.rd.
+func (sv *Server) waitsToRead(ctx *core.Context, s *Shard) bool {
+	if sv.Ctl {
+		return false
+	}
+	o := sv.reg.own(s)
+	return o != nil && (!o.settle(s) || !sv.reg.takes(o, sv.rd.Floor, true, ctx.Now, &sv.fplant))
+}
+
 func (sv *Server) serves(ctx *core.Context, s *Shard) bool {
 	switch {
 	case s.closed:
@@ -887,7 +931,7 @@ func (sv *Server) refuse(ctx *core.Context, ev *core.Event, group, token uint64,
 // Txn came from, and leaves the others, which are their proposers'.
 func (sv *Server) Reply(ctx *core.Context, answers []Answer, acts []core.Action) []core.Action {
 	for i := range answers {
-		if sv.reg.answered(&answers[i]) || sv.purgeAnswered(&answers[i]) {
+		if sv.reg.answered(&answers[i]) || sv.reg.floorAnswered(&answers[i]) || sv.purgeAnswered(&answers[i]) {
 			continue
 		}
 		w, ok := sv.release(answers[i].Token)

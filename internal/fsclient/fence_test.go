@@ -510,6 +510,7 @@ func TestATakeFailsTheTxnsHeldBeforeItOnce(t *testing.T) {
 	if len(g.held) != 1 || g.held[0].Token == h.sent[0].Token {
 		t.Fatalf("held %+v after the take, want the reservation asked again", g.held)
 	}
+	g.SetSessions(&gone)
 	g.SetSession(ctx, 8, meta.SessionLease, &out)
 	if len(g.held) != 0 {
 		t.Fatalf("%d Txns still held once the lease runs", len(g.held))
@@ -553,9 +554,9 @@ func TestAWriteMadeWhileTheMountTakesANewSessionSendsNoFreedBuffer(t *testing.T)
 	h.errno(u, EIO)
 }
 
-// resumedMount is a mount mapped and leased that resumed session 7 under incarnation 9, planted
+// unlistedMount is a mount mapped and leased that resumed session 7 under incarnation 9, planted
 // with p, whose drain hands it a drain of inode 5 and which has been handed a resent RELEASE of it.
-func resumedMount(t *testing.T, p plants, handles ...Handle) (ctx *core.Context, g *Mount, out *MountOutput, drain func()) {
+func unlistedMount(t *testing.T, p plants, handles ...Handle) (ctx *core.Context, g *Mount, out *MountOutput, drain func()) {
 	ctx = &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
 	g = NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
 	g.Resume(7, 9, fuseproto.Params{}, handles, nil, 0)
@@ -584,6 +585,14 @@ func resumedMount(t *testing.T, p plants, handles ...Handle) (ctx *core.Context,
 	if err := g.Request(ctx, 0, frame, out); err != nil {
 		t.Fatal(err)
 	}
+	return ctx, g, out, drain
+}
+
+// resumedMount is unlistedMount once its node's session table lists its start.
+func resumedMount(t *testing.T, p plants, handles ...Handle) (ctx *core.Context, g *Mount, out *MountOutput, drain func()) {
+	ctx, g, out, drain = unlistedMount(t, p, handles...)
+	g.SetSessions(&chunkstore.SessionTable{Version: 1, Acked: 1, Next: 9, Live: []uint64{7}, Incs: []uint64{9}})
+	g.SetSession(ctx, 7, meta.SessionLease, out)
 	return ctx, g, out, drain
 }
 

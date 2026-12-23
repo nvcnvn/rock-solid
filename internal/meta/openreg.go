@@ -104,6 +104,13 @@ type ownership struct {
 	from        []byte
 	stepped     core.Tick
 	swept       uint64
+	// settled is set once an entry of the term applied, floor the group's floor as applied since,
+	// logging one proposed under floorToken, and raise that a message asks for one; behind is the
+	// table the leader waits for, and fetched when it last asked for one.
+	settled, raise             bool
+	floor, logging, floorToken uint64
+	behind                     Behind
+	fetched                    core.Tick
 }
 
 // waiting is a session a new owner waits on to re-register: its ID, its node, and the version of
@@ -580,6 +587,7 @@ func (sv *Server) SetSessions(t *chunkstore.SessionTable, answers uint64) {
 	if !g.known || t.Version > g.sess.Version || t.Version == g.sess.Version && t.Acked >= g.sess.Acked {
 		g.sess.Version, g.sess.Acked, g.sess.Next = t.Version, t.Acked, t.Next
 		g.sess.Live = append(g.sess.Live[:0], t.Live...)
+		g.sess.Incs = append(g.sess.Incs[:0], t.Incs...)
 		g.sess.Deleting = append(g.sess.Deleting[:0], t.Deleting...)
 		g.sess.Nodes = append(g.sess.Nodes[:0], t.Nodes...)
 		for len(g.sess.Nodes) < len(g.sess.Live) {
@@ -683,12 +691,29 @@ func (sv *Server) Evictions(dst []uint64) []uint64 {
 // server: a frees may be left by a release served, an answer replied or a session table taken,
 // and a grace period or a scan by any event.
 func (sv *Server) Free(ctx *core.Context, s *Shard, out *Output, acts []core.Action) []core.Action {
+	acts = sv.unhold(ctx, s.group, s, acts, func(h *heldMsg, s *Shard, acts []core.Action) []core.Action {
+		return sv.Serve(ctx, &h.ev, s, out, acts)
+	})
 	return sv.free(ctx, s, acts, func(t *Txn, token uint64) error { return s.submit(ctx, t, token, out) })
 }
 
 // FreeRound is Free for a, a replica on the round driver, or nil when the node hosts none; one
 // not started yet frees nothing.
 func (sv *Server) FreeRound(ctx *core.Context, a *RoundShard, acts []core.Action) []core.Action {
+	var group uint64
+	var s *Shard
+	if a != nil {
+		group = a.Group()
+		if a.Err() == nil {
+			s = a.Shard()
+		}
+	}
+	acts = sv.unhold(ctx, group, s, acts, func(h *heldMsg, s *Shard, acts []core.Action) []core.Action {
+		if s == nil {
+			return sv.ServeRound(ctx, &h.ev, nil, acts)
+		}
+		return sv.ServeRound(ctx, &h.ev, a, acts)
+	})
 	if a == nil || a.Err() != nil || a.Shard() == nil {
 		return acts
 	}
@@ -708,6 +733,7 @@ func (sv *Server) free(ctx *core.Context, s *Shard, acts []core.Action, submit f
 	g := &sv.reg
 	o := g.own(s)
 	if o != nil {
+		sv.raiseFloor(o, submit)
 		held, t := s.raft.LeaseRead(ctx), waited{ctx.Now, ctx.Raw}
 		var ran waited
 		if held && o.last != (waited{}) {

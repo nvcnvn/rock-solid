@@ -277,6 +277,7 @@ func (fl *fileLocks) uninterruptible(r *fuseproto.Request) bool {
 // SetSessions takes the newest session table the node holds, which says whose lock keys are free;
 // its acknowledged version is the floor of every chunk write the mount sends from then on.
 func (g *Mount) SetSessions(t *chunkstore.SessionTable) {
+	g.tab = t
 	g.raiseFloor(t.Acked)
 	if g.m != nil {
 		g.m.SetSessions(t)

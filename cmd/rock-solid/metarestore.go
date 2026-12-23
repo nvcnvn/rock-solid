@@ -329,7 +329,7 @@ func loadExport(cfg metaConfig, m *meta.Membership, end time.Time, stdout io.Wri
 			return nil
 		}
 		for _, kv := range b.KVs {
-			if bytes.Equal(kv.Key, first.Key) || meta.IsLoadKey(kv.Key) {
+			if bytes.Equal(kv.Key, first.Key) || meta.IsGroupKey(kv.Key) {
 				continue
 			}
 			if err := put(kv.Key, meta.RestoreValue(kv.Key, kv.Value, gen)); err != nil {

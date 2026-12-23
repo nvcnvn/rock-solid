@@ -41,7 +41,7 @@ func (g *Mount) Dump(b []byte) []byte {
 	}
 	for _, tok := range slices.Sorted(maps.Keys(g.txns)) {
 		b = strconv.AppendUint(append(b, "  txn sent "...), tok, 10)
-		b = strconv.AppendUint(append(b, " request "...), g.txns[tok], 10)
+		b = strconv.AppendUint(append(b, " request "...), g.txns[tok].token, 10)
 		b = append(b, '\n')
 	}
 	b = strconv.AppendInt(append(b, "  lapse holds txns "...), int64(len(g.held)), 10)

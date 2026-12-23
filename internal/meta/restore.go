@@ -252,12 +252,8 @@ func (l Load) End() Txn { return Txn{Ops: []Op{l.Check(), Put(loadKey, loadEnded
 // Ended reports whether the group is open, by this End or the same one sent before.
 func (l Load) Ended(r *Result) bool { return r.FailedCheck == -1 || bytes.Equal(r.Actual, loadEnded) }
 
-// IsLoadKey reports whether key is the record of a group's load, which a restore of an export that
-// holds it leaves out.
-func IsLoadKey(key []byte) bool { return bytes.Equal(key, loadKey) }
-
 // loads reports whether t is a load's.
-func loads(t *Txn) bool { return len(t.Ops) > 0 && IsLoadKey(t.Ops[0].Key) }
+func loads(t *Txn) bool { return len(t.Ops) > 0 && bytes.Equal(t.Ops[0].Key, loadKey) }
 
 // unloaded reports whether the state, of a group a restore made, is not loaded whole: it holds
 // nothing, or a load that has not ended. One an older build's restore loaded holds pairs and no load.

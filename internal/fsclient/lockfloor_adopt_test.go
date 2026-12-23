@@ -29,7 +29,7 @@ func successorFloor(t *testing.T, p plants) uint64 {
 		t.Fatalf("predecessor floor %d", f)
 	}
 
-	g, ctx, out := resumeMount(t, p, c.m.Handles(nil), c.m.Locks(nil), c.m.floor, chunkstore.SessionTable{Version: 1, Acked: 1, Next: 10, Live: []uint64{7, 8, 9}})
+	g, ctx, out := resumeMount(t, p, c.m.Handles(nil), c.m.Locks(nil), c.m.floor, chunkstore.SessionTable{Version: 1, Acked: 1, Next: 10, Live: []uint64{7, 8, 9}, Incs: []uint64{1, 1, 2}})
 	g.Settled()
 	g.SetSession(ctx, 9, meta.SessionLease, out)
 	out.Reset()

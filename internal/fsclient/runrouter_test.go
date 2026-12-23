@@ -40,7 +40,7 @@ func TestOneRouterOutputHandsOutAReadsAnswerAndATxns(t *testing.T) {
 	const other = ^uint64(0)
 	d := r.ds[0]
 	g := d.g
-	g.txns[other] = other
+	g.txns[other] = sentTxn{token: other}
 	before := len(g.reads) + len(g.txns)
 	d.n.Call(d.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
 		return d.pass(ctx, acts, func() {

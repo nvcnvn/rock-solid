@@ -662,3 +662,44 @@ func TestInternalTxnsRepeatedAfterAnElectionFailTheirChecks(t *testing.T) {
 	c.heartbeat()
 	c.agree()
 }
+
+// A Txn or Read a leader has no room to hold is no answer for its caller: the router sends it again
+// to the same leader after an election wait.
+func TestARouterSendsAgainWhatALeaderHadNoRoomToHold(t *testing.T) {
+	for _, read := range []bool{false, true} {
+		m := oneShard(0)
+		r, err := NewRouter(&m, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out RouterOutput
+		ctx := core.Context{Now: 1}
+		answer := func(err error) {
+			out.Reset()
+			if read {
+				r.ReadAnswer(&ctx, &ReadAnswer{Token: 1, Err: err}, &out)
+			} else {
+				r.Answer(&ctx, &Answer{Token: 1, Err: err}, &out)
+			}
+		}
+		if read {
+			err = r.Read(&ctx, &Read{Start: attr(1, 2, 1), Limit: 1}, 1, &out)
+		} else {
+			err = r.Txn(&ctx, &Txn{Ops: []Op{Put(attr(1, 2, 1), []byte("v"))}}, 1, &out)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer(NotLeader{Group: dataGroup, Leader: 2, Node: 1, Term: 3})
+		answer(ErrBehind)
+		if len(out.Answers)+len(out.Reads)+len(out.Sends) != 0 || len(out.Actions) != 1 || out.Actions[0].At != ctx.Now+electionWait {
+			t.Fatalf("read %v refused ErrBehind: answered %+v %+v, sent %+v, armed %+v", read, out.Answers, out.Reads, out.Sends, out.Actions)
+		}
+		ctx.Now = out.Actions[0].At
+		out.Reset()
+		r.OnEvent(&ctx, &core.Event{Kind: core.EvTimer, Timer: 1}, &out)
+		if len(out.Sends) != 1 || out.Sends[0].Node != 1 {
+			t.Fatalf("read %v: at the timer the router sent %+v", read, out.Sends)
+		}
+	}
+}
