@@ -1,7 +1,7 @@
 #!/bin/bash
 # ghrun.sh, sourced by tryrun.sh, deeprun.sh, boxrun.sh and land-after.sh: runs a workflow on GitHub at the worktree's committed
 # HEAD, pushed to a try/ branch. ghrun_branch <branch> names it and sets sha; ghrun_push pushes it, deleted
-# again on exit, unless private-check.sh finds a private value in it; ghrun_workflow <workflow> sets wf_ref and wf_yaml; ghrun_dispatch <workflow> [gh workflow
+# again on exit where GitHub lets it (not from a cloud session, which says so), unless private-check.sh finds a private value in it; ghrun_workflow <workflow> sets wf_ref and wf_yaml; ghrun_dispatch <workflow> [gh workflow
 # run flags] sets id; ghrun_started <id> and ghrun_wait <id> wait, the second setting conclusion; ghrun_tails <id> prints each
 # failed job's log tail; ghrun_hosted <jobs> <asked> [queue] takes hosted slots; ghrun_line and ghrun_ahead keep tryrun.sh's line; ghrun_cancel_sweep; ghrun_cancel <id> <workflow name> <branch> <reason>.
 # Every waiter reads its run's status from poll.py's file, so a wait costs no request; on a cloud machine it asks, one a minute for all (dev_github).
@@ -78,7 +78,8 @@ ghrun_branch() {
 }
 
 ghrun_delete() {
-	git push -q --force-with-lease="$ref:$sha" origin ":$ref" 2>/dev/null || true
+	git push -q --force-with-lease="$ref:$sha" origin ":$ref" 2>/dev/null || [ -z "$dev_cloud" ] ||
+		echo "$prog: $branch stays at GitHub, as a cloud session may not delete a branch: the coordinator does, with git push origin --delete $branch" >&2
 	rm -f "${ghrun_ticket:-}"
 }
 
