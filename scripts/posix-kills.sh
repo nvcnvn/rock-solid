@@ -245,20 +245,22 @@ gone_sql="SELECT count(*) FROM seen s WHERE NOT EXISTS (SELECT 1 FROM pgbench_hi
 # lacks the row, before the next checkpoint, was made from the page as it was before the lost write, and a recovery puts
 # that image over the row.
 pg_trace() {
-	local row xid file rec blk rel img first
+	local row xid file rec blk rel img first last cols="concat_ws('/', s.run, s.client, s.seq), s.xmin"
 	pg_sql -c 'CREATE EXTENSION IF NOT EXISTS pageinspect'
 	cp -n "$pgmnt"/pg/data/pg_wal/0* "$work/wal/" || true
 	first=$(cd "$work/wal" && printf '%s\n' 0* | grep -xE '[0-9A-F]{24}' | head -1)
+	# Given the first segment alone, pg_waldump reads no other.
+	last=$(cd "$work/wal" && printf '%s\n' 0* | grep -xE '[0-9A-F]{24}' | tail -1)
 	file=$(pg_sql -c "SELECT pg_relation_filenode('pgbench_history')")
-	pg_sql -c "${gone_sql/count(\*)/concat_ws('/', s.run, s.client, s.seq), s.xmin} ORDER BY s.xmin::text::bigint LIMIT 3" | while read -r row xid; do
-		rec=$("$pgbin/pg_waldump" -p "$work/wal" -x "$xid" "$first" 2>/dev/null | grep "/$file " | head -1 || true)
+	pg_sql -c "${gone_sql/count(\*)/$cols} ORDER BY s.xmin::text::bigint LIMIT 3" | while read -r row xid; do
+		rec=$("$pgbin/pg_waldump" -p "$work/wal" -x "$xid" "$first" "$last" 2>/dev/null | grep "/$file " | head -1 || true)
 		blk=$(sed -n 's/.* blk \([0-9]*\).*/\1/p' <<<"$rec")
 		echo "   $row, transaction $xid, in the log: ${rec:-no record}"
 		[ -z "$blk" ] || pg_sql -c "SELECT '   its page now: lsn', lsn, 'lower', lower, 'items', (SELECT count(*) FROM heap_page_items(get_raw_page('pgbench_history', $blk))) FROM page_header(get_raw_page('pgbench_history', $blk))"
 		[ -n "$blk" ] || continue
 		rel=$(sed -n 's/.* rel \([0-9/]*\).*/\1/p' <<<"$rec")
 		rm -rf "$work/images"
-		"$pgbin/pg_waldump" -p "$work/wal" -R "$rel" -B "$blk" --save-fullpage="$work/images" "$first" 2>/dev/null | grep -F -A 12 "$(grep -o 'lsn: [^,]*' <<<"$rec")" | cut -c1-200 | sed 's/^/     /' || true
+		"$pgbin/pg_waldump" -p "$work/wal" -R "$rel" -B "$blk" --save-fullpage="$work/images" "$first" "$last" 2>/dev/null | grep -F -A 12 "$(grep -o 'lsn: [^,]*' <<<"$rec")" | cut -c1-200 | sed 's/^/     /' || true
 		for img in "$work/images"/*; do
 			[ ! -e "$img" ] || echo "     image ${img##*/}: $(grep -qaF "$(printf '%-22s' "$row")" "$img" && echo "holds the row" || echo "without the row")"
 		done
