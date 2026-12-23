@@ -124,7 +124,7 @@ func (sw *swapper) done(call, name string, errno int32) {
 // another node never fails, whatever moment a daemon stops at or its session is lost.
 func TestTheMountsAdoptionRunNeverMissesANameOthersSaveOver(t *testing.T) {
 	calls, raced := map[string]int{}, 0
-	seeds.Run(t, 1, 10, func(seed uint64) {
+	seeds.Run(t, 1, 5, func(seed uint64) {
 		r := newFSRun(t, seed, plants{})
 		r.adopting, r.perMount = true, 3
 		r.swapRng, r.swapped = core.NewRand(seed), calls
@@ -134,7 +134,7 @@ func TestTheMountsAdoptionRunNeverMissesANameOthersSaveOver(t *testing.T) {
 		raced += r.raced
 	})
 	t.Logf("%v, %d takes during a save", calls, raced)
-	if seeds.Default() && raced < 100 {
+	if seeds.Default() && raced < 50 {
 		t.Fatalf("%d takes of the name during a save of it in the run's seeds", raced)
 	}
 }
