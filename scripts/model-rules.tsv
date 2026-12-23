@@ -163,6 +163,7 @@ sessions/neg-read-after-fail	chunkstore.readAfterFail	TestPlantedReadAfterFailBr
 sessions/neg-unlock-floor-lost	fsclient.lockFloorLost	TestPlantedLockFloorLostNamesTooOldAFloor
 sessions/neg-handoff-floor-lost	fsclient.floorHandoffLost	TestPlantedFloorHandoffLostNamesTooOldAFloor
 sessions/neg-release-floor-lost	fsclient.releaseFloorLost	TestPlantedReleaseFloorLostNamesTooOldAFloor
+sessions/neg-found-key-unlocked	fsclient.foundKeyOwned	TestPlantedFoundKeyOwnedNamesTooOldAFloor
 sessions/neg-release-floor-early	fsclient.releaseFloorEarly	TestPlantedReleaseFloorEarlyNamesTooOldAFloor
 sessions/neg-downgrade-floor-lost	fsclient.downgradeFloorLost	TestPlantedDowngradeFloorLostNamesTooOldAFloor
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun

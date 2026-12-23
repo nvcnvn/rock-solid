@@ -249,7 +249,7 @@ type NewerError struct {
 func (e *NewerError) Error() string {
 	s := fmt.Sprintf("fuse: the mount's state of write %d is of version %d, newer than this release reads (%d), whole or cut short by a crash", e.Seq, e.Version, stateVersion)
 	if e.HasOlder {
-		s += fmt.Sprintf(", and the copy of write %d before it may lack what that write changed: the revalidations a resume dropped (AttrLost) and the files opened in its pass", e.Older)
+		s += fmt.Sprintf(", and the copy of write %d before it may lack what that write changed: the revalidations a resume dropped (AttrLost), and the files opened and locks taken in its pass", e.Older)
 	}
 	return s
 }

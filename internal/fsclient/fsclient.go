@@ -235,10 +235,11 @@ type plants struct {
 	// predecessor, and releaseFloorLost raises none when it unlocks a predecessor's lock, and
 	// releaseFloorEarly raises it to the node's acknowledged version as its scan returns, and
 	// downgradeFloorLost raises none when it lowers a predecessor's exclusive lock to shared, and
+	// foundKeyOwned takes a predecessor's key the adopted state did not list for the daemon's own, and
 	// settleLost never lowers a key a request left stronger than its owners need, and carriesOnce
 	// lowers a key once one commit ended, without the writes other owners let go of meanwhile.
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost,
-	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, settleLost, carriesOnce bool
+	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, foundKeyOwned, settleLost, carriesOnce bool
 	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file,
 	// lockKeepsSize without dropping the daemon's own, so its READ judges by the size held before
 	// the grant, truncHeldSize judges a SETATTR's resize by the size held, sizeOwn commits the node's own end as the size, below

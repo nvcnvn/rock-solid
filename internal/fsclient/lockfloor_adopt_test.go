@@ -318,3 +318,80 @@ func TestALockTakenAfterACloseOfAnAdoptedLockIsLeftWhenTheSessionChanges(t *test
 		t.Fatalf("owner 1 holds the lock it took after its close, which the mount does not keep as left: %+v", a.m.leftLocks)
 	}
 }
+
+// holderAfterFoundKey is the floor the next holder takes the lock with, after a successor, planted p,
+// whose adopted state lists no lock of the file, found its predecessor's key and changed it to typ.
+func holderAfterFoundKey(t *testing.T, p plants, typ uint32) uint64 {
+	a := newMount(t, Config{})
+	ino, fh := a.create(meta.RootInode, "f")
+	a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	a.successor(a.m.Handles(nil), nil)
+	a.m.plant = p
+	a.m.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 10, Live: []uint64{7, 9}})
+	a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, typ, false)))
+	c := sessionNode(a, 9, chunkstore.SessionTable{Version: 1, Acked: 1, Next: 10, Live: []uint64{7, 9}})
+	c.ok(c.send(lk(fuseproto.OpSetlk, ino, c.open(ino).Fh, 5, 0, wholeFile, fuseproto.LockRead, false)))
+	return heldFloor(c)
+}
+
+// A successor whose adopted state lists no lock of a file, as -adopt-older-state may leave it, still
+// finds its predecessor's key under its session. An unlock or a downgrade to shared of it raises the
+// lock floor as one of a listed lock does.
+func TestGivingBackAPredecessorsKeyTheStateDidNotListRaisesTheFloor(t *testing.T) {
+	for _, typ := range []uint32{fuseproto.LockUnlock, fuseproto.LockRead} {
+		if f := holderAfterFoundKey(t, plants{}, typ); f < 2 {
+			t.Errorf("type %d: the next holder names floor %d, below version 2 that committed the successor's incarnation", typ, f)
+		}
+	}
+}
+
+// The sessions model's neg-found-key-unlocked: a successor that takes a key it finds for its own
+// raises no floor as it gives it back.
+func TestPlantedFoundKeyOwnedNamesTooOldAFloor(t *testing.T) {
+	for _, typ := range []uint32{fuseproto.LockUnlock, fuseproto.LockRead} {
+		if f := holderAfterFoundKey(t, plants{foundKeyOwned: true}, typ); f != 1 {
+			t.Errorf("type %d: with the found key taken for its own, the next holder names floor %d, not its node's 1", typ, f)
+		}
+	}
+}
+
+// A process asks for a shared lock where the daemon finds its predecessor's exclusive key, before the
+// node's table lists the daemon: the key stays exclusive until then, so that no reader of another
+// session gets in without the lock's floor.
+func TestASharedLockOnAFoundExclusiveKeyWaitsForTheListing(t *testing.T) {
+	a := newMount(t, Config{})
+	ino, fh := a.create(meta.RootInode, "f")
+	a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	table := func(version, inc uint64) {
+		a.m.SetSessions(&chunkstore.SessionTable{Version: version, Acked: 1, Next: 10, Live: []uint64{7, 9}, Incs: []uint64{inc, 1}})
+		if a.m.incWait && a.m.incAt != 0 {
+			a.m.incListed(&a.out)
+		}
+		a.serve()
+	}
+	hs := a.m.Handles(nil)
+	a.reads, a.sent = nil, nil
+	a.m = New(a.m.cfg)
+	a.m.left = meta.SessionLease
+	a.m.nextFh, a.m.lockVal, a.m.inc = 2<<40, []byte{2}, 2
+	table(1, 1)
+	a.m.adopt(hs, &a.out)
+	a.m.adoptLocks(nil, &a.out)
+	a.serve()
+
+	u := a.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockRead, false))
+	for _, k := range lockKeys(a, ino) {
+		if k.Mode != meta.LockExclusive {
+			t.Errorf("the key was lowered to mode %d before a table lists the daemon", k.Mode)
+		}
+	}
+	table(2, 2)
+	a.ok(u)
+	c := sessionNode(a, 9, a.m.sessions)
+	c.m.sessions.Acked = 1
+	c.ok(c.send(lk(fuseproto.OpSetlk, ino, c.open(ino).Fh, 5, 0, wholeFile, fuseproto.LockRead, false)))
+	if f := heldFloor(c); f < 2 {
+		t.Errorf("a reader of another session names floor %d, below 2", f)
+	}
+}
