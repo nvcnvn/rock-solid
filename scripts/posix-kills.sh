@@ -265,6 +265,19 @@ pg_trace() {
 	done
 }
 
+# pg_keep copies what round $1 left to $base/rounds.*, outside $work, which the run removes: the logs and outputs, and,
+# when a case of the round failed, pgbench's logs, the server's log segments and its data directory too.
+pg_keep() {
+	local to
+	to=$(mktemp -d "$base/rounds.XXXXXX")
+	mv "$to" "$to-$round-$1" && to=$to-$round-$1
+	cp "$work"/kills.{log,met,bad,probe} "$work"/pg*.{log,out} "$work"/node-*.log "$work/late.out" "$to/" 2>/dev/null || true
+	[[ " ${failed[*]} " == *"pgbench-kills:$1:"* ]] || return 0
+	pg_kill || true
+	cp -r "$work/seen" "$work/wal" "$work/amcheck.out" "$to/" || true
+	sudo cp -r "$pgmnt/pg/data" "$to/data" && sudo chown -R "$(id -u)" "$to/data" || true
+}
+
 # pg_round loads a new database while the command $2... does the round's harm, kills the server, starts it on the other
 # mount, whose node cached none of it, and checks there what pgbench saw commit, as case pgbench-kills:$1.
 pg_round() {
@@ -356,8 +369,14 @@ SELECT 'file', relname, pg_relation_filepath(oid) FROM pg_class WHERE relname ~ 
 END
 	run_late
 	for ((round = 1; round <= ${KILLS_ROUNDS:-1}; round++)); do
-		pg_round server sleep $((secs / 4)) && pg_round server sleep $((secs / 4)) &&
-			pg_round daemon kill_loop_here short "$secs" && pg_round lapse kill_loop_here lapse "$secs" && pg_round both kill_both || break
+		pg_kept server sleep $((secs / 4)) && pg_kept server sleep $((secs / 4)) &&
+			pg_kept daemon kill_loop_here short "$secs" && pg_kept lapse kill_loop_here lapse "$secs" && pg_kept both kill_both || break
 	done
+}
+pg_kept() {
+	local rc=0
+	pg_round "$@" || rc=1
+	pg_keep "$1"
+	return $rc
 }
 kill_loop_here() { kill_loop "$pgmnt" "$@"; }
