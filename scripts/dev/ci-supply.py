@@ -7,7 +7,7 @@ queued or running on hosted, the cap on those, and gate runs with a hosted job q
 gate's jobs wait or are to come (its plan, or lane.py's lint before its push, is under way), else TRY_IDLE; with queue, N jobs within TRY_BUSY may go though no slot is
 free, to wait at GitHub. It counts from poll.py's file, as everything here does, less the slots given out since (runs/hosted-claims.json),
 under a lock: every waiting boxrun and tryrun asks it, twenty at one moment. While that file is old it prints only why.
-On a cloud machine it counts what GitHub shows that session, which is no runner but hosted; N jobs may go while no gate waits, the caps above hold and
+On a cloud machine it counts what GitHub shows that session, which is no runner but hosted; N jobs may go, if need be to wait at GitHub, while no gate waits, the caps above hold and
 the machine's own runs (runs/own-runs.tsv) have at most CLOUD_JOBS with them; the sweep is never cancelled, and there is no ADVICE: that is the coordinator's.
 Read-only: it never cancels, reruns or kills anything; an ADVICE line says what the coordinator could do."""
 import calendar, json, os, re, subprocess, sys, time
@@ -148,8 +148,9 @@ if HOSTED:
         if ENV["cloud"]:
             if own_hosted + taken + HOSTED > CLOUD_JOBS:
                 fits, tries, cap = False, own_hosted + taken, CLOUD_JOBS
-            # The sweep's slots are not a cloud session's to take: a run that queues behind them is for the Mac's preempt.py to help.
-            word, sweep_hosted = "yes" if fits and free >= HOSTED else "no", 0
+            # With no slot free its few jobs queue at GitHub, a boxrun's too: agents' runs and the nightlies leave none free for hours. The
+            # sweep's slots are not a cloud session's to take: the Mac's preempt.py takes them for a try job that stays queued.
+            word, sweep_hosted = "yes" if fits and (free >= HOSTED or tries + HOSTED <= TRY_BUSY) else "no", 0
         if word == "no" and fits and sys.argv[3:] == ["queue"] and tries + HOSTED <= TRY_BUSY:
             word = "sweep" if sweep_hosted else "yes"
         if word != "no":
