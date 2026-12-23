@@ -1900,6 +1900,10 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "forgotten_losses": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "handles": {
             "items": {
               "properties": {
