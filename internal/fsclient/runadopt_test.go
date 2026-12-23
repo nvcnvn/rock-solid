@@ -65,8 +65,9 @@ type adoption struct {
 // incarnation, 0 once settled; and stepsBefore the setup steps its predecessors on the mount took,
 // whose uniques the session's replay keys hold.
 type adoptState struct {
-	// makers are the mount's processes that make and unlink names of their own.
+	// makers are the mount's processes that make and unlink names of their own, swappers those on a shared one.
 	makers                         []*maker
+	swappers                       []*swapper
 	st                             []Handle
 	stLocks                        []Lock
 	stSession, raised, stepsBefore uint64
@@ -175,7 +176,7 @@ func (d *daemon) cutFlush() {
 // of its state, whose new incarnation the table raises; a state's session no longer live is a fault
 // that fails each handle.
 func (r *fsRun) adopted(d, old *daemon) {
-	d.mount, d.procs, d.makers, d.ready = old.mount, old.procs, old.makers, true
+	d.mount, d.procs, d.makers, d.swappers, d.ready = old.mount, old.procs, old.makers, old.swappers, true
 	d.stepsBefore = old.stepsBefore + uint64(old.step)
 	d.adoptsCut, d.cutBefore = old.cutDone, old.cutAfter
 	for _, pr := range d.procs {
