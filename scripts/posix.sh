@@ -1,5 +1,5 @@
 #!/bin/bash
-# posix.sh [--nfs] [pjdfstest] [fsx] [eof] [xfstests] [tools] [xfstests-quick] [cthon] [sqlite] [sqlitefull]: the
+# posix.sh [--nfs] [pjdfstest] [fsx] [eof] [xfstests] [tools] [xfstests-quick] [cthon] [sqlite] [sqlitefull] [fsstress-kills] [pgbench-kills]: the
 # POSIX, fsx and conformance suites over real FUSE mounts, on Linux as root through sudo (the first five
 # when none is named). One `rock-solid ctl` and one storage node over a file-backed disk; each mount is
 # served by a client node of its own. --nfs runs `xfstests-quick` and `cthon`, and refuses the other
@@ -23,8 +23,12 @@
 # RS_SQLITE_FILES matches (testrunner's patterns). Its `testfixture` is built from the pinned release,
 # which needs tcl-dev and unzip, and calls fsync, which SQLite's own test build skips; testrunner's
 # database stays off the mount.
+# `fsstress-kills` and `pgbench-kills`, in scripts/posix-kills.sh, kill the mounts' daemons with kill -9 again and
+# again, whose successors adopt the mounts: fsstress on two mounts, then PostgreSQL, killed too, under pgbench, whose
+# every commit seen must be there on the other node. KILLS_ROUNDS and KILLS_SECONDS set their size; pgbench-kills
+# needs postgresql.
 # The watchdog ends a run past RS_POSIX_MINUTES: by default 40, plus 110 for `sqlite` (about 20 on
-# the box), 320 for `sqlitefull`, which runs for hours, and 180 for `xfstests-quick`.
+# the box), 320 for `sqlitefull`, which runs for hours, 180 for `xfstests-quick` and 10 a round for the kills suites.
 #
 # A failure the run accepts is listed in `expected` below with why: the pjdfstest cases pjdfstest
 # itself marks `# TODO` on Linux, whose result the kernel decides, `eof`, an open question, and
@@ -89,7 +93,7 @@ nfs=
 [ "${1:-}" != --nfs ] || { nfs=1 && shift; }
 suites=${*:-pjdfstest fsx eof xfstests tools}
 for s in $suites; do
-	case $s in pjdfstest | fsx | eof | xfstests | tools | xfstests-quick | cthon | sqlite | sqlitefull) ;; *) echo "posix.sh: unknown suite $s" >&2 && exit 2 ;; esac
+	case $s in pjdfstest | fsx | eof | xfstests | tools | xfstests-quick | cthon | sqlite | sqlitefull | fsstress-kills | pgbench-kills) ;; *) echo "posix.sh: unknown suite $s" >&2 && exit 2 ;; esac
 	[[ -z $nfs || $s == xfstests-quick || $s == cthon ]] || { echo "posix.sh: --nfs runs xfstests-quick and cthon, not $s" >&2 && exit 2; }
 done
 # scripts/posix-expected.txt: a target (rock-solid or nfs), suite:case and why, per line. NFS's are the
@@ -152,7 +156,7 @@ build() {
 		fetch "$PJDFSTEST_URL" pjdfstest "$PJDFSTEST_SHA"
 		[ -x "$src/pjdfstest/pjdfstest" ] || (cd "$src/pjdfstest" && autoreconf -ifs && ./configure -q && make -s pjdfstest) ;;
 	esac
-	case " $suites " in *" fsx "* | *" xfstests "* | *" xfstests-quick "*)
+	case " $suites " in *" fsx "* | *" xfstests "* | *" xfstests-quick "* | *" fsstress-kills "*)
 		fetch "$XFSTESTS_URL" xfstests "$XFSTESTS_SHA"
 		[ -x "$src/xfstests/ltp/fsx" ] || make -C "$src/xfstests" -s -j"$(nproc)" >"$src/xfstests.build.log" 2>&1 ||
 			{ tail -40 "$src/xfstests.build.log"; exit 1; } ;;
@@ -247,6 +251,7 @@ minutes=40
 case " $suites " in *" sqlite "*) minutes=$((minutes + 110)) ;; esac
 case " $suites " in *" sqlitefull "*) minutes=$((minutes + 320)) ;; esac
 case " $suites " in *" xfstests-quick "*) minutes=$((minutes + 180)) ;; esac
+case " $suites " in *-kills*) minutes=$((minutes + 10 * ${KILLS_ROUNDS:-1} * ${KILLS_SECONDS:-60} / 60)) ;; esac
 minutes=${RS_POSIX_MINUTES:-$minutes}
 (sleep $((minutes * 60)) >/dev/null 2>&1 && echo "posix.sh: still running after $minutes minutes" && keep && abort && kill -TERM $$) &
 watchdog=$!
@@ -255,31 +260,39 @@ watchdog=$!
 serve_rock_solid() {
 	go build -o "$work/rock-solid" ./cmd/rock-solid
 	port=$((10000 + RANDOM % 20000))
-	mkdir "$work/pids"
+	mkdir "$work/pids" "$work/served"
 	cat >"$work/env" <<EOF
 rs=$work/rock-solid
 work=$work
 ctl=1=127.0.0.1:$port
 storage=2=127.0.0.1:$((port + 2))
 port=$port
-# mount_volume serves volume \$1 at \$2 from a new client node, once the node serving \$2 before stopped.
+# mount_volume serves volume \$1 at \$2 from a new client node, once the node serving \$2 before stopped;
+# with \$3, the socket of a descriptor holder, a successor adopts the mount.
 mount_volume() {
 	local key=\$(echo "\$2" | tr / _) id
 	[ ! -e "\$work/pids/\$key" ] || { kill "\$(cat "\$work/pids/\$key")" 2>/dev/null || true; }
 	id=\$(( \$(ls "\$work" | grep -c '^node-') + 10 ))
+	echo "\$id \$*" >"\$work/served/\$key"
 	# A client node listens at an even port past 2000 and answers admin at the odd one after it, apart
 	# from the fixed nodes' ports however many mounts a run makes (xfstests' quick group makes hundreds).
 	echo 127.0.0.1:\$((port + 2001 + 2 * id)) >>"\$work/admins"
+	serve_mount "\$key"
+	for _ in \$(seq 60); do mountpoint -q "\$2" && return; sleep 1; done
+	tail -30 "\$work/node-\$id.log" >&2
+	return 1
+}
+# serve_mount starts the client node of mount \$1 (its key), or the successor of one that died.
+serve_mount() {
+	local id volume dir holder
+	read -r id volume dir holder <"\$work/served/\$1"
 	# xfstests runs each test in a systemd scope, which it stops after the test with every process
 	# started there: a node a test's mount starts gets a scope of its own.
 	local scope=()
 	! command -v systemd-run >/dev/null || scope=(systemd-run --quiet --scope --collect)
 	setsid "\${scope[@]}" "\$rs" node -node \$id -admin 127.0.0.1:\$((port + 2001 + 2 * id)) -role client -ctl "\$ctl" -listen 127.0.0.1:\$((port + 2000 + 2 * id)) -peers "\$storage" \\
-		-mount "\$1:\$2" -recorder "\$work/recorder-\$id" >"\$work/node-\$id.log" 2>&1 </dev/null &
-	echo \$! >"\$work/pids/\$key"
-	for _ in \$(seq 60); do mountpoint -q "\$2" && return; sleep 1; done
-	tail -30 "\$work/node-\$id.log" >&2
-	return 1
+		-mount "\$volume:\$dir" -holder "\$holder" -recorder "\$work/recorder-\$id" >>"\$work/node-\$id.log" 2>&1 </dev/null &
+	echo \$! >"\$work/pids/\$1"
 }
 EOF
 	. "$work/env"
@@ -321,7 +334,7 @@ EOF
 
 build
 if [ -n "$nfs" ]; then serve_nfs; else serve_rock_solid; fi
-smount() { sudo bash -c '. "$1/env"; mount_volume "$2" "$3"' _ "$work" "$@"; }
+smount() { sudo bash -c '. "$1/env"; mount_volume "${@:2}"' _ "$work" "$@"; }
 
 # case records one result: suite:case, whether it passed, and what it saw if not. An entry of `expected`
 # names one case, or a glob of them.
@@ -602,6 +615,8 @@ run_sqlitefull() {
 	sqlite_suite "$a/full" sqlite full ${RS_SQLITE_FILES:-} ${files[@]+"${files[@]}"}
 	sudo umount "$a"
 }
+
+. "$root/scripts/posix-kills.sh"
 
 # Each suite runs under set -e, so a step that fails, such as a mount that never came up, ends the run.
 for s in $suites; do
