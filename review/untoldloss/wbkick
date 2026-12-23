@@ -1,0 +1,5 @@
+#!/bin/bash
+# starts write-back of all dirty pages without asking for its result (the flusher's, not an fsync)
+o=$(cat /proc/sys/vm/dirty_writeback_centisecs) e=$(cat /proc/sys/vm/dirty_expire_centisecs)
+echo 1 >/proc/sys/vm/dirty_expire_centisecs; echo 10 >/proc/sys/vm/dirty_writeback_centisecs; sleep 4
+echo $o >/proc/sys/vm/dirty_writeback_centisecs; echo $e >/proc/sys/vm/dirty_expire_centisecs
