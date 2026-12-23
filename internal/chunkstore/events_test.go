@@ -216,6 +216,66 @@ func TestAStoreWithRoomAgainTakesWrites(t *testing.T) {
 	t.Logf("at %d steps the store was left behind", behind)
 }
 
+// A checkpoint fails for want of room while a write waits for the pass to end, as a loop holds its
+// log until then, with a place for it in the open segment and nothing in flight. The store tries that
+// checkpoint at most once in a call, so the pass ends. The write is then answered done, whether a
+// segment was freed before the pass ended or not, and once one is, a checkpoint ends without a restart.
+func TestAWriteBesideACheckpointThatFailsForRoomIsAnswered(t *testing.T) {
+	cfg := testConfig()
+	cfg.Log.MaxReplayBytes = 8 * core.BlockSize
+	waited := map[bool]int{}
+	for n := range 16 {
+		for full := range 8 {
+			h := newHarnessOn(t, cfg, disklog.Geometry{SegmentBlocks: 16, SegmentCount: 1024})
+			tries := 0
+			h.s.cl.noVictim = func() {
+				if tries++; tries > 1 {
+					t.Fatalf("after %d writes: a checkpoint failed for room twice in one call", n)
+				}
+			}
+			write := func() uint64 {
+				tries = 0
+				return h.write(chunkC, 0, fill(core.BlockSize, byte(n)), 0)
+			}
+			pass := func() {
+				tries = 0
+				h.s.log.Release(&h.ctx, &h.s.lout)
+				h.s.OnLog(&h.ctx, nil, &h.out)
+				h.take()
+				for tries = 0; h.step(); tries = 0 {
+				}
+			}
+			for range n {
+				h.sync(write())
+			}
+			h.s.log.SetNoRoom(true)
+			manifest := h.s.log.Manifest().LSN
+			for i := range full + 1 {
+				h.s.log.Hold()
+				id, freed := write(), i == full
+				waits := tries == 1 && h.s.log.Queued() > 0
+				h.s.log.SetNoRoom(!freed)
+				pass()
+				if waits {
+					waited[freed]++
+					h.ok(id)
+				}
+			}
+			for range 10 {
+				id := write()
+				pass()
+				h.ok(id)
+			}
+			if h.s.log.Manifest().LSN == manifest {
+				t.Fatalf("after %d writes: no checkpoint ended once there was room", n)
+			}
+		}
+	}
+	if waited[false] == 0 || waited[true] == 0 {
+		t.Fatalf("checkpoints failed with a write waiting, by whether a segment was then freed: %v, want some of each", waited)
+	}
+}
+
 // Items in flight when the disk fails are never acknowledged: they report ErrInDoubt, queued ones
 // the disk's error, and the store refuses writes until it is opened again.
 func TestInDoubt(t *testing.T) {

@@ -387,12 +387,12 @@ type Store struct {
 	erased int
 	gated  []uint32
 
-	checkpointing       bool
-	piece               disklog.Ticket
-	inPiece             bool
-	piecesOut           int
-	replayLSN, stallFor uint64
-	retryAfter, retried bool
+	checkpointing                  bool
+	piece                          disklog.Ticket
+	inPiece                        bool
+	piecesOut                      int
+	replayLSN, stallFor            uint64
+	retryAfter, retried, failedNow bool
 	// full is set when a decision's persist fails for room, until the log may open a segment for one.
 	full   bool
 	copies copyShort
@@ -1657,6 +1657,7 @@ func (s *Store) deliver(ctx *core.Context, f *fetch, o *op) {
 }
 
 func (s *Store) pump(ctx *core.Context, out *Output) {
+	s.failedNow = false
 	i := 0
 	for {
 		for ; i < len(s.lout.Events); i++ {
@@ -1712,11 +1713,7 @@ func (s *Store) housekeep(ctx *core.Context, out *Output) {
 		if !s.checkpointing {
 			s.removeShards()
 		}
-		if !s.checkpointing && (!s.retryAfter || s.log.InFlight() == 0 && s.log.Queued() > 0) {
-			if due := s.log.CheckpointDue() || s.fullDue() || s.floorDue(); due || s.stepUnnamed() || s.raft != nil && s.raft.GoneWaiting() {
-				s.beginCheckpoint(ctx, due, out)
-			}
-		}
+		s.nextCheckpoint(ctx, out)
 	case draining:
 		s.drain(ctx, out)
 	}
@@ -1766,7 +1763,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 	case disklog.CheckpointFailed:
 		s.piecesDead(s.ix.Tree().FlushFailed())
 		s.shardFlushesFailed()
-		s.checkpointing, s.inPiece, s.piecesOut, s.retryAfter, s.pieceWait, s.piecesDone = false, false, 0, true, false, false
+		s.checkpointing, s.inPiece, s.piecesOut, s.retryAfter, s.failedNow, s.pieceWait, s.piecesDone = false, false, 0, true, true, false, false
 	case disklog.ManifestLoaded:
 		s.manifestLoaded(ctx)
 	case disklog.BlobRead:
