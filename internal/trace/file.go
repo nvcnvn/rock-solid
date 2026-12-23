@@ -85,4 +85,6 @@ const (
 	FileUnanswered
 	// FileUndone: size dirty, the kernel's truncate after a failed direct write taken, which leaves the node's uncommitted writes no size past size.
 	FileUndone
+	// FileShown: 0 dirty, a LOOKUP or GETATTR answered while the session's lease has run out, which no mount may do.
+	FileShown
 )

@@ -124,8 +124,13 @@ func (m *Machine) stale(o *op, ino uint64) bool {
 // first: the riders sent after o answer here, before o, and the rest after o's reply. The kernel
 // drops an attribute answer with every one sent before it (attr_version), and a reader whose
 // answer it drops reads on from its cache, so the answer it takes must have dropped the pages by
-// then.
+// then. While the session lease has lapsed o waits, parked, for Leased, which fetches again: the
+// mount holds the requests read since (Mount.Request), which stale does not see, and an answer
+// from before the lapse would have the kernel drop theirs.
 func (m *Machine) current(o *op, out *Output) bool {
+	if m.lapsed(o) {
+		return false
+	}
 	ino, dir := attrWait(o)
 	m.share(o, ino, dir)
 	if !m.stale(o, ino) {
@@ -138,6 +143,15 @@ func (m *Machine) current(o *op, out *Output) bool {
 	}
 	m.runWoken(0, out)
 	return false
+}
+
+// lapsed parks o for Leased while the session lease is out, and reports whether it did.
+func (m *Machine) lapsed(o *op) bool {
+	if m.left > 0 || m.plant.lapsedAttrs {
+		return false
+	}
+	m.parked = append(m.parked, o)
+	return true
 }
 
 // attrWait is the inode whose attributes o waits for to answer a LOOKUP or GETATTR, and whether
@@ -347,6 +361,7 @@ func (m *Machine) lookup(o *op, out *Output) {
 		l.name = append(l.name[:0], o.req.Name...)
 		a := shown(n)
 		e := m.entry(o.child, &a)
+		m.attrsAnswered(o, o.child)
 		out.Replies = fuseproto.AppendEntry(out.Replies, o.req.Unique, &e)
 		m.end(o, out)
 	}
@@ -403,6 +418,7 @@ func (m *Machine) getattr(o *op, out *Output) {
 		m.fail(o, ENOENT, out)
 		return
 	}
+	m.attrsAnswered(o, ino)
 	fa := fuseAttr(ino, &a)
 	if o.req.Opcode == fuseproto.OpStatx {
 		out.Replies = fuseproto.AppendStatx(out.Replies, o.req.Unique, valid.sec, valid.nsec, &fa, birth(o, &born))
