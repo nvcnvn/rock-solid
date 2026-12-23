@@ -212,3 +212,29 @@ func TestReviewEntriesAroundAWaitingOneAreRemoved(t *testing.T) {
 		t.Error("the stuck entry is gone")
 	}
 }
+
+// A punch answered with an error, as a store with no free segment answers it (StatusNoSpace), abandons the whole run,
+// which the next pass reads again: no other file of the run is purged as long as the answer stays.
+func TestReviewAPunchAnsweredWithAnErrorHoldsUpOnlyItsFile(t *testing.T) {
+	r := newLeftRig(t, func(PurgePunch) bool { return false }, map[uint64]Purge{leftSlot | 3: {End: 1}, leftSlot | 4: {End: 1}, 2*leftSlot | 3: {End: 1}})
+	for range 300 {
+		r.call(r.l, func(ctx *core.Context, out *Output) {
+			for _, p := range purgeHeld(ctx, r.sv, r.n[r.l].s, out) {
+				r.sv.Punched(p.Token, p.Inode != leftSlot|3)
+			}
+		})
+		r.settle()
+		for _, pt := range slices.Clone(r.sv.pending) {
+			if a, ok := r.n[r.l].answers[pt.token]; ok {
+				r.sv.purgeAnswered(&a)
+			}
+		}
+		r.now += PurgeIdle
+		r.renewLeases()
+	}
+	for _, ino := range []uint64{leftSlot | 4, 2*leftSlot | 3} {
+		if _, ok := r.entry(ino); ok {
+			t.Errorf("after %d s entry %#x is still pending behind the one whose punch fails", 300*PurgeIdle/1_000_000, ino)
+		}
+	}
+}

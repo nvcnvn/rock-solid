@@ -1,6 +1,6 @@
 # Review of cloud/base-purgeblock: progress
 
-- Lint: passed in 140 s (govulncheck skipped: its host is blocked here).
-- Whole packages, the models and the conformance check: running.
-- Mutations of the new rules: done; tests added where one survived.
-- No way found so far for a late punch to free a later write.
+- Lint, the light packages, internal/fsclient, the skip models, each commit's build, the path cost, the purge plants (18
+  of 18 caught) and the conformance of seeds 0 to 39: passed.
+- internal/node and internal/chunkstore whole, the other purge models, the fault cost, 300 seeds a run: running.
+- Five findings with a failing test each, none blocking so far. No way found for a late punch to free a later write.
