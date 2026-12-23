@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
@@ -67,12 +69,15 @@ func TestInspectMatchesLastFacts(t *testing.T) {
 	decided := func() uint32 {
 		return f.Members[slices.IndexFunc(f.Members, func(m ops.Member) bool { return m.PG == 0 })].Decided
 	}
-	rounds := 0
+	rounds, sent := 0, uint32(0)
 	for was := uint32(0); was != decided(); {
 		f = getFacts(t, &p.facts)
 		was, rounds = decided(), rounds+1
 		for range writes {
-			if rp, ok := writeOK(t, c, cl, []string{a}, session); !ok {
+			if rp, ok := untilOK(t, c, []string{a}, func(u chunkstore.Update, to core.NodeID) (chunkstore.Response, bool) {
+				u.Session, sent = session, sent+1
+				return cl.write(u, to, 5*time.Second)
+			}); !ok {
 				t.Fatalf("a write was never acknowledged, the last answer %+v", rp)
 			}
 		}
@@ -109,12 +114,13 @@ func TestInspectMatchesLastFacts(t *testing.T) {
 		t.Fatalf("inspect read %d chunks and members %+v of %d PGs, the daemon reported %+v", in.Chunks, in.Members, in.PGCount, f.Members)
 	}
 	for i, m := range f.Members {
-		since := uint32(0)
+		// The last round's writes, and any sent again or made in an earlier round that were logged since the decision too.
+		least, most := uint32(0), uint32(0)
 		if m.PG == 0 {
-			since = writes
+			least, most = writes, sent
 		}
-		if o := in.Members[i]; o.Pool != m.Pool || o.PG != m.PG || o.Decided != m.Decided || o.SinceDecision != since || m.InFlight != 0 {
-			t.Fatalf("member %d: inspect read %+v, the daemon reported %+v", i, o, m)
+		if o := in.Members[i]; o.Pool != m.Pool || o.PG != m.PG || o.Decided != m.Decided || o.SinceDecision < least || o.SinceDecision > most || m.InFlight != 0 {
+			t.Fatalf("member %d: inspect read %+v, the daemon reported %+v, after %d writes in %d rounds", i, o, m, sent, rounds)
 		}
 	}
 	r, o := f.Replicas[0], in.Replicas
