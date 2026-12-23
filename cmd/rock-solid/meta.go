@@ -35,6 +35,11 @@ const metaUsage = `usage:
       -timeout, 10m by default) for the nodes to be started again, and load the groups from the
       export, which must have verified; with -disks and no -ctl, only list the chunks, as on every
       other host of the cluster
+  rock-solid meta free-lost -lists <file>,... -ctl node=host:port,... -peers node=host:port,... [-yes]
+      once a restore is done: of the chunks the files list, each file the saved output of restore's
+      -disks on one host, say which belong to files and volumes the restore lost, ask to confirm
+      (-yes skips it), and free them, and every chunk of those volumes; what the cluster still has
+      is left alone
   rock-solid meta replace-voter -node <fenced voter> -with node=host:port -ctl node=host:port,...
       replace a control-plane voter whose disk was lost, which the group fenced once it started
       again on an empty disk, with a new voter on a node ID the group never used, at that address;
@@ -57,11 +62,13 @@ type metaConfig struct {
 	Daily, Weekly int
 	Every         time.Duration
 	// From, Disks, Restore and Yes are restore's: the export, the stopped disks to list chunks of,
-	// that the command is restore, and to skip its confirm.
+	// that the command is restore, and to skip its confirm or free-lost's.
 	From    string
 	Disks   []string
 	Restore bool
 	Yes     bool
+	// Lists is free-lost's: the saved outputs of restore's -disks.
+	Lists []string
 	// Replace is replace-voter's fenced voter, With the new one; Readdress is voter-addr's voter at
 	// its new address.
 	Replace   uint32
@@ -111,6 +118,13 @@ func runMeta(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
+	if len(cfg.Lists) > 0 {
+		if err := freeLost(cfg, stdin, stdout); err != nil {
+			_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
+			return 1
+		}
+		return 0
+	}
 	verified, err := exportMeta(cfg, time.Now().UTC(), stdout)
 	switch {
 	case err != nil:
@@ -135,7 +149,8 @@ func parseMeta(args []string) (metaConfig, error) {
 	fs.IntVar(&cfg.Weekly, "weekly", meta.ExportWeeklies, "how many weeks to keep a verified export of")
 	fs.DurationVar(&cfg.Every, "every", 24*time.Hour, "how often the export runs")
 	fs.StringVar(&cfg.From, "from", "", "the export a restore loads")
-	fs.BoolVar(&cfg.Yes, "yes", false, "restore: skip the confirm")
+	fs.BoolVar(&cfg.Yes, "yes", false, "restore and free-lost: skip the confirm")
+	lists := fs.String("lists", "", "the files free-lost reads, each the saved output of restore's -disks on one host, comma-separated")
 	disks := fs.String("disks", "", "the stopped disks to list the lost files and unnamed chunks of, comma-separated")
 	replace := fs.Uint("node", 0, "the fenced voter replace-voter replaces")
 	with := fs.String("with", "", "the voter replace-voter adds, as node=host:port")
@@ -151,6 +166,10 @@ func parseMeta(args []string) (metaConfig, error) {
 	if cfg.Restore && *disks != "" {
 		cfg.Disks = strings.Split(*disks, ",")
 	}
+	free := slices.Equal(pos, []string{"meta", "free-lost"})
+	if free && *lists != "" {
+		cfg.Lists = strings.Split(*lists, ",")
+	}
 	timed := false
 	fs.Visit(func(f *flag.Flag) { timed = timed || f.Name == "timeout" })
 	switch {
@@ -162,6 +181,9 @@ func parseMeta(args []string) (metaConfig, error) {
 		if !timed {
 			cfg.Timeout = 10 * time.Minute
 		}
+	case free && len(cfg.Lists) == 0:
+		return cfg, errors.New("-lists names no file")
+	case free:
 	case !slices.Equal(pos, []string{"meta", "export"}):
 		return cfg, errors.New("no such command")
 	case cfg.To == "":

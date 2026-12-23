@@ -12,6 +12,7 @@ import (
 // that is a tombstone (Freed), whether it holds Data of any version, and the Newest version it knows
 // of, above Version when the disk lacks it, MaxUint64 when lost log records may have named any.
 type HeldChunk struct {
+	Pool            core.PoolID
 	Chunk           core.ChunkID
 	Version, Newest uint64
 	Freed, Data     bool
@@ -26,7 +27,7 @@ func (s *Store) HeldChunks(dst []HeldChunk, pool core.PoolID) []HeldChunk {
 		i, ok := at[c]
 		if !ok {
 			i, at[c] = len(dst), len(dst)
-			dst = append(dst, HeldChunk{Chunk: c})
+			dst = append(dst, HeldChunk{Pool: pool, Chunk: c})
 		}
 		return &dst[i]
 	}

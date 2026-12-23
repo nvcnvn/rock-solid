@@ -99,6 +99,27 @@ deleted, until the last storage node stops.
 is lost: stop the storage nodes and mounters again and run step 5 again, from the same export. It starts over. The
 second run cannot name the volumes again, so the names the first one printed still count.
 
+### Free the space of what a restore lost
+
+**When:** a restore is done and you are sure you want nothing newer than its export back. The data of files and volumes
+made after the export is still on the disks, and stays there until you free it.
+
+1. You need the lists of step 4 above, one per storage host, saved to files. If you skipped it, stop the storage nodes and
+   clients once more and run it then, with the export you restored.
+2. With the cluster running:
+
+    ```console
+    $ rock-solid meta free-lost -lists host-a.txt,host-b.txt -ctl $CTL -peers $PEERS
+    volume 5: 12 lost files to free, 1 files it has and keeps
+    volume 9: lost whole, so every chunk of it is freed, listed or not
+    this frees the data of 12 files and 1 volumes for good: no other export brings them back after it. To keep one, answer no and delete its lines from the lists
+    run it? [y/N]
+    ```
+
+**Check:** `status` stays as it was and the pool's used space falls over the next minutes. Files and volumes the cluster has
+are never touched, whatever the lists say. A lost file has no name any more, only the inode number in its lines. If the
+command stops midway, run it again.
+
 ### What a restore loses
 
 - **Every metadata change since the export:** a file created after it is gone, and so is what applications had not
@@ -139,4 +160,6 @@ It can also miss:
 It can name a file that lost nothing: one an application punched a hole in, or cut and grew again, before the export; or
 one a disk that was away for a while last knew as deleted.
 
-It also lists each chunk that belongs to no file of the export (`unnamed chunk`), such as those of files created since.
+It also lists each chunk that belongs to no file of the export (`unnamed chunk`), such as those of files created since,
+which you can [free later](#free-the-space-of-what-a-restore-lost). It does not look in a pool that no volume of the export
+uses.

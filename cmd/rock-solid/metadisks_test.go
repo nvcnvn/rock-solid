@@ -87,7 +87,7 @@ func TestTheFilesThatLostChunksAreListedByPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "disk " + a + `: 2 chunks, 1 of them named by no inode of the export
-  unnamed chunk: volume 5 inode 0x69 chunk 1
+  unnamed chunk: pool 1 volume 5 inode 0x69 chunk 1
 disk ` + b + `: 1 chunks, 0 of them named by no inode of the export
 2 files of the export may have lost data, reading zeros there once restored:
   may have lost data: volume 5 (pvc-1) /d/gone: 2 of its 3 chunks of 4 MiB, the first at byte 4194304
