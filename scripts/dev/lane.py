@@ -333,22 +333,47 @@ def in_flight(lanes, runs):
     return {n: sha for n, sha in good.items() if not any(ancestor(f, sha) for f in failed)}
 
 
+def reflog(branch):
+    return git("reflog", "show", "--format=%H %gs", f"refs/heads/{branch}", "--").splitlines()
+
+
 def made_on(branch, sha):
     """made_on says whether a commit, rather than a checkout or a reset, put the branch at sha."""
-    return any(re.match(rf"{sha} (commit|cherry-pick|am|revert|rebase)\b", l)
-               for l in git("reflog", "show", "--format=%H %gs", f"refs/heads/{branch}", "--").splitlines())
+    return any(re.match(rf"{sha} (commit|cherry-pick|am|revert|rebase)\b", l) for l in reflog(branch))
+
+
+def patches(commits):
+    """patches returns the patch ids of the commits, the same for a commit and its rebased copy."""
+    if not commits:
+        return set()
+    rc, out = run("bash", "-o", "pipefail", "-c", 'git log -p --no-walk --format="commit %H" "$@" -- | git patch-id --stable', "_", *commits, timeout=300)
+    return stop(f"git patch-id failed: {out}") if rc else {l.split()[0] for l in out.splitlines()}
+
+
+def copied(branch, sha):
+    """copied says whether a commit made on the branch has sha's patch: a rebase leaves the copies below its last out of the reflog."""
+    made = {l[:40] for l in reflog(branch) if re.match(r"\S+ (commit|cherry-pick|am|revert)\b", l)}
+    return bool(patches([sha]) & patches(made))
+
+
+def rebased(branch, sha):
+    """rebased says whether a rebase of the branch made sha, which may have changed its patch."""
+    return any(ancestor(sha, m[1]) and not ancestor(sha, m[2])
+               for m in (re.match(r"(\S+) rebase\b.* onto ([0-9a-f]{40})$", l) for l in reflog(branch)) if m)
 
 
 def beneath(lanes, name, tip, base):
     """beneath returns the lanes not ended whose commits the tip holds and base does not: their review is not this lane's. Where two branches
     part, the commits below are the one's that made the last of them, so a lane stacked on this one is not beneath it, not even when a
-    reset put this one at its tip, which its reflog does not show as made here. A batch is never beneath: its commits are its members' picks, and a pick made in the second of its lane's own commit is that commit."""
+    reset put this one at its tip, which its reflog does not show as made here. A commit neither made by that id, as after a rebase of a stack
+    and an amend of its last, is this one's when it made a copy and the other did not. A batch is never beneath: its commits are its members' picks, and a pick made in the second of its lane's own commit is that commit."""
     mine = lanes[name]["branch"]
     for n, l in lanes.items():
         part = git("merge-base", tip, f"refs/heads/{l['branch']}") if l["stage"] not in ENDED and l["branch"] != mine and not l.get("members") else ""
         # Main's own commits are no lane's, and base may lack some: a gate lands over new ones of blogs/.
         if part and set(must("rev-list", part, "^origin/main").split()) & {c[2:] for c in must("cherry", base, part).splitlines() if c[0] == "+"} and \
-                (made_on(l["branch"], part) or part != tip and not made_on(mine, part)):
+                (made_on(l["branch"], part) or part != tip and not made_on(mine, part)
+                 and (copied(l["branch"], part) or not rebased(mine, part) and not copied(mine, part))):
             yield n
 
 
