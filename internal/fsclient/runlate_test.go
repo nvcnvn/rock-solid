@@ -22,13 +22,14 @@ func (r *fsRun) lostAgain(k int, ino uint64) {
 }
 
 // syncFailed reports whether an fsync of ino on daemon k's node, but for the op at not, that failed
-// or has not returned ran at any time in [from, to], or, whole, wholly inside it.
+// or has not returned ran at any time in [from, to], or, whole, wholly after from and by to: one the end of
+// a session fails as it takes the writes reports no loss.
 func (r *fsRun) syncFailed(k int, ino uint64, from, to core.Tick, not int, whole bool) bool {
 	for i, op := range r.hist.Ops() {
 		if i == not || op.Input[0] != sim.FileFsync|ino<<8 || r.nodeOf[op.Client] != k || op.Done && op.Output[0] == 0 {
 			continue
 		}
-		if whole && op.Done && op.Invoke >= from && op.Complete <= to || !whole && op.Invoke <= to && (!op.Done || op.Complete >= from) {
+		if whole && op.Done && op.Invoke > from && op.Complete <= to || !whole && op.Invoke <= to && (!op.Done || op.Complete >= from) {
 			return true
 		}
 	}
