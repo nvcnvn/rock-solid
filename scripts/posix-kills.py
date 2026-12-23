@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""posix-kills.py: the checks of scripts/posix-kills.sh.
+
+  calls short|lapse OUT...   read fsstress -v outputs and fail on a call a restart must not fail. Each process works in
+                             a directory of its own on names it never uses twice, so no create finds its name taken, no
+                             call on a file it holds finds it missing, and none loses its connection. EIO is owed only
+                             by a call on file data, whose writes a kill lost; past the lease (lapse) any call may take
+                             it, and what a process then holds is unknown to it, so a missing file is let pass after one.
+  commits CHECK DIR [LOG...] read check.sql's output and pgbench's logs (seen.<run>.*, in DIR) and fail on a
+                             transaction pgbench saw commit that the table lacks or holds twice, on one no client can
+                             have sent, on one whose history row is gone, and on balances that do not add up; for a
+                             history row gone, print from the LOGs (PostgreSQL's and the kills', in UTC) the kills and
+                             the checkpoints after its commit, with each fsync of its file that succeeded
+  late FILE OTHER S PIDFILE  two cases of a file opened after a crash that lost a write to it, nobody told yet and the
+                             descriptor it was written through still open, each printed as pass or fail: an fsync
+                             through the new descriptor that returns 0, and a write through one with O_DSYNC that
+                             returns, a second crash following at once, have their block in OTHER, the file on another
+                             node. It kills the daemon of PIDFILE three times, each time making S.killed<n> and waiting
+                             for S.go<n>
+  --selftest                 both checks fail on what they are for
+"""
+import collections, datetime, errno, glob, os, re, signal, sys, tempfile, time
+
+MAKES = {"creat", "mkdir", "mknod", "symlink", "link"}
+NAMES = MAKES | {"unlink", "rmdir", "rename", "stat", "readlink", "getdents", "chown"}
+# Linux's numbers, whatever machine reads the logs.
+GONE = {107: "ENOTCONN", 103: "ECONNABORTED", 116: "ESTALE"}
+LINE = re.compile(r"(\d+)/(\d+): (\w+)(?:\([^)]*\))? (?!- )(.*?)( -?\d+)?( -?\d+)$")
+
+
+def name(e):
+    return GONE.get(e) or errno.errorcode.get(e, str(e))
+
+
+def calls(away, outs):
+    bad, seen, total = [], collections.Counter(), 0
+    for out in outs:
+        unsure = set()
+        for line in open(out, errors="replace"):
+            m = LINE.match(line)
+            if not m or "id=" in line:
+                continue
+            proc, op = m[1], m[3]
+            # creat prints its open's errno, then that of an ioctl.
+            e = int(m[5] if op == "creat" else m[6])
+            total += 1
+            if e == 0:
+                continue
+            seen[op, e] += 1
+            if e == errno.EIO and op in NAMES:
+                unsure.add(proc)
+                if away == "lapse":
+                    continue
+            elif e == errno.ENOENT and proc not in unsure or e == errno.EEXIST and op in MAKES or e in GONE:
+                pass
+            else:
+                continue
+            bad.append(f"{os.path.basename(out)}: {name(e)}: {line.strip()[:300]}")
+    print(f"   {total} calls; failed: " + (", ".join(f"{op} {name(e)} {n}" for (op, e), n in sorted(seen.items())) or "none"))
+    if not total:
+        bad.append("fsstress printed no call")
+    for b in bad[:20]:
+        print("   " + b)
+    return len(bad)
+
+
+def after(k, at, path, events):
+    """Prints what befell history row k's file from its commit at time `at` to the second checkpoint after the next kill."""
+    at = datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%F %T.%f")[:23]
+    print(f"   {k} was seen to commit at {at}; its file is {path}; then:")
+    lines = sorted(l.rstrip() for e in events for l in open(e, errors="replace") if re.match(r"\d{4}-", l) and l[:23] >= at)
+    killed = done = 0
+    for l in lines:
+        if "daemon is killed" in l:
+            killed += 1
+        elif "checkpoint complete" in l:
+            done += bool(killed)
+        elif not re.search(r"checkpoint starting|PANIC|FATAL.*recovery|redo (starts|done)", l) and f"file={path} " not in l:
+            continue
+        print("     " + l[:330])
+        if done == 2:
+            break
+
+
+def commits(check, logs, *events):
+    rows, history, files, sums = collections.Counter(), set(), {}, None
+    for line in open(check):
+        f = line.split()
+        if f[:1] == ["seen"]:
+            rows[tuple(map(int, f[1:]))] += 1
+        elif f[:1] == ["history"]:
+            history.add(tuple(map(int, f[1:])))
+        elif f[:1] == ["file"]:
+            files[f[1]] = f[2]
+        elif f[:1] == ["sums"]:
+            sums = f[1:]
+    acked, when = collections.Counter(), {}
+    for p in glob.glob(os.path.join(logs, "seen.*")):
+        run = int(os.path.basename(p).split(".")[1])
+        for line in open(p):
+            f = line.split()
+            acked[run, int(f[0])] += 1
+            when[run, int(f[0]), acked[run, int(f[0])]] = int(f[4]) + int(f[5]) / 1e6
+    lost = [(r, c, s) for (r, c), n in acked.items() for s in range(1, n + 1) if (r, c, s) not in rows]
+    twice = [k for k, n in rows.items() if n > 1]
+    # A client's last transaction may have committed with its answer lost.
+    extra = [k for k in rows if k[2] > acked[k[:2]] + 1]
+    gone = sorted(k for k in rows if k not in history)
+    n = sum(acked.values())
+    print(f"   {n} transactions seen to commit, {len(lost)} lost, {len(rows) - n + len(lost)} committed unseen, {len(twice)} twice; balances {sums}")
+    for what, l in ("lost", lost), ("twice", twice), ("never sent", extra), ("committed, its history row gone", gone):
+        if l:
+            print(f"   {len(l)} {what} (run, client, number): {sorted(l)[:10]}")
+    for k in gone[:3]:
+        if k in when:
+            after(k, when[k], files.get("pgbench_history", "?"), events)
+    if not n:
+        print("   pgbench saw no transaction commit")
+    return len(lost) + len(twice) + len(extra) + len(gone) + (sums is None or len(set(sums)) != 1) + (not n)
+
+
+def late(path, other, s, pidfile):
+    old, new, n = b"o" * 8192, b"n" * 8192, 0
+
+    def kill():
+        nonlocal n
+        n += 1
+        os.kill(int(open(pidfile).read()), signal.SIGKILL)
+        open(f"{s}.killed{n}", "w").close()
+        while not os.path.exists(f"{s}.go{n}"):
+            time.sleep(0.05)
+
+    def said(call, *args):
+        try:
+            call(*args)
+        except OSError as e:
+            return name(e.errno)
+        return "0"
+
+    def lose(f):
+        fd = os.open(path + f, os.O_RDWR | os.O_CREAT, 0o644)
+        os.pwrite(fd, old * 2, 0)
+        os.fsync(fd)
+        os.pwrite(fd, new, 0)
+        kill()
+        return fd
+
+    def there(f, block):
+        with open(other + f, "rb") as o:
+            return o.read()[block * 8192:][:8192] == new
+
+    fd = lose(".fsync")
+    got = said(os.fsync, os.open(path + ".fsync", os.O_RDWR))
+    ok = there(".fsync", 0)
+    print(f"{'pass' if ok or got != '0' else 'fail'} late-fsync fsync through a descriptor opened after the crash: {got}; the write is {'there' if ok else 'lost'} on the other node; fsync through the one that wrote: {said(os.fsync, fd)}")
+    fd = lose(".dsync")
+    sync = os.open(path + ".dsync", os.O_RDWR | os.O_DSYNC)
+    got = said(os.pwrite, sync, new, 8192)
+    kill()
+    ok = there(".dsync", 1)
+    print(f"{'pass' if ok or got != '0' else 'fail'} late-dsync write with O_DSYNC, the first write {'there' if there('.dsync', 0) else 'lost'}: {got}; after a second crash it is {'there' if ok else 'lost'} on the other node")
+
+
+def selftest():
+    with tempfile.TemporaryDirectory() as d:
+        def out(*lines):
+            with open(f"{d}/out", "w") as f:
+                f.write("".join(l + "\n" for l in lines))
+            return [f"{d}/out"]
+        good = ["0/1: creat f0 x:0 0 0", "0/1: creat add id=0,parent=-1", "0/2: unlink - no file", "1/4: rename(EXCHANGE) d1/f2 to f3 0", "0/3: fsync f0 5"]
+        for away, lines, want in [
+            ("short", good, 0), ("short", ["io_uring isn't supported by kernel"], 1),
+            ("lapse", good + ["0/5: creat f1 x:0 17 0"], 1), ("short", good + ["0/5: mkdir d1 17"], 1), ("short", good + ["0/5: rename(NOREPLACE) f0 to d1/f2 2"], 1),
+            ("short", good + ["0/5: unlink f0 5"], 1), ("lapse", good + ["0/5: unlink f0 5", "0/6: unlink f0 2"], 0),
+            ("lapse", good + ["1/5: unlink f0 5", "0/6: unlink f0 2"], 1), ("lapse", good + ["0/5: write f0 [1,2] 107"], 1),
+        ]:
+            got = calls(away, out(*lines))
+            assert got == want, (away, lines, got)
+        os.mkdir(f"{d}/seen")
+        with open(f"{d}/seen/seen.1.77", "w") as f:
+            f.write("0 1 900 0 1 1\n0 2 900 0 1 2\n3 1 900 0 1 1\n")
+        rows = ["sums 5 5 5 5", "seen 1 0 1", "seen 1 0 2", "seen 1 3 1", "seen 1 3 2"]
+        rows += [r.replace("seen", "history") for r in rows[1:]]
+        for lines, want in [(rows, 0), (rows[:2] + rows[3:], 1), (rows[:-1], 1), (rows + ["seen 1 0 1"], 1), (rows + ["seen 1 0 4", "history 1 0 4"], 1), (["sums 5 5 4 5"] + rows[1:], 1), (rows[1:], 1)]:
+            got = commits(out(*lines)[0], f"{d}/seen")
+            assert got == want, (lines, got)
+    print("posix-kills: selftest ok")
+
+
+if __name__ == "__main__":
+    cmd, args = sys.argv[1], sys.argv[2:]
+    if cmd == "--selftest":
+        selftest()
+    else:
+        sys.exit(bool({"calls": lambda: calls(args[0], args[1:]), "commits": lambda: commits(*args), "late": lambda: late(*args)}[cmd]()))
