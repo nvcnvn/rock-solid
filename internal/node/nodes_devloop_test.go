@@ -103,7 +103,7 @@ func (a *devActor) Next(_ *core.Context, out []core.Action) []core.Action {
 
 func (dm *devMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	dm.began()
-	dm.dl.Out.Reset()
+	dm.dl.Begin(ctx)
 	for len(dm.mail) > 0 {
 		f := dm.mail[0]
 		dm.mail = dm.mail[1:]
