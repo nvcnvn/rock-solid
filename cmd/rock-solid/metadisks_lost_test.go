@@ -181,16 +181,13 @@ func TestTheListNamesTheDisksItDidNotRead(t *testing.T) {
 	r := storetest.NewRig(t, d, storetest.Config())
 	r.OK(r.Write(lostChunk(101, 0), 0, storetest.Fill(core.BlockSize, 1), 0))
 	path := image(t, d)
-	in, err := inspect(path, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	log := r.S.Log().Superblock().LogID
 	entry := func(id, node, flags byte, log uint64) meta.KV {
 		return meta.KV{Key: fsKey(t, meta.Key{Space: meta.SpaceCtl, Tag: meta.CtlMembership, Name: []byte{0, 0, 0, id}}), Value: append(append(be64(log), be64(9)...), node, flags, 0, 0)}
 	}
 	const up, gone = 1, 2
 	said, err := lostList(t, lostExport(t, map[uint64]string{101: "f"}, map[uint64]meta.Attr{101: lostAttr(core.ChunkSize)},
-		entry(1, 2, up, in.Disk.Log), entry(2, 3, up, in.Disk.Log+1), entry(3, 4, gone, in.Disk.Log+2), entry(4, 5, 0, in.Disk.Log+3)), path)
+		entry(1, 2, up, log), entry(2, 3, up, log+1), entry(3, 4, gone, log+2), entry(4, 5, 0, log+3)), path)
 	if err != nil || !strings.Contains(said, "not read here, so list them too: disk 2 of node 3, disk 4 of node 5, and any disk added") {
 		t.Fatalf("%v; the list said:\n%s", err, said)
 	}

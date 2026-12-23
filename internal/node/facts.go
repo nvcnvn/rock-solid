@@ -65,7 +65,7 @@ var phases = [...]string{recovering: "recovering", formatting: "formatting", ope
 func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 	var k *ops.Disk
 	f.Disks, k = grow(f.Disks)
-	*k = ops.Disk{Loop: d.cfg.Loop, Device: d.cfg.Device, State: phases[d.phase], Log: d.opened.Log, Blocks: d.opened.Blocks,
+	*k = ops.Disk{Loop: d.cfg.Loop, Device: d.cfg.Device, State: phases[d.phase], Log: disklog.LogDigest(d.opened.Log), Blocks: d.opened.Blocks,
 		Room: d.opened.Blocks - d.opened.Reserve, Epoch: d.epoch, Sessions: d.held, MemberAckUs: k.MemberAckUs[:0]}
 	if f.Loops = ops.AppendLoop(f.Loops, d.cfg.Loop, ctx.Pool); len(f.Loops) > 0 && f.Loops[len(f.Loops)-1].Loop == d.cfg.Loop {
 		f.Loops[len(f.Loops)-1].RecoveryBytes = disklog.RecoveryBytes(d.cfg.Store.Log)
@@ -440,7 +440,7 @@ func committed(c *meta.Control, state *meta.State, k *ops.Ctl, auditAt *uint64) 
 	}
 	copyTable(&k.Table, c.Table())
 	c.EachDisk(func(d meta.DiskEntry) {
-		k.Disks = append(k.Disks, ops.RecordedDisk{Disk: d.ID, Log: d.Log, Node: d.Node, Device: d.Device, Up: d.Up, Gone: d.Gone, Class: d.Class, DownAgeUs: d.Age, Drain: d.Drain,
+		k.Disks = append(k.Disks, ops.RecordedDisk{Disk: d.ID, Log: disklog.LogDigest(d.Log), Node: d.Node, Device: d.Device, Up: d.Up, Gone: d.Gone, Class: d.Class, DownAgeUs: d.Age, Drain: d.Drain,
 			Maintenance: d.Maint, MaintenanceLeftUs: d.MaintLeft, Hold: d.Hold, HoldLeftUs: d.HoldLeft})
 	})
 	k.OutOfService = append(k.OutOfService[:0], c.OutOfServiceNodes()...)
