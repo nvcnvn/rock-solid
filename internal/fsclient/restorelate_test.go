@@ -17,45 +17,50 @@ func TestNothingSentBeforeARestoreReachesTheRestoredGroup(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		req  func(ino, fh, dir uint64) fuseproto.Request
+		// dead has a client that died leave bytes past the size, which the request settles first.
+		dead bool
 	}{
-		{"mkdir", func(_, _, _ uint64) fuseproto.Request {
+		{name: "mkdir", req: func(_, _, _ uint64) fuseproto.Request {
 			return fuseproto.Request{Opcode: fuseproto.OpMkdir, NodeID: root, Name: []byte("n"), Mode: 0o755}
 		}},
-		{"create", func(_, _, _ uint64) fuseproto.Request {
+		{name: "create", req: func(_, _, _ uint64) fuseproto.Request {
 			return fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: root, Name: []byte("n"), Mode: uint32(meta.ModeFile | 0o644)}
 		}},
-		{"symlink", func(_, _, _ uint64) fuseproto.Request {
+		{name: "symlink", req: func(_, _, _ uint64) fuseproto.Request {
 			return fuseproto.Request{Opcode: fuseproto.OpSymlink, NodeID: root, Name: []byte("n"), NewName: []byte("to")}
 		}},
-		{"unlink", func(_, _, _ uint64) fuseproto.Request {
+		{name: "unlink", req: func(_, _, _ uint64) fuseproto.Request {
 			return fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: root, Name: []byte("f")}
 		}},
-		{"rmdir", func(_, _, _ uint64) fuseproto.Request {
+		{name: "rmdir", req: func(_, _, _ uint64) fuseproto.Request {
 			return fuseproto.Request{Opcode: fuseproto.OpRmdir, NodeID: root, Name: []byte("d")}
 		}},
-		{"rename", func(_, _, dir uint64) fuseproto.Request {
+		{name: "rename", req: func(_, _, dir uint64) fuseproto.Request {
 			return fuseproto.Request{Opcode: fuseproto.OpRename, NodeID: root, Name: []byte("f"), NewDir: dir, NewName: []byte("g")}
 		}},
-		{"link", func(ino, _, _ uint64) fuseproto.Request {
+		{name: "link", req: func(ino, _, _ uint64) fuseproto.Request {
 			return fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: root, OldNodeID: ino, Name: []byte("l")}
 		}},
-		{"chmod", func(ino, _, _ uint64) fuseproto.Request {
+		{name: "chmod", req: func(ino, _, _ uint64) fuseproto.Request {
 			return fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: 0o600}}
 		}},
-		{"truncate", func(ino, _, _ uint64) fuseproto.Request {
+		{name: "truncate", req: func(ino, _, _ uint64) fuseproto.Request {
 			return fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 40}}
 		}},
-		{"setxattr", func(ino, _, _ uint64) fuseproto.Request {
+		{name: "setxattr", req: func(ino, _, _ uint64) fuseproto.Request {
 			return fuseproto.Request{Opcode: fuseproto.OpSetxattr, NodeID: ino, Name: []byte("user.a"), Data: []byte("v"), Size: 1}
 		}},
-		{"fsync", func(ino, fh, _ uint64) fuseproto.Request {
+		{name: "fsync", req: func(ino, fh, _ uint64) fuseproto.Request {
 			return fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}
 		}},
-		{"flock", func(ino, fh, _ uint64) fuseproto.Request {
+		{name: "flock", req: func(ino, fh, _ uint64) fuseproto.Request {
 			return lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, true)
 		}},
-		{"fcntl lock", func(ino, fh, _ uint64) fuseproto.Request {
+		{name: "fcntl lock", req: func(ino, fh, _ uint64) fuseproto.Request {
 			return lk(fuseproto.OpSetlk, ino, fh, 1, 0, 9, fuseproto.LockWrite, false)
+		}},
+		{name: "settle", dead: true, req: func(ino, _, _ uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 16384}}
 		}},
 	} {
 		for _, session := range []uint64{7, 8} {
@@ -64,6 +69,9 @@ func TestNothingSentBeforeARestoreReachesTheRestoredGroup(t *testing.T) {
 			ino, fh := h.create(root, "f")
 			g, out := h.gate(7)
 			h.ok(h.write(ino, fh, 0, make([]byte, 100)))
+			if c.dead {
+				h.deadWrite(ino, 8192)
+			}
 			at := core.NodeID{Node: 77, Loop: 1}
 			mapped := func(group uint64) {
 				g.SetMembership(&h.ctx, []meta.Group{{ID: 1}, {ID: group, Start: []byte{meta.SpaceVolume}, Voters: []meta.Replica{{ID: 1, Node: at.Node, Disk: 9}}}}, []meta.DiskAddr{{Disk: 9, At: at}}, out)
@@ -90,6 +98,11 @@ func TestNothingSentBeforeARestoreReachesTheRestoredGroup(t *testing.T) {
 			}
 			if len(h.sent) != 1 {
 				t.Fatalf("a %s sent %d Txns", c.name, len(h.sent))
+			}
+			for _, w := range h.m.waits {
+				if w.o.look.settling != c.dead {
+					t.Fatalf("a %s settles: %v", c.name, !c.dead)
+				}
 			}
 			g.txn(&h.ctx, h.sent[0])
 			if sent(2) != 1 {
