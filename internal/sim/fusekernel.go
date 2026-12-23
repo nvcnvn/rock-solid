@@ -76,7 +76,7 @@ func (k Kernel) Resends() bool { return k.since(release(6, 9, 0)) }
 // operations in h. Its first request is INIT; a process's operation waits for INIT's reply.
 func (k Kernel) Mount(now func() core.Tick, h *History) *Mount {
 	// fuse_conn_init (inode.c) starts attr_version at 1, as a request sent at 0 has its reply's attributes taken unchecked.
-	m := &Mount{k: k, attrVersion: 1, now: now, hist: h, replies: map[uint64]func(int32, []byte) error{}, closing: map[uint64]bool{},
+	m := &Mount{k: k, attrVersion: 1, now: now, hist: h, replies: map[uint64]func(int32, []byte) error{}, closing: map[uint64]bool{}, undoing: map[uint32]bool{},
 		dentries: map[string]dentry{}, inodes: map[uint64]*inode{}}
 	m.send(&fuseproto.Request{Opcode: fuseproto.OpInit, Init: fuseproto.InitIn{Major: 7, Minor: k.minor, MaxReadahead: 128 << 10,
 		Flags: k.flags}}, m.initReply)

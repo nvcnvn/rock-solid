@@ -68,12 +68,14 @@ func (m *Machine) placedBefore(o *op) bool {
 	for _, a := range m.appends {
 		if a.Unique == o.req.Unique&^fuseproto.UniqueResend {
 			o.req.Offset, o.placed, o.low = a.Offset, true, o.from
+			m.node(o.req.NodeID).moved(o)
 			return true
 		}
 	}
 	for _, p := range m.ops {
 		if p.placed && p.req.NodeID == o.req.NodeID && !m.plant.piecesApart {
 			m.placeAt(o, p.req.Offset+o.from-p.from, p.low)
+			m.node(o.req.NodeID).moved(o)
 			return true
 		}
 	}
@@ -99,8 +101,19 @@ func (m *Machine) place(o *op, n *node) {
 	for _, p := range m.ops {
 		if of(p) {
 			m.placeAt(p, end+p.from-low, low)
+			n.moved(p)
 		}
 	}
+}
+
+// moved notes how far past the kernel's offset o was placed. A WRITE that follows the last may be a
+// later one of its call, placed nearer as the end is that of what landed of it. An end before the offset,
+// as after another node's truncate, is no shift: the kernel holds the ends of the node's other writes.
+func (n *node) moved(o *op) {
+	if o.from != n.next {
+		n.shift = 0
+	}
+	n.shift, n.next = max(n.shift+o.from, o.req.Offset)-o.from, o.from+uint64(o.req.Size)
 }
 
 func (m *Machine) placeAt(o *op, off, low uint64) {

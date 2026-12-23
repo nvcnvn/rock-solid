@@ -44,6 +44,10 @@ func (r *fsRun) purged() error {
 	if s == nil || r.truncating {
 		return nil
 	}
+	// The kernel undoes a failed direct append of the log by a truncate, which lowers alloc_end too.
+	if r.mix != nil {
+		maps.DeleteFunc(r.last, func(ino uint64, _ map[uint64]bool) bool { return r.mix.logs[ino] })
+	}
 	return purgeMisses(s.Scan, r.last, r.freed)
 }
 
@@ -259,9 +263,13 @@ func (r *fsRun) besideUntold(pr *runProc, op sim.Op) bool {
 // setup, ENOENT from an open overlapping a gap of the name it opened, or ESTALE where its walk
 // again met another gap, as the kernel walks once more only; ENOSPC from any call but
 // an open or a write under a flush of its file refused since the handle's open or last report;
-// and, in a sized run, ENOSPC from a write longer than the least room its mount's figures left while it ran.
+// in a sized run, ENOSPC from a write longer than the least room its mount's figures left while it ran; and
+// EFAULT from an append of a bad buffer (sim.Process.AppendDirect).
 func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	k, kind := pr.d.k, op.Input[0]&0xff
+	if kind == sim.FileAppend && errno == sim.EFAULT {
+		return true
+	}
 	since := pr.openAt
 	if pr.reported < op.Invoke {
 		since = max(since, pr.reported)

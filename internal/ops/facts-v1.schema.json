@@ -1884,6 +1884,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "callers": {
+            "type": "string",
+            "x-rock-solid-name": false
+          },
           "error": {
             "type": "string",
             "x-rock-solid-name": false

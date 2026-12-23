@@ -317,6 +317,14 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 	return d.acts
 }
 
+// opener is a process that holds only its request's credentials, in the call its kernel has it in.
+func (d *daemon) opener(p Opener) *Creds {
+	if p.Call && d.mount.Undoing(p.PID) {
+		return &Creds{Call: CallWrite}
+	}
+	return &Creds{Call: CallTruncate}
+}
+
 // flush hands each opener the credentials of a process that holds only its request's, writes the
 // mount's state and replies and makes its actions; in the adoption run, a crash cutting it writes
 // only some of them (cutFlush).
@@ -324,7 +332,7 @@ func (d *daemon) flush() {
 	if d.r.adopting {
 		d.cutFlush()
 	} else {
-		d.g.Flush(d.ctx, &d.out, func(uint32) *Creds { return &Creds{} }, func() {}, d.reply)
+		d.g.Flush(d.ctx, &d.out, d.opener, func() {}, d.reply)
 	}
 	for i := range d.out.Actions {
 		d.act(&d.out.Actions[i])
