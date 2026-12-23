@@ -166,8 +166,8 @@ pg_load() {
 # pg_new makes a new database on mount $pgmnt, so that no round finds what an earlier one broke.
 pg_new() {
 	touch "$work/kills.log"
-	sudo rm -rf "$pgmnt/pg" "$work/seen"
-	mkdir "$work/seen"
+	sudo rm -rf "$pgmnt/pg" "$work/seen" "$work/wal"
+	mkdir "$work/seen" "$work/wal"
 	echo 0 >"$work/pg.run"
 	sudo install -d -o "$(id -u)" "$pgmnt/pg"
 	"$pgbin/initdb" -D "$pgmnt/pg/data" -A trust -U rs -k >>"$work/pg.log" 2>&1
@@ -184,6 +184,9 @@ checkpoint_warning = 0
 # A line for each file a checkpoint synced.
 log_min_messages = debug1
 log_timezone = 'UTC'
+# The log's segments are kept off the mount for pg_trace, and recycled on it as without an archive.
+archive_mode = on
+archive_command = 'cp %p $work/wal/%f'
 END
 	pg_up && "$pgbin/pgbench" -h "$work/pg" -U rs -i -q -s 10 postgres >>"$work/pgbench.log" 2>&1 &&
 		"$pgbin/psql" -h "$work/pg" -U rs -Xq -c 'CREATE TABLE seen (run int, client int, seq int, PRIMARY KEY (run, client, seq))' postgres
@@ -205,18 +208,50 @@ late_fsync() {
 	cat "$work/late.out"
 }
 
+pg_sql() { "$pgbin/psql" -h "$work/pg" -U rs -XAtq -F ' ' -v ON_ERROR_STOP=1 "$@" postgres; }
+
+# pg_live prints, in one snapshot of the server still under load, the four sums and the rows gone from the history: a
+# row gone here was lost while the server ran, one gone only after its recovery was not in its log any more.
+pg_live() {
+	local i
+	for ((i = 0; i < 30; i++)); do
+		pg_sql -c "SELECT '   before the server is killed: balances', (SELECT sum(abalance) FROM pgbench_accounts), (SELECT sum(tbalance) FROM pgbench_tellers),
+			(SELECT sum(bbalance) FROM pgbench_branches), (SELECT sum(delta) FROM pgbench_history), 'history rows gone', ($gone_sql)" 2>"$work/pg-live.err" && return
+		sleep 1
+	done
+	echo "   before the server is killed: it answered no query for 30 s: $(tail -1 "$work/pg-live.err")"
+}
+gone_sql="SELECT count(*) FROM seen s WHERE NOT EXISTS (SELECT 1 FROM pgbench_history h WHERE h.filler = concat_ws('/', s.run, s.client, s.seq)::char(22))"
+
+# pg_trace shows for three rows gone from the history where the server's log put each and what its page holds now: a page
+# whose LSN is past the row's was written again without it.
+pg_trace() {
+	local row xid file rec blk
+	pg_sql -c 'CREATE EXTENSION IF NOT EXISTS pageinspect'
+	cp -n "$pgmnt"/pg/data/pg_wal/0* "$work/wal/" || true
+	file=$(pg_sql -c "SELECT pg_relation_filenode('pgbench_history')")
+	pg_sql -c "${gone_sql/count(\*)/concat_ws('/', s.run, s.client, s.seq), s.xmin} ORDER BY s.xmin::text::bigint LIMIT 3" | while read -r row xid; do
+		rec=$("$pgbin/pg_waldump" -p "$work/wal" -x "$xid" "$(ls "$work/wal" | grep -xE '[0-9A-F]{24}' | head -1)" 2>/dev/null | grep "/$file " | head -1 || true)
+		blk=$(sed -n 's/.* blk \([0-9]*\).*/\1/p' <<<"$rec")
+		echo "   $row, transaction $xid, in the log: ${rec:-no record}"
+		[ -z "$blk" ] || pg_sql -c "SELECT '   its page now: lsn', lsn, 'lower', lower, 'items', (SELECT count(*) FROM heap_page_items(get_raw_page('pgbench_history', $blk))) FROM page_header(get_raw_page('pgbench_history', $blk))"
+	done
+}
+
 # pg_round loads a new database while the command $2... does the round's harm, kills the server, starts it on the other
 # mount, whose node cached none of it, and checks there what pgbench saw commit, as case pgbench-kills:$1.
 pg_round() {
-	local key=pgbench-kills:$1 load
+	local key=pgbench-kills:$1 load from
 	shift
 	echo "== pgbench, $key"
 	kills_begin
 	rm -f "$work/pg.stop"
 	pg_new || { tail -30 "$work/pg.log"; case_result "$key:start" fail && return 1; }
+	from=$(wc -l <"$work/pg.log")
 	pg_load &
 	load=$!
 	"$@"
+	pg_live
 	touch "$work/pg.stop"
 	# The loader may be starting the server at this moment, so it is killed until the loader ends.
 	while kill -0 $load 2>/dev/null; do
@@ -227,12 +262,13 @@ pg_round() {
 	[ "$1" = sleep ] || kills_end "$key"
 	echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
 	pgmnt=$([ "$pgmnt" = "$work/kills-a" ] && echo "$work/kills-b" || echo "$work/kills-a")
-	pg_up || { tail -30 "$work/pg.log"; case_result "$key:recovery" fail "PostgreSQL did not recover" && return 1; }
+	pg_up || { grep -v " DEBUG: " "$work/pg.log" | tail -40; case_result "$key:recovery" fail "PostgreSQL did not recover" && return 1; }
 	if "$pgbin/psql" -h "$work/pg" -U rs -XAtq -F ' ' -v ON_ERROR_STOP=1 -f "$work/check.sql" postgres >"$work/pg-check.out" 2>"$work/pg-check.err" &&
 		python3 "$root/scripts/posix-kills.py" commits "$work/pg-check.out" "$work/seen" "$work/pg.log" "$work/kills.log"; then
 		case_result "$key:commits" pass
 	else
 		cat "$work/pg-check.err"
+		pg_trace || true
 		case_result "$key:commits" fail
 	fi
 	if "$pgbin/pg_amcheck" -h "$work/pg" -U rs --install-missing --heapallindexed --parent-check postgres >"$work/amcheck.out" 2>&1; then
@@ -241,7 +277,9 @@ pg_round() {
 		head -20 "$work/amcheck.out"
 		case_result "$key:amcheck" fail
 	fi
-	echo "   $key: PostgreSQL panicked $(grep -c 'PANIC: ' "$work/pg.log" || true) times so far"
+	tail -n +"$((from + 1))" "$work/pg.log" >"$work/pg-round.log"
+	echo "   $key: PostgreSQL panicked $(grep -c 'PANIC: ' "$work/pg-round.log" || true) times, failed $(grep -c 'could not read.*Input/output error' "$work/pg-round.log" || true) reads with EIO"
+	grep -E 'PANIC: |Input/output error|failed to add tuple|invalid max offset' "$work/pg-round.log" | cut -c1-200 | head -12 || true
 	pg_kill
 }
 
