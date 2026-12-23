@@ -88,8 +88,8 @@ at a node, 3 paused, 4 refused before restarting anything.
 Before `--finalize`, go back the same way: the chart's previous version (or the previous binary) and a
 new walk. The older daemons take over the mounts, except, rarely, one where a process still holds a file
 it opened while lost writes to it were not yet reported
-([Guarantees](../concepts/guarantees.md#what-does-not-yet)), or a lock on a file whose lock once passed
-from a fenced client. That mount's daemon exits and restarts, logging
+([Guarantees](../concepts/guarantees.md#what-does-not-yet)), a lock on a file whose lock once passed
+from a fenced client, or an append (`O_APPEND`) not yet answered. That mount's daemon exits and restarts, logging
 `not adopted, left to the holder: fuse: the mount's state of write N is of version V, newer than this release reads`,
 and the mount's calls wait. Either:
 

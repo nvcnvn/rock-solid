@@ -247,6 +247,8 @@ type plants struct {
 	// an attribute request of the file is in hand, and setBackUnseen takes a file whose mtime
 	// another node set back after a write for unchanged.
 	lockKeepsAttrs, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked, setBackUnseen bool
+	// piecesApart places each WRITE of an append at the end alone.
+	piecesApart bool
 	// startUnsized leaves the size out of what a mount's start takes from the volume's record, and
 	// overQuota lets a write grow the volume past the room its last sum left.
 	startUnsized, overQuota bool
@@ -290,6 +292,8 @@ type Machine struct {
 	}
 	// pool is the loop's, which READ replies and WRITEs waiting for a raise take their data from.
 	pool core.BufPool
+	// appends are the O_APPEND WRITEs placed and in hand, or not yet known to be answered.
+	appends []placed
 	// left is the session lease's time left at the call in hand, parked the READs whose
 	// chunks answered once it had run out, to read again when it runs, and ran seq when it last
 	// ran again, before which every fetch is stale.
@@ -393,6 +397,10 @@ type op struct {
 	// asked is a CREATE that asked for its opener's credentials, known that it has them in creds;
 	// trunc one with O_TRUNC that truncates the file it opens as a SETATTR of size 0 would.
 	asked, known, trunc bool
+	// placed is set once an O_APPEND WRITE has its offset, sent by the kernel at from, and by it at
+	// low the first of its call the mount placed.
+	placed    bool
+	from, low uint64
 	// carry is a SETATTR of times that commits the node's writes acknowledged before it.
 	carry bool
 	creds Creds

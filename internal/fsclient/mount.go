@@ -101,6 +101,8 @@ type Mount struct {
 	// them until the flush that writes it.
 	slept Sleep
 	woke  bool
+	// resumedAppends are the predecessor's Appends, until the machine takes them.
+	resumedAppends []Append
 	// adopted is the handles the predecessor gave the kernel, until the machine takes them.
 	adopted []Handle
 	// adoptedLocks is the locks the predecessor's owners held, until the machine takes them.
@@ -330,14 +332,6 @@ func (g *Mount) Session() uint64 {
 // incarnations; the next SetSession serves what the mount held.
 func (g *Mount) Settled() { g.unsettled = false }
 
-// resentOrder is a held frame's unique if the kernel resent it, else past every unique.
-func resentOrder(frame []byte) uint64 {
-	if u := binary.LittleEndian.Uint64(frame[8:]); u&fuseproto.UniqueResend != 0 {
-		return u &^ fuseproto.UniqueResend
-	}
-	return 1<<64 - 1
-}
-
 // Params are the INIT parameters the mount negotiated, false before the kernel's INIT: a
 // successor adopting the mount checks them (Adopt).
 func (g *Mount) Params() (fuseproto.Params, bool) { return g.params, g.inited }
@@ -428,6 +422,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		g.m = New(cfg)
 		g.m.nextFh, g.m.lockVal, g.m.inc = g.resumedInc, binary.BigEndian.AppendUint64(nil, g.resumedInc), g.resumedInc
 		g.m.floor, g.m.gen = g.resumedFloor, g.smap.Generation()
+		g.m.adoptAppends(g.resumedAppends)
 	}
 	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
 	if session != g.resumed {
@@ -650,8 +645,8 @@ func (g *Mount) Request(ctx *core.Context, now int64, frame []byte, out *MountOu
 }
 
 // Flush hands the machine each of out's Openers' credentials as creds reads them, nil when it
-// cannot, which may add more to out, calls state if Handles or the session changed since its last
-// call, then writes each of out's Replies and Data frames with write, freeing the Data buffers: a
+// cannot, which may add more to out, calls state if Handles, Appends or the session changed since its
+// last call, then writes each of out's Replies and Data frames with write, freeing the Data buffers: a
 // successor adopting the mount after any reply knows every handle the kernel holds. After writing
 // a drop of the kernel's attributes, or a suspend too short to owe one, it moves Sleep to the
 // pass's clocks and calls state again (wake).
@@ -661,7 +656,7 @@ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32
 		token, c := out.Openers[i].Token, creds(out.Openers[i].PID)
 		g.feed(ctx, func(o *Output) { g.m.OpenerDone(ctx, token, c, o) })
 	}
-	changed := g.m != nil && g.m.changed
+	changed := g.m != nil && (g.m.unsavedAppend() || g.m.changed)
 	if changed && !g.plant.stateAfterReplies {
 		g.m.changed = false
 		state()
@@ -679,6 +674,7 @@ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32
 		write(b[:binary.LittleEndian.Uint32(b)])
 		ctx.Pool.Free(buf)
 	}
+	g.forgetAppends()
 	woke := g.wake(ctx)
 	if changed && g.plant.stateAfterReplies || woke {
 		g.m.changed = false

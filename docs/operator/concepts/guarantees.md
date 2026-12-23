@@ -72,7 +72,7 @@ line is linked; this page says what to expect.
 - **Appending to one file from several nodes needs the file's lock** around each append (`flock` or
   `fcntl`), as on NFS; without it two nodes' records can land over each other. Under the lock each record
   lands whole after the previous holder's, but the file offset the append leaves (`lseek(fd, 0, SEEK_CUR)`)
-  can fall short of where the record went, and an append in flight when the daemon crashes can land twice.
+  can fall short of where the record went.
   A node whose processes keep passing the lock among themselves can keep another node's waiter waiting.
   ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
 - **A byte-range `fcntl` lock locks the whole file.**
