@@ -16,15 +16,16 @@ type peerSizes struct{ page, part, window, pgs int }
 // member's loop while it reads the index, and other PGs' reads and writes wait for that.
 var defaultPeerSizes = peerSizes{page: 800, part: 2600, window: 16, pgs: 4}
 
-// pager is a replica's side of peering in pages: the requests it has yet to answer, the pass it last read a page in, the number its answers carry (Peering.Answer), the
-// pages and parts under way by disk, and the missing lists it has some parts of.
+// pager is a replica's side of peering in pages: the requests it has yet to answer, the pass it last took a step in, the number its answers carry (Peering.Answer), the
+// pages and parts under way by disk, the missing lists it has some parts of, and those it has whole and is to persist.
 type pager struct {
 	peerSizes
 	asks     []peerAsk
-	readAt   core.Tick
+	stepAt   core.Tick
 	answerNo uint64
 	windows  []diskWindow
 	parts    []listParts
+	lists    []listParts
 }
 
 // pagePlants remove one rule each of peering in pages (the peerpages model's negative configurations): mixAnswers puts pages of two
@@ -208,7 +209,7 @@ func (r *Replica) sendParts(ctx *core.Context, l *lead, turn int, window func(ui
 			continue
 		}
 		if rp.disk == r.cfg.Disk {
-			if !slices.ContainsFunc(r.persists, func(q persistReq) bool { return q.local && q.pg == l.pg && q.interval == l.interval }) {
+			if !slices.ContainsFunc(r.persists, func(q persistReq) bool { return q.local && q.pg == l.pg && q.interval == l.interval }) && r.step(ctx, out) {
 				rp.out, rp.since = true, ctx.Now
 				r.armPeer(ctx, ctx.Now+RetryAfter, out)
 				r.persist(ctx, persistReq{pg: l.pg, interval: l.interval, local: true}, uint32(len(p.PGs)), rp.list, rp.imaged)
@@ -242,6 +243,32 @@ type listParts struct {
 	interval        uint32
 	next            uint32
 	missing, images []ChunkVersion
+}
+
+// step takes this pass's one step of peering: a page read, a list persisted, or a PG decided or activated. A step reads the index
+// for each of its chunks, for milliseconds, and the disk's heartbeat and other PGs' reads and writes wait for the pass's end.
+// false says another took it, and has the next pass come at once.
+func (r *Replica) step(ctx *core.Context, out *ReplicaOutput) bool {
+	if r.pager.stepAt == ctx.Now {
+		r.armPeer(ctx, ctx.Now+1, out)
+		return false
+	}
+	r.pager.stepAt = ctx.Now
+	return true
+}
+
+// persistWhole persists the first list a member has whole.
+func (r *Replica) persistWhole(ctx *core.Context, out *ReplicaOutput) {
+	if len(r.pager.lists) == 0 || !r.step(ctx, out) {
+		return
+	}
+	l := r.pager.lists[0]
+	r.pager.lists = slices.Delete(r.pager.lists, 0, 1)
+	p, _ := r.table.entry(l.pg)
+	r.persist(ctx, persistReq{peer: l.peer, msgID: l.id, pg: l.pg, interval: l.interval}, uint32(len(p.PGs)), l.missing, l.images)
+	if len(r.pager.lists) > 0 {
+		r.armPeer(ctx, ctx.Now+1, out)
+	}
 }
 
 // takePart adds a part of a missing list to those before it, or asks the primary for the one it misses. It returns the whole list with the last.
