@@ -6,8 +6,30 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
+
+// dial is Dial with the loops passing meanwhile, as one of them answers its hello.
+func (r *rig) dial(at netip.AddrPort, self core.NodeID, pool core.BufPool) (*Conn, error) {
+	var c *Conn
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c, err = Dial(at, self, pool, time.Now().Add(5*time.Second))
+	}()
+	for {
+		select {
+		case <-done:
+			return c, err
+		default:
+			r.step(1)
+			time.Sleep(100 * time.Microsecond)
+		}
+	}
+}
 
 // A blocking Conn names itself with a hello and trades messages, inline bytes and data, with a
 // loop's driver both ways, a recovery's image among them.
@@ -15,7 +37,7 @@ func TestAConnTradesMessagesWithALoop(t *testing.T) {
 	r := newRigOn(t, 1, 1<<20, true)
 	a := r.nodes[0]
 	x := core.NodeID{Node: 9}
-	c, err := Dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), x, a.pool, 5*time.Second)
+	c, err := r.dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), x, a.pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +91,7 @@ func TestAPeerThatDialedInIsForgottenOnceItCloses(t *testing.T) {
 	r := newRigOn(t, 2, 1<<20, true)
 	a, b := r.nodes[0], r.nodes[1]
 	x := core.NodeID{Node: 9}
-	c, err := Dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), x, a.pool, 5*time.Second)
+	c, err := r.dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), x, a.pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +142,7 @@ func TestAPeerThatDialedInIsForgottenWhenASendToItFails(t *testing.T) {
 	r := newRigOn(t, 1, 32<<20, true)
 	a := r.nodes[0]
 	x := core.NodeID{Node: 9}
-	c, err := Dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), x, a.pool, 5*time.Second)
+	c, err := r.dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), x, a.pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,11 +176,21 @@ func TestAPeerWhoseHelloCannotBeAnsweredIsNotKept(t *testing.T) {
 	a := r.nodes[0]
 	held := fill(a.pool)
 	defer release(a.pool, held)
-	c, err := Dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), core.NodeID{Node: 9}, a.pool, 5*time.Second)
+	fd, err := DialTCP(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = c.Close() }()
+	defer func() { _ = unix.Close(fd) }()
+	hello := encode(kindHello, putHello(make([]byte, helloLen), core.NodeID{Node: 9}, 1), nil)
+	for i := 0; i < 100; i++ {
+		if _, err = unix.Write(fd, hello); err == nil {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 100 && a.links() == 0; i++ {
 		r.step(1)
 		time.Sleep(time.Millisecond)

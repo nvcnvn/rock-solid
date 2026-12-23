@@ -17,7 +17,7 @@ map=scripts/model-rules.tsv
 protocol='^(internal/(chunkstore|fsclient|lease|meta|node|raftshard)|third_party/raft)/.*\.go$'
 exclude='_test\.go$|^internal/chunkstore/(admission|capacity|cleaner|detector|disks|index|pool)\.go$|^internal/meta/txn\.go$'
 tab=$'\t'
-pair="[a-z]+\.[A-Za-z]+(,[A-Za-z]+)*${tab}Test[A-Za-z0-9_]+"
+pair="[a-z/]+\.[A-Za-z]+(,[A-Za-z]+)*${tab}Test[A-Za-z0-9_]+"
 shape="^[^$tab]+$tab(open$tab.+|none$tab.+|$pair($tab$pair)*)\$"
 failed=0
 fail() {

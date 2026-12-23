@@ -1,6 +1,7 @@
 package tcp
 
 import (
+	"cmp"
 	"math/rand/v2"
 	"net"
 	"net/netip"
@@ -21,9 +22,11 @@ type Conn struct {
 	f    frame
 }
 
-// Dial connects to the loop at addr as self, its messages' buffers in pool, giving up after timeout.
-func Dial(addr netip.AddrPort, self core.NodeID, pool core.BufPool, timeout time.Duration) (*Conn, error) {
-	nc, err := net.DialTimeout("tcp", addr.String(), timeout)
+// Dial connects to the loop at addr as self, its messages' buffers in pool, and waits for its hello, as a
+// driver does before it sends, giving up at deadline.
+func Dial(addr netip.AddrPort, self core.NodeID, pool core.BufPool, deadline time.Time) (*Conn, error) {
+	d := net.Dialer{Deadline: deadline}
+	nc, err := d.Dial("tcp", addr.String())
 	if err != nil {
 		return nil, err
 	}
@@ -32,6 +35,10 @@ func Dial(addr netip.AddrPort, self core.NodeID, pool core.BufPool, timeout time
 	if err := c.write(kindHello, putHello(h[:], self, rand.Uint64()), nil); err != nil {
 		_ = nc.Close()
 		return nil, err
+	}
+	if err := c.next(deadline); err != nil || c.f.kind != kindHello {
+		_ = nc.Close()
+		return nil, cmp.Or(err, ErrFrame)
 	}
 	return c, nil
 }
@@ -53,23 +60,24 @@ func (c *Conn) Send(m *core.Msg) error {
 	return c.write(kindMsg, m.Inline(), data)
 }
 
-// Recv waits until deadline for the next message, skipping the loop's hello; its buffer is the
-// caller's to free.
+// Recv waits until deadline for the next message; its buffer is the caller's to free.
 func (c *Conn) Recv(deadline time.Time, m *core.Msg) error {
+	if err := c.next(deadline); err != nil {
+		return err
+	}
+	*m = core.Msg{Buf: c.f.data}
+	m.Len = uint16(copy(m.Body[:], c.f.inline))
+	return nil
+}
+
+// next waits until deadline for the next frame, in c.f.
+func (c *Conn) next(deadline time.Time) error {
 	if err := c.c.SetReadDeadline(deadline); err != nil {
 		return err
 	}
 	for {
-		ok, err := c.dec.take(c.pool, &c.in, &c.f)
-		switch {
-		case err != nil:
+		if ok, err := c.dec.take(c.pool, &c.in, &c.f); ok || err != nil {
 			return err
-		case ok && c.f.kind != kindHello:
-			*m = core.Msg{Buf: c.f.data}
-			m.Len = uint16(copy(m.Body[:], c.f.inline))
-			return nil
-		case ok:
-			continue
 		}
 		n, err := c.c.Read(c.buf)
 		if err != nil {
