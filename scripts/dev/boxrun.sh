@@ -14,7 +14,7 @@
 # one a package it names, each booking its recorded peak RSS plus 15% (at least 0.5 GB, 2 GB when unknown) as its GOMEMLIMIT, and the run 1 GB more; on each
 # runner JOBS and -p are cut to what fits its memory, and seeds.sh books one cpu per process. Peaks are kept per
 # seeded test, or package with its -run filter, in runs/mem-peak.tsv (the run's largest process, from GNU time: in a run
-# of several, a new high counts for the one with the largest record, never for the others);
+# of several, a new high counts for the one with the largest record, never for the others), of a cloud machine's own runs too, not of the Mac's;
 # a run its scope stopped for memory prints "OOM at N GB" and records a quarter more than it booked.
 # BOXRUN_DRY=1 prints each runner's booking and whether its ledger admits it now, and runs nothing.
 # A runner admits runs while they fit beside what runs there, in its own ledger (~/runs/res, a copy of the
@@ -52,7 +52,7 @@ cur='' started='' pidf='' began='' ended='' lost=0
 mkdir -p "$dev_state/runs/failed"
 runout=$(mktemp "$dev_state/runs/failed/.run.XXXXXX")
 sshlog=$runout.ssh
-trap 'rm -f "$runout" "$sshlog" "$runout".said "$runout".rc' EXIT
+trap 'rm -f "$runout" "$sshlog" "$runout".said "$runout".rc "$runout".peak' EXIT
 exec > >(tee -a "$runout") 2> >(tee -a "$runout" >&2)
 # The remote side runs in the session sshd made for it, so a dropped ssh does not stop it: remote_stop
 # <runner> kills that session's process group by the pid it wrote, one file per attempt, and removes its
@@ -401,10 +401,13 @@ lwt="$HOME/.cache/rock-solid/boxrun/$tag" lpid=
 local_run() {
 	local job rc=0
 	job="git worktree add -q --detach $lwt $sha && cd $lwt && echo \"boxrun: local (\$(hostname -s)) at ${sha:0:8}, waited $1 s, $booking\" >&2 && exec env $runenv CI_LIMIT=\${CI_LIMIT:-$([ -n "$dev_cloud" ] && echo 2000 || echo 1500)} $cmd"
+	# On the Mac it is the last resort and its time has no -f; a cloud machine's runs nearly all come here.
+	[ -z "$dev_cloud" ] || [ ! -x /usr/bin/time ] || job=${job/ exec env / exec /usr/bin/time -f %M -o $runout.peak env }
 	[ -z "${BOXRUN_DRY:-}" ] || job=true
 	~/.claude/bin/res run --now --cpu "$cpu" --mem "$mem" --name "rock-solid boxrun local $who: ${args:0:60}" -- bash -c "$job" &
 	lpid=$!
 	wait $lpid || rc=$?
+	[ ! -s "$runout.peak" ] || record_peak local $(($(tail -1 "$runout.peak") / 1024))
 	git worktree remove --force "$lwt" 2>/dev/null || true
 	[ $rc != 75 ] || [ -z "$why" ] || echo "boxrun: local has no room for $cpu cpu $mem GB: $(~/.claude/bin/res ls | head -1)" >&2
 	return $rc
@@ -474,7 +477,7 @@ hosted() {
 # peak <runner> reads back GNU time's largest process of the run and, when its scope was stopped for memory,
 # says so; it records the peak per key for the next run's booking.
 peak() {
-	local out kb oom limit mb k v top='' hi=0
+	local out kb oom limit mb
 	out=$($(sshcmd "$1") -o ConnectTimeout=10 "$(dev_host "$1")" "f=$pidf; kb=\$(tail -1 \$f.peak 2>/dev/null); u=\$(cat \$f.cg 2>/dev/null); u=\${u##*/}; rm -f \$f.peak \$f.cg
 o=; case \$u in run-*.scope) for s in --user --system; do [ \"\$(systemctl \$s show -p Result --value \$u 2>/dev/null)\" = oom-kill ] && o=\"oom \$(systemctl \$s show -p MemoryMax --value \$u)\" && break; done ;; esac
 echo \"\${kb:-0}\" \$o" </dev/null 2>/dev/null) || return 0
@@ -491,6 +494,11 @@ echo \"\${kb:-0}\" \$o" </dev/null 2>/dev/null) || return 0
 			echo "boxrun: OOM at $(gbs $limit) GB on $1 (booked $booking), rebook with a larger BOXRUN_MEM" >&2
 		fi
 	fi
+	record_peak "$1" $mb "$oom"
+}
+# record_peak <runner> <MB of the largest process> [oom] records it for the run's keys.
+record_peak() {
+	local mb=$2 oom=${3:-} k v top='' hi=0
 	[ -n "$kind" ] && ((mb > 0)) || return 0
 	[ -s "$peaks" ] || printf 'key\tpeak_mb\trunner\tat\n' >"$peaks"
 	for k in "${keys[@]}"; do v=$(recorded "$k"); ((v <= hi)) || hi=$v top=$k; done
