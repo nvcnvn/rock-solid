@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FOLDER = "rs-home-cluster"  # on every machine, under the home directory: all a run leaves there
 BASE = os.environ.get("RS_HOME_BASE") or os.path.expanduser("~/.cache/rock-solid/home-cluster")
 HEAL, FLAP, HANG, GRACE = 300, 600, 300, 60  # seconds: to be healthy again; more while damped; a workload silent; errors after a heal
+PORTS = (0, 1, 10, 11, 21)  # past a machine's base: voter, its admin, storage node, its admin, client's admin
 DEAD_MAN = 1800  # an agent that heard no controller this long stops its daemons
 EIO_KINDS = ("kill-client", "cut", "pause", "gone")  # faults that may fail calls on their own machine's mount
 
@@ -468,7 +469,7 @@ class Machine:
 
     # The tunnel: this machine's ports on the controller's loopback at port + 1000, the others' ports on its own.
     def hold_tunnel(self):
-        ports = lambda m: [m.base + k for k in (0, 1, 10, 11, 21)]
+        ports = lambda m: [m.base + k for k in PORTS]
         fwd = [a for p in ports(self) for a in ("-L", f"127.0.0.1:{p + 1000}:127.0.0.1:{p}")]
         fwd += [a for m in self.run.ms if m is not self for p in ports(m) for a in ("-R", f"127.0.0.1:{p}:127.0.0.1:{p + 1000}")]
         d = shlex.quote(self.dir)
@@ -510,6 +511,18 @@ echo "avail $(($(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo) >> 
 [ -x ~/runs/res ] || [ -f ~/runs/res ] && echo "res yes" || echo "res no"
 systemctl cat work.slice >/dev/null 2>&1 && echo "slice work-home.slice" || echo "slice home.slice"
 f=${RS_POSIX_SRC:-$HOME/.cache/rock-solid/posix}/xfstests/ltp/fsx; [ -x "$f" ] && echo "fsx $f" || echo "fsx -"
+echo "taken $(python3 -c '
+import socket, sys
+t = []
+for p in map(int, sys.argv[1:]):
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind(("127.0.0.1", p))
+    except OSError:
+        t.append(str(p))
+    s.close()
+print(*t or "-")' %s)"
 for t in python3 git rsync go systemd-run unshare ip; do p=$(command -v $t || ls -d ~/sdk/go*/bin/$t 2>/dev/null | tail -1); echo "$t ${p:--}"; done
 '''
 
@@ -566,7 +579,9 @@ class Run:
     # What a machine has, and what it lacks for a run.
     def probe(self, m):
         try:
-            r = m.shell(PROBE % (shlex.quote(m.dir) if m.local else f"$HOME/{FOLDER}"), 40)
+            # Every machine's ports: the tunnels put the others' here. In WSL's mirrored network Windows' count too.
+            ports = "" if m.local else " ".join(str(x.base + k) for x in self.ms for k in PORTS)
+            r = m.shell(PROBE % (shlex.quote(m.dir) if m.local else f"$HOME/{FOLDER}", ports), 40)
         except subprocess.TimeoutExpired:
             r = None
         if r is None or b"\nslice " not in r.stdout:
@@ -582,6 +597,8 @@ class Run:
             lacks.append("io_uring is off (kernel.io_uring_disabled)")
         if int(h["free"]) < need * (len(self.ms) if m.local else 1):
             lacks.append(f"{h['free']} GB free, {need} wanted a node")
+        if h["taken"] != "-":
+            lacks.append(f"ports {h['taken']} are taken on 127.0.0.1")
         if h["left"] == "yes":
             lacks.append(f"an earlier run left {m.dir}: scripts/home-cluster.sh down")
         lacks += [f"no {t}" for t in ("python3", "systemd-run", "unshare") if h[t] == "-"]
