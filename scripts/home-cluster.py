@@ -1126,6 +1126,8 @@ class Run:
         lines = [f"==== home-cluster {self.a.suite}: {word}; {(time.time() - self.began) / 60:.0f} min on {', '.join(m.name for m in self.ms)}, seed {self.a.seed}"]
         lines += [f"  why: {self.problem}"] if self.problem else []
         lines += [f"  {n} was gone {s / 60:.0f} min" for n, s in gone.items()] + [f"  no round of {k}" for k in idle]
+        bare = [m.name for m in self.ms if not m.mount]
+        lines.append(f"  mounts: {', '.join(m.name for m in self.ms if m.mount) or 'none'}" + (f"; NONE ON {', '.join(bare)}" if bare else ""))
         done = [f for f in self.faults if f["planned"]]
         lines.append(f"  faults: {len(done)}" + (" (" + ", ".join(f"{k} {n}" for k, n in collections.Counter(f["kind"] for f in done).items()) + ")" if done else "")
                      + f"; slowest back to healthy: {max([f.get('healthy', 0) for f in done], default=0)} s; unplanned outages: {len(self.faults) - len(done)}")
