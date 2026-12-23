@@ -217,8 +217,8 @@ func (r *fsRun) fenced(pr *runProc, op sim.Op) bool {
 const enodev = 19
 
 // seeUntold notes, per file of d's node, the windows in which its machine fails a cached handle's
-// READ for another handle's untold loss (Machine.untold), and those in which it holds a loss no
-// fsync reported, at the end of each of d's passes.
+// READ for another handle's untold loss (Machine.untold), and any READ for one no fsync reported, at
+// the end of each of d's passes.
 func (r *fsRun) seeUntold(d *daemon) {
 	m := d.g.m
 	if m == nil {
@@ -267,7 +267,7 @@ func overlaps(w [2]core.Tick, from, to core.Tick) bool {
 // from the fstat sizing a mapping, which names no handle, of a file on a handle that session
 // fenced, as its owner may have freed the file; EIO from a read through a cached handle while
 // another handle of its file on the node held a loss untold; EIO or ENOSPC from an fsync through a handle
-// opened after a loss no fsync reported (lossPending); ENODEV from a mapped read of a handle the daemon
+// opened after a loss no fsync reported (lossPending), or from a read of such a file through any; ENODEV from a mapped read of a handle the daemon
 // opened for direct I/O, as it does while a handle of the file holds a loss; EIO or ENOENT on a file
 // unlinked since its open while the replicas may hold a fence its daemon has not taken, as its
 // owner may free the file while the daemon still serves it; EIO while a process of its mount
@@ -307,6 +307,9 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 		return true
 	}
 	if (errno == int32(EIO) || errno == int32(ENOSPC)) && kind == sim.FileFsync && r.lossPending(k, pr.ino, pr.openAt, pr.openedAt, pr.op) {
+		return true
+	}
+	if errno == int32(EIO) && reads && r.lossPending(k, pr.ino, op.Invoke, op.Complete, pr.op) {
 		return true
 	}
 	if errno == enodev && kind == sim.FileMapRead && pr.direct {
@@ -578,12 +581,14 @@ func (r *fsRun) readFaulted(k int, invoke, complete core.Tick) bool {
 // of the size: a fault on its node overlapped it, its daemon took a new session since the open, the
 // handle holds a loss to report, a crash's or a refused flush's since the open, and the kernel
 // returned the pages it copied before a READ failed with it, the handle holds a failed let-go
-// commit's loss, or its file may have been freed under it.
+// commit's loss, its file has a loss no fsync reported, which fails every READ the kernel sends, or it
+// may have been freed under it.
 func (r *fsRun) mayStopShort(i int, openAt core.Tick) bool {
 	op := &r.hist.Ops()[i]
 	k := r.nodeOf[op.Client]
 	lost := r.adopt.lostOpens[lostOpen{op.Client, openAt}] || within(r.refusedAt[k][op.Input[0]>>8], openAt, op.Complete)
 	return r.faulted(k, op.Invoke, op.Complete) || within(r.takes[k], openAt, op.Complete) || lost && (r.wideLossExcuse || r.hist.StoppedShort(i)) ||
+		r.hist.StoppedShort(i) && r.lossPending(k, op.Input[0]>>8, op.Invoke, op.Complete, i) ||
 		op.Output[1]%4096 == 0 && r.letGoLost(k, op.Input[0]>>8, openAt, op.Complete) || r.freedReads[i]
 }
 
