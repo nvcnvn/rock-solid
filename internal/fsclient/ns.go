@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"bytes"
+	"math"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -363,7 +364,16 @@ func privsKept(o *op, mode, gid uint64) uint64 {
 	return mode
 }
 
-func setTime(t uint64, ns uint32) int64 { return int64(t)*1e9 + int64(ns) }
+// maxTime is the largest time a call sets, 2262-04-11T23:28:56Z: a file's ctime goes past its mtime at
+// every change, so the 2^40 ns above it are left for the changes since.
+const maxTime = math.MaxInt64 - 1<<40
+
+// setTime is a call's seconds and nanoseconds as a stored time, held within what one can say.
+func setTime(t uint64, ns uint32) int64 {
+	const second = 1_000_000_000
+	sec := min(max(int64(t), math.MinInt64/second), maxTime/second)
+	return min(sec*second+int64(ns), maxTime)
+}
 
 // setattr serves SETATTR of mode, owner, times and size. A larger size is EFBIG past the largest
 // file and counts against the volume's size as a WRITE's growth does; a smaller one is a truncate, which
