@@ -102,6 +102,9 @@ func (m *Machine) count(o *op, n *node) {
 		n.wb.landed = max(n.wb.landed, o.req.Offset+uint64(o.req.Size))
 	}
 	n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
+	if !m.unsynced(o) || m.plant.syncOwed {
+		n.acked = max(n.acked, o.req.Offset+uint64(o.req.Size))
+	}
 	n.wrote, n.lastWrite, n.writes = true, max(n.lastWrite, o.now), n.writes+1
 	m.changed = m.changed || !wrote || !was && uncommitted(n)
 	step := trace.FileWrote
@@ -166,15 +169,15 @@ func (m *Machine) tellLoss(o *op, e fuseproto.Errno) {
 		}
 	}
 	for _, p := range m.ops {
-		if h := m.handles[p.req.Fh]; h != nil && h.lost != 0 && p.req.Unique != 0 && p.req.NodeID == m.dataIno(o) && (p.req.Opcode == fuseproto.OpFlush || p.req.Opcode == fuseproto.OpFsync) {
+		if h := m.handles[p.req.Fh]; h != nil && h.lost != 0 && p.req.Unique != 0 && !p.write && p.req.NodeID == m.dataIno(o) && (p.req.Opcode == fuseproto.OpFlush || p.req.Opcode == fuseproto.OpFsync) {
 			p.lost = max(p.lost, m.lost(&p.req))
 		}
 	}
 }
 
-// through counts o's WRITE, sent through, in the grant's ask unless it asked to be buffered.
+// through counts o's WRITE, sent through, in the grant's ask unless it asked to be buffered or never is.
 func (m *Machine) through(o *op) {
-	if m.cfg.Grants != nil && !o.granting {
+	if m.cfg.Grants != nil && !o.granting && !m.unsynced(o) {
 		m.cfg.Grants.Wrote(m.cfg.Pool, blocks(o.req.Offset, o.req.Offset+uint64(o.req.Size)), m.tick)
 	}
 }

@@ -246,7 +246,11 @@ func (pr *runProc) mixNext() {
 		case s.written < rangeLen:
 			n := min(rangeLen-s.written, 8*int64(r.rng.Range(1, 1024)))
 			off := rangeAt(s.rng) + s.written
-			p.Write(off, words(s.rid, off, int(n)))
+			if s.rid%2 == 1 {
+				p.WriteSynced(off, words(s.rid, off, int(n)), sim.PageSize)
+			} else {
+				p.Write(off, words(s.rid, off, int(n)))
+			}
 			s.written += n
 		case pr.left > 0:
 			pr.left--

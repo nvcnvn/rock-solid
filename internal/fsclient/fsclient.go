@@ -249,6 +249,8 @@ type plants struct {
 	lockKeepsAttrs, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked, setBackUnseen bool
 	// piecesApart places each WRITE of an append at the end alone.
 	piecesApart bool
+	// syncOwed counts a WRITE that syncs as answered once its bytes landed.
+	syncOwed bool
 	// undoCuts takes the kernel's undoing of a failed direct call for a program's truncate.
 	undoCuts bool
 	// startUnsized leaves the size out of what a mount's start takes from the volume's record, and
@@ -405,6 +407,8 @@ type op struct {
 	from, low uint64
 	// undoes is a SETATTR that undoes a failed direct call, unsure one that may.
 	undoes, unsure bool
+	// write is an FSYNC made of a WRITE, which its answer answers (syncWrite).
+	write bool
 	// carry is a SETATTR of times that commits the node's writes acknowledged before it.
 	carry bool
 	creds Creds
@@ -567,6 +571,10 @@ func (m *Machine) empty(o *op, out *Output) {
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, o.lost)
 	default:
 		m.synced(o, trace.FileSynced)
+		if o.write {
+			out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, o.req.Size)
+			break
+		}
 		out.Replies = fuseproto.AppendEmpty(out.Replies, o.req.Unique)
 	}
 	m.end(o, out)
@@ -772,7 +780,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		// A metadata restore waits for the sessions before it to be fenced, so what one of them sent
 		// must not reach the restored group: a mkdir would give lost files' inode numbers again. Only a
 		// reservation is of no session: it carries no replay record and no lock's session, and is no settle.
-		if o.fs.Txn.Replay == nil && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.mreq.Session) == m.cfg.Session {
+		if o.fs.Txn.Replay == nil && !o.write && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.mreq.Session) == m.cfg.Session {
 			m.sendTxn(o, out)
 			return
 		}

@@ -262,7 +262,8 @@ func (r *fsRun) besideUntold(pr *runProc, op sim.Op) bool {
 // setup, ENOENT from an open overlapping a gap of the name it opened, or ESTALE where its walk
 // again met another gap, as the kernel walks once more only; ENOSPC from any call but
 // an open or a write under a flush of its file refused since the handle's open or last report;
-// and, in a sized run, ENOSPC from a write longer than the least room its mount's figures left while it ran.
+// in a sized run, ENOSPC from a write longer than the least room its mount's figures left while it ran;
+// and EIO from a truncate after a direct write of its process failed, with no fsync between (undo).
 func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	k, kind := pr.d.k, op.Input[0]&0xff
 	since := pr.openAt
@@ -288,6 +289,16 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	}
 	if errno == int32(EIO) && (kind == sim.FileRead || kind == sim.FileMapRead) && !pr.direct && r.besideUntold(pr, op) {
 		return true
+	}
+	if errno == int32(EIO) && kind == sim.FileTruncate {
+		for ops, i := r.hist.Ops(), pr.op-1; i >= 0; i-- {
+			if ops[i].Client != pr.client || ops[i].Input[0]&0xff == sim.FileRead {
+				continue
+			}
+			if ops[i].Input[0]&0xff != sim.FileWrite || ops[i].Output[0] != 0 {
+				return ops[i].Input[0]&0xff == sim.FileWrite
+			}
+		}
 	}
 	if errno == enodev && kind == sim.FileMapRead && pr.direct {
 		return true

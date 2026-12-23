@@ -225,11 +225,19 @@ func (r *fsRun) grewPast(ino, size uint64, c cut) sim.Facts {
 
 // unexplained is the history index of the last truncate of ino to size called by tick by that
 // explains no cut yet, or -1: in flight, returned or lost to a crash, its Txn takes at most one cut.
+// A failed direct write in flight counts while the kernel undoes it by one.
 func (r *fsRun) unexplained(ino, size uint64, by core.Tick) int {
 	last := -1
 	for i, op := range r.hist.Ops() {
 		if op.Input[0] == sim.FileTruncate|ino<<8 && op.Input[1] == size && op.Invoke <= by && !r.tg.explained[i] {
 			last = i
+		}
+	}
+	for _, d := range r.ds {
+		for _, pr := range d.procs {
+			if last < 0 && pr.ino == ino && pr.p.Undoes == size+1 && !r.tg.explained[pr.op] {
+				last = pr.op
+			}
 		}
 	}
 	return last
@@ -332,7 +340,11 @@ func (pr *runProc) truncNext() {
 			r.tg.writes[r.ids] = w
 			r.tg.byIno[pr.ino] = append(r.tg.byIno[pr.ino], w)
 			r.tape.Record(pr.ino, uint64(off+n), pr.d.k, "client %d on daemon %d: write %d bytes at %d of %s (inode %#x)", pr.client, pr.d.k, n, off, pr.name, pr.ino)
-			p.Write(off, words(r.ids, off, int(n)))
+			if r.ids%2 == 1 {
+				p.WriteSynced(off, words(r.ids, off, int(n)), sim.PageSize)
+			} else {
+				p.Write(off, words(r.ids, off, int(n)))
+			}
 			r.sizes[pr.ino] = max(size, off+n)
 		case k == 3 && r.recreates && rng.Chance(1, 2):
 			r.tape.Record(pr.ino, 0, pr.d.k, "client %d on daemon %d: create %s (inode %#x) over itself with O_TRUNC", pr.client, pr.d.k, pr.name, pr.ino)

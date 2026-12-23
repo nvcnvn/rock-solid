@@ -29,8 +29,10 @@ type node struct {
 	// written is the end of the writes acknowledged since the size was last committed; wrote and
 	// lastWrite say whether there were any and the wall-clock time the last was sent. writes counts
 	// every write acknowledged, which a commit compares: one sent before the last can be
-	// acknowledged after it.
+	// acknowledged after it. acked is the end of those answered: a WRITE that syncs counts from when
+	// its bytes landed, before its answer.
 	written   uint64
+	acked     uint64
 	wrote     bool
 	lastWrite int64
 	writes    uint64

@@ -31,7 +31,7 @@ type Break struct {
 // a read below the end of the last close before its open is that close's or a later writer's, at
 // its own offset, and a word past that end is a later writer's or still zero. An fsync that
 // succeeds promises what a close does of the bytes its handle wrote so far, and is checked against
-// the reads that lie within them.
+// the reads that lie within them; a write that synced promises it of its own bytes.
 func CloseToOpen(ops []Op, excused func(failed, write Op) bool) (Break, bool) {
 	type closed struct {
 		at            core.Tick
@@ -74,6 +74,9 @@ func CloseToOpen(ops []Op, excused func(failed, write Op) bool) (Break, bool) {
 					sessions[s].from = min(sessions[s].from, op.Input[1])
 				}
 				sessions[s].writes = append(sessions[s].writes, i)
+				if op.Output[3] == 1 {
+					syncs[sessions[s].ino] = append(syncs[sessions[s].ino], closed{op.Complete, i, sessions[s].id, op.Input[1] + op.Output[1], op.Input[1], nil})
+				}
 			}
 		case FileFsync:
 			if !ok || !op.Done {

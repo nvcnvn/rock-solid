@@ -539,7 +539,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			n.reported, n.hidden, n.owed = 0, false, false
 		}
 		if cut {
-			n.written, n.lowered = min(n.written, s.Size), m.seq
+			n.written, n.acked, n.lowered = min(n.written, s.Size), min(n.acked, s.Size), m.seq
 		}
 		if o.carry {
 			m.committed(o, n)

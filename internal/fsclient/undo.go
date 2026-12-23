@@ -20,7 +20,7 @@ type undo struct {
 // failedDirect notes the failure of o if the kernel may then undo its call.
 func (m *Machine) failedDirect(o *op) {
 	h := m.handles[o.req.Fh]
-	if o.req.Opcode != fuseproto.OpWrite || o.copy || o.req.Flags&openDirect == 0 || h == nil || m.plant.undoCuts {
+	if o.req.Opcode != fuseproto.OpWrite && !o.write || o.copy || o.req.Flags&openDirect == 0 || h == nil || m.plant.undoCuts {
 		return
 	}
 	// The kernel sends an append at the size it holds, so it undoes each, but through a direct handle
