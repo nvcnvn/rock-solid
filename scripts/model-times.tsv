@@ -34,7 +34,9 @@ epoch/ci-faults-more.cfg	182
 epoch/ci-faults-own-maint.cfg	620
 epoch/ci-faults-own-restart.cfg	315
 epoch/ci-faults.cfg	762
+epoch/ci-former-left.cfg	130
 epoch/ci-former-source.cfg	571
+epoch/ci-former-stale.cfg	103
 epoch/ci-full-moved.cfg	18
 epoch/ci-full-source-restart.cfg	41
 epoch/ci-full-source.cfg	5
@@ -54,7 +56,8 @@ epoch/ci-held-rotated.cfg	23
 epoch/ci-held.cfg	673
 epoch/ci-hide-clocks.cfg	489
 epoch/ci-hide.cfg	100
-epoch/ci-image-holder.cfg	446
+epoch/ci-image-holder.cfg	378
+epoch/ci-image-holder-in2.cfg	444
 epoch/ci-image-restart.cfg	267
 epoch/ci-image-restart-node2.cfg	287
 epoch/ci-image-restart-node3.cfg	288
@@ -176,6 +179,8 @@ epoch/ci-stays.cfg	483
 epoch/ci-tears.cfg	482
 epoch/ci-transfer.cfg	32
 epoch/ci-twice-back.cfg	18
+epoch/ci-unfound-ahead.cfg	543
+epoch/ci-unfound-doubt-beside-lost.cfg	119
 epoch/neg-abort-keeps-term.cfg	6
 epoch/neg-accept-old-report.cfg	144
 epoch/neg-ack-on-lone-copy.cfg	6
@@ -194,6 +199,7 @@ epoch/neg-fail-only-one.cfg	4
 epoch/neg-fence-on-arrival.cfg	253
 epoch/neg-forget-doubt.cfg	8
 epoch/neg-forget-image.cfg	107
+epoch/neg-former-forgotten.cfg	33
 epoch/neg-former-gated.cfg	115
 epoch/neg-former-no-source.cfg	102
 epoch/neg-former-stranded.cfg	101
@@ -208,7 +214,7 @@ epoch/neg-revert-non-whole.cfg	40
 epoch/neg-gone-while-up.cfg	3
 epoch/neg-grantor-faster-clock.cfg	258
 epoch/neg-holder-slower-clock.cfg	209
-epoch/neg-ignore-image-flag.cfg	475
+epoch/neg-ignore-image-flag.cfg	156
 epoch/neg-image-over-dropped-recovery.cfg	148
 epoch/neg-instant-reboot.cfg	204
 epoch/neg-keep-disk-id.cfg	148
@@ -287,6 +293,8 @@ epoch/neg-step-on-grants-only.cfg	148
 epoch/neg-stop-previous-only.cfg	15
 epoch/neg-swap-full.cfg	160
 epoch/neg-transfer-keeps-lease.cfg	24
+epoch/neg-unfound-ahead.cfg	158
+epoch/neg-unfound-former-dropped.cfg	61
 epoch/neg-widen-past-two-drift.cfg	148
 epoch/neg-write-on-unfound.cfg	16
 format/ci.cfg	314
