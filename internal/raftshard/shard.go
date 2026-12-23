@@ -61,7 +61,7 @@ type Config struct {
 	Peers []Peer
 	// Storage holds the replica's log and hard state as its durable rounds left them; the shard writes a round to it once the round is durable.
 	Storage *Storage
-	// SnapshotData is the state machine's contents at the index last handed over to apply, which a snapshot built on demand carries; nil leaves snapshots without data.
+	// SnapshotData is the state machine's contents at the index last handed over to apply, which a snapshot built on demand carries, or nil while it has none at that index; left nil, snapshots carry no data.
 	SnapshotData func(index uint64) []byte
 	// Apply, when set, takes each restored snapshot, empty if none, and the committed entries as the shard hands them over, in place of Output's Snapshot and Committed, so the state machine holds them before the shard can build a snapshot later in the same call.
 	Apply func(snap raftpb.Snapshot, ents []raftpb.Entry)
@@ -207,8 +207,9 @@ func (s *Shard) Applied() (uint64, raftpb.ConfState) { return s.applied, s.conf 
 // refuse it, and the leader would wait in StateSnapshot until the connection failed. While a
 // configuration change applies, etcd-raft probes every replica and sends a snapshot to one behind
 // the compaction, but the applied index and configuration do not yet hold the change, so the
-// snapshot is temporarily unavailable and the leader asks again at its next append. A halted
-// replica has none: its state machine stopped short of the applied index.
+// snapshot is temporarily unavailable and the leader asks again at its next append. So it is while
+// the state machine is past the applied index, as in a replica started again until Raft has applied
+// its log again. A halted replica has none: its state machine stopped short of the applied index.
 func (s *Shard) snapshot() (raftpb.Snapshot, error) {
 	if s.plant.staleSnapshot {
 		return raftpb.Snapshot{Metadata: s.cfg.Storage.Base()}, nil
@@ -222,7 +223,9 @@ func (s *Shard) snapshot() (raftpb.Snapshot, error) {
 	}
 	snap := raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: s.applied, Term: term, ConfState: s.conf}}
 	if s.cfg.SnapshotData != nil {
-		snap.Data = s.cfg.SnapshotData(s.applied)
+		if snap.Data = s.cfg.SnapshotData(s.applied); snap.Data == nil {
+			return raftpb.Snapshot{}, raft.ErrSnapshotTemporarilyUnavailable
+		}
 	}
 	return snap, nil
 }

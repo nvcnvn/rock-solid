@@ -171,6 +171,67 @@ func fillToNoSpace(t *testing.T, r *storetest.Rig) {
 	}
 }
 
+// A replica's round fails for room after a due checkpoint marked its tree and before the replica
+// hears of the manifest. It starts again in place, and Raft applies its log again from the
+// storage's base, which need not reach the mark yet, as the newest commit index was never written.
+// The log keeps the entries from there: a compaction to the mark would have Raft find them gone and
+// panic, and take every disk of the node down with it.
+func TestAReplicaStartedAgainKeepsTheEntriesRaftAppliesAgain(t *testing.T) {
+	sh := newMetaShards(t, roomConfig(), 1)
+	sh.tick()
+	sh.propose(1, 4, 600)
+	var held []raftshard.Mail
+	hold := true
+	sh.r.Mail = func(m *raftshard.Mail) {
+		if hold && m.Kind == raftshard.MailCheckpointed {
+			held = append(held, *m)
+			return
+		}
+		sh.mail(m)
+	}
+	sh.r.S.RemoteFull()
+	sh.propose(1, 1, 600)
+	rep, log := sh.reps[1], sh.r.S.Log()
+	before := rep.a.Shard()
+	if len(held) != 1 || log.CheckpointDue() {
+		t.Fatalf("%d checkpoints held back, want one", len(held))
+	}
+	log.SetNoRoom(true)
+	for n := 0; ; n++ {
+		id := sh.r.Write(storetest.Chunk(1), 0, storetest.Fill(core.BlockSize, byte(n)), 0)
+		sh.r.Settle()
+		if reply, _ := sh.r.Reply(id); errors.Is(reply.Err, disklog.ErrNoSpace) {
+			break
+		} else if reply.Err != nil || n == 1000 {
+			t.Fatalf("write %d answered %v, want no space in the end", n, reply.Err)
+		}
+	}
+	sh.propose(1, 1, 600)
+	sh.r.Punch(storetest.Chunk(100), 0, core.ChunkSize, 0)
+	sh.wake(1)
+	applied, _ := rep.a.Shard().Applied()
+	if mark := before.State().Applied(); rep.a.Shard() == before || applied >= mark {
+		t.Fatalf("the replica started again %v and applied to %d again, its checkpoint's mark at %d", rep.a.Shard() != before, applied, mark)
+	}
+	log.SetNoRoom(false)
+	hold = false
+	sh.mail(&held[0])
+	sh.wake(1)
+	sh.tick()
+	sh.propose(1, 4, 600)
+	if err := rep.a.Err(); err != nil {
+		t.Fatalf("the replica stopped with %v", err)
+	}
+	if n := len(rep.answers); n != 10 || rep.answers[rep.next] != nil {
+		t.Fatalf("%d of 10 Txns answered, the last with %v", n, rep.answers[rep.next])
+	}
+	for tok, key := range rep.keys {
+		if _, ok := rep.a.Shard().State().Tree().Get(key); !ok && rep.answers[tok] == nil {
+			t.Fatalf("Txn %d, answered applied, is gone", tok)
+		}
+	}
+}
+
 // smallSegments is roomConfig with segments of four blocks, so that a checkpoint soon needs one.
 func smallSegments() chunkstore.Config {
 	cfg := roomConfig()
@@ -278,6 +339,61 @@ func (f *metaFollower) commit() {
 	f.send(raftpb.Message{Type: raftpb.MsgApp, From: 2, Term: 2, LogTerm: logTerm, Index: f.last, Commit: f.last, Entries: []raftpb.Entry{{Term: 2, Index: f.last + 1}, {Term: 2, Index: f.last + 2}}})
 	f.last += 2
 	f.send(raftpb.Message{Type: raftpb.MsgApp, From: 2, Term: 2, LogTerm: 2, Index: f.last, Commit: f.last})
+}
+
+// A voter's round fails for room and it starts again in place, its state holding entries Raft has
+// yet to apply again. It is elected, and a peer needs a snapshot, as its log compacted, before the
+// new leader commits anything. The leader sends one once Raft has caught up with the state.
+func TestAReplicaStartedAgainSendsASnapshotAsLeader(t *testing.T) {
+	f := newMetaFollower(t)
+	a := f.reps[1].a
+	for n := 0; a.Storage().Base().Index < 8; n++ {
+		if n == 100 {
+			t.Fatal("the replica never compacted")
+		}
+		f.commit()
+		f.r.S.RemoteFull()
+		f.write()
+	}
+	f.commit()
+	before := a.Shard()
+	f.r.S.Log().SetNoRoom(true)
+	for n := 0; a.Shard() == before; n++ {
+		if n == 200 {
+			t.Fatalf("the replica did not start again: %v", a.Err())
+		}
+		f.r.Write(storetest.Chunk(100), 0, storetest.Fill(32<<10, 3), 0)
+		f.commit()
+		f.wake(1)
+	}
+	f.r.S.Log().SetNoRoom(false)
+	applied, _ := a.Shard().Raft().Applied()
+	if state := a.Shard().State().Applied(); state <= applied {
+		t.Fatalf("Raft applied %d again, not short of the state's %d", applied, state)
+	}
+	f.sent, f.ticking = nil, true
+	f.loops[1].Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: metaRaftTimer})
+	seen, acked := 0, uint64(0)
+	for n := 0; n < 2_000_000 && f.s.Step(); n++ {
+		for ; seen < len(f.sent); seen++ {
+			switch m := f.sent[seen]; {
+			case m.Type == raftpb.MsgPreVote:
+				f.post(raftpb.Message{Type: raftpb.MsgPreVoteResp, From: m.To, Term: m.Term})
+			case m.Type == raftpb.MsgVote:
+				f.post(raftpb.Message{Type: raftpb.MsgVoteResp, From: m.To, Term: m.Term})
+			case m.Type == raftpb.MsgApp && m.To == 3:
+				f.post(raftpb.Message{Type: raftpb.MsgAppResp, From: 3, Term: m.Term, Index: m.Index, Reject: true})
+			case m.Type == raftpb.MsgApp:
+				acked = max(acked, m.Index+uint64(len(m.Entries)))
+				f.post(raftpb.Message{Type: raftpb.MsgAppResp, From: 2, Term: m.Term, Index: acked})
+			case m.Type == raftpb.MsgHeartbeat:
+				f.post(raftpb.Message{Type: raftpb.MsgHeartbeatResp, From: m.To, Term: m.Term})
+			case m.Type == raftpb.MsgSnap:
+				return
+			}
+		}
+	}
+	t.Fatalf("the replica, leader %d of term %d, sent no snapshot: %v", a.Shard().Raft().Leader(), a.Shard().Raft().Term(), a.Err())
 }
 
 // restartAfterAFailedCheckpoint has a due checkpoint fail for room, and the replica apply more Txns
