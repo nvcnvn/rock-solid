@@ -238,7 +238,7 @@ func setPool(t *testing.T, ps []*ctl, replicas int, pgs uint32) uint64 {
 				return nil
 			}
 			asked = c
-			return c.SetPool(1, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs}, c.AppendDisks(nil))
+			return c.SetPool(1, chunkstore.PoolSpec{Replicas: &replicas, PGCount: &pgs, FailureDomain: chunkstore.DomainDisk}, c.AppendDisks(nil))
 		})
 		if err != nil {
 			t.Fatal(err)

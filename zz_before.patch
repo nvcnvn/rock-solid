@@ -1,0 +1,2199 @@
+diff --git a/cmd/rock-solid/loops_linux_test.go b/cmd/rock-solid/loops_linux_test.go
+index fb7970a1c..a3e2d1501 100644
+--- a/cmd/rock-solid/loops_linux_test.go
++++ b/cmd/rock-solid/loops_linux_test.go
+@@ -3,7 +3,6 @@ package main
+ import (
+ 	"testing"
+ 
+-	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+ 	"github.com/nvcnvn/rock-solid/internal/disklog"
+ )
+ 
+@@ -20,15 +19,3 @@ func TestALoopsPoolHoldsEveryLogsRecovery(t *testing.T) {
+ 		}
+ 	}
+ }
+-
+-// A device's loop bounds the pool its writes hold, or reads find no buffer beside many; the node's own loop takes no chunk writes.
+-func TestADevicesLoopBoundsWhatWritesHoldOfItsPool(t *testing.T) {
+-	p := &storageNode{cfg: nodeConfig{Node: 2}}
+-	write := chunkstore.AppendUpdate(nil, &chunkstore.Update{Kind: chunkstore.KindWrite, ID: 1, Len: 1})
+-	if c := p.network(1, true, poolBytes); c.Share == nil || c.Share(write) != chunkstore.WriteShare(write, poolBytes) || c.Share(write) == 0 {
+-		t.Error("a device's loop takes in writes without bound")
+-	}
+-	if p.network(0, false, poolBytes).Share != nil {
+-		t.Error("the node's loop bounds writes it never takes")
+-	}
+-}
+diff --git a/cmd/rock-solid/node_linux.go b/cmd/rock-solid/node_linux.go
+index 131239ce4..7dfbb9549 100644
+--- a/cmd/rock-solid/node_linux.go
++++ b/cmd/rock-solid/node_linux.go
+@@ -137,15 +137,6 @@ func (p *storageNode) pgFacts(i int, ctx *core.Context, pf *ops.PGFacts) bool {
+ 	return dm != nil && dm.dl.D != nil && dm.dl.D.PGFacts(ctx, pf)
+ }
+ 
+-// network is loop id's network driver's settings: a device's loop, whose pool is size bytes, bounds what writes hold of it.
+-func (p *storageNode) network(id uint32, device bool, size int) tcp.Config {
+-	c := tcp.Config{Self: core.NodeID{Node: p.cfg.Node, Loop: id}, Seed: rand.Uint64(), Dial: p.dial}
+-	if device {
+-		c.Share = func(frame []byte) int { return chunkstore.WriteShare(frame, size) }
+-	}
+-	return c
+-}
+-
+ // add starts the next loop: the node's for a nil dm, else dm's on the device at path, each with
+ // its kernel, its TCP driver and listener, and a device's with its ring.
+ func (p *storageNode) add(dm *deviceMachine, path string) error {
+@@ -171,7 +162,7 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
+ 	if nl.k, err = loop.NewEpoll(loop.VMClockPath); err != nil {
+ 		return err
+ 	}
+-	td := tcp.New(p.network(id, dm != nil, size))
++	td := tcp.New(tcp.Config{Self: core.NodeID{Node: p.cfg.Node, Loop: id}, Seed: rand.Uint64(), Dial: p.dial})
+ 	var m loop.Machine = p.nm
+ 	var d loop.Driver = td
+ 	if dm == nil && p.cfg.Mount != 0 {
+diff --git a/docs/design/chunkstore.md b/docs/design/chunkstore.md
+index e3f761c07..c1993c454 100644
+--- a/docs/design/chunkstore.md
++++ b/docs/design/chunkstore.md
+@@ -130,15 +130,7 @@ What follows from merging against pending versions:
+ 
+ A member in `maintenance` counts toward `min_live` but is sent nothing, and a PG with fewer than `min_live` live members refuses writes. The store maps a chunk's committed versions in version order and the primary replies after mapping, since a reply on commit alone would let a following read miss the write while an older version waited. One copy of the merged blocks goes to every member, as the [driver contract](modularity.md#modularity-sans-io-core-pluggable-drivers) allows. A member logs a version only from the PG's current interval in its own table and while it is an up member there, and answers once it is durable, with its disk's fill.
+ 
+-**Writes that wait for a slow member take turns.** A mount's writes to all the PGs a disk leads come over one connection, read in order. When the writes that wait for one slow member fill the clients' share of the loop's pool, no write to any other PG is read either. So the primary orders a write only while those that wait for one other node, and those in line before it, hold at most seven eighths of the share with it; one alone always goes. Past that it waits in line, at most 256 of them, one more being refused:
+-
+-- It keeps its data for 100 ms, longer than a well member takes for the writes before it, so on a well cluster a write only waits a moment. Then the data goes and its place stays; behind one whose data went, a write's goes at once.
+-- When there is room for it, the primary refuses it, and its client sends it again 100 ms later into room kept for it. The application sees a slow write, never an error. A lost connection or an ended interval ends its place.
+-- **What it costs:** where only one write fits, as at 4 MiB, the slow member idles for those 100 ms after each: at half a second a write it took 50 of 62. Smaller writes lose nothing.
+-- **Why by node and not by PG:** a disk or link that is slow is a member of most PGs a disk leads, so a bound for each PG would let several of them fill the share together. A node that every PG of the disk has leaves no other PG to protect, and is not bounded.
+-- **Rejected:** refusing at once, since a client pauses up to 3.2 s between tries while writers just answered take each place that frees: some writes had no answer in 30 s. A lower bound than seven eighths protects no better, and lets fewer long writes wait.
+-
+-**A failed version ends the interval.** A version a member refuses, or that runs out of space or fails in the primary's own log, ends the PG's interval: neither it nor any later pending version of its chunk can commit, since each merged version holds the bytes of the one below and members may differ in which they logged. The primary orders nothing more in the interval, refuses the writes still waiting in its store, holds new ones, and asks for the next interval, in which it peers and leaves each pending version to [Which versions survive](epochs.md#epoch-changes-and-failure-detection). Its clients are refused, which tells them to resend, not that the write failed; should peering keep the first attempt, the resend table answers the second. The writes a disk's primaries hold, asking, peering or waiting for recovery, take with those that wait for a member at most seven eighths of the [clients' share](modularity.md#runtime-in-go) of the loop's pool: 7 MiB of a device loop's 64 MiB. Past it a write that would be held is refused, which its client retries, so a control plane slow to answer one PG's ask leaves the disk room for the frames of the PGs it serves as a member, which would otherwise find no buffer and fail their versions too. Rejected: a cap per PG, which bounds nothing once several of the disk's PGs ask at once, and a count alone, since a write carries up to 4 MiB. A failed version keeps its number, since members may hold it. Superseding the failed versions within the interval would save a table change and a peering, but its writes can fail in turn ([Alternatives considered](alternatives-storage.md#writes-versions-and-peering)).
++**A failed version ends the interval.** A version a member refuses, or that runs out of space or fails in the primary's own log, ends the PG's interval: neither it nor any later pending version of its chunk can commit, since each merged version holds the bytes of the one below and members may differ in which they logged. The primary orders nothing more in the interval, refuses the writes still waiting in its store, holds new ones, and asks for the next interval, in which it peers and leaves each pending version to [Which versions survive](epochs.md#epoch-changes-and-failure-detection). Its clients are refused, which tells them to resend, not that the write failed; should peering keep the first attempt, the resend table answers the second. The writes a disk's primaries hold, asking, peering or waiting for recovery, take at most a quarter of the loop's pool together, as parked messages do: 16 MiB of a device loop's 64 MiB. Past it a write that would be held is refused, which its client retries, so a control plane slow to answer one PG's ask leaves the disk room for the frames of the PGs it serves as a member, which would otherwise find no buffer and fail their versions too. Rejected: a cap per PG, which bounds nothing once several of the disk's PGs ask at once, and a count alone, since a write carries up to 4 MiB. A failed version keeps its number, since members may hold it. Superseding the failed versions within the interval would save a table change and a peering, but its writes can fail in turn ([Alternatives considered](alternatives-storage.md#writes-versions-and-peering)).
+ 
+ What peering hands back through the store (`Store.Settle`, chunk by chunk, before activation and only once every up member has persisted its missing list, so no client hears of a decision that is not durable):
+ 
+diff --git a/docs/design/epochs.md b/docs/design/epochs.md
+index a41fb4fa3..cb6238300 100644
+--- a/docs/design/epochs.md
++++ b/docs/design/epochs.md
+@@ -212,5 +212,5 @@ Each class, the mechanism that handles it, and the property and configurations o
+ | `rate_gap`, `rate_window` | 100 ms, 10 s | Second ask of a rate window; how old a window's last grant may grow |
+ | `ResumeThreshold`, `StopAfter` | 1 s, 200 ms | A detected suspend; a detected loop stop |
+ | `refill_after`, `degraded_refill_after` | 10 minutes, 1 minute | Refill of a down member; of one below `min_live` |
+-| per-PG held writes, held bytes, `MaxReportUnfound` | 64, 7/64 of the loop's pool, 64 | Client writes a primary holds, by count per PG and by bytes per disk; unfound chunks per give-up |
++| per-PG held writes, held bytes, `MaxReportUnfound` | 64, a quarter of the loop's pool, 64 | Client writes a primary holds, by count per PG and by bytes per disk; unfound chunks per give-up |
+ | recovery per disk | 4 chunks, 1 per target | Recovery's pace |
+diff --git a/docs/design/log-cleaning.md b/docs/design/log-cleaning.md
+index 2bb8645e2..0d4d4f47a 100644
+--- a/docs/design/log-cleaning.md
++++ b/docs/design/log-cleaning.md
+@@ -13,7 +13,7 @@ Continues [On-disk format](on-disk-format.md#on-disk-format). Every write append
+ 5. Once a copy record is durable, the owner points every map, live or frozen, that still stores a block at its source to the copy.
+ 6. Once its copies are durable and no read in flight uses it, the victim is free; once a segment header naming the manifest that freed it is durable, its TRIM is queued at `trim_rate`.
+ 
+-**A write on a slowed disk.** Once free segments outside the reserve fall to 8, a chunk write goes out only while a token bucket, refilled at the rate the cleaner frees space, holds a token; it is charged all its blocks. A held write waits in order. Held writes keep their buffers, so once writes have taken [their share of the loop's pool](modularity.md#runtime-in-go) the loop stops reading the connections that send more, and clients see TCP backpressure.
++**A write on a slowed disk.** Once free segments outside the reserve fall to 8, a chunk write goes out only while a token bucket, refilled at the rate the cleaner frees space, holds a token; it is charged all its blocks. A held write waits in order. The loop is to stop reading the connections that send chunk writes meanwhile, so that clients see TCP backpressure, which no loop does yet (#362): held writes can take its whole buffer pool.
+ 
+ **The first write after a snapshot.** A write carrying a [snapshot](block-and-snapshots.md#snapshots-and-clones) epoch newer than that of the chunk's newest write the primary has accepted, pending writes included, makes the primary log a `freeze` of the chunk's current version just before the write's entries; every member copies the chunk's live map under that version, then applies the write. The frozen version shares every block the write did not touch.
+ 
+diff --git a/docs/design/modularity.md b/docs/design/modularity.md
+index e13f62390..c0253f3bc 100644
+--- a/docs/design/modularity.md
++++ b/docs/design/modularity.md
+@@ -189,21 +189,11 @@ The seam's other rules:
+ - **Sends.** A connection holds at most 32 MiB and one frame, above the loop's queue cap, so a peer that keeps reading never reaches it; one that stops reading ends the connection with a `PeerLost` rather than muting the sender, since Raft and replication cannot stall for one slow peer, and the core resends what a lost connection took ([Sends, reconnects and held writes](chunkstore.md#data-layer-chunkstore)).
+ - **Reconnects.** A failed dial backs off from 10 ms to 1 s, half of it jitter from the loop's seeded source, and a send meanwhile gets its `PeerLost` by the next pass, since nothing above the driver has a timeout of its own. An accept error that lasts (`EMFILE` and its kin) pauses the listener for the same backoff.
+ 
+-**Writes hold a share of a storage loop's pool.** A client's write is read off its connection only while the writes the loop has taken in hold under an eighth of its pool (8 of 64 MiB, so two writes of 4 MiB fill it), and a primary's copy of one to a member while they hold under a quarter (`chunkstore.WriteShare`); past that the connection is held as when the pool has no buffer. A write longer than a log record is copied into one buffer a record, and those count in its place. The merged copy a primary sends its members and the batch buffers it is gathered into do not count, but there is one set for each write that does: writes hold about 44 of 64 MiB at most, one 4 MiB frame past each share included, and reads find buffers however many writes are sent.
+-
+-- **Why members' copies have a share of their own.** A primary keeps a write's buffer until its members acknowledge. With one share, two loops full of their clients' writes would each hold back the other's copies, and the acknowledgments behind them on the same connection, for good.
+-- **Why one frame may pass a share.** Small writes that go on fitting would otherwise keep a large one waiting.
+-- **Why only writes.** A placement table held behind writes could be the one they wait for.
+-- **Writes that wait for a slow member** could fill the share, and then no write of another PG would be read. The driver cannot tell them apart, so the replica bounds them ([The primary's write path](chunkstore.md#the-primarys-write-path)).
+-- **Rejected:** a rule on the bytes left free, as many reads in flight would then hold writes back until their link closed; holding only while the token bucket holds a write, as the pool also fills with none held; a pool of their own for reads, which splits the memory for good; telling clients from members by their address, as a control-plane loop's messages would then count as a client's writes.
+-
+ **A short pool holds a link back.** Frames are gathered into batch buffers the size of what the connection already has queued, from 64 KiB to 512 KiB, or of the frame alone when the pool has no more. When the pool has no buffer for a frame read or sent, the driver holds the connection: it stops reading it, keeps its queue, what it read but has not decoded and the frames sent since, and asks the pool again every 10 ms for one buffer as large as its longest free run; the peer sees a full window, as from a slow reader. A held send's data stays in the pool buffer it was sent from, which the driver keeps (`Keep`, in the [driver contract](#driver-contract)) until the frame is queued or its connection closes, since the core may free it first: the chunk client frees a resent write's buffer on the first answer, from either primary, and a fenced client's `Abandon` frees every write's at once. Only frame headers, inline bytes and what was read go on the Go heap, at most 4 MiB a driver. A recovery's image is queued in place rather than copied, held or not, and so is every held frame's data once the link unloads; the inline bytes held between them take a buffer as large as the pool's longest free run, or blocks of the [recovery reserve](#memory) while an image waits behind them, so nothing held ahead of an image waits for ordinary room.
+ 
+-- **Waiting costs little heap.** For a second after any hold, a read takes at most 4 KiB ahead of its frame instead of 64 KiB, so about a thousand links can wait within the 4 MiB, where 64 could.
+-- **A frame that stops coming ends in 8 s.** A frame takes its buffer, and its part of the writes' share, once its header is in. A peer stopped inside one (SIGSTOP, a frozen cgroup, a debugger) sends no more while its kernel answers keepalives, so no timeout of the socket's ends the link, and two mounts stopped inside a 4 MiB write would hold the whole share. A frame of which no byte came for 8 s ends its connection as `stalled`; the peer dials again once it runs, and what it had sent goes again. A link that is slow but moves keeps its frame's buffer for as long as that takes. Rejected: taking the buffer once the frame is whole, which needs a second place for up to 4 MiB of it; a least rate, which would close links that only suffer loss.
+-- **A hold ends in 8 s.** A connection held for 8 s with no byte read and no frame taken from what it had read, or past the heap bound, closes for `no_buffer`, so a link that cannot move bytes ends before one whose peer stopped answering, and a leak still shows as closed links: since Linux 5.11 the peer's kernel ends its side once our window has stayed shut for its `TCP_USER_TIMEOUT` (10 s), as a timeout it counts as a break, so the hold ends first. A held connection is not read, so a peer's clean close (a FIN alone) is seen only when the hold ends, as `no_buffer` up to 8 s late, while its frames before the FIN are kept; a reset or a timeout is seen at once, with its errno.
++- **A hold ends in 8 s.** A connection held for 8 s, or past the heap bound, closes for `no_buffer`, so a link that cannot move bytes ends before one whose peer stopped answering, and a leak still shows as closed links: since Linux 5.11 the peer's kernel ends its side once our window has stayed shut for its `TCP_USER_TIMEOUT` (10 s), as a timeout it counts as a break, so the hold ends first. A held connection is not read, so a peer's clean close (a FIN alone) is seen only when the hold ends, as `no_buffer` up to 8 s late, while its frames before the FIN are kept; a reset or a timeout is seen at once, with its errno.
+ - **A close for want of a buffer is no break of the link**, nor one for a message over the data limit or a full send queue. A frame closed for `no_buffer` is sent again by the machine that keeps it, for as long as it waits for its answer: nothing gives up on it, since a give-up would fail a write-back flush the application was told had succeeded, an automatic loss ([Automation](automation.md#automation-and-overrides)).
+-- **A leaking pool is made loud rather than bounded.** It needs its node restarted: a storage node's restart loses nothing, and a mount node's fails its buffered write-back as a give-up would, but by the operator's hand. Status raises the loop once its links close this way again and again for a frame its largest free run still cannot take ([Node facts](operating.md#node-facts)). A mount's pool, sized for twice its write-back budget, was not seen to pin itself in a simulation of its flushes.
++- **A leaking pool is made loud rather than bounded.** It needs its node restarted: a storage node's restart loses nothing, and a mount node's fails its buffered write-back as a give-up would, but by the operator's hand. Status raises the loop once its links close this way again and again for a frame its largest free run still cannot take ([Node facts](operating.md#node-facts)). A mount's pool, sized for twice its write-back budget, was not seen to pin itself in a simulation of its flushes; two storage loops whose pools fill with writes to each other is an [open question](roadmap.md#roadmap-and-open-questions).
+ - **Rejected:** copying held data to the heap, which bounded what could wait to one chunk write's frame, so a mount flushing two chunks to one primary, or any frame behind a held chunk write, closed the link; asking the kernel for the half-close while held, which would report it on every pass, level-triggered, until the hold ends, and cost the frames before it; closing at once, which turned a pool short for a moment into lost replies and a break every second (issue #22); a buffer reserved per connection, which would cost the pool for every idle link and still fail a larger frame; the client giving up a frame after a number of closes, since the close reaches it as a lost connection, no different from its peer's restart, and telling them apart takes a new message from driver to machine and a client step the epoch model does not have (a write completed with no answer, whose trim the watermark must still cover); the receiver answering a refusal, since it has not read the request past its head, and handing a machine the head without its data either breaks the rule that a connection delivers every frame or none after a gap, or needs every machine to handle the half-frame.
+ 
+ ### Memory
+@@ -242,8 +232,7 @@ The seam's other rules:
+ | A stall between the clock reads (descheduling, CFS throttling) | Bracketed read, retried past ε | (no spec checks this yet; `TestNoResumedUnderThrottling`, `TestAStopInsideTheClockReadIsBracketedOut`) |
+ | A Ps-above-limit CPU quota | Loops sized from Go's cgroup-aware default, one spare P | (no spec checks this yet; `TestSizeFollowsTheCPULimit`) |
+ | A silent drop, a dead machine, a peer that stopped reading | `TCP_USER_TIMEOUT` and keepalives end the connection in one `PeerLost`; the core acts on its own deadlines first | `nettest` |
+-| The pool has no buffer for a frame | The link is held, then closed for `no_buffer` after 8 s with no byte read; the frame is resent; repeated closes raise the loop | (no spec checks this yet; `TestAFullSendersPoolHoldsTheLinkAndLosesNothing`, `TestAFullReceiversPoolHoldsTheLinkAndLosesNothing`) |
+-| A peer stops inside a frame, its kernel still answering | The link closes as `stalled` once no byte of the frame came for 8 s | (no spec checks this yet; `TestPeersStoppedInTheMiddleOfAFrameDoNotShutOutTheOthers`) |
++| The pool has no buffer for a frame | The link is held, then closed for `no_buffer` after 8 s; the frame is resent; repeated closes raise the loop | (no spec checks this yet; `TestAFullSendersPoolHoldsTheLinkAndLosesNothing`, `TestAFullReceiversPoolHoldsTheLinkAndLosesNothing`) |
+ | The ring fails | The disk fails; every operation completes `DiskIO`; buffers quarantined | `internal/driver/uring`'s tests |
+ | A raw device still held by a killed process's ring | Retried every 10 ms for up to 2 s | (no spec checks this yet) |
+ | The kernel cuts a linked write-and-flush chain | The flush waits for its write or completes `DiskIO` | `internal/driver/uring`'s tests |
+diff --git a/docs/design/roadmap.md b/docs/design/roadmap.md
+index b497024dd..c89ebf890 100644
+--- a/docs/design/roadmap.md
++++ b/docs/design/roadmap.md
+@@ -57,6 +57,7 @@ Each leaves a known gap: a lease that can overlap, a write that can be lost or r
+ - [ ] When a disk deletes the chunks of a PG it left: a move or refill takes the PG off the disk, but its store drops only the PG's gated versions ([Restarts](epochs.md#epoch-changes-and-failure-detection)) and keeps the committed chunks for good, so each move leaves its source's space used and a disk the PG later returns to holds stale versions. The rule is still to choose: delete them when the gated versions go, once no table names the disk in an interval since the last activated one, or only after the PG's new members report recovered ([checklist](../checklist/phase-4-control-plane.md#phase-4-keys-and-the-control-plane)).
+ - [ ] Direct requests and an old cached handle in WriteShared: the daemon holds an old handle's attribute answer while direct `READ`s and `WRITE`s for the file read during its fetch are in flight, so a stream of them stalls that handle's `read()` (step 4's windows and the kernel changes drafted for them: [What step 4 leaves open](old-handles.md#what-step-4-leaves-open)). Once the oldest supported kernel carries those changes, may the daemon answer without that wait? The kernel discards an answer only when a direct write completes, never for a direct read, and with the changes a discarded answer still drops the pages. The recall model shows the windows once its reads and writes are split into request and reply.
+ - [ ] The Samba VFS module's recalls: how the module learns of a recall from its node's daemon and registers the gateway's opens, and how an SMB client's lease-break acknowledgment, which a client may take longer than `recall_timeout` to send, fits the owner's bound: does the gateway revoke the lease itself at a deadline under `recall_timeout`, or does the recall wait? Several gateways per volume need a design too: CTDB's cluster lock in the MetaStore and cluster-wide FUSE locks ([What is not free](file-frontend-ops.md#what-is-not-free)).
++- [ ] Two storage loops whose pools fill with writes to each other: a loop takes no admission against its pool for frames it receives, and a primary keeps each write's buffer until every member acknowledges, so two device loops holding 4 MiB writes in flight to each other may each lack the run for the other's fan-out frame, neither acknowledging, with no leak; only a member marked down would end it ([A short pool holds a link back](modularity.md#modularity-sans-io-core-pluggable-drivers)). A recovery's image is out of it: it, its receipt and what a link holds ahead of it take no ordinary room ([recovery reserve](modularity.md#memory)). A seed with crossing PGs under a 4 MiB write load would show whether it happens.
+ 
+ ### Performance and defaults
+ 
+diff --git a/internal/chunkstore/admission.go b/internal/chunkstore/admission.go
+index 60296c710..ced7e6ca6 100644
+--- a/internal/chunkstore/admission.go
++++ b/internal/chunkstore/admission.go
+@@ -117,7 +117,7 @@ type admission struct {
+ }
+ 
+ // Admitting reports whether the store takes chunk writes at once: false while its token bucket
+-// holds one back.
++// holds one back, when the loop stops reading the connections that send them.
+ func (s *Store) Admitting() bool { return s.adm.heldHead == len(s.adm.held) }
+ 
+ func (a *admission) firstHeld() int32 {
+@@ -158,23 +158,6 @@ func (s *Store) charging(now core.Tick) (float64, bool) {
+ 	return scale, s.chargeable(slowed)
+ }
+ 
+-// clientShare and copyShare are the parts of a pool WriteShare gives clients' writes and members' copies.
+-const clientShare, copyShare = 8, 4
+-
+-// WriteShare is how much of its loop's pool of size bytes the data of writes may hold for a message starting with frame to be
+-// taken in (tcp.Config.Share), so reads find buffers however many writes are sent: an eighth for a client's write,
+-// whose copies to members take as much again each, and a quarter for a member's copy of one, 0 for a message of another kind. A copy
+-// fits where clients' writes do not, since those wait for copies on other loops that take in this one's.
+-func WriteShare(frame []byte, size int) int {
+-	switch k, _ := Peek(frame); k {
+-	case KindWrite:
+-		return size / clientShare
+-	case KindReplicaWrite:
+-		return size / copyShare
+-	}
+-	return 0
+-}
+-
+ // admitWrite charges the chunk's next write its blocks, or holds it back, keeping it first among
+ // the chunk's operations, when the bucket is empty, the write is larger than the floor's stock, or
+ // the write of a chunk held before it waits. A
+diff --git a/internal/chunkstore/cleaner_pool_test.go b/internal/chunkstore/cleaner_pool_test.go
+index 090db709f..f0d6a40e8 100644
+--- a/internal/chunkstore/cleaner_pool_test.go
++++ b/internal/chunkstore/cleaner_pool_test.go
+@@ -2,7 +2,6 @@ package chunkstore
+ 
+ import (
+ 	"bytes"
+-	"fmt"
+ 	"testing"
+ 
+ 	"github.com/nvcnvn/rock-solid/internal/core"
+@@ -19,10 +18,6 @@ type poolLoad struct {
+ 	blocks   int
+ 	inFlight int
+ 	open     map[uint64]bool
+-	// share is the writes' of the pool, as on a storage loop (WriteShare), which then sends each to two members
+-	// from a buffer copies holds until it is answered; 0 for no bound and no copies.
+-	share  int
+-	copies map[uint64]core.IOBuf
+ 	// peak is the most of the pool, in bytes, the store held beside the writes.
+ 	peak int
+ }
+@@ -37,18 +32,14 @@ func newPoolLoad(t *testing.T, geo disklog.Geometry, pool, chunks, blocks, inFli
+ 	p.ReserveCleaning(recovery, cleaning)
+ 	h := newHarnessWithPool(t, cfg, geo, p, sim.DefaultDiskSettings())
+ 	h.light, h.timed, h.merging = true, true, true
+-	return &poolLoad{harness: h, r: core.NewRand(7), chunks: chunks, blocks: blocks, inFlight: inFlight, open: map[uint64]bool{}, copies: map[uint64]core.IOBuf{}}
++	return &poolLoad{harness: h, r: core.NewRand(7), chunks: chunks, blocks: blocks, inFlight: inFlight, open: map[uint64]bool{}}
+ }
+ 
+ func (l *poolLoad) send(c, off int) bool {
+-	if len(l.open) == l.inFlight || l.pool.Available() < l.blocks*core.BlockSize {
++	if len(l.open) == l.inFlight {
+ 		return false
+ 	}
+-	alloc := l.pool.Alloc
+-	if l.share > 0 {
+-		alloc = func(n int) (core.IOBuf, error) { return l.pool.AllocShare(n, l.share) }
+-	}
+-	buf, err := alloc(l.blocks * core.BlockSize)
++	buf, err := l.pool.Alloc(l.blocks * core.BlockSize)
+ 	if err != nil {
+ 		return false
+ 	}
+@@ -58,11 +49,6 @@ func (l *poolLoad) send(c, off int) bool {
+ 	}
+ 	id := l.id()
+ 	l.open[id] = true
+-	if l.share > 0 {
+-		if l.copies[id], err = l.pool.Alloc(2 * l.blocks * core.BlockSize); err != nil {
+-			l.t.Fatalf("no buffer for the copies of a write beside %d others: %v", len(l.open), err)
+-		}
+-	}
+ 	l.s.Write(&l.ctx, Request{ID: id, Pool: testPool, Chunk: chunk(uint32(c)), Off: uint32(off * core.BlockSize), Len: uint32(len(b)), Buf: buf}, &l.out)
+ 	l.take()
+ 	return true
+@@ -130,49 +116,6 @@ func TestWritesHoldingEveryBufferLeaveSomeToTheWorkThatFreesTheLog(t *testing.T)
+ 	}
+ }
+ 
+-// More writes in flight than the pool holds leave a client's read its buffer: they stop at their share of the pool.
+-func TestReadsFindBuffersBesideMoreWritesThanThePoolHolds(t *testing.T) {
+-	t.Parallel()
+-	const pool = 16 << 20
+-	l := newPoolLoad(t, disklog.Geometry{SegmentBlocks: 64, SegmentCount: 1024}, pool, 14, 16, 1<<20)
+-	frame := appendHead(nil, KindWrite, 1)
+-	l.share = WriteShare(frame, pool)
+-	reads, answered, next := map[uint64]bool{}, 0, core.Tick(0)
+-	for n := 0; n < 1<<13 || len(reads) > 0; {
+-		for n < 1<<13 && l.send(int(l.r.Below(14)), int(l.r.Below(64))*16) {
+-			n++
+-		}
+-		if n < 1<<13 && l.ctx.Now >= next {
+-			next = l.ctx.Now + 5_000
+-			reads[l.read(chunk(uint32(l.r.Below(14))), 0, core.BlockSize)] = true
+-		}
+-		if !l.step() {
+-			l.tick(second / 10)
+-			l.s.OnEvent(&l.ctx, &core.Event{Kind: core.EvTimer, Timer: AdmitTimer}, &l.out)
+-			l.take()
+-		}
+-		for id := range l.open {
+-			if _, ok := l.replies[id]; ok {
+-				l.pool.Free(l.copies[id])
+-				delete(l.open, id)
+-			}
+-		}
+-		for id := range reads {
+-			if rp, ok := l.replies[id]; ok {
+-				if rp.Err != nil {
+-					t.Fatalf("a read beside %d writes, with %d bytes of the pool free: %v", len(l.open), l.pool.Available(), rp.Err)
+-				}
+-				l.pool.Free(rp.Buf)
+-				delete(reads, id)
+-				answered++
+-			}
+-		}
+-	}
+-	if answered < 100 {
+-		t.Fatalf("%d reads", answered)
+-	}
+-}
+-
+ // On a disk of large segments a victim holds as many live blocks as the loop's pool, or more, and two passes
+ // run at once. Neither waits for the buffers the other holds, whether the writes take few or all the
+ // rest, and together they hold a batch and a record each, at most, and leave the writes most of a pool of the usual size.
+@@ -248,65 +191,3 @@ func TestTheCleaningReserveHoldsARecordBesideTwoPieces(t *testing.T) {
+ 		}
+ 	}
+ }
+-
+-// A disk that fails every other read of its cleaner, or all from some point on, neither leaves a write without an
+-// answer nor has the cleaner read without end: a pass that freed nothing rests it.
+-func TestACleanerOnADiskThatFailsManyReadsStops(t *testing.T) {
+-	for _, every := range []int{2, 3, 1} {
+-		t.Run(fmt.Sprintf("one read in %d", every), func(t *testing.T) {
+-			l := newPoolLoad(t, disklog.Geometry{SegmentBlocks: 64, SegmentCount: 1024}, 16<<20, 26, 16, 1<<20)
+-			l.run(1 << 14)
+-			l.s.plant.noAdmission = true
+-			reads, failed := 0, 0
+-			l.disk.Inject(sim.Fault{Effect: sim.FailIO, When: func(op sim.DiskOp, _ *core.Rand) bool {
+-				if op.Kind != core.ActDiskRead || op.IO&cleanIOBit == 0 || op.IO&relogIOBit != 0 {
+-					return false
+-				}
+-				if reads++; reads%every == 0 {
+-					failed++
+-					return true
+-				}
+-				return false
+-			}})
+-			before, start := l.s.CleanStats(), l.ctx.Now
+-			sent, ok, refused, last := 0, 0, 0, l.ctx.Now
+-			for sent < 1<<13 || len(l.open) > 0 {
+-				for sent < 1<<13 && l.send(int(l.r.Below(26)), int(l.r.Below(64))*16) {
+-					sent++
+-				}
+-				if !l.step() {
+-					l.tick(second / 10)
+-					l.s.OnEvent(&l.ctx, &core.Event{Kind: core.EvTimer, Timer: AdmitTimer}, &l.out)
+-					l.take()
+-				}
+-				for id := range l.open {
+-					if rp, done := l.replies[id]; done {
+-						if last = l.ctx.Now; rp.Err == nil {
+-							ok++
+-						} else {
+-							refused++
+-						}
+-						delete(l.open, id)
+-					}
+-				}
+-				if l.ctx.Now-last > 60*second {
+-					t.Fatalf("%d writes unanswered for a minute", len(l.open))
+-				}
+-			}
+-			after := l.s.CleanStats()
+-			t.Logf("%d writes OK, %d refused in %d ms; %d reads of the cleaner, %d failed, %d passes", ok, refused, (l.ctx.Now-start)/1000, reads, failed, after.Passes-before.Passes)
+-			// With no write left it comes to rest, once it has its stock of free segments or gave up.
+-			for was := -1; was != reads; {
+-				was = reads
+-				for range 200 {
+-					if !l.step() {
+-						l.tick(second / 10)
+-					}
+-				}
+-				if l.ctx.Now-last > 600*second {
+-					t.Fatalf("the cleaner still reads 10 minutes after the last write, %d times in all", reads)
+-				}
+-			}
+-		})
+-	}
+-}
+diff --git a/internal/chunkstore/pool_share_test.go b/internal/chunkstore/pool_share_test.go
+deleted file mode 100644
+index e3290a894..000000000
+--- a/internal/chunkstore/pool_share_test.go
++++ /dev/null
+@@ -1,100 +0,0 @@
+-package chunkstore
+-
+-import (
+-	"fmt"
+-	"testing"
+-
+-	"github.com/nvcnvn/rock-solid/internal/core"
+-	"github.com/nvcnvn/rock-solid/internal/disklog"
+-)
+-
+-// Reads find a buffer beside more writes than the pool holds, on the settings a storage node runs, whatever the
+-// writes' length: one longer than a log record (254 blocks) is stored in several, each in a buffer of its own.
+-// So many clients each send a write, and again once it is answered, or after ClientRetryAfter once refused.
+-func TestReadsFindBuffersBesideLongWrites(t *testing.T) {
+-	const pool, small = 64 << 20, 8
+-	for _, tc := range []struct{ long, blocks, short int }{{64, 256, 1024}, {16, 1024, 1024}} {
+-		t.Run(fmt.Sprintf("%d of %d blocks, %d of %d", tc.long, tc.blocks, tc.short, small), func(t *testing.T) {
+-			l := newPoolLoad(t, disklog.Geometry{SegmentBlocks: 4096, SegmentCount: 256}, pool, 40, small, 1<<20)
+-			l.share = WriteShare(appendHead(nil, KindWrite, 1), pool)
+-			type write struct {
+-				blocks int
+-				copies [2]core.IOBuf
+-			}
+-			open := map[uint64]write{}
+-			reads := map[uint64]bool{}
+-			var answered, refused, failed, sent, most, flying int
+-			var next core.Tick
+-			// waiting is when each client that has no write out sends its next, by the write's blocks.
+-			waiting := map[int][]core.Tick{small: make([]core.Tick, tc.short), tc.blocks: make([]core.Tick, tc.long)}
+-			send := func(blocks int) bool {
+-				buf, err := l.pool.AllocShare(blocks*core.BlockSize, l.share)
+-				if err != nil {
+-					return false
+-				}
+-				w := write{blocks: blocks}
+-				for i := range w.copies {
+-					w.copies[i], _ = l.pool.Alloc(blocks * core.BlockSize)
+-				}
+-				id := l.id()
+-				open[id] = w
+-				off := uint32(l.r.Below(uint64(core.BlocksPerChunk/blocks))) * uint32(blocks) * core.BlockSize
+-				l.s.Write(&l.ctx, Request{ID: id, Pool: testPool, Chunk: chunk(uint32(l.r.Below(40))), Off: off, Len: uint32(blocks * core.BlockSize), Buf: buf}, &l.out)
+-				l.take()
+-				sent++
+-				return true
+-			}
+-			const run = 2 * second
+-			for start := l.ctx.Now; l.ctx.Now-start < run || len(open)+len(reads) > 0; {
+-				for _, blocks := range []int{tc.blocks, small} {
+-					for q := waiting[blocks]; blocks > 0 && l.ctx.Now-start < run && len(q) > 0 && q[0] <= l.ctx.Now && send(blocks); q = waiting[blocks] {
+-						waiting[blocks] = q[1:]
+-					}
+-				}
+-				flying = max(flying, len(open))
+-				most = max(most, l.pool.Used())
+-				if l.ctx.Now-start < run && l.ctx.Now >= next {
+-					next = l.ctx.Now + 5_000
+-					reads[l.read(chunk(uint32(l.r.Below(40))), 0, 32*core.BlockSize)] = true
+-				}
+-				if !l.step() {
+-					l.tick(1_000)
+-					l.s.OnEvent(&l.ctx, &core.Event{Kind: core.EvTimer, Timer: AdmitTimer}, &l.out)
+-					l.take()
+-				}
+-				for id, w := range open {
+-					rp, ok := l.replies[id]
+-					if !ok {
+-						continue
+-					}
+-					at := l.ctx.Now
+-					if rp.Err != nil {
+-						failed++
+-						at += ClientRetryAfter
+-					}
+-					waiting[w.blocks] = append(waiting[w.blocks], at)
+-					for _, b := range w.copies {
+-						if b != core.NoBuf {
+-							l.pool.Free(b)
+-						}
+-					}
+-					delete(open, id)
+-				}
+-				for id := range reads {
+-					if rp, ok := l.replies[id]; ok {
+-						if answered++; rp.Err != nil {
+-							refused++
+-						} else if rp.Buf != core.NoBuf {
+-							l.pool.Free(rp.Buf)
+-						}
+-						delete(reads, id)
+-					}
+-				}
+-			}
+-			t.Logf("writes in flight up to %d hold up to %d of %d MiB; %d of %d reads and %d of %d writes refused; share at rest %d", flying, most>>20, pool>>20, refused, answered, failed, sent, l.pool.Shared())
+-			if refused+failed > 0 {
+-				t.Errorf("%d of %d reads and %d of %d writes found no buffer", refused, answered, failed, sent)
+-			}
+-		})
+-	}
+-}
+diff --git a/internal/chunkstore/replica.go b/internal/chunkstore/replica.go
+index b7ae14153..8f103032d 100644
+--- a/internal/chunkstore/replica.go
++++ b/internal/chunkstore/replica.go
+@@ -224,8 +224,6 @@ type Replica struct {
+ 	reqs   []storeReq
+ 	vers   []version
+ 	parked []parkedMsg
+-	turns  []turn
+-	turnAt core.Tick
+ 	// settling is the reads that wait for versions of their chunk ordered below their floor.
+ 	settling []parkedMsg
+ 	dups     []dup
+@@ -450,9 +448,7 @@ type replicaPlants struct {
+ 	listerVetoes, forgetDoubt, doubtReachedOnly, lostCounts bool
+ 	keepPastMember                                          bool
+ 	writeOnUnfound                                          bool
+-	// noCrowd orders and holds writes however many others wait for a node or a new interval.
+-	noCrowd      bool
+-	neverUnfound bool
++	neverUnfound                                            bool
+ 	// skipPastGiveUp has peering of a PG given up skip every past interval, not only those up to the give-up.
+ 	skipPastGiveUp                          bool
+ 	forgetImage                             bool
+@@ -928,9 +924,6 @@ func (r *Replica) OnEvent(ctx *core.Context, ev *core.Event, out *ReplicaOutput)
+ 			r.waited(ctx, out)
+ 			break
+ 		}
+-		if ev.Timer == TurnTimer {
+-			break
+-		}
+ 		r.st.OnEvent(ctx, ev, &r.sout)
+ 	case core.EvDiskDone:
+ 		r.st.OnEvent(ctx, ev, &r.sout)
+@@ -1086,7 +1079,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
+ 			freeBuf(ctx, ev.Msg.Buf)
+ 			return
+ 		}
+-		if l.active && !l.asking && len(l.held) >= maxHeld || ev.Msg.Buf != core.NoBuf && (r.heldBytes(ctx)+len(ctx.Pool.Bytes(ev.Msg.Buf)) > ctx.Pool.Size()/parkShare || r.holdsTooMuch(ctx, len(ctx.Pool.Bytes(ev.Msg.Buf)))) {
++		if l.active && !l.asking && len(l.held) >= maxHeld || ev.Msg.Buf != core.NoBuf && r.heldBytes(ctx)+len(ctx.Pool.Bytes(ev.Msg.Buf)) > ctx.Pool.Size()/parkShare {
+ 			break
+ 		}
+ 		if l.active && !l.asking {
+@@ -1095,19 +1088,46 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
+ 		l.held = append(l.held, heldMsg{peer: ev.Peer, id: u.ID, msg: ev.Msg, hold: l.interval, at: cmp.Or(r.takenAt, ctx.Now)})
+ 		return
+ 	default:
+-		if r.resent(ctx, ev, u, uint32(len(p.PGs)), out) {
+-			return
+-		}
+-		if r.waitsTurn(ctx, ev, u, e, out) {
+-			return
++		if !r.resent(ctx, ev, u, uint32(len(p.PGs)), out) {
++			r.order(ctx, ev, u, r.leads[i].interval, uint32(len(p.PGs)))
+ 		}
+-		r.order(ctx, ev, u, r.leads[i].interval, uint32(len(p.PGs)))
+ 		return
+ 	}
+ 	freeBuf(ctx, ev.Msg.Buf)
+ 	r.reply(ctx, ev.Peer, u.ID, r.refusal(u.PG.PG), out)
+ }
+ 
++// resent answers a client write sent again from the resend table, after the holds every write
++// waits on, rather than ordering it again: one at or below its session's watermark Stale, since its
++// client heard an earlier attempt's answer; one a version this primary has pending took, with that
++// version's outcome; and one a version its disk has mapped took, OK with that version.
++func (r *Replica) resent(ctx *core.Context, ev *core.Event, u *Update, pgs uint32, out *ReplicaOutput) bool {
++	if r.plant.noResendTable {
++		return false
++	}
++	ver, stale := r.st.Index().Resent(u.PG.PG.Pool, u.Chunk, pgs, u.Session, u.Incarnation, uint64(u.ID))
++	j := slices.IndexFunc(r.vers, func(v version) bool {
++		return !v.recover && !v.done && v.msgID == u.ID && v.u.PG.PG.Pool == u.PG.PG.Pool && v.u.Chunk == u.Chunk && v.u.Session == u.Session && v.u.Incarnation == u.Incarnation
++	})
++	switch {
++	case stale:
++		out.note(trace.OutStale, uint64(u.ID), u.Chunk.Hash(), u.Session<<32|u.Incarnation, 0, 0)
++		r.reply(ctx, ev.Peer, u.ID, Response{Status: StatusStale}, out)
++	case j >= 0 && r.plant.resendAtOnce && r.vers[j].ordered:
++		out.note(trace.OutReanswer, u.Chunk.Hash(), r.vers[j].u.Version, uint64(u.ID), 0, 0)
++		r.reply(ctx, ev.Peer, u.ID, Response{Version: r.vers[j].u.Version}, out)
++	case j >= 0:
++		r.dups = append(r.dups, dup{orig: r.vers[j].req, peer: ev.Peer, msgID: u.ID, chunk: u.Chunk})
++	case ver != 0:
++		out.note(trace.OutReanswer, u.Chunk.Hash(), ver, uint64(u.ID), 0, 0)
++		r.reply(ctx, ev.Peer, u.ID, Response{Version: ver}, out)
++	default:
++		return false
++	}
++	freeBuf(ctx, ev.Msg.Buf)
++	return true
++}
++
+ func (r *Replica) order(ctx *core.Context, ev *core.Event, u *Update, interval, pgs uint32) {
+ 	id := r.newReq(storeReq{kind: reqClient, peer: ev.Peer, msgID: u.ID, pg: u.PG.PG, chunk: u.Chunk})
+ 	req := Request{ID: id, Pool: u.PG.PG.Pool, Chunk: u.Chunk, Off: u.Off, Len: u.Len, Buf: ev.Msg.Buf, HasVer: u.HasExpect, Ver: u.Expect,
+@@ -1651,11 +1671,6 @@ func (r *Replica) peerLost(ctx *core.Context, peer core.NodeID, out *ReplicaOutp
+ 			r.askBase(ctx, i, out)
+ 		}
+ 	}
+-	for i := len(r.turns) - 1; i >= 0; i-- {
+-		if r.turns[i].peer == peer {
+-			r.endTurn(ctx, i)
+-		}
+-	}
+ 	lost := false
+ 	for i := len(r.vers) - 1; i >= 0; i-- {
+ 		v := &r.vers[i]
+diff --git a/internal/chunkstore/replica_crowd_test.go b/internal/chunkstore/replica_crowd_test.go
+deleted file mode 100644
+index 346b2146a..000000000
+--- a/internal/chunkstore/replica_crowd_test.go
++++ /dev/null
+@@ -1,235 +0,0 @@
+-package chunkstore
+-
+-import (
+-	"bytes"
+-	"fmt"
+-	"testing"
+-
+-	"github.com/nvcnvn/rock-solid/internal/core"
+-	"github.com/nvcnvn/rock-solid/internal/sim"
+-)
+-
+-// Clients' writes may hold an eighth of a pool, members' copies of them a quarter, and no other message is bounded: with
+-// one bound for both, two loops full of their clients' writes would each keep out the other's copies.
+-func TestWriteShareIsAnEighthForClientsAndAQuarterForMembers(t *testing.T) {
+-	const size = 64 << 20
+-	for kind := range Kind(64) {
+-		want := map[Kind]int{KindWrite: size / 8, KindReplicaWrite: size / 4}[kind]
+-		if got := WriteShare(appendHead(nil, kind, 1), size); got != want {
+-			t.Errorf("kind %d: %d bytes, want %d", kind, got, want)
+-		}
+-	}
+-}
+-
+-const never = core.Tick(1) << 62
+-
+-// shareLoad is mounts' writes to PGs disk 1 leads, all over one link as a mount's are, on a node that takes them in
+-// within their share of its pool. Each goes again once answered, or after the chunk client's pause once refused.
+-type shareLoad struct {
+-	*rcluster
+-	reqs    []loadReq
+-	ids     map[uint32]core.RequestID
+-	refused int
+-	// per is how long disk 4 takes for each copy, one after the other, never for no answer at all.
+-	per  core.Tick
+-	free core.Tick
+-	acks []lateAck
+-}
+-
+-type lateAck struct {
+-	ev core.Event
+-	at core.Tick
+-}
+-
+-// loadReq is one writer: its write, when it first went, when it goes again, 0 for not, the pause before that, and how many were answered and the slowest.
+-type loadReq struct {
+-	pg         core.PGID
+-	ch         core.ChunkID
+-	blocks, n  int
+-	id         core.RequestID
+-	first, due core.Tick
+-	pause      core.Tick
+-	done       int
+-	worst      core.Tick
+-}
+-
+-// newShareLoad has disk 1 lead a PG for each of members, on it and those disks.
+-func newShareLoad(t *testing.T, per core.Tick, noCrowd bool, members ...[2]uint32) *shareLoad {
+-	tbl := rtable(uint32(len(members)), 2)
+-	for i, m := range members {
+-		tbl.Pools[0].PGs[i].Members = []Member{{Disk: 1}, {Disk: m[0]}, {Disk: m[1]}}
+-	}
+-	set := sim.DefaultSettings()
+-	set.PoolBytes, set.Share = 16<<20, WriteShare
+-	s := &shareLoad{rcluster: newRClusterOn(t, tbl, sim.New(1, set)), per: per, ids: map[uint32]core.RequestID{}}
+-	s.sessions = SessionTable{Next: uint64(len(members)) + 1}
+-	for i := range members {
+-		s.sessions.Live = append(s.sessions.Live, uint64(i)+1)
+-	}
+-	for _, r := range s.reps {
+-		r.Store().SetSessions(s.sessions)
+-	}
+-	s.publish(s.next(func(*Table) {}), true)
+-	s.reps[0].plant.noCrowd = noCrowd
+-	s.intake = func(ctx *core.Context, d int, ev *core.Event) bool {
+-		if per != 0 && d == 0 && ev.Kind == core.EvNetRecv && ev.Peer == s.loops[3] {
+-			if frame, _ := Frame(ctx.Pool, &ev.Msg); Kind(frame[1]) == KindAck {
+-				if per != never {
+-					s.free = max(s.free, ctx.Now) + per
+-					s.acks = append(s.acks, lateAck{*ev, s.free})
+-				}
+-				return true
+-			}
+-		}
+-		return false
+-	}
+-	return s
+-}
+-
+-func (s *shareLoad) add(pg uint32, blocks, writers int) {
+-	id := core.PGID{Pool: testPool, Index: pg}
+-	for range writers {
+-		s.reqs = append(s.reqs, loadReq{pg: id, ch: chunkIn(id, uint32(len(s.table.Pools[0].PGs)), 0), blocks: blocks, n: len(s.reqs)})
+-		s.send(&s.reqs[len(s.reqs)-1], false)
+-	}
+-}
+-
+-// send sends q's next write, or the same again, naming the oldest with no answer as the chunk client does. The writes to each PG are a client's of its own.
+-func (s *shareLoad) send(q *loadReq, again bool) {
+-	if !again {
+-		s.ids[q.pg.Index]++
+-		q.id, q.first, q.pause = core.RequestID(q.pg.Index+1)<<40+s.ids[q.pg.Index], s.s.Time(), 0
+-	}
+-	q.due = 0
+-	delete(s.cl.replies, q.id)
+-	oldest := q.id
+-	for i := range s.reqs {
+-		if s.reqs[i].pg == q.pg {
+-			oldest = min(oldest, s.reqs[i].id)
+-		}
+-	}
+-	off := uint32((q.n+q.done)%(core.BlocksPerChunk/q.blocks)*q.blocks) * core.BlockSize
+-	s.update(s.pgFields(q.pg), q.ch, off, bytes.Repeat([]byte{4}, q.blocks*core.BlockSize), 0, func(u *Update) { u.Session, u.ID, u.Oldest = uint64(q.pg.Index)+1, q.id, uint64(oldest) })
+-}
+-
+-func (s *shareLoad) run(d core.Tick) {
+-	s.t.Helper()
+-	for end := s.s.Time() + d; s.s.Time() < end; s.runFor(2_000) {
+-		now := s.s.Time()
+-		for len(s.acks) > 0 && s.acks[0].at <= now {
+-			ev := s.acks[0].ev
+-			s.acks = s.acks[1:]
+-			s.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.OnEvent(ctx, &ev, out) })
+-		}
+-		for i := range s.reqs {
+-			q := &s.reqs[i]
+-			q.worst = max(q.worst, now-q.first)
+-			rp, ok := s.cl.replies[q.id]
+-			switch {
+-			case !ok:
+-			case rp.Status == StatusOK:
+-				q.done++
+-				s.send(q, false)
+-			case rp.Status != StatusRefused:
+-				s.t.Fatalf("a write to PG %d answered %+v", q.pg.Index, rp)
+-			case q.due == 0:
+-				s.refused++
+-				q.pause = min(max(2*q.pause, ClientRetryAfter), ClientRetryMax)
+-				q.due = now + q.pause
+-			case q.due <= now:
+-				s.send(q, true)
+-			}
+-		}
+-	}
+-}
+-
+-// total is the writes answered to PGs pg on and the slowest one.
+-func (s *shareLoad) total(from, to uint32) (done int, worst core.Tick) {
+-	for _, q := range s.reqs {
+-		if q.pg.Index >= from && q.pg.Index < to {
+-			done, worst = done+q.done, max(worst, q.worst)
+-		}
+-	}
+-	return done, worst
+-}
+-
+-// Disk 4 is slow, or answers nothing, and disk 1 leads PGs with it and one without. Writes to that one go on
+-// beside more to the others than the share of the pool takes, though all come over one link, and the slow disk stays busy.
+-func TestWritesThatWaitForASlowMemberLeaveRoomForOtherPGs(t *testing.T) {
+-	const run = 30 * sec
+-	slow, well := [2]uint32{2, 4}, [2]uint32{2, 3}
+-	for _, tc := range []struct {
+-		name    string
+-		per     core.Tick
+-		blocks  int
+-		writers int
+-		// least is the writes disk 4 must take: a pause of the client's goes by after each when one is all there is room for.
+-		least   int
+-		members [][2]uint32
+-	}{
+-		{"one PG", 60_000, 32, 48, 490, [][2]uint32{slow, well}},
+-		{"one PG, long writes", 480_000, 256, 6, 48, [][2]uint32{slow, well}},
+-		{"three PGs of four", 60_000, 32, 16, 490, [][2]uint32{slow, slow, slow, well}},
+-		{"it answers nothing", never, 32, 48, 0, [][2]uint32{slow, well}},
+-	} {
+-		for _, noCrowd := range []bool{false, true} {
+-			t.Run(fmt.Sprintf("%s, bound %v", tc.name, !noCrowd), func(t *testing.T) {
+-				s := newShareLoad(t, tc.per, noCrowd, tc.members...)
+-				last := uint32(len(tc.members) - 1)
+-				for pg := range last {
+-					s.add(pg, tc.blocks, tc.writers)
+-				}
+-				s.add(last, 1, 1)
+-				s.run(run)
+-				done, worst := s.total(last, last+1)
+-				slowDone, slowWorst := s.total(0, last)
+-				t.Logf("PG %d took %d writes, the slowest %d ms; those with disk 4 %d, the slowest %d ms; %d refusals, links lost %d", last, done, worst/1000, slowDone, slowWorst/1000, s.refused, s.lost[[2]core.NodeID{s.loops[0], s.client}])
+-				if noCrowd {
+-					if done > 100 {
+-						t.Errorf("the case shows nothing: %d writes to the PG without disk 4 with no bound", done)
+-					}
+-					return
+-				}
+-				if done < 5000 || worst > sec {
+-					t.Errorf("the PG without disk 4 took %d writes, the slowest %d ms", done, worst/1000)
+-				}
+-				if tc.per == never {
+-					s.publish(s.next(func(t *Table) { mark(t, core.PGID{Pool: testPool}, 4, MarkDown) }), true)
+-					s.run(3 * sec)
+-					if after, _ := s.total(0, last); after < 1000 {
+-						t.Errorf("%d writes to the PG disk 4 left in 5 s", after)
+-					}
+-				} else if slowDone < tc.least || slowWorst > 5*sec {
+-					t.Errorf("disk 4 took %d writes of the %d it could, the slowest %d ms", slowDone, run/tc.per, slowWorst/1000)
+-				}
+-				// A lost link takes the turns of the writes that came over it, and their room.
+-				s.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+-					r.OnEvent(ctx, &core.Event{Kind: core.EvPeerLost, Peer: s.client}, out)
+-				})
+-				if n := len(s.reps[0].turns); n != 0 {
+-					t.Errorf("%d writes of a lost link still wait", n)
+-				}
+-			})
+-		}
+-	}
+-}
+-
+-// With every disk well and more writes than the share takes, few are refused: the bound costs a busy loop little.
+-func TestTheBoundOnStuckWritesCostsAWellClusterLittle(t *testing.T) {
+-	for _, blocks := range []int{1, 32, 256} {
+-		var took [2]int
+-		for i, noCrowd := range []bool{true, false} {
+-			s := newShareLoad(t, 0, noCrowd, [2]uint32{2, 3}, [2]uint32{3, 4}, [2]uint32{4, 2}, [2]uint32{3, 2})
+-			for pg := range uint32(4) {
+-				s.add(pg, blocks, max(2, 96/blocks))
+-			}
+-			s.run(3 * sec)
+-			var worst core.Tick
+-			took[i], worst = s.total(0, 4)
+-			t.Logf("%d blocks, bound %v: %d writes, the slowest %d ms, %d refusals", blocks, !noCrowd, took[i], worst/1000, s.refused)
+-		}
+-		if took[1] < took[0]*95/100 {
+-			t.Errorf("%d blocks: %d writes with the bound, %d without", blocks, took[1], took[0])
+-		}
+-	}
+-}
+diff --git a/internal/chunkstore/replica_faults_test.go b/internal/chunkstore/replica_faults_test.go
+index de6fc05f6..12e1a4f16 100644
+--- a/internal/chunkstore/replica_faults_test.go
++++ b/internal/chunkstore/replica_faults_test.go
+@@ -777,9 +777,6 @@ type faultPlant struct {
+ // hour of sim time when calm, so a member that never comes back fails the run rather than hangs it.
+ const maxQuietPasses = 3600
+ 
+-// tightShare is WriteShare for a pool so small that a fault run's few writes, of up to three blocks, pass their share.
+-func tightShare(frame []byte, _ int) int { return WriteShare(frame, 64<<10) }
+-
+ // runFaultsWith is runFaultsOn on disks cut as disks, its faults drawn from sched alone when it is set.
+ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, disks faultDisks, real bool, sched *schedule, slew bool) (*slotsSeen, error) {
+ 	set := sim.DefaultSettings()
+@@ -798,9 +795,6 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
+ 	case smallMember:
+ 		set.PoolBytes, geos, seen = 256<<20, smallMemberGeos(seed, geo), &slotsSeen{}
+ 	}
+-	if seed%4 == 3 {
+-		set.Share = tightShare
+-	}
+ 	s := sim.New(seed, set)
+ 	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},
+ 		down: map[uint32]core.Tick{}, opened: map[uint32][]OpenedLog{}}
+diff --git a/internal/chunkstore/replica_hold.go b/internal/chunkstore/replica_hold.go
+index 8971de4d0..3fb0a9ad3 100644
+--- a/internal/chunkstore/replica_hold.go
++++ b/internal/chunkstore/replica_hold.go
+@@ -1,11 +1,6 @@
+ package chunkstore
+ 
+-import (
+-	"slices"
+-
+-	"github.com/nvcnvn/rock-solid/internal/core"
+-	"github.com/nvcnvn/rock-solid/internal/trace"
+-)
++import "github.com/nvcnvn/rock-solid/internal/core"
+ 
+ // listers reports whether a member up in the lead's interval lacks something of chunk c, so a client
+ // write to it waits for recovery, as Ceph's wait_for_degraded_object does: own when the lead's copy,
+@@ -42,34 +37,3 @@ func (r *Replica) listedHolds(l *lead, e *PGEntry, minLive int, u *Update) bool
+ 	return other && !r.plant.noDegradedHold ||
+ 		own && !(r.plant.listerOrders && (edgeBytes(u.Off, u.Len) == 0 || !l.lacks(u.Chunk) || r.plant.mergeWhileLacking))
+ }
+-
+-// resent answers a client write sent again from the resend table, after the holds every write
+-// waits on, rather than ordering it again: one at or below its session's watermark Stale, since its
+-// client heard an earlier attempt's answer; one a version this primary has pending took, with that
+-// version's outcome; and one a version its disk has mapped took, OK with that version.
+-func (r *Replica) resent(ctx *core.Context, ev *core.Event, u *Update, pgs uint32, out *ReplicaOutput) bool {
+-	if r.plant.noResendTable {
+-		return false
+-	}
+-	ver, stale := r.st.Index().Resent(u.PG.PG.Pool, u.Chunk, pgs, u.Session, u.Incarnation, uint64(u.ID))
+-	j := slices.IndexFunc(r.vers, func(v version) bool {
+-		return !v.recover && !v.done && v.msgID == u.ID && v.u.PG.PG.Pool == u.PG.PG.Pool && v.u.Chunk == u.Chunk && v.u.Session == u.Session && v.u.Incarnation == u.Incarnation
+-	})
+-	switch {
+-	case stale:
+-		out.note(trace.OutStale, uint64(u.ID), u.Chunk.Hash(), u.Session<<32|u.Incarnation, 0, 0)
+-		r.reply(ctx, ev.Peer, u.ID, Response{Status: StatusStale}, out)
+-	case j >= 0 && r.plant.resendAtOnce && r.vers[j].ordered:
+-		out.note(trace.OutReanswer, u.Chunk.Hash(), r.vers[j].u.Version, uint64(u.ID), 0, 0)
+-		r.reply(ctx, ev.Peer, u.ID, Response{Version: r.vers[j].u.Version}, out)
+-	case j >= 0:
+-		r.dups = append(r.dups, dup{orig: r.vers[j].req, peer: ev.Peer, msgID: u.ID, chunk: u.Chunk})
+-	case ver != 0:
+-		out.note(trace.OutReanswer, u.Chunk.Hash(), ver, uint64(u.ID), 0, 0)
+-		r.reply(ctx, ev.Peer, u.ID, Response{Version: ver}, out)
+-	default:
+-		return false
+-	}
+-	freeBuf(ctx, ev.Msg.Buf)
+-	return true
+-}
+diff --git a/internal/chunkstore/replica_turns.go b/internal/chunkstore/replica_turns.go
+deleted file mode 100644
+index 135535eb1..000000000
+--- a/internal/chunkstore/replica_turns.go
++++ /dev/null
+@@ -1,227 +0,0 @@
+-package chunkstore
+-
+-import (
+-	"cmp"
+-	"slices"
+-
+-	"github.com/nvcnvn/rock-solid/internal/core"
+-)
+-
+-// stuckNum / stuckDen of the clients' share of the pool is the most the writes that wait on one other node may hold.
+-const stuckNum, stuckDen = 7, 8
+-
+-// TurnTimer is the timer on which a primary gives back the buffers of writes that waited turnData for their turn.
+-const TurnTimer core.TimerID = 0x7475726e
+-
+-const (
+-	// maxTurns is how many client writes wait for their turn before one more is refused at once.
+-	maxTurns = 256
+-	// turnData is how long one keeps its data while it waits, longer than a well member takes for the writes before it.
+-	// Once the first of those that wait on a node lost its data so, the node is slow and the others' go too.
+-	turnData = ClientRetryAfter
+-	// turnFor is how long the room of one told to come again is kept for it.
+-	turnFor = 2 * ClientRetryMax
+-)
+-
+-// turn is a client write of n bytes to pg that waits behind those that wait on node, since at. Its data is in msg for
+-// turnData; after that only its place is kept, and once there is room it is called, as of at: refused, so its client sends it again.
+-type turn struct {
+-	peer   core.NodeID
+-	id     core.RequestID
+-	pg     core.PGID
+-	node   uint32
+-	n      int
+-	at     core.Tick
+-	msg    core.Msg
+-	called bool
+-}
+-
+-// waitsTurn takes client write u to PG entry e, whose data ev holds, unless there is room to order it now: with the writes that
+-// wait for one node with a member of e, and those ahead of it that do, it would hold too much of the share clients' writes
+-// have of the pool, and the writes of PGs without that node, which come over the same links, would find none.
+-func (r *Replica) waitsTurn(ctx *core.Context, ev *core.Event, u *Update, e *PGEntry, out *ReplicaOutput) bool {
+-	if ev.Msg.Buf == core.NoBuf || r.plant.noCrowd || len(r.turns) == 0 && ctx.Pool.Shared() <= r.mostStuck(ctx) {
+-		return false
+-	}
+-	t := turn{peer: ev.Peer, id: u.ID, pg: u.PG.PG, n: len(ctx.Pool.Bytes(ev.Msg.Buf)), at: ctx.Now, msg: ev.Msg}
+-	i := slices.IndexFunc(r.turns, func(o turn) bool { return o.peer == t.peer && o.id == t.id })
+-	ahead := r.turns
+-	if i >= 0 {
+-		ahead = r.turns[:i]
+-	}
+-	full := false
+-	t.node, full = r.stuckOn(ctx, e, t.n, ahead)
+-	switch {
+-	case !full:
+-		if i >= 0 {
+-			r.endTurn(ctx, i)
+-		}
+-		return false
+-	case i >= 0:
+-		freeBuf(ctx, r.turns[i].msg.Buf)
+-		r.turns[i] = t
+-	case len(r.turns) < maxTurns:
+-		r.turns = append(r.turns, t)
+-	default:
+-		freeBuf(ctx, ev.Msg.Buf)
+-		r.reply(ctx, ev.Peer, u.ID, r.refusal(u.PG.PG), out)
+-		return true
+-	}
+-	if i = len(ahead); behind(ahead, t.node, true) {
+-		freeBuf(ctx, ev.Msg.Buf)
+-		r.turns[i].msg.Buf = core.NoBuf
+-	}
+-	r.armTurns(ctx.Now+turnData, out)
+-	return true
+-}
+-
+-// behind reports whether one of the turns ahead waits on node and is not yet called, with bare one that gave its data back.
+-func behind(ahead []turn, node uint32, bare bool) bool {
+-	return slices.ContainsFunc(ahead, func(o turn) bool { return !o.called && o.node == node && !(bare && o.msg.Buf != core.NoBuf) })
+-}
+-
+-func (r *Replica) mostStuck(ctx *core.Context) int {
+-	return ctx.Pool.Size() / clientShare * stuckNum / stuckDen
+-}
+-
+-func (r *Replica) armTurns(at core.Tick, out *ReplicaOutput) {
+-	if r.turnAt == 0 {
+-		r.turnAt = at
+-		out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: TurnTimer, At: at})
+-	}
+-}
+-
+-func (r *Replica) endTurn(ctx *core.Context, i int) {
+-	freeBuf(ctx, r.turns[i].msg.Buf)
+-	r.turns = slices.Delete(r.turns, i, i+1)
+-}
+-
+-// stuckOn is the node whose waiting writes leave no room for n bytes more to e behind the turns ahead, if one does; a write alone always has room.
+-// A node counts and not a PG or a disk, since what makes one slow is mostly its disk or its link, and a disk that leads many
+-// PGs has the node in most of them. A node in every PG this disk leads has no other to leave room for.
+-// ponytail: a scan of the pending versions a write, once the share is near full; a count per node if small writes ever fill it.
+-func (r *Replica) stuckOn(ctx *core.Context, e *PGEntry, n int, ahead []turn) (uint32, bool) {
+-	still := r.parkedBytes(ctx) + r.heldBytes(ctx)
+-	for _, m := range e.Members {
+-		node := r.addr(m.Disk).Node
+-		if m.Mark != MarkUp || m.Disk == r.cfg.Disk || !r.leadsWithout(node) {
+-			continue
+-		}
+-		on := still
+-		for i := range r.vers {
+-			if v := &r.vers[i]; r.waitsOn(v, node) {
+-				on += v.held()
+-			}
+-		}
+-		for _, t := range ahead {
+-			if t.node == node {
+-				on += t.n
+-			}
+-		}
+-		if on > 0 && on+n > r.mostStuck(ctx) {
+-			return node, true
+-		}
+-	}
+-	return 0, false
+-}
+-
+-// takeTurns orders or calls, first come first, the writes there is room for now, and gives back the data of those that waited
+-// turnData. It reports whether it took one again.
+-func (r *Replica) takeTurns(ctx *core.Context, out *ReplicaOutput) bool {
+-	took, due := false, core.Tick(0)
+-	if r.turnAt != 0 && r.turnAt <= ctx.Now {
+-		r.turnAt = 0
+-	}
+-	for i := 0; i < len(r.turns); {
+-		t := &r.turns[i]
+-		if t.msg.Buf != core.NoBuf && (ctx.Now-t.at >= turnData || behind(r.turns[:i], t.node, true)) {
+-			freeBuf(ctx, t.msg.Buf)
+-			t.msg.Buf = core.NoBuf
+-		}
+-		_, e := r.table.entry(t.pg)
+-		l := r.lead(t.pg)
+-		gone := e == nil || l < 0 || !r.leads[l].active
+-		ready := gone
+-		if !gone && !t.called && !behind(r.turns[:i], t.node, false) {
+-			node, full := r.stuckOn(ctx, e, t.n, r.turns[:i])
+-			if ready = !full; full {
+-				t.node = node
+-			}
+-		}
+-		switch {
+-		case t.called && (gone || ctx.Now-t.at > turnFor):
+-			r.endTurn(ctx, i)
+-		case ready && t.msg.Buf != core.NoBuf:
+-			// It keeps its place while it is taken again, which ends its turn unless it still has to wait.
+-			ev, id := core.Event{Kind: core.EvNetRecv, Peer: t.peer, Msg: t.msg}, t.id
+-			t.msg.Buf = core.NoBuf
+-			r.recv(ctx, &ev, out)
+-			took = true
+-			if i < len(r.turns) && r.turns[i].peer == ev.Peer && r.turns[i].id == id {
+-				if r.turns[i].msg.Buf != core.NoBuf {
+-					i++
+-				} else {
+-					r.endTurn(ctx, i)
+-				}
+-			}
+-		case ready:
+-			r.reply(ctx, t.peer, t.id, r.refusal(t.pg), out)
+-			if gone {
+-				r.endTurn(ctx, i)
+-				continue
+-			}
+-			t.called, t.at = true, ctx.Now
+-			i++
+-		default:
+-			if t.msg.Buf != core.NoBuf {
+-				due = cmp.Or(min(due, t.at+turnData), t.at+turnData)
+-			}
+-			i++
+-		}
+-	}
+-	if due != 0 {
+-		r.armTurns(due, out)
+-	}
+-	return took
+-}
+-
+-// holdsTooMuch reports whether a client write of n bytes is refused rather than held while its PG peers or recovers: with those held
+-// or parked and those that wait for a member, it would leave the writes of the disk's other PGs too little of the clients' share of the pool.
+-func (r *Replica) holdsTooMuch(ctx *core.Context, n int) bool {
+-	if r.plant.noCrowd || ctx.Pool.Shared() <= r.mostStuck(ctx) {
+-		return false
+-	}
+-	still := r.parkedBytes(ctx) + r.heldBytes(ctx)
+-	for i := range r.vers {
+-		if v := &r.vers[i]; v.acked != 1<<v.n-1 {
+-			still += v.held()
+-		}
+-	}
+-	return still > 0 && still+n > r.mostStuck(ctx)
+-}
+-
+-// leadsWithout reports whether this disk leads a PG with no up member on node.
+-func (r *Replica) leadsWithout(node uint32) bool {
+-	return slices.ContainsFunc(r.leads, func(l lead) bool {
+-		_, e := r.table.entry(l.pg)
+-		return e != nil && !slices.ContainsFunc(e.Members, func(m Member) bool { return m.Mark == MarkUp && r.addr(m.Disk).Node == node })
+-	})
+-}
+-
+-// waitsOn reports whether v waits for the acknowledgment of a member on node.
+-func (r *Replica) waitsOn(v *version, node uint32) bool {
+-	for k := range v.n {
+-		if v.acked&(1<<k) == 0 && r.addr(v.members[k]).Node == node {
+-			return true
+-		}
+-	}
+-	return false
+-}
+-
+-// held is the bytes of the pool's share v's data holds until v ends.
+-func (v *version) held() int {
+-	if v.done || v.recover || v.u.Kind != KindWrite {
+-		return 0
+-	}
+-	return dataBytes(v.u.Off, v.u.Len)
+-}
+diff --git a/internal/chunkstore/replica_work.go b/internal/chunkstore/replica_work.go
+index 7b2d6be14..fc0411809 100644
+--- a/internal/chunkstore/replica_work.go
++++ b/internal/chunkstore/replica_work.go
+@@ -30,7 +30,7 @@ func (r *Replica) drain(ctx *core.Context, out *ReplicaOutput) {
+ 	r.drainStore(ctx, out)
+ 	r.peerWork(ctx, out)
+ 	r.recoverWork(ctx, out)
+-	for r.retakeSettled(ctx, out) || r.takeTurns(ctx, out) || len(r.sout.Ordered)+len(r.sout.Logged)+len(r.sout.Replies)+len(r.sout.Bases) > 0 || r.sout.Rebuilt {
++	for r.retakeSettled(ctx, out) || len(r.sout.Ordered)+len(r.sout.Logged)+len(r.sout.Replies)+len(r.sout.Bases) > 0 || r.sout.Rebuilt {
+ 		r.drainStore(ctx, out)
+ 		r.peerWork(ctx, out)
+ 		r.recoverWork(ctx, out)
+diff --git a/internal/chunkstore/store.go b/internal/chunkstore/store.go
+index 4a1c9932b..61b1213fe 100644
+--- a/internal/chunkstore/store.go
++++ b/internal/chunkstore/store.go
+@@ -1076,7 +1076,7 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
+ 
+ // writeItems cuts the write's blocks into items of at most one record each, or one item for a
+ // whole chunk the log writes to a chunk slot; a larger write is copied into a buffer per item,
+-// since a pool buffer cannot be split; the copies count in the writes' share of the pool, as it did, past it if need be.
++// since a pool buffer cannot be split.
+ func (s *Store) writeItems(ctx *core.Context, o *op, first, last uint16) error {
+ 	pool, c := s.chunks[o.chunk].pool, s.chunks[o.chunk].id
+ 	count := last - first + 1
+@@ -1088,7 +1088,7 @@ func (s *Store) writeItems(ctx *core.Context, o *op, first, last uint16) error {
+ 	src := ctx.Pool.Bytes(o.req.Buf)
+ 	for b := first; b <= last; b += s.maxWrite {
+ 		n := min(s.maxWrite, last-b+1)
+-		buf, err := ctx.Pool.AllocShare(int(n)*core.BlockSize, 1<<62)
++		buf, err := ctx.Pool.Alloc(int(n) * core.BlockSize)
+ 		if err != nil {
+ 			return err
+ 		}
+diff --git a/internal/core/event.go b/internal/core/event.go
+index 65c552479..4a4532999 100644
+--- a/internal/core/event.go
++++ b/internal/core/event.go
+@@ -56,10 +56,6 @@ type BufPool interface {
+ 	// AllocCleaning is Alloc that falls back on blocks kept for the work that frees log space, which
+ 	// writes waiting for that space must never hold.
+ 	AllocCleaning(n int) (IOBuf, error)
+-	// AllocShare is Alloc for the buffers of one kind of holder, refused once those it handed out hold most bytes.
+-	AllocShare(n, most int) (IOBuf, error)
+-	// Shared is the bytes of the buffers AllocShare handed out.
+-	Shared() int
+ 	// Bytes gives access to a buffer's memory; a freed or stale handle is a fatal error. It may be
+ 	// called off the loop, as a worker running a job does, for a buffer the loop hands over and
+ 	// neither frees nor touches until the job comes back, while the loop allocates and frees others.
+diff --git a/internal/core/pool.go b/internal/core/pool.go
+index 60dfa5d77..de55128f2 100644
+--- a/internal/core/pool.go
++++ b/internal/core/pool.go
+@@ -21,22 +21,17 @@ type Pool struct {
+ 	// them handed out, and cleaning the last of them, which only AllocCleaning hands out, with
+ 	// cleaningUsed the bytes of those.
+ 	reserved, reserveUsed, cleaning, cleaningUsed int
+-	// shared is the bytes of the buffers AllocShare handed out, and shareFull its refusal for them, one
+-	// for all, as a holder that waits asks again and again.
+-	shared    int
+-	shareFull PoolExhaustedError
+ 	// refusedReserved is set when the last allocation refused was AllocReserved's.
+ 	refusedReserved bool
+ }
+ 
+ // poolBlock is a buffer's first block: its generation and run, the references Keep took on it
+-// and not yet released, whether its owner freed it while one was left, and whether AllocShare handed it out.
++// and not yet released, and whether its owner freed it while one was left.
+ type poolBlock struct {
+ 	gen   uint32
+ 	run   uint32
+ 	kept  uint32
+ 	freed bool
+-	share bool
+ }
+ 
+ // NewPool hands out the whole blocks of regions, each at least a block and every one but the last
+@@ -74,26 +69,6 @@ func (p *Pool) AllocReserved(n int) (IOBuf, error) { return p.alloc(n, true, fal
+ // reserve holds n bytes.
+ func (p *Pool) AllocCleaning(n int) (IOBuf, error) { return p.alloc(n, false, true) }
+ 
+-// AllocShare is Alloc for one kind of holder, refused once the buffers it handed out hold most bytes: they
+-// pass that by one buffer at most, so a large one is not kept waiting by small ones that go on fitting. Such a
+-// refusal is not counted in PoolUse, as the pool has room; its error holds until the next one.
+-func (p *Pool) AllocShare(n, most int) (IOBuf, error) {
+-	if p.shared >= most {
+-		p.shareFull = PoolExhaustedError{Requested: n, Available: max(most-p.shared, 0)}
+-		return NoBuf, &p.shareFull
+-	}
+-	b, err := p.Alloc(n)
+-	if err == nil {
+-		s := &p.blocks[b.Slot]
+-		s.share = true
+-		p.shared += int(s.run) * BlockSize
+-	}
+-	return b, err
+-}
+-
+-// Shared is the bytes of the buffers AllocShare handed out.
+-func (p *Pool) Shared() int { return p.shared }
+-
+ // Reserved reports whether b lies in the reserve.
+ func (p *Pool) Reserved(b IOBuf) bool {
+ 	p.slot(b)
+@@ -150,7 +125,7 @@ func (p *Pool) alloc(n int, reserve, cleaning bool) (IOBuf, error) {
+ func (p *Pool) take(start, want int) IOBuf {
+ 	s := &p.blocks[start]
+ 	s.gen++
+-	s.run, s.share = uint32(want), false
++	s.run = uint32(want)
+ 	p.account(start, want, BlockSize)
+ 	p.live++
+ 	return IOBuf{Slot: uint32(start), Gen: s.gen}
+@@ -235,9 +210,6 @@ func (p *Pool) Shrink(b IOBuf, n int) {
+ 		return
+ 	}
+ 	p.account(int(b.Slot)+want, int(s.run)-want, -BlockSize)
+-	if s.share {
+-		p.shared -= (int(s.run) - want) * BlockSize
+-	}
+ 	s.run = uint32(want)
+ 	p.low = min(p.low, int(b.Slot)+want)
+ }
+@@ -261,9 +233,6 @@ func (p *Pool) Release(b IOBuf) {
+ 
+ func (p *Pool) free(b IOBuf, s *poolBlock) {
+ 	p.live--
+-	if s.share {
+-		p.shared -= int(s.run) * BlockSize
+-	}
+ 	if slices.Contains(p.held, b) {
+ 		s.gen++
+ 		return
+diff --git a/internal/core/pool_share_test.go b/internal/core/pool_share_test.go
+deleted file mode 100644
+index 6e6fbe424..000000000
+--- a/internal/core/pool_share_test.go
++++ /dev/null
+@@ -1,91 +0,0 @@
+-package core
+-
+-import (
+-	"testing"
+-)
+-
+-// The share's count is the bytes of the live buffers AllocShare handed out, through every way a buffer ends or
+-// changes: freed, shrunk, kept past its free and released, quarantined.
+-func TestTheShareCountsWhatItsBuffersHold(t *testing.T) {
+-	type held struct {
+-		b                  IOBuf
+-		run, kept          int
+-		share, freed, quar bool
+-	}
+-	for seed := range uint64(300) {
+-		r := NewRand(950000 + seed)
+-		p := NewPool([][]byte{make([]byte, 64*BlockSize), make([]byte, 64*BlockSize)}, 0)
+-		p.ReserveCleaning(8*BlockSize, 8*BlockSize)
+-		var live []held
+-		want := func() int {
+-			n := 0
+-			for _, h := range live {
+-				if h.share {
+-					n += h.run * BlockSize
+-				}
+-			}
+-			return n
+-		}
+-		drop := func(i int) { live[i] = live[len(live)-1]; live = live[:len(live)-1] }
+-		for step := 0; step < 2000 || len(live) > 0; step++ {
+-			if step < 2000 && r.Chance(1, 2) {
+-				n, share := int(r.Below(12))+1, false
+-				var b IOBuf
+-				var err error
+-				switch r.Below(4) {
+-				case 0:
+-					b, err = p.Alloc(n * BlockSize)
+-				case 1:
+-					b, err = p.AllocReserved(n * BlockSize)
+-				case 2:
+-					b, err = p.AllocCleaning(n * BlockSize)
+-				default:
+-					most := int(r.Below(64)) * BlockSize
+-					before := want()
+-					b, err = p.AllocShare(n*BlockSize, most)
+-					if share = true; err == nil && before >= most {
+-						t.Fatalf("seed %d: %d bytes held of a share of %d and one more is handed out", seed, before, most)
+-					}
+-				}
+-				if err == nil {
+-					live = append(live, held{b: b, run: n, share: share})
+-				}
+-			} else if len(live) > 0 {
+-				i := int(r.Below(uint64(len(live))))
+-				h := &live[i]
+-				switch op := r.Below(8); {
+-				case op == 0 && !h.freed && step < 2000:
+-					p.Keep(h.b)
+-					h.kept++
+-				case op == 1 && !h.freed && h.kept == 0:
+-					n := int(r.Below(uint64(h.run))) + 1
+-					p.Shrink(h.b, n*BlockSize)
+-					if !h.quar {
+-						h.run = n
+-					}
+-				case op == 2 && !h.freed && r.Chance(1, 20):
+-					p.Quarantine(h.b)
+-					h.quar = true
+-				case h.kept > 0:
+-					p.Release(h.b)
+-					if h.kept--; h.kept == 0 && h.freed {
+-						drop(i)
+-					}
+-				case !h.freed:
+-					p.Free(h.b)
+-					drop(i)
+-				}
+-				if op := r.Below(4); op == 0 && i < len(live) && live[i].kept > 0 && !live[i].freed {
+-					p.Free(live[i].b)
+-					live[i].freed = true
+-				}
+-			}
+-			if got := p.shared; got != want() {
+-				t.Fatalf("seed %d step %d: the share counts %d bytes and its buffers hold %d", seed, step, got, want())
+-			}
+-		}
+-		if p.shared != 0 || p.Live() != 0 {
+-			t.Fatalf("seed %d: at rest the share counts %d bytes, %d buffers live", seed, p.shared, p.Live())
+-		}
+-	}
+-}
+diff --git a/internal/core/pool_test.go b/internal/core/pool_test.go
+index 910adbaf2..973f37f8a 100644
+--- a/internal/core/pool_test.go
++++ b/internal/core/pool_test.go
+@@ -162,43 +162,3 @@ func TestNewPoolRefusesRegionsItCannotAddress(t *testing.T) {
+ 		}()
+ 	}
+ }
+-
+-// AllocShare's buffers pass their share by one at most, whatever Alloc's hold, and each goes back to it once shrunk
+-// or freed, by its owner or the last driver that kept it.
+-func TestAllocShareBoundsItsBuffersAlone(t *testing.T) {
+-	const share = 4 * BlockSize
+-	p := NewPool([][]byte{make([]byte, 16*BlockSize)}, 0)
+-	other, err := p.Alloc(4 * BlockSize)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	var bufs []IOBuf
+-	for want := range 2 {
+-		b, err := p.AllocShare(3*BlockSize, share)
+-		if err != nil {
+-			t.Fatalf("buffer %d: %v", want, err)
+-		}
+-		bufs = append(bufs, b)
+-	}
+-	full := func(when string) {
+-		t.Helper()
+-		if _, err := p.AllocShare(1, share); !errors.As(err, new(*PoolExhaustedError)) {
+-			t.Fatalf("%s: %v", when, err)
+-		}
+-	}
+-	full("past the share")
+-	p.Free(other)
+-	full("another holder's buffer freed")
+-	p.Shrink(bufs[0], 1)
+-	full("a buffer shrunk to leave the share full")
+-	p.Keep(bufs[1])
+-	p.Free(bufs[1])
+-	full("a buffer freed but kept")
+-	p.Release(bufs[1])
+-	if _, err := p.AllocShare(BlockSize, share); err != nil {
+-		t.Fatal(err)
+-	}
+-	if _, err := p.Alloc(11 * BlockSize); err != nil {
+-		t.Fatalf("what the share leaves: %v", err)
+-	}
+-}
+diff --git a/internal/driver/tcp/driver.go b/internal/driver/tcp/driver.go
+index a95b368e6..b7d7a7e65 100644
+--- a/internal/driver/tcp/driver.go
++++ b/internal/driver/tcp/driver.go
+@@ -21,15 +21,12 @@ const (
+ 	batchBytes = 512 << 10
+ 	firstBatch = 64 << 10
+ 	// holdRetry is how often a held connection asks the pool again, and holdLimit how long it is
+-	// held, nothing read or decoded, before it closes, as is a frame of which nothing more comes: under the kernel's limit for unacknowledged data, which since Linux
++	// held before it closes: under the kernel's limit for unacknowledged data, which since Linux
+ 	// 5.11 also ends the peer's side once our window has stayed shut that long, so the hold ends
+ 	// here as no_buffer rather than there as a timeout counted as a break, even with ctx.Now
+ 	// slewed 22.6% slow (8 s × 1.226 < 10 s).
+ 	holdRetry = core.Tick(10_000)
+ 	holdLimit = core.PeerTimeout * 8 / 10
+-	// tightFor is how long after a hold a read takes no more than copyMax ahead of its frame, so many
+-	// more links can wait with what they read ahead within maxHeld.
+-	tightFor = core.Tick(1_000_000)
+ 	// maxHeld bounds the bytes all of a driver's held connections keep on the Go heap.
+ 	maxHeld = 4 << 20
+ 	// maxQueued is the bytes queued on one connection at which a send ends it, so it holds at most
+@@ -53,10 +50,6 @@ type Config struct {
+ 	// Seed seeds the driver's backoff jitter and names its incarnation, so it must differ
+ 	// between the loop's starts.
+ 	Seed uint64
+-	// Share is the bytes of the pool past which the data of messages it bounds takes no more, for one that starts
+-	// with inline, 0 for one it does not bound, and nil for no bound: its connection is then held, as when the pool
+-	// has no buffer.
+-	Share func(inline []byte) int
+ }
+ 
+ // Driver is a loop's network driver: one connection per peer loop, opened on demand by the first
+@@ -77,11 +70,8 @@ type Driver struct {
+ 	index  map[core.NodeID]int
+ 	peers  []peer
+ 	conns  []conn
+-	// heldLast is when a connection last waited for a buffer, and stallAt when endStalled next looks, 0 for never.
+-	heldLast, stallAt core.Tick
+-
+-	lost  []int
+-	frees []core.IOBuf
++	lost   []int
++	frees  []core.IOBuf
+ 	// acceptFails counts the accepts failed in a row on a lasting error.
+ 	acceptFails int
+ 	ev          core.Event
+@@ -126,9 +116,7 @@ type conn struct {
+ 	peer   int
+ 	dialed bool
+ 	dec    decoder
+-	// moved is when bytes of a partial frame were last read, or c last stopped waiting for a buffer.
+-	moved core.Tick
+-	// held is set while c waits for a buffer, since heldAt or the last bytes read or decoded since: stash is what was read but not yet
++	// held is set while c waits for a buffer, since heldAt: stash is what was read but not yet
+ 	// decoded; the frames sent since and not yet queued are over, their heads and inline bytes,
+ 	// and bufs, their data; need is the run it waits for.
+ 	held   bool
+@@ -169,7 +157,7 @@ func (d *Driver) add(c loop.ConnID, cs conn) {
+ 	for len(d.conns) <= c.Slot() {
+ 		d.conns = append(d.conns, conn{peer: -1})
+ 	}
+-	cs.id, cs.open, cs.dec.share = c, true, d.cfg.Share
++	cs.id, cs.open = c, true
+ 	d.conns[c.Slot()] = cs
+ }
+ 
+@@ -261,10 +249,6 @@ func (d *Driver) Read(c loop.ConnID, scratch []byte) {
+ 	if cs == nil || !d.unload(c) {
+ 		return
+ 	}
+-	now := d.L.Context().Now
+-	if d.heldLast != 0 && now-d.heldLast < tightFor {
+-		scratch = scratch[:min(copyMax, len(scratch))]
+-	}
+ 	stash := cs.stash
+ 	in := stash
+ 	cs.stash = nil
+@@ -287,16 +271,10 @@ func (d *Driver) Read(c loop.ConnID, scratch []byte) {
+ 			}
+ 			return
+ 		case ok:
+-			cs.heldAt = now
+ 			d.onFrame(c)
+ 			continue
+ 		case !more:
+-			if cs.held {
+-				cs.held, cs.moved = false, now
+-			}
+-			if cs.dec.data != core.NoBuf && d.stallAt == 0 {
+-				d.stallAt = now + holdLimit
+-			}
++			cs.held = false
+ 			return
+ 		}
+ 		v, size := cs.dec.space(pool, scratch)
+@@ -305,9 +283,6 @@ func (d *Driver) Read(c loop.ConnID, scratch []byte) {
+ 			d.Closed(c)
+ 			return
+ 		}
+-		if n > 0 {
+-			cs.heldAt, cs.moved = now, now
+-		}
+ 		in = scratch[:cs.dec.read(n)]
+ 		more = n == size
+ 	}
+@@ -787,7 +762,6 @@ func (d *Driver) refuse(c loop.ConnID, why trace.Close) bool {
+ // their handlers defer wait for the next pass.
+ func (d *Driver) Flush() bool {
+ 	d.free()
+-	d.endStalled()
+ 	n := len(d.lost)
+ 	for k := range n {
+ 		i := d.lost[k]
+@@ -800,31 +774,3 @@ func (d *Driver) Flush() bool {
+ 	d.lost = d.lost[:copy(d.lost, d.lost[n:])]
+ 	return len(d.lost) > 0
+ }
+-
+-// endStalled closes each connection whose frame has a buffer but got no byte for holdLimit: its peer's process
+-// stopped inside the frame while its kernel answers keepalives, so no timeout of the socket's ends it. A process stopped itself finds the bytes
+-// that came meanwhile first, as a pass reads before its Flush, and a connection held is hold's to end. The passes a
+-// loop makes for its own timers, one a second or more, are the ones that look.
+-func (d *Driver) endStalled() {
+-	now := d.L.Context().Now
+-	if d.stallAt == 0 || now < d.stallAt {
+-		return
+-	}
+-	d.stallAt = 0
+-	for i := range d.conns {
+-		cs := &d.conns[i]
+-		switch {
+-		case !cs.open || cs.dec.data == core.NoBuf:
+-		case !cs.held && now-cs.moved >= holdLimit:
+-			d.fail(cs.id, trace.CloseStalled)
+-		default:
+-			at := now + holdLimit
+-			if !cs.held {
+-				at = cs.moved + holdLimit
+-			}
+-			if d.stallAt == 0 || at < d.stallAt {
+-				d.stallAt = at
+-			}
+-		}
+-	}
+-}
+diff --git a/internal/driver/tcp/frame.go b/internal/driver/tcp/frame.go
+index 9f1693c1b..a042cd9c5 100644
+--- a/internal/driver/tcp/frame.go
++++ b/internal/driver/tcp/frame.go
+@@ -86,9 +86,7 @@ type decoder struct {
+ 	head [headerLen + core.MaxInlineMsg]byte
+ 	n    int
+ 	// want is the header and inline bytes once the header is known, 0 before.
+-	want int
+-	// share is Config.Share.
+-	share func(inline []byte) int
++	want  int
+ 	data  core.IOBuf
+ 	dlen  int
+ 	got   int
+@@ -136,7 +134,7 @@ func (d *decoder) read(k int) int {
+ // bytes it consumes, and returns true, or false when the frame needs more, with in empty. Its
+ // inline bytes alias the decoder's until the next call. A bad frame is ErrFrame or ErrChecksum,
+ // after which the decoder holds nothing and the stream is broken. The pool's error leaves the
+-// frame's header and inline bytes in the decoder and the bytes after them in in, so a later call retries.
++// frame's header in the decoder and the bytes after it in in, so a later call retries.
+ func (d *decoder) take(pool core.BufPool, in *[]byte, f *frame) (bool, error) {
+ 	if d.out {
+ 		d.n, d.want, d.dlen, d.got, d.out = 0, 0, 0, 0, false
+@@ -150,20 +148,17 @@ func (d *decoder) take(pool core.BufPool, in *[]byte, f *frame) (bool, error) {
+ 			*in = b
+ 			return false, nil
+ 		}
+-		if err := d.header(); err != nil {
++		if err := d.header(pool); err == ErrFrame {
+ 			d.reset(pool)
+ 			return false, err
++		} else if err != nil {
++			*in = b
++			return false, err
+ 		}
+ 	}
+ 	k := copy(d.head[d.n:d.want], b)
+ 	d.n += k
+ 	b = b[k:]
+-	if d.n == d.want && d.got < d.dlen && d.data == core.NoBuf {
+-		if err := d.alloc(pool); err != nil {
+-			*in = b
+-			return false, err
+-		}
+-	}
+ 	if d.n == d.want && d.got < d.dlen {
+ 		k = copy(pool.Bytes(d.data)[d.got:d.dlen], b)
+ 		d.got += k
+@@ -186,7 +181,7 @@ func (d *decoder) take(pool core.BufPool, in *[]byte, f *frame) (bool, error) {
+ 	return true, nil
+ }
+ 
+-func (d *decoder) header() error {
++func (d *decoder) header(pool core.BufPool) error {
+ 	kind := d.head[1]
+ 	inline := int(binary.LittleEndian.Uint16(d.head[2:]))
+ 	dlen := binary.LittleEndian.Uint32(d.head[4:])
+@@ -195,25 +190,19 @@ func (d *decoder) header() error {
+ 		kind == kindHello && (inline < helloLen || dlen != 0), kind != kindHello && kind != kindMsg && kind != kindReserve:
+ 		return ErrFrame
+ 	}
+-	d.want, d.dlen, d.large = headerLen+inline, int(dlen), dlen > copyMax
+-	return nil
+-}
+-
+-// alloc takes the buffer for the data of the frame whose header and inline bytes d holds, within
+-// what share says of it.
+-func (d *decoder) alloc(pool core.BufPool) (err error) {
+-	if d.head[1] == kindReserve {
+-		d.data, err = pool.AllocReserved(d.dlen)
+-		return err
+-	}
+-	if d.share != nil {
+-		if most := d.share(d.head[headerLen:d.want]); most > 0 {
+-			d.data, err = pool.AllocShare(d.dlen, most)
++	if dlen > 0 {
++		alloc := pool.Alloc
++		if kind == kindReserve {
++			alloc = pool.AllocReserved
++		}
++		b, err := alloc(int(dlen))
++		if err != nil {
+ 			return err
+ 		}
++		d.data = b
+ 	}
+-	d.data, err = pool.Alloc(d.dlen)
+-	return err
++	d.want, d.dlen, d.large = headerLen+inline, int(dlen), dlen > copyMax
++	return nil
+ }
+ 
+ // need is the data bytes of the frame whose header d holds.
+@@ -224,5 +213,5 @@ func (d *decoder) reset(pool core.BufPool) {
+ 	if d.data != core.NoBuf {
+ 		pool.Free(d.data)
+ 	}
+-	*d = decoder{share: d.share}
++	*d = decoder{}
+ }
+diff --git a/internal/driver/tcp/hold.go b/internal/driver/tcp/hold.go
+index 316f13970..d2389f490 100644
+--- a/internal/driver/tcp/hold.go
++++ b/internal/driver/tcp/hold.go
+@@ -161,11 +161,10 @@ func (cs *conn) consume(pool core.BufPool, k int) {
+ 
+ // hold keeps c, which the pool has no buffer for, unread until the loop reads it again in
+ // holdRetry, with rest of what it read not yet decoded. It reports false, for c to close, once c
+-// has been held for holdLimit with nothing read or decoded or the heap may not keep rest.
++// has been held for holdLimit or the heap may not keep rest.
+ func (d *Driver) hold(c loop.ConnID, rest []byte) bool {
+ 	cs := d.conn(c)
+ 	now := d.L.Context().Now
+-	d.heldLast = now
+ 	if !cs.held {
+ 		cs.held, cs.heldAt = true, now
+ 	}
+diff --git a/internal/driver/tcp/hold_test.go b/internal/driver/tcp/hold_test.go
+index 9d4d0acd0..f091c3072 100644
+--- a/internal/driver/tcp/hold_test.go
++++ b/internal/driver/tcp/hold_test.go
+@@ -190,7 +190,7 @@ func TestALinkHeldTooLongCloses(t *testing.T) {
+ 	}
+ }
+ 
+-// The pool's refusal leaves a frame's header and inline bytes in the decoder and the bytes after it unconsumed, so
++// The pool's refusal leaves a frame's header in the decoder and the bytes after it unconsumed, so
+ // the frame decodes once the pool has room.
+ func TestADecoderRetriesAFrameThePoolRefused(t *testing.T) {
+ 	pool := testPool(core.BlockSize)
+@@ -199,7 +199,7 @@ func TestADecoderRetriesAFrameThePoolRefused(t *testing.T) {
+ 	var d decoder
+ 	var f frame
+ 	in := slices.Clone(stream)
+-	if ok, err := d.take(pool, &in, &f); ok || err == nil || len(in) != len(stream)-headerLen-1 {
++	if ok, err := d.take(pool, &in, &f); ok || err == nil || len(in) != len(stream)-headerLen {
+ 		t.Fatalf("with the pool full: %v, %v, %d bytes left", ok, err, len(in))
+ 	}
+ 	pool.Free(full)
+diff --git a/internal/driver/tcp/share_test.go b/internal/driver/tcp/share_test.go
+deleted file mode 100644
+index 3b311f023..000000000
+--- a/internal/driver/tcp/share_test.go
++++ /dev/null
+@@ -1,366 +0,0 @@
+-package tcp
+-
+-import (
+-	"bytes"
+-	"encoding/binary"
+-	"fmt"
+-	"net/netip"
+-	"slices"
+-	"testing"
+-
+-	"golang.org/x/sys/unix"
+-
+-	"github.com/nvcnvn/rock-solid/internal/core"
+-)
+-
+-// shareOf bounds the clients' writes, 'W', to an eighth of the pool and the members' copies of them, 'R', to a quarter.
+-func shareOf(size int) func([]byte) int {
+-	return func(inline []byte) int {
+-		switch inline[0] {
+-		case 'W':
+-			return size / 8
+-		case 'R':
+-			return size / 4
+-		}
+-		return 0
+-	}
+-}
+-
+-// A client's writes stop at their share of the pool and wait in the connection, so a read's buffer and a
+-// message of another kind still fit; none is lost, and the link stays up however long they go on so.
+-func TestWritesStopAtTheirShareOfThePool(t *testing.T) {
+-	const size, writes, data = 1 << 20, 64, 32 << 10
+-	r := newRig(t, 3, size)
+-	a, b, c := r.nodes[0], r.nodes[1], r.nodes[2]
+-	b.d.cfg.Share = shareOf(size)
+-	b.m.keep = true
+-	r.reach(a, b)
+-	sent := 0
+-	for low, taken := size, 0; taken < writes; {
+-		for ; sent < writes && a.pool.Available() > size/4; sent++ {
+-			a.send(b.id, "W", bytes.Repeat([]byte{byte(sent)}, data), true)
+-		}
+-		a.fire()
+-		r.step(20)
+-		if low = min(low, b.pool.Available()); low < size-size/8-data {
+-			t.Fatalf("writes left %d bytes of %d", low, size)
+-		}
+-		if taken == 0 {
+-			c.send(b.id, "T", bytes.Repeat([]byte{9}, data), true)
+-			c.fire()
+-			r.step(20)
+-			if n := len(b.m.recvs); n == 0 || string(b.m.recvs[n-1].Msg.Inline()) != "T" {
+-				t.Fatal("a message of another kind waits behind another link's writes")
+-			}
+-		}
+-		for _, ev := range b.m.recvs {
+-			if ev.Msg.Buf != core.NoBuf {
+-				b.pool.Free(ev.Msg.Buf)
+-				if string(ev.Msg.Inline()) == "W" {
+-					taken++
+-				}
+-			}
+-		}
+-		b.m.recvs = b.m.recvs[:0]
+-		// Each round takes a third of the longest a link that reads nothing is held.
+-		r.s.Advance(r.s.Time() + holdLimit/3)
+-		r.step(20)
+-	}
+-	if len(a.m.lost)+len(b.m.lost) != 0 || b.m.data[len(b.m.data)-1][0] != writes-1 {
+-		t.Fatalf("lost %v and %v, the last write's data is %d", a.m.lost, b.m.lost, b.m.data[len(b.m.data)-1][0])
+-	}
+-}
+-
+-// Two storage loops take as many writes from their clients as their pools have room for, then copy each to the
+-// other, keeping its buffer until the copy is acknowledged: both go on, and every write is answered with no link lost.
+-func TestTwoLoopsFullOfWritesToEachOtherGoOn(t *testing.T) {
+-	const size, writes, data = 1 << 20, 400, 32 << 10
+-	r := newRig(t, 4, size)
+-	r.nodes[0].d.cfg.Share, r.nodes[1].d.cfg.Share = shareOf(size), shareOf(size)
+-	r.reach(r.nodes[0], r.nodes[1])
+-	full := false
+-	var held [2]map[uint32]core.IOBuf
+-	msg := func(to int, kind byte, n uint32, buf core.IOBuf, reply bool) core.Action {
+-		act := core.Action{Kind: core.ActNetSend, Peer: r.nodes[to].id, Reply: reply}
+-		_ = act.Msg.SetInline(binary.LittleEndian.AppendUint32([]byte{kind}, n))
+-		act.Msg.Buf = buf
+-		return act
+-	}
+-	for i, nd := range r.nodes {
+-		if i < 2 {
+-			held[i] = map[uint32]core.IOBuf{}
+-		}
+-		nd.m.hook = func(ctx *core.Context, ev *core.Event, out []core.Action) ([]core.Action, bool) {
+-			if ev.Kind != core.EvNetRecv {
+-				return out, false
+-			}
+-			kind, n := ev.Msg.Inline()[0], binary.LittleEndian.Uint32(ev.Msg.Inline()[1:])
+-			switch kind {
+-			case 'W':
+-				held[i][n] = ev.Msg.Buf
+-				if full {
+-					out = append(out, msg(1-i, 'R', n, ev.Msg.Buf, false))
+-				}
+-			case 'R':
+-				ctx.Pool.Free(ev.Msg.Buf)
+-				out = append(out, msg(1-i, 'A', n, core.NoBuf, true))
+-			case 'A':
+-				ctx.Pool.Free(held[i][n])
+-				delete(held[i], n)
+-				out = append(out, msg(i+2, 'K', n, core.NoBuf, true))
+-			case 'K':
+-				nd.m.got++
+-			}
+-			return out, true
+-		}
+-	}
+-	var sent [2]int
+-	send := func() {
+-		for i := range sent {
+-			nd := r.nodes[i+2]
+-			for ; sent[i] < writes && nd.pool.Available() > size/4; sent[i]++ {
+-				nd.send(r.nodes[i].id, string(binary.LittleEndian.AppendUint32([]byte{'W'}, uint32(sent[i]))), make([]byte, data), true)
+-			}
+-			nd.fire()
+-		}
+-		r.retry()
+-	}
+-	for range 50 {
+-		send()
+-	}
+-	full = true
+-	for i := range held {
+-		for n := range uint32(writes) {
+-			if buf, ok := held[i][n]; ok {
+-				r.nodes[i].m.sends = append(r.nodes[i].m.sends, msg(1-i, 'R', n, buf, false))
+-			}
+-		}
+-		r.nodes[i].fire()
+-	}
+-	for start := r.s.Time(); r.nodes[2].m.got+r.nodes[3].m.got < 2*writes; send() {
+-		for _, nd := range r.nodes {
+-			if len(nd.m.lost) > 0 || r.s.Time()-start > 4*holdLimit {
+-				t.Fatalf("after %d s %d and %d of %d writes are answered, node %d lost %v and has %d bytes of its pool free",
+-					(r.s.Time()-start)/1_000_000, r.nodes[2].m.got, r.nodes[3].m.got, writes, nd.id.Node, nd.m.lost, nd.pool.Available())
+-			}
+-		}
+-	}
+-}
+-
+-// Peers whose process is stopped in the middle of a frame, its kernel still answering, keep the buffer of
+-// that frame. The pool is 1 MiB for 64 MiB, so a frame of 64 KiB stands for a whole chunk of 4 MiB. A healthy
+-// peer's message of the same kind must still be taken in.
+-func TestPeersStoppedInTheMiddleOfAFrameDoNotShutOutTheOthers(t *testing.T) {
+-	const size, data = 1 << 20, 64 << 10
+-	for _, tc := range []struct {
+-		kind    string
+-		stopped int
+-		share   bool
+-	}{{"W", 1, true}, {"W", 2, true}, {"W", 2, false}, {"R", 4, true}, {"R", 4, false}} {
+-		t.Run(fmt.Sprintf("%s, %d stopped, share %v", tc.kind, tc.stopped, tc.share), func(t *testing.T) {
+-			r := newRig(t, tc.stopped+2, size)
+-			b, h := r.nodes[0], r.nodes[1]
+-			if tc.share {
+-				b.d.cfg.Share = shareOf(size)
+-			}
+-			for _, a := range r.nodes[1:] {
+-				r.reach(a, b)
+-			}
+-			frame := make([]byte, frameLen(1, data))
+-			putFrame(frame, kindMsg, []byte(tc.kind), bytes.Repeat([]byte{1}, data))
+-			for _, a := range r.nodes[2:] {
+-				i := slices.IndexFunc(a.d.conns, func(c conn) bool { return c.open && c.dialed })
+-				if n, err := unix.Write(a.d.conns[i].fd, frame[:len(frame)/2]); n <= headerLen {
+-					t.Fatal(n, err)
+-				}
+-			}
+-			for range 20 {
+-				b.l.Pass()
+-			}
+-			if used := b.pool.Used(); used < tc.stopped*data {
+-				t.Fatalf("the stopped peers' frames hold %d bytes", used)
+-			}
+-			h.send(b.id, tc.kind, bytes.Repeat([]byte{2}, data), true)
+-			h.fire()
+-			taken := 0
+-			b.m.data = nil
+-			start := r.s.Time()
+-			for r.s.Time()-start < 60_000_000 && taken == 0 {
+-				r.s.Advance(r.s.Time() + holdRetry)
+-				for range 4 {
+-					h.l.Pass()
+-					b.l.Pass()
+-				}
+-				for _, d := range b.m.data {
+-					if d[0] == 2 {
+-						taken++
+-					}
+-				}
+-				if len(h.m.lost) > 0 {
+-					// its machine sends it again, as the chunk client and a primary do
+-					h.m.lost = nil
+-					h.send(b.id, tc.kind, bytes.Repeat([]byte{2}, data), true)
+-					h.fire()
+-				}
+-			}
+-			n, _, _ := b.d.Starved()
+-			t.Logf("taken %d after %d ms, b used %d of %d, links closed for no_buffer %d", taken, (r.s.Time()-start)/1000, b.pool.Used(), size, n)
+-			if taken == 0 {
+-				t.Fatalf("a healthy peer's %s is never taken in, with %d bytes of the pool free", tc.kind, b.pool.Available())
+-			}
+-		})
+-	}
+-}
+-
+-// Small writes read ahead in one go are taken in one at a time as the share frees: the link moves all along, so it
+-// must not close.
+-func TestALinkWhoseReadAheadIsTakenInSlowlyStaysUp(t *testing.T) {
+-	const size = 1 << 20
+-	r := newRigOn(t, 2, size, true)
+-	a, b := r.nodes[0], r.nodes[1]
+-	b.d.cfg.Share = func([]byte) int { return core.BlockSize }
+-	b.m.keep = true
+-	r.reach(a, b)
+-	for i := range 14 {
+-		a.send(b.id, "W", bytes.Repeat([]byte{byte(i)}, core.BlockSize), true)
+-	}
+-	a.fire()
+-	r.step(20)
+-	taken := 0
+-	for range 14 {
+-		for _, ev := range b.m.recvs {
+-			if ev.Msg.Buf != core.NoBuf {
+-				b.pool.Free(ev.Msg.Buf)
+-				taken++
+-			}
+-		}
+-		b.m.recvs = b.m.recvs[:0]
+-		for range 100 {
+-			r.retry()
+-		}
+-		if len(a.m.lost)+len(b.m.lost) > 0 {
+-			t.Fatalf("the link closed at %d s with a write taken in every second, %d of 14 so far", r.s.Time()/1_000_000, taken)
+-		}
+-	}
+-}
+-
+-// Links that each always have a whole chunk's write to send get the share in turn.
+-func TestLinksThatWaitForTheShareTakeTurns(t *testing.T) {
+-	const size, data, links = 1 << 20, 64 << 10, 24
+-	r := newRig(t, links+1, size)
+-	b := r.nodes[0]
+-	b.d.cfg.Share = shareOf(size)
+-	b.m.keep = true
+-	got := map[core.NodeID]int{}
+-	for _, a := range r.nodes[1:] {
+-		r.reach(a, b)
+-	}
+-	lost, order := 0, []core.NodeID(nil)
+-	for _, a := range r.nodes[1:] {
+-		for range 3 {
+-			a.send(b.id, "W", make([]byte, data), true)
+-		}
+-		a.fire()
+-	}
+-	for range 400 {
+-		r.retry()
+-		freed := 0
+-		for i, ev := range b.m.recvs {
+-			if ev.Msg.Buf != core.NoBuf && freed == 0 {
+-				b.pool.Free(ev.Msg.Buf)
+-				b.m.recvs[i].Msg.Buf = core.NoBuf
+-				got[ev.Peer]++
+-				order = append(order, ev.Peer)
+-				freed++
+-				for _, a := range r.nodes[1:] {
+-					if a.id == ev.Peer {
+-						a.send(b.id, "W", make([]byte, data), true)
+-						a.fire()
+-					}
+-				}
+-			}
+-		}
+-		for _, a := range r.nodes[1:] {
+-			lost += len(a.m.lost)
+-			a.m.lost = nil
+-		}
+-	}
+-	lo, hi := 1<<30, 0
+-	for _, a := range r.nodes[1:] {
+-		lo, hi = min(lo, got[a.id]), max(hi, got[a.id])
+-	}
+-	t.Logf("%d frames taken, per link %d to %d, links lost %d, first %v", len(order), lo, hi, lost, order[:min(40, len(order))])
+-	if hi > 3*lo+3 {
+-		t.Fatalf("one link got %d of its writes in while another got %d", hi, lo)
+-	}
+-}
+-
+-// Taking in a write with the share on allocates nothing on the heap.
+-func TestADecoderWithAShareAllocatesNothing(t *testing.T) {
+-	pool := core.NewPool([][]byte{make([]byte, 1<<20)}, 0)
+-	d := &decoder{share: shareOf(1 << 20)}
+-	b := make([]byte, frameLen(5, 32<<10))
+-	putFrame(b, kindMsg, []byte("Write"), make([]byte, 32<<10))
+-	var f frame
+-	if n := testing.AllocsPerRun(100, func() {
+-		in := b
+-		if ok, err := d.take(pool, &in, &f); !ok || err != nil {
+-			t.Fatal(ok, err)
+-		}
+-		pool.Free(f.data)
+-	}); n != 0 {
+-		t.Fatalf("%v allocations a frame", n)
+-	}
+-}
+-
+-// Many clients with blocks to write, more than the share takes in: each link waits with what was read ahead of it, 64 KiB,
+-// on the heap, and none closes for that.
+-func TestManyLinksWaitingForTheShareStayUp(t *testing.T) {
+-	const size, links, writes = 32 << 20, 90, 40
+-	for _, share := range []bool{false, true} {
+-		t.Run(fmt.Sprintf("share %v", share), func(t *testing.T) {
+-			r := newRigOn(t, 1, size, true)
+-			b := r.nodes[0]
+-			c := newRigOn(t, links, 1<<20, true)
+-			if share {
+-				b.d.cfg.Share = shareOf(size)
+-			}
+-			b.m.keep = true
+-			for _, a := range c.nodes {
+-				a.id.Node += 100
+-				a.d.cfg.Self = a.id
+-				a.d.cfg.Dial = func(core.NodeID) (int, error) {
+-					return DialTCP(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(b.port)))
+-				}
+-				for range writes {
+-					a.send(b.id, "W", make([]byte, core.BlockSize), true)
+-				}
+-				a.fire()
+-			}
+-			for range 50 { // half a second
+-				r.s.Advance(r.s.Time() + holdRetry)
+-				c.s.Advance(c.s.Time() + holdRetry)
+-				for range 4 {
+-					c.step(1)
+-					r.step(1)
+-				}
+-			}
+-			n, _, _ := b.d.Starved()
+-			t.Logf("%d writes taken in, %d MiB of %d used, %d bytes on the heap, %d links closed for no_buffer", len(b.m.data), b.pool.Used()>>20, size>>20, b.d.heldBytes(), n)
+-			if n > 0 {
+-				t.Fatalf("%d of %d links closed within half a second", n, links)
+-			}
+-		})
+-	}
+-}
+-
+-// A connection that waits for its share asks every 10 ms, and asking allocates nothing.
+-func TestAskingForAFullShareAllocatesNothing(t *testing.T) {
+-	pool := core.NewPool([][]byte{make([]byte, 1<<20)}, 0)
+-	if _, err := pool.AllocShare(core.BlockSize, 1); err != nil {
+-		t.Fatal(err)
+-	}
+-	if n := testing.AllocsPerRun(100, func() { _, _ = pool.AllocShare(core.BlockSize, 1) }); n != 0 {
+-		t.Fatalf("%v allocations each time", n)
+-	}
+-}
+diff --git a/internal/ops/links.go b/internal/ops/links.go
+index 1eb2a8c20..2d5737d86 100644
+--- a/internal/ops/links.go
++++ b/internal/ops/links.go
+@@ -9,7 +9,7 @@ import (
+ // Link is the node's connection to a peer node: how many times it broke in the last hour and how
+ // long ago it last broke, and why and how long ago it last closed within the hour, "" for no close:
+ // an end or error of the socket (peer_closed, reset, timeout, error with its errno) or a limit of
+-// the node's own driver (no_buffer, too_big, queue_full, bad_frame, replaced, stalled); and while one of its
++// the node's own driver (no_buffer, too_big, queue_full, bad_frame, replaced); and while one of its
+ // loops' connections is held for a pool buffer, the longest such hold so far and the bytes the held
+ // connections keep waiting on the Go heap; and the connections its loops closed for no_buffer while
+ // those closes came within the hour of each other, and the newest one's age; and the sends its loops lost for want of a connection
+diff --git a/internal/sim/network.go b/internal/sim/network.go
+index 414554601..f3e65c9aa 100644
+--- a/internal/sim/network.go
++++ b/internal/sim/network.go
+@@ -1,7 +1,6 @@
+ package sim
+ 
+ import (
+-	"cmp"
+ 	"fmt"
+ 	"slices"
+ 
+@@ -295,14 +294,9 @@ func (s *Scheduler) arrived(id uint32) int {
+ 	return -1
+ }
+ 
+-// shareRetry is how often a message past its share of a pool tries again and shareWait how long it does, as the TCP
+-// driver's holdRetry and holdLimit.
+-const shareRetry, shareWait = core.Tick(10_000), core.PeerTimeout * 8 / 10
+-
+ // deliver copies the message's data out of the sender's buffer into one of the receiver's, from its
+-// reserve for a recovery's image, and hands it over. One past its share of the receiver's pool goes back to its place
+-// at among the items, to try again as the TCP driver does.
+-func (s *Scheduler) deliver(it item, at int) {
++// reserve for a recovery's image, and hands it over.
++func (s *Scheduler) deliver(it item) {
+ 	s.now = max(s.now, it.at)
+ 	from, to := s.nodes[it.from.Node], s.nodes[it.node]
+ 	ev := core.Event{Kind: core.EvNetRecv, Peer: it.from, Msg: it.act.Msg}
+@@ -320,16 +314,6 @@ func (s *Scheduler) deliver(it item, at int) {
+ 		if it.reserve {
+ 			alloc = to.pool.AllocReserved
+ 		}
+-		if s.set.Share != nil && !it.reserve {
+-			if most := s.set.Share(it.act.Msg.Inline(), to.pool.Size()); most > 0 {
+-				alloc = func(n int) (core.IOBuf, error) { return to.pool.AllocShare(n, most) }
+-				if to.pool.Shared() >= most && (it.held == 0 || s.now-it.held < shareWait) {
+-					it.held, it.at = cmp.Or(it.held, s.now), s.now+shareRetry
+-					s.items = slices.Insert(s.items, at, it)
+-					return
+-				}
+-			}
+-		}
+ 		rb, err := alloc(len(data))
+ 		if err != nil {
+ 			s.lose(&it)
+diff --git a/internal/sim/pool.go b/internal/sim/pool.go
+index 255056646..d4bf7b92c 100644
+--- a/internal/sim/pool.go
++++ b/internal/sim/pool.go
+@@ -23,11 +23,6 @@ func (p *Pool) AllocReserved(n int) (core.IOBuf, error) { return p.poison(p.Pool
+ // AllocCleaning is Alloc that may take the blocks kept for cleaning too.
+ func (p *Pool) AllocCleaning(n int) (core.IOBuf, error) { return p.poison(p.Pool.AllocCleaning(n)) }
+ 
+-// AllocShare poisons like Alloc.
+-func (p *Pool) AllocShare(n, most int) (core.IOBuf, error) {
+-	return p.poison(p.Pool.AllocShare(n, most))
+-}
+-
+ // Free is core.Pool's, poisoning the buffer unless it is kept or quarantined, as a driver may still
+ // use one then.
+ func (p *Pool) Free(b core.IOBuf) {
+diff --git a/internal/sim/scheduler.go b/internal/sim/scheduler.go
+index 0aad15fb2..93162ee16 100644
+--- a/internal/sim/scheduler.go
++++ b/internal/sim/scheduler.go
+@@ -106,9 +106,6 @@ type Settings struct {
+ 	// With ClockDen above 0 every node's raw clock also runs within ±4% of real time.
+ 	ClockNum uint64
+ 	ClockDen uint64
+-	// Share is the TCP driver's Config.Share for a node whose pool is size bytes, nil for no bound: a message past it
+-	// waits on its link, those behind it too, and one that waited shareWait breaks the link.
+-	Share func(inline []byte, size int) int
+ 	// MsgType names a message in the trace, read from the pool its buffer is in; nil names it by its first byte.
+ 	MsgType func(pool core.BufPool, m *core.Msg) uint64
+ 	// RebootInstantly plants a reboot that takes no time, for a run that must catch it.
+@@ -210,8 +207,6 @@ type item struct {
+ 	// reserve is set on a recovery's image (core.Action.Reserve), which the receiver takes into its
+ 	// pool's reserve.
+ 	reserve bool
+-	// held is when the message first found its share of the receiver's pool full, 0 for never.
+-	held core.Tick
+ }
+ 
+ // Node is one simulated node: its clocks, disks and buffer pool, and the loops and actors of its current incarnation.
+@@ -550,7 +545,7 @@ func (s *Scheduler) Take(c Choice) {
+ 	case ChooseDisk:
+ 		s.complete(s.remove(c.ref))
+ 	case ChooseDeliver:
+-		s.deliver(s.remove(c.ref), c.ref)
++		s.deliver(s.remove(c.ref))
+ 	case ChoosePeerLost:
+ 		s.peerLost(s.remove(c.ref))
+ 	case ChooseTimer:
+diff --git a/internal/trace/record.go b/internal/trace/record.go
+index 41abfc0e7..3446a0009 100644
+--- a/internal/trace/record.go
++++ b/internal/trace/record.go
+@@ -486,11 +486,9 @@ const (
+ 	CloseBadFrame
+ 	// CloseReplaced is the peer's newer connection taking its place.
+ 	CloseReplaced
+-	// CloseStalled is a peer that sent part of a message and then nothing, its kernel still answering.
+-	CloseStalled
+ )
+ 
+-var closeText = []string{"none", "peer_closed", "reset", "timeout", "error", "no_buffer", "too_big", "queue_full", "bad_frame", "replaced", "stalled"}
++var closeText = []string{"none", "peer_closed", "reset", "timeout", "error", "no_buffer", "too_big", "queue_full", "bad_frame", "replaced"}
+ 
+ // Own reports a close for one of the driver's own limits or checks, not the socket's.
+ func (c Close) Own() bool { return c >= CloseNoBuffer }
+diff --git a/scripts/sizes.sh b/scripts/sizes.sh
+index 9e5fb75e6..5ee2b6462 100755
+--- a/scripts/sizes.sh
++++ b/scripts/sizes.sh
+@@ -13,7 +13,7 @@ go_limit=1000
+ allowed='
+ docs/glossary.md 84388
+ internal/chunkstore/store.go 2498
+-internal/chunkstore/replica.go 1772
++internal/chunkstore/replica.go 1787
+ internal/disklog/groupcommit.go 1929
+ internal/disklog/recovery.go 1044
+ internal/meta/sessions_test.go 1267
