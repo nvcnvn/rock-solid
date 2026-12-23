@@ -156,6 +156,7 @@ func TestAnUnlinkFromAStaleCacheGoesAgainFromFreshReads(t *testing.T) {
 	h := newMount(t, Config{})
 	other := *h
 	other.m, other.out, other.replies = New(Config{Volume: vol, Session: 8, Mount: 1, SlotLimit: 1 << 20}), Output{}, nil
+	other.m.left = meta.SessionLease
 	unlink := func(name string) uint64 {
 		return h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte(name)})
 	}

@@ -88,6 +88,10 @@ line is linked; this page says what to expect.
   file while it writes, of the same kind the readers take (`flock` and `fcntl` locks never conflict); that
   includes `truncate`, `chmod`, `chown`, `touch`, `fallocate`, `copy_file_range` and opening with
   `O_TRUNC`. No mount option turns it off. ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
+  Without a lock, any change of the file by another process on the reader's node (a write, `truncate`,
+  `fallocate`, `copy_file_range`, `chmod`, `chown`, `touch`), and more rarely an `ln` or a `stat` of it, can
+  hide another node's close from one `read` made at that moment through a file already open; the next `read`
+  sees it.
 - **`sendfile`, `splice` and `mmap` can give old bytes of a file another node changed,** even under the
   file's lock, when the program opened the file before that change. The Linux kernel hands them the pages
   the node has in memory, and does not check first whether the file changed, as it does before a `read`. If
