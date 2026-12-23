@@ -834,9 +834,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		m.readLeft(o, o.child, out)
 		return
 	}
-	if o.foreign() && o.req.Opcode == fuseproto.OpWrite {
-		m.refused(o)
-		m.readLeft(o, o.req.NodeID, out)
+	if o.foreign() && m.byAnother(o, out) {
 		return
 	}
 	if o.fs.Txn.Ops[0].Kind == meta.OpCheckField {

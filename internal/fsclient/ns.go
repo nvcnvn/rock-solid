@@ -540,11 +540,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if o.carry {
 			m.committed(o, n)
 		}
-		step := trace.FileTimed
-		if s.Valid&fuseproto.AttrSize != 0 {
-			step = trace.FileTruncated
-		}
-		m.answered(o, step, o.attr.Size)
+		m.answered(o, timesOrSize(s), o.attr.Size)
 		switch {
 		case o.trunc:
 			m.handOut(o, n, ino, true, out)

@@ -5,6 +5,14 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
+// timesOrSize is the step a SETATTR of s, which m.sent recorded, ends as.
+func timesOrSize(s *fuseproto.Setattr) trace.FileStep {
+	if s.Valid&fuseproto.AttrSize != 0 {
+		return trace.FileTruncated
+	}
+	return trace.FileTimed
+}
+
 // note records step of o on file ino, whose third value is whether the node holds writes no commit
 // carried: it may, for all the node knows, of a session it left.
 func (m *Machine) note(o *op, step trace.FileStep, ino, v uint64) {
