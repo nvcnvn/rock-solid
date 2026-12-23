@@ -389,6 +389,9 @@ type op struct {
 	// asked is a CREATE that asked for its opener's credentials, known that it has them in creds;
 	// trunc one with O_TRUNC that truncates the file it opens as a SETATTR of size 0 would.
 	asked, known, trunc bool
+	// opens is a resent CREATE that opens the file its name holds before it would make one, under
+	// the second replay ID, whose record may be its first send's truncate.
+	opens bool
 	// carry is a SETATTR of times that commits the node's writes acknowledged before it.
 	carry bool
 	creds Creds
@@ -798,6 +801,12 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	foreign := f >= 0 && r.Replayed && o.req.Unique&fuseproto.UniqueResend != 0
 	if foreign && o.mreq.ID&1 == 0 {
 		o.again, o.local = true, 0
+		if o.req.Opcode == fuseproto.OpCreate && o.req.Flags&(oTrunc|oExcl) == oTrunc {
+			o.mreq.ID |= 1
+			o.opens, o.settled, o.step = true, false, createOpen
+			m.run(o, out)
+			return
+		}
 		m.rerun(o, EIO, out)
 		return
 	} else if f >= 0 && o.local != 0 {
@@ -826,6 +835,11 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		default:
 			m.fail(o, ENOENT, out)
 		}
+		return
+	}
+	if r.Replayed && made(o) && o.req.Flags&oTrunc != 0 && len(r.Updated) < updates(&o.fs.Txn) {
+		// The first send truncated a file the name no longer holds: the kernel walks the path again.
+		m.fail(o, ESTALE, out)
 		return
 	}
 	if r.Replayed && made(o) && len(r.Updated) > 0 {

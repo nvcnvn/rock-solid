@@ -379,6 +379,17 @@ func made(o *op) bool {
 	return false
 }
 
+// updates is how many Updates t holds, each a value of its replay record.
+func updates(t *meta.Txn) int {
+	n := 0
+	for i := range t.Ops {
+		if t.Ops[i].Kind == meta.OpUpdate {
+			n++
+		}
+	}
+	return n
+}
+
 // entryKey reports a directory entry's key, which a case index's folded key is not.
 func entryKey(key []byte) bool {
 	var k meta.Key

@@ -106,8 +106,13 @@ func (m *Machine) create(o *op, out *Output) {
 		}
 		if a := shown(n); o.req.Flags&oTrunc != 0 && (a.Size > 0 || o.req.UID != 0 && privsKept(o, a.Mode, a.GID) != a.Mode) {
 			// The CREATE's replay key records its create's failed check, with which the
-			// truncate's Txn under it would be answered.
-			o.trunc, o.step, o.fs.Req = true, 0, nil
+			// truncate's Txn under it would be answered, as the second one does once a create
+			// went under it: that truncate goes under none.
+			if o.mreq.ID&1 != 0 && !o.opens {
+				o.fs.Req = nil
+			}
+			o.mreq.ID |= 1
+			o.trunc, o.step = true, 0
 			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize}
 			m.setattr(o, out)
 			return
@@ -254,11 +259,12 @@ func mayOpen(a *meta.Attr, r *fuseproto.Request, c *Creds) bool {
 // answer the failed check again. A resent request's failure decided before the store answers
 // asks that ID's record. A second loss answers errno.
 func (m *Machine) rerun(o *op, errno fuseproto.Errno, out *Output) {
-	if o.mreq.ID&1 != 0 {
+	if o.mreq.ID&1 != 0 && !o.opens {
 		m.fail(o, errno, out)
 		return
 	}
 	o.mreq.ID |= 1
+	o.opens = false
 	o.step, o.settled = 0, false
 	m.run(o, out)
 }
@@ -539,6 +545,11 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 		m.answered(o, step, o.attr.Size)
 		switch {
+		case o.trunc && o.replayed:
+			// Another node may have written the file since the truncate the record answers for.
+			o.trunc, o.step = false, createReplayed
+			m.get(o, 0, ino, meta.InodeAttr, nil, out)
+			return
 		case o.trunc:
 			m.handOut(o, n, ino, true, out)
 			return
