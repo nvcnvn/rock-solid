@@ -732,11 +732,8 @@ func (s *Store) orderWaiting(ctx *core.Context, ci int32, out *Output) {
 			}
 			continue
 		}
-		if o.err == nil && cs.failed != 0 && o.req.Version > cs.failed && o.req.Version>>32 == cs.failed>>32 {
-			o.err = ErrVersion
-		}
-		if o.err == nil && o.req.Gated && !o.req.Recover && cs.failed != 0 && o.req.Interval == intervalOf(cs.failed) {
-			o.err = ErrDropped
+		if o.err == nil {
+			o.err = cs.pastFailed(&o.req)
 		}
 		if o.err == nil && o.kind == opWrite && !s.admitWrite(ctx, ci, o) {
 			return
