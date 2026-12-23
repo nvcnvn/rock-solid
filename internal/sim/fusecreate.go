@@ -37,3 +37,11 @@ func (m *Mount) Unlink(name string, pid uint32, done func(errno int32)) {
 		return nil
 	})
 }
+
+// Rename renames from to to in the root and calls done with its errno, in no history.
+func (m *Mount) Rename(from, to string, pid uint32, done func(errno int32)) {
+	m.send(&fuseproto.Request{Opcode: fuseproto.OpRename, NodeID: 1, PID: pid, Name: []byte(from), NewDir: 1, NewName: []byte(to)}, func(errno int32, _ []byte) error {
+		done(errno)
+		return nil
+	})
+}
