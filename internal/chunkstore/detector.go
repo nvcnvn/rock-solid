@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 )
 
 // NodeDownAfter is node_down_after: how long the control plane waits for a disk's heartbeat before it marks the disk down.
@@ -31,10 +32,13 @@ const latencyFresh = 2 * RetryAfter
 type watched struct {
 	addr  core.NodeID
 	known bool
-	heard core.Tick
-	down  bool
-	since core.Tick
-	cause DownCause
+	// quiet is set for a disk not heard from whose node Quiet named, until Spoke: no grace covers it; quietRaw is heard on the raw clock.
+	quiet    bool
+	quietRaw core.Tick
+	heard    core.Tick
+	down     bool
+	since    core.Tick
+	cause    DownCause
 	// inherited is set for a disk the record had down for a stall or a failure until it is up: even a first stall waits slow_disk_window then.
 	inherited bool
 	// silent is set once it was not heard from for node_down_after since it last went down, as a probe unanswered for member_timeout does not show.
@@ -105,8 +109,24 @@ func NewDetector(rec *DiskRecord, start core.Tick, probes *uint64) *Detector {
 // is set at the detector's next event to that event's raw reading plus what Boot has left.
 type Grace struct{ Boot, Raw core.Tick }
 
-// Await marks no disk the detector has not yet heard from down as silent within g, except on a primary's member_timeout report naming it; g outlives the detector, for the next one of the same lease.
+// Await marks no disk the detector has not yet heard from down as silent within g, except on a primary's member_timeout report naming it or once Quiet named it; g outlives the detector, for the next one of the same lease.
 func (d *Detector) Await(g *Grace) { d.grace = g }
+
+// Quiet counts disk id, which the detector has not heard from, silent since heard, when its node last spoke to this leader
+// as a follower, and marks it down once both clocks show node_down_after since, whatever the grace, unless Spoke says its node
+// spoke again.
+func (d *Detector) Quiet(id uint32, heard lease.Time) {
+	if w := d.watch(id); w != nil && !w.known {
+		w.quiet, w.heard, w.quietRaw = true, heard.Boot, heard.Raw
+	}
+}
+
+// Spoke has the grace cover disk id again: its node runs, though the disk's own heartbeats may still go to the old leader.
+func (d *Detector) Spoke(id uint32, now core.Tick) {
+	if w := d.watch(id); w != nil && w.quiet && !w.known {
+		w.quiet, w.heard = false, now
+	}
+}
 
 // graceEnd is when, on the boot clock as it reads now, the grace ends: at once outside one.
 func (d *Detector) graceEnd(now core.Tick) core.Tick {
@@ -472,7 +492,11 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 			}
 		}
 		due := w.heard + NodeDownAfter
-		if !w.known {
+		switch {
+		case w.known:
+		case w.quiet:
+			due = max(due, now+w.quietRaw+NodeDownAfter-min(d.raw, w.quietRaw+NodeDownAfter))
+		default:
 			due = max(due, d.graceEnd(now))
 		}
 		if now-w.heard >= NodeDownAfter && (w.known || now >= due) {

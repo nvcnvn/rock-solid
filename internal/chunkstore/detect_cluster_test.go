@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/clock"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
@@ -591,6 +592,33 @@ func TestWritesWaitForMinLiveAfterTwoMembersGoDown(t *testing.T) {
 	}
 	if holders < 2 {
 		t.Fatalf("%#x acknowledged with %d disks holding it", rp.Version, holders)
+	}
+}
+
+// The same failover, but the dead disk is the primary of the PG written to, so no primary is left to report it. Its node
+// spoke to the new leader until it died, so the disk is marked down node_down_after later, not after the grace. The node dies
+// before that leader starts, so no heartbeat of its disk is still on its way there.
+func TestAPrimaryDeadAcrossAFailoverHoldsNoWriteForTheGrace(t *testing.T) {
+	t.Parallel()
+	d := newDCluster(t, 3, sim.DefaultSettings())
+	d.run(3 * sec)
+	_, e := d.table.entry(pg0)
+	primary := e.Members[0].Disk
+	d.faulty[primary] = true
+	ctx := d.s.Node(d.auth.Node).Context()
+	died := lease.Now(&ctx)
+	d.s.CrashFor(uint32(d.node(primary)), 60*sec)
+	d.run(sec / 10)
+	now := d.s.Node(d.auth.Node).Context().Now
+	*d.det = *NewDetector(&d.a.rec, now, new(uint64))
+	d.det.View(&d.table, d.a.pools())
+	d.det.Await(&Grace{Boot: now + 13_500_000})
+	d.det.Quiet(primary, died)
+	from := d.s.Time()
+	d.write(pg0, chunkIn(pg0, 4, 0), 0, fill(core.BlockSize, 7))
+	d.run(20 * sec)
+	if at := d.downAt[primary]; at == 0 || at-from > NodeDownAfter+sec {
+		t.Fatalf("primary %d of a node dead across the failover: marked down %d us after the new leader started (negative: never)", primary, int64(at)-int64(from))
 	}
 }
 
