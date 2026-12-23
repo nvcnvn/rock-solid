@@ -22,7 +22,7 @@ Each item under **now** and **coming up** is a rule, printed with its ID (`pg_sh
 `group_short`, `rebuild_pending`...). The ID is the `id` label of `rock_solid_rule` and of the
 `RockSolidRule` alert, so a page, `status` and the exporter name the same thing. The full table, with the
 state each raises and why, is in the design's
-[Alerts and capacity](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/operating.md#alerts-and-capacity).
+[Alerts and capacity](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/alerts.md#alerts-and-capacity).
 
 ## Safety check failed
 
