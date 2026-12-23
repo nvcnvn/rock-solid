@@ -464,7 +464,7 @@ func (m *Machine) read(o *op, out *Output) {
 		m.fail(o, h.lost, out)
 		return
 	}
-	if h := m.handles[o.req.Fh]; m.unreadable(ino) || h != nil && !h.direct && !o.copy && m.untold(m.node(ino), ino) {
+	if h := m.handles[o.req.Fh]; m.unreadable(ino) || h != nil && (m.unsynced(h) || !h.direct && !o.copy && m.untoldCached(m.node(ino), ino)) {
 		m.fail(o, EIO, out)
 		return
 	}
