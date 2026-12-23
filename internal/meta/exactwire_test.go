@@ -94,7 +94,7 @@ var exactWire = func() map[string]nodeWireCodec {
 			_, _, *term, err = DecodeReclaim(pool, m)
 			return
 		}),
-		"drain": tokenCodec(DrainAsk{Term: 9, ID: 4, Volume: 3, Inode: 11}, EncodeDrain, func(pool core.BufPool, m *core.Msg, a *DrainAsk) (err error) {
+		"drain": tokenCodec(DrainAsk{Term: 9, ID: 4, Volume: 3, Inode: 11, Ctime: 6, Cuts: true}, EncodeDrain, func(pool core.BufPool, m *core.Msg, a *DrainAsk) (err error) {
 			_, _, *a, err = DecodeDrain(pool, m)
 			return
 		}),
