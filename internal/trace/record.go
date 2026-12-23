@@ -249,6 +249,9 @@ const (
 	OutLeft
 	// OutPurge is a step of a group's files' owner or purger, or what an applied Txn left of a file: ino step a b c, step a PurgeStep, which says what a, b and c are.
 	OutPurge
+	// OutMapped, a disk answering peering for a chunk it holds later versions of than its index maps: disk chunk interval
+	// mapped; mapped is the newest version its index maps, 0 for none.
+	OutMapped
 	numNames
 )
 
@@ -409,6 +412,7 @@ var schemas = [numNames]schema{
 	OutRot:            {"Rot", KindOutput, []field{fDisk, fChunk, {"block", typeNum}, fVer}},
 	OutLeft:           {"Left", KindOutput, []field{fPG, fDisk}},
 	OutPurge:          {"Purge", KindOutput, []field{{"ino", typeNum}, {"step", typeNum}, {"a", typeNum}, {"b", typeNum}, {"c", typeNum}}},
+	OutMapped:         {"Mapped", KindOutput, []field{fDisk, fChunk, fIv, {"mapped", typeNum}}},
 }
 
 // persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and
