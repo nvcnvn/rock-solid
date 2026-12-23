@@ -253,7 +253,7 @@ pg_trace() {
 	# A segment named alone would be read by itself; a position is read from to the log's end.
 	first=${first:8:8}/${first:22:2}000000
 	file=$(pg_sql -c "SELECT pg_relation_filenode('pgbench_history')")
-	pg_sql -c "${gone_sql/count(\*)/concat_ws('/', s.run, s.client, s.seq), s.xmin} ORDER BY s.xmin::text::bigint LIMIT 3" | while read -r row xid; do
+	pg_sql -c "SELECT concat_ws('/', s.run, s.client, s.seq), s.xmin${gone_sql#*count(\*)} ORDER BY s.xmin::text::bigint LIMIT 3" | while read -r row xid; do
 		rec=$("$pgbin/pg_waldump" -p "$work/wal" -x "$xid" -s "$first" 2>/dev/null | grep "/$file " | head -1 || true)
 		blk=$(sed -n 's/.* blk \([0-9]*\).*/\1/p' <<<"$rec")
 		echo "   $row, transaction $xid, in the log: ${rec:-no record}"
