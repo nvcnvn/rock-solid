@@ -2,7 +2,6 @@ package looptest
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"os"
 	"runtime/debug"
@@ -439,7 +438,35 @@ func (w *walk) alive() {
 		w.t.Fatalf("replica 0 answered a Txn %v, %v with room again; full %v", ok, err, slices.Contains(rep.refused, first))
 	}
 	w.holds("with room again")
+	w.leaks()
 	w.say("alive")
+}
+
+// leaks fails the walk if the log goes on counting a run piece that no tree keeps, over checkpoints
+// enough to report it dead.
+func (w *walk) leaks() {
+	var leaked []disklog.BlobRef
+	for range 12 {
+		w.inStep = 0
+		w.r.S.RemoteFull()
+		w.write()
+		w.poke()
+		w.r.Settle()
+		kept := map[disklog.BlobRef]bool{}
+		pieces := w.r.S.Index().Tree().Pieces(nil)
+		for _, rep := range w.reps {
+			pieces = rep.a.Shard().State().Tree().Pieces(pieces)
+		}
+		for _, ref := range pieces {
+			ref.Block = 0
+			kept[ref] = true
+		}
+		leaked = slices.DeleteFunc(w.r.S.Log().ReviewPieces(), func(ref disklog.BlobRef) bool { return kept[ref] })
+		if len(leaked) == 0 {
+			return
+		}
+	}
+	w.t.Fatalf("the log counts %d run pieces live that no tree keeps", len(leaked))
 }
 
 func (w *walk) running(when string) {
@@ -557,6 +584,3 @@ func envInt(name string, def int) int {
 	}
 	return def
 }
-
-var _ = errors.Is
-var _ = disklog.ErrNoSpace

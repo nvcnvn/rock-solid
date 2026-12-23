@@ -29,3 +29,29 @@ func (l *Log) freeMap() []uint64 {
 	}
 	return l.free
 }
+
+// ReviewPieces is, for the review's runs, the live run pieces, Block left 0, that no loadable manifest is made of and that are not dying.
+func (l *Log) ReviewPieces() []BlobRef {
+	other := map[BlobRef]bool{}
+	note := func(ref BlobRef) { ref.Block = 0; other[ref] = true }
+	for _, c := range l.live {
+		for _, e := range c.entries {
+			for _, ref := range e.pieces {
+				note(ref)
+			}
+		}
+	}
+	for _, d := range l.dying {
+		note(d.ref)
+	}
+	var out []BlobRef
+	for i := range l.pieces.recs {
+		r := &l.pieces.recs[i]
+		for _, sp := range r.spans {
+			if ref := (BlobRef{Segment: r.segment, LSN: r.lsn, Entry: sp.entry}); !other[ref] {
+				out = append(out, ref)
+			}
+		}
+	}
+	return out
+}
