@@ -436,6 +436,118 @@ func TestAFailedGatedWriteKeepsItsVersion(t *testing.T) {
 	}
 }
 
+// failing orders version v of chunkC as a primary does, its writer entry logged and its data yet to resolve, and returns its op.
+func (h *harness) failing(v uint64) int32 {
+	h.t.Helper()
+	writer := disklog.WriterEntry(testPool, chunkC, v, 1, 7, 1, 5, 5)
+	if _, err := h.s.log.Submit(&h.ctx, disklog.Hot, disklog.Item{Entry: writer}, &h.s.lout); err != nil {
+		h.t.Fatal(err)
+	}
+	ci := h.s.chunkSlot(testPool, chunkC)
+	cs := &h.s.chunks[ci]
+	oi := h.s.newOp(opWrite, Request{ID: h.id(), Pool: testPool, Chunk: chunkC, Gated: true, Interval: intervalOf(v)})
+	o := &h.s.ops[oi]
+	o.chunk, o.prevVer, o.version, o.left = ci, cs.version, v, 2
+	o.items = append(o.items, item{entry: writer}, item{entry: disklog.WriteEntry(testPool, chunkC, v, 1, 1)})
+	cs.version = v
+	cs.pending = append(cs.pending, oi)
+	return oi
+}
+
+// resolve has the writer entry of failing's op durable, the last of its records.
+func (h *harness) resolve(oi int32) {
+	o := &h.s.ops[oi]
+	o.items[0].state = itemDurable
+	if h.s.itemDone(oi, &h.out) {
+		h.s.mapResolved(&h.ctx, o.chunk, &h.out)
+	}
+	h.take()
+	h.settle()
+}
+
+// The records of a primary's 4.2 resolve one by one: its data finds no free segment while its writer entry is still in a
+// round. The next write or punch of the chunk comes before that entry resolves, with room in the log again, or waited for
+// write admission since before the failure. The disk reports no version above 4.1 whole, as it lacks 4.2's blocks: peering
+// would keep them on its word. Nor does it after a restart, which finds 4.2's request logged and does not take it for applied.
+func TestAPrimarysDiskIsNotWholePastAVersionItFailed(t *testing.T) {
+	t.Parallel()
+	other := core.ChunkID{Volume: 1, Inode: 7, Index: 4}
+	for _, next := range []string{"write", "punch", "write held in admission"} {
+		h := newHarness(t, testConfig())
+		kept := h.gated(chunkC, 0, fill(core.BlockSize, 1), 4)
+		h.settle()
+		h.commit(chunkC, MakeVersion(4, 1))
+		h.settle()
+		if v := h.ok(kept); v != MakeVersion(4, 1) {
+			t.Fatalf("the first write answered %#x", v)
+		}
+		oi := h.failing(MakeVersion(4, 2))
+		var id uint64
+		held := next == "write held in admission"
+		if held {
+			h.gated(other, 0, []byte{1}, 4)
+			ho := h.s.chunkOf[PoolChunk{testPool, other}]
+			h.s.adm.held, h.s.chunks[ho].held = []int32{ho}, true
+			id = h.gated(chunkC, 2*core.BlockSize, fill(core.BlockSize, 3), 4)
+			if h.replied(id) || !h.s.chunks[h.s.ops[oi].chunk].held {
+				t.Fatal("the write does not wait for admission")
+			}
+			h.s.itemFailed(&h.ctx, oi, 1, disklog.ErrNoSpace, &h.out)
+			h.s.adm.heldHead, h.s.chunks[ho].held = 1, false
+			h.s.OnEvent(&h.ctx, &core.Event{Kind: core.EvTimer, Timer: AdmitTimer}, &h.out)
+			h.take()
+			h.settle()
+			h.commit(other, MakeVersion(4, 1))
+		} else {
+			h.s.itemFailed(&h.ctx, oi, 1, disklog.ErrNoSpace, &h.out)
+			h.take()
+			if next == "write" {
+				id = h.gated(chunkC, 2*core.BlockSize, fill(core.BlockSize, 3), 4)
+			} else {
+				id = h.id()
+				h.s.Punch(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Len: core.BlockSize, Interval: 4, Gated: true}, &h.out)
+				h.take()
+			}
+		}
+		h.resolve(oi)
+		if got := h.s.Whole(testPool, chunkC); got != MakeVersion(4, 1) {
+			t.Fatalf("%s: the disk reports %#x whole without 4.2's blocks", next, got)
+		}
+		if r := h.reply(id); statusOf(r.Err) != StatusRefused {
+			t.Fatalf("%s: after 4.2 it answered %+v, want refused, to be sent again", next, r)
+		}
+		restart(h)
+		if got := h.s.Whole(testPool, chunkC); got != MakeVersion(4, 1) {
+			t.Fatalf("%s: restarted, the disk reports %#x whole without 4.2's blocks", next, got)
+		}
+		h.sync(h.persist(0, 1, 5, nil))
+		h.settleChunk(chunkC, MakeVersion(4, 2))
+		if got, _ := h.s.Index().Resent(testPool, chunkC, 1, 7, 1, 5); got != 0 {
+			t.Fatalf("%s: restarted, the disk takes 4.2's request for applied as %#x", next, got)
+		}
+	}
+}
+
+// Interval 5's 5.1 fails, and then the data of 4.1, whose writer entry was still in a round: the chunk's next write in
+// interval 5 is refused all the same.
+func TestAnOlderIntervalsLateFailureLeavesTheNewersNoted(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testConfig())
+	old, failed := h.failing(MakeVersion(4, 1)), h.failing(MakeVersion(5, 1))
+	h.s.itemFailed(&h.ctx, failed, 1, disklog.ErrNoSpace, &h.out)
+	h.s.itemFailed(&h.ctx, old, 1, disklog.ErrNoSpace, &h.out)
+	h.take()
+	next := h.gated(chunkC, 2*core.BlockSize, fill(core.BlockSize, 3), 5)
+	h.resolve(old)
+	h.resolve(failed)
+	if got := h.s.Whole(testPool, chunkC); got != 0 {
+		t.Fatalf("the disk reports %#x whole without 5.1's blocks", got)
+	}
+	if r := h.reply(next); statusOf(r.Err) != StatusRefused {
+		t.Fatalf("the write after 5.1 answered %+v, want refused, to be sent again", r)
+	}
+}
+
 // Settle refuses a chunk whose gated write has a record neither durable nor failed, settling nothing, and settles it once the record is durable.
 func TestSettleWaitsForTheChunksWritesToResolve(t *testing.T) {
 	h := newHarness(t, testConfig())
