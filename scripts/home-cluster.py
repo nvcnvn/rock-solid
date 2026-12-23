@@ -1209,9 +1209,10 @@ class Run:
         Only for nodes of one machine, as that output is public."""
         keep = [f for f in sorted(os.listdir(self.dir)) if f.endswith((".txt", ".json", ".log"))] + [f"{m.name}/logs" for m in self.ms if os.path.isdir(f"{self.dir}/{m.name}/logs")]
         keep += ["views"] if os.path.isdir(f"{self.dir}/views") else []
+        sudo = ["sudo", "-n"] if out("sudo", "-n", "true").returncode == 0 else []  # the daemons' recorders are root's
         newer = time.strftime("%F %T", time.localtime(time.time() - 1500))
         for less in ([], ["--exclude=bundle.tar.gz"], ["--exclude=bundle.tar.gz", "--exclude=rec-client", f"--newer-mtime={newer}"], ["--exclude=bundle.tar.gz", "--exclude=rec-*"]):
-            packed = subprocess.run(["tar", "-cJ", *less, "-C", self.dir, *keep], stdout=subprocess.PIPE, check=False).stdout
+            packed = subprocess.run([*sudo, "tar", "-cJ", *less, "-C", self.dir, *keep], stdout=subprocess.PIPE, check=False).stdout
             if len(packed) <= 30 << 20:
                 break
         if len(packed) > 30 << 20:
