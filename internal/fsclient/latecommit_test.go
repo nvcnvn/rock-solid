@@ -155,6 +155,7 @@ func TestADeadDaemonsLateCommitLeavesTheNextHoldersFile(t *testing.T) {
 	for _, flock := range []bool{false, true} {
 		lands(t, "basenx", func(late func(*mount, *meta.Txn, chunkstore.SessionTable)) string {
 			h, ino, fh, commit := lateCommit(t, flock, true)
+			h.s.PlantNoMark() // the mark refuses the commit too
 			h.successor(h.m.Handles(nil), h.m.Locks(nil))
 			h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
 			h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, flock)))
@@ -241,10 +242,11 @@ func TestAFencedHoldersLateRequestKeepsTheNextHoldersWrite(t *testing.T) {
 
 // A fenced session's mkdir that was on its way does not make the directory a second time, once its
 // daemon's successor sent it again and was answered, the record went with a later call's Txn, and
-// the process removed the directory.
+// the process removed the directory; the shard keeps no mark here, which would refuse it too.
 func TestAFencedSessionsLateFirstSendIsNotDoneAgain(t *testing.T) {
 	lands(t, "removed", func(late func(*mount, *meta.Txn, chunkstore.SessionTable)) string {
 		h := newMount(t, Config{})
+		h.s.PlantNoMark()
 		mkdir := func(name string) fuseproto.Request {
 			return fuseproto.Request{Opcode: fuseproto.OpMkdir, NodeID: meta.RootInode, Name: []byte(name), Mode: 0o755}
 		}

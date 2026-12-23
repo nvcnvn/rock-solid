@@ -11,6 +11,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // drainHeld answers every held read and applies every held Txn without answering it, as a
@@ -382,6 +383,27 @@ func TestResendsOutOfIDOrderKeepEachOthersRecords(t *testing.T) {
 	}
 }
 
+// A mount that named an oldest request while the kernel still had a lower one to send again would have
+// that one, which a process waits for, taken for a late copy: it fails, and the mount counts it.
+func TestAWaitedCallTakenForALateCopyFailsAndIsCounted(t *testing.T) {
+	h := newMount(t, Config{})
+	h.create(meta.RootInode, "f")
+	h.create(meta.RootInode, "g")
+	h.held = true
+	low := h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")})
+	high := h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("g")})
+	h.reads, h.sent, h.held = nil, nil, false
+	h.restart()
+	h.m.plant.oldestResending = true
+	h.ok(h.resend(fuseproto.Request{Opcode: fuseproto.OpUnlink, Unique: high, NodeID: meta.RootInode, Name: []byte("g")}))
+	errno, _ := h.reply(h.resend(fuseproto.Request{Opcode: fuseproto.OpUnlink, Unique: low, NodeID: meta.RootInode, Name: []byte("f")}))
+	var f ops.Mount
+	h.m.fact(h.ctx.Now, &f)
+	if errno != int32(EIO) || f.ForgottenCalls != 1 {
+		t.Fatalf("the unlink was answered errno %d, and the mount counts %d forgotten calls", errno, f.ForgottenCalls)
+	}
+}
+
 // A resent UNLINK whose first send applied, whose name another node linked to the same inode
 // again since, leaves the link count the mount caches for the inode, taken by a lookup of its
 // other name after the restart, as the store holds it.
@@ -498,7 +520,7 @@ func TestAnExtensionAfterAReplayedCreateWaitsForThePurge(t *testing.T) {
 }
 
 // One node appends to its log with no lock, as a single writer's log does; another close of the
-// file commits the second append, and the daemon stops before the kernel has that WRITE's reply. The
+// file, read before the second append, commits it, and the daemon stops before the kernel has that WRITE's reply. The
 // kernel resends it at the offset it first sent, and the record lands once ("a mutating request
 // resent after a crash applies once", file-frontend-ops.md), as it did before the daemon moved
 // O_APPEND writes to the end it knows.
@@ -508,8 +530,11 @@ func TestAResentAppendLandsOnce(t *testing.T) {
 	app := fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("aaaa"), Flags: openAppend}
 	h.ok(h.send(app))
 	app.Offset, app.Data = 4, []byte("bbbb")
+	h.unique += 2
 	app.Unique = h.send(app)
+	h.unique -= 4
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 9}))
+	h.unique += 2
 	h.successor(h.m.Handles(nil), h.m.Locks(nil))
 	h.ok(h.resend(app))
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 9}))
