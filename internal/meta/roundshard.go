@@ -89,22 +89,25 @@ type RoundShard struct {
 	// snapRound is the replica's round restoring snap, 0 for none, which the replica is told durable
 	// only once a restart would load runs holding the snapshot: its record carries the snapshot's
 	// index, term and configuration alone, and a restart on older runs drops it. Once it is durable
-	// the state restores the snapshot (snapTaken), a due checkpoint flushes the tree marked with the
-	// snapshot's base (snapFlush), and once that manifest is durable snapNameRound goes out
-	// (snapNaming).
-	snap                             raftpb.Snapshot
-	snapRound                        uint64
-	snapTaken, snapFlush, snapNaming bool
+	// the state restores the snapshot (snapTaken), a due checkpoint flushes a memtable frozen since
+	// (snapFrozen), the tree marked with the snapshot's base (snapFlush), and once that manifest is
+	// durable snapNameRound goes out (snapNaming).
+	snap                                         raftpb.Snapshot
+	snapRound                                    uint64
+	snapTaken, snapFrozen, snapFlush, snapNaming bool
 	// retries counts the times the store failed its pending name or snapName round for room.
 	retries uint32
 	plant   roundPlants
 }
 
 // roundPlants are bugs a test plants, each a rule of the checkpoint model left out.
-type roundPlants struct{ markNewest, markKept bool }
+type roundPlants struct{ markNewest, snapAnyFlush, markKept bool }
 
 // PlantMarkNewest plants a log that compacts to the newest applied index, whatever the checkpoint wrote.
 func (a *RoundShard) PlantMarkNewest() { a.plant.markNewest = true }
+
+// PlantSnapAnyFlush plants a snapshot taken as saved by any checkpoint after it.
+func (a *RoundShard) PlantSnapAnyFlush() { a.plant.snapAnyFlush = true }
 
 // PlantMarkKept plants a replica started again in place whose log still compacts to the mark of a checkpoint before.
 func (a *RoundShard) PlantMarkKept() { a.plant.markKept = true }
@@ -330,7 +333,7 @@ func (a *RoundShard) Durable(ctx *core.Context, err error, refs []disklog.BlobRe
 		a.named, a.retries = true, 0
 		a.start(ctx)
 	case round == a.snapRound && !a.snapTaken:
-		a.snapTaken = true
+		a.snapTaken, a.snapFrozen = true, false
 		a.fail(a.state.Restore(a.snap.Metadata.Index, a.snap.Data))
 		a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyFull, Owner: a.cfg.Owner})
 	case round == snapNameRound:
@@ -544,9 +547,10 @@ func (a *RoundShard) recovered(ctx *core.Context) {
 
 // beginFlush marks the tree with the index applied and the base the log compacts to once the
 // flush is durable, that index, or the snapshot's base once the state restored one the replica has
-// yet to be told durable, begins its flush for
-// checkpoint cp, names the runs it carries, asks for the manifest to be named in a segment header
-// if it holds the snapshot, and replies its first piece. A replica not yet started
+// yet to be told durable, begins its flush for checkpoint cp, names the runs it carries, asks for the
+// manifest to be named in a segment header if it holds the snapshot, and replies its first piece. It
+// does not hold it if a failed one left a memtable frozen before the snapshot, which this one writes
+// instead: the ask the snapshot made stands for the next. A replica not yet started
 // writes nothing: its manifest names it with the runs the one before named, and the replay LSN
 // it last reported, or the durable LSN when its disk learned of it, at or before its boot round.
 func (a *RoundShard) beginFlush(cp uint64) {
@@ -571,7 +575,6 @@ func (a *RoundShard) beginFlush(cp uint64) {
 	if a.snapTaken {
 		base, mark = a.snap.Metadata, 0
 	}
-	a.snapFlush = a.snapTaken && !a.snapNaming
 	a.state.Mark(base)
 	tree := a.state.Tree()
 	froze, err := tree.BeginFlush()
@@ -582,7 +585,10 @@ func (a *RoundShard) beginFlush(cp uint64) {
 	}
 	// A memtable a failed flush left frozen holds nothing past that flush's mark.
 	if froze || !tree.Frozen() || a.plant.markNewest {
-		a.mark, a.conf = mark, conf
+		a.mark, a.conf, a.snapFrozen = mark, conf, a.snapTaken
+	}
+	if a.snapTaken && !a.snapNaming {
+		a.snapFlush = a.snapFrozen || a.plant.snapAnyFlush
 	}
 	a.flushing = true
 	a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyRuns, Owner: a.cfg.Owner, LSN: cp, Refs: slices.Clone(tree.CarriedRuns()), Bounds: slices.Clone(tree.Bounds())})
