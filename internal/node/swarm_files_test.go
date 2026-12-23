@@ -1,7 +1,6 @@
 package node
 
 import (
-	"encoding/binary"
 	"fmt"
 	"slices"
 
@@ -14,10 +13,7 @@ import (
 const (
 	swarmFiles    = 2
 	swarmFileMax  = 128 << 10
-	swarmPages    = 16
-	flagsWrite    = 2
 	swarmFileName = "f"
-	swarmSyncName = "c"
 )
 
 // swarmFenced is how long after a client machine's death its session surely ended everywhere.
@@ -126,9 +122,6 @@ func (w *swarmRun) closeToOpen() error {
 		if w.hist.StoppedShort(i) {
 			ops[i].Input[2] = ops[i].Output[1]
 		}
-		if k := ops[i].Input[0] & 0xff; k == sim.FileClose && ops[i].Done && ops[i].Output[0] == 0 {
-			w.closes++
-		}
 	}
 	ops = slices.DeleteFunc(ops, func(op sim.Op) bool {
 		if op.Input[0]&0xff == sim.FileOpen {
@@ -136,6 +129,7 @@ func (w *swarmRun) closeToOpen() error {
 		}
 		return !inos[op.Input[0]>>8]
 	})
+	w.closeReads = heldReads(ops)
 	if b, bad := sim.CloseToOpen(ops, nil); bad {
 		s := "client " + fmt.Sprint(ops[b.Read].Client) + ": " + swarmCall(ops[b.Read])
 		if b.Close >= 0 {
@@ -146,127 +140,30 @@ func (w *swarmRun) closeToOpen() error {
 	return nil
 }
 
-// syncFile is what the commit job's file of one slot must hold, by page: the write ID of the newest write
-// an fsync answered, and the one that every node must read from settledAt on, its writer's machine having
-// died.
-type syncFile struct {
-	ids       uint64
-	synced    [swarmPages]uint64
-	settled   [swarmPages]uint64
-	settledAt core.Tick
-}
-
-// syncProc is a process's place in the commit job: whether the file it holds is its own, the pages it
-// wrote since its last fsync, by write ID, the file another slot's it reads and the page it reads.
-type syncProc struct {
-	own     bool
-	checked bool
-	wrote   [swarmPages]uint64
-	dirty   bool
-	slot    int
-}
-
-// syncNext makes the commit job's next call. A process reads its own file, which its predecessor on a machine that
-// died may have written, then overwrites pages in place and syncs them for as long as it runs, never
-// closing the file, as a database does its log; in one mount's place in two it reads the others' files instead.
-func (p *swarmProc) syncNext() {
-	w, c := p.w, &p.sync
-	if p.p.Fh() == 0 {
-		if w.draining {
-			p.closed = true
-			return
-		}
-		*c = syncProc{own: p.slot%2 == 0, slot: p.slot}
-		p.failed = false
-		flags := uint32(flagsWrite)
-		if !c.own {
-			c.slot, flags = int(p.rng.Below(swarmMounts*swarmProcs/2))*2, flagsRead
-		}
-		p.p.Open(fmt.Sprintf("%s%d", swarmSyncName, c.slot), flags)
-		return
+// heldReads is how many reads of ops sim.CloseToOpen holds to a close: those of bytes that a close before their open covers.
+func heldReads(ops []sim.Op) int {
+	type covered struct {
+		at  core.Tick
+		end uint64
 	}
-	f := &w.syncs[c.slot]
-	switch {
-	case p.failed || c.checked && (w.draining || !c.own):
-		p.p.Close()
-	case !c.checked:
-		c.checked = true
-		p.p.Read(0, swarmPages*sim.PageSize)
-	case c.dirty && p.rng.Chance(1, 2):
-		if p.rng.Chance(1, 4) {
-			p.p.Fsync()
-		} else {
-			p.p.Fdatasync()
+	n, closes, held, wrote := 0, map[uint64][]covered{}, map[uint32]core.Tick{}, map[uint32]uint64{}
+	for _, op := range ops {
+		if !op.Done || op.Output[0] != 0 {
+			continue
 		}
-	default:
-		page := p.rng.Below(swarmPages)
-		f.ids++
-		c.wrote[page], c.dirty = f.ids, true
-		p.p.Write(int64(page)*sim.PageSize, wbWords(f.ids, int64(page)*sim.PageSize, sim.PageSize))
-	}
-}
-
-func (p *swarmProc) syncTook(op sim.Op) {
-	c, f := &p.sync, &p.w.syncs[p.sync.slot]
-	switch kind := op.Input[0] & 0xff; {
-	case op.Output[0] != 0:
-		p.failed = true
-	case kind == sim.FileFsync:
-		for i, id := range c.wrote {
-			f.synced[i] = max(f.synced[i], id)
-		}
-		c.wrote, c.dirty = [swarmPages]uint64{}, false
-		p.w.syncsKept++
-	case kind == sim.FileRead:
-		want := &f.synced
-		if !c.own {
-			if p.openAt < f.settledAt || f.settledAt == 0 {
-				return
+		ino := op.Input[0] >> 8
+		switch op.Input[0] & 0xff {
+		case sim.FileOpen:
+			held[op.Client], wrote[op.Client] = op.Invoke, 0
+		case sim.FileWrite:
+			wrote[op.Client] = max(wrote[op.Client], op.Input[1]+op.Output[1])
+		case sim.FileClose:
+			closes[ino] = append(closes[ino], covered{op.Complete, wrote[op.Client]})
+		case sim.FileRead:
+			if slices.ContainsFunc(closes[ino], func(c covered) bool { return c.at < held[op.Client] && op.Input[1] < c.end }) {
+				n++
 			}
-			want = &f.settled
-		}
-		if p.m.left(p.openAt) {
-			return
-		}
-		if err := syncedRead(p.p.Data, want, f.ids); err != nil {
-			p.w.fail(fmt.Errorf("client %d on mount %d: %s: %w", p.client, p.m.k, swarmCall(op), err))
-			return
-		}
-		if p.w.syncReads++; !c.own {
-			p.w.deadReads++
 		}
 	}
-}
-
-// syncedRead checks a read of a whole file of the commit job: each word is a write's of its page, no
-// older than want says and none past last.
-func syncedRead(data []byte, want *[swarmPages]uint64, last uint64) error {
-	if len(data) != swarmPages*sim.PageSize {
-		return fmt.Errorf("%d bytes, want %d", len(data), swarmPages*sim.PageSize)
-	}
-	for i := 0; i < len(data); i += 8 {
-		v := binary.LittleEndian.Uint64(data[i:])
-		if id := v >> 32; id < want[i/sim.PageSize] || id > last || v&(1<<32-1) != uint64(i/8) {
-			return fmt.Errorf("offset %d holds %#x of write %d, want write %d, which an fsync answered, or a later one", i, v, id, want[i/sim.PageSize])
-		}
-	}
-	return nil
-}
-
-// machineDied notes what the death of mount m's machine leaves: its writers' files wait until its session
-// ended, and what its commit jobs synced is what every node must read from then on.
-func (w *swarmRun) machineDied(m *swarmMount) {
-	at := w.s.Time() + swarmFenced
-	for _, p := range m.procs {
-		if p.job == jobFile && p.file.id != 0 {
-			if w.files.writer[p.file.file] == p {
-				w.files.from[p.file.file] = at
-			}
-			p.leaveFile()
-		}
-		if p.job == jobSync && p.sync.own {
-			f := &w.syncs[p.slot]
-			f.settled, f.settledAt = f.synced, at
-		}
-	}
+	return n
 }

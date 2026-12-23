@@ -80,6 +80,8 @@ type Settings struct {
 	PoolCleaning int
 	// PoolOn raises a node's PoolBytes, by node ID.
 	PoolOn map[uint32]int
+	// Pools gives a node a pool of its own size in place of all of these, by node ID.
+	Pools map[uint32]PoolSize
 	// NetDelay is every message's least delay and NetJitter the most a seeded draw adds per message.
 	NetDelay  core.Tick
 	NetJitter core.Tick
@@ -112,6 +114,16 @@ type Settings struct {
 	RebootInstantly bool
 	// ReadsFirst plants a loop that, in its first pass after a pause, handles the messages it marks before the others, for a run that must catch it.
 	ReadsFirst func(m *core.Msg) bool
+}
+
+// PoolSize is what a node's pool holds: Bytes for any Alloc, and past them Reserve and Cleaning as Settings has them.
+type PoolSize struct{ Bytes, Reserve, Cleaning int }
+
+func (set *Settings) poolOf(id uint32) PoolSize {
+	if p, ok := set.Pools[id]; ok {
+		return p
+	}
+	return PoolSize{max(set.PoolBytes, set.PoolOn[id]), set.PoolReserve, set.PoolCleaning}
 }
 
 // DefaultSettings are a 4 MiB pool per node, 50 µs network delay, connections that fail within 1 ms of breaking, no faults, and a stale Timer for one replaced or fired timer in 8.
@@ -689,8 +701,9 @@ func (n *Node) start() {
 		n.clockAt, n.stepped, n.rebooted = s.now, false, false
 	}
 	n.up = true
-	n.pool, n.received = NewPool(max(s.set.PoolBytes, s.set.PoolOn[n.id])+s.set.PoolReserve+s.set.PoolCleaning, s.set.PoolLive), n.received[:0]
-	n.pool.ReserveCleaning(s.set.PoolReserve, s.set.PoolCleaning)
+	size := s.set.poolOf(n.id)
+	n.pool, n.received = NewPool(size.Bytes+size.Reserve+size.Cleaning, s.set.PoolLive), n.received[:0]
+	n.pool.ReserveCleaning(size.Reserve, size.Cleaning)
 	n.boot(n)
 }
 

@@ -26,7 +26,10 @@ const (
 	excusedShare = 50
 )
 
-var probeWithin = 10 * Interval
+var (
+	callsWithin = 20 * Interval
+	probeWithin = 10 * Interval
+)
 
 var swarmQuiet = meta.DeadWait + 15*Interval
 
@@ -45,6 +48,8 @@ type swarmRun struct {
 	log     swarmLog
 	files   fileJob
 	syncs   [swarmMounts * swarmProcs]syncFile
+	// inos are the inodes of the files the jobs share, by name.
+	inos map[string]uint64
 	// started is set once the log exists, draining once the processes are to end their jobs.
 	started, draining bool
 	err               error
@@ -56,19 +61,19 @@ type swarmRun struct {
 	dueAt  core.Tick
 	lastAt core.Tick
 	lastK  int
-	// waitedHeld is how long the run waited, its faults over, for the PGs of a disk held down.
+	// waitedHeld is how much longer than callsWithin the run waited for calls on the PGs of a disk held down.
 	waitedHeld core.Tick
 	swarmCounts
 }
 
 // swarmCounts is what a run did: its calls, those excused for failing EIO and for ENOSPC, the log's locks granted,
 // those granted after another mount's process held it, the log's reads checked and those left out as the kernel dropped an
-// attribute answer, its appends let go of, the names' calls placed, the closes that succeeded, the commit
-// job's fsyncs that did, its reads checked against them and those of what a dead machine's had, the chunk versions
-// acknowledged, and each fault and each pair of faults within pairWithin that took effect.
+// attribute answer, its appends let go of, the names job's calls placed, the file job's reads held to an earlier close,
+// the commit job's fsyncs that succeeded, its reads checked against them, those of what a dead machine's had and the
+// synced pages read back at the end, the chunk versions acknowledged, and each fault and each pair of faults within pairWithin that took effect.
 type swarmCounts struct {
 	calls, excused, noSpace, locks, handed, logReads, dropped, appends, names int
-	closes, syncsKept, syncReads, deadReads, versions                         int
+	closeReads, syncsKept, syncReads, deadReads, readBack, versions           int
 	adopted, lapsed                                                           int
 	fired                                                                     [swarmFaults]int
 	pairs                                                                     [swarmFaults][swarmFaults]int
@@ -76,7 +81,8 @@ type swarmCounts struct {
 }
 
 func newSwarmRun(t testing.TB, seed uint64, d swarmDraw, plant func(w *swarmRun)) *swarmRun {
-	w := &swarmRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, d.disk), seed: seed, draw: d, lastK: -1, acked: map[chunkstore.ChunkVersion]bool{}, swarmCounts: swarmCounts{skipped: map[int]int{}}}
+	w := &swarmRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, d.disk), seed: seed, draw: d, lastK: -1, acked: map[chunkstore.ChunkVersion]bool{}, inos: map[string]uint64{}, swarmCounts: swarmCounts{skipped: map[int]int{}}}
+	w.slowDown = true
 	if plant != nil {
 		w.planted = func() { plant(w) }
 	}
@@ -139,6 +145,9 @@ func (w *swarmRun) do(p *swarmProc, within core.Tick, what string, call func(p *
 	return nil
 }
 
+// lastOp is the last call do made, once it returned.
+func (w *swarmRun) lastOp() sim.Op { ops := w.hist.Ops(); return ops[len(ops)-1] }
+
 // makeFiles makes the files the jobs share, through the first mount.
 func (w *swarmRun) makeFiles() error {
 	p := w.mounts[0].procs[0]
@@ -152,6 +161,7 @@ func (w *swarmRun) makeFiles() error {
 	}
 	for _, f := range files {
 		err := w.do(p, setupWithin, "create of "+f, func(p *sim.Process) { p.Create(f, flagsCreate) })
+		w.inos[f] = w.lastOp().Output[1]
 		if err == nil && f[:1] == swarmSyncName {
 			err = w.do(p, setupWithin, "write of "+f, func(p *sim.Process) { p.Write(0, wbWords(1, 0, swarmPages*sim.PageSize)) })
 		}
@@ -209,7 +219,14 @@ func (w *swarmRun) inactive() error {
 	return nil
 }
 
+// run plays the seed's run and checks every invariant again at its end: what comes once the run settled can break one too.
 func (w *swarmRun) run() error {
+	err := w.play()
+	return errors.Join(err, w.inv.Check())
+}
+
+// play returns what no invariant of the run records; a nil return leaves those to run's check.
+func (w *swarmRun) play() error {
 	if err := w.volumes(); err != nil {
 		return err
 	}
@@ -226,27 +243,25 @@ func (w *swarmRun) run() error {
 		w.cuts[i].healAt = 0
 	}
 	w.until(swarmQuiet, failed)
-	if failed() {
-		return w.inv.Check()
-	}
-	from := w.s.Time()
-	w.until(chunkstore.DegradedRefillAfter+20*Interval, func() bool { return failed() || !w.heldStopped() })
-	w.waitedHeld = w.s.Time() - from
 	w.draining = true
-	if !w.until(20*Interval, func() bool { return failed() || w.drained() }) {
+	ended := func() bool { return failed() || w.drained() }
+	if !w.until(callsWithin, ended) && w.onlyHeldWait() {
+		from := w.s.Time()
+		w.until(chunkstore.DegradedRefillAfter, func() bool { return ended() || !w.onlyHeldWait() })
+		w.waitedHeld = w.s.Time() - from
+		w.until(callsWithin, ended)
+	}
+	if !ended() {
 		w.fail(errors.New("a call had not returned 20 s after the faults' quiet time"))
 	}
-	if failed() {
-		return w.inv.Check()
-	}
-	if err := w.settle(); err != nil {
-		return err
+	if failed() || w.settle() != nil {
+		return nil
 	}
 	w.versions = len(w.acked)
 	if err := unheld(w.acked, w.whole); err != nil {
 		return fmt.Errorf("%s: %w", invWbHeld, err)
 	}
-	if err := errors.Join(w.inactive(), w.probe(), w.closeToOpen()); err != nil {
+	if err := errors.Join(w.inactive(), w.probe(), w.closeToOpen(), w.readSynced()); err != nil {
 		return err
 	}
 	if !w.until(purgeWithin, w.purged) {
@@ -298,8 +313,8 @@ type namedCount struct {
 // each is c's plain counts by name.
 func (c *swarmCounts) each() []namedCount {
 	return []namedCount{{"calls", &c.calls}, {"excused", &c.excused}, {"noSpace", &c.noSpace}, {"locks", &c.locks}, {"handed", &c.handed},
-		{"logReads", &c.logReads}, {"dropped", &c.dropped}, {"appends", &c.appends}, {"names", &c.names}, {"closes", &c.closes},
-		{"syncsKept", &c.syncsKept}, {"syncReads", &c.syncReads}, {"deadReads", &c.deadReads}, {"versions", &c.versions}, {"adopted", &c.adopted}, {"lapsed", &c.lapsed}}
+		{"logReads", &c.logReads}, {"dropped", &c.dropped}, {"appends", &c.appends}, {"names", &c.names}, {"closeReads", &c.closeReads},
+		{"syncsKept", &c.syncsKept}, {"syncReads", &c.syncReads}, {"deadReads", &c.deadReads}, {"readBack", &c.readBack}, {"versions", &c.versions}, {"adopted", &c.adopted}, {"lapsed", &c.lapsed}}
 }
 
 // short names what no run of the counts showed: a fault kind or a check that never took effect.

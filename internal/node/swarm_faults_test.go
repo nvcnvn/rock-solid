@@ -144,25 +144,25 @@ func (w *swarmRun) hit(f fault) bool {
 		v := w.voter(f)
 		return v >= 0 && w.down(uint32(v)+firstVoter, f.down)
 	case faultPart:
-		v := w.voter(f)
+		v, cut := w.voter(f), false
 		for i := range w.vs {
 			if v >= 0 && i != v {
-				w.cutLink(uint32(v)+firstVoter, uint32(i)+firstVoter, f.down)
+				cut = w.cutLink(uint32(v)+firstVoter, uint32(i)+firstVoter, f.down) || cut
 			}
 		}
-		return v >= 0
+		return cut
 	case faultLink:
-		w.cutLink(linkEnds[f.target], linkEnds[f.peer], f.down)
-	case faultRestart:
-		for _, id := range linkEnds {
-			if f.power {
-				w.reboot(id)
-			} else {
-				w.down(id, f.down)
-			}
+		return w.cutLink(linkEnds[f.target], linkEnds[f.peer], f.down)
+	}
+	hit := false
+	for _, id := range linkEnds {
+		if f.power {
+			hit = w.reboot(id) || hit
+		} else {
+			hit = w.down(id, f.down) || hit
 		}
 	}
-	return true
+	return hit
 }
 
 // voter is the voter f is aimed at, -1 for a leader when there is none.
@@ -173,9 +173,19 @@ func (w *swarmRun) voter(f fault) int {
 	return f.target
 }
 
-func (w *swarmRun) cutLink(a, b uint32, d core.Tick) {
+// cutLink cuts the link of nodes a and b for d, or keeps one that is cut so for at least d, and reports whether it cut
+// one between two nodes that run.
+func (w *swarmRun) cutLink(a, b uint32, d core.Tick) bool {
+	heal := w.s.Time() + d
+	for i := range w.cuts {
+		if c := &w.cuts[i]; c.a == a && c.b == b || c.a == b && c.b == a {
+			c.healAt = max(c.healAt, heal)
+			return false
+		}
+	}
 	w.s.Partition(a, b, false)
-	w.cuts = append(w.cuts, cut{a, b, w.s.Time() + d})
+	w.cuts = append(w.cuts, cut{a, b, heal})
+	return w.s.Node(a).Up() && w.s.Node(b).Up()
 }
 
 // down kills node id's daemon for d, false if it is down.

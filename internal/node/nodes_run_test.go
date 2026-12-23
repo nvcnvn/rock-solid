@@ -88,9 +88,11 @@ type nodesRun struct {
 	plants loopPlants
 	vs     [3]*voterRep
 	ns     []*storeRep
-	// cuts are the links cut, and slowed the device whose disk the run slows, 0 for none.
-	cuts   []cut
-	slowed uint64
+	// cuts are the links cut, slowed the device whose disk the run slows, 0 for none, and slowDown whether the leader may
+	// mark that disk down as slow.
+	cuts     []cut
+	slowed   uint64
+	slowDown bool
 	// The errors the checks found; epoch and sessions are the leader's committed epoch and session
 	// version when the last heal settled.
 	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr, zeroErr, usageErr, stormErr error
@@ -146,11 +148,21 @@ func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
 
 func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun {
 	set := sim.DefaultSettings()
-	// A sim node's devices share its one pool, where the daemon gives each its own, reserve included.
-	set.PoolBytes, set.PoolReserve = 32<<20, slices.Max(devicesOn)*chunkstore.RecoveryReserve(storetest.Config())
-	set.PoolCleaning = slices.Max(devicesOn) * chunkstore.CleaningReserve(storetest.Config())
+	// Each start of a node allocates its pool, so only the storage nodes' hold what a device needs. A sim node's
+	// devices share its one pool, where the daemon gives each its own, reserve included.
+	set.PoolBytes = 32 << 20
+	set.Pools = map[uint32]sim.PoolSize{}
+	for id := range uint32(firstStore) {
+		set.Pools[id] = sim.PoolSize{Bytes: 8 << 20}
+	}
+	devs := slices.Max(devicesOn)
+	for i := range uint32(len(devicesOn)) {
+		set.Pools[firstStore+i] = sim.PoolSize{Bytes: set.PoolBytes, Reserve: devs * chunkstore.RecoveryReserve(storetest.Config()), Cleaning: devs * chunkstore.CleaningReserve(storetest.Config())}
+	}
 	// The mount's node grows its pool by twice its write-back, as the daemon grows its mount loop's.
-	set.PoolOn = map[uint32]int{firstStore: set.PoolBytes + 2*wbWriteBack}
+	mount := set.Pools[firstStore]
+	mount.Bytes += 2 * wbWriteBack
+	set.Pools[firstStore] = mount
 	set.MsgType, set.NetJitter = chunkstore.MsgType, d.jitter
 	set.SlewClocks()
 	set.DrawDups(seed ^ nodesDups)
@@ -705,7 +717,7 @@ func (r *nodesRun) restored() error {
 
 // checkReplicas records the first running replica on an up node that reports to a voter other
 // than its node's, holds an epoch or session version older than those committed when the run
-// settled, or whose disk is not up at the leader, unless the leader holds it down by design (heldDown) or found the disk the run slowed slow.
+// settled, or whose disk is not up at the leader, unless the leader holds it down by design (heldDown) or found the disk the run slowed slow, with slowDown.
 func (r *nodesRun) checkReplicas() {
 	l := r.leader()
 	if l < 0 {
@@ -734,7 +746,7 @@ func (r *nodesRun) checkReplicas() {
 				r.currentErr = fmt.Errorf("at %d device %#x holds epoch %d and session version %d, below the %d and %d committed", now, dl.Cfg.Device, e, v, r.epoch, r.sessions)
 			}
 			i := slices.IndexFunc(disks, func(de meta.DiskEntry) bool { return de.Log == d.log })
-			slow := i >= 0 && dl.Cfg.Device == r.slowed && disks[i].Health.Cause == chunkstore.DownSlow
+			slow := r.slowDown && i >= 0 && dl.Cfg.Device == r.slowed && disks[i].Health.Cause == chunkstore.DownSlow
 			if (i < 0 || !disks[i].Up && !slow && !heldDown(det, disks[i].ID)) && r.upErr == nil {
 				r.upErr = fmt.Errorf("at %d device %#x's disk, log %#x, whose replica runs, is down at voter %d: %+v", now, dl.Cfg.Device, d.log, l, disks)
 			}
@@ -855,6 +867,9 @@ func TestNodesRunAStoppedLeadersSuccessorMarksNoLiveDiskDown(t *testing.T) {
 		}
 		if !r.until(settleWithin, r.settled) {
 			t.Fatalf("seed %d: never settled after the faults: %s", seed, r.unsettled())
+		}
+		if err := r.inv.Check(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
 }

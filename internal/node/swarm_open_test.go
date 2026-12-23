@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -38,14 +39,14 @@ func openBugsString() string {
 	return b.String()
 }
 
-// replacedBeside reports whether a call of ops renamed a file onto name while op i ran.
+// replacedBeside reports whether a call of ops renamed a file onto name, or may have, while op i ran.
 func replacedBeside(ops []sim.Op, i int, name string) bool {
 	op := ops[i]
 	for _, o := range ops {
 		if o.Invoke > op.Complete {
 			return false
 		}
-		if o.Input[0]&0xff == sim.FileRename && sim.UnpackName(o.Input[3]) == name && (!o.Done || o.Complete >= op.Invoke) {
+		if o.Input[0]&0xff == sim.FileRename && sim.UnpackName(o.Input[3]) == name && (!o.Done || o.Complete >= op.Invoke && (o.Output[0] == 0 || o.Output[0] == uint64(fsclient.EIO))) {
 			return true
 		}
 	}

@@ -2,6 +2,7 @@ package node
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -50,6 +51,10 @@ func drawSwarm(seed uint64) swarmDraw {
 	}
 	for i := range d.jobs {
 		d.jobs[i] = jobs[rng.Below(uint64(len(jobs)))]
+	}
+	// Only an even slot's process writes a commit file.
+	if i := slices.Index(d.jobs[:], jobSync); i%2 == 1 {
+		d.jobs[i-1], d.jobs[i] = d.jobs[i], d.jobs[i-1]
 	}
 	for _, k := range kinds {
 		d.faults[k] = true

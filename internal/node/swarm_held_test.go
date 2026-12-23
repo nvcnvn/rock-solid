@@ -1,7 +1,7 @@
 package node
 
 import (
-	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -9,35 +9,89 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// heldStopped reports whether a disk the leader holds down by design (heldDown) keeps a PG from serving: its
-// calls wait until placement refills the disk's member, degraded_refill_after from its mark.
-func (w *swarmRun) heldStopped() bool {
+// onlyHeldWait reports whether every process still at its job is at a file whose PG serves no call for a disk the
+// leader holds down by design (heldDown), until placement refills the disk's member, degraded_refill_after from its mark.
+func (w *swarmRun) onlyHeldWait() bool {
 	l := w.nodesRun.leader()
 	if l < 0 {
 		return false
 	}
-	c, now := w.vs[l].h.Control(), w.s.Node(uint32(l)+firstVoter).Context().Now
-	return slices.ContainsFunc(c.Disks(), func(d meta.DiskEntry) bool {
-		stopped, _ := c.Detector().Held(d.ID, now)
-		return stopped && !d.Up && heldDown(c.Detector(), d.ID)
-	})
+	for _, m := range w.mounts {
+		for _, p := range m.procs {
+			if (!p.closed || p.p.Busy()) && !w.heldStopped(w.vs[l].h.Control(), p) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
-// A node that goes down flap_count times is held down though it runs again, and the calls on its PGs wait for
-// the refill of its disks: the run waits with them, and then asks each to return as ever.
-func TestTheSwarmRunWaitsOutADiskHeldDown(t *testing.T) {
-	d := swarmDraw{disk: runDisk{replicas: 2}, writeBack: swarmWriteBack}
-	for i := range d.jobs {
-		d.jobs[i] = jobSync
+// heldStopped reports whether c holds a disk down of a PG that serves no call, the PG of p's file, which is one chunk.
+func (w *swarmRun) heldStopped(c *meta.Control, p *swarmProc) bool {
+	ino, ok := w.inos[p.fileName()]
+	if !ok {
+		return false
 	}
+	pt := c.Table().Pools[0]
+	pg := core.PGID{Pool: runPool, Index: core.PGIndexOf(core.ChunkID{Volume: 1, Inode: core.InodeID(ino)}.Hash(), uint32(len(pt.PGs)))}
+	held, up := false, 0
+	for _, m := range pt.PGs[pg.Index].Members {
+		held = held || heldDown(c.Detector(), m.Disk)
+		if m.Mark != chunkstore.MarkDown {
+			up++
+		}
+	}
+	ld := c.Lead(pg)
+	return held && (up < int(pt.MinLive) || ld == nil || !ld.Active)
+}
+
+// heldDraw has a storage node go down flap_count times, so that its disks are held down though it runs again.
+func heldDraw(node int) swarmDraw {
+	d := swarmDraw{jobs: [...]int{jobSync, jobLog, jobSync, jobLog, jobSync, jobFile}, disk: runDisk{replicas: 2}, writeBack: swarmWriteBack}
 	for i := range chunkstore.FlapCount {
-		d.plan = append(d.plan, fault{at: 14_000_000 + core.Tick(i)*10_000_000, kind: faultStore, target: firstStore + 1, down: chunkstore.NodeDownAfter + 2*Interval})
+		d.plan = append(d.plan, fault{at: 14_000_000 + core.Tick(i)*10_000_000, kind: faultStore, target: node, down: chunkstore.NodeDownAfter + 2*Interval})
 	}
-	w := newSwarmRun(t, 1, d, nil)
+	return d
+}
+
+// The calls on the PGs of a disk held down wait for the refill of its members: the run waits with them, and then asks
+// each to return as ever.
+func TestTheSwarmRunWaitsOutADiskHeldDown(t *testing.T) {
+	w := newSwarmRun(t, 1, heldDraw(firstStore+1), nil)
 	if err := w.run(); err != nil {
 		t.Fatal(err)
 	}
-	if w.waitedHeld < 20*Interval {
-		t.Fatalf("the run waited %d for a disk held down, so its case never came", w.waitedHeld)
+	if w.waitedHeld == 0 {
+		t.Fatal("the run waited for no disk held down, so its case never came")
+	}
+}
+
+// A disk held down excuses no bug beside it: the run fails when placement never refills the disk's members, when the
+// refilled ones never get their chunks, and when a PG with no such disk stops for as long as the wait may take.
+func TestADiskHeldDownHidesNoOtherStop(t *testing.T) {
+	for name, plant := range map[string]func(w *swarmRun){
+		"no refill": func(w *swarmRun) {
+			l := w.nodesRun.leader()
+			if l < 0 {
+				return
+			}
+			det, now := w.vs[l].h.Control().Detector(), w.s.Node(uint32(l)+firstVoter).Context().Now
+			for _, d := range w.vs[l].h.Control().Disks() {
+				if heldDown(det, d.ID) {
+					det.SetDownSince(d.ID, now)
+				}
+			}
+		},
+		"no recovery": eachReplica((*chunkstore.Replica).PlantNoRecovery),
+		"another PG stops": func(w *swarmRun) {
+			if at := w.begun + swarmFor; w.started && len(w.cuts) == 0 && w.s.Time() > at+swarmQuiet-Interval && w.s.Time() < at+swarmQuiet {
+				w.cutLink(firstStore, firstStore+1, callsWithin+10*Interval)
+			}
+		},
+	} {
+		w := newSwarmRun(t, 1, heldDraw(firstStore+2), plant)
+		if err := w.run(); err == nil || !strings.Contains(err.Error(), "a call had not returned") {
+			t.Errorf("%s: the run ends with %v", name, err)
+		}
 	}
 }

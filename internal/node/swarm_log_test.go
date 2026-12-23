@@ -1,0 +1,241 @@
+package node
+
+import (
+	"encoding/binary"
+	"fmt"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+const (
+	swarmLogName   = "log"
+	swarmRec       = 64
+	swarmLogBehind = 4
+)
+
+// logProc is a process's place in the log job. It takes the log's lock, reads the log's tail before
+// its append, after it or both, and lets go by an unlock or by its close.
+type logProc struct {
+	// granted is when it was granted the lock it holds, id the record it appends in the hold, lost set once a
+	// call of the hold failed, and letGo while its let-go is under way.
+	granted core.Tick
+	id      uint64
+	lost    bool
+	letGo   bool
+	from    int
+}
+
+const (
+	logOpen = iota
+	logLock
+	logFirst
+	logAppend
+	logLast
+	logLetGo
+)
+
+func (p *swarmProc) logNext() {
+	w, l := p.w, &p.log
+	if p.p.Fh() == 0 {
+		if w.draining {
+			p.closed = true
+			return
+		}
+		p.step, p.failed = logLock, false
+		p.p.Open(swarmLogName, flagsAppend)
+		return
+	}
+	if l.granted == 0 && p.step != logLock {
+		p.step = logLock
+	}
+	switch p.step {
+	case logLock:
+		if w.draining || p.failed || p.rng.Chance(1, 8) {
+			p.p.Close()
+			return
+		}
+		p.step = logFirst
+		p.p.Lock(true)
+	case logFirst:
+		p.step = logAppend
+		if p.rng.Chance(1, 2) {
+			p.readLog()
+			return
+		}
+		fallthrough
+	case logAppend:
+		p.step = logLast
+		if p.trusted() {
+			l.id = w.log.append(p)
+			p.p.Append(recordBytes(l.id))
+			return
+		}
+		fallthrough
+	case logLast:
+		p.step = logLetGo
+		if p.rng.Chance(1, 2) {
+			p.readLog()
+			return
+		}
+		fallthrough
+	case logLetGo:
+		l.letGo = true
+		if w.log.holder == p {
+			w.log.holder = nil
+		}
+		if p.rng.Chance(1, 2) {
+			p.p.Lock(false)
+		} else {
+			p.p.Close()
+		}
+	}
+}
+
+// trusted reports whether the process relies on its lock: no call of the hold failed, its mount held
+// one session since the grant, and no daemon died with a write of its handle.
+func (p *swarmProc) trusted() bool {
+	return !p.log.lost && !p.m.lost[p.fh] && p.m.relies(p.log.granted)
+}
+
+func (p *swarmProc) readLog() {
+	lg := &p.w.log
+	p.log.from = max(len(lg.done)-swarmLogBehind, 0)
+	p.p.Read(int64(p.log.from*swarmRec), (len(lg.done)-p.log.from+len(lg.pend)+4)*swarmRec)
+}
+
+func (p *swarmProc) logTook(op sim.Op) {
+	w, l := p.w, &p.log
+	lg := &w.log
+	kind := op.Input[0] & 0xff
+	if op.Output[0] != 0 {
+		l.lost, p.failed = true, true
+	}
+	switch {
+	case kind == sim.FileLock && op.Input[1] == 1:
+		if op.Output[0] != 0 {
+			p.step = logLock
+			return
+		}
+		*l = logProc{granted: op.Complete}
+		if !p.trusted() {
+			l.lost = true
+			return
+		}
+		w.locks++
+		if h := lg.holder; h != nil && h != p && h.trusted() {
+			w.fail(fmt.Errorf("client %d on mount %d is granted the log's lock at %d, which client %d on mount %d holds since %d", p.client, p.m.k, op.Complete, h.client, h.m.k, h.log.granted))
+			return
+		}
+		if lg.last != nil && lg.last.m != p.m {
+			w.handed++
+		}
+		lg.holder, lg.last = p, p
+	case kind == sim.FileRead && p.trusted():
+		if p.p.AttrDrop() >= l.granted {
+			w.dropped++
+			l.lost = true
+			return
+		}
+		if err := lg.read(l.from, p.p.Data, l.id, p.m.k); err != nil {
+			w.fail(fmt.Errorf("client %d on mount %d, holding the log's lock since %d: %w", p.client, p.m.k, l.granted, err))
+			return
+		}
+		w.logReads++
+	case kind == sim.FileAppend && op.Output[0] == 0 && op.Output[1] != swarmRec:
+		w.fail(fmt.Errorf("client %d on mount %d: %s wrote %d bytes", p.client, p.m.k, swarmCall(op), op.Output[1]))
+	case l.letGo:
+		if op.Output[0] == 0 && l.id != 0 && !l.lost && !p.m.lost[p.fh] && !p.m.left(l.granted) {
+			if err := lg.kept(l.id); err != nil {
+				w.fail(fmt.Errorf("client %d on mount %d let go of the log's lock, held since %d: %w", p.client, p.m.k, l.granted, err))
+				return
+			}
+			w.appends++
+		}
+		*l = logProc{}
+	}
+}
+
+// swarmLog is what the log file must hold: done, the records a reader under the lock found, in order,
+// then pend, those appended since. A reader finds each of pend that is certain, its let-go having
+// succeeded, and any of the rest. What it misses stays missing, and what it finds stays, but for a
+// record not certain that its own mount appended, whose daemon may hold it uncommitted yet.
+type swarmLog struct {
+	done         []uint64
+	pend         []logRec
+	ids          uint64
+	holder, last *swarmProc
+}
+
+type logRec struct {
+	id      uint64
+	mount   int
+	certain bool
+}
+
+func (lg *swarmLog) append(p *swarmProc) uint64 {
+	lg.ids++
+	id := lg.ids<<16 | uint64(p.client)
+	lg.pend = append(lg.pend, logRec{id: id, mount: p.m.k})
+	return id
+}
+
+// kept takes the let-go of record id: every later reader finds it.
+func (lg *swarmLog) kept(id uint64) error {
+	if i := slices.IndexFunc(lg.pend, func(r logRec) bool { return r.id == id }); i >= 0 {
+		lg.pend[i].certain = true
+		return nil
+	}
+	if slices.Contains(lg.done, id) {
+		return nil
+	}
+	return fmt.Errorf("record %#x, which it let go of, was missing when the next holder read the log", id)
+}
+
+// read checks data, read from record from under the lock by a process of mount that appended own in its
+// hold.
+func (lg *swarmLog) read(from int, data []byte, own uint64, mount int) error {
+	var ids []uint64
+	for i := 0; i+swarmRec <= len(data); i += swarmRec {
+		id := binary.LittleEndian.Uint64(data[i:])
+		if !slices.Equal(data[i:i+swarmRec], recordBytes(id)) {
+			return fmt.Errorf("record %d reads % x", from+i/swarmRec, data[i:i+swarmRec])
+		}
+		ids = append(ids, id)
+	}
+	if len(data)%swarmRec != 0 {
+		return fmt.Errorf("the log ends %d bytes into record %d", len(data)%swarmRec, from+len(ids))
+	}
+	old := lg.done[from:]
+	if len(ids) < len(old) || !slices.Equal(ids[:len(old)], old) {
+		return fmt.Errorf("records from %d read %#x, want %#x first", from, ids, old)
+	}
+	found := ids[len(old):]
+	i, settled := 0, 0
+	var open []logRec
+	for _, r := range lg.pend {
+		if i < len(found) && found[i] == r.id {
+			if i++; len(open) == 0 && (r.certain || r.mount != mount) {
+				settled = i
+			} else {
+				open = append(open, r)
+			}
+		} else if r.certain || r.id == own {
+			return fmt.Errorf("record %#x is missing: records from %d read %#x, want %#x and then of %+v", r.id, from, ids, old, lg.pend)
+		}
+	}
+	if i < len(found) {
+		return fmt.Errorf("record %#x is out of place: records from %d read %#x, want %#x and then of %+v", found[i], from, ids, old, lg.pend)
+	}
+	lg.done, lg.pend = append(lg.done, found[:settled]...), open
+	return nil
+}
+
+func recordBytes(id uint64) []byte {
+	b := make([]byte, 0, swarmRec)
+	for i := range uint64(swarmRec / 8) {
+		b = binary.LittleEndian.AppendUint64(b, id+i<<56)
+	}
+	return b
+}

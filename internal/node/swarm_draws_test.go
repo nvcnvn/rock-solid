@@ -1,6 +1,9 @@
 package node
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // Over a night's worth of seeds, drawSwarm draws each fault kind and job on and off, a run with no fault, every
 // ordered pair of fault kinds within pairWithin, and each value of each setting.
@@ -19,6 +22,9 @@ func TestTheSwarmRunDrawsEveryFeature(t *testing.T) {
 		}
 		for _, j := range d.jobs {
 			jobs[j]++
+		}
+		if slices.Contains(d.jobs[:], jobSync) && d.jobs[0] != jobSync && d.jobs[2] != jobSync && d.jobs[4] != jobSync {
+			t.Fatalf("seed %d has the commit job and no writer: %v", seed, d.jobs)
 		}
 		if len(d.plan) == 0 {
 			quiet++

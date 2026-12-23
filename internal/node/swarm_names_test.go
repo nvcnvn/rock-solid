@@ -15,6 +15,43 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
+const (
+	swarmShared     = 2
+	swarmOwnName    = "t"
+	swarmSharedName = "s"
+)
+
+// nameNext makes the names job's next call: it creates its own name or a shared one, renames its own
+// over a shared one, unlinks and opens either, closing what it opened first.
+func (p *swarmProc) nameNext() {
+	if p.p.Fh() != 0 {
+		p.p.Close()
+		return
+	}
+	if p.w.draining {
+		p.closed = true
+		return
+	}
+	own, shared := fmt.Sprintf("%s%d", swarmOwnName, p.slot), fmt.Sprintf("%s%d", swarmSharedName, p.rng.Below(swarmShared))
+	name := own
+	if p.rng.Chance(1, 2) {
+		name = shared
+	}
+	switch p.rng.Below(5) {
+	case 0, 1:
+		p.p.Create(name, flagsCreate)
+	case 2:
+		p.p.Rename(own, shared)
+	case 3:
+		p.p.Unlink(name)
+	case 4:
+		p.p.Open(name, flagsRead)
+	}
+}
+
+// namesWithin is how long the search for an order of one name's calls may take; it takes well under a second.
+const namesWithin = time.Minute
+
 // What a call did to one name, as the names model takes it.
 const (
 	nameSet = iota
@@ -67,7 +104,8 @@ func setName(at uint64, o nameOp) uint64 {
 
 // namesChecked checks every call on names in the run's history: each name's calls fit one order in
 // which each took effect between its start and its return, one that failed EIO or ESTALE or never returned at
-// any time since its start or never: a create whose file another call removed before its open fails ESTALE. It returns how many calls it placed.
+// any time since its start or never: a create whose file another call removed before its open fails ESTALE. It returns
+// how many effects of the names job's calls it placed.
 func (w *swarmRun) namesChecked() (int, error) {
 	ops := w.hist.Ops()
 	byName := map[string][]porcupine.Operation{}
@@ -113,7 +151,12 @@ func (w *swarmRun) namesChecked() (int, error) {
 	}
 	placed := 0
 	for _, name := range names {
-		if at, ok := illegal(byName[name]); !ok {
+		switch porcupine.CheckOperationsTimeout(namesModel, byName[name], namesWithin) {
+		case porcupine.Unknown:
+			return placed, fmt.Errorf("no answer within %v whether the %d calls on name %q fit one order", namesWithin, len(byName[name]), name)
+		case porcupine.Illegal:
+			at := illegal(byName[name])
+
 			from := int64(at)
 			for _, o := range byName[name] {
 				if o.Return == int64(at) {
@@ -128,13 +171,15 @@ func (w *swarmRun) namesChecked() (int, error) {
 			}
 			return placed, fmt.Errorf("the calls on name %q that returned by %d fit no order; the last of them:%s", name, at, b.String())
 		}
-		placed += len(byName[name])
+		if name[:1] == swarmOwnName || name[:1] == swarmSharedName {
+			placed += len(byName[name])
+		}
 	}
 	return placed, nil
 }
 
-// illegal is when the first call returned with which ops fit no order, false if they do.
-func illegal(ops []porcupine.Operation) (core.Tick, bool) {
+// illegal is when the first call returned with which ops, which fit no order, stop fitting one.
+func illegal(ops []porcupine.Operation) core.Tick {
 	fits := func(by int64) bool {
 		var cut []porcupine.Operation
 		for _, o := range ops {
@@ -149,10 +194,7 @@ func illegal(ops []porcupine.Operation) (core.Tick, bool) {
 			}
 			cut = append(cut, o)
 		}
-		return porcupine.CheckOperationsTimeout(namesModel, cut, 10*time.Second) != porcupine.Illegal
-	}
-	if fits(math.MaxInt64 - 1) {
-		return 0, true
+		return porcupine.CheckOperationsTimeout(namesModel, cut, namesWithin) != porcupine.Illegal
 	}
 	var ends []int64
 	for _, o := range ops {
@@ -167,5 +209,5 @@ func illegal(ops []porcupine.Operation) (core.Tick, bool) {
 		}
 		return 1
 	})
-	return core.Tick(ends[min(i, len(ends)-1)]), false
+	return core.Tick(ends[min(i, len(ends)-1)])
 }
