@@ -276,6 +276,27 @@ func (w *walk) near() {
 		{more, slow, ask, func() { w.give(i, 2) }, full, free, w.chunkWrite, func() { w.give(i, 1) }, func() { w.give(i, 1) }, prompt, w.crash},
 		{more, ask, full, more, w.chunkWrite, w.chunkWrite, free, ask, w.crash},
 	}
+	// The word of replica i that it wrote all it has is held back while the checkpoint fails on the
+	// other's piece, and comes once the next one, begun with a write waiting, has asked for more.
+	other := 1 - i
+	word := func() {
+		for range 40 {
+			b := w.backs[i]
+			if len(b) > 0 && b[0].Kind == loop.ReplyPiece && len(b[0].Data) == 0 {
+				return
+			}
+			w.give(i, 1)
+			w.poke()
+			w.steps(40)
+		}
+	}
+	waiting := func() {
+		w.r.S.RemoteFull()
+		w.r.S.Log().Hold()
+		w.r.Write(storetest.Chunk(1), 0, storetest.Fill(core.BlockSize, 7), 0)
+	}
+	orders = append(orders, []func(){more, func() { w.slowR = [2]bool{true, true} }, ask, word, full,
+		func() { w.slowR[other] = false; w.give(other, 1000) }, free, waiting, func() { w.give(i, 1) }, prompt, w.chunkWrite, w.crash})
 	k := w.rnd.Below(uint64(len(orders)))
 	w.say("near %d of %d", k, i)
 	w.n.Near++

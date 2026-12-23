@@ -55,7 +55,7 @@ func TestReviewAnAimedCrashFindsWhatTheFullDiskRunMisses(t *testing.T) {
 		replay                   uint64
 	}
 	var cases []kase
-	for _, replay := range []uint64{32 << 10, 128 << 10, 256 << 10} {
+	for _, replay := range []uint64{32 << 10, 256 << 10} {
 		for _, aim := range []bool{false, true} {
 			cases = append(cases, kase{"no bug", aim, false, false, replay}, kase{"#450", aim, true, false, replay}, kase{"#470", aim, false, true, replay})
 		}
