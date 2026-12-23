@@ -532,7 +532,7 @@ Looked(w, h) ==
 Look(w) ==
     /\ w \in writes /\ w.st \in {"raise", "up"} /\ w.look \notin {"dirty", "settling"} /\ Live(w.n) /\ Free(w.n, w.i)
     /\ ~gone[w.i] /\ entry[w.i] = None /\ ~MayRaise(w)
-    /\ writes' = (writes \ {w}) \cup {Looked(w, Held(w.n, w.i))}
+    /\ writes' = (writes \ {w}) \cup {[Looked(w, Held(w.n, w.i)) EXCEPT !.av = IF w.st = "up" THEN Held(w.n, w.i)[3] ELSE @]}
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, punches,
                    opens, opening, reg, grace, rereg, fence, inc, purger, budget, ghost, flags>>
     /\ Takes(IF Unread(w, Held(w.n, w.i)) THEN {w.n} ELSE {}, w.i)
@@ -607,12 +607,13 @@ TruncateDown(i, s) ==
                    grace, rereg, fence, inc, purger, flags, held>>
 
 \* truncate() up, from any node: with no purge pending it looks at its gap, and commits the size
-\* once it may, again with none pending. One that finds the file as long already ends.
+\* once it may, again with none pending. One that finds the file as long already ends. One that a node
+\* sent before its lease ended may commit later, if the attributes are those it last looked at.
 TruncateUp(n, i, s) ==
     /\ ~gone[i] /\ budget.t > 0 /\ s > size[i] /\ Ready(n) /\ Free(n, i)
     /\ ~(ExtendFinishesPurge /\ entry[i] # None)
     /\ LET w0 == [id |-> MaxWrites + budget.t, n |-> n, i |-> i, b |-> s - 1, ext |-> TRUE,
-                        av |-> 0, made |-> 0, dead |-> FALSE, look |-> "no", seen |-> {}, fresh |-> FALSE, bad |-> {}, clear |-> NoClear, st |-> "up"]
+                        av |-> aver[i], made |-> 0, dead |-> FALSE, look |-> "no", seen |-> {}, fresh |-> FALSE, bad |-> {}, clear |-> NoClear, st |-> "up"]
            w == IF MustLook(w0, Current(i)) THEN Looked(w0, Current(i)) ELSE [w0 EXCEPT !.bad = Bad(w0)]
        IN IF ~Looks
           THEN /\ size' = [size EXCEPT ![i] = s]
@@ -627,12 +628,13 @@ TruncateUp(n, i, s) ==
     /\ Takes({n}, i)
 
 CommitUp(w) ==
-    /\ w \in writes /\ w.st = "up" /\ Live(w.n) /\ Free(w.n, w.i)
-    /\ IF gone[w.i] \/ w.b < size[w.i]
+    /\ w \in writes /\ w.st = "up" /\ Free(w.n, w.i)
+    /\ IF gone[w.i] \/ w.b < size[w.i] \/ (~Live(w.n) /\ w.av # aver[w.i])
        THEN writes' = writes \ {w} /\ UNCHANGED <<size, aver, flags>>
        ELSE /\ ~(ExtendFinishesPurge /\ entry[w.i] # None)
-            /\ MayRaise(w)
-            /\ IF Held(w.n, w.i)[3] # aver[w.i]
+            /\ IF Live(w.n) THEN MayRaise(w)
+               ELSE ~Looks \/ (w.look \notin {"dirty", "settling"} /\ ~MustLook(w, Current(w.i)))
+            /\ IF Live(w.n) /\ Held(w.n, w.i)[3] # aver[w.i]
                THEN UNCHANGED <<writes, size, aver, flags>>
                ELSE /\ writes' = writes \ {w}
                     /\ flags' = [flags EXCEPT !.exposed = @ \/ Exposes(data, w.i, size[w.i], w.b + 1)
@@ -641,7 +643,7 @@ CommitUp(w) ==
                     /\ aver' = [aver EXCEPT ![w.i] = @ + 1]
     /\ UNCHANGED <<alloc, linked, orphan, gone, data, exists, seen, entry, punches, opens,
                    opening, reg, grace, rereg, fence, inc, purger, budget, ghost>>
-    /\ Takes(IF gone[w.i] THEN {} ELSE {w.n}, w.i)
+    /\ Takes(IF gone[w.i] \/ ~Live(w.n) THEN {} ELSE {w.n}, w.i)
 
 \* A file with no chunk and no entry pending leaves none.
 Frees(i) == \E more \in Fills(entry[i], 0, alloc[i]) :
@@ -705,15 +707,17 @@ FenceApply(n) ==
                    punches, opens, opening, reg, grace, rereg, inc, purger, budget, ghost, flags, held>>
 
 \* Once acknowledged, the session leaves the table, and owners drop its opens. A MetaStore
-\* transaction it sent before its lease ended can still commit: a router holds one for an
-\* election and sends it again on its own timer.
+\* transaction it sent before its lease ended can still commit: the group's leader took it before
+\* its table showed the fence, and it applies after. A leader whose table shows the fence refuses
+\* one (models/sessions/sessions_txn.tla), a rule the purge does not rely on: here one may come at
+\* any later time.
 FenceAck(n) ==
     /\ fence[n] \in {"applied", "committed"}
     /\ fence' = [fence EXCEPT ![n] = IF @ = "applied" THEN "acked" ELSE "down"]
     /\ reg' = [i \in Inodes |-> reg[i] \ {n}]
     /\ opens' = [opens EXCEPT ![n] = {}]
     /\ opening' = [opening EXCEPT ![n] = [i \in Inodes |-> "no"]]
-    /\ writes' = IF fence[n] = "applied" THEN {w \in writes : w.n # n \/ w.st \in {"raise", "size"}}
+    /\ writes' = IF fence[n] = "applied" THEN {w \in writes : w.n # n \/ w.st \in {"raise", "size", "up"}}
                  ELSE writes
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, punches,
                    grace, rereg, inc, budget, ghost, flags>>
