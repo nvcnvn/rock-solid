@@ -109,4 +109,20 @@ UnprovenOrder ==
        /\ run'[2] = run[2] \/ (run[1] = 2 /\ left(2, Max(dlog[2][2])))
        /\ run'[3] = run[3] \/ (run[2] = 2 /\ (\E x \in dec : x.k = 3) /\ left(3, Min(dlog[3][2])))
 SpecFormerUnproven == Init /\ [][Next /\ UnprovenOrder]_vars
+
+\* ci-former-under-gated, neg-former-newest-only: disk 3, the primary PG 2 moves off, logs y alone, its sends to the
+\* others never landing, and keeps it gated once it left. x, acknowledged, rots on the two members, which restart:
+\* disk 3 maps it still, under y (#406). Disk 3 does not restart: replay would gate x too, under y, and as neither the
+\* spec nor the store serves a version gated under a later one, x would have no source (PrimarySource breaks).
+FormerUnderGatedPlans ==
+    {[Plan(MoveOut3, TwoOnPG2, {"rot", "norot3", "restart", "aftermoves", "formers"}) EXCEPT !.k = 4]}
+UnderGatedOrder ==
+    /\ vers' = vers \/ \A n \in Node : ep[n] = 2
+    /\ Held2(1) <= 1 /\ Held2(2) <= 1
+    /\ step # 2 \/ step' = 2 \/ (Held2(3) = 2 /\ Held2(1) = 1 /\ Held2(2) = 1)
+    /\ rot'[1] \subseteq rot[1] \/ rot[2] # {}
+    /\ run'[2] = run[2] \/ rot[1] # {}
+    /\ run'[1] = run[1] \/ run[2] > 1
+    /\ run'[3] = run[3]
+SpecUnderGated == Init /\ [][Next /\ UnderGatedOrder]_vars
 =============================================================================
