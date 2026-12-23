@@ -198,6 +198,23 @@ func TestAnInitOfAnotherMajorEndsServeWithItsError(t *testing.T) {
 	}
 }
 
+// A device that fails its daemon leaves a mount that lives, which a successor may take, so a stop
+// says no goodbye for it; one never attached, or whose connection the kernel ended, does not.
+func TestAMountLivesUntilTheKernelEndsItsConnection(t *testing.T) {
+	if New(Config{}).Lives() {
+		t.Fatal("a daemon with no device holds a mount that lives")
+	}
+	k := newFakeKernel(t)
+	k.d.broken = errors.New("the state's write failed")
+	if k.d.Serving() || !k.d.Lives() {
+		t.Fatalf("with its device failed: serving %v, lives %v", k.d.Serving(), k.d.Lives())
+	}
+	k.d.broken = ErrGone
+	if k.d.Lives() {
+		t.Fatal("a mount whose connection the kernel ended lives")
+	}
+}
+
 // A process's supplementary groups and CAP_DAC_OVERRIDE come from its /proc status; one whose
 // status cannot be read, or lacks either line, has no credentials.
 func TestAnOpenersCredentialsComeFromItsProcStatus(t *testing.T) {

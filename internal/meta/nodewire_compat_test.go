@@ -129,7 +129,7 @@ var nodeWire = map[string]nodeWireCodec{
 		},
 		func(pool core.BufPool, m *core.Msg) ([]ReplicaRef, error) { return DecodeDelete(pool, m, nil) }),
 	"SessionBeat": nodeWireCodec{func(pool core.BufPool, m *core.Msg) {
-		b := SessionBeat{Session: 300, Incarnation: 1 << 40, Request: 1<<32 | 5, Sent: 700, Answered: 1<<32 | 4, Arrived: 600, Issuer: Issuer{Term: 200, Start: 900},
+		b := SessionBeat{Session: 300, Incarnation: 1 << 40, Request: 1<<32 | 5, Sent: 700, Answered: 1<<32 | 4, Arrived: 600, Issuer: Issuer{Term: 200, Start: 900}, Leaving: true,
 			Pools: []PoolBeat{{Pool: 140, Ask: 150, Buffered: 160, Held: 170, Flushed: 180}}}
 		_ = EncodeSessionBeat(pool, 1, &b, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
@@ -288,6 +288,21 @@ func TestANodeReportCutBeforeItsVolumeListsIsRefused(t *testing.T) {
 	var nr NodeReport
 	if err := DecodeNodeReport(pool, &m, &nr); err == nil {
 		t.Errorf("a report cut before its volume lists decodes, unacked %v (sent %v)", nr.Unacked, full.Unacked)
+	}
+}
+
+// A heartbeat that ends before its goodbye flag, as builds before the goodbye send it, decodes whole
+// and is not leaving: the leader of an upgraded control plane renews daemons not upgraded yet.
+func TestAHeartbeatOfABuildBeforeTheGoodbyeIsNotLeaving(t *testing.T) {
+	pool := sim.NewPool(1<<20, 0)
+	body, m := seedBody(t, pool, nodeWire["SessionBeat"])
+	var msg core.Msg
+	if err := encodeBody(pool, m.group, m.kind, m.token, body[:len(body)-1], &msg); err != nil {
+		t.Fatal(err)
+	}
+	var b SessionBeat
+	if err := DecodeSessionBeat(pool, &msg, &b); err != nil || b.Leaving || b.Session != 300 || len(b.Pools) != 1 || b.Pools[0].Flushed != 180 {
+		t.Fatalf("decodes to %+v, %v", b, err)
 	}
 }
 

@@ -21,10 +21,21 @@ func (w *wbRun) SetPools(pools []meta.PoolGrant)              { w.g.SetPools(poo
 func (w *wbRun) WantsTable() bool                             { return w.g.WantsTable() }
 func (w *wbRun) Ready() bool                                  { return w.g.Ready() }
 
-// Quit starts nothing: the run stops no process gracefully.
-func (w *wbRun) Quit(_ *core.Context, acts []core.Action) []core.Action { return acts }
-func (w *wbRun) Detached() bool                                         { return false }
-func (w *wbRun) Owing(dst []uint64) []uint64                            { return dst }
+// Quit serves what the kernel queued, which finds the ended connection, and commits what is owed, as
+// fuse.Daemon.Quit does.
+func (w *wbRun) Quit(ctx *core.Context, acts []core.Action) []core.Action {
+	c := w.ctx(ctx)
+	acts = w.serve(c, acts, -1)
+	w.out.Reset()
+	if w.unmounted {
+		w.g.Gone(c, &w.out)
+	}
+	w.g.Quit(c, 1_700_000_000_000_000_000+int64(c.Now)*1000, &w.out)
+	return w.flush(c, acts)
+}
+func (w *wbRun) Detached() bool              { return false }
+func (w *wbRun) Lives() bool                 { return w.mounted && !w.unmounted }
+func (w *wbRun) Owing(dst []uint64) []uint64 { return w.g.Owing(dst) }
 
 func (w *wbRun) Initialized() bool {
 	_, ok := w.g.Params()
@@ -72,9 +83,8 @@ func (w *wbRun) SetMembership(ctx *core.Context, plans []meta.Group, disks []met
 func (w *wbRun) done(ctx *core.Context) {
 	p := &w.sr.nl
 	for _, s := range p.Steps {
-		if s == StepAttach {
-			w.mounted = true
-		}
+		w.mounted = w.mounted || s == StepAttach
+		w.exited = w.exited || s == StepStop
 	}
 	p.Steps = p.Steps[:0]
 	w.observe(ctx, &p.Out)
