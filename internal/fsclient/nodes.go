@@ -8,6 +8,8 @@ import (
 
 // node is what the machine knows of an inode.
 type node struct {
+	// attr is what the owner stored, its size and ctime by one Txn: a drain keeps a write sent under a truncate's
+	// ctime or a later one, so a ctime made here, or an older size beside a newer ctime, hides the cut from it.
 	attr meta.Attr
 	// parent is a directory's, read with its attributes.
 	parent uint64

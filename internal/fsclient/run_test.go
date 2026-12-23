@@ -284,7 +284,11 @@ type fsRun struct {
 	// inodes are the current state's inodes at the last check, orphaned the orphans seen not yet
 	// freed, and frees the orphans freed.
 	inodes, orphaned map[uint64]bool
-	frees            int
+	// stored are the sizes that each file had, each with the ctime it had then, and unheld the first pair that a
+	// node held and the file never had.
+	stored map[storedPair]bool
+	unheld error
+	frees  int
 	// ended is set for the check at the end of the quiet time, dumped once the run has logged its
 	// state at -seeds.dump-at.
 	ended, dumped bool
@@ -374,7 +378,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	set.SlewClocks()
 	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]map[uint64]bool{}, freed: map[uint64]meta.Purge{},
 		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, names: map[uint64]string{}, freedReads: map[int]bool{}, droppedReads: map[int]bool{},
-		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}, sizeRun: sizeRun{sizing: size != 0, volSize: size}}
+		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}, stored: map[storedPair]bool{}, sizeRun: sizeRun{sizing: size != 0, volSize: size}}
 	r.files = [2]runFile{{name: "a"}, {name: "b"}}
 	r.ds = make([]*daemon, 2)
 	r.kernel, r.adversary = draw(seed)
@@ -405,6 +409,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	r.inv.Register(invResumeTrust, func() error { return r.trustErr })
 	r.inv.Register(invWedged, func() error { return r.wedgedErr })
 	r.inv.Register(invTruncCut, func() error { return r.tg.err })
+	r.inv.Register(invHeldStored, func() error { return r.unheld })
 	r.inv.Register(invAdopted, r.adoptedErr)
 	r.inv.Register(invExportCheck, r.exportChecked)
 	r.inv.Register(invCloseToOpen, r.closeToOpen)
