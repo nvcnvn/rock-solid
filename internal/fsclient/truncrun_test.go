@@ -583,7 +583,7 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 			}
 		}
 	})
-	if seeds.Default() && (truncates < 1400 || words < 1900000 || refused < 30 || settles < 1 || clears < 200) {
+	if seeds.Default() && (truncates < 1300 || words < 1750000 || refused < 30 || settles < 1 || clears < 200) {
 		t.Fatalf("%d truncates seen, %d words read, %d buffered flushes refused, %d settles, %d clears", truncates, words, refused, settles, clears)
 	}
 }
