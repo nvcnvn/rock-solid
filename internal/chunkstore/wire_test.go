@@ -1,19 +1,17 @@
 package chunkstore
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/testenv"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
@@ -216,43 +214,16 @@ func TestWireVersionPacking(t *testing.T) {
 	}
 }
 
-func readWireGolden(t *testing.T) map[string][]byte {
-	t.Helper()
-	f, err := os.Open("testdata/wire_golden.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	golden := map[string][]byte{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		name, h, ok := strings.Cut(line, " ")
-		b, err := hex.DecodeString(h)
-		if !ok || err != nil {
-			t.Fatalf("bad golden line %q", line)
-		}
-		golden[name] = b
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return golden
-}
-
-// wire_golden.txt is frozen wire format; the test reads it, never the reverse.
+// Every kind's frame is the one testdata/wire_golden.txt froze.
 func TestWireGolden(t *testing.T) {
-	golden := readWireGolden(t)
+	frames := map[string][]byte{}
 	for _, c := range wireCases() {
-		want, ok := golden[c.name]
-		if !ok {
-			t.Fatalf("%s: missing from the fixture", c.name)
-		}
-		if got := encodeMsg(c.msg); !bytes.Equal(got, want) {
-			t.Fatalf("%s: encoded\n%x\nwant\n%x", c.name, got, want)
+		frames[c.name] = encodeMsg(c.msg)
+	}
+	golden := testenv.Frozen(t, "testdata/wire_golden.txt", frames)
+	for name, got := range frames {
+		if want, ok := golden[name]; !ok || !bytes.Equal(got, want) {
+			t.Errorf("%s: encoded\n%x\nwant\n%x", name, got, want)
 		}
 	}
 	if len(golden) != len(wireCases()) {

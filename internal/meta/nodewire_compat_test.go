@@ -1,18 +1,14 @@
 package meta
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
-	"encoding/hex"
-	"fmt"
-	"os"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/testenv"
 )
 
 // nodeWireCodec is a node-wire kind's sample message and its decode, then encode again, false for
@@ -245,13 +241,17 @@ func TestNodeWireIgnoresAFieldALaterReleaseAppends(t *testing.T) {
 // testdata/nodewire_golden.txt, decodes to the fields it holds, and this release's encoding of the
 // same sample starts with it, so a field is only ever appended, never changed in place.
 func TestNodeWireReadsTheFirstReleasesMessages(t *testing.T) {
-	golden := readNodeWireGolden(t)
+	bodies := map[string][]byte{}
+	for name, c := range nodeWire {
+		bodies[name], _ = seedBody(t, sim.NewPool(1<<20, 0), c)
+	}
+	golden := testenv.Frozen(t, "testdata/nodewire_golden.txt", bodies)
 	for name, c := range nodeWire {
 		pool := sim.NewPool(1<<20, 0)
 		body, m := seedBody(t, pool, c)
 		old, ok := golden[name]
 		if !ok {
-			t.Errorf("%s: missing from testdata/nodewire_golden.txt, whose line would be\n%s %x", name, name, body)
+			t.Errorf("%s: missing from testdata/nodewire_golden.txt (-frozen.update adds it)", name)
 			continue
 		}
 		if !bytes.HasPrefix(body, old) {
@@ -307,32 +307,4 @@ func seedBody(t *testing.T, pool core.BufPool, c nodeWireCodec) ([]byte, msgHead
 		t.Fatalf("sample does not frame: %v", err)
 	}
 	return bytes.Clone(body), msgHeader{g, tok, k}
-}
-
-func readNodeWireGolden(t *testing.T) map[string][]byte {
-	t.Helper()
-	f, err := os.Open("testdata/nodewire_golden.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	golden := map[string][]byte{}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 1<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		name, h, ok := strings.Cut(line, " ")
-		b, err := hex.DecodeString(h)
-		if !ok || err != nil {
-			t.Fatalf("bad golden line %q", line)
-		}
-		golden[name] = b
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(fmt.Errorf("testdata/nodewire_golden.txt: %w", err))
-	}
-	return golden
 }
