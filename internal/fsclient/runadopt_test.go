@@ -152,7 +152,7 @@ func (d *daemon) cutFlush() {
 		n++
 		return !d.cutDone && (limit < 0 || n <= limit)
 	}
-	d.g.Flush(d.ctx, &d.out, func(uint32) *Creds { return &Creds{} }, func() {
+	d.g.Flush(d.ctx, &d.out, d.opener, func() {
 		if happens() {
 			d.snapshot()
 		}

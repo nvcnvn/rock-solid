@@ -79,6 +79,12 @@ type node struct {
 	// appendFetch is set when the node takes a lock key of the file: its next O_APPEND WRITE reads
 	// the attributes first.
 	appendFetch bool
+	// others is the committed size as another node last left it, told the last size a reply gave the
+	// kernel, shift how far past the kernel's offset the node's last O_APPEND call under a lock went, whose
+	// last WRITE ended at the offset next.
+	others, told, shift, next uint64
+	// failed is set by an O_DIRECT WRITE that failed, until a truncate that may be its undoing fails (undoes).
+	failed bool
 	// refetch is set when the session lease runs again while the file is open, or the node takes a
 	// lock key of it, until a fetch sent since takes its attributes: its next READ fetches them first.
 	refetch bool
@@ -98,6 +104,8 @@ type handle struct {
 	// O_RDONLY by this daemon: which mode a predecessor's had its state does not say.
 	direct   bool
 	readOnly bool
+	// odirect is set while the kernel's open flags of it hold O_DIRECT, as its open or last WRITE said.
+	odirect bool
 	// counted is set once its release counted its lost.
 	counted      bool
 	lost         fuseproto.Errno
@@ -146,6 +154,9 @@ func (n *node) transfer(r *fuseproto.Request, now int64, direct bool) {
 func (m *Machine) bring(n *node, from, a *meta.Attr) {
 	if n.attr != *from && (from == a || !m.plant.cutUnmarked) {
 		n.lowered = m.seq
+	}
+	if n.attr != *from {
+		n.others = from.Size
 	}
 	n.attr = *a
 }
@@ -291,7 +302,7 @@ func (s *span) overlaps(lo, hi uint64, pid uint32) bool {
 // it holds the inode, past held lookups, at another size or mtime (fuse_change_attributes).
 func dropping(n *node, a *meta.Attr, held uint64) {
 	n.dropped = n.dropped || n.lookups > held && (a.Size != n.size || a.Mtime != n.mtime)
-	n.size, n.mtime, n.top = a.Size, a.Mtime, max(n.top, a.Mtime)
+	n.size, n.told, n.mtime, n.top = a.Size, a.Size, a.Mtime, max(n.top, a.Mtime)
 }
 
 func (m *Machine) node(ino uint64) *node {

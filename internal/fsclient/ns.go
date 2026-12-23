@@ -447,6 +447,13 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if o.req.Opcode == fuseproto.OpFallocate {
 			s.Size = max(s.Size, shown(n).Size)
 		}
+		if m.asksCall(o, out) {
+			return
+		}
+		if !m.undoes(o, n) {
+			m.fail(o, EIO, out)
+			return
+		}
 		if resize {
 			was = shown(n).Size
 		}
@@ -553,6 +560,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 		if cut {
 			n.written, n.lowered = min(n.written, s.Size), m.seq
+			if n.attr == o.attr {
+				n.others = min(n.others, s.Size)
+			}
 		}
 		if o.carry {
 			m.committed(o, n)
@@ -578,7 +588,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			// another node's commit: shown 1 ns short with no timeout, the next fetch's mtime differs
 			// and drops them, so the lock's next holder reads that commit.
 			a.Mtime--
-			n.size, n.mtime, n.top = a.Size, a.Mtime, a.Mtime
+			n.size, n.told, n.mtime, n.top = a.Size, a.Size, a.Mtime, a.Mtime
 		} else {
 			_, valid = m.timeouts(ino, a.Mode)
 		}

@@ -163,7 +163,7 @@ func TestAHandleACreateGivesOnItsOpenersCredentialsIsListedBeforeItsReply(t *tes
 	out := &MountOutput{Openers: h.openers}
 	var listed []Handle
 	n := 0
-	g.Flush(&h.ctx, out, func(uint32) *Creds { return &Creds{} }, func() { listed = g.Handles(listed[:0]) }, func(frame []byte) {
+	g.Flush(&h.ctx, out, func(Opener) *Creds { return &Creds{} }, func() { listed = g.Handles(listed[:0]) }, func(frame []byte) {
 		_, body, err := fuseproto.DecodeReply(frame)
 		if err != nil || len(body) < 128 {
 			t.Fatalf("reply %x, %v", frame, err)

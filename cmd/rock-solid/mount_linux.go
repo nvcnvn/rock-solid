@@ -42,6 +42,8 @@ type mount struct {
 	since, loggedAt          core.Tick
 	losses                   []fsclient.Loss
 	detached                 bool
+	// callers is why the daemon can't read a caller's system call (fuse.CallsReadable).
+	callers string
 }
 
 // logAfter is how long a mount waits before its log says why, and stuckAfter how long it may take
@@ -51,6 +53,10 @@ const logAfter, stuckAfter core.Tick = 5_000_000, 30_000_000
 func newMount(cfg nodeConfig, td *tcp.Driver, pr *node.Process) *mount {
 	m := &mount{drv: &mountDriver{Driver: td}, path: cfg.MountPath, holder: cfg.Holder, adoptOlder: cfg.AdoptOlderState, pr: pr}
 	m.Daemon = fuse.New(fuse.Config{Volume: cfg.Mount, Inc: rand.Uint64(), StateFailed: m.unhold})
+	if err := fuse.CallsReadable(); err != nil {
+		m.callers = err.Error()
+		log.Printf("mount %s: cannot tell a program's truncate from the kernel's own after a failed O_DIRECT write, so one may fail with EIO: %v", m.path, err)
+	}
 	return m
 }
 
@@ -211,7 +217,7 @@ func (m *mount) logWaiting(ctx *core.Context) {
 
 // fact is the mount as the node's facts show it at ctx.Now.
 func (m *mount) fact(ctx *core.Context) ops.Mount {
-	f := ops.Mount{Volume: m.Volume(), Path: m.path, State: "mounted"}
+	f := ops.Mount{Volume: m.Volume(), Path: m.path, State: "mounted", Callers: m.callers}
 	m.Fact(ctx.Now, &f)
 	switch {
 	case errors.Is(m.pr.Err, meta.ErrOldRelease):

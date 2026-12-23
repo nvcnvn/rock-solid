@@ -45,6 +45,8 @@ type mount struct {
 	// creds are the credentials of each process ID beyond a request's, none when nil and no
 	// groups and no capability when missing.
 	creds map[uint32]*Creds
+	// call is the one a SETATTR of a size through a handle is sent by, ftruncate unless set.
+	call Call
 	// keepOpeners, or held, keeps the openers the machine asks for in openers, unanswered.
 	keepOpeners bool
 	openers     []Opener
@@ -78,7 +80,7 @@ func newMount(t testing.TB, cfg Config) *mount {
 	m.left = meta.SessionLease
 	// The kernel asks for the root's attributes before anything is made in it.
 	m.node(meta.RootInode).attr = rootAttr
-	return &mount{t: t, m: m, s: s, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: 1_000_000_000, data: map[uint64][]byte{}, vers: map[core.ChunkID]uint64{}}
+	return &mount{t: t, m: m, s: s, call: CallTruncate, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: 1_000_000_000, data: map[uint64][]byte{}, vers: map[core.ChunkID]uint64{}}
 }
 
 // apply applies t as a shard does, refusing it first if it does not pass Check.
@@ -167,7 +169,7 @@ func (h *mount) serve() {
 			}
 			c, ok := h.creds[p.PID]
 			if !ok {
-				c = &Creds{}
+				c = &Creds{Call: h.call}
 			}
 			h.m.OpenerDone(&h.ctx, p.Token, c, &h.out)
 		}

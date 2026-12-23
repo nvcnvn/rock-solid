@@ -75,7 +75,7 @@ func (k Kernel) Resends() bool { return k.since(release(6, 9, 0)) }
 // Mount mounts a FUSE filesystem on kernel k whose CLOCK_BOOTTIME is now, recording its processes'
 // operations in h. Its first request is INIT; a process's operation waits for INIT's reply.
 func (k Kernel) Mount(now func() core.Tick, h *History) *Mount {
-	m := &Mount{k: k, now: now, hist: h, replies: map[uint64]func(int32, []byte) error{}, closing: map[uint64]bool{},
+	m := &Mount{k: k, now: now, hist: h, replies: map[uint64]func(int32, []byte) error{}, closing: map[uint64]bool{}, undoing: map[uint32]bool{},
 		dentries: map[string]dentry{}, inodes: map[uint64]*inode{}}
 	m.send(&fuseproto.Request{Opcode: fuseproto.OpInit, Init: fuseproto.InitIn{Major: 7, Minor: k.minor, MaxReadahead: 128 << 10,
 		Flags: k.flags}}, m.initReply)
