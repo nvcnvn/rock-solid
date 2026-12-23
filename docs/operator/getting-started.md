@@ -84,11 +84,11 @@ rock-solid: waiting: refused: pool 1: chunkstore: too few failure domains for th
 pool 1 set
 ```
 
-Then a 10 GiB filesystem volume in that pool. It is volume 1, the one the node waits to mount:
+Then a 1 GiB filesystem volume in that pool. It is volume 1, the one the node waits to mount:
 
 <!-- output: exact -->
 ```console
-$ rock-solid volume create -pool 1 -size 10737418240 -ctl 1=127.0.0.1:7000 -peers 2=127.0.0.1:7100
+$ rock-solid volume create -pool 1 -size 1073741824 -ctl 1=127.0.0.1:7000 -peers 2=127.0.0.1:7100
 volume 1 created
 ```
 
@@ -103,10 +103,10 @@ $ cat /mnt/rs/hello.txt
 hello
 $ df -h /mnt/rs
 Filesystem      Size  Used Avail Use% Mounted on
-rock-solid:1     10G  4.0K   10G   1% /mnt/rs
+rock-solid:1    1.0G  4.0K  1.0G   1% /mnt/rs
 ```
 
-`df` shows the volume's 10 GiB size: a volume's size is a quota on the sum of its files' sizes.
+`df` shows the volume's 1 GiB size: a volume's size is a quota on the sum of its files' sizes.
 
 ## 6. Read the cluster's health
 
