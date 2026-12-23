@@ -410,8 +410,8 @@ type replicaPlants struct {
 	// blocks a recovery write leaves out when it reads the source rather than when it is ordered
 	// (the epoch change model's RecoveryCoversAtRead).
 	noRecovery, coverAtRead bool
-	// fullNoSource reads no recovery from a member down for a full log, fullOnlyAtDecision none the decision did not count, formerNoSource none from a disk the interval left, formerGatedNoSource none at a former's gated version (the epoch change model's FullNoSource, FullOnlyAtDecision, FormerNoSource, FormerGatedNoSource); trustPG takes a request's PG as its client names it, not by its chunk's hash.
-	fullNoSource, fullOnlyAtDecision, trustPG, formerNoSource, formerGatedNoSource bool
+	// fullNoSource reads no recovery from a member down for a full log, fullOnlyAtDecision none the decision did not count, formerNoSource none from a disk the interval left, formerGatedNoSource none at a former's gated version, formerNewestOnly none from a former that logged a later one (the epoch change model's FullNoSource, FullOnlyAtDecision, FormerNoSource, FormerGatedNoSource, FormerNewestOnly); trustPG takes a request's PG as its client names it, not by its chunk's hash.
+	fullNoSource, fullOnlyAtDecision, trustPG, formerNoSource, formerGatedNoSource, formerNewestOnly bool
 	// copyPastGrants copies onto a disk into the room the grants outstanding on it were promised,
 	// copyBeforeGrants before the grants it holds are as of the interval; grantsUncounted admits a
 	// plain write against a member's fill alone, its pool's grants left out.
