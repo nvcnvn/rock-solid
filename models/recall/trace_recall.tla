@@ -203,7 +203,7 @@ Grows(n, s) ==
 \* A truncate lands: the size the mount compared with s is the one it knows, of its own writes too.
 \* One to a size no smaller than the file's that its own uncommitted writes pass commits them first:
 \* the code does both in the one Txn, and its next commit still carries the mtime, so the mark
-\* stays. One to the size of those writes commits them too, and one to the size the file has changes none.
+\* stays, and the node's claim on the size they reached, which the cut then lowers. One to the size of those writes commits them too, and one to the size the file has changes none.
 TruncateLands(n) ==
     LET a == ask[n]
         done == Ask(n, [a EXCEPT !.tx = "done"])
@@ -211,7 +211,9 @@ TruncateLands(n) ==
         /\ \/ a.s = a.c /\ a.s = size /\ Same /\ done /\ took' = "stutter"
            \/ a.s > a.c /\ Grows(n, a.s) /\ done /\ took' = "Grows"
            \/ a.s < size /\ TruncateTo(n, a.s, a.tx = "truncate") /\ Rest /\ done /\ took' = "Truncate"
-           \/ a.s >= size /\ a.s <= a.c /\ DSize(n) > size /\ Fsync(n) /\ InSteps /\ UNCHANGED <<mark, ask>> /\ took' = "Fsync"
+           \/ a.s >= size /\ a.s <= a.c /\ DSize(n) > size /\ Fsync(n) /\ took' = "Fsync"
+              /\ dr' = [dr EXCEPT ![n].cl = DSize(n)] /\ PurgeFirst
+              /\ UNCHANGED <<tier2, held, avars, mp, cut, drain, stale, hdrop, tf, lk, rel, cm, mark, ask>>
 
 OpenLands(n) ==
     LET a == ask[n]
