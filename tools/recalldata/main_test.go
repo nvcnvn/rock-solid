@@ -65,6 +65,15 @@ func TestADrainNamesASettlesAsk(t *testing.T) {
 	}
 }
 
+// An attribute answer is recorded only from a mount whose lease ran out, so its line follows that end.
+func TestAnAnswerInALapseFollowsTheLeasesEnd(t *testing.T) {
+	m, err := module("m", []trace.Record{rec(7, trace.FileWrote, 8192, 1), rec(7, trace.FileShown, 0, 0)})
+	if want := `[k |-> "lapsed", n |-> "s7", dirty |-> TRUE],
+[k |-> "shown", n |-> "s7", dirty |-> TRUE]`; err != nil || !strings.Contains(m, want) || !strings.Contains(m, "TMaxLapses == 1\n") {
+		t.Errorf("%v, no %q in\n%s", err, want, m)
+	}
+}
+
 func TestALockTheSpecDoesNotHaveCutsTheTrace(t *testing.T) {
 	for name, r := range map[string]trace.Record{
 		"a shared lock":  rec(7, trace.FileLocked, uint64(meta.LockShared), 0),
