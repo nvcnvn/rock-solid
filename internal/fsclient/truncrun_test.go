@@ -362,7 +362,8 @@ func (r *fsRun) refusedUnder(k int, ino, off, end uint64, since, until core.Tick
 
 // covers notes that inode ino grew to size. That commits the bytes below it of every write but those
 // of a crashed daemon, whose own Txn it is only when size is the end of one of its writes, or of a
-// write's part in a chunk, or that of a truncate that never returned.
+// WRITE the kernel split one into, at a page's end or, direct, whole pages from its start, or that
+// of a truncate that never returned.
 func (r *fsRun) covers(ino, size uint64) {
 	cut := slices.ContainsFunc(r.hist.Ops(), func(op sim.Op) bool {
 		return op.Input[0] == sim.FileTruncate|ino<<8 && op.Input[1] == size && !op.Done
@@ -370,7 +371,7 @@ func (r *fsRun) covers(ino, size uint64) {
 	ws := r.tg.byIno[ino]
 	for _, w := range ws {
 		if w.died == 0 || cut || slices.ContainsFunc(ws, func(x *ghostWrite) bool {
-			return x.died == w.died && (size == x.end || size%core.ChunkSize == 0 && x.off < size && size < x.end)
+			return x.died == w.died && (size == x.end || x.off < size && size < x.end && (size%sim.PageSize == 0 || (size-x.off)%sim.PageSize == 0))
 		}) {
 			w.size = max(w.size, size)
 		}
@@ -386,13 +387,14 @@ func (g *truncGhost) died(k int, at core.Tick) {
 	}
 }
 
-// stale reports whether no read may show byte o of w: its daemon crashed with the byte past the size,
-// and no write or truncate that reaches past it may have looked at its gap before the byte landed. One
-// called by lateLand past the crash may have, unless it was committed before w's call, or its own
-// daemon crashed no later than w's. Nor is it stale under a later write that failed, whose range is no
+// stale reports whether no read called at called may show byte o of w: its daemon crashed before
+// that, as a read under way then may have read it first, with the byte past the size, and no write or
+// truncate that reaches past it may have looked at its gap before the byte landed. One called by
+// lateLand past the crash may have, unless it was committed before w's call, or its own daemon
+// crashed no later than w's. Nor is it stale under a later write that failed, whose range is no
 // gap, until #409: what the disk held there shows once the size covers it.
-func (r *fsRun) stale(w *ghostWrite, o uint64) bool {
-	if w.died == 0 || o < w.size {
+func (r *fsRun) stale(w *ghostWrite, o uint64, called core.Tick) bool {
+	if w.died == 0 || called <= w.died || o < w.size {
 		return false
 	}
 	ops := r.hist.Ops()
@@ -436,7 +438,7 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 			return
 		}
 		wo := r.hist.Ops()[w.op]
-		if r.stale(w, o) {
+		if r.stale(w, o, r.hist.Ops()[pr.op].Invoke) {
 			r.tg.err = r.inodeErrorf(ino, "client %d read at %d of inode %#x the word of write %d, whose daemon crashed at %d with the size at most %d", pr.client, o, ino, v>>32, w.died, w.size)
 			return
 		}

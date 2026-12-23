@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"encoding/binary"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -81,6 +82,54 @@ func TestACutExcusesNoWriteCalledAfterItsNodesDrain(t *testing.T) {
 	} {
 		if got := r.mayCut(w, 10, []cut{c.cut}); got != c.wants {
 			t.Errorf("%s: excused %v, want %v", c.name, got, c.wants)
+		}
+	}
+}
+
+// A word of a crashed client's write is stale only past what that client committed, whose Txn may
+// land after the crash and end at any WRITE the kernel split the write into, and only to a read
+// called after the crash: one that waited on its device meanwhile may have read it before.
+func TestACrashedClientsWordIsStaleOnlyPastItsCommitAndToLaterReads(t *testing.T) {
+	const ino, off, end, id, crash = 0x46, 24944, 30056, 17, 200
+	for _, c := range []struct {
+		name  string
+		grown uint64
+		read  core.Tick
+		at    uint64
+		wants bool
+	}{
+		{"nothing committed", 0, 300, off, true},
+		{"the whole write committed", end, 300, end - 8, false},
+		{"its first WRITE committed", 28672, 300, 28664, false},
+		{"past its first WRITE, committed alone", 28672, 300, 28672, true},
+		{"its first direct WRITE committed", off + sim.PageSize, 300, off, false},
+		{"another client's growth inside it", 28000, 300, off, true},
+		{"a read called before the crash", 0, 150, off, false},
+	} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings())}
+		r.hist = sim.NewHistory(r.s, 2)
+		w := &ghostWrite{ino: ino, off: off, end: end}
+		r.tg = truncGhost{writes: map[uint64]*ghostWrite{id: w}, byIno: map[uint64][]*ghostWrite{ino: {w}}}
+		r.s.Advance(100)
+		w.op = r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileWrite | ino<<8, off, end - off, id})
+		pr := &runProc{d: &daemon{r: r}, p: &sim.Process{Data: binary.LittleEndian.AppendUint64(nil, id<<32|c.at/8)}, client: 1, ino: ino}
+		read := func() { pr.op = r.hist.Invoke(1, [sim.OpWords]uint64{sim.FileRead | ino<<8, c.at, 8}) }
+		if c.read < crash {
+			r.s.Advance(c.read)
+			read()
+		}
+		r.s.Advance(crash)
+		r.tg.died(0, crash)
+		if c.grown != 0 {
+			r.covers(ino, c.grown)
+		}
+		if c.read > crash {
+			r.s.Advance(c.read)
+			read()
+		}
+		r.checkRead(pr, c.at)
+		if got := r.tg.err != nil; got != c.wants {
+			t.Errorf("%s: stale %v, want %v: %v", c.name, got, c.wants, r.tg.err)
 		}
 	}
 }
