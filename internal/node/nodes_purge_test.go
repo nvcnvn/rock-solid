@@ -15,7 +15,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
-// The purge run: the nodes run's cluster with a filesystem group, fsGroup, whose voters the
+// The purge run: the nodes run's cluster with its filesystem group, fsGroup, whose voters the
 // control plane places on the storage nodes' devices, and a mount on a node of its own. The mount
 // creates each volume, volume v in pool v, with purgeFiles files of fileChunks chunks, and writes
 // a block into each chunk under node 4's session. Then, under faults (a storage node crashed and restarted, the filesystem group's
@@ -26,7 +26,7 @@ import (
 // file's size. Throughout, a purger's punch leaves a device only while the device's replica leads
 // the punch's term under its lease.
 const (
-	fsGroup    = 20
+	fsGroup    = runGroup + 1
 	purgeFiles = 8
 	fileChunks = 4
 	invPunch   = "a purger's punch leaves a device only under its term's lease, naming the acknowledged session-table version it was made under"
@@ -289,20 +289,11 @@ func (r *purgeRun) prepare() error {
 	return nil
 }
 
-// volumes places the pools and the filesystem group, and commits each volume.
+// volumes places the pools and commits each volume.
 func (r *purgeRun) volumes() error {
 	if err := r.setup(); err != nil {
 		return err
 	}
-	l := r.nodesRun.leader()
-	r.s.Node(uint32(l)+firstVoter).Call(core.NodeID{Node: uint32(l) + firstVoter}, func(ctx *core.Context, acts []core.Action) []core.Action {
-		c := r.vs[l].h.Control()
-		m := meta.ShardMap{Groups: append(slices.Clone(c.ShardMap().Groups[:1]), meta.Group{ID: fsGroup, Start: meta.PrefixEnd([]byte{meta.SpaceCtl})})}
-		if err := c.SetShardMap(&m); err != nil {
-			r.t.Fatal(err)
-		}
-		return acts
-	})
 	for vol := range uint32(r.vols) {
 		vol++
 		if err := r.commit(fmt.Sprintf("volume %d", vol), vol, func(a *meta.RoundShard) bool { _, ok := attrOf(a, vol, meta.RootInode); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {

@@ -105,6 +105,8 @@ second run cannot name the volumes again, so the names the first one printed sti
   yet synced when the storage stopped.
 - **What the disks freed** of a deleted file or volume before the last storage node stopped. At most 16 more chunks a
   disk for each volume, whose freeing was already on its way, may go after that.
+- **The holes of a sparse file**, such as a disk image, in `du` alone: a restored one shows its whole size as used, though
+  its holes take no space. It reads as before.
 
 Restored files keep their inode numbers, so NFS handles and backup tools that track files by inode still
 know them. New files and volumes get numbers never used before: the next volume's ID jumps by millions.

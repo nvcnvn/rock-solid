@@ -170,10 +170,16 @@ func RestoreGeneration(key, value []byte) (uint64, error) {
 }
 
 // RestoreValue is the value a restore in generation gen loads for an export's pair: value, or for
-// an ID counter its first ID in gen.
+// an ID counter its first ID in gen, and for a file's attributes the allocation that holds every
+// chunk below its size. The file's chunks are as they are now, and one its export knew as a hole may
+// have been written since.
 func RestoreValue(key, value []byte, gen uint64) []byte {
 	shift, ok := genShift(key)
 	if !ok {
+		var k Key
+		if DecodeKey(key, &k) == nil && k.Space == SpaceFS && k.Tag == InodeAttr {
+			return restoreAttr(value)
+		}
 		return value
 	}
 	next := gen << shift
@@ -181,6 +187,28 @@ func RestoreValue(key, value []byte, gen uint64) []byte {
 		next |= uint64(binary.BigEndian.Uint32(value[4:]))
 	}
 	return binary.BigEndian.AppendUint64(nil, next)
+}
+
+func restoreAttr(value []byte) []byte {
+	var a Attr
+	if DecodeAttr(value, &a) != nil || a.Mode&ModeType != ModeFile || a.Size == 0 || a.Holds(0, Chunks(a.Size)-1) {
+		return value
+	}
+	end := Chunks(a.Size)
+	a.AllocEnd, a.HoleLo = max(a.AllocEnd, end), max(a.HoleLo, end)
+	if a.HoleLo >= a.HoleHi {
+		a.HoleLo, a.HoleHi = 0, 0
+	}
+	return AppendAttr(nil, &a)
+}
+
+// RestoredVolume reports whether volume was handed out before the restore that made generation gen.
+func RestoredVolume(volume uint32, gen uint64) bool { return uint64(volume)>>volumeGenShift < gen }
+
+// RestoredFile reports whether inode of volume was handed out before the restore that made generation
+// gen: never in a volume made since, whose own counters start in generation 0.
+func RestoredFile(volume uint32, inode, gen uint64) bool {
+	return RestoredVolume(volume, gen) && inode&seqMask>>seqGenShift < gen
 }
 
 // VolumeCounter is the volume ID counter's pair as a restore in generation gen loads it, which an

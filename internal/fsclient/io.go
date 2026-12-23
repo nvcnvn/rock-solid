@@ -10,6 +10,22 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
+// ChunkCall is a chunk-client call: Read N bytes at Off of File, zero Punch bytes there, or write
+// Data there, which aliases the request's frame or the machine's memory until the call is made.
+type ChunkCall struct {
+	Token uint64
+	Read  bool
+	File  chunkstore.File
+	Off   uint64
+	N     uint32
+	Data  []byte
+	Punch uint64
+	// At, when not 0, is the only version of the chunk a Punch is for.
+	At uint64
+	// Granted marks a flush of buffered bytes, under the node's space grant.
+	Granted bool
+}
+
 // PurgePoll is how long a Mount holds a polled Read that names no wait, and how long an extension
 // waits between its looks at the purge a truncate left pending once it has waited that long.
 const PurgePoll = core.Tick(10_000)
@@ -29,6 +45,7 @@ const (
 	writeFlush
 	writeQuota
 	writeAppend
+	writeClear
 )
 
 // openAppend is O_APPEND, which the kernel sends in each WRITE's flags.
@@ -283,7 +300,11 @@ func (m *Machine) raised(o *op, out *Output) {
 		b := a
 		b.Raise(o.req.Offset/core.ChunkSize, (o.req.Offset+uint64(o.req.Size)-1)/core.ChunkSize, inc)
 		b.Size = max(a.Size, n.written)
-		o.attr, o.step = b, writeRaise
+		o.step = writeRaise
+		if m.clears(o, n, &b, out) {
+			return
+		}
+		o.attr = b
 		if b.Size > a.Size {
 			m.sent(o, trace.FileRaise, ino, b.Size, a.Size)
 		}
@@ -294,6 +315,21 @@ func (m *Machine) raised(o *op, out *Output) {
 			return
 		}
 		o.step = writeRaise
+		m.raised(o, out)
+	case writeClear:
+		if m.older(o, ino) {
+			m.fetch(o, ino, false, out)
+			return
+		}
+		if _, ok := m.took(o, ino); !ok {
+			m.fail(o, ENOENT, out)
+			return
+		}
+		o.step = writeRaise
+		if sameSpace(&o.clear.from, &n.attr) {
+			m.punchFound(o, out)
+			return
+		}
 		m.raised(o, out)
 	case writeFlush:
 		m.unlock(o, out)
@@ -365,6 +401,8 @@ func (m *Machine) wrote(o *op, out *Output) {
 // when it holds none, as for a successor's adopted handle: a short answer cuts the kernel's size.
 // What chunks answer once the session lease ran out is not served: an owner may have fenced the
 // session and freed the file, its purge zeroing the bytes, so the read waits to read again (Leased).
+// A chunk outside a restored file's allocation reads as zeros once the attributes, read again, still
+// leave it out, as another node adds a chunk before it writes there.
 // It waits first for the WRITEs of its bytes the kernel sent before it, whose pages the kernel
 // may have dropped after it copied them in.
 func (m *Machine) read(o *op, out *Output) {
@@ -443,13 +481,34 @@ func (m *Machine) read(o *op, out *Output) {
 		return
 	}
 	n := uint32(min(uint64(o.req.Size), size-o.req.Offset))
+	a, first, last := &m.node(ino).attr, o.req.Offset/core.ChunkSize, (o.req.Offset+uint64(n)-1)/core.ChunkSize
+	hides := m.restored(ino) && !a.Holds(first, last) && !m.plant.unheldShown
+	if hides && o.step != writeReread {
+		m.fetch(o, ino, false, out)
+		o.step = writeReread
+		return
+	}
 	if !m.hold(o, fuseproto.OutHeaderSize+int(n), out) {
 		return
 	}
 	clear(m.pool.Bytes(o.buf)[:fuseproto.OutHeaderSize+int(n)])
 	o.req.Size = n
 	o.step = writeChunk
-	m.chunks(o, ChunkCall{Read: true, Off: o.req.Offset, N: n}, out)
+	if !hides {
+		m.chunks(o, ChunkCall{Read: true, Off: o.req.Offset, N: n}, out)
+		return
+	}
+	sent := false
+	for end := o.req.Offset + uint64(n); first <= last; first++ {
+		if a.Holds(first, first) {
+			off := max(o.req.Offset, first*core.ChunkSize)
+			out.Chunks = append(out.Chunks, ChunkCall{Token: m.token(o, 0, waitChunk), File: m.file(ino), Read: true, Off: off, N: uint32(min(end, (first+1)*core.ChunkSize) - off)})
+			sent = true
+		}
+	}
+	if !sent {
+		m.read(o, out)
+	}
 }
 
 // behindWrite reports a WRITE of o's bytes in hand that the kernel sent before o.
@@ -525,10 +584,14 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		return
 	}
 	o := w.o
-	if o.look.busy {
+	if o.look.busy || o.clear.busy {
 		delete(m.waits, c.Token)
 		o.pending--
-		m.peeked(o, c, out)
+		if o.look.busy {
+			m.peeked(o, c, out)
+		} else {
+			m.clearDone(o, c, out)
+		}
 		return
 	}
 	if o.writing && uint32(c.Off/core.ChunkSize) == o.chunk {
@@ -601,7 +664,7 @@ func (m *Machine) Drain(ctx *core.Context, a *meta.DrainAsk, out *Output) {
 }
 
 // unlanded is a chunk that a disk has yet to answer for something a drain of ino waits for: a
-// flush, a punch or a look at a gap of the request holding the file, or, once the drain holds it, a
+// flush, a punch, a look at a gap or a clear of the request holding the file, or, once the drain holds it, a
 // WRITE sent before. While another request holds the file no WRITE counts: the drain waits for that
 // request, which may be lost, and WRITEs sent past it land and follow each other for ever.
 func (m *Machine) unlanded(ino uint64) (uint32, bool) {
@@ -609,8 +672,10 @@ func (m *Machine) unlanded(ino uint64) (uint32, bool) {
 	if n == nil || n.busy == nil {
 		return 0, false
 	}
-	if l := &n.busy.look; l.outs > 0 {
-		return l.out[0], true
+	for _, a := range [...]*askedChunks{&n.busy.look.askedChunks, &n.busy.clear.askedChunks} {
+		if a.outs > 0 {
+			return a.out[0], true
+		}
 	}
 	if n.busy.writing {
 		return n.busy.chunk, true

@@ -22,11 +22,11 @@ type fileChunks struct {
 	purge meta.Purge
 }
 
-// names reports that the export names chunk i of the file: below its allocation end or its size's
-// end, or in its purge entry's range, outside the hole of each.
+// names reports that chunk i is the restored file's: below its size, where a restore keeps what the
+// disks hold, or in its allocation past it or in its purge entry's range, outside the hole of each.
 func (f *fileChunks) names(i uint64) bool {
 	a, p := &f.attr, &f.purge
-	return i < max(a.AllocEnd, meta.Chunks(a.Size)) && (i < a.HoleLo || i >= a.HoleHi) ||
+	return i < meta.Chunks(a.Size) || a.Holds(i, i) ||
 		p.Start/core.ChunkSize <= i && i < p.End && (i < p.HoleLo || i >= p.HoleHi)
 }
 
