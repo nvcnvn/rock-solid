@@ -1,6 +1,6 @@
 #!/bin/bash
 # fuse-review.sh: the FUSE mount's review on Linux, as root through sudo: the kernel tests of
-# internal/frontend/fuse and cmd/rock-solid, then `rock-solid ctl` and one `rock-solid node` over a
+# internal/frontend/fuse, internal/fsclient and cmd/rock-solid, then `rock-solid ctl` and one `rock-solid node` over a
 # file-backed disk mounting volume 1, driven from the shell: create, write, read back from another
 # process and another uid, ls, df showing the volume's size, a write past it refused, fallocate
 # and a punched hole, SEEK_HOLE and a sparse cp, copy_file_range served by the daemon, unlink; then a
@@ -29,11 +29,16 @@ cleanup() {
 trap cleanup EXIT
 
 go test -c -o "$work/fuse.test" ./internal/frontend/fuse
+go test -c -o "$work/fsclient.test" ./internal/fsclient
 go test -c -o "$work/cmd.test" ./cmd/rock-solid
 go build -o "$work/rock-solid" ./cmd/rock-solid
 echo "== kernel tests"
 (cd "$work" && sudo env CI="${CI:-}" RS_FUSE_DIR="$work" "$work/fuse.test" -test.count=1 -test.v) | tee "$work/fuse.out"
 ! grep -- '--- SKIP' "$work/fuse.out" || { echo "fuse-review: internal/frontend/fuse skipped a test as root" >&2; exit 1; }
+names=(TestAnRmdirOfAReplacedDirectoryLeavesTheMovedOneUsable TestARenameOfAReplacedDirectoryNamesTheOneItMoved
+	TestARenameOverAReplacedDirectoryLeavesTheMovedOneUsable TestAStickyDirectorysFileOfAnotherUserStays TestAKilledRmOfANameReplacedAtEveryTryEnds)
+(cd "$work" && sudo env CI="${CI:-}" RS_FUSE_DIR="$work" "$work/fsclient.test" -test.run "^($(IFS='|'; echo "${names[*]}"))\$" -test.count=1 -test.v -test.timeout 5m) | tee "$work/fsclient.out"
+[ "$(grep -c '^--- PASS: ' "$work/fsclient.out")" = ${#names[@]} ] || { echo "fuse-review: internal/fsclient's root tests did not all run and pass" >&2; exit 1; }
 tests=$(echo TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel TestAMountNobodyServesLeavesNothingMounted \
 	TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill TestWhatIsWrittenAfterAFilesLastFlushIsSeenOnTheOtherNodeOnceClosed \
 	TestWhatAPodWroteLastIsSeenAfterItsVolumeIsUnmounted TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies \

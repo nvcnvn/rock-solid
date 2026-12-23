@@ -265,7 +265,8 @@ func TestResentFSOpsAreSent(t *testing.T) {
 				if ok && replay == nil {
 					replay, first = bytes.Clone(tx.Replay), appendTxn(nil, &tx)
 				}
-				drop := ok && len(tx.Ops) > 1 && tx.Ops[0].Final && !tx.Ops[0].Absent && tx.Ops[1].Kind == OpDelete
+				var k Key
+				drop := ok && len(tx.Ops) > 1 && DecodeKey(tx.Ops[0].Key, &k) == nil && k.Tag == InodeEntry && !tx.Ops[0].Absent && tx.Ops[1].Kind == OpDelete
 				if committed && drop && bytes.Equal(appendTxn(nil, &tx), first) {
 					resent++
 				}
