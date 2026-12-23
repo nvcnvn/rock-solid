@@ -86,6 +86,13 @@ func (m *Machine) unreadable(ino uint64) bool {
 	return true
 }
 
+// sizeless reports whether ino's size fails too: writes that extended the file may be among the lost
+// ones, and a program that adds a block at the size from before them writes over what they held.
+// PostgreSQL does, by lseek(SEEK_END), and its log then empties the block of the committed rows. The
+// GETATTR of an fstat or a stat names no handle, as the one of an open's permission check
+// (fuse_perm_getattr), which must work for an fsync to report the loss, so those get that size.
+func (m *Machine) sizeless(ino uint64) bool { return !m.plant.lateSizeServed && m.unreadable(ino) }
+
 // unreadableFiles appends to dst the files a read failed of lately, as of now (unreadable).
 func (m *Machine) unreadableFiles(now core.Tick, dst []uint64) []uint64 {
 	for l := range m.unreported.all {
