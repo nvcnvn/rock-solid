@@ -1,4 +1,4 @@
-# Frozen wire format of chunk store messages (WireVersion 1). Until the first release a change replaces a line in place; after it, a change needs a WireVersion bump.
+# Frozen wire format of chunk store messages (WireVersion 1). Until v0.1.0 is tagged a changed frame rewrites its line, with the command in internal/meta/testdata/exactwire_golden.txt; after it, a changed frame is a new kind (Across releases in docs/design/wire-messages.md).
 # Each line is a frame's bytes in hex: version, kind, request ID, then the kind's fields, little-endian but for the chunk ID's
 # 16 big-endian bytes. A write's or read reply's data travels in the message's pool buffer, never in the frame.
 # PG fields everywhere: table epoch 77, pool 1, PG 17, interval 41. Chunk (2, 3, 4). Version 41.7 unless a line says otherwise.
