@@ -176,6 +176,7 @@ sessions/neg-txn-read-unsettled	meta.readUnsettled	TestAReadPastAFenceSeesWhatTh
 sessions/neg-txn-restart-floor	fsclient.succeedsUnseen	TestAMountServesOnceItsPredecessorIsSeenGone
 sessions/neg-unlock-over-txn	fsclient.interruptsCalls	TestAnInterruptedTruncateReturnsOnceItsTxnLanded
 purge/neg-close-late	meta.anyInc	TestALateRegistrationOfAnEarlierStartCountsForNothing
+purge/neg-replayed-cut	fsclient.replayCuts	TestAReplayedCutKeepsWhatAnotherProcessWroteSince
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-extend-unsettled	fsclient.unsettled	TestARaiseOverADeadClientsUncommittedBytesReadsZeros
 purge/neg-forget-first-only	meta.forgetFirstOnly	TestATruncateEqualToAnOldProgressIsDrained
