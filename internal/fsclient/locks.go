@@ -800,6 +800,14 @@ func locking(o *op) bool {
 // backs. That is judged then, not as the interrupt comes, since a request of the owner's ahead of
 // it, an unlock or a flock upgrade, can make it an acquire meanwhile.
 func (m *Machine) interrupt(unique uint64, out *Output) {
+	if m.plant.interruptsCalls {
+		for _, o := range m.ops {
+			if o.req.Unique == unique && !locking(o) {
+				out.Replies = fuseproto.AppendError(out.Replies, unique, EINTR)
+				o.req.Unique = 0
+			}
+		}
+	}
 	i := slices.IndexFunc(m.ops, func(o *op) bool {
 		return (o.req.Opcode == fuseproto.OpSetlkw || o.req.Opcode == fuseproto.OpSetlk) && o.req.Unique&^fuseproto.UniqueResend == unique&^fuseproto.UniqueResend
 	})
