@@ -48,7 +48,7 @@ The files in reading order, each with its sections:
 - [A control-plane voter whose log is lost](ctl-lost-log.md)
   - Records · The ask · The rule · The fence · Fenced and deleted voters · Replacing one
 - [File frontend: RWX filesystem](file-frontend.md)
-  - [Client design](file-frontend.md#client-design): Write path · Modification time · Space grants · Errors after acknowledgment · Read path · Namespace operations
+  - [Client design](file-frontend.md#client-design): Write path · Modification time · Late answers · Space grants · Errors after acknowledgment · Read path · Namespace operations
 - [Cache coherence tiers](cache-coherence.md)
   - Tiers · Happy paths · Promises · Tier 1: close-to-open (The kernel rules · Locks · Unlink and rename of open files) · Tier 2: the per-file cache mode switch (Entering WriteShared · While WriteShared · Leaving WriteShared · Restarts, drains and new owners · Turning Tier 2 on) · Failure classes · Map
 - [The fill window of a cached write](fill-window.md)

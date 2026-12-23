@@ -246,12 +246,15 @@ func (m *Machine) settleDone(o *op, r *meta.Result, err error, out *Output) {
 	}
 	ino := o.req.NodeID
 	n := m.node(ino)
-	n.attr = o.attr
+	// As a raise's, its Txn compares no mtime.
+	o.attr.Mtime = max(o.attr.Mtime, n.attr.Mtime)
+	if !m.passed(n, &o.attr) {
+		m.bring(n, &n.attr, &o.attr)
+	}
 	o.look.fresh = true
 	if !m.plant.settlesOn {
-		o.look.seen = n.attr.Allocated(n.attr.Size)
+		o.look.seen = o.attr.Allocated(o.attr.Size)
 	}
-	m.change(n)
 	n.lowered = m.seq
 	m.unlock(o, out)
 	o.step = writePurge

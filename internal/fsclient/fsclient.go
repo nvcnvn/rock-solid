@@ -6,7 +6,6 @@ package fsclient
 
 import (
 	"cmp"
-	"encoding/binary"
 	"errors"
 	"slices"
 
@@ -207,6 +206,14 @@ type plants struct {
 	// answerClearsLater has a commit's answer clear the mark of the writes acknowledged since it
 	// was sent too, and timesLeaveWrites a utimes leave the writes before it to a later commit.
 	answerClearsLater, timesLeaveWrites bool
+	// lateReadTaken stores the attributes a read brings over later ones taken while it was in flight,
+	// and lateTxnTaken those the answer of the node's own Txn does.
+	lateReadTaken, lateTxnTaken bool
+	// ctimeAlone has a rename's or setxattr's answer raise the held ctime and leave the rest as it was.
+	ctimeAlone bool
+	// cutUnmarked has the answer of the node's own call bring another node's cut unmarked, so an
+	// extension does not wait for its purge.
+	cutUnmarked bool
 	// raiseLetsGo has a write whose raise of the allocation is answered let go of the file before it
 	// sends its data, so that a drain waiting for the file misses it. syncsNothing answers a FLUSH
 	// or FSYNC with nothing committed, and flushSkipped commits writes still in the write-back buffer.
@@ -637,34 +644,6 @@ func (m *Machine) sendTxn(o *op, out *Output) {
 		o.fs.Txn.Oldest = o.mreq.Oldest
 	}
 	out.Txns = append(out.Txns, TxnSend{Token: m.token(o, 0, waitTxn), Txn: &o.fs.Txn})
-}
-
-// bound appends fs/{volume}/{inode}/{tag}, a range bound no key need equal.
-func (m *Machine) bound(dst []byte, inode uint64, tag byte) []byte {
-	return append(binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint32(append(dst, meta.SpaceFS), m.cfg.Volume), inode), tag)
-}
-
-func (m *Machine) key(dst []byte, inode uint64, tag byte, name []byte) []byte {
-	k := meta.Key{Space: meta.SpaceFS, Volume: m.cfg.Volume, Inode: inode, Tag: tag, Name: name}
-	if tag >= meta.SlotNext {
-		k.Inode, k.Name, k.ID = inode>>meta.SeqBits<<meta.SeqBits, nil, inode
-	}
-	dst, _ = meta.AppendKey(dst, &k)
-	return dst
-}
-
-// get reads one key into o's slot.
-func (m *Machine) get(o *op, slot int, inode uint64, tag byte, name []byte, out *Output) {
-	start := len(o.vbuf)
-	o.vbuf = m.key(o.vbuf, inode, tag, name)
-	m.getAt(o, slot, start, out)
-}
-
-// getAt reads the key o.vbuf holds from start into o's slot.
-func (m *Machine) getAt(o *op, slot, start int, out *Output) {
-	k := o.vbuf[start:len(o.vbuf):len(o.vbuf)]
-	o.vbuf = append(append(o.vbuf, k...), 0)
-	out.Reads = append(out.Reads, Read{Token: m.token(o, slot, waitRead), Start: k, End: o.vbuf[start+len(k) : len(o.vbuf) : len(o.vbuf)], Limit: 1})
 }
 
 // ReadDone answers Read token with the keys found and their values, which need live only through the call.

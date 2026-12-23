@@ -760,7 +760,8 @@ func (f *FS) Touch(inode, size uint64, t int64) error {
 // Truncate sets inode's size, its attributes read as old, to b's, lowering alloc_end to the new
 // size's chunks and merging the bytes from the new size on into the purge entry, pending as read:
 // those a mount wrote past old's size before committing it are cut as well. A size above old's
-// commits only while no purge is pending, as Extend's does.
+// commits only while no purge is pending, as Extend's does. It cuts b's allocation too, so b is what
+// the inode then holds: a mount that kept the old one would write a chunk it cut with no raise.
 func (f *FS) Truncate(inode uint64, old, b *Attr, pending *Purge) error {
 	return f.setAttr(inode, old, b, pending, true, false)
 }
@@ -783,18 +784,17 @@ func (f *FS) setAttr(inode uint64, old, b *Attr, pending *Purge, cut, extend boo
 	f.begin(slotOf(inode))
 	k := f.key(inode, InodeAttr, nil)
 	f.op(Check(k, f.attr(old), false))
-	n := *b
 	if extend {
 		f.op(CheckAbsent(f.slotKey(slotOf(inode), SlotPurge, inode), false))
 	}
 	if cut {
-		n.cut(Chunks(n.Size))
-		if r, due := f.cuts(old, n.Size, pending); due {
+		if r, due := f.cuts(old, b.Size, pending); due {
 			f.purge(inode, pending, r)
 		}
+		b.cut(Chunks(b.Size))
 	}
-	f.op(Put(k, f.attr(&n)))
-	f.used(inode, n.Size-old.Size)
+	f.op(Put(k, f.attr(b)))
+	f.used(inode, b.Size-old.Size)
 	return f.end()
 }
 

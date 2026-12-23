@@ -55,6 +55,13 @@
 \* - Grant: the keys are read, then the Txn checks each key and each gap between them; the drop of
 \*   the attributes marks any fetch sent before it as older, so none is taken for the grant's.
 \* - OpenFirst: the owner registers and reads the attributes in one turn.
+\* - An attribute read: it is served, and its answer arrives later, after another's or after a
+\*   commit's. AttrReply reads storage as the answer arrives, so no answer is late, but under
+\*   LateAttrs, which splits both ends of the kernel's requests and of the daemon's own reads
+\*   (issue #397), and a drain's. The answers of an open and a truncate are one step in all: the
+\*   code takes them by the rules LateAttrs checks (AttrsInOrder, CommitInOrder).
+\* - A setxattr or a link reads the attributes and has its Txn check them, one step (Rename), and its
+\*   answer is another (OwnAnswer). A rename, whose answer brings none, is one step in all.
 \* - Recalls, modes and the append key have no code yet.
 
 EXTENDS Integers, FiniteSets, TLC
@@ -72,7 +79,10 @@ CONSTANTS
     TruncSizes,            \* and the sizes, in regions, one may set
     MaxLocks,              \* grants of the file's lock
     MaxSetTimes,           \* utimes that set the mtime back to the one before a node's writes
+    MaxRenames,            \* (LateAttrs) renames, links and setxattrs, which leave the size
     SplitCommit,           \* a commit is in flight while the node goes on
+    LateAttrs,             \* attributes a daemon reads are served in one step and answered in a
+                           \* later one, two such reads at a time
     Tier2AtStart           \* the format level brings Tier 2 from the start (else Raise)
 
 CONSTANTS
@@ -125,8 +135,14 @@ CONSTANTS
     SetBackSeen,            \* a node shows its kernel a write whose mtime a utimes set back
     ReleaseCarriesPeers,    \* a release commits again what another process of the node let go
                             \* of while its commit was in flight, before the key is free
-    AnswerClearsSent        \* a commit's answer ends the node's claim on the writes it was sent
+    AnswerClearsSent,       \* a commit's answer ends the node's claim on the writes it was sent
                             \* with, and on none acknowledged since
+    AttrsInOrder,           \* attributes a daemon reads replace no newer ones it holds
+    CommitInOrder,          \* nor do those a commit's answer brings
+    HeldWhole,              \* a daemon holds a state the owner had: a rename's answer, which tells
+                            \* the new ctime alone, moves nothing it holds
+    CallMarksCut            \* the answer of a setxattr or link that landed on another node's change
+                            \* marks it as a read's does, so an extension waits for its purge
 
 \* Not modelled beside a truncate: mapped reads, whose oracle keeps a floor for a cut region
 \* (hist.mfl) where a read() loses it, so a mapped read of the zeros a truncate left would count
@@ -134,6 +150,8 @@ CONSTANTS
 \* sized before they store.
 ASSUME MaxTruncates = 0 \/ (/\ MaxMaps = 0 /\ SizeBeforeAck
                             /\ MaxAppends = 0 \/ (AppendKey /\ AppendStoreFirst))
+ASSUME LateAttrs => MaxAppends = 0
+ASSUME MaxRenames > 0 => LateAttrs
 
 NoPage == -1
 \* No attribute request in flight. One in flight, for a read of region r that must return
@@ -157,6 +175,16 @@ NoRel == [on |-> FALSE, peer |-> FALSE, due |-> "no"]
 \* landed says that the owner took it. One with no mt sets the size alone, as the one a write
 \* past the file's allocation sends does.
 NoCommit == [on |-> FALSE, landed |-> FALSE, mt |-> FALSE, sn |-> [r \in Regions |-> 0], was |-> 0, to |-> 0]
+\* (LateAttrs) Attributes, a ctime and a size, on their way to a daemon that has taken none. ans is the
+\* answer to its kernel's request as it was served, or NoAttrs, and same says that its mtime is the one
+\* the kernel holds; own is another read's of the daemon, as a READ's after a lease lapse, a getxattr's
+\* or a chmod's, or, with call, a setxattr's or link's answer; known the last attributes it took, and
+\* mk that they brought another node's change since the cut pending, so it waits for the purge; dr what the drain's read brings, whether the purge
+\* was pending and the truncates left as it was served; cc the ctime a commit in flight was built on.
+NoAttrs == [c |-> -1, s |-> NoPage]
+NoLate == [ans |-> NoAttrs, same |-> FALSE, own |-> NoAttrs, call |-> FALSE,
+           known |-> [c |-> 0, s |-> 1], mk |-> FALSE,
+           dr |-> [at |-> NoAttrs, pd |-> FALSE, t |-> 0], cc |-> 0]
 \* No purge pending.
 NoCut == -1
 NoDrain == [on |-> FALSE, wait |-> {}]
@@ -189,7 +217,8 @@ VARIABLES
     hc, hd,             \* per node, cached and direct-I/O handles open
     pc, attr,           \* per node, the kernel's pages and whether it trusts its attributes
     ksize, kmt,         \* per node, the kernel's size, and whether its mtime is the stored one
-    kpo,                \* per node, whether its previous cached open took the stored mtime
+    kpo,                \* per node, what carries the stored mtime: the attributes its previous
+                        \* cached open took ("open"), the answer in flight to its kernel ("ans")
     fetch,              \* per node, the kernel's attribute request in flight, or NoFetch
     dflags,             \* per node, what the daemon learned: buffer, direct, reval
     buf,                \* per node and region, the daemon's newest buffered write, or 0
@@ -222,6 +251,7 @@ VARIABLES
     tf                  \* history: a purge zeroed a write it had not cut (lost), a daemon
                         \* served the cut bytes of a write-shared file (win), and per region
                         \* the number of the last write before the purge that zeroed it, or -1 (pz)
+VARIABLE late           \* (LateAttrs) per node, the attributes on their way, and those held
 
 kvars == <<ksize, kmt, kpo, fetch>>
 avars == <<akey, app>>
@@ -229,7 +259,7 @@ tvars == <<cut, drain, dr, stale, hdrop, tf>>
 rvars == <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
            hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
            rereg, tier2, held, avars, mp, budget, hist>>
-vars == <<rvars, tvars, lk, rel, cm, mark>>
+vars == <<rvars, tvars, lk, rel, cm, mark, late>>
 
 Init ==
     /\ store = [r \in Regions |-> 0]
@@ -241,7 +271,7 @@ Init ==
     /\ hc = [n \in Nodes |-> 0] /\ hd = [n \in Nodes |-> 0]
     /\ pc = [n \in Nodes |-> [r \in Regions |-> NoPage]]
     /\ attr = [n \in Nodes |-> FALSE]
-    /\ ksize = [n \in Nodes |-> 1] /\ kmt = [n \in Nodes |-> TRUE] /\ kpo = [n \in Nodes |-> FALSE]
+    /\ ksize = [n \in Nodes |-> 1] /\ kmt = [n \in Nodes |-> TRUE] /\ kpo = [n \in Nodes |-> {}]
     /\ fetch = [n \in Nodes |-> NoFetch]
     /\ dflags = [n \in Nodes |-> Flags("RS")]
     /\ buf = [n \in Nodes |-> [r \in Regions |-> 0]]
@@ -255,11 +285,12 @@ Init ==
     /\ mp = [n \in Nodes |-> FALSE]
     /\ budget = [w |-> MaxWrites, o |-> MaxFailovers, l |-> MaxLost, p |-> MaxPauses,
                  x |-> MaxLapses, r |-> MaxResends, a |-> MaxAppends, m |-> MaxMaps,
-                 t |-> MaxTruncates, k |-> MaxLocks, s |-> MaxSetTimes]
+                 t |-> MaxTruncates, k |-> MaxLocks, s |-> MaxSetTimes, c |-> MaxRenames]
     /\ cut = NoCut /\ drain = NoDrain
     /\ dr = [n \in Nodes |-> [st |-> "no", ep |-> 0, pd |-> FALSE, cl |-> 0]]
     /\ stale = {} /\ hdrop = {} /\ lk = "none" /\ rel = NoRel
     /\ cm = [n \in Nodes |-> NoCommit] /\ mark = [n \in Nodes |-> FALSE]
+    /\ late = [n \in Nodes |-> NoLate]
     /\ tf = [lost |-> FALSE, win |-> FALSE, pz |-> [r \in Regions |-> -1]]
     /\ hist = [acked |-> {}, failed |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
@@ -273,11 +304,25 @@ Init ==
 Open(n) == hc[n] + hd[n] > 0
 \* The daemon serves a request only while running, under a lease, and not fenced.
 Serving(n) == ~paused[n] /\ lease[n] /\ ~fenced[n]
-\* The size the daemon knows: storage's, or past it to its buffered writes and the claim
-\* a drain's flush kept.
-DSize(n) == Max(Max(size, dr[n].cl), SetMax({r + 1 : r \in {x \in Regions : buf[n][x] # 0}}))
+\* The size the daemon knows, with size s read of storage: s, or past it to its buffered writes
+\* and the claim a drain's flush kept.
+DSizeAt(n, s) == Max(Max(s, dr[n].cl), SetMax({r + 1 : r \in {x \in Regions : buf[n][x] # 0}}))
+DSize(n) == DSizeAt(n, size)
 \* What the daemon reads for region r: its buffer, else storage clamped to the size it knows.
-DV(n, r) == IF buf[n][r] # 0 THEN buf[n][r] ELSE IF r < Max(size, dr[n].cl) THEN store[r] ELSE 0
+DVAt(n, r, s) == IF buf[n][r] # 0 THEN buf[n][r] ELSE IF r < Max(s, dr[n].cl) THEN store[r] ELSE 0
+\* The size it last read of storage: what storage holds, but under LateAttrs.
+Known(n) == IF LateAttrs THEN late[n].known.s ELSE size
+DV(n, r) == DVAt(n, r, Known(n))
+\* The file's attributes in storage. Each truncate, rename and setxattr moves the ctime on, whatever
+\* clock it came from, and between two of them the size only grows, so the pair orders any two states.
+Stored == [c |-> MaxTruncates - budget.t + MaxRenames - budget.c, s |-> size]
+Newer(a, b) == a.c > b.c \/ (a.c = b.c /\ a.s > b.s)
+\* What it holds once an answer brings attributes a.
+Taken(n, a) == IF AttrsInOrder /\ Newer(late[n].known, a) THEN late[n].known ELSE a
+\* The same with the mark of another node's change: what it held is not from, which a started from (a
+\* itself for a read, the state before for a change of the node's own).
+Bring(l, from, a) == [l EXCEPT !.known = a, !.mk = @ \/ l.known # from]
+Take(l, from, a) == IF AttrsInOrder /\ Newer(l.known, a) THEN l ELSE Bring(l, from, a)
 \* Every write acknowledged under Tier 2 and neither lost to a fence nor cut by a truncate,
 \* per region: Tier 1's concurrent buffered writes end as the last flush stores them.
 Newest(r) == SetMax({w.id : w \in {x \in hist.acked : x.r = r /\ x.id \notin hist.failed
@@ -303,25 +348,25 @@ AfterLeave(M, W) ==
          THEN (IF ~StayWriteShared /\ Cardinality(W \cap M) <= 1 THEN "Ex" ELSE "WS")
          ELSE ModeOf(M, W)
 
-\* The daemon's attribute answer: under revalidation (step 4) its size is read at the owner,
+\* The daemon's attribute answer, from size s read of storage: under revalidation (step 4) its size is read at the owner,
 \* or with the rule off is the one the kernel holds, and its mtime is a change counter that
 \* differs from every mtime the kernel holds, or with the rule off the stored one.
-ASize(n, reval) == IF reval /\ ~AttrSizeFromOwner THEN ksize[n] ELSE DSize(n)
+ASize(n, reval, s) == IF reval /\ ~AttrSizeFromOwner THEN ksize[n] ELSE DSizeAt(n, s)
 ACounter(reval) == reval /\ RevalCounter
 \* The kernel's pages once it takes the answer: all dropped iff its size or mtime differs
-\* from what the kernel holds (auto_inval_data).
-Kept(n, reval) ==
-    IF ACounter(reval) \/ ~kmt[n] \/ ASize(n, reval) # ksize[n]
+\* from what the kernel holds (auto_inval_data); same says that the mtime does not.
+Kept(n, reval, s, same) ==
+    IF ACounter(reval) \/ ~same \/ ASize(n, reval, s) # ksize[n]
     THEN [r \in Regions |-> NoPage] ELSE pc[n]
-TakeAttrs(n, reval) ==
-    /\ ksize' = [ksize EXCEPT ![n] = ASize(n, reval)]
-    /\ kmt' = [kmt EXCEPT ![n] = ~ACounter(reval)]
-    /\ UNCHANGED kpo
+\* cur says that the answer's mtime is still the stored one.
+TakeAttrs(n, reval, s, cur) ==
+    /\ ksize' = [ksize EXCEPT ![n] = ASize(n, reval, s)]
+    /\ kmt' = [kmt EXCEPT ![n] = cur /\ ~ACounter(reval)]
     /\ attr' = [attr EXCEPT ![n] = ~reval]
 \* An event on the node that moves its attribute version, for the reason why.
 Moved(n, why) == [fetch EXCEPT ![n] = IF @.st = "ok" THEN [@ EXCEPT !.st = why] ELSE @]
 \* A stored mtime commit: no kernel holds the new mtime.
-MtimeMoves == kmt' = [m \in Nodes |-> FALSE] /\ kpo' = [m \in Nodes |-> FALSE]
+MtimeMoves == kmt' = [m \in Nodes |-> FALSE] /\ kpo' = [m \in Nodes |-> {}]
 \* Tier 2 turns on with no recall: the owner commits a new mtime of a file open on one
 \* node, as other nodes may have cached it under Tier 1 since its holder last committed,
 \* which no recall of the holder marks.
@@ -331,9 +376,11 @@ TurnOnAlone ==
 
 \* The kernel reads region r from pages row with size ks: nothing past ks (end of file),
 \* else the page it holds, else a READ through the daemon that fills the page.
-ReadVal(n, r, row, ks) == IF r >= ks THEN 0 ELSE IF row[r] # NoPage THEN row[r] ELSE DV(n, r)
+ReadValAt(n, r, row, ks, s) == IF r >= ks THEN 0 ELSE IF row[r] # NoPage THEN row[r] ELSE DVAt(n, r, s)
+ReadVal(n, r, row, ks) == ReadValAt(n, r, row, ks, Known(n))
 NeedsDaemon(r, row, ks) == r < ks /\ row[r] = NoPage
-Filled(n, r, row, ks) == IF NeedsDaemon(r, row, ks) THEN [row EXCEPT ![r] = DV(n, r)] ELSE row
+FilledAt(n, r, row, ks, s) == IF NeedsDaemon(r, row, ks) THEN [row EXCEPT ![r] = DVAt(n, r, s)] ELSE row
+Filled(n, r, row, ks) == FilledAt(n, r, row, ks, Known(n))
 
 \* Close floors once a store at regions R supersedes them: the last store wins.
 Superseded(cl, R) == [m \in Nodes |-> [r \in Regions |-> IF r \in R THEN 0 ELSE cl[m][r]]]
@@ -395,17 +442,22 @@ ReadCached(n, r) ==
 \* counts for close-to-open only. Under the lock an answer a recall's or a drain's drop
 \* ("stale") dropped is the same window (cache-coherence.md, Locks; #311); one an open's own
 \* attributes dropped ("open") counts, as the open took fresh ones. A taken answer refreshes
-\* the node's mapped pages.
+\* the node's mapped pages. Under LateAttrs the answer carries what AttrServe read.
 AttrReply(n) ==
     /\ fetch[n].st # "none" /\ Serving(n)
+    /\ LateAttrs => late[n].ans # NoAttrs
     /\ LET f == fetch[n]
+           s == IF LateAttrs THEN Taken(n, late[n].ans).s ELSE size
+           same == IF LateAttrs THEN late[n].same ELSE kmt[n]
+           cur == LateAttrs => "ans" \in kpo[n]
            reval == dflags[n].reval
            take == f.st = "ok"
-           row == IF take THEN Kept(n, reval) ELSE pc[n]
-           ks == IF take THEN ASize(n, reval) ELSE ksize[n]
-           v == ReadVal(n, f.r, row, ks)
-       IN /\ pc' = [pc EXCEPT ![n] = IF f.rd THEN Filled(n, f.r, row, ks) ELSE row]
-          /\ IF take THEN TakeAttrs(n, reval) ELSE UNCHANGED <<attr, ksize, kmt, kpo>>
+           row == IF take THEN Kept(n, reval, s, same) ELSE pc[n]
+           ks == IF take THEN ASize(n, reval, s) ELSE ksize[n]
+           v == ReadValAt(n, f.r, row, ks, s)
+       IN /\ pc' = [pc EXCEPT ![n] = IF f.rd THEN FilledAt(n, f.r, row, ks, s) ELSE row]
+          /\ IF take THEN TakeAttrs(n, reval, s, cur) ELSE UNCHANGED <<attr, ksize, kmt>>
+          /\ kpo' = [kpo EXCEPT ![n] = @ \ {"ans"}]
           /\ hist' = [hist EXCEPT
                  !.staleWS = @ \/ (f.rd /\ f.st # "local" /\ v < f.fl /\ v < Newest(f.r)),
                  !.staleCTO = @ \/ (f.rd /\ v < hist.floor[n][f.r]),
@@ -436,11 +488,11 @@ OwnerFree == ~grace \/ ~GraceBlocksOpens
 OpenAttrs(n, m, first) ==
     LET lr == ~first /\ Flags(m).reval
     IN /\ pc' = IF ~KeepCacheCheck THEN pc
-                ELSE [pc EXCEPT ![n] = IF m = "WS" \/ ~kpo[n] THEN [r \in Regions |-> NoPage]
-                                       ELSE Kept(n, lr)]
-       /\ ksize' = [ksize EXCEPT ![n] = ASize(n, lr)]
+                ELSE [pc EXCEPT ![n] = IF m = "WS" \/ "open" \notin kpo[n] THEN [r \in Regions |-> NoPage]
+                                       ELSE Kept(n, lr, size, kmt[n])]
+       /\ ksize' = [ksize EXCEPT ![n] = ASize(n, lr, size)]
        /\ kmt' = [kmt EXCEPT ![n] = ~ACounter(lr)]
-       /\ kpo' = [kpo EXCEPT ![n] = m # "WS" /\ ~ACounter(lr)]
+       /\ kpo' = [kpo EXCEPT ![n] = IF m # "WS" /\ ~ACounter(lr) THEN {"open"} ELSE {}]
        /\ attr' = [attr EXCEPT ![n] = ~lr]
        /\ fetch' = Moved(n, IF lk = n THEN "open" ELSE "stale")
 
@@ -537,7 +589,7 @@ DoWrite(n, r, cachedHandle, fl) ==
        /\ ksize' = [ksize EXCEPT ![n] = Max(@, r + 1)]
        /\ fetch' = Moved(n, "local")
        /\ hist' = [hist EXCEPT !.acked = @ \cup {[id |-> id, r |-> r, n |-> n, a |-> FALSE]},
-                               !.failed = IF buffered /\ r >= size /\ cut # NoCut
+                               !.failed = IF buffered /\ r >= size /\ cut # NoCut /\ n \in stale
                                           THEN @ \cup {id} ELSE @,
                                !.closed = IF buffered THEN @ ELSE Superseded(@, {r}),
                                !.wr[n] = TRUE,
@@ -637,6 +689,7 @@ Close(n) ==
 \* fsync(): the daemon flushes its buffer and commits the size and mtime; the file stays open.
 Fsync(n) ==
     /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ (Buffered(n) # {} \/ DSize(n) > size) /\ ~cm[n].on
+    /\ LateAttrs => dr[n].st = "no"
     /\ FlushBuf(n, TRUE)
     /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = Superseded(@, Buffered(n))]
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
@@ -670,7 +723,7 @@ SetTimes(n) ==
     /\ store' = Flushed(n) /\ size' = DSize(n)
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
     /\ iw' = [iw EXCEPT ![n] = FALSE]
-    /\ kmt' = [m \in Nodes |-> ~SetBackSeen /\ m # n /\ kmt[m]] /\ kpo' = [m \in Nodes |-> FALSE]
+    /\ kmt' = [m \in Nodes |-> ~SetBackSeen /\ m # n /\ kmt[m]] /\ kpo' = [m \in Nodes |-> {}]
     /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = Owes(n, Superseded(@, Buffered(n)))]
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                    ksize, fetch, dflags, oq, wq, lease, paused, evicted, fenced, rereg>>
@@ -679,6 +732,7 @@ SetTimes(n) ==
 \* and commits the size, with the mtime, only when the flushed writes extend it.
 Fdatasync(n) ==
     /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ (Buffered(n) # {} \/ DSize(n) > size) /\ ~cm[n].on
+    /\ LateAttrs => dr[n].st = "no"
     /\ LET owed == SyncMtime /\ dflags[n].mt
        IN /\ store' = [r \in Regions |-> IF buf[n][r] # 0 THEN buf[n][r] ELSE store[r]]
           /\ size' = DSize(n)
@@ -1096,7 +1150,7 @@ TruncateTo(n, s, entry) ==
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> IF r >= s THEN 0 ELSE @[r]]]
     /\ pc' = [pc EXCEPT ![n] = [r \in Regions |-> NoPage]]
     /\ ksize' = [ksize EXCEPT ![n] = s]
-    /\ kmt' = [m \in Nodes |-> m = n] /\ kpo' = [m \in Nodes |-> FALSE]
+    /\ kmt' = [m \in Nodes |-> m = n] /\ kpo' = [m \in Nodes |-> {}]
     /\ attr' = [attr EXCEPT ![n] = IF Open(n) THEN ~dflags[n].reval ELSE @]
     /\ fetch' = Moved(n, "local")
     /\ hist' = [hist EXCEPT
@@ -1154,21 +1208,31 @@ DrainFlushed(n) ==
 \* holds, as a second drop by a recall would. (not DropBesideDrain) a recall's step 2 held
 \* is written now. (not DrainCutsPending) every answer cuts; (not DrainPendingAtAnswer) the
 \* daemon decides from what it read at the ask.
+DrainTaken(n, s, pd) ==
+    LET cuts == ~DrainCutsPending \/ IF DrainPendingAtAnswer THEN pd ELSE dr[n].pd
+        ds == IF cuts THEN s ELSE Max(s, dr[n].cl)
+        drop == \/ DrainDrops /\ ksize[n] > ds /\ (~DrainInvalOnce \/ ~dflags[n].rv)
+                \/ n \in hdrop
+    IN /\ dr' = [dr EXCEPT ![n].st = "no", ![n].cl = IF cuts THEN 0 ELSE @]
+       /\ attr' = IF drop THEN [attr EXCEPT ![n] = FALSE] ELSE attr
+       /\ fetch' = IF drop THEN Moved(n, "stale") ELSE fetch
+       /\ hdrop' = hdrop \ {n}
+       /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc,
+                      hd, pc, ksize, kmt, kpo, dflags, buf, iw, oq, wq, lease, paused, evicted,
+                      fenced, rereg, tier2, held, avars, mp, budget, hist, cut, tf>>
+DrainCounted(n) == drain' = IF dr[n].ep = epoch THEN [drain EXCEPT !.wait = @ \ {n}] ELSE drain
 DrainAnswer(n) ==
-    /\ dr[n].st = "held" /\ Serving(n)
-    /\ LET cuts == ~DrainCutsPending \/ IF DrainPendingAtAnswer THEN cut # NoCut ELSE dr[n].pd
-           ds == IF cuts THEN size ELSE Max(size, dr[n].cl)
-           drop == \/ DrainDrops /\ ksize[n] > ds /\ (~DrainInvalOnce \/ ~dflags[n].rv)
-                   \/ n \in hdrop
-       IN /\ dr' = [dr EXCEPT ![n].st = "no", ![n].cl = IF cuts THEN 0 ELSE @]
-          /\ attr' = IF drop THEN [attr EXCEPT ![n] = FALSE] ELSE attr
-          /\ fetch' = IF drop THEN Moved(n, "stale") ELSE fetch
-    /\ drain' = IF dr[n].ep = epoch THEN [drain EXCEPT !.wait = @ \ {n}] ELSE drain
+    /\ ~LateAttrs /\ dr[n].st = "held" /\ Serving(n)
+    /\ DrainTaken(n, size, cut # NoCut)
+    /\ DrainCounted(n)
     /\ stale' = stale \ {n}
-    /\ hdrop' = hdrop \ {n}
-    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc,
-                   hd, pc, ksize, kmt, kpo, dflags, buf, iw, oq, wq, lease, paused, evicted,
-                   fenced, rereg, tier2, held, avars, mp, budget, hist, cut, tf>>
+\* (LateAttrs) The owner has counted the read (DrainServe) before the daemon takes its answer, and
+\* another truncate may have come between, whose drain the node still owes.
+DrainLate(n) ==
+    /\ LateAttrs /\ dr[n].st = "held" /\ late[n].dr.at # NoAttrs /\ Serving(n)
+    /\ DrainTaken(n, Taken(n, late[n].dr.at).s, late[n].dr.pd)
+    /\ stale' = IF late[n].dr.t = budget.t THEN stale \ {n} ELSE stale
+    /\ UNCHANGED drain
 
 \* Every member answered or left: the purger zeroes the cut regions and removes the entry.
 Punch ==
@@ -1199,24 +1263,29 @@ ReadStale(n, r) ==
                    tier2, held, avars, mp, budget, hist, cut, drain, dr, stale, hdrop>>
 
 \* Its write there, straight to the chunks, is acknowledged and commits no size: the write
-\* is cut as it lands, and the purge zeroes it.
+\* is cut as it lands, and the purge zeroes it. A daemon that drained and still holds the size from
+\* before the cut would write there too, or one that holds the cut size and does not know that it is
+\* another node's, and that write no truncate cut (issues #397 and #422).
 WriteStale(n, r) ==
-    /\ n \in stale /\ Serving(n) /\ r >= size /\ budget.w > 0 /\ dr[n].st = "no"
-    /\ Open(n) /\ iw[n] /\ ~dflags[n].buffer /\ wq[n] = NoPage
+    /\ Serving(n) /\ r >= size /\ budget.w > 0 /\ dr[n].st = "no"
+    /\ \/ n \in stale /\ iw[n] /\ ~dflags[n].buffer
+       \/ n \notin stale /\ (r < Known(n) \/ (LateAttrs /\ cut # NoCut /\ ~late[n].mk))
+    /\ Open(n) /\ wq[n] = NoPage
     /\ LET id == MaxWrites - budget.w + 1
        IN /\ budget' = [budget EXCEPT !.w = @ - 1]
           /\ store' = [store EXCEPT ![r] = id]
           /\ \E c \in {b \in BOOLEAN : IF b THEN hc[n] > 0 ELSE hd[n] > 0} :
                \E p \in WrotePage(n, r, id, c, FALSE) : pc' = [pc EXCEPT ![n][r] = p]
           /\ hist' = [hist EXCEPT !.acked = @ \cup {[id |-> id, r |-> r, n |-> n, a |-> FALSE]},
-                                  !.failed = @ \cup {id}, !.wr[n] = TRUE]
+                                  !.failed = IF n \in stale THEN @ \cup {id} ELSE @, !.wr[n] = TRUE]
+    /\ iw' = [iw EXCEPT ![n] = TRUE]
     /\ IF WriterMtime /\ dflags[n].mt THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
     /\ dflags' = [dflags EXCEPT ![n].mt = FALSE]
     /\ ksize' = [ksize EXCEPT ![n] = Max(@, r + 1)]
     /\ fetch' = Moved(n, "local")
     /\ tf' = [tf EXCEPT !.win = @ \/ SharedWritten]
     /\ UNCHANGED <<size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
-                   attr, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held,
+                   attr, buf, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held,
                    avars, mp, cut, drain, dr, stale, hdrop>>
 
 \* An extension, a flush's or a write's, waits for a pending purge of the file.
@@ -1316,9 +1385,10 @@ CommitSend(n, w, mt) ==
                    fenced, rereg, tier2, held, avars, mp, budget, hist, tvars, lk, mark>>
 
 \* It lands: storage takes the writes it was sent with, their size and a new mtime, if the
-\* file still has the size it compares.
+\* file still has the size it compares, and, one that moves the size, the ctime.
+Compares(n) == size = cm[n].was /\ (LateAttrs /\ cm[n].to # cm[n].was => late[n].cc = Stored.c)
 CommitLand(n) ==
-    /\ cm[n].on /\ ~cm[n].landed /\ Serving(n) /\ size = cm[n].was
+    /\ cm[n].on /\ ~cm[n].landed /\ Serving(n) /\ Compares(n)
     /\ cm' = [cm EXCEPT ![n].landed = TRUE]
     /\ LET S == {r \in Regions : cm[n].sn[r] # 0}
        IN /\ store' = [r \in Regions |-> IF r \in S THEN cm[n].sn[r] ELSE store[r]]
@@ -1333,7 +1403,7 @@ CommitLand(n) ==
 
 \* Else the owner refuses it, and the daemon reads the size again and sends the next.
 CommitRefused(n) ==
-    /\ cm[n].on /\ ~cm[n].landed /\ Serving(n) /\ size # cm[n].was
+    /\ cm[n].on /\ ~cm[n].landed /\ Serving(n) /\ ~Compares(n)
     /\ cm' = [cm EXCEPT ![n] = NoCommit]
     /\ rel' = IF lk = n /\ rel.due = "sent" THEN [rel EXCEPT !.due = "owed"] ELSE rel
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
@@ -1430,6 +1500,89 @@ LockStep ==
     \/ \E n \in Nodes, s \in TruncSizes : TruncateSkipped(n, s)
 
 -----------------------------------------------------------------------------
+\* (LateAttrs) Attributes read in one step and answered in a later one.
+
+\* Storage serves the kernel's attribute request.
+AttrServe(n) ==
+    /\ fetch[n].st # "none" /\ late[n].ans = NoAttrs /\ Serving(n)
+    /\ late' = [late EXCEPT ![n].ans = Stored, ![n].same = kmt[n]]
+    /\ kpo' = [kpo EXCEPT ![n] = @ \cup {"ans"}]
+    /\ UNCHANGED <<budget, drain>>
+
+\* It serves another read of the daemon's, and the daemon takes the answer.
+OwnServe(n) ==
+    /\ late[n].own = NoAttrs /\ Serving(n)
+    /\ late' = [late EXCEPT ![n].own = Stored]
+    /\ UNCHANGED <<kpo, budget, drain>>
+OwnAnswer(n) ==
+    /\ late[n].own # NoAttrs /\ Serving(n)
+    /\ LET l == late[n]
+           from == IF l.call THEN [l.own EXCEPT !.c = @ - 1] ELSE l.own
+           t == Take(l, from, l.own)
+       IN late' = [late EXCEPT ![n] =
+              [t EXCEPT !.own = NoAttrs, !.call = FALSE, !.ans = IF l.call THEN NoAttrs ELSE @,
+                        !.mk = cut # NoCut /\ IF l.call /\ ~CallMarksCut THEN l.mk ELSE @]]
+    /\ UNCHANGED <<kpo, budget, drain>>
+
+\* The owner serves a drained daemon's read of the attributes and counts it.
+DrainServe(n) ==
+    /\ dr[n].st = "held" /\ late[n].dr.at = NoAttrs /\ Serving(n)
+    /\ late' = [late EXCEPT ![n].dr = [at |-> Stored, pd |-> cut # NoCut, t |-> budget.t]]
+    /\ DrainCounted(n)
+    /\ UNCHANGED <<kpo, budget>>
+
+\* A rename of the file through n moves its ctime, and the daemon has its answer, which tells nothing
+\* else of the file. The kernel's request is read for again. A setxattr or link moves it too, checking
+\* the attributes it read, and its answer, on its way (OwnAnswer), brings them as it left them.
+Rename(n) ==
+    /\ budget.c > 0 /\ Serving(n)
+    /\ budget' = [budget EXCEPT !.c = @ - 1]
+    /\ \/ late' = [late EXCEPT ![n].ans = NoAttrs, ![n].known.c = IF HeldWhole THEN @ ELSE Stored.c + 1]
+       \/ /\ HeldWhole /\ late[n].own = NoAttrs
+          /\ late' = [late EXCEPT ![n].own = [Stored EXCEPT !.c = @ + 1], ![n].call = TRUE]
+    /\ UNCHANGED <<kpo, drain>>
+
+LateStep ==
+    /\ LateAttrs
+    /\ \E n \in Nodes : AttrServe(n) \/ OwnServe(n) \/ OwnAnswer(n) \/ DrainServe(n) \/ Rename(n)
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc,
+                   hd, pc, attr, ksize, kmt, fetch, dflags, buf, iw, oq, wq, lease, paused, evicted,
+                   fenced, rereg, tier2, held, avars, mp, hist, cut, dr, stale, hdrop, tf,
+                   lk, rel, cm, mark>>
+
+\* What any other step leaves of them. An open brings the attributes of the moment, and has the
+\* daemon read again for a request of the kernel's sent before it. So does a change of the node's
+\* own (a truncate, a flush but a drain's, a grant, a write that extends the file), for both reads, and a
+\* commit's answer, which brings the size as the commit left it. A setxattr's or link's answer on its
+\* way is not read again. The mark counts for the cut pending alone: a node may have read of no purge
+\* right before a truncate, so one of another node's takes it away.
+LateAfter == [n \in Nodes |->
+    LET l == late[n]
+        own == \/ iw[n] /\ ~iw'[n]
+               \/ lk' = n /\ lk # n
+               \/ budget'.t < budget.t /\ kmt'[n]
+               \/ dr[n].st # "flush" /\ \E r \in Regions : buf[n][r] # 0 /\ buf'[n][r] = 0
+               \/ size' # size /\ \E w \in hist'.acked \ hist.acked : w.n = n
+        at == [c |-> l.cc, s |-> cm[n].to]
+        fresh == [NoLate EXCEPT !.known = l.known, !.mk = l.mk, !.call = l.call,
+                                !.own = IF l.call THEN l.own ELSE NoAttrs]
+        next == CASE cm[n].on /\ ~cm'[n].on ->
+                      IF ~cm[n].landed THEN Bring(fresh, Stored, Stored)
+                      ELSE IF CommitInOrder /\ Newer(l.known, at) THEN fresh ELSE Bring(fresh, l.known, at)
+                  [] cm'[n].on /\ ~cm[n].on -> [l EXCEPT !.cc = Stored.c, !.mk = @ \/ l.known # Stored]
+                  [] own -> [Bring(fresh, Stored, Stored') EXCEPT !.cc = l.cc]
+                  [] dr[n].st = "held" /\ dr'[n].st = "no" ->
+                      LET d == [fresh EXCEPT !.own = l.own, !.cc = l.cc]
+                      IN IF l.dr.at = NoAttrs THEN d ELSE Take(d, l.dr.at, l.dr.at)
+                  [] hc'[n] + hd'[n] > hc[n] + hd[n] ->
+                      [Bring(l, Stored', Stored') EXCEPT !.ans = NoAttrs, !.same = FALSE]
+                  [] fetch[n].st # "none" /\ fetch'[n].st = "none" ->
+                      [Take(l, l.ans, l.ans) EXCEPT !.ans = NoAttrs, !.same = FALSE]
+                  [] OTHER -> l
+    IN [next EXCEPT !.mk = cut' # NoCut /\ IF budget'.t < budget.t THEN kmt'[n] ELSE @]]
+Later == late' = IF LateAttrs THEN LateAfter ELSE late
+
+-----------------------------------------------------------------------------
 
 Steps ==
     \/ /\ \/ /\ \/ \E n \in Nodes, r \in Regions : ReadCached(n, r) \/ ReadDirect(n, r) \/ Write(n, r)
@@ -1462,7 +1615,7 @@ Steps ==
     \/ /\ OwnerFailover
        /\ UNCHANGED <<avars, mp, cut, dr, stale, hdrop, tf>>
     \/ \E n \in Nodes : \/ \E s \in TruncSizes : Truncate(n, s)
-                        \/ DrainTake(n) \/ DrainFlushed(n) \/ DrainAnswer(n)
+                        \/ DrainTake(n) \/ DrainFlushed(n) \/ DrainAnswer(n) \/ DrainLate(n)
                         \/ \E r \in Regions : ReadStale(n, r) \/ WriteStale(n, r)
     \/ DrainAsk \/ Punch
 
@@ -1480,11 +1633,16 @@ Marked == [n \in Nodes |-> /\ SplitCommit
                            /\ \/ \E w \in hist'.acked \ hist.acked : w.n = n
                               \/ mark[n] /\ ~(iw[n] /\ ~iw'[n])]
 
-Next == \/ Steps /\ mark' = Marked /\ UNCHANGED <<lk, rel, cm>>
-        \/ Syncs /\ UNCHANGED <<lk, rel, cm>>
-        \/ LockStep
+Next == \/ /\ \/ Steps /\ mark' = Marked /\ UNCHANGED <<lk, rel, cm>>
+              \/ Syncs /\ UNCHANGED <<lk, rel, cm>>
+              \/ LockStep
+           /\ Later
+        \/ LateStep
 
 Spec == Init /\ [][Next]_vars
+
+\* A configuration of Tier 1 alone goes no further once the format level brings Tier 2.
+Tier1Alone == ~tier2
 
 \* Nodes are interchangeable; configurations check up to their permutations.
 NodeSymmetry == Permutations(Nodes)
@@ -1548,6 +1706,12 @@ UncommittedOwed ==
 \* A read on a node returns the bytes its own write stored there, or newer, until another
 \* write is stored over them.
 ReadsOwnWrites == ~hist.staleOwn
+
+\* (LateAttrs) A daemon never holds a size older than one its kernel was shown: a read inside the
+\* size a stat gave ends short of it, and a program that writes back what it read cuts the file.
+\* Beside a truncate the kernel may trust the size from before it for longer.
+NeverOlderThanShown ==
+    LateAttrs => \A n \in Nodes : Open(n) /\ ~fenced[n] => ksize[n] <= DSizeAt(n, late[n].known.s)
 
 \* A read never returns zeros where an append lands: the size covers an append's region
 \* only once its bytes are stored.

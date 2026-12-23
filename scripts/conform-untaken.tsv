@@ -45,8 +45,11 @@ recall	AppendStore	-	the append key is not built
 recall	AppendTake	-	the append key is not built
 recall	AttrExpire	-	no line is a read
 recall	AttrReply	-	no line is a read
+recall	AttrServe	-	enabled only with LateAttrs on: no line is a read
 recall	CommitSize	-	enabled only with SizeBeforeAck off
 recall	Complete	-	the cache modes are not built
+recall	DrainLate	-	enabled only with LateAttrs on: DrainAnswer takes both ends
+recall	DrainServe	-	enabled only with LateAttrs on: DrainAnswer takes both ends
 recall	EndGrace	-	the cache modes are not built
 recall	Evict	-	the cache modes are not built
 recall	Fdatasync	-	its line checks nothing (Synced), as its arrival has no record; the commit steps take what it commits
@@ -55,6 +58,8 @@ recall	Map	-	no line is a read
 recall	MapRead	-	no line is a read
 recall	OpenFirst	Open	the trace spec counts both as Open
 recall	OpenMore	Open	the trace spec counts both as Open
+recall	OwnAnswer	-	enabled only with LateAttrs on: no line is a read
+recall	OwnServe	-	enabled only with LateAttrs on: no line is a read
 recall	OwnerFailover	-	no trace records an owner failover
 recall	Pause	-	no line is a pause
 recall	PeerUnlock	-	the code ends a release as kept once another process has the lock, before that one unlocks
@@ -65,6 +70,7 @@ recall	ReadDirect	-	no line is a read
 recall	ReadStale	-	no line is a read
 recall	ReadUnderLock	-	no line is a read
 recall	Recalled	-	the cache modes are not built
+recall	Rename	-	enabled only with LateAttrs on: no line is a rename
 recall	Renew	-	the cache modes are not built
 recall	Reregister	-	the cache modes are not built
 recall	Resend	-	the cache modes are not built

@@ -359,6 +359,8 @@ recall/ci-drain-zero.cfg	59
 recall/ci-failover.cfg	196
 recall/ci-handles.cfg	28
 recall/ci-kernel.cfg	129
+recall/ci-late-attrs.cfg	210
+recall/ci-late-lock.cfg	25
 recall/ci-lock.cfg	24
 recall/ci-lock-peers.cfg	336
 recall/ci-lock-peers-size.cfg	236
@@ -389,6 +391,11 @@ recall/neg-grant-keeps-attrs.cfg	1
 recall/neg-grant-keeps-size.cfg	1
 recall/neg-grant-trunc-held-size.cfg	1
 recall/neg-keep-cache.cfg	1
+recall/neg-late-attrs.cfg	1
+recall/neg-late-call.cfg	5
+recall/neg-late-commit.cfg	28
+recall/neg-late-drain.cfg	10
+recall/neg-late-rename.cfg	1
 recall/neg-leave-ws-early.cfg	1
 recall/neg-local-size.cfg	1
 recall/neg-no-drop.cfg	1
