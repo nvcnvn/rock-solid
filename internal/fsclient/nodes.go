@@ -406,11 +406,30 @@ func (m *Machine) readLeft(o *op, ino uint64, out *Output) {
 	m.fetch(o, ino, false, out)
 }
 
+// tookLeft takes what readLeft read, and reports whether o goes on to its last step. The kernel walks the path
+// of an open with O_TRUNC again on ESTALE, and makes the file anew.
+func (m *Machine) tookLeft(o *op, out *Output) bool {
+	if m.older(o, o.left) {
+		m.readLeft(o, o.left, out)
+		return false
+	}
+	if _, ok := m.took(o, o.left); !ok {
+		errno := ENOENT
+		if o.req.Opcode == fuseproto.OpCreate && o.req.Flags&(oTrunc|oExcl) == oTrunc {
+			errno = ESTALE
+		}
+		m.fail(o, errno, out)
+		return false
+	}
+	o.step = -1
+	return true
+}
+
 // byAnother reads what o's Txn left (readLeft), and reports whether o's last step waits for it. That of a call
 // not named here gets no attributes, so it can hold none that its Txn did not store.
 func (m *Machine) byAnother(o *op, out *Output) bool {
 	switch o.req.Opcode {
-	case fuseproto.OpFlush, fuseproto.OpFsync:
+	case fuseproto.OpFlush, fuseproto.OpFsync, fuseproto.OpCreate:
 		return false
 	case fuseproto.OpSetattr, fuseproto.OpFallocate:
 		if o.carry {

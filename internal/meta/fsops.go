@@ -766,6 +766,15 @@ func (f *FS) Truncate(inode uint64, old, b *Attr, pending *Purge) error {
 	return f.setAttr(inode, old, b, pending, true, false)
 }
 
+// Names adds to a Txn that leaves inode the attributes a: its replay record's last Updated value
+// then names inode, as made's names the inode made. The Put restores the field the Update took.
+func (f *FS) Names(inode uint64, a *Attr) error {
+	k := f.key(inode, InodeAttr, nil)
+	f.op(Update(k, 0, Set, inode))
+	f.op(Put(k, f.attr(a)))
+	return f.end()
+}
+
 // Cuts reports whether Truncate, given the same, leaves the inode a purge entry.
 func (f *FS) Cuts(old *Attr, size uint64, pending *Purge) bool {
 	_, due := f.cuts(old, size, pending)
