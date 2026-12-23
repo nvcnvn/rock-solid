@@ -58,5 +58,6 @@ inside hub scripts/home-cluster.sh "$@" || rc=$?
 for i in 1 2 3; do
 	[ "$rc" != 0 ] || [ ! -e "$work/h$i/rs-home-cluster" ] || { echo "rehearsal: h$i was left with its folder" >&2; rc=1; }
 done
+[ -z "${RS_SHOW:-}" ] || tail -n 70 "$work"/base/run.*/{during*,history.json,expected.log} 2>/dev/null || true # a run on another machine leaves only its output
 [ "$rc" = 0 ] || tail -n 15 "$work"/base/run.*/{tunnel,link}-*.log "$work"/base/run.*/h?/logs/{agent,client,storage}.log "$work"/sshd?.log 2>/dev/null || true
 exit $rc
