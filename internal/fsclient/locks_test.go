@@ -310,11 +310,13 @@ func TestALockTakingTheKeyDropsTheKernelsCacheOfTheFile(t *testing.T) {
 func (h *mount) successor(hs []Handle, ls []Lock) {
 	h.reads, h.sent = nil, nil
 	p := plants{freesFirst: h.m.plant.settleFreesFirst}
+	lost := h.m.Unreported(nil)
 	h.m = New(h.m.cfg)
 	h.m.plant = p
 	h.m.left = meta.SessionLease
 	h.m.nextFh, h.m.lockVal, h.m.inc, h.m.incAt = 1<<40, []byte{1}, 2, 2
 	h.m.adopt(hs, &h.out)
+	h.m.adoptUnreported(lost)
 	h.m.adoptLocks(ls, &h.out)
 	h.serve()
 }

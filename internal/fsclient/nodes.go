@@ -99,8 +99,11 @@ type handle struct {
 	direct   bool
 	readOnly bool
 	// counted is set once its release counted its lost.
-	counted      bool
-	lost         fuseproto.Errno
+	counted bool
+	lost    fuseproto.Errno
+	// owes is the errno of a loss only an FSYNC through it fails with: one of before its open, or one
+	// a FLUSH of it reported (reported).
+	owes         fuseproto.Errno
 	open, failed uint64
 	// drops is the node's reported when its open had the kernel drop the file's pages while owed.
 	drops int64
