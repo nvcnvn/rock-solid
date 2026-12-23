@@ -116,9 +116,10 @@ type waiting struct {
 // when it began take the attributes of the file's pending purge entry, and answer once each chunk
 // write it sent under older ones returned: the entry, the mounts not yet answered, when it began
 // and when the owner last asked them. id tells it from the owner's other drains, whose late answers
-// count for nothing here, and mark is the highest a mount answered.
+// count for nothing here, and mark is the highest a mount answered. ctime is the file's as it began.
 type drain struct {
 	id    uint64
+	ctime int64
 	mark  uint64
 	at    inodeAt
 	entry Purge
@@ -357,7 +358,7 @@ func (g *registry) scanStep(s *Shard, o *ownership) {
 func (g *registry) drained(s *Shard, at inodeAt, e Purge) (mark uint64, done bool) {
 	g.key, _ = AppendKey(g.key[:0], &Key{Space: SpaceFS, Volume: at.volume, Inode: at.inode, Tag: InodeAttr})
 	i := slices.IndexFunc(g.drains, func(d drain) bool { return d.at == at })
-	_, ok := g.get(s)
+	v, ok := g.get(s)
 	o := g.own(s)
 	if ok && (o == nil || o.grace && !g.plant.drainInGrace) {
 		return 0, false
@@ -369,13 +370,17 @@ func (g *registry) drained(s *Shard, at inodeAt, e Purge) (mark uint64, done boo
 		return 0, true
 	}
 	if i < 0 || g.drains[i].entry != e || g.drains[i].term != o.term {
+		var a Attr
+		if DecodeAttr(v, &a) != nil {
+			return 0, false
+		}
 		if i < 0 {
 			i = len(g.drains)
 			g.drains = append(g.drains, drain{})
 		}
 		d := &g.drains[i]
 		g.lastDrain++
-		*d = drain{id: g.lastDrain, at: at, entry: e, term: o.term, wait: d.wait[:0]}
+		*d = drain{id: g.lastDrain, ctime: a.Ctime, at: at, entry: e, term: o.term, wait: d.wait[:0]}
 		for _, r := range g.rows {
 			if r.at == at {
 				d.wait = append(d.wait, awaited{opener: r.who})
@@ -437,7 +442,7 @@ func (g *registry) drainAsks(now core.Tick, o *ownership, ran waited, recall cor
 				continue
 			}
 			a := core.Action{Kind: core.ActNetSend, Peer: core.NodeID{Node: g.sess.Nodes[j]}}
-			if EncodeDrain(pool, d.at.group, w.session, &DrainAsk{Term: d.term, ID: d.id, Volume: d.at.volume, Inode: d.at.inode}, &a.Msg) == nil {
+			if EncodeDrain(pool, d.at.group, w.session, &DrainAsk{Term: d.term, ID: d.id, Volume: d.at.volume, Inode: d.at.inode, Cuts: !d.entry.Settles, Ctime: d.ctime}, &a.Msg) == nil {
 				acts, w.asked = append(acts, a), true
 			}
 		}
@@ -833,27 +838,39 @@ func DecodeReclaim(pool core.BufPool, msg *core.Msg) (group, session, term uint6
 }
 
 // DrainAsk is the ask of the owner of Term that a mount drain Inode of Volume, its drain ID, which
-// the mount's answer names.
+// the mount's answer names. Cuts says that a truncate put the entry it drains, not a settle, and Ctime
+// is the file's as the drain began, at least that truncate's: the ask cuts what the mount wrote under
+// an earlier one.
 type DrainAsk struct {
 	Term, ID uint64
 	Volume   uint32
 	Inode    uint64
+	Ctime    int64
+	Cuts     bool
 }
 
-const drainAskLen = 8 + 8 + 4 + 8
+const drainAskLen = 8 + 8 + 4 + 8 + 8 + 1
 
 // EncodeDrain writes a, an owner's ask to session that each of its mounts with the file open drain
 // it, answering with a RegDrained Read of its term, into msg.
 func EncodeDrain(pool core.BufPool, group, session uint64, a *DrainAsk, msg *core.Msg) error {
-	return encodeBody(pool, group, KindDrain, session, le.AppendUint64(le.AppendUint32(le.AppendUint64(le.AppendUint64(nil, a.Term), a.ID), a.Volume), a.Inode), msg)
+	b := le.AppendUint64(le.AppendUint32(le.AppendUint64(le.AppendUint64(nil, a.Term), a.ID), a.Volume), a.Inode)
+	b = append(le.AppendUint64(b, uint64(a.Ctime)), 0)
+	if a.Cuts {
+		b[drainAskLen-1] = 1
+	}
+	return encodeBody(pool, group, KindDrain, session, b, msg)
 }
 
 // DecodeDrain decodes a KindDrain message into its group, session and ask, or ErrMalformed.
 func DecodeDrain(pool core.BufPool, msg *core.Msg) (group, session uint64, a DrainAsk, err error) {
 	b, err := msgBody(pool, KindDrain, msg)
-	if err != nil || len(b) != drainAskLen {
+	if err != nil || len(b) != drainAskLen || b[drainAskLen-1] > 1 {
 		return 0, 0, DrainAsk{}, ErrMalformed
 	}
 	group, _, session, _ = Peek(msg)
-	return group, session, DrainAsk{Term: le.Uint64(b), ID: le.Uint64(b[8:]), Volume: le.Uint32(b[16:]), Inode: le.Uint64(b[20:])}, nil
+	return group, session, DrainAsk{
+		Term: le.Uint64(b), ID: le.Uint64(b[8:]), Volume: le.Uint32(b[16:]), Inode: le.Uint64(b[20:]),
+		Ctime: int64(le.Uint64(b[28:])), Cuts: b[drainAskLen-1] == 1,
+	}, nil
 }

@@ -193,6 +193,7 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 		o.step = writeChunk
 		m.note(o, trace.FileSent, o.req.NodeID, end)
 		m.through(o)
+		o.wctime = n.attr.Ctime
 		m.chunks(o, ChunkCall{Off: o.req.Offset, Data: data}, out)
 		return
 	}
@@ -381,6 +382,7 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 	o.step = writeChunk
 	m.note(o, trace.FileSent, o.req.NodeID, o.req.Offset+uint64(o.req.Size))
 	m.through(o)
+	o.wctime = n.attr.Ctime
 	m.chunks(o, ChunkCall{Off: o.req.Offset, Data: o.data}, out)
 	m.unlock(o, out)
 }
@@ -714,13 +716,15 @@ func (m *Machine) still(a *meta.DrainAsk, chunk uint32, out *Output) {
 }
 
 // drain moves a drain on: it waits for the file's attributes and its chunk writes in flight,
-// answers with a RegDrained read of the attributes, and takes them, the bytes it wrote past
-// their size cut by the truncate while the read shows the file's purge entry pending. A settle's
-// entry cuts none: the answer names the end of them, its mark, which no write moves until the entry
-// is gone. The mark leaves out the size the node holds, as a truncate that freed nothing may have
-// lowered the stored one since. The owner sends an ask again until it counts the answer, so one may
-// come after the purge ran, when the bytes past the size are writes acknowledged since. A size the
-// kernel holds past theirs, the node's own or one another call lowered already, drops its attributes.
+// answers with a RegDrained read of the attributes, and takes them. A truncate's drain cuts the bytes the
+// node wrote past their size under attributes of an earlier ctime than the ask names, whatever the reply
+// shows: every truncate that leaves an entry moves the ctime past all before it, and the reply may come,
+// sent again, once the purge ran. The owner sends an ask again until it counts the answer, so one may
+// come after the purge too, when the bytes past the size are writes acknowledged since, under the
+// truncate's ctime or a later one, which it leaves. A settle's drain cuts none: the answer names the end of them, its mark, which no write
+// moves until the entry is gone. The mark leaves out the size the node holds, as a truncate that freed
+// nothing may have lowered the stored one since. A size the kernel holds past theirs, the node's own or
+// one another call lowered already, drops its attributes.
 func (m *Machine) drain(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
@@ -754,11 +758,15 @@ func (m *Machine) drain(o *op, out *Output) {
 		if _, ok := m.took(o, ino); ok {
 			m.change(n)
 			p, err := meta.DecodePurge(o.got[3].v)
-			cuts := o.got[3].ok && (err != nil || !p.Settles || m.plant.settleCuts)
-			if (cuts || m.plant.lateAskCuts) && !m.plant.noCut {
+			pending := o.got[3].ok && (err != nil || !p.Settles || m.plant.settleCuts)
+			cuts := o.ask.Cuts && (n.wctime < o.ask.Ctime || m.plant.lateAskCuts)
+			if m.plant.replyCuts || m.plant.settleCuts {
+				cuts = pending
+			}
+			if cuts && !m.plant.noCut {
 				n.written = 0
 			}
-			m.noted(o, trace.FileDrained, ino, n.attr.Size, cuts)
+			m.noted(o, trace.FileDrained, ino, n.attr.Size, pending)
 			if shown(n).Size < max(was, n.size) {
 				out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
 			}

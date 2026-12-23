@@ -188,6 +188,9 @@ purge/neg-mark-held-size	fsclient.markHeld	TestASettleIsNotSparedByAStaleLargerS
 purge/neg-settle-cuts-claims	fsclient.settleCuts	TestASettlesDrainKeepsTheWritesPastTheSize
 purge/neg-drain-in-grace	meta.drainInGrace	TestAnOwnerInItsGracePeriodRunsNoSettle
 purge/neg-drain-any-answer	meta.anyDrainAnswer	TestALateDrainAnswerCountsForNoLaterDrain
+purge/neg-drain-reply-lost	fsclient.replyCuts	TestATruncateHoldsThoughTheReplyToADrainAnswerIsLost
+purge/neg-drain-late-ask	fsclient.lateAskCuts	TestAnAskOfADrainThatEndedCutsNoWriteSince
+purge/neg-drain-first-ask	fsclient.lateAskCuts	TestAnAskOfADrainThatEndedCutsNoWriteSince
 purge/neg-skip-partial-block	meta.skipPartialBlock	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-trunc-at-chunk	meta.truncAtChunk	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unchecked-removal	meta.uncheckedRemoval	TestPlantedPurgerBugsLeaveChunksOrLoseBytes

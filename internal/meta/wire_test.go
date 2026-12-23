@@ -676,7 +676,7 @@ func TestARestartedClientIgnoresItsEarlierStartsAnswers(t *testing.T) {
 }
 
 func FuzzDecodeDrain(f *testing.F) {
-	ask := DrainAsk{Term: 1 << 40, ID: 3, Volume: 1 << 31, Inode: 1 << 60}
+	ask := DrainAsk{Term: 1 << 40, ID: 3, Volume: 1 << 31, Inode: 1 << 60, Ctime: -5, Cuts: true}
 	fuzzExactWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeDrain(pool, 5, 7, &ask, m) }, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var again core.Msg
 		g, s, a, err := DecodeDrain(pool, m)
