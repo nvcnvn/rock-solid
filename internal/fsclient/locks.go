@@ -49,11 +49,11 @@ type lockOwner struct {
 // which a request rewrites before relying on it; busy the request whose scan or Txn changes the key,
 // which every other lock request of the file waits behind, as do waiting, the SETLKWs an owner of
 // this mount holds out and the requests behind an unlock of their owner's waiting there: a close's
-// release runs on after its FLUSH is answered. adopted marks a file whose key a predecessor held:
-// its unlock or downgrade to shared scans the keys, to raise the lock floor (FS.Unlock, FS.Lock)
-// to incAt, once the node holds a table that lists the mount's incarnation; the node's
-// acknowledged version may lag the one that committed it, even once the mount settles. refused is the error meta refused the last settle's
-// Txn of the key with, nil once a settle starts again or when its scan failed.
+// release runs on after its FLUSH is answered. adopted marks a file whose key a predecessor held,
+// as its state lists or the key's value tells: its unlock or downgrade to shared scans the keys, to
+// raise the lock floor (FS.Unlock, FS.Lock) to incAt, once the node holds a table that lists the
+// mount's incarnation; the node's acknowledged version may lag the one that committed it, even
+// settled. refused is meta's error to the last settle's Txn, nil once one starts or its scan failed.
 type fileLocks struct {
 	ino     uint64
 	kind    byte
@@ -464,6 +464,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.keyTaken(o, true, out)
 		}
 		fl.foreign = fl.key != 0 && !bytes.Equal(val, m.writer())
+		fl.adopted = fl.adopted || fl.foreign && !m.plant.foundKeyOwned
 		if m.carry(o, fl, out) {
 			return
 		}
