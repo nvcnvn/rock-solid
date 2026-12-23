@@ -48,6 +48,8 @@
 \* - A commit (Close, Fsync, Fdatasync, Unlock, a recall's flush) without SplitCommit: the daemon
 \*   sends it, serves on, and takes its answer. Not safe by itself, so the lock configurations set
 \*   SplitCommit, and the conformance traces always do; a recall's flush is one step in all.
+\* - A daemon's death (CommitLost) takes its commit in flight with it. That one on its way lands at
+\*   no later step is the rule sessions_txn.tla checks, as FencedRefused is here for a fence.
 \* - Truncate: the daemon reads the size, then its Txn checks what it read. The read must be of the
 \*   committed size, not one the node held from before (issue #370).
 \* - A node's processes, handles and requests in flight: one holder, one append and one attribute
@@ -143,6 +145,8 @@ CONSTANTS
     CommitInOrder,          \* nor do those a commit's answer brings
     HeldWhole,              \* a daemon holds a state the owner had: a rename's answer, which tells
                             \* the new ctime alone, moves nothing it holds
+    FencedRefused,          \* no commit lands once its node's fence let another node in: the owner
+                            \* refuses it (models/sessions/sessions_txn.tla has how)
     CallMarksCut            \* the answer of a setxattr or link that landed on another node's change
                             \* marks it as a read's does, so an extension waits for its purge
 
@@ -1408,10 +1412,11 @@ CommitSend(n, w, mt) ==
                    fenced, rereg, tier2, held, avars, mp, budget, hist, tvars, lk, mark>>
 
 \* It lands: storage takes the writes it was sent with, their size and a new mtime, if the
-\* file still has the size it compares, and, one that moves the size, the ctime.
+\* file still has the size it compares, and, one that moves the size, the ctime. It is on its way
+\* whatever its node does, so it lands beside a node that stands still or whose lease ran out.
 Compares(n) == size = cm[n].was /\ (LateAttrs /\ cm[n].to # cm[n].was => late[n].cc = Stored.c)
 CommitLand(n) ==
-    /\ cm[n].on /\ ~cm[n].landed /\ Serving(n) /\ Compares(n)
+    /\ cm[n].on /\ ~cm[n].landed /\ ~fenced[n] /\ Compares(n)
     /\ cm' = [cm EXCEPT ![n].landed = TRUE]
     /\ LET S == {r \in Regions : cm[n].sn[r] # 0}
        IN /\ store' = [r \in Regions |-> IF r \in S THEN cm[n].sn[r] ELSE store[r]]
@@ -1423,6 +1428,19 @@ CommitLand(n) ==
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                    ksize, fetch, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
                    tier2, held, avars, mp, budget, tvars, lk, rel, mark>>
+
+\* (not FencedRefused) A commit sent before the fence reaches the owner after it: the size it carries
+\* covers the bytes its node stored, which a later write there has replaced.
+CommitLandLate(n) ==
+    /\ ~FencedRefused /\ cm[n].on /\ ~cm[n].landed /\ fenced[n] /\ Compares(n)
+    /\ cm' = [cm EXCEPT ![n].landed = TRUE]
+    /\ store' = [r \in Regions |-> Max(store[r], cm[n].sn[r])]
+    /\ size' = cm[n].to
+    /\ IF cm[n].mt THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
+    /\ PurgeFirst
+    /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
+                   ksize, fetch, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
+                   tier2, held, avars, mp, budget, hist, tvars, lk, rel, mark>>
 
 \* Else the owner refuses it, and the daemon reads the size again and sends the next.
 CommitRefused(n) ==
@@ -1517,7 +1535,8 @@ TruncateSkipped(n, s) ==
 LockStep ==
     \/ \E n \in Nodes : \/ Grant(n) \/ Unlock(n) \/ Settle(n)
                         \/ ReleaseStart(n) \/ PeerLock(n) \/ PeerUnlock(n, FALSE) \/ ReleaseEnd(n)
-                        \/ CommitSend(n, size, TRUE) \/ CommitLand(n) \/ CommitRefused(n) \/ CommitAnswer(n)
+                        \/ CommitSend(n, size, TRUE) \/ CommitLand(n) \/ CommitLandLate(n)
+                        \/ CommitRefused(n) \/ CommitAnswer(n)
                         \/ CommitLost(n, FALSE, FALSE) \/ \E owes \in BOOLEAN : CommitLost(n, TRUE, owes)
     \/ \E n \in Nodes, r \in Regions : ReadUnderLock(n, r)
     \/ \E n \in Nodes, s \in TruncSizes : TruncateSkipped(n, s)
@@ -1771,7 +1790,8 @@ TruncateHolds == size >= tf.sz \/ \E n \in Nodes : DSize(n) >= tf.sz
 NoRegrowOverPurge == \A r \in Regions : tf.pz[r] >= 0 /\ r < size =>
                         \E w \in hist.acked : w.id > tf.pz[r] /\ w.r >= r
 
-\* No extension brings back bytes a truncate cut.
+\* No extension brings back bytes a truncate cut, and no commit those of a write its handles were
+\* told is lost.
 ExtensionNeverExposes == \A r \in Regions : r < size => store[r] \notin hist.failed
 
 \* No truncate overtakes an append in flight on a live node: the append aims at the file's
