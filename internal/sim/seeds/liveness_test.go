@@ -55,6 +55,7 @@ var noCalls = map[string]string{
 	"TestStatusTellsTheTruthAcrossFaults":                          "node heartbeats only, every node and replica settled within a bound of each heal, which fails the run otherwise",
 	"TestNodesRunAStoppedLeadersSuccessorMarksNoLiveDiskDown":      "node heartbeats only, every node and replica settled within a bound of the faults, which fails the run otherwise",
 	"TestNodesRunAFencedVoterFirstInANodesListMarksNoLiveDiskDown": "node heartbeats only, every node and replica settled within a bound of the faults, which fails the run otherwise",
+	"TestARollingUpgradeKeepsTheFormatLevel":                       "node heartbeats and finalizes only, the level reached and every node and replica settled within a bound, which fails the run otherwise",
 	"TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles":       "each change, chunk write and purge entry awaited within a bound, which fails the run otherwise",
 	"TestARestartedProcessAdoptsOrMountsAnew":                      "one process fed events, a mount not held within a bound of its holder's start failing the run",
 	"TestWriteAdmissionHoldsAt90And95PercentFull":                  "one store fed writes, each awaited by its writer, the run failing if it stops with one outstanding",

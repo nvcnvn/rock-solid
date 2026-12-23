@@ -31,6 +31,18 @@ func (s *Shard) txnFormat() byte {
 	return entryFormat
 }
 
+// PlantWriteUngated plants a replica that writes its release's formats whatever the level, for the runs of other packages.
+func (s *Shard) PlantWriteUngated() { s.writeUngated = true }
+
+// LastFormat is the format of the newest entry in the replica's log, 0 for none, for the runs of other packages.
+func (s *Shard) LastFormat() byte {
+	last, _ := s.log.LastIndex()
+	if es, err := s.log.Entries(last, last+1, 1<<20); err == nil && len(es) > 0 && len(es[0].Data) > 0 {
+		return es[0].Data[0]
+	}
+	return 0
+}
+
 // refuses gives the replica the format level its group committed, and stops the host for good when that is above
 // its release, as it could not read what that level allows, and reports whether it did.
 func (h *CtlHost) refuses(level uint32, out *CtlHostOutput) bool {

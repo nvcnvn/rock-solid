@@ -50,6 +50,7 @@ func (sr *storeRep) startDevice(n *sim.Node, k int) *devMachine {
 	dm.dl = DeviceLoop{Cfg: DeviceConfig{Device: uint64(sr.id)<<8 | uint64(k), Blocks: runBlocks, Class: "ssd", Loop: uint32(k) + 1, Store: store,
 		Seed: n.Fork().Uint64(), Group: runGroup, Ctl: sr.ctls[0], bootGeneration: fsGroup - runGroup - 1}, plants: sr.r.plants}
 	dm.dl.Cfg.Meta.Shard.Tree = lsm.Config{MaxPiece: 32 << 10, StepBytes: int(store.Log.CompactionStepBytes), Pages: &dm.pages}
+	dm.dl.Cfg.Meta.Shard.Release = sr.r.disk.up.release(sr.id, 0)
 	dm.k = looptest.NewKernel(sr.r.s, sr.id)
 	var err error
 	if dm.disk, err = looptest.NewDisk(dm.k, n.Disk(k), n.Pool()); err != nil {
