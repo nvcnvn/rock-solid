@@ -238,6 +238,7 @@ check "the machine's exit code counts, not ssh's" "$(ends 7) $(ends 255) $(ends 
 check "the last line after one cut short" "$(ends glued) $(grep -c '^cut short$' "$T/out") $(grep -c boxrun-end "$T/out")" "0 pass 1 0"
 touch "$T/noprobe"; check "ssh gives 0 to the question whether the run fits" "$(ends 0) $(grep -c 'dropped the connection before the run started' "$T/out")" "0 pass 1"
 # The ledger's program that did not arrive whole is not put in place.
+printf '#!/bin/bash\nprintf "head\\n/ 0 0 99999999\\n"\n' >"$T/bin/df"; chmod +x "$T/bin/df"
 printf '#!/bin/bash\necho 1\n' >"$HOME/.claude/bin/res"; mkdir -p "$T/far/rock-solid" "$T/far/runs"; git init -q "$T/far/rock-solid"; echo old >"$T/far/runs/res"; : >"$T/how"; : >"$T/naps"
 cat >"$T/bin/ssh" <<EOF
 #!/bin/bash
@@ -246,7 +247,7 @@ case "\$*" in *"mv ~/runs/res."*) echo >>"$T/how"; [ \$(wc -l <"$T/how") -ge 2 ]
 EOF
 rm "$T/mute"; rc=0; bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "half a ledger program is not installed" "$rc $(cat "$T/res.1") $(cmp "$T/res.2" "$HOME/.claude/bin/res" && echo whole) $(grep -c "did not arrive whole on box" "$T/out")" "0 old whole 1"
-rm "$T/bin/flock"
+rm "$T/bin/flock" "$T/bin/df"
 
 # The Mac's ledger is asked only for a run its VM has room for, so one that waits for the VM's memory holds up nobody there; seeds.sh
 # takes the cpu that is free on the Mac.
