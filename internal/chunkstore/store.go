@@ -395,6 +395,7 @@ type Store struct {
 	// failed is set when a checkpoint fails, until the log takes a due one in its place, and retryAfter
 	// until a round is durable or a rebuild serves a new log, on which nothing failed.
 	failed, retryAfter bool
+	cpFailed           FailedCheckpoints
 	// full is set when a decision's persist fails for room, until the log may open a segment for one.
 	full   bool
 	copies copyShort
@@ -1764,6 +1765,9 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 	case disklog.CheckpointFailed:
 		s.piecesDead(s.ix.Tree().FlushFailed())
 		s.shardFlushesFailed()
+		if ev.Err != disklog.ErrClosed {
+			s.cpFailed = FailedCheckpoints{s.cpFailed.Count + 1, ctx.Now}
+		}
 		s.checkpointing, s.inPiece, s.piecesOut, s.retryAfter, s.failed, s.pieceWait, s.piecesDone = false, false, 0, true, true, false, false
 	case disklog.ManifestLoaded:
 		s.manifestLoaded(ctx)

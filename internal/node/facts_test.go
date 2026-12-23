@@ -111,6 +111,35 @@ func TestADeviceReportsItsDiskMembersAndReplicas(t *testing.T) {
 	}
 }
 
+// A disk whose checkpoint fails for want of room says so in its facts, with how many did and when.
+func TestADiskReportsItsFailedCheckpoints(t *testing.T) {
+	d := newDevRun(t, sim.NewDisk(devBlocks))
+	d.tune = func(c *chunkstore.Config) { c.Log.MaxReplayBytes = 16 << 10 }
+	writing(d)
+	fill := func() ops.LogFill {
+		var f ops.Facts
+		d.d.Facts(&d.ctx, &f)
+		return f.Disks[0].LogFill
+	}
+	if f := fill(); f.FailedCheckpoints != 0 || f.CheckpointFailedAgeUs != 0 {
+		t.Fatalf("before any failed: %+v", f)
+	}
+	log := d.d.st.Log()
+	for id := uint64(1); fill().FailedCheckpoints == 0; id++ {
+		if id == 100 {
+			t.Fatal("no checkpoint failed")
+		}
+		d.submit(id, 7, 0, core.BlockSize)
+		log.SetNoRoom(true)
+		d.settle()
+		log.SetNoRoom(false)
+	}
+	d.ctx.Now += 300_000
+	if f := fill(); f.FailedCheckpoints != 1 || f.CheckpointFailedAgeUs != 300_000 {
+		t.Fatalf("300 ms after one failed: %+v", f)
+	}
+}
+
 // A device whose start dropped its log's last round under a segment header that is gone, which damage
 // to an acknowledged round looks like too, says so with its opening and in its disk's facts.
 func TestADeviceReportsARoundDroppedUnderNoHeader(t *testing.T) {
