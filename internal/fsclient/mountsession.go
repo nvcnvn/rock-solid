@@ -2,7 +2,9 @@ package fsclient
 
 import "github.com/nvcnvn/rock-solid/internal/core"
 
-// succeeds reports whether the node's session table shows the mount's predecessor gone, if it has one.
+// succeeds reports whether the node's session table shows the mount's predecessor gone, if it has
+// one. From then on the mount names that table, or the one its node holds as it starts with none, so
+// nothing lands late of a session its node knew gone.
 func (g *Mount) succeeds() bool {
 	prev := g.history.Previous
 	if prev == 0 && g.session != g.resumed {
@@ -10,11 +12,11 @@ func (g *Mount) succeeds() bool {
 	}
 	t := g.tab
 	switch {
-	case g.entered != 0 || prev == 0 && g.session != g.resumed || g.plant.succeedsUnseen:
+	case g.entered != 0 || g.plant.succeedsUnseen:
 		return true
 	case t == nil:
-		return false
-	case prev == 0 && !t.Older(g.session, g.resumedInc-1):
+		return prev == 0 && g.session != g.resumed
+	case prev == 0 && g.session == g.resumed && !t.Older(g.session, g.resumedInc-1):
 		return false
 	case prev != 0 && !t.Fenced(prev) && prev < g.session:
 		return false
