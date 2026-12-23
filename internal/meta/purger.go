@@ -3,6 +3,7 @@ package meta
 import (
 	"bytes"
 	"encoding/binary"
+	"os"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -442,6 +443,9 @@ func (sv *Server) LongestDrain(ctx *core.Context, s *Shard) (DrainWait, bool) {
 // with no record in s is passed over whole and counted in BadPurges, since its entries name no pool.
 func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 	p.at, p.step, p.refused, p.pending = 0, 0, false, 0
+	if os.Getenv("RS_PURGES_STUCK") != "" {
+		return false
+	}
 	if !p.hinted {
 		if run, err := sv.scanHints(s, p); run || err {
 			p.hinted = run
