@@ -403,6 +403,9 @@ type op struct {
 	// asked is a CREATE that asked for its opener's credentials, known that it has them in creds;
 	// trunc one with O_TRUNC that truncates the file it opens as a SETATTR of size 0 would.
 	asked, known, trunc bool
+	// opens is a resent CREATE that opens the file its name holds before it would make one, under
+	// the second replay ID, whose record may be its first send's truncate.
+	opens bool
 	// carry is a SETATTR of times that commits the node's writes acknowledged before it.
 	carry bool
 	creds Creds
@@ -793,10 +796,19 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	foreign := f >= 0 && o.foreign()
 	if foreign && o.mreq.ID&1 == 0 {
 		o.again, o.local = true, 0
+		if o.req.Opcode == fuseproto.OpCreate && o.req.Flags&(oTrunc|oExcl) == oTrunc {
+			o.mreq.ID |= 1
+			o.opens, o.settled, o.step = true, false, createOpen
+			m.run(o, out)
+			return
+		}
 		m.rerun(o, EIO, out)
 		return
 	} else if f >= 0 && o.local != 0 {
 		m.fail(o, o.local, out)
+		return
+	} else if foreign && o.trunc {
+		m.fail(o, ESTALE, out)
 		return
 	} else if foreign && !made(o) {
 		m.fail(o, EIO, out)
@@ -821,6 +833,11 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		default:
 			m.fail(o, ENOENT, out)
 		}
+		return
+	}
+	if r.Replayed && o.trunc && (len(r.Updated) == 0 || r.Updated[len(r.Updated)-1] != o.child) {
+		// The first send opened another file, which the name no longer holds: the kernel walks the path again.
+		m.fail(o, ESTALE, out)
 		return
 	}
 	if r.Replayed && made(o) && len(r.Updated) > 0 {
@@ -899,16 +916,8 @@ func (m *Machine) run(o *op, out *Output) {
 	if o.step == 0 {
 		o.vbuf, o.scan = o.vbuf[:0], o.scan[:0]
 	}
-	if o.step == stepReread {
-		if m.older(o, o.left) {
-			m.readLeft(o, o.left, out)
-			return
-		}
-		if _, ok := m.took(o, o.left); !ok {
-			m.fail(o, ENOENT, out)
-			return
-		}
-		o.step = -1
+	if o.step == stepReread && !m.tookLeft(o, out) {
+		return
 	}
 	switch o.req.Opcode {
 	case opSum:

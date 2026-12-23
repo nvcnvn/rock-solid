@@ -110,8 +110,14 @@ func (m *Machine) create(o *op, out *Output) {
 		}
 		if a := shown(n); o.req.Flags&oTrunc != 0 && (a.Size > 0 || o.req.UID != 0 && privsKept(o, a.Mode, a.GID) != a.Mode) {
 			// The CREATE's replay key records its create's failed check, with which the
-			// truncate's Txn under it would be answered.
-			o.trunc, o.step, o.fs.Req = true, 0, nil
+			// truncate's Txn under it would be answered, as the second one does once a create
+			// went under it: the kernel then walks the path again, and truncates by a SETATTR.
+			if o.mreq.ID&1 != 0 && !o.opens {
+				m.fail(o, ESTALE, out)
+				return
+			}
+			o.mreq.ID |= 1
+			o.trunc, o.step = true, 0
 			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize}
 			m.setattr(o, out)
 			return
@@ -251,11 +257,12 @@ func mayOpen(a *meta.Attr, r *fuseproto.Request, c *Creds) bool {
 // answer the failed check again. A resent request's failure decided before the store answers
 // asks that ID's record. A second loss answers errno.
 func (m *Machine) rerun(o *op, errno fuseproto.Errno, out *Output) {
-	if o.mreq.ID&1 != 0 {
+	if o.mreq.ID&1 != 0 && !o.opens {
 		m.fail(o, errno, out)
 		return
 	}
 	o.mreq.ID |= 1
+	o.opens = false
 	o.step, o.settled = 0, false
 	m.run(o, out)
 }
@@ -518,6 +525,13 @@ func (m *Machine) setattr(o *op, out *Output) {
 			m.sent(o, trace.FileTimes, ino, b.Size, a.Size)
 		}
 		switch {
+		case o.trunc:
+			if resize && b.Size < shown(n).Size {
+				o.fs.Truncate(ino, &a, &o.attr, pending)
+			} else {
+				o.fs.SetAttr(ino, &a, &o.attr, nil)
+			}
+			m.build(o, o.fs.Names(ino, &o.attr), out)
 		case a.Mode&meta.ModeType == meta.ModeDir:
 			m.build(o, o.fs.SetDirAttr(ino, n.parent, o.now, f...), out)
 		case resize && b.Size < shown(n).Size:
@@ -545,6 +559,11 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 		m.answered(o, timesOrSize(s), o.attr.Size)
 		switch {
+		case o.trunc && o.replayed:
+			// Another node may have written the file since the truncate the record answers for.
+			o.trunc = false
+			m.readLeft(o, ino, out)
+			return
 		case o.trunc:
 			m.handOut(o, n, ino, true, out)
 			return

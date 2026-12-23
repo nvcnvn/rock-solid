@@ -548,6 +548,7 @@ func TestAResentCreateOfAFileThatExistsOpensItThoughAnAnswerIsLost(t *testing.T)
 	}{
 		{"open", fuseproto.OpCreate, 0, 0},
 		{"excl", fuseproto.OpCreate, oExcl, EEXIST},
+		{"excl trunc", fuseproto.OpCreate, oExcl | oTrunc, EEXIST},
 		{"mkdir", fuseproto.OpMkdir, 0, EEXIST},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
