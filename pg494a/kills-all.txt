@@ -1,0 +1,180 @@
+== run1 round 1-daemon
+19:59:24.590 lost 3 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+19:59:30.576 lost 4 files; checkpoints completed 0; PANIC 1.9 s could not fdatasync file "00000001000000000000000E"; recovery after 2.0 s
+19:59:38.259 lost 11 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+19:59:43.551 lost 11 files; checkpoints completed 0; PANIC 1.2 s could not fdatasync file "000000010000000000000011"; recovery after 1.2 s
+19:59:50.236 lost 7 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+19:59:57.826 lost 8 files; checkpoints completed 0; PANIC 1.5 s could not fdatasync file "000000010000000000000014"; recovery after 1.5 s
+20:00:02.318 lost 5 files; checkpoints completed 0; PANIC 1.9 s could not fdatasync file "000000010000000000000014"; recovery after 1.9 s
+20:00:07.609 lost 7 files; checkpoints completed 0; PANIC 1.4 s could not fdatasync file "000000010000000000000017"; recovery after 1.4 s
+20:00:11.098 lost 0 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:00:16.195 lost 8 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:00:20.899 lost 7 files; checkpoints completed 0; PANIC 2.0 s could not fdatasync file "000000010000000000000019"; recovery after 2.0 s
+== run1 round 2-daemon
+20:06:36.278 lost 13 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:06:42.298 lost 15 files; checkpoints completed 0; PANIC 2.0 s could not fdatasync file "00000001000000000000000C"; recovery after 2.0 s
+20:06:50.013 lost 4 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:06:55.217 lost 3 files; checkpoints completed 0; PANIC 1.2 s could not fdatasync file "00000001000000000000000D"; recovery after 1.2 s
+20:07:01.924 lost 15 files; checkpoints completed 0; PANIC 1.7 s could not fdatasync file "000000010000000000000010"; recovery after 1.7 s
+20:07:09.529 lost 6 files; checkpoints completed 0; PANIC 1.5 s could not fsync file "pg_wal/xlogtemp.17901"; recovery after 1.5 s
+20:07:14.047 lost 5 files; checkpoints completed 0; PANIC 1.9 s could not fdatasync file "000000010000000000000012"; recovery after 1.9 s
+20:07:19.265 lost 6 files; checkpoints completed 0; PANIC 1.4 s could not fdatasync file "000000010000000000000013"; recovery after 1.4 s
+20:07:22.673 lost 5 files; checkpoints completed 0; PANIC 2.3 s could not fsync file "base/5/16406"; recovery after 2.8 s
+20:07:27.779 lost 4 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:07:32.398 lost 2 files; checkpoints completed 0; PANIC 2.0 s could not fdatasync file "000000010000000000000014"; recovery after 2.0 s
+== run2 round 2-daemon
+20:21:27.379 lost 19 files; checkpoints completed 0; PANIC 2.9 s could not fsync file "base/5/2703"; recovery after 2.9 s
+20:21:35.284 lost 11 files; checkpoints completed 0; PANIC 1.7 s could not fsync file "base/5/1249"; recovery after 2.3 s
+20:21:41.888 lost 25 files; checkpoints completed 0; PANIC 2.0 s could not fsync file "base/5/2703"; recovery after 2.6 s
+20:21:47.691 lost 20 files; checkpoints completed 0; PANIC 2.9 s could not fsync file "base/5/2703"; recovery after 3.5 s
+20:21:54.895 lost 31 files; checkpoints completed 0; PANIC 2.1 s could not fsync file "base/5/2703"; recovery after 2.6 s
+20:22:02.302 lost 5 files; checkpoints completed 0; PANIC 1.2 s could not fdatasync file "00000001000000000000000D"; recovery after 1.2 s
+20:22:05.901 lost 6 files; checkpoints completed 0; PANIC 1.3 s could not fdatasync file "00000001000000000000000E"; recovery after 1.3 s
+20:22:09.902 lost 4 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:22:15.911 lost 2 files; checkpoints completed 0; PANIC 1.5 s could not fdatasync file "00000001000000000000000F"; recovery after 1.5 s
+20:22:22.115 lost 12 files; checkpoints completed 0; PANIC 1.3 s could not fdatasync file "000000010000000000000012"; recovery after 1.3 s
+== run2 round 1-daemon
+20:14:41.226 lost 1 files; checkpoints completed 0; PANIC 2.1 s could not fdatasync file "00000001000000000000000C"; recovery after 2.1 s
+20:14:49.119 lost 13 files; checkpoints completed 0; PANIC 1.7 s could not fdatasync file "00000001000000000000000F"; recovery after 1.7 s
+20:14:55.708 lost 11 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:15:01.496 lost 12 files; checkpoints completed 0; PANIC 2.0 s could not fdatasync file "000000010000000000000012"; recovery after 2.0 s
+20:15:08.792 lost 8 files; checkpoints completed 0; PANIC 1.6 s could not fdatasync file "000000010000000000000014"; recovery after 1.7 s
+20:15:16.192 lost 10 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:15:19.795 lost 12 files; checkpoints completed 0; PANIC 1.3 s could not fdatasync file "000000010000000000000017"; recovery after 1.3 s
+20:15:23.798 lost 10 files; checkpoints completed 0; PANIC 1.7 s could not fsync file "base/5/16406"; recovery after 2.2 s
+20:15:29.791 lost 5 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:15:35.984 lost 5 files; checkpoints completed 0; PANIC 1.3 s could not fdatasync file "000000010000000000000019"; recovery after 1.3 s
+== run3 round 2-daemon
+20:36:15.511 lost 23 files; checkpoints completed 0; PANIC 1.2 s could not fdatasync file "00000001000000000000000C"; recovery after 1.2 s
+20:36:20.604 lost 4 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:36:27.493 lost 3 files; checkpoints completed 0; PANIC 1.2 s could not fdatasync file "00000001000000000000000D"; recovery after 1.2 s
+20:36:32.677 lost 14 files; checkpoints completed 0; PANIC 1.9 s could not fdatasync file "000000010000000000000010"; recovery after 2.0 s
+20:36:37.867 lost 4 files; checkpoints completed 0; PANIC 1.8 s could not fdatasync file "000000010000000000000010"; recovery after 1.8 s
+20:36:45.361 lost 3 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:36:52.654 lost 3 files; checkpoints completed 0; PANIC 1.9 s could not fdatasync file "000000010000000000000014"; recovery after 1.9 s
+20:36:57.041 lost 0 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:37:02.527 lost 11 files; checkpoints completed 0; PANIC 2.0 s could not fsync file "base/5/16406"; recovery after 2.0 s
+20:37:08.324 lost 5 files; checkpoints completed 0; PANIC 1.8 s could not fdatasync file "000000010000000000000018"; recovery after 1.8 s
+20:37:13.015 lost 5 files; checkpoints completed 0; PANIC 4.3 s could not fsync file "base/5/16406"; recovery after 4.3 s
+== run3 round 1-daemon
+20:29:28.271 lost 1 files; checkpoints completed 1; PANIC 1.2 s could not close file "base/5/16404"; recovery after 1.2 s
+20:29:33.268 lost 6 files; checkpoints completed 0; PANIC 1.6 s could not fdatasync file "00000001000000000000000E"; recovery after 1.6 s
+20:29:40.055 lost 12 files; checkpoints completed 0; PANIC 1.2 s could not fdatasync file "000000010000000000000011"; recovery after 1.2 s
+20:29:45.240 lost 5 files; checkpoints completed 0; PANIC 1.9 s could not fdatasync file "000000010000000000000012"; recovery after 2.0 s
+20:29:50.427 lost 5 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:29:57.915 lost 7 files; checkpoints completed 0; PANIC 1.8 s could not fdatasync file "000000010000000000000014"; recovery after 1.8 s
+20:30:05.106 lost 8 files; checkpoints completed 0; PANIC 1.9 s could not fsync file "pg_wal/xlogtemp.10762"; recovery after 1.9 s
+20:30:09.497 lost 5 files; checkpoints completed 0; PANIC 2.2 s could not fsync file "base/5/16406"; recovery after 2.7 s
+20:30:14.986 lost 5 files; checkpoints completed 0; PANIC 1.4 s could not fdatasync file "000000010000000000000017"; recovery after 1.4 s
+20:30:20.787 lost 5 files; checkpoints completed 0; PANIC 1.8 s could not fdatasync file "00000001000000000000001A"; recovery after 1.8 s
+20:30:25.386 lost 8 files; checkpoints completed 0; PANIC 2.0 s could not fsync file "base/5/16406"; recovery after 2.5 s
+== run4 round 1-daemon
+20:44:17.871 lost 17 files; checkpoints completed 0; PANIC 1.8 s could not fdatasync file "00000001000000000000000B"; recovery after 1.8 s
+20:44:24.870 lost 9 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:44:31.979 lost 9 files; checkpoints completed 0; PANIC 1.7 s could not fdatasync file "00000001000000000000000D"; recovery after 1.7 s
+20:44:37.987 lost 5 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:44:44.913 lost 4 files; checkpoints completed 0; PANIC 1.8 s could not fdatasync file "00000001000000000000000E"; recovery after 1.8 s
+20:44:50.425 lost 5 files; checkpoints completed 0; PANIC 1.6 s could not fdatasync file "00000001000000000000000F"; recovery after 1.6 s
+20:44:54.137 lost 0 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:44:58.451 lost 6 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:45:05.458 lost 6 files; checkpoints completed 0; PANIC 1.4 s could not fdatasync file "000000010000000000000012"; recovery after 1.4 s
+20:45:09.963 lost 11 files; checkpoints completed 0; PANIC 1.6 s could not fsync file "base/5/16406"; recovery after 2.2 s
+20:45:14.970 lost 0 files; checkpoints completed 3; PANIC none; recovery after 15.7 s
+== run4 round 2-daemon
+20:51:23.601 lost 22 files; checkpoints completed 0; PANIC 1.8 s could not fdatasync file "00000001000000000000000B"; recovery after 1.8 s
+20:51:30.593 lost 15 files; checkpoints completed 0; PANIC 1.7 s could not fdatasync file "00000001000000000000000E"; recovery after 1.7 s
+20:51:37.587 lost 11 files; checkpoints completed 0; PANIC 1.7 s could not fdatasync file "000000010000000000000010"; recovery after 1.7 s
+20:51:43.579 lost 6 files; checkpoints completed 0; PANIC 1.6 s could not fsync file "pg_wal/xlogtemp.2984"; recovery after 1.6 s
+20:51:50.369 lost 10 files; checkpoints completed 0; PANIC 1.8 s could not fdatasync file "000000010000000000000014"; recovery after 1.8 s
+20:51:55.857 lost 4 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:51:59.649 lost 3 files; checkpoints completed 0; PANIC 1.5 s could not fdatasync file "000000010000000000000016"; recovery after 1.5 s
+20:52:03.939 lost 4 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:52:10.930 lost 5 files; checkpoints completed 0; PANIC 1.4 s could not fdatasync file "000000010000000000000017"; recovery after 1.4 s
+20:52:15.423 lost 4 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:52:20.514 lost 5 files; checkpoints completed 0; PANIC 2.0 s could not fdatasync file "000000010000000000000019"; recovery after 2.0 s
+== run5 round 1-daemon
+20:58:57.084 lost 14 files; checkpoints completed 0; PANIC 1.8 s could not fdatasync file "00000001000000000000000B"; recovery after 1.8 s
+20:59:04.889 lost 10 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:59:08.198 lost 7 files; checkpoints completed 0; PANIC 1.4 s could not fdatasync file "00000001000000000000000D"; recovery after 1.4 s
+20:59:13.309 lost 2 files; checkpoints completed 0; PANIC 1.7 s could not fdatasync file "00000001000000000000000D"; recovery after 1.7 s
+20:59:17.316 lost 4 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:59:23.725 lost 3 files; checkpoints completed 0; PANIC 1.5 s could not fdatasync file "00000001000000000000000E"; recovery after 1.5 s
+20:59:29.523 lost 6 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:59:33.423 lost 6 files; checkpoints completed 0; PANIC 1.3 s could not fdatasync file "000000010000000000000011"; recovery after 1.3 s
+20:59:39.134 lost 4 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+20:59:44.042 lost 6 files; checkpoints completed 0; PANIC 1.4 s could not fdatasync file "000000010000000000000012"; recovery after 1.4 s
+20:59:50.830 lost 11 files; checkpoints completed 0; PANIC 1.9 s could not fsync file "base/5/16406"; recovery after 1.9 s
+20:59:56.915 lost 7 files; checkpoints completed 0; PANIC 4.0 s could not fsync file "base/5/16406"; recovery after 4.0 s
+== run5 round 2-daemon
+21:05:55.521 lost 3 files; checkpoints completed 0; PANIC 1.9 s could not close file "base/5/16404"; recovery after 1.9 s
+21:06:03.238 lost 14 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+21:06:06.547 lost 14 files; checkpoints completed 0; PANIC 1.4 s could not fdatasync file "00000001000000000000000D"; recovery after 1.4 s
+21:06:11.657 lost 5 files; checkpoints completed 0; PANIC 1.7 s could not fdatasync file "00000001000000000000000D"; recovery after 1.7 s
+21:06:15.663 lost 5 files; checkpoints completed 0; PANIC 2.0 s could not fdatasync file "00000001000000000000000E"; recovery after 2.1 s
+21:06:22.072 lost 6 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+21:06:27.884 lost 5 files; checkpoints completed 0; PANIC none; no recovery before the next kill
+21:06:31.793 lost 6 files; checkpoints completed 0; PANIC 1.3 s could not fdatasync file "000000010000000000000011"; recovery after 1.3 s
+21:06:37.494 lost 5 files; checkpoints completed 0; PANIC 1.8 s could not fdatasync file "000000010000000000000012"; recovery after 1.8 s
+21:06:42.393 lost 7 files; checkpoints completed 0; PANIC 1.3 s could not fdatasync file "000000010000000000000013"; recovery after 1.4 s
+21:06:49.199 lost 9 files; checkpoints completed 0; PANIC 1.2 s could not fsync file "pg_wal/xlogtemp.24806"; recovery after 1.2 s
+21:06:55.296 lost 5 files; checkpoints completed 0; PANIC 5.8 s could not fsync file "base/5/16406"; recovery after 5.8 s
+== run1 round 2-lapse
+20:08:23.665 lost 20 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "00000001000000000000000C" (+2); recovery after 25.2 s
+20:08:53.138 lost 17 files; checkpoints completed 0; PANIC 25.1 s could not close file "base/5/16396" (+1); recovery after 25.7 s
+20:09:21.203 lost 17 files; checkpoints completed 0; PANIC 25.2 s could not close file "base/5/16398"; recovery after 25.2 s
+== run1 round 1-lapse
+20:01:11.769 lost 4 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "00000001000000000000000D" (+2); recovery after 25.2 s
+20:01:41.229 lost 6 files; checkpoints completed 0; PANIC 25.2 s could not close file "base/5/1249" (+1); recovery after 25.2 s
+20:02:09.290 lost 4 files; checkpoints completed 0; PANIC 25.2 s could not write to log file 00000001000000000000000F at offset 15073280, length 16384 (+1); recovery after 25.2 s
+== run2 round 1-lapse
+20:16:25.152 lost 3 files; checkpoints completed 0; PANIC 25.2 s could not close file "base/5/16396" (+1); recovery after 25.2 s
+20:16:53.916 lost 6 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "00000001000000000000000E" (+1); recovery after 25.2 s
+20:17:23.680 lost 7 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "000000010000000000000010" (+1); recovery after 25.3 s
+== run2 round 2-lapse
+20:23:07.340 lost 22 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "00000001000000000000000C" (+2); recovery after 25.2 s
+20:23:36.112 lost 20 files; checkpoints completed 0; PANIC 25.2 s could not close file "base/5/16396" (+1); recovery after 25.8 s
+20:24:05.882 lost 4 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "00000001000000000000000C" (+1); recovery after 25.2 s
+== run3 round 2-lapse
+20:38:06.002 lost 3 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "00000001000000000000000D" (+1); recovery after 25.2 s
+20:38:35.367 lost 5 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "00000001000000000000000E" (+1); recovery after 25.2 s
+20:39:03.128 lost 5 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "00000001000000000000000F" (+1); recovery after 25.2 s
+== run3 round 1-lapse
+20:31:17.623 lost 20 files; checkpoints completed 0; PANIC 25.2 s could not write to log file 00000001000000000000000C at offset 12935168, length 40960 (+1); recovery after 25.2 s
+20:31:46.986 lost 5 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "00000001000000000000000D" (+1); recovery after 25.3 s
+20:32:14.746 lost 9 files; checkpoints completed 0; PANIC 25.2 s could not close file "00000001000000000000000E"; recovery after 25.2 s
+== run4 round 1-lapse
+20:46:05.476 lost 14 files; checkpoints completed 0; PANIC 25.2 s could not write to log file 00000001000000000000000B at offset 581632, length 32768 (+2); recovery after 25.3 s
+20:46:33.286 lost 30 files; checkpoints completed 0; PANIC 25.3 s could not close file "base/5/2608" (+1); recovery after 26.0 s
+20:47:01.165 lost 30 files; checkpoints completed 0; PANIC 25.2 s could not close file "base/5/2608" (+1); recovery after 25.9 s
+== run4 round 2-lapse
+20:53:06.294 lost 15 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "00000001000000000000000C" (+2); recovery after 25.2 s
+20:53:34.154 lost 0 files; checkpoints completed 1; PANIC 25.2 s could not fsync file "/home/rsrun/pk/run.1mHfB6/kills-a/pg/data/global/pg_control" (+1); recovery after 25.2 s
+20:54:01.914 lost 6 files; checkpoints completed 0; PANIC 25.1 s could not fdatasync file "00000001000000000000000D" (+1); recovery after 25.2 s
+== run5 round 1-lapse
+21:00:48.816 lost 5 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "00000001000000000000000B" (+1); no recovery before the next kill
+21:01:16.377 lost 0 files; checkpoints completed 0; PANIC none; recovery after 25.2 s
+21:01:44.633 lost 5 files; checkpoints completed 0; PANIC 25.2 s could not fdatasync file "00000001000000000000000B" (+1); recovery after 25.2 s
+== run5 round 2-lapse
+21:08:00.679 lost 18 files; checkpoints completed 0; PANIC 25.2 s could not write to log file 00000001000000000000000A at offset 12795904, length 40960 (+1); recovery after 25.2 s
+21:08:28.266 lost 42 files; checkpoints completed 0; PANIC 25.2 s could not close file "base/5/16396" (+1); recovery after 25.8 s
+21:08:56.637 lost 0 files; checkpoints completed 0; PANIC none; recovery after 30.6 s
+== run1 round 1-both
+20:03:26.305 lost 10 files; checkpoints completed 0; PANIC none; recovery after 25.3 s
+== run1 round 2-both
+20:10:39.920 lost 9 files; checkpoints completed 0; PANIC none; recovery after 25.2 s
+== run2 round 2-both
+20:25:16.757 lost 6 files; checkpoints completed 0; PANIC none; recovery after 25.3 s
+== run2 round 1-both
+20:18:35.820 lost 9 files; checkpoints completed 0; PANIC none; recovery after 25.3 s
+== run3 round 1-both
+20:33:23.174 lost 5 files; checkpoints completed 0; PANIC none; recovery after 25.3 s
+== run3 round 2-both
+20:40:15.656 lost 4 files; checkpoints completed 0; PANIC none; recovery after 25.3 s
+== run4 round 1-both
+20:48:12.900 lost 9 files; checkpoints completed 0; PANIC none; recovery after 25.3 s
+== run4 round 2-both
+20:55:11.147 lost 6 files; checkpoints completed 0; PANIC none; recovery after 25.2 s
+== run5 round 2-both
+21:10:03.042 lost 10 files; checkpoints completed 0; PANIC none; recovery after 25.3 s
+== run5 round 1-both
+21:02:49.466 lost 5 files; checkpoints completed 0; PANIC none; recovery after 25.2 s

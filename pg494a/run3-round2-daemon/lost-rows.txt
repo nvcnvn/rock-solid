@@ -1,0 +1,14 @@
+inserted by committed transactions: {'history': 33058, 'seen': 33058}
+init  seen blk 95: 185 rows off 1..185 tx 17261..18787 lsn 0/14C4EF10..15C9E078 about 20:36:59.125..20:37:00.040; then init at 0/17BBDAA0 tx 21894 about 20:37:03.886; kills between: 20:37:02.527; page lsn now 0/2BD09D98
+init  seen blk 96: 185 rows off 1..185 tx 17256..18719 lsn 0/14C59090..15BF59F0 about 20:36:59.127..20:36:59.990; then init at 0/17BBFE88 tx 21897 about 20:37:03.972; kills between: 20:37:02.527; page lsn now 0/2BD09FC8
+init  history blk 150: 107 rows off 1..107 tx 17259..18121 lsn 0/14C59148..155BDB58 about 20:36:59.127..20:36:59.610; then init at 0/17BB9728 tx 21900 about 20:37:03.886; kills between: 20:37:02.527; page lsn now 0/2BB17B30
+init  seen blk 98: 185 rows off 1..185 tx 17260..18762 lsn 0/14C61238..15C67110 about 20:36:59.127..20:37:00.021; then init at 0/17BBFF40 tx 21898 about 20:37:03.972; kills between: 20:37:02.527; page lsn now 0/2BD0A8E8
+init  seen blk 97: 185 rows off 1..185 tx 17259..17750 lsn 0/14C612F0..151C2598 about 20:36:59.129..20:36:59.404; then init at 0/17BD4A80 tx 21899 about 20:37:03.977; kills between: 20:37:02.527; page lsn now 0/2BD0A710
+init  history blk 151: 107 rows off 1..107 tx 17262..18075 lsn 0/14C613A8..1553EB90 about 20:36:59.129..20:36:59.581; then init at 0/17BBD9D0 tx 21901 about 20:37:03.886; kills between: 20:37:02.527; page lsn now 0/2BB17E78
+init  history blk 152: 107 rows off 1..107 tx 17264..18077 lsn 0/14C693D8..15540DE8 about 20:36:59.129..20:36:59.582; then init at 0/17BCE8C8 tx 21899 about 20:37:03.976; kills between: 20:37:02.527; page lsn now 0/2BB18AC0
+init  seen blk 99: 185 rows off 1..185 tx 17264..18065 lsn 0/14C6D248..15525738 about 20:36:59.129..20:36:59.574; then init at 0/17C6D428 tx 21972 about 20:37:04.028; kills between: 20:37:02.527; page lsn now 0/2BD0AEB8
+init  history blk 154: 107 rows off 1..107 tx 17266..18184 lsn 0/14C6D448..1566EF60 about 20:36:59.130..20:36:59.649; then init at 0/17C696D0 tx 21972 about 20:37:04.028; kills between: 20:37:02.527; page lsn now 0/2BB19788
+init  history blk 153: 107 rows off 1..107 tx 17267..17543 lsn 0/14C6D568..14F796D8 about 20:36:59.131..20:36:59.266; then init at 0/17BBDA38 tx 21895 about 20:37:03.886; kills between: 20:37:02.527; page lsn now 0/2BB18DB8
+image history blk 208: 31 rows off 77..107 tx 23228..23258 lsn 0/1898D5C8..189D8108 about 20:37:08.332..20:37:11.739; then image at 0/19DFDF88 tx 25307 about 20:37:14.973; kills between: 20:37:13.015; page lsn now 0/2BB7D508
+image seen blk 132: 55 rows off 131..185 tx 23228..23282 lsn 0/1898EEB0..18A20898 about 20:37:08.332..20:37:11.750; then image at 0/19E058D8 tx 25307 about 20:37:14.973; kills between: 20:37:13.015; page lsn now 0/2BD41538
+lost rows by kind: {'history image': 31, 'history init': 535, 'seen image': 55, 'seen init': 925}

@@ -1,0 +1,5 @@
+inserted by committed transactions: {'history': 27605, 'seen': 27605}
+init  history blk 70: 107 rows off 1..107 tx 7648..7789 lsn 0/E9F12C0..EBC3D80 about 21:06:19.436..21:06:19.526; then init at 0/10D06F48 tx 10624 about 21:06:23.540; kills between: 21:06:22.072; page lsn now 0/28E4D868
+image history blk 170: 101 rows off 7..107 tx 18247..18343 lsn 0/1601E928..16117788 about 21:06:49.154..21:06:53.634; then image at 0/178F21D8 tx 20709 about 21:06:55.305; kills between: 21:06:49.199 21:06:55.296; page lsn now 0/28EFC8C0
+image seen blk 118: 117 rows off 69..185 tx 18251..18360 lsn 0/16020828..1614E608 about 21:06:49.154..21:06:53.641; then image at 0/178F2578 tx 20709 about 21:06:55.305; kills between: 21:06:49.199 21:06:55.296; page lsn now 0/29082290
+lost rows by kind: {'history image': 101, 'history init': 107, 'seen image': 117}

@@ -1,0 +1,7 @@
+inserted by committed transactions: {'history': 28100, 'seen': 28100}
+init  history blk 27: 107 rows off 1..107 tx 3192..3295 lsn 0/B0E8228..B270050 about 20:58:57.094..20:59:02.083; then init at 0/0D46CC68 tx 6139 about 20:59:04.902; kills between: 20:59:04.889; page lsn now 0/28723830
+image seen blk 13: 74 rows off 112..185 tx 3191..3263 lsn 0/B0EC4D0..B1F7D50 about 20:58:57.094..20:59:02.062; then image at 0/0D4702A0 tx 6141 about 20:59:04.902; kills between: 20:59:04.889; page lsn now 0/2891FDA8
+image history blk 130: 98 rows off 10..107 tx 14358..14448 lsn 0/12DF66E0..12F18470 about 20:59:39.144..20:59:47.570; then image at 0/15BFD138 tx 18680 about 20:59:51.983; kills between: 20:59:44.042 20:59:50.830; page lsn now 0/287D4758
+image seen blk 76: 110 rows off 76..185 tx 14357..14465 lsn 0/12DFC6F8..12F454A8 about 20:59:39.144..20:59:47.578; then image at 0/15BFF118 tx 18674 about 20:59:51.983; kills between: 20:59:44.042 20:59:50.830; page lsn now 0/28986398
+init  seen blk 84: 185 rows off 1..185 tx 14836..15537 lsn 0/1339C3A8..13B6B408 about 20:59:47.781..20:59:48.197; then init at 0/15C85470 tx 18725 about 20:59:52.168; kills between: 20:59:50.830; page lsn now 0/289947F8
+lost rows by kind: {'history image': 98, 'history init': 107, 'seen image': 184, 'seen init': 185}

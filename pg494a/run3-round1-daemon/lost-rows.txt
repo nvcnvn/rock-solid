@@ -1,0 +1,4 @@
+inserted by committed transactions: {'history': 34999, 'seen': 34999}
+image history blk 121: 33 rows off 75..107 tx 12704..12735 lsn 0/1212F538..121992A0 about 20:29:45.249..20:29:48.327; then image at 0/13FF43E0 tx 15656 about 20:29:50.438; kills between: 20:29:50.427; page lsn now 0/2A980098
+image seen blk 78: 141 rows off 45..185 tx 12704..12838 lsn 0/12134E28..122D6890 about 20:29:45.249..20:29:48.390; then image at 0/13FF5BB0 tx 15658 about 20:29:50.438; kills between: 20:29:50.427; page lsn now 0/2ABB2A88
+lost rows by kind: {'history image': 33, 'seen image': 141}

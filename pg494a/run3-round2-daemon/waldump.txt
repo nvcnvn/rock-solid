@@ -1,0 +1,40 @@
+# image: history (16398) block 208, its first and last lost row, then the record that took them and the next two
+rmgr: Heap len (rec/tot): 54/ 5930, tx: 23228, lsn: 0/1898D5C8, prev 0/1898D580, desc: INSERT off: 77, flags: 0x00, blkref #0: rel 1663/5/16398 blk 208 FPW
+rmgr: Heap len (rec/tot): 102/ 102, tx: 23258, lsn: 0/189D8108, prev 0/189D80C0, desc: INSERT off: 107, flags: 0x00, blkref #0: rel 1663/5/16398 blk 208
+rmgr: Heap len (rec/tot): 54/ 5930, tx: 25307, lsn: 0/19DFDF88, prev 0/19DFDF40, desc: INSERT off: 77, flags: 0x00, blkref #0: rel 1663/5/16398 blk 208 FPW
+rmgr: Heap len (rec/tot): 102/ 102, tx: 25308, lsn: 0/19E01780, prev 0/19E01740, desc: INSERT off: 78, flags: 0x00, blkref #0: rel 1663/5/16398 blk 208
+rmgr: Heap len (rec/tot): 102/ 102, tx: 25312, lsn: 0/19E05870, prev 0/19E05830, desc: INSERT off: 79, flags: 0x00, blkref #0: rel 1663/5/16398 blk 208
+# init: seen (16406) block 95, its first and last lost row, then the record that took them and the next two
+rmgr: Heap len (rec/tot): 67/ 67, tx: 17261, lsn: 0/14C4EF10, prev 0/14C4EED0, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16406 blk 95
+rmgr: Heap len (rec/tot): 67/ 67, tx: 18787, lsn: 0/15C9E078, prev 0/15C9DFF8, desc: INSERT off: 185, flags: 0x00, blkref #0: rel 1663/5/16406 blk 95
+rmgr: Heap len (rec/tot): 67/ 67, tx: 21894, lsn: 0/17BBDAA0, prev 0/17BBDA38, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16406 blk 95
+rmgr: Heap len (rec/tot): 67/ 67, tx: 21896, lsn: 0/17BBDAE8, prev 0/17BBDAA0, desc: INSERT off: 2, flags: 0x00, blkref #0: rel 1663/5/16406 blk 95
+rmgr: Heap len (rec/tot): 67/ 67, tx: 21900, lsn: 0/17BBDB30, prev 0/17BBDAE8, desc: INSERT off: 3, flags: 0x00, blkref #0: rel 1663/5/16406 blk 95
+# checkpoints
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/01000028, prev 0/00000000, desc: CHECKPOINT_SHUTDOWN redo 0/1000028; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/010C6928, prev 0/010C6898, desc: CHECKPOINT_SHUTDOWN redo 0/10C6928; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 722, lsn: 0/01737108, prev 0/017370D0, desc: CHECKPOINT_ONLINE redo 0/17370D0; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 722, lsn: 0/017371E8, prev 0/017371B0, desc: CHECKPOINT_ONLINE redo 0/17371B0; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 728, lsn: 0/01743C18, prev 0/01743BE0, desc: CHECKPOINT_ONLINE redo 0/1743BE0; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 728, lsn: 0/01743CF8, prev 0/01743CC0, desc: CHECKPOINT_ONLINE redo 0/1743CC0; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/01744278, prev 0/01744230, desc: CHECKPOINT_SHUTDOWN redo 0/1744278; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/04FB9F10, prev 0/04FB9ED8, desc: CHECKPOINT_ONLINE redo 0/3080458; tli 1; prev t
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/06E97A78, prev 0/06E97A40, desc: CHECKPOINT_ONLINE redo 0/5083B10; tli 1; prev t
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/08DB65A0, prev 0/08DB6568, desc: CHECKPOINT_ONLINE redo 0/7033328; tli 1; prev t
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/0AF0C198, prev 0/0AF0C148, desc: CHECKPOINT_ONLINE redo 0/907F558; tli 1; prev t
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/0CB2B1A0, prev 0/0CB2B178, desc: CHECKPOINT_SHUTDOWN redo 0/CB2B1A0; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/0DAA0048, prev 0/0DAA0018, desc: CHECKPOINT_SHUTDOWN redo 0/DAA0048; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/10236F10, prev 0/10236EE8, desc: CHECKPOINT_SHUTDOWN redo 0/10236F10; tli 1; pre
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/103DF348, prev 0/103DF300, desc: CHECKPOINT_SHUTDOWN redo 0/103DF348; tli 1; pre
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/13D3E4A0, prev 0/13D3E460, desc: CHECKPOINT_ONLINE redo 0/1200C998; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/14B32048, prev 0/14B32018, desc: CHECKPOINT_SHUTDOWN redo 0/14B32048; tli 1; pre
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/17CF4048, prev 0/17CF4018, desc: CHECKPOINT_SHUTDOWN redo 0/17CF4048; tli 1; pre
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/1896DAF8, prev 0/1896DAD0, desc: CHECKPOINT_SHUTDOWN redo 0/1896DAF8; tli 1; pre
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/1BD30048, prev 0/1BD30018, desc: CHECKPOINT_SHUTDOWN redo 0/1BD30048; tli 1; pre
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/1EDE6828, prev 0/1EDE67F0, desc: CHECKPOINT_ONLINE redo 0/1D00A248; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/20E18C50, prev 0/20E18C10, desc: CHECKPOINT_ONLINE redo 0/1F013C00; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/22DFEA58, prev 0/22DFEA18, desc: CHECKPOINT_ONLINE redo 0/21004928; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/24DD4F50, prev 0/24DD4F18, desc: CHECKPOINT_ONLINE redo 0/23009170; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/26D57A30, prev 0/26D579E8, desc: CHECKPOINT_ONLINE redo 0/25007160; tli 1; prev
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/2756C810, prev 0/2756C7C8, desc: CHECKPOINT_SHUTDOWN redo 0/2756C810; tli 1; pre
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/2AE3FE30, prev 0/2AE3FDF8, desc: CHECKPOINT_ONLINE redo 0/29083020; tli 1; prev
