@@ -77,6 +77,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - if: hashFiles('scripts/models-fetch.sh') != '' # the commit may be from before it
+        run: scripts/models-fetch.sh
       - run: scripts/models.sh sim "$MODEL"
         env:
           MODEL: ${{ matrix.model }}
@@ -122,6 +124,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - if: steps.passed.outputs.cache-hit != 'true'
+        run: .ci/scripts/models-fetch.sh
       - if: steps.passed.outputs.cache-hit != 'true'
         run: .ci/scripts/models-nightly.sh deep "$CONFIG"
       - if: steps.passed.outputs.cache-hit != 'true'

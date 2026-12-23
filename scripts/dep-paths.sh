@@ -23,7 +23,7 @@ paths() {
 		pkgs=(-test ./internal/chunkstore ./internal/raftshard ./internal/lease ./internal/fsclient ./tools/tracedata ./tools/votersdata ./tools/leasedata ./tools/recalldata)
 		specs=$(scripts/models.sh deps epoch/trace_epoch.cfg epoch/trace_lease.cfg voters/trace_voters.cfg recall/trace_recall.cfg) || exit 1
 		own=($(grep -v '\.cfg$' <<<"$specs" | LC_ALL=C sort -u) 'models/epoch/trace_epoch.*' 'models/epoch/trace_lease.*' 'models/voters/trace_voters.*' 'models/recall/trace_recall.*'
-			scripts/conform.sh scripts/conform-part.sh scripts/gate-changes.sh .github/workflows/conform.yml .github/workflows/gate.yml) ;;
+			scripts/conform.sh scripts/models-fetch.sh scripts/conform-part.sh scripts/gate-changes.sh .github/workflows/conform.yml .github/workflows/gate.yml) ;;
 	maelstrom) pkgs=(./tools/maelstrom) own=(scripts/maelstrom.sh .github/workflows/maelstrom.yml) ;;
 	posix) pkgs=(-test ./cmd/rock-solid ./internal/frontend/fuse) own=(scripts/fuse-review.sh 'scripts/posix*' .github/workflows/posix.yml) ;;
 	getting-started) pkgs=(./cmd/rock-solid) own=(docs/operator/getting-started.md scripts/getting-started.sh .github/workflows/getting-started.yml) ;;

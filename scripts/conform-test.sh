@@ -94,4 +94,12 @@ out=$(env PATH="$d/bin:$PATH" XDG_CACHE_HOME="$d/cache" SURVIVED="$d/survived" F
 	{ echo "conform-test: FAIL_FAST, an expected failure: exit $rc, output:"$'\n'"$out" >&2; failed=1; }
 # Plants ignore FAIL_FAST: their traces are meant to fail.
 FAIL_FAST=1 lease "slowerClock=reject" 0 "^lease slowerClock: caught"
+# With no jar it asks for one by models-fetch.sh, which waits between its five tries.
+mkdir "$d/nojar"
+printf '#!/bin/sh\nexit 22\n' >"$d/nojar/curl"
+printf '#!/bin/sh\necho "$1" >>"$WAITS"\n' >"$d/nojar/sleep"
+chmod +x "$d/nojar"/*
+env PATH="$d/nojar:$d/bin:$PATH" XDG_CACHE_HOME="$d/nocache" WAITS="$d/waits" scripts/conform.sh "$d/fast/b-reject.trace" >/dev/null 2>&1 &&
+	{ echo "conform-test: no jar, and no failure" >&2; failed=1; }
+[ "$(paste -s -d' ' "$d/waits")" = "5 15 30 60" ] || { echo "conform-test: a jar that can't be fetched was not asked for again: waits $(cat "$d/waits")" >&2; failed=1; }
 exit $failed

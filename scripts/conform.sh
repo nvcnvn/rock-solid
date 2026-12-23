@@ -109,7 +109,7 @@ if [ "${1:-}" = actions ]; then
 fi
 
 jar=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tla2tools-$(sed -n 's/^version=//p' scripts/models.sh).jar
-[ -f "$jar" ] || scripts/models.sh fetch
+[ -f "$jar" ] || scripts/models-fetch.sh
 end=
 [ -z "${DEADLINE:-}" ] || end=$(($(date +%s) + DEADLINE))
 

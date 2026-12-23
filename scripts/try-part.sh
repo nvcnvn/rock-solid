@@ -69,7 +69,7 @@ scripts/models.sh)
 esac
 echo "part $SHARD of $SHARDS: $*"
 case ${!i:-}" $* " in
-scripts/models.sh*) ${RS_WRAP:-} env "$@" | tee "${MODELS_LOG:-/dev/null}" ;;
+scripts/models.sh*) "$(dirname "$0")/models-fetch.sh"; ${RS_WRAP:-} env "$@" | tee "${MODELS_LOG:-/dev/null}" ;;
 go\ *" -run"*)
 	${RS_WRAP:-} env "$@" 2>&1 | awk '/no tests to run/ { n = 1 } { print; fflush() } END { if (n) print "a package has no test the -run filter names"; exit n }' ;;
 *) ${RS_WRAP:-} env "$@" ;;

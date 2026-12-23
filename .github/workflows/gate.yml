@@ -98,7 +98,7 @@ jobs:
           path: ~/.cache/rock-solid/tla2tools-${{ steps.tlc.outputs.version }}.jar
           key: tla2tools-${{ steps.tlc.outputs.version }}
       - if: matrix.pkgs == 'rest' && steps.tlcjar.outputs.cache-hit != 'true'
-        run: scripts/models.sh fetch
+        run: scripts/models-fetch.sh
       - if: matrix.pkgs == 'rest' && steps.tlcjar.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -292,6 +292,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - run: scripts/models-fetch.sh
       # RS_WRAP, set only in an rs-ci runner's .env, books the run's cpu in the Mac's ledger, which holds the VM's memory.
       - run: ${RS_WRAP:-} scripts/models.sh ci $CONFIGS | tee models.log
         env:

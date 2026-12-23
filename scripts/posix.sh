@@ -166,7 +166,7 @@ build() {
 		[ -x "$sqlite/build/testfixture" ] || {
 			local d=${sqlite%/*}
 			rm -rf "$d" && mkdir -p "$d"
-			curl -sfL -o "$d/src.zip" "$SQLITE_URL"
+			curl -sfL --retry 5 --retry-all-errors -o "$d/src.zip" "$SQLITE_URL"
 			[ "$(openssl dgst -sha3-256 -r "$d/src.zip" | cut -d' ' -f1)" = "$SQLITE_SHA3" ] ||
 				{ echo "posix.sh: $SQLITE_URL is not the pinned release" >&2; exit 1; }
 			unzip -q -d "$d" "$d/src.zip"

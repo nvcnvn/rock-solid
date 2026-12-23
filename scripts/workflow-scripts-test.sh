@@ -79,6 +79,7 @@ passes() { rm -rf pass; "$repo/scripts/model-passes.sh" models.log "$@"; for f i
 is "passes by the configurations' places" "pass/0/result=ok   m/ci.cfg: 5s|pass/2/result=ok   n/neg.cfg: violates X" "$(passes m/ci.cfg m/ci-b.cfg n/neg.cfg)"
 is "passes in the log's order" "pass/0/result=ok   m/ci.cfg: 5s|pass/1/result=ok   n/neg.cfg: violates X" "$(passes)"
 
+printf '#!/bin/bash\n' >scripts/models.sh && chmod +x scripts/models.sh # it is asked to fetch its jar
 # part SHARD SHARDS COMMAND: what the part runs, RS_WRAP printing it.
 part() { SHARD=$1 SHARDS=$2 RS_WRAP=echo "$repo/scripts/try-part.sh" "$3" | grep -v '^part [0-9]* of [0-9]* passed$' | tail -1; }
 is "go test's first part" "env A=1 go test -count=1 example.com/m/internal/a" "$(part 0 2 'A=1 go test -count=1 ./internal/...')"
@@ -133,7 +134,14 @@ deep fail 'echo "ok   m/deep.cfg: 5s"; exit 1'
 printf '#!/bin/bash\necho models/m/m.tla\n' >scripts/models.sh
 echo 1 >models/m/m.tla && key=$("$repo/scripts/models-nightly.sh" key m/deep.cfg)
 echo 2 >models/m/m.tla && [ "$key" != "$("$repo/scripts/models-nightly.sh" key m/deep.cfg)" ] || fail "a deep pass's key leaves its spec out"
-printf '#!/bin/bash\necho "ok   m/ci.cfg: 1s"\nexit 7\n' >scripts/models.sh
+# A download that fails twice is tried again; one that always fails ends the script, with the waits between its five tries.
+mkdir bin && printf '#!/bin/bash\necho "$1" >>waits\n' >bin/sleep && chmod +x bin/sleep
+fetched() { rm -f tries waits; printf '#!/bin/bash\n[ "$1" = fetch ] || exit 9\necho >>tries; [ "$(grep -c "" tries)" -gt %s ]\n' "$1" >scripts/models.sh; PATH=$PWD/bin:$PATH "$repo/scripts/models-fetch.sh" 2>/dev/null; echo "$? $(paste -s -d' ' waits)"; }
+is "a download that fails twice" "0 5 15" "$(fetched 2)"
+is "a download that always fails" "1 5 15 30 60" "$(fetched 99)"
+rm -f tries && printf '#!/bin/bash\n[ "$1" != fetch ] || { echo >>tries; [ "$(grep -c "" tries)" = 2 ] && touch jar; exit; }\n[ -e jar ] && echo "with the jar"\n' >scripts/models.sh
+is "try-part.sh, a download that fails once" "with the jar" "$(PATH=$PWD/bin:$PATH "$repo/scripts/try-part.sh" scripts/models.sh 2>/dev/null | grep jar)"
+printf '#!/bin/bash\n[ "$1" != fetch ] || exit 0\necho "ok   m/ci.cfg: 1s"\nexit 7\n' >scripts/models.sh
 ! "$repo/scripts/try-part.sh" scripts/models.sh >/dev/null || fail "try-part.sh lost models.sh's failure"
 is "the raft fork in the second part" "env scripts/gate-test.sh example.com/m/internal/b" "$(part 1 2 'scripts/gate-test.sh ./internal/... ./third_party/raft')"
 

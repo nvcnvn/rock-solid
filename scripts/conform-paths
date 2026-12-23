@@ -28,6 +28,7 @@ models/epoch/trace_lease.*
 models/voters/trace_voters.*
 models/recall/trace_recall.*
 scripts/conform.sh
+scripts/models-fetch.sh
 scripts/conform-part.sh
 scripts/gate-changes.sh
 .github/workflows/conform.yml

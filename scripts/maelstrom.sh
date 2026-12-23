@@ -21,7 +21,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 if ! echo "$JAR_SHA256  $jar" | shasum -a 256 -c --status 2>/dev/null; then
 	mkdir -p "$dir"
-	curl -fsSL -o "$tmp/maelstrom.tar.bz2" "https://github.com/jepsen-io/maelstrom/releases/download/$VERSION/maelstrom.tar.bz2"
+	curl -fsSL --retry 5 --retry-all-errors -o "$tmp/maelstrom.tar.bz2" "https://github.com/jepsen-io/maelstrom/releases/download/$VERSION/maelstrom.tar.bz2"
 	echo "$SHA256  $tmp/maelstrom.tar.bz2" | shasum -a 256 -c --status || { echo "maelstrom.tar.bz2 checksum mismatch" >&2; exit 1; }
 	tar xjf "$tmp/maelstrom.tar.bz2" -C "$tmp"
 	rm -rf "$dir/maelstrom"
