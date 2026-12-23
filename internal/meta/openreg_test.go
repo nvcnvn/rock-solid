@@ -25,23 +25,37 @@ type owner struct {
 	sent []core.Action
 	// mark is what its mounts answer a drain with, and drain the drain they name, the last if 0.
 	mark, drain uint64
+	// term is the term the end of a re-registration names, the leader's if 0.
+	term uint64
+	// file is what the file has, and conform keeps the steps scripts/conform.sh checks, nil for none.
+	file    Attr
+	conform *purgeTrace
 }
 
 const regFile = 5
 
 var regAttr = Attr{Mode: ModeFile | 0o644, Nlink: 1, Size: 10, AllocEnd: 1}
 
-func newOwner(t *testing.T, p regPlants) *owner {
-	o := &owner{t: t, c: newGroup(t, 3, false), sv: NewServer(), fs: FS{Volume: 1}}
-	o.sv.reg.plant = p
+func newOwner(t *testing.T, p regPlants) *owner { return newOwnerOf(t, p, regAttr, nil) }
+
+// newOwnerOf is newOwner whose file is created as file, its steps kept in f.
+func newOwnerOf(t *testing.T, p regPlants, file Attr, f *purgeTrace) *owner {
+	o := &owner{t: t, c: newGroup(t, 3, false), fs: FS{Volume: 1}, file: file, conform: f}
+	if f != nil {
+		f.now = func() core.Tick { return o.c.now }
+	}
+	for i, n := range o.c.n {
+		n.s.SetTrace(f.on(uint32(i)))
+	}
 	o.c.renewLeases()
 	o.l = o.c.elect()
+	o.serveNew(p)
 	o.c.heartbeat()
 	if err := o.fs.Root(&Attr{Mode: ModeDir | 0o755, Nlink: 2}); err != nil {
 		t.Fatal(err)
 	}
 	o.c.txn(o.l, Txn{Ops: append(o.fs.Txn.Ops, putRecord(1, 1))}, 1)
-	a := regAttr
+	a := o.file
 	if err := o.fs.Create(RootInode, RootInode, []byte("f"), regFile, &a, nil, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -58,9 +72,16 @@ func newOwner(t *testing.T, p regPlants) *owner {
 func (o *owner) failover(p regPlants) {
 	o.c.cut[o.l] = true
 	o.c.renewLeases()
-	o.l, o.sv = o.c.elect(), NewServer()
-	o.sv.reg.plant = p
+	o.l = o.c.elect()
+	o.serveNew(p)
 	o.c.heartbeat()
+}
+
+// serveNew starts the leader's server.
+func (o *owner) serveNew(p regPlants) {
+	o.sv = NewServer()
+	o.sv.reg.plant = p
+	o.sv.SetTrace(o.conform.on(uint32(o.l)))
 }
 
 func (o *owner) attrKey(inode uint64) []byte {
@@ -119,7 +140,7 @@ func (o *owner) msg(encode func(pool core.BufPool, m *core.Msg) error) core.Even
 // ask sends session's open, release or re-registration of the file from mount 1, or the end of its
 // re-registration with the leader's term, and returns its answer.
 func (o *owner) ask(reg byte, session uint64) ReadAnswer {
-	rd := Read{Start: o.attrKey(regFile), End: append(o.attrKey(regFile), 0), Limit: 1, Reg: reg, Session: session, Mount: 1, Term: o.c.n[o.l].s.raft.Term()}
+	rd := Read{Start: o.attrKey(regFile), End: append(o.attrKey(regFile), 0), Limit: 1, Reg: reg, Session: session, Mount: 1, Term: cmp.Or(o.term, o.c.n[o.l].s.raft.Term())}
 	if reg == RegDrained || reg == RegDraining {
 		rd.Drain, rd.Mark = cmp.Or(o.drain, o.sv.reg.lastDrain), o.mark
 	}
@@ -155,7 +176,7 @@ func (o *owner) reg(reg byte, session uint64) uint64 {
 
 // unlink sends a client's unlink of the file's one link, which makes it an orphan.
 func (o *owner) unlink() {
-	a := regAttr
+	a := o.file
 	if err := o.fs.Unlink(RootInode, []byte("f"), regFile, &a, 5); err != nil {
 		o.t.Fatal(err)
 	}

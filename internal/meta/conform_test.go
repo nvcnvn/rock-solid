@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 	"github.com/nvcnvn/rock-solid/internal/trace"
@@ -109,17 +111,14 @@ func TestConformPurgeRun(t *testing.T) {
 }
 
 // registryPlants and runPlants are the rules of the purge model whose loss scripts/conform.sh plants purge
-// expects its check to reject some seed's registry run or purge run for.
+// expects its check to reject some seed's registry run or purge run for; purgeScripts has the rest.
 var registryPlants = []struct {
 	name string
 	p    regPlants
 }{
 	{"unlinkOpen", regPlants{unlinkOpen: true}},
-	{"releaseOnCommit", regPlants{releaseOnCommit: true}},
 	{"graceByTime", regPlants{graceByTime: true}},
 	{"openInGrace", regPlants{openInGrace: true}},
-	{"orphanInGrace", regPlants{orphanInGrace: true}},
-	{"reclaimAnyTerm", regPlants{reclaimAnyTerm: true}},
 }
 
 var runPlants = []struct {
@@ -130,7 +129,6 @@ var runPlants = []struct {
 	{"overwriteEntry", purgePlants{}, true},
 	{"truncAtChunk", purgePlants{truncAtChunk: true}, false},
 	{"skipPartialBlock", purgePlants{skipPartialBlock: true}, false},
-	{"progressBeforePunch", purgePlants{progressBeforePunch: true}, false},
 	{"uncheckedRemoval", purgePlants{uncheckedRemoval: true}, false},
 	{"noTerm", purgePlants{noTerm: true}, false},
 }
@@ -154,4 +152,120 @@ func TestPurgePlantsKeepTraces(t *testing.T) {
 			r.conform.write(t, fmt.Sprintf("purge-plant-%s-%d", c.name, seed))
 		}
 	})
+}
+
+// purgeScripts are short runs of the files' owner and its purger which each depend on the rule they are named
+// for: random seeds seldom reach the state where it matters.
+var purgeScripts = []struct {
+	name  string
+	plant regPlants
+	purge purgePlants
+	run   func(o *owner, p regPlants)
+}{
+	{"releaseOnCommit", regPlants{releaseOnCommit: true}, purgePlants{}, func(o *owner, _ regPlants) {
+		o.begin()
+		o.open(2)
+		o.unlink()
+		o.conform.note(0, trace.PurgeFences, 2, 2, 0)
+		o.table(chunkstore.SessionTable{Version: 2, Acked: 1, Next: 3, Live: []uint64{1}})
+		o.table(chunkstore.SessionTable{Version: 2, Acked: 2, Next: 3, Live: []uint64{1}})
+	}},
+	{"orphanInGrace", regPlants{orphanInGrace: true}, purgePlants{}, func(o *owner, p regPlants) {
+		o.begin()
+		o.open(1)
+		o.unlink()
+		o.failover(p)
+		o.table(twoLive)
+		o.reg(RegReclaimed, 2)
+		o.resume(1)
+	}},
+	{"reclaimAnyTerm", regPlants{reclaimAnyTerm: true}, purgePlants{}, func(o *owner, p regPlants) {
+		o.begin()
+		o.open(1)
+		o.unlink()
+		old := o.c.n[o.l].s.raft.Term()
+		o.failover(p)
+		o.table(twoLive)
+		o.reg(RegReclaimed, 2)
+		o.term = old
+		o.ask(RegReclaimed, 1)
+		o.term = 0
+		o.resume(1)
+	}},
+	{"progressBeforePunch", regPlants{}, purgePlants{progressBeforePunch: true}, func(o *owner, _ regPlants) {
+		o.sv.every = 1
+		const end = 2*core.ChunkSize + 1
+		a := o.file
+		o.file.AllocEnd = 3
+		o.setAttr(&a)
+		o.conform.note(regFile, trace.PurgeWrote, end, 0, 0)
+		a = o.file
+		o.file.Size = end
+		o.setAttr(&a)
+		o.unlink()
+		for range 8 {
+			var ps []PurgePunch
+			for range 2 {
+				o.step(func(ctx *core.Context, out *Output) { _, ps = o.sv.Purge(ctx, o.c.n[o.l].s, out, nil, ps) })
+			}
+			for _, p := range ps {
+				o.sv.Punched(p.Token, true)
+			}
+		}
+	}},
+}
+
+var twoLive = chunkstore.SessionTable{Version: 1, Acked: 1, Next: 3, Live: []uint64{1, 2}, Nodes: []uint32{3, 4}}
+
+// begin starts sessions 1 and 2.
+func (o *owner) begin() {
+	for id := range uint64(2) {
+		o.conform.note(0, trace.PurgeBegins, id+1, 0, 0)
+	}
+	o.table(twoLive)
+}
+
+// setAttr gives the file, which had old, what o.file has.
+func (o *owner) setAttr(old *Attr) {
+	if err := o.fs.SetAttr(regFile, old, &o.file, nil); err != nil {
+		o.t.Fatal(err)
+	}
+	o.propose()
+}
+
+func (o *owner) open(session uint64) {
+	o.conform.file(regFile, session, trace.FileOpening)
+	o.reg(RegOpen, session)
+	o.conform.file(regFile, session, trace.FileOpened)
+}
+
+// resume has session, which has the file open, re-register with a new owner, and release it.
+func (o *owner) resume(session uint64) {
+	o.reg(RegReopen, session)
+	o.reg(RegReclaimed, session)
+	o.conform.file(regFile, session, trace.FileReleased)
+	o.reg(RegRelease, session)
+}
+
+// The scripted runs, whose traces conform.sh checks and, as purge-plant-<name>-scripted, expects rejected
+// once the rule is taken out.
+func TestConformScriptedPurge(t *testing.T) {
+	for _, c := range purgeScripts {
+		for _, planted := range []bool{false, true} {
+			name, p, pp := "purge-scripted-"+c.name, regPlants{}, purgePlants{}
+			if planted {
+				name, p, pp = "purge-plant-"+c.name+"-scripted", c.plant, c.purge
+			}
+			f := &purgeTrace{}
+			o := newOwnerOf(t, p, Attr{Mode: ModeFile | 0o644, Nlink: 1, AllocEnd: 1}, f)
+			o.sv.pplant = pp
+			c.run(o, p)
+			if !slices.ContainsFunc(f.recs, func(r trace.Record) bool { return trace.PurgeStep(r.Fields[1]) == trace.PurgeGone }) {
+				t.Fatalf("%s: the file was not freed", name)
+			}
+			if !planted || os.Getenv("CONFORM_PLANTS") != "" {
+				f.write(t, name)
+			}
+		}
+	}
 }
