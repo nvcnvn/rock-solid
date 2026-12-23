@@ -20,7 +20,8 @@
 # the Mac's Lima VM rs-ci (rs-ci.sh; arm64) keeps 4 cpu for each of its two GitHub runners while busy and 12 GB always, so a run
 # has 6 GB at most, and 12 in all while no job or gate wants them; boxrun starts it when it is down and waits for up to 2 minutes
 # before hosted. The Lima VM rs-test is tried while it is up (arm64, no java, so no TLC). A run that fits either books its cpu in
-# the Mac's ledger too, seeds.sh with fewer processes when less is free there. On a lent machine that is the night sweep's runner
+# the Mac's ledger too, seeds.sh with fewer processes and TLC with fewer workers when less is free there. A models.sh ci run of 10 minutes or more by
+# scripts/model-times.tsv tries the Mac and its VM last, once hosted refused it too. On a lent machine that is the night sweep's runner
 # (lap) a sweep job is cancelled for the run; lap2 is Linux in Windows. The box (SYS-2, amd64) gives 8 of work.slice's 10
 # threads, less the soak, the posix suites and the jobs of its GitHub runners. Runs at once on one runner have worktrees of their own.
 # BOXRUN_RUNNER names the runners to try, in order, every 10 s (default: the list's, then "hosted local", with each
@@ -77,7 +78,8 @@ sha=$(git rev-parse HEAD)
 wt="\$HOME/runs/boxrun-${sha:0:12}-$tag"
 args="$*"
 argv=("$@")
-who=$(basename "$(git rev-parse --show-toplevel)")
+top=$(git rev-parse --show-toplevel)
+who=$(basename "$top")
 name=$(printf %q "rock-solid boxrun $who: ${*:1:6}")
 cpu0=4
 case " $* " in *" go test "* | *" scripts/gate-test.sh "*) cpu0=3 ;; esac
@@ -120,6 +122,17 @@ done
 per=$((per * 115 / 100))
 ((per >= 512)) || per=512
 start=$(date +%s)
+# tlc: it runs the model checker. long: for 10 minutes or more by scripts/model-times.tsv, a configuration without a row counting as that.
+tlc='' long=''
+case "$args" in *models.sh* | *conform.sh* | *conform-part.sh*) tlc=1 ;; esac
+case "$args" in *models.sh\ ci\ *)
+	# shellcheck disable=SC2086 # a configuration's path has no space
+	long=$(printf '%s\n' ${args#*models.sh ci } | sed 's|^models/||; s|/$||' | awk -F'\t' 'FILENAME == ARGV[1] { t[$1] = $2; if ($1 ~ /\/(ci|neg-)/) { sub(/\/.*/, "", $1); t[$1] += $2 }; next }
+		{ s += $1 in t ? t[$1] : 600 } END { if (s >= 600) print 1 }' "$([ -f "$top/scripts/model-times.tsv" ] && echo "$top/scripts/model-times.tsv" || echo /dev/null)" -) || echo "boxrun: how long this runs could not be read: taken for short" >&2 ;;
+esac
+
+# mac_free: the cpu the Mac's ledger has free.
+mac_free() { ~/.claude/bin/res ls 2>/dev/null | sed -nE '1s/.*free ([0-9]+).*/\1/p'; }
 
 # book <runner> sets the run's cpu, mem, environment, command and booking line for that runner; it fails when
 # not even one process fits there.
@@ -139,7 +152,7 @@ book() {
 			# The Mac's free cpu, when less than the run wants, is taken rather than waited for; under half of it only after a
 			# minute, when hosted had no slot either.
 			case $1 in rs-* | local)
-				cap=$(~/.claude/bin/res ls 2>/dev/null | sed -nE '1s/.*free ([0-9]+).*/\1/p')
+				cap=$(mac_free)
 				((${cap:-0} < 1 || cap >= p || (cap * 2 < p && $(date +%s) - start < 60))) || p=$cap ;;
 			esac
 			cpu=$p
@@ -148,12 +161,18 @@ book() {
 		lim=${per}MiB
 		booking="$cpu cpu $mem GB: $p of $procs processes at $(gbs $per) GB"
 	fi
+	# TLC takes what is free of the Mac's cpu too, but never under half of what it asks: its time limits allow for no more.
+	case $1:$tlc:${BOXRUN_CPU:-} in rs-*:1: | local:1:)
+		cap=$(mac_free)
+		((${cap:-0} >= cpu || ${cap:-0} * 2 < cpu)) || cpu=$cap booking="$cap cpu $mem GB" ;;
+	esac
 	# go test's -p caps its compiles too: the caller's stays when every package's process fits.
 	pj=$p
 	((p < procs)) || pj=${askp:-$p}
 	for a in "${argv[@]}"; do
 		case $kind:$prev:$a in
 		seeds:*:JOBS=[0-9]*) a=JOBS=$p ;;
+		:*:WORKERS=[0-9]* | :*:JOBS=[0-9]*) ((${a#*=} <= cpu)) || a=${a%%=*}=$cpu ;;
 		gatetest:*:TEST_P=[0-9]*) a=TEST_P=$((p < procs ? p : 3)) ;;
 		gotest:-p:*) a=$pj ;;
 		gotest:*:-p=*) a=-p=$pj ;;
@@ -225,6 +244,7 @@ runners() {
 		# rs-test has no java, so TLC runs (models.sh, conform.sh) skip it.
 		case $n in rs-test) case "$args" in *models.sh* | *conform.sh* | *conform-part.sh* | *tlc*) continue ;; esac
 			[ "$(limactl list --format '{{.Status}}' rs-test 2>/dev/null)" = Running ] || continue ;; esac
+		case $n:$long:${spill:-} in rs-ci:1:) continue ;; esac
 		case $(dev_machine "$n" reach):" $laps " in lent:*" $n "*) ;; lent:*) continue ;; esac
 		echo "$n"
 	done
@@ -275,16 +295,9 @@ attempt() {
 		# 8 of the slice's 10 threads: its 12 are 6 cores, and conform's slowest trace beside runs is near its limit (testing-clusters.md).
 		lock="\$HOME/.cache/rock-solid/boxrun.lock" ;;
 	*,night=*)
-		# The laptop's night sweep job waits while an agent's run holds the heavy lock (sweep-night.yml); one
-		# already running is cancelled, the parts it finished recorded and the rest swept by a later run, and the run waits for its job to
-		# end. Each side checks for the other after showing itself, so the two never run at once.
-		wait='t=0; while pgrep -x Runner.Worker >/dev/null; do [ $t -lt 120 ] || { echo "boxrun: the night sweep job did not end" >&2; exit 75; }; sleep 5; t=$((t + 5)); done; '
-		if [ -z "${BOXRUN_DRY:-}" ] && $(sshcmd "$r") "$(dev_host "$r")" "flock -n $lock true && pgrep -x Runner.Worker >/dev/null" </dev/null; then
-			echo "boxrun: cancelling the laptop's night sweep" >&2
-			for id in $(dev_github -r '.runs[] | select((.path | endswith("/sweep-night.yml")) and .status != "completed") | .id'); do
-				ghrun_cancel "$id" sweep-night main "boxrun takes the laptop" || true
-			done
-		fi ;;
+		# The laptop's night sweep job waits while an agent's run holds the heavy lock (sweep-night.yml), and a run here for that job
+		# to end, whichever of the two came first: so once the run fits, the job is cancelled, below, even while it only waits.
+		wait='t=0; while pgrep -x Runner.Worker >/dev/null; do [ $t -lt 120 ] || { echo "boxrun: the night sweep job did not end" >&2; exit 75; }; sleep 5; t=$((t + 5)); done; ' ;;
 	rs-test,*)
 		res=(~/.claude/bin/res run --now --cpu "$cpu" --mem 1 --name "rock-solid boxrun in rs-test: ${*:1:6}" --) ;;
 	rs-ci,*)
@@ -345,6 +358,12 @@ exit \$rc" </dev/null 2>&1 1>&3 || rc=$?
 		rc=0 room=${room/m=12/m=6}
 		res=("${res[@]/boxrun in rs-ci:/boxrun in rs-ci (lent):}")
 		in_ledger true
+	fi
+	if [ $rc = 0 ] && [ -n "$wait" ] && [ -z "${BOXRUN_DRY:-}" ] && $(sshcmd "$r") "$(dev_host "$r")" "pgrep -x Runner.Worker >/dev/null" </dev/null; then
+		echo "boxrun: cancelling the laptop's night sweep" >&2
+		for id in $(dev_github -r '.runs[] | select((.path | endswith("/sweep-night.yml")) and .status != "completed") | .id'); do
+			ghrun_cancel "$id" sweep-night main "boxrun takes the laptop" || true
+		done
 	fi
 	if [ $rc = 0 ]; then in_ledger "$job" ${res[@]+"${res[@]}"}; else res=(); fi
 	[ ! -s "$sshlog" ] || cat "$sshlog" >&2
@@ -472,6 +491,7 @@ done
 down0=$down
 
 if [ -n "${BOXRUN_DRY:-}" ]; then
+	spill=1
 	pidf="\$HOME/runs/boxrun-$tag-dry.pid"
 	for r in $(runners); do
 		case $down in *" $r "*) continue ;; esac
@@ -543,7 +563,7 @@ while :; do
 		# After a loss there another machine is tried, if one was reached at all.
 		if { [ -z "$preempted" ] || [ "$ready" = " " ]; } && (($(date +%s) >= hosted_at)); then
 			{ book hosted && hosted "$@"; } || spill=1
-			hosted_at=$(($(date +%s) + 120))
+			hosted_at=$(($(date +%s) + 60))
 		fi ;;
 	*" local "*) [ "$ready" != " " ] && (($(date +%s) < start + 30)) || spill=1 ;;
 	*) [ "$ready$later" != " " ] || { echo "boxrun: no runner reachable" >&2; exit 255; } ;;

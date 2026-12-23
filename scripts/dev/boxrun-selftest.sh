@@ -25,7 +25,7 @@ EOF
 chmod +x "$T/wrap/ssh"
 export PATH=$T/wrap:$T/bin:$PATH BOXRUN_RUNNER=box
 fail=0
-check() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1: got '$2', want '$3'"; fail=1; }; }
+check() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1: got '$2', want '$3'"; tail -8 "$T/out" 2>/dev/null; fail=1; }; }
 peaks=$T/H/runs/mem-peak.tsv
 printf './a\t7000\tbox\t1\n./b\t1000\tbox\t1\n' >"$peaks"
 dry() { BOXRUN_DRY=1 bash "$script" "$@" 2>&1 </dev/null | sed -nE 's/^boxrun: dry box: ([^,]*), [a-z ]*: (.*[^ ]) *$/\1; \2/p'; }
@@ -270,6 +270,40 @@ hub "2 gate gate/x 5 test:in_progress:ubuntu-latest"; check "an idle runner's me
 hub "2 gate gate/x 5 plan:in_progress:sys2-gate"; check "not while a gate plans" "$(lent)" "130 0"
 hub "2 try try/x 5 try:queued:rs-mac"; check "not while a job wants the runner" "$(lent)" "130 0"
 rm "$T/bin/pgrep"; ended completed
+# The laptop's night sweep waits for our runs and our runs for its job to end, so a run that fits cancels it, also beside another run
+# that holds the heavy lock; one that does not fit leaves it.
+echo "lap dev@lap.example" >>"$T/hosts"; mkdir -p "$T/bin.was"; cp "$T/bin/gh" "$T/bin.was/"
+cat >"$T/bin/ssh" <<EOF
+#!/bin/bash
+case "\$*" in *"; kb="*) echo 0; exit 0 ;; *"flock -n "*"true && pgrep"*) exit 1 ;; *"-- true; rc="*) [ ! -e "$T/full" ] || exit 75; exit 0 ;;
+*"res run --now"* | *"pgrep -x Runner.Worker >/dev/null") ;; *) exit 0 ;; esac
+case "\$*" in *"res run --now"*) [ ! -e "$T/worker" ] || exit 75 ;; *) [ -e "$T/worker" ] ;; esac
+EOF
+printf '#!/bin/bash\ncase "$*" in "run view"*) echo "sweep-night main" ;; "run cancel 9") rm "%s" ;; *) exit 1 ;; esac\n' "$T/worker" >"$T/bin/gh"
+printf '#!/bin/bash\necho >>"%s"; [ $(grep -c "" "%s") -lt 5 ] || kill -TERM $PPID\n' "$T/naps" "$T/naps" >"$T/bin/sleep"
+night() { hub "9 sweep-night main 5 seeds:in_progress:night"; touch "$T/worker"; : >"$T/naps"; rc=0; BOXRUN_RUNNER=lap bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?; echo "$rc $(ls "$T/worker" 2>/dev/null | wc -l | tr -d ' ')"; }
+check "a run that fits cancels the night sweep, whoever holds the lock" "$(night)" "0 0"
+touch "$T/full"; check "one that does not fit leaves it" "$(night)" "130 1"; rm "$T/full" "$T/worker"; cp "$T/bin.was/gh" "$T/bin/gh"; ended completed
+
+# TLC takes the workers the Mac has free, from half of what it asks; a long one takes the Mac's VM last.
+printf '#!/bin/bash\n' >"$T/bin/pgrep"; chmod +x "$T/bin/pgrep" # its VM is up, whatever machine this runs on
+printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0 ;; esac\n' >"$T/bin/ssh"
+tlc() { BOXRUN_RUNNER=$1 BOXRUN_DRY=1 bash "$script" "${@:2}" 2>&1 </dev/null | sed -nE 's/^boxrun: dry rs-ci: ([^,]*), [a-z ]*: (.*[^ ]) *$/\1; \2/p'; }
+echo 3 >"$T/free"; check "TLC takes the Mac's free cpu" "$(tlc rs-ci WORKERS=4 scripts/models.sh ci x/ci.cfg)" "3 cpu 6 GB; env WORKERS=3 scripts/models.sh ci x/ci.cfg"
+echo 1 >"$T/free"; check "but not under half" "$(tlc rs-ci WORKERS=4 scripts/models.sh ci x/ci.cfg)" "4 cpu 6 GB; env WORKERS=4 scripts/models.sh ci x/ci.cfg"
+echo 3 >"$T/free"; check "nor does another command" "$(tlc rs-ci JOBS=4 scripts/lint.sh)" "4 cpu 6 GB; env JOBS=4 scripts/lint.sh"
+cat >"$T/bin/ssh" <<EOF
+#!/bin/bash
+case "\$*" in *"; kb="*) echo 0; exit 0 ;; *"res run --now"*) ;; *) exit 0 ;; esac
+case "\$*" in *lima-rs-ci*) echo rs-ci >>"$T/asks" ;; *) echo other >>"$T/asks"; exit 75 ;; esac
+EOF
+printf '#!/bin/bash\ncase "$*" in *ci-supply.py\\ --hosted*) echo hosted >>"%s"; echo no 0 3 0 0 15 0 ;; *) exec "%s" "$@" ;; esac\n' "$T/asks" "$(type -ap python3 | sed -n 2p)" >"$T/bin/python3"
+printf '#!/bin/bash\necho >>"%s"; [ $(grep -c "" "%s") -lt 60 ] || kill -TERM $PPID; /bin/sleep 1\n' "$T/naps" "$T/naps" >"$T/bin/sleep"
+chmod +x "$T/bin/"*
+first() { : >"$T/asks"; : >"$T/naps"; BOXRUN_RUNNER='' BOXRUN_SPILL=2 bash "$script" "$@" >"$T/out" 2>&1 </dev/null; uniq "$T/asks" | xargs; }
+check "a short TLC run takes the Mac's VM at once" "$(first scripts/models.sh ci compare/ci.cfg)" "rs-ci"
+check "called from a directory below the root too" "$(cd "$here" && first scripts/models.sh ci compare/ci.cfg)" "rs-ci"
+check "a long one once hosted refused it" "$(first scripts/models.sh ci compare/ci.cfg none/ci.cfg)" "other hosted rs-ci"
 # Interrupted while its hosted run is held, boxrun cancels the run and lifts the hold, so preempt.py does not rerun it.
 ended in_progress; rm -f "$held" "$T/H/rerun-done"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0; exit 0 ;; esac\nexit 75\n' >"$T/bin/ssh"
