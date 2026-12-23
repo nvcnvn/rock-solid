@@ -11,18 +11,21 @@ import (
 
 var swarmPlantName = flag.String("swarm.plant", "", "the swarmPlants bug to plant in TestTheSwarmRunKeepsItsInvariants")
 
-// swarmPlants are bugs of one layer that a swarm run finds by its processes' calls, each set before every
-// step. The rate of each scan was measured over its seeds.
+// swarmPlants are bugs of one layer that a swarm run finds, each set before every
+// step and as a mount starts. The rate of each scan was measured over its seeds.
 var swarmPlants = []struct {
 	name    string
 	set     func(w *swarmRun)
 	seed    uint64
 	catches int
 	of      int
+	inv     string
 }{
-	{"frees-first", eachMount((*fsclient.Mount).PlantFreesFirst), 2, 10, 25},
-	{"commits-on-own-log", eachReplica((*chunkstore.Replica).PlantCommitOnOwnLog), 4, 5, 25},
-	{"recovers-nothing", eachReplica((*chunkstore.Replica).PlantNoRecovery), 4, 5, 25},
+	{"frees-first", eachMount((*fsclient.Mount).PlantFreesFirst), 2, 10, 25, invSwarmCalls},
+	{"commits-on-own-log", eachReplica((*chunkstore.Replica).PlantCommitOnOwnLog), 4, 5, 25, invSwarmCalls},
+	{"recovers-nothing", eachReplica((*chunkstore.Replica).PlantNoRecovery), 4, 5, 25, invSwarmCalls},
+	{"activates-early", eachReplica((*chunkstore.Replica).PlantActivateEarly), 0, 24, 25, invSwarmDecided},
+	{"forgets-locks", eachMount((*fsclient.Mount).PlantLocksDropped), 10, 1, 25, invSwarmCalls},
 }
 
 func eachMount(plant func(*fsclient.Mount)) func(*swarmRun) {
@@ -53,7 +56,7 @@ func flaggedPlant(t testing.TB) func(*swarmRun) {
 	return nil
 }
 
-// Each planted bug that a few seeds find fails the swarm run, by what its processes see alone.
+// Each planted bug that a few seeds find fails the swarm run by its invariant.
 func TestTheSwarmRunFindsEveryPlant(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
 	for _, p := range swarmPlants {
@@ -61,7 +64,7 @@ func TestTheSwarmRunFindsEveryPlant(t *testing.T) {
 			continue
 		}
 		if !seeds.Catch(t, &budget, p.seed, seeds.For(p.catches, p.of), func(seed uint64) (bool, error) {
-			return breaks(newSwarmRun(t, seed, drawSwarm(seed), p.set).run(), invSwarmCalls)
+			return breaks(newSwarmRun(t, seed, drawSwarm(seed), p.set).run(), p.inv)
 		}) {
 			t.Errorf("no seed found %s", p.name)
 		}

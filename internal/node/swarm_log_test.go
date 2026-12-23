@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -49,6 +50,10 @@ func (p *swarmProc) logNext() {
 	}
 	if l.granted == 0 && p.step != logLock {
 		p.step = logLock
+	}
+	if l.granted != 0 && !l.letGo && p.trusted() && !slices.ContainsFunc(p.m.g.Locks(nil), func(k fsclient.Lock) bool { return k.Owner == uint64(p.client)+1 }) {
+		w.fail(fmt.Errorf("client %d holds the log's lock since %d, and the daemon of mount %d, adopted %d times, knows no lock of it", p.client, l.granted, p.m.k, p.m.adoptions))
+		return
 	}
 	switch p.step {
 	case logLock:

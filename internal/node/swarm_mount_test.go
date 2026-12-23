@@ -99,6 +99,8 @@ func (m *swarmMount) newKernel() {
 func (m *swarmMount) start(sr *storeRep, n *sim.Node, l0 core.NodeID) {
 	m.sr, m.node, m.frames = sr, n.ID(), nil
 	m.g = fsclient.NewMount(fsclient.Config{Volume: 1, Mount: uint32(m.k) + 1, SlotLimit: 1 << 20}, n.Fork().Uint64())
+	// A restarted daemon adopts within its first step.
+	m.w.planted()
 	sr.nl.WriteBack, sr.nl.Holder = m.w.draw.writeBack, true
 	if !m.held {
 		m.newKernel()

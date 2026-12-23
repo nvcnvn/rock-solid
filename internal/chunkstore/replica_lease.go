@@ -87,6 +87,9 @@ func (r *Replica) PlantFreshGrantNoCheck() { r.plant.freshGrantNoCheck = true }
 // PlantCommitOnOwnLog plants a version committed once the primary's own log holds it, for the runs of other packages.
 func (r *Replica) PlantCommitOnOwnLog() { r.plant.commitOnOwnLog = true }
 
+// PlantActivateEarly plants a primary active before every member persisted what peering decided, for the runs of other packages.
+func (r *Replica) PlantActivateEarly() { r.plant.activateEarly = true }
+
 // PlantNoRecovery plants a primary that recovers nothing, for the runs of other packages.
 func (r *Replica) PlantNoRecovery() { r.plant.noRecovery = true }
 

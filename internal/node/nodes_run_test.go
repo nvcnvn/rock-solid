@@ -155,9 +155,8 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	for id := range uint32(firstStore) {
 		set.Pools[id] = sim.PoolSize{Bytes: 8 << 20}
 	}
-	devs := slices.Max(devicesOn)
-	for i := range uint32(len(devicesOn)) {
-		set.Pools[firstStore+i] = sim.PoolSize{Bytes: set.PoolBytes, Reserve: devs * chunkstore.RecoveryReserve(storetest.Config()), Cleaning: devs * chunkstore.CleaningReserve(storetest.Config())}
+	for i, devs := range devicesOn {
+		set.Pools[firstStore+uint32(i)] = sim.PoolSize{Bytes: set.PoolBytes, Reserve: devs * chunkstore.RecoveryReserve(storetest.Config()), Cleaning: devs * chunkstore.CleaningReserve(storetest.Config())}
 	}
 	// The mount's node grows its pool by twice its write-back, as the daemon grows its mount loop's.
 	mount := set.Pools[firstStore]

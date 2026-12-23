@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	invSwarmCalls  = "each call of a process succeeds, or fails EIO once its mount left its session or a daemon died with a write of its file, and what it reads and finds is what the calls before it made"
-	invSwarmNames  = "the calls on each name fit one order"
-	invSwarmKernel = "each mount's kernel takes every reply"
+	invSwarmCalls   = "each call of a process succeeds, or fails EIO once its mount left its session or a daemon died with a write of its file, and what it reads and finds is what the calls before it made"
+	invSwarmNames   = "the calls on each name fit one order"
+	invSwarmDecided = "each PG a primary has active was decided by that interval's peering on every up member's disk"
+	invSwarmKernel  = "each mount's kernel takes every reply"
 )
 
 const (
@@ -55,6 +56,10 @@ type swarmRun struct {
 	err               error
 	// acked is each version a device answered a mount's chunk write OK with.
 	acked map[chunkstore.ChunkVersion]bool
+	// activeIn is the newest interval checkDecided saw each disk lead each PG active in, checkAt when it next looks.
+	activeIn   map[[2]uint32]uint32
+	checkAt    core.Tick
+	decidedErr error
 	// begun is when the faults began, next the plan's next fault, dueAt when an aimed one comes.
 	begun  core.Tick
 	next   int
@@ -81,10 +86,13 @@ type swarmCounts struct {
 }
 
 func newSwarmRun(t testing.TB, seed uint64, d swarmDraw, plant func(w *swarmRun)) *swarmRun {
-	w := &swarmRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, d.disk), seed: seed, draw: d, lastK: -1, acked: map[chunkstore.ChunkVersion]bool{}, inos: map[string]uint64{}, swarmCounts: swarmCounts{skipped: map[int]int{}}}
+	w := &swarmRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, d.disk), seed: seed, draw: d, lastK: -1, acked: map[chunkstore.ChunkVersion]bool{}, inos: map[string]uint64{}, activeIn: map[[2]uint32]uint32{}, swarmCounts: swarmCounts{skipped: map[int]int{}}}
 	w.slowDown = true
-	if plant != nil {
-		w.planted = func() { plant(w) }
+	w.planted = func() {
+		if plant != nil {
+			plant(w)
+		}
+		w.checkDecided()
 	}
 	w.hist = sim.NewHistory(w.s, 1<<14)
 	for k := range swarmMounts {
@@ -101,6 +109,7 @@ func newSwarmRun(t testing.TB, seed uint64, d swarmDraw, plant func(w *swarmRun)
 	sr := &storeRep{r: w.nodesRun, ctls: w.ns[1].ctls, session: true, wb: w.mounts[1]}
 	w.s.AddNode(runClock, nil, sr.boot).Unlist()
 	w.inv.Record(invSwarmCalls, &w.err)
+	w.inv.Record(invSwarmDecided, &w.decidedErr)
 	w.inv.Register(invSwarmKernel, func() error {
 		return errors.Join(w.mounts[0].kernErr, w.mounts[1].kernErr)
 	})
