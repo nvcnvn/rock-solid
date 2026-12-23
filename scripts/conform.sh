@@ -503,10 +503,11 @@ recallplants() {
 
 # purgeplants checks the traces of the purge model's runs, and that under each plant of internal/meta's
 # registryPlants and runPlants and internal/fsclient's truncatePlants some seed's is rejected at a line. A plant changes few seeds' runs, so one alone may pass.
-# With an argument it checks purgeScripts' one trace of each rule instead, which seconds do.
+# With an argument it checks the one trace of each rule of purgeScripts and of internal/fsclient's scriptedTruncPlants
+# instead, which seconds do.
 purgeplants() {
 	local tests='TestConformPurge.*|TestPurge(Truncate)?PlantsKeepTraces' pkgs='./internal/meta ./internal/fsclient'
-	[ -z "${1:-}" ] || { tests=TestConformScriptedPurge pkgs=./internal/meta; }
+	[ -z "${1:-}" ] || { tests=TestConformScriptedPurge; }
 	rm -f "$tmp"/traces/*
 	CONFORM_DIR=$tmp/traces CONFORM_PLANTS=${1:-} GOMEMLIMIT=4GiB go test -count=1 -timeout 60m $pkgs \
 		-run "^($tests)\$" -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"

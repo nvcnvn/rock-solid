@@ -42,7 +42,11 @@ type stuckRun struct {
 }
 
 func newStuckRun(t *testing.T, writeBack bool) *stuckRun {
-	r := &stuckRun{fsRun: newTruncRun(t, 920000, plants{})}
+	return stuckRunOf(newTruncRun(t, 920000, plants{}), writeBack)
+}
+
+func stuckRunOf(of *fsRun, writeBack bool) *stuckRun {
+	r := &stuckRun{fsRun: of}
 	r.writeBack = writeBack
 	r.until("the mounts' setup", func() bool {
 		return r.s.Time() >= runFor && r.ds[1] != nil && r.ds[0].ready && r.ds[1].ready && r.files[0].ino != 0 && r.files[1].ino != 0

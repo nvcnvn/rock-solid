@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"os"
@@ -525,18 +526,63 @@ func TestConformPurgeTruncate(t *testing.T) {
 	})
 }
 
+// truncScript is a run in which node B writes past file F's size and node A twice sets the size over some of those
+// bytes, which settles them and leaves B its writes, then cuts F, which drops them, and settles once more over a later
+// write of B's. The mark B answers a settle's drain with shows what the drains before it left. In each gap settled one
+// of the writes ends, on a byte that is not zero, as the check has a byte for a write's end alone.
+func truncScript(t *testing.T, p plants) *fileTrace {
+	of := newTruncRun(t, 920000, p)
+	of.tracePurges()
+	r := stuckRunOf(of, false)
+	f, _ := r.opened()
+	write := func(off int64, n int) {
+		r.call(nodeB, 0, func(p *sim.Process) { p.Write(off, bytes.Repeat([]byte{1}, n)) })
+	}
+	truncate := func(to int64) {
+		r.call(nodeA, 0, func(p *sim.Process) { p.Truncate(to) })
+		r.until("the purge", func() bool { return !r.purging(f.ino) })
+	}
+	write(8192, 2048)
+	write(12288, 1024)
+	write(14336, 2048)
+	truncate(12288)
+	truncate(14336)
+	truncate(4096)
+	write(6144, 1024)
+	truncate(8192)
+	return r.conform
+}
+
+// scriptedTruncPlants are the rules of the purge model that the script's trace depends on: few of the truncate run's
+// seeds reach a state where they matter.
+var scriptedTruncPlants = []struct {
+	name string
+	p    plants
+}{
+	{"noCut", plants{noCut: true}},
+	{"settleCuts", plants{settleCuts: true}},
+}
+
+func TestConformScriptedPurge(t *testing.T) {
+	truncScript(t, plants{}).write(t, "purge-scripted-truncates")
+	if os.Getenv("CONFORM_PLANTS") == "" {
+		return
+	}
+	for _, c := range scriptedTruncPlants {
+		truncScript(t, c.p).write(t, "purge-plant-"+c.name+"-scripted")
+	}
+}
+
 // truncatePlants are the rules of the purge model whose loss scripts/conform.sh plants purge expects
-// its check to reject some seed's truncate run for. Four more have tests of their own alone: a drain that cuts a
-// write made since (lateAskCuts) leaves a commit out, and an extension over stale bytes (unsettled) a settle, which no
+// its check to reject some seed's truncate run for; scriptedTruncPlants has two more. Four have tests of their own
+// alone: a drain that cuts a write made since (lateAskCuts) leaves a commit out, and an extension over stale bytes (unsettled) a settle, which no
 // line names; a lost reply (replyCuts) and a size held past the stored one (markHeld) meet a drain on too few seeds.
 var truncatePlants = []struct {
 	name string
 	p    plants
 }{
-	{"noCut", plants{noCut: true}},
 	{"extendOverPurge", plants{extendOverPurge: true}},
 	{"noDrain", plants{noDrain: true}},
-	{"settleCuts", plants{settleCuts: true}},
 }
 
 // Keeps, for scripts/conform.sh plants purge, the truncate run's traces under each plant.
