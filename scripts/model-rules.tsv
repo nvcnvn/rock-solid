@@ -367,7 +367,6 @@ keepbuf/neg-answer-before-entry	open	Write-back buffers that outlive the daemon
 keepbuf/neg-append-again	open	Write-back buffers that outlive the daemon
 keepbuf/neg-append-forgotten	open	Write-back buffers that outlive the daemon
 keepbuf/neg-append-generation	open	Write-back buffers that outlive the daemon
-keepbuf/neg-append-late-place	open	Write-back buffers that outlive the daemon
 keepbuf/neg-clear-at-send	open	Write-back buffers that outlive the daemon
 keepbuf/neg-clear-before-loss	open	Write-back buffers that outlive the daemon
 keepbuf/neg-clear-late-close	open	Write-back buffers that outlive the daemon

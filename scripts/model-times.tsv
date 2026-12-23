@@ -326,6 +326,7 @@ keepbuf/ci-append-drop.cfg	30
 keepbuf/ci-beside.cfg	10
 keepbuf/ci-cut.cfg	7
 keepbuf/ci-giveup.cfg	16
+keepbuf/ci-nolock.cfg	60
 keepbuf/ci-older.cfg	12
 keepbuf/ci-refused.cfg	15
 keepbuf/ci-unlink.cfg	18
@@ -333,7 +334,6 @@ keepbuf/neg-answer-before-entry.cfg	3
 keepbuf/neg-append-again.cfg	3
 keepbuf/neg-append-forgotten.cfg	3
 keepbuf/neg-append-generation.cfg	3
-keepbuf/neg-append-late-place.cfg	3
 keepbuf/neg-clear-at-send.cfg	3
 keepbuf/neg-clear-before-loss.cfg	3
 keepbuf/neg-clear-late-close.cfg	3

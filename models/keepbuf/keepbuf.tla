@@ -17,7 +17,7 @@
 \* the rule. A daemon's private memory (v) changes as the queue is made, and dies with it.
 \*
 \* The file has two regions, 0 inside the starting size and 1 at its end. Writes and the other node's
-\* are numbered in the order they are ordered in: the lock is taken for every write, so on one region
+\* are numbered in the order they are ordered in: the lock is taken for every write (Locked), so on one region
 \* a lower number that lands over a higher one is an old write over a newer. What a truncate cut is 0
 \* under the truncate's ctime.
 \*
@@ -52,6 +52,11 @@ CONSTANTS
     MaxOld,                 \* adoptions by a daemon of a release that knows no entries
     MaxAppends,             \* writes of the node that are O_APPEND: the daemon chooses their place
     MaxGiveUps,             \* successors that drop what they find, as one that died on it too often
+    Locked,                 \* the node writes under the file's lock, which orders its writes and the other node's;
+                            \* FALSE: under none, as most programs do, the other node writing nothing
+    LeaderRefuses,          \* the metadata leader refuses a dead daemon's commit once a successor is served, as the
+                            \* code does (sessions.md, "Shard leaders refuse"), and the successor reads the file
+                            \* only then; FALSE leaves a late commit to what it compares
     Beside                  \* a write sent through may be in flight beside a commit (fsclient's write)
 
 CONSTANTS
@@ -75,8 +80,6 @@ CONSTANTS
     LeaveNewGen,        \* and names a new generation in the same state write, so that
                         \* no entry of the session counts, whoever reads it
     PlaceInEntry,       \* an entry names the append it was last set for, and a resent one takes its place again
-    PlaceBeforeSend,    \* one sent through is named before it is sent, as a dead daemon's commit may raise the
-                        \* size before its answer
     PlaceUntilAnswered, \* and stays, though nothing is owed, until that append is answered
     PlaceAnyGeneration, \* and counts whatever generation the state names: the kernel numbers its requests once
     GiveUpNewGen,       \* a successor that gives up names a new generation as it tells of the loss
@@ -121,7 +124,7 @@ vars == <<file, owner, fenced, sinc, net, ack, thru, kept, daemon, app, gmax, hi
 Init ==
     /\ store = [r \in Regions |-> [id |-> 0, c |-> 0]] /\ size \in Sizes /\ ct = 0
     /\ cut = FALSE /\ linked = TRUE /\ freed = FALSE
-    /\ lk = "me" /\ opened = TRUE /\ drain = FALSE
+    /\ lk = (IF Locked THEN "me" ELSE "no") /\ opened = TRUE /\ drain = FALSE
     /\ fenced = 0 /\ sinc = 1 /\ net = {} /\ ack = "no" /\ thru = NoThru
     /\ dat = [r \in Regions |-> Junk] /\ ent = NoEnt /\ st = [s |-> 1, g |-> 1]
     /\ up = TRUE /\ old = FALSE /\ inc = 1 /\ settled = TRUE
@@ -203,7 +206,7 @@ Settled == v.R = {} /\ v.end = 0
 \* has asked to let go of.
 \* An append's place is the daemon's to choose, the file's end; it is 1 while the file has one region.
 AppWrite(r, a) ==
-    /\ up /\ pend = NoPend /\ lk = "me" /\ opened /\ Live /\ budget.w > 0
+    /\ up /\ pend = NoPend /\ (Locked => lk = "me") /\ opened /\ Live /\ budget.w > 0
     /\ \A i \in DOMAIN q : q[i].o # "go"
     /\ (a => (r = 1 /\ budget.a > 0 /\ v.ks = 1 /\ v.end < 2))
     /\ pend' = [id |-> budget.n + 1, r |-> r, a |-> a]
@@ -242,12 +245,7 @@ TakeBuffered ==
                    told, gmax, hist, budget>>
 Msg(k, vals, c, to) == [k |-> k, t |-> FALSE, s |-> st.s, i |-> inc, vals |-> vals, c |-> c, kc |-> v.kc, was |-> v.ks, to |-> to]
 NoVals == [r \in Regions |-> 0]
-NotePlace ==
-    /\ Writable /\ wait = "no" /\ v.R = {} /\ PlaceInEntry /\ PlaceBeforeSend /\ pend.a /\ v.last # pend.id
-    /\ LET x == [v EXCEPT !.last = pend.id] IN v' = x /\ q' = EntOp(x)
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, wait, lazy, app, gmax, hist, budget>>
 TakeThrough ==
-    /\ (pend.a /\ PlaceInEntry /\ PlaceBeforeSend) => v.last = pend.id
     /\ Writable /\ v.R = {} /\ (wait = "no" \/ (Beside /\ wait = "commit"))
     /\ net' = net \cup {[Msg("data", [NoVals EXCEPT ![pend.r] = pend.id], v.kc, 0) EXCEPT !.t = TRUE]}
     /\ thru' = [s |-> "sent", c |-> v.kc] /\ begun' = TRUE
@@ -293,9 +291,9 @@ LandData(m) ==
     /\ net' = net \ {m} /\ Answered(m, "ok")
     /\ UNCHANGED <<size, ct, cut, linked, freed, owner, fenced, sinc, kept, daemon, app, gmax, budget>>
 \* The Txn of a commit compares the size and the ctime it was built on, and finds no purge pending. Its
-\* incarnation is not checked: what it compares is enough.
+\* incarnation is checked only under LeaderRefuses: but for an append's place, what it compares is enough.
 LandSize(m) ==
-    /\ m.k = "size" /\ m.s > fenced
+    /\ m.k = "size" /\ m.s > fenced /\ (LeaderRefuses => m.i >= sinc)
     /\ LET ok == size = m.was /\ ct = m.kc /\ ~cut /\ ~freed IN
        /\ size' = IF ok THEN m.to ELSE size
        /\ hist' = [hist EXCEPT !.regrown = @ \/ (ok /\ m.to = 2 /\ store[1].id = 0 /\ store[1].c > 0)]
@@ -310,7 +308,7 @@ Refuse(m) ==
     /\ UNCHANGED <<file, owner, fenced, sinc, kept, daemon, app, gmax, hist>>
 \* One storage refuses never lands.
 Gone(m) ==
-    /\ m.s <= fenced \/ (m.k = "data" /\ m.i < sinc)
+    /\ m.s <= fenced \/ ((m.k = "data" \/ LeaderRefuses) /\ m.i < sinc)
     /\ net' = net \ {m}
     /\ UNCHANGED <<file, owner, fenced, sinc, ack, thru, kept, daemon, app, gmax, hist, budget>>
 
@@ -363,7 +361,7 @@ Unlock ==
     /\ q' = Go("lock")
     /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, v, wait, lazy, app, gmax, hist, budget>>
 Close ==
-    /\ Free /\ opened /\ lk = "no" /\ pend = NoPend /\ Settled
+    /\ Free /\ opened /\ (Locked => lk = "no") /\ pend = NoPend /\ Settled
     /\ q' = Go("open")
     /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, v, wait, lazy, app, gmax, hist, budget>>
 \* A drain is answered once everything buffered landed, and ends the node's claim on a size the
@@ -377,8 +375,8 @@ DrainAnswer ==
     /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, wait, app, gmax, hist, budget>>
 \* The node opens the file again and takes its lock.
 Reopen ==
-    /\ Free /\ linked /\ (~opened \/ lk = "no") /\ budget.w > 0
-    /\ opened' = TRUE /\ lk' = "me"
+    /\ Free /\ linked /\ (~opened \/ (Locked /\ lk = "no")) /\ budget.w > 0
+    /\ opened' = TRUE /\ lk' = IF Locked THEN "me" ELSE lk
     /\ v' = [v EXCEPT !.kc = ct, !.ks = size]
     /\ UNCHANGED <<file, drain, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, q, wait, lazy, app, gmax, hist, budget>>
 
@@ -437,7 +435,8 @@ Adopt(o, giveUp) ==
 Settle ==
     /\ up /\ ~settled /\ Live
     /\ settled' = TRUE /\ sinc' = inc
-    /\ UNCHANGED <<file, owner, fenced, net, ack, thru, kept, up, old, inc, v, q, wait, lazy, app, gmax, hist, budget>>
+    /\ v' = IF LeaderRefuses THEN [v EXCEPT !.kc = ct, !.ks = size] ELSE v
+    /\ UNCHANGED <<file, owner, fenced, net, ack, thru, kept, up, old, inc, q, wait, lazy, app, gmax, hist, budget>>
 \* The session's lease ran out and every storage node refuses it: its lock is free, its opens closed.
 Fence ==
     /\ budget.f > 0 /\ Live
@@ -459,7 +458,7 @@ Leave ==
     /\ UNCHANGED <<file, owner, fenced, sinc, net, kept, up, old, inc, acked, told, hist, budget>>
 
 Next ==
-    \/ Step \/ TakeBuffered \/ NotePlace \/ TakeThrough \/ Flush \/ Commit \/ Touch
+    \/ Step \/ TakeBuffered \/ TakeThrough \/ Flush \/ Commit \/ Touch
     \/ AckFlush \/ ClearLate \/ AckRefused \/ ThroughRefused \/ AckThrough \/ AppendAgain \/ AckCommit
     \/ Unlock \/ Close \/ DrainAnswer \/ Reopen
     \/ \E r \in Regions : OtherWrite(r) \/ \E a \in BOOLEAN : AppWrite(r, a)
