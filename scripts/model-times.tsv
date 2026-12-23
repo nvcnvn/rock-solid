@@ -21,11 +21,11 @@ compare/neg-marker-unchecked.cfg	1
 compare/neg-no-group-halt.cfg	1
 compare/neg-no-minority-halt.cfg	1
 compare/neg-own-hash.cfg	1
-epoch/ci-answers-move-spare.cfg	71
-epoch/ci-answers-move.cfg	11
-epoch/ci-answers-node2.cfg	17
-epoch/ci-answers-node3.cfg	15
-epoch/ci-answers.cfg	20
+epoch/ci-answers-move-spare.cfg	343
+epoch/ci-answers-move.cfg	105
+epoch/ci-answers-node2.cfg	225
+epoch/ci-answers-node3.cfg	250
+epoch/ci-answers.cfg	140
 epoch/ci-asks.cfg	53
 epoch/ci-bounce.cfg	1088
 epoch/ci-edits-reorder.cfg	375
@@ -41,7 +41,7 @@ epoch/ci-full-moved.cfg	18
 epoch/ci-full-source-restart.cfg	41
 epoch/ci-full-source.cfg	5
 epoch/ci-full.cfg	55
-epoch/ci-gates-left.cfg	41
+epoch/ci-gates-left.cfg	147
 epoch/ci-gates-left-back.cfg	992
 epoch/ci-gates.cfg	6
 epoch/ci-giveup-removed.cfg	689
@@ -81,7 +81,7 @@ epoch/ci-lost-image-upto1.cfg	1185
 epoch/ci-lost-two-blocks.cfg	324
 epoch/ci-lone-clean-maint.cfg	25
 epoch/ci-maint-expiry.cfg	792
-epoch/ci-maint-return.cfg	103
+epoch/ci-maint-return.cfg	408
 epoch/ci-maint-return-primary.cfg	245
 epoch/ci-maint-return-primary-live.cfg	460
 epoch/ci-maint-return-then-other.cfg	137
