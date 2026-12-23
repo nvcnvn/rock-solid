@@ -632,15 +632,15 @@ func (c *Client) readAnswer(ctx *core.Context, ev *core.Event, out *RouterOutput
 
 // send turns the router's sends, and its greetings, into NetSends; a Txn or Read the pool has no
 // buffer for is answered with the pool's error, sent nowhere. One to a node of no named loop in a
-// group that names loops, as a leader a NotLeader named whose disk the membership left out, is
-// answered NotLeader naming none, so the router holds it and tries the voters it knows: sent, it
-// would reach the node's loop 0, which answers no Txn.
+// group that names loops, as a leader a NotLeader named whose disk the membership left out, or whose
+// voters the map does not list yet, is answered NotLeader naming none, so the router holds it and
+// tries the voters it knows: sent, it would reach the node's loop 0, which answers no Txn.
 func (c *Client) send(ctx *core.Context, out *RouterOutput) {
 	c.greet(ctx, out)
 	for i := 0; i < len(out.Sends); i++ {
 		s := out.Sends[i]
 		loop, ok := c.loops[replicaAt{s.Node, s.Group}]
-		if !ok && c.looped[s.Group] {
+		if !ok && (c.looped[s.Group] || c.R.unlisted(s.Group)) {
 			if s.Read != nil {
 				c.rans = ReadAnswer{Token: s.Token, Err: NotLeader{Group: s.Group}}
 				c.R.ReadAnswer(ctx, &c.rans, out)
