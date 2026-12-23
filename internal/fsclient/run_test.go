@@ -178,8 +178,10 @@ type fsRun struct {
 	copyErr error
 	// dirs has both daemons make and move directories across each other (see dirStep), and
 	// dirMoves counts the moves across directories that succeeded.
-	dirs     bool
-	dirMoves int
+	dirs bool
+	// fileCalls has both daemons set an xattr of the files and link them (see fileCall).
+	fileCalls bool
+	dirMoves  int
 	// incs counts the daemons' starts, clients the history's clients and ids the writing handles;
 	// nodeOf is each client's daemon.
 	incs, ids  uint64
@@ -587,7 +589,7 @@ func (r *fsRun) faults() {
 			d.churnAt = now + core.Tick(r.rng.Below(uint64(churnGap)))
 			r.churn(d, &r.files[r.rng.Below(2)])
 		}
-		if r.dirs && d.n.Up() && d.injects() && !d.waiting && now >= d.dirAt {
+		if (r.dirs || r.fileCalls) && d.n.Up() && d.injects() && !d.waiting && now >= d.dirAt {
 			r.dirStep(d)
 		}
 	}

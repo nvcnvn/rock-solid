@@ -51,6 +51,30 @@ type truncGhost struct {
 type cut struct {
 	at, asked, purged core.Tick
 	size              uint64
+	// took is when each daemon ended a drain that began since at, 0 until then.
+	took [maxClients]core.Tick
+}
+
+// noteDrains notes, for each file a process of d's holds, the drain d's machine began, and once that
+// ends, the cuts it took.
+func (d *daemon) noteDrains() {
+	now := d.r.s.Time()
+	for _, pr := range d.procs {
+		n := d.g.m.nodes[pr.ino]
+		from, on := d.drains[pr.ino]
+		switch {
+		case n == nil || n.draining == on:
+		case n.draining:
+			d.drains[pr.ino] = now
+		default:
+			delete(d.drains, pr.ino)
+			for i := range d.r.tg.cuts[pr.ino] {
+				if c := &d.r.tg.cuts[pr.ino][i]; c.at < from && c.took[d.k] == 0 {
+					c.took[d.k] = now
+				}
+			}
+		}
+	}
 }
 
 // ghostWrite is a write of the truncate run: its history operation, its bytes, the call and
@@ -453,14 +477,13 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 // mayCut reports whether one of cuts may have cut byte o of w: one at or below it that came while
 // w was in flight, its call's tick included, or before w's node took it, by a truncate of its own
 // process or the end of its purge. Its process's truncate took c if it was c's own, or was called
-// after c: one called before and returned after c may have committed before it, unaware of it.
-// A write called while an earlier cut's purge is pending is excused even when its node already took
-// that cut, which the ghost cannot tell, so a loss inside a purge's window goes unseen; a late
-// ask's cut comes after the purge, which this does not excuse.
+// after c: one called before and returned after c may have committed before it, unaware of it. Its
+// node took c too at the drain of it (cut.took); a late ask's cut comes after the purge, which this
+// does not excuse.
 func (r *fsRun) mayCut(w *ghostWrite, o uint64, cuts []cut) bool {
 	invoke := r.hist.Ops()[w.op].Invoke
 	return slices.ContainsFunc(cuts, func(c cut) bool {
-		return c.size <= o && (c.at >= invoke || !(c.purged != 0 && c.purged < invoke || w.under >= c.at && (w.called >= c.at || w.called == c.asked)))
+		return c.size <= o && (c.at >= invoke || !(c.purged != 0 && c.purged < invoke || c.took[w.daemon] != 0 && c.took[w.daemon] < invoke || w.under >= c.at && (w.called >= c.at || w.called == c.asked)))
 	})
 }
 

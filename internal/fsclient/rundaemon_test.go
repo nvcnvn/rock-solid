@@ -39,9 +39,11 @@ type daemon struct {
 	// run.
 	waiting, parked bool
 	churnAt         core.Tick
-	// dirAt is when the daemon next makes or moves a directory, in a run with dirs.
+	// dirAt is when the daemon next makes or moves a directory, in a run with dirs, or calls on a file.
 	dirAt core.Tick
-	frame []byte
+	// drains are, per file a process holds, when the drain of it under way began.
+	drains map[uint64]core.Tick
+	frame  []byte
 	// rc sends the root's Txn under rootTok, from a client of its own on the same loop.
 	rc      *meta.Client
 	rout    meta.RouterOutput
@@ -175,7 +177,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	}
 	r.version++
 	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Volume: vol, Pool: r.pool(), Size: r.volSize, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
-		session: r.session, live: r.session, up: -1, refusedIDs: map[core.RequestID]bool{}}
+		session: r.session, live: r.session, up: -1, refusedIDs: map[core.RequestID]bool{}, drains: map[uint64]core.Tick{}}
 	d.g.cfg.Trace = r.conform.at(r.s, d)
 	if r.writeBack {
 		d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
@@ -275,6 +277,9 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 	d.flush()
 	d.r.seeUntold(d)
 	d.r.seeOwnCommits(d)
+	if d.r.truncating && d.g.m != nil {
+		d.noteDrains()
+	}
 	if d.resumed && !d.cutDone && d.g.m != nil {
 		d.resumed = false
 		for _, fh := range d.g.m.files {
@@ -401,9 +406,9 @@ func (d *daemon) created(msg *core.Msg) {
 		ino, _, err := meta.DecodeEntry(op.Value)
 		if !slices.ContainsFunc(d.txn.Ops, func(o meta.Op) bool {
 			var a meta.Key
-			return o.Kind == meta.OpPut && meta.DecodeKey(o.Key, &a) == nil && a.Tag == meta.InodeAttr && a.Inode == ino
+			return o.Kind == meta.OpPut && meta.DecodeKey(o.Key, &a) == nil && a.Tag == meta.InodeAttr && a.Inode == ino && !links(o.Value)
 		}) {
-			// A rename puts an entry of an inode it does not create.
+			// A rename or link puts an entry of an inode it does not create.
 			continue
 		}
 		if prev, ok := r.creates[ino]; err == nil && ok && prev != string(d.txn.Replay) && r.idErr == nil {
@@ -591,9 +596,7 @@ func (d *daemon) next() {
 	}
 	d.step++
 	d.waiting = true
-	if d.steps[d.step-1].Opcode == opDirStep {
-		d.steps[d.step-1] = r.dirRequest()
-	}
+	r.resolve(&d.steps[d.step-1])
 	rq := d.steps[d.step-1]
 	for _, f := range r.files {
 		if rq.Opcode == fuseproto.OpUnlink && f.name == string(rq.Name) {

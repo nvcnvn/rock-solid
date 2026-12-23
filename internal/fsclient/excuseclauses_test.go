@@ -60,3 +60,27 @@ func TestAChangeIsExcusedOnlyWhileAnUnansweredGrantMayBeLeft(t *testing.T) {
 		}
 	}
 }
+
+// A cut whose purge is pending excuses the loss of another process's write past it only until the
+// write's own node drained it.
+func TestACutExcusesNoWriteCalledAfterItsNodesDrain(t *testing.T) {
+	r := &fsRun{s: sim.New(1, sim.DefaultSettings())}
+	r.hist = sim.NewHistory(r.s, 1)
+	r.s.Advance(100)
+	w := &ghostWrite{op: r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileWrite}), daemon: 1}
+	for _, c := range []struct {
+		name  string
+		cut   cut
+		wants bool
+	}{
+		{"no drain yet", cut{at: 50}, true},
+		{"another node's drain", cut{at: 50, took: [maxClients]core.Tick{0: 60}}, true},
+		{"its own node's drain", cut{at: 50, took: [maxClients]core.Tick{1: 60}}, false},
+		{"its own node's drain after the call", cut{at: 50, took: [maxClients]core.Tick{1: 110}}, true},
+		{"purged", cut{at: 50, purged: 60}, false},
+	} {
+		if got := r.mayCut(w, 10, []cut{c.cut}); got != c.wants {
+			t.Errorf("%s: excused %v, want %v", c.name, got, c.wants)
+		}
+	}
+}

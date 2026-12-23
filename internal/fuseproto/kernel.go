@@ -26,8 +26,8 @@ const (
 )
 
 // AppendRequest appends r as the kernel sends it, for the opcodes a simulated kernel or setup
-// sends: INIT, its length following FUSE_INIT_EXT, LOOKUP, UNLINK, CREATE, GETATTR, OPEN, READ,
-// WRITE, FLUSH, RELEASE, FSYNC, the locks, INTERRUPT and both COPY_FILE_RANGEs.
+// sends: INIT, its length following FUSE_INIT_EXT, LOOKUP, UNLINK, LINK, SETXATTR, CREATE, GETATTR,
+// OPEN, READ, WRITE, FLUSH, RELEASE, FSYNC, the locks, INTERRUPT and both COPY_FILE_RANGEs.
 func AppendRequest(dst []byte, r *Request) []byte {
 	start := len(dst)
 	dst = le.AppendUint32(dst, 0)
@@ -62,6 +62,14 @@ func AppendRequest(dst []byte, r *Request) []byte {
 		dst = le.AppendUint32(dst, r.Umask)
 		dst = le.AppendUint32(dst, 0)
 		dst = append(append(dst, r.Name...), 0)
+	case OpLink:
+		dst = le.AppendUint64(dst, r.OldNodeID)
+		dst = append(append(dst, r.Name...), 0)
+	case OpSetxattr:
+		dst = le.AppendUint32(dst, r.Size)
+		dst = le.AppendUint32(dst, r.OpFlags)
+		dst = append(append(dst, r.Name...), 0)
+		dst = append(dst, r.Data...)
 	case OpMkdir:
 		dst = le.AppendUint32(dst, r.Mode)
 		dst = le.AppendUint32(dst, r.Umask)
