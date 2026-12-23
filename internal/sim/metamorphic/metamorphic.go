@@ -319,7 +319,7 @@ func Diff(a, b []string) int {
 
 // Reduce removes ops while fails still reports a failure, halving the chunk it tries to remove
 // down to single ops and repeating until nothing more goes, as Pebble's --try-to-reduce does.
-func Reduce(ops []Op, fails func([]Op) bool) []Op {
+func Reduce[E any](ops []E, fails func([]E) bool) []E {
 	cur := slices.Clone(ops)
 	for {
 		before := len(cur)
