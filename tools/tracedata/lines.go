@@ -239,6 +239,9 @@ func leftOf(old, e *entry) []uint64 {
 		return old.left
 	}
 	left := append(slices.Clone(old.left), disks(old.members)...)
+	for _, x := range old.past {
+		left = append(left, disks(x.members)...)
+	}
 	slices.Sort(left)
 	return minus(slices.Compact(left), disks(e.members))
 }
