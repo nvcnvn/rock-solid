@@ -52,7 +52,7 @@ type Mount struct {
 	disks   []meta.DiskAddr
 	mapped  bool
 	smap    meta.ShardMap
-	txns    map[uint64]uint64
+	txns    map[uint64]sentTxn
 	reads   map[uint64]*sentRead
 	free    []*sentRead
 	rq      fuseproto.Request
@@ -97,6 +97,11 @@ type Mount struct {
 	// resumedFloor is the predecessor's lock floor (LockFloor).
 	resumed, resumedInc, resumedFloor uint64
 	unsettled                         bool
+	// tab is the newest session table the node handed the mount, and entered the version of the first
+	// that showed the mount's predecessor gone, its last session or the start before this one: no Txn
+	// or Read goes before it, and each names it, so that none the predecessor sent lands after.
+	tab     *chunkstore.SessionTable
+	entered uint64
 	// slept is the Sleep the kernel's attributes are good for (Sleep); woke is set by a drop of
 	// them until the flush that writes it.
 	slept Sleep
@@ -150,6 +155,9 @@ type sentRead struct {
 	record bool
 }
 
+// sentTxn is a Txn in flight: the machine's token and the session it was sent under.
+type sentTxn struct{ token, session uint64 }
+
 // reclaim is a new owner's ask that the mount re-register its opens of group: the newest term
 // asked, whether an ask came since the re-registration in flight started and the term it started
 // for, the inodes it has yet to re-register, whether a step of it is in flight, and the key of
@@ -185,7 +193,7 @@ func NewMount(cfg Config, inc uint64) *Mount {
 	if err != nil {
 		panic(err)
 	}
-	return &Mount{cfg: cfg, inc: inc, mc: meta.NewClient(r, inc), txns: map[uint64]uint64{}, reads: map[uint64]*sentRead{}}
+	return &Mount{cfg: cfg, inc: inc, mc: meta.NewClient(r, inc), txns: map[uint64]sentTxn{}, reads: map[uint64]*sentRead{}}
 }
 
 // SetGrants makes the mount buffer WRITEs under the node's space grants g, in up to writeBack bytes
@@ -226,7 +234,7 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 	}
 	g.askVolume(ctx)
 	g.wakeIncListed(ctx)
-	if left == 0 || g.session == g.dead || g.unsettled && !g.plant.noIncFence || g.resumed != 0 && !g.mapped {
+	if left == 0 || g.session == g.dead || g.unsettled && !g.plant.noIncFence || !g.succeeds() || g.resumed != 0 && !g.mapped {
 		return
 	}
 	g.until += left
@@ -352,30 +360,6 @@ func (g *Mount) LocksRefused() uint64 {
 	return g.m.LocksRefused()
 }
 
-// SessionHistory is when a mount took its session, the session before it, 0 for none, and when
-// the mount learned an owner fenced that one, 0 if it never did, as when it resumed it.
-type SessionHistory struct {
-	Took     core.Tick
-	Previous uint64
-	Fenced   core.Tick
-}
-
-// lose marks the mount's session fenced at now: it holds no lease again.
-func (g *Mount) lose(now core.Tick) {
-	g.fenced, g.dead, g.until, g.deadAt = g.session, g.session, 0, now
-}
-
-// History is the mount's session history.
-func (g *Mount) History() SessionHistory { return g.history }
-
-// Fenced is the session an owner refused as fenced since the last call, 0 if none: the node starts
-// a new one.
-func (g *Mount) Fenced() uint64 {
-	s := g.fenced
-	g.fenced = 0
-	return s
-}
-
 // take starts the machine on the first session and a chunk client for each new one: a fence
 // starts a new session, whose incarnation is 1, and a resumed one runs under its new incarnation.
 // The old session's chunk writes held while its lease lapsed fail with EIO first, with any chunk
@@ -410,7 +394,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 			g.history.Fenced = g.deadAt
 		}
 	}
-	g.history.Took = ctx.Now
+	g.history.Took, g.entered = ctx.Now, 0
 	prev := g.Session()
 	g.session, g.reclaims = session, g.reclaims[:0]
 	if !g.slept.Known {
@@ -457,11 +441,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 	if old != nil && !g.plant.noIDBase {
 		base = old.LastID()
 	}
-	inc := uint64(1)
-	if session == g.resumed {
-		inc = g.resumedInc
-	}
-	g.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: session, Incarnation: inc, IDBase: base})
+	g.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: session, Incarnation: g.start(), IDBase: base})
 	g.cl.SetFloor(g.floor)
 	g.setAddrs()
 	if g.table.Epoch != 0 {
@@ -776,12 +756,13 @@ func (g *Mount) txn(ctx *core.Context, s TxnSend) {
 		g.held = append(g.held, s)
 		return
 	}
+	s.Txn.From = meta.Sender{Mount: true, Session: g.session, Inc: g.start(), Floor: g.txnFloor()}
 	g.routed(ctx, func(o *meta.RouterOutput) {
 		tok, err := g.mc.Txn(ctx, s.Txn, o)
 		if err != nil {
 			panic(fmt.Sprintf("fsclient: the router refused a Txn: %v", err))
 		}
-		g.txns[tok] = s.Token
+		g.txns[tok] = sentTxn{s.Token, g.session}
 	})
 }
 
@@ -816,6 +797,7 @@ func (g *Mount) read(ctx *core.Context, rd Read) {
 
 // send sends h's Read, after the router's election wait when later.
 func (g *Mount) send(ctx *core.Context, h *sentRead, later bool) {
+	h.rd.Floor = g.txnFloor()
 	g.routed(ctx, func(o *meta.RouterOutput) {
 		var tok uint64
 		var err error
@@ -987,11 +969,14 @@ func (g *Mount) routed(ctx *core.Context, f func(o *meta.RouterOutput)) {
 	}
 	for i := range o.Answers {
 		a := &o.Answers[i]
-		tok, ok := g.txns[a.Token]
+		sent, ok := g.txns[a.Token]
 		if !ok {
 			continue
 		}
 		delete(g.txns, a.Token)
-		g.feed(ctx, func(out *Output) { g.m.TxnDone(ctx, tok, &a.Result, a.Err, out) })
+		if errors.Is(a.Err, meta.ErrFenced) && sent.session == g.session {
+			g.lose(ctx.Now)
+		}
+		g.feed(ctx, func(out *Output) { g.m.TxnDone(ctx, sent.token, &a.Result, a.Err, out) })
 	}
 }

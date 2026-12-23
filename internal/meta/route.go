@@ -401,7 +401,7 @@ func (r *Router) ReadAnswer(ctx *core.Context, a *ReadAnswer, out *RouterOutput)
 }
 
 // answered resends the flight under token, a Read's if read, after a NotLeader, holds a Read
-// refused ErrGrace for the timer, or returns its index when err is final; it drops an answer to
+// refused ErrGrace, or either refused ErrBehind, for the timer, or returns its index when err is final; it drops an answer to
 // no such flight in flight.
 func (r *Router) answered(ctx *core.Context, token uint64, err error, read bool, out *RouterOutput) (int, bool) {
 	i, ok := r.at[token]
@@ -409,7 +409,7 @@ func (r *Router) answered(ctx *core.Context, token uint64, err error, read bool,
 		return 0, false
 	}
 	nl, ok := err.(NotLeader)
-	if read && err == ErrGrace {
+	if read && err == ErrGrace || err == ErrBehind {
 		r.park(ctx, &r.flights[i], out)
 		return 0, false
 	}

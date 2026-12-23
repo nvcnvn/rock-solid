@@ -241,6 +241,9 @@ type plants struct {
 	// lowers a key once one commit ended, without the writes other owners let go of meanwhile.
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost,
 	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, foundKeyOwned, settleLost, carriesOnce bool
+	// succeedsUnseen serves before the node's session table shows the mount's predecessor gone, and
+	// names no version that does.
+	succeedsUnseen bool
 	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file,
 	// lockKeepsSize without dropping the daemon's own, so its READ judges by the size held before
 	// the grant, truncHeldSize judges a SETATTR's resize by the size held, sizeOwn commits the node's own end as the size, below

@@ -98,6 +98,11 @@ line is linked; this page says what to expect.
   again after taking the lock works too, for what is sent or mapped through the new open. Or turn
   `sendfile` off, so the program copies with plain reads.
   ([`sendfile` and `splice`](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#sendfile-and-splice))
+- **After a node lost its session, a change that failed with `EIO` there can still appear** a moment later,
+  as on an NFS soft mount, where a call that timed out can still run on the server. A program that takes the
+  file's lock never sees that: once it holds the lock, nothing the earlier holder sent can land. It matters
+  only to programs that tell each other of the error some other way, without a lock.
+  ([How a session ends](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/sessions.md#how-a-session-ends))
 - **`fallocate` reserves no space.** It sets a file's size, punches holes and zeroes ranges, but a later write
   to the file can still fail with `ENOSPC` when the pool is full.
 - **Quotas are checked against a sum up to 5 s old** on each node, so writers on several nodes can

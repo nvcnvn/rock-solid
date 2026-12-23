@@ -134,6 +134,8 @@ type Txn struct {
 	Replay []byte
 	// Oldest is the mount's oldest outstanding request; its records below it are dropped.
 	Oldest uint64
+	// From is who sent it, which its message carries and the log does not.
+	From Sender
 }
 
 // Result is what a Txn's apply returned.

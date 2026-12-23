@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
@@ -56,6 +57,7 @@ func TestAMountTakesItsPoolAndCaseIndexFromItsVolumesRecord(t *testing.T) {
 	g.Resume(7, 9, fuseproto.Params{}, nil, nil, 0)
 	g.Settled()
 	out := &MountOutput{}
+	g.SetSessions(&chunkstore.SessionTable{Version: 1, Acked: 1, Next: 9, Live: []uint64{7}, Incs: []uint64{9}})
 	g.SetSession(ctx, 7, meta.SessionLease, out)
 	mapMount(ctx, g, out)
 	g.SetSession(ctx, 7, meta.SessionLease, out)

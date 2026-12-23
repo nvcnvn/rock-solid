@@ -45,7 +45,7 @@ func TestAMountsChunkWritesAndReadsNameItsSessionTablesAcknowledgedVersion(t *te
 			t.Fatalf("a write or read (%v) after a table acknowledging version 4 names floor %d", read, f)
 		}
 	}
-	g.SetSessions(&chunkstore.SessionTable{Version: 7, Acked: 6, Next: 9, Live: []uint64{7, 8}})
+	g.SetSessions(&chunkstore.SessionTable{Version: 7, Acked: 6, Next: 9, Live: []uint64{8}})
 	g.SetSession(ctx, 8, meta.SessionLease, out)
 	for _, read := range []bool{false, true} {
 		if f := floor(read); f != 6 {

@@ -414,6 +414,11 @@ func (s *Shard) LeaseRead(ctx *core.Context) bool {
 	return s.quorum(s.conf.Voters, st.Term, t) && s.quorum(s.conf.VotersOutgoing, st.Term, t)
 }
 
+// TermCommitted reports that this replica leads and handed over, to apply, an entry of its term, and so every entry an earlier term committed.
+func (s *Shard) TermCommitted() bool {
+	return s.committed == s.rn.BasicStatus().Term && s.Leader() == s.cfg.ID
+}
+
 // quorum reports whether a majority of voters, or an empty half, fortified the leader's term with a lease that runs now. The leader's own entry never ends: it votes for a challenger only after stepping down to a later term, which ends its lease.
 func (s *Shard) quorum(voters []uint64, term uint64, t lease.Time) bool {
 	if len(voters) == 0 {

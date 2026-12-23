@@ -355,6 +355,7 @@ func TestAnAdoptedReleaseInHandIsListedUnheldBesideALeftSession(t *testing.T) {
 // no older incarnation of that one can still write, so there is nothing to settle.
 func TestAFencedResumedSessionsSuccessorServesWithoutSettling(t *testing.T) {
 	ctx, g, out, _ := resumedMount(t, plants{})
+	g.SetSessions(&gone)
 	g.SetSession(ctx, 8, meta.SessionLease, out)
 	if len(g.waiting) != 0 {
 		t.Fatalf("under its new session the mount still holds %d requests", len(g.waiting))

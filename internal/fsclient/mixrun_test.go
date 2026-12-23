@@ -564,7 +564,7 @@ func (r *fsRun) rangeChecked(pr *runProc, s *mixProc, i int) {
 }
 
 // handSessions hands each up daemon's mount the acknowledged session table t, as its node does,
-// which frees the lock keys of the sessions it shows gone.
+// which frees the lock keys of the sessions it shows gone, and lets a mount serve that follows one.
 func (r *fsRun) handSessions(t *chunkstore.SessionTable) {
 	for _, d := range r.ds {
 		if !d.n.Up() || d.g == nil || d.g.m == nil {
@@ -574,7 +574,10 @@ func (r *fsRun) handSessions(t *chunkstore.SessionTable) {
 			continue
 		}
 		d.n.Call(d.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
-			return d.pass(ctx, acts, func() { d.g.SetSessions(t) })
+			return d.pass(ctx, acts, func() {
+				d.g.SetSessions(t)
+				d.g.SetSession(d.ctx, d.g.session, d.left(), &d.out)
+			})
 		})
 	}
 }

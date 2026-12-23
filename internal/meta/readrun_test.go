@@ -266,6 +266,7 @@ func (m *readRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action)
 }
 
 func (m *readRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
+	acts = m.sv.Free(ctx, m.s, &m.out, acts)
 	acts = m.sv.Reply(ctx, m.out.Answers, acts)
 	acts = append(acts, m.out.Raft.Actions...)
 	if f := m.out.Raft.Flush; f != 0 {

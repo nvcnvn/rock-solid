@@ -15,8 +15,8 @@ import (
 // resendRun is processes making calls through one mount whose daemon stops at any moment, the
 // kernel resending every request read and not answered. Each process works under names of its own,
 // so every call must succeed: an error is a request that was answered otherwise than its first
-// send. Each Txn a daemon had sent when it stopped was applied or never will be: one that lands
-// after its successor's is not drawn (issue #434).
+// send. Each Txn a daemon had sent when it stopped was applied or never will be: the shard's leader
+// refuses one that arrives after its successor's (TestAFencedSessionsLateFirstSendIsNotDoneAgain).
 type resendRun struct {
 	*mount
 	rng   *rand.Rand

@@ -832,9 +832,7 @@ func (r *fsRun) ack() {
 			})
 		}
 	}
-	if r.mix != nil {
-		r.handSessions(&t)
-	}
+	r.handSessions(&t)
 }
 
 // crashed checks, at a daemon's crash, the chunks written against the current state, and counts it.

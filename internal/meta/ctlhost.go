@@ -238,7 +238,7 @@ func OpenCtlHost(ctx *core.Context, cfg Config, lc disklog.Config, diskBlocks ui
 func newCtlHost(cfg Config) *CtlHost {
 	h := &CtlHost{cfg: cfg, disk: raftshard.NewHost(nil), sv: NewServer(), id: cfg.Raft.ID, group: cfg.Raft.Group, release: cfg.Release, read: NewControl}
 	h.disk.Add(ctlOwner, cfg.Raft.Storage)
-	h.recs.st = raftshard.NewStorage()
+	h.sv.Ctl, h.recs.st = true, raftshard.NewStorage()
 	h.disk.Add(recordsOwner, h.recs.st)
 	return h
 }
