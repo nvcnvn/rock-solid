@@ -1,6 +1,8 @@
 package fsclient
 
 import (
+	"encoding/binary"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -17,14 +19,56 @@ var runDirs = []string{"d0", "d1", "d2", "d3"}
 
 const dirGap = churnGap / 4
 
-// opDirStep is a setup step that next resolves to a directory's MKDIR or RENAME when it sends it.
-const opDirStep fuseproto.Opcode = 1<<32 - 16
+// opDirStep is a setup step that next resolves to a directory's MKDIR or RENAME when it sends it, and
+// opFileCall one it resolves to a file's SETXATTR or LINK.
+const (
+	opDirStep  fuseproto.Opcode = 1<<32 - 16
+	opFileCall fuseproto.Opcode = 1<<32 - 17
+)
 
-// dirStep has daemon d make or move one of runDirs next, while the other daemon may move another.
+// callGap is the most time between two of one daemon's calls on the files in a run with fileCalls.
+const callGap = core.Tick(20_000)
+
+// dirStep has daemon d make or move one of runDirs next, while the other daemon may move another, or,
+// in a run with fileCalls, set an xattr of a file or link it.
 func (r *fsRun) dirStep(d *daemon) {
-	d.dirAt = r.s.Time() + core.Tick(r.rng.Below(uint64(dirGap)))
-	d.steps = append(d.steps, fuseproto.Request{Opcode: opDirStep})
+	op, gap := opDirStep, dirGap
+	if r.fileCalls {
+		op, gap = opFileCall, callGap
+	}
+	d.dirAt = r.s.Time() + core.Tick(r.rng.Below(uint64(gap)))
+	d.steps = append(d.steps, fuseproto.Request{Opcode: op})
 	d.n.Call(d.loop, func(ctx *core.Context, acts []core.Action) []core.Action { return d.pass(ctx, acts, d.next) })
+}
+
+// resolve replaces a step that is decided as it is sent.
+func (r *fsRun) resolve(rq *fuseproto.Request) {
+	switch rq.Opcode {
+	case opDirStep:
+		*rq = r.dirRequest()
+	case opFileCall:
+		*rq = r.fileCall()
+	}
+}
+
+// fileCall is a SETXATTR of one of the run's files, or, one time in four, a LINK of it by a new name; of
+// the root while the file's name is gone.
+func (r *fsRun) fileCall() fuseproto.Request {
+	r.ids++
+	ino := r.files[r.rng.Below(2)].ino
+	if ino == 0 {
+		ino = meta.RootInode
+	} else if r.rng.Chance(1, 4) {
+		return fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: meta.RootInode, OldNodeID: ino, Name: fmt.Appendf(nil, "l%d", r.ids)}
+	}
+	v := binary.LittleEndian.AppendUint64(nil, r.ids)
+	return fuseproto.Request{Opcode: fuseproto.OpSetxattr, NodeID: ino, Name: []byte("user.a"), Data: v, Size: uint32(len(v))}
+}
+
+// links reports that v, the attributes a Txn that puts an entry of the inode puts, are a LINK's.
+func links(v []byte) bool {
+	var a meta.Attr
+	return meta.DecodeAttr(v, &a) == nil && a.Mode&meta.ModeType == meta.ModeFile && a.Nlink > 1
 }
 
 // dirRequest is a MKDIR of one of runDirs, under the root or another of them, if the leader's state
@@ -95,4 +139,16 @@ func TestALapseDatesFromWhenTheLeasesEndCame(t *testing.T) {
 	if at := lapseAt(m, pass, end, now, false); at != pass {
 		t.Fatalf("dated from the last pass, the lapse starts at %d: the rebased clocks no longer show the bug", at)
 	}
+}
+
+// The truncate run's invariants hold while both daemons set an xattr of its files and link them, whose
+// answers may bring a cut of the other node's before its drain does.
+func TestTheTruncateRunKeepsItsInvariantsWithXattrsAndLinks(t *testing.T) {
+	seeds.Run(t, 1, 10, func(seed uint64) {
+		r := newTruncRun(t, seed, plants{})
+		r.writeBack, r.fileCalls = seed%2 == 1, true
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	})
 }

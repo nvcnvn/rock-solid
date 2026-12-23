@@ -254,17 +254,29 @@ func TestAZeroRangeRefusedForSpaceZeroesNothingWithAStaleSize(t *testing.T) {
 	}
 }
 
-// purgeNow runs ino's pending purge, if any, as the shard's leader does.
-func (h *mount) purgeNow(ino uint64) {
+// purgeOf is ino's pending purge entry, if any.
+func (h *mount) purgeOf(ino uint64) (meta.Purge, bool) {
 	key, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
 	kvs := h.scanNow(Read{Start: key, End: append(bytes.Clone(key), 0), Limit: 1})
 	if len(kvs) == 0 {
-		return
+		return meta.Purge{}, false
 	}
 	p, err := meta.DecodePurge(kvs[0].Value)
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	return p, true
+}
+
+// purgeNow runs ino's pending purge, if any, as the shard's leader does.
+func (h *mount) purgeNow(ino uint64) {
+	if p, ok := h.purgeOf(ino); ok {
+		h.purges(ino, p)
+	}
+}
+
+// purges frees the bytes p names of ino and removes the entry.
+func (h *mount) purges(ino uint64, p meta.Purge) {
 	if b := h.data[ino]; p.Start < uint64(len(b)) {
 		clear(b[p.Start:min(uint64(len(b)), p.End*core.ChunkSize)])
 	}
