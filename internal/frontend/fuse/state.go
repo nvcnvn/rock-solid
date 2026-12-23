@@ -33,6 +33,8 @@ type State struct {
 	Sleep   fsclient.Sleep
 	// FirstSent is empty but for a mount that left a session with requests in hand.
 	FirstSent []fsclient.FirstSent
+	// Unreported is the losses no FSYNC reported (fsclient.Unreported), in statelosses.go's tail.
+	Unreported []fsclient.Unreported
 }
 
 // stateVersion leads a mount's state, so a successor of another release can tell its layout. A state
@@ -159,7 +161,7 @@ func AppendState(b []byte, st *State) []byte {
 		b = binary.LittleEndian.AppendUint64(b, st.Sleep.Marker)
 		b = binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start:]))
 	}
-	return b
+	return appendLosses(b, start, st.Unreported)
 }
 
 // DecodeState is the state b starts with; ErrState for one cut short or failing its checksum.
@@ -181,9 +183,12 @@ func DecodeState(b []byte) (State, error) {
 		return State{}, err
 	}
 	st := State{Seq: binary.LittleEndian.Uint64(b[4:]), Session: binary.LittleEndian.Uint64(b[12:]), Params: p}
-	if t := end + 4; uint64(len(b)) >= t+stateSleep && core.CRC32C(b[:t+16]) == binary.LittleEndian.Uint32(b[t+16:]) {
+	t := end + 4
+	if sleepAt(b, t) {
 		st.Sleep = fsclient.Sleep{Slept: core.Tick(binary.LittleEndian.Uint64(b[t:])), Marker: binary.LittleEndian.Uint64(b[t+8:]), Known: true}
+		t += stateSleep
 	}
+	st.Unreported = decodeLosses(b, t)
 	for h := b[stateHead : locks-4]; len(h) > 0; h = h[stateHandle:] {
 		mark := h[stateHandle-1]
 		if v != statePrev {
@@ -322,7 +327,7 @@ func decodeSlot(fd int, off int64, head []byte) (State, error) {
 		if n > stateSlot {
 			return State{}, ErrState
 		}
-		want := min(n+stateSleep, stateSlot)
+		want := min(tailEnd(b, n), stateSlot)
 		if n <= uint64(len(b)) && (want <= uint64(len(b)) || !full) {
 			return DecodeState(b)
 		}
@@ -352,10 +357,8 @@ func (d *Daemon) writeState() {
 	var err error
 	if len(d.sbuf) > stateSlot {
 		err = fmt.Errorf("fuse: the mount's state of %d handles and %d locks outgrows its slot", len(st.Handles), len(st.Locks))
-	} else if n, werr := unix.Pwrite(d.state, d.sbuf, int64(st.Seq%2)*stateSlot); werr != nil {
-		err = fmt.Errorf("fuse: the mount's state: %w", werr)
-	} else if n != len(d.sbuf) {
-		err = fmt.Errorf("fuse: the mount's state: wrote %d of %d bytes", n, len(d.sbuf))
+	} else {
+		err = pwriteState(d.state, d.sbuf, int64(st.Seq%2)*stateSlot, len(st.Unreported) > 0)
 	}
 	if err != nil && d.cfg.StateFailed != nil {
 		err = d.cfg.StateFailed(err)
@@ -369,7 +372,7 @@ func (d *Daemon) writeState() {
 func (d *Daemon) current() *State {
 	p, _ := d.g.Params()
 	d.st.Session, d.st.Params, d.st.Handles, d.st.Locks, d.st.Sleep = d.g.Session(), p, d.g.Handles(d.st.Handles[:0]), d.g.Locks(d.st.Locks[:0]), d.g.Sleep()
-	d.st.FirstSent = d.g.FirstSent(d.st.FirstSent[:0])
+	d.st.FirstSent, d.st.Unreported = d.g.FirstSent(d.st.FirstSent[:0]), d.g.Unreported(d.st.Unreported[:0])
 	d.st.Floor = 0
 	if len(d.st.Locks) > 0 {
 		d.st.Floor = d.g.LockFloor()
