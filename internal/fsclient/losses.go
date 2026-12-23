@@ -35,6 +35,10 @@ type Unreported struct {
 	Ino, Fh uint64
 }
 
+// Told is the Fh of an entry for a file an FSYNC reported the loss of while a handle of it is yet to
+// be told (Handle.Lost), so that a successor takes that handle for no new loss of the file.
+const Told = 1<<64 - 1
+
 // MaxUnreported bounds the files whose losses wait for an FSYNC, the oldest let go of first: a
 // deleted file's waits for ever.
 const MaxUnreported = 1 << 16
@@ -99,8 +103,15 @@ func (m *Machine) Unreported(dst []Unreported) []Unreported {
 		dst = append(dst, Unreported{Ino: l.ino})
 	}
 	for _, fh := range m.files {
-		if h := m.handles[fh]; h.owes != 0 && h.session == m.cfg.Session && !h.unheld {
+		h := m.handles[fh]
+		if h.session != m.cfg.Session || h.unheld {
+			continue
+		}
+		if h.owes != 0 {
 			dst = append(dst, Unreported{Ino: h.ino, Fh: fh})
+		}
+		if h.lost != 0 && m.unreported.of(h.ino) == nil && !unsaved(m.nodes[h.ino]) {
+			dst = append(dst, Unreported{h.ino, Told})
 		}
 	}
 	return dst
@@ -110,6 +121,8 @@ func (m *Machine) adoptUnreported(ls []Unreported) {
 	for _, l := range ls {
 		if l.Fh == 0 {
 			m.lose(l.Ino, EIO)
+		} else if l.Fh == Told {
+			m.reported(l.Ino)
 		} else if h := m.handles[l.Fh]; h != nil && h.ino == l.Ino {
 			h.owes = EIO
 		}
