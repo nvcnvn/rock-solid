@@ -52,6 +52,7 @@ epoch/ci-header-rot-down.cfg	316
 epoch/ci-header-rot.cfg	26
 epoch/ci-held-above.cfg	650
 epoch/ci-held-live.cfg	6
+epoch/ci-held-reply.cfg	250
 epoch/ci-held-rotated.cfg	23
 epoch/ci-held.cfg	673
 epoch/ci-hide-clocks.cfg	489
@@ -74,7 +75,9 @@ epoch/ci-leases.cfg	389
 epoch/ci-lone-clean.cfg	43
 epoch/ci-lost.cfg	50
 epoch/ci-lost-fill-source.cfg	126
-epoch/ci-lost-image.cfg	480
+epoch/ci-lost-image.cfg	799
+epoch/ci-lost-image-in1.cfg	755
+epoch/ci-lost-image-upto1.cfg	1185
 epoch/ci-lost-two-blocks.cfg	324
 epoch/ci-lone-clean-maint.cfg	25
 epoch/ci-maint-expiry.cfg	792
@@ -203,7 +206,6 @@ epoch/neg-former-forgotten.cfg	33
 epoch/neg-former-gated.cfg	115
 epoch/neg-former-no-source.cfg	102
 epoch/neg-former-stranded.cfg	101
-epoch/neg-frozen-image.cfg	208
 epoch/neg-fresh-grant-no-table-check.cfg	55
 epoch/neg-full-no-source.cfg	5
 epoch/neg-full-only-at-decision.cfg	4
@@ -224,6 +226,8 @@ epoch/neg-lease-before-bound.cfg	184
 epoch/neg-left-never-settles.cfg	41
 epoch/neg-left-drop-in-memory.cfg	151
 epoch/neg-list-image-holder.cfg	102
+epoch/neg-list-past-restart-image.cfg	934
+epoch/neg-list-past-restart.cfg	500
 epoch/neg-log-out-of-order.cfg	13
 epoch/neg-log-past-failed.cfg	13
 epoch/neg-lost-counts.cfg	25
@@ -286,6 +290,7 @@ epoch/neg-serve-refused.cfg	1
 epoch/neg-settle-by-number.cfg	214
 epoch/neg-settle-left-early.cfg	7
 epoch/neg-skip-past-give-up.cfg	54
+epoch/neg-source-unproven.cfg	450
 epoch/neg-stay-keeps-interval.cfg	42
 epoch/neg-stay-sole-holder.cfg	221
 epoch/neg-step-half-drift.cfg	10

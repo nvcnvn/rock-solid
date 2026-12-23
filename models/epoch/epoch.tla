@@ -116,7 +116,7 @@ VARIABLES
     full,     \* SUBSET Disk: disks whose log has no room for a decision, even in the reserve segment lent to decisions
     stale,    \* nodes cut off from the control plane, which adopt no new table
     run,      \* [Node -> Nat]: process incarnation
-    rsIv,     \* [Node -> [PG -> Nat]]: the interval a restarted primary may not peer in
+    rsIv,     \* [Node -> [PG -> Nat]]: the interval a node restarted in, not to peer as its primary nor, before it answers peering, to take part in (Heard)
     dlog,     \* [Disk -> [Chunk -> SUBSET Nat]]: versions in each disk's log
     rcv,      \* [Disk -> [Chunk -> [v, k, cut]]]: the version a disk's last recovery of a chunk was logged under, its interval, and that of the last one from another disk or leaving only its own interval's versions
     miss,     \* [Disk -> [Chunk -> Int]]: persisted missing list
@@ -942,6 +942,12 @@ KnownOf(n, x) ==
 
 AnsDisk(d) == IF OldDiskAnswers(d) THEN ddisk[dhost[d]] ELSE d
 
+\* Whether the node of disk d has answered peering of interval k of p since it
+\* last restarted. Until it has, it takes no part in k: neither the list k's
+\* decision gives it, made from what an earlier run reported, nor a write or a
+\* recovery of k, which may rest on a version its replay lost.
+Heard(d, p, k) == rsIv[dnode[d]][p] # k
+
 \* The members of J whose replies to peering of p count as evidence: not those
 \* answering lost. A lost record may have held any version, decision or list
 \* of any PG, so a lost member vetoes nothing, raises no interval and stands
@@ -953,9 +959,17 @@ Vouching(p, J) == IF Bug("LostCounts") THEN J ELSE {d \in J : p \notin lost[AnsD
 \* kept version it lists (NoMiss for none), the newest interval whose
 \* decision it persisted and the newest version its replay left in doubt (0 for
 \* none). The keep rule sees nothing else of a member's log.
+\* A disk past a lost record cannot tell whether a version logged after it rests
+\* on what the record held (Unproven), so it claims none whole, though it maps
+\* it, and names the newest in doubt.
+Unproven(d, c) ==
+    /\ ChunkPG[c] \in lost[d]
+    /\ dbt[d][c] # 0
+    /\ dbt[d][c] <= Newest(Held(d, c))
+
 Reply(d, c) ==
     LET s == AnsDisk(d)
-    IN [whole |-> Newest(Held(s, c)), list |-> miss[s][c], decided |-> persIv[s][ChunkPG[c]], doubt |-> dbt[s][c]]
+    IN [whole |-> IF Unproven(s, c) THEN 0 ELSE Newest(Held(s, c)), list |-> miss[s][c], decided |-> persIv[s][ChunkPG[c]], doubt |-> dbt[s][c]]
 
 \* The keep rule over the replies of J. LS is the newest interval whose peering
 \* decision a reached member persisted (at least the table's last activated
@@ -1022,8 +1036,10 @@ DoubtedEverywhere(p, J, c) ==
 \* A member's missing-list entry: the kept version, unless it holds it as its
 \* newest and lists nothing. Only recovery removes an entry: a member that
 \* still lists a chunk may hold a dropped version's bytes under a newer write.
+\* One that proves no version whole is listed even for 0, as it may hold one.
 Entry(d, c, K) ==
-    IF \/ Newest(Held(d, c)) = K /\ (miss[d][c] = NoMiss \/ Bug("PeeringClearsMissing"))
+    IF \/ /\ ~Unproven(d, c) /\ Newest(Held(d, c)) = K
+          /\ (miss[d][c] = NoMiss \/ Bug("PeeringClearsMissing"))
        \/ Bug("NoListAbove") /\ Newest(Held(d, c)) > K /\ miss[d][c] = NoMiss
     THEN NoMiss ELSE K
 
@@ -1148,6 +1164,7 @@ Unmapped(d, c) == GatedOn(dnode[d], d, c)
 \* ForgetImage the primary.
 IsImage(d, p, k, c, K) ==
     /\ miss[d][c] = NoMiss
+    /\ ~Unproven(d, c)
     /\ \/ Newest(Held(d, c) \ Unkept(Unmapped(d, c), K)) = K
        \/ Bug("MergeOnDropped") /\ d = PrimDisk(p, k) /\ K \in dlog[d][c] \cup {0}
     /\ \/ rcv[d][c].v <= K
@@ -1158,6 +1175,7 @@ IsImage(d, p, k, c, K) ==
 \* it that it never mapped: its running store can serve v.
 CouldServe(d, c, v) ==
     /\ miss[d][c] = NoMiss
+    /\ ~Unproven(d, c)
     /\ Newest(Held(d, c) \ Unkept(Unmapped(d, c), v)) = v
     /\ rcv[d][c].v <= v
 
@@ -1318,7 +1336,7 @@ PeerOn(n, p, J, P, U) ==
         ims == [c \in ChunksOf(p) |-> {d \in UpIn(p, k) : Newest(Held(d, c)) # K[c] /\ IsImage(d, p, k, c, K[c])}]
         lists == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Lists(d, c, K[c], ims[c])]]
         se == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Settles(d, c, K[c], ims[c])]]
-        src(c) == {y \in J : Newest(Held(y, c)) = K[c] /\ miss[y][c] = NoMiss}
+        src(c) == {y \in J : Newest(Held(y, c)) = K[c] /\ miss[y][c] = NoMiss /\ ~Unproven(y, c)}
                      \cup {y \in UpIn(p, k) : lists[y][c] = NoMiss}
         \* What a source maps once it settled: an image member drops the
         \* versions above K it never mapped, and a version off K's chain its
@@ -1346,7 +1364,9 @@ PeerOn(n, p, J, P, U) ==
                             gone |-> gone, ims |-> ims, unf |-> unf, ol |-> OwnListed(own, lists),
                             dl |-> [c \in Chunk |-> IF c \in ChunksOf(p) THEN DoubtedEverywhere(p, V, c) ELSE {}], fs |-> fs,
                             kl |-> {c \in unf : KeptForLost(p, J, V, c, K[c])},
-                            lw |-> {c \in ChunksOf(p) : \E d \in UpIn(p, k) : lists[d][c] # NoMiss /\ CouldServe(d, c, K[c])}]}
+                            lw |-> {c \in ChunksOf(p) : \E d \in UpIn(p, k) : lists[d][c] # NoMiss /\ CouldServe(d, c, K[c])},
+                            sent |-> IF Bug("ListPastRestart") THEN [ls |-> lists, se |-> se] ELSE <<>>]}
+       /\ rsIv' = [m \in Node |-> IF m # n /\ ddisk[m] \in UpIn(p, k) THEN [rsIv[m] EXCEPT ![p] = 0] ELSE rsIv[m]]
        /\ bad' = IF torn THEN bad \cup {"torn"} ELSE bad
        /\ UNCHANGED lsrc
        /\ pv' = [pv EXCEPT ![n] = [c \in Chunk |-> IF c \in ChunksOf(p) THEN K[c] ELSE pv[n][c]]]
@@ -1365,7 +1385,7 @@ PeerOn(n, p, J, P, U) ==
           ELSE /\ PersistAll(P, p, k, lists, se, TRUE)
                /\ Activated(n, p, k, K, lists)
                /\ UNCHANGED mrecv
-       /\ UNCHANGED <<rot, fix, ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv,
+       /\ UNCHANGED <<rot, fix, ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run,
                       dlog, rcv, failed, pin, known, sf, cf, rm, vers, sends, dmn, rw, clockVars, raftVars>>
 
 Peer(n, p) ==
@@ -1373,27 +1393,27 @@ Peer(n, p) ==
     /\ \E J \in SUBSET PeerElig(n, p), P \in PeerPersists(n, p), U \in TornSets(n, p) :
          PeerOn(n, p, J, P, U)
 
-\* The members still to persist do so, as they could have at the decision.
-\* Their lists have not changed since, but a restart past a lost record may
-\* have taken the kept version from a member's log: an image member that no
-\* longer holds the image persists its entry instead, so a store past a lost
-\* record never persists an image entry decided before the loss.
-\* With ActivateWithoutFull, a member whose log is full is skipped; with
-\* FrozenImage, every image member persists the decision's image entry.
+\* The members still to persist do so, as they could have at the decision, each
+\* only in the run that gave the reply its list was made from (Heard): a restart
+\* past a lost record may have taken from its log what the reply claimed. One
+\* that restarted since refuses the list, and the interval waits for the next,
+\* which it asked for as it restarted. With ListPastRestart it persists the list
+\* as decided. With ActivateWithoutFull, a member whose log is full is skipped.
 Activate(n, p) ==
     LET k == IvAt(n, p)
         R == {d \in UpIn(p, k) : persIv[d][p] # k /\ ~(Bug("ActivateWithoutFull") /\ d \in full)}
         K == TheDec(n, p, k).kept
-        I == [c \in DOMAIN TheDec(n, p, k).ims |->
-                {d \in TheDec(n, p, k).ims[c] : IsImage(d, p, k, c, K[c]) \/ Bug("FrozenImage")}]
-        lists == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Lists(d, c, K[c], I[c])]]
-        se == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Settles(d, c, K[c], I[c])]]
+        I == TheDec(n, p, k).ims
+        old == TheDec(n, p, k).sent
+        lists == IF Bug("ListPastRestart") THEN old.ls ELSE [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Lists(d, c, K[c], I[c])]]
+        se == IF Bug("ListPastRestart") THEN old.se ELSE [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Settles(d, c, K[c], I[c])]]
     IN /\ Running(n)
        /\ pr[n][p].iv = k
        /\ ~pr[n][p].act
        /\ PrimNode(p, k) = n
        /\ Decided(n, p, k)
-       /\ \A d \in R : dnode[d] # 0 /\ Running(dnode[d]) /\ IvAt(dnode[d], p) = k /\ d \notin full
+       /\ \A d \in R : /\ dnode[d] # 0 /\ Running(dnode[d]) /\ IvAt(dnode[d], p) = k /\ d \notin full
+                       /\ Heard(d, p, k) \/ Bug("ListPastRestart")
        /\ PersistAll(R, p, k, lists, se, TRUE)
        /\ UNCHANGED ownw
        /\ Activated(n, p, k, K, lists)
@@ -1547,6 +1567,7 @@ FullServes(n, p, k, e, c) ==
     /\ e \in full
     /\ dnode[e] # 0
     /\ Newest(Held(e, c)) = TheDec(n, p, k).kept[c]
+    /\ ~Unproven(e, c)
     /\ GatedOn(dnode[e], e, c) = {}
 
 FullSources(n, p, c) ==
@@ -1568,6 +1589,7 @@ FormerSources(n, p, c) ==
     IN IF Bug("FormerNoSource") \/ ~Decided(n, p, k) THEN {}
        ELSE {e \in TheDec(n, p, k).fs[c] : /\ dnode[e] # 0
                                            /\ miss[e][c] = NoMiss
+                                           /\ ~Unproven(e, c)
                                            /\ Newest(Held(e, c)) = TheDec(n, p, k).kept[c]
                                            /\ Bug("FormerGatedNoSource") => GatedOn(dnode[e], e, c) = {}}
 
@@ -1604,6 +1626,12 @@ Rewritten(d, c, k) == rot' = [rot EXCEPT ![d] = {e \in @ : e.c # c \/ IvOfV(e.v)
 \* the listing (Lacks), the one n's decision kept.
 CopyOf(n, p, c, d) == IF miss[d][c] # NoMiss \/ ~Decided(n, p, IvAt(n, p)) THEN miss[d][c] ELSE TheDec(n, p, IvAt(n, p)).kept[c]
 
+\* A member that restarted since it answered the interval's peering takes no copy
+\* (Heard), as the code has one check for writes and copies. That only follows the
+\* code: a copy would be safe there too, as it replaces the chunk whole, and no
+\* write of the interval is ordered while a member lacks the chunk (Order). No
+\* negative shows a need for it: RestartGapPlans and HeldReplyPlans, the only
+\* plans run without it, pass.
 RecoverFrom(n, p, c, d, m, rv) ==
     LET k == IvAt(n, p)
         K == CopyOf(n, p, c, d)
@@ -1615,6 +1643,7 @@ RecoverFrom(n, p, c, d, m, rv) ==
        /\ dnode[d] # 0
        /\ Running(dnode[d])
        /\ IvAt(dnode[d], p) = k
+       /\ d = PrimDisk(p, k) \/ Heard(d, p, k)
        /\ Lacks(d, c)
        /\ IvOfV(rv) # k \/ rv \in dlog[d][c]
        /\ m \in Sources(n, p, c)
@@ -1628,7 +1657,11 @@ RecoverFrom(n, p, c, d, m, rv) ==
                   \/ miss[s][c] = NoMiss
                   \/ s = PrimDisk(p, k) /\ Bug("RecoverFromListed")
                   \/ Bug("RecoverNoSource")
-               /\ K = 0 \/ K \in dlog[s][c] \/ old \/ Bug("RecoverNoSource")
+               /\ \/ K = 0
+                  \/ K \in dlog[s][c] /\ ~Unproven(s, c)
+                  \/ old
+                  \/ Bug("RecoverNoSource")
+                  \/ Bug("SourceUnproven")
                /\ at = Ver(k, 0) \/ Bug("RecoveryCoversAtRead")
                /\ dlog' = [dlog EXCEPT ![d][c] =
                              {v \in Held(s, c) : v <= K \/ Bug("RecoverFromListed")}
@@ -1806,7 +1839,9 @@ AskNext(n, p) ==
 
 \* A restarted node that adopted a table newer than the one it restarted on
 \* asks for the next interval too, a primary before it peers: the code treats
-\* the first table a new process takes as the one it restarted on. It changes
+\* the first table a new process takes as the one it restarted on. So does a
+\* member that refuses the interval's list or a write of it (Heard), as one that
+\* rebuilt its index from its log in place, a Restart here, did not ask. It changes
 \* no rule, so only traces and ci-late-ask, whose plans set "lateask", take it.
 \* With "heard" too, no restart asks at once (RestartState) but here, as the leader
 \* hears it: it may commit a removal in between, on a report from before the restart.
@@ -1871,7 +1906,7 @@ Send(i) ==
        /\ wst' = [wst EXCEPT ![i] = 1]
        /\ sends' = [sends EXCEPT ![i] = @ + 1]
        /\ IF /\ \/ pr[n][p].iv # 0 /\ Cur(p) >= pr[n][p].since
-                \/ pr[n][p].iv = 0 /\ rsIv[n][p] = Cur(p)
+                \/ pr[n][p].iv = 0 /\ rsIv[n][p] = Cur(p) \* n is its primary
              /\ w.inc = 0 \/ w.inc >= known[n][p]
           THEN /\ pin' = [pin EXCEPT ![n] = @ \cup {[w |-> i, hold |-> 0, dup |-> IF P = {} THEN 0 ELSE Max(P)]}]
                /\ known' = [known EXCEPT ![n][p] = Max({@, w.inc})]
@@ -2101,7 +2136,9 @@ Accepts(d, m) ==
 
 \* A member logs a chunk's writes in the order its primary sent them,
 \* skipping those it refuses for an interval it left. It logs none at or above a version it failed in this
-\* interval, so no chunk gets a gap, unless a restart made it forget. A
+\* interval, so no chunk gets a gap, and none after a restart, which may have
+\* lost a version the primary counts as logged, before it answers the next peering
+\* (Heard). WritePastRestart takes one then. A
 \* delivered write stays in the network, so it may arrive again.
 Deliver(m) ==
     LET d == m.to
@@ -2112,12 +2149,14 @@ Deliver(m) ==
        /\ d \notin full
        /\ m.v \notin dlog[d][m.c]
        /\ Accepts(d, m)
+       /\ Heard(d, m.p, m.iv) \/ Bug("WritePastRestart")
        /\ [c |-> m.c, v |-> m.v] \notin failed[d]
        /\ r.w # 1 \/ dnode[d] \notin sf
        /\ \/ Bug("LogOutOfOrder")
           \/ \A m2 \in rm : (/\ m2.to = d /\ m2.c = m.c /\ m2.from = m.from /\ m2.r = m.r
                              /\ m2.v < m.v /\ Accepts(d, m2))
                               => \/ m2.v \in dlog[d][m.c]
+                                 \/ ~Heard(d, m.p, m.iv)
                                  \/ Bug("LogPastFailed") /\ [c |-> m.c, v |-> m2.v] \in failed[d]
        /\ dlog' = logs
        /\ ids' = AddIds(d, m.c, m.v, r.w)
@@ -2197,6 +2236,19 @@ PastRefuses(m) ==
     /\ RefusalHeard(m)
     /\ UNCHANGED <<failed, faults>>
 
+\* A member that restarted refuses a version it does not hold until it answers
+\* the next peering (Heard), with no fault of its own. Only traces and the plans that
+\* set "past" take it, as PastRefuses.
+UnheardRefuses(m) ==
+    /\ "past" \in plan.f
+    /\ dnode[m.to] # 0
+    /\ Running(dnode[m.to])
+    /\ m.v \notin dlog[m.to][m.c]
+    /\ IvAt(dnode[m.to], m.p) = m.iv
+    /\ ~Heard(m.to, m.p, m.iv)
+    /\ UNCHANGED faults
+    /\ Refused(m)
+
 \* The node of a disk formatted again still holds a table with the old disk in
 \* the interval. It is no member of that interval, so it refuses what the
 \* primary sends the old disk, needing no fault of its own.
@@ -2208,7 +2260,8 @@ GoneRefuses(m) ==
     /\ Refused(m)
     /\ UNCHANGED faults
 
-\* It refuses a recovery write for the old disk too. As a failed version does,
+\* It refuses a recovery write for the old disk too, and with "past" so does a
+\* member that restarted (UnheardRefuses). As a failed version does,
 \* the refusal ends the interval at the primary, which refuses the chunk's
 \* versions ordered after the recovery write, and the next interval recovers
 \* the chunk.
@@ -2220,7 +2273,8 @@ GoneRefusesRecovery(n, c, d) ==
        /\ pr[n][p].act
        /\ d \in UpIn(p, k)
        /\ Lacks(d, c)
-       /\ dnode[d] = 0
+       \* No disjunction: TLC takes both sides of one, and Heard has no node to look at.
+       /\ dnode[d] # 0 => "past" \in plan.f /\ ~Heard(d, p, k)
        /\ dhost[d] # 0
        /\ Running(dhost[d])
        /\ IvAt(dhost[d], p) = k
@@ -2770,8 +2824,11 @@ HoldsWhole(e, c) ==
        /\ \A b \in 1..Blocks[c] : got[b] >= want[b]
 
 \* With "lostrec", a replay may pass a record it cannot read whose LSN a later
-\* header vouches for: a version of a chunk, which the disk loses with every
-\* later version of that chunk, as their bytes may rest on its blocks. A record
+\* header vouches for: a version of a chunk, which the disk loses. It keeps the
+\* chunk's later versions, but cannot tell whether they rest on the record
+\* (Unproven), nor whether another chunk's newest does, logged before the record or
+\* after it. With "lostother" the record may instead be one the spec names nothing
+\* of (OtherRecord). A record
 \* whose header rotted (RotHeader) is passed so too, its first sector the proof. The
 \* disk cannot tell what else the record held, so it answers peering of every
 \* PG as lost (Vouching) until it persists that PG's next decision; a
@@ -2779,8 +2836,9 @@ HoldsWhole(e, c) ==
 \* LostReplayClears ends it for each PG whose decision the disk persisted
 \* before the restart, as a decision marker replayed past the record would.
 NoLost == [c |-> 0, v |-> 0]
+OtherRecord == [c |-> 0, v |-> 1]
 LostRecords(d) ==
-    {NoLost} \cup IF "lostrec" \in plan.f THEN UNION {{[c |-> c, v |-> v] : v \in dlog[d][c]} : c \in Chunk} ELSE {}
+    {NoLost} \cup (IF "lostother" \in plan.f THEN {OtherRecord} ELSE {}) \cup IF "lostrec" \in plan.f THEN UNION {{[c |-> c, v |-> v] : v \in dlog[d][c]} : c \in Chunk} ELSE {}
 
 \* Assumed of the code: a restarted node's first table is never older than one
 \* its earlier run held. CtlHost.send keeps it ("Restarts" in docs/design/epochs.md).
@@ -2791,7 +2849,7 @@ RestartState(n) ==
                THEN [NoPr EXCEPT !.iv = IvAt(n, p), !.since = IvAt(n, p)]
                ELSE NoPr]]
     /\ rsIv' = [rsIv EXCEPT ![n] = [p \in PG |->
-                 IF PrimNode(p, IvAt(n, p)) = n THEN IvAt(n, p) ELSE rsIv[n][p]]]
+                 IF ddisk[n] \in UpIn(p, IvAt(n, p)) THEN IvAt(n, p) ELSE rsIv[n][p]]]
     /\ reqIv' = [p \in PG |->
                   IF /\ ddisk[n] \in Mem(p, IvAt(n, p)) /\ IvAt(n, p) = Cur(p)
                      /\ "heard" \notin plan.f
@@ -2807,7 +2865,7 @@ RestartState(n) ==
        LET d == ddisk[n]
            top(c) == Newest(dlog[d][c])
            hdr(c, v) == Bug("HeaderRotUnseen") /\ c \in HeaderRotted(d) /\ v = top(c)
-           gone(c, v) == (k[c] # 0 /\ v >= k[c]) \/ (c = X.c /\ v >= X.v) \/ hdr(c, v)
+           gone(c, v) == (k[c] # 0 /\ v >= k[c]) \/ (c = X.c /\ v = X.v) \/ hdr(c, v)
        IN /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> {v \in dlog[d][c] : ~gone(c, v)}]]
           /\ lost' = IF X = NoLost THEN lost
                      ELSE IF Bug("LostReplayClears") THEN [lost EXCEPT ![d] = {p \in PG : persIv[d][p] = 0}]
@@ -2820,7 +2878,11 @@ RestartState(n) ==
                      ELSE lsrc
           \* torn is bound by \E rather than LET: TLC evaluates a LET that reads a
           \* primed variable again at each use, here once for each candidate t.
-          /\ \E torn \in {[c \in Chunk |-> {0} \cup TornDoubts(d, c, dlog'[d][c])]} :
+          /\ \E torn \in {[c \in Chunk |->
+                             LET late == {v \in dlog'[d][c] : c = X.c /\ v > X.v}
+                             IN IF late # {} THEN {Newest(late)}
+                                ELSE {0} \cup TornDoubts(d, c, dlog'[d][c])
+                                         \cup (IF X # NoLost /\ c # X.c /\ dlog'[d][c] # {} THEN {Newest(dlog'[d][c])} ELSE {})]} :
              \E t \in [Chunk -> UNION {torn[c] : c \in Chunk}] :
                /\ \A c \in Chunk : t[c] \in torn[c]
                /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({IF Bug("DoubtInMemory") THEN 0 ELSE dbt[d][c], t[c]} \cup (IF k[c] # 0 THEN {Newest({v \in dlog[d][c] : v >= k[c] /\ ~hdr(c, v)})} ELSE {}))]]
@@ -3149,7 +3211,7 @@ Protocol ==
          \/ \E s \in Disk : RecoverReplay(n, c, x, s)
     \/ \E i \in 1..Len(Writes) : Send(i)
     \/ \E n \in Node : \E x \in pin[n] : Order(n, x) \/ Reanswer(n, x) \/ Stale(n, x) \/ Refuse(n, x)
-    \/ \E m \in rm : Deliver(m) \/ PastRefuses(m) \/ FullRefuses(m)
+    \/ \E m \in rm : Deliver(m) \/ PastRefuses(m) \/ FullRefuses(m) \/ UnheardRefuses(m)
     \/ \E r \in ownw : OwnLogged(r)
     \/ \E r \in pend : Answer(r)
     \/ \E n, v \in Node : ~rlead[v] /\ Fortify(n, v)
@@ -3308,11 +3370,11 @@ VersionsGrow == \A x \in vers : x.on < x.v
 \* 7. A table that leaves a PG's interval alone never fails that PG's writes:
 \* a write tagged with table epoch e is accepted by a member holding any table
 \* in which the PG's interval is still the one it had in e, and refused by none
-\* unless a member fault failed it.
+\* unless a member fault failed it or the member restarted in the interval.
 UnchangedIntervalAccepts ==
     \A m \in rm : dnode[m.to] > 0 /\ IvAt(dnode[m.to], m.p) = m.iv =>
        /\ Accepts(m.to, m)
-       /\ "mfail" \in plan.f \/ [c |-> m.c, v |-> m.v] \notin failed[m.to]
+       /\ "mfail" \in plan.f \/ [c |-> m.c, v |-> m.v] \notin failed[m.to] \/ ~Heard(m.to, m.p, m.iv)
 
 \* 8. A new primary merges into a chunk only once it holds every version
 \* peering kept for it, and on nothing peering dropped: the version it merges on
@@ -3709,6 +3771,7 @@ MinLive2 == [p \in PGs |-> 2]
 MinLive1 == [p \in PGs |-> 1]
 MaintPG2 == [p \in PGs |-> p = 2]
 Mem3 == [p \in PGs |-> IF p = 1 THEN <<1, 2, 3>> ELSE <<2, 3>>]
+Mem3Back == [p \in PGs |-> IF p = 1 THEN <<3, 1, 2>> ELSE <<2, 3>>]
 Mem3Lead3 == [p \in PGs |-> IF p = 1 THEN <<1, 2, 3>> ELSE <<3, 2>>]
 Mem3Wide == [p \in PGs |-> IF p = 1 THEN <<1, 2, 3>> ELSE <<2, 3, 1>>]
 Nodes3 == {1, 2, 3}
@@ -4295,6 +4358,11 @@ RotDownPlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneW
 LostPlans == {[Plan(<<>>, TwoWhole, {"lostrec", "restart"}) EXCEPT !.k = 2]}
 LostDownPlans == {[Plan(<<Mark(3, "down"), Mark(1, "down"), Mark(3, "up")>>, OneWhole, {"lostrec", "restart", "aimed"}) EXCEPT !.k = 2]}
 LostAllPlans == LostPlans \cup LostDownPlans
+\* HeldReplyPlans: member 3, which leads PG 1 (Mem3Back), is down for a write and back; member 2
+\* restarts past the write's record after it answered 3's peering, or once 3
+\* recovers from it (#395). HeldReplyShort leaves out the refusals ("past"), for the negatives.
+HeldReplyShort == {Plan(<<Mark(3, "down"), Mark(3, "up")>>, OneWhole, {"lostrec", "restart", "aimed", "last"})}
+HeldReplyPlans == WithFlags(HeldReplyShort, {"past"})
 LostFillSourcePlans == WithFlags(FillSourceRestartPlans, {"lostrec"})
 \* RotTwoChunksPlans writes chunk 1, then chunk 2 once the first is acknowledged,
 \* both of PG 2: a restart after one rots may cut the other's undecided version.

@@ -20,7 +20,7 @@ func newUnfoundRig(t *testing.T, members ...Member) unfoundRig {
 	tbl := rtable(1, 2)
 	tbl.Pools[0].Replicas = 2
 	tbl.Pools[0].PGs[0].Members = members
-	c := unfoundRig{newRCluster(t, tbl), chunkIn(pg0, 1, 0)}
+	c := unfoundRig{rcluster: newRCluster(t, tbl), ch: chunkIn(pg0, 1, 0)}
 	c.acked(c.ch, 7)
 	return c
 }
@@ -229,10 +229,13 @@ func TestAMemberListedForAWriteItDroppedServesTheKeptVersion(t *testing.T) {
 
 // As above, but disk 2 restarts between its answer to peering and the list the decision gives it, so it holds X and Y only
 // gated when it persists the list, and drops Y at once. The listing still says that the copy was only ahead, also once one
-// more interval lists disk 2 again, now holding exactly X: its next restart ends it. No recovery reaches disk 2.
+// more interval lists disk 2 again, now holding exactly X: its next restart ends it. No recovery reaches disk 2. It is so
+// only with listPastRestart, else disk 2 refuses that list and answers the next interval with X as its image.
 func TestAMemberListedForAGatedWriteServesTheKeptVersion(t *testing.T) {
-	for _, again := range []bool{false, true} {
+	for i := range 4 {
+		again, past := i&1 != 0, i&2 != 0
 		c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
+		c.plant(func(p *replicaPlants) { p.listPastRestart = past })
 		c.orderY(2)
 		x := c.top(1, c.ch)
 		c.restart(1)
@@ -258,7 +261,7 @@ func TestAMemberListedForAGatedWriteServesTheKeptVersion(t *testing.T) {
 		for i := 0; i < 1_000_000 && !c.active() && c.step(); i++ {
 		}
 		c.runFor(3 * RetryAfter)
-		if c.listed(1, c.ch).ListedIn != 2 {
+		if past && c.listed(1, c.ch).ListedIn != 2 {
 			t.Fatalf("disk 2 is not listed for X in interval 2, so the test shows nothing: %+v", c.listed(1, c.ch))
 		}
 		k := uint32(3)
@@ -271,19 +274,20 @@ func TestAMemberListedForAGatedWriteServesTheKeptVersion(t *testing.T) {
 		c.interval(k, 0, Member{Disk: 1}, Member{Disk: 2})
 		c.drop = nil
 		if !c.acknowledged() {
-			t.Errorf("with one more interval %v, the chunk stays unfound though disk 2 holds X whole", again)
+			t.Errorf("with one more interval %v, listPastRestart %v, the chunk stays unfound though disk 2 holds X whole", again, past)
 		}
 	}
 }
 
 // The same, but disk 2 logs enough of another chunk for a checkpoint between the decision that lists it and its restart, so
-// its replay starts past that decision.
+// its replay starts past that decision. Disk 2 persists the list of its earlier run's answer (listPastRestart).
 func TestAnAheadListingPastACheckpointEndsAtARestart(t *testing.T) {
 	for _, writes := range []int{0, 40} {
 		tbl := rtable(1, 2)
 		tbl.Pools[0].Replicas = 2
 		tbl.Pools[0].PGs[0].Members = []Member{{Disk: 1}, {Disk: 2}}
 		c := unfoundRig{newRClusterWith(t, tbl, sim.New(1, sim.DefaultSettings()), func(cfg *Config) { cfg.Log.MaxReplayBytes = 64 * core.BlockSize }), chunkIn(pg0, 1, 0)}
+		c.plant(func(p *replicaPlants) { p.listPastRestart = true })
 		c.acked(c.ch, 7)
 		c.orderY(2)
 		x := c.top(1, c.ch)
@@ -327,6 +331,59 @@ func TestAnAheadListingPastACheckpointEndsAtARestart(t *testing.T) {
 		c.drop = nil
 		if !c.acknowledged() {
 			t.Errorf("after %d writes of another chunk, X stays unfound though disk 2 holds it whole", writes)
+		}
+	}
+}
+
+// Disk 2 alone holds the dropped Y over the acknowledged X, which then rots on the primary. Until a checkpoint of disk 2 holds
+// Y its next restart brings X back, so it is a source of X as property 19 counts one; after it no restart does, and it is none.
+func TestAnAheadCopyItsCheckpointHoldsIsNoSource(t *testing.T) {
+	for _, writes := range []int{0, 40} {
+		tbl := rtable(1, 2)
+		tbl.Pools[0].Replicas = 2
+		tbl.Pools[0].PGs[0].Members = []Member{{Disk: 1}, {Disk: 2}}
+		c := unfoundRig{newRClusterWith(t, tbl, sim.New(1, sim.DefaultSettings()), func(cfg *Config) { cfg.Log.MaxReplayBytes = 64 * core.BlockSize }), chunkIn(pg0, 1, 0)}
+		x := watchEpochs(c.rcluster, nil)
+		c.acked(c.ch, 7)
+		xv := x.acked[PoolChunk{testPool, c.ch}]
+		c.orderY(2)
+		c.restart(1)
+		c.drop = func(n int, a *core.Action) bool {
+			return a.Kind == core.ActNetSend && a.Msg.Len >= headSize && Kind(a.Msg.Body[1]) == KindRecover
+		}
+		c.interval(2, 0, Member{Disk: 1}, Member{Disk: 2})
+		other := chunkIn(pg0, 1, 1)
+		for i := range writes {
+			id := c.write(pg0, other, uint32(i%32)*core.BlockSize*8, bytes.Repeat([]byte{byte(i)}, 8*core.BlockSize))
+			c.until(id)
+			if rp := c.reply(id); rp.Status != StatusOK {
+				t.Fatalf("write %d answered %+v", i, rp)
+			}
+		}
+		c.runFor(RetryAfter)
+		if l := c.listed(1, c.ch); !l.Ahead || l.Listed != xv || l.Whole <= xv {
+			t.Fatalf("disk 2 has %+v, want it ahead of X %#x", l, xv)
+		}
+		if got := x.canSource(Member{Disk: 2}, pg0, c.ch, xv); got != (writes == 0) {
+			t.Errorf("after %d writes, before its restart, disk 2 is a source of X: %v", writes, got)
+		}
+		k := keptAt{PoolChunk{testPool, c.ch}, xv}
+		x.listedSource[k] = true
+		if x.canSource(Member{Disk: 2}, pg0, c.ch, xv) {
+			t.Errorf("after %d writes, disk 2 is a source of X though a decision listed a member that could serve X", writes)
+		}
+		delete(x.listedSource, k)
+		top := c.top(1, c.ch)
+		c.loseTop(1, top)
+		c.s.Node(0).Disk(0).StickyBad(top.LBA, top.LBA, sim.DamageRead)
+		c.restart(2)
+		c.restart(1)
+		c.interval(3, 0, Member{Disk: 1}, Member{Disk: 2})
+		c.drop = nil
+		c.runFor(40 * RetryAfter)
+		n, _ := c.reps[0].Unfound(pg0)
+		if got := x.canSource(Member{Disk: 2}, pg0, c.ch, xv); got != (n == 0) || got != (writes == 0) {
+			t.Errorf("after %d writes and its restart, disk 2 is a source of X: %v, with %d chunks unfound", writes, got, n)
 		}
 	}
 }

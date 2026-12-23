@@ -28,6 +28,13 @@ func (rr *rotRun) inject() {
 		rr.restart(rr.crashes)
 		rr.crashes = nil
 	}
+	if rr.answers {
+		if rr.r.c.s.Time() < rr.deaf {
+			rr.r.a.unheard(rr.r.c)
+		}
+		rr.restartAnswered()
+		return
+	}
 	if len(rr.regions) >= maxRotRegions || rr.r.c.s.Time() < rr.calm || !rr.rng.Chance(1, 250) {
 		return
 	}
@@ -87,15 +94,117 @@ func (rr *rotRun) inject() {
 	}
 }
 
+// maxAnswered bounds the restarts of restartAnswered in a run.
+const maxAnswered = 6
+
+// restartAnswered rots the header of a newer record of a member of PG 0's interval and restarts its node at once: one
+// time in two as the newest answer an undecided peering holds is its, so the interval's list is made of what it no
+// longer holds; and now and then once the interval is active, with the clients quiet from 20 ms before until the interval
+// ends but for one to three writes once the member serves again, which reach it in the interval it restarted in. The
+// leader hears no ask for up to four seconds from the restart. One node of a run is struck, so another copy of each
+// write is left.
+func (rr *rotRun) restartAnswered() {
+	c := rr.r.c
+	now := c.s.Time()
+	if rr.quiet && rr.struck != 0 {
+		_, e := c.table.entry(rr.r.pg())
+		n := rr.regions[0].node
+		switch {
+		case e.Interval != rr.struck || now >= rr.deaf+2_000_000:
+			rr.quiet, rr.struck, rr.allowed, rr.granted = false, 0, 0, false
+		case !rr.granted && c.reps[n] != rr.old && c.s.Node(uint32(n)).Up() && c.reps[n].Store().Serving():
+			rr.allowed, rr.granted = 1+int(rr.rng.Below(3)), true
+		}
+		return
+	}
+	if rr.answered >= maxAnswered || now < rr.deaf || now < rr.strikeAt {
+		return
+	}
+	for d, r := range c.reps {
+		if r == nil || !c.s.Node(uint32(d)).Up() {
+			continue
+		}
+		i := r.lead(rr.r.pg())
+		if i < 0 {
+			continue
+		}
+		_, e := r.table.entry(rr.r.pg())
+		l := &r.leads[i]
+		var disk uint32
+		switch {
+		case l.active && rr.quiet:
+			disk = rr.strike
+		case l.active && rr.r.busy() && rr.rng.Chance(1, 100):
+			rr.quiet, rr.strikeAt, rr.strike = true, now+20_000, e.Members[rr.rng.Below(uint64(len(e.Members)))].Disk
+			return
+		case !l.active && l.peer != nil && !l.peer.decided && len(l.peer.replies) > 0 && rr.rng.Chance(1, 2):
+			disk = l.peer.replies[len(l.peer.replies)-1].disk
+		default:
+			continue
+		}
+		n := c.node(disk)
+		if n < 0 || n == d || !upIn(e, disk, e.Interval) || !c.s.Node(uint32(n)).Up() || c.reformat[n] || !c.reps[n].Store().Serving() {
+			continue
+		}
+		ch, x, ok := rr.overtaken(n)
+		if !ok || x.Header == 0 || len(rr.regions) > 0 && rr.regions[0].node != n {
+			continue
+		}
+		rr.answered++
+		c.s.Node(uint32(n)).Disk(0).FlipBit(x.Header, 24, 0x10)
+		c.tape.Record(ch.Hash(), 0, n, "disk %d's header of %v at %s goes bad after it answered interval %d's peering, LBA %d", disk, ch, ver(x.Version), e.Interval, x.Header)
+		c.noteRot(n, ch, uint64(x.First), x.Version)
+		rr.regions = append(rr.regions, rotRegion{n, x.Header, x.Header, sim.DamageRead, ch, x.Version, rr.recordOf(n, x.Header), disk})
+		c.s.CrashRandom(uint32(n))
+		rr.deaf = now + core.Tick(rr.rng.Below(4_000_000))
+		if rr.quiet {
+			rr.struck, rr.old = e.Interval, c.reps[n]
+		}
+		return
+	}
+	rr.quiet = false
+}
+
+// unheard reports whether restartAnswered struck node n and the leader may not have heard its ask since: a removal it
+// commits before then leaves the copies that rot right after any removal would (ci-rot-moves-heard).
+func (rr *rotRun) unheard(n int) bool {
+	return rr != nil && rr.answers && len(rr.regions) > 0 && rr.regions[0].node == n && rr.r.c.s.Time() < rr.deaf+RetryAfter
+}
+
+// quieted reports whether the clients may start no write now.
+func (rr *rotRun) quieted() bool { return rr != nil && rr.quiet && rr.allowed <= 0 }
+
+// overtaken is a newest extent of one of PG 0's chunks on node n, or, both being of its last 2 ms of writes, its newest
+// extent but those: a later record in the log proves its record durable, so recovery reports it lost where it would drop
+// the log's last as torn.
+func (rr *rotRun) overtaken(n int) (core.ChunkID, Extent, bool) {
+	ch, last, ok := rr.newest(n)
+	if !ok {
+		return ch, last, false
+	}
+	end := rr.ordered[ChunkVersion{ch, last.Version}] - 2_000
+	for _, o := range rr.r.chunks {
+		if _, x, ok := rr.newestOf(n, ^core.Tick(0), o); o != ch && ok && rr.ordered[ChunkVersion{o, x.Version}] <= end {
+			return o, x, true
+		}
+	}
+	return rr.newestOf(n, end, rr.r.chunks[:]...)
+}
+
 // newest is node n's newest extent of PG 0's chunks, by when a primary first ordered its version: its last write, often
 // the record at its log's tail, which a restart then holds in doubt.
 func (rr *rotRun) newest(n int) (core.ChunkID, Extent, bool) {
+	return rr.newestOf(n, ^core.Tick(0), rr.r.chunks[:]...)
+}
+
+// newestOf is newest among the extents of chunks whose version was first ordered by end.
+func (rr *rotRun) newestOf(n int, end core.Tick, chunks ...core.ChunkID) (core.ChunkID, Extent, bool) {
 	var ch core.ChunkID
 	var got Extent
 	var at core.Tick
-	for _, c := range rr.r.chunks {
+	for _, c := range chunks {
 		for _, e := range rr.r.c.reps[n].Store().ix.overlapping(nil, testPool, c, 0, 0, int(rr.r.span/core.BlockSize)) {
-			if t := rr.ordered[ChunkVersion{c, e.Version}]; e.LBA != 0 && (got.LBA == 0 || t > at || t == at && c == ch && e.Version > got.Version) {
+			if t := rr.ordered[ChunkVersion{c, e.Version}]; e.LBA != 0 && t <= end && (got.LBA == 0 || t > at || t == at && c == ch && e.Version > got.Version) {
 				ch, got, at = c, e, t
 			}
 		}
@@ -134,7 +243,7 @@ func (rr *rotRun) restart(ns []int) {
 // and restarts them, so the PG peers holding the version in doubt or lost on every copy, the one loss of an
 // acknowledged write the design accepts, or with the spared copy down and not reached.
 func (rr *rotRun) tail() {
-	if rr == nil || rr.slots || !rr.rng.Chance(1, 2) {
+	if rr == nil || rr.slots || rr.answers || !rr.rng.Chance(1, 2) {
 		return
 	}
 	c, serving := rr.r.c, rr.serving()
@@ -330,7 +439,7 @@ func (rr *rotRun) headerRotted(n int, ch core.ChunkID, b uint16) bool {
 // errLostWitness ends a rot run that stuck tells apart: a planted error no check reports.
 var errLostWitness = errors.New("held off #324")
 
-// stuck reports whether PG 0's lead peers undecided for want of a witness of a past interval that could have taken
+// stuck reports whether a PG's lead peers undecided for want of a witness of a past interval that could have taken
 // writes, every member up in it answering lost or formatted again: the lost member ends its lostness only at the next
 // decision, and a disk formatted again never answers, so peering never decides (#324). It then lets the run go on as a
 // planted one whose only finding is errLostWitness.
@@ -340,20 +449,12 @@ func (rr *rotRun) stuck() bool {
 	}
 	c := rr.r.c
 	for n, rep := range c.reps {
-		i := rep.lead(pg0)
-		_, e := rep.table.entry(pg0)
-		if !c.s.Node(uint32(n)).Up() || i < 0 || e == nil || rep.leads[i].peer == nil || rep.leads[i].peer.decided {
+		if !c.s.Node(uint32(n)).Up() {
 			continue
 		}
-		replies := rep.leads[i].peer.replies
-		lost := func(m Member) bool {
-			return m.Mark == MarkUp && slices.ContainsFunc(replies, func(rp peerReply) bool { return rp.disk == m.Disk && rp.lost })
-		}
-		for _, past := range e.Past {
-			x := PGEntry{Members: past.Members}
-			if _, up := x.primary(); up && x.live() >= int(past.MinLive) && slices.ContainsFunc(past.Members, lost) && !slices.ContainsFunc(past.Members, func(m Member) bool {
-				return m.Mark == MarkUp && slices.Contains(c.ids, m.Disk) && !lost(m)
-			}) {
+		for i := range rep.leads {
+			l := &rep.leads[i]
+			if _, e := rep.table.entry(l.pg); e != nil && l.peer != nil && !l.peer.decided && lacksWitness(e, l.peer.replies, c.ids) {
 				c.planted, c.found = true, errLostWitness
 				return true
 			}
@@ -362,9 +463,22 @@ func (rr *rotRun) stuck() bool {
 	return false
 }
 
-// held is err, but none once stuck held the run off.
+func lacksWitness(e *PGEntry, replies []peerReply, ids []uint32) bool {
+	lost := func(m Member) bool {
+		return m.Mark == MarkUp && slices.ContainsFunc(replies, func(rp peerReply) bool { return rp.disk == m.Disk && rp.lost })
+	}
+	return slices.ContainsFunc(e.Past, func(past PastInterval) bool {
+		x := PGEntry{Members: past.Members}
+		_, up := x.primary()
+		return up && x.live() >= int(past.MinLive) && slices.ContainsFunc(past.Members, lost) && !slices.ContainsFunc(past.Members, func(m Member) bool {
+			return m.Mark == MarkUp && slices.Contains(ids, m.Disk) && !lost(m)
+		})
+	})
+}
+
+// held is err, but none once stuck or holdOffReoffered held the run off.
 func (rr *rotRun) held(found, err error) error {
-	if errors.Is(found, errLostWitness) {
+	if errors.Is(found, errLostWitness) || errors.Is(found, errReoffered) {
 		return nil
 	}
 	return err
