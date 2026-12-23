@@ -1,5 +1,5 @@
 ------------------------------- MODULE voldel -------------------------------
-\* Volume deletion (docs/design/freeing-space.md): the chunks of one filesystem volume on the
+\* Volume deletion (docs/design/volume-deletion.md): the chunks of one filesystem volume on the
 \* disks of its pool, the volume's record going from live to deleting to gone, and each disk's
 \* sweep of its chunk index for the volume, with disks that go down and come back or are declared
 \* lost, sweepers that crash mid-pass, punches lost on the way to their primary and writes that
