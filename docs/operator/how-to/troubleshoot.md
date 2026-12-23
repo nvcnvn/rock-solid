@@ -127,6 +127,10 @@ uses it.
   member returns or a rebuild adds one; its down members are refilled after `degraded_refill_after`
   (1 minute) rather than 10. A metadata group without a majority, or the control plane without a leader
   for longer than a failover, pauses every mount's writes.
+- **A metadata replica stopped** with "the log it saved on this disk can't be read back whole": it serves
+  nothing, and its disk and the rest of the node keep working. While most of its group is up, the
+  cluster replaces it by itself after `refill_after` (10 minutes); without a majority, bring the group's
+  other nodes back first, and never format their disks.
 - **Unfound chunks:** a PG lists chunks that no copy it can reach holds clean, after disks were lost.
   `explain pg` names them and which disks could still hold them. Bring a disk back if you can. If none
   will return, [give them up](disks.md#give-up-chunks-no-disk-holds).
