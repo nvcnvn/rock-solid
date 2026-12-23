@@ -31,9 +31,12 @@ type daemon struct {
 	procs  []*runProc
 	// steps are setup's requests in order, step the next to send, and advance set once its last
 	// reply is in.
-	steps   []fuseproto.Request
-	step    int
-	advance bool
+	steps []fuseproto.Request
+	step  int
+	// setups holds the IDs of the requests setup made on the mount, its predecessors' too, and setupLast the last one's.
+	setups    map[uint64]bool
+	setupLast uint64
+	advance   bool
 	// waiting is set while setup's last request sent has no reply, parked while a churn's create
 	// waits for the next churn, and churnAt is when daemon 0 next unlinks a file while its processes
 	// run.
@@ -137,9 +140,6 @@ type heldSend struct {
 	again bool
 }
 
-// setupUnique is where setup's request uniques start, above any the kernel takes.
-const setupUnique = 1 << 40
-
 // member hands the mount the membership with the disk of each replica whose node is up, as a
 // control plane's answer leaves out a node down past node_down_after, and the whole membership
 // once each is up again; up records whose disks it handed.
@@ -200,6 +200,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	if r.adversary != nil {
 		d.mount.Adversary(r.adversary.Fork())
 	}
+	d.setups = map[uint64]bool{}
 	if old != nil {
 		r.adopted(d, old)
 	}
@@ -620,6 +621,10 @@ func (d *daemon) next() {
 		}
 		return
 	}
+	// A request the kernel resent is handed on ahead of those it has queued since, any other after them.
+	if d.steps[d.step].Unique == 0 {
+		d.dry()
+	}
 	d.step++
 	d.waiting = true
 	r.resolve(&d.steps[d.step-1])
@@ -629,7 +634,11 @@ func (d *daemon) next() {
 			r.gaps[f.name] = append(r.gaps[f.name], [2]core.Tick{r.s.Time(), 0})
 		}
 	}
-	rq.Unique = max(rq.Unique, setupUnique+2*(d.stepsBefore+uint64(d.step)))
+	if rq.Unique == 0 {
+		rq.Unique = d.mount.Number()
+	}
+	d.setupLast = rq.Unique &^ fuseproto.UniqueResend
+	d.setups[d.setupLast] = true
 	d.frame = fuseproto.AppendRequest(d.frame[:0], &rq)
 	if err := d.g.Request(d.ctx, d.realtime(), d.frame, &d.out); err != nil {
 		panic(err)
@@ -845,7 +854,7 @@ func (d *daemon) answer(ev *core.Event, tok uint64) {
 
 // reply writes a reply to the mount, or takes a setup reply and sends setup's next request.
 func (d *daemon) reply(frame []byte) {
-	if u := binary.LittleEndian.Uint64(frame[8:]); u&^fuseproto.UniqueResend < setupUnique {
+	if u := binary.LittleEndian.Uint64(frame[8:]); !d.setups[u&^fuseproto.UniqueResend] {
 		// Setup's requests, which the kernel never sent, open files it may not hold.
 		switch err := d.mount.Write(frame); {
 		case errors.Is(err, sim.ErrWedged):

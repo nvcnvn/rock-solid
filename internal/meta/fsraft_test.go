@@ -1,7 +1,7 @@
 package meta
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -36,7 +36,7 @@ type fsDaemon struct {
 // volume's root and every inode ID and slot proposed through it, with leaders cut off while a
 // Txn is in flight, replicas restarted, replies lost, daemons reconnected without their
 // reservations, daemons crashed and restarted under a new session with their requests never
-// resent, and the root's creation resent, and checks the filesystem and replay invariants on the
+// resent, the root's creation resent and late copies of answered Txns delivered, and checks the filesystem and replay invariants on the
 // leader's state after every Txn; only, when set, keeps one invariant.
 func fsRaftRun(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only string) error {
 	return fsRaftRunCalls(t, seed, sp, resetRoot, only, &sim.Calls{})
@@ -48,6 +48,7 @@ func fsRaftRun(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only s
 func fsRaftRunCalls(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only string, calls *sim.Calls) error {
 	rng := rand.New(rand.NewPCG(seed, 1))
 	tw := rand.New(rand.NewPCG(seed, 3))
+	lr := rand.New(rand.NewPCG(seed, 4))
 	c := newGroup(t, 3, false)
 	c.elect()
 	plant := func() {
@@ -309,7 +310,26 @@ func fsRaftRunCalls(t testing.TB, seed uint64, sp statePlants, resetRoot bool, o
 		}
 		return rs
 	}
+	var done []Txn
 	for step := 0; step < 600; step++ {
+		if len(done) > 0 && lr.IntN(6) == 0 {
+			tx := done[lr.IntN(len(done))]
+			before, l := scan(), c.leader()
+			token++
+			calls.Open(token, "late copy", core.Tick(token))
+			c.txn(l, tx, token)
+			c.settle()
+			a, ok := c.n[l].answers[token]
+			if ok {
+				calls.Answer(token)
+			}
+			switch {
+			case ok && a.Err == nil && !a.Result.Replayed, ok && a.Err != nil && !errors.Is(a.Err, ErrForgotten):
+				replayErr = fmt.Errorf("step %d: a late copy of %x returned %+v", step, tx.Replay, a)
+			case !slices.EqualFunc(before, scan(), same):
+				replayErr = fmt.Errorf("step %d: a late copy of %x changed the state", step, tx.Replay)
+			}
+		}
 		if rng.IntN(60) == 0 {
 			ds[rng.IntN(3)] = fsDaemon{}
 		}
@@ -384,12 +404,13 @@ func fsRaftRunCalls(t testing.TB, seed uint64, sp statePlants, resetRoot bool, o
 			final := known && (res.FailedCheck < 0 || r.unsure && stored || !r.unsure && tx.Ops[res.FailedCheck].Final)
 			r.unsure = r.unsure || !known
 			switch {
-			case r.first != nil && len(txs) == 1 && !slices.EqualFunc(before, after, func(a, b KV) bool { return bytes.Equal(a.Key, b.Key) && bytes.Equal(a.Value, b.Value) }):
+			case r.first != nil && len(txs) == 1 && !slices.EqualFunc(before, after, same):
 				replayErr = fmt.Errorf("step %d: resent %x changed the state", step, tx.Replay)
 			case r.first != nil && known && !sameResult(&res, r.first, true):
 				replayErr = fmt.Errorf("step %d: resent %x returned %+v, its first final result %+v", step, tx.Replay, res, *r.first)
 			case r.first == nil && final:
 				r.first = &Result{FailedCheck: res.FailedCheck, Updated: slices.Clone(res.Updated)}
+				done = append(done, tx)
 				if r.fresh != 0 && res.FailedCheck == -1 {
 					ds[r.mount].a.Adopt(r.fresh)
 				}
@@ -430,7 +451,7 @@ func TestTheFilesystemWorkloadKeepsItsInvariantsAcrossElections(t *testing.T) {
 }
 
 // Each plant, a replay record ignored, a failed check that is not final stored as the request's
-// result and the root's creation without its check, breaks its invariant within about 5 ÷ the
+// result, no mark kept of the records dropped and the root's creation without its check, breaks its invariant within about 5 ÷ the
 // share of 500 seeds that catch it: 500, 200 and 499.
 func TestFilesystemPlantsAreCaughtAcrossElections(t *testing.T) {
 	for _, p := range []struct {
@@ -441,6 +462,7 @@ func TestFilesystemPlantsAreCaughtAcrossElections(t *testing.T) {
 	}{
 		{statePlants{replayIgnored: true}, false, invReplay, 5},
 		{statePlants{nonFinalStored: true}, false, invReplay, 5},
+		{statePlants{noMark: true}, false, invReplay, 5},
 		{statePlants{}, true, invInodeNew, 5},
 	} {
 		caught := false
