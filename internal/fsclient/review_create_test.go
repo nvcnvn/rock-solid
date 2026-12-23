@@ -117,3 +117,29 @@ func TestReviewACreateRegisteredTwiceAgainShowsAnotherNodesClose(t *testing.T) {
 		t.Errorf("the CREATE beside a stat answered size %d after a close of %d", e.Attr.Size, reviewSize)
 	}
 }
+
+// A truncating CREATE parked in a lapse as its session is fenced fails EIO with the file cut, as every call in
+// hand then may, and leaves no handle and no open.
+func TestReviewACreateHeldOverAFence(t *testing.T) {
+	h, ino := reviewFile(t)
+	u, cut := h.openThere(oTrunc)
+	h.m.left = 0
+	h.answerTxn(cut)
+	h.serve()
+	h.settle()
+	if h.answered(u) {
+		t.Fatal("answered in the lapse")
+	}
+	handles := len(h.m.handles)
+	h.m.SetSession(8, &h.out)
+	h.m.left = meta.SessionLease
+	h.m.Leased(&h.ctx, &h.out)
+	h.held = false
+	h.serve()
+	h.settle()
+	h.errno(u, EIO)
+	if n := h.m.node(ino); len(h.m.handles) != handles || n.busy != nil || h.m.opens(n) != 0 || h.m.Pending() != 0 {
+		t.Errorf("%d handles for %d, held %v, %d opens, %d requests", len(h.m.handles), handles, n.busy != nil, h.m.opens(n), h.m.Pending())
+	}
+	t.Logf("the file holds %d bytes", h.attr(ino).Size)
+}

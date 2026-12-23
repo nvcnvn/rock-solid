@@ -486,3 +486,64 @@ func TestReviewRealKernelReadBesideALocalWrite(t *testing.T) {
 }
 
 func inodeOf(st os.FileInfo) uint64 { return st.Sys().(*syscall.Stat_t).Ino }
+
+// Two GETATTRs of one file, a stat's and a read's called after another node's close, answered together: the
+// race of their two threads that a late SETATTR's or LINK's answer shares.
+func TestReviewRealKernelReadBesideAStat(t *testing.T) {
+	const rounds = 300
+	r := newRealMount(t, Config{Strict: true})
+	missed := map[result]int{}
+	for i := range rounds {
+		path := filepath.Join(r.dir, fmt.Sprintf("f%d", i))
+		if err := os.WriteFile(path, bytes.Repeat([]byte{1}, 4096), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ino := inodeOf(st)
+		buf := make([]byte, 16384)
+		_, _ = unix.Pread(int(f.Fd()), buf, 0)
+		asked := make(chan struct{}, 2)
+		r.do(func() {
+			r.first = func(q *fuseproto.Request) bool {
+				if q.Opcode != fuseproto.OpGetattr {
+					return false
+				}
+				r.held = true
+				r.m.Request(&r.ctx, r.now, q, &r.out)
+				r.serve()
+				asked <- struct{}{}
+				return true
+			}
+		})
+		done := make(chan struct{})
+		go func() {
+			_, _ = f.Stat()
+			close(done)
+		}()
+		<-asked
+		r.do(func() { r.otherNodeCloses(ino, bytes.Repeat([]byte{2}, 8192)) })
+		read := make(chan result, 1)
+		go func() {
+			n, _ := unix.Pread(int(f.Fd()), buf, 0)
+			read <- result{n, buf[0]}
+		}()
+		<-asked
+		r.do(func() {
+			r.first, r.held = nil, false
+			r.settle()
+		})
+		<-done
+		if got := <-read; got.n != 8192 || got.b != 2 {
+			missed[got]++
+		}
+		_ = f.Close()
+	}
+	t.Logf("of %d reads, those that missed the close, by length and first byte: %v", rounds, missed)
+}
