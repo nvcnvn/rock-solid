@@ -113,6 +113,10 @@ line is linked; this page says what to expect.
   file while it writes, of the same kind the readers take (`flock` and `fcntl` locks never conflict); that
   includes `truncate`, `chmod`, `chown`, `touch`, `fallocate`, `copy_file_range` and opening with
   `O_TRUNC`. No mount option turns it off. ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
+  Without a lock, any change of the file by another process on the reader's node (a write, `truncate`,
+  `fallocate`, `copy_file_range`, `chmod`, `chown`, `touch`), and more rarely an `ln` or a `stat` of it, can
+  hide another node's close from one `read` made at that moment through a file already open; the next `read`
+  sees it.
 - **`sendfile`, `splice` and `mmap` can give old bytes of a file another node changed,** even under the
   file's lock, when the program opened the file before that change. The Linux kernel hands them the pages
   the node has in memory, and does not check first whether the file changed, as it does before a `read`. If
@@ -120,8 +124,10 @@ line is linked; this page says what to expect.
   or map them, such as nginx with both `sendfile` and `open_file_cache` on; one that opens the file by path
   each time gets the current bytes. To avoid it, take the lock and then read one byte with `pread`: a
   `sendfile` after that, and a mapping of the file, new or old, show the current bytes. Opening the file
-  again after taking the lock works too, for what is sent or mapped through the new open. Or turn
-  `sendfile` off, so the program copies with plain reads.
+  again after taking the lock works too, for what is sent or mapped through the new open. But when another
+  process on the node runs `chmod`, `chown`, `touch` or `truncate` on the file at the moment of that open,
+  the new open can show the old size as well, until the one-byte `pread`. Or turn `sendfile` off, so the
+  program copies with plain reads.
   ([`sendfile` and `splice`](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#sendfile-and-splice))
 - **After a node lost its session, a change that failed with `EIO` there can still appear** a moment later,
   as on an NFS soft mount, where a call that timed out can still run on the server. A program that takes the
