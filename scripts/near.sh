@@ -69,6 +69,17 @@ invs=$(awk '/^INVARIANTS?/ { on = 1; next } /^[A-Z]/ { on = 0 } on && NF { print
 		if grep -q "^$i ==" "models/$m/$m.tla"; then echo "$i"; fi
 	done)
 
+# The trace spec's definitions the search takes. One that reads the trace stays out, and so does its line of the .cfg: the model's own holds there.
+: >"$work/near-dropped"
+awk -v dropped="$work/near-dropped" '
+	function flush() {
+		if (def ~ /[^A-Za-z0-9_](Trace|line)[^A-Za-z0-9_]/) { sub(/[^A-Za-z0-9].*/, "", def); print def >dropped } else printf "%s", def
+		def = ""
+	}
+	/^[^ \t]/ { flush(); on = /^T[A-Z][A-Za-z0-9]*(\(.*\))? ==/ }
+	on { def = def $0 "\n" }
+	END { flush() }' "models/$m/trace_$t.tla" >"$work/near-defs"
+
 # search writes module $1 in directory $2, from state $3 to depth $4, checking the invariants $5.
 search() {
 	local mod=$1 at=$2 from=$3 depth=$4 checks=$5
@@ -77,7 +88,7 @@ search() {
 		echo "\\* scripts/near.sh: trace $base's state $from of $total, $steps steps before $inv broke."
 		echo "EXTENDS $m, Integers, TLC"
 		sed -n '3,/^Trace == <</p' "$dir/trace_data.tla" | sed '$d'
-		awk '/^T[A-Z][A-Za-z0-9]*(\(.*\))? ==/ { on = 1 } /^[^ \t]/ && !/^T[A-Z][A-Za-z0-9]*(\(.*\))? ==/ { on = 0 } on' "models/$m/trace_$t.tla"
+		cat "$work/near-defs"
 		echo "NearInit =="
 		cat "$work/near-states/$from"
 		echo "NearDepth =="
@@ -90,7 +101,7 @@ search() {
 		echo "\\* scripts/near.sh $base, $steps steps back, depth $depth, from the unfixed model's state: a search aid, not the fix's regression check."
 		echo "INIT NearInit"
 		echo "NEXT Next"
-		awk '/^CONSTANTS?/ { on = 1 } /^[A-Z]/ && !/^CONSTANTS?/ { on = 0 } on' "$dir/trace_$t.cfg"
+		awk '/^CONSTANTS?/ { on = 1 } /^[A-Z]/ && !/^CONSTANTS?/ { on = 0 } on' "$dir/trace_$t.cfg" | grep -vwFf "$work/near-dropped"
 		echo "CONSTRAINT NearDepth"
 		echo "CHECK_DEADLOCK FALSE"
 		echo "INVARIANTS"
@@ -110,9 +121,9 @@ if ! awk '/^INVARIANTS?/ { on = 1; next } /^[A-Z]/ { on = 0 } on { print $1 }' "
 		mid=$(((lo + hi) / 2))
 		search near_probe "$work/near-probe" "$mid" -1 "$inv"
 		(cd "$work/near-probe" && java -Xmx"${HEAP:-4g}" -Djava.io.tmpdir="$work" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 \
-			-metadir "$work/near-meta" -config near-probe.cfg near_probe.tla) >"$work/near-probe.out" 2>&1 || true
+			-metadir "$work/near-meta" -config near-probe.cfg near_probe.tla) >"$work/near-probe.out" 2>&1 && rc=0 || rc=$?
 		rm -rf "$work/near-meta"
-		if grep -q "^Error: Invariant $inv is violated" "$work/near-probe.out"; then hi=$mid; elif grep -q '^Finished' "$work/near-probe.out"; then lo=$mid; else
+		if grep -q "^Error: Invariant $inv is violated" "$work/near-probe.out"; then hi=$mid; elif [ $rc = 0 ]; then lo=$mid; else
 			echo "near: TLC failed on the probe of state $mid:"
 			grep -m5 -E 'Error|error|Exception' "$work/near-probe.out"
 			exit 1
@@ -131,7 +142,7 @@ rm -rf "$work/near-meta"
 secs=$((SECONDS - start))
 how="searched to depth $depth in ${secs}s"
 [ "$rc" != 142 ] || how="cut at ${secs}s before depth $depth"
-grep -q '^Finished\|states generated' "$work/near.out" || [ "$rc" = 142 ] || {
+grep -q 'states generated' "$work/near.out" || [ "$rc" = 142 ] || {
 	echo "near: TLC failed on $out/$mod.tla:"
 	grep -m5 -E 'Error|error|Exception' "$work/near.out"
 	exit 1
