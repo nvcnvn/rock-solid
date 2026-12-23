@@ -2,10 +2,12 @@
 {at, runs, jobs: {run id: [job]}, runners, mac_runners (the variable MAC_RUNNERS), pulls (open ones' branches), left, reset (of the
 account's 5,000 requests an hour), hours: {hour: [requests that count, answers "not modified", which do not]}}. A dozen scripts that each asked for
 every run took 140 requests a minute at 47 runs (2026-12-22). runs holds the newest 100, every queued or running one, and the gate/ branches' of
-4 days; jobs those of the runs not completed. A reader that finds the file OLD waits: it never asks by itself."""
-import concurrent.futures, json, os, re, subprocess, time
+4 days; jobs those of the runs not completed. A reader that finds the file OLD waits: it never asks by itself.
+A cloud machine has no such loop, and cannot read the Mac's file: there every read first asks through refresh, which lets one ask a minute, whoever and
+however many they are; so does this file run as a program. GitHub refuses a cloud session the runners and MAC_RUNNERS, which stay empty there."""
+import concurrent.futures, fcntl, json, os, re, subprocess, sys, time
 
-OLD = 180
+OLD, EACH = 180, 60
 with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "hosted-jobs")) as f:
     HOSTED_JOBS = int(os.environ.get("HOSTED_JOBS") or f.read())  # the hosted jobs the account runs at once; gate-plan.sh reads it too
 FEW = 300  # requests left this hour: the rest is for pushes, dispatches and land.sh
@@ -39,6 +41,8 @@ def save(path, obj):
 
 def read(env):
     """read returns the file, or raises Old, saying why."""
+    if env.get("cloud"):
+        refresh(env)
     path = f"{env['state']}/runs/github.json"
     snap = load(path, None)
     if snap and time.time() - snap["at"] <= OLD:
@@ -126,9 +130,9 @@ def poll(env):
             if r["status"] != "completed" and rid not in active and rid not in newest:
                 runs[rid] = ask.get(f"actions/runs/{rid}", pick(RUN)) or dict(r, status="completed", conclusion="cancelled")
         runs |= active | newest
-        runners = ask.get("actions/runners?per_page=100", lambda b: [pick(("name", "status", "busy", "labels"))(r) for r in b["runners"]])
+        runners = not env.get("cloud") and ask.get("actions/runners?per_page=100", lambda b: [pick(("name", "status", "busy", "labels"))(r) for r in b["runners"]])
         pulls = ask.get("pulls?state=open&per_page=100", lambda b: [p["head"]["ref"] for p in b])
-        mac = ask.get("actions/variables/MAC_RUNNERS", lambda b: b["value"])
+        mac = not env.get("cloud") and ask.get("actions/variables/MAC_RUNNERS", lambda b: b["value"])
         jobs, at, ids = {}, {}, []
         for r in runs.values():
             rid = str(r["id"])
@@ -178,3 +182,28 @@ def poll(env):
     if os.path.exists(path + ".err"):
         os.remove(path + ".err")
     return snap
+
+
+def refresh(env):
+    """refresh makes a pass unless one was made, or refused, in the last minute; those who come meanwhile wait for it."""
+    asked = f"{env['state']}/runs/github.json.asked"
+    with open(asked, "a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        if 0 <= time.time() - float(f.read() or 0) < EACH:
+            return
+        f.truncate(0)
+        f.write(str(time.time()))
+        f.flush()
+        try:
+            poll(env)
+        except Refused:
+            pass  # read says why, once the file is old
+
+
+if __name__ == "__main__":
+    ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh")],
+                                                       capture_output=True, text=True, check=True).stdout.splitlines())
+    if not ENV["cloud"]:
+        sys.exit("poll.py: on the Mac preempt-loop.sh makes the passes")
+    refresh(ENV)

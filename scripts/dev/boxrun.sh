@@ -27,7 +27,8 @@
 # (lap) a sweep job is cancelled for the run; lap2 is Linux in Windows. The box (SYS-2, amd64) gives 8 of work.slice's 10
 # threads, less the soak, the posix suites and the jobs of its GitHub runners. Runs at once on one runner have worktrees of their own.
 # BOXRUN_RUNNER names the runners to try, in order, every 10 s (default: the list's, then "hosted local", with each
-# lent machine only if it answers as the run starts); mac is rs-ci. A runner that does not answer is not tried again in that call. A
+# lent machine only if it answers as the run starts); mac is rs-ci. On a cloud machine they are local, that machine itself (Linux, its whole
+# cpu, by its ledger), and, once it had no room for 30 s, hosted; no other is in reach. A runner that does not answer is not tried again in that call. A
 # run has a result only by its last line, which the machine prints with the command's own exit code, whatever ssh says; without it
 # boxrun stops the run there if it can reach it, records it as lost and places it again, twice at most (then exit 255). hosted: when no runner admitted the run within 30 s and GitHub's hosted runners have a slot free
 # (ci-supply.py --hosted; a gate's queued jobs and older tryruns come first, the seed sweep yields), the run goes there as one
@@ -45,6 +46,7 @@ case ${1:-} in -h | --help) sed -n '2,/^[^#]/{/^#/p;}' "$0"; exit ;; esac
 tag="$$-$(date +%s)"
 here=$(dirname "$0")
 . "$here/env.sh"
+[ -n "${BOXRUN_DRY:-}" ] || dev_keep_log boxrun
 cur='' started='' pidf='' began='' ended='' lost=0
 # A failed or lost run's output is kept in runs/failed/, named in its result line, so its cause outlives the caller's terminal.
 mkdir -p "$dev_state/runs/failed"
@@ -82,7 +84,7 @@ wt="\$HOME/runs/boxrun-${sha:0:12}-$tag"
 args="$*"
 argv=("$@")
 top=$(git rev-parse --show-toplevel)
-who=$(basename "$top")
+who=$(dev_who)
 name=$(printf %q "rock-solid boxrun $who: ${*:1:6}")
 cpu0=4
 case " $* " in *" go test "* | *" scripts/gate-test.sh "*) cpu0=3 ;; esac
@@ -219,7 +221,8 @@ gbs() { echo "$(($1 / 1024)).$(($1 % 1024 * 10 / 1024))"; }
 # caps <runner>: the cpu and GB its runs share, less what always runs there.
 caps() {
 	case $1 in
-	local) echo $(($(getconf _NPROCESSORS_ONLN) - 2)) $(($(sysctl -n hw.memsize 2>/dev/null || awk '$1 == "MemTotal:" { print $2 * 1024 }' /proc/meminfo) / 1073741824 - 12)) ;;
+	local) [ -z "$dev_cloud" ] || { echo "$(dev_machine cloud cpu) $(dev_machine cloud gb)"; return; }
+		echo $(($(getconf _NPROCESSORS_ONLN) - 2)) $(($(sysctl -n hw.memsize 2>/dev/null || awk '$1 == "MemTotal:" { print $2 * 1024 }' /proc/meminfo) / 1073741824 - 12)) ;;
 	hosted) echo 4 16 ;;
 	rs-ci) echo "$(dev_machine rs-ci cpu) $(($(dev_machine rs-ci gb) - 12))" ;;
 	*) echo "$(dev_machine "$1" cpu) $(dev_machine "$1" gb)" ;;
@@ -251,6 +254,7 @@ sshcmd() {
 	echo "$(dev_ssh_to "$1") $o"
 }
 runners() {
+	if [ -n "$dev_cloud" ]; then echo "${BOXRUN_RUNNER:-local hosted}"; return; fi
 	if [ -n "${BOXRUN_RUNNER:-}" ]; then echo "${BOXRUN_RUNNER//mac/rs-ci}"; return; fi
 	local n
 	for n in $(dev_machines vm lent server); do
@@ -396,7 +400,7 @@ macs_idle() {
 lwt="$HOME/.cache/rock-solid/boxrun/$tag" lpid=
 local_run() {
 	local job rc=0
-	job="git worktree add -q --detach $lwt $sha && cd $lwt && echo \"boxrun: local (\$(hostname -s)) at ${sha:0:8}, waited $1 s, $booking\" >&2 && exec env $runenv CI_LIMIT=\${CI_LIMIT:-1500} $cmd"
+	job="git worktree add -q --detach $lwt $sha && cd $lwt && echo \"boxrun: local (\$(hostname -s)) at ${sha:0:8}, waited $1 s, $booking\" >&2 && exec env $runenv CI_LIMIT=\${CI_LIMIT:-$([ -n "$dev_cloud" ] && echo 2000 || echo 1500)} $cmd"
 	[ -z "${BOXRUN_DRY:-}" ] || job=true
 	~/.claude/bin/res run --now --cpu "$cpu" --mem "$mem" --name "rock-solid boxrun local $who: ${args:0:60}" -- bash -c "$job" &
 	lpid=$!
@@ -453,7 +457,14 @@ hosted() {
 			return 75
 		} ;;
 	failure) rc=1 ;;
-	*) rc=255; echo "boxrun: the hosted run ended ${conclusion:-unknown to GitHub}: the command's result is unknown" >&2 ;;
+	*) if ghrun_preempted "$id"; then
+			echo "boxrun: hosted run $id was cancelled by another hand, as the Mac's preempt.py does for a gate" >&2
+			result hosted "$started" 255 lost
+			again || exit 255
+			cur='' started='' preempted=1
+			return 75
+		fi
+		rc=255; echo "boxrun: the hosted run ended ${conclusion:-unknown to GitHub}: the command's result is unknown" >&2 ;;
 	esac
 	result hosted "$started" $rc "$([ $rc != 255 ] || echo lost)"
 	cur='' started=''
@@ -490,6 +501,12 @@ echo \"\${kb:-0}\" \$o" </dev/null 2>/dev/null) || return 0
 	done
 }
 
+if [ -n "$dev_cloud" ]; then
+	for r in ${BOXRUN_RUNNER:-}; do
+		case $r in local | hosted) ;; *) echo "boxrun: $r is not in a cloud session's reach: BOXRUN_RUNNER names local (this machine) and hosted" >&2; exit 2 ;; esac
+	done
+fi
+
 # The laptops come and go, and a push to one while it is away fails only after three tries: one question tells.
 laps=
 for r in $(dev_machines lent); do
@@ -519,7 +536,7 @@ if [ -n "${BOXRUN_DRY:-}" ]; then
 fi
 
 ready=" "
-said='' later='' vmup='' spill='' why='' preempted=''
+said='' later='' vmup='' spill=$dev_cloud why='' preempted=''
 echo "boxrun: $args" >&2
 hosted_at=$((start + ${BOXRUN_SPILL:-30})) why_at=$start BOXRUN_RETRY=${BOXRUN_RETRY:-300}
 while :; do
@@ -572,7 +589,7 @@ while :; do
 	done
 	case " $(runners | xargs) " in
 	*" hosted "*)
-		[ "$ready" != " " ] || [ -n "$vmup" ] || hosted_at=0
+		[ "$ready" != " " ] || [ -n "$vmup" ] || [[ "$dev_cloud ${BOXRUN_RUNNER:-local}" == "1 "*local* ]] || hosted_at=0
 		# After a loss there another machine is tried, if one was reached at all.
 		if { [ -z "$preempted" ] || [ "$ready" = " " ]; } && (($(date +%s) >= hosted_at)); then
 			{ book hosted && hosted "$@"; } || spill=1

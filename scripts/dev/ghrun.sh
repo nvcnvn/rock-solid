@@ -4,7 +4,9 @@
 # again on exit, unless private-check.sh finds a private value in it; ghrun_workflow <workflow> sets wf_ref and wf_yaml; ghrun_dispatch <workflow> [gh workflow
 # run flags] sets id; ghrun_started <id> and ghrun_wait <id> wait, the second setting conclusion; ghrun_tails <id> prints each
 # failed job's log tail; ghrun_hosted <jobs> <asked> [queue] takes hosted slots; ghrun_line and ghrun_ahead keep tryrun.sh's line; ghrun_cancel_sweep; ghrun_cancel <id> <workflow name> <branch> <reason>.
-# Every waiter reads its run's status from poll.py's file, so a wait costs no request.
+# Every waiter reads its run's status from poll.py's file, so a wait costs no request; on a cloud machine it asks, one a minute for all (dev_github).
+# There each run dispatched is a line of runs/own-runs.tsv (id, workflow, branch, jobs, time): cancel.sh takes only those, and
+# ci-supply.py counts their jobs.
 # A request GitHub refuses is never an answer: ghrun_ask asks again.
 # Messages start with the sourcing script's name.
 prog=$(basename "$0" .sh)
@@ -19,7 +21,8 @@ ghrun_ask() {
 		rc=0
 		gh "$@" >"$d/out" 2>"$d/err" || rc=$?
 		[ $rc != 0 ] || { cat "$d/out"; rm -rf "$d"; return 0; }
-		if ((rc == 126 || rc == 127)) || { grep -qiE 'HTTP 4|not found|could not find' "$d/err" && ! grep -qiE 'HTTP 4(03|08|29)|rate limit' "$d/err"; }; then
+		# A cloud session's proxy answers 403 to what it never permits, and that stays so.
+		if ((rc == 126 || rc == 127)) || grep -qE 'not (permitted|supported|allowed|enabled) .*prox' "$d/err" || { grep -qiE 'HTTP 4|not found|could not find' "$d/err" && ! grep -qiE 'HTTP 4(03|08|29)|rate limit' "$d/err"; }; then
 			cat "$d/err" >&2; rm -rf "$d"; return 1
 		fi
 		[ -n "$said" ] || { said=1; echo "$prog: $(date +%H:%M): no answer from GitHub yet, asking again every 2 minutes: $(head -1 "$d/err")" >&2; }
@@ -106,11 +109,12 @@ ghrun_hosted() {
 	((n == 0)) || { refused="hosted has $n older tryruns waiting"; return 1; }
 	read -r got free queued _ tries cap gates <<<"$(python3 "$(dirname "${BASH_SOURCE[0]}")/ci-supply.py" --hosted "$1" ${3:+"$3"} 2>/dev/null)" || true
 	case $got in
-	yes) return 0 ;;
+	yes) ghrun_jobs=$1; return 0 ;;
 	sweep) echo "$prog: cancelling the seed sweep for $1 hosted slots" >&2; ghrun_cancel_sweep; return 0 ;;
 	'') refused="hosted: no answer from GitHub in 3 minutes" ;;
 	*)
-		if ((gates > 0)); then refused="hosted has $gates gate runs waiting for runners"
+		if [ -n "$dev_cloud" ] && ((gates == 0)); then refused="hosted has $tries jobs of this machine queued or running, of $cap it may have, and $free free slots"
+		elif ((gates > 0)); then refused="hosted has $gates gate runs waiting for runners"
 		elif ((tries + $1 > cap)); then refused="hosted has $tries try jobs queued or running, $1 more would pass the cap of $cap"
 		else refused="hosted has $free free slots for $1 jobs: $queued jobs queued for its 20"; fi ;;
 	esac
@@ -154,6 +158,7 @@ ghrun_dispatch() {
 		sleep 2
 	done
 	[ -n "$id" ] || { echo "$prog: the dispatched run did not appear" >&2; exit 255; }
+	[ -z "$dev_cloud" ] || printf '%s\t%s\t%s\t%s\t%s\n' "$id" "${wf%.yml}" "$branch" "${ghrun_jobs:-1}" "$(date +%s)" >>"$dev_state/runs/own-runs.tsv"
 }
 
 # ghrun_started <id> returns once a job of the run has a runner: GitHub calls a run in progress from its first job's start, up to
@@ -189,6 +194,13 @@ ghrun_wait() {
 	# shellcheck disable=SC2034 # the caller's
 	conclusion=$(jq -r --argjson run "$run" 'if any(.jobs[]; .conclusion == "failure" or .conclusion == "timed_out") then "failure" else $run.conclusion end' <<<"$jobs")
 	jq -r '.jobs[] | "\(.name) \(.conclusion) \(((.completed_at // .started_at | fromdate) - (.started_at | fromdate)) / 60 | floor) min"' <<<"$jobs" || true
+}
+
+# ghrun_preempted <id>: on a cloud machine, whether a run that ended cancelled was so by another hand, most likely the Mac's preempt.py for a
+# gate: its holds are on the Mac, so a waiter here cannot see one.
+# shellcheck disable=SC2154 # ghrun_wait's
+ghrun_preempted() {
+	[ -n "$dev_cloud" ] && [ "$conclusion" = cancelled ] && ! grep -qs ": cancelled run $1 " "${GHRUN_CANCEL_LOG:-$dev_state/runs/cancelled.log}"
 }
 
 # Each failed job's own tail: one combined tail shows only the job that failed last.

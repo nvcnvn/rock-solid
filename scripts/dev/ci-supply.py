@@ -7,6 +7,8 @@ queued or running on hosted, the cap on those, and gate runs with a hosted job q
 gate's jobs wait or are to come (its plan, or lane.py's lint before its push, is under way), else TRY_IDLE; with queue, N jobs within TRY_BUSY may go though no slot is
 free, to wait at GitHub. It counts from poll.py's file, as everything here does, less the slots given out since (runs/hosted-claims.json),
 under a lock: every waiting boxrun and tryrun asks it, twenty at one moment. While that file is old it prints only why.
+On a cloud machine it counts what GitHub shows that session, which is no runner but hosted; N jobs may go while no gate waits, the caps above hold and
+the machine's own runs (runs/own-runs.tsv) have at most CLOUD_JOBS with them; the sweep is never cancelled, and there is no ADVICE: that is the coordinator's.
 Read-only: it never cancels, reruns or kills anything; an ADVICE line says what the coordinator could do."""
 import calendar, json, os, re, subprocess, sys, time
 from collections import Counter
@@ -22,7 +24,12 @@ KEYS = sys.argv[1:] == ["--advice-keys"]
 ONLY = KEYS or sys.argv[1:] == ["--advice"]
 HOSTED = int(sys.argv[2]) if sys.argv[1:2] == ["--hosted"] else 0
 # 15 and 30 of 40: a gate has about 21 hosted jobs, so one that comes to an idle account finds half of its runners free, and preempt.py makes it more.
+CLOUD_JOBS = 3
 TRY_BUSY, TRY_IDLE = poll.HOSTED_JOBS * 3 // 8, poll.HOSTED_JOBS * 3 // 4
+
+
+if ENV["cloud"] and ONLY:
+    sys.exit("ci-supply.py --advice: this is for the coordinator, on the Mac: a cloud session places only its own runs")
 
 
 def sh(args, timeout=60):
@@ -38,6 +45,8 @@ def cls(labels):
     for c in CLASSES:
         if c in s:
             return c
+    if ENV["cloud"] and "self-hosted" in s and len(s) > 1:
+        return min(s - {"self-hosted"})  # the list of machines there names none of the Mac's
     return "hosted" if any(l.startswith("ubuntu") for l in s) else "other"
 
 
@@ -113,6 +122,19 @@ for run in runs:
         what = "nightly deep models (a cancelled deep config reruns from the start next night)" if wf == "models" else wf
         hogs.append(f"{rid} {what} holds {rr['hosted']} hosted")
 
+own_hosted = 0
+if ENV["cloud"]:
+    try:
+        with open(f"{ENV['state']}/runs/own-runs.tsv") as f:
+            own = {r[0]: int(r[3]) for r in (l.rstrip("\n").split("\t") for l in f)}
+    except OSError:
+        own = {}
+    for run in runs:
+        rid = str(run["databaseId"])
+        if rid in own:
+            listed = [j for j in SNAP["jobs"].get(rid, []) if j["status"] != "completed"]
+            own_hosted += sum(cls(j["labels"]) == "hosted" for j in listed) if SNAP["jobs"].get(rid) else own[rid]
+
 if HOSTED:
     import fcntl
     pushing = subprocess.run(["pgrep", "-f", r"lane\.py (ship|batch|batch-drop|plan --go)( |$)"], capture_output=True).returncode == 0
@@ -127,6 +149,11 @@ if HOSTED:
         cap = TRY_BUSY if gates_wait or gates_come or pushing else TRY_IDLE
         fits = not gates_wait and tries + HOSTED <= cap
         word = "yes" if fits and free >= HOSTED else "sweep" if fits and sweep_hosted and not queued["hosted"] else "no"
+        if ENV["cloud"]:
+            if own_hosted + taken + HOSTED > CLOUD_JOBS:
+                fits, tries, cap = False, own_hosted + taken, CLOUD_JOBS
+            # The sweep's slots are not a cloud session's to take: a run that queues behind them is for the Mac's preempt.py to help.
+            word, sweep_hosted = "yes" if fits and free >= HOSTED else "no", 0
         if word == "no" and fits and sys.argv[3:] == ["queue"] and tries + HOSTED <= TRY_BUSY:
             word = "sweep" if sweep_hosted else "yes"
         if word != "no":
@@ -135,14 +162,35 @@ if HOSTED:
     sys.exit(0)
 
 say("class      online busy | running queued")
-for c in ("hosted", *CLASSES):
-    on = poll.HOSTED_JOBS if c == "hosted" else online[c]
+for c in ("hosted", *(CLASSES or sorted((set(running) | set(queued)) - {"hosted"}))):
+    on = poll.HOSTED_JOBS if c == "hosted" else "?" if ENV["cloud"] else online[c]
     say(f"{c:<10} {on:>6} {busy[c]:>4} | {running[c]:>7} {queued[c]:>6}")
 hour = [f"{n} at {h[-2:]}h ({same} more unchanged, not counted)" for h, (n, same) in list(SNAP["hours"].items())[-2:]]
 say(f"GitHub requests of the poller: {', '.join(hour)}; {SNAP['left']} left of the account's until {time.strftime('%H:%M', time.localtime(SNAP['reset']))}")
 say("")
 for l in lines:
     say(l)
+
+def queue_times():
+    """queue_times says how long boxrun's runs waited: from its call to its run's start on a runner or a hosted job."""
+    try:
+        with open(ENV["state"] + "/runs/run-queue.tsv") as f:
+            rows = [l.rstrip("\n").split("\t") for l in f][1:]
+        day = [r for r in rows if float(r[1]) > time.time() - 86400]
+    except (OSError, ValueError, IndexError):
+        day = []
+    if day:
+        w = sorted(int(r[2]) for r in day)
+        by = Counter(r[3] for r in day)
+        say(f"boxrun queue, last 24 h: {len(w)} runs, p50 {w[len(w) // 2]} s, p90 {w[min(len(w) - 1, len(w) * 9 // 10)]} s, "
+            f"max {w[-1]} s; " + " ".join(f"{k} {n}" for k, n in by.most_common()))
+
+
+if ENV["cloud"]:
+    say(f"\nthis machine: {own_hosted} of its {CLOUD_JOBS} hosted jobs queued or running; its ledger:")
+    say(sh([os.path.expanduser("~/.claude/bin/res"), "ls"]).rstrip())
+    queue_times()
+    sys.exit(0)
 
 advice = []
 
@@ -229,19 +277,7 @@ if room:
     advise("the Mac is full", f"{len(stuck)} requests wait 5+ min for the Mac ({'; '.join(w[3][:50] for w in stuck[:4])}) while there is room on {', '.join(room)}: "
                   "a package, seed or TLC run among them goes through scripts/dev/boxrun.sh; lint and pregate stay.")
 
-# Queue time: from boxrun.sh's call to its run's start on a runner or a hosted job.
-q = ENV["state"] + "/runs/run-queue.tsv"
-try:
-    with open(q) as f:
-        rows = [l.rstrip("\n").split("\t") for l in f][1:]
-    day = [r for r in rows if float(r[1]) > time.time() - 86400]
-except (OSError, ValueError, IndexError):
-    day = []
-if day:
-    w = sorted(int(r[2]) for r in day)
-    by = Counter(r[3] for r in day)
-    say(f"boxrun queue, last 24 h: {len(w)} runs, p50 {w[len(w) // 2]} s, p90 {w[min(len(w) - 1, len(w) * 9 // 10)]} s, "
-        f"max {w[-1]} s; " + " ".join(f"{k} {n}" for k, n in by.most_common()))
+queue_times()
 
 log = ENV["state"] + "/runs/ci-util.tsv"
 with open(log, "a") as f:
