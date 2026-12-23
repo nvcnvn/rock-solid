@@ -300,6 +300,8 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 
 	buffering.ok(buffering.write(ino, bfh, 512, words(11, 512, 512)))
 	buffering.ok(buffering.sync(fuseproto.OpRelease, ino, bfh))
+	h.ok(h.write(ino, fh, 0, words(11, 0, 64)))
+	h.ok(h.datasync(ino, fh))
 
 	setlk(fh, 1, 0, wholeFile, fuseproto.LockWrite)
 	h.ok(h.write(ino, fh, 0, words(13, 0, 64)))
@@ -351,6 +353,7 @@ var recallPlants = []struct {
 	{"timesLeaveWrites", plants{timesLeaveWrites: true}},
 	{"raiseLetsGo", plants{raiseLetsGo: true}},
 	{"syncsNothing", plants{syncsNothing: true}},
+	{"datasyncUnstamped", plants{datasyncUnstamped: true}},
 	{"flushSkipped", plants{flushSkipped: true}},
 	{"truncShownSkipped", plants{truncShownSkipped: true}},
 	{"freesFirst", plants{freesFirst: true}},
