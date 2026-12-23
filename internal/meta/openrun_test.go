@@ -18,6 +18,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/clock"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 const (
@@ -108,6 +109,8 @@ type openRun struct {
 	// calls are the clients' calls, forgotten when a client's node boots; quiet is when the faults stopped.
 	calls sim.Calls
 	quiet core.Tick
+	// conform keeps the steps scripts/conform.sh checks, nil for none.
+	conform *purgeTrace
 }
 
 type openHeld struct{ inode, session uint64 }
@@ -330,6 +333,7 @@ func (r *openRun) faults() {
 			r.tape.Record(sessionStep(f.session), 0, -1, "session %d is fenced in table version %d", f.session, f.version)
 			j, _ := slices.BinarySearchFunc(r.tab.Sessions, f.session, cmpSession)
 			r.tab.Sessions[j].Fenced = f.version
+			r.conform.group(trace.PurgeFences, f.session, f.version)
 			continue
 		}
 		r.tab.Acked = max(r.tab.Acked, f.version)
@@ -411,11 +415,12 @@ func (m *openRep) boot(n *sim.Node) {
 	rng := n.Fork()
 	m.flight, m.sv, m.seen = nil, NewServer(), ownSeen{}
 	m.sv.reg.plant, m.sv.Lease = m.r.plant, openLease
+	m.sv.SetTrace(m.r.conform.on(uint32(m.i)))
 	m.loop = n.Start(sim.MachineFunc(m.onEvent), n.Disk(0))
 	n.Call(m.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
 		h, g := lease.NewHolder(lease.DefaultConfig), lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), lease.Time{})
 		cfg := Config{Raft: raftshard.Config{Group: dataGroup, ID: uint64(m.i) + 1, Storage: st, Seed: rng.Uint64(), Timer: 1, Holder: h, Grantor: g},
-			Tree: lsm.Config{MaxPiece: 64 << 10}, CheckEvery: runCheckEvery}
+			Tree: lsm.Config{MaxPiece: 64 << 10}, CheckEvery: runCheckEvery, Trace: m.r.conform.on(uint32(m.i))}
 		var peers []core.NodeID
 		for j := range 3 {
 			cfg.Raft.Peers = append(cfg.Raft.Peers, raftshard.Peer{ID: uint64(j) + 1, Node: core.NodeID{Node: uint32(j)}})
@@ -534,6 +539,7 @@ func (c *openClient) boot(n *sim.Node) {
 	r.tape.Record(sessionStep(r.tab.Next), 0, 3+c.i, "client %d starts with session %d", c.i, r.tab.Next)
 	r.tab.Next++
 	r.tab.Sessions = append(r.tab.Sessions, SessionEntry{ID: c.session, Node: uint32(3 + c.i)})
+	r.conform.group(trace.PurgeBegins, c.session, 0)
 	r.tell()
 	m := oneShard(0)
 	rt, err := NewRouter(&m, readRouter)
@@ -669,6 +675,7 @@ func (c *openClient) act(ctx *core.Context) {
 	case c.r.rng.Chance(1, 2):
 		c.r.opens = slices.DeleteFunc(c.r.opens, func(h openHeld) bool { return h == openHeld{c.inode, c.session} })
 		c.open = false
+		c.r.conform.file(c.inode, c.session, trace.FileReleased)
 		c.read(ctx, c.key(c.inode, InodeAttr, nil), RegRelease, stepRelease)
 	default:
 		c.read(ctx, c.key(c.inode, InodeAttr, nil), RegNone, stepAttr)
@@ -731,10 +738,12 @@ func (c *openClient) settle(ctx *core.Context) {
 			c.r.t.Fatal(err)
 		}
 		c.inode = inode
+		c.r.conform.file(inode, c.session, trace.FileOpening)
 		c.read(ctx, c.key(inode, InodeAttr, nil), RegOpen, stepOpen)
 	case stepOpen:
 		if len(kvs) == 1 && DecodeAttr(kvs[0].Value, &c.attr) == nil && c.attr.Nlink > 0 {
 			c.open = true
+			c.r.conform.file(c.inode, c.session, trace.FileOpened)
 			c.r.opens = append(c.r.opens, openHeld{c.inode, c.session})
 		}
 	case stepAttr:
