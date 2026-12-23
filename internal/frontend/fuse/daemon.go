@@ -92,6 +92,7 @@ type Daemon struct {
 	refused error
 	broken  error
 	creds   fsclient.Creds
+	callers string
 	// state is the mount's state memfd, -1 until State makes it or Adopt keeps its predecessor's;
 	// st and sbuf are its contents.
 	state int
@@ -144,7 +145,10 @@ func (d *Daemon) Params() (fuseproto.Params, bool) { return d.g.Params() }
 func (d *Daemon) NodeLocalLocks() bool { return d.g.NodeLocalLocks() }
 
 // Fact fills f with what the mount knows of itself at now (fsclient.Mount.Fact).
-func (d *Daemon) Fact(now core.Tick, f *ops.Mount) { d.g.Fact(now, f) }
+func (d *Daemon) Fact(now core.Tick, f *ops.Mount) {
+	d.g.Fact(now, f)
+	f.Callers = d.callers
+}
 
 // Losses appends to dst the writes the mount lost with no process left to be told since its last call.
 func (d *Daemon) Losses(dst []fsclient.Loss) []fsclient.Loss { return d.g.Losses(dst) }
@@ -329,7 +333,7 @@ func (d *Daemon) opener(p fsclient.Opener) *fsclient.Creds {
 	pid := p.PID
 	proc := "/proc/" + strconv.FormatUint(uint64(pid), 10)
 	if p.Call {
-		return &fsclient.Creds{Call: waitsIn(pid, func() ([]byte, error) { return os.ReadFile(proc + "/syscall") })}
+		return &fsclient.Creds{Call: d.callOf(pid, func() ([]byte, error) { return os.ReadFile(proc + "/syscall") })}
 	}
 	b, err := os.ReadFile(proc + "/status")
 	if err != nil || pid == 0 || !parseStatus(b, &d.creds) {

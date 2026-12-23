@@ -13,9 +13,6 @@ import (
 // The call another process's thread waits in is read from this kernel's /proc, that of one in a
 // user namespace of its own too: dd fills a pipe nobody reads and waits in write.
 func TestTheCallOfAnotherProcessIsReadFromThisKernel(t *testing.T) {
-	if err := CallsReadable(); err != nil {
-		t.Skipf("this process may read no other's call: %v", err)
-	}
 	for _, apart := range []bool{false, true} {
 		r, w, err := os.Pipe()
 		if err != nil {
@@ -36,12 +33,16 @@ func TestTheCallOfAnotherProcessIsReadFromThisKernel(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = c.Process.Kill(); _ = c.Wait() }()
+		d := New(Config{})
 		var got *fsclient.Creds
 		for range 200 {
-			if got = New(Config{}).opener(fsclient.Opener{PID: uint32(c.Process.Pid), Call: true}); got.Call == fsclient.CallWrite {
+			if got = d.opener(fsclient.Opener{PID: uint32(c.Process.Pid), Call: true}); got.Call == fsclient.CallWrite || d.Callers() != "" {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
+		}
+		if why := d.Callers(); why != "" {
+			t.Skipf("in a user namespace of its own %t: this process may not read its child's call: %s", apart, why)
 		}
 		if got.Call != fsclient.CallWrite {
 			t.Errorf("in a user namespace of its own %t: a process that waits in write gives call %d", apart, got.Call)

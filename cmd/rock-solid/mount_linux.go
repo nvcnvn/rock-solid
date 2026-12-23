@@ -42,8 +42,7 @@ type mount struct {
 	since, loggedAt          core.Tick
 	losses                   []fsclient.Loss
 	detached                 bool
-	// callers is why the daemon can't read a caller's system call (fuse.CallsReadable).
-	callers string
+	callersLogged            bool
 }
 
 // logAfter is how long a mount waits before its log says why, and stuckAfter how long it may take
@@ -53,10 +52,6 @@ const logAfter, stuckAfter core.Tick = 5_000_000, 30_000_000
 func newMount(cfg nodeConfig, td *tcp.Driver, pr *node.Process) *mount {
 	m := &mount{drv: &mountDriver{Driver: td}, path: cfg.MountPath, holder: cfg.Holder, adoptOlder: cfg.AdoptOlderState, pr: pr}
 	m.Daemon = fuse.New(fuse.Config{Volume: cfg.Mount, Inc: rand.Uint64(), StateFailed: m.unhold})
-	if err := fuse.CallsReadable(); err != nil {
-		m.callers = err.Error()
-		log.Printf("mount %s: cannot tell a program's truncate from the kernel's own after a failed O_DIRECT write, so one may fail with EIO: %v", m.path, err)
-	}
 	return m
 }
 
@@ -125,6 +120,7 @@ func (m *mount) do(ctx *core.Context, p *node.Process) {
 	p.Steps = p.Steps[:0]
 	m.logRefused()
 	m.logLosses()
+	m.logCallers()
 	m.logWaiting(ctx)
 }
 
@@ -185,6 +181,14 @@ func (m *mount) logRefused() {
 	}
 }
 
+// logCallers logs once that the daemon could not read which call a truncate came from.
+func (m *mount) logCallers() {
+	if why := m.Callers(); why != "" && !m.callersLogged {
+		m.callersLogged = true
+		log.Printf("mount %s: cannot always tell a program's truncate from the kernel's own after a failed O_DIRECT write, so one may fail with EIO: %s", m.path, why)
+	}
+}
+
 // logLosses logs each file whose writes were lost with no program that could have written them left to tell.
 func (m *mount) logLosses() {
 	m.losses = m.Losses(m.losses[:0])
@@ -217,7 +221,7 @@ func (m *mount) logWaiting(ctx *core.Context) {
 
 // fact is the mount as the node's facts show it at ctx.Now.
 func (m *mount) fact(ctx *core.Context) ops.Mount {
-	f := ops.Mount{Volume: m.Volume(), Path: m.path, State: "mounted", Callers: m.callers}
+	f := ops.Mount{Volume: m.Volume(), Path: m.path, State: "mounted"}
 	m.Fact(ctx.Now, &f)
 	switch {
 	case errors.Is(m.pr.Err, meta.ErrOldRelease):

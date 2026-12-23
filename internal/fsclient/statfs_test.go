@@ -102,6 +102,32 @@ func TestAVolumeFilledFromTwoNodesOvershootsByAtMostOneCachePeriod(t *testing.T)
 	}
 }
 
+// What one node writes with O_DIRECT and does not fsync counts against the volume's size on another, but for
+// what its last two raises of the allocation added.
+func TestAnotherNodesDirectGrowthCountsInTheVolumesSize(t *testing.T) {
+	const chunks = 80
+	a := newMount(t, Config{Size: chunks * core.ChunkSize})
+	a.ctx.Now = 1
+	b := otherNode(a)
+	b.m.cfg.Size = a.m.cfg.Size
+	total := 0
+	for i, h := range []*mount{a, b} {
+		ino, fh := h.create(meta.RootInode, string(rune('a'+i)))
+		for c := range uint64(chunks * 3 / 4) {
+			h.ctx.Now += StatfsCache
+			if errno, _ := h.reply(h.send(directAt(ino, fh, (c+1)*core.ChunkSize-pieceLen))); errno == int32(ENOSPC) && h == b {
+				break
+			} else if errno != 0 {
+				t.Fatalf("a write failed with errno %d", errno)
+			}
+			total++
+		}
+	}
+	if total > chunks+2*maxRaise {
+		t.Errorf("the volume of %d chunks took %d", chunks, total)
+	}
+}
+
 // A node's own writes since its last sum count against the volume's size while the next sum is in
 // flight: the write that starts a sum past the cache is refused when the node already filled the
 // volume, so the node never overshoots its own writes.
