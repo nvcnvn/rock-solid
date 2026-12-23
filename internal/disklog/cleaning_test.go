@@ -117,30 +117,38 @@ func TestWhatTheCleanerMayFree(t *testing.T) {
 	}
 }
 
-// The first manifest is the oldest recovery may load only once a segment header names it: until
-// then a restart loads none and replays every record, so no segment is cleanable, although that
-// manifest's replay points pass a closed segment's records.
-func TestNoSegmentIsCleanableBeforeAHeaderNamesTheFirstManifest(t *testing.T) {
-	h := formatted(t, 1<<16*core.BlockSize, testConfig(0))
-	var hot uint32
-	roll := func() uint32 {
-		for i, from := 0, hot; ; i++ {
-			tk := h.submit(disklog.Hot, h.write(uint32(i%16), 1, uint64(i+1)))
-			h.run()
-			if hot = h.durableOf(tk).Segment; from != 0 && hot != from {
-				return from
+// A segment is cleanable by the oldest manifest a restart may load, and a restart loads the newest
+// one a segment header names: a manifest durable but not named yet frees none, although its replay
+// points pass a closed segment's records. Freed then, the segment takes away records that a restart
+// on the manifest before, or on none, would replay.
+func TestNoSegmentIsCleanableByAManifestNoHeaderNames(t *testing.T) {
+	for _, planted := range []bool{false, true} {
+		cfg := testConfig(0)
+		cfg.Plants.FreedByNewest = planted
+		h := formatted(t, 1<<16*core.BlockSize, cfg)
+		var hot uint32
+		roll := func() uint32 {
+			for i, from := 0, hot; ; i++ {
+				tk := h.submit(disklog.Hot, h.write(uint32(i%16), 1, uint64(i+1)))
+				h.run()
+				if hot = h.durableOf(tk).Segment; from != 0 && hot != from {
+					return from
+				}
+				from = hot
 			}
-			from = hot
 		}
-	}
-	closed := roll()
-	h.checkpointPieces(nil, 1, 100)
-	if h.log.Cleanable(closed) {
-		t.Fatalf("segment %d is cleanable before a header names the first manifest (named LSN %d)", closed, h.log.NamedLSN())
-	}
-	roll()
-	if !h.log.Cleanable(closed) {
-		t.Fatalf("segment %d is not cleanable once a header names the manifest past it", closed)
+		for _, before := range []string{"no manifest", "the manifest before"} {
+			closed := roll()
+			h.checkpointPieces(nil, 1, 100)
+			if got := h.log.Cleanable(closed); got != planted {
+				t.Fatalf("planted %v: a restart loads %s and replays segment %d (named LSN %d, newest %d): cleanable %v",
+					planted, before, closed, h.log.NamedLSN(), h.log.Manifest().LSN, got)
+			}
+			roll()
+			if !h.log.Cleanable(closed) {
+				t.Fatalf("planted %v: segment %d is not cleanable once a header names the manifest past it", planted, closed)
+			}
+		}
 	}
 }
 
