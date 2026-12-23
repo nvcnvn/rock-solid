@@ -450,7 +450,11 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if m.asksCall(o, out) {
 			return
 		}
-		if !m.undoes(o, n) {
+		if m.undone(o, n) {
+			m.attrSet(o, n, ino, out)
+			return
+		}
+		if m.mayUndo(o, n) {
 			m.fail(o, EIO, out)
 			return
 		}
@@ -582,21 +586,26 @@ func (m *Machine) setattr(o *op, out *Output) {
 			m.empty(o, out)
 			return
 		}
-		a := shown(n)
-		var valid timeout
-		if a.Mode&meta.ModeType == meta.ModeFile {
-			// The kernel takes this mtime without dropping pages (fuse_do_setattr), which may predate
-			// another node's commit: shown 1 ns short with no timeout, the next fetch's mtime differs
-			// and drops them, so the lock's next holder reads that commit.
-			a.Mtime--
-			n.size, n.told, n.mtime, n.top = a.Size, a.Size, a.Mtime, a.Mtime
-		} else {
-			_, valid = m.timeouts(ino, a.Mode)
-		}
-		fa := fuseAttr(ino, &a)
-		out.Replies = fuseproto.AppendAttr(out.Replies, o.req.Unique, valid.sec, valid.nsec, &fa)
-		m.end(o, out)
+		m.attrSet(o, n, ino, out)
 	}
+}
+
+// attrSet answers o, a SETATTR of ino, with the attributes n shows.
+func (m *Machine) attrSet(o *op, n *node, ino uint64, out *Output) {
+	a := shown(n)
+	var valid timeout
+	if a.Mode&meta.ModeType == meta.ModeFile {
+		// The kernel takes this mtime without dropping pages (fuse_do_setattr), which may predate
+		// another node's commit: shown 1 ns short with no timeout, the next fetch's mtime differs
+		// and drops them, so the lock's next holder reads that commit.
+		a.Mtime--
+		n.size, n.told, n.mtime, n.top = a.Size, a.Size, a.Mtime, a.Mtime
+	} else {
+		_, valid = m.timeouts(ino, a.Mode)
+	}
+	fa := fuseAttr(ino, &a)
+	out.Replies = fuseproto.AppendAttr(out.Replies, o.req.Unique, valid.sec, valid.nsec, &fa)
+	m.end(o, out)
 }
 
 // errResend reports a Txn answer that promises nothing about whether it applied, so it goes again.
