@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -63,7 +65,7 @@ func TestAChangeIsExcusedOnlyWhileAnUnansweredGrantMayBeLeft(t *testing.T) {
 }
 
 // A cut whose purge is pending excuses the loss of another process's write past it only until the
-// write's own node drained it.
+// write's own node took it.
 func TestACutExcusesNoWriteCalledAfterItsNodesDrain(t *testing.T) {
 	r := &fsRun{s: sim.New(1, sim.DefaultSettings())}
 	r.hist = sim.NewHistory(r.s, 1)
@@ -74,15 +76,55 @@ func TestACutExcusesNoWriteCalledAfterItsNodesDrain(t *testing.T) {
 		cut   cut
 		wants bool
 	}{
-		{"no drain yet", cut{at: 50}, true},
-		{"another node's drain", cut{at: 50, took: [maxClients]core.Tick{0: 60}}, true},
-		{"its own node's drain", cut{at: 50, took: [maxClients]core.Tick{1: 60}}, false},
-		{"its own node's drain after the call", cut{at: 50, took: [maxClients]core.Tick{1: 110}}, true},
+		{"taken by no node", cut{at: 50}, true},
+		{"taken by another node", cut{at: 50, took: [maxClients]core.Tick{0: 60}}, true},
+		{"taken by its own node", cut{at: 50, took: [maxClients]core.Tick{1: 60}}, false},
+		{"taken by its own node after the call", cut{at: 50, took: [maxClients]core.Tick{1: 110}}, true},
 		{"purged", cut{at: 50, purged: 60}, false},
 	} {
 		if got := r.mayCut(w, 10, []cut{c.cut}); got != c.wants {
 			t.Errorf("%s: excused %v, want %v", c.name, got, c.wants)
 		}
+	}
+}
+
+// A drain whose read failed brought its node no cut: a write called after it may still be cut, and one
+// called after the next drain, whose read is answered, may not.
+func TestADrainWhoseReadFailedTookNoCut(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(8192)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	h.now += 1000
+	b := otherNode(h)
+	b.now = h.now
+	b.resize(ino, 10)
+
+	r := &fsRun{s: sim.New(1, sim.DefaultSettings())}
+	r.hist = sim.NewHistory(r.s, 2)
+	r.tg.cuts = map[uint64][]cut{ino: {{at: 50, size: 10, ctime: h.attr(ino).Ctime}}}
+	r.s.Advance(100)
+	d := &daemon{r: r, k: 1, g: &Mount{m: h.m}, procs: []*runProc{{ino: ino}}}
+	mayCut := func() bool {
+		d.noteTaken()
+		r.s.Advance(r.s.Time() + 10)
+		w := &ghostWrite{op: r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileWrite}), daemon: d.k}
+		return r.mayCut(w, 10, r.tg.cuts[ino])
+	}
+	h.held = true
+	h.m.Drain(&h.ctx, h.ask(ino), &h.out)
+	h.serve()
+	d.noteTaken()
+	h.m.ReadFailed(&h.ctx, h.reads[0].Token, &h.out)
+	h.reads, h.held = nil, false
+	h.serve()
+	if !mayCut() {
+		t.Error("a write called after a drain whose read failed is held to be past the cut")
+	}
+	h.m.Drain(&h.ctx, h.ask(ino), &h.out)
+	h.serve()
+	if mayCut() {
+		t.Error("a write called after a drain that took the cut is excused as cut by it")
 	}
 }
 
