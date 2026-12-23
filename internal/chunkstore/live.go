@@ -173,13 +173,18 @@ func (s *Store) floorDue() bool {
 // largest, which one set under the formula may not, or once the newest durable manifest passes
 // them has a segment header name it, if that gets the log going. A stall whose checkpoint did not
 // pass them, held by an unmapped write or another owner, is not cured that way again. Nor does a stall fail
-// while the store reads the held item it is to log again, which may move that floor.
+// while the store reads the held item it is to log again, which may move that floor. A stall with a
+// checkpoint due begins it if a segment is free: behind one that failed for room every item stalls.
 func (s *Store) stallCured(ctx *core.Context, victim bool, out *Output) bool {
 	if victim || s.log.CopiesStalled() || s.log.CheckpointStalled() {
 		return false
 	}
 	if s.cl.relog.lsn != 0 && !s.cl.relog.sent {
 		return true
+	}
+	if !s.checkpointing && s.log.CheckpointDue() && s.log.FreeSegments() > 0 {
+		s.beginCheckpoint(ctx, true, out)
+		return s.checkpointing
 	}
 	floor, rp, oldest := s.log.ReplayFloor(), s.replayPoint(), uint64(0)
 	for seg := uint32(1); seg < s.sb.SegmentCount; seg++ {
