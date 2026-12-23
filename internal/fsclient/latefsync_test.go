@@ -189,3 +189,26 @@ func TestTheLossesNoFsyncReportedAreBoundedAndWritten(t *testing.T) {
 		t.Fatalf("%d losses kept, from inode %d on, want the newest %d", len(ls), ls[0].Ino, MaxUnreported)
 	}
 }
+
+// A restart brings back no loss an fsync reported, though the writer has yet to hear of it: it tells
+// the writer alone. What the writer wrote since, a crash loses anew.
+func TestARestartBringsBackNoReportedLoss(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		h, ino, fh := losing(t)
+		h.crash()
+		late := h.openAs(ino, rdwr).Fh
+		h.errno(h.sync(fuseproto.OpFsync, ino, late), EIO)
+		var want fuseproto.Errno
+		if again {
+			h.ok(h.write(ino, fh, 0, []byte("new")))
+			want = EIO
+		}
+		h.crash()
+		if again {
+			h.close(ino, late, EIO)
+		}
+		late = h.openAs(ino, rdwr).Fh
+		h.errno(h.sync(fuseproto.OpFsync, ino, late), want)
+		h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
+	}
+}
