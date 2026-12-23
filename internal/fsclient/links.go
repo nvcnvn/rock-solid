@@ -68,9 +68,15 @@ func (m *Machine) link(o *op, out *Output) {
 		if !m.passed(n, &o.attr) {
 			m.take(n, &from, &o.attr, o.now)
 		}
+		if !m.showable(o, ino, out) {
+			return
+		}
+		fallthrough
+	case stepShown:
+		n := m.node(ino)
 		n.lookups++
 		a := shown(n)
-		e := m.entry(ino, &a)
+		e := m.landedEntry(o, ino, &a)
 		out.Replies = fuseproto.AppendEntry(out.Replies, o.req.Unique, &e)
 		m.end(o, out)
 	}
