@@ -1,5 +1,5 @@
 """The list of machines (the file machines) as env.sh prints it, for the Python tools."""
-import os, re, subprocess
+import os, re, subprocess, sys
 from collections import Counter, namedtuple
 
 # ssh is the command to the machine with its destination, [] when dev-hosts names none or it is the Mac itself.
@@ -8,8 +8,27 @@ Machine = namedtuple("Machine", "name reach cpu gb runners ssh")
 SHARED = ["-o", "BatchMode=yes", "-o", "ControlMaster=auto", "-o", "ControlPersist=120", "-o", "ControlPath=~/.ssh/boxrun-%C"]
 
 
+# What only the coordinator's Mac does, by script: these commands of it, or all of it. The shell scripts' list is in env.sh.
+COORDINATOR = {"lane.py": ("set", "ready", "ship", "batch", "batch-drop", "lander", "watch", "listen"),
+               **dict.fromkeys(("health.py", "install.py", "opscheck.py", "preempt.py", "waits.py"))}
+
+
+def refuse_on_cloud(env):
+    """refuse_on_cloud ends the program that runs, on a cloud session's machine, when it is the coordinator's."""
+    name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+    if not env.get("cloud") or name not in COORDINATOR:
+        return
+    only = COORDINATOR[name]
+    if only is None or args[:1] and args[0] in only or args[:1] == ["plan"] and "--go" in args:
+        print(f"{' '.join([name] + args[:1] + ['--go'] * ('--go' in args))}: this is for the coordinator, on the Mac, and nothing was done: a cloud session "
+              'checks its work and pushes its cloud/ branch (scripts/dev/README.md, "On a cloud machine")', file=sys.stderr)
+        sys.exit(2)
+
+
 def machines(env):
-    """machines returns {name: Machine}, in the list's order, from what env.sh printed."""
+    """machines returns {name: Machine}, in the list's order, from what env.sh printed. Every program that is the coordinator's asks for them
+    first, so it is refused here on a cloud machine."""
+    refuse_on_cloud(env)
     out = {}
     for k, v in env.items():
         if k.startswith("machine."):

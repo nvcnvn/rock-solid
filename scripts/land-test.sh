@@ -33,7 +33,7 @@ esac
 EOF
 printf '#!/bin/sh\n' >"$tmp/bin/sleep"
 chmod +x "$tmp/bin/gh" "$tmp/bin/sleep"
-export PATH=$tmp/bin:$PATH FAKE=$tmp
+export PATH=$tmp/bin:$PATH FAKE=$tmp RS_DEV_CLOUD=
 
 git init -q --bare -b main "$tmp/origin.git"
 git init -q -b main "$tmp/w"

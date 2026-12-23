@@ -19,6 +19,11 @@
 # the push did not start, once the push's gate run shows, runs a required one again that was cancelled with no job of it failed (once: not one
 # cancelled on its second attempt), and ends.
 set -euo pipefail
+# scripts/dev/env.sh's sign of a cloud session's machine.
+case ${RS_DEV_CLOUD-${CLAUDE_CODE_REMOTE:-}} in 1 | true)
+	echo 'land.sh: this is for the coordinator, on the Mac, and nothing was done: a cloud session checks its work and pushes its cloud/ branch (scripts/dev/README.md, "On a cloud machine")' >&2
+	exit 2 ;;
+esac
 
 usage="usage: $0 [--check] <name> | --start <name> <base>"
 check='' start=''
