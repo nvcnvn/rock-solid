@@ -126,7 +126,8 @@ VARIABLES
     purger,             \* the purger: [on, term, read, run, done, step, out, wrote, mark], mark
                         \* the byte a settle's punches start at; and its owner's drains: [drain,
                         \* answers, asks, at], used when DrainInSteps; at is each node's: the ask
-                        \* it answered and has not heard the reply of
+                        \* it answered and has not heard the reply of; and left, the entries it left
+                        \* for a late answer
     budget,             \* operations and faults left
     ghost,              \* history: per byte, cut by a truncate or unlink, junk, acknowledged;
                         \* and trunc, the version each file's last truncate left
@@ -199,7 +200,7 @@ Init ==
     /\ purger = [on |-> FALSE, term |-> 1, read |-> [i \in Inodes |-> None], run |-> {},
                  done |-> {}, step |-> 0, out |-> 0, wrote |-> None, mark |-> [i \in Inodes |-> 0],
                  drain |-> [i \in Inodes |-> None], answers |-> {}, asks |-> {},
-                 at |-> [n \in Nodes |-> [i \in Inodes |-> None]]]
+                 at |-> [n \in Nodes |-> [i \in Inodes |-> None]], left |-> 0]
     /\ budget = [w |-> MaxWrites, t |-> MaxTruncates, u |-> MaxUnlinks, c |-> MaxCrashes,
                  f |-> MaxFences, o |-> MaxFailovers, p |-> MaxPrimaryChanges]
     /\ ghost = [cut |-> [i \in Inodes |-> [b \in Bytes |-> Restored /\ ChunkOf(b) \notin alloc[i]]],
@@ -500,7 +501,7 @@ SendClears(w) ==
     /\ IF ClearsReread /\ aver[w.i] # w.clear.av
        THEN Clears(w, NoClear) /\ UNCHANGED punches
        ELSE /\ Clears(w, [w.clear EXCEPT !.st = "sent"])
-            /\ punches' = punches \cup {[i |-> w.i, c |-> c, lo |-> c * ChunkBytes, term |-> 0, fl |-> {}, w |-> w.id] : c \in w.clear.old}
+            /\ punches' = punches \cup {[i |-> w.i, c |-> c, lo |-> c * ChunkBytes, term |-> 0, old |-> FALSE, fl |-> {}, w |-> w.id] : c \in w.clear.old}
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, opens, opening,
                    reg, grace, rereg, fence, inc, purger, budget, ghost, flags>>
     /\ Takes(IF ClearsReread THEN {w.n} ELSE {}, w.i)
@@ -875,18 +876,38 @@ Answered(i) == Begun(i) /\ purger.drain[i].wait \cap reg[i] = {}
 AnswerMark(i) == IF DrainInSteps THEN (IF purger.drain[i] = None \/ reg[i] = {} THEN 0 ELSE purger.drain[i].mark)
                  ELSE SetMax({0} \cup {Mark(n, i) : n \in reg[i]})
 
+\* A chunk whose punch gets no answer: its placement group is short of disks, or no disk left holds its newest
+\* copy. A configuration names some; a punch of one never lands. A purger may leave the entry of such a punch
+\* on the list and go on with its run (PurgeSkip); where a configuration replaces Skips with Skipping it may
+\* leave any entry, as a slow answer looks the same. A negative configuration replaces LeavesStuck with
+\* StaysStuck.
+\* A punch of a chunk of Slow is answered, but late: the purger leaves its entry too, until its patience, which
+\* doubles each time, exceeds the answer's time (MaxLeaves times). A negative configuration replaces
+\* PatienceGrows with SamePatience.
+Unanswered == {}
+FirstOfTwo == {<<2, 0>>}
+Slow == {}
+FirstOfOne == {<<1, 0>>}
+MaxLeaves == 2
+PatienceGrows == TRUE
+SamePatience == FALSE
+Skips == FALSE
+Skipping == TRUE
+LeavesStuck == TRUE
+StaysStuck == FALSE
+
 \* It reads the list and takes a run of pending entries in key order, from any one up to any
 \* later one: a bounded read of a long list stops early, and a read that goes on past a long
 \* entry which just had its turn starts after it. It leaves out an inode whose drain has not
-\* finished. An entry as the purger's own record of progress left it was drained before its
+\* finished, and, for a while, any it left before. An entry as the purger's own record of progress left it was drained before its
 \* first punch, and is not drained again: a settle's then starts past every mark.
 Resumed(i) == purger.wrote = <<i, entry[i]>>
 Pending == {i \in Inodes : entry[i] # None /\ (Resumed(i) \/ gone[i] \/ IF DrainInSteps THEN Answered(i) ELSE Drained(i))}
+Runs == IF Skips \/ Unanswered \cup Slow # {} THEN SUBSET Pending \ {{}}
+        ELSE {{i \in Pending : lo <= i /\ i <= hi} : lo, hi \in Pending} \ {{}}
 Scan ==
     /\ ~purger.on
-    /\ \E lo, hi \in Pending :
-          LET run == {i \in Pending : lo <= i /\ i <= hi}
-          IN /\ lo <= hi
+    /\ \E run \in Runs :
              /\ purger' = [purger EXCEPT !.on = TRUE, !.read = entry, !.run = run,
                               !.done = {}, !.step = 0, !.out = 0,
                               !.mark = [i \in Inodes |->
@@ -916,7 +937,7 @@ PurgeSend ==
        IN IF purger.step < NPunches(en)
           THEN /\ purger.out < PurgeWindow
                /\ punches' = punches \cup {[i |-> i, c |-> Nth(en, purger.step),
-                                            lo |-> PunchFrom(en, purger.step), term |-> purger.term,
+                                            lo |-> PunchFrom(en, purger.step), term |-> purger.term, old |-> FALSE,
                                             fl |-> {n \in Nodes : Acked(n)}]}
                /\ purger' = [purger EXCEPT !.step = @ + 1, !.out = @ + 1]
           ELSE /\ purger.out = 0
@@ -925,12 +946,45 @@ PurgeSend ==
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags, held>>
 
+\* A punch of the entry it is at is not answered in time: the purger leaves the entry on the list, with its
+\* punches in flight, and goes on with the rest of its run. They may land later, while the entry is pending.
+\* It may first record its progress through the punches before the first one not answered.
+Waits(i, cs) == \E p \in punches : p.i = i /\ ~p.old /\ p.term = purger.term /\ <<i, p.c>> \in cs
+PurgeSkip ==
+    /\ LeavesStuck /\ purger.on /\ purger.run # purger.done
+    /\ LET i == SetMin(purger.run \ purger.done)
+           left == purger.run \ {i}
+           en == Work(i)
+           out == {p.c : p \in {q \in punches : q.i = i /\ ~q.old /\ q.term = purger.term}}
+           c == IF out # {} THEN SetMin(out) ELSE Nth(en, purger.step)
+           new == <<c * ChunkBytes, {d \in en[2] : d >= c}, en[3]>>
+           slow == ~Skips /\ ~Waits(i, Unanswered)
+       IN /\ slow => Waits(i, Slow) /\ (PatienceGrows => purger.left < MaxLeaves)
+          /\ out # {} \/ purger.step < NPunches(en)
+          /\ \E rec \in {FALSE} \cup {c # Nth(en, 0) /\ entry[i] = purger.read[i]} :
+                /\ entry' = IF rec THEN [entry EXCEPT ![i] = new] ELSE entry
+                /\ purger' = [purger EXCEPT !.run = left, !.step = 0, !.out = 0, !.on = left # {},
+                                 !.wrote = IF rec THEN <<i, new>> ELSE @,
+                                 !.left = IF slow /\ PatienceGrows THEN @ + 1 ELSE @]
+    /\ punches' = {IF p.term = purger.term THEN [p EXCEPT !.old = TRUE] ELSE p : p \in punches}
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, writes,
+                   opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags, held>>
+
+\* The purger's host gives up a punch it left before it sends another of the chunk, which so names a higher
+\* oldest request: a primary that ordered that one answers a late copy of the first stale, and a new
+\* primary does too, as the placement group's resend records travel with it. A negative configuration
+\* replaces OldStale with OldLands.
+OldStale == TRUE
+OldLands == FALSE
+MadeStale(p) == IF OldStale /\ ~p.old THEN {q \in punches : q.old /\ q.i = p.i /\ q.c = p.c /\ q.term = p.term} ELSE {}
+
 \* A punch reaches its primary, which rejects it if it has seen a newer purger term. It
 \* fetches the session table first if it lacks a fence acknowledged when the punch was sent.
 PunchLand(p) ==
-    /\ p \in punches /\ p.term # 0
+    /\ p \in punches /\ p.term # 0 /\ <<p.i, p.c>> \notin Unanswered
     /\ LET lands == ~(PurgerTermFence /\ p.term < seen[p.i][p.c]) /\ exists[p.i][p.c]
-       IN /\ punches' = IF lands THEN Refused(punches \ {p}, p.i, p.c) ELSE punches \ {p}
+           others == punches \ ({p} \cup MadeStale(p))
+       IN /\ punches' = IF lands THEN Refused(others, p.i, p.c) ELSE others
           /\ writes' = IF lands THEN Outdated(writes, p.i, p.c) ELSE writes
     /\ fence' = IF PunchFloor THEN [n \in Nodes |-> IF n \in p.fl /\ fence[n] = "down" THEN "acked" ELSE fence[n]]
                 ELSE fence
@@ -938,7 +992,7 @@ PunchLand(p) ==
        THEN UNCHANGED <<data, exists, seen, flags>>
        ELSE /\ ApplyPunch(p.i, p.c, p.lo)
             /\ seen' = [seen EXCEPT ![p.i][p.c] = Max(@, p.term)]
-    /\ purger' = IF purger.on /\ p.term = purger.term THEN [purger EXCEPT !.out = @ - 1] ELSE purger
+    /\ purger' = IF purger.on /\ p.term = purger.term /\ ~p.old THEN [purger EXCEPT !.out = @ - 1] ELSE purger
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, entry, opens, opening, reg,
                    grace, rereg, inc, budget, ghost, held>>
 
@@ -968,16 +1022,19 @@ RecordProgress ==
 Forgotten(run) == run
 ForgetFirstOnly(run) == {SetMin(run)}
 
-\* It removes the consumed run with one range removal, checking that each entry still holds
-\* what it read and that each gap between them is empty. A failed check removes nothing,
-\* and the purger reads the list again.
+\* An entry the purger read and did not finish: not drained, or left. The run's removal spares it. A
+\* negative configuration replaces Spared with SparedNone.
+Spared(i) == purger.read[i] # None /\ i \notin purger.run
+SparedNone(i) == FALSE
+
+\* It removes the consumed run in one transaction, a range for each stretch between the entries it
+\* spares, checking that each entry still holds what it read and that each gap between them is empty. A
+\* failed check removes nothing, and the purger reads the list again.
 RemoveRun ==
     /\ purger.on /\ purger.out = 0 /\ purger.run = purger.done
-    /\ LET lo == SetMin(purger.run)
-           hi == SetMax(purger.run)
-           inRun == {i \in Inodes : lo <= i /\ i <= hi}
-           ok == /\ \A i \in purger.run : entry[i] = purger.read[i]
-                 /\ \A i \in inRun \ purger.run : entry[i] = None
+    /\ LET inRun == {i \in Inodes : \E lo, hi \in purger.run :
+                        lo <= i /\ i <= hi /\ ~\E j \in Inodes : lo < j /\ j < hi /\ Spared(j)}
+           ok == \A i \in inRun : entry[i] = purger.read[i]
        IN IF ~CheckedRemoval \/ ok
           THEN /\ entry' = [i \in Inodes |-> IF i \in inRun THEN None ELSE entry[i]]
                /\ writes' = {IF w.i \in inRun /\ entry[w.i] # None
@@ -1036,7 +1093,7 @@ Next ==
     \/ \E i \in Inodes : DrainStart(i) \/ \E n \in Nodes : DrainHeard(n, i)
     \/ \E k \in purger.asks : DrainAnswer(k)
     \/ \E a \in purger.answers : DrainTake(a)
-    \/ Scan \/ PurgeSend \/ RecordProgress \/ RemoveRun \/ CrashPurger
+    \/ Scan \/ PurgeSend \/ PurgeSkip \/ RecordProgress \/ RemoveRun \/ CrashPurger
     \/ \E p \in punches : PunchLand(p) \/ LandClear(p)
     \/ \E i \in Inodes, c \in ChunkIds : PrimaryChange(i, c)
 
@@ -1050,6 +1107,9 @@ FairSpec ==
     /\ WF_vars(\E p \in punches : PunchLand(p))
     /\ WF_vars(\E w \in writes : Land(w))
     /\ WF_vars(EndGrace) /\ \A n \in Nodes : WF_vars(Reregister(n)) /\ WF_vars(FenceApply(n)) /\ WF_vars(FenceAck(n))
+
+\* A purger that comes back to each entry it may run, as its passes over the list do.
+FairTurnsSpec == FairSpec /\ WF_vars(PurgeSkip) /\ \A i \in Inodes : SF_vars(Scan /\ i \in purger'.run)
 
 \* Daemons are interchangeable; ci configurations check up to their permutations.
 NodeSymmetry == Permutations(Nodes)
@@ -1104,7 +1164,7 @@ NoChunkOfDeletedInode ==
 \* An orphaned inode is never freed while a live session has it open.
 OrphanNotFreedWhileOpen == \A i \in Inodes : gone[i] => \A n \in Nodes : i \notin opens[n]
 
-\* Every purge entry is eventually removed (deep only).
-PurgeSettles == \A i \in Inodes : [](entry[i] # None => <>(entry[i] = None))
+\* Every purge entry is eventually removed, but those whose file has a chunk that never answers.
+PurgeSettles == \A i \in Inodes : (\A c \in ChunkIds : <<i, c>> \notin Unanswered) => [](entry[i] # None => <>(entry[i] = None))
 
 =============================================================================
