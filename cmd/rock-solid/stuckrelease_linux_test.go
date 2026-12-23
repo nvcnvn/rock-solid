@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,28 @@ import (
 // the munmaps may wait; every call on node 3 on a file nobody truncated still returns. Needs root
 // and RS_FUSE_DIR.
 func TestAStuckPurgeBehindReleasesStopsNoOtherFile(t *testing.T) {
+	if dir := os.Getenv("RS_STICK_DIR"); dir != "" {
+		var from, n int
+		_, _ = fmt.Sscan(os.Getenv("RS_STICK"), &from, &n)
+		maps := make([][]byte, n)
+		for i := range maps {
+			m, err := mapped(filepath.Join(dir, fmt.Sprint("cut", from+i)))
+			if err != nil || m[0] != 'b' {
+				t.Fatal("no page of the file", err)
+			}
+			maps[i] = m
+		}
+		fmt.Println("mapped")
+		_, _ = os.Stdin.Read(make([]byte, 1))
+		for i, m := range maps {
+			copy(m, "stored")
+			if err := unix.Munmap(m); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Println("unmapped", from+i+1)
+		}
+		return
+	}
 	base0 := os.Getenv("RS_FUSE_DIR")
 	switch {
 	case base0 == "":
@@ -70,30 +93,31 @@ func TestAStuckPurgeBehindReleasesStopsNoOtherFile(t *testing.T) {
 	total := 0
 	// stick leaves n more RELEASEs of truncated files on node 3.
 	stick := func(n int) {
-		maps := make([][]byte, n)
-		for i := range maps {
-			name := fmt.Sprint("cut", total+i)
-			if err := os.WriteFile(filepath.Join(here, name), page, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			m, err := mapped(filepath.Join(here, name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if m[0] != 'b' {
-				t.Fatal("the page is not the file's")
-			}
-			maps[i] = m
-			if err := os.Truncate(filepath.Join(there, name), 0); err != nil {
+		for i := range n {
+			if err := os.WriteFile(filepath.Join(here, fmt.Sprint("cut", total+i)), page, 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
-		for _, m := range maps {
-			copy(m, "stored")
-			if err := unix.Munmap(m); err != nil {
+		c := exec.Command(os.Args[0], "-test.run", "^TestAStuckPurgeBehindReleasesStopsNoOtherFile$", "-test.v")
+		c.Env = append(os.Environ(), "RS_STICK_DIR="+here, fmt.Sprintf("RS_STICK=%d %d", total, n))
+		var said output
+		c.Stdout, c.Stderr = &said, &said
+		in, err := c.StdinPipe()
+		if err != nil || c.Start() != nil {
+			t.Fatal("the mapping process did not start")
+		}
+		t.Cleanup(func() { _ = c.Process.Kill() })
+		if !within(30*time.Second, func() bool { return strings.Contains(said.String(), "mapped") }) {
+			t.Fatalf("the mapping process never mapped: %s", said.String())
+		}
+		for i := range n {
+			if err := os.Truncate(filepath.Join(there, fmt.Sprint("cut", total+i)), 0); err != nil {
 				t.Fatal(err)
 			}
 		}
+		_, _ = in.Write([]byte("g"))
+		all := within(10*time.Second, func() bool { return strings.Contains(said.String(), fmt.Sprintf("unmapped %d\n", total+n)) })
+		t.Logf("STUCK munmaps of files %d to %d: all returned in 10 s: %v, %d did", total, total+n-1, all, strings.Count(said.String(), "unmapped "))
 		total += n
 		time.Sleep(2 * time.Second)
 	}
@@ -106,23 +130,27 @@ func TestAStuckPurgeBehindReleasesStopsNoOtherFile(t *testing.T) {
 			{"direct8M", "dd if=$D/big$R of=/dev/null bs=1M iflag=direct"},
 			{"write", "echo hello >$D/new$R"},
 			{"fsync", "dd if=/dev/zero of=$D/sync$R bs=4k count=4 conv=fsync"},
-			{"truncated file's open", "cat $D/cut0"},
+			{"other file's munmap", os.Args[0] + " -test.run '^TestTheUnmapOfOneFile$' -test.v"},
+			{"truncated file's cat", "cat $D/cut0"},
 		} {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			cmd := exec.CommandContext(ctx, "sh", "-c", c.sh)
-			cmd.Env = append(os.Environ(), "D="+here, "R="+round)
+			cmd.Env = append(os.Environ(), "D="+here, "R="+round, "RS_UNMAP="+filepath.Join(here, "map"+round))
 			cmd.WaitDelay = time.Second
 			start := time.Now()
 			out, err := cmd.CombinedOutput()
 			took := time.Since(start).Round(time.Millisecond)
 			t.Logf("STUCK round %s, %d releases stuck: %-22s %v err %v", round, total, c.name, took, err)
-			if ctx.Err() != nil && c.name != "truncated file's open" {
+			if ctx.Err() != nil && c.name != "truncated file's cat" {
 				t.Errorf("with %d releases waiting for a purge, %s of another file did not return in 15 s: %s", total, c.name, out)
 			}
 			cancel()
 		}
 	}
 	for _, r := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(here, "map"+r), page, 0o644); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(there, "big"+r), bytes.Repeat(page, 2048), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -138,4 +166,20 @@ func TestAStuckPurgeBehindReleasesStopsNoOtherFile(t *testing.T) {
 	_ = client.Process.Signal(unix.SIGTERM)
 	_ = client.Wait()
 	t.Logf("STUCK daemon's stop %v", time.Since(start))
+}
+
+// TestTheUnmapOfOneFile stores to a mapping of the file RS_UNMAP names and unmaps it.
+func TestTheUnmapOfOneFile(t *testing.T) {
+	path := os.Getenv("RS_UNMAP")
+	if path == "" {
+		t.Skip("run by TestAStuckPurgeBehindReleasesStopsNoOtherFile")
+	}
+	m, err := mapped(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(m, "stored")
+	if err := unix.Munmap(m); err != nil {
+		t.Fatal(err)
+	}
 }
