@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -71,5 +73,51 @@ func TestAuditReadsSavedAnswers(t *testing.T) {
 	runAudit([]string{"--from", "testdata/bundle-group2", "--timeout", "1s"}, &out, &out)
 	if s := out.String(); strings.Contains(s, "no node answered") || !strings.Contains(s, "2026-12-05 10:41:20") || !strings.Contains(s, "; saved answers: one read of each node") || strings.Contains(s, "--watch") {
 		t.Fatalf("audit of a bundle:\n%s", out.String())
+	}
+}
+
+// readers are two storage nodes' facts, disk 1 on node 4 leading a PG in interval 3 and disk 2 on node 5
+// in interval 5, each under a read lease.
+func readers() (older, newer ops.Facts) {
+	reader := func(node, disk, interval uint32) ops.Facts {
+		return ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: node, Run: uint64(node), Roles: []string{"storage"}},
+			Members: []ops.Member{{Disk: disk, Pool: 1, Interval: interval, Activated: interval, Role: "primary", ReadLease: 3_900_000}}}
+	}
+	return reader(4, 1, 3), reader(5, 2, 5)
+}
+
+// Two disks that both go on serving a PG's reads are reported by a one-shot audit though no voter
+// leads, as when the control plane went down after it moved the PG.
+func TestAuditReportsASecondReaderWithNoLeader(t *testing.T) {
+	older, newer := readers()
+	var reads atomic.Int32
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	c := &collector{clock: func() time.Time { at = at.Add(time.Millisecond); return at }, sleep: func(d time.Duration) { at = at.Add(d) }}
+	var out strings.Builder
+	code := auditOn(c, []string{"--nodes", serve(t, older, &reads) + "," + serve(t, newer, &reads), "--kubectl", "none"}, &out, io.Discard)
+	if code != int(ops.SafetyFailed) || !strings.Contains(out.String(), "both hold read leases at once") {
+		t.Errorf("exit %d:\n%s", code, out.String())
+	}
+}
+
+// Saved answers hold one read of each node, at times they do not tell, so a PG that moved between two
+// of them, as in any rebalance, is no failure: nothing reads the nodes again to tell it from one.
+func TestAuditOfSavedAnswersCallsAMovedPGUnknown(t *testing.T) {
+	older, newer := readers()
+	dir := t.TempDir()
+	for name, f := range map[string]ops.Facts{"node-4.json": older, "node-5.json": newer} {
+		b, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out strings.Builder
+	code := runAudit([]string{"--from", dir}, &out, &out)
+	if s := out.String(); code == int(ops.SafetyFailed) || !strings.Contains(s, "unknown  OneReader") || !strings.Contains(s, "both hold read leases at once") {
+		t.Errorf("exit %d:\n%s", code, s)
 	}
 }
