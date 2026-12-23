@@ -109,8 +109,10 @@ func (s *Store) gatedHeld(cs *chunkState, whole, logged uint64) (uint64, uint64)
 // Images appends to dst, for each chunk of peer, a PG's report from PeerState, that the store lists nothing of, the
 // versions its copy is an image of: a decision keeping one leaves the disk holding it clean once it settles away the
 // gated versions above it, which this process never mapped. They are the newest version its index maps whole and each
-// gated one it holds whole above it, at or above its last recovery's version, which goes with the copied blocks if a
-// decision drops it; none below an ungated write it holds, which settling leaves to map, nor below a marked one, which replay maps. A chunk the store holds whole at no version, logged after a lost record, has none.
+// gated one it holds whole above it, but none below its last recovery's version: a decision that keeps an older version
+// drops that one with the blocks recovery copied under it, which the older image lacks. Nor is one below an ungated write
+// it holds, which settling leaves to map, nor below a marked one, which replay maps. A chunk the store holds whole at no
+// version, logged after a lost record, has none.
 func (s *Store) Images(pool core.PoolID, pg, pgs uint32, peer []ChunkPeer, dst []ChunkVersion) []ChunkVersion {
 	lost := s.LostPG(pool, pg, pgs)
 	for i := range peer {
