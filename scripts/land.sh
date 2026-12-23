@@ -1,7 +1,7 @@
 #!/bin/bash
 # Lands gate/<name> on main: the only way a change reaches main. It waits for the branch's own runs on
 # its exact commit (its push's, or its own dispatch's; another run on the commit, as a parity dispatch or a
-# try/ branch's push, is not the gate's), and lands only when the gate workflow and each workflow of that
+# try/ branch's push, is not the gate's; one that GitHub never started gives way to a newer pass, see runs), and lands only when the gate workflow and each workflow of that
 # commit whose push branches take gate/ branches and whose push paths the change touches (posix, maelstrom,
 # getting-started) passed on it: by the jobs as well as the run's conclusion, as a skipped job passes a run.
 # A push filter it can't read stops it. A required run that is missing, as when the push's new commits
@@ -109,11 +109,25 @@ jobs_of() {
 }
 # failed ID: a job of the run failed. A failed job cancels the rest of a gate run (gh run cancel in gate.yml), which then reads as cancelled.
 failed() { jobs_of "$1" | awk -F'\t' '$3 == "failure" || $3 == "timed_out" {f=1} END {exit !f}'; }
+# runs prints a line for each workflow, "name<TAB>status<TAB>conclusion<TAB>id<TAB>attempt": of its push's run, else of its newest dispatch. GitHub
+# leaves a run queued for ever at times, with no job. A first attempt that is so 30 minutes after its start gives way to the newest of the
+# branch's other runs of that workflow on the commit, when that one is newer and every one of them passed; not while its jobs can't be read.
 runs() {
-	gh run list --commit "$sha" --limit 100 --json databaseId,workflowName,status,conclusion,attempt,event,headBranch \
+	local w s c id attempt newer again jobs
+	gh run list --commit "$sha" --limit 100 --json databaseId,workflowName,status,conclusion,attempt,event,headBranch,startedAt \
 		--jq "map(select(.headBranch == \"gate/$name\" and (.event == \"push\" or .event == \"workflow_dispatch\")))
-			| group_by(.workflowName) | map(max_by([.event == \"push\", .databaseId])) | .[]
-			| [.workflowName, .status, .conclusion, .databaseId, .attempt] | @tsv"
+			| group_by(.workflowName) | .[] | max_by([.event == \"push\", .databaseId]) as \$run | (. - [\$run]) as \$others
+			| (\$others | max_by(.databaseId)) as \$new
+			| (\$run.status == \"queued\" and \$run.attempt == 1 and (\$run.startedAt | fromdate) < now - 1800
+				and \$new != null and \$new.databaseId > \$run.databaseId and all(\$others[]; .conclusion == \"success\")) as \$passed
+			| \$run | [.workflowName, .status, .conclusion, .databaseId, .attempt, if \$passed then \$new.databaseId, \$new.attempt else empty end] | map(. // \"\" | tostring) | join(\"|\")" |
+		while IFS='|' read -r w s c id attempt newer again; do
+			if [[ -n $newer ]] && jobs=$(jobs_of "$id") && [[ -z $jobs ]]; then
+				echo "land.sh: $w run $id was never started by GitHub: run $newer, which passed, counts" >&2
+				s=completed c=success id=$newer attempt=$again
+			fi
+			printf '%s\t%s\t%s\t%s\t%s\n' "$w" "$s" "$c" "$id" "$attempt"
+		done
 }
 # GitHub filters a new branch's push by the commits new to the repository, so a gate branch whose
 # commits were pushed before under another name starts no path-filtered workflow.
