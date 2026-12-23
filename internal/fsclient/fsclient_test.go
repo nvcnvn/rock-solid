@@ -45,7 +45,7 @@ type mount struct {
 	// creds are the credentials of each process ID beyond a request's, none when nil and no
 	// groups and no capability when missing.
 	creds map[uint32]*Creds
-	// keepOpeners keeps the openers the machine asks for in openers, unanswered.
+	// keepOpeners, or held, keeps the openers the machine asks for in openers, unanswered.
 	keepOpeners bool
 	openers     []Opener
 	// noPID sends every request of a sim.Mount with PID 0, as the kernel does for a thread outside
@@ -151,6 +151,7 @@ func (h *mount) serve() {
 		if h.held {
 			h.reads = append(h.reads, o.Reads...)
 			h.sent = append(h.sent, o.Txns...)
+			h.openers = append(h.openers, o.Openers...)
 			if h.lookedNow(o.Chunks) {
 				continue
 			}

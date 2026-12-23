@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 
+	"go.etcd.io/raft/v3"
+
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
@@ -324,6 +326,25 @@ func TestAResentRenameRunAgainAnswersThatRunsRecordAfterASecondRestart(t *testin
 	}
 }
 
+// A resent RENAME that failed under both its replay IDs, sent once more after the directory it failed
+// over moved away, fails and renames nothing: its Txn is no longer the one the records are of.
+func TestAResentRenameThatFailedUnderBothReplayIDsFails(t *testing.T) {
+	h, u, a, b, _ := failedRenameOverADirectory(t)
+	h.errno(h.resend(renameRequest(u)), ENOTEMPTY)
+	h.restart()
+	h.moveAway(b)
+	h.replies, h.held = nil, true
+	h.resend(renameRequest(u))
+	if !h.pump(200) {
+		t.Fatal("the resent rename is still running after 200 answers")
+	}
+	h.held = false
+	h.errno(u|fuseproto.UniqueResend, EIO)
+	if e := h.entry(h.lookup(meta.RootInode, "a")); e.NodeID != a {
+		t.Fatalf("a names %#x, not %#x", e.NodeID, a)
+	}
+}
+
 // Two requests the kernel resends after a restart in another order than their IDs, as it requeues
 // them by hash bucket: the higher one's Txn, applied first, drops no record of the lower one,
 // which its record answers. A request the kernel sends after them drops records again.
@@ -496,5 +517,71 @@ func TestAnAppendAfterARestartLandsPastTheCommittedEnd(t *testing.T) {
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))
 	if got := h.read(ino, fh, 0, 64); string(got) != "aaaabbbb" {
 		t.Fatalf("the log reads %q, want %q", got, "aaaabbbb")
+	}
+}
+
+// A CREATE of a file another node made first, resent after a restart, opens that file though the
+// answer to its successor's own Txn is lost on the way, as when the metadata group's leader changes,
+// and the Txn goes again; with O_EXCL, and a MKDIR, answer EEXIST, as their first sends did.
+func TestAResentCreateOfAFileThatExistsOpensItThoughAnAnswerIsLost(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		op    fuseproto.Opcode
+		flags uint32
+		want  fuseproto.Errno
+	}{
+		{"open", fuseproto.OpCreate, 0, 0},
+		{"excl", fuseproto.OpCreate, oExcl, EEXIST},
+		{"mkdir", fuseproto.OpMkdir, 0, EEXIST},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newMount(t, Config{})
+			ino, _ := h.create(meta.RootInode, "f")
+			h.mkdir(meta.RootInode, "warm")
+			r := fuseproto.Request{Opcode: tc.op, NodeID: meta.RootInode, Name: []byte("f"), Mode: 0o644, Flags: tc.flags}
+			h.held = true
+			r.Unique = h.send(r)
+			for len(h.sent) == 0 {
+				rd := h.reads[0]
+				h.reads = h.reads[1:]
+				h.answerRead(rd)
+				h.serve()
+			}
+			if res := h.apply(h.sent[0].Txn); res.FailedCheck != 0 {
+				t.Fatalf("the first send's Txn: %+v", res)
+			}
+			h.reads, h.sent = nil, nil
+
+			h.restart()
+			r.Unique = h.resend(r)
+			for lost := map[uint64]bool{}; len(h.reads)+len(h.sent)+len(h.openers) > 0; h.serve() {
+				if len(h.openers) > 0 {
+					h.m.OpenerDone(&h.ctx, h.openers[0].Token, &Creds{Override: true}, &h.out)
+					h.openers = nil
+					continue
+				}
+				if len(h.reads) > 0 {
+					rd := h.reads[0]
+					h.reads = h.reads[1:]
+					h.answerRead(rd)
+					continue
+				}
+				s := h.sent[0]
+				h.sent = h.sent[1:]
+				var k meta.Key
+				if s.Txn.Replay == nil || meta.DecodeKey(s.Txn.Replay, &k) != nil || lost[k.ID] {
+					h.answerTxn(s)
+					continue
+				}
+				lost[k.ID] = true
+				h.apply(s.Txn)
+				h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
+			}
+			if tc.want != 0 {
+				h.errno(r.Unique, tc.want)
+			} else if e := h.entry(r.Unique); e.NodeID != ino {
+				t.Fatalf("the resent create answered inode %#x, want %#x", e.NodeID, ino)
+			}
+		})
 	}
 }
