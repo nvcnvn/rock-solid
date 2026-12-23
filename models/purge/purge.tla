@@ -868,10 +868,13 @@ RemoveRun ==
 
 \* The purger's shard leader crashes or loses its term; the next leader, in a newer term,
 \* starts again from the list, where each entry holds the progress recorded through it. A
-\* punch the old one sent can still arrive.
+\* punch the old one sent can still arrive. A leader whose lease lapsed, and one of whose punches
+\* failed, drops its run too and starts again in the same term, its record of progress kept: its
+\* later punches are sent under higher request IDs, below which a primary takes none it has not
+\* taken, as it takes none of an older term. So a term here is a Raft term and a client of it.
 CrashPurger ==
     /\ purger.on /\ budget.c > 0
-    /\ purger' = [purger EXCEPT !.on = FALSE, !.term = @ + 1, !.out = 0, !.wrote = None]
+    /\ \E kept \in {None, purger.wrote} : purger' = [purger EXCEPT !.on = FALSE, !.term = @ + 1, !.out = 0, !.wrote = kept]
     /\ budget' = [budget EXCEPT !.c = @ - 1]
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, opening, reg, grace, rereg, fence, inc, ghost, flags, held>>
