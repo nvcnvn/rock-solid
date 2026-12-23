@@ -213,6 +213,42 @@ var purgeScripts = []struct {
 			}
 		}
 	}},
+	// Three mounts close the file while its drain waits for them, and open it again. The owner drops the first from the
+	// drain at its answer, the second at a pass of the purger, and the third at an answer that comes after its new open.
+	{"noDrain", regPlants{}, purgePlants{noDrain: true}, func(o *owner, _ regPlants) {
+		o.begin()
+		o.conform.note(0, trace.PurgeBegins, 3, 0, 0)
+		o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 4, Live: []uint64{1, 2, 3}, Nodes: []uint32{3, 4, 5}})
+		for s := range uint64(3) {
+			o.open(s + 1)
+		}
+		o.cut(0, 3)
+		o.file.AllocEnd = 0
+		pass := func() {
+			for _, p := range o.purge() {
+				o.sv.Punched(p.Token, true)
+			}
+			o.step(func(*core.Context, *Output) {})
+		}
+		pass()
+		o.release(1)
+		o.answers(1)
+		o.reg(RegDrained, 1)
+		o.open(1)
+		o.release(2)
+		pass()
+		o.open(2)
+		o.release(3)
+		o.answers(3)
+		o.open(3)
+		o.reg(RegDrained, 3)
+		o.unlink()
+		pass()
+		pass()
+		for s := range uint64(3) {
+			o.release(s + 1)
+		}
+	}},
 }
 
 var twoLive = chunkstore.SessionTable{Version: 1, Acked: 1, Next: 3, Live: []uint64{1, 2}, Nodes: []uint32{3, 4}}
@@ -243,8 +279,18 @@ func (o *owner) open(session uint64) {
 func (o *owner) resume(session uint64) {
 	o.reg(RegReopen, session)
 	o.reg(RegReclaimed, session)
+	o.release(session)
+}
+
+func (o *owner) release(session uint64) {
 	o.conform.file(regFile, session, trace.FileReleased)
 	o.reg(RegRelease, session)
+}
+
+// answers has session send its answer to the drain at hand.
+func (o *owner) answers(session uint64) {
+	drain := o.c.n[o.l].s.raft.Term() | o.sv.reg.lastDrain<<32
+	o.conform.on(0)(trace.Record{Name: trace.OutFile, Fields: [trace.MaxFields]uint64{regFile, session, uint64(trace.FileDrain), drain}})
 }
 
 // The scripted runs, whose traces conform.sh checks and, as purge-plant-<name>-scripted, expects rejected
