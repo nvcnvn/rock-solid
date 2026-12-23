@@ -102,20 +102,6 @@ type TxnSend struct {
 	Txn   *meta.Txn
 }
 
-// ChunkCall is a chunk-client call: Read N bytes at Off of File, zero Punch bytes there, or write
-// Data there, which aliases the request's frame or the machine's memory until the call is made.
-type ChunkCall struct {
-	Token uint64
-	Read  bool
-	File  chunkstore.File
-	Off   uint64
-	N     uint32
-	Data  []byte
-	Punch uint64
-	// Granted marks a flush of buffered bytes, under the node's space grant.
-	Granted bool
-}
-
 // Opener asks for the credentials of process PID beyond its request's, for a CREATE that opens a
 // file already there; OpenerDone settles Token.
 type Opener struct {
@@ -187,6 +173,11 @@ type plants struct {
 	// a drain with the size it holds (neg-mark-held-size); settleCuts drops the claims
 	// (neg-settle-cuts-claims); settlesOn finds bytes in every gap, so that a call settles for ever.
 	unsettled, lookOnce, lookUnread, markHeld, settleCuts, settlesOn bool
+	// unclearedGrow adds chunks to a restored file as the disks hold them (neg-grow-uncleared);
+	// clearUnversioned punches them at any version (neg-grow-unversioned); clearUnread trusts the
+	// attributes held before the versions were read (neg-grow-unread); unheldShown reads a chunk
+	// outside the allocation (neg-grow-reads-disk).
+	unclearedGrow, clearUnversioned, clearUnread, unheldShown bool
 	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
 	// shortRead answers a READ of a page from 16 KiB on, every other one, empty, short of the size.
 	noDrain, shortRead bool
@@ -298,11 +289,13 @@ type Machine struct {
 	// floor a lock request read (meta.LockFloor), which the mount's chunk writes and reads name.
 	// inc is the incarnation a successor runs its resumed session under, incAt the version of the
 	// first session table that lists it, and incWait set while an unlock or downgrade of a
-	// predecessor's lock waits for that table.
+	// predecessor's lock waits for that table. gen is the generation of the shard map the mount goes
+	// by, which each metadata restore raises.
 	locks        []*fileLocks
 	sessions     chunkstore.SessionTable
 	sessKnown    bool
 	floor        uint64
+	gen          uint64
 	lockVal      []byte
 	inc, incAt   uint64
 	incWait      bool
@@ -430,6 +423,7 @@ type op struct {
 	flushed                uint64
 	flushErr               fuseproto.Errno
 	look                   look
+	clear                  clearing
 	// lmode is the mode a lock request gives the session's key, under lsess; intr is set once the
 	// kernel interrupts it, carried the turn of the file's locks when the last commit it waited for
 	// before weakening the key began (carry), 0 for none, dropped once it dropped its owner's flock

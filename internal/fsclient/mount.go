@@ -424,7 +424,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		cfg.Session = session
 		g.m = New(cfg)
 		g.m.nextFh, g.m.lockVal, g.m.inc = g.resumedInc, binary.BigEndian.AppendUint64(nil, g.resumedInc), g.resumedInc
-		g.m.floor = g.resumedFloor
+		g.m.floor, g.m.gen = g.resumedFloor, g.smap.Generation()
 	}
 	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
 	if session != g.resumed {
@@ -536,6 +536,9 @@ func (g *Mount) SetMembership(ctx *core.Context, plans []meta.Group, disks []met
 		}
 	})
 	g.smap, g.mapped = smap, true
+	if g.m != nil {
+		g.m.gen = smap.Generation()
+	}
 	g.askVolume(ctx)
 }
 
@@ -730,7 +733,7 @@ func (g *Mount) chunk(ctx *core.Context, c *ChunkCall) {
 		case c.Read:
 			err = g.cl.Read(ctx, c.Token, c.File, c.Off, c.N, o)
 		case c.Punch != 0:
-			err = g.cl.Punch(ctx, c.Token, c.File, c.Off, c.Punch, o)
+			err = g.cl.PunchAt(ctx, c.Token, c.File, c.Off, c.Punch, c.At, o)
 		default:
 			err = g.cl.Write(ctx, c.Token, c.File, c.Off, c.Data, c.Granted, o)
 		}

@@ -156,7 +156,7 @@ func (d *daemon) member() {
 		return
 	}
 	d.up = up
-	d.g.SetMembership(d.ctx, []meta.Group{{ID: 1}, plan}, disks, &d.out)
+	d.g.SetMembership(d.ctx, []meta.Group{{ID: d.r.ctlGroup()}, plan}, disks, &d.out)
 }
 
 // metaDisk is the disk of replica i's node, which the shard map names its voter by.
@@ -183,7 +183,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	d.crashAt = r.s.Time() + core.Tick(r.rng.Below(uint64(faultGap)))
 	d.fenceAt = r.s.Time() + core.Tick(r.rng.Below(uint64(fenceGap)))
 	d.churnAt = r.s.Time() + core.Tick(r.rng.Below(uint64(churnGap)))
-	router, err := meta.NewRouter(&meta.ShardMap{Groups: []meta.Group{{ID: 1}, {ID: runGroup, Start: []byte{meta.SpaceCtl + 1}, Voters: []meta.Replica{{ID: 1, Node: 0}, {ID: 2, Node: 1}, {ID: 3, Node: 2}}}}}, routerTimer)
+	router, err := meta.NewRouter(&meta.ShardMap{Groups: []meta.Group{{ID: r.ctlGroup()}, {ID: runGroup, Start: []byte{meta.SpaceCtl + 1}, Voters: []meta.Replica{{ID: 1, Node: 0}, {ID: 2, Node: 1}, {ID: 3, Node: 2}}}}}, routerTimer)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -421,6 +421,9 @@ func (d *daemon) wrote(msg *core.Msg) {
 	r := d.r
 	frame, data := chunkstore.Frame(d.ctx.Pool, msg)
 	if kind, err := chunkstore.Peek(frame); err != nil || kind != chunkstore.KindWrite {
+		if kind == chunkstore.KindPunch {
+			r.tg.clears++
+		}
 		return
 	}
 	if err := chunkstore.DecodeUpdate(frame, data, &d.upd); err != nil {

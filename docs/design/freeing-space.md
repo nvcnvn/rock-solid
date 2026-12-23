@@ -10,6 +10,8 @@ Three things free a volume's space: a **purge** frees the chunks of a file that 
 2. Before a daemon writes a chunk the allocation does not hold, it raises the allocation in a transaction that also commits the size already written. A write at or past the allocation's end (`alloc_end`, or the start of a hole that ends there) raises it by a step from that end, 1 chunk at the file's first raise, doubling up to 16; the chunks it skips, with such a hole, become the hole. A write into the hole splits it. The hole kept is the widest gap of the two or three this leaves (`meta.Attr.Raise`); the others join the allocation. Since a raise commits the node's writes past the size, it waits for a pending purge of the file as an extension does, a raise into the hole too, and its transaction checks that no purge is pending, as a size commit's does: a raise that failed its check, as another node's raise or size commit fails it, reads the purge entry beside the attributes it reads again, rather than a round trip after them, so the next raise is not built on attributes two round trips old.
 3. Only then does it send the chunk write.
 
+A file from before the last metadata restore takes one more step before a raise, which [clears](#a-restored-file-grows-over-cleared-chunks) the chunks it adds.
+
 So other nodes see a file grow while it is written, at most 64 MiB behind, a purge never misses a chunk written before a crash, and a sparse file's purge costs the chunks it may hold, not its size: generic/308's one block at 16 TiB, on a file created with `alloc_end` 1, leaves chunks 1 up to 4 Mi a hole, and its purge is two punches.
 
 **Unlink.**
@@ -98,6 +100,8 @@ An extension over a truncate has no bound of its own: another node that keeps tr
 | A purger deposed or crashed with punches in flight | Punches fenced by term; sent only under the lease; progress recorded after the punches complete | `NeverDeletesNewer` | `neg-purger-no-term`, `neg-purger-no-lease`, `neg-progress-before-punch` |
 | An owner failover or a fenced session while an orphan is open | Grace period and registration rules of [Tier 1](cache-coherence.md#cache-coherence-tiers) | `OrphanNotFreedWhileOpen`, `NoChunkOfDeletedInode` | `neg-unlink-open`, `neg-orphan-in-grace`, `neg-grace-by-time`, `neg-handle-on-first-answer`, `neg-release-on-commit`, `neg-no-incarnation-fence` |
 | A drain target newer than the owner's session table | Owner fetches a newer table rather than evict the mount | None (no spec checks this yet) | `TestADrainOfASessionNewerThanTheOwnersTableReachesItsMount` |
+| A restored file grows over chunks that hold bytes written since the export | Chunks outside its allocation read as zeros; a raise clears those it adds | `TruncatedBytesZero`, `ExtensionNeverExposes` | `neg-grow-uncleared`, `neg-grow-reads-disk` |
+| Two nodes grow a restored file at once, and one's clear lands after the other's write | A clear's punch holds only for the version it read, and that read counts only while the attributes stand | `NeverDeletesNewer` | `neg-grow-unversioned`, `neg-grow-unread` |
 | A purge entry that does not decode, which FS never writes | Passed over, counted in `Server.BadPurges`, left on the list | None (no spec checks this yet) | `TestAPurgerPassesOverAnEntryThatDoesNotDecode` |
 | A write of a deleted volume, queued, resent or failed and landing late | Stores refuse it once they hold the listing, and acknowledge only after earlier writes and copies | `NoChunkOfDeletedVolume` | `ci-sweep`, `ci-copylate`; `neg-write-after-deleting`, `neg-ack-before-answered`, `neg-stray-landed`, `neg-copy-landed`, `neg-pass-before-own-ack` |
 | Recovery copies a swept chunk back | Punches go through the primary | `NoChunkOfDeletedVolume` | `neg-local-delete` |
@@ -144,6 +148,20 @@ What it costs:
 - **A settle waits for a silent node** as a truncate's purge does: up to `recall_timeout`, then the eviction's session lease, for a truncate up, a `fallocate` or a write over bytes nobody committed.
 
 Rejected: a list of the ranges each node claims, which the purger punches around, for the reasons above, a cap on its length and the claims the purger must keep through its turns; punching the gap, or a truncate to the same size, which zero live clients' acknowledged writes; settling every gap without a look, a drain for every truncate up; the owner cleaning a file as it drops a dead session's open, since a new owner never learns which files a session that died before it had open, and recording each open for writing costs a write per open; and marking each block with the session that wrote it, a disk format change every read and write would pay for.
+
+## A restored file grows over cleared chunks
+
+A [metadata restore](safe-operations.md#metadata-exports) brings a file back at its size at the export, over chunks that hold whatever was written since. Where the file had grown, chunks past its restored end still hold those later bytes, and its restored allocation does not name them, so no look at a gap finds them. A file of a restore is one whose inode number is of an older [generation](safe-operations.md#ids-after-a-restore) than the shard map's (`meta.RestoredFile`): the number never changes, so a file restored twice is one still, and a file made between two restores is one after the second. For such a file, three rules:
+
+- **The load widens its allocation over every chunk below its size** (`meta.RestoreValue`), its hole moved past it. Those chunks read as the disks hold them, as every restored byte does: a sparse disk image filled in since the export keeps what was filled in, rather than read zeros at random. The cost is that a restored sparse file shows its whole size as used, and its purge punches chunks that are not there.
+- **A chunk outside its allocation reads as zeros**, whatever the disks hold, once the reader has read the attributes again: another node raises the allocation before it writes there.
+- **A raise first clears the chunks it adds.** The daemon reads the version of each, 16 at once. If any exists, it reads the attributes again, and goes on only if the size, the allocation, the hole and `ctime` are as they were; then it punches each such chunk on condition that its version is still the one it read. A version that moved, or attributes that did, start it over. Then comes the raise's transaction, which checks the same attributes.
+
+Why no write is lost to it, with any number of nodes growing the file at once: a node writes in an added chunk only after its raise committed. A chunk read before that raise is punched only at the version it had then, so a punch that lands late, or twice, after the write finds a newer version and does nothing; a chunk read after it is not punched at all, as the attributes changed. The chunk's primary compares the version as it orders the punch among the writes, and its members apply that order, so a member that was away and comes back with an older copy catches up rather than decides. A chunk read as absent stays absent for the same reason: that a primary answers so means its placement group [peered](epochs.md#epoch-changes-and-failure-detection) and no member it needs holds a newer copy. A node that dies between the punch and the raise leaves chunks that hold nothing outside the allocation, and the next raise clears again.
+
+**What it costs:** nothing for a file made since the restore, and nothing at the restore itself, whose time does not depend on how many files grew. A raise of a restored file waits one round trip of reads, and two more when it finds chunks to clear; a file written in order raises once every 16 chunks after its first few.
+
+Rejected: a purge entry for each file at the load, since the export cannot say which files grew, nor how far, so it would be one for every file, ten million at once; a purge entry at the first raise, whose drain spares every byte below the highest mark a node answers, stale ones in added chunks among them; the punch and the raise in one step at the purger, which would zero what another node wrote after its own raise; a sweep of all restored files after the load, the same count, with files read meanwhile; and a version that marks the restore on every chunk, a change of the disk format that every read would pay for.
 
 ## The purge list and its purger
 
@@ -213,6 +231,7 @@ The disks that must report are every disk the record holds and has not gone when
 | Volume deletion protocol | `models/voldel/voldel.tla`, negative configurations likewise |
 | Purge list entries, the purger, the drain | `internal/meta` (`Purge` in `fs.go`, `purger.go`, `openreg.go`; `PurgeRun`, `PurgeWindow`, `PurgeProgress`, `PurgeIdle`, `ReclaimGap`) |
 | The look at a gap, the settle | `internal/fsclient` (`gap.go`; `lookChunks`), `internal/meta` (`FS.Settle`) |
+| A restored file's clear and its reads outside the allocation | `internal/fsclient` (`restored.go`), `internal/chunkstore` (`Client.PunchAt`), `internal/meta` (`RestoreValue`, `RestoredFile`) |
 | `alloc_end` raise, drain answer, extension's wait | `internal/fsclient` (`io.go`) |
 | Purger and sweeper sessions, term fence | `internal/chunkstore` (`sessiontable.go`: `PurgerSession`, `SweeperSession`) |
 | Volume deletion records | `meta.FS.DeleteVolume`, `meta.FS.DropVolume` (`internal/meta/fsops.go`) |

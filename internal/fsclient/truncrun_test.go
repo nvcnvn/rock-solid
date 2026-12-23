@@ -38,9 +38,9 @@ type truncGhost struct {
 	// slow is the first purge from settleFrom that ended past purgeWait after its last cut.
 	slow error
 	// truncates counts the cuts seen, words the words of reads checked against them, and settles the
-	// settles, which cut nothing; settle is each file's last.
-	truncates, words, settles int
-	settle                    map[uint64]cut
+	// settles, which cut nothing, and clears the punches the daemons sent; settle is each file's last.
+	truncates, words, settles, clears int
+	settle                            map[uint64]cut
 	// attr is each file's attributes in the current state, and changed when they last changed.
 	attr    map[uint64]meta.Attr
 	changed map[uint64]core.Tick
@@ -532,7 +532,8 @@ func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 }
 
 // The truncate run: both nodes' processes write, truncate down and up, fsync and read the same
-// files under the mount run's faults, writing back on odd seeds, so that writes land at their
+// files under the mount run's faults, the files from before a metadata restore on two seeds in four,
+// writing back on odd seeds, so that writes land at their
 // flush, but each fence only once its daemon's lease ran out, while the shard's leader purges: no
 // read in a handle opened after a truncate the state applied finds a word the other node wrote
 // before it at or past its size, none finds a word a crashed client left past the size, none finds
@@ -545,22 +546,22 @@ func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 // purge is timed from its end or the file's last change, and none waits longer than callWait. Writing back, devices refuse some
 // buffered flushes for space.
 func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
-	var truncates, words, refused, settles int
+	var truncates, words, refused, settles, clears int
 	seeds.Run(t, 1, 10, func(seed uint64) {
 		r := newTruncRun(t, seed, plants{})
-		r.writeBack = seed%2 == 1
+		r.writeBack, r.restored = seed%2 == 1, seed%4 >= 2
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-		truncates, words, settles = truncates+r.tg.truncates, words+r.tg.words, settles+r.tg.settles
+		truncates, words, settles, clears = truncates+r.tg.truncates, words+r.tg.words, settles+r.tg.settles, clears+r.tg.clears
 		for _, m := range r.refusedAt {
 			for _, ts := range m {
 				refused += len(ts)
 			}
 		}
 	})
-	if seeds.Default() && (truncates < 1400 || words < 2150000 || refused < 30 || settles < 1) {
-		t.Fatalf("%d truncates seen, %d words read, %d buffered flushes refused, %d settles", truncates, words, refused, settles)
+	if seeds.Default() && (truncates < 1400 || words < 2150000 || refused < 30 || settles < 1 || clears < 200) {
+		t.Fatalf("%d truncates seen, %d words read, %d buffered flushes refused, %d settles, %d clears", truncates, words, refused, settles, clears)
 	}
 }
 
