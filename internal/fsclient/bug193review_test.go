@@ -93,8 +93,8 @@ func TestReview193ANewSessionsHandleFillsTheFencedHandlesPages(t *testing.T) {
 	}
 }
 
-// Every open while a handle holds an untold loss is direct, the second too, and the first open
-// once each handle is told is cached (catches the flag cleared early or never).
+// Every open while a handle is yet to be told of a loss is direct, the second too, and the first
+// open once an fsync of each told it is cached (catches the flag cleared early or never).
 func TestReview193EveryOpenInTheWindowIsDirectAndTheNextCached(t *testing.T) {
 	h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
 	ino, fh := h.create(meta.RootInode, "f")
@@ -102,13 +102,23 @@ func TestReview193EveryOpenInTheWindowIsDirectAndTheNextCached(t *testing.T) {
 	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
 	h.ok(h.write(ino, fh, 6, []byte("after")))
 	h.successor(h.m.Handles(nil), nil)
-	for i := range 2 {
-		if o := h.open(ino); o.Flags&fuseproto.OpenDirectIO == 0 {
-			t.Fatalf("open %d while fh is untold answered flags %#x, want direct I/O", i, o.Flags)
+	var untold []uint64
+	for i := range 3 {
+		o := h.open(ino)
+		if o.Flags&fuseproto.OpenDirectIO == 0 {
+			t.Fatalf("open %d while a handle is untold answered flags %#x, want direct I/O", i, o.Flags)
+		}
+		if i < 2 {
+			untold = append(untold, o.Fh)
+		}
+		if i == 1 {
+			h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
 		}
 	}
-	h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
+	for _, fh := range untold {
+		h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
+	}
 	if o := h.open(ino); o.Flags&fuseproto.OpenDirectIO != 0 {
-		t.Fatalf("an open once fh was told answered flags %#x, want cached", o.Flags)
+		t.Fatalf("an open once each handle was told answered flags %#x, want cached", o.Flags)
 	}
 }
