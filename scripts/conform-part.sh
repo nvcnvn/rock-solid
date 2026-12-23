@@ -31,7 +31,7 @@ summary=${GITHUB_STEP_SUMMARY:-/dev/null}
 # DEADLINE is 320 minutes, inside the jobs' timeout of 340: a run slowed by traces that give no verdict still prints every
 # line before the job ends.
 export JOBS=${JOBS:-4} TLC_SECONDS=${TLC_SECONDS:-2400} DEADLINE=${DEADLINE:-19200}
-seeded='^TestPeeringKeepsAcknowledgedWritesAcrossPrimaries$|^TestConformResendSeeds$|^TestConformReplacementSeeds$|^TestConformLease$|^TestConformRecall'
+seeded='^TestPeeringKeepsAcknowledgedWritesAcrossPrimaries$|^TestConformResendSeeds$|^TestConformReplacementSeeds$|^TestConformLease$|^TestConformRecall|^TestConformPurge'
 
 case $run:$mode:$part in
 gate:sweep:scripted) first=0 count=1 RUN='^TestConformSc' ;;

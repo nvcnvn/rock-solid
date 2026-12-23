@@ -70,6 +70,16 @@ func (m *Machine) refused(o *op) {
 	}
 }
 
+// settles records that o has the gap below its write, or below the size it sets, settled.
+func (m *Machine) settles(o *op, ino uint64) {
+	end, write := o.look.end, uint64(0)
+	if o.req.Opcode == fuseproto.OpWrite {
+		end, write = o.req.Offset+uint64(o.req.Size), 1
+	}
+	o.under = m.cfg.Session
+	m.record(o, trace.FileSettles, ino, end, o.look.stale<<1|write)
+}
+
 // answered records step, the answer of the Txn o sent.
 func (m *Machine) answered(o *op, step trace.FileStep, v uint64) {
 	if ino := o.traced; ino != 0 {

@@ -19,6 +19,9 @@ func (t tracer) note(ino uint64, step trace.PurgeStep, a, b, c uint64) {
 // SetTrace has the server record the steps of its registry and its purgers to t.
 func (sv *Server) SetTrace(t func(trace.Record)) { sv.reg.trace = t }
 
+// SetTrace has the replica record the Txns it applies to t.
+func (s *Shard) SetTrace(t func(trace.Record)) { s.trace = t }
+
 func bit(b bool) uint64 {
 	if b {
 		return 1
