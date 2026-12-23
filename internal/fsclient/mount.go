@@ -105,9 +105,11 @@ type Mount struct {
 	// slept is the Sleep the kernel's attributes are good for (Sleep); woke is set by a drop of
 	// them until the flush that writes it.
 	slept Sleep
-	// resumedSent are the sessions the predecessor left with requests in hand (FirstSent).
-	resumedSent []FirstSent
-	woke        bool
+	// resumedSent are the sessions the predecessor left with requests in hand (FirstSent),
+	// resumedAppends its Appends, until the machine takes them.
+	resumedSent    []FirstSent
+	resumedAppends []Append
+	woke           bool
 	// adopted is the handles the predecessor gave the kernel, until the machine takes them.
 	adopted []Handle
 	// adoptedLocks is the locks the predecessor's owners held, until the machine takes them.
@@ -407,6 +409,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		g.m = New(cfg)
 		g.m.nextFh, g.m.lockVal, g.m.inc = g.resumedInc, binary.BigEndian.AppendUint64(nil, g.resumedInc), g.resumedInc
 		g.m.floor, g.m.gen, g.m.firstSent, g.m.plant = g.resumedFloor, g.smap.Generation(), g.resumedSent, g.plant
+		g.m.adoptAppends(g.resumedAppends)
 	}
 	g.leaves(prev)
 	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
@@ -626,8 +629,8 @@ func (g *Mount) Request(ctx *core.Context, now int64, frame []byte, out *MountOu
 }
 
 // Flush hands the machine each of out's Openers' credentials as creds reads them, nil when it
-// cannot, which may add more to out, calls state if Handles or the session changed since its last
-// call, then writes each of out's Replies and Data frames with write, freeing the Data buffers: a
+// cannot, which may add more to out, calls state if Handles, Appends or the session changed since its
+// last call, then writes each of out's Replies and Data frames with write, freeing the Data buffers: a
 // successor adopting the mount after any reply knows every handle the kernel holds. After writing
 // a drop of the kernel's attributes, or a suspend too short to owe one, it moves Sleep to the
 // pass's clocks and calls state again (wake).
@@ -637,7 +640,7 @@ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32
 		token, c := out.Openers[i].Token, creds(out.Openers[i].PID)
 		g.feed(ctx, func(o *Output) { g.m.OpenerDone(ctx, token, c, o) })
 	}
-	changed := g.m != nil && g.m.changed
+	changed := g.m != nil && (g.m.unsavedAppend() || g.m.changed)
 	if changed && !g.plant.stateAfterReplies {
 		g.m.changed = false
 		state()
@@ -655,6 +658,7 @@ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32
 		write(b[:binary.LittleEndian.Uint32(b)])
 		ctx.Pool.Free(buf)
 	}
+	g.forgetAppends()
 	woke := g.wake(ctx)
 	if changed && g.plant.stateAfterReplies || woke {
 		g.m.changed = false
