@@ -21,6 +21,12 @@ kills_mounts() {
 	done
 }
 
+# running tells whether one of the processes $@ is there and no zombie; kill -0 may be refused for one that sudo runs.
+running() {
+	local p
+	for p; do ! grep -qs '^State:[[:space:]]*[^ZX]' "/proc/$p/status" || return 0; done
+	return 1
+}
 daemon_log() { echo "$work/node-$(cut -d' ' -f1 "$work/served/$(tr / _ <<<"$1")").log"; }
 adoptions() { grep -c ' adopted at ' "$(daemon_log "$1")" || true; }
 
@@ -37,9 +43,9 @@ next_daemon() {
 	sudo bash -c '. "$1/env"; serve_mount "$2"' _ "$work" "$(tr / _ <<<"$1")"
 	sudo sh -c 'echo alive >"$1" && sync "$1" && grep -q alive "$1" && rm "$1"' _ "$1/probe-${1##*/}" >>"$work/kills.probe" 2>&1 &
 	p=$!
-	for ((i = 0; i < 900; i++)); do kill -0 $p 2>/dev/null || break; sleep 0.1; done
+	for ((i = 0; i < 900; i++)); do running $p || break; sleep 0.1; done
 	[ "$(adoptions "$1")" -gt "$before" ] || { echo "no successor adopted $1" >>"$work/kills.bad"; return 1; }
-	! kill -0 $p 2>/dev/null || { echo "$1 answers no call 90 s after its adoption" >>"$work/kills.bad"; return 1; }
+	! running $p || { echo "$1 answers no call 90 s after its adoption" >>"$work/kills.bad"; return 1; }
 	wait $p || { echo "$1 failed a create, fsync or read after its adoption: $(tail -1 "$work/kills.probe")" >>"$work/kills.bad"; return 1; }
 	grep ' adopted at ' "$(daemon_log "$1")" | tail -1 | sed 's/.*, \([0-9]*\) requests resent, \([0-9]*\) open files.*/\1 \2/' >>"$work/kills.met"
 }
@@ -93,10 +99,10 @@ run_fsstress-kills() {
 			p=$!
 			kill_loop "$b" $away "$secs" &
 			wait $p $! || true
-			for ((i = 0; i < 180; i++)); do kill -0 "${pids[@]}" 2>/dev/null || break; sleep 1; done
+			for ((i = 0; i < 180; i++)); do running "${pids[@]}" || break; sleep 1; done
 			kills_end $key
 			for p in "${pids[@]}"; do
-				! kill -0 "$p" 2>/dev/null || { case_result "$key:end" fail "a call of fsstress never returned" && return; }
+				! running "$p" || { case_result "$key:end" fail "a call of fsstress never returned" && return; }
 				wait "$p" || case_result "$key:exit" fail "fsstress exited $?"
 			done
 			# fsstress's parent exits 0 whatever became of its processes; what they died of is on stderr. Past the lease
@@ -125,7 +131,7 @@ run_fsstress-kills() {
 }
 
 pg_ready() { "$pgbin/pg_isready" -q -h "$work/pg" -t 5; }
-pg_alive() { [ -s "$work/pg.pid" ] && kill -0 "$(cat "$work/pg.pid")" 2>/dev/null; }
+pg_alive() { [ -s "$work/pg.pid" ] && running "$(cat "$work/pg.pid")"; }
 # pg_up waits until the server answers on the data directory of mount $pgmnt, starting it when it is not running: a
 # postmaster ends by itself when a kill fails its crash recovery.
 pg_up() {
@@ -148,7 +154,7 @@ pg_kill() {
 	# shellcheck disable=SC2086 # a list of pids
 	kill -KILL $p 2>/dev/null || true
 	# shellcheck disable=SC2086
-	for _ in $(seq 600); do kill -0 $p 2>/dev/null || return 0; sleep 0.1; done
+	for _ in $(seq 600); do running $p || return 0; sleep 0.1; done
 	return 1
 }
 
@@ -203,7 +209,7 @@ late_fsync() {
 	rm -f "$work/late.go"
 	sudo python3 "$root/scripts/posix-kills.py" latefsync "$work/kills-a/late" "$work/kills-b/late" "$work/late" "$(cat "$work/pids/$(tr / _ <<<"$work/kills-a")")" >"$work/late.out" 2>&1 &
 	p=$!
-	until [ -e "$work/late.killed" ] || ! kill -0 $p 2>/dev/null; do sleep 0.1; done
+	until [ -e "$work/late.killed" ] || ! running $p; do sleep 0.1; done
 	next_daemon "$work/kills-a" || true
 	sudo touch "$work/late.go"
 	if wait $p && [ ! -s "$work/kills.bad" ]; then case_result pgbench-kills:late-fsync pass; else case_result pgbench-kills:late-fsync fail "$(tail -1 "$work/late.out") $(cat "$work/kills.bad")"; fi
@@ -266,7 +272,7 @@ pg_round() {
 	pg_live
 	touch "$work/pg.stop"
 	# The loader may be starting the server at this moment, so it is killed until the loader ends.
-	while kill -0 $load 2>/dev/null; do
+	while running $load; do
 		pg_kill || { case_result "$key:end" fail "a killed server's process never went" && return 1; }
 		sleep 0.5
 	done
