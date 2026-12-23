@@ -1,0 +1,199 @@
+package node
+
+import (
+	"fmt"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+const swarmWriteBack = 8 << 20
+
+// swarmMount is one of the swarm run's mounts: a client daemon with a holder, its kernel and the
+// processes on it. A killed daemon's successor adopts the kernel's mount once the holder held it; a
+// machine's death, or a kill before that, ends the kernel and its processes, and the next start mounts
+// anew with new processes.
+type swarmMount struct {
+	*simMount
+	w  *swarmRun
+	k  int
+	sr *storeRep
+	// procs are the kernel's processes; one that does nothing more leaves its place to a new kernel's.
+	procs []*swarmProc
+	// held is set once the holder holds the mount, st the state its daemon last wrote.
+	held bool
+	st   struct {
+		session, floor uint64
+		params         fuseproto.Params
+		handles        []fsclient.Handle
+		locks          []fsclient.Lock
+		sleep          fsclient.Sleep
+	}
+	// session is the mount's session, leaseEnd when, on the node's CLOCK_BOOTTIME, its lease surely
+	// still runs, and leaves each time the mount left a session or its lease ran out.
+	session  uint64
+	leaseEnd core.Tick
+	leaves   []core.Tick
+	// adoptions counts the starts that adopted the mount, and lapsed those of them that took a new
+	// session; resumed is set from one until its session's first renewal.
+	adoptions, lapsed int
+	resumed           bool
+	// lost are the file handles an adopted state listed Lost: writes the daemon had answered died with
+	// it, which their next fsync or close reports; lostAt is when each such handle's file was last adopted,
+	// whose READs through any cached handle fail EIO until every one has reported.
+	lost   map[uint64]bool
+	lostAt map[uint64]core.Tick
+	// noSpaceAt is when a device last refused one of the mount's writes for space: a new leader counts each
+	// session it has not heard from at meta.WritebackBuffer, more than the run's disks hold.
+	noSpaceAt core.Tick
+	// writing is the chunk of each write sent and not yet answered.
+	writing map[core.RequestID]core.ChunkID
+	upd     chunkstore.Update
+	rp      chunkstore.Response
+}
+
+// sent notes the chunk writes of the mount's output.
+func (m *swarmMount) sent(c *core.Context) {
+	for i := range m.out.Actions {
+		a := &m.out.Actions[i]
+		if a.Kind != core.ActNetSend || a.Msg.Group() {
+			continue
+		}
+		frame, data := chunkstore.Frame(c.Pool, &a.Msg)
+		if k, err := chunkstore.Peek(frame); err == nil && k == chunkstore.KindWrite && chunkstore.DecodeUpdate(frame, data, &m.upd) == nil {
+			m.writing[m.upd.ID] = m.upd.Chunk
+		}
+	}
+}
+
+// answered notes a device's answer to a chunk write.
+func (m *swarmMount) answered(c *core.Context, ev *core.Event) {
+	if ev.Kind != core.EvNetRecv || ev.Msg.Group() {
+		return
+	}
+	frame, data := chunkstore.Frame(c.Pool, &ev.Msg)
+	if chunkstore.DecodeResponse(frame, data, &m.rp) != nil || m.rp.Kind != chunkstore.KindReply {
+		return
+	}
+	switch c, ok := m.writing[m.rp.ID]; {
+	case !ok:
+	case m.rp.Status == chunkstore.StatusNoSpace:
+		m.noSpaceAt = m.w.s.Time()
+	case m.rp.Status == chunkstore.StatusOK:
+		m.w.acked[chunkstore.ChunkVersion{Chunk: c, Version: m.rp.Version}] = true
+		delete(m.writing, m.rp.ID)
+	}
+}
+
+func (m *swarmMount) newKernel() {
+	n := m.w.s.Node(m.node)
+	m.kern = sim.NewMount(func() core.Tick { return n.Clock().Read(m.w.s.Time()).Mono }, m.w.hist)
+	m.procs = m.w.newProcs(m)
+	m.held, m.mounted, m.session, m.leaseEnd, m.resumed = false, false, 0, 0, false
+	m.leaves, m.lost, m.lostAt = append(m.leaves, m.w.s.Time()), map[uint64]bool{}, map[uint64]core.Tick{}
+}
+
+func (m *swarmMount) start(sr *storeRep, n *sim.Node, l0 core.NodeID) {
+	m.sr, m.node, m.frames = sr, n.ID(), nil
+	m.g = fsclient.NewMount(fsclient.Config{Volume: 1, Mount: uint32(m.k) + 1, SlotLimit: 1 << 20}, n.Fork().Uint64())
+	sr.nl.WriteBack, sr.nl.Holder = m.w.draw.writeBack, true
+	if !m.held {
+		m.newKernel()
+	}
+	n.AddActor(l0, &mountServer{m.simMount, sr})
+	for _, p := range m.procs {
+		n.AddActor(l0, p)
+	}
+}
+
+// adopt has a start take back the mount its predecessor left with the holder, as fuse.Daemon.Adopt does.
+func (m *swarmMount) adopt(ctx *core.Context, acts []core.Action) []core.Action {
+	if !m.sr.nl.Taking() || !m.held {
+		return acts
+	}
+	inc := Incarnation(ctx)
+	m.g.Resume(m.st.session, inc, m.st.params, m.st.handles, m.st.locks, m.st.floor)
+	m.g.ResumeSleep(m.st.sleep)
+	for _, h := range m.st.handles {
+		if h.Lost {
+			m.lost[h.Fh], m.lostAt[h.Ino] = true, m.w.s.Time()
+		}
+	}
+	m.adoptions, m.resumed, m.leaseEnd = m.adoptions+1, true, 0
+	if err := m.kern.Write(fuseproto.AppendResend(nil)); err != nil {
+		m.tb.Fatal(err)
+	}
+	acts = m.serve(m.ctx(ctx), acts, -1)
+	m.sr.nl.Adopt(m.st.session, inc)
+	return acts
+}
+
+func (m *swarmMount) before(*core.Context, *core.Event) {}
+
+func (m *swarmMount) done(ctx *core.Context) {
+	p := &m.sr.nl
+	for i := 0; i < len(p.Steps); i++ {
+		switch p.Steps[i] {
+		case StepAttach:
+			m.mounted = true
+		case StepHold:
+			m.writeState()
+			m.held = true
+			p.HoldDone(ctx, nil)
+		case StepStop, StepRelease:
+			m.w.fail(fmt.Errorf("at %d mount %d's process stops: %v", m.w.s.Time(), m.k, p.Err))
+		}
+	}
+	p.Steps = p.Steps[:0]
+	m.drain()
+}
+
+func (m *swarmMount) writeState() {
+	m.st.session, m.st.floor = m.g.Session(), 0
+	m.st.params, _ = m.g.Params()
+	m.st.handles, m.st.sleep = m.g.Handles(m.st.handles[:0]), m.g.Sleep()
+	if m.st.locks = m.g.Locks(m.st.locks[:0]); len(m.st.locks) > 0 {
+		m.st.floor = m.g.LockFloor()
+	}
+}
+
+// noteSession notes the session handed to the mount. A successor's is handed with no lease until its
+// first renewal, which ends nothing the mount relied on.
+func (m *swarmMount) noteSession(ctx *core.Context, id uint64, left core.Tick) {
+	if other := id != 0 && m.session != 0 && id != m.session; other || left == 0 && m.leaseEnd != 0 {
+		m.leaves = append(m.leaves, m.w.s.Time())
+		if other && m.resumed {
+			m.lapsed++
+		}
+	}
+	m.leaseEnd = 0
+	if id != 0 {
+		m.session = id
+	}
+	if left > 0 {
+		m.leaseEnd, m.resumed = ctx.Now+left/4*3, false
+	}
+}
+
+// relies reports whether the mount held its session, its lease running, from from until now.
+func (m *swarmMount) relies(from core.Tick) bool {
+	return !m.left(from) && m.w.s.Node(m.node).Clock().Read(m.w.s.Time()).Boot < m.leaseEnd
+}
+
+// left reports whether the mount left a session or its lease ran out since from.
+func (m *swarmMount) left(from core.Tick) bool {
+	return len(m.leaves) > 0 && m.leaves[len(m.leaves)-1] >= from
+}
+
+// calling reports whether a process of the mount waits for a call.
+func (m *swarmMount) calling() bool {
+	for _, p := range m.procs {
+		if p.p.Busy() {
+			return true
+		}
+	}
+	return false
+}

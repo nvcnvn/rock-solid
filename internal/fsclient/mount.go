@@ -406,7 +406,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		cfg.Session = session
 		g.m = New(cfg)
 		g.m.nextFh, g.m.lockVal, g.m.inc = g.resumedInc, binary.BigEndian.AppendUint64(nil, g.resumedInc), g.resumedInc
-		g.m.floor, g.m.gen, g.m.firstSent = g.resumedFloor, g.smap.Generation(), g.resumedSent
+		g.m.floor, g.m.gen, g.m.firstSent, g.m.plant = g.resumedFloor, g.smap.Generation(), g.resumedSent, g.plant
 	}
 	g.leaves(prev)
 	g.feed(ctx, func(o *Output) { g.m.SetSession(session, o) })
