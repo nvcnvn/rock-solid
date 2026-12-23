@@ -22,8 +22,8 @@ line is linked; this page says what to expect.
   attributes run out (after 3 to 60 s by default, against 1 s here).
   ([Modification time](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#modification-time))
 - **`flock` and `fcntl` locks hold across nodes,** and a process that takes a file's lock reads what
-  every earlier holder, on any node, wrote under it (with `read` or `pread`; `sendfile` needs one step more,
-  [below](#what-does-not-yet)).
+  every earlier holder, on any node, wrote under it (with `read` or `pread`; `sendfile` and `mmap` need one step
+  more, [below](#what-does-not-yet)).
   ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
 - **A node cut off from the control plane stops writing** before the cluster hands its work elsewhere: its
   session lease runs out first, counted on two clocks. A mount whose session was fenced fails every call on
@@ -83,13 +83,15 @@ line is linked; this page says what to expect.
   file while it writes, of the same kind the readers take (`flock` and `fcntl` locks never conflict); that
   includes `truncate`, `chmod`, `chown`, `touch`, `fallocate`, `copy_file_range` and opening with
   `O_TRUNC`. No mount option turns it off. ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
-- **`sendfile` and `splice` can send old bytes from a file another node changed,** even under the file's
-  lock, when the program opened the file before that change. The Linux kernel hands them the pages the node
-  has in memory and does not check first whether the file changed, a check it makes before a `read`. It
-  matters to programs that keep files open and send them, such as nginx with both `sendfile` and
-  `open_file_cache` on; one that opens the file by path each time sends the current bytes. To avoid it,
-  take the lock, read one byte with `pread`, and then call `sendfile`; or turn `sendfile` off, so the
-  program copies with plain reads.
+- **`sendfile`, `splice` and `mmap` can give old bytes of a file another node changed,** even under the
+  file's lock, when the program opened the file before that change. The Linux kernel hands them the pages
+  the node has in memory, and does not check first whether the file changed, as it does before a `read`. If
+  the file grew, `sendfile` also stops at its old end. It matters to programs that keep files open and send
+  or map them, such as nginx with both `sendfile` and `open_file_cache` on; one that opens the file by path
+  each time gets the current bytes. To avoid it, take the lock and then read one byte with `pread`: a
+  `sendfile` after that, and a mapping of the file, new or old, show the current bytes. Opening the file
+  again after taking the lock works too, for what is sent or mapped through the new open. Or turn
+  `sendfile` off, so the program copies with plain reads.
   ([`sendfile` and `splice`](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#sendfile-and-splice))
 - **`fallocate` reserves no space.** It sets a file's size, punches holes and zeroes ranges, but a later write
   to the file can still fail with `ENOSPC` when the pool is full.
