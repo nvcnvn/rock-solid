@@ -144,3 +144,38 @@ func (g *gen) persistedUnrecorded(n int, r *trace.Record, rest []trace.Record) {
 		}
 	}
 }
+
+// replayed is, for each chunk, the version node n's replay leaves in doubt, and for each PG whether its disk answers
+// lost, 1 or 0, as the first reply of its disk for the PG in rest once it adopted a table reports it (down), or -1 when none comes before the node
+// crashes again or formats its disk, or the disk persists a decision of the PG, which ends both.
+func (g *gen) replayed(n int, rest []trace.Record) (dbt, lost []string) {
+	d := g.specDisk(n)
+	dbt, lost = slices.Repeat([]string{"-1"}, len(g.chunks)), slices.Repeat([]string{"-1"}, len(g.pgs))
+	ended, adopted := map[uint64]bool{}, false
+	for j := 0; j < len(rest); j++ {
+		r := &rest[j]
+		switch {
+		case int(r.Node)+1 == n && (r.Name == trace.EvCrash || r.Name == trace.OutFormat):
+			return dbt, lost
+		case int(r.Node)+1 == n && r.Name == trace.OutAdopt:
+			adopted = true
+		case r.Name == trace.OutPersisted && g.disk(r.Fields[2]) == d:
+			ended[r.Fields[0]] = true
+		case r.Name == trace.OutReply && adopted && g.disk(r.Fields[2]) == d && !ended[r.Fields[0]]:
+			ended[r.Fields[0]] = true
+			lost[g.pg(r.Fields[0])-1] = strconv.FormatUint(r.Fields[4], 10)
+			doubt := map[uint64]uint64{}
+			for k := j + 1; k < len(rest) && rest[k].Node == r.Node && (rest[k].Name == trace.OutReplyChunk || rest[k].Name == trace.OutReplyDoubt); k++ {
+				if rest[k].Name == trace.OutReplyDoubt {
+					doubt[rest[k].Fields[1]] = rest[k].Fields[2]
+				}
+			}
+			for c, h := range g.chunks {
+				if dbt[c] == "-1" && g.chunkPG[c] == g.pg(r.Fields[0]) {
+					dbt[c] = ver(doubt[h])
+				}
+			}
+		}
+	}
+	return dbt, lost
+}
