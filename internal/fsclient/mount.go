@@ -791,7 +791,7 @@ func (g *Mount) read(ctx *core.Context, rd Read) {
 		h = new(sentRead)
 	}
 	h.token, h.group, h.record = rd.Token, 0, false
-	h.rd = meta.Read{Start: append(h.rd.Start[:0], rd.Start...), End: append(h.rd.End[:0], rd.End...), Limit: rd.Limit, Reg: rd.Reg, Session: rd.Session, Mount: rd.Mount, Term: rd.Term, Drain: rd.Drain, Mark: rd.Mark}
+	h.rd = meta.Read{Start: append(h.rd.Start[:0], rd.Start...), End: append(h.rd.End[:0], rd.End...), Limit: rd.Limit, Reg: rd.Reg, Session: rd.Session, Mount: rd.Mount, Term: rd.Term, Drain: rd.Drain, Mark: rd.Mark, Chunk: rd.Chunk}
 	if rd.End == nil {
 		h.rd.End = nil
 	}

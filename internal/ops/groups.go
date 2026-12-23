@@ -767,7 +767,8 @@ func (v *view) voterChanges(group uint64, lead *Replica) []VoterChange {
 }
 
 // purgeStallAfter is how long a purger may hold entries without finishing one before `status` says so: past
-// recall_timeout plus session_lease (40 s), the longest a file's drain waits on a silent mount.
+// recall_timeout plus session_lease (40 s), the longest a file's drain waits on a silent mount; one whose writes
+// wait for disks it waits on as long as they do.
 const purgeStallAfter = time.Minute
 
 // restoreIdle is how long a load that a restore runs may send nothing before status calls the restore unfinished.
@@ -776,6 +777,16 @@ const restoreIdle = 30 * time.Second
 // purgeSeen is how long a purger holds entries unfinished before `facts --diff` shows a row: a purge normally
 // ends within 100 ms of its last change.
 const purgeSeen = time.Second
+
+// held is how long p's purger has finished no entry, or its oldest drain has waited if longer: entries of other
+// files end meanwhile.
+func (p *PurgeFacts) held() time.Duration {
+	us := p.StalledUs
+	if p.Drain != nil {
+		us = max(us, p.Drain.ForUs)
+	}
+	return time.Duration(us) * time.Microsecond
+}
 
 // leaderPurger is the purger facts of the replica that leads group, with its node, nil when no node read leads it
 // on a storage node.
@@ -811,7 +822,10 @@ func (v *view) purger(group uint64) (string, bool) {
 	if p.PassSlots > 0 {
 		text += fmt.Sprintf("; its last pass read %s in %s", count(int(p.PassSlots), "slot"), (time.Duration(p.PassUs) * time.Microsecond).Round(time.Millisecond))
 	}
-	return text, stalled >= purgeStallAfter
+	if d := p.Drain; d != nil {
+		text += "; it waits for " + v.drainWait(d)
+	}
+	return text, p.held() >= purgeStallAfter
 }
 
 // lostLog says how disk's log is gone for good, "" while it may return: the record holds the disk

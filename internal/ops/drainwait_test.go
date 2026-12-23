@@ -1,0 +1,42 @@
+package ops
+
+import (
+	"strings"
+	"testing"
+)
+
+// What status says of the oldest drain is what ends it: a fence the storage nodes named have not taken, a PG short of
+// members, or, the PG being active, the way from the node to it.
+func TestStatusSaysWhatEndsAPurgesWait(t *testing.T) {
+	flushing := DrainWait{Session: 6, Node: 4, Volume: 3, Inode: 0x2a, ForUs: 89_000_000, Flushing: true, PG: &PGName{Pool: 1}}
+	fenced := DrainWait{Session: 6, Volume: 3, Inode: 0x2a, ForUs: 89_000_000, Fenced: true}
+	fence := func(c *cluster) {
+		k := c.node(10).Ctl
+		k.Sessions.Version, k.Sessions.Acked = 5, 4
+		k.Sessions.Sessions = append([]SessionEntry{{ID: 6, Node: 4, Incarnation: 1, Fenced: 5}}, k.Sessions.Sessions...)
+		c.node(1).Map.Sessions, c.node(2).Map.Sessions = 5, 5
+	}
+	const held = "its session is fenced, and the purge starts once every storage node with a disk up holds the fence"
+	for _, c := range []struct {
+		name  string
+		drain DrainWait
+		set   func(*cluster)
+		want  string
+	}{
+		{"a PG short of members", flushing, func(c *cluster) { c.down(2, 5_000_000); c.down(3, 5_000_000) },
+			"PG 1.0, which serves none while fewer than min_live of its members are up (1 of 2 now); the purge ends once it is done"},
+		{"an active PG", flushing, func(*cluster) {},
+			"PG 1.0, which is active, so the fault is on the way there: check that node-4 reaches the PG's primary, node-1 (rock-solid explain node node-4); if it does and the wait goes on, restart the mount's daemon on it, which loses what its programs have not synced"},
+		{"a fence one node lacks", fenced, fence, "waits for node-4 (session 6) to drain inode 0x2a of volume 3, for 1m29s: " + held + "; not yet: node-3 (check that it reaches the control-plane leader)"},
+		{"a fence, one node not read", fenced, func(c *cluster) { fence(c); c.unread = []uint32{3} }, held + "; not read, so unknown: node-3"},
+		{"a fence a down node lacks", fenced, func(c *cluster) { fence(c); c.down(3, 5_000_000) }, held + " \u00b7 purge_stalled"},
+		{"a fence the leader's table does not show yet", DrainWait{Session: 6, Node: 4, ForUs: 89_000_000}, fence, held + "; not yet: node-3"},
+	} {
+		cl := newCluster(1)
+		cl.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true, Running: true, Pending: 1, StalledUs: 90_000_000, Drain: &c.drain}
+		c.set(cl)
+		if got := cl.status().Text(); !strings.Contains(got, c.want) {
+			t.Errorf("%s: status\n%s\nwant it to hold\n%s", c.name, got, c.want)
+		}
+	}
+}

@@ -157,6 +157,8 @@ type fsRun struct {
 	conform *fileTrace
 	// writeBack has the daemons buffer WRITEs under a grant they never use up.
 	writeBack bool
+	// short is an inode whose writes and punches the devices refuse, 0 for none.
+	short uint64
 	// zeroOwed has the devices take a granted flush of a file every handle of it on the node owes a
 	// refusal's loss on as zeros and answer it done: a flush that succeeded, lost, though each
 	// handle that might have written it fails its next fsync or close.

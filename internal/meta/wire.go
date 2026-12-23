@@ -227,7 +227,7 @@ func DecodeAnswer(pool core.BufPool, msg *core.Msg, a *Answer) error {
 // most Limit of them and MaxScanBytes of keys and values, from its state at one instant.
 // Reg makes the Read an open or a release of the file whose attributes Start names, by Session's
 // Mount, at the file's owner ("Inode owner" in docs/design/metastore-keys.md), a re-registration
-// with the owner of Term, or the answer to that owner's drain of the file.
+// with the owner of Term, or the answer to that owner's drain of the file, or word that it goes on.
 type Read struct {
 	Start, End []byte
 	Limit      int
@@ -235,13 +235,16 @@ type Read struct {
 	Session    uint64
 	Mount      uint32
 	Term       uint64
-	// Drain is the drain a RegDrained answers, by its ask's ID, and Mark the end of the writes the
-	// mount acknowledged past the size it holds, or that size.
+	// Drain is the drain a RegDrained or RegDraining is about, by its ask's ID. Mark is a RegDrained's:
+	// the end of the writes the mount acknowledged past the size it holds, or that size. Chunk is a
+	// RegDraining's: the index of a chunk of the file that a disk has yet to answer the mount for.
 	Drain, Mark uint64
+	Chunk       uint32
 }
 
 // A Read's Reg: none, an open, a release, a re-registration of an open, the end of a session's
-// re-registration with the owner of Term, and a mount's answer to that owner's drain of a file.
+// re-registration with the owner of Term, a mount's answer to that owner's drain of a file, and its
+// word that the drain still waits for a disk, which an owner of an older release refuses.
 const (
 	RegNone byte = iota
 	RegOpen
@@ -249,6 +252,7 @@ const (
 	RegReopen
 	RegReclaimed
 	RegDrained
+	RegDraining
 )
 
 const regLen = 1 + 8 + 4 + 8
@@ -260,6 +264,8 @@ func (r *Read) regLen() int {
 		return 0
 	case RegDrained:
 		return regLen + 16
+	case RegDraining:
+		return regLen + 12
 	}
 	return regLen
 }
@@ -273,7 +279,7 @@ func (r *Read) check() error {
 	if len(r.Start) > MaxKey+1 || len(r.End) > MaxKey+1 {
 		return ErrTooLarge
 	}
-	if r.Reg > RegDrained {
+	if r.Reg > RegDraining {
 		return ErrMalformed
 	}
 	return nil
@@ -314,8 +320,11 @@ func EncodeRead(pool core.BufPool, group, token uint64, r *Read, msg *core.Msg) 
 	if r.Reg != RegNone {
 		dst = le.AppendUint64(le.AppendUint32(le.AppendUint64(append(dst, r.Reg), r.Session), r.Mount), r.Term)
 	}
-	if r.Reg == RegDrained {
+	switch r.Reg {
+	case RegDrained:
 		dst = le.AppendUint64(le.AppendUint64(dst, r.Drain), r.Mark)
+	case RegDraining:
+		dst = le.AppendUint32(le.AppendUint64(dst, r.Drain), r.Chunk)
 	}
 	if len(dst) != n {
 		panic("meta: a Read's encoding is not the size counted")
@@ -344,8 +353,11 @@ func DecodeRead(pool core.BufPool, msg *core.Msg, r *Read) error {
 		if r.Reg = d.b[0]; len(d.b) != r.regLen() {
 			return ErrMalformed
 		}
-		if r.Reg == RegDrained {
+		switch r.Reg {
+		case RegDrained:
 			r.Drain, r.Mark = le.Uint64(d.b[regLen:]), le.Uint64(d.b[regLen+8:])
+		case RegDraining:
+			r.Drain, r.Chunk = le.Uint64(d.b[regLen:]), le.Uint32(d.b[regLen+8:])
 		}
 		r.Session, r.Mount, r.Term = le.Uint64(d.b[1:]), le.Uint32(d.b[9:]), le.Uint64(d.b[13:])
 		d.b = nil

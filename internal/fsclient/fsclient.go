@@ -89,8 +89,9 @@ type Read struct {
 	Session    uint64
 	Mount      uint32
 	Term       uint64
-	// Drain and Mark are meta.Read's.
+	// Drain, Mark and Chunk are meta.Read's.
 	Drain, Mark uint64
+	Chunk       uint32
 	// Poll holds the Read for After before it is sent, PurgePoll if After is 0.
 	Poll  bool
 	After core.Tick
@@ -187,6 +188,10 @@ type plants struct {
 	// a drain with the size it holds (neg-mark-held-size); settleCuts drops the claims
 	// (neg-settle-cuts-claims); settlesOn finds bytes in every gap, so that a call settles for ever.
 	unsettled, lookOnce, lookUnread, markHeld, settleCuts, settlesOn bool
+	// silentFlush tells the owner nothing while a drain waits for a disk (neg-silent-flush),
+	// and wordWedged says it does whenever a WRITE of the file is in flight, though the drain does
+	// not wait for it (neg-word-wedged).
+	silentFlush, wordWedged bool
 	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
 	// shortRead answers a READ of a page from 16 KiB on, every other one, empty, short of the size.
 	noDrain, shortRead bool
@@ -323,6 +328,11 @@ type op struct {
 	// step is where the request is; pending counts the answers it waits for.
 	step    int
 	pending int
+	// writing is set while a chunk write or punch of its own is in flight, chunk its lowest chunk
+	// not landed. ponytail: a punch of more than two chunks landing out of order may name one that
+	// landed; keep a set if an operator is ever misled.
+	writing bool
+	chunk   uint32
 	got     [4]got
 	scan    []meta.KV
 	vbuf    []byte
@@ -859,6 +869,10 @@ func (m *Machine) failed(o *op, out *Output) {
 		m.end(o, out)
 		return
 	}
+	if o.req.Opcode == opStill {
+		m.done(o)
+		return
+	}
 	if o.req.Opcode == opSum {
 		m.sumEnded(o, out)
 		return
@@ -904,6 +918,8 @@ func (m *Machine) run(o *op, out *Output) {
 		m.recordStep(o, out)
 	case opDrain:
 		m.drain(o, out)
+	case opStill:
+		m.done(o)
 	case opReadFree:
 		m.alloc.FreeRead(o.got[0].ok)
 		if m.alloc.Free() {

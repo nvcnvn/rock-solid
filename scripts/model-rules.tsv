@@ -7,6 +7,10 @@
 # A rule with no plant yet is open: its checklist item must be unticked, or its phase not yet listed.
 # The epoch lease rules whose configuration also plants NoResumeMargin have an error smaller than the 1 s
 # resume margin in every plan that fits the ci budget; the lease pair run plants Resume 0 beside them too.
+asks/neg-silent-flush	fsclient.silentFlush	TestAMountSaysItsDrainGoesOnOnlyWhileAWriteIsInFlight
+asks/neg-word-answers	meta.wordAnswers	TestAWordThatADrainGoesOnKeepsItsMountAndNoOther
+asks/neg-word-for-all	meta.wordForAll	TestAWordThatADrainGoesOnKeepsItsMountAndNoOther
+asks/neg-word-wedged	fsclient.wordWedged	TestAMountSaysItsDrainGoesOnOnlyWhileAWriteIsInFlight
 compare/neg-any-marker	none	Two layers hold the rule, so cutting one breaks nothing: a replica answers its leader's ask only with its check at the index asked (raftshard's checkAsked), and the leader counts only the reports at its last marker (raftshard's Checks, which judge in meta's compare.go calls)
 compare/neg-halted-serves	none	Two layers hold the rule, so cutting one breaks nothing: a halted Raft replica builds no snapshot (raftshard's snapshot, TestAHaltedLeaderSendsNoSnapshot), and a halted state machine gives none data, which the follower refuses (meta's snapshotData, TestAHaltedLeaderSendsNoSnapshotOfItsState)
 compare/neg-halted-serves-next	none	Two layers hold the rule, so cutting one breaks nothing: a halted Raft replica builds no snapshot (raftshard's snapshot, TestAHaltedLeaderSendsNoSnapshot), and a halted state machine gives none data, which the follower refuses (meta's snapshotData, TestAHaltedLeaderSendsNoSnapshotOfItsState)

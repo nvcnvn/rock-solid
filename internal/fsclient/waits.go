@@ -27,12 +27,14 @@ type got struct {
 }
 
 // The internal requests: a sum of the volume's usage, a read of its record, inode and slot
-// reservations and drains, which no FUSE request names.
+// reservations, the word that a drain goes on, and drains, which no FUSE request names; opDrain
+// stays the least, as the checks for a FUSE request compare with it.
 const (
 	opSum fuseproto.Opcode = 1<<32 - 1 - iota
 	opVolume
 	opReserveInodes
 	opReadFree
 	opReserveSlots
+	opStill
 	opDrain
 )

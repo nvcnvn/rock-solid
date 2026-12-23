@@ -139,6 +139,10 @@ uses it.
   and rebuilds it from its log. It serves nothing meanwhile, so its PGs run a copy short, and its lost
   PGs aren't known until it finishes. It clears by itself in about the time a restart of the node
   takes; if it stays, take a [support bundle](#collect-a-support-bundle).
+- **A truncate waits for another node** (`purge_stalled`, "it waits for node-4 ... to drain"): node-4 has the
+  file open and must finish its writes of it before the cut data is freed, and a write that extends the file
+  waits too; the line says what holds node-4 up, so bring back the disks of the PG it names, or, if it says that
+  PG is active, check that node's network to the PG's primary.
 - **SAFETY CHECK FAILED:** the [auditor](../reference/health.md#safety-check-failed) saw something the
   protocol forbids. Take a [support bundle](#collect-a-support-bundle) before anything else, and open an
   issue with it.

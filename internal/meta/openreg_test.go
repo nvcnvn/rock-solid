@@ -120,7 +120,7 @@ func (o *owner) msg(encode func(pool core.BufPool, m *core.Msg) error) core.Even
 // re-registration with the leader's term, and returns its answer.
 func (o *owner) ask(reg byte, session uint64) ReadAnswer {
 	rd := Read{Start: o.attrKey(regFile), End: append(o.attrKey(regFile), 0), Limit: 1, Reg: reg, Session: session, Mount: 1, Term: o.c.n[o.l].s.raft.Term()}
-	if reg == RegDrained {
+	if reg == RegDrained || reg == RegDraining {
 		rd.Drain, rd.Mark = cmp.Or(o.drain, o.sv.reg.lastDrain), o.mark
 	}
 	ev := o.msg(func(pool core.BufPool, m *core.Msg) error { return EncodeRead(pool, o.c.n[o.l].s.group, 7, &rd, m) })

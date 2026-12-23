@@ -187,6 +187,14 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 				}
 				p.Running, p.Pending, p.StalledUs = d.sv.PurgerState(ctx, r.Group)
 				p.PassSlots, p.PassUs = d.sv.PurgerPass(r.Group)
+				if w, ok := d.sv.LongestDrain(ctx, sh); ok {
+					p.Pending = max(p.Pending, 1)
+					p.Drain = &ops.DrainWait{Session: w.Session, Node: w.Node, Volume: w.Volume, Inode: w.Inode, ForUs: w.For, Fenced: w.Fenced, Flushing: w.Flushing}
+					if n := d.pgs(w.Pool); n > 0 {
+						c := core.ChunkID{Volume: core.VolumeID(w.Volume), Inode: core.InodeID(w.Inode), Index: w.Chunk}
+						p.Drain.PG = &ops.PGName{Pool: uint32(w.Pool), PG: core.PGIndexOf(c.Hash(), n)}
+					}
+				}
 				if len(d.purges) < len(d.metas) {
 					d.purges = make([]ops.PurgeFacts, len(d.metas))
 				}
@@ -203,6 +211,19 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		f.Evicted = append(f.Evicted, e)
 	}
 	f.Pairs = ops.AppendPairs(f.Pairs, d.cfg.Loop, d.cfg.Meta.Shard.Raft.Holder, d.cfg.Meta.Shard.Raft.Grantor, lease.Now(ctx))
+}
+
+// pgs is the number of PGs of pool id in the table the device holds, 0 for none.
+func (d *Device) pgs(id core.PoolID) uint32 {
+	if d.rep == nil {
+		return 0
+	}
+	for _, p := range d.rep.Table().Pools {
+		if p.ID == id {
+			return uint32(len(p.PGs))
+		}
+	}
+	return 0
 }
 
 // PGFacts copies into p the device's member of PG p.Pool.p.PG, false when its table holds no such PG.

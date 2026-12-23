@@ -1,0 +1,81 @@
+package ops
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// drainWait says which mount the purger waits for, for how long, what ends the wait and what to do when nothing will.
+func (v *view) drainWait(d *DrainWait) string {
+	node, fenced := d.Node, d.Fenced || v.fenced(d.Session)
+	if v.ctl != nil && node == 0 {
+		if i := slices.IndexFunc(v.ctl.Sessions.Sessions, func(e SessionEntry) bool { return e.ID == d.Session }); i >= 0 {
+			node = v.ctl.Sessions.Sessions[i].Node
+		}
+	}
+	who := NodeName(node)
+	if node == 0 {
+		who = "a mount"
+	}
+	text := fmt.Sprintf("%s (session %d) to drain inode %#x of volume %d, for %s: ", who, d.Session, d.Inode, d.Volume, (time.Duration(d.ForUs) * time.Microsecond).Round(time.Second))
+	switch {
+	case fenced:
+		return text + "its session is fenced, and the purge starts once every storage node with a disk up holds the fence" + v.fenceLacks()
+	case d.Flushing:
+		return text + "the node runs and its I/O of the file waits on " + v.drainPG(d.PG, node)
+	case d.Node == 0:
+		return text + "the session table the leader holds lists no node for it yet, and it is asked once a newer one does"
+	}
+	return text + "the node has not answered, and is evicted once it says nothing for recall_timeout"
+}
+
+// fenceLacks names the storage nodes that keep the newest session table from being acknowledged: those with a disk
+// up that hold an older one, and those not read.
+func (v *view) fenceLacks() string {
+	if v.ctl == nil {
+		return ""
+	}
+	var lack, unread []string
+	for _, e := range v.ctl.Disks {
+		if n := NodeName(e.Node); e.Up && !slices.Contains(lack, n) && !slices.Contains(unread, n) {
+			if f := v.facts(e.Node); f == nil {
+				unread = append(unread, n)
+			} else if f.Map.Sessions < v.ctl.Sessions.Version {
+				lack = append(lack, n)
+			}
+		}
+	}
+	text := ""
+	if len(lack) > 0 {
+		text = "; not yet: " + strings.Join(lack, ", ") + " (check that it reaches the control-plane leader)"
+	}
+	if len(unread) > 0 {
+		text += "; not read, so unknown: " + strings.Join(unread, ", ")
+	}
+	return text
+}
+
+// drainPG says of the PG that node's I/O waits on whether it can serve it, and sends the operator to node when it does.
+func (v *view) drainPG(name *PGName, node uint32) string {
+	const end = "; the purge ends once it is done"
+	if name == nil {
+		return "a PG" + end
+	}
+	pg := pgNames([]PGName{*name})
+	pgs := v.pgs()
+	i := slices.IndexFunc(pgs, func(p PGStatus) bool { return p.Pool == name.Pool && p.PG == name.PG })
+	switch {
+	case i >= 0 && pgs[i].Up < pgs[i].MinLive:
+		return fmt.Sprintf("PG %s, which serves none while fewer than min_live of its members are up (%d of %d now)", pg, pgs[i].Up, pgs[i].MinLive) + end
+	case i < 0 || !pgs[i].Known || pgs[i].Health == Unavailable:
+		return "PG " + pg + ", which is not known to serve it (rock-solid explain pg " + pg + ")" + end
+	}
+	prim := ""
+	if j := slices.IndexFunc(pgs[i].Members, func(m PGMember) bool { return m.Mark == "up" }); j >= 0 {
+		prim = ", " + NodeName(pgs[i].Members[j].Node)
+	}
+	return fmt.Sprintf("PG %s, which is active, so the fault is on the way there: check that %s reaches the PG's primary%s (%s); if it does and the wait goes on, restart the mount's daemon on it, which loses what its programs have not synced",
+		pg, NodeName(node), prim, explainNode(node))
+}

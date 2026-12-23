@@ -385,6 +385,47 @@ func (sv *Server) PurgerState(ctx *core.Context, group uint64) (running bool, pe
 	return true, 0, 0
 }
 
+// DrainWait is the wait of a purge entry's drain on one mount: its session, that session's node, 0
+// when the session table lists none, the file, how long the drain has run, whether the table shows the
+// session fenced, so the drain waits for that to be acknowledged, and whether the mount
+// last said that a write of the file is still in flight, to Chunk of Pool, 0 when its volume has
+// no record.
+type DrainWait struct {
+	Session  uint64
+	Node     uint32
+	Volume   uint32
+	Inode    uint64
+	For      core.Tick
+	Fenced   bool
+	Flushing bool
+	Chunk    uint32
+	Pool     core.PoolID
+}
+
+// LongestDrain is the oldest drain of s's files that still waits, on the first mount it waits
+// on, one silent before one that said its writes are in flight; false when none waits.
+func (sv *Server) LongestDrain(ctx *core.Context, s *Shard) (DrainWait, bool) {
+	g := &sv.reg
+	var old *drain
+	for i := range g.drains {
+		if d := &g.drains[i]; d.at.group == s.group && len(d.wait) > 0 && d.since != 0 && (old == nil || d.since < old.since) {
+			old = d
+		}
+	}
+	if old == nil {
+		return DrainWait{}, false
+	}
+	w := &old.wait[max(0, slices.IndexFunc(old.wait, func(w awaited) bool { return !w.flushing }))]
+	x := DrainWait{Session: w.session, Volume: old.at.volume, Inode: old.at.inode, For: ctx.Now - min(old.since, ctx.Now), Fenced: !g.holds(w.session), Flushing: w.flushing, Chunk: w.chunk}
+	if w.flushing {
+		x.Pool = sv.poolOf(s, x.Volume)
+	}
+	if j := slices.Index(g.sess.Live, w.session); j >= 0 {
+		x.Node = g.sess.Nodes[j]
+	}
+	return x, true
+}
+
 // scanPurges reads into p's run the first entries of a slot a wake named (scanHints), unless the
 // last run came from one, or else of the next slot of s's group, from p's cursor, whose purge list
 // has any, and reports whether it found one: turns alternate, so a stream of wakes never starves the

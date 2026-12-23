@@ -3,6 +3,7 @@ package fsclient
 import (
 	"bytes"
 	"math"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -36,13 +37,16 @@ func lastSet(b []byte) int {
 // now, both from the byte they name to end; at is where the next window starts, and stale one past
 // the last byte found that is not zero. busy is set while its reads are out, dirty once one found a
 // byte no write of the node's explains, and settling while its Txn is. fetching is set while the
-// file's attributes are read beside it, and fresh once o need not read them.
+// file's attributes are read beside it, and fresh once o need not read them. The first outs of out
+// are the chunks a read of is out.
 type look struct {
 	end, at, stale  uint64
 	seen, over      meta.Purge
 	busy, dirty     bool
 	settling        bool
 	fetching, fresh bool
+	out             [lookChunks]uint32
+	outs            int
 }
 
 // unseen is the first byte from at on of a chunk p covers and l has not looked at, l.end if there is
@@ -139,7 +143,9 @@ func (m *Machine) lookOn(o *op, ino uint64, out *Output) bool {
 
 // peek reads up to n bytes of o's gap from at, within its chunk.
 func (m *Machine) peek(o *op, ino, at, n uint64, out *Output) {
-	end := min((at/core.ChunkSize+1)*core.ChunkSize, o.look.end)
+	l, c := &o.look, at/core.ChunkSize
+	l.out[l.outs], l.outs = uint32(c), l.outs+1
+	end := min((c+1)*core.ChunkSize, l.end)
 	out.Chunks = append(out.Chunks, ChunkCall{Token: m.token(o, 0, waitChunk), Read: true, File: m.file(ino), Off: at, N: uint32(min(n, end-at))})
 }
 
@@ -149,6 +155,8 @@ func (m *Machine) peek(o *op, ino, at, n uint64, out *Output) {
 func (m *Machine) peeked(o *op, c *chunkstore.Completion, out *Output) {
 	ino := o.req.NodeID
 	l := &o.look
+	l.outs--
+	l.out[slices.Index(l.out[:], uint32(c.Off/core.ChunkSize))] = l.out[l.outs]
 	if c.Status != chunkstore.StatusOK {
 		o.errno = errnoOf(c.Status)
 	} else if c.Buf != core.NoBuf {

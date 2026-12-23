@@ -597,12 +597,12 @@ func (d *differ) purgers() {
 					Meaning:   "no purge entry of the group is run: the chunks of files unlinked or truncated stay, and a write that waits on a truncate's purge waits for ever",
 					Action:    action,
 					Meanwhile: "none: the leader starts its purger at its next event once its node holds the table"}, age: -1, settle: purgeSeen})
-			case p.Pending > 0 && stalled >= purgeSeen:
+			case p.Pending > 0 && p.held() >= purgeSeen:
 				d.add(row{Row: Row{Kind: "purge-pending", Class: Settling, Node: f.Node.ID, Subject: subject,
 					Text:      fmt.Sprintf("%s's purger of %s holds %s, none finished for %s", n, group, count(int(p.Pending), "purge entry"), stalled.Round(time.Second)),
-					Meaning:   "a truncate's entry waits for every mount that had the file open to answer its drain or be fenced, up to recall_timeout plus session_lease; a write extending the file waits for the entry",
+					Meaning:   "a truncate's entry waits for every mount that had the file open to answer its drain or be fenced, up to recall_timeout plus session_lease, or for as long as the mount's writes of the file wait for disks; a write extending the file waits for the entry",
 					Action:    action + ": a drain waits on a mount, or a punch is refused",
-					Meanwhile: "none: the purger runs the entry once its drain ends"}, age: stalled, settle: purgeStallAfter})
+					Meanwhile: "none: the purger runs the entry once its drain ends"}, age: p.held(), settle: purgeStallAfter})
 			}
 		}
 	}

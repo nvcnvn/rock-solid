@@ -2195,6 +2195,50 @@
           },
           "purge": {
             "properties": {
+              "drain": {
+                "properties": {
+                  "fenced": {
+                    "type": "boolean"
+                  },
+                  "flushing": {
+                    "type": "boolean"
+                  },
+                  "for_us": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "inode": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "node": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "pg": {
+                    "properties": {
+                      "pg": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "pool": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "session": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "volume": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
               "has_table": {
                 "type": "boolean"
               },

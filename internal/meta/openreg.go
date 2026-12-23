@@ -114,19 +114,27 @@ type waiting struct {
 
 // drain is the purger's ask, through the owner of term, that every mount that had a file open
 // when it began take the attributes of the file's pending purge entry, and answer once each chunk
-// write it sent under older ones returned: the entry, the mounts not yet answered, how long the
-// owner has waited on them since the drain began or it last asked to evict them, and when it last
-// asked them. id tells it from the owner's other drains, whose late answers count for nothing here,
-// and mark is the highest a mount answered.
+// write it sent under older ones returned: the entry, the mounts not yet answered, when it began
+// and when the owner last asked them. id tells it from the owner's other drains, whose late answers
+// count for nothing here, and mark is the highest a mount answered.
 type drain struct {
-	id     uint64
-	mark   uint64
-	at     inodeAt
-	entry  Purge
-	term   uint64
-	wait   []opener
-	waited waited
-	asked  core.Tick
+	id    uint64
+	mark  uint64
+	at    inodeAt
+	entry Purge
+	term  uint64
+	wait  []awaited
+	since core.Tick
+	asked core.Tick
+}
+
+// awaited is a mount a drain waits on, how long the owner has waited since it last heard of it or
+// asked to evict it, and whether what it heard was that a disk has yet to answer it, for chunk.
+type awaited struct {
+	opener
+	waited   waited
+	flushing bool
+	chunk    uint32
 }
 
 // waited is how long an owner has waited under its leader lease, on CLOCK_BOOTTIME and on
@@ -146,7 +154,7 @@ func (w *waited) add(d waited) { w.now, w.raw = w.now+d.now, w.raw+d.raw }
 const ReclaimGap = core.Tick(100_000)
 
 // RecallTimeout is recall_timeout: how long an owner waits on a mount that leaves a drain
-// unanswered before it asks to evict the mount's session, which is fenced once its lease runs out.
+// without a word before it asks to evict the mount's session, which is fenced once its lease runs out.
 const RecallTimeout = core.Tick(30_000_000)
 
 // regPlants are bugs a test plants: an orphan freed while open, as an unlink freeing an open file
@@ -159,6 +167,10 @@ type regPlants struct {
 	// reclaimAnyTerm and reclaimNewerTerm are the protocol fuzzer's: a re-registration's end counts
 	// in the grace period whatever term it names, or if it names one above the owner's.
 	reclaimAnyTerm, reclaimNewerTerm bool
+	// wordAnswers takes a mount's word that its drain goes on for the drain's answer
+	// (neg-word-answers), and wordForAll restarts the count of every mount the drain waits on
+	// (neg-word-for-all).
+	wordAnswers, wordForAll bool
 }
 
 func newRegistry() registry {
@@ -365,13 +377,13 @@ func (g *registry) drained(s *Shard, at inodeAt, e Purge) (mark uint64, done boo
 		*d = drain{id: g.lastDrain, at: at, entry: e, term: o.term, wait: d.wait[:0]}
 		for _, r := range g.rows {
 			if r.at == at {
-				d.wait = append(d.wait, r.who)
+				d.wait = append(d.wait, awaited{opener: r.who})
 			}
 		}
 	}
 	d := &g.drains[i]
-	d.wait = slices.DeleteFunc(d.wait, func(w opener) bool {
-		_, ok := g.index[openKey{at, w}]
+	d.wait = slices.DeleteFunc(d.wait, func(w awaited) bool {
+		_, ok := g.index[openKey{at, w.opener}]
 		return !ok
 	})
 	if len(d.wait) > 0 {
@@ -384,7 +396,7 @@ func (g *registry) drained(s *Shard, at inodeAt, e Purge) (mark uint64, done boo
 
 // drainAsks asks, for the drains of o's group, each mount not yet answered to drain the file
 // every ReclaimGap, to loop 0 of its session's node, and asks the control plane to evict a session
-// still waited on for recall, again each recall, as for an unanswered recall; ran is as for
+// not heard of for recall, again each recall, as for an unanswered recall; ran is as for
 // progress. A mount whose session the table does not list yet, and has not fenced, is asked once a
 // newer table lists it: the drain asks for one, as a grace period does. A drain of another term is
 // dropped.
@@ -395,9 +407,13 @@ func (g *registry) drainAsks(now core.Tick, o *ownership, ran waited, recall cor
 		if d.at.group != o.group {
 			continue
 		}
-		if d.waited.add(ran); d.waited.past(recall) {
-			d.waited = waited{}
-			for _, w := range d.wait {
+		if d.since == 0 {
+			d.since = now
+		}
+		for j := range d.wait {
+			w := &d.wait[j]
+			if w.waited.add(ran); w.waited.past(recall) {
+				w.waited, w.flushing = waited{}, false
 				g.evict(EvictAsk{Session: w.session, Group: o.group, Volume: d.at.volume, Inode: d.at.inode, At: now})
 			}
 		}
@@ -421,6 +437,24 @@ func (g *registry) drainAsks(now core.Tick, o *ownership, ran waited, recall cor
 		}
 	}
 	return acts
+}
+
+// drainHeard takes who's answer to d, or its word that a disk has yet to answer it: no answer, and
+// no silence the owner evicts it for.
+func (g *registry) drainHeard(d *drain, who opener, rd *Read) {
+	for i := range d.wait {
+		w := &d.wait[i]
+		switch {
+		case w.opener == who && (rd.Reg == RegDrained || g.plant.wordAnswers):
+			d.mark = max(d.mark, rd.Mark)
+			d.wait = slices.Delete(d.wait, i, i+1)
+			return
+		case w.opener == who:
+			w.waited, w.flushing, w.chunk = waited{}, true, rd.Chunk
+		case g.plant.wordForAll:
+			w.waited = waited{}
+		}
+	}
 }
 
 // register serves rd, an open, a release or a re-registration of the file whose attributes Start
@@ -447,11 +481,10 @@ func (g *registry) register(group uint64, rd *Read, kvs []KV, o *ownership) erro
 	var a Attr
 	found := len(kvs) > 0 && bytes.Equal(kvs[0].Key, rd.Start) && DecodeAttr(kvs[0].Value, &a) == nil
 	key := openKey{inodeAt{group, k.Volume, k.Inode}, opener{rd.Session, rd.Mount}}
-	if rd.Reg == RegDrained {
+	if rd.Reg == RegDrained || rd.Reg == RegDraining {
 		for i := range g.drains {
-			if d := &g.drains[i]; d.at == key.at && d.term == rd.Term && (d.id == rd.Drain || g.plant.anyDrainAnswer) && slices.Contains(d.wait, key.who) {
-				d.mark = max(d.mark, rd.Mark)
-				d.wait = slices.DeleteFunc(d.wait, func(w opener) bool { return w == key.who })
+			if d := &g.drains[i]; d.at == key.at && d.term == rd.Term && (d.id == rd.Drain || g.plant.anyDrainAnswer) {
+				g.drainHeard(d, key.who, rd)
 			}
 		}
 		return nil
@@ -576,7 +609,7 @@ func (sv *Server) FetchSessions() uint64 {
 
 // EvictAsk is an eviction a group's owner asked of the control plane, at At: of a session it waited
 // on to re-register for a lease after taking the group, or, with Inode set, of one whose mount did
-// not answer a drain of that inode within recall_timeout.
+// not answer a drain of that inode, nor say it goes on, for recall_timeout.
 type EvictAsk struct {
 	Session, Group uint64
 	Volume         uint32

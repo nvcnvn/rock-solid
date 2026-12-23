@@ -43,6 +43,7 @@ func (m *Machine) chunks(o *op, c ChunkCall, out *Output) {
 	c.Token, c.File = m.token(o, 0, waitChunk), m.file(o.req.NodeID)
 	n := c.len()
 	o.pending += int((c.Off+n-1)/core.ChunkSize - c.Off/core.ChunkSize)
+	o.writing, o.chunk = !c.Read, uint32(c.Off/core.ChunkSize)
 	out.Chunks = append(out.Chunks, c)
 }
 
@@ -519,8 +520,12 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		m.peeked(o, c, out)
 		return
 	}
+	if o.writing && uint32(c.Off/core.ChunkSize) == o.chunk {
+		o.chunk++
+	}
 	if o.pending--; o.pending == 0 {
 		delete(m.waits, c.Token)
+		o.writing = false
 	}
 	switch {
 	case o.flush:
@@ -566,12 +571,59 @@ const (
 
 // Drain takes an owner's ask that the mount drain a file: take the attributes of the
 // file's pending purge, and answer once every chunk write it sent under older ones returned. It
-// holds the file's attribute changes and new WRITEs meanwhile.
+// holds the file's attribute changes and new WRITEs meanwhile. An ask sent again before the drain
+// read the attributes starts no other: it is answered with the word that the drain goes on, while
+// a disk has yet to answer something the drain waits for, and with nothing otherwise.
 func (m *Machine) Drain(ctx *core.Context, a *meta.DrainAsk, out *Output) {
 	m.pool, m.tick = ctx.Pool, ctx.Now
+	if slices.ContainsFunc(m.ops, func(p *op) bool {
+		return p.req.Opcode == opDrain && p.ask == *a && p.step != drainAnswer
+	}) {
+		if chunk, ok := m.unlanded(a.Inode); ok && !m.plant.silentFlush {
+			m.still(a, chunk, out)
+		}
+		return
+	}
 	o := m.newOp()
 	o.req.Opcode, o.req.NodeID, o.ask = opDrain, a.Inode, *a
 	m.run(o, out)
+}
+
+// unlanded is a chunk that a disk has yet to answer for something a drain of ino waits for: a
+// flush, a punch or a look at a gap of the request holding the file, or, once the drain holds it, a
+// WRITE sent before. While another request holds the file no WRITE counts: the drain waits for that
+// request, which may be lost, and WRITEs sent past it land and follow each other for ever.
+func (m *Machine) unlanded(ino uint64) (uint32, bool) {
+	n := m.nodes[ino]
+	if n == nil || n.busy == nil {
+		return 0, false
+	}
+	if l := &n.busy.look; l.outs > 0 {
+		return l.out[0], true
+	}
+	if n.busy.writing {
+		return n.busy.chunk, true
+	}
+	if n.draining || m.plant.wordWedged {
+		for _, p := range m.ops {
+			if p.writing && p.req.NodeID == ino && p.req.Opcode == fuseproto.OpWrite {
+				return p.chunk, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// still answers ask a with the word that its drain waits for a disk to answer for chunk, so that
+// the owner does not evict the mount as silent: a write or read waits as long as its placement
+// group has too few disks up.
+func (m *Machine) still(a *meta.DrainAsk, chunk uint32, out *Output) {
+	o := m.newOp()
+	o.req.Opcode = opStill
+	m.get(o, 0, a.Inode, meta.InodeAttr, nil, out)
+	rd := &out.Reads[len(out.Reads)-1]
+	rd.Reg, rd.Session, rd.Mount, rd.Term = meta.RegDraining, m.cfg.Session, m.cfg.Mount, a.Term
+	rd.Drain, rd.Chunk = a.ID, chunk
 }
 
 // drain moves a drain on: it waits for the file's attributes and its chunk writes in flight,

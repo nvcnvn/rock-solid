@@ -587,6 +587,11 @@ func TestAPurgeThatWaitsPastItsDeadlineIsActAndAYoungOneIsNotShown(t *testing.T)
 		}
 	}
 	cl := newCluster(3)
+	cl.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true, Running: true, Pending: 2, StalledUs: 100_000, Drain: &DrainWait{Session: 6, Node: 4, ForUs: 3_600_000_000}}
+	if r := rowOf(cl.diff(&Seen{}, at), "purge-pending"); r == nil || r.Class != Act {
+		t.Errorf("a drain an hour old, on a purger that last finished an entry 0.1 s ago, is %+v, want class %s", r, Act)
+	}
+	cl = newCluster(3)
 	cl.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: false}
 	if r := rowOf(cl.diff(&Seen{}, at), "purger-missing"); r != nil {
 		t.Errorf("a leader that holds no placement table yet is missing its purger: %+v", *r)

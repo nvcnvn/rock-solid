@@ -69,6 +69,8 @@ When each run happens in CI is under **Continuous integration** below.
 | | `NeverDeletesNewer` | The byte-range oracle, and `invTruncCut` for a byte written under a truncate |
 | | `OrphanNotFreedWhileOpen` | `meta`'s and `fsclient`'s `invOrphanOpen` |
 | | `PurgeSettles` | `fsclient`'s `invSettled`, which bounds it once faults heal |
+| An owner's wait on its nodes | `NoHealthyEviction`, `SilentEvicted`, `AnsweredOrFenced` | None: no seeded run holds a placement group below `min_live` past `recall_timeout`; `fsclient`'s `TestATruncateEvictsNoNodeWhoseFlushWaitsForDisks` and `TestATruncateStillEvictsAStoppedNode`, `meta`'s `TestAWordThatADrainGoesOnKeepsItsMountAndNoOther` |
+| | `AskEnds` | `fsclient`'s `invSettled`, as `PurgeSettles` |
 | Replica comparison | `VerdictsJust`, `Settled`, `MarkersChecked` | `meta`'s `invCompareAgrees` on the read, open and purge runs: no replica halts on a run whose replicas agree, and each run finishes a check |
 | | `HaltedStill` | `raftshard`'s `invHaltedStill`, for votes and appends after a restart; the auditor's `NamedHalted` on the nodes run, for the applied index. A halted leader's snapshot has no run: `raftshard`'s `TestAHaltedLeaderSendsNoSnapshot` and `meta`'s `TestAHaltedLeaderSendsNoSnapshotOfItsState` |
 | Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded`, `LevelNeverDown` | None yet: no seeded run changes releases; **Format level in the simulator** registers them |

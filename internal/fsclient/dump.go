@@ -81,7 +81,7 @@ func (g *Mount) machineWait(token uint64) (wait, bool) {
 }
 
 var regNames = [...]string{meta.RegOpen: "open", meta.RegRelease: "release",
-	meta.RegReopen: "reopen", meta.RegReclaimed: "reclaimed", meta.RegDrained: "drained"}
+	meta.RegReopen: "reopen", meta.RegReclaimed: "reclaimed", meta.RegDrained: "drained", meta.RegDraining: "draining"}
 
 // appendRead names read s by its token and either the metadata group a reclaim re-registers in or
 // the slot of the machine's request the read answers.
@@ -304,6 +304,8 @@ func appendOpcode(b []byte, c fuseproto.Opcode) []byte {
 		return append(b, "read-free"...)
 	case opReserveSlots:
 		return append(b, "reserve-slots"...)
+	case opStill:
+		return append(b, "still-draining"...)
 	case opDrain:
 		return append(b, "drain"...)
 	}
