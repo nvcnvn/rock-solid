@@ -80,7 +80,7 @@ is "passes by the configurations' places" "pass/0/result=ok   m/ci.cfg: 5s|pass/
 is "passes in the log's order" "pass/0/result=ok   m/ci.cfg: 5s|pass/1/result=ok   n/neg.cfg: violates X" "$(passes)"
 
 # part SHARD SHARDS COMMAND: what the part runs, RS_WRAP printing it.
-part() { SHARD=$1 SHARDS=$2 RS_WRAP=echo "$repo/scripts/try-part.sh" "$3" | tail -1; }
+part() { SHARD=$1 SHARDS=$2 RS_WRAP=echo "$repo/scripts/try-part.sh" "$3" | grep -v '^part [0-9]* of [0-9]* passed$' | tail -1; }
 is "go test's first part" "env A=1 go test -count=1 example.com/m/internal/a" "$(part 0 2 'A=1 go test -count=1 ./internal/...')"
 is "go test's second part" "env go test example.com/m/internal/b" "$(part 1 2 'go test ./internal/a ./internal/b')"
 is "a part past the packages" "no package in this part" "$(part 2 3 'go test ./internal/...')"

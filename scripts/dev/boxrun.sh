@@ -25,8 +25,8 @@
 # threads, less the soak, the posix suites and the jobs of its GitHub runners. Runs at once on one runner have worktrees of their own.
 # BOXRUN_RUNNER names the runners to try, in order, every 10 s (default: the list's, then "hosted local", with each
 # lent machine only if it answers as the run starts); mac is rs-ci. A runner that does not answer is not tried again in that call. A
-# lost connection fails the run (exit 255), its result unknown; boxrun stops the remote run if it can reach it, and
-# tries the next runner when the run had not started there. hosted: when no runner admitted the run within 30 s and GitHub's hosted runners have a slot free
+# run has a result only by its last line, which the machine prints with the command's own exit code, whatever ssh says; without it
+# boxrun stops the run there if it can reach it, records it as lost and places it again, twice at most (then exit 255). hosted: when no runner admitted the run within 30 s and GitHub's hosted runners have a slot free
 # (ci-supply.py --hosted; a gate's queued jobs and older tryruns come first, the seed sweep yields), the run goes there as one
 # try job (4 cpu / 16 GB, amd64), and prints the command's output when it ends; one that preempt.py cancels for a gate is
 # placed again on the other runners, never hosted again in that call. local: once hosted has no slot either,
@@ -35,18 +35,18 @@
 # The Mac's ledger keeps the place in line of a waiting boxrun whose booking it refused itself, as one entry named after the first such
 # booking, often "in rs-ci", which is no run tied to rs-ci. Each start goes to
 # runs/run-queue.tsv, each end to runs/boxrun-results.tsv (when, commit, runner, worktree, command, pass, fail
-# or lost, seconds run), so an agent's own runs count as evidence. The body is one block, read whole before it runs, so an edit never reaches a run.
+# or lost, seconds run), a hosted pass only with the line its job prints after the command, so an agent's own runs count as evidence. The body is one block, read whole before it runs, so an edit never reaches a run.
 {
 set -euo pipefail
 tag="$$-$(date +%s)"
 here=$(dirname "$0")
 . "$here/env.sh"
-cur='' started='' pidf=''
+cur='' started='' pidf='' began='' ended='' lost=0
 # A failed or lost run's output is kept in runs/failed/, named in its result line, so its cause outlives the caller's terminal.
 mkdir -p "$dev_state/runs/failed"
 runout=$(mktemp "$dev_state/runs/failed/.run.XXXXXX")
 sshlog=$runout.ssh
-trap 'rm -f "$runout" "$sshlog"' EXIT
+trap 'rm -f "$runout" "$sshlog" "$runout".said "$runout".rc' EXIT
 exec > >(tee -a "$runout") 2> >(tee -a "$runout" >&2)
 # The remote side runs in the session sshd made for it, so a dropped ssh does not stop it: remote_stop
 # <runner> kills that session's process group by the pid it wrote, one file per attempt, and removes its
@@ -175,6 +175,13 @@ book() {
 	[ "$kind" != gatetest ] || runenv+=" TEST_P=$((p < procs ? p : 3)) TEST_PARALLEL=$cpu"
 }
 
+# again counts a run with no result; it fails at the third, as the command itself may be what ends the connection.
+again() {
+	lost=$((lost + 1))
+	((lost < 3)) || { echo "boxrun: no result $lost times: given up" >&2; return 1; }
+	echo "boxrun: placing the run again" >&2
+}
+
 gbs() { echo "$(($1 / 1024)).$(($1 % 1024 * 10 / 1024))"; }
 
 # caps <runner>: the cpu and GB its runs share, less what always runs there.
@@ -195,11 +202,11 @@ qlog() {
 	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$start" "$2" $(($2 - start)) "$1" "$cpu" "$mem" "$who" "$args" >>"$f"
 }
 
-# result <runner> <started> <rc>: one line per run that ended, its outcome by exit code (255: lost).
+# result <runner> <started> <rc> [lost]: one line per run that ended, its outcome by exit code, or lost.
 result() {
-	local f="$dev_state/runs/boxrun-results.tsv" o=fail
+	local f="$dev_state/runs/boxrun-results.tsv" o=${4:-fail}
 	[ -s "$f" ] || printf 'ended\tsha\trunner\tworktree\tcommand\tresult\tseconds\n' >"$f"
-	case $3 in 0) o=pass ;; 255) o=lost ;; esac
+	[ "$3" != 0 ] || o=pass
 	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$sha" "$1" "$who" "$args" "$o" $(($(date +%s) - $2)) >>"$f"
 	[ $o = pass ] || { local k; k="$dev_state/runs/failed/$(date +%m%d-%H%M%S)-${sha:0:8}-$1.log"; cp "$runout" "$k"; echo "boxrun: output kept in $k" >&2; }
 }
@@ -242,7 +249,10 @@ prepare() {
 		return 75
 	fi
 	pushc "$1" &&
-		$(sshcmd "$1") "$(dev_host "$1")" "set -e; mkdir -p ~/runs; cat >~/runs/res.$tag; chmod +x ~/runs/res.$tag; mv ~/runs/res.$tag ~/runs/res
+		$(sshcmd "$1") "$(dev_host "$1")" "set -e; mkdir -p ~/runs; cat >~/runs/res.$tag
+# A connection that dies here leaves a part of it, or nothing, and bash runs an empty file as a success.
+[ \"\$(cksum <~/runs/res.$tag)\" = '$(cksum <~/.claude/bin/res)' ] || { rm -f ~/runs/res.$tag; echo \"boxrun: the ledger's program did not arrive whole on $1\" >&2; exit 75; }
+chmod +x ~/runs/res.$tag; mv ~/runs/res.$tag ~/runs/res
 cd ~/rock-solid
 # Worktree adds and removals of concurrent runs share one lock.
 exec 9>~/runs/.boxrun-wt.lock; flock 9
@@ -297,21 +307,35 @@ exit \$rc' sh $cmd"
 	# ssh's own messages go to $sshlog, so a failure to connect, when the run never started, is told from the run's output.
 	: >"$sshlog"
 	local rc=0
-	# in_ledger <job> [what runs it on the Mac] runs the job on the runner if its ledger admits it.
+	# in_ledger <job> [what runs it on the Mac] runs the job on the runner if its ledger admits it, and sets rc, began, by the line a run starts
+	# with, and ended, by the last line, which holds the exit code. ssh can give 0 for a connection that died, so with no last line rc is 255.
 	in_ledger() {
-		local job=$1 pid='' own=''
+		local job=$1 pid='' own='' said=$runout.said
 		shift
 		[ "$job" = true ] || { pid="echo \$\$ >$pidf; " own=own; }
+		: >"$said"
 		# shellcheck disable=SC2046 # sshcmd prints a command and its options
-		"$@" $(sshcmd "$r" $own) -E "$sshlog" "$(dev_host "$r")" "set -e; . ~/.profile; set +e
+		{ {
+			rc=0
+			"$@" $(sshcmd "$r" $own) -E "$sshlog" "$(dev_host "$r")" "set -e; . ~/.profile; set +e
 ${pid}find ~/runs -maxdepth 1 -name 'boxrun-*.pid*' -mmin +1440 -delete 2>/dev/null
 $room
 BOXRUN=1 ~/runs/res run --now --cpu $cpu --mem $mem --name $name -- $job; rc=\$?
 [ \$rc != 75 ] || [ -z '$why' ] || echo \"boxrun: $r has no room for $cpu cpu $mem GB: \$(room)\$(w=\$(~/runs/res ls | grep -c '^  waiting'); [ \$w = 0 ] || echo \", \$w older runs waiting\")\$(pgrep -x Runner.Worker >/dev/null && echo ', a GitHub job runs')\$(flock -n -s $lock true || echo ', the heavy lock is held alone')\" >&2
 [ \$rc != 75 ] || rm -f $pidf*
-exit \$rc" </dev/null &
+echo \"boxrun-end $tag \$rc\" >&2
+exit \$rc" </dev/null 2>&1 1>&3 || rc=$?
+			echo $rc >"$runout.rc"
+		} | LC_ALL=C awk -v end="boxrun-end $tag " -v start="boxrun: $r (" -v said="$said" '
+			i = index($0, end) { print "ended " substr($0, i + length(end)) >said; if (i > 1) print substr($0, 1, i - 1); fflush(); next }
+			index($0, start) == 1 && / at / { print "began" >said }
+			{ print; fflush() }' >&2; } 3>&1 &
 		# bash runs a trap only between foreground commands; waiting on a background ssh lets an interrupt in at once.
-		wait $! || rc=$?
+		wait $! || true
+		rc=$(cat "$runout.rc")
+		began=$(sed -n '/^began$/p' "$said") ended=$(sed -n 's/^ended \([0-9][0-9]*\)$/\1/p' "$said")
+		# With no last line, only a refusal by the Mac's ledger, which never asked the runner, is an answer.
+		if [ -n "$ended" ]; then rc=$ended; elif [ $rc != 75 ] || [ $# = 0 ]; then rc=255; fi
 	}
 	# The runner is asked first whether the run fits it, and the Mac's ledger only then: the Mac's refusal keeps the run a place in the
 	# Mac's line, which others wait behind, and a run that waits for the VM's memory takes none.
@@ -377,14 +401,29 @@ hosted() {
 		fi
 		ghrun_wait "$id"
 	fi
-	ghrun_ask run view "$id" --log | awk -F'\t' '$2 ~ /^Run (eval |[.]ci\/scripts\/try-part[.]sh "[$]COMMAND")/ { sub(/^[^\t]*\t[^\t]*\t[^ ]* /, ""); if (p) print; if (/^part [0-9]+ of [0-9]+: /) p = 1 }'
+	# GitHub may give the log of a run that just ended without its end.
+	local log=$runout.said
+	for _ in 1 2 3 4 5; do
+		ghrun_ask run view "$id" --log >"$log" || true
+		[ "$conclusion" = success ] && ! grep -q 'part 0 of 1 passed$' "$log" || break
+		sleep 15
+	done
+	awk -F'\t' '$2 ~ /^Run (eval |[.]ci\/scripts\/try-part[.]sh "[$]COMMAND")/ { sub(/^[^\t]*\t[^\t]*\t[^ ]* /, ""); if (p) print; if (/^part [0-9]+ of [0-9]+: /) p = 1 }' "$log"
 	qlog hosted "$started"
 	case $conclusion in
-	success) rc=0 ;;
+	success)
+		rc=0
+		grep -q 'part 0 of 1 passed$' "$log" || {
+			echo "boxrun: hosted run $id passed at GitHub, but its log has no line that the command did: its result is unknown" >&2
+			result hosted "$started" 255 lost
+			again || exit 255
+			cur='' started='' preempted=1
+			return 75
+		} ;;
 	failure) rc=1 ;;
 	*) rc=255; echo "boxrun: the hosted run ended ${conclusion:-unknown to GitHub}: the command's result is unknown" >&2 ;;
 	esac
-	result hosted "$started" $rc
+	result hosted "$started" $rc "$([ $rc != 255 ] || echo lost)"
 	cur='' started=''
 	exit $rc
 }
@@ -447,7 +486,7 @@ if [ -n "${BOXRUN_DRY:-}" ]; then
 fi
 
 ready=" "
-said='' vmup='' spill='' why='' preempted=''
+said='' later='' vmup='' spill='' why='' preempted=''
 echo "boxrun: $args" >&2
 hosted_at=$((start + ${BOXRUN_SPILL:-30})) why_at=$start BOXRUN_RETRY=${BOXRUN_RETRY:-300}
 while :; do
@@ -466,14 +505,14 @@ while :; do
 			case $down in *" $r "*) continue ;; esac
 			rc=0
 			prepare "$r" || rc=$?
-			# 75: no room on its disk, so it is tried again later.
-			[ $rc = 0 ] || { [ $rc = 75 ] || { echo "boxrun: $r unreachable" >&2; down="$down$r "; }; continue; }
+			# 75: no room on its disk, or the ledger's program did not arrive, so it is tried again later.
+			[ $rc = 0 ] || { [ $rc = 75 ] && later=1 || { echo "boxrun: $r unreachable" >&2; down="$down$r "; }; continue; }
 			ready="$ready$r " ;;
 		esac
 		rc=0
-		out0=$(wc -c <"$runout"); t0=$(date +%s); pidf="\$HOME/runs/boxrun-$tag-$t0.pid"; cur=$r; attempt "$r" $((t0 - start)) "$@" || rc=$?; cur=
-		if [ $rc = 255 ] && [ "$r" != local ]; then
-			if grep -qE 'banner exchange|kex_exchange_identification|connect to host|Could not resolve hostname' "$sshlog"; then
+		began='' ended=''; t0=$(date +%s); pidf="\$HOME/runs/boxrun-$tag-$t0.pid"; cur=$r; attempt "$r" $((t0 - start)) "$@" || rc=$?; cur=
+		if [ $rc = 255 ] && [ -z "$ended" ] && [ "$r" != local ]; then
+			if [ -z "$began" ] && grep -qE 'banner exchange|kex_exchange_identification|connect to host|Could not resolve hostname' "$sshlog"; then
 				echo "boxrun: $r could not be reached; the run never started there" >&2; down="$down$r "; continue
 			fi
 			for _ in 1 2 3; do
@@ -483,16 +522,20 @@ while :; do
 				sleep 5
 			done
 			# The run's first act is to say where it runs.
-			[ $krc != 255 ] || grep -q "^boxrun: $r (.*) at " <(tail -c +$((out0 + 1)) "$runout") || krc=3
+			[ -n "$began" ] || krc=3
 			case $krc in
-			3) echo "boxrun: $r dropped the connection before the run started" >&2; down="$down$r "; continue ;;
-			255) echo "boxrun: lost the connection to $r: the run failed, its result unknown, and it may still run there" >&2 ;;
-			*) echo "boxrun: lost the connection to $r: the run failed, its result unknown; stopped it there" >&2 ;;
+			3) [ -n "$began" ] || { echo "boxrun: $r dropped the connection before the run started" >&2; down="$down$r "; continue; }
+				echo "boxrun: lost the connection to $r: the run's result is unknown" >&2 ;;
+			255) echo "boxrun: lost the connection to $r: the run's result is unknown, and it may still run there" >&2 ;;
+			*) echo "boxrun: lost the connection to $r: the run's result is unknown; stopped it there" >&2 ;;
 			esac
-			result "$r" "$t0" 255
-			exit 255
+			qlog "$r" "$t0"
+			result "$r" "$t0" 255 lost
+			again || exit 255
+			down="$down$r "
+			continue
 		fi
-		[ $rc = 75 ] || { [ "$r" = local ] || peak "$r"; qlog "$r" "$t0"; result "$r" "$t0" $rc; exit $rc; }
+		{ [ $rc = 75 ] && [ -z "$began" ]; } || { [ "$r" = local ] || peak "$r"; qlog "$r" "$t0"; result "$r" "$t0" $rc; exit $rc; }
 	done
 	case " $(runners | xargs) " in
 	*" hosted "*)
@@ -502,7 +545,7 @@ while :; do
 			hosted_at=$(($(date +%s) + 120))
 		fi ;;
 	*" local "*) [ "$ready" != " " ] && (($(date +%s) < start + 30)) || spill=1 ;;
-	*) [ "$ready" != " " ] || { echo "boxrun: no runner reachable" >&2; exit 255; } ;;
+	*) [ "$ready$later" != " " ] || { echo "boxrun: no runner reachable" >&2; exit 255; } ;;
 	esac
 	[ -n "$said" ] || { r=${ready# }; echo "boxrun: no runner has room (${r:-none reached}${spill:+, then local}); waiting" >&2; said=1; }
 	sleep 10

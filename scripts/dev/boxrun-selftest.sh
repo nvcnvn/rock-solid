@@ -12,7 +12,18 @@ echo "box dev@box.example" >"$T/hosts"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo "$PEAK" ;; esac\n' >"$T/bin/ssh"
 printf '#!/bin/bash\n[ "$1" = push ] || exec "$(type -ap git | sed -n 2p)" "$@"\n' >"$T/bin/git"
 chmod +x "$T/bin/"*
-export PATH=$T/bin:$PATH BOXRUN_RUNNER=box
+# The stubs below are the machine; this one adds the last line a machine prints, unless the stub lost the connection (255) or $T/mute is there.
+mkdir "$T/wrap"
+cat >"$T/wrap/ssh" <<'EOF'
+#!/bin/bash
+"$(dirname "$0")/../bin/ssh" "$@"
+rc=$?
+end=$(grep -o 'boxrun-end [0-9-]* ' <<<"$*" | head -1)
+[ -z "$end" ] || [ $rc = 255 ] || [ -e "$(dirname "$0")/../mute" ] || echo "$end$rc" >&2
+exit $rc
+EOF
+chmod +x "$T/wrap/ssh"
+export PATH=$T/wrap:$T/bin:$PATH BOXRUN_RUNNER=box
 fail=0
 check() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1: got '$2', want '$3'"; fail=1; }; }
 peaks=$T/H/runs/mem-peak.tsv
@@ -105,6 +116,7 @@ case "$*" in
 "run list"*) echo 77 ;;
 "api repos/"*"/actions/runs/77") [ -e "$RS_DEV_STATE/rerun-done" ] && echo '{"status": "completed", "conclusion": "success"}' || echo '{"status": "completed", "conclusion": "cancelled"}' ;;
 "api repos/"*"/actions/runs/77/jobs"*) echo '{"jobs": []}' ;;
+"run view 77 --log") [ -e "$RS_DEV_STATE/nolog" ] || printf 'try (0)\tRun .ci/scripts/try-part.sh "$COMMAND"\t2026Z %s\n' "part 0 of 1: true" "its output" "part 0 of 1 passed" ;;
 *) exit 0 ;;
 esac
 EOF
@@ -117,6 +129,12 @@ printf '#!/bin/bash\ncase "$*" in *preempt-held/77) mv "%s" "%s.rerun"; exit 1 ;
 rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 /bin/rm "$T/bin/rm"
 check "a preempted hosted run preempt.py reruns is waited for" "$rc $(grep -c 'placing it again' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1) $(grep -c '' "$T/H/dispatches")" "0 0 hosted	pass 1"
+# A hosted run GitHub calls passed, whose log does not say that the command did, has no result: it is placed again, off hosted.
+touch "$T/H/nolog"; : >"$T/sleeps"; : >"$T/H/dispatches"
+printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0 ;; *) [ -s "%s" ] || exit 75 ;; esac\n' "$T/H/dispatches" >"$T/bin/ssh"
+rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+check "a hosted run without the last line did not pass" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -2 | xargs) $(grep -c '' "$T/H/dispatches")" "0 hosted lost box pass 1"
+rm "$T/H/nolog"
 
 # With no BOXRUN_RUNNER the list's machines, a line each, come before hosted, which is asked all the same.
 printf '#!/bin/bash\ncase "$*" in *"res run --now"*) exit 75 ;; esac\n' >"$T/bin/ssh"; : >"$T/sleeps"
@@ -183,7 +201,37 @@ printf '#!/bin/bash\n:\n' >"$T/bin/sleep"
 rc=0; BOXRUN_RETRY=0 bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "a run dropped before it started goes on waiting" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1) $(sort -u "$T/asked") $(sort -u "$T/ran")" "0 box	pass ControlPath=~/.ssh/boxrun-%C ControlPath=none"
 touch "$T/late"; rc=0; BOXRUN_RETRY=0 bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
-check "a run dropped once under way is lost" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "255 box	lost"
+check "a run dropped once under way is lost, placed again, and given up at the third" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -3 | xargs)" "255 box lost box lost box lost"
+
+# A pass needs the machine's own last line. ends HOW...: what each attempt in turn gives, ssh saying 0 each time: nothing, only the first line, the
+# first line and output, all of it glued to a line cut short, or all with the exit code N.
+cat >"$T/bin/ssh" <<EOF
+#!/bin/bash
+case "\$*" in *"; kb="*) echo 0; exit 0 ;; *"res run --now"*) ;; *) exit 0 ;; esac
+end=\$(grep -o 'boxrun-end [0-9-]* ' <<<"\$*" | head -1)
+case "\$*" in *"-- true; rc="*) [ ! -e "$T/noprobe" ] || { rm "$T/noprobe"; exit 0; }; echo "\${end}0" >&2; exit 0 ;; esac
+how=\$(head -1 "$T/how"); sed -i.bak 1d "$T/how"
+[ "\$how" = nothing ] || echo "boxrun: box (b) at x, waited 0 s, y" >&2
+case "\$how" in nothing | first) ;; middle) echo "half the output" ;; glued) printf 'cut short%s0\n' "\$end" >&2 ;; *) echo "\$end\$how" >&2 ;; esac
+EOF
+touch "$T/mute"
+ends() { printf '%s\n' "$@" >"$T/how"; : >"$T/H/runs/boxrun-results.tsv"; rc=0; BOXRUN_RETRY=0 bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?; echo "$rc $(sed 1d "$T/H/runs/boxrun-results.tsv" | cut -f6 | xargs)"; }
+check "ssh gives 0 and nothing ran" "$(ends nothing 0) $(grep -c 'dropped the connection before the run started' "$T/out")" "0 pass 1"
+check "ssh gives 0 and the run died in the middle" "$(ends middle 0)" "0 lost pass"
+check "ssh gives 0 and the last line is lost" "$(ends first 7)" "7 lost fail"
+check "the machine's exit code counts, not ssh's" "$(ends 7) $(ends 255) $(ends 75)" "7 fail 255 fail 75 fail"
+check "the last line after one cut short" "$(ends glued) $(grep -c '^cut short$' "$T/out") $(grep -c boxrun-end "$T/out")" "0 pass 1 0"
+touch "$T/noprobe"; check "ssh gives 0 to the question whether the run fits" "$(ends 0) $(grep -c 'dropped the connection before the run started' "$T/out")" "0 pass 1"
+# The ledger's program that did not arrive whole is not put in place.
+printf '#!/bin/bash\necho 1\n' >"$HOME/.claude/bin/res"; mkdir -p "$T/far/rock-solid" "$T/far/runs"; git init -q "$T/far/rock-solid"; echo old >"$T/far/runs/res"; : >"$T/how"; : >"$T/naps"
+cat >"$T/bin/ssh" <<EOF
+#!/bin/bash
+case "\$*" in *"mv ~/runs/res."*) echo >>"$T/how"; [ \$(wc -l <"$T/how") -ge 2 ] || exec </dev/null
+	printf '#!/bin/bash\n' >"$T/bin/flock"; chmod +x "$T/bin/flock"; HOME="$T/far" bash -c "\${@: -1}"; rc=\$?; cp "$T/far/runs/res" "$T/res.\$(wc -l <"$T/how" | tr -d ' ')"; exit \$rc ;; *"; kb="*) echo 0 ;; esac
+EOF
+rm "$T/mute"; rc=0; bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+check "half a ledger program is not installed" "$rc $(cat "$T/res.1") $(cmp "$T/res.2" "$HOME/.claude/bin/res" && echo whole) $(grep -c "did not arrive whole on box" "$T/out")" "0 old whole 1"
+rm "$T/bin/flock"
 
 # The Mac's ledger is asked only for a run its VM has room for, so one that waits for the VM's memory holds up nobody there; seeds.sh
 # takes the cpu that is free on the Mac.

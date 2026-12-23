@@ -74,3 +74,5 @@ go\ *" -run"*)
 	${RS_WRAP:-} env "$@" 2>&1 | awk '/no tests to run/ { n = 1 } { print; fflush() } END { if (n) print "a package has no test the -run filter names"; exit n }' ;;
 *) ${RS_WRAP:-} env "$@" ;;
 esac
+# scripts/dev/boxrun.sh takes a hosted run as passed only by this line.
+echo "part $SHARD of $SHARDS passed"
