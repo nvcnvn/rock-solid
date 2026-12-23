@@ -12,8 +12,8 @@ import (
 
 // The flicker run writes to a 3-copy pool whose flicker_limit is 3 while one drive, a disk of node 5 and at some seeds a voter's
 // too, hangs again and again, at first among reboots, a rolling restart of every node as an upgrade makes, voter crashes and cuts.
-// What holds: no other disk ever has a flicker counted; the drive ends out of use, or with no PG on it, and then its hangs stop no PG's writes and
-// its node's reboot does not bring it back; and every PG reads back its last acknowledged write.
+// What holds: no other disk ever has a flicker counted; the drive ends out of use, or damped with no PG on it, and then its hangs stop no PG's writes
+// and its node's reboot does not bring it back; and every PG reads back its last acknowledged write.
 const (
 	flickerLimit  = 3
 	flickerRounds = 6
@@ -59,7 +59,7 @@ func runFlicker(t *testing.T, seed uint64) error {
 		shared = int(rng.Below(3))
 	}
 	var bad error
-	var out, up bool
+	var out, up, damped bool
 	members := func() (n int) {
 		for i := range w.table.Pools[0].PGs {
 			for _, m := range w.table.Pools[0].PGs[i].Members {
@@ -79,6 +79,8 @@ func runFlicker(t *testing.T, seed uint64) error {
 		r.vs[l].h.Control().EachDisk(func(d metaDisk) {
 			if d.Node == drive && d.Device&0xff == 0 {
 				id, out, up = d.ID, d.Out, d.Up
+				st, _ := r.vs[l].h.Control().Detector().Down(id)
+				damped = st.Damped
 			} else if (d.Out || len(d.Flickers) > 0) && bad == nil {
 				bad = fmt.Errorf("at %d healthy disk %d is counted as flickering: %+v", r.s.Time(), d.ID, d)
 			}
@@ -134,9 +136,9 @@ func runFlicker(t *testing.T, seed uint64) error {
 		run(draw(5_000_000, 15_000_000))
 	}
 	run(15_000_000)
-	// A flicker while a PG needs the drive does not take it out, the next one does; flap damping may hold it down till then, so
-	// long that its members refill elsewhere, and a drive with none does no I/O to flicker on.
-	for k := 0; !out && members() > 0; k++ {
+	// A flicker while a PG needs the drive does not take it out, the next one does. Flap damping may hold it down till then, so long that its
+	// members refill elsewhere, and each hang starts that wait again. One down for slow_disk_window alone comes back and is given PGs again.
+	for k := 0; !out && !(damped && members() == 0); k++ {
 		for end := r.s.Time() + chunkstore.FlapWindow + chunkstore.SlowDiskWindow; !up && r.s.Time() < end; {
 			run(1_000_000)
 		}
@@ -164,10 +166,6 @@ func runFlicker(t *testing.T, seed uint64) error {
 	run(30_000_000)
 	if !out && members() > 0 {
 		return fmt.Errorf("its node's reboot brought the drive back")
-	}
-	if !out {
-		// A drive with no PG left is not out, and waits out its last hangs.
-		run(chunkstore.SlowDiskWindow)
 	}
 	w.quiet = true
 	settle := func() bool {
