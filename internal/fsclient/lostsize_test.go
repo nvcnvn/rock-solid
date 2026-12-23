@@ -89,8 +89,8 @@ func TestAReadCutAtALossReportsTheLossNext(t *testing.T) {
 }
 
 // A refused flush loses its bytes but not the size the writer's acknowledged writes reached: the
-// writer's close fails ENOSPC and commits that size, and a later handle on the node and one on
-// another node read the lost range as zeros, with no error.
+// writer's close fails ENOSPC and commits that size, and a later handle on the node, once its fsync
+// failed too, and one on another node read the lost range as zeros, with no error.
 func TestARefusedFlushCommitsTheLostRangeAsZeros(t *testing.T) {
 	h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
 	ino, fh := h.create(meta.RootInode, "f")
@@ -102,8 +102,9 @@ func TestARefusedFlushCommitsTheLostRangeAsZeros(t *testing.T) {
 	if a := h.attr(ino); a.Size != 8 {
 		t.Fatalf("the failed close committed size %d, want the acknowledged 8", a.Size)
 	}
-	want := []byte("kept\x00\x00\x00\x00")
-	if got := h.read(ino, h.open(ino).Fh, 0, 16); !bytes.Equal(got, want) {
+	want, later := []byte("kept\x00\x00\x00\x00"), h.open(ino).Fh
+	h.errno(h.sync(fuseproto.OpFsync, ino, later), ENOSPC)
+	if got := h.read(ino, later, 0, 16); !bytes.Equal(got, want) {
 		t.Fatalf("a later handle on the node read %q", got)
 	}
 	b := otherNode(h)
@@ -220,6 +221,13 @@ func TestALostCopyIsNotReadBackThroughAnotherHandlesPages(t *testing.T) {
 		}
 		b.Open("f", 0)
 		h.kernel(k, -1)
+		if crash {
+			b.Fsync()
+			h.kernel(k, -1)
+			if b.Errno != int32(lost) {
+				t.Fatalf("%s: the fsync of the handle opened since returned errno %d, want %d", kernel.Name, b.Errno, lost)
+			}
+		}
 		b.Read(0, 2*sim.PageSize)
 		h.kernel(k, -1)
 		if b.Errno != 0 || !bytes.Equal(b.Data, words(1, 0, 2*sim.PageSize)) {
@@ -272,6 +280,8 @@ func TestADirectWriteInALossWindowIsReadBackOnItsNode(t *testing.T) {
 		if v.Errno != 0 {
 			t.Fatalf("%s: the write in the window failed errno %d", kernel.Name, v.Errno)
 		}
+		w.Fsync()
+		h.kernel(k, -1)
 		w.Close()
 		h.kernel(k, -1)
 		h.serve()
