@@ -228,6 +228,15 @@ func (g *gen) terms(r *replica) []int {
 	return ts
 }
 
+// common is the longest prefix a and b share.
+func common(a, b []int) []int {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	return a[:n]
+}
+
 func seq(ts []int) string {
 	s := make([]string, len(ts))
 	for i, t := range ts {
@@ -444,8 +453,10 @@ func (g *gen) state(id int, pass uint64, f [trace.MaxFields]uint64) {
 	case term != prev[0] && handOffFails(prev[4], f) && g.failed[term]:
 		g.line(id, `[k |-> "handofffails", l |-> %d, t |-> %d]`, id, g.term(term))
 	case !leads && lead != 0 && term != prev[0]:
-		// The leader's append or ask for support moved the follower's term, holding nothing new.
-		g.replicate(id, lead, appTerm, lg, g.index(r, commit))
+		// The leader's append or ask for support moved the follower's term, holding nothing new. The
+		// spec's step hands over the leader's log too, so entries of an earlier leader that it lacks,
+		// which the code's follower keeps until an append replaces them, are no part of the line.
+		g.replicate(id, lead, appTerm, common(lg, g.terms(g.reps[lead-1])), g.index(r, commit))
 	case term != prev[0]:
 		g.stutter(`[k |-> "term", r |-> %d]`, id)
 	}

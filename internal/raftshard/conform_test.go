@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"go.etcd.io/raft/v3"
@@ -190,6 +191,59 @@ func TestConformScriptedMoves(t *testing.T) {
 		}
 		conformWrite(t, "voters-scripted-"+m.name, c)
 	}
+}
+
+// A leader crashes before its own round's flush while the entry the round appends, D's addition, is
+// durable on its follower B: the entry is lost to it, so with B cut off it and C, which never heard
+// of the entry, elect one of the two in the next term, and the plan is carried out from there.
+func TestConformScriptedLeaderLosesItsUnsyncedTail(t *testing.T) {
+	c := newMoveCluster(1, plants{}, sim.DefaultSettings(), 3, []uint64{1, 2, 4}, false, false)
+	c.conform, c.rep.dead = true, 2
+	const cut, crashed, elected = 1, 2, 3
+	var stage, lead, holds int
+	var index, term uint64
+	partition := func(id, except int) {
+		for x := range c.reps {
+			if x != id && x != except {
+				c.s.Partition(uint32(id), uint32(x), false)
+			}
+		}
+	}
+	heal := func(id int) {
+		for x := range c.reps {
+			c.s.Heal(uint32(id), uint32(x))
+		}
+	}
+	for c.s.Time() < simRunFor && !c.done && c.s.Step() {
+		c.after(t, 1)
+		switch l := c.leader(); {
+		case stage == 0 && c.rep.plan != nil && l >= 0 && l != c.rep.dead:
+			lead, holds, stage = l, 1-l, cut
+			partition(lead, holds)
+		case stage == cut && index == 0:
+			r := c.reps[lead]
+			if i := slices.IndexFunc(r.s.rd.Entries, func(e raftpb.Entry) bool { return e.Type == raftpb.EntryConfChangeV2 }); r.s.round != 0 && i >= 0 {
+				index, term = r.s.rd.Entries[i].Index, r.s.rn.BasicStatus().Term
+				c.s.Node(uint32(lead)).Disk(0).Hang(true)
+			}
+		case stage == cut && c.storage[holds].last() >= index:
+			if last := c.storage[lead].last(); last >= index {
+				t.Fatalf("the leader holds up to %d durably before its flush of %d", last, index)
+			}
+			c.s.Node(uint32(lead)).Disk(0).Hang(false)
+			c.s.CrashRandom(uint32(lead))
+			heal(lead)
+			partition(holds, holds)
+			stage = crashed
+		case stage == crashed && l >= 0 && l != holds && c.reps[l].s.rn.BasicStatus().Term > term && c.reps[l].s.committed > term:
+			heal(holds)
+			stage = elected
+		}
+	}
+	if stage != elected || !c.done {
+		t.Fatalf("stage %d with the entry at %d, on the plan at %d, removed %v, the new replica caught up %v", stage, index, c.rep.swappedAt, c.rep.removed, c.rep.caughtUp)
+	}
+	conformWrite(t, "voters-scripted-lost-tail", c)
 }
 
 // The replacement run of TestVoterReplacementRunsReplayFromTheirSeed and each of moves, under the

@@ -288,6 +288,22 @@ func TestATermMovedByALeaderIsItsAppend(t *testing.T) {
 	}
 }
 
+// A follower that takes a later leader's term while it holds an entry of a lost one keeps that entry
+// until an append replaces it, which the line leaves out: the spec's step hands over the leader's log.
+func TestATermMovedPastALostLeadersTailLeavesTheTailOut(t *testing.T) {
+	recs := append(slices.Clone(boot),
+		"0 0.0 output RaftEntry index=4 term=1 kind=1 change=0",
+		"0 0.0 output RaftState term=1 lead=1 commit=2 applied=2 flags=1",
+		"0 1.0 output RaftEntry index=4 term=1 kind=1 change=0",
+		"0 1.0 output RaftState term=1 lead=1 commit=2 applied=1 flags=0",
+		"0 2.0 output RaftEntry index=4 term=2 kind=1 change=0",
+		"0 2.0 output RaftState term=2 lead=3 commit=2 applied=2 flags=1",
+		"0 1.0 output RaftState term=2 lead=3 commit=2 applied=1 flags=0")
+	if ls := steps(t, recs...); ls[len(ls)-1] != `[k |-> "replicate", i |-> 3, j |-> 2, lg |-> <<1, 1>>, c |-> 1]` {
+		t.Fatalf("the last line is %s", ls[len(ls)-1])
+	}
+}
+
 // An ask that ended a follower's support names whether its leader still led the support's term or learned its removal:
 // only one that stepped down, whose spec leader may still lead, may be taken as a lapse.
 func TestAnAskNamesWhetherItsLeaderStillLed(t *testing.T) {
