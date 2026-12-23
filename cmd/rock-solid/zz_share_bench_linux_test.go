@@ -83,6 +83,9 @@ func (b *benchClient) OnEvent(ctx *core.Context, ev *core.Event, out []core.Acti
 		}
 	}
 	b.next(ctx)
+	if ev.Kind == core.EvTimer && ev.Timer == probeTimer {
+		out = append(out, core.Action{Kind: core.ActSetTimer, Timer: probeTimer, At: ctx.Now + 50_000})
+	}
 	return append(out, b.out.Actions...)
 }
 
@@ -95,6 +98,10 @@ func TestShareThroughput(t *testing.T) {
 	gb, _ := strconv.Atoi(os.Getenv("SHARE_GB"))
 	if gb == 0 {
 		gb = 3
+	}
+	flight, _ := strconv.Atoi(os.Getenv("SHARE_FLIGHT"))
+	if flight == 0 {
+		flight = 32
 	}
 	p := runCtl(t, testDir(t))
 	var bases []int
@@ -143,7 +150,7 @@ func TestShareThroughput(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				qd := min(64, 32<<20/size)
+				qd := min(64, flight<<20/size)
 				pool, err := loop.NewPool(3*qd*size+16<<20, 0)
 				if err != nil {
 					t.Fatal(err)
@@ -194,6 +201,15 @@ func TestShareThroughput(t *testing.T) {
 				t.Logf("events %q, refusals to wait for epoch, pending %d", bs[0].seen, bs[0].c.Pending())
 				t.Fatalf("no write was answered")
 			}
+			why := map[string]int{}
+			for _, p := range ps {
+				for _, l := range getFacts(t, &p.facts).Links {
+					if l.Node > 100 && l.LastClose != "" {
+						why[l.LastClose]++
+					}
+				}
+			}
+			t.Logf("closes so far %v", why)
 			t.Logf("RESULT clients %d size %d KiB: %.1f MiB/s, %.0f writes/s, slowest %d ms, least client %.1f MiB/s, bad %d, unanswered %d, links lost %d", clients, size>>10, float64(total)/float64(secs)/(1<<20),
 				float64(total)/float64(secs)/float64(size), worst/1000, float64(least)/float64(secs)/(1<<20), bad, left, lost)
 		}
