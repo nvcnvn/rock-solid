@@ -307,3 +307,16 @@ func TestReviewTheOldRuleRefusesTheGiveUpOfTwoMuteDisks(t *testing.T) {
 		t.Errorf("the new rule: %v", err)
 	}
 }
+
+// The report names a disk only for an answer past a lost record, and none once peering decided: a disk that answered soundly,
+// while the peering waits on another interval's members, must not count as one that can say nothing.
+func TestReviewOnlyALostAnswerIsReportedLost(t *testing.T) {
+	pr := &peering{replies: []peerReply{{disk: 4, lost: true}, {disk: 1}, {disk: 2, lost: true}}}
+	if ds := pr.lost(); !slices.Equal(ds, []uint32{2, 4}) {
+		t.Errorf("the peering reports %v lost; want 2 and 4", ds)
+	}
+	pr.decided = true
+	if ds := pr.lost(); ds != nil {
+		t.Errorf("a decided peering reports %v lost", ds)
+	}
+}
