@@ -271,8 +271,9 @@ type Replica struct {
 	persists []persistReq
 	drops    []giveUpDrop
 	peerID   uint64
-	// run names the store's run in its answers to peering, one more as it rebuilds its index.
+	// run names the store's run in its answers to peering, one more as it rebuilds its index, and joined is the newest interval of each PG whose list it persisted in it, by PG.
 	run        uint64
+	joined     []pgInterval
 	peerDisks  []uint32
 	peerChunks []ChunkPeer
 	peerImages []ChunkVersion
@@ -446,7 +447,8 @@ type replicaPlants struct {
 	// orders a write to an unfound chunk; neverUnfound leaves a chunk with no source neither recovering nor unfound;
 	// forgetImage lists the primary's copy though it is the kept version's image, listImageHolder another
 	// member's; listPastRestart has a member persist a list made from what an earlier run of its store answered,
-	// sourceUnproven reads a recovery's source whatever version it has, sourceOverGap one with a lost record under it; mapOnDemote
+	// writePastRestart take the writes of an interval it persisted no list of in this run; sourceUnproven reads a
+	// recovery's source whatever version it has, sourceOverGap one with a lost record under it; joinAcrossRebuild counts a list persisted across an index rebuild; mapOnDemote
 	// maps a demoted primary's gated versions as a member's; imageOverDroppedRecovery takes the
 	// primary's copy for its image though the version its last recovery was logged under is dropped; keepBelowHeld keeps a version no member holds whole nor as its image though a later one of its interval rests on it.
 	listerVetoes, forgetDoubt, doubtReachedOnly, lostCounts bool
@@ -456,13 +458,13 @@ type replicaPlants struct {
 	writeOnUnfound bool
 	neverUnfound   bool
 	// skipPastGiveUp has peering of a PG given up skip every past interval, not only those up to the give-up.
-	skipPastGiveUp                          bool
-	forgetImage                             bool
-	listImageHolder                         bool
-	listPastRestart                         bool
-	sourceUnproven, sourceOverGap           bool
-	mapOnDemote                             bool
-	imageOverDroppedRecovery, keepBelowHeld bool
+	skipPastGiveUp                                       bool
+	forgetImage                                          bool
+	listImageHolder                                      bool
+	listPastRestart, writePastRestart, joinAcrossRebuild bool
+	sourceUnproven, sourceOverGap                        bool
+	mapOnDemote                                          bool
+	imageOverDroppedRecovery, keepBelowHeld              bool
 	// fenceOnArrival refuses an older incarnation's or fenced session's write when it reaches the
 	// primary, not when the store orders it; reorderAfterOther keeps a lead's term across intervals
 	// another primary led, so its held writes are ordered again; memberNoFence has a member take a
@@ -662,6 +664,7 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 		_, e := r.table.entry(f.pg)
 		return e == nil || e.Interval != uint32(f.version>>32)
 	})
+	r.endJoined()
 	r.asks = slices.DeleteFunc(r.asks, func(a PGFields) bool {
 		_, e := t.entry(a.PG)
 		return e == nil || e.Interval != a.Interval
@@ -1159,6 +1162,10 @@ func (r *Replica) memberUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 			refuse = true
 		}
 	}
+	if !refuse && u.PG.Interval == e.Interval && !r.mayJoin(u.PG.PG, u.PG.Interval) {
+		refuse, unready = true, 1
+		r.memberAsk(u.PG.PG, u.PG.Interval, out)
+	}
 	if refuse {
 		if e != nil && u.PG.Interval == e.Interval {
 			var reason, rec uint64
@@ -1206,15 +1213,6 @@ type dup struct {
 	peer  core.NodeID
 	msgID core.RequestID
 	chunk core.ChunkID
-}
-
-// unready is a member refusal's trace field: 1 while the store is not serving, as while it replays its log after a
-// restart, rebuilds its index or is stopped by a disk fault.
-func (r *Replica) unready() uint64 {
-	if r.st.Serving() {
-		return 0
-	}
-	return 1
 }
 
 // read serves a client's read at the PG's primary while it may serve reads, once its store holds the read's floor and every version of the chunk it ordered below that floor has committed, and, for a read naming a floor, only once it has activated its interval and while that interval is not ending: a failed version stays in its store and members until peering of the next interval decides, which may keep it, and a primary the next interval keeps re-peers before it activates; a read of a frozen version at any member, and at a member a base its primary fetches, the blocks at the version the primary's index names; it reports whether it parked the read for a newer table.

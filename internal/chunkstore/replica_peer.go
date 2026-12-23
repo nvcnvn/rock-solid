@@ -44,6 +44,7 @@ type persistReq struct {
 	pg       core.PGID
 	interval uint32
 	local    bool
+	run      uint64
 }
 
 // seenEpoch is the newest table epoch a holder reported in its lease requests and heartbeats.
@@ -393,9 +394,52 @@ func (r *Replica) persistLists(ctx *core.Context, i int, out *ReplicaOutput) {
 // persist has the store persist a missing list for q and an image entry for each chunk of image.
 func (r *Replica) persist(ctx *core.Context, q persistReq, pgs uint32, list, image []ChunkVersion) {
 	r.peerID++
-	q.id = persistBit | r.peerID
+	q.id, q.run = persistBit|r.peerID, r.run
 	r.persists = append(r.persists, q)
 	r.st.Persist(ctx, q.id, q.pg.Pool, q.pg.Index, pgs, q.interval, list, image, &r.sout)
+}
+
+// pgInterval is an interval of a PG.
+type pgInterval struct {
+	pg       core.PGID
+	interval uint32
+}
+
+// mayJoin reports whether this disk takes the writes and recoveries of the PG's current interval: it persisted the
+// interval's list in this run of its store. One that restarted since may have lost a version the primary counts as logged
+// here, so the next it took would sit above a gap; it asks for a new interval as it starts or refuses one, and until then holds what it
+// replayed.
+func (r *Replica) mayJoin(pg core.PGID, interval uint32) bool {
+	i, ok := slices.BinarySearchFunc(r.joined, pg, joinedPG)
+	return r.plant.writePastRestart || ok && r.joined[i].interval == interval
+}
+
+func joinedPG(j pgInterval, pg core.PGID) int { return comparePG(j.pg, pg) }
+
+// join notes that this run of the store persisted the list of the PG's interval.
+func (r *Replica) join(pg core.PGID, interval uint32) {
+	i, ok := slices.BinarySearchFunc(r.joined, pg, joinedPG)
+	if !ok {
+		r.joined = slices.Insert(r.joined, i, pgInterval{pg, interval})
+	}
+	r.joined[i].interval = max(r.joined[i].interval, interval)
+}
+
+// endJoined forgets the intervals the table has ended.
+func (r *Replica) endJoined() {
+	r.joined = slices.DeleteFunc(r.joined, func(j pgInterval) bool {
+		_, e := r.table.entry(j.pg)
+		return e == nil || e.Interval != j.interval
+	})
+}
+
+// unready is a member refusal's trace field: 1 while the store is not serving, as while it replays its log after a
+// restart, rebuilds its index or is stopped by a disk fault.
+func (r *Replica) unready() uint64 {
+	if r.st.Serving() {
+		return 0
+	}
+	return 1
 }
 
 // memberAsk asks, once, for the interval after interval of a PG this disk is a member of, whose lists and writes its store's run takes no more.
@@ -438,6 +482,9 @@ func (r *Replica) persisted(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 	r.persists = slices.Delete(r.persists, j, j+1)
 	if rp.Err == nil {
 		out.note(trace.OutPersisted, pgField(q.pg), uint64(q.interval), uint64(r.cfg.Disk), 0, 0)
+		if q.run == r.run || r.plant.joinAcrossRebuild {
+			r.join(q.pg, q.interval)
+		}
 	}
 	if q.local {
 		if rp.Err == nil {

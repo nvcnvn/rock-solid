@@ -134,6 +134,7 @@ epoch/ci-resend-trim.cfg	411
 epoch/ci-resend-trim-after2.cfg	101
 epoch/ci-resend-trim-in2.cfg	158
 epoch/ci-resend.cfg	1125
+epoch/ci-restart-gap.cfg	260
 epoch/ci-restarts-at1.cfg	26
 epoch/ci-restarts-at1-maint.cfg	193
 epoch/ci-restarts-at1-maint13.cfg	354
@@ -299,6 +300,7 @@ epoch/neg-unfound-ahead.cfg	158
 epoch/neg-unfound-former-dropped.cfg	61
 epoch/neg-widen-past-two-drift.cfg	148
 epoch/neg-write-on-unfound.cfg	16
+epoch/neg-write-past-restart.cfg	90
 format/ci.cfg	314
 format/neg-boot-every-leader.cfg	1
 format/neg-finalize-lower.cfg	1
