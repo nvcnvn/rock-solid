@@ -1,7 +1,8 @@
 # The daily tools
 
-They run the project's checks on the machines we have, watch those machines, and land branches. Each script's head comment says
-what it does and how to run it; run them from your own worktree, whose committed HEAD they check.
+They run the project's checks on the machines we have, watch those machines, and land branches, on the coordinator's Mac and, as far as
+the second table says, on the machine of a cloud session. Each script's head comment says what it does and how to run it; run them from
+your own worktree, whose committed HEAD they check.
 
 | Script | What for |
 | --- | --- |
@@ -20,9 +21,46 @@ what it does and how to run it; run them from your own worktree, whose committed
 | `loops.sh`, `preempt-loop.sh` (`preempt.py`, `poll.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, ask GitHub how the runs stand for every other script (`poll.py`), cancel lesser runs while a gate waits (never a daily suite's scheduled run), start the night sweep and run the watchdog |
 | `env.sh` | where state, hosts and the key are, for the others |
 | `install.py` | once per Mac: the old paths of these scripts run the main checkout's, and the LaunchAgents |
+| `cloud-setup.sh`, `cloud-push.sh`, `cloud-res.py` | a cloud machine's: what a new one needs, the push of its branch at a milestone, its resource ledger |
 | `selftest.sh` (`*-selftest.sh`) | the tools' own tests, stubbed; lint runs it when one of them changes |
 
-The resource ledger they book in, `~/.claude/bin/res`, serves every project on the Mac and is not kept here.
+The resource ledger they book in, `~/.claude/bin/res`, serves every project on the Mac and is not kept here; on a cloud machine that name is
+a link to `cloud-res.py`.
+
+## On a cloud machine
+
+`env.sh` takes a machine for a cloud session's when Claude Code set `CLAUDE_CODE_REMOTE=true`, as it does there and nowhere else. The scripts
+are the same; what differs is what they can reach. There is no private file `dev-hosts`, no other machine of ours and no loop that watches GitHub, and GitHub answers neither
+GraphQL (`gh pr`, `gh issue`) nor how our runners and `MAC_RUNNERS` stand. So a run books this machine's whole cpu, less 2 GB of its memory, and
+goes to a hosted runner once there was no room for 30 s.
+
+| Script | On the Mac | On a cloud machine |
+| --- | --- | --- |
+| `pregate.sh` | lint on the Mac, the rest where there is room | the same checks here and on hosted |
+| `boxrun.sh` | the first machine with room, hosted, the Mac last | `local` (Linux, so its pass counts in full), then `hosted`; other names are refused |
+| `tryrun.sh` | hosted, `rs-mac` or `sys2`; branch `try/<worktree>` | hosted alone; branch `try/<this branch>`, as every session's worktree has one name, or `try/cloud-<commit>-<this machine>` with no branch checked out |
+| `deeprun.sh` | dispatches at once | waits for its place among this machine's hosted jobs |
+| `testsum.sh`, `report.py` | whole | whole, but `report.py` has no numbers of `health.py` |
+| `cancel.sh` | any run | the runs this machine started (`runs/own-runs.tsv`) |
+| `ci-supply.py` | runners, queue, ledgers, advice | the hosted queue, this machine's hosted jobs and ledger; `--advice` refuses |
+| `lane.py` | whole | the table, `free` and `plan`, which know only this machine's state; what changes a lane or sends one refuses |
+| `selftest.sh` | whole | leaves out `lane-selftest.sh` where git is older than 2.45, and says so |
+| `cloud-setup.sh`, `cloud-push.sh` | setup refuses; the push takes a `cloud/` branch anywhere, but `cloud/base-*` and `cloud/briefs` | whole |
+| `../lint.sh` | whole | says `skipping the vulnerability check` in the middle of its log and passes where the environment's network does not allow `vuln.go.dev`; the gate runs it |
+| `../land.sh`, `land-after.sh`, `loops.sh`, `preempt-loop.sh`, `preempt.py`, `night-dispatch.sh`, `install.py`, `health.py`, `waits.py`, `opscheck.py`, `rs-ci.sh`, `rs-test.sh`, `../mac-runners.sh` | the coordinator's | refuse, and do nothing |
+
+**Hosted runners.** One cloud machine has at most 3 hosted jobs queued or running, however many of its scripts ask, and starts none while a gate has a
+job queued for hosted. It goes by what GitHub's API shows, as the Mac's line of waiting runs (`runs/try-line/`) is a file there. It never cancels the seed
+sweep: `preempt.py` on the Mac makes room for a try job that stays queued. When `preempt.py` cancels one of its runs for a gate, the hold that says so is on the Mac too, so `boxrun.sh`
+places the run again, twice at most, and `tryrun.sh` says to run the command again.
+
+**Asking GitHub.** The first script that wants to know how a run stands, when the last pass is a minute old, makes the pass of `poll.py` under a lock; the others wait for it and read the
+same file. A pass GitHub refused counts as one.
+
+**A machine that stops.** The machine is paused while its session is idle, and its waits with it, though not the runs at GitHub; it can also be lost with all that is on it. So keep a session busy while something of it runs here, push with
+`cloud-push.sh` at each milestone, and find what a run printed, passed or not, in `runs/logs/` of the state folder, for a week. A script whose machine was lost leaves its `try/` branch at GitHub.
+
+**A new machine.** `cloud-setup.sh` is the setup script of the environment (its head has the line), or the first command of a session.
 
 ## The lanes
 
@@ -133,7 +171,7 @@ runners.
 ## Asking GitHub
 
 GitHub answers 5,000 requests an hour for the whole account, and scripts that each asked how every run stands once used 140 a minute.
-So one asks for all: the pass `preempt-loop.sh` makes each minute fetches the runs, their jobs, the runners and the open pull requests
+So on the Mac one asks for all: the pass `preempt-loop.sh` makes each minute fetches the runs, their jobs, the runners and the open pull requests
 (`poll.py`) and writes them to `runs/github.json`; every other script reads that file. GitHub does not count an answer that is "not
 modified" since the last one, so a pass costs what changed; `ci-supply.py` prints the count of the last two hours.
 

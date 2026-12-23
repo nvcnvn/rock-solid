@@ -3,7 +3,7 @@
 # runs the part of the gate's checks that the change itself is most likely to fail, for the change since origin/main
 # (PREGATE_BASE=<rev> sets another base), and ends with what it left to the gate. --full adds the lines marked +, and then a
 # gate fails only on its fresh seeds:
-#   lint     scripts/lint.sh on the Mac through res; it runs each --full test whose inputs the change touches
+#   lint     scripts/lint.sh on this machine through res; it runs each --full test whose inputs the change touches
 #   test     scripts/gate-test.sh, the gate's own, over the changed packages and their direct importers, past a failure, one
 #            boxrun per gate test job they fall in; a file belongs to the package of the nearest directory above it, as what a
 #            package embeds or keeps in testdata does. Every package for a change of go.mod, go.sum or gate-test.sh, or of
@@ -29,6 +29,7 @@
 # --dry prints the plan, each check's estimated cpu-minutes, the size with and without --full, how many configurations have no
 # recorded time (they count as 600 s), and what a rerun skips, and runs nothing. Each run adds its minutes on the clock, its waits
 # for a machine included, to runs/pregate/wall.tsv.
+# On a cloud machine every other check runs on that machine or, while it is full, on the 3 hosted jobs it may have.
 # --models runs the ci and negative configurations named, and nothing else, on GitHub's hosted runners alone: only a pass from there is
 # cached under the key the gate's plan skips on, which lane.py ready and ship ask for. They run again though another machine passed them.
 set -euo pipefail
@@ -53,6 +54,9 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
 off_mac="$(dev_machines vm lent server | paste -s -d' ' -) hosted"
+boxrun=$dev_main/scripts/dev/boxrun.sh
+# The main checkout of a cloud machine may be older than what it has to run there.
+[ -z "$dev_cloud" ] || off_mac="local hosted" boxrun=$H/boxrun.sh
 # Runs: one per group; seeds packed, longest first, into boxruns of at most 2,400 s of their table, models dealt to even ones.
 : >"$t/runs"
 add() { printf '%s\t%s\t%s\t%s\n' "$@" >>"$t/runs"; } # add NAME EST-CPU-SECONDS COMMAND IDS(|-separated)
@@ -72,13 +76,14 @@ model_runs() {
 	local i=0 s b
 	deal | while IFS=$'\t' read -r s b; do
 		i=$((i + 1))
-		add "models-$i" "$((s * 4))" "${1:+$1 }$dev_main/scripts/dev/boxrun.sh scripts/models.sh ci $(tr '|' '\n' <<<"$b" | cut -d' ' -f2 | paste -s -d' ' -)" "$b"
+		add "models-$i" "$((s * 4))" "${1:+$1 }$boxrun scripts/models.sh ci $(tr '|' '\n' <<<"$b" | cut -d' ' -f2 | paste -s -d' ' -)" "$b"
 	done
 }
 walls=$dev_state/runs/pregate/wall.tsv
 # go_on runs the checks in $t/runs and ends with their result.
 go_on() {
 	[ -s "$t/runs" ] || { echo "pregate: nothing to run"; exit 0; }
+	dev_keep_log pregate
 	[ -s "$walls" ] || printf 'ended\tbranch\tcommit\tmode\tminutes\testimated cpu-min\texit\n' >"$walls"
 	est=$(awk -F'\t' '{ s += $2 } END { printf "%.0f", s / 60 }' "$t/runs")
 	# shellcheck source=/dev/null
@@ -256,14 +261,14 @@ while read -r g; do
 	est=$(awk -F'\t' -v g="$g" '$2 == g { if ($3 == "?") u = 1; else s += $3 } END { print s (u ? "+" : "") }' "$t/run")
 	case $g in
 	lint) add lint "$est" "$HOME/.claude/bin/res run --cpu 4 --mem 4 --minutes 5 --name 'rock-solid pregate $branch: lint' -- scripts/lint.sh" "$ids" ;;
-	test\ *) add "${g/ /-}" "$est" "BOXRUN_RUNNER='$off_mac' $dev_main/scripts/dev/boxrun.sh KEEP_GOING=1 scripts/gate-test.sh $(tr '|' '\n' <<<"$ids" | cut -d' ' -f2 | paste -s -d' ' -)" "$ids" ;;
+	test\ *) add "${g/ /-}" "$est" "BOXRUN_RUNNER='$off_mac' $boxrun KEEP_GOING=1 scripts/gate-test.sh $(tr '|' '\n' <<<"$ids" | cut -d' ' -f2 | paste -s -d' ' -)" "$ids" ;;
 	seeds)
 		i=0
 		awk -F'\t' '$2 == "seeds" { print $3 "\t" $1 }' "$t/run" | pack 2400 | while IFS=$'\t' read -r s b; do
 			i=$((i + 1))
-			add "seeds-$i" "$s" "BOXRUN_RUNNER='$off_mac' $dev_main/scripts/dev/boxrun.sh KEEP_GOING=1 scripts/seeds.sh $(tr '|' '\n' <<<"$b" | cut -d' ' -f3 | sort -u | paste -s -d' ' -)" "$b"
+			add "seeds-$i" "$s" "BOXRUN_RUNNER='$off_mac' $boxrun KEEP_GOING=1 scripts/seeds.sh $(tr '|' '\n' <<<"$b" | cut -d' ' -f3 | sort -u | paste -s -d' ' -)" "$b"
 		done ;;
-	conform\ *) add "${g/ /-}" "$est" "$dev_main/scripts/dev/boxrun.sh TLC_SECONDS=1200 scripts/conform-part.sh gate sweep ${g#* }" "$ids" ;;
+	conform\ *) add "${g/ /-}" "$est" "$boxrun TLC_SECONDS=1200 scripts/conform-part.sh gate sweep ${g#* }" "$ids" ;;
 	models) awk -F'\t' '$2 == "models" { print $3 / 4 "\t" $1 }' "$t/run" | model_runs ;;
 	esac
 done < <(cut -f2 "$t/run" | awk '!seen[$0]++')

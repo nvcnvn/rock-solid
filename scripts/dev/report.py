@@ -67,9 +67,16 @@ def checklist(days, listing):
                         print(f"      - {x}")
 
 
+def asked(path):
+    """asked returns GitHub's answer by its REST API: gh issue asks by GraphQL, which a cloud session is refused."""
+    return json.loads(sh("gh", "api", f"repos/{GH}/{path}") or "[]")
+
+
 def issues():
-    j = json.loads(sh("gh", "issue", "list", "--repo", GH, "--state", "open", "--limit", "500",
-                      "--json", "number,labels") or "[]")
+    j, page = [], 1
+    while got := asked(f"issues?state=open&per_page=100&page={page}"):
+        j += [i for i in got if "pull_request" not in i]
+        page += 1
     labels = {}
     for i in j:
         for l in i["labels"] or [{"name": "(none)"}]:
@@ -78,8 +85,11 @@ def issues():
 
 
 def tests():
-    print("Tests, last 24 h:")
-    for line in sh("python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "health.py"), "--hours", "24", "--dry").splitlines():
+    if ENV["cloud"]:
+        print("Tests: the last 24 h are in health.py's state, on the Mac")
+    else:
+        print("Tests, last 24 h:")
+    for line in "" if ENV["cloud"] else sh("python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "health.py"), "--hours", "24", "--dry").splitlines():
         if not line.startswith("FLAG") and not line.startswith("hosted h"):
             print("  " + line)
     runs = json.loads(sh("gh", "run", "list", "--repo", GH, "--workflow", "gate.yml", "--status",
@@ -99,8 +109,8 @@ def tests():
 
 
 def health():
-    j = json.loads(sh("gh", "issue", "list", "--repo", GH, "--label", "test-health", "--state", "all",
-                      "--limit", "1", "--json", "number,body") or "[]")
+    # Bugs the watch filed carry the label too.
+    j = [i for i in asked("issues?labels=test-health&state=all&per_page=100") if "Last checked: " in (i["body"] or "")]
     m = re.search(r"Last checked: (\S+ \S+) UTC", j[0]["body"]) if j else None
     if not m:
         print("!!! TEST HEALTH: the watch has never reported (no issue labelled test-health with a date; or gh failed)")

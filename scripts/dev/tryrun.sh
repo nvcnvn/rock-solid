@@ -26,6 +26,7 @@
 # seeds.sh and go test skip rs-mac while an online runner labelled rs-mac is not an rs-ci one: a macOS runner
 # builds no *_linux_test.go file and runs internal/node's seeds ten times slower.
 # The line, the gates and the cap hold back only a run that may go to hosted.
+# On a cloud machine the branch is try/<its branch, / as ->, the jobs run on hosted alone, and the cap is 3 jobs for the whole machine.
 # The body is one block, read whole before it runs, so an edit to this file never reaches a run
 # (ghrun.sh, which it sources, is read at its start).
 {
@@ -38,8 +39,9 @@ asked=$(date +%s)
 # "env A=1 cmd" is sent as "A=1 cmd", the form the try workflow reads past to find seeds.sh or go.
 [[ $1 != env || ${2:-} != *=* ]] || shift
 ghrun_no_deep "$@"
+dev_keep_log tryrun
 
-ghrun_branch "try/$(basename "$(git rev-parse --show-toplevel)")${TRY_SUFFIX:+-$TRY_SUFFIX}"
+ghrun_branch "try/$(dev_who)${TRY_SUFFIX:+-$TRY_SUFFIX}"
 ghrun_workflow try.yml
 [ -n "$wf_yaml" ] || { echo "tryrun: $wf_ref has no .github/workflows/try.yml (rebase on main)" >&2; exit 2; }
 cmd=$(printf '%q ' "$@")
@@ -55,6 +57,10 @@ esac
 
 RUNNER=${RUNNER:-auto}
 case $RUNNER in hosted | rs-mac | sys2 | auto) ;; *) echo "tryrun: RUNNER must be hosted, rs-mac, sys2 or auto" >&2; exit 2 ;; esac
+if [ -n "$dev_cloud" ]; then
+	case $RUNNER in rs-mac | sys2) echo "tryrun: a cloud session's runs go to GitHub's hosted runners, not to $RUNNER" >&2; exit 2 ;; esac
+	RUNNER=hosted
+fi
 if ! grep -q '^      runner:' <<<"$wf_yaml"; then
 	[ "$RUNNER" = auto ] || [ "$RUNNER" = hosted ] || { echo "tryrun: $wf_ref's try workflow has no runner input (rebase on main)" >&2; exit 2; }
 	RUNNER=hosted
@@ -116,6 +122,7 @@ case $conclusion in
 success) exit 0 ;;
 failure) ghrun_tails "$id"; exit 1 ;;
 esac
+! ghrun_preempted "$id" || echo "tryrun: run $id was cancelled by another hand: the Mac's preempt.py does that for a gate, and may run it again; run this command again once no gate waits" >&2
 echo "tryrun: ${conclusion:-gone from GitHub}, by a newer try run on $branch by hand or by a time limit: the command's result is unknown" >&2
 exit 255
 }
