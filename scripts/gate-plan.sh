@@ -522,11 +522,13 @@ seedsmac=$(jq '[.[] | select(.runner == "rs-mac") | .secs] | add // 0' <<<"$seed
 seedssys2=$(jq '[.[] | select(.runner == "sys2") | .secs] | add // 0' <<<"$seeds")
 
 jobs=$(printf '%s' "$todo" | jq -Rnc '[inputs | split("\t") | {config: .[0], key: .[1], secs: (.[2] // "" | if . == "" then 600 else tonumber end)}]
-	| sort_by(-.secs)
-	| reduce .[] as $c ([];
-		(map(.secs + $c.secs <= 300 and (.configs | length) < 16) | index(true)) as $i
+	| sort_by(-.secs) as $all
+	| def pack($most): reduce $all[] as $c ([];
+		(map(.secs + $c.secs <= $most and (.configs | length) < 16) | index(true)) as $i
 		| if $i == null then . + [{secs: $c.secs, configs: [$c.config], keys: [$c.key]}]
-		  else .[$i].secs += $c.secs | .[$i].configs += [$c.config] | .[$i].keys += [$c.key] end)
+		  else .[$i].secs += $c.secs | .[$i].configs += [$c.config] | .[$i].keys += [$c.key] end);
+	  # GitHub starts none of a matrix of more than 256 jobs, and says so nowhere.
+	  first((300, 600, 1200, 1800) as $most | pack($most) | select(length <= 256 or $most == 1800))
 	| reduce .[] as $j ({out: [], slots: (
 		  [range($hostedjobs) | {runner: "hosted", speed: 1, max: 1e9, free: ((if . < $other then 900 else 0 end) + (if . >= $hostedjobs - $busy.nightly then 3600 elif . >= $hostedjobs - $busy.nightly - $busy.running then 600 else 0 end)
 			+ ($busy.hosted - $busy.running) * 300 / $hostedjobs)}]

@@ -145,6 +145,15 @@ fplan "no Go change" CODE=false
 fplan "one test job" TESTS='["rest"]'
 [ "$(selfsecs "$jobs")" -lt "$(selfsecs "$fidle")" ] ||
 	{ echo "gate-branch-test: plan with TESTS=[rest]: no less self-hosted work than with the four test jobs" >&2; exit 1; }
+# 12-24: a change of epoch.tla planned 258 model jobs, and GitHub starts none of a matrix of more than 256.
+many=$XDG_CACHE_HOME/many
+cp -R "$fixed" "$many"
+for i in $(seq 41 300); do
+	: >"$many/models/m/ci-$i.cfg"
+	printf 'm/ci-%s.cfg\t290\n' "$i"
+done >>"$many/scripts/model-times.tsv"
+configs=300 gp=$many/scripts/gate-plan.sh plan "300 configurations of 290 s" "hosted rs-mac sys2"
+[ "$(jq length <<<"$jobs")" -le 256 ] || { echo "gate-branch-test: plan of 300 configurations: $(jq length <<<"$jobs") jobs, more than one matrix takes" >&2; exit 1; }
 # --seeds: each test of seeds.sh's list split into parts 0/k to k-1/k for one k, each part in one job,
 # so the jobs run every seed once; rs-mac takes jobs only while the Mac is up and never on a pull
 # request; with conform, the gate's hosted jobs stay within 20.
