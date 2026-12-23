@@ -257,8 +257,7 @@ func (m *Machine) raised(o *op, out *Output) {
 			m.fail(o, EFBIG, out)
 			return
 		}
-		o.step = writeQuota
-		m.raised(o, out)
+		fallthrough
 	case writeQuota:
 		if m.fits(o, n, o.req.Offset+uint64(o.req.Size), nil, out) {
 			o.step = writeRaise

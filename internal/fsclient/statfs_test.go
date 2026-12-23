@@ -136,6 +136,34 @@ func TestAFirstWriteToAVolumeAnotherNodeFilledIsRefused(t *testing.T) {
 	}
 }
 
+// The first append after a lock's grant starts a sum as any growing WRITE does: it may be the
+// mount's first write, and one on a volume that was full goes through once a file was cut and the
+// figures aged.
+func TestAnAppendUnderALockStartsASum(t *testing.T) {
+	const size = 1 << 20
+	h := newMount(t, Config{Size: size})
+	h.ctx.Now = 1
+	appends := func(name string, n uint32) int32 {
+		ino, fh := h.create(meta.RootInode, name)
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+		errno, _ := h.reply(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: n, Data: make([]byte, n), Flags: openAppend}))
+		return errno
+	}
+	if errno := appends("log", 4096); errno != 0 {
+		t.Errorf("the mount's first growing write failed with errno %d", errno)
+	}
+	big, bh := h.create(meta.RootInode, "big")
+	h.ok(h.write(big, bh, 0, make([]byte, size-4096)))
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: big, Fh: bh}))
+	h.ctx.Now += StatfsCache
+	h.statfs()
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: big, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize}}))
+	h.ctx.Now += StatfsCache
+	if errno := appends("log2", 8192); errno != 0 {
+		t.Errorf("an append after the big file was cut failed with errno %d", errno)
+	}
+}
+
 // A SETATTR raising a file's size counts against the volume's size as a WRITE does: one past the
 // size is refused with ENOSPC, and the rest stays for writes. One past the largest file a WRITE
 // reaches is EFBIG, whatever room is left.
