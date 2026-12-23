@@ -18,6 +18,7 @@ import (
 	nodepkg "github.com/nvcnvn/rock-solid/internal/node"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // metaRep is a storage node's MetaStore replica: its shard, the server answering the daemon's
@@ -98,11 +99,26 @@ func (m *metaRep) boot(n *sim.Node) {
 	})
 }
 
-// traced has the replica record its steps, if the run keeps those of its purges.
+// traced has the replica record its steps, if the run keeps those of its purges, and the run note
+// what each Txn left (heldStored).
 func (m *metaRep) traced() {
+	keep := func(trace.Record) {}
 	if f := m.r.conform; f != nil && f.purges {
-		m.s.SetTrace(f.on(uint32(m.i)))
-		m.sv.SetTrace(f.on(uint32(m.i)))
+		keep = f.on(uint32(m.i))
+		m.sv.SetTrace(keep)
+	}
+	m.s.SetTrace(func(r trace.Record) {
+		m.r.note(&r)
+		keep(r)
+	})
+}
+
+// traced has the replicas already booted record theirs.
+func (r *fsRun) traced() {
+	for _, m := range r.reps {
+		if m.s != nil {
+			m.traced()
+		}
 	}
 }
 
