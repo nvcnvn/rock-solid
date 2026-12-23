@@ -887,7 +887,8 @@ func TestAMountsHistoriesKeepTheirInvariantsOnTheirFoundSeeds(t *testing.T) {
 // uncompleted, either leaving a request waiting; a Read answered with an error that lasts sent
 // again; a regular file's entry cached, so an open on one node skips the LOOKUP that brings
 // the other's close; attributes fetched before another node's commit written for a LOOKUP
-// read after it, their answer held up behind that LOOKUP; on the second mount, a Read answered
+// read after it, their answer held up behind that LOOKUP; an fdatasync answered with no mtime
+// committed, so an open on the other node keeps its old pages; on the second mount, a Read answered
 // with an error that lasts taken as finding no key, an open failing ENOENT outside any gap of its
 // name; an open not registered at the owner, an open holding its inode only behind a release in
 // flight, an open handed out though registered under a session the mount has since left, a new
@@ -910,6 +911,7 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{retryLasting: true}, 0, seeds.For(58, 59), invReadErr},
 		{plants{entryCached: true}, 0, seeds.For(29, 59), invCloseToOpen},
 		{plants{staleKept: true}, 399, seeds.For(8, 300), invCloseToOpen},
+		{plants{datasyncUnstamped: true}, 0, seeds.For(5, 59), invCloseToOpen},
 		{plants{lastingMissing: true}, 0, seeds.For(57, 59), invErrno},
 		{plants{noRegister: true}, 0, seeds.For(49, 59), invOrphanOpen},
 		{plants{openUnheld: true}, 26, seeds.For(6, 59), invOrphanOpen},
