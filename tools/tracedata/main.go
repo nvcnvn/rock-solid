@@ -288,17 +288,23 @@ func disks(ms []member) []uint64 {
 }
 
 // classify appends the spec's table changes for one committed table: its folds, of activated and of recovered reports, then its membership changes.
-// A fold is a line of its own since the spec's folds are tables that start no interval, which a membership change always does.
+// A fold is a line of its own since the spec's folds are tables that start no interval, which a membership change always does. An
+// activated report the table of a new interval takes is folded after it, as that interval keeps every disk the table before named.
 // A reorder of a PG with at most one mark changed is one Edit, as the placement's Next makes it. Any other table of several of a
 // PG's changes is one Refill, which keeps members, marks and leaving members as they were: the harness's final ask on a PG with a
 // leaving member maps there since Edit needs x.lv = 0, a table of several marks since Edit allows one, and a leaving disk's return
 // that marks it up and takes a missing member's place in one interval, where the spec's mark and Stay start two.
 func (g *gen) classify(epoch uint64, changed []uint64, next map[uint64]*entry) {
-	for _, f := range changed {
-		old, e := g.entries[f], next[f]
-		if e.activated > old.activated && e.activated > 1 {
+	fold := func(f uint64) {
+		if e := next[f]; e.activated > g.entries[f].activated && e.activated > 1 {
 			g.tables++
 			g.line(`k |-> "fold", p |-> %d, iv |-> %d`, g.pg(f), e.activated)
+		}
+	}
+	for _, f := range changed {
+		old, e := g.entries[f], next[f]
+		if e.interval == old.interval {
+			fold(f)
 		}
 		if !slices.Equal(e.left, leftOf(old, e)) {
 			g.tables++
@@ -371,6 +377,9 @@ func (g *gen) classify(epoch uint64, changed []uint64, next map[uint64]*entry) {
 		g.planned(fmt.Sprintf(`[k |-> "mark", d |-> %d, to |-> "%s"]`, g.disk(k[0]), marks(k[1])))
 	}
 	for _, f := range changed {
+		if next[f].interval != g.entries[f].interval {
+			fold(f)
+		}
 		g.entries[f] = next[f]
 		for _, m := range next[f].members {
 			if at, ok := g.copyFull[g.disk(m.disk)]; ok && at == 0 && m.mark == 1 {
