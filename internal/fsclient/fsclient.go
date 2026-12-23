@@ -663,6 +663,11 @@ func (m *Machine) sendTxn(o *op, out *Output) {
 		o.mreq.Oldest = m.oldest()
 		o.fs.Txn.Oldest = o.mreq.Oldest
 		m.resends(o)
+		if o.req.Opcode == fuseproto.OpCreate && !o.trunc {
+			// The name being there fails only an O_EXCL one, so its check records nothing, and the create may go
+			// again under its ID, unless a copy of it is under way, which the record keeps from making the file.
+			o.fs.Txn.Ops[0].Final = o.req.Flags&oExcl != 0 || o.copied
+		}
 	}
 	out.Txns = append(out.Txns, TxnSend{Token: m.token(o, 0, waitTxn), Txn: &o.fs.Txn})
 }
@@ -821,14 +826,14 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	} else if f >= 0 {
 		c := &o.fs.Txn.Ops[f]
 		switch {
+		case c.Absent && o.req.Opcode == fuseproto.OpCreate && o.req.Flags&oExcl == 0 && entryKey(c.Key):
+			o.step = createOpen
+			m.run(o, out)
 		case !c.Final:
 			o.step, o.again, o.settled = 0, true, false
 			m.run(o, out)
 		case c.Kind == meta.OpCheckEmpty:
 			m.fail(o, ENOTEMPTY, out)
-		case c.Absent && o.req.Opcode == fuseproto.OpCreate && o.req.Flags&oExcl == 0 && entryKey(c.Key):
-			o.step = createOpen
-			m.run(o, out)
 		case c.Absent:
 			m.fail(o, EEXIST, out)
 		default:

@@ -108,7 +108,7 @@ func (r *resendRun) flushed() {
 				continue
 			}
 			p.busy = false
-			if e := fuseproto.Errno(-h.Error); p.stops > 1 && (e == EIO || e == EEXIST) {
+			if e := fuseproto.Errno(-h.Error); p.stops > 1 && (e == EIO || e == EEXIST && (p.req.Opcode != fuseproto.OpCreate || p.req.Flags&oExcl != 0)) {
 				// The design's accepted wrong answers after a second restart; the process tries anew.
 				p.n, p.step = p.n+len(r.procs), 0
 				continue
