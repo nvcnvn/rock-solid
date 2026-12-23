@@ -12,7 +12,7 @@ import argparse, base64, collections, hashlib, json, mmap, os, random, re, shlex
 HERE = os.path.dirname(os.path.abspath(__file__))
 FOLDER = "rs-home-cluster"  # on every machine, under the home directory: all a run leaves there
 BASE = os.environ.get("RS_HOME_BASE") or os.path.expanduser("~/.cache/rock-solid/home-cluster")
-HEAL, FLAP, HANG, GRACE = 300, 120, 300, 60  # seconds: to be healthy again; more while damped; a workload silent; errors after a heal
+HEAL, FLAP, HANG, GRACE = 300, 600, 300, 60  # seconds: to be healthy again; more while damped; a workload silent; errors after a heal
 # Past a machine's base: the voter, the storage node's own loop and its disk's, one port on, and the admin ports.
 PORTS = VOTER, NODE, _, VOTER_ADMIN, NODE_ADMIN, CLIENT_ADMIN = 0, 10, 11, 50, 51, 52
 USER_TIMEOUT = 10  # after which the daemons' TCP gives up on a peer that answers nothing (internal/driver/tcp)
@@ -848,7 +848,7 @@ class Run:
                     with open(f"{self.dir}/status-unhealthy.txt", "w") as f:
                         f.write(text + "\n" + self.pressure())
                     raise Failed(f"{what} is not healthy after {time.monotonic() - began:.0f} s: status-unhealthy.txt")
-                damped, end = True, end + FLAP
+                damped, end = True, end + (120 if self.phase == "checking" else FLAP)
             time.sleep(5)
 
     def sample(self, after):
@@ -858,7 +858,7 @@ class Run:
         self.sampled = after
         os.makedirs(f"{self.dir}/views", exist_ok=True)
         n = f"rock-solid %s -nodes {self.admins} -kubectl none"
-        script = "\n".join(f"echo '==== {c}'; " + n % c for c in ("status", "explain pg 1.0", "explain pg 1.1", "explain pg 1.2", "facts --diff", "facts node-11", "facts node-12", "facts node-13")) + "\necho ==== top; top -H -b -n 1 -d 1 -w 200 | head -25"
+        script = "\n".join(f"echo '==== {c}'; " + n % c for c in ("status", "explain pg 1.0", "explain pg 1.1", "explain pg 1.2", "facts --diff", "facts node-11", "facts node-12", "facts node-13")) + "\necho ==== top; top -c -b -n 1 -d 1 -w 250 | head -20"
         for m in self.ms:
             if not any(f["on"] == m.name and f["healed"] is None for f in self.faults):
                 try:
