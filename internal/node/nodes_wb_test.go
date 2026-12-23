@@ -58,20 +58,17 @@ var (
 
 type wbRun struct {
 	*purgeRun
+	*simMount
 	sr      *storeRep
-	g       *fsclient.Mount
-	out     fsclient.MountOutput
-	kern    *sim.Mount
 	hist    *sim.History
-	frames  [][]byte
 	procs   []*wbProc
 	sizes   [wbFiles]int64
 	writers [wbFiles]*wbProc
 	ids     uint64
-	// mounted is set once the mount is ready, started once the files exist, quiet once the faults
+	// started is set once the files exist, quiet once the faults
 	// stop, after which no writer grows its file, draining once the quiet time ends, after which each
 	// process closes its file and opens none, and readingBack once all are closed (readBack).
-	mounted, started, quiet, draining, readingBack bool
+	started, quiet, draining, readingBack bool
 	// gaveUp counts the give-ups the quiet time made, giveUpAt when it next looks for one; backNext
 	// is the next file the read-back reads, backBytes the bytes it read.
 	gaveUp, giveUpAt, backNext, backBytes int
@@ -106,14 +103,13 @@ type wbRun struct {
 	// noSpaceAt is when a device refused a write sent through for space.
 	noSpaceAt []core.Tick
 	// wasDue is whether a heartbeat was due early after node 4's last pass.
-	wasDue                                                               bool
-	grantErr, answerErr, budgetErr, errnoErr, kernErr, lacksErr, heldErr error
+	wasDue                                                      bool
+	grantErr, answerErr, budgetErr, errnoErr, lacksErr, heldErr error
 	// lacksAt is when lacks next reads the primaries' facts, into members.
 	lacksAt core.Tick
 	members []ops.Member
 	wbCounts
 	wbResume
-	wbBye
 	// dropAnswer plants a lost answer (sim.Calls.Drop).
 	dropAnswer int
 }
@@ -144,14 +140,15 @@ func (c *wbCounts) add(o wbCounts) {
 func newWbRun(t testing.TB, seed uint64) *wbRun {
 	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, wbDisk), granted: map[core.RequestID]uint64{}, writing: map[core.RequestID]core.ChunkID{}, acked: map[chunkstore.ChunkVersion]bool{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}, sentBeats: map[uint64]wbBeat{}}
 	w.sr = w.ns[0]
-	w.sr.wb = w
-	w.sr.nl.Mount, w.sr.nl.WriteBack = w, wbWriteBack
 	w.hist = sim.NewHistory(w.s, 1<<14)
 	n := w.s.Node(w.sr.id)
-	w.g = fsclient.NewMount(fsclient.Config{Volume: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	w.simMount = &simMount{tb: t, sch: w.s, node: w.sr.id, g: fsclient.NewMount(fsclient.Config{Volume: 1, Mount: 1, SlotLimit: 1 << 20}, 1), write: func() {},
+		handed: w.wasHanded, replied: w.answeredWrite, flushed: w.noteFlush}
+	w.sr.wb = w
+	w.sr.nl.Mount, w.sr.nl.WriteBack = w, wbWriteBack
 	w.kern = sim.NewMount(func() core.Tick { return n.Clock().Read(w.s.Time()).Mono }, w.hist)
 	l0 := core.NodeID{Node: w.sr.id}
-	n.AddActor(l0, (*wbServer)(w))
+	n.AddActor(l0, &mountServer{w.simMount, w.sr})
 	for i := range wbProcs + 1 {
 		pr := &wbProc{w: w, p: w.kern.Process(uint32(i)), client: uint32(i), op: -1, reader: i == wbProcs}
 		w.procs = append(w.procs, pr)
@@ -220,25 +217,6 @@ func (w *wbRun) lacks() {
 			}
 		}
 	}
-}
-
-// detachPool is node 4's pool as the mount frees from it: a buffer a send in the network still
-// names is copied into that send first.
-type detachPool struct {
-	core.BufPool
-	s    *sim.Scheduler
-	node uint32
-}
-
-func (p detachPool) Free(b core.IOBuf) {
-	p.s.Detach(p.node, b)
-	p.BufPool.Free(b)
-}
-
-func (w *wbRun) ctx(ctx *core.Context) *core.Context {
-	c := *ctx
-	c.Pool = detachPool{ctx.Pool, w.s, w.sr.id}
-	return &c
 }
 
 // faults runs d of faults, each up to two heartbeats after the last: a voter crashed, the leader

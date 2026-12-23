@@ -8,15 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"go.etcd.io/raft/v3/raftpb"
-
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
-	"github.com/nvcnvn/rock-solid/internal/lease"
-	"github.com/nvcnvn/rock-solid/internal/loop/looptest"
-	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 	"github.com/nvcnvn/rock-solid/internal/sim"
@@ -93,8 +88,11 @@ type nodesRun struct {
 	plants loopPlants
 	vs     [3]*voterRep
 	ns     []*storeRep
-	// cuts are the links cut.
-	cuts []cut
+	// cuts are the links cut, slowed the device whose disk the run slows, 0 for none, and slowDown whether the leader may
+	// mark that disk down as slow.
+	cuts     []cut
+	slowed   uint64
+	slowDown bool
 	// The errors the checks found; epoch and sessions are the leader's committed epoch and session
 	// version when the last heal settled.
 	voterErr, loopErr, authErr, currentErr, upErr, settleErr, startErr, zeroErr, usageErr, stormErr error
@@ -155,7 +153,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	set.PoolCleaning = slices.Max(devicesOn) * chunkstore.CleaningReserve(storetest.Config())
 	// The mount's node grows its pool by twice its write-back, as the daemon grows its mount loop's.
 	set.PoolOn = map[uint32]int{firstStore: set.PoolBytes + 2*wbWriteBack}
-	set.MsgType = chunkstore.MsgType
+	set.MsgType, set.NetJitter = chunkstore.MsgType, d.jitter
 	set.SlewClocks()
 	set.DrawDups(seed ^ nodesDups)
 	r := &nodesRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plants: p, boots: make([]uint64, firstStore+len(devicesOn)), pools: 1, pgs: 8, disk: d, held: map[uint64]uint64{}}
@@ -183,7 +181,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	}
 	for i, devs := range devicesOn {
 		k := int(r.rng.Below(uint64(len(ctls))))
-		sr := &storeRep{r: r, ctls: append(slices.Clone(ctls[k:]), ctls[:k]...), session: i == 0 && !d.unmounted}
+		sr := &storeRep{r: r, ctls: append(slices.Clone(ctls[k:]), ctls[:k]...), session: i == 0 && !d.unmounted, devs: devs}
 		var specs []sim.DiskSpec
 		for range devs {
 			specs = append(specs, sim.DiskSpec{Blocks: runBlocks, Settings: sim.DefaultDiskSettings()})
@@ -196,94 +194,11 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	// found or a plant they catch (0 to 3, 17, 28, 37, 50, 151, 157, 237, 442, 8679) draw none.
 	if rng := core.NewRand(seed ^ 0x5397); rng.Chance(1, 3) {
 		i := rng.Below(uint64(len(devicesOn)))
-		r.s.Node(uint32(firstStore + i)).Disk(int(rng.Below(uint64(devicesOn[i])))).SetSlow(rng.Range(2, 100))
+		k := rng.Below(uint64(devicesOn[i]))
+		r.s.Node(uint32(firstStore + i)).Disk(int(k)).SetSlow(rng.Range(2, 100))
+		r.slowed = (firstStore+i)<<8 | k
 	}
 	return r
-}
-
-// voterRep is a control-plane voter's loop: its host, formatted at the first boot and opened from
-// its disk at every other. A boot on a wiped disk asks its peers first, as -format does, and stays
-// fenced once they show the lost log was heard.
-type voterRep struct {
-	r         *nodesRun
-	h         *meta.CtlHost
-	out       meta.CtlHostOutput
-	formatted bool
-	pages     looptest.Pages
-	// wiped is set by the crash that wiped the voter's disk; ask is its boot asking its peers since,
-	// rng the boot's source.
-	id    uint32
-	wiped bool
-	ask   *meta.CtlAsk
-	rng   *core.Rand
-}
-
-func ctlLog() disklog.Config {
-	lc := disklog.DefaultConfig()
-	lc.MaxRecordBytes, lc.ReadDepth, lc.NoReserve, lc.NoTrim, lc.Check = 64<<10, 4, true, true, true
-	return lc
-}
-
-func (v *voterRep) boot(n *sim.Node) {
-	v.r.boots[n.ID()]++
-	v.id, v.rng = n.ID(), n.Fork()
-	l := n.Start(sim.MachineFunc(v.onEvent), n.Disk(0))
-	n.Call(l, func(ctx *core.Context, acts []core.Action) []core.Action {
-		v.out.Reset()
-		var err error
-		switch {
-		case v.wiped:
-			v.ask = meta.NewCtlAsk(runGroup, n.ID(), v.rng.Uint64()|1, []uint32{firstVoter, firstVoter + 1, firstVoter + 2})
-			v.ask.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: meta.AskTimer}, &v.out)
-		case v.formatted:
-			v.h, err = meta.OpenCtlHost(ctx, v.config(ctx), ctlLog(), ctlGeometry.DiskBlocks(), &v.out)
-		default:
-			cfg := v.config(ctx)
-			v.h, err = meta.FormatCtlHost(ctx, cfg, ctlLog(), disklog.Superblock{LogID: v.rng.Uint64() | 1, Geometry: ctlGeometry}, &v.out)
-			v.formatted = true
-		}
-		if err != nil {
-			v.r.t.Fatal(err)
-		}
-		return append(acts, v.out.Actions...)
-	})
-}
-
-// config is the voter's host configuration, its replica's boot state the three voters.
-func (v *voterRep) config(ctx *core.Context) meta.Config {
-	cs := raftpb.ConfState{}
-	var peers []raftshard.Peer
-	for i := range v.r.vs {
-		cs.Voters = append(cs.Voters, uint64(i)+firstVoter)
-		peers = append(peers, raftshard.Peer{ID: uint64(i) + firstVoter, Node: core.NodeID{Node: uint32(i) + firstVoter}})
-	}
-	st := raftshard.NewStorage()
-	if err := st.ApplySnapshot(raftpb.Snapshot{Metadata: raftpb.SnapshotMetadata{Index: 1, Term: 1, ConfState: cs}}); err != nil {
-		v.r.t.Fatal(err)
-	}
-	return meta.Config{Raft: raftshard.Config{Group: runGroup, ID: uint64(v.id), Peers: peers, Storage: st, Seed: v.rng.Uint64(), Timer: 1,
-		Holder: lease.NewHolder(lease.DefaultConfig), Grantor: lease.NewGrantor(lease.DefaultConfig, v.rng.Uint64(), lease.Now(ctx))},
-		Tree: lsm.Config{MaxPiece: 32 << 10, StepBytes: int(ctlLog().CompactionStepBytes), Pages: &v.pages}, CheckEvery: v.r.disk.checkEvery, Release: v.r.disk.up.release(v.id, 0)}
-}
-
-func (v *voterRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
-	v.out.Reset()
-	if v.ask != nil {
-		v.ask.OnEvent(ctx, ev, &v.out)
-		if ok, _ := v.ask.Done(); ok {
-			h, err := v.ask.Format(ctx, v.config(ctx), ctlLog(), ctlGeometry, &v.out)
-			if err != nil {
-				v.r.t.Fatal(err)
-			}
-			v.h, v.ask = h, nil
-		}
-		return append(acts, v.out.Actions...)
-	}
-	v.h.OnEvent(ctx, ev, &v.out)
-	if err := v.h.Err(); err != nil && v.r.voterErr == nil && !v.r.disk.up.refused(v.id, err) {
-		v.r.voterErr = fmt.Errorf("at %d: %w", v.r.s.Time(), err)
-	}
-	return append(acts, v.out.Actions...)
 }
 
 // storeRep is a storage node's process: its NodeLoop on loop 0 and a DeviceLoop per disk on the
@@ -296,8 +211,10 @@ type storeRep struct {
 	nl      Process
 	box     mailbox
 	dms     []*devMachine
-	// wb is the write-back run's mount, which node 4 serves on its loop 0 beside the node.
-	wb *wbRun
+	// devs is how many devices the node holds, none for a client's.
+	devs int
+	// wb is the mount the node serves on its loop 0, nil for none.
+	wb mountRep
 }
 
 // mailbox is the node loop's mail: calls run on the loop one per step, in the order posted.
@@ -316,17 +233,21 @@ func (b *mailbox) Next(ctx *core.Context, acts []core.Action) []core.Action {
 func (sr *storeRep) boot(n *sim.Node) {
 	sr.r.boots[n.ID()]++
 	sr.id = n.ID()
-	sr.nl = Process{NodeLoop: NodeLoop{Cfg: Config{Node: sr.id, Release: sr.r.disk.up.release(sr.id, 1), Ctls: sr.ctls, Group: runGroup, Seed: n.Fork().Uint64(), Session: sr.session}}}
-	if sr.wb != nil {
-		sr.nl.Mount, sr.nl.WriteBack = sr.wb, wbWriteBack
-	}
+	sr.nl = Process{NodeLoop: NodeLoop{Cfg: Config{Node: sr.id, Release: sr.r.disk.up.release(sr.id, 1), Ctls: sr.ctls, Group: runGroup, Seed: n.Fork().Uint64(), Session: sr.session, Client: sr.devs == 0}}}
 	sr.box, sr.dms = mailbox{}, nil
 	l0 := n.Start(sim.MachineFunc(sr.onNode), nil)
 	n.AddActor(l0, &sr.box)
-	for k := range devicesOn[sr.id-firstStore] {
+	if sr.wb != nil {
+		sr.nl.Mount = sr.wb
+		sr.wb.start(sr, n, l0)
+	}
+	for k := range sr.devs {
 		sr.dms = append(sr.dms, sr.startDevice(n, k))
 	}
 	n.Call(l0, func(ctx *core.Context, acts []core.Action) []core.Action {
+		if sr.wb != nil {
+			acts = sr.wb.adopt(ctx, acts)
+		}
 		sr.nl.Begin(ctx)
 		return sr.nodeDone(ctx, sr.nl.OnEvent(ctx, nil, acts))
 	})
@@ -335,8 +256,7 @@ func (sr *storeRep) boot(n *sim.Node) {
 func (sr *storeRep) onNode(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	sr.nl.Begin(ctx)
 	if sr.wb != nil {
-		sr.wb.answered(ctx, ev)
-		sr.wb.resumed(ev)
+		sr.wb.before(ctx, ev)
 	}
 	return sr.nodeDone(ctx, sr.nl.OnEvent(ctx, ev, acts))
 }
@@ -787,7 +707,7 @@ func (r *nodesRun) restored() error {
 
 // checkReplicas records the first running replica on an up node that reports to a voter other
 // than its node's, holds an epoch or session version older than those committed when the run
-// settled, or whose disk is not up at the leader, unless the leader holds it down by design (heldDown).
+// settled, or whose disk is not up at the leader, unless the leader holds it down by design (heldDown) or found the disk the run slowed slow, with slowDown.
 func (r *nodesRun) checkReplicas() {
 	l := r.leader()
 	if l < 0 {
@@ -816,7 +736,8 @@ func (r *nodesRun) checkReplicas() {
 				r.currentErr = fmt.Errorf("at %d device %#x holds epoch %d and session version %d, below the %d and %d committed", now, dl.Cfg.Device, e, v, r.epoch, r.sessions)
 			}
 			i := slices.IndexFunc(disks, func(de meta.DiskEntry) bool { return de.Log == d.log })
-			if (i < 0 || !disks[i].Up && !heldDown(det, disks[i].ID)) && r.upErr == nil {
+			slow := r.slowDown && i >= 0 && dl.Cfg.Device == r.slowed && disks[i].Health.Cause == chunkstore.DownSlow
+			if (i < 0 || !disks[i].Up && !slow && !heldDown(det, disks[i].ID)) && r.upErr == nil {
 				r.upErr = fmt.Errorf("at %d device %#x's disk, log %#x, whose replica runs, is down at voter %d: %+v", now, dl.Cfg.Device, d.log, l, disks)
 			}
 		}

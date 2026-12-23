@@ -2,81 +2,32 @@ package node
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
-	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
-func (w *wbRun) SetGrants(g *meta.GrantClient, writeBack int) { w.g.SetGrants(g, writeBack) }
-func (w *wbRun) SetSessions(t *chunkstore.SessionTable)       { w.g.SetSessions(t) }
-func (w *wbRun) Settled()                                     { w.g.Settled() }
-func (w *wbRun) Fenced() uint64                               { return w.g.Fenced() }
-func (w *wbRun) SetPools(pools []meta.PoolGrant)              { w.g.SetPools(pools) }
-func (w *wbRun) WantsTable() bool                             { return w.g.WantsTable() }
-func (w *wbRun) Ready() bool                                  { return w.g.Ready() }
+// start wires the mount into a boot of node 4.
+func (w *wbRun) start(sr *storeRep, _ *sim.Node, _ core.NodeID) { sr.nl.WriteBack = wbWriteBack }
 
-// Quit serves what the kernel queued, which finds the ended connection, and commits what is owed, as
-// fuse.Daemon.Quit does.
-func (w *wbRun) Quit(ctx *core.Context, acts []core.Action) []core.Action {
-	c := w.ctx(ctx)
-	acts = w.serve(c, acts, -1)
-	w.out.Reset()
-	if w.unmounted {
-		w.g.Gone(c, &w.out)
+func (w *wbRun) adopt(_ *core.Context, acts []core.Action) []core.Action { return acts }
+
+func (w *wbRun) before(ctx *core.Context, ev *core.Event) {
+	w.answered(ctx, ev)
+	w.resumed(ev)
+}
+
+// noteFlush notes the chunk writes of the mount's output.
+func (w *wbRun) noteFlush(c *core.Context) {
+	w.ungreet(c)
+	w.budget()
+	for i := range w.out.Actions {
+		w.sentWrite(c, &w.out.Actions[i])
 	}
-	w.g.Quit(c, 1_700_000_000_000_000_000+int64(c.Now)*1000, &w.out)
-	return w.flush(c, acts)
-}
-func (w *wbRun) Detached() bool              { return false }
-func (w *wbRun) Lives() bool                 { return w.mounted && !w.unmounted }
-func (w *wbRun) Owing(dst []uint64) []uint64 { return w.g.Owing(dst) }
-
-func (w *wbRun) Initialized() bool {
-	_, ok := w.g.Params()
-	return ok
-}
-
-func (w *wbRun) Owns(t core.TimerID) bool {
-	return t == fsclient.MountTimer || t == fsclient.PollTimer || t == chunkstore.ClientTimer || t == wbReadyTimer
-}
-
-func (w *wbRun) SetSession(ctx *core.Context, id uint64, left core.Tick, acts []core.Action) []core.Action {
-	w.handed(left)
-	c := w.ctx(ctx)
-	w.out.Reset()
-	w.g.SetSession(c, id, left, &w.out)
-	return w.flush(c, acts)
-}
-
-// Resumed ends the mount's lease, serves every request the kernel queued and hands the mount the
-// resume, as fuse.Daemon.Resumed does.
-func (w *wbRun) Resumed(ctx *core.Context, acts []core.Action) []core.Action {
-	acts = w.SetSession(ctx, 0, 0, acts)
-	c := w.ctx(ctx)
-	acts = w.serve(c, acts, -1)
-	w.out.Reset()
-	w.g.Resumed(&w.out)
-	return w.flush(c, acts)
-}
-
-func (w *wbRun) SetTable(ctx *core.Context, t *chunkstore.Table, delta *chunkstore.Delta, acts []core.Action) []core.Action {
-	c := w.ctx(ctx)
-	w.out.Reset()
-	w.g.SetTable(c, t, delta, &w.out)
-	return w.flush(c, acts)
-}
-
-func (w *wbRun) SetMembership(ctx *core.Context, plans []meta.Group, disks []meta.DiskAddr, acts []core.Action) []core.Action {
-	c := w.ctx(ctx)
-	w.out.Reset()
-	w.g.SetMembership(c, plans, disks, &w.out)
-	return w.flush(c, acts)
 }
 
 // done does node 4's steps, attaching the mount, and notes its grants and heartbeats.
@@ -184,69 +135,9 @@ func (w *wbRun) budget() {
 	w.charged = c
 }
 
-// OnEvent hands the mount ev: for wbReadyTimer one request the kernel queued, else ev, serving
-// every request the kernel queued first if ev is a meta answer, as fuse.Daemon.OnEvent does, and notes the devices' answers to its granted flushes.
-func (w *wbRun) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) ([]core.Action, error) {
-	c := w.ctx(ctx)
-	if ev.Kind == core.EvTimer && ev.Timer == wbReadyTimer {
-		return w.serve(c, acts, 1), nil
-	}
-	if ev.Kind == core.EvNetRecv && ev.Msg.Group() {
-		acts = w.serve(c, acts, -1)
-	}
-	w.replied(c, ev)
-	w.out.Reset()
-	w.g.OnEvent(c, ev, &w.out)
-	acts = w.flush(c, acts)
-	w.drain()
-	return acts, nil
-}
-
-// serve hands the mount up to limit requests the kernel queued, all of them for a limit below 0.
-func (w *wbRun) serve(c *core.Context, acts []core.Action, limit int) []core.Action {
-	w.drain()
-	for i := 0; i != limit && len(w.frames) > 0; i++ {
-		fr := w.frames[0]
-		w.frames = w.frames[1:]
-		w.out.Reset()
-		if err := w.g.Request(c, 1_700_000_000_000_000_000+int64(c.Now)*1000, fr, &w.out); err != nil {
-			w.t.Fatal(err)
-		}
-		acts = w.flush(c, acts)
-	}
-	return acts
-}
-
-// drain reads what the kernel queued, once the mount is attached.
-func (w *wbRun) drain() {
-	if !w.mounted {
-		return
-	}
-	for fr, ok := w.kern.Read(); ok; fr, ok = w.kern.Read() {
-		w.frames = append(w.frames, fr)
-	}
-}
-
-// flush has the mount write its replies to the kernel and make its actions, noting its chunk writes.
-func (w *wbRun) flush(c *core.Context, acts []core.Action) []core.Action {
-	w.g.Flush(c, &w.out, func(uint32) *fsclient.Creds { return &fsclient.Creds{} }, func() {}, w.reply)
-	w.ungreet(c)
-	w.budget()
-	for i := range w.out.Actions {
-		w.sent(c, &w.out.Actions[i])
-	}
-	return append(acts, w.out.Actions...)
-}
-
-func (w *wbRun) reply(frame []byte) {
-	if err := w.kern.Write(frame); err != nil && !errors.Is(err, sim.ErrNoInode) && w.kernErr == nil {
-		w.kernErr = fmt.Errorf("at %d: %w", w.s.Time(), err)
-	}
-}
-
-// sent notes a chunk write the mount sends: a granted flush, which must go under a session a
+// sentWrite notes a chunk write the mount sends: a granted flush, which must go under a session a
 // grant was held under, or a write sent through.
-func (w *wbRun) sent(c *core.Context, a *core.Action) {
+func (w *wbRun) sentWrite(c *core.Context, a *core.Action) {
 	if a.Kind != core.ActNetSend || a.Msg.Group() {
 		return
 	}
@@ -270,9 +161,9 @@ func (w *wbRun) sent(c *core.Context, a *core.Action) {
 	}
 }
 
-// replied notes a device's answer to a granted flush: refused for space breaks invWbGranted, and
+// answeredWrite notes a device's answer to a granted flush: refused for space breaks invWbGranted, and
 // any other failure may fail the next fsync or close of each handle of its file.
-func (w *wbRun) replied(c *core.Context, ev *core.Event) {
+func (w *wbRun) answeredWrite(c *core.Context, ev *core.Event) {
 	if ev.Kind != core.EvNetRecv || ev.Msg.Group() {
 		return
 	}
