@@ -219,13 +219,13 @@ func TestARestoredVolumeKeepsEveryChunkItsDeletionHadNotFreed(t *testing.T) {
 // A file deleted after the export comes back with a restore, and a purge of it may be under way: the
 // punches its purger sent and got no answer to, whose node stands still through the restore, free
 // nothing of it afterwards, whatever its clocks counted. Planted, a purger's client kept past its
-// lease frees chunks of it.
+// lease, which gives up no punch, frees chunks of it.
 func TestAPurgeFromBeforeARestoreFreesNothingOfTheRestoredFile(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		stop  clock.Stop
 		plant purgePlants
-	}{{"counted", clock.PauseCounted, purgePlants{}}, {"frozen", clock.PauseFrozen, purgePlants{}}, {"suspended", clock.Suspend, purgePlants{}}, {"planted", clock.PauseCounted, purgePlants{keepClient: true}}} {
+	}{{"counted", clock.PauseCounted, purgePlants{}}, {"frozen", clock.PauseFrozen, purgePlants{}}, {"suspended", clock.Suspend, purgePlants{}}, {"planted", clock.PauseCounted, purgePlants{keepClient: true, waitsAlways: true}}} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newPurgeRun(t, 0, c.plant)
 			if err := r.prepare(); err != nil {

@@ -21,12 +21,15 @@ const PurgeTimer core.TimerID = 0x70757267 << 32
 const purgeIDs = core.RequestID(1) << 40
 
 // purgeClient is the chunkstore.Client a purger term's punches go through: its replica's group
-// and slot, the term, and the first request ID of its range.
+// and slot, the term, and the first request ID of its range; sent holds the punches it has in
+// flight, and silent the placement groups that did not answer one in time (purgewait.go).
 type purgeClient struct {
 	group, term uint64
 	slot        int
 	base        core.RequestID
 	cl          *chunkstore.Client
+	sent        []sentPunch
+	silent      []silentPG
 }
 
 // purgeHost is how a device hosts its replicas' purgers: a client per purger term, the request IDs
@@ -48,9 +51,11 @@ type purgeHost struct {
 
 // purgePlants are bugs a test plants: keepClient keeps a term's client once its lease or term
 // ended, so it resends; droppedOK answers a dropped punch OK; sameIDs starts every client at the
-// same request IDs.
+// same request IDs; keepLeft goes on sending a punch the purger left (neg-skip-old-lands), waitsAlways
+// leaves none (neg-skip-none), and samePatience waits no longer for a slow placement group on a later
+// try (neg-skip-impatient).
 type purgePlants struct {
-	keepClient, droppedOK, sameIDs bool
+	keepClient, droppedOK, sameIDs, keepLeft, waitsAlways, samePatience bool
 }
 
 // purge runs the purger of each replica the device hosts, once its chunk replica holds a
@@ -66,16 +71,35 @@ func (d *Device) purge(ctx *core.Context, out *DeviceOutput) {
 		if d.closed(i) || d.running(i) == nil {
 			continue
 		}
-		out.Actions, ph.punches = d.sv.PurgeRound(ctx, a, out.Actions, ph.punches[:0])
-		for _, p := range ph.punches {
-			pc := d.purgeClient(ctx, i, &p)
-			ph.out.Reset()
-			f := chunkstore.File{Pool: p.Pool, Volume: core.VolumeID(p.Volume), Inode: core.InodeID(p.Inode)}
-			pc.cl.SetFloor(p.Floor)
-			if pc.cl.Punch(ctx, p.Token, f, uint64(p.Index)*core.ChunkSize+uint64(p.Off), core.ChunkSize-uint64(p.Off), &ph.out) != nil {
-				d.sv.Punched(p.Token, false)
+		for j := range ph.clients {
+			if ph.clients[j].slot == i {
+				d.leaveLate(ctx, &ph.clients[j], out)
 			}
-			d.purgeOut(ctx, out)
+		}
+		for range purgeTurns {
+			out.Actions, ph.punches = d.sv.PurgeRound(ctx, a, out.Actions, ph.punches[:0])
+			left := false
+			for _, p := range ph.punches {
+				pc := d.purgeClient(ctx, i, &p)
+				pg, serves := d.rep.Table().PGOf(p.Pool, chunkOf(&p))
+				if !ph.plants.waitsAlways && (!serves || pc.isSilent(pg)) {
+					d.sv.PunchLeft(p.Token, false)
+					left = true
+					continue
+				}
+				ph.out.Reset()
+				f := chunkstore.File{Pool: p.Pool, Volume: core.VolumeID(p.Volume), Inode: core.InodeID(p.Inode)}
+				pc.cl.SetFloor(p.Floor)
+				if pc.cl.Punch(ctx, p.Token, f, uint64(p.Index)*core.ChunkSize+uint64(p.Off), core.ChunkSize-uint64(p.Off), &ph.out) != nil {
+					d.sv.Punched(p.Token, false)
+				} else {
+					pc.sent = append(pc.sent, sentPunch{token: p.Token, pg: pg, file: f, index: p.Index, at: ctx.Now})
+				}
+				d.purgeOut(ctx, pc, out)
+			}
+			if !left {
+				break
+			}
 		}
 	}
 	d.loopback(ctx, out)
@@ -92,7 +116,7 @@ func (d *Device) purgeClient(ctx *core.Context, slot int, p *meta.PurgePunch) *p
 	if !ph.plants.sameIDs {
 		ph.ids += purgeIDs
 	}
-	pc.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: p.Session, Incarnation: p.Incarnation, IDBase: pc.base, Timer: PurgeTimer + core.TimerID(slot)})
+	pc.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: p.Session, Incarnation: p.Incarnation, IDBase: pc.base, Timer: PurgeTimer + core.TimerID(slot), Unfound: !ph.plants.waitsAlways})
 	for _, a := range ph.addrs {
 		pc.cl.SetAddr(a.Disk, a.At)
 	}
@@ -133,13 +157,22 @@ func (d *Device) dropPurgers(ctx *core.Context) {
 	}
 }
 
-// purgeOut takes a purger client's output: its answers go to the purger, its sends out.
-func (d *Device) purgeOut(ctx *core.Context, out *DeviceOutput) {
+// purgeOut takes the output of purger client pc: its answers go to the purger, its sends out.
+func (d *Device) purgeOut(ctx *core.Context, pc *purgeClient, out *DeviceOutput) {
 	ph := &d.ph
 	ph.answered = ph.answered || len(ph.out.Done) > 0
 	for _, c := range ph.out.Done {
-		d.sv.Punched(c.Token, c.Status == chunkstore.StatusOK || c.Status == chunkstore.StatusUnfound)
 		freeBuf(ctx, c.Buf)
+		if c.Token&meta.ServerToken == 0 {
+			pc.probed(ctx.Now, c.Token)
+			continue
+		}
+		pc.sent = slices.DeleteFunc(pc.sent, func(p sentPunch) bool { return p.token == c.Token })
+		if c.Status == chunkstore.StatusUnfound {
+			d.sv.PunchLeft(c.Token, true)
+		} else {
+			d.sv.Punched(c.Token, c.Status == chunkstore.StatusOK)
+		}
 	}
 	d.clientSends(&ph.out, out)
 }
@@ -191,7 +224,7 @@ func (d *Device) loopback(ctx *core.Context, out *DeviceOutput) {
 func (d *Device) purgeAnswer(ctx *core.Context, ev *core.Event, out *DeviceOutput) bool {
 	frame, data := chunkstore.Frame(ctx.Pool, &ev.Msg)
 	var rp chunkstore.Response
-	if k, err := chunkstore.Peek(frame); err != nil || k != chunkstore.KindReply || chunkstore.DecodeResponse(frame, data, &rp) != nil {
+	if k, err := chunkstore.Peek(frame); err != nil || k != chunkstore.KindReply && !chunkstore.ClientRead(frame) || chunkstore.DecodeResponse(frame, data, &rp) != nil {
 		return false
 	}
 	if d.sweepAnswer(ctx, ev, &rp, out) {
@@ -199,14 +232,15 @@ func (d *Device) purgeAnswer(ctx *core.Context, ev *core.Event, out *DeviceOutpu
 	}
 	d.dropPurgers(ctx)
 	ph := &d.ph
-	i := slices.IndexFunc(ph.clients, func(c purgeClient) bool { return rp.ID > c.base && rp.ID <= c.base+purgeIDs })
+	id := chunkstore.PlainID(rp.ID)
+	i := slices.IndexFunc(ph.clients, func(c purgeClient) bool { return id > c.base && id <= c.base+purgeIDs })
 	if i < 0 {
 		free(ctx, &ev.Msg)
 		return true
 	}
 	ph.out.Reset()
 	ph.clients[i].cl.OnEvent(ctx, ev, &ph.out)
-	d.purgeOut(ctx, out)
+	d.purgeOut(ctx, &ph.clients[i], out)
 	return true
 }
 
@@ -223,7 +257,7 @@ func (d *Device) purgeEvent(ctx *core.Context, ev *core.Event, out *DeviceOutput
 		if pc := &ph.clients[i]; !timer || ev.Timer == PurgeTimer+core.TimerID(pc.slot) {
 			ph.out.Reset()
 			pc.cl.OnEvent(ctx, ev, &ph.out)
-			d.purgeOut(ctx, out)
+			d.purgeOut(ctx, pc, out)
 		}
 	}
 	return timer
@@ -236,7 +270,13 @@ func (d *Device) purgeTable(ctx *core.Context, out *DeviceOutput) {
 	for i := range ph.clients {
 		ph.out.Reset()
 		ph.clients[i].cl.SetTable(ctx, *d.rep.Table(), &ph.out)
-		d.purgeOut(ctx, out)
+		d.purgeOut(ctx, &ph.clients[i], out)
+		ph.clients[i].newTable()
+	}
+	for _, a := range d.metas {
+		if a != nil {
+			d.sv.PurgeAgain(a.Group())
+		}
 	}
 	if h := &d.sw; h.cl != nil {
 		h.out.Reset()

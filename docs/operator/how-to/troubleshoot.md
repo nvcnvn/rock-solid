@@ -143,6 +143,10 @@ uses it.
   file open and must finish its writes of it before the cut data is freed, and a write that extends the file
   waits too; the line says what holds node-4 up, so bring back the disks of the PG it names, or, if it says that
   PG is active, check that node's network to the PG's primary.
+- **A deleted or truncated file's space can't be freed yet** (`purge_stalled`, "it can't free chunk 4 of inode
+  0x2a"): the chunk's PG does not serve, or no disk that is up holds the chunk's newest copy. A write that
+  extends that file waits; other files are not held up. Bring back the disks `explain pg` names; if none will
+  return, [give the chunks up](disks.md#give-up-chunks-no-disk-holds). It clears within seconds after that.
 - **SAFETY CHECK FAILED:** the [auditor](../reference/health.md#safety-check-failed) saw something the
   protocol forbids. Take a [support bundle](#collect-a-support-bundle) before anything else, and open an
   issue with it.

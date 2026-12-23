@@ -188,10 +188,10 @@ purge/neg-mark-held-size	fsclient.markHeld	TestASettleIsNotSparedByAStaleLargerS
 purge/neg-settle-cuts-claims	fsclient.settleCuts	TestASettlesDrainKeepsTheWritesPastTheSize
 purge/neg-drain-in-grace	meta.drainInGrace	TestAnOwnerInItsGracePeriodRunsNoSettle
 purge/neg-drain-any-answer	meta.anyDrainAnswer	TestALateDrainAnswerCountsForNoLaterDrain
-purge/neg-skip-impatient	open	A stuck punch holds up only its own file
-purge/neg-skip-none	open	A stuck punch holds up only its own file
-purge/neg-skip-old-lands	open	A stuck punch holds up only its own file
-purge/neg-skip-removed	open	A stuck punch holds up only its own file
+purge/neg-skip-impatient	node.samePatience	TestAPurgerThatNeverWaitsLongerLeavesASlowGroupsFiles
+purge/neg-skip-none	node.waitsAlways	TestAPurgerThatLeavesNoFileHoldsUpTheRest
+purge/neg-skip-old-lands	node.keepLeft	TestAPunchLeftAndSentAgainFailsTheRun
+purge/neg-skip-removed	meta.removeLeft	TestARunsRemovalSparesTheEntriesItLeft
 purge/neg-skip-partial-block	meta.skipPartialBlock	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-trunc-at-chunk	meta.truncAtChunk	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unchecked-removal	meta.uncheckedRemoval	TestPlantedPurgerBugsLeaveChunksOrLoseBytes

@@ -106,6 +106,17 @@ func (t *Table) pool(id core.PoolID) *PoolTable {
 	return nil
 }
 
+// PGOf is the placement group of chunk c in pool, and whether it takes writes as far as t says: false
+// when t has no such pool, or shows fewer than min_live of the group's members up.
+func (t *Table) PGOf(pool core.PoolID, c core.ChunkID) (core.PGID, bool) {
+	p := t.pool(pool)
+	if p == nil || len(p.PGs) == 0 {
+		return core.PGID{Pool: pool}, false
+	}
+	pg := core.PGID{Pool: pool, Index: core.PGIndexOf(c.Hash(), uint32(len(p.PGs)))}
+	return pg, p.PGs[pg.Index].live() >= int(p.MinLive)
+}
+
 func (e *PGEntry) equal(o *PGEntry) bool {
 	return e.Interval == o.Interval && e.Activated == o.Activated && e.Pinned == o.Pinned && e.Recovered == o.Recovered && slices.Equal(e.Members, o.Members) &&
 		slices.EqualFunc(e.Past, o.Past, func(a, b PastInterval) bool {

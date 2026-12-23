@@ -56,13 +56,15 @@ type PurgePunch struct {
 // hint's read spans. passAt is when the pass from the lists' start began, passSlots the slots it
 // read so far and passLast the purge list of the last, which a run that stops in a long list reads
 // again without a new count; lastSlots and lastPass are the slots the last whole pass read and how long it took.
+// leaving is set once a punch of the entry it is at was not answered in time (PunchLeft), why naming the first
+// such chunk, and left holds the entries it left on the list for that (purgerleft.go).
 type purger struct {
 	group, term uint64
 	run         []runEntry
 	pool        core.PoolID
 	at          int
 	step        uint64
-	flight      []uint64
+	flight      []purgeFlight
 	txn         uint64
 	pending     uint32
 	moved       core.Tick
@@ -83,7 +85,13 @@ type purger struct {
 	passLast    []byte
 	lastSlots   uint32
 	lastPass    core.Tick
+	leaving     bool
+	why         leftPurge
+	left        []leftPurge
 }
+
+// purgeFlight is a punch of an entry in flight: its token, and its place among the entry's.
+type purgeFlight struct{ token, step uint64 }
 
 // purgeHint is a slot of volume whose purge list a Txn just put an entry in, or whose file's drain
 // a mount just answered.
@@ -96,11 +104,13 @@ type purgeHint struct {
 const purgeHints = 64
 
 // runEntry is a purge entry of a run: its key, the entry as the purger last read or wrote it, and
-// what of it the purger punches, all but the bytes a settle spares.
+// what of it the purger punches, all but the bytes a settle spares. apart says that an entry between
+// it and the one before stays on the list, so the run's removal spares what lies between them.
 type runEntry struct {
-	key  []byte
-	read Purge
-	work Purge
+	key   []byte
+	read  Purge
+	work  Purge
+	apart bool
 }
 
 // purgePlants are bugs a test plants: progress recorded while punches before it are in flight
@@ -109,10 +119,11 @@ type runEntry struct {
 // (neg-unchecked-removal), a first punch that leaves the rest of its partial block
 // (neg-skip-partial-block), an entry run before the file's drain ended (neg-no-drain), punches
 // that name no session-table floor (neg-punch-no-floor), a removed run that forgets the record of
-// progress of its first entry alone (neg-forget-first-only), and a settle run as a cut
-// (neg-settle-ignores-marks); truncAtChunk is FS's, for the runs that build truncates.
+// progress of its first entry alone (neg-forget-first-only), a settle run as a cut
+// (neg-settle-ignores-marks), and a run's removal that takes the entries it left too
+// (neg-skip-removed); truncAtChunk is FS's, for the runs that build truncates.
 type purgePlants struct {
-	progressBeforePunch, noTerm, noLease, uncheckedRemoval, skipPartialBlock, noDrain, noFloor, forgetFirstOnly, ignoreMarks, truncAtChunk bool
+	progressBeforePunch, noTerm, noLease, uncheckedRemoval, skipPartialBlock, noDrain, noFloor, forgetFirstOnly, ignoreMarks, removeLeft, truncAtChunk bool
 }
 
 // PlantNoDrain plants neg-no-drain, for the runs of other packages that build a server.
@@ -194,6 +205,18 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 	}
 	for p.at < len(p.run) {
 		e := &p.run[p.at]
+		if p.leaving {
+			if len(p.flight) > 0 {
+				return dst
+			}
+			if p.why.step >= uint64(sv.window) {
+				p.step, p.why.step = p.why.step, 0
+				sv.purgeTxn(ctx, submit, p, true)
+				return dst
+			}
+			p.leave(ctx.Now)
+			continue
+		}
 		if p.step == e.work.Count() {
 			if len(p.flight) > 0 {
 				return dst
@@ -227,10 +250,10 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 			pp.Floor = sv.reg.sess.Acked
 		}
 		dst = append(dst, pp)
-		p.flight = append(p.flight, pp.Token)
+		p.flight = append(p.flight, purgeFlight{pp.Token, p.step})
 		p.step++
 	}
-	if len(p.flight) == 0 {
+	if len(p.flight) == 0 && len(p.run) > 0 {
 		sv.purgeTxn(ctx, submit, p, false)
 	}
 	return dst
@@ -266,7 +289,7 @@ func (sv *Server) hint(at inodeAt) {
 func (sv *Server) Punched(token uint64, ok bool) {
 	for i := range sv.purgers {
 		p := &sv.purgers[i]
-		if j := slices.Index(p.flight, token); j >= 0 {
+		if j := p.inFlight(token); j >= 0 {
 			p.flight = slices.Delete(p.flight, j, j+1)
 			p.failed, p.refused = p.failed || !ok, p.refused || !ok
 			return
@@ -276,7 +299,8 @@ func (sv *Server) Punched(token uint64, ok bool) {
 
 // purgeTxn proposes, through submit, p's record of its progress through the entry it punches, which checks
 // that the entry still holds what p read and moves its start to the first chunk not yet punched,
-// or else the removal of p's run, which checks each entry and that each gap between them is empty.
+// or else the removal of p's run, which checks each entry, and that each gap between two is empty or,
+// where an entry stays, lies outside the ranges removed: two ops an entry however many stay.
 func (sv *Server) purgeTxn(ctx *core.Context, submit func(*Txn, uint64) error, p *purger, progress bool) {
 	t := &sv.pt
 	t.Ops, sv.pbuf = t.Ops[:0], sv.pbuf[:0]
@@ -296,11 +320,17 @@ func (sv *Server) purgeTxn(ctx *core.Context, submit func(*Txn, uint64) error, p
 				break
 			}
 			t.Ops = append(t.Ops, Check(e.key, val(e.read), false))
-			if i > 0 {
+			if i > 0 && !e.apart {
 				t.Ops = append(t.Ops, CheckEmpty(after(p.run[i-1].key), e.key, false))
 			}
 		}
-		t.Ops = append(t.Ops, DeleteRange(p.run[0].key, after(p.run[len(p.run)-1].key)))
+		first := 0
+		for i := range p.run {
+			if last := i == len(p.run)-1; last || p.run[i+1].apart && !sv.pplant.removeLeft {
+				t.Ops = append(t.Ops, DeleteRange(p.run[first].key, after(p.run[i].key)))
+				first = i + 1
+			}
+		}
 	}
 	sv.next++
 	token := ServerToken | sv.next
@@ -344,6 +374,9 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 		e.work = e.work.From(p.step)
 		e.read, p.step, p.progressed = e.work, 0, true
 		p.wrote = runEntry{key: append(p.wrote.key[:0], e.key...), read: e.read}
+		if p.leaving {
+			break
+		}
 		if !again {
 			k := decodePurgeKey(e.key)
 			p.from, p.cursor = append(p.from[:0], after(e.key)...), appendFSHead(p.cursor[:0], k.volume, k.inode)
@@ -356,6 +389,11 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 		}
 		if slices.ContainsFunc(gone, func(e runEntry) bool { return bytes.Equal(e.key, p.wrote.key) }) {
 			p.wrote.key = p.wrote.key[:0]
+		}
+		for _, e := range p.run {
+			if i, ok := p.leftAt(entryAt(e.key)); ok {
+				p.left = slices.Delete(p.left, i, i+1)
+			}
 		}
 		p.run, p.pending = p.run[:0], 0
 		p.progressed = true
@@ -430,20 +468,19 @@ func (sv *Server) LongestDrain(ctx *core.Context, s *Shard) (DrainWait, bool) {
 // last run came from one, or else of the next slot of s's group, from p's cursor, whose purge list
 // has any, and reports whether it found one: turns alternate, so a stream of wakes never starves the
 // pass, which is what gives every entry its turn; the end of a pass over the slots
-// waits PurgeIdle, unless the purger was woken since. A slot whose list has more stays the cursor's while it gives a run. An entry
-// that does not decode is counted in BadPurges and kept, as is one whose file's drain has not
-// ended: it ends the run before it, and a run starts after the ones that begin the list. A long
+// waits PurgeIdle, unless the purger was woken since. A slot whose list has more stays the cursor's, and the next scan goes on
+// after what this one read. An entry that does not decode is counted in BadPurges and kept, as is one whose file's drain has not
+// ended, and one the purger left for now: the run goes on past it. A long
 // entry, of more chunks than one record of progress covers, runs only first in its run and yields
 // its run at a record (purgeAnswered) unless no other work came since its last, so that other
 // files' purges, which their extensions wait for, never queue behind all of it: the scan goes on
 // past it in its slot, counting it pending, and through the other slots, before its next turn. An
-// entry as the purger's last record of progress left it was drained before its first punch. ponytail: a slot whose first PurgeRun entries all
-// fail to decode is passed over for good; seek past them if such corruption is ever seen. A volume
+// entry as the purger's last record of progress left it was drained before its first punch. A volume
 // with no record in s is passed over whole and counted in BadPurges, since its entries name no pool.
 func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
-	p.at, p.step, p.refused, p.pending = 0, 0, false, 0
+	p.at, p.step, p.refused, p.leaving, p.pending = 0, 0, false, false, 0
 	if !p.hinted {
-		if run, err := sv.scanHints(s, p); run || err {
+		if run, err := sv.scanHints(ctx.Now, s, p); run || err {
 			p.hinted = run
 			return run
 		}
@@ -461,6 +498,7 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 		if len(sv.scan.KVs) == 0 || len(sv.scan.KVs[0].Key) < fsHead {
 			p.cursor = p.cursor[:0]
 			p.lastSlots, p.lastPass = p.passSlots, ctx.Now-p.passAt
+			p.forget()
 			if !p.woken {
 				p.idle = ctx.Now + PurgeIdle
 				if p.pending == 0 {
@@ -490,15 +528,18 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 		start := lo
 		if bytes.Compare(p.from, lo) > 0 {
 			start = p.from
-			p.pending++
+			if n := len(p.wrote.key); n > 0 && len(start) == n+1 && bytes.Equal(start[:n], p.wrote.key) {
+				p.pending++
+			}
 		}
 		p.from = p.from[:0]
 		if s.Scan(start, hi, PurgeRun, &sv.scan) != nil {
 			return false
 		}
-		sv.takeRun(s, p, k.volume, len(lo), false)
+		read := sv.takeRun(ctx.Now, s, p, k.volume, len(lo), false)
 		switch next := slot + 1<<SeqBits; {
-		case sv.scan.More && len(p.run) > 0:
+		case sv.scan.More && len(read) > 0:
+			p.from = append(p.from, after(read)...)
 			p.cursor = appendFSHead(p.cursor[:0], k.volume, slot)
 		case next != 0:
 			p.cursor = appendFSHead(p.cursor[:0], k.volume, next)
@@ -519,7 +560,7 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 // entry's aside, as a pass over the slots gives that its turns, and reports whether it found one,
 // or that a read failed. A slot that gave a run is named again, as more of its list may wait behind
 // the entry the run stopped at; one that gives none is forgotten.
-func (sv *Server) scanHints(s *Shard, p *purger) (run, failed bool) {
+func (sv *Server) scanHints(now core.Tick, s *Shard, p *purger) (run, failed bool) {
 	for len(p.hints) > 0 {
 		h := p.hints[0]
 		p.hints = slices.Delete(p.hints, 0, 1)
@@ -531,7 +572,7 @@ func (sv *Server) scanHints(s *Shard, p *purger) (run, failed bool) {
 		if s.Scan(lo, hi, PurgeRun, &sv.scan) != nil {
 			return false, true
 		}
-		if sv.takeRun(s, p, h.volume, len(lo), true); len(p.run) > 0 {
+		if sv.takeRun(now, s, p, h.volume, len(lo), true); len(p.run) > 0 {
 			p.hints = append(p.hints, h)
 			return true, false
 		}
@@ -540,32 +581,33 @@ func (sv *Server) scanHints(s *Shard, p *purger) (run, failed bool) {
 }
 
 // takeRun appends to p's run the entries of sv.scan, a read of one slot's purge list in volume
-// whose keys are head bytes and an inode long, from the first it may run to the one before the
-// first it may not; hinted leaves out a long entry, and BadPurges, which the pass counts.
-func (sv *Server) takeRun(s *Shard, p *purger, volume uint32, head int, hinted bool) {
+// whose keys are head bytes and an inode long, that it may run now, up to a long one after the
+// first, and returns the key it read up to; hinted leaves out a long entry, and BadPurges, which the pass counts.
+func (sv *Server) takeRun(now core.Tick, s *Shard, p *purger, volume uint32, head int, hinted bool) (read []byte) {
+	stays := false
 	for _, kv := range sv.scan.KVs {
 		e, err := DecodePurge(kv.Value)
 		if err != nil || len(kv.Key) != head+8 {
 			if !hinted {
 				sv.BadPurges++
 			}
-			if len(p.run) > 0 {
-				break
-			}
+			stays, read = true, kv.Key
 			continue
 		}
 		p.pending++
 		wrote := e == p.wrote.read && bytes.Equal(kv.Key, p.wrote.key)
 		long := e.Count() > sv.every
+		if hinted && long || p.waits(now, entryAt(kv.Key)) {
+			stays, read = true, kv.Key
+			continue
+		}
 		mark, drained := uint64(0), wrote
-		if !drained && !(hinted && long) {
+		if !drained {
 			mark, drained = sv.reg.drained(s, inodeAt{s.group, volume, binary.BigEndian.Uint64(kv.Key[head:])}, e)
 			drained = drained || sv.pplant.noDrain
 		}
-		if hinted && long || !drained {
-			if len(p.run) > 0 {
-				break
-			}
+		if !drained {
+			stays, read = true, kv.Key
 			continue
 		}
 		if len(p.run) > 0 && long {
@@ -576,8 +618,10 @@ func (sv *Server) takeRun(s *Shard, p *purger, volume uint32, head int, hinted b
 		if e.Settles && !sv.pplant.ignoreMarks {
 			work = e.past(mark)
 		}
-		p.run = append(p.run, runEntry{key: slices.Clone(kv.Key), read: e, work: work})
+		p.run = append(p.run, runEntry{key: slices.Clone(kv.Key), read: e, work: work, apart: stays})
+		stays, read = false, kv.Key
 	}
+	return read
 }
 
 // poolOf is the pool of volume's record in s, 0 if s holds none.

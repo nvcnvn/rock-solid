@@ -30,6 +30,7 @@ const (
 	purgeFiles = 8
 	fileChunks = 4
 	invPunch   = "a purger's punch leaves a device only under its term's lease, naming the acknowledged session-table version it was made under"
+	invLeft    = "a purger that sent a punch of a chunk sends no older one of its term again"
 	invPurged  = "every purge entry is consumed and its chunks freed"
 )
 
@@ -61,6 +62,9 @@ type purgeRun struct {
 	cutAt                        core.Tick
 	cutTerm, underCut            uint64
 	punchErr, purgeErr, storeErr error
+	// newest is the last request ID of a punch sent for each chunk by a term's purger, and leftErr an older one sent after it.
+	newest  map[chunkPunch]core.RequestID
+	leftErr error
 	// made is each device's acknowledged session-table version and its purge clients' last
 	// request IDs as its loop's step began: a punch with a higher ID was made in the step.
 	made map[*devMachine]*punchMark
@@ -69,6 +73,12 @@ type purgeRun struct {
 type punchMark struct {
 	acked uint64
 	last  []purgeLast
+}
+
+type chunkPunch struct {
+	shard, term uint64
+	pool        core.PoolID
+	chunk       core.ChunkID
 }
 
 type purgeLast struct {
@@ -83,7 +93,9 @@ func newPurgeRun(t testing.TB, seed uint64, p purgePlants) *purgeRun {
 func newPurgeRunOf(t testing.TB, seed uint64, p purgePlants, d runDisk) *purgeRun {
 	r := &purgeRun{nodesRun: newNodesRunOf(t, seed, loopPlants{purge: p}, d), vols: 1, files: purgeFiles, group: fsGroup}
 	r.inv.Record(invPunch, &r.punchErr)
+	r.inv.Record(invLeft, &r.leftErr)
 	r.inv.Record(invPurged, &r.purgeErr)
+	r.newest = map[chunkPunch]core.RequestID{}
 	r.sent, r.begin, r.made = r.checkPunch, r.mark, map[*devMachine]*punchMark{}
 	n := r.s.AddNode(runClock, nil, func(n *sim.Node) {
 		r.mount = n.Start(sim.MachineFunc(r.onMount), nil)
@@ -134,6 +146,11 @@ func (r *purgeRun) checkPunch(dm *devMachine, a *core.Action) {
 	if u.Floor > 0 {
 		r.floored++
 	}
+	at := chunkPunch{u.Shard, u.Term, u.PG.PG.Pool, u.Chunk}
+	if u.ID < r.newest[at] && r.leftErr == nil {
+		r.leftErr = fmt.Errorf("at %d device %#x sent punch %d of %+v again after punch %d", r.s.Time(), dm.dl.Cfg.Device, u.ID, u.Chunk, r.newest[at])
+	}
+	r.newest[at] = max(r.newest[at], u.ID)
 	m := r.made[dm]
 	i := slices.IndexFunc(m.last, func(l purgeLast) bool { return l.group == u.Shard && l.term == u.Term })
 	if (i < 0 || u.ID > m.last[i].id) && u.Floor < m.acked && r.punchErr == nil {
@@ -579,7 +596,7 @@ func TestPlantedPurgeHostBugsFailThePurgeRun(t *testing.T) {
 		inv   string
 	}{
 		{"a term's client kept past its lease", 0, seeds.For(51, 60), purgePlants{keepClient: true}, invPunch},
-		{"a dropped punch answered OK", 0, seeds.For(41, 60), purgePlants{droppedOK: true}, invPurged},
+		{"a dropped punch answered OK, and none given up before", 0, seeds.For(41, 60), purgePlants{droppedOK: true, waitsAlways: true}, invPurged},
 	} {
 		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(runPurge(t, seed, p.plant), p.inv) }) {
 			t.Errorf("%s: the scan from seed %d broke no %q", p.name, p.seed, p.inv)
