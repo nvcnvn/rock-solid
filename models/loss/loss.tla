@@ -30,7 +30,8 @@ CONSTANTS
 CONSTANTS
     LateHandleTold, \* A: a handle opened after a loss fails its fsync until an fsync reported the loss
     ReadsFail,      \* B: every read of the file on the node fails until an fsync reported the loss
-    SizeFails,      \* so does every request for its size
+    SizeFails,      \* so does every request for its size through a handle, as lseek's; a size asked
+                    \* for by path, as stat's, is served, or nobody could open the file to sync it
     CloseNotTold,   \* an error a close returns does not count as the report
     WriteNotTold,   \* nor does a later write of the file end the loss
     LossKept,       \* a loss nobody was told of outlives the next daemon's crash

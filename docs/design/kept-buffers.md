@@ -86,6 +86,8 @@ The state names a *generation*, and an entry counts only if it carries that numb
 - **When it makes the area**, for a new mount or after a state that names none.
 - **When it leaves its session.** The one state write that names the new session and the losses also voids every buffer of the old one, before the daemon clears them (`neg-leave-keeps-generation`, `neg-flush-new-session`).
 
+An entry of a file the state lists no handle of is dropped and told too: the node's open is what keeps the file's chunks from being freed, and without it a flush may bring one back.
+
 The generation, the area's layout version and the files whose writes are lost or not kept follow the state as its losses do, behind the part older releases read. They are written before that part, always: a state found whole without them would void every buffer.
 
 ### Upgrade and rollback
