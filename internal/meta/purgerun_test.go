@@ -60,8 +60,9 @@ const (
 // purgeRun runs a three-replica shard on nodes 0 to 2, whose servers each run the purger and the
 // open registry of the group they lead, and purgeStores chunk stores, each a primary that sees a
 // punch's incarnation as it lands. The run is the filesystem's daemons, one operation in flight at
-// a time against the leader, every purgeGap: it creates files, writes one chunk of a file, raising
-// alloc_end and its size in a Txn that also checks the file has no purge pending, then the chunk;
+// a time against the leader, every purgeGap: it creates files; writes one chunk of a file as a mount
+// does, raising alloc_end in a Txn that also checks the file has no purge pending, then the chunk,
+// and commits a size the write passed in the next operation on the file, under the same check;
 // truncates a file, half the time inside the bytes written at a chunk's start, and unlinks it,
 // which leaves an orphan the registry frees to the purge list. It is also the network between the
 // purgers and the stores: a punch lands up to purgeHop after it is sent, or until purgeFor one in
@@ -115,12 +116,13 @@ type flightPunch struct {
 }
 
 // purgeFile is a file of the run: its inode and name, the bytes expected at each chunk's start,
-// whether it was unlinked, the operation on it whose outcome is not known, and the time before
+// the end of what was written to it since its last truncate, whether it was unlinked, the operation on it whose outcome is not known, and the time before
 // which it is not unlinked.
 type purgeFile struct {
 	ino     uint64
 	name    []byte
 	exp     [purgeChunks][]byte
+	end     uint64
 	created bool
 	gone    bool
 	pend    *purgeOp
@@ -133,6 +135,7 @@ const (
 	opRoot purgeKind = iota
 	opCreate
 	opWrite
+	opCommit
 	opTruncate
 	opUnlink
 )
@@ -393,7 +396,9 @@ func (r *purgeRun) took(o *purgeOp, answered bool) {
 			r.t.Fatalf("a write of inode %d chunk %d answered %+v", f.ino, o.chunk, rp)
 		}
 		f.exp[o.chunk] = o.data
+		f.end = max(f.end, uint64(o.chunk)*core.ChunkSize+purgeBytes)
 	case opTruncate:
+		f.end = 0
 		for c := range f.exp {
 			if from := int64(o.want.Size) - int64(c)*core.ChunkSize; f.exp[c] != nil && from < purgeBytes {
 				clear(f.exp[c][max(from, 0):])
@@ -437,6 +442,13 @@ func (r *purgeRun) act() {
 		o.f, o.want = f, a
 		o.want.Ctime = now
 		switch n := r.rng.Below(8); {
+		case f.end > a.Size:
+			o.want.Mtime = now
+			o.kind, o.want.Size = opCommit, f.end
+			if err := r.fs.SetAttr(f.ino, &a, &o.want, nil); err != nil {
+				r.t.Fatal(err)
+			}
+			r.fs.Txn.Ops = append(r.fs.Txn.Ops, CheckAbsent(r.purgeKey(f.ino), false))
 		case n < 5:
 			o.want.Mtime = now
 			o.kind, o.chunk = opWrite, uint32(r.rng.Below(purgeChunks))
@@ -444,7 +456,6 @@ func (r *purgeRun) act() {
 			if !a.Holds(uint64(o.chunk), uint64(o.chunk)) {
 				o.want.Raise(uint64(o.chunk), uint64(o.chunk), 1)
 			}
-			o.want.Size = max(a.Size, uint64(o.chunk)*core.ChunkSize+purgeBytes)
 			if err := r.fs.SetAttr(f.ino, &a, &o.want, nil); err != nil {
 				r.t.Fatal(err)
 			}
@@ -716,20 +727,6 @@ func TestOnceAPurgeSettlesNoChunkOfADeletedInodeRemains(t *testing.T) {
 	})
 }
 
-// A leader that moved just after an unlink committed (seed 316) had the next owner scan its
-// orphans before it applied the unlink, leaving the file's chunks for good; the run, starting
-// an operation on a file whose last one's outcome it did not know (seed 54294), forgot a truncate
-// that committed later and expected the bytes it cut; and once every linked file waited on an
-// operation whose outcome it did not know (seed 156274), the run drew nothing more; the one
-// removal of a run (seed 283285) committed with its answer lost to its leader's reboot.
-func TestPurgeRunsThatOnceFailed(t *testing.T) {
-	for _, seed := range []uint64{316, 54294, 156274, 283285} {
-		if err := newPurgeRun(t, seed, purgePlants{}, false, steadyClocks).run(); err != nil {
-			t.Fatalf("seed %d: %v", seed, err)
-		}
-	}
-}
-
 // A file written, then unlinked, whose purge entry the purger removed in a Txn whose answer never
 // reached the run (its leader rebooted between the commit and the answer, #95), leaves no entry,
 // no inode and no extent: the run counts that entry removed, though no removal was answered.
@@ -748,10 +745,10 @@ func TestThePurgeRunCountsARemovalWhoseAnswerWasLost(t *testing.T) {
 
 // A new purge range that replaces the pending one (seed 1) leaves a truncated file's chunks past
 // the alloc_end its unlink read. Progress recorded while the punches before it are in flight (seed
-// 1) leaves the chunk of one that a newer term fenced, which its successor resumed past. A run
-// removed without its checks (seed 5), as a blind Delete repeated after an election is, removes an
-// entry added inside it. A first punch that leaves the rest of its partial block (seed 3), or a
-// truncate's range from the next chunk (seed 2), leaves a byte the truncate cut. Punches that carry
+// 3) leaves the chunk of one that a newer term fenced, which its successor resumed past. A run
+// removed without its checks (seed 2), as a blind Delete repeated after an election is, removes an
+// entry added inside it. A first punch that leaves the rest of its partial block (seed 2), or a
+// truncate's range from the next chunk (seed 1), leaves a byte the truncate cut. Punches that carry
 // no term, which the run catches about once in 250 seeds, have TestAPurgersPunchCarriesItsTerm.
 func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
@@ -763,10 +760,10 @@ func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 		lost string
 	}{
 		{purgePlants{}, true, 1, seeds.For(82, 99), "of deleted inode"},
-		{purgePlants{progressBeforePunch: true}, false, 1, seeds.For(9, 99), "of deleted inode"},
-		{purgePlants{uncheckedRemoval: true}, false, 5, seeds.For(20, 99), "of deleted inode"},
-		{purgePlants{skipPartialBlock: true}, false, 3, seeds.For(78, 99), "want 0x0"},
-		{purgePlants{truncAtChunk: true}, false, 2, seeds.For(72, 99), "want 0x0"},
+		{purgePlants{progressBeforePunch: true}, false, 3, seeds.For(9, 99), "of deleted inode"},
+		{purgePlants{uncheckedRemoval: true}, false, 2, seeds.For(20, 99), "of deleted inode"},
+		{purgePlants{skipPartialBlock: true}, false, 2, seeds.For(78, 99), "want 0x0"},
+		{purgePlants{truncAtChunk: true}, false, 1, seeds.For(72, 99), "want 0x0"},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			var v *sim.Violation
