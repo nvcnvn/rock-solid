@@ -146,8 +146,9 @@ func (f *fileTrace) write(t *testing.T, name string) {
 // and process 1 of node 1 closes the file it locked while process 2 locks it, appends and
 // unlocks, before node 2 takes the lock. Last, node 2 truncates and node 1 is asked to drain while
 // a write of it waits for its raise of the allocation, and again before node 1 truncates to the size
-// of the writes it has not committed; a third node fsyncs a write it buffered; and two processes of
-// node 1 lock ranges apart.
+// of the writes it has not committed; a third node fsyncs a write it buffered, and sets the times
+// over another; two processes of node 1 lock ranges apart; and an fsync is in hand as the commit
+// that carries its writes fails for good.
 func recallScript(t *testing.T, p plants) *fileTrace {
 	f := &fileTrace{}
 	h := newMount(t, Config{Trace: f.on(1)})
@@ -267,6 +268,9 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	bfh := buffering.open(ino).Fh
 	buffering.ok(buffering.write(ino, bfh, 512, words(9, 512, 512)))
 	flush(buffering, bfh)
+	buffering.ok(buffering.write(ino, bfh, 512, words(12, 512, 512)))
+	buffering.ok(buffering.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMtime, Mtime: 2}}))
+	flush(buffering, bfh)
 
 	setlk := func(fh, owner, from, to uint64, typ uint32) {
 		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, owner, from, to, typ, false)))
@@ -276,6 +280,20 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	h.ok(h.write(ino, fh2, 0, words(10, 0, 64)))
 	setlk(fh2, 2, 20, 29, fuseproto.LockUnlock)
 	setlk(fh, 1, 0, 9, fuseproto.LockUnlock)
+
+	setlk(fh, 1, 0, wholeFile, fuseproto.LockWrite)
+	h.ok(h.write(ino, fh, 0, words(13, 0, 64)))
+	h.held = true
+	h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	fsync := h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh})
+	h.held = false
+	if len(h.sent) == 0 {
+		return f // A plant released the lock with nothing committed.
+	}
+	h.m.TxnDone(&h.ctx, h.takeSent()[0].Token, nil, &core.PoolExhaustedError{Requested: 246}, &h.out)
+	h.serve()
+	h.settle()
+	h.errno(fsync, EIO)
 	return f
 }
 

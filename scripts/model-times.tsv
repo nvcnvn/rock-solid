@@ -343,6 +343,7 @@ purge/neg-unchecked-removal.cfg	3
 purge/neg-unlink-open.cfg	1
 recall/ci-append-fence.cfg	162
 recall/ci-append.cfg	203
+recall/ci-commit-drain-two.cfg	277
 recall/ci-commit.cfg	20
 recall/ci-commit-drain.cfg	29
 recall/ci-drain-append.cfg	65
