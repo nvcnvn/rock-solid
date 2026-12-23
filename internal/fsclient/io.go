@@ -304,6 +304,10 @@ func (m *Machine) raised(o *op, out *Output) {
 		o.step = writeLanded
 		m.landed(o, n, out)
 	case -1:
+		if o.foreign() && past(o, n) {
+			m.rerun(o, EIO, out)
+			return
+		}
 		// Its Txn compares no mtime, which another node's commit may have moved.
 		o.attr.Mtime = max(o.attr.Mtime, n.attr.Mtime)
 		if !m.passed(n, &o.attr) {
@@ -796,7 +800,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		m.build(o, m.extend(o, ino, &a, &b), out)
 	case -1:
-		if o.replayed && o.req.Unique&fuseproto.UniqueResend != 0 {
+		if o.foreign() {
 			m.refused(o)
 			m.rerun(o, EIO, out)
 			return
