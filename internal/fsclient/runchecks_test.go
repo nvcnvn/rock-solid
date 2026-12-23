@@ -296,7 +296,7 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if (errno == int32(EIO) || errno == int32(ENOSPC)) && kind == sim.FileFsync && r.lossPending(k, pr.ino, pr.openAt, pr.openedAt, pr.op) {
 		return true
 	}
-	if errno == int32(EIO) && reads && r.lossPending(k, pr.ino, op.Invoke, op.Complete, pr.op) {
+	if errno == int32(EIO) && reads && (r.lossPending(k, pr.ino, op.Invoke, op.Complete, pr.op) || r.lossPending(k, pr.ino, pr.openAt, pr.openedAt, pr.op) && !r.told(pr)) {
 		return true
 	}
 	if errno == enodev && kind == sim.FileMapRead && pr.direct {
@@ -568,14 +568,14 @@ func (r *fsRun) readFaulted(k int, invoke, complete core.Tick) bool {
 // of the size: a fault on its node overlapped it, its daemon took a new session since the open, the
 // handle holds a loss to report, a crash's or a refused flush's since the open, and the kernel
 // returned the pages it copied before a READ failed with it, the handle holds a failed let-go
-// commit's loss, its file has a loss no fsync reported, which fails every READ the kernel sends, or it
+// commit's loss, its file had a loss no fsync reported since the open, which fails every READ the kernel sends, or it
 // may have been freed under it.
 func (r *fsRun) mayStopShort(i int, openAt core.Tick) bool {
 	op := &r.hist.Ops()[i]
 	k := r.nodeOf[op.Client]
 	lost := r.adopt.lostOpens[lostOpen{op.Client, openAt}] || within(r.refusedAt[k][op.Input[0]>>8], openAt, op.Complete)
 	return r.faulted(k, op.Invoke, op.Complete) || within(r.takes[k], openAt, op.Complete) || lost && (r.wideLossExcuse || r.hist.StoppedShort(i)) ||
-		r.hist.StoppedShort(i) && r.lossPending(k, op.Input[0]>>8, op.Invoke, op.Complete, i) ||
+		r.hist.StoppedShort(i) && r.lossPending(k, op.Input[0]>>8, openAt, op.Complete, i) ||
 		op.Output[1]%4096 == 0 && r.letGoLost(k, op.Input[0]>>8, openAt, op.Complete) || r.freedReads[i]
 }
 

@@ -334,7 +334,7 @@ func (m *Machine) unlink(o *op, out *Output) {
 	case -1:
 		if n := m.nodes[o.child]; !o.replayed && n != nil && n.attr.Nlink > 0 {
 			if n.attr.Nlink--; n.attr.Nlink == 0 {
-				m.reported(o.child)
+				m.lossGone(o.child)
 			}
 			m.change(n)
 		}
@@ -557,7 +557,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			n.written, n.lowered = min(n.written, s.Size), m.seq
 		}
 		if s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == 0 {
-			m.reported(ino)
+			m.lossGone(ino)
 		}
 		if o.carry {
 			m.committed(o, n)

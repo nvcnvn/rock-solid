@@ -111,7 +111,7 @@ func (m *Machine) rename(o *op, out *Output) {
 		}
 		if n := m.nodes[o.over]; o.over != o.child && n != nil && n.attr.Nlink > 0 {
 			if n.attr.Nlink--; n.attr.Nlink == 0 {
-				m.reported(o.over)
+				m.lossGone(o.over)
 			}
 			m.change(n)
 		}

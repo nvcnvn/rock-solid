@@ -200,8 +200,8 @@ type plants struct {
 	// every handle of the mount, lossKept reports it at every FLUSH and FSYNC rather than once, and
 	// flushDropped fails a flush the chunk client refused for want of pool rather than sending it
 	// again. lateFsyncClean has a handle opened after a loss take none of it, and
-	// lateReadServed reads a file with a loss no FSYNC reported, and lateSizeServed gives its size.
-	lossToOwnOnly, lossToAll, lossKept, flushDropped, lateFsyncClean, lateReadServed, lateSizeServed bool
+	// lateReadServed reads a file with a loss no FSYNC reported, and reportTellsAll reads through a handle opened before another's FSYNC reported the loss.
+	lossToOwnOnly, lossToAll, lossKept, flushDropped, lateFsyncClean, lateReadServed, reportTellsAll bool
 	// answerClearsLater has a commit's answer clear the mark of the writes acknowledged since it
 	// was sent too, and timesLeaveWrites a utimes leave the writes before it to a later commit.
 	answerClearsLater, timesLeaveWrites bool

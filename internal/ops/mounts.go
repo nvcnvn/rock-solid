@@ -477,7 +477,7 @@ func (st *Status) mountLines(m *MountStatus) string {
 		b.WriteString(fmt.Sprintf("lost     writes to %s, with no program left to tell; its daemon's log names each since it started\n", count(int(m.LostFiles), "file")))
 	}
 	for _, ino := range m.UnreadFiles {
-		b.WriteString(fmt.Sprintf("unread   inode %#x lost writes no fsync has reported, so reads of it fail with EIO; on its node: %s\n", ino, SyncLost(m.Path, ino)))
+		b.WriteString(fmt.Sprintf("unread   inode %#x lost writes no fsync has reported, so reads of it fail with EIO; on its node, then open it again: %s\n", ino, SyncLost(m.Path, ino)))
 	}
 	if m.LatencyRequests > 0 {
 		b.WriteString(fmt.Sprintf("latency  p99 %s over the %d requests it finished in the rate's window\n", us(m.LatencyP99Us), m.LatencyRequests))
