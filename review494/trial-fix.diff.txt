@@ -1,0 +1,76 @@
+diff --git a/internal/fsclient/attrs.go b/internal/fsclient/attrs.go
+index 496973d1..b6fd47d9 100644
+--- a/internal/fsclient/attrs.go
++++ b/internal/fsclient/attrs.go
+@@ -535,6 +535,14 @@ func (m *Machine) untold(n *node, ino uint64) bool {
+ 	return false
+ }
+ 
++// untoldCached is untold for the handles whose reads take the kernel's pages.
++func (m *Machine) untoldCached(ino uint64) bool {
++	return m.untold(m.node(ino), ino) && slices.ContainsFunc(m.files, func(fh uint64) bool {
++		h := m.handles[fh]
++		return h.ino == ino && (h.session != m.cfg.Session || !h.direct && (h.lost != 0 || m.unsynced(h)))
++	})
++}
++
+ // readdirLimit bounds the entries one READDIRPLUS scans.
+ const readdirLimit = 1024
+ 
+diff --git a/internal/fsclient/io.go b/internal/fsclient/io.go
+index cf7469e4..4bc4a53f 100644
+--- a/internal/fsclient/io.go
++++ b/internal/fsclient/io.go
+@@ -464,7 +464,7 @@ func (m *Machine) read(o *op, out *Output) {
+ 		m.fail(o, h.lost, out)
+ 		return
+ 	}
+-	if h := m.handles[o.req.Fh]; m.unreadable(ino) || h != nil && (m.unsynced(h) || !h.direct && !o.copy && m.untold(m.node(ino), ino)) {
++	if h := m.handles[o.req.Fh]; m.unreadable(ino) || h != nil && (m.unsynced(h) || !h.direct && !o.copy && m.untoldCached(ino)) {
+ 		m.fail(o, EIO, out)
+ 		return
+ 	}
+diff --git a/internal/fsclient/losses.go b/internal/fsclient/losses.go
+index 0c815e37..f38631e9 100644
+--- a/internal/fsclient/losses.go
++++ b/internal/fsclient/losses.go
+@@ -145,6 +145,13 @@ func (m *Machine) lossGone(ino uint64) {
+ 	}
+ }
+ 
++// nameGone lets go of ino's loss once its last of links names was removed and no handle can read it.
++func (m *Machine) nameGone(ino, links uint64) {
++	if n := m.nodes[ino]; links <= 1 && (n == nil || m.opens(n) == 0) {
++		m.reported(ino)
++	}
++}
++
+ // refusedSync takes r, a request a handle of a session the mount left fails: an FSYNC reports with that
+ // error what the file lost.
+ func (m *Machine) refusedSync(r *fuseproto.Request) {
+diff --git a/internal/fsclient/ns.go b/internal/fsclient/ns.go
+index 3a1664c0..30877011 100644
+--- a/internal/fsclient/ns.go
++++ b/internal/fsclient/ns.go
+@@ -334,7 +334,7 @@ func (m *Machine) unlink(o *op, out *Output) {
+ 	case -1:
+ 		if n := m.nodes[o.child]; !o.replayed && n != nil && n.attr.Nlink > 0 {
+ 			if n.attr.Nlink--; n.attr.Nlink == 0 {
+-				m.lossGone(o.child)
++				m.nameGone(o.child, o.attr.Nlink)
+ 			}
+ 			m.change(n)
+ 		}
+diff --git a/internal/fsclient/rename.go b/internal/fsclient/rename.go
+index febb472f..0ae46c24 100644
+--- a/internal/fsclient/rename.go
++++ b/internal/fsclient/rename.go
+@@ -111,7 +111,7 @@ func (m *Machine) rename(o *op, out *Output) {
+ 		}
+ 		if n := m.nodes[o.over]; o.over != o.child && n != nil && n.attr.Nlink > 0 {
+ 			if n.attr.Nlink--; n.attr.Nlink == 0 {
+-				m.lossGone(o.over)
++				m.nameGone(o.over, o.attr.Nlink)
+ 			}
+ 			m.change(n)
+ 		}

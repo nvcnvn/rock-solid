@@ -9,4 +9,4 @@ nothing is buffered and nothing is lost.
 - `pg1g.sh`: a table over 1 GB (`big2`, 560,000 rows of `char(1900)` with plain storage) whose first segment lost writes; needs `pg.sh init` and `filler`.
 - `idle.sh`: a table that lost hint bits alone on an idle server. `retry.sh`: `data_sync_retry=on`. `pgsync.sh`: `recovery_init_sync_method=syncfs`. `replay.sh`: a crash during recovery.
 - `shm.py`, `sq.py`: SQLite in WAL mode. `matrix.py`, `m2.py`, `q4.py`, `q4b.py`: system calls against a loss. `guide.py`: the guide's command.
-- `lossbench_test.go`: the cost of the losses kept, to copy into `internal/fsclient`.
+- `lossbench_test.go.txt`: the cost of the losses kept, to copy into `internal/fsclient`.
