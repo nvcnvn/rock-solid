@@ -88,7 +88,9 @@ const granted = "(grants counted on the pool)"
 
 // lopsided is affected while the leader's table puts more members on one of the run's disks, all
 // of one size, than on another: unbalanced names the pool then, however long ago the fault that
-// moved a member cleared, until placement moves it back.
+// moved a member cleared, until placement moves it back. The oracle reads each table as the leader
+// commits it, as a new pool's first may be uneven and a move even it out before any status is
+// judged, while the condition stands until the moved PG is recorded recovered.
 const lopsided = "(member slots uneven across disks)"
 
 // metaGroups is the target of every metadata group, whose voters sit on the storage disks.
@@ -129,6 +131,9 @@ type statusOracle struct {
 	ran      []core.Tick
 	disks    []meta.DiskEntry
 	pgs      []pgTruth
+	// epoch is the last table read for uneven, whether it puts more members on one disk than on another.
+	epoch  uint64
+	uneven bool
 	// plant changes each status before it is judged.
 	plant func(st *ops.Status)
 	// checks counts the statuses judged, denied those with a fault standing past truthDetect,
@@ -247,6 +252,12 @@ func (o *statusOracle) step() {
 		if paused {
 			o.stopped = l + 1
 		}
+		if c := o.r.vs[l].h.Control(); c.Table().Epoch != o.epoch {
+			o.placed(c.Table(), c.Disks())
+		}
+	}
+	if o.uneven {
+		o.affected[lopsided] = now
 	}
 	if o.disk != nil && (now >= o.disk.until || !o.faulting) {
 		o.clearDisk()
@@ -259,6 +270,23 @@ func (o *statusOracle) step() {
 		o.checkAt = now + 200_000 + core.Tick(o.rng.Below(1_800_000))
 		o.check()
 	}
+}
+
+// placed reads whether t puts more members on one of disks than on another.
+func (o *statusOracle) placed(t *chunkstore.Table, disks []meta.DiskEntry) {
+	slots := map[uint32]int{}
+	for _, e := range disks {
+		slots[e.ID] = 0
+	}
+	for _, p := range t.Pools {
+		for _, e := range p.PGs {
+			for _, m := range e.Members {
+				slots[m.Disk]++
+			}
+		}
+	}
+	ns := slices.Sorted(maps.Values(slots))
+	o.epoch, o.uneven = t.Epoch, len(ns) > 0 && ns[0] != ns[len(ns)-1]
 }
 
 // faultDisk hangs a storage disk or fails its I/O for 0.5 to 8.5 s, and for truthDetect and up
@@ -367,38 +395,46 @@ func (o *statusOracle) check() {
 	}
 	for _, it := range append(slices.Clip(st.Now), st.Coming...) {
 		o.named[it.Rule]++
-		target := o.target(it)
-		last, ok := o.affected[target]
-		if it.Rule == "unbalanced" {
-			last, ok = o.affected[lopsided]
-		}
-		grace := truthGrace
-		var from, to string
-		if _, err := fmt.Sscanf(it.Text, "the link from %s to %s", &from, &to); it.Rule == "lossy_link" && err == nil {
-			peer, seen := o.affected["rock-solid explain node "+to]
-			grace, last, ok = linkHeld+truthGrace, max(last, peer), ok || seen
-		}
-		if slices.Contains(sessionRules, it.Rule) {
-			holder := "rock-solid explain node " + ops.NodeName(firstStore)
-			grace, last = meta.DeadWait+truthGrace, max(o.led, o.asked, o.affected[holder])
-			ok = ok || last != 0
-		}
-		if slices.Contains(fillRules, it.Rule) {
-			last, ok = o.affected[granted]
-		}
-		if slices.Contains(readyRules, it.Rule) && now <= o.led+notReadyGrace+truthGrace {
-			last, ok = now, true
-		}
-		switch {
-		case !ok:
-			lies = append(lies, fmt.Sprintf("rule 2: %s %q names %q, which no fault affected", it.Rule, it.Text, target))
-		case now-last > grace:
-			lies = append(lies, fmt.Sprintf("rule 3: %s %q names %q, whose last fault cleared at %d, %d ms ago", it.Rule, it.Text, target, last, (now-last)/1000))
+		if lie := o.misnamed(now, it); lie != "" {
+			lies = append(lies, lie)
 		}
 	}
 	if len(lies) > 0 {
 		o.err = fmt.Errorf("at %d status lies:\n  %s\nits summary: %s\nground truth: broken %v; affected %v", now, strings.Join(lies, "\n  "), st.Summary, o.brokenNow(), o.affectedNow(now))
 	}
+}
+
+// misnamed is how it breaks rule 2 or 3 at now, empty if it does not.
+func (o *statusOracle) misnamed(now core.Tick, it ops.Item) string {
+	target := o.target(it)
+	last, ok := o.affected[target]
+	if it.Rule == "unbalanced" {
+		last, ok = o.affected[lopsided]
+	}
+	grace := truthGrace
+	var from, to string
+	if _, err := fmt.Sscanf(it.Text, "the link from %s to %s", &from, &to); it.Rule == "lossy_link" && err == nil {
+		peer, seen := o.affected["rock-solid explain node "+to]
+		grace, last, ok = linkHeld+truthGrace, max(last, peer), ok || seen
+	}
+	if slices.Contains(sessionRules, it.Rule) {
+		holder := "rock-solid explain node " + ops.NodeName(firstStore)
+		grace, last = meta.DeadWait+truthGrace, max(o.led, o.asked, o.affected[holder])
+		ok = ok || last != 0
+	}
+	if slices.Contains(fillRules, it.Rule) {
+		last, ok = o.affected[granted]
+	}
+	if slices.Contains(readyRules, it.Rule) && now <= o.led+notReadyGrace+truthGrace {
+		last, ok = now, true
+	}
+	switch {
+	case !ok:
+		return fmt.Sprintf("rule 2: %s %q names %q, which no fault affected", it.Rule, it.Text, target)
+	case now-last > grace:
+		return fmt.Sprintf("rule 3: %s %q names %q, whose last fault cleared at %d, %d ms ago", it.Rule, it.Text, target, last, (now-last)/1000)
+	}
+	return ""
 }
 
 // target is what an item names: its explain target, node 4 for a mount, as the run's one session
@@ -569,18 +605,6 @@ func (o *statusOracle) truth(now core.Tick) {
 			o.affected[metaGroups] = now
 		}
 	}
-	slots := map[uint32]int{}
-	for _, e := range o.disks {
-		slots[e.ID] = 0
-	}
-	for _, p := range o.pgs {
-		for _, m := range p.members {
-			slots[m.Disk]++
-		}
-	}
-	if len(slots) > 0 && slices.Min(slices.Collect(maps.Values(slots))) != slices.Max(slices.Collect(maps.Values(slots))) {
-		o.affected[lopsided] = now
-	}
 	for _, p := range o.pgs {
 		live, dead, silent, never, pmarked := 0, []uint32{}, true, true, core.Tick(math.MaxUint64)
 		for _, m := range p.members {
@@ -650,6 +674,46 @@ func TestStatusTellsTheTruthAcrossFaults(t *testing.T) {
 		t.Errorf("of %d statuses judged, %d had a fault standing past truthDetect, %d one on a read node's disk", checks, denied, diskDenied)
 	}
 	t.Logf("%d statuses judged, %d with a fault standing, %d on a read node's disk, %d disk faults; items by rule: %v", checks, denied, diskDenied, faults, named)
+}
+
+var unbalanced = ops.Item{Rule: "unbalanced", Text: fmt.Sprintf("pool %d is unbalanced", runPool), Explain: fmt.Sprintf("rock-solid explain pool %d", runPool)}
+
+// Unbalanced is no lie while members are uneven and for truthGrace after, though no status was
+// judged meanwhile, and is one later or with members even throughout.
+func TestStatusOracleExcusesUnbalancedOnlyByUnevenMembers(t *testing.T) {
+	disks := []meta.DiskEntry{{ID: 1}, {ID: 2}, {ID: 3}}
+	table := func(epoch uint64, pgs ...[2]uint32) *chunkstore.Table {
+		pt := chunkstore.PoolTable{ID: runPool}
+		for _, p := range pgs {
+			pt.PGs = append(pt.PGs, chunkstore.PGEntry{Interval: 1, Members: []chunkstore.Member{{Disk: p[0]}, {Disk: p[1]}}})
+		}
+		return &chunkstore.Table{Epoch: epoch, Pools: []chunkstore.PoolTable{pt}}
+	}
+	uneven, even := table(1, [2]uint32{1, 2}, [2]uint32{1, 2}, [2]uint32{1, 3}), table(2, [2]uint32{1, 2}, [2]uint32{2, 3}, [2]uint32{1, 3})
+	r, o := newStatusRun(t, 0)
+	if err := r.setup(); err != nil {
+		t.Fatal(err)
+	}
+	if e := r.vs[r.leader()].h.Control().Table().Epoch; o.checks != 0 || o.epoch != e {
+		t.Fatalf("after %d statuses judged the oracle has read table %d, not the leader's %d", o.checks, o.epoch, e)
+	}
+	for _, c := range []struct {
+		first *chunkstore.Table
+		after core.Tick
+		want  string
+	}{{uneven, truthGrace, ""}, {uneven, truthGrace + 1, "rule 3"}, {even, 0, "rule 2"}} {
+		o := &statusOracle{affected: map[string]core.Tick{}}
+		const at = 5_000_000
+		for _, tb := range []*chunkstore.Table{c.first, even} {
+			o.placed(tb, disks)
+			if o.uneven {
+				o.affected[lopsided] = at
+			}
+		}
+		if got := o.misnamed(at+c.after, unbalanced); !strings.HasPrefix(got, c.want) || c.want == "" && got != "" {
+			t.Errorf("unbalanced %d us after table %d: %q, want %q", c.after, c.first.Epoch, got, c.want)
+		}
+	}
 }
 
 // statusPlants are each rule's planted lie, set on the status before it is judged, the first seed
@@ -744,6 +808,11 @@ var statusPlants = []struct {
 	{"rule 2", "pool_full in every status", 0, 3, func(*statusOracle) func(*ops.Status) {
 		return func(st *ops.Status) {
 			st.Now = append(st.Now, ops.Item{Rule: "pool_full", Text: fmt.Sprintf("pool %d is full", runPool)})
+		}
+	}},
+	{"rule 2", "unbalanced in every status", 0, 3, func(*statusOracle) func(*ops.Status) {
+		return func(st *ops.Status) {
+			st.Coming = append(st.Coming, unbalanced)
 		}
 	}},
 	{"rule 3", "every item stays once named", 0, 3, func(*statusOracle) func(*ops.Status) {
