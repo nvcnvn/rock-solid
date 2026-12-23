@@ -826,9 +826,10 @@ DrainHeard(n, i) ==
                       opens, opening, reg, grace, rereg, fence, inc, budget>>
        /\ Takes({n}, i)
 
-\* A node that left the registry, its session's fence acknowledged, is waited for no more.
+\* A node that left the registry, its session's fence acknowledged, is waited for no more. With none
+\* left the owner drops the drain and its marks: each node's claims ended as it left.
 Answered(i) == Begun(i) /\ purger.drain[i].wait \cap reg[i] = {}
-AnswerMark(i) == IF DrainInSteps THEN (IF purger.drain[i] = None THEN 0 ELSE purger.drain[i].mark)
+AnswerMark(i) == IF DrainInSteps THEN (IF purger.drain[i] = None \/ reg[i] = {} THEN 0 ELSE purger.drain[i].mark)
                  ELSE SetMax({0} \cup {Mark(n, i) : n \in reg[i]})
 
 \* It reads the list and takes a run of pending entries in key order, from any one up to any
