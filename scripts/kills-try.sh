@@ -5,7 +5,7 @@ uname -r
 export RS_POSIX_BASE=$HOME/pk
 scripts/posix.sh "$@"; rc=$?
 for k in "$RS_POSIX_BASE"/kept.*; do [ -d "$k" ] || continue
-	for f in "$k"/node-1*.log; do echo "#### $f"; grep -v '^\s\|^goroutine\|^$\|^created by' "$f" | cut -c1-250 | head -60; done
-	for f in "$k"/pg.log "$k"/pgbench.log "$k"/holder.log; do [ -e "$f" ] && echo "#### $f" && grep -v 'aborted in command\|terminating connection\|exited current' "$f" | tail -60 | cut -c1-250; done
+	for f in "$k"/node-1*.log; do echo "#### $f"; grep '^20[0-9][0-9]/' "$f" | cut -c1-250 | head -60; done
+	for f in "$k"/pg.log "$k"/pgbench.log; do [ -e "$f" ] && echo "#### $f" && grep -v 'aborted in command\|terminating connection\|exited current' "$f" | tail -60 | cut -c1-250; done
 done
 exit $rc

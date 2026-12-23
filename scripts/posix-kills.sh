@@ -34,7 +34,7 @@ next_daemon() {
 	local before p i
 	before=$(adoptions "$1")
 	sudo bash -c '. "$1/env"; serve_mount "$2"' _ "$work" "$(tr / _ <<<"$1")"
-	sudo sh -c 'echo alive >"$1" && sync "$1" && grep -q alive "$1" && rm "$1"' _ "$1/probe" >>"$work/kills.probe" 2>&1 &
+	sudo sh -c 'echo alive >"$1" && sync "$1" && grep -q alive "$1" && rm "$1"' _ "$1/probe-${1##*/}" >>"$work/kills.probe" 2>&1 &
 	p=$!
 	for ((i = 0; i < 900; i++)); do kill -0 $p 2>/dev/null || break; sleep 0.1; done
 	[ "$(adoptions "$1")" -gt "$before" ] || { echo "no successor adopted $1" >>"$work/kills.bad"; return 1; }
@@ -46,6 +46,8 @@ next_daemon() {
 # kill_loop kills the daemon of mount $1 again and again for $3 s, `short` or `lapse` as $2 says.
 kill_loop() {
 	local end=$((SECONDS + $3))
+	# The loops of two mounts would draw the same waits otherwise.
+	RANDOM=$BASHPID
 	while [ $SECONDS -lt $end ]; do
 		sleep $((2 + RANDOM % 4)).$((RANDOM % 10))
 		kill_daemon "$1" || return 0
