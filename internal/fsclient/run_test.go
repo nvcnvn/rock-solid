@@ -1,7 +1,6 @@
 package fsclient
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/meta"
-	nodepkg "github.com/nvcnvn/rock-solid/internal/node"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/clock"
@@ -737,107 +735,6 @@ func createStep(name string) fuseproto.Request {
 var pauseStops = []clock.Stop{clock.Suspend, clock.PauseCounted, clock.Restore, clock.HeldMigration}
 
 const maxPause = core.Tick(2_000_000)
-
-// runTable places pool 1's four PGs, of one member each, on disks 1, 2, 3 and 1.
-func runTable() chunkstore.Table {
-	t := chunkstore.Table{Epoch: 2, Pools: []chunkstore.PoolTable{{ID: 1, Replicas: 1, MinLive: 1}}}
-	for i := range 4 {
-		t.Pools[0].PGs = append(t.Pools[0].PGs, chunkstore.PGEntry{Members: []chunkstore.Member{{Disk: uint32(i%3) + 1}}, Interval: 1, Activated: 1})
-	}
-	return t
-}
-
-// tend hands each opened device that has not had them since it started or a client node took a
-// session the membership of all three, a session table with each client node's session live, and
-// the placement table.
-func (r *fsRun) tend() {
-	for _, dv := range r.devs {
-		if dv.log == 0 || r.s.Time() < r.tableAt {
-			return
-		}
-	}
-	ds := make([]meta.DiskAddr, 3)
-	tbl := runTable()
-	for i, dv := range r.devs {
-		ds[i] = meta.DiskAddr{Disk: uint32(i) + 1, Log: dv.log, At: devAt(i), Blocks: runBlocks, Reserve: dv.reserve}
-	}
-	for i, dv := range r.devs {
-		n := r.s.Node(devAt(i).Node)
-		if !n.Up() || !dv.opened || dv.table == r.key() {
-			continue
-		}
-		dv.table = r.key()
-		o := nodepkg.Output{Member: true, Disks: ds, Table: &tbl, Hands: []nodepkg.Hand{r.hand(i, 0)}}
-		n.Call(dv.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
-			dv.out.Reset()
-			dv.d.Take(ctx, &o, &dv.out)
-			return dv.finish(ctx, acts)
-		})
-	}
-	r.ack()
-}
-
-// hand is device i's session table, as the node hands it, answering its ask answers, 0 for a push.
-func (r *fsRun) hand(i int, answers uint64) nodepkg.Hand {
-	t := r.sessions()
-	return nodepkg.Hand{Device: uint64(i) + 1, Table: chunkstore.SessionTable{Version: t.Version, Next: t.Next, Live: t.Live, Incs: t.Incs}, Answers: answers}
-}
-
-// sessions is the session table: each daemon's session live, on its node, from when the daemon
-// takes it until its fence, and Next above every session taken.
-func (r *fsRun) sessions() chunkstore.SessionTable {
-	t := chunkstore.SessionTable{Version: r.version, Next: r.next}
-	ds := slices.Clone(r.ds)
-	slices.SortFunc(ds, func(a, b *daemon) int { return cmp.Compare(a.live, b.live) })
-	for _, d := range ds {
-		if d.live != 0 {
-			t.Live, t.Nodes, t.Incs = append(t.Live, d.live), append(t.Nodes, clientAt[d.k]), append(t.Incs, d.inc)
-		}
-	}
-	return t
-}
-
-// key names the session table: its version, and the starts it knows.
-func (r *fsRun) key() uint64 { return r.version<<32 | r.next }
-
-// acked is the session table every device holds, acknowledged, though a daemon may not have taken
-// its new session yet, so that its owner refuses the old one's opens.
-func (r *fsRun) acked() (chunkstore.SessionTable, bool) {
-	for _, d := range r.ds {
-		if d == nil || d.takeAt != 0 && !d.ownersFirst {
-			return chunkstore.SessionTable{}, false
-		}
-	}
-	for _, dv := range r.devs {
-		if dv.table != r.key() {
-			return chunkstore.SessionTable{}, false
-		}
-	}
-	t := r.sessions()
-	t.Acked = t.Version
-	return t, true
-}
-
-// ack hands each up replica's server, as a storage node does, the acknowledged session table: the
-// opens of the sessions it fenced close.
-func (r *fsRun) ack() {
-	t, ok := r.acked()
-	if !ok {
-		return
-	}
-	r.conform.table(&t)
-	for _, m := range r.reps {
-		if n := r.s.Node(uint32(m.i)); n.Up() && m.s != nil && m.sess != r.key() {
-			m.sess = r.key()
-			n.Call(m.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
-				m.sv.SetSessions(&t, 0)
-				m.out.Reset()
-				return m.finish(ctx, acts)
-			})
-		}
-	}
-	r.handSessions(&t)
-}
 
 // crashed checks, at a daemon's crash, the chunks written against the current state, and counts it.
 func (r *fsRun) crashed() {
