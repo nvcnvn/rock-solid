@@ -357,6 +357,8 @@ purge/ci-settle-owner.cfg	82
 purge/ci-settle-primary.cfg	35
 purge/ci-settle.cfg	109
 purge/ci-skip-late.cfg	77
+purge/ci-skip-mark-fence-two.cfg	195
+purge/ci-skip-mark-fence.cfg	253
 purge/ci-skip-mark-owner.cfg	66
 purge/ci-skip-mark.cfg	180
 purge/ci-skip-settles.cfg	8
