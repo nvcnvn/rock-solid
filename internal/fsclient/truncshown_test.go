@@ -165,3 +165,49 @@ func TestNoCommitUndoesTheNodesOwnTruncateBelowItsWrites(t *testing.T) {
 		}
 	}
 }
+
+// A node truncates the file below its own writes, and another truncates it lower. Until the first is asked to drain it
+// shows its own cut, but no fsync, sent before the drain or after, brings that size back over the other's.
+func TestNoCommitRaisesTheNodesOwnTruncateOverALowerOne(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		h := newMount(t, Config{})
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, pattern(100)))
+		h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+		h.ok(h.write(ino, fh, 100, pattern(100)))
+		other := otherNode(h)
+		other.entry(other.lookup(meta.RootInode, "f"))
+		other.open(ino)
+		cut := func(h *mount, size uint64) {
+			h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: size}}))
+		}
+		cut(h, 150)
+		cut(other, 40)
+		if n := h.m.node(ino); shown(n).Size != 150 {
+			t.Fatalf("the node shows size %d before its drain, so the test shows nothing", shown(n).Size)
+		}
+		h.held = true
+		var fsync uint64
+		if before {
+			fsync = h.sync(fuseproto.OpFsync, ino, fh)
+			h.settle()
+			if h.replied(fsync) {
+				t.Fatal("the fsync was answered with the truncate's purge pending")
+			}
+		}
+		h.m.Drain(&h.ctx, h.ask(ino), &h.out)
+		h.serve()
+		h.settle()
+		h.purgeNow(ino)
+		if !before {
+			fsync = h.sync(fuseproto.OpFsync, ino, fh)
+		}
+		h.settle()
+		for i := 0; i < 5 && !h.replied(fsync) && h.pollOnce(); i++ {
+		}
+		h.ok(fsync)
+		if a := h.attr(ino); a.Size != 40 {
+			t.Errorf("fsync before the drain %v: the file has size %d, not 40", before, a.Size)
+		}
+	}
+}
