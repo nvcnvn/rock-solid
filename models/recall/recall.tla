@@ -139,6 +139,8 @@ CONSTANTS
     SetBackSeen,            \* a node shows its kernel a write whose mtime a utimes set back
     ReleaseCarriesPeers,    \* a release commits again what another process of the node let go
                             \* of while its commit was in flight, before the key is free
+    LostReleaseOwed,        \* a release whose commit was lost sends it again, or gives its writes
+                            \* up and tells every handle, before the key is free
     AnswerClearsSent,       \* a commit's answer ends the node's claim on the writes it was sent
                             \* with, and on none acknowledged since
     AttrsInOrder,           \* attributes a daemon reads replace no newer ones it holds
@@ -1477,7 +1479,8 @@ CommitLost(n, drop, owes) ==
     /\ SplitCommit /\ budget.l > 0 /\ Serving(n) /\ (cm[n].on \/ mark[n] \/ (owes /\ Open(n)))
     /\ budget' = [budget EXCEPT !.l = @ - 1]
     /\ cm' = [cm EXCEPT ![n] = NoCommit]
-    /\ rel' = IF lk = n /\ rel.due = "sent" THEN [rel EXCEPT !.due = "owed"] ELSE rel
+    /\ rel' = IF lk = n /\ rel.due = "sent"
+               THEN [rel EXCEPT !.due = IF LostReleaseOwed THEN "owed" ELSE "no"] ELSE rel
     /\ IF drop
        THEN LET claimed == {r \in Regions : /\ size <= r /\ r < dr[n].cl /\ store[r] # 0
                                             /\ \A m \in Nodes \ {n} : dr[m].cl <= r}

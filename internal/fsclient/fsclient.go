@@ -238,9 +238,10 @@ type plants struct {
 	// downgradeFloorLost raises none when it lowers a predecessor's exclusive lock to shared, and
 	// foundKeyOwned takes a predecessor's key the adopted state did not list for the daemon's own, and
 	// settleLost never lowers a key a request left stronger than its owners need, and carriesOnce
-	// lowers a key once one commit ended, without the writes other owners let go of meanwhile.
+	// lowers a key once one commit ended, without the writes other owners let go of meanwhile, and
+	// releaseForgetsLoss lets go after a failed commit with the node's claim on its writes kept.
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost,
-	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, foundKeyOwned, settleLost, carriesOnce bool
+	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, foundKeyOwned, settleLost, carriesOnce, releaseForgetsLoss bool
 	// succeedsUnseen serves before the node's session table shows the mount's predecessor gone, and
 	// names no version that does.
 	succeedsUnseen bool
@@ -545,7 +546,7 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 		m.synced(o, trace.FileUnsynced)
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, errno)
 	} else if ownCommit(o) {
-		if !o.quits {
+		if !o.quits && !m.plant.releaseForgetsLoss {
 			m.commitLost(o, errno, out)
 		}
 	} else if fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false); fl != nil && locking(o) && o.req.LockOwner != 0 {
