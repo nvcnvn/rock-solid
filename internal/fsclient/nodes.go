@@ -4,6 +4,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // node is what the machine knows of an inode.
@@ -435,7 +436,7 @@ func (m *Machine) byAnother(o *op, out *Output) bool {
 		// An O_TRUNC's cut (TxnDone took a create's own record before). It is the predecessor's, older than
 		// every write this daemon acknowledged; the purge of one of this daemon's own, whose answer was lost,
 		// ends their claim by its drain.
-		m.refused(o)
+		m.unanswered(o, trace.FileUnanswered)
 		o.trunc = false
 		m.readLeft(o, o.child, out)
 		return true
@@ -445,7 +446,7 @@ func (m *Machine) byAnother(o *op, out *Output) bool {
 		}
 		m.answered(o, timesOrSize(&o.req.Setattr), o.attr.Size)
 	case fuseproto.OpWrite:
-		m.refused(o)
+		m.unanswered(o, trace.FileUnanswered)
 	case fuseproto.OpLink:
 		m.readLeft(o, o.req.OldNodeID, out)
 		return true

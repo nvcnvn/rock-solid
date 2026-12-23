@@ -599,7 +599,7 @@ func (m *module) fileStep(n int, r *trace.Record) error {
 		m.resent[r.Fields[3]|r.Fields[4]<<32] = session
 	case step == trace.FileCommit:
 		m.commits = append(m.commits, resize{session, ino, r.Fields[3]})
-	case step == trace.FileCommitted, step == trace.FileRefused && trace.FileStep(r.Fields[3]) == trace.FileCommit:
+	case step == trace.FileCommitted, (step == trace.FileRefused || step == trace.FileUnanswered) && trace.FileStep(r.Fields[3]) == trace.FileCommit:
 		m.commits = slices.DeleteFunc(m.commits, func(c resize) bool { return c.session == session && c.ino == ino })
 	case step == trace.FileResize:
 		m.resized[resize{session, ino, r.Fields[3]}] = true

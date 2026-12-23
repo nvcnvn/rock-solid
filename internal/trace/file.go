@@ -25,7 +25,7 @@ const (
 	FileCommit
 	// FileCommitted: size dirty, its answer taken.
 	FileCommitted
-	// FileRefused: step dirty, a Txn or read recorded as step refused, or its answer not to be had.
+	// FileRefused: step dirty, a Txn or read recorded as step refused: it changed nothing.
 	FileRefused
 	// FileLost: 0 dirty, the mount's claim on the writes no commit carried given up, their handles told.
 	FileLost
@@ -56,7 +56,8 @@ const (
 	FileRekeyed
 	// FileLockShared: mode dirty, a lock granted under the key the session holds.
 	FileLockShared
-	// FileUnlockShared: 0 dirty, a lock let go of that leaves the key as it is.
+	// FileUnlockShared: left dirty, a lock let go of that leaves the key as it is, and how many owners
+	// hold one then, but for one whose release of the key runs.
 	FileUnlockShared
 	// FileUnlock: 0 dirty, a release of the key starts.
 	FileUnlock
@@ -79,4 +80,6 @@ const (
 	FileSettles
 	// FileResends: first request, a Txn sent under the replay key of a request that session first sent, with ino 0.
 	FileResends
+	// FileUnanswered: step dirty, a Txn recorded as step ended with no answer that says whether it changed anything.
+	FileUnanswered
 )

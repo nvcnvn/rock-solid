@@ -38,6 +38,7 @@ var kinds = map[trace.FileStep]kind{
 	trace.FileCommit:       {"commit", true, true, false},
 	trace.FileCommitted:    {"committed", true, false, true},
 	trace.FileRefused:      {"refused", false, false, true},
+	trace.FileUnanswered:   {"refused", false, false, true},
 	trace.FileLost:         {"lost", false, false, true},
 	trace.FileFlushed:      {"flushed", false, false, true},
 	trace.FileSync:         {"sync", false, false, true},
@@ -118,7 +119,7 @@ func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 		if v != uint64(meta.LockExclusive) {
 			return nil, errLock
 		}
-	case trace.FileRefused:
+	case trace.FileRefused, trace.FileUnanswered:
 		of = kinds[trace.FileStep(v)].name
 	case trace.FileFenced:
 		return []string{fmt.Sprintf(`[k |-> "lapsed", n |-> %q, dirty |-> TRUE]`, n), fmt.Sprintf(`[k |-> "fenced", n |-> %q, dirty |-> TRUE]`, n)}, nil
@@ -141,6 +142,12 @@ func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 	}
 	if step == trace.FileDrained {
 		l += ", cut |-> " + boolTLA(w != 0)
+	}
+	if of != "" {
+		l += ", known |-> " + boolTLA(step == trace.FileRefused)
+	}
+	if step == trace.FileUnlockShared {
+		l += ", left |-> " + boolTLA(v != 0)
 	}
 	if step == trace.FileAdopted {
 		l += ", lost |-> " + boolTLA(v != 0)
@@ -204,7 +211,7 @@ func module(name string, recs []trace.Record) (string, error) {
 	fmt.Fprintf(&b, "TRegions == 0 .. %d\n", len(s)-1)
 	fmt.Fprintf(&b, "TMaxHandles == %d\n", 1+of(trace.FileOpening))
 	fmt.Fprintf(&b, "TMaxWrites == %d\n", of(trace.FileWrote, trace.FileBuffered))
-	fmt.Fprintf(&b, "TMaxLost == %d\n", of(trace.FileRefused, trace.FileLost, trace.FileReleased, trace.FileAdopted))
+	fmt.Fprintf(&b, "TMaxLost == %d\n", of(trace.FileRefused, trace.FileUnanswered, trace.FileLost, trace.FileReleased, trace.FileAdopted))
 	fmt.Fprintf(&b, "TMaxLapses == %d\n", of(trace.FileFenced))
 	fmt.Fprintf(&b, "TMaxResends == %d\n", of(trace.FileDrain))
 	fmt.Fprintf(&b, "TMaxTruncates == %d\n", of(trace.FileTruncate, trace.FileResize))
