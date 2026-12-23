@@ -42,7 +42,6 @@ func (d *fullDisk) step(c *metaCrash) {
 		c.nm.m.d.Store().RaftHost().PlantGuessDead()
 	}
 	d.holds(c)
-	d.review(c)
 	if d.left > 0 {
 		if d.left--; d.left == 0 {
 			c.nm.m.d.Store().Log().SetNoRoom(false)

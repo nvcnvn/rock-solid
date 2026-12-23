@@ -424,6 +424,9 @@ func (c *metaCrash) asks() {
 func (c *metaCrash) step() bool {
 	stepped := c.nm.s.Step()
 	c.observe()
+	if c.full != nil {
+		c.full.review(c)
+	}
 	c.asks()
 	c.freed()
 	if l := c.nm.m.d.Meta(crashGroup); c.snaps > c.snapSeen && l != nil && l.Storage().Base().Index >= c.snaps {
