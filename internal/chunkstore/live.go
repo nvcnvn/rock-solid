@@ -167,6 +167,18 @@ func (s *Store) floorDue() bool {
 	return s.replayPoint() >= oldest
 }
 
+// nextCheckpoint begins the checkpoint wanted, if none runs. After one failed it waits for a round to be
+// durable, or, with items waiting and no round in flight to end that wait, for the next call: begun
+// again in the call it failed in (failedNow), it would fail the same way, and so on without end.
+func (s *Store) nextCheckpoint(ctx *core.Context, out *Output) {
+	if s.checkpointing || s.failedNow || s.retryAfter && (s.log.InFlight() > 0 || s.log.Queued() == 0) {
+		return
+	}
+	if due := s.log.CheckpointDue() || s.fullDue() || s.floorDue(); due || s.stepUnnamed() || s.raft != nil && s.raft.GoneWaiting() {
+		s.beginCheckpoint(ctx, due, out)
+	}
+}
+
 // stallCured reports whether a stall with no victim waits on a checkpoint that lets the replay
 // floor pass segments it holds back that the cleaner would gain from: it begins a due one while
 // more segments are free than a cleaner pass takes and the reserve holds a checkpoint at its
