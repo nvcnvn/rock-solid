@@ -3,9 +3,9 @@
   "membership_age_us": 0,
   "memberships": 0,
   "moves_to_next_voter_in_us": 0,
-  "reports_to": 2,
+  "reports_to": 0,
   "session_table_version": 1,
-  "shard_map_version": 4,
+  "shard_map_version": 3,
   "table_epoch": 6
  },
  "ctl": {
@@ -28,23 +28,8 @@
    },
    {
     "class": "ssd",
-    "device": "1280",
-    "disk": 2,
-    "down_age_us": 0,
-    "drain": false,
-    "gone": false,
-    "hold": false,
-    "hold_left_us": 0,
-    "log": "239891228279511",
-    "maintenance": false,
-    "maintenance_left_us": 0,
-    "node": 5,
-    "up": true
-   },
-   {
-    "class": "ssd",
     "device": "1281",
-    "disk": 3,
+    "disk": 2,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
@@ -58,9 +43,24 @@
    },
    {
     "class": "ssd",
+    "device": "1280",
+    "disk": 3,
+    "down_age_us": 0,
+    "drain": false,
+    "gone": false,
+    "hold": false,
+    "hold_left_us": 0,
+    "log": "239891228279511",
+    "maintenance": false,
+    "maintenance_left_us": 0,
+    "node": 5,
+    "up": true
+   },
+   {
+    "class": "ssd",
     "device": "1536",
     "disk": 4,
-    "down_age_us": 90468,
+    "down_age_us": 99185,
     "drain": false,
     "gone": false,
     "hold": false,
@@ -148,7 +148,7 @@
     ]
    }
   ],
-  "shard_map_version": 4,
+  "shard_map_version": 3,
   "table": {
    "epoch": 6,
    "pools": [
@@ -343,260 +343,32 @@
  },
  "disks": null,
  "evictions_asked": null,
- "leader": {
-  "disks": [
-   {
-    "disk": 1,
-    "down_age_us": 0,
-    "flaps": 0,
-    "flicker": {
-     "count": 0,
-     "limit": 10,
-     "out": false,
-     "window_us": 86400000000
-    },
-    "heard_age_us": 798062,
-    "mark": "up",
-    "slow_in_flap_window": false,
-    "stalled_in_flap_window": false
-   },
-   {
-    "disk": 2,
-    "down_age_us": 0,
-    "flaps": 0,
-    "flicker": {
-     "count": 0,
-     "limit": 10,
-     "out": false,
-     "window_us": 86400000000
-    },
-    "heard_age_us": 505755,
-    "mark": "up",
-    "slow_in_flap_window": false,
-    "stalled_in_flap_window": false
-   },
-   {
-    "disk": 3,
-    "down_age_us": 0,
-    "flaps": 0,
-    "flicker": {
-     "count": 0,
-     "limit": 10,
-     "out": false,
-     "window_us": 86400000000
-    },
-    "heard_age_us": 505755,
-    "mark": "up",
-    "slow_in_flap_window": false,
-    "stalled_in_flap_window": false
-   },
-   {
-    "cause": "silent",
-    "disk": 4,
-    "down_age_us": 11450468,
-    "flaps": 1,
-    "flicker": {
-     "count": 0,
-     "limit": 10,
-     "out": false,
-     "window_us": 86400000000
-    },
-    "heard_age_us": 16450468,
-    "mark": "down",
-    "slow_in_flap_window": false,
-    "stalled_in_flap_window": false
-   }
-  ],
-  "evictions": null,
-  "nodes": [
-   {
-    "heard_age_us": 798169,
-    "node": 4,
-    "release": 1
-   },
-   {
-    "heard_age_us": 505735,
-    "node": 5,
-    "release": 1
-   }
-  ],
-  "pgs": [
-   {
-    "active": true,
-    "interval": 2,
-    "lacking": 0,
-    "pg": 0,
-    "pool": 1,
-    "short": 0,
-    "unfound": 0
-   },
-   {
-    "active": true,
-    "interval": 3,
-    "lacking": 0,
-    "pg": 1,
-    "pool": 1,
-    "short": 0,
-    "unfound": 0
-   },
-   {
-    "active": true,
-    "interval": 3,
-    "lacking": 0,
-    "pg": 2,
-    "pool": 1,
-    "short": 0,
-    "unfound": 0
-   },
-   {
-    "active": true,
-    "interval": 3,
-    "lacking": 0,
-    "pg": 3,
-    "pool": 1,
-    "short": 0,
-    "unfound": 0
-   },
-   {
-    "active": true,
-    "interval": 2,
-    "lacking": 0,
-    "pg": 4,
-    "pool": 1,
-    "short": 0,
-    "unfound": 0
-   },
-   {
-    "active": true,
-    "interval": 3,
-    "lacking": 0,
-    "pg": 5,
-    "pool": 1,
-    "short": 0,
-    "unfound": 0
-   },
-   {
-    "active": true,
-    "interval": 3,
-    "lacking": 0,
-    "pg": 6,
-    "pool": 1,
-    "short": 0,
-    "unfound": 0
-   },
-   {
-    "active": true,
-    "interval": 3,
-    "lacking": 0,
-    "pg": 7,
-    "pool": 1,
-    "short": 0,
-    "unfound": 0
-   }
-  ],
-  "pools": [
-   {
-    "available_blocks": 17465,
-    "balanced_blocks": 17468,
-    "blocked": null,
-    "cannot_reprotect": false,
-    "cannot_reprotect_copying_pgs": 0,
-    "capacity_blocks": 52404,
-    "disks": [
-     {
-      "data_blocks": 0,
-      "disk": 1,
-      "grant_gap_blocks": 3468,
-      "members": 6,
-      "reserve_blocks": 48961
-     },
-     {
-      "data_blocks": 0,
-      "disk": 2,
-      "grant_gap_blocks": 3468,
-      "members": 6,
-      "reserve_blocks": 48961
-     },
-     {
-      "data_blocks": 0,
-      "disk": 3,
-      "grant_gap_blocks": 3468,
-      "members": 6,
-      "reserve_blocks": 48961
-     },
-     {
-      "data_blocks": 0,
-      "disk": 4,
-      "grant_gap_blocks": 0,
-      "members": 6,
-      "reserve_blocks": 0
-     }
-    ],
-    "domains": [
-     {
-      "data_blocks": 0,
-      "domain": 1
-     },
-     {
-      "data_blocks": 0,
-      "domain": 2
-     },
-     {
-      "data_blocks": 0,
-      "domain": 3
-     },
-     {
-      "data_blocks": 0,
-      "domain": 4
-     }
-    ],
-    "full": false,
-    "grant_limit_blocks": 1156,
-    "held_blocks": 0,
-    "near_full": false,
-    "not_ready_age_us": 0,
-    "placement_stalls": null,
-    "pool": 1,
-    "raw_blocks": 262144,
-    "ready": true,
-    "reprotectable_blocks": 13099,
-    "stranded": false,
-    "stuck": null,
-    "unbalanced": false,
-    "unsized_disks": null,
-    "write_limit_percent": 20
-   }
-  ],
-  "removed_voters": null,
-  "staged_ctl_voters": null,
-  "staged_voter_addr": ""
- },
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3383989,
+   "given_left_us": 3020924,
    "given_support": 1,
-   "held_left_us": 1927161,
+   "held_left_us": 2319481,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 20593,
+   "margin_ppm": 18059,
    "peer_loop": 0,
    "peer_node": 1,
-   "rate_bound_ppm": 1015593,
+   "rate_bound_ppm": 1013059,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3196990,
+   "given_left_us": 3196307,
    "given_support": 1,
-   "held_left_us": 1849897,
+   "held_left_us": 2230889,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 39909,
+   "margin_ppm": 40207,
    "peer_loop": 0,
    "peer_node": 3,
-   "rate_bound_ppm": 1034909,
+   "rate_bound_ppm": 1035207,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
@@ -623,7 +395,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 40362989,
+  "boottime_us": 37708383,
   "flags": null,
   "hosts": [
    {
@@ -638,7 +410,7 @@
    }
   ],
   "id": 2,
-  "monotonic_raw_us": 37706911,
+  "monotonic_raw_us": 37708609,
   "release": 1,
   "roles": [
    "control-plane"
@@ -656,34 +428,22 @@
  },
  "replicas": [
   {
-   "applied": 17,
-   "commit": 17,
-   "followers": [
-    {
-     "id": 1,
-     "live": true,
-     "match": 17
-    },
-    {
-     "id": 3,
-     "live": true,
-     "match": 17
-    }
-   ],
+   "applied": 16,
+   "commit": 16,
    "group": 7,
    "hung_after_us": 1000000,
    "id": 2,
-   "leader": 2,
+   "leader": 3,
    "leader_changes": [
     {
-     "age_us": 30057624,
-     "leader": 2,
+     "age_us": 27742534,
+     "leader": 3,
      "term": 1
     }
    ],
-   "leader_lease": true,
+   "leader_lease": false,
    "loop": 0,
-   "slowest_round_us": 1102,
+   "slowest_round_us": 1017,
    "term": 1,
    "voters": [
     1,

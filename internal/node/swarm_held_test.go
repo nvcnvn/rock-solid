@@ -55,14 +55,18 @@ func heldDraw(node int) swarmDraw {
 }
 
 // The calls on the PGs of a disk held down wait for the refill of its members: the run waits with them, and then asks
-// each to return as ever.
+// each to return as ever. Whether a call is at such a PG as callsWithin ends is the seed's draw, so one run of a few shows it.
 func TestTheSwarmRunWaitsOutADiskHeldDown(t *testing.T) {
-	w := newSwarmRun(t, 1, heldDraw(firstStore+1), nil)
-	if err := w.run(); err != nil {
-		t.Fatal(err)
+	var waited core.Tick
+	for _, seed := range []uint64{0, 4, 5} {
+		w := newSwarmRun(t, seed, heldDraw(firstStore+1), nil)
+		if err := w.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		waited += w.waitedHeld
 	}
-	if w.waitedHeld == 0 {
-		t.Fatal("the run waited for no disk held down, so its case never came")
+	if waited == 0 {
+		t.Fatal("no run waited for a disk held down, so its case never came")
 	}
 }
 

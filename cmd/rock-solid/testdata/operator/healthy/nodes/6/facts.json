@@ -1,11 +1,11 @@
 {
  "cluster_map": {
-  "membership_age_us": 242798,
+  "membership_age_us": 233001,
   "memberships": 14,
-  "moves_to_next_voter_in_us": 7257202,
-  "reports_to": 2,
+  "moves_to_next_voter_in_us": 7266999,
+  "reports_to": 3,
   "session_table_version": 0,
-  "shard_map_version": 4,
+  "shard_map_version": 3,
   "table_epoch": 4
  },
  "disks": [
@@ -18,7 +18,7 @@
     "rate_blocks_per_s": 0,
     "share_percent": 100,
     "tokens_blocks": 3315,
-    "window_age_us": 6965761,
+    "window_age_us": 6956592,
     "window_freed_blocks": 0,
     "window_spent_blocks": 6
    },
@@ -157,41 +157,41 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3291614,
+   "given_left_us": 3301494,
    "given_support": 1,
-   "held_left_us": 2817304,
+   "held_left_us": 2827102,
    "held_support": 1,
    "loop": 1,
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 4,
-   "rate_bound_ppm": 975248,
+   "rate_bound_ppm": 975486,
    "shortest_round_trip_us": 102,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3722959,
+   "given_left_us": 3724891,
    "given_support": 1,
-   "held_left_us": 2807152,
+   "held_left_us": 2813298,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 12538,
-   "peer_loop": 1,
+   "margin_ppm": 13451,
+   "peer_loop": 2,
    "peer_node": 5,
-   "rate_bound_ppm": 1007538,
+   "rate_bound_ppm": 1008451,
    "shortest_round_trip_us": 102,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3722958,
+   "given_left_us": 3724891,
    "given_support": 1,
    "held_left_us": 0,
    "held_support": 0,
    "loop": 1,
    "margin_ppm": 0,
-   "peer_loop": 2,
+   "peer_loop": 1,
    "peer_node": 5,
    "rate_bound_ppm": 0,
    "shortest_round_trip_us": 0,
@@ -377,7 +377,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 23243004,
+  "boottime_us": 23233104,
   "flags": null,
   "hosts": [
    {
@@ -407,7 +407,7 @@
    }
   ],
   "id": 6,
-  "monotonic_raw_us": 23243230,
+  "monotonic_raw_us": 23233330,
   "release": 1,
   "roles": [
    "storage"
@@ -433,7 +433,7 @@
    "leader": 1,
    "leader_changes": [
     {
-     "age_us": 6965781,
+     "age_us": 6956612,
      "leader": 1,
      "term": 1
     }
