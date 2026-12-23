@@ -575,6 +575,10 @@ func (m *Machine) carry(o *op, fl *fileLocks, out *Output) bool {
 	return true
 }
 
+// PlantFreesFirst plants a release that ends before its commit, a lock's key freed before the writes made under it are
+// committed, before the mount's first session. For the runs of other packages.
+func (g *Mount) PlantFreesFirst() { g.plant.freesFirst = true }
+
 // poll has o read the file's keys again from step 0 after a wait that doubles each time up to
 // LockPollMax, letting the file's other lock requests through meanwhile.
 func (m *Machine) poll(o *op, fl *fileLocks, out *Output) {
