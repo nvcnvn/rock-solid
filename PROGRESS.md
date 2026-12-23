@@ -9,7 +9,7 @@
 | internal/node, whole | **FAIL**, 422 s: TestAStoppedClientProcessResumesWithItsLocksLeft and TestMountsWriteBackUnderTheLeadersGrants, both seed 17: a read fails EIO, which invWbErrno (internal/node/nodes_wb_test.go:45) does not allow |
 | fuse-review.sh kernel (CI=true) | pass, 387 s, 93 tests and subtests, none skipped |
 | lint.sh, MODEL_GATE_BASE=8d91c2418 | pass (govulncheck's host is refused here) |
-| 300 seeds of each seeded test of internal/fsclient | running, no failure so far |
+| 300 seeds of each seeded test of internal/fsclient | 17 pass, 4 **FAIL**: CLOUD-REPORT.md |
 
 Those two tests alone: pass at 8d91c2418 and d7599103, fail at 5849657a, 74267657c and eae4e9f39, so 5849657a brings the failure in.
 
