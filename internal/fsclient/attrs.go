@@ -317,7 +317,7 @@ func (m *Machine) took(o *op, ino uint64) (*node, bool) {
 func shown(n *node) meta.Attr {
 	a := n.attr
 	a.Size = max(a.Size, n.written)
-	if !n.hidden {
+	if !n.hidden && n.reported != 0 {
 		a.Mtime = max(a.Mtime, n.reported)
 	}
 	a.Ctime = max(a.Ctime, a.Mtime)

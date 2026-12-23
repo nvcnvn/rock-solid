@@ -39,7 +39,7 @@ type node struct {
 	// holds the bytes the READs received since the last write-through WRITE asked for. size and
 	// mtime are what the kernel holds, as the replies and its own writes set them, unless it
 	// discarded one, and top the latest mtime a reply showed it since a SETATTR's; reported is an
-	// mtime the kernel was shown past the stored one. hidden says only reads were shown it, so
+	// mtime the kernel was shown past the stored one, and past 0, which stands for none. hidden says only reads were shown it, so
 	// a stat is given the stored one; owed that they still are, with no timeout, as the kernel may
 	// hold pages from before a change that left the stored mtime where it was (unseen).
 	dropped bool
@@ -156,7 +156,7 @@ func (m *Machine) stored(n *node, a *meta.Attr) {
 	if !m.passed(n, a) {
 		m.bring(n, &n.attr, a)
 	}
-	if n.reported >= a.Mtime {
+	if n.reported != 0 && n.reported >= a.Mtime {
 		n.reported++
 	} else {
 		n.reported, n.hidden, n.owed = 0, false, false
@@ -195,7 +195,7 @@ func (n *node) unseen() {
 	if n.attr.Mode&meta.ModeType != meta.ModeFile {
 		return
 	}
-	n.hidden = n.hidden || n.reported <= n.attr.Mtime
+	n.hidden = n.hidden || n.reported == 0 || n.reported <= n.attr.Mtime
 	n.reported = max(n.attr.Mtime, n.reported) + 1
 	if n.reported == n.mtime {
 		n.reported++

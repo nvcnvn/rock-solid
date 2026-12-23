@@ -419,3 +419,26 @@ func TestALockCarriesAWriteWhoseMtimeWasSetBackToTheEpoch(t *testing.T) {
 		}
 	}
 }
+
+// A file whose mtime is before 1970 shows it on the node that set it and on another.
+func TestAnMtimeBefore1970IsShown(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, []byte("old")))
+	h.ok(h.sync(fuseproto.OpFlush, ino, fh))
+	b := otherNode(h)
+	for i, m := range []*mount{h, b, h} {
+		at := -int64(i+1) * 1e9
+		m.ok(m.send(touchTo(ino, at)))
+		for _, n := range []*mount{h, b} {
+			if got := n.mtime(ino); got != at {
+				t.Errorf("an mtime set to %d is shown as %d", at, got)
+			}
+		}
+		// A chmod's answer moves none.
+		m.ok(m.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: 0o600}}))
+		if got := m.mtime(ino); got != at {
+			t.Errorf("after a chmod an mtime set to %d is shown as %d", at, got)
+		}
+	}
+}
