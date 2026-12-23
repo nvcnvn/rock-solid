@@ -26,9 +26,12 @@ func lk(op fuseproto.Opcode, ino, fh, owner uint64, start, end uint64, typ uint3
 	return r
 }
 
-// otherNode is a second node's machine over h's store, under session 8.
+// otherNode is a second node's machine over h's store, under session 8, its requests numbered above those
+// of the machines made before it, as the session's one kernel numbers them.
 func otherNode(h *mount) *mount {
+	h.others++
 	other := *h
+	other.unique += h.others << 20
 	other.m, other.out, other.replies = New(Config{Volume: vol, Session: 8, Mount: 1, SlotLimit: 1 << 20}), Output{}, nil
 	other.m.left = meta.SessionLease
 	other.m.node(meta.RootInode).attr = rootAttr

@@ -6,6 +6,7 @@ package fsclient
 
 import (
 	"cmp"
+	"errors"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -134,7 +135,8 @@ type plants struct {
 	// readPastWrite sends a READ without waiting for the WRITEs of its bytes sent before it,
 	// resentUnsorted serves the requests the kernel resent in the order it resent them, and
 	// lastingMissing takes a Read answered with an error that lasts as finding no key.
-	readPastWrite, resentUnsorted, lastingMissing bool
+	// oldestResending names an oldest request while the kernel may resend a lower one (replay's neg-no-window).
+	readPastWrite, resentUnsorted, lastingMissing, oldestResending bool
 	// noRegister registers no open at the owner, openUnheld holds an open's or CREATE's inode only
 	// behind a release in flight, not until its registration is answered, fencedServed serves a
 	// handle of a session the mount has left, and handOutStale hands out a handle for an open
@@ -168,9 +170,10 @@ type plants struct {
 	// attributes held before the versions were read (neg-grow-unread); unheldShown reads a chunk
 	// outside the allocation (neg-grow-reads-disk).
 	unclearedGrow, clearUnversioned, clearUnread, unheldShown bool
-	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
+	// noDrain and noMark are the shard's: its purger frees a range before the openers' drains
+	// (neg-no-drain), and it keeps no mark of the records it drops (replay's neg-no-mark).
 	// shortRead answers a READ of a page from 16 KiB on, every other one, empty, short of the size.
-	noDrain, shortRead bool
+	noDrain, noMark, shortRead bool
 	// noIncFence serves a resumed session before its incarnation is acknowledged
 	// (neg-no-incarnation-fence).
 	noIncFence bool
@@ -322,9 +325,9 @@ type Machine struct {
 	lockRng      *core.Rand
 	locksRefused uint64
 	// losses are the writes lost with no handle open to report it since the last Losses, and
-	// lostFiles how many the machine ever counted.
-	losses    []Loss
-	lostFiles uint64
+	// lostFiles how many the machine ever counted; forgottenCalls the calls failed as meta.ErrForgotten.
+	losses                    []Loss
+	lostFiles, forgottenCalls uint64
 	// gone is set once the kernel ended the mount's connection (Gone).
 	gone bool
 	// leftLocks are the locks owners took under a session the mount has left: the fence freed
@@ -772,6 +775,9 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	}
 	if err != nil && m.settleAgain(o, err, out) {
 		return
+	}
+	if errors.Is(err, meta.ErrForgotten) {
+		m.forgottenCalls, o.settled = m.forgottenCalls+1, true
 	}
 	if err != nil {
 		m.fail(o, EIO, out)

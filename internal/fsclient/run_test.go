@@ -195,6 +195,8 @@ type fsRun struct {
 	makeN    int
 	made     map[string]int
 	dirMoves int
+	// gone, where set, holds the makers' names unlinked (see lateRun).
+	gone map[string]bool
 	// incs counts the daemons' starts, clients the history's clients and ids the writing handles;
 	// nodeOf is each client's daemon.
 	incs, ids  uint64

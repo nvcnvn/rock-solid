@@ -37,7 +37,7 @@ func (m *Machine) mutating(o *op) {
 // ID (fs/fuse/dev.c fuse_resend), so a lower one may be unread yet. The mount's own requests carry
 // no replay key and hold none back, though a commit may wait for a purge for long.
 func (m *Machine) oldest() uint64 {
-	if m.resending {
+	if m.resending && !m.plant.oldestResending {
 		return 0
 	}
 	low := uint64(1<<64 - 1)
