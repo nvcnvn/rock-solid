@@ -11,21 +11,28 @@ const wbBackRead = 128 << 10
 // readBack reads every file whole past the kernel's page cache once the quiet time ends, so invWbLost checks the bytes
 // of every write a clean close covered against what the stores serve: the quiet time's reads mostly hit the pages the
 // writers left, which an open with keep_cache keeps. Every process but a writer still owing first closes the file it
-// holds and opens none, then the reader opens each file, drops its pages and reads it to its end.
+// holds and opens none, then the reader opens each file, drops its pages and reads it to its end, for as long as bytes keep
+// coming: a disk drawn 100 times slow serves half a megabyte a second. What stopped the run meanwhile is the invariants' to report.
 func (w *wbRun) readBack() error {
 	idle := func() bool {
 		return w.errnoErr != nil || !slices.ContainsFunc(w.procs, func(pr *wbProc) bool { return !pr.owing() && (pr.open || pr.p.Busy()) })
 	}
 	w.draining = true
-	if !w.until(wbQuiet, idle) {
+	if !w.until(wbQuiet, idle) && !w.stopped() {
 		return fmt.Errorf("at %d a process still holds a file open", w.s.Time())
 	}
-	if w.errnoErr != nil {
+	if w.errnoErr != nil || w.stopped() {
 		return nil
 	}
 	w.readingBack = true
-	if !w.until(wbQuiet, func() bool { return w.backNext == wbFiles && idle() }) {
-		return fmt.Errorf("at %d the read-back read %d bytes of %d files and goes on", w.s.Time(), w.backBytes, w.backNext)
+	done := func() bool { return w.backNext == wbFiles && idle() }
+	for !done() {
+		if n := w.backBytes; !w.until(wbQuiet, func() bool { return done() || w.backBytes > n }) {
+			if w.stopped() {
+				return nil
+			}
+			return fmt.Errorf("at %d the read-back read %d bytes of %d files and no more for %d s", w.s.Time(), w.backBytes, w.backNext, wbQuiet/Interval)
+		}
 	}
 	return nil
 }
