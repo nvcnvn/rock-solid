@@ -56,6 +56,8 @@
    "index_runs": 0,
    "log": "189699738095067",
    "log_fill": {
+    "checkpoint_failed_age_us": 0,
+    "failed_checkpoints": 0,
     "floor_index": "the chunk index",
     "floor_index_lsn": 0,
     "last_victim": 0,

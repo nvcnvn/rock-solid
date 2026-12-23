@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
@@ -71,8 +72,9 @@ type Admission struct {
 // cleaner's last pass and its age, 0 for none since the store opened; while no pass runs, room is
 // short and no segment is a candidate, the reason that keeps the most segments from the cleaner (as
 // inspect's cleaner view names it), with their count; the index with the lowest replay point in the
-// newest checkpoint, and that point; and why admission last refused a write ("write_limit", or "no
-// room" for writes failed for want of a free segment) and its age, "" for never.
+// newest checkpoint, and that point; why admission last refused a write ("write_limit", or "no
+// room" for writes failed for want of a free segment) and its age, "" for never; and the checkpoints
+// that failed since the store opened, each tried again, and the last one's age.
 type LogFill struct {
 	UsedBlocks       uint64    `json:"used_blocks"`
 	LimitBlocks      uint64    `json:"limit_blocks"`
@@ -84,6 +86,41 @@ type LogFill struct {
 	FloorIndexLSN    uint64    `json:"floor_index_lsn"`
 	Refused          string    `json:"refused" name:"no"`
 	RefusedAgeUs     core.Tick `json:"refused_age_us"`
+
+	FailedCheckpoints     uint64    `json:"failed_checkpoints"`
+	CheckpointFailedAgeUs core.Tick `json:"checkpoint_failed_age_us"`
+}
+
+// text is the fill, cleaner, admit and checkpt lines of explain disk for d, none before its log opens.
+func (f LogFill) text(d DiskStatus, ago func(int64) string) string {
+	if f.UsedBlocks == 0 {
+		return ""
+	}
+	s := fmt.Sprintf("fill     %d live blocks; its used segments hold %d of its %d", d.Fill, f.UsedBlocks, d.Blocks)
+	if f.LimitBlocks != 0 {
+		s += fmt.Sprintf("; write_limit refuses writes once its live blocks and its share of the pool's grants reach %d, not its used segments", f.LimitBlocks)
+	}
+	s += fmt.Sprintf("; room %d outside the reserve\n", d.Room)
+	switch {
+	case f.NoVictim != "":
+		s += fmt.Sprintf("cleaner  no victim: %d segments %s", f.NoVictimSegments, f.NoVictim)
+		if f.FloorIndex != "" {
+			s += fmt.Sprintf("; the newest checkpoint's lowest replay point is %s's, LSN %d", f.FloorIndex, f.FloorIndexLSN)
+		}
+		s += "\n"
+	case f.Victim != 0:
+		s += fmt.Sprintf("cleaner  last victim segment %d, picked at %s\n", f.Victim, ago(int64(f.VictimAgeUs)))
+	}
+	switch f.Refused {
+	case chunkstore.RefusedLimit:
+		s += fmt.Sprintf("admit    last refused a write past write_limit at %s\n", ago(int64(f.RefusedAgeUs)))
+	case chunkstore.RefusedRoom:
+		s += fmt.Sprintf("admit    last failed writes for want of a free segment at %s\n", ago(int64(f.RefusedAgeUs)))
+	}
+	if f.FailedCheckpoints > 0 {
+		s += fmt.Sprintf("checkpt  %d failed since the disk opened, the last at %s\n", f.FailedCheckpoints, ago(int64(f.CheckpointFailedAgeUs)))
+	}
+	return s
 }
 
 // LogSpace is a disk log's room: its segments free (the reserve included), its reserve, the

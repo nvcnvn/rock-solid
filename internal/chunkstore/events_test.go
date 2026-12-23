@@ -162,12 +162,16 @@ func TestCheckpointFailedKeepsFrozenMemtable(t *testing.T) {
 	}
 	tree := h.s.Index().Tree()
 	runs := tree.Runs()
+	before := h.s.FillView().Checkpoints.Count
 	h.s.beginCheckpoint(&h.ctx, true, &h.out)
 	h.s.pump(&h.ctx, &h.out)
 	h.take()
 	h.settle()
 	if !tree.Frozen() || tree.Runs() != runs || h.s.checkpointing {
 		t.Fatalf("after the failed checkpoint: frozen %v, %d runs (had %d)", tree.Frozen(), tree.Runs(), runs)
+	}
+	if f := h.s.FillView().Checkpoints; f != (FailedCheckpoints{before + 1, h.ctx.Now}) {
+		t.Fatalf("the store counts %+v failed checkpoints at %d, want one more than %d", f, h.ctx.Now, before)
 	}
 	if got := h.readNow(chunkC, 0, 1); len(got) != 1 {
 		t.Fatal("reads stopped")
