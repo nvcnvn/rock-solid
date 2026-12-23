@@ -204,6 +204,15 @@ func (o *owner) later(d core.Tick) {
 	o.step(func(*core.Context, *Output) {})
 }
 
+// An unlinked file no mount has open is freed once its unlink is answered: the owner's scan of the
+// orphans ended before, and no release will come.
+func TestAnUnlinkOfAFileNobodyHasOpenFreesIt(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	if o.unlink(); !o.freed() {
+		t.Fatal("the file is still an orphan after its unlink's answer")
+	}
+}
+
 // An unlinked file stays an orphan while any mount has it open, and its owner frees it at its last
 // release; an orphan takes no new open.
 func TestAnOrphanIsFreedAtItsLastRelease(t *testing.T) {
