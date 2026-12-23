@@ -1715,18 +1715,24 @@ FullSources(n, p, c) ==
 \* the PG left that the decision's table names (Left, FormerSources),
 \* whether or not the decision heard them, as peering waits for none of them: a
 \* removed member's copy may be the one left whole when rot took every member's
-\* unseen. A read from it names the kept version and serves only while the disk
-\* holds it as its newest, gated or not: a former that restarts gates it for
-\* good, as it persists no later decision of the PG. With FormerNoSource
-\* recovery reads from no such disk, and with FormerGatedNoSource from none
-\* that holds the version gated.
+\* unseen. A read from it names the kept version K and serves only while the
+\* disk holds K as its newest, gated or not: a former that restarts gates it for
+\* good, as it persists no later decision of the PG. Or while it maps K as its
+\* newest under later versions it holds gated: an old primary's in flight as it
+\* left, never mapped, so what it maps is K's image (#406). With FormerNoSource
+\* recovery reads from no such disk, with FormerGatedNoSource from none that
+\* holds the version gated, and with FormerNewestOnly from none that logged a
+\* later one.
+FormerServes(e, c, K) ==
+    /\ dnode[e] # 0
+    /\ miss[e][c] = NoMiss
+    /\ ~Unproven(e, c)
+    /\ \/ Newest(Held(e, c)) = K
+       \/ Newest(MapOf(e, c)) = K /\ rcv[e][c].v <= K /\ ~Bug("FormerNewestOnly")
 FormerSources(n, p, c) ==
     LET k == IvAt(n, p)
     IN IF Bug("FormerNoSource") \/ ~Decided(n, p, k) THEN {}
-       ELSE {e \in TheDec(n, p, k).fs[c] : /\ dnode[e] # 0
-                                           /\ miss[e][c] = NoMiss
-                                           /\ ~Unproven(e, c)
-                                           /\ Newest(Held(e, c)) = TheDec(n, p, k).kept[c]
+       ELSE {e \in TheDec(n, p, k).fs[c] : /\ FormerServes(e, c, TheDec(n, p, k).kept[c])
                                            /\ Bug("FormerGatedNoSource") => GatedOn(dnode[e], e, c) = {}}
 
 Sources(n, p, c) == UpIn(p, IvAt(n, p)) \cup FullSources(n, p, c) \cup FormerSources(n, p, c)
@@ -3908,10 +3914,7 @@ FullLateServes ==
                                      /\ dnode[e] # 0
                                      /\ Newest(Held(e, c)) = x.kept[c]
                                      /\ GatedOn(dnode[e], e, c) = {}
-         \/ \E e \in x.fs[c] : /\ dnode[e] # 0
-                               /\ miss[e][c] = NoMiss
-                               /\ Newest(Held(e, c)) = x.kept[c]
-                               /\ GatedOn(dnode[e], e, c) = {}]_vars
+         \/ \E e \in x.fs[c] : FormerServes(e, c, x.kept[c])]_vars
 
 \* The resend table names only versions its disk logs, so Known keeps an entry
 \* exactly when the disk holds its version (Held), the set conformance

@@ -699,7 +699,7 @@ func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out
 	if r.st.Sessions().Next == 0 && r.parkSessions(ctx, ev, PoolChunk{rd.PG.PG.Pool, rd.Chunk}, 0, out) {
 		return true
 	}
-	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 || r.st.lostAfter(rd.PG.PG.Pool, rd.Chunk) && !r.plant.sourceOverGap || downIn(e, r.cfg.Disk) && (!r.st.Full() || r.st.LoggedAbove(rd.PG.PG.Pool, rd.Chunk)) {
+	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 || r.st.lostAfter(rd.PG.PG.Pool, rd.Chunk) && !r.plant.sourceOverGap || downIn(e, r.cfg.Disk) && (!r.st.Full() || r.st.LoggedAbove(rd.PG.PG.Pool, rd.Chunk)) || r.plant.formerNewestOnly && r.st.LoggedAbove(rd.PG.PG.Pool, rd.Chunk) {
 		rp := Response{Kind: KindReadReply, Status: StatusMissing}
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false
@@ -915,7 +915,7 @@ func (r *Replica) recoverReply(ctx *core.Context, peer core.NodeID, rp *Response
 				ok, rotten = false, true
 			}
 		}
-		if rc.src == maxMembers && !lags && (!ok || rp.Version != l.todo[rc.todo].kept) {
+		if rc.src == maxMembers && !lags && (!ok || rp.Version != l.todo[rc.todo].kept && !r.plant.sourceUnproven) {
 			ok, rotten = false, true
 		}
 	}
