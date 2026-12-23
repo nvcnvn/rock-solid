@@ -77,3 +77,24 @@ func TestReviewALostRecordOfBlobsAloneIsLeftAsItWas(t *testing.T) {
 		t.Errorf("LSN %d is lost for good, though no PG was told of it", res.lost)
 	}
 }
+
+// A block that gave other bytes at its first two reads and reads well from then on loses nothing.
+func TestReviewABlockThatSettlesLosesNothing(t *testing.T) {
+	h := rotLog(t)
+	h.crashLanding()
+	whole, reads := h.read(9, 1), 0
+	whole = append([]byte(nil), whole...)
+	h.failWhen = func(a core.Action) core.DiskError {
+		if a.Kind == core.ActDiskRead && a.LBA <= 9 && 9 < a.LBA+core.LBA(a.Len/core.BlockSize) {
+			reads++
+			h.disk.Put(9, whole)
+			if reads <= 3 {
+				h.disk.FlipBit(9, 24+reads, 1)
+			}
+		}
+		return core.DiskOK
+	}
+	if res := h.reopen(); res.lost != 0 || res.err != nil {
+		t.Errorf("lost %d after %d reads, err %v", res.lost, reads, res.err)
+	}
+}
