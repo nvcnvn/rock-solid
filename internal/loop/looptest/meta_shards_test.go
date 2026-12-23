@@ -59,6 +59,10 @@ type metaShards struct {
 	// and 3, and sent is the Raft messages the replica sent them.
 	trio bool
 	sent []raftpb.Message
+	// solo leaves the replica on loop 0 a voter alone in its group, beside the one of three.
+	solo bool
+	// campaign lets the Raft timer reach the replica on loop 0 alone.
+	campaign bool
 }
 
 // metaRep is the replica on a loop: Txns waiting for its loop, the answer to each Txn by token,
@@ -110,7 +114,7 @@ func (sh *metaShards) opened(st *chunkstore.Store, open bool) {
 			rep.group, id, cs.Learners = 10, uint64(1+i), []uint64{2}
 			peers = []raftshard.Peer{{ID: 1, Node: core.NodeID{Node: sh.node, Loop: 0}}, {ID: 2, Node: core.NodeID{Node: sh.node, Loop: 1}}}
 		}
-		if sh.trio {
+		if sh.trio && (i == 1 || !sh.solo) {
 			cs.Voters = []uint64{1, 2, 3}
 			for id := uint64(2); id <= 3; id++ {
 				peers = append(peers, raftshard.Peer{ID: id, Node: core.NodeID{Node: sh.node, Loop: uint32(id)}})
@@ -196,7 +200,7 @@ func (d metaDriver) Execute(a *core.Action) {
 	if in := a.Msg.Inline(); d.i == 1 && len(in) > 10 && in[9] == 0 && m.Unmarshal(in[10:]) == nil && m.Type == raftpb.MsgAppResp && !m.Reject {
 		d.sh.acked = max(d.sh.acked, m.Index)
 	}
-	if d.sh.trio {
+	if d.sh.trio && (d.i == 1 || !d.sh.solo) {
 		d.sh.sent = append(d.sh.sent, m)
 		if a.Msg.Buf != core.NoBuf {
 			d.sh.loops[d.i].Context().Pool.Free(a.Msg.Buf)
@@ -320,7 +324,7 @@ func (m metaMachine) OnEvent(ctx *core.Context, ev *core.Event, out []core.Actio
 	rep := m.sh.reps[m.i]
 	switch {
 	case ev.Kind == core.EvTimer && ev.Timer == metaRaftTimer:
-		if m.sh.ticking && rep != nil {
+		if (m.sh.ticking || m.sh.campaign && m.i == 0) && rep != nil {
 			out = rep.a.OnEvent(ctx, ev, out)
 		}
 	case ev.Kind == core.EvTimer && ev.Timer == metaTxnTimer:
@@ -330,7 +334,7 @@ func (m metaMachine) OnEvent(ctx *core.Context, ev *core.Event, out []core.Actio
 			var err error
 			if out, err = rep.a.Txn(ctx, &t, tok, out); errors.Is(err, meta.ErrOverloaded) {
 				rep.refused = append(rep.refused, tok)
-			} else if err != nil && m.sh.joined && m.i == 1 {
+			} else if err != nil && (m.sh.joined && m.i == 1 || m.sh.solo) {
 				rep.errs = append(rep.errs, err)
 			} else if err != nil {
 				m.sh.t.Errorf("replica %d refused Txn %d: %v", m.i, tok, err)
