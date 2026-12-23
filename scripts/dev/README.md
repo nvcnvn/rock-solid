@@ -6,11 +6,11 @@ what it does and how to run it; run them from your own worktree, whose committed
 | Script | What for |
 | --- | --- |
 | `lane.py` | the table of the work under way: each lane's stage, last sign of life, gate and next step; decides which reviewed lanes gate alone or together, and sends them; looks for what is stuck |
-| `pregate.sh` (`pregate-run.sh`) | the part of the gate's checks a change is most likely to fail, once before review and after each fix round; its last line names what it left to the gate, `--full` runs that too (all but the gate's fresh seeds and a few it names), `--dry` prints the plan and both sizes |
+| `pregate.sh` (`pregate-run.sh`) | the part of the gate's checks a change is most likely to fail, once before review and after each fix round; its last line names what it left to the gate, `--full` runs that too (all but the gate's fresh seeds and a few it names), `--models` runs only the model configurations named, on hosted, `--dry` prints the plan and both sizes |
 | `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners; while none has room it asks each again every 10 s |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
 | `testsum.sh` | what a log's run really ran, so a green run that ran nothing shows |
-| `land-after.sh` | lands a gated branch once the branch under it has landed |
+| `land-after.sh` | lands a gated branch once the branch under it has landed; cancels its runs once that one failed or was cancelled for good |
 | `cancel.sh` | cancels a GitHub run by hand, logged |
 | `ci-supply.py`, `health.py`, `report.py` | runners free and jobs waiting now; the test pipeline over the last hours; open items, issues and tests |
 | `opscheck.py`, `waits.py`, `workflow-check.md` | the tools checked by themselves: cases of the watchdog; the numbers of a check; the brief of the session that makes one every 3 days |
@@ -34,6 +34,7 @@ scripts/dev/lane.py                                            # the table
 scripts/dev/lane.py set bug12 stage=review next="second check" # adds or changes a line; gate=bug12 for a gate pushed by hand
 scripts/dev/lane.py free                                       # open checklist items no lane works on
 scripts/dev/lane.py ready bug12 4f2a91c                        # its review is done at that commit
+scripts/dev/lane.py ready bug12 4f2a91c --unchecked "why"      # though the gate would be the first to check its models
 scripts/dev/lane.py plan                                       # which ready lanes gate alone, which batch, where they queue; --go sends them
 scripts/dev/lane.py ship bug12 --reviewed 4f2a91c              # one lane to the gate by hand
 scripts/dev/lane.py batch b1221a bug12:4f2a91c ui30:9c01d2e   # several reviewed lanes through one gate by hand; --dry shows the plan
@@ -44,7 +45,7 @@ scripts/dev/lane.py listen                                     # waits for the w
 ```
 
 `plan` is the way to the gate. `ready` marks the commit a review passed, under the check `ship` makes (the tip, or a rebase of it that
-changed nothing); a later change of stage clears it. `plan` takes the ready lanes, oldest first, and says for each where it goes and why:
+changed nothing), and the check of its models below; a later change of stage clears it. `plan` takes the ready lanes, oldest first, and says for each where it goes and why:
 a lane that changes `models/` gates alone; the others go in batches of up to 4 with no package shared, a lane stacked on another after
 it, and a lane left on its own goes as a batch of one, which a later lane can join. `plan --go` sends them through `ship` and `batch`,
 each gate on the one before, with all their checks.
@@ -63,6 +64,12 @@ commits of another lane that has not shipped. It rebases onto the gate in flight
 `gate/bug12` (`gate/bug12-2` on a second try: it never force-pushes or deletes a branch; `land.sh` deletes a gate branch once main holds it) and starts `land-after.sh`, whose log is
 `runs/land-bug12.log`. A push of commits GitHub has seen before starts no workflow with a path filter, so `ship` then asks `land.sh --start` for the
 required runs that are missing, or were cancelled with no job of them failed. Where it stops, it says what to do; after one that was cut short, run the same again.
+
+A lane that changes `models/` is taken by `ready` and `ship` only once each ci and negative configuration its own commits affect (it checks a module
+or is a file they change) has a pass at that content which the gate's plan would skip on, so no gate is the first to run it. Such a pass is one cached at GitHub,
+which only a run on GitHub's runners leaves: one on the Mac or the server, as `pregate.sh` may place it, does not count. The refusal lists the
+configurations and the `pregate.sh --models` command that runs just those on the hosted runners. `ship` looks again after its rebase, as a base that changes the same
+spec makes a new one. `--unchecked REASON` goes past it, for `plan --go` too when `ready` got it, and the lane's note keeps the reason.
 
 `batch` puts lanes that each passed review, their package tests and lint through one gate: a gate run costs about an hour of runners
 whatever it carries, and a failure names its package, so lanes in different packages share one with little risk. It takes each lane
