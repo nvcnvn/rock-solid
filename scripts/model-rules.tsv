@@ -363,6 +363,24 @@ epoch/neg-revert-non-whole	chunkstore.revertNonWhole	TestRevertNonWholeKeepsATor
 epoch/neg-unfound-ahead	chunkstore.aheadStaysListed	TestAMemberListedForAWriteItDroppedServesTheKeptVersion
 epoch/neg-unfound-disproved	chunkstore.keepDoubted	TestAVersionInDoubtAFormerDiskProvesUnacknowledgedIsDropped
 epoch/neg-unfound-former-dropped	open	A version whole on a former disk alone gives way to a member's later one
+keepbuf/neg-answer-before-entry	open	Write-back buffers that outlive the daemon
+keepbuf/neg-clear-at-send	open	Write-back buffers that outlive the daemon
+keepbuf/neg-clear-before-loss	open	Write-back buffers that outlive the daemon
+keepbuf/neg-clear-late-close	open	Write-back buffers that outlive the daemon
+keepbuf/neg-clear-late-cut	open	Write-back buffers that outlive the daemon
+keepbuf/neg-clear-late-lock	open	Write-back buffers that outlive the daemon
+keepbuf/neg-clear-late-own	open	Write-back buffers that outlive the daemon
+keepbuf/neg-covered-kept	open	Write-back buffers that outlive the daemon
+keepbuf/neg-entry-before-data	open	Write-back buffers that outlive the daemon
+keepbuf/neg-entry-in-place	open	Write-back buffers that outlive the daemon
+keepbuf/neg-entry-no-ctime	open	Write-back buffers that outlive the daemon
+keepbuf/neg-entry-no-end	open	Write-back buffers that outlive the daemon
+keepbuf/neg-flush-new-session	open	Write-back buffers that outlive the daemon
+keepbuf/neg-flush-unsettled	open	Write-back buffers that outlive the daemon
+keepbuf/neg-leave-keeps-generation	open	Write-back buffers that outlive the daemon
+keepbuf/neg-no-generation	open	Write-back buffers that outlive the daemon
+keepbuf/neg-reuse-first	open	Write-back buffers that outlive the daemon
+keepbuf/neg-sum-over-data	open	Write-back buffers that outlive the daemon
 loss/neg-close-tells	open	A size from before a loss fails too
 loss/neg-late-fsync-ok	fsclient.lateFsyncClean	TestALateHandlesCleanFsyncFailsTheMountsRun
 loss/neg-loss-forgotten	open	A size from before a loss fails too
