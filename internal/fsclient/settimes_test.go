@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"bytes"
+	"math"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -440,5 +441,28 @@ func TestAnMtimeBefore1970IsShown(t *testing.T) {
 		if got := m.mtime(ino); got != at {
 			t.Errorf("after a chmod an mtime set to %d is shown as %d", at, got)
 		}
+	}
+}
+
+// A file's ctime moves forward at every change, also once a call set its mtime as far ahead as it can
+// and the clock of the node that changes it is behind. The time shown is the largest a call sets.
+func TestCtimeMovesForwardPastTheLargestMtimeACallSets(t *testing.T) {
+	for _, sec := range []uint64{math.MaxInt64 / 1_000_000_000, math.MaxInt64} {
+		h := newMount(t, Config{})
+		ino, _ := h.create(meta.RootInode, "f")
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMtime, Mtime: sec, MtimeNsec: 999_999_999}}))
+		if a := h.attr(ino); a.Mtime != maxTime {
+			t.Errorf("an mtime of %d s is stored as %d, want %d", sec, a.Mtime, int64(maxTime))
+		}
+		for mode := range uint32(3) {
+			was := h.attr(ino).Ctime
+			h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: mode}}))
+			if a := h.attr(ino); a.Ctime <= was {
+				t.Errorf("mtime %d s, change %d: ctime went from %d to %d", sec, mode, was, a.Ctime)
+			}
+		}
+	}
+	if got := setTime(1<<63, 0); got > -9e18 {
+		t.Errorf("the earliest time a call can name is stored as %d", got)
 	}
 }
