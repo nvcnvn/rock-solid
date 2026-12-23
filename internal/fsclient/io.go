@@ -48,8 +48,14 @@ const (
 	writeClear
 )
 
-// openAppend is O_APPEND, which the kernel sends in each WRITE's flags.
-const openAppend = 0o2000
+// The open flags the kernel sends in each WRITE's flags: O_APPEND, O_DSYNC, which O_SYNC and
+// RWF_DSYNC set too, and O_DIRECT, as x86 and as arm64 number it, where the other bit is
+// O_DIRECTORY, which no WRITE has.
+const (
+	openAppend = 0o2000
+	openDsync  = 0o10000
+	openDirect = 0o40000 | 0o200000
+)
 
 func (m *Machine) file(ino uint64) chunkstore.File {
 	return chunkstore.File{Pool: m.cfg.Pool, Volume: core.VolumeID(m.cfg.Volume), Inode: core.InodeID(ino)}
@@ -359,6 +365,10 @@ func (m *Machine) raised(o *op, out *Output) {
 // at scattered offsets would go one at a time.
 func (m *Machine) landed(o *op, n *node, out *Output) {
 	if o.step == writeLanded || m.plant.raiseAfterWrite && o.data == nil {
+		if m.unsynced(o) {
+			m.syncWrite(o, out)
+			return
+		}
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, o.req.Size)
 		m.end(o, out)
 		return
@@ -379,6 +389,24 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 	m.through(o)
 	m.chunks(o, ChunkCall{Off: o.req.Offset, Data: o.data}, out)
 	m.unlock(o, out)
+}
+
+// unsynced reports a WRITE that must be durable at its answer and that no FSYNC follows: O_DSYNC
+// through a direct handle (fuse_direct_write_iter), or by asynchronous O_DIRECT (fuse_aio_complete),
+// which looks as the synchronous one does. After any other the kernel sends an FSYNC.
+func (m *Machine) unsynced(o *op) bool {
+	h := m.handles[o.req.Fh]
+	return !o.copy && o.req.Flags&openDsync != 0 && (o.req.Flags&openDirect != 0 || h != nil && h.direct)
+}
+
+// syncWrite goes on with o, a WRITE whose bytes the node counts, as the FSYNC no kernel sends for it.
+// Its Txn has no replay record, as the WRITE's own raise may have left one under the request's ID.
+func (m *Machine) syncWrite(o *op, out *Output) {
+	o.req.Opcode, o.write, o.step, o.again, o.fs.Req = fuseproto.OpFsync, true, 0, false, nil
+	o.lost = m.lost(o)
+	m.synced(o, trace.FileSync)
+	m.wroteFile(o.req.NodeID, out)
+	m.commit(o, out)
 }
 
 // wrote takes a WRITE's chunk completions. One whose handle's session the mount left since is
@@ -837,7 +865,7 @@ func (m *Machine) commit(o *op, out *Output) {
 			return
 		}
 		a := n.attr
-		if m.plant.datasyncUnstamped && n.written <= a.Size && o.req.Opcode == fuseproto.OpFsync && o.req.OpFlags&fuseproto.FsyncFdatasync != 0 {
+		if m.plant.datasyncUnstamped && n.written <= a.Size && !o.write && o.req.Opcode == fuseproto.OpFsync && o.req.OpFlags&fuseproto.FsyncFdatasync != 0 {
 			m.empty(o, out)
 			return
 		}

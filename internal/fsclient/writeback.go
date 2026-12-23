@@ -155,7 +155,7 @@ func (m *Machine) tellLoss(o *op, e fuseproto.Errno) {
 	}
 	for _, p := range m.ops {
 		if h := m.handles[p.req.Fh]; h != nil && h.lost != 0 && p.req.Unique != 0 && p.req.NodeID == m.dataIno(o) && (p.req.Opcode == fuseproto.OpFlush || p.req.Opcode == fuseproto.OpFsync) {
-			p.lost = max(p.lost, m.lost(&p.req))
+			p.lost = max(p.lost, m.lost(p))
 		}
 	}
 }

@@ -14,7 +14,7 @@ line is linked; this page says what to expect.
 - **Close-to-open consistency across nodes:** a file closed on one node and opened on another shows every
   write made before the close, and an open by path finds the file a create or rename committed before it.
   ([Cache coherence](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#cache-coherence-tiers))
-- **`fsync` and `fdatasync` promise two things once they return:** the bytes are on every up copy,
+- **`fsync`, `fdatasync` and `O_DSYNC` promise two things once they return:** the bytes are on every up copy,
   and other nodes see them. A machine that dies right after loses nothing they covered, and whoever then opens
   the file or takes its lock on another node reads it, so a database can be started again on any node. A
   program there that had the file open all along reads it within a second. NFS promises the same: the server
