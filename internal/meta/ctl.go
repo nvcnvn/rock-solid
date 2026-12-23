@@ -155,6 +155,8 @@ type Control struct {
 	// lists is the volumes whose deleting records shard leaders named and the table does not list.
 	lists  []chunkstore.DeletingVolume
 	timers []sessTimer
+	// excused is until when no session is evicted, as none could renew before its session_lease.
+	excused core.Tick
 	// seen is the time of the last input, leased whether the leader held its lease then,
 	// tableTurn whether a session commit went last, so the table's step goes next, and current
 	// whether a session Txn of this machine committed since it last read the state, its head check

@@ -451,22 +451,6 @@ func (r *nodesRun) step() {
 	}
 }
 
-// evict has the leader evict node 4's session, as a lock's owner asks of a holder that stopped
-// answering it.
-func (r *nodesRun) evict() {
-	l, n := r.leader(), r.ns[0].nl.N
-	if l < 0 || n == nil || n.sess == nil || n.sess.Session() == 0 {
-		return
-	}
-	id, at := n.sess.Session(), core.NodeID{Node: uint32(l) + firstVoter}
-	r.s.Node(at.Node).Call(at, func(ctx *core.Context, acts []core.Action) []core.Action {
-		if h := r.vs[l].h; h != nil && h.Control() != nil {
-			_ = h.Control().Evict(id, 0, 0)
-		}
-		return acts
-	})
-}
-
 // run sets the pool up, then runs the rounds, failing on the first invariant broken.
 func (r *nodesRun) run() error {
 	if err := r.setup(); err != nil {
