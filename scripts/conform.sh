@@ -15,7 +15,7 @@
 #                                       first broken invariant, or goes on with CONFORM_RUNON=1, failing
 #                                       when a seed's baseline fails or a plant the check catches fires
 #                                       on some seed and is rejected on none, or over seeds 0 to 39 fires
-#                                       on none; then the scripted plants' traces (late repair, lost answers, kept markers), failing unless
+#                                       on none; then the scripted plants' traces (late repair, lost answers, kept markers, late reports), failing unless
 #                                       each run's passes and its planted one finds no step for a line; then each voter plant's
 #                                       trace and its unplanted baseline, failing when a baseline fails,
 #                                       a trace gives no data or verdict, or a plant whose rule the check
@@ -672,6 +672,9 @@ if [ "${1:-}" = plants ]; then
 	done
 	for p in imageOverMarker leftOverMarker leftDropBesidePersist; do
 		scripted $p TestConformScriptedMarker scripted-$p-base scripted-$p
+	done
+	for x in interval-3-between-asks interval-4-between-asks interval-3-with-first-ask interval-4-with-second-ask; do
+		scripted forgetAtLateReport TestConformScriptedLateReport scripted-late-report-$x scripted-forget-$x
 	done
 	rm -f "$tmp"/traces/*
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -count=1 -timeout 60m ./internal/raftshard -run '^TestVoterPlantsKeepTraces$'

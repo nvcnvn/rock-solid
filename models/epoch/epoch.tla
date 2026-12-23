@@ -461,10 +461,17 @@ Init ==
 Commit(t) == /\ Len(tbl) < IF plan.free THEN plan.n ELSE MaxTable
              /\ tbl' = Append(tbl, t)
 
+\* p's entry with its next interval started. Every disk the table names stays named until that
+\* interval, or a later one, recovers: an activated report still on its way for the interval that ends,
+\* or for the new one, drops none (#498). With ForgetAtLateReport it drops those of before the last
+\* recovered interval.
+Started(p) ==
+    LET t == tbl[Len(tbl)][p]
+    IN [t EXCEPT !.iv = @ + 1, !.rc = IF Formers /\ ~Bug("ForgetAtLateReport") THEN Min({@, t.la}) ELSE @]
+
 \* A new interval of each PG in ps, with members from f[p].
 NewIntervals(ps, f) ==
-    /\ Commit([p \in PG |-> IF p \in ps THEN [tbl[Len(tbl)][p] EXCEPT !.iv = Cur(p) + 1]
-                            ELSE tbl[Len(tbl)][p]])
+    /\ Commit([p \in PG |-> IF p \in ps THEN Started(p) ELSE tbl[Len(tbl)][p]])
     /\ ivs' = [p \in PG |-> IF p \in ps THEN Append(ivs[p], f[p]) ELSE ivs[p]]
 
 \* A disk whose log is full is not marked up: its heartbeat says so.
@@ -566,7 +573,8 @@ Remove(p) ==
     LET x == ivs[p][Cur(p)]
     IN /\ x.lv # {}
        /\ Reported(p) \/ Bug("RemoveBeforeRecovered")
-       /\ Commit([tbl[Len(tbl)] EXCEPT ![p].iv = Cur(p) + 1, ![p].rc = IF Formers THEN Cur(p) ELSE @])
+       /\ Commit([tbl[Len(tbl)] EXCEPT ![p] = [Started(p) EXCEPT !.rc =
+                      IF ~Formers THEN @ ELSE IF Bug("ForgetAtLateReport") THEN Cur(p) ELSE tbl[Len(tbl)][p].la]])
        /\ ivs' = [ivs EXCEPT ![p] = Append(@, [x EXCEPT !.mem = Without(@, x.lv), !.lv = {}])]
        /\ UNCHANGED <<reqIv, reports, recd>>
 
@@ -684,7 +692,7 @@ Edit(p, mem, marks) ==
 \* members, each starting the parent's interval plus one with the parent's
 \* past intervals, last activated interval and give-ups.
 Split ==
-    /\ Commit([p \in PG |-> [tbl[Len(tbl)][p] EXCEPT !.iv = @ + 1, !.sp = @ + 1]])
+    /\ Commit([p \in PG |-> [Started(p) EXCEPT !.sp = @ + 1]])
     /\ ivs' = [p \in PG |-> Append(ivs[p], ivs[p][Cur(p)])]
     /\ UNCHANGED <<reqIv, reports, recd>>
 
@@ -1644,9 +1652,9 @@ GiveUp(p, k) ==
           \/ Unfound(p) # {}
           \/ Bug("GiveUpFound") /\ ~open
           \/ Bug("GiveUpNotStopped") /\ open
-       /\ Commit([tbl[Len(tbl)] EXCEPT ![p].iv = k + 1,
-                    ![p].gu = @ \cup {[k |-> k, cs |-> IF open THEN ChunksOf(p) ELSE GiveUpDrops(p), drop |-> ~open,
-                                       hear |-> IF open THEN {d \in Disk : Named(Len(tbl), p, d) /\ dnode[d] # 0} ELSE {}]}])
+       /\ Commit([tbl[Len(tbl)] EXCEPT ![p] = [Started(p) EXCEPT
+                    !.gu = @ \cup {[k |-> k, cs |-> IF open THEN ChunksOf(p) ELSE GiveUpDrops(p), drop |-> ~open,
+                                       hear |-> IF open THEN {d \in Disk : Named(Len(tbl), p, d) /\ dnode[d] # 0} ELSE {}]}]])
        /\ ivs' = [ivs EXCEPT ![p] = Append(@, @[k])]
        /\ UNCHANGED <<reqIv, reports, recd, plan, nodeVars, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
@@ -3693,15 +3701,19 @@ OnlyDoubted(e, p, c, A) ==
     /\ \E d \in Left(e, p) : FormerDoubt(d, p, tbl[e][p].iv, c) /\ HoldsAckedOf(d, c, A)
     /\ ~\E d \in Left(e, p) : ~FormerDoubt(d, p, tbl[e][p].iv, c) /\ miss[d][c] = NoMiss /\ HoldsAckedOf(d, c, A)
 
-\* Table e names d in p no more: an interval without d recovered, so every member held what d did.
-\* Faults then took the newest acknowledged write from each member (lsrc), and nothing reads d.
-\* This excuses two orders: both reports of that interval came before the first loss, which no rule
-\* saves, as when each of those disks dies (Removed); or the activated report came between the losses
-\* or after them, where the table could still have kept d (#498, which is to end this half).
+\* Table e names d in p no more, and rightly: the table that forgot it, x, took the recovered report of
+\* the interval then current, or came after that report in the same interval. Every member had held what d
+\* did; faults then took the newest acknowledged write from each member (lsrc), and nothing reads d, as when
+\* each of those disks dies (Removed). A loss the control plane has not heard of when x takes the last report
+\* counts too: no table can know of it. A table that forgets d in any other order is not excused
+\* (ForgetAtLateReport).
 Forgotten(e, p, d, c) ==
     /\ Formers
-    /\ ~Named(e, p, d)
     /\ [c |-> c, v |-> Newest(AckedV(c)), last |-> TRUE, d |-> d] \in lsrc
+    /\ \E x \in 2..e :
+          /\ Named(x - 1, p, d)
+          /\ \A y \in x..e : ~Named(y, p, d)
+          /\ tbl[x][p].rc > tbl[x - 1][p].rc \/ tbl[x][p].rc = tbl[x][p].iv
 
 NoStranded ==
     \A c \in Chunk :

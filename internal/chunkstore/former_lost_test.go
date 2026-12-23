@@ -207,9 +207,9 @@ func TestAWriteEveryDiskLostIsUnfound(t *testing.T) {
 	}
 }
 
-// Interval 2 recovers without disk 3, and both members restart past Y's lost record in it. Disk 3 still holds Y, but the table
-// forgets it with the report of that recovery, which reaches it before the losses or after them. No member left can say what
-// interval 2 kept, so the PG waits for an operator: it serves neither X nor zeros in Y's place.
+// Interval 2 recovers without disk 3, and both members restart past Y's lost record in it. Disk 3 still holds Y. The table
+// forgot it when the reports of that recovery came before the losses, and names it still when they come after. No member left can
+// say what interval 2 kept, so the PG waits for an operator: it serves neither X nor zeros in Y's place.
 func TestAWriteBothMembersLostAfterTheMoveIsNotReadAsOlder(t *testing.T) {
 	t.Parallel()
 	for _, late := range []bool{false, true} {
@@ -227,8 +227,8 @@ func TestAWriteBothMembersLostAfterTheMoveIsNotReadAsOlder(t *testing.T) {
 		}
 		c.restart(1, 2)
 		heldReplyTable(c.rcluster, 3, false, Member{Disk: 1}, Member{Disk: 2})
-		if _, e := c.table.entry(pg0); e.Names(3) {
-			t.Fatalf("report late %v: interval 3 still names disk 3: %+v", late, e)
+		if _, e := c.table.entry(pg0); e.Names(3) != late {
+			t.Fatalf("report late %v: the table of interval 3 is %+v", late, e)
 		}
 		c.runFor(20 * RetryAfter)
 		if st, b := readBlock(c.rcluster, c.ch); st == StatusOK || c.active() {
@@ -237,7 +237,7 @@ func TestAWriteBothMembersLostAfterTheMoveIsNotReadAsOlder(t *testing.T) {
 	}
 }
 
-// The same with one member's loss listed before the other's: interval 3 activates, knowing Y whole on disk 2, and forgets disk 3.
+// The same with the table told in time, and one member's loss listed before the other's: interval 3 activates, knowing Y whole on disk 2.
 // Disk 2 then loses Y, and the interval its restart asks for finds the chunk unfound.
 func TestAWriteTheMembersLostInTurnAfterTheMoveIsUnfound(t *testing.T) {
 	t.Parallel()
@@ -245,6 +245,7 @@ func TestAWriteTheMembersLostInTurnAfterTheMoveIsUnfound(t *testing.T) {
 		c := formerLostRig(t)
 		c.acked(c.ch, 8)
 		c.withoutDisk3(2)
+		c.publish(c.next(func(*Table) {}), true)
 		c.loseBothMembers(3, first)
 		if _, e := c.table.entry(pg0); e.Interval != 4 || e.Names(3) {
 			t.Fatalf("disk %d lost Y first: the table names disk 3 or stays in its interval: %+v", first, e)
@@ -255,8 +256,8 @@ func TestAWriteTheMembersLostInTurnAfterTheMoveIsUnfound(t *testing.T) {
 	}
 }
 
-// Disk 3's node stands still with Y on its way to it. Interval 2 keeps Y without disk 3 and recovers, both members restart past
-// Y's lost record, and the table forgets disk 3. Its node, still at the first table, then logs Y: nothing reads it there.
+// Disk 3's node stands still with Y on its way to it. Interval 2 keeps Y without disk 3 and recovers, the table forgets
+// disk 3, and both members restart past Y's lost record. Its node, still at the first table, then logs Y: nothing reads it there.
 func TestAWriteThatLandsLateOnAForgottenDiskIsNotRead(t *testing.T) {
 	t.Parallel()
 	c := formerLostRig(t)
@@ -281,6 +282,7 @@ func TestAWriteThatLandsLateOnAForgottenDiskIsNotRead(t *testing.T) {
 		t.Fatalf("Y answered %+v", rp)
 	}
 	c.runFor(3 * RetryAfter)
+	c.noteAndSet(c.next(func(*Table) {}), 0, 1)
 	for d := uint32(1); d <= 2; d++ {
 		c.loseTop(d, c.top(d, c.ch))
 	}
