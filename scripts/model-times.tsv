@@ -323,6 +323,7 @@ purge/ci-fence.cfg	214
 purge/ci-grow-cut.cfg	112
 purge/ci-grow.cfg	91
 purge/ci-grow-up.cfg	356
+purge/ci-grow-fail.cfg	19
 purge/ci-held-cut.cfg	33
 purge/ci-held.cfg	118
 purge/ci-hole.cfg	113
