@@ -1,5 +1,5 @@
 """Drives notifyfs through #185's fill window (staged with daemon-held requests), the deadlock checks
-against issue #21, and the stress and cost runs. usage: python3 run.py <out dir of build.sh> [staged|deadlock|stress|cost|lastpage]..."""
+against issue #21, and the stress and cost runs. usage: python3 run.py <out dir of build.sh> [staged|deadlock|stress|cost|control|lastpage]..."""
 import mmap, os, platform, re, subprocess, sys, threading, time
 
 OUT = os.path.abspath(sys.argv[1])
@@ -253,6 +253,7 @@ def main():
     try:
         for part in sys.argv[2:] or ["staged", "deadlock", "stress", "cost"]:
             {"staged": run_staged, "deadlock": run_deadlock, "stress": run_stress, "cost": run_cost,
+             "control": lambda d: run_stress(d, ("none", "mtime")),
              "lastpage": lambda d: run_stress(d, ("notify", "notify+after", "mtime+notify+after"))}[part](d)
             sys.stdout.flush()
     finally:

@@ -2,9 +2,11 @@
 // with its write's sequence number and, once write() returns, records that number per word; readers
 // (pread, or a shared mapping) snapshot the recorded numbers of a range, read it, and count a read
 // stale when a word is older than its snapshot. Openers open and close the file in a loop, which the
-// daemon answers without keep_cache, so pages drop at random moments.
+// daemon answers without keep_cache, so pages drop at random moments. Lockers lock and unlock a byte
+// past the file 1 ms apart, at which NFS drops the file's pages.
 //
-// usage: stress <file> <seconds> <pages> <readers> <mmap_readers> <openers> <open_gap_us> <max_write> <max_read>
+// usage: stress <file> <seconds> <pages> <readers> <mmap_readers> <openers> <open_gap_us> <max_write> <max_read> [lockers]
+#define _GNU_SOURCE
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -20,7 +22,7 @@ static const char *path;
 static long fsize, max_write, max_read, open_gap;
 static _Atomic uint64_t *returned;
 static atomic_int stop;
-static atomic_long n_reads, n_stale, n_mreads, n_mstale, n_writes, n_opens, n_partial_last;
+static atomic_long n_reads, n_stale, n_mreads, n_mstale, n_writes, n_opens, n_locks, n_partial_last;
 #define RING (1 << 22)
 static long ring_off[RING], ring_len[RING];
 static atomic_int printed;
@@ -113,6 +115,21 @@ static void *opener(void *u) {
     return NULL;
 }
 
+static void *locker(void *u) {
+    (void)u;
+    int fd = open(path, O_RDONLY);
+    while (!stop) {
+        struct flock l = {.l_type = F_RDLCK, .l_whence = SEEK_SET, .l_start = 1L << 40, .l_len = 1};
+        if (fcntl(fd, F_OFD_SETLKW, &l)) { perror("lock"); exit(1); }
+        l.l_type = F_UNLCK;
+        if (fcntl(fd, F_OFD_SETLKW, &l)) { perror("unlock"); exit(1); }
+        n_locks++;
+        usleep(1000);
+    }
+    close(fd);
+    return NULL;
+}
+
 int main(int argc, char **argv) {
     if (argc < 10) { fprintf(stderr, "usage\n"); return 2; }
     path = argv[1];
@@ -131,10 +148,12 @@ int main(int argc, char **argv) {
     for (long i = 0; i < nr; i++) pthread_create(&t[n++], NULL, reader, (void *)(i + 1));
     for (long i = 0; i < nm; i++) pthread_create(&t[n++], NULL, mreader, (void *)(i + 1));
     for (long i = 0; i < no; i++) pthread_create(&t[n++], NULL, opener, NULL);
+    for (int i = 0; i < (argc > 10 ? atoi(argv[10]) : 0); i++) pthread_create(&t[n++], NULL, locker, NULL);
     sleep(secs);
     stop = 1;
     for (int i = 0; i < n; i++) pthread_join(t[i], NULL);
     printf("  writes=%ld reads=%ld stale=%ld mmap_reads=%ld mmap_stale=%ld opens=%ld stale_on_partial_last_page=%ld\n",
            n_writes, n_reads, n_stale, n_mreads, n_mstale, n_opens, n_partial_last);
+    if (argc > 10) fprintf(stderr, "  locks=%ld\n", n_locks);
     return 0;
 }
