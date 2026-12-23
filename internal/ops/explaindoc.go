@@ -98,7 +98,7 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 				v, why, _ := strings.Cut(st.sourceText(p, m), ": ")
 				d.Sources = append(d.Sources, Source{Disk: m.Disk, Verdict: v, Why: why})
 			}
-			if p.State == "peering" && p.From == "primary" {
+			if p.From == "primary" && !p.Known {
 				d.PeeringWaited = st.peeringWaited(p)
 			}
 			d.Mounts = st.poolMounts(p.Pool)
