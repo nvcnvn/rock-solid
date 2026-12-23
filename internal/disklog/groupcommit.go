@@ -247,14 +247,6 @@ func visible(t Ticket, e *Entry) Ticket {
 	return t
 }
 
-func isManifestKind(e *Entry) bool {
-	return e.Kind == EntryBlob && (e.BlobKind == BlobManifest || e.BlobKind == BlobManifestPiece)
-}
-
-func isCheckpointKind(e *Entry) bool {
-	return isManifestKind(e) || e.Kind == EntryBlob && e.BlobKind == BlobRun
-}
-
 // CheckpointIndex names an index a checkpoint covers, its replay LSN, the replica it holds the state of, the durable runs the manifest names again and the bounds its running merges set on them.
 type CheckpointIndex struct {
 	Owner     uint32
@@ -511,6 +503,7 @@ type Log struct {
 	now, stood core.Tick
 	held       bool
 	dying      []dyingPiece
+	orphans    []Ticket
 	namedLSN   uint64
 	// naming is the manifest NameNewest or NameNewestIfRoom wants a segment header to name, mustName the one NameNewest does.
 	naming, mustName uint64
@@ -1216,6 +1209,7 @@ func (l *Log) dropCheckpoint(err error, out *Output) {
 		l.changed[w] |= set
 	}
 	earlier := l.cp.earlier
+	l.orphan(l.cp.pending)
 	l.wantSnap = l.wantSnap || l.cp.wantSnap
 	l.trims.waiting = append(l.trims.waiting, l.cp.trims...)
 	l.cp = nil
@@ -1536,6 +1530,7 @@ func (l *Log) drainLanes(ctx *core.Context, tickets []Ticket) []Ticket {
 func (l *Log) drain(ctx *core.Context, q *queue, tickets []Ticket) []Ticket {
 	for i := range q.len() {
 		it := q.at(i)
+		l.settleOrphan(it.ticket)
 		tickets = append(tickets, visible(it.ticket, &it.entry))
 		if it.buf != core.NoBuf && !it.keep {
 			ctx.Pool.Free(it.buf)
@@ -1641,7 +1636,7 @@ func (l *Log) place(i int) (target, placement) {
 
 func (l *Log) freeCount() uint32 {
 	n := 0
-	for _, w := range l.free {
+	for _, w := range l.freeMap() {
 		n += bits.OnesCount64(w)
 	}
 	return uint32(n)
@@ -1650,7 +1645,7 @@ func (l *Log) freeCount() uint32 {
 // firstFree is the lowest free segment no TRIM is discarding: a segment allocated again waits for
 // one issued, so a late discard cannot erase its new records.
 func (l *Log) firstFree() (uint32, bool) {
-	for w, bitsSet := range l.free {
+	for w, bitsSet := range l.freeMap() {
 		for ; bitsSet != 0; bitsSet &= bitsSet - 1 {
 			if s := uint32(w*64 + bits.TrailingZeros64(bitsSet)); len(l.trims.issued) == 0 || !l.trimmed(s) {
 				return s, true
