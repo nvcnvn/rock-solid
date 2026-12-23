@@ -73,6 +73,7 @@ script_test dep-paths-test.sh 'scripts/dep-paths*'
 script_test private-check-test.sh 'scripts/private-check*'
 script_test dev/selftest.sh 'scripts/dev/*' scripts/mac-runners.sh
 script_test sqlite-test.sh 'scripts/sqlite*'
+script_test home-cluster-test.sh 'scripts/home-cluster*'
 script_test land-test.sh 'scripts/land*' '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh scripts/dev/hosted-jobs 'scripts/gate-branch*' 'scripts/gate-plan*' scripts/seeds.sh scripts/seed-times.tsv scripts/mac-runners.sh scripts/models.sh scripts/gate-changes.sh .github/workflows/gate.yml .github/workflows/try.yml '.github/workflows/conform*.yml'
