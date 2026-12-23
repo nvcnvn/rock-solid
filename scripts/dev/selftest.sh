@@ -7,12 +7,12 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 # The tests are of the Mac's tools on any machine; cloud-selftest.sh turns them into a cloud session's for itself.
 export RS_DEV_HOSTS=$t/none RS_DEV_CLOUD=
-# Two at a time, the longest (lane's, over half the time) beside the rest in turn: more would race the tests that time
+# Two at a time, the longest (lane's) first, beside the rest in turn: more would race the tests that time
 # background processes with sleeps.
-# A cloud machine's git is older than 2.45, which lane.py batch needs, and only the Mac runs that.
+# lane.py batch needs git 2.45, which cloud machines and the laptop lack, and only the Mac runs it. The gate's machine has it, and must run the test.
 skip=
-[ "${CLAUDE_CODE_REMOTE:-}" != true ] || [[ $(git cherry-pick -h 2>&1) == *--empty* ]] || skip=lane-selftest.sh
-{ [ -n "$skip" ] || echo lane-selftest.sh; ls ./*-selftest.sh | sed 's|^\./||' | grep -vx lane-selftest.sh; } |
+[ -n "${GITHUB_ACTIONS:-}" ] || [[ $(git cherry-pick -h 2>&1) == *--empty* ]] || skip=batch-selftest.sh
+{ echo lane-selftest.sh; ls ./*-selftest.sh | sed 's|^\./||' | grep -vx -e lane-selftest.sh -e "${skip:-none}"; } |
 	xargs -P 2 -I{} bash -c 'mkdir "$2/$1.d"; RS_DEV_STATE=$2/$1.d/state bash "$1" </dev/null >"$2/$1.out" 2>&1 || touch "$2/$1.failed"' _ {} "$t"
 failed=
 for f in ./*-selftest.sh; do
