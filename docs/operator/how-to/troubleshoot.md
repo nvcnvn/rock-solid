@@ -227,7 +227,7 @@ works and may show the older size. `status` says so for each mount (`mount_unrea
 
 1. If the program checks `fsync`, as databases do, restart it or let it recover. For PostgreSQL see below.
 2. Otherwise, a log file for example, run the command on the mount's node, as
-   `find <mount path> -xdev -inum <inode> -exec sync {} ';'`. It prints an input/output error: that is
+   `find <mount path> -xdev -inum <inode> -exec sync -d {} ';'`. It prints an input/output error: that is
    the report of the loss. Programs that open the file from then on read the bytes that reached the
    disks. One that had it open before, such as `tail -f`, must open it again: restart it.
 3. If `find` prints nothing, the file was removed.

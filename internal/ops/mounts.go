@@ -343,7 +343,7 @@ const MountWaitBound = core.Tick(300_000_000)
 // SyncLost is the command that has inode ino of the mount at path report the writes it lost, after
 // which it reads as it is.
 func SyncLost(path string, ino uint64) string {
-	return fmt.Sprintf("find %s -xdev -inum %d -exec sync {} ';'", path, ino)
+	return fmt.Sprintf("find %s -xdev -inum %d -exec sync -d {} ';'", path, ino)
 }
 
 // mountRules are the rules m raises, with what an item says of it after its name and node.

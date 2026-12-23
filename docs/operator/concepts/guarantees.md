@@ -75,7 +75,7 @@ line is linked; this page says what to expect.
   `stat` and `fstat` cannot fail there, so after a daemon crash they may show the older, smaller size until
   that `fsync`. A program that finds the end of the file by `fstat` and adds there, as SQLite does, then
   writes over the place of the lost bytes. A file nobody syncs, such as a log, stays unreadable there until
-  you run `sync FILE` ([how](../how-to/troubleshoot.md#a-files-reads-fail-with-eio-after-a-daemon-crash)).
+  you run `sync -d FILE` ([how](../how-to/troubleshoot.md#a-files-reads-fail-with-eio-after-a-daemon-crash)).
   After it, a process that had the file open before still gets `EIO` from its reads until its own `fsync`
   has failed too; reopening the file reads it at once, uncached while such a process has it open. It
   cannot map the file shared then (`mmap` fails `ENODEV`), and a private mapping (`MAP_PRIVATE`) goes through
