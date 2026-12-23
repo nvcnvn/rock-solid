@@ -24,6 +24,7 @@ func (w *wbRun) before(ctx *core.Context, ev *core.Event) {
 // noteFlush notes the chunk writes of the mount's output.
 func (w *wbRun) noteFlush(c *core.Context) {
 	w.ungreet(c)
+	w.see(w.g, w.s.Time())
 	w.budget()
 	for i := range w.out.Actions {
 		w.sentWrite(c, &w.out.Actions[i])

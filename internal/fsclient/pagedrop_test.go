@@ -292,6 +292,7 @@ func TestARefusedWRITEOverReadBytesKeepsTheMtime(t *testing.T) {
 	h.changedElsewhere(ino)
 	h.m.SetSession(8, &Output{})
 	fh2 := h.open(ino).Fh
+	h.errno(h.sync(fuseproto.OpFsync, ino, fh2), EIO)
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh2, Size: 64}))
 	before := h.mtime(ino)
 	h.errno(h.write(ino, fh, 0, words(2, 0, 64)), EIO)
