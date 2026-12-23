@@ -2,6 +2,7 @@ package meta
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -331,5 +332,66 @@ func TestAGroupLoadedFromAnExportServesUnderAnOlderTable(t *testing.T) {
 		if served := g.cell() == "new"; served == all {
 			t.Errorf("with the export's floor loaded %v, the group served its client: %v", all, served)
 		}
+	}
+}
+
+// Routers send a new leader what they held through its election, before its first entry commits. No
+// table is behind, so it takes 1,024 of them: one refused waits a second in its router.
+func TestANewLeaderHoldsABurstUntilItsFirstEntryCommits(t *testing.T) {
+	f := newFloors(t, floorPlants{})
+	f.c.cut[f.l] = true
+	f.c.renewLeases()
+	f.c.drop = func(envelope) bool { return f.c.leader() >= 0 }
+	f.l, f.sv = f.c.elect(), NewServer()
+	f.hand(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 4, Live: []uint64{1, 2, 3}, Incs: []uint64{1, 1, 1}})
+	if f.c.n[f.l].s.raft.TermCommitted() {
+		t.Fatal("the new leader's entry committed")
+	}
+	from1 := f.sv.next
+	const sent = ServerHeld + 1
+	for i := range uint64(sent) {
+		f.put(100+i, from(2, 1, 1), string(bytes.Repeat([]byte("v"), 300)))
+	}
+	for i := range uint64(sent) {
+		if err, answered := f.got[100+i], i == ServerHeld; (err == ErrBehind) != answered {
+			t.Fatalf("Txn %d of %d was answered %v", i+1, sent, err)
+		}
+	}
+	f.c.drop, f.from = nil, from1
+	f.c.heartbeat()
+	f.settle()
+	for i := range uint64(ServerHeld) {
+		if err, ok := f.got[100+i]; !ok || err != nil {
+			t.Fatalf("Txn %d was answered %v, %v once the leader's entry committed", i+1, err, ok)
+		}
+	}
+	if f.sv.heldBytes != 0 {
+		t.Errorf("the leader holds %d bytes with nothing held", f.sv.heldBytes)
+	}
+}
+
+// Large Txns fill the room for held messages by their bytes, long before there are 1,024 of them.
+func TestAFewLargeTxnsFillTheRoomForHeldMessages(t *testing.T) {
+	f := newFloors(t, floorPlants{})
+	f.hand(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 4, Live: []uint64{1, 2, 3}, Incs: []uint64{1, 1, 1}})
+	const size, sent = 32 * 1000, 200
+	txn := Txn{From: from(2, 1, 9)}
+	for i := range uint64(size / 1000) {
+		txn.Ops = append(txn.Ops, Put(attr(1, 2, i+1), []byte(strings.Repeat("v", 1000))))
+	}
+	for i := range uint64(sent) {
+		ev := f.msg(func(pool core.BufPool, m *core.Msg) error { return EncodeTxn(pool, f.c.n[f.l].s.group, 100+i, &txn, m) })
+		f.on(func(ctx *core.Context, out *Output) []core.Action {
+			return f.sv.Serve(ctx, &ev, f.c.n[f.l].s, out, nil)
+		})
+	}
+	held, refused := len(f.sv.behind), 0
+	for i := range uint64(sent) {
+		if f.got[100+i] == ErrBehind {
+			refused++
+		}
+	}
+	if held == 0 || held+refused != sent || held*size > 4<<20 {
+		t.Errorf("of %d Txns of %d bytes the leader holds %d and refused %d", sent, size, held, refused)
 	}
 }

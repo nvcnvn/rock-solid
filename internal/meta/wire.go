@@ -733,6 +733,7 @@ type Server struct {
 	// behind are the messages held for a session table or a floor, and ready unhold's scratch; ft is
 	// the Txn that raises a floor.
 	behind, ready []heldMsg
+	heldBytes     int
 	ft            Txn
 	fplant        floorPlants
 	// purgers are the purgers of the groups whose leader the server serves, pending their Txns

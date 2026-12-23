@@ -63,8 +63,9 @@ var floorKey, _ = AppendKey(nil, &Key{Space: SpaceVolume, Tag: VolumeFloor})
 // cluster's session table may be younger than the floor.
 func IsGroupKey(key []byte) bool { return bytes.Equal(key, loadKey) || bytes.Equal(key, floorKey) }
 
-// maxHeldBufs is how many of the messages a server holds may keep a pool buffer.
-const maxHeldBufs = 64
+// maxHeldBytes is how much of the pool the messages a server holds may keep: a block for each of
+// ServerHeld small Txns, as routers send a new leader at once what they held through its election.
+const maxHeldBytes = ServerHeld * core.BlockSize
 
 // heldMsg is a Txn or Read message a leader holds until its table and its group's floor reach
 // floor, and when a call for its group last looked at it.
@@ -175,17 +176,21 @@ func (g *registry) refuses(s *Sender, p *floorPlants) error {
 	return nil
 }
 
+// bufBytes is how much of pool m holds.
+func bufBytes(pool core.BufPool, m *core.Msg) int {
+	if m.Buf == core.NoBuf {
+		return 0
+	}
+	return len(pool.Bytes(m.Buf))
+}
+
 // hold keeps ev, or reports that it has no room to.
 func (sv *Server) hold(ctx *core.Context, ev *core.Event, group, floor uint64, read bool) bool {
-	bufs := 0
-	for i := range sv.behind {
-		if sv.behind[i].ev.Msg.Buf != core.NoBuf {
-			bufs++
-		}
-	}
-	if len(sv.behind) >= sv.Held || ev.Msg.Buf != core.NoBuf && bufs >= maxHeldBufs {
+	size := bufBytes(ctx.Pool, &ev.Msg)
+	if len(sv.behind) >= sv.Held || sv.heldBytes+size > maxHeldBytes {
 		return false
 	}
+	sv.heldBytes += size
 	sv.behind = append(sv.behind, heldMsg{ev: *ev, group: group, floor: floor, read: read, seen: ctx.Now})
 	return true
 }
@@ -235,6 +240,7 @@ func (sv *Server) unhold(ctx *core.Context, group uint64, s *Shard, acts []core.
 	sv.behind = keep
 	for i := range sv.ready {
 		h, at := &sv.ready[i], s
+		sv.heldBytes -= bufBytes(ctx.Pool, &h.ev.Msg)
 		if h.group != group {
 			at = nil
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // lateTo delivers txn, which session sent from its start inc before it ended, to the leader of the
@@ -362,6 +363,29 @@ func TestAMountServesOnceItsPredecessorIsSeenGone(t *testing.T) {
 		}
 		if late := early || g.txnFloor() < after.Version; late != p.succeedsUnseen {
 			t.Errorf("with %+v the mount's next session served before the last was gone: %v, and names version %d", p, early, g.txnFloor())
+		}
+	}
+}
+
+// A new mount, as of a pod moved off a node that died, names the newest table its node holds, a fence
+// not yet acknowledged included: a leader behind it takes nothing more of that session's once the
+// mount opened a file. A node with no table knows no fence to name.
+func TestANewMountNamesTheNewestTableItsNodeHolds(t *testing.T) {
+	for _, tab := range []*chunkstore.SessionTable{
+		nil,
+		{Version: 5, Acked: 4, Next: 10, Live: []uint64{9}, Incs: []uint64{1}},
+		{Version: 5, Acked: 5, Next: 10, Live: []uint64{9}, Incs: []uint64{1}},
+	} {
+		ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+		g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+		want := uint64(0)
+		if tab != nil {
+			want = tab.Version
+			g.SetSessions(tab)
+		}
+		g.SetSession(ctx, 9, meta.SessionLease, &MountOutput{})
+		if g.until <= ctx.Now || g.txnFloor() != want {
+			t.Errorf("under table %+v the mount serves: %v, and names version %d, want %d", tab, g.until > ctx.Now, g.txnFloor(), want)
 		}
 	}
 }
