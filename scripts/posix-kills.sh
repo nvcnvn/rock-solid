@@ -99,7 +99,9 @@ run_fsstress-kills() {
 				! kill -0 "$p" 2>/dev/null || { case_result "$key:end" fail "a call of fsstress never returned" && return; }
 				wait "$p" || case_result "$key:exit" fail "fsstress exited $?"
 			done
-			# fsstress's parent exits 0 whatever became of its processes; what they died of is on stderr.
+			# fsstress's parent exits 0 whatever became of its processes; what they died of is on stderr. Past the lease
+			# one may end by the EIO of its last chdir.
+			[ $away = short ] || sed -i '/^Detected EIO, cannot clean up$/d' "$work/$d"-?.err
 			if grep -h . "$work/$d"-?.err; then case_result "$key:stderr" fail "$(head -qn1 "$work/$d"-?.err | head -1)"; fi
 			if python3 "$root/scripts/posix-kills.py" calls $away "$work/$d"-?.out; then case_result "$key:calls" pass; else case_result "$key:calls" fail; fi
 			for m in a b; do
