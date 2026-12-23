@@ -39,6 +39,7 @@ func TestReviewCostOfTheSecondRead(t *testing.T) {
 			var flight []*due
 			tick, reads, txns, worst, total, stats := 0, 0, 0, 0, 0, 0
 			collect := func() {
+				h.serve()
 				for _, p := range h.openers {
 					h.m.OpenerDone(&h.ctx, p.Token, &Creds{Override: true}, &h.out)
 				}
