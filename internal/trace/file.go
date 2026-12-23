@@ -74,4 +74,7 @@ const (
 	FileAdopted
 	// FileFenced: 0 0, the session fenced, with ino 0.
 	FileFenced
+	// FileSettles: end stale<<1|write, a Txn sent that has the bytes in the file's gap settled, found up to
+	// byte stale, for a write up to byte end, or, write 0, a call that sets the size to end.
+	FileSettles
 )

@@ -656,7 +656,7 @@ func (m *purgeRep) boot(n *sim.Node) {
 	n.Call(m.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
 		h, g := lease.NewHolder(lease.DefaultConfig), lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), lease.Time{})
 		cfg := Config{Raft: raftshard.Config{Group: dataGroup, ID: uint64(m.i) + 1, Storage: st, Seed: rng.Uint64(), Timer: 1, Holder: h, Grantor: g},
-			Tree: lsm.Config{MaxPiece: 64 << 10}, CheckEvery: runCheckEvery, Trace: m.r.conform.on(uint32(m.i))}
+			Tree: lsm.Config{MaxPiece: 64 << 10}, CheckEvery: runCheckEvery}
 		var peers []core.NodeID
 		for j := range 3 {
 			cfg.Raft.Peers = append(cfg.Raft.Peers, raftshard.Peer{ID: uint64(j) + 1, Node: core.NodeID{Node: uint32(j)}})
@@ -669,6 +669,7 @@ func (m *purgeRep) boot(n *sim.Node) {
 		if m.s, err = NewShard(cfg); err != nil {
 			m.r.t.Fatal(err)
 		}
+		m.s.SetTrace(m.r.conform.on(uint32(m.i)))
 		m.out.Reset()
 		m.s.Start(ctx, &m.out)
 		return m.finish(ctx, acts)

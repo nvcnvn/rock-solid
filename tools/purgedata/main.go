@@ -29,8 +29,17 @@ type file struct {
 	settles                     bool
 }
 
-// created is a file as its create leaves it, which the spec's files are from the start.
-var created = file{links: 1, end: 1}
+// created is a file as its create leaves it, which the spec's files are from the start: a MKNOD's has no chunk.
+func created(recs []trace.Record, ino uint64) file {
+	f := file{links: 1, end: 1}
+	i := slices.IndexFunc(recs, func(r trace.Record) bool {
+		return r.Name == trace.OutPurge && r.Fields[0] == ino && trace.PurgeStep(r.Fields[1]) == trace.PurgeAlloc
+	})
+	if i >= 0 {
+		f.end = min(1, recs[i].Fields[2])
+	}
+	return f
+}
 
 // table is the newest session table a replica took: its version, and the newest acknowledged.
 type table struct{ version, acked uint64 }
@@ -44,6 +53,9 @@ type punch struct {
 
 // write is a session's write of file ino, its last byte at.
 type write struct{ session, ino, at uint64 }
+
+// resize is a session's call that sets the size of file ino.
+type resize struct{ session, ino, size uint64 }
 
 // past is a file as it was until line at.
 type past struct {
@@ -59,6 +71,9 @@ type module struct {
 	places []uint64
 	chunks uint64
 
+	// created is how many chunks each file's create allocated.
+	created []string
+
 	now    map[uint64]*file
 	fences map[uint64]uint64
 	tables map[uint32]table
@@ -67,7 +82,6 @@ type module struct {
 	owner  uint32
 	term   uint64
 	grace  bool
-	index  [2]uint64
 	out    []string
 	// run is the run of entries a purger took last, not yet a line, and sent the punches not known to have landed.
 	run     []trace.Record
@@ -80,6 +94,17 @@ type module struct {
 	was     map[uint64][]past
 	// raised are the records of the writes whose chunk a Txn just raised the allocation for.
 	raised map[int]bool
+	// settlers are, for each file, the calls that sent a settle of it since its last one, as the spec has them.
+	// stale is where the last of them found bytes.
+	settlers map[uint64][]string
+	stale    map[uint64]uint64
+	// resized are the sizes the calls of each session set files to.
+	resized map[resize]bool
+	// recs are the records read, bytes the last byte of each write a client sent, and cut that the lines end at a settle
+	// of bytes that the spec's writes, of one byte each, do not have.
+	recs  []trace.Record
+	bytes map[uint64][]uint64
+	cut   bool
 	// owned is the line of the newest owner's start, and freed the files a Txn it did not propose freed since.
 	owned int
 	freed []uint64
@@ -157,6 +182,8 @@ func positions(r *trace.Record) []uint64 {
 	switch step := trace.PurgeStep(r.Fields[1]); {
 	case fileStep(r, trace.FileSent):
 		return r.Fields[3:4]
+	case fileStep(r, trace.FileSettles):
+		return []uint64{r.Fields[3], r.Fields[4] >> 1}
 	case r.Name != trace.OutPurge:
 		return nil
 	case step == trace.PurgeCounted:
@@ -173,7 +200,7 @@ func positions(r *trace.Record) []uint64 {
 
 func reach(r *trace.Record) uint64 {
 	switch step := trace.PurgeStep(r.Fields[1]); {
-	case fileStep(r, trace.FileSent):
+	case fileStep(r, trace.FileSent), fileStep(r, trace.FileSettles):
 		return r.Fields[3]/core.ChunkSize + 1
 	case r.Name != trace.OutPurge:
 		return 0
@@ -191,11 +218,41 @@ func reach(r *trace.Record) uint64 {
 	return 0
 }
 
+// leaves reports whether r is what a Txn left of a file.
+func leaves(r *trace.Record) bool {
+	return r.Name == trace.OutPurge && r.Fields[1] >= uint64(trace.PurgeSize) && r.Fields[1] <= uint64(trace.PurgeNoEntry)
+}
+
+// once is recs with each Txn as the first replica to apply it recorded it.
+func once(recs []trace.Record) []trace.Record {
+	var newest [2]uint64
+	stale := map[uint32]bool{}
+	var out []trace.Record
+	for i := range recs {
+		r := &recs[i]
+		if r.Name == trace.OutPurge && trace.PurgeStep(r.Fields[1]) == trace.PurgeTxn {
+			at := [2]uint64{r.Fields[2], r.Fields[3]}
+			if stale[r.Node] = slices.Compare(at[:], newest[:]) <= 0; !stale[r.Node] {
+				newest = at
+			}
+		} else if !leaves(r) {
+			out = append(out, *r)
+			continue
+		}
+		if !stale[r.Node] {
+			out = append(out, *r)
+		}
+	}
+	return out
+}
+
 func fileStep(r *trace.Record, step trace.FileStep) bool {
 	return r.Name == trace.OutFile && trace.FileStep(r.Fields[2]) == step
 }
 
 func (m *module) read(recs []trace.Record) error {
+	recs = once(recs)
+	m.recs, m.bytes = recs, map[uint64][]uint64{}
 	m.places, m.chunks = []uint64{0}, 1
 	for i := range recs {
 		r := &recs[i]
@@ -222,15 +279,14 @@ func (m *module) read(recs []trace.Record) error {
 	}
 	m.now, m.fences, m.tables = map[uint64]*file{}, map[uint64]uint64{}, map[uint32]table{}
 	m.fenced, m.acked = map[uint64]bool{}, map[uint64]bool{}
-	m.was, m.raised = map[uint64][]past{}, map[int]bool{}
+	m.was, m.raised, m.settlers = map[uint64][]past{}, map[int]bool{}, map[uint64][]string{}
+	m.resized, m.stale = map[resize]bool{}, map[uint64]uint64{}
 	for _, ino := range m.files {
-		f := created
-		m.now[ino] = &f
+		f := created(recs, ino)
+		m.now[ino], m.created = &f, append(m.created, fmt.Sprint(f.end))
 	}
 	m.owned = -1
-	// stale has the records of a Txn a replica applies after another did skipped, up to its next record of
-	// another kind; dirty the files the Txn at hand named.
-	stale := map[uint32]bool{}
+	// dirty says that the Txn at hand named one of the files.
 	dirty := false
 	was := map[uint64]file{}
 	by := uint64(0)
@@ -240,13 +296,23 @@ func (m *module) read(recs []trace.Record) error {
 			return
 		}
 		dirty = false
-		var fs []string
-		first := uint64(0)
+		var fs, settlers []string
+		first, up := uint64(0), false
 		for _, ino := range m.files {
 			f := *m.now[ino]
 			fs = append(fs, m.state(&f))
 			if raised(was[ino], f) {
-				first = m.writes(ino, by, was[ino], f, recs, at)
+				first = m.writes(ino, by, was[ino], f, at)
+			}
+			up = up || f.size > was[ino].size && m.resized[resize{by, ino, f.size}]
+			if f.pending && f.settles && was[ino] != f {
+				settlers = m.settlers[ino]
+				delete(m.settlers, ino)
+				last := m.at(m.stale[ino]) - 1
+				if !slices.ContainsFunc(m.bytes[ino], func(b uint64) bool { return b >= m.at(f.start) && b <= last }) {
+					m.cut = true
+					return
+				}
 			}
 			if was[ino] != f {
 				m.was[ino] = append(m.was[ino], past{len(m.out), was[ino]})
@@ -257,20 +323,18 @@ func (m *module) read(recs []trace.Record) error {
 		if slices.Contains(m.sessions, by) {
 			who = node(by)
 		}
-		m.line("txn", "n |-> %q, f |-> <<%s>>, b |-> %d", who, strings.Join(fs, ", "), first)
+		m.line("txn", "n |-> %q, f |-> <<%s>>, b |-> %d, up |-> %s, by |-> {%s}", who, strings.Join(fs, ", "), first, boolTLA(up), strings.Join(settlers, ", "))
 	}
 	for _, ino := range m.files {
-		was[ino] = created
+		was[ino] = *m.now[ino]
 	}
 	for i := range recs {
 		r := &recs[i]
-		if r.Name == trace.OutPurge && r.Fields[1] >= uint64(trace.PurgeSize) && r.Fields[1] <= uint64(trace.PurgeNoEntry) {
-			if !stale[r.Node] {
-				if err := m.left(r); err != nil {
-					return fmt.Errorf("record %d: %w", i+1, err)
-				}
-				dirty = true
+		if leaves(r) {
+			if err := m.left(r); err != nil {
+				return fmt.Errorf("record %d: %w", i+1, err)
 			}
+			dirty = true
 			continue
 		}
 		if n := len(m.run); n == 0 || r.Name != trace.OutPurge || trace.PurgeStep(r.Fields[1]) != trace.PurgeRun || r.Fields[2] <= m.run[n-1].Fields[2] {
@@ -280,14 +344,19 @@ func (m *module) read(recs []trace.Record) error {
 			by = r.Fields[4]
 		}
 		if m.raised[i] {
-			m.writing = append(m.writing, write{r.Fields[1], r.Fields[0], m.at(r.Fields[3]) - 1})
+			m.writing = append(m.writing, write{r.Fields[1], r.Fields[0], m.byteOf(i)})
 			continue
 		}
-		if err := m.step(r, stale); err != nil {
+		if m.cut {
+			break
+		}
+		if err := m.step(i, r); err != nil {
 			return fmt.Errorf("record %d: %w", i+1, err)
 		}
 	}
-	flush(len(recs))
+	if !m.cut {
+		flush(len(recs))
+	}
 	m.began()
 	return nil
 }
@@ -305,19 +374,53 @@ func raised(old, f file) bool {
 	return false
 }
 
-// writes is the spec's byte of the write that a raise of file ino by a session's Txn was for: the last one the
-// session, or the run itself, then wrote, or of a write that never came the first of the lowest chunk raised.
-func (m *module) writes(ino, session uint64, old, f file, recs []trace.Record, at int) uint64 {
-	for i := at; i < len(recs); i++ {
-		r := &recs[i]
-		if fileStep(r, trace.FileSent) && r.Fields[0] == ino && r.Fields[1] == session && !m.raised[i] {
-			m.raised[i] = true
-			return m.at(r.Fields[3]) - 1
+// byteOf is the spec's byte of the write that record i, a FileSent, sent: its last. One that never ended, as its client
+// crashed, and whose bytes a later settle found has the last byte that it found, as the write that settled them may end
+// where it does.
+func (m *module) byteOf(i int) uint64 {
+	w := &m.recs[i]
+	end, settled := w.Fields[3], false
+	for j := i + 1; j < len(m.recs); j++ {
+		r := &m.recs[j]
+		if r.Fields[0] != w.Fields[0] {
+			continue
 		}
-		if r.Name == trace.OutPurge && r.Fields[0] == ino && trace.PurgeStep(r.Fields[1]) == trace.PurgeWrote {
+		if r.Fields[1] == w.Fields[1] && (fileStep(r, trace.FileUnwritten) || fileStep(r, trace.FileWrote) && r.Fields[3] == w.Fields[3]) {
+			end = w.Fields[3]
+			break
+		}
+		if stale := r.Fields[4] >> 1; fileStep(r, trace.FileSettles) && stale <= end && !settled {
+			end, settled = stale, true
+		}
+	}
+	b := m.at(end) - 1
+	m.bytes[w.Fields[0]] = append(m.bytes[w.Fields[0]], b)
+	return b
+}
+
+// writes is the spec's byte of the write that a raise of file ino by a session's Txn was for: the next one in a chunk it
+// raised that the session, whose drains wait for such a write, or the run itself, then wrote, or of a write that never came
+// the first of the lowest chunk raised.
+func (m *module) writes(ino, session uint64, old, f file, at int) uint64 {
+	for i := at; i < len(m.recs); i++ {
+		r := &m.recs[i]
+		if r.Fields[0] != ino {
+			continue
+		}
+		if c := (r.Fields[3] - 1) / core.ChunkSize; fileStep(r, trace.FileSent) && r.Fields[1] == session && !m.raised[i] && f.held(c) && !old.held(c) {
+			m.raised[i] = true
+			return m.byteOf(i)
+		}
+		if fileStep(r, trace.FileDrain) && r.Fields[1] == session {
+			break
+		}
+		if r.Name != trace.OutPurge || len(m.sessions) > 0 {
+			continue
+		}
+		if trace.PurgeStep(r.Fields[1]) == trace.PurgeWrote {
 			return m.at(r.Fields[2]) - 1
 		}
-		if r.Name == trace.OutPurge && r.Fields[0] == ino && trace.PurgeStep(r.Fields[1]) == trace.PurgeSize {
+		if trace.PurgeStep(r.Fields[1]) == trace.PurgeSize {
 			break
 		}
 	}
@@ -386,11 +489,11 @@ func (m *module) left(r *trace.Record) error {
 var fileLines = map[trace.FileStep]string{trace.FileOpening: "opening", trace.FileOpened: "opened", trace.FileReleased: "released",
 	trace.FileDrain: "answer", trace.FileDrained: "heard"}
 
-func (m *module) fileStep(r *trace.Record) error {
+func (m *module) fileStep(n int, r *trace.Record) error {
 	ino, session, step := r.Fields[0], r.Fields[1], trace.FileStep(r.Fields[2])
 	switch {
 	case step == trace.FileSent:
-		w := write{session, ino, m.at(r.Fields[3]) - 1}
+		w := write{session, ino, m.byteOf(n)}
 		m.writing = append(m.writing, w)
 		m.sentFrom(w)
 	case step == trace.FileWrote, step == trace.FileUnwritten:
@@ -406,6 +509,14 @@ func (m *module) fileStep(r *trace.Record) error {
 		m.line("heard", "n |-> %q, i |-> %d", node(session), m.file(ino))
 	case fileLines[step] != "":
 		m.line(fileLines[step], "n |-> %q, i |-> %d", node(session), m.file(ino))
+	case step == trace.FileResize:
+		m.resized[resize{session, ino, r.Fields[3]}] = true
+	case step == trace.FileSettles:
+		m.stale[ino] = r.Fields[4] >> 1
+		s := fmt.Sprintf("<<%q, %d, %s>>", node(session), m.at(r.Fields[3])-1, boolTLA(r.Fields[4]&1 != 0))
+		if !slices.Contains(m.settlers[ino], s) {
+			m.settlers[ino] = append(m.settlers[ino], s)
+		}
 	case step == trace.FileFlushed, step == trace.FileBuffered, step == trace.FileAdopted:
 		return fmt.Errorf("file step %d has no line", step)
 	}
@@ -421,26 +532,41 @@ func (m *module) sentFrom(w write) {
 		at, f = was[i].at, was[i].f
 	}
 	m.line("sent", "n |-> %q, i |-> %d, b |-> %d", node(w.session), m.file(w.ino), w.at)
-	l := m.out[len(m.out)-1]
-	m.out = slices.Insert(m.out[:len(m.out)-1], at, l)
-	if m.owned >= at {
-		m.owned++
+	// What the node took since it had read by then too.
+	heard := fmt.Sprintf("[k |-> \"heard\", n |-> %q, i |-> %d]", node(w.session), m.file(w.ino))
+	last := len(m.out) - 1
+	var first, rest []string
+	to := make([]int, last)
+	for i, l := range m.out[at:last] {
+		if l == heard {
+			first = append(first, l)
+		} else {
+			to[at+i] = len(rest)
+			rest = append(rest, l)
+		}
 	}
+	first = append(first, m.out[last])
+	m.out = slices.Concat(m.out[:at], first, rest)
+	moved := func(i int) int {
+		if i < at || i >= last {
+			return i
+		}
+		return at + len(first) + to[i]
+	}
+	m.owned = moved(m.owned)
 	for _, ps := range m.was {
 		for i := range ps {
-			if ps[i].at >= at {
-				ps[i].at++
-			}
+			ps[i].at = moved(ps[i].at)
 		}
 	}
 }
 
-func (m *module) step(r *trace.Record, stale map[uint32]bool) error {
+func (m *module) step(n int, r *trace.Record) error {
 	if r.Name == trace.OutFile {
-		return m.fileStep(r)
+		return m.fileStep(n, r)
 	}
 	step, a, b, c := trace.PurgeStep(r.Fields[1]), r.Fields[2], r.Fields[3], r.Fields[4]
-	i, n := m.file(r.Fields[0]), node(a)
+	i, by := m.file(r.Fields[0]), node(a)
 	// With no session a run has no opens, so its owner's grace periods hold nothing up.
 	if len(m.sessions) == 0 && step >= trace.PurgeOwns && step <= trace.PurgeCounted {
 		if step == trace.PurgeOwns {
@@ -479,14 +605,8 @@ func (m *module) step(r *trace.Record, stale map[uint32]bool) error {
 	case trace.PurgeWrote:
 		m.line("wrote", "i |-> %d, b |-> %d", i, m.at(a)-1)
 	case trace.PurgeTxn:
-		// The first replica to apply a Txn is the one whose records count.
-		at := [2]uint64{a, b}
-		stale[r.Node] = slices.Compare(at[:], m.index[:]) <= 0
-		if !stale[r.Node] {
-			m.index = at
-		}
 	case trace.PurgeBegins:
-		m.line("begin", "n |-> %q", n)
+		m.line("begin", "n |-> %q", by)
 	case trace.PurgeFences:
 		m.fences[a] = b
 	case trace.PurgeTable:
@@ -508,20 +628,20 @@ func (m *module) step(r *trace.Record, stale map[uint32]bool) error {
 		m.grace = false
 		m.began()
 	case trace.PurgeOpen:
-		m.line("open", "n |-> %q, i |-> %d, ok |-> %s", n, i, boolTLA(c != 0))
+		m.line("open", "n |-> %q, i |-> %d, ok |-> %s", by, i, boolTLA(c != 0))
 	case trace.PurgeReopen:
-		m.line("reopen", "n |-> %q, i |-> %d", n, i)
+		m.line("reopen", "n |-> %q, i |-> %d", by, i)
 	case trace.PurgeReclaimed:
-		m.line("reclaimed", "n |-> %q, own |-> %s, counted |-> %s", n, boolTLA(b == m.term), boolTLA(c != 0))
+		m.line("reclaimed", "n |-> %q, own |-> %s, counted |-> %s", by, boolTLA(b == m.term), boolTLA(c != 0))
 	case trace.PurgeClose:
-		m.line("close", "n |-> %q, i |-> %d", n, i)
+		m.line("close", "n |-> %q, i |-> %d", by, i)
 	case trace.PurgeDrain:
 		m.line("drain", "i |-> %d, waits |-> %d", i, b)
 	case trace.PurgeCounted:
-		m.line("counted", "n |-> %q, i |-> %d, mark |-> %d", n, i, m.at(c))
+		m.line("counted", "n |-> %q, i |-> %d, mark |-> %d", by, i, m.at(c))
 	case trace.PurgeLeft:
 		if r.Node == m.owner {
-			m.line("left", "n |-> %q, i |-> %d", n, i)
+			m.line("left", "n |-> %q, i |-> %d", by, i)
 		}
 	default:
 		return fmt.Errorf("step %d has no line", step)
@@ -530,10 +650,12 @@ func (m *module) step(r *trace.Record, stale map[uint32]bool) error {
 }
 
 // A module is of the pickFiles files the trace did most on, as the purge model's state grows with its files,
-// and of their first pickRecords records: what a run's first ones show is a behavior, or not, whatever follows.
+// and of their first pickRecords records, or fewer that need pickBytes bytes of the spec's: what a run's first ones
+// show is a behavior, or not, whatever follows.
 const (
 	pickFiles   = 3
 	pickRecords = 2000
+	pickBytes   = 400
 )
 
 // pick is the records of recs a module is of.
@@ -551,6 +673,7 @@ func pick(recs []trace.Record) []trace.Record {
 	files = append(files[:min(pickFiles, len(files))], 0)
 	var out []trace.Record
 	var txn *trace.Record
+	places, chunks, whole := map[uint64]bool{0: true}, uint64(1), 0
 	for i := range recs {
 		r := &recs[i]
 		if !slices.Contains(files, r.Fields[0]) {
@@ -558,8 +681,16 @@ func pick(recs []trace.Record) []trace.Record {
 		}
 		step := trace.PurgeStep(r.Fields[1])
 		// What a Txn left stays whole.
-		if len(out) >= pickRecords && (r.Name != trace.OutPurge || step < trace.PurgeSize || step > trace.PurgeNoEntry) {
-			break
+		if !leaves(r) {
+			if whole = len(out); whole >= pickRecords {
+				break
+			}
+		}
+		for _, b := range positions(r) {
+			places[b%core.ChunkSize] = true
+		}
+		if chunks = max(chunks, reach(r)); uint64(len(places))*chunks > pickBytes {
+			return out[:whole]
 		}
 		// A Txn on none of the files is no step of them: its record waits for one of a file.
 		if r.Name == trace.OutPurge && step == trace.PurgeTxn {
@@ -599,6 +730,7 @@ func data(name string, recs []trace.Record) (string, error) {
 	fmt.Fprintf(&b, "---- MODULE %s ----\nEXTENDS Integers\nLOCAL None == <<>>\n", name)
 	fmt.Fprintf(&b, "TInodes == {%s}\nTNodes == {%s}\n", strings.Join(files, ", "), strings.Join(nodes, ", "))
 	fmt.Fprintf(&b, "TChunkBlocks == %d\nTChunks == %d\n", len(m.places), m.chunks)
+	fmt.Fprintf(&b, "TCreated == <<%s>>\n", strings.Join(m.created, ", "))
 	fmt.Fprintf(&b, "TWriters == <<%s>>\nTMany == %d\n", strings.Join(writers, ", "), len(m.out)+1)
 	fmt.Fprintf(&b, "Trace == <<\n%s\n>>\n====\n", strings.Join(m.out, ",\n"))
 	return b.String(), nil
