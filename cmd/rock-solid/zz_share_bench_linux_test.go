@@ -109,11 +109,18 @@ func TestShareThroughput(t *testing.T) {
 		}
 		devs = append(devs, dev)
 	}
+	for range devs {
+		bases = append(bases, freeBase(t, 2))
+	}
 	for i, dev := range devs {
-		base := freeBase(t, 2)
-		bases = append(bases, base)
-		id := uint32(i + 2)
-		np, _ := runNodeStop(t, nodeConfig{Node: id, Ctls: []voter{{1, local(int(p.Port))}}, Group: ctlGroup, Listen: local(base), Devices: []string{dev}})
+		base, id := bases[i], uint32(i+2)
+		var peers []voter
+		for k, b := range bases {
+			if k != i {
+				peers = append(peers, voter{uint32(k + 2), local(b)})
+			}
+		}
+		np, _ := runNodeStop(t, nodeConfig{Node: id, Ctls: []voter{{1, local(int(p.Port))}}, Group: ctlGroup, Listen: local(base), Peers: peers, Devices: []string{dev}})
 		ps = append(ps, np)
 		want[id] = 1
 		disksUp(t, []*ctl{p}, want, func() string { return "" })
