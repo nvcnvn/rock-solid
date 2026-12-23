@@ -73,6 +73,9 @@ When each run happens in CI is under **Continuous integration** below.
 | | `AskEnds` | `fsclient`'s `invSettled`, as `PurgeSettles` |
 | Replica comparison | `VerdictsJust`, `Settled`, `MarkersChecked` | `meta`'s `invCompareAgrees` on the read, open and purge runs: no replica halts on a run whose replicas agree, and each run finishes a check |
 | | `HaltedStill` | `raftshard`'s `invHaltedStill`, for votes and appends after a restart; the auditor's `NamedHalted` on the nodes run, for the applied index. A halted leader's snapshot has no run: `raftshard`'s `TestAHaltedLeaderSendsNoSnapshot` and `meta`'s `TestAHaltedLeaderSendsNoSnapshotOfItsState` |
+| Replay records | `AtMostOnce`, `LateChangesNothing` | `fsclient`'s `invGone`, on its run with late copies; `meta`'s oracle over random `Txn`s and late copies |
+| | `ToldTheTruth` | The same, and the byte-range oracle |
+| | `NoWaiterRefused` | `fsclient`'s `invForgotten`, on every run of whole daemons; `TestAWaitedCallTakenForALateCopyFailsAndIsCounted` |
 | Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded`, `LevelNeverDown` | `node`'s `invKinds`, `invOld` and `invReads` for the first, third and fourth, on a nodes run that upgrades, rolls back and finalizes; scripted tests for the others |
 | Volume deletion | `NoChunkOfDeletedVolume` | `chunkstore`'s `invVolumeSwept`, over sweepers that restart mid-sweep |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |

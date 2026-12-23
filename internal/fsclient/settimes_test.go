@@ -313,8 +313,9 @@ func TestALockCarriesAHiddenWriteWhateverMovedTheTimesSince(t *testing.T) {
 		ino := h.m.handles[r.Fh()].ino
 		r.Read(0, 8)
 		h.kernel(k, -1)
-		set, other := h.attr(ino).Mtime, otherNode(h)
+		set := h.attr(ino).Mtime
 		setBack(h, ino, 8)
+		other := otherNode(h)
 		order := []int{seq / n / n, seq / n % n, seq % n}
 		for _, i := range order {
 			steps[i].do(h, other, r, ino, set)

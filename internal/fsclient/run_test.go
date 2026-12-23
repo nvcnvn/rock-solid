@@ -195,6 +195,8 @@ type fsRun struct {
 	makeN    int
 	made     map[string]int
 	dirMoves int
+	// gone, where set, holds the makers' names unlinked (see lateRun).
+	gone map[string]bool
 	// incs counts the daemons' starts, clients the history's clients and ids the writing handles;
 	// nodeOf is each client's daemon.
 	incs, ids  uint64
@@ -423,6 +425,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	r.inv.Register(invTruncCut, func() error { return r.tg.err })
 	r.inv.Register(invHeldStored, func() error { return r.unheld })
 	r.inv.Register(invAdopted, r.adoptedErr)
+	r.inv.Register(invForgotten, r.noneForgotten)
 	r.inv.Register(invExportCheck, r.exportChecked)
 	r.inv.Register(invCloseToOpen, r.closeToOpen)
 	r.inv.Register(invOwnWrites, r.ownWrites)
