@@ -805,6 +805,14 @@ func locking(o *op) bool {
 // it, an unlock or a flock upgrade, can make it an acquire meanwhile. A call on a name ends with
 // EINTR in place of its next try (run).
 func (m *Machine) interrupt(unique uint64, out *Output) {
+	if m.plant.interruptsCalls {
+		for _, o := range m.ops {
+			if o.req.Unique == unique && !locking(o) {
+				out.Replies = fuseproto.AppendError(out.Replies, unique, EINTR)
+				o.req.Unique = 0
+			}
+		}
+	}
 	i := slices.IndexFunc(m.ops, func(o *op) bool {
 		return o.req.Unique&^fuseproto.UniqueResend == unique&^fuseproto.UniqueResend
 	})
