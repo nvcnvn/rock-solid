@@ -634,7 +634,7 @@ func (c *Client) readAnswer(ctx *core.Context, ev *core.Event, out *RouterOutput
 // buffer for is answered with the pool's error, sent nowhere. One to a node of no named loop in a
 // group that names loops, as a leader a NotLeader named whose disk the membership left out, is
 // answered NotLeader naming none, so the router holds it and tries the voters it knows: sent, it
-// would reach the node's loop 0, which answers no Txn.
+// would reach the node's loop 0, which hosts no replica, or wait on a node that is down.
 func (c *Client) send(ctx *core.Context, out *RouterOutput) {
 	c.greet(ctx, out)
 	for i := 0; i < len(out.Sends); i++ {

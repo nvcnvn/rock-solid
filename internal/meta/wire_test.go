@@ -523,7 +523,7 @@ func TestAClientTxnToALostPeerIsDropped(t *testing.T) {
 // A NotLeader naming a node of no named loop in a group that names loops, as a down leader a
 // mount's membership left out, holds the Txn for an election wait, sending nothing there, and
 // then the Txn goes to a voter whose loop is named: sent, it would reach the node's loop 0, which
-// answers no Txn (#196).
+// hosts no replica (#196).
 func TestAClientSendsNothingToALeaderOfNoNamedLoop(t *testing.T) {
 	m := oneShard(1)
 	r, err := NewRouter(&m, 1)
