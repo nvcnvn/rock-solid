@@ -947,8 +947,9 @@ PurgeSend ==
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags, held>>
 
 \* A punch of the entry it is at is not answered in time: the purger leaves the entry on the list, with its
-\* punches in flight, and goes on with the rest of its run. They may land later, while the entry is pending.
-\* It may first record its progress through the punches before the first one not answered.
+\* punches in flight, and goes on with the rest of its run. They may land later, while the entry is pending,
+\* and one may have landed whose answer is late. It may first record its progress through some of the punches
+\* before the first one that did not land.
 Waits(i, cs) == \E p \in punches : p.i = i /\ ~p.old /\ p.term = purger.term /\ <<i, p.c>> \in cs
 PurgeSkip ==
     /\ LeavesStuck /\ purger.on /\ purger.run # purger.done
@@ -956,16 +957,15 @@ PurgeSkip ==
            left == purger.run \ {i}
            en == Work(i)
            out == {p.c : p \in {q \in punches : q.i = i /\ ~q.old /\ q.term = purger.term}}
-           c == IF out # {} THEN SetMin(out) ELSE Nth(en, purger.step)
-           new == <<c * ChunkBytes, {d \in en[2] : d >= c}, en[3]>>
+           landed == {s \in 1 .. purger.step : s < NPunches(en) /\ \A c \in out : Nth(en, s) <= c}
            slow == ~Skips /\ ~Waits(i, Unanswered)
        IN /\ slow => Waits(i, Slow) /\ (PatienceGrows => purger.left < MaxLeaves)
-          /\ out # {} \/ purger.step < NPunches(en)
-          /\ \E rec \in {FALSE} \cup {c # Nth(en, 0) /\ entry[i] = purger.read[i]} :
-                /\ entry' = IF rec THEN [entry EXCEPT ![i] = new] ELSE entry
-                /\ purger' = [purger EXCEPT !.run = left, !.step = 0, !.out = 0, !.on = left # {},
-                                 !.wrote = IF rec THEN <<i, new>> ELSE @,
-                                 !.left = IF slow /\ PatienceGrows THEN @ + 1 ELSE @]
+          /\ \E s \in {0} \cup (IF entry[i] = purger.read[i] THEN landed ELSE {}) :
+                LET new == <<Nth(en, s) * ChunkBytes, {d \in en[2] : d >= Nth(en, s)}, en[3]>>
+                IN /\ entry' = IF s # 0 THEN [entry EXCEPT ![i] = new] ELSE entry
+                   /\ purger' = [purger EXCEPT !.run = left, !.step = 0, !.out = 0, !.on = left # {},
+                                    !.wrote = IF s # 0 THEN <<i, new>> ELSE @,
+                                    !.left = IF slow /\ PatienceGrows THEN @ + 1 ELSE @]
     /\ punches' = {IF p.term = purger.term THEN [p EXCEPT !.old = TRUE] ELSE p : p \in punches}
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, writes,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags, held>>
