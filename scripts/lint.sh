@@ -5,16 +5,52 @@
 # plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts, the sweep's scripts, the daily tools (scripts/dev) and the SQLite helper, the ops test that reads the design, the operator pages' tests,
 # internal/ops's golden tests, the path costs of the models it touches (pathcost.sh), the schedules' floors (scripts/test-health.tsv) and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
 # since MODEL_GATE_BASE (the merge base with origin/main by default) touches what they read, the script tests three at a time
-# (LINT_JOBS); --full, which lint-full.yml runs on main nightly, runs them all.
-#   scripts/lint.sh [--full]
+# (LINT_JOBS); --full, which lint-full.yml runs on main nightly, runs them all. --tools only builds the pinned tools, for a new machine.
+#   scripts/lint.sh [--full | --tools]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-full=
+full=''
+only_tools=''
 case "${1:-}" in
 "") ;;
 --full) full=1 ;;
-*) echo "usage: scripts/lint.sh [--full]" >&2; exit 2 ;;
+--tools) only_tools=1 ;;
+*) echo "usage: scripts/lint.sh [--full | --tools]" >&2; exit 2 ;;
 esac
+
+# pinned_tools sets staticcheck, govulncheck, go_licenses and actionlint to their binaries, built once, and the Go every check from there on runs with.
+pinned_tools() {
+	GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
+	export GOTOOLCHAIN
+
+	STATICCHECK=honnef.co/go/tools/cmd/staticcheck@v0.8.2
+	GOVULNCHECK=golang.org/x/vuln/cmd/govulncheck@v1.9.0
+	ACTIONLINT=github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+	GO_LICENSES=github.com/google/go-licenses/v2@v2.0.1
+	ALLOWED_LICENSES=Apache-2.0,MIT,BSD-2-Clause,BSD-3-Clause,ISC,Zlib,CC0-1.0,Unicode-3.0
+
+	# Keyed by the Go in use, not only its version: go-licenses built under one GOROOT reports every standard package of
+	# another as having no module info, and two runners of one user each have their own.
+	tools=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tools/$(go env GOVERSION)-$(go env GOROOT | cksum | cut -d' ' -f1)
+	mkdir -p "$tools"
+	# tool PKG@VERSION: prints its binary's path, installing it on first use; the rename keeps a concurrent lint from
+	# running a half-written binary.
+	tool() {
+		local bin=$tools/${1//\//_} dir
+		if [ ! -x "$bin" ]; then
+			dir=$(mktemp -d "$tools/.install.XXXXXX")
+			GOBIN=$dir go install "$1" || { rm -rf "$dir"; return 1; }
+			mv "$dir"/* "$bin"
+			rmdir "$dir"
+		fi
+		echo "$bin"
+	}
+	staticcheck=$(tool "$STATICCHECK")
+	govulncheck=$(tool "$GOVULNCHECK")
+	go_licenses=$(tool "$GO_LICENSES")
+	actionlint=$(tool "$ACTIONLINT")
+}
+if [ -n "$only_tools" ]; then pinned_tools; exit 0; fi
 
 scripts/model-gate.sh
 scripts/fault-cost.sh --commits
@@ -155,14 +191,7 @@ if [ -n "$full" ] || [ -z "$base" ] || touches 'internal/ops/*' 'internal/node/*
 	go_tests ./internal/node TestOperatorFixture
 fi
 
-GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
-export GOTOOLCHAIN
-
-STATICCHECK=honnef.co/go/tools/cmd/staticcheck@v0.8.2
-GOVULNCHECK=golang.org/x/vuln/cmd/govulncheck@v1.9.0
-ACTIONLINT=github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-GO_LICENSES=github.com/google/go-licenses/v2@v2.0.1
-ALLOWED_LICENSES=Apache-2.0,MIT,BSD-2-Clause,BSD-3-Clause,ISC,Zlib,CC0-1.0,Unicode-3.0
+pinned_tools
 
 files=()
 while IFS= read -r f; do
@@ -185,27 +214,6 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 go build -o "$tmp/sansio" ./tools/sansio
 go vet -vettool="$tmp/sansio" ./...
-
-# Keyed by the Go in use, not only its version: go-licenses built under one GOROOT reports every standard package of
-# another as having no module info, and two runners of one user each have their own.
-tools=${XDG_CACHE_HOME:-$HOME/.cache}/rock-solid/tools/$(go env GOVERSION)-$(go env GOROOT | cksum | cut -d' ' -f1)
-mkdir -p "$tools"
-# tool PKG@VERSION: prints its binary's path, installing it on first use; the rename keeps a concurrent lint from
-# running a half-written binary.
-tool() {
-	local bin=$tools/${1//\//_} dir
-	if [ ! -x "$bin" ]; then
-		dir=$(mktemp -d "$tools/.install.XXXXXX")
-		GOBIN=$dir go install "$1" || { rm -rf "$dir"; return 1; }
-		mv "$dir"/* "$bin"
-		rmdir "$dir"
-	fi
-	echo "$bin"
-}
-staticcheck=$(tool "$STATICCHECK")
-govulncheck=$(tool "$GOVULNCHECK")
-go_licenses=$(tool "$GO_LICENSES")
-actionlint=$(tool "$ACTIONLINT")
 
 # It runs shellcheck on the steps too where that is installed; its notes below a warning ask to quote lists split on purpose.
 SHELLCHECK_OPTS="-S warning" "$actionlint"
