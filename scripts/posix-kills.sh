@@ -242,12 +242,28 @@ pg_live() {
 gone_sql="SELECT count(*) FROM seen s WHERE NOT EXISTS (SELECT 1 FROM pgbench_history h WHERE h.filler = concat_ws('/', s.run, s.client, s.seq)::char(22))"
 
 # pg_keep copies the recovered server's data directory, the whole log and what the clients saw commit out of $work, which
-# the next round and the run's end remove.
+# the next round and the run's end remove. The server may be down: its recovery failed.
 pg_keep() {
 	local lost
 	lost=$(mktemp -d "$base/lost.XXXXXX")
 	echo "   the failed round's files are kept in $lost"
-	cp -r "$pgmnt/pg/data" "$work/wal" "$work/seen" "$work/pg-check.out" "$work/pg-check.err" "$lost/"
+	cp "$work/pg-check.out" "$work/pg-check.err" "$lost/" 2>/dev/null || true
+	cp -r "$work/wal" "$work/seen" "$lost/"
+	pg_sql -c CHECKPOINT || true
+	sudo cp -r "$pgmnt/pg/data" "$lost/" && sudo chown -R "$(id -u)" "$lost/data"
+}
+
+# pg_logs copies the logs of round $1, passed or failed, out of $work, with what the clients saw commit and when.
+pg_logs() {
+	local to
+	to=$(mktemp -d "$base/logs-$round-$1.XXXXXX")
+	cp -r "$work"/kills.{log,met,bad,probe} "$work"/pg*.{log,out} "$work"/node-*.log "$work/late.out" "$work/seen" "$to/" 2>/dev/null || true
+}
+pg_logged() {
+	local rc=0
+	pg_round "$@" || rc=1
+	pg_logs "$1"
+	return $rc
 }
 
 # pg_trace shows for three rows gone from the history where the server's log put each and what its page holds now: a page
@@ -302,7 +318,7 @@ pg_round() {
 	echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
 	pgmnt=$([ "$pgmnt" = "$work/kills-a" ] && echo "$work/kills-b" || echo "$work/kills-a")
 	counts="count: $key round $round, kills $(wc -l <"$work/kills.met"), that lost writes $(awk '$2 > 0 {n++} END {print n + 0}' "$work/kills.met"), rows gone before the server's kill $(awk '{print $NF}' "$work/pg-live.out")"
-	pg_up || { echo "$counts, the recovery failed"; grep -v " DEBUG: " "$work/pg.log" | tail -40; case_result "$key:recovery" fail "PostgreSQL did not recover" && return 1; }
+	pg_up || { echo "$counts, the recovery failed"; grep -v " DEBUG: " "$work/pg.log" | tail -40; pg_keep || true; case_result "$key:recovery" fail "PostgreSQL did not recover" && return 1; }
 	if "$pgbin/psql" -h "$work/pg" -U rs -XAtq -F ' ' -v ON_ERROR_STOP=1 -f "$work/check.sql" postgres >"$work/pg-check.out" 2>"$work/pg-check.err" &&
 		python3 "$root/scripts/posix-kills.py" commits "$work/pg-check.out" "$work/seen" "$work/pg.log" "$work/kills.log"; then
 		case_result "$key:commits" pass
@@ -369,8 +385,8 @@ SELECT 'file', relname, pg_relation_filepath(oid) FROM pg_class WHERE relname ~ 
 END
 	run_late
 	for ((round = 1; round <= ${KILLS_ROUNDS:-1}; round++)); do
-		pg_round server sleep $((secs / 4)) && pg_round server sleep $((secs / 4)) &&
-			pg_round daemon kill_loop_here short "$secs" && pg_round lapse kill_loop_here lapse "$secs" && pg_round both kill_both || break
+		pg_logged server sleep $((secs / 4)) && pg_logged server sleep $((secs / 4)) &&
+			pg_logged daemon kill_loop_here short "$secs" && pg_logged lapse kill_loop_here lapse "$secs" && pg_logged both kill_both || break
 	done
 }
 kill_loop_here() { kill_loop "$pgmnt" "$@"; }
