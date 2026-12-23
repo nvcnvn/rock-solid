@@ -234,6 +234,36 @@ var purgeScripts = []struct {
 		o.sv.PurgeAgain(o.c.n[o.l].s.group)
 		o.purges(8, func(PurgePunch) bool { return false })
 	}},
+	// Three mounts close the file while its drain waits for them, and open it again. The owner drops the first from the
+	// drain at its answer, the second at a pass of the purger, and the third at an answer that comes after its new open.
+	{"noDrain", regPlants{}, purgePlants{noDrain: true}, func(o *owner, _ regPlants) {
+		o.begin()
+		o.conform.note(0, trace.PurgeBegins, 3, 0, 0)
+		o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 4, Live: []uint64{1, 2, 3}, Nodes: []uint32{3, 4, 5}})
+		for s := range uint64(3) {
+			o.open(s + 1)
+		}
+		o.cut(0, 3)
+		o.file.AllocEnd = 0
+		o.pass()
+		o.release(1)
+		o.answers(1, o.draining())
+		o.reg(RegDrained, 1)
+		o.open(1)
+		o.release(2)
+		o.pass()
+		o.open(2)
+		o.release(3)
+		o.answers(3, o.draining())
+		o.open(3)
+		o.reg(RegDrained, 3)
+		o.unlink()
+		o.pass()
+		o.pass()
+		for s := range uint64(3) {
+			o.release(s + 1)
+		}
+	}},
 }
 
 // purges has the purger run n times, every punch answered but one stuck reports, which its host gives up.
@@ -283,8 +313,28 @@ func (o *owner) open(session uint64) {
 func (o *owner) resume(session uint64) {
 	o.reg(RegReopen, session)
 	o.reg(RegReclaimed, session)
+	o.release(session)
+}
+
+func (o *owner) release(session uint64) {
 	o.conform.file(regFile, session, trace.FileReleased)
 	o.reg(RegRelease, session)
+}
+
+// draining is the last drain begun, as FileDrain names it.
+func (o *owner) draining() uint64 { return o.c.n[o.l].s.raft.Term() | o.sv.reg.lastDrain<<32 }
+
+// answers has session send its answer to drain.
+func (o *owner) answers(session, drain uint64) {
+	o.conform.on(0)(trace.Record{Name: trace.OutFile, Fields: [trace.MaxFields]uint64{regFile, session, uint64(trace.FileDrain), drain}})
+}
+
+// pass is a pass of the purger, whose punches all succeed.
+func (o *owner) pass() {
+	for _, p := range o.purge() {
+		o.sv.Punched(p.Token, true)
+	}
+	o.step(func(*core.Context, *Output) {})
 }
 
 // The scripted runs, whose traces conform.sh checks and, as purge-plant-<name>-scripted, expects rejected

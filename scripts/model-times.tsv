@@ -355,6 +355,7 @@ purge/ci-skip.cfg	26
 purge/ci-write.cfg	87
 purge/neg-close-late.cfg	1
 purge/neg-drain-any-answer.cfg	10
+purge/neg-drain-leaves-open.cfg	16
 purge/neg-drain-in-grace.cfg	6
 purge/neg-extend-over-purge.cfg	1
 purge/neg-extend-unsettled.cfg	2
