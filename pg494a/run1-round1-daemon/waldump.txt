@@ -1,0 +1,63 @@
+# history (16398) block 58: rows logged, then after the kill at 19:59:38.259 an image with rows 39..107 gone
+37:rmgr: Heap len (rec/tot): 102/ 102, tx: 6539, lsn: 0/0D9C29C8, prev 0/0D9C2980, desc: INSERT off: 37, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+38:rmgr: Heap len (rec/tot): 102/ 102, tx: 6549, lsn: 0/0D9DB8F0, prev 0/0D9DB8A8, desc: INSERT off: 38, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+39:rmgr: Heap len (rec/tot): 54/ 3042, tx: 7473, lsn: 0/0E0CD378, prev 0/0E0CD330, desc: INSERT off: 39, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58 FPW
+40:rmgr: Heap len (rec/tot): 102/ 102, tx: 7476, lsn: 0/0E0CDF60, prev 0/0E0CD378, desc: INSERT off: 40, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+41:rmgr: Heap len (rec/tot): 102/ 102, tx: 7475, lsn: 0/0E0CDFC8, prev 0/0E0CDF60, desc: INSERT off: 41, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+42:rmgr: Heap len (rec/tot): 102/ 102, tx: 7479, lsn: 0/0E0CE048, prev 0/0E0CDFC8, desc: INSERT off: 42, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+43:rmgr: Heap len (rec/tot): 102/ 102, tx: 7478, lsn: 0/0E0CE0B0, prev 0/0E0CE048, desc: INSERT off: 43, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+44:rmgr: Heap len (rec/tot): 102/ 102, tx: 7481, lsn: 0/0E0D4E68, prev 0/0E0D4E20, desc: INSERT off: 44, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+105:rmgr: Heap len (rec/tot): 102/ 102, tx: 7541, lsn: 0/0E1B1768, prev 0/0E1B1700, desc: INSERT off: 105, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+106:rmgr: Heap len (rec/tot): 102/ 102, tx: 7543, lsn: 0/0E1B96A0, prev 0/0E1B9658, desc: INSERT off: 106, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+107:rmgr: Heap len (rec/tot): 102/ 102, tx: 7544, lsn: 0/0E1B9708, prev 0/0E1B96A0, desc: INSERT off: 107, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+108:rmgr: Heap len (rec/tot): 54/ 3042, tx: 11714, lsn: 0/111F0768, prev 0/111F0720, desc: INSERT off: 39, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58 FPW
+109:rmgr: Heap len (rec/tot): 102/ 102, tx: 11709, lsn: 0/111F1350, prev 0/111F0768, desc: INSERT off: 40, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+110:rmgr: Heap len (rec/tot): 102/ 102, tx: 11712, lsn: 0/111F13B8, prev 0/111F1350, desc: INSERT off: 41, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+111:rmgr: Heap len (rec/tot): 102/ 102, tx: 11713, lsn: 0/111F1420, prev 0/111F13B8, desc: INSERT off: 42, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+112:rmgr: Heap len (rec/tot): 102/ 102, tx: 11711, lsn: 0/111F1488, prev 0/111F1420, desc: INSERT off: 43, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+113:rmgr: Heap len (rec/tot): 102/ 102, tx: 11716, lsn: 0/111F78D8, prev 0/111F7890, desc: INSERT off: 44, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+114:rmgr: Heap len (rec/tot): 102/ 102, tx: 11717, lsn: 0/111F79C8, prev 0/111F7980, desc: INSERT off: 45, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+115:rmgr: Heap len (rec/tot): 102/ 102, tx: 11710, lsn: 0/111F7B30, prev 0/111F7B08, desc: INSERT off: 46, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+116:rmgr: Heap len (rec/tot): 102/ 102, tx: 11715, lsn: 0/111F7C88, prev 0/111F7C50, desc: INSERT off: 47, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+117:rmgr: Heap len (rec/tot): 102/ 102, tx: 11718, lsn: 0/111F7D38, prev 0/111F7CF0, desc: INSERT off: 48, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+118:rmgr: Heap len (rec/tot): 102/ 102, tx: 11719, lsn: 0/111FBFC0, prev 0/111FBF70, desc: INSERT off: 49, flags: 0x00, blkref #0: rel 1663/5/16398 blk 58
+# history block 62: 107 rows, then a backend extends the shorter file and initialises the block again
+rmgr: Heap len (rec/tot): 102/ 102, tx: 7542, lsn: 0/0E1CB448, prev 0/0E1C93F8, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 62
+rmgr: Heap len (rec/tot): 102/ 102, tx: 7552, lsn: 0/0E1DDBA0, prev 0/0E1DDB58, desc: INSERT off: 2, flags: 0x00, blkref #0: rel 1663/5/16398 blk 62
+rmgr: Heap len (rec/tot): 102/ 102, tx: 7560, lsn: 0/0E207FE8, prev 0/0E207FA0, desc: INSERT off: 3, flags: 0x00, blkref #0: rel 1663/5/16398 blk 62
+rmgr: Heap len (rec/tot): 102/ 102, tx: 8344, lsn: 0/0EC1D260, prev 0/0EC1D238, desc: INSERT off: 105, flags: 0x00, blkref #0: rel 1663/5/16398 blk 62
+rmgr: Heap len (rec/tot): 102/ 102, tx: 8351, lsn: 0/0EC2FAA8, prev 0/0EC2FA80, desc: INSERT off: 106, flags: 0x00, blkref #0: rel 1663/5/16398 blk 62
+rmgr: Heap len (rec/tot): 102/ 102, tx: 8357, lsn: 0/0EC440C0, prev 0/0EC44078, desc: INSERT off: 107, flags: 0x00, blkref #0: rel 1663/5/16398 blk 62
+rmgr: Heap len (rec/tot): 102/ 102, tx: 11779, lsn: 0/112B5310, prev 0/112B32C0, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 62
+rmgr: Heap len (rec/tot): 102/ 102, tx: 11790, lsn: 0/112C0120, prev 0/112C00B8, desc: INSERT off: 2, flags: 0x00, blkref #0: rel 1663/5/16398 blk 62
+rmgr: Heap len (rec/tot): 102/ 102, tx: 11795, lsn: 0/112C8AE0, prev 0/112C8A98, desc: INSERT off: 3, flags: 0x00, blkref #0: rel 1663/5/16398 blk 62
+rmgr: Heap len (rec/tot): 102/ 102, tx: 11802, lsn: 0/112DAFF8, prev 0/112DAFB0, desc: INSERT off: 4, flags: 0x00, blkref #0: rel 1663/5/16398 blk 62
+rmgr: Heap len (rec/tot): 102/ 102, tx: 11804, lsn: 0/112DF998, prev 0/112DF950, desc: INSERT off: 5, flags: 0x00, blkref #0: rel 1663/5/16398 blk 62
+rmgr: Heap len (rec/tot): 102/ 102, tx: 11814, lsn: 0/112F83B8, prev 0/112F8370, desc: INSERT off: 6, flags: 0x00, blkref #0: rel 1663/5/16398 blk 62
+# seen (16406) block 34
+rmgr: Heap len (rec/tot): 67/ 67, tx: 7600, lsn: 0/0E2876D8, prev 0/0E287690, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16406 blk 34
+rmgr: Heap len (rec/tot): 67/ 67, tx: 7607, lsn: 0/0E29DA08, prev 0/0E29D9E0, desc: INSERT off: 2, flags: 0x00, blkref #0: rel 1663/5/16406 blk 34
+rmgr: Heap len (rec/tot): 67/ 67, tx: 7614, lsn: 0/0E2BDC28, prev 0/0E2BDBC0, desc: INSERT off: 3, flags: 0x00, blkref #0: rel 1663/5/16406 blk 34
+rmgr: Heap len (rec/tot): 67/ 67, tx: 9053, lsn: 0/0F4417B8, prev 0/0F441750, desc: INSERT off: 183, flags: 0x00, blkref #0: rel 1663/5/16406 blk 34
+rmgr: Heap len (rec/tot): 67/ 67, tx: 9063, lsn: 0/0F458600, prev 0/0F458598, desc: INSERT off: 184, flags: 0x00, blkref #0: rel 1663/5/16406 blk 34
+rmgr: Heap len (rec/tot): 67/ 67, tx: 9071, lsn: 0/0F46F078, prev 0/0F46F050, desc: INSERT off: 185, flags: 0x00, blkref #0: rel 1663/5/16406 blk 34
+rmgr: Heap len (rec/tot): 67/ 67, tx: 11709, lsn: 0/111F14F0, prev 0/111F1488, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16406 blk 34
+rmgr: Heap len (rec/tot): 67/ 67, tx: 11711, lsn: 0/111F1538, prev 0/111F14F0, desc: INSERT off: 2, flags: 0x00, blkref #0: rel 1663/5/16406 blk 34
+rmgr: Heap len (rec/tot): 67/ 67, tx: 11714, lsn: 0/111F1580, prev 0/111F1538, desc: INSERT off: 3, flags: 0x00, blkref #0: rel 1663/5/16406 blk 34
+rmgr: Heap len (rec/tot): 67/ 67, tx: 11718, lsn: 0/111F7DA0, prev 0/111F7D38, desc: INSERT off: 4, flags: 0x00, blkref #0: rel 1663/5/16406 blk 34
+rmgr: Heap len (rec/tot): 67/ 67, tx: 11720, lsn: 0/111FC1C8, prev 0/111FC160, desc: INSERT off: 5, flags: 0x00, blkref #0: rel 1663/5/16406 blk 34
+# checkpoints
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/0CE8A748, prev 0/0CE8A700, desc: CHECKPOINT_ONLINE redo 0/B0032D8; tli 1; prev tli 1; fpw true; xid
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/0E0AA048, prev 0/0E0AA018, desc: CHECKPOINT_SHUTDOWN redo 0/E0AA048; tli 1; prev tli 1; fpw true; xi
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/1185A048, prev 0/1185A018, desc: CHECKPOINT_SHUTDOWN redo 0/1185A048; tli 1; prev tli 1; fpw true; x
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/1426E048, prev 0/1426E018, desc: CHECKPOINT_SHUTDOWN redo 0/1426E048; tli 1; prev tli 1; fpw true; x
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/14B9E318, prev 0/14B9E2D0, desc: CHECKPOINT_SHUTDOWN redo 0/14B9E318; tli 1; prev tli 1; fpw true; x
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/170A5580, prev 0/170A5558, desc: CHECKPOINT_SHUTDOWN redo 0/170A5580; tli 1; prev tli 1; fpw true; x
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/19EB0048, prev 0/19EB0018, desc: CHECKPOINT_SHUTDOWN redo 0/19EB0048; tli 1; prev tli 1; fpw true; x
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/1CE64438, prev 0/1CE64400, desc: CHECKPOINT_ONLINE redo 0/1B011410; tli 1; prev tli 1; fpw true; xid
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/1EDE8788, prev 0/1EDE8748, desc: CHECKPOINT_ONLINE redo 0/1D0130A0; tli 1; prev tli 1; fpw true; xid
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/20D257B8, prev 0/20D25770, desc: CHECKPOINT_ONLINE redo 0/1F003760; tli 1; prev tli 1; fpw true; xid
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/22E6AB40, prev 0/22E6AB08, desc: CHECKPOINT_ONLINE redo 0/21015638; tli 1; prev tli 1; fpw true; xid
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/24E1F588, prev 0/24E1F560, desc: CHECKPOINT_SHUTDOWN redo 0/24E1F588; tli 1; prev tli 1; fpw true; x
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/27E501A0, prev 0/27E50168, desc: CHECKPOINT_ONLINE redo 0/2607F2A0; tli 1; prev tli 1; fpw true; xid
+rmgr: XLOG len (rec/tot): 114/ 114, tx: 0, lsn: 0/29DCC770, prev 0/29DCC738, desc: CHECKPOINT_ONLINE redo 0/28087E90; tli 1; prev tli 1; fpw true; xid

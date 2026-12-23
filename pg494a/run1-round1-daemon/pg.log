@@ -1,0 +1,161 @@
+2026-12-23 19:59:21.850 UTC [5213] LOG:  checkpoint complete: wrote 140 buffers (6.8%); 0 WAL file(s) added, 0 removed, 2 recycled; write=1.748 s, sync=0.056 s, total=1.830 s; sync files=43, longest=0.003 s, average=0.002 s; dista
+2026-12-23 19:59:21.870 UTC [5213] LOG:  checkpoint starting: wal
+2026-12-23 19:59:23.878 UTC [5213] LOG:  checkpoint complete: wrote 648 buffers (31.6%); 0 WAL file(s) added, 0 removed, 2 recycled; write=1.931 s, sync=0.027 s, total=2.008 s; sync files=22, longest=0.002 s, average=0.002 s; dist
+2026-12-23 19:59:23.993 UTC [5213] LOG:  checkpoint starting: wal
+2026-12-23 19:59:25.747 UTC [5288] ERROR:  could not read block 4034 in file "base/5/16396": Input/output error
+2026-12-23 19:59:25.747 UTC [5286] ERROR:  could not read block 779 in file "base/5/16396": Input/output error
+2026-12-23 19:59:25.750 UTC [5287] ERROR:  could not read block 12979 in file "base/5/16396": Input/output error
+2026-12-23 19:59:25.750 UTC [5284] ERROR:  could not read block 5388 in file "base/5/16396": Input/output error
+2026-12-23 19:59:25.750 UTC [5282] ERROR:  could not read block 1413 in file "base/5/16396": Input/output error
+2026-12-23 19:59:25.752 UTC [5285] ERROR:  could not read block 7837 in file "base/5/16396": Input/output error
+2026-12-23 19:59:25.757 UTC [5283] ERROR:  could not read block 319 in file "base/5/16396": Input/output error
+2026-12-23 19:59:25.757 UTC [5289] ERROR:  could not read block 5360 in file "base/5/16396": Input/output error
+2026-12-23 19:59:32.524 UTC [5216] PANIC:  could not fdatasync file "00000001000000000000000E": Input/output error
+2026-12-23 19:59:32.538 UTC [7086] LOG:  database system was interrupted; last known up at 2026-12-23 19:59:23 UTC
+2026-12-23 19:59:32.918 UTC [7086] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 19:59:32.920 UTC [7086] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 19:59:32.922 UTC [7086] LOG:  could not fsync file "./base/5/16406": Input/output error
+2026-12-23 19:59:32.922 UTC [7086] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 19:59:33.017 UTC [7086] DEBUG:  redo record is at 0/B0032D8; shutdown false
+2026-12-23 19:59:33.017 UTC [7086] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 19:59:33.024 UTC [7086] LOG:  redo starts at 0/B0032D8
+2026-12-23 19:59:34.511 UTC [7086] LOG:  redo done at 0/E0A9488 system usage: CPU: user: 0.08 s, system: 0.13 s, elapsed: 1.48 s
+2026-12-23 19:59:34.518 UTC [7087] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 19:59:35.074 UTC [7087] LOG:  checkpoint complete: wrote 1746 buffers (85.3%); 0 WAL file(s) added, 0 removed, 3 recycled; write=0.530 s, sync=0.008 s, total=0.558 s; sync files=15, longest=0.001 s, average=0.001 s; dis
+2026-12-23 19:59:35.079 UTC [5211] LOG:  database system is ready to accept connections
+2026-12-23 19:59:37.052 UTC [7087] LOG:  checkpoint starting: wal
+2026-12-23 19:59:39.894 UTC [7140] ERROR:  could not read block 3732 in file "base/5/16396": Input/output error
+2026-12-23 19:59:39.894 UTC [7139] ERROR:  could not read block 7205 in file "base/5/16396": Input/output error
+2026-12-23 19:59:39.914 UTC [7141] ERROR:  could not read block 204 in file "base/5/16396": Input/output error
+2026-12-23 19:59:39.917 UTC [7145] ERROR:  could not read block 2093 in file "base/5/16404": Input/output error
+2026-12-23 19:59:39.917 UTC [7144] ERROR:  could not read block 1216 in file "base/5/16396": Input/output error
+2026-12-23 19:59:39.920 UTC [7142] ERROR:  could not read block 2255 in file "base/5/16404": Input/output error
+2026-12-23 19:59:39.921 UTC [7143] ERROR:  could not read block 8756 in file "base/5/16396": Input/output error
+2026-12-23 19:59:39.927 UTC [7146] ERROR:  could not read block 954 in file "base/5/16404": Input/output error
+2026-12-23 19:59:44.704 UTC [7129] PANIC:  could not fdatasync file "000000010000000000000011": Input/output error
+2026-12-23 19:59:44.725 UTC [8366] LOG:  database system was interrupted; last known up at 2026-12-23 19:59:35 UTC
+2026-12-23 19:59:45.091 UTC [8366] LOG:  could not fsync file "./base/5/1249": Input/output error
+2026-12-23 19:59:45.098 UTC [8366] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 19:59:45.099 UTC [8366] LOG:  could not fsync file "./base/5/16396_fsm": Input/output error
+2026-12-23 19:59:45.099 UTC [8366] LOG:  could not fsync file "./base/5/16396_vm": Input/output error
+2026-12-23 19:59:45.099 UTC [8366] LOG:  could not fsync file "./base/5/16397": Input/output error
+2026-12-23 19:59:45.100 UTC [8366] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 19:59:45.100 UTC [8366] LOG:  could not fsync file "./base/5/16398_fsm": Input/output error
+2026-12-23 19:59:45.100 UTC [8366] LOG:  could not fsync file "./base/5/16399": Input/output error
+2026-12-23 19:59:45.101 UTC [8366] LOG:  could not fsync file "./base/5/16404": Input/output error
+2026-12-23 19:59:45.102 UTC [8366] LOG:  could not fsync file "./base/5/16406": Input/output error
+2026-12-23 19:59:45.102 UTC [8366] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 19:59:45.195 UTC [8366] DEBUG:  redo record is at 0/E0AA048; shutdown true
+2026-12-23 19:59:45.195 UTC [8366] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 19:59:45.201 UTC [8366] LOG:  redo starts at 0/E0AA0C0
+2026-12-23 19:59:46.994 UTC [8366] LOG:  redo done at 0/11857788 system usage: CPU: user: 0.11 s, system: 0.15 s, elapsed: 1.79 s
+2026-12-23 19:59:47.003 UTC [8367] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 19:59:47.569 UTC [8367] LOG:  checkpoint complete: wrote 1752 buffers (85.5%); 0 WAL file(s) added, 0 removed, 3 recycled; write=0.541 s, sync=0.009 s, total=0.567 s; sync files=16, longest=0.001 s, average=0.001 s; dis
+2026-12-23 19:59:47.574 UTC [5211] LOG:  database system is ready to accept connections
+2026-12-23 19:59:49.568 UTC [8367] LOG:  checkpoint starting: wal
+2026-12-23 19:59:51.873 UTC [8417] ERROR:  could not read block 2999 in file "base/5/16396": Input/output error
+2026-12-23 19:59:51.873 UTC [8418] ERROR:  could not read block 15559 in file "base/5/16396": Input/output error
+2026-12-23 19:59:51.874 UTC [8419] ERROR:  could not read block 11907 in file "base/5/16396": Input/output error
+2026-12-23 19:59:51.874 UTC [8422] ERROR:  could not read block 12390 in file "base/5/16396": Input/output error
+2026-12-23 19:59:51.896 UTC [8421] ERROR:  could not read block 9848 in file "base/5/16396": Input/output error
+2026-12-23 19:59:51.896 UTC [8420] ERROR:  could not read block 2110 in file "base/5/16396": Input/output error
+2026-12-23 19:59:51.896 UTC [8424] ERROR:  could not read block 6165 in file "base/5/16396": Input/output error
+2026-12-23 19:59:51.896 UTC [8423] ERROR:  could not read block 15666 in file "base/5/16396": Input/output error
+2026-12-23 19:59:59.284 UTC [8407] PANIC:  could not fdatasync file "000000010000000000000014": Input/output error
+2026-12-23 19:59:59.299 UTC [10469] LOG:  database system was interrupted; last known up at 2026-12-23 19:59:47 UTC
+2026-12-23 19:59:59.668 UTC [10469] LOG:  could not fsync file "./base/5/1249": Input/output error
+2026-12-23 19:59:59.676 UTC [10469] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 19:59:59.677 UTC [10469] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 19:59:59.677 UTC [10469] LOG:  could not fsync file "./base/5/16398_fsm": Input/output error
+2026-12-23 19:59:59.679 UTC [10469] LOG:  could not fsync file "./base/5/16404": Input/output error
+2026-12-23 19:59:59.679 UTC [10469] LOG:  could not fsync file "./base/5/16406": Input/output error
+2026-12-23 19:59:59.679 UTC [10469] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 19:59:59.771 UTC [10469] DEBUG:  redo record is at 0/1185A048; shutdown true
+2026-12-23 19:59:59.771 UTC [10469] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 19:59:59.777 UTC [10469] LOG:  redo starts at 0/1185A0C0
+2026-12-23 20:00:00.884 UTC [10469] LOG:  redo done at 0/1426D498 system usage: CPU: user: 0.07 s, system: 0.10 s, elapsed: 1.10 s
+2026-12-23 20:00:00.894 UTC [10470] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:00:01.436 UTC [10470] LOG:  checkpoint complete: wrote 1820 buffers (88.9%); 0 WAL file(s) added, 0 removed, 3 recycled; write=0.522 s, sync=0.006 s, total=0.545 s; sync files=16, longest=0.001 s, average=0.001 s; di
+2026-12-23 20:00:01.441 UTC [5211] LOG:  database system is ready to accept connections
+2026-12-23 20:00:04.174 UTC [10526] ERROR:  could not read block 1479 in file "base/5/16396": Input/output error
+2026-12-23 20:00:04.174 UTC [10521] ERROR:  could not read block 3483 in file "base/5/16396": Input/output error
+2026-12-23 20:00:04.174 UTC [10524] PANIC:  could not fdatasync file "000000010000000000000014": Input/output error
+2026-12-23 20:00:04.197 UTC [10583] LOG:  database system was interrupted; last known up at 2026-12-23 20:00:01 UTC
+2026-12-23 20:00:04.580 UTC [10583] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 20:00:04.582 UTC [10583] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 20:00:04.584 UTC [10583] LOG:  could not fsync file "./base/5/16406": Input/output error
+2026-12-23 20:00:04.584 UTC [10583] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 20:00:04.677 UTC [10583] DEBUG:  redo record is at 0/1426E048; shutdown true
+2026-12-23 20:00:04.677 UTC [10583] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:00:04.684 UTC [10583] LOG:  redo starts at 0/1426E0C0
+2026-12-23 20:00:04.752 UTC [10583] LOG:  redo done at 0/14B9E2D0 system usage: CPU: user: 0.00 s, system: 0.01 s, elapsed: 0.06 s
+2026-12-23 20:00:04.758 UTC [10584] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:00:05.096 UTC [10584] LOG:  checkpoint complete: wrote 1185 buffers (57.9%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.329 s, sync=0.004 s, total=0.339 s; sync files=16, longest=0.001 s, average=0.001 s; di
+2026-12-23 20:00:05.100 UTC [5211] LOG:  database system is ready to accept connections
+2026-12-23 20:00:06.497 UTC [10584] LOG:  checkpoint starting: wal
+2026-12-23 20:00:08.943 UTC [10625] ERROR:  could not read block 5699 in file "base/5/16396": Input/output error
+2026-12-23 20:00:08.943 UTC [10622] ERROR:  could not read block 14393 in file "base/5/16396": Input/output error
+2026-12-23 20:00:08.963 UTC [10627] PANIC:  could not fdatasync file "000000010000000000000017": Input/output error
+2026-12-23 20:00:08.965 UTC [10626] ERROR:  could not read block 7022 in file "base/5/16396": Input/output error
+2026-12-23 20:00:08.966 UTC [10624] ERROR:  could not read block 1842 in file "base/5/16396": Input/output error
+2026-12-23 20:00:08.991 UTC [10685] LOG:  database system was interrupted; last known up at 2026-12-23 20:00:05 UTC
+2026-12-23 20:00:09.367 UTC [10685] LOG:  could not fsync file "./base/5/1249": Input/output error
+2026-12-23 20:00:09.375 UTC [10685] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 20:00:09.377 UTC [10685] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 20:00:09.379 UTC [10685] LOG:  could not fsync file "./base/5/16404": Input/output error
+2026-12-23 20:00:09.379 UTC [10685] LOG:  could not fsync file "./base/5/16406": Input/output error
+2026-12-23 20:00:09.379 UTC [10685] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 20:00:09.472 UTC [10685] DEBUG:  redo record is at 0/14B9E318; shutdown true
+2026-12-23 20:00:09.472 UTC [10685] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:00:09.479 UTC [10685] LOG:  redo starts at 0/14B9E390
+2026-12-23 20:00:10.503 UTC [10685] LOG:  redo done at 0/170A5558 system usage: CPU: user: 0.05 s, system: 0.11 s, elapsed: 1.02 s
+2026-12-23 20:00:10.509 UTC [10686] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:00:11.076 UTC [10686] LOG:  checkpoint complete: wrote 1753 buffers (85.6%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.553 s, sync=0.008 s, total=0.569 s; sync files=16, longest=0.002 s, average=0.001 s; di
+2026-12-23 20:00:11.080 UTC [5211] LOG:  database system is ready to accept connections
+2026-12-23 20:00:15.283 UTC [10686] LOG:  checkpoint starting: wal
+2026-12-23 20:00:17.934 UTC [10817] ERROR:  could not read block 711 in file "base/5/16404": Input/output error
+2026-12-23 20:00:17.959 UTC [10820] ERROR:  could not read block 2316 in file "base/5/16404": Input/output error
+2026-12-23 20:00:17.959 UTC [10813] ERROR:  could not read block 14779 in file "base/5/16396": Input/output error
+2026-12-23 20:00:17.959 UTC [10814] ERROR:  could not read block 15021 in file "base/5/16396": Input/output error
+2026-12-23 20:00:17.959 UTC [10816] ERROR:  could not read block 3070 in file "base/5/16396": Input/output error
+2026-12-23 20:00:17.961 UTC [10819] ERROR:  could not read block 1071 in file "base/5/16404": Input/output error
+2026-12-23 20:00:17.961 UTC [10815] ERROR:  could not read block 859 in file "base/5/16404": Input/output error
+2026-12-23 20:00:17.965 UTC [10818] ERROR:  could not read block 2186 in file "base/5/16404": Input/output error
+2026-12-23 20:00:22.854 UTC [10728] PANIC:  could not fdatasync file "000000010000000000000019": Input/output error
+2026-12-23 20:00:22.870 UTC [11726] LOG:  database system was interrupted; last known up at 2026-12-23 20:00:11 UTC
+2026-12-23 20:00:23.265 UTC [11726] LOG:  could not fsync file "./base/5/1249": Input/output error
+2026-12-23 20:00:23.273 UTC [11726] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 20:00:23.273 UTC [11726] LOG:  could not fsync file "./base/5/16396_fsm": Input/output error
+2026-12-23 20:00:23.275 UTC [11726] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 20:00:23.275 UTC [11726] LOG:  could not fsync file "./base/5/16398_fsm": Input/output error
+2026-12-23 20:00:23.276 UTC [11726] LOG:  could not fsync file "./base/5/16404": Input/output error
+2026-12-23 20:00:23.276 UTC [11726] LOG:  could not fsync file "./base/5/16406": Input/output error
+2026-12-23 20:00:23.277 UTC [11726] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 20:00:23.376 UTC [11726] DEBUG:  redo record is at 0/170A5580; shutdown true
+2026-12-23 20:00:23.376 UTC [11726] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:00:23.385 UTC [11726] LOG:  redo starts at 0/170A55F8
+2026-12-23 20:00:24.851 UTC [11726] LOG:  redo done at 0/19EAE030 system usage: CPU: user: 0.10 s, system: 0.11 s, elapsed: 1.46 s
+2026-12-23 20:00:24.920 UTC [11727] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:00:25.527 UTC [11727] LOG:  checkpoint complete: wrote 1705 buffers (83.3%); 0 WAL file(s) added, 3 removed, 2 recycled; write=0.578 s, sync=0.009 s, total=0.610 s; sync files=16, longest=0.001 s, average=0.001 s; di
+2026-12-23 20:00:25.532 UTC [5211] LOG:  database system is ready to accept connections
+2026-12-23 20:00:26.867 UTC [11727] LOG:  checkpoint starting: wal
+2026-12-23 20:00:28.950 UTC [11727] LOG:  checkpoint complete: wrote 377 buffers (18.4%); 0 WAL file(s) added, 0 removed, 2 recycled; write=2.006 s, sync=0.026 s, total=2.084 s; sync files=17, longest=0.007 s, average=0.002 s; dis
+2026-12-23 20:00:29.047 UTC [11727] LOG:  checkpoint starting: wal
+2026-12-23 20:00:31.304 UTC [11727] LOG:  checkpoint complete: wrote 475 buffers (23.2%); 0 WAL file(s) added, 0 removed, 2 recycled; write=2.186 s, sync=0.021 s, total=2.258 s; sync files=14, longest=0.003 s, average=0.002 s; dis
+2026-12-23 20:00:31.454 UTC [11727] LOG:  checkpoint starting: wal
+2026-12-23 20:00:33.642 UTC [11727] LOG:  checkpoint complete: wrote 528 buffers (25.8%); 0 WAL file(s) added, 0 removed, 2 recycled; write=2.111 s, sync=0.020 s, total=2.188 s; sync files=14, longest=0.005 s, average=0.002 s; dis
+2026-12-23 20:00:33.834 UTC [11727] LOG:  checkpoint starting: wal
+2026-12-23 20:00:36.366 UTC [11727] LOG:  checkpoint complete: wrote 583 buffers (28.5%); 0 WAL file(s) added, 0 removed, 2 recycled; write=2.459 s, sync=0.019 s, total=2.532 s; sync files=13, longest=0.004 s, average=0.002 s; dis
+2026-12-23 20:00:36.464 UTC [11727] LOG:  checkpoint starting: wal
+2026-12-23 20:00:40.900 UTC [11932] LOG:  database system was interrupted; last known up at 2026-12-23 20:00:36 UTC
+2026-12-23 20:00:41.403 UTC [11932] DEBUG:  redo record is at 0/21015638; shutdown false
+2026-12-23 20:00:41.403 UTC [11932] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:00:41.411 UTC [11932] LOG:  redo starts at 0/21015638
+2026-12-23 20:00:44.000 UTC [11932] LOG:  redo done at 0/24E1F560 system usage: CPU: user: 0.12 s, system: 0.20 s, elapsed: 2.58 s
+2026-12-23 20:00:44.073 UTC [11930] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:00:44.624 UTC [11930] LOG:  checkpoint complete: wrote 1756 buffers (85.7%); 0 WAL file(s) added, 1 removed, 2 recycled; write=0.525 s, sync=0.011 s, total=0.554 s; sync files=17, longest=0.002 s, average=0.001 s; di
+2026-12-23 20:00:44.629 UTC [11928] LOG:  database system is ready to accept connections
+2026-12-23 20:00:45.544 UTC [11930] LOG:  checkpoint starting: wal
+2026-12-23 20:00:47.640 UTC [11930] LOG:  checkpoint complete: wrote 26 buffers (1.3%); 0 WAL file(s) added, 0 removed, 2 recycled; write=2.061 s, sync=0.002 s, total=2.096 s; sync files=1, longest=0.002 s, average=0.002 s; distan
+2026-12-23 20:00:47.839 UTC [11930] LOG:  checkpoint starting: wal
+2026-12-23 20:00:49.856 UTC [11930] LOG:  checkpoint complete: wrote 46 buffers (2.2%); 0 WAL file(s) added, 0 removed, 2 recycled; write=1.973 s, sync=0.003 s, total=2.023 s; sync files=1, longest=0.003 s, average=0.003 s; distan

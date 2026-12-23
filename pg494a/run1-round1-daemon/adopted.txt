@@ -1,0 +1,14 @@
+2026/12/23 19:57:10 volume 1 adopted, session 1 incarnation 109194760, 0 requests resent, 0 open files with writes lost
+2026/12/23 19:57:12 volume 1 adopted, session 1 incarnation 110484699, 0 requests resent, 0 open files with writes lost
+2026/12/23 19:57:13 volume 1 adopted, session 1 incarnation 111767609, 0 requests resent, 0 open files with writes lost
+2026/12/23 19:59:24 volume 1 adopted, session 1 incarnation 242826960, 1 requests resent, 3 open files with writes lost
+2026/12/23 19:59:31 volume 1 adopted, session 1 incarnation 249610035, 0 requests resent, 4 open files with writes lost
+2026/12/23 19:59:38 volume 1 adopted, session 1 incarnation 256994629, 3 requests resent, 11 open files with writes lost
+2026/12/23 19:59:43 volume 1 adopted, session 1 incarnation 261785067, 4 requests resent, 11 open files with writes lost
+2026/12/23 19:59:50 volume 1 adopted, session 1 incarnation 268973811, 5 requests resent, 7 open files with writes lost
+2026/12/23 19:59:58 volume 1 adopted, session 1 incarnation 276365925, 0 requests resent, 8 open files with writes lost
+2026/12/23 20:00:03 volume 1 adopted, session 1 incarnation 281255431, 0 requests resent, 5 open files with writes lost
+2026/12/23 20:00:07 volume 1 adopted, session 1 incarnation 286043714, 3 requests resent, 7 open files with writes lost
+2026/12/23 20:00:11 volume 1 adopted, session 1 incarnation 289934896, 4 requests resent, 0 open files with writes lost
+2026/12/23 20:00:16 volume 1 adopted, session 1 incarnation 295034076, 2 requests resent, 8 open files with writes lost
+2026/12/23 20:00:21 volume 1 adopted, session 1 incarnation 299937190, 0 requests resent, 7 open files with writes lost
