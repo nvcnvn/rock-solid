@@ -46,9 +46,13 @@ GoesOn == \E j \in line .. Len(Trace) : Trace[j].k = "punch" /\ \A h \in line ..
 \* Whether line l's Txn may be node n's.
 By(l, n) == l.n \in {"", n}
 
-\* One that failed a check, or left the files as they were, is no step.
+\* The writes of node n whose commit moves the mtime alone, as another node's raised the size past them.
+CoveredClaims(n) == {w \in writes : w.n = n /\ w.st = "size" /\ w.b < size[w.i] /\ Free(n, w.i)}
+
+\* One that failed a check, or left the files as they were, is no step, but its node commits its covered writes before
+\* it (ClientAside), so that no purge may zero them since. Their bytes are in the file already.
 Txn(l) ==
-    /\ IF \A i \in Inodes : l.f[i] = Now(i) THEN Same /\ took' = "stutter"
+    /\ IF \A i \in Inodes : l.f[i] = Now(i) THEN CoveredClaims(l.n) = {} /\ Same /\ took' = "stutter"
        ELSE \/ \E i \in Inodes : \/ Unlink(i) /\ took' = "Unlink"
                                  \/ FreeOrphan(i) /\ took' = "FreeOrphan"
                                  \/ TruncateDown(i, l.f[i].size) /\ took' = "TruncateDown"
@@ -122,7 +126,8 @@ Line(l) ==
        /\ \/ /\ \E w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "raise" /\ Raise(w)
              /\ UNCHANGED alloc /\ took' = "Raise"
           \/ ~Live(l.n) /\ Same /\ took' = "stutter"
-    \* The spec may have landed a fenced session's write before, or never had it. One that failed may have stored its bytes.
+    \* The spec may have landed a fenced session's write before, or never had it: that a store takes one after its fence is
+    \* for the sessions model's traces to show. One that failed may have stored its bytes.
     \/ /\ l.k = "stored" /\ UNCHANGED kept
        /\ LET ws == {w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "land"}
           IN \/ (l.ok \/ ~Live(l.n)) /\ (\E w \in ws : Land(w)) /\ took' = "Land"
@@ -215,6 +220,8 @@ ClientAside(l, n) ==
        \/ \E w \in writes : /\ w.n = n /\ w.i = i /\ l.f[i].size > size[i]
                             /\ w.av # aver[i] \/ l.f[i].size <= w.b
                             /\ CommitSize(w) /\ took' = "CommitSize"
+       \/ /\ \A x \in Inodes : l.f[x] = Now(x)
+          /\ \E w \in CoveredClaims(n) : w.i = i /\ CommitSize(w) /\ took' = "CommitSize"
 
 \* The purger goes on to its run's next file.
 NextFile ==
