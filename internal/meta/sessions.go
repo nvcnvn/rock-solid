@@ -94,9 +94,10 @@ type SessionTable struct {
 }
 
 // Storage is t as a storage node holds it: its versions, next session ID, live sessions with
-// their nodes and incarnations, and the volumes being deleted.
+// their nodes and incarnations, and the volumes being deleted. Its next ID is 1 before the first
+// session: a store takes 0 for having been sent no table, and then drops every table pushed to it.
 func (t *SessionTable) Storage() chunkstore.SessionTable {
-	s := chunkstore.SessionTable{Version: t.Version, Acked: t.Acked, Next: t.Next, Deleting: slices.Clone(t.Deleting)}
+	s := chunkstore.SessionTable{Version: t.Version, Acked: t.Acked, Next: max(t.Next, 1), Deleting: slices.Clone(t.Deleting)}
 	for i := range s.Deleting {
 		s.Deleting[i].Gone = 0
 	}
@@ -527,7 +528,7 @@ func (c *Control) sessionStep(t lease.Time, token uint64, head bool, out *Contro
 		ops, p.push = append(ops, Put(deletingKey(&d), appendDeletingRecord(nil, &d))), true
 	}
 	if p.push {
-		n.Version++
+		n.Version, n.Next = n.Version+1, max(n.Next, 1)
 	}
 	if c.sess.Version > c.sess.Acked && c.acknowledged(c.sess.Version, nil) {
 		n.Acked, p.push = c.sess.Version, true
