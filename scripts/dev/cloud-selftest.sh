@@ -148,6 +148,7 @@ git checkout -q main; "$dev/cloud-push.sh" >"$T/out" 2>&1; check "nor another br
 for b in base-low briefs; do
 	git checkout -qb cloud/$b main; "$dev/cloud-push.sh" >"$T/out" 2>&1; check "nor the coordinator's cloud/$b" "$? $(git ls-remote origin refs/heads/cloud/$b)" "2 "
 done
+git checkout -qb cloud/mail main; GIT_AUTHOR_EMAIL=someone@''gmail.com git commit -q --allow-empty -m mail; "$dev/cloud-push.sh" >"$T/out" 2>&1; check "nor a gmail address" "$? $(git ls-remote origin refs/heads/cloud/mail)" "1 "
 git checkout -q main
 
 # A worktree of this branch beside a main checkout from before these tools.

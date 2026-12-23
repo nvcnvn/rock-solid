@@ -8,7 +8,7 @@ mkdir "$t/bin" "$t/r"
 printf '#!/bin/sh\necho jdoe\n' >"$t/bin/id"
 printf '#!/bin/sh\necho Jdoes-Mini\n' >"$t/bin/hostname"
 chmod +x "$t"/bin/*
-export PATH=$t/bin:$PATH RS_DEV_HOSTS=$t/hosts GITHUB_REPOSITORY=jdoe/widget GIT_CONFIG_GLOBAL=/dev/null
+export PATH=$t/bin:$PATH RS_DEV_HOSTS=$t/hosts GITHUB_REPOSITORY=jdoe/widget GIT_CONFIG_GLOBAL=/dev/null RS_DEV_CLOUD=
 export GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=1+jdoe@users.noreply.github.com GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=1+jdoe@users.noreply.github.com
 cat >"$t/hosts" <<'H'
 # a comment naming nothing
@@ -55,6 +55,13 @@ key='-----BEGIN OPENSSH'
 commit "$key PRIVATE KEY-----"; RS_DEV_HOSTS=/nonexistent expect "a key with no private file" 'a private key'
 commit "ghp_$(printf 'a%.0s' $(seq 36))"; RS_DEV_HOSTS=/nonexistent expect "a token with no private file" 'an access token'
 commit 'by farmhand at 203.0.113.7'; RS_DEV_HOSTS=/nonexistent expect "a value with no private file" ""
+# A cloud machine has no private file, ever.
+export RS_DEV_CLOUD=1 RS_DEV_HOSTS=/nonexistent
+commit 'me: someone@''gmail.com'; expect "an address, on a cloud machine" 'a gmail address'
+GIT_AUTHOR_EMAIL=someone@''gmail.com commit x; expect "an author's address, on a cloud machine" ' e-mail: a gmail address'
+commit '/Users/jdoe/widget'; expect "the owner's home path, on a cloud machine" 'a home path'
+commit 'jdoe in /home/user/widget'; expect "a cloud machine's own path" ""
+export RS_DEV_CLOUD= RS_DEV_HOSTS=$t/hosts
 # What the check does not read it must not pass.
 printf 'a\0b farmhand\n' >bin.dat; git add -A; git commit -qm 'a binary'; expect "a value in a binary" 'bin.dat: a private word'
 printf 'a\0b\n%s PRIVATE KEY-----\n' "$key" >bin.dat; git add -A; git commit -qm 'a binary'
