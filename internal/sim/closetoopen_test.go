@@ -42,6 +42,37 @@ func TestTheCloseToOpenCheckExcusesOnlyTheWritesAFailedFsyncMayHaveLost(t *testi
 	}
 }
 
+// An fsync binds the reads through handles opened after it as a close does, of the bytes its handle
+// wrote so far, the writer's handle open still or never closed.
+func TestTheCloseToOpenCheckHoldsAReadToAnFsyncBeforeItsOpen(t *testing.T) {
+	op := func(client uint32, at core.Tick, in, out [sim.OpWords]uint64) sim.Op {
+		return sim.Op{Client: client, Invoke: at, Complete: at + 1, Done: true, Input: in, Output: out}
+	}
+	const file = 2 << 8
+	for _, c := range []struct {
+		name    string
+		opened  core.Tick
+		in, out [sim.OpWords]uint64
+		broken  bool
+	}{
+		{"the write", 10, [4]uint64{sim.FileRead | file, 0, 16}, [4]uint64{0, 16, 7, 16}, false},
+		{"an older word", 10, [4]uint64{sim.FileRead | file, 0, 16}, [4]uint64{0, 16, 6, 16}, true},
+		{"a short read", 10, [4]uint64{sim.FileRead | file, 0, 16}, [4]uint64{0, 8, 7, 8}, true},
+		{"an older word past what it wrote", 10, [4]uint64{sim.FileRead | file, 8, 16}, [4]uint64{0, 16, 6, 24}, false},
+		{"an older word through a handle opened before", 3, [4]uint64{sim.FileRead | file, 0, 16}, [4]uint64{0, 16, 6, 16}, false},
+	} {
+		if _, broken := sim.CloseToOpen([]sim.Op{
+			op(0, 0, [4]uint64{sim.FileOpen, oRDWR}, [4]uint64{0, 2}),
+			op(0, 2, [4]uint64{sim.FileWrite | file, 0, 16, 7 << 32}, [4]uint64{0, 16}),
+			op(0, 6, [4]uint64{sim.FileFsync | file}, [4]uint64{}),
+			op(1, c.opened, [4]uint64{sim.FileOpen, oRDONLY}, [4]uint64{0, 2}),
+			op(1, 12, c.in, c.out),
+		}, nil); broken != c.broken {
+			t.Errorf("%s: broken %v, want %v", c.name, broken, c.broken)
+		}
+	}
+}
+
 // Close-to-open promises nothing to a handle opened before another node's write: with no open
 // between, as SQLite's multiplex VFS keeps every chunk file of a database open, the handle reads
 // its node's pages until the node's attributes of the file time out, a second in Tier 1, and at

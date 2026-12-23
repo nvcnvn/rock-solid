@@ -8,6 +8,25 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
+// pick returns the place in the queue of the request to answer when i is asked for: i, or, i a READ, the first WRITE of
+// its bytes sent before it. A daemon answering that READ first has the kernel cache the old bytes over the write, once a
+// new mtime dropped the page.
+func (d *daemon) pick(i int) int {
+	var r, w fuseproto.Request
+	if err := fuseproto.Decode(d.queue[i], &r); err != nil {
+		d.t.Fatal(err)
+	}
+	for j := 0; r.Opcode == fuseproto.OpRead && j < i; j++ {
+		if err := fuseproto.Decode(d.queue[j], &w); err != nil {
+			d.t.Fatal(err)
+		}
+		if w.Opcode == fuseproto.OpWrite && w.NodeID == r.NodeID && w.Offset < r.Offset+uint64(r.Size) && r.Offset < w.Offset+uint64(w.Size) {
+			return j
+		}
+	}
+	return i
+}
+
 // A page a write filled whole can leave the cache before its WRITE goes out: here an open without
 // keep_cache drops it while the write waits for the next page's lock, and a READ sent meanwhile
 // puts the old bytes back as current, a READ the daemon cannot hold behind a WRITE it has not seen

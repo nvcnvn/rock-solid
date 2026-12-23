@@ -182,7 +182,7 @@ func (pr *runProc) next() {
 		off, n := 8*int64(rng.Below(uint64(r.sizes[pr.ino]+sim.PageSize)/8)), 8*int(rng.Range(1, 1024))
 		switch k := rng.Below(5); {
 		case k == 0 && pr.id != 0:
-			p.Fsync()
+			syncEither(p, off)
 		case k < 2:
 			p.MapRead(off, n)
 		default:
@@ -315,4 +315,14 @@ func (pr *runProc) endClose() {
 	}
 	now := r.s.Time()
 	pr.p.EndClose(!r.faulted(d.k, pr.openAt, now) && !within(r.takes[d.k], pr.openAt, now) && !within(r.refusedAt[d.k][pr.ino], pr.openAt, now))
+}
+
+// syncEither syncs p's file, by fdatasync for every other multiple of 8 v is, so that a run takes
+// both and draws nothing more.
+func syncEither(p *sim.Process, v int64) {
+	if v/8%2 == 0 {
+		p.Fdatasync()
+	} else {
+		p.Fsync()
+	}
 }
