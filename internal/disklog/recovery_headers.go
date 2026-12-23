@@ -1,6 +1,7 @@
 package disklog
 
 import (
+	"encoding/binary"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -35,6 +36,9 @@ func (r *Recovery) onHeader(ctx *core.Context, slot int, out *Output) {
 	if r.headAgain[slot] != s && r.strayFirst(img) {
 		r.headAgain[slot] = s
 		r.issue(ioHeader, slot, core.Action{Kind: core.ActDiskRead, LBA: r.sb.LBA(s, 0), Buf: r.hdrBufs[slot], Len: 2 * core.BlockSize}, out)
+		return
+	}
+	if _, err := DecodeSegmentHeader(img); binary.LittleEndian.Uint64(img[sgLogID:]) == r.sb.LogID && r.later(ctx, err, s, 0, out) {
 		return
 	}
 	r.classify(s, img)

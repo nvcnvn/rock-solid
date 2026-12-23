@@ -1082,7 +1082,7 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 func (s *Store) writeItems(ctx *core.Context, o *op, first, last uint16) error {
 	pool, c := s.chunks[o.chunk].pool, s.chunks[o.chunk].id
 	count := last - first + 1
-	if count <= s.maxWrite || count == core.BlocksPerChunk && s.log.SlotAvailable() {
+	if count <= s.maxWrite || count == core.BlocksPerChunk && s.log.SlotAvailable(ctx.Pool, o.req.Buf) {
 		o.items = append(o.items, item{entry: disklog.WriteEntry(pool, c, o.version, first, count), buf: o.req.Buf})
 		o.req.Buf = core.NoBuf
 		return nil

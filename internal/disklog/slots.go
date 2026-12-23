@@ -105,12 +105,23 @@ func (l *Log) checkSlots() {
 // Slots is how many chunk slots a slot segment holds, 0 on a disk whose segments are smaller than a chunk.
 func (l *Log) Slots() uint16 { return l.slots.per }
 
-// SlotAvailable reports whether a whole chunk submitted now goes to a chunk slot: the disk has
-// slots and one is free, in a slot segment or a free segment outside the reserve. Otherwise the
-// chunk goes to the log as several items.
-func (l *Log) SlotAvailable() bool {
+// SlotAvailable reports whether the whole chunk in buf, submitted now, goes to a chunk slot: the disk has
+// slots and one is free, in a slot segment or a free segment outside the reserve, and no block of the
+// chunk reads as a header. Otherwise the chunk goes to the log as several items.
+func (l *Log) SlotAvailable(pool core.BufPool, buf core.IOBuf) bool {
 	_, _, _, ok := l.slotFor()
-	return l.err == nil && ok
+	return l.err == nil && ok && (buf == core.NoBuf || !headerLike(pool.Bytes(buf)))
+}
+
+// headerLike reports whether a block of a chunk's data begins as a segment's or a record's header does. A slot
+// segment has no header, so where recovery cannot tell one by its records it reads its blocks for headers.
+func headerLike(data []byte) bool {
+	for ; len(data) >= core.BlockSize; data = data[core.BlockSize:] {
+		if isRecordMagic(string(data[:len(recordMagic)])) || string(data[:len(segmentMagic)]) == segmentMagic {
+			return true
+		}
+	}
+	return false
 }
 
 // SlotsInUse appends the first LBA of every chunk slot in use.

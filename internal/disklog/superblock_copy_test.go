@@ -42,21 +42,32 @@ func superblockTrace(res *recovered) (*recovered, []string) {
 	return res, res.trace[:i+1]
 }
 
+// versionTwo makes the superblock at lba one of format version 2, its checksum good.
+func (h *harness) versionTwo(lba core.LBA) {
+	b := slices.Clone(h.read(lba, 1))
+	b[8] = 2
+	disklog.FixSegmentCRC(b)
+	h.disk.Put(lba, b)
+}
+
 func TestSuperblockCopyRepairsADamagedCopy(t *testing.T) {
 	cases := []struct {
 		name  string
 		flip  core.LBA
+		byte  int
 		trace []string
 	}{
-		{"bit flip in block 0's log ID", 0, scanned("write 0+1 io%d", "fsync io%d", "read 64+2 io%d")},
-		{"bit flip in the copy's log ID", 63, []string{"read 0+1 io101", "read 63+1 io102", "write 63+1 io103", "fsync io104", "read 64+2 io105"}},
+		{"bit flip in block 0's log ID", 0, 17, scanned("write 0+1 io%d", "fsync io%d", "read 64+2 io%d")},
+		{"bit flip in block 0's version", 0, 8, scanned("write 0+1 io%d", "fsync io%d", "read 64+2 io%d")},
+		{"bit flip in the copy's log ID", 63, 17, []string{"read 0+1 io101", "read 63+1 io102", "write 63+1 io103", "fsync io104", "read 64+2 io105"}},
+		{"bit flip in the copy's version", 63, 8, []string{"read 0+1 io101", "read 63+1 io102", "write 63+1 io103", "fsync io104", "read 64+2 io105"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			h := formatted(t, gib, testConfig(0))
 			h.twoBlockWrites(3)
 			want := h.log.Superblock()
-			h.disk.FlipBit(c.flip, 17, 0x04)
+			h.disk.FlipBit(c.flip, c.byte, 0x04)
 			res, trace := superblockTrace(h.reopen())
 			if !slices.Equal(trace, c.trace) {
 				t.Fatalf("trace %q, want %q", trace, c.trace)
@@ -93,7 +104,6 @@ func TestSuperblockCopyNeverOverwritesAReusedBlock0(t *testing.T) {
 		{"zeros", func(h *harness) { h.disk.Put(0, make([]byte, core.BlockSize)) }, disklog.ErrBadMagic},
 		{"another format", func(h *harness) { h.disk.Put(0, efi) }, disklog.ErrBadMagic},
 		{"bit flip in the magic", func(h *harness) { h.disk.FlipBit(0, 3, 1) }, disklog.ErrBadMagic},
-		{"bit flip in the version", func(h *harness) { h.disk.FlipBit(0, 8, 2) }, disklog.ErrBadVersion},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -335,11 +345,12 @@ func TestASuperblockOfAnotherFormatVersionSaysSo(t *testing.T) {
 		damage func(h *harness)
 	}{
 		{"block 0 and the copy", func(h *harness) {
-			h.disk.FlipBit(0, 8, 2)
-			h.disk.FlipBit(63, 8, 2)
+			h.versionTwo(0)
+			h.versionTwo(63)
 		}},
+		{"block 0, the copy this version's, as an upgrade cut in half leaves them", func(h *harness) { h.versionTwo(0) }},
 		{"block 0, the copy zeros", func(h *harness) {
-			h.disk.FlipBit(0, 8, 2)
+			h.versionTwo(0)
 			h.disk.Put(63, make([]byte, core.BlockSize))
 		}},
 	}
@@ -348,8 +359,8 @@ func TestASuperblockOfAnotherFormatVersionSaysSo(t *testing.T) {
 			h := formatted(t, gib, testConfig(0))
 			c.damage(h)
 			res := h.recover(disklog.ModeOpen)
-			if !errors.Is(res.err, disklog.ErrBadVersion) {
-				t.Fatalf("recovery: %v, want ErrBadVersion", res.err)
+			if !errors.Is(res.err, disklog.ErrBadVersion) || !strings.Contains(res.err.Error(), "start that release on this disk") {
+				t.Fatalf("recovery: %v, want ErrBadVersion that says to start the later release", res.err)
 			}
 			h.wantOnlyReads(res)
 		})

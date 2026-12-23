@@ -100,11 +100,11 @@ func DecodeSegmentHeader(b []byte) (SegmentHeader, error) {
 	if string(b[:len(segmentMagic)]) != segmentMagic {
 		return SegmentHeader{}, ErrBadMagic
 	}
-	if binary.LittleEndian.Uint16(b[sgVersion:]) != FormatVersion {
-		return SegmentHeader{}, ErrBadVersion
-	}
 	if core.GetCRC32C(b[sgCRC:]) != core.CRC32CUpdate(headerCRC(b, sgCRC), zeroSectors[:]) {
 		return SegmentHeader{}, ErrBadChecksum
+	}
+	if binary.LittleEndian.Uint16(b[sgVersion:]) != FormatVersion {
+		return SegmentHeader{}, ErrBadVersion
 	}
 	if !isZero(b[segmentHeaderSize:]) {
 		return SegmentHeader{}, ErrMalformed
