@@ -436,6 +436,46 @@ func TestAFailedGatedWriteKeepsItsVersion(t *testing.T) {
 	}
 }
 
+// The records of a primary's 4.2 resolve one by one: its data finds no free segment while its writer entry is still in a
+// round. The next write of the chunk comes before that entry resolves, with room in the log again. The disk reports no
+// version above 4.1 whole, as it lacks 4.2's blocks: peering would keep them on its word.
+func TestAPrimarysDiskIsNotWholePastAVersionItFailed(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testConfig())
+	kept := h.gated(chunkC, 0, fill(core.BlockSize, 1), 4)
+	h.settle()
+	h.commit(chunkC, MakeVersion(4, 1))
+	h.settle()
+	if v := h.ok(kept); v != MakeVersion(4, 1) {
+		t.Fatalf("the first write answered %#x", v)
+	}
+	ci := h.s.chunkSlot(testPool, chunkC)
+	cs := &h.s.chunks[ci]
+	v := MakeVersion(4, 2)
+	oi := h.s.newOp(opWrite, Request{Pool: testPool, Chunk: chunkC, Gated: true, Interval: 4})
+	o := &h.s.ops[oi]
+	o.chunk, o.prevVer, o.version, o.left = ci, cs.version, v, 2
+	o.items = append(o.items, item{entry: disklog.WriterEntry(testPool, chunkC, v, 1, 1, 1, 1, 1)}, item{entry: disklog.WriteEntry(testPool, chunkC, v, 1, 1)})
+	cs.version = v
+	cs.pending = append(cs.pending, oi)
+	h.s.itemFailed(&h.ctx, oi, 1, disklog.ErrNoSpace, &h.out)
+	h.take()
+	next := h.gated(chunkC, 2, fill(core.BlockSize, 3), 4)
+	o = &h.s.ops[oi]
+	o.items[0].state = itemDurable
+	if h.s.itemDone(oi, &h.out) {
+		h.s.mapResolved(&h.ctx, ci, &h.out)
+	}
+	h.take()
+	h.settle()
+	if got := h.s.Whole(testPool, chunkC); got != MakeVersion(4, 1) {
+		t.Fatalf("the disk reports %#x whole without 4.2's blocks", got)
+	}
+	if r := h.reply(next); statusOf(r.Err) != StatusRefused {
+		t.Fatalf("the write after 4.2 answered %+v, want refused, to be sent again", r)
+	}
+}
+
 // Settle refuses a chunk whose gated write has a record neither durable nor failed, settling nothing, and settles it once the record is durable.
 func TestSettleWaitsForTheChunksWritesToResolve(t *testing.T) {
 	h := newHarness(t, testConfig())

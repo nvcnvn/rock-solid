@@ -214,7 +214,7 @@ type chunkState struct {
 	waiting []int32
 	// held is whether write admission holds the chunk's next write back.
 	held bool
-	// failed is the lowest version a member's write or punch of the chunk failed at, after which the chunk's later versions of that interval are refused, so a member never logs one without the versions below it.
+	// failed is the lowest version of its interval a write or punch of the chunk failed at, a member's or one a primary may have sent, after which the chunk's later versions of that interval are refused, so a disk never logs one without the versions below it.
 	failed uint64
 	// ordered is the version of the chunk's last write or punch the store ordered, which a gated
 	// one that fails before it is ordered leaves behind version.
@@ -734,6 +734,9 @@ func (s *Store) orderWaiting(ctx *core.Context, ci int32, out *Output) {
 		}
 		if o.err == nil && cs.failed != 0 && o.req.Version > cs.failed && o.req.Version>>32 == cs.failed>>32 {
 			o.err = ErrVersion
+		}
+		if o.err == nil && o.req.Gated && !o.req.Recover && cs.failed != 0 && o.req.Interval == intervalOf(cs.failed) {
+			o.err = ErrDropped
 		}
 		if o.err == nil && o.kind == opWrite && !s.admitWrite(ctx, ci, o) {
 			return

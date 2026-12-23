@@ -56,8 +56,14 @@ func (s *Store) giveBack(cs *chunkState, o *op) {
 
 // memberFailed notes that op o failed if it is a member's, so the chunk's later versions of its interval are refused from then on.
 func (s *Store) memberFailed(o *op) {
-	if cs := &s.chunks[o.chunk]; o.req.Version != 0 && (cs.failed == 0 || o.req.Version < cs.failed) {
-		cs.failed = o.req.Version
+	if o.req.Version != 0 {
+		s.versionFailed(&s.chunks[o.chunk], o.req.Version)
+	}
+}
+
+func (s *Store) versionFailed(cs *chunkState, v uint64) {
+	if intervalOf(cs.failed) != intervalOf(v) || v < cs.failed {
+		cs.failed = v
 	}
 }
 
@@ -119,6 +125,10 @@ func (s *Store) itemFailed(ctx *core.Context, oi, ii int32, err error, out *Outp
 		o.err = err
 	}
 	s.memberFailed(o)
+	if o.req.Gated && !o.req.Recover && !o.unsent {
+		// Members may hold the version, and other records of it may still be in a round.
+		s.versionFailed(&s.chunks[o.chunk], o.version)
+	}
 	return s.itemDone(oi, out)
 }
 
