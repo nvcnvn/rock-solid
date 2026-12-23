@@ -125,6 +125,10 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
 		}
 		s.lose(&it)
 		s.breakConn(c)
+	case s.set.LinkQueue > 0 && s.nodes[from.Node].pool.Used() >= s.set.LinkQueue && s.onLink(c, from) >= s.set.LinkQueue:
+		s.full++
+		s.lose(&it)
+		s.breakConn(c)
 	default:
 		it.at = s.now + s.set.NetDelay + core.Tick(s.rand.Below(uint64(s.set.NetJitter)+1)) + s.queued(n.id, a.Peer.Node)
 		s.items = append(s.items, it)
@@ -143,6 +147,19 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
 		}
 	}
 }
+
+// onLink is the bytes of its pool from has on their way on c.
+func (s *Scheduler) onLink(c *conn, from core.NodeID) (n int) {
+	for i := range s.items {
+		if it := &s.items[i]; it.kind == ChooseDeliver && it.conn == c.id && it.from == from && it.act.Msg.Buf != core.NoBuf && it.data == nil {
+			n += len(s.nodes[from.Node].pool.Bytes(it.act.Msg.Buf))
+		}
+	}
+	return n
+}
+
+// LinksFull is how many connections LinkQueue broke.
+func (s *Scheduler) LinksFull() int { return s.full }
 
 // connect is the connection from's sends to to go on, opening one if from has none; a new one fails first, at to, any older one to has not seen fail, as the peer's driver does when the restarted side connects again.
 // One to an unlisted node never reaches it, so that end sees nothing of it.

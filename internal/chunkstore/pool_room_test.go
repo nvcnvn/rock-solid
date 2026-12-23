@@ -14,7 +14,7 @@ import (
 // storageLoopPool is a storage node's pool for a disk's loop, poolBytes of cmd/rock-solid.
 const storageLoopPool = 64 << 20
 
-// roomLoad is, on up to 600 MiB of pools, so that its tests run one after another, mounts' writes to the PGs of a cluster of four storage nodes, all over one link a node as a mount's are. Each goes
+// roomLoad is, on up to 600 MiB of pools, so that its tests run one after another, mounts' writes to the PGs of a cluster of four storage nodes, all from one node. Each goes
 // again as the chunk client's: once answered, after a pause once refused, and after ClientResendAfter with no answer.
 type roomLoad struct {
 	*rcluster
@@ -58,6 +58,7 @@ func newRoomLoad(t *testing.T, members ...[3]uint32) *roomLoad {
 	}
 	set := sim.DefaultSettings()
 	set.PoolBytes, set.PoolOn = storageLoopPool, map[uint32]int{4: 256 << 20} // the client's, which has every write in flight
+	set.LinkQueue = 0 // one node sends for many mounts, whose links are their own
 	set.Use = MsgUse
 	set.KeepFree[0], set.KeepFree[1] = PoolKeeps(storageLoopPool)
 	s := &roomLoad{rcluster: newRClusterOn(t, tbl, sim.New(1, set)), ids: map[uint32]core.RequestID{}, data: bytes.Repeat([]byte{4}, core.ChunkSize)}
