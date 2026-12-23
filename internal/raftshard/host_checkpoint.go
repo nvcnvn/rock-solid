@@ -38,7 +38,7 @@ func (h *Host) WritePieces(ctx *core.Context, out *disklog.Output) error {
 			continue
 		}
 		alloc := ctx.Pool.Alloc
-		if !slices.ContainsFunc(h.pieces, func(p remotePiece) bool { return !p.failed }) {
+		if len(h.pieces) == 0 {
 			alloc = ctx.Pool.AllocCleaning
 		}
 		buf, err := alloc(len(f.next))
@@ -82,27 +82,22 @@ func (h *Host) pieceDurable(t disklog.Ticket, ref disklog.BlobRef) bool {
 	return true
 }
 
-// FlushFailed ends the shards on the round driver's part of a due checkpoint that failed and
-// appends to dead the pieces no run holds. A shard that wrote all it had keeps the runs it wrote,
-// as its tree does, and the next checkpoint names them; another's pieces are dead.
-func (h *Host) FlushFailed(dead []disklog.BlobRef) []disklog.BlobRef {
-	h.cp = 0
-	for i := range h.pieces {
-		h.pieces[i].failed = true
-	}
+// FlushFailed ends the shards on the round driver's part of a due checkpoint that failed. Which of
+// the pieces a shard wrote are dead only its tree knows, as it keeps the runs and merge steps it
+// wrote whole for the next checkpoint to name: every piece it was mailed stays live until the shard
+// replies it dead (RemoteDead). The log itself drops one it was not, as that lands after the failure.
+func (h *Host) FlushFailed() {
+	h.cp, h.pieces = 0, h.pieces[:0]
 	for i := range h.remote {
 		rs := &h.remote[i]
 		f := rs.flush
 		if f == nil {
 			continue
 		}
-		if f.done {
-			rs.keep(f)
-		} else {
-			dead = append(dead, f.pieces...)
+		if h.plantGuessDead && !f.done {
+			h.gone, f.pieces = append(h.gone, f.pieces...), nil
 		}
-		rs.flush = nil
+		rs.unnamed, rs.flush = append(rs.unnamed, f.pieces...), nil
 		h.mail = append(h.mail, Mail{Kind: MailFlushFailed, Loop: rs.loop, Shard: rs.id})
 	}
-	return dead
 }

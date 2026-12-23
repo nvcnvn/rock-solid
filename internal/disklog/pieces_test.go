@@ -140,3 +140,48 @@ func TestRebuildHoldsMetadataSegmentsUntilItsManifestIsNamed(t *testing.T) {
 	}
 	h.close()
 }
+
+// A checkpoint fails for want of room for one tree's piece while another's are still being written.
+// That tree's flush ended with the checkpoint, so nobody can name them or report them dead once
+// they land: the log drops them itself, those that share a block of one record too, or their segment could not be cleaned until a restart, on a disk
+// that is full.
+func TestAPieceThatLandsAfterItsCheckpointFailedIsDead(t *testing.T) {
+	h := slotHarness(t, 16, 8, mergeConfig(1))
+	h.victim = true
+	for i := uint32(0); disklog.FreeSegments(h.log) > 1; i++ {
+		h.put(disklog.Hot, h.write(i, 8, uint64(i)))
+	}
+	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner}, {Owner: runOwner + 1}}); err != nil {
+		t.Fatal(err)
+	}
+	var tks []disklog.Ticket
+	for i := range 6 {
+		tks = append(tks, h.mergePiece(1, runOwner, 100, uint64(i)))
+	}
+	it := h.blob(disklog.BlobRun, runOwner+1, 100, 2)
+	if _, err := h.log.CheckpointPiece(&h.ctx, runOwner+1, it.Buf, 100, true, &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	if !h.log.CheckpointStalled() || h.log.InFlight() == 0 {
+		t.Fatalf("the checkpoint stalled %v with %d rounds in flight, want one waiting for room and one in flight", h.log.CheckpointStalled(), h.log.InFlight())
+	}
+	h.log.FailStalled(&h.ctx, &h.out)
+	h.absorb()
+	h.run()
+	if len(h.eventsOf(disklog.CheckpointFailed)) != 1 {
+		t.Fatalf("the checkpoint did not fail: %+v", h.events)
+	}
+	shared := false
+	for _, tk := range tks {
+		ref := refOf(h.durableOf(tk), tk)
+		if disklog.HoldsLivePiece(h.log, ref) || h.liveOf(ref.Segment) != 0 {
+			t.Fatalf("piece %+v landed after its checkpoint failed and is live, its segment with %d live blocks", ref, h.liveOf(ref.Segment))
+		}
+		shared = shared || ref.Entry > 0
+	}
+	if !shared {
+		t.Fatal("no two pieces landed in one record, whose blocks they would share")
+	}
+	h.close()
+}
