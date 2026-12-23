@@ -22,7 +22,7 @@ const PageSize = 4096
 // begin with the errno; a write's, an append's and a copy's go on with the bytes written, a
 // write's then with 1 if a page it filled whole left the page cache before its WRITE went out, so
 // that a READ may have put the old bytes back as current, a race of fuse_fill_write_pages no
-// daemon sees, and an append's fourth word with the offset it wrote at; a read's with the bytes
+// daemon sees, and with 1 if it synced its bytes (WriteSynced), and an append's fourth word with the offset it wrote at; a read's with the bytes
 // returned, then with what its 8-byte words say when each holds id<<32 | its offset/8: the least
 // ID among the words that are not zero, a word holding another offset counting as ID 0, and the
 // offset of the first zero word, or of the read's end if none is.
@@ -400,7 +400,7 @@ type Process struct {
 	req                []*page
 	lockedLast         bool
 	attrDrop           core.Tick
-	appending          bool
+	appending, syncing bool
 	reqStart, reqCount int64
 }
 
@@ -954,5 +954,10 @@ func (p *Process) finishWrite(errno int32) {
 		p.finish([OpWords]uint64{uint64(errno), uint64(p.written), 0, uint64(p.wbase)})
 		return
 	}
-	p.finish([OpWords]uint64{uint64(errno), uint64(p.written)})
+	synced := uint64(0)
+	if p.syncing && errno == 0 {
+		synced = 1
+	}
+	p.syncing = false
+	p.finish([OpWords]uint64{uint64(errno), uint64(p.written), 0, synced})
 }

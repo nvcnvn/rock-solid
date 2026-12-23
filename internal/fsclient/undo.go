@@ -40,7 +40,7 @@ func (m *Machine) undone(o *op, n *node) bool {
 	if !o.asked || o.creds.Call != CallWrite || m.plant.undoCuts {
 		return false
 	}
-	n.written = min(n.written, o.from+n.shift)
+	n.written, n.acked = min(n.written, o.from+n.shift), min(n.acked, o.from+n.shift)
 	return true
 }
 

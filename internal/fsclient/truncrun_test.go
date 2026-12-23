@@ -89,6 +89,8 @@ type ghostWrite struct {
 	called, under core.Tick
 	synced        core.Tick
 	lost          bool
+	// parts is set for one sent as WRITEs of a page each, each committed by itself (WriteSynced).
+	parts bool
 	// died is when its daemon crashed, 0 until then, and size the largest its file had from its call
 	// to that, or as a Txn the daemon had sent committed it later: no client committed its bytes past it.
 	died core.Tick
@@ -328,11 +330,15 @@ func (pr *runProc) truncNext() {
 			}
 			n := 8 * int64(rng.Range(1, 1024))
 			r.ids++
-			w := &ghostWrite{op: len(r.hist.Ops()), daemon: pr.d.k, ino: pr.ino, off: uint64(off), end: uint64(off + n), called: pr.truncCalled, under: pr.truncAt, size: r.tg.size[pr.ino]}
+			w := &ghostWrite{op: len(r.hist.Ops()), daemon: pr.d.k, ino: pr.ino, off: uint64(off), end: uint64(off + n), called: pr.truncCalled, under: pr.truncAt, size: r.tg.size[pr.ino], parts: r.ids%2 == 1}
 			r.tg.writes[r.ids] = w
 			r.tg.byIno[pr.ino] = append(r.tg.byIno[pr.ino], w)
 			r.tape.Record(pr.ino, uint64(off+n), pr.d.k, "client %d on daemon %d: write %d bytes at %d of %s (inode %#x)", pr.client, pr.d.k, n, off, pr.name, pr.ino)
-			p.Write(off, words(r.ids, off, int(n)))
+			if w.parts {
+				p.WriteSynced(off, words(r.ids, off, int(n)), sim.PageSize)
+			} else {
+				p.Write(off, words(r.ids, off, int(n)))
+			}
 			r.sizes[pr.ino] = max(size, off+n)
 		case k == 3 && r.recreates && rng.Chance(1, 2):
 			r.tape.Record(pr.ino, 0, pr.d.k, "client %d on daemon %d: create %s (inode %#x) over itself with O_TRUNC", pr.client, pr.d.k, pr.name, pr.ino)
@@ -362,7 +368,7 @@ func (r *fsRun) refusedUnder(k int, ino, off, end uint64, since, until core.Tick
 
 // covers notes that inode ino grew to size. That commits the bytes below it of every write but those
 // of a crashed daemon, whose own Txn it is only when size is the end of one of its writes, or of a
-// write's part in a chunk, or that of a truncate that never returned.
+// write's part in a chunk or of one that syncs, or that of a truncate that never returned.
 func (r *fsRun) covers(ino, size uint64) {
 	cut := slices.ContainsFunc(r.hist.Ops(), func(op sim.Op) bool {
 		return op.Input[0] == sim.FileTruncate|ino<<8 && op.Input[1] == size && !op.Done
@@ -370,7 +376,7 @@ func (r *fsRun) covers(ino, size uint64) {
 	ws := r.tg.byIno[ino]
 	for _, w := range ws {
 		if w.died == 0 || cut || slices.ContainsFunc(ws, func(x *ghostWrite) bool {
-			return x.died == w.died && (size == x.end || size%core.ChunkSize == 0 && x.off < size && size < x.end)
+			return x.died == w.died && (size == x.end || x.off < size && size < x.end && (size%core.ChunkSize == 0 || x.parts && (size-x.off)%sim.PageSize == 0))
 		}) {
 			w.size = max(w.size, size)
 		}

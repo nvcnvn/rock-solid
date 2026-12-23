@@ -34,7 +34,10 @@ type node struct {
 	// every write acknowledged, which a commit compares: one sent before the last can be
 	// acknowledged after it. wctime is the ctime of the attributes the node sent
 	// the write that written is the end of under: a drain cuts one sent before its truncate.
+	// acked is the end of those answered: a WRITE that syncs counts from when its bytes landed, before
+	// its answer.
 	written   uint64
+	acked     uint64
 	wctime    int64
 	wrote     bool
 	lastWrite int64

@@ -14,12 +14,13 @@ line is linked; this page says what to expect.
 - **Close-to-open consistency across nodes:** a file closed on one node and opened on another shows every
   write made before the close, and an open by path finds the file a create or rename committed before it.
   ([Cache coherence](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#cache-coherence-tiers))
-- **`fsync` and `fdatasync` promise two things once they return:** the bytes are on every up copy,
-  and other nodes see them. A machine that dies right after loses nothing they covered, and whoever then opens
-  the file or takes its lock on another node reads it, so a database can be started again on any node. A
-  program there that had the file open all along reads it within a second. NFS promises the same: the server
-  stores the data at the call, and clients check for a change at an open, a lock, or when their cached
-  attributes run out (after 3 to 60 s by default, against 1 s here).
+- **`fsync`, `fdatasync` and a write through `O_SYNC` or `O_DSYNC` promise two things once they return:**
+  the bytes are on every up copy, and other nodes see them. A machine that dies right after loses nothing
+  they covered, and whoever then opens the file or takes its lock on another node reads it, so a database
+  can be started again on any node. A program there that had the file open all along reads it within a
+  second. NFS promises the same: the server stores the data at the call, and clients check for a change at
+  an open, a lock, or when their cached attributes run out (after 3 to 60 s by default, against 1 s here).
+  A `copy_file_range` into a file opened with either flag is the exception: call `fsync` after it.
   ([Modification time](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#modification-time))
 - **`flock` and `fcntl` locks hold across nodes,** and a process that takes a file's lock reads what
   every earlier holder, on any node, wrote under it (with `read` or `pread`; `sendfile` and `mmap` need one step
