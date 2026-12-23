@@ -1149,7 +1149,7 @@ class Run:
         done = [f for f in self.faults if f["planned"]]
         lines.append(f"  faults: {len(done)}" + (" (" + ", ".join(f"{k} {n}" for k, n in collections.Counter(f["kind"] for f in done).items()) + ")" if done else "")
                      + f"; slowest back to healthy: {max([f.get('healthy', 0) for f in done], default=0)} s; unplanned outages: {len(self.faults) - len(done)}")
-        lines.append("  load: " + (", ".join(f"{k} {n}" for k, n in sorted(self.oks.items())) or "none") + f"; calls a fault failed, as it may: {sum(self.expected.values())}")
+        lines.append("  rounds: " + (", ".join(f"{k} {n}" for k, n in sorted(self.oks.items())) or "none counted") + f"; calls a fault failed, as it may: {sum(self.expected.values())}")
         if h:
             lines.append(f"  history: {h['ops']} operations, {h['reads']} reads ({h['cross_reads']} of another machine's bytes), {h['closes']} closes, {h['unended']} never ended, "
                          f"clocks known to {h['widened_ms']:.1f} ms: " + ("BROKEN" if h["break"] else "close-to-open holds"))
