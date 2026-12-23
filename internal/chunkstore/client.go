@@ -94,6 +94,8 @@ type clientOp struct {
 	at      core.Tick
 	retry   core.Tick
 	wait    uint64
+	// interval is the PG's when op was last sent.
+	interval uint32
 }
 
 // clientPlants are bugs planted in a client, each breaking one rule of its request IDs.
@@ -185,7 +187,8 @@ func (c *Client) Abandon(ctx *core.Context, out *ClientOutput) {
 func (c *Client) SetFloor(v uint64) { c.floor = max(c.floor, v) }
 
 // SetTable adopts t if it is newer than the client's table, sending at once what waited for it, what
-// has not gone yet and what went to a primary the table no longer names.
+// has not gone yet and what went to a primary the table no longer names. What went to the same primary in an earlier
+// interval of its PG goes again ClientRetryAfter after that, once: a primary that restarted dropped or refused it.
 func (c *Client) SetTable(ctx *core.Context, t Table, out *ClientOutput) {
 	if t.Epoch <= c.table.Epoch {
 		return
@@ -197,8 +200,11 @@ func (c *Client) SetTable(ctx *core.Context, t Table, out *ClientOutput) {
 			if op.wait != 0 && op.wait <= t.Epoch {
 				op.wait, op.at = 0, 0
 			}
-			if to, ok := c.primary(op); !op.sent || !ok || to != op.peer {
+			switch to, _, e, ok := c.route(op); {
+			case !op.sent || !ok || to != op.peer:
 				op.at, op.retry = 0, 0
+			case e.Interval != op.interval:
+				op.at, op.retry = min(op.at, op.last+ClientRetryAfter), 0
 			}
 		}
 	}
@@ -424,12 +430,7 @@ func (c *Client) pump(ctx *core.Context, out *ClientOutput) {
 	}
 }
 
-// primary is the loop of the primary the client's table names for op's chunk, and its PG.
-func (c *Client) primary(op *clientOp) (core.NodeID, bool) {
-	to, _, _, ok := c.route(op)
-	return to, ok
-}
-
+// route is the loop of the primary the client's table names for op's chunk, and its PG.
 func (c *Client) route(op *clientOp) (core.NodeID, core.PGID, *PGEntry, bool) {
 	p := c.table.pool(op.pool)
 	if p == nil || len(p.PGs) == 0 {
@@ -473,7 +474,7 @@ func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) bool {
 	}
 	c.emit(to, op.buf, out)
 	op.again = op.sent
-	op.sent, op.peer, op.last, op.at = true, to, ctx.Now, ctx.Now+ClientResendAfter
+	op.sent, op.peer, op.interval, op.last, op.at = true, to, e.Interval, ctx.Now, ctx.Now+ClientResendAfter
 	return true
 }
 

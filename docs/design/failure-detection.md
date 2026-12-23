@@ -18,6 +18,8 @@ What a write waits for when a machine dies, from its death to the new table; the
 | (b) The PG's primary | `node_down_after` from its last heartbeat, as nobody waits on it but clients | 4 to 5 | A slow or briefly stopped node would be marked down; the old primary's read lease, 4 s, runs out meanwhile |
 | (c) The control-plane leader and a member | The old leader's lease, then the primary's report to the new one, or `node_down_after` as in (d) | 4 to 6 | Two leaders could serve at once |
 | (d) The control-plane leader and the PG's primary | The old leader's lease, 3.2 to 4.3 s, inside `node_down_after` from the dead node's last report to the new leader | 5 to 6 | Both of the above |
+| (e) Nothing for good: the only copy's node restarts at once | Its [restart wait](epochs.md#read-leases), then a new interval | 4 to 6 | A lease its previous run granted may still run |
+| (e) The same, and the only voter with it | The voter's restart wait and election, beside the node's own wait, then the node's first membership, its disk's replay and a new interval | 7 to 8 | The same, for the leader's lease |
 
 **After a failover.** A new leader counts each disk's silence from its first event under its lease, except that a node which spoke to it until it fell silent within the failover is silent since then:
 

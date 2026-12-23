@@ -265,13 +265,13 @@ func TestNoFencedHoldersFailedWriteAppearsAfterAReadAtItsFloorMissedIt(t *testin
 
 // Planted, a primary that serves a read naming a floor while its interval ends over a failed
 // version (the sessions model's neg-read-after-fail) lets the next holder's data change under it,
-// here and in the old-table client run at seed 11.
+// here and in the old-table client run at seed 1821.
 func TestPlantedReadAfterFailBreaksTheLockRead(t *testing.T) {
 	t.Parallel()
 	if err := readAroundAFailedWrite(t, true); err == nil {
 		t.Fatal("the planted primary served the read at the floor while its interval ended")
 	}
-	breaksTheOldTableRun(t, 334, seeds.For(1, 200), func(r *readRun) { r.d.replicaPlants.readAfterFail = true })
+	breaksTheOldTableRun(t, 1821, seeds.For(1, 200), func(r *readRun) { r.d.replicaPlants.readAfterFail = true })
 }
 
 func readAroundAFailedWrite(t *testing.T, readAfterFail bool) error {
