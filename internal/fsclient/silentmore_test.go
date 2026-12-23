@@ -1,8 +1,12 @@
 package fsclient
 
 import (
+	"bytes"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -27,4 +31,55 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsClosingSilently(t *testing.T) {
 			t.Errorf("seed %d: %v", seed, err)
 		}
 	})
+}
+
+// A close after a commit of the mount's own failed is excused under the fault that failed the commit,
+// though that came before the close was called, and under no other. Seed 322126703626 of the run above:
+//  1. a writer and a reader have a file open, the writer writes inside its size, and the daemon restarts;
+//  2. the writer closes with no FLUSH, so the successor commits its mtime on its own;
+//  3. the commit's Read is answered with an error that lasts, and every open handle hears of the loss;
+//  4. the reader's close fails EIO. What was written is there: only the mtime did not move.
+func TestAReadersCloseIsExcusedUnderTheFaultThatFailedAWritersRelease(t *testing.T) {
+	for _, c := range []struct {
+		fault core.Tick
+		wants bool
+	}{{25, true}, {15, false}, {35, false}, {0, false}} {
+		h := newMount(t, Config{})
+		ino, writer := flushed(h)
+		reader := h.open(ino).Fh
+		h.ok(h.write(ino, writer, 0, words(2, 0, 64)))
+		h.successor(h.m.Handles(nil), nil)
+
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}}
+		r.hist = sim.NewHistory(r.s, 1)
+		d := &daemon{r: r, g: &Mount{m: h.m}}
+		r.ds = []*daemon{d}
+		if c.fault != 0 {
+			r.faultAt[0] = []core.Tick{c.fault}
+		}
+		r.s.Advance(20)
+		h.held = true
+		h.release(ino, writer)
+		r.seeOwnCommits(d)
+		r.s.Advance(30)
+		reads := h.reads
+		h.reads, h.held = nil, false
+		for _, rd := range reads {
+			h.m.ReadFailed(&h.ctx, rd.Token, &h.out)
+		}
+		h.serve()
+		r.seeOwnCommits(d)
+
+		r.s.Advance(40)
+		i := r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileClose | ino<<8})
+		h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: reader}), EIO)
+		r.hist.Complete(i, [sim.OpWords]uint64{uint64(EIO)})
+		pr := &runProc{d: d, p: &sim.Process{}, open: true, ino: ino, openAt: 10}
+		if got := r.excused(pr, r.hist.Ops()[i], int32(EIO)); got != c.wants {
+			t.Errorf("a fault at %d, the writer's commit from 20 to 30: the reader's close at 40 excused %v, want %v", c.fault, got, c.wants)
+		}
+		if got := h.read(ino, h.open(ino).Fh, 0, 64); !bytes.Equal(got, words(2, 0, 64)) {
+			t.Errorf("after the failed commit the file reads %x, not what the writer wrote", got)
+		}
+	}
 }

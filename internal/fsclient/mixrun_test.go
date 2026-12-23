@@ -70,9 +70,6 @@ type mixRun struct {
 	// letGos are the history indexes of the calls letting go of a lock, an unlock or a holder's
 	// close, from their invocation.
 	letGos []int
-	// ownCommits are, per daemon, the times its mount committed a file on its own, for a lock it
-	// let go of, to 0 while it does: also as a successor settles its predecessor's, in no call.
-	ownCommits [maxClients][]ownCommitted
 	// logBytes counts the bytes of every append asked for, which bounds the log's size.
 	logBytes int
 	// appendErr, rangeErr and counterErr are the first breaks of their invariants.
@@ -118,10 +115,7 @@ type ownCommitted struct {
 
 // seeOwnCommits notes the commits of daemon d's mount's own that began or ended in its pass.
 func (r *fsRun) seeOwnCommits(d *daemon) {
-	if r.mix == nil {
-		return
-	}
-	now, cs := r.s.Time(), r.mix.ownCommits[d.k]
+	now, cs := r.s.Time(), r.ownCommits[d.k]
 	open := func(ino uint64) bool { return d.g.m != nil && d.g.m.committing(ino) }
 	for i := range cs {
 		if cs[i].to == 0 && !open(cs[i].ino) {
@@ -135,7 +129,7 @@ func (r *fsRun) seeOwnCommits(d *daemon) {
 			}
 		}
 	}
-	r.mix.ownCommits[d.k] = cs
+	r.ownCommits[d.k] = cs
 }
 
 type counted struct {
@@ -658,22 +652,20 @@ func (r *fsRun) unansweredGrant(pr *runProc, op sim.Op) bool {
 	return failed
 }
 
-// letGoLost reports whether, in the mixed run, a let-go of inode ino by a process of daemon k, an
-// unlock or a close, or a commit of its mount's own for one, that ran between from and to, or still runs, ran across a fault, which may
-// have failed its commit: the mount lets go all the same and tells every handle open on the file,
-// whose next fsync or close then reports the loss. It counts a let-go from its call, not from when
-// its process took it in, as a lingering locker may not have yet.
+// letGoLost reports whether a commit of inode ino that daemon k's mount made on its own, or, in the
+// mixed run, a let-go of ino by a process of k's, an unlock or a close, that ran between from and to,
+// or still runs, ran across a fault, which may have failed its commit: the mount lets go all the
+// same and tells every handle open on the file, whose next fsync or close then reports the loss. It
+// counts a let-go from its call, not from when its process took it in, as a lingering locker may not
+// have yet.
 func (r *fsRun) letGoLost(k int, ino uint64, from, to core.Tick) bool {
-	if r.mix == nil {
-		return false
-	}
-	return slices.ContainsFunc(r.mix.ownCommits[k], func(c ownCommitted) bool {
+	return slices.ContainsFunc(r.ownCommits[k], func(c ownCommitted) bool {
 		end := c.to
 		if end == 0 {
 			end = r.s.Time()
 		}
 		return c.ino == ino && c.from <= to && end >= from && within(r.faultAt[k], c.from, end)
-	}) || slices.ContainsFunc(r.mix.letGos, func(i int) bool {
+	}) || r.mix != nil && slices.ContainsFunc(r.mix.letGos, func(i int) bool {
 		op := r.hist.Ops()[i]
 		end := op.Complete
 		if !op.Done {
@@ -888,7 +880,7 @@ func TestASettlesCommitAcrossAFaultExcusesTheFilesCloses(t *testing.T) {
 		if c.faultAt != 0 {
 			r.faultAt[0] = []core.Tick{c.faultAt}
 		}
-		r.mix.ownCommits[0] = []ownCommitted{{ino: ino, from: 20, to: c.to}}
+		r.ownCommits[0] = []ownCommitted{{ino: ino, from: 20, to: c.to}}
 		pr := &runProc{d: r.ds[0], p: &sim.Process{}, open: true, ino: ino, openAt: 10}
 		r.s.Advance(40)
 		i := r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileClose | ino<<8})
