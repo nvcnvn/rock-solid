@@ -91,10 +91,19 @@ func (m *metaRep) boot(n *sim.Node) {
 		if m.s, err = meta.NewShard(cfg); err != nil {
 			m.r.t.Fatal(err)
 		}
+		m.traced()
 		m.out.Reset()
 		m.s.Start(ctx, &m.out)
 		return m.finish(ctx, acts)
 	})
+}
+
+// traced has the replica record its steps, if the run keeps those of its purges.
+func (m *metaRep) traced() {
+	if f := m.r.conform; f != nil && f.purges {
+		m.s.SetTrace(f.on(uint32(m.i)))
+		m.sv.SetTrace(f.on(uint32(m.i)))
+	}
 }
 
 func (m *metaRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
