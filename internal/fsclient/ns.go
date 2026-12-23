@@ -380,7 +380,7 @@ func setTime(t uint64, ns uint32) int64 { return int64(t)*1e9 + int64(ns) }
 // then looks at the bytes it would show. A CREATE with O_TRUNC of a file another node created first truncates it
 // here, as the kernel, which takes the file for created, sends no SETATTR, and then opens it.
 // A size is compared with the one its own fetch reads, never the one held, which another node's
-// close may have passed. A file's mtime set by the caller commits the node's writes acknowledged
+// close may have passed; one that only the node's own uncommitted writes reach is committed. A file's mtime set by the caller commits the node's writes acknowledged
 // before it, their size included, so no later commit moves it back to their time.
 func (m *Machine) setattr(o *op, out *Output) {
 	ino := o.req.NodeID
@@ -438,7 +438,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			was = shown(n).Size
 		}
 		b, f := a, o.fields[:0]
-		switch resize = resize && s.Size != shown(n).Size; {
+		switch resize = resize && (s.Size != shown(n).Size || s.Size != a.Size && !m.plant.truncShownSkipped); {
 		case resize:
 			b.Size = s.Size
 		case o.carry:

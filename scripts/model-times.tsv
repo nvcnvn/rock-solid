@@ -371,6 +371,7 @@ recall/ci-raise-lapse.cfg	304
 recall/ci-raise.cfg	275
 recall/ci-resend.cfg	31
 recall/ci-set-times.cfg	133
+recall/ci-truncate-shown.cfg	200
 recall/ci.cfg	231
 recall/neg-ack-any-recall.cfg	2
 recall/neg-ack-before-size.cfg	1
@@ -420,6 +421,7 @@ recall/neg-sync-no-mtime.cfg	1
 recall/neg-timeout-answer.cfg	1
 recall/neg-truncate-cuts-append.cfg	3
 recall/neg-truncate-no-key.cfg	1
+recall/neg-truncate-shown.cfg	3
 recall/neg-writer-keeps-attrs.cfg	1
 recall/neg-writer-no-mtime.cfg	19
 sessions/ci-evict.cfg	26

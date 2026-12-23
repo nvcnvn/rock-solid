@@ -145,8 +145,9 @@ func (f *fileTrace) write(t *testing.T, name string) {
 // since, truncates to the size it last saw; node 1 writes and sets the file's times, then closes;
 // and process 1 of node 1 closes the file it locked while process 2 locks it, appends and
 // unlocks, before node 2 takes the lock. Last, node 2 truncates and node 1 is asked to drain while
-// a write of it waits for its raise of the allocation, a third node fsyncs a write it buffered,
-// and two processes of node 1 lock ranges apart.
+// a write of it waits for its raise of the allocation, and again before node 1 truncates to the size
+// of the writes it has not committed; a third node fsyncs a write it buffered; and two processes of
+// node 1 lock ranges apart.
 func recallScript(t *testing.T, p plants) *fileTrace {
 	f := &fileTrace{}
 	h := newMount(t, Config{Trace: f.on(1)})
@@ -245,6 +246,19 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	purge()
 	flush(h, fh2)
 
+	h.ok(h.write(ino, fh2, core.ChunkSize+64, words(11, 0, 64)))
+	truncate(other, 4096)
+	h.held = true
+	set := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: core.ChunkSize + 128}})
+	h.settle()
+	purge()
+	for h.held = false; h.pollOnce(); {
+	}
+	h.settle()
+	h.held = false
+	h.ok(set)
+	flush(h, fh2)
+
 	buffering := otherNode(h)
 	buffering.m = New(Config{Volume: vol, Session: 9, Mount: 2, SlotLimit: 1 << 20, Grants: granted(0, 16), WriteBack: 1 << 20, Trace: f.on(3)})
 	buffering.m.plant, buffering.m.left = p, meta.SessionLease
@@ -278,6 +292,7 @@ var recallPlants = []struct {
 	{"raiseLetsGo", plants{raiseLetsGo: true}},
 	{"syncsNothing", plants{syncsNothing: true}},
 	{"flushSkipped", plants{flushSkipped: true}},
+	{"truncShownSkipped", plants{truncShownSkipped: true}},
 }
 
 func TestConformScriptedRecall(t *testing.T) {

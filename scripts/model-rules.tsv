@@ -246,6 +246,7 @@ recall/neg-sync-no-mtime	open	Recalls at the daemon
 recall/neg-timeout-answer	open	Cache modes under the seeded run
 recall/neg-truncate-cuts-append	open	Write-shared I/O
 recall/neg-truncate-no-key	open	Write-shared I/O
+recall/neg-truncate-shown	fsclient.truncShownSkipped	TestATruncateToTheSizeShownSkippedIsLost
 recall/neg-writer-keeps-attrs	open	Recalls at the daemon
 recall/neg-writer-no-mtime	open	Recalls at the daemon
 epoch/neg-answer-for-old-disk	chunkstore.answerForOldDisk	TestPlantedPeeringBugsBreakTheOracle
