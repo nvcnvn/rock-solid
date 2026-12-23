@@ -501,6 +501,7 @@ PROBE = r'''
 d=%s; echo "arch $(uname -m)"; echo "home $HOME"; echo "kernel $(uname -r)"
 if [ "$(id -u)" = 0 ] || sudo -n true 2>/dev/null; then echo "priv root"
 elif unshare -Urm true 2>/dev/null; then echo "priv userns"; else echo "priv none"; fi
+echo "linger $(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || echo no)"
 [ -w /dev/fuse ] && echo "fuse yes" || echo "fuse no"
 echo "uring $(cat /proc/sys/kernel/io_uring_disabled 2>/dev/null || echo 9)"
 echo "free $(($(df --output=avail -k "$HOME" | tail -1) >> 20))"
@@ -601,6 +602,8 @@ class Run:
                          + (f"mounts {how}" if how else "NO MOUNT: storage and voter only (sudo wants a password and user namespaces are refused)")
                          + ("; slow disk" if h["priv"] == "root" else "; no slow disk (needs root)")
                          + "".join(f"; no {t}, its load is left out" for t in ("git", "rsync", "fsx") if h[t] == "-"))
+                if h["priv"] != "root" and h["linger"] != "yes":
+                    self.log(f"{m.name}: its daemons end if its owner logs out while the link is down (no lingering)")
             for l in lacks:
                 self.log(f"{m.name}: CANNOT TAKE PART: {l}")
         if good and sum(m.can_mount for m in self.ms) < 2:
