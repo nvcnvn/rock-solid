@@ -297,6 +297,13 @@ func (m *ShardMap) index(id uint64) int {
 	return slices.IndexFunc(m.Groups, func(g Group) bool { return g.ID == id })
 }
 
+// unlisted reports whether the map holds group with no voter, as a mount's does before a membership
+// gives any of their disks an address.
+func (r *Router) unlisted(group uint64) bool {
+	k := r.m.index(group)
+	return k >= 0 && len(r.m.Groups[k].Voters) == 0
+}
+
 // route is group's entry in the route cache, added if missing; it stays valid until the next one is added.
 func (r *Router) route(group uint64) *route {
 	k, ok := r.cached[group]

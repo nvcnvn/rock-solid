@@ -556,6 +556,41 @@ func TestAClientSendsNothingToALeaderOfNoNamedLoop(t *testing.T) {
 	}
 }
 
+// An ask to re-register from a leader of a group whose map lists no voter yet, as a mount's first
+// membership from a new control-plane leader may, leaves the Read held until a map lists one: sent,
+// it would reach the asker's loop 0, which answers no Read.
+func TestAClientSendsNothingToALeaderItsMapDoesNotList(t *testing.T) {
+	m := oneShard(0)
+	k := m.index(dataGroup)
+	m.Groups[k].Voters = nil
+	r, err := NewRouter(&m, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := NewClient(r, 1)
+	ctx := core.Context{Now: 1, Pool: sim.NewPool(1<<20, 0)}
+	var out RouterOutput
+	key := attr(1, 2, 1)
+	if _, err := cl.Read(&ctx, &Read{Start: key, End: append(slices.Clone(key), 0), Limit: 1}, &out); err != nil {
+		t.Fatal(err)
+	}
+	cl.Led(&ctx, dataGroup, 2, 1, &out)
+	if s := sends(out.Actions); len(s) != 0 || len(out.Reads) != 0 {
+		t.Fatalf("with no voter listed: sent %+v, answered %+v", s, out.Reads)
+	}
+	cl.SetLoop(1, dataGroup, 6)
+	m.Groups[k].Voters = []Replica{{Node: 1, ID: 1}}
+	if err := cl.SetShardMap(&ctx, &m, &out); err != nil {
+		t.Fatal(err)
+	}
+	ctx.Now += electionWait
+	out = RouterOutput{}
+	cl.OnEvent(&ctx, &core.Event{Kind: core.EvTimer, Timer: 1}, &out)
+	if s := sends(out.Actions); len(s) != 1 || s[0].Peer != (core.NodeID{Node: 1, Loop: 6}) {
+		t.Fatalf("once a map listed the leader: sent %+v", s)
+	}
+}
+
 // The client routes by the shard map the control-plane group committed under ctl/.
 func TestTheClientRoutesByTheShardMapUnderCtl(t *testing.T) {
 	r := newCtlRun(t)
