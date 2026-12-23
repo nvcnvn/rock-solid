@@ -392,7 +392,7 @@ type Store struct {
 	inPiece             bool
 	piecesOut           int
 	replayLSN, stallFor uint64
-	retryAfter          bool
+	retryAfter, retried bool
 	// full is set when a decision's persist fails for room, until the log may open a segment for one.
 	full   bool
 	copies copyShort
@@ -1760,7 +1760,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 			panic("chunkstore: checkpoint done with no flush running: " + err.Error())
 		}
 		s.piecesDead(dead)
-		s.checkpointing, s.rebuilt = false, false
+		s.checkpointing, s.rebuilt, s.retried = false, false, false
 		s.watchRuns(ctx.Now, false)
 		s.shardsCheckpointed(ctx, out)
 	case disklog.CheckpointFailed:
