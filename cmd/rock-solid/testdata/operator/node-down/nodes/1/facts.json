@@ -5,7 +5,7 @@
   "moves_to_next_voter_in_us": 0,
   "reports_to": 0,
   "session_table_version": 1,
-  "shard_map_version": 4,
+  "shard_map_version": 3,
   "table_epoch": 6
  },
  "ctl": {
@@ -28,23 +28,8 @@
    },
    {
     "class": "ssd",
-    "device": "1280",
-    "disk": 2,
-    "down_age_us": 0,
-    "drain": false,
-    "gone": false,
-    "hold": false,
-    "hold_left_us": 0,
-    "log": "11697860625778796333",
-    "maintenance": false,
-    "maintenance_left_us": 0,
-    "node": 5,
-    "up": true
-   },
-   {
-    "class": "ssd",
     "device": "1281",
-    "disk": 3,
+    "disk": 2,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
@@ -58,9 +43,24 @@
    },
    {
     "class": "ssd",
+    "device": "1280",
+    "disk": 3,
+    "down_age_us": 0,
+    "drain": false,
+    "gone": false,
+    "hold": false,
+    "hold_left_us": 0,
+    "log": "11697860625778796333",
+    "maintenance": false,
+    "maintenance_left_us": 0,
+    "node": 5,
+    "up": true
+   },
+   {
+    "class": "ssd",
     "device": "1536",
     "disk": 4,
-    "down_age_us": 89424,
+    "down_age_us": 6578,
     "drain": false,
     "gone": false,
     "hold": false,
@@ -148,7 +148,7 @@
     ]
    }
   ],
-  "shard_map_version": 4,
+  "shard_map_version": 3,
   "table": {
    "epoch": 6,
    "pools": [
@@ -192,7 +192,7 @@
          "mark": "down"
         },
         {
-         "disk": 2,
+         "disk": 1,
          "leaving": false,
          "mark": "up"
         }
@@ -236,7 +236,7 @@
          "mark": "down"
         },
         {
-         "disk": 1,
+         "disk": 2,
          "leaving": false,
          "mark": "up"
         }
@@ -280,7 +280,7 @@
          "mark": "down"
         },
         {
-         "disk": 2,
+         "disk": 1,
          "leaving": false,
          "mark": "up"
         }
@@ -324,7 +324,7 @@
          "mark": "down"
         },
         {
-         "disk": 1,
+         "disk": 2,
          "leaving": false,
          "mark": "up"
         }
@@ -346,29 +346,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3961533,
+   "given_left_us": 3432617,
    "given_support": 1,
-   "held_left_us": 2634782,
+   "held_left_us": 1958181,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 2,
-   "rate_bound_ppm": 986638,
+   "rate_bound_ppm": 985447,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3183019,
+   "given_left_us": 3250455,
    "given_support": 1,
-   "held_left_us": 2572570,
+   "held_left_us": 1898317,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 25553,
+   "margin_ppm": 24966,
    "peer_loop": 0,
    "peer_node": 3,
-   "rate_bound_ppm": 1020553,
+   "rate_bound_ppm": 1019966,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": true
@@ -380,11 +380,11 @@
    "last_no_buffer_run_bytes": 0,
    "loop": 0,
    "no_buffer_closes": 0,
-   "pool_bytes": 83951616,
+   "pool_bytes": 94437376,
    "pool_largest_free_bytes": 33427456,
    "pool_live_buffers": 2,
    "pool_refused": 0,
-   "pool_reserve_bytes": 50397184,
+   "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
    "pool_used_bytes": 126976,
    "pool_wait_bytes": 0,
@@ -396,7 +396,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 41425321,
+  "boottime_us": 40018439,
   "flags": null,
   "hosts": [
    {
@@ -411,7 +411,7 @@
    }
   ],
   "id": 1,
-  "monotonic_raw_us": 39113272,
+  "monotonic_raw_us": 38153935,
   "release": 1,
   "roles": [
    "control-plane"
@@ -429,22 +429,22 @@
  },
  "replicas": [
   {
-   "applied": 17,
-   "commit": 17,
+   "applied": 16,
+   "commit": 16,
    "group": 7,
    "hung_after_us": 1000000,
    "id": 1,
-   "leader": 2,
+   "leader": 3,
    "leader_changes": [
     {
-     "age_us": 31400575,
-     "leader": 2,
+     "age_us": 29989981,
+     "leader": 3,
      "term": 1
     }
    ],
    "leader_lease": false,
    "loop": 0,
-   "slowest_round_us": 1095,
+   "slowest_round_us": 1099,
    "term": 1,
    "voters": [
     1,
