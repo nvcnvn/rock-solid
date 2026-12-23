@@ -51,6 +51,14 @@ func (m *Machine) undone(o *op, n *node) bool {
 	return true
 }
 
+// mayBeUndoing reports that o, whose caller the driver can't tell, came through a handle that may be O_DIRECT,
+// which a predecessor's state does not say. Then what it cut to nothing may be what a failed write made of a
+// file whose lost bytes nobody took away, so it ends no loss.
+func (m *Machine) mayBeUndoing(o *op) bool {
+	h := m.handles[o.req.Setattr.Fh]
+	return o.asked && o.creds.Call == CallUnknown && h != nil && (h.odirect || h.adopted)
+}
+
 // mayUndo reports that o, whose caller the driver can't tell, may be the kernel's own and take away
 // what is not the failed call's: bytes another node committed and the kernel was not told of, or,
 // if a direct write of the file failed or o was sent before a restart, any. The kernel drops the answer

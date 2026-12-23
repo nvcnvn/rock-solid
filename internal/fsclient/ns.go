@@ -330,6 +330,10 @@ func (m *Machine) unlink(o *op, out *Output) {
 			n.attr.Nlink--
 			m.change(n)
 		}
+		// The Txn checked o.attr; n's may be from before another node's link. An RMDIR reads none.
+		if !o.replayed && o.attr.Nlink == 1 {
+			m.nameGone(o.child)
+		}
 		m.empty(o, out)
 	}
 }
@@ -558,6 +562,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 		if cut {
 			n.written, n.others, n.lowered = min(n.written, s.Size), min(n.others, s.Size), m.seq
+		}
+		if s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == 0 && !m.mayBeUndoing(o) {
+			m.reported(ino)
 		}
 		if o.carry {
 			m.committed(o, n)
