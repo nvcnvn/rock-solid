@@ -49,12 +49,12 @@ func (r *Replica) readable(ctx *core.Context, p *PoolTable, e *PGEntry) bool {
 	if e.live() < int(p.MinLive) && !r.plant.readBelowMinLive {
 		return false
 	}
-	if r.plant.noLeaseCheck || core.Mut == 4 {
+	if r.plant.noLeaseCheck {
 		return true
 	}
 	t := lease.Now(ctx)
 	for _, m := range e.Members {
-		if m.Mark == MarkUp && m.Disk != r.cfg.Disk && (!r.reachable(m.Disk) || !r.holder.Valid(r.addr(m.Disk), t)) {
+		if m.Mark == MarkUp && m.Disk != r.cfg.Disk && (!r.reachable(m.Disk) || !r.holder.Valid(r.addr(m.Disk), t)) && !core.Hit(4) {
 			return false
 		}
 	}

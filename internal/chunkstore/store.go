@@ -1047,7 +1047,7 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 	}
 	cs.pending = append(cs.pending, oi)
 	o.left = len(o.items)
-	if (s.plant.ackEarly || core.Mut == 3) && o.err == nil {
+	if (s.plant.ackEarly || core.Hit(3)) && o.err == nil {
 		o.answered = true
 		out.Replies = append(out.Replies, Reply{ID: o.req.ID, Version: o.version})
 	}

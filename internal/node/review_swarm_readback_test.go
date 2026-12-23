@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -49,7 +50,9 @@ func TestReviewSwarmReadsBackWhatFsyncAnswered(t *testing.T) {
 	plant := flaggedPlant(t)
 	seeds.Run(t, 0, 1, func(seed uint64) {
 		w := newSwarmRun(t, seed, drawSwarm(seed), plant)
-		if err := w.run(); err != nil {
+		err := w.run()
+		t.Logf("MUT %d hits %d", core.Mut, core.MutHits)
+		if err != nil {
 			t.Fatalf("seed %d: the run itself: %v", seed, err)
 		}
 		if err := w.inv.Check(); err != nil {

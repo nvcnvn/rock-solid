@@ -634,7 +634,7 @@ func (f *FS) Rename(r *Rename, now int64) error {
 		f.op(DeleteRange(f.bound(r.Over), f.bound(r.Over+1)))
 		f.op(Update(f.key(r.DstDir, InodeAttr, nil), AttrNlink, Add, 1<<64-1))
 	default:
-		if core.Mut != 7 {
+		if !core.Hit(7) {
 			f.op(Check(dst, f.entry(r.Over, r.OverAttr.Mode), false))
 		}
 		f.unlink(r.Over, r.OverAttr, now)
@@ -850,7 +850,7 @@ func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder, value 
 		if h.Mode&LockFlock != kind || h.Mode == kind|LockFloorMode || mode == kind|LockShared && h.Mode != kind|LockExclusive {
 			continue
 		}
-		if h.Live && h.Session != session && core.Mut != 9 {
+		if h.Live && h.Session != session && !core.Hit(9) {
 			f.Txn.Ops = f.Txn.Ops[:0]
 			return ErrLocked
 		}
