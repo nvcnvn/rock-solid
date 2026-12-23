@@ -15,7 +15,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/ghrun.sh"
 cd "$dev_main" || exit; GIT_SSH_COMMAND=$(dev_ssh); export GIT_SSH_COMMAND
 f=$(git rev-parse "$3"); b=$1; tip=$(git ls-remote origin refs/heads/gate/$b | cut -f1)
-onlyblogs() { [ -z "$(git diff --name-only "$1" "$2" 2>/dev/null | grep -v '^blogs/')" ] && git cat-file -e "$2" 2>/dev/null; }
+onlyblogs() { [ -z "$(git diff --name-only --no-renames "$1" "$2" 2>/dev/null | grep -v '^blogs/')" ] && git cat-file -e "$2" 2>/dev/null; }
 # passedby: main holds a commit that base has not, by its patch, of more than blogs/ (lane.py's passed_by), so land.sh would refuse base.
 passedby() { git cherry $f $m 2>/dev/null | sed -n 's/^+ //p' | git diff-tree --stdin --no-commit-id --name-only -r 2>/dev/null | grep -qv '^blogs/'; }
 why() { python3 "$here/gatecause.py" "$1" 2>&1; }

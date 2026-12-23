@@ -35,8 +35,8 @@ refuse() {
 	echo "land.sh: gate/$name ($sha) does not fast-forward origin/main${1:-}: rebase it and gate it again" >&2
 	exit 1
 }
-# onlyblogs A B: every path that differs between A and B is under blogs/.
-onlyblogs() { [[ -z $(git diff --name-only "$1" "$2" | grep -v '^blogs/') ]]; }
+# onlyblogs A B: every path that differs between A and B is under blogs/, a moved file by both its paths.
+onlyblogs() { [[ -z $(git diff --name-only --no-renames "$1" "$2" | grep -v '^blogs/') ]]; }
 tip=$sha base=${start:-origin/main}
 if [[ -z $start ]] && ! git merge-base --is-ancestor origin/main "$sha"; then
 	# base is the newest of the last 100 ancestors whose tree differs from main's only under blogs/ and whose
@@ -48,6 +48,10 @@ if [[ -z $start ]] && ! git merge-base --is-ancestor origin/main "$sha"; then
 		onlyblogs "$a" origin/main && [[ -z $(git cherry origin/main "$a" | grep '^+') ]] && base=$a && break
 	done
 	[[ -n $base ]] || refuse ", and no recent commit of it differs from main only under blogs/"
+	# A file that main added and then removed, moved or put back is in no diff of trees from before it came, and the rebase
+	# below would bring it back: every commit of main that the gate has not, by its patch, touches only blogs/.
+	past=$(git cherry "$sha" origin/main | sed -n 's/^+ //p' | git diff-tree --stdin --no-commit-id --name-only -r | awk '!/^blogs\//')
+	[[ -z $past ]] || refuse ", and main holds a commit it has not, of more than blogs/: $(head -1 <<<"$past")"
 	wt=$(mktemp -d)
 	trap 'git worktree remove -f "$wt" 2>/dev/null; rm -rf "$wt"' EXIT
 	git worktree add -q --detach "$wt" "$sha"
@@ -198,7 +202,8 @@ done <<<"$table"
 
 # A run's conclusion passes skipped jobs, so a job left out by mistake reads as a pass: each required
 # run needs a job that passed and none that failed or was cancelled, and the gate run needs its
-# changes, plan, lint and gate jobs passed (the gate job fails when planned model jobs did not pass).
+# changes, plan, lint and gate jobs passed (the gate job fails when planned model jobs did not pass), and
+# posix its job posix, as a dispatch of the parity jobs alone passes without it.
 for w in "${required[@]}"; do
 	id=$(awk -F'\t' -v w="$w" '$1 == w {print $4}' <<<"$table")
 	jobs=$(jobs_of "$id")
@@ -206,10 +211,10 @@ for w in "${required[@]}"; do
 	while IFS=$'\t' read -r _ job c; do
 		[[ $c == success || $c == skipped ]] || { echo "land.sh: $w's job $job is $c on ${sha:0:8}" >&2; fail=1; }
 	done <<<"$jobs"
-	[[ $w == gate ]] || continue
-	for job in changes plan lint gate; do
+	case $w in gate) needs="changes plan lint gate" ;; posix) needs=posix ;; *) continue ;; esac
+	for job in $needs; do
 		awk -F'\t' -v j="$job" '$2 == j && $3 == "success" {found=1} END {exit !found}' <<<"$jobs" ||
-			{ echo "land.sh: gate's job $job is not success on ${sha:0:8}" >&2; fail=1; }
+			{ echo "land.sh: $w's job $job is not success on ${sha:0:8}" >&2; fail=1; }
 	done
 done
 [[ -z $fail ]] || exit 1
