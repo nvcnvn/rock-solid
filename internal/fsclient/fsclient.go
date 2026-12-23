@@ -5,7 +5,6 @@
 package fsclient
 
 import (
-	"cmp"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -136,7 +135,8 @@ type plants struct {
 	// readPastWrite sends a READ without waiting for the WRITEs of its bytes sent before it,
 	// resentUnsorted serves the requests the kernel resent in the order it resent them, and
 	// lastingMissing takes a Read answered with an error that lasts as finding no key.
-	readPastWrite, resentUnsorted, lastingMissing bool
+	// oldestResending names an oldest request while the kernel may resend a lower one (replay's neg-no-window).
+	readPastWrite, resentUnsorted, lastingMissing, oldestResending bool
 	// noRegister registers no open at the owner, openUnheld holds an open's or CREATE's inode only
 	// behind a release in flight, not until its registration is answered, fencedServed serves a
 	// handle of a session the mount has left, and handOutStale hands out a handle for an open
@@ -170,9 +170,10 @@ type plants struct {
 	// attributes held before the versions were read (neg-grow-unread); unheldShown reads a chunk
 	// outside the allocation (neg-grow-reads-disk).
 	unclearedGrow, clearUnversioned, clearUnread, unheldShown bool
-	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
+	// noDrain and noMark are the shard's: its purger frees a range before the openers' drains
+	// (neg-no-drain), and it keeps no mark of the records it drops (replay's neg-no-mark).
 	// shortRead answers a READ of a page from 16 KiB on, every other one, empty, short of the size.
-	noDrain, shortRead bool
+	noDrain, noMark, shortRead bool
 	// noIncFence serves a resumed session before its incarnation is acknowledged
 	// (neg-no-incarnation-fence).
 	noIncFence bool
@@ -327,11 +328,12 @@ type Machine struct {
 	locksRefused uint64
 	// losses are the writes lost with no handle open to report it since the last Losses, and
 	// lostFiles how many the machine ever counted. unreported are the losses no FSYNC reported,
-	// and forgotten how many it let go of past MaxUnreported.
-	losses     []Loss
-	unreported unreportedList
-	lostFiles  uint64
-	forgotten  uint64
+	// and forgotten how many it let go of past MaxUnreported. forgottenCalls are the calls failed as meta.ErrForgotten.
+	losses         []Loss
+	unreported     unreportedList
+	lostFiles      uint64
+	forgotten      uint64
+	forgottenCalls uint64
 	// gone is set once the kernel ended the mount's connection (Gone).
 	gone bool
 	// leftLocks are the locks owners took under a session the mount has left: the fence freed
@@ -342,6 +344,8 @@ type Machine struct {
 	// a request the machine took.
 	firstSent []FirstSent
 	lastID    uint64
+	// unordered is set once the kernel numbered a request below one the mount took before it.
+	unordered bool
 }
 
 type op struct {
@@ -666,20 +670,6 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 	m.run(o, out)
 }
 
-func (m *Machine) sendTxn(o *op, out *Output) {
-	if o.fs.Txn.Replay != nil {
-		o.mreq.Oldest = m.oldest()
-		o.fs.Txn.Oldest = o.mreq.Oldest
-		m.resends(o)
-		if o.req.Opcode == fuseproto.OpCreate && !o.trunc {
-			// The name being there fails only an O_EXCL one, so its check records nothing, and the create may go
-			// again under its ID, unless a copy of it is under way, which the record keeps from making the file.
-			o.fs.Txn.Ops[0].Final = o.req.Flags&oExcl != 0 || o.copied
-		}
-	}
-	out.Txns = append(out.Txns, TxnSend{Token: m.token(o, 0, waitTxn), Txn: &o.fs.Txn})
-}
-
 // ReadDone answers Read token with the keys found and their values, which need live only through the call.
 func (m *Machine) ReadDone(ctx *core.Context, token uint64, kvs []meta.KV, out *Output) {
 	m.pool, m.tick = ctx.Pool, ctx.Now
@@ -732,132 +722,6 @@ func (m *Machine) ReadFailed(ctx *core.Context, token uint64, out *Output) {
 	if ino != 0 {
 		m.unride(ino, dir, out)
 	}
-}
-
-// TxnDone settles TxnSend token with its Result or error.
-func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err error, out *Output) {
-	m.pool, m.tick = ctx.Pool, ctx.Now
-	w, ok := m.waits[token]
-	if !ok {
-		return
-	}
-	delete(m.waits, token)
-	o := w.o
-	o.pending--
-	if errResend(err) {
-		// A metadata restore waits for the sessions before it to be fenced, so what one of them sent
-		// must not reach the restored group: a mkdir would give lost files' inode numbers again. Only a
-		// reservation is of no session: it carries no replay record and no lock's session, and is no settle.
-		if o.fs.Txn.Replay == nil && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.session) == m.cfg.Session {
-			o.copied = true
-			m.sendTxn(o, out)
-			return
-		}
-		err = meta.ErrFenced
-	}
-	if o.look.settling {
-		m.settleDone(o, r, err, out)
-		return
-	}
-	switch o.req.Opcode {
-	case opReserveInodes:
-		if err == nil && r.FailedCheck == -1 && len(r.Updated) == 1 {
-			m.alloc.InodesReserved(o.slot, r.Updated[0])
-		} else {
-			m.alloc.InodesFailed(o.slot)
-		}
-		m.internalDone(o, out)
-		return
-	case opReserveSlots:
-		if err == nil && r.FailedCheck == -1 && len(r.Updated) == 1 {
-			m.alloc.SlotsReserved(r.Updated[0], m.cfg.SlotLimit)
-		} else {
-			m.alloc.SlotsFailed()
-		}
-		m.internalDone(o, out)
-		return
-	}
-	if err != nil && m.settleAgain(o, err, out) {
-		return
-	}
-	if err != nil {
-		m.fail(o, EIO, out)
-		return
-	}
-	o.settled, o.replayed = true, r.Replayed
-	if r.FailedCheck >= 0 {
-		m.refused(o)
-	}
-	// A resent request's replayed failure indexes the Txn of a first send that may have been
-	// another process's, which this one, rebuilt from what it read, need not match. That send
-	// applied nothing, so the request runs again, under an ID whose record decides. A failure
-	// replayed under that ID too answers a call that makes a name, whose Txn is the same each time.
-	f := r.FailedCheck
-	foreign := f >= 0 && o.foreign()
-	if foreign && o.mreq.ID&1 == 0 {
-		o.again, o.local = true, 0
-		if o.req.Opcode == fuseproto.OpCreate && o.req.Flags&(oTrunc|oExcl) == oTrunc {
-			o.mreq.ID |= 1
-			o.opens, o.settled, o.step = true, false, createOpen
-			m.run(o, out)
-			return
-		}
-		m.rerun(o, EIO, out)
-		return
-	} else if f >= 0 && o.local != 0 {
-		m.fail(o, o.local, out)
-		return
-	} else if foreign && o.trunc {
-		m.fail(o, ESTALE, out)
-		return
-	} else if foreign && !made(o) {
-		m.fail(o, EIO, out)
-		return
-	} else if f >= 0 {
-		c := &o.fs.Txn.Ops[f]
-		switch {
-		case c.Absent && o.req.Opcode == fuseproto.OpCreate && o.req.Flags&oExcl == 0 && entryKey(c.Key):
-			o.step = createOpen
-			m.run(o, out)
-		case !c.Final:
-			o.step, o.again, o.settled = 0, true, false
-			m.run(o, out)
-		case c.Kind == meta.OpCheckEmpty:
-			m.fail(o, ENOTEMPTY, out)
-		case c.Absent:
-			m.fail(o, EEXIST, out)
-		default:
-			m.fail(o, ENOENT, out)
-		}
-		return
-	}
-	if r.Replayed && o.trunc && (len(r.Updated) == 0 || r.Updated[len(r.Updated)-1] != o.child) {
-		// The first send opened another file, which the name no longer holds: the kernel walks the path again.
-		m.fail(o, ESTALE, out)
-		return
-	}
-	if r.Replayed && made(o) && len(r.Updated) > 0 {
-		o.child, o.fresh = r.Updated[len(r.Updated)-1], false
-		m.readLeft(o, o.child, out)
-		return
-	}
-	if o.foreign() && m.byAnother(o, out) {
-		return
-	}
-	if o.fs.Txn.Ops[0].Kind == meta.OpCheckField {
-		u := r.Updated
-		for _, op := range o.fs.Txn.Ops {
-			if op.Kind != meta.OpUpdate || len(u) == 0 {
-				continue
-			}
-			if op.Off == meta.AttrMtime {
-				o.attr.Mtime = meta.TimeOf(u[0])
-			}
-			u = u[1:]
-		}
-	}
-	o.step = -1
-	m.run(o, out)
 }
 
 // failed ends o, whose Read failed: a drain unanswered, which its owner asks again; an internal

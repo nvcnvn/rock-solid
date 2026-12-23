@@ -1951,6 +1951,10 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "forgotten_calls": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "forgotten_losses": {
             "minimum": 0,
             "type": "integer"

@@ -186,14 +186,9 @@ type fsRun struct {
 	dirs bool
 	// fileCalls has both daemons set an xattr of the files and link them (see fileCall).
 	fileCalls bool
-	// makers is how many processes of each mount make and unlink files (see maker), makeRng their
-	// source of waits, makeN how many names they took, and made their calls' errnos. They wait
-	// until the volume is rooted.
-	makers   int
+	// rooted is set once the volume's root is there, which the makers wait for, and dirMoves is as dirs has it.
+	making
 	rooted   bool
-	makeRng  *core.Rand
-	makeN    int
-	made     map[string]int
 	dirMoves int
 	// incs counts the daemons' starts, clients the history's clients and ids the writing handles;
 	// nodeOf is each client's daemon.
@@ -424,6 +419,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	r.inv.Register(invTruncCut, func() error { return r.tg.err })
 	r.inv.Register(invHeldStored, func() error { return r.unheld })
 	r.inv.Register(invAdopted, r.adoptedErr)
+	r.inv.Register(invForgotten, r.noneForgotten)
 	r.inv.Register(invExportCheck, r.exportChecked)
 	r.inv.Register(invCloseToOpen, r.closeToOpen)
 	r.inv.Register(invOwnWrites, r.ownWrites)
