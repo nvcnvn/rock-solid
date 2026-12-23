@@ -279,7 +279,7 @@ type PGStatus struct {
 	Lacking uint32     `json:"lacking"`
 	Health  State      `json:"health"`
 	Members []PGMember `json:"members"`
-	// PeerWaits, PeerAsked and PeerPersist are its peering primary's wait, as Member has them.
+	// PeerWaits, PeerAsked and PeerPersist are the wait of its primary not yet active, as Member has them.
 	PeerWaits   []uint32 `json:"peering_waits"`
 	PeerAsked   uint32   `json:"peering_asked"`
 	PeerPersist bool     `json:"peering_persist"`
@@ -771,9 +771,6 @@ func (v *view) pgs() []PGStatus {
 				s.State = "unknown"
 			case !rep.Active:
 				s.State = "peering"
-				if m := v.primary(p.Pool, uint32(i), e.Interval); m != nil {
-					s.PeerWaits, s.PeerAsked, s.PeerPersist = m.PeerWaits, m.PeerAsked, m.PeerPersist
-				}
 			case e.Recovered:
 				s.State = "recovered"
 			default:
@@ -781,6 +778,9 @@ func (v *view) pgs() []PGStatus {
 			}
 			prim := v.primary(p.Pool, uint32(i), e.Interval)
 			if prim != nil {
+				if !prim.Active {
+					s.PeerWaits, s.PeerAsked, s.PeerPersist = prim.PeerWaits, prim.PeerAsked, prim.PeerPersist
+				}
 				s.UnfoundKept = prim.UnfoundKept
 			}
 			for k, m := range e.Members {

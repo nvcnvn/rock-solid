@@ -816,6 +816,22 @@ func TestExplainPGNamesWhatPeeringWaitsOn(t *testing.T) {
 	}
 }
 
+// A PG the leader holds stopped is one whose primary still peers: explain pg names the disk it waits on, as an
+// operator with every node up has nothing else to go by.
+func TestExplainPGNamesWhatAStoppedPGWaitsOn(t *testing.T) {
+	c := newCluster(1)
+	c.node(10).Leader.Pools[0].Blocked = []Blocked{{PG: 0, Stopped: true}}
+	m := &c.node(1).Members[0]
+	m.Active, m.State, m.PeerWaits, m.PeerAsked = false, "peering", []uint32{3}, 8
+	st := c.status()
+	if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, "\nstate    stopped") || !strings.Contains(s, "\npeering  waits on node-3 (disk 3) to answer (asked 8 times)\n") {
+		t.Errorf("explain pg: %v\n%s", err, s)
+	}
+	if d, _ := st.ExplainDoc("pg", "1.0"); !slices.Equal(d.PeeringWaited, []WaitedDisk{{Disk: 3, Node: 3}}) {
+		t.Errorf("explain pg -o json's peering wait: %+v", d.PeeringWaited)
+	}
+}
+
 // A peering primary waiting on a member whose log is full says so in status and explain pg, its
 // text and its document, and
 // explain disk shows that log's room: in logroom2 one disk that could not log a missing list held
