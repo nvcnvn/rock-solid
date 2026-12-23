@@ -203,8 +203,8 @@ func TestTheKernelsUndoingCutsNothingCommittedAcrossARestart(t *testing.T) {
 	}
 }
 
-// A direct write of one node alone that failed leaves the size it found, though a raise of alloc_end
-// for its second part committed its first.
+// Each of three direct writes of one node alone that fail leaves the size it found, though each raised
+// alloc_end, the first two after a part of them landed. The bytes are zeros, so no gap over them is settled.
 func TestAFailedDirectWriteOfOneNodeLeavesTheSize(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
@@ -212,30 +212,77 @@ func TestAFailedDirectWriteOfOneNodeLeavesTheSize(t *testing.T) {
 	h.ok(h.write(ino, fh, 0, words(1, 0, pieceLen)))
 	h.ok(h.write(ino, fh, start-pieceLen, words(1, 0, pieceLen)))
 	h.ok(h.datasync(ino, fh))
-	h.ok(h.send(directAt(ino, fh, start)))
-	h.held = true
-	u := h.send(directAt(ino, fh, start+pieceLen))
-	for len(h.reads)+len(h.sent) > 0 {
-		if len(h.reads) > 0 {
-			rd := h.reads[0]
-			h.reads = h.reads[1:]
-			h.answerRead(rd)
-		} else {
-			s := h.sent[0]
-			h.sent = h.sent[1:]
-			h.answerTxn(s)
+	zeros := func(off uint64) fuseproto.Request {
+		r := directAt(ino, fh, off)
+		r.Data = make([]byte, pieceLen)
+		return r
+	}
+	for call, tc := range []struct {
+		lands bool
+		fails uint64
+	}{{true, 1}, {true, 2}, {false, 4}} {
+		if tc.lands {
+			h.ok(h.send(zeros(start)))
 		}
+		h.held = true
+		sent := len(h.txns)
+		u := h.send(zeros(tc.fails * core.ChunkSize))
+		for len(h.reads)+len(h.sent) > 0 || len(h.chunks) > 0 && h.chunks[0].Read {
+			switch {
+			case len(h.reads) > 0:
+				rd := h.reads[0]
+				h.reads = h.reads[1:]
+				h.answerRead(rd)
+			case len(h.sent) > 0:
+				s := h.sent[0]
+				h.sent = h.sent[1:]
+				h.answerTxn(s)
+			default:
+				c := h.chunks[0]
+				h.chunks = h.chunks[1:]
+				h.answerChunk(c)
+			}
+			h.serve()
+		}
+		if len(h.chunks) != 1 || len(h.txns) == sent {
+			t.Fatalf("call %d: %d chunk writes in hand after %d raises", call, len(h.chunks), len(h.txns)-sent)
+		}
+		h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: h.chunks[0].Token, Status: chunkstore.StatusNoSpace, Buf: core.NoBuf}, &h.out)
+		h.chunks, h.held = nil, false
 		h.serve()
+		h.errno(u, ENOSPC)
+		if errno, _ := h.cut(ino, fh, start, CallWrite); errno != 0 {
+			t.Errorf("call %d: answered %d", call, errno)
+		}
+		h.ok(h.datasync(ino, fh))
+		if size := h.attr(ino).Size; size != start {
+			t.Errorf("call %d: size %d after it failed, want %d", call, size, start)
+		}
 	}
-	if len(h.chunks) != 1 {
-		t.Fatalf("%d chunk writes in hand", len(h.chunks))
+}
+
+// A failed write that the kernel undid is over: a truncate of an untold caller after it is the program's
+// own, and the state a successor reads says no more that an uncommitted write could be lost.
+func TestAnUndoneDirectWriteLeavesNothingBehind(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(directAt(ino, fh, 0)))
+	h.ok(h.send(directAt(ino, fh, pieceLen)))
+	h.ok(h.datasync(ino, fh))
+	h.failDirect([]fuseproto.Request{directAt(ino, fh, 2*pieceLen), directAt(ino, fh, 3*pieceLen)}, 1, 2)
+	if !h.m.Handles(nil)[0].Lost {
+		t.Fatal("no part of the call is uncommitted")
 	}
-	h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: h.chunks[0].Token, Status: chunkstore.StatusNoSpace, Buf: core.NoBuf}, &h.out)
-	h.chunks, h.held = nil, false
-	h.serve()
-	h.errno(u, ENOSPC)
-	if errno, size := h.cut(ino, fh, start, CallWrite); errno != 0 || size != start {
-		t.Errorf("answered %d, size %d after the failed call, want %d", errno, size, start)
+	h.m.changed = false
+	if errno, _ := h.cut(ino, fh, 2*pieceLen, CallWrite); errno != 0 {
+		t.Fatalf("the undoing answered %d", errno)
+	}
+	if h.m.Handles(nil)[0].Lost || !h.m.changed {
+		t.Error("the state as last written lists a loss")
+	}
+	h.getattrSize(ino)
+	if errno, size := h.cut(ino, fh, pieceLen, CallUnknown); errno != 0 || size != pieceLen {
+		t.Errorf("the program's truncate answered %d, size %d, want %d", errno, size, pieceLen)
 	}
 }
 
@@ -244,8 +291,12 @@ func TestAFailedDirectWriteOfOneNodeLeavesTheSize(t *testing.T) {
 func TestAStatDuringAFailedAppendCostsNoAcknowledgedByte(t *testing.T) {
 	h, ino, fh := sharedLog(t, Config{}, true)
 	h.failDirect(pieces(ino, fh, 2*pieceLen, words(3, 0, 4*pieceLen)), 3, 4)
-	if errno, size := h.cut(ino, fh, 3*pieceLen, CallWrite); errno != 0 || size < 3*pieceLen {
-		t.Errorf("answered %d, size %d", errno, size)
+	if errno, _ := h.cut(ino, fh, 3*pieceLen, CallWrite); errno != 0 {
+		t.Errorf("answered %d", errno)
+	}
+	h.ok(h.datasync(ino, fh))
+	if size := h.attr(ino).Size; size < 3*pieceLen {
+		t.Errorf("size %d", size)
 	}
 	if d := h.data[ino]; !bytes.Equal(d[pieceLen:2*pieceLen], words(9, 0, pieceLen)) || !bytes.Equal(d[2*pieceLen:3*pieceLen], words(2, 0, pieceLen)) {
 		t.Error("bytes acknowledged before the call are gone")
@@ -297,17 +348,48 @@ func TestATruncateOfAnUntoldCallerFailsUntilTheKernelKnowsTheSize(t *testing.T) 
 	}
 }
 
-// A truncate of an untold caller that takes away nothing another node may have committed cuts, or
-// grows the file, as asked.
-func TestATruncateOfAnUntoldCallerPastTheCommittedSizeIsTaken(t *testing.T) {
-	h, ino, fh := sharedLog(t, Config{}, false)
-	h.ok(h.send(directAt(ino, fh, 0)))
-	if errno, size := h.cut(ino, fh, 3*pieceLen, CallUnknown); errno != 0 || size != 3*pieceLen {
-		t.Errorf("answered %d, size %d, want %d", errno, size, 3*pieceLen)
+// A truncate of an untold caller that takes away nothing the kernel was not told of is taken as asked:
+// one that grows the file, also after a failed write; one of the node's own bytes; and so after the
+// node itself cut what another had committed.
+func TestATruncateOfAnUntoldCallerOfTheNodesOwnBytesIsTaken(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		h, ino, fh := sharedLog(t, Config{}, false)
+		h.ok(h.send(directAt(ino, fh, 0)))
+		if fails {
+			h.failDirect(pieces(ino, fh, pieceLen, words(3, 0, pieceLen)), 0, 1)
+		}
+		if errno, size := h.cut(ino, fh, 3*pieceLen, CallUnknown); errno != 0 || size != 3*pieceLen {
+			t.Errorf("a write failed %t: growing it answered %d, size %d, want %d", fails, errno, size, 3*pieceLen)
+		}
+		if errno, _ := h.cutAlone(ino, fh, 8); (errno != 0) != fails {
+			t.Errorf("a write failed %t: once that answer told the kernel the size: answered %d", fails, errno)
+		}
 	}
-	if errno, _ := h.cutAlone(ino, fh, 8); errno != 0 {
-		t.Errorf("once that answer told the kernel the size: answered %d", errno)
+	for _, cuts := range []bool{false, true} {
+		h, ino, fh := sharedLog(t, Config{}, false)
+		at := uint64(2 * pieceLen)
+		if cuts {
+			at = pieceLen
+			if errno, _ := h.cut(ino, fh, at, CallTruncate); errno != 0 {
+				t.Fatalf("ftruncate answered %d", errno)
+			}
+		}
+		h.ok(h.send(directAt(ino, fh, at)))
+		h.ok(h.send(directAt(ino, fh, at+pieceLen)))
+		if errno, size := h.cut(ino, fh, at+8, CallUnknown); errno != 0 || size != at+8 {
+			t.Errorf("after its own cut %t: answered %d, size %d, want %d", cuts, errno, size, at+8)
+		}
 	}
+}
+
+// The kernel does not know where the mount put an append, so a truncate that may be its own and names
+// the end it believes in fails rather than cut that append.
+func TestATruncateOfAnUntoldCallerKeepsAMovedAppend(t *testing.T) {
+	h, ino, fh := sharedLog(t, Config{}, true)
+	if errno, _ := h.cutAlone(ino, fh, 2*pieceLen); errno != int32(EIO) {
+		t.Errorf("answered %d", errno)
+	}
+	h.wantLog("a moved append", ino, fh, 3*pieceLen)
 }
 
 // The kernel can drop the answer that told it a size, so a truncate of an untold caller fails once

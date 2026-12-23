@@ -39,7 +39,8 @@ type node struct {
 	wrote     bool
 	lastWrite int64
 	writes    uint64
-	step      uint64
+	// step is the chunks of its last raise of the allocation, raised what written was then, or the least since.
+	step, raised uint64
 	// dropped is set once a reply may have dropped the kernel's pages of it (dropping); reads then
 	// holds the bytes the READs received since the last write-through WRITE asked for. size and
 	// mtime are what the kernel holds, as the replies and its own writes set them, unless it
@@ -83,7 +84,7 @@ type node struct {
 	// kernel, shift how far past the kernel's offset the node's last O_APPEND call under a lock went, whose
 	// last WRITE ended at the offset next.
 	others, told, shift, next uint64
-	// failed is set by an O_DIRECT WRITE that failed, until a truncate that may be its undoing fails (undoes).
+	// failed is set by an O_DIRECT WRITE that failed, until its undoing, or a truncate that may be it fails (mayUndo).
 	failed bool
 	// refetch is set when the session lease runs again while the file is open, or the node takes a
 	// lock key of it, until a fetch sent since takes its attributes: its next READ fetches them first.

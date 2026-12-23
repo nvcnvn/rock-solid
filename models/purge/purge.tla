@@ -394,7 +394,9 @@ Advance(w, st) == IF st = "done" THEN writes \ {w} ELSE (writes \ {w}) \cup {[w 
 \* Before writing a chunk the allocation does not hold, past alloc_end or in its hole, the
 \* daemon raises it in a MetaStore transaction, with any other chunks beside it: the code raises the
 \* end by doubling steps and keeps one hole, so a write that opens a wider one fills the old. It
-\* commits the size its claims reach, under the check the transaction makes on the attributes.
+\* commits the size its claims reach, or only some of them, or none, under the check the transaction
+\* makes on the attributes: a direct write's leaves out what its node wrote since its last raise, which
+\* may be a part of a call that fails.
 \* A live node reads again until the check holds; one whose lease ran out sends no new
 \* transaction, so its write ends when the one it built fails.
 \* A write past a gap looks at it before its chunk write (Look): once that is acknowledged, its
@@ -427,8 +429,9 @@ Raise(w) ==
           ELSE IF h[3] # aver[w.i]
           THEN /\ writes' = (writes \ {w}) \cup {[w EXCEPT !.av = aver[w.i]]}
                /\ UNCHANGED <<size, alloc, aver, ghost, flags>>
-          ELSE LET c == Claims(w.n, w.i)
-                   hi == Max(size[w.i], Mark(w.n, w.i))
+          ELSE \E m \in {0, Mark(w.n, w.i)} \cup {x.b + 1 : x \in Claims(w.n, w.i)} :
+               LET hi == Max(size[w.i], m)
+                   c == {x \in Claims(w.n, w.i) : x.b < hi}
                IN /\ ~(ExtendFinishesPurge /\ entry[w.i] # None)
                   /\ Clearing => Cleared(w, h)
                   /\ \E cs \in IF Clearing THEN {w.clear.cs} ELSE Adds(w, h) : alloc' = [alloc EXCEPT ![w.i] = @ \cup cs]
