@@ -350,7 +350,7 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **POSIX.** The standard Unix filesystem interface (`open`, `read`, `write`, `rename`, `stat`, locks) that applications expect.
 
-**Namespace operations.** Operations on names rather than data: `create`, `mkdir`, `unlink`, `rename`, `setattr`. They are MetaStore transactions.
+**Namespace operations.** Operations on names rather than data: `create`, `mkdir`, `unlink`, `rename`, `setattr`. They are MetaStore transactions. See [Namespace operations](design/namespace-operations.md#namespace-operations).
 
 **Directory entry, attributes, xattr.** A directory entry maps a name to an inode. Attributes are what `stat` returns: size, mode, owner, times. Extended attributes (xattrs) are extra name-value pairs on a file.
 

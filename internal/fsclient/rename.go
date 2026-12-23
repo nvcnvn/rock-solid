@@ -3,7 +3,6 @@ package fsclient
 import (
 	"errors"
 
-	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
@@ -15,35 +14,11 @@ const (
 	maxDepth    = 4096
 )
 
-// unsure reports a request the kernel resent after a restart, failing before the store answered
-// a Txn of it, whose first send may have made the change that fails it: the record of that send
-// decides. A LINK answers the attributes it read, so it needs them.
-func (m *Machine) unsure(o *op) bool {
-	if o.req.Unique&fuseproto.UniqueResend == 0 || o.settled || o.local != 0 {
-		return false
-	}
-	switch o.req.Opcode {
-	case fuseproto.OpUnlink, fuseproto.OpRmdir, fuseproto.OpRename, fuseproto.OpSetxattr, fuseproto.OpRemovexattr:
-		return true
-	case fuseproto.OpLink:
-		return o.attr.Nlink > 0
-	}
-	return false
-}
-
-// probe sends a Txn under o's replay key that fails unless the record answers, and then errno.
-func (m *Machine) probe(o *op, errno fuseproto.Errno, out *Output) {
-	dir := o.req.NodeID
-	if o.req.Opcode == fuseproto.OpRename {
-		dir = o.req.NewDir
-	}
-	o.local, o.step, o.child, o.over = errno, 3, 0, 0
-	m.build(o, o.fs.Resent(dir, o.req.NodeID, o.req.Name), out)
-}
-
 // rename serves RENAME, within a directory or across two. A directory moved across reads each
 // ancestor of its new parent up to the root, the cached parents first, and is refused EINVAL when
 // it is one of them; the Txn checks each, so one that moved since sends it again, reading all.
+// One that then finds another directory at either name answers ESTALE: the kernel would take the one it looked
+// up for moved or removed.
 func (m *Machine) rename(o *op, out *Output) {
 	dir, to := o.req.NodeID, o.req.NewDir
 	switch o.step {
@@ -56,6 +31,8 @@ func (m *Machine) rename(o *op, out *Output) {
 		m.get(o, 1, to, meta.InodeEntry, o.req.NewName, out)
 		o.step = 1
 	case 1:
+		src, dst := o.child, o.over
+		srcDir, dstDir := src != 0 && o.mode == meta.ModeDir, dst != 0 && o.omode == meta.ModeDir
 		if !m.child(o, out) {
 			return
 		}
@@ -79,6 +56,13 @@ func (m *Machine) rename(o *op, out *Output) {
 				m.get(o, 2, over, meta.InodeAttr, nil, out)
 			}
 		}
+		if srcDir && src != o.child || dstDir && dst != o.over {
+			m.fail(o, ESTALE, out)
+			return
+		}
+		if m.sticky(o, dir) && o.over != o.child {
+			m.get(o, 0, o.child, meta.InodeAttr, nil, out)
+		}
 		o.anc, o.climb, o.waitP, o.step = o.anc[:0], to, false, renameClimb
 		if dir == to {
 			o.climb = meta.RootInode
@@ -89,12 +73,18 @@ func (m *Machine) rename(o *op, out *Output) {
 			return
 		}
 		r := meta.Rename{SrcDir: dir, DstDir: to, Src: o.req.Name, Dst: o.req.NewName, Child: o.child, ChildMode: o.mode, Over: o.over, Ancestors: o.anc}
-		if o.over != 0 && o.over != o.child {
-			if !tookAttr(o, 2, &o.attr) {
-				o.step, o.again = 0, true
-				m.run(o, out)
-				return
-			}
+		var src meta.Attr
+		sticks, replaces, uid := o.over != o.child && m.sticky(o, dir), o.over != 0 && o.over != o.child, uint64(o.req.UID)
+		if sticks && !tookAttr(o, 0, &src) || replaces && !tookAttr(o, 2, &o.attr) {
+			o.step, o.again = 0, true
+			m.run(o, out)
+			return
+		}
+		if sticks && src.UID != uid || replaces && m.sticky(o, to) && o.attr.UID != uid {
+			m.fail(o, ESTALE, out)
+			return
+		}
+		if replaces {
 			r.OverAttr = &o.attr
 		}
 		o.step = 3

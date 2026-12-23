@@ -798,17 +798,21 @@ func locking(o *op) bool {
 // key runs to its end (uninterruptible), as Linux never blocks one: its process relies on no more
 // than it asked for, so failing it would keep a lock nobody lets go of, or one meta no longer
 // backs. That is judged then, not as the interrupt comes, since a request of the owner's ahead of
-// it, an unlock or a flock upgrade, can make it an acquire meanwhile.
+// it, an unlock or a flock upgrade, can make it an acquire meanwhile. A call on a name ends with
+// EINTR in place of its next try (run).
 func (m *Machine) interrupt(unique uint64, out *Output) {
 	i := slices.IndexFunc(m.ops, func(o *op) bool {
-		return (o.req.Opcode == fuseproto.OpSetlkw || o.req.Opcode == fuseproto.OpSetlk) && o.req.Unique&^fuseproto.UniqueResend == unique&^fuseproto.UniqueResend
+		return o.req.Unique&^fuseproto.UniqueResend == unique&^fuseproto.UniqueResend
 	})
 	if i < 0 {
 		return
 	}
 	o := m.ops[i]
-	fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false)
 	o.intr = true
+	if o.req.Opcode != fuseproto.OpSetlkw && o.req.Opcode != fuseproto.OpSetlk {
+		return
+	}
+	fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false)
 	if o.pending == 0 && fl != nil && slices.Contains(fl.waiting, o) && !fl.uninterruptible(&o.req) {
 		m.fail(o, EINTR, out)
 	}

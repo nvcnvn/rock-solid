@@ -1,6 +1,6 @@
 #!/bin/bash
 # fuse-review.sh: the FUSE mount's review on Linux, as root through sudo: the kernel tests of
-# internal/frontend/fuse and cmd/rock-solid, then `rock-solid ctl` and one `rock-solid node` over a
+# internal/frontend/fuse, internal/fsclient and cmd/rock-solid, then `rock-solid ctl` and one `rock-solid node` over a
 # file-backed disk mounting volume 1, driven from the shell: create, write, read back from another
 # process and another uid, ls, df showing the volume's size, a write past it refused, fallocate
 # and a punched hole, SEEK_HOLE and a sparse cp, copy_file_range served by the daemon, unlink; then a
@@ -29,21 +29,29 @@ cleanup() {
 trap cleanup EXIT
 
 go test -c -o "$work/fuse.test" ./internal/frontend/fuse
+go test -c -o "$work/fsclient.test" ./internal/fsclient
 go test -c -o "$work/cmd.test" ./cmd/rock-solid
 go build -o "$work/rock-solid" ./cmd/rock-solid
 echo "== kernel tests"
 (cd "$work" && sudo env CI="${CI:-}" RS_FUSE_DIR="$work" "$work/fuse.test" -test.count=1 -test.v) | tee "$work/fuse.out"
 ! grep -- '--- SKIP' "$work/fuse.out" || { echo "fuse-review: internal/frontend/fuse skipped a test as root" >&2; exit 1; }
-tests=$(echo TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel TestAMountNobodyServesLeavesNothingMounted \
+# named BINARY TIMEOUT TEST...: runs the named root tests of $work/BINARY.test, all of which must run and pass.
+named() {
+	local bin=$1 limit=$2
+	shift 2
+	(cd "$work" && sudo env CI="${CI:-}" RS_FUSE_DIR="$work" RS_URING_DIR="$work" "$work/$bin.test" -test.run "^($(IFS='|'; echo "$*"))\$" -test.count=1 -test.v -test.timeout "$limit") | tee "$work/$bin.out"
+	[ "$(grep -c '^--- PASS: ' "$work/$bin.out")" = $# ] || { echo "fuse-review: $bin's root tests did not all run and pass" >&2; exit 1; }
+}
+named fsclient 5m TestAnRmdirOfAReplacedDirectoryLeavesTheMovedOneUsable TestARenameOfAReplacedDirectoryNamesTheOneItMoved \
+	TestARenameOverAReplacedDirectoryLeavesTheMovedOneUsable TestAStickyDirectorysFileOfAnotherUserStays TestAKilledRmOfANameReplacedAtEveryTryEnds
+named cmd 20m TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel TestAMountNobodyServesLeavesNothingMounted \
 	TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill TestWhatIsWrittenAfterAFilesLastFlushIsSeenOnTheOtherNodeOnceClosed \
 	TestWhatAPodWroteLastIsSeenAfterItsVolumeIsUnmounted TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies \
 	TestMkdirEndsBesideAClientFromBeforeARestore TestAHolderThatExitsMailsHolderLost \
 	TestARestoredClusterServesEveryFileWrittenBeforeItsExport TestARestoreAfterMoreWritesListsTheNewerChunksNoRestoredInodeNames \
 	TestARestoreGivesNoFileOrVolumeAnIDUsedBefore TestARestoreUnderAPausedClientAndVolumeCreatesHandsOutNoExportedID \
 	TestARestoreEndsTheDeletionOfAVolumeAndNamesIt TestEveryFileThatLostDataIsListedByTheRestore \
-	TestWhatARestoreLostIsFreedOnceTheOperatorSaysSo)
-(cd "$work" && sudo env CI="${CI:-}" RS_FUSE_DIR="$work" RS_URING_DIR="$work" "$work/cmd.test" -test.run "^(${tests// /|})\$" -test.count=1 -test.v -test.timeout 20m) | tee "$work/cmd.out"
-[ "$(grep -c '^--- PASS: ' "$work/cmd.out")" = "$(wc -w <<<"$tests" | tr -d ' ')" ] || { echo "fuse-review: cmd/rock-solid's root tests did not all run and pass" >&2; exit 1; }
+	TestWhatARestoreLostIsFreedOnceTheOperatorSaysSo
 [ "${1:-}" != kernel ] || exit 0
 
 echo "== ctl and node from the shell"

@@ -58,6 +58,7 @@ func (h *mount) names(name string) uint64 {
 
 // Another node changes a name between an UNLINK's, RMDIR's or RENAME's reads and its Txn. The call goes on
 // with what the name holds then, as if it had come after the change, and fails ENOENT only if nothing does.
+// Where the kernel looked a directory up and the name holds another by then, it answers ESTALE and changes nothing.
 // In every case f, g, n and m are files, d, e and x directories, x with a file in it.
 func TestACallOnANameAnotherNodeReplacedGoesOnWithWhatItNamesNow(t *testing.T) {
 	const root = meta.RootInode
@@ -86,10 +87,10 @@ func TestACallOnANameAnotherNodeReplacedGoesOnWithWhatItNamesNow(t *testing.T) {
 		{"f", "unlink, replaced twice", unlink, moved("n", "f", "m", "f"), 0, map[string]string{"f": ""}},
 		{"f", "unlink, gone", unlink, func(o *mount) { o.ok(o.unlink("f")) }, ENOENT, map[string]string{"f": ""}},
 		{"f", "unlink, now a directory", unlink, moved("f", "k", "d", "f"), EISDIR, map[string]string{"f": "d", "k": "f"}},
-		{"d", "rmdir, replaced", rmdir, moved("e", "d"), 0, map[string]string{"d": "", "e": ""}},
+		{"d", "rmdir, replaced", rmdir, moved("e", "d"), ESTALE, map[string]string{"d": "e", "e": ""}},
 		{"d", "rmdir, gone", rmdir, func(o *mount) { o.ok(o.rmdir("d")) }, ENOENT, map[string]string{"d": ""}},
 		{"d", "rmdir, now a file", rmdir, moved("d", "k", "f", "d"), ENOTDIR, map[string]string{"d": "f", "k": "d"}},
-		{"d", "rmdir, now not empty", rmdir, moved("x", "d"), ENOTEMPTY, map[string]string{"d": "x"}},
+		{"d", "rmdir, now not empty", rmdir, moved("x", "d"), ESTALE, map[string]string{"d": "x"}},
 		{"f", "rename, source replaced", move("f", "g"), moved("n", "f"), 0, map[string]string{"f": "", "g": "n"}},
 		{"f", "rename, target replaced", move("f", "g"), moved("n", "g"), 0, map[string]string{"f": "", "g": "f"}},
 		{"f", "rename, both replaced", move("f", "g"), moved("n", "f", "m", "g"), 0, map[string]string{"f": "", "g": "n"}},
@@ -104,8 +105,10 @@ func TestACallOnANameAnotherNodeReplacedGoesOnWithWhatItNamesNow(t *testing.T) {
 			o.ok(o.unlink("f"))
 			o.entry(o.send(fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: root, OldNodeID: o.names("g"), Name: []byte("f")}))
 		}, 0, map[string]string{"f": "g", "g": "g"}},
-		{"d", "rename of a directory, source replaced", move("d", "new"), moved("e", "d"), 0, map[string]string{"d": "", "new": "e"}},
-		{"d", "rename of a directory, target replaced", move("d", "e"), moved("x", "e"), ENOTEMPTY, map[string]string{"d": "d", "e": "x"}},
+		{"d", "rename of a directory, source replaced", move("d", "new"), moved("e", "d"), ESTALE, map[string]string{"d": "e", "new": ""}},
+		{"d", "rename of a directory, target replaced", move("d", "e"), moved("x", "e"), ESTALE, map[string]string{"d": "d", "e": "x"}},
+		{"d", "rename of a directory, source now a file", move("d", "new"), moved("d", "k", "f", "d"), ESTALE, map[string]string{"d": "f", "k": "d", "new": ""}},
+		{"d", "rename of a directory, target gone", move("d", "e"), moved("e", "k"), ESTALE, map[string]string{"d": "d", "e": "", "k": "e"}},
 		{"d", "rename of a directory, target now a file", move("d", "e"), moved("e", "k", "f", "e"), ENOTDIR, map[string]string{"d": "d", "e": "f"}},
 	} {
 		for _, looked := range []bool{false, true} {
@@ -237,7 +240,6 @@ func TestACallSentAgainAfterItsNameWasReplacedIsDoneOnce(t *testing.T) {
 	calls := map[string]fuseproto.Request{
 		"unlink": {Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")},
 		"rename": {Opcode: fuseproto.OpRename, NodeID: meta.RootInode, Name: []byte("f"), NewDir: meta.RootInode, NewName: []byte("g")},
-		"rmdir":  {Opcode: fuseproto.OpRmdir, NodeID: meta.RootInode, Name: []byte("d")},
 	}
 	for name, r := range calls {
 		for _, lost := range []string{"leader", "daemon", "session"} {
@@ -246,11 +248,7 @@ func TestACallSentAgainAfterItsNameWasReplacedIsDoneOnce(t *testing.T) {
 				made := map[string]uint64{}
 				o := h.another()
 				put := func(as string) {
-					if name == "rmdir" {
-						made[as] = o.mkdir(meta.RootInode, as)
-					} else {
-						made[as], _ = o.create(meta.RootInode, as)
-					}
+					made[as], _ = o.create(meta.RootInode, as)
 				}
 				on := string(r.Name)
 				put(on)
@@ -343,4 +341,32 @@ func TestAnUnlinkOfAReplacedNameCountsTheLinkOffTheFileItRemoved(t *testing.T) {
 		t.Errorf("the first file's cached count is %d, want the 2 read", got)
 	}
 	h.countsHold(map[string]uint64{"f": f, "n": n})
+}
+
+// f and g are links of one file, so mv f g changes nothing, but another node saves over g, or over f, before the
+// Txn: the mv then moves f over the new g, or the new f over g.
+func TestARenameOntoAnotherLinkOfTheFileSeesTheNameReplaced(t *testing.T) {
+	for _, over := range []string{"g", "f"} {
+		t.Run(over, func(t *testing.T) {
+			h := newMount(t, Config{})
+			f, _ := h.create(meta.RootInode, "f")
+			h.entry(h.send(fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: meta.RootInode, OldNodeID: f, Name: []byte("g")}))
+			n, _ := h.create(meta.RootInode, "n")
+			o := h.another()
+			h.held = true
+			u := h.rename(meta.RootInode, "f", meta.RootInode, "g")
+			h.untilTxn()
+			o.ok(o.rename(meta.RootInode, "n", meta.RootInode, over))
+			s := h.sent[0]
+			h.sent, h.held = nil, false
+			h.answerTxn(s)
+			h.serve()
+			h.ok(u)
+			want := map[string]uint64{"g": f, "f": n}[over]
+			if h.names("f") != 0 || h.names("g") != want {
+				t.Errorf("f names %#x and g %#x, want nothing and %#x", h.names("f"), h.names("g"), want)
+			}
+			h.countsHold(map[string]uint64{"f": f, "n": n})
+		})
+	}
 }

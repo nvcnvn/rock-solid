@@ -378,14 +378,12 @@ type op struct {
 	// purgeAt is the sequence at which its read of the file's purge entry was sent.
 	purgeAt uint64
 	// resolved is a LOOKUP that has read its entry; again a request retried after a check failed;
-	// lost a FLUSH or FSYNC that commits and then answers its handle's lost writes' EIO; cached
-	// one whose Txn conditions came from the machine's caches. writes is the
+	// lost a FLUSH or FSYNC that commits and then answers its handle's lost writes' EIO. writes is the
 	// node's count of writes the commit was built with, and wctime the ctime of the attributes a
 	// WRITE was sent or buffered under; quits marks a commit Quit started.
 	resolved bool
 	again    bool
 	lost     fuseproto.Errno
-	cached   bool
 	over     uint64
 	ask      meta.DrainAsk
 	omode    uint64
@@ -420,9 +418,10 @@ type op struct {
 	climb uint64
 	waitP bool
 	// local is the errno a resent request decided before its probe, settled one the store
-	// answered a Txn of, and replayed one its replay record answered.
-	local             fuseproto.Errno
-	settled, replayed bool
+	// recorded an answer of, and replayed one its replay record answered. copied is one whose Txn
+	// went again, so that a copy of it may reach the store later.
+	local                     fuseproto.Errno
+	settled, replayed, copied bool
 	// traced is the file of its Txn in flight that a trace has a record of, 0 for none, and
 	// tracedAs that record's step; under is the session a trace has o's steps under, the mount's
 	// when o came or, later, when it last sent a Txn or an open.
@@ -755,6 +754,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		// must not reach the restored group: a mkdir would give lost files' inode numbers again. Only a
 		// reservation is of no session: it carries no replay record and no lock's session, and is no settle.
 		if o.fs.Txn.Replay == nil && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.session) == m.cfg.Session {
+			o.copied = true
 			m.sendTxn(o, out)
 			return
 		}
@@ -822,7 +822,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		c := &o.fs.Txn.Ops[f]
 		switch {
 		case !c.Final:
-			o.step, o.again = 0, true
+			o.step, o.again, o.settled = 0, true, false
 			m.run(o, out)
 		case c.Kind == meta.OpCheckEmpty:
 			m.fail(o, ENOTEMPTY, out)
@@ -916,6 +916,10 @@ func (m *Machine) run(o *op, out *Output) {
 	}
 	if o.step == 0 {
 		o.vbuf, o.scan = o.vbuf[:0], o.scan[:0]
+		if o.again && o.intr && onName(o) {
+			m.fail(o, EINTR, out)
+			return
+		}
 	}
 	if o.step == stepReread && !m.tookLeft(o, out) {
 		return
