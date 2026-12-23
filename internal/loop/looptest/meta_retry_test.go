@@ -122,6 +122,34 @@ func TestAFullReplicaStartedAgainInPlaceAsksForACheckpointAgain(t *testing.T) {
 	}
 }
 
+// A follower's snapshot waits for a checkpoint, which fails for room. The follower writes nothing until
+// its snapshot is saved, and nobody else does. Once a segment is free, which the store hears of in a
+// call of its own, it saves the snapshot with no write to wait for.
+func TestASnapshotWhoseCheckpointFailedIsSavedOnAnIdleDisk(t *testing.T) {
+	runs := 0
+	for before := range 12 {
+		f := newMetaFollower(t)
+		for range before {
+			f.r.S.RemoteFull()
+			f.commit()
+		}
+		failed := f.failOnce()
+		f.snapshot()
+		if *failed == 0 {
+			continue
+		}
+		runs++
+		f.r.OnLog(f.loops[1].Context(), nil)
+		f.wake(1)
+		if f.acked != f.last {
+			t.Errorf("after %d checkpoints: the snapshot at %d is not saved, %d acknowledged, with %d segments free", before, f.last, f.acked, f.r.S.Log().FreeSegments())
+		}
+	}
+	if runs == 0 {
+		t.Fatal("no checkpoint failed")
+	}
+}
+
 // A replica whose rounds do not read back stops with the words the operator's guide quotes.
 func TestAReplicaWhoseLogDoesNotReadBackSaysSoInTheGuidesWords(t *testing.T) {
 	const words = "the log it saved on this disk can't be read back whole"
