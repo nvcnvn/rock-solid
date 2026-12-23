@@ -78,6 +78,8 @@ line is linked; this page says what to expect.
   can fall short of where the record went, and an append in flight when the daemon crashes can land twice.
   A node whose processes keep passing the lock among themselves can keep another node's waiter waiting.
   ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
+- **A write or hole punch in flight when the daemon crashes is carried out again by the next one,** so it can
+  land over what another node wrote in between.
 - **A byte-range `fcntl` lock locks the whole file.**
 - **A read under a lock can miss an earlier holder's writes while another process on the reader's node
   writes the same file without the lock:** the node's kernel then throws away the file's new size and

@@ -429,8 +429,16 @@ func (m *Machine) tookLeft(o *op, out *Output) bool {
 // not named here gets no attributes, so it can hold none that its Txn did not store.
 func (m *Machine) byAnother(o *op, out *Output) bool {
 	switch o.req.Opcode {
-	case fuseproto.OpFlush, fuseproto.OpFsync, fuseproto.OpCreate:
+	case fuseproto.OpFlush, fuseproto.OpFsync:
 		return false
+	case fuseproto.OpCreate:
+		// An O_TRUNC's cut (TxnDone took a create's own record before). It is the predecessor's, older than
+		// every write this daemon acknowledged; the purge of one of this daemon's own, whose answer was lost,
+		// ends their claim by its drain.
+		m.refused(o)
+		o.trunc = false
+		m.readLeft(o, o.child, out)
+		return true
 	case fuseproto.OpSetattr, fuseproto.OpFallocate:
 		if o.carry {
 			return false
