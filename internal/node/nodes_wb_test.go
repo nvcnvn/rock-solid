@@ -117,6 +117,11 @@ type wbRun struct {
 	wbResume
 	// dropAnswer plants a lost answer (sim.Calls.Drop).
 	dropAnswer int
+	// hangBack plants a read-back whose reads hang once it read so many bytes: hangKernel loses the kernel's requests,
+	// else the mount's reads of chunks are lost.
+	hangBack   int
+	hangKernel bool
+	hungAt     core.Tick
 }
 
 // wbBeat is a heartbeat of node 4: its session, and whether it reported pool 1, that pool's
@@ -442,6 +447,10 @@ func (w *wbRun) drain() {
 		return
 	}
 	for fr, ok := w.kern.Read(); ok; fr, ok = w.kern.Read() {
+		if w.hangs() && w.hangKernel && binary.LittleEndian.Uint32(fr[4:]) == fuseRead {
+			w.hungAt = cmp.Or(w.hungAt, w.s.Time())
+			continue
+		}
 		w.frames = append(w.frames, fr)
 	}
 }
@@ -454,8 +463,24 @@ func (w *wbRun) flush(c *core.Context, acts []core.Action) []core.Action {
 	for i := range w.out.Actions {
 		w.sent(c, &w.out.Actions[i])
 	}
+	if w.hangs() && !w.hangKernel {
+		w.out.Actions = slices.DeleteFunc(w.out.Actions, func(a core.Action) bool {
+			if a.Kind != core.ActNetSend || a.Msg.Group() {
+				return false
+			}
+			frame, _ := chunkstore.Frame(c.Pool, &a.Msg)
+			k, err := chunkstore.Peek(frame)
+			lost := err == nil && k == chunkstore.KindRead
+			if lost {
+				w.hungAt = cmp.Or(w.hungAt, w.s.Time())
+			}
+			return lost
+		})
+	}
 	return append(acts, w.out.Actions...)
 }
+
+func (w *wbRun) hangs() bool { return w.hangBack > 0 && w.readingBack && w.backBytes >= w.hangBack }
 
 func (w *wbRun) reply(frame []byte) {
 	if err := w.kern.Write(frame); err != nil && !errors.Is(err, sim.ErrNoInode) && w.kernErr == nil {
