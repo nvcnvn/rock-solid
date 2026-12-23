@@ -350,7 +350,7 @@ func TestMissingEntriesWaitForTheirMarker(t *testing.T) {
 }
 
 // A primary's gated writes count once their records resolve: logged, and held whole up to the
-// first whose records failed, here 4.2, though 4.3 after it is durable.
+// first whose records failed, here 4.2, past which the interval's next write is refused.
 func TestAPrimaryReportsItsGatedWrites(t *testing.T) {
 	h := newHarness(t, testConfig())
 	h.sync(h.write(chunkC, 0, []byte{1}, 0))
@@ -371,9 +371,12 @@ func TestAPrimaryReportsItsGatedWrites(t *testing.T) {
 	h.s.chunks[ci].pending = append(h.s.chunks[ci].pending, oi)
 	h.s.itemFailed(&h.ctx, oi, 0, disklog.ErrNoSpace, &h.out)
 	h.take()
-	h.gated(chunkC, 0, []byte{3}, 4)
+	next := h.gated(chunkC, 0, []byte{3}, 4)
 	h.settle()
-	if got, _ := h.peerState(0, 1); len(got) != 1 || got[0].Whole != MakeVersion(4, 1) || got[0].Logged != MakeVersion(4, 3) {
+	if r := h.reply(next); !errors.Is(r.Err, ErrDropped) {
+		t.Fatalf("the write after 4.2 answered %+v", r)
+	}
+	if got, _ := h.peerState(0, 1); len(got) != 1 || got[0].Whole != MakeVersion(4, 1) || got[0].Logged != MakeVersion(4, 1) {
 		t.Fatalf("reports %+v after 4.2 failed", got)
 	}
 }
