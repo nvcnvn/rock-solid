@@ -109,13 +109,19 @@ type purgeRun struct {
 	calls sim.Calls
 	// conform keeps the steps scripts/conform.sh checks, nil for none.
 	conform *purgeTrace
+	// patience is how long a purger's host waits for a punch's answer before it gives the punch up, 0 for ever
+	// (purgerunleft_test.go), and leaves counts them.
+	patience core.Tick
+	leaves   int
 }
 
-// flightPunch is a punch in the network: the replica and boot it came from, and when it lands.
+// flightPunch is a punch in the network: the replica and boot it came from, when it was sent and when it lands,
+// and whether its host gave it up.
 type flightPunch struct {
-	p        PurgePunch
-	rep, gen int
-	at       core.Tick
+	p         PurgePunch
+	rep, gen  int
+	since, at core.Tick
+	left      bool
 }
 
 // purgeFile is a file of the run: its inode and name, the bytes expected at each chunk's start,
@@ -190,6 +196,7 @@ func (r *purgeRun) run() error {
 				asked = r.op != nil
 			}
 		}
+		r.leaveLate()
 		r.land()
 		if !r.s.Step() {
 			break
@@ -327,7 +334,7 @@ func (r *purgeRun) send(i int, ps []PurgePunch) {
 		if r.s.Time() < purgeFor && r.rng.Chance(1, purgeLateOdds) {
 			d = core.Tick(r.rng.Below(uint64(purgeLate)))
 		}
-		r.flight = append(r.flight, flightPunch{p: p, rep: i, gen: r.reps[i].gen, at: r.s.Time() + d})
+		r.flight = append(r.flight, flightPunch{p: p, rep: i, gen: r.reps[i].gen, since: r.s.Time(), at: r.s.Time() + d})
 	}
 }
 
@@ -341,11 +348,14 @@ func (r *purgeRun) land() {
 		}
 		r.flight = slices.Delete(r.flight, i, i+1)
 		i--
+		if !f.left && r.outdate(f) {
+			i = -1
+		}
 		st, c := r.store(f.p.Inode, f.p.Index)
 		id := st.PunchAs(c, f.p.Off, core.ChunkSize-f.p.Off, f.p.Session, f.p.Incarnation)
 		st.Settle()
 		rp, _ := st.Reply(id)
-		r.conform.note(f.p.Inode, trace.PurgeLanded, uint64(f.p.Index)<<32|uint64(f.p.Off), f.p.Incarnation, bit(rp.Err == nil))
+		r.conform.note(f.p.Inode, trace.PurgeLanded, uint64(f.p.Index)<<32|uint64(f.p.Off), f.p.Incarnation, bit(rp.Err == nil)*f.p.Token)
 		r.answer(f, rp.Err == nil)
 	}
 }
@@ -358,7 +368,11 @@ func (r *purgeRun) answer(f flightPunch, ok bool) {
 	}
 	r.s.Node(uint32(f.rep)).Call(m.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
 		m.out.Reset()
-		m.sv.Punched(f.p.Token, ok)
+		if f.left {
+			m.sv.PurgeAgain(dataGroup)
+		} else {
+			m.sv.Punched(f.p.Token, ok)
+		}
 		return m.finish(ctx, acts)
 	})
 }
