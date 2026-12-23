@@ -52,7 +52,7 @@ for cfg in $cfgs; do
 		echo ====
 	} >"$tmp/pathcost.tla"
 	cp "models/$model/$cfg" "$tmp/pathcost.cfg"
-	(cd "$tmp" && java -Xmx"${HEAP:-4g}" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 \
+	(cd "$tmp" && java -Xmx"${HEAP:-4g}" -Djava.io.tmpdir="$tmp" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 \
 		-metadir "$tmp/meta" -config pathcost.cfg pathcost.tla) >"$tmp/out" 2>&1 || true
 	rm -rf "$tmp/meta"
 	if ! grep -q 'Invariant NotYet is violated' "$tmp/out"; then

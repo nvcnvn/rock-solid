@@ -109,7 +109,7 @@ if ! awk '/^INVARIANTS?/ { on = 1; next } /^[A-Z]/ { on = 0 } on { print $1 }' "
 	while [ $((hi - lo)) -gt 1 ]; do
 		mid=$(((lo + hi) / 2))
 		search near_probe "$work/near-probe" "$mid" -1 "$inv"
-		(cd "$work/near-probe" && java -Xmx"${HEAP:-4g}" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 \
+		(cd "$work/near-probe" && java -Xmx"${HEAP:-4g}" -Djava.io.tmpdir="$work" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 \
 			-metadir "$work/near-meta" -config near-probe.cfg near_probe.tla) >"$work/near-probe.out" 2>&1 || true
 		rm -rf "$work/near-meta"
 		if grep -q "^Error: Invariant $inv is violated" "$work/near-probe.out"; then hi=$mid; elif grep -q '^Finished' "$work/near-probe.out"; then lo=$mid; else
@@ -125,7 +125,7 @@ search "$mod" "$out" "$from" "$depth" "$invs"
 
 start=$SECONDS
 rc=0
-(cd "$out" && perl -e 'alarm shift; exec @ARGV' "${NEAR_SECONDS:-600}" java -Xmx"${HEAP:-4g}" -XX:+UseParallelGC -cp "$jar" \
+(cd "$out" && perl -e 'alarm shift; exec @ARGV' "${NEAR_SECONDS:-600}" java -Xmx"${HEAP:-4g}" -Djava.io.tmpdir="$work" -XX:+UseParallelGC -cp "$jar" \
 	tlc2.TLC -workers "${WORKERS:-4}" -continue -metadir "$work/near-meta" -config "$cfg" "$mod.tla") >"$work/near.out" 2>&1 || rc=$?
 rm -rf "$work/near-meta"
 secs=$((SECONDS - start))
