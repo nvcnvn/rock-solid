@@ -35,7 +35,11 @@ type tapped struct {
 }
 
 func newPurgeTap(t *testing.T, p purgePlants) *purgeTap {
-	r := &purgeTap{purgeRun: newPurgeRunOf(t, 0, p, runDisk{replicas: 1}), ids: map[core.RequestID]tapped{}}
+	return newPurgeTapOf(t, p, runDisk{replicas: 1})
+}
+
+func newPurgeTapOf(t *testing.T, p purgePlants, d runDisk) *purgeTap {
+	r := &purgeTap{purgeRun: newPurgeRunOf(t, 0, p, d), ids: map[core.RequestID]tapped{}}
 	r.files = 0
 	r.begin = func(dm *devMachine) {
 		r.mark(dm)
