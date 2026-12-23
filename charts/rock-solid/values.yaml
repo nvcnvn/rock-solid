@@ -27,7 +27,8 @@ monitoring:
 metaExport:
   # schedule is when a CronJob runs rock-solid meta export (cron syntax), daily by default; ""
   # installs none. Exports go to a PersistentVolumeClaim of size in storageClass ("" for the
-  # default class), which an uninstall keeps; daily and weekly are the generations retention keeps.
+  # default class), which an uninstall keeps; retention keeps those of the last 2 days,
+  # the first and the newest of each of daily days and the newest of each of weekly weeks.
   # every is how often schedule runs: status raises At risk once no export is recorded for twice it.
   schedule: "17 3 * * *"
   every: 24h
