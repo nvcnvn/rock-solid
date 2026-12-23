@@ -93,7 +93,7 @@ func TestADeviceReportsItsDiskMembersAndReplicas(t *testing.T) {
 		t.Fatalf("loops %+v; the pool, its buffer freed, %+v", f.Loops, u)
 	}
 	k := f.Disks[0]
-	if len(f.Disks) != 1 || k.Loop != 3 || k.Device != 7 || k.State != "open" || k.Store != "serving" || k.Disk != 5 || k.Log != d.opened.Log || k.Blocks != devBlocks ||
+	if len(f.Disks) != 1 || k.Loop != 3 || k.Device != 7 || k.State != "open" || k.Store != "serving" || k.Disk != 5 || k.Log != disklog.LogDigest(d.opened.Log) || k.Log == d.opened.Log || k.Blocks != devBlocks ||
 		k.Reserve != d.d.st.Log().ReserveBlocks() || k.Room != d.d.st.Room() || k.Room == 0 || k.Epoch != 2 || k.Sessions != 2 || k.Run == 0 {
 		t.Fatalf("disk %+v", f.Disks)
 	}
@@ -226,6 +226,13 @@ func TestLeaderFactsAllocateNothing(t *testing.T) {
 		t.Fatalf("the leader's facts hold no soft state to copy: %+v", f.Leader)
 	}
 	c, disk := r.vs[l].h.Control(), f.Leader.Disks[0].Disk
+	for _, d := range c.Disks() {
+		if !slices.ContainsFunc(f.Ctl.Disks, func(k ops.RecordedDisk) bool {
+			return k.Disk == d.ID && k.Log == disklog.LogDigest(d.Log) && k.Log != d.Log
+		}) {
+			t.Errorf("the record's facts %+v do not show disk %d under the digest of its log ID %d", f.Ctl.Disks, d.ID, d.Log)
+		}
+	}
 	for i, op := range []meta.AdminOp{meta.AdminDrain, meta.AdminUndrain, meta.AdminDrain} {
 		a := meta.Admin{Op: op, Disk: disk, Audit: meta.AuditInfo{At: 1, Command: "disk drain", Args: "1", Operator: "ops"}}
 		if err := c.Drain(disk, op == meta.AdminDrain); err != nil {
