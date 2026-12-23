@@ -430,7 +430,7 @@ func (a *RoundShard) Mail(ctx *core.Context, m *loop.Mail, out []core.Action) []
 		a.snapFlush = false
 		if a.flushing {
 			a.flushing = false
-			a.state.Tree().FlushFailed()
+			a.replyDead(a.state.Tree().FlushFailed())
 		}
 	case loop.MailCheckpointed:
 		if !a.named && !a.manifested {
@@ -603,9 +603,7 @@ func (a *RoundShard) checkpointed(base uint64) {
 	if a.fail(err); err != nil {
 		return
 	}
-	if len(dead) > 0 {
-		a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyDead, Owner: a.cfg.Owner, Refs: dead})
-	}
+	a.replyDead(dead)
 	if a.snapFlush {
 		a.snapFlush, a.snapNaming = false, true
 		a.writeSnapName()
@@ -613,6 +611,12 @@ func (a *RoundShard) checkpointed(base uint64) {
 	a.fail(a.rs.Compact(a.mark, a.conf))
 	a.rs.Rewrite(base)
 	a.merge()
+}
+
+func (a *RoundShard) replyDead(dead []disklog.BlobRef) {
+	if len(dead) > 0 {
+		a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyDead, Owner: a.cfg.Owner, Refs: dead})
+	}
 }
 
 // merge installs each merge step the tree has due, asks for a checkpoint to write those no
