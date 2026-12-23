@@ -244,7 +244,7 @@ func TestAMemberWhoseStoreDroppedItsCreditedVersionIsNoSourceWhileDown(t *testin
 }
 
 // Disk 1, which left the PG, maps X under Y, which it holds gated, and disk 2, the one member, lists the chunk. A kept X
-// counts disk 1 as its source until the epoch model does (#406). Another version it does not map has none, nor has X once disk
+// counts disk 1 as its source. Another version it does not map has none, nor has X once disk
 // 1 answered without it, and an unfound chunk whose acknowledged version is the gated Y stays an error.
 func TestAFormerThatMapsTheKeptVersionUnderAGatedOneIsItsSource(t *testing.T) {
 	c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
