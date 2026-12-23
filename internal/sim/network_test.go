@@ -386,6 +386,19 @@ func TestAnUnlistedNodeIsReachedOnlyOnAConnectionItOpened(t *testing.T) {
 	}
 }
 
+// A dial to an unlisted node reaches it not at all: no PeerLost comes of it there, and a request the
+// node sends before the dialler learns of the failure opens a connection and is answered.
+func TestAFailedDialToAnUnlistedNodeShowsNothingThere(t *testing.T) {
+	c := newCluster(1, sim.DefaultSettings(), nodes(2)...)
+	c.s.Node(1).Unlist()
+	c.ping(0, 1)
+	c.ping(1, 0)
+	c.settle(t)
+	if len(c.m[1].received(msgReply)) != 1 || c.m[1].lostWith != nil || !slices.Equal(c.m[0].lostWith, []int{1}) {
+		t.Fatalf("the unlisted node got %d replies and PeerLost %v, the dialler PeerLost %v", len(c.m[1].received(msgReply)), c.m[1].lostWith, c.m[0].lostWith)
+	}
+}
+
 // A crashed process's kernel still sends what it had sent; a reboot loses it.
 func TestACrashGivesEachPeerOnePeerLostAfterWhatTheNodeSent(t *testing.T) {
 	for _, reboot := range []bool{false, true} {
