@@ -660,6 +660,14 @@
           },
           "log_fill": {
             "properties": {
+              "checkpoint_failed_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "failed_checkpoints": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "floor_index": {
                 "type": "string",
                 "x-rock-solid-name": false

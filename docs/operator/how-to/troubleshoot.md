@@ -261,6 +261,22 @@ metadata streams, the MetaStore's Raft blobs among them (`facts`: `segments` and
 `replay_floor.waiting_slots`)
 ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/on-disk-format.md#chunk-slots)).
 
+### A disk has no room for its own log
+
+`explain disk` says `last failed writes for want of a free segment`, or counts checkpoints that failed. A
+checkpoint is how a disk saves its indexes, so that it can use older parts of its log again. On a full disk one
+can fail, and nothing is lost by it: what it would have saved is still in the log. The disk tries again by itself
+once a segment is free. If the last failure is old, there is nothing to do. If its time keeps moving, the disk is
+full, and writes that need it fail until it has room:
+
+- **Delete files you don't need.** The disk's cleaner turns what they held into free segments.
+- **Add a disk or a node to the pool**, and part of this disk's data moves there
+  ([Add or replace a storage node](nodes.md#add-or-replace-a-storage-node)).
+
+`explain disk`'s `cleaner` line says what keeps segments from the cleaner; if it names a write or a replica that
+waits for another node, bring that node back first. Restarting the daemon frees nothing. Never format the disk or
+zero it to make room: it may hold the last clean copy of some chunks.
+
 ### I/O hangs on a mount after its mounter restarted
 
 A mounter restarted while requests waited on its mount, such as during [Add or replace a storage
