@@ -72,7 +72,7 @@ mv "$T/machines.was" "$T/machines"; mv "$T/hosts.was" "$T/hosts"
 [ ! -d "$here/../../tools/fleet" ] || { out=$(cd "$here/../.." && HOME=$(eval echo "~$(id -un)") go run ./tools/fleet status -dir "$T/fleet" 2>&1); has "the fleet" '^shed '; }
 
 # The watchdog: what it told now, of these cases.
-watch() { : >"$T/state/findings.tsv"; "$dev/lane.py" watch >"$T/out" 2>&1; out=$(cut -f2- "$T/state/findings.tsv" | tr '\t' '|' | grep -E '^(advice|machine|due|red|unread)'); }
+watch() { : >"$T/state/findings.tsv"; "$dev/lane.py" watch >"$T/out" 2>&1; out=$(cut -f2- "$T/state/findings.tsv" | tr '\t' '|' | grep -E '^(advice|machine|due|red|unstarted|unread)'); }
 back() { python3 - "$@" <<'P'
 import json, os, sys, time
 p = os.environ["T"] + "/state/runs/opscheck.json"
@@ -141,6 +141,19 @@ set -- 21:seeds-main:schedule:main:completed:failure 22:gate:push:gate/x:complet
 on "$@"; on "$@"; [ -z "$out" ] || bad "red elsewhere, or not main's"
 on 26:release:push:v0.1.0:completed:success; github 2; watch
 
+# A gate's run that GitHub never started. queued: poll.py's file with run 5 of gate/x, AGE minutes old, its JOBS, and the runs named, each ID:WORKFLOW:SHA:STATUS[:CONCLUSION].
+queued() { local age=$1 jobs=$2; shift 2; github 2; jq --argjson age "$age" --argjson jobs "$jobs" '(now - 60 * $age | todate) as $at | .jobs["5"] = $jobs
+	| .runs = [$ARGS.positional[] | split(":") | {id: (.[0] | tonumber), path: ".github/workflows/\(.[1]).yml", head_sha: .[2], status: .[3], conclusion: .[4], event: "push", head_branch: "gate/x", display_title: "x", run_started_at: $at}]' \
+	--args "5:posix:a:queued" "$@" <"$T/state/runs/github.json" >"$T/on" && mv "$T/on" "$T/state/runs/github.json"; watch; }
+queued 29 '[]'; [ -z "$out" ] || bad "queued for 29 minutes"
+queued 31 '[{}]'; [ -z "$out" ] || bad "queued with a job"
+queued 31 '[]' 6:posix:b:in_progress; [ -z "$out" ] || bad "never started, and the gate pushed again"
+queued 31 '[]' 6:posix:a:in_progress; [ -z "$out" ] || bad "never started, and another started"
+queued 31 '[]' 6:gate:a:in_progress; [ "$out" = "unstarted|gate/x posix|GitHub never started run 5, queued for 31 min with no job: start another, which land.sh counts once it passes: gh workflow run posix --ref gate/x -f jobs=posix" ] || bad "never started"
+queued 31 '[]' 6:posix:a:completed:success; has "never started, and another passed" '^unstarted\|gate/x posix\|cleared'
+queued 31 '[]' 6:posix:a:completed:failure; has "never started, and another failed" '^unstarted\|gate/x posix\|.* its run 6 ended failure, so none counts: '
+github 2; watch
+
 # Who listens. A command of the coordinator says that nobody does, a lane's own does not, nor does one while a listener lives.
 nobody='^nobody listens to the watchdog: run lane.py listen in the background$'
 out=$("$dev/lane.py" set x stage=building 2>&1); has "nobody listens" "$nobody"
@@ -181,6 +194,6 @@ watch; [ "$(wc -l <"$T/shown")" -eq 1 ] || bad "shown twice"
 echo "2 findings" >"$T/report.md"
 out=$("$dev/waits.py" 2>&1); has "the numbers" '^boxrun: 5 runs started; waited min median 15'
 out=$("$dev/opscheck.py" checked "$T/report.md" 2>&1); has "a check's line" ' idle_shed_h='; watch; has "a check made" '^due\|workflow check\|cleared'
-out=$("$dev/waits.py" 2>&1); has "the check before beside it" 'runs=[05]\(5\)'
+out=$("$dev/waits.py" 2>&1); has "the check before beside it" 'runs=[0-5]\(5\)'
 [ $fail = 0 ] && echo "opscheck-selftest: ok"
 exit $fail

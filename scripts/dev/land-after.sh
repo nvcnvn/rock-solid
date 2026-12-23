@@ -55,8 +55,12 @@ until m=$(git ls-remote origin main | cut -f1); [ "$m" = $f ]; do
   sleep 120
 done
 echo "base landed"
-# land.sh asks GitHub itself about the very commit, so it is run only once none of the gate's runs is under way.
-until ghrun_fresh && [ "$(dev_github --arg b gate/$b --arg t "$tip" '[.runs[] | select(.head_branch == $b and .head_sha == $t and .status != "completed")] | length')" = 0 ]; do sleep 60; done
+# land.sh asks GitHub itself about the very commit, so it is run only once none of the gate's runs is under way, one that land.sh's runs() lets give
+# way to a newer pass aside.
+until ghrun_fresh && [ "$(dev_github --arg b gate/$b --arg t "$tip" '.jobs as $jobs | [.runs[] | select(.head_branch == $b and .head_sha == $t)] as $mine
+  | [$mine[] | select(.status != "completed") | . as $r | [$mine[] | select(.path == $r.path and .id != $r.id)] as $others
+    | select((.status == "queued" and $jobs["\(.id)"] == [] and (.run_started_at | fromdate) < now - 1800 and ($others | max_by(.id).id) > .id
+      and all($others[]; .conclusion == "success")) | not)] | length')" = 0 ]; do sleep 60; done
 until out=$(scripts/land.sh $b 2>&1); rc=$?; echo "$out" | tail -3; [ $rc = 0 ]; do
   grep -q 'does not fast-forward' <<<"$out" && { echo "gate/$b does not fast-forward main: rebase and regate"; exit 2; }
   for id in $(dev_github -r --arg b gate/$b '.runs[]|select(.head_branch==$b and .status=="completed" and .conclusion!="success" and .conclusion!="skipped")|.id'); do
