@@ -100,6 +100,10 @@ func (pr *wbProc) took(op sim.Op) bool {
 		w.errnoErr = fmt.Errorf("client %d's %+v failed with errno %d", pr.client, op, p.Errno)
 		return false
 	}
+	if pr.silent(op, kind) {
+		w.errnoErr = fmt.Errorf("client %d's %+v passes over the loss of inode %d's writes at %d, which no fsync reported", pr.client, op, pr.ino, w.droppedAt[pr.ino])
+		return false
+	}
 	switch {
 	case kind == sim.FileOpen && p.Errno == 0:
 		pr.ino = op.Output[1]
@@ -137,13 +141,13 @@ func (pr *wbProc) took(op sim.Op) bool {
 
 // excused reports whether op of kind may fail as it did: a write ENOSPC while a device refused a
 // write through for space, any call EIO once the node took a new session since the handle opened,
-// a read EIO of a chunk lost unheard (#226) or beside a loss no fsync reported (lossHeld), and an fsync or close once a flush of its file failed since the handle opened or last failed.
+// a read EIO of a chunk lost unheard (#226), a read or fsync EIO beside a loss no fsync reported (lossHeld), and an fsync or close once a flush of its file failed since the handle opened or last failed.
 func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 	w, e := pr.w, pr.p.Errno
 	if kind == sim.FileWrite && e == int32(fsclient.ENOSPC) && slices.ContainsFunc(w.noSpaceAt, func(t core.Tick) bool { return t >= op.Invoke && t <= op.Complete }) {
 		return true
 	}
-	if e == int32(fsclient.EIO) && (pr.mayEIO(op) || kind == sim.FileRead && (w.lossHeld(pr.ino, op) || w.lostUnheard(pr.ino, op.Input[1], op.Input[2]))) {
+	if e == int32(fsclient.EIO) && (pr.mayEIO(op) || (kind == sim.FileRead || kind == sim.FileFsync) && w.lossHeld(pr.ino, op) || kind == sim.FileRead && w.lostUnheard(pr.ino, op.Input[1], op.Input[2])) {
 		return true
 	}
 	since := max(pr.openAt, pr.reported)

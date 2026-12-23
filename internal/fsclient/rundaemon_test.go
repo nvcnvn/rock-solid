@@ -962,7 +962,11 @@ func (r *fsRun) take(d *daemon) {
 			if d.g.cl.Pending() > 0 && r.s.Time() < r.tableAt {
 				r.lateTables++
 			}
+			dropped := d.unsaved()
 			d.g.SetSession(d.ctx, d.session, d.left(), &d.out)
+			for _, ino := range dropped {
+				r.lostAgain(d.k, ino)
+			}
 			d.crashAtTake()
 			if d.leaseEnd == 0 {
 				d.renew(false)
