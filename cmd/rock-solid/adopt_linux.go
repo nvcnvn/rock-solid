@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/frontend/fuse"
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/node"
 )
 
@@ -28,20 +29,33 @@ func (m *mount) adopt(ctx *core.Context, p *node.Process) {
 	if len(fds) == 0 {
 		return
 	}
-	if err := m.adoptFds(ctx, p, fds); err != nil {
+	lost, err := m.adoptFds(ctx, p, fds)
+	if err != nil {
 		p.Stop(fmt.Errorf("mount %s: not adopted, left to the holder: %w", m.path, err))
 		return
 	}
-	log.Printf("volume %d adopted at %s, session %d incarnation %d", m.Volume(), m.path, p.Cfg.Resume, p.Cfg.Incarnation)
+	log.Printf("volume %d adopted at %s, session %d incarnation %d, %d requests resent, %d open files with writes lost", m.Volume(), m.path, p.Cfg.Resume, p.Cfg.Incarnation, m.Resent(), lost)
 	if m.NodeLocalLocks() {
 		log.Printf("mount %s: negotiated without cluster locks, so its locks exclude nothing beyond this node until it is mounted again", m.path)
 	}
 }
 
-func (m *mount) adoptFds(ctx *core.Context, p *node.Process, fds []int) error {
+// adoptedLosses counts the files of the handles whose acknowledged writes the predecessor lost.
+func adoptedLosses(handles []fsclient.Handle) int {
+	files := map[uint64]bool{}
+	for _, h := range handles {
+		if h.Lost {
+			files[h.Ino] = true
+		}
+	}
+	return len(files)
+}
+
+// adoptFds adopts the mount of fds and counts its adoptedLosses.
+func (m *mount) adoptFds(ctx *core.Context, p *node.Process, fds []int) (lost int, err error) {
 	if len(fds) != 2 {
 		closeFds(fds)
-		return fmt.Errorf("the holder gave back %d descriptors, not a device and its state", len(fds))
+		return 0, fmt.Errorf("the holder gave back %d descriptors, not a device and its state", len(fds))
 	}
 	inc := node.Incarnation(ctx)
 	st, err := m.readState(fds[1])
@@ -53,16 +67,16 @@ func (m *mount) adoptFds(ctx *core.Context, p *node.Process, fds []int) error {
 	}
 	if err != nil {
 		closeFds(fds)
-		return err
+		return 0, err
 	}
 	p.Adopt(st.Session, inc)
 	c, err := m.drv.l.AddConn(fds[0], true)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	m.drv.l.Own(c)
 	m.drv.c, m.drv.on = c, true
-	return nil
+	return adoptedLosses(st.Handles), nil
 }
 
 // readState is the state the memfd fd holds for the mount to adopt. A newest copy of a later
