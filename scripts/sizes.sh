@@ -11,7 +11,7 @@ md_limit=61440
 go_limit=1000
 # path, then bytes for Markdown or lines for Go
 allowed='
-docs/glossary.md 84388
+docs/glossary.md 84381
 internal/chunkstore/store.go 2498
 internal/chunkstore/replica.go 1787
 internal/disklog/groupcommit.go 1929

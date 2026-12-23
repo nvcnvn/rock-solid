@@ -354,7 +354,7 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **Directory entry, attributes, xattr.** A directory entry maps a name to an inode. Attributes are what `stat` returns: size, mode, owner, times. Extended attributes (xattrs) are extra name-value pairs on a file.
 
-**`mtime`.** A file's last-modification time. rock-solid also uses it to force kernels to drop stale cached pages; see Tier 2 in [Cache coherence tiers](design/cache-coherence.md#cache-coherence-tiers).
+**`mtime`.** A file's last-modification time. rock-solid also uses it to force kernels to drop stale cached pages; see [Tier 2](design/cache-modes.md#entering-writeshared).
 
 **Filesystem in Userspace (FUSE).** A Linux mechanism that forwards a filesystem's operations from the kernel to an ordinary process, here the daemon, through `/dev/fuse`. It avoids writing a kernel module, at a cost of a few microseconds per request.
 
@@ -374,9 +374,9 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **Close-to-open consistency.** The guarantee NFS gives: an `open` that starts after another node's `close` sees everything written before that close. Simple and enough for one writer at a time, but nodes that keep a file open together can see stale data.
 
-**Cache mode: Exclusive, ReadShared, WriteShared.** The per-file state the inode owner tracks: one node has the file open (it may cache everything), several nodes only read it (all may cache reads), or several nodes have it open and one has written (nobody caches).
+**Cache mode: Exclusive, ReadShared, WriteShared.** The per-file state the inode owner tracks: one node has the file open (it may cache everything), several nodes have it open only for reading (all may cache reads), or several nodes have it open, at least one for writing (nobody caches).
 
-**Recall, invalidation.** A recall is the inode owner telling other nodes to give up their cache rights for a file: flush buffered writes and drop cached pages. The write or open that makes the file write-shared waits until each node has acknowledged or been fenced. Invalidation is the kernel side of dropping pages.
+**Recall, invalidation.** A recall is the inode owner telling other nodes to give up their cache rights for a file: flush buffered writes and stop trusting cached pages. The open that makes the file write-shared waits until each node has acknowledged or been fenced. Invalidation is the kernel side of dropping pages.
 
 **`mmap`.** Mapping a file into a process's memory, so reads and writes are plain memory accesses the filesystem never sees one by one. That makes coherence for mapped files much harder.
 

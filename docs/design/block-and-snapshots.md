@@ -58,7 +58,7 @@ While writes are held, the node plugin posts a Warning event on the PVC naming t
 
 Volume snapshots are an optional CSI capability. Once the driver has it, backup tools such as Velero and Kasten work with no further integration: Velero's data mover creates a temporary PVC from the snapshot, mounts it and uploads it with Kopia. Without snapshots, Velero falls back to file-system backup from the live mount, which is not point-in-time.
 
-**Taking a snapshot.** The cut is taken at the writers, with the same fan-out and fencing as a [Tier 2 recall](cache-coherence.md#cache-coherence-tiers):
+**Taking a snapshot.** The cut is taken at the writers, with the same fan-out and fencing as a [Tier 2 recall](cache-modes.md#entering-writeshared):
 
 ```
 snapshot(volume):

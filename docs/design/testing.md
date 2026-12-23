@@ -192,7 +192,7 @@ Each is registered by name, as its component is built, in the run's invariant ch
 - an encoded version becomes readable, and copies are dropped, only after all its shards are durable;
 - a chunk with fewer surviving copies or shards than it needs returns an error, never wrong data;
 - at most one lock holder per lock; at most one writer per RWO volume;
-- no file's `mtime` goes backwards except by an explicit `utimensat`, whatever the writers' wall clocks show, neither as stored nor as one node reports it, across entering and leaving WriteShared;
+- no file's `mtime` goes backwards except by an explicit `utimensat`, whatever the writers' wall clocks show, neither as stored nor as one node's `stat` reports it, across entering and leaving WriteShared;
 - no client reads stale data from a file in WriteShared mode, no session is fenced while its client's own lease still runs, no fenced session's write is applied, every write of a fenced lock holder that completes is ordered before every write of the next holder, and a dead client's locks are free within `session_lease` on the leader's clock plus one heartbeat interval while the leader holds its lease and has measured the client, `dead_wait` instead when it has not, or once an unreachable storage node is marked down;
 - a replayed mutating request returns its first final result and changes nothing, and an internal transaction repeated after an election changes nothing it did not read;
 - an orphaned inode is never freed while a live session has it open;

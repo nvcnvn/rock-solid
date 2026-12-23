@@ -414,7 +414,6 @@ recall/neg-recall-skips-drain-flush.cfg	6
 recall/neg-recall-spares-held.cfg	2
 recall/neg-release-forgets-peers.cfg	266
 recall/neg-release-no-commit.cfg	2
-recall/neg-rereg-no-mode.cfg	2
 recall/neg-rereg-no-wrote.cfg	24
 recall/neg-reval-same-mtime.cfg	2
 recall/neg-set-times-unseen.cfg	3
@@ -424,7 +423,6 @@ recall/neg-timeout-answer.cfg	1
 recall/neg-truncate-cuts-append.cfg	3
 recall/neg-truncate-no-key.cfg	1
 recall/neg-truncate-shown.cfg	3
-recall/neg-writer-keeps-attrs.cfg	1
 recall/neg-writer-no-mtime.cfg	19
 sessions/ci-evict.cfg	26
 sessions/ci-faults.cfg	68

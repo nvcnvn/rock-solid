@@ -47,6 +47,7 @@ recall	AttrExpire	-	no line is a read
 recall	AttrReply	-	no line is a read
 recall	AttrServe	-	enabled only with LateAttrs on: no line is a read
 recall	CommitSize	-	enabled only with SizeBeforeAck off
+recall	CommitTake	-	the cache modes are not built
 recall	Complete	-	the cache modes are not built
 recall	DrainLate	-	enabled only with LateAttrs on: DrainAnswer takes both ends
 recall	DrainServe	-	enabled only with LateAttrs on: DrainAnswer takes both ends
@@ -56,10 +57,13 @@ recall	Fdatasync	-	its line checks nothing (Synced), as its arrival has no recor
 recall	Lose	-	the cache modes are not built
 recall	Map	-	no line is a read
 recall	MapRead	-	no line is a read
-recall	OpenFirst	Open	the trace spec counts both as Open
-recall	OpenMore	Open	the trace spec counts both as Open
 recall	OwnAnswer	-	enabled only with LateAttrs on: no line is a read
 recall	OwnServe	-	enabled only with LateAttrs on: no line is a read
+recall	NameMode	-	the cache modes are not built
+recall	OpenAsk	-	enabled only with MaxAsks above 0: the trace spec takes an open as OpenNow
+recall	OpenNow	Open	the trace spec names it Open
+recall	OpenServe	-	enabled only with MaxAsks above 0
+recall	OpenTake	-	enabled only with MaxAsks above 0
 recall	OwnerFailover	-	no trace records an owner failover
 recall	Pause	-	no line is a pause
 recall	PeerUnlock	-	the code ends a release as kept once another process has the lock, before that one unlocks
@@ -74,10 +78,12 @@ recall	Rename	-	enabled only with LateAttrs on: no line is a rename
 recall	Renew	-	the cache modes are not built
 recall	Reregister	-	the cache modes are not built
 recall	Resend	-	the cache modes are not built
+recall	Restart	-	an adoption is CommitLost to the trace spec: what it does to the cache modes is not built
 recall	Stat	-	no line is a read
 recall	TimeoutAnswer	-	the cache modes are not built
 recall	TruncateShown	-	enabled only with TruncateSetsShown off
 recall	TruncateSkipped	-	enabled only with GrantTruncFetches off
+recall	TurnOff	-	the cache modes are not built
 recall	Unlock	-	enabled only with SplitCommit off: a release takes steps of its own
 recall	WriteStale	-	the cache modes are not built
 voters	Answer	-	the ask is CtlAsk in meta, which no trace records; the traces have Ask = "once"

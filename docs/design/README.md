@@ -50,7 +50,10 @@ The files in reading order, each with its sections:
 - [File frontend: RWX filesystem](file-frontend.md)
   - [Client design](file-frontend.md#client-design): Write path · Modification time · Late answers · Space grants · Errors after acknowledgment · Read path · Namespace operations
 - [Cache coherence tiers](cache-coherence.md)
-  - Tiers · Happy paths · Promises · Tier 1: close-to-open (The kernel rules · Locks · Unlink and rename of open files) · Tier 2: the per-file cache mode switch (Entering WriteShared · While WriteShared · Leaving WriteShared · Restarts, drains and new owners · Turning Tier 2 on) · Failure classes · Map
+  - Tiers · Happy paths · Promises · Tier 1: close-to-open (The kernel rules · Locks · Unlink and rename of open files) · Tier 2: the per-file cache mode switch · Failure classes · Map
+- [Tier 2: the per-file cache mode switch](cache-modes.md)
+- [Appends from several nodes](shared-appends.md)
+  - Happy paths · Promises · Who counts as a writer · Which message is newer · Entering WriteShared · While WriteShared · Leaving WriteShared · Restarts, drains and new owners · A truncate waits for the drain · Turning Tier 2 on and off · Failure classes · Map
 - [The fill window of a cached write](fill-window.md)
   - A new mtime at a write over read-back bytes · What Tier 1 leaves open · sendfile and splice
 - [Old handles in a write-shared file](old-handles.md)

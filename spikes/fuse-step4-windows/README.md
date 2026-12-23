@@ -1,7 +1,7 @@
 # FUSE step 4 windows spike
 
 **Question.** Can one small kernel change close the three windows that [step 4 of entering
-WriteShared](../../docs/design/cache-coherence.md#entering-writeshared) leaves open for handles opened before the switch,
+WriteShared](../../docs/design/cache-modes.md#entering-writeshared) leaves open for handles opened before the switch,
 and does the #185 fix (drop a `WRITE`'s range again after its reply when a folio left the cache, [The fill
 window](../../docs/design/fill-window.md#what-tier-1-leaves-open)) or a generalisation of it close several?
 

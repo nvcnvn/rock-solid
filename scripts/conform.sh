@@ -76,7 +76,7 @@ kinds() {
 			"apply Apply removed Apply notice Notice delete Delete crash Crash restart Restart halt Halt die Die" \
 			"fortify Fortify lapse Lapse askleader AskLeader handofffails HandOffFails"
 		;;
-	# Its trace spec names the action of each step itself (took): Open is OpenFirst or OpenMore, Grows is that spec's own.
+	# Its trace spec names the action of each step itself (took): Open is OpenNow, Grows is that spec's own.
 	recall) grep -o "took' = \"[A-Z][A-Za-z]*" models/recall/trace_recall.tla | sed 's/.*"//' | grep -vx -e Open -e Grows | sort -u | sed 's/.*/& &/' ;;
 	esac
 }

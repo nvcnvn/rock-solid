@@ -33,7 +33,7 @@ Idle == [tx |-> "no", s |-> 0, c |-> 0, free |-> FALSE, dr |-> "no", cut |-> FAL
          key |-> FALSE, late |-> FALSE, buffered |-> FALSE, syncs |-> {}]
 
 \* The spec's frames of the steps used here.
-InSteps == UNCHANGED <<tier2, held, avars, mp, tvars, lk, rel, cm>> /\ PurgeFirst /\ HoldsWrites
+InSteps == UNCHANGED <<tier2, mvars, avars, mp, tvars, lk, rel, cm>> /\ PurgeFirst /\ HoldsWrites
 AsStep == InSteps /\ mark' = Marked
 Rest == UNCHANGED <<lk, rel, cm, mark>>
 
@@ -90,8 +90,8 @@ Line(l) ==
            /\ a.asks > 0 /\ Same /\ Ask(n, [a EXCEPT !.asks = @ - 1]) /\ took' = "stutter"
         \/ /\ l.k = "released"
            /\ mark[n] => l.dirty /\ hc[n] + hd[n] > 1
-           /\ Close(n)
-           /\ UNCHANGED <<tier2, held, avars, mp, cut, dr, hdrop, tf, lk, rel, cm>>
+           /\ Close(n) /\ UNCHANGED wopen
+           /\ UNCHANGED <<tier2, mvars, avars, mp, cut, dr, hdrop, tf, lk, rel, cm>>
            /\ PurgeFirst
            /\ mark' = Marked
            /\ UNCHANGED ask /\ took' = "Close"
@@ -186,7 +186,7 @@ Line(l) ==
            /\ LeaseEnd(n) /\ AsStep /\ UNCHANGED ask /\ took' = "LeaseEnd"
         \/ /\ l.k = "fenced"
            /\ Fence(n)
-           /\ UNCHANGED <<tier2, held, mp, cut, tf>> /\ Rest
+           /\ UNCHANGED <<tier2, mvars, mp, cut, tf>> /\ Rest
            /\ Ask(n, [a EXCEPT !.key = lk = n \/ LockFree]) /\ took' = "Fence"
 
 \* A truncate that grows the file, by a node that may have it open or not. The recall model has none,
@@ -194,9 +194,9 @@ Line(l) ==
 Grows(n, s) ==
     /\ s > size /\ size' = s /\ PurgeFirst /\ Serving(n) /\ dr[n].st = "no" /\ ~cm[n].on
     /\ MtimeMoves
-    /\ UNCHANGED <<store, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
-                   ksize, fetch, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
-                   tier2, held, avars, mp, budget, hist, tvars, lk, rel, cm, mark>>
+    /\ UNCHANGED <<store, sizeq, members, writers, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
+                   ksize, fetch, dflags, buf, iw, oq, wopen, lease, paused, evicted, fenced, rereg,
+                   tier2, mvars, avars, mp, budget, hist, tvars, lk, rel, cm, mark>>
 
 \* A truncate lands: the size the mount compared with s is the one it knows, of its own writes too.
 \* One to a size no smaller than the file's that its own uncommitted writes pass commits them first:
@@ -214,8 +214,8 @@ TruncateLands(n) ==
 OpenLands(n) ==
     LET a == ask[n]
     IN  /\ a.asks > 0
-        /\ IF Open(n) THEN OpenMore(n) ELSE OpenFirst(n)
-        /\ UNCHANGED hd \* A cached handle: the lines do not tell, and nothing they check does.
+        \* For writing, cached: the lines tell neither, and nothing they check does.
+        /\ OpenNow(n, TRUE) /\ UNCHANGED hd
         /\ AsStep /\ Ask(n, [a EXCEPT !.asks = @ - 1, !.opens = @ + 1]) /\ took' = "Open"
 
 \* A utimes lands, committing the node's writes, if it has any uncommitted.

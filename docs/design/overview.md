@@ -149,6 +149,6 @@ Each owning page names the failure classes it handles and what checks them: a [T
 | A network partition, or a paused process or VM | An old primary stops serving reads before a new one starts; a cut-off client's writes are refused before its locks move | [Epoch changes](epochs.md#epoch-changes-and-failure-detection), [Sessions and fencing](sessions.md#sessions-and-fencing) |
 | A time daemon slews a clock, or a clock was calibrated wrong | Leases hold, counted on two clocks with a measured rate bound | [Epoch changes](epochs.md#epoch-changes-and-failure-detection) ("Lease time") |
 | A MetaStore or control-plane leader fails over | Writes pause; no committed metadata is lost and no live client is fenced | [MetaStore storage and Raft](metastore-raft.md#metastore-storage-and-raft), [Sessions and fencing](sessions.md#sessions-and-fencing) |
-| Two nodes write one file | Caching turns off for that file; close-to-open always holds | [Cache coherence tiers](cache-coherence.md#cache-coherence-tiers) |
+| Two nodes write one file | Caching turns off for that file; close-to-open always holds | [Tier 2](cache-modes.md#tier-2-the-per-file-cache-mode-switch) |
 | A release writes wrong metadata on every replica | A verified export outside the shared code restores it | [Metadata exports](safe-operations.md#metadata-exports) |
 | An operator stops a node | `safe-to-stop` says whether it holds a last copy or a group's majority | [Safe operations](safe-operations.md#safe-operations) |

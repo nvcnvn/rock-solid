@@ -27,7 +27,7 @@ daemon makes the kernel check before every read. The kernel asks for the file's 
 `stat` shows: size, modification time and so on) with an **attribute request**, `GETATTR`; the daemon
 answers each one with "don't keep this" (an attribute timeout of 0) and a new modification time
 (`mtime`). The kernel sees the `mtime` changed and drops the cached pages, so the read fetches fresh
-bytes ([step 4 of entering WriteShared](../docs/design/cache-coherence.md#entering-writeshared)).
+bytes ([step 4 of entering WriteShared](../docs/design/cache-modes.md#entering-writeshared)).
 
 That check is the only defence for old handles. The three windows are the ways around it:
 

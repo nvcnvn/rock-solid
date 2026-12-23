@@ -57,7 +57,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | `FenceReleasedInTime`, `CrashedClientReleased` | `meta`'s `invLocksFree` |
 | | `NoWriteAfterOutOfService` | None: no seeded run takes a node out of service; `meta`'s `TestOutOfServiceRefusesStarts` and `TestOutOfServiceFailsOnRacingStart` |
 | Cache-mode recall | `LockCarriesWrites`, `UncommittedOwed` | None: conformance checks the daemon's commits, locks, truncates and drains against the spec, the recall trace below |
-| | `NoStaleReadWriteShared` | None yet: phase 7 (Tier 2) registers it |
+| | `NoStaleReadWriteShared`, `TruncateSeen` | None yet: **Cache modes under the seeded run** (phase 7) registers them |
 | | `CloseToOpen` | None needed: the consistency checker checks close-to-open on every history, and `fsclient`'s `invCloseToOpen` on its runs |
 | | `AppendsKept`, `NoAppendZeros`, `AppendLive`, `MappedFresh` | None yet: phase 7's write-shared I/O registers them |
 | | `SeenAfterDrain` | None yet: phase 7's **A page of cut bytes outlives its drain** settles its rule first |
