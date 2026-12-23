@@ -21,7 +21,11 @@ type voterLeases struct {
 	at, beatAt core.Tick
 	id         uint64
 	frame      []byte
+	undecoded  chunkstore.Undecoded
 }
+
+// Undecoded counts the lease frames the voter dropped because they did not decode.
+func (h *CtlHost) Undecoded() *chunkstore.Undecoded { return &h.leases.undecoded }
 
 // isLease reports whether a message is a lease frame: an ask, a grant or a heartbeat.
 func isLease(ctx *core.Context, m *core.Msg) bool {
@@ -54,7 +58,7 @@ func (h *CtlHost) leaseMsg(ctx *core.Context, ev *core.Event, out *CtlHostOutput
 	switch k, _ := chunkstore.Peek(frame); k {
 	case chunkstore.KindLeaseRequest:
 		var lr chunkstore.LeaseRequest
-		if chunkstore.DecodeLeaseRequest(frame, data, &lr) != nil {
+		if !l.undecoded.OK(k, chunkstore.DecodeLeaseRequest(frame, data, &lr)) {
 			return
 		}
 		g := chunkstore.Grant{ID: lr.ID, Status: chunkstore.StatusRefused, Run: h.grantor.Run(), Raw: ctx.Raw}
@@ -68,12 +72,12 @@ func (h *CtlHost) leaseMsg(ctx *core.Context, ev *core.Event, out *CtlHostOutput
 		h.sendLease(ev.Peer, out)
 	case chunkstore.KindGrant:
 		var g chunkstore.Grant
-		if chunkstore.DecodeGrant(frame, data, &g) == nil && g.Status == chunkstore.StatusOK {
+		if l.undecoded.OK(k, chunkstore.DecodeGrant(frame, data, &g)) && g.Status == chunkstore.StatusOK {
 			l.holder.OnGrant(ev.Peer, lease.Grant{ID: g.ID, Run: g.Run, Raw: g.Raw, Support: g.Support}, t)
 		}
 	case chunkstore.KindHeartbeat:
 		var hb chunkstore.Heartbeat
-		if chunkstore.DecodeHeartbeat(frame, data, &hb) == nil {
+		if l.undecoded.OK(k, chunkstore.DecodeHeartbeat(frame, data, &hb)) {
 			l.holder.OnHeartbeat(ev.Peer, hb.Run, hb.Raw, t)
 		}
 	}

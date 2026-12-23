@@ -5,7 +5,24 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
+
+// DrainWait is a purge entry's wait on a mount that has the file open: the mount's session and node, the file, how
+// long the drain has run, whether the leader's session table shows the session fenced, so only the fence's
+// acknowledgment is waited for, and whether the mount last said a write of the file is still in flight, which keeps it
+// from being evicted, and to which PG, or said nothing.
+type DrainWait struct {
+	Session  uint64    `json:"session"`
+	Node     uint32    `json:"node"`
+	Volume   uint32    `json:"volume"`
+	Inode    uint64    `json:"inode"`
+	ForUs    core.Tick `json:"for_us"`
+	Fenced   bool      `json:"fenced"`
+	Flushing bool      `json:"flushing"`
+	PG       *PGName   `json:"pg,omitempty"`
+}
 
 // drainWait says which mount the purger waits for, for how long, what ends the wait and what to do when nothing will.
 func (v *view) drainWait(d *DrainWait) string {
