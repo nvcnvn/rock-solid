@@ -388,6 +388,37 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	return f
 }
 
+// lateWriter is a release that reads the file's keys first, as its mount adopted the file's locks: the commit in flight as
+// the process lets go leaves the mount nothing to commit, and another process, under no lock, writes before the key is freed.
+func lateWriter(t *testing.T) *fileTrace {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	ino, fh := h.create(meta.RootInode, "f")
+	fh2 := h.open(ino).Fh
+	h.held = true
+	h.successor(h.m.Handles(nil), []Lock{{Ino: ino}})
+	lock := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false))
+	h.held = false
+	h.settle()
+	h.ok(lock)
+	h.ok(h.write(ino, fh, 0, pattern(64)))
+	h.held = true
+	fsync := h.sync(fuseproto.OpFsync, ino, fh)
+	h.settleToTxn()
+	commit := h.takeSent()
+	unlock := h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	h.answerTxn(commit[0])
+	h.serve()
+	w := h.write(ino, fh2, 0, pattern(64))
+	h.chunksLand()
+	h.ok(w)
+	h.held = false
+	h.settle()
+	h.ok(fsync)
+	h.ok(unlock)
+	return f
+}
+
 // written is the trace of the steps of one file, each a session, a step and its two values.
 func written(steps [][4]uint64) *fileTrace {
 	f := &fileTrace{}
@@ -426,6 +457,17 @@ func twoPeers(third bool) *fileTrace {
 	return written(append(s, [4]uint64{7, stepFree, 0, 0}, [4]uint64{7, stepUnlocked, 0, 1}))
 }
 
+// latePeer is lateWriter with the late write under the lock: another process of the node takes it once the commit in flight
+// left nothing to store, writes and lets go, and the key is freed with that write not stored.
+func latePeer() *fileTrace {
+	return written([][4]uint64{
+		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {7, stepLocked, exclusive, 0},
+		{7, stepSent, 64, 0}, {7, stepWrote, 64, 1}, {7, stepCommit, 64, 0}, {7, stepRelease, 0, 1}, {7, stepCommitted, 64, 0},
+		{7, stepShared, exclusive, 0}, {7, stepSent, 64, 0}, {7, stepWrote, 64, 1}, {7, stepUnlockShared, 0, 1},
+		{7, stepFree, 0, 0}, {7, stepUnlocked, 0, 1},
+	})
+}
+
 // refusedLanded is a commit another node's commit found landed, which its own mount then has refused.
 func refusedLanded() *fileTrace {
 	return written([][4]uint64{
@@ -460,6 +502,7 @@ var recallPlants = []struct {
 func TestConformScriptedRecall(t *testing.T) {
 	recallScript(t, plants{}).write(t, "recall-scripted")
 	twoPeers(true).write(t, "recall-scripted-peers")
+	lateWriter(t).write(t, "recall-scripted-late-writer")
 }
 
 // clearsLater reports whether a commit's answer left its node with nothing to commit though it had
@@ -498,6 +541,7 @@ func TestRecallPlantsKeepTraces(t *testing.T) {
 		recallScript(t, c.p).write(t, "recall-plant-"+c.name)
 	}
 	twoPeers(false).write(t, "recall-plant-carriesOncePeers")
+	latePeer().write(t, "recall-plant-freesUnderPeer")
 	refusedLanded().write(t, "recall-plant-refusesLanded")
 }
 
