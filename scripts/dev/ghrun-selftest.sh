@@ -215,6 +215,15 @@ la() { polled; scripts/dev/land-after.sh top x "$base" >"$T/out" 2>&1 </dev/null
 reset; echo refused >"$T/mode"; yes | head -2 >"$T/landfail"; run 77 gate gate/base "$base" in_progress:
 echo '(($(cat "$T/clock") < C0 + 600)) || { rm -f "$T/mode"; git -C "$T/repo" push -q origin '"$base"':main 2>/dev/null; }' >"$T/onsleep"
 la; check "land-after refused for 10 minutes, then land.sh refused twice" "$? $(grep -c 'failed' "$T/out") $(tail -1 "$T/out" | cut -c1-5)" "0 0 main="
+# A run of the gate that GitHub never started holds land.sh back until a newer one of its workflow passed; one with a job, until it ends.
+for c in "no job, another passed:[]:success:0" "no job, another failed:[]:failure:1" "a job, another passed:[{\"name\"%\"posix\"}]:success:1" "no job, alone:[]::1"; do
+	IFS=: read -r what jobs other waits <<<"$c"
+	reset; run 80 posix gate/top "$top" queued:; echo "{\"jobs\":${jobs//%/:}}" >"$T/runs/80.jobs"
+	jq -c '. + {run_started_at: "2026-12-17T08:00:00Z"}' "$T/runs/80" >"$T/runs/80.bak" && mv "$T/runs/80.bak" "$T/runs/80"
+	[ -z "$other" ] || run 81 posix gate/top "$top" "completed:$other"
+	echo '(($(cat "$T/clock") < C0 + 600)) || sed -i.bak "s/queued/completed/" "$T/runs/80"; rm -f "$T/runs/"*.bak' >"$T/onsleep"
+	la; check "land-after, a run never started: $what" "$? $(tail -1 "$T/out" | cut -c1-5) $(($(cat "$T/clock") - C0 >= 600))" "0 main= $waits"
+done
 git push -qf origin main
 for m in "" third0 third1 third2; do
 	reset; echo "$m" >"$T/mode"; run 77 gate gate/base "$base" completed:cancelled; run 78 gate gate/top "$(git rev-parse HEAD)" in_progress:

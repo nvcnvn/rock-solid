@@ -17,10 +17,11 @@ case "$1 $2" in
 	while [[ $1 != --jq ]]; do shift; done
 	jq -R -n -r --arg b "$FAKE_BRANCH" "[inputs | split(\"\\t\") | select(length > 1)
 		| {workflowName: .[0], status: .[1], conclusion: .[2], attempt: (.[3] // \"1\" | if . == \"\" then 1 else tonumber end),
-		   event: (.[4] // \"push\"), headBranch: (.[5] // \$b), databaseId: (.[6] // .[0])}] | $2" "$FAKE/runs"
+		   event: (.[4] // \"push\"), headBranch: (.[5] // \$b), databaseId: (.[6] // .[0] | tonumber? // .), startedAt: (now - 60 * (.[7] // \"0\" | tonumber) | todate)}] | $2" "$FAKE/runs"
 	if [[ -f $FAKE/runs2 ]]; then mv "$FAKE/runs2" "$FAKE/runs"; fi ;;
 "run view")
-	if [[ -f $FAKE/fail-$3 ]]; then rm "$FAKE/fail-$3"; echo "HTTP 502: Bad Gateway" >&2; exit 1
+	if [[ -f $FAKE/refuse-$3 ]]; then exit 1
+	elif [[ -f $FAKE/fail-$3 ]]; then rm "$FAKE/fail-$3"; echo "HTTP 502: Bad Gateway" >&2; exit 1
 	elif [[ -f $FAKE/jobs-$3 ]]; then cat "$FAKE/jobs-$3"
 	else printf '1\t%s\tsuccess\n' "$3"; fi ;;
 "workflow run")
@@ -57,6 +58,7 @@ expect() {
 	export FAKE_BRANCH=gate/${gate:-t}
 	printf '%b' "${gatejobs:-$goodjobs}" >"$tmp/jobs-gate"
 	[[ -z ${posixjobs:-} ]] || printf '%b' "$posixjobs" >"$tmp/jobs-posix"
+	if [[ ${never:-} == - ]]; then touch "$tmp/refuse-7"; else printf '%b' "${never:-}" >"$tmp/jobs-7"; fi
 	out=$("$repo"/scripts/land.sh ${land:---check} "${gate:-t}" ${after:-} 2>&1) || got=$?
 	if [[ $got != "$1" || $(wc -l <"$tmp/dispatched") -ne $3 ]] || ! grep -q -F -- "$4" <<<"$out"; then
 		echo "land-test: exit $got, $(wc -l <"$tmp/dispatched") dispatched, want $1, $3 and \"$4\": $out" >&2
@@ -95,6 +97,21 @@ gate=u expect 0 "${ok}getting-started\tcompleted\tsuccess\n" 0 "would land"
 gs='getting-started\tcompleted\tsuccess\n'
 expect 1 "${ok}${gs}posix\tcompleted\tfailure\t2\tpush\tgate/t\tposix1\nposix\tcompleted\tsuccess\t1\tworkflow_dispatch\tgate/t\tposix2\n" 0 "posix is failure"
 expect 0 "${ok}${gs}posix\tcompleted\tsuccess\t1\tpush\tgate/t\tposix1\nposix\tcompleted\tfailure\t2\tpush\ttry/t\tposix2\nposix\tcompleted\tfailure\t2\tschedule\tgate/t\tposix3\n" 0 "would land"
+# A run GitHub never started, queued for 31 minutes with no job, gives way to a newer pass. It does not when it has a job, is younger, was rerun
+# or its jobs can't be read, nor to a run that failed, is older or passed beside one that failed: land.sh waits, here one look, for its end.
+# Rows as above, and the minutes since the start.
+for c in "gives way:1::31:1:8:success" "a job:2:1\tposix\t\n:31:1:8:success" "young:2::29:1:8:success" "rerun:2::31:2:8:success" "newer failed:2::31:1:8:failure" \
+	"older passed:2::31:1:6:success" "one of two failed:2::31:1:8:failure 9:success" "unread:2:-:31:1:8:success" "alone:2::31:1:"; do
+	IFS=: read -r what looks jobs7 age attempt others <<<"$c"
+	stuck="${ok}${gs}posix\tqueued\t\t$attempt\tpush\tgate/t\t7\t$age\n"
+	for o in $others; do stuck+="posix\tcompleted\t${o#*:}\t1\tworkflow_dispatch\tgate/t\t${o%:*}\n"; done
+	printf '%b' "${ok}${gs}posix\tcompleted\tcancelled\t1\tpush\tgate/t\t7\n" >"$tmp/runs2"
+	never=$jobs7 want=1 message="posix is cancelled"
+	[ "$looks" = 2 ] || want=0 message="posix run 7 was never started by GitHub: run 8, which passed, counts"
+	expect $want "$stuck" 0 "$message"
+	[ "$(wc -l <"$tmp/lists")" -eq "$looks" ] || { echo "land-test: a run never started, $what: $(wc -l <"$tmp/lists") looks, want $looks" >&2; exit 1; }
+	rm -f "$tmp/runs2" "$tmp/refuse-7"; unset never
+done
 # A posix or getting-started run that failed on its first attempt is waited on 10 minutes for retry.yml's rerun,
 # whose result counts, and whose first failure is printed; a failed rerun fails at once.
 printf '%b' "${ok}posix\tcompleted\tsuccess\t2\ngetting-started\tcompleted\tsuccess\n" >"$tmp/runs2"

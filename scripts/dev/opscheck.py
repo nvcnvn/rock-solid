@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""opscheck.py: the daily tools and machines, checked by themselves. The watchdog (lane.py watch) runs its four cases every 10 minutes:
+"""opscheck.py: the daily tools and machines, checked by themselves. The watchdog (lane.py watch) runs its five cases every 10 minutes:
   advice    a line of ci-supply.py --advice that has stood for 30 minutes
   machine   a machine of dev-hosts that has not answered for a day, that refuses our logins on two passes, or that answers and got no boxrun
             for a day while runs that fit what boxrun.sh finds free there waited over 10 minutes; and one that dev-hosts or GitHub's
             runners name otherwise than the list (the file machines) does
   due       no workflow check for 3 days, or for one when the machines, the runners or a workflow changed since: workflow-check.md is its brief
   red       a workflow's run on main, on a schedule or for a release's tag failed, until one passes; those that tell it elsewhere are RED_ELSEWHERE
+  unstarted a gate's run that GitHub left queued with no job for 30 minutes, until a newer one of its workflow passed, which land.sh then counts
 lane.py listen waits for a finding by listen below, and the watchdog shows the user one that stood 30 minutes with nobody listening.
   opscheck.py checked REPORT    a check is done, its findings in REPORT: appends its line (time, setup, numbers of waits.py, REPORT) to
                                 workflow-check.tsv in the state folder
@@ -137,7 +138,29 @@ def cases(env, dry):
         yield from brief
         yield from ((who, f["text"]) for who, f in open_.items() if f["passes"] >= 2)
 
-    return advice, machine, due, red
+    def unstarted(lanes, procs):
+        with contextlib.suppress(poll.Old):  # requests tells that
+            snap = poll.read(env)
+            gates = [r for r in snap["runs"] if (r["head_branch"] or "").startswith("gate/")]
+            for r in gates:
+                since = now - datetime.datetime.fromisoformat(r["run_started_at"].replace("Z", "+00:00")).timestamp()
+                if r["status"] != "queued" or since < STANDS or snap["jobs"].get(str(r["id"])) != []:
+                    continue
+                branch = [o for o in gates if o["head_branch"] == r["head_branch"]]
+                others = [o for o in branch if o["path"] == r["path"] and o["head_sha"] == r["head_sha"] and o["id"] != r["id"]]
+                if max(branch, key=lambda o: o["id"])["head_sha"] != r["head_sha"] or any(o["status"] != "completed" for o in others):
+                    continue
+                name = os.path.splitext(os.path.basename(r["path"]))[0]
+                bad = [o for o in others if o["conclusion"] != "success"]
+                if bad:
+                    todo = f"its run {bad[0]['id']} ended {bad[0]['conclusion']}, so none counts: gh run view {bad[0]['id']}, and gh run rerun {bad[0]['id']} if it was no fault of the change"
+                elif not others or max(o["id"] for o in others) < r["id"]:
+                    todo = f"start another, which land.sh counts once it passes: gh workflow run {name} --ref {r['head_branch']}{' -f jobs=posix' * (name == 'posix')}"
+                else:
+                    continue
+                yield f"{r['head_branch']} {name}", f"GitHub never started run {r['id']}, queued for {since / 60:.0f} min with no job: {todo}"
+
+    return advice, machine, due, red, unstarted
 
 
 def registered(env):
