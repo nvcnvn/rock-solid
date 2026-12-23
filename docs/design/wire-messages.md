@@ -17,7 +17,7 @@ Client daemons, primaries, members and the control plane talk in messages the ch
 - A corrupt or malformed message never panics and never applies: corruption ends the connection, a malformed frame is refused as an event.
 - A reply never matches a request of another start of the requester at the same address, except by a draw of the same random base (2⁻²³ for a storage replica).
 - Data lands block-aligned with no copy, and every buffer sent with a request is freed, since every request that carries data has a reply that can refuse it.
-- No field a later phase needs takes a new wire version; after the first release, any change to a frame does.
+- No field a later phase needs takes a new wire version; after the first release a changed frame is a new kind ([Across releases](#across-releases)).
 
 ## Failure classes
 
@@ -60,26 +60,44 @@ So none of them takes a new wire version: each write and punch carries its volum
 
 ## Errors are data
 
-A frame of another version is refused as such; any other mismatch (a truncated or overlong frame, a data length other than the block count times 4,096, a bad version, range or interval, a status its reply kind does not take) is malformed. Neither panics: a bad message is an event. Only the sender's own mistake, such as a long frame given a data buffer, is a broken invariant. A read reply does not repeat its range, so the requester checks the data's length against its own read. After the first release a change to any frame takes a new version byte.
+A frame of another version is refused as such; any other mismatch (a truncated or overlong frame, a data length other than the block count times 4,096, a bad version, range or interval, a status its reply kind does not take) is malformed. Neither panics: a bad message is an event. Only the sender's own mistake, such as a long frame given a data buffer, is a broken invariant. A read reply does not repeat its range, so the requester checks the data's length against its own read. The first byte never changes: it tells a chunkstore frame from a group message, so a changed frame is a new kind ([Across releases](#across-releases)).
 
 ## Across releases
 
-A rolling upgrade runs two releases side by side, so a message one encodes the other must read. On the node wire (the messages a storage node, a client daemon's session and the control-plane voters exchange with the control plane, `internal/meta/nodewire.go`, `voterwire.go` and `ctldelete.go`) the rule is:
+A rolling upgrade runs two releases side by side until `upgrade --finalize`, so a message one encodes the other must read or refuse safely. One rule covers every wire but two:
 
-- **A field is only ever appended**, at the end of its message's body; a field of a list's items goes in a list of its own at the end, in the items' order, as a report's halt causes do.
-- **A decoder reads the fields it knows and ignores the bytes after them**, so an older node reads a newer leader's answer, and a field missing from an older sender's message reads as zero, which must mean what the older release meant. Where zero would be unsafe, as an empty list of volumes still pending reads as none pending, the reader relies on the field only from a sender whose release (a report's `Release`) or the format level has reached the release that sends it. Every field of the first release is required.
-- **A field an older reader must not ignore is not sent until it can be read**: the sender writes it, or a new kind for it, only once the [format level](file-frontend-ops.md#daemon-restart-and-upgrade) reaches the release that reads it, as a stored kind is. An older node drops a kind it does not know.
-- **Two bodies are canonical and stay exact**: the placement table and its delta, whose CRC a node compares with the leader's, so a node that skipped a field would fetch the table forever. A change to either, like one to a stored entry a message carries (a shard-map entry in the membership answer), is a stored-format change under the format level. Their decoders refuse trailing bytes.
+**A wire is exact.** Its decoder refuses bytes past the fields it knows, an unknown kind, flag or status, and another version. A new field is a new kind or form, sent only once the [format level](file-frontend-ops.md#daemon-restart-and-upgrade) the sender learned reaches the release that reads it, as a stored kind is. So before finalize both releases send only what the older one reads, and after it no older release runs. This holds for:
 
-The rule binds from the first release, whose body of every kind is frozen in `internal/meta/testdata/nodewire_golden.txt`, so a field changed in place rather than appended fails a test; until then any encoding changes in place and its golden file is regenerated. `v0.0.0-edge`, the build of `main` republished on every push, is not that first release and freezes nothing.
+- the chunkstore frames, and Raft's messages of our own (fortify, asks, checks);
+- the MetaStore's `Txn`, which is also what the log stores, its `Answer`, `Read` and `ReadAnswer`, and the reclaim and drain asks;
+- the metadata export's read and answer; the command line learns the level from the membership answer;
+- an admin request, since a leader must not half-obey a command. It alone need not wait for the level, as its leader answers a command it cannot read, naming its own release and saying that a later one sent it. A later release's argument goes last and only when it is set, so a newer command line's commands without it still reach an older leader;
+- the placement table and its delta, on every wire that carries them: a node compares their CRC with the leader's, so one that skipped a field would fetch the table forever. A stored entry a message carries, such as a shard-map entry in the membership answer, is as exact.
 
-Rejected: a version per message, which needs either a receiver that decodes every older version (a decoder per release, kept forever) or a sender that knows each peer's release and encodes for it, and still needs the format level for a field that must not be ignored; a tag and length per field (protobuf), which lets a field be inserted anywhere for a byte or two per field on every report and heartbeat, where appending already covers every change and a list item's field costs one list; refusing trailing bytes and gating every new field by the format level, which leaves a newer leader's answer undecodable by an older node during the walk unless the leader encodes for the oldest node it heard, the same per-peer encoding.
+**The node wire and the admin answer append and ignore.** The node wire is what a storage node, a client daemon's session and the control-plane voters exchange with the control plane (`internal/meta/nodewire.go`, `voterwire.go`, `ctldelete.go`). It is the one wire two releases must read of each other at any level, since from it a node learns that its release is too old. The admin answer joins it because the upgrade's walk is a newer command line among older leaders, and one that cannot read an answer reports a failure although the leader did what it asked.
 
-The chunkstore frames, the MetaStore wire and the admin wire keep refusing a frame of another version or trailing bytes; their rule across releases is still open ([Rolling upgrade](../checklist/phase-6-restarts.md)). Under this rule a flag added to a frame with lists, such as a peering reply's, goes after its last list, read as false when absent.
+- A field is only ever appended, at the end of its message's body; a field of a list's items goes in a list of its own at the end, in the items' order, as a report's halt causes do.
+- A decoder reads the fields it knows and ignores the bytes after them. A field missing from an older sender's message reads as zero, which must mean what the older release meant. Where zero would be unsafe, as an empty list of volumes still pending reads as none pending, the reader relies on the field only from a sender whose release (a report's `Release`) or the format level has reached the release that sends it. Every field of the first release is required.
+- A field an older reader must not ignore waits for the level like any other wire's. An older node drops a kind it does not know.
+
+Raft's own messages are etcd-raft's protobuf, whose unknown fields are ignored; a bump of the library reads its upgrade notes for a field that must not be. The TCP connection's framing stays at version 1 for good: a mismatch there breaks the connection before either side can say why, so news about a peer goes at the end of its hello, whose reader ignores what it does not know, and a new frame kind waits for the level. The [holder's socket](file-frontend-ops.md#daemon-restart-and-upgrade) joins two processes of one host, so no level covers it: a new request there is one whose refusal the daemon can fall back from.
+
+**What the sender of an unreadable frame sees.** A `Txn`, a read or an admin request is answered with an error. A chunkstore or Raft frame is dropped, so its sender sees silence: a write waits, a heartbeat counts as missed, and one ungated field would mark a healthy disk down. Each loop therefore counts the frames it dropped by kind, and `explain node` shows them.
+
+**The first release's bodies are frozen**, one sample per kind, in the `testdata` files the map names, so a field changed in place, or appended to an exact body, fails a test. The rule binds from v0.1.0. Until its tag any encoding changes in place and its file is regenerated with the command written beside it; until then the test also refuses a field appended to a node-wire message but not frozen, and [the last commit before the tag](file-frontend-ops.md#rolling-upgrades) ends both. The heads that every message starts with are frozen in tests of their own: the group messages' (`TestTheMessageHeadKeepsTheFirstReleasesBytes`), and the connection's frame header and hello (`TestFramesKeepTheFirstReleasesBytes`). `v0.0.0-edge`, the build of `main` republished on every push, is not that first release and freezes nothing.
+
+**Rejected:**
+
+- *Append and ignore on every wire.* Nearly every field added to the chunkstore frames so far (the incarnation, a peering reply's lost flag, a peering's run) is one an older reader must not ignore, so each would need the level anyway, and the rest would leave two rules to tell apart on the path where a mistake loses data.
+- *Exact everywhere.* A newer leader's answer would be undecodable by an older node during the walk, unless the leader encoded for the oldest node it heard.
+- *A version per message.* It needs a decoder of every older version kept forever, or a sender that knows each peer's release, and still needs the level for a field that must not be ignored.
+- *A tag and length per field* (protobuf). It lets a field be inserted anywhere, for a byte or two per field on every report and heartbeat, where appending already covers every change and a list item's field costs one list.
 
 ## Map
 
 - **Code.** `internal/chunkstore/wire.go` (every kind's encoder and decoder), `internal/chunkstore/testdata/wire_golden.txt` (the frozen frames), the network driver (connection framing and CRC32C).
 - **Node wire.** `internal/meta/nodewire.go`, `voterwire.go`, `ctldelete.go`; `nodewire_compat_test.go` and `testdata/nodewire_golden.txt` hold each kind's sample and its first-release body.
+- **The exact MetaStore, export and admin wires.** `internal/meta/wire.go`, `exportwire.go`, `adminwire.go`, `openreg.go`; `exactwire_test.go` and `testdata/exactwire_golden.txt`. Raft's messages: `internal/raftshard/wire.go` and its `testdata/wire_golden.txt`.
+- **Dropped frames.** `chunkstore.Undecoded` and `raftshard.Stats`, in the facts as `dropped_frames`.
 - **Specs.** The fields leases and peering carry are those of [`models/epoch`](../../models/epoch/epoch.tla); the encoding itself has fuzz and golden tests, no model.
 - **The version byte** is `WireVersion`, which is `core.ProtoChunk`, the protocol byte that tells a chunkstore frame from a group message on a shared connection ([The router on the wire](metastore-sharding.md#metastore-sharding-and-hosts)).
