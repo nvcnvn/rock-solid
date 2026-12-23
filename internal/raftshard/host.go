@@ -57,6 +57,7 @@ type Host struct {
 	// The bugs PlantGuessDead and PlantBaseNumbers plant.
 	plantGuessDead, plantBaseNumbers bool
 	reviewBase                       uint64
+	reviewRow                        int
 }
 
 // remoteShard is a shard on the round driver: its owner, its loop and ShardID there, the LSN at

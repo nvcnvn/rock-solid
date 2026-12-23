@@ -17,6 +17,11 @@ func (h *Host) BeginFlush(base uint64) {
 	Review.Begun++
 	if base == h.reviewBase {
 		Review.SameBase++
+		if h.reviewRow++; h.reviewRow == 1000 {
+			panic("review: 1000 checkpoints begun in a row at one base")
+		}
+	} else {
+		h.reviewRow = 0
 	}
 	h.reviewBase = base
 	h.lastCP = max(base, h.lastCP+1)

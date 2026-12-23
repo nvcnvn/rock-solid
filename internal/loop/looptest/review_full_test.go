@@ -7,6 +7,7 @@ import (
 
 	"go.etcd.io/raft/v3"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
@@ -80,5 +81,52 @@ func TestReviewAnAimedCrashFindsWhatTheFullDiskRunMisses(t *testing.T) {
 			}()
 		}
 		t.Logf("%-7s max_replay %3d KiB, aimed %-5v: caught in %d of %d seeds, %d aimed crashes; %s", k.name, k.replay>>10, k.aim, caught, seeds, aimed, what)
+	}
+}
+
+// review: TestReviewAFailedCheckpointIsBegunOnceInAPass on a node's own device (node.Device), whose
+// metadata replicas are the crash run's: a pass that begins one failing checkpoint after another
+// panics at the thousandth in a row at one base (Host.BeginFlush's counter), in place of a hang.
+func TestReviewOverlappingWritesOnAFullDevice(t *testing.T) {
+	endless, what := 0, ""
+	raftshard.Review = raftshard.ReviewCounts{}
+	const runs = 32
+	for before := range runs {
+		d := &fullDisk{rnd: core.NewRand(uint64(before)), roots: map[uint32]bool{}, replay: 64 << 10}
+		c := newMetaCrashRunOn(t, uint64(before), 0, storetest.DiskBytes, d)
+		write := func() {
+			c.nm.l.Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: crashWriteTimer, IO: 1})
+		}
+		for range before {
+			write()
+			c.nm.settle()
+		}
+		log := c.nm.m.d.Store().Log()
+		func() {
+			defer func() {
+				if e := recover(); e != nil {
+					endless++
+					what = fmt.Sprintf("after %d writes: %v", before, e)
+				}
+			}()
+			for range 6 {
+				// The first write takes the last free segment, and the second waits for it to be durable.
+				write()
+				for log.InFlight() == 0 && c.step() {
+				}
+				log.SetNoRoom(true)
+				for range 8 {
+					write()
+					c.propose(1, 60)
+					c.step()
+				}
+				c.nm.settle()
+				log.SetNoRoom(false)
+			}
+		}()
+	}
+	t.Logf("%d checkpoints failed", raftshard.Review.Failed)
+	if endless > 0 {
+		t.Errorf("%d of %d runs: %s", endless, runs, what)
 	}
 }
