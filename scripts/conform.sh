@@ -500,7 +500,7 @@ recallplants() {
 }
 
 # purgeplants checks the traces of the purge model's runs, and that under each plant of internal/meta's
-# registryPlants some seed's is rejected at a line. A plant changes few seeds' runs, so one alone may pass.
+# registryPlants and runPlants some seed's is rejected at a line. A plant changes few seeds' runs, so one alone may pass.
 purgeplants() {
 	rm -f "$tmp"/traces/*
 	CONFORM_DIR=$tmp/traces go test -count=1 ./internal/meta -run '^(TestConformPurge.*|TestPurgePlantsKeepTraces)$' \

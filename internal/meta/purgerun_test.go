@@ -21,6 +21,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 const invPurged = "once a purge settles, no chunk of a deleted inode remains and no byte it did not cut is lost"
@@ -106,6 +107,8 @@ type purgeRun struct {
 	unlinks map[uint64]uint64
 	// calls are the run's operations, each forgotten once it stops waiting for the answer.
 	calls sim.Calls
+	// conform keeps the steps scripts/conform.sh checks, nil for none.
+	conform *purgeTrace
 }
 
 // flightPunch is a punch in the network: the replica and boot it came from, and when it lands.
@@ -296,6 +299,13 @@ func (r *purgeRun) heal() {
 // it die with their connections, answered as failed to the purgers that sent them.
 func (r *purgeRun) restart(i int) {
 	r.stores[i].Restart()
+	for _, f := range r.files {
+		for c := range uint64(purgeChunks) {
+			if (f.ino+c)%purgeStores == uint64(i) {
+				r.conform.note(f.ino, trace.PurgeFresh, c, 0, 0)
+			}
+		}
+	}
 	for j := 0; j < len(r.flight); j++ {
 		if f := r.flight[j]; (f.p.Inode+uint64(f.p.Index))%purgeStores == uint64(i) {
 			r.flight = slices.Delete(r.flight, j, j+1)
@@ -335,6 +345,7 @@ func (r *purgeRun) land() {
 		id := st.PunchAs(c, f.p.Off, core.ChunkSize-f.p.Off, f.p.Session, f.p.Incarnation)
 		st.Settle()
 		rp, _ := st.Reply(id)
+		r.conform.note(f.p.Inode, trace.PurgeLanded, uint64(f.p.Index)<<32|uint64(f.p.Off), f.p.Incarnation, bit(rp.Err == nil))
 		r.answer(f, rp.Err == nil)
 	}
 }
@@ -396,7 +407,9 @@ func (r *purgeRun) took(o *purgeOp, answered bool) {
 			r.t.Fatalf("a write of inode %d chunk %d answered %+v", f.ino, o.chunk, rp)
 		}
 		f.exp[o.chunk] = o.data
-		f.end = max(f.end, uint64(o.chunk)*core.ChunkSize+purgeBytes)
+		end := uint64(o.chunk)*core.ChunkSize + purgeBytes
+		r.conform.note(f.ino, trace.PurgeWrote, end, 0, 0)
+		f.end = max(f.end, end)
 	case opTruncate:
 		f.end = 0
 		for c := range f.exp {
@@ -429,7 +442,7 @@ func (r *purgeRun) act() {
 		}
 		r.next++
 		r.files = append(r.files, f)
-		o.kind, o.f, o.want = opCreate, f, Attr{Mode: ModeFile | 0o644, Nlink: 1, Mtime: now, Ctime: now}
+		o.kind, o.f, o.want = opCreate, f, Attr{Mode: ModeFile | 0o644, Nlink: 1, AllocEnd: 1, Mtime: now, Ctime: now}
 		if err := r.fs.Create(RootInode, RootInode, f.name, f.ino, &o.want, nil, now); err != nil {
 			r.t.Fatal(err)
 		}
@@ -637,12 +650,13 @@ func (m *purgeRep) boot(n *sim.Node) {
 	rng := n.Fork()
 	m.gen++
 	m.flight, m.sv = nil, NewServer()
+	m.sv.SetTrace(m.r.conform.on(uint32(m.i)))
 	m.sv.pplant, m.sv.reg.fs.overwriteEntry, m.sv.window, m.sv.every = m.r.plant, m.r.over, 2, 2
 	m.loop = n.Start(sim.MachineFunc(m.onEvent), n.Disk(0))
 	n.Call(m.loop, func(ctx *core.Context, acts []core.Action) []core.Action {
 		h, g := lease.NewHolder(lease.DefaultConfig), lease.NewGrantor(lease.DefaultConfig, rng.Uint64(), lease.Time{})
 		cfg := Config{Raft: raftshard.Config{Group: dataGroup, ID: uint64(m.i) + 1, Storage: st, Seed: rng.Uint64(), Timer: 1, Holder: h, Grantor: g},
-			Tree: lsm.Config{MaxPiece: 64 << 10}, CheckEvery: runCheckEvery}
+			Tree: lsm.Config{MaxPiece: 64 << 10}, CheckEvery: runCheckEvery, Trace: m.r.conform.on(uint32(m.i))}
 		var peers []core.NodeID
 		for j := range 3 {
 			cfg.Raft.Peers = append(cfg.Raft.Peers, raftshard.Peer{ID: uint64(j) + 1, Node: core.NodeID{Node: uint32(j)}})
@@ -745,8 +759,8 @@ func TestThePurgeRunCountsARemovalWhoseAnswerWasLost(t *testing.T) {
 
 // A new purge range that replaces the pending one (seed 1) leaves a truncated file's chunks past
 // the alloc_end its unlink read. Progress recorded while the punches before it are in flight (seed
-// 3) leaves the chunk of one that a newer term fenced, which its successor resumed past. A run
-// removed without its checks (seed 2), as a blind Delete repeated after an election is, removes an
+// 10) leaves the chunk of one that a newer term fenced, which its successor resumed past. A run
+// removed without its checks (seed 4), as a blind Delete repeated after an election is, removes an
 // entry added inside it. A first punch that leaves the rest of its partial block (seed 2), or a
 // truncate's range from the next chunk (seed 1), leaves a byte the truncate cut. Punches that carry
 // no term, which the run catches about once in 250 seeds, have TestAPurgersPunchCarriesItsTerm.
@@ -760,8 +774,8 @@ func TestPlantedPurgerBugsLeaveChunksOrLoseBytes(t *testing.T) {
 		lost string
 	}{
 		{purgePlants{}, true, 1, seeds.For(82, 99), "of deleted inode"},
-		{purgePlants{progressBeforePunch: true}, false, 3, seeds.For(9, 99), "of deleted inode"},
-		{purgePlants{uncheckedRemoval: true}, false, 2, seeds.For(20, 99), "of deleted inode"},
+		{purgePlants{progressBeforePunch: true}, false, 10, seeds.For(9, 99), "of deleted inode"},
+		{purgePlants{uncheckedRemoval: true}, false, 4, seeds.For(20, 99), "of deleted inode"},
 		{purgePlants{skipPartialBlock: true}, false, 2, seeds.For(78, 99), "want 0x0"},
 		{purgePlants{truncAtChunk: true}, false, 1, seeds.For(72, 99), "want 0x0"},
 	} {
