@@ -9,9 +9,12 @@
   commits CHECK DIR          read check.sql's output and pgbench's logs (seen.<run>.*, in DIR) and fail on a
                              transaction pgbench saw commit that the table lacks or holds twice, on one no client can
                              have sent, and on balances that do not add up
+  latefsync FILE OTHER S PID write FILE's block, kill daemon PID at once and make S.killed; once S.go exists, fsync FILE
+                             through a new descriptor, the first still open, and fail when that returned 0 and OTHER,
+                             the file on another node, lacks the block
   --selftest                 both checks fail on what they are for
 """
-import collections, errno, glob, os, re, sys, tempfile
+import collections, errno, glob, os, re, signal, sys, tempfile, time
 
 MAKES = {"creat", "mkdir", "mknod", "symlink", "link"}
 NAMES = MAKES | {"unlink", "rmdir", "rename", "stat", "readlink", "getdents", "chown"}
@@ -83,6 +86,31 @@ def commits(check, logs):
     return len(lost) + len(twice) + len(extra) + (sums is None or len(set(sums)) != 1) + (not n)
 
 
+def latefsync(path, other, s, pid):
+    old, new = b"o" * 8192, b"n" * 8192
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    os.pwrite(fd, old, 0)
+    os.fsync(fd)
+    os.pwrite(fd, new, 0)
+    os.kill(int(pid), signal.SIGKILL)
+    open(s + ".killed", "w").close()
+    while not os.path.exists(s + ".go"):
+        time.sleep(0.05)
+
+    def sync(d):
+        try:
+            os.fsync(d)
+        except OSError as e:
+            return name(e.errno)
+        return "0"
+    late = os.open(path, os.O_RDWR)
+    said = sync(late)
+    with open(other, "rb") as f:
+        there = f.read() == new
+    print(f"   fsync through a descriptor opened after the crash: {said}; the write is {'there' if there else 'lost'} on the other node; fsync through the one that wrote: {sync(fd)}")
+    return said == "0" and not there
+
+
 def selftest():
     with tempfile.TemporaryDirectory() as d:
         def out(*lines):
@@ -113,4 +141,4 @@ if __name__ == "__main__":
     if cmd == "--selftest":
         selftest()
     else:
-        sys.exit(bool({"calls": lambda: calls(args[0], args[1:]), "commits": lambda: commits(*args)}[cmd]()))
+        sys.exit(bool({"calls": lambda: calls(args[0], args[1:]), "commits": lambda: commits(*args), "latefsync": lambda: latefsync(*args)}[cmd]()))

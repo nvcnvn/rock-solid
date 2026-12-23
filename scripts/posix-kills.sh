@@ -132,6 +132,7 @@ pg_up() {
 		if ! pg_alive; then
 			setsid "$pgbin/postgres" -D "$pgmnt/pg/data" >>"$work/pg.log" 2>&1 </dev/null &
 			echo $! >"$work/pg.pid"
+			disown
 		fi
 		sleep 0.5
 	done
@@ -161,7 +162,45 @@ pg_load() {
 	done
 }
 
-# pg_round loads the server while the command $2... does the round's harm, kills the server, starts it on the other
+# pg_new makes a new database on mount $pgmnt, so that no round finds what an earlier one broke.
+pg_new() {
+	sudo rm -rf "$pgmnt/pg" "$work/seen"
+	mkdir "$work/seen"
+	echo 0 >"$work/pg.run"
+	sudo install -d -o "$(id -u)" "$pgmnt/pg"
+	"$pgbin/initdb" -D "$pgmnt/pg/data" -A trust -U rs -k >>"$work/pg.log" 2>&1
+	# A small cache and checkpoints in quick succession have data files written and synced all the time, not only the log.
+	cat >>"$pgmnt/pg/data/postgresql.conf" <<END
+listen_addresses = ''
+unix_socket_directories = '$work/pg'
+fsync = on
+shared_buffers = 16MB
+min_wal_size = 32MB
+max_wal_size = 64MB
+checkpoint_timeout = 30s
+checkpoint_warning = 0
+END
+	pg_up && "$pgbin/pgbench" -h "$work/pg" -U rs -i -q -s 10 postgres >>"$work/pgbench.log" 2>&1 &&
+		"$pgbin/psql" -h "$work/pg" -U rs -Xq -c 'CREATE TABLE seen (run int, client int, seq int, PRIMARY KEY (run, client, seq))' postgres
+}
+
+# late_fsync: an fsync that returned 0 has the file's bytes on the other node, also through a descriptor opened after
+# the crash that lost them, while the one they were written through is still open: PostgreSQL's checkpointer syncs so.
+late_fsync() {
+	local p
+	echo "== pgbench-kills:late-fsync"
+	kills_begin
+	rm -f "$work/late.go"
+	sudo python3 "$root/scripts/posix-kills.py" latefsync "$work/kills-a/late" "$work/kills-b/late" "$work/late" "$(cat "$work/pids/$(tr / _ <<<"$work/kills-a")")" >"$work/late.out" 2>&1 &
+	p=$!
+	until [ -e "$work/late.killed" ] || ! kill -0 $p 2>/dev/null; do sleep 0.1; done
+	next_daemon "$work/kills-a" || true
+	sudo touch "$work/late.go"
+	if wait $p && [ ! -s "$work/kills.bad" ]; then case_result pgbench-kills:late-fsync pass; else case_result pgbench-kills:late-fsync fail "$(tail -1 "$work/late.out") $(cat "$work/kills.bad")"; fi
+	cat "$work/late.out"
+}
+
+# pg_round loads a new database while the command $2... does the round's harm, kills the server, starts it on the other
 # mount, whose node cached none of it, and checks there what pgbench saw commit, as case pgbench-kills:$1.
 pg_round() {
 	local key=pgbench-kills:$1 load
@@ -169,20 +208,26 @@ pg_round() {
 	echo "== pgbench, $key"
 	kills_begin
 	rm -f "$work/pg.stop"
+	pg_new || { tail -30 "$work/pg.log"; case_result "$key:start" fail && return 1; }
 	pg_load &
 	load=$!
 	"$@"
 	touch "$work/pg.stop"
-	pg_kill && wait $load && pg_kill || { case_result "$key:end" fail "a killed server's process never went" && return 1; }
+	# The loader may be starting the server at this moment, so it is killed until the loader ends.
+	while kill -0 $load 2>/dev/null; do
+		pg_kill || { case_result "$key:end" fail "a killed server's process never went" && return 1; }
+		sleep 0.5
+	done
+	pg_kill
 	[ "$1" = sleep ] || kills_end "$key"
 	echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
 	pgmnt=$([ "$pgmnt" = "$work/kills-a" ] && echo "$work/kills-b" || echo "$work/kills-a")
 	pg_up || { tail -30 "$work/pg.log"; case_result "$key:recovery" fail "PostgreSQL did not recover" && return 1; }
-	if "$pgbin/psql" -h "$work/pg" -U rs -XAtq -F ' ' -v ON_ERROR_STOP=1 -f "$work/check.sql" postgres >"$work/pg-check.out" 2>&1 &&
+	if "$pgbin/psql" -h "$work/pg" -U rs -XAtq -F ' ' -v ON_ERROR_STOP=1 -f "$work/check.sql" postgres >"$work/pg-check.out" 2>"$work/pg-check.err" &&
 		python3 "$root/scripts/posix-kills.py" commits "$work/pg-check.out" "$work/seen"; then
 		case_result "$key:commits" pass
 	else
-		tail -3 "$work/pg-check.out"
+		cat "$work/pg-check.err"
 		case_result "$key:commits" fail
 	fi
 	if "$pgbin/pg_amcheck" -h "$work/pg" -U rs --install-missing --heapallindexed --parent-check postgres >"$work/amcheck.out" 2>&1; then
@@ -191,6 +236,8 @@ pg_round() {
 		head -20 "$work/amcheck.out"
 		case_result "$key:amcheck" fail
 	fi
+	echo "   $key: PostgreSQL panicked $(grep -c 'PANIC: ' "$work/pg.log" || true) times so far"
+	pg_kill
 }
 
 # kill_both kills the mount's daemon and the server with it, and brings the daemon back past its lease.
@@ -212,20 +259,7 @@ run_pgbench-kills() {
 	[ -x "$pgbin/pg_amcheck" ] || { echo "posix.sh: pgbench-kills needs PostgreSQL 14 or later under /usr/lib/postgresql" >&2; exit 2; }
 	kills_mounts
 	pgmnt=$work/kills-a
-	mkdir "$work/pg" "$work/seen"
-	echo 0 >"$work/pg.run"
-	sudo install -d -o "$(id -u)" "$pgmnt/pg"
-	"$pgbin/initdb" -D "$pgmnt/pg/data" -A trust -U rs -k >"$work/pg.log" 2>&1
-	# A small cache and checkpoints in quick succession have data files written and synced all the time, not only the log.
-	cat >>"$pgmnt/pg/data/postgresql.conf" <<END
-listen_addresses = ''
-unix_socket_directories = '$work/pg'
-fsync = on
-shared_buffers = 16MB
-min_wal_size = 32MB
-max_wal_size = 64MB
-checkpoint_timeout = 30s
-END
+	mkdir "$work/pg"
 	cat >"$work/kills.sql" <<'END'
 \set seq :seq + 1
 \set aid random(1, 100000 * :scale)
@@ -246,13 +280,10 @@ SELECT 'sums', (SELECT sum(abalance) FROM pgbench_accounts), (SELECT sum(tbalanc
 	(SELECT sum(bbalance) FROM pgbench_branches), (SELECT coalesce(sum(delta), 0) FROM pgbench_history);
 SELECT 'seen', run, client, seq FROM seen;
 END
-	pg_up || { tail -30 "$work/pg.log"; case_result pgbench-kills:start fail && return; }
-	"$pgbin/pgbench" -h "$work/pg" -U rs -i -q -s 10 postgres >>"$work/pgbench.log" 2>&1
-	"$pgbin/psql" -h "$work/pg" -U rs -Xq -c 'CREATE TABLE seen (run int, client int, seq int, PRIMARY KEY (run, client, seq))' postgres
+	late_fsync
 	for ((round = 1; round <= ${KILLS_ROUNDS:-1}; round++)); do
 		pg_round server sleep $((secs / 4)) && pg_round server sleep $((secs / 4)) &&
 			pg_round daemon kill_loop_here short "$secs" && pg_round lapse kill_loop_here lapse "$secs" && pg_round both kill_both || break
 	done
-	pg_kill || true
 }
 kill_loop_here() { kill_loop "$pgmnt" "$@"; }
