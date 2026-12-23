@@ -624,13 +624,16 @@ func (m *module) sentFrom(w write) {
 		at, f = was[i].at, was[i].f
 	}
 	m.line("sent", "n |-> %q, i |-> %d, b |-> %d", node(w.session), m.file(w.ino), w.at)
-	// What the node took since it had read by then too.
-	heard := fmt.Sprintf("[k |-> \"heard\", n |-> %q, i |-> %d]", node(w.session), m.file(w.ino))
+	// What the node took since, a drain's reply or the answer to its open, it had read by then too.
+	taken := func(l string) bool {
+		of := fmt.Sprintf("n |-> %q, i |-> %d]", node(w.session), m.file(w.ino))
+		return l == `[k |-> "heard", `+of || l == `[k |-> "opened", `+of
+	}
 	last := len(m.out) - 1
 	var first, rest []string
 	to := make([]int, last)
 	for i, l := range m.out[at:last] {
-		if l == heard {
+		if taken(l) {
 			first = append(first, l)
 		} else {
 			to[at+i] = len(rest)

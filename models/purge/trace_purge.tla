@@ -187,13 +187,15 @@ WritesAside(l) ==
                                /\ CommitSize(w) /\ took' = "CommitSize"
 
 Settles(l, i) == l.f[i].entry # None /\ l.f[i].entry[3] /\ entry[i] # l.f[i].entry
-\* The settles and raises that the session line l shows fenced had sent, and that commit after it: each the client's
-\* entry of the Txn's line, or what that is for a raise, and the file.
+\* The settles, raises and truncates up that the session line l shows fenced had sent, and that commit after it: each
+\* the client's entry of the Txn's line, or what that is for a raise or a truncate, and the file.
 LateTxns(l) ==
     IF l.k # "fence" THEN {}
     ELSE UNION {{<<c, i>> : c \in {x \in Trace[j].by : x[1] = l.n}, i \in {x \in Inodes : Settles(Trace[j], x)}}
                 \cup {<<<<l.n, Trace[j].b, TRUE>>, i>> :
-                      i \in {x \in Inodes : Trace[j].n = l.n /\ ChunkOf(Trace[j].b) \in Trace[j].f[x].alloc \ alloc[x]}} :
+                      i \in {x \in Inodes : Trace[j].n = l.n /\ ChunkOf(Trace[j].b) \in Trace[j].f[x].alloc \ alloc[x]}}
+                \cup {<<<<l.n, Trace[j].f[i].size - 1, FALSE>>, i>> :
+                      i \in {x \in Inodes : Trace[j].up /\ Trace[j].n = l.n /\ Trace[j].f[x].size > size[x]}} :
                 j \in {h \in line .. Len(Trace) : Trace[h].k = "txn"}}
 \* A write or a truncate that settles its file looks at its gap first. One that raised the size over a gap has no line
 \* of its look, nor of what it found.

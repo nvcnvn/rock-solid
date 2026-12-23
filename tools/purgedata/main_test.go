@@ -155,6 +155,22 @@ func TestAClientsWritesAndDrainsAreLines(t *testing.T) {
 	}
 }
 
+// A write whose open was answered with the attributes from before a Txn's purge entry goes before that Txn, and so does
+// the answer, though the client took it later.
+func TestAWriteOfAnOpenAnsweredBeforeAPurgeEntryFollowsItsAnswer(t *testing.T) {
+	sent := step(7, 5, trace.FileSent)
+	sent.Fields[3] = 100
+	d := lines(t, rec(0, 0, trace.PurgeBegins, 5, 0, 0),
+		rec(1, 0, trace.PurgeTxn, 8, 0, 0), rec(1, 7, trace.PurgeSize, 0, 1, 0), rec(1, 7, trace.PurgeAlloc, 2, 0, 0),
+		rec(1, 0, trace.PurgeTxn, 9, 0, 0), rec(1, 7, trace.PurgeSize, 0, 1, 0), rec(1, 7, trace.PurgeEntry, 0, 2, 0),
+		step(7, 5, trace.FileOpened), sent)
+	if want := `[k |-> "opened", n |-> "s5", i |-> 1],
+[k |-> "sent", n |-> "s5", i |-> 1, b |-> 0],
+[k |-> "txn", n |-> "", `; !strings.Contains(d, want) {
+		t.Errorf("no %q in\n%s", want, d)
+	}
+}
+
 // The line of a settle names the calls that sent one since the file's last, each with its last byte and whether it writes.
 // The write of the crashed client whose bytes it settles, though it ends where the write that settles it does, has the last
 // byte that was found; when that write's client lives, the lines end before the settle.
