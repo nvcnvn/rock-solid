@@ -168,8 +168,8 @@ VARIABLES
     sends,    \* [1..Len(Writes) -> Nat]
     dmn,      \* 1 while the client daemon's first incarnation runs, 2 after its successor starts
     bad,      \* set of names: completions and keeps the properties forbid, seen when they happen
-    lsrc,     \* set of [c, v, last, d] (ghost): with last, acknowledged versions a lost record took from the last disk
-              \* that held them (d 0); without, in plans with a give-up, each version one took from disk d (MayMix)
+    lsrc,     \* set of [c, v, last, d] (ghost): with last (d 0), acknowledged versions a fault took from the last disk
+              \* that held them (LostTo); without, in plans with a give-up, each version a lost record took from disk d (MayMix)
     pend,     \* subset of vers: versions whose client a primary's process has yet to answer
     refd,     \* subset of vers: versions a primary refused that its store keeps gated, unmapped
     ownw,     \* subset of vers: versions whose record on their primary's own disk is not durable yet
@@ -1145,10 +1145,12 @@ Gated(n, c) == GatedOn(n, ddisk[n], c)
 \* versions aside, as Served counts it. A recovery write maps its image under
 \* the version it was logged under (rcv), so a block the disk holds from it
 \* carries that label, not the version of the write that wrote the block.
+\* A restart that loses the refill's record loses the label with it: an older
+\* block left on the disk is under its own write's (deep-former-lost).
 MapOf(d, c) == Held(d, c) \ GatedOn(dnode[d], d, c)
 Label(d, c, b) ==
     LET v == Content(c, MapOf(d, c))[b]
-    IN IF IvOfV(v) < rcv[d][c].k THEN rcv[d][c].v ELSE v
+    IN IF IvOfV(v) < rcv[d][c].k /\ rcv[d][c].v \in dlog[d][c] THEN rcv[d][c].v ELSE v
 \* Whether d's copy of block b, as the versions S give it, is bad.
 Damaged(d, c, b, S) == \E e \in rot[d] : e.c = c /\ e.b = b /\ e.w = 0 /\ e.v = Content(c, S)[b]
 
@@ -1360,10 +1362,11 @@ PersistAll(P, p, k, ls, se, a) ==
 \* fills between the decision and activation is one full at the decision,
 \* unless something else can stall the interval. With "aftermoves", no fault
 \* comes before the plan's membership changes are done; with "afterreport", none
-\* before a recovered report.
+\* before a recovered report; with "afterwrites", none happens before every write is acknowledged.
 FaultLeft(kind) == kind \in plan.f /\ faults < Min({MaxFault, plan.k}) /\ ("aftermoves" \in plan.f => step > Len(plan.m))
                    /\ ("afterreport" \in plan.f => recd # {})
 Fault(kind) == /\ FaultLeft(kind)
+               /\ ("afterwrites" \in plan.f => \A i \in DOMAIN wst : wst[i] = 2)
                /\ faults' = faults + 1
 Stalls(n, p, k) ==
     \/ Cur(p) > k
@@ -2952,14 +2955,28 @@ TornDoubts(d, c, L) ==
 \* it lists nothing of c, or lists it only as its copy was ahead (Ahead). A
 \* later write above them is no matter: peering keeps it, or drops it and the
 \* next restart gives the copy back. A member that lists c for a gap, or as it
-\* answered lost, cannot tell what it holds and does not count, nor does a disk
-\* the table no longer names, which nothing reads.
-HoldsWhole(e, c) ==
+\* answered lost, cannot tell what it holds and does not count (WholeOn), nor
+\* does a disk the table no longer names, which nothing reads (HoldsWhole).
+WholeOn(e, c) ==
     LET want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
         got == Content(c, dlog[e][c] \ Uncopied(e, c))
     IN /\ miss[e][c] = NoMiss \/ c \in ahd[e]
-       /\ Named(Len(tbl), ChunkPG[c], e)
        /\ \A b \in 1..Blocks[c] : got[b] >= want[b]
+HoldsWhole(e, c) == Named(Len(tbl), ChunkPG[c], e) /\ WholeOn(e, c)
+
+\* Disk e could still give c's acknowledged writes back, were it asked: it holds them and can vouch for them
+\* (Unproven), whether or not a table names it.
+Proves(e, c) == dnode[e] # 0 /\ WholeOn(e, c) /\ ~Unproven(e, c)
+
+\* p reported an interval recovered that disk e, a member before it and of none since, had left: every
+\* member held the acknowledged writes, and the table forgets e with that report, however late it
+\* arrives. A write still on its way to e may land there later, and nothing reads it.
+Released(p, e) ==
+    LET I == {i \in 1..Len(ivs[p]) : e \in Mem(p, i)}
+    IN Formers /\ I # {} /\ \E r \in recd : r.p = p /\ Max(I) < r.k
+
+\* The cuts k drop c's newest acknowledged version, which only rot at the log's end does.
+RotTook(k, c) == k[c] # 0 /\ AckedV(c) # {} /\ Newest(AckedV(c)) >= k[c]
 
 \* With "lostrec", a replay may pass a record it cannot read whose LSN a later
 \* header vouches for: a version of a chunk, which the disk loses. It keeps the
@@ -2977,6 +2994,21 @@ NoLost == [c |-> 0, v |-> 0]
 OtherRecord == [c |-> 0, v |-> 1]
 LostRecords(d) ==
     {NoLost} \cup (IF "lostother" \in plan.f THEN {OtherRecord} ELSE {}) \cup IF "lostrec" \in plan.f THEN UNION {{[c |-> c, v |-> v] : v \in dlog[d][c]} : c \in Chunk} ELSE {}
+
+\* The chunks whose newest acknowledged version a restart of disk d, with the cuts k and the lost record X,
+\* takes from the last disk that held it. Where the PG leaves disks ("formers"), that is the last one that
+\* could prove it but those the table forgets, or may (Released); a record lost below the version counts,
+\* as d no longer proves what it maps above it, and so does rot at the log's end.
+LostTo(d, k, X) ==
+    IF Formers
+    THEN {c \in Chunk : /\ RotTook(k, c) \/ (X # NoLost /\ X.c = c /\ AckedV(c) # {})
+                        /\ Proves(d, c)
+                        /\ \A e \in Disk \ {d} : Proves(e, c) => Released(ChunkPG[c], e)}
+    ELSE {c \in Chunk : /\ X # NoLost
+                        /\ X.c = c
+                        /\ AckedV(c) # {}
+                        /\ HoldsWhole(d, c)
+                        /\ \A e \in Disk \ {d} : ~HoldsWhole(e, c)}
 
 \* Assumed of the code: a restarted node's first table is never older than one
 \* its earlier run held. CtlHost.send keeps it ("Restarts" in docs/design/epochs.md).
@@ -3011,11 +3043,7 @@ RestartState(n) ==
           /\ lsrc' = lsrc
                 \cup (IF X.c # 0 /\ \E i \in 1..Len(plan.m) : plan.m[i].k = "giveup"
                       THEN {[c |-> X.c, v |-> X.v, last |-> FALSE, d |-> d]} ELSE {})
-                \cup (IF /\ X # NoLost
-                         /\ AckedV(X.c) # {}
-                         /\ HoldsWhole(d, X.c)
-                         /\ \A e \in Disk \ {d} : ~HoldsWhole(e, X.c)
-                       THEN {[c |-> X.c, v |-> Newest(AckedV(X.c)), last |-> TRUE, d |-> 0]} ELSE {})
+                \cup {[c |-> x, v |-> Newest(AckedV(x)), last |-> TRUE, d |-> 0] : x \in LostTo(d, k, X)}
           \* torn is bound by \E rather than LET: TLC evaluates a LET that reads a
           \* primed variable again at each use, here once for each candidate t.
           /\ \E torn \in {[c \in Chunk |->
@@ -3652,17 +3680,50 @@ Removed(p, d) ==
 \* A lost member proves neither, so it counts there as one in doubt. Nor is it
 \* claimed of a chunk a decision left unfound for a lost member (KeptForLost),
 \* but a disk the table names then holds the acknowledged writes, for a give-up.
+\* The last copy a member of table e's interval held went with a lost record: member m
+\* persisted the interval's decision as a source of the chunk, listing nothing, and restarted
+\* past the record since (lost ends at the next decision a disk persists). That decision found
+\* the chunk, so it named no disk the PG left. m's restart asks for the interval's end, and the
+\* next decision reads the chunk from such a disk while the table names it: until then one that
+\* can prove its copy counts (FormerLostPlans). Where MaxTable leaves no table for that interval,
+\* there is no next decision and this excuses the chunk to the end of the behavior, so a plan
+\* needs a table to spare to check what the ask leads to (ci-former-lost has one).
+FormerNext(e, p, c, A) ==
+    LET k == tbl[e][p].iv
+    IN /\ Formers
+       /\ reqIv[p] = k \/ Cur(p) > k
+       /\ \E m \in UpIn(p, k) : persIv[m][p] = k /\ p \in lost[m] /\ miss[m][c] = NoMiss
+       /\ \E d \in Left(e, p) : HoldsAckedOf(d, c, A) /\ miss[d][c] = NoMiss /\ ~Unproven(d, c)
+
+\* A disk the PG left whose log lost a record cannot vouch for what it holds (Unproven), so recovery
+\* never reads it, and no source is claimed from it.
+FormerDoubt(d, p, i, c) == Formers /\ d \notin Mem(p, i) /\ Unproven(d, c)
+
+\* Table e names d in p no more, and an interval without d recovered (Released): every member held what d did.
+LetGo(e, p, d) == Released(p, d) /\ ~Named(e, p, d)
+
+\* Faults took c's newest acknowledged write from the last disk that could prove it (lsrc), and no disk can
+\* now but those table e let go, which nothing reads. This is the one excuse for a primary with no source.
+\* It covers two orders. (1) Each disk that held the write lost it, or a record below it, so that none can
+\* vouch for what it still maps. (2) The members did, after the table let the disk that left go: with both
+\* reports before the first loss no rule saves the write, but with the activated one after a loss a table
+\* could have kept that disk (#498, which is to end this half).
+LostBy(e, p, c) ==
+    /\ [c |-> c, v |-> Newest(AckedV(c)), last |-> TRUE, d |-> 0] \in lsrc
+    /\ Formers => \A d \in Disk : Proves(d, c) => LetGo(e, p, d)
+
 NoStranded ==
     \A c \in Chunk :
        LET p == ChunkPG[c]
            want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
-       IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ ServesCommitted(d, c))
+       IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ ~(Formers /\ LostBy(Len(tbl), p, c)) /\ ~FormerDoubt(d, p, Cur(p), c) /\ ServesCommitted(d, c))
           => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
              \/ /\ Formers
                 /\ ~\E n \in Node : Decided(n, p, Cur(p))
                 /\ \A d \in UpIn(p, Cur(p)) : dbt[d][c] >= Newest(AckedV(c)) \/ miss[d][c] # NoMiss \/ p \in lost[d]
                 /\ \E d \in Left(Len(tbl), p) : CanServe(d, c)
              \/ \E n \in Node : IvAt(n, p) = Cur(p) /\ \E d \in FormerSources(n, p, c) : CanServe(d, c)
+             \/ FormerNext(Len(tbl), p, c, AckedV(c))
              \/ \E x \in dec : x.p = p /\ x.k \in {Cur(p), Cur(p) - 1} /\ c \in x.unf /\ ForLost(x, c)
                 /\ \E d \in Disk : Named(Len(tbl), p, d) /\ HoldsAcked(d, c)
 
@@ -3682,8 +3743,8 @@ NoStranded ==
 \* show it unacknowledged, and the primary, back, lists the chunk for it though
 \* it holds every acknowledged write: it counts as the source. A primary that
 \* lists the chunk and logs the version does not: its write is what the hold
-\* stops. Nor for a version a lost record took from the last disk that held it
-\* (lsrc), as for one whose last copy's disk dies. A disk
+\* stops. Nor for a version faults took from the last disk that held it
+\* (LostBy), as for one whose last copy's disk dies. A disk
 \* the PG left that the table names, holding the kept version as its newest, is
 \* a source too (FormerSources).
 \* Nor is one claimed of a chunk whose kept version a peering kept for a lost
@@ -3701,10 +3762,11 @@ PrimarySource ==
            /\ Leads(n, p)
            /\ pr[n][p].act
            /\ A # {}
-           /\ [c |-> c, v |-> Newest(AckedV(c)), last |-> TRUE, d |-> 0] \notin lsrc
+           /\ ~LostBy(ep[n], p, c)
            /\ Decided(n, p, IvAt(n, p))
            /\ ~(c \in TheDec(n, p, IvAt(n, p)).unf /\ ForLost(TheDec(n, p, IvAt(n, p)), c)))
           => \/ \E d \in FormerSources(n, p, c) : HoldsAckedOf(d, c, A)
+             \/ FormerNext(ep[n], p, c, A)
              \/ \E d \in Mem(p, IvAt(n, p)) :
                    /\ HoldsAckedOf(d, c, A)
                    /\ \/ miss[d][c] = NoMiss
@@ -4568,6 +4630,20 @@ RotEveryCopyPlans == {[Plan(<<>>, [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]],
 \* (norot3), which keeps the check within its budget: a rotted former only
 \* leaves the chunk unfound (TestAFormerRottedTooLeavesTheChunkUnfound).
 FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "norot3", "restart", "aftermoves", "formers"}) EXCEPT !.k = 5]}
+\* FormerFaultPlans: FormerSourcePlans with the faults at any point of the move (deep-former-faults).
+\* FormerLostPlans: two writes to the chunk, the second after the first, before the move's end, and then
+\* the former member too may restart past a lost record: past the first write's it still holds the
+\* second whole but cannot vouch for it (Unproven), so recovery must not read it (deep-former-lost).
+\* The faults come once both writes are acknowledged: a write no client heard OK for that one member holds
+\* is kept over the acknowledged ones, and the chunk is unfound once that member loses it.
+FormerFaultPlans == {[x EXCEPT !.f = @ \ {"aftermoves"}] : x \in FormerSourcePlans}
+FormerLostPlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, [i \in 1..2 |-> [TwoWhole[i] EXCEPT !.c = 2]],
+                          {"rot", "norot3", "restart", "lostrec", "aftermoves", "afterwrites", "formers"}) EXCEPT !.k = 5]}
+\* FormerLostOncePlans: one write and two lost records after the move, one before the removal's interval decided and one after,
+\* with a table left for the interval the second restart asks for (ci-former-lost). neg-former-lost-no-source and
+\* neg-former-lost-no-ask run it too.
+FormerLostOncePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>,
+                              {"restart", "lostrec", "aftermoves", "afterwrites", "formers"}) EXCEPT !.k = 2]}
 \* RotMovePlans: PG 2 moves its member 3 to disk 1 around one write; once the
 \* interval is reported recovered, a copy on a member that stays rots and a node
 \* restarts, dropping it,
