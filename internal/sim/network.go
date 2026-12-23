@@ -143,6 +143,7 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
 }
 
 // connect is the connection from's sends to to go on, opening one if from has none; a new one fails first, at to, any older one to has not seen fail, as the peer's driver does when the restarted side connects again.
+// One to an unlisted node never reaches it, so that end sees nothing of it.
 func (s *Scheduler) connect(from, to core.NodeID) *conn {
 	for i := range s.conns {
 		c := &s.conns[i]
@@ -157,7 +158,7 @@ func (s *Scheduler) connect(from, to core.NodeID) *conn {
 		}
 	}
 	s.connID++
-	s.conns = append(s.conns, conn{id: s.connID, ends: [2]core.NodeID{from, to}, done: [2]bool{false, !s.takes(to)}})
+	s.conns = append(s.conns, conn{id: s.connID, ends: [2]core.NodeID{from, to}, done: [2]bool{false, !s.takes(to) || s.unlisted(to)}})
 	return &s.conns[len(s.conns)-1]
 }
 
