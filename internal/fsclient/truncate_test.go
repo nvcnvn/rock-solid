@@ -38,7 +38,8 @@ func TestALastCloseEndsTheClaimOfAFailedFlush(t *testing.T) {
 		t.Fatal("the last close left the kernel a size counting the writes it dropped")
 	}
 	fh2 := h.open(ino).Fh
-	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh2}))
+	h.errno(h.sync(fuseproto.OpFsync, ino, fh2), EIO)
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh2))
 	if a := h.attr(ino); a.Size != 0 {
 		t.Fatalf("a commit after the last close claimed size %d", a.Size)
 	}
