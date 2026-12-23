@@ -73,6 +73,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | `AskEnds` | `fsclient`'s `invSettled`, as `PurgeSettles` |
 | Replica comparison | `VerdictsJust`, `Settled`, `MarkersChecked` | `meta`'s `invCompareAgrees` on the read, open and purge runs: no replica halts on a run whose replicas agree, and each run finishes a check |
 | | `HaltedStill` | `raftshard`'s `invHaltedStill`, for votes and appends after a restart; the auditor's `NamedHalted` on the nodes run, for the applied index. A halted leader's snapshot has no run: `raftshard`'s `TestAHaltedLeaderSendsNoSnapshot` and `meta`'s `TestAHaltedLeaderSendsNoSnapshotOfItsState` |
+| A replica's checkpoints | `HoldsAcked`, `RunsWhole`, `NeverRefuses` | None: `looptest`'s `TestMetaReplicasOnADiskThatFillsRecover` restarts each replica with all it answered and runs it, on a disk that fills; the scripted tests in `meta_room_test.go` and `meta_snapshot_test.go` reach what it seldom does |
 | Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded`, `LevelNeverDown` | `node`'s `invKinds`, `invOld` and `invReads` for the first, third and fourth, on a nodes run that upgrades, rolls back and finalizes; scripted tests for the others |
 | Volume deletion | `NoChunkOfDeletedVolume` | `chunkstore`'s `invVolumeSwept`, over sweepers that restart mid-sweep |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |
