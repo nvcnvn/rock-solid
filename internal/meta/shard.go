@@ -465,13 +465,13 @@ func (s *Shard) applyEntry(e *raftpb.Entry) {
 		b, _ = decodeTxn(b, &s.txn)
 		if !mine {
 			_ = s.state.Apply(&s.txn, &s.res)
-			s.traceTxn(e.Index, n)
+			s.traceTxn(e.Index, n, e.Term)
 			continue
 		}
 		a := s.answer(s.sent[s.head])
 		s.head++
 		a.Err = s.state.Apply(&s.txn, &a.Result)
-		s.traceTxn(e.Index, n)
+		s.traceTxn(e.Index, n, e.Term)
 	}
 	if mine {
 		s.settle(n, ErrMalformed)
