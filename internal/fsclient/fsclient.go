@@ -185,8 +185,9 @@ type plants struct {
 	// lossToOwnOnly sets a failed flush's EIO on the flushing request's handle alone, lossToAll on
 	// every handle of the mount, lossKept reports it at every FLUSH and FSYNC rather than once, and
 	// flushDropped fails a flush the chunk client refused for want of pool rather than sending it
-	// again. lateFsyncClean has a handle opened after a loss take none of it.
-	lossToOwnOnly, lossToAll, lossKept, flushDropped, lateFsyncClean bool
+	// again. lateFsyncClean has a handle opened after a loss take none of it, and
+	// lateReadServed reads a file with a loss no FSYNC reported.
+	lossToOwnOnly, lossToAll, lossKept, flushDropped, lateFsyncClean, lateReadServed bool
 	// answerClearsLater has a commit's answer clear the mark of the writes acknowledged since it
 	// was sent too, and timesLeaveWrites a utimes leave the writes before it to a later commit.
 	answerClearsLater, timesLeaveWrites bool

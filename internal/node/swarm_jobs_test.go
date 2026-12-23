@@ -56,6 +56,8 @@ type swarmProc struct {
 	// failed is set once a call on its open file failed, after which it closes the file, and closed once
 	// it has nothing more to do in a run that drains.
 	failed, closed bool
+	// reports is set once a read failed for a loss of its file no fsync reported: an fsync is its next call.
+	reports bool
 }
 
 // fileName is the file the process is at, empty for the names job, whose files hold no chunk.
@@ -85,7 +87,12 @@ func (p *swarmProc) Next(_ *core.Context, acts []core.Action) []core.Action {
 		}
 	}
 	before := len(h.Ops())
-	[swarmJobs]func(){p.logNext, p.nameNext, p.fileNext, p.syncNext}[p.job]()
+	if p.reports && p.p.Fh() != 0 {
+		p.p.Fsync()
+	} else {
+		[swarmJobs]func(){p.logNext, p.nameNext, p.fileNext, p.syncNext}[p.job]()
+	}
+	p.reports = false
 	if len(h.Ops()) > before {
 		p.op = before
 	}
@@ -117,7 +124,9 @@ func (p *swarmProc) took(op sim.Op) bool {
 		if !names {
 			from = p.openAt
 		}
-		if !p.m.left(from) && (names || p.m.lostAt[op.Input[0]>>8] < from) {
+		held := (kind == sim.FileRead || kind == sim.FileFsync) && p.m.lossHeld(op.Input[0]>>8, op)
+		p.reports = held && kind == sim.FileRead
+		if !p.m.left(from) && (names || p.m.lostAt[op.Input[0]>>8] < from) && !held {
 			p.w.fail(fmt.Errorf("client %d on mount %d: %s fails EIO, its mount in one session and no write of the file lost since %d", p.client, p.m.k, swarmCall(op), from))
 			return false
 		}

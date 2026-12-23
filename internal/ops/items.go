@@ -280,6 +280,9 @@ func pgSafety(st *Status) string {
 	if i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return p.State == "peering" }); i >= 0 {
 		return fmt.Sprintf("Whether the data is safe is not known: PG %d.%d is peering, its copies not yet decided.", st.PGs[i].Pool, st.PGs[i].PG)
 	}
+	if slices.ContainsFunc(st.Mounts, func(m MountStatus) bool { return m.LostFiles > 0 || len(m.UnreadableFiles) > 0 }) {
+		return "A mount lost writes before they reached the disks. Of the PGs known, every chunk has two clean copies or the one its pool keeps."
+	}
 	return "Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps."
 }
 
