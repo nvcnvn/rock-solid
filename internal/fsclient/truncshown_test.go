@@ -1,9 +1,11 @@
 package fsclient
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
@@ -100,5 +102,66 @@ func TestATruncateToTheShownSizeOutlivesARestart(t *testing.T) {
 				t.Errorf("another node's stat gives %d", s)
 			}
 		})
+	}
+}
+
+// A truncate below the node's own uncommitted writes landed, and its answer is not there yet or never comes. An fsync
+// or a write that raises the allocation, sent meanwhile, does not commit the size of the writes it cut.
+func TestNoCommitUndoesTheNodesOwnTruncateBelowItsWrites(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		for _, raises := range []bool{false, true} {
+			t.Run(fmt.Sprintf("lost=%v raises=%v", lost, raises), func(t *testing.T) {
+				h := newMount(t, Config{})
+				ino, fh := h.create(meta.RootInode, "f")
+				h.ok(h.write(ino, fh, 0, pattern(100)))
+				h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+				h.ok(h.write(ino, fh, 100, pattern(100)))
+				h.held = true
+				cut, s := sendTxnOf(h, func() uint64 {
+					return h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 150}})
+				})
+				r := h.apply(s.Txn)
+				if r.FailedCheck != -1 {
+					t.Fatalf("%+v", r)
+				}
+				var next uint64
+				if raises {
+					next = h.write(ino, fh, 2*core.ChunkSize, pattern(8))
+				} else {
+					next = h.sync(fuseproto.OpFsync, ino, fh)
+				}
+				if len(h.sent) != 0 {
+					t.Fatalf("a Txn of the file was sent before the truncate's was answered: %+v", h.sent[0].Txn)
+				}
+				if lost {
+					h.m.TxnDone(&h.ctx, s.Token, nil, errors.New("lost"), &h.out)
+				} else {
+					h.m.TxnDone(&h.ctx, s.Token, &r, nil, &h.out)
+				}
+				h.serve()
+				h.settle()
+				h.m.Drain(&h.ctx, h.ask(ino), &h.out)
+				h.serve()
+				h.settle()
+				h.purgeNow(ino)
+				for i := 0; i < 5 && !h.replied(next); i++ {
+					cs := h.chunks
+					h.chunks = nil
+					for _, c := range cs {
+						h.answerChunk(c)
+					}
+					h.serve()
+					h.settle()
+					h.pollOnce()
+				}
+				if !h.replied(cut) {
+					t.Fatal("the truncate has no answer")
+				}
+				h.ok(next)
+				if a := h.attr(ino); a.Size != 150 {
+					t.Errorf("the file is %d bytes after its node truncated it to 150", a.Size)
+				}
+			})
+		}
 	}
 }
