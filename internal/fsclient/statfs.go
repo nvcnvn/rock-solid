@@ -101,7 +101,9 @@ func (m *Machine) sumEnded(o *op, out *Output) {
 // and reports whether o goes on; it starts a sum when the last is older than StatfsCache. An o the
 // figures known refuse, or that comes before any sum succeeded, waits for a sum or record read in
 // flight, held in m.blocked at step writeQuota with a WRITE's data in a pool buffer, so a grown
-// volume's new size reaches it; with none in flight it fails past the size, or EIO with no sum.
+// volume's new size reaches it; with none in flight it fails past the size, or EIO with no sum. It
+// waits holding no file: the read may be of a metadata group without a leader, and a drain of the
+// file, which the mount's word does not cover meanwhile, would have its node evicted.
 func (m *Machine) fits(o *op, n *node, end uint64, data []byte, out *Output) bool {
 	if o.sized || m.cfg.Size == 0 {
 		return true
@@ -145,6 +147,7 @@ func (m *Machine) fits(o *op, n *node, end uint64, data []byte, out *Output) boo
 	}
 	o.step = writeQuota
 	m.blocked = append(m.blocked, o)
+	m.unlock(o, out)
 	return false
 }
 
