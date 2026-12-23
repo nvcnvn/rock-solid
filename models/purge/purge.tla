@@ -510,7 +510,9 @@ TruncateDown(i, s) ==
                    grace, rereg, fence, inc, purger, flags, held>>
 
 \* truncate() up, from any node: with no purge pending it looks at its gap, and commits the size
-\* once it may, again with none pending. One that finds the file as long already ends.
+\* once it may, again with none pending. One that finds the file as long already ends. Its node gives up
+\* its own claims past the new size: to its processes the file was longer, and this cut it.
+Kept(n, i, s) == writes \ {x \in Claims(n, i) : x.b >= s}
 TruncateUp(n, i, s) ==
     /\ ~gone[i] /\ budget.t > 0 /\ s > size[i] /\ Ready(n) /\ Free(n, i)
     /\ ~(ExtendFinishesPurge /\ entry[i] # None)
@@ -521,7 +523,7 @@ TruncateUp(n, i, s) ==
           THEN /\ size' = [size EXCEPT ![i] = s]
                /\ aver' = [aver EXCEPT ![i] = @ + 1]
                /\ flags' = [flags EXCEPT !.exposed = @ \/ Exposes(data, i, size[i], s)]
-               /\ UNCHANGED writes
+               /\ writes' = Kept(n, i, s)
           ELSE /\ writes' = writes \cup {w}
                /\ UNCHANGED <<size, aver, flags>>
     /\ budget' = [budget EXCEPT !.t = @ - 1]
@@ -537,7 +539,7 @@ CommitUp(w) ==
             /\ MayRaise(w)
             /\ IF Held(w.n, w.i)[3] # aver[w.i]
                THEN UNCHANGED <<writes, size, aver, flags>>
-               ELSE /\ writes' = writes \ {w}
+               ELSE /\ writes' = Kept(w.n, w.i, w.b + 1) \ {w}
                     /\ flags' = [flags EXCEPT !.exposed = @ \/ Exposes(data, w.i, size[w.i], w.b + 1)
                                                               \/ ShowsStale([w EXCEPT !.bad = Answers(w)])]
                     /\ size' = [size EXCEPT ![w.i] = w.b + 1]
