@@ -42,6 +42,7 @@ The files in reading order, each with its sections:
   - What a pool reports · Conditions · Confirmation · How a full pool reaches a writer
 - [Freeing space](freeing-space.md)
 - [A chunk a purge can't free](stuck-purges.md)
+- [Volume deletion](volume-deletion.md)
 - [Metadata layer: MetaStore](metastore.md)
   - Why consensus is unavoidable · How a `Txn` applies · A replica that cannot decode a committed entry halts · Replicas are compared · Why `Update`: keys many writers share · Limits, checked before proposing, as errors, never panics · `Scan` · Internal transactions are guarded
 - [MetaStore sharding and hosts](metastore-sharding.md)
