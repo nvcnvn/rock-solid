@@ -26,7 +26,7 @@ func truncateShown(t *testing.T, p plants, size uint64) uint64 {
 	}
 	purge := func() {
 		for _, m := range []*mount{h, other} {
-			m.m.Drain(&m.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: vol, Inode: ino}, &m.out)
+			m.m.Drain(&m.ctx, h.ask(ino), &m.out)
 			m.serve()
 			m.settle()
 		}
@@ -73,7 +73,7 @@ func TestATruncateToTheShownSizeOutlivesARestart(t *testing.T) {
 			b.appendClose(ino, 0, string(pattern(64)))
 			h.ok(h.write(ino, fh, 0, pattern(128)))
 			b.resize(ino, 32)
-			h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: vol, Inode: ino}, &h.out)
+			h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 			h.serve()
 			h.purgeNow(ino)
 			h.ok(h.write(ino, fh, 0, pattern(128)))

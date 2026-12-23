@@ -179,9 +179,10 @@ type plants struct {
 	keepOnResume, writeLapsed bool
 	// noCut keeps the bytes a node wrote past a truncate's size when its drain takes the size
 	// (neg-no-cut), extendOverPurge extends a file without waiting for its purge
-	// (neg-extend-over-purge), and lateAskCuts cuts them at an ask with no purge of the file
-	// pending (neg-drain-late-ask).
-	noCut, extendOverPurge, lateAskCuts bool
+	// (neg-extend-over-purge), and lateAskCuts cuts at every ask of a truncate's drain what the node
+	// wrote since too (neg-drain-late-ask). replyCuts goes by the purge entry the reply shows
+	// (neg-drain-reply-lost), and clockCtime gives a truncate the clock's ctime.
+	noCut, extendOverPurge, lateAskCuts, replyCuts, clockCtime bool
 	// unsettled goes on over a gap that holds bytes (neg-extend-unsettled); lookOnce looks at what the
 	// node held alone (neg-look-held); lookUnread trusts its hole (neg-look-unread); markHeld answers
 	// a drain with the size it holds (neg-mark-held-size); settleCuts drops the claims
@@ -369,7 +370,8 @@ type op struct {
 	// lost a FLUSH or FSYNC that commits and then answers its handle's lost writes' EIO; cached
 	// one whose Txn conditions came from the machine's caches, which a failed check sends again
 	// from fresh reads, under a replay ID of its own when the check was final. writes is the
-	// node's count of writes the commit was built with.
+	// node's count of writes the commit was built with, and wctime the ctime of the attributes a
+	// WRITE was sent or buffered under.
 	resolved bool
 	again    bool
 	lost     fuseproto.Errno
@@ -379,6 +381,7 @@ type op struct {
 	omode    uint64
 	writes   uint64
 	fields   [6]meta.Field
+	wctime   int64
 	child    uint64
 	mode     uint64
 	fresh    bool

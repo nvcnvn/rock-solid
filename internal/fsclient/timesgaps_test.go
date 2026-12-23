@@ -171,7 +171,7 @@ func TestADrainBehindAWriteAnotherNodeAllocatedForAnswersOnceItLanded(t *testing
 	h.held = true
 	h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: 0o600}})
 	h.write(ino, fh, core.ChunkSize, []byte("where another node writes"))
-	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, Volume: vol, Inode: ino}, &h.out)
+	h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 	h.serve()
 	other.ok(other.write(ino, ofh, core.ChunkSize, []byte("first")))
 	drained := func() bool {

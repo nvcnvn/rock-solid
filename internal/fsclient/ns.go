@@ -497,7 +497,11 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if resize && s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) == 0 {
 			b.Mtime = meta.Mtime(a.Mtime, o.now, n.reported)
 		}
+		// Past every ctime the file had, whatever the clock says, as a truncate's drain cuts by it.
 		b.Ctime = meta.Ctime(&a, o.now)
+		if m.plant.clockCtime {
+			b.Ctime = o.now
+		}
 		o.attr, o.writes = b, n.writes
 		o.step = 3
 		switch {

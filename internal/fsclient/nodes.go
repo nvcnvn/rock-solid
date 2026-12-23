@@ -29,8 +29,10 @@ type node struct {
 	// written is the end of the writes acknowledged since the size was last committed; wrote and
 	// lastWrite say whether there were any and the wall-clock time the last was sent. writes counts
 	// every write acknowledged, which a commit compares: one sent before the last can be
-	// acknowledged after it.
+	// acknowledged after it. wctime is the ctime of the attributes the node sent
+	// the write that written is the end of under: a drain cuts one sent before its truncate.
 	written   uint64
+	wctime    int64
 	wrote     bool
 	lastWrite int64
 	writes    uint64

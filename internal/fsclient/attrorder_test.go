@@ -129,7 +129,7 @@ func cutRun(t *testing.T, seed uint64, p plants) string {
 	drain := func(i int) (mark uint64) {
 		m := ns[i]
 		m.regs = nil
-		m.m.Drain(&m.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: vol, Inode: ino}, &m.out)
+		m.m.Drain(&m.ctx, h.ask(ino), &m.out)
 		m.serve()
 		for range 3 {
 			m.settle()

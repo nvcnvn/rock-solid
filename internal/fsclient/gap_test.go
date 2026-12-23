@@ -60,7 +60,7 @@ func (h *mount) runSettle(key []byte) {
 	mark := e.Start
 	for _, p := range h.peers {
 		p.regs = nil
-		p.m.Drain(&p.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: vol, Inode: k.ID}, &p.out)
+		p.m.Drain(&p.ctx, p.ask(k.ID), &p.out)
 		p.serve()
 		if len(p.regs) != 1 || p.regs[0].Reg != meta.RegDrained || p.regs[0].Drain != 1 {
 			h.t.Fatalf("a mount answered its drain with %+v", p.regs)
@@ -161,7 +161,7 @@ func TestADrainedMountsMarkHoldsUntilTheSettleIsGone(t *testing.T) {
 	}
 	h.apply(&f.Txn)
 	h.regs = nil
-	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: vol, Inode: ino}, &h.out)
+	h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 	h.serve()
 	if len(h.regs) != 1 || h.regs[0].Mark != 8192 {
 		t.Fatalf("a mount with writes acknowledged to byte 8192 answered %+v", h.regs)
@@ -196,7 +196,7 @@ func TestADrainBehindALookCountsTheWriteInItsMark(t *testing.T) {
 		t.Fatalf("a write past a gap sent %+v, want its look", h.chunks)
 	}
 	h.regs = nil
-	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: vol, Inode: ino}, &h.out)
+	h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 	h.serve()
 	look := h.chunks[0]
 	h.chunks = nil
