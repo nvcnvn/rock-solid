@@ -157,6 +157,8 @@ func (d *daemon) reply(r *fuseproto.Request) []byte {
 			return fuseproto.AppendError(nil, r.Unique, 2)
 		}
 		return fuseproto.AppendEntry(nil, r.Unique, &fuseproto.Entry{NodeID: f.ino, EntryValid: d.entryTTL, AttrValid: d.attrTTL, Attr: d.attr(f)})
+	case fuseproto.OpCreate, fuseproto.OpUnlink, fuseproto.OpRename:
+		return d.changeName(r)
 	case fuseproto.OpGetattr:
 		a := d.attr(f)
 		return fuseproto.AppendAttr(nil, r.Unique, d.attrTTL, 0, &a)
