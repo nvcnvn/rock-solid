@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
 // ErrNodesReport refuses a restore while a node still reports: a replica of a group the restore
@@ -266,4 +268,19 @@ func (s *State) unloaded() bool {
 	s.tree.Iter(&s.it)
 	s.it.SetUpperBound(nil)
 	return !s.it.SeekGE(userStart)
+}
+
+// FreeLostFile has the purger free p of a file a restore lost, as its unlink would have: the ops hold
+// only while the volume has no such inode and no purge entry for it.
+func FreeLostFile(volume uint32, inode uint64, p Purge) [3]Op {
+	attr, _ := AppendKey(nil, &Key{Space: SpaceFS, Volume: volume, Inode: inode, Tag: InodeAttr})
+	entry, _ := AppendKey(nil, &Key{Space: SpaceFS, Volume: volume, Inode: uint64(slotOf(inode)) << SeqBits, Tag: SlotPurge, ID: inode})
+	return [3]Op{CheckAbsent(attr, false), CheckAbsent(entry, false), Put(entry, AppendPurge(nil, p))}
+}
+
+// FreeLostVolume has every disk sweep a volume of pool that a restore lost, as its deletion would
+// have: the ops hold only while it has no record.
+func FreeLostVolume(volume uint32, pool core.PoolID) [2]Op {
+	key, _ := AppendKey(nil, &Key{Space: SpaceVolume, Volume: volume, Tag: VolumeRecord})
+	return [2]Op{CheckAbsent(key, false), Put(key, AppendVolume(nil, &Volume{Pool: pool, Deleting: true}))}
 }

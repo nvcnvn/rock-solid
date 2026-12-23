@@ -122,9 +122,8 @@ func (r *restoreRun) export() string {
 	return filepath.Join(r.cfg.To, at.Format(exportNameLayout)+".rsx")
 }
 
-// restore kills the node and the client, restores from the export at path listing the node's disk, starts the
-// node again once the map holds new groups, and returns what the restore said.
-func (r *restoreRun) restore(path string) string {
+// stop kills the node and the client, unmounts and waits until nothing holds the node's disk.
+func (r *restoreRun) stop() {
 	r.t.Helper()
 	for _, p := range []*exec.Cmd{r.client, r.node} {
 		if p != nil {
@@ -144,6 +143,13 @@ func (r *restoreRun) restore(path string) string {
 	}) {
 		r.t.Fatal("the killed node's disk stayed held")
 	}
+}
+
+// restore kills the node and the client, restores from the export at path listing the node's disk, starts the
+// node again once the map holds new groups, and returns what the restore said.
+func (r *restoreRun) restore(path string) string {
+	r.t.Helper()
+	r.stop()
 	var old uint64
 	onCtl(r.t, r.pc, func(_ *core.Context, c *meta.Control) bool {
 		if c != nil {
@@ -261,7 +267,7 @@ func TestARestoreAfterMoreWritesListsTheNewerChunksNoRestoredInodeNames(t *testi
 		}
 		ino := core.InodeID(st.Sys().(*syscall.Stat_t).Ino)
 		for _, c := range chunks {
-			want = append(want, fmt.Sprintf("unnamed chunk: volume 1 inode %#x chunk %d\n", ino, c))
+			want = append(want, fmt.Sprintf(" pool 1 volume 1 inode %#x chunk %d\n", ino, c))
 		}
 	}
 	said := r.restore(path)
