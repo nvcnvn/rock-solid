@@ -1,0 +1,88 @@
+# between.py on each damaged round: every damaged page, its last good record, the kills and checkpoint records between that and the damage.
+# Times are those of the first transaction end logged at or after the record, so for run 1's page (idle server) the damage reads 19:55:40; it was logged before the panic of 19:55:31.468.
+## run 1
+   1663/5/1249 blk 66 image: last good record 19:55:18.519, kills between ['19:55:21.634', '19:55:25.377', '19:55:31.492', '19:55:38.609'], damaged by 19:55:40.027, checkpoints between [(182200200, 'ONLINE')], next checkpoint SHUTDOWN
+r07-925698-1798055702: 1 blocks damaged, 1 with a checkpoint record between
+## run 3
+   1663/5/16398 blk 175 image: last good record 20:20:40.448, kills between ['20:20:43.673'], damaged by 20:20:45.530, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16406 blk 108 init: last good record 20:20:40.741, kills between ['20:20:43.673'], damaged by 20:20:45.695, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16406 blk 110 init: last good record 20:20:40.800, kills between ['20:20:43.673'], damaged by 20:20:45.700, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 190 init: last good record 20:20:41.252, kills between ['20:20:43.673'], damaged by 20:20:45.986, checkpoints between [], next checkpoint SHUTDOWN
+r02-1032407-1798057177: 4 blocks damaged, 0 with a checkpoint record between
+## run 3
+   1663/5/16396 blk 16524 init: last good record 20:27:17.968, kills between ['20:27:20.372'], damaged by 20:27:22.433, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 101 init: last good record 20:27:17.368, kills between ['20:27:20.372'], damaged by 20:27:22.442, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 102 init: last good record 20:27:17.455, kills between ['20:27:20.372'], damaged by 20:27:23.136, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16525 init: last good record 20:27:17.968, kills between ['20:27:20.372'], damaged by 20:27:23.338, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 103 init: last good record 20:27:17.967, kills between ['20:27:20.372'], damaged by 20:27:23.936, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 104 init: last good record 20:27:17.952, kills between ['20:27:20.372'], damaged by 20:27:24.844, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 105 init: last good record 20:27:17.504, kills between ['20:27:20.372'], damaged by 20:27:26.237, checkpoints between [], next checkpoint SHUTDOWN
+r07-1040393-1798057596: 7 blocks damaged, 0 with a checkpoint record between
+## run 4
+   1663/5/16406 blk 25 image: last good record 20:35:16.471, kills between ['20:35:19.718'], damaged by 20:35:21.421, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 45 init: last good record 20:35:17.173, kills between ['20:35:19.718'], damaged by 20:35:22.179, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 46 init: last good record 20:35:17.205, kills between ['20:35:19.718'], damaged by 20:35:24.865, checkpoints between [], next checkpoint SHUTDOWN
+r02-1155074-1798058078: 3 blocks damaged, 0 with a checkpoint record between
+## run 4
+   1663/5/16398 blk 46 image: last good record 20:42:43.939, kills between ['20:42:48.050'], damaged by 20:42:50.330, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16459 init: last good record 20:42:46.810, kills between ['20:42:48.050'], damaged by 20:42:50.388, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16460 init: last good record 20:42:44.345, kills between ['20:42:48.050'], damaged by 20:42:50.396, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16461 init: last good record 20:42:44.051, kills between ['20:42:48.050'], damaged by 20:42:50.402, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16462 init: last good record 20:42:44.374, kills between ['20:42:48.050'], damaged by 20:42:50.412, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16463 init: last good record 20:42:44.071, kills between ['20:42:48.050'], damaged by 20:42:50.419, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16464 init: last good record 20:42:44.670, kills between ['20:42:48.050'], damaged by 20:42:50.427, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 47 init: last good record 20:42:44.723, kills between ['20:42:48.050'], damaged by 20:42:50.427, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16466 init: last good record 20:42:44.713, kills between ['20:42:48.050'], damaged by 20:42:50.428, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 48 init: last good record 20:42:44.686, kills between ['20:42:48.050'], damaged by 20:42:50.428, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 49 init: last good record 20:42:44.720, kills between ['20:42:48.050'], damaged by 20:42:50.429, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 50 init: last good record 20:42:44.709, kills between ['20:42:48.050'], damaged by 20:42:50.430, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 51 init: last good record 20:42:44.765, kills between ['20:42:48.050'], damaged by 20:42:50.431, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16467 init: last good record 20:42:44.718, kills between ['20:42:48.050'], damaged by 20:42:50.432, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 53 init: last good record 20:42:44.734, kills between ['20:42:48.050'], damaged by 20:42:50.432, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 52 init: last good record 20:42:44.733, kills between ['20:42:48.050'], damaged by 20:42:50.433, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16465 init: last good record 20:42:44.711, kills between ['20:42:48.050'], damaged by 20:42:50.526, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16468 init: last good record 20:42:44.720, kills between ['20:42:48.050'], damaged by 20:42:50.526, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 54 init: last good record 20:42:44.715, kills between ['20:42:48.050'], damaged by 20:42:50.526, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16406 blk 35 init: last good record 20:42:45.212, kills between ['20:42:48.050'], damaged by 20:42:50.710, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16469 init: last good record 20:42:44.944, kills between ['20:42:48.050'], damaged by 20:42:52.160, checkpoints between [], next checkpoint SHUTDOWN
+r07-1171464-1798058519: 21 blocks damaged, 0 with a checkpoint record between
+## run 5
+   1663/5/16396 blk 16488 init: last good record 20:50:18.900, kills between ['20:50:21.550'], damaged by 20:50:23.411, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16489 init: last good record 20:50:18.872, kills between ['20:50:21.550'], damaged by 20:50:23.411, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 63 image: last good record 20:50:18.489, kills between ['20:50:21.550'], damaged by 20:50:23.411, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16406 blk 39 init: last good record 20:50:18.639, kills between ['20:50:21.550'], damaged by 20:50:23.411, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16490 init: last good record 20:50:18.866, kills between ['20:50:21.550'], damaged by 20:50:23.422, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 64 init: last good record 20:50:18.992, kills between ['20:50:21.550'], damaged by 20:50:23.476, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 65 init: last good record 20:50:18.960, kills between ['20:50:21.550'], damaged by 20:50:23.477, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 66 init: last good record 20:50:18.563, kills between ['20:50:21.550'], damaged by 20:50:23.478, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 67 init: last good record 20:50:19.050, kills between ['20:50:21.550'], damaged by 20:50:23.479, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 68 init: last good record 20:50:19.068, kills between ['20:50:21.550'], damaged by 20:50:23.481, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 71 init: last good record 20:50:19.070, kills between ['20:50:21.550'], damaged by 20:50:23.481, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16577 init: last good record 20:50:57.691, kills between ['20:51:00.213'], damaged by 20:51:02.157, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 159 image: last good record 20:50:56.874, kills between ['20:51:00.213'], damaged by 20:51:02.157, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16406 blk 99 init: last good record 20:50:56.949, kills between ['20:51:00.213'], damaged by 20:51:02.157, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 160 init: last good record 20:50:57.450, kills between ['20:51:00.213'], damaged by 20:51:02.408, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16406 blk 102 init: last good record 20:50:57.952, kills between ['20:51:00.213'], damaged by 20:51:02.906, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 161 init: last good record 20:50:57.459, kills between ['20:51:00.213'], damaged by 20:51:03.176, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16578 init: last good record 20:50:57.772, kills between ['20:51:00.213'], damaged by 20:51:03.347, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 162 init: last good record 20:50:57.477, kills between ['20:51:00.213'], damaged by 20:51:03.912, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16579 init: last good record 20:50:57.261, kills between ['20:51:00.213'], damaged by 20:51:04.677, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 163 init: last good record 20:50:57.462, kills between ['20:51:00.213'], damaged by 20:51:04.677, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 164 init: last good record 20:50:57.475, kills between ['20:51:00.213'], damaged by 20:51:05.385, checkpoints between [], next checkpoint SHUTDOWN
+r02-9437210-1798058991: 22 blocks damaged, 0 with a checkpoint record between
+## run 5
+   1663/5/16396 blk 16530 init: last good record 20:57:33.323, kills between ['20:57:35.820'], damaged by 20:57:37.185, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16406 blk 67 init: last good record 20:57:33.699, kills between ['20:57:35.820'], damaged by 20:57:37.185, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16406 blk 68 init: last good record 20:57:33.727, kills between ['20:57:35.820'], damaged by 20:57:37.185, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16406 blk 70 init: last good record 20:57:33.727, kills between ['20:57:35.820'], damaged by 20:57:37.186, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16406 blk 69 init: last good record 20:57:33.111, kills between ['20:57:35.820'], damaged by 20:57:37.190, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16406 blk 71 init: last good record 20:57:33.167, kills between ['20:57:35.820'], damaged by 20:57:37.192, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 105 init: last good record 20:57:33.249, kills between ['20:57:35.820'], damaged by 20:57:37.443, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16531 init: last good record 20:57:33.323, kills between ['20:57:35.820'], damaged by 20:57:37.581, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 106 init: last good record 20:57:33.253, kills between ['20:57:35.820'], damaged by 20:57:38.119, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16532 init: last good record 20:57:32.984, kills between ['20:57:35.820'], damaged by 20:57:38.457, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16398 blk 107 init: last good record 20:57:32.995, kills between ['20:57:35.820'], damaged by 20:57:38.782, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16537 init: last good record 20:57:33.561, kills between ['20:57:35.820'], damaged by 20:57:38.895, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16538 init: last good record 20:57:33.821, kills between ['20:57:35.820'], damaged by 20:57:38.908, checkpoints between [], next checkpoint SHUTDOWN
+   1663/5/16396 blk 16539 init: last good record 20:57:33.837, kills between ['20:57:35.820'], damaged by 20:57:38.982, checkpoints between [], next checkpoint SHUTDOWN
+r07-1269762-1798059403: 14 blocks damaged, 0 with a checkpoint record between

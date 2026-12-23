@@ -1,0 +1,190 @@
+# what stale.py reports for the round's whole log
+run5/r02-9437210-1798058991: 370423 records, 64143 full images, 2 stale on 2 blocks
+   image at 0/10C0F7E8 (INSERT, tx 10749) of 1663/5/16398 blk 63: page lsn 0/DC69B90, though the last record before it is 0/DD956C8 (INSERT, tx 6751)
+   image at 0/17790CB8 (INSERT, tx 21064) of 1663/5/16398 blk 159: page lsn 0/145C13B0, though the last record before it is 0/14DBE1E0 (INSERT, tx 17008)
+   1663/5/16396 blk 16488: UPDATE+INIT at 0/10C05EE0, tx 10742, though 61 records had filled it
+   1663/5/16396 blk 16489: UPDATE+INIT at 0/10C0D760, tx 10745, though 61 records had filled it
+   1663/5/16406 blk 39: INSERT+INIT at 0/10C11908, tx 10742, though 185 records had filled it
+   1663/5/16396 blk 16490: UPDATE+INIT at 0/10C15E10, tx 10750, though 61 records had filled it
+   1663/5/16398 blk 64: INSERT+INIT at 0/10CCD5E0, tx 10819, though 107 records had filled it
+   1663/5/16398 blk 65: INSERT+INIT at 0/10CCF818, tx 10818, though 107 records had filled it
+   1663/5/16398 blk 66: INSERT+INIT at 0/10CD3C08, tx 10822, though 107 records had filled it
+   1663/5/16398 blk 67: INSERT+INIT at 0/10CD3DB8, tx 10821, though 107 records had filled it
+   1663/5/16398 blk 68: INSERT+INIT at 0/10CDDF10, tx 10820, though 107 records had filled it
+   1663/5/16398 blk 71: INSERT+INIT at 0/10CDE3A8, tx 10823, though 107 records had filled it
+   1663/5/16396 blk 16577: UPDATE+INIT at 0/1778CBD0, tx 21058, though 61 records had filled it
+   1663/5/16406 blk 99: INSERT+INIT at 0/17793338, tx 21059, though 185 records had filled it
+   1663/5/16398 blk 160: INSERT+INIT at 0/17837070, tx 21129, though 107 records had filled it
+   1663/5/16406 blk 102: INSERT+INIT at 0/178E0C80, tx 21195, though 185 records had filled it
+   1663/5/16398 blk 161: INSERT+INIT at 0/179385A0, tx 21236, though 107 records had filled it
+   1663/5/16396 blk 16578: UPDATE+INIT at 0/1796C398, tx 21262, though 61 records had filled it
+   1663/5/16398 blk 162: INSERT+INIT at 0/17A1D390, tx 21346, though 107 records had filled it
+   1663/5/16396 blk 16579: UPDATE+INIT at 0/17B21C78, tx 21455, though 61 records had filled it
+   1663/5/16398 blk 163: INSERT+INIT at 0/17B25A68, tx 21453, though 107 records had filled it
+   1663/5/16398 blk 164: INSERT+INIT at 0/17C10918, tx 21561, though 107 records had filled it
+
+# history and seen blocks with lost rows (cut to the first records)
+1880 lost rows on 16 blocks; 1 not found in the log [('pgbench_history', (215, 2, 71))]
+
+pgbench_history 1663/5/16398 blk 63: 76 rows, items 32..107, records 0/DC9C6B8..0/DD956C8, committed 20:50:18.446211..20:50:18.489442, first (4, 5, 1) last (4, 2, 10)
+    0/D9F3668 INSERT+INIT item 1 tx 6453
+    0/DC76118 checkpoint record, redo 0/DC76118 (CHECKPOINT_SHUTDOWN)
+    0/DC9C6B8 INSERT item 32 tx 6679 FULL IMAGE
+    0/DD956C8 INSERT item 107 tx 6751
+    0/10C0F7E8 INSERT item 32 tx 10749 FULL IMAGE <-- item number not past the last one
+    0/10D80048 checkpoint record, redo 0/10D80048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/228D4B10, 107 items
+pgbench_history 1663/5/16398 blk 64: 107 rows, items 1..107, records 0/DDA15C8..0/E8D4118, committed 20:50:18.489978..20:50:18.992016, first (4, 7, 10) last (4, 7, 116)
+    0/CD3A920 checkpoint record, redo 0/CD3A920 (CHECKPOINT_SHUTDOWN)
+    0/DC76118 checkpoint record, redo 0/DC76118 (CHECKPOINT_SHUTDOWN)
+    0/DDA15C8 INSERT+INIT item 1 tx 6754
+    0/E8D4118 INSERT item 107 tx 7647
+    0/10CCD5E0 INSERT+INIT item 1 tx 10819 <-- item number not past the last one
+    0/10D80048 checkpoint record, redo 0/10D80048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/228D4F38, 13 items
+pgbench_history 1663/5/16398 blk 65: 107 rows, items 1..107, records 0/DDA9658..0/E871A88, committed 20:50:18.490266..20:50:18.960886, first (4, 1, 9) last (4, 1, 115)
+    0/CD3A920 checkpoint record, redo 0/CD3A920 (CHECKPOINT_SHUTDOWN)
+    0/DC76118 checkpoint record, redo 0/DC76118 (CHECKPOINT_SHUTDOWN)
+    0/DDA9658 INSERT+INIT item 1 tx 6756
+    0/E871A88 INSERT item 107 tx 7611
+    0/10CCF818 INSERT+INIT item 1 tx 10818 <-- item number not past the last one
+    0/10D80048 checkpoint record, redo 0/10D80048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/228D5318, 12 items
+pgbench_history 1663/5/16398 blk 66: 107 rows, items 1..107, records 0/DDA97C0..0/DF8ACE0, committed 20:50:18.490414..20:50:18.563654, first (4, 4, 11) last (4, 5, 27)
+    0/CD3A920 checkpoint record, redo 0/CD3A920 (CHECKPOINT_SHUTDOWN)
+    0/DC76118 checkpoint record, redo 0/DC76118 (CHECKPOINT_SHUTDOWN)
+    0/DDA97C0 INSERT+INIT item 1 tx 6757
+    0/DF8ACE0 INSERT item 107 tx 6890
+    0/10CD3C08 INSERT+INIT item 1 tx 10822 <-- item number not past the last one
+    0/10D80048 checkpoint record, redo 0/10D80048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/228D57D8, 15 items
+pgbench_history 1663/5/16398 blk 67: 107 rows, items 1..107, records 0/DF8EDC8..0/E9AD298, committed 20:50:18.564691..20:50:19.050270, first (4, 4, 28) last (4, 4, 134)
+    0/CD3A920 checkpoint record, redo 0/CD3A920 (CHECKPOINT_SHUTDOWN)
+    0/DC76118 checkpoint record, redo 0/DC76118 (CHECKPOINT_SHUTDOWN)
+    0/DF8EDC8 INSERT+INIT item 1 tx 6899
+    0/E9AD298 INSERT item 107 tx 7717
+    0/10CD3DB8 INSERT+INIT item 1 tx 10821 <-- item number not past the last one
+    0/10D80048 checkpoint record, redo 0/10D80048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/228D5C00, 13 items
+pgbench_history 1663/5/16398 blk 68: 107 rows, items 1..107, records 0/DF96F20..0/EA0CE20, committed 20:50:18.565947..20:50:19.068552, first (4, 6, 27) last (4, 6, 133)
+    0/CD3A920 checkpoint record, redo 0/CD3A920 (CHECKPOINT_SHUTDOWN)
+    0/DC76118 checkpoint record, redo 0/DC76118 (CHECKPOINT_SHUTDOWN)
+    0/DF96F20 INSERT+INIT item 1 tx 6895
+    0/EA0CE20 INSERT item 107 tx 7749
+    0/10CDDF10 INSERT+INIT item 1 tx 10820 <-- item number not past the last one
+    0/10D80048 checkpoint record, redo 0/10D80048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/228D6040, 13 items
+pgbench_history 1663/5/16398 blk 71: 107 rows, items 1..107, records 0/DF9ED50..0/EA15330, committed 20:50:18.566638..20:50:19.070292, first (4, 0, 31) last (4, 0, 137)
+    0/CD3A920 checkpoint record, redo 0/CD3A920 (CHECKPOINT_SHUTDOWN)
+    0/DC76118 checkpoint record, redo 0/DC76118 (CHECKPOINT_SHUTDOWN)
+    0/DF9ED50 INSERT+INIT item 1 tx 6900
+    0/EA15330 INSERT item 107 tx 7752
+    0/10CDE3A8 INSERT+INIT item 1 tx 10823 <-- item number not past the last one
+    0/10D80048 checkpoint record, redo 0/10D80048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/228DA420, 11 items
+pgbench_history 1663/5/16398 blk 159: 73 rows, items 35..107, records 0/14CEED60..0/14DBE1E0, committed 20:50:56.817347..20:50:56.874291, first (215, 6, 1) last (215, 5, 9)
+    0/143DCD00 checkpoint record, redo 0/143DCD00 (CHECKPOINT_SHUTDOWN)
+    0/14CD4048 checkpoint record, redo 0/14CD4048 (CHECKPOINT_SHUTDOWN)
+    0/14CEED60 INSERT item 35 tx 16938 FULL IMAGE
+    0/14DBE1E0 INSERT item 107 tx 17008
+    0/17790CB8 INSERT item 35 tx 21064 FULL IMAGE <-- item number not past the last one
+    0/17CD6048 checkpoint record, redo 0/17CD6048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/22A4F150, 107 items
+pgbench_history 1663/5/16398 blk 160: 106 rows, items 1..107, records 0/14DC6470..0/156EC8F8, committed 20:50:56.876535..20:50:57.450071, first (215, 2, 9) last (215, 2, 115)
+    0/143DCD00 checkpoint record, redo 0/143DCD00 (CHECKPOINT_SHUTDOWN)
+    0/14CD4048 checkpoint record, redo 0/14CD4048 (CHECKPOINT_SHUTDOWN)
+    0/14DC6470 INSERT+INIT item 1 tx 17010
+    0/156EC8F8 INSERT item 107 tx 17841
+    0/17837070 INSERT+INIT item 1 tx 21129 <-- item number not past the last one
+    0/17CD6048 checkpoint record, redo 0/17CD6048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/22A57660, 107 items
+pgbench_history 1663/5/16398 blk 161: 107 rows, items 1..107, records 0/14DCE8C8..0/157100D0, committed 20:50:56.877684..20:50:57.459894, first (215, 6, 11) last (215, 6, 117)
+    0/143DCD00 checkpoint record, redo 0/143DCD00 (CHECKPOINT_SHUTDOWN)
+    0/14CD4048 checkpoint record, redo 0/14CD4048 (CHECKPOINT_SHUTDOWN)
+    0/14DCE8C8 INSERT+INIT item 1 tx 17009
+    0/157100D0 INSERT item 107 tx 17856
+    0/179385A0 INSERT+INIT item 1 tx 21236 <-- item number not past the last one
+    0/17CD6048 checkpoint record, redo 0/17CD6048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/22A61A28, 107 items
+pgbench_history 1663/5/16398 blk 162: 107 rows, items 1..107, records 0/14DD09C8..0/157525E8, committed 20:50:56.878125..20:50:57.477021, first (215, 4, 9) last (215, 4, 115)
+    0/143DCD00 checkpoint record, redo 0/143DCD00 (CHECKPOINT_SHUTDOWN)
+    0/14CD4048 checkpoint record, redo 0/14CD4048 (CHECKPOINT_SHUTDOWN)
+    0/14DD09C8 INSERT+INIT item 1 tx 17012
+    0/157525E8 INSERT item 107 tx 17881
+    0/17A1D390 INSERT+INIT item 1 tx 21346 <-- item number not past the last one
+    0/17CD6048 checkpoint record, redo 0/17CD6048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/22A63B70, 107 items
+pgbench_history 1663/5/16398 blk 163: 107 rows, items 1..107, records 0/14DDCB18..0/15718620, committed 20:50:56.880907..20:50:57.463017, first (215, 5, 10) last (215, 5, 116)
+    0/143DCD00 checkpoint record, redo 0/143DCD00 (CHECKPOINT_SHUTDOWN)
+    0/14CD4048 checkpoint record, redo 0/14CD4048 (CHECKPOINT_SHUTDOWN)
+    0/14DDCB18 INSERT+INIT item 1 tx 17016
+    0/15718620 INSERT item 107 tx 17859
+    0/17B25A68 INSERT+INIT item 1 tx 21453 <-- item number not past the last one
+    0/17CD6048 checkpoint record, redo 0/17CD6048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/22A6BBE8, 107 items
+pgbench_history 1663/5/16398 blk 164: 107 rows, items 1..107, records 0/14DD0AE8..0/1574A2D8, committed 20:50:56.878558..20:50:57.475093, first (215, 7, 11) last (215, 7, 117)
+    0/143DCD00 checkpoint record, redo 0/143DCD00 (CHECKPOINT_SHUTDOWN)
+    0/14CD4048 checkpoint record, redo 0/14CD4048 (CHECKPOINT_SHUTDOWN)
+    0/14DD0AE8 INSERT+INIT item 1 tx 17014
+    0/1574A2D8 INSERT item 107 tx 17877
+    0/17C10918 INSERT+INIT item 1 tx 21561 <-- item number not past the last one
+    0/17CD6048 checkpoint record, redo 0/17CD6048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/22A6D248, 74 items
+seen 1663/5/16406 blk 39: 185 rows, items 1..185, records 0/DE0A280..0/E144CC8, committed 20:50:18.504571..20:50:18.639894, first (4, 5, 14) last (4, 3, 45)
+    0/CD3A920 checkpoint record, redo 0/CD3A920 (CHECKPOINT_SHUTDOWN)
+    0/DC76118 checkpoint record, redo 0/DC76118 (CHECKPOINT_SHUTDOWN)
+    0/DE0A280 INSERT+INIT item 1 tx 6781
+    0/E144CC8 INSERT item 185 tx 7021
+    0/10C11908 INSERT+INIT item 1 tx 10742 <-- item number not past the last one
+    0/10D80048 checkpoint record, redo 0/10D80048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/22BD2C58, 185 items
+seen 1663/5/16406 blk 99: 185 rows, items 1..185, records 0/14CF1448..0/14F181B8, committed 20:50:56.817361..20:50:56.949428, first (215, 3, 1) last (215, 1, 21)
+    0/143DCD00 checkpoint record, redo 0/143DCD00 (CHECKPOINT_SHUTDOWN)
+    0/14CD4048 checkpoint record, redo 0/14CD4048 (CHECKPOINT_SHUTDOWN)
+    0/14CF1448 INSERT+INIT item 1 tx 16941
+    0/14F181B8 INSERT item 185 tx 17121
+    0/17793338 INSERT+INIT item 1 tx 21059 <-- item number not past the last one
+    0/17CD6048 checkpoint record, redo 0/17CD6048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/22CD3A70, 136 items
+seen 1663/5/16406 blk 102: 185 rows, items 1..185, records 0/14F265E0..0/15E6C828, committed 20:50:56.951629..20:50:57.952998, first (215, 6, 26) last (215, 6, 210)
+    0/143DCD00 checkpoint record, redo 0/143DCD00 (CHECKPOINT_SHUTDOWN)
+    0/14CD4048 checkpoint record, redo 0/14CD4048 (CHECKPOINT_SHUTDOWN)
+    0/14F265E0 INSERT+INIT item 1 tx 17125
+    0/15E6C828 INSERT item 185 tx 18576
+    0/178E0C80 INSERT+INIT item 1 tx 21195 <-- item number not past the last one
+    0/17CD6048 checkpoint record, redo 0/17CD6048 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/22CE1218, 112 items
+
+# pgbench_accounts: the missing rows
+366 missing accounts, 366 of them changed by a committed transaction, transactions 6738..30448
+
+pgbench_accounts 1663/5/16396 blk 16488: 60 rows, committed 20:50:18.482724..20:50:18.900529
+    0/0DC76118 checkpoint record, redo 0/DC76118
+    0/0DD5A610 UPDATE+INIT new item 1 tx 6738
+    0/0E710BB8 UPDATE new item 61 tx 7503
+    0/10C05EE0 UPDATE+INIT new item 1 tx 10742
+pgbench_accounts 1663/5/16396 blk 16489: 61 rows, committed 20:50:18.480393..20:50:18.872942
+    0/0DC76118 checkpoint record, redo 0/DC76118
+    0/0DD62448 UPDATE+INIT new item 1 tx 6740
+    0/0E67FB80 UPDATE new item 61 tx 7456
+    0/10C0D760 UPDATE+INIT new item 1 tx 10745
+pgbench_accounts 1663/5/16396 blk 16490: 61 rows, committed 20:50:18.480709..20:50:18.868345
+    0/0DC76118 checkpoint record, redo 0/DC76118
+    0/0DD683A0 UPDATE+INIT new item 1 tx 6741
+    0/0E656090 UPDATE new item 61 tx 7443
+    0/10C15E10 UPDATE+INIT new item 1 tx 10750
+pgbench_accounts 1663/5/16396 blk 16577: 61 rows, committed 20:50:56.883380..20:50:57.694395
+    0/14CD4048 checkpoint record, redo 0/14CD4048
+    0/14DD2F40 UPDATE+INIT new item 1 tx 17013
+    0/15AB0200 UPDATE new item 61 tx 18206
+    0/1778CBD0 UPDATE+INIT new item 1 tx 21058
+pgbench_accounts 1663/5/16396 blk 16578: 61 rows, committed 20:50:56.883283..20:50:57.774005
+    0/14DD8E08 UPDATE+INIT new item 1 tx 17011
+    0/15BF64D0 UPDATE new item 61 tx 18328
+    0/1796C398 UPDATE+INIT new item 1 tx 21262
+    0/17CD6048 checkpoint record, redo 0/17CD6048
+pgbench_accounts 1663/5/16396 blk 16579: 58 rows, committed 20:50:56.883611..20:50:57.261017
+    0/14DDEDC8 UPDATE+INIT new item 1 tx 17018
+    0/154697D0 UPDATE new item 61 tx 17607
+    0/17B21C78 UPDATE+INIT new item 1 tx 21455
+    0/17CD6048 checkpoint record, redo 0/17CD6048

@@ -1,0 +1,82 @@
+# Run 5, round 1, case daemon: the server's log and the kills around losses 6 and 7, cut (adoption times are the daemon log's, to the second; EIO reads left out)
+2026-12-23 20:50:14.243 UTC [22916] LOG:  checkpoint complete: wrote 1721 buffers (84.0%); 0 WAL file(s) added, 1 removed, 2 recycled; write=0.548 s, sync=0.021 s, total=0.590 s; sync files=39, longes
+2026-12-23 20:50:15.561 UTC the daemon is killed
+2026-12-23 20:50:15.999 UTC successor adopted kills-a (stamped to the second), 3 requests resent, 5 open files with writes lost
+2026-12-23 20:50:16.802 UTC [23078] PANIC:  could not fdatasync file "00000001000000000000000D": Input/output error
+2026-12-23 20:50:16.807 UTC [22464] LOG:  server process (PID 23078) was terminated by signal 6: Aborted
+2026-12-23 20:50:16.826 UTC [23188] LOG:  database system was interrupted; last known up at 2026-12-23 20:50:14 UTC
+2026-12-23 20:50:17.314 UTC [23188] DEBUG:  redo record is at 0/CD3A920; shutdown true
+2026-12-23 20:50:17.321 UTC [23188] LOG:  redo starts at 0/CD3A998
+2026-12-23 20:50:17.418 UTC [23188] LOG:  redo done at 0/DC760F0 system usage: CPU: user: 0.01 s, system: 0.01 s, elapsed: 0.09 s
+2026-12-23 20:50:17.423 UTC [23190] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:50:18.080 UTC [23190] LOG:  checkpoint complete: wrote 1983 buffers (96.8%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.637 s, sync=0.009 s, total=0.658 s; sync files=19, longes
+2026-12-23 20:50:19.467 UTC [23190] LOG:  checkpoint starting: wal
+2026-12-23 20:50:21.550 UTC the daemon is killed
+2026-12-23 20:50:22.999 UTC successor adopted kills-a (stamped to the second), 3 requests resent, 13 open files with writes lost
+2026-12-23 20:50:23.532 UTC [23190] PANIC:  could not fsync file "base/5/1259": Input/output error
+2026-12-23 20:50:23.536 UTC [22464] LOG:  checkpointer process (PID 23190) was terminated by signal 6: Aborted
+2026-12-23 20:50:23.552 UTC [23480] LOG:  database system was interrupted; last known up at 2026-12-23 20:50:18 UTC
+2026-12-23 20:50:24.046 UTC [23480] DEBUG:  redo record is at 0/DC76118; shutdown true
+2026-12-23 20:50:24.052 UTC [23480] LOG:  redo starts at 0/DC76190
+2026-12-23 20:50:26.351 UTC [23480] LOG:  redo done at 0/10D7F530 system usage: CPU: user: 0.09 s, system: 0.20 s, elapsed: 2.29 s
+2026-12-23 20:50:26.422 UTC [23481] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:50:27.309 UTC [23481] LOG:  checkpoint complete: wrote 1620 buffers (79.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.873 s, sync=0.007 s, total=0.890 s; sync files=18, longes
+2026-12-23 20:50:28.146 UTC the daemon is killed
+2026-12-23 20:50:28.999 UTC successor adopted kills-a (stamped to the second), 3 requests resent, 4 open files with writes lost
+2026-12-23 20:50:34.839 UTC the daemon is killed
+2026-12-23 20:50:35.999 UTC successor adopted kills-a (stamped to the second), 0 requests resent, 2 open files with writes lost
+2026-12-23 20:50:36.289 UTC [23602] PANIC:  could not fdatasync file "000000010000000000000011": Input/output error
+2026-12-23 20:50:36.290 UTC [22464] LOG:  WAL writer process (PID 23602) was terminated by signal 6: Aborted
+2026-12-23 20:50:36.306 UTC [25319] LOG:  database system was interrupted; last known up at 2026-12-23 20:50:27 UTC
+2026-12-23 20:50:36.807 UTC [25319] DEBUG:  redo record is at 0/10D80048; shutdown true
+2026-12-23 20:50:36.814 UTC [25319] LOG:  redo starts at 0/10D800C0
+2026-12-23 20:50:36.897 UTC [25319] LOG:  redo done at 0/11B76A60 system usage: CPU: user: 0.02 s, system: 0.01 s, elapsed: 0.08 s
+2026-12-23 20:50:36.906 UTC [25320] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:50:37.492 UTC [25320] LOG:  checkpoint complete: wrote 1790 buffers (87.4%); 0 WAL file(s) added, 1 removed, 3 recycled; write=0.561 s, sync=0.010 s, total=0.589 s; sync files=17, longes
+2026-12-23 20:50:38.834 UTC the daemon is killed
+2026-12-23 20:50:39.999 UTC successor adopted kills-a (stamped to the second), 6 requests resent, 7 open files with writes lost
+2026-12-23 20:50:40.690 UTC [25402] PANIC:  could not fdatasync file "000000010000000000000012": Input/output error
+2026-12-23 20:50:40.698 UTC [22464] LOG:  server process (PID 25402) was terminated by signal 6: Aborted
+2026-12-23 20:50:40.715 UTC [25539] LOG:  database system was interrupted; last known up at 2026-12-23 20:50:37 UTC
+2026-12-23 20:50:41.204 UTC [25539] DEBUG:  redo record is at 0/11B78048; shutdown true
+2026-12-23 20:50:41.211 UTC [25539] LOG:  redo starts at 0/11B780C0
+2026-12-23 20:50:41.303 UTC [25539] LOG:  redo done at 0/12B2B1D0 system usage: CPU: user: 0.02 s, system: 0.01 s, elapsed: 0.09 s
+2026-12-23 20:50:41.310 UTC [25540] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:50:41.890 UTC [25540] LOG:  checkpoint complete: wrote 2013 buffers (98.3%); 0 WAL file(s) added, 0 removed, 1 recycled; write=0.558 s, sync=0.012 s, total=0.583 s; sync files=16, longes
+2026-12-23 20:50:43.562 UTC [25540] LOG:  checkpoint starting: wal
+2026-12-23 20:50:43.828 UTC the daemon is killed
+2026-12-23 20:50:43.999 UTC successor adopted kills-a (stamped to the second), 5 requests resent, 7 open files with writes lost
+2026-12-23 20:50:45.080 UTC [25610] PANIC:  could not fdatasync file "000000010000000000000014": Input/output error
+2026-12-23 20:50:45.084 UTC [22464] LOG:  server process (PID 25610) was terminated by signal 6: Aborted
+2026-12-23 20:50:45.085 UTC [25613] LOG:  could not send data to client: Broken pipe
+2026-12-23 20:50:45.100 UTC [25732] LOG:  database system was interrupted; last known up at 2026-12-23 20:50:41 UTC
+2026-12-23 20:50:45.609 UTC [25732] DEBUG:  redo record is at 0/12B2B1F8; shutdown true
+2026-12-23 20:50:45.617 UTC [25732] LOG:  redo starts at 0/12B2B270
+2026-12-23 20:50:46.194 UTC [25732] LOG:  redo done at 0/143DCCD8 system usage: CPU: user: 0.03 s, system: 0.06 s, elapsed: 0.57 s
+2026-12-23 20:50:46.202 UTC [25733] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:50:46.797 UTC [25733] LOG:  checkpoint complete: wrote 1763 buffers (86.1%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.581 s, sync=0.008 s, total=0.598 s; sync files=16, longes
+2026-12-23 20:50:47.320 UTC the daemon is killed
+2026-12-23 20:50:48.999 UTC successor adopted kills-a (stamped to the second), 1 requests resent, 3 open files with writes lost
+2026-12-23 20:50:54.517 UTC the daemon is killed
+2026-12-23 20:50:54.999 UTC successor adopted kills-a (stamped to the second), 1 requests resent, 1 open files with writes lost
+2026-12-23 20:50:55.680 UTC [25816] PANIC:  could not fdatasync file "000000010000000000000014": Input/output error
+2026-12-23 20:50:55.681 UTC [22464] LOG:  WAL writer process (PID 25816) was terminated by signal 6: Aborted
+2026-12-23 20:50:55.699 UTC [27671] LOG:  database system was interrupted; last known up at 2026-12-23 20:50:46 UTC
+2026-12-23 20:50:56.201 UTC [27671] DEBUG:  redo record is at 0/143DCD00; shutdown true
+2026-12-23 20:50:56.208 UTC [27671] LOG:  redo starts at 0/143DCD78
+2026-12-23 20:50:56.255 UTC [27671] LOG:  redo done at 0/14CD0CB8 system usage: CPU: user: 0.02 s, system: 0.00 s, elapsed: 0.04 s
+2026-12-23 20:50:56.262 UTC [27672] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:50:56.645 UTC [27672] LOG:  checkpoint complete: wrote 1142 buffers (55.8%); 0 WAL file(s) added, 1 removed, 1 recycled; write=0.368 s, sync=0.005 s, total=0.385 s; sync files=16, longes
+2026-12-23 20:50:58.130 UTC [27672] LOG:  checkpoint starting: wal
+2026-12-23 20:51:00.213 UTC the daemon is killed
+2026-12-23 20:51:00.999 UTC successor adopted kills-a (stamped to the second), 6 requests resent, 12 open files with writes lost
+2026-12-23 20:51:06.187 UTC [27672] PANIC:  could not fsync file "base/5/16396_fsm": Input/output error
+2026-12-23 20:51:06.190 UTC [22464] LOG:  checkpointer process (PID 27672) was terminated by signal 6: Aborted
+2026-12-23 20:51:06.205 UTC [29038] LOG:  database system was interrupted; last known up at 2026-12-23 20:50:56 UTC
+2026-12-23 20:51:06.321 UTC the daemon is killed
+2026-12-23 20:51:07.999 UTC successor adopted kills-a (stamped to the second), 0 requests resent, 0 open files with writes lost
+2026-12-23 20:51:08.608 UTC [29038] DEBUG:  redo record is at 0/14CD4048; shutdown true
+2026-12-23 20:51:08.618 UTC [29038] LOG:  redo starts at 0/14CD40C0
+2026-12-23 20:51:10.738 UTC [29038] LOG:  redo done at 0/17CD2A48 system usage: CPU: user: 0.12 s, system: 0.14 s, elapsed: 2.12 s
+2026-12-23 20:51:10.810 UTC [29039] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:51:11.623 UTC [29039] LOG:  checkpoint complete: wrote 1667 buffers (81.4%); 0 WAL file(s) added, 1 removed, 2 recycled; write=0.786 s, sync=0.011 s, total=0.815 s; sync files=16, longes

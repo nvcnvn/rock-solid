@@ -1,0 +1,61 @@
+# Run 4, round 2, case daemon: the server's log and the kills around the loss, cut (adoption times are the daemon log's, to the second)
+2026-12-23 20:42:42.203 UTC [7949] PANIC:  could not fdatasync file "00000001000000000000000D": Input/output error
+2026-12-23 20:42:42.208 UTC [7781] LOG:  server process (PID 7949) was terminated by signal 6: Aborted
+2026-12-23 20:42:42.234 UTC [8063] LOG:  database system was interrupted; last known up at 2026-12-23 20:42:40 UTC
+2026-12-23 20:42:42.782 UTC [8063] DEBUG:  redo record is at 0/CC80048; shutdown true
+2026-12-23 20:42:42.785 UTC [8063] DEBUG:  starting up replication slots
+2026-12-23 20:42:42.790 UTC [8063] LOG:  redo starts at 0/CC800C0
+2026-12-23 20:42:42.877 UTC [8063] LOG:  redo done at 0/D4F0AE0 system usage: CPU: user: 0.00 s, system: 0.02 s, elapsed: 0.08 s
+2026-12-23 20:42:42.889 UTC [8064] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:42:43.485 UTC [8064] LOG:  checkpoint complete: wrote 1111 buffers (54.2%); 0 WAL file(s) added, 1 removed, 0 recycled; write=0.566 s, sync=0.016 s, total=0.599 s; sync files=19, longest
+2026-12-23 20:42:43.493 UTC [7781] DEBUG:  starting background worker process "logical replication launcher"
+2026-12-23 20:42:46.051 UTC [8064] LOG:  checkpoint starting: wal
+2026-12-23 20:42:48.050 UTC the daemon is killed
+2026-12-23 20:42:48.999 UTC successor adopted kills-b (stamped to the second), 4 requests resent, 14 open files with writes lost
+2026-12-23 20:42:50.098 UTC [8139] ERROR:  could not read block 2184 in file "base/5/16404": Input/output error
+2026-12-23 20:42:50.105 UTC [8136] ERROR:  could not read block 231 in file "base/5/16404": Input/output error
+2026-12-23 20:42:50.106 UTC [8132] ERROR:  could not read block 1936 in file "base/5/16396": Input/output error
+2026-12-23 20:42:50.106 UTC [8133] ERROR:  could not read block 7925 in file "base/5/16396": Input/output error
+2026-12-23 20:42:50.106 UTC [8135] ERROR:  could not read block 45 in file "base/5/16404": Input/output error
+2026-12-23 20:42:50.108 UTC [8137] ERROR:  could not read block 2087 in file "base/5/16404": Input/output error
+2026-12-23 20:42:50.114 UTC [8138] ERROR:  could not read block 900 in file "base/5/16404": Input/output error
+2026-12-23 20:42:50.114 UTC [8134] ERROR:  could not read block 10490 in file "base/5/16396": Input/output error
+2026-12-23 20:42:52.964 UTC the daemon is killed
+2026-12-23 20:42:53.999 UTC successor adopted kills-b (stamped to the second), 1 requests resent, 11 open files with writes lost
+2026-12-23 20:42:54.723 UTC [8112] PANIC:  could not fdatasync file "000000010000000000000010": Input/output error
+2026-12-23 20:42:54.724 UTC [7781] LOG:  WAL writer process (PID 8112) was terminated by signal 6: Aborted
+2026-12-23 20:42:54.746 UTC [9077] LOG:  database system was interrupted; last known up at 2026-12-23 20:42:43 UTC
+2026-12-23 20:42:55.288 UTC [9077] DEBUG:  redo record is at 0/D4F0B08; shutdown true
+2026-12-23 20:42:55.291 UTC [9077] DEBUG:  starting up replication slots
+2026-12-23 20:42:55.297 UTC [9077] LOG:  redo starts at 0/D4F0B80
+2026-12-23 20:42:57.477 UTC the daemon is killed
+2026-12-23 20:42:58.999 UTC successor adopted kills-b (stamped to the second), 2 requests resent, 5 open files with writes lost
+2026-12-23 20:42:59.158 UTC [9077] FATAL:  could not read block 2072 in file "base/5/16404": Input/output error
+2026-12-23 20:42:59.393 UTC [9319] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 20:42:59.417 UTC [9323] LOG:  database system was interrupted while in recovery at 2026-12-23 20:42:55 UTC
+2026-12-23 20:42:59.867 UTC [9336] FATAL:  the database system is starting up
+2026-12-23 20:42:59.965 UTC [9323] DEBUG:  redo record is at 0/D4F0B08; shutdown true
+2026-12-23 20:42:59.966 UTC [9323] DEBUG:  starting up replication slots
+2026-12-23 20:42:59.974 UTC [9323] LOG:  redo starts at 0/D4F0B80
+2026-12-23 20:43:02.571 UTC [9323] LOG:  redo done at 0/10968D10 system usage: CPU: user: 0.15 s, system: 0.15 s, elapsed: 2.59 s
+2026-12-23 20:43:02.580 UTC [9321] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:43:02.582 UTC the daemon is killed
+2026-12-23 20:43:03.999 UTC successor adopted kills-b (stamped to the second), 1 requests resent, 6 open files with writes lost
+2026-12-23 20:43:04.144 UTC [9321] ERROR:  could not access status of transaction 0
+2026-12-23 20:43:04.509 UTC [9561] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 20:43:04.533 UTC [9565] LOG:  database system shutdown was interrupted; last known up at 2026-12-23 20:43:02 UTC
+2026-12-23 20:43:04.987 UTC [9578] FATAL:  the database system is starting up
+2026-12-23 20:43:05.088 UTC [9565] DEBUG:  redo record is at 0/D4F0B08; shutdown true
+2026-12-23 20:43:05.089 UTC [9565] DEBUG:  starting up replication slots
+2026-12-23 20:43:05.097 UTC [9565] LOG:  redo starts at 0/D4F0B80
+2026-12-23 20:43:07.920 UTC [9565] LOG:  successfully skipped missing contrecord at 0/10968DC0, overwritten at 2026-12-23 20:43:02.575789+00
+2026-12-23 20:43:07.920 UTC [9565] LOG:  redo done at 0/1096A018 system usage: CPU: user: 0.18 s, system: 0.14 s, elapsed: 2.82 s
+2026-12-23 20:43:07.927 UTC [9563] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:43:08.087 UTC the daemon is killed
+2026-12-23 20:43:08.999 UTC successor adopted kills-b (stamped to the second), 1 requests resent, 11 open files with writes lost
+2026-12-23 20:43:10.637 UTC [9563] PANIC:  could not fsync file "base/5/1259": Input/output error
+2026-12-23 20:43:10.645 UTC [9561] LOG:  checkpointer process (PID 9563) was terminated by signal 6: Aborted
+2026-12-23 20:43:10.660 UTC [9838] LOG:  database system shutdown was interrupted; last known up at 2026-12-23 20:43:07 UTC
+2026-12-23 20:43:11.206 UTC [9838] DEBUG:  redo record is at 0/D4F0B08; shutdown true
+2026-12-23 20:43:11.208 UTC [9838] DEBUG:  starting up replication slots
+2026-12-23 20:43:11.214 UTC [9838] LOG:  redo starts at 0/D4F0B80

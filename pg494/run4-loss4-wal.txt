@@ -1,0 +1,47 @@
+# every table block with lost rows: the lost rows' records, then what the log did to the block, the checkpoints, and the page after the run (cut to the first records)
+233 lost rows on 3 blocks; 0 not found in the log []
+
+pgbench_history 1663/5/16398 blk 45: 107 rows, items 1..107, records 0/CC62130..0/D7784B0, committed 20:35:16.453445..20:35:17.174083, first (61, 2, 1) last (61, 2, 107)
+    0/BE7A3A0 checkpoint record, redo 0/BE7A3A0 (CHECKPOINT_SHUTDOWN)
+    0/CC30048 checkpoint record, redo 0/CC30048 (CHECKPOINT_SHUTDOWN)
+    0/CC62130 INSERT+INIT item 1 tx 5468
+    0/D7784B0 INSERT item 107 tx 6303
+    0/F2EA258 INSERT+INIT item 1 tx 8624 <-- item number not past the last one
+    0/F732048 checkpoint record, redo 0/F732048 (CHECKPOINT_SHUTDOWN)
+    0/12D7BAC0 checkpoint record, redo 0/11007450 (CHECKPOINT_ONLINE)
+    0/14DC1D78 checkpoint record, redo 0/13003BC0 (CHECKPOINT_ONLINE)
+    0/15F1DD00 FPI_FOR_HINT item None tx 0 FULL IMAGE
+    the page now: lsn 0/15F1FD28, 107 items
+pgbench_history 1663/5/16398 blk 46: 107 rows, items 1..107, records 0/CC62198..0/D7F6B58, committed 20:35:16.453529..20:35:17.206120, first (61, 3, 1) last (61, 3, 107)
+    0/BE7A3A0 checkpoint record, redo 0/BE7A3A0 (CHECKPOINT_SHUTDOWN)
+    0/CC30048 checkpoint record, redo 0/CC30048 (CHECKPOINT_SHUTDOWN)
+    0/CC62198 INSERT+INIT item 1 tx 5473
+    0/D7F6B58 INSERT item 107 tx 6344
+    0/F55B470 INSERT+INIT item 1 tx 8959 <-- item number not past the last one
+    0/F732048 checkpoint record, redo 0/F732048 (CHECKPOINT_SHUTDOWN)
+    0/12D7BAC0 checkpoint record, redo 0/11007450 (CHECKPOINT_ONLINE)
+    0/14DC1D78 checkpoint record, redo 0/13003BC0 (CHECKPOINT_ONLINE)
+    0/15F1FD28 FPI_FOR_HINT item None tx 0 FULL IMAGE
+    the page now: lsn 0/15F215E8, 82 items
+seen 1663/5/16406 blk 25: 19 rows, items 167..185, records 0/CC62268..0/CC8FBC8, committed 20:35:16.453445..20:35:16.471642, first (61, 2, 1) last (61, 6, 3)
+    0/BE7A3A0 checkpoint record, redo 0/BE7A3A0 (CHECKPOINT_SHUTDOWN)
+    0/CC30048 checkpoint record, redo 0/CC30048 (CHECKPOINT_SHUTDOWN)
+    0/CC62268 INSERT item 167 tx 5468 FULL IMAGE
+    0/CC8FBC8 INSERT item 185 tx 5481
+    0/F223558 INSERT item 167 tx 8518 FULL IMAGE <-- item number not past the last one
+    0/F732048 checkpoint record, redo 0/F732048 (CHECKPOINT_SHUTDOWN)
+    0/12D7BAC0 checkpoint record, redo 0/11007450 (CHECKPOINT_ONLINE)
+    0/14DC1D78 checkpoint record, redo 0/13003BC0 (CHECKPOINT_ONLINE)
+    0/16020C80 FPI_FOR_HINT item None tx 0 FULL IMAGE
+    the page now: lsn 0/16022CB0, 185 items
+
+# the page in each full image of table seen's block 25 (offset, xmin, xmax of its last items)
+00000001-00000000-0CC62268.1663.5.16406.25_main page lsn 0/0C8F0DE0 lower 692 upper 1512 items 167; last items (off,xmin,xmax) [(154, 5002, 0), (155, 5005, 0), (156, 5004, 0), (157, 5008, 0), (158, 5012, 0), (159, 5011, 0), (160, 5014, 0), (161, 5006, 0), (162, 5019, 0), (163, 5021, 0), (164, 5020, 0), (165, 5018, 0), (166, 5026, 0), (167, 5468, 0)]
+00000001-00000000-0F223558.1663.5.16406.25_main page lsn 0/0C8F0DE0 lower 692 upper 1512 items 167; last items (off,xmin,xmax) [(154, 5002, 0), (155, 5005, 0), (156, 5004, 0), (157, 5008, 0), (158, 5012, 0), (159, 5011, 0), (160, 5014, 0), (161, 5006, 0), (162, 5019, 0), (163, 5021, 0), (164, 5020, 0), (165, 5018, 0), (166, 5026, 0), (167, 8518, 0)]
+00000001-00000000-16020C80.1663.5.16406.25_main page lsn 0/0F2717C8 lower 764 upper 792 items 185; last items (off,xmin,xmax) [(172, 8529, 0), (173, 8530, 0), (174, 8533, 0), (175, 8537, 0), (176, 8538, 0), (177, 8547, 0), (178, 8551, 0), (179, 8553, 0), (180, 8554, 0), (181, 8559, 0), (182, 8561, 0), (183, 8557, 0), (184, 8562, 0), (185, 8564, 0)]
+00000001-00000000-19534928.1663.5.16406.25_main page lsn 0/16022CB0 lower 764 upper 792 items 185; last items (off,xmin,xmax) [(172, 8529, 0), (173, 8530, 0), (174, 8533, 0), (175, 8537, 0), (176, 8538, 0), (177, 8547, 0), (178, 8551, 0), (179, 8553, 0), (180, 8554, 0), (181, 8559, 0), (182, 8561, 0), (183, 8557, 0), (184, 8562, 0), (185, 8564, 0)]
+
+# pg_waldump: the records that changed the old pages, and the ends of their transactions
+rmgr: Transaction len (rec/tot):     34/    34, tx:       8518, lsn: 0/0F225308, prev 0/0F2252C0, desc: COMMIT 2026-12-23 20:35:21.421895 UTC
+rmgr: Transaction len (rec/tot):     34/    34, tx:       8624, lsn: 0/0F2EA2C0, prev 0/0F2EA258, desc: ABORT 2026-12-23 20:35:22.179323 UTC
+rmgr: Transaction len (rec/tot):     34/    34, tx:       8959, lsn: 0/0F55B520, prev 0/0F55B4D8, desc: ABORT 2026-12-23 20:35:24.865609 UTC

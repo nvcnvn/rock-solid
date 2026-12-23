@@ -1,0 +1,91 @@
+# every history block with lost rows: the lost rows' records, then what the log did to the block, the checkpoints, and the page after the run (cut to the first records)
+534 lost rows on 5 blocks; 1 not found in the log [('pgbench_history', (53, 5, 8))]
+
+pgbench_history 1663/5/16398 blk 101: 107 rows, items 1..107, records 0/10EE2D28..0/110F66B8, committed 20:27:17.238145..20:27:17.368773, first (53, 7, 1) last (53, 6, 22)
+    0/FCF61B0 checkpoint record, redo 0/FCF61B0 (CHECKPOINT_SHUTDOWN)
+    0/10EB9720 checkpoint record, redo 0/10EB9720 (CHECKPOINT_SHUTDOWN)
+    0/10EE2D28 INSERT+INIT item 1 tx 10964
+    0/110F66B8 INSERT item 107 tx 11124
+    0/1380EFD8 INSERT+INIT item 1 tx 14656 <-- item number not past the last one
+    0/13CD2048 checkpoint record, redo 0/13CD2048 (CHECKPOINT_SHUTDOWN)
+    0/149087E8 checkpoint record, redo 0/149087E8 (CHECKPOINT_SHUTDOWN)
+    0/17B2B7D8 checkpoint record, redo 0/17B2B7D8 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/23A53FA0, 107 items
+pgbench_history 1663/5/16398 blk 102: 106 rows, items 1..107, records 0/10EE90C0..0/11280280, committed 20:27:17.243533..20:27:17.455827, first (53, 3, 2) last (53, 5, 36)
+    0/FCF61B0 checkpoint record, redo 0/FCF61B0 (CHECKPOINT_SHUTDOWN)
+    0/10EB9720 checkpoint record, redo 0/10EB9720 (CHECKPOINT_SHUTDOWN)
+    0/10EE90C0 INSERT+INIT item 1 tx 10968
+    0/11280280 INSERT item 107 tx 11251
+    0/139147B8 INSERT+INIT item 1 tx 14764 <-- item number not past the last one
+    0/13CD2048 checkpoint record, redo 0/13CD2048 (CHECKPOINT_SHUTDOWN)
+    0/149087E8 checkpoint record, redo 0/149087E8 (CHECKPOINT_SHUTDOWN)
+    0/17B2B7D8 checkpoint record, redo 0/17B2B7D8 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/23A55FC8, 107 items
+pgbench_history 1663/5/16398 blk 103: 107 rows, items 1..107, records 0/111005F0..0/11AF8F70, committed 20:27:17.370754..20:27:17.967721, first (53, 0, 22) last (53, 0, 128)
+    0/FCF61B0 checkpoint record, redo 0/FCF61B0 (CHECKPOINT_SHUTDOWN)
+    0/10EB9720 checkpoint record, redo 0/10EB9720 (CHECKPOINT_SHUTDOWN)
+    0/111005F0 INSERT+INIT item 1 tx 11128
+    0/11AF8F70 INSERT item 107 tx 11989
+    0/13A2BE98 INSERT+INIT item 1 tx 14874 <-- item number not past the last one
+    0/13CD2048 checkpoint record, redo 0/13CD2048 (CHECKPOINT_SHUTDOWN)
+    0/149087E8 checkpoint record, redo 0/149087E8 (CHECKPOINT_SHUTDOWN)
+    0/17B2B7D8 checkpoint record, redo 0/17B2B7D8 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/23A57FF0, 107 items
+pgbench_history 1663/5/16398 blk 104: 107 rows, items 1..107, records 0/11104918..0/11AC63B8, committed 20:27:17.371372..20:27:17.952550, first (53, 7, 21) last (53, 7, 127)
+    0/FCF61B0 checkpoint record, redo 0/FCF61B0 (CHECKPOINT_SHUTDOWN)
+    0/10EB9720 checkpoint record, redo 0/10EB9720 (CHECKPOINT_SHUTDOWN)
+    0/11104918 INSERT+INIT item 1 tx 11127
+    0/11AC63B8 INSERT item 107 tx 11969
+    0/13B3F020 INSERT+INIT item 1 tx 15019 <-- item number not past the last one
+    0/13CD2048 checkpoint record, redo 0/13CD2048 (CHECKPOINT_SHUTDOWN)
+    0/149087E8 checkpoint record, redo 0/149087E8 (CHECKPOINT_SHUTDOWN)
+    0/17B2B7D8 checkpoint record, redo 0/17B2B7D8 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/23A5A030, 107 items
+pgbench_history 1663/5/16398 blk 105: 107 rows, items 1..107, records 0/11116688..0/11377AE0, committed 20:27:17.374610..20:27:17.504337, first (53, 1, 23) last (53, 2, 49)
+    0/FCF61B0 checkpoint record, redo 0/FCF61B0 (CHECKPOINT_SHUTDOWN)
+    0/10EB9720 checkpoint record, redo 0/10EB9720 (CHECKPOINT_SHUTDOWN)
+    0/11116688 INSERT+INIT item 1 tx 11132
+    0/11377AE0 INSERT item 107 tx 11334
+    0/13C97D60 INSERT+INIT item 1 tx 15212 <-- item number not past the last one
+    0/13CD2048 checkpoint record, redo 0/13CD2048 (CHECKPOINT_SHUTDOWN)
+    0/149087E8 checkpoint record, redo 0/149087E8 (CHECKPOINT_SHUTDOWN)
+    0/17B2B7D8 checkpoint record, redo 0/17B2B7D8 (CHECKPOINT_SHUTDOWN)
+    the page now: lsn 0/23A5A4F0, 15 items
+
+# pgbench_accounts: the missing rows
+122 missing accounts, 122 of them changed by a committed transaction, transactions 10982..25816
+
+pgbench_accounts 1663/5/16396 blk 16524: 61 rows, committed 20:27:17.260152..20:27:17.968777
+    0/10EB9720 checkpoint record, redo 0/10EB9720
+    0/10F199D0 UPDATE+INIT new item 1 tx 10983
+    0/11AFB070 UPDATE new item 61 tx 11990
+    0/1380CD70 UPDATE+INIT new item 1 tx 14657
+    0/13CD2048 checkpoint record, redo 0/13CD2048
+    0/149087E8 checkpoint record, redo 0/149087E8
+    0/15DE3228 FPI_FOR_HINT new item - tx 18259 FULL IMAGE
+
+pgbench_accounts 1663/5/16396 blk 16525: 60 rows, committed 20:27:17.255539..20:27:17.970362
+    0/10EB9720 checkpoint record, redo 0/10EB9720
+    0/10F25A58 UPDATE+INIT new item 1 tx 10982
+    0/11B02C80 UPDATE new item 61 tx 11992
+    0/1395DDC0 UPDATE+INIT new item 1 tx 14793
+    0/13CD2048 checkpoint record, redo 0/13CD2048
+    0/149087E8 checkpoint record, redo 0/149087E8
+    0/15C89A50 FPI_FOR_HINT new item - tx 18128 FULL IMAGE
+(the 122nd: aid 793052, last written by transaction 11159 to block 16525; transaction 25816 found no row to update)
+
+# pg_waldump: the records that initialised the seven pages again, and the ends of their transactions
+rmgr: Heap        len (rec/tot):    171/   171, tx:      14657, lsn: 0/1380CD70, prev 0/1380AD20, desc: UPDATE+INIT old_xmax: 14657, old_off: 15, old_infobits: [], flags: 0x01, new_xmax: 0, new_off: 1, blkref #0: rel 1663/5/16396 blk 16524, blkref #1
+rmgr: Heap        len (rec/tot):    102/   102, tx:      14656, lsn: 0/1380EFD8, prev 0/1380EF90, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 101
+rmgr: Transaction len (rec/tot):     34/    34, tx:      14657, lsn: 0/1380F1E0, prev 0/1380F178, desc: ABORT 2026-12-23 20:27:22.442722 UTC
+rmgr: Transaction len (rec/tot):     34/    34, tx:      14656, lsn: 0/1380F278, prev 0/1380F230, desc: ABORT 2026-12-23 20:27:22.444500 UTC
+rmgr: Heap        len (rec/tot):    102/   102, tx:      14764, lsn: 0/139147B8, prev 0/13914770, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 102
+rmgr: Transaction len (rec/tot):     34/    34, tx:      14764, lsn: 0/13914848, prev 0/13914820, desc: ABORT 2026-12-23 20:27:23.136477 UTC
+rmgr: Heap        len (rec/tot):    171/   171, tx:      14793, lsn: 0/1395DDC0, prev 0/1395DD78, desc: UPDATE+INIT old_xmax: 14793, old_off: 14, old_infobits: [], flags: 0x01, new_xmax: 0, new_off: 1, blkref #0: rel 1663/5/16396 blk 16525, blkref #1
+rmgr: Transaction len (rec/tot):     34/    34, tx:      14793, lsn: 0/13964470, prev 0/13964448, desc: ABORT 2026-12-23 20:27:23.350652 UTC
+rmgr: Heap        len (rec/tot):    102/   102, tx:      14874, lsn: 0/13A2BE98, prev 0/13A2BE70, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 103
+rmgr: Transaction len (rec/tot):     34/    34, tx:      14874, lsn: 0/13A2C260, prev 0/13A2C1F8, desc: ABORT 2026-12-23 20:27:23.936084 UTC
+rmgr: Heap        len (rec/tot):    102/   102, tx:      15019, lsn: 0/13B3F020, prev 0/13B3EFF8, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 104
+rmgr: Transaction len (rec/tot):     34/    34, tx:      15019, lsn: 0/13B3F0F8, prev 0/13B3F0B0, desc: ABORT 2026-12-23 20:27:24.846463 UTC
+rmgr: Heap        len (rec/tot):    102/   102, tx:      15212, lsn: 0/13C97D60, prev 0/13C97D38, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 105
+rmgr: Transaction len (rec/tot):     34/    34, tx:      15212, lsn: 0/13C97DF0, prev 0/13C97DC8, desc: ABORT 2026-12-23 20:27:26.237888 UTC
