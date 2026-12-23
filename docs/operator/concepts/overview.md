@@ -54,7 +54,8 @@ far more common than a dead drive, then rebuilds its copies on other disks. A PG
 `min_live` copies up stops taking writes rather than accept them onto too few copies.
 
 When a machine dies, writes to the PGs it held wait until it is marked down, then go on by themselves, with no
-error to the application: usually 3 to 6 seconds, also when the machine ran the control plane's leader. The design has
+error to the application: usually 3 to 6 seconds, also when the machine ran the control plane's leader. With one
+copy, or a single machine, they wait until the machine is back, and about 8 seconds more. The design has
 [what each case waits for](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/failure-detection.md#how-long-a-write-waits).
 
 ## Deeper
