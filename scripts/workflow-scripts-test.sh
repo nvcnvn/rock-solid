@@ -1,7 +1,7 @@
 #!/bin/bash
 # Tests the scripts the workflows call for what they decide, in a temporary repository: gate-changes.sh (what a change
-# needs), gate-verdict.sh, model-passes.sh, try-part.sh (how a try run is split), models-nightly.sh's plan, and the check that
-# a step calls a script, workflow-steps.sh.
+# needs), gate-verdict.sh, model-passes.sh, try-part.sh (how a try run is split), models-nightly.sh's plan, the check that
+# a step calls a script, workflow-steps.sh, and the tags release.sh refuses.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
@@ -219,6 +219,22 @@ printf 'runs:\n  using: composite\n  steps:\n    - run: go test ./...\n      she
 for f in b.yaml action.yml; do
 	{ scripts/workflow-steps.sh 2>&1 || true; } | grep -q "$f:.*runs a tool itself" || fail "workflow-steps does not read $f"
 done
+
+# release WANT TAG: whether release.sh takes TAG
+cp "$repo/scripts/release.sh" scripts
+release() {
+	local got=taken
+	GITHUB_REF_TYPE=tag GITHUB_REF_NAME=$2 GITHUB_EVENT_NAME=push scripts/release.sh names >/dev/null 2>release.err || got=refused
+	is "tag $2: $(cat release.err)" "$1" $got
+}
+mkdir -p internal/testenv
+printf 'package testenv\n\nvar rewrite = flag.Bool("frozen.update", false, "")\n' >internal/testenv/frozen.go
+for t in v0.1.0 v0.1.0-rc.1 v1.2.3; do release refused $t; done
+grep -q 'internal/testenv/frozen.go:3:' release.err || fail "release.sh does not say where the flag is: $(cat release.err)"
+for t in v0.0.0-test.1 v0.0.0-edge; do release taken $t; done
+echo 'package testenv' >internal/testenv/frozen.go
+release taken v0.1.0
+
 # What decides whether conform runs was in gate.yml, whose every change ran it.
 grep -qx scripts/gate-changes.sh "$repo/scripts/conform-paths" || fail "a change to gate-changes.sh runs no conformance check"
 echo "workflow-scripts-test: ok"
