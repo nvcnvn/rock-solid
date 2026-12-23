@@ -191,7 +191,7 @@ const maxSends = 4
 const abandonAfter = 2_000_000
 
 func (pc *primaryClient) Ready() bool {
-	if pc.left == 0 {
+	if pc.left == 0 || pc.r.rot.quieted() {
 		return false
 	}
 	if pc.r.resend {
@@ -235,6 +235,9 @@ func (pc *primaryClient) Next(ctx *core.Context, acts []core.Action) []core.Acti
 	}
 	if id == 0 {
 		pc.left--
+		if r.rot != nil && r.rot.quiet {
+			r.rot.allowed--
+		}
 		var off, n uint32
 		var data []byte
 		if r.span == core.ChunkSize && pc.rng.Chance(1, 8) {
@@ -336,7 +339,7 @@ func (r *primaryRun) removal(next *Table) {
 		ch := r.ops[id].c
 		for _, m := range e.Members {
 			n := c.node(m.Disk)
-			if m.Leaving {
+			if m.Leaving || r.rot.unheard(n) {
 				continue
 			}
 			if n < 0 || !c.holdsAcked(n, PoolChunk{r.pg().Pool, ch}, rp.Version) {
@@ -849,7 +852,9 @@ func runPrimaryRunIn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	}
 	c.onPass = func(d int, acts []core.Action) { r.each(func(r *primaryRun) { r.pass(d, acts) }) }
 	c.onFormat = r.formatted
-	watchEpochs(c, &a.rec).claim = r.rot.claim
+	epochs := watchEpochs(c, &a.rec)
+	epochs.claim = r.rot.claim
+	r.rot.holdOffReoffered(epochs)
 	x := c.record()
 	c.inv.Register(invLinearizable, func() error {
 		if !r.ended {
@@ -879,7 +884,7 @@ func runPrimaryRunIn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 			break
 		}
 		if c.found != nil && !r.runOn {
-			return r, c.found
+			return r, rot.held(c.found, c.found)
 		}
 		rot.inject()
 		// In the leaving variant a lever pulled while a down mark waits stacks on the PG as it was, and every leaving member's crash lands after the clients end.

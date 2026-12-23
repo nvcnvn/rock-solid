@@ -49,6 +49,21 @@ type rotRun struct {
 	// made theirs a lost record rather than one in doubt.
 	crashes []int
 	crashAt core.Tick
+	// answers has the run restart members between their answer to a peering and its decision (restartAnswered), at most
+	// maxAnswered times, answered counting them.
+	answers  bool
+	answered int
+	// deaf is until when the run loses the replicas' asks on their way to the leader, so an interval outlives the restart.
+	deaf core.Tick
+	// quiet has the clients start no write but the allowed ones, granted as the member is back; strike is the disk restartAnswered restarts at
+	// strikeAt, in interval struck, its replica then old.
+	quiet    bool
+	allowed  int
+	granted  bool
+	strike   uint32
+	strikeAt core.Tick
+	struck   uint32
+	old      *Replica
 	// calm is when the run may make the next region bad, so its regions spread over the clients' writes.
 	calm core.Tick
 }

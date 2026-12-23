@@ -1,6 +1,11 @@
 package chunkstore
 
-import "testing"
+import (
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
 
 // A decision whose image entry keeps a version replay held drops a member write above it that waits behind the held
 // one, as a listing would (issue 165, seed 536870921222 of TestNoPGServesReadsFromTwoPrimaries: disk 3 held 1.17
@@ -24,7 +29,7 @@ func TestAnImageEntryDropsAWriteWaitingBehindTheHeldVersionItKeeps(t *testing.T)
 	h.settle()
 	kept := []ChunkVersion{{Chunk: a, Version: MakeVersion(5, 1)}}
 	var list, image []ChunkVersion
-	if h.s.IsImage(testPool, 0, 2, a, MakeVersion(5, 1)) {
+	if isImageOf(h.s, a, MakeVersion(5, 1)) {
 		image = kept
 	} else {
 		list = kept
@@ -56,7 +61,7 @@ func TestAMappedVersionBelowAWriteInFlightIsNoImage(t *testing.T) {
 	h.memberWrite(a, 2, 1, MakeVersion(5, 1), 2)
 	kept := []ChunkVersion{{Chunk: a, Version: MakeVersion(4, 1)}}
 	var list, image []ChunkVersion
-	if h.s.IsImage(testPool, 0, 2, a, MakeVersion(4, 1)) {
+	if isImageOf(h.s, a, MakeVersion(4, 1)) {
 		image = kept
 	} else {
 		list = kept
@@ -71,4 +76,10 @@ func TestAMappedVersionBelowAWriteInFlightIsNoImage(t *testing.T) {
 			t.Fatalf("after the decision keeping 4.1 the disk reports %+v: interval 9's peering may keep 5.1", p)
 		}
 	}
+}
+
+// isImageOf reports whether the store calls its copy of chunk c of PG 0 of 2 an image of version v, as it answers peering.
+func isImageOf(s *Store, c core.ChunkID, v uint64) bool {
+	ch, _ := s.ix.Chunk(testPool, c)
+	return slices.Contains(s.Images(testPool, 0, 2, []ChunkPeer{{Chunk: c, Listed: ch.ListedIn != 0}}, nil), ChunkVersion{Chunk: c, Version: v})
 }
