@@ -371,10 +371,7 @@ type Store struct {
 	// doubt, the chunk writes replay dropped as a torn tail that may have been acknowledged (disklog's Doubted).
 	held, doubt []item
 	indexed     map[PoolChunk]uint64
-	// heldAt is where held keeps each chunk's items, in version order, nil when held changed since; heldSteps counts the items replay looked at to place one.
-	heldAt    map[PoolChunk][]int32
-	heldSteps uint64
-	lost      lostRecord
+	lost        lostRecord
 	// issued is every disk read, write and flush not yet done, in the order the store issued them, with when.
 	issued    []issuedIO
 	fetches   []fetch
@@ -509,7 +506,7 @@ func (s *Store) logIO() core.IOID {
 
 func (s *Store) recover(ctx *core.Context, diskBlocks uint64, mode disklog.Mode) error {
 	s.closeIndex()
-	s.log, s.mode, s.replayLSN, s.held, s.heldAt, s.indexed = nil, mode, 0, s.held[:0], nil, nil
+	s.log, s.mode, s.replayLSN, s.held, s.indexed = nil, mode, 0, s.held[:0], nil
 	s.loading, s.pieceOf = map[disklog.BlobRef]*loadingRun{}, map[disklog.BlobRef]disklog.BlobRef{}
 	rec, err := disklog.Recover(ctx, s.cfg.Log, diskBlocks, mode, s.logIO(), &s.lout)
 	if err != nil {
@@ -1840,7 +1837,13 @@ func (s *Store) replay(ev *disklog.Event) error {
 			s.recoveredHeld(e)
 		}
 		if e.Kind == disklog.EntryDropped {
-			s.dropHeldAbove(e)
+			s.held = slices.DeleteFunc(s.held, func(it item) bool {
+				if it.entry.Pool != e.Pool || it.entry.Chunk != e.Chunk || it.entry.Version <= e.Version {
+					return false
+				}
+				s.dropSlot(&it)
+				return true
+			})
 		}
 		s.apply = disklog.Event{Kind: ev.Kind, LSN: ev.LSN, LBA: ev.LBA, HeaderBlocks: ev.HeaderBlocks, Entries: ev.Entries[i : i+1], Payloads: ev.Payloads[i : i+1]}
 		if err := s.ix.Apply(&s.apply); err != nil {
@@ -1857,7 +1860,7 @@ func (s *Store) replay(ev *disklog.Event) error {
 func (s *Store) settleHeld(d *disklog.Entry) {
 	pgs := uint32(d.Length)
 	var pg []item
-	s.releaseHeld(func(it item) bool {
+	s.held = slices.DeleteFunc(s.held, func(it item) bool {
 		if it.entry.Pool != d.Pool || core.PGIndexOf(it.entry.Chunk.Hash(), pgs) != d.Owner {
 			return false
 		}
@@ -1931,7 +1934,7 @@ func (s *Store) gateHeld(now core.Tick) {
 			o.torn = false
 		}
 	}
-	s.held, s.heldAt, s.indexed = s.held[:0], nil, nil
+	s.held, s.indexed = s.held[:0], nil
 }
 
 func (s *Store) recoveryFailed(ctx *core.Context, err error) {

@@ -522,10 +522,8 @@ func recoveryAt(buf []byte, b uint16) int {
 // recoveredHeld marks the last held entry of recovery e's write as its version's last: a recovery
 // write's entries carry no such mark, its recovered entry, logged after them, saying it is whole.
 func (s *Store) recoveredHeld(e *disklog.Entry) {
-	at := s.heldOf(PoolChunk{e.Pool, e.Chunk})
-	for j := len(at) - 1; j >= 0; j-- {
-		s.heldSteps++
-		if h := &s.held[at[j]].entry; h.Version == e.Version {
+	for j := len(s.held) - 1; j >= 0; j-- {
+		if h := &s.held[j].entry; h.Pool == e.Pool && h.Chunk == e.Chunk && h.Version == e.Version {
 			h.Last = true
 			return
 		}
