@@ -4,29 +4,11 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
-	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
-
-// fullDiskBytes cuts the disk into segments of four blocks, so that nearly every piece needs one.
-const fullDiskBytes = 16 << 20
-
-// smallSegments is roomConfig for a disk of small segments, so that a checkpoint soon needs one.
-func smallSegments() chunkstore.Config {
-	cfg := roomConfig()
-	cfg.Log = disklog.DefaultConfig().ScaledTo(fullDiskBytes)
-	cfg.Log.Check = true
-	return cfg
-}
-
-func (sh *metaShards) write() {
-	sh.r.Write(storetest.Chunk(1), 0, storetest.Fill(core.BlockSize, 7), 0)
-	sh.r.Settle()
-}
 
 // lateReply runs two replicas on one disk, before checkpoints in. One checkpoint fails for room once
 // the replica on loop 0 wrote its run whole, and the next while that replica's word that it has
