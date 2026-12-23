@@ -146,6 +146,55 @@ grep -q "seed 21474836480003, fails at main's tip too$" "$tmp/tagged.log" ||
 	{ echo "seeds-full-due-test: a fresh seed main fails too, untagged: $(cat "$tmp/tagged.log")" >&2; exit 1; }
 [ "$(grep -c . "$tmp/args")" = 2 ] ||
 	{ echo "seeds-full-due-test: a fresh seed main fails too, judged in seeds.sh, stopped the other units: $(cat "$tmp/args")" >&2; exit 1; }
+# So is a seed of a range main passed before (a unit given its range, here 3,221,225,472 of 10,000 seeds: from 32212254720000), with its own words.
+: >"$tmp/args"
+runits="internal/core TestPoolIsFirstFit 0/1 3221225472
+internal/core TestPoolIsFirstFit 0/1"
+ranged() { env PATH="$tmp/fgo:$PATH" TMP="$tmp" JOBS=1 UNITS="$runits" "$@" "$root/scripts/seeds.sh" 2>&1 || true; }
+ranged FRESH_MAIN="$tmp/main" >"$tmp/rangepass.log"
+[ "$(grep -c . "$tmp/args")" = 1 ] && grep -q "of 10000 seeds from 32212254720000, a seed main's tip passes: go test " "$tmp/rangepass.log" ||
+	{ echo "seeds-full-due-test: a seed of the ledger's range main passes: $(cat "$tmp/rangepass.log")" >&2; exit 1; }
+touch "$tmp/main/fails"; : >"$tmp/args"
+ranged FRESH_MAIN="$tmp/main" >"$tmp/ranged.log"
+rm "$tmp/main/fails"
+[ "$(grep -c . "$tmp/args")" = 2 ] && grep -q "of 10000 seeds from 32212254720000: go test .* -seed 32212254720003, fails at main's tip too$" "$tmp/ranged.log" ||
+	{ echo "seeds-full-due-test: a seed of the ledger's range main fails too: $(cat "$tmp/ranged.log")" >&2; exit 1; }
+: >"$tmp/args"
+ranged >"$tmp/alone.log"
+[ "$(grep -c . "$tmp/args")" = 1 ] || { echo "seeds-full-due-test: a range's failing seed does not stop a run with no main to judge it: $(cat "$tmp/alone.log")" >&2; exit 1; }
+# Main broke the test for seeds 3, 7 and 11 of the range it passed, and the change for seed 15, which main passes: the change is told.
+mkdir "$tmp/both" "$tmp/bothmain" && git -C "$tmp/bothmain" init -q && git -C "$tmp/bothmain" -c user.name=t -c user.email=t@t commit -q --allow-empty -m main
+cat >"$tmp/both/test" <<'BIN'
+#!/bin/bash
+first=$(grep -oE -- '-seeds\.first [0-9]+' <<<"$*" | cut -d' ' -f2) n=$(grep -oE -- '-seeds [0-9]+' <<<"$*" | cut -d' ' -f2)
+for s in 3 7 11 15; do
+	s=$((32212254720000 + s))
+	((s < first || s >= first + n)) || { echo "    seeds.go:62: replay: go test ./internal/core -run '^TestPoolIsFirstFit$' -seed $s"; exit 1; }
+done
+BIN
+cat >"$tmp/both/go" <<GO
+#!/bin/bash
+case "\$1 \$2" in
+run*) exec "$(command -v go)" "\$@" ;;
+"test -c") cp "$tmp/both/test" "\$4" ;;
+test*15) ;;
+test*) echo "--- FAIL: TestPoolIsFirstFit"; exit 1 ;;
+esac
+GO
+chmod +x "$tmp/both/go" "$tmp/both/test"
+bunits="internal/core TestPoolIsFirstFit 0/1 3221225472"
+env PATH="$tmp/both:$PATH" JOBS=1 UNITS="$bunits" FRESH_MAIN="$tmp/bothmain" "$root/scripts/seeds.sh" >"$tmp/both.log" 2>&1 || true
+# leftrange WHAT SECS WANT...: seeds-fresh.sh with SECS for its reruns fails that gate, saying each WANT.
+leftrange() {
+	local what=$1 secs=$2 got rc=0
+	shift 2
+	got=$(env PATH="$tmp/both:$PATH" SWEEP_FLAGS=-dry-run GITHUB_SHA=feedface FRESH_RERUN_SECS="$secs" UNITS="$bunits" "$root/scripts/seeds-fresh.sh" "$tmp/both.log" "$tmp/bothmain" 2>&1) || rc=$?
+	[ "$rc" != 0 ] || { echo "seeds-full-due-test: a seed of main's range that the change breaks and main passes, $what: exit 0: $(grep -v '^gh\|^$' <<<"$got" | grep 'seed' | cut -c1-200)" >&2; exit 1; }
+	for p in "Main's bug comes first" "$@"; do grep -qF -- "$p" <<<"$got" || { echo "seeds-full-due-test: $what: no \"$p\" in: $got" >&2; exit 1; }; done
+	! grep -q "fresh seeds\|a bug main has" <<<"$got" || { echo "seeds-full-due-test: $what: seeds main passed before are called fresh: $got" >&2; exit 1; }
+}
+leftrange "behind three main broke" 1500 "seed 32212254720011 fails at main's tip" "3 of the seeds main passed before fail at main's tip too; seeds 32212254720012 to 32212254729999 are left unrun"
+leftrange "past the reruns' time" 0 "the reruns' time ran out; seeds 32212254720004 to 32212254729999 are left unrun"
 # A unit's failure that stops the run ends the units still running: here part 0/2 would end after 2 s.
 mkdir "$tmp/sgo"
 printf '#!/bin/bash\ncase "$*" in *0/2) sleep 2; touch "$TMP/survived" ;; *) exit 1 ;; esac\n' >"$tmp/sgo/test"
@@ -168,6 +217,11 @@ judge "a fresh seed seeds.sh found main passing" 1 "$tmp/early.log" "fresh ones 
 # Main passes now: a line seeds.sh tagged is judged from the replay it kept, not replayed again.
 touch "$tmp/rest-passes"
 judge "a fresh seed seeds.sh found failing at main too" 0 "$tmp/tagged.log" "seed 21474836480003 fails at main's tip"
+units=$runits judge "a seed of the ledger's range failing at main too" 0 "$tmp/ranged.log" "seed 32212254720003 fails at main's tip" \
+	"main broke it since it last passed these seeds" "Main passed this seed before" "range 3221225472 at"
+units=$runits judge "a seed of the ledger's range main passes" 1 "$tmp/rangepass.log" "main's tip passes, failed: the change fails them"
+grep -v '^ok ' "$tmp/ranged.log" >"$tmp/lostrange.log"
+units=$runits judge "a unit with no line beside it" 1 "$tmp/lostrange.log" "neither their ok line" "internal/core TestPoolIsFirstFit 0/1"
 rm "$tmp/rest-passes"
 touch "$tmp/main/fails"
 : >"$tmp/args"
@@ -189,7 +243,7 @@ grep -q -- '-seeds 34996 -seeds\.first 21474836480004 -seeds\.shard 0/1$' "$tmp/
 # Past FRESH_RERUN_SECS no rest of a unit runs, so the job stays inside its time limit.
 : >"$tmp/args"
 units="internal/core TestPoolIsFirstFit 0/2 21474836480000 70000
-internal/core TestPoolIsFirstFit 0/1" jenv=FRESH_RERUN_SECS=0 judge "a rest past the reruns' time" 0 "$tmp/half.log" "are left unrun: the reruns' time ran out"
+internal/core TestPoolIsFirstFit 0/1" jenv=FRESH_RERUN_SECS=0 judge "a rest past the reruns' time" 0 "$tmp/half.log" "the reruns' time ran out; seeds 21474836480004 to 21474836514999 are left unrun"
 [ "$(grep -c -- '-seeds\.first' "$tmp/args")" = 0 ] ||
 	{ echo "seeds-full-due-test: seeds-fresh.sh ran the rest of a unit past its reruns' time: $(cat "$tmp/args")" >&2; exit 1; }
 rm "$tmp/rest-passes"

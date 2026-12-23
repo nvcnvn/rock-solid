@@ -17,6 +17,7 @@
 # is replayed there at once, and a seed main's tip passes (or runs without failing the test) stops the run as
 # a fixed seed's failure does, so a gate fails within minutes of it; a seed main's tip fails too ends its FAIL line
 # with ", fails at main's tip too", that replay's output kept in FRESH_MAIN/fresh-<test>-<seed>.log for seeds-fresh.sh.
+# With FRESH_MAIN a unit of range r is judged so as well: main passed those seeds once, and may have broken since.
 # A failing seed prints its replay command and, for an ops test, its reduced case. Over the list (not
 # UNITS) the run stops at the first failing test, or with KEEP_GOING=1 runs every test and fails at
 # the end.
@@ -179,36 +180,36 @@ if [ -n "${UNITS:-}" ]; then
 		go test -c -o "$tmp/${pkg//\//_}.test" "./$pkg"
 	done
 	# unit PKG TEST PART [RANGE | FIRST COUNT]: one unit, ending every unit on a failure (stop), but exiting 1 for a
-	# fresh unit's that main's tip fails too or that no FRESH_MAIN judged.
+	# judged unit's that main's tip fails too or that no FRESH_MAIN judged.
 	stop() {
 		kill -- -"$PPID" 2>/dev/null
 		exit 255
 	}
 	unit() {
-		local n first= fresh= replay rc tag= out=$tmp/${1//\//_}.$2.${3/\//of}.${4:-0} began=$SECONDS
+		local n first= fresh= judged= replay rc tag= out=$tmp/${1//\//_}.$2.${3/\//of}.${4:-0} began=$SECONDS
 		n=$(awk -v p="$1" -v t="$2" '$1 == p && $2 == t { print $3 }' <<<"$tests")
 		[ -n "$n" ] || { echo "FAIL $1 $2: not in seeds.sh's list" >&2; stop; }
 		if [ -n "${5:-}" ]; then
-			first=$4 n=$5 fresh=" fresh"
+			first=$4 n=$5 fresh=" fresh" judged=1
 		elif [ -n "${4:-}" ]; then
-			first=$(($4 * n))
+			first=$(($4 * n)) judged=${FRESH_MAIN:+1}
 		fi
 		if ! (cd "$1" && exec "$tmp/${1//\//_}.test" -test.run "^$2\$" -test.timeout "${TIMEOUT:-30m}" -seeds "$n" \
 			${first:+-seeds.first "$first"} -seeds.shard "$3" >"$out" 2>&1) || grep -q "no tests to run" "$out"; then
 			cat "$out"
 			replay=$(grep -o -m1 'replay: go test .*' "$out" | cut -c9- || true)
-			if [ -n "$fresh" ] && [ -n "$replay" ] && [ -n "${FRESH_MAIN:-}" ]; then
+			if [ -n "$judged" ] && [ -n "$replay" ] && [ -n "${FRESH_MAIN:-}" ]; then
 				rc=0
 				(cd "$FRESH_MAIN" && eval "$replay") </dev/null >"$out.main" 2>&1 || rc=$?
 				if [ "$rc" = 0 ] || ! grep -qF -- "--- FAIL: $2" "$out.main"; then
-					echo "FAIL $1 $2 over part $3 of $n fresh seeds from $first, a seed main's tip passes: $replay" >&2
+					echo "FAIL $1 $2 over part $3 of $n$fresh seeds from $first, a seed main's tip passes: $replay" >&2
 					stop
 				fi
 				cp "$out.main" "$FRESH_MAIN/fresh-$2-$(grep -oE -- '-seed [0-9]+' <<<"$replay" | cut -d' ' -f2).log"
 				tag=", fails at main's tip too"
 			fi
-			echo "FAIL $1 $2 over part $3 of $n$fresh seeds${first:+ from $first}${fresh:+${replay:+: $replay}}$tag" >&2
-			[ -n "$fresh" ] && [ -n "$replay" ] && exit 1
+			echo "FAIL $1 $2 over part $3 of $n$fresh seeds${first:+ from $first}${judged:+${replay:+: $replay}}$tag" >&2
+			[ -n "$judged" ] && [ -n "$replay" ] && exit 1
 			stop
 		fi
 		echo "ok $1 $2: part $3 of $n$fresh seeds${first:+ from $first} in $((SECONDS - began)) s"
