@@ -184,3 +184,50 @@ func TestAWriteHeldBehindARecoveryKeepsItsAge(t *testing.T) {
 	}
 	c.until(id)
 }
+
+// Disk 1 orders 2.1 and is cut off before its last member's answer reaches it. Disk 2 leads next, keeps 2.1 and answers the client,
+// while disk 1, on the old table, holds 2.1 logged and not mapped. Disk 1 refuses its client, and maps 2.1 once it leads again. The source check counts
+// disk 1 among the disks that can serve 2.1 from then on, but for no version after it.
+func TestTheSourceCheckCountsAFormerPrimaryThatHeldAnAcknowledgedWriteUnmapped(t *testing.T) {
+	t.Parallel()
+	c := newRCluster(t, rtable(4, 2))
+	ch := chunkIn(pg0, 4, 0)
+	c.publish(c.next(members(Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3})), true)
+	c.publish(c.next(func(*Table) {}), false)
+	x := watchEpochs(c, &DiskRecord{})
+	w := c.write(pg0, ch, 0, []byte{1})
+	v := MakeVersion(2, 1)
+	for c.reps[1].Store().Whole(testPool, ch) != v || c.reps[2].Store().Whole(testPool, ch) != v {
+		if !c.step() {
+			t.Fatal("the members never logged the write")
+		}
+	}
+	c.s.Partition(0, 1, false)
+	c.s.Partition(0, 2, false)
+	c.hand(c.next(members(Member{Disk: 2}, Member{Disk: 3}, Member{Disk: 1, Mark: MarkDown})), 1, 2)
+	c.untilActive()
+	c.resend(w, pg0, ch, 0, []byte{1})
+	c.until(w)
+	if rp := c.reply(w); rp.Status != StatusOK || rp.Version != v {
+		t.Fatalf("the write answered %+v, want OK at %#x", rp, v)
+	}
+	c.s.Heal(0, 1)
+	c.s.Heal(0, 2)
+	delete(c.cl.replies, w)
+	c.hand(c.table, 0)
+	c.until(w)
+	if rp := c.reply(w); rp.Status != StatusRefused {
+		t.Fatalf("disk 1, no longer leading, answered its own copy of the request %+v, want refused", rp)
+	}
+	c.publish(c.next(members(Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3})), true)
+	c.settle()
+	if got, _ := c.reps[0].Store().Index().Chunk(testPool, ch); got.Whole != v {
+		t.Fatalf("disk 1 leads again and maps %+v, want %#x whole", got, v)
+	}
+	if !x.canSource(Member{Disk: 1}, pg0, ch, v) {
+		t.Errorf("disk 1 serves %#x and is no source to the check", v)
+	}
+	if x.canSource(Member{Disk: 1}, pg0, ch, v+1) {
+		t.Errorf("disk 1 is a source to the check of %#x, which nobody wrote", v+1)
+	}
+}
