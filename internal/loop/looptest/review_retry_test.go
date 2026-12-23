@@ -9,28 +9,47 @@ import (
 )
 
 // review: a replica that retains its share asks for a checkpoint once for each commit it applies, and
-// takes no entry until one compacts its log. That checkpoint fails for room, and then there is room.
-// Nobody asks again: the replica's commit cannot move, as it takes no entry, and the store forgot the
-// ask when it began the one that failed. The replica refuses every Txn, however long there is room and
-// though other writes on the disk are durable, until max_replay_bytes of them make one due. A share
-// mailed small stands for a disk with many replicas, where the shares are far below max_replay_bytes.
+// takes no entry until one compacts its log. That checkpoint fails for room, then there is room, and
+// the next one ends. It wrote the memtable the failed one froze, so the log compacts only to that
+// one's mark (#450), the replica still retains its share, and nobody asks for one more: its commit
+// cannot move, as it takes no entry. It refuses every Txn, though the disk has room and takes writes,
+// until max_replay_bytes of others' log make a checkpoint due. A share mailed small stands for a disk
+// with many replicas, whose shares are far below max_replay_bytes.
 func TestReviewAFullReplicaWhoseCheckpointFailedTakesTxnsOnceThereIsRoom(t *testing.T) {
+	fullAfterAFailedCheckpoint(t, false)
+}
+
+// review: with the rule of #450 taken out the first checkpoint that ends compacts past what the full
+// replica retains, so its wait came with that rule.
+func TestReviewBefore450AFullReplicaWaitedForNoSecondCheckpoint(t *testing.T) {
+	fullAfterAFailedCheckpoint(t, true)
+}
+
+func fullAfterAFailedCheckpoint(t *testing.T, plant bool) {
 	cfg := smallSegments()
 	sh := newMetaShards(t, cfg, 1)
 	sh.tick()
 	rep, log := sh.reps[1], sh.r.S.Log()
-	failed := 0
+	if plant {
+		rep.a.PlantMarkNewest()
+	}
+	failed, begun, ended := 0, 0, 0
 	sh.r.Mail = func(m *raftshard.Mail) {
 		switch m.Kind {
 		case raftshard.MailFlush:
 			if failed == 0 {
 				log.SetNoRoom(true)
+			} else {
+				begun++
 			}
 		case raftshard.MailFlushFailed:
 			failed++
 			log.SetNoRoom(false)
 		case raftshard.MailCheckpointed:
 			log.SetNoRoom(false)
+			if failed > 0 {
+				ended++
+			}
 		case raftshard.MailShare:
 			return
 		}
@@ -58,8 +77,8 @@ func TestReviewAFullReplicaWhoseCheckpointFailedTakesTxnsOnceThereIsRoom(t *test
 		}
 		writes++
 	}
-	t.Logf("a flush failed, with %d segments free since; %d chunk writes (%d KiB of data, max_replay_bytes %d KiB) before the replica took a Txn; %d refused in between",
-		log.FreeSegments(), writes, writes*4, cfg.Log.MaxReplayBytes>>10, len(rep.refused)-refused)
+	t.Logf("a flush failed, with %d segments free since; %d chunk writes (%d KiB of data, max_replay_bytes %d KiB) before the replica took a Txn; %d refused in between; %d checkpoints begun and %d ended since the failure",
+		log.FreeSegments(), writes, writes*4, cfg.Log.MaxReplayBytes>>10, len(rep.refused)-refused, begun, ended)
 	if writes > 5 {
 		t.Errorf("the replica refused %d Txns after its disk had room again", len(rep.refused)-refused)
 	}
