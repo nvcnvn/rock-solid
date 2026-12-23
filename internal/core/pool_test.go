@@ -162,3 +162,43 @@ func TestNewPoolRefusesRegionsItCannotAddress(t *testing.T) {
 		}()
 	}
 }
+
+// AllocShare's buffers pass their share by one at most, whatever Alloc's hold, and each goes back to it once shrunk
+// or freed, by its owner or the last driver that kept it.
+func TestAllocShareBoundsItsBuffersAlone(t *testing.T) {
+	const share = 4 * BlockSize
+	p := NewPool([][]byte{make([]byte, 16*BlockSize)}, 0)
+	other, err := p.Alloc(4 * BlockSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bufs []IOBuf
+	for want := range 2 {
+		b, err := p.AllocShare(3*BlockSize, share)
+		if err != nil {
+			t.Fatalf("buffer %d: %v", want, err)
+		}
+		bufs = append(bufs, b)
+	}
+	full := func(when string) {
+		t.Helper()
+		if _, err := p.AllocShare(1, share); !errors.As(err, new(*PoolExhaustedError)) {
+			t.Fatalf("%s: %v", when, err)
+		}
+	}
+	full("past the share")
+	p.Free(other)
+	full("another holder's buffer freed")
+	p.Shrink(bufs[0], 1)
+	full("a buffer shrunk to leave the share full")
+	p.Keep(bufs[1])
+	p.Free(bufs[1])
+	full("a buffer freed but kept")
+	p.Release(bufs[1])
+	if _, err := p.AllocShare(BlockSize, share); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Alloc(11 * BlockSize); err != nil {
+		t.Fatalf("what the share leaves: %v", err)
+	}
+}

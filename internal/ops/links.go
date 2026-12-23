@@ -10,7 +10,7 @@ import (
 // Link is the node's connection to a peer node: how many times it broke in the last hour and how
 // long ago it last broke, and why and how long ago it last closed within the hour, "" for no close:
 // an end or error of the socket (peer_closed, reset, timeout, error with its errno) or a limit of
-// the node's own driver (no_buffer, too_big, queue_full, bad_frame, replaced); and while one of its
+// the node's own driver (no_buffer, too_big, queue_full, bad_frame, replaced, stalled); and while one of its
 // loops' connections is held for a pool buffer, the longest such hold so far and the bytes the held
 // connections keep waiting on the Go heap; and the connections its loops closed for no_buffer while
 // those closes came within the hour of each other, and the newest one's age; and the sends its loops lost for want of a connection

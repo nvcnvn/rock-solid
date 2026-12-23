@@ -161,10 +161,11 @@ func (cs *conn) consume(pool core.BufPool, k int) {
 
 // hold keeps c, which the pool has no buffer for, unread until the loop reads it again in
 // holdRetry, with rest of what it read not yet decoded. It reports false, for c to close, once c
-// has been held for holdLimit or the heap may not keep rest.
+// has been held for holdLimit with nothing read or decoded or the heap may not keep rest.
 func (d *Driver) hold(c loop.ConnID, rest []byte) bool {
 	cs := d.conn(c)
 	now := d.L.Context().Now
+	d.heldLast = now
 	if !cs.held {
 		cs.held, cs.heldAt = true, now
 	}

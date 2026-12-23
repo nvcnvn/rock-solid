@@ -224,6 +224,8 @@ type Replica struct {
 	reqs   []storeReq
 	vers   []version
 	parked []parkedMsg
+	turns  []turn
+	turnAt core.Tick
 	// settling is the reads that wait for versions of their chunk ordered below their floor.
 	settling []parkedMsg
 	dups     []dup
@@ -458,6 +460,9 @@ type replicaPlants struct {
 	writeOnUnfound bool
 	neverUnfound   bool
 	giveUpPlants
+	// noCrowd orders and holds writes however many others wait for a node or a new interval; share is the bytes clients' writes may hold in place of the pool's share, any node bounded.
+	noCrowd                                              bool
+	share                                                int
 	forgetImage                                          bool
 	listImageHolder                                      bool
 	listPastRestart, writePastRestart, joinAcrossRebuild bool
@@ -896,6 +901,9 @@ func (r *Replica) OnEvent(ctx *core.Context, ev *core.Event, out *ReplicaOutput)
 			r.waited(ctx, out)
 			break
 		}
+		if ev.Timer == TurnTimer {
+			break
+		}
 		r.st.OnEvent(ctx, ev, &r.sout)
 	case core.EvDiskDone:
 		r.st.OnEvent(ctx, ev, &r.sout)
@@ -1007,7 +1015,7 @@ func (r *Replica) refusal(pg core.PGID) Response {
 	return rp
 }
 
-// clientUpdate takes a client's write or punch at the PG's primary: it is refused unless this disk leads the PG with at least min_live members live and the client's interval falls within the primary's term, held while the PG peers, and otherwise ordered; a write that would be held is refused instead once every lead's held writes take parkShare of the pool. Any write to a chunk the primary's own copy lacks something of is held until recovery clears it, since the one copy a write surely lands on is the primary's: one logged by members that list the chunk alone, its clean copies cut off, would be kept with no clean copy. Any write to a chunk with fewer than min_live members that lack nothing of it is held until recovery clears enough, since its OK would otherwise rest on members that cannot serve the chunk, up to maxHeld writes held; recovery takes a chunk a write waits on first. A write sent again while held is dropped, as its held copy is answered under the same request ID: each copy keeps a pool buffer the recovery may need. Any write is answered unfound when no member can be the chunk's source: the primary lists such a chunk, so the write would wait for ever for a recovery with nothing to copy.
+// clientUpdate takes a client's write or punch at the PG's primary: it is refused unless this disk leads the PG with at least min_live members live and the client's interval falls within the primary's term, held while the PG peers, and otherwise ordered; a write that would be held is refused instead without roomToKeep it. Any write to a chunk the primary's own copy lacks something of is held until recovery clears it, since the one copy a write surely lands on is the primary's: one logged by members that list the chunk alone, its clean copies cut off, would be kept with no clean copy. Any write to a chunk with fewer than min_live members that lack nothing of it is held until recovery clears enough, since its OK would otherwise rest on members that cannot serve the chunk, up to maxHeld writes held; recovery takes a chunk a write waits on first. A write sent again while held is dropped, as its held copy is answered under the same request ID: each copy keeps a pool buffer the recovery may need. Any write is answered unfound when no member can be the chunk's source: the primary lists such a chunk, so the write would wait for ever for a recovery with nothing to copy.
 func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out *ReplicaOutput) {
 	if r.plant.fenceOnArrival && !r.replaying && u.Session != 0 && u.Incarnation < r.st.sessions[u.Session] {
 		freeBuf(ctx, ev.Msg.Buf)
@@ -1051,7 +1059,7 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 			freeBuf(ctx, ev.Msg.Buf)
 			return
 		}
-		if l.active && !l.asking && len(l.held) >= maxHeld || ev.Msg.Buf != core.NoBuf && r.heldBytes(ctx)+len(ctx.Pool.Bytes(ev.Msg.Buf)) > ctx.Pool.Size()/parkShare {
+		if l.active && !l.asking && len(l.held) >= maxHeld || !r.roomToKeep(ctx, ev.Msg.Buf) {
 			break
 		}
 		if l.active && !l.asking {
@@ -1060,44 +1068,17 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 		l.held = append(l.held, heldMsg{peer: ev.Peer, id: u.ID, msg: ev.Msg, hold: l.interval, at: cmp.Or(r.takenAt, ctx.Now)})
 		return
 	default:
-		if !r.resent(ctx, ev, u, uint32(len(p.PGs)), out) {
-			r.order(ctx, ev, u, r.leads[i].interval, uint32(len(p.PGs)))
+		if r.resent(ctx, ev, u, uint32(len(p.PGs)), out) {
+			return
 		}
+		if r.waitsTurn(ctx, ev, u, e, out) {
+			return
+		}
+		r.order(ctx, ev, u, r.leads[i].interval, uint32(len(p.PGs)))
 		return
 	}
 	freeBuf(ctx, ev.Msg.Buf)
 	r.reply(ctx, ev.Peer, u.ID, r.refusal(u.PG.PG), out)
-}
-
-// resent answers a client write sent again from the resend table, after the holds every write
-// waits on, rather than ordering it again: one at or below its session's watermark Stale, since its
-// client heard an earlier attempt's answer; one a version this primary has pending took, with that
-// version's outcome; and one a version its disk has mapped took, OK with that version.
-func (r *Replica) resent(ctx *core.Context, ev *core.Event, u *Update, pgs uint32, out *ReplicaOutput) bool {
-	if r.plant.noResendTable {
-		return false
-	}
-	ver, stale := r.st.Index().Resent(u.PG.PG.Pool, u.Chunk, pgs, u.Session, u.Incarnation, uint64(u.ID))
-	j := slices.IndexFunc(r.vers, func(v version) bool {
-		return !v.recover && !v.done && v.msgID == u.ID && v.u.PG.PG.Pool == u.PG.PG.Pool && v.u.Chunk == u.Chunk && v.u.Session == u.Session && v.u.Incarnation == u.Incarnation
-	})
-	switch {
-	case stale:
-		out.note(trace.OutStale, uint64(u.ID), u.Chunk.Hash(), u.Session<<32|u.Incarnation, 0, 0)
-		r.reply(ctx, ev.Peer, u.ID, Response{Status: StatusStale}, out)
-	case j >= 0 && r.plant.resendAtOnce && r.vers[j].ordered:
-		out.note(trace.OutReanswer, u.Chunk.Hash(), r.vers[j].u.Version, uint64(u.ID), 0, 0)
-		r.reply(ctx, ev.Peer, u.ID, Response{Version: r.vers[j].u.Version}, out)
-	case j >= 0:
-		r.dups = append(r.dups, dup{orig: r.vers[j].req, peer: ev.Peer, msgID: u.ID, chunk: u.Chunk})
-	case ver != 0:
-		out.note(trace.OutReanswer, u.Chunk.Hash(), ver, uint64(u.ID), 0, 0)
-		r.reply(ctx, ev.Peer, u.ID, Response{Version: ver}, out)
-	default:
-		return false
-	}
-	freeBuf(ctx, ev.Msg.Buf)
-	return true
 }
 
 func (r *Replica) order(ctx *core.Context, ev *core.Event, u *Update, interval, pgs uint32) {
@@ -1636,6 +1617,11 @@ func (r *Replica) peerLost(ctx *core.Context, peer core.NodeID, out *ReplicaOutp
 		if r.bases[i].asked == peer {
 			r.bases[i].unsure = true
 			r.askBase(ctx, i, out)
+		}
+	}
+	for i := len(r.turns) - 1; i >= 0; i-- {
+		if r.turns[i].peer == peer {
+			r.endTurn(ctx, i)
 		}
 	}
 	lost := false

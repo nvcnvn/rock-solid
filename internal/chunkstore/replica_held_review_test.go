@@ -10,9 +10,9 @@ import (
 
 // Review of #279: disk 1 leads PGs 0 and 1 and is a member of PGs 2 and 3. Both PGs it leads ask at
 // once (members 4 and 5 fail a write); clients send each 24 whole chunks. The held writes of both
-// take one quarter of disk 1's pool together, not a quarter each; once PG 1 is answered, its writes
+// take half the clients' share of disk 1's pool together, not half each; once PG 1 is answered, its writes
 // are answered OK while PG 0 still asks and holds its share.
-func TestTwoAskingPrimariesShareOneQuarterAndTheAnsweredOneWrites(t *testing.T) {
+func TestTwoAskingPrimariesShareOneBoundAndTheAnsweredOneWrites(t *testing.T) {
 	t.Parallel()
 	set := sim.DefaultSettings()
 	set.PoolBytes, set.PoolReserve = 64<<20, RecoveryReserve(testConfig())
@@ -51,8 +51,8 @@ func TestTwoAskingPrimariesShareOneQuarterAndTheAnsweredOneWrites(t *testing.T) 
 	c.runFor(200_000)
 	held := c.reps[0].heldBytes(&core.Context{Pool: pool})
 	t.Logf("held %d MiB, pool used %d MiB more, size %d MiB", held>>20, (pool.Used()-base)>>20, pool.Size()>>20)
-	if held > pool.Size()/parkShare {
-		t.Errorf("disk 1's two asking primaries hold %d MiB, past a quarter of %d MiB", held>>20, pool.Size()>>20)
+	if most := pool.Size() / clientShare / idleShare; held > most {
+		t.Errorf("disk 1's two asking primaries hold %d MiB, past %d", held>>20, most>>20)
 	}
 	c.publish(c.next(func(tb *Table) { mark(tb, pg1, 5, MarkDown) }), true)
 	c.settle()

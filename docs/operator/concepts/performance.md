@@ -30,6 +30,10 @@ page-cache speed. Metadata-heavy work (many small files) pays a replicated commi
 which is where it is slowest against a local filesystem. Several nodes writing interleaved strides into one
 file are slow while its size is still growing: set the size first (`truncate -s`).
 
+A storage node takes in 8 MiB of writes per disk at a time, so that reads always find memory; the rest waits in
+the network. A mount that sends more large writes at once than that gets the same throughput, and waits longer
+for the slowest: with 32 MiB of 1 to 4 MiB writes in flight to a drive that takes 80 MiB/s, up to about 1.6 s.
+
 ## Sizing
 
 - **Nodes:** three storage nodes for `rep3`, one per host, plus one or three voters (they can share the

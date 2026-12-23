@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"testing"
@@ -11,11 +12,11 @@ import (
 
 // servesWithin is how long a cluster may take to answer a request once its run's faults are over
 // and its quiet period has passed, as runDetection gives its PGs to take writes again.
-const servesWithin = 5 * sec
+const servesWithin core.Tick = 5 * sec
 
 // serves stops the faults a run left going, then writes and reads a block of a chunk of its own in
 // each PG, and reports each request with no answer within servesWithin. As a client does, it sends a request refused, or
-// unanswered for abandonAfter, again to the PG's primary of then. It returns an invariant a planted run broke
+// unanswered for abandonAfter, again to the PG's primary of then, a write under its request ID. It returns an invariant a planted run broke
 // meanwhile. tend, if set, runs before each step, and edit, if set, names each write's session.
 func (c *rcluster) serves(tend func(), edit func(*Update)) error {
 	return c.servesCalls(&sim.Calls{}, tend, edit)
@@ -45,12 +46,26 @@ func (c *rcluster) servesCalls(calls *sim.Calls, tend func(), edit func(*Update)
 	send := func(q *request) {
 		q.at = c.s.Time()
 		if p := c.primary(q.pg); q.write {
-			q.id = c.update(c.pgFields(q.pg), q.ch, 0, fill(core.BlockSize, 1), 0, edit)
+			id := q.id
+			delete(c.cl.replies, id)
+			q.id = c.update(c.pgFields(q.pg), q.ch, 0, fill(core.BlockSize, 1), 0, func(u *Update) {
+				if edit != nil {
+					edit(u)
+				}
+				u.ID = cmp.Or(id, u.ID)
+			})
 		} else if p >= 0 {
 			q.id = c.read(q.pg, q.ch, 0, core.BlockSize, p)
 		}
 	}
 	start := c.s.StopFaults()
+	if c.cl.dups = true; c.cl.detach == nil {
+		c.cl.detach = func(b core.IOBuf) { c.s.Detach(c.client.Node, b) }
+	}
+	within := servesWithin
+	if c.replicaPlants.share != 0 {
+		within += turnFor // the places of a client that sends no write again
+	}
 	// A write fault the run armed and no write of it met would fail one of the check's.
 	for n := range c.reps {
 		c.s.Node(uint32(n)).Disk(0).ClearFaults()
@@ -74,7 +89,7 @@ func (c *rcluster) servesCalls(calls *sim.Calls, tend func(), edit func(*Update)
 			qs = append(qs, q)
 		}
 	}
-	for left := len(qs); left > 0 && c.s.Time() < start+servesWithin && c.found == nil; {
+	for left := len(qs); left > 0 && c.s.Time() < start+within && c.found == nil; {
 		if tend != nil {
 			tend()
 		}

@@ -117,7 +117,7 @@ type admission struct {
 }
 
 // Admitting reports whether the store takes chunk writes at once: false while its token bucket
-// holds one back, when the loop stops reading the connections that send them.
+// holds one back.
 func (s *Store) Admitting() bool { return s.adm.heldHead == len(s.adm.held) }
 
 func (a *admission) firstHeld() int32 {
@@ -156,6 +156,23 @@ func (s *Store) charging(now core.Tick) (float64, bool) {
 	s.adm.floor = admitFloor(free, s.sb.SegmentBlocks)
 	s.adm.tick(now, uint64(s.cl.stats.Freed)*uint64(s.sb.SegmentBlocks), spent, scale, free < s.cfg.cleanFree())
 	return scale, s.chargeable(slowed)
+}
+
+// clientShare and copyShare are the parts of a pool WriteShare gives clients' writes and members' copies.
+const clientShare, copyShare = 8, 4
+
+// WriteShare is how much of its loop's pool of size bytes the data of writes may hold for a message starting with frame to be
+// taken in (tcp.Config.Share), so reads find buffers however many writes are sent: an eighth for a client's write,
+// whose copies to members take as much again each, and a quarter for a member's copy of one, 0 for a message of another kind. A copy
+// fits where clients' writes do not, since those wait for copies on other loops that take in this one's.
+func WriteShare(frame []byte, size int) int {
+	switch k, _ := Peek(frame); k {
+	case KindWrite:
+		return size / clientShare
+	case KindReplicaWrite:
+		return size / copyShare
+	}
+	return 0
 }
 
 // admitWrite charges the chunk's next write its blocks, or holds it back, keeping it first among
