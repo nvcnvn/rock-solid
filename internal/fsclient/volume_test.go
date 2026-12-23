@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
@@ -205,5 +206,48 @@ func TestAMountStartedWhileAVoterIsDownReachesItOnceBack(t *testing.T) {
 		return a.Kind == core.ActNetSend && a.Peer == core.NodeID{Node: 0, Loop: 5}
 	}) {
 		t.Fatalf("the voter back on node 0 got nothing: %+v", out.Actions)
+	}
+}
+
+// A placement table may name a disk that joined since the mount's last heartbeat, whose loop only the next one's answer
+// brings. A write to it waits for that answer and then goes within ClientRetryAfter.
+func TestAWriteToADiskThatJustJoinedGoesOnceItsLoopIsKnown(t *testing.T) {
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	out := &MountOutput{}
+	disks := []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}
+	tbl := runTable()
+	g.SetSession(ctx, 7, meta.SessionLease, out)
+	g.SetMembership(ctx, nil, disks[:2], out)
+	g.SetTable(ctx, &tbl, nil, out)
+	f := chunkstore.File{Pool: 1, Volume: vol, Inode: 2}
+	for core.PGIndexOf((core.ChunkID{Volume: vol, Inode: f.Inode}).Hash(), 4) != 2 {
+		f.Inode++
+	}
+	g.chunked(ctx, func(o *chunkstore.ClientOutput) {
+		if err := g.cl.Write(ctx, 1, f, 0, []byte("a"), false, o); err != nil {
+			t.Fatal(err)
+		}
+	})
+	writes := func() (to []core.NodeID) {
+		for _, a := range out.Actions {
+			if k, err := chunkstore.Peek(a.Msg.Inline()); a.Kind == core.ActNetSend && err == nil && k == chunkstore.KindWrite {
+				to = append(to, a.Peer)
+			}
+		}
+		out.Reset()
+		return to
+	}
+	retry := func() []core.NodeID {
+		ctx.Now += chunkstore.ClientRetryAfter
+		g.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: chunkstore.ClientTimer}, out)
+		return writes()
+	}
+	if to := append(writes(), retry()...); len(to) != 0 {
+		t.Fatalf("a write to a disk of no known loop went to %v", to)
+	}
+	g.SetMembership(ctx, nil, disks, out)
+	if to := append(writes(), retry()...); !slices.Equal(to, []core.NodeID{devAt(2)}) {
+		t.Fatalf("with disk 3's loop known the write went to %v", to)
 	}
 }
