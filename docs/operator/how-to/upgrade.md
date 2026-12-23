@@ -90,9 +90,10 @@ new walk. The older daemons take over the mounts, except, rarely, one where:
 
 - a process still holds a file it opened while lost writes to it were not yet reported
   ([Guarantees](../concepts/guarantees.md#what-does-not-yet));
-- a process still holds a lock on a file whose lock once passed from a fenced client; or
+- a process still holds a lock on a file whose lock once passed from a fenced client;
 - the node lost its session, by being cut off or down for longer than its lease (10 s), and calls made
-  before that are still waiting for an answer (a wait for a file lock doesn't count).
+  before that are still waiting for an answer (a wait for a file lock doesn't count); or
+- an append (`O_APPEND`) is not yet answered.
 
 That mount's daemon exits and restarts, logging
 `not adopted, left to the holder: fuse: the mount's state of write N is of version V, newer than this release reads`,

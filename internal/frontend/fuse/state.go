@@ -20,8 +20,9 @@ import (
 // handles the kernel holds and the locks its processes hold, which the successor adopts, and, while
 // it lists a lock, the mount's lock floor (fsclient.Mount.LockFloor), which the successor names,
 // and the Sleep its kernel's attributes are good for (fsclient.Mount.Sleep), past which the
-// successor drops them, and the sessions the requests in hand were first sent under, whose records
-// answer them once resent (fsclient.FirstSent). Seq numbers the writes of the memfd, the
+// successor drops them, the sessions the requests in hand were first sent under, whose records
+// answer them once resent (fsclient.FirstSent), and the O_APPEND WRITEs in hand (fsclient.Append),
+// which the successor places where they were once resent. Seq numbers the writes of the memfd, the
 // predecessor's included.
 type State struct {
 	Seq     uint64
@@ -33,16 +34,19 @@ type State struct {
 	Sleep   fsclient.Sleep
 	// FirstSent is empty but for a mount that left a session with requests in hand.
 	FirstSent []fsclient.FirstSent
+	Appends   []fsclient.Append
 }
 
 // stateVersion leads a mount's state, so a successor of another release can tell its layout. A state
 // is written as the oldest of these that holds it, so a rollback to an older release adopts every
 // mount whose state that release reads: stateDirect once a handle is direct, stateFloor for a lock
 // floor, which follows the locks, stateOwes only while a handle is Unheld with a commit its file
-// still owes, whose marks an older release refuses, and stateVersion only for a FirstSent, which
-// follows the floor, until its last request is answered.
+// still owes, whose marks an older release refuses, stateLeft for a FirstSent, which follows the
+// floor, until its last request is answered, and stateVersion while an O_APPEND WRITE waits for its
+// chunks, whose Appends follow the FirstSent.
 const (
-	stateVersion = 9
+	stateVersion = 10
+	stateLeft    = 9
 	stateOwes    = 8
 	stateFloor   = 7
 	stateDirect  = 6
@@ -65,6 +69,7 @@ const (
 	stateLock   = 8 + 8 + 8 + 8 + 4 + 1 + 8
 	stateSleep  = 8 + 8 + 4
 	stateSent   = 8 + 8
+	stateAppend = 8 + 8
 	// stateSlot is where the memfd's second slot starts: a write goes to the slot of its Seq's
 	// parity, so a crash that cuts it leaves the last whole state in the other. The memfd is
 	// sparse, so the gap costs no memory.
@@ -81,16 +86,18 @@ var ErrState = errors.New("fuse: not a whole mount state")
 // handle's number, inode, its open's request, the request that took its EIO, the last revalidation
 // a resume dropped (AttrLost) and its mark (Lost,
 // Fenced, Wrote or Unheld, or Unheld with Lost or Wrote, and Direct), the count of locks, each lock's inode, owner, first and last byte,
-// process, mode and open file, the lock floor from stateFloor on, under stateVersion the count of
-// FirstSent and each one's session and last request, then a CRC-32C of all before it, by which a successor tells a whole state from one its
+// process, mode and open file, the lock floor from stateFloor on, from stateLeft on the count of
+// FirstSent and each one's session and last request, under stateVersion the count of Appends and each one's request and offset, then a CRC-32C of all before it, by which a successor tells a whole state from one its
 // predecessor's crash cut short. A known Sleep follows, its Slept and Marker and a CRC-32C of the
 // whole: a release that reads none takes it for the tail of an older state, which the daemon
 // writes over and which is not part of the state, so every release adopts the state.
 func AppendState(b []byte, st *State) []byte {
 	start := len(b)
 	version := uint32(statePrev)
-	if len(st.FirstSent) > 0 {
+	if len(st.Appends) > 0 {
 		version = stateVersion
+	} else if len(st.FirstSent) > 0 {
+		version = stateLeft
 	} else if slices.ContainsFunc(st.Handles, func(h fsclient.Handle) bool { return h.Unheld && (h.Lost || h.Wrote) }) {
 		version = stateOwes
 	} else if st.Floor != 0 {
@@ -146,11 +153,18 @@ func AppendState(b []byte, st *State) []byte {
 	if version >= stateFloor {
 		b = binary.LittleEndian.AppendUint64(b, st.Floor)
 	}
-	if version == stateVersion {
+	if version >= stateLeft {
 		b = binary.LittleEndian.AppendUint32(b, uint32(len(st.FirstSent)))
 		for _, s := range st.FirstSent {
 			b = binary.LittleEndian.AppendUint64(b, s.Session)
 			b = binary.LittleEndian.AppendUint64(b, s.Last)
+		}
+	}
+	if version == stateVersion {
+		b = binary.LittleEndian.AppendUint32(b, uint32(len(st.Appends)))
+		for _, a := range st.Appends {
+			b = binary.LittleEndian.AppendUint64(b, a.Unique)
+			b = binary.LittleEndian.AppendUint64(b, a.Offset)
 		}
 	}
 	b = binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start:]))
@@ -200,12 +214,16 @@ func DecodeState(b []byte) (State, error) {
 	if v >= stateFloor {
 		st.Floor = binary.LittleEndian.Uint64(b[floors:])
 	}
-	if v == stateVersion {
-		if floors+12 == end {
+	if v >= stateLeft {
+		sent := sentEnd(b)
+		if v == stateLeft && floors+12 == end || v == stateVersion && sent+4 == end {
 			return State{}, ErrState
 		}
-		for s := b[floors+12 : end]; len(s) > 0; s = s[stateSent:] {
+		for s := b[floors+12 : sent]; len(s) > 0; s = s[stateSent:] {
 			st.FirstSent = append(st.FirstSent, fsclient.FirstSent{Session: binary.LittleEndian.Uint64(s), Last: binary.LittleEndian.Uint64(s[8:])})
+		}
+		for a := b[min(sent+4, end):end]; len(a) > 0; a = a[stateAppend:] {
+			st.Appends = append(st.Appends, fsclient.Append{Unique: binary.LittleEndian.Uint64(a), Offset: binary.LittleEndian.Uint64(a[8:])})
 		}
 	}
 	for l := b[min(locks, floors):floors]; len(l) > 0; l = l[stateLock:] {
@@ -223,16 +241,27 @@ func DecodeState(b []byte) (State, error) {
 // stateEnd is where the checksum of the state b starts with lies, as its version and counts say:
 // past b's end when b is cut short of them.
 func stateEnd(b []byte) uint64 {
-	end, v := lockEnd(b), binary.LittleEndian.Uint32(b)
-	if v >= stateFloor {
-		end += 8
+	switch v := binary.LittleEndian.Uint32(b); {
+	case v < stateFloor:
+		return lockEnd(b)
+	case v < stateLeft:
+		return lockEnd(b) + 8
+	case v == stateLeft:
+		return sentEnd(b)
 	}
-	if v == stateVersion {
-		if end += 4; uint64(len(b)) >= end {
-			end += uint64(binary.LittleEndian.Uint32(b[end-4:])) * stateSent
-		}
+	return listEnd(b, sentEnd(b), stateAppend)
+}
+
+// sentEnd is where the FirstSent of the state b starts with end, as stateEnd.
+func sentEnd(b []byte) uint64 { return listEnd(b, lockEnd(b)+8, stateSent) }
+
+// listEnd is where a list at off of b ends, a count and as many entries of size bytes, or where its
+// count does when b is cut short of it.
+func listEnd(b []byte, off, size uint64) uint64 {
+	if off += 4; uint64(len(b)) >= off {
+		off += uint64(binary.LittleEndian.Uint32(b[off-4:])) * size
 	}
-	return end
+	return off
 }
 
 // lockEnd is where the locks of the state b starts with end, past b's end when b is cut short of them.
@@ -301,7 +330,7 @@ func readSlot(fd int, off int64) (State, error) {
 	}
 	// One flipped bit in this release's own copy reads as a later version: such a copy decodes
 	// whole with the bit put back, and is corrupt rather than a later release's.
-	for _, known := range []uint32{statePrev, stateDirect, stateFloor, stateOwes, stateVersion} {
+	for _, known := range []uint32{statePrev, stateDirect, stateFloor, stateOwes, stateLeft, stateVersion} {
 		if bits.OnesCount32(v^known) != 1 {
 			continue
 		}
@@ -370,6 +399,7 @@ func (d *Daemon) current() *State {
 	p, _ := d.g.Params()
 	d.st.Session, d.st.Params, d.st.Handles, d.st.Locks, d.st.Sleep = d.g.Session(), p, d.g.Handles(d.st.Handles[:0]), d.g.Locks(d.st.Locks[:0]), d.g.Sleep()
 	d.st.FirstSent = d.g.FirstSent(d.st.FirstSent[:0])
+	d.st.Appends = d.g.Appends(d.st.Appends[:0])
 	d.st.Floor = 0
 	if len(d.st.Locks) > 0 {
 		d.st.Floor = d.g.LockFloor()

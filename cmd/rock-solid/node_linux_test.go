@@ -35,6 +35,9 @@ func TestNodeProcess(t *testing.T) {
 	if args == "" {
 		t.Skip("run by the node reviews as the storage node process")
 	}
+	if os.Getenv("RS_NO_WRITE_BACK") != "" {
+		mountWriteBack = 0
+	}
 	cfg, err := parseNode(strings.Fields(args))
 	if err != nil {
 		t.Fatal(err)
