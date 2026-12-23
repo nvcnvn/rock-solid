@@ -315,6 +315,11 @@ purge/ci-settle-files.cfg	126
 purge/ci-settle-owner.cfg	82
 purge/ci-settle-primary.cfg	35
 purge/ci-settle.cfg	109
+purge/ci-skip-late.cfg	77
+purge/ci-skip-mark-owner.cfg	66
+purge/ci-skip-mark.cfg	180
+purge/ci-skip-settles.cfg	8
+purge/ci-skip.cfg	26
 purge/ci-write.cfg	87
 purge/neg-drain-any-answer.cfg	10
 purge/neg-drain-in-grace.cfg	6
@@ -344,7 +349,11 @@ purge/neg-raise-after-write.cfg	2
 purge/neg-release-on-commit.cfg	1
 purge/neg-settle-cuts-claims.cfg	3
 purge/neg-settle-ignores-marks.cfg	12
+purge/neg-skip-impatient.cfg	4
+purge/neg-skip-none.cfg	2
+purge/neg-skip-old-lands.cfg	8
 purge/neg-skip-partial-block.cfg	1
+purge/neg-skip-removed.cfg	7
 purge/neg-trunc-at-chunk.cfg	1
 purge/neg-unchecked-removal.cfg	3
 purge/neg-unlink-open.cfg	1
