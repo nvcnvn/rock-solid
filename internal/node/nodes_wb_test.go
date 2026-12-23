@@ -278,8 +278,8 @@ func (w *wbRun) run() (wbCounts, error) {
 			return w.wbCounts, err
 		}
 	}
-	if !w.until(setupWithin, func() bool { return w.mounted }) {
-		return w.wbCounts, fmt.Errorf("at %d the mount is not ready: %q", w.s.Time(), w.g.VolumeMissing())
+	if !w.until(setupWithin, func() bool { return w.mounted && w.threeVoters() }) {
+		return w.wbCounts, fmt.Errorf("at %d the mount is not ready, or its group has no three voters: %q", w.s.Time(), w.g.VolumeMissing())
 	}
 	w.started = true
 	w.until(wbGrantWithin, func() bool { return w.grant > 0 })
