@@ -1058,6 +1058,13 @@
           "strict": {
             "type": "boolean"
           },
+          "unreadable_files": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "volume": {
             "minimum": 0,
             "type": "integer"

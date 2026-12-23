@@ -25,7 +25,7 @@ var swarmPlants = []struct {
 	{"commits-on-own-log", eachReplica((*chunkstore.Replica).PlantCommitOnOwnLog), 4, 5, 25, invSwarmCalls},
 	{"recovers-nothing", eachReplica((*chunkstore.Replica).PlantNoRecovery), 4, 5, 25, invSwarmCalls},
 	{"activates-early", eachReplica((*chunkstore.Replica).PlantActivateEarly), 0, 24, 25, invSwarmDecided},
-	{"forgets-locks", eachMount((*fsclient.Mount).PlantLocksDropped), 10, 1, 25, invSwarmCalls},
+	{"forgets-locks", eachMount((*fsclient.Mount).PlantLocksDropped), 103, 1, 25, invSwarmCalls},
 }
 
 func eachMount(plant func(*fsclient.Mount)) func(*swarmRun) {
