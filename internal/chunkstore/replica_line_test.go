@@ -15,10 +15,7 @@ const invPlaces = "a write's place in line ends once its client was not heard of
 // drawnPool is the size of the pool seed's run takes for its nodes', 0 for their own: one so small in one seed of four that its few
 // writes, of up to three blocks, pass their share of it, and nearly each beside another waits.
 func drawnPool(seed uint64) int {
-	if seed%4 != 3 {
-		return 0
-	}
-	return clientShare * core.BlockSize * []int{2, 4}[seed/4%2]
+	return clientShare * core.BlockSize * []int{2, 4}[seed%2]
 }
 
 func drawShare(seed uint64, set *sim.Settings) {
