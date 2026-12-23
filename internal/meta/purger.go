@@ -156,7 +156,6 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 	i := slices.IndexFunc(sv.purgers, func(p purger) bool { return p.group == s.group })
 	if !s.serving() {
 		if i >= 0 {
-			sv.reg.trace.note(0, trace.PurgeDropped, sv.purgers[i].term, 0, 0)
 			sv.purgers = slices.Delete(sv.purgers, i, i+1)
 		}
 		return dst
@@ -167,7 +166,6 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 	}
 	p := &sv.purgers[i]
 	if t := s.raft.Term(); p.term != t {
-		sv.reg.trace.note(0, trace.PurgeDropped, p.term, 0, 0)
 		*p = purger{group: s.group, term: t, run: p.run[:0], flight: p.flight[:0], cursor: p.cursor, moved: ctx.Now,
 			passAt: p.passAt, passSlots: p.passSlots, passLast: p.passLast, lastSlots: p.lastSlots, lastPass: p.lastPass}
 	}
@@ -180,7 +178,6 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 	if p.failed {
 		if len(p.flight) == 0 {
 			p.run, p.failed = p.run[:0], false
-			sv.reg.trace.note(0, trace.PurgeAbandoned, 0, 0, 0)
 			if !p.woken || p.refused {
 				p.idle = ctx.Now + PurgeIdle
 			}
@@ -230,7 +227,7 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 		if !sv.pplant.noFloor {
 			pp.Floor = sv.reg.sess.Acked
 		}
-		sv.reg.trace.note(pp.Inode, trace.PurgePunch, uint64(pp.Index)<<32|uint64(pp.Off), pp.Token, pp.Floor)
+		sv.reg.trace.note(pp.Inode, trace.PurgePunch, uint64(pp.Index)<<32|uint64(pp.Off), pp.Token, pp.Floor<<32|pp.Incarnation)
 		dst = append(dst, pp)
 		p.flight = append(p.flight, pp.Token)
 		p.step++
@@ -341,20 +338,12 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 	}
 	p := &sv.purgers[j]
 	p.txn = 0
-	ok := a.Err == nil && a.Result.FailedCheck < 0
-	if !t.progress {
-		sv.reg.trace.note(0, trace.PurgeRemoved, bit(ok), 0, 0)
-	}
 	switch {
-	case !ok:
+	case a.Err != nil || a.Result.FailedCheck >= 0:
 		p.failed = true
-		if t.progress {
-			sv.reg.trace.note(purgeInode(p.run[p.at].key), trace.PurgeProgressed, 0, 0, 0)
-		}
 	case t.progress:
 		e := &p.run[p.at]
 		again := bytes.Equal(e.key, p.wrote.key) && !p.others
-		sv.reg.trace.note(purgeInode(e.key), trace.PurgeProgressed, bit(again), 1, 0)
 		e.work = e.work.From(p.step)
 		e.read, p.step, p.progressed = e.work, 0, true
 		p.wrote = runEntry{key: append(p.wrote.key[:0], e.key...), read: e.read}

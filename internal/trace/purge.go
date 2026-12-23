@@ -47,21 +47,18 @@ const (
 	PurgeDrain
 	// PurgeCounted: session id mark, a mount's answer to drain id counted.
 	PurgeCounted
-	// PurgeUncounted: session id mark, one that counts for no drain.
-	PurgeUncounted
 
 	// PurgeRun: i n start, a file's entry taken as the i-th of a run of n, its punches from byte start.
 	PurgeRun
-	// PurgePunch: chunk<<32|offset token floor, a punch asked of the host.
+	// PurgePunch: chunk<<32|offset token floor<<32|incarnation, a punch asked of the host.
 	PurgePunch
 	// PurgePunched: token ok 0, its answer.
 	PurgePunched
-	// PurgeProgressed: again ok 0, the Txn that records progress answered: ok as its check held, again as the purger goes on in the entry.
-	PurgeProgressed
-	// PurgeRemoved: ok 0 0, the Txn that removes a run answered.
-	PurgeRemoved
-	// PurgeAbandoned: 0 0 0, a run given up once its punches were answered.
-	PurgeAbandoned
-	// PurgeDropped: term 0 0, the purger of term gone, its term or its shard's lead over.
-	PurgeDropped
+
+	// PurgeWrote: end 0 0, a run's own write of a file up to byte end reached the chunk's store.
+	PurgeWrote
+	// PurgeLanded: chunk<<32|offset incarnation ok, a punch reached a store, which took it or, ok 0, refused it.
+	PurgeLanded
+	// PurgeFresh: chunk 0 0, the store of a file's chunk restarted: it knows no purger's term.
+	PurgeFresh
 )

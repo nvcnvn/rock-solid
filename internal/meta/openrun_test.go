@@ -333,7 +333,7 @@ func (r *openRun) faults() {
 			r.tape.Record(sessionStep(f.session), 0, -1, "session %d is fenced in table version %d", f.session, f.version)
 			j, _ := slices.BinarySearchFunc(r.tab.Sessions, f.session, cmpSession)
 			r.tab.Sessions[j].Fenced = f.version
-			r.conform.group(trace.PurgeFences, f.session, f.version)
+			r.conform.note(0, trace.PurgeFences, f.session, f.version, 0)
 			continue
 		}
 		r.tab.Acked = max(r.tab.Acked, f.version)
@@ -539,7 +539,7 @@ func (c *openClient) boot(n *sim.Node) {
 	r.tape.Record(sessionStep(r.tab.Next), 0, 3+c.i, "client %d starts with session %d", c.i, r.tab.Next)
 	r.tab.Next++
 	r.tab.Sessions = append(r.tab.Sessions, SessionEntry{ID: c.session, Node: uint32(3 + c.i)})
-	r.conform.group(trace.PurgeBegins, c.session, 0)
+	r.conform.note(0, trace.PurgeBegins, c.session, 0, 0)
 	r.tell()
 	m := oneShard(0)
 	rt, err := NewRouter(&m, readRouter)
