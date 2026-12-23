@@ -102,7 +102,7 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 		if e := c.table.Entry(pg); e != nil {
 			an = AdminAnswer{GiveUp: chunkstore.GiveUp{Interval: e.Interval}}
 			if l := c.watch.Lead(&c.table, pg); l != nil && l.Interval == e.Interval {
-				an.Unfound = l.Unfound
+				an.Unfound, an.GiveUp.Hear = l.Unfound, l.Lost
 			}
 		}
 		h.answerAdmin(ctx, &w, &an, out)

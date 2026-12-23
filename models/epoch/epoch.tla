@@ -1604,12 +1604,18 @@ FailFull(d) ==
 \* disks are not gone.
 Candidates(p) == {d \in Mem(p, Cur(p)) : St(p, Cur(p), d) # "up" /\ dnode[d] # 0}
 
+\* A disk that can never say what p's intervals kept: gone, or past a lost
+\* record, which it answers as lost (Vouching) until p's next decision. With
+\* LostNotStopped only a gone one counts, and a PG whose every member is past a
+\* lost record waits for good with nothing an operator may do.
+Mute(p, d) == dnode[d] = 0 \/ (p \in lost[d] /\ ~Bug("LostNotStopped"))
+
 \* A PG is stopped when its current interval has not activated and an interval
-\* its peering needs has no member left, or a disk it must hear (MustHear) is
-\* gone: only another give-up ends that wait.
+\* its peering needs has no member left but mute ones, or a disk it must hear
+\* (MustHear) is gone: only another give-up ends that wait.
 Stopped(p) ==
     /\ ~\E a \in act : a.p = p /\ a.k = Cur(p)
-    /\ \/ \E i \in NeedIv(p, Cur(p), Len(tbl)) : \A d \in UpIn(p, i) : dnode[d] = 0
+    /\ \/ \E i \in NeedIv(p, Cur(p), Len(tbl)) : \A d \in UpIn(p, i) : Mute(p, d)
        \/ \E d \in MustHear(Len(tbl), p) : dnode[d] = 0
 
 \* The chunks the activated peering of the current interval left unfound.
@@ -3564,9 +3570,11 @@ NoResurrectedWrite ==
 
 \* 12. Peering settles: every PG eventually activates its current interval,
 \* unless the interval has fewer than min_live live members, a live member's
-\* disk or every live member of an interval peering needs is gone, or the
+\* disk is gone, or an operator may give it up (Stopped), or the
 \* table bound left its primary without the new interval it asked for, or
 \* the leader without the one that marks a full member down.
+\* A stopped PG waits for the operator, who may first have to bring a down
+\* member back or declare it lost (Candidates).
 Settled(p) ==
     LET k == Cur(p)
         n == PrimNode(p, k)
@@ -3716,8 +3724,11 @@ FoundWhereHeld == [][\A x \in dec' \ dec : \A c \in x.unf, d \in Vouching(x.p, U
        \/ w # x.kept[c] /\ (w < x.kept[c] \/ IvOfV(w) # IvOfV(x.kept[c]) \/ IvOfV(w) < LS)]_vars
 
 \* The versions of c a later activated decision does not rest on. A give-up of
-\* the stopped PG gives up that decision too, which no disk left need have
-\* persisted: a write it dropped may come back. One of unfound chunks does not.
+\* the stopped PG gives up that decision too: a write it dropped, which nobody
+\* was ever told was safe, may come back. That holds with every disk up as well:
+\* one past a lost record may hold the write and have lost what dropped it. It
+\* is accepted, as it starts with an operator giving data up. A give-up of
+\* unfound chunks does not give the decision up.
 StoppedGivenUp(c, i) == \E g \in tbl[Len(tbl)][ChunkPG[c]].gu : ~g.drop /\ c \in g.cs /\ g.k >= i
 Dropped(c) ==
     {r.v : r \in {y \in vers : y.c = c /\ \E x \in ActDecs :

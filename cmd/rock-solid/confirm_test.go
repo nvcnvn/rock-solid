@@ -46,6 +46,8 @@ func TestDiskLostAndGiveUpAskFirst(t *testing.T) {
 			says: []string{"PG 1.3 interval 7 is given up: the 2 chunks its primary reports unfound go back to the newest version a member left holds whole", "run it? [y/N] ", "rock-solid: not run"}, sent: []meta.AdminOp{meta.AdminPG}},
 		{name: "give-up, y", args: "pg give-up 1 3", input: "y\n", code: 0, says: []string{"PG 1.3 interval 7 given up, 0 chunks reverted"}, sent: []meta.AdminOp{meta.AdminPG, meta.AdminGiveUp}},
 		{name: "give-up, no terminal", args: "pg give-up 1 3", stdin: noTerminal, code: 1, says: []string{"-yes"}, sent: []meta.AdminOp{meta.AdminPG}},
+		{name: "give-up of members past a lost record", args: "pg give-up 1 4", input: "n\n", code: 1,
+			says: []string{"disk 2, disk 5 passed a log record that could not be read and cannot say what the PG keeps; if no other disk can, it goes on with what they hold, taken at their word", "A write that no client was ever told was safe, and that the PG had dropped, may show again."}, sent: []meta.AdminOp{meta.AdminPG}},
 		{name: "drain asks nothing", args: "disk drain 4", stdin: noTerminal, code: 0, says: []string{"disk 4 draining"}, sent: []meta.AdminOp{meta.AdminDrain}},
 		{name: "undrain", args: "disk undrain 4", stdin: noTerminal, code: 0, says: []string{"disk 4: flicker count reset from 7 to 0"}, sent: []meta.AdminOp{meta.AdminUndrain}},
 		{name: "undrain, dry run", args: "disk undrain 4 -dry-run", stdin: noTerminal, code: 0, says: []string{"dry run: disk 4: flicker count reset from 7 to 0"}, sent: []meta.AdminOp{meta.AdminUndrain}},
@@ -53,6 +55,9 @@ func TestDiskLostAndGiveUpAskFirst(t *testing.T) {
 		var sent []meta.AdminOp
 		send := func(_ adminConfig, a *meta.Admin) (meta.AdminAnswer, error) {
 			sent = append(sent, a.Op)
+			if a.Op == meta.AdminPG && a.PG == 4 {
+				return meta.AdminAnswer{GiveUp: chunkstore.GiveUp{Interval: 7, Hear: []uint32{2, 5}}}, nil
+			}
 			if a.Op == meta.AdminPG {
 				return meta.AdminAnswer{GiveUp: chunkstore.GiveUp{Interval: 7}, Unfound: 2}, nil
 			}

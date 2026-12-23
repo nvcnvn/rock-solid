@@ -79,4 +79,10 @@ FoundOrder ==
     /\ run' = run \/ ~\E x \in dec : x.k = Len(tbl) /\ x.k > 1
     /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
 SpecFound == Init /\ [][Next /\ FoundOrder]_vars
+
+\* PG 1 on disks 1 and 2, with a min_live of 1, and each may restart past a lost record: once both did, no disk can say
+\* what the PG keeps, though both are up and hold it. A give-up takes their copies, and another the chunk that leaves unfound.
+MutePlans == {[Plan(<<GiveUpM(1), GiveUpM(1)>>, OneWhole, {"lostrec", "lostother", "restart"}) EXCEPT !.k = 3, !.s = 2]}
+\* On one disk (OnDisk1), the one that restarts, which does so again before the interval after the give-up activates.
+MuteAgainPlans == {[x EXCEPT !.f = @ \cup {"aimed1"}] : x \in MutePlans}
 =============================================================================

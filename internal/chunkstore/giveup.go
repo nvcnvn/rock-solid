@@ -24,22 +24,26 @@ var plantGiveUp placementPlants
 
 // CheckGiveUp is the give-up of PG pg's current interval as the leader commits it, from e, pg's committed entry, gone, which
 // tells the disks the record has gone, and lead, the latest report of pg's primary or nil: every chunk of the PG if the
-// interval never activated and is stopped, else the unfound chunks lead names, which every node drops.
+// interval never activated and is stopped, as no disk of an interval its peering needs can answer for it, else the unfound chunks lead names, which every node drops.
 func CheckGiveUp(pg core.PGID, e *PGEntry, gone func(disk uint32) bool, lead *LeadState) (PGGiveUp, error) {
 	return checkGiveUp(pg, e, gone, lead, plantGiveUp)
 }
 
 func checkGiveUp(pg core.PGID, e *PGEntry, gone func(uint32) bool, lead *LeadState, plant placementPlants) (PGGiveUp, error) {
-	if !plant.giveUpWithCandidate && slices.ContainsFunc(e.Members, func(m Member) bool { return m.Mark != MarkUp && !gone(m.Disk) }) {
-		return PGGiveUp{}, ErrGiveUpCandidate
+	if i := slices.IndexFunc(e.Members, func(m Member) bool { return m.Mark != MarkUp && !gone(m.Disk) }); i >= 0 && !plant.giveUpWithCandidate {
+		return PGGiveUp{}, fmt.Errorf("%w: disk %d", ErrGiveUpCandidate, e.Members[i].Disk)
 	}
 	active := lead != nil && lead.Interval == e.Interval && lead.Active
 	activated := active || e.Activated == e.Interval
+	mute := gone
+	if lead != nil && lead.Interval == e.Interval && !lead.Active && !plant.lostNotStopped {
+		mute = func(d uint32) bool { return gone(d) || slices.Contains(lead.Lost, d) }
+	}
 	g := PGGiveUp{PG: pg, GiveUp: GiveUp{Interval: e.Interval}}
 	switch {
-	case !activated && !e.stopped(gone) && !plant.giveUpNotStopped, activated && !plant.giveUpFound && (!active || len(lead.Chunks) == 0):
+	case !activated && !e.stopped(gone, mute) && !plant.giveUpNotStopped, activated && !plant.giveUpFound && (!active || len(lead.Chunks) == 0):
 		if hear := e.mustHear(); !activated && len(hear) > 0 {
-			return PGGiveUp{}, fmt.Errorf("%w: after its last give-up it waits to hear from every disk left, %v; bring back one that is off, or if it is lost for good declare it so and give the PG up again", ErrNothingLost, hear)
+			return PGGiveUp{}, fmt.Errorf("%w: after its last give-up it waits to hear from every disk left, %v, and each may hold the only copy of a write: rock-solid explain pg names those still silent; bring them back, and declare one lost only if it is off and will never return", ErrNothingLost, hear)
 		}
 		return PGGiveUp{}, ErrNothingLost
 	case !activated:
@@ -59,15 +63,16 @@ func (t *Table) Entry(pg core.PGID) *PGEntry {
 }
 
 // stopped reports whether e's current interval never activated and an interval its peering needs (peersFrom) with
-// min_live live members and one up, has no up member left, or a disk it must hear (mustHear) is gone.
-func (e *PGEntry) stopped(gone func(uint32) bool) bool {
+// min_live live members and one up, has only up members that are mute, gone or past a lost record, or a disk it must
+// hear (mustHear) is gone.
+func (e *PGEntry) stopped(gone, mute func(uint32) bool) bool {
 	if e.Activated == e.Interval {
 		return false
 	}
 	for _, p := range e.Past {
 		x := PGEntry{Members: p.Members}
 		if _, up := x.primary(); up && p.Interval >= e.peersFrom() && x.live() >= int(p.MinLive) &&
-			!slices.ContainsFunc(p.Members, func(m Member) bool { return m.Mark == MarkUp && !gone(m.Disk) }) {
+			!slices.ContainsFunc(p.Members, func(m Member) bool { return m.Mark == MarkUp && !mute(m.Disk) }) {
 			return true
 		}
 	}

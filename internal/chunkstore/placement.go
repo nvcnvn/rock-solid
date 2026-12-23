@@ -221,6 +221,8 @@ type placementPlants struct {
 	giveUpFound         bool
 	giveUpWithCandidate bool
 	giveUpNotStopped    bool
+	// lostNotStopped has a give-up refused while a member that can prove nothing past a lost record is up.
+	lostNotStopped bool
 	// reportAcrossSplit has Table.Reported keep a report sent under another pg_count of its pool,
 	// from before a split, as if it named a PG of the table's numbering.
 	reportAcrossSplit bool

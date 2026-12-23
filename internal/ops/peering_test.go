@@ -73,6 +73,26 @@ func TestPeeringNamesAMemberWhoseLogIsFull(t *testing.T) {
 	}
 }
 
+// A PG whose members all passed a lost record has no disk left that can say what it keeps: status and explain pg name them and
+// the give-up that ends the wait. While another disk is silent, they name that one first.
+func TestAPGOfLostMembersNamesTheGiveUp(t *testing.T) {
+	c := newCluster(1)
+	m := &c.node(1).Members[0]
+	m.Active, m.State, m.PeerAsked, m.PeerLost = false, "peering", 40, []uint32{1, 2, 3}
+	st := c.status()
+	want := "node-1 (disk 1), node-2 (disk 2), node-3 (disk 3) passed a log record that could not be read, so none of them can say what the PG keeps, and no other disk is left that can: rock-solid pg give-up 1 0 goes on with what they hold, taken at their word"
+	if !slices.ContainsFunc(st.Now, func(it Item) bool { return strings.Contains(it.Text, "PG 1.0: "+want) }) {
+		t.Errorf("status lacks %q: %+v", want, st.Now)
+	}
+	if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, "\npeering  "+want+"\n") {
+		t.Errorf("explain pg: %v\n%s", err, s)
+	}
+	m.PeerLost, m.PeerWaits = []uint32{1, 2}, []uint32{3}
+	if s, err := c.status().Explain("pg", "1.0"); err != nil || !strings.Contains(s, "waits on node-3 (disk 3) to answer (asked 40 times); node-1 (disk 1), node-2 (disk 2) passed a log record that could not be read, so none of them can say what the PG keeps: bring back the disks it waits on") {
+		t.Errorf("explain pg with disk 3 silent: %v\n%s", err, s)
+	}
+}
+
 // A PG given up waits for every disk left: status and explain pg name the silent one and what to do, also once the leader has called the PG stopped for waiting so long.
 func TestAGivenUpPGNamesTheDiskItWaitsFor(t *testing.T) {
 	for _, stopped := range []bool{false, true} {
@@ -94,4 +114,30 @@ func TestAGivenUpPGNamesTheDiskItWaitsFor(t *testing.T) {
 			t.Errorf("stopped %v: explain pg -o json's peering wait: %+v", stopped, d.PeeringWaited)
 		}
 	}
+}
+
+// The leader refuses a give-up while a member that is down may return, so status and explain pg say to bring it back, or to
+// declare it lost, before the give-up. Once it is declared lost they name the give-up alone.
+func TestALostMembersGiveUpWaitsForADownMember(t *testing.T) {
+	c := newCluster(1)
+	m := &c.node(1).Members[0]
+	m.Active, m.State, m.PeerAsked, m.PeerLost, m.Interval = false, "peering", 40, []uint32{1}, 3
+	ctl := c.node(10).Ctl
+	pg := &ctl.Table.Pools[0].PGs[0]
+	pg.Interval, pg.Members[1].Mark, pg.Members[2].Mark = 3, "down", "maintenance"
+	says := func(want string) {
+		t.Helper()
+		st := c.status()
+		if !slices.ContainsFunc(st.Now, func(it Item) bool { return strings.Contains(it.Text, want) }) {
+			t.Errorf("status lacks %q: %+v", want, st.Now)
+		}
+		if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, want) {
+			t.Errorf("explain pg lacks %q: %v\n%s", want, err, s)
+		}
+	}
+	says("none of them can say what the PG keeps: first bring back node-2 (disk 2), node-3 (disk 3), or if one is off for good run rock-solid disk lost with its number; if the PG still waits then, rock-solid pg give-up 1 0 goes on")
+	ctl.Disks[2].Gone = true
+	says("first bring back node-2 (disk 2), or if")
+	ctl.Disks[1].Gone = true
+	says("and no other disk is left that can: rock-solid pg give-up 1 0")
 }

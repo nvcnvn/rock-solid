@@ -48,6 +48,8 @@ epoch/ci-gates-left-back.cfg	992
 epoch/ci-gates.cfg	6
 epoch/ci-giveup-lose-lost.cfg	150
 epoch/ci-giveup-lose.cfg	477
+epoch/ci-giveup-mute-again.cfg	377
+epoch/ci-giveup-mute.cfg	489
 epoch/ci-giveup-restart-back.cfg	680
 epoch/ci-giveup-restart.cfg	345
 epoch/ci-giveup-revert.cfg	215
@@ -220,6 +222,7 @@ epoch/neg-full-only-at-decision.cfg	4
 epoch/neg-give-up-candidate.cfg	3
 epoch/neg-give-up-found.cfg	5
 epoch/neg-give-up-not-stopped.cfg	1
+epoch/neg-lost-not-stopped.cfg	64
 epoch/neg-revert-non-whole.cfg	40
 epoch/neg-gone-while-up.cfg	3
 epoch/neg-grantor-faster-clock.cfg	258

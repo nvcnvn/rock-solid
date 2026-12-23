@@ -713,6 +713,29 @@ func (r *Replica) PeeringWaits(pg core.PGID, interval uint32, dst []uint32) (wai
 	return dst, pr.asked, true
 }
 
+// lost is the disks that answered the peering as lost, in ascending order, while it has not decided: none can say what
+// the PG keeps, so while every up member of an interval it needs is among them, or gone, it waits for ever.
+func (pr *peering) lost() (ds []uint32) {
+	if pr == nil || pr.decided {
+		return nil
+	}
+	for i := range pr.replies {
+		if pr.replies[i].lost {
+			ds = append(ds, pr.replies[i].disk)
+		}
+	}
+	slices.Sort(ds)
+	return ds
+}
+
+// PeeringLost is the disks that answered pg's peering in interval as lost, in ascending order, while it has not decided.
+func (r *Replica) PeeringLost(pg core.PGID, interval uint32) []uint32 {
+	if l := r.leadIn(pg, interval); l != nil {
+		return l.peer.lost()
+	}
+	return nil
+}
+
 // HearsDisksLeft reports whether pg's peering waits for every disk an operator's give-up left to hear.
 func (r *Replica) HearsDisksLeft(pg core.PGID) bool {
 	_, e := r.table.entry(pg)

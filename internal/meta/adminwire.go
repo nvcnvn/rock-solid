@@ -102,7 +102,8 @@ type AuditInfo struct {
 // AdminAnswer is the answer to an operator's command: why the leader refused it, empty once it
 // took effect, the failed devices AdminFailed asked for, the give-up AdminGiveUp committed or, for
 // AdminPG, the PG's current interval alone, its Interval 0 for none, for AdminPG the chunks the
-// PG's primary last reported unfound in that interval, and for a node action's dry run its Preview,
+// PG's primary last reported unfound in that interval and, as the give-up's Hear, the disks that answered its peering
+// as past a lost record, and for a node action's dry run its Preview,
 // which an answer with a give-up does not carry.
 type AdminAnswer struct {
 	Refused string
