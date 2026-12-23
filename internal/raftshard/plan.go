@@ -121,6 +121,10 @@ func (s *Shard) change(commit uint64) (raftpb.ConfChangeV2, bool) {
 	one := func(t raftpb.ConfChangeType, id uint64) raftpb.ConfChangeV2 {
 		return raftpb.ConfChangeV2{Changes: []raftpb.ConfChangeSingle{{Type: t, NodeID: id}}}
 	}
+	dropped := slices.IndexFunc(s.conf.Learners, func(id uint64) bool { return !planned(id) })
+	if dropped >= 0 && s.plant.removeFirst {
+		return one(raftpb.ConfChangeRemoveNode, s.conf.Learners[dropped]), true
+	}
 	for _, p := range s.plan {
 		if !member(&s.conf, p.ID) {
 			t := raftpb.ConfChangeAddLearnerNode
@@ -132,12 +136,10 @@ func (s *Shard) change(commit uint64) (raftpb.ConfChangeV2, bool) {
 			return cc, true
 		}
 	}
-	for _, id := range s.conf.Learners {
-		if !planned(id) {
-			return one(raftpb.ConfChangeRemoveNode, id), true
-		}
+	if dropped >= 0 {
+		return one(raftpb.ConfChangeRemoveNode, s.conf.Learners[dropped]), true
 	}
-	dropped := slices.IndexFunc(s.conf.Voters, func(id uint64) bool { return id != s.cfg.ID && !planned(id) })
+	dropped = slices.IndexFunc(s.conf.Voters, func(id uint64) bool { return id != s.cfg.ID && !planned(id) })
 	var ready uint64
 	s.rn.WithProgress(func(id uint64, _ raft.ProgressType, pr tracker.Progress) {
 		if ready == 0 && pr.IsLearner && (pr.Match >= commit && slices.Contains(s.answered, id) || s.plant.eager) {
