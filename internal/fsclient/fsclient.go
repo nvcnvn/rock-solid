@@ -222,8 +222,9 @@ type plants struct {
 	freesFirst, settleFreesFirst bool
 	// raiseLetsGo has a write whose raise of the allocation is answered let go of the file before it
 	// sends its data, so that a drain waiting for the file misses it. syncsNothing answers a FLUSH
-	// or FSYNC with nothing committed, and flushSkipped commits writes still in the write-back buffer.
-	raiseLetsGo, syncsNothing, flushSkipped bool
+	// or FSYNC with nothing committed, datasyncUnstamped an FDATASYNC of writes inside the size, and
+	// flushSkipped commits writes still in the write-back buffer.
+	raiseLetsGo, syncsNothing, datasyncUnstamped, flushSkipped bool
 	// lockUnacked frees a fenced session's lock keys before its fence is acknowledged, lockLocal
 	// grants over a conflicting owner of the mount, locksDropped adopts no predecessor's lock, and
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a

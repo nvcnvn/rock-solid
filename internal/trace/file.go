@@ -33,7 +33,7 @@ const (
 	FileFlushed
 	// FileSync: id dirty, a FLUSH or FSYNC taken.
 	FileSync
-	// FileSynced: id dirty, one answered with no error, id 0 for an FDATASYNC, whose arrival has no record.
+	// FileSynced: id dirty, one answered with no error.
 	FileSynced
 	// FileUnsynced: id dirty, one answered with an error.
 	FileUnsynced

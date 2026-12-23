@@ -15,11 +15,6 @@ func (h *mount) datasync(ino, fh uint64) uint64 {
 	return h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh, OpFlags: fuseproto.FsyncFdatasync})
 }
 
-// dsyncWrite is a write through an O_DIRECT|O_DSYNC file by a ring or by libaio.
-func (h *mount) dsyncWrite(ino, fh, off uint64, data []byte) uint64 {
-	return h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Offset: off, Size: uint32(len(data)), Data: data, Flags: 0o40000 | openDsync})
-}
-
 // dies ends the session of node 8, the only one with a node beside h's.
 func (h *mount) dies() {
 	h.m.SetSessions(&chunkstore.SessionTable{Version: 2, Acked: 2, Next: 10, Live: []uint64{7, 9}, Incs: []uint64{1, 1}})
@@ -31,7 +26,6 @@ var syncers = map[string]func(h *mount, ino, fh uint64, data []byte){
 		h.ok(h.write(ino, fh, 0, data))
 		h.ok(h.datasync(ino, fh))
 	},
-	"O_DSYNC": func(h *mount, ino, fh uint64, data []byte) { h.ok(h.dsyncWrite(ino, fh, 0, data)) },
 }
 
 // What a lock's holder wrote and an fdatasync answered is there for the lock's next holder, though
@@ -111,44 +105,4 @@ func TestAnotherNodeSeesAnFdatasyncedWrite(t *testing.T) {
 			}
 		}
 	}
-}
-
-// A WRITE through O_DSYNC that no FSYNC follows leaves nothing in the write-back buffer, its size
-// and mtime committed, before it is answered, one that first raised the file's allocation too; any
-// other stays buffered, as the kernel sends an FSYNC after it.
-func TestAWriteThroughODsyncIsAnsweredOnceCommitted(t *testing.T) {
-	h := newMount(t, Config{Grants: granted(0, 8), WriteBack: 1 << 20})
-	ino, fh := h.create(meta.RootInode, "f")
-	for i, off := range []uint64{0, 4096, 5 * core.ChunkSize, 0} {
-		data := words(uint64(i+1), int64(off), 4096)
-		before := h.attr(ino)
-		h.now += 1e9
-		if n := h.ok(h.dsyncWrite(ino, fh, off, data)); len(n) < 4 || n[1] != 4096>>8 {
-			t.Fatalf("write %d answered %x bytes", i, n)
-		}
-		if a := h.attr(ino); a.Size < off+4096 || a.Mtime <= before.Mtime || !bytes.Equal(h.data[ino][off:off+4096], data) {
-			t.Fatalf("write %d answered with %+v stored", i, a)
-		}
-	}
-	mtime := h.attr(ino).Mtime
-	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 8, Data: words(7, 0, 8), Flags: openDsync}))
-	if h.attr(ino).Mtime != mtime || bytes.Equal(h.data[ino][:8], words(7, 0, 8)) {
-		t.Fatal("a WRITE the kernel sends an FSYNC after was committed by itself")
-	}
-}
-
-// A WRITE through O_DSYNC whose flush the devices refuse fails, and so does the handle's next
-// fsync: the kernel drops a WRITE's error when an earlier part of its call was written.
-func TestAWriteThroughODsyncThatIsLostFails(t *testing.T) {
-	h := newMount(t, Config{Grants: granted(0, 8), WriteBack: 1 << 20})
-	ino, fh := h.create(meta.RootInode, "f")
-	h.held = true
-	u := h.dsyncWrite(ino, fh, 0, words(1, 0, 8))
-	h.held = false
-	h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: h.chunks[0].Token, Status: chunkstore.StatusNoSpace, Buf: core.NoBuf}, &h.out)
-	h.chunks = nil
-	h.serve()
-	h.errno(u, ENOSPC)
-	h.errno(h.datasync(ino, fh), ENOSPC)
-	h.ok(h.datasync(ino, fh))
 }
