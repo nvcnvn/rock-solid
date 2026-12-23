@@ -36,6 +36,15 @@ func (r *fsRun) syncFailed(k int, ino uint64, from, to core.Tick, not int, whole
 	return false
 }
 
+// lostGone reports whether pr's node may have cut pr's file to no bytes, or removed it, at any time in
+// [from, to], with which the lost bytes are in the file no more.
+func (r *fsRun) lostGone(pr *runProc, from, to core.Tick) bool {
+	return slices.ContainsFunc(r.gaps[pr.name], func(g [2]core.Tick) bool { return g[0] <= to && (g[1] == 0 || g[1] >= from) }) ||
+		slices.ContainsFunc(r.hist.Ops(), func(op sim.Op) bool {
+			return op.Input[0] == sim.FileTruncate|pr.ino<<8 && op.Input[1] == 0 && r.nodeOf[op.Client] == pr.d.k && op.Invoke <= to && (!op.Done || op.Complete >= from)
+		})
+}
+
 // lateOwed reports whether pr's last call, an fsync, must fail with a loss of before its handle's
 // open: no fsync of the file on the node reported the loss before that open returned, nor did an
 // earlier one of the handle's.
@@ -51,7 +60,7 @@ func (r *fsRun) lateOwed(pr *runProc) (core.Tick, bool) {
 			at = t
 		}
 	}
-	return at, at != 0 && !r.syncFailed(pr.d.k, pr.ino, at, pr.openedAt, pr.op, false)
+	return at, at != 0 && !r.lostGone(pr, at, pr.openedAt) && !r.syncFailed(pr.d.k, pr.ino, at, pr.openedAt, pr.op, false)
 }
 
 // lossPending reports whether op i, on ino on daemon k's node, may fail with a loss no fsync reported:
@@ -60,6 +69,28 @@ func (r *fsRun) lossPending(k int, ino uint64, from, by core.Tick, i int) bool {
 	return slices.ContainsFunc(r.adopt.unreported[k][ino], func(w [2]core.Tick) bool {
 		return overlaps(w, from, by) && !r.syncFailed(k, ino, w[0], from, i, true)
 	})
+}
+
+// invLossUnread is lateRead's.
+const invLossUnread = "a handle opened after a write of its file was lost reads none of its bytes until an fsync of the file on its node reported the loss"
+
+// lateRead checks pr's last call, if a read or copy that returned bytes through a direct handle,
+// whose every read the daemon answers, against the losses of before its open. A cut or removal of
+// the file since ends the failing of its reads.
+func (r *fsRun) lateRead(pr *runProc) {
+	if pr.op >= len(r.hist.Ops()) || pr.p.Errno != 0 || pr.ino == 0 || !pr.direct || r.unreadErr != nil {
+		return
+	}
+	op := r.hist.Ops()[pr.op]
+	if kind := op.Input[0] & 0xff; op.Client != pr.client || kind != sim.FileRead && kind != sim.FileMapRead || op.Output[1] == 0 {
+		return
+	}
+	for _, t := range r.adopt.lossAt[pr.d.k][pr.ino] {
+		if t < pr.openAt && !within(r.aborts[pr.d.k], t, pr.openAt) && !r.syncFailed(pr.d.k, pr.ino, t, op.Complete, pr.op, false) && !r.lostGone(pr, t, op.Complete) {
+			r.unreadErr = r.inodeErrorf(pr.ino, "client %d's %s returned bytes though a write of its file was lost at %d, before its open at %d, and no fsync reported it", pr.client, appendOp(nil, pr.op, op), t, pr.openAt)
+			return
+		}
+	}
 }
 
 // lateReported checks pr's last call, if an fsync that returned 0, against the losses of before its

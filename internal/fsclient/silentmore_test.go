@@ -78,6 +78,7 @@ func TestAReadersCloseIsExcusedUnderTheFaultThatFailedAWritersRelease(t *testing
 		if got := r.excused(pr, r.hist.Ops()[i], int32(EIO)); got != c.wants {
 			t.Errorf("a fault at %d, the writer's commit from 20 to 30: the reader's close at 40 excused %v, want %v", c.fault, got, c.wants)
 		}
+		h.errno(h.sync(fuseproto.OpFsync, ino, h.open(ino).Fh), EIO)
 		if got := h.read(ino, h.open(ino).Fh, 0, 64); !bytes.Equal(got, words(2, 0, 64)) {
 			t.Errorf("after the failed commit the file reads %x, not what the writer wrote", got)
 		}

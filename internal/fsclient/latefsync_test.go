@@ -176,7 +176,35 @@ func TestAnOSyncHandleOpenedBesideALossIsCached(t *testing.T) {
 	}
 }
 
-// One crash can lose the writes of every file open. Opens, writes, fsyncs and closes beside such
+// Another node gives the file a second name; this node, whose attributes of it are from before or
+// fetched since, removes the first or renames over it. The file lives on, so its loss does too.
+func TestALossOutlivesANameTheFileKeeps(t *testing.T) {
+	for name, look := range map[string]bool{"attributes old": false, "looked up again": true} {
+		for how, remove := range map[string]fuseproto.Request{
+			"unlink": {Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")},
+			"rename": {Opcode: fuseproto.OpRename, NodeID: meta.RootInode, NewDir: meta.RootInode, Name: []byte("over"), NewName: []byte("f")},
+		} {
+			t.Run(how+", "+name, func(t *testing.T) {
+				h, ino, fh := losing(t)
+				h.create(meta.RootInode, "over")
+				h.crash()
+				h.close(ino, fh, EIO)
+				h.lookup(meta.RootInode, "f")
+				b := otherNode(h)
+				b.lookup(meta.RootInode, "f")
+				b.ok(b.send(fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: meta.RootInode, OldNodeID: ino, Name: []byte("g")}))
+				if look {
+					h.lookup(meta.RootInode, "f")
+				}
+				h.ok(h.send(remove))
+				h.lookup(meta.RootInode, "g")
+				h.errno(h.sync(fuseproto.OpFsync, ino, h.openAs(ino, rdwr).Fh), EIO)
+			})
+		}
+	}
+}
+
+// One crash can lose the writes of every file open. Opens, reads, writes, fsyncs and closes beside such
 // losses go over none of them, and a state write over each once.
 func TestCallsBesideManyLossesGoOverNone(t *testing.T) {
 	const files = 6000
@@ -193,14 +221,30 @@ func TestCallsBesideManyLossesGoOverNone(t *testing.T) {
 	walked := &h.m.unreported.walked
 	*walked = 0
 	late := h.openAs(ino, rdwr).Fh
+	if e := h.readErrno(ino, late); e != EIO {
+		t.Fatalf("a read beside the loss answered errno %d", e)
+	}
 	h.ok(h.write(ino, late, 0, []byte("x")))
 	h.errno(h.sync(fuseproto.OpFsync, ino, late), EIO)
 	h.close(ino, late, 0)
 	if *walked != 0 {
-		t.Errorf("an open, a write, an fsync and a close went over %d losses", *walked)
+		t.Errorf("an open, a read, a write, an fsync and a close went over %d losses", *walked)
 	}
 	if ls := h.m.Unreported(nil); len(ls) != files-1 || *walked != files-1 {
 		t.Errorf("a state write named %d losses, going over %d; want each of %d once", len(ls), *walked, files-1)
+	}
+}
+
+// A report, or a cut that ends the loss with no handle open, is in the state the next reply waits for:
+// else a crash brings the loss back.
+func TestTheEndOfALossIsWritten(t *testing.T) {
+	h, ino, fh := losing(t)
+	h.crash()
+	h.close(ino, fh, EIO)
+	h.m.changed = false
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize}}))
+	if ls := h.m.Unreported(nil); len(ls) != 0 || !h.m.changed {
+		t.Fatalf("after a cut to 0 the machine holds losses %+v, a state to write: %v", ls, h.m.changed)
 	}
 }
 
