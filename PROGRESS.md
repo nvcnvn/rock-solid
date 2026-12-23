@@ -21,3 +21,7 @@ Found so far, each run on kernel 6.18 or in internal/fsclient/review494_test.go:
   A stale link count (a hard link made on another node) forgets the loss of a file that still has a name.
 - eae4e9f39: a writer told by its own fsync goes on failing its reads while a reader that opened the file beside the loss keeps it open.
 - The guide: an idle PostgreSQL makes no checkpoint, so the wait has no bound; data_sync_retry=on loses the rows silently; SQLite's -shm file is never synced.
+
+Rules undone one at a time: 12 of 16 fail a test of the branch. No cache time while a loss is unreported (attrs.go:641) and no size
+for an untold writer (losses.go:102) can be undone with all of internal/fsclient passing; review494_test.go catches both. Two more running.
+300 seeds: the adoption runs writing back, copying and closing silently, the mounts' run writing back and the lapse run pass.
