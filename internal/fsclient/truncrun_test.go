@@ -311,6 +311,9 @@ func (pr *runProc) truncNext() {
 			r.tape.Record(pr.ino, uint64(off+n), pr.d.k, "client %d on daemon %d: write %d bytes at %d of %s (inode %#x)", pr.client, pr.d.k, n, off, pr.name, pr.ino)
 			p.Write(off, words(r.ids, off, int(n)))
 			r.sizes[pr.ino] = max(size, off+n)
+		case k == 3 && r.recreates && rng.Chance(1, 2):
+			r.tape.Record(pr.ino, 0, pr.d.k, "client %d on daemon %d: create %s (inode %#x) over itself with O_TRUNC", pr.client, pr.d.k, pr.name, pr.ino)
+			p.Recreate(pr.name)
 		case k == 3:
 			to := 8 * int64(rng.Below(uint64(size+sim.PageSize)/8))
 			r.tape.Record(pr.ino, uint64(to), pr.d.k, "client %d on daemon %d: truncate %s (inode %#x) to %d", pr.client, pr.d.k, pr.name, pr.ino, to)
@@ -561,6 +564,25 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 	})
 	if seeds.Default() && (truncates < 1400 || words < 2150000 || refused < 30 || settles < 1) {
 		t.Fatalf("%d truncates seen, %d words read, %d buffered flushes refused, %d settles", truncates, words, refused, settles)
+	}
+}
+
+// The truncate run whose processes truncate their open files by a CREATE with O_TRUNC too, as the
+// kernel sends for a name another node just renamed the file to, keeps its invariants. A flush of
+// such a CREATE that goes to the file's directory (#416) fails it.
+func TestTheTruncateRunKeepsItsInvariantsRecreatingFiles(t *testing.T) {
+	run := func(seed uint64, p plants) error {
+		r := newTruncRun(t, seed, p)
+		r.writeBack, r.recreates = true, true
+		return r.run()
+	}
+	seeds.Run(t, 1, 5, func(seed uint64) {
+		if err := run(seed, plants{}); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	})
+	if ok, err := breaks(run(1, plants{flushesDir: true}), invPurgeMisses); seeds.Default() && !ok {
+		t.Errorf("planted, seed 1 broke no %q: %v", invPurgeMisses, err)
 	}
 }
 

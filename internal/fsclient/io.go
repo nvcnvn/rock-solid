@@ -38,9 +38,18 @@ func (m *Machine) file(ino uint64) chunkstore.File {
 	return chunkstore.File{Pool: m.cfg.Pool, Volume: core.VolumeID(m.cfg.Volume), Inode: core.InodeID(ino)}
 }
 
+// dataIno is the inode whose bytes o reads or writes: its own, or for a CREATE that truncates, the file it
+// opens.
+func (m *Machine) dataIno(o *op) uint64 {
+	if o.trunc && !m.plant.flushesDir {
+		return o.child
+	}
+	return o.req.NodeID
+}
+
 // chunks sends one chunk-client call for o, which waits for a completion per chunk it covers.
 func (m *Machine) chunks(o *op, c ChunkCall, out *Output) {
-	c.Token, c.File = m.token(o, 0, waitChunk), m.file(o.req.NodeID)
+	c.Token, c.File = m.token(o, 0, waitChunk), m.file(m.dataIno(o))
 	n := c.len()
 	o.pending += int((c.Off+n-1)/core.ChunkSize - c.Off/core.ChunkSize)
 	o.writing, o.chunk = !c.Read, uint32(c.Off/core.ChunkSize)
@@ -544,7 +553,7 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		return
 	}
 	if o.flush {
-		m.flushDone(o, m.node(o.req.NodeID))
+		m.flushDone(o, m.node(m.dataIno(o)))
 		m.run(o, out)
 		return
 	}

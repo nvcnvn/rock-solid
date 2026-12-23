@@ -204,7 +204,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	}
 	r.ds[k] = d
 	for i := range r.files {
-		if f := &r.files[i]; k == 0 && (f.ino == 0 || old == nil && r.rng.Chance(1, 2)) {
+		if f := &r.files[i]; k == 0 && (f.ino == 0 || old == nil && !r.recreates && r.rng.Chance(1, 2)) {
 			if f.ino != 0 {
 				d.steps = append(d.steps, fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte(f.name)})
 			}
@@ -427,6 +427,9 @@ func (d *daemon) wrote(msg *core.Msg) {
 		panic(err)
 	}
 	ino, last := uint64(d.upd.Chunk.Inode), uint64(d.upd.Chunk.Index)
+	if ino == meta.RootInode && r.purgeErr == nil {
+		r.purgeErr = fmt.Errorf("daemon wrote a chunk of the root directory, inode %#x", ino)
+	}
 	_, ok := r.last[ino]
 	if !ok {
 		r.last[ino] = map[uint64]bool{}

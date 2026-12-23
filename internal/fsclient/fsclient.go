@@ -192,6 +192,8 @@ type plants struct {
 	// and wordWedged says it does whenever a WRITE of the file is in flight, though the drain does
 	// not wait for it (neg-word-wedged).
 	silentFlush, wordWedged bool
+	// flushesDir has a CREATE that truncates a file flush the file's bytes to its directory (#416).
+	flushesDir bool
 	// noDrain is the shard's: its purger frees a range before the openers' drains (neg-no-drain).
 	// shortRead answers a READ of a page from 16 KiB on, every other one, empty, short of the size.
 	noDrain, shortRead bool

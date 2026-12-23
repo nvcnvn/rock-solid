@@ -291,7 +291,10 @@ type fsRun struct {
 	// truncating runs the truncate workload, whose ghost state tg holds, and purging the purger: from
 	// the start then, else once a daemon settles a file.
 	truncating, purging bool
-	tg                  truncGhost
+	// recreates has the truncate workload truncate by a CREATE with O_TRUNC too, and unlinks no
+	// file, so a process's name stays its file's.
+	recreates bool
+	tg        truncGhost
 	// mix runs the mixed clients' profiles, whose state it holds.
 	mix *mixRun
 	adoptRun
@@ -673,6 +676,8 @@ func (r *fsRun) rename(name []byte) string {
 // none to unlink, and an adopting daemon's setup waits for the root's Txn.
 func (r *fsRun) churn(d *daemon, f *runFile) {
 	switch {
+	case r.recreates:
+		return
 	case f.ino != 0:
 		d.steps = append(d.steps, fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte(f.name)}, createStep(f.name))
 	case !d.parked:
