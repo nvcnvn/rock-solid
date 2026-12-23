@@ -68,14 +68,14 @@ func TestAStepWithNoSpecActionStops(t *testing.T) {
 	}
 }
 
-// A FLUSH or FSYNC and its answer share a number, and an FDATASYNC's answer has 0.
+// A FLUSH or FSYNC and its answer share a number.
 func TestASyncsAnswerNamesItsArrival(t *testing.T) {
-	m, err := module("m", []trace.Record{rec(7, trace.FileSync, 90, 1), rec(7, trace.FileSync, 40, 1), rec(7, trace.FileSynced, 0, 1), rec(7, trace.FileUnsynced, 40, 1), rec(7, trace.FileSynced, 90, 0)})
+	m, err := module("m", []trace.Record{rec(7, trace.FileSync, 90, 1), rec(7, trace.FileSync, 40, 1), rec(7, trace.FileUnsynced, 40, 1), rec(7, trace.FileSynced, 90, 0)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`"sync", n |-> "s7", id |-> 1,`, `"sync", n |-> "s7", id |-> 2,`, `"synced", n |-> "s7", id |-> 0,`,
+		`"sync", n |-> "s7", id |-> 1,`, `"sync", n |-> "s7", id |-> 2,`,
 		`"unsynced", n |-> "s7", id |-> 2,`, `"synced", n |-> "s7", id |-> 1,`,
 	} {
 		if !strings.Contains(m, want) {

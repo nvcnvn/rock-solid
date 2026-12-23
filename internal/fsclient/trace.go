@@ -87,17 +87,9 @@ func (m *Machine) covered(o *op, fl *fileLocks) {
 	}
 }
 
-// synced records step of o, its arrival or its answer, if it is a FLUSH or an FSYNC; an FDATASYNC,
-// which may leave an mtime uncommitted, has no arrival and no name in its answer.
+// synced records step of o, its arrival or its answer, if it is a FLUSH or an FSYNC.
 func (m *Machine) synced(o *op, step trace.FileStep) {
-	name := o.req.Unique
-	switch {
-	case o.req.Opcode != fuseproto.OpFlush && o.req.Opcode != fuseproto.OpFsync || m.readersFlush(&o.req):
-		return
-	case o.req.Opcode == fuseproto.OpFsync && o.req.OpFlags&fuseproto.FsyncFdatasync != 0:
-		if name = 0; step == trace.FileSync {
-			return
-		}
+	if (o.req.Opcode == fuseproto.OpFlush || o.req.Opcode == fuseproto.OpFsync) && !m.readersFlush(&o.req) {
+		m.note(o, step, o.req.NodeID, o.req.Unique)
 	}
-	m.note(o, step, o.req.NodeID, name)
 }

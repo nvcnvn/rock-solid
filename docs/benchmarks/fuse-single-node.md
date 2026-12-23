@@ -15,6 +15,22 @@ the metadata run, a new cluster per run. Latency is the mean, in µs, median of 
 sample per run. Between runs on new clusters, metadata calls move by about ±15%, more than the spread within a run
 shows; `sw1m-buf` and ext4's 1 MiB `fsync`/`fdatasync` rows are too noisy to compare at all.
 
+## The cost of an `fdatasync` that other nodes see
+
+Measured on 2026-12-23 at 35f7423b5 plus the change for #437, by which an `fdatasync` inside a file's size
+commits the `mtime` before it answers. "Without" is the same build with that rule taken out. It is not comparable with the entries below: 8 KiB writes into files of 16 MiB written
+beforehand, one control-plane voter and one node on one GitHub-hosted runner of 4 cpus.
+
+| Job | Calls/s, without → with | Mean µs | File syncs a call |
+|---|---|---|---|
+| write and `fdatasync`, 1 writer | 2,750 → 1,605 | 361 → 619 | 1 → 2 |
+| the same, 16 writers, a file each in one directory | 14,610 → 8,800 | 1,092 → 1,814 | 0.07 → 0.22 |
+| write and `fsync`, 1 writer | 1,613 → 1,610 | 616 → 617 | 2 → 2 |
+
+The rates and latencies are means of three runs of 10 s on one machine; the counts of file syncs (of the store's and
+the control plane's files, by the kernel's `ext4_sync_file_enter`) are of two runs of 4 s on another, faster one, where the first two rows rose by the same share, 179 → 297 and 581 → 881 µs. The kernel sends the same requests
+either way: a `WRITE` and an `FSYNC` a call.
+
 ## Entries
 
 Each entry names its commit; the full `fio` table of an entry is in the message of the commit that adds it.

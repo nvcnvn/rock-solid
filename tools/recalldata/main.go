@@ -135,7 +135,7 @@ func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 	}
 	if step == trace.FileSync || step == trace.FileSynced || step == trace.FileUnsynced {
 		if _, ok := syncs[v]; !ok {
-			syncs[v] = len(syncs)
+			syncs[v] = len(syncs) + 1
 		}
 		l += fmt.Sprintf(", id |-> %d", syncs[v])
 	}
@@ -174,7 +174,7 @@ func module(name string, recs []trace.Record) (string, error) {
 	if len(recs) == 0 {
 		return "", fmt.Errorf("the trace holds no step of a file")
 	}
-	s, syncs := newSizes(recs), map[uint64]int{0: 0}
+	s, syncs := newSizes(recs), map[uint64]int{}
 	cut := ""
 	for i, r := range recs {
 		ls, err := lines(&r, s, syncs)
