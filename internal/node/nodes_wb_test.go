@@ -40,7 +40,7 @@ const (
 	invWbGranted  = "no granted flush is refused for space"
 	invWbAnswered = "no flush goes granted under a session before an answer gave that session a grant"
 	invWbBudget   = "node 4 buffers no write past the grant the leader's last answer taken gave it, none for an answer to a heartbeat older than its last MaxUnanswered, nor once flushes since that answer's heartbeat and what is buffered reach (1+ReuseBudget) grants"
-	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed"
+	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed, and a read while its file has a loss no fsync reported"
 	invWbKernel   = "the kernel takes every reply"
 	invWbLacks    = "each primary's facts count a member lacking chunk copies at its place exactly where short has its bit, adding up to lacking, and each recovery read out names another disk"
 	invWbHeld     = "once the quiet time's give-ups are made, some disk holds whole each chunk's newest acknowledged version or a later one"
@@ -110,6 +110,7 @@ type wbRun struct {
 	members []ops.Member
 	wbCounts
 	wbResume
+	wbLosses
 	// dropAnswer plants a lost answer (sim.Calls.Drop).
 	dropAnswer int
 }
@@ -143,7 +144,7 @@ func newWbRun(t testing.TB, seed uint64) *wbRun {
 	w.hist = sim.NewHistory(w.s, 1<<14)
 	n := w.s.Node(w.sr.id)
 	w.simMount = &simMount{tb: t, sch: w.s, node: w.sr.id, g: fsclient.NewMount(fsclient.Config{Volume: 1, Mount: 1, SlotLimit: 1 << 20}, 1), write: func() {},
-		handed: w.wasHanded, replied: w.answeredWrite, flushed: w.noteFlush}
+		handed: w.wasHanded, replied: w.answeredWrite, flushed: w.noteFlush, asked: w.seeRead, answers: w.failRead}
 	w.sr.wb = w
 	w.sr.nl.Mount, w.sr.nl.WriteBack = w, wbWriteBack
 	w.kern = sim.NewMount(func() core.Tick { return n.Clock().Read(w.s.Time()).Mono }, w.hist)

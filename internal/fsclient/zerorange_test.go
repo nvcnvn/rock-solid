@@ -511,6 +511,7 @@ func TestADirectReadSeesAZeroRange(t *testing.T) {
 	h.ok(h.write(ino, fh, 6000, pattern(10)))
 	h.successor(h.m.Handles(nil), nil)
 	o := h.open(ino)
+	h.errno(h.sync(fuseproto.OpFsync, ino, o.Fh), EIO)
 	if got := h.read(ino, o.Fh, 0, 20000); o.Flags&fuseproto.OpenDirectIO == 0 || !bytes.Equal(got, pattern(6000)) {
 		t.Fatalf("flags %#x, %d bytes read, want a direct handle and 6000", o.Flags, len(got))
 	}
