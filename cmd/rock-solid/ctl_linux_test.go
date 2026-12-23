@@ -549,7 +549,7 @@ func TestAVoterWhoseFormatFailsStaysUpAndSaysWhy(t *testing.T) {
 		t.Fatalf("the voter's facts never named its format's error: %s", last)
 	}
 	pool := core.NewPool([][]byte{make([]byte, tcp.MaxData+core.BlockSize)}, 0)
-	c, err := tcp.Dial(local(base), core.NodeID{Node: 2}, pool, 5*time.Second)
+	c, err := tcp.Dial(local(base), core.NodeID{Node: 2}, pool, time.Now().Add(5*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
