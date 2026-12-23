@@ -62,24 +62,26 @@ line is linked; this page says what to expect.
 - **`sync` and `syncfs` make nothing durable on a mount:** Linux does not pass them to a FUSE filesystem, so
   bytes a node still buffers are lost if it dies. Use `fsync` or `fdatasync` on each file.
   ([Client design](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#client-design))
-- **Writes lost before `fsync` or `close` show up before the error does.** When a daemon crashes or the
-  pool fills with writes still buffered, the program is told at its next `fsync` or `close` (`EIO`, or
-  `ENOSPC` for space). Before that, a read on that node can end short with no error; after a full pool the
-  file keeps its size and the lost bytes read as zeros. Check the result of `fsync` and `close`, as on any
-  filesystem. A program that opens the file on that node after the loss is told too, at its first `fsync`,
-  until one `fsync` of the file there has failed: so a database whose checkpoint syncs files other processes
-  wrote, such as PostgreSQL, learns of the loss and recovers from its log. Its transactions can fail for
-  minutes first, until that checkpoint or a restart ([PostgreSQL](../how-to/troubleshoot.md#a-files-reads-fail-with-eio-after-a-daemon-crash)).
-  Until that `fsync`, every read of the file on that node fails with `EIO`, and so does `lseek` to its end:
-  the stored bytes, and maybe the size, are older than a write the program was told had worked. Known gap:
-  `stat` and `fstat` cannot fail there, so after a daemon crash they may show the older, smaller size until
-  that `fsync`. A program that finds the end of the file by `fstat` and adds there, as SQLite does, then
-  writes over the place of the lost bytes. A file nobody syncs, such as a log, stays unreadable there until
-  you run `sync -d FILE` ([how](../how-to/troubleshoot.md#a-files-reads-fail-with-eio-after-a-daemon-crash)).
-  After it, a process that had the file open before still gets `EIO` from its reads until its own `fsync`
-  has failed too; reopening the file reads it at once, uncached while such a process has it open. It
-  cannot map the file shared then (`mmap` fails `ENODEV`), and a private mapping (`MAP_PRIVATE`) goes through
-  the cache and can hand the old bytes to a process not yet told. ([Errors after acknowledgment](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/lost-writes.md#lost-writes))
+- **Writes that were not synced can be lost, and the next `fsync` says so.** A daemon crash, a full pool or a
+  node cut off from the cluster can lose writes a program made but had not synced. The program is told at its
+  next `fsync` or `close` (`EIO`, or `ENOSPC` for space). Check the result of both, as on any filesystem.
+    - **The first `fsync` of the file on that node fails,** whichever program calls it, so a database whose
+      checkpoint syncs files other processes wrote, such as PostgreSQL, learns of the loss.
+    - **Until then every read of the file on that node fails with `EIO`,** and so does `lseek` to its end: the
+      stored bytes are older than a write the program was told had worked. Cutting the file to 0 bytes ends it too.
+    - **A program that reads its file before it syncs it does not start until you run one command.** SQLite in
+      WAL mode is one, and restarting it does not help. A log file nobody syncs stays unreadable the same way.
+      [What to run, and what databases need](../how-to/troubleshoot.md#a-files-reads-fail-with-eio-after-a-daemon-crash).
+    - **After that `fsync`,** programs that open the file read what reached the disks. One that had it open
+      before gets `EIO` until its own `fsync` has failed or it opens the file again.
+    - **Known gaps.** `stat` and `fstat` may show the older, smaller size with no error, and a program that adds
+      at that size, as SQLite does, or appends after such a `stat`, writes over the place of the lost bytes. A read can end short with no error
+      just before the failure. After a full pool the file keeps its size, and the lost bytes read as zeros once
+      reported. While a program is still to be told, `mmap` of the newly opened file fails (`ENODEV`) if shared,
+      and can show old bytes if private. A node remembers 65,536 such files; past that it forgets the oldest,
+      and its log says how many.
+
+  ([Lost writes](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/lost-writes.md#lost-writes))
 - **Appending to one file from several nodes needs the file's lock** around each append (`flock` or
   `fcntl`), as on NFS; without it two nodes' records can land over each other. Under the lock each record
   lands whole after the previous holder's, but the file offset the append leaves (`lseek(fd, 0, SEEK_CUR)`)
