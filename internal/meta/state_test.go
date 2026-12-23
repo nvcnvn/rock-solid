@@ -547,14 +547,15 @@ func TestReplayRecords(t *testing.T) {
 	set(s, string(replayKey(1, 49)), "\x00", string(replayKey(1, 50)), "\x00", string(replayKey(0, 10)), "\x00")
 	run(t, s, oldest)
 	got, _ := scanKeys(t, s, replays, PrefixEnd(replays), 100)
-	want := []string{string(replayKey(0, 10)), string(replayKey(1, 50)), string(replayKey(1, 60)), string(replayKey(2, 42))}
+	want := []string{string(replayKey(0, 10)), string(replayKey(1, 0)), string(replayKey(1, 50)), string(replayKey(1, 60)), string(replayKey(2, 42))}
 	if !slices.Equal(got, want) {
-		t.Fatalf("records after oldest 50 from mount 1: %q, want %q", got, want)
+		t.Fatalf("records and mark after oldest 50 from mount 1: %q, want %q", got, want)
 	}
-	// The session leaves the session table: its leader removes its records with an internal Txn.
-	run(t, s, ops(DeleteRange(replays, PrefixEnd(replays))))
-	if r := run(t, s, mkdir); r.FailedCheck != 0 {
-		t.Fatal("a resend after its record was dropped did not run again")
+	if _, err := apply(t, s, mkdir); !errors.Is(err, ErrForgotten) {
+		t.Fatalf("a copy of a request whose record was dropped: %v", err)
+	}
+	if r := run(t, s, other); !r.Replayed {
+		t.Fatal("mount 1's mark refused mount 2's request")
 	}
 }
 

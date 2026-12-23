@@ -70,10 +70,10 @@ func (s *Scheduler) Heal(a, b uint32) {
 }
 
 // StopFaults starts a run's quiet period at the time it returns: the scheduler draws no more crash,
-// reboot, pause, partition, drop, duplicate or clock fault, and every partition and queue heals.
+// reboot, pause, partition, drop, duplicate, late copy or clock fault, and every partition and queue heals.
 // Nodes down or paused come back at their own times, and broken connections fail as they would.
 func (s *Scheduler) StopFaults() core.Tick {
-	s.set.CrashDen, s.set.RebootDen, s.set.PauseDen, s.set.PartitionDen, s.set.DropDen, s.set.DupDen, s.set.ClockDen = 0, 0, 0, 0, 0, 0, 0
+	s.set.CrashDen, s.set.RebootDen, s.set.PauseDen, s.set.PartitionDen, s.set.DropDen, s.set.DupDen, s.set.ClockDen, s.late.den = 0, 0, 0, 0, 0, 0, 0, 0
 	s.cuts, s.queues = s.cuts[:0], s.queues[:0]
 	return s.now
 }
@@ -145,6 +145,9 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
 			it.act.Reply = false
 			s.items = append(s.items, it)
 		}
+		if s.late.den != 0 && s.late.marks(&a.Msg) && s.chance(1, s.late.den) {
+			s.sendLate(n, it)
+		}
 	}
 }
 
@@ -160,6 +163,30 @@ func (s *Scheduler) onLink(c *conn, from core.NodeID) (n int) {
 
 // LinksFull is how many connections LinkQueue broke.
 func (s *Scheduler) LinksFull() int { return s.full }
+
+// lateCopies is what LateCopies set, den 0 for no late copy.
+type lateCopies struct {
+	den   uint64
+	by    core.Tick
+	marks func(*core.Msg) bool
+}
+
+// LateCopies has one in den of the messages marks picks reach their loop a second time, up to by after they were
+// sent and in no order with the rest, as when the loop reads an old connection after a newer one, or takes
+// up a request it held unread. A copy goes with the loop that was to read it.
+func (s *Scheduler) LateCopies(den uint64, by core.Tick, marks func(*core.Msg) bool) {
+	s.late = lateCopies{den, by, marks}
+}
+
+// sendLate puts a late copy of it on its way.
+func (s *Scheduler) sendLate(n *Node, it item) {
+	if b := it.act.Msg.Buf; b != core.NoBuf {
+		it.data = slices.Clone(n.pool.Bytes(b))
+	}
+	it.act.Reply, it.late, it.conn = false, true, 0
+	it.at = s.now + 1 + core.Tick(s.rand.Below(uint64(s.late.by)))
+	s.items = append(s.items, it)
+}
 
 // connect is the connection from's sends to to go on, opening one if from has none; a new one fails first, at to, any older one to has not seen fail, as the peer's driver does when the restarted side connects again.
 // One to an unlisted node never reaches it, so that end sees nothing of it.
@@ -284,12 +311,15 @@ func (s *Scheduler) expire(id uint32, end core.Tick) {
 	}
 }
 
-// head reports whether item i is the first message or PeerLost still on its way from its sender loop to its receiver loop, so each direction delivers in order.
+// head reports whether item i is the first message or PeerLost still on its way from its sender loop to its receiver loop, so each direction delivers in order; a late copy keeps none.
 func (s *Scheduler) head(i int) bool {
 	it := &s.items[i]
+	if it.late {
+		return true
+	}
 	for j := range i {
 		o := &s.items[j]
-		if (o.kind == ChooseDeliver || o.kind == ChoosePeerLost) && o.from == it.from && o.node == it.node && o.loop == it.loop {
+		if !o.late && (o.kind == ChooseDeliver || o.kind == ChoosePeerLost) && o.from == it.from && o.node == it.node && o.loop == it.loop {
 			return false
 		}
 	}
@@ -351,7 +381,9 @@ func (s *Scheduler) deliver(it item, at int) {
 		}
 		if err != nil {
 			s.lose(&it)
-			s.breakConn(&s.conns[s.connIndex(it.conn)])
+			if !it.late {
+				s.breakConn(&s.conns[s.connIndex(it.conn)])
+			}
 			return
 		}
 		copy(to.pool.Bytes(rb), data)

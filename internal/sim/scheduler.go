@@ -180,6 +180,7 @@ type Scheduler struct {
 	connID   uint64
 	cuts     []link
 	queues   []link
+	late     lateCopies
 	choices  []Choice
 	out      []core.Action
 	trace    []byte
@@ -216,6 +217,8 @@ type item struct {
 	// pool's reserve.
 	reserve bool
 	held    core.Tick // when the message first found only room kept from it, 0 for never
+	// late is set on a late copy (LateCopies), on no connection.
+	late bool
 }
 
 // Node is one simulated node: its clocks, disks and buffer pool, and the loops and actors of its current incarnation.

@@ -322,6 +322,41 @@ func TestADuplicateArrivesTwiceInARowAndChangesNothing(t *testing.T) {
 	}
 }
 
+// A late copy of a message arrives once more, after the messages of later connections, with the bytes sent.
+func TestALateCopyArrivesPastItsConnectionAndLaterMessages(t *testing.T) {
+	c := newCluster(1, sim.DefaultSettings(), nodes(2)...)
+	c.s.LateCopies(1, 100*second, func(m *core.Msg) bool { return m.Body[0] == msgRequest && m.Body[1] == 1 })
+	c.ping(0, 1)
+	c.s.Run(1)
+	c.s.Partition(0, 1, false)
+	c.ping(0, 1)
+	c.s.Heal(0, 1)
+	for c.m[0].lostWith == nil {
+		c.s.Run(1)
+	}
+	c.ping(0, 1)
+	c.settle(t)
+	var ids []uint64
+	for _, ev := range c.m[1].received(msgRequest) {
+		ids = append(ids, binary.LittleEndian.Uint64(ev.Msg.Body[1:]))
+	}
+	if !slices.Equal(ids, []uint64{1, 3, 1}) {
+		t.Fatalf("requests %v, want 1's late copy after 3", ids)
+	}
+	if c.live(0) != 0 || c.live(1) != 0 {
+		t.Fatalf("buffers live: %d and %d", c.live(0), c.live(1))
+	}
+	set := sim.DefaultSettings()
+	set.CrashNum, set.CrashDen = 1, 300
+	for seed := range uint64(20) {
+		tc := toy.NewCluster(seed, set, 40, toy.NoBug)
+		tc.Scheduler().LateCopies(5, 20_000, func(*core.Msg) bool { return true })
+		if err := tc.Run(3000); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	}
+}
+
 func TestAPartitionLosesMessagesAndFailsItsConnectionOnceOrNever(t *testing.T) {
 	for _, failAfter := range []core.Tick{1000, 0} {
 		for _, oneWay := range []bool{false, true} {
