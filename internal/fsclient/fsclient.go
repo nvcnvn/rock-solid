@@ -99,20 +99,6 @@ type TxnSend struct {
 	Txn   *meta.Txn
 }
 
-// Opener asks for the credentials of process PID beyond its request's, for a CREATE that opens a
-// file already there; OpenerDone settles Token.
-type Opener struct {
-	Token uint64
-	PID   uint32
-}
-
-// Creds is a process's credentials beyond a request's: its supplementary groups, and Override when
-// it holds CAP_DAC_OVERRIDE.
-type Creds struct {
-	Groups   []uint32
-	Override bool
-}
-
 // Output is what one call into the machine emits; the driver makes its calls in order.
 type Output struct {
 	// Replies holds FUSE reply frames back to back, each starting with its length, and Data the
@@ -253,8 +239,9 @@ type plants struct {
 	// an attribute request of the file is in hand, and setBackUnseen takes a file whose mtime
 	// another node set back after a write for unchanged.
 	lockKeepsAttrs, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked, setBackUnseen bool
-	// piecesApart places each WRITE of an append at the end alone.
-	piecesApart bool
+	// piecesApart places each WRITE of an append at the end alone, and undoCuts takes the kernel's undoing
+	// of a failed direct write for a program's truncate.
+	piecesApart, undoCuts bool
 	// startUnsized leaves the size out of what a mount's start takes from the volume's record, and
 	// overQuota lets a write grow the volume past the room its last sum left.
 	startUnsized, overQuota bool
@@ -408,14 +395,14 @@ type op struct {
 	session uint64
 	fs      meta.FS
 	errno   fuseproto.Errno
-	// asked is a CREATE that asked for its opener's credentials, known that it has them in creds;
+	// asked is a CREATE that asked for its opener's credentials, or a SETATTR for its call, known that it has them in creds;
 	// trunc one with O_TRUNC that truncates the file it opens as a SETATTR of size 0 would.
 	asked, known, trunc bool
 	// opens is a resent CREATE that opens the file its name holds before it would make one, under
 	// the second replay ID, whose record may be its first send's truncate.
 	opens bool
 	// placed is set once an O_APPEND WRITE has its offset, sent by the kernel at from, and by it at
-	// low the first of its call the mount placed.
+	// low the first of its call the mount placed; from is also the size a SETATTR through a handle came with.
 	placed    bool
 	from, low uint64
 	// carry is a SETATTR of times that commits the node's writes acknowledged before it.
@@ -541,6 +528,9 @@ func (m *Machine) done(o *op) {
 
 func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 	m.unanswered(o, trace.FileUnanswered)
+	if o.req.Opcode == fuseproto.OpWrite && !o.copy && o.req.Flags&openDirect != 0 {
+		m.node(o.req.NodeID).failed = true
+	}
 	if m.fenced(&o.req) {
 		errno = EIO
 	} else if m.unsure(o) {
@@ -646,6 +636,9 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 	if r.Opcode == fuseproto.OpRead || r.Opcode == fuseproto.OpWrite {
 		h := m.handles[r.Fh]
 		m.node(r.NodeID).transfer(r, now, h != nil && h.direct)
+		if h != nil && r.Opcode == fuseproto.OpWrite {
+			h.odirect = r.Flags&openDirect != 0
+		}
 	}
 	o.lost = m.lost(r)
 	m.synced(o, trace.FileSync)
@@ -729,24 +722,6 @@ func (m *Machine) ReadFailed(ctx *core.Context, token uint64, out *Output) {
 	if ino != 0 {
 		m.unride(ino, dir, out)
 	}
-}
-
-// OpenerDone hands the CREATE that asked Opener token its opener's credentials, nil when they
-// could not be read, as of a process that exited, which answers EACCES.
-func (m *Machine) OpenerDone(ctx *core.Context, token uint64, c *Creds, out *Output) {
-	m.pool, m.tick = ctx.Pool, ctx.Now
-	w, ok := m.waits[token]
-	if !ok {
-		return
-	}
-	delete(m.waits, token)
-	o := w.o
-	o.pending--
-	o.known = c != nil
-	if c != nil {
-		o.creds.Groups, o.creds.Override = append(o.creds.Groups[:0], c.Groups...), c.Override
-	}
-	m.run(o, out)
 }
 
 // TxnDone settles TxnSend token with its Result or error.

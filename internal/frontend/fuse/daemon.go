@@ -310,18 +310,23 @@ func (d *Daemon) serve(ctx *core.Context, acts []core.Action, limit int) ([]core
 	return acts, d.broken
 }
 
-// flush reads the credentials of each opener the mount asked for, rewrites the mount's state if it
+// flush reads what the mount asked of each process, rewrites the mount's state if it
 // changed, writes the replies it framed and appends its actions to acts.
 func (d *Daemon) flush(ctx *core.Context, acts []core.Action) []core.Action {
 	d.g.Flush(ctx, &d.out, d.opener, d.writeState, d.write)
 	return append(acts, d.out.Actions...)
 }
 
-// opener reads process pid's credentials from /proc, nil when it cannot, as once it exited. Its
+// opener reads the credentials of p's process from /proc, or the call its thread waits in, nil when
+// it cannot, as once it exited. A process's
 // capabilities count only in the daemon's user namespace: root of a namespace of its own holds
 // them over that namespace's objects, not the mount's.
-func (d *Daemon) opener(pid uint32) *fsclient.Creds {
+func (d *Daemon) opener(p fsclient.Opener) *fsclient.Creds {
+	pid := p.PID
 	proc := "/proc/" + strconv.FormatUint(uint64(pid), 10)
+	if p.Call {
+		return &fsclient.Creds{Call: waitsIn(pid, func() ([]byte, error) { return os.ReadFile(proc + "/syscall") })}
+	}
 	b, err := os.ReadFile(proc + "/status")
 	if err != nil || pid == 0 || !parseStatus(b, &d.creds) {
 		return nil

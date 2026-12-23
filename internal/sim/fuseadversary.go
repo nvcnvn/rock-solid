@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"bytes"
 	"encoding/binary"
 	"slices"
 
@@ -13,7 +14,8 @@ import (
 // choices fails. Each is legal as its rule says:
 //   - The daemon reads any request the kernel holds, not the oldest. Requests waiting together
 //     come from different processes, a process waiting on its own, or one is a RELEASE, which
-//     waits behind max_background (fuse_request_send_background, dev.c); any of them could have
+//     waits behind max_background (fuse_request_send_background, dev.c), or they are a direct call's
+//     WRITEs, which keep their order (flush_bg_queue, dev.c); any other of them could have
 //     been queued first, as a process may be preempted after its last step and before it queues
 //     its request. An INTERRUPT goes before every request, and resent requests before the rest
 //     (fuse_dev_do_read and fuse_resend, dev.c).
@@ -47,7 +49,14 @@ func (m *Mount) pick() int {
 	if i := slices.IndexFunc(m.queue, func(f []byte) bool { return binary.LittleEndian.Uint64(f[8:])&fuseproto.UniqueResend != 0 }); i >= 0 {
 		return i
 	}
-	return int(m.adv.Below(uint64(len(m.queue))))
+	f := m.queue[m.adv.Below(uint64(len(m.queue)))]
+	return slices.IndexFunc(m.queue, func(g []byte) bool {
+		return &f[0] == &g[0] || writes(f) && writes(g) && bytes.Equal(f[16:24], g[16:24]) && bytes.Equal(f[32:36], g[32:36])
+	})
+}
+
+func writes(f []byte) bool {
+	return fuseproto.Opcode(binary.LittleEndian.Uint32(f[4:])) == fuseproto.OpWrite
 }
 
 func (m *Mount) mischief() {

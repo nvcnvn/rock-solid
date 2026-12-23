@@ -448,7 +448,7 @@ func (w *wbRun) drain() {
 
 // flush has the mount write its replies to the kernel and make its actions, noting its chunk writes.
 func (w *wbRun) flush(c *core.Context, acts []core.Action) []core.Action {
-	w.g.Flush(c, &w.out, func(uint32) *fsclient.Creds { return &fsclient.Creds{} }, func() {}, w.reply)
+	w.g.Flush(c, &w.out, func(fsclient.Opener) *fsclient.Creds { return &fsclient.Creds{Call: fsclient.CallTruncate} }, func() {}, w.reply)
 	w.ungreet(c)
 	w.budget()
 	for i := range w.out.Actions {

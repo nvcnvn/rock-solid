@@ -16,7 +16,8 @@ import (
 // record, mounted, refusing changes, attach failed and stopped (its release below the format
 // level); Error why it waits, refuses, failed or stopped; Locks "node-local until remount" for a
 // mount whose INIT left locks to its node's kernel; LocksRefused the times another session's lock
-// refused one of its lock requests since the daemon started; SessionAgeUs how long ago it took its
+// refused one of its lock requests since the daemon started; Callers why the daemon can't read which system
+// call sent a truncate, so one after a failed direct write may fail; SessionAgeUs how long ago it took its
 // session, Previous the session before it and PreviousFencedAgeUs how long ago it learned an owner
 // fenced that one (0 if it never did, as when it resumed it); and InHand,
 // while mounted, the daemon's state line by line: its session and lease, the Reads and Txns it
@@ -39,6 +40,7 @@ type Mount struct {
 	Error        string   `json:"error,omitempty" name:"no"`
 	Locks        string   `json:"locks,omitempty" name:"no"`
 	LocksRefused uint64   `json:"locks_refused,omitempty" name:"no"`
+	Callers      string   `json:"callers,omitempty" name:"no"`
 	InHand       []string `json:"in_hand,omitempty" name:"no"`
 
 	SessionAgeUs        core.Tick `json:"session_age_us,omitempty"`

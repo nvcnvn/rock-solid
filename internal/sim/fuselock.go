@@ -62,17 +62,18 @@ func (p *Process) Append(data []byte) {
 	var first [8]byte
 	copy(first[:], data)
 	p.start([OpWords]uint64{FileAppend | p.held(), 0, uint64(len(data)), binary.LittleEndian.Uint64(first[:])})
-	p.appendWhenFree(data)
+	p.whenFree(func() { p.write(int64(p.file.in.size), data) })
 }
 
-func (p *Process) appendWhenFree(data []byte) {
+// whenFree runs f, an append's, once no other append of the file holds the inode lock.
+func (p *Process) whenFree(f func()) {
 	in := p.file.in
 	if in.appending {
-		p.m.block(func() { p.appendWhenFree(data) })
+		p.m.block(func() { p.whenFree(f) })
 		return
 	}
 	in.appending, p.appending = true, true
-	p.write(int64(in.size), data)
+	f()
 }
 
 // AttrDrop is when, on the history's clock, the kernel last discarded an attribute answer this
