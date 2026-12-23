@@ -111,6 +111,8 @@ type nodesRun struct {
 	// wipeOne stops the storage wipes after the first, for a run whose filesystem group's voters
 	// sit on the storage disks: two wipes may take that group's majority, which waits for an operator.
 	wipeOne bool
+	// mayWipe, if set, says as a storage node crashes whether a wipe drawn for it goes ahead.
+	mayWipe func() bool
 	wiped   []chunkstore.RecordedDisk
 	// stormAt and stormFrom are the time and step count the current millisecond began at.
 	stormAt   core.Tick
@@ -522,12 +524,13 @@ func (r *nodesRun) crash(id uint32, d, end core.Tick) {
 		}
 	}
 	d = min(d, end-r.s.Time())
+	may := r.mayWipe == nil || r.mayWipe()
 	r.s.CrashFor(id, d)
 	if id < firstStore && r.voterWipes != nil && r.voterWipes.Chance(1, 4) {
 		r.s.Node(id).Disk(0).Wipe()
 		r.vs[id-firstVoter].wiped = true
 	}
-	if id >= firstStore && r.wipes != nil && r.wipes.Chance(1, 4) {
+	if id >= firstStore && r.wipes != nil && r.wipes.Chance(1, 4) && may {
 		k := r.wipes.Below(uint64(devicesOn[id-firstStore]))
 		r.s.Node(id).Disk(int(k)).Wipe()
 		if d := r.ns[id-firstStore].dms[k].dl.D; d != nil && d.log != 0 {

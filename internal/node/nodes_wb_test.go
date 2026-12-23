@@ -374,7 +374,7 @@ func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 		w := newWbRun(t, seed)
 		w.drawStoreWipes(seed)
 		w.drawBehind(seed)
-		w.wipeOne, w.endPause = true, 2*meta.SessionLease
+		w.wipeOne, w.mayWipe, w.endPause = true, w.hadThreeVoters, 2*meta.SessionLease
 		c, err := w.run()
 		if err == nil {
 			err = w.rejoined()
