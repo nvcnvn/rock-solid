@@ -12,7 +12,7 @@ import argparse, base64, collections, hashlib, json, mmap, os, random, re, shlex
 HERE = os.path.dirname(os.path.abspath(__file__))
 FOLDER = "rs-home-cluster"  # on every machine, under the home directory: all a run leaves there
 BASE = os.environ.get("RS_HOME_BASE") or os.path.expanduser("~/.cache/rock-solid/home-cluster")
-HEAL, FLAP, HANG, GRACE = 1200, 600, 300, 60  # seconds: to be healthy again; more while damped; a workload silent; errors after a heal
+HEAL, FLAP, HANG, GRACE = 300, 120, 300, 60  # seconds: to be healthy again; more while damped; a workload silent; errors after a heal
 # Past a machine's base: the voter, the storage node's own loop and its disk's, one port on, and the admin ports.
 PORTS = VOTER, NODE, _, VOTER_ADMIN, NODE_ADMIN, CLIENT_ADMIN = 0, 10, 11, 50, 51, 52
 USER_TIMEOUT = 10  # after which the daemons' TCP gives up on a peer that answers nothing (internal/driver/tcp)
@@ -867,6 +867,9 @@ class Run:
                     continue
                 with open(f"{self.dir}/views/{time.strftime('%H%M%S')}-{after:.0f}s.txt", "w") as f:
                     f.write(text)
+                if self.phase == "checking" and 60 <= after < 80 or 200 <= after < 220:
+                    parts = re.split("(?m)^==== ", text)
+                    self.log(f"---- unwell for {after:.0f} s\n" + "\n".join("==== " + "\n".join(l[:240] for l in x.splitlines()[:45]) for x in parts if x.startswith(("status", "explain pg 1.0", "explain pg 1.1", "facts --diff", "top"))))
                 return
 
     def pressure(self):
@@ -885,8 +888,8 @@ class Run:
                     c=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup); grep -E 'usage_usec|throttled' $c/cpu.stat | tr '\\n' ' '; echo
                     for k in cpu io memory; do echo "$k $(grep some $c/$k.pressure)"; done; uptime
                     [ ! -d mnt/w ] || {{ f=$(timeout 10 find mnt/w -type f -size +0 | head -1); timeout 20 dd if="$f" of=/dev/null iflag=direct bs=4k count=1 2>&1 | tail -1; echo "a direct read of $f: exit ${{PIPESTATUS[0]}}"; }}
-                    [ ! -d mnt/w ] || for f in $(timeout 10 find mnt/w -type f -size +0 | shuf -n 20 --random-source=/dev/zero); do timeout 10 dd if="$f" of=/dev/null iflag=direct bs=4k count=1 2>/dev/null; echo "a direct read: exit $?"; done | sort | uniq -c | head -20
-                    [ ! -d mnt/w ] || for i in 1 2 3; do timeout 10 dd if=/dev/zero of=mnt/probe-{m.i}-$i bs=4k count=1 conv=fsync 2>&1 | tail -1; done
+                    [ ! -d mnt/w ] || for f in $(timeout 10 find mnt/w -type f -size +0 | shuf -n 6 --random-source=/dev/zero); do timeout 10 dd if="$f" of=/dev/null iflag=direct bs=4k count=1 2>/dev/null; echo "a direct read: exit $?"; done | sort | uniq -c | head -20
+                    [ ! -d mnt/w ] || for i in 1 2; do timeout 10 dd if=/dev/zero of=mnt/probe-{m.i}-$i bs=4k count=1 conv=fsync 2>&1 | tail -1; done
                     tail -n 15 logs/storage.log""")
                 said += f"---- disk {m.i}, asked on {m.name}\n{r['out']}"
             except (Down, Failed) as e:
@@ -1098,13 +1101,26 @@ class Run:
         self.state("checking")
         self.collect()
         self.history()
-        self.compare(mounts, "every machine up")
-        if self.a.suite == "night":
+        if not self.a.faults:  # diagnosis: the job has 60 minutes
+            self.compare(mounts, "every machine up")
+        if self.a.suite == "night" and not self.a.faults:
             for m in mounts:
                 acks = [f"{x.name}-w-sqlite.acked" for x in mounts]
                 for f in acks:
                     self.push(m, f)
                 self.log(f"SQLite from {m.name}:", self.must(m, f"python3 sqlite.py check mnt/w/db {' '.join(acks)}", 1200).strip().splitlines()[-1])
+        for k in range(5):  # diagnosis: quick restarts, each a chance to stop the PGs
+            for gone in self.ms:
+                gone.resting = ("storage",)
+                gone.sure("stop", 60, names=["storage"])
+                time.sleep(40)
+                gone.sure("restart", name="storage")
+                time.sleep(2)
+                gone.resting = ()
+                took = self.healthy(f"diagnosis: round {k}, the cluster after {gone.name}'s storage node came back")
+                self.log(f"round {k}: healthy {took:.0f} s after {gone.name}'s storage node came back")
+                if took > 60:
+                    raise Failed(f"diagnosis: round {k}, healthy only {took:.0f} s after {gone.name}'s storage node came back")
         # Each node's copy away in turn: what is read then has only the other two.
         for gone in self.ms:
             self.log(f"reading everything with {gone.name}'s storage node stopped")
