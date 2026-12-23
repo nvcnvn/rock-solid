@@ -7,10 +7,11 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
-// peerReply is a member's answer to peering: its disk, the newest interval whose decision it persisted for the PG, whether it answers lost (Peering.Lost), its chunks and the versions their copies are images of (Peering.Images), and, for an up member of the interval peered, the missing list the decision gives it and the chunks it persists image entries of.
+// peerReply is a member's answer to peering: its disk, the newest interval whose decision it persisted for the PG, whether it answers lost (Peering.Lost), the run of its store (Peering.Run), its chunks and the versions their copies are images of (Peering.Images), and, for an up member of the interval peered, the missing list the decision gives it and the chunks it persists image entries of.
 type peerReply struct {
 	disk    uint32
 	decided uint32
+	run     uint64
 	lost    bool
 	chunks  []ChunkPeer
 	images  []ChunkVersion

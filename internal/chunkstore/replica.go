@@ -265,12 +265,14 @@ type Replica struct {
 	leaseID  uint64
 	beatAt   core.Tick
 	// answers is the peering requests this disk has yet to answer as a member, peerAt when PeerTimer is armed for, seen the table epoch each holder last reported, persists the missing lists its store persists, drops the chunks it drops for give-ups; peerID numbers peering's requests, persists and drops.
-	answers    []peerAsk
-	peerAt     core.Tick
-	seen       []seenEpoch
-	persists   []persistReq
-	drops      []giveUpDrop
-	peerID     uint64
+	answers  []peerAsk
+	peerAt   core.Tick
+	seen     []seenEpoch
+	persists []persistReq
+	drops    []giveUpDrop
+	peerID   uint64
+	// run names the store's run in its answers to peering, one more as it rebuilds its index.
+	run        uint64
 	peerDisks  []uint32
 	peerChunks []ChunkPeer
 	peerImages []ChunkVersion
@@ -443,8 +445,8 @@ type replicaPlants struct {
 	// reached member outside the interval veto a version every up member holds; writeOnUnfound
 	// orders a write to an unfound chunk; neverUnfound leaves a chunk with no source neither recovering nor unfound;
 	// forgetImage lists the primary's copy though it is the kept version's image, listImageHolder another
-	// member's; frozenImage has a member persist the image entries the decision gave it though its copy
-	// is no longer their image, a restart past a lost record having taken the kept version; mapOnDemote
+	// member's; listPastRestart has a member persist a list made from what an earlier run of its store answered,
+	// sourceUnproven reads a recovery's source whatever version it has, sourceOverGap one with a lost record under it; mapOnDemote
 	// maps a demoted primary's gated versions as a member's; imageOverDroppedRecovery takes the
 	// primary's copy for its image though the version its last recovery was logged under is dropped; keepBelowHeld keeps a version no member holds whole nor as its image though a later one of its interval rests on it.
 	listerVetoes, forgetDoubt, doubtReachedOnly, lostCounts bool
@@ -457,7 +459,8 @@ type replicaPlants struct {
 	skipPastGiveUp                          bool
 	forgetImage                             bool
 	listImageHolder                         bool
-	frozenImage                             bool
+	listPastRestart                         bool
+	sourceUnproven, sourceOverGap           bool
 	mapOnDemote                             bool
 	imageOverDroppedRecovery, keepBelowHeld bool
 	// fenceOnArrival refuses an older incarnation's or fenced session's write when it reaches the
@@ -532,7 +535,7 @@ func NewReplica(cfg ReplicaConfig, st *Store) *Replica {
 	}
 	lc.Resume = max(lc.Resume, lease.DefaultConfig.Resume)
 	base := cfg.Seed % (1 << 23) << 32
-	r := &Replica{cfg: cfg, st: st, lcfg: lc, rng: core.NewRand(cfg.Seed), holder: cfg.Holder, grantor: cfg.Grantor, nextID: base, leaseID: base, peerID: base}
+	r := &Replica{cfg: cfg, st: st, lcfg: lc, rng: core.NewRand(cfg.Seed), holder: cfg.Holder, grantor: cfg.Grantor, nextID: base, leaseID: base, peerID: base, run: max(cfg.Seed, 1)}
 	if r.holder == nil {
 		r.holder = lease.NewHolder(lc)
 	}
@@ -670,11 +673,8 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 			e := &p.PGs[i]
 			pg := core.PGID{Pool: p.ID, Index: uint32(i)}
 			if d, ok := e.primary(); !ok || d != r.cfg.Disk {
-				if first && r.cfg.Restarted && !r.plant.memberNoAsk && slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == r.cfg.Disk }) {
-					a := PGFields{Epoch: t.Epoch, PG: pg, Interval: e.Interval}
-					r.asks = append(r.asks, a)
-					out.note(trace.OutAsk, pgField(pg), uint64(e.Interval), 0, 0, 0)
-					out.Asks = append(out.Asks, a)
+				if first && r.cfg.Restarted && slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == r.cfg.Disk }) {
+					r.memberAsk(pg, e.Interval, out)
 				}
 				continue
 			}
@@ -1522,7 +1522,7 @@ func (r *Replica) finished(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 		r.recoveryWritten(ctx, q, rp, out)
 	case reqRecoverRead:
 		if k := slices.IndexFunc(r.recs, func(rc recovery) bool { return rc.read == rp.ID }); k >= 0 {
-			r.recoveryRead(ctx, k, rp.Buf, rp.Err == nil, errors.Is(rp.Err, disklog.ErrBadChecksum), out)
+			r.recoveryRead(ctx, k, rp.Buf, rp.Version, rp.Err == nil, errors.Is(rp.Err, disklog.ErrBadChecksum), out)
 		} else {
 			freeBuf(ctx, rp.Buf)
 		}

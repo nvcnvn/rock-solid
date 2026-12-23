@@ -430,7 +430,7 @@ func TestOnlyRecoveryRemovesAMissingListEntry(t *testing.T) {
 // is down and disk 3 is its only source. Node 3's disk is then formatted again and comes back as
 // disk 4 while the table still lists disk 3 up there; disk 4 answers no recovery read for disk 3,
 // so disk 1 keeps the chunk listed rather than taking disk 4's empty image over 2.1 (the
-// primary-change run's seed 34 found it). With readOldDisk, the epoch change model's
+// primary-change run's seed 34 found it). With readOldDisk and no check of the version read, the epoch change model's
 // neg-recovery-read-old-disk, disk 1 recovers the chunk from that empty image.
 func TestADiskFormattedAgainAnswersNoRecoveryReadForItsOldID(t *testing.T) {
 	t.Parallel()
@@ -446,7 +446,7 @@ func TestADiskFormattedAgainAnswersNoRecoveryReadForItsOldID(t *testing.T) {
 func formattedSourceRun(t *testing.T, readOldDisk bool, name string) error {
 	c := newRCluster(t, rtable(4, 2))
 	c.conformBegin()
-	c.replicaPlants.readOldDisk = readOldDisk
+	plantAll(c, func(p *replicaPlants) { p.readOldDisk, p.sourceUnproven = readOldDisk, readOldDisk })
 	ch := chunkIn(pg0, 4, 0)
 	c.writeWhole(pg0, ch, 0, 1, 1)
 	c.publish(c.next(func(t *Table) {

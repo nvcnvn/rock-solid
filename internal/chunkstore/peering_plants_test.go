@@ -80,7 +80,8 @@ func TestPlantedPeeringBugsBreakTheFaultRun(t *testing.T) {
 // that reports its interval activated once it decides, before it activates; a primary that recovers
 // only its own copies, whose members, those a drain refilled among them, never reach the copy count;
 // and neg-no-degraded-hold, a write ordered while another up member lists its chunk, here with fewer
-// than min_live clean copies.
+// than min_live clean copies. A recovery from a primary that lacks the chunk needs sourceUnproven too, as the check of the
+// version a recovery read returns stops it.
 func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
 	t.Parallel()
 	budget := seeds.Budget{Seeds: plantBudget}
@@ -93,10 +94,12 @@ func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
 		{"ordered while a member lists the chunk", 3, seeds.For(23, 99), peerPlant{invAckCopies, func(r *primaryRun) { r.c.replicaPlants.noDegradedHold = true }}},
 		{"M7", 58, seeds.For(10, 99), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.storePlants.settleSubset = true }}},
 		{"M8", 8, seeds.For(2, 99), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.replicaPlants.mergeWhileLacking, r.c.replicaPlants.listerOrders = true, true }}},
-		{"recovered from a primary that lacks the chunk", 245, seeds.For(1, 99), peerPlant{invOneVersion, func(r *primaryRun) { r.c.replicaPlants.recoverFromListed = true }}},
+		{"recovered from a primary that lacks the chunk", 245, seeds.For(1, 99), peerPlant{invOneVersion, func(r *primaryRun) {
+			r.c.replicaPlants.recoverFromListed, r.c.replicaPlants.sourceUnproven = true, true
+		}}},
 		{"a list cleared with no source", 190, seeds.For(5, 99), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.replicaPlants.clearNoSource = true }}},
 		{"refused as gone while up", 0, seeds.For(99, 99), peerPlant{invSameInterval, func(r *primaryRun) { r.c.replicaPlants.goneWhileUp = true }}},
-		{"merged on a dropped version", 8, seeds.For(3, 99), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.replicaPlants.mergeOnDropped = true }}},
+		{"merged on a dropped version", 8, seeds.For(3, 99), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.replicaPlants.mergeOnDropped, r.c.replicaPlants.listerOrders = true, true }}},
 		{"edit keeps its interval", 687, seeds.For(1, 100), peerPlant{invOneVersion, func(r *primaryRun) { r.a.plant.editKeepsInterval = true }}},
 		{"old disk ID kept", 2, seeds.For(45, 99), peerPlant{invDiskIDs, func(r *primaryRun) { r.a.keepID = true }}},
 		{"a new disk answers for its old ID", 2, seeds.For(17, 99), peerPlant{invAckedKept, func(r *primaryRun) { r.c.replicaPlants.answerForOldDisk = true }}},

@@ -77,19 +77,18 @@ func wireCases() []wireCase {
 		{"probe", &Probe{ID: 11, Disk: 3}, 0},
 		{"probe_reply", &ProbeReply{ID: 11, Log: 0x0123456789abcdef, Oldest: 1_500_000, Failed: true}, 0},
 		{"peer", &Peering{Kind: KindPeer, ID: 12, PG: wirePG, Disk: 3}, 0},
-		{"peer_reply", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3, Decided: 40, Chunks: []ChunkPeer{
+		{"peer_reply", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3, Run: 77, Decided: 40, Chunks: []ChunkPeer{
 			{Chunk: wireChunk, Whole: MakeVersion(40, 1), Logged: v, Listed: true, Kept: MakeVersion(40, 1)},
 			{Chunk: core.ChunkID{Volume: 2, Inode: 3, Index: 5}, Whole: v, Logged: v, Doubt: v + 1}},
 			Images: []ChunkVersion{{Chunk: core.ChunkID{Volume: 2, Inode: 3, Index: 5}}, {Chunk: core.ChunkID{Volume: 2, Inode: 3, Index: 5}, Version: v}}}, 0},
-		{"peer_reply_empty", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3}, 0},
-		{"peer_reply_full", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3, Decided: 40, Chunks: []ChunkPeer{{Chunk: wireChunk, Whole: v, Logged: v, Full: true}}}, 0},
-		{"peer_reply_no_block", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3, Decided: 40, Chunks: []ChunkPeer{{Chunk: wireChunk, Whole: v, Logged: v, Empty: true}}}, 0},
-		{"peer_reply_lost", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3, Decided: 40, Lost: true, Chunks: []ChunkPeer{{Chunk: wireChunk, Logged: v, Doubt: v}}}, 0},
-		{"persist", &Peering{Kind: KindPersist, ID: 13, PG: wirePG, Disk: 3,
+		{"peer_reply_empty", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3, Run: 77}, 0},
+		{"peer_reply_full", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3, Run: 77, Decided: 40, Chunks: []ChunkPeer{{Chunk: wireChunk, Whole: v, Logged: v, Full: true}}}, 0},
+		{"peer_reply_no_block", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3, Run: 77, Decided: 40, Chunks: []ChunkPeer{{Chunk: wireChunk, Whole: v, Logged: v, Empty: true}}}, 0},
+		{"peer_reply_lost", &Peering{Kind: KindPeerReply, ID: 12, PG: wirePG, Disk: 3, Run: 77, Decided: 40, Lost: true, Chunks: []ChunkPeer{{Chunk: wireChunk, Logged: v, Doubt: v}}}, 0},
+		{"persist", &Peering{Kind: KindPersist, ID: 13, PG: wirePG, Disk: 3, Run: 77,
 			Missing: []ChunkVersion{{Chunk: wireChunk, Version: v}, {Chunk: core.ChunkID{Volume: 2, Inode: 3, Index: 5}}},
 			Images:  []ChunkVersion{{Chunk: core.ChunkID{Volume: 2, Inode: 3, Index: 6}, Version: v}}}, 0},
 		{"persist_ack", &Peering{Kind: KindPersistAck, ID: 13, PG: wirePG, Disk: 3, Decided: 41}, 0},
-		{"persist_ack_relisted", &Peering{Kind: KindPersistAck, ID: 13, PG: wirePG, Disk: 3, Decided: 41, Missing: []ChunkVersion{{Chunk: wireChunk, Version: v}}}, 0},
 		{"persist_ack_refused", &Peering{Kind: KindPersistAck, ID: 13, PG: PGFields{Epoch: 80, PG: wirePG.PG, Interval: 42}, Disk: 3}, 0},
 		{"recover", &Update{Kind: KindRecover, ID: 14, PG: wirePG, Chunk: wireChunk, Len: core.ChunkSize, Version: v, Source: 3}, 3 * core.BlockSize},
 		{"recover_marker", &Update{Kind: KindRecover, ID: 14, PG: wirePG, Chunk: wireChunk, Len: core.ChunkSize, Version: v}, 0},
@@ -378,9 +377,9 @@ func TestWireRejectsVersions(t *testing.T) {
 		mustMalformed(t, "expect_ver", AppendUpdate(nil, &Update{Kind: KindWrite, PG: wirePG, Session: 1, Len: 1, HasExpect: true, Expect: v}), core.BlockSize)
 		mustMalformed(t, "at_ver", AppendRead(nil, &Read{PG: wirePG, Len: 1, HasAt: true, At: v}), 0)
 		mustMalformed(t, "reply version", AppendResponse(nil, &Response{Kind: KindAck, Version: v}), 0)
-		mustMalformed(t, "missing-list entry", AppendPeering(nil, &Peering{Kind: KindPersist, PG: wirePG, Disk: 3, Missing: []ChunkVersion{{Version: v}}}), 0)
+		mustMalformed(t, "missing-list entry", AppendPeering(nil, &Peering{Kind: KindPersist, PG: wirePG, Disk: 3, Run: 77, Missing: []ChunkVersion{{Version: v}}}), 0)
 		for _, c := range []ChunkPeer{{Whole: v}, {Logged: v}, {Listed: true, Kept: v}} {
-			mustMalformed(t, "peering chunk", AppendPeering(nil, &Peering{Kind: KindPeerReply, PG: wirePG, Disk: 3, Chunks: []ChunkPeer{c}}), 0)
+			mustMalformed(t, "peering chunk", AppendPeering(nil, &Peering{Kind: KindPeerReply, PG: wirePG, Disk: 3, Run: 77, Chunks: []ChunkPeer{c}}), 0)
 		}
 	}
 	mustMalformed(t, "replica punch at version 0", AppendUpdate(nil, &Update{Kind: KindReplicaPunch, PG: wirePG, Len: 1}), 0)
@@ -487,16 +486,19 @@ func TestWireRejectsBadFields(t *testing.T) {
 		"peering request with a decision":    {Kind: KindPeer, PG: wirePG, Disk: 3, Decided: 1},
 		"peering request with a list":        {Kind: KindPeer, PG: wirePG, Disk: 3, Missing: []ChunkVersion{{}}},
 		"peering reply from disk 0":          {Kind: KindPeerReply, PG: wirePG},
-		"peering reply with a list":          {Kind: KindPeerReply, PG: wirePG, Disk: 3, Missing: []ChunkVersion{{}}},
+		"peering reply with a list":          {Kind: KindPeerReply, PG: wirePG, Disk: 3, Run: 77, Missing: []ChunkVersion{{}}},
 		"lost on a request":                  {Kind: KindPeer, PG: wirePG, Disk: 3, Lost: true},
-		"lost on a list":                     {Kind: KindPersist, PG: wirePG, Disk: 3, Lost: true},
-		"missing list with chunks":           {Kind: KindPersist, PG: wirePG, Disk: 3, Chunks: []ChunkPeer{{}}},
-		"missing list with a decision":       {Kind: KindPersist, PG: wirePG, Disk: 3, Decided: 1},
+		"lost on a list":                     {Kind: KindPersist, PG: wirePG, Disk: 3, Run: 77, Lost: true},
+		"missing list with chunks":           {Kind: KindPersist, PG: wirePG, Disk: 3, Run: 77, Chunks: []ChunkPeer{{}}},
+		"missing list with a decision":       {Kind: KindPersist, PG: wirePG, Disk: 3, Run: 77, Decided: 1},
 		"persist ack with chunks":            {Kind: KindPersistAck, PG: wirePG, Disk: 3, Decided: 1, Chunks: []ChunkPeer{{}}},
+		"persist ack with a list":            {Kind: KindPersistAck, PG: wirePG, Disk: 3, Decided: 1, Missing: []ChunkVersion{{}}},
+		"peering reply of no run":            {Kind: KindPeerReply, PG: wirePG, Disk: 3},
+		"missing list of no run":             {Kind: KindPersist, PG: wirePG, Disk: 3},
 		"refused persist ack with a list":    {Kind: KindPersistAck, PG: wirePG, Disk: 3, Missing: []ChunkVersion{{}}},
 		"peering request with images":        {Kind: KindPeer, PG: wirePG, Disk: 3, Images: []ChunkVersion{{}}},
 		"persist ack with images":            {Kind: KindPersistAck, PG: wirePG, Disk: 3, Decided: 1, Images: []ChunkVersion{{}}},
-		"chunk unlisted with a kept version": {Kind: KindPeerReply, PG: wirePG, Disk: 3, Chunks: []ChunkPeer{{Kept: 1<<32 | 1}}},
+		"chunk unlisted with a kept version": {Kind: KindPeerReply, PG: wirePG, Disk: 3, Run: 77, Chunks: []ChunkPeer{{Kept: 1<<32 | 1}}},
 	} {
 		mustMalformed(t, what, AppendPeering(nil, p), 0)
 	}
@@ -727,7 +729,7 @@ func TestTraceNamesMessages(t *testing.T) {
 	if got := text(&m); got != "chunk_peer" {
 		t.Fatalf("a peering request is %q", got)
 	}
-	long := &Peering{Kind: KindPeerReply, ID: 1, PG: wirePG, Disk: 7, Chunks: make([]ChunkPeer, 200)}
+	long := &Peering{Kind: KindPeerReply, ID: 1, PG: wirePG, Disk: 7, Run: 77, Chunks: make([]ChunkPeer, 200)}
 	if err := Attach(pool, &m, AppendPeering(nil, long), core.NoBuf); err != nil || m.Len != 0 {
 		t.Fatalf("a long reply attached inline %d bytes: %v", m.Len, err)
 	}

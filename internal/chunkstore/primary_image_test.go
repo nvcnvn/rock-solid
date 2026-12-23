@@ -213,20 +213,20 @@ func leadOffGatedWrite(t *testing.T, plant func(*replicaPlants)) (uint32, Respon
 
 // rep2, min_live 2: v1 is acknowledged on both members; v2 reaches the primary alone, gated, when an edit puts the member
 // first, both up. The new primary's peering keeps v1 with the old primary its image member, but the old primary restarts
-// past a lost record that takes v1 before the decision's persist reaches it, so it lists the chunk instead of persisting
-// the image entry. The new primary's disk is then lost, and v1 reads unfound. With frozenImage the old primary persists
+// past a lost record that takes v1 before the decision's persist reaches it, so it refuses the list, and the next interval
+// lists the chunk. The new primary's disk is then lost, and v1 reads unfound. With listPastRestart the old primary persists
 // the image entry though it holds none of v1, and the read after the loss answers without v1.
-func TestFrozenImageDropsAnAckedWrite(t *testing.T) {
+func TestAListPastARestartDropsAnAckedWrite(t *testing.T) {
 	t.Parallel()
 	for _, plant := range []bool{false, true} {
-		rp, data := frozenImageRun(t, plant)
+		rp, data := listPastRestartRun(t, plant)
 		if dropped := rp.Status == StatusOK && (len(data) == 0 || data[0] != 0x11); dropped != plant {
-			t.Fatalf("frozenImage %v: acknowledged v1 reads %+v % x", plant, rp, data[:min(len(data), 4)])
+			t.Fatalf("listPastRestart %v: acknowledged v1 reads %+v % x", plant, rp, data[:min(len(data), 4)])
 		}
 	}
 }
 
-func frozenImageRun(t *testing.T, frozenImage bool) (Response, []byte) {
+func listPastRestartRun(t *testing.T, plant bool) (Response, []byte) {
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +236,7 @@ func frozenImageRun(t *testing.T, frozenImage bool) (Response, []byte) {
 	ch := chunkIn(pg0, 1, 0)
 	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
 	c.settle()
-	plantAll(c, func(p *replicaPlants) { p.frozenImage = frozenImage })
+	plantAll(c, func(p *replicaPlants) { p.listPastRestart = plant })
 	ms := r.members()
 	p, m := ms[0].Disk, ms[1].Disk
 	pn, mn := c.node(p), c.node(m)
@@ -273,8 +273,8 @@ func frozenImageRun(t *testing.T, frozenImage bool) (Response, []byte) {
 	c.s.Restart(uint32(pn))
 	c.drop = nil
 	c.runFor(2 * RetryAfter)
-	if l := c.listed(pn, ch); (l.ListedIn != 0) == frozenImage {
-		t.Fatalf("frozenImage %v: old primary %+v", frozenImage, l)
+	if got := c.reps[mn].leads[c.reps[mn].lead(pg0)].active; got != plant {
+		t.Fatalf("listPastRestart %v: the interval activated %v", plant, got)
 	}
 	r.lose(m)
 	r.tick(DegradedRefillAfter + 2_000_000)

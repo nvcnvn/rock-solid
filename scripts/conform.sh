@@ -15,8 +15,8 @@
 #                                       first broken invariant, or goes on with CONFORM_RUNON=1, failing
 #                                       when a seed's baseline fails or a plant the check catches fires
 #                                       on some seed and is rejected on none, or over seeds 0 to 39 fires
-#                                       on none; then the late repair's scripted trace, failing unless
-#                                       it passes and its repairLate trace finds no step for a line; then each voter plant's
+#                                       on none; then the scripted plants' traces (late repair, lost answers), failing unless
+#                                       each run's passes and its planted one finds no step for a line; then each voter plant's
 #                                       trace and its unplanted baseline, failing when a baseline fails,
 #                                       a trace gives no data or verdict, or a plant whose rule the check
 #                                       catches passes; then the lease plants, as the epoch plants but
@@ -27,7 +27,7 @@
 #                                       under each of them is rejected at a line
 #   scripts/conform.sh plants resend|slow|rest|rest1|rest2
 #                                       a part of the plants: the resend plants; the primary-change
-#                                       plants of pslow, then the late repair, voter and lease plants; the other
+#                                       plants of pslow, then the scripted, voter and lease plants; the other
 #                                       primary-change plants, or those of them named before "o" (rest1)
 #                                       or from it (rest2), as the gate's four jobs run them
 #   scripts/conform.sh actions          only checks, as lint does, that every action of each model's Next is one a trace line
@@ -62,8 +62,8 @@ export GOFLAGS="${GOFLAGS:+$GOFLAGS }-parallel=2"
 kinds() {
 	case $1 in
 	epoch)
-		echo "fold Fold foldrec FoldRecovered renew Renew adopt Adopt send Send order Order logged Deliver ownlogged OwnLogged committed Answer maydeliver Deliver unready MemberFail" \
-			"gone GoneRefuses pastrefused PastRefuses gonerecover GoneRefusesRecovery mayfail OwnFail ownfail OwnFail full FullRefuses" \
+		echo "fold Fold foldrec FoldRecovered renew Renew adopt Adopt send Send order Order logged Deliver ownlogged OwnLogged committed Answer maydeliver Deliver unready UnheardRefuses" \
+			"gone GoneRefuses pastrefused PastRefuses gonerecover GoneRefusesRecovery unreadyrecover GoneRefusesRecovery mayfail OwnFail ownfail OwnFail full FullRefuses" \
 			"fill Fill failfull FailFull fullread FullLate restart Restart format Format recovered Recover recoveredlate RecoverOver recoveredlate.none RecoverLate" \
 			"mayrecover Recover mayreplay RecoverReplay reported ReportRecovered ask AskNext restartask RestartAsk peer Peer activate Activate plan.mark MarkDisk" \
 			"plan.replace Replace plan.rotate Rotate plan.add Add plan.remove Remove plan.stay Stay plan.drop Drop plan.refill Refill" \
@@ -600,22 +600,27 @@ if [ "${1:-}" = plants ]; then
 		exit $failed
 		;;
 	esac
-	# The late repair's scripted trace passes and, under repairLate, TLC finds no step for its second repaired line.
-	if [ -z "${PLANTS:-}" ] || [[ " $PLANTS " == *" repairLate "* ]]; then
+	# scripted has a test keep a run's trace, which passes, and its trace under plant $1, which TLC finds a line with no step in.
+	scripted() { # plant, test, trace, planted trace
+		[ -z "${PLANTS:-}" ] || [[ " $PLANTS " == *" $1 "* ]] || return 0
 		rm -f "$tmp"/traces/*
-		CONFORM_DIR=$tmp/traces CONFORM_PLANTS=repairLate go test -count=1 ./internal/chunkstore -run '^TestConformScriptedRepair$'
-		each plain "$tmp"/traces/scripted-repair.trace "$tmp"/traces/scripted-repair-late.trace
-		base=$(head -1 "$tmp"/check/scripted-repair/line) late=$(head -1 "$tmp"/check/scripted-repair-late/line)
+		CONFORM_DIR=$tmp/traces CONFORM_PLANTS=$1 go test -count=1 ./internal/chunkstore -run "^$2\$"
+		each plain "$tmp/traces/$3.trace" "$tmp/traces/$4.trace"
+		base=$(head -1 "$tmp/check/$3/line") late=$(head -1 "$tmp/check/$4/line")
 		if [[ $base != ok* ]]; then
-			echo "FAIL repairLate: no evidence, its baseline fails: $base"
+			echo "FAIL $1: no evidence, its baseline fails: $base"
 			failed=1
 		elif [[ $late != *": no step for line "* ]]; then
-			echo "FAIL repairLate: a plant expected rejected at a line, $late"
+			echo "FAIL $1: a plant expected rejected at a line, $late"
 			failed=1
 		else
-			echo "repairLate: caught, $late"
+			echo "$1: caught, $late"
 		fi
-	fi
+	}
+	scripted repairLate TestConformScriptedRepair scripted-repair scripted-repair-late
+	for p in listPastRestart sourceUnproven; do
+		scripted $p TestConformScriptedLostAnswer scripted-$p-base scripted-$p
+	done
 	rm -f "$tmp"/traces/*
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -count=1 -timeout 60m ./internal/raftshard -run '^TestVoterPlantsKeepTraces$'
 	go build -o "$tmp/votersdata" ./tools/votersdata

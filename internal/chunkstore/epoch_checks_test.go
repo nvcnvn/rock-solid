@@ -182,6 +182,10 @@ type epochChecks struct {
 	acked  map[PoolChunk]uint64
 	clean  map[diskChunk]uint64
 	unread map[diskChunk]uint64
+	// mapped is the version of each acknowledged chunk each disk's index last mapped, with the log position a checkpoint must reach to hold it.
+	mapped map[diskChunk]mappedAt
+	// listedSource is each version a decision kept while it listed an up member whose store could serve it, as the epoch model's lw.
+	listedSource map[keptAt]bool
 	// rcvs is the version and interval of each disk's last recovery of an acknowledged chunk, the epoch model's rcv.
 	rcvs map[diskChunk]rcvAt
 	// prims is the primary disk of each PG interval the cluster's table recorded.
@@ -205,6 +209,15 @@ type pgInterval struct {
 type rcvAt struct {
 	version  uint64
 	interval uint32
+}
+
+type keptAt struct {
+	chunk PoolChunk
+	kept  uint64
+}
+
+type mappedAt struct {
+	version, lsn uint64
 }
 
 type diskChunk struct {
@@ -249,7 +262,7 @@ func watchEpochs(c *rcluster, rec *DiskRecord) *epochChecks {
 	x := &epochChecks{c: c, rec: rec, seen: make([]memberSeen, len(c.reps)), epochs: make([]uint64, len(c.reps)),
 		intervals: map[nodePG]uint32{}, activated: map[core.PGID]uint32{}, logs: map[uint32]uint64{},
 		decisions: map[core.PGID]map[uint32][]keptChunk{}, members: map[pgInterval][]Member{}, errs: map[string]error{},
-		writes: map[core.RequestID]PoolChunk{}, updates: map[updateAt]PoolChunk{}, held: map[heldAt]bool{}, persisted: map[persistedAt]uint64{}, acked: map[PoolChunk]uint64{}, clean: map[diskChunk]uint64{}, unread: map[diskChunk]uint64{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
+		writes: map[core.RequestID]PoolChunk{}, updates: map[updateAt]PoolChunk{}, held: map[heldAt]bool{}, persisted: map[persistedAt]uint64{}, acked: map[PoolChunk]uint64{}, clean: map[diskChunk]uint64{}, unread: map[diskChunk]uint64{}, mapped: map[diskChunk]mappedAt{}, listedSource: map[keptAt]bool{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
 	for _, inv := range epochInvariants {
 		c.inv.Register(inv, func() error { return x.errs[inv] })
 	}
@@ -334,7 +347,11 @@ func (x *epochChecks) served(d int) {
 	st := o.Store()
 	for ch := range x.acked {
 		k := diskChunk{o.cfg.Disk, ch}
-		if c, _ := st.Index().Chunk(ch.Pool, ch.Chunk); c.Whole < x.clean[k] {
+		c, _ := st.Index().Chunk(ch.Pool, ch.Chunk)
+		if c.Whole != x.mapped[k].version {
+			x.mapped[k] = mappedAt{c.Whole, st.replayPoint()}
+		}
+		if c.Whole < x.clean[k] {
 			whole := c.Whole
 			if ci, ok := st.chunkOf[ch]; ok {
 				whole, _ = st.gatedHeld(&st.chunks[ci], whole, 0)
@@ -535,6 +552,7 @@ func (x *epochChecks) forward(d int) {
 func (x *epochChecks) decided(r *Replica) {
 	for i := range r.leads {
 		l := &r.leads[i]
+		x.listed(l)
 		if !l.active {
 			continue
 		}
@@ -560,6 +578,24 @@ func (x *epochChecks) decided(r *Replica) {
 				if intervalOf(kc.kept) < k && (j < 0 && kc.kept != 0 || j >= 0 && kc.kept > earlier[j].kept) {
 					x.fail(invKeptAfterDrop, factsf(x.c.facts(kc.chunk, []uint64{kc.kept}, r.cfg.Disk), "interval %d of %v keeps %#x of %v, which interval %d dropped", l.interval, l.pg, kc.kept, kc.chunk, k))
 				}
+			}
+		}
+	}
+}
+
+// listed notes each version lead l's decision keeps while it lists a member that could serve it: by its reply the member
+// lists nothing and holds the version whole, or does once its store drops what it never mapped above it.
+func (x *epochChecks) listed(l *lead) {
+	if l.peer == nil || !l.peer.decided {
+		return
+	}
+	for i := range l.peer.replies {
+		rp := &l.peer.replies[i]
+		for _, cv := range rp.list {
+			if slices.ContainsFunc(rp.chunks, func(c ChunkPeer) bool {
+				return c.Chunk == cv.Chunk && (leftOff(&c, cv.Version) || !c.Listed && slices.Contains(rp.images, cv))
+			}) {
+				x.listedSource[keptAt{PoolChunk{l.pg.Pool, cv.Chunk}, cv.Version}] = true
 			}
 		}
 	}
@@ -631,7 +667,7 @@ func (x *epochChecks) sources() error {
 			for _, k := range l.kept {
 				if k.kept != 0 && k.lacking && !k.unfound && !slices.ContainsFunc(e.Members, func(m Member) bool {
 					return x.canSource(m, l.pg, k.chunk, 0) || x.fullSource(n, l, slices.Index(e.Members, m), m, k.chunk, k.kept)
-				}) && !x.formerSource(l, k.chunk, k.kept) {
+				}) && !x.formerSource(l, k.chunk, k.kept) && !x.formerUnderGated(l, k.chunk, k.kept) {
 					return factsf(x.c.facts(k.chunk, []uint64{k.kept}, memberDisks(e.Members)...), "%s: disk %d keeps %#x of %v, every up member lists it", invHasSource, r.cfg.Disk, k.kept, k.chunk)
 				}
 				a := x.acked[PoolChunk{l.pg.Pool, k.chunk}]
@@ -649,7 +685,7 @@ func (x *epochChecks) sources() error {
 	return nil
 }
 
-// canSource reports whether member m can serve chunk ch of PG pg: if acked is 0, an up member that lists nothing of it or runs no store to say; otherwise one of any mark that held version acked clean when it was acknowledged (as its store next served, if it did not then) or since a recovery a later decision kept, and still held whole when its store last served, holds it whole if running, in its index or in the durable versions its replay gated, as its peering report counts them, and lists nothing, lists only a version above it that it holds at most in part (in doubt or with its last record lost, as the model's log lacks it) though it was that version's primary, or runs no store to say.
+// canSource reports whether member m can serve chunk ch of PG pg: if acked is 0, an up member that lists nothing of it or runs no store to say; otherwise one of any mark that held version acked clean when it was acknowledged (as its store next served, if it did not then) or since a recovery a later decision kept, and still held whole when its store last served, holds it whole if running, in its index or in the durable versions its replay gated, as its peering report counts them, and lists nothing, lists it only as its copy is ahead of a kept version no older, which its next restart brings back (aheadSource), lists only a version above it that it holds at most in part (in doubt or with its last record lost, as the model's log lacks it) though it was that version's primary, or runs no store to say.
 func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked uint64) bool {
 	if m.Mark != MarkUp && acked == 0 {
 		return false
@@ -665,7 +701,16 @@ func (x *epochChecks) canSource(m Member, pg core.PGID, ch core.ChunkID, acked u
 		return c.ListedIn == 0
 	}
 	whole := max(c.Whole, gatedWhole(o.Store(), PoolChunk{pg.Pool, ch}))
-	return held && whole >= acked && (c.ListedIn == 0 || c.Listed > acked && whole < c.Listed && x.prims[pgInterval{pg, intervalOf(c.Listed)}] == m.Disk)
+	return held && whole >= acked && (c.ListedIn == 0 || c.Ahead && c.Listed >= acked && x.aheadSource(o, PoolChunk{pg.Pool, ch}, c) || c.Listed > acked && whole < c.Listed && x.prims[pgInterval{pg, intervalOf(c.Listed)}] == m.Disk)
+}
+
+// aheadSource reports whether the next restart of o's store gives back the version its index lists chunk ch for, by entry
+// c, under a later one it maps, and no decision that kept that version listed a member that could serve it. A checkpoint
+// that holds the later version ends it, as only records past the newest one are replayed: the epoch model has no such
+// checkpoint, so there this is stricter than PrimarySource.
+func (x *epochChecks) aheadSource(o *Replica, ch PoolChunk, c Chunk) bool {
+	m := x.mapped[diskChunk{o.cfg.Disk, ch}]
+	return c.Whole > c.Listed && m.version == c.Whole && o.Store().log.NewestReplay() < m.lsn && !x.listedSource[keptAt{ch, c.Listed}]
 }
 
 // fullSource reports whether the member at place s of the interval, not up, is a source of chunk ch's kept version v
@@ -713,6 +758,25 @@ func (x *epochChecks) formerSource(l *lead, ch core.ChunkID, v uint64) bool {
 		}
 		st := x.c.reps[n].Store()
 		if c, _ := st.Index().Chunk(l.pg.Pool, ch); c.ListedIn == 0 && max(c.Whole, gatedWhole(st, PoolChunk{l.pg.Pool, ch})) == v && c.Version <= v {
+			return true
+		}
+	}
+	return false
+}
+
+// formerUnderGated reports whether a former of lead l that has not answered without chunk ch's kept version v maps exactly
+// v, listing nothing, under a later version it holds gated: its store serves v, though FormerSources in the epoch model
+// asks that v be its newest. It goes when the model counts such a disk (#406).
+func (x *epochChecks) formerUnderGated(l *lead, ch core.ChunkID, v uint64) bool {
+	j, ok := slices.BinarySearchFunc(l.todo, ch, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) })
+	pc := PoolChunk{l.pg.Pool, ch}
+	for f, d := range l.formers {
+		n := x.c.node(d)
+		if !ok || l.todo[j].formerLacks&(1<<f) != 0 || n < 0 || x.c.reps[n] == nil || !x.c.reps[n].Store().Serving() {
+			continue
+		}
+		st := x.c.reps[n].Store()
+		if c, _ := st.Index().Chunk(pc.Pool, ch); c.ListedIn == 0 && c.Whole == v && c.Version == v && gatedWhole(st, pc) > v {
 			return true
 		}
 	}

@@ -308,6 +308,6 @@ func (r *Replica) recoverOverdue(ctx *core.Context, out *ReplicaOutput) {
 			continue
 		}
 		r.leads[i].overdue |= 1 << rc.src
-		r.recoveryRead(ctx, k, core.NoBuf, false, false, out)
+		r.recoveryRead(ctx, k, core.NoBuf, 0, false, false, out)
 	}
 }
