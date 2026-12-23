@@ -61,6 +61,7 @@ var kinds = map[trace.FileStep]kind{
 	trace.FileDrained:      {"drained", true, false, false},
 	trace.FileAdopted:      {"adopted", false, false, true},
 	trace.FileFenced:       {"fenced", false, false, false},
+	trace.FileShown:        {"shown", false, false, true},
 }
 
 // sizes maps byte sizes onto the spec's sizes, counts of regions: a region ends at each size the
@@ -103,7 +104,8 @@ func boolTLA(b bool) string {
 var errLock = errors.New("a shared lock, a flock or a change of a lock's mode, which the spec does not have")
 
 // lines are the spec lines of r. A fence is two, the end of the session's lease before it, which
-// no mount records: its session serves nothing from then on. syncs numbers the FLUSHes and FSYNCs.
+// no mount records: its session serves nothing from then on. So is an attribute answer recorded, as
+// a mount records only one it gives with its lease run out. syncs numbers the FLUSHes and FSYNCs.
 func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 	step, v, w := trace.FileStep(r.Fields[2]), r.Fields[3], r.Fields[4]
 	k, ok := kinds[step]
@@ -121,8 +123,8 @@ func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 		}
 	case trace.FileRefused, trace.FileUnanswered:
 		of = kinds[trace.FileStep(v)].name
-	case trace.FileFenced:
-		return []string{fmt.Sprintf(`[k |-> "lapsed", n |-> %q, dirty |-> TRUE]`, n), fmt.Sprintf(`[k |-> "fenced", n |-> %q, dirty |-> TRUE]`, n)}, nil
+	case trace.FileFenced, trace.FileShown:
+		return []string{fmt.Sprintf(`[k |-> "lapsed", n |-> %q, dirty |-> TRUE]`, n), fmt.Sprintf(`[k |-> %q, n |-> %q, dirty |-> TRUE]`, k.name, n)}, nil
 	}
 	l := fmt.Sprintf(`[k |-> %q, n |-> %q`, k.name, n)
 	if k.sized {
@@ -212,7 +214,7 @@ func module(name string, recs []trace.Record) (string, error) {
 	fmt.Fprintf(&b, "TMaxHandles == %d\n", 1+of(trace.FileOpening))
 	fmt.Fprintf(&b, "TMaxWrites == %d\n", of(trace.FileWrote, trace.FileBuffered))
 	fmt.Fprintf(&b, "TMaxLost == %d\n", of(trace.FileRefused, trace.FileUnanswered, trace.FileLost, trace.FileReleased, trace.FileAdopted))
-	fmt.Fprintf(&b, "TMaxLapses == %d\n", of(trace.FileFenced))
+	fmt.Fprintf(&b, "TMaxLapses == %d\n", of(trace.FileFenced, trace.FileShown))
 	fmt.Fprintf(&b, "TMaxResends == %d\n", of(trace.FileDrain))
 	fmt.Fprintf(&b, "TMaxTruncates == %d\n", of(trace.FileTruncate, trace.FileResize))
 	fmt.Fprintf(&b, "TMaxLocks == %d\n", of(trace.FileLocked, trace.FileSettled, trace.FileLockShared))
