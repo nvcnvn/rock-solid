@@ -29,9 +29,9 @@ func bit(b bool) uint64 {
 	return 0
 }
 
-// traceTxn records what s.txn, the i-th of the entry at index, left of each file it names the
+// traceTxn records what s.txn, the i-th of the entry of term at index, left of each file it names the
 // attributes or the purge entry of; one whose check failed left them as they were.
-func (s *Shard) traceTxn(index uint64, i int) {
+func (s *Shard) traceTxn(index uint64, i int, term uint64) {
 	if s.trace == nil {
 		return
 	}
@@ -57,7 +57,7 @@ func (s *Shard) traceTxn(index uint64, i int) {
 		}
 		if !told {
 			told = true
-			s.trace.note(0, trace.PurgeTxn, index, uint64(i), session)
+			s.trace.note(0, trace.PurgeTxn, index, uint64(i)|term<<32, session)
 		}
 		switch {
 		case k.Tag == InodeAttr && len(sc.KVs) == 0:
