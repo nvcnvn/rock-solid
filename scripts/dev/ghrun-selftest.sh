@@ -222,6 +222,46 @@ for m in "" third0 third1 third2; do
 	la; check "land-after, its base failed, refused: ${m:-no}" "$? $(grep -c 'failed its gate (run 77)' "$T/out")" "1 1"
 	[ -n "$m" ] || check "land-after cancels its own gate's run" "$(cat "$T/cancels")" 78
 done
+# A base's gate run cancelled with no step failed: by its own lander, at once; by hand, once nobody reran it for 10 minutes; not when it is rerun
+# meanwhile, nor while the base's branch, pushed again, runs; its second run cancelled too, it is gone.
+for c in "its lander:1:0:1" "by hand:1:600:1" "rerun:0:0:0" "pushed again:0:0:0" "pushed again, cancelled:1:600:1"; do
+	IFS=: read -r what rc after gone <<<"$c"
+	reset; git push -qf origin main
+	run 77 gate gate/base "$base" completed:cancelled; run 78 gate gate/top "$(git rev-parse HEAD)" in_progress:
+	echo '{"jobs":[{"name":"test","steps":[{"name":"t","conclusion":"cancelled"}]}]}' | tee "$T/runs/77.jobs" >"$T/runs/79.jobs"
+	case $what in
+	"its lander") echo "2026-12-23T12:42:33Z land-after: cancelled run 77 gate/base (its base 0 failed its gate, run 70)" >"$T/state/runs/cancelled.log" ;;
+	rerun) echo 'sed -i.bak "s/completed/in_progress/; s/cancelled//" "$T/runs/77"; rm -f "$T/runs/"*.bak' >"$T/onsleep" ;;
+	"pushed again") run 79 gate gate/base other in_progress: ;;
+	"pushed again, cancelled") run 79 gate gate/base other completed:cancelled ;;
+	esac
+	[ $rc = 1 ] || echo '(($(cat "$T/clock") < C0 + 1800)) || git -C "$T/repo" push -q origin '"$base"':main 2>/dev/null; (($(cat "$T/clock") < C0 + 1800)) || for i in 78 79; do [ ! -e "$T/runs/$i" ] || sed -i.bak "s/in_progress/completed/; s/\"conclusion\":\"\"/\"conclusion\":\"success\"/" "$T/runs/$i"; done; rm -f "$T/runs/"*.bak' >>"$T/onsleep"
+	la; got=$?; t=$(($(cat "$T/clock") - C0))
+	check "land-after, its base's gate cancelled: $what" "$got $(grep -c 'will not land, its gate ended cancelled (run 77): gate/top' "$T/out") $((t >= after && (rc == 0 || t <= after + 120))) $(cat "$T/cancels" 2>/dev/null)" "$rc $gone 1 $([ $gone = 0 ] || echo 78)"
+done
+# A base that passed, or still runs, on one gate branch is not gone when its run on another was cancelled or failed.
+for c in "passed:completed:success:cancelled" "runs:in_progress::cancelled" "passed, the other failed:completed:success:failure"; do
+	IFS=: read -r what status one other <<<"$c"
+	reset; git push -qf origin main
+	run 76 gate gate/base "$base" "$status:$one"; run 77 gate gate/twin "$base" completed:$other; run 78 gate gate/top "$top" completed:success
+	echo "{\"jobs\":[{\"name\":\"test\",\"steps\":[{\"name\":\"t\",\"conclusion\":\"$other\"}]}]}" >"$T/runs/77.jobs"
+	echo '(($(cat "$T/clock") < C0 + 1800)) || git -C "$T/repo" push -q origin '"$base"':main 2>/dev/null' >"$T/onsleep"
+	la; check "land-after, its base gated twice: $what" "$? $(tail -1 "$T/out" | cut -c1-5) $(cat "$T/cancels" 2>/dev/null)" "0 main= "
+done
+# A base that main went on without ends the lander at once: pushed again as a commit that landed, or landed as another commit after it passed.
+# Blog commits on main do not. After 3 hours the lander is taken for one that waits for ever.
+git checkout -q --detach main; echo z >z; git add z; git commit -qm "base, again"; new=$(git rev-parse HEAD)
+git checkout -q --detach main; mkdir -p blogs; echo p >blogs/p.md; git add blogs; git commit -qm post; blog=$(git rev-parse HEAD); git checkout -q main
+for c in "replaced:cancelled:$new:2" "landed as another commit:success:$new:2" "a blog commit:success:$blog:waits"; do
+	IFS=: read -r what one on rc <<<"$c"
+	reset; git push -qf origin "$on":main
+	run 77 gate gate/base "$base" completed:$one; run 78 gate gate/top "$top" completed:success; run 79 gate gate/base "$new" completed:success
+	echo '{"jobs":[{"name":"test","steps":[{"name":"t","conclusion":"cancelled"}]}]}' >"$T/runs/77.jobs"
+	echo '(($(cat "$T/clock") < C0 + 10800)) || { echo waits >"$T/waits"; kill $PPID; }' >"$T/onsleep"; rm -f "$T/waits"
+	la; got=$?; [ ! -e "$T/waits" ] || got=waits
+	check "land-after, main went on: $what" "$got $(grep -c "^base ${base:0:12} will not land: main $on" "$T/out") $(($(cat "$T/clock") - C0 < 300))" "$rc $([ $rc = 2 ] && echo 1 1 || echo 0 0)"
+done
+git push -qf origin main
 
 [ $fail = 0 ] && echo "ghrun-selftest: ok" || cat "$T/out"
 exit $fail
