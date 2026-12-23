@@ -8,6 +8,7 @@
 find "$logs" -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} +
 logs=$(mktemp -d "$logs/$(date +%m%d-%H%M%S)-XXXXXX")
 start=$SECONDS
+checks=()
 while IFS=$'\t' read -r name _ cmd ids; do
 	(
 		s=$SECONDS
@@ -15,8 +16,10 @@ while IFS=$'\t' read -r name _ cmd ids; do
 		bash -c "$cmd" >"$logs/$name.log" 2>&1 </dev/null || rc=$?
 		echo "$rc $((SECONDS - s))" >"$logs/$name.rc"
 	) &
+	checks+=($!)
 done <"$t/runs"
-wait
+# By name: a bare wait of bash 5 also waits for the log's tee (dev_keep_log), which ends after this script.
+wait "${checks[@]}" || true
 
 # One check's odd log must not cost the others their rows.
 set +e

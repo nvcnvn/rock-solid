@@ -146,6 +146,11 @@ git checkout -q main
 git init -q -b main "$T/old"; git -C "$T/old" commit -q --allow-empty -m old; git -C "$T/old" fetch -q "$T/repo" cloud/lane; git -C "$T/old" worktree add -q --detach "$T/new" FETCH_HEAD
 (export HOME=$T/home2 RS_DEV_STATE=$T/state3; "$T/new/scripts/dev/env.sh" >"$T/out"; "$HOME/.claude/bin/res" run --now --cpu 1 --mem 1 -- true); check "the ledger works where the main checkout has none" "$? $(grep -c '^machine.cloud=self 4 8' "$T/out")" "0 1"
 
+# pregate.sh's end, its log kept.
+mkdir "$T/pre"; printf 'lint\t1\ttrue\tlint\ntest-a\t1\techo "boxrun: local (x) at 1"\ttest ./a\n' >"$T/pre/runs"
+(. "$dev/env.sh"; dev_limit 20 bash -c 'set -euo pipefail; . "$0/env.sh"; dev_keep_log pregate; t=$T/pre logs=$T/pre ledger=$T/pre/ledger head=abc; . "$0/pregate-run.sh"' "$dev") >"$T/out" 2>&1
+check "pregate ends, and its checks ran here" "$? $(awk '$4 == "ok" { print $1 $2 }' "$T/out" | paste -s -d' ' -)" "0 lintlocal test-alocal"
+
 # The coordinator's.
 : >"$T/calls"
 while read -r c; do
