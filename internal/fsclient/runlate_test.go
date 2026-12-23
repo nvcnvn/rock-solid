@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -53,18 +54,12 @@ func (r *fsRun) lateOwed(pr *runProc) (core.Tick, bool) {
 	return at, at != 0 && !r.syncFailed(pr.d.k, pr.ino, at, pr.openedAt, pr.op, false)
 }
 
-// lateLoss reports whether pr's last call, an fsync, may fail with a loss of before its handle's
-// open, or of its session's end, that no fsync reported by then.
-func (r *fsRun) lateLoss(pr *runProc) bool {
-	k := pr.d.k
-	for _, ts := range [][]core.Tick{r.adopt.lossAt[k][pr.ino], r.takes[k]} {
-		for _, t := range ts {
-			if t <= pr.openedAt && !r.syncFailed(k, pr.ino, t, pr.openAt, pr.op, true) {
-				return true
-			}
-		}
-	}
-	return false
+// lossPending reports whether op i, on ino on daemon k's node, may fail with a loss no fsync reported:
+// the machine held one at some time in [from, by], and by the history no fsync had failed with it.
+func (r *fsRun) lossPending(k int, ino uint64, from, by core.Tick, i int) bool {
+	return slices.ContainsFunc(r.adopt.unreported[k][ino], func(w [2]core.Tick) bool {
+		return overlaps(w, from, by) && !r.syncFailed(k, ino, w[0], from, i, true)
+	})
 }
 
 // lateReported checks pr's last call, if an fsync that returned 0, against the losses of before its
