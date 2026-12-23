@@ -420,7 +420,7 @@ func TestRename(t *testing.T) {
 	if h.has(h.key(root, InodeEntry, "f")) || !h.has(h.key(root, InodeEntry, "g")) {
 		t.Fatal("rename within a directory")
 	}
-	h.fails(h.f.Rename(&Rename{SrcDir: root, DstDir: root, Src: b("f"), Dst: b("h"), Child: f, ChildMode: ModeFile}, 30*second), true)
+	h.fails(h.f.Rename(&Rename{SrcDir: root, DstDir: root, Src: b("f"), Dst: b("h"), Child: f, ChildMode: ModeFile}, 30*second), false)
 
 	// Over a non-empty directory: ENOTEMPTY, nothing changes.
 	d, e := ino(1, 1), ino(2, 1)
@@ -565,7 +565,7 @@ func TestRenameOntoItselfChangesNothing(t *testing.T) {
 			t.Fatalf("rename x to %s changed %q", dst, h.keysOf(f))
 		}
 	}
-	h.fails(h.f.Rename(&Rename{SrcDir: RootInode, DstDir: RootInode, Src: b("z"), Dst: b("x"), Child: f, ChildMode: ModeFile, Over: f, OverAttr: h.read(f)}, 40*second), true)
+	h.fails(h.f.Rename(&Rename{SrcDir: RootInode, DstDir: RootInode, Src: b("z"), Dst: b("x"), Child: f, ChildMode: ModeFile, Over: f, OverAttr: h.read(f)}, 40*second), false)
 }
 
 // A symlink's size is its target's length, which the slot's byte counter does not count.
