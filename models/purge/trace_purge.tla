@@ -69,13 +69,17 @@ Txn(l) ==
             \/ RemoveRun /\ took' = "RemoveRun"
     /\ Left(l) /\ UNCHANGED kept
 
+\* Whether node n has file i open, with no close of it on its way.
+Holds(n, i) == i \in opens[n] /\ <<n, i>> \notin closing
+
 Line(l) ==
     \/ l.k = "txn" /\ Txn(l)
     \/ /\ l.k = "begin"
        /\ Same /\ took' = "stutter" /\ born' = born \cup {l.n} /\ UNCHANGED <<closing, re, young, sent>>
-    \* A client goes by a lookup, which an unlink may follow: the owner refuses its open.
+    \* A client goes by a lookup, which an unlink may follow: the owner refuses its open. One that has the file open
+    \* registers it again for its next handle, and closes it with the last.
     \/ /\ l.k = "opening"
-       /\ IF linked[l.i] /\ opening[l.n][l.i] = "no" THEN Open(l.n, l.i) /\ took' = "Open" ELSE Same /\ took' = "stutter"
+       /\ IF linked[l.i] /\ opening[l.n][l.i] = "no" /\ ~Holds(l.n, l.i) THEN Open(l.n, l.i) /\ took' = "Open" ELSE Same /\ took' = "stutter"
        /\ UNCHANGED kept
     \* An open sent again, as its answer was lost, finds itself registered.
     \/ /\ l.k = "open" /\ ~grace
@@ -86,7 +90,7 @@ Line(l) ==
     \* nothing: the spec has none.
     \/ /\ l.k = "opened" /\ UNCHANGED kept
        /\ \/ opening[l.n][l.i] = "answer" /\ Answer(l.n, l.i) /\ took' = "Answer"
-          \/ Acked(l.n) /\ Same /\ took' = "stutter"
+          \/ (Acked(l.n) \/ Holds(l.n, l.i)) /\ Same /\ took' = "stutter"
     \/ /\ l.k = "released" /\ Same /\ took' = "stutter" /\ UNCHANGED <<re, born, young, sent>>
        /\ \/ l.i \in opens[l.n] /\ closing' = closing \cup {<<l.n, l.i>>}
           \/ Acked(l.n) /\ UNCHANGED closing
@@ -250,6 +254,9 @@ Between(l) ==
     \/ l.k = "ack" /\ FenceApply(l.n) /\ took' = "FenceApply" /\ UNCHANGED kept
     \/ l.k = "open" /\ opening[l.n][l.i] = "changed" /\ Answer(l.n, l.i) /\ took' = "Answer" /\ UNCHANGED kept
     \/ l.k = "reclaimed" /\ \E i \in Inodes \ re[l.n] : l.n \notin reg[i] /\ Unheard(l.n, i)
+    \* A write that gave up before its chunk write has no line. The kernel closes the file once it returned.
+    \/ /\ l.k = "close" /\ UNCHANGED kept
+       /\ \E w \in writes : w.n = l.n /\ w.i = l.i /\ w.st = "raise" /\ WriteFails(w) /\ took' = "WriteFails"
     \* A client opens a file again once its close was answered: with an error if the registration is still there.
     \/ l.k = "opening" /\ Unheard(l.n, l.i)
     \/ l.k = "txn" /\ \E i \in Inodes, n \in Nodes : l.f[i].gone /\ n \notin reg[i] /\ Unheard(n, i)
