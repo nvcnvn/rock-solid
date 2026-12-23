@@ -82,4 +82,6 @@ const (
 	FileResends
 	// FileUnanswered: step dirty, a Txn recorded as step ended with no answer that says whether it changed anything.
 	FileUnanswered
+	// FileShown: 0 dirty, a LOOKUP or GETATTR answered while the session's lease has run out, which no mount may do.
+	FileShown
 )
