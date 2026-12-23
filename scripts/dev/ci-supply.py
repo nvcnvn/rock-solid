@@ -152,9 +152,24 @@ def advise(key, text):
     advice.append((key, text))
 
 
-# Idle by the gate plan's own rules (the Mac's ledger, conform on sys2, the box's load), as tryrun.sh asks: an online
-# runner the plan would refuse is no reason to re-plan.
-unused = sh(["env", f"MAC_RUNNERS={SNAP['mac_runners']}", f"GH_SNAPSHOT={ENV['state']}/runs/github.json",
+def ask(m, command):
+    """ask returns what the machine answers, "" for none; a VM is asked too, as boxrun.sh asks it."""
+    return sh(m.ssh[:1] + ["-o", "ConnectTimeout=5"] + m.ssh[1:] + [command], timeout=20) if m.ssh else ""
+
+
+box = "" if "box" not in MACHINES else ask(MACHINES["box"], r'''
+held=free; flock -n ~/.cache/rock-solid/heavy.lock true || held=held
+echo "lock $held, load $(cut -d' ' -f1-3 /proc/loadavg)"
+~/runs/res ls | sed -nE 's/^  (running|backfill) .* ([0-9]+)m  pid [0-9]+  (.*)/  \2 min \3/p' | cut -c1-120''').strip()
+# Idle by the gate plan's own rules, as tryrun.sh asks: an online runner the plan would refuse is no reason to re-plan. The plan runs on the
+# box and reads its load there, so it is asked for here, a silent box counting as a busy one. The Mac's free cpu is the less of what its
+# heartbeat told GitHub, which the plan goes by, and what its ledger has now, which a job would wait for.
+load = re.search(r"load ([\d.]+)", box)
+mac_runners, now = SNAP["mac_runners"], sh([ENV["main"] + "/scripts/mac-runners.sh", "free"]).split()
+if now and "@" in mac_runners:
+    beat, _, told = mac_runners.partition(":")
+    mac_runners = f"{beat}:{min(int(told or now[0]), int(now[0]))}"
+unused = sh(["env", f"MAC_RUNNERS={mac_runners}", f"GH_SNAPSHOT={ENV['state']}/runs/github.json", f"SYS2_LOAD={load[1] if load else 99}",
            f"SYS2_ONLINE={'yes' if online['sys2'] else ''}", f"GH_REPO={R}",
            ENV["main"] + "/scripts/gate-plan.sh", "--self-hosted"]).split()
 idle = " ".join(f"{c}:{n}" for c, n in zip(unused[::2], unused[1::2]) if n != "0")
@@ -179,15 +194,6 @@ if gate_q:
     for h in hogs:
         advise(f"hosted {h.split()[0]}", f"{h} while a gate queues hosted jobs (dev work first).")
 
-def ask(m, command):
-    """ask returns what the machine answers, "" for none; a VM is asked too, as boxrun.sh asks it."""
-    return sh(m.ssh[:1] + ["-o", "ConnectTimeout=5"] + m.ssh[1:] + [command], timeout=20) if m.ssh else ""
-
-
-box = "" if "box" not in MACHINES else ask(MACHINES["box"], r'''
-held=free; flock -n ~/.cache/rock-solid/heavy.lock true || held=held
-echo "lock $held, load $(cut -d' ' -f1-3 /proc/loadavg)"
-~/runs/res ls | sed -nE 's/^  (running|backfill) .* ([0-9]+)m  pid [0-9]+  (.*)/  \2 min \3/p' | cut -c1-120''').strip()
 say("")
 say("box: " + (box or "unreachable"))
 if box.startswith("lock held"):
