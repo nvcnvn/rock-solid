@@ -689,6 +689,7 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 			}
 			if sh := a.Shard(); sh != nil {
 				sh.Raft().SetMaintenance(o.Maint)
+				sh.SetFormat(o.Format)
 			}
 		}
 		d.report(ctx, out)

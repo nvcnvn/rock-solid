@@ -23,7 +23,7 @@ format/neg-finalize-lower	none	Two layers hold the rule, so cutting one breaks n
 format/neg-keep-running	node.keepRunning	TestAProcessStopsOnALevelAboveItsRelease
 format/neg-no-halt	none	A replica cannot apply an entry it cannot decode: it halts at it (shard.go's decodes check, TestAFollowerHaltsAtAnEntryItCannotDecode), and going on past it is the halt plant applyPastHalt, which the auditor catches
 format/neg-old-ctl-leads	meta.oldLeads	TestAVoterBelowTheFormatLevelNeverLeads	meta.oldLeads	TestAVoterRestartedBelowTheFormatLevelStops
-format/neg-write-ungated	open	Format-level writes gated
+format/neg-write-ungated	meta.writeUngated	TestAnEntryFormatWaitsForTheFormatLevel
 epoch/neg-accept-old-report	chunkstore.oldReport	TestPlantedPeeringBugsBreakTheOracle
 # ackOnLoneCopy fires on none of conform's seeds 0 to 39 since image members count as copies (#149), so
 # conform.sh no longer expects it caught; TestPlantedPeeringBugsBreakTheOracle's fault run (seed 291) pins it.

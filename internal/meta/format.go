@@ -7,9 +7,34 @@ import (
 	"slices"
 )
 
-// refuses stops the host for good when its group committed a format level above its release, as
-// it could not read what that level allows, and reports whether it did.
+// laterFormat is the entry format of the release after this one's, level 2, which holds Txns as entryFormat
+// does: no build writes it yet, and only tests run a replica of that release.
+const laterFormat = verdictFormat + 1
+
+// newestFormat is the newest entry format a build of release decodes.
+func newestFormat(release uint32) byte {
+	if release > 1 {
+		return laterFormat
+	}
+	return verdictFormat
+}
+
+// SetFormat gives the replica the cluster's format level as its node learned it.
+func (s *Shard) SetFormat(level uint32) { s.format = max(s.format, level) }
+
+// txnFormat is the format the replica writes an entry of Txns in: the newest it decodes that the level it
+// learned allows, as a voter still on the release before, or rolled back to it, would halt at a newer one.
+func (s *Shard) txnFormat() byte {
+	if s.newest >= laterFormat && (s.format > 1 || s.writeUngated) {
+		return laterFormat
+	}
+	return entryFormat
+}
+
+// refuses gives the replica the format level its group committed, and stops the host for good when that is above
+// its release, as it could not read what that level allows, and reports whether it did.
 func (h *CtlHost) refuses(level uint32, out *CtlHostOutput) bool {
+	h.shard.SetFormat(level)
 	if h.release == 0 || level <= h.release || h.plant.oldLeads {
 		return false
 	}
