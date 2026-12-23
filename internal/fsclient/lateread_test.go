@@ -60,10 +60,12 @@ func TestWhatEndsTheReadsALossFails(t *testing.T) {
 		end  func(h *mount, ino, late uint64)
 		ends bool
 	}{
-		"sync(1)": {func(h *mount, ino, _ uint64) {
+		"sync(1), and an open since": {func(h *mount, ino, late uint64) {
 			s := h.openAs(ino, rdonly).Fh
 			h.errno(h.sync(fuseproto.OpFsync, ino, s), EIO)
 			h.close(ino, s, 0)
+			h.errno(h.sync(fuseproto.OpFlush, ino, late), 0)
+			h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: late}))
 		}, true},
 		"a cut to 0": {func(h *mount, ino, _ uint64) {
 			h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize}}))
@@ -114,6 +116,9 @@ func TestWhatEndsTheReadsALossFails(t *testing.T) {
 				t.Fatalf("the facts name %d long after its last failed read", got)
 			}
 			c.end(h, ino, late)
+			if h.m.handles[late] == nil {
+				late = h.openAs(ino, rdwr).Fh
+			}
 			if e := h.readErrno(ino, late); (e == 0) != c.ends {
 				t.Fatalf("a read after it answered errno %d; it ends the failing: %v", e, c.ends)
 			}
@@ -145,6 +150,98 @@ func TestARemovedFilesLossIsLetGoOf(t *testing.T) {
 	}
 }
 
+// A writer its own fsync told reads on, though a reader that opened the file beside the loss, and never
+// syncs, keeps it open: that one reads around the kernel's pages, so the writer's fill none for it.
+func TestAToldWriterReadsBesideALateReader(t *testing.T) {
+	h, ino, fh := losing(t)
+	h.crash()
+	late := h.openAs(ino, rdonly).Fh
+	h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
+	if e := h.readErrno(ino, fh); e != 0 {
+		t.Fatalf("a read of the writer's handle answered errno %d", e)
+	}
+	if e := h.readErrno(ino, late); e != EIO {
+		t.Fatalf("a read of the late handle, told nothing, answered errno %d", e)
+	}
+}
+
+// The fsync that reports a loss tells its own handle only: PostgreSQL's checkpointer panics on it, and
+// until that stopped the other backends, one of them could read the old page and log it. Each handle
+// opened before the report fails its reads until its own fsync has, or the lost bytes are in the file
+// no more, across another crash too; one opened after it reads, around the kernel's pages, which a
+// cached handle not told would take the old bytes from with no READ to fail.
+func TestAReportEndsNoReadsFailingOfTheOtherHandles(t *testing.T) {
+	cut := func(h *mount, ino, _ uint64) {
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize}}))
+	}
+	for name, c := range map[string]struct {
+		after func(h *mount, ino, backend uint64)
+		ends  bool
+	}{
+		"nothing":       {func(*mount, uint64, uint64) {}, false},
+		"another crash": {func(h *mount, _, _ uint64) { h.crash() }, false},
+		"the close of a copied descriptor": {func(h *mount, ino, backend uint64) {
+			h.errno(h.sync(fuseproto.OpFlush, ino, backend), 0)
+		}, false},
+		"its own fsync": {func(h *mount, ino, backend uint64) { h.errno(h.sync(fuseproto.OpFsync, ino, backend), EIO) }, true},
+		"a cut to 0":    {cut, true},
+		"its last name's removal": {func(h *mount, _, _ uint64) {
+			h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, ino, fh := losing(t)
+			h.lookup(meta.RootInode, "f")
+			h.crash()
+			h.close(ino, fh, EIO)
+			h.send(fuseproto.Request{Opcode: fuseproto.OpForget, NodeID: ino, NLookup: 1 << 40})
+			h.lookup(meta.RootInode, "f")
+			checkpointer, backend := h.openAs(ino, rdwr).Fh, h.openAs(ino, rdwr).Fh
+			h.errno(h.sync(fuseproto.OpFsync, ino, checkpointer), EIO)
+			c.after(h, ino, backend)
+			if e := h.readErrno(ino, backend); (e == 0) != c.ends {
+				t.Fatalf("a read of a handle opened before the report answered errno %d; it ends the failing: %v", e, c.ends)
+			}
+			size := fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: backend}
+			if errno, _ := h.reply(h.send(size)); (errno == 0) != c.ends {
+				t.Fatalf("SEEK_END of a handle opened before the report answered errno %d; it ends the failing: %v", errno, c.ends)
+			}
+			if name == "its last name's removal" {
+				return
+			}
+			valid, _, _, err := fuseproto.DecodeAttrOut(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})))
+			if err != nil || !c.ends && valid != 0 {
+				t.Fatalf("a stat gave attributes good for %d s, from which the kernel answers SEEK_END: %v", valid, err)
+			}
+			later := h.openAs(ino, rdwr)
+			if !c.ends && later.Flags&fuseproto.OpenDirectIO == 0 {
+				t.Fatal("a handle opened after the report fills the kernel's pages, which one not told reads")
+			}
+			for _, told := range []uint64{checkpointer, later.Fh} {
+				if e := h.readErrno(ino, told); e != 0 {
+					t.Fatalf("a read of a handle told, or opened after the report, answered errno %d", e)
+				}
+			}
+		})
+	}
+}
+
+// The open file whose copied descriptor a child's exit closed keeps failing its reads: nobody read the
+// error that close returned.
+func TestACopiedDescriptorsCloseEndsNoReadsFailing(t *testing.T) {
+	h, ino, fh := losing(t)
+	h.crash()
+	h.errno(h.sync(fuseproto.OpFlush, ino, fh), EIO)
+	h.errno(h.sync(fuseproto.OpFsync, ino, h.openAs(ino, rdwr).Fh), EIO)
+	if e := h.readErrno(ino, fh); e != EIO {
+		t.Fatalf("a read of the writer's handle answered errno %d, want EIO", e)
+	}
+	h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
+	if got := h.read(ino, h.openAs(ino, rdwr).Fh, 0, 8); string(got) != "old" {
+		t.Fatalf("read %q once every handle was told, want the stored bytes", got)
+	}
+}
+
 // A failed read waiting to be logged hides no later loss of the file from the log or the count.
 func TestAFailedReadHidesNoLossNobodyHeard(t *testing.T) {
 	h, ino, fh := losing(t)
@@ -170,5 +267,18 @@ func TestALateReadOfTheBytesBeforeALossFailsTheMountsRun(t *testing.T) {
 		return breaks(r.run(), invLossUnread)
 	}) {
 		t.Errorf("the scan from seed 0 broke no %q", invLossUnread)
+	}
+}
+
+// Planted, an fsync that tells every handle of the file of a loss, not its own alone, fails the mounts' run.
+func TestAReportThatTellsEveryHandleFailsTheMountsRun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
+	if !seeds.Catch(t, &budget, 10, seeds.For(40, 59), func(seed uint64) (bool, error) {
+		r := newFSRun(t, seed, plants{reportTellsAll: true})
+		r.writeBack, r.adopting = true, true
+		r.inv.Only(invLossUnread)
+		return breaks(r.run(), invLossUnread)
+	}) {
+		t.Errorf("the scan from seed 10 broke no %q", invLossUnread)
 	}
 }

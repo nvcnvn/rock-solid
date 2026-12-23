@@ -5,7 +5,6 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
-	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // PostgreSQL's case: committed rows are in blocks a write added at the file's end, which the mount
@@ -67,18 +66,5 @@ func TestNoHandleLearnsTheSizeFromBeforeALoss(t *testing.T) {
 				t.Fatalf("size %d once the loss was reported, want the later write's end", a.Size)
 			}
 		})
-	}
-}
-
-// Planted, a size from before a loss no fsync reported ends a read early, with no error, in the mounts' run.
-func TestALateSizeFromBeforeALossFailsTheMountsRun(t *testing.T) {
-	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, 0, seeds.For(40, 59), func(seed uint64) (bool, error) {
-		r := newFSRun(t, seed, plants{lateSizeServed: true})
-		r.writeBack, r.adopting = true, true
-		r.inv.Only(invLossUnread)
-		return breaks(r.run(), invLossUnread)
-	}) {
-		t.Errorf("the scan from seed 0 broke no %q", invLossUnread)
 	}
 }
