@@ -40,7 +40,7 @@ const (
 	invWbGranted  = "no granted flush is refused for space"
 	invWbAnswered = "no flush goes granted under a session before an answer gave that session a grant"
 	invWbBudget   = "node 4 buffers no write past the grant the leader's last answer taken gave it, none for an answer to a heartbeat older than its last MaxUnanswered, nor once flushes since that answer's heartbeat and what is buffered reach (1+ReuseBudget) grants"
-	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed, and a read while its file has a loss no fsync reported"
+	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed, and a read or fsync while its file has a loss no fsync reported, and neither a read nor an fsync passes over a loss of before its handle's open"
 	invWbKernel   = "the kernel takes every reply"
 	invWbLacks    = "each primary's facts count a member lacking chunk copies at its place exactly where short has its bit, adding up to lacking, and each recovery read out names another disk"
 	invWbHeld     = "once the quiet time's give-ups are made, some disk holds whole each chunk's newest acknowledged version or a later one"
