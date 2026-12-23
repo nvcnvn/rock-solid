@@ -571,9 +571,16 @@ func (f *FS) Unlink(dir uint64, name []byte, child uint64, a *Attr, now int64) e
 	return f.end()
 }
 
-func (f *FS) drop(dir uint64, name []byte, child, mode uint64, now int64) {
+// named checks that name in dir still is child's entry, as read, and returns its key. It is not final, as it
+// also fails once another node gave the name to another inode: only a read that finds no entry is ENOENT.
+func (f *FS) named(dir uint64, name []byte, child, mode uint64) []byte {
 	d := f.key(dir, InodeEntry, name)
-	f.op(Check(d, f.entry(child, mode), true))
+	f.op(Check(d, f.entry(child, mode), false))
+	return d
+}
+
+func (f *FS) drop(dir uint64, name []byte, child, mode uint64, now int64) {
+	d := f.named(dir, name, child, mode)
 	f.op(Delete(d))
 	if c := f.folded(dir, name); c != nil {
 		f.op(Delete(c))
@@ -605,11 +612,9 @@ func (f *FS) Rename(r *Rename, now int64) error {
 		return ErrAncestry
 	}
 	f.begin(slotOf(r.DstDir))
-	src := f.key(r.SrcDir, InodeEntry, r.Src)
-	f.op(Check(src, f.entry(r.Child, r.ChildMode), true))
-	dst := f.key(r.DstDir, InodeEntry, r.Dst)
+	src := f.named(r.SrcDir, r.Src, r.Child, r.ChildMode)
 	if r.Over == r.Child {
-		f.op(Check(dst, f.entry(r.Child, r.ChildMode), false))
+		f.named(r.DstDir, r.Dst, r.Child, r.ChildMode)
 		return f.end()
 	}
 	f.op(Delete(src))
@@ -618,8 +623,10 @@ func (f *FS) Rename(r *Rename, now int64) error {
 		f.op(Delete(cs))
 	}
 	c := f.folded(r.DstDir, r.Dst)
+	var dst []byte
 	switch {
 	case r.Over == 0:
+		dst = f.key(r.DstDir, InodeEntry, r.Dst)
 		f.op(CheckAbsent(dst, false))
 		switch {
 		case c == nil:
@@ -629,12 +636,12 @@ func (f *FS) Rename(r *Rename, now int64) error {
 			f.op(CheckAbsent(c, true))
 		}
 	case r.OverAttr.Mode&ModeType == ModeDir:
-		f.op(Check(dst, f.entry(r.Over, r.OverAttr.Mode), false))
+		dst = f.named(r.DstDir, r.Dst, r.Over, r.OverAttr.Mode)
 		f.op(CheckEmpty(f.bound(r.Over, InodeEntry), f.bound(r.Over, InodeEntry+1), true))
 		f.op(DeleteRange(f.bound(r.Over), f.bound(r.Over+1)))
 		f.op(Update(f.key(r.DstDir, InodeAttr, nil), AttrNlink, Add, 1<<64-1))
 	default:
-		f.op(Check(dst, f.entry(r.Over, r.OverAttr.Mode), false))
+		dst = f.named(r.DstDir, r.Dst, r.Over, r.OverAttr.Mode)
 		f.unlink(r.Over, r.OverAttr, now)
 	}
 	f.op(Put(dst, f.entry(r.Child, r.ChildMode)))

@@ -31,6 +31,7 @@ func (d *daemon) start() {
 		mk.d = d
 		d.n.AddActor(d.loop, mk)
 	}
+	d.startSwappers()
 }
 
 // makes reports whether mk is to make its next call: an adopting daemon is ready before the volume's

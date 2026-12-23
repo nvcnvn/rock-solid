@@ -1,0 +1,59 @@
+# Namespace operations
+
+What a mount's daemon does with a call on names or attributes rather than data: `create`, `mkdir`, `link`, `unlink`, `rmdir`, `rename`, `setattr` and the xattr calls. Each is one [MetaStore transaction](metastore-keys.md#metastore-keys-and-transactions) that checks what the daemon read. This page owns what the caller gets when another node changes the same name meanwhile, and when a call is sent again.
+
+| Piece | Where |
+| --- | --- |
+| The calls | `internal/fsclient`: `ns.go`, `rename.go`, `links.go`, `xattr.go`; trying again, `retry.go` |
+| Their `Txn`s | `internal/meta/fsops.go` |
+
+Each operation moves the parent directory's `mtime` and `ctime`, and `mkdir`, `rmdir` and a directory's rename its link count, through `Update`, so concurrent creators in one directory never conflict on it. A set or removal of an xattr moves the inode's `ctime`, as Linux's do.
+
+**Promises.**
+
+- A call acts on what its name holds when its transaction applies, as if it had come wholly before or after every other node's call.
+- A call does its work at most once, and one that answered an error other than `EIO` did nothing and does nothing later, whatever restarts and lost messages came between. The accepted exceptions are in [Calls sent again](#calls-sent-again).
+
+## A name another node changes meanwhile
+
+- **`create` without `O_EXCL` on a name another node created first opens that file**, as `open(2)` with `O_CREAT` does, since the kernel would hand the `EEXIST` straight to the application. The kernel drops `O_TRUNC` after a `CREATE` reply, so the daemon applies it, and skips the opener's permission check (`FMODE_CREATED`, `fs/namei.c` `do_open`), so the daemon checks the access mode, and `O_TRUNC`'s write, against the opener's uid, groups and `CAP_DAC_OVERRIDE` read from `/proc/<pid>/status`, the capability counting only in the daemon's user namespace; the request's PID names the caller only when the PID namespace the mount was made from can see it, as the host's sees every pod's ([Kubernetes](file-frontend-ops.md#kubernetes-integration-for-rwx)), and PID 0 reads as a status that cannot be read. The check errs toward `EACCES`, including when the status cannot be read. If the file is gone by the time the daemon reads its entry, it creates the name again, once, under a second replay ID of its own, since the first ID's replay record would answer the failed check again; a second loss answers `EEXIST`. With `case_index`, a create whose name only folds to another file's answers `EEXIST`.
+- **`unlink`, `rmdir` and `rename` go on with what the name holds now.** Many programs save a file by renaming a new one over it, so a name can hold another file by the time the transaction checks it. The daemon then reads the name again and removes or moves the new file; it answers `ENOENT` only when its read finds nothing, and `EISDIR`, `ENOTDIR` or `ENOTEMPTY` when what it finds calls for it.
+- **It tries again for as long as other nodes replace the name at every try**, since each try lost is another node's change done and a program has no errno for "try again" on a name. A node farther from the shard's leader than those that replace the name without a pause can wait without end. An interrupt or `SIGKILL` of the caller ends it with `EINTR` once a try's check has failed. The kernel sends an interrupt for any signal the program handles too, so in such a race a call can answer `EINTR` for one.
+- **Where the kernel checked or will change the inode it looked up, the call answers `ESTALE`**, on which the kernel looks the path up again and sends the call once more:
+  - a try finds another *directory* than the one before at a name the call removes, moves or replaces. The kernel applies the call's success to the directory it looked up: it would mark that one removed, though another node moved it elsewhere, or show it under the new name;
+  - the directory holding the name is sticky, and neither it nor the file a later try finds belongs to the caller, unless the caller is root. The kernel checked the sticky bit on the first file, and only it knows whether the caller has `CAP_FOWNER`.
+
+  A program sees `ESTALE` only when the name is replaced again during that one repeat.
+- **A cross-directory rename checks its new parent's ancestors** up to the root, taking each one the daemon cached first, so a directory another node moved since makes it read them all again; a moved directory found among them is refused `EINVAL`, as rename(2) refuses a directory moved under itself, and a fresh climb that reaches 4,096 ancestors fails `ENAMETOOLONG`, a path past `PATH_MAX`.
+
+**Open limit.** A change another node finished before the call was made, within the second (`cacheTime`) that the kernel caches a directory's name or the instant since it looked a file up, is not seen as one: the first try finds the new inode, so there is no `ESTALE` and the kernel's state goes wrong as above; closing this needs the daemon to know which inode it last gave the kernel for the name.
+
+Rejected:
+
+- `ENOENT` for a name that changed: a script takes it for "already removed" and goes on with the file in place.
+- Deciding where the store applies the transaction whether the name is gone or changed: replicas of two releases would apply one log entry differently during an upgrade.
+- A bound on the tries: POSIX gives `unlink` and `rename` no errno for it.
+
+## Calls sent again
+
+A call goes again when the kernel [resends it to a new daemon](file-frontend-ops.md#daemon-restart-and-upgrade), or when the daemon loses the leader before its answer. Its [replay key](file-frontend-ops.md#daemon-restart-and-upgrade) makes the second transaction return the first one's result.
+
+- **A request resent after a restart answers as its first send did.** A resent `UNLINK`, `RMDIR`, `RENAME`, `LINK`, `SETXATTR` or `REMOVEXATTR` may fail on what its first send did, so any failure it decides before the store answered one of its `Txn`s first sends its replay key with a check that fails ([the transactions](metastore-keys.md#metastore-keys-and-transactions)), and the record answers; a resent `LINK` answers the inode's attributes as they are now. A replayed `Result` changes no cached count or time again, a predecessor's `O_TRUNC` cut ends no write its successor took since, and a replayed failure is never read against the rebuilt `Txn`, whose shape may differ. A first send that applied nothing runs again under the second replay ID. A resent `CREATE`, `MKDIR`, `SYMLINK` or `MKNOD` answers the inode its first send made, which its replay record names, with its attributes read again; reading the entry back instead could find another inode made after another process removed the first. A `CREATE` with `O_TRUNC` that found the file there truncates it under the second replay ID, as the first one's record holds the create's failed check; a resent one opens the name before it would make it, so that record says whether the truncate was done, and what another node wrote since stays. That record names the file cut, as a create's names the file made. Where the name holds another file by then, or the file is gone, or the second ID was spent before the truncate, it answers `ESTALE`, on which the kernel walks the path again. Accepted wrong answers: `EIO` for a call that makes no inode, where the store replays a failure under the second ID, whose answer a second restart or a lost message took; `EEXIST` for a create whose second replay ID a restart already spent; `ENOENT` for a resent `LINK`, `SETATTR` or create whose inode is gone, since a record holds a result's outcome and updated counters, not attributes, though a third process may have seen it first.
+- **A call whose transaction went twice records its failure before it answers it.** The first copy may still be on its way from a lost connection. A failed check of what the daemon read leaves no record, so a call that then finds its name gone sends its replay key with a check that fails: either the record says the first copy did the work, and the call succeeds, or the failure is recorded and the copy does nothing when it comes.
+
+## Attributes
+
+- **Setuid and setgid drop as Linux drops them** on a write, truncate, `fallocate` or `chown` by a caller without `CAP_FSETID`: setuid always, setgid when the file is group-executable or the caller is outside its group (`setattr_should_drop_suidgid`, Linux 6.2 on). The kernel sends the drop as a `SETATTR` before the change, but its FUSE recompute (`fuse_setattr`) keeps a non-group-executable file's setgid bit whatever the caller's groups, sending the mode without it or, when no bit changes, a `SETATTR` of nothing. So the daemon finishes the rule on any `SETATTR` of nothing, and, as `default_permissions` leaves a caller neither root nor the owner only a change of times otherwise, on any other `SETATTR` from such a caller. An `O_TRUNC` `CREATE` that opens a file another node made drops the bits itself, unless from root, as the kernel takes the file for created. Accepted differences, each dropping a bit Linux keeps, the safe side: `chown(f, -1, -1)` by a non-owner, or by root with `CAP_FSETID`, sends the same empty `SETATTR` and drops a non-group-executable file's setgid bit where Linux answers `EPERM` or keeps it, a bit that means nothing since mandatory locking went in 5.15; FUSE passes a `SETATTR` no supplementary groups (NFS's `AUTH_SYS` does), so a caller in the file's group only through one loses the setgid bit where the kernel sends a `SETATTR` anyway, on a setuid and setgid file, a truncate or a `chown -1 -1` (a plain write to a setgid-only file sends none, the kernel seeing the groups); and kernels before 6.2 keep a non-group-executable setgid bit for an outsider. Rejected: `FUSE_HANDLE_KILLPRIV_V2`, which sends no drop with `FALLOCATE` at all (an open question in the [roadmap](roadmap.md)).
+- **xattrs ride on attribute fetches.** A fetch reads the first eight xattr heads with the attributes in one scan, and the daemon answers `GETXATTR` and `LISTXATTR` from them for as long as the kernel may keep those attributes; its own set or removal drops them. So the `security.capability` the kernel asks for before every write costs one read per file per cache time, not one per write. A capability they hold is read again, since the kernel removes it before an unprivileged write and fails the write on `ENODATA` when another node's write removed it first; only a file that has one pays a read per write. `FUSE_HANDLE_KILLPRIV_V2` would end those asks but makes the daemon clear setuid bits and capabilities on write, a new step of the protocol ([open question](roadmap.md#roadmap-and-open-questions)).
+
+## Failure classes
+
+No spec has directory entries; the tests check these.
+
+| Failure | Handled by | Checked by |
+| --- | --- | --- |
+| Another node replaces, moves or removes a name during a call on it | The daemon reads again and goes on | `TestACallOnANameAnotherNodeReplacedGoesOnWithWhatItNamesNow`, `TestTheMountsAdoptionRunNeverMissesANameOthersSaveOver` |
+| The kernel's own state is of the directory or file replaced | `ESTALE` | `TestAnRmdirOfAReplacedDirectoryLeavesTheMovedOneUsable`, `TestAStickyDirectorysFileOfAnotherUserStays` (on a real kernel) |
+| A name replaced at every try, its caller killed | `EINTR` | `TestAKilledRmOfANameReplacedAtEveryTryEnds` (on a real kernel) |
+| A copy of a call's transaction arrives after the call answered | The recorded failure, or the record of the work done | `TestACallThatFailedDoesNotDoItsWorkLater`, `TestACallOnANameIsDoneOnceWithACopyOfAnyTxn` |
+| A namespace request resent after a restart | Replay record answers; accepted wrong answers above | `TestAResentRequestWhoseLookupsNowFailGetsItsReplayRecordsResult`, `TestAResentUnlinkWhoseNameIsNowADirectoryAnswersItsRecord`, `TestEveryCallResentAfterARestartAnswersAsItsFirstSendDid` |
