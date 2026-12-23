@@ -277,6 +277,34 @@ func TestAHeartbeatNamesOnlyAnAdoptedTable(t *testing.T) {
 	}
 }
 
+// Two edits on each other's heels move a PG's primary from disk 1 to disk 2, and on to disk 3 before disk 2's interval
+// activates. Disks 1 and 2 both stop leading, and each member that granted either a read lease hears so, rather than wait
+// for the lease to run out: the PG takes a write well within a heartbeat (#401).
+func TestAPrimaryMovedTwiceAtOnceWaitsForNoLease(t *testing.T) {
+	t.Parallel()
+	tbl := rtable(1, 2)
+	tbl.Pools[0].Replicas = 3
+	tbl.Pools[0].PGs[0].Members = []Member{{Disk: 1}, {Disk: 2}, {Disk: 3}}
+	c := newRCluster(t, tbl)
+	c.runFor(lease.DefaultConfig.Heartbeat + 200_000)
+	moved := c.s.Time()
+	for k, order := range [][]Member{{{Disk: 2}, {Disk: 1}, {Disk: 3}}, {{Disk: 3}, {Disk: 1}, {Disk: 2}}} {
+		c.publish(c.next(func(t2 *Table) {
+			setInterval(t2, pg0, uint32(2+k))
+			_, e := t2.entry(pg0)
+			e.Members = order
+		}), k == 1)
+	}
+	id := c.write(pg0, chunkIn(pg0, 1, 0), 0, []byte{7})
+	c.until(id)
+	if rp := c.reply(id); rp.Status != StatusOK {
+		t.Fatalf("a write after the two moves: %+v", rp)
+	}
+	if waited := c.s.Time() - moved; waited > lease.DefaultConfig.Heartbeat/2 {
+		t.Fatalf("the PG took no write for %d µs after its primary moved twice", waited)
+	}
+}
+
 // readUnder reads the first byte of ch from node to, under table t.
 func (c *rcluster) readUnder(t Table, pg core.PGID, ch core.ChunkID, to int) (Status, byte) {
 	c.t.Helper()
