@@ -114,6 +114,127 @@ func TestAFormerThatRestartedIsReadAtItsGatedVersion(t *testing.T) {
 	}
 }
 
+// Disk 1 leads the PG and is cut off with a later write in flight, which it alone logged; the PG leaves it, and the acknowledged
+// write rots on both members, which restart. Disk 1 holds the later write gated and maps the acknowledged one, so recovery
+// reads that from it (#406); with formerNewestOnly it answers no read of the chunk.
+func TestAFormerServesTheVersionItMapsUnderAGatedOne(t *testing.T) {
+	t.Parallel()
+	for _, plant := range []bool{false, true} {
+		tbl := rtable(1, 2)
+		c := newRCluster(t, tbl)
+		plantAll(c, func(p *replicaPlants) { p.formerNewestOnly = plant })
+		ch, old := chunkIn(pg0, 1, 0), c.primary(pg0)
+		id := c.write(pg0, ch, 0, bytes.Repeat([]byte{7}, core.BlockSize))
+		c.until(id)
+		if rp := c.reply(id); rp.Status != StatusOK {
+			t.Fatalf("the write answered %+v", rp)
+		}
+		c.runFor(RetryAfter)
+		_, e := tbl.entry(pg0)
+		others := slices.DeleteFunc(slices.Clone(e.Members), func(m Member) bool { return m.Disk == c.reps[old].cfg.Disk })
+		for _, m := range others {
+			c.s.Partition(uint32(old), m.Disk-1, false)
+		}
+		c.write(pg0, ch, 0, bytes.Repeat([]byte{9}, core.BlockSize))
+		c.runFor(5_000)
+		for _, m := range others {
+			c.rotAt(int(m.Disk-1), ch, 0, sim.DamageRead)
+			c.s.Crash(m.Disk-1, func(int, int, core.LBA) bool { return false })
+			c.s.Restart(m.Disk - 1)
+		}
+		c.publish(c.next(func(t *Table) {
+			setInterval(t, pg0, 2)
+			_, e := t.entry(pg0)
+			e.Members = others
+		}), true)
+		c.runFor(2 * RetryAfter)
+		st := c.reps[old].Store()
+		if x, _ := st.Index().Chunk(testPool, ch); x.Whole != MakeVersion(1, 1) || gatedWhole(st, PoolChunk{testPool, ch}) != MakeVersion(1, 2) {
+			t.Fatalf("disk %d has %+v, want the first write mapped under the second gated", old+1, x)
+		}
+		for _, m := range others {
+			c.s.Heal(uint32(old), m.Disk-1)
+		}
+		c.runFor(4 * RetryAfter)
+		id = c.read(pg0, ch, 0, 1, c.primary(pg0))
+		c.until(id)
+		rp := c.reply(id)
+		if served := rp.Status == StatusOK && c.cl.data[id][0] == 7; served == plant {
+			t.Errorf("formerNewestOnly %v: the acknowledged write reads back as status %v", plant, rp.Status)
+		}
+	}
+}
+
+// The PG leaves a disk that maps the first write under a second one it holds gated, which every member holds and peering
+// keeps: the old primary, which never heard their answers, so that a retry is answered OK by the next one, or a member back
+// from a restart or an index rebuild, though a client heard OK. The second write rots on both members left. Recovery reads
+// it from the former and never the first; a former that answers with what it maps, to a primary that takes any version,
+// brings the first back.
+func TestAFormerNeverServesWhatItMapsUnderAKeptWrite(t *testing.T) {
+	t.Parallel()
+	for _, former := range []string{"primary", "restarted", "rebuilt"} {
+		for _, plant := range []bool{false, true} {
+			tbl := rtable(1, 2)
+			c := newRCluster(t, tbl)
+			c.conformBegin()
+			plantAll(c, func(p *replicaPlants) { p.formerGatedNoSource, p.sourceUnproven = plant, plant })
+			ch, f := chunkIn(pg0, 1, 0), c.primary(pg0)
+			if former != "primary" {
+				f = (f + 1) % 3
+			}
+			c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{7}, core.BlockSize)))
+			c.runFor(RetryAfter)
+			_, e := tbl.entry(pg0)
+			members := slices.DeleteFunc(slices.Clone(e.Members), func(m Member) bool { return m.Disk == c.reps[f].cfg.Disk })
+			if former == "primary" {
+				for _, m := range members {
+					c.s.Partition(m.Disk-1, uint32(f), true)
+				}
+			}
+			id := c.write(pg0, ch, 0, bytes.Repeat([]byte{9}, core.BlockSize))
+			if former == "primary" {
+				c.runFor(5_000)
+			} else if c.until(id); c.reply(id).Status != StatusOK {
+				t.Fatalf("the second write answered %+v", c.reply(id))
+			}
+			for _, m := range members {
+				c.s.Partition(uint32(f), m.Disk-1, false)
+			}
+			switch former {
+			case "restarted":
+				c.s.Crash(uint32(f), func(int, int, core.LBA) bool { return true })
+				c.s.Restart(uint32(f))
+			case "rebuilt":
+				c.rebuildIndex(f)
+			}
+			for _, m := range members {
+				c.rotAt(int(m.Disk-1), ch, 0, sim.DamageRead)
+				c.s.Crash(m.Disk-1, func(int, int, core.LBA) bool { return true })
+				c.s.Restart(m.Disk - 1)
+			}
+			c.publish(c.next(func(t *Table) {
+				setInterval(t, pg0, 2)
+				_, e := t.entry(pg0)
+				e.Members = members
+			}), true)
+			c.runFor(2 * RetryAfter)
+			st := c.reps[f].Store()
+			if x, _ := st.Index().Chunk(testPool, ch); x.Whole >= MakeVersion(1, 2) || gatedWhole(st, PoolChunk{testPool, ch}) != MakeVersion(1, 2) {
+				t.Fatalf("%s: the former has %+v, want the second write gated", former, x)
+			}
+			for _, m := range members {
+				c.s.Heal(uint32(f), m.Disk-1)
+			}
+			c.runFor(4 * RetryAfter)
+			status, data := readBlock(c, ch)
+			if ok := status == StatusOK && data[0] == 9; ok == plant {
+				t.Errorf("%s, planted %v: read status %v, bytes %v, want the second write only unplanted", former, plant, status, data[:min(1, len(data))])
+			}
+			conformWrite(t, "former-kept-"+former+map[bool]string{true: "-plant"}[plant], c)
+		}
+	}
+}
+
 // The decision counts the primary's and disk 2's silently rotted copies as sources and lists the chunk on disk 3, which
 // restarted; both reads fail their checksum, so no member can serve it. The one former, disk 4, is cut off for good (a
 // dead disk is the usual reason for a move). The chunk turns unfound, and a write to it is answered so, not held while
