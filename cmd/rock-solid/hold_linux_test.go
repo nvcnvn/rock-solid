@@ -88,11 +88,18 @@ func TestAMountNotAdoptedLeavesTheNodeAFreshSession(t *testing.T) {
 	pr := &node.Process{Holder: true}
 	m := newMount(nodeConfig{Mount: 1, MountPath: "/mnt/a"}, nil, pr)
 	ctx := core.Context{Now: 5, Pool: core.NewPool([][]byte{make([]byte, 4<<20)}, 0)}
-	if err := m.adoptFds(&ctx, pr, []int{fds[1], sfd}); !errors.Is(err, fsclient.ErrParams) {
+	if _, err := m.adoptFds(&ctx, pr, []int{fds[1], sfd}); !errors.Is(err, fsclient.ErrParams) {
 		t.Fatalf("adopted another daemon's parameters: %v", err)
 	}
 	if pr.Cfg.Resume != 0 || pr.Cfg.Incarnation != 0 || pr.Mounted() {
 		t.Fatalf("a failed adoption resumes session %d under incarnation %d", pr.Cfg.Resume, pr.Cfg.Incarnation)
+	}
+}
+
+// The adoption's log line counts each file with lost writes once, however many handles it has open.
+func TestAdoptedLossesCountsAFileOnce(t *testing.T) {
+	if n := adoptedLosses([]fsclient.Handle{{Fh: 1, Ino: 5, Lost: true}, {Fh: 2, Ino: 5, Lost: true}, {Fh: 3, Ino: 6, Lost: true}, {Fh: 4, Ino: 7, Wrote: true}}); n != 2 {
+		t.Fatalf("%d files lost writes, want 2", n)
 	}
 }
 
