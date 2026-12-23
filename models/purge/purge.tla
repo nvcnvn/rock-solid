@@ -534,6 +534,8 @@ CommitUp(w) ==
                    opening, reg, grace, rereg, fence, inc, purger, budget, ghost>>
     /\ Takes(IF gone[w.i] THEN {} ELSE {w.n}, w.i)
 
+\* A file with no chunk and no entry pending leaves none.
+Frees(i) == entry' = [entry EXCEPT ![i] = IF @ = None /\ alloc[i] = {} THEN None ELSE Merge(@, 0, alloc[i])]
 CutAll(i) == [ghost EXCEPT !.cut[i] = [b \in Bytes |-> @[b] \/ data[i][b] = 1],
                            !.acked[i] = [b \in Bytes |-> FALSE]]
 
@@ -548,7 +550,7 @@ Unlink(i) ==
        THEN /\ orphan' = [orphan EXCEPT ![i] = TRUE]
             /\ UNCHANGED <<gone, entry, ghost>>
        ELSE /\ gone' = [gone EXCEPT ![i] = TRUE]
-            /\ entry' = [entry EXCEPT ![i] = Merge(@, 0, alloc[i])]
+            /\ Frees(i)
             /\ ghost' = CutAll(i)
             /\ UNCHANGED orphan
     /\ UNCHANGED <<size, alloc, aver, data, exists, seen, writes, punches, opens, opening, reg,
@@ -561,7 +563,7 @@ FreeOrphan(i) ==
     /\ ~(OrphanAfterGrace /\ grace)
     /\ orphan' = [orphan EXCEPT ![i] = FALSE]
     /\ gone' = [gone EXCEPT ![i] = TRUE]
-    /\ entry' = [entry EXCEPT ![i] = Merge(@, 0, alloc[i])]
+    /\ Frees(i)
     /\ ghost' = CutAll(i)
     /\ UNCHANGED <<size, alloc, aver, linked, data, exists, seen, writes, punches, opens,
                    opening, reg, grace, rereg, fence, inc, purger, budget, flags, held>>
