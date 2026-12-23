@@ -1,5 +1,8 @@
 # Checks of cloud/base-leaderstall2-2 (#425), interim
 
-Tip b1226a6db. Lint passed in 471 s (govulncheck skipped). The packages and the seeds are running.
-No blocking finding so far. The review's tests of the detector, the size-0 device and the read-back pass, and each rule
-the brief names fails its test when undone.
+Tip b1226a6db. **FIX so far: one blocking finding.** `TestAVoterWhoseOpenFailsWithoutFormatExits` in cmd/rock-solid fails at
+the tip each time and passes on main: it relies on an empty disk file opening, which the size-0 rule now refuses. A changed test
+that keeps its purpose is on this branch.
+
+Passed: lint, internal/node, internal/chunkstore, internal/fsclient, internal/meta, internal/driver, internal/sim, fault costs.
+The seeds are running.
