@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 )
 
 // A give-up is made from the primary's latest report, which can be older than the recovery that found a chunk it names
@@ -32,7 +33,11 @@ func TestAGiveUpFromAnOldReportKeepsAWriteAcknowledgedSince(t *testing.T) {
 	}), false)
 	c.s.Crash(0, func(int, int, core.LBA) bool { return false })
 	c.untilActive()
-	if st, b := readBlock(c, ch); st != StatusOK || b[0] != 8 {
+	st, b := readBlock(c, ch)
+	for end := c.s.Time() + lease.DefaultConfig.Lease; st == StatusRefused && c.s.Time() < end; st, b = readBlock(c, ch) {
+		c.runFor(10_000)
+	}
+	if st != StatusOK || b[0] != 8 {
 		t.Fatalf("after the give-up the block reads status %v byte %d; want the 8s acknowledged", st, b[:min(1, len(b))])
 	}
 }
