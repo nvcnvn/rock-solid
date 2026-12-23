@@ -174,6 +174,48 @@ func TestCheckpointFailedKeepsFrozenMemtable(t *testing.T) {
 	}
 }
 
+// The disk loses all its room at some step of a run of writes and checkpoints, the writes waiting
+// are refused, and it has room again. Whatever the step, the store then takes writes and a checkpoint
+// ends, also when one failed with twice max_replay_bytes of log after the manifest, past which writes
+// wait for the next.
+func TestAStoreWithRoomAgainTakesWrites(t *testing.T) {
+	cfg := testConfig()
+	cfg.Log.MaxReplayBytes = 8 * core.BlockSize
+	behind := 0
+	for k, idle := 0, false; !idle; k++ {
+		h := smallDisk(t, cfg)
+		for i := range 100 {
+			h.write(chunkC, uint32(i)*core.BlockSize, fill(core.BlockSize, byte(i)), 0)
+		}
+		for range k {
+			if idle = !h.step(); idle {
+				break
+			}
+		}
+		h.s.log.SetNoRoom(true)
+		h.settle()
+		if h.s.log.CheckpointDue() && h.s.log.ReplayBytes() >= 2*cfg.Log.MaxReplayBytes {
+			behind++
+		}
+		manifest := h.s.log.Manifest().LSN
+		h.s.log.SetNoRoom(false)
+		for i := range 20 {
+			id := h.write(chunkC, uint32(i)*core.BlockSize, fill(core.BlockSize, byte(i)), 0)
+			h.settle()
+			if err := h.reply(id).Err; err != nil {
+				t.Fatalf("no room at step %d: write %d once there was room answered %v", k, i, err)
+			}
+		}
+		if h.s.log.Manifest().LSN == manifest {
+			t.Fatalf("no room at step %d: no checkpoint ended once there was room", k)
+		}
+	}
+	if behind == 0 {
+		t.Fatal("no checkpoint failed with twice max_replay_bytes after the manifest")
+	}
+	t.Logf("at %d steps the store was left behind", behind)
+}
+
 // Items in flight when the disk fails are never acknowledged: they report ErrInDoubt, queued ones
 // the disk's error, and the store refuses writes until it is opened again.
 func TestInDoubt(t *testing.T) {
