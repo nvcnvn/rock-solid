@@ -222,6 +222,7 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 				sv.purgeTxn(ctx, submit, p, true)
 				return dst
 			}
+			sv.reg.trace.note(purgeInode(e.key), trace.PurgeStays, uint64(p.why.chunk), 0, 0)
 			p.leave(ctx.Now, sv.remember)
 			continue
 		}

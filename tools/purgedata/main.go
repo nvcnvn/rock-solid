@@ -44,11 +44,13 @@ func created(recs []trace.Record, ino uint64) file {
 // table is the newest session table a replica took: its version, and the newest acknowledged.
 type table struct{ version, acked uint64 }
 
-// punch is a punch a purger sent, line punch's number: where to, from which node, and its token there.
+// punch is a punch a purger sent, line punch's number: where to, from which node, and its token there, by which its
+// store names it too, though not its answers once the node uses the token anew.
 type punch struct {
 	number                      int
 	ino, at, incarnation, token uint64
 	node                        uint32
+	reused                      bool
 }
 
 // write is a session's write of file ino, its last byte at.
@@ -233,7 +235,12 @@ func reach(r *trace.Record) uint64 {
 
 // leaves reports whether r is what a Txn left of a file.
 func leaves(r *trace.Record) bool {
-	return r.Name == trace.OutPurge && r.Fields[1] >= uint64(trace.PurgeSize) && r.Fields[1] <= uint64(trace.PurgeNoEntry)
+	return r.Name == trace.OutPurge && r.Fields[1] >= uint64(trace.PurgeSize) && r.Fields[1] <= uint64(trace.PurgeNoEntries)
+}
+
+// ranges reports whether r is that a Txn left no entry of a range of files, ino among them.
+func ranges(r *trace.Record, ino uint64) bool {
+	return r.Name == trace.OutPurge && trace.PurgeStep(r.Fields[1]) == trace.PurgeNoEntries && r.Fields[2] <= ino && ino <= r.Fields[3]
 }
 
 // once is recs with each Txn as the first replica to apply it recorded it.
@@ -539,7 +546,7 @@ func (m *module) earlier(n int) {
 
 // answered reports whether r is the answer to a punch.
 func (m *module) answered(r *trace.Record) func(punch) bool {
-	return func(p punch) bool { return p.node == r.Node && p.token == r.Fields[2] }
+	return func(p punch) bool { return !p.reused && p.node == r.Node && p.token == r.Fields[2] }
 }
 
 // counts reports whether the owner may have counted the answer to a drain that record n sent. One refused before keeps
@@ -564,6 +571,9 @@ func (m *module) counts(n int) bool {
 
 // left takes what a Txn left of a file.
 func (m *module) left(r *trace.Record) error {
+	for ino, f := range m.now {
+		f.pending = f.pending && !ranges(r, ino)
+	}
 	f, a, b, c := m.now[r.Fields[0]], r.Fields[2], r.Fields[3], r.Fields[4]
 	switch trace.PurgeStep(r.Fields[1]) {
 	case trace.PurgeSize:
@@ -708,10 +718,10 @@ func (m *module) step(n int, r *trace.Record) error {
 		// A server numbers its punches anew once it restarted.
 		for j := range m.sent {
 			if p := &m.sent[j]; p.node == r.Node && p.token == b {
-				p.token = 0
+				p.reused = true
 			}
 		}
-		m.sent = append(m.sent, punch{m.punches, r.Fields[0], a, c & (1<<32 - 1), b, r.Node})
+		m.sent = append(m.sent, punch{m.punches, r.Fields[0], a, c & (1<<32 - 1), b, r.Node, false})
 		m.line("punch", "i |-> %d, c |-> %d, lo |-> %d, t |-> %d, own |-> %s, fl |-> {%s}", i, a>>32,
 			m.at(a>>32*core.ChunkSize+a&(1<<32-1)), m.punches, boolTLA(r.Node == m.owner && c&(1<<32-1) == m.term), strings.Join(fl, ", "))
 	case trace.PurgePunched:
@@ -721,8 +731,10 @@ func (m *module) step(n int, r *trace.Record) error {
 		if !m.lands || b == 0 {
 			m.landed(b != 0, m.answered(r))
 		}
+	case trace.PurgeStays:
+		m.line("stay", "i |-> %d, c |-> %d", i, a)
 	case trace.PurgeLanded:
-		m.landed(c != 0, func(p punch) bool { return p.ino == r.Fields[0] && p.at == a && p.incarnation == b })
+		m.landed(c != 0, func(p punch) bool { return p.ino == r.Fields[0] && p.at == a && p.incarnation == b && p.token == c })
 	case trace.PurgeFresh:
 		m.line("fresh", "i |-> %d, c |-> %d", i, a)
 	case trace.PurgeWrote:
@@ -800,10 +812,11 @@ func pick(recs []trace.Record) []trace.Record {
 	places, chunks, whole := map[uint64]bool{0: true}, uint64(1), 0
 	for i := range recs {
 		r := &recs[i]
-		if !slices.Contains(files, r.Fields[0]) {
+		step := trace.PurgeStep(r.Fields[1])
+		of := func(ino uint64) bool { return ranges(r, ino) }
+		if !slices.Contains(files, r.Fields[0]) || r.Name == trace.OutPurge && step == trace.PurgeNoEntries && !slices.ContainsFunc(files, of) {
 			continue
 		}
-		step := trace.PurgeStep(r.Fields[1])
 		// What a Txn left stays whole.
 		if !leaves(r) {
 			if whole = len(out); whole >= pickRecords {
@@ -821,7 +834,7 @@ func pick(recs []trace.Record) []trace.Record {
 			txn = r
 			continue
 		}
-		if txn != nil && r.Name == trace.OutPurge && r.Fields[0] != 0 {
+		if txn != nil && r.Name == trace.OutPurge && (r.Fields[0] != 0 || slices.ContainsFunc(files, of)) {
 			out = append(out, *txn)
 		}
 		txn = nil
