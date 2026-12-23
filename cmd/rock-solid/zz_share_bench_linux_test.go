@@ -33,6 +33,7 @@ type benchClient struct {
 	worst          core.Tick
 	bad            int
 	lost           int
+	seen           []string
 }
 
 func (b *benchClient) next(ctx *core.Context) {
@@ -49,6 +50,12 @@ func (b *benchClient) next(ctx *core.Context) {
 
 func (b *benchClient) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
 	b.out.Reset()
+	if len(b.seen) < 12 && ev.Kind != core.EvTimer {
+		f, data := chunkstore.Frame(ctx.Pool, &ev.Msg)
+		var rp chunkstore.Response
+		err := chunkstore.DecodeResponse(f, data, &rp)
+		b.seen = append(b.seen, fmt.Sprintf("%d: event %v from %v, %v, %+v", ctx.Now, ev.Kind, ev.Peer, err, rp))
+	}
 	if !b.begun {
 		b.begun = true
 		for d, at := range b.addrs {
@@ -93,6 +100,7 @@ func TestShareThroughput(t *testing.T) {
 	var bases []int
 	want := map[uint32]int{}
 	var devs []string
+	var ps []*storageNode
 	for i := range nodes {
 		dev := filepath.Join(testDir(t), fmt.Sprintf("bench-dev-%d", i))
 		t.Cleanup(func() { _ = os.Remove(dev) })
@@ -105,7 +113,8 @@ func TestShareThroughput(t *testing.T) {
 		base := freeBase(t, 2)
 		bases = append(bases, base)
 		id := uint32(i + 2)
-		runNodeStop(t, nodeConfig{Node: id, Ctls: []voter{{1, local(int(p.Port))}}, Group: ctlGroup, Listen: local(base), Devices: []string{dev}})
+		np, _ := runNodeStop(t, nodeConfig{Node: id, Ctls: []voter{{1, local(int(p.Port))}}, Group: ctlGroup, Listen: local(base), Devices: []string{dev}})
+		ps = append(ps, np)
 		want[id] = 1
 		disksUp(t, []*ctl{p}, want, func() string { return "" })
 	}
@@ -169,6 +178,13 @@ func TestShareThroughput(t *testing.T) {
 				bad, left, lost, least = bad+b.bad, left+len(b.sent), lost+b.lost, min(least, b.bytes)
 			}
 			if total == 0 {
+				for i, p := range ps {
+					f := getFacts(t, &p.facts)
+					t.Logf("node %d: %+v\n\nlinks %+v", i+2, f.Disks, f.Links)
+					b, _ := get(&p.facts, "/facts")
+					t.Logf("facts %s", b)
+				}
+				t.Logf("events %q, refusals to wait for epoch, pending %d", bs[0].seen, bs[0].c.Pending())
 				t.Fatalf("no write was answered")
 			}
 			t.Logf("RESULT clients %d size %d KiB: %.1f MiB/s, %.0f writes/s, slowest %d ms, least client %.1f MiB/s, bad %d, unanswered %d, links lost %d", clients, size>>10, float64(total)/float64(secs)/(1<<20),
