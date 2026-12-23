@@ -77,4 +77,6 @@ const (
 	// FileSettles: end stale<<1|write, a Txn sent that has the bytes in the file's gap settled, found up to
 	// byte stale, for a write up to byte end, or, write 0, a call that sets the size to end.
 	FileSettles
+	// FileResends: first request, a Txn sent under the replay key of a request that session first sent, with ino 0.
+	FileResends
 )

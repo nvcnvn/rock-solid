@@ -659,6 +659,7 @@ func (m *Machine) sendTxn(o *op, out *Output) {
 	if o.fs.Txn.Replay != nil {
 		o.mreq.Oldest = m.oldest()
 		o.fs.Txn.Oldest = o.mreq.Oldest
+		m.resends(o)
 	}
 	out.Txns = append(out.Txns, TxnSend{Token: m.token(o, 0, waitTxn), Txn: &o.fs.Txn})
 }

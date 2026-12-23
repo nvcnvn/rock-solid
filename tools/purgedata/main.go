@@ -100,6 +100,10 @@ type module struct {
 	stale    map[uint64]uint64
 	// resized are the sizes the calls of each session set files to.
 	resized map[resize]bool
+	// resent are the sessions that sent a request's Txn last, by its replay key as PurgeTxn has it, where the key names
+	// another: the one that first sent the request, which may be fenced, and the spec's fenced node takes no step.
+	// A Txn that the key's own session sent and that applies after this one's is taken for this one's.
+	resent map[uint64]uint64
 	// commits are the commits of writes sent and unanswered.
 	commits []resize
 	// recs are the records read, bytes the last byte of each write a client sent, and cut that the lines end at a settle
@@ -286,6 +290,7 @@ func (m *module) read(recs []trace.Record) error {
 	m.now, m.fences, m.tables = map[uint64]*file{}, map[uint64]uint64{}, map[uint32]table{}
 	m.fenced, m.acked = map[uint64]bool{}, map[uint64]bool{}
 	m.was, m.raised, m.settlers = map[uint64][]past{}, map[int]bool{}, map[uint64][]string{}
+	m.resent = map[uint64]uint64{}
 	m.resized, m.stale, m.drains = map[resize]bool{}, map[uint64]uint64{}, map[uint64]uint64{}
 	for _, ino := range m.files {
 		f := created(recs, ino)
@@ -350,7 +355,7 @@ func (m *module) read(recs []trace.Record) error {
 			flush(i)
 		}
 		if r.Name == trace.OutPurge && trace.PurgeStep(r.Fields[1]) == trace.PurgeTxn {
-			by, m.txnTerm = r.Fields[4], r.Fields[3]>>32
+			by, m.txnTerm = cmp.Or(m.resent[r.Fields[4]], r.Fields[4]&(1<<32-1)), r.Fields[3]>>32
 		}
 		if m.raised[i] {
 			m.writing = append(m.writing, write{r.Fields[1], r.Fields[0], m.byteOf(i)})
@@ -590,6 +595,8 @@ func (m *module) fileStep(n int, r *trace.Record) error {
 		m.line("answer", "n |-> %q, i |-> %d, now |-> %s", node(session), m.file(ino), boolTLA(r.Fields[3] == m.drains[ino]))
 	case fileLines[step] != "":
 		m.line(fileLines[step], "n |-> %q, i |-> %d", node(session), m.file(ino))
+	case step == trace.FileResends:
+		m.resent[r.Fields[3]|r.Fields[4]<<32] = session
 	case step == trace.FileCommit:
 		m.commits = append(m.commits, resize{session, ino, r.Fields[3]})
 	case step == trace.FileCommitted, step == trace.FileRefused && trace.FileStep(r.Fields[3]) == trace.FileCommit:

@@ -19,6 +19,7 @@ func TestAPurgeOfAnOpenFileIsRecordedStepByStep(t *testing.T) {
 	o.sv.SetTrace(keep)
 	o.c.n[o.l].s.trace = keep
 	o.reg(RegOpen, 1)
+	o.fs.Req = &Request{Session: 1, Mount: 1, ID: 12}
 	a, b := regAttr, regAttr
 	b.Size, b.AllocEnd = 3, 1
 	if err := o.fs.SetAttr(regFile, &a, &b, nil); err != nil {
@@ -43,6 +44,9 @@ func TestAPurgeOfAnOpenFileIsRecordedStepByStep(t *testing.T) {
 		trace.PurgeTxn, trace.PurgeNoEntry, trace.PurgeClose}
 	if !slices.Equal(steps, want) {
 		t.Fatalf("recorded steps %v, want %v:\n%v", steps, want, got)
+	}
+	if x := got[1]; x[4] != 1|12<<32 {
+		t.Errorf("the truncate's Txn was recorded as %v", x)
 	}
 	if e := got[2]; e[2] != 3 || e[3] != 1 || e[4] != 0 {
 		t.Errorf("the truncate left the entry %v", e)

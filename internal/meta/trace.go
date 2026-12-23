@@ -36,9 +36,9 @@ func (s *Shard) traceTxn(index uint64, i int, term uint64) {
 		return
 	}
 	var k Key
-	var session uint64
+	var of uint64
 	if DecodeKey(s.txn.Replay, &k) == nil {
-		session = k.Session
+		of = k.Session | k.ID<<32
 	}
 	told := false
 	for j := range s.txn.Ops {
@@ -57,7 +57,7 @@ func (s *Shard) traceTxn(index uint64, i int, term uint64) {
 		}
 		if !told {
 			told = true
-			s.trace.note(0, trace.PurgeTxn, index, uint64(i)|term<<32, session)
+			s.trace.note(0, trace.PurgeTxn, index, uint64(i)|term<<32, of)
 		}
 		switch {
 		case k.Tag == InodeAttr && len(sc.KVs) == 0:
