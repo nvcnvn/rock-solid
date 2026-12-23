@@ -185,3 +185,46 @@ func TestReviewAWriteRefusedForRoomStillHasItsTableFetched(t *testing.T) {
 		}
 	}
 }
+
+// Review of #362: disk 1 is a member of the PGs disks 2, 3 and 4 lead and slower than they are. Its links from them wait while their
+// copies fill the share, and what else those links carry waits too: the read leases of those primaries, so their reads are refused.
+func TestReviewReadsAtTheOtherPrimariesBesideASlowDisk(t *testing.T) {
+	t.Parallel()
+	for _, factor := range []uint64{10, 20, 30} {
+		for _, share := range []bool{false, true} {
+			t.Run(fmt.Sprintf("disk 1 %d times slower, share %v", factor, share), func(t *testing.T) {
+				tbl := rtable(4, 2)
+				for i, m := range [][3]uint32{{1, 2, 3}, {2, 1, 3}, {3, 1, 4}, {4, 1, 2}} {
+					tbl.Pools[0].PGs[i].Members = []Member{{Disk: m[0]}, {Disk: m[1]}, {Disk: m[2]}}
+				}
+				s := reviewLoad(t, tbl, share, 64<<20)
+				s.s.Node(0).Disk(0).SetSlow(factor)
+				for pg := range uint32(3) {
+					s.add(pg+1, 32, 96)
+				}
+				s.run(sec)
+				reads, refused, late := 0, 0, 0
+				for i := range 200 {
+					pg := core.PGID{Pool: testPool, Index: uint32(i%3) + 1}
+					// A mount of its own reads, over a link with no writes on it.
+					s.nextID++
+					id := s.nextID
+					ev := core.Event{Kind: core.EvNetRecv, Peer: s.client}
+					ev.Msg.Len = uint16(copy(ev.Msg.Body[:], AppendRead(nil, &Read{ID: id, PG: s.pgFields(pg), Chunk: chunkIn(pg, 4, 7), Len: 1})))
+					s.call(s.primary(pg), func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.OnEvent(ctx, &ev, out) })
+					s.run(100_000)
+					reads++
+					if rp, ok := s.cl.replies[id]; !ok {
+						late++
+					} else if rp.Status == StatusRefused {
+						refused++
+					}
+				}
+				t.Logf("of %d reads at disks 2 to 4 %d were refused and %d had no answer in 100 ms", reads, refused, late)
+				if share && refused > 0 {
+					t.Errorf("%d of %d reads refused for a slow member's sake", refused, reads)
+				}
+			})
+		}
+	}
+}
