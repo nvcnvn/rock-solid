@@ -76,6 +76,7 @@ When each run happens in CI is under **Continuous integration** below.
 | Replay records | `AtMostOnce`, `LateChangesNothing` | `fsclient`'s `invGone`, on its run with late copies; `meta`'s oracle over random `Txn`s and late copies |
 | | `ToldTheTruth` | The same, and the byte-range oracle |
 | | `NoWaiterRefused` | `fsclient`'s `invForgotten`, on every run of whole daemons; `TestAWaitedCallTakenForALateCopyFailsAndIsCounted` |
+| Connections of a loop pair | `InOrder` | None: the simulator delivers in this order by construction; `driver/tcp`'s `TestAConnectionReadLateCarriesNoMessage`, `TestAConnectionThePeerReplacedDeliversNothing` |
 | Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded`, `LevelNeverDown` | `node`'s `invKinds`, `invOld` and `invReads` for the first, third and fourth, on a nodes run that upgrades, rolls back and finalizes; scripted tests for the others |
 | Volume deletion | `NoChunkOfDeletedVolume` | `chunkstore`'s `invVolumeSwept`, over sweepers that restart mid-sweep |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |

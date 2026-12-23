@@ -77,8 +77,10 @@ type Driver struct {
 	ev          core.Event
 	f           frame
 	hello       [helloLen]byte
-	// sendUnestablished, a planted bug, queues an Established send behind a connect.
-	sendUnestablished bool
+	// sendUnestablished, a planted bug, queues an Established send behind a connect, and sendUnheard
+	// sends messages right behind a dial's hello (the connect model's neg-no-wait); keepOlder leaves open
+	// the connection a newly named one replaces (its neg-keeps-older).
+	sendUnestablished, sendUnheard, keepOlder bool
 }
 
 // peer is a peer loop: its connection while one is up, whether this side dialed it, the
@@ -242,11 +244,12 @@ func (d *Driver) Peers(visit func(id core.NodeID, from netip.Addr)) {
 // Read reads c's frames until none wait or c's read budget for the pass is spent: a hello names
 // its peer, and each message becomes a NetRecv. scratch is the read-ahead the decoder reads small
 // frames into. A bad frame closes c. A held c first queues its frames sent meanwhile and decodes
-// what it read before, and is held again, unread, while the pool still has no buffer for them.
+// what it read before, and is held again, unread, while the pool still has no buffer for them. A dial
+// is read though its frames wait until its peer's hello, without which none of them goes out.
 func (d *Driver) Read(c loop.ConnID, scratch []byte) {
 	pool := d.L.Context().Pool
 	cs := d.conn(c)
-	if cs == nil || !d.unload(c) {
+	if cs == nil || !d.unheard(cs) && !d.unload(c) {
 		return
 	}
 	stash := cs.stash
@@ -271,9 +274,19 @@ func (d *Driver) Read(c loop.ConnID, scratch []byte) {
 			}
 			return
 		case ok:
+			unheard := d.unheard(cs)
 			d.onFrame(c)
+			if unheard && !d.unloadHeard(c, in) {
+				return
+			}
 			continue
 		case !more:
+			if d.unheard(cs) && cs.waiting() > 0 {
+				if !d.hold(c, nil) {
+					d.fail(c, trace.CloseNoBuffer)
+				}
+				return
+			}
 			cs.held = false
 			return
 		}
@@ -322,6 +335,7 @@ func (d *Driver) named(c loop.ConnID) {
 		}
 		d.rehello(p, inc)
 		p.known, p.inc, p.fails, p.retryAt = true, inc, 0, 0
+		d.L.Uncork(c)
 		return
 	}
 	if cs.peer >= 0 {
@@ -344,9 +358,11 @@ func (d *Driver) named(c loop.ConnID) {
 	d.rehello(p, inc)
 	p.conn, p.up, p.dialed, p.known, p.inc, p.fails, p.retryAt, p.from = c, true, false, true, inc, 0, 0, d.conns[c.Slot()].from
 	if replace {
-		d.closing(id, trace.CloseReplaced, 0, 0)
-		d.L.Close(old)
-		d.drop(&d.conns[old.Slot()])
+		if !d.keepOlder {
+			d.closing(id, trace.CloseReplaced, 0, 0)
+			d.L.Close(old)
+			d.drop(&d.conns[old.Slot()])
+		}
 		d.ev = core.Event{Kind: core.EvPeerLost, Peer: id}
 		d.deliver(&d.ev)
 	}
@@ -731,7 +747,9 @@ func (d *Driver) Execute(a *core.Action) {
 	}
 }
 
-// dial opens a connection to peer i and queues its hello, unless the peer is in backoff.
+// dial opens a connection to peer i and queues its hello, unless the peer is in backoff. The messages
+// queued after it stay in this process until the peer's hello is heard: the peer may read the hello of a
+// dial given up long after the next dial's, and would take messages right behind it for new ones.
 func (d *Driver) dial(i int) bool {
 	p := &d.peers[i]
 	if d.L.Context().Now < p.retryAt {
@@ -755,11 +773,18 @@ func (d *Driver) dial(i int) bool {
 	d.add(c, conn{fd: fd, peer: i, dialed: true})
 	p = &d.peers[i]
 	p.conn, p.up, p.dialed, p.known = c, true, true, false
-	if !d.send(c, kindHello, putHello(d.hello[:], d.cfg.Self, d.inc), core.NoBuf) {
-		d.peers[i].dialErr = errHelloNotQueued
-		return false
+	switch {
+	case !d.send(c, kindHello, putHello(d.hello[:], d.cfg.Self, d.inc), core.NoBuf):
+	case d.conn(c).waiting() > 0:
+		d.refuse(c, trace.CloseNoBuffer)
+	default:
+		if !d.sendUnheard {
+			d.L.Cork(c)
+		}
+		return true
 	}
-	return true
+	d.peers[i].dialErr = errHelloNotQueued
+	return false
 }
 
 // errHelloNotQueued is why a dial that connected lost its send: the connection took no hello.
