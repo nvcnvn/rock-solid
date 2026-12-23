@@ -389,6 +389,7 @@ recall/ci-late-lock.cfg	25
 recall/ci-lock-fence.cfg	330
 recall/ci-lock.cfg	24
 recall/ci-lock-peers.cfg	336
+recall/ci-lock-peers-lost.cfg	60
 recall/ci-lock-peers-size.cfg	236
 recall/ci-lock-size.cfg	116
 recall/ci-lock-trunc.cfg	135
@@ -438,6 +439,7 @@ recall/neg-recall-flush-over-purge.cfg	1
 recall/neg-recall-inval-again.cfg	1
 recall/neg-recall-skips-drain-flush.cfg	6
 recall/neg-recall-spares-held.cfg	2
+recall/neg-release-forgets-loss.cfg	2
 recall/neg-release-forgets-peers.cfg	266
 recall/neg-release-no-commit.cfg	2
 recall/neg-rereg-no-mode.cfg	2
