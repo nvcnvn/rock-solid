@@ -12,6 +12,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 	"github.com/nvcnvn/rock-solid/internal/sim"
@@ -652,6 +653,21 @@ func (r *nodesRun) settle() error {
 // session fetch, and every storage node talks to it, each device's replica running.
 func (r *nodesRun) settled() bool { return r.unsettled() == "" }
 
+// granting counts the voters that would grant the leader its lease now, itself among them: with one
+// halted, the lease ends once another restarts, until that one's restart wait is over.
+func (r *nodesRun) granting() int {
+	n := 0
+	for _, v := range r.vs {
+		if v.h == nil || v.h.Shard() == nil || v.h.Shard().Halted() != 0 || !r.s.Node(v.id).Up() {
+			continue
+		}
+		if ctx := r.s.Node(v.id).Context(); !v.grantor.Waiting(lease.Now(&ctx)) {
+			n++
+		}
+	}
+	return n
+}
+
 func (r *nodesRun) unsettled() string {
 	l := r.leader()
 	if l < 0 {
@@ -659,6 +675,9 @@ func (r *nodesRun) unsettled() string {
 	}
 	if ctx := r.s.Node(uint32(l) + firstVoter).Context(); !r.vs[l].h.Shard().Raft().LeaseRead(&ctx) {
 		return fmt.Sprintf("voter %d leads without its lease", l)
+	}
+	if n := r.granting(); n < 2 {
+		return fmt.Sprintf("%d voters grant leases, so voter %d cannot renew its own", n, l)
 	}
 	for _, sr := range r.ns {
 		if !r.s.Node(sr.id).Up() {
