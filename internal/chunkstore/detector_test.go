@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -773,6 +774,27 @@ func TestANewLeaderWaitsItsGraceOnTheSlowerClock(t *testing.T) {
 	if down, since := h.down(1); !down || since < start+13*sec*10/9 || since > start+15*sec {
 		t.Fatalf("the disk never heard from is down %v since %d µs into the lease", down, since-start)
 	}
+}
+
+// Disks of nodes that spoke to the new leader before it led and fell silent are marked down once both its clocks show
+// node_down_after since, here the raw one running 10% slow, within the grace; one whose node speaks again gets the grace.
+func TestADiskWhoseNodeFellSilentBeforeTheFailoverGetsNoGrace(t *testing.T) {
+	const start = 30 * sec
+	h := newDetector(t, 3, rep3Pool, start)
+	h.d.Await(&Grace{Boot: start + 13*sec})
+	for id := uint32(1); id <= 2; id++ {
+		h.d.Quiet(id, lease.Time{Boot: start - 3*sec, Raw: start - 3*sec})
+	}
+	h.beat(start, 3, 0, false)
+	h.d.Spoke(2, start+sec)
+	for at := core.Tick(start); at <= start+12*sec; at += sec / 10 {
+		h.ctx.Raw = start + (at-start)*9/10
+		h.at(at)
+	}
+	if down, since := h.down(1); !down || since < start+22*sec/10 || since > start+3*sec {
+		t.Fatalf("the disk of the node silent since 3 s before the lease is down %v since %d µs into it", down, int64(since)-int64(start))
+	}
+	h.wantUp(2)
 }
 
 // Within a new leader's grace, a primary's member_timeout report naming a disk it has not heard

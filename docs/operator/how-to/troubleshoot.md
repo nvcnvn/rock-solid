@@ -21,7 +21,7 @@ $ rock-solid status
 default · 2026-12-01 09:00:32 UTC · read 5 of 6 nodes
 releases  1 on node-1, node-2, node-3, node-4, node-5; node-6 (can't reach)
 DEGRADED
-Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps. 6 PGs with fewer clean copies than they should have. Next: rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:20 UTC unless it returns.
+Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps. 6 PGs with fewer clean copies than they should have. Next: rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns.
 → next: rock-solid explain pg 1.1
 now
   ■ 6 PGs with fewer clean copies than they should have · pg_short
@@ -31,13 +31,13 @@ now
   ■ node-6 is down in the cluster map · member_down
       → bring the node back before its refill starts · rock-solid explain node node-6
 coming up
-  ■ rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:20 UTC unless it returns · rebuild_pending
+  ■ rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns · rebuild_pending
       → bring the disk back before its rebuild starts · rock-solid explain disk 4
 nodes     2 up, node-6 down (cluster map); can't reach node-6
 pgs       8: 2 with all copies, 6 short, 0 at risk, 0 unavailable, 0 unknown; 0 recovering
 groups    1: 0 healthy, 1 short or without a majority, 0 halted; control plane: leader under its lease
 mounts    0: 0 working, 0 cut off, 0 waiting or failed, 0 not read (CSI), 0 on nodes this collector can't reach
-map       the leading voter node-2's, applied index 17, table 6
+map       the leading voter node-3's, applied index 16, table 6
 ```
 
 Read it top down:
@@ -68,7 +68,7 @@ copy                   mark         data          recovery source
 disk 3 (node-5)        up, primary  clean         yes: up, holds every kept version clean
 disk 4 (node-6)        down, copy   -             no: down, silent; recovery reads only up members and those down for a full log
 disk 1 (node-4)        up, copy     clean         yes: up, holds every kept version clean
-next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:20 UTC unless it returns
+next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns
 raw      interval 3
 ```
 
@@ -83,14 +83,14 @@ fills it in when the disk returns.
 $ rock-solid explain disk 4
 disk 4  down, on node-6
 state    degraded: down in the cluster map
-down     since 2026-12-01 09:00:20 UTC
+down     since 2026-12-01 09:00:21 UTC
 cause    silent: no heartbeat for node_down_after, or no answer to a probe
 rejoin   at its next normal heartbeat
-heard    2026-12-01 09:00:15 UTC, 1 marks within flap_window
+heard    2026-12-01 09:00:16 UTC, 1 marks within flap_window
 writes   not reported: its node was not read, or its report does not name it
 now      6 PGs with fewer clean copies than they should have
 now      node-6 is down in the cluster map
-next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:20 UTC unless it returns
+next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns
 pgs      1.1 1.2 1.3 1.5 1.6 1.7
 if lost  every PG it holds keeps two clean copies or more
 ```
