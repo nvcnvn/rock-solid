@@ -171,8 +171,12 @@ func (p *Process) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action)
 	if m != nil && (!resumed || p.plants.resumeSession) {
 		acts = p.session(ctx, acts)
 	}
+	nowhere := false
+	if ev != nil {
+		acts, nowhere = notHere(ctx, &p.sv, ev, acts)
+	}
 	switch {
-	case ev == nil, ev.Kind == core.EvTimer && ev.Timer == QuitTimer:
+	case ev == nil || nowhere, ev.Kind == core.EvTimer && ev.Timer == QuitTimer:
 	case m != nil && p.mounts(ev):
 		var err error
 		if acts, err = m.OnEvent(ctx, ev, acts); err != nil && !p.ended {

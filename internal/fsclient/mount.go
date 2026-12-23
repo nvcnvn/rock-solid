@@ -502,8 +502,8 @@ func (g *Mount) SetTable(ctx *core.Context, t *chunkstore.Table, delta *chunksto
 }
 
 // SetMembership takes the disks' loops and, when not nil, the shard map's groups. The router
-// learns only the voters whose disk has a loop: a voter's node the control plane has not heard
-// within node_down_after has none, and a send there would go to its loop 0, which answers no Txn.
+// learns only the voters whose disk has a loop: a voter's node the control plane has not heard within
+// node_down_after has none, and a send there waits on a dead node or its loop 0, which has no replica.
 func (g *Mount) SetMembership(ctx *core.Context, plans []meta.Group, disks []meta.DiskAddr, out *MountOutput) {
 	g.out = out
 	if disks != nil {
