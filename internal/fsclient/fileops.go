@@ -106,6 +106,10 @@ func (m *Machine) fallocate(o *op, out *Output) {
 // the size.
 func (m *Machine) lseek(o *op, out *Output) {
 	ino := o.req.NodeID
+	if m.sizeless(ino) {
+		m.fail(o, EIO, out)
+		return
+	}
 	if o.step == 0 || m.older(o, ino) {
 		m.fetch(o, ino, false, out)
 		o.step = 1

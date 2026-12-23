@@ -74,18 +74,26 @@ func (r *fsRun) lossPending(k int, ino uint64, from, by core.Tick, i int) bool {
 const invLossUnread = "a handle opened after a write of its file was lost reads none of its bytes until an fsync of the file on its node reported the loss"
 
 // lateRead checks pr's last call, if a read or copy that returned bytes through a direct handle,
-// whose every read the daemon answers, against the losses of before its open. A cut or removal of
+// whose every read the daemon answers, or a read of none through a cached one, for which the kernel
+// asks the size once the attributes of before the loss expired, against the losses of before its open. A cut or removal of
 // the file since ends the failing of its reads.
 func (r *fsRun) lateRead(pr *runProc) {
-	if pr.op >= len(r.hist.Ops()) || pr.p.Errno != 0 || pr.ino == 0 || !pr.direct || r.unreadErr != nil {
+	if pr.op >= len(r.hist.Ops()) || pr.p.Errno != 0 || pr.ino == 0 || r.unreadErr != nil {
 		return
 	}
 	op := r.hist.Ops()[pr.op]
-	if kind := op.Input[0] & 0xff; op.Client != pr.client || kind != sim.FileRead && kind != sim.FileMapRead || op.Output[1] == 0 {
+	kind, since := op.Input[0]&0xff, pr.openAt
+	switch {
+	case op.Client != pr.client:
+		return
+	case pr.direct && op.Output[1] > 0 && (kind == sim.FileRead || kind == sim.FileMapRead):
+	case !pr.direct && op.Output[1] == 0 && kind == sim.FileRead:
+		since = min(since, max(op.Invoke, cacheTime)-cacheTime)
+	default:
 		return
 	}
 	for _, t := range r.adopt.lossAt[pr.d.k][pr.ino] {
-		if t < pr.openAt && !within(r.aborts[pr.d.k], t, pr.openAt) && !r.syncFailed(pr.d.k, pr.ino, t, op.Complete, pr.op, false) && !r.lostGone(pr, t, op.Complete) {
+		if t < since && !within(r.aborts[pr.d.k], t, pr.openAt) && !r.syncFailed(pr.d.k, pr.ino, t, op.Complete, pr.op, false) && !r.lostGone(pr, t, op.Complete) {
 			r.unreadErr = r.inodeErrorf(pr.ino, "client %d's %s returned bytes though a write of its file was lost at %d, before its open at %d, and no fsync reported it", pr.client, appendOp(nil, pr.op, op), t, pr.openAt)
 			return
 		}
