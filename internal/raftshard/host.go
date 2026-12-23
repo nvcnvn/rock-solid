@@ -56,6 +56,7 @@ type Host struct {
 	gone       []disklog.BlobRef
 	// The bugs PlantGuessDead and PlantBaseNumbers plant.
 	plantGuessDead, plantBaseNumbers bool
+	reviewBase                       uint64
 }
 
 // remoteShard is a shard on the round driver: its owner, its loop and ShardID there, the LSN at
@@ -380,6 +381,7 @@ func (h *Host) Checkpointed(base uint64) {
 func (h *Host) RemoteRuns(owner uint32, cp uint64, runs []disklog.BlobRef, bounds []disklog.MergeBound) {
 	r, ok := h.remoteAt[owner]
 	if !ok || cp != h.cp || h.remote[r].flush == nil {
+		h.stale(cp)
 		return
 	}
 	if err := h.Log.CheckpointRuns(owner, runs, bounds); err != nil {
@@ -451,6 +453,7 @@ func (h *Host) GoneWaiting() bool { return len(h.gone) > 0 }
 func (h *Host) RemotePiece(owner uint32, cp uint64, data []byte, root bool) {
 	r, ok := h.remoteAt[owner]
 	if !ok || cp != h.cp || h.remote[r].flush == nil {
+		h.stale(cp)
 		return
 	}
 	f := h.remote[r].flush

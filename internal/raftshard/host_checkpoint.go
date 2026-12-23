@@ -14,6 +14,11 @@ import (
 // or the next after the last one given: a checkpoint begun right after one that failed may have the
 // same base, and a shard's late reply to the failed one must stay stale.
 func (h *Host) BeginFlush(base uint64) {
+	Review.Begun++
+	if base == h.reviewBase {
+		Review.SameBase++
+	}
+	h.reviewBase = base
 	h.lastCP = max(base, h.lastCP+1)
 	h.cp = h.lastCP
 	if h.plantBaseNumbers {
@@ -87,6 +92,9 @@ func (h *Host) pieceDurable(t disklog.Ticket, ref disklog.BlobRef) bool {
 // wrote whole for the next checkpoint to name: every piece it was mailed stays live until the shard
 // replies it dead (RemoteDead). The log itself drops one it was not, as that lands after the failure.
 func (h *Host) FlushFailed() {
+	if h.cp != 0 {
+		Review.Failed++
+	}
 	h.cp, h.pieces = 0, h.pieces[:0]
 	for i := range h.remote {
 		rs := &h.remote[i]

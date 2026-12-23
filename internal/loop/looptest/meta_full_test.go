@@ -23,6 +23,15 @@ type fullDisk struct {
 	plant        bool
 	failed, kept int
 	roots        map[uint32]bool
+	// The review's counts: times the disk filled, replicas seen with a memtable frozen and no flush of theirs running, snapshots
+	// taken on a full disk and behind such a memtable, and the newest token at the first failure.
+	fulls, frozen, taken, snapsFull, snapFrozen int
+	// aim, if set, has the process crash where #450 and #470 show, which markNewest and snapAny plant (aims).
+	aim, markNewest, snapAny bool
+	// replay, if not 0, is the max_replay_bytes of the run.
+	replay                    uint64
+	aimed                     int
+	firstFail, lastBase, next uint64
 }
 
 func (d *fullDisk) step(c *metaCrash) {
@@ -33,6 +42,7 @@ func (d *fullDisk) step(c *metaCrash) {
 		c.nm.m.d.Store().RaftHost().PlantGuessDead()
 	}
 	d.holds(c)
+	d.review(c)
 	if d.left > 0 {
 		if d.left--; d.left == 0 {
 			c.nm.m.d.Store().Log().SetNoRoom(false)
@@ -47,6 +57,7 @@ func (d *fullDisk) step(c *metaCrash) {
 	}
 	if d.rnd.Below(odds) == 0 {
 		d.left = 1 + d.rnd.Below(60)
+		d.fulls++
 		c.nm.m.d.Store().Log().SetNoRoom(true)
 	}
 }
@@ -105,6 +116,9 @@ func (d *fullDisk) replied(r *loop.Reply, running bool) {
 	if r.Kind == loop.ReplyRuns {
 		if running {
 			d.failed++
+			if d.firstFail == 0 {
+				d.firstFail = d.next
+			}
 			if d.roots[r.Owner] {
 				d.kept++
 			}
@@ -163,4 +177,83 @@ func TestTakingAFailedFlushsRunsAsDeadFailsTheFullDiskRun(t *testing.T) {
 	}) {
 		t.Fatal("no seed's run failed with the bug planted")
 	}
+}
+
+func (c *metaCrash) failedFrozen() bool {
+	for _, g := range append(c.hosted(), crashGroup) {
+		for _, a := range c.replicas(g) {
+			if a.LeftFrozen() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (d *fullDisk) review(c *metaCrash) {
+	d.next = c.nm.next
+	for _, g := range append(c.hosted(), crashGroup) {
+		for _, a := range c.replicas(g) {
+			if d.markNewest {
+				a.PlantMarkNewest()
+			}
+			if d.snapAny {
+				a.PlantSnapAnyFlush()
+			}
+		}
+	}
+	if d.aim {
+		d.aims(c)
+	}
+	for _, g := range append(c.hosted(), crashGroup) {
+		for _, a := range c.replicas(g) {
+			if a.LeftFrozen() {
+				d.frozen++
+			}
+		}
+	}
+	if l := c.nm.m.d.Meta(crashGroup); l != nil && l.Shard() != nil && l.Err() == nil {
+		if base := l.TakenSnapshot(); base != 0 && base != d.lastBase {
+			d.lastBase = base
+			d.taken++
+			if d.left > 0 {
+				d.snapsFull++
+			}
+			if l.LeftFrozen() {
+				d.snapFrozen++
+			}
+		}
+	}
+}
+
+// aims has the process crash where a wrong claim of the checkpoint after a failed one shows: it
+// stops the run's operations once a failed checkpoint left a replica's memtable frozen, gives the
+// disk room, has the replicas take a few Txns, and crashes once the disk is idle and a segment header
+// names its newest manifest. The learner is cut off meanwhile, so that it comes back to a snapshot.
+func (d *fullDisk) aims(c *metaCrash) {
+	if !c.failedFrozen() || d.rnd.Below(20) != 0 {
+		return
+	}
+	d.aimed++
+	d.aim = false
+	defer func() { d.aim, c.crashNow = true, true }()
+	d.end(c)
+	if d.snapAny {
+		c.cut = true
+		c.propose(4, 600)
+		c.nm.settle()
+		c.cut = false
+		c.tick(400)
+	}
+	for _, g := range c.hosted() {
+		c.post(g, 2, 60)
+	}
+	c.propose(2, 60)
+	c.nm.settle()
+	log := c.nm.m.d.Store().Log()
+	for n := 0; n < 8 && log.NamedLSN() < log.Manifest().LSN; n++ {
+		c.nm.l.Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: crashWriteTimer, IO: 1})
+		c.nm.settle()
+	}
+	c.observe()
 }

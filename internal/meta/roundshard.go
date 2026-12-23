@@ -667,3 +667,16 @@ func (a *RoundShard) merge() {
 		a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyCosts, Owner: a.cfg.Owner, Costs: slices.Clone(costs)})
 	}
 }
+
+// LeftFrozen reports, for the review's runs, whether a failed flush left the replica's memtable frozen and none runs now.
+func (a *RoundShard) LeftFrozen() bool {
+	return !a.flushing && a.state != nil && a.state.Tree().Frozen()
+}
+
+// TakenSnapshot is the index of the snapshot the replica restored and has yet to be told durable, 0 for none, for the review's runs.
+func (a *RoundShard) TakenSnapshot() uint64 {
+	if !a.snapTaken {
+		return 0
+	}
+	return a.snap.Metadata.Index
+}

@@ -30,3 +30,18 @@ func (h *Host) PlantGuessDead() { h.plantGuessDead = true }
 
 // PlantBaseNumbers plants checkpoints numbered by their base alone, so two begun at one base share a number.
 func (h *Host) PlantBaseNumbers() { h.plantBaseNumbers = true }
+
+// ReviewCounts is what a host's checkpoints did: those begun, those begun at the base of the one before, those failed, and the
+// replies dropped as stale with none running and with one running.
+type ReviewCounts struct{ Begun, SameBase, Failed, StaleIdle, StaleRunning int }
+
+// Review counts the checkpoints of every host of the process, for the review's runs alone.
+var Review ReviewCounts
+
+func (h *Host) stale(cp uint64) {
+	if h.cp == 0 {
+		Review.StaleIdle++
+	} else {
+		Review.StaleRunning++
+	}
+}
