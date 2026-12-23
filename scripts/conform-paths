@@ -28,8 +28,8 @@ models/voters/voters.tla
 models/epoch/trace_epoch.*
 models/epoch/trace_lease.*
 models/voters/trace_voters.*
-models/purge/trace_purge.*
 models/recall/trace_recall.*
+models/purge/trace_purge.*
 scripts/conform.sh
 scripts/models-fetch.sh
 scripts/conform-part.sh

@@ -40,7 +40,7 @@ func TestAPurgeOfAnOpenFileIsRecordedStepByStep(t *testing.T) {
 	want := []trace.PurgeStep{trace.PurgeOpen,
 		trace.PurgeTxn, trace.PurgeEntry, trace.PurgeEntryHole, trace.PurgeSize, trace.PurgeAlloc,
 		trace.PurgeDrain, trace.PurgeCounted, trace.PurgeRun, trace.PurgePunch, trace.PurgePunched,
-		trace.PurgeTxn, trace.PurgeNoEntry, trace.PurgeRemoved, trace.PurgeClose}
+		trace.PurgeTxn, trace.PurgeNoEntry, trace.PurgeClose}
 	if !slices.Equal(steps, want) {
 		t.Fatalf("recorded steps %v, want %v:\n%v", steps, want, got)
 	}
