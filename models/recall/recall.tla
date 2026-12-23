@@ -1456,14 +1456,16 @@ CommitRefused(n) ==
                    fenced, rereg, tier2, held, avars, mp, budget, hist, tvars, lk, mark>>
 
 \* The daemon takes its answer: the node has nothing more to commit of the writes it was sent
-\* with. One acknowledged since waits for the next commit.
+\* with. One acknowledged since waits for the next commit. A release that found the commit in flight
+\* owes no more once it leaves the node nothing to commit: a write under no lock that comes before
+\* the key is free is not one it let go of.
 CommitAnswer(n) ==
     /\ cm[n].on /\ cm[n].landed /\ Serving(n)
     /\ cm' = [cm EXCEPT ![n] = NoCommit]
-    /\ rel' = IF lk = n /\ rel.due = "sent" THEN [rel EXCEPT !.due = "no"] ELSE rel
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |->
                   IF ~AnswerClearsSent \/ @[r] = cm[n].sn[r] THEN 0 ELSE @[r]]]
     /\ mark' = [mark EXCEPT ![n] = ~cm[n].mt \/ \E r \in Regions : buf'[n][r] # 0]
+    /\ rel' = IF lk = n /\ (rel.due = "sent" \/ (rel.due = "owed" /\ ~mark'[n])) THEN [rel EXCEPT !.due = "no"] ELSE rel
     /\ dr' = [dr EXCEPT ![n].cl = IF mark'[n] THEN @ ELSE 0]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, attr, kvars, dflags, iw, oq, wq, lease, paused, evicted,
