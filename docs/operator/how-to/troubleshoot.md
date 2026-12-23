@@ -221,7 +221,8 @@ restarts, and the scrub's next pass finds them again
 ### A file's reads fail with EIO after a daemon crash
 
 The mount lost writes to the file that its program was told had worked, and no `fsync` has reported them
-yet. Reads fail rather than return the older bytes. `status` says so for each mount (`mount_unread`), and
+yet. Reads, and `lseek` to the file's end, fail rather than return the older bytes or size. `ls -l` still
+works and may show the older size. `status` says so for each mount (`mount_unread`), and
 `rock-solid explain mount` and the daemon's log name each file by its inode with the command to run.
 
 1. If the program checks `fsync`, as databases do, let it recover: PostgreSQL stops at its next checkpoint
