@@ -367,6 +367,10 @@ func (m *Machine) getattr(o *op, out *Output) {
 		m.fail(o, EIO, out)
 		return
 	}
+	if revalidation(&o.req, ino) && m.sizeless(ino) {
+		m.fail(o, EIO, out)
+		return
+	}
 	if o.step == 0 {
 		m.fetch(o, ino, false, out)
 		if o.req.Opcode == fuseproto.OpStatx && o.req.StatxMask&fuseproto.StatxBtime != 0 {
@@ -629,10 +633,11 @@ func skipped(h *handle, scan []meta.KV, resume bool) bool {
 }
 
 // timeouts are the cache times of an entry and the attributes of ino, of mode, none reaching past
-// the session lease.
+// the session lease, and those of a file whose size fails (sizeless) none: the kernel would take
+// the size from them without a GETATTR to fail.
 func (m *Machine) timeouts(ino, mode uint64) (entry, attr timeout) {
 	t := m.cacheFor()
-	if m.node(ino).owed {
+	if m.node(ino).owed || m.unreported.of(ino) != nil && !m.plant.lateSizeServed {
 		t = 0
 	}
 	a := timeout{uint64(t) / 1_000_000, uint32(uint64(t)%1_000_000) * 1000}
