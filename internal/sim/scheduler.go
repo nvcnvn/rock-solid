@@ -248,6 +248,7 @@ type loop struct {
 	m    Machine
 	disk *Disk
 	last core.Clocks
+	spent
 }
 
 type actor struct {
@@ -341,7 +342,7 @@ func (s *Scheduler) Idle(periodic func(core.TimerID) bool) bool {
 		}
 	}
 	for _, n := range s.nodes {
-		if !n.up || n.paused || slices.ContainsFunc(n.actors, func(a actor) bool { return a.a.Ready() }) {
+		if !n.up || n.paused || n.owes() || slices.ContainsFunc(n.actors, func(a actor) bool { return a.a.Ready() }) {
 			return false
 		}
 	}
@@ -356,10 +357,11 @@ func (s *Scheduler) collect(cs []Choice) ([]Choice, core.Tick) {
 			wake = t
 		}
 	}
+	s.flush(later)
 	for i := range s.items {
 		it := &s.items[i]
 		n := s.nodes[it.node]
-		if n.paused {
+		if n.paused || n.blocked(it.loop, later) {
 			continue
 		}
 		switch it.kind {
@@ -579,7 +581,6 @@ func (s *Scheduler) complete(it item) {
 	} else {
 		ev, lat = it.disk.ExecuteTimed(n.pool, &it.act)
 	}
-	s.now = max(s.now, it.issued+lat)
 	if it.act.Kind == core.ActDiskWrite && ev.Err != core.DiskOK {
 		for i := range s.items {
 			f := &s.items[i]
@@ -588,7 +589,7 @@ func (s *Scheduler) complete(it item) {
 			}
 		}
 	}
-	n.feed(it.loop, &ev)
+	n.finish(it.loop, it.issued+lat, ev)
 }
 
 func (s *Scheduler) fire(it item) {
@@ -871,6 +872,7 @@ func (n *Node) pass(l uint32, ev *core.Event, f func(ctx *core.Context, out []co
 	n.passes[l]++
 	ctx := n.Context()
 	lp := &n.loops[l]
+	lp.stand(s.now, &ctx)
 	cur := n.clock.Read(s.now)
 	if core.Resumed(lp.last, cur, core.ResumeThreshold) {
 		resumed := core.Event{Kind: core.EvResumed}
@@ -898,7 +900,7 @@ func (n *Node) take(l uint32, ctx *core.Context, out []core.Action) {
 		}
 		s.record(n, l, ctx.Now, r)
 	}
-	n.absorb(l, s.out)
+	n.emit(l, s.out)
 }
 
 func (n *Node) absorb(l uint32, acts []core.Action) {
