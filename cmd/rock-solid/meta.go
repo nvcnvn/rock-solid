@@ -23,11 +23,13 @@ import (
 const metaUsage = `usage:
   rock-solid meta export -to <directory> -ctl node=host:port,... -peers node=host:port,...
       write the control-plane group and every metadata group, each at one applied index, to a new
-      export in the directory, verify it with the auditor's metadata checks, and keep the newest
-      verified export of each of the last -daily days and -weekly weeks; record its verdict in the
-      control plane, whose status raises At risk once none is recorded for twice -every (24h by
-      default, how often the export runs); exit 4 when it fails the checks, 1 on any other error,
-      a verdict the control plane did not record included, even after failed checks
+      export in the directory, verify it with the auditor's metadata checks, and keep the
+      verified exports of the last 2 days, the first and the newest of each of the last -daily days
+      (UTC) and the newest of each of the last -weekly weeks, naming those it removed; never write
+      over an export of the same name; record its verdict in the control plane, whose status raises
+      At risk once none is recorded for twice -every (24h by default, how often the export runs);
+      exit 4 when it fails the checks, 1 on any other error, a verdict the control plane did not
+      record included, even after failed checks
   rock-solid meta restore -from <export> -ctl node=host:port,... -peers node=host:port,... [-disks <path>,...] [-yes]
       with every storage node and client stopped: list the chunks on the stopped disks named that
       no inode of the export names, say what the restore loses and ask to confirm (-yes skips it),
@@ -145,8 +147,8 @@ func parseMeta(args []string) (metaConfig, error) {
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
 	fs.DurationVar(&cfg.Timeout, "timeout", 30*time.Second, "how long to keep trying each group; for restore, how long to wait for the nodes, and then for the load, 10m unless given")
 	fs.StringVar(&cfg.To, "to", "", "the directory exports go to")
-	fs.IntVar(&cfg.Daily, "daily", meta.ExportDailies, "how many days to keep a verified export of")
-	fs.IntVar(&cfg.Weekly, "weekly", meta.ExportWeeklies, "how many weeks to keep a verified export of")
+	fs.IntVar(&cfg.Daily, "daily", meta.ExportDailies, "how many days (UTC) to keep the first and the newest verified export of, beside all of the last 2 days")
+	fs.IntVar(&cfg.Weekly, "weekly", meta.ExportWeeklies, "how many weeks to keep the newest verified export of")
 	fs.DurationVar(&cfg.Every, "every", 24*time.Hour, "how often the export runs")
 	fs.StringVar(&cfg.From, "from", "", "the export a restore loads")
 	fs.BoolVar(&cfg.Yes, "yes", false, "restore and free-lost: skip the confirm")
@@ -248,11 +250,20 @@ func exportMeta(cfg metaConfig, now time.Time, stdout io.Writer) (bool, error) {
 	}
 	name := now.Format(exportNameLayout) + ".rsx"
 	path := filepath.Join(cfg.To, name)
-	f, err := os.Create(path + ".tmp")
+	f, err := os.OpenFile(path+".tmp", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return false, fmt.Errorf("%s.tmp is there already: another export started in this second, so run this one again", path)
+	}
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = os.Remove(path + ".tmp"); _ = f.Close() }()
+	// Checked once the .tmp is this run's, so no other run can finish the same name after the check.
+	if _, err := os.Lstat(path); err == nil {
+		return false, fmt.Errorf("%s is there already, made in this second or before the clock was set back, and is not written over: run the export again", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
 	if _, err := f.WriteString(meta.ExportMagic); err != nil {
 		return false, err
 	}
@@ -325,7 +336,7 @@ func exportMeta(cfg metaConfig, now time.Time, stdout io.Writer) (bool, error) {
 	if rerr != nil {
 		rerr = fmt.Errorf("the control plane did not record the verdict: %w", rerr)
 	}
-	removed, err := pruneExports(cfg.To, cfg.Daily, cfg.Weekly)
+	removed, err := pruneExports(cfg.To, now, cfg.Daily, cfg.Weekly)
 	if len(removed) > 0 {
 		_, _ = fmt.Fprintf(stdout, "removed by retention: %s\n", strings.Join(removed, ", "))
 	}
@@ -561,8 +572,10 @@ func verifyExport(path string) (uint64, time.Time, []string, error) {
 }
 
 // pruneExports removes the exports in dir, with their verdicts, that retention does not keep, and
-// returns their names.
-func pruneExports(dir string, daily, weekly int) ([]string, error) {
+// returns their names. It leaves alone, and out of the days and weeks it counts, an export named later than now, the
+// time of the one just made, which another run is writing or a clock that was ahead named; and one
+// of the last day with no verdict yet, which another run is checking.
+func pruneExports(dir string, now time.Time, daily, weekly int) ([]string, error) {
 	names, err := filepath.Glob(filepath.Join(dir, "*.rsx"))
 	if err != nil {
 		return nil, err
@@ -575,6 +588,10 @@ func pruneExports(dir string, daily, weekly int) ([]string, error) {
 			continue
 		}
 		_, verr := os.Stat(p + ".verified")
+		_, ferr := os.Stat(p + ".failed")
+		if at.After(now) || verr != nil && ferr != nil && now.Sub(at) < 24*time.Hour {
+			continue
+		}
 		runs, kept = append(runs, meta.ExportRun{At: at.UnixNano(), Verified: verr == nil}), append(kept, p)
 	}
 	var removed []string

@@ -15,9 +15,22 @@ $ rock-solid meta export -to /var/backups/rock-solid -ctl $CTL -peers $PEERS
 ```
 
 Each export is one file named by its UTC time. The command reads it back and checks it (every directory
-entry names an inode, link counts and byte counts match), writes the verdict beside it as `.verified` or
-`.failed`, and keeps the newest verified export of each of the last `-daily` days (7) and `-weekly` weeks
-(4); a failed one never ages out a verified one. It exits 4 when the checks fail.
+entry names an inode, link counts and byte counts match) and writes the verdict beside it as `.verified` or
+`.failed`. It exits 4 when the checks fail.
+
+Then it removes old exports, by the UTC times in their names, and prints the names of those it removed. Of the
+verified ones it keeps:
+
+- all of the last 2 days, counted back from the newest one: an export you make after an accident does not remove the
+  last one from before it;
+- the first and the last of each of the last 7 days that have one (`-daily`);
+- the last of each of the last 4 weeks that have one (`-weekly`).
+
+So one export a night leaves at most 10 verified ones, and any other schedule those of the last 2 days and 15 more. A
+failed export never removes a verified one, and stays as long as an older verified one does.
+
+If a restore has to wait, copy the export you need to another directory within a day of the accident. If the clock of
+the machine that makes the exports was wrong, copy them all there before the next one runs.
 
 **Check:** `status` raises AT RISK when the newest export failed its checks, or when none was recorded for
 twice `-every` (24 hours): exports that stopped are news. The data itself is not in an export, only the
@@ -53,8 +66,9 @@ deleted, until the last storage node stops.
     Do not wait for the pods: with the storage stopped, one with unwritten data may stay `Terminating` until step 6.
     Off Kubernetes, stop the applications and every client daemon.
 
-3. Pick the newest `.rsx` file with a `.verified` beside it in the export directory, or, for something deleted, the
-   newest one written before that.
+3. Pick an `.rsx` file with a `.verified` beside it in the export directory. File names are UTC times. For something
+   deleted, take the newest one from before the deletion: an export made since does not hold it. Otherwise take the
+   newest.
 
 4. If something was deleted, list the files that may have lost data. Copy the `rock-solid` binary and the `.rsx` file to
    each storage host, and there, as root, name all its stopped disks:

@@ -386,7 +386,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-ctl` |  | the control-plane group's voters as node=host:port, comma-separated |
-| `-daily` | `7` | how many days to keep a verified export of |
+| `-daily` | `7` | how many days (UTC) to keep the first and the newest verified export of, beside all of the last 2 days |
 | `-disks` |  | the stopped disks to list the lost files and unnamed chunks of, comma-separated |
 | `-every` | `24h0m0s` | how often the export runs |
 | `-from` |  | the export a restore loads |
@@ -397,7 +397,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-timeout` | `30s` | how long to keep trying each group; for restore, how long to wait for the nodes, and then for the load, 10m unless given |
 | `-to` |  | the directory exports go to |
 | `-voter` |  | the voter voter-addr corrects, at its new address, as node=host:port |
-| `-weekly` | `4` | how many weeks to keep a verified export of |
+| `-weekly` | `4` | how many weeks to keep the newest verified export of |
 | `-with` |  | the voter replace-voter adds, as node=host:port |
 | `-yes` |  | restore and free-lost: skip the confirm |
 
