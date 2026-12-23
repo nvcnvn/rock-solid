@@ -7,7 +7,7 @@ and the workloads and answers the controller over a Unix socket, reached through
 when the link drops. The machines' daemons reach each other over ssh tunnels through the controller,
 or, all on this machine, over a bridge between network namespaces.
 """
-import argparse, collections, hashlib, json, mmap, os, random, re, shlex, shutil, signal, socket, subprocess, sys, threading, time
+import argparse, base64, collections, hashlib, json, mmap, os, random, re, shlex, shutil, signal, socket, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FOLDER = "rs-home-cluster"  # on every machine, under the home directory: all a run leaves there
@@ -1183,6 +1183,19 @@ class Run:
             except (subprocess.TimeoutExpired, OSError) as e:
                 self.log(f"{m.name}: its logs were not fetched: {e}")
 
+    def print_logs(self):
+        """Every daemon's log, recorder and support bundle, packed into the output: a hosted runner's disk goes away with it.
+        Only for nodes of one machine, as that output is public."""
+        keep = [f for f in sorted(os.listdir(self.dir)) if f.endswith((".txt", ".json", ".log"))] + [f"{m.name}/logs" for m in self.ms if os.path.isdir(f"{self.dir}/{m.name}/logs")]
+        packed = subprocess.run(["tar", "-cJ", "-C", self.dir, *keep], stdout=subprocess.PIPE, check=False).stdout
+        if len(packed) > 30 << 20:
+            self.log(f"the logs are {len(packed) >> 20} MiB packed, too long to print")
+            return
+        text = base64.b64encode(packed).decode()
+        print(f"==== logs, {len(packed) >> 10} KiB; unpack: sed -n '/^==== logs,/,/^==== logs end/p' OUTPUT | grep -v '^====' | base64 -d | tar -xJ")
+        print("\n".join(text[i:i + 4000] for i in range(0, len(text), 4000)))
+        print("==== logs end", flush=True)
+
     def down(self, wipe):
         left = []
         for m in self.ms:
@@ -1291,6 +1304,8 @@ class Run:
             if keep:
                 self.log("the machines keep their folders, disks included; `scripts/home-cluster.sh down` removes them")
         rc = self.verdict()
+        if self.problem and self.ms[0].local and os.environ.get("GITHUB_ACTIONS"):
+            self.print_logs()
         self.state("over: " + ("failed" if rc == 1 else "incomplete" if rc else "passed"))
         return rc
 

@@ -103,13 +103,28 @@ try:
 finally:
     agent.kill()
 
+import contextlib, io
+
+# The logs a hosted runner prints come back out of its output by the command printed with them.
+os.makedirs(f"{r.dir}/{m.name}/logs/rec-storage", exist_ok=True)
+blob = os.urandom(9000)
+open(f"{r.dir}/{m.name}/logs/rec-storage/x.trace", "wb").write(blob)
+with contextlib.redirect_stdout(io.StringIO()) as o:
+    print("before")
+    r.print_logs()
+    print("after")
+os.makedirs(f"{r.dir}/unpacked")
+open(f"{r.dir}/unpacked/out", "w").write(o.getvalue())
+cmd = o.getvalue().split("unpack: ")[1].splitlines()[0].replace("OUTPUT", "out")
+subprocess.run(["bash", "-c", cmd], cwd=f"{r.dir}/unpacked", check=True)
+assert open(f"{r.dir}/unpacked/{m.name}/logs/rec-storage/x.trace", "rb").read() == blob
+
 # A controller that is gone leaves no pass behind it.
 r.state("running")
 s = json.load(open(f"{r.dir}/state.json"))
 s["pid"], s["at"] = 1, time.time() - 900
 json.dump(s, open(f"{r.dir}/state.json", "w"))
 os.rename(r.dir, f"{hc.BASE}/run.99999999-000000")
-import contextlib, io
 with contextlib.redirect_stdout(io.StringIO()) as o:
     hc.status()
 assert "ALARM: the controller stopped" in o.getvalue(), o.getvalue()
