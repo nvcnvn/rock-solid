@@ -143,7 +143,8 @@ epoch/ci-restarts-at1-maint.cfg	193
 epoch/ci-restarts-at1-maint13.cfg	354
 epoch/ci-restarts-at2-maint.cfg	231
 epoch/ci-restarts-at2-maint3.cfg	353
-epoch/ci-restarts-at2.cfg	961
+epoch/ci-restarts-at2-later.cfg	600
+epoch/ci-restarts-at2.cfg	600
 epoch/ci-restarts-at3.cfg	1206
 epoch/ci-restarts-moved.cfg	394
 epoch/ci-rot-down.cfg	107
