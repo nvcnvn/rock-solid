@@ -2,7 +2,9 @@ package chunkstore
 
 import (
 	"bytes"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -151,7 +153,7 @@ func TestAnEditMovingTheLeadOffAnImageKeepsItsChunkFound(t *testing.T) {
 // its gated v2. Before recovery the new primary counts no chunk unfound, the old primary its source.
 func TestAnEditMovingTheLeadOffAGatedWriteKeepsItsChunkFound(t *testing.T) {
 	t.Parallel()
-	unfound, rp, data := leadOffGatedWrite(t, nil)
+	unfound, rp, data, _ := leadOffGatedWrite(t, nil)
 	if unfound != 0 {
 		t.Fatalf("the new primary counts %d chunks unfound while the old primary's copy is v1's image", unfound)
 	}
@@ -163,19 +165,33 @@ func TestAnEditMovingTheLeadOffAGatedWriteKeepsItsChunkFound(t *testing.T) {
 // With listImageHolder the decision lists the old primary though its copy is v1's image, and v1 is unfound.
 func TestListImageHolderLeavesTheChunkUnfound(t *testing.T) {
 	t.Parallel()
-	if _, rp, _ := leadOffGatedWrite(t, func(p *replicaPlants) { p.listImageHolder = true }); rp.Status != StatusUnfound {
+	if _, rp, _, _ := leadOffGatedWrite(t, func(p *replicaPlants) { p.listImageHolder = true }); rp.Status != StatusUnfound {
 		t.Fatalf("v1 read %+v", rp)
 	}
 }
 
-// leadOffGatedWrite returns the chunks the new primary counts unfound before recovery, and the read of the chunk after it.
-func leadOffGatedWrite(t *testing.T, plant func(*replicaPlants)) (uint32, Response, []byte) {
+// The old primary's v2 is gated and never mapped, so its copy is v1's image and the decision lists nothing of it. Under
+// CONFORM_PLANTS naming listImageHolder the trace of the run that lists it is kept too, for the spec to reject.
+func TestConformScriptedGatedImage(t *testing.T) {
+	t.Parallel()
+	_, _, _, c := leadOffGatedWrite(t, nil)
+	conformWrite(t, "scripted-gated-image", c)
+	if slices.Contains(strings.Fields(os.Getenv("CONFORM_PLANTS")), "listImageHolder") {
+		_, _, _, c = leadOffGatedWrite(t, func(p *replicaPlants) { p.listImageHolder = true })
+		conformWrite(t, "scripted-gated-image-listed", c)
+	}
+}
+
+// leadOffGatedWrite returns the chunks the new primary counts unfound before recovery, the read of the chunk after it, and
+// the cluster, its trace begun before v1.
+func leadOffGatedWrite(t *testing.T, plant func(*replicaPlants)) (uint32, Response, []byte, *rcluster) {
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := seededSoleRunOn(t, 1, 2, 3, sim.DefaultSettings(), geo, nil)
 	c := r.c
+	c.conformBegin()
 	ch := chunkIn(pg0, 1, 0)
 	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
 	c.settle()
@@ -208,7 +224,7 @@ func leadOffGatedWrite(t *testing.T, plant func(*replicaPlants)) (uint32, Respon
 	r.recovery(true)
 	r.tick(30_000_000)
 	rp, data := r.read(ch)
-	return unfound, rp, data
+	return unfound, rp, data, c
 }
 
 // rep2, min_live 2: v1 is acknowledged on both members; v2 reaches the primary alone, gated, when an edit puts the member

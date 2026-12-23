@@ -161,6 +161,22 @@ func TestRunCountsADecisionsListingInRepliedLater(t *testing.T) {
 	}
 }
 
+// A reply's chunk names the version its disk's index mapped as it answered that interval, or, with no record of it, the
+// newest it logged.
+func TestAReplysChunkNamesTheVersionItsDiskMapped(t *testing.T) {
+	const pg, c, iv, v = 7, 9, 2, 1<<32 | 1
+	g := runOf(pg, rec(0, trace.OutSend, 1, c, pg, 4096, 1),
+		rec(1, trace.OutMapped, 1, c, iv-1, v-1), rec(1, trace.OutMapped, 1, c, iv, v), rec(1, trace.OutReply, pg, iv, 1, 1), rec(1, trace.OutReplyChunk, 1, c, v+1, v+1, 0),
+		rec(1, trace.OutReply, pg, iv, 2, 1), rec(1, trace.OutReplyChunk, 2, c, v, v, 0),
+		rec(1, trace.OutDecide, pg, iv))
+	for _, want := range []string{"[d |-> 1, c |-> 1, whole |-> " + ver(v+1) + ", logged |-> " + ver(v+1) + ", mapped |-> " + ver(v) + ",",
+		"[d |-> 2, c |-> 1, whole |-> " + ver(v) + ", logged |-> " + ver(v) + ", mapped |-> " + ver(v) + ","} {
+		if !slices.ContainsFunc(g.lines, func(l string) bool { return strings.Contains(l, want) }) {
+			t.Errorf("no line has %q: %q", want, g.lines)
+		}
+	}
+}
+
 func TestRunWritesAReplysDoubtInItsPeerLine(t *testing.T) {
 	const pg, c, iv, v = 7, 9, 2, 1<<32 | 1
 	recs := []trace.Record{rec(0, trace.OutSend, 1, c, pg, 4096, 1),
@@ -172,8 +188,8 @@ func TestRunWritesAReplysDoubtInItsPeerLine(t *testing.T) {
 	if peer < 0 {
 		t.Fatalf("no peer line: lines %q", g.lines)
 	}
-	for _, want := range []string{"[d |-> 1, c |-> 1, whole |-> " + ver(v) + ", logged |-> " + ver(v) + ", list |-> -1, decided |-> 1, doubt |-> 0, lost |-> FALSE]",
-		"[d |-> 2, c |-> 1, whole |-> 0, logged |-> 0, list |-> -1, decided |-> 1, doubt |-> " + ver(v+1) + ", lost |-> FALSE]"} {
+	for _, want := range []string{"[d |-> 1, c |-> 1, whole |-> " + ver(v) + ", logged |-> " + ver(v) + ", mapped |-> " + ver(v) + ", list |-> -1, decided |-> 1, doubt |-> 0, lost |-> FALSE]",
+		"[d |-> 2, c |-> 1, whole |-> 0, logged |-> 0, mapped |-> 0, list |-> -1, decided |-> 1, doubt |-> " + ver(v+1) + ", lost |-> FALSE]"} {
 		if !strings.Contains(g.lines[peer], want) {
 			t.Errorf("peer line %q lacks %q", g.lines[peer], want)
 		}
