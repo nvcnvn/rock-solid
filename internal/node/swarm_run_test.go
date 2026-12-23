@@ -56,6 +56,8 @@ type swarmRun struct {
 	dueAt  core.Tick
 	lastAt core.Tick
 	lastK  int
+	// waitedHeld is how long the run waited, its faults over, for the PGs of a disk held down.
+	waitedHeld core.Tick
 	swarmCounts
 }
 
@@ -227,9 +229,12 @@ func (w *swarmRun) run() error {
 	if failed() {
 		return w.inv.Check()
 	}
+	from := w.s.Time()
+	w.until(chunkstore.DegradedRefillAfter+20*Interval, func() bool { return failed() || !w.heldStopped() })
+	w.waitedHeld = w.s.Time() - from
 	w.draining = true
 	if !w.until(20*Interval, func() bool { return failed() || w.drained() }) {
-		w.fail(errors.New("a call had not returned 20 s after the last fault's quiet time"))
+		w.fail(errors.New("a call had not returned 20 s after the faults' quiet time"))
 	}
 	if failed() {
 		return w.inv.Check()
