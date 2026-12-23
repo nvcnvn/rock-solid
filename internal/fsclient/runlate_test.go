@@ -45,22 +45,31 @@ func (r *fsRun) lostGone(pr *runProc, from, to core.Tick) bool {
 		})
 }
 
-// lateOwed reports whether pr's last call, an fsync, must fail with a loss of before its handle's
-// open: no fsync of the file on the node reported the loss before that open returned, nor did an
-// earlier one of the handle's.
-func (r *fsRun) lateOwed(pr *runProc) (core.Tick, bool) {
-	ops, at := r.hist.Ops(), core.Tick(0)
+// told reports whether an fsync of pr's before its last call failed since it opened its file.
+func (r *fsRun) told(pr *runProc) bool {
+	ops := r.hist.Ops()
 	for i := pr.op - 1; i >= 0 && ops[i].Invoke >= pr.openedAt; i-- {
 		if ops[i].Client == pr.client && ops[i].Input[0]&0xff == sim.FileFsync && ops[i].Output[0] != 0 {
-			return 0, false
+			return true
 		}
+	}
+	return false
+}
+
+// lateOwed reports whether pr's last call, an fsync, a read or a copy, must fail with a loss of before
+// its handle's open: no fsync of the file on the node reported the loss before that open returned, nor
+// did an earlier one of the handle's, and the lost bytes are in the file still.
+func (r *fsRun) lateOwed(pr *runProc) (core.Tick, bool) {
+	at := core.Tick(0)
+	if r.told(pr) {
+		return 0, false
 	}
 	for _, t := range r.adopt.lossAt[pr.d.k][pr.ino] {
 		if t < pr.openAt && !within(r.aborts[pr.d.k], t, pr.openAt) {
 			at = t
 		}
 	}
-	return at, at != 0 && !r.lostGone(pr, at, pr.openedAt) && !r.syncFailed(pr.d.k, pr.ino, at, pr.openedAt, pr.op, false)
+	return at, at != 0 && !r.lostGone(pr, at, r.hist.Ops()[pr.op].Complete) && !r.syncFailed(pr.d.k, pr.ino, at, pr.openedAt, pr.op, false)
 }
 
 // lossPending reports whether op i, on ino on daemon k's node, may fail with a loss no fsync reported:
@@ -72,32 +81,20 @@ func (r *fsRun) lossPending(k int, ino uint64, from, by core.Tick, i int) bool {
 }
 
 // invLossUnread is lateRead's.
-const invLossUnread = "a handle opened after a write of its file was lost reads none of its bytes until an fsync of the file on its node reported the loss"
+const invLossUnread = "a handle opened after a write of its file was lost reads none of its bytes until an fsync of its own reported the loss, or, of the file on its node, one before its open"
 
 // lateRead checks pr's last call, if a read or copy that returned bytes through a direct handle,
-// whose every read the daemon answers, or a read of none through a cached one, for which the kernel
-// asks the size once the attributes of before the loss expired, against the losses of before its open. A cut or removal of
-// the file since ends the failing of its reads.
+// whose every read the daemon answers, against the losses of before its open.
 func (r *fsRun) lateRead(pr *runProc) {
-	if pr.op >= len(r.hist.Ops()) || pr.p.Errno != 0 || pr.ino == 0 || r.unreadErr != nil {
+	if pr.op >= len(r.hist.Ops()) || pr.p.Errno != 0 || pr.ino == 0 || !pr.direct || r.unreadErr != nil {
 		return
 	}
 	op := r.hist.Ops()[pr.op]
-	kind, since := op.Input[0]&0xff, pr.openAt
-	switch {
-	case op.Client != pr.client:
-		return
-	case pr.direct && op.Output[1] > 0 && (kind == sim.FileRead || kind == sim.FileMapRead):
-	case !pr.direct && op.Output[1] == 0 && kind == sim.FileRead:
-		since = min(since, max(op.Invoke, cacheTime)-cacheTime)
-	default:
+	if kind := op.Input[0] & 0xff; op.Client != pr.client || kind != sim.FileRead && kind != sim.FileMapRead || op.Output[1] == 0 {
 		return
 	}
-	for _, t := range r.adopt.lossAt[pr.d.k][pr.ino] {
-		if t < since && !within(r.aborts[pr.d.k], t, pr.openAt) && !r.syncFailed(pr.d.k, pr.ino, t, op.Complete, pr.op, false) && !r.lostGone(pr, t, op.Complete) {
-			r.unreadErr = r.inodeErrorf(pr.ino, "client %d's %s returned bytes though a write of its file was lost at %d, before its open at %d, and no fsync reported it", pr.client, appendOp(nil, pr.op, op), t, pr.openAt)
-			return
-		}
+	if at, owed := r.lateOwed(pr); owed {
+		r.unreadErr = r.inodeErrorf(pr.ino, "client %d's %s returned %d bytes though a write of its file was lost at %d, before its open at %d, and no fsync told it", pr.client, appendOp(nil, pr.op, op), op.Output[1], at, pr.openAt)
 	}
 }
 
