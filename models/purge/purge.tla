@@ -837,6 +837,20 @@ DrainTake(a) ==
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes, punches,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags, held>>
 
+\* The owner waits no more for a node that closed the file since the drain began, though the node opens it again
+\* before the purge: it found it gone from its registry, or takes the answer the node sent with the file closed,
+\* before the new open or after. The node's close ended its writes and claims, and its new open takes attributes no
+\* older than the entry. As Answered leaves out a node that is not registered, it matters only as the node opens
+\* the file again. A negative configuration replaces LeavesOnClose with LeavesOpen.
+LeavesOnClose == TRUE
+LeavesOpen == FALSE
+DrainLeft(n, i) ==
+    /\ purger.drain[i] # None /\ n \in purger.drain[i].wait
+    /\ LeavesOnClose => n \notin reg[i] /\ opening[n][i] = "sent"
+    /\ purger' = [purger EXCEPT !.drain[i].wait = @ \ {n}]
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes, punches,
+                   opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags, held>>
+
 \* The claims past the size a node drops as it hears the reply to its answer to ask k: of writes sent
 \* under attributes older than the ones the drain began with. A write sent before the truncate is one,
 \* whenever the reply comes; a write after the purge is none, whenever the ask came, as an extension
@@ -1030,7 +1044,7 @@ Next ==
                         \/ Reregister(n) \/ CrashDaemon(n) \/ FenceIncarnation(n)
                         \/ \E i \in Inodes : Register(n, i) \/ Answer(n, i)
     \/ OwnerFailover \/ EndGrace
-    \/ \E i \in Inodes : DrainStart(i) \/ \E n \in Nodes : DrainHeard(n, i)
+    \/ \E i \in Inodes : DrainStart(i) \/ \E n \in Nodes : DrainHeard(n, i) \/ DrainLeft(n, i)
     \/ \E k \in purger.asks : DrainAnswer(k)
     \/ \E a \in purger.answers : DrainTake(a)
     \/ Scan \/ PurgeSend \/ RecordProgress \/ RemoveRun \/ CrashPurger
