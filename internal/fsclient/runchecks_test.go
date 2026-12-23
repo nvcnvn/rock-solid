@@ -24,12 +24,9 @@ func (r *fsRun) exportChecked() error {
 	if !r.ended || s == nil {
 		return nil
 	}
-	if err := s.Scan(nil, nil, 1<<20, &r.scan); err != nil {
-		return err
-	}
 	var c meta.ExportCheck
-	for _, kv := range r.scan.KVs {
-		c.Feed(kv.Key, kv.Value)
+	if err := r.scanAll(s, func(kv meta.KV) error { c.Feed(kv.Key, kv.Value); return nil }); err != nil {
+		return err
 	}
 	if f := c.Findings(); len(f) > 0 {
 		return errors.New(strings.Join(f, "; "))
@@ -86,19 +83,32 @@ func (r *fsRun) each(f func(k *meta.Key, v []byte) error) error {
 	if s == nil {
 		return nil
 	}
-	if err := s.Scan(nil, nil, 1<<20, &r.scan); err != nil {
-		return err
-	}
-	for _, kv := range r.scan.KVs {
+	return r.scanAll(s, func(kv meta.KV) error {
 		var k meta.Key
 		if meta.DecodeKey(kv.Key, &k) != nil || k.Space != meta.SpaceFS {
-			continue
+			return nil
 		}
-		if err := f(&k, kv.Value); err != nil {
+		return f(&k, kv.Value)
+	})
+}
+
+// scanAll calls f with each of s's keys, as long as f returns nil: one Scan ends at meta.MaxScanBytes.
+func (r *fsRun) scanAll(s *meta.Shard, f func(kv meta.KV) error) error {
+	var from []byte
+	for {
+		if err := s.Scan(from, nil, 1<<20, &r.scan); err != nil {
 			return err
 		}
+		for _, kv := range r.scan.KVs {
+			if err := f(kv); err != nil {
+				return err
+			}
+			from = append(append(from[:0], kv.Key...), 0)
+		}
+		if !r.scan.More {
+			return nil
+		}
 	}
-	return nil
 }
 
 func (r *fsRun) mtimeKept() error {
