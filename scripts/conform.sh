@@ -1,12 +1,12 @@
 #!/bin/bash
 # Spec conformance: runs the simulator's conformance traces and has the TLC scripts/models.sh pins check each is a behavior
 # of its model ("From spec to code" in docs/design/protocol-models.md): a trace named voters-* of models/voters/voters.tla,
-# recall-* of models/recall/recall.tla, any other of models/epoch/epoch.tla. Not part of lint; the conform workflow runs it nightly, and the gate
+# recall-* of models/recall/recall.tla, purge-* of models/purge/purge.tla, any other of models/epoch/epoch.tla. Not part of lint; the conform workflow runs it nightly, and the gate
 # workflow for a change to a path in scripts/conform-paths.
 #   scripts/conform.sh                  every trace of TestConform*, or of the test RUN names, seeded
 #                                       ones over COUNT seeds from FIRST (default 0): by default 10 of
 #                                       the epoch model's, 50 of the voter model's,
-#                                       10 of each of the recall model's runs
+#                                       10 of each of the recall and purge models' runs
 #   scripts/conform.sh file.trace ...   those traces alone
 #   scripts/conform.sh plants           traces can fail: on each of COUNT seeds (default 10) from FIRST
 #                                       (default 0) whose unplanted trace passes, each plant of PLANTS
@@ -21,10 +21,13 @@
 #                                       a trace gives no data or verdict, or a plant whose rule the check
 #                                       catches passes; then the lease plants, as the epoch plants but
 #                                       failing too when a plant trace gives no data or verdict; then the
-#                                       recall plants
+#                                       recall plants and the purge plants
 #   scripts/conform.sh plants lease     the lease plants alone
 #   scripts/conform.sh plants recall    the recall plants alone: the file client's scripted trace passes, and
 #                                       under each of them is rejected at a line
+#   scripts/conform.sh plants purge     the purge plants alone: over COUNT seeds (default 10) from FIRST the traces
+#                                       of the purge model's runs pass, and under each plant some seed's is
+#                                       rejected at a line
 #   scripts/conform.sh plants resend|slow|rest|rest1|rest2
 #                                       a part of the plants: the resend plants; the primary-change
 #                                       plants of pslow, then the scripted, voter and lease plants; the other
@@ -77,7 +80,7 @@ kinds() {
 			"fortify Fortify lapse Lapse askleader AskLeader handofffails HandOffFails"
 		;;
 	# Its trace spec names the action of each step itself (took): Open is OpenFirst or OpenMore, Grows is that spec's own.
-	recall) grep -o "took' = \"[A-Z][A-Za-z]*" models/recall/trace_recall.tla | sed 's/.*"//' | grep -vx -e Open -e Grows | sort -u | sed 's/.*/& &/' ;;
+	recall | purge) grep -o "took' = \"[A-Z][A-Za-z]*" "models/$1/trace_$1.tla" | sed 's/.*"//' | { [ "$1" = purge ] && cat || grep -vx -e Open -e Grows; } | sort -u | sed 's/.*/& &/' ;;
 	esac
 }
 
@@ -150,7 +153,7 @@ rm -f "$tmp/late"
 
 # model prints the model trace $1 is checked against, and spec the name of its trace spec: a lease trace's is
 # trace_lease, of the epoch model.
-model() { case $(basename "$1") in voters-*) echo voters ;; recall-*) echo recall ;; *) echo epoch ;; esac; }
+model() { case $(basename "$1") in voters-*) echo voters ;; recall-*) echo recall ;; purge-*) echo purge ;; *) echo epoch ;; esac; }
 spec() { case $(basename "$1") in lease-*) echo lease ;; *) model "$1" ;; esac; }
 
 # steps prints a data module's trace lines.
@@ -161,7 +164,7 @@ data() {
 	name=$(basename "$1" .trace)
 	dir=$tmp/check/$name
 	mkdir -p "$dir"
-	case $(spec "$1") in voters) tool=votersdata ;; recall) tool=recalldata ;; lease) tool=leasedata ;; *) tool=tracedata ;; esac
+	case $(spec "$1") in voters) tool=votersdata ;; recall) tool=recalldata ;; purge) tool=purgedata ;; lease) tool=leasedata ;; *) tool=tracedata ;; esac
 	if ! "$tmp/$tool" "$1" >"$dir/data.new"; then
 		rm -f "$dir/data.new" "$dir/verdict"
 		return 1
@@ -247,8 +250,8 @@ check() {
 cover() {
 	dir=$tmp/check/$(basename "$1" .trace)
 	m=$(model "$1")
-	# The recall trace spec names the action of each step itself.
-	if [ "$m" = recall ]; then
+	# The recall and purge trace specs name the action of each step themselves.
+	if [ "$m" = recall ] || [ "$m" = purge ]; then
 		sed -n 's/^\/\\ took = "\([A-Za-z][A-Za-z]*\)"$/\1/p' "$dir/out" | sort | uniq -c |
 			awk '$2 == "stutter" { print "- line 0", $1; next } { print $2, "line", $1, 0 }' >"$dir/cover"
 		return
@@ -496,7 +499,45 @@ recallplants() {
 	done
 }
 
-if [ "${1:-}" = plants ] && { [ "${2:-}" = lease ] || [ "${2:-}" = recall ]; }; then
+# purgeplants checks the traces of the purge model's runs, and that under each plant of internal/meta's
+# registryPlants some seed's is rejected at a line. A plant changes few seeds' runs, so one alone may pass.
+purgeplants() {
+	rm -f "$tmp"/traces/*
+	CONFORM_DIR=$tmp/traces go test -count=1 ./internal/meta -run '^(TestConformPurge.*|TestPurgePlantsKeepTraces)$' \
+		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
+	go build -o "$tmp/purgedata" ./tools/purgedata
+	each plain "$tmp"/traces/purge-*.trace
+	for f in "$tmp"/traces/purge-*.trace; do
+		name=$(basename "$f" .trace)
+		[ "${name#purge-plant-}" = "$name" ] || continue
+		cat "$tmp/check/$name/line"
+		grep -q '^ok' "$tmp/check/$name/line" || failed=1
+	done
+	for plant in $(printf '%s\n' "$tmp"/traces/purge-plant-*.trace | sed 's/.*purge-plant-//;s/-[0-9]*\.trace$//' | sort -u); do
+		rejected=0 traces=0 first=
+		for f in "$tmp"/traces/purge-plant-"$plant"-*.trace; do
+			name=$(basename "$f" .trace)
+			line=$(tr '\n' ' ' <"$tmp/check/$name/line")
+			traces=$((traces + 1))
+			case $line in
+			"ok   "*) ;;
+			*": no step for line "* | *": invariant "*" broken by line "*) rejected=$((rejected + 1)) first=${first:-${line#FAIL }} ;;
+			*)
+				echo "FAIL purge $plant: $line"
+				failed=1
+				;;
+			esac
+		done
+		if [ $rejected -eq 0 ]; then
+			echo "FAIL purge $plant: rejected on none of $traces seeds, a plant expected rejected"
+			failed=1
+		else
+			echo "purge $plant: caught, rejected on $rejected of $traces seeds, first ${first:0:200}"
+		fi
+	done
+}
+
+if [ "${1:-}" = plants ] && { [ "${2:-}" = lease ] || [ "${2:-}" = recall ] || [ "${2:-}" = purge ]; }; then
 	failed=0
 	"${2}plants"
 	! late || failed=1
@@ -672,6 +713,7 @@ if [ "${1:-}" = plants ]; then
 	coverage "$tmp"/traces/voters-*.trace
 	leaseplants
 	recallplants
+	purgeplants
 	! late || failed=1
 	exit $failed
 fi
@@ -683,6 +725,7 @@ if [ $# -eq 0 ]; then
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/raftshard \
 		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-50}"
 	CONFORM_DIR=$tmp/traces go test -run "${RUN:-TestConform}" ./internal/lease -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
+	CONFORM_DIR=$tmp/traces go test -run "${RUN:-TestConform}" ./internal/meta -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/fsclient \
 		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
 	set -- "$tmp"/traces/*.trace
@@ -691,6 +734,7 @@ go build -o "$tmp/tracedata" ./tools/tracedata
 go build -o "$tmp/votersdata" ./tools/votersdata
 go build -o "$tmp/leasedata" ./tools/leasedata
 go build -o "$tmp/recalldata" ./tools/recalldata
+go build -o "$tmp/purgedata" ./tools/purgedata
 
 each plain "$@"
 failed=0

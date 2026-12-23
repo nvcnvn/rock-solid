@@ -21,6 +21,13 @@ const (
 	// PurgeNoEntry: 0 0 0, no purge entry pending.
 	PurgeNoEntry
 
+	// PurgeBegins: session 0 0, a session in the control plane's table from now on.
+	PurgeBegins
+	// PurgeFences: session version 0, the control plane fences a session in version of its table.
+	PurgeFences
+	// PurgeTable: version acked 0, a server's session table and its newest acknowledged version.
+	PurgeTable
+
 	// PurgeOwns: term 0 0, a server owns a group's files in term, its registry empty, its grace period begun.
 	PurgeOwns
 	// PurgeGraceEnds: term 0 0, that grace period over.
