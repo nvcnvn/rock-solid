@@ -166,6 +166,32 @@ func TestAnOwnerInItsGracePeriodRunsNoSettle(t *testing.T) {
 	}
 }
 
+// An ask to drain names what it is for, a truncate or a settle, and the file's ctime as the drain
+// began, which says to the mount which of its writes came before.
+func TestADrainAskNamesItsKindAndTheFilesCtime(t *testing.T) {
+	for _, cuts := range []bool{false, true} {
+		o := settling(t, regPlants{}, 4)
+		a, b := regAttr, regAttr
+		b.Ctime = 77
+		if err := o.fs.SetAttr(regFile, &a, &b, nil); err != nil {
+			t.Fatal(err)
+		}
+		o.c.txn(o.l, o.fs.Txn, 4)
+		o.c.txn(o.l, Txn{Ops: []Op{Put(mustKey(purgeOf(regFile)), AppendPurge(nil, Purge{Start: 10, End: 4, Settles: !cuts}))}}, 5)
+		o.c.settle()
+		o.purge()
+		for i := range o.sent {
+			_, _, ask, err := DecodeDrain(o.c.n[o.l].pool, &o.sent[i].Msg)
+			if err != nil || ask.Cuts != cuts || ask.Ctime != b.Ctime {
+				t.Errorf("cuts %v: the owner asked %+v, %v, the file's ctime %d", cuts, ask, err, b.Ctime)
+			}
+		}
+		if len(o.sent) != 2 {
+			t.Errorf("cuts %v: the owner sent %d asks, want 2", cuts, len(o.sent))
+		}
+	}
+}
+
 // An owner asks a mount again until it counts its answer, so the mount may answer a drain twice, and
 // the second answer come once a later drain waits: the mount wrote to byte 5000 since. The planted
 // bug counts it (the purge model's neg-drain-any-answer).
