@@ -171,7 +171,7 @@ func TestALastReleaseWaitsForAPendingPurge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.m.Drain(&h.ctx, &meta.DrainAsk{Inode: ino, Term: 1, ID: 1}, &h.out)
+	h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 	h.serve()
 	h.settle()
 	h.purgeEnds(ino)
