@@ -262,6 +262,39 @@ func TestARefusalNamingANewerTableWaitsForIt(t *testing.T) {
 	}
 }
 
+// A primary that restarts drops what came before it opened its disk, or refuses it, and its PG goes on in a new interval.
+// Each of 1,000 clients then sends its write once at the table naming that interval, not up to 2 s later, and not again at
+// the tables after it, so they load the primary no more than when a PG moves to another one.
+func TestARestartedPrimarysNewIntervalSendsEachWaitingWriteOnce(t *testing.T) {
+	sends := 0
+	for i := range 1000 {
+		tbl := rtable(1, 2)
+		h := newTClient(t, tbl)
+		h.write(1, 0, []byte("a"))
+		us, as := h.updates()
+		if i%2 == 1 {
+			h.answer(as[0], refused(1))
+			h.at(h.ctx.Now + ClientRetryAfter)
+			_, as = h.updates()
+			h.answer(as[0], refused(1))
+		}
+		h.at(h.ctx.Now + ClientRetryAfter)
+		for epoch, interval := range []uint32{1, 2, 2, 2} {
+			next := cloneTable(tbl)
+			next.Epoch, next.Pools[0].PGs[0].Interval = uint64(epoch)+2, interval
+			h.c.SetTable(&h.ctx, next, &h.out)
+			h.take()
+			again, _ := h.updates()
+			if sends += len(again); len(again) != 0 && (epoch != 1 || again[0].ID != us[0].ID || again[0].PG.Interval != 2) {
+				t.Fatalf("client %d at table %d sent %+v", i, epoch+2, again)
+			}
+		}
+	}
+	if sends != 1000 {
+		t.Fatalf("1000 clients with a write each sent %d", sends)
+	}
+}
+
 // A write refused without a newer table, or answered unfound, goes again after an interval that
 // doubles per attempt from ClientRetryAfter up to ClientRetryMax.
 func TestARefusedWriteBacksOff(t *testing.T) {
@@ -762,5 +795,29 @@ func benchClient(b *testing.B, read bool) {
 	b.ReportAllocs()
 	for b.Loop() {
 		oneClientOp(h, read, data, &ev)
+	}
+}
+
+// A new interval at the same primary sends a write again no sooner than ClientRetryAfter after its last send, as SetTable
+// says: tables that come one after the other within it make one resend.
+func TestANewIntervalWaitsOutTheRetryAfterTheLastSend(t *testing.T) {
+	tbl := rtable(1, 2)
+	h := newTClient(t, tbl)
+	h.write(1, 0, []byte("a"))
+	h.updates()
+	from := h.ctx.Now
+	for i := range uint32(3) {
+		h.ctx.Now += ClientRetryAfter / 10
+		next := cloneTable(tbl)
+		next.Epoch, next.Pools[0].PGs[0].Interval = uint64(i)+2, i+2
+		h.c.SetTable(&h.ctx, next, &h.out)
+		h.take()
+		if us, _ := h.updates(); len(us) != 0 {
+			t.Fatalf("%d µs after its send the write went again, in interval %d", h.ctx.Now-from, i+2)
+		}
+	}
+	h.at(from + ClientRetryAfter)
+	if us, _ := h.updates(); len(us) != 1 || us[0].PG.Interval != 4 {
+		t.Fatalf("at ClientRetryAfter it sent %+v, want one in interval 4", us)
 	}
 }
