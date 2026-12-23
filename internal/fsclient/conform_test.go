@@ -475,9 +475,9 @@ func TestConformPurgeTruncate(t *testing.T) {
 }
 
 // truncatePlants are the rules of the purge model whose loss scripts/conform.sh plants purge expects
-// its check to reject some seed's truncate run for. Three more have scripted tests alone: a drain that cuts a
-// write made since (lateAskCuts) leaves a commit out, which no line names, and a lost reply (replyCuts) and a
-// size held past the stored one (markHeld) meet a drain on too few seeds.
+// its check to reject some seed's truncate run for. Four more have tests of their own alone: a drain that cuts a
+// write made since (lateAskCuts) leaves a commit out, and an extension over stale bytes (unsettled) a settle, which no
+// line names; a lost reply (replyCuts) and a size held past the stored one (markHeld) meet a drain on too few seeds.
 var truncatePlants = []struct {
 	name string
 	p    plants
@@ -486,7 +486,6 @@ var truncatePlants = []struct {
 	{"extendOverPurge", plants{extendOverPurge: true}},
 	{"noDrain", plants{noDrain: true}},
 	{"settleCuts", plants{settleCuts: true}},
-	{"unsettled", plants{unsettled: true}},
 }
 
 // Keeps, for scripts/conform.sh plants purge, the truncate run's traces under each plant.
