@@ -34,6 +34,17 @@ check "one package books one process, whatever -p" "$(dry go test -p 2 ./a)" "3 
 check "two packages book two" "$(dry go test -p 2 ./b ./c)" "3 cpu 5 GB: 2 of 2 processes at 1.9 GB; go test -p 2 -p 2 ./b ./c"
 check "-p falls to the processes that fit" "$(dry go test -p 4 ./a ./b ./c)" "3 cpu 17 GB: 2 of 3 processes at 7.8 GB; go test -p 2 -p 2 ./a ./b ./c"
 check "a pattern books -p" "$(dry go test -p 3 ./...)" "3 cpu 7 GB: 3 of 3 processes at 1.9 GB; go test -p 3 -p 3 ./..."
+# Of the TLCs conform.sh runs at once each gets its share of the booking; models.sh's one gets all. $T/env: the environment a run was sent with.
+heap() { : >"$T/env"; bash "$script" "$@" >"$T/out" 2>&1 </dev/null; echo "$(tail -1 "$T/H/runs/run-queue.tsv" | awk -F'\t' '{ print $5 " cpu " $6 " GB" }') $(tail -1 "$T/env")"; }
+cp "$T/bin/ssh" "$T/ssh.was"
+printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0 ;; esac\necho "$*" | grep -o "JOBS=[$]{JOBS:-[0-9]*} HEAP=[$]{HEAP:-[0-9a-z]*}" >>"%s"\nexit 0\n' "$T/env" >"$T/bin/ssh"
+check "conform.sh's traces share 8 GB" "$(BOXRUN_MEM=8 heap JOBS=2 scripts/conform.sh)" '2 cpu 8 GB JOBS=${JOBS:-2} HEAP=${HEAP:-3072m}'
+check "and book 2 GB each" "$(heap JOBS=3 scripts/conform.sh)" '3 cpu 8 GB JOBS=${JOBS:-3} HEAP=${HEAP:-2048m}'
+check "as many as the cpu when no JOBS is named" "$(heap scripts/conform-part.sh gate sweep scripted)" '4 cpu 10 GB JOBS=${JOBS:-4} HEAP=${HEAP:-2048m}'
+check "JOBS named in a string counts" "$(BOXRUN_MEM=8 heap bash -c 'JOBS=6 scripts/conform.sh')" '4 cpu 8 GB JOBS=${JOBS:-4} HEAP=${HEAP:-1024m}'
+check "a HEAP of the command's own keeps the small booking" "$(heap HEAP=1500m JOBS=2 scripts/conform.sh | cut -d' ' -f1-4)" '2 cpu 4 GB'
+check "models.sh's one TLC has it all" "$(BOXRUN_MEM=8 heap WORKERS=2 scripts/models.sh ci x/ci.cfg)" '2 cpu 8 GB JOBS=${JOBS:-2} HEAP=${HEAP:-6g}'
+mv "$T/ssh.was" "$T/bin/ssh"
 
 # Hosted refuses while try jobs fill tryrun's cap; the box admits on its third ask.
 printf '#!/bin/bash\necho >>"%s"\n' "$T/sleeps" >"$T/bin/sleep"; : >"$T/sleeps"; : >"$T/H/runs/boxrun-results.tsv"
