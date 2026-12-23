@@ -34,6 +34,12 @@ type metaTrio struct {
 
 const trioGroup = 20
 
+// trioRelease is the release a trio's builds run, trioFormat the format of the last entry of Txns one appended.
+var (
+	trioRelease uint32
+	trioFormat  byte
+)
+
 var trioClient = core.NodeID{Node: 90}
 
 type trioDevice struct {
@@ -86,6 +92,7 @@ func (d trioDriver) Execute(a *core.Action) {
 		}
 		return
 	}
+	tr.noteFormat(&a.Msg, from)
 	if a.Peer.Node == tr.corrupt {
 		tr.corruptEntries(&a.Msg, from)
 	}
@@ -102,6 +109,26 @@ func (d trioDriver) Execute(a *core.Action) {
 		ev.Msg.Buf = rb
 	}
 	dst.Inbox().Post(&ev)
+}
+
+func (tr *metaTrio) noteFormat(msg *core.Msg, pool core.BufPool) {
+	in := msg.Inline()
+	if len(in) < 10 || in[0] != core.ProtoGroup || binary.LittleEndian.Uint64(in[1:]) != trioGroup || in[9] != 0 {
+		return
+	}
+	body := in[10:]
+	if msg.Buf != core.NoBuf {
+		body = pool.Bytes(msg.Buf)[:binary.LittleEndian.Uint32(body)]
+	}
+	var m raftpb.Message
+	if m.Unmarshal(body) != nil || m.Type != raftpb.MsgApp {
+		return
+	}
+	for i := range m.Entries {
+		if e := &m.Entries[i]; e.Type == raftpb.EntryNormal && len(e.Data) > 9 && e.Data[0] != 3 {
+			trioFormat = e.Data[0]
+		}
+	}
 }
 
 // corruptEntries sets the format byte of each entry with data a Raft append of trioGroup in msg
@@ -142,6 +169,7 @@ func newMetaTrio(t *testing.T) *metaTrio {
 			t.Fatal(err)
 		}
 		m := &trioDevice{tr: tr, node: n.ID(), deviceOnLoop: deviceOnLoop{cfg: node.DeviceConfig{Device: 7, Blocks: sd.Blocks(), Loop: 1, Store: shardReplay(), Seed: uint64(i) + 1, Meta: metaTemplate()}}}
+		m.cfg.Meta.Shard.Release = trioRelease
 		m.l = loop.New(loop.Config{Node: n.ID(), ID: 1, Pool: sd.Pool()}, k, m, trioDriver{diskDriver{dr}, m})
 		if err := m.l.AttachDisk(dr); err != nil {
 			t.Fatal(err)

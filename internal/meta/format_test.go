@@ -10,6 +10,54 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
+// A leader on the new release writes its Txns in the old entry format until its node learned the level finalize
+// raised, so a voter still on the release before, or rolled back to it, decodes every entry; past it, it writes the
+// new format, which every voter now reads. The format model's neg-write-ungated, planted, halts the older voter.
+func TestAnEntryFormatWaitsForTheFormatLevel(t *testing.T) {
+	for _, plant := range []bool{false, true} {
+		c := newGroup(t, 3, false)
+		l := c.elect()
+		g, f := (l+1)%3, (l+2)%3
+		for _, i := range []int{l, g} {
+			c.n[i].s.newest, c.n[i].s.writeUngated = newestFormat(2), plant
+		}
+		format := func() byte {
+			last, _ := c.n[l].s.Raft().Applied()
+			es, err := c.n[l].st.Entries(last, last+1, 1<<20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return es[0].Data[0]
+		}
+		for level := range uint32(2) {
+			c.n[l].s.SetFormat(level)
+			c.txn(l, ops(Put(b("a"), b("1"))), uint64(level)+1)
+			c.settle()
+			c.heartbeat()
+			if halted := c.n[f].s.Halted() != 0; halted != plant || (format() == laterFormat) != plant {
+				t.Fatalf("plant %v: at level %d the new release wrote format %d; the voter of the release before halted: %v", plant, level, format(), halted)
+			}
+		}
+		if plant {
+			continue
+		}
+		c.n[f].s.newest = newestFormat(2)
+		c.n[l].s.SetFormat(2)
+		c.n[l].s.SetFormat(1)
+		c.txn(l, ops(Put(b("b"), b("1"))), 3)
+		c.settle()
+		c.heartbeat()
+		if a := c.answer(l, 3); a.Err != nil || format() != laterFormat {
+			t.Fatalf("at level 2 the new release wrote format %d, answered %+v", format(), a)
+		}
+		for i := range c.n {
+			if s := c.n[i].s; s.Halted() != 0 || c.dump(i) != c.dump(l) {
+				t.Fatalf("after finalize replica %d is halted at %d or holds another state", i, s.Halted())
+			}
+		}
+	}
+}
+
 // The first leader commits its release as the format level and no later leader changes it;
 // finalize raises it to the release asking only within the leader's own release. The format
 // model's planted first-leader rule breaks it.

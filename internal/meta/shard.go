@@ -35,8 +35,8 @@ type Config struct {
 	CheckEvery core.Tick
 	// CheckBudget is the hash budget the replicas on the shard's loop share, its own if nil.
 	CheckBudget *CheckBudget
-	// Release is the format level this build writes, 0 for a test's that takes part in none: a
-	// control-plane host stops once its group commits a higher one.
+	// Release is the format level this build brings, 0 for a test's that takes part in none: a replica
+	// decodes the entry formats up to it, and a control-plane host stops once its group commits a higher one.
 	Release uint32
 	// Restored is whether a metadata restore made the group, which serves nobody until its load ends.
 	Restored bool
@@ -85,8 +85,11 @@ type Shard struct {
 	halted   uint64
 	haltedBy HaltCause
 	newest   byte
-	cmp      checker
-	leads    [leaderChangesKept]LeaderChange
+	// format is the format level the replica's node learned, 0 before it learned one; writeUngated is a test's plant.
+	format       uint32
+	writeUngated bool
+	cmp          checker
+	leads        [leaderChangesKept]LeaderChange
 	// closed is a group a restore made and has not loaded whole, and loadAt when this replica last took a Txn of the load, or started.
 	closed bool
 	loadAt core.Tick
@@ -128,7 +131,7 @@ func NewShard(cfg Config) (*Shard, error) {
 		}
 	}
 	s := &Shard{state: st, log: cfg.Raft.Storage, id: cfg.Raft.ID, group: cfg.Raft.Group}
-	s.newest = verdictFormat
+	s.newest = newestFormat(cfg.Release)
 	s.cmp.every = cfg.CheckEvery
 	if s.cmp.every == 0 {
 		s.cmp.every = ConsistencyInterval
@@ -239,7 +242,7 @@ func (s *Shard) gather(ctx *core.Context, t *Txn, token uint64, out *Output) err
 		s.propose(ctx)
 	}
 	if len(s.batch) == 0 {
-		s.batch = append(s.takeBuf(), entryFormat)
+		s.batch = append(s.takeBuf(), s.txnFormat())
 	}
 	s.batch = appendTxn(s.batch, t)
 	s.queued = append(s.queued, token)
