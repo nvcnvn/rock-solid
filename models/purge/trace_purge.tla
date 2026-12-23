@@ -198,6 +198,10 @@ Looking == /\ line <= Len(Trace)
               \/ LateTxns(Trace[line]) # {}
 
 FirstChunks(i) == TCreated[i]
+\* Purge.tla has a raise add any set of chunks, 2^17 of them in a file of 18: only the set the line shows can leave it.
+RaisedChunks(w, h) ==
+    LET cs == IF Trace[line].k = "txn" THEN Trace[line].f[w.i].alloc \ h[2] ELSE {}
+    IN IF ChunkOf(w.b) \in cs THEN {cs} ELSE {}
 \* The purger keeps purge_window punches in flight, which the spec bounds at 2 for its state count alone.
 AnyWindow == Chunks
 

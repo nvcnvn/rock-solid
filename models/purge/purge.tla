@@ -402,6 +402,7 @@ Advance(w, st) == IF st = "done" THEN writes \ {w} ELSE (writes \ {w}) \cup {[w 
 \* With DrainBeforePurge, the daemon sends its chunk write under the newest size it took,
 \* which stands for a drain having handed it a truncate's new size: so a write that has
 \* become an extension waits for a pending purge too.
+\* The chunks a raise adds to those its node holds, its write's among them; the trace spec has the ones its line shows.
 Adds(w, h) == {cs \in SUBSET (ChunkIds \ h[2]) : ChunkOf(w.b) \in cs}
 Clearing == Restored /\ ClearsFirst
 \* A raise may go on once every chunk it adds that existed is punched, by its own punch, under the
