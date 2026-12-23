@@ -812,6 +812,9 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	} else if f >= 0 && o.local != 0 {
 		m.fail(o, o.local, out)
 		return
+	} else if foreign && o.trunc {
+		m.fail(o, ESTALE, out)
+		return
 	} else if foreign && !made(o) {
 		m.fail(o, EIO, out)
 		return

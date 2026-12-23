@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -84,9 +85,13 @@ func TestAnOpenThatTruncatesSentAgainCutsTheFileOnce(t *testing.T) {
 			h.t.Fatalf("the open answered inode %#x of size %d, want %#x of size %d", e.NodeID, e.Attr.Size, ino, size)
 		}
 	}
-	again := func(h *mount, u uint64) uint64 {
+	again := func(h *mount, u uint64, lost bool) uint64 {
 		h.reads, h.sent, h.openers = nil, nil, nil
-		h.restart()
+		if lost {
+			h.restartLost(u)
+		} else {
+			h.restart()
+		}
 		r := open
 		r.Unique = u
 		r.Unique = h.resend(r)
@@ -100,17 +105,19 @@ func TestAnOpenThatTruncatesSentAgainCutsTheFileOnce(t *testing.T) {
 		h.until(never)
 		opened(h, u, ino, later)
 	})
-	t.Run("the daemon restarts after the cut", func(t *testing.T) {
-		h, ino, u, cut := start(t)
-		h.apply(cut.Txn)
-		writes(h, ino)
-		u = again(h, u)
-		h.until(never)
-		opened(h, u, ino, later)
-	})
+	for _, lost := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the daemon restarts after the cut, its session lost %t", lost), func(t *testing.T) {
+			h, ino, u, cut := start(t)
+			h.apply(cut.Txn)
+			writes(h, ino)
+			u = again(h, u, lost)
+			h.until(never)
+			opened(h, u, ino, later)
+		})
+	}
 	t.Run("the daemon restarts before the cut", func(t *testing.T) {
 		h, ino, u, _ := start(t)
-		u = again(h, u)
+		u = again(h, u, false)
 		h.until(never)
 		opened(h, u, ino, 0)
 	})
@@ -120,9 +127,53 @@ func TestAnOpenThatTruncatesSentAgainCutsTheFileOnce(t *testing.T) {
 		h.held = false
 		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
 		h.held = true
-		u = again(h, u)
+		u = again(h, u, false)
 		h.until(never)
 		// The kernel walks the path again on ESTALE, and makes the file under a new request.
 		h.errno(u, ESTALE)
 	})
+	// The name goes and comes back while the open looks at it, so its create went under both replay
+	// IDs and none is left for the cut: the kernel walks the path again on ESTALE and cuts the file
+	// under a request of its own.
+	for _, restarts := range []bool{false, true} {
+		t.Run(fmt.Sprintf("no replay ID is left for the cut, the daemon restarts %t", restarts), func(t *testing.T) {
+			h, ino, _, _ := start(t)
+			h.until(never)
+			u := h.send(open)
+			unlink := func() {
+				f := meta.FS{Volume: vol}
+				a := h.attr(ino)
+				if err := f.Unlink(meta.RootInode, []byte("f"), ino, &a, 1); err != nil {
+					t.Fatal(err)
+				}
+				if r := h.apply(&f.Txn); r.FailedCheck != -1 {
+					t.Fatal(r)
+				}
+			}
+			creates := func(tx *meta.Txn) bool { return tx.Ops[0].Kind == meta.OpCheck && tx.Ops[0].Absent }
+			first := h.until(creates)
+			h.answerTxn(first)
+			unlink()
+			second := h.until(creates)
+			f := meta.FS{Volume: vol}
+			const other = 1 << 20
+			if err := f.Create(meta.RootInode, 0, []byte("f"), other, &meta.Attr{Mode: meta.ModeFile | 0o666, Nlink: 1, Size: later, AllocEnd: 1}, nil, 1); err != nil {
+				t.Fatal(err)
+			}
+			if r := h.apply(&f.Txn); r.FailedCheck != -1 {
+				t.Fatal(r)
+			}
+			h.answerTxn(second)
+			h.until(never)
+			h.errno(u, ESTALE)
+			if restarts {
+				u = again(h, u, false)
+				h.until(never)
+				h.errno(u, ESTALE)
+			}
+			if got := h.attr(other).Size; got != later {
+				t.Fatalf("the file another node made holds %d bytes, want %d", got, later)
+			}
+		})
+	}
 }

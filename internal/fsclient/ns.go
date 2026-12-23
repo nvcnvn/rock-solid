@@ -107,9 +107,10 @@ func (m *Machine) create(o *op, out *Output) {
 		if a := shown(n); o.req.Flags&oTrunc != 0 && (a.Size > 0 || o.req.UID != 0 && privsKept(o, a.Mode, a.GID) != a.Mode) {
 			// The CREATE's replay key records its create's failed check, with which the
 			// truncate's Txn under it would be answered, as the second one does once a create
-			// went under it: that truncate goes under none.
+			// went under it: the kernel then walks the path again, and truncates by a SETATTR.
 			if o.mreq.ID&1 != 0 && !o.opens {
-				o.fs.Req = nil
+				m.fail(o, ESTALE, out)
+				return
 			}
 			o.mreq.ID |= 1
 			o.trunc, o.step = true, 0
