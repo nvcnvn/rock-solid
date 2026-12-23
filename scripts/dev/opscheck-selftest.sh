@@ -16,8 +16,8 @@ hasnt() { ! grep -qE -- "$2" <<<"$out" || bad "$1: /$2/ in"; }
 printf '#!/bin/bash\nexit 1\n' >"$T/bin/gh"
 printf '#!/bin/bash\n' | tee "$T/bin/ps" "$T/bin/lsof" "$T/bin/launchctl" "$T/bin/limactl" "$T/bin/sleep" >/dev/null
 printf '#!/bin/bash\necho "$*" >>"$T/shown"\n' >"$T/bin/osascript"
-# ssh: a machine named in $T/down does not answer, with ssh's words in $T/says; on the others the command runs here, their ledger empty, with $T/job a runner's job on them.
-printf '#!/bin/bash\necho "$*" >>"$T/asked"\nfor d in $(cat "$T/down" 2>/dev/null); do case "$*" in *"$d"*) cat "$T/says" >&2; exit 255 ;; esac; done\ncase "$*" in *history.jsonl*) echo ;; *) exec bash -c "${@: -1}" ;; esac\n' >"$T/bin/ssh"
+# ssh: a machine named in $T/down does not answer, with ssh's words in $T/says; on the others the command runs here, their ledger empty and their load in $T/loadavg, with $T/job a runner's job on them.
+printf '#!/bin/bash\necho "$*" >>"$T/asked"\nfor d in $(cat "$T/down" 2>/dev/null); do case "$*" in *"$d"*) cat "$T/says" >&2; exit 255 ;; esac; done\ncase "$*" in *history.jsonl*) echo ;; *) p=/proc/loadavg; c="${@: -1}"; exec bash -c "${c//$p/$T/loadavg}" ;; esac\n' >"$T/bin/ssh"
 printf '#!/bin/bash\ncase "$*" in *actions-runner/bin*) [ -e "$T/job" ] ;; *) exit 1 ;; esac\n' >"$T/bin/pgrep"
 cat >"$HOME/runs/res" <<'E'
 #!/bin/bash
@@ -52,7 +52,22 @@ out=$("$dev/ci-supply.py" --advice-keys 2>&1); has "room on the box" 'room on sh
 touch "$T/job"; said='free 2 cpu 4 GB \(after 4 cpu 10 GB for jobs outside its ledger\)'
 out=$("$dev/ci-supply.py" 2>&1); has "a job on the box, to ci-supply" "^runner box: .*$said"; has "advice beside it" 'room on shed \(5 cpu 7 GB\):'
 out=$(BOXRUN_RUNNER=box BOXRUN_DRY=1 "$dev/boxrun.sh" true 2>&1 </dev/null); has "a job on the box, to boxrun" "^boxrun: box has no room for 4 cpu 6 GB: .*$said"
-mv "$T/machines.was" "$T/machines"; mv "$T/hosts.was" "$T/hosts"; rm "$T/waits" "$T/job"
+rm "$T/waits" "$T/job"
+# A re-plan is advised only while a runner would take a job: the box under the plan's load, 6, or the Mac with 4 cpu free by its heartbeat and
+# by its ledger now, which counts what waits there but no runner's job; a box that does not say its load takes none.
+cp "$here/../gate-plan.sh" "$here/../mac-runners.sh" "$T/repo/scripts/"; echo 'mini vm 10 18 rs-mac=2,sys2=1 -' >>"$T/machines"
+cp "$HOME/.claude/bin/res" "$T/res.was"
+for c in "loaded, Mac full:9.4:0:-" "quiet, Mac full:2.5:0:sys2:1" "loaded, Mac free:9.4:9:rs-mac:2" "loaded, room for one:9.4:5:rs-mac:1" "loaded, Mac booked since its heartbeat:9.4:9 9:-" "silent, Mac full::0:-"; do
+	IFS=: read -r what load free idle <<<"$c"; echo "${load:+$load 1 1 1/1 1}" >"$T/loadavg"
+	printf '#!/bin/bash\necho "capacity 12 cpu 52 GB; running 3 cpu 4 GB; free 9 cpu 48 GB"\necho "  running   4 cpu    4 GB   20m  pid 1  rock-solid-gh-runner-1"\necho "  waiting   %s cpu    4 GB   20m  pid 1  lint"\n' "$([ "$free" != "9 9" ] && echo 0 || echo 9)" >"$HOME/.claude/bin/res"
+	jq -n --arg f "${free%% *}" '{at: (now + 3600), left: 4000, reset: 0, hours: {}, pulls: [], mac_runners: "2@\(now | floor):\($f)", runners: [{name: "s", status: "online", busy: false, labels: [{name: "self-hosted"}, {name: "sys2"}]}],
+		runs: [{id: 9, path: ".github/workflows/gate.yml", head_branch: "gate/x", display_title: "x", status: "in_progress", created_at: (now | todate), run_started_at: (now | todate)}],
+		jobs: {"9": [range(5) | {name: "models (\(.))", status: "queued", labels: ["ubuntu-latest"], created_at: (now | todate)}]}}' >"$T/state/runs/github.json"
+	out=$("$dev/ci-supply.py" --advice-keys 2>&1)
+	if [ "$idle" = - ]; then hasnt "a re-plan, box $what" '^replan'; else has "a re-plan, box $what" "^replan 9	.*self-hosted idle: ${idle}[.] "; fi
+done
+github 2; mv "$T/res.was" "$HOME/.claude/bin/res"
+mv "$T/machines.was" "$T/machines"; mv "$T/hosts.was" "$T/hosts"
 # In the repository itself, the seed fleet's own program reads them.
 [ ! -d "$here/../../tools/fleet" ] || { out=$(cd "$here/../.." && HOME=$(eval echo "~$(id -un)") go run ./tools/fleet status -dir "$T/fleet" 2>&1); has "the fleet" '^shed '; }
 

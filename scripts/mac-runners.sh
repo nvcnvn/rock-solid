@@ -1,5 +1,5 @@
 #!/bin/bash
-# mac-runners.sh up|down|status|beat: the Mac's two GitHub self-hosted runners (label rs-mac) that take part of
+# mac-runners.sh up|down|status|beat|free: the Mac's two GitHub self-hosted runners (label rs-mac) that take part of
 # the gate's model and seeds matrices. They run in the Mac's Lima VM rs-ci (Linux arm64) as systemd services
 # actions.runner.*, up while the VM is. A runner holds nothing in the resource ledger while idle; a job books
 # its cpu in the Mac's ledger through RS_WRAP in the runner's .env (mac-res, in the VM). While they're up, a
@@ -11,7 +11,7 @@
 # beat [GB] sets the variable once, and only while every online runner labelled rs-mac is an rs-ci one (a
 # macOS runner there would build no *_linux_test.go file); with GB, both runners while the ledger has GB free:
 # rs-ci.sh offers a stopped VM this way, which it starts once a job is queued for it; without, as many as GitHub
-# has online.
+# has online. free prints the cpu it would offer now and the ledger's free GB, for ci-supply.py.
 set -u
 . "$(dirname "$0")/dev/env.sh"
 n_runners=2
@@ -29,6 +29,12 @@ rs_mac_jobs() {
   dev_github '. as $g | [.runs[] | select((.path | endswith("/gate.yml")) and .status != "completed") | $g.jobs["\(.id)"] // [] | .[]
     | select(.status != "completed" and any(.labels[]; . == "rs-mac"))] | length'
 }
+# ledger_free prints the ledger's cpu less every entry but the runners' own jobs and the fleet's, whose chunk ends within a minute of a
+# runner's job waiting in the ledger (tools/fleet), and its free memory.
+ledger_free() {
+  "$HOME/.claude/bin/res" ls 2>/dev/null | awk 'NR == 1 { f = $2; m = $(NF - 1); next } !/ rock-solid-gh-runner-[0-9]+$/ && !/  rock-solid fleet:/ { f -= $2 }
+    END { if (NR) printf "%d %d\n", (f > 0 ? f : 0), m }'
+}
 # beat [GB]: one pass of the heartbeat, inline so that killing the heartbeat leaves no pass running.
 beat() {
   local bad online n=$n_runners
@@ -40,10 +46,7 @@ beat() {
   # A boxrun in the VM has one idle runner's memory (scripts/dev/boxrun.sh).
   ! grep -q ' boxrun in rs-ci (lent): ' <<<"$("$HOME/.claude/bin/res" ls 2>/dev/null)" || n=$((n - 1))
   [ "$n" -gt 0 ] || { echo "mac-runners: no rs-ci runner online; not offered" >&2; return 1; }
-  # The ledger's cpu less every entry but the runners' own jobs and the fleet's, whose chunk ends within a
-  # minute of a runner's job waiting in the ledger (tools/fleet); and its free memory.
-  read -r free mem < <("$HOME/.claude/bin/res" ls 2>/dev/null | awk 'NR == 1 { f = $2; m = $(NF - 1); next } !/ rock-solid-gh-runner-[0-9]+$/ && !/  rock-solid fleet:/ { f -= $2 }
-    END { if (NR) printf "%d %d\n", (f > 0 ? f : 0), m }')
+  read -r free mem < <(ledger_free)
   [ -z "${1:-}" ] || [ "${mem:-0}" -ge "$1" ] || return 1
   gh variable set MAC_RUNNERS --repo nvcnvn/rock-solid --body "$n@$(date +%s)${free:+:$free}"
 }
@@ -80,6 +83,9 @@ heartbeat)
   ;;
 beat)
   beat "${2:-}"
+  ;;
+free)
+  ledger_free
   ;;
 down)
   stop_heartbeat
