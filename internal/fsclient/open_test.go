@@ -154,6 +154,60 @@ func TestAReclaimNamesTheOpenFilesAndARegistrationInFlightGoesAgain(t *testing.T
 	}
 }
 
+// A new owner hears of the open of a CREATE that cuts a file already there, though it asked while the cut
+// was on its way, after the owner before it had answered the registration: a file no owner counts as open
+// is freed at its unlink, under its handle. The CREATE registers again before it gives the handle, and only
+// then, once for each ask.
+func TestACreateCuttingAFileRegistersAgainWhenItsOwnerFailedMeanwhile(t *testing.T) {
+	for _, asks := range []int{0, 1, 2} {
+		h := newMount(t, Config{})
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, words(1, 0, 4096)))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+		h.held = true
+		create := h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: uint32(meta.ModeFile | 0o644), Flags: oTrunc | 1})
+		h.settleToTxn()
+		h.answerTxn(h.takeSent()[0]) // Its create finds the name.
+		h.serve()
+		h.settleToTxn()
+		h.m.OpenerDone(&h.ctx, h.openers[0].Token, &Creds{Override: true}, &h.out)
+		h.serve()
+		h.settleToTxn()
+		cut := h.takeSent()[0]
+		h.regs = nil
+
+		ask := func() {
+			if got := h.m.Reclaim(nil); len(got) != 0 {
+				t.Fatalf("a reclaim names %v before the handle is given", got)
+			}
+			h.regs = nil
+		}
+		if asks > 0 {
+			ask()
+		}
+		h.answerTxn(cut)
+		h.serve()
+		if asks > 1 {
+			if len(h.regs) != 1 {
+				t.Fatalf("%d registrations once the cut was answered, want 1", len(h.regs))
+			}
+			ask()
+		}
+		h.held = false
+		h.settle()
+		if e := h.entry(create); e.NodeID != ino || e.Attr.Size != 0 {
+			t.Errorf("%d asks: the CREATE answered %+v", asks, e)
+		}
+		if want := min(asks, 1); len(h.regs) != want {
+			t.Errorf("%d asks: %d registrations since the last, want %d", asks, len(h.regs), want)
+		}
+		if got := h.m.Reclaim(nil); !slices.Equal(got, []uint64{ino}) {
+			t.Errorf("%d asks: a later reclaim names %v", asks, got)
+		}
+	}
+}
+
 // A CREATE whose file another node unlinks between its Txn and its registering Read answers
 // ESTALE, on which the kernel looks the name up and creates it again: the owner takes no open of
 // an orphan, as purge.tla's Open needs a link, so the mount has no handle to give.

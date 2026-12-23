@@ -53,6 +53,7 @@ func (m *Machine) Reclaim(dst []uint64) []uint64 {
 		}
 		if n := m.nodes[ino]; n != nil && (o.req.Opcode == fuseproto.OpOpen || o.req.Opcode == fuseproto.OpCreate) && !m.plant.handOutFirst {
 			m.change(n)
+			o.unheard = o.trunc
 		}
 	}
 	return append(dst, m.held...)

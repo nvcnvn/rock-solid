@@ -452,6 +452,7 @@ type op struct {
 	intr     bool
 	carried  uint64
 	left     uint64 // the inode stepReread reads
+	unheard  bool   // a new owner asked for the opens since a CREATE that cuts its file registered it
 	dropped  bool
 	retrying bool
 	lpoll    core.Tick
