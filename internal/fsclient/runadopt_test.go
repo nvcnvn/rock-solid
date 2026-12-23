@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
@@ -322,7 +323,7 @@ func (r *fsRun) adoptedErr() error {
 			continue
 		}
 		for _, fh := range d.g.m.files {
-			if h := d.g.m.handles[fh]; h.open != 0 && h.open < setupUnique && !d.mount.Closing(fh) && (r.procsUnseen || !slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.p.Fh() == fh })) {
+			if h := d.g.m.handles[fh]; h.open != 0 && h.open < setupUnique && !h.unheld && !d.mount.Closing(fh) && (r.procsUnseen || !slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.p.Fh() == fh })) {
 				return r.inodeErrorf(h.ino, "at the end daemon %d holds handle %d of node %#x, which no process holds", d.k, fh, h.ino)
 			}
 		}
@@ -513,5 +514,54 @@ func TestTheDumpOfACutPassSaysSo(t *testing.T) {
 	d = &daemon{adoptState: adoptState{adoptsCut: true, cutBefore: 1}}
 	if got := string(d.head(nil)); !strings.HasSuffix(got, " adopted a pass cut after 1 writes\n") {
 		t.Fatalf("the line of a cut daemon's successor is %q", got)
+	}
+}
+
+// fence fences d's session: half the time the daemon takes a new one at once and tend hands the
+// devices the table after, half of those times up to fenceLag later, and half the time tend hands
+// the devices the table first, and one time in four the replicas too, and the daemon takes a new
+// session up to takeLag past ClientRetryAfter, or one time in four past the fence, half of those times at an open's registration
+// in flight, or once an owner refuses the old session as fenced, if either comes first.
+func (r *fsRun) fence(d *daemon) {
+	r.version++
+	r.tape.Record(0, 0, d.k, "the control plane fences daemon %d's session %d", d.k, d.live)
+	d.live = 0
+	if r.rng.Chance(1, 2) {
+		if d.takeAt == 0 {
+			r.untaken[d.k] = append(r.untaken[d.k], [2]core.Tick{r.s.Time(), 0})
+			wait := chunkstore.ClientRetryAfter
+			if r.rng.Chance(1, 4) {
+				wait = 0
+			}
+			d.takeAt = r.s.Time() + 1 + wait + core.Tick(r.rng.Below(uint64(takeLag)))
+			d.takeOnOpen, d.ownersFirst = r.rng.Chance(1, 2), r.rng.Chance(1, 4)
+		}
+		return
+	}
+	if r.rng.Chance(1, 2) && r.tableAt <= r.s.Time() {
+		r.tableAt = r.s.Time() + 1 + core.Tick(r.rng.Below(uint64(fenceLag)))
+	}
+	r.take(d)
+}
+
+// evict fences d's session: at once, or in a run that purges and in one whose steps the recall model
+// checks as the control plane does, once the daemon, cut off from renewing until past its lease's
+// end, has let its lease run out, since a drain that ends at the fence, and the model, rely on the
+// fenced daemon committing nothing after it.
+func (r *fsRun) evict(d *daemon) {
+	if !r.purging && r.conform == nil {
+		r.fence(d)
+		return
+	}
+	d.cutUntil = max(d.cutUntil, r.s.Time()+runLease+1+core.Tick(r.rng.Below(uint64(maxCut-runLease))))
+	d.fenceLapse = true
+}
+
+// endFences ends the fence windows of client node k still open: its daemon has a new session.
+func (r *fsRun) endFences(k int) {
+	for i := range r.untaken[k] {
+		if u := &r.untaken[k][i]; u[1] == 0 {
+			u[1] = r.s.Time()
+		}
 	}
 }

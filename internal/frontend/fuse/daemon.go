@@ -144,6 +144,9 @@ func (d *Daemon) NodeLocalLocks() bool { return d.g.NodeLocalLocks() }
 // Fact fills f with what the mount knows of itself at now (fsclient.Mount.Fact).
 func (d *Daemon) Fact(now core.Tick, f *ops.Mount) { d.g.Fact(now, f) }
 
+// Losses appends to dst the writes the mount lost with no process left to be told since its last call.
+func (d *Daemon) Losses(dst []fsclient.Loss) []fsclient.Loss { return d.g.Losses(dst) }
+
 // Fd is the device's descriptor.
 func (d *Daemon) Fd() int { return d.dev.Fd }
 

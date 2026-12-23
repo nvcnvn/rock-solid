@@ -113,6 +113,7 @@ CONSTANTS
     RaiseRecalls,           \* the format level's raise recalls every member of a shared file
     RaiseCommits,           \* and commits a new mtime of a file open on one node
     StayWriteShared,        \* WriteShared ends only when one node still has the file open
+    ReleaseCommits,         \* a last close commits the size and mtime of the node's writes
     SizeBeforeAck,          \* an extending write commits the size before it is acknowledged
     AppendKey,              \* appends take turns under the file's append key
     AppendStoreFirst,       \* an append stores its bytes before it commits the size
@@ -664,9 +665,11 @@ LetGo(n, cl) ==
                                                     /\ w.id \notin hist.failed
                            THEN Flushed(n)[r] ELSE @[r]]]
 
-\* close() of a handle; the last one flushes the buffer, commits the mtime of a file the
-\* node wrote, and leaves the registry, and a file left open on one node returns to
-\* Exclusive.
+\* close() of a handle, the kernel's FLUSH and RELEASE in one; the last one flushes the buffer,
+\* commits the size and mtime of a file the node wrote, and leaves the registry, and a file left
+\* open on one node returns to Exclusive. A write can fall between a FLUSH and the RELEASE, or come
+\* with no FLUSH after it, so the code commits at the RELEASE too, before it leaves. (not
+\* ReleaseCommits) the RELEASE stores the buffer and commits nothing.
 Close(n) ==
     /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ fetch[n].st = "none" /\ app[n].st = "none"
     /\ dr[n].st = "no"
@@ -675,7 +678,9 @@ Close(n) ==
                          ELSE hd' = [hd EXCEPT ![n] = @ - 1] /\ UNCHANGED hc
     /\ IF hc[n] + hd[n] = 1
        THEN /\ ~cm[n].on
-            /\ FlushBuf(n, iw[n])
+            /\ IF ReleaseCommits THEN FlushBuf(n, iw[n])
+               ELSE /\ store' = Flushed(n) /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
+                    /\ UNCHANGED <<size, kmt, kpo>>
             /\ LET M == members \ {n}
                    W == wrote \ {n}
                IN /\ members' = M /\ wrote' = W

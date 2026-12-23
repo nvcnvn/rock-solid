@@ -111,8 +111,9 @@ func TestStatesOfAFileCompareInTheirOrder(t *testing.T) {
 // and rename it and set its xattrs, in a random order from seed, each truncate's drains and purge coming
 // some calls later. It returns the first byte that is not the last one written there, once both nodes
 // fsynced and the purge ran, or "": a write by a node that took a cut, by its own truncate or its
-// drain, is lost to no purge. A write past a cut by a node that has not taken it may be.
-func cutRun(t *testing.T, seed uint64, p plants) string {
+// drain, is lost to no purge. A write past a cut by a node that has not taken it may be. With closes the
+// nodes also close the file with no FLUSH and open it again, half the time once the close's commit ended.
+func cutRun(t *testing.T, seed uint64, closes bool, p plants) string {
 	const cutSize, unknown = 64, -1
 	r := rand.New(rand.NewPCG(seed, 422))
 	h := newMount(t, Config{})
@@ -156,14 +157,11 @@ func cutRun(t *testing.T, seed uint64, p plants) string {
 		h.purges(ino, e)
 		pending, cut, knows, drained = false, 0, [2]bool{}, [2]bool{}
 	}
-	do := func(m *mount, u uint64) {
-		answered := func() bool {
-			return slices.ContainsFunc(m.replies, func(f []byte) bool { return binary.LittleEndian.Uint64(f[8:]) == u })
-		}
+	wait := func(m *mount, done func() bool) {
 		for range 20 {
 			m.settle()
 			m.chunksLand()
-			if answered() {
+			if done() {
 				break
 			}
 			if len(m.sent) == 0 && !slices.ContainsFunc(m.reads, func(rd Read) bool { return !rd.Poll }) {
@@ -171,7 +169,16 @@ func cutRun(t *testing.T, seed uint64, p plants) string {
 				m.pollOnce()
 			}
 		}
+	}
+	do := func(m *mount, u uint64) {
+		wait(m, func() bool {
+			return slices.ContainsFunc(m.replies, func(f []byte) bool { return binary.LittleEndian.Uint64(f[8:]) == u })
+		})
 		m.ok(u)
+	}
+	calls := 12
+	if closes {
+		calls = 14
 	}
 	h.held, b.held = true, true
 	name := "f"
@@ -180,7 +187,7 @@ func cutRun(t *testing.T, seed uint64, p plants) string {
 		m, fh := ns[i], fhs[i]
 		m.now += 1000
 		size := int(h.attr(ino).Size)
-		switch k := r.IntN(12); k {
+		switch k := r.IntN(calls); k {
 		case 0, 1, 2, 3:
 			off := size
 			if k == 0 {
@@ -224,6 +231,20 @@ func cutRun(t *testing.T, seed uint64, p plants) string {
 			if pending && drained[0] && drained[1] {
 				purge()
 			}
+		case 12, 13:
+			do(m, m.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh, Flags: openWrites}))
+			if k == 13 {
+				if wait(m, func() bool { return m.m.handles[fh] == nil }); m.m.handles[fh] != nil || m.m.node(ino).wrote {
+					t.Fatalf("seed %d: the last RELEASE left its handle or its writes", seed)
+				}
+			}
+			u := m.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino, Flags: 2})
+			do(m, u)
+			o, err := fuseproto.DecodeOpen(m.ok(u))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fhs[i], knows[i] = o.Fh, true
 		}
 	}
 	purge()
@@ -241,15 +262,28 @@ func cutRun(t *testing.T, seed uint64, p plants) string {
 
 func TestAWriteByANodeThatTookACutIsKept(t *testing.T) {
 	for seed := range uint64(1000) {
-		if s := cutRun(t, seed, plants{}); s != "" {
-			t.Fatalf("seed %d: %s", seed, s)
+		for _, closes := range []bool{false, true} {
+			if s := cutRun(t, seed, closes, plants{}); s != "" {
+				t.Fatalf("seed %d, closes %v: %s", seed, closes, s)
+			}
 		}
 	}
 }
 
+func TestAReleaseDroppingItsWritesLosesOneInTheCutRun(t *testing.T) {
+	for seed := range uint64(1000) {
+		if s := cutRun(t, seed, true, plants{releaseDropsWrites: true}); s != "" {
+			t.Logf("seed %d: %s", seed, s)
+			return
+		}
+	}
+	t.Error("the planted bug went unseen")
+}
+
+// It closes no file: unmarked, a settle's Txn is refused and sent again for ever behind a close.
 func TestACutBroughtUnmarkedLosesAWriteInTheCutRun(t *testing.T) {
 	for seed := range uint64(1000) {
-		if s := cutRun(t, seed, plants{cutUnmarked: true}); s != "" {
+		if s := cutRun(t, seed, false, plants{cutUnmarked: true}); s != "" {
 			t.Logf("seed %d: %s", seed, s)
 			return
 		}

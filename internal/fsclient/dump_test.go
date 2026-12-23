@@ -52,6 +52,14 @@ func TestAMountsFactsListRequestsInHandAndMarkedHandles(t *testing.T) {
 	if f.OpenHandles != 2 || f.PendingErrors != 1 {
 		t.Errorf("%d handles open, %d whose next request fails; want 2 and the lost one", f.OpenHandles, f.PendingErrors)
 	}
+	h.m.handles[fh].unheld = true
+	h.m.handles[fh+1].unheld = true
+	h.m.unheard(ino, EIO)
+	h.m.fact(105, &f)
+	if f.LostFiles != 1 {
+		t.Errorf("%d files lost writes nobody was told of, want 1", f.LostFiles)
+	}
+	h.m.handles[fh].unheld, h.m.handles[fh+1].unheld = false, false
 	h.m.handles[fh].lost = 0
 	h.m.nodes[ino].wb.buf = core.IOBuf{Slot: 1, Gen: 1}
 	if got := h.m.marks(fh); got != "adopted, unsynced" {

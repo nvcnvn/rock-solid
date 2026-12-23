@@ -95,57 +95,6 @@ func (m *Machine) fenced(r *fuseproto.Request) bool {
 	return h != nil && h.session != m.cfg.Session && !m.plant.fencedServed
 }
 
-// release ends a handle; the last of a file's on the mount under its session deregisters the
-// mount's open at the file's owner before its reply, holding the inode so no open overtakes it,
-// and ends the claim on the size of writes no flush committed: the owner drains only mounts that
-// have the file open, so a later commit could claim bytes a truncate's purge zeroed meanwhile.
-// A handle of a session the mount has left deregisters nothing: the owner closes its open once
-// that session's fence is acknowledged.
-func (m *Machine) release(o *op, out *Output) {
-	h := m.handles[o.req.Fh]
-	if o.step == 1 || h == nil {
-		m.changed = m.changed || o.step == 1
-		m.empty(o, out)
-		return
-	}
-	n := m.nodes[h.ino]
-	file := n != nil && o.req.Opcode == fuseproto.OpRelease && h.session == m.cfg.Session
-	last := file && m.opens(n) == 1
-	if last && (!m.lock(o, n) || !m.flush(o, n, out)) {
-		return
-	}
-	if file && h.file && !h.released {
-		m.note(o, trace.FileReleased, h.ino, 0)
-	}
-	delete(m.handles, o.req.Fh)
-	m.freeFh = append(m.freeFh, h)
-	if h.file {
-		m.unfile(o.req.Fh)
-	}
-	if n != nil && o.req.Opcode == fuseproto.OpRelease {
-		defer m.drop(h.ino, n)
-	}
-	if !file {
-		m.empty(o, out)
-		return
-	}
-	n.opens--
-	if n.opens == 0 {
-		i := slices.Index(m.held, h.ino)
-		m.held[i] = m.held[len(m.held)-1]
-		m.held = m.held[:len(m.held)-1]
-	}
-	if !last {
-		m.empty(o, out)
-		return
-	}
-	lower(n, h.ino, 0, out)
-	n.wrote, m.changed = false, true
-	m.get(o, 0, h.ino, meta.InodeAttr, nil, out)
-	m.reg(meta.RegRelease, h.session, out)
-	o.step = 1
-}
-
 // stale reports attributes of ino that o fetched before the machine read a later request for the
 // inode, or a later LOOKUP that has not yet read its entry and so may name it: the kernel drops
 // the reply to a request sent before the inode's attributes last changed, so a reply of older
@@ -537,7 +486,8 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 			m.held = append(m.held, ino)
 		}
 		fh = m.handle(ino, true)
-		m.handles[fh].open = o.req.Unique &^ fuseproto.UniqueResend
+		h := m.handles[fh]
+		h.open, h.readOnly = o.req.Unique&^fuseproto.UniqueResend, o.req.Flags&openWrites == 0 && !m.plant.readersWait
 		o.opening = 0
 		m.note(o, trace.FileOpened, ino, 0)
 	}

@@ -92,7 +92,7 @@ func (m *Machine) covered(o *op, fl *fileLocks) {
 func (m *Machine) synced(o *op, step trace.FileStep) {
 	name := o.req.Unique
 	switch {
-	case o.req.Opcode != fuseproto.OpFlush && o.req.Opcode != fuseproto.OpFsync:
+	case o.req.Opcode != fuseproto.OpFlush && o.req.Opcode != fuseproto.OpFsync || m.readersFlush(&o.req):
 		return
 	case o.req.Opcode == fuseproto.OpFsync && o.req.OpFlags&fuseproto.FsyncFdatasync != 0:
 		if name = 0; step == trace.FileSync {

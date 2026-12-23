@@ -11,12 +11,14 @@ import (
 // One a flush in flight sent stays until the flush completes, empty (base == hi): the chunk
 // client copies the bytes only when it takes the call, which it may refuse for want of pool until
 // a later tick. The flush's request holds the file until then, so no write joins the buffer or
-// grows it, and unbuffer, the one other place that frees it, leaves it to flushDone.
+// grows it, and unbuffer, the one other place that frees it, leaves it to flushDone. landed is the end
+// of the file's uncommitted writes that are on the chunks, not in the buffer.
 type wbuf struct {
 	buf          core.IOBuf
 	size         int
 	at, base, hi uint64
 	charged      uint64
+	landed       uint64
 }
 
 // blocks is the physical blocks a write of [a, b) touches.
@@ -57,7 +59,9 @@ func (m *Machine) buffer(o *op, n *node, data []byte) bool {
 		return false
 	}
 	copy(m.pool.Bytes(w.buf)[off-w.at:], data)
-	m.changed = m.changed || w.charged == 0
+	if w.charged == 0 {
+		w.landed, m.changed = n.written, true
+	}
 	w.base, w.hi, w.charged = base, hi, w.charged+add
 	m.count(o, n)
 	return true
@@ -94,6 +98,9 @@ func (m *Machine) room(w *wbuf, base, hi uint64) bool {
 // count counts o's write as acknowledged, for the size the next commit sets.
 func (m *Machine) count(o *op, n *node) {
 	was, wrote := uncommitted(n), n.wrote
+	if o.step == writeChunk {
+		n.wb.landed = max(n.wb.landed, o.req.Offset+uint64(o.req.Size))
+	}
 	n.written = max(n.written, o.req.Offset+uint64(o.req.Size))
 	n.wrote, n.lastWrite, n.writes = true, max(n.lastWrite, o.now), n.writes+1
 	m.changed = m.changed || !wrote || !was && uncommitted(n)
@@ -128,14 +135,19 @@ func (m *Machine) flush(o *op, n *node, out *Output) bool {
 }
 
 // flushDone takes o's flush completed: its blocks flushed, its buffer freed, and a failure told to
-// the file's handles.
-func (m *Machine) flushDone(o *op, n *node) {
+// the file's handles. With none left that could write, a failure is counted instead, and the size the
+// next commit sets covers only the writes that landed. A node that owes nothing lost its writes at a
+// fence, which told or counted them.
+func (m *Machine) flushDone(o *op, n *node, out *Output) {
 	m.cfg.Grants.Flushed(m.cfg.Pool, o.flushed)
-	e := o.flushErr
+	e, landed := o.flushErr, n.wb.landed
 	o.flush, o.flushed, o.flushErr, m.changed = false, 0, 0, true
 	m.unbuffer(n)
 	m.note(o, trace.FileFlushed, m.dataIno(o), 0)
 	if e != 0 {
+		if n.wrote && m.unheard(m.dataIno(o), e) {
+			lower(n, m.dataIno(o), landed, out)
+		}
 		m.tellLoss(o, e)
 	}
 }

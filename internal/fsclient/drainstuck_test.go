@@ -250,6 +250,7 @@ func TestAMountSaysItsDrainGoesOnOnlyWhileAWriteIsInFlight(t *testing.T) {
 	}{
 		{"a write in flight", Config{}, false, plants{}, 2, 1},
 		{"a flush in flight", Config{Grants: granted(0, 2), WriteBack: 1 << 20}, false, plants{}, 2, 1},
+		{"a release's commit in flight", Config{Grants: granted(0, 2), WriteBack: 1 << 20}, false, plants{}, 2, 1},
 		{"a request lost", Config{}, true, plants{}, 0, 0},
 		{"a Txn in flight", Config{}, false, plants{}, 0, 1},
 		{"planted: silent", Config{}, false, plants{silentFlush: true}, 0, 1},
@@ -270,6 +271,12 @@ func TestAMountSaysItsDrainGoesOnOnlyWhileAWriteIsInFlight(t *testing.T) {
 				h.write(ino, fh, core.ChunkSize, []byte("behind its raise"))
 			} else {
 				h.write(ino, fh, 0, []byte("in flight"))
+			}
+			if c.name == "a release's commit in flight" {
+				h.sync(fuseproto.OpRelease, ino, fh)
+				if len(h.chunks) != 1 {
+					t.Fatalf("%d chunk writes in flight, want the release's", len(h.chunks))
+				}
 			}
 			count := func(reg byte) (n int) {
 				for _, rd := range h.regs {

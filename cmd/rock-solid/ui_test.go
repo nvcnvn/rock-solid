@@ -534,7 +534,7 @@ func TestVolumesScreen(t *testing.T) {
 	}
 	body := screenFunc(t, "volumesScreen")
 	for _, want := range []string{"vl.claim", "vl.size_bytes", "vl.pool_free_bytes", "vl.state_name", "vl.concerns", "vl.latency_p99_us", "vl.answered_per_s",
-		"m.pods", "m.state", "m.why", "mountP99(m)", "mountRate(m)", "m.open_handles", "m.buffered_bytes", "m.pending_errors", "st.kubernetes_read", "rock-solid explain mount "} {
+		"m.pods", "m.state", "m.why", "mountP99(m)", "mountRate(m)", "m.open_handles", "m.buffered_bytes", "m.pending_errors", "m.lost_files", "st.kubernetes_read", "rock-solid explain mount "} {
 		if !strings.Contains(body, want) {
 			t.Errorf("volumesScreen lacks %s", want)
 		}

@@ -35,7 +35,8 @@ echo "== kernel tests"
 (cd "$work" && sudo env CI="${CI:-}" RS_FUSE_DIR="$work" "$work/fuse.test" -test.count=1 -test.v) | tee "$work/fuse.out"
 ! grep -- '--- SKIP' "$work/fuse.out" || { echo "fuse-review: internal/frontend/fuse skipped a test as root" >&2; exit 1; }
 tests=$(echo TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel TestAMountNobodyServesLeavesNothingMounted \
-	TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies \
+	TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill TestWhatIsWrittenAfterAFilesLastFlushIsSeenOnTheOtherNodeOnceClosed \
+	TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies \
 	TestMkdirEndsBesideAClientFromBeforeARestore TestAHolderThatExitsMailsHolderLost \
 	TestARestoredClusterServesEveryFileWrittenBeforeItsExport TestARestoreAfterMoreWritesListsTheNewerChunksNoRestoredInodeNames \
 	TestARestoreGivesNoFileOrVolumeAnIDUsedBefore TestARestoreUnderAPausedClientAndVolumeCreatesHandsOutNoExportedID \

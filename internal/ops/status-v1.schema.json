@@ -991,6 +991,10 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "lost_files": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "lost_session": {
             "type": "boolean"
           },

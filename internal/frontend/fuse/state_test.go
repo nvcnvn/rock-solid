@@ -3,6 +3,7 @@ package fuse
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"os"
 	"slices"
@@ -10,15 +11,16 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// A mount's state, with a lock floor under the current version, reads back as written, and one cut short, as by a crash in its write, or with a
+// A mount's state, with closed files that owe a commit and so under the current version, reads back as written, and one cut short, as by a crash in its write, or with a
 // byte changed, is refused rather than misread.
 func TestAStateReadsBackAndACutOrChangedOneIsRefused(t *testing.T) {
-	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Open: 12, Lost: true, AttrLost: 1<<63 - 1}, {Fh: 1 << 40, Ino: 2}, {Fh: 5, Ino: 9, Fenced: true}, {Fh: 6, Ino: 9, Unheld: true}, {Fh: 7, Ino: 9, Lost: true, Direct: true}, {Fh: 8, Ino: 9, Direct: true}},
+	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Open: 12, Lost: true, AttrLost: 1<<63 - 1}, {Fh: 1 << 40, Ino: 2}, {Fh: 5, Ino: 9, Fenced: true}, {Fh: 6, Ino: 9, Unheld: true}, {Fh: 9, Ino: 9, Unheld: true, Wrote: true, Direct: true}, {Fh: 10, Ino: 9, Unheld: true, Lost: true}, {Fh: 7, Ino: 9, Lost: true, Direct: true}, {Fh: 8, Ino: 9, Direct: true}},
 		Locks: []fsclient.Lock{{Ino: 9, Owner: 1 << 60, Fh: 3, Start: 5, End: 1<<64 - 1, PID: 77, Mode: meta.LockExclusive}, {Ino: 10}, {Ino: 10, Owner: 3, Fh: 1 << 40, PID: 77, Mode: meta.LockFlock | meta.LockShared}, {Ino: 11, Mode: meta.LockFlock},
 			{Ino: 12, Owner: 4, Fh: 9, PID: 78, End: 1<<64 - 1, Mode: meta.LockFlock | meta.LockExclusive, Left: true}}, Floor: 1<<50 + 3}
 	b := AppendState(nil, &st)
@@ -58,6 +60,47 @@ func TestAStateWithNoFloorIsWrittenAsThePreviousRelease(t *testing.T) {
 		t.Fatalf("a state of version %d, %d bytes, read back %+v, %v", binary.LittleEndian.Uint32(b), len(b), got, err)
 	}
 }
+
+// A lock floor alone is written as the release before this one writes it, whose decoder refuses the
+// marks of a closed file that owes a commit under its own version as under any other.
+func TestAStateWithAFloorIsWrittenAsTheReleaseBeforeOwedCommits(t *testing.T) {
+	st := State{Seq: 4, Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Unheld: true}}, Locks: []fsclient.Lock{{Ino: 9, Owner: 5, Fh: 3, End: 9, PID: 77, Mode: meta.LockShared}}, Floor: 3}
+	b := AppendState(nil, &st)
+	got, err := DecodeState(b)
+	if binary.LittleEndian.Uint32(b) != stateFloor || err != nil || !slices.Equal(got.Handles, st.Handles) || got.Floor != 3 {
+		t.Fatalf("a state of version %d read back %+v, %v", binary.LittleEndian.Uint32(b), got, err)
+	}
+	for _, mark := range []byte{markOwes, markOwesLost} {
+		for v := uint32(statePrev); v < stateVersion; v++ {
+			c := AppendState(nil, &State{Seq: 4, Session: 7, Handles: st.Handles})
+			if v == stateFloor {
+				c = slices.Clone(b)
+			}
+			binary.LittleEndian.PutUint32(c, v)
+			c[stateHead+stateHandle-1] = mark
+			c = binary.LittleEndian.AppendUint32(c[:len(c)-4], core.CRC32C(c[:len(c)-4]))
+			if _, err := DecodeState(c); !errors.Is(err, ErrState) {
+				t.Errorf("mark %d under version %d: %v", mark, v, err)
+			}
+		}
+	}
+}
+
+// The bytes of version 8 stay as they are: a successor of any later release reads them.
+func TestAStateOfVersion8KeepsItsBytes(t *testing.T) {
+	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Unheld: true, Wrote: true}, {Fh: 4, Ino: 10, Unheld: true, Lost: true}, {Fh: 5, Ino: 11, Open: 12}},
+		Locks: []fsclient.Lock{{Ino: 9, Owner: 5, Fh: 5, Start: 5, End: 9, PID: 77, Mode: meta.LockExclusive}}, Floor: 3}
+	want, _ := hex.DecodeString(state8)
+	got, err := DecodeState(want)
+	if b := AppendState(nil, &st); !bytes.Equal(b, want) {
+		t.Fatalf("written as %x", b)
+	}
+	if err != nil || got.Seq != 4 || !slices.Equal(got.Handles, st.Handles) || !slices.Equal(got.Locks, st.Locks) || got.Floor != 3 {
+		t.Fatalf("read back %+v, %v", got, err)
+	}
+}
+
+const state8 = "0800000004000000000000000700000000000000070000002d0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003000000030000000000000009000000000000000000000000000000000000000000000000000000000000000504000000000000000a000000000000000000000000000000000000000000000000000000000000000605000000000000000b000000000000000c0000000000000000000000000000000000000000000000000100000009000000000000000500000000000000050000000000000009000000000000004d00000002050000000000000003000000000000000be329c4"
 
 // A state's Sleep reads back from the memfd, and a release that reads none adopts the state all
 // the same, taking the Sleep for an older state's tail: the state less it is what the previous

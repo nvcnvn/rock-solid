@@ -15,6 +15,8 @@ type runProc struct {
 	d             *daemon
 	p             *sim.Process
 	open, closing bool
+	// silent is set while a close with no FLUSH runs, which reports no loss.
+	silent        bool
 	file          int
 	id            uint64
 	written, size int64
@@ -38,6 +40,10 @@ type runProc struct {
 	// 0, when a device refused a flush of its file while it held it, a loss its next fsync or close
 	// invoked since reports.
 	reported, owed core.Tick
+	// reader is set while its handle is one opened read-only, and told is when its daemon marked the
+	// handle with a loss, 0 for none, both as of the last pass the process held it.
+	reader bool
+	told   core.Tick
 	// linger is the most a lingering handle waits before each call.
 	linger core.Tick
 	// truncCalled and truncAt are when its last truncate of the file it holds was called and returned.
@@ -100,6 +106,9 @@ func (pr *runProc) next() {
 	if r.copying {
 		r.copyNext(pr)
 	}
+	if pr.silent {
+		pr.lost, pr.owed, pr.told = false, 0, 0
+	}
 	lostEIO := pr.lost && r.lostCall(pr)
 	// A process holding no file idles on the call it last took, which next takes again: that
 	// call was checked, and its handle's inode is gone.
@@ -122,9 +131,10 @@ func (pr *runProc) next() {
 		}
 	}
 	pr.noteRead()
-	if r.writeBack {
+	if r.writeBack && !pr.silent {
 		r.lossReported(pr)
 	}
+	pr.silent = false
 	if pr.closing {
 		if f := &r.files[pr.file]; f.writer == pr {
 			f.writer = nil
@@ -180,8 +190,7 @@ func (pr *runProc) next() {
 		}
 	default:
 		pr.closed = p.Fh()
-		p.Close()
-		pr.closing = true
+		pr.close()
 	}
 }
 
@@ -263,4 +272,47 @@ func (p runPool) Alloc(n int) (core.IOBuf, error) {
 func (p runPool) Free(b core.IOBuf) {
 	p.d.r.s.Detach(p.d.n.ID(), b)
 	p.BufPool.Free(b)
+}
+
+// close closes the process's file, half the time with no FLUSH in a silent run.
+func (pr *runProc) close() {
+	pr.closing = true
+	if pr.silent = pr.d.r.silent && pr.d.r.rng.Chance(1, 2); pr.silent {
+		pr.p.CloseSilent()
+		return
+	}
+	pr.p.Close()
+}
+
+// endCloses ends the closes with no FLUSH that a pass of the daemon ended.
+func (d *daemon) endCloses() {
+	for _, pr := range d.procs {
+		pr.noteHandle()
+		pr.endClose()
+	}
+}
+
+// noteHandle takes reader and told from the process's handle at its daemon.
+func (pr *runProc) noteHandle() {
+	m := pr.d.g.m
+	if m == nil || m.handles[pr.p.Fh()] == nil {
+		return
+	}
+	switch h := m.handles[pr.p.Fh()]; {
+	case h.lost == 0:
+		pr.reader, pr.told = h.readOnly, 0
+	case pr.told == 0:
+		pr.reader, pr.told = h.readOnly, pr.d.r.s.Time()
+	}
+}
+
+// endClose ends a close with no FLUSH once the daemon let go of its handle, which it does after the
+// commit of what the file owed.
+func (pr *runProc) endClose() {
+	r, d, fh := pr.d.r, pr.d, pr.p.Released()
+	if fh == 0 || d.g.m == nil || d.g.m.handles[fh] != nil {
+		return
+	}
+	now := r.s.Time()
+	pr.p.EndClose(!r.faulted(d.k, pr.openAt, now) && !within(r.takes[d.k], pr.openAt, now) && !within(r.refusedAt[d.k][pr.ino], pr.openAt, now))
 }

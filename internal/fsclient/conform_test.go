@@ -140,8 +140,8 @@ func (f *fileTrace) write(t *testing.T, name string) {
 	}
 }
 
-// settleReads answers the reads h holds until it sends a Txn.
-func (h *mount) settleReads() {
+// settleToTxn answers the reads h holds until it sends a Txn.
+func (h *mount) settleToTxn() {
 	for len(h.sent) == 0 && len(h.reads) > 0 {
 		rd := h.reads[0]
 		h.reads = h.reads[1:]
@@ -157,10 +157,10 @@ func (h *mount) settleReads() {
 // unlocks, before node 2 takes the lock. Last, node 2 truncates and node 1 is asked to drain while
 // a write of it waits for its raise of the allocation, and again before node 1 truncates to the size
 // of the writes it has not committed; a third node fsyncs a write it buffered, and sets the times
-// over another; two processes of node 1 lock ranges apart; and an fsync is in hand as the commit
-// that carries its writes fails for good. At the end a daemon stops with a lock's Txn landed and
-// unanswered, and a process under no lock writes once its successor sent the commit of the release
-// that frees the key.
+// over another; two processes of node 1 lock ranges apart; the third node closes a write no flush
+// followed; and an fsync is in hand as the commit that carries its writes fails for good. At the end
+// a daemon stops with a lock's Txn landed and unanswered, and a process under no lock writes once its
+// successor sent the commit of the release that frees the key.
 func recallScript(t *testing.T, p plants) *fileTrace {
 	f := &fileTrace{}
 	h := newMount(t, Config{Trace: f.on(1)})
@@ -298,6 +298,9 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	setlk(fh2, 2, 20, 29, fuseproto.LockUnlock)
 	setlk(fh, 1, 0, 9, fuseproto.LockUnlock)
 
+	buffering.ok(buffering.write(ino, bfh, 512, words(11, 512, 512)))
+	buffering.ok(buffering.sync(fuseproto.OpRelease, ino, bfh))
+
 	setlk(fh, 1, 0, wholeFile, fuseproto.LockWrite)
 	h.ok(h.write(ino, fh, 0, words(13, 0, 64)))
 	h.held = true
@@ -316,10 +319,10 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	h.ok(h.write(ino, last, 0, words(14, 0, 64)))
 	h.held = true
 	h.send(lk(fuseproto.OpSetlk, ino, last, 1, 0, wholeFile, fuseproto.LockWrite, false))
-	h.settleReads()
+	h.settleToTxn()
 	h.apply(h.takeSent()[0].Txn)
 	h.successor(h.m.Handles(nil), h.m.Locks(nil))
-	h.settleReads()
+	h.settleToTxn()
 	if len(h.sent) == 0 {
 		return f // A plant's successor frees its predecessor's key with nothing committed.
 	}
@@ -352,6 +355,7 @@ var recallPlants = []struct {
 	{"truncShownSkipped", plants{truncShownSkipped: true}},
 	{"freesFirst", plants{freesFirst: true}},
 	{"settleFreesFirst", plants{settleFreesFirst: true}},
+	{"releaseDropsWrites", plants{releaseDropsWrites: true}},
 }
 
 func TestConformScriptedRecall(t *testing.T) {

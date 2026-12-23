@@ -426,7 +426,7 @@ func (r *lockRun) ask(o *runOwner) {
 	closing, closes := r.closing(o)
 	switch {
 	case o.flock && fh == 0:
-		req = fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: r.ino}
+		req = fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: r.ino, Flags: 2}
 	case closes:
 		req = closing
 	case x < 4 && (o.holds() || o.left):
@@ -545,7 +545,7 @@ func (r *lockRun) newSession(n *lockNode) {
 	n.h.m.SetSession(id, &n.h.out)
 	n.h.serve()
 	n.h.held = false
-	u := n.h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: r.ino})
+	u := n.h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: r.ino, Flags: 2})
 	n.h.held = true
 	answered := func(b []byte) bool { return le.Uint64(b[8:]) == u }
 	// A flock owner's OPEN in flight holds the inode, which the open waits behind.

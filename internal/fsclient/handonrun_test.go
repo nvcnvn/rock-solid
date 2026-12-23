@@ -134,7 +134,7 @@ func (r *handOnRun) fail(format string, args ...any) {
 }
 
 func (r *handOnRun) open(ask func(fuseproto.Request) []byte) uint64 {
-	o, err := fuseproto.DecodeOpen(ask(fuseproto.Request{Opcode: fuseproto.OpOpen}))
+	o, err := fuseproto.DecodeOpen(ask(fuseproto.Request{Opcode: fuseproto.OpOpen, Flags: 2}))
 	if err != nil {
 		r.t.Fatal(err)
 	}

@@ -31,21 +31,26 @@ type State struct {
 	Sleep   fsclient.Sleep
 }
 
-// stateVersion leads a mount's state, so a successor of another release can tell its layout. The
-// previous release writes statePrev, or stateDirect once a handle is direct, and reads both; a
-// state is written as the oldest of the three that holds it, stateVersion only for a lock floor,
-// which follows the locks, so a rollback to that release adopts every mount but those.
+// stateVersion leads a mount's state, so a successor of another release can tell its layout. A state
+// is written as the oldest of these that holds it, so a rollback to an older release adopts every
+// mount whose state that release reads: stateDirect once a handle is direct, stateFloor for a lock
+// floor, which follows the locks, and stateVersion only while a handle is Unheld with a commit its
+// file still owes, whose marks an older release refuses.
 const (
-	stateVersion = 7
+	stateVersion = 8
+	stateFloor   = 7
 	stateDirect  = 6
 	statePrev    = 5
 )
 
 // lockLeft marks the mode of a lock of a session the mount left (fsclient.Lock.Left), markDirect
-// the mark of a handle opened for direct I/O (fsclient.Handle.Direct).
+// the mark of a handle opened for direct I/O (fsclient.Handle.Direct), markOwes and markOwesLost an
+// Unheld handle that is Wrote or Lost too.
 const (
-	lockLeft   = 0x80
-	markDirect = 0x80
+	lockLeft     = 0x80
+	markDirect   = 0x80
+	markOwes     = 5
+	markOwesLost = 6
 )
 
 const (
@@ -60,7 +65,7 @@ const (
 )
 
 // knownVersion reports whether this release decodes a state of version v.
-func knownVersion(v uint32) bool { return v == stateVersion || v == stateDirect || v == statePrev }
+func knownVersion(v uint32) bool { return v >= statePrev && v <= stateVersion }
 
 // ErrState is a state cut short, as by a crash in its write, or otherwise not one this release wrote.
 var ErrState = errors.New("fuse: not a whole mount state")
@@ -68,16 +73,18 @@ var ErrState = errors.New("fuse: not a whole mount state")
 // AppendState appends st: its version (stateVersion), Seq, session, INIT parameters, the count of handles, each
 // handle's number, inode, its open's request, the request that took its EIO, the last revalidation
 // a resume dropped (AttrLost) and its mark (Lost,
-// Fenced, Wrote or Unheld, and Direct), the count of locks, each lock's inode, owner, first and last byte,
-// process, mode and open file, the lock floor under stateVersion, then a CRC-32C of all before it, by which a successor tells a whole state from one its
+// Fenced, Wrote or Unheld, or Unheld with Lost or Wrote, and Direct), the count of locks, each lock's inode, owner, first and last byte,
+// process, mode and open file, the lock floor from stateFloor on, then a CRC-32C of all before it, by which a successor tells a whole state from one its
 // predecessor's crash cut short. A known Sleep follows, its Slept and Marker and a CRC-32C of the
 // whole: a release that reads none takes it for the tail of an older state, which the daemon
 // writes over and which is not part of the state, so every release adopts the state.
 func AppendState(b []byte, st *State) []byte {
 	start := len(b)
 	version := uint32(statePrev)
-	if st.Floor != 0 {
+	if slices.ContainsFunc(st.Handles, func(h fsclient.Handle) bool { return h.Unheld && (h.Lost || h.Wrote) }) {
 		version = stateVersion
+	} else if st.Floor != 0 {
+		version = stateFloor
 	} else if slices.ContainsFunc(st.Handles, func(h fsclient.Handle) bool { return h.Direct }) {
 		version = stateDirect
 	}
@@ -96,6 +103,10 @@ func AppendState(b []byte, st *State) []byte {
 		switch {
 		case h.Fenced:
 			mark = 2
+		case h.Unheld && h.Lost:
+			mark = markOwesLost
+		case h.Unheld && h.Wrote:
+			mark = markOwes
 		case h.Lost:
 			mark = 1
 		case h.Wrote:
@@ -122,7 +133,7 @@ func AppendState(b []byte, st *State) []byte {
 		}
 		b = binary.LittleEndian.AppendUint64(b, l.Fh)
 	}
-	if version == stateVersion {
+	if version >= stateFloor {
 		b = binary.LittleEndian.AppendUint64(b, st.Floor)
 	}
 	b = binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start:]))
@@ -161,15 +172,15 @@ func DecodeState(b []byte) (State, error) {
 		if v != statePrev {
 			mark &^= markDirect
 		}
-		if mark > 4 {
+		if mark > markOwesLost || mark > 4 && v != stateVersion {
 			return State{}, ErrState
 		}
 		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]),
 			Open: binary.LittleEndian.Uint64(h[16:]), Failed: binary.LittleEndian.Uint64(h[24:]), AttrLost: binary.LittleEndian.Uint64(h[32:]),
-			Lost: mark == 1, Fenced: mark == 2, Wrote: mark == 3, Unheld: mark == 4, Direct: h[stateHandle-1]&markDirect != 0})
+			Lost: mark == 1 || mark == markOwesLost, Fenced: mark == 2, Wrote: mark == 3 || mark == markOwes, Unheld: mark >= 4, Direct: h[stateHandle-1]&markDirect != 0})
 	}
 	floors := end
-	if v == stateVersion {
+	if v >= stateFloor {
 		floors -= 8
 		st.Floor = binary.LittleEndian.Uint64(b[floors:])
 	}
@@ -193,7 +204,7 @@ func stateEnd(b []byte) uint64 {
 		return locks
 	}
 	end := locks + uint64(binary.LittleEndian.Uint32(b[locks-4:]))*stateLock
-	if binary.LittleEndian.Uint32(b) == stateVersion {
+	if binary.LittleEndian.Uint32(b) >= stateFloor {
 		end += 8
 	}
 	return end
@@ -256,7 +267,7 @@ func readSlot(fd int, off int64) (State, error) {
 	}
 	// One flipped bit in this release's own copy reads as a later version: such a copy decodes
 	// whole with the bit put back, and is corrupt rather than a later release's.
-	for _, known := range []uint32{statePrev, stateDirect, stateVersion} {
+	for _, known := range []uint32{statePrev, stateDirect, stateFloor, stateVersion} {
 		if bits.OnesCount32(v^known) != 1 {
 			continue
 		}

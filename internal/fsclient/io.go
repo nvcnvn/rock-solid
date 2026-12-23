@@ -625,7 +625,7 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		return
 	}
 	if o.flush {
-		m.flushDone(o, m.node(m.dataIno(o)))
+		m.flushDone(o, m.node(m.dataIno(o)), out)
 		m.run(o, out)
 		return
 	}
@@ -779,7 +779,8 @@ func (m *Machine) drain(o *op, out *Output) {
 // replay ID of its own: writes acknowledged while that send was in flight need a later mtime, and
 // the replayed result is not what its Txn would have set. An FDATASYNC whose writes leave the size
 // as it is commits nothing: POSIX asks it for what reading the data back needs, and the mtime waits
-// for the next commit.
+// for the next commit. Nor does the FLUSH of a handle opened read-only, whose process wrote nothing
+// through it: a reader's close waits for no writer's, whose commit may wait for a purge.
 func (m *Machine) commit(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.nodes[ino]
@@ -797,7 +798,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		if n != nil {
 			n.reached(m.handles[o.req.Fh])
 		}
-		if n == nil || (!n.wrote || m.plant.syncsNothing) && !m.fenced(&o.req) {
+		if n == nil || (!n.wrote || m.plant.syncsNothing || m.readersFlush(&o.req)) && !m.fenced(&o.req) {
 			m.empty(o, out)
 			return
 		}

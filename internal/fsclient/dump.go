@@ -258,7 +258,8 @@ func (m *Machine) marks(fh uint64) string {
 
 // fact fills f's requests in hand, oldest first, and the handles with a mark, at most
 // ops.MaxMountLines of each, its cache time, its handles, the bytes its write-back buffers hold and
-// the file handles whose next request fails: fenced, or lost (marks).
+// the file handles whose next request fails, fenced or lost (marks), and the files of losses nobody
+// was told of (Losses).
 func (m *Machine) fact(now core.Tick, f *ops.Mount) {
 	for _, o := range m.ops {
 		if len(f.Ops) == ops.MaxMountLines {
@@ -273,7 +274,7 @@ func (m *Machine) fact(now core.Tick, f *ops.Mount) {
 		}
 	}
 	f.CacheUs, f.Strict, f.CacheKnown = m.cacheFor(), m.cfg.Strict, true
-	f.OpenHandles, f.BufferedBytes = uint32(len(m.handles)), uint64(m.wbBytes)
+	f.OpenHandles, f.BufferedBytes, f.LostFiles = uint32(len(m.handles)), uint64(m.wbBytes), m.lostFiles
 	for _, fh := range m.files {
 		if h := m.handles[fh]; h != nil && (h.lost != 0 || h.session != m.cfg.Session) {
 			f.PendingErrors++

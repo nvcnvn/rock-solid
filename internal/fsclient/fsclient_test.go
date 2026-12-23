@@ -237,7 +237,7 @@ func (h *mount) lookup(dir uint64, name string) uint64 {
 // create makes a file and returns its inode and handle.
 func (h *mount) create(dir uint64, name string) (uint64, uint64) {
 	h.t.Helper()
-	u := h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: dir, Name: []byte(name), Mode: uint32(meta.ModeFile | 0o644)})
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: dir, Name: []byte(name), Flags: 2, Mode: uint32(meta.ModeFile | 0o644)})
 	b := h.ok(u)
 	e, _ := fuseproto.DecodeEntry(b[:128])
 	o, _ := fuseproto.DecodeOpen(b[128:])
@@ -260,7 +260,7 @@ func (h *mount) read(ino, fh, off uint64, n uint32) []byte {
 
 func (h *mount) open(ino uint64) fuseproto.Open {
 	h.t.Helper()
-	o, err := fuseproto.DecodeOpen(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino})))
+	o, err := fuseproto.DecodeOpen(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino, Flags: 2})))
 	if err != nil {
 		h.t.Fatal(err)
 	}

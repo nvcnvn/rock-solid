@@ -13,9 +13,9 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// A last close whose flush failed takes the node's writes past the size with it: the owner drains
-// only the mounts that have the file open, so a commit under a later open could claim bytes a
-// truncate's purge zeroed meanwhile.
+// A last close whose commit fails, as its flush's did, takes the node's writes past the size with
+// it: the owner drains only the mounts that have the file open, so a commit under a later open could
+// claim bytes a truncate's purge zeroed meanwhile.
 func TestALastCloseEndsTheClaimOfAFailedFlush(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
@@ -29,7 +29,11 @@ func TestALastCloseEndsTheClaimOfAFailedFlush(t *testing.T) {
 	h.serve()
 	h.errno(u, EIO)
 	h.replies = nil
-	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
+	h.held = true
+	u = h.sync(fuseproto.OpRelease, ino, fh)
+	h.refuse(meta.ErrHalted, false)
+	h.finish()
+	h.ok(u)
 	if !h.invalidated(ino) {
 		t.Fatal("the last close left the kernel a size counting the writes it dropped")
 	}

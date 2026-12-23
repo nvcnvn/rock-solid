@@ -1898,6 +1898,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "lost_files": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "oldest_age_us": {
             "minimum": 0,
             "type": "integer"

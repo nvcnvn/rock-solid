@@ -413,6 +413,7 @@ recall/neg-recall-inval-again.cfg	1
 recall/neg-recall-skips-drain-flush.cfg	6
 recall/neg-recall-spares-held.cfg	2
 recall/neg-release-forgets-peers.cfg	266
+recall/neg-release-no-commit.cfg	2
 recall/neg-rereg-no-mode.cfg	2
 recall/neg-rereg-no-wrote.cfg	24
 recall/neg-reval-same-mtime.cfg	2

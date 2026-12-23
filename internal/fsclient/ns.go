@@ -2,7 +2,10 @@ package fsclient
 
 import (
 	"bytes"
+	"errors"
 	"slices"
+
+	"go.etcd.io/raft/v3"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -561,4 +564,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 		out.Replies = fuseproto.AppendAttr(out.Replies, o.req.Unique, valid.sec, valid.nsec, &fa)
 		m.end(o, out)
 	}
+}
+
+// errResend reports a Txn answer that promises nothing about whether it applied, so it goes again.
+func errResend(err error) bool {
+	return errors.Is(err, raft.ErrProposalDropped) || errors.Is(err, meta.ErrOverloaded)
 }

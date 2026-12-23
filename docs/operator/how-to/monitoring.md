@@ -96,7 +96,8 @@ What it shows:
 - **Volumes** (the mounts and volumes tiles): each volume's claim, size, its pool's free bytes and its
   state, the worst of its pool's PGs and of its mounts; then each mount with the pods on its node that use
   the claim, its state, p99 answer time and requests a second over its last 10 s, open handles, bytes in
-  write-back buffers and the file handles whose next request fails. Pods, claims, sizes and volumes no
+  write-back buffers, the file handles whose next request fails and the files that lost writes after
+  their last close, which the daemon's log names. Pods, claims, sizes and volumes no
   node mounts come from Kubernetes, so without it only mounted volumes show.
 - **Timeline:** the last hour, day or week on one UTC axis, with your local time beside: what each node's
   flight recorder kept (links lost, PGs peering again, new placement tables, restarts and stand-stills),

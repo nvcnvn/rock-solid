@@ -28,7 +28,8 @@ import (
 // how long the kernel may now cache attributes and directory entries (a file's own lookup is never cached), Strict
 // whether the mount caches nothing, and CacheKnown that the node gives them (a release before does not); OpenHandles
 // its file and directory handles, BufferedBytes the pool bytes its write-back buffers hold, PendingErrors its file
-// handles whose next request fails (fenced, or lost: MountHandle), and Latency the times it took to answer the
+// handles whose next request fails (fenced, or lost: MountHandle), LostFiles the files whose acknowledged writes
+// were lost after their last close, with no process left to be told, since its daemon started, and Latency the times it took to answer the
 // requests it finished in the same window as AnsweredPerSec, by bucket of half an octave (core.LatHist).
 type Mount struct {
 	Volume       uint32   `json:"volume"`
@@ -58,6 +59,7 @@ type Mount struct {
 	OpenHandles   uint32         `json:"open_handles"`
 	BufferedBytes uint64         `json:"buffered_bytes"`
 	PendingErrors uint32         `json:"pending_errors"`
+	LostFiles     uint64         `json:"lost_files,omitempty"`
 	Latency       []LatencyCount `json:"latency_us"`
 }
 
@@ -122,6 +124,7 @@ type MountStatus struct {
 	OpenHandles     uint32    `json:"open_handles"`
 	BufferedBytes   uint64    `json:"buffered_bytes"`
 	PendingErrors   uint32    `json:"pending_errors"`
+	LostFiles       uint64    `json:"lost_files,omitempty"`
 	LatencyP99Us    core.Tick `json:"latency_p99_us"`
 	LatencyRequests uint32    `json:"latency_requests"`
 	Health          State     `json:"health"`
@@ -163,7 +166,7 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 				SessionAgeUs: m.SessionAgeUs, Previous: m.Previous, PreviousFencedAgeUs: m.PreviousFencedAgeUs,
 				Oldest: m.Oldest, OldestAgeUs: m.OldestAgeUs, Ops: m.Ops, Handles: m.Handles, Answered: m.Answered,
 				AnsweredPerSec: m.AnsweredPerSec, CacheUs: m.CacheUs, Strict: m.Strict, RateKnown: m.RateKnown, CacheKnown: m.CacheKnown,
-				Pods: []string{}, OpenHandles: m.OpenHandles, BufferedBytes: m.BufferedBytes, PendingErrors: m.PendingErrors}
+				Pods: []string{}, OpenHandles: m.OpenHandles, BufferedBytes: m.BufferedBytes, PendingErrors: m.PendingErrors, LostFiles: m.LostFiles}
 			s.LatencyP99Us, s.LatencyRequests = p99(m.Latency)
 			switch {
 			case v.fenced(f.Session.ID):
@@ -447,6 +450,9 @@ func (st *Status) mountLines(m *MountStatus) string {
 	}
 	if m.State != "can't reach" && m.State != "not read" && m.State != "no session" {
 		b.WriteString(fmt.Sprintf("files    %s open, %s in write-back buffers, %s whose next request fails\n", count(int(m.OpenHandles), "handle"), gibOrMib(m.BufferedBytes), count(int(m.PendingErrors), "file handle")))
+	}
+	if m.LostFiles > 0 {
+		b.WriteString(fmt.Sprintf("lost     writes to %s, with no program left to tell; its daemon's log names each since it started\n", count(int(m.LostFiles), "file")))
 	}
 	if m.LatencyRequests > 0 {
 		b.WriteString(fmt.Sprintf("latency  p99 %s over the %d requests it finished in the rate's window\n", us(m.LatencyP99Us), m.LatencyRequests))

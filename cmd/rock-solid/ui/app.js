@@ -500,7 +500,8 @@ function volumesScreen(st) {
     h("td", { class: mountClass(m) }, explainLink("rock-solid explain mount " + (m.pod || m.volume), h("b", { class: mountClass(m) ? "fg" : "" }, m.state)), m.why ? h("div", { class: "none" }, m.why) : null),
     h("td", {}, mountP99(m)), h("td", {}, mountRate(m)),
     h("td", {}, m.state === "can't reach" ? h("span", { class: "none" }, "not read") : [plural(m.open_handles, "handle") + " open", h("div", { class: "none" }, bytes(m.buffered_bytes) + " buffered"),
-      m.pending_errors ? h("div", { class: "s1 fg" }, plural(m.pending_errors, "file handle") + " failing") : null])));
+      m.pending_errors ? h("div", { class: "s1 fg" }, plural(m.pending_errors, "file handle") + " failing") : null,
+      m.lost_files ? h("div", { class: "none" }, plural(m.lost_files, "file") + " lost writes after the last close") : null])));
   const unlisted = st.kubernetes_read ? "Volumes no node mounts come from Kubernetes' persistent volumes of this driver; outside Kubernetes only mounted volumes show."
     : "Kubernetes was not read, so only mounted volumes show: an unmounted volume is listed by its persistent volume alone.";
   return [h("section", { class: "headline" }, back(), h("div", { class: "state" }, "Volumes"),

@@ -16,6 +16,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/node"
 	"github.com/nvcnvn/rock-solid/internal/ops"
+	"golang.org/x/sys/unix"
 )
 
 // mount is a node's FUSE mount, served on loop 0 beside the node's machine, a loop that hosts no
@@ -38,6 +39,7 @@ type mount struct {
 	stop                     func()
 	missing, waiting, logged string
 	since, loggedAt          core.Tick
+	losses                   []fsclient.Loss
 }
 
 // logAfter is how long a mount waits before its log says why, and stuckAfter how long it may take
@@ -99,6 +101,7 @@ func (m *mount) do(ctx *core.Context, p *node.Process) {
 	}
 	p.Steps = p.Steps[:0]
 	m.logRefused()
+	m.logLosses()
 	m.logWaiting(ctx)
 }
 
@@ -156,6 +159,14 @@ func (m *mount) unhold(err error) error {
 func (m *mount) logRefused() {
 	if err := m.Refused(); err != nil {
 		log.Printf("mount %s: the kernel refused a reply: %v", m.path, err)
+	}
+}
+
+// logLosses logs each file whose writes were lost with no program that could have written them left to tell.
+func (m *mount) logLosses() {
+	m.losses = m.Losses(m.losses[:0])
+	for _, l := range m.losses {
+		log.Printf("mount %s: volume %d: writes to inode %#x were lost with no program left to tell (%v)", m.path, m.Volume(), l.Ino, unix.Errno(l.Errno))
 	}
 }
 

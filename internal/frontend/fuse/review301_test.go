@@ -47,11 +47,11 @@ func TestReview301VersionsAboveAndAtThisRelease(t *testing.T) {
 	if _, err := ReadState(fd); !errors.As(err, &n) || n.Version != stateVersion+2 || n.Older != 4 {
 		t.Fatalf("version %d newest: %v", stateVersion+2, err)
 	}
-	lockState := AppendState(nil, &State{Seq: 7, Session: 7, Locks: []fsclient.Lock{{Ino: 9, Owner: 3, End: 9, Mode: meta.LockShared}}, Floor: 4})
-	if lockState[0] != stateVersion {
-		t.Fatalf("a lock floor state is version %d", lockState[0])
+	newest := AppendState(nil, &State{Seq: 7, Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Unheld: true, Wrote: true}}, Locks: []fsclient.Lock{{Ino: 9, Owner: 3, End: 9, Mode: meta.LockShared}}, Floor: 4})
+	if newest[0] != stateVersion {
+		t.Fatalf("a state whose closed file owes a commit is version %d", newest[0])
 	}
-	if _, err := unix.Pwrite(fd, lockState, stateSlot); err != nil {
+	if _, err := unix.Pwrite(fd, newest, stateSlot); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := ReadState(fd); err != nil || st.Seq != 7 || st.Floor != 4 {

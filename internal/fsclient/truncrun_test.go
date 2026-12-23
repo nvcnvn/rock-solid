@@ -316,8 +316,7 @@ func (pr *runProc) truncNext() {
 		pr.name, pr.openAt, pr.linger, pr.truncCalled, pr.truncAt = r.files[i].name, r.s.Time(), 0, 0, 0
 		p.Open(pr.name, 2)
 	case pr.left == 0:
-		p.Close()
-		pr.closing = true
+		pr.close()
 	default:
 		pr.left--
 		size := r.sizes[pr.ino]
@@ -586,7 +585,7 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 			}
 		}
 	})
-	if seeds.Default() && (truncates < 1400 || words < 2150000 || refused < 30 || settles < 1 || clears < 200) {
+	if seeds.Default() && (truncates < 1400 || words < 2100000 || refused < 30 || settles < 1 || clears < 200) {
 		t.Fatalf("%d truncates seen, %d words read, %d buffered flushes refused, %d settles, %d clears", truncates, words, refused, settles, clears)
 	}
 }

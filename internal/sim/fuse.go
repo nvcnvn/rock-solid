@@ -382,6 +382,8 @@ type Process struct {
 	busy   bool
 	op     int
 	file   *handle
+	// released is the handle of a CloseSilent whose RELEASE was answered (Released).
+	released uint64
 
 	// Data is what the last read returned, Errno the last operation's error and AttrErrno its
 	// attribute request's.
@@ -544,34 +546,6 @@ func (p *Process) CopyRange(src, dst int64, n int) {
 		return nil
 	}
 	p.m.send(r, reply)
-}
-
-// Close sends FLUSH and waits for it (fuse_flush, file.c), then RELEASE, which it does not wait for
-// (fuse_release, file.c); a daemon answering FLUSH with ENOSYS gets none again.
-func (p *Process) Close() {
-	p.start([OpWords]uint64{FileClose | p.held()})
-	h := p.file
-	p.file, h.in.opens = nil, h.in.opens-1
-	p.m.closing[h.fh] = true
-	release := func(errno int32) {
-		p.m.send(&fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: h.in.id, PID: p.client, Fh: h.fh, Flags: h.flags},
-			func(int32, []byte) error {
-				delete(p.m.closing, h.fh)
-				return nil
-			})
-		p.finish([OpWords]uint64{uint64(errno)})
-	}
-	if p.m.noFlush {
-		release(0)
-		return
-	}
-	p.m.send(&fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: h.in.id, PID: p.client, Fh: h.fh, LockOwner: p.owner()}, func(errno int32, _ []byte) error {
-		if errno == enosys {
-			p.m.noFlush, errno = true, 0
-		}
-		release(errno)
-		return nil
-	})
 }
 
 func (p *Process) held() uint64 { return p.file.in.id << 8 }

@@ -6,10 +6,7 @@ package fsclient
 
 import (
 	"cmp"
-	"errors"
 	"slices"
-
-	"go.etcd.io/raft/v3"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -222,8 +219,12 @@ type plants struct {
 	freesFirst, settleFreesFirst bool
 	// raiseLetsGo has a write whose raise of the allocation is answered let go of the file before it
 	// sends its data, so that a drain waiting for the file misses it. syncsNothing answers a FLUSH
-	// or FSYNC with nothing committed, and flushSkipped commits writes still in the write-back buffer.
-	raiseLetsGo, syncsNothing, flushSkipped bool
+	// or FSYNC with nothing committed, flushSkipped commits writes still in the write-back buffer, and
+	// releaseDropsWrites ends the claim on what no flush committed at a file's last RELEASE.
+	// releaseWaits answers a RELEASE only once its commit ended, and unheldForgets has a successor
+	// release a handle whose RELEASE was answered with no word of the commit its file owes.
+	// readersWait has the FLUSH of a handle opened read-only commit what others wrote.
+	raiseLetsGo, syncsNothing, flushSkipped, releaseDropsWrites, releaseWaits, unheldForgets, readersWait bool
 	// lockUnacked frees a fenced session's lock keys before its fence is acknowledged, lockLocal
 	// grants over a conflicting owner of the mount, locksDropped adopts no predecessor's lock, and
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
@@ -321,6 +322,10 @@ type Machine struct {
 	incWait      bool
 	lockRng      *core.Rand
 	locksRefused uint64
+	// losses are the writes lost with no handle open to report it since the last Losses, and
+	// lostFiles how many the machine ever counted.
+	losses    []Loss
+	lostFiles uint64
 	// leftLocks are the locks owners took under a session the mount has left: the fence freed
 	// their keys, but each owner's process relies on its lock until it lets go, and may write
 	// meanwhile through a file it opens under the next session, so the mount changes nothing.
@@ -443,7 +448,10 @@ func (m *Machine) SetSession(session uint64, out *Output) {
 	left := session != m.cfg.Session
 	for _, ino := range m.held {
 		n := m.nodes[ino]
-		n.lossy = n.lossy || left && (uncommitted(n) || n.wb.buf != core.NoBuf)
+		n.lossy = n.lossy || left && unsaved(n)
+		if left && n.wrote {
+			m.unheard(ino, EIO)
+		}
 		lower(n, ino, 0, out)
 		n.wrote = false
 		m.unbuffer(n)
@@ -558,6 +566,7 @@ func (m *Machine) end(o *op, out *Output) {
 				m.wake(fl, out)
 			}
 		}
+		m.committedFile(ino, out)
 	}
 }
 
@@ -630,14 +639,15 @@ func (m *Machine) mutating(o *op) {
 
 // oldest is the lowest request ID in hand, or 0, which drops no record, while resending: the
 // kernel requeues the dead daemon's requests ahead of every new one, but by hash bucket, not by
-// ID (fs/fuse/dev.c fuse_resend), so a lower one may be unread yet.
+// ID (fs/fuse/dev.c fuse_resend), so a lower one may be unread yet. The mount's own requests carry
+// no replay key and hold none back, though a commit may wait for a purge for long.
 func (m *Machine) oldest() uint64 {
 	if m.resending {
 		return 0
 	}
 	low := uint64(1<<64 - 1)
 	for _, o := range m.ops {
-		if o.req.Opcode < opReserveSlots {
+		if o.req.Opcode < opReserveSlots && o.req.Unique != 0 {
 			low = min(low, o.req.Unique&^fuseproto.UniqueResend)
 		}
 	}
@@ -722,11 +732,6 @@ func (m *Machine) OpenerDone(ctx *core.Context, token uint64, c *Creds, out *Out
 		o.creds.Groups, o.creds.Override = append(o.creds.Groups[:0], c.Groups...), c.Override
 	}
 	m.run(o, out)
-}
-
-// errResend reports a Txn answer that promises nothing about whether it applied, so it goes again.
-func errResend(err error) bool {
-	return errors.Is(err, raft.ErrProposalDropped) || errors.Is(err, meta.ErrOverloaded)
 }
 
 // TxnDone settles TxnSend token with its Result or error.

@@ -162,6 +162,8 @@ type fsRun struct {
 	// restored has the shard map say a metadata restore came after every file the run makes, so each
 	// clears the chunks it adds.
 	restored bool
+	// silent has every other close send no FLUSH (sim.Process.CloseSilent).
+	silent bool
 	// zeroOwed has the devices take a granted flush of a file every handle of it on the node owes a
 	// refusal's loss on as zeros and answer it done: a flush that succeeded, lost, though each
 	// handle that might have written it fails its next fsync or close.

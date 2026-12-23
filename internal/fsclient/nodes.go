@@ -89,8 +89,12 @@ type handle struct {
 	// errno (Handle.Failed); unheld once the machine releases it (Handle.Unheld); adopted from a
 	// predecessor, released if it was Unheld there, its release in the predecessor's trace.
 	file, unheld, adopted, released bool
-	// direct is set when its open answered direct I/O (Handle.Direct).
-	direct       bool
+	// direct is set when its open answered direct I/O (Handle.Direct), readOnly when it was opened
+	// O_RDONLY by this daemon: which mode a predecessor's had its state does not say.
+	direct   bool
+	readOnly bool
+	// counted is set once its release counted its lost.
+	counted      bool
 	lost         fuseproto.Errno
 	open, failed uint64
 	// drops is the node's reported when its open had the kernel drop the file's pages while owed.
@@ -201,6 +205,13 @@ func (n *node) unseen() {
 		n.reported++
 	}
 	n.owed = n.hidden
+}
+
+// readersFlush reports the kernel's FLUSH of a handle opened read-only. A WRITE's handle does not tell who
+// wrote: the kernel writes a mapping's pages back through any of the file's writable handles.
+func (m *Machine) readersFlush(r *fuseproto.Request) bool {
+	h := m.handles[r.Fh]
+	return r.Opcode == fuseproto.OpFlush && r.Unique != 0 && h != nil && h.readOnly
 }
 
 // reached notes a request through h, which the kernel sends once h's open is done with the pages.

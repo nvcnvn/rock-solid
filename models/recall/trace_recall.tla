@@ -11,9 +11,8 @@
 \* and the purge. ask holds, per node, the requests in flight whose landing no spec variable
 \* does: a truncate or utimes (tx), the deletion of the lock's key (free), the answer to a drain
 \* (dr), the opens sent (asks) and those landed and not answered (opens), and the chunk writes sent
-\* and not yet ended (fly). told says that a close or fsync reported an error since the node's last
-\* write, key that the node's fence found the lock its own or free, and late that it sent a commit
-\* after the fence. buffered says that the write-back buffer holds writes, and syncs has each FLUSH
+\* and not yet ended (fly). key says that the node's fence found the lock its own or free, and late
+\* that it sent a commit after the fence. buffered says that the write-back buffer holds writes, and syncs has each FLUSH
 \* and FSYNC in hand: due while a write acknowledged before it came may have no commit answered, and
 \* sent once a commit that carries them all was sent, lost if the mount gave them up meanwhile.
 \*
@@ -30,7 +29,7 @@ VARIABLES line, ask,
 
 tvs == <<line, ask, took>>
 
-Idle == [tx |-> "no", s |-> 0, c |-> 0, free |-> FALSE, dr |-> "no", cut |-> FALSE, sz |-> 0, fly |-> 0, asks |-> 0, opens |-> 0, told |-> FALSE,
+Idle == [tx |-> "no", s |-> 0, c |-> 0, free |-> FALSE, dr |-> "no", cut |-> FALSE, sz |-> 0, fly |-> 0, asks |-> 0, opens |-> 0,
          key |-> FALSE, late |-> FALSE, buffered |-> FALSE, syncs |-> {}]
 
 \* The spec's frames of the steps used here.
@@ -103,9 +102,9 @@ Line(l) ==
         \/ /\ l.k = "unwritten"
            /\ Same /\ Ask(n, [a EXCEPT !.fly = @ - 1]) /\ took' = "stutter"
         \/ /\ l.k = "wrote"
-           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.fly = @ - 1, !.told = FALSE]) /\ took' = "Write"
+           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.fly = @ - 1]) /\ took' = "Write"
         \/ /\ l.k = "buffered"
-           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.told = FALSE, !.buffered = TRUE]) /\ took' = "Write"
+           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.buffered = TRUE]) /\ took' = "Write"
         \* No commit, truncate or drain goes ahead of the writes the buffer holds.
         \/ /\ l.k = "flushed"
            /\ Same /\ Ask(n, [a EXCEPT !.buffered = FALSE]) /\ took' = "stutter"
@@ -137,7 +136,7 @@ Line(l) ==
         \/ /\ l.k = "synced"
            /\ Same /\ Synced(l) /\ took' = "stutter"
         \/ /\ l.k = "unsynced"
-           /\ Same /\ Ask(n, [a EXCEPT !.told = TRUE, !.syncs = {s \in @ : s.id # l.id}]) /\ took' = "stutter"
+           /\ Same /\ Ask(n, [a EXCEPT !.syncs = {s \in @ : s.id # l.id}]) /\ took' = "stutter"
         \/ /\ l.k \in {"truncate", "resize", "times"}
            /\ a.tx = "no" /\ ~a.buffered /\ Same
            /\ Ask(n, [a EXCEPT !.tx = l.k, !.s = l.v, !.c = l.was]) /\ took' = "stutter"
@@ -182,7 +181,7 @@ Line(l) ==
         \* successor tells the handles of the file are lost.
         \/ /\ l.k = "adopted"
            /\ IF cm[n].on \/ l.lost THEN CommitLost(n, l.lost, l.lost) /\ took' = "CommitLost" ELSE Same /\ took' = "stutter"
-           /\ Ask(n, [Idle EXCEPT !.free = a.free, !.told = a.told])
+           /\ Ask(n, [Idle EXCEPT !.free = a.free])
         \/ /\ l.k = "lapsed"
            /\ LeaseEnd(n) /\ AsStep /\ UNCHANGED ask /\ took' = "LeaseEnd"
         \/ /\ l.k = "fenced"
@@ -238,12 +237,6 @@ DrainLands(n) ==
            \/ DrainFlushed(n) /\ Rest /\ UNCHANGED ask /\ took' = "DrainFlushed"
            \/ /\ DrainAnswer(n) /\ Rest /\ answered /\ took' = "DrainAnswer"
 
-\* A last release ends the node's claim on writes no commit carried only after a close or fsync
-\* since the last of them reported an error.
-GivesUp(l) ==
-    /\ l.k = "released" /\ l.dirty /\ hc[l.n] + hd[l.n] = 1 /\ ask[l.n].told /\ mark[l.n]
-    /\ CommitLost(l.n, TRUE, FALSE) /\ UNCHANGED ask /\ took' = "CommitLost"
-
 Lands ==
     \/ \E n \in Nodes : \/ CommitLand(n) /\ UNCHANGED ask /\ took' = "CommitLand"
                         \/ /\ ask[n].free /\ ~rel.peer /\ ReleaseEnd(n)
@@ -259,7 +252,7 @@ TraceNext ==
           /\ LET l == Trace[line]
              IN IF fenced[l.n] THEN Late(l) ELSE Line(l) /\ (~l.dirty => ~mark'[l.n])
           /\ line' = line + 1
-       \/ line <= Len(Trace) /\ (Lands \/ GivesUp(Trace[line])) /\ UNCHANGED line
+       \/ line <= Len(Trace) /\ Lands /\ UNCHANGED line
     /\ UNCHANGED late
 
 TraceSpec == TraceInit /\ [][TraceNext]_<<vars, tvs>>
