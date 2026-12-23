@@ -761,8 +761,7 @@ func (x *epochChecks) formerSource(l *lead, ch core.ChunkID, v uint64) bool {
 }
 
 // formerUnderGated reports whether a former of lead l that has not answered without chunk ch's kept version v maps exactly
-// v, listing nothing, under a later version it holds gated: its store serves v, though FormerSources in the epoch model
-// asks that v be its newest. It goes when the model counts such a disk (#406).
+// v, listing nothing, under a later version it holds gated: its store serves v (FormerServes in the epoch model).
 func (x *epochChecks) formerUnderGated(l *lead, ch core.ChunkID, v uint64) bool {
 	j, ok := slices.BinarySearchFunc(l.todo, ch, func(t recoverChunk, c core.ChunkID) int { return compareChunk(t.chunk, c) })
 	pc := PoolChunk{l.pg.Pool, ch}
