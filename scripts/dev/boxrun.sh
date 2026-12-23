@@ -8,6 +8,8 @@
 # A run books BOXRUN_CPU cpu (default: a leading JOBS= or WORKERS= of the command, else 3 for go test, which fits
 # the box beside a conform job and the soak, else 4) and BOXRUN_MEM GB
 # (default cpu + 2), and runs with GOMAXPROCS, WORKERS and JOBS of its cpu, GOMEMLIMIT and HEAP of its GB less 2.
+# conform.sh, conform-part.sh, specmut.sh and mutate-part.sh give HEAP to each of JOBS TLCs at once: they get that HEAP divided by JOBS, and book
+# 2 GB a TLC plus 2 unless BOXRUN_MEM or a HEAP= in the command says otherwise.
 # seeds.sh and go test (gate-test.sh's too) book by process instead: seeds.sh runs JOBS test processes at once and go test up to -p (TEST_P),
 # one a package it names, each booking its recorded peak RSS plus 15% (at least 0.5 GB, 2 GB when unknown) as its GOMEMLIMIT, and the run 1 GB more; on each
 # runner JOBS and -p are cut to what fits its memory, and seeds.sh books one cpu per process. Peaks are kept per
@@ -92,7 +94,7 @@ peaks="$dev_state/runs/mem-peak.tsv"
 kind='' procs='' askp='' keys=() run='' prev=''
 for a in "$@"; do
 	case $kind in
-	'') case $a in *gate-test.sh) kind=gatetest procs=${procs:-3} ;; TEST_P=[0-9]*) procs=${a#*=} ;; *seeds.sh) kind=seeds ;; test) [ "$prev" != go ] || kind=gotest ;; JOBS=[0-9]*) procs=${a#*=} ;; esac ;;
+	'') case $a in *gate-test.sh) kind=gatetest procs=${procs:-3} ;; TEST_P=[0-9]* | JOBS=[0-9]*) procs=${a#*=} procs=${procs%% *} ;; *seeds.sh) kind=seeds ;; test) [ "$prev" != go ] || kind=gotest ;; esac ;;
 	seeds) case $a in Test*) keys+=("$a") ;; esac ;;
 	gatetest) keys+=("$a") ;;
 	gotest)
@@ -132,6 +134,11 @@ case "$args" in *models.sh\ ci\ *)
 		{ s += $1 in t ? t[$1] : 600 } END { if (s >= 600) print 1 }' "$([ -f "$top/scripts/model-times.tsv" ] && echo "$top/scripts/model-times.tsv" || echo /dev/null)" -) || echo "boxrun: how long this runs could not be read: taken for short" >&2 ;;
 esac
 
+# jobs_each: each of JOBS TLCs takes a heap of its own; asked is the JOBS the command names, in a string too.
+jobs_each='' asked=''
+case "$args" in *conform.sh* | *conform-part.sh* | *specmut.sh* | *mutate-part.sh*) jobs_each=1 ;; esac
+[[ ! $args =~ JOBS=([1-9][0-9]*) ]] || asked=${BASH_REMATCH[1]}
+
 # mac_free: the cpu the Mac's ledger has free.
 mac_free() { ~/.claude/bin/res ls 2>/dev/null | sed -nE '1s/.*free ([0-9]+).*/\1/p'; }
 
@@ -140,7 +147,9 @@ mac_free() { ~/.claude/bin/res ls 2>/dev/null | sed -nE '1s/.*free ([0-9]+).*/\1
 book() {
 	local cap p=1 pj a prev='' out=()
 	cpu=$cpu0
-	mem=${BOXRUN_MEM:-$((cpu + 2))}
+	mem=$((cpu + 2))
+	[ -z "$jobs_each" ] || [[ $args == *HEAP=* ]] || mem=$((${asked:-$cpu} * 2 + 2))
+	mem=${BOXRUN_MEM:-$mem}
 	local gb=$((mem > 3 ? mem - 2 : 1)) lim
 	lim=${gb}GiB
 	booking="$cpu cpu $mem GB"
@@ -172,6 +181,7 @@ book() {
 	((p < procs)) || pj=${askp:-$p}
 	for a in "${argv[@]}"; do
 		case $kind:$prev:$a in
+		*:*:*' '*) ;; # a script for bash -c, not a setting
 		seeds:*:JOBS=[0-9]*) a=JOBS=$p ;;
 		:*:WORKERS=[0-9]* | :*:JOBS=[0-9]*) ((${a#*=} <= cpu)) || a=${a%%=*}=$cpu ;;
 		gatetest:*:TEST_P=[0-9]*) a=TEST_P=$((p < procs ? p : 3)) ;;
@@ -191,7 +201,9 @@ book() {
 	cmd=$(printf '%q ' "$@")
 	[ -n "$kind" ] || p=$cpu
 	p_run=$p
-	runenv="GOMEMLIMIT=\${GOMEMLIMIT:-$lim} GOMAXPROCS=\${GOMAXPROCS:-$cpu} WORKERS=\${WORKERS:-$cpu} JOBS=\${JOBS:-$p} HEAP=\${HEAP:-${gb}g}"
+	local heap=${gb}g
+	[ -z "$jobs_each" ] || heap=$((gb * 1024 / ${asked:-$p}))m
+	runenv="GOMEMLIMIT=\${GOMEMLIMIT:-$lim} GOMAXPROCS=\${GOMAXPROCS:-$cpu} WORKERS=\${WORKERS:-$cpu} JOBS=\${JOBS:-$p} HEAP=\${HEAP:-$heap}"
 	[ "$kind" != gatetest ] || runenv+=" TEST_P=$((p < procs ? p : 3)) TEST_PARALLEL=$cpu"
 }
 
