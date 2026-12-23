@@ -51,10 +51,10 @@ const (
 	createFetch
 	createOpened
 	createRegistered
-	// createReplayed reads the attributes of the inode a replay record names: a first send the
-	// daemon lost the answer to made it, not the one this send drew, and another node may have
+	// stepReread is any call's (readLeft). A create's replay record names the inode it reads: a first send
+	// the daemon lost the answer to made it, not the one this send drew, and another node may have
 	// truncated it since, so an extension waits to read its purge entry absent.
-	createReplayed
+	stepReread
 )
 
 // create serves CREATE, MKDIR, SYMLINK and MKNOD.
@@ -194,13 +194,6 @@ func (m *Machine) create(o *op, out *Output) {
 		}
 		o.step = 3
 		m.build(o, err, out)
-	case createReplayed:
-		if !tookAttr(o, 0, &o.attr) {
-			m.fail(o, ENOENT, out)
-			return
-		}
-		o.step = -1
-		fallthrough
 	case -1:
 		opens := o.req.Opcode == fuseproto.OpCreate
 		if opens && !m.lockOpen(o, m.node(o.child)) {
@@ -519,7 +512,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			m.build(o, m.extend(o, ino, &a, &o.attr), out)
 		}
 	case -1:
-		if o.carry && o.replayed && o.req.Unique&fuseproto.UniqueResend != 0 {
+		if o.carry && o.foreign() {
 			m.refused(o)
 			s.Valid &= fuseproto.AttrMtime | fuseproto.AttrMtimeNow
 			m.rerun(o, EIO, out)

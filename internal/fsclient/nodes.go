@@ -390,6 +390,18 @@ func made(o *op) bool {
 	return false
 }
 
+// foreign reports whether o's Txn was answered from the replay record of one that a process before
+// this one sent.
+func (o *op) foreign() bool { return o.replayed && o.req.Unique&fuseproto.UniqueResend != 0 }
+
+// readLeft reads the attributes of ino, which a Txn answered from its replay record changed, before o's last
+// step holds or answers them: that Txn was built from another process's clock, reads and writes, so what
+// o built for it no Txn may have stored, and another node may have changed the file since.
+func (m *Machine) readLeft(o *op, ino uint64, out *Output) {
+	o.left, o.step, o.got = ino, stepReread, [len(o.got)]got{}
+	m.fetch(o, ino, false, out)
+}
+
 // entryKey reports a directory entry's key, which a case index's folded key is not.
 func entryKey(key []byte) bool {
 	var k meta.Key
