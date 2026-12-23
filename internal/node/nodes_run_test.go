@@ -148,11 +148,20 @@ func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
 
 func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun {
 	set := sim.DefaultSettings()
-	// A sim node's devices share its one pool, where the daemon gives each its own, reserve included.
-	set.PoolBytes, set.PoolReserve = 32<<20, slices.Max(devicesOn)*chunkstore.RecoveryReserve(storetest.Config())
-	set.PoolCleaning = slices.Max(devicesOn) * chunkstore.CleaningReserve(storetest.Config())
+	// Each start of a node allocates its pool, so only the storage nodes' hold what a device needs. A sim node's
+	// devices share its one pool, where the daemon gives each its own, reserve included.
+	set.PoolBytes = 32 << 20
+	set.Pools = map[uint32]sim.PoolSize{}
+	for id := range uint32(firstStore) {
+		set.Pools[id] = sim.PoolSize{Bytes: 8 << 20}
+	}
+	for i, devs := range devicesOn {
+		set.Pools[firstStore+uint32(i)] = sim.PoolSize{Bytes: set.PoolBytes, Reserve: devs * chunkstore.RecoveryReserve(storetest.Config()), Cleaning: devs * chunkstore.CleaningReserve(storetest.Config())}
+	}
 	// The mount's node grows its pool by twice its write-back, as the daemon grows its mount loop's.
-	set.PoolOn = map[uint32]int{firstStore: set.PoolBytes + 2*wbWriteBack}
+	mount := set.Pools[firstStore]
+	mount.Bytes += 2 * wbWriteBack
+	set.Pools[firstStore] = mount
 	set.MsgType, set.NetJitter = chunkstore.MsgType, d.jitter
 	set.SlewClocks()
 	set.DrawDups(seed ^ nodesDups)
