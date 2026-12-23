@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"cmp"
 	"encoding/binary"
 	"slices"
 
@@ -278,7 +279,7 @@ func (m *Machine) took(o *op, ino uint64) (*node, bool) {
 		m.seq++
 		n.lowered = m.seq
 	}
-	m.take(n, &o.attr)
+	m.take(n, &o.attr, cmp.Or(o.now, int64(m.tick)))
 	n.refetch = n.refetch && m.older(o, ino)
 	n.xbuf, n.xattrs = n.xbuf[:0], n.xattrs[:0]
 	for _, kv := range o.scan {

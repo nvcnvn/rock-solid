@@ -808,3 +808,41 @@ func TestASuccessorsFirstWriteMovesAnMtimeAheadOfItsClock(t *testing.T) {
 		t.Fatal("the successor's first write left the mtime")
 	}
 }
+
+// A successor whose first attributes of an adopted file a drain brings shows an mtime its
+// predecessor, which took its own from a drain too, did not.
+func TestASuccessorWhoseFirstAttributesADrainBringsShowsANewMtime(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
+	h.ok(h.sync(fuseproto.OpFlush, ino, fh))
+	h.ok(h.write(ino, fh, 0, words(2, 0, 64)))
+	seen := map[int64]bool{h.mtime(ino): true}
+	for i := range 3 {
+		h.now, h.ctx.Now = h.now+1234567, h.ctx.Now+1234
+		hs := h.m.Handles(nil)
+		h.restart()
+		h.m.nextFh = 1 << 40
+		h.m.adopt(hs, &h.out)
+		h.m.Drain(&h.ctx, &meta.DrainAsk{Term: uint64(i + 1), ID: 1, Volume: vol, Inode: ino}, &h.out)
+		h.serve()
+		m := h.mtime(ino)
+		if seen[m] {
+			t.Errorf("successor %d shows mtime %d, shown before", i+1, m)
+		}
+		seen[m] = true
+	}
+}
+
+// A mode of 0 says that the node holds no attributes: chmod 000 leaves the file type.
+func TestAChmodToNothingStoresNoModeOfZero(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, _ := h.create(meta.RootInode, "f")
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode}}))
+	if got := h.attr(ino).Mode; got != meta.ModeFile {
+		t.Errorf("mode %o stored", got)
+	}
+	if got := h.m.node(ino).attr.Mode; got != meta.ModeFile {
+		t.Errorf("mode %o held", got)
+	}
+}

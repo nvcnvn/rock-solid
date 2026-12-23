@@ -101,6 +101,9 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 		n.sess, n.wrote, n.attrLost = m.cfg.Session, n.wrote || a.Lost || a.Wrote, max(n.attrLost, a.AttrLost)
 		n.dropped, n.lossy = true, n.lossy || a.Lost
 		n.reads.add(0, 1<<64-1, 0)
+		if a.Lost || a.Wrote {
+			n.reported = 1
+		}
 		if n.opens++; n.opens == 1 {
 			m.held = append(m.held, a.Ino)
 		}

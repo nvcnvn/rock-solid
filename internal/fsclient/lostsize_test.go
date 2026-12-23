@@ -44,7 +44,8 @@ func (h *mount) getattrSize(ino uint64) uint64 {
 // reports the loss, once.
 //  1. A file of two committed pages; process r opens it and reads both into the kernel's cache.
 //  2. r copies 64 bytes of the first page to the second, which drops the second page from the
-//     cache; the copy is buffered, and the daemon crashes. Its successor adopts r's handle, Lost.
+//     cache; the copy is buffered, and r reads the first page, so the kernel trusts the
+//     attributes it fetched. The daemon crashes, and its successor adopts r's handle, Lost.
 //  3. r reads both pages, then from the second, then closes.
 func TestAReadCutAtALossReportsTheLossNext(t *testing.T) {
 	h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
@@ -66,6 +67,8 @@ func TestAReadCutAtALossReportsTheLossNext(t *testing.T) {
 	if r.Errno != 0 {
 		t.Fatalf("the copy failed errno %d", r.Errno)
 	}
+	r.Read(0, 8)
+	h.kernel(k, -1)
 	h.successor(h.m.Handles(nil), nil)
 
 	r.Read(0, 2*sim.PageSize)

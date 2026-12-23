@@ -139,7 +139,8 @@ func TestAResentUtimesKeepsItsMtime(t *testing.T) {
 
 // touchTo sets ino's mtime by path to ns.
 func touchTo(ino uint64, ns int64) fuseproto.Request {
-	return fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMtime, Mtime: uint64(ns / 1e9), MtimeNsec: uint32(ns % 1e9)}}
+	sec, nsec := split(ns)
+	return fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMtime, Mtime: sec, MtimeNsec: nsec}}
 }
 
 // stores has h write value v of the counter in ino and close it.
@@ -373,6 +374,48 @@ func TestAChangeOfTheCtimeAloneKeepsThePagesCached(t *testing.T) {
 			if h.kreads != 0 || h.m.nodes[ino].owed {
 				t.Errorf("%s (this node's: %v): %d pages read again in 5 rounds, attributes uncached: %v", name, here, h.kreads, h.m.nodes[ino].owed)
 			}
+		}
+	}
+}
+
+// As TestALockCarriesAWriteWhoseMtimeWasSetBack, each lock taken anew, of a file of any mtime, the
+// epoch's and one before it too.
+func TestALockCarriesAWriteWhoseMtimeWasSetBackToTheEpoch(t *testing.T) {
+	for _, at := range []int64{0, 5e8, -1, -3e9} {
+		h, k, _, r := markedFile(t, 2)
+		ino := h.m.handles[r.Fh()].ino
+		other := otherNode(h)
+		other.ok(other.send(touchTo(ino, at)))
+		r.Read(0, 8)
+		h.kernel(k, -1)
+		sets := func(v uint64) {
+			stores(other, ino, v)
+			other.ok(other.send(touchTo(ino, at)))
+			if a := h.attr(ino); a.Mtime != at {
+				t.Fatalf("stored mtime %d, not %d", a.Mtime, at)
+			}
+		}
+		reads := func(v uint64) {
+			t.Helper()
+			if got, want := underLock(h, k, r), words(v, 0, 8); !bytes.Equal(got, want) {
+				t.Errorf("mtime %d: the old handle read %x under the lock, not %x", at, got, want)
+			}
+			r.Lock(false)
+			h.kernel(k, -1)
+		}
+		for i := range uint64(3) {
+			sets(20 + i)
+			p := k.Process(uint32(9 + i))
+			p.Open("f", 0)
+			h.kernel(k, -1)
+			p.Read(0, 8)
+			h.kernel(k, -1)
+			if h.m.nodes[ino].owed {
+				t.Errorf("mtime %d: a handle whose open dropped the pages was used, and the node's reads still get no timeout", at)
+			}
+			reads(20 + i)
+			sets(40 + i)
+			reads(40 + i)
 		}
 	}
 }
