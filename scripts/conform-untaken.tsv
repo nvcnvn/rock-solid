@@ -52,7 +52,7 @@ recall	DrainLate	-	enabled only with LateAttrs on: DrainAnswer takes both ends
 recall	DrainServe	-	enabled only with LateAttrs on: DrainAnswer takes both ends
 recall	EndGrace	-	the cache modes are not built
 recall	Evict	-	the cache modes are not built
-recall	Fdatasync	-	its line checks nothing (Synced), as its arrival has no record; the commit steps take what it commits
+recall	Fdatasync	-	enabled only with SyncMtime off: an fdatasync takes the steps of an fsync
 recall	Lose	-	the cache modes are not built
 recall	Map	-	no line is a read
 recall	MapRead	-	no line is a read
