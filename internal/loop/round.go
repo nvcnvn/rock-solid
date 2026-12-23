@@ -52,8 +52,8 @@ const (
 	MailFlush
 	// MailPiece says the shard's last piece is durable at Ref: it replies its next.
 	MailPiece
-	// MailFlushFailed says the checkpoint failed: the shard's flush fails, and the owner reports
-	// dead the pieces of it that no run holds.
+	// MailFlushFailed says the checkpoint failed: the shard's flush fails, and it replies the pieces
+	// its tree did not keep (ReplyDead).
 	MailFlushFailed
 	// MailRun is a run of the shard's tree that the manifest a restart loaded names, its root at
 	// Ref and its pieces in order, root last, those past Bound's dead ones if a merge bounds it;
@@ -102,7 +102,7 @@ const (
 	// carries, before its first ReplyPiece: the manifest names them and the roots its pieces write.
 	ReplyRuns
 	// ReplyDead is the pieces, Refs, that the shard's tree no longer names, once the manifest that
-	// leaves them out is durable.
+	// leaves them out is durable or the checkpoint they were written for failed.
 	ReplyDead
 	// ReplyCosts is the runs of the shard's tree as the cleaner weighs them, Costs, whenever they
 	// change: the owner's cleaner reads a victim's cost from the last it heard, and mails the

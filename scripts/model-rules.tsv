@@ -14,7 +14,7 @@ asks/neg-word-answers	meta.wordAnswers	TestAWordThatADrainGoesOnKeepsItsMountAnd
 asks/neg-word-for-all	meta.wordForAll	TestAWordThatADrainGoesOnKeepsItsMountAndNoOther
 asks/neg-word-wedged	fsclient.wordWedged	TestAMountSaysItsDrainGoesOnOnlyWhileAWriteIsInFlight
 checkpoint/neg-freed-by-newest	disklog.FreedByNewest	TestNoSegmentIsCleanableByAManifestNoHeaderNames
-checkpoint/neg-late-reply	open	Shard indexes through failures
+checkpoint/neg-late-reply	raftshard.PlantBaseNumbers	TestALateReplyToAFailedCheckpointLosesNothing
 checkpoint/neg-mark-newest	open	Shard indexes through failures
 checkpoint/neg-snap-any-flush	open	Shard indexes through failures
 compare/neg-any-marker	none	Two layers hold the rule, so cutting one breaks nothing: a replica answers its leader's ask only with its check at the index asked (raftshard's checkAsked), and the leader counts only the reports at its last marker (raftshard's Checks, which judge in meta's compare.go calls)

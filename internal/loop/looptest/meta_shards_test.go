@@ -47,6 +47,8 @@ type metaShards struct {
 	ticking bool
 	joined  bool
 	replies []loop.Reply
+	// heard, if set, sees each reply before the store and reports whether to hold it back.
+	heard func(loop.Reply) bool
 	// answered, if set, takes each replica's answers too.
 	answered func(*core.Context, []meta.Answer, []core.Action) []core.Action
 	// cut drops every message to loop 1 while set; acked is the highest index the replica on loop
@@ -334,8 +336,15 @@ func (m metaStoreMachine) OnLog(ctx *core.Context, _ *loop.Log, ev *disklog.Even
 }
 
 func (m metaStoreMachine) OnReply(_ *loop.Log, r loop.Reply) {
-	s := m.sh.r.S
 	m.sh.replies = append(m.sh.replies, r)
+	if m.sh.heard == nil || !m.sh.heard(r) {
+		m.sh.reply(r)
+	}
+}
+
+// reply hands the store r.
+func (sh *metaShards) reply(r loop.Reply) {
+	s := sh.r.S
 	switch r.Kind {
 	case loop.ReplyReplay:
 		s.RemoteReplay(r.Owner, r.LSN)

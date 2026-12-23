@@ -16,4 +16,16 @@ type Plants struct {
 	DoubtInMemory bool
 	// HeaderRotUnseen has recovery read a record header whose magic, version, length, place or LSN rotted as a torn round's.
 	HeaderRotUnseen bool
+	// NoRoom has the log find no segment free, as on a full disk: a fault, not a bug (SetNoRoom).
+	NoRoom bool
+}
+
+// SetNoRoom turns Plants.NoRoom on or off, for a run whose disk is full for a while.
+func (l *Log) SetNoRoom(on bool) { l.cfg.Plants.NoRoom = on }
+
+func (l *Log) freeMap() []uint64 {
+	if l.cfg.Plants.NoRoom {
+		return nil
+	}
+	return l.free
 }
