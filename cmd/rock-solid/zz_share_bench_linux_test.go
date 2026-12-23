@@ -113,7 +113,7 @@ func TestShareThroughput(t *testing.T) {
 	time.Sleep(8 * time.Second)
 	addrs := map[uint32]core.NodeID{}
 	tbl := onLeader(t, p, func(_ *core.Context, c *meta.Control) chunkstore.Table {
-		c.EachDisk(func(d meta.DiskEntry) { addrs[d.ID] = core.NodeID{Node: d.Node, Loop: uint32(d.Device&0xff) + 1} })
+		c.EachDisk(func(d meta.DiskEntry) { addrs[d.ID] = core.NodeID{Node: d.Node, Loop: 1} })
 		return *c.Table()
 	})
 	t.Logf("disks %v, table epoch %d", addrs, tbl.Epoch)
@@ -133,7 +133,7 @@ func TestShareThroughput(t *testing.T) {
 					t.Fatal(err)
 				}
 				inode++
-				b := &benchClient{c: chunkstore.NewClient(chunkstore.ClientConfig{IDBase: core.RequestID(inode << 40)}), tbl: tbl, addrs: addrs, size: size, qd: qd, inode: core.InodeID(k + 1), data: make([]byte, size), sent: map[uint64]core.Tick{}}
+				b := &benchClient{c: chunkstore.NewClient(chunkstore.ClientConfig{Timer: chunkstore.ClientTimer, IDBase: core.RequestID(inode << 40)}), tbl: tbl, addrs: addrs, size: size, qd: qd, inode: core.InodeID(k + 1), data: make([]byte, size), sent: map[uint64]core.Tick{}}
 				td := tcp.New(tcp.Config{Self: core.NodeID{Node: uint32(100 + inode)}, Seed: inode, Dial: func(id core.NodeID) (int, error) {
 					return tcp.DialTCP(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(bases[id.Node-2]+int(id.Loop))))
 				}})

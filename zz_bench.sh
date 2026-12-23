@@ -1,7 +1,8 @@
 #!/bin/bash
 # after, before, before, after on one machine, so a drift of its disk falls on both. The test's own temporary directory holds its disks.
 set -euo pipefail
-df -h /tmp | tail -1; nproc
+export RS_URING_DIR=$HOME/roomfix-bench-disks
+df -h $HOME | tail -1; nproc
 go test -c -o /tmp/after ./cmd/rock-solid
 git apply zz_before.patch
 go test -c -o /tmp/before ./cmd/rock-solid
