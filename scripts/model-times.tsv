@@ -172,6 +172,7 @@ epoch/ci-rot.cfg	144
 epoch/ci-sources-lister-one.cfg	597
 epoch/ci-sources-lister.cfg	220
 epoch/ci-sources-move.cfg	312
+epoch/ci-sources-torn.cfg	10
 epoch/ci-sources.cfg	838
 epoch/ci-split-report.cfg	394
 epoch/ci-split.cfg	431
@@ -221,6 +222,7 @@ epoch/neg-give-up-candidate.cfg	3
 epoch/neg-give-up-found.cfg	5
 epoch/neg-give-up-not-stopped.cfg	1
 epoch/neg-revert-non-whole.cfg	40
+epoch/neg-give-way-unclean.cfg	4
 epoch/neg-gone-while-up.cfg	3
 epoch/neg-grantor-faster-clock.cfg	258
 epoch/neg-holder-slower-clock.cfg	209

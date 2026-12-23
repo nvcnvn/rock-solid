@@ -1060,7 +1060,8 @@ Reply(d, c) ==
 \* so the one lacking it is a disk recovery cannot read; a member up in k
 \* outside J, answering lost, holds every version. A version they all hold only
 \* in doubt goes: the one lacking it proves no client heard OK for it.
-\* ListerVetoes and KeepPastMember remove the two cases; KeepDoubted keeps one
+\* GiveWayUnclean has such a member give way though no up member of k holds the
+\* version clean. ListerVetoes and KeepPastMember remove the two cases; KeepDoubted keeps one
 \* held only in doubt.
 \* X are the members peering reached that answered lost, once the decision that
 \* fixed the older versions was given up: they still prove nothing, but no other
@@ -1087,8 +1088,9 @@ Kept(p, la, L, J, X, c, k, U) ==
         up(v) == {d \in J \cap UpIn(p, IvOfV(v)) : IvOfV(v) >= la \/ r[d].decided = IvOfV(v)}
         keep(v) == \/ \A d \in up(v) : holds(d, v)
                    \/ /\ ~Bug("ListerVetoes")
-                      /\ \E d \in J \cap UpIn(p, k) :
-                           r[d].whole = v /\ r[d].list = NoMiss /\ [d |-> d, c |-> c] \notin U
+                      /\ \/ Bug("GiveWayUnclean")
+                         \/ \E d \in J \cap UpIn(p, k) :
+                              r[d].whole = v /\ r[d].list = NoMiss /\ [d |-> d, c |-> c] \notin U
                       /\ \A d \in up(v) :
                            \/ holds(d, v)
                            \/ r[d].list # NoMiss
@@ -1125,7 +1127,8 @@ Entry(d, c, K) ==
 \* part of a version above a member's newest whole one. The logs here hold
 \* whole versions, so that member's bytes are not modelled: the set U names the
 \* (disk, chunk) pairs that logged part of a later version and list nothing,
-\* which Peer draws from the members with a version above their newest ordered.
+\* which Peer draws from the members up in the interval of a version above their
+\* newest: it was sent to them, or their own log lost it as they led.
 \* Entry leaves such a member off by its newest whole version: the store keeps
 \* the part gated, as replay does a crash's, and the member drops it as it
 \* settles the decision, so it holds K clean and is a source of it.
@@ -1405,7 +1408,7 @@ TornSets(n, p) ==
     IF TornLists
     THEN SUBSET {x \in [d : UpIn(p, IvAt(n, p)), c : ChunksOf(p)] :
                    /\ miss[x.d][x.c] = NoMiss
-                   /\ \E r \in vers : r.c = x.c /\ r.v > Newest(dlog[x.d][x.c])}
+                   /\ \E r \in vers : r.c = x.c /\ r.v > Newest(dlog[x.d][x.c]) /\ x.d \in UpIn(p, IvOfV(r.v))}
     ELSE {{}}
 
 \* Peering over J, of which V vouches, keeps v of c for a member up in v's
@@ -4193,6 +4196,11 @@ LoneListerWrites ==
     <<Partial[1], [Partial[2] EXCEPT !.after = 1],
       [c |-> 1, blk |-> 2, whole |-> TRUE, inc |-> 0, re |-> 0, after |-> 1]>>
 ListerOrders == Plan(<<ML(1, 2), Mark(3, "down"), Mark(3, "up")>>, LoneListerWrites, {})
+\* ci-sources-torn, neg-give-way-unclean: PG 2's primary moves away as it orders the last of
+\* three writes, which it alone may hold whole, or whose record its own log may lose, while the
+\* members left may each hold it in part.
+TornSourcePlans == {Plan(<<AddM(2, 2, 1), RemoveM(2)>>,
+                         [i \in 1..3 |-> [OneWhole[1] EXCEPT !.c = 2, !.after = i - 1]], {"ownfail"})}
 \* ci-sources-lister-one: the same at min_live 1, where
 \* the source counts as min_live clean copies.
 ListerOrder1Plans == WithFlags({Plan(<<ML(1, 1), Mark(3, "down"), Mark(3, "up")>>, LoneListerWrites, {})}, {"past", "late"})

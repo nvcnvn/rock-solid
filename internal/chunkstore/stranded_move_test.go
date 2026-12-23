@@ -510,6 +510,94 @@ func TestAMemberHoldingAVersionInPartDoesNotVetoIt(t *testing.T) {
 	}
 }
 
+// tornPastTheMove moves the primary of a rep2 PG to a third disk, and once that disk is recovered writes Y, which the
+// primary logs whole and the other two in part before they crash. The next table removes the old primary, so only a
+// disk the PG left holds Y whole. It returns the chunk and X's version.
+func tornPastTheMove(t *testing.T, r *soleRun, plant func(*replicaPlants)) (core.ChunkID, uint64) {
+	c := r.c
+	plantAll(c, plant)
+	ch := chunkIn(pg0, 1, 0)
+	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, 128*core.BlockSize))
+	c.until(id)
+	x := c.reply(id).Version
+	c.settle()
+	old := r.members()[0].Disk
+	r.a.moves = true
+	r.a.drain[old] = true
+	r.publish()
+	c.untilActive()
+	c.settle()
+	ms := r.members()
+	if len(ms) != 3 || ms[0].Disk != old {
+		t.Fatalf("no move of the primary: members %v", ms)
+	}
+	y := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, 128*core.BlockSize))
+	until := func(what string, done func() bool) {
+		for end := c.s.Time() + 1_000_000; !done(); {
+			if c.s.Time() > end || !c.step() {
+				t.Fatalf("never: %s", what)
+			}
+		}
+	}
+	torn := ms[1:]
+	until("each other member crashed holding Y in part", func() bool {
+		torn = slices.DeleteFunc(slices.Clone(torn), func(m Member) bool {
+			n := c.node(m.Disk)
+			if !holdsInPart(c.reps[n].Store(), ch, x) {
+				return false
+			}
+			c.s.Crash(uint32(n), func(int, int, core.LBA) bool { return false })
+			r.isolated[m.Disk] = true
+			return true
+		})
+		return len(torn) == 0
+	})
+	until("the primary holds Y whole", func() bool {
+		return gatedWhole(c.reps[c.node(old)].Store(), PoolChunk{testPool, ch}) > x
+	})
+	r.a.edits = append(r.a.edits, Edit{PG: pg0, Disks: []uint32{ms[1].Disk, ms[2].Disk}})
+	r.publish()
+	if now := r.members(); len(now) != 2 || slices.ContainsFunc(now, func(m Member) bool { return m.Disk == old }) {
+		t.Fatalf("no removal: members %v", now)
+	}
+	for _, m := range ms[1:] {
+		until("the crashed member is up", c.s.Node(uint32(c.node(m.Disk))).Up)
+		delete(r.isolated, m.Disk)
+	}
+	r.tick(20_000_000)
+	if rp, ok := r.answered(y, 1); ok && rp.Status == StatusOK {
+		t.Fatalf("Y answered %+v", rp)
+	}
+	return ch, x
+}
+
+// Each member left holds Y in part and X whole, and only the disk the PG left holds Y whole: the chunk still serves, X
+// or the whole of Y, which nobody acknowledged.
+func TestAWriteOnlyARemovedDiskHoldsWholeLeavesTheChunkServed(t *testing.T) {
+	t.Parallel()
+	r := seededSoleRun(t, 1, 2, 3)
+	ch, x := tornPastTheMove(t, r, noPlant)
+	rp, got := r.readLen(ch, 128*core.BlockSize)
+	wrote := byte(0x11)
+	if rp.Version > x {
+		wrote = 0x22
+	}
+	if rp.Status != StatusOK || rp.Version < x || !bytes.Equal(got, bytes.Repeat([]byte{wrote}, 128*core.BlockSize)) {
+		t.Fatalf("read %+v, bytes %x, X %#x", rp, slices.Compact(slices.Clone(got)), x)
+	}
+}
+
+// With giveWayUnclean the torn members have no say, so peering keeps Y with no source: the chunk is unfound and X is
+// not read, though both members hold it whole. formerNoSource keeps recovery off the disk the PG left, which would serve Y.
+func TestGiveWayUncleanLeavesAnAcknowledgedWriteUnfound(t *testing.T) {
+	t.Parallel()
+	r := seededSoleRun(t, 1, 2, 3)
+	ch, x := tornPastTheMove(t, r, func(p *replicaPlants) { p.formerNoSource, p.giveWayUnclean = true, true })
+	if rp, _ := r.read(ch); rp.Status != StatusUnfound {
+		t.Fatalf("read %+v, X %#x", rp, x)
+	}
+}
+
 // tornSoleHolder has primary a of a rep3 PG, b down and c cut off from it, log X2 whole and part of Y, neither
 // reaching c, and crash: the next interval, led by b with c down, reaches a alone of X2's interval, so keeps X2,
 // which only a holds, under the part of Y its replay gated. It returns the chunk, a's node and X2's version.
