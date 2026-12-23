@@ -311,6 +311,11 @@ def work_small(d, me, stop, _):
     rounds(stop, once)
 
 
+# The database and its journal, as this kernel caches them and as the storage nodes hold them: sh -c SQLITE_COPY sh DIR NAME.
+SQLITE_COPY = """for f in "$1"/db*; do b=logs/sqlite-$2-${f##*/}; cp "$f" "$b.cached"; dd if="$f" of="$b.direct" iflag=direct bs=1M 2>/dev/null; done
+sha256sum logs/sqlite-$2-*"""
+
+
 def work_sqlite(d, me, stop, _):
     i = 0
     while not os.path.exists(stop):
@@ -319,6 +324,7 @@ def work_sqlite(d, me, stop, _):
         rc = subprocess.run([sys.executable, "sqlite.py", "write", f"{d}/db", f"{me}.{i}", "w-sqlite.acked", stop], check=False).returncode
         if rc not in (0, 3, 4):
             # Diagnosis: a writer that wakes from a pause can read a malformed database. Is it the file, or what this kernel caches?
+            subprocess.run(["sh", "-c", SQLITE_COPY, "sh", d, f"{me}-{i}-first"], check=False)  # before a check rolls the journal back
             print(f"SQLITE the writer exits {rc}", flush=True)
             for n in range(4):
                 time.sleep((0, 5, 20, 30)[n])
@@ -326,7 +332,6 @@ def work_sqlite(d, me, stop, _):
                     subprocess.run(["sh", "-c", "echo 3 >/proc/sys/vm/drop_caches"], check=False)
                 c = subprocess.run([sys.executable, "sqlite.py", "check", f"{d}/db"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
                 print(f"SQLITE check {n}{', caches dropped' if n == 3 else ''}: exit {c.returncode}: {(c.stdout.strip().splitlines() or [''])[-1][:300]}", flush=True)
-            subprocess.run(["sh", "-c", f"dd if={d}/db of=logs/db-{me}-{i}-direct iflag=direct bs=1M; cp {d}/db logs/db-{me}-{i}-cached; ls -la {d}/ | grep ' db'"], check=False)
         time.sleep(1)
 
 
@@ -570,7 +575,7 @@ for t in python3 git rsync systemd-run unshare ip; do p=$(command -v $t); echo "
 
 class Run:
     def __init__(self, a):
-        self.a, self.over, self.faults, self.problem, self.unbuilt = a, False, [], None, []
+        self.a, self.over, self.faults, self.problem, self.unbuilt, self.sqlite = a, False, [], None, [], None
         self.phase, self.began, self.alarms, self.expected, self.oks = "starting", time.time(), [], collections.Counter(), collections.Counter()
         self.lock = threading.Lock()
         self.dir = f"{BASE}/run.{time.strftime('%Y%m%d-%H%M%S')}"
@@ -982,6 +987,12 @@ class Run:
             self.oks[f"{load} on {m.name}"] += 1
         elif line.startswith("BAD"):
             self.fail(f"{m.name}: {load}: {line[4:]}")
+        elif line.startswith("SQLITE the writer"):
+            self.alarm(f"{m.name}: {line}; the run goes on, and fails at its end")
+            self.sqlite = self.sqlite or f"{m.name}: {line}: the ALARM and SQLITE lines above, and each machine's logs/sqlite-*"
+            threading.Thread(target=self.guard, args=(self.sqlite_state, len(self.alarms)), daemon=True).start()
+        elif line.startswith("SQLITE"):
+            self.log(f"{m.name}: {line}")
         elif w := re.match(r"(\d{9,})\S* (.*)", line):
             if self.excused(m, int(w[1]), w[2]):
                 self.expected[f"{load} on {m.name}"] += 1
@@ -989,6 +1000,23 @@ class Run:
                     f.write(f"{m.name} {load} {line}\n")
             else:
                 self.fail(f"{m.name}: {load}: {w[2][:400]}, with no fault on its machine")
+
+    def sqlite_state(self, n):
+        """Every mount's copy of the database and its journal, then what its integrity check says."""
+        for step in (f"sh -c {shlex.quote(SQLITE_COPY)} sh mnt/w {n}", "python3 sqlite.py check mnt/w/db 2>&1 | tail -n 2"):
+            for m in self.ms:
+                if m.mount:
+                    try:
+                        self.log(f"SQLITE {m.name}:", m.sh(step, 300)["out"].strip()[-1500:])
+                    except (Down, Failed) as e:
+                        self.log(f"SQLITE {m.name}: {e!r}")
+
+    def minutely(self):
+        """The status each minute in the log, which outlives a job cut at its limit."""
+        while not self.over:
+            time.sleep(60)
+            rc, text = self.status()
+            self.log(f"status, exit {rc}:\n" + "\n".join("    " + x[:240] for x in text.splitlines()[:3 if rc == 0 else 14]))
 
     def down_ok(self, m, n):
         # An answer read as the daemon came back may still say it is down.
@@ -1114,8 +1142,10 @@ class Run:
         if self.a.suite == "night" and self.a.faults:
             for m in mounts:
                 self.push(m, f"{m.name}-w-sqlite.acked")
-                x = m.sh(f"python3 sqlite.py check mnt/w/db {m.name}-w-sqlite.acked; grep SQLITE logs/w-sqlite.log", 1200)
+                x = m.sh(f"python3 sqlite.py check mnt/w/db {m.name}-w-sqlite.acked", 1200)
                 self.log(f"SQLite from {m.name}:", x["out"].strip()[-1200:])
+                if x["rc"]:
+                    self.sqlite = self.sqlite or f"SQLite from {m.name}: {x['out'].strip()[-600:]}"
         if self.a.suite == "night" and not self.a.faults:
             for m in mounts:
                 acks = [f"{x.name}-w-sqlite.acked" for x in mounts]
@@ -1330,6 +1360,7 @@ class Run:
             placed = True
             self.up()
             threading.Thread(target=self.guard, args=(self.watch,), daemon=True).start()
+            threading.Thread(target=self.guard, args=(self.minutely,), daemon=True).start()
             if self.a.suite == "up":
                 self.state("up")
                 self.log("up until `scripts/home-cluster.sh down`")
@@ -1353,6 +1384,8 @@ class Run:
             self.fail(f"{e}" if isinstance(e, Failed) else repr(e))
         except KeyboardInterrupt:
             self.fail("interrupted")
+        if self.sqlite:
+            self.fail(self.sqlite)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         if placed:
             self.state("collecting the logs")
