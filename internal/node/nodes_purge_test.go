@@ -42,9 +42,11 @@ type purgeRun struct {
 	// files is how many files each volume gets.
 	files int
 	// group is the filesystem group, fsGroup until a restore replaces it.
-	group   uint64
-	mount   core.NodeID
-	cl      *chunkstore.Client
+	group uint64
+	mount core.NodeID
+	cl    *chunkstore.Client
+	// refused are the writes to send again once no grant counts (granted).
+	refused []uint64
 	cout    chunkstore.ClientOutput
 	written int
 	// wants is the newest epoch the mount's client asked a placement table for.
@@ -157,6 +159,10 @@ func (r *purgeRun) onMount(ctx *core.Context, ev *core.Event, acts []core.Action
 func (r *purgeRun) took(acts []core.Action) []core.Action {
 	r.wants = max(r.wants, r.cout.Fetch)
 	for _, d := range r.cout.Done {
+		if d.Status == chunkstore.StatusNoSpace && r.granted() {
+			r.refused = append(r.refused, d.Token-1)
+			continue
+		}
 		if d.Status != chunkstore.StatusOK && r.purgeErr == nil {
 			r.purgeErr = fmt.Errorf("a write of the mount's was answered %v", d.Status)
 		}
@@ -175,6 +181,16 @@ func (r *purgeRun) threeVoters() bool {
 	}
 	_, conf := a.Shard().Raft().Applied()
 	return len(conf.Voters) == 3 && len(conf.VotersOutgoing) == 0
+}
+
+// granted reports whether a storage node counts a grant on a pool, as its last answer from the leader
+// says. A leader that takes or regains its lease counts each session it has not heard from at a whole
+// write-back buffer, more than the run's disks hold, so their primaries refuse every write for want
+// of space until their node's next answer.
+func (r *purgeRun) granted() bool {
+	return slices.ContainsFunc(r.ns, func(sr *storeRep) bool {
+		return sr.nl.N != nil && slices.ContainsFunc(sr.nl.N.disks.Grants, func(g meta.PoolGrant) bool { return g.Grant != 0 })
+	})
 }
 
 // leader is the device hosting the filesystem group's leader with its lease, and that replica.
@@ -395,7 +411,7 @@ func (r *purgeRun) handTable() {
 }
 
 // write writes a block of ones at the start of every chunk of every file of every volume, under
-// node 4's session.
+// node 4's session, again when refused while a grant counts.
 func (r *purgeRun) write() error {
 	sr := r.ns[0]
 	ctx4 := r.s.Node(sr.id).Context()
@@ -423,22 +439,38 @@ func (r *purgeRun) write() error {
 		}
 		r.cout.Reset()
 		r.cl.SetTable(ctx, table, &r.cout)
-		for vol := range r.vols {
-			for i := range r.files {
-				f := chunkstore.File{Pool: core.PoolID(vol + 1), Volume: core.VolumeID(vol + 1), Inode: core.InodeID(fileIno(i))}
-				for c := range uint64(fileChunks) {
-					if err := r.cl.Write(ctx, 1, f, c*core.ChunkSize, block, false, &r.cout); err != nil {
-						r.t.Fatal(err)
-					}
-				}
-			}
+		for token := range uint64(r.vols * r.files * fileChunks) {
+			r.put(ctx, token, block)
 		}
 		return append(acts, r.cout.Actions...)
 	})
-	if !r.until(setupWithin, func() bool { r.handTable(); return r.written == r.vols*r.files*fileChunks }) {
+	if !r.until(setupWithin, func() bool {
+		r.handTable()
+		if len(r.refused) > 0 && !r.granted() {
+			r.s.Node(r.mount.Node).Call(r.mount, func(ctx *core.Context, acts []core.Action) []core.Action {
+				r.cout.Reset()
+				for _, token := range r.refused {
+					r.put(ctx, token, block)
+				}
+				r.refused = r.refused[:0]
+				return append(acts, r.cout.Actions...)
+			})
+		}
+		return r.written == r.vols*r.files*fileChunks
+	}) {
 		return fmt.Errorf("at %d %d of the mount's writes were answered", r.s.Time(), r.written)
 	}
 	return nil
+}
+
+// put writes block at the start of the chunk token names, by volume, file and chunk.
+func (r *purgeRun) put(ctx *core.Context, token uint64, block []byte) {
+	file, c := token/fileChunks, token%fileChunks
+	vol, i := int(file)/r.files, int(file)%r.files
+	f := chunkstore.File{Pool: core.PoolID(vol + 1), Volume: core.VolumeID(vol + 1), Inode: core.InodeID(fileIno(i))}
+	if err := r.cl.Write(ctx, token+1, f, c*core.ChunkSize, block, false, &r.cout); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 // fault, run as a change's purge starts, may crash the filesystem leader's node
