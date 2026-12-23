@@ -122,7 +122,7 @@ func TestShortSuspendsOweASuccessorNoDrop(t *testing.T) {
 		ctx.Slept = slept
 		out = MountOutput{}
 		g.SetSession(ctx, 0, meta.SessionLease, &out)
-		g.Flush(ctx, &out, func(uint32) *Creds { return nil }, func() {}, func([]byte) {})
+		g.Flush(ctx, &out, func(Opener) *Creds { return nil }, func() {}, func([]byte) {})
 	}
 	g2 := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
 	g2.Resume(7, 9, fuseproto.Params{}, g.Handles(nil), nil, 0)

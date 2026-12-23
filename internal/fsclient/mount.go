@@ -634,10 +634,10 @@ func (g *Mount) Request(ctx *core.Context, now int64, frame []byte, out *MountOu
 // successor adopting the mount after any reply knows every handle the kernel holds. After writing
 // a drop of the kernel's attributes, or a suspend too short to owe one, it moves Sleep to the
 // pass's clocks and calls state again (wake).
-func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32) *Creds, state func(), write func(frame []byte)) {
+func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(Opener) *Creds, state func(), write func(frame []byte)) {
 	g.out = out
 	for i := 0; i < len(out.Openers); i++ {
-		token, c := out.Openers[i].Token, creds(out.Openers[i].PID)
+		token, c := out.Openers[i].Token, creds(out.Openers[i])
 		g.feed(ctx, func(o *Output) { g.m.OpenerDone(ctx, token, c, o) })
 	}
 	changed := g.m != nil && (g.m.unsavedAppend() || g.m.changed)

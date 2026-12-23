@@ -182,7 +182,7 @@ func (m *simMount) drain() {
 
 // flush has the mount write its replies to the kernel and make its actions.
 func (m *simMount) flush(c *core.Context, acts []core.Action) []core.Action {
-	m.g.Flush(c, &m.out, func(uint32) *fsclient.Creds { return &fsclient.Creds{} }, m.write, m.reply)
+	m.g.Flush(c, &m.out, func(fsclient.Opener) *fsclient.Creds { return &fsclient.Creds{Call: fsclient.CallTruncate} }, m.write, m.reply)
 	m.flushed(c)
 	return append(acts, m.out.Actions...)
 }

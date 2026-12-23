@@ -169,7 +169,7 @@ func TestAnOpenerInAnotherUserNamespaceHasNoOverride(t *testing.T) {
 	if b, err := os.ReadFile("/proc/" + strconv.Itoa(c.Process.Pid) + "/status"); err != nil || !parseStatus(b, &in) || !in.Override {
 		t.Fatalf("the process's status gave %+v, %v", in, err)
 	}
-	if cr := New(Config{}).opener(pid); cr == nil || cr.Override {
+	if cr := New(Config{}).opener(fsclient.Opener{PID: pid}); cr == nil || cr.Override {
 		t.Fatalf("the opener's credentials are %+v", cr)
 	}
 }
