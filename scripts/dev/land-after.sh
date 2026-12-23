@@ -5,19 +5,31 @@
 # Exits 1 when a completed run failed, counting a run that cancelled itself after a failed job (gate.yml's fail-fast) as failed.
 # Exits 1 too when base's newest gate run ended with a failed step of a job other than gate while waiting: gate/<suffix>'s open
 # runs on its tip at start, or on a head that holds base, are cancelled then (logged in runs/cancelled.log), not left to fail or pass for nothing.
+# A base whose newest gate run ended without a pass and with no failed step (cancelled, a lost runner) will not land either: the same then, at
+# once when land-after.sh cancelled it, for its own base, else once it stood so for BASE_GONE seconds (600), as a run cancelled to be planned
+# anew is soon rerun. Not while a newer gate run of the base's branch is under way or passed: the base was pushed again.
 # It learns of that run's end from poll.py's file. A request GitHub refuses is asked again, never taken for a failed run.
 . "$(dirname "$0")/ghrun.sh"
 cd "$dev_main" || exit; GIT_SSH_COMMAND=$(dev_ssh); export GIT_SSH_COMMAND
 f=$(git rev-parse "$3"); b=$1; tip=$(git ls-remote origin refs/heads/gate/$b | cut -f1)
 onlyblogs() { [ -z "$(git diff --name-only "$1" "$2" 2>/dev/null | grep -v '^blogs/')" ] && git cat-file -e "$2" 2>/dev/null; }
-# basefailed sets fid to base's newest gate run when that failed.
+gone_at=
+# basefailed sets fid to base's newest gate run, and how to what became of it, when that will not land.
 basefailed() {
-  local run steps
+  local run steps status conclusion again
   ghrun_fresh || return 1
-  run=$(jq -r --arg sha $f '[.runs[] | select(.head_sha == $sha and .path == ".github/workflows/gate.yml")] | max_by(.id) // empty | "\(.id) \(.status) \(.conclusion)"' "$ghrun_runs")
-  case $run in *" completed success" | "") return 1 ;; *" completed "*) ;; *) return 1 ;; esac
-  fid=${run%% *}
-  steps=$(gh api --paginate "repos/$dev_repo/actions/runs/$fid/jobs?per_page=100" -q '.jobs[] | select(.name != "gate") | .steps[]? | select(.conclusion == "failure") | .name' 2>/dev/null) && [ -n "$steps" ]
+  run=$(jq -r --arg sha $f '[.runs[] | select(.path == ".github/workflows/gate.yml")] as $gates | [$gates[] | select(.head_sha == $sha)] | max_by(.id) // empty | . as $r
+    | "\(.id) \(.status) \(.conclusion) \(any($gates[]; .head_branch == $r.head_branch and .id > $r.id and (.status != "completed" or .conclusion == "success")))"' "$ghrun_runs")
+  read -r fid status conclusion again <<<"$run"
+  [ "${status:-}" = completed ] && [ "$conclusion" != success ] || { gone_at=; return 1; }
+  steps=$(gh api --paginate "repos/$dev_repo/actions/runs/$fid/jobs?per_page=100" -q '.jobs[] | select(.name != "gate") | .steps[]? | select(.conclusion == "failure") | .name' 2>/dev/null) || return 1
+  how="failed its gate"
+  [ -z "$steps" ] || return 0
+  [ "$again" = false ] || { gone_at=; return 1; }
+  how="will not land, its gate ended $conclusion"
+  ! grep -qs " land-after: cancelled run $fid " "$dev_state/runs/cancelled.log" || return 0
+  gone_at=${gone_at:-$(date +%s)}
+  (($(date +%s) - gone_at >= ${BASE_GONE:-600}))
 }
 until m=$(git ls-remote origin main | cut -f1); [ "$m" = $f ]; do
   git fetch -q origin main 2>/dev/null
@@ -29,9 +41,9 @@ until m=$(git ls-remote origin main | cut -f1); [ "$m" = $f ]; do
     while read -r id h; do
       [ "$h" = "$tip" ] || git merge-base --is-ancestor $f $h 2>/dev/null || continue
       gh run cancel $id --repo $dev_repo >/dev/null </dev/null || { echo "run $id of gate/$b was not cancelled"; continue; }
-      echo "$(date -u +%FT%TZ) land-after: cancelled run $id gate/$b (its base ${f:0:12} failed in run $fid)" >>$dev_state/runs/cancelled.log
+      echo "$(date -u +%FT%TZ) land-after: cancelled run $id gate/$b (its base ${f:0:12} $how, run $fid)" >>$dev_state/runs/cancelled.log
     done
-    echo "base ${f:0:12} failed its gate (run $fid): gate/$b's runs cancelled"; exit 1
+    echo "base ${f:0:12} $how (run $fid): gate/$b's runs cancelled"; exit 1
   fi
   sleep 120
 done

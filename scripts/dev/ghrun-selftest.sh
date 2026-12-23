@@ -222,6 +222,23 @@ for m in "" third0 third1 third2; do
 	la; check "land-after, its base failed, refused: ${m:-no}" "$? $(grep -c 'failed its gate (run 77)' "$T/out")" "1 1"
 	[ -n "$m" ] || check "land-after cancels its own gate's run" "$(cat "$T/cancels")" 78
 done
+# A base's gate run cancelled with no step failed: by its own lander, at once; by hand, once nobody reran it for 10 minutes; not when it is rerun
+# meanwhile, nor while the base's branch, pushed again, runs; its second run cancelled too, it is gone.
+for c in "its lander:1:0:1" "by hand:1:600:1" "rerun:0:0:0" "pushed again:0:0:0" "pushed again, cancelled:1:600:1"; do
+	IFS=: read -r what rc after gone <<<"$c"
+	reset; git push -qf origin main
+	run 77 gate gate/base "$base" completed:cancelled; run 78 gate gate/top "$(git rev-parse HEAD)" in_progress:
+	echo '{"jobs":[{"name":"test","steps":[{"name":"t","conclusion":"cancelled"}]}]}' | tee "$T/runs/77.jobs" >"$T/runs/79.jobs"
+	case $what in
+	"its lander") echo "2026-12-23T12:42:33Z land-after: cancelled run 77 gate/base (its base 0 failed its gate, run 70)" >"$T/state/runs/cancelled.log" ;;
+	rerun) echo 'sed -i.bak "s/completed/in_progress/; s/cancelled//" "$T/runs/77"; rm -f "$T/runs/"*.bak' >"$T/onsleep" ;;
+	"pushed again") run 79 gate gate/base other in_progress: ;;
+	"pushed again, cancelled") run 79 gate gate/base other completed:cancelled ;;
+	esac
+	[ $rc = 1 ] || echo '(($(cat "$T/clock") < C0 + 1800)) || git -C "$T/repo" push -q origin '"$base"':main 2>/dev/null; (($(cat "$T/clock") < C0 + 1800)) || for i in 78 79; do [ ! -e "$T/runs/$i" ] || sed -i.bak "s/in_progress/completed/; s/\"conclusion\":\"\"/\"conclusion\":\"success\"/" "$T/runs/$i"; done; rm -f "$T/runs/"*.bak' >>"$T/onsleep"
+	la; got=$?; t=$(($(cat "$T/clock") - C0))
+	check "land-after, its base's gate cancelled: $what" "$got $(grep -c 'will not land, its gate ended cancelled (run 77): gate/top' "$T/out") $((t >= after && (rc == 0 || t <= after + 120))) $(cat "$T/cancels" 2>/dev/null)" "$rc $gone 1 $([ $gone = 0 ] || echo 78)"
+done
 
 [ $fail = 0 ] && echo "ghrun-selftest: ok" || cat "$T/out"
 exit $fail
