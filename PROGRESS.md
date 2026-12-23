@@ -5,7 +5,11 @@ Machine: 4 CPUs, 15 GB, Linux 6.18, PostgreSQL 16 (apt.postgresql.org has no 18 
 | Run | Result | Time | Late cases | Phase: kills / met a call / counted as losing writes / PANICs / lost rows |
 |---|---|---|---|---|
 | kills-cloud.sh 1, round 1 | FAILED: late-read, late-read-open | 719 s | 4 of 6 pass | server 0/0/0/0/0; daemon 11/5/11/5/0; daemon (insert) 11/4/11/4/0; daemon 11/4/11/2/0; lapse 3/3/3/8/0; both 1/1/1/0/0 |
+| kills-cloud.sh 4, rounds 2 to 5 | FAILED: late-read, late-read-open, nothing else | 2343 s | 4 of 6 pass | 12 daemon phases: 132 kills, 62 met a call, 44 PANICs; 0 lost rows in all 24 phases |
+| late cases alone, regexp corrected to `sync -d` | PASSED | 50 s | 6 of 6 pass | |
+| late cases alone, build that never buffers a write | FAILED, as it should | 116 s | 5 of 6 say "no crash lost a write" | |
 
 Found so far:
 - BLOCKING (run): late-read and late-read-open cannot pass. The product prints `sync -d {}` since 58beea26d; scripts/posix-kills.py:278 looks for `sync {}`.
 - (run) The new log line counts an old loss again at every later restart: in the late cases, which lose one file per kill, it says 1, 1, 1, 2, 3, 4.
+- (run) A daemon phase now tests little: with #494 fixed PostgreSQL is down for most of it. A commit in 11 to 33 of its 56 to 101 seconds, and only 1 to 5 of its 11 kills met a server that had committed within the last 2 s.
