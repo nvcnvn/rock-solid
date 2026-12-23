@@ -218,6 +218,19 @@ is not counted lost: the next read or scrub pass tries it again. The daemon forg
 restarts, and the scrub's next pass finds them again
 ([Read repair and scrub](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/chunkstore.md#read-repair-and-scrub)).
 
+### A file's reads fail with EIO after a daemon crash
+
+The mount lost writes to the file that its program was told had worked, and no `fsync` has reported them
+yet. Reads fail rather than return the older bytes. `status` says so for each mount (`mount_unread`), and
+`rock-solid explain mount` and the daemon's log name each file by its inode with the command to run.
+
+1. If the program checks `fsync`, as databases do, let it recover: PostgreSQL stops at its next checkpoint
+   and replays its log, after which the reads work.
+2. Otherwise, a log file for example, run the command on the mount's node, as
+   `find <mount path> -xdev -inum <inode> -exec sync {} ';'`. It prints an input/output error: that is
+   the report of the loss. Reads work from then on and return the bytes that reached the disks.
+3. If `find` prints nothing, the file was removed.
+
 ### A disk's segments stay in use after a delete
 
 Deleted data leaves the pool's stored and free figures and its disks' fill as soon as the delete is made,

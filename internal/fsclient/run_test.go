@@ -305,8 +305,8 @@ type fsRun struct {
 	// against its kind and fenced session's chunk client numbering below the old one's.
 	idErr, errnoErr, purgeErr, readErr, idsErr error
 	// lossErr is the first fsync or close that missed a lost write's EIO.
-	lossErr error
-	scan    meta.ScanResult
+	lossErr, unreadErr error
+	scan               meta.ScanResult
 	// truncating runs the truncate workload, whose ghost state tg holds, and purging the purger: from
 	// the start then, else once a daemon settles a file.
 	truncating, purging bool
@@ -400,6 +400,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	r.inv.Register(invInodeNew, func() error { return r.idErr })
 	r.inv.Register(invErrno, func() error { return r.errnoErr })
 	r.inv.Register(invLossReported, func() error { return r.lossErr })
+	r.inv.Register(invLossUnread, func() error { return r.unreadErr })
 	r.inv.Register(invMtime, r.mtimeKept)
 	r.inv.Register(invSlot, r.slotsKept)
 	r.inv.Register(invAncestor, r.noCycle)
