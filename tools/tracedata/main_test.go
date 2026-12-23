@@ -189,10 +189,11 @@ func TestRunWritesARestartsDoubtFromItsDisksNextReply(t *testing.T) {
 		recs []trace.Record
 		want string
 	}{
-		{"its reply", append([]trace.Record{send, rec(1, trace.EvCrash)}, reply...), "dbt |-> <<" + ver(v) + ">>"},
+		{"its reply", append([]trace.Record{send, rec(1, trace.EvCrash), rec(1, trace.OutAdopt, 1)}, reply...), "dbt |-> <<" + ver(v) + ">>"},
+		{"a reply on its way at the crash", append([]trace.Record{send, rec(1, trace.EvCrash)}, reply...), "dbt |-> <<-1>>"},
 		{"no reply", []trace.Record{send, rec(1, trace.EvCrash)}, "dbt |-> <<-1>>"},
-		{"a reply after the next crash", append([]trace.Record{send, rec(1, trace.EvCrash), rec(1, trace.EvCrash)}, reply...), "dbt |-> <<-1>>"},
-		{"a reply after a persisted decision", append([]trace.Record{send, rec(1, trace.EvCrash), rec(1, trace.OutPersisted, pg, iv, 2)}, reply...), "dbt |-> <<-1>>"},
+		{"a reply after the next crash", append([]trace.Record{send, rec(1, trace.EvCrash), rec(1, trace.OutAdopt, 1), rec(1, trace.EvCrash)}, reply...), "dbt |-> <<-1>>"},
+		{"a reply after a persisted decision", append([]trace.Record{send, rec(1, trace.EvCrash), rec(1, trace.OutAdopt, 1), rec(1, trace.OutPersisted, pg, iv, 2)}, reply...), "dbt |-> <<-1>>"},
 	} {
 		g := runOf(pg, tc.recs...)
 		restart := slices.IndexFunc(g.lines, func(l string) bool { return strings.Contains(l, `"restart"`) })
@@ -443,16 +444,18 @@ func TestRunPlacesAPeerLineBeforeTheCrashOfADiskThatHadAnswered(t *testing.T) {
 	reply := func(d uint64) []trace.Record {
 		return []trace.Record{rec(0, trace.OutReply, pg, iv, d, 1), rec(0, trace.OutReplyChunk, d, c, v, v, 0)}
 	}
-	crash, decide := []trace.Record{rec(1, trace.EvCrash)}, []trace.Record{rec(0, trace.OutDecide, pg, iv)}
+	crash, adopt, decide := []trace.Record{rec(1, trace.EvCrash)}, []trace.Record{rec(1, trace.OutAdopt, 1)}, []trace.Record{rec(0, trace.OutDecide, pg, iv)}
 	for _, tc := range []struct {
 		name   string
 		recs   [][]trace.Record
 		before bool
 	}{
 		{"answered before it crashed", [][]trace.Record{reply(2), crash, reply(1), decide}, true},
-		{"answered after it crashed", [][]trace.Record{reply(1), crash, reply(2), decide}, false},
-		{"answered again after it crashed", [][]trace.Record{reply(2), crash, reply(2), reply(1), decide}, false},
-		{"another answered only after its own crash", [][]trace.Record{reply(2), crash, {rec(0, trace.EvCrash)}, reply(1), decide}, false},
+		{"its answer on its way as it crashed", [][]trace.Record{crash, reply(2), reply(1), adopt, decide}, true},
+		{"its answer on its way as it crashed twice", [][]trace.Record{crash, crash, reply(2), reply(1), decide}, true},
+		{"answered after it crashed", [][]trace.Record{reply(1), crash, adopt, reply(2), decide}, false},
+		{"answered again after it crashed", [][]trace.Record{reply(2), crash, adopt, reply(2), reply(1), decide}, false},
+		{"another answered only after its own crash", [][]trace.Record{reply(2), crash, {rec(0, trace.EvCrash), rec(0, trace.OutAdopt, 1)}, reply(1), decide}, false},
 		{"another answered only after its adoption", [][]trace.Record{reply(2), crash, {rec(0, trace.OutAdopt, 1)}, reply(1), decide}, false},
 		{"answered before it crashed twice", [][]trace.Record{reply(2), crash, crash, reply(1), decide}, true},
 	} {
