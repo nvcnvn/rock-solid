@@ -328,7 +328,9 @@
           "floor_index": "",
           "floor_index_lsn": 0,
           "refused": "",
-          "refused_age_us": 0
+          "refused_age_us": 0,
+          "failed_checkpoints": 0,
+          "checkpoint_failed_age_us": 0
         },
         "segments": {
           "free": 40,
@@ -580,7 +582,9 @@
           "floor_index": "",
           "floor_index_lsn": 0,
           "refused": "",
-          "refused_age_us": 0
+          "refused_age_us": 0,
+          "failed_checkpoints": 0,
+          "checkpoint_failed_age_us": 0
         },
         "segments": {
           "free": 0,
@@ -824,7 +828,9 @@
           "floor_index": "",
           "floor_index_lsn": 0,
           "refused": "",
-          "refused_age_us": 0
+          "refused_age_us": 0,
+          "failed_checkpoints": 0,
+          "checkpoint_failed_age_us": 0
         },
         "segments": {
           "free": 0,
@@ -1007,7 +1013,9 @@
           "floor_index": "",
           "floor_index_lsn": 0,
           "refused": "",
-          "refused_age_us": 0
+          "refused_age_us": 0,
+          "failed_checkpoints": 0,
+          "checkpoint_failed_age_us": 0
         },
         "segments": {
           "free": 40,
@@ -1240,7 +1248,9 @@
           "floor_index": "",
           "floor_index_lsn": 0,
           "refused": "",
-          "refused_age_us": 0
+          "refused_age_us": 0,
+          "failed_checkpoints": 0,
+          "checkpoint_failed_age_us": 0
         },
         "segments": {
           "free": 0,

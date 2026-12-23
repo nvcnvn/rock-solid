@@ -15,6 +15,7 @@ asks/neg-word-for-all	meta.wordForAll	TestAWordThatADrainGoesOnKeepsItsMountAndN
 asks/neg-word-wedged	fsclient.wordWedged	TestAMountSaysItsDrainGoesOnOnlyWhileAWriteIsInFlight
 checkpoint/neg-freed-by-newest	disklog.FreedByNewest	TestNoSegmentIsCleanableByAManifestNoHeaderNames
 checkpoint/neg-late-reply	raftshard.PlantBaseNumbers	TestALateReplyToAFailedCheckpointLosesNothing
+checkpoint/neg-mark-kept	meta.PlantMarkKept	TestAReplicaStartedAgainThatKeepsItsMarkPanics
 checkpoint/neg-mark-newest	meta.PlantMarkNewest	TestALogCompactedPastWhatACheckpointWroteStopsTheReplica
 checkpoint/neg-snap-any-flush	meta.PlantSnapAnyFlush	TestASnapshotTakenAsSavedByAnyCheckpointIsLost
 compare/neg-any-marker	none	Two layers hold the rule, so cutting one breaks nothing: a replica answers its leader's ask only with its check at the index asked (raftshard's checkAsked), and the leader counts only the reports at its last marker (raftshard's Checks, which judge in meta's compare.go calls)

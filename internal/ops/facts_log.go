@@ -71,8 +71,9 @@ type Admission struct {
 // cleaner's last pass and its age, 0 for none since the store opened; while no pass runs, room is
 // short and no segment is a candidate, the reason that keeps the most segments from the cleaner (as
 // inspect's cleaner view names it), with their count; the index with the lowest replay point in the
-// newest checkpoint, and that point; and why admission last refused a write ("write_limit", or "no
-// room" for writes failed for want of a free segment) and its age, "" for never.
+// newest checkpoint, and that point; why admission last refused a write ("write_limit", or "no
+// room" for writes failed for want of a free segment) and its age, "" for never; and the checkpoints
+// that failed since the store opened, each tried again, and the last one's age.
 type LogFill struct {
 	UsedBlocks       uint64    `json:"used_blocks"`
 	LimitBlocks      uint64    `json:"limit_blocks"`
@@ -84,6 +85,9 @@ type LogFill struct {
 	FloorIndexLSN    uint64    `json:"floor_index_lsn"`
 	Refused          string    `json:"refused" name:"no"`
 	RefusedAgeUs     core.Tick `json:"refused_age_us"`
+
+	FailedCheckpoints     uint64    `json:"failed_checkpoints"`
+	CheckpointFailedAgeUs core.Tick `json:"checkpoint_failed_age_us"`
 }
 
 // LogSpace is a disk log's room: its segments free (the reserve included), its reserve, the

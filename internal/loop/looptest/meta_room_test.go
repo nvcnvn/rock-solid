@@ -177,7 +177,24 @@ func fillToNoSpace(t *testing.T, r *storetest.Rig) {
 // The log keeps the entries from there: a compaction to the mark would have Raft find them gone and
 // panic, and take every disk of the node down with it.
 func TestAReplicaStartedAgainKeepsTheEntriesRaftAppliesAgain(t *testing.T) {
+	startedAgainBeforeAManifest(t, nil)
+}
+
+// A replica that keeps that mark has its log drop entries Raft has yet to apply again, and Raft panics.
+func TestAReplicaStartedAgainThatKeepsItsMarkPanics(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("no panic with the bug planted")
+		}
+	}()
+	startedAgainBeforeAManifest(t, (*meta.RoundShard).PlantMarkKept)
+}
+
+func startedAgainBeforeAManifest(t *testing.T, plant func(*meta.RoundShard)) {
 	sh := newMetaShards(t, roomConfig(), 1)
+	if plant != nil {
+		plant(sh.reps[1].a)
+	}
 	sh.tick()
 	sh.propose(1, 4, 600)
 	var held []raftshard.Mail

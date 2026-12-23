@@ -825,7 +825,7 @@ func (p *PoolState) reprotectHeld() string {
 	return fmt.Sprintf(" (cannot_reprotect held while %d PGs copy, last evaluated while no PG copied)", p.ReprotectCopying)
 }
 
-// text is the fill, cleaner and admit lines of explain disk for d, none before its log opens.
+// text is the fill, cleaner, admit and checkpt lines of explain disk for d, none before its log opens.
 func (f LogFill) text(d DiskStatus, ago func(int64) string) string {
 	if f.UsedBlocks == 0 {
 		return ""
@@ -850,6 +850,9 @@ func (f LogFill) text(d DiskStatus, ago func(int64) string) string {
 		s += fmt.Sprintf("admit    last refused a write past write_limit at %s\n", ago(int64(f.RefusedAgeUs)))
 	case chunkstore.RefusedRoom:
 		s += fmt.Sprintf("admit    last failed writes for want of a free segment at %s\n", ago(int64(f.RefusedAgeUs)))
+	}
+	if f.FailedCheckpoints > 0 {
+		s += fmt.Sprintf("checkpt  %d failed since the disk opened, the last at %s\n", f.FailedCheckpoints, ago(int64(f.CheckpointFailedAgeUs)))
 	}
 	return s
 }

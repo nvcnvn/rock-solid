@@ -10,6 +10,7 @@ asks/neg-word-wedged.cfg	4
 checkpoint/ci.cfg	27
 checkpoint/neg-freed-by-newest.cfg	1
 checkpoint/neg-late-reply.cfg	1
+checkpoint/neg-mark-kept.cfg	1
 checkpoint/neg-mark-newest.cfg	1
 checkpoint/neg-snap-any-flush.cfg	1
 compare/ci.cfg	26

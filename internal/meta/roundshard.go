@@ -101,13 +101,16 @@ type RoundShard struct {
 }
 
 // roundPlants are bugs a test plants, each a rule of the checkpoint model left out.
-type roundPlants struct{ markNewest, snapAnyFlush bool }
+type roundPlants struct{ markNewest, snapAnyFlush, markKept bool }
 
 // PlantMarkNewest plants a log that compacts to the newest applied index, whatever the checkpoint wrote.
 func (a *RoundShard) PlantMarkNewest() { a.plant.markNewest = true }
 
 // PlantSnapAnyFlush plants a snapshot taken as saved by any checkpoint after it.
 func (a *RoundShard) PlantSnapAnyFlush() { a.plant.snapAnyFlush = true }
+
+// PlantMarkKept plants a replica started again in place whose log still compacts to the mark of a checkpoint before.
+func (a *RoundShard) PlantMarkKept() { a.plant.markKept = true }
 
 // NewRoundShard puts the replica cfg describes on l, its rounds going to lg; the disk's store
 // knows it by its owner and the ShardID it returns (chunkstore.Store.AddRemote) within the same
@@ -385,7 +388,10 @@ func (a *RoundShard) restart(ctx *core.Context) {
 	old := a.shard.Raft()
 	a.shard.drop(&a.out)
 	a.state.endCheck()
-	a.shard, a.snap, a.snapRound, a.mark = nil, raftpb.Snapshot{}, 0, 0
+	a.shard, a.snap, a.snapRound = nil, raftpb.Snapshot{}, 0
+	if !a.plant.markKept {
+		a.mark = 0
+	}
 	if a.start(ctx); a.shard != nil {
 		a.shard.Raft().Restarted(old)
 	}

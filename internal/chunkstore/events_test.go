@@ -162,12 +162,16 @@ func TestCheckpointFailedKeepsFrozenMemtable(t *testing.T) {
 	}
 	tree := h.s.Index().Tree()
 	runs := tree.Runs()
+	before := h.s.FillView().Checkpoints.Count
 	h.s.beginCheckpoint(&h.ctx, true, &h.out)
 	h.s.pump(&h.ctx, &h.out)
 	h.take()
 	h.settle()
 	if !tree.Frozen() || tree.Runs() != runs || h.s.checkpointing {
 		t.Fatalf("after the failed checkpoint: frozen %v, %d runs (had %d)", tree.Frozen(), tree.Runs(), runs)
+	}
+	if f := h.s.FillView().Checkpoints; f != (FailedCheckpoints{before + 1, h.ctx.Now}) {
+		t.Fatalf("the store counts %+v failed checkpoints at %d, want one more than %d", f, h.ctx.Now, before)
 	}
 	if got := h.readNow(chunkC, 0, 1); len(got) != 1 {
 		t.Fatal("reads stopped")
@@ -230,16 +234,24 @@ func TestAWriteBesideACheckpointThatFailsForRoomIsAnswered(t *testing.T) {
 		for full := range 8 {
 			h := newHarnessOn(t, cfg, disklog.Geometry{SegmentBlocks: 16, SegmentCount: 1024})
 			tries := 0
-			h.s.cl.noVictim = func() { tries++ }
-			write := func() uint64 { return h.write(chunkC, 0, fill(core.BlockSize, byte(n)), 0) }
+			h.s.cl.noVictim = func() {
+				if tries++; tries > 1 {
+					t.Fatalf("after %d writes: a checkpoint failed for room twice in one pass", n)
+				}
+			}
+			write := func() uint64 {
+				tries = 0
+				return h.write(chunkC, 0, fill(core.BlockSize, byte(n)), 0)
+			}
 			call := func() {
 				h.s.OnLog(&h.ctx, nil, &h.out)
 				h.take()
 			}
 			release := func() {
 				h.s.log.Release(&h.ctx, &h.s.lout)
+				tries = 0
 				call()
-				for h.step() {
+				for tries = 0; h.step(); tries = 0 {
 				}
 			}
 			for range n {
@@ -258,9 +270,6 @@ func TestAWriteBesideACheckpointThatFailsForRoomIsAnswered(t *testing.T) {
 				for range 3 {
 					call()
 				}
-				if tries > 1 {
-					t.Fatalf("after %d writes: a checkpoint failed for room %d times in one pass", n, tries)
-				}
 				h.s.log.SetNoRoom(!freed)
 				release()
 				if waits {
@@ -270,7 +279,7 @@ func TestAWriteBesideACheckpointThatFailsForRoomIsAnswered(t *testing.T) {
 			}
 			for range 10 {
 				id := write()
-				h.settle()
+				release()
 				h.ok(id)
 			}
 			if h.s.log.Manifest().LSN == manifest {
