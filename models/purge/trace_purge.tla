@@ -117,20 +117,23 @@ Line(l) ==
     \/ /\ l.k = "fresh"
        /\ IF seen[l.i][l.c] # 0 THEN PrimaryChange(l.i, l.c) /\ took' = "PrimaryChange" ELSE Same /\ took' = "stutter"
        /\ UNCHANGED kept
-    \* A write sent on no raise: the allocation held its chunk.
-    \/ /\ l.k = "sent" /\ \E w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "raise" /\ Raise(w)
-       /\ UNCHANGED alloc /\ took' = "Raise" /\ UNCHANGED kept
-    \* A write that failed under a fence has none in the spec once that is acknowledged.
-    \/ /\ l.k = "stored"
+    \* A write sent on no raise: the allocation held its chunk. One whose session is fenced goes nowhere.
+    \/ /\ l.k = "sent" /\ UNCHANGED kept
+       /\ \/ /\ \E w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "raise" /\ Raise(w)
+             /\ UNCHANGED alloc /\ took' = "Raise"
+          \/ ~Live(l.n) /\ Same /\ took' = "stutter"
+    \* The spec may have landed a fenced session's write before, or never had it. One that failed may have stored its bytes.
+    \/ /\ l.k = "stored" /\ UNCHANGED kept
        /\ LET ws == {w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "land"}
-          IN IF ws # {} THEN (\E w \in ws : Land(w)) /\ took' = "Land" ELSE Acked(l.n) /\ Same /\ took' = "stutter"
-       /\ UNCHANGED kept
+          IN \/ (l.ok \/ ~Live(l.n)) /\ (\E w \in ws : Land(w)) /\ took' = "Land"
+             \/ ~l.ok /\ (\E w \in ws : WriteFails(w)) /\ took' = "WriteFails"
+             \/ ~Live(l.n) /\ (l.ok => ws = {} /\ Acked(l.n)) /\ Same /\ took' = "stutter"
     \/ /\ l.k = "drain" /\ DrainStart(l.i) /\ Cardinality(purger'.drain[l.i].wait) = l.waits
        /\ took' = "DrainStart" /\ UNCHANGED kept
     \* An ask for a settle that ended drops nothing: the spec has none left. Nor does one that finds the file closed,
     \* as no claim outlives a close.
     \/ /\ l.k = "answer"
-       /\ LET ks == {k \in purger.asks : k.n = l.n /\ k.i = l.i /\ (l.n \in reg[l.i] \/ l.i \in opens[l.n])}
+       /\ LET ks == {k \in purger.asks : k.n = l.n /\ k.i = l.i /\ k.late = ~l.now /\ (l.n \in reg[l.i] \/ l.i \in opens[l.n])}
           IN IF ks # {} THEN (\E k \in ks : DrainAnswer(k)) /\ took' = "DrainAnswer" ELSE Same /\ took' = "stutter"
        /\ UNCHANGED kept
     \* A mark below the entry's start spares nothing.
@@ -175,10 +178,19 @@ WritesAside(l) ==
                                /\ CommitSize(w) /\ took' = "CommitSize"
 
 Settles(l, i) == l.f[i].entry # None /\ l.f[i].entry[3] /\ entry[i] # l.f[i].entry
+\* The settles and raises that the session line l shows fenced had sent, and that commit after it: each the client's
+\* entry of the Txn's line, or what that is for a raise, and the file.
+LateTxns(l) ==
+    IF l.k # "fence" THEN {}
+    ELSE UNION {{<<c, i>> : c \in {x \in Trace[j].by : x[1] = l.n}, i \in {x \in Inodes : Settles(Trace[j], x)}}
+                \cup {<<<<l.n, Trace[j].b, TRUE>>, i>> :
+                      i \in {x \in Inodes : Trace[j].n = l.n /\ ChunkOf(Trace[j].b) \in Trace[j].f[x].alloc \ alloc[x]}} :
+                j \in {h \in line .. Len(Trace) : Trace[h].k = "txn"}}
 \* A write or a truncate that settles its file looks at its gap first. One that raised the size over a gap has no line
 \* of its look, nor of what it found.
-Looking == /\ line <= Len(Trace) /\ Trace[line].k = "txn"
-           /\ \E i \in Inodes : Settles(Trace[line], i)
+Looking == /\ line <= Len(Trace)
+           /\ \/ Trace[line].k = "txn" /\ \E i \in Inodes : Settles(Trace[line], i)
+              \/ LateTxns(Trace[line]) # {}
 
 FirstChunks(i) == TCreated[i]
 \* The purger keeps purge_window punches in flight, which the spec bounds at 2 for its state count alone.
@@ -217,6 +229,7 @@ Between(l) ==
     \* A write of a client that crashed has no line of where it landed, which a later settle finds.
     \/ /\ l.k = "ack" /\ \E w \in writes : w.n = l.n /\ SettledLater(w.i) /\ Land(w)
        /\ took' = "Land" /\ UNCHANGED kept
+    \/ (\E s \in LateTxns(l) : SettleAside(s[1], s[2])) /\ UNCHANGED kept
     \/ l.k = "ack" /\ FenceApply(l.n) /\ took' = "FenceApply" /\ UNCHANGED kept
     \/ l.k = "open" /\ opening[l.n][l.i] = "changed" /\ Answer(l.n, l.i) /\ took' = "Answer" /\ UNCHANGED kept
     \/ l.k = "reclaimed" /\ \E i \in Inodes \ re[l.n] : l.n \notin reg[i] /\ Unheard(l.n, i)

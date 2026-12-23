@@ -108,6 +108,21 @@ func TestAPunchAnswerIsForTheLastPunchOfItsNumber(t *testing.T) {
 	}
 }
 
+// Where only its answer is recorded, an older purger's punch landed before a newer one's on the same chunk, as the
+// store takes none after it, though the answer comes last; an answer for a number used anew says nothing of it.
+func TestAnOlderPurgersPunchLandsBeforeANewerOnes(t *testing.T) {
+	recs := []trace.Record{rec(1, 0, trace.PurgeOwns, 2, 0, 0), rec(1, 7, trace.PurgePunch, 0, 1, 2),
+		rec(2, 0, trace.PurgeOwns, 3, 0, 0), rec(2, 7, trace.PurgePunch, 0, 1, 3), rec(2, 0, trace.PurgePunched, 1, 1, 0)}
+	last := rec(1, 0, trace.PurgePunched, 1, 1, 0)
+	older, newer := `[k |-> "land", t |-> 1]`, `[k |-> "land", t |-> 2]`
+	if d, want := lines(t, append(recs, last)...), older+",\n"+newer; !strings.Contains(d, want) {
+		t.Errorf("no %q in\n%s", want, d)
+	}
+	if d := lines(t, append(recs, rec(1, 7, trace.PurgePunch, 0, 1, 2), last)...); strings.Contains(d, older) {
+		t.Errorf("%q in\n%s", older, d)
+	}
+}
+
 // A client's write of a chunk the allocation holds is a line of its own, before the Txn whose purge entry its node had
 // not seen; one of a chunk its Txn raised has none, as the Txn names its byte. Each has a line where its bytes land.
 // The owner's asks, the client's answers, the owner's count of them and the replies the client hears have one each.
@@ -123,16 +138,16 @@ func TestAClientsWritesAndDrainsAreLines(t *testing.T) {
 		file(trace.FileSent, at+100), file(trace.FileWrote, at+100),
 		rec(1, 0, trace.PurgeTxn, 9, 0, 0), rec(1, 7, trace.PurgeSize, 0, 1, 0), rec(1, 7, trace.PurgeEntry, 0, 2, 0),
 		file(trace.FileSent, 100), rec(1, 7, trace.PurgeDrain, 1, 1, 0), file(trace.FileWrote, 100),
-		file(trace.FileDrain, 1), rec(1, 7, trace.PurgeCounted, 5, 1, at+100), file(trace.FileRefused, uint64(trace.FileDrain)), file(trace.FileDrained, 0))
+		file(trace.FileDrain, 1<<32), file(trace.FileDrain, 2<<32), rec(1, 7, trace.PurgeCounted, 5, 1, at+100), file(trace.FileRefused, uint64(trace.FileDrain)), file(trace.FileDrained, 0))
 	want := `, b |-> 2, up |-> FALSE, by |-> {}],
-[k |-> "stored", n |-> "s5", i |-> 1, b |-> 2],
+[k |-> "stored", n |-> "s5", i |-> 1, b |-> 2, ok |-> TRUE],
 [k |-> "sent", n |-> "s5", i |-> 1, b |-> 0],
 [k |-> "txn", n |-> "", `
 	rest := `[k |-> "drain", i |-> 1, waits |-> 1],
-[k |-> "stored", n |-> "s5", i |-> 1, b |-> 0],
-[k |-> "answer", n |-> "s5", i |-> 1],
+[k |-> "stored", n |-> "s5", i |-> 1, b |-> 0, ok |-> TRUE],
+[k |-> "answer", n |-> "s5", i |-> 1, now |-> TRUE],
+[k |-> "answer", n |-> "s5", i |-> 1, now |-> FALSE],
 [k |-> "counted", n |-> "s5", i |-> 1, mark |-> 3],
-[k |-> "heard", n |-> "s5", i |-> 1],
 [k |-> "heard", n |-> "s5", i |-> 1]
 >>`
 	if !strings.Contains(d, want) || !strings.Contains(d, rest) {
@@ -167,7 +182,7 @@ func TestASettleNamesTheCallsThatSentOne(t *testing.T) {
 	}
 	late := lines(t, rec(0, 0, trace.PurgeBegins, 4, 0, 0), file(4, trace.FileSent, 200, 0), file(5, trace.FileSettles, 200, stale<<1|1),
 		file(4, trace.FileWrote, 200, 0))
-	if want := `"stored", n |-> "s4", i |-> 1, b |-> 1]`; !strings.Contains(late, want) {
+	if want := `"stored", n |-> "s4", i |-> 1, b |-> 1, ok |-> TRUE]`; !strings.Contains(late, want) {
 		t.Errorf("a write that a settle was sent during does not end where it was sent to, no %q in\n%s", want, late)
 	}
 }
