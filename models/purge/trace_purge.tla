@@ -130,8 +130,8 @@ Line(l) ==
        /\ \/ /\ \E w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "raise" /\ Raise(w)
              /\ UNCHANGED alloc /\ took' = "Raise"
           \/ ~Live(l.n) /\ Same /\ took' = "stutter"
-    \* The spec may have landed a fenced session's write before, or never had it: that a store takes one after its fence is
-    \* for the sessions model's traces to show. One that failed may have stored its bytes.
+    \* The spec may have landed a fenced session's write before, or never had it, so a store that
+    \* takes one after its fence passes here, and no other trace checks it. One that failed may have stored its bytes.
     \/ /\ l.k = "stored" /\ UNCHANGED kept
        /\ LET ws == {w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "land"}
           IN \/ (l.ok \/ ~Live(l.n)) /\ (\E w \in ws : Land(w)) /\ took' = "Land"
