@@ -26,10 +26,17 @@ beforehand, one control-plane voter and one node on one GitHub-hosted runner of 
 | write and `fdatasync`, 1 writer | 2,750 → 1,605 | 361 → 619 | 1 → 2 |
 | the same, 16 writers, a file each in one directory | 14,610 → 8,800 | 1,092 → 1,814 | 0.07 → 0.22 |
 | write and `fsync`, 1 writer | 1,613 → 1,610 | 616 → 617 | 2 → 2 |
+| write through `O_DIRECT` and `O_DSYNC`, io_uring 4 deep | 4,340 → 2,390 | 881 → 1,631 | 0.46 → 1 |
 
 The rates and latencies are means of three runs of 10 s on one machine; the counts of file syncs (of the store's and
 the control plane's files, by the kernel's `ext4_sync_file_enter`) are of two runs of 4 s on another, faster one, where the first two rows rose by the same share, 179 → 297 and 581 → 881 µs. The kernel sends the same requests
-either way: a `WRITE` and an `FSYNC` a call.
+either way: a `WRITE` and an `FSYNC` a call, and for the last row the `WRITE` alone.
+
+The last row is of the change for #452, by which an `O_DSYNC` write by asynchronous `O_DIRECT` commits before its answer;
+without it, such a write was answered before it was durable. "Without" leaves out both rules. It was measured on
+2026-12-23, three runs of 10 s on a slower machine, where the first row read 1,689 → 947 calls/s; its file syncs are of
+the same runs. The build was 24bfff1aa plus the change as it was that day, before its review; what landed since adds no
+transaction to such a write and was not measured again. The same job without `O_DSYNC` did not change: 4,337 → 4,370.
 
 ## Entries
 
