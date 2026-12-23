@@ -52,7 +52,7 @@ func TestADrainTakesTheCutBesideTheNodesOwnXattrOrRename(t *testing.T) {
 			statLate := h.scanNow(stat[0])
 			b.now = h.now
 			b.resize(ino, 10)
-			h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: vol, Inode: ino}, &h.out)
+			h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 			h.serve()
 			drain := h.reads
 			h.reads = nil
@@ -166,7 +166,7 @@ func drainBesideSetxattr(t *testing.T, p plants) string {
 	statLate := h.scanNow(stat[0])
 	b.now, b.held = h.now, false
 	b.resize(ino, 10)
-	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: vol, Inode: ino}, &h.out)
+	h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 	h.serve()
 	drain := h.reads
 	h.reads = nil
@@ -227,7 +227,7 @@ func writeAfterACut(t *testing.T, p plants, ask func(h *mount, ino uint64) uint6
 	if ask != nil {
 		h.ok(ask(h, ino))
 	}
-	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: vol, Inode: ino}, &h.out)
+	h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 	h.serve()
 
 	h.held = true
@@ -448,7 +448,7 @@ func TestADrainsNewerAnswerIsTakenAfterAnOlderStat(t *testing.T) {
 	b := otherNode(h)
 	b.held = false
 	b.resize(ino, 1)
-	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: vol, Inode: ino}, &h.out)
+	h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 	h.serve()
 	drain := h.reads
 	h.reads = nil
@@ -514,7 +514,7 @@ func TestADrainDropsTheKernelsSizeAfterTheNodesOwnCallBroughtTheCut(t *testing.T
 				h.serve()
 			}
 			h.replies = nil
-			h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: vol, Inode: ino}, &h.out)
+			h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 			h.serve()
 			if !h.invalidated(ino) {
 				t.Errorf("the drain left the kernel size %d, the node holds %d", a.Size, h.m.node(ino).attr.Size)

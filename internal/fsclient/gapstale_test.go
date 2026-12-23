@@ -231,7 +231,7 @@ func TestTheSettlersOwnAppendWaitsForItsSettle(t *testing.T) {
 	}
 	h.step()
 	h.regs = nil
-	h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: vol, Inode: ino}, &h.out)
+	h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 	h.serve()
 	for i := 0; i < 5 && h.step(); i++ {
 	}
