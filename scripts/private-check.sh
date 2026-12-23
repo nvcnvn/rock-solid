@@ -6,7 +6,8 @@
 #                                     uncommitted and untracked files; with a commit, those up to it in place of HEAD, and no file
 # It refuses private keys and access tokens by their shape everywhere, and, where the private file of scripts/dev exists
 # (~/.config/rock-solid/dev-hosts, or RS_DEV_HOSTS; scripts/dev/README.md has its format), gmail addresses and home paths, that
-# file's hosts, key names and `private` words, this machine's name and its user's. A link to a message on
+# file's hosts, key names and `private` words, this machine's name and its user's. A cloud session's machine never has that file: there it
+# refuses gmail addresses and the home paths of the repository's owner beside the keys. A link to a message on
 # lore.kernel.org passes, as does a gmail address a Reported-by: or such credits, and the user's name as the owner in the
 # repository's public names (owner/repo, owner.github.io, owner/charts) or as a commit's author. A finding names the place and
 # the kind, never the value, as the gate's logs are public too. A git failure fails it, and it says what it had no way to read.
@@ -24,8 +25,9 @@ if [ -z "$base" ] && git rev-parse -q --verify 'origin/main^{commit}' >/dev/null
 elif [ -z "$base" ]; then
 	echo "private-check: no origin/main: read only the uncommitted and untracked files, no commit" >&2
 fi
+cloud=${RS_DEV_CLOUD-$([ "${CLAUDE_CODE_REMOTE:-}" != true ] || echo 1)} # as scripts/dev/env.sh has it
 [ -r "$hosts" ] ||
-	echo "private-check: no private file (scripts/dev/README.md): looked only for keys and tokens, not for hosts, names or home paths" >&2
+	echo "private-check: no private file (scripts/dev/README.md): looked only for keys and tokens${cloud:+, gmail addresses and home paths}, not for hosts or names" >&2
 
 # One "place<TAB>line" a line. awk may end a line at a NUL, and text in two-byte characters holds one beside each.
 added() { tr -d '\0' | at=$1 awk 'BEGIN { at = ENVIRON["at"] }
@@ -69,7 +71,9 @@ if [ -r "$hosts" ]; then
 	printf "this machine's user\t%s\n" "$(id -un)" >>"$tmp/values"
 fi
 repo=${GITHUB_REPOSITORY:-$(git remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/]+/[^/]+)$#\1#' || true)}
-awk -F'\t' -v repo="$repo" -v user="$([ ! -r "$hosts" ] || id -un | tr A-Z a-z)" '
+user=
+if [ -r "$hosts" ]; then user=$(id -un); elif [ -n "$cloud" ]; then user=${repo%%/*}; fi
+awk -F'\t' -v repo="$repo" -v user="$(tr A-Z a-z <<<"$user")" '
 	function drop(s, w, i) { while ((i = index(s, w))) s = substr(s, 1, i - 1) " " substr(s, i + length(w)); return s }
 	# scan sets kinds to what s holds, and returns how many.
 	function scan(s, l, w, n) {

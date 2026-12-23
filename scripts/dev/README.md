@@ -30,7 +30,7 @@ a link to `cloud-res.py`.
 ## On a cloud machine
 
 `env.sh` takes a machine for a cloud session's when Claude Code set `CLAUDE_CODE_REMOTE=true`, as it does there and nowhere else. The scripts
-are the same; what differs is what they can reach. There is no private file `dev-hosts`, no other machine of ours and no loop that watches GitHub, and GitHub answers neither
+are the same; what differs is what they can reach. There is no private file `dev-hosts` (the private check then looks for keys, tokens, gmail addresses and the owner's home paths alone), no other machine of ours and no loop that watches GitHub, and GitHub answers neither
 GraphQL (`gh pr`, `gh issue`) nor how our runners and `MAC_RUNNERS` stand. So a run books this machine's whole cpu, less 2 GB of its memory, and
 goes to a hosted runner once there was no room for 30 s.
 
