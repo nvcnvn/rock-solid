@@ -1081,7 +1081,7 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 
 // writeItems cuts the write's blocks into items of at most one record each, or one item for a
 // whole chunk the log writes to a chunk slot; a larger write is copied into a buffer per item,
-// since a pool buffer cannot be split.
+// since a pool buffer cannot be split; the copies count in the writes' share of the pool, as it did, past it if need be.
 func (s *Store) writeItems(ctx *core.Context, o *op, first, last uint16) error {
 	pool, c := s.chunks[o.chunk].pool, s.chunks[o.chunk].id
 	count := last - first + 1
@@ -1093,7 +1093,7 @@ func (s *Store) writeItems(ctx *core.Context, o *op, first, last uint16) error {
 	src := ctx.Pool.Bytes(o.req.Buf)
 	for b := first; b <= last; b += s.maxWrite {
 		n := min(s.maxWrite, last-b+1)
-		buf, err := ctx.Pool.Alloc(int(n) * core.BlockSize)
+		buf, err := ctx.Pool.AllocShare(int(n)*core.BlockSize, 1<<62)
 		if err != nil {
 			return err
 		}

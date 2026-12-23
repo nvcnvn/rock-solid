@@ -795,6 +795,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 	case smallMember:
 		set.PoolBytes, geos, seen = 256<<20, smallMemberGeos(seed, geo), &slotsSeen{}
 	}
+	drawShare(seed, &set)
 	s := sim.New(seed, set)
 	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},
 		down: map[uint32]core.Tick{}, opened: map[uint32][]OpenedLog{}}
@@ -837,6 +838,9 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		for n := range c.reps {
 			c.reps[n].plant = c.replicaPlants
 		}
+	}
+	if plant == nil {
+		c.drawLine(seed)
 	}
 	c.inv.Register(invActivates, func() error {
 		if !f.ended {
@@ -916,7 +920,7 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		sched.apply(f)
 		if c.quiet() && !f.peering && !down() || !c.step() {
 			calm := len(f.heals) == 0 && f.crashes == [3]core.Tick{} && !f.peering && len(c.asks) == f.asked && !down()
-			if calm && f.marked() && (!busy() && f.allRecovered() && c.inactive() == nil && !c.askOpen() || idle >= 60) {
+			if calm && f.marked() && !c.inLine() && (!busy() && f.allRecovered() && c.inactive() == nil && !c.askOpen() || idle >= 60) {
 				break
 			}
 			f.tend(true)

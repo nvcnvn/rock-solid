@@ -23,17 +23,22 @@ type Pool struct {
 	// them handed out, and cleaning the last of them, which only AllocCleaning hands out, with
 	// cleaningUsed the bytes of those.
 	reserved, reserveUsed, cleaning, cleaningUsed int
+	// shared is the bytes of the buffers AllocShare handed out, and shareFull its refusal for them, one
+	// for all, as a holder that waits asks again and again.
+	shared    int
+	shareFull PoolExhaustedError
 	// refusedReserved is set when the last allocation refused was AllocReserved's.
 	refusedReserved bool
 }
 
 // poolBlock is a buffer's first block: its generation and run, the references Keep took on it
-// and not yet released, and whether its owner freed it while one was left.
+// and not yet released, whether its owner freed it while one was left, and whether AllocShare handed it out.
 type poolBlock struct {
 	gen   uint32
 	run   uint32
 	kept  uint32
 	freed bool
+	share bool
 }
 
 // NewPool hands out the whole blocks of regions, each at least a block and every one but the last
@@ -70,6 +75,26 @@ func (p *Pool) AllocReserved(n int) (IOBuf, error) { return p.alloc(n, true, fal
 // AllocCleaning is Alloc that takes the blocks ReserveCleaning kept once nothing outside the
 // reserve holds n bytes.
 func (p *Pool) AllocCleaning(n int) (IOBuf, error) { return p.alloc(n, false, true) }
+
+// AllocShare is Alloc for one kind of holder, refused once the buffers it handed out hold most bytes: they
+// pass that by one buffer at most, so a large one is not kept waiting by small ones that go on fitting. Such a
+// refusal is not counted in PoolUse, as the pool has room; its error holds until the next one.
+func (p *Pool) AllocShare(n, most int) (IOBuf, error) {
+	if p.shared >= most {
+		p.shareFull = PoolExhaustedError{Requested: n, Available: max(most-p.shared, 0)}
+		return NoBuf, &p.shareFull
+	}
+	b, err := p.Alloc(n)
+	if err == nil {
+		s := &p.blocks[b.Slot]
+		s.share = true
+		p.shared += int(s.run) * BlockSize
+	}
+	return b, err
+}
+
+// Shared is the bytes of the buffers AllocShare handed out.
+func (p *Pool) Shared() int { return p.shared }
 
 // Reserved reports whether b lies in the reserve.
 func (p *Pool) Reserved(b IOBuf) bool {
@@ -127,7 +152,7 @@ func (p *Pool) alloc(n int, reserve, cleaning bool) (IOBuf, error) {
 func (p *Pool) take(start, want int) IOBuf {
 	s := &p.blocks[start]
 	s.gen++
-	s.run = uint32(want)
+	s.run, s.share = uint32(want), false
 	p.account(start, want, BlockSize)
 	p.live++
 	return IOBuf{Slot: uint32(start), Gen: s.gen}
@@ -212,6 +237,9 @@ func (p *Pool) Shrink(b IOBuf, n int) {
 		return
 	}
 	p.account(int(b.Slot)+want, int(s.run)-want, -BlockSize)
+	if s.share {
+		p.shared -= (int(s.run) - want) * BlockSize
+	}
 	s.run = uint32(want)
 	p.low = min(p.low, int(b.Slot)+want)
 }
@@ -235,6 +263,9 @@ func (p *Pool) Release(b IOBuf) {
 
 func (p *Pool) free(b IOBuf, s *poolBlock) {
 	p.live--
+	if s.share {
+		p.shared -= int(s.run) * BlockSize
+	}
 	if slices.Contains(p.held, b) {
 		s.gen++
 		return

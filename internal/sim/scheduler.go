@@ -106,6 +106,9 @@ type Settings struct {
 	// With ClockDen above 0 every node's raw clock also runs within ±4% of real time.
 	ClockNum uint64
 	ClockDen uint64
+	// Share is the TCP driver's Config.Share for a node whose pool is size bytes, nil for no bound: a message past it
+	// waits on its link, those behind it too, and one that waited shareWait breaks the link.
+	Share func(inline []byte, size int) int
 	// MsgType names a message in the trace, read from the pool its buffer is in; nil names it by its first byte.
 	MsgType func(pool core.BufPool, m *core.Msg) uint64
 	// RebootInstantly plants a reboot that takes no time, for a run that must catch it.
@@ -207,6 +210,8 @@ type item struct {
 	// reserve is set on a recovery's image (core.Action.Reserve), which the receiver takes into its
 	// pool's reserve.
 	reserve bool
+	// held is when the message first found its share of the receiver's pool full, 0 for never.
+	held core.Tick
 }
 
 // Node is one simulated node: its clocks, disks and buffer pool, and the loops and actors of its current incarnation.
@@ -542,7 +547,7 @@ func (s *Scheduler) Take(c Choice) {
 	case ChooseDisk:
 		s.complete(s.remove(c.ref))
 	case ChooseDeliver:
-		s.deliver(s.remove(c.ref))
+		s.deliver(s.remove(c.ref), c.ref)
 	case ChoosePeerLost:
 		s.peerLost(s.remove(c.ref))
 	case ChooseTimer:

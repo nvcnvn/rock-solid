@@ -21,12 +21,15 @@ const (
 	batchBytes = 512 << 10
 	firstBatch = 64 << 10
 	// holdRetry is how often a held connection asks the pool again, and holdLimit how long it is
-	// held before it closes: under the kernel's limit for unacknowledged data, which since Linux
+	// held, nothing read or decoded, before it closes, as is a frame of which nothing more comes: under the kernel's limit for unacknowledged data, which since Linux
 	// 5.11 also ends the peer's side once our window has stayed shut that long, so the hold ends
 	// here as no_buffer rather than there as a timeout counted as a break, even with ctx.Now
 	// slewed 22.6% slow (8 s × 1.226 < 10 s).
 	holdRetry = core.Tick(10_000)
 	holdLimit = core.PeerTimeout * 8 / 10
+	// tightFor is how long after a hold a read takes no more than copyMax ahead of its frame, so many
+	// more links can wait with what they read ahead within maxHeld.
+	tightFor = core.Tick(1_000_000)
 	// maxHeld bounds the bytes all of a driver's held connections keep on the Go heap.
 	maxHeld = 4 << 20
 	// maxQueued is the bytes queued on one connection at which a send ends it, so it holds at most
@@ -50,6 +53,10 @@ type Config struct {
 	// Seed seeds the driver's backoff jitter and names its incarnation, so it must differ
 	// between the loop's starts.
 	Seed uint64
+	// Share is the bytes of the pool past which the data of messages it bounds takes no more, for one that starts
+	// with inline, 0 for one it does not bound, and nil for no bound: its connection is then held, as when the pool
+	// has no buffer.
+	Share func(inline []byte) int
 }
 
 // Driver is a loop's network driver: one connection per peer loop, opened on demand by the first
@@ -70,8 +77,11 @@ type Driver struct {
 	index  map[core.NodeID]int
 	peers  []peer
 	conns  []conn
-	lost   []int
-	frees  []core.IOBuf
+	// heldLast is when a connection last waited for a buffer, and stallAt when endStalled next looks, 0 for never.
+	heldLast, stallAt core.Tick
+
+	lost  []int
+	frees []core.IOBuf
 	// acceptFails counts the accepts failed in a row on a lasting error.
 	acceptFails int
 	ev          core.Event
@@ -116,7 +126,9 @@ type conn struct {
 	peer   int
 	dialed bool
 	dec    decoder
-	// held is set while c waits for a buffer, since heldAt: stash is what was read but not yet
+	// moved is when bytes of a partial frame were last read, or c last stopped waiting for a buffer.
+	moved core.Tick
+	// held is set while c waits for a buffer, since heldAt or the last bytes read or decoded since: stash is what was read but not yet
 	// decoded; the frames sent since and not yet queued are over, their heads and inline bytes,
 	// and bufs, their data; need is the run it waits for.
 	held   bool
@@ -157,7 +169,7 @@ func (d *Driver) add(c loop.ConnID, cs conn) {
 	for len(d.conns) <= c.Slot() {
 		d.conns = append(d.conns, conn{peer: -1})
 	}
-	cs.id, cs.open = c, true
+	cs.id, cs.open, cs.dec.share = c, true, d.cfg.Share
 	d.conns[c.Slot()] = cs
 }
 
@@ -249,6 +261,10 @@ func (d *Driver) Read(c loop.ConnID, scratch []byte) {
 	if cs == nil || !d.unload(c) {
 		return
 	}
+	now := d.L.Context().Now
+	if d.heldLast != 0 && now-d.heldLast < tightFor {
+		scratch = scratch[:min(copyMax, len(scratch))]
+	}
 	stash := cs.stash
 	in := stash
 	cs.stash = nil
@@ -271,10 +287,16 @@ func (d *Driver) Read(c loop.ConnID, scratch []byte) {
 			}
 			return
 		case ok:
+			cs.heldAt = now
 			d.onFrame(c)
 			continue
 		case !more:
-			cs.held = false
+			if cs.held {
+				cs.held, cs.moved = false, now
+			}
+			if cs.dec.data != core.NoBuf && d.stallAt == 0 {
+				d.stallAt = now + holdLimit
+			}
 			return
 		}
 		v, size := cs.dec.space(pool, scratch)
@@ -282,6 +304,9 @@ func (d *Driver) Read(c loop.ConnID, scratch []byte) {
 		if ended {
 			d.Closed(c)
 			return
+		}
+		if n > 0 {
+			cs.heldAt, cs.moved = now, now
 		}
 		in = scratch[:cs.dec.read(n)]
 		more = n == size
@@ -776,6 +801,7 @@ func (d *Driver) refuse(c loop.ConnID, why trace.Close) bool {
 // their handlers defer wait for the next pass.
 func (d *Driver) Flush() bool {
 	d.free()
+	d.endStalled()
 	n := len(d.lost)
 	for k := range n {
 		i := d.lost[k]
@@ -787,4 +813,32 @@ func (d *Driver) Flush() bool {
 	}
 	d.lost = d.lost[:copy(d.lost, d.lost[n:])]
 	return len(d.lost) > 0
+}
+
+// endStalled closes each connection whose frame has a buffer but got no byte for holdLimit: its peer's process
+// stopped inside the frame while its kernel answers keepalives, so no timeout of the socket's ends it. A process stopped itself finds the bytes
+// that came meanwhile first, as a pass reads before its Flush, and a connection held is hold's to end. The passes a
+// loop makes for its own timers, one a second or more, are the ones that look.
+func (d *Driver) endStalled() {
+	now := d.L.Context().Now
+	if d.stallAt == 0 || now < d.stallAt {
+		return
+	}
+	d.stallAt = 0
+	for i := range d.conns {
+		cs := &d.conns[i]
+		switch {
+		case !cs.open || cs.dec.data == core.NoBuf:
+		case !cs.held && now-cs.moved >= holdLimit:
+			d.fail(cs.id, trace.CloseStalled)
+		default:
+			at := now + holdLimit
+			if !cs.held {
+				at = cs.moved + holdLimit
+			}
+			if d.stallAt == 0 || at < d.stallAt {
+				d.stallAt = at
+			}
+		}
+	}
 }

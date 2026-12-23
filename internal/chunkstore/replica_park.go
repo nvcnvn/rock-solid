@@ -12,14 +12,9 @@ import (
 const parkFor = 8 * RetryAfter
 
 // maxTableWaits is how many messages wait for a placement table newer than the replica's before it
-// refuses or drops more; past parkShare of the loop's pool in the buffers every parked message holds,
-// it refuses or drops one more that holds a buffer. A write carries up to a chunk, 4 MiB, so the count
-// alone would let 16 forged writes fill a device loop's 64 MiB pool. The client writes every lead
-// holds take at most parkShare of the pool too, past which a write that would be held is refused.
-const (
-	maxTableWaits = 64
-	parkShare     = 4
-)
+// refuses or drops more, which bounds those with no buffer. roomToKeep bounds the bytes of clients' writes, and
+// the members' share those of any other: a dropped copy costs its member the interval, so they get all of it.
+const maxTableWaits = 64
 
 // parkedMsg is a message waiting for a table: epoch is the placement table's it waits for, kind and
 // id the request's, at when it first waited, or ask the FetchSessions it first waited on for a session
@@ -45,7 +40,7 @@ func (r *Replica) park(ctx *core.Context, ev *core.Event, epoch uint64, out *Rep
 	p := parkedMsg{epoch: epoch, kind: Kind(frame[1]), id: core.RequestID(le.Uint64(frame[2:])), at: ctx.Now, peer: ev.Peer, msg: ev.Msg}
 	i := slices.IndexFunc(r.parked, func(q parkedMsg) bool { return q.ask == 0 && q.peer == p.peer && q.kind == p.kind && q.id == p.id })
 	switch {
-	case r.expiring || i < 0 && (r.tableWaits() >= maxTableWaits || ev.Msg.Buf != core.NoBuf && r.parkedBytes(ctx)+len(ctx.Pool.Bytes(ev.Msg.Buf)) > ctx.Pool.Size()/parkShare):
+	case r.expiring || i < 0 && (r.tableWaits() >= maxTableWaits || p.kind == KindWrite && !r.roomToKeep(ctx, ev.Msg.Buf) || ev.Msg.Buf != core.NoBuf && r.parkedBytes(ctx)+len(ctx.Pool.Bytes(ev.Msg.Buf)) > ctx.Pool.Size()/copyShare):
 		if p.kind == KindWrite || p.kind == KindPunch || p.kind == KindRead {
 			return false
 		}
@@ -133,7 +128,7 @@ func (r *Replica) unpark(ctx *core.Context, out *ReplicaOutput) {
 // table, a client's write or read whose floor is above that table, or a recovery read at a store
 // holding none, until the replica holds a table that knows it, a member's resent write replacing its
 // copy. It reports false, for the caller to refuse ev, once a table read since it first waited has
-// answered, or when maxSessionWaits messages already wait.
+// answered, when maxSessionWaits messages already wait, or when a client's finds no roomToKeep it.
 func (r *Replica) parkSessions(ctx *core.Context, ev *core.Event, k PoolChunk, version uint64, out *ReplicaOutput) bool {
 	if r.unparked != 0 && r.unparked <= r.answered {
 		return false
@@ -148,7 +143,7 @@ func (r *Replica) parkSessions(ctx *core.Context, ev *core.Event, k PoolChunk, v
 		p.ask = r.parked[i].ask
 		freeBuf(ctx, r.parked[i].msg.Buf)
 		r.parked[i] = p
-	case r.sessionWaits() >= maxSessionWaits:
+	case r.sessionWaits() >= maxSessionWaits || version == 0 && !r.roomToKeep(ctx, ev.Msg.Buf):
 		return false
 	default:
 		if p.ask == 0 {

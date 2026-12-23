@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -18,6 +19,10 @@ type poolLoad struct {
 	blocks   int
 	inFlight int
 	open     map[uint64]bool
+	// share is the writes' of the pool, as on a storage loop (WriteShare), which then sends each to two members
+	// from a buffer copies holds until it is answered; 0 for no bound and no copies.
+	share  int
+	copies map[uint64]core.IOBuf
 	// peak is the most of the pool, in bytes, the store held beside the writes.
 	peak int
 }
@@ -32,14 +37,18 @@ func newPoolLoad(t *testing.T, geo disklog.Geometry, pool, chunks, blocks, inFli
 	p.ReserveCleaning(recovery, cleaning)
 	h := newHarnessWithPool(t, cfg, geo, p, sim.DefaultDiskSettings())
 	h.light, h.timed, h.merging = true, true, true
-	return &poolLoad{harness: h, r: core.NewRand(7), chunks: chunks, blocks: blocks, inFlight: inFlight, open: map[uint64]bool{}}
+	return &poolLoad{harness: h, r: core.NewRand(7), chunks: chunks, blocks: blocks, inFlight: inFlight, open: map[uint64]bool{}, copies: map[uint64]core.IOBuf{}}
 }
 
 func (l *poolLoad) send(c, off int) bool {
-	if len(l.open) == l.inFlight {
+	if len(l.open) == l.inFlight || l.pool.Available() < l.blocks*core.BlockSize {
 		return false
 	}
-	buf, err := l.pool.Alloc(l.blocks * core.BlockSize)
+	alloc := l.pool.Alloc
+	if l.share > 0 {
+		alloc = func(n int) (core.IOBuf, error) { return l.pool.AllocShare(n, l.share) }
+	}
+	buf, err := alloc(l.blocks * core.BlockSize)
 	if err != nil {
 		return false
 	}
@@ -49,6 +58,11 @@ func (l *poolLoad) send(c, off int) bool {
 	}
 	id := l.id()
 	l.open[id] = true
+	if l.share > 0 {
+		if l.copies[id], err = l.pool.Alloc(2 * l.blocks * core.BlockSize); err != nil {
+			l.t.Fatalf("no buffer for the copies of a write beside %d others: %v", len(l.open), err)
+		}
+	}
 	l.s.Write(&l.ctx, Request{ID: id, Pool: testPool, Chunk: chunk(uint32(c)), Off: uint32(off * core.BlockSize), Len: uint32(len(b)), Buf: buf}, &l.out)
 	l.take()
 	return true
@@ -113,6 +127,49 @@ func TestWritesHoldingEveryBufferLeaveSomeToTheWorkThatFreesTheLog(t *testing.T)
 			t.Parallel()
 			newPoolLoad(t, disklog.Geometry{SegmentBlocks: 64, SegmentCount: 1024}, 16<<20, c.chunks, 16, 1<<20).run(c.rewrite)
 		})
+	}
+}
+
+// More writes in flight than the pool holds leave a client's read its buffer: they stop at their share of the pool.
+func TestReadsFindBuffersBesideMoreWritesThanThePoolHolds(t *testing.T) {
+	t.Parallel()
+	const pool = 16 << 20
+	l := newPoolLoad(t, disklog.Geometry{SegmentBlocks: 64, SegmentCount: 1024}, pool, 14, 16, 1<<20)
+	frame := appendHead(nil, KindWrite, 1)
+	l.share = WriteShare(frame, pool)
+	reads, answered, next := map[uint64]bool{}, 0, core.Tick(0)
+	for n := 0; n < 1<<13 || len(reads) > 0; {
+		for n < 1<<13 && l.send(int(l.r.Below(14)), int(l.r.Below(64))*16) {
+			n++
+		}
+		if n < 1<<13 && l.ctx.Now >= next {
+			next = l.ctx.Now + 5_000
+			reads[l.read(chunk(uint32(l.r.Below(14))), 0, core.BlockSize)] = true
+		}
+		if !l.step() {
+			l.tick(second / 10)
+			l.s.OnEvent(&l.ctx, &core.Event{Kind: core.EvTimer, Timer: AdmitTimer}, &l.out)
+			l.take()
+		}
+		for id := range l.open {
+			if _, ok := l.replies[id]; ok {
+				l.pool.Free(l.copies[id])
+				delete(l.open, id)
+			}
+		}
+		for id := range reads {
+			if rp, ok := l.replies[id]; ok {
+				if rp.Err != nil {
+					t.Fatalf("a read beside %d writes, with %d bytes of the pool free: %v", len(l.open), l.pool.Available(), rp.Err)
+				}
+				l.pool.Free(rp.Buf)
+				delete(reads, id)
+				answered++
+			}
+		}
+	}
+	if answered < 100 {
+		t.Fatalf("%d reads", answered)
 	}
 }
 
@@ -189,5 +246,67 @@ func TestTheCleaningReserveHoldsARecordBesideTwoPieces(t *testing.T) {
 				t.Fatalf("pieces at blocks %d and %d of the %d leave no run of %d", a, b, reserve, record)
 			}
 		}
+	}
+}
+
+// A disk that fails every other read of its cleaner, or all from some point on, neither leaves a write without an
+// answer nor has the cleaner read without end: a pass that freed nothing rests it.
+func TestACleanerOnADiskThatFailsManyReadsStops(t *testing.T) {
+	for _, every := range []int{2, 3, 1} {
+		t.Run(fmt.Sprintf("one read in %d", every), func(t *testing.T) {
+			l := newPoolLoad(t, disklog.Geometry{SegmentBlocks: 64, SegmentCount: 1024}, 16<<20, 26, 16, 1<<20)
+			l.run(1 << 14)
+			l.s.plant.noAdmission = true
+			reads, failed := 0, 0
+			l.disk.Inject(sim.Fault{Effect: sim.FailIO, When: func(op sim.DiskOp, _ *core.Rand) bool {
+				if op.Kind != core.ActDiskRead || op.IO&cleanIOBit == 0 || op.IO&relogIOBit != 0 {
+					return false
+				}
+				if reads++; reads%every == 0 {
+					failed++
+					return true
+				}
+				return false
+			}})
+			before, start := l.s.CleanStats(), l.ctx.Now
+			sent, ok, refused, last := 0, 0, 0, l.ctx.Now
+			for sent < 1<<13 || len(l.open) > 0 {
+				for sent < 1<<13 && l.send(int(l.r.Below(26)), int(l.r.Below(64))*16) {
+					sent++
+				}
+				if !l.step() {
+					l.tick(second / 10)
+					l.s.OnEvent(&l.ctx, &core.Event{Kind: core.EvTimer, Timer: AdmitTimer}, &l.out)
+					l.take()
+				}
+				for id := range l.open {
+					if rp, done := l.replies[id]; done {
+						if last = l.ctx.Now; rp.Err == nil {
+							ok++
+						} else {
+							refused++
+						}
+						delete(l.open, id)
+					}
+				}
+				if l.ctx.Now-last > 60*second {
+					t.Fatalf("%d writes unanswered for a minute", len(l.open))
+				}
+			}
+			after := l.s.CleanStats()
+			t.Logf("%d writes OK, %d refused in %d ms; %d reads of the cleaner, %d failed, %d passes", ok, refused, (l.ctx.Now-start)/1000, reads, failed, after.Passes-before.Passes)
+			// With no write left it comes to rest, once it has its stock of free segments or gave up.
+			for was := -1; was != reads; {
+				was = reads
+				for range 200 {
+					if !l.step() {
+						l.tick(second / 10)
+					}
+				}
+				if l.ctx.Now-last > 600*second {
+					t.Fatalf("the cleaner still reads 10 minutes after the last write, %d times in all", reads)
+				}
+			}
+		})
 	}
 }
