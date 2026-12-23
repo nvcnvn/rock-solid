@@ -106,6 +106,7 @@ var everyName = []string{
 	"1000269 2 output pass=98 File ino=9 session=7 step=9 v=8192 w=4096",
 	"1000269 0 output pass=98 Rot disk=2 chunk=9 block=3 version=4294967298",
 	"1000270 0 output pass=99 Left pg=1 disk=2",
+	"1000271 0 output pass=100 Purge ino=9 step=5 a=0 b=4 c=1",
 }
 
 const scenarioExample = `1000250 2 syscall pass=81 epoll_wait ready=3

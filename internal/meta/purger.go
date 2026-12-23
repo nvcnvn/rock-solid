@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // The purger is docs/design/freeing-space.md and models/purge's Scan, PurgeSend, PunchLand,
@@ -155,6 +156,7 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 	i := slices.IndexFunc(sv.purgers, func(p purger) bool { return p.group == s.group })
 	if !s.serving() {
 		if i >= 0 {
+			sv.reg.trace.note(0, trace.PurgeDropped, sv.purgers[i].term, 0, 0)
 			sv.purgers = slices.Delete(sv.purgers, i, i+1)
 		}
 		return dst
@@ -165,6 +167,7 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 	}
 	p := &sv.purgers[i]
 	if t := s.raft.Term(); p.term != t {
+		sv.reg.trace.note(0, trace.PurgeDropped, p.term, 0, 0)
 		*p = purger{group: s.group, term: t, run: p.run[:0], flight: p.flight[:0], cursor: p.cursor, moved: ctx.Now,
 			passAt: p.passAt, passSlots: p.passSlots, passLast: p.passLast, lastSlots: p.lastSlots, lastPass: p.lastPass}
 	}
@@ -177,6 +180,7 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 	if p.failed {
 		if len(p.flight) == 0 {
 			p.run, p.failed = p.run[:0], false
+			sv.reg.trace.note(0, trace.PurgeAbandoned, 0, 0, 0)
 			if !p.woken || p.refused {
 				p.idle = ctx.Now + PurgeIdle
 			}
@@ -219,13 +223,14 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 		sv.next++
 		k := decodePurgeKey(e.key)
 		pp := PurgePunch{Token: ServerToken | sv.next, Session: chunkstore.PurgerSession(s.group), Incarnation: p.term, Pool: p.pool,
-			Volume: k.volume, Inode: binary.BigEndian.Uint64(e.key[len(e.key)-8:]), Index: uint32(c), Off: off}
+			Volume: k.volume, Inode: purgeInode(e.key), Index: uint32(c), Off: off}
 		if sv.pplant.noTerm {
 			pp.Incarnation = 1
 		}
 		if !sv.pplant.noFloor {
 			pp.Floor = sv.reg.sess.Acked
 		}
+		sv.reg.trace.note(pp.Inode, trace.PurgePunch, uint64(pp.Index)<<32|uint64(pp.Off), pp.Token, pp.Floor)
 		dst = append(dst, pp)
 		p.flight = append(p.flight, pp.Token)
 		p.step++
@@ -269,6 +274,7 @@ func (sv *Server) Punched(token uint64, ok bool) {
 		if j := slices.Index(p.flight, token); j >= 0 {
 			p.flight = slices.Delete(p.flight, j, j+1)
 			p.failed, p.refused = p.failed || !ok, p.refused || !ok
+			sv.reg.trace.note(0, trace.PurgePunched, token, bit(ok), 0)
 			return
 		}
 	}
@@ -335,12 +341,20 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 	}
 	p := &sv.purgers[j]
 	p.txn = 0
+	ok := a.Err == nil && a.Result.FailedCheck < 0
+	if !t.progress {
+		sv.reg.trace.note(0, trace.PurgeRemoved, bit(ok), 0, 0)
+	}
 	switch {
-	case a.Err != nil || a.Result.FailedCheck >= 0:
+	case !ok:
 		p.failed = true
+		if t.progress {
+			sv.reg.trace.note(purgeInode(p.run[p.at].key), trace.PurgeProgressed, 0, 0, 0)
+		}
 	case t.progress:
 		e := &p.run[p.at]
 		again := bytes.Equal(e.key, p.wrote.key) && !p.others
+		sv.reg.trace.note(purgeInode(e.key), trace.PurgeProgressed, bit(again), 1, 0)
 		e.work = e.work.From(p.step)
 		e.read, p.step, p.progressed = e.work, 0, true
 		p.wrote = runEntry{key: append(p.wrote.key[:0], e.key...), read: e.read}
@@ -444,7 +458,9 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 	p.at, p.step, p.refused, p.pending = 0, 0, false, 0
 	if !p.hinted {
 		if run, err := sv.scanHints(s, p); run || err {
-			p.hinted = run
+			if p.hinted = run; run {
+				sv.traceRun(p)
+			}
 			return run
 		}
 	}
@@ -508,6 +524,7 @@ func (sv *Server) scanPurges(ctx *core.Context, s *Shard, p *purger) bool {
 			p.cursor = append(p.cursor[:0], SpaceFS+1)
 		}
 		if len(p.run) > 0 {
+			sv.traceRun(p)
 			p.others = p.others || !bytes.Equal(p.run[0].key, p.wrote.key)
 			return true
 		}
@@ -612,6 +629,9 @@ func appendFSHead(dst []byte, volume uint32, inode uint64) []byte {
 func appendSlotTag(dst []byte, volume uint32, slot uint64, tag byte) []byte {
 	return append(appendFSHead(dst, volume, slot), tag)
 }
+
+// purgeInode is the inode purge key k names.
+func purgeInode(k []byte) uint64 { return binary.BigEndian.Uint64(k[len(k)-8:]) }
 
 // after is the least key above k.
 func after(k []byte) []byte { return append(k[:len(k):len(k)], 0) }

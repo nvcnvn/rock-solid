@@ -10,6 +10,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // maxBatchBytes is max_group_commit_bytes, the most Txns one log entry carries.
@@ -31,6 +32,8 @@ type Config struct {
 	Tree lsm.Config
 	// State is the state a checkpoint's runs restored, which the shard takes, or nil for an empty one.
 	State *State
+	// Trace takes the records of the Txns the replica applies, nil for none.
+	Trace func(trace.Record)
 	// CheckEvery is consistency_interval, ConsistencyInterval if 0.
 	CheckEvery core.Tick
 	// CheckBudget is the hash budget the replicas on the shard's loop share, its own if nil.
@@ -69,6 +72,7 @@ type Shard struct {
 	state *State
 	id    uint64
 	group uint64
+	trace tracer
 	// out is the output of the call in progress, which answers go to.
 	out *Output
 	// batch holds the Txns gathered for the next entry, and queued their tokens.
@@ -130,7 +134,7 @@ func NewShard(cfg Config) (*Shard, error) {
 			return nil, err
 		}
 	}
-	s := &Shard{state: st, log: cfg.Raft.Storage, id: cfg.Raft.ID, group: cfg.Raft.Group}
+	s := &Shard{state: st, log: cfg.Raft.Storage, id: cfg.Raft.ID, group: cfg.Raft.Group, trace: cfg.Trace}
 	s.newest = newestFormat(cfg.Release)
 	s.cmp.every = cfg.CheckEvery
 	if s.cmp.every == 0 {
@@ -467,11 +471,13 @@ func (s *Shard) applyEntry(e *raftpb.Entry) {
 		b, _ = decodeTxn(b, &s.txn)
 		if !mine {
 			_ = s.state.Apply(&s.txn, &s.res)
+			s.traceTxn(e.Index, n)
 			continue
 		}
 		a := s.answer(s.sent[s.head])
 		s.head++
 		a.Err = s.state.Apply(&s.txn, &a.Result)
+		s.traceTxn(e.Index, n)
 	}
 	if mine {
 		s.settle(n, ErrMalformed)
