@@ -18,8 +18,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// restoreMeta restores cfg.From: it refuses an export that does not verify, lists the chunks on
-// cfg.Disks no inode of the export names, and, given the control plane, replaces every metadata
+// restoreMeta restores cfg.From: it refuses an export that does not verify, lists what cfg.Disks
+// hold and lost of the export's files, and, given the control plane, replaces every metadata
 // group with an empty one once the operator confirms it on stdin, waits for the nodes to place
 // them, and loads them with the export's pairs.
 func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
@@ -32,7 +32,7 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 	}
 	_, _ = fmt.Fprintf(stdout, "export %s: %d keys, verified\n", cfg.From, keys)
 	if len(cfg.Disks) > 0 {
-		if err := listUnnamed(cfg.From, cfg.Disks, stdout); err != nil {
+		if err := listDisks(cfg.From, cfg.Disks, stdout); err != nil {
 			return err
 		}
 	}
@@ -45,7 +45,7 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 	case err != nil:
 		_, _ = fmt.Fprintf(stdout, "which volumes of the export the disks are freeing now is not known (%v): the files of one may come back with holes, which read as zeros\n", err)
 	case len(holed) > 0:
-		_, _ = fmt.Fprintf(stdout, "the disks are freeing these volumes of the export now, which the restore ends: %s. What they free until every storage node is stopped is gone, so stop the nodes at once\n", strings.Join(holed, ", "))
+		_, _ = fmt.Fprintf(stdout, "the disks are freeing these volumes of the export now, which the restore ends: %s. What they free until every storage node is stopped is gone, so stop the nodes at once; -disks, run on each host before you go on, lists the files that lost data\n", strings.Join(holed, ", "))
 	}
 	if again {
 		_, _ = fmt.Fprint(stdout, namedBefore)
@@ -98,7 +98,7 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 		return unfinished(err)
 	}
 	if len(holed) > 0 {
-		_, _ = fmt.Fprintf(stdout, "these volumes were being deleted, so a file of theirs may have holes, which read as zeros: %s. Compare their files with another copy before you use them\n", strings.Join(holed, ", "))
+		_, _ = fmt.Fprintf(stdout, "these volumes were being deleted, so a file of theirs may have holes, which read as zeros: %s. Compare with another copy the files -disks listed, or all of theirs if it was not run\n", strings.Join(holed, ", "))
 	}
 	if again {
 		_, _ = fmt.Fprint(stdout, namedBefore)
@@ -350,83 +350,6 @@ func loadExport(cfg metaConfig, m *meta.Membership, end time.Time, stdout io.Wri
 			return fmt.Errorf("group %d: the load's last Txn answered %+v, %w", g.ID, r, cmp.Or(err, errOtherRestore))
 		}
 		_, _ = fmt.Fprintf(stdout, "group %d: loaded %d keys\n", g.ID, counts[g.ID])
-	}
-	return nil
-}
-
-// fileChunks is what an export says of a file's chunks: its attributes and its pending purge entry.
-type fileChunks struct {
-	attr  meta.Attr
-	purge meta.Purge
-}
-
-// names reports that the export names chunk i of the file: below its allocation end or its size's
-// end, or in its purge entry's range, outside the hole of each.
-func (f *fileChunks) names(i uint64) bool {
-	a, p := &f.attr, &f.purge
-	return i < max(a.AllocEnd, meta.Chunks(a.Size)) && (i < a.HoleLo || i >= a.HoleHi) ||
-		p.Start/core.ChunkSize <= i && i < p.End && (i < p.HoleLo || i >= p.HoleHi)
-}
-
-// listUnnamed prints each chunk on the stopped disks no inode or purge entry of the export at path
-// names, in each pool a volume of the export is in.
-func listUnnamed(path string, disks []string, stdout io.Writer) error {
-	files := map[core.ChunkID]*fileChunks{}
-	file := func(vol uint32, inode uint64) *fileChunks {
-		id := core.ChunkID{Volume: core.VolumeID(vol), Inode: core.InodeID(inode)}
-		if files[id] == nil {
-			files[id] = &fileChunks{}
-		}
-		return files[id]
-	}
-	var pools []core.PoolID
-	err := readExport(path, func(b *meta.ExportBlock) error {
-		for _, kv := range b.KVs {
-			var k meta.Key
-			if meta.DecodeKey(kv.Key, &k) != nil {
-				continue
-			}
-			switch {
-			case k.Space == meta.SpaceVolume && k.Tag == meta.VolumeRecord && k.Volume != 0:
-				if v, err := meta.DecodeVolume(kv.Value); err == nil && !slices.Contains(pools, v.Pool) {
-					pools = append(pools, v.Pool)
-				}
-			case k.Space == meta.SpaceFS && k.Tag == meta.InodeAttr:
-				if f := file(k.Volume, k.Inode); meta.DecodeAttr(kv.Value, &f.attr) != nil {
-					f.attr = meta.Attr{}
-				}
-			case k.Space == meta.SpaceFS && k.Tag == meta.SlotPurge:
-				if p, err := meta.DecodePurge(kv.Value); err == nil {
-					file(k.Volume, k.ID).purge = p
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	for _, d := range disks {
-		var unnamed []core.ChunkID
-		var held int
-		_, err := inspectWith(d, 1, func(st *chunkstore.Store) {
-			for _, pool := range pools {
-				for _, c := range st.HeldChunks(nil, pool) {
-					held++
-					f := files[core.ChunkID{Volume: c.Volume, Inode: c.Inode}]
-					if f == nil || !f.names(uint64(c.Index)) {
-						unnamed = append(unnamed, c)
-					}
-				}
-			}
-		})
-		if err != nil {
-			return fmt.Errorf("disk %s: %w", d, err)
-		}
-		_, _ = fmt.Fprintf(stdout, "disk %s: %d chunks, %d of them named by no inode of the export\n", d, held, len(unnamed))
-		for _, c := range unnamed {
-			_, _ = fmt.Fprintf(stdout, "  unnamed chunk: volume %d inode %#x chunk %d\n", c.Volume, c.Inode, c.Index)
-		}
 	}
 	return nil
 }

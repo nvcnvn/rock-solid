@@ -292,8 +292,8 @@ type plants struct {
 	// again fails on the chunks it deleted or never had written (the purge model's
 	// neg-missing-punch-fails).
 	missingPunchFails, failCheck, failMerge bool
-	// failChecks fails every flush's run check.
-	failChecks bool
+	// failChecks fails every flush's run check; heldMappedOnly has HeldChunks leave out what replay holds back.
+	failChecks, heldMappedOnly bool
 	// noAdmission admits every chunk write at once, however few segments are free, and
 	// copiesOnly measures the cleaner's rate net of its copied blocks alone.
 	noAdmission bool

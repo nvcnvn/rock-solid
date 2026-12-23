@@ -136,7 +136,7 @@ func parseMeta(args []string) (metaConfig, error) {
 	fs.DurationVar(&cfg.Every, "every", 24*time.Hour, "how often the export runs")
 	fs.StringVar(&cfg.From, "from", "", "the export a restore loads")
 	fs.BoolVar(&cfg.Yes, "yes", false, "restore: skip the confirm")
-	disks := fs.String("disks", "", "the stopped disks a restore lists unnamed chunks of, comma-separated")
+	disks := fs.String("disks", "", "the stopped disks to list the lost files and unnamed chunks of, comma-separated")
 	replace := fs.Uint("node", 0, "the fenced voter replace-voter replaces")
 	with := fs.String("with", "", "the voter replace-voter adds, as node=host:port")
 	readdress := fs.String("voter", "", "the voter voter-addr corrects, at its new address, as node=host:port")

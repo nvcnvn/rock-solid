@@ -11,7 +11,6 @@ import (
 )
 
 func exportOf(t *testing.T, keys ...[]byte) string {
-	slices.SortFunc(keys, bytes.Compare)
 	var kvs []meta.KV
 	attr := meta.AppendAttr(nil, &meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2})
 	for _, k := range keys {
@@ -21,6 +20,13 @@ func exportOf(t *testing.T, keys ...[]byte) string {
 		}
 		kvs = append(kvs, meta.KV{Key: k, Value: v})
 	}
+	return exportPairs(t, kvs)
+}
+
+// exportPairs is an export file of one group that holds kvs.
+func exportPairs(t *testing.T, kvs []meta.KV) string {
+	t.Helper()
+	slices.SortFunc(kvs, func(a, b meta.KV) int { return bytes.Compare(a.Key, b.Key) })
 	f := []byte(meta.ExportMagic)
 	var err error
 	for _, b := range []meta.ExportBlock{{Kind: meta.ExportGroup, Group: 1, Index: 1}, {Kind: meta.ExportKVs, KVs: kvs}, {Kind: meta.ExportGroupEnd, Count: uint64(len(kvs))}, {Kind: meta.ExportEnd, Count: 1, At: 1}} {
