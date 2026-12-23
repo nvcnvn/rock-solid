@@ -5,7 +5,7 @@
   "moves_to_next_voter_in_us": 0,
   "reports_to": 0,
   "session_table_version": 0,
-  "shard_map_version": 4,
+  "shard_map_version": 3,
   "table_epoch": 4
  },
  "ctl": {
@@ -28,14 +28,14 @@
    },
    {
     "class": "ssd",
-    "device": "1280",
+    "device": "1281",
     "disk": 2,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "11697860625778796333",
+    "log": "4312775216440299822",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -43,14 +43,14 @@
    },
    {
     "class": "ssd",
-    "device": "1281",
+    "device": "1280",
     "disk": 3,
     "down_age_us": 0,
     "drain": false,
     "gone": false,
     "hold": false,
     "hold_left_us": 0,
-    "log": "4312775216440299822",
+    "log": "11697860625778796333",
     "maintenance": false,
     "maintenance_left_us": 0,
     "node": 5,
@@ -148,7 +148,7 @@
     ]
    }
   ],
-  "shard_map_version": 4,
+  "shard_map_version": 3,
   "table": {
    "epoch": 4,
    "pools": [
@@ -192,7 +192,7 @@
          "mark": "up"
         },
         {
-         "disk": 2,
+         "disk": 1,
          "leaving": false,
          "mark": "up"
         }
@@ -236,7 +236,7 @@
          "mark": "up"
         },
         {
-         "disk": 1,
+         "disk": 2,
          "leaving": false,
          "mark": "up"
         }
@@ -280,7 +280,7 @@
          "mark": "up"
         },
         {
-         "disk": 2,
+         "disk": 1,
          "leaving": false,
          "mark": "up"
         }
@@ -324,7 +324,7 @@
          "mark": "up"
         },
         {
-         "disk": 1,
+         "disk": 2,
          "leaving": false,
          "mark": "up"
         }
@@ -346,29 +346,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3208779,
+   "given_left_us": 3333828,
    "given_support": 1,
-   "held_left_us": 2034036,
+   "held_left_us": 2088042,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 2,
-   "rate_bound_ppm": 987565,
+   "rate_bound_ppm": 987563,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3658647,
+   "given_left_us": 3665529,
    "given_support": 1,
-   "held_left_us": 1951360,
+   "held_left_us": 2005374,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 30669,
+   "margin_ppm": 30667,
    "peer_loop": 0,
    "peer_node": 3,
-   "rate_bound_ppm": 1025669,
+   "rate_bound_ppm": 1025667,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": true
@@ -380,11 +380,11 @@
    "last_no_buffer_run_bytes": 0,
    "loop": 0,
    "no_buffer_closes": 0,
-   "pool_bytes": 83951616,
+   "pool_bytes": 94437376,
    "pool_largest_free_bytes": 33427456,
    "pool_live_buffers": 2,
    "pool_refused": 0,
-   "pool_reserve_bytes": 50397184,
+   "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
    "pool_used_bytes": 126976,
    "pool_wait_bytes": 0,
@@ -396,7 +396,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 25026067,
+  "boottime_us": 23972061,
   "flags": null,
   "hosts": [
    {
@@ -411,7 +411,7 @@
    }
   ],
   "id": 1,
-  "monotonic_raw_us": 23964015,
+  "monotonic_raw_us": 22982144,
   "release": 1,
   "roles": [
    "control-plane"
@@ -429,16 +429,16 @@
  },
  "replicas": [
   {
-   "applied": 12,
-   "commit": 12,
+   "applied": 11,
+   "commit": 11,
    "group": 7,
    "hung_after_us": 1000000,
    "id": 1,
-   "leader": 2,
+   "leader": 3,
    "leader_changes": [
     {
-     "age_us": 15001321,
-     "leader": 2,
+     "age_us": 13943603,
+     "leader": 3,
      "term": 1
     }
    ],
