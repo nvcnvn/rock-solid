@@ -75,6 +75,9 @@ When each run happens in CI is under **Continuous integration** below.
 | | `HaltedStill` | `raftshard`'s `invHaltedStill`, for votes and appends after a restart; the auditor's `NamedHalted` on the nodes run, for the applied index. A halted leader's snapshot has no run: `raftshard`'s `TestAHaltedLeaderSendsNoSnapshot` and `meta`'s `TestAHaltedLeaderSendsNoSnapshotOfItsState` |
 | Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded`, `LevelNeverDown` | `node`'s `invKinds`, `invOld` and `invReads` for the first, third and fourth, on a nodes run that upgrades, rolls back and finalizes; scripted tests for the others |
 | Volume deletion | `NoChunkOfDeletedVolume` | `chunkstore`'s `invVolumeSwept`, over sweepers that restart mid-sweep |
+| Lost writes | `FsyncHonest` | `fsclient`'s `invLossReported` |
+| | `NoStaleRead`, `NeverBuiltOnLoss` | `fsclient`'s `invLossUnread`, for the reads; for the sizes none yet, **A size from before a loss fails too** ([phase 6 restarts](../checklist/phase-6-restarts.md)) owes it |
+| | `NoStaleSize` | None yet: the same item |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |
 | | `CommittedNeverLost`, `CommittedAgree` | `invNeverLost` |
 | | `VotersCaughtUp` | `invCaughtUp` |

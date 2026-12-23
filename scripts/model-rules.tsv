@@ -363,3 +363,14 @@ epoch/neg-revert-non-whole	chunkstore.revertNonWhole	TestRevertNonWholeKeepsATor
 epoch/neg-unfound-ahead	chunkstore.aheadStaysListed	TestAMemberListedForAWriteItDroppedServesTheKeptVersion
 epoch/neg-unfound-disproved	chunkstore.keepDoubted	TestAVersionInDoubtAFormerDiskProvesUnacknowledgedIsDropped
 epoch/neg-unfound-former-dropped	open	A version whole on a former disk alone gives way to a member's later one
+loss/neg-close-tells	open	A size from before a loss fails too
+loss/neg-late-fsync-ok	fsclient.lateFsyncClean	TestALateHandlesCleanFsyncFailsTheMountsRun
+loss/neg-loss-forgotten	open	A size from before a loss fails too
+loss/neg-other-node-builds	none	It shows what the rules of one node leave open, not a rule the code could lose: no node but the one that lost knows of the loss
+loss/neg-read-served	fsclient.lateReadServed	TestALateReadOfTheBytesBeforeALossFailsTheMountsRun
+loss/neg-read-served-built	fsclient.lateReadServed	TestALateReadOfTheBytesBeforeALossFailsTheMountsRun
+loss/neg-size-served	open	A size from before a loss fails too
+loss/neg-size-served-built	open	A size from before a loss fails too
+loss/neg-told-goes-on	none	It shows what the rules leave open once an fsync told of the loss, not a rule the code could lose: when a program stops is its own
+loss/neg-told-holds-until-idle	none	It shows that a longer hold of the reads would not close what neg-told-goes-on leaves open; the code has no such hold
+loss/neg-write-ends-loss	open	A size from before a loss fails too
