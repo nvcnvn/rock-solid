@@ -69,8 +69,9 @@ line is linked; this page says what to expect.
   filesystem. A program that opens the file on that node after the loss is told too, at its first `fsync`,
   until one `fsync` of the file there has failed: so a database whose checkpoint syncs files other processes
   wrote, such as PostgreSQL, learns of the loss and recovers from its log.
-  Until that `fsync`, every read of the file on that node fails with `EIO`: the stored bytes are older than
-  a write the program was told had worked. A file nobody syncs, such as a log, stays unreadable there until
+  Until that `fsync`, every read of the file on that node fails with `EIO`, and so does `lseek` to its end:
+  the stored bytes, and maybe the size, are older than a write the program was told had worked. `stat` and
+  `fstat` cannot fail there, so they may show the older size. A file nobody syncs, such as a log, stays unreadable there until
   you run `sync FILE` ([how](../how-to/troubleshoot.md#a-files-reads-fail-with-eio-after-a-daemon-crash)).
   After it, a process that had the file open at the loss still gets `EIO` from its reads until every such
   process is told, each at its `fsync`, `close` or exit; reopening the file reads it at once, uncached. It
