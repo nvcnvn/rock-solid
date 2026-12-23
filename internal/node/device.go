@@ -48,8 +48,6 @@ type DeviceConfig struct {
 	Rounds *loop.Log
 	Metas  []meta.RoundConfig
 	Meta   meta.RoundConfig
-	// bootGeneration is the generation a test's cluster boots its first data group in, 0 for any other.
-	bootGeneration uint64
 }
 
 // DeviceOutput is what a call into a Device asks of its loop and of the node's machine: actions;
@@ -896,7 +894,7 @@ func MetaSettingsOf(tmpl meta.RoundConfig, ctlGroup uint64, ps []meta.Group, ds 
 // if they are past the first generation.
 func (c *DeviceConfig) metaOf(ps []meta.Group) meta.RoundConfig {
 	m := c.Meta
-	m.Shard.Restored = (&meta.ShardMap{Groups: ps}).Generation() > c.bootGeneration
+	m.Shard.Restored = (&meta.ShardMap{Groups: ps}).Generation() > 0
 	return m
 }
 

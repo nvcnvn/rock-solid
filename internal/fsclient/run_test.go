@@ -159,6 +159,9 @@ type fsRun struct {
 	writeBack bool
 	// short is an inode whose writes and punches the devices refuse, 0 for none.
 	short uint64
+	// restored has the shard map say a metadata restore came after every file the run makes, so each
+	// clears the chunks it adds.
+	restored bool
 	// zeroOwed has the devices take a granted flush of a file every handle of it on the node owes a
 	// refusal's loss on as zeros and answer it done: a flush that succeeded, lost, though each
 	// handle that might have written it fails its next fsync or close.
@@ -332,6 +335,14 @@ var clientAt = [maxClients]uint32{firstClient, 2, firstClient + 1, firstClient +
 
 // nodes is the number of the run's nodes: the replicas', the devices' and the daemons'.
 func (r *fsRun) nodes() uint32 { return firstClient + uint32(len(r.ds)) - 1 }
+
+// ctlGroup is the control plane's group ID: the data group's less it and one is the map's generation.
+func (r *fsRun) ctlGroup() uint64 {
+	if r.restored {
+		return runGroup - 2
+	}
+	return runGroup - 1
+}
 
 // daemonOf is the daemon whose node is id, -1 for none.
 func daemonOf(id uint32) int { return slices.Index(clientAt[:], id) }
