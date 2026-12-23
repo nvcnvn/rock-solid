@@ -102,7 +102,7 @@ hub "1 gate gate/x test:queued"; check "none while a gate's job waits" "$(asks 2
 printf '5\ttry\ttry/a\t2\t0\n' >"$T/state/runs/own-runs.tsv"
 hub "5 try main a:in_progress b:queued"; check "its own jobs count" "$(asks 3)" "2 no 1 yes"
 hub "6 try main a:in_progress b:queued"; check "another's do not" "$(asks 4)" "1 no 3 yes"
-hub "7 sweep main $(printf 'c%s:in_progress ' $(seq 40))"; check "the sweep is left alone" "$(asks 1) $(python3 "$dev/ci-supply.py" --hosted 3 queue | cut -d' ' -f1)" "1 no yes"
+hub "7 sweep main $(printf 'c%s:in_progress ' $(seq 40))"; check "with every slot the sweep's it queues, and leaves the sweep alone" "$(python3 "$dev/ci-supply.py" --hosted 3 | cut -d' ' -f1-4)" "yes 0 0 0"
 
 "$dev/cancel.sh" 6 test >"$T/out" 2>&1; check "cancel.sh leaves a run of another" "$? $(cat "$T/cancels" 2>/dev/null)" "2 "
 echo "0 try/a s" >"$T/dispatched"
