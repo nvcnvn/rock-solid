@@ -83,8 +83,8 @@ var checks = []check{
 		"for a node with no leader read after it",
 		"none: a host hands nodes only the tables and session tables its Control applied, and no plant hands one out sooner; a bug that did would fire here as soon as a node held such a table, as TestAuditChecksFireOnTheirViolations shows on facts built so", (*auditor).aheadOfCommit},
 	{"OneReader", "models/epoch/epoch.tla OneReader",
-		"no two disks of one PG both report a read lease whose time left, shortened by the widest margin of the leases its disk's loop holds, overlaps the other's on the collector's clock whatever the skew of the two reads within their round trips",
-		"never: two leases that may not overlap pass",
+		"no disk reports a read lease of a PG in an older interval, read after another disk reported one in a newer, and no two disks report leases of one interval whose times left, each shortened by the widest margin of the leases its disk's loop holds, overlap on the collector's clock whatever the skew of the two reads within their round trips; with one read of each node, leases of two intervals that overlap so are read again",
+		"never: two leases that may not overlap pass, and so does one read before the newer interval's, as a primary leaves its lease early when it takes a newer table",
 		"chunkstore's freshGrantNoCheck, a fresh grant with no table check, on a primary cut from the voters but not from its PG's members (TestAuditorCatchesPlants)", (*auditor).oneReader},
 	{"NoFencedWriteApplied", "models/sessions/sessions.tla NoFencedWriteApplied (AckCommit)",
 		"no storage node, read after the leader, holds an older session-table version than the leader records as acknowledged while its disks are up in the record, since a version is acknowledged only once every such node holds it",
@@ -534,32 +534,63 @@ func readMargin(f *Facts, m *Member) uint64 {
 	return ppm
 }
 
+// oneReader fires on two leases of one interval that overlap, and on a disk that leads a PG in an
+// older interval in a read made after one that found another leading it in a newer: a primary that
+// takes a newer table leaves its lease before it runs out, so a lease read before the newer one says
+// nothing of later. With one read of each node, an overlap across intervals fires too, for a second
+// read to settle.
 func (a *auditor) oneReader(c *finding) {
-	type held struct {
-		m    Member
-		left core.Tick
-		r    *Read
+	now := a.readers(a.now)
+	fire := func(x, y *reader) {
+		c.fire(fmt.Sprintf("PG %d.%d: disk %d on %s (interval %d) and disk %d on %s (interval %d) both hold read leases at once",
+			x.m.Pool, x.m.PG, y.m.Disk, NodeName(y.r.Facts.Node.ID), y.m.Interval, x.m.Disk, NodeName(x.r.Facts.Node.ID), x.m.Interval), y.r, x.r)
 	}
-	var hs []held
-	for i := range a.now {
-		r := &a.now[i]
+	for i := range now {
+		x := &now[i]
+		for j := range now[:i] {
+			if y := &now[j]; x.rivals(y) && (x.m.Interval == y.m.Interval || len(a.earlier) == 0) &&
+				Overlap(x.r.Sent, x.r.Got, x.left, y.r.Sent, y.r.Got, y.left, a.age) {
+				fire(x, y)
+			}
+		}
+	}
+	if len(a.earlier) == 0 {
+		return
+	}
+	all := append(a.readers(a.earlier), now...)
+	for i := range now {
+		x := &now[i]
+		if j := slices.IndexFunc(all, func(y reader) bool {
+			return x.rivals(&y) && x.m.Interval < y.m.Interval && x.r.Sent >= y.r.Got+a.age
+		}); j >= 0 {
+			fire(x, &all[j])
+		}
+	}
+}
+
+// reader is a PG's member that a read found holding a read lease, and the time its lease has left
+// at least.
+type reader struct {
+	m    Member
+	left core.Tick
+	r    *Read
+}
+
+func (x *reader) rivals(y *reader) bool {
+	return x.m.Pool == y.m.Pool && x.m.PG == y.m.PG && x.m.Disk != y.m.Disk
+}
+
+func (a *auditor) readers(rs []Read) []reader {
+	var hs []reader
+	for i := range rs {
+		r := &rs[i]
 		for _, m := range r.Facts.Members {
 			if m.ReadLease > 0 {
-				hs = append(hs, held{m, within(m.ReadLease, readMargin(r.Facts, &m)), r})
+				hs = append(hs, reader{m, within(m.ReadLease, readMargin(r.Facts, &m)), r})
 			}
 		}
 	}
-	for i, x := range hs {
-		for _, y := range hs[:i] {
-			if x.m.Pool != y.m.Pool || x.m.PG != y.m.PG || x.m.Disk == y.m.Disk {
-				continue
-			}
-			if Overlap(x.r.Sent, x.r.Got, x.left, y.r.Sent, y.r.Got, y.left, a.age) {
-				c.fire(fmt.Sprintf("PG %d.%d: disk %d on %s (interval %d) and disk %d on %s (interval %d) both hold read leases at once",
-					x.m.Pool, x.m.PG, y.m.Disk, NodeName(y.r.Facts.Node.ID), y.m.Interval, x.m.Disk, NodeName(x.r.Facts.Node.ID), x.m.Interval), y.r, x.r)
-			}
-		}
-	}
+	return hs
 }
 
 func (a *auditor) ackedHeld(c *finding) {
