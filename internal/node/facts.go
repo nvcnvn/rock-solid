@@ -3,6 +3,7 @@ package node
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -146,6 +147,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		}
 	}
 	if r := d.rep; r != nil {
+		f.Dropped = ops.AppendDropped(f.Dropped, d.cfg.Loop, r.Undecoded())
 		k.Disk, k.Fill, k.Run, k.LogFill.LimitBlocks = r.Disk(), r.Fill(), r.Run(), r.LimitBlocks()
 		for _, l := range r.Reported().Latencies {
 			k.MemberAckUs = append(k.MemberAckUs, ops.Latency{Disk: l.Disk, Us: l.Latency})
@@ -171,6 +173,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		}
 		if sh := d.running(i); sh != nil {
 			f.Replicas = replicaFacts(ctx, sh, d.cfg.Loop, d.halts, f.Replicas)
+			f.Dropped = droppedRaft(f.Dropped, sh, d.cfg.Loop)
 			r := &f.Replicas[len(f.Replicas)-1]
 			r.NamingRetries = a.NamingRetries()
 			if d.closed(i) {
@@ -361,6 +364,15 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	return dst
 }
 
+// droppedRaft appends the messages to replica sh, hosted on loop, that it dropped because they did not decode.
+func droppedRaft(dst []ops.DroppedFrames, sh *meta.Shard, loop uint32) []ops.DroppedFrames {
+	if n := sh.Raft().Stats().Undecodable; n > 0 {
+		group, _ := sh.Name()
+		dst = append(dst, ops.DroppedFrames{Loop: loop, Kind: fmt.Sprintf("raft of group %d", group), Frames: n})
+	}
+	return dst
+}
+
 // CtlReport copies a control-plane voter's facts, keeping its copy of the cluster map between
 // answers: a follower decodes its applied ctl/ state again only once its applied index moves, and
 // either reads its audit log again only once auditAt, the audit sequence its copy was read at, moves.
@@ -391,6 +403,7 @@ func (r *CtlReport) Facts(ctx *core.Context, h *meta.CtlHost, node, release uint
 	}
 	f.Replicas = replicaFacts(ctx, sh, 0, nil, f.Replicas)
 	f.Replicas[len(f.Replicas)-1].SlowestRoundUs = h.SlowestRound(ctx.Now, ctx.Stood)
+	f.Dropped = droppedRaft(ops.AppendDropped(f.Dropped, 0, h.Undecoded()), sh, 0)
 	hl, gr := h.Leases()
 	f.Pairs = ops.AppendPairs(f.Pairs, 0, hl, gr, lease.Now(ctx))
 	applied := f.Replicas[len(f.Replicas)-1].Applied
@@ -413,6 +426,9 @@ func (r *CtlReport) Facts(ctx *core.Context, h *meta.CtlHost, node, release uint
 	if lead != nil {
 		r.soft(lease.Now(ctx), lead)
 		f.Map.ReportsTo, f.Leader = node, &r.leader
+		if det := lead.Detector(); det != nil {
+			f.Dropped = ops.AppendDropped(f.Dropped, 0, det.Undecoded())
+		}
 	}
 }
 

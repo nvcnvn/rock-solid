@@ -177,6 +177,8 @@ type NodeStatus struct {
 	// that broke or closed in the last hour.
 	Loops []Loop `json:"loops"`
 	Links []Link `json:"links"`
+	// Dropped are the frames its loops dropped because they did not decode.
+	Dropped []DroppedFrames `json:"dropped_frames,omitempty"`
 	// Devices are its devices as it reports them.
 	Devices []DeviceStatus `json:"devices"`
 	// MapRead reports that a cluster map was read, so Mark "" means the map does not name the node;
@@ -517,7 +519,7 @@ func (v *view) nodes() []NodeStatus {
 		if f := r.Facts; f != nil {
 			n.Release, n.Build, n.Roles, n.Unanswered, n.Recorder, n.ReportsTo, n.Session = f.Node.Release, f.Node.Build, f.Node.Roles, f.Unanswered, f.Recorder, f.Map.ReportsTo, f.Session
 			n.Map = f.Map
-			n.Loops, n.Links, n.AnswerAgeUs = f.Loops, f.Links, f.AgeUs
+			n.Loops, n.Links, n.Dropped, n.AnswerAgeUs = f.Loops, f.Links, f.Dropped, f.AgeUs
 			if f.Formatting != nil {
 				n.Formatting = *f.Formatting
 			}

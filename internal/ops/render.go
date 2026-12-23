@@ -468,6 +468,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 			b.WriteString(fmt.Sprintf("link     to %s: %s\n", NodeName(l.Node), strings.Join(text, ", ")))
 		}
+		for _, d := range n.Dropped {
+			b.WriteString(fmt.Sprintf("dropped  loop %d: %d frames of kind %s that did not decode\n", d.Loop, d.Frames, d.Kind))
+		}
 		for _, l := range n.Loops {
 			b.WriteString(fmt.Sprintf("loop %-4d %s\n", l.Loop, l.Text()))
 		}

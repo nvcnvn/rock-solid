@@ -3,6 +3,7 @@ package ops
 import (
 	"fmt"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
@@ -51,4 +52,23 @@ func (l *Link) Held() string {
 		s += fmt.Sprintf(", %.1f MiB of it a recovery's image", float64(l.HeldReserveBytes)/(1<<20))
 	}
 	return s
+}
+
+// DroppedFrames is how many frames of one kind a loop dropped because they did not decode, unknown for one of another
+// wire version or of a kind its release does not know: since the loop started, a control-plane leader's disk reports,
+// timeouts and probe replies since it began to lead.
+type DroppedFrames struct {
+	Loop   uint32 `json:"loop"`
+	Kind   string `json:"kind" name:"no"`
+	Frames uint64 `json:"frames"`
+}
+
+// AppendDropped appends to dst the kinds loop dropped frames of.
+func AppendDropped(dst []DroppedFrames, loop uint32, u *chunkstore.Undecoded) []DroppedFrames {
+	for k, n := range u {
+		if n > 0 {
+			dst = append(dst, DroppedFrames{Loop: loop, Kind: chunkstore.Kind(k).Name(), Frames: n})
+		}
+	}
+	return dst
 }

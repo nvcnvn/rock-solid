@@ -107,6 +107,7 @@ func TestRecorderFactsSteady(t *testing.T) {
 			Disks:   []ops.Disk{{State: "up", Blocks: 1000, Fill: 7, OldestIOUs: 100, MemberAckUs: []ops.Latency{{Disk: 3, Us: 40}}}},
 			Members: []ops.Member{{Disk: 1, InFlight: 3, Writes: 3, OldestWriteAgeUs: 900, OldestWriteWaits: []uint32{2}}},
 			Links:   []ops.Link{{Node: 3, SendsLost: 4, SendLostAgeUs: 10}},
+			Dropped: []ops.DroppedFrames{{Kind: "heartbeat", Frames: 4}},
 			Evicted: []ops.EvictAsk{{Session: 6, Group: 3, AgeUs: 10}},
 			Replicas: []ops.Replica{{Leader: 4, Term: 2, Commit: 9, Applied: 9, Followers: []ops.Follower{{ID: 5, Match: 9, Live: true}},
 				LeaderChanges: []ops.LeaderChange{{Term: 2, Leader: 4, AgeUs: 10}}}},
@@ -128,6 +129,7 @@ func TestRecorderFactsSteady(t *testing.T) {
 			f.Disks[0].Fill, f.Disks[0].OldestIOUs, f.Disks[0].MemberAckUs[0].Us = 30, 900, 70
 			f.Members[0].InFlight, f.Members[0].Writes, f.Members[0].OldestWriteAgeUs, f.Members[0].OldestWriteHeld, f.Members[0].OldestWriteWaits = 12, 12, 3000, true, nil
 			f.Links[0].SendsLost, f.Links[0].SendLostAgeUs, f.Evicted[0].AgeUs = 5, 60_000_000, 60_000_000
+			f.Dropped[0].Frames = 5
 			r := &f.Replicas[0]
 			r.Commit, r.Applied, r.Followers[0].Match = 100_000, 99_990, 99_980
 			f.Leader.Pools[0].Held, f.Leader.Pools[0].Available = 30, 970
@@ -142,6 +144,7 @@ func TestRecorderFactsSteady(t *testing.T) {
 		"a hung I/O":        func(f *ops.Facts) { f.Disks[0].OldestIOUs = 1_000_000 },
 		"a stuck write":     func(f *ops.Facts) { f.Members[0].OldestWriteAgeUs = 6_000_000 },
 		"sends lost":        func(f *ops.Facts) { f.Links[0].SendsLost = 400 },
+		"frames dropped":    func(f *ops.Facts) { f.Dropped[0].Frames = 400 },
 		"an eviction asked": func(f *ops.Facts) { f.Evicted = append(f.Evicted, ops.EvictAsk{Session: 7}) },
 		"an apply behind":   func(f *ops.Facts) { f.Replicas[0].Commit = 10_009 },
 		"a follower behind": func(f *ops.Facts) { r := &f.Replicas[0]; r.Commit, r.Applied = 10_009, 10_009 },
