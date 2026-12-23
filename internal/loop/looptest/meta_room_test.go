@@ -1,16 +1,20 @@
 package looptest
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"go.etcd.io/raft/v3"
+	"go.etcd.io/raft/v3/raftpb"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
@@ -164,5 +168,179 @@ func fillToNoSpace(t *testing.T, r *storetest.Rig) {
 				t.Fatalf("write %d of %d bytes: %v", n, size, reply.Err)
 			}
 		}
+	}
+}
+
+// smallSegments is roomConfig with segments of four blocks, so that a checkpoint soon needs one.
+func smallSegments() chunkstore.Config {
+	cfg := roomConfig()
+	cfg.Log = disklog.DefaultConfig().ScaledTo(fullDiskBytes)
+	cfg.Log.Check = true
+	return cfg
+}
+
+// failCheckpoint has a due checkpoint fail for room, step giving the replica on loop 1 entries, at
+// one that writes a memtable and a merge. It returns the next one's ask for a flush, held back as
+// all after it are, with room on the disk again: that one leaves out the merge's inputs, so a step
+// checkpoint follows it at once, naming the same runs with what the log then keeps.
+func (sh *metaShards) failCheckpoint(step func()) *raftshard.Mail {
+	log, failed := sh.r.S.Log(), false
+	var held *raftshard.Mail
+	sh.r.Mail = func(m *raftshard.Mail) {
+		switch s := sh.reps[1].a.Shard(); {
+		case m.Kind == raftshard.MailFlush && (failed || s != nil && s.State().Tree().StepUnnamed()):
+			if held == nil {
+				next := *m
+				held = &next
+			}
+			return
+		case m.Kind == raftshard.MailFlushFailed:
+			failed = true
+			log.SetNoRoom(false)
+		case m.Kind == raftshard.MailCheckpointed:
+			log.SetNoRoom(false)
+		}
+		sh.mail(m)
+	}
+	for n := 0; !failed || held == nil; n++ {
+		if n == 100 {
+			sh.t.Fatalf("a checkpoint failed %v, the next one's flush held back %v", failed, held != nil)
+		}
+		m := held
+		if m == nil {
+			sh.r.S.RemoteFull()
+		}
+		if failed {
+			sh.write()
+		} else {
+			step()
+		}
+		if m != nil {
+			held = nil
+			log.SetNoRoom(true)
+			sh.mail(m)
+			sh.wake(1)
+		}
+	}
+	return held
+}
+
+// finishCheckpoint mails the replica the ask failCheckpoint held back, and writes chunks until a
+// segment header names a manifest since, which a restart loads.
+func (sh *metaShards) finishCheckpoint(held *raftshard.Mail) {
+	sh.mail(held)
+	sh.wake(1)
+	for range 16 {
+		sh.write()
+	}
+}
+
+func (sh *metaShards) write() {
+	sh.r.Write(storetest.Chunk(1), 0, storetest.Fill(core.BlockSize, 7), 0)
+	sh.r.Settle()
+}
+
+// metaFollower is the replica on loop 1 of sh as a voter of a group of three, whose leader, voter 2,
+// the test plays; last is the newest entry it sent.
+type metaFollower struct {
+	*metaShards
+	last uint64
+}
+
+func newMetaFollower(t *testing.T) *metaFollower {
+	f := &metaFollower{(&metaShards{t: t, cfg: smallSegments(), on: []int{1}, trio: true}).format(), 1}
+	f.r.Settle()
+	return f
+}
+
+func (f *metaFollower) post(m raftpb.Message) {
+	m.To = 1
+	b, err := m.Marshal()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	ev := core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: f.node, Loop: uint32(m.From)}}
+	head := binary.LittleEndian.AppendUint64([]byte{core.ProtoGroup}, f.reps[1].group)
+	if err := ev.Msg.SetInline(append(append(head, 0), b...)); err != nil {
+		f.t.Fatal(err)
+	}
+	f.loops[1].Inbox().Post(&ev)
+}
+
+func (f *metaFollower) send(m raftpb.Message) {
+	f.post(m)
+	f.r.Settle()
+}
+
+// commit sends the follower two entries, and then their commit.
+func (f *metaFollower) commit() {
+	logTerm := min(f.last, 2)
+	f.send(raftpb.Message{Type: raftpb.MsgApp, From: 2, Term: 2, LogTerm: logTerm, Index: f.last, Commit: f.last, Entries: []raftpb.Entry{{Term: 2, Index: f.last + 1}, {Term: 2, Index: f.last + 2}}})
+	f.last += 2
+	f.send(raftpb.Message{Type: raftpb.MsgApp, From: 2, Term: 2, LogTerm: 2, Index: f.last, Commit: f.last})
+}
+
+// restartAfterAFailedCheckpoint has a due checkpoint fail for room, and the replica apply more Txns
+// before the next one asks it to flush, which writes only the memtable the failed one froze. It
+// restarts the disk after that one; plant, if set, plants a bug in the replica first.
+func restartAfterAFailedCheckpoint(t *testing.T, plant func(*meta.RoundShard)) *metaShards {
+	sh := newMetaShards(t, smallSegments(), 1)
+	if plant != nil {
+		plant(sh.reps[1].a)
+	}
+	sh.tick()
+	held := sh.failCheckpoint(func() { sh.propose(1, 2, 60) })
+	sh.propose(1, 2, 60)
+	sh.finishCheckpoint(held)
+	sh.r.Restart()
+	return sh
+}
+
+// The checkpoint after a failed one leaves in the log the entries applied since: every Txn answered
+// is there after a restart.
+func TestACheckpointAfterAFailedOneKeepsTheEntriesItDoesNotWrite(t *testing.T) {
+	sh := restartAfterAFailedCheckpoint(t, nil)
+	sh.tick()
+	sh.check(1)
+}
+
+// A replica whose log compacts to its newest applied index whatever the checkpoint wrote loses the
+// entries in between, and stops at the restart.
+func TestALogCompactedPastWhatACheckpointWroteStopsTheReplica(t *testing.T) {
+	sh := restartAfterAFailedCheckpoint(t, (*meta.RoundShard).PlantMarkNewest)
+	sh.r.Settle()
+	if err := sh.reps[1].a.Err(); !errors.Is(err, raftshard.ErrBadRound) {
+		t.Fatalf("with the bug planted the restarted replica's error is %v, want %v", err, raftshard.ErrBadRound)
+	}
+}
+
+// The same at a follower of a group of three, whose acknowledgement committed the entries applied
+// since the failed checkpoint while the third voter lagged behind. Restarted, it runs and
+// refuses its vote to that voter, whose log ends before them: the two are a majority, and would
+// lead the group without entries it committed.
+func TestAVoterRestartedAfterAFailedCheckpointRefusesALogWithoutWhatItAcknowledged(t *testing.T) {
+	f := newMetaFollower(t)
+	held := f.failCheckpoint(f.commit)
+	lagging := f.last
+	f.commit()
+	f.commit()
+	if applied, _ := f.reps[1].a.Shard().Applied(); f.acked != f.last || applied != f.last {
+		t.Fatalf("the follower acknowledged %d and applied %d of %d entries", f.acked, applied, f.last)
+	}
+	f.finishCheckpoint(held)
+	f.r.Restart()
+	f.r.Settle()
+	// Its node grants no lease and it votes for no one until it waited out what it granted before.
+	f.sent, f.ticking = nil, true
+	f.loops[1].Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: metaRaftTimer})
+	i := -1
+	for n := 0; i < 0 && n < 1_000_000 && f.s.Step(); n++ {
+		if n%1000 == 0 {
+			f.post(raftpb.Message{Type: raftpb.MsgVote, From: 3, Term: 3, LogTerm: 2, Index: lagging})
+			i = slices.IndexFunc(f.sent, func(m raftpb.Message) bool { return m.Type == raftpb.MsgVoteResp && m.To == 3 })
+		}
+	}
+	if i < 0 || !f.sent[i].Reject {
+		t.Fatalf("the voter, which had acknowledged entry %d, answered a candidate whose log ends at %d with %+v", f.last, lagging, f.sent)
 	}
 }

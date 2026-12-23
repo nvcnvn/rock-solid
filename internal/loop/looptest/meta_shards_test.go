@@ -55,6 +55,10 @@ type metaShards struct {
 	// 1 acknowledged to its leader.
 	cut   bool
 	acked uint64
+	// trio makes the replica on loop 1 voter 1 of three; the test plays voters 2 and 3, on loops 2
+	// and 3, and sent is the Raft messages the replica sent them.
+	trio bool
+	sent []raftpb.Message
 }
 
 // metaRep is the replica on a loop: Txns waiting for its loop, the answer to each Txn by token,
@@ -105,6 +109,12 @@ func (sh *metaShards) opened(st *chunkstore.Store, open bool) {
 		if sh.joined {
 			rep.group, id, cs.Learners = 10, uint64(1+i), []uint64{2}
 			peers = []raftshard.Peer{{ID: 1, Node: core.NodeID{Node: sh.node, Loop: 0}}, {ID: 2, Node: core.NodeID{Node: sh.node, Loop: 1}}}
+		}
+		if sh.trio {
+			cs.Voters = []uint64{1, 2, 3}
+			for id := uint64(2); id <= 3; id++ {
+				peers = append(peers, raftshard.Peer{ID: id, Node: core.NodeID{Node: sh.node, Loop: uint32(id)}})
+			}
 		}
 		storage := raftshard.NewStorage()
 		if id == 1 {
@@ -185,6 +195,13 @@ func (d metaDriver) Execute(a *core.Action) {
 	var m raftpb.Message
 	if in := a.Msg.Inline(); d.i == 1 && len(in) > 10 && in[9] == 0 && m.Unmarshal(in[10:]) == nil && m.Type == raftpb.MsgAppResp && !m.Reject {
 		d.sh.acked = max(d.sh.acked, m.Index)
+	}
+	if d.sh.trio {
+		d.sh.sent = append(d.sh.sent, m)
+		if a.Msg.Buf != core.NoBuf {
+			d.sh.loops[d.i].Context().Pool.Free(a.Msg.Buf)
+		}
+		return
 	}
 	ev := core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: d.sh.node, Loop: uint32(d.i)}, Msg: a.Msg}
 	if b := a.Msg.Buf; b != core.NoBuf {
