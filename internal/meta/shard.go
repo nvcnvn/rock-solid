@@ -358,9 +358,9 @@ func (s *Shard) LeaderChanges() [leaderChangesKept]LeaderChange { return s.leads
 // HaltCause is why the replica halted, 0 while it runs.
 func (s *Shard) HaltCause() HaltCause { return s.haltedBy }
 
-// snapshotData is the state at index, or nil from a halted replica, whose state stopped before it; a follower refuses a snapshot without data.
+// snapshotData is the state at index, or nil from a halted replica, whose state stopped before it, or one whose state is past it, as its log is applied again after a restart; a follower refuses a snapshot without data.
 func (s *Shard) snapshotData(index uint64) []byte {
-	if s.halted != 0 {
+	if s.halted != 0 || s.state.applied > index {
 		return nil
 	}
 	return s.state.SnapshotData(index)
