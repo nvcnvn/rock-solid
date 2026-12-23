@@ -777,6 +777,9 @@ type faultPlant struct {
 // hour of sim time when calm, so a member that never comes back fails the run rather than hangs it.
 const maxQuietPasses = 3600
 
+// tightShare is WriteShare for a pool so small that a fault run's few writes, of up to three blocks, pass their share.
+func tightShare(frame []byte, _ int) int { return WriteShare(frame, 64<<10) }
+
 // runFaultsWith is runFaultsOn on disks cut as disks, its faults drawn from sched alone when it is set.
 func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultPlant, disks faultDisks, real bool, sched *schedule, slew bool) (*slotsSeen, error) {
 	set := sim.DefaultSettings()
@@ -794,6 +797,9 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		set.PoolBytes, geos, seen = 64<<20, []disklog.Geometry{slotSeedGeometry}, &slotsSeen{}
 	case smallMember:
 		set.PoolBytes, geos, seen = 256<<20, smallMemberGeos(seed, geo), &slotsSeen{}
+	}
+	if seed%4 == 3 {
+		set.Share = tightShare
 	}
 	s := sim.New(seed, set)
 	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},

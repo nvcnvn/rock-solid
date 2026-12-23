@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -294,9 +295,14 @@ func (s *Scheduler) arrived(id uint32) int {
 	return -1
 }
 
+// shareRetry is how often a message past its share of a pool tries again and shareWait how long it does, as the TCP
+// driver's holdRetry and holdLimit.
+const shareRetry, shareWait = core.Tick(10_000), core.PeerTimeout * 8 / 10
+
 // deliver copies the message's data out of the sender's buffer into one of the receiver's, from its
-// reserve for a recovery's image, and hands it over.
-func (s *Scheduler) deliver(it item) {
+// reserve for a recovery's image, and hands it over. One past its share of the receiver's pool goes back to its place
+// at among the items, to try again as the TCP driver does.
+func (s *Scheduler) deliver(it item, at int) {
 	s.now = max(s.now, it.at)
 	from, to := s.nodes[it.from.Node], s.nodes[it.node]
 	ev := core.Event{Kind: core.EvNetRecv, Peer: it.from, Msg: it.act.Msg}
@@ -313,6 +319,16 @@ func (s *Scheduler) deliver(it item) {
 		alloc := to.pool.Alloc
 		if it.reserve {
 			alloc = to.pool.AllocReserved
+		}
+		if s.set.Share != nil && !it.reserve {
+			if most := s.set.Share(it.act.Msg.Inline(), to.pool.Size()); most > 0 {
+				alloc = func(n int) (core.IOBuf, error) { return to.pool.AllocShare(n, most) }
+				if to.pool.Shared() >= most && (it.held == 0 || s.now-it.held < shareWait) {
+					it.held, it.at = cmp.Or(it.held, s.now), s.now+shareRetry
+					s.items = slices.Insert(s.items, at, it)
+					return
+				}
+			}
 		}
 		rb, err := alloc(len(data))
 		if err != nil {

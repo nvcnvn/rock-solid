@@ -30,7 +30,7 @@ func (r *Replica) drain(ctx *core.Context, out *ReplicaOutput) {
 	r.drainStore(ctx, out)
 	r.peerWork(ctx, out)
 	r.recoverWork(ctx, out)
-	for r.retakeSettled(ctx, out) || len(r.sout.Ordered)+len(r.sout.Logged)+len(r.sout.Replies)+len(r.sout.Bases) > 0 || r.sout.Rebuilt {
+	for r.retakeSettled(ctx, out) || r.takeTurns(ctx, out) || len(r.sout.Ordered)+len(r.sout.Logged)+len(r.sout.Replies)+len(r.sout.Bases) > 0 || r.sout.Rebuilt {
 		r.drainStore(ctx, out)
 		r.peerWork(ctx, out)
 		r.recoverWork(ctx, out)

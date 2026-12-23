@@ -212,5 +212,5 @@ Each class, the mechanism that handles it, and the property and configurations o
 | `rate_gap`, `rate_window` | 100 ms, 10 s | Second ask of a rate window; how old a window's last grant may grow |
 | `ResumeThreshold`, `StopAfter` | 1 s, 200 ms | A detected suspend; a detected loop stop |
 | `refill_after`, `degraded_refill_after` | 10 minutes, 1 minute | Refill of a down member; of one below `min_live` |
-| per-PG held writes, held bytes, `MaxReportUnfound` | 64, a quarter of the loop's pool, 64 | Client writes a primary holds, by count per PG and by bytes per disk; unfound chunks per give-up |
+| per-PG held writes, held bytes, `MaxReportUnfound` | 64, 7/64 of the loop's pool, 64 | Client writes a primary holds, by count per PG and by bytes per disk; unfound chunks per give-up |
 | recovery per disk | 4 chunks, 1 per target | Recovery's pace |

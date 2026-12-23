@@ -190,7 +190,7 @@ func TestALinkHeldTooLongCloses(t *testing.T) {
 	}
 }
 
-// The pool's refusal leaves a frame's header in the decoder and the bytes after it unconsumed, so
+// The pool's refusal leaves a frame's header and inline bytes in the decoder and the bytes after it unconsumed, so
 // the frame decodes once the pool has room.
 func TestADecoderRetriesAFrameThePoolRefused(t *testing.T) {
 	pool := testPool(core.BlockSize)
@@ -199,7 +199,7 @@ func TestADecoderRetriesAFrameThePoolRefused(t *testing.T) {
 	var d decoder
 	var f frame
 	in := slices.Clone(stream)
-	if ok, err := d.take(pool, &in, &f); ok || err == nil || len(in) != len(stream)-headerLen {
+	if ok, err := d.take(pool, &in, &f); ok || err == nil || len(in) != len(stream)-headerLen-1 {
 		t.Fatalf("with the pool full: %v, %v, %d bytes left", ok, err, len(in))
 	}
 	pool.Free(full)

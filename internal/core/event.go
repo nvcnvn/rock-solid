@@ -56,6 +56,10 @@ type BufPool interface {
 	// AllocCleaning is Alloc that falls back on blocks kept for the work that frees log space, which
 	// writes waiting for that space must never hold.
 	AllocCleaning(n int) (IOBuf, error)
+	// AllocShare is Alloc for the buffers of one kind of holder, refused once those it handed out hold most bytes.
+	AllocShare(n, most int) (IOBuf, error)
+	// Shared is the bytes of the buffers AllocShare handed out.
+	Shared() int
 	// Bytes gives access to a buffer's memory; a freed or stale handle is a fatal error. It may be
 	// called off the loop, as a worker running a job does, for a buffer the loop hands over and
 	// neither frees nor touches until the job comes back, while the loop allocates and frees others.
