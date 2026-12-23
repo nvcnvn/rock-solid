@@ -1,9 +1,11 @@
 package chunkstore
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
@@ -528,6 +530,9 @@ func (r *Replica) persisted(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 	}
 	q := r.persists[j]
 	r.persists = slices.Delete(r.persists, j, j+1)
+	if r.plant.activateWithoutFull && errors.Is(rp.Err, disklog.ErrNoSpace) {
+		rp.Err = nil
+	}
 	if rp.Err == nil {
 		out.note(trace.OutPersisted, pgField(q.pg), uint64(q.interval), uint64(r.cfg.Disk), 0, 0)
 		if q.run == r.run || r.plant.joinAcrossRebuild {

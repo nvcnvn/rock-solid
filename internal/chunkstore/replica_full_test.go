@@ -414,6 +414,7 @@ func decidedWithFullSource(t *testing.T) *dcluster {
 // neg-full-no-source breaks FoundRecovered: recovery reads nothing from the full disk, so the chunk
 // whose one clean copy it holds stays listed and reads nothing. fullOnlyAtDecision breaks it as
 // neg-full-only-at-decision does: a full member the decision did not reach is never read.
+// activateWithoutFull breaks it as neg-activate-without-full breaks ReadsAcked: a dropped write is read.
 func TestPlantedFullDiskBugsBreakTheRun(t *testing.T) {
 	t.Parallel()
 	t.Run("noFullFail", func(t *testing.T) {
@@ -433,6 +434,12 @@ func TestPlantedFullDiskBugsBreakTheRun(t *testing.T) {
 		r, _ := readFullChunk(t, d, i, nil)
 		if d.answered(r, 2*sec) && d.reply(r).Status == StatusOK {
 			t.Fatalf("the chunk read with its full member never read: %+v", d.reply(r))
+		}
+	})
+	t.Run("activateWithoutFull", func(t *testing.T) {
+		t.Parallel()
+		if dropped, later := droppedOnAFullDisk(t, true); dropped != 1 || later != 2 {
+			t.Fatalf("the block reads %d once Y is dropped, then %d from the full disk; the bug reads 1, then Y's 2", dropped, later)
 		}
 	})
 	t.Run("fullNoSource", func(t *testing.T) {
@@ -828,5 +835,94 @@ func TestASilentDownMembersReadTimesOutWithItsActivationRecorded(t *testing.T) {
 	c.runFor(40 * RetryAfter)
 	if first == 0 || reads-first < 2 {
 		t.Fatalf("%d reads to the silent member before, %d in the 40 s after, want some and at least 2", first, reads-first)
+	}
+}
+
+// droppedOnAFullDisk is PG 0 on disks 1, 2 and 3 at min_live 1, disk 2 on a small disk. X, a block of 1s, is acknowledged;
+// other writes and the decisions of empty intervals fill disk 2's log but for two blocks. Y, the same block in 2s, takes them,
+// and does not reach disk 3, cut off, so no client hears of it. The next interval drops Y, but disk 2 cannot log that. Unless
+// the plant has it activate all the same, the one after does so without disk 2, marked down. Then disks 1 and 3 are down and
+// disk 2 alone is up. It returns the block as read once Y is dropped, and at the end, 0 when no read is answered.
+func droppedOnAFullDisk(t *testing.T, plant bool) (dropped, later byte) {
+	geo, err := disklog.GeometryFor(diskBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := sim.DefaultSettings()
+	set.PoolBytes = 256 << 20
+	tbl := rtable(4, 1)
+	_, e := tbl.entry(pg0)
+	e.Members = []Member{{Disk: 1}, {Disk: 2}, {Disk: 3}}
+	small := disklog.Geometry{SegmentBlocks: smallSegmentBlocks, SegmentCount: smallDiskSegments}
+	c := newRClusterOnDisks(t, tbl, sim.New(1, set), faultConfig(smallMember), geo, small, geo)
+	c.storePlants.noAdmission = true
+	for _, r := range c.reps {
+		r.Store().plant = c.storePlants
+	}
+	plantAll(c, func(p *replicaPlants) { p.activateWithoutFull = plant })
+	x := c.write(pg0, fullChunk(0), 0, fill(core.BlockSize, 1))
+	c.until(x)
+	c.settle()
+	k := uint32(1)
+	interval := func(marks ...Mark) {
+		k++
+		c.publish(c.next(func(t *Table) {
+			setInterval(t, pg0, k)
+			_, e := t.entry(pg0)
+			for i := range e.Members {
+				e.Members[i].Mark = marks[i]
+			}
+		}), false)
+		c.runFor(3 * RetryAfter)
+	}
+	for i, ok := fullWrites, true; ok; i++ {
+		id := c.write(pg0, fullChunk(i), uint32(i%fullWrites)*fullWriteBlocks*core.BlockSize, fill(fullWriteBlocks*core.BlockSize, 3))
+		c.runFor(20_000)
+		rp, answered := c.cl.replies[id]
+		ok = answered && rp.Status == StatusOK
+	}
+	full := c.reps[1].Store()
+	room := func() uint32 { return full.Log().Lanes(nil)[0].RoomLeft }
+	// Each interval's decision takes a block; Y takes two, its record's header and its block.
+	for interval(MarkUp, MarkUp, MarkUp); room() > 2; interval(MarkUp, MarkUp, MarkUp) {
+		if full.Full() {
+			t.Fatalf("disk 2 is full with %d blocks left in its open segment", room())
+		}
+	}
+	c.s.Partition(0, 2, false)
+	c.write(pg0, fullChunk(0), 0, fill(core.BlockSize, 2))
+	c.runFor(20_000)
+	if y := c.listed(1, fullChunk(0)); y.Whole <= c.reply(x).Version {
+		t.Fatalf("disk 2 holds %+v: the shape needs it holding Y whole", y)
+	}
+	c.s.Heal(0, 2)
+	block := func() byte {
+		id := c.read(pg0, fullChunk(0), 0, core.BlockSize, c.primary(pg0))
+		c.runFor(3 * RetryAfter)
+		if rp, ok := c.cl.replies[id]; !ok || rp.Status != StatusOK {
+			return 0
+		}
+		return c.cl.data[id][0]
+	}
+	interval(MarkUp, MarkUp, MarkUp)
+	if !full.Full() {
+		t.Fatalf("disk 2 has %d blocks left for the decision that drops Y", room())
+	}
+	if c.active() != plant {
+		t.Fatalf("activateWithoutFull %v: the interval activated %v though disk 2 logged none of its decision", plant, c.active())
+	}
+	if !plant {
+		interval(MarkUp, MarkDown, MarkUp)
+	}
+	dropped = block()
+	interval(MarkDown, MarkUp, MarkDown)
+	return dropped, block()
+}
+
+// A disk whose full log refused the decision that dropped a write returns to serve no read of it.
+func TestAFullDiskThatLoggedNoDecisionServesNoDroppedWrite(t *testing.T) {
+	t.Parallel()
+	if dropped, later := droppedOnAFullDisk(t, false); dropped != 1 || later != 0 && later != 1 {
+		t.Fatalf("the block reads %d once Y is dropped, then %d from the disk that was full; want 1, then 1 or no answer", dropped, later)
 	}
 }
