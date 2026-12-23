@@ -26,6 +26,12 @@ func unfoundLines(p *PGStatus) string {
 
 // peeringLine is what PG p's peering primary waits on.
 func (st *Status) peeringLine(p *PGStatus) string {
+	if len(p.PeerWaits) == 0 && p.PeerAsked == 0 {
+		if p.Up < p.MinLive {
+			return fmt.Sprintf("peering  not started: %d of its members up, and the pool's min_live is %d\n", p.Up, p.MinLive)
+		}
+		return "peering  no member asked yet\n"
+	}
 	if len(p.PeerWaits) == 0 {
 		return "peering  every member asked has answered; activation waits on the primary itself\n"
 	}
