@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 work=$(mktemp -d /tmp/rs-hct.XXXXXX) # short: a Unix socket's path holds about 100 bytes
 trap 'rm -rf "$work"' EXIT
 RS_HOME_BASE=$work/base PYTHONDONTWRITEBYTECODE=1 python3 - "$work" >"$work/out" 2>&1 <<'PY' || { cat "$work/out"; exit 1; }
-import contextlib, fcntl, importlib.util, io, json, os, shutil, signal, subprocess, sys, threading, time, types
+import contextlib, fcntl, importlib.util, io, json, os, shutil, signal, subprocess, sys, tempfile, threading, time, types
 
 def load(name):
     spec = importlib.util.spec_from_file_location("hc", name)
@@ -16,11 +16,10 @@ def load(name):
     return m
 hc, on_machine = load("home-cluster.py"), load("home-cluster-agent.py")
 work = sys.argv[1]
-os.makedirs(hc.BASE)
 
 def run(suite="night", **kw):
     a = dict(suite=suite, hosts="local local local", minutes=480, seed=7, faults="", every=(10, 20), wipe=False, need=0, limit=time.time() + 9999, disk_gb=4, spare_gb=7)
-    shutil.rmtree(hc.BASE)  # a run is named by its second
+    hc.BASE = tempfile.mkdtemp(dir=work, prefix="b")  # a run is named by its second, and a thread of the last one may still write
     r = hc.Run(types.SimpleNamespace(**{**a, **kw}))
     for m, priv in zip(r.ms, ("root", "none", "userns")):
         m.has, m.can_mount, m.mount = {"priv": priv}, priv != "none", priv != "none"
