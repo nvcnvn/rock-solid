@@ -876,7 +876,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		m.build(o, m.extend(o, ino, &a, &b), out)
 	case -1:
 		if o.foreign() {
-			m.refused(o)
+			m.unanswered(o, trace.FileUnanswered)
 			m.rerun(o, EIO, out)
 			return
 		}

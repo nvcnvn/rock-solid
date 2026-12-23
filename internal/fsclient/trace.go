@@ -60,13 +60,15 @@ func (m *Machine) unopened(o *op) {
 	}
 }
 
-// refused records that o's Txn, if one of those sent names, did not commit as sent, or may have
-// with no answer to say so.
-func (m *Machine) refused(o *op) {
+// refused records that o's Txn, if one of those sent names, changed nothing.
+func (m *Machine) refused(o *op) { m.unanswered(o, trace.FileRefused) }
+
+// unanswered records step, FileRefused or FileUnanswered, of o's Txn, if one of those sent names.
+func (m *Machine) unanswered(o *op, step trace.FileStep) {
 	m.unopened(o)
 	if ino := o.traced; ino != 0 {
 		o.traced = 0
-		m.note(o, trace.FileRefused, ino, uint64(o.tracedAs))
+		m.note(o, step, ino, uint64(o.tracedAs))
 	}
 }
 
@@ -108,8 +110,22 @@ func (m *Machine) covered(o *op, fl *fileLocks) {
 		fl.releasing = nil
 		m.note(o, trace.FileKept, fl.ino, 0)
 	case fl.key != 0 && fl.owner(o.req.LockOwner) >= 0:
-		m.note(o, trace.FileUnlockShared, fl.ino, 0)
+		m.note(o, trace.FileUnlockShared, fl.ino, fl.left(o))
 	}
+}
+
+// left is how many owners hold a lock of fl once o lets go, but for one whose release of the key runs.
+func (fl *fileLocks) left(o *op) (n uint64) {
+	after, _ := fl.after(o.req.LockOwner, &o.req)
+	for _, w := range fl.owners {
+		if w.id == after.id {
+			w = after
+		}
+		if len(w.ranges) > 0 && (fl.releasing == nil || w.id != fl.releasing.req.LockOwner) {
+			n++
+		}
+	}
+	return n
 }
 
 // synced records step of o, its arrival or its answer, if it is a FLUSH or an FSYNC.

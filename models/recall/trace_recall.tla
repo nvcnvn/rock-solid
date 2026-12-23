@@ -117,8 +117,10 @@ Line(l) ==
            /\ cm[n].to = l.v /\ CommitAnswer(n)
            /\ Ask(n, Carried(a, cm[n])) /\ took' = "CommitAnswer"
         \* The owner refuses a commit for the size it compares, or for a change the spec does not
-        \* have, of the allocation or the ctime.
+        \* have, of the allocation or the ctime. One with no
+        \* answer (not known) may have landed; one refused never did.
         \/ /\ l.k = "refused" /\ l.of \in {"commit", "raise"}
+           /\ l.known => ~cm[n].landed
            /\ \/ CommitRefused(n) /\ took' = "CommitRefused"
               \/ cm[n].on /\ CommitLost(n, FALSE, FALSE) /\ took' = "CommitLost"
            /\ UNCHANGED ask
@@ -155,7 +157,7 @@ Line(l) ==
            /\ IF rel.on /\ ~rel.peer THEN PeerLock(n) /\ took' = "PeerLock" ELSE lk = n /\ Same /\ took' = "stutter"
            /\ UNCHANGED ask
         \/ /\ l.k = "unlockshared"
-           /\ IF rel.peer THEN PeerUnlock(n) /\ took' = "PeerUnlock" ELSE lk = n /\ Same /\ took' = "stutter"
+           /\ IF rel.peer THEN PeerUnlock(n, l.left) /\ took' = "PeerUnlock" ELSE lk = n /\ Same /\ took' = "stutter"
            /\ UNCHANGED ask
         \* A release goes on after a refusal under another request of the mount.
         \/ /\ l.k = "unlock"

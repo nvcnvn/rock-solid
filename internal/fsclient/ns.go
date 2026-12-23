@@ -541,7 +541,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 	case -1:
 		if o.carry && o.foreign() {
-			m.refused(o)
+			m.unanswered(o, trace.FileUnanswered)
 			s.Valid &= fuseproto.AttrMtime | fuseproto.AttrMtimeNow
 			m.rerun(o, EIO, out)
 			return

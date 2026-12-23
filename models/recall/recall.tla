@@ -1372,9 +1372,11 @@ PeerLock(n) ==
 
 \* And lets go of it before the release ended: the closing process still counts as a holder,
 \* so this one's unlock returns with nothing sent, and the release owes its writes a commit.
-PeerUnlock(n) ==
+\* left says that yet another process holds the lock: Next leaves it to this step and PeerLock
+\* right after, and only a trace takes the two as one.
+PeerUnlock(n, left) ==
     /\ lk = n /\ rel.peer /\ Serving(n) /\ app[n].st = "none"
-    /\ rel' = [rel EXCEPT !.peer = FALSE, !.due = IF ReleaseCarriesPeers THEN "owed" ELSE @]
+    /\ rel' = [rel EXCEPT !.peer = left, !.due = IF ReleaseCarriesPeers THEN "owed" ELSE @]
     /\ hist' = [hist EXCEPT !.closed = Owes(n, @)]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted,
@@ -1514,7 +1516,7 @@ TruncateSkipped(n, s) ==
 
 LockStep ==
     \/ \E n \in Nodes : \/ Grant(n) \/ Unlock(n) \/ Settle(n)
-                        \/ ReleaseStart(n) \/ PeerLock(n) \/ PeerUnlock(n) \/ ReleaseEnd(n)
+                        \/ ReleaseStart(n) \/ PeerLock(n) \/ PeerUnlock(n, FALSE) \/ ReleaseEnd(n)
                         \/ CommitSend(n, size, TRUE) \/ CommitLand(n) \/ CommitRefused(n) \/ CommitAnswer(n)
                         \/ CommitLost(n, FALSE, FALSE) \/ \E owes \in BOOLEAN : CommitLost(n, TRUE, owes)
     \/ \E n \in Nodes, r \in Regions : ReadUnderLock(n, r)

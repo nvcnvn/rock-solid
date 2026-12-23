@@ -527,7 +527,7 @@ func (m *Machine) done(o *op) {
 }
 
 func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
-	m.refused(o)
+	m.unanswered(o, trace.FileUnanswered)
 	if m.fenced(&o.req) {
 		errno = EIO
 	} else if m.unsure(o) {

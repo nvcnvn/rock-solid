@@ -27,7 +27,7 @@ func TestAModuleNamesTheRunsSizesByRank(t *testing.T) {
 		`TNodes == {"s7", "s8"}`, "TRegions == 0 .. 2\n", "TMaxLapses == 1\n",
 		`[k |-> "wrote", n |-> "s7", v |-> 3, dirty |-> TRUE],
 [k |-> "truncate", n |-> "s8", v |-> 2, was |-> 3, dirty |-> TRUE],
-[k |-> "refused", n |-> "s7", of |-> "free", dirty |-> FALSE],
+[k |-> "refused", n |-> "s7", of |-> "free", known |-> TRUE, dirty |-> FALSE],
 [k |-> "lapsed", n |-> "s7", dirty |-> TRUE],
 [k |-> "fenced", n |-> "s7", dirty |-> TRUE]`,
 	} {
@@ -84,10 +84,10 @@ func TestASyncsAnswerNamesItsArrival(t *testing.T) {
 	}
 }
 
-// Every step has a line but a change of the key's mode, which the spec does not have.
+// Every step has a line but a change of the key's mode, a settle and a resend, which the spec does not have.
 func TestEveryStepButARekeyHasAKind(t *testing.T) {
-	for s := trace.FileOpening; s <= trace.FileFenced; s++ {
-		if _, ok := kinds[s]; ok == (s == trace.FileRekeyed) {
+	for s := trace.FileOpening; s <= trace.FileUnanswered; s++ {
+		if _, ok := kinds[s]; ok == (s == trace.FileRekeyed || s == trace.FileSettles || s == trace.FileResends) {
 			t.Errorf("step %d: has a kind: %v", s, ok)
 		}
 	}

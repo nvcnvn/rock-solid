@@ -481,11 +481,13 @@ recallplants() {
 	CONFORM_DIR=$tmp/traces go test -count=1 ./internal/fsclient -run '^(TestConformScriptedRecall|TestRecallPlantsKeepTraces)$'
 	go build -o "$tmp/recalldata" ./tools/recalldata
 	each plain "$tmp"/traces/recall-*.trace
-	if ! grep -q '^ok' "$tmp/check/recall-scripted/line"; then
-		echo "FAIL recall plants: no evidence, their baseline fails: $(head -1 "$tmp/check/recall-scripted/line")"
-		failed=1
-		return
-	fi
+	for name in recall-scripted recall-scripted-peers; do
+		if ! grep -q '^ok' "$tmp/check/$name/line"; then
+			echo "FAIL recall plants: no evidence, their baseline fails: $(head -1 "$tmp/check/$name/line")"
+			failed=1
+			return
+		fi
+	done
 	for f in "$tmp"/traces/recall-plant-*.trace; do
 		name=$(basename "$f" .trace)
 		line=$(tr '\n' ' ' <"$tmp/check/$name/line")

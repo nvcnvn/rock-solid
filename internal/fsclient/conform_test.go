@@ -375,6 +375,54 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	return f
 }
 
+// written is the trace of the steps of one file, each a session, a step and its two values.
+func written(steps [][4]uint64) *fileTrace {
+	f := &fileTrace{}
+	for _, s := range steps {
+		f.on(uint32(s[0]))(trace.Record{Name: trace.OutFile, Fields: [trace.MaxFields]uint64{9, s[0], s[1], s[2], s[3]}})
+	}
+	return f
+}
+
+const (
+	stepOpening, stepOpened   = uint64(trace.FileOpening), uint64(trace.FileOpened)
+	stepSent, stepWrote       = uint64(trace.FileSent), uint64(trace.FileWrote)
+	stepCommit, stepCommitted = uint64(trace.FileCommit), uint64(trace.FileCommitted)
+	stepLocked, stepShared    = uint64(trace.FileLocked), uint64(trace.FileLockShared)
+	stepUnlockShared          = uint64(trace.FileUnlockShared)
+	stepRelease, stepFree     = uint64(trace.FileUnlock), uint64(trace.FileFree)
+	stepUnlocked, stepRefused = uint64(trace.FileUnlocked), uint64(trace.FileRefused)
+	exclusive                 = uint64(meta.LockExclusive)
+)
+
+// twoPeers is a release during which two processes take the lock: one writes and lets go before its
+// second commit goes, the other after. A mount ends a release at the first that takes it, so none
+// writes this trace; one that did frees the key only once a third commit carries the last write.
+func twoPeers(third bool) *fileTrace {
+	s := [][4]uint64{
+		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {7, stepLocked, exclusive, 0},
+		{7, stepSent, 64, 0}, {7, stepWrote, 64, 1}, {7, stepRelease, 0, 1}, {7, stepCommit, 64, 0},
+		{7, stepShared, exclusive, 1}, {7, stepShared, exclusive, 1},
+		{7, stepSent, 64, 0}, {7, stepWrote, 64, 1}, {7, stepUnlockShared, 1, 1},
+		{7, stepCommitted, 64, 1}, {7, stepCommit, 64, 64},
+		{7, stepSent, 64, 0}, {7, stepWrote, 64, 1}, {7, stepUnlockShared, 0, 1}, {7, stepCommitted, 64, 1},
+	}
+	if third {
+		s = append(s, [4]uint64{7, stepCommit, 64, 64}, [4]uint64{7, stepCommitted, 64, 0})
+	}
+	return written(append(s, [4]uint64{7, stepFree, 0, 0}, [4]uint64{7, stepUnlocked, 0, 1}))
+}
+
+// refusedLanded is a commit another node's commit found landed, which its own mount then has refused.
+func refusedLanded() *fileTrace {
+	return written([][4]uint64{
+		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {8, stepOpening, 0, 0}, {8, stepOpened, 0, 0},
+		{7, stepSent, 64, 0}, {7, stepWrote, 64, 1}, {7, stepCommit, 64, 0},
+		{8, stepSent, 128, 0}, {8, stepWrote, 128, 1}, {8, stepCommit, 128, 64}, {8, stepCommitted, 128, 0},
+		{7, stepRefused, stepCommit, 1},
+	})
+}
+
 // recallPlants are the rules of the recall model whose loss scripts/conform.sh plants recall
 // expects its check to reject the script for.
 var recallPlants = []struct {
@@ -397,6 +445,7 @@ var recallPlants = []struct {
 
 func TestConformScriptedRecall(t *testing.T) {
 	recallScript(t, plants{}).write(t, "recall-scripted")
+	twoPeers(true).write(t, "recall-scripted-peers")
 }
 
 // clearsLater reports whether a commit's answer left its node with nothing to commit though it had
@@ -434,6 +483,8 @@ func TestRecallPlantsKeepTraces(t *testing.T) {
 	for _, c := range recallPlants {
 		recallScript(t, c.p).write(t, "recall-plant-"+c.name)
 	}
+	twoPeers(false).write(t, "recall-plant-carriesOncePeers")
+	refusedLanded().write(t, "recall-plant-refusesLanded")
 }
 
 // The mixed clients run, whose locks, appends, closes, fences and adoptions the check reads.
