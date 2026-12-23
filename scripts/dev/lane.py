@@ -495,8 +495,8 @@ def need_hosts():
 def fetch():
     all_ = "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/gate/*:refs/remotes/origin/gate/*", CLOUD
     rc, out = run("git", *all_, timeout=180)
-    if "cannot lock ref" in out:
-        # A cloud/a deleted at GitHub is in the way of a new cloud/a/b. Pruned only then: a lane may stand on a base that is gone there.
+    if "cannot lock ref" in out or "remote prune" in out:
+        # A cloud/a deleted at GitHub is in the way of a new cloud/a/b, in the words of other gits and of the Mac's 2.54. Pruned only then: a lane may stand on a base that is gone there.
         must("fetch", "-q", "--prune", "origin", CLOUD, timeout=180)
         rc, out = run("git", *all_, timeout=180)
     if rc:
