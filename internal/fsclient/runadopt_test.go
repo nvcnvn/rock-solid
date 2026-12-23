@@ -35,9 +35,11 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 type adoptRun struct {
 	adopting, procsUnseen bool
 	adopt                 struct {
-		kept                    [maxClients]*daemon
-		lostOpens               map[lostOpen]bool
-		failedAt                map[int]bool
+		kept      [maxClients]*daemon
+		lostOpens map[lostOpen]bool
+		failedAt  map[int]bool
+		// lossAt are, per client node and inode, the times acknowledged writes were lost on its mount.
+		lossAt                  [maxClients]map[uint64][]core.Tick
 		unclaimed               [maxClients]map[uint64]bool
 		resumed, woke           [maxClients][]core.Tick
 		all                     [maxClients][]adoption
@@ -57,7 +59,7 @@ type adoption struct {
 	locks []Lock
 }
 
-// adoptState is a daemon's for its successor: st, stLocks, stFloor, stSession, stSleep and stAppends the state it last wrote, as its
+// adoptState is a daemon's for its successor: st, stLocks, stFloor, stSession, stSleep, stAppends and stUnreported the state it last wrote, as its
 // memfd holds it, from given, once the kernel's INIT was answered, when the daemon hands it to the
 // holder; cutting from when its crash is due until a flush that writes the state, which the crash
 // cuts, cutDone, after cutAfter of its state and frame writes; adoptsCut that its predecessor's pass was
@@ -75,6 +77,7 @@ type adoptState struct {
 	stSleep                        Sleep
 	stSent                         []FirstSent
 	stAppends                      []Append
+	stUnreported                   []Unreported
 	given, cutting, cutDone        bool
 	adoptsCut                      bool
 	cutAfter, cutBefore            int
@@ -134,6 +137,7 @@ func (r *fsRun) abort(d *daemon) {
 func (d *daemon) snapshot() {
 	d.st, d.stSession, d.stSleep, d.stSent = d.g.Handles(d.st[:0]), d.g.Session(), d.g.Sleep(), d.g.FirstSent(nil)
 	d.stLocks, d.stFloor, d.stAppends = d.g.Locks(d.stLocks[:0]), 0, d.g.Appends(d.stAppends[:0])
+	d.stUnreported = d.g.Unreported(d.stUnreported[:0])
 	if len(d.stLocks) > 0 {
 		d.stFloor = d.g.LockFloor()
 	}
@@ -213,6 +217,7 @@ func (r *fsRun) resume(d, old *daemon) {
 	d.g.ResumeSleep(old.stSleep)
 	d.g.ResumeFirstSent(old.stSent)
 	d.g.ResumeAppends(old.stAppends)
+	d.g.ResumeUnreported(old.stUnreported)
 	if c := d.n.Context(); old.stSleep.Known && (c.Slept-old.stSleep.Slept >= core.ResumeThreshold || c.Marker != old.stSleep.Marker) {
 		r.adopt.woke[d.k] = append(r.adopt.woke[d.k], r.s.Time())
 	}
@@ -238,6 +243,9 @@ func (r *fsRun) listed(d *daemon, st []Handle) {
 		held[pr.fh()] = true
 	}
 	for _, h := range st {
+		if h.Lost && d.raised != 0 {
+			r.lostAgain(d.k, h.Ino)
+		}
 		if h.Lost && d.raised != 0 && !held[h.Fh] {
 			unclaimed[h.Fh] = true
 		}
