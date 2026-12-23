@@ -55,6 +55,8 @@ The files in reading order, each with its sections:
   - [Client design](file-frontend.md#client-design): Write path · Modification time · Late answers · Space grants · Errors after acknowledgment · Read path · Namespace operations
 - [Cache coherence tiers](cache-coherence.md)
   - Tiers · Happy paths · Promises · Tier 1: close-to-open (The kernel rules · Locks · Unlink and rename of open files) · Tier 2: the per-file cache mode switch (Entering WriteShared · While WriteShared · Leaving WriteShared · Restarts, drains and new owners · Turning Tier 2 on) · Failure classes · Map
+- [Attribute answers](attribute-answers.md)
+  - One fetch for all that wait · Answers the kernel takes unchecked
 - [The fill window of a cached write](fill-window.md)
   - A new mtime at a write over read-back bytes · What Tier 1 leaves open · sendfile and splice
 - [Old handles in a write-shared file](old-handles.md)
