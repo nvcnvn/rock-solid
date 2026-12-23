@@ -87,6 +87,9 @@ type gen struct {
 	// format. lastTurn is the newest turn of each spec disk's node.
 	turnAt   map[int]int
 	lastTurn map[uint64]int
+	// down holds, for each spec disk whose node crashed and has adopted no table since, its newest turn before that crash
+	// and the crash's: a reply of the disk that comes meanwhile was on its way at the crash, as only a node with a table answers.
+	down map[uint64][2]int
 	// watermark is each [spec disk, pg, identity]'s newest oldest outstanding request ID a trim named.
 	watermark map[[3]uint64]uint64
 	plan      []string
@@ -201,7 +204,12 @@ func (g *gen) landOpen(n int) {
 
 // crash writes a process crash: a write in flight may have reached the disk, so the lines before the restart let the versions a member had not reported durable land, and those the node's own log had not lose their record. The restart line names the versions its replay left in doubt and the PGs it answers lost (replayed).
 func (g *gen) crash(n int, rest []trace.Record) {
+	d := g.specDisk(n)
+	before := g.lastTurn[d]
 	g.turn(n)
+	if _, ok := g.down[d]; !ok {
+		g.down[d] = [2]int{before, g.lastTurn[d]}
+	}
 	for _, got := range g.replies {
 		for d, x := range got {
 			if x.until == 0 && g.disk(d) == g.specDisk(n) {
@@ -237,20 +245,22 @@ func (g *gen) crash(n int, rest []trace.Record) {
 }
 
 // replayed is, for each chunk, the version node n's replay leaves in doubt, and for each PG whether its disk answers
-// lost, 1 or 0, as the first reply of its disk for the PG in rest reports it, or -1 when none comes before the node
+// lost, 1 or 0, as the first reply of its disk for the PG in rest once it adopted a table reports it (down), or -1 when none comes before the node
 // crashes again or formats its disk, or the disk persists a decision of the PG, which ends both.
 func (g *gen) replayed(n int, rest []trace.Record) (dbt, lost []string) {
 	d := g.specDisk(n)
 	dbt, lost = slices.Repeat([]string{"-1"}, len(g.chunks)), slices.Repeat([]string{"-1"}, len(g.pgs))
-	ended := map[uint64]bool{}
+	ended, adopted := map[uint64]bool{}, false
 	for j := 0; j < len(rest); j++ {
 		r := &rest[j]
 		switch {
 		case int(r.Node)+1 == n && (r.Name == trace.EvCrash || r.Name == trace.OutFormat):
 			return dbt, lost
+		case int(r.Node)+1 == n && r.Name == trace.OutAdopt:
+			adopted = true
 		case r.Name == trace.OutPersisted && g.disk(r.Fields[2]) == d:
 			ended[r.Fields[0]] = true
-		case r.Name == trace.OutReply && g.disk(r.Fields[2]) == d && !ended[r.Fields[0]]:
+		case r.Name == trace.OutReply && adopted && g.disk(r.Fields[2]) == d && !ended[r.Fields[0]]:
 			ended[r.Fields[0]] = true
 			lost[g.pg(r.Fields[0])-1] = strconv.FormatUint(r.Fields[4], 10)
 			doubt := map[uint64]uint64{}
@@ -642,6 +652,7 @@ func (g *gen) run(recs []trace.Record) {
 				fatal("node %d adopts epoch %d, which no table named", n, r.Fields[0])
 			}
 			g.turn(n)
+			delete(g.down, g.specDisk(n))
 			g.line(`k |-> "adopt", n |-> %d, e |-> %d`, n, e)
 		case trace.OutSend:
 			w := g.wid[[2]uint64{r.Fields[4], r.Fields[0]}]
@@ -820,6 +831,9 @@ func (g *gen) run(recs []trace.Record) {
 				}
 				x.chunks[f[1]] = [4]uint64{f[2], f[3], f[4]}
 			}
+			if t, ok := g.down[g.disk(r.Fields[2])]; ok {
+				x.from, x.until = t[0], t[1]
+			}
 			g.replies[key][r.Fields[2]] = x
 		case trace.OutMapped:
 			g.mapped[[3]uint64{r.Fields[0], r.Fields[1], r.Fields[2]}] = r.Fields[3]
@@ -967,7 +981,7 @@ func (g *gen) write(w *bufio.Writer, module string) {
 var heardToken = regexp.MustCompile(`@heard[0-9]+@`)
 
 func newGen() *gen {
-	return &gen{entries: map[uint64]*entry{}, initial: map[uint64]entry{}, wid: map[[2]uint64]int{}, byID: map[uint64]int{}, verWrite: map[[2]uint64]int{}, answer: map[int]string{}, unanswered: map[int]int{}, mergedAt: map[int]int{}, takenAt: map[int]int{}, turnAt: map[int]int{}, lastTurn: map[uint64]int{}, heardOK: map[string]bool{}, watermark: map[[3]uint64]uint64{}, epochs: map[uint64]int{}, replies: map[[3]uint64]map[uint64]*reply{}, decisions: map[[3]uint64]bool{},
+	return &gen{entries: map[uint64]*entry{}, initial: map[uint64]entry{}, wid: map[[2]uint64]int{}, byID: map[uint64]int{}, verWrite: map[[2]uint64]int{}, answer: map[int]string{}, unanswered: map[int]int{}, mergedAt: map[int]int{}, takenAt: map[int]int{}, turnAt: map[int]int{}, lastTurn: map[uint64]int{}, down: map[uint64][2]int{}, heardOK: map[string]bool{}, watermark: map[[3]uint64]uint64{}, epochs: map[uint64]int{}, replies: map[[3]uint64]map[uint64]*reply{}, decisions: map[[3]uint64]bool{},
 		lists: map[[3]uint64]bool{}, operatorAsk: map[uint64]bool{}, restarted: map[[2]uint64]bool{}, diskIDs: map[uint64]uint64{}, primary: map[uint64]int{}, ownOpen: map[int][][2]uint64{}, memberOpen: map[int][][2]uint64{},
 		activated: map[uint64]uint64{}, tableIv: map[uint64]map[uint64]uint64{}, left: map[[2]uint64]int{}, formatAt: map[uint64]int{}, outOfPool: map[uint64]bool{}, nodeDisk: map[int]uint64{}, recovering: map[int][][4]uint64{}, orderAt: map[[2]uint64]int{}, served: map[[3]uint64]bool{}, landAt: map[[3]uint64]int{}, refused: map[uint64][]refusal{}, past: map[[2]uint64][]string{}, listedBy: map[[4]uint64]bool{}, full: map[uint64]bool{}, copyFull: map[uint64]uint64{}, mapped: map[[3]uint64]uint64{}}
 }
