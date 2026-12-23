@@ -237,6 +237,12 @@ $ sqlite3 <database> "PRAGMA integrity_check"
 `ok` means the file is whole, and an interrupted transaction was rolled back: start the program again.
 Anything else is damage: keep the copies, and [collect a support bundle](#collect-a-support-bundle).
 
+### rsync says a file differs after a node was cut off
+
+`rsync --checksum` lists a file as different (`>fc........`) when it could not read the copy, and still
+exits with 0, so a compare that ran while the node lost its session can name files that are right. Run the
+same compare again: a file it no longer names was only a failed read, and one it still names is different.
+
 ### A disk's segments stay in use after a delete
 
 Deleted data leaves the pool's stored and free figures and its disks' fill as soon as the delete is made,
