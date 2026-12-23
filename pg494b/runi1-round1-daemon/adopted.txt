@@ -1,0 +1,10 @@
+2026/12/23 20:51:59 volume 1 adopted at WORK/kills-a, session 1 incarnation 2014721017, 2 requests resent, 35 open files with writes lost
+2026/12/23 20:52:05 volume 1 adopted at WORK/kills-a, session 1 incarnation 2021022799, 3 requests resent, 10 open files with writes lost
+2026/12/23 20:52:11 volume 1 adopted at WORK/kills-a, session 1 incarnation 2026634451, 2 requests resent, 9 open files with writes lost
+2026/12/23 20:52:18 volume 1 adopted at WORK/kills-a, session 1 incarnation 2033447946, 4 requests resent, 7 open files with writes lost
+2026/12/23 20:52:25 volume 1 adopted at WORK/kills-a, session 1 incarnation 2040756949, 1 requests resent, 6 open files with writes lost
+2026/12/23 20:52:30 volume 1 adopted at WORK/kills-a, session 1 incarnation 2045357458, 0 requests resent, 4 open files with writes lost
+2026/12/23 20:52:37 volume 1 adopted at WORK/kills-a, session 1 incarnation 2052169118, 0 requests resent, 4 open files with writes lost
+2026/12/23 20:52:44 volume 1 adopted at WORK/kills-a, session 1 incarnation 2059671922, 0 requests resent, 4 open files with writes lost
+2026/12/23 20:52:51 volume 1 adopted at WORK/kills-a, session 1 incarnation 2066974418, 0 requests resent, 4 open files with writes lost
+2026/12/23 20:52:58 volume 1 adopted at WORK/kills-a, session 1 incarnation 2073575425, 7 requests resent, 7 open files with writes lost

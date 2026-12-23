@@ -1,0 +1,41 @@
+== pgbench_history (1663/5/16398) block 206: its inserts that initialise, the last before and the first after, and its images
+1:rmgr: Heap        len (rec/tot):    102/   102, tx:      21784, lsn: 0/098FFC38, prev 0/098FFC10, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 206
+108:rmgr: Heap        len (rec/tot):    102/   102, tx:      30532, lsn: 0/09B83578, prev 0/09B83550, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 206
+142:rmgr: XLOG        len (rec/tot):     49/  2657, tx:          0, lsn: 0/09EB9350, prev 0/09EB7328, desc: FPI_FOR_HINT , blkref #0: rel 1663/5/16398 blk 206 FPW
+143:rmgr: XLOG        len (rec/tot):     49/  2657, tx:          0, lsn: 0/0A295460, prev 0/0A293438, desc: FPI_FOR_HINT , blkref #0: rel 1663/5/16398 blk 206 FPW
+   records before the second INIT:
+rmgr: Heap        len (rec/tot):    102/   102, tx:      22631, lsn: 0/0994DBA8, prev 0/0994DB80, desc: INSERT off: 106, flags: 0x00, blkref #0: rel 1663/5/16398 blk 206
+rmgr: Heap        len (rec/tot):    102/   102, tx:      22640, lsn: 0/0994E698, prev 0/0994E670, desc: INSERT off: 107, flags: 0x00, blkref #0: rel 1663/5/16398 blk 206
+   records after it:
+rmgr: Heap        len (rec/tot):    102/   102, tx:      30532, lsn: 0/09B83578, prev 0/09B83550, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 206
+rmgr: Heap        len (rec/tot):    102/   102, tx:      30541, lsn: 0/09B83B80, prev 0/09B83B18, desc: INSERT off: 2, flags: 0x00, blkref #0: rel 1663/5/16398 blk 206
+rmgr: Heap        len (rec/tot):    102/   102, tx:      30548, lsn: 0/09B84430, prev 0/09B84408, desc: INSERT off: 3, flags: 0x00, blkref #0: rel 1663/5/16398 blk 206
+== pgbench_history (1663/5/16398) block 207: its inserts that initialise, the last before and the first after, and its images
+1:rmgr: Heap        len (rec/tot):    102/   102, tx:      21785, lsn: 0/098FFD58, prev 0/098FFD30, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 207
+108:rmgr: Heap        len (rec/tot):    102/   102, tx:      30535, lsn: 0/09B83698, prev 0/09B83670, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 207
+214:rmgr: Heap        len (rec/tot):     54/  8210, tx:      31157, lsn: 0/09BB27A0, prev 0/09BB0BE8, desc: INSERT off: 107, flags: 0x00, blkref #0: rel 1663/5/16398 blk 207 FPW
+215:rmgr: XLOG        len (rec/tot):     49/  8205, tx:          0, lsn: 0/09EB9DB8, prev 0/09EB9350, desc: FPI_FOR_HINT , blkref #0: rel 1663/5/16398 blk 207 FPW
+216:rmgr: XLOG        len (rec/tot):     49/  8205, tx:          0, lsn: 0/0A295EC8, prev 0/0A295460, desc: FPI_FOR_HINT , blkref #0: rel 1663/5/16398 blk 207 FPW
+   records before the second INIT:
+rmgr: Heap        len (rec/tot):    102/   102, tx:      22627, lsn: 0/0994D7E0, prev 0/0994D7B8, desc: INSERT off: 106, flags: 0x00, blkref #0: rel 1663/5/16398 blk 207
+rmgr: Heap        len (rec/tot):    102/   102, tx:      22635, lsn: 0/0994E0F8, prev 0/0994E0D0, desc: INSERT off: 107, flags: 0x00, blkref #0: rel 1663/5/16398 blk 207
+   records after it:
+rmgr: Heap        len (rec/tot):    102/   102, tx:      30535, lsn: 0/09B83698, prev 0/09B83670, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 207
+rmgr: Heap        len (rec/tot):    102/   102, tx:      30544, lsn: 0/09B83EE0, prev 0/09B83E78, desc: INSERT off: 2, flags: 0x00, blkref #0: rel 1663/5/16398 blk 207
+rmgr: Heap        len (rec/tot):    102/   102, tx:      30550, lsn: 0/09B84670, prev 0/09B84648, desc: INSERT off: 3, flags: 0x00, blkref #0: rel 1663/5/16398 blk 207
+== commits of the first and last lost rows of block 206, and of the transaction that initialised it again
+rmgr: Transaction len (rec/tot):     34/    34, tx:      21784, lsn: 0/098FFD30, prev 0/098FFCE8, desc: COMMIT 2026-12-23 20:52:20.793145 UTC
+rmgr: Transaction len (rec/tot):     34/    34, tx:      22640, lsn: 0/0994E790, prev 0/0994E748, desc: COMMIT 2026-12-23 20:52:21.490066 UTC
+rmgr: Transaction len (rec/tot):     34/    34, tx:      30532, lsn: 0/09B83670, prev 0/09B83628, desc: COMMIT 2026-12-23 20:52:26.980718 UTC
+== checkpoints
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/04E78C70, prev 0/04E78C38, desc: CHECKPOINT_ONLINE redo 0/3081E10; tli 1; prev 
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/06D7D3B0, prev 0/06D7D378, desc: CHECKPOINT_ONLINE redo 0/50145E8; tli 1; prev 
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/08F09820, prev 0/08F097E8, desc: CHECKPOINT_ONLINE redo 0/7003158; tli 1; prev 
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/093FD8C0, prev 0/093FD898, desc: CHECKPOINT_SHUTDOWN redo 0/93FD8C0; tli 1; pre
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/0955A640, prev 0/0955A618, desc: CHECKPOINT_SHUTDOWN redo 0/955A640; tli 1; pre
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/096ACBD0, prev 0/096ACBA8, desc: CHECKPOINT_SHUTDOWN redo 0/96ACBD0; tli 1; pre
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/098EC110, prev 0/098EC0E8, desc: CHECKPOINT_SHUTDOWN redo 0/98EC110; tli 1; pre
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/09BAEBA0, prev 0/09BAEB68, desc: CHECKPOINT_SHUTDOWN redo 0/9BAEBA0; tli 1; pre
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/09CD82C8, prev 0/09CD82A0, desc: CHECKPOINT_SHUTDOWN redo 0/9CD82C8; tli 1; pre
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/0A108370, prev 0/0A108348, desc: CHECKPOINT_SHUTDOWN redo 0/A108370; tli 1; pre
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/0A507200, prev 0/0A5071C8, desc: CHECKPOINT_ONLINE redo 0/A5071C8; tli 1; prev 

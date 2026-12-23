@@ -1,0 +1,45 @@
+2026-12-23 20:52:19.549 UTC [2784] PANIC:  could not fdatasync file "000000010000000000000009": Input/output error
+2026-12-23 20:52:19.557 UTC [2064] LOG:  server process (PID 2784) was terminated by signal 6: Aborted
+2026-12-23 20:52:19.557 UTC [2064] DETAIL:  Failed process was running: COMMIT;
+2026-12-23 20:52:19.557 UTC [2064] LOG:  terminating any other active server processes
+2026-12-23 20:52:19.565 UTC [2064] LOG:  all server processes terminated; reinitializing
+2026-12-23 20:52:19.587 UTC [2946] LOG:  database system was interrupted; last known up at 2026-12-23 20:52:13 UTC
+2026-12-23 20:52:20.083 UTC [2946] LOG:  could not fsync file "./base/5/1249": Input/output error
+    ... 5 more like it, the last: 2026-12-23 20:52:20.098
+2026-12-23 20:52:20.210 UTC [2946] DEBUG:  checkpoint record is at 0/96ACBD0
+2026-12-23 20:52:20.210 UTC [2946] DEBUG:  redo record is at 0/96ACBD0; shutdown true
+2026-12-23 20:52:20.210 UTC [2946] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:52:20.223 UTC [2946] LOG:  redo starts at 0/96ACC48
+2026-12-23 20:52:20.385 UTC [2946] LOG:  invalid record length at 0/98EC110: expected at least 24, got 0
+2026-12-23 20:52:20.385 UTC [2946] LOG:  redo done at 0/98EC0E8 system usage: CPU: user: 0.02 s, system: 0.00 s, elapsed: 0.16 s
+2026-12-23 20:52:20.394 UTC [2947] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:52:20.541 UTC [2947] LOG:  checkpoint complete: wrote 167 buffers (8.2%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.130 s, sync=0.009 s, total=0.149 s; sync files=8, longest=0.
+2026-12-23 20:52:20.546 UTC [2064] LOG:  database system is ready to accept connections
+2026-12-23 20:52:26.878 UTC [2986] ERROR:  could not read block 106 in file "base/5/16409": read only 0 of 8192 bytes
+2026-12-23 20:52:27.092 UTC [2984] ERROR:  unexpected data beyond EOF in block 125 of relation base/5/16409
+2026-12-23 20:52:27.225 UTC [2987] ERROR:  could not read block 2 in file "base/5/16406_fsm": Input/output error
+2026-12-23 20:52:27.242 UTC [2988] ERROR:  unexpected data beyond EOF in block 128 of relation base/5/16409
+2026-12-23 20:52:27.299 UTC [2982] ERROR:  could not read block 2 in file "base/5/16406_fsm": Input/output error
+    ... 3 more like it, the last: 2026-12-23 20:52:27.301
+2026-12-23 20:52:27.328 UTC [3150] FATAL:  could not read block 10 in file "base/5/1249": Input/output error
+    ... 999 more like it, the last: 2026-12-23 20:52:50.564
+2026-12-23 20:52:50.568 UTC [2947] LOG:  checkpoint starting: time
+2026-12-23 20:52:50.581 UTC [8668] FATAL:  could not read block 10 in file "base/5/1249": Input/output error
+    ... 159 more like it, the last: 2026-12-23 20:52:55.091
+2026-12-23 20:52:55.092 UTC [2947] PANIC:  could not fsync file "base/5/16406": Input/output error
+2026-12-23 20:52:55.099 UTC [2064] LOG:  checkpointer process (PID 2947) was terminated by signal 6: Aborted
+2026-12-23 20:52:55.099 UTC [2064] LOG:  terminating any other active server processes
+2026-12-23 20:52:55.101 UTC [2064] LOG:  all server processes terminated; reinitializing
+2026-12-23 20:52:55.112 UTC [9608] LOG:  database system was interrupted; last known up at 2026-12-23 20:52:20 UTC
+    ... 1 more like it, the last: 2026-12-23 20:52:55.117
+2026-12-23 20:52:55.515 UTC [9608] LOG:  could not fsync file "./base/5/1249": Input/output error
+    ... 4 more like it, the last: 2026-12-23 20:52:55.529
+2026-12-23 20:52:55.627 UTC [9608] DEBUG:  checkpoint record is at 0/98EC110
+2026-12-23 20:52:55.627 UTC [9608] DEBUG:  redo record is at 0/98EC110; shutdown true
+2026-12-23 20:52:55.627 UTC [9608] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:52:55.636 UTC [9608] LOG:  redo starts at 0/98EC188
+2026-12-23 20:52:55.660 UTC [9608] LOG:  invalid record length at 0/9BAEBA0: expected at least 24, got 0
+2026-12-23 20:52:55.660 UTC [9608] LOG:  redo done at 0/9BAEB68 system usage: CPU: user: 0.01 s, system: 0.00 s, elapsed: 0.02 s
+2026-12-23 20:52:55.666 UTC [9609] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:52:55.745 UTC [9609] LOG:  checkpoint complete: wrote 193 buffers (9.4%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.065 s, sync=0.006 s, total=0.081 s; sync files=8, longest=0.
+2026-12-23 20:52:55.752 UTC [2064] LOG:  database system is ready to accept connections

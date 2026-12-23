@@ -1,0 +1,8 @@
+inserted by committed transactions: {'history': 34811, 'seen': 34811}
+init  history blk 206: 107 rows off 1..107 tx 21784..22640 lsn 0/98FFC38..994E698 about 20:52:20.792..20:52:21.489; then init at 0/09B83578 tx 30532 about 20:52:26.980; kills between: 20:52:24.994; page lsn now 0/A295EC8
+init  history blk 207: 107 rows off 1..107 tx 21785..22635 lsn 0/98FFD58..994E0F8 about 20:52:20.793..20:52:21.483; then init at 0/09B83698 tx 30535 about 20:52:26.980; kills between: 20:52:24.994; page lsn now 0/A297EF0
+init  history blk 208: 107 rows off 1..107 tx 21786..22614 lsn 0/98FFE78..994C940 about 20:52:20.794..20:52:21.471; then init at 0/09B838D8 tx 30539 about 20:52:26.982; kills between: 20:52:24.994; page lsn now 0/A299F18
+init  history blk 209: 107 rows off 1..107 tx 21787..22637 lsn 0/98FFF98..994E338 about 20:52:20.794..20:52:21.485; then init at 0/09B839F8 tx 30537 about 20:52:26.982; kills between: 20:52:24.994; page lsn now 0/A29BF40
+init  history blk 210: 107 rows off 1..107 tx 21788..22646 lsn 0/99000D0..994ED30 about 20:52:20.796..20:52:21.494; then init at 0/09B90880 tx 30722 about 20:52:27.076; kills between: 20:52:24.994; page lsn now 0/A29DF68
+init  history blk 211: 107 rows off 1..107 tx 21789..22619 lsn 0/9904290..994CEE0 about 20:52:20.797..20:52:21.472; then init at 0/09B90D00 tx 30726 about 20:52:27.076; kills between: 20:52:24.994; page lsn now 0/A29FF90
+lost rows by kind: {'history init': 642}
