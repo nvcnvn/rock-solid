@@ -142,7 +142,7 @@ The three operations, built in this order:
 
 ## Failure classes
 
-`models/voldel` covers the end of a volume's deletion at a restore (`RestoredKept`, `ci-restore`, and with a crash, a lost disk and a late copy `ci-restore-faults`), and `models/purge` a restored file that grows (`ci-grow`, `ci-grow-cut`, `ci-grow-up`, `deep-grow-cut`); no model covers the rest, which Go tests check.
+`models/voldel` covers the end of a volume's deletion at a restore (`RestoredKept`, `ci-restore`, and with a crash, a lost disk and a late copy `ci-restore-faults`), and `models/purge` a restored file that grows (`ci-grow`, `ci-grow-cut`, `ci-grow-up`, `ci-grow-fail` with a chunk write that fails, `deep-grow-cut`); no model covers the rest, which Go tests check.
 
 | Failure | Mechanism | Checked by |
 | --- | --- | --- |
