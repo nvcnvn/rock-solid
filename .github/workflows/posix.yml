@@ -2,7 +2,8 @@
 # FUSE mounts on a hosted runner: nightly, on demand, and on a push to a gate branch that changes what the daemon
 # builds from (scripts/dep-paths.sh writes the paths). Not part of the gate. Nightly and on demand only, the parity
 # jobs run xfstests' quick group and cthon against rock-solid and against the kernel's NFS server on the same kind
-# of runner: every case NFS passes, rock-solid passes.
+# of runner: every case NFS passes, rock-solid passes. The kills jobs run fsstress and pgbench while the mounts'
+# daemons are killed.
 name: posix
 
 on:
@@ -84,6 +85,43 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: posix-kept
+          path: ${{ runner.temp }}/posix/kept.*
+
+  # Daemons, and PostgreSQL, killed under load: one round where a push needs it, eight a night, on a new seed.
+  kills:
+    if: inputs.jobs != 'parity'
+    concurrency:
+      group: kills-${{ github.ref }}-${{ matrix.suite }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [fsstress-kills, pgbench-kills]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: if [ -e /dev/vmclock0 ]; then sudo chmod a+r /dev/vmclock0; fi
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq autoconf automake libtool-bin make gcc xfsprogs xfslibs-dev uuid-dev \
+            libattr1-dev libacl1-dev libaio-dev liburing-dev libcap-dev attr acl bc postgresql
+      - run: scripts/posix.sh ${{ matrix.suite }}
+        env:
+          RS_POSIX_BASE: ${{ runner.temp }}/posix
+          KILLS_ROUNDS: ${{ github.event_name == 'schedule' && '8' || '1' }}
+          FSX_SEED: ${{ github.event_name == 'schedule' && github.run_number || '' }}
+      # The suite must fail on a build with its bug planted.
+      - if: github.event_name == 'schedule'
+        run: scripts/posix-kills-selftest.sh ${{ matrix.suite }}
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kills-kept-${{ matrix.suite }}
           path: ${{ runner.temp }}/posix/kept.*
 
   parity:
