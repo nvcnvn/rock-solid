@@ -12,6 +12,11 @@
 \* closing has the closes a client sent whose files' owner has not heard them: the spec closes in one step,
 \* here the owner's. An owner that failed over since never heard of the open. re has the files a session
 \* re-registered with the newest owner before the end of its re-registration, which is the spec's one step.
+\* sent has the spec's punch of each one the purger sent, by its number in the lines.
+\*
+\* A run whose writes are its own, by no session, has a node for each file (TWriters), which opens it for a
+\* write and closes it before its next truncate or unlink. The write's chunk is written with the answer to its raise, so
+\* one with none then never lands: its daemon crashed.
 \* born are the sessions begun, and young those that had not as the newest owner began: it does not wait for
 \* them, which have nothing open with an older one, where the spec's nodes are all there from the start.
 \*
@@ -20,11 +25,12 @@
 
 EXTENDS purge, Sequences, trace_data
 
-VARIABLES line, closing, re, born, young,
+VARIABLES line, closing, re, born, young, sent,
     took    \* the spec action of the last step, for the run's coverage
 
-tvs == <<line, closing, re, born, young, took>>
-kept == <<closing, re, born, young>>
+tvs == <<line, closing, re, born, young, sent, took>>
+sessions == <<closing, re, born, young>>
+kept == <<sessions, sent>>
 Same == UNCHANGED vars
 
 \* The spec's state is what the line's Txn left of every file.
@@ -32,16 +38,34 @@ Left(l) ==
     \A i \in Inodes : /\ size'[i] = l.f[i].size /\ alloc'[i] = l.f[i].alloc
                       /\ linked'[i] = l.f[i].linked /\ gone'[i] = l.f[i].gone /\ entry'[i] = l.f[i].entry
 
+Now(i) == [size |-> size[i], alloc |-> alloc[i], linked |-> linked[i], gone |-> gone[i], entry |-> entry[i]]
+
+\* The purger sends its next punch in the run it is in, rather than read the list anew.
+GoesOn == \E j \in line .. Len(Trace) : Trace[j].k = "punch" /\ \A h \in line .. j : Trace[h].k # "scan"
+
+\* Whether line l's Txn may be node n's.
+By(l, n) == l.n \in {"", n}
+
+\* One that failed a check, or left the files as they were, is no step.
 Txn(l) ==
-    /\ \/ Same /\ took' = "stutter"
-       \/ \E i \in Inodes : \/ Unlink(i) /\ took' = "Unlink"
-                            \/ FreeOrphan(i) /\ took' = "FreeOrphan"
+    /\ IF \A i \in Inodes : l.f[i] = Now(i) THEN Same /\ took' = "stutter"
+       ELSE \/ \E i \in Inodes : \/ Unlink(i) /\ took' = "Unlink"
+                                 \/ FreeOrphan(i) /\ took' = "FreeOrphan"
+                                 \/ TruncateDown(i, l.f[i].size) /\ took' = "TruncateDown"
+                                 \/ \E n \in Nodes : By(l, n) /\ TruncateUp(n, i, l.f[i].size) /\ took' = "TruncateUp"
+            \/ \E w \in writes : /\ By(l, w.n)
+                                 /\ \/ w.st = "raise" /\ Raise(w) /\ took' = "Raise"
+                                    \/ CommitSize(w) /\ took' = "CommitSize"
+                                    \/ CommitUp(w) /\ took' = "CommitUp"
+                                    \/ Settle(w) /\ took' = "Settle"
+            \/ RecordProgress /\ took' = "RecordProgress" /\ purger'.on = GoesOn
+            \/ RemoveRun /\ took' = "RemoveRun"
     /\ Left(l) /\ UNCHANGED kept
 
 Line(l) ==
     \/ l.k = "txn" /\ Txn(l)
     \/ /\ l.k = "begin"
-       /\ Same /\ took' = "stutter" /\ born' = born \cup {l.n} /\ UNCHANGED <<closing, re, young>>
+       /\ Same /\ took' = "stutter" /\ born' = born \cup {l.n} /\ UNCHANGED <<closing, re, young, sent>>
     \* A client goes by a lookup, which an unlink may follow: the owner refuses its open.
     \/ /\ l.k = "opening"
        /\ IF linked[l.i] /\ opening[l.n][l.i] = "no" THEN Open(l.n, l.i) /\ took' = "Open" ELSE Same /\ took' = "stutter"
@@ -54,16 +78,16 @@ Line(l) ==
     \/ /\ l.k = "opened" /\ opening[l.n][l.i] = "answer"
        /\ Answer(l.n, l.i) /\ took' = "Answer" /\ UNCHANGED kept
     \/ /\ l.k = "released" /\ l.i \in opens[l.n]
-       /\ Same /\ took' = "stutter" /\ closing' = closing \cup {<<l.n, l.i>>} /\ UNCHANGED <<re, born, young>>
+       /\ Same /\ took' = "stutter" /\ closing' = closing \cup {<<l.n, l.i>>} /\ UNCHANGED <<re, born, young, sent>>
     \/ /\ l.k = "close" /\ <<l.n, l.i>> \in closing
        /\ Close(l.n, l.i) /\ took' = "Close"
-       /\ closing' = closing \ {<<l.n, l.i>>} /\ re' = [re EXCEPT ![l.n] = @ \ {l.i}] /\ UNCHANGED <<born, young>>
+       /\ closing' = closing \ {<<l.n, l.i>>} /\ re' = [re EXCEPT ![l.n] = @ \ {l.i}] /\ UNCHANGED <<born, young, sent>>
     \/ /\ l.k = "own"
        /\ OwnerFailover /\ took' = "OwnerFailover"
-       /\ re' = [n \in Nodes |-> {}] /\ young' = Nodes \ born /\ UNCHANGED <<closing, born>>
+       /\ re' = [n \in Nodes |-> {}] /\ young' = Nodes \ born /\ UNCHANGED <<closing, born, sent>>
     \/ /\ l.k = "reopen"
        /\ IF grace THEN re' = [re EXCEPT ![l.n] = @ \cup {l.i}] ELSE l.n \in reg[l.i] /\ UNCHANGED re
-       /\ Same /\ took' = "stutter" /\ UNCHANGED <<closing, born, young>>
+       /\ Same /\ took' = "stutter" /\ UNCHANGED <<closing, born, young, sent>>
     \* An owner asks until it hears, so a session may re-register twice.
     \/ /\ l.k = "reclaimed"
        /\ IF l.counted /\ l.n \notin rereg
@@ -74,13 +98,97 @@ Line(l) ==
     \/ l.k = "fence" /\ FenceCommit(l.n) /\ took' = "FenceCommit" /\ UNCHANGED kept
     \/ /\ l.k = "ack" /\ fence[l.n] = "applied"
        /\ FenceAck(l.n) /\ took' = "FenceAck"
-       /\ closing' = {x \in closing : x[1] # l.n} /\ UNCHANGED <<re, born, young>>
+       /\ closing' = {x \in closing : x[1] # l.n} /\ UNCHANGED <<re, born, young, sent>>
     \/ l.k = "left" /\ Acked(l.n) /\ Same /\ took' = "stutter" /\ UNCHANGED kept
+    \* The run the purger took, and the byte each file's punches start at.
+    \/ /\ l.k = "scan"
+       /\ Scan /\ took' = "Scan" /\ purger'.run = l.run /\ UNCHANGED kept
+       /\ \A i \in l.run : Max(purger'.read[i][1], purger'.mark[i]) = l.start[i]
+    \/ /\ l.k = "punch" /\ l.own
+       /\ LET p == [i |-> l.i, c |-> l.c, lo |-> l.lo, term |-> purger.term, fl |-> l.fl]
+          IN PurgeSend /\ p \notin punches /\ p \in punches' /\ sent' = sent @@ (l.t :> p)
+       /\ took' = "PurgeSend" /\ UNCHANGED sessions
+    \/ /\ l.k = "land"
+       /\ sent[l.t].term >= seen[sent[l.t].i][sent[l.t].c]
+       /\ PunchLand(sent[l.t]) /\ took' = "PunchLand" /\ UNCHANGED kept
+    \/ /\ l.k = "fresh"
+       /\ IF seen[l.i][l.c] # 0 THEN PrimaryChange(l.i, l.c) /\ took' = "PrimaryChange" ELSE Same /\ took' = "stutter"
+       /\ UNCHANGED kept
+    \* A write sent on no raise: the allocation held its chunk.
+    \/ /\ l.k = "sent" /\ \E w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "raise" /\ Raise(w)
+       /\ UNCHANGED alloc /\ took' = "Raise" /\ UNCHANGED kept
+    \* A write that failed under a fence has none in the spec once that is acknowledged.
+    \/ /\ l.k = "stored"
+       /\ LET ws == {w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "land"}
+          IN IF ws # {} THEN (\E w \in ws : Land(w)) /\ took' = "Land" ELSE Acked(l.n) /\ Same /\ took' = "stutter"
+       /\ UNCHANGED kept
+    \/ /\ l.k = "drain" /\ DrainStart(l.i) /\ Cardinality(purger'.drain[l.i].wait) = l.waits
+       /\ took' = "DrainStart" /\ UNCHANGED kept
+    \* An ask for a settle that ended drops nothing: the spec has none left.
+    \/ /\ l.k = "answer"
+       /\ LET ks == {k \in purger.asks : k.n = l.n /\ k.i = l.i}
+          IN IF ks # {} THEN (\E k \in ks : DrainAnswer(k)) /\ took' = "DrainAnswer" ELSE Same /\ took' = "stutter"
+       /\ UNCHANGED kept
+    \* A mark below the entry's start spares nothing.
+    \/ /\ l.k = "counted"
+       /\ \E a \in purger.answers :
+             /\ a.n = l.n /\ a.i = l.i /\ DrainTake(a)
+             /\ LET en == purger.drain[l.i].en IN en[3] => Max(a.mark, en[1]) = Max(l.mark, en[1])
+       /\ took' = "DrainTake" /\ UNCHANGED kept
+    \/ /\ l.k = "heard"
+       /\ IF purger.at[l.n][l.i] # None THEN DrainHeard(l.n, l.i) /\ took' = "DrainHeard" ELSE Same /\ took' = "stutter"
+       /\ UNCHANGED kept
+    \/ l.k = "wrote" /\ \E w \in writes : w.i = l.i /\ w.b = l.b /\ Land(w) /\ took' = "Land" /\ UNCHANGED kept
 
 \* A close whose owner failed before it heard: the next one has no open of it.
 Unheard(n, i) ==
     /\ <<n, i>> \in closing /\ n \notin reg[i]
-    /\ Close(n, i) /\ took' = "Close" /\ closing' = closing \ {<<n, i>>} /\ UNCHANGED <<re, born, young>>
+    /\ Close(n, i) /\ took' = "Close" /\ closing' = closing \ {<<n, i>>} /\ UNCHANGED <<re, born, young, sent>>
+
+\* A run's own write of byte b of file i, up to its chunk write or the Txn that raises the allocation for it.
+Writes(i, b) ==
+    LET n == TWriters[i]
+        w == {x \in writes : x.i = i /\ x.st \in {"raise", "land"}}
+    IN  \/ Open(n, i) /\ took' = "Open"
+        \/ Register(n, i) /\ took' = "Register"
+        \/ Answer(n, i) /\ took' = "Answer"
+        \/ w = {} /\ StartWrite(n, i, b) /\ took' = "StartWrite"
+
+\* What the run's own writes do before a Txn.
+WritesAside(l) ==
+    \/ \E n \in Nodes : \/ (\E w \in writes : w.n = n /\ w.st = "land") /\ CrashDaemon(n) /\ took' = "CrashDaemon"
+                        \/ FenceIncarnation(n) /\ took' = "FenceIncarnation"
+    \/ \E i \in Inodes :
+          \/ ~(l.f[i].alloc \subseteq alloc[i]) /\ Writes(i, l.b)
+          \/ /\ l.f[i].size < size[i] \/ l.f[i].linked # linked[i]
+             /\ Claims(TWriters[i], i) = {} /\ Close(TWriters[i], i) /\ took' = "Close"
+          \* A commit refused for a change since: its node read the attributes again.
+          \/ \E w \in writes : /\ w.i = i /\ l.f[i].size > size[i] /\ w.av # aver[i]
+                               /\ CommitSize(w) /\ took' = "CommitSize"
+
+Settles(l, i) == l.f[i].entry # None /\ l.f[i].entry[3] /\ entry[i] # l.f[i].entry
+\* A write or a truncate that settles its file looks at its gap first. One that raised the size over a gap has no line
+\* of its look, nor of what it found.
+Looking == /\ line <= Len(Trace) /\ Trace[line].k = "txn"
+           /\ \E i \in Inodes : Settles(Trace[line], i)
+
+\* What the client of a Txn did before it.
+ClientAside(l) ==
+    \E i \in Inodes :
+       \/ /\ ~(l.f[i].alloc \subseteq alloc[i]) \/ Settles(l, i)
+          /\ ~\E w \in writes : w.n = l.n /\ w.i = i /\ w.st = "raise"
+          /\ \E b \in IF Settles(l, i) THEN Bytes ELSE {l.b} : StartWrite(l.n, i, b)
+          /\ took' = "StartWrite"
+       \/ Settles(l, i) /\ \E w \in writes : w.n = l.n /\ w.i = i /\ Look(w) /\ took' = "Look"
+       \* It commits what it claims, of attributes it read again after a change, and a truncate may cut that size at once.
+       \/ \E w \in writes : /\ w.n = l.n /\ w.i = i /\ l.f[i].size > size[i]
+                            /\ w.av # aver[i] \/ l.f[i].size <= w.b
+                            /\ CommitSize(w) /\ took' = "CommitSize"
+
+\* The purger goes on to its run's next file.
+NextFile ==
+    /\ purger.on /\ purger.run # purger.done /\ purger.step = NPunches(Work(SetMin(purger.run \ purger.done)))
+    /\ PurgeSend /\ took' = "PurgeSend"
 
 Between(l) ==
     \/ l.k = "ack" /\ FenceApply(l.n) /\ took' = "FenceApply" /\ UNCHANGED kept
@@ -88,6 +196,21 @@ Between(l) ==
     \/ l.k = "reclaimed" /\ \E i \in Inodes \ re[l.n] : Unheard(l.n, i)
     \/ l.k = "opening" /\ Unheard(l.n, l.i)
     \/ l.k = "txn" /\ \E i \in Inodes, n \in Nodes : l.f[i].gone /\ Unheard(n, i)
+    \/ l.k = "txn" /\ TWriters # <<>> /\ WritesAside(l) /\ UNCHANGED kept
+    \/ l.k = "txn" /\ l.n \in Nodes /\ ClientAside(l) /\ UNCHANGED kept
+    \/ /\ l.k = "sent" /\ ~\E w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "raise"
+       /\ StartWrite(l.n, l.i, l.b) /\ took' = "StartWrite" /\ UNCHANGED kept
+    \/ /\ l.k = "wrote" /\ UNCHANGED kept
+       /\ \/ Writes(l.i, l.b)
+          \/ \E w \in writes : w.i = l.i /\ w.st = "raise" /\ Raise(w) /\ UNCHANGED alloc /\ took' = "Raise"
+          \/ FenceIncarnation(TWriters[l.i]) /\ took' = "FenceIncarnation"
+    \/ l.k = "punch" /\ NextFile /\ UNCHANGED kept
+    \/ l.k = "txn" /\ (\E i \in purger.run : l.f[i].entry = None /\ entry[i] # None) /\ NextFile /\ UNCHANGED kept
+    \* A run given up, by a leader that failed over or after a punch or a check of it failed: the purger reads the list anew.
+    \/ l.k \in {"scan", "drain"} /\ CrashPurger /\ took' = "CrashPurger" /\ UNCHANGED kept
+    \* The drain of a file nobody has open waits for no answer.
+    \/ /\ l.k = "scan" /\ UNCHANGED kept
+       /\ \E i \in l.run : reg[i] = {} /\ ~Resumed(i) /\ DrainStart(i) /\ took' = "DrainStart"
     \/ l.k = "own" /\ \E i \in l.late, n \in Nodes : Unheard(n, i)
     \* The Txn that frees an orphan was proposed by the owner before, and applied in the grace period of this one.
     \/ l.k = "own" /\ \E i \in l.late : FreeOrphan(i) /\ took' = "FreeOrphan" /\ UNCHANGED kept
@@ -97,7 +220,7 @@ Between(l) ==
        /\ took' = "Reregister" /\ UNCHANGED kept
 
 TraceInit ==
-    /\ Init /\ line = 1 /\ closing = {} /\ re = [n \in Nodes |-> {}] /\ born = {} /\ young = Nodes
+    /\ Init /\ line = 1 /\ closing = {} /\ re = [n \in Nodes |-> {}] /\ born = {} /\ young = Nodes /\ sent = <<>>
     /\ took = "" /\ TLCSet(1, 0)
 
 TraceNext ==

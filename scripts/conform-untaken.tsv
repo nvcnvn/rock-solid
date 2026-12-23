@@ -39,28 +39,13 @@ epoch	Split	-	no traced run does it
 epoch	Stale	-	no traced run reaches it
 epoch	StepDown	-	MaxTerm is 0: a trace has no Raft leader
 epoch	Transfer	-	MaxTerm is 0: a trace has no Raft leader
-purge	CommitSize	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	CommitUp	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	CrashDaemon	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	CrashPurger	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	DrainAnswer	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	DrainHeard	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	DrainStart	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	DrainTake	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	FenceIncarnation	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	Land	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	Look	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	PrimaryChange	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	PunchLand	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	PurgeSend	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	Raise	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	RecordProgress	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	RemoveRun	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	Scan	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	Settle	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	StartWrite	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	TruncateDown	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
-purge	TruncateUp	-	the registry run has no purger and writes no data; the purge and truncate runs give no trace yet
+purge	CommitUp	-	no run traced extends a file but by a write; the truncate run gives no trace yet
+purge	DrainAnswer	-	no run traced has a mount to answer a drain; the truncate run gives no trace yet
+purge	DrainHeard	-	no run traced has a mount to answer a drain; the truncate run gives no trace yet
+purge	DrainTake	-	no run traced has a mount to answer a drain; the truncate run gives no trace yet
+purge	Look	-	the purge run's writes look at no gap below them; the truncate run gives no trace yet
+purge	Settle	-	the purge run's writes look at no gap below them; the truncate run gives no trace yet
+purge	TruncateUp	-	no run traced extends a file but by a write; the truncate run gives no trace yet
 recall	AckRecv	-	the cache modes are not built
 recall	AppendCommit	-	the append key is not built
 recall	AppendStore	-	the append key is not built
