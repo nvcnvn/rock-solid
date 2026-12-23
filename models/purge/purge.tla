@@ -205,6 +205,12 @@ Init ==
 Merge(old, s, cs) ==
     IF old = None \/ ~MergeEntries THEN <<s, cs, FALSE>> ELSE <<Min(old[1], s), old[2] \cup cs, FALSE>>
 
+\* A merged entry may cover chunks neither did, which hold nothing: the code's entry keeps one hole. Not the one
+\* its start is inside, whose punch would write a block of zeroes, and so the chunk.
+Fills(old, s, cs) ==
+    IF old = None \/ ~MergeEntries THEN {{}}
+    ELSE SUBSET {c \in ChunkIds \ (old[2] \cup cs) : Min(old[1], s) <= c * ChunkBytes}
+
 InRange(b, lo, hi) == lo <= b /\ b < hi
 \* Bytes lo .. hi - 1 of inode i zeroed on disk; zeroing an acknowledged byte loses a write.
 ZeroData(i, lo, hi) == [data EXCEPT ![i] = [b \in Bytes |-> IF InRange(b, lo, hi) THEN 0 ELSE @[b]]]
@@ -563,7 +569,8 @@ TruncateDown(i, s) ==
     /\ ~gone[i] /\ budget.t > 0 /\ (s < size[i] \/ (SameSizeTruncate /\ s = size[i]))
     /\ LET start == IF TruncEntryAtByte THEN s ELSE CeilChunk(s) * ChunkBytes
                   cs == {c \in alloc[i] : start < (c + 1) * ChunkBytes}
-       IN entry' = [entry EXCEPT ![i] = IF @ = None /\ cs = {} THEN None ELSE Merge(@, start, cs)]
+       IN \E more \in Fills(entry[i], start, cs) :
+             entry' = [entry EXCEPT ![i] = IF @ = None /\ cs = {} THEN None ELSE Merge(@, start, cs \cup more)]
     /\ size' = [size EXCEPT ![i] = s]
     /\ alloc' = [alloc EXCEPT ![i] = {c \in @ : c < CeilChunk(s)}]
     /\ aver' = [aver EXCEPT ![i] = @ + 1]
@@ -613,7 +620,8 @@ CommitUp(w) ==
     /\ Takes(IF gone[w.i] THEN {} ELSE {w.n}, w.i)
 
 \* A file with no chunk and no entry pending leaves none.
-Frees(i) == entry' = [entry EXCEPT ![i] = IF @ = None /\ alloc[i] = {} THEN None ELSE Merge(@, 0, alloc[i])]
+Frees(i) == \E more \in Fills(entry[i], 0, alloc[i]) :
+    entry' = [entry EXCEPT ![i] = IF @ = None /\ alloc[i] = {} THEN None ELSE Merge(@, 0, alloc[i] \cup more)]
 CutAll(i) == [ghost EXCEPT !.cut[i] = [b \in Bytes |-> @[b] \/ data[i][b] = 1],
                            !.acked[i] = [b \in Bytes |-> FALSE]]
 
