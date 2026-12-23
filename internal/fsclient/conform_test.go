@@ -195,7 +195,8 @@ func (h *mount) settleToTxn() {
 // over another; two processes of node 1 lock ranges apart; the third node closes a write no flush
 // followed; and an fsync is in hand as the commit that carries its writes fails for good. At the end
 // a daemon stops with a lock's Txn landed and unanswered, and a process under no lock writes once its
-// successor sent the commit of the release that frees the key.
+// successor sent the commit of the release that frees the key; then a stat's fetch is answered while the
+// lease has run out.
 func recallScript(t *testing.T, p plants) *fileTrace {
 	f := &fileTrace{}
 	h := newMount(t, Config{Trace: f.on(1)})
@@ -373,6 +374,17 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	h.ok(w)
 	h.held = false
 	h.settle()
+
+	h.held = true
+	stat := h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})
+	h.m.left, h.m.plant.lapsedAttrs = 0, p.lapsedAttrs
+	h.settle()
+	h.m.left = meta.SessionLease
+	h.m.Leased(&h.ctx, &h.out)
+	h.serve()
+	h.held = false
+	h.settle()
+	h.ok(stat)
 	return f
 }
 
@@ -431,6 +443,7 @@ var recallPlants = []struct {
 	p    plants
 }{
 	{"carriesOnce", plants{carriesOnce: true}},
+	{"lapsedAttrs", plants{lapsedAttrs: true}},
 	{"answerClearsLater", plants{answerClearsLater: true}},
 	{"truncHeldSize", plants{truncHeldSize: true}},
 	{"timesLeaveWrites", plants{timesLeaveWrites: true}},
