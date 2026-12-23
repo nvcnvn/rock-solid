@@ -141,11 +141,8 @@ internal/driver/tcp TestHeldSendsInterleavedKeepOrderAndFreeEveryBuffer 200
 internal/fsclient TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes 150
 internal/fsclient TestTheMountsLapseRunKeepsItsInvariants 150
 internal/fsclient TestTheTruncateRunKeepsItsInvariants 150
-<<<<<<< HEAD
 internal/fsclient TestTheTruncateRunKeepsItsInvariantsRecreatingFiles 40
-=======
 internal/fsclient TestTheTruncateRunKeepsItsInvariantsWithXattrsAndLinks 50
->>>>>>> a37b75eb0 (WIP list)
 internal/fsclient TestTheMountsAdoptionRunKeepsItsInvariants 150
 internal/fsclient TestTheMountsAdoptionRunKeepsItsInvariantsWritingBack 150
 internal/fsclient TestTheMountsAdoptionRunKeepsItsInvariantsCopying 150

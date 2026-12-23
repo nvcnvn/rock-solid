@@ -26,6 +26,8 @@ scripts/private-check.sh
 binaries=$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" -- ':!:third_party/**' ':!:spikes/**' ':!:studies/**' | awk -F'\t' '$1 == "-" {print $3}')
 [ -z "$binaries" ] || { printf 'binary files in the index; build with scripts/build.sh, which writes to bin/:\n%s\n' "$binaries" >&2; exit 1; }
 for f in scripts/*.sh scripts/dev/*.sh; do bash -n "$f"; done
+markers=$(git grep -nE '^(<{7}|>{7}) ' || true)
+[ -z "$markers" ] || { printf 'a merge conflict left its markers:\n%s\n' "$markers" >&2; exit 1; }
 # jq's _-prefixed builtins are internals that change between versions (1.8 dropped _nwise/1), and the runners
 # carry jq 1.7 to 1.8.1 while lint runs one of them, so a file that runs jq calls none.
 jqfiles=$(git grep -lw jq -- ':!:*.md' ':!:*.go' ':!:third_party/**' ':!:spikes/**' ':!:studies/**' || true)
