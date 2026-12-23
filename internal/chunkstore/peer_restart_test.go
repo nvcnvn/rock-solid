@@ -371,11 +371,98 @@ func TestAWriteAnsweredOnADecisionOfAStoppedStoreIsOnItsDisk(t *testing.T) {
 	}
 }
 
+// format has node n crash and format its disk as it starts again, under a disk ID no table names.
+func (r *soleRun) format(n int) {
+	c := r.c
+	c.logs[n], c.reformat[n] = 0xf0f0, true
+	c.onFormat = func(int) uint32 { return 9 }
+	c.s.Crash(uint32(n), func(int, int, core.LBA) bool { return false })
+	c.s.Restart(uint32(n))
+}
+
+// rep3, min_live 2, the third member down: the second logs W and crashes before it acknowledges it. Back up, it persists
+// the next interval's decision holding W, and its node formats its disk with that answer on its way. The primary counts
+// it and answers W, which was durable on two disks, as a plain write whose member is formatted after its acknowledgment.
+// The check counts the formatted disk by what it persisted alone: not for an earlier version than W, not for another
+// interval, nor once the table names it no up member.
+func TestAWriteAnsweredOnADecisionOfADiskFormattedSinceWasOnIt(t *testing.T) {
+	t.Parallel()
+	r := seededSoleRun(t, 1, 3, 3)
+	c := r.c
+	x := watchEpochs(c, &r.a.rec)
+	ch := chunkIn(pg0, 1, 0)
+	pc := PoolChunk{testPool, ch}
+	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
+	c.settle()
+	ms := r.members()
+	pn, bn := c.node(ms[0].Disk), c.node(ms[1].Disk)
+	r.lose(ms[2].Disk)
+	r.publish()
+	c.untilActive()
+	c.settle()
+	_, e := c.table.entry(pg0)
+	was, xv := e.Interval, c.newest(bn, ch)
+	id := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x22}, core.BlockSize))
+	for c.newest(bn, ch) == xv || c.s.Node(uint32(bn)).Disk(0).Unflushed() == 0 {
+		if !c.step() {
+			t.Fatal("the second member never wrote W")
+		}
+	}
+	w := c.newest(bn, ch)
+	c.s.Crash(uint32(bn), func(int, int, core.LBA) bool { return true })
+	c.s.Restart(uint32(bn))
+	c.s.Queue(uint32(bn), uint32(pn), 5_000)
+	r.stepUntil("the next decision persisted", func() bool { return r.decides(bn, was) })
+	r.format(bn)
+	c.until(id)
+	if rp := c.reply(id); rp.Status != StatusOK || rp.Version != w || c.node(ms[1].Disk) >= 0 || x.held[heldAt{pc, w, bn}] {
+		t.Fatalf("W %#x answered %+v, the second member's disk on node %d: the shape needs it formatted before the answer and W never acknowledged by it", w, rp, c.node(ms[1].Disk))
+	}
+	if c.found != nil {
+		t.Fatal(c.found)
+	}
+	k := persistedAt{diskChunk{ms[1].Disk, pc}, 0}
+	for at, v := range x.persisted {
+		if at.at == k.at && v == w {
+			k.interval = at.interval
+		}
+	}
+	entry := func() *PGEntry { _, e := c.reps[pn].table.entry(pg0); return e }
+	up := slices.IndexFunc(entry().Members, func(m Member) bool { return m.Disk == ms[1].Disk })
+	for _, tc := range []struct {
+		name     string
+		set, end func()
+	}{
+		{"it persisted an earlier version", func() { x.persisted[k] = w - 1 }, func() { x.persisted[k] = w }},
+		{"it persisted nothing of it", func() { delete(x.persisted, k) }, func() { x.persisted[k] = w }},
+		{"it persisted another interval's decision", func() { delete(x.persisted, k); x.persisted[persistedAt{k.at, k.interval - 1}] = w },
+			func() { delete(x.persisted, persistedAt{k.at, k.interval - 1}); x.persisted[k] = w }},
+		{"it is marked down", func() { entry().Members[up].Mark = MarkDown }, func() { entry().Members[up].Mark = MarkUp }},
+		{"the table names it no more", func() { entry().Members[up].Disk = 77 }, func() { entry().Members[up].Disk = ms[1].Disk }},
+	} {
+		tc.set()
+		if x.copies(pn, pc, w); x.errs[invAckCopies] == nil {
+			t.Errorf("%s: W, on the primary's disk alone, passes the check", tc.name)
+		}
+		tc.end()
+		delete(x.errs, invAckCopies)
+		if x.copies(pn, pc, w); x.errs[invAckCopies] != nil {
+			t.Fatalf("%s, undone: %v", tc.name, x.errs[invAckCopies])
+		}
+	}
+}
+
 // Planted, a primary that answers OK however few copies a chunk has: W is on its disk alone, and the second member
-// persists the decision listing the chunk and crashes before the primary hears so. That persisted decision is no copy
-// of W: the check finds the lone one.
+// persists the decision listing the chunk and crashes, or has its disk formatted, before the primary hears so. That
+// persisted decision is no copy of W: the check finds the lone one.
 func TestADecisionPersistedListingTheChunkIsNoCopy(t *testing.T) {
 	t.Parallel()
+	for _, formatted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("formatted %v", formatted), func(t *testing.T) { listedIsNoCopy(t, formatted) })
+	}
+}
+
+func listedIsNoCopy(t *testing.T, formatted bool) {
 	r := seededSoleRun(t, 1, 3, 3)
 	c := r.c
 	x := watchEpochs(c, &r.a.rec)
@@ -384,14 +471,19 @@ func TestADecisionPersistedListingTheChunkIsNoCopy(t *testing.T) {
 	ch := chunkIn(pg0, 1, 0)
 	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, core.BlockSize)))
 	c.settle()
-	bn := c.node(r.members()[1].Disk)
+	second := r.members()[1].Disk
+	bn := c.node(second)
 	id := r.loneWrite(ch)
 	_, e := c.table.entry(pg0)
 	r.stepUntil("the decision persisted", func() bool { return r.decides(bn, e.Interval-1) })
-	c.s.Crash(uint32(bn), func(int, int, core.LBA) bool { return false })
-	c.s.Restart(uint32(bn))
+	if formatted {
+		r.format(bn)
+	} else {
+		c.s.Crash(uint32(bn), func(int, int, core.LBA) bool { return false })
+		c.s.Restart(uint32(bn))
+	}
 	c.until(id)
-	if rp := c.reply(id); rp.Status != StatusOK || c.reps[bn].Store().Serving() {
+	if rp := c.reply(id); rp.Status != StatusOK || !formatted && c.reps[bn].Store().Serving() || formatted != (c.node(second) < 0) {
 		t.Fatalf("W answered %+v, second member serving %v", rp, c.reps[bn].Store().Serving())
 	}
 	if x.errs[invAckCopies] == nil {

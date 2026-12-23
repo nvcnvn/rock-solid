@@ -424,7 +424,7 @@ func (x *epochChecks) answers(d int) {
 	}
 }
 
-// copies checks that version v of ch, which node d acknowledged, is on min_live disks: d's, whose store may have stopped since it logged v, those that acknowledged it or whose index holds it, or held it as they persisted the decision of the interval answering v if their store stopped since, each only while its index lists nothing of the chunk or it persisted the decision of a later interval than the one answering v (as AckIv has it: v's own once every up member of it logged v, the one d's lead activated in otherwise), and those in maintenance in its interval or d's. The min_live is the lower of those two intervals', for a version acknowledged late across a change of it.
+// copies checks that version v of ch, which node d acknowledged, is on min_live disks: d's, whose store may have stopped since it logged v, those that acknowledged it or whose index holds it, or held it as they persisted the decision of the interval answering v if their store stopped or their node formatted them since, each only while its index lists nothing of the chunk or it persisted the decision of a later interval than the one answering v (as AckIv has it: v's own once every up member of it logged v, the one d's lead activated in otherwise), and those in maintenance in its interval or d's. The min_live is the lower of those two intervals', for a version acknowledged late across a change of it.
 func (x *epochChecks) copies(d int, ch PoolChunk, v uint64) {
 	r := x.c.reps[d]
 	p, ok := r.pgOf(ch)
@@ -483,6 +483,11 @@ func (x *epochChecks) copies(d int, ch PoolChunk, v uint64) {
 		}
 		if holds {
 			disks[o.cfg.Disk] = true
+		}
+	}
+	for _, m := range e.Members {
+		if m.Mark == MarkUp && x.c.node(m.Disk) < 0 && x.persisted[persistedAt{diskChunk{m.Disk, ch}, answer}] >= v {
+			disks[m.Disk] = true
 		}
 	}
 	if len(disks) < need {
