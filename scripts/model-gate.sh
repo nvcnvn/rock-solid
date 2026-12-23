@@ -19,7 +19,7 @@ exclude='_test\.go$|^internal/chunkstore/(admission|capacity|cleaner|detector|di
 # A reason that says no spec has the step, which is why it needs a check, not why it needs none.
 unchecked='(not|never|un) ?model|no (tla\+ )?(spec|model)|(outside|below|beneath) [a-z ]*(spec|model|abstraction)|in (no|neither) (spec|model)|(spec|model)[a-z]*( \([^)]*\))? (has|have|holds?|carr(y|ies)|covers?) no |(spec|model)[a-z]* leaves? (it |this )?out'
 tab=$'\t'
-pair="[a-z]+\.[A-Za-z]+(,[A-Za-z]+)*${tab}Test[A-Za-z0-9_]+"
+pair="[a-z/]+\.[A-Za-z]+(,[A-Za-z]+)*${tab}Test[A-Za-z0-9_]+"
 shape="^[^$tab]+$tab(open$tab.+|none$tab.+|$pair($tab$pair)*)\$"
 failed=0
 fail() {

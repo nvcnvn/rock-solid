@@ -387,6 +387,8 @@ epoch/neg-revert-non-whole	chunkstore.revertNonWhole	TestRevertNonWholeKeepsATor
 epoch/neg-unfound-ahead	chunkstore.aheadStaysListed	TestAMemberListedForAWriteItDroppedServesTheKeptVersion
 epoch/neg-unfound-disproved	chunkstore.keepDoubted	TestAVersionInDoubtAFormerDiskProvesUnacknowledgedIsDropped
 epoch/neg-unfound-former-dropped	open	A version whole on a former disk alone gives way to a member's later one
+connect/neg-keeps-older	driver/tcp.keepOlder	TestAConnectionThePeerReplacedDeliversNothing
+connect/neg-no-wait	driver/tcp.sendUnheard	TestAConnectionReadLateCarriesNoMessage
 replay/neg-mark-in-memory	none	The mark is a key of the shard's state, written by the same apply as the records it stands for, so a leader has no copy of its own to lose; a replica whose state differs is halted by the comparison
 replay/neg-no-mark	meta.noMark	TestFilesystemPlantsAreCaughtAcrossElections	fsclient.noMark	TestTheLateCopyRunCatchesAShardThatKeepsNoMark
 replay/neg-no-window	fsclient.oldestResending	TestAWaitedCallTakenForALateCopyFailsAndIsCounted

@@ -443,7 +443,7 @@ func (x *metaExporter) kvs(kvs []meta.KV) error {
 
 // step sends r to the replica at addr and returns its answer, copied out of the pool.
 func (x *metaExporter) step(addr netip.AddrPort, group uint64, r *meta.ExportRead, deadline time.Time) (meta.ExportAnswer, error) {
-	c, err := tcp.Dial(addr, x.self, x.pool, time.Until(deadline))
+	c, err := tcp.Dial(addr, x.self, x.pool, deadline)
 	if err != nil {
 		return meta.ExportAnswer{}, err
 	}
