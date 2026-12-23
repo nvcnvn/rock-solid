@@ -157,9 +157,10 @@ type plants struct {
 	// (neg-read-past-purge), and settleHides ends a read at the size beside a settle's entry too
 	// (neg-read-settle-hides).
 	noCut, extendOverPurge, lateAskCuts, replyCuts, clockCtime, readPastPurge, settleHides bool
-	// interruptsCalls answers EINTR to any interrupted call, though its Txn is on its way
-	// (neg-unlock-over-txn).
-	interruptsCalls bool
+	// replayCuts takes a cut answered from a predecessor's record for one made just now, which ends
+	// the claim of the writes since (neg-replayed-cut), and interruptsCalls answers EINTR to any
+	// interrupted call, though its Txn is on its way (neg-unlock-over-txn).
+	replayCuts, interruptsCalls bool
 	// unsettled goes on over a gap that holds bytes (neg-extend-unsettled); lookOnce looks at what the
 	// node held alone (neg-look-held); lookUnread trusts its hole (neg-look-unread); markHeld answers
 	// a drain with the size it holds (neg-mark-held-size); settleCuts drops the claims

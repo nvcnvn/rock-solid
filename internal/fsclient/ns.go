@@ -569,7 +569,8 @@ func (m *Machine) setattr(o *op, out *Output) {
 			m.rerun(o, EIO, out)
 			return
 		}
-		cut := s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == s.Size && s.Size < shown(n).Size
+		// A cut another process sent came before every write this one acknowledged (byAnother).
+		cut := (!o.foreign() || m.plant.replayCuts) && s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == s.Size && s.Size < shown(n).Size
 		m.stored(n, &o.attr)
 		if s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0 && o.req.Opcode != fuseproto.OpFallocate {
 			n.reported, n.hidden, n.owed = 0, false, false
