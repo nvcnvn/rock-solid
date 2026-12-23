@@ -53,6 +53,7 @@ var commands = []command{
 	{"volume resize", "<volume>|<CSI name>", "grow a volume to -size bytes; a volume never shrinks"},
 	{"meta export", "", "write a verified export of all metadata"},
 	{"meta restore", "", "load every metadata group from an export, with the storage nodes and clients stopped"},
+	{"meta free-lost", "", "free the chunks of files and volumes a restore lost, from the lists its -disks printed"},
 	{"meta replace-voter", "", "replace a control-plane voter whose disk was lost"},
 	{"meta voter-addr", "", "correct the address the voters dial a voter at"},
 	{"upgrade", "", "restart the nodes one at a time onto a new binary; --pause, --resume, --finalize"},

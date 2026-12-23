@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -56,6 +57,7 @@ func TestTheFilesThatLostChunksAreListedByPath(t *testing.T) {
 	chunk := func(n uint64, i uint32) core.ChunkID {
 		return core.ChunkID{Volume: vol, Inode: core.InodeID(n), Index: i}
 	}
+	logs := map[string]uint64{}
 	disk := func(seed uint64, f func(write, free func(c core.ChunkID))) string {
 		d := storetest.NewSimDisk(seed)
 		r := storetest.NewRig(t, d, storetest.Config())
@@ -64,7 +66,9 @@ func TestTheFilesThatLostChunksAreListedByPath(t *testing.T) {
 				r.OK(r.Write(c, 0, storetest.Fill(core.BlockSize, 1), 0))
 				r.OK(r.Punch(c, 0, core.ChunkSize, 0))
 			})
-		return image(t, d)
+		p := image(t, d)
+		logs[p] = r.S.Log().Superblock().LogID
+		return p
 	}
 	a := disk(1, func(write, free func(core.ChunkID)) {
 		write(chunk(gone, 0))
@@ -87,7 +91,7 @@ func TestTheFilesThatLostChunksAreListedByPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "disk " + a + `: 2 chunks, 1 of them named by no inode of the export
-  unnamed chunk: volume 5 inode 0x69 chunk 1
+  unnamed chunk: log ` + fmt.Sprintf("%#x", logs[a]) + ` pool 1 volume 5 inode 0x69 chunk 1
 disk ` + b + `: 1 chunks, 0 of them named by no inode of the export
 2 files of the export may have lost data, reading zeros there once restored:
   may have lost data: volume 5 (pvc-1) /d/gone: 2 of its 3 chunks of 4 MiB, the first at byte 4194304

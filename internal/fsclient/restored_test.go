@@ -234,6 +234,31 @@ func TestAFileOfAVolumeMadeAfterTheRestoreClearsNothing(t *testing.T) {
 	}
 }
 
+// A list names a number that a volume made after the restore has yet to hand out, so nothing of it
+// is lost: a purge of it would take what the file that gets the number writes, its fsync answered 0.
+func TestANumberStillToBeHandedOutIsNoLostFile(t *testing.T) {
+	h := newVolumeMount(t)
+	first, _ := h.create(meta.RootInode, "first")
+	next, volume := first+1, h.m.cfg.Volume
+	entry, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: volume, Inode: next >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: next})
+	if meta.RestoredFile(volume, next, h.m.gen) {
+		ops := meta.FreeLostFile(volume, next, meta.Purge{End: 1})
+		h.apply(&meta.Txn{Ops: ops[:]})
+	}
+	ino, fh := h.create(meta.RootInode, "second")
+	if ino != next {
+		t.Fatalf("the next file is %#x, want %#x", ino, next)
+	}
+	h.ok(h.write(ino, fh, 0, pattern(8192)))
+	if len(h.scanNow(Read{Start: entry, End: append(bytes.Clone(entry), 0), Limit: 1})) > 0 {
+		h.m.Drain(&h.ctx, &meta.DrainAsk{Term: 1, ID: 1, Volume: volume, Inode: ino}, &h.out)
+		h.serve()
+		h.punch(ino, entry)
+	}
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	h.wantBytes(t, ino, 0, pattern(8192), "a file written and fsynced")
+}
+
 // A read or a punch of a clear that fails fails its write alone: the file shows nothing newer than
 // the export after it, from either node, and the next write goes through.
 func TestAClearThatFailsMidwayShowsNothing(t *testing.T) {
