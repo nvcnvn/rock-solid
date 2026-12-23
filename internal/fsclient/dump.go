@@ -210,7 +210,7 @@ func (m *Machine) longest() *op {
 // stepNames name the steps of a WRITE and of a CREATE that opens a name another node made.
 var stepNames = map[int]string{writeReread: "reread", writeRaise: "raise", writeChunk: "chunk", writeLanded: "landed",
 	writePurge: "purge", writeFlush: "flush", writeQuota: "quota", writeAppend: "append", writeClear: "clear", createOpen: "open", createFetch: "fetch",
-	createOpened: "opened", createRegistered: "registered", stepReread: "replayed"}
+	createOpened: "opened", createRegistered: "registered", stepReread: "replayed", stepShown: "shown"}
 
 // stepName is o's step by name where it has one, else by number.
 func stepName(o *op) string {
