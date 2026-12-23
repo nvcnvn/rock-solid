@@ -148,6 +148,7 @@ func TestAnOTruncCreateOfAnotherNodesFileDropsTheSetuidAndSetgidBits(t *testing.
 		h.creds = map[uint32]*Creds{member: {Groups: []uint32{5, 2000}}}
 		other := *h
 		other.m, other.out, other.replies = New(Config{Volume: vol, Session: 8, Mount: 1, SlotLimit: 1 << 20}), Output{}, nil
+		other.m.left = meta.SessionLease
 		ino, fh := other.create(meta.RootInode, "f")
 		other.ok(other.write(ino, fh, 0, pattern(c.size)))
 		other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
