@@ -254,12 +254,24 @@ yet. Reads, and `lseek` to the file's end, fail rather than return the older byt
 works and may show the older size. `status` says so for each mount (`mount_unreadable`), and
 `rock-solid explain mount` and the daemon's log name each file by its inode with the command to run.
 
-1. If the program checks `fsync`, as databases do, let it recover: PostgreSQL stops at its next checkpoint
-   and replays its log, after which the reads work.
+1. If the program checks `fsync`, as databases do, restart it or let it recover. For PostgreSQL see below.
 2. Otherwise, a log file for example, run the command on the mount's node, as
    `find <mount path> -xdev -inum <inode> -exec sync -d {} ';'`. It prints an input/output error: that is
-   the report of the loss. Reads work from then on and return the bytes that reached the disks.
+   the report of the loss. Programs that open the file from then on read the bytes that reached the
+   disks. One that had it open before, such as `tail -f`, must open it again: restart it.
 3. If `find` prints nothing, the file was removed.
+
+**PostgreSQL:** transactions that touch such a file fail with an I/O error (`could not read block`), new
+connections too if it is a catalog's. The `fsync` that ends the next checkpoint reports the loss, and
+PostgreSQL then restarts itself and replays its log: no committed row is lost.
+
+- That can take about twice `checkpoint_timeout`, so 10 minutes at its default of 5. Restarting
+  PostgreSQL ends it at once, as its start syncs every file before it replays the log.
+- If the daemon crashes again during that replay, PostgreSQL exits (`shutting down due to startup process
+  failure`) and the next start succeeds. Something must start it again: Kubernetes does by default, a
+  systemd unit needs `Restart=on-failure`.
+- Keep `recovery_init_sync_method` at its default, `fsync`: with `syncfs` a start reports no loss, and
+  the replay can fail on the same file each time.
 
 ### A disk's segments stay in use after a delete
 
