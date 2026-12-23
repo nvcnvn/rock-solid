@@ -46,7 +46,7 @@ func (m *Machine) build(o *op, err error, out *Output) {
 }
 
 // The steps of a CREATE without O_EXCL whose name another node created first, which opens that
-// file, or, once the file is gone, creates the name again, under a new inode once it read that file's.
+// file, or, once the file is gone, creates the name again (remake), under a new inode once it read that file's.
 const (
 	createOpen = iota + 20
 	createFetch
@@ -71,7 +71,7 @@ func (m *Machine) create(o *op, out *Output) {
 		o.step = createFetch
 	case createFetch:
 		if !o.got[0].ok {
-			m.rerun(o, EEXIST, out)
+			m.remake(o, out)
 			return
 		}
 		if !m.child(o, out) {
@@ -96,7 +96,7 @@ func (m *Machine) create(o *op, out *Output) {
 		if !ok || m.unregistered(n) {
 			m.unhold(o, o.child, out)
 			o.child = 0
-			m.rerun(o, EEXIST, out)
+			m.remake(o, out)
 			return
 		}
 		if !o.asked {
@@ -109,9 +109,9 @@ func (m *Machine) create(o *op, out *Output) {
 			return
 		}
 		if a := shown(n); o.req.Flags&oTrunc != 0 && (a.Size > 0 || o.req.UID != 0 && privsKept(o, a.Mode, a.GID) != a.Mode) {
-			// The CREATE's replay key records its create's failed check, with which the
-			// truncate's Txn under it would be answered, as the second one does once a create
-			// went under it: the kernel then walks the path again, and truncates by a SETATTR.
+			// The truncate goes under the second replay ID, as the first may record the create's
+			// failed check. Once a create went under the second too, the kernel walks the path
+			// again, and truncates by a SETATTR.
 			if o.mreq.ID&1 != 0 && !o.opens {
 				m.fail(o, ESTALE, out)
 				return
