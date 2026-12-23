@@ -39,7 +39,7 @@ var (
 	ErrEmptyRange = errors.New("meta: empty range")
 	// ErrBadOp reports an op of an unknown kind or Update mode, or whose key is empty or in space 0.
 	ErrBadOp = errors.New("meta: bad op")
-	// ErrBadReplay reports a replay key that is no replay-tagged key, an oldest outstanding request above its own, or too many Updates for its record.
+	// ErrBadReplay reports a replay key that is no replay-tagged key or names request 0, an oldest outstanding request above its own, or too many Updates for its record.
 	ErrBadReplay = errors.New("meta: bad replay key")
 	// ErrMalformed reports a log entry whose Txns do not decode; none of them applies.
 	ErrMalformed = errors.New("meta: malformed entry")
@@ -170,7 +170,7 @@ func (t *Txn) Check() (int, error) {
 	}
 	if t.Replay != nil {
 		var k Key
-		if DecodeKey(t.Replay, &k) != nil || k.Space != SpaceFS || k.Tag != SlotReplay || t.Oldest > k.ID {
+		if DecodeKey(t.Replay, &k) != nil || k.Space != SpaceFS || k.Tag != SlotReplay || k.ID == 0 || t.Oldest > k.ID {
 			return 0, ErrBadReplay
 		}
 		n += uvarintLen(t.Oldest)

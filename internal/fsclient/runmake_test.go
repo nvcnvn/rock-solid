@@ -18,6 +18,16 @@ type maker struct {
 	wake       core.Tick
 }
 
+// making is a run's makers: how many processes of each mount, makeRng their source of waits, makeN how
+// many names they took, and made their calls' errnos. gone, where set, holds the names they unlinked (see lateRun).
+type making struct {
+	makers  int
+	makeRng *core.Rand
+	makeN   int
+	made    map[string]int
+	gone    map[string]bool
+}
+
 // makeGap is the most time between two of a maker's calls.
 const makeGap = core.Tick(20_000)
 
@@ -64,6 +74,9 @@ func (mk *maker) done(call string, errno int32) {
 	r.made[call+fmt.Sprint(" errno ", errno)]++
 	if errno != 0 && errno != int32(EIO) && r.errnoErr == nil {
 		r.errnoErr = fmt.Errorf("on daemon %d, process %d's %s of %q, a name of its own, failed with errno %d", mk.d.k, mk.pid, call, mk.name, errno)
+	}
+	if r.gone != nil && call == "unlink" && errno == 0 {
+		r.gone[mk.name] = true
 	}
 	mk.busy, mk.made = false, !mk.made && errno == 0
 }

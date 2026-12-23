@@ -27,6 +27,7 @@ func (m *Machine) firstSession(id uint64) uint64 {
 // mutating gives o's Txns its replay key.
 func (m *Machine) mutating(o *op) {
 	id := o.req.Unique &^ fuseproto.UniqueResend
+	m.unordered = m.unordered || id != 0 && id < m.lastID && o.req.Unique&fuseproto.UniqueResend == 0
 	o.session, m.lastID = m.cfg.Session, max(m.lastID, id)
 	o.mreq = meta.Request{Session: m.firstSession(id), Mount: m.cfg.Mount, ID: id}
 	o.fs.Volume, o.fs.CaseIndex, o.fs.Req = m.cfg.Volume, m.cfg.CaseIndex, &o.mreq
@@ -35,9 +36,10 @@ func (m *Machine) mutating(o *op) {
 // oldest is the lowest request ID in hand, or 0, which drops no record, while resending: the
 // kernel requeues the dead daemon's requests ahead of every new one, but by hash bucket, not by
 // ID (fs/fuse/dev.c fuse_resend), so a lower one may be unread yet. The mount's own requests carry
-// no replay key and hold none back, though a commit may wait for a purge for long.
+// no replay key and hold none back, though a commit may wait for a purge for long. It is 0 as well from
+// the first request the kernel numbered below an earlier one, as more such may be unread.
 func (m *Machine) oldest() uint64 {
-	if m.resending {
+	if (m.resending || m.unordered) && !m.plant.oldestResending {
 		return 0
 	}
 	low := uint64(1<<64 - 1)
@@ -48,6 +50,10 @@ func (m *Machine) oldest() uint64 {
 	}
 	return low
 }
+
+// Unordered reports that the kernel numbers the mount's requests out of order, so the shards keep every
+// replay record of the mount: naming an oldest request would refuse a lower one still to come.
+func (g *Mount) Unordered() bool { return g.m != nil && g.m.unordered }
 
 // ResumeFirstSent hands a mount that resumed a predecessor's session the sessions the state carried
 // (FirstSent), before the session's first SetSession.

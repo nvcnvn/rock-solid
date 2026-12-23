@@ -707,7 +707,7 @@ func TestTheAdversaryCatchesAReadPastAWrite(t *testing.T) {
 		r.inv.Only(invOwnWrites)
 		return breaks(r.run(), invOwnWrites)
 	}
-	if !seeds.Catch(t, &budget, 957, seeds.For(4, 192), func(seed uint64) (bool, error) {
+	if !seeds.Catch(t, &budget, 1159, seeds.For(4, 192), func(seed uint64) (bool, error) {
 		if caught, err := run(seed, true); !caught {
 			return false, err
 		}
