@@ -43,7 +43,7 @@ landed (origin/main as last fetched). The paths a lane plans to touch are lanes/
 branch> <path> ...` for an overlap that was looked at. The table is lanes.json there, its log runs/lanes.log."""
 import contextlib, fcntl, glob, json, os, re, shlex, signal, subprocess, sys, time
 
-import modelpass, opscheck, poll
+import gatecause, modelpass, opscheck, poll
 from machines import machines
 
 DEV = os.path.dirname(os.path.abspath(__file__))
@@ -200,6 +200,11 @@ def gate(name, runs):
         return sha, "FAILED " + " ".join(sorted(bad))
     left = [w for w, r in last.items() if r["status"] != "completed"]
     return sha, "running " + " ".join(sorted(left)) if left else "passed"
+
+
+def failed_runs(name, sha, runs):
+    """failed_runs returns the newest runs of gate/<name> at sha that ended without a pass."""
+    return [r for r in gate_runs(name, sha, runs).values() if r["status"] == "completed" and r["conclusion"] not in ("success", "skipped")]
 
 
 def gate_runs(name, sha, runs):
@@ -674,7 +679,7 @@ def batch_drop(name, drop, force):
     sha, state = gate(l["gate"], runs)
     if not state.startswith("FAILED"):
         stop(f"gate/{l['gate']} is {state}, not failed")
-    failed = [r for r in gate_runs(l["gate"], sha, runs).values() if r["status"] == "completed" and r["conclusion"] not in ("success", "skipped")]
+    failed = failed_runs(l["gate"], sha, runs)
     pkgs = sorted(set().union(*(failed_packages(r["id"]) for r in failed)))
     dirs = {n: {os.path.dirname(f) for f in files_of(cs)} for n, cs in picks(members, l["base"]).items()}
     by = {p: [n for n in members if p in dirs[n]] for p in pkgs}
@@ -1033,8 +1038,8 @@ def quiet(lanes, procs):
 PATIENCE = {"running": 3, "passed": 2}
 
 
-def gates(lanes, procs):
-    """A lane's gate failed, nothing waits to land it, or it has not landed for hours though its lander lives, which asks again for ever."""
+def gates(lanes, procs, keep=True):
+    """A lane's gate failed (and why), nothing waits to land it, or it has not landed for hours though its lander lives, which asks again for ever."""
     rc, out = run("git", "fetch", "-q", "origin", "main")
     if rc:
         raise OSError(f"git fetch: {out}")
@@ -1045,11 +1050,12 @@ def gates(lanes, procs):
         if not l.get("gate"):
             yield n, f"at the gate, but the table names none: ship it, or lane.py set {n} gate=NAME"
             continue
-        state = gate(l["gate"], runs)[1]
+        sha, state = gate(l["gate"], runs)
         waits = 3 if l.get("base") and not on_main(l["base"]) else 0
         if state.startswith("FAILED"):
             of = next((b for b, x in lanes.items() if x.get("members") and (b == n or n in x["members"]) and x.get("gate") == l["gate"]), "")
-            yield n, f"gate/{l['gate']} {state}: " + (f"lane.py batch-drop {of} <the lane whose package failed>" if of else "fix it and ship again")
+            why = gatecause.causes(ENV, failed_runs(l["gate"], sha, runs), keep)
+            yield n, f"gate/{l['gate']} {state}: {why}: " + (f"lane.py batch-drop {of} <the lane whose package failed>" if of else "fix it and ship again")
         elif state == "landed":
             continue
         elif landers(l["gate"], procs):
@@ -1089,7 +1095,7 @@ def watch(dry):
     lanes, procs, found, unread = read()["lanes"], processes(), {}, {}
     for case in hung, ledger, away, quiet, gates, requests, jobs, *opscheck.cases(ENV, dry):
         try:
-            for who, text in case(lanes, procs):
+            for who, text in case(lanes, procs, *[False] * (dry and case is gates)):
                 found[f"{case.__name__}\t{who}"] = text
         except Exception as e:  # a case that cannot look must not keep the others from looking, nor pass for a quiet one
             unread[case.__name__] = f"{type(e).__name__}: {e}"[:200].replace("\n", " ")

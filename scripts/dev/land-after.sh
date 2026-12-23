@@ -11,12 +11,14 @@
 # anew is soon rerun. Not while a newer gate run of the base's branch is under way or passed: the base was pushed again. A base gated on several
 # gate/ branches fails only once the newest run of each did.
 # It learns of that run's end from poll.py's file. A request GitHub refuses is asked again, never taken for a failed run.
-. "$(dirname "$0")/ghrun.sh"
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/ghrun.sh"
 cd "$dev_main" || exit; GIT_SSH_COMMAND=$(dev_ssh); export GIT_SSH_COMMAND
 f=$(git rev-parse "$3"); b=$1; tip=$(git ls-remote origin refs/heads/gate/$b | cut -f1)
 onlyblogs() { [ -z "$(git diff --name-only "$1" "$2" 2>/dev/null | grep -v '^blogs/')" ] && git cat-file -e "$2" 2>/dev/null; }
 # passedby: main holds a commit that base has not, by its patch, of more than blogs/ (lane.py's passed_by), so land.sh would refuse base.
 passedby() { git cherry $f $m 2>/dev/null | sed -n 's/^+ //p' | git diff-tree --stdin --no-commit-id --name-only -r 2>/dev/null | grep -qv '^blogs/'; }
+why() { python3 "$here/gatecause.py" "$1" 2>&1; }
 gone_at=
 # basefailed sets fid to base's newest gate run, and how to what became of it, when that will not land.
 basefailed() {
@@ -48,7 +50,7 @@ until m=$(git ls-remote origin main | cut -f1); [ "$m" = $f ]; do
       gh run cancel $id --repo $dev_repo >/dev/null </dev/null || { echo "run $id of gate/$b was not cancelled"; continue; }
       echo "$(date -u +%FT%TZ) land-after: cancelled run $id gate/$b (its base ${f:0:12} $how, run $fid)" >>$dev_state/runs/cancelled.log
     done
-    echo "base ${f:0:12} $how (run $fid): gate/$b's runs cancelled"; exit 1
+    echo "base ${f:0:12} $how (run $fid): gate/$b's runs cancelled; $(why $fid)"; exit 1
   elif [ -z "$gone_at" ] && passedby; then
     echo "base ${f:0:12} will not land: main $m went on without it, or holds it as another commit: rebase gate/$b and push again"; exit 2
   fi
@@ -63,9 +65,9 @@ until ghrun_fresh && [ "$(dev_github --arg b gate/$b --arg t "$tip" '.jobs as $j
       and all($others[]; .conclusion == "success")) | not)] | length')" = 0 ]; do sleep 60; done
 until out=$(scripts/land.sh $b 2>&1); rc=$?; echo "$out" | tail -3; [ $rc = 0 ]; do
   grep -q 'does not fast-forward' <<<"$out" && { echo "gate/$b does not fast-forward main: rebase and regate"; exit 2; }
-  for id in $(dev_github -r --arg b gate/$b '.runs[]|select(.head_branch==$b and .status=="completed" and .conclusion!="success" and .conclusion!="skipped")|.id'); do
+  for id in $(dev_github -r --arg b gate/$b --arg t "$tip" '.runs[]|select(.head_branch==$b and .head_sha==$t and .status=="completed" and .conclusion!="success" and .conclusion!="skipped")|.id'); do
     n=$(gh run view $id --repo $dev_repo --json conclusion,jobs -q '[.conclusion=="failure" or any(.jobs[]; .conclusion=="failure")]|.[0]')
-    [ "$n" = true ] && { echo "run $id failed on $b"; exit 1; }
+    [ "$n" = true ] && { echo "run $id failed on $b: $(why $id)"; exit 1; }
   done
   sleep 300
 done
