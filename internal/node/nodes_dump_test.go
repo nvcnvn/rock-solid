@@ -85,7 +85,7 @@ func (r *nodesRun) read(id uint32) ops.Read {
 		}
 		if sr.wb != nil {
 			m := ops.Mount{Volume: 1, State: "mounted"}
-			sr.wb.g.Fact(ctx.Now, &m)
+			sr.wb.fact(ctx.Now, &m)
 			f.Mounts = append(f.Mounts, m)
 		}
 		for _, dm := range sr.dms {

@@ -78,8 +78,8 @@ func (w *wbRun) renewed(a *meta.SessionAnswer) {
 	}
 }
 
-// handed checks the time left handed to the mount.
-func (w *wbRun) handed(left core.Tick) {
+// wasHanded checks the time left handed to the mount.
+func (w *wbRun) wasHanded(_ *core.Context, _ uint64, left core.Tick) {
 	if w.stale && left > 0 && w.resumeErr == nil {
 		w.resumeErr = fmt.Errorf("at %d node 4's mount was handed %d left of a lease before its renewal since the resume", w.s.Time(), left)
 	}
