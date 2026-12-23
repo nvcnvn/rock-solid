@@ -217,6 +217,10 @@ purge/neg-drain-forgets-waiter	meta.forgetsWaiter	TestADrainForgetsOnlyTheMounts
 purge/neg-drain-reply-lost	fsclient.replyCuts	TestATruncateHoldsThoughTheReplyToADrainAnswerIsLost
 purge/neg-drain-late-ask	fsclient.lateAskCuts	TestAnAskOfADrainThatEndedCutsNoWriteSince
 purge/neg-drain-first-ask	fsclient.lateAskCuts	TestAnAskOfADrainThatEndedCutsNoWriteSince
+purge/neg-skip-impatient	open	A stuck punch holds up only its own file
+purge/neg-skip-none	open	A stuck punch holds up only its own file
+purge/neg-skip-old-lands	open	A stuck punch holds up only its own file
+purge/neg-skip-removed	open	A stuck punch holds up only its own file
 purge/neg-skip-partial-block	meta.skipPartialBlock	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-trunc-at-chunk	meta.truncAtChunk	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
 purge/neg-unchecked-removal	meta.uncheckedRemoval	TestPlantedPurgerBugsLeaveChunksOrLoseBytes
