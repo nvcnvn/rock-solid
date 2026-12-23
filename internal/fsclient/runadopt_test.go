@@ -39,7 +39,10 @@ type adoptRun struct {
 		lostOpens map[lostOpen]bool
 		failedAt  map[int]bool
 		// lossAt are, per client node and inode, the times acknowledged writes were lost on its mount.
-		lossAt                  [maxClients]map[uint64][]core.Tick
+		lossAt [maxClients]map[uint64][]core.Tick
+		// unreported are, per client node and inode, the windows in which its mount held a loss no
+		// fsync reported (seeUntold).
+		unreported              [maxClients]map[uint64][][2]core.Tick
 		unclaimed               [maxClients]map[uint64]bool
 		resumed, woke           [maxClients][]core.Tick
 		all                     [maxClients][]adoption
@@ -222,7 +225,7 @@ func (r *fsRun) resume(d, old *daemon) {
 		r.adopt.woke[d.k] = append(r.adopt.woke[d.k], r.s.Time())
 	}
 	r.adopt.adoptions++
-	r.listed(d, old.st)
+	r.listed(d, old.st, old.stUnreported)
 	if old.waiting && old.steps[old.step-1].Opcode == fuseproto.OpSetattr {
 		rq := old.steps[old.step-1]
 		rq.Unique = (setupUnique + 2*d.stepsBefore) | fuseproto.UniqueResend
@@ -237,13 +240,13 @@ func (r *fsRun) resume(d, old *daemon) {
 
 // listed checks that the state st d resumed lists every handle the kernel holds, and marks each
 // listed Lost, a close in flight's included: the successor fails its resent FLUSH with the loss.
-func (r *fsRun) listed(d *daemon, st []Handle) {
+func (r *fsRun) listed(d *daemon, st []Handle, lost []Unreported) {
 	held, unclaimed := map[uint64]bool{}, map[uint64]bool{}
 	for _, pr := range d.procs {
 		held[pr.fh()] = true
 	}
 	for _, h := range st {
-		if h.Lost && d.raised != 0 {
+		if h.Lost && d.raised != 0 && !slices.Contains(lost, Unreported{h.Ino, Told}) {
 			r.lostAgain(d.k, h.Ino)
 		}
 		if h.Lost && d.raised != 0 && !held[h.Fh] {
@@ -475,7 +478,7 @@ func TestACloseInFlightAtAnAdoptionTakesItsWritesLoss(t *testing.T) {
 	st := h.m.Handles(nil)
 
 	r := &fsRun{s: s, hist: hist, clients: 6, nodeOf: make([]int, 6)}
-	r.listed(&daemon{r: r, procs: []*runProc{pr}, raised: 1}, st)
+	r.listed(&daemon{r: r, procs: []*runProc{pr}, raised: 1}, st, nil)
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
 	h.m.nextFh = 1 << 40
