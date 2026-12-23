@@ -20,7 +20,10 @@ line is linked; this page says what to expect.
   ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
 - **A node cut off from the control plane stops writing** before the cluster hands its work elsewhere: its
   session lease runs out first, counted on two clocks. A mount whose session was fenced fails every call on
-  files opened before the fence with `EIO`, and the application must reopen them.
+  files opened before the fence with `EIO`, and the application must reopen them. A call in hand at that
+  moment, such as creating a file, also answers `EIO` and may or may not have happened: check before you
+  repeat it. `git` repeats a failed create without a word, so a clone may stop with "File exists"; clone again
+  into a fresh folder.
   ([Sessions and fencing](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/sessions.md#sessions-and-fencing))
 - **A PVC's size is a quota** on the sum of its files' sizes: a write past it fails with `ENOSPC`, and `df`
   shows it as the volume's size.
