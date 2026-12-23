@@ -10,11 +10,14 @@ Interim; CLOUD-REPORT.md in the last commit is the result.
 - With a wrong index (mapOnReplay, over a restart with a pending write) the record is right about the index and the wrong listing passes at that decision; the run ends unable to read an acknowledged write. The same at 7d0285cb1, so not new.
 - tracedata takes the value of a disk's last answer of an interval, not of the reply the decision used.
 
-## 2. Packages: so far all pass
-internal/chunkstore 1,129 pass, 8 skip, 2,572 s; internal/raftshard, internal/trace, tools/tracedata, tools/votersdata and 20 packages that import one of them. Left: internal/fsclient, internal/node.
+- Without the check's exemption for a replay-gated version, every unplanted trace tried passes: 27 scripted, the primary-change seeds 0 to 9 and the 3 fixed ones, resend seeds 0 to 2.
+
+## 2. Packages: all pass
+29 whole packages, internal/chunkstore 2,572 s, internal/fsclient 1,332 s, internal/node 463 s.
 
 ## 3. Conformance: every trace of 5 seeds and the scripted ones pass, 1,854 s
-The plants run now.
+The plants pass: slow over 3 seeds, resend over 2. `plants rest` over 2 seeds failed on oldReport, which passes the check on seeds 0 and 1 at 7d0285cb1 too and is caught on 6 of the script's own 10 seeds at both: the window was too small. All three parts run again over 10 seeds.
 
-## 4. Models: the six configurations with torn lists pass
-neg-give-way-unclean and neg-revert-non-whole break what they expect. The other epoch configurations run now, the shortest first.
+## 4. Models: the six configurations with torn lists pass; the others run, the shortest first
+
+## 5. Seeds: internal/raftshard passes; internal/chunkstore runs
