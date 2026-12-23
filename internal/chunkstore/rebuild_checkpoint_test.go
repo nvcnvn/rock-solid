@@ -79,3 +79,15 @@ func TestAStoreRebuiltBehindItsManifestTakesWrites(t *testing.T) {
 	h.settle()
 	h.ok(id)
 }
+
+// A checkpoint cut short by a rebuild of the index did not fail for room, and the operator's guide takes
+// each one explain disk counts for a sign of a full disk.
+func TestACheckpointCutByARebuildIsNotCountedAsFailed(t *testing.T) {
+	cfg := testConfig()
+	cfg.Log.MaxReplayBytes = 32 * core.BlockSize
+	h := newHarness(t, cfg)
+	h.failCheck("flush")
+	if n := h.s.FillView().Checkpoints.Count; n != 0 {
+		t.Fatalf("%d checkpoints counted as failed on a disk with %d segments free", n, h.s.log.FreeSegments())
+	}
+}
