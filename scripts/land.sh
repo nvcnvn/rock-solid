@@ -14,12 +14,16 @@
 # only under blogs/. So a gate stacked on one that landed that way lands too. Once main moved, it deletes on origin each gate/
 # branch whose tip main holds (sweep_gates).
 #   scripts/land.sh [--check] <name>
-# --check waits and reports, and lands nothing.
+#   scripts/land.sh --start <name> <base>
+# --check waits and reports, and lands nothing. --start, for a gate just pushed on <base> (main, or the gate below), dispatches the required runs
+# the push did not start, once the push's gate run shows, runs a required one again that was cancelled with no job of it failed (once: not one
+# cancelled on its second attempt), and ends.
 set -euo pipefail
 
-usage="usage: $0 [--check] <name>"
-check=
+usage="usage: $0 [--check] <name> | --start <name> <base>"
+check='' start=''
 [[ ${1:-} == --check ]] && check=1 && shift
+[[ ${1:-} == --start ]] && start=${3:?$usage} && shift
 name=${1:?$usage}
 name=${name#gate/}
 root=$(git rev-parse --show-toplevel)
@@ -33,8 +37,8 @@ refuse() {
 }
 # onlyblogs A B: every path that differs between A and B is under blogs/.
 onlyblogs() { [[ -z $(git diff --name-only "$1" "$2" | grep -v '^blogs/') ]]; }
-tip=$sha base=origin/main
-if ! git merge-base --is-ancestor origin/main "$sha"; then
+tip=$sha base=${start:-origin/main}
+if [[ -z $start ]] && ! git merge-base --is-ancestor origin/main "$sha"; then
 	# base is the newest of the last 100 ancestors whose tree differs from main's only under blogs/ and whose
 	# commits main holds, rebased or not (git cherry): the merge-base when main moved by blog commits alone,
 	# or a gated parent that main took rebased over them. Without the second test the gated change's own
@@ -103,6 +107,8 @@ jobs_of() {
 	done
 	return 1
 }
+# failed ID: a job of the run failed. A failed job cancels the rest of a gate run (gh run cancel in gate.yml), which then reads as cancelled.
+failed() { jobs_of "$1" | awk -F'\t' '$3 == "failure" || $3 == "timed_out" {f=1} END {exit !f}'; }
 runs() {
 	gh run list --commit "$sha" --limit 100 --json databaseId,workflowName,status,conclusion,attempt,event,headBranch \
 		--jq "map(select(.headBranch == \"gate/$name\" and (.event == \"push\" or .event == \"workflow_dispatch\")))
@@ -111,17 +117,37 @@ runs() {
 }
 # GitHub filters a new branch's push by the commits new to the repository, so a gate branch whose
 # commits were pushed before under another name starts no path-filtered workflow.
-dispatched=0 retrying=0
+dispatched=0 retrying=0 looks=0 seen=0
 while :; do
 	table=$(runs)
-	if awk -F'\t' 'NF && $2 != "completed" {found=1} END {exit !found}' <<<"$table"; then sleep 60; continue; fi
-	if ((retrying < 10)) && awk -F'\t' '($1 == "posix" || $1 == "getting-started") && $3 == "failure" && $5 == 1 {f=1} END {exit !f}' <<<"$table"; then
+	if [[ -n $start ]]; then
+		looks=$((looks + 1))
+		((looks <= 20)) || { echo "land.sh: gate/$name has no gate run after 5 minutes: its other runs were not looked at" >&2; exit 1; }
+		# The runs of one push show within seconds of each other, so the look after the first with a gate run decides.
+		if ((seen == 0)); then
+			! grep -q '^gate	' <<<"$table" || seen=1
+			sleep 15
+			continue
+		fi
+	fi
+	if [[ -z $start ]] && awk -F'\t' 'NF && $2 != "completed" {found=1} END {exit !found}' <<<"$table"; then sleep 60; continue; fi
+	if [[ -z $start ]] && ((retrying < 10)) && awk -F'\t' '($1 == "posix" || $1 == "getting-started") && $3 == "failure" && $5 == 1 {f=1} END {exit !f}' <<<"$table"; then
 		retrying=$((retrying + 1))
 		sleep 60
 		continue
 	fi
 	missing=
 	for w in "${required[@]}"; do
+		if [[ -n $start ]] && read -r id attempt < <(awk -F'\t' -v w="$w" '$1 == w && $3 == "cancelled" {print $4, $5}' <<<"$table"); then
+			if failed "$id"; then
+				echo "land.sh: $w run $id was cancelled after a job of it failed: not started again, and land.sh will refuse it"
+			elif ((attempt > 1)); then
+				echo "land.sh: $w run $id was cancelled on attempt $attempt too: not started again; gh run rerun $id does"
+			else
+				echo "land.sh: $w run $id was cancelled, no job of it failed: starting it again"
+				gh run rerun "$id"
+			fi
+		fi
 		awk -F'\t' -v w="$w" '$1 == w {found=1} END {exit !found}' <<<"$table" || missing="$missing $w"
 	done
 	# The push's own runs start together; with no gate run there is no push to compare with yet.
@@ -132,17 +158,17 @@ while :; do
 			if [[ $w == posix ]]; then gh workflow run "$w" --ref "gate/$name" -f jobs=posix; else gh workflow run "$w" --ref "gate/$name"; fi
 		done
 	fi
+	[[ -z $start ]] || exit 0
 	dispatched=$((dispatched + 1))
 	sleep 60
 done
+[[ -z $start ]] || exit 0
 awk -F'\t' '($1 == "posix" || $1 == "getting-started") && $3 == "success" && $5 > 1 {
 	print "land.sh: " $1 " run " $4 " failed on attempt 1 and passed its rerun: a runner flake, or a product bug that fails sometimes; see gh run view " $4 " --attempt 1 --log-failed"
 }' <<<"$table"
-# A failed job cancels the rest of a gate run (gh run cancel in gate.yml), which then reads as cancelled.
 table=$(while IFS=$'\t' read -r w s c id _; do
 	[[ -n $w ]] || continue
-	[[ $c != cancelled ]] || ! jobs_of "$id" |
-		awk -F'\t' '$3 == "failure" || $3 == "timed_out" {f=1} END {exit !f}' || c=failure
+	[[ $c != cancelled ]] || ! failed "$id" || c=failure
 	printf '%s\t%s\t%s\t%s\n' "$w" "$s" "$c" "$id"
 done <<<"$table")
 echo "$table"

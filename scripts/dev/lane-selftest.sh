@@ -150,6 +150,8 @@ echo "$* $(python3 -c 'import os; print(os.getsid(0) == os.getpid() or os.getsid
 exec /bin/sleep 4
 S
 echo '[ ! -e "$T/lint-fails" ]' >"$T/repo/scripts/lint.sh"
+printf '#!/bin/bash\necho "$*" >>"$T/starts"\n' >"$T/repo/scripts/land.sh"
+chmod +x "$T/repo/scripts/land.sh"
 chmod +x "$HOME/.claude/bin/res" "$T/repo/scripts/dev/land-after.sh" "$T/repo/scripts/lint.sh"
 r add -A; r commit -qm "lint and lander"; r push -q origin main; r fetch -q origin
 echo 'box dev@shed.example' >"$T/hosts"
@@ -181,6 +183,7 @@ main=$(tip main)
 lane ship gamma --reviewed "$(tip gamma)" || bad "gamma did not ship"
 [ "$(gates | grep '^gate/gamma ')" = "gate/gamma $(tip gamma)" ] || bad "gate/gamma is not the tip"
 [ "$(cat "$T/landers")" = "gamma x $main True" ] || bad "the lander: $(cat "$T/landers")"
+[ "$(cat "$T/starts")" = "--start gamma $main" ] || bad "its other runs were not started: $(cat "$T/starts")"
 grep -q -- '--cpu 4 --mem 4 .*-- scripts/lint.sh' "$T/res" || bad "lint was not booked"
 lane; has "the table after a ship" '^gamma +gate +0m +- +[0-9a-f]+ +gamma: unknown +gamma +gamma +lands by itself'
 grep -q "gamma: shipped .* as gate/gamma on main" "$T/state/runs/lanes.log" || bad "the ship is not in the log"

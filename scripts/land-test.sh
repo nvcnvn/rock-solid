@@ -26,6 +26,7 @@ case "$1 $2" in
 "workflow run")
 	echo "$*" >>"$FAKE/dispatched"
 	if [[ -z ${FAKE_IGNORE:-} ]]; then printf '%s\tcompleted\tsuccess\n' "$3" >>"$FAKE/runs"; fi ;;
+"run rerun") echo "$*" >>"$FAKE/dispatched" ;;
 *) echo "fake gh: $*" >&2; exit 2 ;;
 esac
 EOF
@@ -56,7 +57,7 @@ expect() {
 	export FAKE_BRANCH=gate/${gate:-t}
 	printf '%b' "${gatejobs:-$goodjobs}" >"$tmp/jobs-gate"
 	[[ -z ${posixjobs:-} ]] || printf '%b' "$posixjobs" >"$tmp/jobs-posix"
-	out=$("$repo"/scripts/land.sh ${land:---check} "${gate:-t}" 2>&1) || got=$?
+	out=$("$repo"/scripts/land.sh ${land:---check} "${gate:-t}" ${after:-} 2>&1) || got=$?
 	if [[ $got != "$1" || $(wc -l <"$tmp/dispatched") -ne $3 ]] || ! grep -q -F -- "$4" <<<"$out"; then
 		echo "land-test: exit $got, $(wc -l <"$tmp/dispatched") dispatched, want $1, $3 and \"$4\": $out" >&2
 		exit 1
@@ -71,6 +72,22 @@ grep -q -F "workflow run posix --ref gate/t -f jobs=posix" "$tmp/dispatched"
 expect 1 '' 0 "gate is missing"
 FAKE_IGNORE=1 expect 1 "$ok" 2 "posix is missing"
 expect 1 "${ok}posix\tcompleted\tfailure\ngetting-started\tcompleted\tsuccess\n" 0 "posix is failure"
+# --start: with the push's gate run under way, what the push did not start is dispatched and nothing waited for; a run that shows a look later than
+# the gate's is not started twice; with no gate run it gives up. On a gate below that changed the same paths, only what this one changed counts.
+running='gate\tin_progress\t\n'
+start() { local base=$1; shift; land="--start" after=$base expect "$@"; }
+start main 0 "$running" 2 "dispatching it on gate/t"
+start main 0 "${running}posix\tqueued\t\n" 1 "getting-started has no run"
+printf '%bposix\tqueued\t\ngetting-started\tqueued\t\n' "$running" >"$tmp/runs2"
+start main 0 "$running" 0 "needs: gate"
+start main 1 "" 0 "has no gate run after 5 minutes"
+start "$(git rev-parse t)" 0 "$running" 0 "needs: gate"
+# A required run that was cancelled is started again and told, once, and not when a job of it failed.
+cancelled() { printf '%sposix\\tcompleted\\tcancelled\\t%s\\ngetting-started\\tqueued\\t\\n' "$running" "$1"; }
+posixjobs='1\tposix\tcancelled\n' start main 0 "$(cancelled 1)" 1 "posix run posix was cancelled, no job of it failed: starting it again"
+grep -qx "run rerun posix" "$tmp/dispatched" || { echo "land-test: --start did not start the cancelled run again: $(cat "$tmp/dispatched")" >&2; exit 1; }
+posixjobs='1\tposix\tcancelled\n' start main 0 "$(cancelled 2)" 0 "posix run posix was cancelled on attempt 2 too: not started again"
+posixjobs='1\tposix\tfailure\n' start main 0 "$(cancelled 1)" 0 "posix run posix was cancelled after a job of it failed: not started again"
 gate=u expect 0 "${ok}getting-started\tcompleted\tsuccess\n" 0 "would land"
 # Only the gate branch's own runs count, its push's before a dispatch's: a newer run on the same commit, as
 # a parity dispatch or a try/ branch's push, neither replaces a failed posix push run nor fails a passed one.

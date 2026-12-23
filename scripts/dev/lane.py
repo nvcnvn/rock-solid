@@ -15,8 +15,8 @@
                                 of its own after it; nothing started and no other gate in the queue changes. --go sends them by ship and batch
   lane.py ship LANE --reviewed COMMIT [--on main|GATE]
                                 sends a reviewed branch to the gate: a clean tree, rebased if need be onto the gate in flight (or onto GATE, or
-                                main), no private value, lint, pushed as gate/<lane>, its lander started. It stops at the first that fails; run again
-                                after it was cut short, it finishes. COMMIT is a commit's id, of 7 digits or more. Refused unless the tip is COMMIT
+                                main), no private value, lint, pushed as gate/<lane>, its lander started, and the required runs the push left
+                                out. It stops at the first that fails; run again after it was cut short, it finishes. COMMIT is a commit's id, of 7 digits or more. Refused unless the tip is COMMIT
                                 or differs from it by a rebase alone (an empty range-diff), or when it holds commits of a lane that has not shipped
   lane.py batch NAME LANE:COMMIT... [--force] [--dry] [--on main|GATE]
                                 one gate for several reviewed lanes: each lane's own commits, cherry-picked onto the base ship would pick, on a
@@ -393,7 +393,10 @@ def lander(name):
     if p.poll():
         stop(f"the lander of gate/{l['gate']} ended at once, see {path}; then: lane.py lander {name}")
     log(f"{name}: lander of gate/{l['gate']} started")
-    print(f"lane: the lander runs; its log is {path}")
+    print(f"lane: the lander runs; its log is {path}", flush=True)
+    # A branch whose commits were pushed before starts no workflow that has a path filter; land.sh would see that only once its base landed.
+    rc, out = run(f"{DEV}/../land.sh", "--start", l["gate"], l["base"], timeout=600)
+    print(out if not rc else f"lane: the gate's other runs were not started, which land.sh does once its base landed: {out}")
 
 
 def commit_id(reviewed):
