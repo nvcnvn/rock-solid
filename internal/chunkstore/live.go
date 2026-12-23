@@ -167,20 +167,6 @@ func (s *Store) floorDue() bool {
 	return s.replayPoint() >= oldest
 }
 
-// nextCheckpoint begins the checkpoint wanted, if none runs. After one failed it waits until a round is
-// durable or the log has what that one lacked (disklog.Log.CheckpointRetry), so a pass of the loop,
-// which calls the store again while a replica on it replies, begins no failing one twice. The next is due
-// in the failed one's place, so nobody asks again. As it writes only the memtables that one froze, it
-// takes no ask (fullDue): one made since stands for the checkpoint after it.
-func (s *Store) nextCheckpoint(ctx *core.Context, out *Output) {
-	if s.checkpointing || s.retryAfter && !s.log.CheckpointRetry() {
-		return
-	}
-	if due := s.log.CheckpointDue() || s.failed || s.fullDue() || s.floorDue(); due || s.stepUnnamed() || s.raft != nil && s.raft.GoneWaiting() {
-		s.beginCheckpoint(ctx, due, out)
-	}
-}
-
 // stallCured reports whether a stall with no victim waits on a checkpoint that lets the replay
 // floor pass segments it holds back that the cleaner would gain from: it begins a due one while
 // more segments are free than a cleaner pass takes and the reserve holds a checkpoint at its

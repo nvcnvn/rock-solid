@@ -876,17 +876,6 @@ func (l *Log) CheckpointDue() bool {
 	return l.cp == nil && l.err == nil && (l.replayBytes >= l.cfg.MaxReplayBytes || l.manifest.LSN < l.marks.durable)
 }
 
-// CheckpointRetry reports whether a checkpoint begun now may end though nothing became durable since
-// one failed: that one failed for room and a segment is free, or for another cause, and items held
-// behind it leave no round to wait for. Each such try waits for the disk, so none fails in the call
-// that begins it.
-func (l *Log) CheckpointRetry() bool {
-	if l.cpNoSpace {
-		return l.freeCount() > 0
-	}
-	return l.count == 0 && l.behind() && l.Queued() > 0
-}
-
 // Submit queues an item for the hot or the cold stream, taking its buffer; a refused item's buffer stays with the caller. A write of a whole chunk to the hot stream goes to a chunk slot if SlotAvailable, its record alone to the hot stream's slot lane, and its Durable event names it as a slot write.
 func (l *Log) Submit(ctx *core.Context, stream Stream, it Item, out *Output) (Ticket, error) {
 	if l.err != nil {

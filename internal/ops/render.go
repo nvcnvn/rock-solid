@@ -825,38 +825,6 @@ func (p *PoolState) reprotectHeld() string {
 	return fmt.Sprintf(" (cannot_reprotect held while %d PGs copy, last evaluated while no PG copied)", p.ReprotectCopying)
 }
 
-// text is the fill, cleaner, admit and checkpt lines of explain disk for d, none before its log opens.
-func (f LogFill) text(d DiskStatus, ago func(int64) string) string {
-	if f.UsedBlocks == 0 {
-		return ""
-	}
-	s := fmt.Sprintf("fill     %d live blocks; its used segments hold %d of its %d", d.Fill, f.UsedBlocks, d.Blocks)
-	if f.LimitBlocks != 0 {
-		s += fmt.Sprintf("; write_limit refuses writes once its live blocks and its share of the pool's grants reach %d, not its used segments", f.LimitBlocks)
-	}
-	s += fmt.Sprintf("; room %d outside the reserve\n", d.Room)
-	switch {
-	case f.NoVictim != "":
-		s += fmt.Sprintf("cleaner  no victim: %d segments %s", f.NoVictimSegments, f.NoVictim)
-		if f.FloorIndex != "" {
-			s += fmt.Sprintf("; the newest checkpoint's lowest replay point is %s's, LSN %d", f.FloorIndex, f.FloorIndexLSN)
-		}
-		s += "\n"
-	case f.Victim != 0:
-		s += fmt.Sprintf("cleaner  last victim segment %d, picked at %s\n", f.Victim, ago(int64(f.VictimAgeUs)))
-	}
-	switch f.Refused {
-	case chunkstore.RefusedLimit:
-		s += fmt.Sprintf("admit    last refused a write past write_limit at %s\n", ago(int64(f.RefusedAgeUs)))
-	case chunkstore.RefusedRoom:
-		s += fmt.Sprintf("admit    last failed writes for want of a free segment at %s\n", ago(int64(f.RefusedAgeUs)))
-	}
-	if f.FailedCheckpoints > 0 {
-		s += fmt.Sprintf("checkpt  %d failed since the disk opened, the last at %s\n", f.FailedCheckpoints, ago(int64(f.CheckpointFailedAgeUs)))
-	}
-	return s
-}
-
 func mib(bytes uint64) string { return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20)) }
 
 // gibOrMib is bytes in GiB from 1 GiB up, else in MiB.

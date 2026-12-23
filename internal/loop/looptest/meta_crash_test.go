@@ -665,8 +665,9 @@ func newMetaCrashRun(t *testing.T, seed uint64, ops int) *metaCrash {
 
 func newMetaCrashRunOn(t testing.TB, seed uint64, ops int, disk uint64, full *fullDisk) *metaCrash {
 	cfg := shardReplay()
-	if full != nil {
-		// A window that a due checkpoint seldom ends before a crash shows what the last one left.
+	if full != nil && seed%2 == 1 {
+		// Seldom does a due checkpoint then hide, before a crash, what the last one left; with the small
+		// window writes wait behind one that failed.
 		cfg.Log.MaxReplayBytes = 256 << 10
 	}
 	geo, err := disklog.GeometryFor(disk)

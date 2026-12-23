@@ -21,7 +21,7 @@ func lateReply(t *testing.T, before int, plant bool) (ran bool, lost string) {
 	cfg.Log.MaxReplayBytes = 32 * core.BlockSize
 	sh := newMetaShards(t, cfg, 0, 1)
 	sh.tick()
-	rep, log := sh.reps[0], sh.r.S.Log()
+	log := sh.r.S.Log()
 	if plant {
 		sh.r.S.RaftHost().PlantBaseNumbers()
 	}
@@ -132,7 +132,7 @@ func lateReply(t *testing.T, before int, plant bool) (ran bool, lost string) {
 		sh.write()
 	}
 	sh.r.Restart()
-	rep = sh.reps[0]
+	rep := sh.reps[0]
 	if err := rep.a.Err(); err != nil {
 		return true, err.Error()
 	}

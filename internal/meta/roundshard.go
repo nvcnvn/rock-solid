@@ -547,10 +547,10 @@ func (a *RoundShard) recovered(ctx *core.Context) {
 
 // beginFlush marks the tree with the index applied and the base the log compacts to once the
 // flush is durable, that index, or the snapshot's base once the state restored one the replica has
-// yet to be told durable, begins its flush for
-// checkpoint cp, names the runs it carries, asks for the manifest to be named in a segment header
-// if it holds the snapshot, or for another checkpoint if a failed one left a memtable frozen before
-// the snapshot, which this one writes instead, and replies its first piece. A replica not yet started
+// yet to be told durable, begins its flush for checkpoint cp, names the runs it carries, asks for the
+// manifest to be named in a segment header if it holds the snapshot, and replies its first piece. It
+// does not hold it if a failed one left a memtable frozen before the snapshot, which this one writes
+// instead: the ask the snapshot made stands for the next. A replica not yet started
 // writes nothing: its manifest names it with the runs the one before named, and the replay LSN
 // it last reported, or the durable LSN when its disk learned of it, at or before its boot round.
 func (a *RoundShard) beginFlush(cp uint64) {
