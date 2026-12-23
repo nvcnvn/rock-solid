@@ -450,7 +450,8 @@ type replicaPlants struct {
 	// writePastRestart take the writes of an interval it persisted no list of in this run; sourceUnproven reads a
 	// recovery's source whatever version it has, sourceOverGap one with a lost record under it; joinAcrossRebuild counts a list persisted across an index rebuild; mapOnDemote
 	// maps a demoted primary's gated versions as a member's; imageOverDroppedRecovery takes the
-	// primary's copy for its image though the version its last recovery was logged under is dropped; keepBelowHeld keeps a version no member holds whole nor as its image though a later one of its interval rests on it.
+	// primary's copy for its image though the version its last recovery was logged under is dropped; keepBelowHeld keeps a version no member holds whole nor as its image though a later one of its interval rests on it;
+	// activateWithoutFull counts as persisted a list the member's full log refused.
 	listerVetoes, forgetDoubt, doubtReachedOnly, lostCounts bool
 	keepPastMember                                          bool
 	// keepDoubted keeps a version every up member holds only in doubt though another disk proves it unacknowledged.
@@ -461,6 +462,7 @@ type replicaPlants struct {
 	forgetImage                                          bool
 	listImageHolder                                      bool
 	listPastRestart, writePastRestart, joinAcrossRebuild bool
+	activateWithoutFull                                  bool
 	sourceUnproven, sourceOverGap                        bool
 	mapOnDemote                                          bool
 	imageOverDroppedRecovery, keepBelowHeld              bool

@@ -35,7 +35,7 @@ epoch/neg-accept-old-report	chunkstore.oldReport	TestPlantedPeeringBugsBreakTheO
 # conform.sh no longer expects it caught; TestPlantedBugsBreakTheirTraces scripts it.
 epoch/neg-ack-on-lone-copy	chunkstore.ackOnLoneCopy	TestPlantedBugsBreakTheirTraces
 epoch/neg-activate-before-durable	chunkstore.activateEarly	TestPlantedPeeringBugsBreakTheFaultRun
-epoch/neg-activate-without-full	open	The activateWithoutFull plant
+epoch/neg-activate-without-full	chunkstore.activateWithoutFull	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-check-before-bound	lease.checkBeforeBound	TestPlantedLeaseBugsBreakThePair
 epoch/neg-compare-member-lists	chunkstore.sameMembers	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-compare-table-epochs	chunkstore.sendEpoch	TestPlantedPeeringBugsBreakTheOracle
