@@ -32,7 +32,7 @@ sequenceDiagram
 
 1. Every seeded test runs the gate's seeds on every push, and the [seed sweep](#the-seed-sweep) runs further ranges of it at the head of main.
 2. A failing seed prints the `go test` command that replays it, and its run's state dump or facts directory ([Debugging a failing seed](#debugging-a-failing-seed)).
-3. The sweep replays it twice on its runner, writes the range's ledger line, and opens a GitHub issue labelled `needs-triage`, or comments on the open one for that test.
+3. The sweep replays it twice on its runner, writes the range's ledger line, and opens a GitHub issue labelled `needs-triage`, or comments on the open one for that test. The issue names what broke, the line of the invariant or the panic, in its title and above the log's end, as a long state often stands between the two.
 4. The fleet's triage classes the seed by the model ([Triage of a failing seed](protocol-models.md#protocol-models)); a daily retriage says whether it still fails.
 5. The seed's case, scripted, lands before the fix, failing without it. Nothing closes the issue but its fix.
 

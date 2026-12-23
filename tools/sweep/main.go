@@ -393,7 +393,7 @@ var (
 
 // failure is one test failing in one part of a range.
 type failure struct {
-	pkg, test, seed, replay, replayed, status, part, tail, why string
+	pkg, test, seed, replay, replayed, status, part, tail, broke, why string
 }
 
 var (
@@ -402,20 +402,40 @@ var (
 	digits    = regexp.MustCompile(`\d+`)
 )
 
-// why names what broke in a failing test's log, as scripts/retriage.sh does: its first invariant or panic, else the
-// first line under its FAIL.
-func why(log []string) string {
-	s := "no message"
-	if m := brokeLine.FindString(strings.Join(log, "\n")); m != "" {
-		s = m
-	} else if i := slices.IndexFunc(log, func(l string) bool { return strings.Contains(l, "--- FAIL") }); i >= 0 && i+1 < len(log) {
-		s = strings.TrimSpace(fileLine.ReplaceAllString(log[i+1], ""))
+// broke returns the line of a failing test's log that says what broke: its first invariant or panic, else the first
+// line under its FAIL that a test wrote and that names no replay; "" when there is none. A long state may follow it.
+func broke(log []string) string {
+	if i := slices.IndexFunc(log, brokeLine.MatchString); i >= 0 {
+		return cut(strings.TrimSpace(log[i]), 2000)
 	}
-	if r := []rune(strings.ReplaceAll(s, "`", "'")); len(r) > 200 {
-		return string(r[:200])
-	} else {
-		return string(r)
+	fail := slices.IndexFunc(log, func(l string) bool { return strings.Contains(l, "--- FAIL") })
+	for _, l := range log[fail+1:] {
+		if fail >= 0 && fileLine.MatchString(l) && !replayLine.MatchString(l) {
+			return cut(strings.TrimSpace(l), 2000)
+		}
 	}
+	return ""
+}
+
+// why names what broke, as scripts/retriage.sh does: the invariant or panic of broke's line, else its text.
+func why(line string) string {
+	if line == "" {
+		return noMessage
+	}
+	if m := brokeLine.FindString(line); m != "" {
+		line = m
+	}
+	return cut(strings.ReplaceAll(strings.TrimSpace(fileLine.ReplaceAllString(line, "")), "`", "'"), 200)
+}
+
+const noMessage = "no message"
+
+// cut returns the first n characters of s.
+func cut(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // readRegular reads a regular file and takes anything else for missing: a part may come from a host
@@ -474,7 +494,8 @@ func part(dir string) (seeds int64, cpuMin float64, fs []*failure, done bool, er
 		}
 		if m := failLine.FindStringSubmatch(l); m != nil {
 			f.pkg, f.test = m[1], m[2]
-			f.why = why(lines[from:i])
+			f.broke = broke(lines[from:i])
+			f.why = why(f.broke)
 			f.tail = strings.Join(lines[max(from, i-39):i+1], "\n")
 			fs = append(fs, f)
 			f, from = &failure{}, i+1
@@ -635,6 +656,9 @@ func issueBody(a recordArgs, kind, commit, test string, fs []*failure) string {
 	}
 	for _, f := range fs {
 		fmt.Fprintf(&b, "\n### %s, seed %s\n\n", f.part, f.seed)
+		if f.broke != "" {
+			fmt.Fprintf(&b, "What broke:\n\n```\n%s\n```\n\n", f.broke)
+		}
 		if f.replay != "" {
 			fmt.Fprintf(&b, "Replay, at the commit (a seed draws other events on other code):\n\n```\ngit worktree add --detach ../replay-%s %s && cd ../replay-%s\n%s\n```\n", commit, a.commit, commit, f.replay)
 		} else {
@@ -662,9 +686,14 @@ func issue(a recordArgs, test string, fs []*failure) error {
 		kind, label = "canary", "canary"
 	}
 	title := fmt.Sprintf("%s: %s fails at %s", kind, test, commit)
+	named := title
+	if fs[0].why != noMessage {
+		// What broke, without the word invariant and its quotes, shows equal causes in the list of issues.
+		named += ": " + cut(strings.TrimSuffix(strings.TrimPrefix(fs[0].why, `invariant "`), `"`), 80)
+	}
 	body := issueBody(a, kind, commit, test, fs)
 	if a.dryRun {
-		fmt.Fprintf(a.out, "gh issue create --title %q --label %s\n%s\n", title, label, body)
+		fmt.Fprintf(a.out, "gh issue create --title %q --label %s\n%s\n", named, label, body)
 		return nil
 	}
 	// The issue of this test at this commit, or else an open one of this test at another commit: an
@@ -675,11 +704,11 @@ func issue(a recordArgs, test string, fs []*failure) error {
 	if kind != "canary" {
 		var err error
 		if out, err = exec.Command("gh", "issue", "list", "--state", "all", "--search", fmt.Sprintf("%q in:title", prefix),
-			"--json", "number,title,state", "-q", fmt.Sprintf(`[.[] | select(.title == %q)] + [.[] | select(.state == "OPEN" and (.title | startswith(%q)))] | .[].number`, title, prefix)).Output(); err != nil {
+			"--json", "number,title,state", "-q", fmt.Sprintf(`[.[] | select(.title == %q or (.title | startswith(%q)))] + [.[] | select(.state == "OPEN" and (.title | startswith(%q)))] | .[].number`, title, title+": ", prefix)).Output(); err != nil {
 			return fmt.Errorf("gh issue list: %v", err)
 		}
 	}
-	cmd := exec.Command("gh", "issue", "create", "--title", title, "--label", label, "--body-file", "-")
+	cmd := exec.Command("gh", "issue", "create", "--title", named, "--label", label, "--body-file", "-")
 	if n := strings.Fields(string(out)); len(n) > 0 {
 		// What broke is what tells two bugs of one test apart: each has a comment of its own.
 		var err error
