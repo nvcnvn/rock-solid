@@ -67,6 +67,11 @@ func (a *auditor) audit(earlier []ops.Read) (*ops.Audit, []ops.Read) {
 	now := a.pass(nil)
 	au := ops.NewAudit(a.cluster, a.now(), earlier, now, ops.AnswerAge)
 	if named := au.Named(); len(named) > 0 {
+		if ops.LeaderRead(a.found) < 0 {
+			// With a leader, pass waits this long before it reads the other nodes: a check that
+			// orders a read after one of the first pass needs answers built since.
+			a.wait(ops.AnswerAge + time.Millisecond)
+		}
 		again := a.pass(named)
 		au.Confirm(ops.NewAudit(a.cluster, a.now(), append(slices.Clip(earlier), now...), again, ops.AnswerAge))
 		now = append(now, again...)

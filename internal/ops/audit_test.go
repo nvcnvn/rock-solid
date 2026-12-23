@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 )
 
 // auditCluster is a healthy cluster's facts: the leading voter, node 1, read before and after
@@ -289,6 +290,94 @@ func TestLeaseOverlapBounds(t *testing.T) {
 		au := audit(nil, rs)
 		if got := results(au)["OneReader"]; got != s.want {
 			t.Errorf("node 5 read at %d, node 4's pairs %+v: %s, not %s", s.at, s.pairs, got, s.want)
+		}
+	}
+}
+
+// While the leader moves PGs from node 4 to node 5, each read finds node 4 leading a PG that node 5
+// leads by its own read, 2 ms later. Node 4 left as it took the newer table, before its lease
+// would have run out, so two such reads confirm nothing; node 4 still leading in the old interval
+// once node 5 was read leading in the new one is a second reader.
+func TestAPrimaryThatLeftBeforeItsLeaseRanOutIsNoSecondReader(t *testing.T) {
+	leads := func(disk uint32, interval uint32, pgs ...uint32) []Member {
+		var ms []Member
+		for _, pg := range pgs {
+			ms = append(ms, Member{Disk: disk, Pool: 1, PG: pg, Interval: interval, Activated: interval, Role: "primary", ReadLease: 3_000_000})
+		}
+		return ms
+	}
+	for _, s := range []struct {
+		name string
+		old  []uint32
+		want string
+	}{{"gone from the moved PG", []uint32{1}, Unknown}, {"still leading it", []uint32{0, 1}, Failed}} {
+		c := newAuditCluster()
+		c.n4.Members, c.n5.Members = leads(1, 3, 0, 1), leads(2, 5, 0)
+		first := c.reads()
+		c.n4.Members, c.n5.Members = leads(1, 3, s.old...), leads(2, 5, 0, 1)
+		second := c.reads()
+		for i := range second {
+			second[i].Sent, second[i].Got = second[i].Sent+1_000_000, second[i].Got+1_000_000
+		}
+		au := audit(nil, first)
+		au.Confirm(audit(first, second))
+		if got := results(au)["OneReader"]; got != s.want {
+			t.Errorf("node 4 %s: %s, not %s\n%s", s.name, got, s.want, au.Text())
+		}
+		au = audit(first, second)
+		if got := results(au)["OneReader"]; (got == Failed) != (s.want == Failed) {
+			t.Errorf("node 4 %s, against the last read: %s", s.name, got)
+		}
+	}
+}
+
+// Two real readers, node 4 leading in interval 3 and node 5 in interval 5 at once, are confirmed
+// whichever is read first, when node 4 or 5 takes 3 s to answer, when node 4's lease was renewed or
+// has little left in the second read, and at either end of the clocks' margins.
+func TestARealSecondReaderIsConfirmedHoweverTheReadsFall(t *testing.T) {
+	const second = core.Tick(1_000_000)
+	for _, age := range []core.Tick{0, second} {
+		for _, newerFirst := range []bool{false, true} {
+			for _, slow := range []uint32{0, 4, 5} {
+				for _, left := range [][2]core.Tick{{3_900_000, 3_900_000}, {3_900_000, 1000}, {2_500_000, 3_900_000}} {
+					for _, margin := range []uint64{0, lease.DefaultConfig.MaxMargin} {
+						c := newAuditCluster()
+						c.n4.Pairs[0].Margin = margin
+						c.n5.Pairs = []Pair{{Loop: 1, Peer: 4, PeerLoop: 1, HeldLeft: 1, Margin: margin}}
+						c.n5.Members[0].Role, c.n5.Members[0].Interval, c.n5.Members[0].Activated, c.n5.Members[0].ReadLease = "primary", 5, 5, 3_900_000
+						at := second
+						pass := func(left core.Tick, slow uint32) []Read {
+							c.n4.Members = slices.Clone(c.n4.Members)
+							c.n4.Members[0].ReadLease = left
+							rs := c.reads()
+							if newerFirst {
+								rs[1], rs[2] = rs[2], rs[1]
+							}
+							rs[0].Sent, rs[0].Got = at, at+1000
+							at += age + 2000
+							end := at
+							for i := range rs[1:3] {
+								r := &rs[1+i]
+								r.Sent, r.Got = at+core.Tick(i), at+core.Tick(i)+1000
+								if r.Node == slow {
+									r.Got += 3 * second
+								}
+								end = max(end, r.Got)
+							}
+							at = end + age + 1000
+							rs[3].Sent, rs[3].Got = at, at+1000
+							at += 2000
+							return rs
+						}
+						first, again := pass(left[0], 0), pass(left[1], slow)
+						au := NewAudit("test", time.Unix(0, 0), nil, first, time.Duration(age)*time.Microsecond)
+						au.Confirm(NewAudit("test", time.Unix(0, 0), first, again, time.Duration(age)*time.Microsecond))
+						if got := results(au)["OneReader"]; got != Failed || len(au.Violations()) == 0 {
+							t.Errorf("answers up to %d µs old, newer first %v, node %d slow, left %v, margin %d: %s\n%s", age, newerFirst, slow, left, margin, got, au.Text())
+						}
+					}
+				}
+			}
 		}
 	}
 }
