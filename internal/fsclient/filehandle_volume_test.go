@@ -132,6 +132,7 @@ func TestAnAdoptedMountKeepsTheGenerationItsKernelHolds(t *testing.T) {
 		}
 		g.SetSession(ctx, 7, meta.SessionLease, out)
 		h.m = g.m
+		h.m.left = meta.SessionLease
 		if e := h.entry(h.lookup(meta.RootInode, "f")); e.NodeID != ino || e.Generation != c.want {
 			t.Errorf("%s: node %#x has generation %d, want %d", c.what, e.NodeID, e.Generation, c.want)
 		}
