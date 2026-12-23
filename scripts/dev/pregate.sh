@@ -1,5 +1,5 @@
 #!/bin/bash
-# pregate.sh [--full] [--dry]: run once from your worktree before review, and again after each fix round. At the committed HEAD it
+# pregate.sh [--full] [--dry] | --models MODEL/CONFIG... [--dry]: run once from your worktree before review, and again after each fix round. At the committed HEAD it
 # runs the part of the gate's checks that the change itself is most likely to fail, for the change since origin/main
 # (PREGATE_BASE=<rev> sets another base), and ends with what it left to the gate. --full adds the lines marked +, and then a
 # gate fails only on its fresh seeds:
@@ -29,11 +29,15 @@
 # --dry prints the plan, each check's estimated cpu-minutes, the size with and without --full, how many configurations have no
 # recorded time (they count as 600 s), and what a rerun skips, and runs nothing. Each run adds its minutes on the clock, its waits
 # for a machine included, to runs/pregate/wall.tsv.
+# --models runs the ci and negative configurations named, and nothing else, on GitHub's hosted runners alone: only a pass from there is
+# cached under the key the gate's plan skips on, which lane.py ready and ship ask for. They run again though another machine passed them.
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 . "$H/env.sh"
-dry='' full=''
-for a; do case $a in --dry) dry=1 ;; --full) full=1 ;; *) echo "usage: $0 [--full] [--dry]" >&2; exit 2 ;; esac; done
+dry='' full='' only='' configs=()
+for a; do case $only$a in *--dry) dry=1 ;; --full) full=1 ;; --models) only=1 ;; 1*/*.cfg) configs+=("${a#models/}") ;; *) only=x; break ;; esac; done
+[ "$only" != x ] && [ "${only:-0}${full:-0}" != 11 ] && { [ -z "$only" ] || [ ${#configs[@]} -gt 0 ]; } ||
+	{ echo "usage: $0 [--full] [--dry] | --models MODEL/CONFIG... [--dry]" >&2; exit 2; }
 cd "$(git rev-parse --show-toplevel)"
 [ -x scripts/gate-test.sh ] || { echo "pregate: this branch is from before scripts/gate-test.sh: rebase it on origin/main" >&2; exit 2; }
 [ -n "$dry" ] || git diff --quiet HEAD -- || { echo "pregate: uncommitted changes: commit first, the runs test HEAD" >&2; exit 2; }
@@ -47,6 +51,50 @@ mkdir -p "$logs"
 touch "$ledger" "$dev_state/runs/boxrun-results.tsv"
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
+
+off_mac="$(dev_machines vm lent server | paste -s -d' ' -) hosted"
+# Runs: one per group; seeds packed, longest first, into boxruns of at most 2,400 s of their table, models dealt to even ones.
+: >"$t/runs"
+add() { printf '%s\t%s\t%s\t%s\n' "$@" >>"$t/runs"; } # add NAME EST-CPU-SECONDS COMMAND IDS(|-separated)
+pack() { # pack CAP: "seconds<TAB>id" lines into bins of at most CAP seconds, "seconds<TAB>id|id..." a bin
+	sort -t$'\t' -k1,1rn | awk -F'\t' -v cap="$1" '{ for (i = 1; i <= n && s[i] + $1 > cap; i++); if (i > n) n = i; s[i] += $1; c[i] = c[i] (c[i] == "" ? "" : "|") $2 }
+		END { for (i = 1; i <= n; i++) print s[i] "\t" c[i] }'
+}
+deal() { # deal: "seconds<TAB>id" lines, longest first, each to the least of as many bins as the header says; pack's output
+	sort -t$'\t' -k1,1rn | awk -F'\t' '{ s[NR] = $1; id[NR] = $2; sum += $1 }
+		function up(x) { return int(x) + (x > int(x)) }
+		END { n = up(sum / 600); if (n > 4) n = 4; if (n < up(sum / 900)) n = up(sum / 900); if (n < 1) n = 1; if (n > NR) n = NR
+			for (j = 1; j <= NR; j++) { m = 1; for (i = 2; i <= n; i++) if (t[i] < t[m]) m = i; t[m] += s[j]; c[m] = c[m] (c[m] == "" ? "" : "|") id[j] }
+			for (i = 1; i <= n; i++) print t[i] "\t" c[i] }'
+}
+# model_runs [VAR=VALUE]: "seconds<TAB>model CONFIG" lines dealt to boxruns, each under the variable.
+model_runs() {
+	local i=0 s b
+	deal | while IFS=$'\t' read -r s b; do
+		i=$((i + 1))
+		add "models-$i" "$((s * 4))" "${1:+$1 }$dev_main/scripts/dev/boxrun.sh scripts/models.sh ci $(tr '|' '\n' <<<"$b" | cut -d' ' -f2 | paste -s -d' ' -)" "$b"
+	done
+}
+walls=$dev_state/runs/pregate/wall.tsv
+# go_on runs the checks in $t/runs and ends with their result.
+go_on() {
+	[ -s "$t/runs" ] || { echo "pregate: nothing to run"; exit 0; }
+	[ -s "$walls" ] || printf 'ended\tbranch\tcommit\tmode\tminutes\testimated cpu-min\texit\n' >"$walls"
+	est=$(awk -F'\t' '{ s += $2 } END { printf "%.0f", s / 60 }' "$t/runs")
+	# shellcheck source=/dev/null
+	. "$H/pregate-run.sh"
+}
+if [ -n "$only" ]; then
+	for c in "${configs[@]}"; do
+		case ${c#*/} in ci*.cfg | neg-*.cfg) ;; *) false ;; esac && [ -f "models/$c" ] || { echo "pregate: models/$c is no ci or negative configuration" >&2; exit 2; }
+		s=$(awk -v c="$c" '$1 == c { print $2 }' scripts/model-times.tsv)
+		printf '%s\tmodel %s\n' "${s:-600}" "$c"
+	done >"$t/named"
+	model_runs BOXRUN_RUNNER=hosted <"$t/named"
+	echo "pregate: $branch at ${head:0:9}, ${#configs[@]} model configurations on hosted runners"
+	[ -z "$dry" ] || { awk -F'\t' '{ printf "  %-18s %5.0f cpu-min  %s\n", $1, $2 / 60, $3 }' "$t/runs"; exit 0; }
+	go_on
+fi
 
 diffs() { # diffs REV NAME: NAME.changed, NAME.seeds and NAME.kind, what scripts/gate-changes.sh says changed from REV to HEAD
 	mkdir "$t/$2"
@@ -203,21 +251,6 @@ while IFS=$'\t' read -r id group est mode; do
 	else printf '%s\t%s\n' "$id" "${c:0:9}" >>"$t/skip"; fi
 done <"$t/checks"
 
-off_mac="$(dev_machines vm lent server | paste -s -d' ' -) hosted"
-# Runs: one per group; seeds packed, longest first, into boxruns of at most 2,400 s of their table, models dealt to even ones.
-: >"$t/runs"
-add() { printf '%s\t%s\t%s\t%s\n' "$@" >>"$t/runs"; } # add NAME EST-CPU-SECONDS COMMAND IDS(|-separated)
-pack() { # pack CAP: "seconds<TAB>id" lines into bins of at most CAP seconds, "seconds<TAB>id|id..." a bin
-	sort -t$'\t' -k1,1rn | awk -F'\t' -v cap="$1" '{ for (i = 1; i <= n && s[i] + $1 > cap; i++); if (i > n) n = i; s[i] += $1; c[i] = c[i] (c[i] == "" ? "" : "|") $2 }
-		END { for (i = 1; i <= n; i++) print s[i] "\t" c[i] }'
-}
-deal() { # deal: "seconds<TAB>id" lines, longest first, each to the least of as many bins as the header says; pack's output
-	sort -t$'\t' -k1,1rn | awk -F'\t' '{ s[NR] = $1; id[NR] = $2; sum += $1 }
-		function up(x) { return int(x) + (x > int(x)) }
-		END { n = up(sum / 600); if (n > 4) n = 4; if (n < up(sum / 900)) n = up(sum / 900); if (n < 1) n = 1; if (n > NR) n = NR
-			for (j = 1; j <= NR; j++) { m = 1; for (i = 2; i <= n; i++) if (t[i] < t[m]) m = i; t[m] += s[j]; c[m] = c[m] (c[m] == "" ? "" : "|") id[j] }
-			for (i = 1; i <= n; i++) print t[i] "\t" c[i] }'
-}
 while read -r g; do
 	ids=$(awk -F'\t' -v g="$g" '$2 == g { print $1 }' "$t/run" | paste -s -d'|' -)
 	est=$(awk -F'\t' -v g="$g" '$2 == g { if ($3 == "?") u = 1; else s += $3 } END { print s (u ? "+" : "") }' "$t/run")
@@ -231,12 +264,7 @@ while read -r g; do
 			add "seeds-$i" "$s" "BOXRUN_RUNNER='$off_mac' $dev_main/scripts/dev/boxrun.sh KEEP_GOING=1 scripts/seeds.sh $(tr '|' '\n' <<<"$b" | cut -d' ' -f3 | sort -u | paste -s -d' ' -)" "$b"
 		done ;;
 	conform\ *) add "${g/ /-}" "$est" "$dev_main/scripts/dev/boxrun.sh TLC_SECONDS=1200 scripts/conform-part.sh gate sweep ${g#* }" "$ids" ;;
-	models)
-		i=0
-		awk -F'\t' '$2 == "models" { print $3 / 4 "\t" $1 }' "$t/run" | deal | while IFS=$'\t' read -r s b; do
-			i=$((i + 1))
-			add "models-$i" "$((s * 4))" "$dev_main/scripts/dev/boxrun.sh scripts/models.sh ci $(tr '|' '\n' <<<"$b" | cut -d' ' -f2 | paste -s -d' ' -)" "$b"
-		done ;;
+	models) awk -F'\t' '$2 == "models" { print $3 / 4 "\t" $1 }' "$t/run" | model_runs ;;
 	esac
 done < <(cut -f2 "$t/run" | awk '!seen[$0]++')
 
@@ -268,10 +296,4 @@ if [ -n "$dry" ]; then
 		END { printf "  by default %.0f cpu-min%s, with --full %.0f%s\n", s / 60, guess(0), f / 60, guess(1) }' "$t/guessed" "$t/sizes"
 	exit 0
 fi
-[ -s "$t/runs" ] || { echo "pregate: nothing to run"; exit 0; }
-
-walls=$dev_state/runs/pregate/wall.tsv
-[ -s "$walls" ] || printf 'ended\tbranch\tcommit\tmode\tminutes\testimated cpu-min\texit\n' >"$walls"
-est=$(awk -F'\t' '{ s += $2 } END { printf "%.0f", s / 60 }' "$t/runs")
-# shellcheck source=/dev/null
-. "$H/pregate-run.sh"
+go_on

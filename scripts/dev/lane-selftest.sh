@@ -21,7 +21,7 @@ cat >"$T/bin/gh" <<'S'
 #!/bin/bash
 echo "$*" >>"$T/calls"
 [ ! -e "$T/refused" ] || { echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
-case "$*" in *"/jobs?"*) cat "$T/jobs.json" ;; "run view --job "*) cat "$T/job.$4.log" ;; *) exit 1 ;; esac
+case "$*" in "cache list "*) ;; *"/jobs?"*) cat "$T/jobs.json" ;; "run view --job "*) cat "$T/job.$4.log" ;; *) exit 1 ;; esac
 S
 printf '#!/bin/bash\ncat "$T/ps" 2>/dev/null\n' >"$T/bin/ps"
 printf '#!/bin/bash\ncat "$T/cwd" 2>/dev/null\n' >"$T/bin/lsof"
@@ -34,7 +34,16 @@ cp -R "$here" "$T/repo/scripts/dev"
 # opscheck-selftest.sh has the cases of opscheck.py; here they find nothing.
 printf '#!/bin/bash\n' >"$T/repo/scripts/dev/ci-supply.py"
 printf 'time\tsetup\n%s\t\n' "$(date +%Y-%m-%dT%H:%M)" >"$T/state/workflow-check.tsv"
-cp "$here/../private-check.sh" "$here/../model-gate.sh" "$T/repo/scripts/"
+cp "$here/../private-check.sh" "$here/../model-gate.sh" "$here/../models.sh" "$T/repo/scripts/"
+# The gate's model plan: the ci and negative configurations with no pass in $T/passed for what their model holds in this tree; none without the file.
+cat >"$T/repo/scripts/gate-plan.sh" <<'S'
+#!/bin/bash
+cd "$(dirname "$0")/.."
+[ ! -e "$T/passed" ] || for c in $(cd models && ls */ci*.cfg */neg-*.cfg); do grep -qxF "$(key "$c")" "$T/passed" || echo "$c"; done | jq -Rnc '[inputs | {configs: .}]'
+[ -e "$T/passed" ] || echo '[]'
+S
+key() { echo "$1 $(cat "models/${1%%/*}"/*.tla "models/$1" | cksum)"; }
+export -f key; chmod +x "$T/repo/scripts/gate-plan.sh" "$T/repo/scripts/models.sh"
 git init -q --bare "$T/origin.git"
 r() { git -C "$T/repo" "$@"; }
 w() { git -C "$T/wt/$1" "${@:2}"; }
@@ -338,6 +347,31 @@ lane set low6 stage=building; lane set up6 stage=review
 refused "a lane's commits that no reflog shows as made" 'up6 holds commits of low6' up6 --reviewed "$(tip up6)" --on main
 w low6 commit -q --amend -m "low6b again"
 refused "the same, its last one amended" 'up6 holds commits of low6' up6 --reviewed "$(tip up6)" --on main
+# A lane that changes models/ goes nowhere while a configuration it affects has no pass on what the tree holds; one that reads another module, or
+# is of another model, is not asked for. A pass at another content is none, and the rebase that ship makes counts.
+rm "$T/state/lanes.json"; runs 1 0 completed success main; mkdir -p "$T/repo/models/m" "$T/repo/models/n"
+for m in m/m m/alone n/n; do printf -- '---- MODULE %s ----\n====\n' "${m#*/}" >"$T/repo/models/$m.tla"; done
+printf 'INVARIANT I\n' | tee "$T/repo/models/m/ci.cfg" "$T/repo/models/m/deep.cfg" "$T/repo/models/n/ci.cfg" >"$T/repo/models/m/neg-a.cfg"; printf '\\* expect: I\n\\* module: alone\n' >"$T/repo/models/m/neg-alone.cfg"
+r add -A; r commit -qm models; r push -q origin main; : >"$T/passed"
+pass() { (cd "$T/wt/$1" && for c in "${@:2}"; do key "$c"; done) >>"$T/passed"; }
+branch pm; change pm models/m/m.tla '---- MODULE m ---- two'; lane set pm stage=review note=seen
+lane ready pm "$(tip pm)" && bad "a lane whose models nothing checked is ready"
+has "what was not checked" '^lane: stopped: pm changes models/, and 2 configurations'; has "each" '^  m/ci.cfg$'; hasnt "one that reads another module" 'neg-alone|n/ci|deep'
+has "how to check them" "^Run them first: cd $T/wt/pm && $T/repo/scripts/dev/pregate.sh --models m/ci.cfg m/neg-a.cfg$"
+refused "a ship of it" 'pm changes models/, and 2 configurations' pm --reviewed "$(tip pm)" --on main
+pass pm m/ci.cfg; lane ready pm "$(tip pm)"; has "one pass of two" 'and 1 configurations'; has "the one without" '^  m/neg-a.cfg$'
+touch "$T/refused"; lane ready pm "$(tip pm)"; has "GitHub refuses the passes" 'cannot be told: gh: .*rate limit'; rm "$T/refused"
+pass pm m/neg-a.cfg; lane ready pm "$(tip pm)" || bad "a lane whose models all passed is not ready"
+branch pm2; change pm2 models/m/m2.tla 'beside m'; r merge -q pm2; r push -q origin main
+lane ship pm --reviewed "$(tip pm)" --on main && bad "models rebased onto others shipped unchecked"; has "a rebase onto a change of the same model" 'pm changes models/, and 2 configurations'
+lane ready pm "$(tip pm)" --unchecked "they run in the gate" || bad "--unchecked did not go past it"
+lane; has "the reason" 'seen; models unchecked: they run in the gate$'
+lane ship pm --reviewed "$(tip pm)" --on main || bad "the reason ready took did not hold for ship"
+lane; has "one reason, once" 'seen; models unchecked: they run in the gate$'
+# A lane stacked on it answers for its own change alone.
+branch pn pm; change pn models/n/n.tla '---- MODULE n ---- two'; lane set pn stage=review; lane ready pn "$(tip pn)"; has "a lane on it" 'and 1 configurations'; has "its own" '^  n/ci.cfg$'
+lane ship pn --reviewed "$(tip pn)" --on pm --unchecked "a reason" || bad "ship --unchecked did not go past it"
+lane; has "ship's reason" 'models unchecked: a reason$'; rm "$T/passed"
 # A push that is refused leaves the table as it was; a ship killed before its push took is done over; without the private file none starts.
 hook=$T/origin.git/hooks/pre-receive
 branch nope; change nope nope.go one; lane set nope stage=review
@@ -349,7 +383,7 @@ rm "$hook"; lane; has "the table's line came first" '^nope +gate .* nope: not pu
 mv "$T/hosts" "$T/hosts.was"; refused "no private file" 'no private file' nope --reviewed "$(tip nope)" --on main; mv "$T/hosts.was" "$T/hosts"
 lane ship nope --reviewed "$(tip nope)" --on main || bad "a ship killed before its push is not done over"
 [ "$(gates | grep '^gate/nope')" = "gate/nope $(tip nope)" ] && grep -q '^nope x ' "$T/landers" || bad "gate/nope and its lander: $(gates)"
-[ -z "$(grep -vE '^(api|run list)' "$T/calls")" ] || bad "gh was asked to do something: $(cat "$T/calls")"
+[ -z "$(grep -vE '^(api|run list|cache list)' "$T/calls")" ] || bad "gh was asked to do something: $(cat "$T/calls")"
 
 # The watchdog. A quiet day: every job loaded and passing, no request waits, nothing hangs, no lane is idle or at the gate.
 printf '#!/bin/bash\nexit 0\n' >"$T/bin/sleep"
@@ -746,7 +780,7 @@ lane; has "qg at the gate" '^qg +gate .* qg: '
 readied z1 z2 z3 z4 z5; lane plan; has "a lone gate at the tail" "^lane: the queue ends at gate/qg \(.*\): gate/qg, the queue's last gate, is no batch$"
 has "a full batch" "^lane: z5 goes in new batch $B: gate/qg, the queue's last gate, is no batch; $B is full$"
 unready z5; lane plan --go || bad "z1-z4 were not sent"; readied z5; lane plan; has "the full tail" "^lane: the queue ends at .*, the queue's last gate, is full$"
-[ -z "$(grep -vE '^(api|run list|run view --job 90[12] --log)' "$T/calls")" ] || bad "gh was asked to do something: $(grep -vE '^(api|run list)' "$T/calls")"
+[ -z "$(grep -vE '^(api|run list|cache list|run view --job 90[12] --log)' "$T/calls")" ] || bad "gh was asked to do something: $(grep -vE '^(api|run list|cache list)' "$T/calls")"
 
 [ $fail = 0 ] && echo "lane-selftest: ok"
 exit $fail
