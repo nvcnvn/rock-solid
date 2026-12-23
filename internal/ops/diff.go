@@ -601,8 +601,8 @@ func (d *differ) purgers() {
 				d.add(row{Row: Row{Kind: "purge-pending", Class: Settling, Node: f.Node.ID, Subject: subject,
 					Text:      fmt.Sprintf("%s's purger of %s holds %s, none finished for %s", n, group, count(int(p.Pending), "purge entry"), stalled.Round(time.Second)),
 					Meaning:   "a truncate's entry waits for every mount that had the file open to answer its drain or be fenced, up to recall_timeout plus session_lease, or for as long as the mount's writes of the file wait for disks; a write extending the file waits for the entry",
-					Action:    action + ": a drain waits on a mount, or a punch is refused",
-					Meanwhile: "none: the purger runs the entry once its drain ends"}, age: p.held(), settle: purgeStallAfter})
+					Action:    action + ": a drain waits on a mount, or a chunk's PG does not serve",
+					Meanwhile: "none: the purger runs the entry once its drain ends and its chunks' PGs serve"}, age: p.held(), settle: purgeStallAfter})
 			}
 		}
 	}

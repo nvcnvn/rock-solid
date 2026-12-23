@@ -198,6 +198,14 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 						p.Drain.PG = &ops.PGName{Pool: uint32(w.Pool), PG: core.PGIndexOf(c.Hash(), n)}
 					}
 				}
+				if w, ok := d.sv.OldestLeft(ctx, r.Group); ok {
+					p.Pending = max(p.Pending, uint32(w.Files))
+					p.Left = &ops.PurgeLeft{Volume: w.Volume, Inode: w.Inode, Chunk: w.Chunk, ForUs: w.For, Unfound: w.Why == meta.LeftUnfound, Refused: w.Why == meta.LeftRefused, Files: uint32(w.Files)}
+					if n := d.pgs(w.Pool); n > 0 {
+						c := core.ChunkID{Volume: core.VolumeID(w.Volume), Inode: core.InodeID(w.Inode), Index: w.Chunk}
+						p.Left.PG = &ops.PGName{Pool: uint32(w.Pool), PG: core.PGIndexOf(c.Hash(), n)}
+					}
+				}
 				if len(d.purges) < len(d.metas) {
 					d.purges = make([]ops.PurgeFacts, len(d.metas))
 				}
