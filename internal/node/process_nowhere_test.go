@@ -72,3 +72,26 @@ func TestAReadAskedForBeforeAnyLoopIsNamedReachesTheOwner(t *testing.T) {
 		}
 	}
 }
+
+// Loop 0 of a node hosts no metadata replica, and answers a Read sent to it so rather than drop it: the sender has no
+// timeout.
+func TestTheFirstLoopRefusesAReadOfAGroupItDoesNotHost(t *testing.T) {
+	for _, mount := range []Mount{nil, &procMount{}} {
+		ctx := &core.Context{Now: 1, Pool: core.NewPool([][]byte{make([]byte, 1<<20)}, 0)}
+		p := newProc(mount, false)
+		p.Begin(ctx)
+		from := core.NodeID{Node: 8}
+		ev := core.Event{Kind: core.EvNetRecv, Peer: from}
+		if err := meta.EncodeRead(ctx.Pool, runGroup+1, 7, &meta.Read{Limit: 1}, &ev.Msg); err != nil {
+			t.Fatal(err)
+		}
+		answered := false
+		for _, a := range p.OnEvent(ctx, &ev, nil) {
+			_, _, token, ok := meta.Peek(&a.Msg)
+			answered = answered || a.Kind == core.ActNetSend && a.Peer == from && ok && token == 7
+		}
+		if !answered {
+			t.Errorf("mount beside the store %v: loop 0 dropped the Read", mount != nil)
+		}
+	}
+}
