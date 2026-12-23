@@ -73,6 +73,9 @@ const (
 // Settings are the scheduler's tunables; each chance is num/den, and a den of 0 means never.
 type Settings struct {
 	PoolBytes int
+	// LinkQueue is the bytes of the sender's pool one end may have on their way on a connection, at which its next send
+	// breaks it as the TCP driver's maxQueued does; 0 for no limit.
+	LinkQueue int
 	PoolLive  int
 	// PoolReserve is the bytes each node's pool holds past PoolBytes that only AllocReserved hands out.
 	PoolReserve int
@@ -116,7 +119,7 @@ type Settings struct {
 
 // DefaultSettings are a 4 MiB pool per node, 50 µs network delay, connections that fail within 1 ms of breaking, no faults, and a stale Timer for one replaced or fired timer in 8.
 func DefaultSettings() Settings {
-	return Settings{PoolBytes: 4 << 20, NetDelay: 50, FailAfter: 1000, StaleNum: 1, StaleDen: 8}
+	return Settings{PoolBytes: 4 << 20, LinkQueue: 32 << 20, NetDelay: 50, FailAfter: 1000, StaleNum: 1, StaleDen: 8}
 }
 
 // DupOdds is the odds against a run's seed that DrawDups draws duplicating messages.
@@ -178,6 +181,7 @@ type Scheduler struct {
 	trace    []byte
 	steps    uint64
 	contract error
+	full     int
 	history  *History
 	faults   *Tape
 	onDup    func(from core.NodeID, m *core.Msg)
