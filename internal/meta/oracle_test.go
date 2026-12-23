@@ -3,6 +3,7 @@ package meta
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -23,6 +24,19 @@ func (m model) apply(t *Txn) (Result, error) {
 			return Result{}, ErrMalformed
 		}
 		return r, nil
+	}
+	mark := uint64(0)
+	if t.Replay != nil {
+		id := len(t.Replay) - 8
+		if v, ok := m[string(t.Replay[:id])+string(be(0))]; ok {
+			if len(v) != 8 {
+				return Result{}, ErrMalformed
+			}
+			mark = binary.BigEndian.Uint64([]byte(v))
+		}
+		if binary.BigEndian.Uint64(t.Replay[id:]) < mark {
+			return Result{}, ErrForgotten
+		}
 	}
 	r, final := Result{FailedCheck: -1}, true
 	for i, op := range t.Ops {
@@ -82,15 +96,18 @@ func (m model) apply(t *Txn) (Result, error) {
 	if t.Replay == nil {
 		return r, nil
 	}
-	mount := string(t.Replay[:len(t.Replay)-8])
-	if t.Oldest > 0 {
+	if mount := string(t.Replay[:len(t.Replay)-8]); t.Oldest > mark {
 		m.deleteRange(mount, mount+string(be(t.Oldest)))
+		m[mount+string(be(0))] = string(be(t.Oldest))
 	}
 	if final {
 		m[string(t.Replay)] = string(appendRecord(nil, &r))
 	}
 	return r, nil
 }
+
+// same reports whether two keys and their values are the same.
+func same(a, b KV) bool { return bytes.Equal(a.Key, b.Key) && bytes.Equal(a.Value, b.Value) }
 
 func (m model) deleteRange(start, end string) {
 	for k := range m {
@@ -218,7 +235,7 @@ func replayRun(tb testing.TB, seed uint64, p statePlants) error {
 	g := gen{rng: rand.New(rand.NewPCG(seed, 1))}
 	s := newTestState(tb)
 	s.plant = p
-	return resendRun(tb, s, g.rng, 400, func(mount uint32, id, oldest uint64) func() (Txn, bool) {
+	return resendRun(tb, s, seed, g.rng, 400, func(mount uint32, id, oldest uint64) func() (Txn, bool) {
 		t := g.txn()
 		t.Replay, t.Oldest = replayKey(byte(mount), id), oldest
 		return func() (Txn, bool) { return t, true }
@@ -229,7 +246,9 @@ func replayRun(tb testing.TB, seed uint64, p statePlants) error {
 // with honest oldest-outstanding values, each send applying the Txn its request's builder from
 // newRequest gives, if it gives one, and reports the first resend that does not return its request's first final
 // result, that changes the state, or a request whose result was not final that left a record.
-func resendRun(tb testing.TB, s *State, rng *rand.Rand, steps int, newRequest func(mount uint32, id, oldest uint64) func() (Txn, bool)) error {
+// Between its steps, late copies of Txns whose result was final reach the state, their records dropped or not,
+// drawn from a source of their own: each is answered by its record or refused as forgotten, and changes nothing.
+func resendRun(tb testing.TB, s *State, seed uint64, rng *rand.Rand, steps int, newRequest func(mount uint32, id, oldest uint64) func() (Txn, bool)) error {
 	type request struct {
 		mount  uint32
 		id     uint64
@@ -240,7 +259,25 @@ func resendRun(tb testing.TB, s *State, rng *rand.Rand, steps int, newRequest fu
 	var out []*request
 	next := [3]uint64{}
 	var before, after ScanResult
+	late := rand.New(rand.NewPCG(seed, 9))
+	var done []Txn
 	for step := 0; step < steps; step++ {
+		if len(done) > 0 && late.IntN(4) == 0 {
+			t := done[late.IntN(len(done))]
+			if err := s.Scan(nil, nil, 1<<20, &before); err != nil {
+				return err
+			}
+			r, err := apply(tb, s, t)
+			if err == nil && !r.Replayed || err != nil && !errors.Is(err, ErrForgotten) {
+				return fmt.Errorf("step %d: a late copy of %x returned %+v, %v", step, t.Replay, r, err)
+			}
+			if err := s.Scan(nil, nil, 1<<20, &after); err != nil {
+				return err
+			}
+			if !slices.EqualFunc(before.KVs, after.KVs, same) {
+				return fmt.Errorf("step %d: a late copy of %x changed the state", step, t.Replay)
+			}
+		}
 		if len(out) == 0 || rng.IntN(3) == 0 {
 			mount := uint32(rng.IntN(3))
 			next[mount]++
@@ -271,10 +308,15 @@ func resendRun(tb testing.TB, s *State, rng *rand.Rand, steps int, newRequest fu
 		switch {
 		case r.first != nil && !sameResult(&res, r.first, true):
 			return fmt.Errorf("step %d: resent %x returned %+v, its first final result %+v", step, t.Replay, res, *r.first)
-		case r.first != nil && !slices.EqualFunc(before.KVs, after.KVs, func(a, b KV) bool { return bytes.Equal(a.Key, b.Key) && bytes.Equal(a.Value, b.Value) }):
+		case r.first != nil && !slices.EqualFunc(before.KVs, after.KVs, same):
 			return fmt.Errorf("step %d: resent %x changed the state", step, t.Replay)
 		case r.first == nil && final:
 			r.first = &Result{FailedCheck: res.FailedCheck, Updated: slices.Clone(res.Updated)}
+			var c Txn
+			if _, err := decodeTxn(appendTxn(nil, &t), &c); err != nil {
+				return err
+			}
+			done = append(done, c)
 		case r.first == nil:
 			if _, ok := s.tree.Get(t.Replay); ok {
 				return fmt.Errorf("step %d: %x failed check %d, not final, and left a record", step, t.Replay, res.FailedCheck)
@@ -296,7 +338,7 @@ func TestReplayedRequestsReturnTheirFirstFinalResult(t *testing.T) {
 }
 
 func TestReplayPlantsAreCaught(t *testing.T) {
-	for _, p := range []statePlants{{replayIgnored: true}, {nonFinalStored: true}} {
+	for _, p := range []statePlants{{replayIgnored: true}, {nonFinalStored: true}, {noMark: true}} {
 		caught := false
 		for seed := uint64(1); seed <= 20 && !caught; seed++ {
 			caught = replayRun(t, seed, p) != nil

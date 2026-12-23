@@ -108,6 +108,12 @@ line is linked; this page says what to expect.
 - **A write or hole punch in flight when the daemon crashes is carried out again by the next one,** so it can
   land over what another node wrote in between.
 - **A byte-range `fcntl` lock locks the whole file.**
+- **In a rare case a file stays locked though no process holds the lock.** A second copy of a lock request,
+  delayed for seconds by a lost connection and a change of the metadata leader, can take the lock again
+  after the program let it go. No data is lost, but other nodes' requests for that lock wait, or fail with
+  `EAGAIN`, for as long as the mount lives. It ends when any process on the first node locks or unlocks the
+  file again, or when that node's pod with the volume is deleted and its mount ends.
+  ([Daemon restart](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#daemon-restart-and-upgrade))
 - **A read under a lock can miss an earlier holder's writes while another process on the reader's node
   writes the same file without the lock:** the node's kernel then throws away the file's new size and
   modification time, and serves the bytes it cached before the lock. A counter kept in a file and raised

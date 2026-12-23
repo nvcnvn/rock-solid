@@ -14,7 +14,7 @@ import (
 // another is a second node's mount of h's volume.
 func (h *mount) another() *mount {
 	o := *h
-	o.m, o.out, o.replies, o.held = New(Config{Volume: vol, Session: 8, Mount: 1, SlotLimit: 1 << 20}), Output{}, nil, false
+	o.m, o.out, o.replies, o.held = New(Config{Volume: vol, Session: 8, Mount: 2, SlotLimit: 1 << 20}), Output{}, nil, false
 	o.m.left, o.m.node(meta.RootInode).attr = meta.SessionLease, rootAttr
 	return &o
 }

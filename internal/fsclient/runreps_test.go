@@ -92,6 +92,9 @@ func (m *metaRep) boot(n *sim.Node) {
 		if m.s, err = meta.NewShard(cfg); err != nil {
 			m.r.t.Fatal(err)
 		}
+		if m.r.plant.noMark {
+			m.s.State().PlantNoMark()
+		}
 		m.traced()
 		m.out.Reset()
 		m.s.Start(ctx, &m.out)

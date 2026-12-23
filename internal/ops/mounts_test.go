@@ -418,3 +418,15 @@ func TestExplainMountNamesTheFilesALossMakesUnreadable(t *testing.T) {
 		}
 	}
 }
+
+// A mount that failed a call it took for a late copy of an answered one says so, as a bug to report.
+func TestAMountsForgottenCallsAreShownAsABug(t *testing.T) {
+	var st Status
+	const line = "bug      2 calls failed with EIO, taken for late copies of answered ones; please report it\n"
+	if got := st.mountLines(&MountStatus{ForgottenCalls: 2}); !strings.Contains(got, line) {
+		t.Errorf("2 forgotten calls show as %q", got)
+	}
+	if got := st.mountLines(&MountStatus{}); strings.Contains(got, "bug") {
+		t.Errorf("none show as %q", got)
+	}
+}
