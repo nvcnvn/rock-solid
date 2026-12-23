@@ -32,7 +32,7 @@ import (
 // answered an ask about it Gone, and each owner's part of a checkpoint.
 type metaCrash struct {
 	calls  sim.Calls
-	t      *testing.T
+	t      testing.TB
 	nm     *nodeMetas
 	cfg    chunkstore.Config
 	rnd    *core.Rand
@@ -64,6 +64,8 @@ type metaCrash struct {
 	flushes   map[uint32]*flushPart
 	dead      map[uint32]bool
 	c         metaCrashCounts
+	// full fills the disk for a while now and then, nil never.
+	full *fullDisk
 }
 
 type span struct{ lo, hi uint64 }
@@ -210,6 +212,7 @@ func (c *metaCrash) replied(r loop.Reply) {
 	}
 	switch r.Kind {
 	case loop.ReplyRuns, loop.ReplyPiece:
+		c.full.replied(&r, c.phase(f) != 0)
 		if f.phase == 0 || f.cp != r.LSN {
 			f.cp, f.phase = r.LSN, 1
 		}
@@ -657,15 +660,19 @@ func metaCrashRun(t *testing.T, seed uint64, ops int) metaCrashCounts {
 }
 
 func newMetaCrashRun(t *testing.T, seed uint64, ops int) *metaCrash {
+	return newMetaCrashRunOn(t, seed, ops, storetest.DiskBytes, nil)
+}
+
+func newMetaCrashRunOn(t testing.TB, seed uint64, ops int, disk uint64, full *fullDisk) *metaCrash {
 	cfg := shardReplay()
-	geo, err := disklog.GeometryFor(storetest.DiskBytes)
+	geo, err := disklog.GeometryFor(disk)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.CleanFree = int(geo.SegmentCount) - 8
-	nm := &nodeMetas{t: t, sd: storetest.NewSimDiskOf(1, storetest.DiskBytes), answers: map[uint64]error{}, keys: map[uint64][]byte{}, groups: map[uint64]uint64{}}
+	nm := &nodeMetas{t: t, sd: storetest.NewSimDiskOf(1, disk), answers: map[uint64]error{}, keys: map[uint64][]byte{}, groups: map[uint64]uint64{}}
 	c := &metaCrash{t: t, nm: nm, cfg: cfg, rnd: core.NewRand(seed), spans: map[uint64]*span{}, unseen: map[uint64][]uint64{},
-		at: map[*meta.RoundShard]uint64{}, ack: map[uint64]uint64{}, flushes: map[uint32]*flushPart{}, dead: map[uint32]bool{}, next: 40, owner: 3001}
+		at: map[*meta.RoundShard]uint64{}, ack: map[uint64]uint64{}, flushes: map[uint32]*flushPart{}, dead: map[uint32]bool{}, next: 40, owner: 3001, full: full}
 	nm.cr = c
 	nm.start(nil)
 	c.newVoter(false)
@@ -704,10 +711,12 @@ func newMetaCrashRun(t *testing.T, seed uint64, ops int) *metaCrash {
 				break
 			}
 			c.step()
+			c.full.step(c)
 		}
 		if !c.crashNow && op%40 != 39 {
 			continue
 		}
+		c.full.end(c)
 		if !c.crashNow && rnd.Below(3) == 0 {
 			nm.settle()
 			c.observe()
