@@ -462,6 +462,20 @@ Land(w) ==
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, seen, entry, opens, opening,
                    reg, grace, rereg, fence, inc, purger, budget, flags, held>>
 
+\* A live node's chunk write may fail, for a disk's error or a base it could not read, with its bytes stored
+\* or not: its call fails, and no commit covers it. It counts as a crash.
+WriteFails(w) ==
+    /\ w \in writes /\ w.st = "land" /\ ~w.dead /\ Live(w.n) /\ budget.c > 0
+    /\ \/ /\ data' = [data EXCEPT ![w.i][w.b] = 1]
+          /\ exists' = [exists EXCEPT ![w.i][ChunkOf(w.b)] = TRUE]
+          /\ ghost' = [ghost EXCEPT !.cut[w.i][w.b] = FALSE, !.junk[w.i][w.b] = ~w.ext /\ w.b >= size[w.i] /\ ~HoldsAttrs]
+          /\ writes' = {IF x.i = w.i THEN [x EXCEPT !.bad = @ \ {w.b}] ELSE x : x \in Outdated(writes \ {w}, w.i, ChunkOf(w.b))}
+          /\ punches' = Refused(punches, w.i, ChunkOf(w.b))
+       \/ writes' = writes \ {w} /\ UNCHANGED <<data, exists, ghost, punches>>
+    /\ budget' = [budget EXCEPT !.c = @ - 1]
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, seen, entry, opens, opening,
+                   reg, grace, rereg, fence, inc, purger, flags, held>>
+
 Clears(w, c) == writes' = (writes \ {w}) \cup {[w EXCEPT !.clear = c]}
 \* A write that has looked at its gap reads the version of each chunk it is about to add.
 Peek(w) ==
@@ -1000,7 +1014,7 @@ PrimaryChange(i, c) ==
 Next ==
     \/ \E n \in Nodes, i \in Inodes : Open(n, i) \/ Close(n, i)
     \/ \E n \in Nodes, i \in Inodes, b \in WriteOffsets : StartWrite(n, i, b)
-    \/ \E w \in writes : Raise(w) \/ Land(w) \/ Look(w) \/ Settle(w)
+    \/ \E w \in writes : Raise(w) \/ Land(w) \/ WriteFails(w) \/ Look(w) \/ Settle(w)
                          \/ CommitSize(w) \/ CommitUp(w)
                          \/ Peek(w) \/ SendClears(w) \/ ClearAgain(w)
     \/ \E i \in Inodes, s \in TruncSizes : TruncateDown(i, s) \/ \E n \in Nodes : TruncateUp(n, i, s)
