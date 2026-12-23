@@ -531,7 +531,7 @@ func (m *metaRep) punch(ctx *core.Context, acts []core.Action) []core.Action {
 // punched hands the purger the answers to its punches.
 func (m *metaRep) punched(acts []core.Action) []core.Action {
 	for _, d := range m.pcout.Done {
-		m.sv.Punched(d.Token, d.Status == chunkstore.StatusOK || d.Status == chunkstore.StatusUnfound)
+		m.sv.Punched(d.Token, d.Status == chunkstore.StatusOK)
 	}
 	return append(acts, m.pcout.Actions...)
 }
