@@ -69,12 +69,31 @@ func (r *gatedRun) put(c *gatedChunk) {
 	id := r.writeReq(c.id, uint32(first)*core.BlockSize, fill(int(n)*core.BlockSize, byte(r.request)),
 		Request{Interval: c.interval, Gated: true, PGs: gatedPGs, Session: 1, Incarnation: 1, Request: r.request, Oldest: 1})
 	r.settle()
+	r.logged(id)
 	for b := first; b < first+n; b++ {
 		c.blocks[b] = byte(r.request)
 	}
 	c.newest = r.s.Newest(testPool, c.id)
 	c.asked[r.request] = c.newest
 	c.open = append(c.open, id)
+}
+
+// logged fails the run unless the disk logged gated write id: a write it refused leaves nothing for a restart to keep.
+func (r *gatedRun) logged(id uint64) {
+	r.t.Helper()
+	if l, ok := r.durableAt[id]; !ok || l.Err != nil {
+		r.t.Fatalf("a held write was answered %+v, logged %v", l, ok)
+	}
+}
+
+// makeRoom has peering decide every PG once half a disk was written past the oldest held record. A recovery nothing
+// commits keeps every record after it from being cleaned, and a disk that fills up so refuses the next write.
+func (r *gatedRun) makeRoom() {
+	if r.s.ReplayFloor().LagBytes > uint64(relogGeometry.SegmentCount)*uint64(relogGeometry.SegmentBlocks)*core.BlockSize/2 {
+		for i := range r.chunks {
+			r.decide(&r.chunks[i])
+		}
+	}
 }
 
 // refill orders the recovery write of listed chunk c, whose source holds all its writes.
@@ -85,9 +104,10 @@ func (r *gatedRun) refill(c *gatedChunk) {
 			image[uint16(b)] = v
 		}
 	}
-	r.recoverWrite(Request{Pool: testPool, Chunk: c.id, Interval: c.interval, Gated: true, Ver: c.kept, Buf: recoveryBuf(r.harness, image)})
+	id := r.recoverWrite(Request{Pool: testPool, Chunk: c.id, Interval: c.interval, Gated: true, Ver: c.kept, Buf: recoveryBuf(r.harness, image)})
 	r.settle()
-	c.open = append(c.open, r.nextID)
+	r.logged(id)
+	c.open = append(c.open, id)
 	c.listed = false
 	for q, v := range c.asked {
 		if intervalOf(v) < c.interval {
@@ -192,6 +212,7 @@ func (r *gatedRun) crash() {
 
 // act takes one drawn step.
 func (r *gatedRun) act() {
+	r.makeRoom()
 	c := &r.chunks[r.rng.Below(uint64(len(r.chunks)))]
 	k := r.rng.Below(12)
 	if c.wait && k < 6 {
