@@ -281,17 +281,63 @@ func (s *Store) freeRelogBufs(ctx *core.Context) {
 // later copy in the earlier one's place, and a writer comes before the rest of its version, which
 // the index takes as the version's last entries.
 func (s *Store) hold(it item) {
-	if k := slices.IndexFunc(s.held, func(h item) bool { return h.entry == it.entry }); k >= 0 {
-		s.held[k] = it
+	c := PoolChunk{it.entry.Pool, it.entry.Chunk}
+	at := s.heldOf(c)
+	k := len(at)
+	for j := len(at) - 1; j >= 0; j-- {
+		h := &s.held[at[j]]
+		s.heldSteps++
+		if h.entry == it.entry {
+			*h = it
+			return
+		}
+		if h.entry.Version < it.entry.Version {
+			break
+		}
+		if h.entry.Version > it.entry.Version || it.entry.Kind == disklog.EntryWriter {
+			k = j
+		}
+	}
+	at = append(at, int32(len(s.held)))
+	s.heldAt[c] = at
+	s.held = append(s.held, it)
+	for j := len(at) - 1; j > k; j-- {
+		s.held[at[j]] = s.held[at[j-1]]
+	}
+	s.held[at[k]] = it
+}
+
+// heldOf is where held keeps chunk c's items, in version order.
+func (s *Store) heldOf(c PoolChunk) []int32 {
+	if s.heldAt == nil {
+		s.heldAt = map[PoolChunk][]int32{}
+		s.heldSteps += uint64(len(s.held))
+		for i := range s.held {
+			e := &s.held[i].entry
+			h := PoolChunk{e.Pool, e.Chunk}
+			s.heldAt[h] = append(s.heldAt[h], int32(i))
+		}
+	}
+	return s.heldAt[c]
+}
+
+// releaseHeld takes the held items release accepts out of held.
+func (s *Store) releaseHeld(release func(it item) bool) {
+	s.held, s.heldAt = slices.DeleteFunc(s.held, release), nil
+}
+
+// dropHeldAbove drops the held versions of drop e's chunk above e's.
+func (s *Store) dropHeldAbove(e *disklog.Entry) {
+	if len(s.heldOf(PoolChunk{e.Pool, e.Chunk})) == 0 {
 		return
 	}
-	k := slices.IndexFunc(s.held, func(h item) bool {
-		return h.entry.Pool == it.entry.Pool && h.entry.Chunk == it.entry.Chunk && (h.entry.Version > it.entry.Version || h.entry.Version == it.entry.Version && it.entry.Kind == disklog.EntryWriter)
+	s.releaseHeld(func(it item) bool {
+		if it.entry.Pool != e.Pool || it.entry.Chunk != e.Chunk || it.entry.Version <= e.Version {
+			return false
+		}
+		s.dropSlot(&it)
+		return true
 	})
-	if k < 0 {
-		k = len(s.held)
-	}
-	s.held = slices.Insert(s.held, k, it)
 }
 
 // readEntry notes what replay is about to do with entry e and reports whether it holds e back. It
@@ -351,7 +397,7 @@ func heldKind(k disklog.EntryKind) bool {
 // versions still among them, and a checkpoint of that before the next decision would have a later replay leave them
 // out. A chunk whole below all it holds is so in truth, by a recovery replay applied with its blocks, say.
 func (s *Store) leaveUnmapped() {
-	s.held = s.unindexed(s.held)
+	s.held, s.heldAt = s.unindexed(s.held), nil
 	for k := range s.held {
 		e := &s.held[k].entry
 		if ch, ok := s.ix.Chunk(e.Pool, e.Chunk); ok && ch.Whole >= e.Version {
