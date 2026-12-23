@@ -102,7 +102,7 @@ func inspectWith(path string, pool uint32, each func(*chunkstore.Store)) (ops.In
 	if each != nil {
 		each(st)
 	}
-	in := ops.Inspect{Schema: ops.InspectV1, Wall: time.Now().UTC().Format(time.RFC3339Nano), Torn: uint32(st.Erased()),
+	in := ops.Inspect{Schema: ops.InspectV1, Wall: time.Now().UTC().Format(time.RFC3339Nano), Torn: uint32(st.Erased()), LostLSN: st.LostLSN(), GaveUp: gaveUp(st),
 		Disk:    ops.InspectDisk{Path: path, Device: deviceID(path), Log: disklog.LogDigest(sb.LogID), Blocks: sb.DiskBlocks(), Reserve: lg.ReserveBlocks(), Fill: st.Fill()},
 		Members: []ops.InspectMember{}, Replicas: []ops.InspectReplica{}, Listed: []ops.Listed{}, Cleaner: ops.CleanerOf(st)}
 	lanes, free := lg.Strays(func(s uint32) []byte { return d.read(sb.LBA(s, 0)) })
@@ -129,6 +129,14 @@ func inspectWith(path string, pool uint32, each func(*chunkstore.Store)) (ops.In
 			Last: last, Base: r.st.Base().Index})
 	}
 	return in, nil
+}
+
+func gaveUp(st *chunkstore.Store) []ops.InspectLost {
+	ls := []ops.InspectLost{}
+	for _, l := range st.Overwritten() {
+		ls = append(ls, ops.InspectLost{LSN: l.LSN, Block: uint64(l.LBA)})
+	}
+	return ls
 }
 
 // restoring is a MetaStore replica restored as meta.RoundShard restores one at a restart, from
@@ -237,7 +245,7 @@ func openExclusiveOnce(path string) (*os.File, error) {
 // memWrites is a disk that reads the device and keeps every block written in memory, reading it
 // back from there; a trim changes nothing, which a store takes as a trim that left the old blocks.
 type memWrites struct {
-	f       *os.File
+	f       io.ReaderAt
 	blocks  uint64
 	pool    core.BufPool
 	written map[core.LBA][]byte
@@ -255,7 +263,8 @@ func (d *memWrites) close() {
 	}
 }
 
-// recover runs a store's recovery on d to its end, executing each action at once.
+// recover runs a store's recovery on d to its end, executing each action at once and waiting out the timer after which it
+// reads a bad block again.
 func (d *memWrites) recover(cfg chunkstore.Config) (*chunkstore.Store, error) {
 	ctx := core.Context{Now: 1, Raw: 1, Pool: d.pool}
 	var out chunkstore.Output
@@ -265,6 +274,7 @@ func (d *memWrites) recover(cfg chunkstore.Config) (*chunkstore.Store, error) {
 	}
 	d.st = st
 	var evs []core.Event
+	var reread core.Tick
 	for {
 		for i := range out.Mail {
 			if m := &out.Mail[i]; int(m.Shard) < len(d.replicas) {
@@ -276,8 +286,11 @@ func (d *memWrites) recover(cfg chunkstore.Config) (*chunkstore.Store, error) {
 		}
 		evs = evs[:0]
 		for i := range out.Actions {
-			if a := &out.Actions[i]; a.Kind != core.ActSetTimer {
+			switch a := &out.Actions[i]; {
+			case a.Kind != core.ActSetTimer:
 				evs = append(evs, core.Event{Kind: core.EvDiskDone, IO: a.IO, Err: d.execute(a)})
+			case a.Timer == disklog.TrimTimer:
+				reread = a.At
 			}
 		}
 		out.Reset()
@@ -287,6 +300,11 @@ func (d *memWrites) recover(cfg chunkstore.Config) (*chunkstore.Store, error) {
 				st.Close()
 				return nil, err
 			}
+		}
+		if len(evs) == 0 && len(out.Actions) == 0 && reread != 0 {
+			time.Sleep(time.Duration(reread-ctx.Now) * time.Microsecond)
+			ctx.Now, reread = reread, 0
+			evs = append(evs, core.Event{Kind: core.EvTimer, Timer: disklog.TrimTimer})
 		}
 		if len(evs) == 0 && len(out.Actions) == 0 {
 			st.Close()

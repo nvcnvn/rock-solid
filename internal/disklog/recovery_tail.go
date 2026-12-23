@@ -29,6 +29,32 @@ type foundHeader struct {
 	ents []Entry
 }
 
+type tailRecord struct {
+	seg uint32
+	lsn uint64
+	end uint32
+}
+
+type laneScan struct {
+	segs      []uint32
+	i         int
+	pos       uint32
+	searching bool
+	lastLSN   uint64
+	done      bool
+	hasHead   bool
+	head      DecodedRecord
+	headSeg   uint32
+	headBlock uint32
+	headImg   []byte
+	ents      []Entry
+	tail      []tailRecord
+	// reread is the block the scan read again last, sum of what it read there, and until when it waits to read it next.
+	reread core.LBA
+	sum    uint32
+	until  core.Tick
+}
+
 // take puts the next record in LSN order into the chain, or past its end.
 func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, merge, torn bool, out *Output) {
 	lsn := d.Record.LSN
@@ -90,6 +116,11 @@ type hole struct {
 	seg    uint32
 	lo, hi uint64
 	used   bool
+	// lost is the LSN fillHoles used the hole for. block is the place's first block, or with ents the blob block that
+	// failed, and img what it read as, nil when its read failed.
+	lost  uint64
+	block uint32
+	img   []byte
 	// rot is the LSN of the header that failed here when its first sector rotted after it landed, else 0: the one it
 	// had when proven, or once fillHoles took the hole for it, else as it reads.
 	rot    uint64
@@ -236,13 +267,15 @@ func sectorRotted(c []byte) bool {
 
 // badHeader notes a record header at block pos of lane s's segment seg that failed to decode: a hole,
 // one reading LSN rot when its first sector rotted after it landed (0 if not), and a half header to erase
-// past the end of the log. img starts with the header when it still names its place, and is nil otherwise.
+// past the end of the log. img is what the lane read there.
 func (r *Recovery) badHeader(s int, seg, pos uint32, rot uint64, img []byte) {
-	h := hole{lane: s, seg: seg, lo: r.lanes[s].lastLSN + 1, hi: openHole, rot: rot}
-	if len(img) > 0 && string(img[:len(recordMagic)]) == recordMagic && !r.cfg.Plants.HeaderRotUnseen {
+	h := hole{lane: s, seg: seg, block: pos, img: slices.Clone(img[:core.BlockSize]), lo: r.lanes[s].lastLSN + 1, hi: openHole, rot: rot}
+	if _, named := r.candidate(img, pos, r.segs[seg].seq, false); named && string(img[:len(recordMagic)]) == recordMagic && !r.cfg.Plants.HeaderRotUnseen {
 		hdr, depth := img[:min(len(img), int(binary.LittleEndian.Uint16(img[recHeaderBlocks:]))*core.BlockSize)], uint64(r.cfg.CommitDepth)
 		first := binary.LittleEndian.Uint64(img[recDurable:]) + 1
-		if lsn := provenLSN(hdr, depth); lsn != 0 {
+		if isDead(img, Place{LogID: r.sb.LogID, Seq: r.segs[seg].seq, Offset: pos}) {
+			h.proven = true
+		} else if lsn := provenLSN(hdr, depth); lsn != 0 {
 			h.rot, h.proven = lsn, true
 		} else if sectorRotted(hdr) && (rot < first || rot-first >= depth) {
 			h.first = first
@@ -304,7 +337,7 @@ func (r *Recovery) fillHoles(g, lsn uint64) bool {
 		if m := g + uint64(k); r.rottedAt(h, m) {
 			h.rot = m
 		}
-		h.used, h.first = true, 0
+		h.used, h.first, h.lost = true, 0, g+uint64(k)
 	}
 	return true
 }
@@ -464,24 +497,12 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		r.fail(ctx, &UnreadError{Rule: RuleHeadBlocks, LBA: r.sb.LBA(r.unproven[0], 1), Err: r.unreadErr}, out)
 		return
 	}
-	r.phase = recErase
-	if len(r.erase) == 0 {
-		r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
+	if len(r.lost) > 0 {
+		r.phase = recLost
+		out.Events = append(out.Events, Event{Kind: LostFound, LSN: r.lost[0].LSN})
 		return
 	}
-	zero := r.hdrBufs[0]
-	clear(ctx.Pool.Bytes(zero))
-	r.eraseLeft, r.markQueue = len(r.erase), r.markQueue[:0]
-	for _, f := range r.erase {
-		if f.mark != nil {
-			r.markQueue = append(r.markQueue, f)
-			continue
-		}
-		r.issue(ioErase, 0, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: zero, Len: core.BlockSize}, out)
-	}
-	if len(r.markQueue) > 0 {
-		r.writeMark(ctx, out)
-	}
+	r.settle(ctx, out)
 }
 
 // unprovenLost is the newest lost LSN that only a header past the end proves durable, 0 for none: recovery

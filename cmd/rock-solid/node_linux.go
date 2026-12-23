@@ -320,8 +320,13 @@ func (m *nodeMachine) take(ctx *core.Context, device uint64, o *node.DeviceOutpu
 		if o.Headerless != 0 {
 			log.Printf("device %#x dropped the end of its log from record %d on as writes a power cut stopped, but the header before them is gone: if the drive damaged it, acknowledged writes are lost on this disk", device, o.Headerless)
 		}
+		for _, l := range o.Overwritten {
+			log.Printf("device %#x gave up log record %d for good, as block %d, which held it, did not read right: a later start does not bring it back, short of damage in a second place of the log (issue #491), and its placement groups take what it held from other disks", device, l.LSN, l.LBA)
+		}
 	case o.Failed:
 		log.Printf("device %#x failed", device)
+	case o.Rereading != 0:
+		log.Printf("device %#x is still starting: block %d of its log did not read right, so it reads it again before it gives up what the block held; with many such blocks a start can take minutes", device, o.Rereading)
 	}
 	if o.Epoch != 0 {
 		log.Printf("device %#x holds placement epoch %d", device, o.Epoch)

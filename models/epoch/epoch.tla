@@ -2980,6 +2980,13 @@ OtherRecord == [c |-> 0, v |-> 1]
 LostRecords(d) ==
     {NoLost} \cup (IF "lostother" \in plan.f THEN {OtherRecord} ELSE {}) \cup IF "lostrec" \in plan.f THEN UNION {{[c |-> c, v |-> v] : v \in dlog[d][c]} : c \in Chunk} ELSE {}
 
+\* A record passed as lost is lost for good: before it answers anyone, the disk
+\* writes over whatever hid it (disklog's PassLost), so the model drops it from
+\* dlog. With LostReturns the disk leaves it, and the next restart reads it
+\* well and replays it, below what the PG decided and wrote without it; the
+\* plant notes the record in lsrc, with its disk.
+Returns(d, c) == IF Bug("LostReturns") THEN {g.v : g \in {x \in lsrc : x.d = d /\ x.c = c}} ELSE {}
+
 \* Assumed of the code: a restarted node's first table is never older than one
 \* its earlier run held. CtlHost.send keeps it ("Restarts" in docs/design/epochs.md).
 RestartState(n) ==
@@ -3006,7 +3013,7 @@ RestartState(n) ==
            top(c) == Newest(dlog[d][c])
            hdr(c, v) == Bug("HeaderRotUnseen") /\ c \in HeaderRotted(d) /\ v = top(c)
            gone(c, v) == (k[c] # 0 /\ v >= k[c]) \/ (c = X.c /\ v = X.v) \/ hdr(c, v)
-       IN /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> {v \in dlog[d][c] : ~gone(c, v)}]]
+       IN /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> {v \in dlog[d][c] \cup Returns(d, c) : ~gone(c, v)}]]
           /\ lost' = IF X = NoLost THEN lost
                      ELSE IF Bug("LostReplayClears") THEN [lost EXCEPT ![d] = {p \in PG : persIv[d][p] = 0}]
                      ELSE [lost EXCEPT ![d] = PG]
@@ -3018,6 +3025,8 @@ RestartState(n) ==
                          /\ HoldsWhole(d, X.c)
                          /\ \A e \in Disk \ {d} : ~HoldsWhole(e, X.c)
                        THEN {[c |-> X.c, v |-> Newest(AckedV(X.c)), last |-> TRUE, d |-> 0]} ELSE {})
+                \cup (IF X.v # 0 /\ X.c # 0 /\ Bug("LostReturns")
+                      THEN {[c |-> X.c, v |-> X.v, last |-> FALSE, d |-> d]} ELSE {})
           \* torn is bound by \E rather than LET: TLC evaluates a LET that reads a
           \* primed variable again at each use, here once for each candidate t.
           /\ \E torn \in {[c \in Chunk |->

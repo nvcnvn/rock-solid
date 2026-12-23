@@ -192,6 +192,7 @@ type deviceOnLoop struct {
 	d              *node.Device
 	out            node.DeviceOutput
 	opened, failed int
+	rereads        []core.LBA
 	report         meta.OpenedDisk
 	// ask is the newest session table ask the device made.
 	ask uint64
@@ -227,6 +228,9 @@ func (m *deviceOnLoop) done(out []core.Action) []core.Action {
 	if m.out.Failed {
 		m.failed++
 	}
+	if m.out.Rereading != 0 {
+		m.rereads = append(m.rereads, m.out.Rereading)
+	}
 	m.ask = max(m.ask, m.out.Ask)
 	return append(out, m.out.Actions...)
 }
@@ -255,5 +259,52 @@ func TestADeviceOnALoopReportsTheDiskItFormattedOpened(t *testing.T) {
 	}
 	if m.opened != 1 || m.failed != 0 || m.lg.Log() == nil {
 		t.Fatalf("the device reported %d opened and %d failed, serving a log: %v", m.opened, m.failed, m.lg.Log() != nil)
+	}
+}
+
+// A device's loop owns its store's log, as cmd/rock-solid's does (AttachLog with a nil log until the store opens). A disk
+// whose log has one record header that no read gets past opens, past the lost record, within some seconds.
+func TestADeviceOnALoopOpensPastAnUnreadableHeader(t *testing.T) {
+	for _, bad := range []bool{false, true} {
+		sd := storetest.NewSimDisk(1)
+		r := storetest.NewRig(t, sd, storetest.Config())
+		for i := range uint32(6) {
+			r.OK(r.Write(storetest.Chunk(i+1), 0, storetest.Fill(core.BlockSize, byte(i+1)), 0))
+		}
+		e, ok := r.S.Index().Lookup(storetest.PoolID, storetest.Chunk(3), 0)
+		if !ok || e.Header == 0 {
+			t.Fatal("no record of chunk 3")
+		}
+		if bad {
+			sd.D.StickyBad(e.Header, e.Header, sim.FailIO)
+		}
+		s := sim.New(1, sim.Settings{PoolBytes: 1 << 20})
+		n := s.AddNode(sim.DefaultClock, nil, func(*sim.Node) {})
+		k := NewKernel(s, n.ID())
+		pool := sim.NewPool(storetest.PoolBytes, 0)
+		dr, err := NewDisk(k, sd.D, pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := &deviceOnLoop{cfg: node.DeviceConfig{Device: 7, Blocks: sd.Blocks(), Store: storetest.Config(), Seed: 1}}
+		l := loop.New(loop.Config{Node: n.ID(), Pool: pool}, k, m, diskDriver{dr})
+		if err := l.AttachDisk(dr); err != nil {
+			t.Fatal(err)
+		}
+		m.lg = l.AttachLog(nil, storetest.Config().Log, chunkstore.FirstLogIO, chunkstore.EndLogIO, 1)
+		AddWithDisk(n, k, l, dr)
+		l.Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: 1})
+		for i := 0; i < 1<<20 && s.Step(); i++ {
+		}
+		if m.opened != 1 {
+			t.Errorf("bad %v: nothing more is due on the loop at %d us, and the device neither opened (%d) nor failed (%d)", bad, k.Clocks().Boot, m.opened, m.failed)
+		}
+		var want []core.LBA
+		if bad {
+			want = []core.LBA{e.Header}
+		}
+		if !slices.Equal(m.rereads, want) {
+			t.Errorf("bad %v: the device names %v as read again; want %v", bad, m.rereads, want)
+		}
 	}
 }

@@ -84,6 +84,7 @@ epoch/ci-lost-fill-source.cfg	126
 epoch/ci-lost-image.cfg	799
 epoch/ci-lost-image-in1.cfg	755
 epoch/ci-lost-image-upto1.cfg	1185
+epoch/ci-lost-stays.cfg	23
 epoch/ci-lost-two-blocks.cfg	324
 epoch/ci-lone-clean-maint.cfg	25
 epoch/ci-maint-expiry.cfg	792
@@ -223,6 +224,7 @@ epoch/neg-give-up-candidate.cfg	3
 epoch/neg-give-up-found.cfg	5
 epoch/neg-give-up-not-stopped.cfg	1
 epoch/neg-lost-not-stopped.cfg	64
+epoch/neg-lost-record-returns.cfg	13
 epoch/neg-revert-non-whole.cfg	40
 epoch/neg-gone-while-up.cfg	3
 epoch/neg-grantor-faster-clock.cfg	258

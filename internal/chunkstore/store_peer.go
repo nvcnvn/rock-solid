@@ -289,6 +289,31 @@ func (s *Store) deciding(pool core.PoolID, c core.ChunkID) bool {
 	})
 }
 
+// logTimer hands TrimTimer to the log, or to the recovery that has not opened it yet.
+func (s *Store) logTimer(ctx *core.Context, ev *core.Event, out *Output) {
+	switch {
+	case s.rec != nil:
+		s.rec.OnEvent(ctx, ev, &s.lout)
+	case s.log != nil:
+		s.log.OnEvent(ctx, ev, &s.lout)
+	}
+	s.pump(ctx, out)
+}
+
+// passLost decides, before recovery writes over any lost record, whether the store opens past those replay found.
+func (s *Store) passLost(ctx *core.Context) {
+	err := s.provenSlotHeads()
+	if lsn := s.loseRounds(); err == nil && lsn != 0 {
+		err = &disklog.CorruptError{LSN: lsn}
+	}
+	if err == nil {
+		err = s.rec.PassLost(ctx, s.replayLSN, &s.lout)
+	}
+	if err != nil {
+		s.recoveryFailed(ctx, err)
+	}
+}
+
 // recoveredLog is the log a recovery opened. Past a lost record that may hold what the index
 // replays (chunkLost) the store answers peering of every PG as lost until it persists that PG's
 // next decision (LostPG), whatever restarts come first. A store hosting Raft shards halts the
@@ -299,10 +324,7 @@ func (s *Store) recoveredLog(ctx *core.Context) (*disklog.Log, error) {
 	if err := s.provenSlotHeads(); err != nil {
 		return nil, err
 	}
-	if lsn := s.loseRounds(); lsn != 0 {
-		return nil, &disklog.CorruptError{LSN: lsn}
-	}
-	s.lost.lsn = s.chunkLost()
+	s.lost.lsn, s.lost.overwritten = s.chunkLost(), s.rec.Overwritten()
 	log, err := s.rec.Log(ctx)
 	if err != nil {
 		return nil, err
@@ -338,7 +360,7 @@ func ofPG(e *disklog.Entry, pool core.PoolID, pg, pgs uint32) bool {
 // which the index never replays.
 func (s *Store) chunkLost() uint64 {
 	for _, l := range s.rec.LostRecords() {
-		if l.LSN > s.replayLSN && (l.Entries == nil || slices.ContainsFunc(l.Entries, func(e disklog.Entry) bool { return e.Kind != disklog.EntryBlob })) {
+		if l.LSN > s.replayLSN && !l.OnlyBlobs() {
 			return l.LSN
 		}
 	}
@@ -378,8 +400,9 @@ type lostRecord struct {
 	told      int
 	after     []disklog.Entry
 	decided   []disklog.Entry
-	// headerless is Headerless's LSN.
-	headerless uint64
+	// headerless is Headerless's LSN, and overwritten Overwritten's blocks.
+	headerless  uint64
+	overwritten []disklog.LostAt
 }
 
 // noteLost keeps the entries naming a chunk of a replayed record logged after the lost record, and
@@ -402,6 +425,17 @@ func (s *Store) noteLost(ev *disklog.Event) {
 
 // LostLSN is the LSN of the lost record the store's replay passed, 0 for none.
 func (s *Store) LostLSN() uint64 { return s.lost.lsn }
+
+// Rereading is a block of the log the store's recovery waits to read again, 0 for none.
+func (s *Store) Rereading() core.LBA {
+	if s.rec == nil {
+		return 0
+	}
+	return s.rec.Rereading()
+}
+
+// Overwritten is each lost record the store's recovery gave up for good, with the block it wrote over (disklog.Recovery.PassLost).
+func (s *Store) Overwritten() []disklog.LostAt { return s.lost.overwritten }
 
 // Headerless is the LSN of the first record the store's recovery erased as a round in flight with no
 // header of its segment before it, 0 for none (disklog.Recovery.Headerless).

@@ -13,6 +13,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/ops"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 func init() { heldWait = 0 }
@@ -91,6 +93,49 @@ func TestInspectNeverWrites(t *testing.T) {
 		if check(d, false) {
 			return
 		}
+	}
+}
+
+// badBlock is an image whose block at every read fails.
+type badBlock struct {
+	*bytes.Reader
+	at int64
+}
+
+func (b badBlock) ReadAt(p []byte, off int64) (int, error) {
+	if off <= b.at && b.at < off+int64(len(p)) {
+		return 0, unix.EIO
+	}
+	return b.Reader.ReadAt(p, off)
+}
+
+// An inspect opens a disk with an unreadable record header, as a node does: past the lost record.
+func TestInspectOpensPastAnUnreadableHeader(t *testing.T) {
+	t.Parallel()
+	d := storetest.NewSimDiskOf(1, 128<<20)
+	r := storetest.NewRig(t, d, storetest.Config())
+	for i := range uint32(6) {
+		r.OK(r.Write(storetest.Chunk(i+1), 0, storetest.Fill(core.BlockSize, byte(i+1)), 0))
+	}
+	e, ok := r.S.Index().Lookup(storetest.PoolID, storetest.Chunk(3), 0)
+	if !ok || e.Header == 0 {
+		t.Fatal("no record of chunk 3")
+	}
+	b, err := os.ReadFile(image(t, d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &memWrites{f: badBlock{bytes.NewReader(b), int64(e.Header) * core.BlockSize}, blocks: d.Blocks(), pool: sim.NewPool(64<<20, 0), written: map[core.LBA][]byte{}}
+	st, err := m.recover(storetest.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if st.LostLSN() == 0 {
+		t.Error("the unreadable record is not lost")
+	}
+	if got := gaveUp(st); len(got) != 1 || got[0] != (ops.InspectLost{LSN: st.LostLSN(), Block: uint64(e.Header)}) {
+		t.Errorf("inspect names %+v as given up; want record %d at block %d", got, st.LostLSN(), e.Header)
 	}
 }
 

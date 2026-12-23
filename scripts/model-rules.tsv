@@ -336,6 +336,7 @@ epoch/neg-give-up-not-stopped	chunkstore.giveUpNotStopped	TestPlantedGiveUpBugsL
 epoch/neg-give-up-keeps-activated	chunkstore.giveUpKeepsActivated	TestPlantedGiveUpsZeroWhatADiskStillHolds
 epoch/neg-give-up-wipes-lost	chunkstore.lostCopyWiped	TestPlantedGiveUpsZeroWhatADiskStillHolds
 epoch/neg-lost-not-stopped	chunkstore.lostNotStopped	TestAGiveUpNeedsEveryMemberMute
+epoch/neg-lost-record-returns	disklog.LostReturns	TestLostReturnsBringsALostRecordBack
 epoch/neg-give-up-skips-silent	chunkstore.giveUpSkipsSilent	TestPlantedGiveUpSkipsASilentDisk
 epoch/neg-skip-past-found	chunkstore.skipPastFound	TestPeeringSkipsGivenUpIntervals
 epoch/neg-report-across-split	chunkstore.reportAcrossSplit	TestPlantedReportAcrossSplitRecordsAnActivationThatNeverCame
