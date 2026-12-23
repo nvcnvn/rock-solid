@@ -1336,15 +1336,17 @@ PeerOn(n, p, J, P, U) ==
     LET k == IvAt(n, p)
         L == LaAt(n, p)
         V == Vouching(p, J)
-        K == [c \in Chunk |-> IF c \in ChunksOf(p) THEN HeldAbove(p, k, L, V, c, Kept(p, L, V, c, k, U)) ELSE 0]
-        \* The members the decision counts as holding the kept version:
+    \* K, ims, lists and se are bound by \E rather than LET: TLC evaluates a LET
+    \* here again at each use, and each of these uses the ones before many times.
+    \* The image members ims: those the decision would list for versions above
+    \* K they never mapped. Activation persists their image entries as decided.
+    IN \E K \in {[c \in Chunk |-> IF c \in ChunksOf(p) THEN HeldAbove(p, k, L, V, c, Kept(p, L, V, c, k, U)) ELSE 0]} :
+       \E ims \in {[c \in ChunksOf(p) |-> {d \in UpIn(p, k) : Newest(Held(d, c)) # K[c] /\ IsImage(d, p, k, c, K[c])}]} :
+       \E lists \in {[d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Lists(d, c, K[c], ims[c])]]} :
+       \E se \in {[d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Settles(d, c, K[c], ims[c])]]} :
+    LET \* The members the decision counts as holding the kept version:
         \* the recovery sources it reached, and the live members it
         \* leaves off the missing list.
-        \* The image members: those the decision would list for versions above
-        \* K they never mapped. Activation persists their image entries as decided.
-        ims == [c \in ChunksOf(p) |-> {d \in UpIn(p, k) : Newest(Held(d, c)) # K[c] /\ IsImage(d, p, k, c, K[c])}]
-        lists == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Lists(d, c, K[c], ims[c])]]
-        se == [d \in UpIn(p, k) |-> [c \in ChunksOf(p) |-> Settles(d, c, K[c], ims[c])]]
         src(c) == {y \in J : Newest(Held(y, c)) = K[c] /\ miss[y][c] = NoMiss /\ ~Unproven(y, c)}
                      \cup {y \in UpIn(p, k) : lists[y][c] = NoMiss}
         \* What a source maps once it settled: an image member drops the
@@ -1353,8 +1355,9 @@ PeerOn(n, p, J, P, U) ==
         \* its log but is never mapped.
         settled(s, c) == IF s \in ims[c] THEN dlog[s][c] \ Unkept(Unmapped(s, c), K[c]) ELSE dlog[s][c]
         torn == \E c \in ChunksOf(p) : K[c] # 0 /\
-                  \E s \in src(c) : Content(c, {v \in settled(s, c) : v \in Chain(c, K[c]) \/ [c |-> c, v |-> v] \notin drp[s] \cup ldrp[s]})
-                                          # Content(c, Chain(c, K[c]))
+                  \E chain \in {Chain(c, K[c])}, s \in src(c) :
+                     Content(c, {v \in settled(s, c) : v \in chain \/ [c |-> c, v |-> v] \notin drp[s] \cup ldrp[s]})
+                       # Content(c, chain)
         own == PrimDisk(p, k)
         gone == [c \in ChunksOf(p) |-> Unkept(Gated(n, c), K[c])]
         \* Unfound: nothing kept has no up member to recover from, nor a member
