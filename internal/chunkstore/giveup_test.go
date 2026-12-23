@@ -347,6 +347,60 @@ func TestPlantedGiveUpBugsBreakTheGiveUpRun(t *testing.T) {
 	}
 }
 
+// giveUpStopped has an operator give up PG 0 if every disk its peering could learn the newest writes from is declared lost,
+// as only they can have it serve again, and reports how many give-ups that took. Any other PG has to serve without one.
+func (r *soleRun) giveUpStopped() (int, error) {
+	e := r.c.table.Entry(pg0)
+	if e.Activated == e.Interval || !e.stopped(func(d uint32) bool { return r.c.declared[d] }) {
+		return 0, nil
+	}
+	if err := r.giveUp(); err != nil {
+		return 0, fmt.Errorf("PG 0, stopped with %v declared lost, is not given up: %w", r.c.declared, err)
+	}
+	return 1, nil
+}
+
+// serves is the cluster's serves with the control plane's tables going on.
+func (r *soleRun) serves() error {
+	published := r.c.s.Time()
+	return r.c.serves(func() {
+		if r.c.s.Time() >= published+sec {
+			published = r.c.s.Time()
+			r.publish()
+		}
+	}, nil)
+}
+
+// Both members of PG 0's last activated interval are declared lost, and refills take their places: nothing left can say
+// what they acknowledged, so the PG serves no request until an operator gives it up, and then serves.
+func TestAPGWhoseMembersAreAllLostServesOnceGivenUp(t *testing.T) {
+	t.Parallel()
+	for _, operator := range []bool{false, true} {
+		r, _, _ := refillRunOn(t, 2, 2, 5, nil, "", true)
+		r.c.declared = map[uint32]bool{}
+		ms := r.members()
+		for _, m := range ms {
+			r.lose(m.Disk)
+		}
+		r.tick(DegradedRefillAfter)
+		for _, m := range ms {
+			if err := r.lost(m.Disk); err != nil {
+				t.Fatal(err)
+			}
+			r.c.declared[m.Disk] = true
+		}
+		r.tick(2 * DegradedRefillAfter)
+		if operator {
+			if n, err := r.giveUpStopped(); n != 1 || err != nil {
+				t.Fatalf("%d give-ups, %v", n, err)
+			}
+		}
+		if err := r.serves(); operator && err != nil || !operator && (err == nil || !strings.Contains(err.Error(), "still unanswered")) {
+			t.Fatalf("given up %v: the PG's requests ended with %v", operator, err)
+		}
+	}
+}
+
 func giveUpRun(t *testing.T, seed uint64) (int, error) {
 	rng := core.NewRand(seed)
 	r, _, _ := refillRunOn(t, 2, 2, 5, nil, "", true)
@@ -416,13 +470,10 @@ func giveUpRun(t *testing.T, seed uint64) (int, error) {
 	if r.c.found != nil {
 		return gave, r.c.found
 	}
-	published := r.c.s.Time()
-	if err := r.c.serves(func() {
-		if r.c.s.Time() >= published+sec {
-			published = r.c.s.Time()
-			r.publish()
-		}
-	}, nil); err != nil {
+	if _, err := r.giveUpStopped(); err != nil {
+		return gave, err
+	}
+	if err := r.serves(); err != nil {
 		return gave, err
 	}
 	if err := r.c.inv.Check(); err != nil {
