@@ -4,29 +4,11 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
-	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
-
-// fullDiskBytes cuts the disk into segments of four blocks, so that nearly every piece needs one.
-const fullDiskBytes = 16 << 20
-
-// smallSegments is roomConfig for a disk of small segments, so that a checkpoint soon needs one.
-func smallSegments() chunkstore.Config {
-	cfg := roomConfig()
-	cfg.Log = disklog.DefaultConfig().ScaledTo(fullDiskBytes)
-	cfg.Log.Check = true
-	return cfg
-}
-
-func (sh *metaShards) write() {
-	sh.r.Write(storetest.Chunk(1), 0, storetest.Fill(core.BlockSize, 7), 0)
-	sh.r.Settle()
-}
 
 // lateReply runs two replicas on one disk, before checkpoints in. One checkpoint fails for room once
 // the replica on loop 0 wrote its run whole, and the next while that replica's word that it has
@@ -84,7 +66,6 @@ func lateReply(t *testing.T, before int, plant bool) (ran bool, lost string) {
 	// fail hands the store the pieces held back, one at a time, until one finds no room.
 	fail := func() bool {
 		log.SetNoRoom(true)
-		defer log.SetNoRoom(false)
 		for was := failed; failed == was; {
 			if len(pieces) == 0 {
 				return false
@@ -110,16 +91,16 @@ func lateReply(t *testing.T, before int, plant bool) (ran bool, lost string) {
 	if !fail() {
 		return false, ""
 	}
-	sh.propose(1, 1, 60)
+	// With no room still, the store begins the second once the round of this Txn is durable.
 	holdLate = true
-	sh.r.S.RemoteFull()
+	sh.propose(1, 1, 60)
 	pass()
 	if len(late) != 1 || len(late[0].Data) > 0 || !fail() {
 		return false, ""
 	}
 	holdLate, slow = false, true
+	log.SetNoRoom(false)
 	base, was := log.DurableLSN(), manifests
-	sh.r.S.RemoteFull()
 	log.Hold()
 	sh.r.Write(storetest.Chunk(1), 0, storetest.Fill(core.BlockSize, 7), 0)
 	if log.DurableLSN() != base || len(asks) == 0 && log.CheckpointDue() {
