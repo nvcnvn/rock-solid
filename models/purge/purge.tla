@@ -379,8 +379,8 @@ AfterLand(w) == IF w.dead THEN "done" ELSE IF ~RaiseBeforeWrite THEN "raise"
 Advance(w, st) == IF st = "done" THEN writes \ {w} ELSE (writes \ {w}) \cup {[w EXCEPT !.st = st]}
 
 \* Before writing a chunk the allocation does not hold, past alloc_end or in its hole, the
-\* daemon raises it in a MetaStore transaction over a range of chunks from at most the written
-\* one to any later one (the code's doubling steps, and its one hole, are such ranges), and
+\* daemon raises it in a MetaStore transaction, with any other chunks beside it: the code raises the
+\* end by doubling steps and keeps one hole, so a write that opens a wider one fills the old. It
 \* commits the size its claims reach, under the check the transaction makes on the attributes.
 \* A live node reads again until the check holds; one whose lease ran out sends no new
 \* transaction, so its write ends when the one it built fails.
@@ -389,7 +389,7 @@ Advance(w, st) == IF st = "done" THEN writes \ {w} ELSE (writes \ {w}) \cup {[w 
 \* With DrainBeforePurge, the daemon sends its chunk write under the newest size it took,
 \* which stands for a drain having handed it a truncate's new size: so a write that has
 \* become an extension waits for a pending purge too.
-Ranges(w) == {lo .. e - 1 : lo \in 0 .. ChunkOf(w.b), e \in ChunkOf(w.b) + 1 .. Chunks}
+Adds(w, h) == {cs \in SUBSET (ChunkIds \ h[2]) : ChunkOf(w.b) \in cs}
 Clearing == Restored /\ ClearsFirst
 \* A raise may go on once every chunk it adds that existed is punched, by its own punch, under the
 \* attributes its transaction checks.
@@ -417,7 +417,7 @@ Raise(w) ==
                    hi == Max(size[w.i], Mark(w.n, w.i))
                IN /\ ~(ExtendFinishesPurge /\ entry[w.i] # None)
                   /\ Clearing => Cleared(w, h)
-                  /\ \E cs \in IF Clearing THEN {w.clear.cs} ELSE Ranges(w) : alloc' = [alloc EXCEPT ![w.i] = @ \cup cs]
+                  /\ \E cs \in IF Clearing THEN {w.clear.cs} ELSE Adds(w, h) : alloc' = [alloc EXCEPT ![w.i] = @ \cup cs]
                   /\ aver' = [aver EXCEPT ![w.i] = @ + 1]
                   /\ size' = [size EXCEPT ![w.i] = hi]
                   /\ ghost' = [ghost EXCEPT !.acked[w.i] = [b \in Bytes |-> @[b] \/ \E x \in c : x.b = b]]
@@ -455,8 +455,8 @@ Peek(w) ==
     /\ Clearing /\ w \in writes /\ w.st = "raise" /\ w.clear.st = "no" /\ Live(w.n) /\ ~gone[w.i]
     /\ LET h == Held(w.n, w.i)
        IN /\ ChunkOf(w.b) \notin h[2] /\ (w.b < h[1] \/ MayRaise(w))
-          /\ \E r \in Ranges(w) : LET cs == r \ h[2]
-                                  IN Clears(w, [cs |-> cs, old |-> {c \in cs : exists[w.i][c]}, late |-> FALSE, av |-> h[3], st |-> "peeked"])
+          /\ \E cs \in Adds(w, h) :
+                Clears(w, [cs |-> cs, old |-> {c \in cs : exists[w.i][c]}, late |-> FALSE, av |-> h[3], st |-> "peeked"])
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, punches,
                    opens, opening, reg, grace, rereg, held, fence, inc, purger, budget, ghost, flags>>
 
