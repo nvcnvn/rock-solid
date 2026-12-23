@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"maps"
@@ -102,6 +103,21 @@ func countFills(s *facts) func() map[int]int {
 		mu.Lock()
 		defer mu.Unlock()
 		return maps.Clone(calls)
+	}
+}
+
+// The admin port answers a CPU profile, gzip as `go tool pprof` reads it, and none of net/http/pprof's other pages.
+func TestTheAdminPortAnswersACPUProfile(t *testing.T) {
+	base := freeBase(t, 2)
+	p := runNode(t, nodeConfig{Node: 3, Ctls: []voter{{1, local(base + 1)}}, Group: ctlGroup, Listen: local(base), Client: true})
+	b, err := get(&p.facts, "/debug/pprof/profile?seconds=1")
+	if err != nil || !bytes.HasPrefix(b, []byte{0x1f, 0x8b}) {
+		t.Fatalf("GET /debug/pprof/profile: %v %.200q", err, b)
+	}
+	for _, path := range []string{"/debug/pprof/", "/debug/pprof/cmdline"} {
+		if _, err := get(&p.facts, path); err == nil {
+			t.Fatalf("GET %s was answered", path)
+		}
 	}
 }
 

@@ -8,7 +8,9 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -31,6 +33,47 @@ func quietFlags(t *testing.T) {
 		fs.SetOutput(io.Discard)
 		return fs
 	}
+}
+
+var held [][]byte
+
+// main turns the heap profiler off, which importing net/http/pprof links in: what a command allocates is not sampled.
+func TestMainTakesNoHeapSample(t *testing.T) {
+	if os.Getenv("HEAP_SAMPLES") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestMainTakesNoHeapSample$")
+		cmd.Env = append(os.Environ(), "HEAP_SAMPLES=1", "GOMAXPROCS=1")
+		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "samples: 0\n") {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return
+	}
+	// A size nothing else allocates tells these from what the test binary sampled before main ran.
+	const size = 129 * 8192
+	newFlagSet = func(string, flag.ErrorHandling) *flag.FlagSet {
+		// A processor samples its first allocation after the rate changes.
+		held = append(held, make([]byte, 1<<20))
+		for range 64 {
+			held = append(held, make([]byte, size))
+		}
+		runtime.GC()
+		runtime.GC()
+		rs := make([]runtime.MemProfileRecord, 10_000)
+		k, ok := runtime.MemProfile(rs, true)
+		if !ok {
+			t.Fatalf("%d heap samples, more than the test reads", k)
+		}
+		n := int64(0)
+		for _, r := range rs[:k] {
+			if r.AllocBytes == r.AllocObjects*size {
+				n += r.AllocObjects
+			}
+		}
+		fmt.Printf("samples: %d\n", n)
+		os.Exit(0)
+		return nil
+	}
+	os.Args = []string{"rock-solid", "node"}
+	main()
 }
 
 func TestParseNodeRefusesABadConfiguration(t *testing.T) {

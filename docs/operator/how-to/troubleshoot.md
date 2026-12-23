@@ -250,6 +250,17 @@ waited half that, the group's `status` line says so: `its leader's round has wai
 which it takes that disk for hung and steps down`, and past it `past its 2s threshold: it has taken that disk for hung
 and steps down`. `rock-solid facts` shows each replica's `round_us` and `hung_after_us`.
 
+### A daemon uses more CPU than you expect
+
+Ask it for its CPU profile, taken while the load runs, from any machine with Go that reaches its admin port:
+
+```console
+$ go tool pprof -top 'http://10.0.0.1:9400/debug/pprof/profile?seconds=20'
+```
+
+It samples only while you ask, 100 times a second per busy thread, and answers one request at a time. Attach the
+output to an issue.
+
 ### A voter cannot read the control record
 
 `status` lists `voter_cannot_read` and says which of three it is:

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"sort"
@@ -195,6 +196,8 @@ type daemon interface {
 }
 
 func main() {
+	// Importing net/http/pprof keeps the heap profiler's sampling in the binary; no page of ours reads it.
+	runtime.MemProfileRate = 0
 	p, code, err := dispatch(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	if p == nil && err == nil {
 		os.Exit(code)
@@ -304,7 +307,7 @@ func parseCtl(args []string) (ctlConfig, error) {
 	fs.BoolVar(&cfg.Join, "join", false, "with -format, make the log with no configuration, as a voter `rock-solid meta replace-voter` added to a running group, whose leader brings it in")
 	fs.Int64Var(&cfg.DiskBytes, "disk-bytes", 1<<30, "the size of the disk file -format creates, 512 MiB or more")
 	fs.Int64Var(&cfg.Memory, "memory", 0, "the daemon's memory budget in MiB, which GOMEMLIMIT is held at less the slabs mapped outside the Go heap; 0 leaves GOMEMLIMIT alone")
-	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none")
+	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state, and /debug/pprof/profile, its CPU profile; empty for none")
 	fs.Uint64Var(&cfg.MaxReplayBytes, "max-replay-bytes", disklog.DefaultConfig().MaxReplayBytes, "the bytes of log records after the last checkpoint that begin the next, at most what the disk holds (111 MiB of 512 MiB, 239 MiB of 1 GiB, none under 512 MiB; a refusal names the most); a restart replays at most twice this")
 	cfg.Recorder.flags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -500,7 +503,7 @@ func parseNode(args []string) (nodeConfig, error) {
 	fs.StringVar(&cfg.Class, "class", "ssd", "the class of the node's devices")
 	fs.Int64Var(&cfg.Memory, "memory", 0, "the daemon's memory budget in MiB, which GOMEMLIMIT is held at less the slabs mapped outside the Go heap; 0 leaves GOMEMLIMIT alone")
 	role := fs.String("role", "storage", "storage, holding PG members and metadata, meta, holding metadata alone, or client, holding a client session and no device")
-	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none")
+	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state, and /debug/pprof/profile, its CPU profile; empty for none")
 	mount := fs.String("mount", "", "a volume to mount through FUSE as volume:path, such as 1:/mnt/vol1")
 	fs.StringVar(&cfg.Holder, "holder", "", "the socket of the descriptor holder (rock-solid holder) that keeps the mount's descriptors across restarts; empty for none")
 	fs.BoolVar(&cfg.AdoptOlderState, "adopt-older-state", false, "on a rollback, adopt a mount whose newest state is a later release's from the copy before it, losing what that release's last write recorded (revalidations a resume dropped, files opened); give it once, then remove it")

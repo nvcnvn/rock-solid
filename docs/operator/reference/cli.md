@@ -14,7 +14,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `-admin` |  | the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none |
+| `-admin` |  | the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state, and /debug/pprof/profile, its CPU profile; empty for none |
 | `-disk` |  | the file the group's log lives in |
 | `-disk-bytes` | `1073741824` | the size of the disk file -format creates, 512 MiB or more |
 | `-format` |  | create the disk file and format it, as at a voter's first start; a file already holding a log is opened, one whose superblocks were never written made again, any other refused |
@@ -36,7 +36,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `-admin` |  | the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state; empty for none |
+| `-admin` |  | the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state, and /debug/pprof/profile, its CPU profile; empty for none |
 | `-adopt-older-state` |  | on a rollback, adopt a mount whose newest state is a later release's from the copy before it, losing what that release's last write recorded (revalidations a resume dropped, files opened); give it once, then remove it |
 | `-class` | `ssd` | the class of the node's devices |
 | `-ctl` |  | the control-plane group's voters as node=host:port, comma-separated |

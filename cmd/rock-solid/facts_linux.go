@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/http/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -166,6 +167,9 @@ func (s *facts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case strings.HasPrefix(r.URL.Path, "/recorder"):
 		s.serveRecorder(w, r)
+		return
+	case r.URL.Path == "/debug/pprof/profile":
+		pprof.Profile(w, r)
 		return
 	case isPG:
 		pool, pg, ok := strings.Cut(rest, ".")
