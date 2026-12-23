@@ -199,6 +199,29 @@ func TestATxnThatSetsALargerSizeSaysSo(t *testing.T) {
 	}
 }
 
+// A commit of a mount's own names no session in its Txn: the line has the one whose commit to that size is in flight,
+// and none once it was answered, or while two sessions have one.
+func TestACommitWithNoReplayRecordNamesItsMount(t *testing.T) {
+	commit := func(session uint64, s trace.FileStep) trace.Record {
+		r := step(7, session, s)
+		r.Fields[3] = 200
+		return r
+	}
+	txn := func(index uint64) []trace.Record {
+		return []trace.Record{rec(1, 0, trace.PurgeTxn, index, 0, 0), rec(1, 7, trace.PurgeSize, 200, 1, 0)}
+	}
+	for want, sent := range map[string][]trace.Record{
+		`n |-> "s5", f`: {commit(5, trace.FileCommit)},
+		`n |-> "s6", f`: {commit(5, trace.FileCommit), commit(5, trace.FileCommitted), commit(6, trace.FileCommit)},
+		`n |-> "", f`:   {commit(5, trace.FileCommit), commit(6, trace.FileCommit)},
+	} {
+		recs := append([]trace.Record{rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(0, 0, trace.PurgeBegins, 6, 0, 0)}, sent...)
+		if d := lines(t, append(recs, txn(8)...)...); !strings.Contains(d, want) {
+			t.Errorf("no %q in\n%s", want, d)
+		}
+	}
+}
+
 // A module is of the files with the most steps, up to a Txn that is whole, and has no Txn on other files alone.
 func TestATraceIsPickedByItsBusiestFiles(t *testing.T) {
 	var recs []trace.Record

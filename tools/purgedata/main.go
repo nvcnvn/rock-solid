@@ -54,7 +54,7 @@ type punch struct {
 // write is a session's write of file ino, its last byte at.
 type write struct{ session, ino, at uint64 }
 
-// resize is a session's call that sets the size of file ino.
+// resize is a session's call, or its commit of writes, that sets the size of file ino.
 type resize struct{ session, ino, size uint64 }
 
 // past is a file as it was until line at.
@@ -100,6 +100,8 @@ type module struct {
 	stale    map[uint64]uint64
 	// resized are the sizes the calls of each session set files to.
 	resized map[resize]bool
+	// commits are the commits of writes sent and unanswered.
+	commits []resize
 	// recs are the records read, bytes the last byte of each write a client sent, and cut that the lines end at a settle
 	// of bytes that the spec's writes, of one byte each, do not have.
 	recs  []trace.Record
@@ -338,6 +340,9 @@ func (m *module) read(recs []trace.Record) error {
 			if err := m.left(r); err != nil {
 				return fmt.Errorf("record %d: %w", i+1, err)
 			}
+			if by == 0 && r.Name == trace.OutPurge && trace.PurgeStep(r.Fields[1]) == trace.PurgeSize {
+				by = m.committer(r.Fields[0], r.Fields[2])
+			}
 			dirty = true
 			continue
 		}
@@ -401,6 +406,22 @@ func (m *module) byteOf(i int) uint64 {
 	b := m.at(end) - 1
 	m.bytes[w.Fields[0]] = append(m.bytes[w.Fields[0]], b)
 	return b
+}
+
+// committer is the session of a Txn that names none and left file ino at size: a commit of the mount's own, as a last
+// close's, keeps no replay record. It is 0 unless the one session with such a commit in flight sent it.
+func (m *module) committer(ino, size uint64) uint64 {
+	by := uint64(0)
+	for _, c := range m.commits {
+		if c.ino != ino || c.size != size || c.session == by {
+			continue
+		}
+		if by != 0 {
+			return 0
+		}
+		by = c.session
+	}
+	return by
 }
 
 // writes is the spec's byte of the write that a raise of file ino by a session's Txn was for: the next one in a chunk it
@@ -569,6 +590,10 @@ func (m *module) fileStep(n int, r *trace.Record) error {
 		m.line("answer", "n |-> %q, i |-> %d, now |-> %s", node(session), m.file(ino), boolTLA(r.Fields[3] == m.drains[ino]))
 	case fileLines[step] != "":
 		m.line(fileLines[step], "n |-> %q, i |-> %d", node(session), m.file(ino))
+	case step == trace.FileCommit:
+		m.commits = append(m.commits, resize{session, ino, r.Fields[3]})
+	case step == trace.FileCommitted, step == trace.FileRefused && trace.FileStep(r.Fields[3]) == trace.FileCommit:
+		m.commits = slices.DeleteFunc(m.commits, func(c resize) bool { return c.session == session && c.ino == ino })
 	case step == trace.FileResize:
 		m.resized[resize{session, ino, r.Fields[3]}] = true
 	case step == trace.FileSettles:
