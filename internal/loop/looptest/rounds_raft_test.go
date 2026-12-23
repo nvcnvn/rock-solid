@@ -426,7 +426,9 @@ func (rr *raftRounds) Mail(_ *core.Context, m *loop.Mail, out []core.Action) []c
 		}
 		rr.piece()
 	case loop.MailFlushFailed:
-		rr.tree.FlushFailed()
+		if dead := rr.tree.FlushFailed(); len(dead) > 0 {
+			rr.l.Reply(rr.id, loop.Reply{Kind: loop.ReplyDead, Owner: rr.owner, Refs: dead})
+		}
 	case loop.MailCheckpointed:
 		rr.checkpointed++
 		dead, err := rr.tree.CheckpointDone()

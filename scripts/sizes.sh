@@ -14,12 +14,12 @@ allowed='
 docs/glossary.md 84381
 internal/chunkstore/store.go 2448
 internal/chunkstore/replica.go 1625
-internal/disklog/groupcommit.go 1929
+internal/disklog/groupcommit.go 1924
 internal/disklog/recovery.go 1044
 internal/loop/looptest/node_metas_test.go 1297
 internal/meta/ctlhost_test.go 1301
 internal/chunkstore/index.go 1094
-internal/raftshard/host.go 1161
+internal/raftshard/host.go 1142
 internal/loop/looptest/round_test.go 1148
 internal/meta/members_test.go 1038
 '

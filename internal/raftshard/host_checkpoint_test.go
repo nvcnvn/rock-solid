@@ -767,7 +767,7 @@ func TestRemoteShardsPiecesGoOutWithTheOrdinaryPoolHeld(t *testing.T) {
 	for _, err := pool.Alloc(core.BlockSize); err == nil; _, err = pool.Alloc(core.BlockSize) {
 	}
 	r.host.pieces = []remotePiece{{ticket: 1 << 40, owner: 5}}
-	r.host.FlushFailed(nil)
+	r.host.FlushFailed()
 	durable, kept := r.host.Log.DurableLSN(), pool.Use().ReserveUsed
 	if err := r.host.Log.BeginCheckpoint(r.host.RemoteIndexes(nil, durable)); err != nil {
 		t.Fatal(err)
@@ -845,7 +845,7 @@ func TestALateReplyToAFailedCheckpointIsNotTakenForTheNext(t *testing.T) {
 		return 0
 	}
 	first := begin()
-	r.host.FlushFailed(nil)
+	r.host.FlushFailed()
 	second := begin()
 	r.host.RemotePiece(6, first, nil, false)
 	if !r.host.Flushing() {
