@@ -132,6 +132,8 @@ type heldSend struct {
 	ev   core.Event
 	recv bool
 	at   core.Tick
+	// reg marks the send of a Read that registers.
+	reg bool
 	// again marks a copy of an owner's ask taken again, outside its connection's order.
 	again bool
 }
@@ -333,13 +335,23 @@ func (d *daemon) flush() {
 	}
 }
 
-// act makes action a, holding a Read's send for up to readLatency, and notes the inodes a Txn
+// act makes action a, holding a Read's send for up to readLatency, one that registers behind those
+// held to its peer, as the owner relies on their connection's order, and notes the inodes a Txn
 // creates and the chunks a write goes to.
 func (d *daemon) act(a *core.Action) {
 	if a.Kind == core.ActNetSend {
 		switch _, kind, _, ok := meta.Peek(&a.Msg); {
 		case ok && kind == meta.KindRead && a.Msg.Buf == core.NoBuf:
-			d.hold(heldSend{a: *a, at: d.ctx.Now + core.Tick(d.r.rng.Below(uint64(readLatency)))})
+			h := heldSend{a: *a, at: d.ctx.Now + core.Tick(d.r.rng.Below(uint64(readLatency)))}
+			var rd meta.Read
+			if h.reg = meta.DecodeRead(d.ctx.Pool, &a.Msg, &rd) == nil && rd.Reg != meta.RegNone; h.reg {
+				for i := range d.held {
+					if p := &d.held[i]; p.reg && p.a.Peer == a.Peer {
+						h.at = max(h.at, p.at)
+					}
+				}
+			}
+			d.hold(h)
 			return
 		case ok && kind == meta.KindTxn:
 			d.created(&a.Msg)
