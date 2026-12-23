@@ -487,14 +487,14 @@ func TestReplayDoubtsNoVersionBeforeTheDisksDecision(t *testing.T) {
 }
 
 // A member tells peering which chunks hold no block as clients read them now, a snapshot's blocks not
-// counted, and a write its PG has not decided is one. It gives up on one punched in many pieces, which costs peering
-// a walk of them all: such a chunk is reported as one with blocks.
+// counted, and a write its PG has not decided is one. One punched in many pieces costs peering a walk of
+// them all, for which a reply has only so much to spare: once that is spent, such a chunk is reported as one with blocks.
 func TestPeeringHearsWhichChunksHoldNoBlock(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, testConfig())
 	h.merging = true
 	h.sync(h.persist(0, 1, 2, nil))
-	want := map[core.ChunkID]bool{chunk(1): false, chunk(2): true, chunk(3): false, chunk(4): true, chunk(5): false, chunk(6): true, chunk(7): false}
+	want := map[core.ChunkID]bool{chunk(1): false, chunk(2): true, chunk(3): false, chunk(4): true, chunk(5): false, chunk(6): true, chunk(7): true}
 	for c := range uint32(7) {
 		h.sync(h.write(chunk(c+1), 0, fill(4*core.BlockSize, 1), 0))
 	}
@@ -519,6 +519,13 @@ func TestPeeringHearsWhichChunksHoldNoBlock(t *testing.T) {
 	}
 	if len(want) > 0 {
 		t.Errorf("not reported: %v", want)
+	}
+	for spare, empty := range []bool{false, true} {
+		for _, c := range h.s.ix.pgChunks(nil, testPool, 0, 1, spare) {
+			if (c.Chunk == chunk(6) || c.Chunk == chunk(7)) && c.Empty != (empty || c.Chunk == chunk(6)) {
+				t.Errorf("with %d runs to spare chunk %v is reported empty %v", spare, c.Chunk, c.Empty)
+			}
+		}
 	}
 }
 

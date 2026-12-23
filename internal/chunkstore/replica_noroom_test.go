@@ -261,9 +261,9 @@ type shortRun struct {
 }
 
 // newShortRun has the disk, of the given segments, take records of that many blocks and, with own set, lead the PG. With known
-// set every primary knows its room, as production's heartbeats have them, and with deleted set the client
-// deletes old during the outage.
-func newShortRun(t *testing.T, segments uint32, record uint64, known, own, deleted bool) *shortRun {
+// set every primary knows its room, as production's heartbeats have them, and the client
+// deletes old during the outage in that many punches, or not at all with 0.
+func newShortRun(t *testing.T, segments uint32, record uint64, known, own bool, deletes int) *shortRun {
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -301,8 +301,8 @@ func newShortRun(t *testing.T, segments uint32, record uint64, known, own, delet
 	d.cut = map[int]bool{d.small: true}
 	d.run(NodeDownAfter + 5*sec)
 	d.put(d.missed, core.BlocksPerChunk)
-	if deleted {
-		d.delete(d.old)
+	for i := range uint32(deletes) {
+		d.punch(d.old, i*core.ChunkSize/uint32(deletes), core.ChunkSize/uint32(deletes))
 	}
 	for _, k := range others {
 		d.s.Heal(uint32(d.small), k)
@@ -328,10 +328,12 @@ func (d *shortRun) put(ch core.ChunkID, blocks int) {
 	}
 }
 
-func (d *shortRun) delete(ch core.ChunkID) {
+func (d *shortRun) delete(ch core.ChunkID) { d.t.Helper(); d.punch(ch, 0, core.ChunkSize) }
+
+func (d *shortRun) punch(ch core.ChunkID, off, n uint32) {
 	d.t.Helper()
 	_, e := d.table.entry(d.pg)
-	w := d.update(PGFields{Epoch: d.table.Epoch, PG: d.pg, Interval: e.Interval}, ch, 0, nil, core.ChunkSize, nil)
+	w := d.update(PGFields{Epoch: d.table.Epoch, PG: d.pg, Interval: e.Interval}, ch, off, nil, n, nil)
 	if !d.answered(w, 20*sec) || d.reply(w).Status != StatusOK {
 		d.t.Fatalf("delete of %v answered %+v", ch, d.cl.replies[w])
 	}
@@ -368,7 +370,7 @@ func TestAWriteWaitingOnAMemberWithNoRoomIsAnsweredWithoutIt(t *testing.T) {
 	for _, record := range []uint64{3, 16} {
 		t.Run(fmt.Sprintf("records of %d blocks", record), func(t *testing.T) {
 			t.Parallel()
-			d := newShortRun(t, noRoomSegments, record, false, false, false)
+			d := newShortRun(t, noRoomSegments, record, false, false, 0)
 			const bound = copyShortAfter + 3*fillHeld
 			data, marks := bytes.Repeat([]byte{3}, core.BlockSize), d.marks()
 			d.persist(d.missed, data, bound)
@@ -397,7 +399,7 @@ func TestADiskWithNoRoomReturnsOnceItsDataIsDeleted(t *testing.T) {
 		for _, known := range []bool{false, true} {
 			t.Run(fmt.Sprintf("primary %v, room known %v", own, known), func(t *testing.T) {
 				t.Parallel()
-				d := newShortRun(t, returnSegments, 16, known, own, false)
+				d := newShortRun(t, returnSegments, 16, known, own, 0)
 				d.persist(d.missed, bytes.Repeat([]byte{3}, core.BlockSize), copyShortAfter+4*fillHeld)
 				if _, down := d.det.Down(d.id); !down {
 					t.Fatal("the disk is up after refusing the copy")
@@ -416,12 +418,24 @@ func TestADiskWithNoRoomTakesTheDeletesItMissed(t *testing.T) {
 	for _, own := range []bool{false, true} {
 		t.Run(fmt.Sprintf("primary %v", own), func(t *testing.T) {
 			t.Parallel()
-			d := newShortRun(t, returnSegments, 16, true, own, true)
+			d := newShortRun(t, returnSegments, 16, true, own, 1)
 			marks := d.marks()
 			d.wholeWithin(60 * sec)
 			if n := d.marks() - marks; n != 0 {
 				t.Fatalf("the disk's mark changed %d times", n)
 			}
+		})
+	}
+}
+
+// The same for a chunk deleted in more punches than a peering reply reads: its copy frees room too, so the disk
+// must not wait for that room before it takes the copy.
+func TestADiskWithNoRoomTakesADeleteInManyPiecesItMissed(t *testing.T) {
+	t.Parallel()
+	for _, own := range []bool{false, true} {
+		t.Run(fmt.Sprintf("primary %v", own), func(t *testing.T) {
+			t.Parallel()
+			newShortRun(t, returnSegments, 16, true, own, 32).wholeWithin(60 * 60 * sec)
 		})
 	}
 }

@@ -65,19 +65,34 @@ func (s *Store) peerGated(dst []ChunkPeer, from int, cs *chunkState) []ChunkPeer
 	return dst
 }
 
-// emptyWalk is the most punched runs of a chunk emptyAfter reads: each chunk of a peering reply costs the disk's loop that.
-const emptyWalk = 16
+// Each chunk of a peering reply costs the disk's loop a walk of its punched runs, about 50 ns a run. emptyWalk is the
+// most emptyAfter reads of every chunk, and emptySpare the most a whole reply reads past those: every run of 128 chunks
+// punched block by block.
+const (
+	emptyWalk  = 16
+	emptySpare = 128 * core.BlocksPerChunk
+)
+
+// PGChunks is pgChunks with emptySpare.
+func (x *Index) PGChunks(dst []ChunkPeer, pool core.PoolID, pg, pgs uint32) []ChunkPeer {
+	return x.pgChunks(dst, pool, pg, pgs, emptySpare)
+}
 
 // emptyAfter reports whether the live map of the chunk with key prefix, whose entry it stands on, holds no
-// block: none was written, or every one was punched since. One of more than emptyWalk punched runs is taken to
-// hold some. It leaves it past the entry.
-func emptyAfter(it *lsm.Iter, prefix []byte) bool {
+// block: none was written, or every one was punched since. It takes the runs past emptyWalk out of
+// spare, and a chunk of more than are left to hold some. It leaves it past the entry.
+func emptyAfter(it *lsm.Iter, prefix []byte, spare *int) bool {
 	n := 0
 	for ok := it.Next(); ok && len(it.Key()) >= frozenKeySize && bytes.HasPrefix(it.Key(), prefix) && binary.BigEndian.Uint64(it.Key()[chunkKeySize:]) == 0; ok = it.Next() {
-		if e, ok := decodeExtent(it.Key(), it.Value()); ok && e.LBA != 0 || n == emptyWalk {
+		if e, ok := decodeExtent(it.Key(), it.Value()); ok && e.LBA != 0 {
 			return false
 		}
-		n++
+		if n++; n > emptyWalk {
+			if *spare == 0 {
+				return false
+			}
+			*spare--
+		}
 	}
 	return true
 }
