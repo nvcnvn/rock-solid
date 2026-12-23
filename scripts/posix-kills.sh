@@ -375,6 +375,20 @@ INSERT INTO pgbench_history (tid, bid, aid, delta, mtime, filler) VALUES (:tid, 
 INSERT INTO seen VALUES (:run, :client_id, :seq);
 COMMIT;
 END
+	# KILLS_LOAD=insert only appends, beside reads of a table no transaction writes, which turn the server's cache over: a
+	# file that a kill cut short is then extended again by a transaction that reads none of it.
+	[ "${KILLS_LOAD:-}" != insert ] || cat >"$work/kills.sql" <<'END'
+\set seq :seq + 1
+\set a random(1, 100000 * :scale)
+\set b random(1, 100000 * :scale)
+\set c random(1, 100000 * :scale)
+\set d random(1, 100000 * :scale)
+SELECT sum(abalance) FROM pgbench_accounts WHERE aid IN (:a, :b, :c, :d);
+BEGIN;
+INSERT INTO pgbench_history (tid, bid, aid, delta, mtime, filler) VALUES (1, 1, :a, 0, CURRENT_TIMESTAMP, ':run/:client_id/:seq');
+INSERT INTO seen VALUES (:run, :client_id, :seq);
+COMMIT;
+END
 	cat >"$work/check.sql" <<'END'
 SET enable_indexscan = off; SET enable_indexonlyscan = off; SET enable_bitmapscan = off;
 SELECT 'sums', (SELECT sum(abalance) FROM pgbench_accounts), (SELECT sum(tbalance) FROM pgbench_tellers),

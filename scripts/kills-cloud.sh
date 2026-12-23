@@ -18,5 +18,5 @@ git archive HEAD | tar -x -C /home/rsrun/repo
 sed -i '/^expected+=("[a-z]*-kills:/d' /home/rsrun/repo/scripts/posix.sh
 chown -R rsrun: /home/rsrun/repo
 gobin=$(dirname "$(readlink -f "$(command -v go)")")
-exec sudo -u rsrun -H env PATH="$gobin:$PATH" KILLS_ROUNDS="${1:-2}" RS_POSIX_MINUTES=60 RS_POSIX_BASE=/home/rsrun/pk \
+exec sudo -u rsrun -H env PATH="$gobin:$PATH" KILLS_ROUNDS="${1:-2}" KILLS_LOAD="${KILLS_LOAD:-}" RS_POSIX_MINUTES=60 RS_POSIX_BASE=/home/rsrun/pk \
 	bash -c 'cd ~/repo && exec scripts/posix.sh pgbench-kills'
