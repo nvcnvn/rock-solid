@@ -83,3 +83,58 @@ func TestAReadersCloseIsExcusedUnderTheFaultThatFailedAWritersRelease(t *testing
 		}
 	}
 }
+
+// A read through a handle opened while a commit of the mount's own ran is excused under the fault that
+// failed the commit, though that came before the open, and under none before the commit. Seed 85900375588 of the
+// truncate run recreating files:
+//  1. a writer closes with no FLUSH, and its release's commit waits for a purge;
+//  2. another process opens the file, which waits for no commit;
+//  3. a Read of the commit's fails, and every open handle, the new one too, hears of the loss;
+//  4. a read through it fails EIO until its fsync or close reports the loss.
+func TestAReadIsExcusedUnderTheFaultThatFailedACommitItsOpenRanBeside(t *testing.T) {
+	for _, c := range []struct {
+		fault core.Tick
+		wants bool
+	}{{25, true}, {15, false}, {0, false}} {
+		h := newMount(t, Config{})
+		ino, writer := flushed(h)
+		h.ok(h.write(ino, writer, 64, words(2, 64, 64)))
+		h.truncatedElsewhere(ino)
+
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}}
+		r.hist = sim.NewHistory(r.s, 1)
+		d := &daemon{r: r, g: &Mount{m: h.m}}
+		r.ds = []*daemon{d}
+		if c.fault != 0 {
+			r.faultAt[0] = []core.Tick{c.fault}
+		}
+		r.s.Advance(20)
+		h.held = true
+		h.release(ino, writer)
+		r.seeOwnCommits(d)
+		h.settle()
+		open := h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino})
+		h.settle()
+		o, err := fuseproto.DecodeOpen(h.ok(open))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.s.Advance(30)
+		polls := h.reads
+		h.reads, h.held = nil, false
+		for _, rd := range polls {
+			h.m.ReadFailed(&h.ctx, rd.Token, &h.out)
+		}
+		h.serve()
+		r.seeOwnCommits(d)
+
+		r.s.Advance(40)
+		i := r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileRead | ino<<8, 0, 64})
+		h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: o.Fh, Size: 64}), EIO)
+		r.hist.Complete(i, [sim.OpWords]uint64{uint64(EIO)})
+		pr := &runProc{d: d, p: &sim.Process{}, open: true, ino: ino, openAt: 27}
+		if got := r.excused(pr, r.hist.Ops()[i], int32(EIO)); got != c.wants {
+			t.Errorf("a fault at %d, a commit from 20 to 30: the read at 40 through a handle opened at 27 excused %v, want %v", c.fault, got, c.wants)
+		}
+	}
+}
