@@ -34,7 +34,7 @@ func TestReviewAGiveUpLosesNoWriteOneDiskStillHolds(t *testing.T) {
 }
 
 func reviewPairs(t *testing.T, a int) {
-	silent, late, mixed := 0, 0, 0
+	silent, late, mixed, differ := 0, 0, 0, 0
 	{
 		for b := range reviewWrites {
 			tbl := rtable(1, 2)
@@ -109,9 +109,14 @@ func reviewPairs(t *testing.T, a int) {
 			c.untilActive()
 			c.runFor(5 * RetryAfter)
 			check("after the second give-up", false)
+			if slices.ContainsFunc(reviewWrites, func(w reviewWrite) bool {
+				return reviewHolds(c, 0, w.chunk, w.block) != reviewHolds(c, 1, w.chunk, w.block)
+			}) {
+				differ++
+			}
 		}
 	}
-	t.Logf("%d reads unfound after a first give-up, %d reads past a record both disks lost, %d reads after a second give-up without a write one disk held", late, silent, mixed)
+	t.Logf("%d reads unfound after a first give-up, %d reads past a record both disks lost, %d reads after a second give-up without a write one disk held, %d of %d pairs end with two copies that differ", late, silent, mixed, differ, len(reviewWrites))
 }
 
 // The one disk left passed one lost record, any of them. After both give-ups each block reads its last write, but for what
@@ -279,4 +284,26 @@ func reviewSecondGiveUp(t *testing.T) *rcluster {
 		c.runFor(100 * RetryAfter)
 	}
 	return c
+}
+
+// reviewHolds is the first byte node d's disk maps at a block of PG 0's chunk ch.
+func reviewHolds(c *rcluster, d int, ch, block uint32) byte {
+	e, ok := c.reps[d].Store().Index().Lookup(testPool, chunkIn(pg0, 1, ch), uint16(block))
+	if !ok || e.LBA == 0 {
+		return 0
+	}
+	return c.s.Node(uint32(d)).Disk(0).Read(e.LBA+core.LBA(uint16(block)-e.First), 1)[0]
+}
+
+// The rule before #419 refuses the give-up of this PG, so its copies could not come to differ this way.
+func TestReviewTheOldRuleRefusesTheGiveUpOfTwoMuteDisks(t *testing.T) {
+	e := &PGEntry{Interval: 2, Activated: 1, Members: []Member{{Disk: 1}, {Disk: 2}}, Past: []PastInterval{{Interval: 1, MinLive: 2, Members: []Member{{Disk: 1}, {Disk: 2}}}}}
+	lead := &LeadState{Interval: 2, Lost: []uint32{1, 2}}
+	none := func(uint32) bool { return false }
+	if _, err := checkGiveUp(pg0, e, none, lead, placementPlants{lostNotStopped: true}); !errors.Is(err, ErrNothingLost) {
+		t.Errorf("the old rule: %v", err)
+	}
+	if _, err := checkGiveUp(pg0, e, none, lead, placementPlants{}); err != nil {
+		t.Errorf("the new rule: %v", err)
+	}
 }
