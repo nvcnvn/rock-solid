@@ -259,6 +259,7 @@ func (r *fsRun) besideUntold(pr *runProc, op sim.Op) bool {
 // setup, ENOENT from an open overlapping a gap of the name it opened, or ESTALE where its walk
 // again met another gap, as the kernel walks once more only; ENOSPC from any call but
 // an open or a write under a flush of its file refused since the handle's open or last report;
+// ENOSPC from a write or copy of bytes a full disk refused while it ran (refusedThrough);
 // and, in a sized run, ENOSPC from a write longer than the least room its mount's figures left while it ran.
 func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	k, kind := pr.d.k, op.Input[0]&0xff
@@ -278,6 +279,9 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 		return true
 	}
 	if errno == int32(ENOSPC) && kind != sim.FileWrite && kind != sim.FileAppend && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {
+		return true
+	}
+	if errno == int32(ENOSPC) && r.refusedThrough(k, op) {
 		return true
 	}
 	if errno == int32(ENOSPC) && kind == sim.FileWrite && r.sizing && r.roomLeft(k, op.Invoke, op.Complete) < op.Input[2] {
@@ -689,7 +693,7 @@ func TestTheAdversaryCatchesAReadPastAWrite(t *testing.T) {
 				a = core.NewRand(seed ^ kernelSeed)
 			}
 			return k, a
-		}, 0)
+		}, 0, bigDisks)
 		r.inv.Only(invOwnWrites)
 		return breaks(r.run(), invOwnWrites)
 	}

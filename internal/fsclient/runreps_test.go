@@ -235,6 +235,14 @@ type devRep struct {
 	opened  bool
 	// table is the key of the session table the device was handed.
 	table uint64
+	// blocks is its disk's size. A small disk has fl for its filler, fullAt when it was last at its
+	// write_limit, on the device's clock, and adds the session of each write that came in to add data.
+	blocks uint64
+	fl     diskFill
+	fullAt core.Tick
+	adds   map[sentID]uint64
+	// jobs are its store's jobs not yet installed.
+	jobs []dueJob
 }
 
 func (dv *devRep) boot(n *sim.Node) {
@@ -245,7 +253,7 @@ func (dv *devRep) boot(n *sim.Node) {
 		cfg := storetest.Config()
 		cfg.Log.NoReserve = false
 		dv.out.Reset()
-		dv.d = nodepkg.NewDevice(ctx, nodepkg.DeviceConfig{Device: uint64(dv.i) + 1, Blocks: runBlocks, Class: "ssd", Loop: 0, Store: cfg,
+		dv.d = nodepkg.NewDevice(ctx, nodepkg.DeviceConfig{Device: uint64(dv.i) + 1, Blocks: dv.blocks, Class: "ssd", Loop: 0, Store: cfg,
 			Seed: rng.Uint64(), Group: 1, Ctl: core.NodeID{Node: devAt(dv.i).Node, Loop: 1}}, &dv.out)
 		return dv.finish(ctx, acts)
 	})
@@ -258,8 +266,13 @@ func (dv *devRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action)
 	if a, ok := dv.r.belowMinLive(ctx, ev); ok {
 		return append(acts, a)
 	}
+	dv.sum(ctx)
 	dv.out.Reset()
-	dv.d.OnEvent(ctx, ev, &dv.out)
+	if id, planted := dv.noteWrite(ctx, ev); planted {
+		dv.refuseNow(ctx, ev, id)
+	} else {
+		dv.d.OnEvent(ctx, ev, &dv.out)
+	}
 	return dv.finish(ctx, acts)
 }
 
@@ -276,7 +289,17 @@ func (dv *devRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
 	if dv.out.Failed {
 		panic(fmt.Sprintf("device %d failed", dv.i))
 	}
-	return append(acts, dv.out.Actions...)
+	dv.sum(ctx)
+	dv.take(ctx)
+	for i := range dv.out.Actions {
+		if dv.small() {
+			dv.judge(ctx, &dv.out.Actions[i])
+		}
+		if !dv.filled(ctx, &dv.out.Actions[i]) {
+			acts = append(acts, dv.out.Actions[i])
+		}
+	}
+	return acts
 }
 
 // runTable places pool 1's four PGs, of one member each, on disks 1, 2, 3 and 1.
@@ -300,7 +323,7 @@ func (r *fsRun) tend() {
 	ds := make([]meta.DiskAddr, 3)
 	tbl := runTable()
 	for i, dv := range r.devs {
-		ds[i] = meta.DiskAddr{Disk: uint32(i) + 1, Log: dv.log, At: devAt(i), Blocks: runBlocks, Reserve: dv.reserve}
+		ds[i] = meta.DiskAddr{Disk: uint32(i) + 1, Log: dv.log, At: devAt(i), Blocks: dv.blocks, Reserve: dv.reserve}
 	}
 	for i, dv := range r.devs {
 		n := r.s.Node(devAt(i).Node)
