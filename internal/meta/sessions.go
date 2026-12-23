@@ -416,6 +416,8 @@ func (c *Control) waitOf(tm *sessTimer) core.Tick {
 	switch {
 	case c.plant.evictAtOnce && tm.evict:
 		return 0
+	case core.Mut == 8:
+		return 2_000_000
 	case c.plant.countOnOwnClock:
 		return SessionLease
 	case tm.wait == 0 && c.plant.deadWaitLease:

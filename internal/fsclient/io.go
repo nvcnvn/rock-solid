@@ -418,7 +418,7 @@ func (m *Machine) wrote(o *op, out *Output) {
 // It waits first for the WRITEs of its bytes the kernel sent before it, whose pages the kernel
 // may have dropped after it copied them in.
 func (m *Machine) read(o *op, out *Output) {
-	if o.step == 0 && o.req.Opcode == fuseproto.OpRead && !m.plant.readPastWrite && m.behindWrite(o) {
+	if o.step == 0 && o.req.Opcode == fuseproto.OpRead && !m.plant.readPastWrite && core.Mut != 12 && m.behindWrite(o) {
 		m.behind = append(m.behind, o)
 		return
 	}
@@ -809,7 +809,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		if n != nil {
 			n.reached(m.handles[o.req.Fh])
 		}
-		if n == nil || (!n.wrote || m.plant.syncsNothing || m.readersFlush(&o.req)) && !m.fenced(&o.req) {
+		if n == nil || (!n.wrote || m.plant.syncsNothing || core.Mut == 2 || m.readersFlush(&o.req)) && !m.fenced(&o.req) {
 			m.empty(o, out)
 			return
 		}

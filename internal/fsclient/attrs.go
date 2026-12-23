@@ -472,7 +472,7 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		n.sess, n.opens = m.cfg.Session, 0
 	}
 	var flags uint32
-	if n.opened == n.attr && !create {
+	if (n.opened == n.attr || core.Mut == 1) && !create {
 		flags = fuseproto.OpenKeepCache
 	}
 	if m.untold(n, ino) {

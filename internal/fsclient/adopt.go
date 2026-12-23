@@ -159,6 +159,9 @@ func (m *Machine) lost(r *fuseproto.Request) fuseproto.Errno {
 	}
 	e := cmp.Or(h.lost, EIO)
 	h.lost, h.failed, m.changed = 0, u, true
+	if core.Mut == 10 {
+		return 0
+	}
 	if m.plant.lossKept {
 		h.lost = e
 	}
@@ -242,7 +245,7 @@ func (m *Machine) Locks(dst []Lock) []Lock {
 // predecessor's last change of it may have applied or not, so the key is read back, and set to
 // the strongest mode the owners hold.
 func (m *Machine) adoptLocks(locks []Lock, out *Output) {
-	if m.plant.locksDropped {
+	if m.plant.locksDropped || core.Mut == 11 {
 		return
 	}
 	for _, l := range locks {

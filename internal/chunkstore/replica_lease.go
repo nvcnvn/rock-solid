@@ -49,7 +49,7 @@ func (r *Replica) readable(ctx *core.Context, p *PoolTable, e *PGEntry) bool {
 	if e.live() < int(p.MinLive) && !r.plant.readBelowMinLive {
 		return false
 	}
-	if r.plant.noLeaseCheck {
+	if r.plant.noLeaseCheck || core.Mut == 4 {
 		return true
 	}
 	t := lease.Now(ctx)

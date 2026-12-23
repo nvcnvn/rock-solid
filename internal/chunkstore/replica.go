@@ -1194,7 +1194,7 @@ func (r *Replica) memberUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 	id := r.newReq(storeReq{kind: reqMember, peer: ev.Peer, msgID: u.ID, pg: u.PG.PG, chunk: u.Chunk, version: u.Version, recover: recover, source: u.Source, interval: u.PG.Interval})
 	req := Request{ID: id, Pool: u.PG.PG.Pool, Chunk: u.Chunk, Off: u.Off, Len: u.Len, Buf: ev.Msg.Buf, Epoch: u.Snapshot, Version: u.Version, Session: u.Session,
 		Incarnation: u.Incarnation, Request: u.Request, Oldest: u.Oldest, PGs: uint32(len(p.PGs))}
-	if r.plant.memberNoFence {
+	if r.plant.memberNoFence || core.Mut == 5 {
 		req.Session = 0
 	}
 	if recover {
