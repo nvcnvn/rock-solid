@@ -27,9 +27,9 @@
 #                                       under each of them is rejected at a line
 #   scripts/conform.sh plants purge     the purge plants alone: over COUNT seeds (default 10) from FIRST the traces
 #                                       of the purge model's runs pass, and under each plant some seed's is
-#                                       rejected at a line
+#                                       rejected at a line, as is each scripted one
 #   scripts/conform.sh plants resend|slow|rest|rest1|rest2
-#                                       a part of the plants: the resend plants; the primary-change
+#                                       a part of the plants: the resend plants and the scripted purge plants; the primary-change
 #                                       plants of pslow, then the late repair, voter and lease plants; the other
 #                                       primary-change plants, or those of them named before "o" (rest1)
 #                                       or from it (rest2), as the gate's four jobs run them
@@ -501,10 +501,13 @@ recallplants() {
 
 # purgeplants checks the traces of the purge model's runs, and that under each plant of internal/meta's
 # registryPlants and runPlants and internal/fsclient's truncatePlants some seed's is rejected at a line. A plant changes few seeds' runs, so one alone may pass.
+# With an argument it checks purgeScripts' one trace of each rule instead, which seconds do.
 purgeplants() {
+	local tests='TestConformPurge.*|TestPurge(Truncate)?PlantsKeepTraces' pkgs='./internal/meta ./internal/fsclient'
+	[ -z "${1:-}" ] || { tests=TestConformScriptedPurge pkgs=./internal/meta; }
 	rm -f "$tmp"/traces/*
-	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -count=1 -timeout 60m ./internal/meta ./internal/fsclient \
-		-run '^(TestConformPurge.*|TestPurge(Truncate)?PlantsKeepTraces)$' -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
+	CONFORM_DIR=$tmp/traces CONFORM_PLANTS=${1:-} GOMEMLIMIT=4GiB go test -count=1 -timeout 60m $pkgs \
+		-run "^($tests)\$" -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
 	go build -o "$tmp/purgedata" ./tools/purgedata
 	each plain "$tmp"/traces/purge-*.trace
 	for f in "$tmp"/traces/purge-*.trace; do
@@ -513,7 +516,7 @@ purgeplants() {
 		cat "$tmp/check/$name/line"
 		grep -q '^ok' "$tmp/check/$name/line" || failed=1
 	done
-	for plant in $(printf '%s\n' "$tmp"/traces/purge-plant-*.trace | sed 's/.*purge-plant-//;s/-[0-9]*\.trace$//' | sort -u); do
+	for plant in $(printf '%s\n' "$tmp"/traces/purge-plant-*.trace | sed 's/.*purge-plant-//;s/-[^-]*\.trace$//' | sort -u); do
 		rejected=0 traces=0 first=
 		for f in "$tmp"/traces/purge-plant-"$plant"-*.trace; do
 			name=$(basename "$f" .trace)
@@ -539,6 +542,7 @@ purgeplants() {
 
 if [ "${1:-}" = plants ] && { [ "${2:-}" = lease ] || [ "${2:-}" = recall ] || [ "${2:-}" = purge ]; }; then
 	failed=0
+	[ "$2" != purge ] || purgeplants scripted
 	"${2}plants"
 	! late || failed=1
 	exit $failed
@@ -636,6 +640,7 @@ if [ "${1:-}" = plants ]; then
 			passed "$plant"
 		fi
 	done
+	[ "$part" != resend ] || purgeplants scripted
 	case $part in resend | rest | rest1 | rest2)
 		! late || failed=1
 		exit $failed
@@ -708,6 +713,7 @@ if [ "${1:-}" = plants ]; then
 	coverage "$tmp"/traces/voters-*.trace
 	leaseplants
 	recallplants
+	purgeplants scripted
 	purgeplants
 	! late || failed=1
 	exit $failed
