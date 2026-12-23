@@ -8,13 +8,13 @@ go test -c -o /tmp/before ./cmd/rock-solid
 cd cmd/rock-solid
 n=0
 round() {
-	for w in before after after before; do
+	for w in ${ORDER:-before after after before}; do
 		n=$((n + 1))
 		RS_URING_DIR=$2/roomfix-bench-$n SHARE_FLIGHT=$3 SHARE_GB=$4 /tmp/$w -test.v -test.timeout 9m -test.run '^TestShareThroughput$' > /tmp/$w.log 2>&1 || { echo "$1 $w failed"; grep -vE "facts \{|RESULT" /tmp/$w.log | cut -c1-600 | head -40; bad=1; }
 		grep -E "RESULT|closes|^--- " /tmp/$w.log | sed "s/^/$1 $w /"
 	done
 }
-round disk $HOME 32 3
-round disk8 $HOME 8 3
-round mem8 /dev/shm 8 2
+round mem8 /dev/shm 8 1
+round mem32 /dev/shm 32 1
+ORDER=after round disk $HOME 32 3
 exit ${bad:-0}

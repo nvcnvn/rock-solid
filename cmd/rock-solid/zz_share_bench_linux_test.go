@@ -34,6 +34,7 @@ type benchClient struct {
 	bad            int
 	lost           int
 	seen           []string
+	closes         map[string]int
 }
 
 func (b *benchClient) next(ctx *core.Context) {
@@ -176,6 +177,11 @@ func TestShareThroughput(t *testing.T) {
 					for end := time.Now().Add(20 * time.Second); len(b.sent) > 0 && time.Now().Before(end); {
 						b.l.Pass()
 					}
+					td.Links(func(l tcp.Link) {
+						if l.Lost != 0 || l.Why != 0 {
+							b.closes = map[string]int{fmt.Sprintf("%v errno %v", l.Why, l.Errno): 1}
+						}
+					})
 					kn.Close()
 					done <- k
 				}()
@@ -209,7 +215,13 @@ func TestShareThroughput(t *testing.T) {
 					}
 				}
 			}
-			t.Logf("closes so far %v", why)
+			own := map[string]int{}
+			for _, b := range bs {
+				for w, n := range b.closes {
+					own[w] += n
+				}
+			}
+			t.Logf("closes so far %v, clients' own %v", why, own)
 			t.Logf("RESULT clients %d size %d KiB: %.1f MiB/s, %.0f writes/s, slowest %d ms, least client %.1f MiB/s, bad %d, unanswered %d, links lost %d", clients, size>>10, float64(total)/float64(secs)/(1<<20),
 				float64(total)/float64(secs)/float64(size), worst/1000, float64(least)/float64(secs)/(1<<20), bad, left, lost)
 		}
