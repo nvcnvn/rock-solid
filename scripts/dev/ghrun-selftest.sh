@@ -269,8 +269,9 @@ done
 # A base that main went on without ends the lander at once: pushed again as a commit that landed, or landed as another commit after it passed.
 # Blog commits on main do not. After 3 hours the lander is taken for one that waits for ever.
 git checkout -q --detach main; echo z >z; git add z; git commit -qm "base, again"; new=$(git rev-parse HEAD)
-git checkout -q --detach main; mkdir -p blogs; echo p >blogs/p.md; git add blogs; git commit -qm post; blog=$(git rev-parse HEAD); git checkout -q main
-for c in "replaced:cancelled:$new:2" "landed as another commit:success:$new:2" "a blog commit:success:$blog:waits"; do
+git checkout -q --detach main; mkdir -p blogs; echo p >blogs/p.md; git add blogs; git commit -qm post; blog=$(git rev-parse HEAD)
+git cherry-pick "$base" >/dev/null; git mv scripts/private-check.sh blogs/moved.md; git commit -qm "a file moved into blogs/"; moved=$(git rev-parse HEAD); git checkout -q main
+for c in "replaced:cancelled:$new:2" "landed as another commit:success:$new:2" "a file moved into blogs/ after it landed:success:$moved:2" "a blog commit:success:$blog:waits"; do
 	IFS=: read -r what one on rc <<<"$c"
 	reset; git push -qf origin "$on":main
 	run 77 gate gate/base "$base" completed:$one; run 78 gate gate/top "$top" completed:success; run 79 gate gate/base "$new" completed:success

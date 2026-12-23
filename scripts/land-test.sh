@@ -23,7 +23,7 @@ case "$1 $2" in
 	if [[ -f $FAKE/refuse-$3 ]]; then exit 1
 	elif [[ -f $FAKE/fail-$3 ]]; then rm "$FAKE/fail-$3"; echo "HTTP 502: Bad Gateway" >&2; exit 1
 	elif [[ -f $FAKE/jobs-$3 ]]; then cat "$FAKE/jobs-$3"
-	else printf '1\t%s\tsuccess\n' "$3"; fi ;;
+	else job=${3%%[0-9]*}; printf '1\t%s\tsuccess\n' "${job:-posix}"; fi ;;
 "workflow run")
 	echo "$*" >>"$FAKE/dispatched"
 	if [[ -z ${FAKE_IGNORE:-} ]]; then printf '%s\tcompleted\tsuccess\n' "$3" >>"$FAKE/runs"; fi ;;
@@ -134,6 +134,7 @@ skipped="${head}4\tlint\tsuccess\n5\tmodels (\${{ matrix.name }})\tskipped\n"
 gatejobs="${skipped}6\tgate\tsuccess\n" expect 0 "$all" 0 "would land"
 gatejobs="${skipped}6\tgate\tfailure\n" expect 1 "$all" 0 "gate's job gate is failure"
 posixjobs='1\tposix\tskipped\n' expect 1 "$all" 0 "posix ran no job"
+posixjobs='1\tposix\tskipped\n2\tparity (nfs)\tsuccess\n' expect 1 "$all" 0 "posix's job posix is not success"
 # A gate whose failed job cancelled the rest (gate.yml's gh run cancel) failed; it was not cancelled.
 gatejobs="${head}4\tlint\tsuccess\n5\tmodels (a/ci.cfg)\tfailure\n6\tgate\tcancelled\n" \
 	expect 1 "gate\tcompleted\tcancelled\nposix\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n" 0 "gate is failure"
@@ -211,6 +212,16 @@ gate=bm expect 1 "$all" 0 "no recent commit of it differs from main only under b
 echo x >internal/node/bg.go && branch bg
 mainmoves blogs/z.md internal/node/z.go
 gate=bg expect 1 "$all" 0 "no recent commit of it differs from main only under blogs/"
+# A file that main moved into blogs/ is gone from where it was, which is no change of blogs/ alone.
+seq 50 >internal/node/moved.go && git add . && git commit -q -m "main: moved.go" && git push -q origin main
+echo x >internal/node/br.go && branch br
+git mv internal/node/moved.go blogs/moved-code.md && git commit -q -m "main: moved.go to blogs/" && git push -q origin main
+gate=br expect 1 "$all" 0 "main holds a commit it has not, of more than blogs/: internal/node/moved.go"
+# Nor does a gate on a commit that main reverted since bring that commit back.
+echo x >internal/node/bad.go && git add . && git commit -q -m "main: bad.go" && git push -q origin main
+echo x >internal/node/rv.go && branch rv
+git revert --no-edit HEAD >/dev/null && git push -q origin main
+gate=rv expect 1 "$all" 0 "main holds a commit it has not, of more than blogs/: internal/node/bad.go"
 
 # After a gate lands, land.sh deletes on origin the gate branches main now holds, keeping their remote-tracking refs: not one
 # under a gate that may still land (dm, stacked on dl, whose lander waits), until that one lands too; not one whose own run is
