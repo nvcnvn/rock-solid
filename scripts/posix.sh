@@ -293,7 +293,7 @@ serve_mount() {
 	# xfstests runs each test in a systemd scope, which it stops after the test with every process
 	# started there: a node a test's mount starts gets a scope of its own.
 	local scope=()
-	! command -v systemd-run >/dev/null || scope=(systemd-run --quiet --scope --collect)
+	[ ! -d /run/systemd/system ] || ! command -v systemd-run >/dev/null || scope=(systemd-run --quiet --scope --collect)
 	setsid "\${scope[@]}" "\$rs" node -node \$id -admin 127.0.0.1:\$((port + 2001 + 2 * id)) -role client -ctl "\$ctl" -listen 127.0.0.1:\$((port + 2000 + 2 * id)) -peers "\$storage" \\
 		-mount "\$volume:\$dir" -holder "\$holder" -recorder "\$work/recorder-\$id" >>"\$work/node-\$id.log" 2>&1 </dev/null &
 	echo \$! >"\$work/pids/\$1"
