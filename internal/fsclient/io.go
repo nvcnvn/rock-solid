@@ -211,7 +211,8 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 }
 
 // raised moves a WRITE on: its wait for the file's purge, its alloc_end raise, by 1, 2, 4, … up
-// to 16 chunks a file, committing the size written so far, then its chunk write.
+// to 16 chunks a file, committing the size written so far, then its chunk write. A direct WRITE's
+// commits no size: it may count a part of its own call, which the kernel undoes if the call fails.
 func (m *Machine) raised(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
@@ -278,7 +279,9 @@ func (m *Machine) raised(o *op, out *Output) {
 		inc := max(n.step, 1)
 		b := a
 		b.Raise(o.req.Offset/core.ChunkSize, (o.req.Offset+uint64(o.req.Size)-1)/core.ChunkSize, inc)
-		b.Size = max(a.Size, n.written)
+		if o.req.Flags&openDirect == 0 {
+			b.Size = max(a.Size, n.written)
+		}
 		o.step = writeRaise
 		if m.clears(o, n, &b, out) {
 			return

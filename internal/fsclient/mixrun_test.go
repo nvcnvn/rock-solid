@@ -66,9 +66,7 @@ type mixRun struct {
 	// commits are the increments let go of, by their write IDs.
 	commits map[uint64][]counted
 	appends map[uint64][]appendRec
-	// logs are the inodes appended to.
-	logs  map[uint64]bool
-	holds []hold
+	holds   []hold
 	// letGos are the history indexes of the calls letting go of a lock, an unlock or a holder's
 	// close, from their invocation.
 	letGos []int
@@ -167,7 +165,7 @@ func newMixRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r := newFSRun(t, seed, p)
 	r.tape = sim.NewTape(r.s)
 	m := &mixRun{procs: map[*runProc]*mixProc{}, val: map[uint64]uint64{}, closes: map[uint64]map[int][]rangeClose{},
-		commits: map[uint64][]counted{}, appends: map[uint64][]appendRec{}, logs: map[uint64]bool{}}
+		commits: map[uint64][]counted{}, appends: map[uint64][]appendRec{}}
 	r.mix = m
 	n := 3 + int(r.rng.Below(2))
 	for k := 2; k < n; k++ {
@@ -418,7 +416,6 @@ func (r *fsRun) mixTake(pr *runProc, s *mixProc, i int) {
 	m, op := r.mix, r.hist.Ops()[i]
 	if op.Input[0]&0xff == sim.FileOpen && op.Output[0] == 0 {
 		s.ino = op.Output[1]
-		m.logs[s.ino] = m.logs[s.ino] || s.profile == mixAppend
 	}
 	r.tape.Record(s.ino, uint64(pr.client), pr.d.k, "client %d on daemon %d: %s", pr.client, pr.d.k, appendOp(nil, i, op))
 	if op.Output[0] != 0 {

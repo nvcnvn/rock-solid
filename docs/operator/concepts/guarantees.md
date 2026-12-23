@@ -78,9 +78,8 @@ line is linked; this page says what to expect.
   can fall short of where the record went.
   A node whose processes keep passing the lock among themselves can keep another node's waiter waiting.
   ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
-- **An `O_DIRECT` write that fails can leave part of itself at the file's end,** if something read the
-  file's size while it ran or since the node's last append under a lock, or the node's daemon restarted just
-  then. What was acknowledged before stays.
+- **After an `O_DIRECT` write that fails, any part of it may be in the file, at its place.** This includes one
+  with `O_DSYNC`. What was acknowledged before it stays, on every node.
   ([Failed direct writes](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/failed-direct-writes.md#failed-direct-writes))
 - **A large `O_DIRECT` append cut by a daemon restart can land in the wrong place,** when the call is so
   large that Linux had not sent all of it yet (about 8 MiB). The next `fsync` fails with `EIO`; write the
@@ -91,7 +90,7 @@ line is linked; this page says what to expect.
   apart. Read the file's size (`fstat`), then call it again. The mount's log and its `callers` fact
   (`rock-solid facts <node>`) say when a whole node is affected.
   In those same cases, and for 32-bit programs, one very rare loss is left. All of this must happen: the file
-  is open with `O_DIRECT`; another node adds to it and syncs; a write past the old end then fails on this node;
+  is open with `O_DIRECT`; another node adds to it; a write past the old end then fails on this node;
   and either Linux had thrown away the new size it was just told (another write on the node ended at the same
   moment) and fails the write by itself, as for a bad buffer, or the daemon restarts between the failure and
   Linux's truncate. The other node's bytes past the old end are then cut off.

@@ -44,10 +44,6 @@ func (r *fsRun) purged() error {
 	if s == nil || r.truncating {
 		return nil
 	}
-	// The kernel undoes a failed direct append of the log by a truncate, which lowers alloc_end too.
-	if r.mix != nil {
-		maps.DeleteFunc(r.last, func(ino uint64, _ map[uint64]bool) bool { return r.mix.logs[ino] })
-	}
 	return purgeMisses(s.Scan, r.last, r.freed)
 }
 
