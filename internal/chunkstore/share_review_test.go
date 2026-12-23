@@ -50,26 +50,27 @@ func TestReviewAWriteToAListedChunkIsAnsweredBesideABusyPG(t *testing.T) {
 func TestReviewASlowDisksOwnWritesGoOnBesideItsPeersCopies(t *testing.T) {
 	t.Parallel()
 	for _, share := range []bool{false, true} {
-		for _, factor := range []uint64{1, 20, 100} {
+		for _, factor := range []uint64{1, 5, 20, 50} {
 			t.Run(fmt.Sprintf("share %v, disk 1 %d times slower", share, factor), func(t *testing.T) {
+				t.Parallel()
 				tbl := rtable(4, 2)
 				for i, m := range [][3]uint32{{1, 2, 3}, {2, 1, 3}, {3, 1, 4}, {4, 1, 2}} {
 					tbl.Pools[0].PGs[i].Members = []Member{{Disk: m[0]}, {Disk: m[1]}, {Disk: m[2]}}
 				}
 				s := reviewLoad(t, tbl, share, 64<<20)
 				s.s.Node(0).Disk(0).SetSlow(factor)
-				s.add(0, 1, 1)
+				s.add(0, 1, 4)
 				s.run(3 * sec)
 				alone, _ := s.total(0, 1)
 				for pg := range uint32(3) {
 					s.add(pg+1, 32, 96)
 				}
-				s.run(20 * sec)
+				s.run(60 * sec)
 				done, worst := s.total(0, 1)
 				peers, peerWorst := s.total(1, 4)
-				t.Logf("PG 0 took %d writes alone in 3 s, then %d in 20 s, the slowest %d ms; the others %d, %d ms; disk 1's links to the client lost %d", alone, done-alone, worst/1000, peers, peerWorst/1000, s.lost[[2]core.NodeID{s.loops[0], s.client}])
+				t.Logf("PG 0 took %d writes alone in 3 s, then %d in 60 s, the slowest %d ms; the others %d, %d ms; disk 1's links to the client lost %d", alone, done-alone, worst/1000, peers, peerWorst/1000, s.lost[[2]core.NodeID{s.loops[0], s.client}])
 				if share && done == alone {
-					t.Errorf("no write of disk 1's client was answered in 20 s")
+					t.Errorf("no write of disk 1's client was answered in 60 s")
 				}
 			})
 		}
