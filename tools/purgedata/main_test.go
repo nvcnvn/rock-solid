@@ -31,12 +31,12 @@ func TestATxnIsALineOfWhatTheFirstReplicaToApplyItLeft(t *testing.T) {
 	const at = core.ChunkSize
 	d := lines(t, rec(0, 0, trace.PurgeBegins, 5, 0, 0),
 		rec(1, 0, trace.PurgeTxn, 9, 0, 5), rec(1, 7, trace.PurgeSize, 2*at+100, 1, 0), rec(1, 7, trace.PurgeAlloc, 4, 1, 2),
-		rec(1, 7, trace.PurgeEntry, 40, 3, 1), rec(1, 7, trace.PurgeEntryHole, 1, 2, 0),
+		rec(1, 7, trace.PurgeEntry, 40, 3, 0), rec(1, 7, trace.PurgeEntryHole, 1, 2, 0),
 		rec(2, 0, trace.PurgeTxn, 9, 0, 5), rec(2, 7, trace.PurgeSize, 2*at+100, 1, 0),
 		step(7, 5, trace.FileOpening))
 	want := `Trace == <<
 [k |-> "begin", n |-> "s5"],
-[k |-> "txn", n |-> "s5", f |-> <<[size |-> 8, alloc |-> {0, 2, 3}, linked |-> TRUE, gone |-> FALSE, entry |-> <<1, {0, 2}, TRUE>>]>>, b |-> 6],
+[k |-> "txn", n |-> "s5", f |-> <<[size |-> 8, alloc |-> {0, 2, 3}, linked |-> TRUE, gone |-> FALSE, entry |-> <<1, {0, 2}, FALSE>>]>>, b |-> 6, up |-> FALSE, by |-> {}],
 [k |-> "opening", n |-> "s5", i |-> 1]
 >>`
 	if !strings.Contains(d, want) || !strings.Contains(d, "TChunkBlocks == 3\nTChunks == 4\n") {
@@ -76,7 +76,7 @@ func TestAPurgeIsALineOfItsRunAndOneForEachPunchThatLands(t *testing.T) {
 		rec(1, 7, trace.PurgePunch, p, 1, term), rec(0, 7, trace.PurgeLanded, p, term, 0),
 		rec(1, 7, trace.PurgePunch, p, 2, term), rec(0, 7, trace.PurgeLanded, p, term, 1), rec(1, 0, trace.PurgePunched, 2, 1, 0),
 		rec(0, 7, trace.PurgeFresh, 1, 0, 0))
-	for _, want := range []string{`, b |-> 4],
+	for _, want := range []string{`, b |-> 4, up |-> FALSE, by |-> {}],
 [k |-> "wrote", i |-> 1, b |-> 4],
 `, `[k |-> "scan", run |-> {1}, start |-> <<4>>],
 [k |-> "punch", i |-> 1, c |-> 1, lo |-> 4, t |-> 1, own |-> TRUE, fl |-> {}],
@@ -119,7 +119,7 @@ func TestAClientsWritesAndDrainsAreLines(t *testing.T) {
 		rec(1, 0, trace.PurgeTxn, 9, 0, 0), rec(1, 7, trace.PurgeSize, 0, 1, 0), rec(1, 7, trace.PurgeEntry, 0, 2, 0),
 		file(trace.FileSent, 100), rec(1, 7, trace.PurgeDrain, 1, 1, 0), file(trace.FileWrote, 100),
 		file(trace.FileDrain, 1), rec(1, 7, trace.PurgeCounted, 5, 1, at+100), file(trace.FileRefused, uint64(trace.FileDrain)), file(trace.FileDrained, 0))
-	want := `, b |-> 2],
+	want := `, b |-> 2, up |-> FALSE, by |-> {}],
 [k |-> "stored", n |-> "s5", i |-> 1, b |-> 2],
 [k |-> "sent", n |-> "s5", i |-> 1, b |-> 0],
 [k |-> "txn", n |-> "", `
@@ -132,6 +132,50 @@ func TestAClientsWritesAndDrainsAreLines(t *testing.T) {
 >>`
 	if !strings.Contains(d, want) || !strings.Contains(d, rest) {
 		t.Errorf("no %q, or no %q in\n%s", want, rest, d)
+	}
+}
+
+// The line of a settle names the calls that sent one since the file's last, each with its last byte and whether it writes.
+// The write of the crashed client whose bytes it settles, though it ends where the write that settles it does, has the last
+// byte that was found; when that write's client lives, the lines end before the settle.
+func TestASettleNamesTheCallsThatSentOne(t *testing.T) {
+	file := func(session uint64, s trace.FileStep, v, w uint64) trace.Record {
+		r := step(7, session, s)
+		r.Fields[3], r.Fields[4] = v, w
+		return r
+	}
+	const stale = 150
+	settle := func(then trace.Record) string {
+		return lines(t, rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(0, 0, trace.PurgeBegins, 6, 0, 0), file(4, trace.FileSent, 200, 0), then,
+			file(5, trace.FileSettles, 200, stale<<1|1), file(6, trace.FileSettles, 300, stale<<1), file(6, trace.FileSettles, 300, stale<<1),
+			rec(1, 0, trace.PurgeTxn, 8, 0, 0), rec(1, 7, trace.PurgeSize, 100, 1, 0), rec(1, 7, trace.PurgeEntry, 100, 1, 1),
+			rec(1, 0, trace.PurgeTxn, 9, 0, 0), rec(1, 7, trace.PurgeNoEntry, 0, 0, 0))
+	}
+	d := settle(rec(0, 0, trace.PurgeBegins, 4, 0, 0))
+	for _, want := range []string{`"sent", n |-> "s4", i |-> 1, b |-> 1]`, `by |-> {<<"s5", 2, TRUE>>, <<"s6", 3, FALSE>>}]`, `entry |-> None]>>, b |-> 0, up |-> FALSE, by |-> {}]`} {
+		if !strings.Contains(d, want) {
+			t.Errorf("no %q in\n%s", want, d)
+		}
+	}
+	if d := settle(file(4, trace.FileWrote, 200, 0)); strings.Contains(d, `"txn"`) {
+		t.Errorf("a settle of a live client's bytes, whose write ends past them, has a line in\n%s", d)
+	}
+	late := lines(t, rec(0, 0, trace.PurgeBegins, 4, 0, 0), file(4, trace.FileSent, 200, 0), file(5, trace.FileSettles, 200, stale<<1|1),
+		file(4, trace.FileWrote, 200, 0))
+	if want := `"stored", n |-> "s4", i |-> 1, b |-> 1]`; !strings.Contains(late, want) {
+		t.Errorf("a write that a settle was sent during does not end where it was sent to, no %q in\n%s", want, late)
+	}
+}
+
+// A Txn that grows a file to a size its session set says so; one that commits a write's end does not.
+func TestATxnThatSetsALargerSizeSaysSo(t *testing.T) {
+	r := step(7, 5, trace.FileResize)
+	r.Fields[3] = 300
+	d := lines(t, rec(0, 0, trace.PurgeBegins, 5, 0, 0), r,
+		rec(1, 0, trace.PurgeTxn, 8, 0, 5), rec(1, 7, trace.PurgeSize, 200, 1, 0),
+		rec(1, 0, trace.PurgeTxn, 9, 0, 5), rec(1, 7, trace.PurgeSize, 300, 1, 0))
+	if i, j := strings.Index(d, "up |-> FALSE"), strings.Index(d, "up |-> TRUE"); i < 0 || j < i {
+		t.Errorf("no growth to 200 that is no call's, then one to 300 that is, in\n%s", d)
 	}
 }
 

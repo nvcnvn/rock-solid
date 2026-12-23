@@ -217,6 +217,7 @@ func (m *Machine) settle(o *op, n *node, ino uint64, out *Output) {
 	o.fs.Req = nil
 	err := o.fs.Settle(ino, &n.attr, o.now)
 	o.fs.Req = req
+	m.settles(o, ino)
 	m.build(o, err, out)
 }
 

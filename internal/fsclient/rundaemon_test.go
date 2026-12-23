@@ -174,6 +174,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	if old == nil || old.live != old.stSession {
 		r.session++
 		r.next = r.session + 1
+		r.conform.begins(r.session)
 	}
 	r.version++
 	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Volume: vol, Pool: r.pool(), Size: r.volSize, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
@@ -970,6 +971,7 @@ func (r *fsRun) take(d *daemon) {
 		r.lapseFences++
 	}
 	d.takeAt, d.session, d.live, d.lapseFenced, d.inc, r.next = 0, r.session, r.session, false, 0, r.session+1
+	r.conform.begins(r.session)
 	r.tape.Record(0, 0, d.k, "daemon %d takes session %d", d.k, d.session)
 	clear(d.refusedIDs)
 	r.faultAt[d.k] = append(r.faultAt[d.k], r.s.Time())

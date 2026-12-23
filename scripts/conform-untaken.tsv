@@ -39,13 +39,6 @@ epoch	Split	-	no traced run does it
 epoch	Stale	-	no traced run reaches it
 epoch	StepDown	-	MaxTerm is 0: a trace has no Raft leader
 epoch	Transfer	-	MaxTerm is 0: a trace has no Raft leader
-purge	CommitUp	-	no run traced extends a file but by a write; the truncate run gives no trace yet
-purge	DrainAnswer	-	no run traced has a mount to answer a drain; the truncate run gives no trace yet
-purge	DrainHeard	-	no run traced has a mount to answer a drain; the truncate run gives no trace yet
-purge	DrainTake	-	no run traced has a mount to answer a drain; the truncate run gives no trace yet
-purge	Look	-	the purge run's writes look at no gap below them; the truncate run gives no trace yet
-purge	Settle	-	the purge run's writes look at no gap below them; the truncate run gives no trace yet
-purge	TruncateUp	-	no run traced extends a file but by a write; the truncate run gives no trace yet
 recall	AckRecv	-	the cache modes are not built
 recall	AppendCommit	-	the append key is not built
 recall	AppendStore	-	the append key is not built

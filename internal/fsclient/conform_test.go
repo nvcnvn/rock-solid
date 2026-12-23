@@ -23,6 +23,8 @@ type fileTrace struct {
 	now    func() core.Tick
 	recs   []trace.Record
 	fenced map[uint64]bool
+	// purges has the shard's replicas, their servers and the control plane record their steps too.
+	purges bool
 }
 
 // trace has the run's daemons, those already booted too, record their steps.
@@ -35,6 +37,28 @@ func (r *fsRun) trace() {
 				d.g.m.cfg.Trace = d.g.cfg.Trace
 			}
 		}
+	}
+}
+
+// tracePurges is trace, with the steps of the files' owners and purgers and of the sessions.
+func (r *fsRun) tracePurges() {
+	r.trace()
+	r.conform.now, r.conform.purges = r.s.Time, true
+	for _, m := range r.reps {
+		if m.s != nil {
+			m.traced()
+		}
+	}
+	for _, d := range r.ds {
+		if d != nil {
+			r.conform.begins(d.session)
+		}
+	}
+}
+
+func (f *fileTrace) begins(session uint64) {
+	if f != nil && f.purges {
+		f.on(0)(trace.Record{Sim: true, Name: trace.OutPurge, Fields: [trace.MaxFields]uint64{0, uint64(trace.PurgeBegins), session}})
 	}
 }
 
@@ -73,6 +97,9 @@ func (f *fileTrace) table(t *chunkstore.SessionTable) {
 		if !f.fenced[s] && !slices.Contains(t.Live, s) {
 			f.fenced[s] = true
 			f.on(0)(trace.Record{Sim: true, Name: trace.OutFile, Fields: [trace.MaxFields]uint64{0, s, uint64(trace.FileFenced)}})
+			if f.purges {
+				f.on(0)(trace.Record{Sim: true, Name: trace.OutPurge, Fields: [trace.MaxFields]uint64{0, uint64(trace.PurgeFences), s, t.Version}})
+			}
 		}
 	}
 }
@@ -87,6 +114,17 @@ func (f *fileTrace) write(t *testing.T, name string) {
 	t.Helper()
 	dir := os.Getenv("CONFORM_DIR")
 	if dir == "" {
+		return
+	}
+	if f.purges {
+		// The purge model's traces are of several files, which tools/purgedata picks.
+		var b []byte
+		for _, r := range f.recs {
+			b = append(r.Append(b), '\n')
+		}
+		if err := os.WriteFile(filepath.Join(dir, name+".trace"), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
 		return
 	}
 	files := 4
@@ -418,5 +456,47 @@ func TestConformRecallTruncate(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		r.conform.write(t, fmt.Sprintf("recall-truncate-%d", seed))
+	})
+}
+
+// The truncate run, whose drains, extensions and settles the purge model's check reads, writing through.
+func TestConformPurgeTruncate(t *testing.T) {
+	seeds.Run(t, 1, 2, func(seed uint64) {
+		r := newTruncRun(t, seed, plants{})
+		r.tracePurges()
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		r.conform.write(t, fmt.Sprintf("purge-truncate-%d", seed))
+	})
+}
+
+// truncatePlants are the rules of the purge model whose loss scripts/conform.sh plants purge expects
+// its check to reject some seed's truncate run for. Three more have scripted tests alone: a drain that cuts a
+// write made since (lateAskCuts) leaves a commit out, which no line names, and a lost reply (replyCuts) and a
+// size held past the stored one (markHeld) meet a drain on too few seeds.
+var truncatePlants = []struct {
+	name string
+	p    plants
+}{
+	{"noCut", plants{noCut: true}},
+	{"extendOverPurge", plants{extendOverPurge: true}},
+	{"noDrain", plants{noDrain: true}},
+	{"settleCuts", plants{settleCuts: true}},
+	{"unsettled", plants{unsettled: true}},
+}
+
+// Keeps, for scripts/conform.sh plants purge, the truncate run's traces under each plant.
+func TestPurgeTruncatePlantsKeepTraces(t *testing.T) {
+	if os.Getenv("CONFORM_DIR") == "" {
+		t.Skip("only scripts/conform.sh reads its traces")
+	}
+	seeds.Run(t, 1, 1, func(seed uint64) {
+		for _, c := range truncatePlants {
+			r := newTruncRun(t, seed, c.p)
+			r.tracePurges()
+			_ = r.run() // A plant may break an invariant of the run: its trace ends there.
+			r.conform.write(t, fmt.Sprintf("purge-plant-%s-%d", c.name, seed))
+		}
 	})
 }

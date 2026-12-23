@@ -136,10 +136,13 @@ vars == <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, wr
 Written == InitSize
 OneByte == 1
 
+\* The chunks a new file's allocation holds: a CREATE commits alloc_end 1, so the first needs no raise. A file
+\* of a MKNOD holds none, which the trace spec has.
+CreatedChunks(i) == 1
+
 Init ==
     /\ size = [i \in Inodes |-> InitSize]
-    \* A create commits alloc_end 1, so a new file's first chunk needs no raise.
-    /\ alloc = [i \in Inodes |-> 0 .. Max(1, CeilChunk(Written)) - 1]
+    /\ alloc = [i \in Inodes |-> {c \in ChunkIds : c < Max(CreatedChunks(i), CeilChunk(Written))}]
     /\ aver = [i \in Inodes |-> 0]
     /\ linked = [i \in Inodes |-> TRUE]
     /\ orphan = [i \in Inodes |-> FALSE]

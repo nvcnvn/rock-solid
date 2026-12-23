@@ -170,7 +170,10 @@ func module(name string, recs []trace.Record) (string, error) {
 			nodes = append(nodes, n)
 		}
 	}
-	recs = slices.DeleteFunc(recs, func(r trace.Record) bool { return !slices.Contains(nodes, node(r.Fields[1])) })
+	// A settle is a step of the purge model's, which this one has not.
+	recs = slices.DeleteFunc(recs, func(r trace.Record) bool {
+		return !slices.Contains(nodes, node(r.Fields[1])) || trace.FileStep(r.Fields[2]) == trace.FileSettles
+	})
 	if len(recs) == 0 {
 		return "", fmt.Errorf("the trace holds no step of a file")
 	}

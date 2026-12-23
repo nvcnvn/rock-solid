@@ -47,8 +47,8 @@ func (r *openRun) trace() {
 	r.conform = &purgeTrace{now: r.s.Time}
 	for i, m := range r.reps {
 		if m.s != nil {
-			m.s.trace = r.conform.on(uint32(i))
-			m.sv.SetTrace(m.s.trace)
+			m.s.SetTrace(r.conform.on(uint32(i)))
+			m.sv.SetTrace(r.conform.on(uint32(i)))
 		}
 	}
 	for _, e := range r.tab.Sessions {
@@ -60,8 +60,8 @@ func (r *purgeRun) trace() {
 	r.conform = &purgeTrace{now: r.s.Time}
 	for i, m := range r.reps {
 		if m.s != nil {
-			m.s.trace = r.conform.on(uint32(i))
-			m.sv.SetTrace(m.s.trace)
+			m.s.SetTrace(r.conform.on(uint32(i)))
+			m.sv.SetTrace(r.conform.on(uint32(i)))
 		}
 	}
 }
