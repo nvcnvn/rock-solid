@@ -1,0 +1,197 @@
+-------------------------------- MODULE asks ---------------------------------
+\* The wait of an inode's owner on the nodes it asked something of: to drain a file before a
+\* truncate's purge (docs/design/freeing-space.md, Truncate), or, with Tier 2, to carry out a recall
+\* (docs/design/cache-coherence.md). Both end only once each node answered or was fenced, both ask
+\* again every ReclaimGap, and both evict a node silent for recall_timeout. This spec is about whom
+\* that evicts: a node may be long over its answer because its flush waits for disks, in a placement
+\* group with fewer than min_live members up, and that node is as healthy as the owner.
+\*
+\* So a node answers each ask that finds its flush in flight with a word, "still flushing". The word
+\* is no answer: the wait goes on. It is no silence either: the owner's count for that node starts
+\* again. The wait then lasts as long as the disks are out, and only a node that says nothing for
+\* recall_timeout is evicted: a dead one, whose lease ends by itself too, and a wedged one, which
+\* renews its session and will never answer. A wedged daemon may still take messages, and its
+\* applications may go on writing the file past the request it lost, so a word is said only while a
+\* disk has yet to answer something the node's own answer waits for: neither another write of the file
+\* in flight counts, nor a wait for anything else, a lock or a wake-up among them.
+\*
+\* What a node does with the file, and what an answer carries, are models/recall's and
+\* models/purge's; there an eviction may come at any time, so they hold whomever this evicts. One
+\* ask is modelled, in one owner's term: a word names its term as an answer does (recall's
+\* AckNamesTerm), and a new owner asks everyone anew.
+\*
+\* Time is a count of ReclaimGaps. The rules are BOOLEAN constants: ci.cfg sets every one TRUE, each
+\* negative configuration turns one off.
+\*
+\* Taken as one step, though the code takes several, and why that is safe:
+\* - Tick counts a wait on one clock. The owner counts on the slower of two and only under its
+\*   lease, which only makes an eviction later.
+\* - Land: the last of a file's writes lands and the node answers. A node whose answer is lost
+\*   answers the next ask.
+
+EXTENDS Integers, FiniteSets, TLC
+
+CONSTANTS
+    Nodes,          \* the nodes asked
+    Silence,        \* recall_timeout: ticks without a word before the owner evicts
+    Lease,          \* ticks a session outlives its last renewal
+    MaxStall,       \* ticks a healthy node may leave an ask unread
+    MaxLost,        \* words and answers lost
+    MaxOuts,        \* times the disks go out
+    MaxFaults       \* nodes that die or wedge
+
+CONSTANTS
+    SaysFlushing,   \* a node says a word to an ask that finds its flush in flight
+    WordNoAnswer,   \* the owner does not count a word as an answer
+    WordCountsOwn,  \* a word restarts the count of its node alone
+    WordForWaited   \* a word is said for a flush the node's answer waits for, not for any write
+
+\* A node that runs may be silent this long: it leaves its first ask unread for MaxStall ticks, and
+\* that one starts its flush and gets no word; each later ask comes a tick after the last was read
+\* and is left as long, and the words to MaxLost of them are lost.
+ASSUME SilenceOutlastsStalls == Silence > MaxStall + (MaxStall + 1) * (MaxLost + 1)
+
+VARIABLES
+    wait,       \* the nodes the owner waits on
+    quiet,      \* per node, the owner's count of ticks since it last heard of it or evicted it
+    mute,       \* per node, the ticks since the owner last heard of it
+    asked,      \* per node, an ask it has not read
+    stall,      \* per node, for how many ticks
+    st,         \* per node, "idle", "flush" or "done"
+    life,       \* per node, "up", "wedged" or "dead"
+    app,        \* per wedged node, an application's write of the file is in flight
+    msgs,       \* words and answers in flight
+    out,        \* the disks take no write
+    lease,      \* per node, ticks since its session was last renewed
+    evicted, fenced,
+    budget      \* losses, outages and faults left
+
+vars == <<wait, quiet, mute, asked, stall, st, life, app, msgs, out, lease, evicted, fenced, budget>>
+
+Zero == [n \in Nodes |-> 0]
+
+Init ==
+    /\ wait = Nodes /\ quiet = Zero /\ mute = Zero
+    /\ asked = [n \in Nodes |-> TRUE] /\ stall = Zero
+    /\ st = [n \in Nodes |-> "idle"] /\ life = [n \in Nodes |-> "up"]
+    /\ app = [n \in Nodes |-> FALSE]
+    /\ msgs = {} /\ out = FALSE /\ lease = Zero
+    /\ evicted = [n \in Nodes |-> FALSE] /\ fenced = [n \in Nodes |-> FALSE]
+    /\ budget = [l |-> MaxLost, o |-> MaxOuts, f |-> MaxFaults]
+
+Say(n, what) == msgs' = msgs \cup {[n |-> n, what |-> what]}
+
+\* A node reads an ask: the first starts its flush, or finds nothing to flush and is answered; a
+\* later one finds the flush in flight and gets a word, or done and gets the answer again.
+Read(n) ==
+    /\ asked[n] /\ life[n] = "up"
+    /\ asked' = [asked EXCEPT ![n] = FALSE] /\ stall' = [stall EXCEPT ![n] = 0]
+    /\ \/ st[n] = "idle" /\ st' = [st EXCEPT ![n] = "flush"] /\ UNCHANGED msgs
+       \/ st[n] = "idle" /\ st' = [st EXCEPT ![n] = "done"] /\ Say(n, "answer")
+       \/ st[n] = "flush" /\ UNCHANGED st /\ IF SaysFlushing THEN Say(n, "word") ELSE UNCHANGED msgs
+       \/ st[n] = "done" /\ UNCHANGED st /\ Say(n, "answer")
+    /\ UNCHANGED <<wait, quiet, mute, life, app, out, lease, evicted, fenced, budget>>
+
+\* A wedged node reads an ask: its answer waits for a request that is lost, not for a disk.
+ReadWedged(n) ==
+    /\ asked[n] /\ life[n] = "wedged"
+    /\ asked' = [asked EXCEPT ![n] = FALSE]
+    /\ IF app[n] /\ ~WordForWaited THEN Say(n, "word") ELSE UNCHANGED msgs
+    /\ UNCHANGED <<wait, quiet, mute, stall, st, life, app, out, lease, evicted, fenced, budget>>
+
+\* An application of a wedged node writes the file, past the lost request, or its write lands.
+AppWrite(n) ==
+    /\ life[n] = "wedged" /\ ~fenced[n] /\ (app[n] => ~out)
+    /\ app' = [app EXCEPT ![n] = ~@]
+    /\ UNCHANGED <<wait, quiet, mute, asked, stall, st, life, msgs, out, lease, evicted, fenced, budget>>
+
+Land(n) ==
+    /\ st[n] = "flush" /\ life[n] = "up" /\ ~out /\ ~fenced[n]
+    /\ st' = [st EXCEPT ![n] = "done"] /\ Say(n, "answer")
+    /\ UNCHANGED <<wait, quiet, mute, asked, stall, life, app, out, lease, evicted, fenced, budget>>
+
+Heard(m) ==
+    /\ m \in msgs /\ msgs' = msgs \ {m}
+    /\ mute' = [mute EXCEPT ![m.n] = 0]
+    /\ quiet' = IF m.what = "word" /\ ~WordCountsOwn THEN Zero ELSE [quiet EXCEPT ![m.n] = 0]
+    /\ wait' = IF m.what = "answer" \/ ~WordNoAnswer THEN wait \ {m.n} ELSE wait
+    /\ UNCHANGED <<asked, stall, st, life, app, out, lease, evicted, fenced, budget>>
+
+Lose(m) ==
+    /\ m \in msgs /\ msgs' = msgs \ {m} /\ budget.l > 0
+    /\ budget' = [budget EXCEPT !.l = @ - 1]
+    /\ UNCHANGED <<wait, quiet, mute, asked, stall, st, life, app, out, lease, evicted, fenced>>
+
+Out ==
+    /\ IF out THEN UNCHANGED budget ELSE budget.o > 0 /\ budget' = [budget EXCEPT !.o = @ - 1]
+    /\ out' = ~out
+    /\ UNCHANGED <<wait, quiet, mute, asked, stall, st, life, app, msgs, lease, evicted, fenced>>
+
+\* A node dies, or loses the request its answer waits for and goes on renewing its session.
+Fail(n) ==
+    /\ life[n] = "up" /\ st[n] # "done" /\ budget.f > 0
+    /\ budget' = [budget EXCEPT !.f = @ - 1]
+    /\ \E l \in {"wedged", "dead"} : life' = [life EXCEPT ![n] = l]
+    /\ UNCHANGED <<wait, quiet, mute, asked, stall, st, app, msgs, out, lease, evicted, fenced>>
+
+\* The owner asks the control plane to evict a node silent for recall_timeout, which stops its
+\* renewals.
+Evict(n) ==
+    /\ n \in wait /\ quiet[n] >= Silence /\ ~evicted[n]
+    /\ evicted' = [evicted EXCEPT ![n] = TRUE] /\ quiet' = [quiet EXCEPT ![n] = 0]
+    /\ UNCHANGED <<wait, mute, asked, stall, st, life, app, msgs, out, lease, fenced, budget>>
+
+Fence(n) ==
+    /\ lease[n] >= Lease /\ ~fenced[n]
+    /\ fenced' = [fenced EXCEPT ![n] = TRUE] /\ wait' = wait \ {n}
+    /\ UNCHANGED <<quiet, mute, asked, stall, st, life, app, msgs, out, lease, evicted, budget>>
+
+\* A tick: the owner counts and asks again. Messages arrive or are lost, healthy nodes read their
+\* asks, and evictions and fences happen, in less time than would let another pass.
+Tick ==
+    /\ wait # {} /\ msgs = {}
+    /\ \A n \in Nodes : /\ life[n] = "up" /\ asked[n] => stall[n] < MaxStall
+                        /\ ~ENABLED Evict(n) /\ ~ENABLED Fence(n)
+    /\ quiet' = [n \in Nodes |-> IF n \in wait /\ ~evicted[n] THEN quiet[n] + 1 ELSE quiet[n]]
+    /\ mute' = [n \in Nodes |-> IF n \in wait THEN IF mute[n] > Silence THEN mute[n] ELSE mute[n] + 1 ELSE 0]
+    /\ asked' = [n \in Nodes |-> n \in wait]
+    /\ stall' = [n \in Nodes |-> IF asked[n] /\ life[n] = "up" /\ n \in wait THEN stall[n] + 1 ELSE 0]
+    /\ lease' = [n \in Nodes |-> IF ~fenced[n] /\ (evicted[n] \/ life[n] = "dead") THEN lease[n] + 1 ELSE lease[n]]
+    /\ UNCHANGED <<wait, st, life, app, msgs, out, evicted, fenced, budget>>
+
+Next ==
+    \/ \E n \in Nodes : Read(n) \/ ReadWedged(n) \/ AppWrite(n) \/ Land(n) \/ Fail(n) \/ Evict(n) \/ Fence(n)
+    \/ \E m \in msgs : Heard(m) \/ Lose(m)
+    \/ Out \/ Tick
+
+Spec == Init /\ [][Next]_vars
+
+FairSpec ==
+    /\ Spec /\ WF_vars(Tick) /\ WF_vars(\E m \in msgs : Heard(m))
+    /\ \A n \in Nodes : /\ WF_vars(Read(n)) /\ WF_vars(ReadWedged(n)) /\ SF_vars(Land(n))
+                        /\ WF_vars(Evict(n)) /\ WF_vars(Fence(n))
+
+-----------------------------------------------------------------------------
+\* Properties.
+
+TypeOK ==
+    /\ wait \subseteq Nodes /\ out \in BOOLEAN
+    /\ quiet \in [Nodes -> 0 .. Silence] /\ mute \in [Nodes -> 0 .. Silence + 1]
+    /\ app \in [Nodes -> BOOLEAN]
+    /\ stall \in [Nodes -> 0 .. MaxStall] /\ lease \in [Nodes -> 0 .. Lease]
+    /\ st \in [Nodes -> {"idle", "flush", "done"}] /\ life \in [Nodes -> {"up", "wedged", "dead"}]
+    /\ msgs \subseteq [n : Nodes, what : {"word", "answer"}]
+
+\* The wait ends for a node only once its writes landed or its session, and so its writes, is dead.
+AnsweredOrFenced == \A n \in Nodes \ wait : st[n] = "done" \/ fenced[n]
+
+\* A node that runs is never evicted, however long its disks are out.
+NoHealthyEviction == \A n \in Nodes : evicted[n] => life[n] # "up"
+
+\* A node the owner has not heard of for recall_timeout is evicted, whatever the others say.
+SilentEvicted == \A n \in wait : mute[n] > Silence => evicted[n]
+
+\* Once the disks stay back, every wait ends.
+AskEnds == <>[]~out => <>(wait = {})
+
+=============================================================================
