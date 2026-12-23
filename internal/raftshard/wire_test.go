@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/testenv"
 )
 
 // FuzzDecode feeds arbitrary bytes as a message, inline or with a buffer: decoding never panics,
@@ -115,5 +116,28 @@ func TestAppendsIsAMsgAppOnly(t *testing.T) {
 	encodeFortify(testGroup, &fortify{kind: kindFortify, from: 1, to: 2, term: 3}, &msg)
 	if Appends(pool, &msg) {
 		t.Error("a fortification message is an append")
+	}
+}
+
+// TestTheGroupWireKeepsTheFirstReleasesFrames: a frame of each of this package's kinds, and of a Raft message, is the
+// one testdata/wire_golden.txt froze. A raftpb.Message's own fields are etcd's to keep.
+func TestTheGroupWireKeepsTheFirstReleasesFrames(t *testing.T) {
+	pool := sim.NewPool(1<<20, 0)
+	frames := map[string][]byte{}
+	var msg core.Msg
+	encode(pool, testGroup, &raftpb.Message{Type: raftpb.MsgHeartbeat, To: 2, From: 1, Term: 3, Commit: 7}, &msg)
+	frames["raft_heartbeat"] = bytes.Clone(msg.Inline())
+	for kind, name := range map[byte]string{kindFortify: "fortify", kindFortified: "fortified", kindMember: "member", kindRemoved: "removed", kindAsk: "ask", kindGone: "gone", kindCheck: "check", kindChecked: "checked"} {
+		encodeFortify(testGroup, &fortify{kind: kind, from: 1, to: 2, term: 3, run: 1 << 40, support: 5}, &msg)
+		frames[name] = bytes.Clone(msg.Inline())
+	}
+	frozen := testenv.Frozen(t, "testdata/wire_golden.txt", frames)
+	for name, got := range frames {
+		if !bytes.Equal(got, frozen[name]) {
+			t.Errorf("%s: encodes\n%x\nthe first release's is\n%x", name, got, frozen[name])
+		}
+	}
+	if len(frozen) != len(frames) {
+		t.Errorf("testdata/wire_golden.txt has %d frames, the test %d", len(frozen), len(frames))
 	}
 }
