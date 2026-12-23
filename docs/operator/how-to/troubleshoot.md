@@ -18,7 +18,7 @@ checked against the current build, so they read exactly as yours will.
 <!-- run: node-down -->
 ```console
 $ rock-solid status
-default · 2026-12-01 09:00:33 UTC · read 5 of 6 nodes
+default · 2026-12-01 09:00:32 UTC · read 5 of 6 nodes
 releases  1 on node-1, node-2, node-3, node-4, node-5; node-6 (can't reach)
 DEGRADED
 Data is safe: of the PGs known, every chunk has two clean copies or the one its pool keeps. 6 PGs with fewer clean copies than they should have. Next: rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns.
@@ -37,7 +37,7 @@ nodes     2 up, node-6 down (cluster map); can't reach node-6
 pgs       8: 2 with all copies, 6 short, 0 at risk, 0 unavailable, 0 unknown; 0 recovering
 groups    1: 0 healthy, 1 short or without a majority, 0 halted; control plane: leader under its lease
 mounts    0: 0 working, 0 cut off, 0 waiting or failed, 0 not read (CSI), 0 on nodes this collector can't reach
-map       the leading voter node-2's, applied index 17, table 6
+map       the leading voter node-3's, applied index 16, table 6
 ```
 
 Read it top down:
@@ -67,7 +67,7 @@ primary  acting: disk 3 (node-5), the first member up
 copy                   mark         data          recovery source
 disk 3 (node-5)        up, primary  clean         yes: up, holds every kept version clean
 disk 4 (node-6)        down, copy   -             no: down, silent; recovery reads only up members and those down for a full log
-disk 2 (node-5)        up, copy     clean         yes: up, holds every kept version clean
+disk 1 (node-4)        up, copy     clean         yes: up, holds every kept version clean
 next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns
 raw      interval 3
 ```
@@ -110,8 +110,8 @@ With node-6 down, stopping node-5 would leave some chunks with one copy:
 ```console
 $ rock-solid node safe-to-stop 5
 node-5: not safe to stop
-  PG 1.1: node-5 holds its last clean copy
-  PG 1.5: node-5 holds its last clean copy
+  PG 1.3: node-5 holds its last clean copy
+  PG 1.7: node-5 holds its last clean copy
   metadata group 8: stopping node-5 leaves 1 of 3 voters up, no majority
 ```
 

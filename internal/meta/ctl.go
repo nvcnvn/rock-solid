@@ -139,7 +139,9 @@ type Control struct {
 	// bits, so no detector, of this leader or an earlier one at the same address, shares one.
 	probes uint64
 	// grace is the failure detector's wait for disks it has not heard from, set when the lease's first detector starts.
-	grace  chunkstore.Grace
+	grace chunkstore.Grace
+	// quiet are the nodes that spoke to this voter shortly before it led and not since.
+	quiet  []quietNode
 	starts []SessionStart
 	raises []SessionEntry
 	// now is the time begin last took; marks are the operators' maintenance marks and holds, read
