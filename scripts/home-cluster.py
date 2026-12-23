@@ -13,7 +13,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FOLDER = "rs-home-cluster"  # on every machine, under the home directory: all a run leaves there
 BASE = os.environ.get("RS_HOME_BASE") or os.path.expanduser("~/.cache/rock-solid/home-cluster")
 HEAL, FLAP, HANG, GRACE = 300, 600, 300, 60  # seconds: to be healthy again; more while damped; a workload silent; errors after a heal
-PORTS = (0, 1, 10, 11, 21)  # past a machine's base: voter, its admin, storage node, its admin, client's admin
+# Past a machine's base: the voter, the storage node's own loop and its disk's, one port on, and the admin ports.
+PORTS = VOTER, NODE, _, VOTER_ADMIN, NODE_ADMIN, CLIENT_ADMIN = 0, 10, 11, 50, 51, 52
 DEAD_MAN = 1800  # an agent that heard no controller this long stops its daemons
 EIO_KINDS = ("kill-client", "cut", "pause", "gone")  # faults that may fail calls on their own machine's mount
 
@@ -756,16 +757,16 @@ class Run:
             if not m.local:
                 threading.Thread(target=m.hold_tunnel, daemon=True).start()
         self.state("starting the daemons")
-        ctl = ",".join(f"{m.i}={m.port(0)}" for m in self.ms)
-        peers = ",".join(f"{10 + m.i}={m.port(10)}" for m in self.ms)
+        ctl = ",".join(f"{m.i}={m.port(VOTER)}" for m in self.ms)
+        peers = ",".join(f"{10 + m.i}={m.port(NODE)}" for m in self.ms)
         self.ctl, self.peers = ctl, peers
-        self.admins = ",".join(m.port(k) for m in self.ms for k in ((1, 11, 21) if m.can_mount else (1, 11)))
+        self.admins = ",".join(m.port(k) for m in self.ms for k in ((VOTER_ADMIN, NODE_ADMIN, CLIENT_ADMIN) if m.can_mount else (VOTER_ADMIN, NODE_ADMIN)))
         rec = lambda n: ["-recorder", f"logs/rec-{n}", "-recorder-bytes", str(256 << 20)]
         for m in self.ms:
             self.must(m, f"fallocate -l {self.a.disk_gb}G disk && mkdir -p mnt", 300)
-            m.sure("start", name="ctl", argv=["bin/rock-solid", "ctl", "-node", str(m.i), "-voters", ctl, "-listen", m.port(0), "-admin", m.port(1), "-disk", "ctl.disk", "-format",
+            m.sure("start", name="ctl", argv=["bin/rock-solid", "ctl", "-node", str(m.i), "-voters", ctl, "-listen", m.port(VOTER), "-admin", m.port(VOTER_ADMIN), "-disk", "ctl.disk", "-format",
                                              "-disk-bytes", str(512 << 20), *rec("ctl")])
-            m.sure("start", name="storage", argv=["bin/rock-solid", "node", "-node", str(10 + m.i), "-ctl", ctl, "-peers", peers, "-listen", m.port(10), "-admin", m.port(11),
+            m.sure("start", name="storage", argv=["bin/rock-solid", "node", "-node", str(10 + m.i), "-ctl", ctl, "-peers", peers, "-listen", m.port(NODE), "-admin", m.port(NODE_ADMIN),
                                                  "-device", "disk", *rec("storage")])
         a = self.ms[0]
         self.wait_for(lambda: a.sh(f"rock-solid pool 1 -ctl {ctl} -preset rep3 -pg-count 32 -timeout 5s >>logs/setup.log 2>&1", 30)["rc"] == 0, 300, "pool of three copies")
@@ -774,7 +775,7 @@ class Run:
             if m.can_mount:
                 m.sure("start", name="holder", argv=["bin/rock-solid", "holder", "-socket", f"{m.dir}/holder.sock"])
                 m.sure("start", name="client", argv=["bin/rock-solid", "node", "-node", str(20 + m.i), "-role", "client", "-ctl", ctl, "-peers", peers, "-listen", f"{m.addr}:0",
-                                                    "-admin", m.port(21), "-mount", f"1:{m.dir}/mnt", "-holder", f"{m.dir}/holder.sock", *rec("client")])
+                                                    "-admin", m.port(CLIENT_ADMIN), "-mount", f"1:{m.dir}/mnt", "-holder", f"{m.dir}/holder.sock", *rec("client")])
         for m in self.ms:
             if m.can_mount:
                 self.wait_for(lambda m=m: m.sh("mountpoint -q mnt")["rc"] == 0, 120, f"mount on {m.name}")
