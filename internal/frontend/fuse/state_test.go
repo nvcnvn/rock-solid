@@ -17,33 +17,44 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// A mount's state, with closed files that owe a commit, a lock floor and the sessions its requests were
-// first sent under, and so under the current version, reads back as written, and one cut short, as by a crash in its write, or with a
+// A mount's state, with closed files that owe a commit, a lock floor, the sessions its requests were
+// first sent under and O_APPEND WRITEs in hand, or without the last and so of the version before, reads back as written, and one cut short, as by a crash in its write, or with a
 // byte changed, is refused rather than misread.
 func TestAStateReadsBackAndACutOrChangedOneIsRefused(t *testing.T) {
 	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: fuseproto.InitIn{Major: 7, Minor: 45}}, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Open: 12, Lost: true, AttrLost: 1<<63 - 1}, {Fh: 1 << 40, Ino: 2}, {Fh: 5, Ino: 9, Fenced: true}, {Fh: 6, Ino: 9, Unheld: true}, {Fh: 9, Ino: 9, Unheld: true, Wrote: true, Direct: true}, {Fh: 10, Ino: 9, Unheld: true, Lost: true}, {Fh: 7, Ino: 9, Lost: true, Direct: true}, {Fh: 8, Ino: 9, Direct: true}},
 		Locks: []fsclient.Lock{{Ino: 9, Owner: 1 << 60, Fh: 3, Start: 5, End: 1<<64 - 1, PID: 77, Mode: meta.LockExclusive}, {Ino: 10}, {Ino: 10, Owner: 3, Fh: 1 << 40, PID: 77, Mode: meta.LockFlock | meta.LockShared}, {Ino: 11, Mode: meta.LockFlock},
-			{Ino: 12, Owner: 4, Fh: 9, PID: 78, End: 1<<64 - 1, Mode: meta.LockFlock | meta.LockExclusive, Left: true}}, Floor: 1<<50 + 3, FirstSent: []fsclient.FirstSent{{Session: 5, Last: 40}, {Session: 6, Last: 1<<63 - 2}}}
-	b := AppendState(nil, &st)
-	got, err := DecodeState(append(b, "an older, longer state's tail"...))
-	if binary.LittleEndian.Uint32(b) != stateVersion || err != nil || got.Seq != st.Seq || got.Session != st.Session || got.Params != st.Params || !slices.Equal(got.Handles, st.Handles) || !slices.Equal(got.Locks, st.Locks) || got.Floor != st.Floor || !slices.Equal(got.FirstSent, st.FirstSent) {
-		t.Fatalf("read back %+v, %v", got, err)
-	}
-	for n := range b {
-		if _, err := DecodeState(b[:n]); err == nil {
-			t.Fatalf("a state cut at byte %d of %d read back", n, len(b))
+			{Ino: 12, Owner: 4, Fh: 9, PID: 78, End: 1<<64 - 1, Mode: meta.LockFlock | meta.LockExclusive, Left: true}}, Floor: 1<<50 + 3, FirstSent: []fsclient.FirstSent{{Session: 5, Last: 40}, {Session: 6, Last: 1<<63 - 2}}, Appends: []fsclient.Append{{Unique: 12, Offset: 1 << 40}, {Unique: 14}}}
+	sent, appends := st, st
+	sent.Appends, appends.FirstSent = nil, nil
+	for _, tc := range []struct {
+		st      *State
+		version uint32
+	}{{&st, stateVersion}, {&appends, stateVersion}, {&sent, stateLeft}} {
+		st := tc.st
+		b := AppendState(nil, st)
+		same := func(got State) bool {
+			return got.Seq == st.Seq && got.Session == st.Session && got.Params == st.Params && slices.Equal(got.Handles, st.Handles) && slices.Equal(got.Locks, st.Locks) &&
+				got.Floor == st.Floor && slices.Equal(got.FirstSent, st.FirstSent) && slices.Equal(got.Appends, st.Appends)
 		}
-	}
-	fd := tempState(t)
-	if _, err := unix.Pwrite(fd, b, 0); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := ReadState(fd); err != nil || !slices.Equal(got.FirstSent, st.FirstSent) || got.Floor != st.Floor {
-		t.Fatalf("read back from the memfd %+v, %v", got, err)
-	}
-	b[20]++
-	if _, err := DecodeState(b); err == nil {
-		t.Fatal("a changed state read back")
+		if got, err := DecodeState(append(b, "an older, longer state's tail"...)); binary.LittleEndian.Uint32(b) != tc.version || err != nil || !same(got) {
+			t.Fatalf("version %d read back %+v, %v", binary.LittleEndian.Uint32(b), got, err)
+		}
+		for n := range b {
+			if _, err := DecodeState(b[:n]); err == nil {
+				t.Fatalf("a state cut at byte %d of %d read back", n, len(b))
+			}
+		}
+		fd := tempState(t)
+		if _, err := unix.Pwrite(fd, b, 0); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ReadState(fd); err != nil || !same(got) {
+			t.Fatalf("read back from the memfd %+v, %v", got, err)
+		}
+		b[20]++
+		if _, err := DecodeState(b); err == nil {
+			t.Fatal("a changed state read back")
+		}
 	}
 }
 
@@ -221,6 +232,8 @@ func FuzzDecodeState(f *testing.F) {
 	f.Add(AppendState(nil, &State{Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9, Lost: true}, {Fh: 4, Ino: 9, Fenced: true}, {Fh: 5, Ino: 9, AttrLost: 12}, {Fh: 6, Ino: 9, Wrote: true, Direct: true}}, Locks: []fsclient.Lock{{Ino: 9, Owner: 3, End: 9, Mode: meta.LockShared}, {Ino: 9}}, Floor: 4}))
 	f.Add(AppendState(nil, &State{Session: 7, Handles: []fsclient.Handle{{Fh: 3, Ino: 9}}, Sleep: fsclient.Sleep{Slept: 3_000_000, Marker: 2, Known: true}}))
 	f.Add(AppendState(nil, &State{Session: 7, Floor: 4, FirstSent: []fsclient.FirstSent{{Session: 5, Last: 6}, {Session: 6, Last: 8}}}))
+	f.Add(AppendState(nil, &State{Session: 7, Locks: []fsclient.Lock{{Ino: 9}}, Floor: 4, FirstSent: []fsclient.FirstSent{{Session: 5, Last: 6}}, Appends: []fsclient.Append{{Unique: 12, Offset: 4096}}}))
+	f.Add(AppendState(nil, &State{Session: 7, Locks: []fsclient.Lock{{Ino: 9}}, Floor: 4, Appends: []fsclient.Append{{Unique: 12, Offset: 4096}}}))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		st, err := DecodeState(b)
 		if err != nil {
