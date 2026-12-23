@@ -32,7 +32,7 @@ func (m *mount) adopt(ctx *core.Context, p *node.Process) {
 		p.Stop(fmt.Errorf("mount %s: not adopted, left to the holder: %w", m.path, err))
 		return
 	}
-	log.Printf("volume %d adopted at %s, session %d incarnation %d", m.Volume(), m.path, p.Cfg.Resume, p.Cfg.Incarnation)
+	log.Printf("volume %d adopted at %s, session %d incarnation %d, %d requests resent", m.Volume(), m.path, p.Cfg.Resume, p.Cfg.Incarnation, m.Resent())
 	if m.NodeLocalLocks() {
 		log.Printf("mount %s: negotiated without cluster locks, so its locks exclude nothing beyond this node until it is mounted again", m.path)
 	}

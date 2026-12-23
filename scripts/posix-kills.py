@@ -1,0 +1,115 @@
+"""posix-kills.py: the checks of scripts/posix-kills.sh.
+
+  calls short|lapse OUT...   read fsstress -v outputs and fail on a call a restart must not fail. Each process works in
+                             a directory of its own on names it never uses twice, so no create finds its name taken, no
+                             call on a file it holds finds it missing, and none loses its connection. EIO is owed only
+                             by a call on file data, whose writes a kill lost; past the lease (lapse) any call may take
+                             it, and what a process then holds is unknown to it, so a missing file is let pass after one.
+  commits CHECK DIR          read check.sql's output and pgbench's logs (seen.<run>.*, in DIR) and fail on a
+                             transaction pgbench saw commit that the table lacks or holds twice, on one no client can
+                             have sent, and on balances that do not add up
+  selftest                   both checks fail on what they are for
+"""
+import collections, errno, glob, os, re, sys, tempfile
+
+MAKES = {"creat", "mkdir", "mknod", "symlink", "link"}
+NAMES = MAKES | {"unlink", "rmdir", "rename", "stat", "readlink", "getdents", "chown"}
+# Linux's numbers, whatever machine reads the logs.
+GONE = {107: "ENOTCONN", 103: "ECONNABORTED", 116: "ESTALE"}
+LINE = re.compile(r"(\d+)/(\d+): (\w+)(?:\([^)]*\))? (?!- )(.*?)( -?\d+)?( -?\d+)$")
+
+
+def name(e):
+    return GONE.get(e) or errno.errorcode.get(e, str(e))
+
+
+def calls(away, outs):
+    bad, seen, total = [], collections.Counter(), 0
+    for out in outs:
+        unsure = set()
+        for line in open(out, errors="replace"):
+            m = LINE.match(line)
+            if not m or "id=" in line:
+                continue
+            proc, op = m[1], m[3]
+            # creat prints its open's errno, then that of an ioctl.
+            e = int(m[5] if op == "creat" else m[6])
+            total += 1
+            if e == 0:
+                continue
+            seen[op, e] += 1
+            if e == errno.EIO and op in NAMES:
+                unsure.add(proc)
+                if away == "lapse":
+                    continue
+            elif e == errno.ENOENT and proc not in unsure or e == errno.EEXIST and op in MAKES or e in GONE:
+                pass
+            else:
+                continue
+            bad.append(f"{os.path.basename(out)}: {name(e)}: {line.strip()[:300]}")
+    print(f"   {total} calls; failed: " + (", ".join(f"{op} {name(e)} {n}" for (op, e), n in sorted(seen.items())) or "none"))
+    if not total:
+        bad.append("fsstress printed no call")
+    for b in bad[:20]:
+        print("   " + b)
+    return len(bad)
+
+
+def commits(check, logs):
+    rows, sums = collections.Counter(), None
+    for line in open(check):
+        f = line.split()
+        if f[:1] == ["seen"]:
+            rows[tuple(map(int, f[1:]))] += 1
+        elif f[:1] == ["sums"]:
+            sums = f[1:]
+    acked = collections.Counter()
+    for p in glob.glob(os.path.join(logs, "seen.*")):
+        run = int(os.path.basename(p).split(".")[1])
+        for line in open(p):
+            acked[run, int(line.split()[0])] += 1
+    lost = [(r, c, s) for (r, c), n in acked.items() for s in range(1, n + 1) if (r, c, s) not in rows]
+    twice = [k for k, n in rows.items() if n > 1]
+    # A client's last transaction may have committed with its answer lost.
+    extra = [k for k in rows if k[2] > acked[k[:2]] + 1]
+    n = sum(acked.values())
+    print(f"   {n} transactions seen to commit, {len(lost)} lost, {len(rows) - n + len(lost)} committed unseen, {len(twice)} twice; balances {sums}")
+    for what, l in ("lost", lost), ("twice", twice), ("never sent", extra):
+        if l:
+            print(f"   {what} (run, client, number): {sorted(l)[:10]}")
+    if not n:
+        print("   pgbench saw no transaction commit")
+    return len(lost) + len(twice) + len(extra) + (sums is None or len(set(sums)) != 1) + (not n)
+
+
+def selftest():
+    with tempfile.TemporaryDirectory() as d:
+        def out(*lines):
+            with open(f"{d}/out", "w") as f:
+                f.write("".join(l + "\n" for l in lines))
+            return [f"{d}/out"]
+        good = ["0/1: creat f0 x:0 0 0", "0/1: creat add id=0,parent=-1", "0/2: unlink - no file", "1/4: rename(EXCHANGE) d1/f2 to f3 0", "0/3: fsync f0 5"]
+        for away, lines, want in [
+            ("short", good, 0), ("short", ["io_uring isn't supported by kernel"], 1),
+            ("lapse", good + ["0/5: creat f1 x:0 17 0"], 1), ("short", good + ["0/5: mkdir d1 17"], 1), ("short", good + ["0/5: rename(NOREPLACE) f0 to d1/f2 2"], 1),
+            ("short", good + ["0/5: unlink f0 5"], 1), ("lapse", good + ["0/5: unlink f0 5", "0/6: unlink f0 2"], 0),
+            ("lapse", good + ["1/5: unlink f0 5", "0/6: unlink f0 2"], 1), ("lapse", good + ["0/5: write f0 [1,2] 107"], 1),
+        ]:
+            got = calls(away, out(*lines))
+            assert got == want, (away, lines, got)
+        os.mkdir(f"{d}/seen")
+        with open(f"{d}/seen/seen.1.77", "w") as f:
+            f.write("0 1 900 0 1 1\n0 2 900 0 1 2\n3 1 900 0 1 1\n")
+        rows = ["sums 5 5 5 5", "seen 1 0 1", "seen 1 0 2", "seen 1 3 1", "seen 1 3 2"]
+        for lines, want in [(rows, 0), (rows[:2] + rows[3:], 1), (rows + ["seen 1 0 1"], 1), (rows + ["seen 1 0 4"], 1), (["sums 5 5 4 5"] + rows[1:], 1), (rows[1:], 1)]:
+            got = commits(out(*lines)[0], f"{d}/seen")
+            assert got == want, (lines, got)
+    print("posix-kills: selftest ok")
+
+
+if __name__ == "__main__":
+    cmd, args = sys.argv[1], sys.argv[2:]
+    if cmd == "selftest":
+        selftest()
+    else:
+        sys.exit(bool({"calls": lambda: calls(args[0], args[1:]), "commits": lambda: commits(*args)}[cmd]()))
