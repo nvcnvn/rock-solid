@@ -52,6 +52,37 @@ func (v *view) refused(session uint64) string {
 	return text + "it had only just let the session serve again; a node that still does not answer is evicted at a later ask"
 }
 
+// PurgeFacts is a led group's purger: whether one runs, whether its node holds the placement table it waits for
+// before it starts and, while it holds none, how long it has been up without, the purge entries its last scan
+// found in the slots it read up to the one that gave a run (not the whole list), and how long it has gone without finding none, recording progress or removing a run while some are;
+// and its last whole pass over the slots with any key, which every entry waits for its turn in: the slots it read and how long it took, 0 before one ended;
+// and the oldest drain an entry still waits for, and the entry left longest for a chunk that can't be freed yet, each nil for none.
+type PurgeFacts struct {
+	Running   bool       `json:"running"`
+	HasTable  bool       `json:"has_table"`
+	NoTableUs core.Tick  `json:"no_table_us"`
+	Pending   uint32     `json:"pending"`
+	StalledUs core.Tick  `json:"stalled_us"`
+	PassSlots uint32     `json:"pass_slots"`
+	PassUs    core.Tick  `json:"pass_us"`
+	Drain     *DrainWait `json:"drain,omitempty"`
+	Left      *PurgeLeft `json:"left,omitempty"`
+}
+
+// PurgeLeft is a file whose purge waits for one of its chunks while the purger goes on with other files: the chunk and
+// its PG, for how long, whether the chunk is unfound, as no disk that is up holds its newest copy, whether the PG
+// refused to free it, as with no space, or, with neither, does not answer, and how many files wait so.
+type PurgeLeft struct {
+	Volume  uint32    `json:"volume"`
+	Inode   uint64    `json:"inode"`
+	Chunk   uint32    `json:"chunk"`
+	PG      *PGName   `json:"pg,omitempty"`
+	ForUs   core.Tick `json:"for_us"`
+	Unfound bool      `json:"unfound"`
+	Refused bool      `json:"refused"`
+	Files   uint32    `json:"files"`
+}
+
 // drainWait says which mount the purger waits for, for how long, what ends the wait and what to do when nothing will.
 func (v *view) drainWait(d *DrainWait) string {
 	node, fenced := d.Node, d.Fenced || v.fenced(d.Session)
@@ -129,17 +160,53 @@ func (v *view) drainPG(name *PGName, node uint32) string {
 	}
 	pg := pgNames([]PGName{*name})
 	pgs := v.pgs()
-	i := slices.IndexFunc(pgs, func(p PGStatus) bool { return p.Pool == name.Pool && p.PG == name.PG })
+	i := pgAt(pgs, name)
 	switch {
 	case i >= 0 && pgs[i].Up < pgs[i].MinLive:
 		return fmt.Sprintf("PG %s, which serves none while fewer than min_live of its members are up (%d of %d now)", pg, pgs[i].Up, pgs[i].MinLive) + end
 	case i < 0 || !pgs[i].Known || pgs[i].Health == Unavailable:
 		return "PG " + pg + ", which is not known to serve it (rock-solid explain pg " + pg + ")" + end
 	}
-	prim := ""
-	if j := slices.IndexFunc(pgs[i].Members, func(m PGMember) bool { return m.Mark == "up" }); j >= 0 {
-		prim = ", " + NodeName(pgs[i].Members[j].Node)
-	}
+	prim := primaryOf(&pgs[i])
 	return fmt.Sprintf("PG %s, which is active, so the fault is on the way there: check that %s reaches the PG's primary%s (%s); if it does and the wait goes on, restart the mount's daemon on it, which loses what its programs have not synced",
 		pg, NodeName(node), prim, explainNode(node))
+}
+
+func pgAt(pgs []PGStatus, name *PGName) int {
+	return slices.IndexFunc(pgs, func(p PGStatus) bool { return name != nil && p.Pool == name.Pool && p.PG == name.PG })
+}
+
+// primaryOf is ", " and the node of p's primary, "" when no member is up.
+func primaryOf(p *PGStatus) string {
+	if j := slices.IndexFunc(p.Members, func(m PGMember) bool { return m.Mark == "up" }); j >= 0 {
+		return ", " + NodeName(p.Members[j].Node)
+	}
+	return ""
+}
+
+// purgeLeft says which file's purge waits for a chunk, why, and what ends the wait, for a purger on node.
+func (v *view) purgeLeft(l *PurgeLeft, node uint32) string {
+	pg, pgs := "its PG", v.pgs()
+	if l.PG != nil {
+		pg = "PG " + pgNames([]PGName{*l.PG})
+	}
+	i := pgAt(pgs, l.PG)
+	text := fmt.Sprintf("it can't free chunk %d of inode %#x of volume %d, for %s: ", l.Chunk, l.Inode, l.Volume, (time.Duration(l.ForUs) * time.Microsecond).Round(time.Second))
+	switch {
+	case l.Unfound:
+		text += "no disk that is up holds the chunk's newest copy; bring back a disk that held it, as a give-up takes every unfound chunk of " + pg + ", with the last writes of files still in use"
+	case l.Refused:
+		text += pg + " refuses to free it, as a PG with a full disk does; make room on its disks"
+	case i >= 0 && pgs[i].Known && pgs[i].Up >= pgs[i].MinLive && pgs[i].Health != Unavailable:
+		text += pg + " is active but does not answer in time; it is tried again, and if this lasts, check that " + NodeName(node) + " reaches the PG's primary" + primaryOf(&pgs[i])
+	default:
+		text += pg + " does not serve; bring its disks back"
+	}
+	if l.PG != nil {
+		text += " (rock-solid explain pg " + pgNames([]PGName{*l.PG}) + ")"
+	}
+	if l.Files > 1 {
+		text += fmt.Sprintf("; %d files wait so", l.Files)
+	}
+	return text + "; a write that extends such a file waits too, other files' purges go on"
 }
