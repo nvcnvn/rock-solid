@@ -113,6 +113,10 @@ export POLL_EACH=1
 rm -f "$T/dispatched"; hub; "$dev/boxrun.sh" bash -c 'pwd; exit 4' >"$T/out" 2>&1 </dev/null
 check "boxrun runs here first, in a worktree of its own" "$? $(grep -c "^$HOME/.cache/rock-solid/boxrun/" "$T/out") $(cut -f3,6 "$T/state/runs/boxrun-results.tsv" | tail -1) $(ls "$T/dispatched" 2>/dev/null)" "4 1 local	fail "
 check "its log is kept" "$(grep -l '^boxrun: local' "$T/state/runs/logs/"*boxrun*.log | wc -l | tr -d ' ')" 1
+printf 'module example.com/m\n\ngo 1.24\n' >go.mod; mkdir pa; printf 'package a\nimport "testing"\nfunc TestA(t *testing.T) {}\n' >pa/a_test.go
+git add go.mod pa; git commit -qm p
+"$dev/boxrun.sh" go test ./pa >"$T/out" 2>&1 </dev/null
+check "a run here records its memory" "$? $(awk -F'\t' '$1 == "./pa" && $2 > 0 { print $3 }' "$T/state/runs/mem-peak.tsv")" "0 $([ ! -x /usr/bin/time ] || [ "$(uname)" != Linux ] || echo local)"
 "$res" run --cpu 4 --mem 8 --name full -- /bin/sleep 60 & full=$!
 held "0 0"
 BOXRUN_SPILL=1 "$dev/boxrun.sh" true >"$T/out" 2>&1 </dev/null
