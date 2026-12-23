@@ -12,7 +12,8 @@
                              history row gone, print from the LOGs (PostgreSQL's and the kills', in UTC) the kills and
                              the checkpoints after its commit, with each fsync of its file that succeeded
   late FILE OTHER S PIDFILE  two cases of a file opened after a crash that lost a write to it, nobody told yet and the
-                             descriptor it was written through still open, each printed as pass or fail: an fsync
+                             descriptor it was written through still open, each printed as pass or fail, a fail too when
+                             the crash lost nothing: an fsync
                              through the new descriptor that returns 0, and a write through one with O_DSYNC that
                              returns, a second crash following at once, have their block in OTHER, the file on another
                              node. It kills the daemon of PIDFILE three times, each time making S.killed<n> and waiting
@@ -141,8 +142,15 @@ def late(path, other, s, pidfile):
         fd = os.open(path + f, os.O_RDWR | os.O_CREAT, 0o644)
         os.pwrite(fd, old * 2, 0)
         os.fsync(fd)
+        # A daemon buffers writes only under a space grant, which its heartbeats size by the last second's writes: after
+        # an idle second it writes through, and the kill loses nothing.
+        busy, end = os.open(path + ".busy", os.O_RDWR | os.O_CREAT, 0o644), time.monotonic() + 3
+        while time.monotonic() < end:
+            os.pwrite(busy, old, 0)
+            os.fsync(busy)
         os.pwrite(fd, new, 0)
         kill()
+        os.close(busy)
         return fd
 
     def there(f, block):
@@ -152,13 +160,13 @@ def late(path, other, s, pidfile):
     fd = lose(".fsync")
     got = said(os.fsync, os.open(path + ".fsync", os.O_RDWR))
     ok = there(".fsync", 0)
-    print(f"{'pass' if ok or got != '0' else 'fail'} late-fsync fsync through a descriptor opened after the crash: {got}; the write is {'there' if ok else 'lost'} on the other node; fsync through the one that wrote: {said(os.fsync, fd)}")
+    print(f"{'fail' if ok or got == '0' else 'pass'} late-fsync fsync through a descriptor opened after the crash: {got}; the write is {'there' if ok else 'lost'} on the other node; fsync through the one that wrote: {said(os.fsync, fd)}")
     fd = lose(".dsync")
     sync = os.open(path + ".dsync", os.O_RDWR | os.O_DSYNC)
     got = said(os.pwrite, sync, new, 8192)
     kill()
-    ok = there(".dsync", 1)
-    print(f"{'pass' if ok or got != '0' else 'fail'} late-dsync write with O_DSYNC, the first write {'there' if there('.dsync', 0) else 'lost'}: {got}; after a second crash it is {'there' if ok else 'lost'} on the other node")
+    ok, first = there(".dsync", 1), there(".dsync", 0)
+    print(f"{'pass' if not first and (ok or got != '0') else 'fail'} late-dsync write with O_DSYNC, the first write {'there' if first else 'lost'}: {got}; after a second crash it is {'there' if ok else 'lost'} on the other node")
 
 
 def selftest():
