@@ -219,29 +219,54 @@ restarts, and the scrub's next pass finds them again
 
 ### A file's reads fail with EIO after a daemon crash
 
-The mount lost writes to the file that its program was told had worked, and no `fsync` has reported them
-yet. Reads, and `lseek` to the file's end, fail rather than return the older bytes or size. `ls -l` still
-works and may show the older size. `status` says so for each mount (`mount_unreadable`), and
-`rock-solid explain mount` and the daemon's log name each file by its inode with the command to run.
+The daemon crashed, or its node was cut off, while the mount still held writes to the file that no `fsync` had
+covered. Those writes are gone. Reads of the file on that node, and `lseek` to its end, fail until an `fsync`
+of the file has reported the loss, because the bytes on the disks are older than what the program was told it
+wrote. `ls -l` works, and may show the older size.
 
-1. If the program checks `fsync`, as databases do, restart it or let it recover. For PostgreSQL see below.
-2. Otherwise, a log file for example, run the command on the mount's node, as
-   `find <mount path> -xdev -inum <inode> -exec sync -d {} ';'`. It prints an input/output error: that is
-   the report of the loss. Programs that open the file from then on read the bytes that reached the
-   disks. One that had it open before, such as `tail -f`, must open it again: restart it.
-3. If `find` prints nothing, the file was removed.
+`status` lists the mount (`mount_unreadable`). `rock-solid explain mount` and the daemon's log name each file by
+its inode, with the command to run.
 
-**PostgreSQL:** transactions that touch such a file fail with an I/O error (`could not read block`), new
-connections too if it is a catalog's. The `fsync` that ends the next checkpoint reports the loss, and
-PostgreSQL then restarts itself and replays its log: no committed row is lost.
+**The command,** on the mount's node, once for each file named:
 
-- That can take about twice `checkpoint_timeout`, so 10 minutes at its default of 5. Restarting
-  PostgreSQL ends it at once, as its start syncs every file before it replays the log.
-- If the daemon crashes again during that replay, PostgreSQL exits (`shutting down due to startup process
-  failure`) and the next start succeeds. Something must start it again: Kubernetes does by default, a
-  systemd unit needs `Restart=on-failure`.
-- Keep `recovery_init_sync_method` at its default, `fsync`: with `syncfs` a start reports no loss, and
-  the replay can fail on the same file each time.
+```sh
+find <mount path> -xdev -inum <inode> -exec sync -d {} ';'
+```
+
+- It prints an input/output error. That is the report, so the error means it worked; `find` itself exits 0.
+- Programs that open the file from then on read what reached the disks. One that had it open, such as
+  `tail -f`, must open it again: restart it.
+- Keep the `-d`. On Ubuntu 26.04 `sync` without it reports nothing.
+- If it prints nothing, the file was removed, or its loss is reported already.
+
+A program that restarts by itself does not get past this alone unless it syncs its files before it reads them.
+PostgreSQL does; SQLite does not. If a pod keeps failing with I/O errors, run the command.
+
+**PostgreSQL:** restart it. Its start syncs every file before it replays its log, so no committed row is lost.
+
+- Without a restart, transactions that touch the file fail (`could not read block`), and new connections too if
+  the file is a catalog's, until a checkpoint's `fsync` reports the loss and PostgreSQL recovers by itself. Do
+  not wait for it. On a busy server that takes up to about twice `checkpoint_timeout`. On an idle one, or when
+  the log repeats `could not seek to end of file`, as with a table over 1 GB, it does not end by itself.
+- If the daemon crashes again during that recovery, PostgreSQL exits (`shutting down due to startup process
+  failure`) and the next start succeeds. Something must start it: Kubernetes does by default, a systemd unit
+  needs `Restart=on-failure`.
+- Keep these three settings at their defaults. `recovery_init_sync_method=fsync`: with `syncfs` a start syncs
+  nothing on a mount, and fails on one file after another. `full_page_writes=on`: recovery repairs half-written
+  pages from it. `data_sync_retry=off`: with `on` PostgreSQL goes on after a failed `fsync`, and committed rows
+  are lost.
+
+**SQLite in WAL mode:** if the daemon and the program both stopped, every open can answer `disk I/O error`
+until you run the command, however often the program restarts. Stop every program that uses the database, run
+the command on each of its files that `explain mount` names (the database, its `-wal`, its `-shm`), and start the
+programs again.
+
+- With `synchronous=NORMAL` this is what to expect after such a crash, and the last commits before it may be
+  gone, as after a power cut. With `synchronous=FULL` it is rare, and no commit is lost.
+- WAL mode works on one node only: [Guarantees and limits](../concepts/guarantees.md).
+- If only the daemon stopped, the running program can get one I/O error. Restart the program then, in any journal
+  mode: the next sync succeeds, and going on can leave older rows in the database. With `synchronous=NORMAL` SQLite
+  may keep the error to itself, so use `FULL` where a program must hear of a lost commit.
 
 ### A disk's segments stay in use after a delete
 
