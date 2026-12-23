@@ -48,11 +48,11 @@ func DecodeSuperblock(b []byte) (Superblock, error) {
 	if string(b[:len(superblockMagic)]) != superblockMagic {
 		return Superblock{}, ErrBadMagic
 	}
-	if binary.LittleEndian.Uint16(b[sbVersion:]) != FormatVersion {
-		return Superblock{}, ErrBadVersion
-	}
 	if core.GetCRC32C(b[sbCRC:]) != headerCRC(b, sbCRC) {
 		return Superblock{}, ErrBadChecksum
+	}
+	if binary.LittleEndian.Uint16(b[sbVersion:]) != FormatVersion {
+		return Superblock{}, ErrBadVersion
 	}
 	if !isZero(b[sbVersion+2:sbCRC]) || !isZero(b[superblockSize:]) {
 		return Superblock{}, ErrMalformed

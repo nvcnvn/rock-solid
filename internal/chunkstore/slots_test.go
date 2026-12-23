@@ -69,6 +69,32 @@ func TestWholeChunkWriteGoesToASlot(t *testing.T) {
 	}
 }
 
+// A whole chunk with a block that begins as a header of the log does goes to the log in records and reads
+// back whole, before and after a restart; written again with other data it takes a slot.
+func TestAChunkThatReadsAsAHeaderTakesNoSlot(t *testing.T) {
+	for _, c := range []struct {
+		magic string
+		block int
+	}{{"RSOLIDSG", 0}, {"RSRC", 1}, {"RSRC", 500}, {"RSRD", 1023}, {"RSRH", 2}} {
+		h := newHarnessOn(t, testConfig(), slotGeometry)
+		data := pattern(1, core.ChunkSize)
+		copy(data[c.block*core.BlockSize:], c.magic)
+		h.sync(h.write(chunkC, 0, data, 0))
+		for _, when := range []string{"written", "restarted"} {
+			h.wantSlots()
+			if got := h.readNow(chunkC, 0, core.ChunkSize); !bytes.Equal(got, data) {
+				t.Fatalf("%s at block %d, %s: byte %d differs", c.magic, c.block, when, firstDiff(got, data))
+			}
+			restart(h)
+		}
+		data = pattern(2, core.ChunkSize)
+		h.sync(h.write(chunkC, 0, data, 0))
+		if len(h.slotsInUse()) != 1 {
+			t.Fatalf("slots %v once the chunk holds other data", h.slotsInUse())
+		}
+	}
+}
+
 // A primary's own copy of a whole chunk, gated until its members hold it, takes a chunk slot as a
 // member's copy does; the commit maps it there, and a restart holds it there until a decision.
 func TestAGatedWholeChunkWriteGoesToASlot(t *testing.T) {
