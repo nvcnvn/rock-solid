@@ -17,6 +17,6 @@ PrimaryReturnPlans == {MaintReturn(2, "aimed")}
 \* table bound left the new interval its primary asked for unmade.
 ReturnedRecovers ==
     <>[](\A p \in PG :
-           (step > Len(plan.m) /\ reqIv[p] # Cur(p) /\ \E a \in act : a.p = p /\ a.k = Cur(p))
+           (step > Len(plan.m) /\ ~AskUnanswered(p) /\ \E a \in act : a.p = p /\ a.k = Cur(p))
            => \A d \in UpIn(p, Cur(p)), c \in ChunksOf(p) : miss[d][c] = NoMiss)
 =============================================================================

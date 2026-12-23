@@ -414,7 +414,7 @@ func TestAnUnnamedDeviceDoesNotPinTheReport(t *testing.T) {
 }
 
 // A replica restarted over its store asks for a new interval of its PG in its first table, and the
-// device sends the ask to its authority.
+// device sends the ask to its authority, and again to the next one while no table answers it.
 func TestARestartedReplicasAskGoesToItsAuthority(t *testing.T) {
 	disk := sim.NewDisk(devBlocks)
 	first := newDevRun(t, disk)
@@ -431,19 +431,30 @@ func TestARestartedReplicasAskGoesToItsAuthority(t *testing.T) {
 	r.d.Disks(&r.ctx, []meta.DiskAddr{{Disk: 5, Log: r.opened.Log, At: core.NodeID{Node: 4, Loop: 3}}}, 0, nil, &r.out)
 	pg := chunkstore.PGEntry{Members: []chunkstore.Member{{Disk: 5}}, Interval: 2, Activated: 2}
 	r.d.Table(&r.ctx, &chunkstore.Table{Epoch: 3, Pools: []chunkstore.PoolTable{{ID: 1, Replicas: 1, MinLive: 1, PGs: []chunkstore.PGEntry{pg}}}}, &r.out)
-	var asks []chunkstore.PGFields
-	for _, a := range r.out.Actions {
-		if _, k, _, _ := meta.Peek(&a.Msg); a.Kind == core.ActNetSend && k == meta.KindAsks && a.Peer == ctl {
-			got, err := meta.DecodeAsks(r.ctx.Pool, &a.Msg, nil)
-			if err != nil {
-				t.Fatal(err)
+	asked := func(at core.NodeID) {
+		t.Helper()
+		var asks []chunkstore.PGFields
+		for _, a := range r.out.Actions {
+			if _, k, _, _ := meta.Peek(&a.Msg); a.Kind == core.ActNetSend && k == meta.KindAsks && a.Peer == at {
+				got, err := meta.DecodeAsks(r.ctx.Pool, &a.Msg, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				asks = append(asks, got...)
 			}
-			asks = append(asks, got...)
+		}
+		if want := (chunkstore.PGFields{Epoch: 3, PG: core.PGID{Pool: 1}, Interval: 2}); !slices.Contains(asks, want) {
+			t.Fatalf("asked %v for %+v, want %+v", at, asks, want)
 		}
 	}
-	if want := (chunkstore.PGFields{Epoch: 3, PG: core.PGID{Pool: 1}, Interval: 2}); !slices.Contains(asks, want) {
-		t.Fatalf("asked %+v, want %+v", asks, want)
-	}
+	asked(ctl)
+	next := core.NodeID{Node: ctl.Node + 1, Loop: ctl.Loop}
+	r.out.Reset()
+	r.d.Authority(&r.ctx, next, &r.out)
+	r.ctx.Now += 2 * chunkstore.RetryAfter
+	r.ctx.Raw = r.ctx.Now
+	r.onEvent(&core.Event{Kind: core.EvTimer, Timer: chunkstore.RetryTimer})
+	asked(next)
 }
 
 // The node's output reaches a device: the voter moved to, the membership naming its log, the

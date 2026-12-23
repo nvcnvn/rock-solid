@@ -309,6 +309,46 @@ func TestAMemberWhoseIndexIsRebuiltAfterItsAnswerAsksForTheNextInterval(t *testi
 	}
 }
 
+// Disk 2 restarts in an interval decided but not yet active, or in an active one, and no message carries its ask: it asks
+// again until a table has the next interval, whose members are the same, and that interval activates.
+func TestARestartedMemberAsksUntilTheNextIntervalComes(t *testing.T) {
+	members := []Member{{Disk: 1}, {Disk: 2}, {Disk: 3}}
+	for _, decided := range []bool{true, false} {
+		c, ch, _ := heldReplyCluster(t, nil)
+		heldReplyWrite(c, ch, 8)
+		if decided {
+			c.drop = func(d int, a *core.Action) bool {
+				return a.Kind == core.ActNetSend && a.Msg.Len >= headSize && Kind(a.Msg.Body[1]) == KindPersist
+			}
+			heldReplyTable(c, 2, false, members...)
+			c.runFor(RetryAfter)
+			if i := c.reps[0].lead(pg0); i < 0 || c.reps[0].leads[i].peer == nil || !c.reps[0].leads[i].peer.decided {
+				t.Fatal("disk 1 has not decided interval 2")
+			}
+			c.drop = nil
+		} else {
+			heldReplyInterval(c, 2, members...)
+		}
+		c.s.Crash(1, func(int, int, core.LBA) bool { return false })
+		c.s.Restart(1)
+		n := len(c.asks)
+		c.runFor(5 * RetryAfter)
+		want := PGFields{Epoch: c.table.Epoch, PG: pg0, Interval: 2}
+		if a := c.asks[n:]; len(a) < 3 || slices.ContainsFunc(a, func(f PGFields) bool { return f != want }) || decided && c.active() {
+			t.Fatalf("decided %v: asks %+v, active %v; want %+v again and again", decided, a, c.active(), want)
+		}
+		heldReplyInterval(c, 3, members...)
+		n = len(c.asks)
+		c.runFor(3 * RetryAfter)
+		if len(c.asks) != n {
+			t.Fatalf("decided %v: asks after interval 3 began: %+v", decided, c.asks[n:])
+		}
+		if err := c.acked(ch, "in interval 3"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Disk 3, back with the acknowledged 8s to recover, rebuilds its index in the active interval before their copy comes: it
 // refuses the copy and asks for the next interval, which recovers it.
 func TestAMemberWhoseIndexIsRebuiltBeforeItsRecoveryAsksForTheNextInterval(t *testing.T) {

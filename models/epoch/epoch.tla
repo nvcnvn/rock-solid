@@ -738,11 +738,20 @@ LostPlanned ==
 TableRoom == /\ plan.free \/ Len(tbl) - step < plan.s
              /\ Len(tbl) < IF plan.free THEN plan.n ELSE MaxTable
 
-\* Renewals a primary asks for and folds of activation reports.
-Reactive ==
+\* The interval a primary or a restarted member asked for, and folds of activation
+\* reports.
+AnswerAsk ==
     /\ TableRoom
-    /\ \E p \in PG : Renew(p) \/ FoldRecovered(p) \/ \E k \in 1..Cur(p) : Fold(p, k)
+    /\ \E p \in PG : Renew(p)
     /\ UNCHANGED <<plan, step, nodeVars, priVars, dataVars, leaseVars, clockVars, raftVars>>
+Reactive ==
+    \/ AnswerAsk
+    \/ /\ TableRoom
+       /\ \E p \in PG : FoldRecovered(p) \/ \E k \in 1..Cur(p) : Fold(p, k)
+       /\ UNCHANGED <<plan, step, nodeVars, priVars, dataVars, leaseVars, clockVars, raftVars>>
+\* An ask for the interval after p's current one that the table bound left no
+\* table to answer.
+AskUnanswered(p) == reqIv[p] = Cur(p) /\ ~TableRoom
 
 -----------------------------------------------------------------------------
 \* A disk p left that table e still names (Left) may hold the one whole copy of a
@@ -2238,7 +2247,8 @@ PastRefuses(m) ==
 
 \* A member that restarted refuses a version it does not hold until it answers
 \* the next peering (Heard), with no fault of its own. Only traces and the plans that
-\* set "past" take it, as PastRefuses.
+\* set "past" take it, as PastRefuses; a plan with a restart under FairSpec sets it, as
+\* the write would wait for that member for ever.
 UnheardRefuses(m) ==
     /\ "past" \in plan.f
     /\ dnode[m.to] # 0
@@ -3297,21 +3307,26 @@ PeerReadyEnabled == \A n \in Node, p \in PG : PeerReady(n, p) => ENABLED <<Peer(
 \* newer table, a primary peers, activates, asks for the next interval and
 \* recovers a listed chunk, the detector fails a full disk, a primary reads an
 \* unfound chunk from a full member, a message arrives
-\* and a full member refuses it, a primary's own record lands and a client
+\* and a full member refuses it, as does one that restarted since it answered
+\* the peering, a primary's own record lands and a client
 \* hears its answer, each once it stays possible. Every one is needed by some
-\* ci or deep configuration; the control plane's renewals, client sends,
-\* faults and lapses are left to choice.
+\* ci or deep configuration. The control plane answers an ask for a PG's current
+\* interval while the table bound leaves it a table: the asker repeats it until a
+\* table answers, and the leader starts the interval though nothing else of the PG
+\* changes. Its other steps, client sends, faults and lapses are left to choice.
 FairSpec ==
     /\ Spec
     /\ <>[](\E n \in Node, p \in PG : PeerReady(n, p)) => []<><<\E n \in Node, p \in PG : Peer(n, p)>>_vars
     /\ WF_vars(\E n \in Node \ stale : \E e \in {ep[n] + 1, Len(tbl)} : Adopt(n, e))
     /\ WF_vars(\E n \in Node, p \in PG : Activate(n, p))
     /\ WF_vars(\E n \in Node, p \in PG : AskNext(n, p))
+    /\ WF_vars(AnswerAsk)
     /\ WF_vars(\E n \in Node, p \in PG, c \in Chunk, d \in Disk : Recover(n, p, c, d))
     /\ WF_vars(\E d \in Disk : FailFull(d))
     /\ WF_vars(\E n \in Node, p \in PG, c \in Chunk, d \in Disk : FullLate(n, p, c, d))
     /\ WF_vars(\E m \in rm : Deliver(m))
     /\ WF_vars(\E m \in rm : FullRefuses(m))
+    /\ WF_vars(\E m \in rm : UnheardRefuses(m))
     /\ WF_vars(\E r \in ownw : OwnLogged(r))
     /\ WF_vars(\E r \in pend : Answer(r))
 
@@ -3433,7 +3448,7 @@ Settled(p) ==
        \/ n = 0
        \/ \E d \in UpIn(p, k) : dnode[d] = 0
        \/ Stopped(p)
-       \/ reqIv[p] = k
+       \/ AskUnanswered(p)
        \/ UpIn(p, k) \cap full # {} /\ ~TableRoom
 PeeringSettles == <>[](\A p \in PG : Settled(p))
 
@@ -3613,18 +3628,20 @@ IntervalEnds == \A p \in PG : <>[](\A n \in Node : Leads(n, p) /\ pr[n][p].ask =
 
 \* 16. Every client gets an answer: no version stays unanswered for ever.
 AllAnswered == <>[](pend = {})
-\* Or each pending version's PG has a full disk up in its current interval and
-\* the table bound left no room to mark it down, as Settled's escape: a fold can
-\* take the spare table.
+\* Or each pending version's PG has a full disk up in its current interval, or
+\* waits for the next one a member asked for, and the table bound left no room to
+\* mark the disk down or start it, as Settled's escapes: a fold can take the
+\* spare table.
 AllAnsweredOrBound ==
-    <>[](pend = {} \/ ((\A r \in pend : UpIn(ChunkPG[r.c], Cur(ChunkPG[r.c])) \cap full # {}) /\ ~TableRoom))
+    <>[](\A r \in pend : \/ AskUnanswered(ChunkPG[r.c])
+                         \/ UpIn(ChunkPG[r.c], Cur(ChunkPG[r.c])) \cap full # {} /\ ~TableRoom)
 
 \* 20. A store's gated versions settle: once a PG's current interval activated,
 \* no up member whose node runs keeps a version of the PG gated, unless the
 \* table bound left the new interval asked for unmade.
 GatesSettle ==
     <>[](\A p \in PG :
-           (\E x \in act : x.p = p /\ x.k = Cur(p)) /\ reqIv[p] # Cur(p) =>
+           (\E x \in act : x.p = p /\ x.k = Cur(p)) /\ ~AskUnanswered(p) =>
              \A d \in UpIn(p, Cur(p)) : dnode[d] # 0 /\ Running(dnode[d]) =>
                \A g \in gat[d] : ChunkPG[g.c] # p \/ g.v \notin dlog[d][g.c])
 
@@ -3724,7 +3741,7 @@ FoundRecovered ==
             /\ Leads(n, p)
             /\ pr[n][p].act
             /\ Decided(n, p, IvAt(n, p))
-            /\ reqIv[p] # IvAt(n, p))
+            /\ ~AskUnanswered(p))
            => LET k == IvAt(n, p)
                   found == {c \in ChunksOf(p) : c \notin TheDec(n, p, k).unf \/ \E e \in Mem(p, k) : FullServes(n, p, k, e, c)}
               IN \A c \in found : \A d \in UpIn(p, k) : miss[d][c] = NoMiss)
@@ -4040,12 +4057,13 @@ ListerOrders == Plan(<<ML(1, 2), Mark(3, "down"), Mark(3, "up")>>, LoneListerWri
 \* the source counts as min_live clean copies.
 ListerOrder1Plans == WithFlags({Plan(<<ML(1, 1), Mark(3, "down"), Mark(3, "up")>>, LoneListerWrites, {})}, {"past", "late"})
 MoveSourcePlans == {MoveRestarted}
-MoveAnswer == {[MoveRestarted EXCEPT !.w = <<Partial2[2]>>]}
-ListerAnswer == {[ListerRestarted EXCEPT !.w = <<Partial[2]>>]}
-\* ci-answers-node2 and ci-answers-node3: ListerAnswer at one node, with late copies.
+MoveAnswer == WithFlags({[MoveRestarted EXCEPT !.w = <<Partial2[2]>>]}, {"past"})
+\* ci-answers restarts node 1, ci-answers-node2 and ci-answers-node3 their node,
+\* these with late copies: with one fault, a behavior restarts one node or none.
 ListerAnswerAt(x) == {[ListerRestarted EXCEPT !.w = <<Partial[2]>>, !.f = {"restart", x}]}
-ListerAnswer2 == WithFlags(ListerAnswerAt("aimed"), {"late"})
-ListerAnswer3 == WithFlags(ListerAnswerAt("stop2"), {"late"})
+ListerAnswer == WithFlags(ListerAnswerAt("aimed1"), {"past"})
+ListerAnswer2 == WithFlags(ListerAnswerAt("aimed"), {"past", "late"})
+ListerAnswer3 == WithFlags(ListerAnswerAt("stop2"), {"past", "late"})
 ListerPlans == {ListerRestarted}
 LateAskPlans == WithFlags({[ListerRestarted EXCEPT !.f = {"restart", "lateask"}]}, {"past", "late"})
 ListerOrderPlans == {ListerOrders}
@@ -4162,11 +4180,11 @@ DroppedRecoveryPlans ==
                                      !.w = <<[c |-> 1, blk |-> 1, whole |-> TRUE, inc |-> 0, re |-> 0, after |-> 0],
                                              [c |-> 1, blk |-> 1, whole |-> TRUE, inc |-> 0, re |-> 0, after |-> 1]>>]}, {"past", "late"})
 \* The liveness variant that breaks renewals runs the restart plan alone.
-RestartedPlans == {Restarted}
+RestartedPlans == WithFlags({Restarted}, {"past"})
 \* ci-gates-left: PG 2's replica 3 moved to node 1 and marked down in one table,
 \* then removed; node 3 restarts, so its replay gates the write it logged, and
 \* no decision of PG 2 reaches it again.
-LeftDownPlans == {Plan(<<Tab(2, <<2, 3, 1>>, <<"up", "down", "up">>, {3}), RemoveM(2)>>, <<Partial2[1]>>, {"restart", "stop2"})}
+LeftDownPlans == {Plan(<<Tab(2, <<2, 3, 1>>, <<"up", "down", "up">>, {3}), RemoveM(2)>>, <<Partial2[1]>>, {"restart", "stop2", "past"})}
 \* deep-gates-left: the same, then disk 3 put back into PG 2, and node 3
 \* restarts twice, so a restart after the drop gates the write again where
 \* peering may read it.
