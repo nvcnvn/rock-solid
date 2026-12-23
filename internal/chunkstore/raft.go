@@ -152,9 +152,12 @@ func (s *Store) RemoteRuns(owner uint32, cp uint64, runs []disklog.BlobRef, boun
 func (s *Store) RemoteName(owner uint32, cp uint64) { s.raft.RemoteName(owner, cp) }
 
 // RemoteDead takes the pieces owner's shard on the round driver replied its tree no longer names
-// (loop.ReplyDead), its merges' inputs once a durable manifest names their output: they are
-// reported dead once a checkpoint begun after now ends.
-func (s *Store) RemoteDead(owner uint32, refs []disklog.BlobRef) { s.raft.RemoteDead(owner, refs) }
+// (loop.ReplyDead): its merges' inputs once a durable manifest names their output, reported dead
+// once a checkpoint begun after now ends, and what a failed checkpoint wrote and its tree did not
+// keep, reported dead at once.
+func (s *Store) RemoteDead(owner uint32, refs []disklog.BlobRef) {
+	s.piecesDead(s.raft.RemoteDead(owner, refs))
+}
 
 // RemoteCosts takes the runs of owner's tree, a shard on the round driver, as the cleaner weighs
 // them, replied whenever they change (loop.ReplyCosts): its cost query reads them, and a victim
@@ -329,7 +332,7 @@ func (s *Store) shardFlushesFailed() {
 		s.shards[i].cpNamed = false
 	}
 	if s.raft != nil {
-		s.piecesDead(s.raft.FlushFailed(nil))
+		s.raft.FlushFailed()
 	}
 	s.cpBase = 0
 }
@@ -399,3 +402,6 @@ func (s *Store) fullDue() bool {
 	}
 	return false
 }
+
+// PlantGuessDead plants raftshard.Host.PlantGuessDead's bug, for a run of another package.
+func (s *Store) PlantGuessDead() { s.raft.PlantGuessDead() }

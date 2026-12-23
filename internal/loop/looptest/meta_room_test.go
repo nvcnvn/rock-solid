@@ -166,3 +166,62 @@ func fillToNoSpace(t *testing.T, r *storetest.Rig) {
 		}
 	}
 }
+
+// A replica's round fails for room after a due checkpoint marked its tree and before the replica
+// hears of the manifest. It starts again in place, and Raft applies its log again from the
+// storage's base, which need not reach the mark yet, as the newest commit index was never written.
+// The log keeps the entries from there: a compaction to the mark would have Raft find them gone and
+// panic, and take every disk of the node down with it.
+func TestAReplicaStartedAgainKeepsTheEntriesRaftAppliesAgain(t *testing.T) {
+	sh := newMetaShards(t, roomConfig(), 1)
+	sh.tick()
+	sh.propose(1, 4, 600)
+	var held []raftshard.Mail
+	hold := true
+	sh.r.Mail = func(m *raftshard.Mail) {
+		if hold && m.Kind == raftshard.MailCheckpointed {
+			held = append(held, *m)
+			return
+		}
+		sh.mail(m)
+	}
+	sh.r.S.RemoteFull()
+	sh.wake(1)
+	rep, log := sh.reps[1], sh.r.S.Log()
+	before := rep.a.Shard()
+	if len(held) != 1 || log.CheckpointDue() {
+		t.Fatalf("%d checkpoints held back, want one", len(held))
+	}
+	log.SetNoRoom(true)
+	for n := 0; ; n++ {
+		id := sh.r.Write(storetest.Chunk(1), 0, storetest.Fill(core.BlockSize, byte(n)), 0)
+		sh.r.Settle()
+		if reply, _ := sh.r.Reply(id); errors.Is(reply.Err, disklog.ErrNoSpace) {
+			break
+		} else if reply.Err != nil || n == 1000 {
+			t.Fatalf("write %d answered %v, want no space in the end", n, reply.Err)
+		}
+	}
+	sh.propose(1, 1, 600)
+	applied, _ := rep.a.Shard().Applied()
+	if mark := before.State().Applied(); rep.a.Shard() == before || applied >= mark {
+		t.Fatalf("the replica started again %v and applied to %d again, its checkpoint's mark at %d", rep.a.Shard() != before, applied, mark)
+	}
+	log.SetNoRoom(false)
+	hold = false
+	sh.mail(&held[0])
+	sh.wake(1)
+	sh.tick()
+	sh.propose(1, 4, 600)
+	if err := rep.a.Err(); err != nil {
+		t.Fatalf("the replica stopped with %v", err)
+	}
+	if n := len(rep.answers); n != 9 || rep.answers[rep.next] != nil {
+		t.Fatalf("%d of 9 Txns answered, the last with %v", n, rep.answers[rep.next])
+	}
+	for tok, key := range rep.keys {
+		if _, ok := rep.a.Shard().State().Tree().Get(key); !ok && rep.answers[tok] == nil {
+			t.Fatalf("Txn %d, answered applied, is gone", tok)
+		}
+	}
+}

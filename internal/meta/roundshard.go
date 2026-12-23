@@ -365,12 +365,15 @@ func forRoom(err error) bool {
 // state, which applied only entries of those, as a process restart restores them: the messages
 // the failed round held never went out, and every Txn it holds is answered dropped. It keeps the
 // fortification it gave its leader, which no restart wait ends. A snapshot round that failed is
-// forgotten, as its leader sends the snapshot again.
+// forgotten, as its leader sends the snapshot again, and so is the compaction to the mark of a
+// checkpoint still running or of one whose manifest is durable: Raft applies again from the
+// storage's base, so the log may not lose those entries first; the next checkpoint compacts.
 func (a *RoundShard) restart(ctx *core.Context) {
 	old := a.shard.Raft()
 	a.shard.drop(&a.out)
 	a.state.endCheck()
-	a.shard, a.snap, a.snapRound = nil, raftpb.Snapshot{}, 0
+	a.shard, a.snap, a.snapRound, a.mark = nil, raftpb.Snapshot{}, 0, 0
+	a.rs.DropCompaction()
 	if a.start(ctx); a.shard != nil {
 		a.shard.Raft().Restarted(old)
 	}
@@ -430,7 +433,7 @@ func (a *RoundShard) Mail(ctx *core.Context, m *loop.Mail, out []core.Action) []
 		a.snapFlush = false
 		if a.flushing {
 			a.flushing = false
-			a.state.Tree().FlushFailed()
+			a.replyDead(a.state.Tree().FlushFailed())
 		}
 	case loop.MailCheckpointed:
 		if !a.named && !a.manifested {
@@ -603,9 +606,7 @@ func (a *RoundShard) checkpointed(base uint64) {
 	if a.fail(err); err != nil {
 		return
 	}
-	if len(dead) > 0 {
-		a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyDead, Owner: a.cfg.Owner, Refs: dead})
-	}
+	a.replyDead(dead)
 	if a.snapFlush {
 		a.snapFlush, a.snapNaming = false, true
 		a.writeSnapName()
@@ -613,6 +614,12 @@ func (a *RoundShard) checkpointed(base uint64) {
 	a.fail(a.rs.Compact(a.mark, a.conf))
 	a.rs.Rewrite(base)
 	a.merge()
+}
+
+func (a *RoundShard) replyDead(dead []disklog.BlobRef) {
+	if len(dead) > 0 {
+		a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyDead, Owner: a.cfg.Owner, Refs: dead})
+	}
 }
 
 // merge installs each merge step the tree has due, asks for a checkpoint to write those no

@@ -211,6 +211,9 @@ func (r *Rounds) Compact(i uint64, cs raftpb.ConfState) error {
 	return err
 }
 
+// DropCompaction forgets a compaction waiting for a full rewrite to read the entries it drops.
+func (r *Rounds) DropCompaction() { r.hd.cut = 0 }
+
 // compact takes runs marked at i as durable: the storage compacts to i if it is past the base, and
 // the rounds runs now hold, a new shard's boot rounds once i reaches the base, die.
 func (hd *hosted) compact(i uint64, cs raftpb.ConfState, dead []disklog.BlobRef) ([]disklog.BlobRef, error) {
