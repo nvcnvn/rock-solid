@@ -161,6 +161,9 @@ func (a *RoundShard) writeSnapName() {
 // fail stops the replica for good with err; a started one halts, so it serves no lease read.
 func (a *RoundShard) fail(err error) {
 	if err != nil && a.err == nil {
+		if errors.Is(err, raftshard.ErrBadRound) {
+			err = fmt.Errorf("the log it saved on this disk can't be read back whole: %w", err)
+		}
 		a.err = err
 		if a.shard != nil {
 			a.shard.raft.Halt()
@@ -540,29 +543,34 @@ func (a *RoundShard) beginFlush(cp uint64) {
 		a.piece()
 		return
 	}
-	a.mark, a.conf = a.shard.Applied()
+	mark, conf := a.shard.Applied()
 	base := a.st.Base()
-	if a.mark > base.Index {
-		term, err := a.st.Term(a.mark)
+	if mark > base.Index {
+		term, err := a.st.Term(mark)
 		if a.fail(err); err != nil {
 			a.piece()
 			return
 		}
 		// A step checkpoint names these runs again with the replay LSN reported after the
 		// compaction to the mark, so the mark is their base.
-		base = raftpb.SnapshotMetadata{Index: a.mark, Term: term, ConfState: a.conf}
+		base = raftpb.SnapshotMetadata{Index: mark, Term: term, ConfState: conf}
 	}
-	a.mark = base.Index
+	mark = base.Index
 	if a.snapTaken {
-		base, a.mark = a.snap.Metadata, 0
+		base, mark = a.snap.Metadata, 0
 	}
 	a.snapFlush = a.snapTaken && !a.snapNaming
 	a.state.Mark(base)
 	tree := a.state.Tree()
-	if _, err := tree.BeginFlush(); err != nil {
+	froze, err := tree.BeginFlush()
+	if err != nil {
 		a.fail(err)
 		a.piece()
 		return
+	}
+	// A memtable a failed flush left frozen holds nothing past that flush's mark.
+	if froze || !tree.Frozen() {
+		a.mark, a.conf = mark, conf
 	}
 	a.flushing = true
 	a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyRuns, Owner: a.cfg.Owner, LSN: cp, Refs: slices.Clone(tree.CarriedRuns()), Bounds: slices.Clone(tree.Bounds())})

@@ -278,10 +278,16 @@ func (s *Store) beginShards(ctx *core.Context, due bool, durable uint64, idx []d
 	s.cpBase = durable
 	for i := range s.shards {
 		r := &s.shards[i]
-		r.compact, r.conf = r.sh.Mark()
+		mark, conf := r.sh.Mark()
 		r.cpNamed = false
-		if _, err := r.sh.Tree().BeginFlush(); err != nil {
+		t := r.sh.Tree()
+		froze, err := t.BeginFlush()
+		if err != nil {
 			panic("chunkstore: a shard's flush begun while one runs: " + err.Error())
+		}
+		// A memtable a failed flush left frozen holds nothing past that flush's mark.
+		if froze || !t.Frozen() {
+			r.compact, r.conf = mark, conf
 		}
 	}
 	n := len(idx)

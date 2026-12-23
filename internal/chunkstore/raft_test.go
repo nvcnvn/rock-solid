@@ -579,6 +579,29 @@ func TestAFailedDueCheckpointKeepsTheShardsReplayLSN(t *testing.T) {
 	}
 }
 
+// A due checkpoint after one that failed writes a hosted shard's memtable as the failed one froze
+// it, so the shard's log compacts to that one's mark, not to what the shard applied since.
+func TestADueCheckpointAfterAFailedOneCompactsAShardToWhatItWrites(t *testing.T) {
+	r := newRaftRig(t, raftConfig(), raftGeometry, 7)
+	k := r.shards[0]
+	r.write(k, 4, 4000)
+	r.settle()
+	begin := func() uint64 {
+		if _, err := r.s.beginShards(&r.ctx, true, r.s.log.DurableLSN(), nil); err != nil {
+			t.Fatal(err)
+		}
+		return r.s.shards[0].compact
+	}
+	mark, applied := begin(), k.applied
+	r.s.shardFlushesFailed()
+	r.write(k, 4, 4000)
+	for k.applied == applied && r.step() {
+	}
+	if again := begin(); mark == 0 || k.applied == applied || again != mark {
+		t.Fatalf("the shard at %d froze its memtable at %d; the next checkpoint compacts it to %d", k.applied, mark, again)
+	}
+}
+
 // chunkWrite writes data at the start of chunk c.
 func (r *raftRig) chunkWrite(c core.ChunkID, data []byte) {
 	buf, err := r.pool.Alloc(len(data))
