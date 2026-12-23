@@ -163,6 +163,9 @@ type conn struct {
 	frames [maxIOV]frame
 	head   int
 	n      int
+	// corked is set from Cork to Uncork, and before then counts the frames queued earlier.
+	corked bool
+	before int
 }
 
 type frame struct {
@@ -377,11 +380,11 @@ func (l *Loop) Readv(c ConnID, bufs [][]byte) (n int, ended bool) {
 }
 
 // Tail is the buffer of the last frame queued on c and the bytes it queues, or false when c has
-// none queued or its last is QueueKept's: a buffer whose frame was written in full is gone, freed
+// none queued, or its last is QueueKept's or from before Cork: a buffer whose frame was written in full is gone, freed
 // if Queue was asked to.
 func (l *Loop) Tail(c ConnID) (core.IOBuf, int, bool) {
 	cn := l.conn(c)
-	if cn == nil || cn.n == 0 {
+	if cn == nil || cn.n == 0 || cn.corked && cn.n == cn.before {
 		return core.NoBuf, 0, false
 	}
 	f := &cn.frames[(cn.head+cn.n-1)%maxIOV]
@@ -408,6 +411,33 @@ func (l *Loop) Grow(c ConnID, n int) {
 		cn.dirty = true
 		l.dirty = append(l.dirty, c)
 	}
+}
+
+// Cork keeps what is queued on c from now on unwritten until Uncork.
+func (l *Loop) Cork(c ConnID) {
+	if cn := l.conn(c); cn != nil {
+		cn.corked, cn.before = true, cn.n
+	}
+}
+
+// Uncork lets what Cork kept go out at the end of the pass.
+func (l *Loop) Uncork(c ConnID) {
+	cn := l.conn(c)
+	if cn == nil || !cn.corked {
+		return
+	}
+	if cn.corked = false; cn.n > 0 && !cn.dirty {
+		cn.dirty = true
+		l.dirty = append(l.dirty, c)
+	}
+}
+
+// ready is how many of the frames queued may be written.
+func (cn *conn) ready() int {
+	if cn.corked {
+		return cn.before
+	}
+	return cn.n
 }
 
 // Queued is the bytes queued for writing over every connection.
@@ -762,7 +792,7 @@ func (l *Loop) flush() {
 			continue
 		}
 		cn.dirty = false
-		if !cn.blocked && cn.n > 0 {
+		if !cn.blocked && cn.ready() > 0 {
 			l.write(c)
 		}
 	}
@@ -802,17 +832,17 @@ func (l *Loop) interest(c ConnID) {
 
 func (l *Loop) write(c ConnID) {
 	cn := &l.conns[c.Slot()]
-	total := 0
-	for i := range cn.n {
+	total, ready := 0, cn.ready()
+	for i := range ready {
 		f := &cn.frames[(cn.head+i)%maxIOV]
 		b := l.ctx.Pool.Bytes(f.buf)[f.off:f.len]
 		l.iov[i].Base = &b[0]
 		l.iov[i].SetLen(len(b))
 		total += len(b)
 	}
-	n, err := rawWritev(cn.fd, l.iov[:cn.n])
-	l.syscall(trace.SysWritev, uint64(c), uint64(cn.n), uint64(max(n, 0)))
-	for i := range cn.n {
+	n, err := rawWritev(cn.fd, l.iov[:ready])
+	l.syscall(trace.SysWritev, uint64(c), uint64(ready), uint64(max(n, 0)))
+	for i := range ready {
 		l.iov[i] = unix.Iovec{}
 	}
 	switch {
@@ -838,8 +868,9 @@ func (l *Loop) write(c ConnID) {
 		l.done(f)
 		cn.head = (cn.head + 1) % maxIOV
 		cn.n--
+		cn.before--
 	}
-	cn.blocked = cn.n > 0
+	cn.blocked = cn.ready() > 0
 	if cn.blocked != cn.out {
 		cn.out = cn.blocked
 		l.interest(c)

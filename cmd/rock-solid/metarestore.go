@@ -173,7 +173,7 @@ func fetchSessions(cfg adminConfig, end time.Time) (chunkstore.SessionTable, err
 
 func trySessions(group uint64, v voter, end time.Time) (t chunkstore.SessionTable, err error) {
 	pool := core.NewPool([][]byte{make([]byte, tcp.MaxData+core.BlockSize)}, 0)
-	c, err := tcp.Dial(v.Addr, core.NodeID{Node: 1<<31 | rand.Uint32()>>1}, pool, time.Until(end))
+	c, err := tcp.Dial(v.Addr, core.NodeID{Node: 1<<31 | rand.Uint32()>>1}, pool, end)
 	if err != nil {
 		return t, err
 	}
