@@ -366,8 +366,9 @@ func EncodeAdminAnswer(pool core.BufPool, group, request uint64, a *AdminAnswer,
 	return encodeBody(pool, group, KindAdminAnswer, request, body, msg)
 }
 
-// DecodeAdminAnswer decodes the answer to an operator's command; one that does not decode is
-// ErrMalformed. Peek gives the request it answers.
+// DecodeAdminAnswer decodes the answer to an operator's command, ignoring the bytes past its fields, which a later
+// release's leader may append; one that does not decode is ErrMalformed. Peek gives the request it answers.
+// A release that appends to an answer with no give-up, preview or Did writes them empty first, as 0, 0 and 0.
 func DecodeAdminAnswer(pool core.BufPool, msg *core.Msg) (AdminAnswer, error) {
 	b, err := msgBody(pool, KindAdminAnswer, msg)
 	if err != nil {
@@ -387,7 +388,6 @@ func DecodeAdminAnswer(pool core.BufPool, msg *core.Msg) (AdminAnswer, error) {
 		if k == 0 && !d.bad {
 			if b := d.bytes(); len(b) == 0 {
 				a.Did = string(d.bytes())
-				d.bad = d.bad || a.Did == ""
 			} else {
 				p, err := chunkstore.DecodeDelta(b)
 				d.bad = d.bad || err != nil
@@ -412,7 +412,7 @@ func DecodeAdminAnswer(pool core.BufPool, msg *core.Msg) (AdminAnswer, error) {
 		d.bad = d.bad || n > math.MaxUint32
 		a.Unfound = uint32(n)
 	}
-	if d.bad || len(d.b) != 0 {
+	if d.bad {
 		return AdminAnswer{}, ErrMalformed
 	}
 	return a, nil

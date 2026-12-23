@@ -601,6 +601,24 @@ func TestACommandAtALeaderWithoutItsLeaseIsDropped(t *testing.T) {
 	}
 }
 
+// A command this release's leader cannot read, an operation or a field of a later release's command line, is answered
+// with that, not dropped until the command line gives up, and changes nothing.
+func TestALaterReleasesCommandIsRefusedAsOne(t *testing.T) {
+	r := newHostRun(t)
+	r.lead()
+	r.answers()
+	for i, body := range [][]byte{{200, 1}, {byte(AdminLost), 2, 0, 0, 0, 0, 9}} {
+		var m core.Msg
+		if err := encodeBody(r.pool, hostGroup, KindAdmin, uint64(i)+1, body, &m); err != nil {
+			t.Fatal(err)
+		}
+		r.recv(operator, m)
+		if got := r.answers()[uint64(i)+1]; len(got) != 1 || !strings.Contains(got[0].Refused, "a later release sent it") {
+			t.Fatalf("%x answered %+v", body, got)
+		}
+	}
+}
+
 func TestAdminCrossesTheWireWhole(t *testing.T) {
 	pool := sim.NewPool(1<<20, 0)
 	full := chunkstore.PoolSpec{Replicas: new(3), MinLive: new(2), Data: new(4), Parity: new(2), EncodeOnWrite: new(true), MaxPerDomain: new(1),
@@ -682,7 +700,7 @@ func FuzzDecodeAdminAnswer(f *testing.F) {
 		{Refused: "x", Failed: []FailedDevice{{Node: 1, Device: 2}}, Preview: &chunkstore.Delta{}}, {Preview: &chunkstore.Delta{Epoch: 2, Pools: []chunkstore.DeltaPool{{ID: 1, Replicas: 2, MinLive: 1, PGCount: 2}}, Entries: []chunkstore.DeltaEntry{{PG: core.PGID{Pool: 1, Index: 1}, Entry: chunkstore.PGEntry{Members: []chunkstore.Member{{Disk: 1}}, Interval: 1}}}}}} {
 		addWire(f, func(pool core.BufPool, m *core.Msg) { _ = EncodeAdminAnswer(pool, 1, 4, &a, m) })
 	}
-	fuzzExactWire(f, func(pool core.BufPool, m *core.Msg) {
+	fuzzNodeWire(f, func(pool core.BufPool, m *core.Msg) {
 		_ = EncodeAdminAnswer(pool, 1, 4, &AdminAnswer{Refused: "no", Failed: []FailedDevice{{Node: 2, Device: 9}}}, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var again core.Msg
