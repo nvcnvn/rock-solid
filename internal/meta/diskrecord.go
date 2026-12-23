@@ -278,3 +278,13 @@ func decodeDisk(id uint32, b []byte) (DiskEntry, error) {
 	}
 	return e, nil
 }
+
+// ExportedDisk is the control plane's entry of a disk, from an export's pair of key k, false for a
+// pair of another kind.
+func ExportedDisk(k *Key, value []byte) (DiskEntry, bool, error) {
+	if k.Space != SpaceCtl || k.Tag != CtlMembership || len(k.Name) != 4 {
+		return DiskEntry{}, false, nil
+	}
+	e, err := decodeDisk(bigEndian.Uint32(k.Name), value)
+	return e, true, err
+}

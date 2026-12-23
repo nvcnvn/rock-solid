@@ -29,6 +29,7 @@ type volSweep struct {
 	crashed bool
 	ws      []*clientWriter
 	punched map[core.RequestID]core.ChunkID
+	kill    *sweepKill
 }
 
 // punch is the chunk of sweeper punch id; a run without a sweep has none.
@@ -90,6 +91,9 @@ func (v *volSweep) sweeper(n *clientNode, disk int, inc uint64) *clientWriter {
 
 func (v *volSweep) tend(r *readRun, n *clientNode) {
 	c, now := r.d.rcluster, r.d.s.Time()
+	if v.kill != nil {
+		v.kill.tend(r, n)
+	}
 	switch {
 	case now < v.stop || c.sessions.Version == 0:
 	case c.sessions.Version == 1:
@@ -125,7 +129,7 @@ func (v *volSweep) tend(r *readRun, n *clientNode) {
 }
 
 func (v *volSweep) done() bool {
-	return v.started && !slices.ContainsFunc(v.ws, func(w *clientWriter) bool { return !w.swept })
+	return v.kill == nil && v.started && !slices.ContainsFunc(v.ws, func(w *clientWriter) bool { return !w.swept })
 }
 
 // check reports a disk whose sweep did not end, or a chunk of the volume that holds data in its

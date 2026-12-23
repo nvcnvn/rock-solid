@@ -386,6 +386,27 @@ func (r *Rig) PunchAs(c core.ChunkID, off, n uint32, session, inc uint64) uint64
 	return id
 }
 
+// Decide persists the peering decision of interval over the whole pool as one PG, which lists missing.
+func (r *Rig) Decide(interval uint32, missing ...chunkstore.ChunkVersion) {
+	r.T.Helper()
+	id := r.id()
+	r.S.Persist(&r.ctx, id, PoolID, 0, 1, interval, missing, nil, &r.out)
+	r.take()
+	r.OK(id)
+}
+
+// PunchIn sends a whole-chunk punch of c as the primary of interval orders one, and commits it.
+func (r *Rig) PunchIn(c core.ChunkID, interval uint32) uint64 {
+	id := r.id()
+	r.sent[id] = change{c: c, n: core.ChunkSize}
+	r.S.Punch(&r.ctx, chunkstore.Request{ID: id, Pool: PoolID, Chunk: c, Len: core.ChunkSize, Gated: true, Interval: interval}, &r.out)
+	r.take()
+	r.Settle()
+	r.S.Commit(&r.ctx, PoolID, c, id, &r.out)
+	r.take()
+	return id
+}
+
 // Flush sends a flush of chunks cs.
 func (r *Rig) Flush(cs ...core.ChunkID) uint64 {
 	id := r.id()

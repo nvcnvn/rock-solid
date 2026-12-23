@@ -30,12 +30,12 @@ checks, `status` reads SAFETY CHECK FAILED on a metadata rule), or a metadata gr
 voters' disks.
 
 It takes the metadata of the whole cluster back to the export ([what that loses](#what-a-restore-loses)). You decide
-at step 4: until then nothing is changed, and starting everything again undoes steps 1 and 2.
+at step 5: until then nothing is changed, and starting everything again undoes steps 1 and 2.
 
 **If something was deleted, do step 1 now and read on afterwards:** the disks free its data from the moment it is
 deleted, until the last storage node stops.
 
-1. Stop every storage node. On Kubernetes, delete their DaemonSets; `helm upgrade` makes them again in step 5:
+1. Stop every storage node. On Kubernetes, delete their DaemonSets; `helm upgrade` makes them again in step 6:
 
     ```sh
     kubectl -n rock-solid delete ds -l app.kubernetes.io/name=rock-solid-storage
@@ -50,36 +50,53 @@ deleted, until the last storage node stops.
     kubectl -n rock-solid delete ds rs-mounter
     ```
 
-    Do not wait for the pods: with the storage stopped, one with unwritten data may stay `Terminating` until step 5.
+    Do not wait for the pods: with the storage stopped, one with unwritten data may stay `Terminating` until step 6.
     Off Kubernetes, stop the applications and every client daemon.
 
 3. Pick the newest `.rsx` file with a `.verified` beside it in the export directory, or, for something deleted, the
    newest one written before that.
 
-4. On one host, with the control plane up:
+4. If something was deleted, list the files that may have lost data. Copy the `rock-solid` binary and the `.rsx` file to
+   each storage host, and there, as root, name all its stopped disks:
+
+    ```console
+    # ./rock-solid meta restore -from 20261205T031700Z.rsx -disks /dev/disk/by-id/nvme-A,/dev/disk/by-id/nvme-B > lost-$(hostname).txt
+    # grep -v 'unnamed chunk:' lost-$(hostname).txt
+    export 20261205T031700Z.rsx: 48210 keys, verified
+    disk /dev/disk/by-id/nvme-A: 5120 chunks, 12 of them named by no inode of the export
+    disk /dev/disk/by-id/nvme-B: 4987 chunks, 9 of them named by no inode of the export
+    1 file of the export may have lost data, reading zeros there once restored:
+      may have lost data: volume 5 (pvc-1) /db/wal-07: 2 of its 3 chunks of 4 MiB, the first at byte 4194304
+    not read here, so list them too: disk 3 of node 2, disk 4 of node 2, and any disk added since the export
+    no list shows a file that was cut shorter, emptied and written again, or had a hole punched within 4 MiB since the export: it may read zeros or newer bytes
+    ```
+
+    It changes nothing. `grep` leaves out the lines for data written since the export, which can be many. **Keep every host's
+    output:** a file any of them lists is to be checked in step 7
+    ([what the list can get wrong](#what-the-list-of-lost-files-can-get-wrong)).
+
+5. On one host, with the control plane up:
 
     ```console
     $ rock-solid meta restore -from /var/backups/rock-solid/20261205T031700Z.rsx -ctl $CTL -peers $PEERS
     ```
 
     It says what the restore loses, names each volume it brings back whose data the disks were freeing, and asks you
-    to confirm (`-yes` skips it). **Keep its output:** step 6 needs those names. It may then say that it waits, up to
+    to confirm (`-yes` skips it). **Keep its output:** step 7 needs those names. It may then say that it waits, up to
     30 seconds, for the last clients and nodes to be counted as gone.
 
-5. Once it says `start the storage nodes`, start them and the mounters (on Kubernetes, `helm upgrade` the release with
+6. Once it says `start the storage nodes`, start them and the mounters (on Kubernetes, `helm upgrade` the release with
    the same file and chart version), within `-timeout` (10 minutes). Until it prints `the restore is done`, mounts and
    volume creates wait. Then wait until `kubectl get volumeattachment` lists none of the driver's, and start the
    workloads. A pod that still stays `Terminating` holds a [hung
    mount](troubleshoot.md#io-hangs-on-a-mount-after-its-mounter-restarted).
 
-6. **Check:** `status` reads as before the failure, and `explain group` lists each metadata group led. Then compare
-   with another copy, or by the application's own checks, the files of every volume deleted since the export,
-   whether the command named it or not (it cannot name one already freed whole), and every file deleted since. Where data
-   was freed, a file reads zeros, with no error, and nothing lists those files yet
-   ([#400](https://github.com/nvcnvn/rock-solid/issues/400)).
+7. **Check:** `status` reads as before the failure, and `explain group` lists each metadata group led. Then compare
+   the files step 4 listed with another copy, or by the application's own checks. If you skipped step 4, compare every
+   file of the volumes and directories deleted since the export: where data was freed, a file reads zeros, with no error.
 
 **If the command stops before it is done**, `status` reads UNAVAILABLE and says `restore unfinished`. Nothing more
-is lost: stop the storage nodes and mounters again and run step 4 again, from the same export. It starts over. The
+is lost: stop the storage nodes and mounters again and run step 5 again, from the same export. It starts over. The
 second run cannot name the volumes again, so the names the first one printed still count.
 
 ### What a restore loses
@@ -100,11 +117,23 @@ know them. New files and volumes get numbers never used before: the next volume'
 - The control plane itself is not restored, and must be running.
 - A cluster can be restored 63 times; the command refuses the 64th before it changes anything.
 
-### List the chunks the export does not name
+### What the list of lost files can get wrong
 
-Between steps 3 and 4, on each host, this lists the chunks on its stopped disks that belong to no file of the export,
-such as those of files created since. It changes nothing:
+The list of step 4 comes from the marks the disks keep of what they freed, and says itself what it could not see:
 
-```console
-$ rock-solid meta restore -from /var/backups/rock-solid/20261205T031700Z.rsx -disks /dev/disk/by-id/nvme-EXAMPLE
-```
+- `not read here`: disks of other hosts, whose lists you need too, and of a host or disk that is gone, whose marks are lost.
+- `was not read`: a disk you named that does not open. The command goes on with the others and exits 1.
+- `cannot tell`: a file whose newest data or mark this host's disks missed, as after an outage. It is fine if there are
+  other hosts, their lists are all there and none names it; otherwise check it in step 7.
+
+It can also miss:
+
+- a file cut shorter since the export, or with a hole punched in it, where less than a whole 4 MiB chunk was freed;
+- a file written over since the export, which reads its newer bytes. One emptied and written again shorter reads its newer
+  bytes, then zeros up to its old size;
+- at most 16 chunks a disk for each volume, whose freeing was on its way when the node stopped.
+
+It can name a file that lost nothing: one an application punched a hole in, or cut and grew again, before the export; or
+one a disk that was away for a while last knew as deleted.
+
+It also lists each chunk that belongs to no file of the export (`unnamed chunk`), such as those of files created since.

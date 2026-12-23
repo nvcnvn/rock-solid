@@ -39,7 +39,7 @@ tests=$(echo TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel TestAMountNo
 	TestMkdirEndsBesideAClientFromBeforeARestore TestAHolderThatExitsMailsHolderLost \
 	TestARestoredClusterServesEveryFileWrittenBeforeItsExport TestARestoreAfterMoreWritesListsTheNewerChunksNoRestoredInodeNames \
 	TestARestoreGivesNoFileOrVolumeAnIDUsedBefore TestARestoreUnderAPausedClientAndVolumeCreatesHandsOutNoExportedID \
-	TestARestoreEndsTheDeletionOfAVolumeAndNamesIt)
+	TestARestoreEndsTheDeletionOfAVolumeAndNamesIt TestEveryFileThatLostDataIsListedByTheRestore)
 (cd "$work" && sudo env CI="${CI:-}" RS_FUSE_DIR="$work" RS_URING_DIR="$work" "$work/cmd.test" -test.run "^(${tests// /|})\$" -test.count=1 -test.v -test.timeout 20m) | tee "$work/cmd.out"
 [ "$(grep -c '^--- PASS: ' "$work/cmd.out")" = "$(wc -w <<<"$tests" | tr -d ' ')" ] || { echo "fuse-review: cmd/rock-solid's root tests did not all run and pass" >&2; exit 1; }
 [ "${1:-}" != kernel ] || exit 0

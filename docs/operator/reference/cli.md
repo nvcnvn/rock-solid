@@ -386,7 +386,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | --- | --- | --- |
 | `-ctl` |  | the control-plane group's voters as node=host:port, comma-separated |
 | `-daily` | `7` | how many days to keep a verified export of |
-| `-disks` |  | the stopped disks a restore lists unnamed chunks of, comma-separated |
+| `-disks` |  | the stopped disks to list the lost files and unnamed chunks of, comma-separated |
 | `-every` | `24h0m0s` | how often the export runs |
 | `-from` |  | the export a restore loads |
 | `-group` | `1` | the control-plane group's ID |
