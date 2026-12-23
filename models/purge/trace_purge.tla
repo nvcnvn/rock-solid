@@ -82,10 +82,14 @@ Line(l) ==
        /\ IF opening[l.n][l.i] = "sent" /\ l.ok = linked[l.i] THEN Register(l.n, l.i) /\ took' = "Register"
           ELSE Same /\ took' = "stutter" /\ l.ok = (l.n \in reg[l.i])
        /\ UNCHANGED kept
-    \/ /\ l.k = "opened" /\ opening[l.n][l.i] = "answer"
-       /\ Answer(l.n, l.i) /\ took' = "Answer" /\ UNCHANGED kept
-    \/ /\ l.k = "released" /\ l.i \in opens[l.n]
-       /\ Same /\ took' = "stutter" /\ closing' = closing \cup {<<l.n, l.i>>} /\ UNCHANGED <<re, born, young, sent>>
+    \* An answer may reach a client that has not heard of its session's fence. The handle it gives out, and releases, does
+    \* nothing: the spec has none.
+    \/ /\ l.k = "opened" /\ UNCHANGED kept
+       /\ \/ opening[l.n][l.i] = "answer" /\ Answer(l.n, l.i) /\ took' = "Answer"
+          \/ Acked(l.n) /\ Same /\ took' = "stutter"
+    \/ /\ l.k = "released" /\ Same /\ took' = "stutter" /\ UNCHANGED <<re, born, young, sent>>
+       /\ \/ l.i \in opens[l.n] /\ closing' = closing \cup {<<l.n, l.i>>}
+          \/ Acked(l.n) /\ UNCHANGED closing
     \/ /\ l.k = "close" /\ <<l.n, l.i>> \in closing
        /\ Close(l.n, l.i) /\ took' = "Close"
        /\ closing' = closing \ {<<l.n, l.i>>} /\ re' = [re EXCEPT ![l.n] = @ \ {l.i}] /\ UNCHANGED <<born, young, sent>>
