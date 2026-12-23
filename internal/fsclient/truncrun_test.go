@@ -343,7 +343,7 @@ func (pr *runProc) truncNext() {
 			r.tape.Record(pr.ino, uint64(to), pr.d.k, "client %d on daemon %d: truncate %s (inode %#x) to %d", pr.client, pr.d.k, pr.name, pr.ino, to)
 			p.Truncate(to)
 		case k == 4:
-			p.Fsync()
+			syncEither(p, r.sizes[pr.ino])
 		default:
 			p.Read(8*int64(rng.Below(uint64(size+sim.PageSize)/8)), 8*int(rng.Range(1, 1024)))
 		}

@@ -1,6 +1,10 @@
 package sim
 
-import "github.com/nvcnvn/rock-solid/internal/core"
+import (
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
 
 // Break is a read that breaks close-to-open and what it was checked against: the close it is held
 // to, -1 if none, that close's handle ID, the first offset it covers and the writes a failed fsync
@@ -25,7 +29,9 @@ type Break struct {
 // writing handle of a file to the next, above its offset/8 (id<<32 | offset/8); one handle writes
 // a file at a time, over every byte the file holds, and reads are of whole words. So every word of
 // a read below the end of the last close before its open is that close's or a later writer's, at
-// its own offset, and a word past that end is a later writer's or still zero.
+// its own offset, and a word past that end is a later writer's or still zero. An fsync that
+// succeeds promises what a close does of the bytes its handle wrote so far, and is checked against
+// the reads that lie within them.
 func CloseToOpen(ops []Op, excused func(failed, write Op) bool) (Break, bool) {
 	type closed struct {
 		at            core.Tick
@@ -44,7 +50,15 @@ func CloseToOpen(ops []Op, excused func(failed, write Op) bool) (Break, bool) {
 	var sessions []session
 	held := map[uint32]int{}
 	closes := map[uint64][]closed{}
+	syncs := map[uint64][]closed{}
 	reads := map[int]int{}
+	covers := func(i int, op Op, ss *session) closed {
+		var end uint64
+		for _, w := range ss.writes {
+			end = max(end, ops[w].Input[1]+ops[w].Output[1])
+		}
+		return closed{op.Complete, i, ss.id, end, ss.from, slices.Clone(ss.holes)}
+	}
 	for i, op := range ops {
 		s, ok := held[op.Client]
 		switch op.Input[0] & 0xff {
@@ -62,10 +76,16 @@ func CloseToOpen(ops []Op, excused func(failed, write Op) bool) (Break, bool) {
 				sessions[s].writes = append(sessions[s].writes, i)
 			}
 		case FileFsync:
-			if !ok || !op.Done || op.Output[0] == 0 {
+			if !ok || !op.Done {
 				break
 			}
 			ss := &sessions[s]
+			if op.Output[0] == 0 {
+				if ss.id != 0 {
+					syncs[ss.ino] = append(syncs[ss.ino], covers(i, op, ss))
+				}
+				break
+			}
 			kept := ss.writes[:0]
 			for _, w := range ss.writes {
 				if excused != nil && !excused(op, ops[w]) {
@@ -79,12 +99,7 @@ func CloseToOpen(ops []Op, excused func(failed, write Op) bool) (Break, bool) {
 			}
 		case FileClose:
 			if ok && op.Done && op.Output[0] == 0 && sessions[s].id != 0 {
-				ss := &sessions[s]
-				var end uint64
-				for _, w := range ss.writes {
-					end = max(end, ops[w].Input[1]+ops[w].Output[1])
-				}
-				closes[ss.ino] = append(closes[ss.ino], closed{op.Complete, i, ss.id, end, ss.from, ss.holes})
+				closes[sessions[s].ino] = append(closes[sessions[s].ino], covers(i, op, &sessions[s]))
 			}
 			delete(held, op.Client)
 		case FileRead, FileMapRead:
@@ -115,6 +130,14 @@ func CloseToOpen(ops []Op, excused func(failed, write Op) bool) (Break, bool) {
 		}
 		if b.End > off && got < min(n, b.End-off) || off >= b.From && got > 0 && (clean && least < max(b.ID, 1) || !lost && zero < min(off+got, b.End)) {
 			return b, true
+		}
+		for _, c := range syncs[sessions[s].ino] {
+			if c.at >= sessions[s].open || off < c.from || off+n > c.end || slices.ContainsFunc(c.holes, func(h [2]uint64) bool { return off < h[1] && h[0] < off+n }) {
+				continue
+			}
+			if got < n || n > 0 && least < c.id {
+				return Break{Read: i, Close: c.op, ID: c.id, End: c.end, From: c.from, Holes: c.holes}, true
+			}
 		}
 	}
 	return Break{}, false
