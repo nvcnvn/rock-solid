@@ -30,7 +30,8 @@ func bit(b bool) uint64 {
 }
 
 // traceTxn records what s.txn, the i-th of the entry of term at index, left of each file it names the
-// attributes or the purge entry of; one whose check failed left them as they were.
+// attributes or the purge entry of, or whose entry a range it removed may have held; one whose check failed left them
+// as they were.
 func (s *Shard) traceTxn(index uint64, i int, term uint64) {
 	if s.trace == nil {
 		return
@@ -73,6 +74,20 @@ func (s *Shard) traceTxn(index uint64, i int, term uint64) {
 				s.trace.note(k.ID, trace.PurgeEntryHole, p.HoleLo, p.HoleHi, 0)
 			}
 		}
+	}
+	for _, o := range s.txn.Ops {
+		if o.Kind == OpDeleteRange && DecodeKey(o.Key, &k) == nil && k.Tag == SlotPurge && !bytes.Equal(after(o.Key), o.End) {
+			s.traceRange(o.Key, o.End)
+		}
+	}
+}
+
+// traceRange records that no purge entry is in the range from start up to the end after its last one, unless one is, as
+// after a removal whose check failed.
+func (s *Shard) traceRange(start, end []byte) {
+	var sc ScanResult
+	if last := end[:len(end)-1]; bytes.Equal(after(last), end) && len(last) == len(start) && s.state.Scan(start, end, 1, &sc) == nil && len(sc.KVs) == 0 {
+		s.trace.note(0, trace.PurgeNoEntries, purgeInode(start), purgeInode(last), 0)
 	}
 }
 
