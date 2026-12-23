@@ -39,6 +39,7 @@
 # or lost, seconds run), a hosted pass only with the line its job prints after the command, so an agent's own runs count as evidence. The body is one block, read whole before it runs, so an edit never reaches a run.
 {
 set -euo pipefail
+case ${1:-} in -h | --help) sed -n '2,/^[^#]/{/^#/p;}' "$0"; exit ;; esac
 tag="$$-$(date +%s)"
 here=$(dirname "$0")
 . "$here/env.sh"

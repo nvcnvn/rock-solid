@@ -30,6 +30,7 @@
 # (ghrun.sh, which it sources, is read at its start).
 {
 set -euo pipefail
+case ${1:-} in -h | --help) sed -n '2,/^[^#]/{/^#/p;}' "$0"; exit ;; esac
 . "$(dirname "$0")/ghrun.sh"
 MAX_JOBS=3
 asked=$(date +%s)

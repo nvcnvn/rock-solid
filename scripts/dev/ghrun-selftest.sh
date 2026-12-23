@@ -179,6 +179,10 @@ for c in "$old $C0 300" "$dead $C0 0" "$old $((C0 + 2)) 0"; do
 		check "a $what run behind the line's $c" "$? $(($(cut -d' ' -f1 "$T/dispatched") - C0 >= waits && $(cut -d' ' -f1 "$T/dispatched") - C0 <= waits + 120))" "0 1"
 	done
 done
+for t in tryrun boxrun; do
+	reset; polled; RUNNER=hosted BOXRUN_RUNNER=hosted scripts/dev/$t.sh --help >"$T/out" 2>&1 </dev/null
+	check "$t.sh --help prints its use and runs nothing" "$? $(grep -c "^# $t.sh <command" "$T/out") $(ls "$T/dispatched" 2>/dev/null)" "0 1 "
+done
 kill $old; wait $old 2>/dev/null
 check "a tryrun leaves the line" "$(find "$T/state/runs/try-line" -type f ! -name "*-$old")" ""
 

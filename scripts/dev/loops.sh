@@ -28,7 +28,10 @@ for n in ${2:-$names}; do
 	case $cmd:$n in status:* | *:fleet | *:preempt) ;; *) echo "$cmd is for fleet and preempt; install.py agents $n loads that one" >&2; exit 2 ;; esac
 	case $cmd in
 	on) launchctl enable "$d/$label"; launchctl print "$d/$label" >/dev/null 2>&1 || launchctl bootstrap "$d" "$HOME/Library/LaunchAgents/$label.plist" || rc=1; continue ;;
-	off) launchctl disable "$d/$label"; launchctl bootout "$d/$label" || rc=1; continue ;;
+	off) launchctl disable "$d/$label"; launchctl bootout "$d/$label" || rc=1
+		# bootout returns before the job is gone, and an "on" that still finds it would start nothing.
+		for _ in $(seq 60); do launchctl print "$d/$label" >/dev/null 2>&1 || continue 2; sleep 1; done
+		echo "$n: still there a minute after it was told to end" >&2; rc=1; continue ;;
 	status | heal) ;;
 	*) sed -n 2,9p "$0" >&2; exit 2 ;;
 	esac

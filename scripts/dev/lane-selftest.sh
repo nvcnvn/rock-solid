@@ -477,6 +477,10 @@ lane set stay gate=stay # without the base
 runs 50 "$(tip stay)" completed success gate/stay; aged 3600; watch; [ -z "$out" ] || bad "a gate that passed an hour after it was sent"
 eval "$quiet"; rm "$T/state/lanes.json"
 [ ! -e "$T/launchctl" ] || bad "a job was started or stopped: $(cat "$T/launchctl")"
+# launchd ends a job some looks after bootout has returned; "off" returns once it is gone, and says so when it stays.
+printf '#!/bin/bash\n[ "$1" = print ] || exit 0\nn=$(cat "$T/stays"); echo $((n - 1)) >"$T/stays"; ((n > 0))\n' >"$T/bin/launchctl"
+echo 3 >"$T/stays"; "$T/repo/scripts/dev/loops.sh" off fleet >/dev/null 2>&1 && [ "$(cat "$T/stays")" -lt 0 ] || bad "loops.sh off returned before the job was gone"
+echo 999 >"$T/stays"; out=$("$T/repo/scripts/dev/loops.sh" off fleet 2>&1) && bad "a job that stays passes as off"; has "a job that stays" '^fleet: still there'
 
 # Batches: lanes cherry-picked onto one gate, refused as ship refuses and for a protocol lane or a shared package, landed with it, and a
 # failed one rebuilt without the lane whose package failed.
