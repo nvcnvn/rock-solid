@@ -477,7 +477,7 @@ func (r *Recovery) headerUnread(ctx *core.Context, slot int, err core.DiskError,
 		}
 	}
 	r.segs[s] = segInfo{state: segSuspect}
-	r.checkFirst(s, img[:core.BlockSize])
+	r.checkFirst(ctx, s, img[:core.BlockSize], out)
 	r.nextHeader(ctx, slot, out)
 }
 
@@ -713,7 +713,10 @@ func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, a
 				r.need(ctx, w, seg, b, p.headerBlocks, out)
 				return b, RecordHeader{}, seekPending
 			}
-			h, err := DecodeHeader(blk, Place{LogID: r.sb.LogID, Seq: p.seq, Offset: b}, r.sb.SegmentBlocks-b, ents[:0])
+			h, _, err := r.header(ctx, seg, blk, Place{LogID: r.sb.LogID, Seq: p.seq, Offset: b}, ents[:0], out)
+			if r.phase == recFailed {
+				return b, RecordHeader{}, seekPending
+			}
 			if err == nil {
 				return b, h, seekFound
 			}
