@@ -116,7 +116,7 @@ check "its log is kept" "$(grep -l '^boxrun: local' "$T/state/runs/logs/"*boxrun
 "$res" run --cpu 4 --mem 8 --name full -- /bin/sleep 60 & full=$!
 held "0 0"
 BOXRUN_SPILL=1 "$dev/boxrun.sh" true >"$T/out" 2>&1 </dev/null
-check "and goes to hosted while the machine is full" "$? $(cut -f3,6 "$T/state/runs/boxrun-results.tsv" | tail -1) $(cut -d' ' -f2 "$T/dispatched" | sed 's/-box-.*//') $(tail -1 "$T/state/runs/own-runs.tsv" | cut -f1,2,4)" "0 hosted	pass try/cloud-lane 900	try	1"
+check "and goes to hosted while the machine is full" "$? $(cut -f3,6 "$T/state/runs/boxrun-results.tsv" | tail -1) $(cut -d' ' -f2 "$T/dispatched" | sed 's/-box-[0-9]*-.*//') $(tail -1 "$T/state/runs/own-runs.tsv" | cut -f1,2,4)" "0 hosted	pass try/cloud-lane$(! command -v flock >/dev/null || echo -box-1) 900	try	1"
 kill $full; wait $full
 echo cancelled >"$T/conclusion"; touch "$T/forget" # its slots count for 45 s
 BOXRUN_HOSTED_RETRY=0 BOXRUN_SPILL=0 BOXRUN_RUNNER=hosted "$dev/boxrun.sh" true >"$T/out" 2>&1 </dev/null
@@ -125,6 +125,9 @@ rm "$T/conclusion"
 BOXRUN_RUNNER=box "$dev/boxrun.sh" true >"$T/out" 2>&1 </dev/null; check "no other machine is in reach" "$? $(grep -c 'not in a cloud session' "$T/out")" "2 1"
 rm -f "$T/dispatched"; "$dev/tryrun.sh" true >"$T/out" 2>&1 </dev/null; check "tryrun's branch is named after this one" "$? $(cut -d' ' -f2 "$T/dispatched")" "0 try/cloud-lane"
 check "and is deleted" "$(git ls-remote origin 'refs/heads/try/*')" ""
+git -C "$T/origin" config receive.denyDeletes true
+"$dev/tryrun.sh" true >"$T/out" 2>&1 </dev/null; check "or, as GitHub has it here, said to stay" "$? $(grep -c 'try/cloud-lane stays at GitHub' "$T/out")" "0 1"
+"$dev/tryrun.sh" true >"$T/out" 2>&1 </dev/null; check "and is used again" "$? $(git ls-remote origin 'refs/heads/try/*' | wc -l | tr -d ' ')" "0 1"
 RUNNER=sys2 "$dev/tryrun.sh" true >"$T/out" 2>&1 </dev/null; check "no self-hosted runner" $? 2
 
 # A milestone's push.

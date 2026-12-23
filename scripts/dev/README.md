@@ -57,7 +57,10 @@ places the run again, twice at most, and `tryrun.sh` says to run the command aga
 same file. A pass GitHub refused counts as one.
 
 **A machine that stops.** The machine is paused while its session is idle, and its waits with it, though not the runs at GitHub; it can also be lost with all that is on it. So keep a session busy while something of it runs here, push with
-`cloud-push.sh` at each milestone, and find what a run printed, passed or not, in `runs/logs/` of the state folder, for a week. A script whose machine was lost leaves its `try/` branch at GitHub.
+`cloud-push.sh` at each milestone, and find what a run printed, passed or not, in `runs/logs/` of the state folder, for a week.
+
+**Branches it leaves.** GitHub refuses a cloud session the deletion of a branch, so a `try/` branch stays after its run, and the script says so.
+Their names are used again, `try/<branch>`, `-deep` and `-box-1` to `-box-3`, so a lane leaves at most 5, which the coordinator deletes with the lane's `cloud/` branch.
 
 **A new machine.** `cloud-setup.sh` is the setup script of the environment (its head has the line), or the first command of a session.
 

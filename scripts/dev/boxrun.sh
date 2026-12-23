@@ -416,8 +416,15 @@ hosted() {
 	git cat-file -e HEAD:.github/workflows/try.yml 2>/dev/null || return 75
 	ghrun_hosted 1 "$start" || { [ -z "$why" ] || echo "boxrun: $refused" >&2; return 75; }
 	# ghrun_branch takes HEAD, which may have moved since the call: the run is the call's commit.
-	local asked=$sha
-	ghrun_branch "try/$who-box-$tag"
+	local asked=$sha suffix=$tag n
+	# A cloud session cannot delete the branch, so it takes the first of three names none of its runs holds.
+	if [ -n "$dev_cloud" ] && command -v flock >/dev/null; then
+		for n in 1 2 3; do
+			exec 8>"$dev_state/runs/box-name-$n"
+			! flock -n 8 || { suffix=$n; break; }
+		done
+	fi
+	ghrun_branch "try/$who-box-$suffix"
 	sha=$asked
 	ghrun_push
 	ghrun_dispatch try.yml -f command="env CI_LIMIT=\${CI_LIMIT:-2000} $cmd" -f parts="[0]"
