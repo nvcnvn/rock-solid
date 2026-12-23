@@ -305,10 +305,10 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 		d.next()
 		d.flush()
 	}
-	// A flush the pool refused goes again at the mount's next SetSession, which a node's session
-	// and heartbeat timers bring within an Interval; this loop renews only at its passes, so an
-	// idle one wakes for its next renewal, unless a cut or resume already armed leaseTimer.
-	if len(d.g.refused) > 0 && !d.renewing && d.r.s.Time() >= d.cutUntil {
+	// A flush the pool refused, and what a lapse holds, go again at the mount's next SetSession, which
+	// a node's session and heartbeat timers bring within an Interval; this loop renews only at its
+	// passes, so an idle one wakes for its next renewal, unless a cut or resume already armed leaseTimer.
+	if len(d.g.refused)+len(d.g.waiting)+len(d.g.held)+len(d.g.writes) > 0 && !d.renewing && d.r.s.Time() >= d.cutUntil {
 		d.acts = append(d.acts, core.Action{Kind: core.ActSetTimer, Timer: leaseTimer, At: max(d.h.Next(leaseGrantor, lease.Now(d.ctx)), d.ctx.Now+1)})
 	}
 	if d.cutDone {
