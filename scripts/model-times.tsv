@@ -7,6 +7,12 @@ asks/neg-silent-flush.cfg	1
 asks/neg-word-answers.cfg	1
 asks/neg-word-for-all.cfg	2
 asks/neg-word-wedged.cfg	4
+checkpoint/ci.cfg	239
+checkpoint/neg-freed-by-newest.cfg	1
+checkpoint/neg-late-reply.cfg	1
+checkpoint/neg-mark-kept.cfg	1
+checkpoint/neg-mark-newest.cfg	1
+checkpoint/neg-snap-any-flush.cfg	1
 compare/ci.cfg	26
 compare/ci-five.cfg	37
 compare/ci-release.cfg	3
