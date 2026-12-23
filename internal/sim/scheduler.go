@@ -299,9 +299,6 @@ func (s *Scheduler) Steps() uint64 { return s.steps }
 // Trace is the run's trace, one trace.Record line per event delivered and action emitted.
 func (s *Scheduler) Trace() []byte { return s.trace }
 
-// DriverContract is the first time a machine broke the driver contract the network checks: it freed a send's buffer before the network was done with it.
-func (s *Scheduler) DriverContract() error { return s.contract }
-
 // Choices lists the steps the scheduler could take now, in a fixed order, first moving time to the next one when none is due; the list is valid until the next step.
 func (s *Scheduler) Choices() []Choice {
 	for {

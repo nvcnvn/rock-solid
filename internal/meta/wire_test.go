@@ -802,3 +802,14 @@ func TestALostOrUnsentGreetingIsSentAgainAnElectionWaitLater(t *testing.T) {
 	cl.OnEvent(&ctx, &core.Event{Kind: core.EvTimer, Timer: 1}, &out)
 	greeted(1)
 }
+
+func TestAMessageOverMaxMsgDataIsCountedNotSent(t *testing.T) {
+	pool := core.NewPool([][]byte{make([]byte, core.BlockSize)}, 0)
+	var msg core.Msg
+	if _, err := frameMsg(pool, dataGroup, KindTxn, 1, core.MaxMsgData+1, &msg); err != ErrTooLarge {
+		t.Fatalf("a message a byte over: %v", err)
+	}
+	if u := pool.Use(); u.TooLong != 1 || u.Longest != core.MaxMsgData+1 {
+		t.Fatalf("pool %+v", u)
+	}
+}

@@ -16,6 +16,8 @@ type Pool struct {
 	used      int
 	live      int
 	refused   int
+	tooLong   int
+	longest   int
 	held      []IOBuf
 	// reserved is the blocks at the pool's end that Alloc never hands out, reserveUsed the bytes of
 	// them handed out, and cleaning the last of them, which only AllocCleaning hands out, with
@@ -298,19 +300,28 @@ func (p *Pool) Size() int { return (len(p.blocks) - p.reserved) * BlockSize }
 // Live is the buffers outstanding.
 func (p *Pool) Live() int { return p.live }
 
+// TooLong notes a message of n bytes, over MaxMsgData, that was not sent.
+func (p *Pool) TooLong(n int) { p.tooLong, p.longest = p.tooLong+1, max(p.longest, n) }
+
+// Unsent is the messages TooLong noted.
+func (p *Pool) Unsent() int { return p.tooLong }
+
 // PoolUse is a pool's size and use, the reserve included, in bytes but for Live, the buffers out,
 // and Refused, the allocations it could not satisfy since it was made; its reserve and the bytes
-// of it handed out; and whether the last allocation refused was AllocReserved's.
+// of it handed out; whether the last allocation refused was AllocReserved's; and TooLong, the messages
+// over MaxMsgData not sent since it was made, the longest of Longest bytes.
 type PoolUse struct {
 	Bytes, Used, Live, LargestFree, Refused int
 	Reserve, ReserveUsed                    int
 	RefusedReserved                         bool
+	TooLong, Longest                        int
 }
 
 // Use is the pool's use now.
 func (p *Pool) Use() PoolUse {
 	return PoolUse{Bytes: len(p.blocks) * BlockSize, Used: p.used, Live: p.live, LargestFree: p.LargestFree(), Refused: p.refused,
-		Reserve: p.reserved * BlockSize, ReserveUsed: p.reserveUsed, RefusedReserved: p.refusedReserved}
+		Reserve: p.reserved * BlockSize, ReserveUsed: p.reserveUsed, RefusedReserved: p.refusedReserved,
+		TooLong: p.tooLong, Longest: p.longest}
 }
 
 // LargestFree is the longest free run one buffer Alloc hands out can take, in bytes. It walks the

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -72,7 +71,8 @@ type Facts struct {
 // pool run its frame waited for; and on a disk's loop, the most its log's recovery holds of the
 // pool at once, which a restart refuses to start without, and the reserves the pool holds for chunk
 // recovery and for cleaning, counted in its bytes, the bytes of them in use, and whether the last
-// allocation refused was a recovery's, which may take its reserve.
+// allocation refused was a recovery's, which may take its reserve; and the messages it did not send
+// since the loop started because they are over core.MaxMsgData, and the longest's bytes.
 type Loop struct {
 	Loop           uint32    `json:"loop"`
 	PoolBytes      uint64    `json:"pool_bytes"`
@@ -91,6 +91,8 @@ type Loop struct {
 	ReserveBytes   uint64    `json:"pool_reserve_bytes,omitempty"`
 	ReserveUsed    uint64    `json:"pool_reserve_used_bytes,omitempty"`
 	RefusedReserve bool      `json:"pool_last_refused_reserve,omitempty"`
+	TooLong        uint64    `json:"messages_too_long,omitempty"`
+	Longest        uint64    `json:"longest_message_bytes,omitempty"`
 }
 
 // AppendLoop appends to dst loop's facts, its pool p's use, when p reports one.
@@ -101,7 +103,7 @@ func AppendLoop(dst []Loop, loop uint32, p core.BufPool) []Loop {
 	}
 	u := r.Use()
 	return append(dst, Loop{Loop: loop, PoolBytes: uint64(u.Bytes), Used: uint64(u.Used), Live: uint64(u.Live), LargestFree: uint64(u.LargestFree), Refused: uint64(u.Refused),
-		ReserveBytes: uint64(u.Reserve), ReserveUsed: uint64(u.ReserveUsed), RefusedReserve: u.RefusedReserved})
+		ReserveBytes: uint64(u.Reserve), ReserveUsed: uint64(u.ReserveUsed), RefusedReserve: u.RefusedReserved, TooLong: uint64(u.TooLong), Longest: uint64(u.Longest)})
 }
 
 // Starved reports a loop whose driver closed a link for no_buffer twice, the last within age, for
@@ -143,6 +145,9 @@ func (l *Loop) Text() string {
 	}
 	if l.NoBuffer > 0 {
 		t += fmt.Sprintf("; its links closed %d times for want of a buffer, the last %s ago, for a frame of %d KiB", l.NoBuffer, us(l.NoBufferUs), l.NoBufferRun>>10)
+	}
+	if l.TooLong > 0 {
+		t += "; " + l.TooLongText()
 	}
 	return t
 }
@@ -891,7 +896,7 @@ type Listed struct {
 // Add appends p's parts that one loop answers: its disks, members, replicas, loops, dropped frames, evictions asked and links, a
 // link to a node already named keeping the most breaks any loop saw, since one fault breaks every
 // loop's link at once, the newest break and close, and the longest hold and every loop's held
-// bytes, the no_buffer closes summed with the newest's age, the sends lost summed with the newest's age and why, and its table if newer.
+// bytes, the no_buffer and over-limit closes summed with the newest's age, the sends lost summed with the newest's age and why, and its table if newer.
 func (f *Facts) Add(p *Facts) {
 	for _, l := range p.Links {
 		if i := slices.IndexFunc(f.Links, func(k Link) bool { return k.Node == l.Node }); i >= 0 {
@@ -908,6 +913,10 @@ func (f *Facts) Add(p *Facts) {
 				k.NoBufferAgeUs = l.NoBufferAgeUs
 			}
 			k.NoBuffer += l.NoBuffer
+			if l.OverLimit > 0 && (k.OverLimit == 0 || l.OverLimitAgeUs < k.OverLimitAgeUs) {
+				k.OverLimitAgeUs = l.OverLimitAgeUs
+			}
+			k.OverLimit += l.OverLimit
 			if l.SendsLost > 0 && (k.SendsLost == 0 || l.SendLostAgeUs < k.SendLostAgeUs) {
 				k.SendLost, k.SendLostAgeUs = l.SendLost, l.SendLostAgeUs
 			}
@@ -965,26 +974,3 @@ func decode(b []byte, v any, schema *string, want string) error {
 	}
 	return nil
 }
-
-// AnswerAge is how old a node's answer to GET /facts can be: it builds at most one a second.
-const AnswerAge = time.Second
-
-// Cache holds the last answer built and when, so a node builds at most one a second.
-type Cache struct {
-	at   core.Tick
-	body []byte
-}
-
-// Fresh is the answer built within a second before now, or nil.
-func (c *Cache) Fresh(now core.Tick) []byte {
-	if c.body == nil || now-c.at >= core.Tick(AnswerAge/time.Microsecond) {
-		return nil
-	}
-	return c.body
-}
-
-// At is when the answer it holds was built.
-func (c *Cache) At() core.Tick { return c.at }
-
-// Keep takes body, built at now.
-func (c *Cache) Keep(now core.Tick, body []byte) { c.at, c.body = now, body }

@@ -308,6 +308,9 @@ type Peering struct {
 	Images  []ChunkVersion
 }
 
+// ErrFrameTooLong reports a frame over core.MaxMsgData, which no link carries.
+var ErrFrameTooLong = errors.New("chunkstore: frame too long to send")
+
 // Attach puts a frame and its data buffer on m: inline up to MaxInlineMsg bytes, and a longer frame, which has no data, alone in a pool buffer zero-padded to whole blocks.
 func Attach(pool core.BufPool, m *core.Msg, frame []byte, data core.IOBuf) error {
 	if len(frame) <= core.MaxInlineMsg {
@@ -316,6 +319,10 @@ func Attach(pool core.BufPool, m *core.Msg, frame []byte, data core.IOBuf) error
 	}
 	if data != core.NoBuf {
 		panic("chunkstore: a frame over MaxInlineMsg bytes with a data buffer")
+	}
+	if len(frame) > core.MaxMsgData {
+		pool.TooLong(len(frame))
+		return ErrFrameTooLong
 	}
 	buf, err := pool.AllocZeroed(len(frame))
 	if err != nil {

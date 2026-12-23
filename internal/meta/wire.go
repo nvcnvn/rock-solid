@@ -66,6 +66,7 @@ func frameMsg(pool core.BufPool, group uint64, kind byte, token uint64, n int, m
 	b[kindAt] = kind
 	le.PutUint64(b[kindAt+1:], token)
 	if n > core.MaxMsgData {
+		pool.TooLong(n)
 		return nil, ErrTooLarge
 	}
 	if msgHead+n <= core.MaxInlineMsg {
