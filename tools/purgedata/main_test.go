@@ -222,6 +222,25 @@ func TestACommitWithNoReplayRecordNamesItsMount(t *testing.T) {
 	}
 }
 
+// A request sent again under a later session keeps the replay key of its first: its Txn's line has the session that
+// sent it last by then, and the first's own while no other had, or for another request.
+func TestATxnSentAgainNamesTheSessionThatSentIt(t *testing.T) {
+	resends := func(session, request uint64) trace.Record {
+		return trace.Record{Name: trace.OutFile, Fields: [trace.MaxFields]uint64{0, session, uint64(trace.FileResends), 5, request}}
+	}
+	txn := []trace.Record{rec(1, 0, trace.PurgeTxn, 8, 0, 5|9<<32), rec(1, 7, trace.PurgeSize, 200, 1, 0)}
+	for want, recs := range map[string][]trace.Record{
+		`"txn", n |-> "s6"`: append([]trace.Record{resends(6, 9)}, txn...),
+		`"txn", n |-> "s7"`: append([]trace.Record{resends(6, 9), resends(7, 9)}, txn...),
+		`"txn", n |-> "s5"`: append(append([]trace.Record{resends(6, 11)}, txn...), resends(6, 9)),
+	} {
+		begins := []trace.Record{rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(0, 0, trace.PurgeBegins, 6, 0, 0), rec(0, 0, trace.PurgeBegins, 7, 0, 0)}
+		if d := lines(t, append(begins, recs...)...); !strings.Contains(d, want) {
+			t.Errorf("no %q in\n%s", want, d)
+		}
+	}
+}
+
 // A module is of the files with the most steps, up to a Txn that is whole, and has no Txn on other files alone.
 func TestATraceIsPickedByItsBusiestFiles(t *testing.T) {
 	var recs []trace.Record

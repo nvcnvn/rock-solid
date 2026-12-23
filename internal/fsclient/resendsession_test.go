@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // A daemon that keeps running loses its session with an unlink in hand, done and not answered, and
@@ -31,6 +32,34 @@ func TestACallInHandAtALiveSessionLossAndThenAKillIsDoneOnce(t *testing.T) {
 	h.ok(h.resend(r))
 	if e := h.entry(h.lookup(meta.RootInode, "f")); e.NodeID != g {
 		t.Fatalf("f names %#x, not %#x", e.NodeID, g)
+	}
+}
+
+// Each Txn of a request resent under a later session is recorded with the session, and the replay key it goes under.
+func TestATraceTellsWhoSendsATxnAgain(t *testing.T) {
+	h := newMount(t, Config{})
+	h.create(meta.RootInode, "f")
+	var got [][trace.MaxFields]uint64
+	h.m.cfg.Trace = func(r trace.Record) {
+		if trace.FileStep(r.Fields[2]) == trace.FileResends {
+			got = append(got, r.Fields)
+		}
+	}
+	r := fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}
+	h.held = true
+	r.Unique = h.send(r)
+	h.drainHeld()
+	h.held = false
+	first, keep := h.m.cfg.Session, h.m.cfg.Trace
+	if len(got) != 0 {
+		t.Fatalf("a first send was recorded as %v", got)
+	}
+	h.restartLost(r.Unique)
+	h.m.cfg.Trace = keep
+	h.ok(h.resend(r))
+	want := [trace.MaxFields]uint64{0, h.m.cfg.Session, uint64(trace.FileResends), first, r.Unique}
+	if len(got) != 1 || got[0] != want || first == h.m.cfg.Session {
+		t.Fatalf("recorded %v, want %v", got, want)
 	}
 }
 

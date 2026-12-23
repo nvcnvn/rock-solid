@@ -80,6 +80,13 @@ func (m *Machine) settles(o *op, ino uint64) {
 	m.record(o, trace.FileSettles, ino, end, o.look.stale<<1|write)
 }
 
+// resends records that this session sends o's Txn, whose replay key names the one o was first sent under.
+func (m *Machine) resends(o *op) {
+	if m.cfg.Trace != nil && o.mreq.Session != m.cfg.Session {
+		m.cfg.Trace(trace.Record{Name: trace.OutFile, Fields: [trace.MaxFields]uint64{0, m.cfg.Session, uint64(trace.FileResends), o.mreq.Session, o.mreq.ID}})
+	}
+}
+
 // answered records step, the answer of the Txn o sent.
 func (m *Machine) answered(o *op, step trace.FileStep, v uint64) {
 	if ino := o.traced; ino != 0 {
