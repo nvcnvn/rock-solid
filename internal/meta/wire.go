@@ -749,9 +749,9 @@ type Server struct {
 	// BadPurges counts the reads of purge entries that do not decode and the passes over a volume
 	// with no record in the shard, whose entries name no pool, which the purger passes over.
 	BadPurges uint64
-	// window and every are PurgeWindow and PurgeProgress, which a test lowers.
-	window int
-	every  uint64
+	// window, every and remember are PurgeWindow, PurgeProgress and purgeLeft, which a test lowers.
+	window, remember int
+	every            uint64
 }
 
 // readPlants are bugs a test plants: a leader that answers Reads without its lease, and a
@@ -778,7 +778,7 @@ type wait struct {
 // NewServer makes a server.
 func NewServer() *Server {
 	return &Server{Held: ServerHeld, Lease: SessionLease, Recall: RecallTimeout, waits: map[uint64]wait{}, held: map[uint64]int{}, reg: newRegistry(),
-		window: PurgeWindow, every: PurgeProgress}
+		window: PurgeWindow, remember: purgeLeft, every: PurgeProgress}
 }
 
 // Serve takes ev, a Txn message, and proposes it on s, the replica of its group Peek names, or

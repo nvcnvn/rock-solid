@@ -39,7 +39,7 @@ func lateAnswer(t *testing.T, p purgePlants) error {
 		if err := pc.cl.Punch(ctx, pp.Token, f, 0, core.ChunkSize, &d.ph.out); err != nil {
 			t.Fatal(err)
 		}
-		d.purgeOut(ctx, &out)
+		d.purgeOut(ctx, pc, &out)
 		return pc
 	}
 	old := punch(term-1, fileIno(0)).base
