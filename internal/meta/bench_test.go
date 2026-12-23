@@ -169,7 +169,7 @@ func BenchmarkServeOpenRelease(b *testing.B) {
 			var evs [2]core.Event
 			for i, reg := range []byte{RegOpen, RegRelease} {
 				evs[i] = core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: 3}}
-				if err := EncodeRead(ctx.Pool, dataGroup, 9, &Read{Start: k, End: append(slices.Clone(k), 0), Limit: 1, Reg: reg, Session: 2, Mount: 1}, &evs[i].Msg); err != nil {
+				if err := EncodeRead(ctx.Pool, dataGroup, 9, &Read{Start: k, End: append(slices.Clone(k), 0), Limit: 1, Reg: reg, Session: 2, Mount: 1, Inc: 1}, &evs[i].Msg); err != nil {
 					b.Fatal(err)
 				}
 			}

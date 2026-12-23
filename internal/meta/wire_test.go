@@ -121,7 +121,7 @@ func fuzzWire(f *testing.F, kind byte, decode func(pool core.BufPool, m *core.Ms
 		case KindAnswer:
 			_ = EncodeAnswer(pool, 5, &Answer{Token: 9, Result: Result{FailedCheck: 0, Actual: v, Updated: []uint64{1}}, Err: NotLeader{Group: 5, Leader: 1}}, &m)
 		case KindRead:
-			rd := Read{Start: v, End: append(v, 0), Limit: 3, Reg: byte(len(v)) % (RegDraining + 1), Session: 7, Mount: 2, Term: 4, Drain: 6, Mark: 1 << 40, Chunk: 5}
+			rd := Read{Start: v, End: append(v, 0), Limit: 3, Reg: byte(len(v)) % (RegDraining + 1), Session: 7, Mount: 2, Inc: 3, Term: 4, Drain: 6, Mark: 1 << 40, Chunk: 5}
 			_ = EncodeRead(pool, 5, 9, &rd, &m)
 		case KindReadAnswer:
 			_ = EncodeReadAnswer(pool, 5, &ReadAnswer{Token: 9, KVs: []KV{{Key: b("k"), Value: v}, {Key: v, Value: nil}}, More: true}, &m)
@@ -223,9 +223,9 @@ func TestReadsAndTheirAnswersCrossTheWireWhole(t *testing.T) {
 	}
 	long := bytes.Repeat(b("k"), MaxKey+1)
 	for _, rd := range []Read{{Start: b("a"), End: b("b"), Limit: 1}, {Start: nil, End: nil, Limit: MaxScanBytes}, {Start: b("a"), End: []byte{}, Limit: 2},
-		{Start: long, End: long, Limit: 7}, {Start: b("a"), Limit: 1 << 30}, {Start: b("a"), Limit: 1, Reg: RegOpen, Session: 1 << 40, Mount: 3},
+		{Start: long, End: long, Limit: 7}, {Start: b("a"), Limit: 1 << 30}, {Start: b("a"), Limit: 1, Reg: RegOpen, Session: 1 << 40, Mount: 3, Inc: 1 << 60},
 		{Start: long, End: long, Limit: 1, Reg: RegRelease, Session: 2, Mount: 1 << 31},
-		{Start: b("a"), End: b("b"), Limit: 1, Reg: RegDrained, Session: 2, Mount: 3, Term: 4, Drain: 1 << 50, Mark: 1 << 40},
+		{Start: b("a"), End: b("b"), Limit: 1, Reg: RegDrained, Session: 2, Mount: 3, Inc: 5, Term: 4, Drain: 1 << 50, Mark: 1 << 40},
 		{Start: b("a"), Limit: 1, Reg: RegDraining, Session: 2, Mount: 1, Term: 3, Drain: 1 << 50, Chunk: 1 << 31}} {
 		var m core.Msg
 		if err := EncodeRead(pool, 5, 9, &rd, &m); err != nil {
@@ -235,7 +235,7 @@ func TestReadsAndTheirAnswersCrossTheWireWhole(t *testing.T) {
 		g, k, tok, _ := Peek(&m)
 		if err := DecodeRead(pool, &m, &got); err != nil || g != 5 || k != KindRead || tok != 9 || !bytes.Equal(got.Start, rd.Start) ||
 			!bytes.Equal(got.End, rd.End) || (got.End == nil) != (rd.End == nil) || got.Limit != min(rd.Limit, MaxScanBytes) ||
-			got.Reg != rd.Reg || got.Session != rd.Session || got.Mount != rd.Mount || got.Term != rd.Term || got.Chunk != rd.Chunk {
+			got.Reg != rd.Reg || got.Session != rd.Session || got.Mount != rd.Mount || got.Inc != rd.Inc || got.Term != rd.Term || got.Chunk != rd.Chunk {
 			t.Fatalf("sent %+v, got %+v, %v", rd, got, err)
 		}
 		free(&m)

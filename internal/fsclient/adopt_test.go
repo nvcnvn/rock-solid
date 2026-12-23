@@ -102,7 +102,7 @@ func TestAnAdoptedHandleIsReregisteredFailsOnceIfItLostWritesAndIsReleased(t *te
 }
 
 // A resumed mount takes the handles its predecessor listed, and once settled re-registers their
-// files when a new owner asks.
+// files when a new owner asks, naming its own start.
 func TestAResumedMountReregistersItsPredecessorsOpensOnceSettled(t *testing.T) {
 	ctx, g, out, _ := resumedMount(t, plants{}, Handle{Fh: 3, Ino: 6})
 	g.Settled()
@@ -120,6 +120,9 @@ func TestAResumedMountReregistersItsPredecessorsOpensOnceSettled(t *testing.T) {
 	var rd meta.Read
 	for _, a := range out.Actions {
 		if a.Kind == core.ActNetSend && meta.DecodeRead(ctx.Pool, &a.Msg, &rd) == nil && rd.Reg == meta.RegReopen && string(rd.Start) == string(attr) {
+			if rd.Session != 7 || rd.Inc != g.resumedInc || rd.Inc < 2 {
+				t.Fatalf("the re-registration names start %d of session %d, not start %d of 7", rd.Inc, rd.Session, g.resumedInc)
+			}
 			return
 		}
 	}

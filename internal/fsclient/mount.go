@@ -441,7 +441,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 	if old != nil && !g.plant.noIDBase {
 		base = old.LastID()
 	}
-	g.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: session, Incarnation: g.start(), IDBase: base})
+	g.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: session, Incarnation: g.start(session), IDBase: base})
 	g.cl.SetFloor(g.floor)
 	g.setAddrs()
 	if g.table.Epoch != 0 {
@@ -756,7 +756,7 @@ func (g *Mount) txn(ctx *core.Context, s TxnSend) {
 		g.held = append(g.held, s)
 		return
 	}
-	s.Txn.From = meta.Sender{Mount: true, Session: g.session, Inc: g.start(), Floor: g.txnFloor()}
+	s.Txn.From = meta.Sender{Mount: true, Session: g.session, Inc: g.start(g.session), Floor: g.txnFloor()}
 	g.routed(ctx, func(o *meta.RouterOutput) {
 		tok, err := g.mc.Txn(ctx, s.Txn, o)
 		if err != nil {
@@ -797,7 +797,7 @@ func (g *Mount) read(ctx *core.Context, rd Read) {
 
 // send sends h's Read, after the router's election wait when later.
 func (g *Mount) send(ctx *core.Context, h *sentRead, later bool) {
-	h.rd.Floor = g.txnFloor()
+	h.rd.Floor, h.rd.Inc = g.txnFloor(), g.start(h.rd.Session)
 	g.routed(ctx, func(o *meta.RouterOutput) {
 		var tok uint64
 		var err error

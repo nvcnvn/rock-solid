@@ -128,10 +128,10 @@ var exactWire = func() map[string]nodeWireCodec {
 		"admin_answer_did":     adminAnswerCodec(AdminAnswer{Did: "disk 4: done"}),
 	}
 	for reg, name := range map[byte]string{RegOpen: "open", RegRelease: "release", RegReopen: "reopen", RegReclaimed: "reclaimed"} {
-		w["read_"+name] = readCodec(Read{Start: k, Limit: 1, Reg: reg, Session: 9, Mount: 3, Term: 11})
+		w["read_"+name] = readCodec(Read{Start: k, Limit: 1, Reg: reg, Session: 9, Mount: 3, Inc: 12, Term: 11})
 	}
-	w["read_drained"] = readCodec(Read{Start: k, Limit: 1, Reg: RegDrained, Session: 9, Mount: 3, Term: 11, Drain: 4, Mark: 300})
-	w["read_draining"] = readCodec(Read{Start: k, Limit: 1, Reg: RegDraining, Session: 9, Mount: 3, Term: 11, Drain: 4, Chunk: 5})
+	w["read_drained"] = readCodec(Read{Start: k, Limit: 1, Reg: RegDrained, Session: 9, Mount: 3, Inc: 12, Term: 11, Drain: 4, Mark: 300})
+	w["read_draining"] = readCodec(Read{Start: k, Limit: 1, Reg: RegDraining, Session: 9, Mount: 3, Inc: 12, Term: 11, Drain: 4, Chunk: 5})
 	return w
 }()
 

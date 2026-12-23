@@ -182,6 +182,9 @@ type regPlants struct {
 	// (neg-word-answers), and wordForAll restarts the count of every mount the drain waits on
 	// (neg-word-for-all).
 	wordAnswers, wordForAll bool
+	// anyInc takes an open, a release or a word of a mount's start that another followed for the
+	// newer one's (neg-close-late).
+	anyInc bool
 }
 
 func newRegistry() registry {
@@ -483,13 +486,13 @@ func (g *registry) drainHeard(d *drain, who opener, rd *Read) {
 
 // register serves rd, an open, a release or a re-registration of the file whose attributes Start
 // names, to which kvs, from the leader's state, answer, at o, s's ownership of group, nil when s
-// does not lead it. An open from a session that may not register is refused ErrFenced, and one in
-// o's grace period ErrGrace; otherwise it registers its mount while the file has a link. A
+// does not lead it. An open from a session that may not register is refused ErrFenced, as is anything
+// from a start of a mount that another followed, and an open in o's grace period ErrGrace; otherwise it registers its mount while the file has a link. A
 // re-registration registers it whatever the links, and a release deregisters it, leaving an
 // orphan no mount has open to be freed. The end of a session's re-registration counts it as
 // re-registered in o's grace period, if it is the one of rd's term.
 func (g *registry) register(group uint64, rd *Read, kvs []KV, o *ownership) error {
-	if rd.Reg != RegRelease && !g.holds(rd.Session) {
+	if rd.Reg != RegRelease && !g.holds(rd.Session) || g.sess.Older(rd.Session, rd.Inc) && !g.plant.anyInc {
 		return ErrFenced
 	}
 	if rd.Reg == RegReclaimed {

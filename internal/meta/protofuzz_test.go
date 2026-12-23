@@ -32,11 +32,13 @@ const fuzzTick = core.TimerID(0x667a7a74)
 // fuzzKey is the key the fuzzer's legal Txns write, outside the range the run's clients read.
 func fuzzKey() []byte { return attr(1, 2, 9) }
 
-// The fuzzer opens files as fuzzSession, live in the session table every replica's Server holds,
-// and as fuzzFencedSession, below the table's Next and not live.
+// The fuzzer opens files as fuzzSession, live in the session table every replica's Server holds in
+// its start fuzzInc, as an earlier start of it, and as fuzzFencedSession, below the table's Next and
+// not live.
 const (
 	fuzzSession       = 1
 	fuzzFencedSession = 2
+	fuzzInc           = 2
 )
 
 // fuzzReplayKey is the replay record's key of request id of fuzzSession's mount.
@@ -65,7 +67,7 @@ type metaFuzzer struct {
 	bad      map[uint64]bool
 	replays  map[uint64]uint64
 	resent   map[uint64]bool
-	opens    map[uint64]uint64
+	opens    map[uint64]bool
 	applied  []uint64
 	served   int
 	calls    sim.Calls
@@ -80,10 +82,10 @@ func newFuzzedReadRun(t testing.TB, seed uint64, drop int) *readRun {
 	r := newReadRun(t, seed, readPlants{})
 	r.tail = 10_000_000
 	f := &metaFuzzer{r: r, rng: r.rng.Fork(), puts: map[uint64]uint64{}, reads: map[uint64]uint64{}, bad: map[uint64]bool{},
-		replays: map[uint64]uint64{}, resent: map[uint64]bool{}, opens: map[uint64]uint64{}, to: map[uint64]uint32{}}
+		replays: map[uint64]uint64{}, resent: map[uint64]bool{}, opens: map[uint64]bool{}, to: map[uint64]uint32{}}
 	f.calls.Drop = drop
 	r.onBoot = func(sv *Server) {
-		sv.SetSessions(&chunkstore.SessionTable{Version: 1, Next: fuzzFencedSession + 1, Live: []uint64{fuzzSession}}, 0)
+		sv.SetSessions(&chunkstore.SessionTable{Version: 1, Next: fuzzFencedSession + 1, Live: []uint64{fuzzSession}, Incs: []uint64{fuzzInc}}, 0)
 	}
 	for _, m := range r.reps {
 		r.onBoot(m.sv)
@@ -158,12 +160,15 @@ func (f *metaFuzzer) send(ctx *core.Context, acts []core.Action) []core.Action {
 	case x < 7:
 		err = f.replay(ctx, &a.Msg)
 	case x < 8:
-		s := uint64(fuzzSession)
-		if f.rng.Chance(1, 2) {
+		s, inc := uint64(fuzzSession), uint64(fuzzInc)
+		switch f.rng.Below(3) {
+		case 0:
 			s = fuzzFencedSession
+		case 1:
+			inc--
 		}
-		f.opens[f.token] = s
-		err = EncodeRead(ctx.Pool, dataGroup, f.token, &Read{Start: fuzzKey(), End: append(fuzzKey(), 0), Limit: 10, Reg: RegOpen, Session: s, Mount: 1}, &a.Msg)
+		f.opens[f.token] = s == fuzzSession && inc == fuzzInc
+		err = EncodeRead(ctx.Pool, dataGroup, f.token, &Read{Start: fuzzKey(), End: append(fuzzKey(), 0), Limit: 10, Reg: RegOpen, Session: s, Mount: 1, Inc: inc}, &a.Msg)
 	case x < 14:
 		f.reads[f.token] = f.acked
 		err = EncodeRead(ctx.Pool, dataGroup, f.token, &Read{Start: fuzzKey(), End: append(fuzzKey(), 0), Limit: 10}, &a.Msg)
@@ -340,15 +345,15 @@ func (f *metaFuzzer) answer(ctx *core.Context, ev *core.Event) {
 // refused ErrFenced unless the replica serves no Read, and a live session's is never ErrFenced
 // nor malformed.
 func (f *metaFuzzer) opened(token uint64, err error) {
-	s, open := f.opens[token]
+	live, open := f.opens[token]
 	delete(f.opens, token)
 	var nl NotLeader
 	switch {
 	case !open:
-	case s == fuzzFencedSession && !errors.Is(err, ErrFenced) && !errors.As(err, &nl) && !errors.Is(err, raft.ErrProposalDropped):
-		f.illegal = cmp.Or(f.illegal, fmt.Errorf("the fuzzer's open %d as fenced session %d was answered %v", token, s, err))
-	case s == fuzzSession && (errors.Is(err, ErrFenced) || errors.Is(err, ErrMalformed)):
-		f.legal = cmp.Or(f.legal, fmt.Errorf("the fuzzer's open %d as live session %d was answered %v", token, s, err))
+	case !live && !errors.Is(err, ErrFenced) && !errors.As(err, &nl) && !errors.Is(err, raft.ErrProposalDropped):
+		f.illegal = cmp.Or(f.illegal, fmt.Errorf("the fuzzer's open %d as a fenced session or an earlier start was answered %v", token, err))
+	case live && (errors.Is(err, ErrFenced) || errors.Is(err, ErrMalformed)):
+		f.legal = cmp.Or(f.legal, fmt.Errorf("the fuzzer's open %d as a live session was answered %v", token, err))
 	}
 }
 
