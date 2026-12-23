@@ -17,6 +17,14 @@
 \*   commits, and its reads ended with its leader lease.
 \* - The Txn's own checks (size, ctime) are left out: a late Txn is counted as if they passed.
 \* - An open under no lock is a grant of a free lock: the opener relies on its node's table alike.
+\* - Unlock and Release wait for the Txns of their daemon (UnlockWaitsTxns). In the code nothing at the
+\*   unlock does: its process has no call on its way. Linux returns a call a daemon has read only with
+\*   that daemon's answer, or its successor's, whatever the signal (request_wait_answer in 6.1, 6.12
+\*   and 6.18), and the daemon answers one only once its Txn was, an INTERRUPT ending no call but a lock
+\*   request (fsclient's TestAnInterruptedTruncateReturnsOnceItsTxnLanded). The commits of acknowledged
+\*   writes, which no call may wait for, go before the unlock (its carry). A lost session does answer
+\*   its calls at once, with EIO: its lock ends by the fence and by no unlock. Another process or thread
+\*   that unlocks beside a call races with it on a local file system too.
 EXTENDS sessions, Sequences
 
 CONSTANTS
@@ -31,8 +39,9 @@ CONSTANTS
                         \* least the shard's (FALSE: the floor is the leader's own check alone)
     TxnReadSettles,     \* the leader serves a read only once the read's floor applied, and with
                         \* it every Txn proposed before
-    TxnFloorListsInc    \* a restarted daemon's floor is at least the version that lists its
+    TxnFloorListsInc,   \* a restarted daemon's floor is at least the version that lists its
                         \* incarnation
+    UnlockWaitsTxns     \* a live holder lets go of the lock with none of its Txns on its way
 
 VARIABLES
     shard,      \* the shard: its leader, its floor as applied, the Txns and floors proposed and
@@ -130,13 +139,12 @@ ShardElect(s) ==
                        floor |-> SetMax({shard.floor} \cup {kept[i].floor : i \in 1 .. k})]
     /\ UNCHANGED <<vars, txns, txleft>>
 
-\* The steps of sessions a lock and a session's end take, with no chunk write or read. A holder
-\* lets go of the lock once its own Txns are answered: a release commits first.
+\* The steps of sessions a lock and a session's end take, with no chunk write or read.
 SessionNext ==
     \/ Tick
     \/ \E c \in Clients : \/ RenewNow(c) \/ CrashClient(c) \/ Evict(c) \/ Grant(c)
                           \/ StageStart(c) \/ Settle(c) \/ RaiseInc(c) \/ LateUnlock(c) \/ LetGo(c)
-                          \/ ~Unanswered(c) /\ (Release(c) \/ Unlock(c))
+                          \/ (UnlockWaitsTxns => ~Unanswered(c)) /\ (Release(c) \/ Unlock(c))
                           \/ RestartClient(c) /\ (cl'[c].late # 0 => ~Unanswered(c))
     \/ FenceDue \/ AckCommit \/ LoseLease
     \/ \E x \in ops.starts : CommitStart(x)

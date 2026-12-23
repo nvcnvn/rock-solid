@@ -197,6 +197,7 @@ sessions/neg-bye-leased	meta.byeLeased	TestAGoodbyeFencesTheSessionAtOnce
 sessions/neg-bye-handoff	node.byeHandedOver	TestAMountASuccessorMayTakeKeepsItsSession
 sessions/neg-bye-late	meta.byeAnyInc	TestALateGoodbyeFencesNoSuccessor
 sessions/neg-bye-old-lease	meta.byeAnyLease	TestALateGoodbyeFencesNoSuccessor
+sessions/neg-unlock-over-txn	fsclient.interruptsCalls	TestAnInterruptedTruncateReturnsOnceItsTxnLanded
 purge/neg-close-late	meta.anyInc	TestALateRegistrationOfAnEarlierStartCountsForNothing
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-extend-unsettled	fsclient.unsettled	TestARaiseOverADeadClientsUncommittedBytesReadsZeros

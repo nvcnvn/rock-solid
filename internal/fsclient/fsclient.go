@@ -157,6 +157,9 @@ type plants struct {
 	// (neg-read-past-purge), and settleHides ends a read at the size beside a settle's entry too
 	// (neg-read-settle-hides).
 	noCut, extendOverPurge, lateAskCuts, replyCuts, clockCtime, readPastPurge, settleHides bool
+	// interruptsCalls answers EINTR to any interrupted call, though its Txn is on its way
+	// (neg-unlock-over-txn).
+	interruptsCalls bool
 	// unsettled goes on over a gap that holds bytes (neg-extend-unsettled); lookOnce looks at what the
 	// node held alone (neg-look-held); lookUnread trusts its hole (neg-look-unread); markHeld answers
 	// a drain with the size it holds (neg-mark-held-size); settleCuts drops the claims
@@ -574,6 +577,16 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 	m.end(o, out)
 	if fh != 0 && !m.plant.failedOpenKept {
 		m.unheld(fh, out)
+	}
+}
+
+// interruptAny is the plant interruptsCalls.
+func (m *Machine) interruptAny(unique uint64, out *Output) {
+	for _, o := range m.ops {
+		if o.req.Unique == unique && !locking(o) {
+			out.Replies = fuseproto.AppendError(out.Replies, unique, EINTR)
+			o.req.Unique = 0
+		}
 	}
 }
 
