@@ -321,6 +321,23 @@ w low3 checkout -q low3; w low3 reset -q --hard "$reworded"; lane set low3 stage
 branch up3 low3; change up3 up3.go one; lane set up3 stage=building; branch twin up3; lane set twin stage=review
 refused "a branch at another lane's own commit" 'twin holds commits of .*up3' twin --reviewed "$(tip twin)" --on main
 lane set twin stage=stopped; lane ship low3 --reviewed "$reworded" --on main || bad "a lane reset to its reworded commits did not ship"
+# A stack rebased, then its last commit amended, with a lane on what it was: the commits under it are in no branch's reflog, and still the stack's.
+# Of the other lane, which rebased the stack's commits along with its own, they are not.
+branch low4; change low4 low4.go one; change low4 low4b.go one; change low4 low4c.go one; echo post >"$T/repo/blogs/5.md"; r add -A; r commit -qm post5; r push -q origin main
+w low4 rebase -q main; branch up4 low4; change up4 up4.go one; w low4 commit -q --amend -m "low4c again"
+lane set low4 stage=review; lane set up4 stage=review
+lane ship low4 --reviewed "$(tip low4)" --on main || bad "a rebased lane whose last commit was amended did not ship"
+branch low5; change low5 low5.go one; change low5 low5b.go one; branch up5 low5; change up5 up5.go one
+echo post >"$T/repo/blogs/6.md"; r add -A; r commit -qm post6; r push -q origin main; w up5 rebase -q main; w low5 reset -q --hard up5~1
+w low5 commit -q --amend -m "low5b again"; lane set low5 stage=building; lane set up5 stage=review
+refused "a lane's commits in the rebased stack above it" 'up5 holds commits of low5' up5 --reviewed "$(tip up5)" --on main
+# The same when low6's own commits were made detached and its branch reset to them, so that neither reflog shows who made them.
+branch low6; w low6 checkout -q --detach; change low6 low6.go one; change low6 low6b.go one; made=$(w low6 rev-parse HEAD); w low6 checkout -q low6; w low6 reset -q --hard "$made"
+branch up6 low6; change up6 up6.go one; echo post >"$T/repo/blogs/7.md"; r add -A; r commit -qm post7; r push -q origin main; w up6 rebase -q main; w low6 reset -q --hard up6~1
+lane set low6 stage=building; lane set up6 stage=review
+refused "a lane's commits that no reflog shows as made" 'up6 holds commits of low6' up6 --reviewed "$(tip up6)" --on main
+w low6 commit -q --amend -m "low6b again"
+refused "the same, its last one amended" 'up6 holds commits of low6' up6 --reviewed "$(tip up6)" --on main
 # A push that is refused leaves the table as it was; a ship killed before its push took is done over; without the private file none starts.
 hook=$T/origin.git/hooks/pre-receive
 branch nope; change nope nope.go one; lane set nope stage=review
