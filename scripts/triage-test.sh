@@ -68,7 +68,7 @@ scripts/triage.sh -dry-run "$tmp/noreplay.md" >"$tmp/noreplay" 2>&1 || true
 expect "an issue with no replay" "add-label triage-failed" "$tmp/noreplay"
 
 # A commit not on origin/main is not replayed.
-off=$(git commit-tree "HEAD^{tree}" -p HEAD -m "triage-test: a commit on no branch")
+off=$(git -c user.name=x -c user.email=x@x commit-tree "HEAD^{tree}" -p HEAD -m "triage-test: a commit on no branch")
 issue TestGoldenRequestsEncode internal/fuseproto 7 | sed "s/$c/$off/g; s/${c:0:12}/${off:0:12}/g" >"$tmp/off.md"
 scripts/triage.sh -dry-run "$tmp/off.md" >"$tmp/off" 2>&1 || true
 expect "a commit off main" "add-label triage-failed" "$tmp/off"
