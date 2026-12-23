@@ -55,3 +55,25 @@ func TestReviewOneLostRecordIsNamedAtOneBlock(t *testing.T) {
 		}
 	}
 }
+
+// A record of blobs alone whose header is sound and whose block fails is not written over: its owner halts for as long as it is
+// lost, and a later start that reads the block well has the blob again.
+func TestReviewALostRecordOfBlobsAloneIsLeftAsItWas(t *testing.T) {
+	h := slotHarness(t, 1024, 16, testConfig(0))
+	h.put(disklog.Hot, h.chunkWrite(0, 0, 1, 1))
+	h.submit(disklog.Hot, h.blob(disklog.BlobRaftEntries, 9, 100, 3))
+	h.run()
+	h.put(disklog.Hot, h.chunkWrite(2, 0, 1, 4))
+	at := h.eventsOf(disklog.Durable)[1].LBA
+	heal := h.failReads(at + 1)
+	h.crashLanding()
+	res := h.reopen()
+	if len(res.lostRecords) != 1 || !res.lostRecords[0].OnlyBlobs() {
+		t.Fatalf("lost %+v; want one record of blobs alone", res.lostRecords)
+	}
+	h.crashLanding()
+	heal()
+	if res := h.reopen(); res.lost != 0 {
+		t.Errorf("LSN %d is lost for good, though no PG was told of it", res.lost)
+	}
+}
