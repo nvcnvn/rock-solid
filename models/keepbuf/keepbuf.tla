@@ -36,7 +36,12 @@
 \*   as a full log's is: Refuse.
 \* - A lease's end and the fence are one step, Fence: the daemon sends nothing between (sessions).
 \* - The other node's lock, write, commit and unlock are one step; its messages have their models.
+\* - The node's own truncate is Truncate too: the owner asks every node with the file open to drain, that
+\*   one as well (docs/design/freeing-space.md).
 \* - The machine's crash and the holder's death take the memory with the daemon: as today.
+\* - After a refused flush the daemon drops the claim on the size. The code keeps it while a writer has the
+\*   file open, for a commit that shows zeros; the loss is told either way.
+\* - That a kept buffer is flushed in the end is not checked: every property here is one of safety.
 
 EXTENDS Integers, FiniteSets, Sequences
 
