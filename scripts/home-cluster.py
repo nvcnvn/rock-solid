@@ -851,13 +851,22 @@ class Run:
             time.sleep(5)
 
     def pressure(self):
-        """Why disks were marked, and how short of cpu and disk each machine's share was: a starved node misses its heartbeats."""
+        """What an unwell cluster's status leaves open: a PG's own view, why disks were marked, whether a mount still reads, what the
+        storage daemons said last, and how short of cpu and disk each machine's share was, as a starved node misses its heartbeats."""
         said = ""
         for m in self.ms:
             try:
-                r = m.ask("sh", 60, timeout=40, script=f"""rock-solid explain disk {m.i} -nodes {self.admins} -kubectl none | grep -v '^raw' | head -25
+                said += "---- explain pg 1.0\n" + m.ask("sh", 40, timeout=30, script=f"rock-solid explain pg 1.0 -nodes {self.admins} -kubectl none | head -60")["out"]
+                break
+            except (Down, Failed) as e:
+                said += f"---- {m.name}: {e!r}\n"
+        for m in self.ms:
+            try:
+                r = m.ask("sh", 90, timeout=80, script=f"""rock-solid explain disk {m.i} -nodes {self.admins} -kubectl none | grep -v '^raw' | head -25
                     c=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup); grep -E 'usage_usec|throttled' $c/cpu.stat | tr '\\n' ' '; echo
-                    for k in cpu io memory; do echo "$k $(grep some $c/$k.pressure)"; done; uptime""")
+                    for k in cpu io memory; do echo "$k $(grep some $c/$k.pressure)"; done; uptime
+                    [ ! -d mnt/w ] || {{ f=$(timeout 10 find mnt/w -type f -size +0 | head -1); timeout 20 dd if="$f" of=/dev/null iflag=direct bs=4k count=1 2>&1 | tail -1; echo "a direct read of $f: exit ${{PIPESTATUS[0]}}"; }}
+                    tail -n 15 logs/storage.log""")
                 said += f"---- disk {m.i}, asked on {m.name}\n{r['out']}"
             except (Down, Failed) as e:
                 said += f"---- {m.name}: {e!r}\n"
@@ -1216,7 +1225,7 @@ class Run:
         lines += [f"  why: {self.problem}"] if self.problem else []
         for f in ("status-unhealthy.txt", "status.txt"):  # the logs may be on a machine that goes away
             if self.problem and os.path.exists(f"{self.dir}/{f}"):
-                lines += [f"  {f}:"] + ["    " + l[:300] for l in open(f"{self.dir}/{f}").read().splitlines()[:110]]
+                lines += [f"  {f}:"] + ["    " + l[:300] for l in open(f"{self.dir}/{f}").read().splitlines()[:260]]
         lines += [f"  {n} was gone {s / 60:.0f} min" for n, s in gone.items()] + [f"  no round of {k}" for k in idle]
         bare = [m.name for m in self.ms if not m.mount]
         lines.append(f"  mounts: {', '.join(m.name for m in self.ms if m.mount) or 'none'}" + (f"; NONE ON {', '.join(bare)}" if bare else ""))
