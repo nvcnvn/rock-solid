@@ -322,11 +322,11 @@ format/neg-old-ctl-leads.cfg	1
 format/neg-write-ungated.cfg	1
 keepbuf/ci.cfg	36
 keepbuf/ci-append.cfg	38
-keepbuf/ci-append-drop.cfg	30
+keepbuf/ci-append-drop.cfg	36
 keepbuf/ci-beside.cfg	10
 keepbuf/ci-cut.cfg	7
 keepbuf/ci-giveup.cfg	16
-keepbuf/ci-nolock.cfg	60
+keepbuf/ci-nolock.cfg	74
 keepbuf/ci-older.cfg	12
 keepbuf/ci-refused.cfg	15
 keepbuf/ci-unlink.cfg	18

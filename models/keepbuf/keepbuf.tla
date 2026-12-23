@@ -165,7 +165,7 @@ Usable == /\ ent.on
           /\ NoSumOverData \/ \A r \in ent.R : ent.sum[r + 1] = dat[r]
 Loaded == IF Usable THEN [R |-> ent.R, end |-> ent.end, c |-> IF EntryHoldsCtime THEN ent.c ELSE ct,
                           last |-> ent.last, kc |-> ct, ks |-> size]
-          ELSE [NoV EXCEPT !.kc = ct, !.ks = size]
+          ELSE [NoV EXCEPT !.kc = ct, !.ks = size, !.last = IF PlaceAnyGeneration THEN ent.last ELSE 0]
 
 EntOp(x) == IF old THEN <<>>
             ELSE IF EntryTwoCopies THEN <<[o |-> "ent", e |-> Ent(x, st.g)]>>
