@@ -244,8 +244,8 @@ func (l *Log) HoldsPiece(segment uint32) bool {
 
 // registerBlobs adds the run and manifest pieces of a durable round to the live pieces: a run
 // piece until its owner reports it dead, a manifest piece of the running checkpoint until a
-// segment header names a manifest that no longer lists it, and drops at once a manifest piece of
-// a checkpoint that failed meanwhile. Its Raft blobs stay live until their shard reports them dead.
+// segment header names a manifest that no longer lists it, and drops at once a piece of a
+// checkpoint that failed meanwhile. Its Raft blobs stay live until their shard reports them dead.
 func (l *Log) registerBlobs(r *round) {
 	for i := range r.entries {
 		e := &r.entries[i]
@@ -260,10 +260,30 @@ func (l *Log) registerBlobs(r *round) {
 			continue
 		}
 		l.pieces.add(ref, lo, hi)
-		if isManifestKind(e) && (l.cp == nil || r.tickets[i] != l.cp.piece) {
-			l.dropPiece(ref)
+	}
+	// Pieces of one record share blocks, so none may be dropped before all are added.
+	for i := range r.entries {
+		if e := &r.entries[i]; isManifestKind(e) && (l.cp == nil || r.tickets[i] != l.cp.piece) || l.settleOrphan(r.tickets[i]) {
+			l.dropPiece(BlobRef{Segment: r.segment, Block: r.block, LSN: r.lsn, Entry: uint16(i)})
 		}
 	}
+}
+
+// orphan keeps the tickets of a failed checkpoint's run pieces not yet durable: their tree's flush
+// ended with the checkpoint, so nobody can name or report dead one that still lands.
+func (l *Log) orphan(pending []pendingPiece) {
+	for _, p := range pending {
+		l.orphans = append(l.orphans, p.ticket)
+	}
+}
+
+// settleOrphan reports whether t is an orphan, and forgets it, as its item landed or failed.
+func (l *Log) settleOrphan(t Ticket) bool {
+	k := slices.Index(l.orphans, t)
+	if k >= 0 {
+		l.orphans = slices.Delete(l.orphans, k, k+1)
+	}
+	return k >= 0
 }
 
 // namedDurable notes a segment header naming named durable: the manifests before it can no
@@ -354,4 +374,12 @@ func (l *Log) recount(chunk []uint32, all bool) {
 			l.changed[s/64] |= 1 << (s % 64)
 		}
 	}
+}
+
+func isManifestKind(e *Entry) bool {
+	return e.Kind == EntryBlob && (e.BlobKind == BlobManifest || e.BlobKind == BlobManifestPiece)
+}
+
+func isCheckpointKind(e *Entry) bool {
+	return isManifestKind(e) || e.Kind == EntryBlob && e.BlobKind == BlobRun
 }
