@@ -582,3 +582,10 @@ voters/neg-reset-forgets-support.cfg	5
 voters/neg-restart-commit-at-base.cfg	12
 voters/neg-transfer-keeps-lease.cfg	8
 voters/neg-voter-first.cfg	8
+sessions/ci-bye-lease.cfg	9
+sessions/neg-bye-handoff.cfg	3
+sessions/neg-bye-late.cfg	3
+sessions/neg-bye-leased.cfg	3
+sessions/neg-bye-old-lease.cfg	3
+sessions/ci-bye-lock.cfg	15
+sessions/ci-bye-txn.cfg	33
