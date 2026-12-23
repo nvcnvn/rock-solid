@@ -124,7 +124,7 @@ Line(l) ==
        /\ Scan /\ took' = "Scan" /\ purger'.run = l.run /\ UNCHANGED kept
        /\ \A i \in l.run : Max(purger'.read[i][1], purger'.mark[i]) = l.start[i]
     \/ /\ l.k = "punch" /\ l.own
-       /\ LET p == [i |-> l.i, c |-> l.c, lo |-> l.lo, term |-> purger.term, fl |-> l.fl]
+       /\ LET p == [i |-> l.i, c |-> l.c, lo |-> l.lo, term |-> purger.term, old |-> FALSE, fl |-> l.fl]
           IN PurgeSend /\ p \notin punches /\ p \in punches' /\ sent' = sent @@ (l.t :> p)
        /\ took' = "PurgeSend" /\ UNCHANGED sessions
     \/ /\ l.k = "land"
