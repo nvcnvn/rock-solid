@@ -348,8 +348,8 @@ AfterLand(w) == IF w.dead THEN "done" ELSE IF ~RaiseBeforeWrite THEN "raise"
 Advance(w, st) == IF st = "done" THEN writes \ {w} ELSE (writes \ {w}) \cup {[w EXCEPT !.st = st]}
 
 \* Before writing a chunk the allocation does not hold, past alloc_end or in its hole, the
-\* daemon raises it in a MetaStore transaction over a range of chunks from at most the written
-\* one to any later one (the code's doubling steps, and its one hole, are such ranges), and
+\* daemon raises it in a MetaStore transaction, with any other chunks beside it: the code raises the
+\* end by doubling steps and keeps one hole, so a write that opens a wider one fills the old. It
 \* commits the size its claims reach, under the check the transaction makes on the attributes.
 \* A live node reads again until the check holds; one whose lease ran out sends no new
 \* transaction, so its write ends when the one it built fails.
@@ -379,8 +379,8 @@ Raise(w) ==
           ELSE LET c == Claims(w.n, w.i)
                    hi == Max(size[w.i], Mark(w.n, w.i))
                IN /\ ~(ExtendFinishesPurge /\ entry[w.i] # None)
-                  /\ \E lo \in 0 .. ChunkOf(w.b), e \in ChunkOf(w.b) + 1 .. Chunks :
-                        alloc' = [alloc EXCEPT ![w.i] = @ \cup lo .. e - 1]
+                  /\ \E cs \in SUBSET (ChunkIds \ h[2]) :
+                        ChunkOf(w.b) \in cs /\ alloc' = [alloc EXCEPT ![w.i] = @ \cup cs]
                   /\ aver' = [aver EXCEPT ![w.i] = @ + 1]
                   /\ size' = [size EXCEPT ![w.i] = hi]
                   /\ ghost' = [ghost EXCEPT !.acked[w.i] = [b \in Bytes |-> @[b] \/ \E x \in c : x.b = b]]
