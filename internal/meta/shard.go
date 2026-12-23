@@ -46,7 +46,7 @@ type Config struct {
 type Answer struct {
 	Token  uint64
 	Result Result
-	// Err is raft.ErrProposalDropped for a Txn that may or may not have applied, or ErrMalformed.
+	// Err is raft.ErrProposalDropped for a Txn that may or may not have applied, ErrMalformed, or ErrForgotten.
 	Err error
 }
 
