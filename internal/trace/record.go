@@ -245,6 +245,8 @@ const (
 	OutRot
 	// OutFile is a file client's step on a file, by its mount's session: ino session step v w, step a FileStep, which says what v and w are.
 	OutFile
+	// OutPurge is a step of a group's files' owner or purger, or what an applied Txn left of a file: ino step a b c, step a PurgeStep, which says what a, b and c are.
+	OutPurge
 	numNames
 )
 
@@ -403,6 +405,7 @@ var schemas = [numNames]schema{
 	OutBaseEnd:        {"BaseEnd", KindOutput, []field{fChunk, fVer, {"block", typeNum}, {"how", typeNum}}},
 	OutFile:           {"File", KindOutput, []field{{"ino", typeNum}, {"session", typeNum}, {"step", typeNum}, {"v", typeNum}, {"w", typeNum}}},
 	OutRot:            {"Rot", KindOutput, []field{fDisk, fChunk, {"block", typeNum}, fVer}},
+	OutPurge:          {"Purge", KindOutput, []field{{"ino", typeNum}, {"step", typeNum}, {"a", typeNum}, {"b", typeNum}, {"c", typeNum}}},
 }
 
 // persisted are the names a daemon's recorder keeps on disk: those whose rate follows membership and

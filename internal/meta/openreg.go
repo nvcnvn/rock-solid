@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 	"go.etcd.io/raft/v3"
 )
 
@@ -78,6 +79,7 @@ type registry struct {
 	key       []byte
 	scan      ScanResult
 	plant     regPlants
+	trace     tracer
 }
 
 // ownership is this replica's ownership of a group's inodes: the term it leads in, whether its
@@ -269,6 +271,7 @@ func (g *registry) own(s *Shard) *ownership {
 	g.asks++
 	g.owners[i] = ownership{group: s.group, term: term, grace: true, ask: g.asks, wait: g.owners[i].wait[:0], early: g.owners[i].early[:0],
 		scanning: g.plant.orphanInGrace, from: g.owners[i].from[:0]}
+	g.trace.note(0, trace.PurgeOwns, term, 0, 0)
 	return &g.owners[i]
 }
 
@@ -305,6 +308,7 @@ func (g *registry) progress(ctx *core.Context, o *ownership, held bool, ran wait
 	o.waited.add(ran)
 	if (len(o.wait) == 0 && g.sess.Acked >= o.fenced || g.plant.graceByTime && o.waited.now >= 2*ReclaimGap) && held {
 		o.grace, o.scanning, o.from = false, true, o.from[:0]
+		g.trace.note(0, trace.PurgeGraceEnds, o.term, 0, 0)
 		return acts
 	}
 	if o.waited.past(lease) {
@@ -386,6 +390,7 @@ func (g *registry) drained(s *Shard, at inodeAt, e Purge) (mark uint64, done boo
 				d.wait = append(d.wait, awaited{opener: r.who})
 			}
 		}
+		g.trace.note(at.inode, trace.PurgeDrain, d.id, uint64(len(d.wait)), 0)
 	}
 	d := &g.drains[i]
 	d.wait = slices.DeleteFunc(d.wait, func(w awaited) bool {
@@ -459,6 +464,7 @@ func (g *registry) drainHeard(d *drain, who opener, rd *Read) {
 		case w.opener == who && (rd.Reg == RegDrained || g.plant.wordAnswers):
 			d.mark = max(d.mark, rd.Mark)
 			d.wait = slices.Delete(d.wait, i, i+1)
+			g.trace.note(d.at.inode, trace.PurgeCounted, rd.Session, rd.Drain, rd.Mark)
 			return
 		case w.opener == who:
 			w.waited, w.flushing, w.chunk = waited{}, true, rd.Chunk
@@ -480,9 +486,11 @@ func (g *registry) register(group uint64, rd *Read, kvs []KV, o *ownership) erro
 		return ErrFenced
 	}
 	if rd.Reg == RegReclaimed {
-		if o != nil && o.grace && (o.term == rd.Term || g.plant.reclaimAnyTerm || g.plant.reclaimNewerTerm && rd.Term > o.term) {
+		counts := o != nil && o.grace && (o.term == rd.Term || g.plant.reclaimAnyTerm || g.plant.reclaimNewerTerm && rd.Term > o.term)
+		if counts {
 			o.reclaimed(rd.Session)
 		}
+		g.trace.note(0, trace.PurgeReclaimed, rd.Session, rd.Term, bit(counts))
 		return nil
 	}
 	var k Key
@@ -508,8 +516,15 @@ func (g *registry) register(group uint64, rd *Read, kvs []KV, o *ownership) erro
 	case rd.Reg == RegOpen && found && a.Nlink > 0, rd.Reg == RegReopen && found:
 		g.insert(openRow{openKey: key})
 	}
+	switch _, now := g.index[key]; {
+	case rd.Reg == RegOpen:
+		g.trace.note(k.Inode, trace.PurgeOpen, rd.Session, uint64(rd.Mount), bit(now))
+	case rd.Reg == RegReopen && now:
+		g.trace.note(k.Inode, trace.PurgeReopen, rd.Session, uint64(rd.Mount), 0)
+	}
 	if rd.Reg == RegRelease && there {
 		g.remove(i)
+		g.trace.note(k.Inode, trace.PurgeClose, rd.Session, uint64(rd.Mount), 0)
 		if found && a.Nlink == 0 && !g.open(key.at) {
 			g.look(key.at)
 		}
@@ -582,7 +597,11 @@ func (sv *Server) SetSessions(t *chunkstore.SessionTable, answers uint64) {
 		case r.fenced == 0:
 			r.fenced = t.Version
 		}
-		return r.fenced == 0 || r.fenced > t.Acked && !g.plant.releaseOnCommit
+		keep := r.fenced == 0 || r.fenced > t.Acked && !g.plant.releaseOnCommit
+		if !keep {
+			g.trace.note(r.at.inode, trace.PurgeLeft, r.who.session, uint64(r.who.mount), 0)
+		}
+		return keep
 	}, true)
 	for i := range g.owners {
 		o := &g.owners[i]
