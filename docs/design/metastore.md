@@ -47,7 +47,7 @@ type Result struct {
 1. The caller's router sends the `Txn` to the leader of the one group all its keys fall in ([Routing](metastore-sharding.md#metastore-sharding-and-hosts)).
 2. The leader checks its limits, batches it with the others of the round into one log entry and commits that entry through Raft ([Group commit](metastore-raft.md#metastore-storage-and-raft)).
 3. Every replica applies the entry in log order: all of the `Txn`'s checks against the state before it, then, if all pass, its writes in order.
-4. The leader answers once it has applied the entry: the `Result`, or the first failed check with its key's current value. A `Txn` with a replay key also writes its result as the replay record, so a resend returns it.
+4. The leader answers once it has applied the entry: the `Result`, or the first failed check with its key's current value. A `Txn` with a replay key also writes its result as the replay record, so a resend returns it, and is refused (`ErrForgotten`) below the mark its mount's removed records left.
 
 **A replica comparison.** Every `consistency_interval` the leader commits a check marker; each replica hashes its state as of that index; the leader collects the voters' hashes and commits a verdict naming any voter whose hash differs from a majority's, and the named replicas halt ([Replicas are compared](#replicas-are-compared)).
 
@@ -55,7 +55,7 @@ type Result struct {
 
 - A `Txn` is all-or-nothing and serializable within its group: its checks see the state before it, and if one fails nothing of it applies.
 - Every replica of a group ends with the same state for the same log, or the comparison halts the ones that differ; a replica that cannot decode a committed entry halts rather than skip it.
-- A client `Txn` resent under its replay key returns its first result and applies once; an internal `Txn` repeated after an election fails its checks rather than doing harm.
+- A client `Txn` resent under its replay key returns its first result and applies once, however late a copy arrives; an internal `Txn` repeated after an election fails its checks rather than doing harm.
 - A `Txn` or `Scan` past a limit is refused with an error before it is proposed, never split and never a panic.
 - Writers sharing a key through `Update` never fail each other's `Txn`s.
 

@@ -62,22 +62,21 @@ type adoption struct {
 // holder; cutting from when its crash is due until a flush that writes the state, which the crash
 // cuts, cutDone, after cutAfter of its state and frame writes; adoptsCut that its predecessor's pass was
 // cut, after cutBefore writes; raised the session table's key whose devices refuse its predecessor's
-// incarnation, 0 once settled; and stepsBefore the setup steps its predecessors on the mount took,
-// whose uniques the session's replay keys hold.
+// incarnation, 0 once settled.
 type adoptState struct {
 	// makers are the mount's processes that make and unlink names of their own, swappers those on a shared one.
-	makers                         []*maker
-	swappers                       []*swapper
-	st                             []Handle
-	stLocks                        []Lock
-	stSession, raised, stepsBefore uint64
-	stFloor                        uint64
-	stSleep                        Sleep
-	stSent                         []FirstSent
-	stAppends                      []Append
-	given, cutting, cutDone        bool
-	adoptsCut                      bool
-	cutAfter, cutBefore            int
+	makers                  []*maker
+	swappers                []*swapper
+	st                      []Handle
+	stLocks                 []Lock
+	stSession, raised       uint64
+	stFloor                 uint64
+	stSleep                 Sleep
+	stSent                  []FirstSent
+	stAppends               []Append
+	given, cutting, cutDone bool
+	adoptsCut               bool
+	cutAfter, cutBefore     int
 }
 
 // cut has the adoption run's daemon d, whose crash is due, crash half the time in its next flush
@@ -177,7 +176,7 @@ func (d *daemon) cutFlush() {
 // that fails each handle.
 func (r *fsRun) adopted(d, old *daemon) {
 	d.mount, d.procs, d.makers, d.swappers, d.ready = old.mount, old.procs, old.makers, old.swappers, true
-	d.stepsBefore = old.stepsBefore + uint64(old.step)
+	d.setups = old.setups
 	d.adoptsCut, d.cutBefore = old.cutDone, old.cutAfter
 	for _, pr := range d.procs {
 		pr.d = d
@@ -220,11 +219,12 @@ func (r *fsRun) resume(d, old *daemon) {
 	r.listed(d, old.st)
 	if old.waiting && old.steps[old.step-1].Opcode == fuseproto.OpSetattr {
 		rq := old.steps[old.step-1]
-		rq.Unique = (setupUnique + 2*d.stepsBefore) | fuseproto.UniqueResend
-		d.steps = append(d.steps, rq)
+		rq.Unique = old.setupLast | fuseproto.UniqueResend
+		d.steps = slices.Insert(d.steps, 0, rq)
+		defer d.next()
 	}
 	for _, h := range old.st {
-		if h.Open >= setupUnique && !h.Unheld {
+		if d.setups[h.Open] && !h.Unheld {
 			d.steps = append(d.steps, fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: h.Ino, Fh: h.Fh})
 		}
 	}
@@ -335,7 +335,7 @@ func (r *fsRun) adoptedErr() error {
 			continue
 		}
 		for _, fh := range d.g.m.files {
-			if h := d.g.m.handles[fh]; h.open != 0 && h.open < setupUnique && !h.unheld && !d.mount.Closing(fh) && (r.procsUnseen || !slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.p.Fh() == fh })) {
+			if h := d.g.m.handles[fh]; h.open != 0 && !d.setups[h.open] && !h.unheld && !d.mount.Closing(fh) && (r.procsUnseen || !slices.ContainsFunc(d.procs, func(pr *runProc) bool { return pr.p.Fh() == fh })) {
 				return r.inodeErrorf(h.ino, "at the end daemon %d holds handle %d of node %#x, which no process holds", d.k, fh, h.ino)
 			}
 		}

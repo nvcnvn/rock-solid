@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"testing"
@@ -14,7 +15,7 @@ import (
 
 // interleaving is one UNLINK, RMDIR or RENAME of f while another node saves over f, moves it away and back or
 // takes it, and while each of its Txns' answers may be lost: to a change of leader, a daemon's restart or a
-// lost session. A copy of a Txn sent before may reach the shard at any time.
+// lost session. A copy of a Txn sent before may reach the shard at any time, also long after the call was answered.
 type interleaving struct {
 	h, o *mount
 	r    fuseproto.Request
@@ -84,6 +85,27 @@ func (x *interleaving) other() {
 	errno, _ := o.reply(u)
 	x.note("other %d: %d", what, errno)
 	o.replies = nil
+}
+
+// after is what follows the call's answer: the mount's next change in the directory, from which on its shard
+// has dropped the call's record, the other node's calls, and only then the copies still under way.
+func (x *interleaving) after() {
+	x.h.create(meta.RootInode, "after")
+	for range len(x.late) {
+		x.other()
+	}
+	for i := range x.late {
+		var r meta.Result
+		err := x.h.s.Apply(&x.late[i], &r)
+		x.note("a copy after the answer: failed check %d, replayed %v, %v", r.FailedCheck, r.Replayed, err)
+		if errors.Is(err, meta.ErrForgotten) {
+			x.seen["forgotten"]++
+		} else if err != nil {
+			x.h.t.Fatal(err)
+		} else if r.FailedCheck < 0 && !r.Replayed {
+			x.done++
+		}
+	}
 }
 
 // answered is the call's errno, if it is out.
@@ -235,7 +257,14 @@ func interleave(t *testing.T, copies int) {
 		}
 		h.held = false
 		h.countsHold(nil)
+		x.done = 0
+		if x.after(); x.done > 0 || h.m.forgottenCalls > 0 {
+			t.Errorf("seed %d: opcode %d answered %d, then a copy did its work %d times; %d calls taken for late copies:\n%q", seed, x.r.Opcode, errno, x.done, h.m.forgottenCalls, x.log)
+		}
 	})
+	if copies == copiesAll && seen["forgotten"] == 0 && seeds.Default() {
+		t.Error("no late copy came after its record was dropped")
+	}
 	t.Logf("%v", seen)
 	if bad > 0 {
 		t.Errorf("%d calls answered other than what they did", bad)
