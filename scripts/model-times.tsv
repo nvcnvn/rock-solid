@@ -384,6 +384,7 @@ purge/ci-skip-mark.cfg	180
 purge/ci-skip-settles.cfg	8
 purge/ci-skip.cfg	26
 purge/ci-write.cfg	87
+purge/ci-replayed-cut.cfg	75
 purge/neg-close-late.cfg	1
 purge/neg-drain-any-answer.cfg	10
 purge/neg-drain-in-grace.cfg	6
@@ -423,6 +424,7 @@ purge/neg-skip-removed.cfg	7
 purge/neg-trunc-at-chunk.cfg	1
 purge/neg-unchecked-removal.cfg	3
 purge/neg-unlink-open.cfg	1
+purge/neg-replayed-cut.cfg	4
 recall/ci-append-fence.cfg	162
 recall/ci-append.cfg	203
 recall/ci-commit-drain-two.cfg	277
@@ -436,6 +438,7 @@ recall/ci-failover.cfg	196
 recall/ci-handles.cfg	28
 recall/ci-kernel.cfg	129
 recall/ci-late-attrs.cfg	210
+recall/ci-late-commit.cfg	300
 recall/ci-late-lock.cfg	25
 recall/ci-lock-fence.cfg	330
 recall/ci-lock.cfg	24
@@ -544,6 +547,7 @@ sessions/neg-txn-floor-skipped.cfg	5
 sessions/neg-txn-not-refused.cfg	5
 sessions/neg-txn-read-unsettled.cfg	5
 sessions/neg-txn-restart-floor.cfg	5
+sessions/neg-unlock-over-txn.cfg	5
 sessions/neg-unlock-floor-lost.cfg	23
 sessions/neg-handoff-floor-lost.cfg	87
 sessions/neg-release-floor-lost.cfg	10
