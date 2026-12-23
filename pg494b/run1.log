@@ -1,11 +1,4 @@
-debconf: delaying package configuration, since apt-utils is not installed
-E: Unable to locate package postgresql-18
-debconf: delaying package configuration, since apt-utils is not installed
-xargs: {}: No such file or directory
 kills-cloud: 88679e14, kernel 6.18.44-fc-v5705, 4 cpus, io_uring_disabled 0, 
-rock-solid: waiting: no answer from the control-plane leader within 5s: voter 1 is not the leader and knows none; the cluster is still starting, so run the command again in a few seconds
-rock-solid: waiting: refused: pool 1: chunkstore: too few failure domains for the pool's width: no disk has joined yet; the cluster is still starting, so run the command again in a few seconds
-rock-solid: waiting: refused: pool 1: chunkstore: too few failure domains for the pool's width: no disk has joined yet; the cluster is still starting, so run the command again in a few seconds
 volume 1 created
 volume 2 created
 volume 3 created
@@ -103,6 +96,4 @@ count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before
 FAILED: pgbench-kills:both:kills (no kill met a call in flight)
 Terminated
 posix.sh: keeping the cluster's state in ~/pk/kept.QRNI9Z
-tee: /sys/fs/fuse/connections/42/abort: No such file or directory
-tee: /sys/fs/fuse/connections/43/abort: No such file or directory
 exit 1

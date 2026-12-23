@@ -9,8 +9,8 @@ def flush():
 for l in open(p, errors="replace"):
     if not re.match(r"\d{4}-\d\d-\d\d ", l) or not a <= l[11:23] < b: continue
     if re.search(r'STATEMENT:|role "rsrun"|DETAIL:  (Consistent|The postmaster)|HINT:|DEBUG:  (?!redo record|checkpoint record)|file=base', l): continue
-    k = re.sub(r"\d+", "N", re.sub(r"^\S+ \S+ UTC \[\d+\] ", "", l)) if re.search("ERROR|FATAL|WARNING", l) else l
-    k = re.sub(r'base/N/N[_a-z]*', "F", k)
+    k = re.sub(r"\d+", "N", re.sub(r"^\S+ \S+ UTC \[\d+\] ", "", l)) if re.search("ERROR|FATAL|WARNING|could not fsync", l) else l
+    k = re.sub(r'"\S*"', "F", k)
     if k == last: n += 1; held = l; continue
     flush(); print(l.rstrip()[:240]); last, n = k, 1
 flush()
