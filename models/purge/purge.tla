@@ -17,8 +17,10 @@
 \*   a Txn that checks what was read, so a change in between fails it.
 \* - A node's truncate to a size past the committed one and below writes of its own: a CommitSize, then a
 \*   TruncateDown. In the code one Txn, which always leaves an entry; the node drops those writes' claims with its
-\*   answer, or with the drain if none comes, and holds the file's lock from the Txn to it, so no other Txn of its
-\*   own carries them in between (fsclient's TestNoCommitUndoesTheNodesOwnTruncateBelowItsWrites).
+\*   answer, or with the drain if none comes, and holds the file's lock from the Txn to its answer or its daemon's
+\*   death, so no other Txn of its own carries them in between (fsclient's
+\*   TestNoCommitUndoesTheNodesOwnTruncateBelowItsWrites). A successor that gets the answer from the replay
+\*   record drops no claim by it (ReplayedCutRereads, in a module of its own).
 \* - StartWrite sees the pending entry itself. The daemon goes by the last read that found none, sent
 \*   after it took the newest attributes; a truncate since is met by its drain, which waits for the
 \*   chunk write and cuts its claim.
