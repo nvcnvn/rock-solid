@@ -591,6 +591,7 @@ func (sv *Server) SetSessions(t *chunkstore.SessionTable, answers uint64) {
 		g.fetch = 0
 	}
 	t = &g.sess
+	g.trace.note(0, trace.PurgeTable, t.Version, t.Acked, 0)
 	g.retain(func(r *openRow) bool {
 		switch {
 		case g.holds(r.who.session):
