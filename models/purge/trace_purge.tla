@@ -53,7 +53,7 @@ Txn(l) ==
                                  \/ FreeOrphan(i) /\ took' = "FreeOrphan"
                                  \/ TruncateDown(i, l.f[i].size) /\ took' = "TruncateDown"
                                  \/ /\ l.up
-                                    /\ \E n \in Nodes : /\ By(l, n) /\ ~\E w \in writes : w.n = n /\ w.i = i /\ w.st = "up"
+                                    /\ \E n \in Nodes : /\ l.n = n /\ ~\E w \in writes : w.n = n /\ w.i = i /\ w.st = "up"
                                                         /\ TruncateUp(n, i, l.f[i].size)
                                     /\ took' = "TruncateUp"
             \/ \E w \in writes : /\ By(l, w.n)
