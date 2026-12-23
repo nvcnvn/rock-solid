@@ -8,11 +8,14 @@ transaction, so the counter equals the row count unless an update was lost or a 
   write DB WHO ACKED STOP      transactions until file STOP exists, each committed one's "WHO seq"
                                appended to ACKED; one failing with an I/O error (IOERR, CANTOPEN) prints
                                "<epoch it began> ..." and exits 3, with a busy one (BUSY, LOCKED) 4;
-                               any other error, such as a corrupt page, ends in a traceback
+                               any other error, such as a corrupt page, ends in a traceback. SQLite calls
+                               a read() that fails EIO a malformed database too: that is an I/O error here.
+                               Either way the file as it was is copied to ACKED-<epoch>-db
   check DB [ACKED...]          check every acknowledged row present once, the counter equal to the
                                row count and integrity_check ok; print the counts
 """
-import collections, os, sqlite3, sys, time
+import collections, ctypes, errno, os, sqlite3, subprocess, sys, time
+import _sqlite3
 
 # Long enough to wait out a lease: a holder stopped or cut off (the soak's nemesis: 59 s at most).
 TIMEOUT = 120
@@ -20,6 +23,21 @@ TIMEOUT = 120
 
 def connect(db):
     return sqlite3.connect(db, timeout=TIMEOUT, isolation_level=None)
+
+
+def file_errno(c):
+    """errno of the last system call that failed on the database's file: SQLite's unixRead turns EIO into SQLITE_CORRUPT."""
+    LAST_ERRNO, got = 4, ctypes.c_int()
+    db = ctypes.c_void_p.from_address(id(c) + object.__basicsize__)  # the first field of Python's Connection
+    ctypes.CDLL(_sqlite3.__file__).sqlite3_file_control(db, b"main", LAST_ERRNO, ctypes.byref(got))
+    return got.value
+
+
+def keep(db, to):
+    """Copies the database and its journal as they are; by another process, as closing the file here would drop its locks."""
+    for end in "", "-journal":
+        if os.path.exists(db + end):
+            subprocess.run(["cp", db + end, to + end], timeout=60, check=False)
 
 
 def tx(c, who, seq):
@@ -54,8 +72,14 @@ def write(db, who, acked, stop):
         began = int(time.time())
         try:
             tx(c, who, seq)
-        except sqlite3.OperationalError as e:
+        except sqlite3.DatabaseError as e:
             primary = "_".join(e.sqlite_errorname.split("_")[:2])
+            if primary == "SQLITE_CORRUPT":
+                no, kept = file_errno(c), f"{acked}-{began}-db"
+                keep(db, kept)
+                print(f"{e}: the file's last errno {no}, a copy in {kept}", file=sys.stderr, flush=True)
+                if no == errno.EIO:
+                    primary, e = "SQLITE_IOERR", f"disk I/O error: a read() gave EIO, the database as it was is in {kept}"
             code = {"SQLITE_IOERR": 3, "SQLITE_CANTOPEN": 3, "SQLITE_BUSY": 4, "SQLITE_LOCKED": 4}.get(primary)
             if code is None:
                 raise
