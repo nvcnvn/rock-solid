@@ -5,6 +5,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# Git's background maintenance would still write into $tmp while it is removed, which fails the test.
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0
 die() { echo "sweep-test: $*" >&2; exit 1; }
 mkdir "$tmp/bin"
 git clone -q "$root" "$tmp/repo" 2>/dev/null
