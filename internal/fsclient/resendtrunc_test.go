@@ -127,15 +127,19 @@ func TestAnOpenThatTruncatesSentAgainCutsTheFileOnce(t *testing.T) {
 		opened(h, u, ino, 0)
 	})
 	t.Run("the daemon restarts after the cut and another node removed the file", func(t *testing.T) {
-		h, _, u, cut := start(t)
+		h, ino, u, cut := start(t)
 		h.apply(cut.Txn)
 		h.held = false
 		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
 		h.held = true
 		u = again(h, u, false)
 		h.until(never)
-		// The kernel walks the path again on ESTALE, and makes the file under a new request.
-		h.errno(u, ESTALE)
+		// The open comes after the removal, and makes the file.
+		made := h.names("f")
+		if made == 0 || made == ino {
+			t.Fatalf("f names %#x, want a new file", made)
+		}
+		opened(h, u, made, 0)
 	})
 	t.Run("the first send made the file, which another node removed and freed", func(t *testing.T) {
 		h := newMount(t, Config{})
@@ -201,8 +205,8 @@ func TestAnOpenThatTruncatesSentAgainCutsTheFileOnce(t *testing.T) {
 			opened(h, u, g, 0)
 		})
 	}
-	// The name goes and comes back while the open looks at it, so its create went under both replay
-	// IDs and none is left for the cut: the kernel walks the path again on ESTALE and cuts the file
+	// The create went twice, so its failed check is recorded, and the name goes and comes back while the open
+	// looks at it: the create went under both replay IDs and none is left for the cut. The kernel walks the path again on ESTALE and cuts the file
 	// under a request of its own.
 	for _, restarts := range []bool{false, true} {
 		t.Run(fmt.Sprintf("no replay ID is left for the cut, the daemon restarts %t", restarts), func(t *testing.T) {
@@ -219,8 +223,8 @@ func TestAnOpenThatTruncatesSentAgainCutsTheFileOnce(t *testing.T) {
 					t.Fatal(r)
 				}
 			}
-			first := h.until(creates)
-			h.answerTxn(first)
+			h.m.TxnDone(&h.ctx, h.until(creates).Token, nil, raft.ErrProposalDropped, &h.out)
+			h.answerTxn(h.until(creates))
 			unlink()
 			second := h.until(creates)
 			f := meta.FS{Volume: vol}
@@ -235,9 +239,11 @@ func TestAnOpenThatTruncatesSentAgainCutsTheFileOnce(t *testing.T) {
 			h.until(never)
 			h.errno(u, ESTALE)
 			if restarts {
+				// Nothing is recorded under the second ID, so the open sent again cuts the file.
 				u = again(h, u, false)
 				h.until(never)
-				h.errno(u, ESTALE)
+				opened(h, u, other, 0)
+				return
 			}
 			if got := h.attr(other).Size; got != later {
 				t.Fatalf("the file another node made holds %d bytes, want %d", got, later)
