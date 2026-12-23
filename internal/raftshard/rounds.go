@@ -146,7 +146,7 @@ func (r *Rounds) rewriteItems(pool core.BufPool, items []disklog.Item) ([]disklo
 // them with, and returns the replica's round they end, which the replica is then told durable, or
 // 0 for blobs of Rounds' own; Rounds' own failing drops their round, which a later Rewrite writes
 // again, and the replica's failing forgets its round, as the replica starts again without it
-// (meta's RoundShard). With nothing in flight, or after Delete, it is a broken invariant of the
+// (meta's RoundShard), and forgets the mark FullDue's checkpoint may have taken, so FullDue asks anew. With nothing in flight, or after Delete, it is a broken invariant of the
 // caller.
 func (r *Rounds) Durable(err error, refs []disklog.BlobRef) (uint64, error) {
 	if r.out == 0 && !r.owning || r.deleted {
@@ -171,6 +171,7 @@ func (r *Rounds) Durable(err error, refs []disklog.BlobRef) (uint64, error) {
 		if round == r.runs {
 			r.runs = 0
 		}
+		r.hd.kicked = false
 		return round, err
 	}
 	if round != r.runs {
