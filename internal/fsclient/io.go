@@ -777,9 +777,9 @@ func (m *Machine) drain(o *op, out *Output) {
 // session the mount left before it builds its Txn fails EIO, as the owner may have purged past its
 // writes without that drain. A resent one whose first send's commit landed commits again under a
 // replay ID of its own: writes acknowledged while that send was in flight need a later mtime, and
-// the replayed result is not what its Txn would have set. An FDATASYNC whose writes leave the size
-// as it is commits nothing: POSIX asks it for what reading the data back needs, and the mtime waits
-// for the next commit.
+// the replayed result is not what its Txn would have set. An FDATASYNC commits the mtime as an FSYNC
+// does, after the bytes landed: another node that cached the file finds them only by it, and the
+// writer may never send another commit.
 func (m *Machine) commit(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.nodes[ino]
@@ -837,7 +837,7 @@ func (m *Machine) commit(o *op, out *Output) {
 			return
 		}
 		a := n.attr
-		if n.written <= a.Size && o.req.Opcode == fuseproto.OpFsync && o.req.OpFlags&fuseproto.FsyncFdatasync != 0 {
+		if m.plant.datasyncUnstamped && n.written <= a.Size && o.req.Opcode == fuseproto.OpFsync && o.req.OpFlags&fuseproto.FsyncFdatasync != 0 {
 			m.empty(o, out)
 			return
 		}

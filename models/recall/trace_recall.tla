@@ -55,7 +55,7 @@ SyncComes(l) ==
 \* none was given up.
 Synced(l) ==
     LET n == l.n
-    IN  /\ l.id = 0 \/ \E s \in ask[n].syncs : s.id = l.id /\ ~s.lost /\ (~s.due \/ ~mark[n])
+    IN  /\ \E s \in ask[n].syncs : s.id = l.id /\ ~s.lost /\ (~s.due \/ ~mark[n])
         /\ Ask(n, [ask[n] EXCEPT !.syncs = {s \in @ : s.id # l.id}])
 
 \* Commit c's answer settles what the FLUSHes and FSYNCs it was sent for wait for.

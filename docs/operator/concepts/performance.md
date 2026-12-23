@@ -13,7 +13,7 @@ stated:
 | --- | --- | --- |
 | 4K random read, `O_DIRECT` | 143 µs | 79 µs |
 | 4K random write, `O_DIRECT` | 494 to 520 µs | 10 µs (not durable) |
-| 4K random write with `fdatasync` | 494 to 503 µs | 483 µs |
+| 4K random write with `fsync` | 956 to 984 µs | 736 µs |
 | 4K random read, 32 deep | 59,000 to 61,000 IOPS | 236,000 IOPS |
 | 4K random write, 32 deep | 16,000 IOPS | 311,000 IOPS |
 | 1 MiB sequential read / write, `O_DIRECT` | 312 to 334 / 181 MiB/s | 843 / 2,109 MiB/s |
@@ -22,7 +22,10 @@ stated:
 | untar 2,052 entries and sync | 5.3 s | 0.07 s |
 
 Every write rock-solid acknowledges is durable, so a 4K write costs about one drive flush: 0.4 ms on a
-consumer drive, far less on drives with power-loss protection. Reads of a file cached on the node run at
+consumer drive, far less on drives with power-loss protection. An `fsync` or `fdatasync` after a write costs
+two, one for the bytes and one for the file's new modification time, by which other nodes find them; syncs that
+run together share both. That is the price of a database's commit here: about 0.6 ms for one writer on a small
+cloud machine, 1.8 ms each for 16 at once (8,800 a second). Reads of a file cached on the node run at
 page-cache speed. Metadata-heavy work (many small files) pays a replicated commit per create or unlink,
 which is where it is slowest against a local filesystem. Several nodes writing interleaved strides into one
 file are slow while its size is still growing: set the size first (`truncate -s`).
