@@ -102,7 +102,8 @@ class Agent:
         self.signal(signal.SIGCONT)
         self.signal(signal.SIGKILL, [n for n in self.procs if n.startswith("w-")])
         self.stop([n for n in self.procs if not n.startswith("w-")], 10)
-        mounts = [l.split()[4] for l in open("/proc/self/mountinfo") if l.split()[4].startswith(self.dir + "/")]
+        table = "/proc/self/mountinfo"
+        mounts = [l.split()[4] for l in open(table) if l.split()[4].startswith(self.dir + "/")] if os.path.exists(table) else []
         for m in mounts:
             subprocess.run(["umount", "-l", m], check=False)
         if wipe:
@@ -380,7 +381,7 @@ class Machine:
         self.base = 21000 + 100 * i
         self.waits, self.n, self.io, self.link = {}, 0, threading.Lock(), None
         self.heard, self.tunnel, self.cut, self.mount, self.offsets = time.monotonic(), None, False, False, {}
-        self.gone = 0.0
+        self.gone, self.resting, self.pushed = 0.0, (), set()
         self.last = {}
 
     def port(self, k):
@@ -861,7 +862,8 @@ class Run:
                 self.fail(f"{m.name}: {load}: {w[2][:400]}, with no fault on its machine")
 
     def down_ok(self, m, n):
-        return any(f["on"] == m.name and f["healed"] is None and f["kind"] == f"kill-{n}" for f in self.faults) or n in getattr(m, "resting", ())
+        # An answer read as the daemon came back may still say it is down.
+        return any(f["on"] == m.name and f["kind"] == f"kill-{n}" and (f["healed"] or time.time()) > time.time() - 10 for f in self.faults) or n in m.resting
 
     # The trouble.
     def plan(self):
@@ -886,13 +888,15 @@ class Run:
             plan.append({"in": round(at), "kind": k, "on": n, "for": round(rng.uniform(*lasts[k]))})
             if self.a.suite == "short" and not self.a.faults:
                 break
+        if plan:
+            plan[0]["in"] = min(plan[0]["in"], round(total * 0.4))
         return plan
 
     def trouble(self, plan):
         start = time.monotonic()
         for p in plan:
             self.sleep(start + p["in"] - time.monotonic())
-            if self.stopping() or self.problem or self.a.suite == "up":
+            if self.phase != "running" or self.stopping() or self.problem:
                 return
             m = next(m for m in self.ms if m.name == p["on"])
             f = {"kind": p["kind"], "on": m.name, "at": time.time(), "healed": None, "planned": True}
@@ -943,7 +947,6 @@ class Run:
 
     # The end: stop the load, then every check.
     def finish(self):
-        self.phase = "stopping the load"
         self.log("time is up: stopping the load")
         mounts = [m for m in self.ms if m.mount]
         for m in self.ms:
@@ -1011,8 +1014,8 @@ class Run:
 
     def push(self, m, name):
         """A file of the run's folder onto a machine, once."""
-        if name not in getattr(m, "pushed", set()):
-            m.pushed = getattr(m, "pushed", set()) | {name}
+        if name not in m.pushed:
+            m.pushed.add(name)
             r = m.shell(f"cat >{shlex.quote(m.dir)}/{name}", 300, open(f"{self.dir}/{name}", "rb").read())
             if r.returncode:
                 raise Failed(f"{m.name}: {r.stderr.decode()}")
@@ -1094,6 +1097,8 @@ class Run:
         gone = {m.name: m.gone for m in self.ms if m.gone > 600}
         idle = [k for m in self.ms if m.mount for k in (f"{n[2:]} on {m.name}" for n in m.offsets) if not self.oks[k] and not k.startswith(("hist", "sqlite"))]
         h = getattr(self, "hist", None)
+        acked = lambda m: f"{self.dir}/{m.name}-w-sqlite.acked"
+        idle += [f"sqlite on {m.name}" for m in self.ms if h and "w-sqlite" in m.offsets and not (os.path.exists(acked(m)) and os.path.getsize(acked(m)))]
         idle += [f"hist on {n}" for n, c in (h or {}).get("per_host", {}).items() if c < 100]
         if self.problem:
             word = "FAILED"
@@ -1146,6 +1151,7 @@ class Run:
                 self.log(f"the load runs until {time.strftime('%F %T', time.localtime(self.ends))}")
                 threading.Thread(target=self.guard, args=(self.trouble, plan), daemon=True).start()
                 self.sleep(self.a.minutes * 60)
+                self.phase = "stopping the load"  # no further fault begins
                 self.wait_for(lambda: self.problem or not any(f["healed"] is None and f["planned"] for f in self.faults), 900, "heal of the last fault")
                 if not self.problem:
                     os.path.exists(f"{self.dir}/stop") and os.unlink(f"{self.dir}/stop")  # stopped early, a run is still checked
