@@ -354,6 +354,9 @@ func (l *Log) Held(segment uint32) bool {
 // ReplayFloor is the LSN the oldest manifest recovery may still load replays after, 0 before a
 // segment header names one: a restart may replay any record past it.
 func (l *Log) ReplayFloor() uint64 {
+	if l.cfg.Plants.FreedByNewest {
+		return l.NewestReplay()
+	}
 	if len(l.live) == 0 || l.live[0].pos.LSN > l.namedLSN {
 		return 0
 	}

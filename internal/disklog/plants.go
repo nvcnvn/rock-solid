@@ -6,6 +6,8 @@ type Plants struct {
 	PiecesDeadAtOnce bool
 	// CleanableIgnoresReplay lets the cleaner take a segment holding records past the replay points.
 	CleanableIgnoresReplay bool
+	// FreedByNewest frees segments by the replay points of the newest durable manifest, though no segment header names it yet.
+	FreedByNewest bool
 	// LiveChainNewestOnly keeps of a manifest's chain only its newest entry among the live manifests.
 	LiveChainNewestOnly bool
 	// RecoveryForgetsNewest records every used segment's newest LSN as 0 at recovery.
