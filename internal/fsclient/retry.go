@@ -17,6 +17,19 @@ func (m *Machine) rerun(o *op, errno fuseproto.Errno, out *Output) {
 	m.run(o, out)
 }
 
+// remake has CREATE o, whose name another node's file held and lost, make the name again, under the same
+// replay ID unless its failed check was final, and so recorded.
+func (m *Machine) remake(o *op, out *Output) {
+	o.again = true
+	if o.fs.Txn.Ops[0].Final {
+		o.copied = false
+		m.rerun(o, ESTALE, out)
+		return
+	}
+	o.step = 0
+	m.run(o, out)
+}
+
 // unsure reports a request the kernel resent after a restart, or one whose Txn went again (copied),
 // failing before the store recorded an answer: the first send may have made the change that fails
 // it, or may make it yet, so its record decides, or the failure's keeps it from applying. A LINK
@@ -47,7 +60,7 @@ func (m *Machine) probe(o *op, errno fuseproto.Errno, out *Output) {
 // onName reports a call that tries again for as long as other nodes change its name.
 func onName(o *op) bool {
 	switch o.req.Opcode {
-	case fuseproto.OpUnlink, fuseproto.OpRmdir, fuseproto.OpRename:
+	case fuseproto.OpUnlink, fuseproto.OpRmdir, fuseproto.OpRename, fuseproto.OpCreate:
 		return true
 	}
 	return false
