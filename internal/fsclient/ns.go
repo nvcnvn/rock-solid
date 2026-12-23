@@ -564,7 +564,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			n.written, n.others, n.lowered = min(n.written, s.Size), min(n.others, s.Size), m.seq
 		}
 		if s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == 0 && !m.mayBeUndoing(o) {
-			m.reported(ino)
+			m.lossGone(ino)
 		}
 		if o.carry {
 			m.committed(o, n)
