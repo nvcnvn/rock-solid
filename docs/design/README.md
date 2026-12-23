@@ -52,7 +52,7 @@ The files in reading order, each with its sections:
 - [Cache coherence tiers](cache-coherence.md)
   - Tiers · Happy paths · Promises · Tier 1: close-to-open (The kernel rules · Locks · Unlink and rename of open files) · Tier 2: the per-file cache mode switch (Entering WriteShared · While WriteShared · Leaving WriteShared · Restarts, drains and new owners · Turning Tier 2 on) · Failure classes · Map
 - [The fill window of a cached write](fill-window.md)
-  - A new mtime at a write over read-back bytes · What Tier 1 leaves open
+  - A new mtime at a write over read-back bytes · What Tier 1 leaves open · sendfile and splice
 - [Old handles in a write-shared file](old-handles.md)
   - What step 4 leaves open · Kernel fixes narrow windows, and nothing waits for them · Uncached volumes
 - [Sessions and fencing](sessions.md)

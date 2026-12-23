@@ -22,7 +22,7 @@ Every fsclient run draws its kernel per seed from its own source (`seed` mixed w
 | A write that wrote nothing still moves the attribute version | `d347739a0e76`, 5.16 | all but 5.15 and RHEL 9 |
 | `copy_file_range` sends `COPY_FILE_RANGE_64`, then `COPY_FILE_RANGE` on `ENOSYS` | `7a37f55af7af`, 6.18 | 6.18, 7.3 |
 
-Not modelled: `READDIRPLUS`, FUSE over io_uring (offered only with the `enable_uring` parameter, and the daemon refuses it), large folios (`b46e09667411`, 7.4-rc) and the async direct read's attribute version (`fc60668db855`, 7.4-rc), `FORGET` (the model sends none, and `OpenInode` takes a held inode as pinned), and interrupts of any request but `SETLKW`.
+Not modelled: `sendfile` and `splice`, which read the page cache with no attribute fetch ([`sendfile` and `splice`](fill-window.md#sendfile-and-splice)), `READDIRPLUS`, FUSE over io_uring (offered only with the `enable_uring` parameter, and the daemon refuses it), large folios (`b46e09667411`, 7.4-rc) and the async direct read's attribute version (`fc60668db855`, 7.4-rc), `FORGET` (the model sends none, and `OpenInode` takes a held inode as pinned), and interrupts of any request but `SETLKW`.
 
 ## Older lines
 
