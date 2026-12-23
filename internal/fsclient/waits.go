@@ -1,0 +1,38 @@
+package fsclient
+
+import "github.com/nvcnvn/rock-solid/internal/fuseproto"
+
+type wait struct {
+	o    *op
+	slot int
+	kind waitKind
+}
+
+// waitKind is the answer a wait is for, as a dump names it.
+type waitKind uint8
+
+const (
+	waitRead waitKind = iota
+	waitTxn
+	waitChunk
+	waitOpener
+)
+
+var waitNames = [...]string{waitRead: "read", waitTxn: "txn", waitChunk: "chunk", waitOpener: "opener"}
+
+// got is one read's answer: the first key's value, and every key and value for a scan.
+type got struct {
+	v  []byte
+	ok bool
+}
+
+// The internal requests: a sum of the volume's usage, a read of its record, inode and slot
+// reservations and drains, which no FUSE request names.
+const (
+	opSum fuseproto.Opcode = 1<<32 - 1 - iota
+	opVolume
+	opReserveInodes
+	opReadFree
+	opReserveSlots
+	opDrain
+)
