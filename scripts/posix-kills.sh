@@ -330,9 +330,17 @@ pg_round() {
 	pg_kill
 }
 
+# pg_logs copies the logs of the round $round of case $1, passed or failed, out of $work, with what the clients saw commit.
+pg_logs() {
+	local to
+	to=$(mktemp -d "$base/logs-$round-$1.XXXXXX")
+	cp -r "$work"/kills.{log,met,bad,probe} "$work"/pg*.{log,out} "$work"/node-*.log "$work/late.out" "$work/seen" "$to/" 2>/dev/null || true
+}
+
 pg_kept() {
 	local rc=0 before=${#failed[@]}
 	pg_round "$@" || rc=1
+	pg_logs "$1"
 	[ "${#failed[@]}" = "$before" ] || pg_keep "$1"
 	return $rc
 }
