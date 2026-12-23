@@ -1,0 +1,154 @@
+package fsclient
+
+import (
+	"cmp"
+	"errors"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// sendTxn sends o's Txn, naming the oldest request the mount waits for.
+func (m *Machine) sendTxn(o *op, out *Output) {
+	if o.fs.Txn.Replay != nil {
+		o.mreq.Oldest = m.oldest()
+		o.fs.Txn.Oldest = o.mreq.Oldest
+		m.resends(o)
+		if o.req.Opcode == fuseproto.OpCreate && !o.trunc {
+			// The name being there fails only an O_EXCL one, so its check records nothing, and the create may go
+			// again under its ID, unless a copy of it is under way, which the record keeps from making the file.
+			o.fs.Txn.Ops[0].Final = o.req.Flags&oExcl != 0 || o.copied
+		}
+	}
+	out.Txns = append(out.Txns, TxnSend{Token: m.token(o, 0, waitTxn), Txn: &o.fs.Txn})
+}
+
+// TxnDone settles TxnSend token with its Result or error.
+func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err error, out *Output) {
+	m.pool, m.tick = ctx.Pool, ctx.Now
+	w, ok := m.waits[token]
+	if !ok {
+		return
+	}
+	delete(m.waits, token)
+	o := w.o
+	o.pending--
+	if errResend(err) {
+		// A metadata restore waits for the sessions before it to be fenced, so what one of them sent
+		// must not reach the restored group: a mkdir would give lost files' inode numbers again. Only a
+		// reservation is of no session: it carries no replay record and no lock's session, and is no settle.
+		if o.fs.Txn.Replay == nil && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.session) == m.cfg.Session {
+			o.copied = true
+			m.sendTxn(o, out)
+			return
+		}
+		err = meta.ErrFenced
+	}
+	if o.look.settling {
+		m.settleDone(o, r, err, out)
+		return
+	}
+	switch o.req.Opcode {
+	case opReserveInodes:
+		if err == nil && r.FailedCheck == -1 && len(r.Updated) == 1 {
+			m.alloc.InodesReserved(o.slot, r.Updated[0])
+		} else {
+			m.alloc.InodesFailed(o.slot)
+		}
+		m.internalDone(o, out)
+		return
+	case opReserveSlots:
+		if err == nil && r.FailedCheck == -1 && len(r.Updated) == 1 {
+			m.alloc.SlotsReserved(r.Updated[0], m.cfg.SlotLimit)
+		} else {
+			m.alloc.SlotsFailed()
+		}
+		m.internalDone(o, out)
+		return
+	}
+	if err != nil && m.settleAgain(o, err, out) {
+		return
+	}
+	if errors.Is(err, meta.ErrForgotten) {
+		m.forgottenCalls, o.settled = m.forgottenCalls+1, true
+	}
+	if err != nil {
+		m.fail(o, EIO, out)
+		return
+	}
+	o.settled, o.replayed = true, r.Replayed
+	if r.FailedCheck >= 0 {
+		m.refused(o)
+	}
+	// A resent request's replayed failure indexes the Txn of a first send that may have been
+	// another process's, which this one, rebuilt from what it read, need not match. That send
+	// applied nothing, so the request runs again, under an ID whose record decides. A failure
+	// replayed under that ID too answers a call that makes a name, whose Txn is the same each time.
+	f := r.FailedCheck
+	foreign := f >= 0 && o.foreign()
+	if foreign && o.mreq.ID&1 == 0 {
+		o.again, o.local = true, 0
+		if o.req.Opcode == fuseproto.OpCreate && o.req.Flags&(oTrunc|oExcl) == oTrunc {
+			o.mreq.ID |= 1
+			o.opens, o.settled, o.step = true, false, createOpen
+			m.run(o, out)
+			return
+		}
+		m.rerun(o, EIO, out)
+		return
+	} else if f >= 0 && o.local != 0 {
+		m.fail(o, o.local, out)
+		return
+	} else if foreign && o.trunc {
+		m.fail(o, ESTALE, out)
+		return
+	} else if foreign && !made(o) {
+		m.fail(o, EIO, out)
+		return
+	} else if f >= 0 {
+		c := &o.fs.Txn.Ops[f]
+		switch {
+		case c.Absent && o.req.Opcode == fuseproto.OpCreate && o.req.Flags&oExcl == 0 && entryKey(c.Key):
+			o.step = createOpen
+			m.run(o, out)
+		case !c.Final:
+			o.step, o.again, o.settled = 0, true, false
+			m.run(o, out)
+		case c.Kind == meta.OpCheckEmpty:
+			m.fail(o, ENOTEMPTY, out)
+		case c.Absent:
+			m.fail(o, EEXIST, out)
+		default:
+			m.fail(o, ENOENT, out)
+		}
+		return
+	}
+	if r.Replayed && o.trunc && (len(r.Updated) == 0 || r.Updated[len(r.Updated)-1] != o.child) {
+		// The first send opened another file, which the name no longer holds: the kernel walks the path again.
+		m.fail(o, ESTALE, out)
+		return
+	}
+	if r.Replayed && made(o) && len(r.Updated) > 0 {
+		o.child, o.fresh = r.Updated[len(r.Updated)-1], false
+		m.readLeft(o, o.child, out)
+		return
+	}
+	if o.foreign() && m.byAnother(o, out) {
+		return
+	}
+	if o.fs.Txn.Ops[0].Kind == meta.OpCheckField {
+		u := r.Updated
+		for _, op := range o.fs.Txn.Ops {
+			if op.Kind != meta.OpUpdate || len(u) == 0 {
+				continue
+			}
+			if op.Off == meta.AttrMtime {
+				o.attr.Mtime = meta.TimeOf(u[0])
+			}
+			u = u[1:]
+		}
+	}
+	o.step = -1
+	m.run(o, out)
+}

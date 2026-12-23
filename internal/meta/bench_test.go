@@ -71,6 +71,30 @@ func BenchmarkApplyCreate(b *testing.B) {
 	}
 }
 
+// BenchmarkApplyReplayedCreate applies creates as a mount sends them one at a time: each leaves a replay
+// record, drops the one before it and moves the mark up.
+func BenchmarkApplyReplayedCreate(b *testing.B) {
+	s := newTestState(b)
+	txns := make([]Txn, 1<<16)
+	for i := range txns {
+		txns[i] = create("dir", i, uint64(i), 7)
+		txns[i].Replay, txns[i].Oldest = replayKey(1, uint64(i)+1), uint64(i)+1
+	}
+	var r Result
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		if i%len(txns) == 0 && i > 0 {
+			b.StopTimer()
+			s = newTestState(b)
+			b.StartTimer()
+		}
+		if err := s.Apply(&txns[i%len(txns)], &r); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // BenchmarkScanListing lists a 1,000-entry directory in one Scan.
 func BenchmarkScanListing(b *testing.B) {
 	s := newTestState(b)
