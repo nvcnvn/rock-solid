@@ -769,11 +769,13 @@ func TestEntriesTakenBackGoInFrontOfTheQueue(t *testing.T) {
 func TestOpenRefusesAFileNotInWholeBlocks(t *testing.T) {
 	r, _ := newRing(t, 1<<20, 64)
 	path := filepath.Join(t.TempDir(), "disk")
-	if err := os.WriteFile(path, make([]byte, bs+512), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Open(path, false); !errors.Is(err, ErrNotBlocks) {
-		t.Fatalf("Open = %v, want ErrNotBlocks", err)
+	for _, size := range []int{0, bs + 512} {
+		if err := os.WriteFile(path, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Open(path, false); !errors.Is(err, ErrNotBlocks) {
+			t.Fatalf("Open of %d bytes = %v, want ErrNotBlocks", size, err)
+		}
 	}
 }
 

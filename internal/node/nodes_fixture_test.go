@@ -104,11 +104,13 @@ func jsonShape(b []byte) []byte {
 
 // rep3 has the leader change the run's pool to three copies, each on another disk: node 5 holds two
 // disks, so a pool of one copy a node would strand its capacity.
-func (r *nodesRun) rep3() {
+func (r *nodesRun) rep3() { r.copies(3) }
+
+func (r *nodesRun) copies(replicas int) {
 	l := r.leader()
 	r.s.Node(uint32(l)+firstVoter).Call(core.NodeID{Node: uint32(l) + firstVoter}, func(ctx *core.Context, acts []core.Action) []core.Action {
 		c := r.vs[l].h.Control()
-		replicas, ds := 3, c.AppendDisks(nil)
+		ds := c.AppendDisks(nil)
 		for i := range ds {
 			for _, e := range c.Disks() {
 				if e.ID == ds[i].ID {
@@ -116,7 +118,8 @@ func (r *nodesRun) rep3() {
 				}
 			}
 		}
-		if err := c.SetPool(runPool, chunkstore.PoolSpec{Replicas: &replicas, FailureDomain: chunkstore.DomainDisk}, ds); err != nil {
+		minLive := replicas/2 + 1
+		if err := c.SetPool(runPool, chunkstore.PoolSpec{Replicas: &replicas, MinLive: &minLive, FailureDomain: chunkstore.DomainDisk}, ds); err != nil {
 			r.t.Fatal(err)
 		}
 		return acts
