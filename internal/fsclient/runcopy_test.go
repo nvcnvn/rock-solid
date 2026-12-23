@@ -14,6 +14,13 @@ const invCopyRead = "a read through the handle of an acknowledged copy_file_rang
 // check, so a copied word, at another offset than its own, never meets them.
 const copyAt = 64 << 10
 
+// In a run with a small disk a copy lands up to copySteps steps of copyStep further, so many go where the
+// file holds no data yet: a full disk takes a copy over data, and the file's first few would leave no other.
+const (
+	copyStep  = 16 << 10
+	copySteps = 64
+)
+
 // copyRange is a copy that returned: n bytes of the writer's own words from src to dst.
 type copyRange struct {
 	src, dst int64
@@ -26,9 +33,9 @@ func (r *fsRun) copies() {
 	r.inv.Register(invCopyRead, func() error { return r.copyErr })
 }
 
-// copyCall copies a range of the words pr wrote to copyAt past it, or reads its last copy back.
+// copyCall copies a range of the words pr wrote to copyAt past it, or further, or reads its last copy back.
 func (pr *runProc) copyCall() {
-	rng := pr.d.r.rng
+	r, rng := pr.d.r, pr.d.r.rng
 	if c := pr.copied; c.n > 0 && rng.Chance(1, 2) {
 		pr.backing = true
 		pr.p.Read(c.dst, c.n)
@@ -36,8 +43,13 @@ func (pr *runProc) copyCall() {
 	}
 	src := 8 * int64(rng.Below(uint64(pr.written)/8))
 	n := 8 * int(rng.Range(1, min(1024, uint64(pr.written-src)/8)))
-	pr.copying = true
-	pr.p.CopyRange(src, copyAt+src, n)
+	dst := copyAt + src
+	if r.fillRng != nil {
+		dst += copyStep * int64(r.fillRng.Below(copySteps))
+	}
+	pr.copying, pr.reach = true, r.copied[pr.ino]
+	r.copied[pr.ino] = max(pr.reach, dst+int64(n))
+	pr.p.CopyRange(src, dst, n)
 }
 
 // copyNext takes pr's last call if a copy or its read back: a read that returned must hold the
@@ -96,13 +108,16 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsCopyingOnTheirFoundSeeds(t *testi
 	})
 }
 
-// The crash run, its writers copying too, writing through.
+// The crash run, its writers copying too, writing through. A full disk refuses copies in some seeds.
 func TestAMountsHistoriesKeepTheirInvariantsCopying(t *testing.T) {
+	var full fullTally
 	seeds.Run(t, 1, 10, func(seed uint64) {
-		r := newFSRun(t, seed, plants{})
+		r := newDrawnRun(t, seed, plants{})
 		r.copies()
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
+		full.add(r)
 	})
+	full.atLeast(t, 2500, 50)
 }

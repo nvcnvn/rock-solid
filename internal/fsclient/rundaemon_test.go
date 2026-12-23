@@ -105,6 +105,10 @@ type daemon struct {
 	// adoption's (adoptRun).
 	inc uint64
 	adoptState
+	// unanswered are the chunk writes it sent under its session with no final answer yet, and grants its
+	// node's space grants, writing back.
+	unanswered map[core.RequestID]chunkWrite
+	grants     *meta.GrantClient
 }
 
 // answered reports a Read answer d holds from node id to an open's registration.
@@ -178,10 +182,11 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	}
 	r.version++
 	d := &daemon{r: r, n: n, k: k, g: NewMount(Config{Volume: vol, Pool: r.pool(), Size: r.volSize, Mount: 1, SlotLimit: 1 << 20}, 2*r.incs),
-		session: r.session, live: r.session, up: -1, refusedIDs: map[core.RequestID]bool{}, drains: map[uint64]core.Tick{}}
+		session: r.session, live: r.session, up: -1, refusedIDs: map[core.RequestID]bool{}, unanswered: map[core.RequestID]chunkWrite{}, drains: map[uint64]core.Tick{}}
 	d.g.cfg.Trace = r.conform.at(r.s, d)
 	if r.writeBack {
-		d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
+		d.grants = granted(1, r.room())
+		d.g.SetGrants(d.grants, 8<<20)
 	}
 	d.crashAt = r.s.Time() + core.Tick(r.rng.Below(uint64(faultGap)))
 	d.fenceAt = r.s.Time() + core.Tick(r.rng.Below(uint64(fenceGap)))
@@ -438,6 +443,7 @@ func (d *daemon) wrote(msg *core.Msg) {
 		panic(err)
 	}
 	ino, last := uint64(d.upd.Chunk.Inode), uint64(d.upd.Chunk.Index)
+	d.awaits()
 	if ino == meta.RootInode && r.purgeErr == nil {
 		r.purgeErr = fmt.Errorf("daemon wrote a chunk of the root directory, inode %#x", ino)
 	}
@@ -793,6 +799,7 @@ func (d *daemon) answer(ev *core.Event, tok uint64) {
 			r.refused++
 		}
 	}
+	d.heardFull(ev)
 	_, kind, _, _ := meta.Peek(&ev.Msg)
 	h, sent := d.g.reads[tok]
 	if sent && h.group != 0 {
@@ -930,6 +937,7 @@ func (r *fsRun) take(d *daemon) {
 	r.conform.begins(r.session)
 	r.tape.Record(0, 0, d.k, "daemon %d takes session %d", d.k, d.session)
 	clear(d.refusedIDs)
+	clear(d.unanswered)
 	r.faultAt[d.k] = append(r.faultAt[d.k], r.s.Time())
 	r.takes[d.k] = append(r.takes[d.k], r.s.Time())
 	d.n.Call(d.loop, func(ctx *core.Context, acts []core.Action) []core.Action {

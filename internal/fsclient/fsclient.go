@@ -201,6 +201,9 @@ type plants struct {
 	// flushDropped fails a flush the chunk client refused for want of pool rather than sending it
 	// again.
 	lossToOwnOnly, lossToAll, lossKept, flushDropped bool
+	// refusedAcked answers a WRITE sent through that a disk refused for space as done, and
+	// refusedCounted fails it but counts it for the size the next commit sets.
+	refusedAcked, refusedCounted bool
 	// answerClearsLater has a commit's answer clear the mark of the writes acknowledged since it
 	// was sent too, and timesLeaveWrites a utimes leave the writes before it to a later commit.
 	answerClearsLater, timesLeaveWrites bool
