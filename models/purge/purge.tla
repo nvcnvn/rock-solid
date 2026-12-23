@@ -420,6 +420,20 @@ Land(w) ==
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, seen, entry, punches, opens, opening,
                    reg, grace, rereg, fence, inc, purger, budget, flags, held>>
 
+\* A live node's chunk write may fail, for a disk's error or a base it could not read, with its bytes stored
+\* or not: its call fails, and no commit covers it. It counts as a crash.
+WriteFails(w) ==
+    /\ w \in writes /\ w.st = "land" /\ ~w.dead /\ Live(w.n) /\ budget.c > 0
+    /\ \/ /\ data' = [data EXCEPT ![w.i][w.b] = 1]
+          /\ exists' = [exists EXCEPT ![w.i][ChunkOf(w.b)] = TRUE]
+          /\ ghost' = [ghost EXCEPT !.cut[w.i][w.b] = FALSE, !.junk[w.i][w.b] = ~w.ext /\ w.b >= size[w.i] /\ ~HoldsAttrs,
+                                    !.acked[w.i][w.b] = FALSE]
+          /\ writes' = {IF x.i = w.i THEN [x EXCEPT !.bad = @ \ {w.b}] ELSE x : x \in writes \ {w}}
+       \/ writes' = writes \ {w} /\ UNCHANGED <<data, exists, ghost>>
+    /\ budget' = [budget EXCEPT !.c = @ - 1]
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, seen, entry, punches, opens, opening,
+                   reg, grace, rereg, fence, inc, purger, flags, held>>
+
 \* A raise over a gap first reads the gap, with no purge pending, and a write that needs them the
 \* attributes beside it. Bytes there are a live node's claims or stale, which it cannot tell apart, so
 \* it settles the file (Settle), unless the size it read covers them: then it looks again from there.
@@ -918,7 +932,7 @@ PrimaryChange(i, c) ==
 Next ==
     \/ \E n \in Nodes, i \in Inodes : Open(n, i) \/ Close(n, i)
     \/ \E n \in Nodes, i \in Inodes, b \in WriteOffsets : StartWrite(n, i, b)
-    \/ \E w \in writes : Raise(w) \/ Land(w) \/ Look(w) \/ Settle(w)
+    \/ \E w \in writes : Raise(w) \/ Land(w) \/ WriteFails(w) \/ Look(w) \/ Settle(w)
                          \/ CommitSize(w) \/ CommitUp(w)
     \/ \E i \in Inodes, s \in TruncSizes : TruncateDown(i, s) \/ \E n \in Nodes : TruncateUp(n, i, s)
     \/ \E i \in Inodes : Unlink(i) \/ FreeOrphan(i)
