@@ -594,3 +594,9 @@ sessions/neg-bye-old-lease.cfg	3
 sessions/ci-bye-lock.cfg	15
 sessions/ci-bye-txn.cfg	33
 sessions/ci-lease-restart.cfg	187
+replay/ci.cfg	10
+replay/ci-three.cfg	20
+replay/neg-mark-in-memory.cfg	1
+replay/neg-no-mark.cfg	1
+replay/neg-no-window.cfg	1
+replay/neg-remove-marks.cfg	1
