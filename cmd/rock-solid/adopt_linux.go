@@ -28,20 +28,22 @@ func (m *mount) adopt(ctx *core.Context, p *node.Process) {
 	if len(fds) == 0 {
 		return
 	}
-	if err := m.adoptFds(ctx, p, fds); err != nil {
+	lost, err := m.adoptFds(ctx, p, fds)
+	if err != nil {
 		p.Stop(fmt.Errorf("mount %s: not adopted, left to the holder: %w", m.path, err))
 		return
 	}
-	log.Printf("volume %d adopted at %s, session %d incarnation %d, %d requests resent", m.Volume(), m.path, p.Cfg.Resume, p.Cfg.Incarnation, m.Resent())
+	log.Printf("volume %d adopted at %s, session %d incarnation %d, %d requests resent, %d open files with writes lost", m.Volume(), m.path, p.Cfg.Resume, p.Cfg.Incarnation, m.Resent(), lost)
 	if m.NodeLocalLocks() {
 		log.Printf("mount %s: negotiated without cluster locks, so its locks exclude nothing beyond this node until it is mounted again", m.path)
 	}
 }
 
-func (m *mount) adoptFds(ctx *core.Context, p *node.Process, fds []int) error {
+// adoptFds adopts the mount of fds and counts the open files whose acknowledged writes its predecessor lost.
+func (m *mount) adoptFds(ctx *core.Context, p *node.Process, fds []int) (lost int, err error) {
 	if len(fds) != 2 {
 		closeFds(fds)
-		return fmt.Errorf("the holder gave back %d descriptors, not a device and its state", len(fds))
+		return 0, fmt.Errorf("the holder gave back %d descriptors, not a device and its state", len(fds))
 	}
 	inc := node.Incarnation(ctx)
 	st, err := m.readState(fds[1])
@@ -53,16 +55,22 @@ func (m *mount) adoptFds(ctx *core.Context, p *node.Process, fds []int) error {
 	}
 	if err != nil {
 		closeFds(fds)
-		return err
+		return 0, err
+	}
+	files := map[uint64]bool{}
+	for _, h := range st.Handles {
+		if h.Lost {
+			files[h.Ino] = true
+		}
 	}
 	p.Adopt(st.Session, inc)
 	c, err := m.drv.l.AddConn(fds[0], true)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	m.drv.l.Own(c)
 	m.drv.c, m.drv.on = c, true
-	return nil
+	return len(files), nil
 }
 
 // readState is the state the memfd fd holds for the mount to adopt. A newest copy of a later

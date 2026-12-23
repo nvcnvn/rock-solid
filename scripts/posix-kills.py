@@ -107,7 +107,7 @@ def commits(check, logs, *events):
     print(f"   {n} transactions seen to commit, {len(lost)} lost, {len(rows) - n + len(lost)} committed unseen, {len(twice)} twice; balances {sums}")
     for what, l in ("lost", lost), ("twice", twice), ("never sent", extra), ("committed, its history row gone", gone):
         if l:
-            print(f"   {what} (run, client, number): {sorted(l)[:10]}")
+            print(f"   {len(l)} {what} (run, client, number): {sorted(l)[:10]}")
     for k in gone[:3]:
         if k in when:
             after(k, when[k], files.get("pgbench_history", "?"), events)

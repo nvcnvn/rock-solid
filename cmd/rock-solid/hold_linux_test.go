@@ -88,7 +88,7 @@ func TestAMountNotAdoptedLeavesTheNodeAFreshSession(t *testing.T) {
 	pr := &node.Process{Holder: true}
 	m := newMount(nodeConfig{Mount: 1, MountPath: "/mnt/a"}, nil, pr)
 	ctx := core.Context{Now: 5, Pool: core.NewPool([][]byte{make([]byte, 4<<20)}, 0)}
-	if err := m.adoptFds(&ctx, pr, []int{fds[1], sfd}); !errors.Is(err, fsclient.ErrParams) {
+	if _, err := m.adoptFds(&ctx, pr, []int{fds[1], sfd}); !errors.Is(err, fsclient.ErrParams) {
 		t.Fatalf("adopted another daemon's parameters: %v", err)
 	}
 	if pr.Cfg.Resume != 0 || pr.Cfg.Incarnation != 0 || pr.Mounted() {

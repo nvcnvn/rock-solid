@@ -41,7 +41,7 @@ next_daemon() {
 	[ "$(adoptions "$1")" -gt "$before" ] || { echo "no successor adopted $1" >>"$work/kills.bad"; return 1; }
 	! kill -0 $p 2>/dev/null || { echo "$1 answers no call 90 s after its adoption" >>"$work/kills.bad"; return 1; }
 	wait $p || { echo "$1 failed a create, fsync or read after its adoption: $(tail -1 "$work/kills.probe")" >>"$work/kills.bad"; return 1; }
-	grep ' adopted at ' "$(daemon_log "$1")" | tail -1 | sed 's/.*, \([0-9]*\) requests resent$/\1/' >>"$work/kills.met"
+	grep ' adopted at ' "$(daemon_log "$1")" | tail -1 | sed 's/.*, \([0-9]*\) requests resent, \([0-9]*\) open files.*/\1 \2/' >>"$work/kills.met"
 }
 
 # kill_loop kills the daemon of mount $1 again and again for $3 s, `short` or `lapse` as $2 says.
@@ -61,8 +61,8 @@ kills_begin() { rm -f "$work"/kills.{bad,met,probe} && touch "$work"/kills.{bad,
 # kills_end records what the phase's kills did, as case $1:kills.
 kills_end() {
 	local all met
-	all=$(wc -l <"$work/kills.met") met=$(grep -cv '^0$' "$work/kills.met" || true)
-	echo "   $1: $all kills adopted, $met met a call in flight, $(awk '{n += $1} END {print n + 0}' "$work/kills.met") calls resent"
+	all=$(wc -l <"$work/kills.met") met=$(grep -cv '^0 ' "$work/kills.met" || true)
+	echo "   $1: $all kills adopted, $met met a call in flight, $(awk '{n += $1} END {print n + 0}' "$work/kills.met") calls resent; $(awk '$2 > 0 {n++} END {print n + 0}' "$work/kills.met") lost unsaved writes of an open file"
 	if [ -s "$work/kills.bad" ]; then
 		case_result "$1:kills" fail "$(paste -s -d';' "$work/kills.bad")"
 	elif [ "$met" = 0 ]; then
@@ -224,17 +224,27 @@ pg_live() {
 gone_sql="SELECT count(*) FROM seen s WHERE NOT EXISTS (SELECT 1 FROM pgbench_history h WHERE h.filler = concat_ws('/', s.run, s.client, s.seq)::char(22))"
 
 # pg_trace shows for three rows gone from the history where the server's log put each and what its page holds now: a page
-# whose LSN is past the row's was written again without it.
+# whose LSN is past the row's was written again without it. Then the later records of that page: a full image of it that
+# lacks the row, before the next checkpoint, was made from the page as it was before the lost write, and a recovery puts
+# that image over the row.
 pg_trace() {
-	local row xid file rec blk
+	local row xid file rec blk rel img first
 	pg_sql -c 'CREATE EXTENSION IF NOT EXISTS pageinspect'
 	cp -n "$pgmnt"/pg/data/pg_wal/0* "$work/wal/" || true
+	first=$(cd "$work/wal" && printf '%s\n' 0* | grep -xE '[0-9A-F]{24}' | head -1)
 	file=$(pg_sql -c "SELECT pg_relation_filenode('pgbench_history')")
 	pg_sql -c "${gone_sql/count(\*)/concat_ws('/', s.run, s.client, s.seq), s.xmin} ORDER BY s.xmin::text::bigint LIMIT 3" | while read -r row xid; do
-		rec=$("$pgbin/pg_waldump" -p "$work/wal" -x "$xid" "$(ls "$work/wal" | grep -xE '[0-9A-F]{24}' | head -1)" 2>/dev/null | grep "/$file " | head -1 || true)
+		rec=$("$pgbin/pg_waldump" -p "$work/wal" -x "$xid" "$first" 2>/dev/null | grep "/$file " | head -1 || true)
 		blk=$(sed -n 's/.* blk \([0-9]*\).*/\1/p' <<<"$rec")
 		echo "   $row, transaction $xid, in the log: ${rec:-no record}"
 		[ -z "$blk" ] || pg_sql -c "SELECT '   its page now: lsn', lsn, 'lower', lower, 'items', (SELECT count(*) FROM heap_page_items(get_raw_page('pgbench_history', $blk))) FROM page_header(get_raw_page('pgbench_history', $blk))"
+		[ -n "$blk" ] || continue
+		rel=$(sed -n 's/.* rel \([0-9/]*\).*/\1/p' <<<"$rec")
+		rm -rf "$work/images"
+		"$pgbin/pg_waldump" -p "$work/wal" -R "$rel" -B "$blk" --save-fullpage="$work/images" "$first" 2>/dev/null | grep -F -A 12 "$(grep -o 'lsn: [^,]*' <<<"$rec")" | cut -c1-200 | sed 's/^/     /' || true
+		for img in "$work/images"/*; do
+			[ ! -e "$img" ] || echo "     image ${img##*/}: $(grep -qaF "$(printf '%-22s' "$row")" "$img" && echo "holds the row" || echo "without the row")"
+		done
 	done
 }
 
