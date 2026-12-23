@@ -538,6 +538,7 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 	m.unanswered(o, trace.FileUnanswered)
 	if m.fenced(&o.req) {
 		errno = EIO
+		m.refusedSync(&o.req)
 	} else if m.unsure(o) {
 		m.probe(o, errno, out)
 		return
@@ -635,7 +636,6 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 	}
 	m.mutating(o)
 	if m.fenced(r) || len(m.leftLocks) > 0 && changes(r) {
-		m.refusedSync(r)
 		m.fail(o, EIO, out)
 		return
 	}

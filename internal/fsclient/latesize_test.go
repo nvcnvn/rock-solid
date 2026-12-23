@@ -94,3 +94,17 @@ func TestAnothersReportGivesTheWriterNoSize(t *testing.T) {
 	h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
 	h.ok(h.send(size))
 }
+
+// A program that asks a file's size alone, as PostgreSQL planning a query, has the operator told too.
+func TestARefusedSizeNamesTheFile(t *testing.T) {
+	h, ino, _ := losing(t)
+	h.crash()
+	h.m.losses = nil
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: h.openAs(ino, rdwr).Fh}), EIO)
+	if len(h.m.losses) != 1 || !h.m.losses[0].Unread {
+		t.Fatalf("%+v to log, want the file", h.m.losses)
+	}
+	if got := h.m.unreadableFiles(h.ctx.Now, nil); len(got) != 1 || got[0] != ino {
+		t.Fatalf("the facts name %d, want the file", got)
+	}
+}

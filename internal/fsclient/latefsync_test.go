@@ -3,6 +3,8 @@ package fsclient
 import (
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
@@ -174,6 +176,22 @@ func TestAnOSyncHandleOpenedBesideALossIsCached(t *testing.T) {
 	if o := h.openAs(ino, rdwr|dsync); o.Flags&fuseproto.OpenDirectIO != 0 {
 		t.Fatalf("an O_DSYNC open answered flags %#x: the kernel sends no FSYNC after its writes", o.Flags)
 	}
+}
+
+// An fsync under way as the session ends, which takes the writes it was to flush, fails and is the report.
+func TestAnFsyncTheSessionsEndFailsReportsTheLoss(t *testing.T) {
+	h, ino, fh := losing(t)
+	h.held = true
+	sync := h.sync(fuseproto.OpFsync, ino, fh)
+	h.held = false
+	h.m.SetSession(9, &h.out)
+	for _, c := range h.chunks {
+		h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: c.Token, Status: chunkstore.StatusRefused, Buf: core.NoBuf}, &h.out)
+	}
+	h.serve()
+	h.errno(sync, EIO)
+	late := h.openAs(ino, rdwr).Fh
+	h.ok(h.sync(fuseproto.OpFsync, ino, late))
 }
 
 // Another node gives the file a second name; this node, whose attributes of it are from before or

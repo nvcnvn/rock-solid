@@ -75,7 +75,7 @@ line is linked; this page says what to expect.
     - **After that `fsync`,** programs that open the file read what reached the disks. One that had it open
       before gets `EIO` until its own `fsync` has failed or it opens the file again.
     - **Known gaps.** `stat` and `fstat` may show the older, smaller size with no error, and a program that adds
-      at that size, as SQLite does, writes over the place of the lost bytes. A read can end short with no error
+      at that size, as SQLite does, or appends after such a `stat`, writes over the place of the lost bytes. A read can end short with no error
       just before the failure. After a full pool the file keeps its size, and the lost bytes read as zeros once
       reported. While a program is still to be told, `mmap` of the newly opened file fails (`ENODEV`) if shared,
       and can show old bytes if private. A node remembers 65,536 such files; past that it forgets the oldest,

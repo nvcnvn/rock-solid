@@ -229,6 +229,22 @@ func TestAReportEndsNoReadsFailingOfTheOtherHandles(t *testing.T) {
 	}
 }
 
+// A cut to 0 that ends what a handle owes, another's fsync having reported the loss, is in the state the
+// next reply waits for.
+func TestTheEndOfWhatAHandleOwesIsWritten(t *testing.T) {
+	h, ino, fh := losing(t)
+	h.crash()
+	h.close(ino, fh, EIO)
+	late, other := h.openAs(ino, rdwr).Fh, h.openAs(ino, rdwr).Fh
+	h.errno(h.sync(fuseproto.OpFsync, ino, other), EIO)
+	h.m.changed = false
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize}}))
+	if !h.m.changed {
+		t.Fatal("the cut left the state to write unchanged")
+	}
+	h.ok(h.sync(fuseproto.OpFsync, ino, late))
+}
+
 // The open file whose copied descriptor a child's exit closed keeps failing its reads: nobody read the
 // error that close returned.
 func TestACopiedDescriptorsCloseEndsNoReadsFailing(t *testing.T) {

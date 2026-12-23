@@ -37,6 +37,8 @@ The node keeps the losses of 65,536 files, as one of a file removed on another n
 
 Every read of the file on the node fails until the report, through a handle opened since too, and a copy's from it. The stored bytes are from before an acknowledged write, and a program that changes them and writes them back makes the loss permanent. PostgreSQL would: a backend loads the old page and logs it whole at its next change (`full_page_writes`), and a recovery that replays that log drops the committed row, though a checkpoint's `fsync` failed in between. With the first rule alone, 6 of 10 PostgreSQL rounds under daemon kills lost committed rows with no error. Linux serves such bytes too, but only once it evicts the page whose writeback failed; here a daemon's death takes every buffered page at once.
 
+An `fsync` under way as the session ends fails and counts as the report.
+
 **The report ends it for its own handle and later ones only.** PostgreSQL's checkpointer panics at the error, and until that has stopped the other backends one of them could still read the old page and log it. A backend that first opens the file in those milliseconds still can: closing that would need a delay after every report, which recovery, reading right after its own `fsync` of every file, would pay too.
 
 **This holds on every mount, with no setting.** A silent loss is worse than an error one command ends. The lasting cure is a buffer that outlives the daemon (issue #497), which leaves these rules to a fenced node.
@@ -45,9 +47,9 @@ Every read of the file on the node fails until the report, through a handle open
 
 | Program | After a daemon crash that caught its file unsynced |
 | --- | --- |
-| PostgreSQL | Transactions on the file fail; its next checkpoint's `fsync`, or a restart, reports the loss and it recovers from its log. The checkpoint sizes a table's first 1 GiB segment before it syncs a later one, so where the first lost writes it fails before any `fsync`, and only a restart ends it |
-| SQLite, still running | The `fsync` of a commit or checkpoint fails, then it works on |
-| SQLite in WAL mode, started again | Shut: it reads its log before it would sync it. With `synchronous=NORMAL`, whose commits do not sync the log, this is the usual outcome of a crash of daemon and program together; with `FULL` it takes a crash between a write and its `fsync`. Its `-shm` file is never synced at all |
+| PostgreSQL | Transactions on the file fail; its next checkpoint's `fsync`, or a restart, reports the loss and it recovers from its log. The checkpoint sizes a table's first 1 GiB segment before it syncs a later one, so where the first lost writes it fails before any `fsync`, with `could not seek to end of file` in the log, and only a restart ends it; an idle server makes no checkpoint at all |
+| SQLite, still running | The `fsync` that covers the lost writes fails once: that of a commit, or in WAL mode with `synchronous=NORMAL` that of a later checkpoint, which SQLite may start by itself and ignore the error of. The next one succeeds, so a program that goes on can find older rows in the database |
+| SQLite in WAL mode, started again | Shut: it reads its log before it would sync it. With `synchronous=NORMAL`, whose commits do not sync the log, this is the usual outcome of a crash of daemon and program together; with `FULL` it takes a crash between a write and its `fsync`. Its `-shm` file is never synced at all, so a loss there keeps the database shut in the same way |
 | `cp`, `tar` | The `close` fails; run again they succeed |
 | A log nobody syncs | Its writer goes on; readers get `EIO` for as long as nobody syncs it |
 | A file its program repaired on another node | Reads `EIO` on this node, though every byte is good |
@@ -61,6 +63,7 @@ So the operator is told what ends it. The daemon logs the file at the first read
 **After a crash or a new session, the size fails where a program asks through a handle:** `lseek` to the end, to data or to a hole, and a `read` past the end the kernel holds. A crash can take the writes that extended the file, and the size from before them has no mark on it. PostgreSQL asks `lseek(SEEK_END)` where to add a block, starts it over the one that held committed rows, and logs it as new, so recovery empties it. For such a file every attribute answer has a cache time of 0, as the kernel would else take the size from it unasked.
 
 - **`fstat` and `stat` still give the older size, with no error.** The kernel sends their `GETATTR` with no handle (`fuse_getattr`, 6.18), the same request as an open's permission check (`fuse_perm_getattr`), which must succeed for an `fsync` to report the loss. So `ls -l` and `sync -d` work, and a program that sizes a file by `fstat` and adds to it, as SQLite does, is not protected. This stays open until the bytes and the size outlive the daemon (issue #497). An `mmap` past that size gets `SIGBUS`; `copy_file_range` and `splice` stop at it with no error.
+- **It fails also where only bytes inside the committed size were lost,** as the handoff state does not tell the two apart. Open: one bit, set when a file first holds a write past that size, would, and PostgreSQL would then pass a full 1 GiB segment and recover by itself. The bit wrongly unset loses rows with no error, where today's error ends with a restart.
 - **A program that extends the file goes on.** At an offset it knew from before the crash, its write leaves the lost range as a hole, which reads as zeros once the loss is reported. An `O_APPEND` write lands at the end the kernel holds, the older one once any attribute answer brought it.
 
 **Once reported, the size is the one the daemon still knows:**

@@ -246,8 +246,8 @@ PostgreSQL does; SQLite does not. If a pod keeps failing with I/O errors, run th
 
 - Without a restart, transactions that touch the file fail (`could not read block`), and new connections too if
   the file is a catalog's, until a checkpoint's `fsync` reports the loss and PostgreSQL recovers by itself. Do
-  not wait for it: that takes up to about twice `checkpoint_timeout`, an idle server makes no checkpoint, and
-  with a table over 1 GB the checkpoint can fail each time before it syncs.
+  not wait for it. On a busy server that takes up to about twice `checkpoint_timeout`. On an idle one, or when
+  the log repeats `could not seek to end of file`, as with a table over 1 GB, it does not end by itself.
 - If the daemon crashes again during that recovery, PostgreSQL exits (`shutting down due to startup process
   failure`) and the next start succeeds. Something must start it: Kubernetes does by default, a systemd unit
   needs `Restart=on-failure`.
@@ -257,13 +257,16 @@ PostgreSQL does; SQLite does not. If a pod keeps failing with I/O errors, run th
   are lost.
 
 **SQLite in WAL mode:** if the daemon and the program both stopped, every open can answer `disk I/O error`
-until you run the command, however often the program restarts. Stop the program, run the command on each of the
-database's files that `explain mount` names (the database, its `-wal` and its `-shm`), and start it again.
+until you run the command, however often the program restarts. Stop every program that uses the database, run
+the command on each of its files that `explain mount` names (the database, its `-wal`, its `-shm`), and start the
+programs again.
 
 - With `synchronous=NORMAL` this is what to expect after such a crash, and the last commits before it may be
   gone, as after a power cut. With `synchronous=FULL` it is rare, and no commit is lost.
 - WAL mode works on one node only: [Guarantees and limits](../concepts/guarantees.md).
-- With a rollback journal (SQLite's default) a running program gets one I/O error and works on.
+- If only the daemon stopped, the running program can get one I/O error. Restart the program then, in any journal
+  mode: the next sync succeeds, and going on can leave older rows in the database. With `synchronous=NORMAL` SQLite
+  may keep the error to itself, so use `FULL` where a program must hear of a lost commit.
 
 ### A disk's segments stay in use after a delete
 
