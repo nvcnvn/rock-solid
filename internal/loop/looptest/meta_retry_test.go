@@ -195,6 +195,39 @@ func TestAFailingCheckpointIsBegunOnceInAPass(t *testing.T) {
 	}
 }
 
+// A checkpoint fails for room once some pieces of the replica's run are durable, the run not whole. The
+// replica alone knows that its tree keeps none of them, and says so, and the log gives their room back.
+func TestThePiecesOfARunLeftUnfinishedGiveTheirRoomBack(t *testing.T) {
+	for fail := 1; fail <= 6; fail++ {
+		sh := newMetaShards(t, smallSegments(), 1)
+		sh.tick()
+		sh.propose(1, 40, 600)
+		log, failed, pieces := sh.r.S.Log(), 0, 0
+		sh.r.Mail = func(m *raftshard.Mail) {
+			switch m.Kind {
+			case raftshard.MailPiece:
+				if pieces++; pieces == fail {
+					log.SetNoRoom(true)
+				}
+			case raftshard.MailFlushFailed:
+				failed++
+				log.SetNoRoom(false)
+			}
+			sh.mail(m)
+		}
+		for range 12 {
+			sh.r.S.RemoteFull()
+			sh.write()
+		}
+		if failed != 1 {
+			t.Fatalf("no room after piece %d: %d checkpoints failed, want one", fail, failed)
+		}
+		if segs := sh.leaked(); len(segs) > 0 {
+			t.Fatalf("no room after piece %d: the log counts run pieces live in segments %v, where no tree keeps one", fail, segs)
+		}
+	}
+}
+
 // A replica whose rounds do not read back stops with the words the operator's guide quotes.
 func TestAReplicaWhoseLogDoesNotReadBackSaysSoInTheGuidesWords(t *testing.T) {
 	const words = "the log it saved on this disk can't be read back whole"
