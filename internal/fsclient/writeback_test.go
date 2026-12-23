@@ -77,6 +77,114 @@ func TestWritesAreBufferedUnderTheGrantAndFlushedBeforeTheyAreNeeded(t *testing.
 	}
 }
 
+// Writes at scattered offsets that arrive together are in flight together, all but the last, which
+// may be buffered: a write that cannot join the buffer waits for one flush, not for a flush of each
+// write before it.
+func TestScatteredWritesOfOneFileAreInFlightTogether(t *testing.T) {
+	const depth = 32
+	h := newMount(t, Config{Grants: granted(0, 1024), WriteBack: 1 << 24})
+	ino, fh := h.create(meta.RootInode, "f")
+	at := func(i int) uint64 { return uint64(i*37%64) * 2 * core.BlockSize }
+	want := make([]byte, 128*core.BlockSize)
+	h.ok(h.write(ino, fh, 0, want))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	put := func(i int) uint64 {
+		b := bytes.Repeat([]byte{byte(i + 1)}, core.BlockSize)
+		copy(want[at(i):], b)
+		return h.write(ino, fh, at(i), b)
+	}
+	h.ok(put(0))
+	h.held = true
+	var writes []uint64
+	for i := 1; i <= depth; i++ {
+		writes = append(writes, put(i))
+	}
+	if len(h.chunks) != 1 || !h.chunks[0].Granted || len(h.sent) != 0 {
+		t.Fatalf("%d Txns and chunk writes %+v, want the flush of the buffered block alone", len(h.sent), h.chunks)
+	}
+	flush := h.chunks[0]
+	h.chunks = nil
+	h.answerChunk(flush)
+	h.serve()
+	if len(h.chunks) < depth-1 {
+		t.Fatalf("%d of %d writes in flight at once", len(h.chunks), depth)
+	}
+	h.held = false
+	for _, c := range h.chunks {
+		h.answerChunk(c)
+	}
+	h.serve()
+	for _, u := range writes {
+		h.ok(u)
+	}
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	if !bytes.Equal(h.data[ino], want) {
+		t.Fatal("other bytes stored after the fsync")
+	}
+}
+
+// Sequential small writes that queue behind a chunk's flush, a raise or the flush of a grant that ran
+// out take no more chunk writes than there are writes, and go together once the file is let go of.
+func TestSequentialWritesQueuedBehindAFlushGoTogether(t *testing.T) {
+	const queued = 64
+	for _, c := range []struct {
+		name   string
+		blocks uint64
+		start  uint64
+		ready  bool
+	}{
+		{"chunk filled", 1 << 16, core.ChunkSize, true},
+		{"raise", 1 << 16, core.ChunkSize, false},
+		{"grant out", 1, 2 * core.BlockSize, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newMount(t, Config{Grants: granted(0, c.blocks), WriteBack: 1 << 28})
+			ino, fh := h.create(meta.RootInode, "f")
+			block := make([]byte, core.BlockSize)
+			if c.ready {
+				h.ok(h.write(ino, fh, c.start+queued*core.BlockSize, block))
+				h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+			}
+			h.held = true
+			first := h.write(ino, fh, c.start-core.BlockSize, block)
+			var writes []uint64
+			for i := range uint64(queued) {
+				writes = append(writes, h.write(ino, fh, c.start+i*core.BlockSize, bytes.Repeat([]byte{byte(i + 1)}, core.BlockSize)))
+			}
+			rounds, sent := 0, 0
+			for len(h.chunks)+len(h.sent)+len(h.reads) > 0 {
+				chunks, txns, reads := h.chunks, h.sent, h.reads
+				h.chunks, h.sent, h.reads = nil, nil, nil
+				rounds, sent = rounds+1, sent+len(chunks)
+				for _, w := range chunks {
+					h.answerChunk(w)
+				}
+				for _, s := range txns {
+					h.answerTxn(s)
+				}
+				for _, r := range reads {
+					h.answerRead(r)
+				}
+				h.serve()
+			}
+			t.Logf("%d chunk writes in %d rounds", sent, rounds)
+			h.held = false
+			for _, u := range append(writes, first) {
+				h.ok(u)
+			}
+			if sent > queued+1 || rounds > 6 {
+				t.Errorf("%d queued writes took %d chunk writes in %d rounds", queued, sent, rounds)
+			}
+			h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+			for i := range uint64(queued) {
+				if h.data[ino][c.start+i*core.BlockSize] != byte(i+1) {
+					t.Fatalf("write %d is not stored after the fsync", i)
+				}
+			}
+		})
+	}
+}
+
 // A write that fills its chunk is answered once the chunk is flushed.
 func TestAWriteFillingItsChunkFlushesIt(t *testing.T) {
 	g := granted(0, meta.WritebackBuffer)
