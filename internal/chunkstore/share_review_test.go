@@ -99,24 +99,61 @@ func reviewLoad(t *testing.T, tbl Table, share bool, pool int) *shareLoad {
 	return s
 }
 
-// Review of #362: how late a resend may be before a client whose places end gets no answer.
+// Review of #362: writes that wait in line arrive on a link so far behind that each send takes delay to be read, longer than a place is
+// kept past 13.2 s. The client sends again every 2 s without an answer, as the chunk client does, so copies keep arriving and the place is kept.
+// With resends that wait for the send before to be read, as one hold after another would have it, it is lost past about 13 s.
 func TestReviewHowLateAResendMayBe(t *testing.T) {
 	t.Parallel()
-	for _, late := range []core.Tick{0, 7_900_000, 9_500_000, 10_500_000, 12_000_000, 15_000_000} {
-		t.Run(fmt.Sprintf("%d ms", late/1000), func(t *testing.T) {
-			s := newShareLoad(t, 60_000, false, [2]uint32{2, 4}, [2]uint32{2, 3})
-			s.add(0, 32, 48)
-			s.run(sec)
-			n := len(s.reqs)
-			s.add(0, 32, 4)
-			for i := range s.reqs[n:] {
-				s.reqs[n+i].late = late
-			}
-			s.run(120 * sec)
-			for _, q := range s.reqs[n:] {
-				t.Logf("%d answered in two minutes, the slowest after %d ms", q.done, q.worst/1000)
-			}
-		})
+	for _, delay := range []core.Tick{0, 7_900_000, 12_000_000, 15_000_000, 25_000_000} {
+		for _, piped := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%d ms, sends overlap %v", delay/1000, piped), func(t *testing.T) {
+				s := newShareLoad(t, 60_000, false, [2]uint32{2, 4}, [2]uint32{2, 3})
+				s.add(0, 32, 48)
+				s.run(sec)
+				n := len(s.reqs)
+				s.add(0, 32, 4)
+				type arrival struct {
+					at core.Tick
+					i  int
+					id core.RequestID
+				}
+				var link []arrival
+				sent := make([]core.Tick, len(s.reqs))
+				for i := range s.reqs[n:] {
+					if s.reqs[n+i].late = delay; piped {
+						s.reqs[n+i].late = 1 << 50 // the link below sends for it
+					}
+				}
+				for end := s.s.Time() + 120*sec; s.s.Time() < end; {
+					s.run(20_000)
+					for now := s.s.Time(); piped && len(link) > 0 && link[0].at <= now; link = link[1:] {
+						if q := &s.reqs[link[0].i]; q.id == link[0].id {
+							s.send(q, true)
+						}
+					}
+					for i := n; piped && i < len(s.reqs); i++ {
+						q := &s.reqs[i]
+						again := q.due == 0 && s.s.Time()-sent[i] >= ClientResendAfter
+						if q.due > 1<<49 { // refused: again after its pause
+							again, q.due = true, 0
+							delete(s.cl.replies, q.id)
+						}
+						if again {
+							sent[i] = s.s.Time()
+							link = append(link, arrival{sent[i] + delay, i, q.id})
+						}
+					}
+				}
+				done, worst := 0, core.Tick(0)
+				for _, q := range s.reqs[n:] {
+					done, worst = done+q.done, max(worst, q.worst)
+				}
+				t.Logf("4 writers had %d answers in two minutes, the slowest after %d ms", done, worst/1000)
+				if done == 0 && piped {
+					t.Error("none had an answer")
+				}
+			})
+		}
 	}
 }
 
