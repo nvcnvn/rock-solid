@@ -54,16 +54,17 @@ type Host struct {
 	cp, lastCP uint64
 	pieces     []remotePiece
 	gone       []disklog.BlobRef
-	// The bug PlantBaseNumbers plants.
-	plantBaseNumbers bool
+	// The bugs PlantGuessDead and PlantBaseNumbers plant.
+	plantGuessDead, plantBaseNumbers bool
 }
 
 // remoteShard is a shard on the round driver: its owner, its loop and ShardID there, the LSN at
 // or before which a restart's replay skips its blobs, the LSN of a record of it replay passed as lost (Lose), the replay LSN a checkpoint names it with,
 // at or before every blob of it a restart still needs, and the share it was last mailed, 0 for
 // none; runs are the roots of its tree's runs that the newest manifest names, with their merge
-// bounds, pieces every live piece of its tree, and flush its part of the running due checkpoint,
-// if it has one.
+// bounds, pieces every live piece of its tree but unnamed, those written for checkpoints that failed
+// since that manifest, which no manifest names, and flush its part of the running due checkpoint, if
+// it has one.
 type remoteShard struct {
 	owner uint32
 	rep   disklog.Replica
@@ -77,6 +78,7 @@ type remoteShard struct {
 	runs       []disklog.BlobRef
 	bounds     []disklog.MergeBound
 	pieces     []disklog.BlobRef
+	unnamed    []disklog.BlobRef
 	costs      []disklog.RunCost
 	flush      *remoteFlush
 }
@@ -85,8 +87,6 @@ type remotePiece struct {
 	ticket disklog.Ticket
 	owner  uint32
 	root   bool
-	// failed is set once the piece's checkpoint fails, after which no event may resolve it.
-	failed bool
 }
 
 // MailKind tags a Mail, as loop.MailKind does.
@@ -321,7 +321,7 @@ func (h *Host) RemoveRemote(owner uint32, lsn uint64) {
 		h.retire(owner, lsn)
 	}
 	h.unnamed = append(h.unnamed, unnamedOwner{owner: owner})
-	h.gone = append(h.gone, h.remote[r].pieces...)
+	h.gone = slices.Concat(h.gone, h.remote[r].pieces, h.remote[r].unnamed)
 	if f := h.remote[r].flush; f != nil {
 		h.gone = append(h.gone, f.pieces...)
 		h.remote[r].unflush(h.Log)
@@ -397,25 +397,6 @@ func (h *Host) RemoteName(owner uint32, cp uint64) {
 	if r, ok := h.remoteAt[owner]; ok && cp == h.cp && h.remote[r].flush != nil {
 		h.remote[r].flush.name = true
 	}
-}
-
-// RemoteDead takes the pieces owner's shard on the round driver replied its tree no longer names
-// (loop.ReplyDead), once the manifest that leaves them out is durable: they are dead once a
-// checkpoint begun after now ends (Gone), as no later manifest names them. A reply from a shard no
-// longer known is dropped, as its removal took every piece of its for Gone.
-func (h *Host) RemoteDead(owner uint32, refs []disklog.BlobRef) {
-	r, ok := h.remoteAt[owner]
-	if !ok {
-		return
-	}
-	rs := &h.remote[r]
-	rs.pieces = slices.DeleteFunc(rs.pieces, func(p disklog.BlobRef) bool {
-		if slices.Contains(refs, p) {
-			h.gone = append(h.gone, p)
-			return true
-		}
-		return false
-	})
 }
 
 // RemoteCosts takes the runs of owner's tree, a shard on the round driver, as the cleaner weighs
