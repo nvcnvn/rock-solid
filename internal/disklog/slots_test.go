@@ -278,8 +278,8 @@ func TestASlotSegmentIsNeverOpenedFromTheReserve(t *testing.T) {
 		h.submit(disklog.Hot, h.whole(i, 1, data))
 		h.run()
 	}
-	if disklog.FreeSegments(h.log) != 4 || h.log.SlotAvailable() {
-		t.Fatalf("%d free segments, a slot available: %v", disklog.FreeSegments(h.log), h.log.SlotAvailable())
+	if disklog.FreeSegments(h.log) != 4 || h.log.SlotAvailable(h.pool, core.NoBuf) {
+		t.Fatalf("%d free segments, a slot available: %v", disklog.FreeSegments(h.log), h.log.SlotAvailable(h.pool, core.NoBuf))
 	}
 	it := h.whole(9, 1, data)
 	if _, err := h.log.Submit(&h.ctx, disklog.Hot, it, &h.out); !errors.Is(err, disklog.ErrTooLarge) {
@@ -385,10 +385,9 @@ func TestRecoveryLeavesASlotUnderARecordNamedDurableToReads(t *testing.T) {
 }
 
 // Replay marks a slot segment opened after the manifest from the records naming its slots, never
-// from its first block: here chunk data whose first block is a segment header of this log naming
-// the slot's segment, as a cold segment opened after the manifest, and whose second is a record
-// header of this log. Nor does that header make a log segment of one the manifest lists as
-// slot. The resumed log appends no record there, and the chunk reads back.
+// from its first block, which is chunk data, also where the manifest lists it as slot. The resumed log
+// appends no record there, and the chunk reads back. Data that begins as a header takes no slot
+// (TestAChunkThatReadsAsALaterHeaderNeverRefusesItsDisk).
 func TestReplayMarksASlotSegmentFromItsRecordsNotItsFirstBlock(t *testing.T) {
 	for _, listed := range []bool{false, true} {
 		cfg := testConfig(0)
@@ -399,12 +398,6 @@ func TestReplayMarksASlotSegmentFromItsRecordsNotItsFirstBlock(t *testing.T) {
 		h.submit(disklog.Hot, h.write(1, 1, 1))
 		h.run()
 		data := chunkData(2, 2)
-		fake, err := disklog.AppendSegmentHeader(nil, disklog.SegmentHeader{LogID: testLogID, Seq: 99, Index: 2, Stream: disklog.Cold})
-		if err != nil {
-			t.Fatal(err)
-		}
-		copy(data, fake)
-		copy(data[core.BlockSize:], h.read(h.geo.LBA(1, 1), 1))
 		h.submit(disklog.Hot, h.whole(2, 2, data))
 		h.run()
 		h.wantSlots(h.geo.SlotLBA(2, 0))

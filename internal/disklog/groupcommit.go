@@ -883,7 +883,7 @@ func (l *Log) CheckpointDue() bool {
 	return l.cp == nil && l.err == nil && (l.replayBytes >= l.cfg.MaxReplayBytes || l.manifest.LSN < l.marks.durable)
 }
 
-// Submit queues an item for the hot or the cold stream, taking its buffer; a refused item's buffer stays with the caller. A write of a whole chunk to the hot stream goes to a chunk slot while SlotAvailable, its record alone to the hot stream's slot lane, and its Durable event names it as a slot write.
+// Submit queues an item for the hot or the cold stream, taking its buffer; a refused item's buffer stays with the caller. A write of a whole chunk to the hot stream goes to a chunk slot if SlotAvailable, its record alone to the hot stream's slot lane, and its Durable event names it as a slot write.
 func (l *Log) Submit(ctx *core.Context, stream Stream, it Item, out *Output) (Ticket, error) {
 	if l.err != nil {
 		return 0, l.err
@@ -894,7 +894,7 @@ func (l *Log) Submit(ctx *core.Context, stream Stream, it Item, out *Output) (Ti
 	if isCheckpointKind(&it.Entry) || it.Entry.Kind == EntryCopy {
 		return 0, ErrReservedKind
 	}
-	if e := &it.Entry; e.Kind == EntryWrite && e.First == 0 && e.Count == core.BlocksPerChunk && stream == Hot && l.SlotAvailable() {
+	if e := &it.Entry; e.Kind == EntryWrite && e.First == 0 && e.Count == core.BlocksPerChunk && stream == Hot && l.SlotAvailable(ctx.Pool, it.Buf) {
 		e.Kind = EntrySlot
 	}
 	if err := l.accept(ctx, &it); err != nil {

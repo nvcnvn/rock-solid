@@ -8,17 +8,19 @@ import (
 )
 
 // openOverSlotData leaves chunk data at the first block of segment 2, free, as a power cut that lands a
-// slot write and not its record does, and executes the write of the round that opens the segment next.
+// slot write and not its record does, and executes the write of the round that opens the segment next. The block is put
+// on the disk by hand: this build gives a chunk that begins with a header's magic no slot, one before it did.
 func openOverSlotData(t *testing.T, data []byte) *harness {
 	t.Helper()
 	h := slotHarness(t, 4096, 8, testConfig(0))
 	h.submit(disklog.Hot, h.write(1, 1, 1))
 	h.run()
-	h.submit(disklog.Hot, h.whole(2, 1, data))
+	h.submit(disklog.Hot, h.whole(2, 1, chunkData(2, 1)))
 	for len(h.pending) > 1 {
 		h.step(0)
 	}
 	h.crashLanding(h.geo.LBA(2, 0), h.geo.LBA(2, 1))
+	h.disk.Put(h.geo.LBA(2, 0), data[:core.BlockSize])
 	if res := h.reopen(); res.durable != 1 {
 		t.Fatalf("recovered to LSN %d, want 1", res.durable)
 	}

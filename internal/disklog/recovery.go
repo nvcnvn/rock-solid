@@ -640,7 +640,7 @@ func (r *Recovery) pumpManifest(ctx *core.Context, out *Output) {
 		}
 		pieces, rest, err := DecodeManifestPiece(d.Payload(i))
 		if err != nil || slices.ContainsFunc(pieces[:len(pieces)-1], func(p []BlobRef) bool { return len(p) == 0 }) {
-			r.fail(ctx, corrupt, out)
+			r.fail(ctx, laterOr(err, corrupt), out)
 			return
 		}
 		r.chainPieces, r.rest, r.pieceStep = pieces, slices.Clone(rest), true
@@ -684,7 +684,7 @@ func (r *Recovery) pumpManifest(ctx *core.Context, out *Output) {
 	r.chain[last].pieces = append(r.chain[last].pieces, r.container)
 	m, err := LoadManifest(r.bodies)
 	if err != nil {
-		r.fail(ctx, corrupt, out)
+		r.fail(ctx, laterOr(err, corrupt), out)
 		return
 	}
 	r.manifest, r.hasManifest, r.nextSeq = m, true, m.NextSeq
@@ -923,7 +923,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			return
 		}
 		h, rot, err := decodeHeader(img, place, left, st.ents[:0])
-		if err != nil && r.again(s, seg, pos) {
+		if err != nil && (r.later(ctx, err, seg, pos, out) || r.again(s, seg, pos)) {
 			continue
 		}
 		if err != nil {

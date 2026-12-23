@@ -1,6 +1,7 @@
 package disklog
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -122,6 +123,9 @@ func (r *Recovery) onCopy(ctx *core.Context, derr core.DiskError, out *Output) {
 	}
 	if r.b0Err == nil {
 		r.sb = r.b0
+		if errors.Is(cerr, ErrBadVersion) && binary.LittleEndian.Uint64(ctx.Pool.Bytes(r.win[0].buf)[sbLogID:]) == r.b0.LogID && r.later(ctx, cerr, 0, r.b0.SegmentBlocks-1, out) {
+			return
+		}
 		if cerr != nil || cp != r.b0 {
 			r.repair(ctx, r.copyLBA, out)
 			return
@@ -152,7 +156,7 @@ func (r *Recovery) onCopy(ctx *core.Context, derr core.DiskError, out *Output) {
 // onScanned settles a block 0 that is not a valid superblock: a copy is used only when it is the one place holding
 // superblock magic and every place was read, since a damaged copy or another format's copy beside it could be the
 // live one, and never over a block 0 of another log that only claims more blocks than the device, the live superblock
-// of a device shrunk since its format; the disk is blank only if block 0 is zeros and the scan found it blank.
+// of a device shrunk since its format, nor over a later release's; the disk is blank only if block 0 is zeros and the scan found it blank.
 func (r *Recovery) onScanned(ctx *core.Context, out *Output) {
 	s := &r.search
 	var derr core.DiskError
@@ -161,6 +165,8 @@ func (r *Recovery) onScanned(ctx *core.Context, out *Output) {
 	alone := s.copies == 1 && s.magic == 1 && s.derr == core.DiskOK
 	b0Shrunk := r.b0Err != nil && r.b0 != Superblock{}
 	switch {
+	case errors.Is(r.b0Err, ErrBadVersion):
+		r.later(ctx, r.b0Err, 0, 0, out)
 	case alone && b0Shrunk && s.copy.LogID != r.b0.LogID:
 		r.fail(ctx, &UnusableSuperblockError{Reason: ReasonShrunk}, out)
 	case alone && (!b0Read || b0Magic):
@@ -174,7 +180,7 @@ func (r *Recovery) onScanned(ctx *core.Context, out *Output) {
 		r.fail(ctx, s.derr, out)
 	case r.b0Blank && s.blank:
 		r.fail(ctx, ErrNotFormatted, out)
-	case errors.Is(r.b0Err, ErrBadVersion) || s.version:
+	case s.version:
 		r.fail(ctx, ErrBadVersion, out)
 	case s.magic > 1:
 		r.fail(ctx, &UnusableSuperblockError{Reason: ReasonRivalCopies}, out)
