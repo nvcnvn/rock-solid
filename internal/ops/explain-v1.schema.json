@@ -1268,6 +1268,10 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "last_over_limit_age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "last_send_lost": {
                 "type": "string",
                 "x-rock-solid-name": false
@@ -1285,6 +1289,10 @@
                 "type": "integer"
               },
               "node": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "over_limit_closes": {
                 "minimum": 0,
                 "type": "integer"
               },
@@ -1311,7 +1319,15 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "longest_message_bytes": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "loop": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "messages_too_long": {
                 "minimum": 0,
                 "type": "integer"
               },

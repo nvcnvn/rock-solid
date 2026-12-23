@@ -463,6 +463,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			if l.NoBuffer > 0 {
 				text = append(text, fmt.Sprintf("closed %d times for want of a buffer, the last %s ago", l.NoBuffer, us(l.NoBufferAgeUs)))
 			}
+			if l.OverLimit > 0 {
+				text = append(text, l.OverLimitText())
+			}
 			if l.SendsLost > 0 {
 				text = append(text, fmt.Sprintf("%d sends lost with no connection, the last %s ago: %s", l.SendsLost, us(l.SendLostAgeUs), l.SendLost))
 			}

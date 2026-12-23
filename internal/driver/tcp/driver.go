@@ -402,7 +402,7 @@ func (d *Driver) closed(c loop.ConnID, deliver bool, why trace.Close, errno unix
 	if p.dialed || why.Own() {
 		d.closing(p.id, why, errno, need)
 	}
-	if p.dialed && p.known && why != trace.CloseNoBuffer && why != trace.CloseTooBig && why != trace.CloseQueueFull {
+	if p.dialed && p.known && why != trace.CloseNoBuffer && !why.OverLimit() {
 		p.broken, p.brokeAt = true, d.L.Context().Now
 	}
 	p.up = false
@@ -430,7 +430,7 @@ func (d *Driver) drop(cs *conn) {
 
 // linkClose is a peer loop's connection's last close: why, its errno and when; and its closes for
 // no_buffer while its closes came within breakWindow of each other, when the last was and the
-// pool run its frame waited for.
+// pool run its frame waited for; and the same for its closes over a limit.
 type linkClose struct {
 	peer    core.NodeID
 	why     trace.Close
@@ -439,6 +439,8 @@ type linkClose struct {
 	noBufs  uint32
 	noBufAt core.Tick
 	need    int
+	overs   uint32
+	overAt  core.Tick
 }
 
 // closing records the close of peer's connection, in the recorder too, keeping the newest
@@ -449,6 +451,10 @@ func (d *Driver) closing(peer core.NodeID, why trace.Close, errno unix.Errno, ne
 	next := linkClose{peer: peer, why: why, errno: errno, at: now}
 	if i := slices.IndexFunc(d.closes, func(c linkClose) bool { return c.peer == peer && now-c.at <= breakWindow }); i >= 0 {
 		next.noBufs, next.noBufAt, next.need = d.closes[i].noBufs, d.closes[i].noBufAt, d.closes[i].need
+		next.overs, next.overAt = d.closes[i].overs, d.closes[i].overAt
+	}
+	if why.OverLimit() {
+		next.overs, next.overAt = next.overs+1, now
 	}
 	if why == trace.CloseNoBuffer {
 		next.noBufs, next.noBufAt, next.need = next.noBufs+1, now, need
@@ -496,7 +502,8 @@ func (d *Driver) rehello(p *peer, inc uint64) {
 // connection to one of them, why, its errno and its age, Why CloseNone for none; and while a
 // connection to it is held for a buffer, how long it has been, Held, and the bytes waiting
 // meanwhile, HeldBytes, of which HeldReserve is a recovery's image; and its connections this side closed for no_buffer while their
-// closes came within the hour of each other, NoBuffer, and the newest's age, NoBufferAge; and the
+// closes came within the hour of each other, NoBuffer, and the newest's age, NoBufferAge, and those it closed for more than a link
+// holds or a message carries, OverLimit and OverLimitAge; and the
 // sends its loops lost for want of a connection since the driver started, SendsLost, the newest's
 // age, SendLostAge, and why the last dial failed.
 type Link struct {
@@ -512,6 +519,9 @@ type Link struct {
 
 	NoBuffer    uint32
 	NoBufferAge core.Tick
+
+	OverLimit    uint32
+	OverLimitAge core.Tick
 
 	SendsLost   uint64
 	SendLostAge core.Tick
@@ -588,6 +598,10 @@ func (d *Driver) Links(f func(Link)) {
 				l.NoBufferAge = now - c.noBufAt
 			}
 			l.NoBuffer += c.noBufs
+			if c.overs != 0 && (l.OverLimit == 0 || now-c.overAt < l.OverLimitAge) {
+				l.OverLimitAge = now - c.overAt
+			}
+			l.OverLimit += c.overs
 		}
 	}
 	for i := range d.conns {

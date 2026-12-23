@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/loop"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // connTo is nd's connection to peer and its descriptor.
@@ -355,6 +356,9 @@ func TestAConnectionQueuesAtMost32MiBAndOneFrame(t *testing.T) {
 	r.step(1)
 	if len(b.m.lost) != 1 || b.m.lost[0] != x {
 		t.Fatalf("lost %v with %d bytes queued", b.m.lost, b.l.Queued())
+	}
+	if l := link(b.d, x.Node); l.Why != trace.CloseQueueFull || l.OverLimit != 1 {
+		t.Fatalf("the link closed for %q, %d times over a limit", l.Reason(), l.OverLimit)
 	}
 	r.step(2)
 	if b.pool.Live() != 0 || b.l.Queued() != 0 {
