@@ -392,6 +392,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 	}
 	n := m.node(ino)
 	s := &o.req.Setattr
+	m.undoes(o, n)
 	was := shown(n).Size
 	resize := s.Valid&fuseproto.AttrSize != 0 && (!m.plant.truncHeldSize || s.Size != shown(n).Size)
 	switch o.step {
@@ -436,6 +437,13 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 		if o.req.Opcode == fuseproto.OpFallocate {
 			s.Size = max(s.Size, shown(n).Size)
+		}
+		if (o.undoes || o.unsure) && s.Size < a.Size {
+			if o.unsure {
+				m.fail(o, EIO, out)
+				return
+			}
+			s.Size = a.Size
 		}
 		if resize {
 			was = shown(n).Size

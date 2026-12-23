@@ -66,7 +66,9 @@ type mixRun struct {
 	// commits are the increments let go of, by their write IDs.
 	commits map[uint64][]counted
 	appends map[uint64][]appendRec
-	holds   []hold
+	// logs are the inodes appended to.
+	logs  map[uint64]bool
+	holds []hold
 	// letGos are the history indexes of the calls letting go of a lock, an unlock or a holder's
 	// close, from their invocation.
 	letGos []int
@@ -165,7 +167,7 @@ func newMixRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r := newFSRun(t, seed, p)
 	r.tape = sim.NewTape(r.s)
 	m := &mixRun{procs: map[*runProc]*mixProc{}, val: map[uint64]uint64{}, closes: map[uint64]map[int][]rangeClose{},
-		commits: map[uint64][]counted{}, appends: map[uint64][]appendRec{}}
+		commits: map[uint64][]counted{}, appends: map[uint64][]appendRec{}, logs: map[uint64]bool{}}
 	r.mix = m
 	n := 3 + int(r.rng.Below(2))
 	for k := 2; k < n; k++ {
@@ -378,6 +380,10 @@ func (pr *runProc) lockedStep(s *mixProc) {
 			r.ids++
 			s.rec = appendRec{id: r.ids, n: 8 * int(r.rng.Range(1, 64))}
 			r.mix.logBytes += s.rec.n
+			if r.ids%2 == 0 {
+				p.AppendDirect(words(s.rec.id, 0, s.rec.n), 8*int(4+r.ids/2%16))
+				return
+			}
 			p.Append(words(s.rec.id, 0, s.rec.n))
 			return
 		}
@@ -408,6 +414,7 @@ func (r *fsRun) mixTake(pr *runProc, s *mixProc, i int) {
 	m, op := r.mix, r.hist.Ops()[i]
 	if op.Input[0]&0xff == sim.FileOpen && op.Output[0] == 0 {
 		s.ino = op.Output[1]
+		m.logs[s.ino] = m.logs[s.ino] || s.profile == mixAppend
 	}
 	r.tape.Record(s.ino, uint64(pr.client), pr.d.k, "client %d on daemon %d: %s", pr.client, pr.d.k, appendOp(nil, i, op))
 	if op.Output[0] != 0 {
@@ -783,10 +790,12 @@ func TestPlantedBugsFailTheMixedClientsRun(t *testing.T) {
 		n    int
 		inv  string
 	}{
-		{plants{lockKeepsAttrs: true}, 6, seeds.For(17, 30), invCounter},
-		{plants{lockLocal: true}, 0, seeds.For(27, 30), invHolders},
-		{plants{sizeOwn: true}, 0, seeds.For(26, 30), invRanges},
+		{plants{lockKeepsAttrs: true}, 0, seeds.For(14, 30), invCounter},
+		{plants{lockLocal: true}, 0, seeds.For(28, 30), invHolders},
+		{plants{sizeOwn: true}, 0, seeds.For(30, 30), invRanges},
 		{plants{appendAtKernel: true}, 0, seeds.For(30, 30), invAppends},
+		{plants{piecesApart: true}, 0, seeds.For(30, 30), invAppends},
+		{plants{undoCuts: true}, 13, seeds.For(7, 30), invAppends},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newMixRun(t, seed, c.p)

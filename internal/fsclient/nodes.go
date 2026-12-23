@@ -93,6 +93,7 @@ type handle struct {
 	// O_RDONLY by this daemon: which mode a predecessor's had its state does not say.
 	direct   bool
 	readOnly bool
+	undo     undo
 	// counted is set once its release counted its lost.
 	counted      bool
 	lost         fuseproto.Errno

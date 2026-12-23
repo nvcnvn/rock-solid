@@ -75,6 +75,10 @@ line is linked; this page says what to expect.
   can fall short of where the record went.
   A node whose processes keep passing the lock among themselves can keep another node's waiter waiting.
   ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
+- **An `ftruncate` right after a failed `O_DIRECT` write can fail once with `EIO`,** on the same descriptor,
+  if it would cut bytes already committed: it looks like the Linux kernel's own cleanup of the failed write,
+  which must not cut what another node wrote. Call it again.
+  ([Errors after acknowledgment](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#errors-after-acknowledgment))
 - **A byte-range `fcntl` lock locks the whole file.**
 - **A read under a lock can miss an earlier holder's writes while another process on the reader's node
   writes the same file without the lock:** the node's kernel then throws away the file's new size and

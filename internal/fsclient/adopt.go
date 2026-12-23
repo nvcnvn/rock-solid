@@ -21,10 +21,11 @@ import (
 // one whose release the mount began, the kernel's RELEASE or its own of one the kernel never
 // took, which a successor ends, Lost or Wrote too while its file has such writes, which the
 // successor commits first, as no FLUSH will. Direct is set on one its open answered with direct I/O, which
-// the kernel reads around its page cache.
+// the kernel reads around its page cache. Undo is set on one whose direct WRITE failed, until the
+// kernel's undoing of it (undo).
 type Handle struct {
-	Fh, Ino, Open, Failed, AttrLost     uint64
-	Lost, Wrote, Fenced, Unheld, Direct bool
+	Fh, Ino, Open, Failed, AttrLost           uint64
+	Lost, Wrote, Fenced, Unheld, Direct, Undo bool
 }
 
 // Sleep is where a host's suspends had brought its clocks: Slept, CLOCK_BOOTTIME less
@@ -55,7 +56,7 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 			continue
 		}
 		lost := !fenced && (h.lost != 0 || n != nil && unsaved(n))
-		a := Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote, Direct: h.direct}
+		a := Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote, Direct: h.direct, Undo: !fenced && (h.undo.owed || m.undoing(fh))}
 		if n != nil && !fenced {
 			a.AttrLost = n.attrLost
 		}
@@ -113,7 +114,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 		if n.opens++; n.opens == 1 {
 			m.held = append(m.held, a.Ino)
 		}
-		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(a.Lost), open: a.Open, failed: a.Failed, adopted: true, released: a.Unheld, direct: a.Direct}
+		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(a.Lost), open: a.Open, failed: a.Failed, adopted: true, released: a.Unheld, direct: a.Direct, undo: undo{owed: a.Undo}}
 		m.files = append(m.files, a.Fh)
 	}
 	m.changed = true

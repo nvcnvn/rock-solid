@@ -38,7 +38,7 @@ type State struct {
 // mount whose state that release reads: stateDirect once a handle is direct, stateFloor for a lock
 // floor, which follows the locks, stateOwes only while a handle is Unheld with a commit its file still
 // owes, whose marks an older release refuses, and stateVersion while an O_APPEND WRITE waits for its
-// chunks, whose Appends follow the floor.
+// chunks, whose Appends follow the floor, or a handle has a failed direct WRITE to undo.
 const (
 	stateVersion = 9
 	stateOwes    = 8
@@ -48,11 +48,13 @@ const (
 )
 
 // lockLeft marks the mode of a lock of a session the mount left (fsclient.Lock.Left), markDirect
-// the mark of a handle opened for direct I/O (fsclient.Handle.Direct), markOwes and markOwesLost an
+// the mark of a handle opened for direct I/O (fsclient.Handle.Direct), markUndo that of one with a
+// failed direct WRITE (fsclient.Handle.Undo), markOwes and markOwesLost an
 // Unheld handle that is Wrote or Lost too.
 const (
 	lockLeft     = 0x80
 	markDirect   = 0x80
+	markUndo     = 0x40
 	markOwes     = 5
 	markOwesLost = 6
 )
@@ -78,7 +80,7 @@ var ErrState = errors.New("fuse: not a whole mount state")
 // AppendState appends st: its version (stateVersion), Seq, session, INIT parameters, the count of handles, each
 // handle's number, inode, its open's request, the request that took its EIO, the last revalidation
 // a resume dropped (AttrLost) and its mark (Lost,
-// Fenced, Wrote or Unheld, or Unheld with Lost or Wrote, and Direct), the count of locks, each lock's inode, owner, first and last byte,
+// Fenced, Wrote or Unheld, or Unheld with Lost or Wrote, and Direct and Undo), the count of locks, each lock's inode, owner, first and last byte,
 // process, mode and open file, the lock floor from stateFloor on, under stateVersion the count of
 // Appends and each one's request and offset, then a CRC-32C of all before it, by which a successor tells a whole state from one its
 // predecessor's crash cut short. A known Sleep follows, its Slept and Marker and a CRC-32C of the
@@ -87,7 +89,7 @@ var ErrState = errors.New("fuse: not a whole mount state")
 func AppendState(b []byte, st *State) []byte {
 	start := len(b)
 	version := uint32(statePrev)
-	if len(st.Appends) > 0 {
+	if len(st.Appends) > 0 || slices.ContainsFunc(st.Handles, func(h fsclient.Handle) bool { return h.Undo }) {
 		version = stateVersion
 	} else if slices.ContainsFunc(st.Handles, func(h fsclient.Handle) bool { return h.Unheld && (h.Lost || h.Wrote) }) {
 		version = stateOwes
@@ -124,6 +126,9 @@ func AppendState(b []byte, st *State) []byte {
 		}
 		if h.Direct {
 			mark |= markDirect
+		}
+		if h.Undo {
+			mark |= markUndo
 		}
 		b = append(b, mark)
 	}
@@ -187,19 +192,22 @@ func DecodeState(b []byte) (State, error) {
 		if v != statePrev {
 			mark &^= markDirect
 		}
+		if v == stateVersion {
+			mark &^= markUndo
+		}
 		if mark > markOwesLost || mark > 4 && v < stateOwes {
 			return State{}, ErrState
 		}
 		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]),
 			Open: binary.LittleEndian.Uint64(h[16:]), Failed: binary.LittleEndian.Uint64(h[24:]), AttrLost: binary.LittleEndian.Uint64(h[32:]),
-			Lost: mark == 1 || mark == markOwesLost, Fenced: mark == 2, Wrote: mark == 3 || mark == markOwes, Unheld: mark >= 4, Direct: h[stateHandle-1]&markDirect != 0})
+			Lost: mark == 1 || mark == markOwesLost, Fenced: mark == 2, Wrote: mark == 3 || mark == markOwes, Unheld: mark >= 4, Direct: h[stateHandle-1]&markDirect != 0, Undo: h[stateHandle-1]&markUndo != 0})
 	}
 	floors := lockEnd(b)
 	if v >= stateFloor {
 		st.Floor = binary.LittleEndian.Uint64(b[floors:])
 	}
 	if v == stateVersion {
-		if floors+12 == end {
+		if floors+12 == end && !slices.ContainsFunc(st.Handles, func(h fsclient.Handle) bool { return h.Undo }) {
 			return State{}, ErrState
 		}
 		for a := b[floors+12 : end]; len(a) > 0; a = a[stateAppend:] {

@@ -48,8 +48,12 @@ const (
 	writeClear
 )
 
-// openAppend is O_APPEND, which the kernel sends in each WRITE's flags.
-const openAppend = 0o2000
+// The open flags the kernel sends in each WRITE's flags: O_APPEND, and O_DIRECT, as x86 and as arm64
+// number it, where the other bit is O_DIRECTORY, which no WRITE has.
+const (
+	openAppend = 0o2000
+	openDirect = 0o40000 | 0o200000
+)
 
 func (m *Machine) file(ino uint64) chunkstore.File {
 	return chunkstore.File{Pool: m.cfg.Pool, Volume: core.VolumeID(m.cfg.Volume), Inode: core.InodeID(ino)}

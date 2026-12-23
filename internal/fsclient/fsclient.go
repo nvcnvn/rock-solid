@@ -249,6 +249,8 @@ type plants struct {
 	lockKeepsAttrs, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked, setBackUnseen bool
 	// piecesApart places each WRITE of an append at the end alone.
 	piecesApart bool
+	// undoCuts takes the kernel's undoing of a failed direct call for a program's truncate.
+	undoCuts bool
 	// startUnsized leaves the size out of what a mount's start takes from the volume's record, and
 	// overQuota lets a write grow the volume past the room its last sum left.
 	startUnsized, overQuota bool
@@ -401,6 +403,8 @@ type op struct {
 	// low the first of its call the mount placed.
 	placed    bool
 	from, low uint64
+	// undoes is a SETATTR that undoes a failed direct call, unsure one that may.
+	undoes, unsure bool
 	// carry is a SETATTR of times that commits the node's writes acknowledged before it.
 	carry bool
 	creds Creds
@@ -522,6 +526,7 @@ func (m *Machine) done(o *op) {
 
 func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 	m.refused(o)
+	m.failedDirect(o)
 	if m.fenced(&o.req) {
 		errno = EIO
 	} else if m.unsure(o) {
@@ -606,6 +611,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		return
 	}
 	m.letGo(r)
+	m.settled(r)
 	m.seq++
 	m.resending = r.Unique&fuseproto.UniqueResend != 0
 	o := m.newOp()
