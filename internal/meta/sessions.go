@@ -127,15 +127,16 @@ type SessionStart struct {
 }
 
 // sessTimer is the leader's count for a live session: when it last renewed it, or started counting
-// it; its wait, 0 until measured; the highest request it answered and the raw time of its first
-// answer to it; whether its daemon left; an eviction, with the node that first asked for it and
-// when; the last ask refused, likewise; the table version of its incarnation that waits to be
-// acknowledged, 0 while none does; until when such a wait keeps it from being evicted; and its
-// restarts in a row.
+// it; its wait, 0 until measured; the newest incarnation it heard, the highest request of that one it
+// answered and the raw time of its first answer to it; whether its daemon left; an eviction, with the
+// node that first asked for it and when; the last ask refused, likewise; the table version of its
+// incarnation that waits to be acknowledged, 0 while none does; until when such a wait keeps it from
+// being evicted; and its restarts in a row.
 type sessTimer struct {
 	id      uint64
 	at      lease.Time
 	wait    core.Tick
+	inc     uint64
 	req     uint64
 	aRaw    core.Tick
 	left    bool
@@ -190,7 +191,8 @@ func (c *Control) Serves(t lease.Time, leased bool) bool {
 // in each pool it names. Before that step the leader knows no pool's room, and an answer granting 0
 // would replace the grant whose window the daemon's next heartbeat must count. It measures the leader's raw rate over the client's
 // from the heartbeat and the answer it names, when that is this leader's first answer to the highest
-// request of the session: a later answer to the same request would measure the rate too low.
+// request of the session's newest incarnation, as each daemon numbers its own: a later answer to the
+// same request would measure the rate too low.
 func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAnswer) bool {
 	c.sessClock(t, leased)
 	if !c.plant.answerWithoutLease && (!leased || !c.grantsFrom.set) || b.Session >= c.sess.Next {
@@ -219,8 +221,8 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 	if b.Answered != 0 && b.Answered == tm.req && b.Sent > b.Arrived && t.Raw > tm.aRaw {
 		wait = stretch(t.Raw-tm.aRaw, b.Sent-b.Arrived)
 	}
-	if b.Request > tm.req {
-		tm.req, tm.aRaw = b.Request, t.Raw
+	if b.Incarnation > tm.inc || b.Incarnation == tm.inc && b.Request > tm.req {
+		tm.inc, tm.req, tm.aRaw = b.Incarnation, b.Request, t.Raw
 	}
 	a.Status = SessionHeld
 	if !tm.evict && !tm.left || c.plant.evictedRenews {

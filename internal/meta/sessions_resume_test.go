@@ -93,3 +93,42 @@ func TestAResumedSessionIsSettledByAnAnswerNamingItsIncarnation(t *testing.T) {
 		t.Fatal("not settled by an answer naming its incarnation")
 	}
 }
+
+// A daemon that took over a session is measured as its predecessor was, wherever the numbers of its
+// heartbeats start and though one of the predecessor's arrives late: if it dies, its session is
+// fenced a session_lease after its last renewal, not dead_wait (#473).
+func TestASuccessorsDeathIsWaitedForNoLongerThanItsPredecessors(t *testing.T) {
+	const pred = 5
+	for _, tc := range []struct {
+		name string
+		base uint64
+		late bool
+	}{{"numbered above", pred + 1, false}, {"numbered below", pred - 1, false}, {"numbered below, a late heartbeat", pred - 1, true}} {
+		r := newCtlRun(t)
+		id := r.startSessions(1)[0].id
+		dead := &byeClient{SessionClient: NewSessionClient(clientLease, 0, pred<<32, core.NewRand(1)), r: r}
+		dead.id = id
+		dead.renew()
+		r.tick(sec)
+		var late SessionBeat
+		if !dead.Beat(core.NodeID{Node: 100 + uint32(r.l)}, r.at(), &late) {
+			t.Fatal("no heartbeat is due")
+		}
+		next := &byeClient{SessionClient: NewSessionClient(clientLease, 0, tc.base<<32, core.NewRand(2)), r: r}
+		next.Resume(id, 2)
+		next.renew()
+		if tc.late {
+			var a SessionAnswer
+			r.ctl.Renew(r.at(), true, &late, &a)
+			next.renew()
+		}
+		last := r.now
+		for !r.fenced(id) && r.now < last+2*DeadWait {
+			r.tick(sec / 10)
+			r.sessStep()
+		}
+		if took := r.now - last; took < SessionLease || took > SessionLease+sec/5 {
+			t.Errorf("%s: fenced %.1f s after its last renewal", tc.name, float64(took)/1e6)
+		}
+	}
+}
