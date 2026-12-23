@@ -56,6 +56,58 @@ No run of `notify` alone or with `after` on its own thread deadlocked.
 
 A fired `WRITE` pays the drop (5 to 8 µs at p50) plus two thread handoffs (condition variables here, about 45 µs together on the loaded VM). Fires need a page-dropping reply first (the mark), then a write over pages another thread read since the file's previous write; under C3 the `mtime` rule fires four times as often as `notify`, since its own page drops bring more `READ`s.
 
+## The same reproducer on NFS
+
+**Question.** Does the kernel's NFS client also return the old page in #185's case, a `read()` that starts after a `write()` on the same node returned? If so, #185 is a case NFS fails too; if not, a gap.
+
+**What NFS promises here.** On one client, POSIX: a `read()` after a `write()` returned sees it, whatever handle either has. Between clients, close-to-open: an open after another client's close sees what that close covers; and a lock carries the previous holder's writes (`do_setlk`). A handle kept open with no lock sees another client's write when its attributes time out, up to a minute later. So the staged cases and the stress run on one client (NS, NX), and the runs of two clients (NT) read once per promise, and once with none, to show that the count can find an old page.
+
+**Setup.** Linux 7.0.0-56-generic (Ubuntu's, x86_64), 4 vCPUs, in QEMU without KVM, as the host's kernel has neither an NFS client nor modules: races are real, rates are an emulator's. knfsd exports ext4 (`sync`) over NFSv4.2 to two clients, each in network and UTS namespaces of its own, so with its own page cache; no delegations, unless said. `nfs.py` stages S1 and M1 with the server's disk holding R1's `READ` 400 ms (`dm-delay`). NFS ignores another client's change to a file that is open for writing on its own node (`nfs_update_inode`, `have_writers`), so the pages are dropped by a thread that locks and unlocks a byte past the file; client B still changes the file every 2 ms. The FUSE control is `run.py` in the same guest, with libfuse 3.14.0. Raw output: [results-nfs.txt](results-nfs.txt).
+
+```
+sudo ./nfs-guest.sh ~/spike185/guest 'python3 /spike/run.py /out staged control'                       # the FUSE control
+sudo ./nfs-guest.sh ~/spike185/guest 'python3 /spike/nfs.py /out ext4 staged same two secs=45 rounds=30'
+sudo ./nfs-guest.sh ~/spike185/guest 'python3 /spike/nfs.py /out same two secs=30 leases=1'            # with delegations
+sudo ./nfs-guest.sh ~/spike185/guest 'python3 /spike/nfs.py /out same secs=90 lockers=8'               # more page drops
+```
+
+On a machine whose kernel has nfsd and the NFS client, `sudo python3 nfs.py <out dir of build.sh>` runs without the guest.
+
+| Staged, one client | FUSE, `mtime` rule | NFS |
+| --- | --- | --- |
+| S1 / NS1: every read a `read()` | R2 inside the `write()` gets the old page; fresh after it | 0 stale of 30; the `write()` waits 360 ms for R1's `read()` and R2 for the `write()`, so no read falls inside it |
+| NS2: R1 a fault of a mapping, R2 a `read()` | not run | 0 stale of 30; the `write()` is inside its fill, and R2 waits for it |
+| S2: S1 with the read's `GETATTR` held | **stale** | no such case: nothing rests on that answer |
+| M1 / NM1: mapped reads | **stale** | 0 stale of 30; **R2 read inside the `write()`, after its page was dropped, in all 30, and got the new bytes** |
+
+| Stress | Stale `read()`s | Stale mapped reads | Page drops |
+| --- | --- | --- | --- |
+| ext4, X1 (45 s) | 0 / 2.60M | 0 / 2.67M | none |
+| ext4, X2 (45 s) | 0 / 3.16M | | none |
+| FUSE, rule `none`, X1 (30 s) | 151 / 57k | 406 / 77k | 11,157 |
+| **FUSE, `mtime` rule, X1 (30 s)** | **24 / 38k** | **149 / 43k** | 9,616 |
+| FUSE, `none` and `mtime`, X2 (30 s each) | 10 / 45k and 1 / 38k | | 15,722 and 15,136 |
+| **NFS, X1** (45 s; with delegations 30 s; 8 lockers 90 s) | **0 / 530k; 0 / 315k; 0 / 517k** | **0 / 4.15M; 0 / 2.25M; 0 / 3.68M** | 428; 268; 1,699 |
+| NFS, X2 (the same three runs) | 0 / 311k; 0 / 192k; 0 / 274k | | 787; 510; 1,684 |
+
+| Writer on client A, readers on client B, 45 s | Stale reads |
+| --- | --- |
+| NT-open: an open after the writer's close | 0 / 36,475 (with delegations, 30 s: 0 / 23,832) |
+| NT-lock: under a lock of the whole file | 0 / 1,355 (0 / 987) |
+| NT-slot: under a lock of the bytes read | 0 / 6,130 (0 / 4,111) |
+| NT-held: a handle kept open, no lock, nothing else opening the file on B | 2.92M / 3.02M, as NFS allows |
+
+**Conclusion: NFS does not return the old page; #185 is a gap.** It was not seen in 2.1 million `read()`s and 10.1 million mapped reads over 5,376 page drops on one client, nor by a reader on the other client under either promise. The source (v7.0) agrees, and leaves no window:
+
+1. **A buffered `read()` and `write()` of one file never overlap on a client:** `nfs_file_read` holds the inode's lock shared (`nfs_start_io_read`), `nfs_file_write` exclusive (`nfs_start_io_write`). FUSE takes it for the `write()` only (`fuse_cache_read_iter`). NFS pays for this in reads that wait for a writer of the same file.
+2. **A page a `write()` filled is dirty before it is unlocked,** and a drop writes dirty pages to the server first (`nfs_invalidate_mapping`, `nfs_launder_folio`), so what is read back, by a mapping too, is the new bytes. FUSE in write-through mode leaves the page clean while its `WRITE` is still to come, so a drop loses the only new copy the node has.
+
+Neither is open to a FUSE daemon: the first is the kernel's locking, the second is `writeback_cache`. The kernel fix under review for FUSE closes the gap ([upstream/](upstream/README.md)).
+
+**What this does not show:** rates on real hardware; NFSv3; other servers; `O_DIRECT` beside buffered I/O. The stress alone would be thin evidence, as NFS dropped pages far less often than the FUSE control: at the `mtime` rule's rate of old pages per drop, X1's 2,395 drops on NFS would have shown about 6 stale `read()`s and 37 mapped ones, not 0. The staged NM1 and the source carry the conclusion.
+
+An emulator pitfall: with QEMU's default `-cpu max` the stress reports stale reads on ext4 as well, each a word half old and half new. The kernel copies with `rep movsb` where the CPU offers `erms` or `fsrm`, and QEMU runs that a byte at a time. `nfs-guest.sh` turns both off, and ext4 is the control that no such read is left.
+
 ## Conclusions
 
 1. **#185 happens on a real kernel** (Linux 7.0, S2): a read whose `GETATTR` answer the kernel discards (`attr_version`, the writer's next `write()` completing during its round trip) returns the old page under the current `mtime` rule, in both recorded runs; so does a mapped reader (M1). Under stress the rule leaves 1 stale read in 4,000 (X1) and 1 to 6 in about 1.5 million with opens every 100 ms on the hot 64 KiB file (C3; the 64 MiB file showed none).

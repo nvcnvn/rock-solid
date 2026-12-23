@@ -53,8 +53,8 @@ line is linked; this page says what to expect.
   read-modify-write in that moment loses an update. To avoid it, have every program lock the whole file
   around its reads and writes (`flock`, or SQLite's default rollback journal), or read only after the
   writer's `close` or `fsync` returned. `fcntl` locks on parts of a file, and SQLite in WAL mode, do not
-  fully protect against it. Reads on other nodes are not affected. The cause is in the Linux kernel, and a
-  fix is under discussion there ([thread](https://lore.kernel.org/all/Eq05cu9EzQ3dZTBObjuspshYMltxDEZU6M9Q@devguards.com/T/)).
+  fully protect against it. Reads on other nodes are not affected. An NFS mount does not do this. The cause
+  is in the Linux kernel's FUSE code, and a fix is under discussion there ([thread](https://lore.kernel.org/all/Eq05cu9EzQ3dZTBObjuspshYMltxDEZU6M9Q@devguards.com/T/)).
   ([The fill window](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#what-tier-1-leaves-open))
 - **`sync` and `syncfs` make nothing durable on a mount:** Linux does not pass them to a FUSE filesystem, so
   bytes a node still buffers are lost if it dies. Use `fsync` or `fdatasync` on each file.
