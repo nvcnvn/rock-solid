@@ -72,6 +72,7 @@ case "$args" in
 	[ "$mode" != none ] || { echo '{"total_count":0,"workflow_runs":[]}'; exit 0; }
 	[ "$mode" != cut ] || { echo '{"total_count":2,"workflow_runs":[{"id":900,"status":"completed","concl'; exit 0; }
 	all_runs | jq -s '{workflow_runs: .[:100]}' ;;
+*actions/jobs/*/logs) printf '2026-12-17T08:00:00.1Z FAIL internal/a TestB over 9 seeds from 5: go test ./internal/a -seed 7\n' ;;
 *actions/runs/*/jobs*) id=${args#*runs/}; jq -r "$q" "$T/runs/${id%%/*}.jobs" ;;
 "api repos/o/r/actions/runs/"*)
 	id=${args#*runs/}; id=${id%% *}
@@ -227,10 +228,18 @@ done
 git push -qf origin main
 for m in "" third0 third1 third2; do
 	reset; echo "$m" >"$T/mode"; run 77 gate gate/base "$base" completed:cancelled; run 78 gate gate/top "$(git rev-parse HEAD)" in_progress:
-	echo '{"jobs":[{"name":"test","steps":[{"name":"t","conclusion":"failure"}]}]}' >"$T/runs/77.jobs"; run 76 gate gate/base "$base" completed:success
-	la; check "land-after, its base failed, refused: ${m:-no}" "$? $(grep -c 'failed its gate (run 77)' "$T/out")" "1 1"
+	echo '{"jobs":[{"id":7,"name":"test","steps":[{"name":"t","conclusion":"failure"}]}]}' >"$T/runs/77.jobs"; run 76 gate gate/base "$base" completed:success
+	la; check "land-after, its base failed, refused: ${m:-no}" "$? $(grep -c 'failed its gate (run 77): .*; test failed: FAIL internal/a TestB over .* -seed 7$' "$T/out")" "1 1"
 	[ -n "$m" ] || check "land-after cancels its own gate's run" "$(cat "$T/cancels")" 78
 done
+# The gate's own failure, which its fail-fast turned into a cancel, once its base landed.
+reset; git push -qf origin "$base":main; echo x >"$T/landfail"; run 78 gate gate/top "$top" completed:cancelled
+echo '{"jobs":[{"id":7,"name":"test","conclusion":"cancelled","steps":[{"name":"t","conclusion":"failure"}]},{"id":8,"name":"gate","conclusion":"failure"}]}' >"$T/runs/78.jobs"
+la; check "land-after says why its own gate failed" "$? $(grep -c '^run 78 failed on top: test failed: FAIL internal/a TestB over .* -seed 7$' "$T/out")" "1 1"
+# A failed run of the branch at an earlier commit is not this gate's, when GitHub refused land.sh once.
+reset; echo x >"$T/landfail"; run 70 gate gate/top old completed:failure; run 78 gate gate/top "$top" completed:success
+echo '{"jobs":[{"id":7,"name":"test","conclusion":"failure","steps":[{"name":"t","conclusion":"failure"}]}]}' >"$T/runs/70.jobs"
+la; check "land-after, an earlier commit's run failed" "$? $(tail -1 "$T/out" | cut -c1-5)" "0 main="
 # A base's gate run cancelled with no step failed: by its own lander, at once; by hand, once nobody reran it for 10 minutes; not when it is rerun
 # meanwhile, nor while the base's branch, pushed again, runs; its second run cancelled too, it is gone.
 for c in "its lander:1:0:1" "by hand:1:600:1" "rerun:0:0:0" "pushed again:0:0:0" "pushed again, cancelled:1:600:1"; do

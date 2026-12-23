@@ -13,6 +13,7 @@ what it does and how to run it; run them from your own worktree, whose committed
 | `land-after.sh` | lands a gated branch once the branch under it has landed; cancels its runs once that one failed or was cancelled for good |
 | `cancel.sh` | cancels a GitHub run by hand, logged |
 | `ci-supply.py`, `health.py`, `report.py` | runners free and jobs waiting now; the test pipeline over the last hours; open items, issues and tests |
+| `gatecause.py` | why a gate's run failed, in a line: the first job with a failed step (fail-fast makes it read `cancelled`), its FAIL line and the replay, or who cancelled the run; in the watchdog's finding and the lander's log, and by hand with a run's id |
 | `opscheck.py`, `waits.py`, `workflow-check.md` | the tools checked by themselves: cases of the watchdog; the numbers of a check; the brief of the session that makes one every 3 days |
 | `machines` (`machines.py`) | the list of machines, which every tool reads |
 | `rs-ci.sh`, `rs-test.sh` (`*.yaml`) | the Mac's two Lima VMs; `../mac-runners.sh` offers the first one's GitHub runners to gates |
@@ -86,7 +87,7 @@ drop the one that fails.
 
 `night-dispatch.sh` runs `lane.py watch` every 10 minutes. It reports and never stops, cancels or restarts anything: a command under one of
 these scripts that should take seconds and still runs after 10 minutes, or such an ssh that `boxrun.sh` did not start; a request that waits over 10 minutes though it fits, on the Mac or
-the server; a runner that waiting runs name and that is gone; a lane with no sign of life for an hour; a gate that failed, lost its lander, or has not landed hours after it was sent; a gate's run that GitHub
+the server; a runner that waiting runs name and that is gone; a lane with no sign of life for an hour; a gate that failed (with its cause, by `gatecause.py`), lost its lander, or has not landed hours after it was sent; a gate's run that GitHub
 left queued with no job for 30 minutes, with the command that starts another, whose pass `land.sh` then counts; under
 1,000 GitHub requests left, or no answer from GitHub in 3 minutes; a launchd job that is not loaded or makes no pass; advice of
 `ci-supply.py` that stands for 30 minutes; a machine that has not answered for a day, refuses our logins on two passes, or answers and got no boxrun for a day while runs

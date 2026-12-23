@@ -21,7 +21,7 @@ cat >"$T/bin/gh" <<'S'
 #!/bin/bash
 echo "$*" >>"$T/calls"
 [ ! -e "$T/refused" ] || { echo 'gh: API rate limit exceeded (HTTP 403)' >&2; exit 1; }
-case "$*" in "cache list "*) ;; *"/jobs?"*) cat "$T/jobs.json" ;; "run view --job "*) cat "$T/job.$4.log" ;; *) exit 1 ;; esac
+case "$*" in "cache list "*) ;; "api --paginate -q "*"/jobs?"*) [ -e "$T/jobs.json" ] && jq -r "$4" "$T/jobs.json" ;; *"/jobs?"*) cat "$T/jobs.json" ;; "api --allow-escape-sequences "*/logs) id=${3%/logs}; cat "$T/job.${id##*/}.log" ;; "run view --job "*) cat "$T/job.$4.log" ;; *) exit 1 ;; esac
 S
 printf '#!/bin/bash\ncat "$T/ps" 2>/dev/null\n' >"$T/bin/ps"
 printf '#!/bin/bash\ncat "$T/cwd" 2>/dev/null\n' >"$T/bin/lsof"
@@ -485,7 +485,21 @@ runs 12 "$(tip fin)" in_progress '' gate/fin
 case_ "a dead lander" 'gates\|fin\|gate/fin is running gate and has no lander, whose last word was: run 5 was refused: lane.py lander fin' \
 	'echo "   30     1 10:00 /bin/bash /x/coord-landafter3.sh fin x 1" >>"$T/ps"'
 runs 12 "$(tip fin)" completed failure gate/fin
-case_ "a failed gate" 'gates\|fin\|gate/fin FAILED gate: fix it and ship again' 'r checkout -q main; r merge -q --no-edit fin 2>/dev/null; r push -q origin main'
+# The job that failed reads cancelled, as those it ended do, one of which failed a step after it; its log names the test twice, once in colour.
+cat >"$T/jobs.json" <<'J'
+{"jobs": [{"id": 31, "name": "seeds (1)", "conclusion": "cancelled", "steps": [{"conclusion": "failure", "completed_at": "2026-12-23T16:50:11Z"}]},
+	{"id": 32, "name": "seeds (3)", "conclusion": "cancelled", "steps": [{"conclusion": "failure", "completed_at": "2026-12-23T16:49:57Z"}]},
+	{"id": 33, "name": "lint", "conclusion": "cancelled", "steps": [{"conclusion": "cancelled", "completed_at": "2026-12-23T16:49:00Z"}]},
+	{"id": 34, "name": "gate", "conclusion": "failure", "steps": [{"conclusion": "failure", "completed_at": "2026-12-23T16:40:00Z"}]}]}
+J
+seedfail="FAIL internal/a TestB over part 0/5 of 9 fresh seeds from 5, a seed main's tip passes: go test ./internal/a -run '^TestB\$' -seed 7"
+printf '%s\n' "2026-12-23T16:49:37.1Z --- FAIL: TestB (47.01s)" $'2026-12-23T16:49:57.1Z \e[31m'"$seedfail" "2026-12-23T16:49:57.2Z ##[error]Process completed with exit code 1." >"$T/job.32.log"
+mv "$T/job.32.log" "$T/held"; lane watch --dry; has "a failed gate GitHub gives no log of" 'FAILED gate: the cause could not be read \(.*\): scripts/dev/gatecause.py 12: fix it'; mv "$T/held" "$T/job.32.log"
+: >"$T/calls"; lane watch --dry; has "why a gate failed, dry" 'fin: gate/fin FAILED gate: seeds \(3\) failed: '; [ ! -e "$T/state/runs/gate-causes.json" ] || bad "--dry kept a cause"
+case_ "a failed gate" "gates\\|fin\\|gate/fin FAILED gate: seeds \\(3\\) failed: FAIL internal/a TestB over .* -seed 7: fix it and ship again\$" \
+	'r checkout -q main; r merge -q --no-edit fin 2>/dev/null; r push -q origin main'
+[ "$(grep -c '/logs$' "$T/calls")" -eq 2 ] || bad "a failed gate's log was read $(grep -c '/logs$' "$T/calls") times, want once by --dry and once by the watchdog's passes"
+rm "$T/jobs.json" "$T/state/runs/gate-causes.json"
 lane; has "a landed lane" '^fin +landed +0m '; hasnt "its next step is done" 'fin .*by itself'
 eval "$quiet"
 # GitHub: few requests left; no pass of the poller for 3 minutes. A case that cannot look, here at the box, is told after 15 minutes, and clears nothing.
@@ -638,7 +652,7 @@ runs 80 "$(tip b2)" completed cancelled gate/b2
 jobs 'seeds (3)\tRun\t2026Z --- FAIL: TestX (0.6s)\nseeds (3)\tRun\t2026Z FAIL\tgithub.com/o/r/internal/zz\t10.8s\n'
 was=$(gates); lane batch-drop b2 be && bad "a failure no lane touches dropped one"; has "it says so" 'no lane of b2 touches what failed in run 80'
 [ "$was" = "$(gates)" ] || bad "a gate was pushed"
-: >"$T/state/findings.tsv"; lane watch >/dev/null; grep -q '^b2|gate/b2 FAILED gate: lane.py batch-drop b2 ' <<<"$(cut -f3- "$T/state/findings.tsv" | tr '\t' '|')" ||
+: >"$T/state/findings.tsv"; lane watch >/dev/null; grep -q '^b2|gate/b2 FAILED gate: .*: lane.py batch-drop b2 ' <<<"$(cut -f3- "$T/state/findings.tsv" | tr '\t' '|')" ||
 	bad "the watchdog does not point at batch-drop: $(cat "$T/state/findings.tsv")"
 jobs 'seeds (3)\tRun\t2026Z FAIL internal/bf TestF over part 1/4 of 9 fresh seeds from 5: go test ./cmd/bf, fails at main'"'"'s tip too\nseeds (3)\tRun\t2026Z FAIL\tgithub.com/o/r/internal/zz\t1s\nseeds (3)\tRun\t2026Z FAIL internal/be TestE over part 1/4 of 4 seeds\n'
 lane batch-drop b2 bd && bad "a lane that touches nothing that failed was dropped"; has "the lane that does" 'internal/be failed, which be touches'
