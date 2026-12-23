@@ -183,6 +183,9 @@ dev/lane.py ship x --reviewed 1234567
 dev/lane.py batch x y:1234567
 dev/lane.py plan --go
 dev/lane.py set x stage=review
+dev/lane.py fetch cloud/x
+dev/lane.py publish x
+dev/lane.py restack x
 E2
 check "and asks GitHub nothing" "$(cat "$T/calls")" ""
 [ $fail = 0 ] && echo "cloud-selftest: ok"

@@ -2,7 +2,8 @@
 """lane.py: the table of the work under way, a line a lane (a branch and who works on it).
   lane.py [--all]               the table, the paths two lanes both touch, and what waits for someone; --all: lanes ended over a day ago and every
                                 such path too
-  lane.py set LANE KEY=VALUE... changes a line, or adds it: stage (building review fixing gate landed stopped), next, note, gate (the
+  lane.py set LANE KEY=VALUE... changes a line, or adds it: stage (building review fixing gate landed stopped), next, note, cloud (the
+                                branch its cloud session pushes to), gate (the
                                 name after gate/ of the branch that carries it), branch (default: LANE); an empty value clears one.
                                 stage=landed only when origin/main holds the branch or its gate; --by-hand says it landed in another
                                 form, and the table shows that somebody said so
@@ -30,6 +31,13 @@
                                 after NAME's gate failed: which lanes touch the packages that failed; LANE goes back to fixing and NAME-2, the
                                 batch without it and the lanes stacked on it, ships. Refused when no lane touches them, or LANE does not,
                                 unless --force. After a rebuild that stopped, run it again
+  lane.py fetch cloud/NAME      takes what a cloud session pushed there as lane NAME, without its CLOUD-REPORT.md, which goes to cloud-NAME.md in the
+                                state folder; the stage turns review once the report is there. Again: the commits that are new. Refused when
+                                both sides added some. On starting the session: lane.py set NAME cloud=cloud/NAME, so the table shows its pushes
+  lane.py publish LANE          pushes the lane's commits as a new branch cloud/base-LANE, after the private check, for a cloud session to start on
+  lane.py restack LANE [LANE|gate/NAME|main]
+                                moves the lane's own commits onto what it stands on (fetch and restack record that), after that was rebased or
+                                changed, or onto the one named; a ready lane whose commits it left unchanged stays ready
   lane.py lander LANE           starts the lander of the lane's gate again, after one that died
   lane.py watch [--dry]         looks for what is stuck, every 10 minutes from night-dispatch.sh; it stops and restarts nothing. Each new finding is
                                 a line of findings.tsv in the state folder (time, case, lane or program, what to look at), again after a day,
@@ -127,14 +135,26 @@ def processes():
     return out
 
 
+def pushed(branch):
+    """pushed returns the commit of a branch on origin, as last fetched, or ''."""
+    return git("rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}")
+
+
+def in_cloud(lane):
+    """in_cloud says whether a cloud session works on the lane: one that was fetched with its report has ended."""
+    return bool(lane.get("cloud")) and not lane.get("reported")
+
+
 def life(lane, path, procs, others):
     """life returns when the lane last showed a sign of life, in its worktree or one named after it (<worktree>-review), unless that one is
-    another lane's: others are the worktrees of them all."""
+    another lane's: others are the worktrees of them all. Of a cloud session at work it is its last push, whatever goes on here."""
     def under(p, top):
         return p == top or p.startswith(top + "-")
 
     def ours(p):
         return under(p, path) and not any(under(p, o) for o in others if o != path and under(o, path))
+    if in_cloud(lane):
+        return int(git("log", "-1", "--format=%ct", f"refs/remotes/origin/{lane['cloud']}", "--") or 0)
     seen = [int(git("log", "-1", "--format=%ct", lane["branch"], "--") or 0)]
     if not path:
         return seen[0]
@@ -290,15 +310,16 @@ def must(*a, **k):
     return stop(f"git {a[0]} failed: {out}") if rc else out
 
 
-def same(reviewed, tip, onto):
+def same(reviewed, tip, onto, was=None):
     """same returns nothing when tip is reviewed or a rebase of it that changed no commit, else how the two differ. onto is what tip goes
-    on; a reviewed commit that onto holds already, as it landed meanwhile, may be gone."""
+    on, and was what reviewed went on, when that is another; a reviewed commit that onto holds already, as it landed meanwhile, may be gone."""
     if reviewed == tip:
         return ""
-    merges = must("rev-list", "--merges", tip, reviewed, f"^{onto}")
+    was = was or onto
+    merges = must("rev-list", "--merges", tip, reviewed, f"^{onto}", f"^{was}")
     if merges:
         return f"a merge, which a range-diff leaves out: {merges[:9]}"
-    diff = must("range-diff", "--no-color", "--abbrev=40", f"{onto}..{reviewed}", f"{onto}..{tip}", timeout=300)
+    diff = must("range-diff", "--no-color", "--abbrev=40", f"{was}..{reviewed}", f"{onto}..{tip}", timeout=300)
     held = {l[2:] for l in must("cherry", onto, reviewed).splitlines() if l[0] == "-"}
     odd = []
     for l in diff.splitlines():
@@ -311,8 +332,8 @@ def same(reviewed, tip, onto):
     # A range-diff says only that a binary file differs, not how, and of a new file it shows the text, not that it became a link or a program.
     stat = [l.strip("\n").split("\t", 2) for l in must("log", "--format=", "--numstat", "--no-renames", "-z", f"{onto}..{tip}").split("\0")]
     new = must("diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", f"{onto}...{tip}").split("\0")
-    was, now = files(reviewed), files(tip)
-    odd += [f"file {f}" for f in sorted({l[2] for l in stat if l[:2] == ["-", "-"]} | set(new)) if was.get(f) != now.get(f)]
+    old, now = files(reviewed), files(tip)
+    odd += [f"file {f}" for f in sorted({l[2] for l in stat if l[:2] == ["-", "-"]} | set(new)) if old.get(f) != now.get(f)]
     return "\n".join(odd)
 
 
@@ -350,12 +371,19 @@ def made_on(branch, sha):
     return any(re.match(rf"{sha} (commit|cherry-pick|am|revert|rebase)\b", l) for l in reflog(branch))
 
 
-def patches(commits):
-    """patches returns the patch ids of the commits, the same for a commit and its rebased copy."""
+def patch_ids(commits):
+    """patch_ids returns {commit: patch id}, the same id for a commit and its rebased copy, without the commits that change nothing."""
     if not commits:
-        return set()
+        return {}
     rc, out = run("bash", "-o", "pipefail", "-c", 'git log -p --no-walk --format="commit %H" "$@" -- | git patch-id --stable', "_", *commits, timeout=300)
-    return stop(f"git patch-id failed: {out}") if rc else {l.split()[0] for l in out.splitlines()}
+    if rc:
+        stop(f"git patch-id failed: {out}")
+    ids = {c: p for p, c in (l.split() for l in out.splitlines())}
+    return {c: ids[c] for c in commits if c in ids}
+
+
+def patches(commits):
+    return set(patch_ids(commits).values())
 
 
 def copied(branch, sha):
@@ -364,15 +392,33 @@ def copied(branch, sha):
     return bool(patches([sha]) & patches(made))
 
 
+def stands(l):
+    """stands returns what the table says the lane stands on, {"name": a lane or gate/<name>, "at": the commit}, unless the lane left it since."""
+    on = l.get("on")
+    return on if on and ancestor(on["at"], f"refs/heads/{l['branch']}") else None
+
+
 def beneath(lanes, name, tip, base):
     """beneath returns the lanes not ended whose commits the tip holds and base does not: their review is not this lane's. Where two branches
     part, the commits below are the one's that made the last of them, so a lane stacked on this one is not beneath it, not even when a
     reset put this one at its tip, which its reflog does not show as made here. A commit neither made by that id, as after a rebase of a stack
     and an amend of its last, is this one's when it made a commit with the same patch and the other did not: that a rebase of this one made it
     says nothing, as a rebase carries the commits of the lanes below too. A batch is never beneath: its commits are its members' picks, and a
-    pick made in the second of its lane's own commit is that commit."""
+    pick made in the second of its lane's own commit is that commit.
+    What the table says the lane stands on needs no such guess, and is told also after it was rebuilt without those commits. After
+    a rebase by hand the record still says which commits to look for, by their patch."""
     mine = lanes[name]["branch"]
+    left, on = lanes[name].get("on"), stands(lanes[name])
+    unshipped = {c[2:] for c in must("cherry", base, left["at"]).splitlines() if c[0] == "+"} if left else set()
+    if on and unshipped:
+        low = lanes.get(on["name"])
+        yield on["name"] if low and ancestor(on["at"], f"refs/heads/{low['branch']}") else \
+            f"{on['name']} as it was at {on['at'][:9]} (lane.py restack {name})"
+    elif unshipped and unshipped & {c[2:] for c in must("cherry", tip, left["at"]).splitlines() if c[0] == "-"}:
+        yield f"{left['name']} as it was at {left['at'][:9]}, rebased by hand (lane.py restack {name})"
     for n, l in lanes.items():
+        if on and n == on["name"]:
+            continue
         part = git("merge-base", tip, f"refs/heads/{l['branch']}") if l["stage"] not in ENDED and l["branch"] != mine and not l.get("members") else ""
         # Main's own commits are no lane's, and base may lack some: a gate lands over new ones of blogs/.
         if part and set(must("rev-list", part, "^origin/main").split()) & {c[2:] for c in must("cherry", base, part).splitlines() if c[0] == "+"} and \
@@ -437,14 +483,36 @@ def commit_id(reviewed):
     return full or stop(f"there is no commit {reviewed}")
 
 
+REPORT = "CLOUD-REPORT.md"  # a cloud session's, which never lands
+CLOUD = "+refs/heads/cloud/*:refs/remotes/origin/cloud/*"
+
+
+def need_hosts():
+    if not os.access(ENV["hosts"], os.R_OK):
+        stop(f"no private file {ENV['hosts']}, without which the private check looks for keys and tokens alone: scripts/dev/README.md has its format")
+
+
 def fetch():
-    must("fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/gate/*:refs/remotes/origin/gate/*", timeout=180)
+    all_ = "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/gate/*:refs/remotes/origin/gate/*", CLOUD
+    rc, out = run("git", *all_, timeout=180)
+    if "cannot lock ref" in out:
+        # A cloud/a deleted at GitHub is in the way of a new cloud/a/b. Pruned only then: a lane may stand on a base that is gone there.
+        must("fetch", "-q", "--prune", "origin", CLOUD, timeout=180)
+        rc, out = run("git", *all_, timeout=180)
+    if rc:
+        stop(f"git fetch failed: {out}")
+
+
+def no_report(name, files):
+    if REPORT in files:
+        stop(f"a commit of {name} holds {REPORT}, which never lands: take it out (git rebase -i), and lane.py fetch reads it from the cloud branch")
 
 
 def checked(name, tip, commits, unchecked):
     """checked stops for a lane whose commits change models/ while a configuration they affect has no pass, at tip, that the gate would skip
     on; not with a reason to go on unchecked, which the lane's note keeps."""
     files = files_of(commits)
+    no_report(name, files)
     if not gated_alone(files):
         return
     if unchecked:
@@ -465,8 +533,7 @@ def checked(name, tip, commits, unchecked):
 def ship(name, reviewed, on, pushed=None, unchecked=None):
     l = read()["lanes"].get(name) or stop(f"no lane {name}: lane.py set {name} stage=review")
     members = l.get("members", {})
-    if not os.access(ENV["hosts"], os.R_OK):
-        stop(f"no private file {ENV['hosts']}, without which the private check looks for keys and tokens alone: scripts/dev/README.md has its format")
+    need_hosts()
     path = worktrees().get(l["branch"]) or stop(f"branch {l['branch']} is not checked out in any worktree")
     lock = open(f"{STATE}/runs/ship.lock", "a")
     try:
@@ -599,6 +666,7 @@ def plan(name, reviewed, force, on, old_gate=None):
         if not cs:
             stop(f"{under} holds all of {n} already")
         files = files_of(cs)
+        no_report(n, files)
         if alone := gated_alone(files):
             stop(f"{n} changes {' '.join(alone[:4])}: a protocol lane gates alone, lane.py ship {n}")
         pkgs[n] = {p for p in map(package, files) if p}
@@ -724,7 +792,9 @@ def ready(name, reviewed, unchecked=None):
     fetch()
     if odd := same(full, tip, must("rev-parse", "origin/main")):
         stop(f"{l['branch']} at {tip[:9]} is not what was reviewed at {full[:9]}:\n{odd}\nHave the difference reviewed, then ready it at {tip[:9]}")
-    under = [f"^{git('merge-base', tip, 'refs/heads/' + read()['lanes'][n]['branch'])}" for n in beneath(read()["lanes"], name, tip, "origin/main")]
+    lanes = read()["lanes"]
+    under = [f"^{git('merge-base', tip, 'refs/heads/' + lanes[n]['branch'])}" for n in beneath(lanes, name, tip, "origin/main") if n in lanes]
+    under += [f"^{on['at']}" for on in [stands(l)] if on]
     own = set(must("rev-list", tip, "^origin/main", *under).split())
     checked(name, tip, [c for c in picks({name: tip}, "origin/main")[name] if c in own], unchecked)
     change(name, {"ready": {"commit": full, "at": time.time()} | ({"unchecked": unchecked} if unchecked else {}), "next": "ready: lane.py plan"})
@@ -1024,13 +1094,14 @@ def away(lanes, procs):
 
 
 def quiet(lanes, procs):
-    """A lane somebody works on shows no sign of life for an hour."""
+    """A lane somebody works on shows no sign of life for an hour, or for 3 when a cloud session does, of which only its pushes are seen."""
     trees = worktrees()
     for n, l in lanes.items():
         if l["stage"] in WORKED:
             seen = life(l, trees.get(l["branch"], ""), procs, lane_trees(lanes, trees))
-            if time.time() - max(seen, l["since"]) > HOUR:
-                yield n, f"{l['stage']}, no sign of life for {ago(seen)}: ask its agent, or set its stage"
+            if time.time() - max(seen, l["since"]) > HOUR * (3 if in_cloud(l) else 1):
+                yield n, f"{l['stage']}, {l['cloud']} has not moved for {ago(seen or l['since'])}: read its cloud session, or set its stage" if in_cloud(l) \
+                    else f"{l['stage']}, no sign of life for {ago(seen)}: ask its agent, or set its stage"
 
 
 # Hours after it was sent that a gate may still run, or wait to land once it passed; in any other state half an hour. A gate on one that
@@ -1040,7 +1111,7 @@ PATIENCE = {"running": 3, "passed": 2}
 
 def gates(lanes, procs, keep=True):
     """A lane's gate failed (and why), nothing waits to land it, or it has not landed for hours though its lander lives, which asks again for ever."""
-    rc, out = run("git", "fetch", "-q", "origin", "main")
+    rc, out = run("git", "fetch", "-q", "origin", "main", CLOUD)
     if rc:
         raise OSError(f"git fetch: {out}")
     runs = runs_file()
@@ -1093,7 +1164,7 @@ def jobs(lanes, procs):
 
 def watch(dry):
     lanes, procs, found, unread = read()["lanes"], processes(), {}, {}
-    for case in hung, ledger, away, quiet, gates, requests, jobs, *opscheck.cases(ENV, dry):
+    for case in hung, ledger, away, gates, quiet, requests, jobs, *opscheck.cases(ENV, dry):
         try:
             for who, text in case(lanes, procs, *[False] * (dry and case is gates)):
                 found[f"{case.__name__}\t{who}"] = text
@@ -1156,6 +1227,25 @@ def show_findings(t):
 
 # ---------------------------------------------------------------- the commands
 
+def sign(l, seen):
+    """sign returns a lane's last sign of life as the table shows it."""
+    return ago(seen) if not in_cloud(l) else f"push {ago(seen)}" if seen else "no push"
+
+
+def stacks(lanes, runs):
+    """stacks returns a line for each lane that stands on commits its lower lane no longer has, or on a gate that failed."""
+    for n, l in lanes.items():
+        on = stands(l)
+        if not on or on_main(on["at"]):
+            continue
+        name, low = on["name"], lanes.get(on["name"])
+        if name.startswith("gate/"):
+            if (state := gate(name[5:], runs)[1]).startswith("FAILED"):
+                yield f"{n} stands on {name}, {state}: lane.py restack {n} <the gate made anew, or main>"
+        elif low and not ancestor(on["at"], f"refs/heads/{low['branch']}"):
+            yield f"{n} stands on {name} as it was at {on['at'][:9]}, rebased or changed since: lane.py restack {n}"
+
+
 def show(everything):
     t, runs, trees, procs = read(), runs_file(), worktrees(), processes()
     live, others = {}, lane_trees(t["lanes"], trees)
@@ -1167,7 +1257,7 @@ def show(everything):
         state = f"{l['gate']}: {gate(l['gate'], runs)[1]}" if l.get("gate") else "-"
         if l["stage"] not in ENDED and not state.endswith(": landed"):
             live[n] = l
-        rows.append((n, l["stage"] + " by hand" * bool(l.get("by_hand")), ago(l["since"]), ago(life(l, path, procs, others)) if l["stage"] in WORKED else "-",
+        rows.append((n, l["stage"] + " by hand" * bool(l.get("by_hand")), ago(l["since"]), sign(l, life(l, path, procs, others)) if l["stage"] in WORKED else "-",
                      git("rev-parse", "--short=9", l["branch"], "--").split("\n")[0] or "none", state, l["branch"],
                      os.path.basename(path) or "none", l.get("next") or "-", l.get("note") or "-"))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]) - 1)] + [0]
@@ -1175,6 +1265,8 @@ def show(everything):
         print("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
     for line in overlaps(live, everything):
         print("OVERLAP: " + line)
+    for line in stacks(live, runs):
+        print("STACK: " + line)
     if runs is None:
         print("GATE: no answer from GitHub for over 3 minutes, so a gate's state may be old")
     show_findings(t)
@@ -1191,6 +1283,8 @@ def change(name, pairs):
                 l.pop("ready", None)  # of the stage before
             if k == "gate":
                 l.pop("base", None)  # of the gate before, which ship chose
+            if k == "cloud":
+                l.pop("reported", None)  # set again for a new session, too
             l[k] = v
             if not v:
                 l.pop(k)
@@ -1202,7 +1296,8 @@ def set_(name, args):
     by_hand = "--by-hand" in args
     args = [a for a in args if a != "--by-hand"]
     pairs = dict(a.split("=", 1) for a in args if "=" in a)
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", name) or len(pairs) != len(args) or set(pairs) - {"stage", "next", "note", "gate", "branch"} \
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", name) or len(pairs) != len(args) or set(pairs) - {"stage", "next", "note", "gate", "branch", "cloud"} \
+            or not re.match("cloud/.|$", pairs.get("cloud", "")) \
             or pairs.get("stage", "building") not in STAGES or by_hand and pairs.get("stage") != "landed":
         sys.exit(__doc__)
     l = read()["lanes"].get(name)
@@ -1244,6 +1339,9 @@ def main(a):
         plan_gates(len(a) == 2)
     elif a[0] == "lander" and len(a) == 2:
         lander(a[1])
+    elif a[0] in ("fetch", "publish", "restack"):
+        import lanecloud
+        lanecloud.main(a)
     elif a in (["watch"], ["watch", "--dry"]):
         watch(len(a) == 2)
     elif a == ["listen"]:
@@ -1257,6 +1355,6 @@ if __name__ == "__main__":
         main(sys.argv[1:])
     finally:
         # session.sh names a lane's own session in WT_GUARD_OWNER; the coordinator has none.
-        if sys.argv[1:2] not in (["watch"], ["listen"]) and not os.environ.get("WT_GUARD_OWNER") and not opscheck.listening(STATE):
+        if sys.argv[1:2] not in (["watch"], ["listen"]) and not ENV.get("cloud") and not os.environ.get("WT_GUARD_OWNER") and not opscheck.listening(STATE):
             sys.stdout.flush()
             print("nobody listens to the watchdog: run lane.py listen in the background")
