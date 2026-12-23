@@ -81,7 +81,8 @@ these scripts that should take seconds and still runs after 10 minutes, or such 
 the server; a runner that waiting runs name and that is gone; a lane with no sign of life for an hour; a gate that failed, lost its lander, or has not landed hours after it was sent; under
 1,000 GitHub requests left, or no answer from GitHub in 3 minutes; a launchd job that is not loaded or makes no pass; advice of
 `ci-supply.py` that stands for 30 minutes; a machine that has not answered for a day, refuses our logins on two passes, or answers and got no boxrun for a day while runs
-that fit it waited; a machine or a GitHub runner the list of machines does not have; a workflow check that is due. A new finding is a line of `findings.tsv` in the state folder (time, case, lane or program, what
+that fit it waited; a machine or a GitHub runner the list of machines does not have; a workflow check that is due; a workflow's run on main, on a schedule or for a release's tag that
+failed, until one passes (a rerun gets its chance first; `opscheck.py` lists the workflows left out, with who tells of theirs). A new finding is a line of `findings.tsv` in the state folder (time, case, lane or program, what
 to look at), repeated after a day, with one more line when it clears. The table shows the
 open ones, what the watchdog had no way to read, and when it last ran, as does `loops.sh status`.
 

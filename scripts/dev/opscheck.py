@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
-"""opscheck.py: the daily tools and machines, checked by themselves. The watchdog (lane.py watch) runs its three cases every 10 minutes:
+"""opscheck.py: the daily tools and machines, checked by themselves. The watchdog (lane.py watch) runs its four cases every 10 minutes:
   advice    a line of ci-supply.py --advice that has stood for 30 minutes
   machine   a machine of dev-hosts that has not answered for a day, that refuses our logins on two passes, or that answers and got no boxrun
             for a day while runs that fit what boxrun.sh finds free there waited over 10 minutes; and one that dev-hosts or GitHub's
             runners name otherwise than the list (the file machines) does
   due       no workflow check for 3 days, or for one when the machines, the runners or a workflow changed since: workflow-check.md is its brief
+  red       a workflow's run on main, on a schedule or for a release's tag failed, until one passes; those that tell it elsewhere are RED_ELSEWHERE
 lane.py listen waits for a finding by listen below, and the watchdog shows the user one that stood 30 minutes with nobody listening.
   opscheck.py checked REPORT    a check is done, its findings in REPORT: appends its line (time, setup, numbers of waits.py, REPORT) to
                                 workflow-check.tsv in the state folder
 What the cases remember is runs/opscheck.json there, each answer of a machine a line of runs/answers.tsv."""
-import concurrent.futures, contextlib, glob, os, subprocess, sys, time
+import concurrent.futures, contextlib, datetime, glob, os, subprocess, sys, time
 
 import poll
 from machines import AWAY, NO_LEDGER, REFUSES, free, machines, runners
 
 DEV = os.path.dirname(os.path.abspath(__file__))
 DAY, STANDS, WAITED = 86400, 1800, 600
+# Workflows whose red runs the watchdog leaves alone, and who tells of them.
+RED_ELSEWHERE = {
+    "seeds-main": "a test that fails there gets an issue naming the landings it covers",
+    "sweep": "a seed that fails gets an issue with its replay",
+    "sweep-night": "the same as sweep, and boxrun.sh cancels it for an agent's run",
+}
 PASS = 1500  # two passes of the watchdog at most this far apart are one after the other
 
 
@@ -100,7 +107,37 @@ def cases(env, dry):
         if age > 3 * DAY or age > DAY and changed:
             yield "workflow check", f"the last was {age / DAY:.0f} d ago{', and since then changed: ' + ', '.join(changed) if changed else ''}: " \
                                     "start a session with the brief scripts/dev/workflow-check.md"
-    return advice, machine, due
+    def red(lanes, procs):
+        """red tells of a failure once it stood for two passes, as a rerun, which keeps the run's id, may be about to start; one followed by
+        another run that passed is told too. What it remembers outlives the run in poll.py's file, which holds the newest 100."""
+        open_, told = kept.setdefault("red", {}), kept.setdefault("red_told", {})
+        brief = []
+        with contextlib.suppress(poll.Old):  # requests tells that
+            for r in sorted(poll.read(env)["runs"], key=lambda r: r["id"]):
+                name, branch = os.path.splitext(os.path.basename(r["path"]))[0], r["head_branch"] or ""
+                by_hand = r["event"] == "workflow_dispatch" and (branch != "main" or r["display_title"] != name)  # a commit of an agent's
+                if name in RED_ELSEWHERE or by_hand or r["event"] == "pull_request" or branch.startswith(("gate/", "try/")):
+                    continue
+                who = name if branch == "main" else f"{name} {branch}"
+                f = open_.get(who, {"id": 0, "passes": 0})
+                if r["status"] != "completed":
+                    if r["id"] == f["id"] and f["passes"] < 2:
+                        f["passes"] = -1  # it is being rerun: its new end starts the count again
+                elif r["conclusion"] == "success" and r["id"] >= f["id"] > 0:
+                    if r["id"] > f["id"] and f["passes"] < 2:
+                        brief.append((who, f"{f['text']}; a later run passed"))
+                    told[who] = max(told.get(who, 0), f["id"])
+                    del open_[who]
+                elif r["conclusion"] in ("failure", "timed_out", "startup_failure") and r["id"] > max(f["id"], told.get(who, 0)):
+                    at = datetime.datetime.fromisoformat(r["run_started_at"].replace("Z", "+00:00")).astimezone().strftime("%m-%d %H:%M")
+                    open_[who] = {"id": r["id"], "passes": f["passes"], "text": f"its run of {at} failed: gh run view {r['id']} --log-failed"}
+        for f in open_.values():
+            f["passes"] += 1
+        keep()
+        yield from brief
+        yield from ((who, f["text"]) for who, f in open_.items() if f["passes"] >= 2)
+
+    return advice, machine, due, red
 
 
 def registered(env):

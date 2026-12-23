@@ -50,7 +50,7 @@ r remote add origin "$T/origin.git"; r push -q origin main; r fetch -q origin
 polled() {
 	rm -f "$T/state/runs/github.json"; [ ! -e "$T/refused" ] || return 0
 	jq --argjson now "$(date +%s)" --argjson left "$(cat "$T/left" 2>/dev/null || echo 4000)" --slurpfile j <(cat "$T/jobs.json" 2>/dev/null || echo '{"jobs": []}') \
-		--arg on "$(cat "$T/online" 2>/dev/null)" '{at: $now, left: $left, reset: 0, runs: .workflow_runs, jobs: ([.workflow_runs[] | select(.status != "completed") | {key: "\(.id)", value: [$j[0].jobs[] | {labels: [], created_at: "2026-12-22T00:00:00Z"} + .]}] | from_entries),
+		--arg on "$(cat "$T/online" 2>/dev/null)" '{at: $now, left: $left, reset: 0, runs: [.workflow_runs[] | {event: "push", display_title: "x", run_started_at: "2026-12-22T00:00:00Z"} + .], jobs: ([.workflow_runs[] | select(.status != "completed") | {key: "\(.id)", value: [$j[0].jobs[] | {labels: [], created_at: "2026-12-22T00:00:00Z"} + .]}] | from_entries),
 		runners: [{status: (if $on == "" then "offline" else "online" end), labels: [{name: "rs-mac"}]}]}' \
 		"$T/runs.json" >"$T/state/runs/github.json"
 }

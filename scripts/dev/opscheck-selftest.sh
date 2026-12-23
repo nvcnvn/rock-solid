@@ -57,7 +57,7 @@ mv "$T/machines.was" "$T/machines"; mv "$T/hosts.was" "$T/hosts"; rm "$T/waits" 
 [ ! -d "$here/../../tools/fleet" ] || { out=$(cd "$here/../.." && HOME=$(eval echo "~$(id -un)") go run ./tools/fleet status -dir "$T/fleet" 2>&1); has "the fleet" '^shed '; }
 
 # The watchdog: what it told now, of these cases.
-watch() { : >"$T/state/findings.tsv"; "$dev/lane.py" watch >"$T/out" 2>&1; out=$(cut -f2- "$T/state/findings.tsv" | tr '\t' '|' | grep -E '^(advice|machine|due|unread)'); }
+watch() { : >"$T/state/findings.tsv"; "$dev/lane.py" watch >"$T/out" 2>&1; out=$(cut -f2- "$T/state/findings.tsv" | tr '\t' '|' | grep -E '^(advice|machine|due|red|unread)'); }
 back() { python3 - "$@" <<'P'
 import json, os, sys, time
 p = os.environ["T"] + "/state/runs/opscheck.json"
@@ -103,6 +103,28 @@ run 900 hosted 3; back ran=20; watch; [ -z "$out" ] || bad "a run 20 hours ago"
 back ran=30; watch; has "a day without a run" '^machine\|shed\|it answers and got no boxrun for 1 d, while 1 runs that fit it waited'
 run 5 shed 2; watch; has "it got a run" '^machine\|shed\|cleared'
 [ "$(tail -1 "$T/state/runs/answers.tsv" | cut -f2-)" = "shed	1" ] || bad "its answers are not kept"
+
+# A run that failed on main. on: poll.py's file with the runs named, each ID:WORKFLOW:EVENT:BRANCH:STATUS[:CONCLUSION].
+checked "$(hours 40)" "$setup"; watch
+on() { github 2; jq '.runs = [$ARGS.positional[] | split(":") | {id: (.[0] | tonumber), display_title: (if .[2] == "push" then "a change" elif .[2] == "agent" then "\(.[1]) try/x 1" else .[1] end),
+	path: ".github/workflows/\(.[1]).yml", event: (if .[2] == "agent" then "workflow_dispatch" else .[2] end), head_branch: .[3], status: .[4], conclusion: .[5], run_started_at: "2026-12-22T00:00:00Z"} | .name = .display_title]' \
+	--args "$@" <"$T/state/runs/github.json" >"$T/on" && mv "$T/on" "$T/state/runs/github.json"; watch; }
+bad5=5:release:push:main:completed:failure
+on $bad5; [ -z "$out" ] || bad "a failure is told before a rerun had time to start"
+on $bad5; [ "$(sed -E 's/of .* failed/of X failed/' <<<"$out")" = "red|release|its run of X failed: gh run view 5 --log-failed" ] || bad "a failed run on main"
+on $bad5 6:release:push:main:completed:failure 7:release:push:main:in_progress; [ -z "$out" ] || bad "told twice"
+on; [ -z "$out" ] || bad "a failure the file no longer holds clears"
+on 6:release:push:main:completed:cancelled 8:release:push:main:completed:success; has "one passed" '^red\|release\|cleared'
+on $bad5 6:release:push:main:completed:failure 8:release:push:main:completed:success; [ -z "$out" ] || bad "an old failure is told again"
+on 11:posix:schedule:main:completed:failure; on 11:posix:schedule:main:in_progress; on 11:posix:schedule:main:completed:success; on; [ -z "$out" ] || bad "a rerun that passed"
+on 12:posix:schedule:main:completed:failure; on 12:posix:schedule:main:in_progress; on 12:posix:schedule:main:in_progress; on 12:posix:schedule:main:completed:failure; [ -z "$out" ] || bad "a rerun under way"
+on 12:posix:schedule:main:completed:failure; has "a rerun that failed too" '^red\|posix\|its run of .*view 12 '
+on 13:posix:workflow_dispatch:main:completed:success; has "one started by hand passed" '^red\|posix\|cleared'
+on 14:release:push:main:completed:failure 15:release:push:main:completed:success; has "a failure between two passes of the watchdog" '^red\|release\|.*view 14 .*; a later run passed$'
+on 16:release:push:v0.1.0:completed:failure; on 17:release:push:main:completed:success; has "a tag's release, which main's does not clear" '^red\|release v0.1.0\|'
+set -- 21:seeds-main:schedule:main:completed:failure 22:gate:push:gate/x:completed:failure 23:try:agent:main:completed:failure 24:models:agent:main:completed:failure 25:gate:pull_request:fix:completed:failure
+on "$@"; on "$@"; [ -z "$out" ] || bad "red elsewhere, or not main's"
+on 26:release:push:v0.1.0:completed:success; github 2; watch
 
 # Who listens. A command of the coordinator says that nobody does, a lane's own does not, nor does one while a listener lives.
 nobody='^nobody listens to the watchdog: run lane.py listen in the background$'
