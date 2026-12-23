@@ -63,7 +63,7 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 		if o.req.Opcode != fuseproto.OpRelease || o.step != 1 {
 			continue
 		}
-		fenced := o.mreq.Session != m.cfg.Session
+		fenced := o.session != m.cfg.Session
 		switch {
 		case !fenced:
 			dst = append(dst, Handle{Fh: o.req.Fh, Ino: o.req.NodeID, Unheld: true})

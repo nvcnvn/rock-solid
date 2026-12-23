@@ -325,6 +325,10 @@ type Machine struct {
 	// their keys, but each owner's process relies on its lock until it lets go, and may write
 	// meanwhile through a file it opens under the next session, so the mount changes nothing.
 	leftLocks []Lock
+	// firstSent are the sessions the mount left with requests in hand, lastID the highest number of
+	// a request the machine took.
+	firstSent []FirstSent
+	lastID    uint64
 }
 
 type op struct {
@@ -378,8 +382,10 @@ type op struct {
 	slot     uint32
 	attr     meta.Attr
 	mreq     meta.Request
-	fs       meta.FS
-	errno    fuseproto.Errno
+	// session is the mount's when it took the request.
+	session uint64
+	fs      meta.FS
+	errno   fuseproto.Errno
 	// asked is a CREATE that asked for its opener's credentials, known that it has them in creds;
 	// trunc one with O_TRUNC that truncates the file it opens as a SETATTR of size 0 would.
 	asked, known, trunc bool
@@ -624,7 +630,9 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 
 // mutating gives o's Txns its replay key.
 func (m *Machine) mutating(o *op) {
-	o.mreq = meta.Request{Session: m.cfg.Session, Mount: m.cfg.Mount, ID: o.req.Unique &^ fuseproto.UniqueResend}
+	id := o.req.Unique &^ fuseproto.UniqueResend
+	o.session, m.lastID = m.cfg.Session, max(m.lastID, id)
+	o.mreq = meta.Request{Session: m.firstSession(id), Mount: m.cfg.Mount, ID: id}
 	o.fs.Volume, o.fs.CaseIndex, o.fs.Req = m.cfg.Volume, m.cfg.CaseIndex, &o.mreq
 }
 
@@ -743,7 +751,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		// A metadata restore waits for the sessions before it to be fenced, so what one of them sent
 		// must not reach the restored group: a mkdir would give lost files' inode numbers again. Only a
 		// reservation is of no session: it carries no replay record and no lock's session, and is no settle.
-		if o.fs.Txn.Replay == nil && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.mreq.Session) == m.cfg.Session {
+		if o.fs.Txn.Replay == nil && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.session) == m.cfg.Session {
 			m.sendTxn(o, out)
 			return
 		}

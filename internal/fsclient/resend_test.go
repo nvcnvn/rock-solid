@@ -2,6 +2,8 @@ package fsclient
 
 import (
 	"bytes"
+	"encoding/binary"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -33,6 +35,20 @@ func (h *mount) drainHeld() {
 func (h *mount) restart() {
 	h.m = New(h.m.cfg)
 	h.m.left = meta.SessionLease
+}
+
+// restartLost restarts the mount's daemon after its session lapsed, so it serves under a new one,
+// with the requests the kernel resends read.
+func (h *mount) restartLost(resent ...uint64) {
+	old := h.m
+	h.restart()
+	h.m.firstSent = old.firstSent
+	h.m.cfg.Session++
+	g := &Mount{m: h.m, session: h.m.cfg.Session}
+	for _, u := range resent {
+		g.waiting = append(g.waiting, waitingFrame{frame: binary.LittleEndian.AppendUint64(make([]byte, 8), u|fuseproto.UniqueResend)})
+	}
+	g.leaves(old.cfg.Session)
 }
 
 // resend sends r again as the kernel does after a restart.
@@ -564,5 +580,76 @@ func TestAResentCreateOfAFileThatExistsOpensItThoughAnAnswerIsLost(t *testing.T)
 				t.Fatalf("the resent create answered inode %#x, want %#x", e.NodeID, ino)
 			}
 		})
+	}
+}
+
+// A daemon away longer than its lease leaves its successor a new session, and one that dies on a
+// call dies again on it when the kernel resends it. However many do, whether the call was done
+// before the first died or under a later one, it answers as if done once, and leaves alone what
+// another node put under a name it took away.
+func TestACallResentByDaemonsThatLostTheirSessionsIsDoneOnce(t *testing.T) {
+	in := func(op fuseproto.Opcode, name string) fuseproto.Request {
+		return fuseproto.Request{Opcode: op, NodeID: meta.RootInode, Name: []byte(name)}
+	}
+	with := func(r fuseproto.Request, set func(r *fuseproto.Request)) fuseproto.Request {
+		set(&r)
+		return r
+	}
+	calls := map[string]fuseproto.Request{
+		"create":  with(in(fuseproto.OpCreate, "new"), func(r *fuseproto.Request) { r.Mode, r.Flags = 0o644, oExcl|1 }),
+		"mkdir":   in(fuseproto.OpMkdir, "new"),
+		"symlink": with(in(fuseproto.OpSymlink, "new"), func(r *fuseproto.Request) { r.NewName = []byte("x") }),
+		"mknod":   with(in(fuseproto.OpMknod, "new"), func(r *fuseproto.Request) { r.Mode = uint32(meta.ModeFile | 0o644) }),
+		"link":    in(fuseproto.OpLink, "new"),
+		"unlink":  in(fuseproto.OpUnlink, "f"),
+		"rmdir":   in(fuseproto.OpRmdir, "d"),
+		"rename": with(in(fuseproto.OpRename, "f"), func(r *fuseproto.Request) {
+			r.NewDir, r.NewName = meta.RootInode, []byte("moved")
+		}),
+	}
+	for name, call := range calls {
+		for kills := 1; kills <= 3; kills++ {
+			// done is the daemon, by the kills before it, whose Txn is the first the store applies.
+			for done := range kills {
+				t.Run(fmt.Sprintf("%s/%d kills/done by daemon %d", name, kills, done+1), func(t *testing.T) {
+					h := newMount(t, Config{})
+					f, fh := h.create(meta.RootInode, "f")
+					h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: f, Fh: fh}))
+					g, _ := h.create(meta.RootInode, "g")
+					h.mkdir(meta.RootInode, "d")
+					r := call
+					if r.Opcode == fuseproto.OpLink {
+						r.OldNodeID = f
+					}
+					taken := string(r.Name) == "f"
+					h.held = true
+					for k := range kills {
+						if k == 0 {
+							r.Unique = h.send(r)
+						} else {
+							h.resend(r)
+						}
+						if k == done {
+							h.drainHeld()
+							if taken {
+								h.linkAgain(g, "f")
+							}
+						} else if k > done {
+							h.drainHeld()
+						}
+						h.reads, h.sent = nil, nil
+						h.restartLost(r.Unique)
+					}
+					h.held = false
+					h.ok(h.resend(r))
+					if !taken {
+						return
+					}
+					if e := h.entry(h.lookup(meta.RootInode, "f")); e.NodeID != g {
+						t.Fatalf("f names %#x, not the %#x another node put there", e.NodeID, g)
+					}
+				})
+			}
+		}
 	}
 }

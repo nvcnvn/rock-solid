@@ -47,9 +47,9 @@ func TestReview301VersionsAboveAndAtThisRelease(t *testing.T) {
 	if _, err := ReadState(fd); !errors.As(err, &n) || n.Version != stateVersion+2 || n.Older != 4 {
 		t.Fatalf("version %d newest: %v", stateVersion+2, err)
 	}
-	lockState := AppendState(nil, &State{Seq: 7, Session: 7, Locks: []fsclient.Lock{{Ino: 9, Owner: 3, End: 9, Mode: meta.LockShared}}, Floor: 4})
+	lockState := AppendState(nil, &State{Seq: 7, Session: 7, Locks: []fsclient.Lock{{Ino: 9, Owner: 3, End: 9, Mode: meta.LockShared}}, Floor: 4, FirstSent: []fsclient.FirstSent{{Session: 5, Last: 6}}})
 	if lockState[0] != stateVersion {
-		t.Fatalf("a lock floor state is version %d", lockState[0])
+		t.Fatalf("a state with a session left is version %d", lockState[0])
 	}
 	if _, err := unix.Pwrite(fd, lockState, stateSlot); err != nil {
 		t.Fatal(err)

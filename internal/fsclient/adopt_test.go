@@ -211,6 +211,49 @@ func TestAFencedResumedSessionsHandlesAreAdoptedFenced(t *testing.T) {
 	}
 }
 
+// Each start whose resumed session was fenced hands its successor the session every request still in
+// hand was first sent under, and drops it once the last of them is answered.
+func TestTheSessionsResentRequestsWereFirstSentUnderAreHandedOn(t *testing.T) {
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	start := func(resumes, takes uint64, sent []FirstSent, uniques ...uint64) *Mount {
+		g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+		g.Resume(resumes, 9, fuseproto.Params{}, nil, nil, 0)
+		g.ResumeFirstSent(sent)
+		for _, u := range uniques {
+			fr := fuseproto.AppendRequest(nil, &fuseproto.Request{Opcode: fuseproto.OpMkdir, Unique: u, NodeID: meta.RootInode, Name: []byte("d")})
+			if err := g.Request(ctx, 0, fr, &MountOutput{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		g.SetSession(ctx, takes, meta.SessionLease, &MountOutput{})
+		return g
+	}
+	const again = fuseproto.UniqueResend
+	b := start(7, 8, nil, 4|again, 6|again, 8)
+	if got, want := b.FirstSent(nil), []FirstSent{{Session: 7, Last: 6}}; !slices.Equal(got, want) {
+		t.Fatalf("the first successor hands on %+v, want %+v", got, want)
+	}
+	c := start(8, 9, b.FirstSent(nil), 6|again, 8|again, 10)
+	if got, want := c.FirstSent(nil), []FirstSent{{Session: 7, Last: 6}, {Session: 8, Last: 8}}; !slices.Equal(got, want) {
+		t.Fatalf("the second successor hands on %+v, want %+v", got, want)
+	}
+	for id, want := range map[uint64]uint64{6: 7, 8: 8, 10: 9} {
+		if got := c.m.firstSession(id); got != want {
+			t.Fatalf("request %d is asked for under session %d, want %d", id, got, want)
+		}
+	}
+	d := start(9, 9, c.FirstSent(nil), 8|again)
+	d.Flush(ctx, &MountOutput{}, nil, func() {}, func([]byte) {})
+	if got, want := d.FirstSent(nil), []FirstSent{{Session: 8, Last: 8}}; !slices.Equal(got, want) {
+		t.Fatalf("with request 8 alone in hand the third hands on %+v, want %+v", got, want)
+	}
+	if e := start(9, 9, d.FirstSent(nil)); len(e.FirstSent(nil)) != 1 {
+		t.Fatal("a session is dropped before the pass's replies are written")
+	} else if e.Flush(ctx, &MountOutput{}, nil, func() {}, func([]byte) {}); len(e.FirstSent(nil)) != 0 || !e.m.changed {
+		t.Fatalf("with no request in hand the mount hands on %+v, its state changed %v", e.FirstSent(nil), e.m.changed)
+	}
+}
+
 // A successor whose resumed session was fenced keeps its predecessor's locks as left, those left
 // already included, and lists them for its own successor: their processes still rely on them.
 func TestAFencedResumedSessionsLocksAreKeptLeft(t *testing.T) {
