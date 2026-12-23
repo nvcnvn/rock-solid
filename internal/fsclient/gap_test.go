@@ -113,6 +113,7 @@ func TestARaiseOverADeadClientsUncommittedBytesReadsZeros(t *testing.T) {
 				if own {
 					h.successor(h.m.Handles(nil), nil)
 					fh = h.open(ino).Fh
+					h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
 				}
 				h.m.plant.unsettled = planted
 				c.call(h, ino, fh)
