@@ -316,6 +316,9 @@ purge/ci-drain-owner.cfg	8
 purge/ci-drain.cfg	83
 purge/ci-extend.cfg	29
 purge/ci-fence.cfg	214
+purge/ci-grow-cut.cfg	112
+purge/ci-grow.cfg	91
+purge/ci-grow-up.cfg	356
 purge/ci-held-cut.cfg	33
 purge/ci-held.cfg	118
 purge/ci-hole.cfg	113
@@ -334,6 +337,10 @@ purge/neg-extend-over-purge.cfg	1
 purge/neg-extend-unsettled.cfg	2
 purge/neg-forget-first-only.cfg	65
 purge/neg-grace-by-time.cfg	1
+purge/neg-grow-reads-disk.cfg	1
+purge/neg-grow-uncleared.cfg	2
+purge/neg-grow-unread.cfg	20
+purge/neg-grow-unversioned.cfg	11
 purge/neg-handle-on-first-answer.cfg	1
 purge/neg-look-held.cfg	22
 purge/neg-look-unread.cfg	36
