@@ -841,13 +841,27 @@ class Run:
             if rc == 0:
                 return time.monotonic() - began
             if self.problem:
-                return None
+                raise Failed(self.problem)
             if time.monotonic() > end:
                 if damped or not re.search("flap damping holds|within flap_window", text):
-                    shutil.copy(f"{self.dir}/status-last.txt", f"{self.dir}/status-unhealthy.txt")
+                    with open(f"{self.dir}/status-unhealthy.txt", "w") as f:
+                        f.write(text + "\n" + self.pressure())
                     raise Failed(f"{what} is not healthy after {time.monotonic() - began:.0f} s: status-unhealthy.txt")
                 damped, end = True, end + FLAP
             time.sleep(5)
+
+    def pressure(self):
+        """Why disks were marked, and how short of cpu and disk each machine's share was: a starved node misses its heartbeats."""
+        said = ""
+        for m in self.ms:
+            try:
+                r = m.ask("sh", 60, timeout=40, script=f"""rock-solid explain disk {m.i} -nodes {self.admins} -kubectl none | grep -v '^raw' | head -25
+                    c=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup); grep -E 'usage_usec|throttled' $c/cpu.stat | tr '\\n' ' '; echo
+                    for k in cpu io memory; do echo "$k $(grep some $c/$k.pressure)"; done; uptime""")
+                said += f"---- disk {m.i}, asked on {m.name}\n{r['out']}"
+            except (Down, Failed) as e:
+                said += f"---- {m.name}: {e!r}\n"
+        return said
 
     # The load.
     def loads(self):
@@ -982,9 +996,8 @@ class Run:
                 self.log(f"{m.name} went out of reach in the middle of it")
                 continue
             took = self.healthy(f"the cluster after {p['kind']} on {m.name}")
-            if took is not None:
-                f["healthy"] = round(took)
-                self.log(f"healed; healthy after {took:.0f} s")
+            f["healthy"] = round(took)
+            self.log(f"healed; healthy after {took:.0f} s")
 
     def during(self, f):
         """The operator's views half a minute into a fault, when a call still waiting is past every failover."""
@@ -1202,7 +1215,7 @@ class Run:
         lines += [f"  why: {self.problem}"] if self.problem else []
         for f in ("status-unhealthy.txt", "status.txt"):  # the logs may be on a machine that goes away
             if self.problem and os.path.exists(f"{self.dir}/{f}"):
-                lines += [f"  {f}:"] + ["    " + l[:300] for l in open(f"{self.dir}/{f}").read().splitlines()[:25]]
+                lines += [f"  {f}:"] + ["    " + l[:300] for l in open(f"{self.dir}/{f}").read().splitlines()[:110]]
         lines += [f"  {n} was gone {s / 60:.0f} min" for n, s in gone.items()] + [f"  no round of {k}" for k in idle]
         bare = [m.name for m in self.ms if not m.mount]
         lines.append(f"  mounts: {', '.join(m.name for m in self.ms if m.mount) or 'none'}" + (f"; NONE ON {', '.join(bare)}" if bare else ""))
