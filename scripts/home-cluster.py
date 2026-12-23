@@ -842,6 +842,7 @@ class Run:
                 return time.monotonic() - began
             if self.problem:
                 raise Failed(self.problem)
+            self.sample(time.monotonic() - began)
             if time.monotonic() > end:
                 if damped or not re.search("flap damping holds|within flap_window", text):
                     with open(f"{self.dir}/status-unhealthy.txt", "w") as f:
@@ -849,6 +850,24 @@ class Run:
                     raise Failed(f"{what} is not healthy after {time.monotonic() - began:.0f} s: status-unhealthy.txt")
                 damped, end = True, end + FLAP
             time.sleep(5)
+
+    def sample(self, after):
+        """Diagnosis of stopped PGs: every storage node's own facts and some PGs' views, each 10 s while unhealthy."""
+        if after < getattr(self, "sampled", -1) + 10 and after >= getattr(self, "sampled", -1):
+            return
+        self.sampled = after
+        os.makedirs(f"{self.dir}/views", exist_ok=True)
+        n = f"rock-solid %s -nodes {self.admins} -kubectl none"
+        script = "\n".join(f"echo '==== {c}'; " + n % c for c in ("status", "explain pg 1.0", "explain pg 1.1", "explain pg 1.2", "facts --diff", "facts node-11", "facts node-12", "facts node-13"))
+        for m in self.ms:
+            if not any(f["on"] == m.name and f["healed"] is None for f in self.faults):
+                try:
+                    text = m.ask("sh", 60, script=script, timeout=50)["out"]
+                except (Down, Failed):
+                    continue
+                with open(f"{self.dir}/views/{time.strftime('%H%M%S')}-{after:.0f}s.txt", "w") as f:
+                    f.write(text)
+                return
 
     def pressure(self):
         """What an unwell cluster's status leaves open: a PG's own view, why disks were marked, whether a mount still reads, what the
@@ -862,10 +881,12 @@ class Run:
                 said += f"---- {m.name}: {e!r}\n"
         for m in self.ms:
             try:
-                r = m.ask("sh", 90, timeout=80, script=f"""rock-solid explain disk {m.i} -nodes {self.admins} -kubectl none | grep -v '^raw' | head -25
+                r = m.ask("sh", 320, timeout=300, script=f"""rock-solid explain disk {m.i} -nodes {self.admins} -kubectl none | grep -v '^raw' | head -25
                     c=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup); grep -E 'usage_usec|throttled' $c/cpu.stat | tr '\\n' ' '; echo
                     for k in cpu io memory; do echo "$k $(grep some $c/$k.pressure)"; done; uptime
                     [ ! -d mnt/w ] || {{ f=$(timeout 10 find mnt/w -type f -size +0 | head -1); timeout 20 dd if="$f" of=/dev/null iflag=direct bs=4k count=1 2>&1 | tail -1; echo "a direct read of $f: exit ${{PIPESTATUS[0]}}"; }}
+                    [ ! -d mnt/w ] || for f in $(timeout 10 find mnt/w -type f -size +0 | shuf -n 20 --random-source=/dev/zero); do timeout 10 dd if="$f" of=/dev/null iflag=direct bs=4k count=1 2>/dev/null; echo "a direct read: exit $?"; done | sort | uniq -c | head -20
+                    [ ! -d mnt/w ] || for i in 1 2 3; do timeout 10 dd if=/dev/zero of=mnt/probe-{m.i}-$i bs=4k count=1 conv=fsync 2>&1 | tail -1; done
                     tail -n 15 logs/storage.log""")
                 said += f"---- disk {m.i}, asked on {m.name}\n{r['out']}"
             except (Down, Failed) as e:
@@ -1187,7 +1208,12 @@ class Run:
         """Every daemon's log, recorder and support bundle, packed into the output: a hosted runner's disk goes away with it.
         Only for nodes of one machine, as that output is public."""
         keep = [f for f in sorted(os.listdir(self.dir)) if f.endswith((".txt", ".json", ".log"))] + [f"{m.name}/logs" for m in self.ms if os.path.isdir(f"{self.dir}/{m.name}/logs")]
-        packed = subprocess.run(["tar", "-cJ", "-C", self.dir, *keep], stdout=subprocess.PIPE, check=False).stdout
+        keep += ["views"] if os.path.isdir(f"{self.dir}/views") else []
+        newer = time.strftime("%F %T", time.localtime(time.time() - 1500))
+        for less in ([], ["--exclude=bundle.tar.gz"], ["--exclude=bundle.tar.gz", "--exclude=rec-client", f"--newer-mtime={newer}"], ["--exclude=bundle.tar.gz", "--exclude=rec-*"]):
+            packed = subprocess.run(["tar", "-cJ", *less, "-C", self.dir, *keep], stdout=subprocess.PIPE, check=False).stdout
+            if len(packed) <= 30 << 20:
+                break
         if len(packed) > 30 << 20:
             self.log(f"the logs are {len(packed) >> 20} MiB packed, too long to print")
             return
