@@ -213,6 +213,11 @@ recall/neg-grant-keeps-attrs	fsclient.lockKeepsAttrs	TestPlantedBugsFailTheMixed
 recall/neg-grant-keeps-size	fsclient.lockKeepsSize	TestAReadUnderTheLockWithNoGetattrSeesThePreviousHoldersRelease
 recall/neg-grant-trunc-held-size	fsclient.truncHeldSize	TestReviewATruncateUnderTheLockCutsThePreviousHoldersBytes
 recall/neg-keep-cache	open	Cache modes under the seeded run
+recall/neg-late-attrs	fsclient.lateReadTaken	TestALateReadsAttributesTakenCutARead
+recall/neg-late-commit	fsclient.lateTxnTaken	TestALateAnswerOfTheNodesOwnTxnTakenCutsARead
+recall/neg-late-call	fsclient.cutUnmarked	TestACutBroughtUnmarkedLosesTheNextWriteToThePurge
+recall/neg-late-drain	fsclient.ctimeAlone	TestACtimeRaisedAloneLosesAWriteToThePurge
+recall/neg-late-rename	fsclient.ctimeAlone	TestACtimeRaisedAloneHidesTheNodesFsync
 recall/neg-leave-ws-early	open	Cache modes under the seeded run
 recall/neg-local-size	open	Recalls at the daemon
 recall/neg-no-drop	open	Cache modes under the seeded run

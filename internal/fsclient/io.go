@@ -304,8 +304,11 @@ func (m *Machine) raised(o *op, out *Output) {
 		o.step = writeLanded
 		m.landed(o, n, out)
 	case -1:
-		n.attr = o.attr
-		m.change(n)
+		// Its Txn compares no mtime, which another node's commit may have moved.
+		o.attr.Mtime = max(o.attr.Mtime, n.attr.Mtime)
+		if !m.passed(n, &o.attr) {
+			m.bring(n, &n.attr, &o.attr)
+		}
 		m.answered(o, trace.FileCommitted, o.attr.Size)
 		n.step = min(maxRaise, max(n.step, 1)*2)
 		m.landed(o, n, out)
@@ -645,8 +648,8 @@ func (m *Machine) still(a *meta.DrainAsk, chunk uint32, out *Output) {
 // entry cuts none: the answer names the end of them, its mark, which no write moves until the entry
 // is gone. The mark leaves out the size the node holds, as a truncate that freed nothing may have
 // lowered the stored one since. The owner sends an ask again until it counts the answer, so one may
-// come after the purge ran, when the bytes past the size are writes acknowledged since. A size it
-// showed the kernel that they lower drops the kernel's attributes, as lower does.
+// come after the purge ran, when the bytes past the size are writes acknowledged since. A size the
+// kernel holds past theirs, the node's own or one another call lowered already, drops its attributes.
 func (m *Machine) drain(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
@@ -685,7 +688,7 @@ func (m *Machine) drain(o *op, out *Output) {
 				n.written = 0
 			}
 			m.noted(o, trace.FileDrained, ino, n.attr.Size, cuts)
-			if shown(n).Size < was {
+			if shown(n).Size < max(was, n.size) {
 				out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
 			}
 		} else {
@@ -740,6 +743,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		if o.again || n.attr.Mode == 0 {
 			m.get(o, 0, ino, meta.InodeAttr, nil, out)
+			o.fetch = m.seq
 			m.purge(o, ino, false, out)
 			o.step = 1
 			return
@@ -797,8 +801,7 @@ func (m *Machine) commit(o *op, out *Output) {
 			m.rerun(o, EIO, out)
 			return
 		}
-		n.stored(&o.attr)
-		m.change(n)
+		m.stored(n, &o.attr)
 		m.committed(o, n)
 		m.answered(o, trace.FileCommitted, o.attr.Size)
 		m.empty(o, out)
@@ -808,7 +811,7 @@ func (m *Machine) commit(o *op, out *Output) {
 // committed ends n's claim on its writes once o's Txn, which counted o.writes of them, committed them
 // all.
 func (m *Machine) committed(o *op, n *node) {
-	if (n.writes == o.writes || m.plant.answerClearsLater) && n.written <= n.attr.Size {
+	if (n.writes == o.writes || m.plant.answerClearsLater) && n.written <= o.attr.Size {
 		n.wrote, n.written, m.changed = false, 0, true
 	}
 }

@@ -222,10 +222,18 @@ func (m *Machine) setxattr(o *op, out *Output) {
 	case -1:
 		if n := m.nodes[ino]; n != nil {
 			n.xUntil = 0
-			if !o.replayed {
-				n.attr.Ctime = max(o.attr.Ctime+1, o.now)
+			a := o.attr
+			a.Ctime = max(a.Ctime+1, o.now)
+			switch {
+			case m.plant.ctimeAlone:
+				n.attr.Ctime = a.Ctime
+				m.change(n)
+			case o.replayed || a.Mode&meta.ModeType == meta.ModeDir:
+				// Its Txn did not check that a is what it changed.
+				m.change(n)
+			case !m.passed(n, &a):
+				m.take(n, &o.attr, &a, o.now)
 			}
-			m.change(n)
 		}
 		m.empty(o, out)
 	}

@@ -62,6 +62,8 @@ type node struct {
 	// file's purge entry absent: while cleared is not past lowered, an extension waits for the
 	// purge a truncate the node took may have left pending.
 	lowered, cleared uint64
+	// taken is the sequence at which the node last took attributes, a fetch's or its own Txn's.
+	taken uint64
 	// xattrs are the heads of the xattrs read with its attributes, held in xbuf until xUntil;
 	// xall says they are all of them.
 	xattrs []meta.KV
@@ -128,11 +130,32 @@ func (n *node) transfer(r *fuseproto.Request, now int64, direct bool) {
 	}
 }
 
+// bring stores in n attributes a, as a read brought them or a Txn of the node's own left them. from is
+// what they started from: a itself for a read, what the Txn read for itself, or n's own, &n.attr. When
+// n holds others another node changed the file, and may have cut it with the purge still to come: the
+// drain of that cut finds n holding its size already, so it is marked here (lowered).
+func (m *Machine) bring(n *node, from, a *meta.Attr) {
+	if n.attr != *from && (from == a || !m.plant.cutUnmarked) {
+		n.lowered = m.seq
+	}
+	n.attr = *a
+}
+
+// passed notes the answer of n's own Txn, which left attributes a, and reports whether n took later
+// ones while it was on its way.
+func (m *Machine) passed(n *node, a *meta.Attr) bool {
+	m.change(n)
+	n.taken = m.seq
+	return newer(&n.attr, a) && !m.plant.lateTxnTaken
+}
+
 // stored takes a, which n's own Txn stored. Another node's commit that Txn landed on shows only in
 // a's mtime, so when the kernel was shown one as late while the Txn was in flight, by a WRITE or a
 // fetch, the next shown is 1 ns past that.
-func (n *node) stored(a *meta.Attr) {
-	n.attr = *a
+func (m *Machine) stored(n *node, a *meta.Attr) {
+	if !m.passed(n, a) {
+		m.bring(n, &n.attr, a)
+	}
 	if n.reported >= a.Mtime {
 		n.reported++
 	} else {
@@ -140,7 +163,7 @@ func (n *node) stored(a *meta.Attr) {
 	}
 }
 
-// take takes a, n's attributes as the store holds them, noting a write of another node's that the
+// take has n hold a, which started from from (bring), noting a write of another node's that the
 // kernel would not see in them: one after which the mtime is no later than one it was shown, which
 // it may hold. The mtime n held before does not tell, as a fetch for a getxattr or a commit shows the
 // kernel none; one that did not move hides a write only if a call set it back (meta.Attr.SetBacks), so
@@ -148,9 +171,9 @@ func (n *node) stored(a *meta.Attr) {
 // The first a successor takes of a file with writes to show (adopt, transfer) moves its mtime at now
 // past the stored one: the kernel may hold that one, or any its predecessors showed past it. The mode
 // says that it is the first, as a stored one is never 0, where a file's mtime may be.
-func (m *Machine) take(n *node, a *meta.Attr, now int64) {
+func (m *Machine) take(n *node, from, a *meta.Attr, now int64) {
 	old := n.attr
-	n.attr = *a
+	m.bring(n, from, a)
 	switch {
 	case old.Mode == 0 && n.reported != 0:
 		n.reported = max(n.reported, now, a.Mtime+1+now%1e6)

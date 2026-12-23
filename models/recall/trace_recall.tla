@@ -257,11 +257,12 @@ Lands ==
 TraceInit == Init /\ line = 1 /\ ask = [n \in Nodes |-> Idle] /\ took = "" /\ TLCSet(1, 0)
 
 TraceNext ==
-    \/ /\ line <= Len(Trace)
-       /\ LET l == Trace[line]
-          IN IF fenced[l.n] THEN Late(l) ELSE Line(l) /\ (~l.dirty => ~mark'[l.n])
-       /\ line' = line + 1
-    \/ line <= Len(Trace) /\ (Lands \/ GivesUp(Trace[line])) /\ UNCHANGED line
+    /\ \/ /\ line <= Len(Trace)
+          /\ LET l == Trace[line]
+             IN IF fenced[l.n] THEN Late(l) ELSE Line(l) /\ (~l.dirty => ~mark'[l.n])
+          /\ line' = line + 1
+       \/ line <= Len(Trace) /\ (Lands \/ GivesUp(Trace[line])) /\ UNCHANGED line
+    /\ UNCHANGED late
 
 TraceSpec == TraceInit /\ [][TraceNext]_<<vars, tvs>>
 

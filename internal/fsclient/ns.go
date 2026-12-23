@@ -207,11 +207,9 @@ func (m *Machine) create(o *op, out *Output) {
 			m.alloc.Adopt(o.child)
 		}
 		n := m.node(o.child)
-		n.attr = o.attr
 		m.change(n)
-		if o.replayed {
-			n.lowered = m.seq
-		} else {
+		m.bring(n, &o.attr, &o.attr)
+		if !o.replayed {
 			n.cleared = m.seq + 1
 		}
 		if !opens {
@@ -513,9 +511,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 		case a.Mode&meta.ModeType == meta.ModeDir:
 			m.build(o, o.fs.SetDirAttr(ino, n.parent, o.now, f...), out)
 		case resize && b.Size < shown(n).Size:
-			m.build(o, o.fs.Truncate(ino, &a, &b, pending), out)
+			m.build(o, o.fs.Truncate(ino, &a, &o.attr, pending), out)
 		default:
-			m.build(o, m.extend(o, ino, &a, &b), out)
+			m.build(o, m.extend(o, ino, &a, &o.attr), out)
 		}
 	case -1:
 		if o.carry && o.replayed && o.req.Unique&fuseproto.UniqueResend != 0 {
@@ -525,13 +523,12 @@ func (m *Machine) setattr(o *op, out *Output) {
 			return
 		}
 		cut := s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == s.Size && s.Size < shown(n).Size
-		n.stored(&o.attr)
-		m.change(n)
+		m.stored(n, &o.attr)
 		if s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0 && o.req.Opcode != fuseproto.OpFallocate {
 			n.reported, n.hidden, n.owed = 0, false, false
 		}
 		if cut {
-			n.written, n.lowered = min(n.written, n.attr.Size), m.seq
+			n.written, n.lowered = min(n.written, s.Size), m.seq
 		}
 		if o.carry {
 			m.committed(o, n)
@@ -540,7 +537,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if s.Valid&fuseproto.AttrSize != 0 {
 			step = trace.FileTruncated
 		}
-		m.answered(o, step, n.attr.Size)
+		m.answered(o, step, o.attr.Size)
 		switch {
 		case o.trunc:
 			m.handOut(o, n, ino, true, out)

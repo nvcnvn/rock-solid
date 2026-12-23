@@ -114,7 +114,9 @@ func (m *Machine) rename(o *op, out *Output) {
 			m.change(n)
 		}
 		if n := m.nodes[o.child]; o.child != 0 && o.over != o.child && n != nil {
-			n.attr.Ctime = max(n.attr.Ctime, o.now)
+			if m.plant.ctimeAlone {
+				n.attr.Ctime = max(n.attr.Ctime, o.now)
+			}
 			if o.mode == meta.ModeDir {
 				n.parent = to
 			}

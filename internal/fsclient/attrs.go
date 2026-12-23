@@ -269,18 +269,34 @@ func (m *Machine) runWoken(seq uint64, out *Output) {
 // on another node that the kernel, holding no timeout past the lease, must see.
 func (m *Machine) older(o *op, ino uint64) bool { return max(m.node(ino).changed, m.ran) > o.fetch }
 
-// took decodes the attributes fetch read for ino into its node; false when the inode is gone.
+// newer reports held a later state of a file's attributes than a. Every change of a file moves its
+// ctime but a Touch and an Extend, which leave it or move it on, and those move its mtime, size or
+// allocation up alone, or shrink its hole: only a change that moves the ctime takes one back. The mtime
+// comes last, as a raise's answer may leave the held one below the stored one. A change that moved the
+// ctime and is known only in part, as a rename, is never put in the held attributes, or they would pass
+// for later than states that came after them.
+func newer(held, a *meta.Attr) bool {
+	return cmp.Or(cmp.Compare(held.Ctime, a.Ctime), cmp.Compare(held.Size, a.Size), cmp.Compare(held.AllocEnd, a.AllocEnd), cmp.Compare(a.HoleHi-a.HoleLo, held.HoleHi-held.HoleLo), cmp.Compare(held.Mtime, a.Mtime)) > 0
+}
+
+// took decodes the attributes fetch read for ino into its node; false when the inode is gone. Of two
+// reads in flight at once either may be served first, whichever was sent first, so an answer older
+// than the attributes the node took meanwhile leaves those, and o goes on with them. One sent since
+// the node last took any is stored whatever it says, as the times the machine works out for its own
+// changes of a directory may run ahead of the stored ones.
 func (m *Machine) took(o *op, ino uint64) (*node, bool) {
 	if !o.got[0].ok || meta.DecodeAttr(o.got[0].v, &o.attr) != nil {
 		return nil, false
 	}
 	n := m.node(ino)
-	if n.attr != o.attr {
-		m.seq++
-		n.lowered = m.seq
-	}
-	m.take(n, &o.attr, cmp.Or(o.now, int64(m.tick)))
 	n.refetch = n.refetch && m.older(o, ino)
+	if o.fetch < n.taken && newer(&n.attr, &o.attr) && !m.plant.lateReadTaken {
+		o.attr = n.attr
+		return n, true
+	}
+	m.seq++
+	n.taken = m.seq
+	m.take(n, &o.attr, &o.attr, cmp.Or(o.now, int64(m.tick)))
 	n.xbuf, n.xattrs = n.xbuf[:0], n.xattrs[:0]
 	for _, kv := range o.scan {
 		start := len(n.xbuf)
@@ -855,4 +871,32 @@ func (g *Mount) wake(ctx *core.Context) bool {
 	g.woke = false
 	g.slept = Sleep{Slept: ctx.Slept, Marker: ctx.Marker, Known: true}
 	return true
+}
+
+// bound appends fs/{volume}/{inode}/{tag}, a range bound no key need equal.
+func (m *Machine) bound(dst []byte, inode uint64, tag byte) []byte {
+	return append(binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint32(append(dst, meta.SpaceFS), m.cfg.Volume), inode), tag)
+}
+
+func (m *Machine) key(dst []byte, inode uint64, tag byte, name []byte) []byte {
+	k := meta.Key{Space: meta.SpaceFS, Volume: m.cfg.Volume, Inode: inode, Tag: tag, Name: name}
+	if tag >= meta.SlotNext {
+		k.Inode, k.Name, k.ID = inode>>meta.SeqBits<<meta.SeqBits, nil, inode
+	}
+	dst, _ = meta.AppendKey(dst, &k)
+	return dst
+}
+
+// get reads one key into o's slot.
+func (m *Machine) get(o *op, slot int, inode uint64, tag byte, name []byte, out *Output) {
+	start := len(o.vbuf)
+	o.vbuf = m.key(o.vbuf, inode, tag, name)
+	m.getAt(o, slot, start, out)
+}
+
+// getAt reads the key o.vbuf holds from start into o's slot.
+func (m *Machine) getAt(o *op, slot, start int, out *Output) {
+	k := o.vbuf[start:len(o.vbuf):len(o.vbuf)]
+	o.vbuf = append(append(o.vbuf, k...), 0)
+	out.Reads = append(out.Reads, Read{Token: m.token(o, slot, waitRead), Start: k, End: o.vbuf[start+len(k) : len(o.vbuf) : len(o.vbuf)], Limit: 1})
 }

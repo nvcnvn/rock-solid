@@ -11,7 +11,6 @@ import (
 // the kernel fetch the attributes afresh before the held read's older answer arrives. The kernel
 // then reads the file to the size it was told.
 func lateAnswer(t *testing.T, ask func(h *mount, ino, fh uint64)) {
-	t.Skip("#397: an attribute answer that arrives late replaces a newer one")
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, []byte("old")))
