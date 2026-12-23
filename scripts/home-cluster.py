@@ -1167,6 +1167,9 @@ class Run:
             word = "PASSED"
         lines = [f"==== home-cluster {self.a.suite}: {word}; {(time.time() - self.began) / 60:.0f} min on {', '.join(m.name for m in self.ms)}, seed {self.a.seed}"]
         lines += [f"  why: {self.problem}"] if self.problem else []
+        for f in ("status-unhealthy.txt", "status.txt"):  # the logs may be on a machine that goes away
+            if self.problem and os.path.exists(f"{self.dir}/{f}"):
+                lines += [f"  {f}:"] + ["    " + l[:300] for l in open(f"{self.dir}/{f}").read().splitlines()[:25]]
         lines += [f"  {n} was gone {s / 60:.0f} min" for n, s in gone.items()] + [f"  no round of {k}" for k in idle]
         bare = [m.name for m in self.ms if not m.mount]
         lines.append(f"  mounts: {', '.join(m.name for m in self.ms if m.mount) or 'none'}" + (f"; NONE ON {', '.join(bare)}" if bare else ""))
