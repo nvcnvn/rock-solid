@@ -186,7 +186,15 @@ type fsRun struct {
 	dirs bool
 	// fileCalls has both daemons set an xattr of the files and link them (see fileCall).
 	fileCalls bool
-	dirMoves  int
+	// makers is how many processes of each mount make and unlink files (see maker), makeRng their
+	// source of waits, makeN how many names they took, and made their calls' errnos. They wait
+	// until the volume is rooted.
+	makers   int
+	rooted   bool
+	makeRng  *core.Rand
+	makeN    int
+	made     map[string]int
+	dirMoves int
 	// incs counts the daemons' starts, clients the history's clients and ids the writing handles;
 	// nodeOf is each client's daemon.
 	incs, ids  uint64

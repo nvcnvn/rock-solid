@@ -215,7 +215,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 		}
 	}
 	d.loop = n.Start(sim.MachineFunc(d.onEvent), nil)
-	n.AddActor(d.loop, d)
+	d.start()
 	for _, pr := range d.procs {
 		n.AddActor(d.loop, pr)
 	}
@@ -579,7 +579,7 @@ func (d *daemon) routedRoot() {
 		case errResend(a.Err):
 			d.sendRoot()
 		default:
-			d.advance = !d.waiting
+			d.advance, d.r.rooted = !d.waiting, d.r.rooted || a.Err == nil
 		}
 	}
 }
