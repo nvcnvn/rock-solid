@@ -1,0 +1,217 @@
+2026-12-23 20:22:53.311 UTC [5564] LOG:  checkpoint complete: wrote 133 buffers (6.5%); 0 WAL file(s) added, 0 removed, 2 recycled; write=1.762 s, sync=0.055 s, total=1.850 s; sync files=43, longest=0.003 s, average=0.002 s; distance=32762 
+2026-12-23 20:22:53.466 UTC [5564] LOG:  checkpoint starting: wal
+2026-12-23 20:22:56.206 UTC [5610] ERROR:  could not read block 11529 in file "base/5/16396": Input/output error
+2026-12-23 20:22:56.209 UTC [5607] PANIC:  could not fdatasync file "00000001000000000000000C": Input/output error
+2026-12-23 20:22:56.212 UTC [5613] ERROR:  could not read block 2042 in file "base/5/16396": Input/output error
+    ... 1 more like it, the last: 2026-12-23 20:22:56.213
+2026-12-23 20:22:56.217 UTC [5562] LOG:  server process (PID 5607) was terminated by signal 6: Aborted
+2026-12-23 20:22:56.217 UTC [5562] DETAIL:  Failed process was running: COMMIT;
+2026-12-23 20:22:56.217 UTC [5562] LOG:  terminating any other active server processes
+2026-12-23 20:22:56.227 UTC [5562] LOG:  all server processes terminated; reinitializing
+2026-12-23 20:22:56.238 UTC [5675] LOG:  database system was interrupted; last known up at 2026-12-23 20:22:53 UTC
+2026-12-23 20:22:56.238 UTC [5676] FATAL:  the database system is in recovery mode
+2026-12-23 20:22:56.622 UTC [5675] LOG:  could not fsync file "./base/5/1247": Input/output error
+2026-12-23 20:22:56.623 UTC [5675] LOG:  could not fsync file "./base/5/1249": Input/output error
+2026-12-23 20:22:56.625 UTC [5675] LOG:  could not fsync file "./base/5/1259": Input/output error
+2026-12-23 20:22:56.631 UTC [5675] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 20:22:56.632 UTC [5675] LOG:  could not fsync file "./base/5/16396_vm": Input/output error
+2026-12-23 20:22:56.632 UTC [5675] LOG:  could not fsync file "./base/5/16397": Input/output error
+2026-12-23 20:22:56.633 UTC [5675] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 20:22:56.633 UTC [5675] LOG:  could not fsync file "./base/5/16398_fsm": Input/output error
+2026-12-23 20:22:56.633 UTC [5675] LOG:  could not fsync file "./base/5/16399": Input/output error
+2026-12-23 20:22:56.634 UTC [5675] LOG:  could not fsync file "./base/5/16406": Input/output error
+2026-12-23 20:22:56.635 UTC [5675] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 20:22:56.642 UTC [5675] LOG:  could not fsync file "./base/5/2606": Input/output error
+2026-12-23 20:22:56.644 UTC [5675] LOG:  could not fsync file "./base/5/2608": Input/output error
+2026-12-23 20:22:56.645 UTC [5675] LOG:  could not fsync file "./base/5/2610": Input/output error
+2026-12-23 20:22:56.651 UTC [5675] LOG:  could not fsync file "./base/5/2619": Input/output error
+2026-12-23 20:22:56.657 UTC [5675] LOG:  could not fsync file "./base/5/2673": Input/output error
+2026-12-23 20:22:56.657 UTC [5675] LOG:  could not fsync file "./base/5/2674": Input/output error
+2026-12-23 20:22:56.663 UTC [5675] LOG:  could not fsync file "./base/5/2703": Input/output error
+2026-12-23 20:22:56.663 UTC [5675] LOG:  could not fsync file "./base/5/2704": Input/output error
+2026-12-23 20:22:56.732 UTC [5675] DEBUG:  checkpoint record is at 0/AE07DF0
+2026-12-23 20:22:56.733 UTC [5675] DEBUG:  redo record is at 0/907F558; shutdown false
+2026-12-23 20:22:56.733 UTC [5675] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:22:56.740 UTC [5675] LOG:  redo starts at 0/907F558
+2026-12-23 20:22:56.748 UTC [5699] FATAL:  the database system is not yet accepting connections
+    ... 3 more like it, the last: 2026-12-23 20:22:58.277
+2026-12-23 20:22:58.615 UTC [5675] LOG:  invalid record length at 0/C6024D8: expected at least 24, got 0
+2026-12-23 20:22:58.615 UTC [5675] LOG:  redo done at 0/C602490 system usage: CPU: user: 0.09 s, system: 0.16 s, elapsed: 1.87 s
+2026-12-23 20:22:58.625 UTC [5677] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:22:58.788 UTC [5719] FATAL:  the database system is not yet accepting connections
+2026-12-23 20:22:59.295 UTC [5677] LOG:  checkpoint complete: wrote 1688 buffers (82.4%); 0 WAL file(s) added, 0 removed, 3 recycled; write=0.628 s, sync=0.022 s, total=0.674 s; sync files=39, longest=0.002 s, average=0.001 s; distance=5479
+2026-12-23 20:22:59.300 UTC [5724] FATAL:  the database system is not yet accepting connections
+2026-12-23 20:22:59.302 UTC [5562] LOG:  database system is ready to accept connections
+2026-12-23 20:23:01.316 UTC [5677] LOG:  checkpoint starting: wal
+2026-12-23 20:23:03.095 UTC [5744] ERROR:  could not read block 1525 in file "base/5/16396": Input/output error
+2026-12-23 20:23:03.100 UTC [5745] ERROR:  unexpected data beyond EOF in block 19 of relation base/5/16409
+2026-12-23 20:23:03.101 UTC [5740] ERROR:  could not read block 6998 in file "base/5/16396": Input/output error
+2026-12-23 20:23:03.102 UTC [5742] PANIC:  could not fdatasync file "00000001000000000000000E": Input/output error
+2026-12-23 20:23:03.106 UTC [5562] LOG:  server process (PID 5742) was terminated by signal 6: Aborted
+2026-12-23 20:23:03.106 UTC [5562] DETAIL:  Failed process was running: COMMIT;
+2026-12-23 20:23:03.106 UTC [5562] LOG:  terminating any other active server processes
+2026-12-23 20:23:03.112 UTC [5562] LOG:  all server processes terminated; reinitializing
+2026-12-23 20:23:03.124 UTC [5805] LOG:  database system was interrupted; last known up at 2026-12-23 20:22:59 UTC
+2026-12-23 20:23:03.125 UTC [5808] FATAL:  the database system is in recovery mode
+2026-12-23 20:23:03.490 UTC [5805] LOG:  could not fsync file "./base/5/1249": Input/output error
+2026-12-23 20:23:03.492 UTC [5805] LOG:  could not fsync file "./base/5/1259": Input/output error
+2026-12-23 20:23:03.498 UTC [5805] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 20:23:03.499 UTC [5805] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 20:23:03.501 UTC [5805] LOG:  could not fsync file "./base/5/16406": Input/output error
+2026-12-23 20:23:03.502 UTC [5805] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 20:23:03.511 UTC [5805] LOG:  could not fsync file "./base/5/2610": Input/output error
+2026-12-23 20:23:03.516 UTC [5805] LOG:  could not fsync file "./base/5/2619": Input/output error
+2026-12-23 20:23:03.593 UTC [5805] DEBUG:  checkpoint record is at 0/C6024D8
+2026-12-23 20:23:03.593 UTC [5805] DEBUG:  redo record is at 0/C6024D8; shutdown true
+2026-12-23 20:23:03.593 UTC [5805] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:23:03.601 UTC [5805] LOG:  redo starts at 0/C602550
+2026-12-23 20:23:03.635 UTC [5829] FATAL:  the database system is not yet accepting connections
+    ... 1 more like it, the last: 2026-12-23 20:23:04.148
+2026-12-23 20:23:04.315 UTC [5805] LOG:  invalid record length at 0/E311560: expected at least 24, got 0
+2026-12-23 20:23:04.315 UTC [5805] LOG:  redo done at 0/E3114F8 system usage: CPU: user: 0.05 s, system: 0.06 s, elapsed: 0.71 s
+2026-12-23 20:23:04.321 UTC [5806] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:23:04.659 UTC [5839] FATAL:  the database system is not yet accepting connections
+2026-12-23 20:23:04.913 UTC [5806] LOG:  checkpoint complete: wrote 1782 buffers (87.0%); 0 WAL file(s) added, 0 removed, 2 recycled; write=0.573 s, sync=0.009 s, total=0.594 s; sync files=19, longest=0.001 s, average=0.001 s; distance=2975
+2026-12-23 20:23:04.918 UTC [5562] LOG:  database system is ready to accept connections
+2026-12-23 20:23:07.114 UTC [5806] LOG:  checkpoint starting: wal
+2026-12-23 20:23:09.808 UTC [5853] PANIC:  could not fdatasync file "000000010000000000000010": Input/output error
+2026-12-23 20:23:09.808 UTC [5856] ERROR:  could not read block 2638 in file "base/5/16404": Input/output error
+    ... 1 more like it, the last: 2026-12-23 20:23:09.809
+2026-12-23 20:23:09.816 UTC [5562] LOG:  server process (PID 5853) was terminated by signal 6: Aborted
+2026-12-23 20:23:09.816 UTC [5562] DETAIL:  Failed process was running: COMMIT;
+2026-12-23 20:23:09.816 UTC [5562] LOG:  terminating any other active server processes
+2026-12-23 20:23:09.824 UTC [5562] LOG:  all server processes terminated; reinitializing
+2026-12-23 20:23:09.836 UTC [5921] LOG:  database system was interrupted; last known up at 2026-12-23 20:23:04 UTC
+2026-12-23 20:23:09.837 UTC [5924] FATAL:  the database system is in recovery mode
+2026-12-23 20:23:10.230 UTC [5921] LOG:  could not fsync file "./base/5/1249": Input/output error
+2026-12-23 20:23:10.233 UTC [5921] LOG:  could not fsync file "./base/5/1259": Input/output error
+2026-12-23 20:23:10.240 UTC [5921] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 20:23:10.242 UTC [5921] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 20:23:10.244 UTC [5921] LOG:  could not fsync file "./base/5/16404": Input/output error
+2026-12-23 20:23:10.244 UTC [5921] LOG:  could not fsync file "./base/5/16406": Input/output error
+2026-12-23 20:23:10.245 UTC [5921] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 20:23:10.261 UTC [5921] LOG:  could not fsync file "./base/5/2619": Input/output error
+2026-12-23 20:23:10.343 UTC [5921] DEBUG:  checkpoint record is at 0/E311560
+2026-12-23 20:23:10.343 UTC [5921] DEBUG:  redo record is at 0/E311560; shutdown true
+2026-12-23 20:23:10.343 UTC [5921] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:23:10.348 UTC [5939] FATAL:  the database system is in recovery mode
+2026-12-23 20:23:10.351 UTC [5921] LOG:  redo starts at 0/E3115D8
+2026-12-23 20:23:10.858 UTC [5944] FATAL:  the database system is not yet accepting connections
+    ... 2 more like it, the last: 2026-12-23 20:23:11.878
+2026-12-23 20:23:11.921 UTC [5921] LOG:  invalid record length at 0/10F144E8: expected at least 24, got 0
+2026-12-23 20:23:11.921 UTC [5921] LOG:  redo done at 0/10F144A0 system usage: CPU: user: 0.10 s, system: 0.11 s, elapsed: 1.57 s
+2026-12-23 20:23:11.931 UTC [5922] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:23:12.388 UTC [5959] FATAL:  the database system is not yet accepting connections
+2026-12-23 20:23:12.509 UTC [5922] LOG:  checkpoint complete: wrote 1734 buffers (84.7%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.554 s, sync=0.007 s, total=0.581 s; sync files=18, longest=0.001 s, average=0.001 s; distance=4506
+2026-12-23 20:23:12.515 UTC [5562] LOG:  database system is ready to accept connections
+2026-12-23 20:23:15.197 UTC [5983] ERROR:  could not read block 7845 in file "base/5/16396": Input/output error
+    ... 1 more like it, the last: 2026-12-23 20:23:15.197
+2026-12-23 20:23:15.197 UTC [5981] PANIC:  could not fdatasync file "000000010000000000000011": Input/output error
+2026-12-23 20:23:15.205 UTC [5562] LOG:  server process (PID 5981) was terminated by signal 6: Aborted
+2026-12-23 20:23:15.205 UTC [5562] DETAIL:  Failed process was running: COMMIT;
+2026-12-23 20:23:15.205 UTC [5562] LOG:  terminating any other active server processes
+2026-12-23 20:23:15.208 UTC [5562] LOG:  all server processes terminated; reinitializing
+2026-12-23 20:23:15.219 UTC [6042] LOG:  database system was interrupted; last known up at 2026-12-23 20:23:12 UTC
+2026-12-23 20:23:15.219 UTC [6045] FATAL:  the database system is in recovery mode
+2026-12-23 20:23:15.600 UTC [6042] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 20:23:15.601 UTC [6042] LOG:  could not fsync file "./base/5/16397": Input/output error
+2026-12-23 20:23:15.601 UTC [6042] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 20:23:15.604 UTC [6042] LOG:  could not fsync file "./base/5/16406": Input/output error
+2026-12-23 20:23:15.604 UTC [6042] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 20:23:15.696 UTC [6042] DEBUG:  checkpoint record is at 0/10F144E8
+2026-12-23 20:23:15.696 UTC [6042] DEBUG:  redo record is at 0/10F144E8; shutdown true
+2026-12-23 20:23:15.696 UTC [6042] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:23:15.703 UTC [6042] LOG:  redo starts at 0/10F14560
+2026-12-23 20:23:15.729 UTC [6066] FATAL:  the database system is not yet accepting connections
+2026-12-23 20:23:15.745 UTC [6042] LOG:  unexpected pageaddr 0/D4FC000 in WAL segment 000000010000000000000011, LSN 0/114FC000, offset 5226496
+2026-12-23 20:23:15.745 UTC [6042] LOG:  redo done at 0/114FA8B8 system usage: CPU: user: 0.01 s, system: 0.00 s, elapsed: 0.04 s
+2026-12-23 20:23:15.753 UTC [6043] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:23:15.971 UTC [6043] LOG:  checkpoint complete: wrote 776 buffers (37.9%); 0 WAL file(s) added, 1 removed, 2 recycled; write=0.205 s, sync=0.004 s, total=0.219 s; sync files=18, longest=0.001 s, average=0.001 s; distance=6046 
+2026-12-23 20:23:15.975 UTC [5562] LOG:  database system is ready to accept connections
+2026-12-23 20:23:17.920 UTC [6043] LOG:  checkpoint starting: wal
+2026-12-23 20:23:20.082 UTC [6043] LOG:  checkpoint complete: wrote 422 buffers (20.6%); 1 WAL file(s) added, 0 removed, 0 recycled; write=2.059 s, sync=0.017 s, total=2.163 s; sync files=13, longest=0.003 s, average=0.002 s; distance=27726
+2026-12-23 20:23:20.279 UTC [6043] LOG:  checkpoint starting: wal
+2026-12-23 20:23:22.575 UTC [6080] ERROR:  could not read block 2976 in file "base/5/16396": Input/output error
+2026-12-23 20:23:22.579 UTC [6079] ERROR:  unexpected data beyond EOF in block 170 of relation base/5/16398
+2026-12-23 20:23:22.579 UTC [6081] ERROR:  could not read block 402 in file "base/5/16404": Input/output error
+    ... 4037 more like it, the last: 2026-12-23 20:23:47.083
+2026-12-23 20:23:47.097 UTC [6043] PANIC:  could not fsync file "base/5/16406": Input/output error
+2026-12-23 20:23:47.101 UTC [5562] LOG:  checkpointer process (PID 6043) was terminated by signal 6: Aborted
+2026-12-23 20:23:47.101 UTC [5562] LOG:  terminating any other active server processes
+2026-12-23 20:23:47.102 UTC [13515] FATAL:  the database system is in recovery mode
+2026-12-23 20:23:47.103 UTC [5562] LOG:  all server processes terminated; reinitializing
+2026-12-23 20:23:47.113 UTC [13517] LOG:  database system was interrupted; last known up at 2026-12-23 20:23:20 UTC
+2026-12-23 20:23:47.113 UTC [13520] FATAL:  the database system is in recovery mode
+2026-12-23 20:23:47.492 UTC [13517] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 20:23:47.493 UTC [13517] LOG:  could not fsync file "./base/5/16396_fsm": Input/output error
+2026-12-23 20:23:47.493 UTC [13517] LOG:  could not fsync file "./base/5/16396_vm": Input/output error
+2026-12-23 20:23:47.493 UTC [13517] LOG:  could not fsync file "./base/5/16397": Input/output error
+2026-12-23 20:23:47.494 UTC [13517] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 20:23:47.494 UTC [13517] LOG:  could not fsync file "./base/5/16398_fsm": Input/output error
+2026-12-23 20:23:47.494 UTC [13517] LOG:  could not fsync file "./base/5/16399": Input/output error
+2026-12-23 20:23:47.496 UTC [13517] LOG:  could not fsync file "./base/5/16404": Input/output error
+2026-12-23 20:23:47.496 UTC [13517] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 20:23:47.590 UTC [13517] DEBUG:  checkpoint record is at 0/14D32B18
+2026-12-23 20:23:47.591 UTC [13517] DEBUG:  redo record is at 0/1300F888; shutdown false
+2026-12-23 20:23:47.591 UTC [13517] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:23:47.598 UTC [13517] LOG:  redo starts at 0/1300F888
+2026-12-23 20:23:47.623 UTC [13525] FATAL:  the database system is not yet accepting connections
+    ... 4 more like it, the last: 2026-12-23 20:23:49.663
+2026-12-23 20:23:50.140 UTC [13517] FATAL:  could not read block 9655 in file "base/5/16396": Input/output error
+2026-12-23 20:23:50.140 UTC [13517] CONTEXT:  WAL redo at 0/14DBFD90 for Heap2/PRUNE: snapshotConflictHorizon: 15157, nredirected: 0, ndead: 1, nunused: 0, redirected: [], dead: [3], unused: []; blkref #0: rel 1663/5/16396, blk 9655
+2026-12-23 20:23:50.146 UTC [5562] LOG:  startup process (PID 13517) exited with exit code 1
+2026-12-23 20:23:50.146 UTC [5562] LOG:  terminating any other active server processes
+2026-12-23 20:23:50.147 UTC [5562] LOG:  shutting down due to startup process failure
+2026-12-23 20:23:50.149 UTC [5562] LOG:  database system is shut down
+2026-12-23 20:23:50.195 UTC [13624] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 20:23:50.195 UTC [13624] LOG:  listening on Unix socket "WORK/pg/.s.PGSQL.5432"
+2026-12-23 20:23:50.213 UTC [13628] LOG:  database system was interrupted while in recovery at 2026-12-23 20:23:47 UTC
+2026-12-23 20:23:50.598 UTC [13628] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 20:23:50.599 UTC [13628] LOG:  could not fsync file "./base/5/16396_fsm": Input/output error
+2026-12-23 20:23:50.600 UTC [13628] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 20:23:50.602 UTC [13628] LOG:  could not fsync file "./base/5/16404": Input/output error
+2026-12-23 20:23:50.602 UTC [13628] LOG:  could not fsync file "./base/5/16406": Input/output error
+2026-12-23 20:23:50.603 UTC [13628] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 20:23:50.682 UTC [13630] FATAL:  the database system is starting up
+2026-12-23 20:23:50.695 UTC [13628] DEBUG:  checkpoint record is at 0/14D32B18
+2026-12-23 20:23:50.696 UTC [13628] DEBUG:  redo record is at 0/1300F888; shutdown false
+2026-12-23 20:23:50.696 UTC [13628] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:23:50.701 UTC [13628] LOG:  redo starts at 0/1300F888
+2026-12-23 20:23:51.192 UTC [13635] FATAL:  the database system is not yet accepting connections
+    ... 1 more like it, the last: 2026-12-23 20:23:51.702
+2026-12-23 20:23:51.848 UTC [13628] LOG:  invalid record length at 0/159A13D0: expected at least 24, got 0
+2026-12-23 20:23:51.848 UTC [13628] LOG:  redo done at 0/159A1398 system usage: CPU: user: 0.07 s, system: 0.09 s, elapsed: 1.14 s
+2026-12-23 20:23:51.854 UTC [13626] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:23:52.212 UTC [13649] FATAL:  the database system is not yet accepting connections
+2026-12-23 20:23:52.379 UTC [13626] LOG:  checkpoint complete: wrote 1801 buffers (87.9%); 0 WAL file(s) added, 1 removed, 3 recycled; write=0.503 s, sync=0.007 s, total=0.527 s; sync files=15, longest=0.001 s, average=0.001 s; distance=425
+2026-12-23 20:23:52.384 UTC [13624] LOG:  database system is ready to accept connections
+2026-12-23 20:23:54.184 UTC [13626] LOG:  checkpoint starting: wal
+2026-12-23 20:23:56.207 UTC [13664] ERROR:  could not read block 9492 in file "base/5/16396": Input/output error
+    ... 1 more like it, the last: 2026-12-23 20:23:56.226
+2026-12-23 20:23:56.227 UTC [13670] PANIC:  could not fdatasync file "000000010000000000000017": Input/output error
+2026-12-23 20:23:56.229 UTC [13669] ERROR:  could not read block 15226 in file "base/5/16396": Input/output error
+2026-12-23 20:23:56.235 UTC [13624] LOG:  server process (PID 13670) was terminated by signal 6: Aborted
+2026-12-23 20:23:56.235 UTC [13624] DETAIL:  Failed process was running: COMMIT;
+2026-12-23 20:23:56.235 UTC [13624] LOG:  terminating any other active server processes
+2026-12-23 20:23:56.240 UTC [13624] LOG:  all server processes terminated; reinitializing
+2026-12-23 20:23:56.253 UTC [13731] LOG:  database system was interrupted; last known up at 2026-12-23 20:23:52 UTC
+2026-12-23 20:23:56.254 UTC [13734] FATAL:  the database system is in recovery mode
+    ... 1 more like it, the last: 2026-12-23 20:23:56.361
+2026-12-23 20:23:56.627 UTC [13731] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 20:23:56.629 UTC [13731] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 20:23:56.629 UTC [13731] LOG:  could not fsync file "./base/5/16398_fsm": Input/output error
+2026-12-23 20:23:56.631 UTC [13731] LOG:  could not fsync file "./base/5/16406": Input/output error
+2026-12-23 20:23:56.631 UTC [13731] LOG:  could not fsync file "./base/5/16409": Input/output error
+2026-12-23 20:23:56.722 UTC [13731] DEBUG:  checkpoint record is at 0/159A13D0
+2026-12-23 20:23:56.722 UTC [13731] DEBUG:  redo record is at 0/159A13D0; shutdown true
+2026-12-23 20:23:56.722 UTC [13731] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 20:23:56.729 UTC [13731] LOG:  redo starts at 0/159A1448
+2026-12-23 20:23:56.764 UTC [13760] FATAL:  the database system is not yet accepting connections
+    ... 2 more like it, the last: 2026-12-23 20:23:57.369
+2026-12-23 20:23:57.472 UTC [13731] LOG:  invalid record length at 0/17991788: expected at least 24, got 0
+2026-12-23 20:23:57.472 UTC [13731] LOG:  redo done at 0/17991740 system usage: CPU: user: 0.04 s, system: 0.07 s, elapsed: 0.74 s
+2026-12-23 20:23:57.479 UTC [13732] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 20:23:57.784 UTC [13776] FATAL:  the database system is not yet accepting connections
+2026-12-23 20:23:58.010 UTC [13732] LOG:  checkpoint complete: wrote 1791 buffers (87.5%); 0 WAL file(s) added, 0 removed, 2 recycled; write=0.512 s, sync=0.007 s, total=0.533 s; sync files=15, longest=0.001 s, average=0.001 s; distance=327
+2026-12-23 20:23:58.015 UTC [13624] LOG:  database system is ready to accept connections
+2026-12-23 20:23:59.445 UTC [13732] LOG:  checkpoint starting: wal

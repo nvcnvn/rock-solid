@@ -1,0 +1,45 @@
+debconf: delaying package configuration, since apt-utils is not installed
+E: Unable to locate package postgresql-18
+debconf: delaying package configuration, since apt-utils is not installed
+xargs: {}: No such file or directory
+kills-cloud: 88679e14, kernel 6.18.44-fc-v5705, 4 cpus, io_uring_disabled 0, 
+rock-solid: waiting: no answer from the control-plane leader within 5s: voter 1 is not the leader and knows none; the cluster is still starting, so run the command again in a few seconds
+rock-solid: waiting: refused: pool 1: chunkstore: too few failure domains for the pool's width: no disk has joined yet; the cluster is still starting, so run the command again in a few seconds
+rock-solid: waiting: refused: pool 1: chunkstore: too few failure domains for the pool's width: no disk has joined yet; the cluster is still starting, so run the command again in a few seconds
+volume 1 created
+volume 2 created
+volume 3 created
+== pgbench-kills: a file opened after a crash that lost a write to it
+pass late-fsync fsync through a descriptor opened after the crash: EIO; the write is lost on the other node; fsync through the one that wrote: EIO
+pass late-dsync write with O_DSYNC, the first write lost: EIO; after a second crash it is there on the other node
+pass late-read cat: cat: WORK/kills-a/late.late-read: Input/output error; the command: sync: error syncing 'WORK/kills-a/late.late-read': Input/output error; cat after it: no error; the write is lost on the other node
+pass late-read-open cat: cat: WORK/kills-a/late.late-read-open: Input/output error; the command: sync: error syncing 'WORK/kills-a/late.late-read-open': Input/output error; cat after it: no error; the write is lost on the other node
+== pgbench, pgbench-kills:server
+   before the server is killed: balances 554796 554796 554796 554796 history rows gone 0
+   23446 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['973893', '973893', '973893', '973893']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:server: PostgreSQL panicked 0 times, failed 0 reads with EIO
+== pgbench, pgbench-kills:server
+   before the server is killed: balances -135650 -135650 -135650 -135650 history rows gone 0
+   24742 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-211005', '-211005', '-211005', '-211005']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:server: PostgreSQL panicked 0 times, failed 0 reads with EIO
+== pgbench, pgbench-kills:daemon
+   before the server is killed: balances -24824 -24824 -24824 -24824 history rows gone 0
+   pgbench-kills:daemon: 11 kills adopted, 7 met a call in flight, 23 calls resent; 11 lost unsaved writes of an open file
+   29578 transactions seen to commit, 0 lost, 16 committed unseen, 0 twice; balances ['-432789', '-432789', '-432789', '-432789']
+count: pgbench-kills:daemon round 1, kills 11, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:daemon: PostgreSQL panicked 6 times, failed 4052 reads with EIO
+2026-12-23 20:22:56.206 UTC [5610] ERROR:  could not read block 11529 in file "base/5/16396": Input/output error
+2026-12-23 20:22:56.209 UTC [5607] PANIC:  could not fdatasync file "00000001000000000000000C": Input/output error
+2026-12-23 20:22:56.212 UTC [5613] ERROR:  could not read block 2042 in file "base/5/16396": Input/output error
+2026-12-23 20:22:56.213 UTC [5611] ERROR:  could not read block 15938 in file "base/5/16396": Input/output error
+2026-12-23 20:22:56.622 UTC [5675] LOG:  could not fsync file "./base/5/1247": Input/output error
+2026-12-23 20:22:56.623 UTC [5675] LOG:  could not fsync file "./base/5/1249": Input/output error
+2026-12-23 20:22:56.625 UTC [5675] LOG:  could not fsync file "./base/5/1259": Input/output error
+2026-12-23 20:22:56.631 UTC [5675] LOG:  could not fsync file "./base/5/16396": Input/output error
+2026-12-23 20:22:56.632 UTC [5675] LOG:  could not fsync file "./base/5/16396_vm": Input/output error
+2026-12-23 20:22:56.632 UTC [5675] LOG:  could not fsync file "./base/5/16397": Input/output error
+2026-12-23 20:22:56.633 UTC [5675] LOG:  could not fsync file "./base/5/16398": Input/output error
+2026-12-23 20:22:56.633 UTC [5675] LOG:  could not fsync file "./base/5/16398_fsm": Input/output error
+== pgbench, pgbench-kills:lapse

@@ -1,0 +1,27 @@
+2026/12/23 20:22:55 volume 1 adopted at WORK/kills-a, session 1 incarnation 270128540, 3 requests resent, 20 open files with writes lost
+2026/12/23 20:22:55 mount WORK/kills-a: held by WORK/holder.sock
+2026/12/23 20:23:01 volume 1 adopted at WORK/kills-a, session 1 incarnation 277017621, 6 requests resent, 9 open files with writes lost
+2026/12/23 20:23:01 mount WORK/kills-a: held by WORK/holder.sock
+2026/12/23 20:23:08 volume 1 adopted at WORK/kills-a, session 1 incarnation 283713364, 2 requests resent, 9 open files with writes lost
+2026/12/23 20:23:08 mount WORK/kills-a: held by WORK/holder.sock
+2026/12/23 20:23:14 volume 1 adopted at WORK/kills-a, session 1 incarnation 289108470, 4 requests resent, 6 open files with writes lost
+2026/12/23 20:23:14 mount WORK/kills-a: held by WORK/holder.sock
+2026/12/23 20:23:21 volume 1 adopted at WORK/kills-a, session 1 incarnation 296498472, 5 requests resent, 5 open files with writes lost
+2026/12/23 20:23:21 mount WORK/kills-a: held by WORK/holder.sock
+2026/12/23 20:23:22 mount WORK/kills-a: volume 1: inode 0x69000000013d lost writes no fsync has reported, so reads of it fail (input/output error) until one does; sync reports it: find WORK/kills-a -xdev -inum 115448720916797 -exec sync {} ';'
+2026/12/23 20:23:26 volume 1 adopted at WORK/kills-a, session 1 incarnation 301987787, 0 requests resent, 2 open files with writes lost
+2026/12/23 20:23:26 mount WORK/kills-a: held by WORK/holder.sock
+2026/12/23 20:23:28 mount WORK/kills-a: volume 1: inode 0x69000000013d lost writes no fsync has reported, so reads of it fail (input/output error) until one does; sync reports it: find WORK/kills-a -xdev -inum 115448720916797 -exec sync {} ';'
+2026/12/23 20:23:33 volume 1 adopted at WORK/kills-a, session 1 incarnation 308080644, 0 requests resent, 2 open files with writes lost
+2026/12/23 20:23:33 mount WORK/kills-a: held by WORK/holder.sock
+2026/12/23 20:23:34 mount WORK/kills-a: volume 1: inode 0x69000000013d lost writes no fsync has reported, so reads of it fail (input/output error) until one does; sync reports it: find WORK/kills-a -xdev -inum 115448720916797 -exec sync {} ';'
+2026/12/23 20:23:39 volume 1 adopted at WORK/kills-a, session 1 incarnation 314470993, 0 requests resent, 8 open files with writes lost
+2026/12/23 20:23:39 mount WORK/kills-a: held by WORK/holder.sock
+2026/12/23 20:23:40 mount WORK/kills-a: volume 1: inode 0x69000000013d lost writes no fsync has reported, so reads of it fail (input/output error) until one does; sync reports it: find WORK/kills-a -xdev -inum 115448720916797 -exec sync {} ';'
+2026/12/23 20:23:44 volume 1 adopted at WORK/kills-a, session 1 incarnation 319962023, 1 requests resent, 8 open files with writes lost
+2026/12/23 20:23:44 mount WORK/kills-a: held by WORK/holder.sock
+2026/12/23 20:23:46 mount WORK/kills-a: volume 1: inode 0x69000000013d lost writes no fsync has reported, so reads of it fail (input/output error) until one does; sync reports it: find WORK/kills-a -xdev -inum 115448720916797 -exec sync {} ';'
+2026/12/23 20:23:49 volume 1 adopted at WORK/kills-a, session 1 incarnation 324046522, 0 requests resent, 6 open files with writes lost
+2026/12/23 20:23:49 mount WORK/kills-a: held by WORK/holder.sock
+2026/12/23 20:23:55 volume 1 adopted at WORK/kills-a, session 1 incarnation 330129293, 2 requests resent, 6 open files with writes lost
+2026/12/23 20:23:55 mount WORK/kills-a: held by WORK/holder.sock
