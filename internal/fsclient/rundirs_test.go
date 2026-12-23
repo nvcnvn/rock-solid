@@ -26,12 +26,27 @@ const (
 	opFileCall fuseproto.Opcode = 1<<32 - 17
 )
 
+// The adoption run's invariants hold while both daemons set an xattr of the files, link and chmod them. A
+// successor sent a chmod again that its predecessor's Txn did holds the ctime that Txn stored.
+func TestTheMountsAdoptionRunKeepsItsInvariantsWithFileCalls(t *testing.T) {
+	seeds.Run(t, 1, 5, func(seed uint64) {
+		r := newFSRun(t, seed, plants{})
+		r.adopting, r.fileCalls = true, true
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	})
+}
+
 // callGap is the most time between two of one daemon's calls on the files in a run with fileCalls.
 const callGap = core.Tick(20_000)
 
 // dirStep has daemon d make or move one of runDirs next, while the other daemon may move another, or,
 // in a run with fileCalls, set an xattr of a file or link it.
 func (r *fsRun) dirStep(d *daemon) {
+	if len(r.names) == 0 {
+		return // The volume may have no root yet: an adopting daemon is ready before setup made a file.
+	}
 	op, gap := opDirStep, dirGap
 	if r.fileCalls {
 		op, gap = opFileCall, callGap
@@ -51,8 +66,8 @@ func (r *fsRun) resolve(rq *fuseproto.Request) {
 	}
 }
 
-// fileCall is a SETXATTR of one of the run's files, or, one time in four, a LINK of it by a new name; of
-// the root while the file's name is gone.
+// fileCall is a SETXATTR of one of the run's files, or, one time in four each, a LINK of it by a new name or a
+// chmod, which a successor is sent again; of the root while the file's name is gone.
 func (r *fsRun) fileCall() fuseproto.Request {
 	r.ids++
 	ino := r.files[r.rng.Below(2)].ino
@@ -60,6 +75,8 @@ func (r *fsRun) fileCall() fuseproto.Request {
 		ino = meta.RootInode
 	} else if r.rng.Chance(1, 4) {
 		return fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: meta.RootInode, OldNodeID: ino, Name: fmt.Appendf(nil, "l%d", r.ids)}
+	} else if r.rng.Chance(1, 3) {
+		return fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: 0o644}}
 	}
 	v := binary.LittleEndian.AppendUint64(nil, r.ids)
 	return fuseproto.Request{Opcode: fuseproto.OpSetxattr, NodeID: ino, Name: []byte("user.a"), Data: v, Size: uint32(len(v))}
