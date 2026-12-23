@@ -5,7 +5,6 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
-	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // PostgreSQL's case: committed rows are in blocks a write added at the file's end, which the mount
@@ -70,19 +69,6 @@ func TestNoHandleLearnsTheSizeFromBeforeALoss(t *testing.T) {
 	}
 }
 
-// Planted, a size from before a loss no fsync reported ends a read early, with no error, in the mounts' run.
-func TestALateSizeFromBeforeALossFailsTheMountsRun(t *testing.T) {
-	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, 0, seeds.For(40, 59), func(seed uint64) (bool, error) {
-		r := newFSRun(t, seed, plants{lateSizeServed: true})
-		r.writeBack, r.adopting = true, true
-		r.inv.Only(invLossUnread)
-		return breaks(r.run(), invLossUnread)
-	}) {
-		t.Errorf("the scan from seed 0 broke no %q", invLossUnread)
-	}
-}
-
 // With every handle of the loss closed too, a LOOKUP and a stat leave the kernel no attributes that the
 // next open's lseek would take the size from.
 func TestAStatBesideALossWithNoHandleOpenIsNotCached(t *testing.T) {
@@ -95,5 +81,30 @@ func TestAStatBesideALossWithNoHandleOpenIsNotCached(t *testing.T) {
 	}
 	if valid, nsec, _, _ := fuseproto.DecodeAttrOut(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))); valid != 0 || nsec != 0 {
 		t.Fatalf("GETATTR gave attributes good for %d s %d ns", valid, nsec)
+	}
+}
+
+// The writer's own handle gets no size once another handle's fsync reported the loss, until its own did.
+func TestAnothersReportGivesTheWriterNoSize(t *testing.T) {
+	h, ino, fh := losing(t)
+	h.crash()
+	size := fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: fh}
+	h.errno(h.sync(fuseproto.OpFsync, ino, h.openAs(ino, rdonly).Fh), EIO)
+	h.errno(h.send(size), EIO)
+	h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
+	h.ok(h.send(size))
+}
+
+// A program that asks a file's size alone, as PostgreSQL planning a query, has the operator told too.
+func TestARefusedSizeNamesTheFile(t *testing.T) {
+	h, ino, _ := losing(t)
+	h.crash()
+	h.m.losses = nil
+	h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, OpFlags: fuseproto.GetattrFh, Fh: h.openAs(ino, rdwr).Fh}), EIO)
+	if len(h.m.losses) != 1 || !h.m.losses[0].Unread {
+		t.Fatalf("%+v to log, want the file", h.m.losses)
+	}
+	if got := h.m.unreadableFiles(h.ctx.Now, nil); len(got) != 1 || got[0] != ino {
+		t.Fatalf("the facts name %d, want the file", got)
 	}
 }
