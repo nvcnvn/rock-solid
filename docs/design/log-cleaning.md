@@ -21,7 +21,7 @@ Continues [On-disk format](on-disk-format.md#on-disk-format). Every write append
 
 - **Cleaning never changes what a read returns.** A write that lands during cleaning wins in every order, a copied block keeps its checksum, and a block that fails its checksum is never copied.
 - **Writers slow before the log runs out.** A disk refuses with `NoSpace` only when the cleaner cannot free space, never while it holds no more than its *room* ([the disk cap](file-frontend.md#client-design)).
-- **Work that frees space never waits for what the writes waiting on it hold**: at the formula's reserve it has [segments and pool buffers](#free-space-and-the-reserve) only checkpoints, merges and the cleaner can take, a held write is [logged again](#the-replay-floor) without waiting for bytes a full disk cannot write, and a [copy that only frees room](epochs.md#recoverys-pace) waits for no room.
+- **Work that frees space never waits for what the writes waiting on it hold**: at the formula's reserve it has [segments and pool buffers](#free-space-and-the-reserve) only checkpoints, merges and the cleaner can take, a held write is [logged again](#the-replay-floor) without waiting for bytes a full disk cannot write, and a [copy that only frees room](recovery-pace.md) waits for no room.
 - **A snapshot reads what the chunk held at its cut**, and a chunk first written after the cut reads as never written.
 - **A freed segment never hands a reader or a replay another record's bytes**, and a late TRIM never erases new records.
 - **Recovery never writes over a block 0 that may belong to someone else.**
