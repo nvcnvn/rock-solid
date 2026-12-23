@@ -781,9 +781,13 @@ type Replica struct {
 	// Restoring is whether a metadata restore made the group and has not loaded it whole, so that
 	// its leader serves nobody, and RestoreIdleUs how long ago this replica, if it leads, last took
 	// a Txn of the load, or started.
-	Restoring     bool       `json:"restoring,omitempty"`
-	RestoreIdleUs core.Tick  `json:"restore_idle_us,omitempty"`
-	Followers     []Follower `json:"followers,omitempty"`
+	Restoring     bool      `json:"restoring,omitempty"`
+	RestoreIdleUs core.Tick `json:"restore_idle_us,omitempty"`
+	// SessionsWant is the session table's version this leader waits for, holding requests of its clients
+	// meanwhile, 0 for none, and SessionsWaitUs for how long.
+	SessionsWant   uint64     `json:"sessions_want,omitempty"`
+	SessionsWaitUs core.Tick  `json:"sessions_wait_us,omitempty"`
+	Followers      []Follower `json:"followers,omitempty"`
 	// Voters are the replica's applied configuration's voters, its incoming half while joint.
 	Voters   []uint64 `json:"voters,omitempty"`
 	Incoming []uint64 `json:"joint_incoming,omitempty"`

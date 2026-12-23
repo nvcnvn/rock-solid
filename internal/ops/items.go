@@ -41,8 +41,8 @@ func (v *view) items(st *Status) {
 			id = "group_lost"
 		case (g.Control && g.Leader == 0 || g.leaderless) && g.Health > Degraded:
 			id = "no_leader"
-		case g.restore != "":
-			id = g.restore
+		case g.held != "":
+			id = g.held
 		case g.Health > Degraded:
 			id = "group_no_majority"
 		case g.Control && g.Leader == 0 && g.Up == 0:

@@ -206,6 +206,13 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			}
 		}
 	}
+	for _, b := range d.sv.Behind(nil) {
+		for i := range f.Replicas {
+			if r := &f.Replicas[i]; r.Group == b.Group && r.Leader == r.ID {
+				r.SessionsWant, r.SessionsWaitUs = b.Want, ctx.Now-min(b.Since, ctx.Now)
+			}
+		}
+	}
 	for _, a := range d.sv.EvictAsks() {
 		e := ops.EvictAsk{Session: a.Session, Group: a.Group, Reason: "not re-registered with a new owner within a lease", AgeUs: ctx.Now - min(a.At, ctx.Now)}
 		if a.Inode != 0 {
