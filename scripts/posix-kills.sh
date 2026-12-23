@@ -257,7 +257,7 @@ pg_keep() {
 pg_logs() {
 	local to
 	to=$(mktemp -d "$base/logs-$round-$1.XXXXXX")
-	cp -r "$work"/kills.{log,met,bad,probe} "$work"/pg*.{log,out} "$work"/node-*.log "$work/late.out" "$work/seen" "$to/" 2>/dev/null || true
+	cp -r "$work"/kills.{log,met,bad,probe} "$work"/pg*.{log,out} "$work"/node-*.log "$work"/{late,amcheck}.out "$work/seen" "$to/" 2>/dev/null || true
 }
 pg_logged() {
 	local rc=0
@@ -332,6 +332,7 @@ pg_round() {
 		case_result "$key:amcheck" pass
 	else
 		head -20 "$work/amcheck.out"
+		pg_keep || true
 		case_result "$key:amcheck" fail
 	fi
 	tail -n +"$((from + 1))" "$work/pg.log" >"$work/pg-round.log"
