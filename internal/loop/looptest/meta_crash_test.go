@@ -720,6 +720,7 @@ func newMetaCrashRunOn(t testing.TB, seed uint64, ops int, disk uint64, full *fu
 		if !c.crashNow && rnd.Below(3) == 0 {
 			nm.settle()
 			c.observe()
+			c.full.goesOn(c)
 		}
 		c.crash(fmt.Sprintf("seed %d, crash after op %d", seed, op))
 	}

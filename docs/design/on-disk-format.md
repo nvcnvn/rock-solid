@@ -73,6 +73,7 @@ No TLA+ spec covers the single-disk log; `disklog`'s crash tests check every act
 | A chunk slot's data rots under a durable record | The read that reaches it checks each block | (no spec checks this yet) `TestRecoveryLeavesASlotUnderARecordNamedDurableToReads` |
 | The chunk index is lost | Rebuild from record headers | (no spec checks this yet) `TestRecoveryAndRebuildEqualLiveIndex` |
 | Checkpoints fall behind | Group commit holds ordinary items at twice `max_replay_bytes` | (no spec checks this yet) `TestStalledCheckpointBoundsReplay` |
+| A checkpoint fails for room with ordinary items held behind it | They wait for one more, begun once a segment is free, and fail only if that fails too: refusing them at once would leave nothing to begin one, for ever | (no spec checks this yet) `TestAStoreWithRoomAgainTakesWrites`, `TestMetaReplicasOnADiskThatFillsRecover` |
 | A device is unformatted, foreign or unreadable at start | Format only a blank one; report the rest failed | (no spec checks this yet) `TestADeviceIsFormattedOnlyWhenBothSuperblocksAreZeros` |
 
 ## One flush per round
