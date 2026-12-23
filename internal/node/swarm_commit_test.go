@@ -3,8 +3,10 @@ package node
 import (
 	"encoding/binary"
 	"fmt"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -120,6 +122,20 @@ func syncedRead(data []byte, want *[swarmPages]uint64, last uint64) error {
 	return nil
 }
 
+// report ends the loss of file name that p's mount holds, if any, as an operator's sync -d of it does.
+func (w *swarmRun) report(p *swarmProc, name string) error {
+	if !slices.ContainsFunc(p.m.g.Unreported(nil), func(l fsclient.Unreported) bool { return l.Ino == w.inos[name] }) {
+		return nil
+	}
+	if err := w.do(p, probeWithin, "report's open of "+name, func(p *sim.Process) { p.Open(name, flagsRead) }); err != nil {
+		return err
+	}
+	if err := w.do(p, probeWithin, "report's fsync of "+name, (*sim.Process).Fsync); p.p.Busy() || p.p.Errno != int32(fsclient.EIO) {
+		return fmt.Errorf("at %d mount %d's fsync of %s, which lost writes, fails with errno %d, want EIO: %w", w.s.Time(), p.m.k, name, p.p.Errno, err)
+	}
+	return w.do(p, probeWithin, "report's close of "+name, (*sim.Process).Close)
+}
+
 // readSynced reads every commit file whole through each mount, from what its kernel holds and again from the disks, and
 // checks it holds what an fsync answered.
 func (w *swarmRun) readSynced() error {
@@ -127,6 +143,9 @@ func (w *swarmRun) readSynced() error {
 		p := m.procs[0]
 		for i := 0; i < len(w.syncs); i += 2 {
 			f, name := &w.syncs[i], fmt.Sprintf("%s%d", swarmSyncName, i)
+			if err := w.report(p, name); err != nil {
+				return err
+			}
 			if err := w.do(p, probeWithin, "read-back's open of "+name, func(p *sim.Process) { p.Open(name, flagsRead) }); err != nil {
 				return err
 			}

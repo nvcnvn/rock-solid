@@ -276,7 +276,7 @@ func (m *Machine) fact(now core.Tick, f *ops.Mount) {
 	}
 	f.CacheUs, f.Strict, f.CacheKnown = m.cacheFor(), m.cfg.Strict, true
 	f.OpenHandles, f.BufferedBytes, f.LostFiles = uint32(len(m.handles)), uint64(m.wbBytes), m.lostFiles
-	f.ForgottenLosses = m.forgotten
+	f.ForgottenLosses, f.UnreadableFiles = m.forgotten, m.unreadableFiles(now, nil)
 	for _, fh := range m.files {
 		if h := m.handles[fh]; h != nil && (h.lost != 0 || h.session != m.cfg.Session) {
 			f.PendingErrors++
