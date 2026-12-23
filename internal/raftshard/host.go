@@ -49,11 +49,13 @@ type Host struct {
 	remoteAt map[uint32]int
 	mail     []Mail
 	// cp numbers the running due checkpoint the shards on the round driver flush their trees
-	// under, 0 for none; pieces are their pieces in flight, and gone those of removed shards'
-	// trees, dead once a checkpoint begun after the removal ends.
-	cp     uint64
-	pieces []remotePiece
-	gone   []disklog.BlobRef
+	// under, 0 for none, and lastCP is the newest number given; pieces are their pieces in flight,
+	// and gone those of removed shards' trees, dead once a checkpoint begun after the removal ends.
+	cp, lastCP uint64
+	pieces     []remotePiece
+	gone       []disklog.BlobRef
+	// The bug PlantBaseNumbers plants.
+	plantBaseNumbers bool
 }
 
 // remoteShard is a shard on the round driver: its owner, its loop and ShardID there, the LSN at
@@ -460,18 +462,6 @@ func (h *Host) MarkRewrite(segment uint32) int {
 
 // GoneWaiting reports whether pieces wait for a checkpoint to begin before they can die (Gone).
 func (h *Host) GoneWaiting() bool { return len(h.gone) > 0 }
-
-// BeginFlush asks each shard on the round driver for its part of due checkpoint cp, numbered by
-// its base, a durable LSN: the shard marks its tree with its storage's base and flushes it, one
-// piece at a time (RemotePiece, WritePieces), and the checkpoint ends only once none is Flushing.
-func (h *Host) BeginFlush(cp uint64) {
-	h.cp = cp
-	for i := range h.remote {
-		rs := &h.remote[i]
-		rs.flush = &remoteFlush{}
-		h.mail = append(h.mail, Mail{Kind: MailFlush, Loop: rs.loop, Shard: rs.id, Owner: rs.owner, Base: cp})
-	}
-}
 
 // RemotePiece takes the next piece owner's shard on the round driver replied for checkpoint cp,
 // data, root marking a run's last, or with no data the end of its flush, cut with root: the
