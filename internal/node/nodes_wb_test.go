@@ -42,7 +42,7 @@ const (
 	invWbGranted  = "no granted flush is refused for space"
 	invWbAnswered = "no flush goes granted under a session before an answer gave that session a grant"
 	invWbBudget   = "node 4 buffers no write past the grant the leader's last answer taken gave it, none for an answer to a heartbeat older than its last MaxUnanswered, nor once flushes since that answer's heartbeat and what is buffered reach (1+ReuseBudget) grants"
-	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed"
+	invWbErrno    = "every system call succeeds, but a write fails ENOSPC while a device refuses a write through for space, and an fsync or close fails after a flush of its file failed or its node took a new session since its handle opened or last failed, and a read while its file has a loss no fsync reported"
 	invWbKernel   = "the kernel takes every reply"
 	invWbLacks    = "each primary's facts count a member lacking chunk copies at its place exactly where short has its bit, adding up to lacking, and each recovery read out names another disk"
 	invWbHeld     = "once the quiet time's give-ups are made, some disk holds whole each chunk's newest acknowledged version or a later one"
@@ -115,6 +115,7 @@ type wbRun struct {
 	members []ops.Member
 	wbCounts
 	wbResume
+	wbLosses
 	// dropAnswer plants a lost answer (sim.Calls.Drop).
 	dropAnswer int
 }
@@ -427,6 +428,7 @@ func (w *wbRun) serve(c *core.Context, acts []core.Action, limit int) []core.Act
 	for i := 0; i != limit && len(w.frames) > 0; i++ {
 		fr := w.frames[0]
 		w.frames = w.frames[1:]
+		w.seeRead(fr)
 		w.out.Reset()
 		if err := w.g.Request(c, 1_700_000_000_000_000_000+int64(c.Now)*1000, fr, &w.out); err != nil {
 			w.t.Fatal(err)
@@ -450,6 +452,7 @@ func (w *wbRun) drain() {
 func (w *wbRun) flush(c *core.Context, acts []core.Action) []core.Action {
 	w.g.Flush(c, &w.out, func(uint32) *fsclient.Creds { return &fsclient.Creds{} }, func() {}, w.reply)
 	w.ungreet(c)
+	w.seeLosses()
 	w.budget()
 	for i := range w.out.Actions {
 		w.sent(c, &w.out.Actions[i])
@@ -458,6 +461,7 @@ func (w *wbRun) flush(c *core.Context, acts []core.Action) []core.Action {
 }
 
 func (w *wbRun) reply(frame []byte) {
+	frame = w.failRead(frame)
 	if err := w.kern.Write(frame); err != nil && !errors.Is(err, sim.ErrNoInode) && w.kernErr == nil {
 		w.kernErr = fmt.Errorf("at %d: %w", w.s.Time(), err)
 	}
@@ -667,13 +671,13 @@ func (pr *wbProc) took(op sim.Op) bool {
 
 // excused reports whether op of kind may fail as it did: a write ENOSPC while a device refused a
 // write through for space, any call EIO once the node took a new session since the handle opened,
-// a read EIO of a chunk lost unheard (#226), and an fsync or close once a flush of its file failed since the handle opened or last failed.
+// a read EIO of a chunk lost unheard (#226) or beside a loss no fsync reported (lossHeld), and an fsync or close once a flush of its file failed since the handle opened or last failed.
 func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 	w, e := pr.w, pr.p.Errno
 	if kind == sim.FileWrite && e == int32(fsclient.ENOSPC) && slices.ContainsFunc(w.noSpaceAt, func(t core.Tick) bool { return t >= op.Invoke && t <= op.Complete }) {
 		return true
 	}
-	if e == int32(fsclient.EIO) && (pr.mayEIO(op) || kind == sim.FileRead && w.lostUnheard(pr.ino, op.Input[1], op.Input[2])) {
+	if e == int32(fsclient.EIO) && (pr.mayEIO(op) || kind == sim.FileRead && (w.lossHeld(pr.ino, op) || w.lostUnheard(pr.ino, op.Input[1], op.Input[2]))) {
 		return true
 	}
 	since := max(pr.openAt, pr.reported)
@@ -687,12 +691,6 @@ func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 func cutShort(op sim.Op, newSession, stopped bool, lost func(off, n uint64) bool) bool {
 	off, n, got := op.Input[1], op.Input[2], op.Output[1]
 	return got < n && (newSession || stopped && lost(off+got, n-got))
-}
-
-// mayEIO reports whether op may fail EIO: once node 4 took a new session since the handle opened, or
-// while node 4's locker relied on a lock of a session it left.
-func (pr *wbProc) mayEIO(op sim.Op) bool {
-	return pr.w.relied(op) || slices.ContainsFunc(pr.w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete })
 }
 
 // lostUnheard reports whether a read of n bytes at off in inode ino touches a chunk lost unheard: #226, which stays
