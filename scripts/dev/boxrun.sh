@@ -449,7 +449,7 @@ fi
 ready=" "
 said='' vmup='' spill='' why='' preempted=''
 echo "boxrun: $args" >&2
-hosted_at=$((start + 30)) why_at=$start BOXRUN_RETRY=${BOXRUN_RETRY:-300}
+hosted_at=$((start + ${BOXRUN_SPILL:-30})) why_at=$start BOXRUN_RETRY=${BOXRUN_RETRY:-300}
 while :; do
 	# A refusal says why on the first pass and every 5 minutes after, when a runner that did not answer is tried again:
 	# a pregate's 20 pieces started at once crowd out each other's connections, and a VM can come up later.
@@ -494,7 +494,7 @@ while :; do
 		fi
 		[ $rc = 75 ] || { [ "$r" = local ] || peak "$r"; qlog "$r" "$t0"; result "$r" "$t0" $rc; exit $rc; }
 	done
-	case " $(runners) " in
+	case " $(runners | xargs) " in
 	*" hosted "*)
 		[ "$ready" != " " ] || [ -n "$vmup" ] || hosted_at=0
 		if [ -z "$preempted" ] && (($(date +%s) >= hosted_at)); then

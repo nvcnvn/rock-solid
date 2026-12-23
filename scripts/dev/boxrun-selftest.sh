@@ -118,6 +118,13 @@ rc=0; BOXRUN_RUNNER="box hosted" bash "$script" true >"$T/out" 2>&1 </dev/null |
 /bin/rm "$T/bin/rm"
 check "a preempted hosted run preempt.py reruns is waited for" "$rc $(grep -c 'placing it again' "$T/out") $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1) $(grep -c '' "$T/H/dispatches")" "0 0 hosted	pass 1"
 
+# With no BOXRUN_RUNNER the list's machines, a line each, come before hosted, which is asked all the same.
+printf '#!/bin/bash\ncase "$*" in *"res run --now"*) exit 75 ;; esac\n' >"$T/bin/ssh"; : >"$T/sleeps"
+cp "$T/bin/sleep" "$T/sleep.was"; echo 'box server 8 20 - -' >"$T/one"
+printf '#!/bin/bash\necho >>"%s"; [ $(grep -c "" "%s") -lt 5 ] || kill -TERM $PPID\n' "$T/sleeps" "$T/sleeps" >"$T/bin/sleep"
+printf '#!/bin/bash\ncase "$*" in *ci-supply.py\\ --hosted*) echo no 0 3 0 0 15 0 ;; *) exec "%s" "$@" ;; esac\n' "$(type -ap python3 | sed -n 2p)" >"$T/bin/python3"
+RS_DEV_MACHINES=$T/one BOXRUN_RUNNER='' BOXRUN_SPILL=0 bash "$script" true >"$T/out" 2>&1 </dev/null; mv "$T/sleep.was" "$T/bin/sleep"
+check "hosted is asked by default" "$(grep -c 'hosted has 0 free slots' "$T/out")" 1
 # Hosted refusing says why, at first and every 5 minutes.
 : >"$T/sleeps"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0; exit 0 ;; esac\n[ $(wc -l <"%s") -ge 3 ] || exit 75\n' "$T/sleeps" >"$T/bin/ssh"
