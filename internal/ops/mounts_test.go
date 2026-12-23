@@ -49,6 +49,28 @@ func TestExplainMountSaysWhoEvictedItsSessionAndWhy(t *testing.T) {
 	}
 }
 
+// explain mount says that an ask to evict the session it has was refused, and which storage node its restarted daemon
+// waits for: on a node read, and on a CSI node, whose daemon has no admin port.
+func TestExplainMountSaysAnEvictionWasRefused(t *testing.T) {
+	const want = "node-2 asked to evict it 4s ago and the control-plane leader refused, as its restarted daemon serves again only once every storage node with a disk up holds the newest session table; not yet: node-3 (check that it reaches the control-plane leader)"
+	c := newCluster(1)
+	k := c.node(10).Ctl
+	k.Sessions.Version, k.Sessions.Acked = 5, 4
+	k.Sessions.Sessions = append(k.Sessions.Sessions, SessionEntry{ID: 900, Node: core.FirstClientNode + 7, Incarnation: 2})
+	c.node(1).Map.Sessions, c.node(2).Map.Sessions = 5, 5
+	own := c.node(1).Session.ID
+	c.node(10).Leader.Refused = []RefusedEviction{{Session: own, AskedBy: 2, AgeUs: 4_000_000, Waits: true}, {Session: 900, AskedBy: 2, AgeUs: 4_000_000, Waits: true}}
+	st := c.status()
+	for _, id := range []uint64{own, 900} {
+		if i := slices.IndexFunc(st.Mounts, func(m MountStatus) bool { return m.Session == id }); i < 0 || st.Mounts[i].Refused != want {
+			t.Errorf("the mount of session %d: %+v, want refused %q", id, st.Mounts, want)
+		}
+	}
+	if ex, err := st.Explain("mount", "3"); err != nil || !strings.Contains(ex, "\nrefused  "+want+"\n") {
+		t.Fatalf("explain mount: %v\n%s", err, ex)
+	}
+}
+
 // explain mount lists each request in hand with its step and its handle's marks, the handles a
 // successor adopted or marked lost, the mount's answer rate and cache time, and, for a request in
 // hand past SlowInHand, the node's links that were held or closed: in sqlitesuite and bug124 only

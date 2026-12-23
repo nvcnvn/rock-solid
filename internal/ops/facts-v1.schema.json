@@ -1405,6 +1405,29 @@
           },
           "type": "array"
         },
+        "refused_evictions": {
+          "items": {
+            "properties": {
+              "age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "asked_by": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "incarnation_waits": {
+                "type": "boolean"
+              },
+              "session": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
         "removed_voters": {
           "items": {
             "properties": {

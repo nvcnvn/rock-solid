@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
@@ -226,6 +227,16 @@ func TestLeaderFactsAllocateNothing(t *testing.T) {
 		t.Fatalf("the leader's facts hold no soft state to copy: %+v", f.Leader)
 	}
 	c, disk := r.vs[l].h.Control(), f.Leader.Disks[0].Disk
+	if len(c.SessionTable().Sessions) == 0 {
+		t.Fatal("no session")
+	}
+	sess := c.SessionTable().Sessions[0].ID
+	if err := c.Evict(sess, 3, 1); !errors.Is(err, meta.ErrBarred) {
+		t.Fatalf("an eviction asked at the leader's start: %v", err)
+	}
+	if fill(); len(f.Leader.Refused) != 1 || f.Leader.Refused[0] != (ops.RefusedEviction{Session: sess, AskedBy: 3, AgeUs: ctx.Now - 1}) {
+		t.Errorf("the leader's facts list the refused evictions %+v", f.Leader.Refused)
+	}
 	for _, d := range c.Disks() {
 		if !slices.ContainsFunc(f.Ctl.Disks, func(k ops.RecordedDisk) bool {
 			return k.Disk == d.ID && k.Log == disklog.LogDigest(d.Log) && k.Log != d.Log

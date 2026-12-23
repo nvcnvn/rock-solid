@@ -16,6 +16,13 @@ func TestStatusSaysWhatEndsAPurgesWait(t *testing.T) {
 		k.Sessions.Sessions = append([]SessionEntry{{ID: 6, Node: 4, Incarnation: 1, Fenced: 5}}, k.Sessions.Sessions...)
 		c.node(1).Map.Sessions, c.node(2).Map.Sessions = 5, 5
 	}
+	refuse := func(waits bool) func(*cluster) {
+		return func(c *cluster) {
+			fence(c)
+			c.node(10).Ctl.Sessions.Sessions[0].Fenced = 0
+			c.node(10).Leader.Refused = []RefusedEviction{{Session: 6, AskedBy: 2, AgeUs: 4_000_000, Waits: waits}}
+		}
+	}
 	const held = "its session is fenced, and the purge starts once every storage node with a disk up holds the fence"
 	for _, c := range []struct {
 		name  string
@@ -30,6 +37,10 @@ func TestStatusSaysWhatEndsAPurgesWait(t *testing.T) {
 		{"a fence one node lacks", fenced, fence, "waits for node-4 (session 6) to drain inode 0x2a of volume 3, for 1m29s: " + held + "; not yet: node-3 (check that it reaches the control-plane leader)"},
 		{"a fence, one node not read", fenced, func(c *cluster) { fence(c); c.unread = []uint32{3} }, held + "; not read, so unknown: node-3"},
 		{"a fence a down node lacks", fenced, func(c *cluster) { fence(c); c.down(3, 5_000_000) }, held + " \u00b7 purge_stalled"},
+		{"an eviction refused while a storage node lacks the table", DrainWait{Session: 6, Node: 4, ForUs: 89_000_000}, refuse(true),
+			"the node has not answered; node-2 asked to evict it 4s ago and the control-plane leader refused, as its restarted daemon serves again only once every storage node with a disk up holds the newest session table; not yet: node-3 (check that it reaches the control-plane leader)"},
+		{"an eviction refused just after a wait", DrainWait{Session: 6, Node: 4, ForUs: 89_000_000}, refuse(false),
+			"the control-plane leader refused, as it had only just let the session serve again; a node that still does not answer is evicted at a later ask"},
 		{"a fence the leader's table does not show yet", DrainWait{Session: 6, Node: 4, ForUs: 89_000_000}, fence, held + "; not yet: node-3"},
 	} {
 		cl := newCluster(1)

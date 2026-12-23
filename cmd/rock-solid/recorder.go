@@ -221,6 +221,9 @@ func steady(doc, last []byte) []byte {
 		for i := range f.Leader.Disks {
 			f.Leader.Disks[i].HeardAgeUs, f.Leader.Disks[i].DownAgeUs = 0, 0
 		}
+		for i := range f.Leader.Refused {
+			f.Leader.Refused[i].AgeUs = 0
+		}
 		for i := range f.Leader.Pools {
 			p, w := &f.Leader.Pools[i], at(wasPools, i)
 			of := func(v uint64) uint64 { return sixteenths(v, p.Capacity) }
