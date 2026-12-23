@@ -156,6 +156,9 @@ func (d *Daemon) Losses(dst []fsclient.Loss) []fsclient.Loss { return d.g.Losses
 // Forgotten is how many losses no fsync reported the mount let go of (fsclient.Mount.Forgotten).
 func (d *Daemon) Forgotten() uint64 { return d.g.Forgotten() }
 
+// Unordered reports that the kernel numbered one of the mount's requests below an earlier one's.
+func (d *Daemon) Unordered() bool { return d.g.Unordered() }
+
 // Open appends to dst the inode of each file the kernel has open, once each.
 func (d *Daemon) Open(dst []uint64) []uint64 {
 	for _, h := range d.g.Handles(nil) {

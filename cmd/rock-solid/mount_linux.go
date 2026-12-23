@@ -44,6 +44,7 @@ type mount struct {
 	forgotten                uint64
 	detached                 bool
 	callersLogged            bool
+	unorderedLogged          bool
 }
 
 // logAfter is how long a mount waits before its log says why, and stuckAfter how long it may take
@@ -122,6 +123,7 @@ func (m *mount) do(ctx *core.Context, p *node.Process) {
 	m.logRefused()
 	m.logLosses()
 	m.logCallers()
+	m.logUnordered()
 	m.logWaiting(ctx)
 }
 
@@ -187,6 +189,14 @@ func (m *mount) logCallers() {
 	if why := m.Callers(); why != "" && !m.callersLogged {
 		m.callersLogged = true
 		log.Printf("mount %s: cannot always tell a program's truncate from the kernel's own after a failed O_DIRECT write, so one may fail with EIO: %s", m.path, why)
+	}
+}
+
+// logUnordered logs once that the kernel numbers the mount's requests out of order.
+func (m *mount) logUnordered() {
+	if m.Unordered() && !m.unorderedLogged {
+		m.unorderedLogged = true
+		log.Printf("mount %s: this kernel does not number its FUSE requests in order, which rock-solid relies on: a call may have failed with EIO, and the metadata store now keeps a record of every change this mount makes; please report the kernel's version", m.path)
 	}
 }
 
