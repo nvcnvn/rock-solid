@@ -100,6 +100,10 @@ func (pr *wbProc) took(op sim.Op) bool {
 		w.errnoErr = fmt.Errorf("client %d's %+v failed with errno %d", pr.client, op, p.Errno)
 		return false
 	}
+	if pr.silent(op, kind) {
+		w.errnoErr = fmt.Errorf("client %d's %+v passes over the loss of inode %d's writes at %d, which no fsync reported", pr.client, op, pr.ino, w.droppedAt[pr.ino])
+		return false
+	}
 	switch {
 	case kind == sim.FileOpen && p.Errno == 0:
 		pr.ino = op.Output[1]

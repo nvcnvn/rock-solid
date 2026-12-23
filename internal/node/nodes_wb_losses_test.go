@@ -11,6 +11,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // lossWindows is, by inode, the windows in which a mount held a loss of it no fsync reported to every
@@ -27,6 +28,8 @@ type wbLosses struct {
 	// session: those of toFail.
 	failReads bool
 	toFail    map[uint64]bool
+	// droppedAt is when the end of node 4's session last took acknowledged writes of an inode.
+	droppedAt map[uint64]core.Tick
 }
 
 // see notes the losses mount g holds at now.
@@ -50,6 +53,34 @@ func (w *lossWindows) see(g *fsclient.Mount, now core.Tick) {
 // lossHeld reports whether op, a call on ino, ran while the mount held a loss of it.
 func (l *lossWindows) lossHeld(ino uint64, op sim.Op) bool {
 	return slices.ContainsFunc(l.lossIn[ino], func(w [2]core.Tick) bool { return w[0] <= op.Complete && (w[1] == 0 || w[1] >= op.Invoke) })
+}
+
+// noteDropped notes the files whose writes a session's end takes, as the mount is about to be handed session id.
+func (w *wbRun) noteDropped(id uint64) {
+	if id == 0 || w.g.Session() == 0 || id == w.g.Session() {
+		return
+	}
+	told := w.g.Unreported(nil)
+	for _, h := range w.g.Handles(nil) {
+		if h.Lost && !slices.Contains(told, fsclient.Unreported{Ino: h.Ino, Fh: fsclient.Told}) {
+			if w.droppedAt == nil {
+				w.droppedAt = map[uint64]core.Tick{}
+			}
+			w.droppedAt[h.Ino] = w.s.Time()
+		}
+	}
+}
+
+// silent reports whether op, a read or an fsync that succeeded, passed over the loss of a session's end before
+// its handle's open: no fsync of the file had failed since.
+func (pr *wbProc) silent(op sim.Op, kind uint64) bool {
+	at := pr.w.droppedAt[pr.ino]
+	if at == 0 || pr.openAt <= at || op.Output[0] != 0 || kind != sim.FileFsync && (kind != sim.FileRead || op.Output[1] == 0) {
+		return false
+	}
+	return !slices.ContainsFunc(pr.w.hist.Ops(), func(o sim.Op) bool {
+		return o.Input[0] == sim.FileFsync|pr.ino<<8 && (!o.Done || o.Output[0] != 0 && o.Complete >= at) && o.Invoke <= op.Complete
+	})
 }
 
 // mayEIO reports whether op may fail EIO: once node 4 took a new session since the handle opened, or
@@ -93,4 +124,19 @@ func TestAReadFailingWithNoLossHeldFailsTheWriteBackRun(t *testing.T) {
 		}
 	}
 	t.Errorf("no planted run of seeds %d to %d broke %q", wbFirstSeed, wbFirstSeed+wbSeeds-1, invWbErrno)
+}
+
+// Planted, a mount that notes no loss as its session ends lets a handle opened since read the bytes from before
+// it, or sync clean: the write-back run fails, as nothing excuses that silence.
+func TestASessionsEndThatNotesNoLossFailsTheWriteBackRun(t *testing.T) {
+	budget := seeds.Budget{Seeds: plantBudget}
+	if !seeds.Catch(t, &budget, 5, seeds.For(5, 8), func(seed uint64) (bool, error) {
+		w := newWbRun(t, seed)
+		w.endPause = 2 * meta.SessionLease
+		w.g.PlantLeftForgetsLoss()
+		_, err := w.run()
+		return err != nil && strings.Contains(err.Error(), "passes over"), err
+	}) {
+		t.Error("no planted run failed")
+	}
 }
