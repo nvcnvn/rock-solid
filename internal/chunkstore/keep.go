@@ -293,7 +293,7 @@ func keeps(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant repl
 	if !lister && !other {
 		return true
 	}
-	if !other && !plant.listerVetoes && hasSource(e, replies, g, func(c *replyChunk) bool { return clean(&c.ChunkPeer, v) }) {
+	if !other && !plant.listerVetoes && (plant.giveWayUnclean || hasSource(e, replies, g, func(c *replyChunk) bool { return clean(&c.ChunkPeer, v) })) {
 		return true
 	}
 	if plant.keepPastMember {
