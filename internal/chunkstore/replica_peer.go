@@ -221,12 +221,23 @@ func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
 		r.answers = slices.Delete(r.answers, i, i+1)
 		lost := r.st.LostPG(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)))
 		r.peerImages = r.st.Images(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)), chunks, r.peerImages[:0])
+		r.noteMapped(a.pg.Pool, a.interval, chunks, out)
 		if a.local {
 			r.peerReply(ctx, r.cfg.Disk, a.pg, a.interval, a.id, decided, r.run, lost, chunks, r.peerImages, out)
 			continue
 		}
 		r.frame = AppendPeering(r.frame[:0], &Peering{Kind: KindPeerReply, ID: a.id, PG: PGFields{Epoch: r.table.Epoch, PG: a.pg, Interval: a.interval}, Disk: a.disk, Decided: decided, Run: r.run, Lost: lost, Chunks: chunks, Images: r.peerImages})
 		r.sendLong(ctx, a.peer, out)
+	}
+}
+
+// noteMapped records, for each of chunks the disk holds later versions of than its index maps, which its index maps.
+func (r *Replica) noteMapped(pool core.PoolID, interval uint32, chunks []ChunkPeer, out *ReplicaOutput) {
+	for i := range chunks {
+		c := &chunks[i]
+		if x, _ := r.st.Index().Chunk(pool, c.Chunk); x.Version != c.Logged {
+			out.note(trace.OutMapped, uint64(r.cfg.Disk), c.Chunk.Hash(), uint64(interval), x.Version, 0)
+		}
 	}
 }
 

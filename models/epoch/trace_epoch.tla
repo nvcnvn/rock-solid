@@ -123,12 +123,14 @@ TornIn(l) ==
 \* The decision's lists: PeerOn's, its image members (ims) listing nothing. The
 \* spec's replay gates every version past a disk's persisted decision, where the
 \* store maps those behind its replay floor (Unmapped), so the code may list an
-\* image member whose versions above the kept one include a replay-gated one.
+\* image member with a replay-gated version above the kept one, where its reply
+\* says the store mapped a version above the kept one.
 ListsMatch(l) ==
     LET up == [d : UpIn(l.p, l.iv), c : ChunksOf(l.p)]
         ims(c) == {d \in UpIn(l.p, l.iv) : Newest(Held(d, c)) # l.kept[c] /\ IsImage(d, l.p, l.iv, c, l.kept[c])}
         ls(x) == Lists(x.d, x.c, l.kept[x.c], ims(x.c))
         replayed(x) == x.d \in ims(x.c) /\ \E g \in gat[x.d] : g.c = x.c /\ g.v > l.kept[x.c] /\ g.v \in dlog[x.d][x.c]
+                       /\ \E r \in l.rep : r.d = x.d /\ r.c = x.c /\ r.mapped > l.kept[x.c]
         code(x) == {y \in l.listed : y.d = x.d /\ y.c = x.c}
     IN /\ \A y \in l.listed : [d |-> y.d, c |-> y.c] \in up
        /\ \A x \in up :

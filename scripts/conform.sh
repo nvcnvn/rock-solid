@@ -15,7 +15,7 @@
 #                                       first broken invariant, or goes on with CONFORM_RUNON=1, failing
 #                                       when a seed's baseline fails or a plant the check catches fires
 #                                       on some seed and is rejected on none, or over seeds 0 to 39 fires
-#                                       on none; then the scripted plants' traces (late repair, lost answers, kept markers), failing unless
+#                                       on none; then the scripted plants' traces (late repair, a listed image, lost answers, kept markers), failing unless
 #                                       each run's passes and its planted one finds no step for a line; then each voter plant's
 #                                       trace and its unplanted baseline, failing when a baseline fails,
 #                                       a trace gives no data or verdict, or a plant whose rule the check
@@ -667,6 +667,7 @@ if [ "${1:-}" = plants ]; then
 		fi
 	}
 	scripted repairLate TestConformScriptedRepair scripted-repair scripted-repair-late
+	scripted listImageHolder TestConformScriptedGatedImage scripted-gated-image scripted-gated-image-listed
 	for p in listPastRestart writePastRestart sourceUnproven lostHoldsZero; do
 		scripted $p TestConformScriptedLostAnswer scripted-$p-base scripted-$p
 	done
