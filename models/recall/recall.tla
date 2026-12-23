@@ -99,7 +99,7 @@ CONSTANTS
     WriterMtime,            \* a daemon commits a new mtime before its first store that no close
                             \* or fsync commits, since an open answered with a mode or a recall:
                             \* a direct write or append (a recall's flush commits as a close does)
-    SyncMtime,              \* and before an fdatasync's
+    SyncMtime,              \* an fdatasync commits a new mtime with what it stored, as an fsync does
     NoTimeoutAnswer,        \* a recall ends only by an acknowledgment or a fence
     AckNamesTerm,           \* an acknowledgment counts only in the owner term it names
     AckNamesRecall,         \* and only for the recall, by its number in the term, it names
@@ -688,12 +688,14 @@ Close(n) ==
     /\ UNCHANGED <<sizeq, pend, epoch, grace, rmsg, amsg, pc, attr, ksize, fetch, dflags, oq,
                    wq, lease, paused, evicted, fenced, rereg, budget>>
 
-\* fsync(): the daemon flushes its buffer and commits the size and mtime; the file stays open.
+\* fsync() and fdatasync(): the daemon flushes its buffer and commits the size and mtime; the file
+\* stays open. What it stored is a close floor: an open on another node since sees it, and a lock's
+\* next holder, though this one is fenced before it lets go.
 Fsync(n) ==
     /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ (Buffered(n) # {} \/ DSize(n) > size) /\ ~cm[n].on
     /\ LateAttrs => dr[n].st = "no"
     /\ FlushBuf(n, TRUE)
-    /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = Superseded(@, Buffered(n))]
+    /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = LetGo(n, @)]
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                    ksize, fetch, dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, budget>>
 
@@ -730,20 +732,18 @@ SetTimes(n) ==
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                    ksize, fetch, dflags, oq, wq, lease, paused, evicted, fenced, rereg>>
 
-\* fdatasync(): the daemon flushes its buffer, first committing a new mtime if it owes one,
-\* and commits the size, with the mtime, only when the flushed writes extend it.
+\* (not SyncMtime) fdatasync() with no mtime: only a flush that extends the file commits one, with the size.
 Fdatasync(n) ==
+    /\ ~SyncMtime
     /\ hc[n] + hd[n] > 0 /\ Serving(n) /\ (Buffered(n) # {} \/ DSize(n) > size) /\ ~cm[n].on
     /\ LateAttrs => dr[n].st = "no"
-    /\ LET owed == SyncMtime /\ dflags[n].mt
-       IN /\ store' = [r \in Regions |-> IF buf[n][r] # 0 THEN buf[n][r] ELSE store[r]]
-          /\ size' = DSize(n)
-          /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
-          /\ IF owed \/ size' # size THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
-          /\ dflags' = IF owed THEN [dflags EXCEPT ![n].mt = FALSE] ELSE dflags
-    /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = Superseded(@, Buffered(n))]
+    /\ store' = Flushed(n)
+    /\ size' = DSize(n)
+    /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
+    /\ IF size' # size THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
+    /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = LetGo(n, @)]
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
-                   ksize, fetch, iw, oq, wq, lease, paused, evicted, fenced, rereg, budget>>
+                   ksize, fetch, dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, budget>>
 
 -----------------------------------------------------------------------------
 \* Mapped pages.
@@ -1016,8 +1016,8 @@ Evict(n) ==
 
 \* The fence is committed and acknowledged once the session's lease has run out (or, with
 \* the rule off, at once on an eviction). Owners drop its opens and count its recalls as
-\* answered; its buffered writes are lost, and reported to its handles as errors; the
-\* append key it held is free.
+\* answered; its buffered writes are lost, and reported to its handles as errors, so they are a
+\* floor for no later holder of the lock; the append key it held is free.
 Fence(n) ==
     /\ ~fenced[n]
     /\ ~lease[n] \/ (~EvictWaitsLease /\ evicted[n])
@@ -1028,7 +1028,8 @@ Fence(n) ==
           /\ mode' = AfterLeave(M, W)
     /\ pend' = IF pend # <<>> /\ n \in pend.wait
                THEN [pend EXCEPT !.wait = @ \ {n}] ELSE pend
-    /\ hist' = [hist EXCEPT !.failed = @ \cup hist.bufd[n], !.bufd[n] = {}]
+    /\ hist' = [hist EXCEPT !.failed = @ \cup hist.bufd[n], !.bufd[n] = {},
+                            !.closed[n] = [r \in Regions |-> IF @[r] \in hist.bufd[n] THEN 0 ELSE @[r]]]
     /\ akey' = IF akey = n THEN "none" ELSE akey
     /\ stale' = stale \ {n} /\ hdrop' = hdrop \ {n}
     /\ drain' = [drain EXCEPT !.wait = @ \ {n}]
@@ -1640,11 +1641,11 @@ Steps ==
 NotesShown == FALSE
 NotesTruncateShown == TRUE
 
-\* An fsync commits the mtime of the node's writes, an fdatasync only when it commits one.
+\* An fsync commits the mtime of the node's writes, and with SyncMtime an fdatasync is one.
 Syncs ==
     /\ \E n \in Nodes : \/ Fsync(n) /\ mark' = [mark EXCEPT ![n] = FALSE]
                         \/ /\ Fdatasync(n)
-                           /\ mark' = [mark EXCEPT ![n] = @ /\ ~(size' # size \/ (SyncMtime /\ dflags[n].mt))]
+                           /\ mark' = [mark EXCEPT ![n] = @ /\ size' = size]
     /\ \/ UNCHANGED tf
        \/ NotesShown /\ \E n \in Nodes : DSize(n) = size' /\ size' > size /\ dr[n].st = "no" /\ tf' = [tf EXCEPT !.sz = size']
     /\ UNCHANGED <<tier2, held, avars, mp, cut, drain, dr, stale, hdrop>>
@@ -1691,7 +1692,7 @@ TypeOK ==
 \* is left out (the window step 4 leaves open).
 NoStaleReadWriteShared == ~hist.staleWS
 
-\* Close-to-open: an open that starts after another node's close sees that close's data.
+\* Close-to-open: an open that starts after another node's close, fsync or fdatasync sees its data.
 CloseToOpen == ~hist.staleCTO
 
 \* Each acknowledged append's bytes stay at its region until a write acknowledged there
