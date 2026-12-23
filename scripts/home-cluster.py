@@ -232,9 +232,27 @@ def tool(*cmd, **kw):
     return subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw).stdout
 
 
+def build(go, src, to, cache, home):
+    """Builds one command with home's downloaded modules and nothing from the network."""
+    tool(go, "build", "-p", "1", "-o", to, "./tools/filehist", cwd=src,
+         env={**os.environ, "GOCACHE": cache, "GOPATH": f"{home}/go", "GOFLAGS": "-buildvcs=false", "GOPROXY": "off", "GOTOOLCHAIN": "local"})
+
+
+def trybuild(go, home):
+    """Whether this machine can build at all, on its own disk: a load that cannot is no finding."""
+    here = os.getcwd()
+    try:
+        tool("git", "clone", "-q", "src.bundle", "try-src")
+        build(go, f"{here}/try-src", f"{here}/try-out", f"{here}/try-cache", home)
+    except subprocess.CalledProcessError as e:
+        sys.exit(e.output.decode(errors="replace")[-300:])
+    finally:
+        tool("rm", "-rf", "try-src", "try-out", "try-cache")
+
+
 def work_git(d, me, stop, home):
     """A clone of the project's tree from a bundle, its fsck, and a build in it with Go's cache on the mount too."""
-    go = shutil.which("go", path=":".join([os.environ["PATH"], *(f"{home}/sdk/{x}/bin" for x in (os.listdir(f"{home}/sdk") if os.path.isdir(f"{home}/sdk") else []))]))
+    go = os.environ.get("RS_HOME_GO")
 
     def once(i):
         top = f"{d}/git-{me}-{i}"
@@ -244,8 +262,7 @@ def work_git(d, me, stop, home):
             if left := tool("git", "-C", f"{top}/src", "status", "--porcelain"):
                 print("BAD a fresh clone differs from its commit:", left[:300], flush=True)
             if go:
-                tool(go, "build", "-p", "1", "-o", f"{top}/out", "./tools/filehist", cwd=f"{top}/src",
-                     env={**os.environ, "GOCACHE": f"{top}/cache", "GOPATH": f"{home}/go", "GOFLAGS": "-mod=mod -buildvcs=false", "GOPROXY": "off", "GOTOOLCHAIN": "local"})
+                build(go, f"{top}/src", f"{top}/out", f"{top}/cache", home)
         finally:
             shutil.rmtree(top, ignore_errors=i % 2 == 1)
         return "clone and fsck" + (" and build" if go else "")
@@ -512,6 +529,7 @@ echo "avail $(($(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo) >> 
 [ -x ~/runs/res ] || [ -f ~/runs/res ] && echo "res yes" || echo "res no"
 systemctl cat work.slice >/dev/null 2>&1 && echo "slice work-home.slice" || echo "slice home.slice"
 f=${RS_POSIX_SRC:-$HOME/.cache/rock-solid/posix}/xfstests/ltp/fsx; [ -x "$f" ] && echo "fsx $f" || echo "fsx -"
+g=$(ls -d ~/sdk/go*/bin/go 2>/dev/null | sort -V | tail -1); echo "go ${g:-$(command -v go || echo -)}"
 echo "taken $(python3 -c '
 import socket, sys
 t = []
@@ -524,7 +542,7 @@ for p in map(int, sys.argv[1:]):
         t.append(str(p))
     s.close()
 print(*t or "-")' %s)"
-for t in python3 git rsync go systemd-run unshare ip; do p=$(command -v $t || ls -d ~/sdk/go*/bin/$t 2>/dev/null | tail -1); echo "$t ${p:--}"; done
+for t in python3 git rsync systemd-run unshare ip; do p=$(command -v $t); echo "$t ${p:--}"; done
 '''
 
 
@@ -619,7 +637,7 @@ class Run:
                 self.log(f"{m.name}: {h['arch']}, Linux {h['kernel']}, {h['free']} GB disk and {int(h['avail']) / 1024:.1f} GB memory free; "
                          + (f"mounts {how}" if how else "NO MOUNT: storage and voter only (sudo wants a password and user namespaces are refused)")
                          + ("; slow disk" if h["priv"] == "root" else "; no slow disk (needs root)")
-                         + "".join(f"; no {t}, its load is left out" for t in ("git", "rsync", "fsx") if h[t] == "-"))
+                         + "".join(f"; no {t}, its load is left out" for t in ("git", "rsync", "fsx") if h[t] == "-") + ("; no go, its clones are not built" if h["go"] == "-" else ""))
                 if h["priv"] != "root" and h["linger"] != "yes":
                     self.log(f"{m.name}: its daemons end if its owner logs out while the link is down (no lingering)")
             for l in lacks:
@@ -829,10 +847,16 @@ class Run:
             for n in names:
                 if n in m.has and m.has[n] == "-":
                     continue
-                stop = f"{m.dir}/stop"
+                stop, env = f"{m.dir}/stop", {}
+                if n == "git" and m.has["go"] != "-":
+                    t = m.sh(f"python3 home-cluster.py trybuild {m.has['go']} {shlex.quote(m.home)}", 900)
+                    if t["rc"] == 0:
+                        env = {"RS_HOME_GO": m.has["go"]}
+                    else:
+                        self.log(f"{m.name}: cannot build Go here, so its git load only clones: {t['out'].strip()}")
                 argv = (["bin/filehist", "run", "-dir", "mnt/w/hist", "-o", "w-hist.hist", "-client", str(m.i), "-stop", stop, "-seed", str(self.a.seed)] if n == "hist"
                         else [sys.executable if m.local else "python3", "home-cluster.py", "work", n, f"{m.dir}/mnt/w", m.name, stop, m.home])
-                m.sure("start", name=f"w-{n}", argv=argv)
+                m.sure("start", name=f"w-{n}", argv=argv, env=env)
                 m.offsets[f"w-{n}"] = 0
 
     def excused(self, m, began, text):
@@ -1282,7 +1306,7 @@ $s rm -rf "$d" && echo "removed $d"'''
 
 
 def main():
-    if len(sys.argv) > 2 and sys.argv[1] in ("agent", "link", "work", "tree", "verify"):
+    if len(sys.argv) > 2 and sys.argv[1] in ("agent", "link", "work", "tree", "verify", "trybuild"):
         what, rest = sys.argv[1], sys.argv[2:]
         if what == "agent":
             os.umask(0o022)
@@ -1291,7 +1315,7 @@ def main():
             return Agent(conf).serve()
         if what == "tree":
             return print(*tree(rest[0], True))
-        return {"link": link, "verify": verify, "work": lambda n, *a: globals()[f"work_{n}"](*a)}[what](*rest)
+        return {"link": link, "verify": verify, "trybuild": trybuild, "work": lambda n, *a: globals()[f"work_{n}"](*a)}[what](*rest)
     p = argparse.ArgumentParser(prog="scripts/home-cluster.sh")
     p.add_argument("command", choices=["check", "up", "run", "status", "down"])
     p.add_argument("suite", nargs="?", choices=["short", "night"], default="short")
