@@ -452,7 +452,7 @@ Land(w) ==
             /\ exists' = [exists EXCEPT ![w.i][ChunkOf(w.b)] = TRUE]
             /\ ghost' = [ghost EXCEPT !.cut[w.i][w.b] = FALSE,
                                       !.junk[w.i][w.b] = ~w.ext /\ w.b >= size[w.i] /\ ~HoldsAttrs,
-                                      !.acked[w.i][w.b] = ~w.ext /\ ~w.dead /\ w.b < size[w.i] /\ ~Acked(w.n)]
+                                      !.acked[w.i][w.b] = @ \/ (~w.ext /\ ~w.dead /\ w.b < size[w.i] /\ ~Acked(w.n))]
             /\ writes' = {IF x.i = w.i THEN [x EXCEPT !.bad = @ \ {w.b}] ELSE x : x \in Outdated(Advance(w, AfterLand(w)), w.i, ChunkOf(w.b))}
     /\ punches' = IF fence[w.n] \in {"applied", "acked"} THEN punches ELSE Refused(punches, w.i, ChunkOf(w.b))
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, seen, entry, opens, opening,
