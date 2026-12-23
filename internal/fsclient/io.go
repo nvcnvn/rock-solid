@@ -312,6 +312,8 @@ func (m *Machine) raised(o *op, out *Output) {
 // write whose handle's session the mount left during its raise fails rather than send its data
 // under the new session, as the owner no longer counts the open. It lets go of the inode only once
 // the write is sent or buffered, as a drain waiting for the inode answers for the writes it finds.
+// One that others wait behind is sent: buffered, the next would have to flush it first, and writes
+// at scattered offsets would go one at a time.
 func (m *Machine) landed(o *op, n *node, out *Output) {
 	if o.step == writeLanded || m.plant.raiseAfterWrite && o.data == nil {
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, o.req.Size)
@@ -322,7 +324,7 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 		m.fail(o, EIO, out)
 		return
 	}
-	if m.buffer(o, n, o.data) {
+	if len(n.queue) == 0 && m.buffer(o, n, o.data) {
 		m.buffered(o, n, out)
 		return
 	}
