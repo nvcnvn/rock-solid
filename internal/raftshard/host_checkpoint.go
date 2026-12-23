@@ -8,6 +8,24 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
+// BeginFlush asks each shard on the round driver for its part of the due checkpoint at base, a
+// durable LSN: the shard marks its tree with its storage's base and flushes it, one piece at a time
+// (RemotePiece, WritePieces), and the checkpoint ends only once none is Flushing. Its number is base,
+// or the next after the last one given: a checkpoint begun right after one that failed may have the
+// same base, and a shard's late reply to the failed one must stay stale.
+func (h *Host) BeginFlush(base uint64) {
+	h.lastCP = max(base, h.lastCP+1)
+	h.cp = h.lastCP
+	if h.plantBaseNumbers {
+		h.cp = base
+	}
+	for i := range h.remote {
+		rs := &h.remote[i]
+		rs.flush = &remoteFlush{}
+		h.mail = append(h.mail, Mail{Kind: MailFlush, Loop: rs.loop, Shard: rs.id, Owner: rs.owner, Base: h.cp})
+	}
+}
+
 // WritePieces hands the log, as pieces of the running checkpoint, those the shards on the round
 // driver replied; one the pool has no buffer for waits for a later call. One at a
 // time may take the cleaning reserve. Once durable, Durable mails its place to its

@@ -24,3 +24,6 @@ func (a atBase) InitialState() (raftpb.HardState, raftpb.ConfState, error) {
 
 // PlantVoteEveryone plants a vote granted to every candidate, for the runs of other packages that read a voter's facts.
 func (s *Shard) PlantVoteEveryone() { s.plant.voteEveryone = true }
+
+// PlantBaseNumbers plants checkpoints numbered by their base alone, so two begun at one base share a number.
+func (h *Host) PlantBaseNumbers() { h.plantBaseNumbers = true }
