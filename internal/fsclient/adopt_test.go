@@ -159,7 +159,7 @@ func TestAHandleACreateGivesOnItsOpenersCredentialsIsListedBeforeItsReply(t *tes
 		t.Fatalf("the CREATE asked for %d openers", len(h.openers))
 	}
 	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
-	g.m = h.m
+	g.m, g.until = h.m, h.ctx.Now+meta.SessionLease
 	out := &MountOutput{Openers: h.openers}
 	var listed []Handle
 	n := 0
