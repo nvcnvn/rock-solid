@@ -241,6 +241,15 @@ pg_live() {
 }
 gone_sql="SELECT count(*) FROM seen s WHERE NOT EXISTS (SELECT 1 FROM pgbench_history h WHERE h.filler = concat_ws('/', s.run, s.client, s.seq)::char(22))"
 
+# pg_keep copies the recovered server's data directory, the whole log and what the clients saw commit out of $work, which
+# the next round and the run's end remove.
+pg_keep() {
+	local lost
+	lost=$(mktemp -d "$base/lost.XXXXXX")
+	echo "   the failed round's files are kept in $lost"
+	cp -r "$pgmnt/pg/data" "$work/wal" "$work/seen" "$work/pg-check.out" "$work/pg-check.err" "$lost/"
+}
+
 # pg_trace shows for three rows gone from the history where the server's log put each and what its page holds now: a page
 # whose LSN is past the row's was written again without it. Then the later records of that page: a full image of it that
 # lacks the row, before the next checkpoint, was made from the page as it was before the lost write, and a recovery puts
@@ -299,6 +308,7 @@ pg_round() {
 		case_result "$key:commits" pass
 	else
 		cat "$work/pg-check.err"
+		pg_keep || true
 		pg_trace || true
 		case_result "$key:commits" fail
 	fi
