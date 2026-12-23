@@ -1,0 +1,35 @@
+--- a/scripts/dev/lanecloud.py	2026-12-23 19:46:51.671323120 +0000
++++ b/scripts/dev/lanecloud.py	2026-12-23 19:56:58.469440984 +0000
+@@ -2,6 +2,7 @@
+ fetch takes a session's cloud/<name> in as a lane, publish gives a session a lane to start on, restack moves a lane after the one under it changed.
+ A branch on origin is never forced or deleted: each publish that differs from the last has a name of its own."""
+ import re, subprocess
++from collections import Counter
+ 
+ import lane
+ from lane import ancestor, git, must, run, stop
+@@ -71,7 +72,9 @@
+         if not here:
+             stop(f"branch {local} is gone: lane.py set {name} stage=stopped, or git branch {local} <its last commit>")
+         cloud, own = lane.patch_ids(all_), lane.patch_ids(must("rev-list", "--reverse", f"origin/main..{here}").split())
+-        new = [c for c in new if c in cloud and cloud[c] not in own.values()]
++        # One the lane has by hand is no news; the like of one fetched before is, as when a revert is taken back.
++        spare = Counter(own.values()) - Counter(cloud[c] for c in all_ if c in cloud and c not in new)
++        new = [c for c in new if c in cloud and (not spare[cloud[c]] or spare.subtract([cloud[c]]))]
+         # What a rebase put under the lane is not its own: that starts at the first commit of the cloud's.
+         mine = list(own)
+         first = next((i for i, c in enumerate(mine) if own[c] in cloud.values()), 0)
+--- a/scripts/dev/lane.py	2026-12-23 19:46:51.671323120 +0000
++++ b/scripts/dev/lane.py	2026-12-23 19:56:25.921453854 +0000
+@@ -412,6 +412,11 @@
+         low = lanes.get(on["name"])
+         yield on["name"] if low and ancestor(on["at"], f"refs/heads/{low['branch']}") else \
+             f"{on['name']} as it was at {on['at'][:9]} (lane.py restack {name})"
++    left = lanes[name].get("on")
++    if left and not on:  # rebased by hand since: does it hold what it stood on by patch?
++        old = {c[2:] for c in must("cherry", base, left["at"]).splitlines() if c[0] == "+"}
++        if any(c[0] == "-" and c[2:] in old for c in must("cherry", tip, left["at"]).splitlines()):
++            yield f"{left['name']} as it was at {left['at'][:9]}, rebased here by hand"
+     for n, l in lanes.items():
+         if on and n == on["name"]:
+             continue
