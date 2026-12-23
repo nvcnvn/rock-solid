@@ -384,6 +384,8 @@ type op struct {
 	// asked is a CREATE that asked for its opener's credentials, known that it has them in creds;
 	// trunc one with O_TRUNC that truncates the file it opens as a SETATTR of size 0 would.
 	asked, known, trunc bool
+	// write is an FSYNC made of a WRITE, which its answer answers (syncWrite).
+	write bool
 	// carry is a SETATTR of times that commits the node's writes acknowledged before it.
 	carry bool
 	creds Creds
@@ -540,6 +542,10 @@ func (m *Machine) empty(o *op, out *Output) {
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, o.lost)
 	default:
 		m.synced(o, trace.FileSynced)
+		if o.write {
+			out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, o.req.Size)
+			break
+		}
 		out.Replies = fuseproto.AppendEmpty(out.Replies, o.req.Unique)
 	}
 	m.end(o, out)
@@ -602,7 +608,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		h := m.handles[r.Fh]
 		m.node(r.NodeID).transfer(r, now, h != nil && h.direct)
 	}
-	o.lost = m.lost(r)
+	o.lost = m.lost(o)
 	m.synced(o, trace.FileSync)
 	if r.Opcode == fuseproto.OpFlush {
 		m.unlockOwner(r.NodeID, r.LockOwner, 0, out)
@@ -744,7 +750,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		// A metadata restore waits for the sessions before it to be fenced, so what one of them sent
 		// must not reach the restored group: a mkdir would give lost files' inode numbers again. Only a
 		// reservation is of no session: it carries no replay record and no lock's session, and is no settle.
-		if o.fs.Txn.Replay == nil && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.mreq.Session) == m.cfg.Session {
+		if o.fs.Txn.Replay == nil && !o.write && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.mreq.Session) == m.cfg.Session {
 			m.sendTxn(o, out)
 			return
 		}

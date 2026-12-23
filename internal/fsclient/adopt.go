@@ -132,8 +132,10 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 // The resent one reports writes lost at that crash too, as a kernel folds every writeback error
 // before an fsync returns into its EIO, so the handle is Lost no more. A WRITE does not fail: the
 // kernel drops its error when an earlier part of the same call was written, as one the
-// predecessor answered before its crash is.
-func (m *Machine) lost(r *fuseproto.Request) fuseproto.Errno {
+// predecessor answered before its crash is. One that syncs fails too, and leaves the handle Lost for
+// the same reason.
+func (m *Machine) lost(o *op) fuseproto.Errno {
+	r := &o.req
 	switch r.Opcode {
 	case fuseproto.OpFlush, fuseproto.OpFsync:
 	default:
@@ -146,6 +148,9 @@ func (m *Machine) lost(r *fuseproto.Request) fuseproto.Errno {
 		return 0
 	case h.failed != u && h.lost == 0:
 		return 0
+	}
+	if o.write {
+		return h.lost
 	}
 	e := cmp.Or(h.lost, EIO)
 	h.lost, h.failed, m.changed = 0, u, true
