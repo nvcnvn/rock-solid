@@ -133,7 +133,7 @@ func TestShareThroughput(t *testing.T) {
 					t.Fatal(err)
 				}
 				inode++
-				b := &benchClient{c: chunkstore.NewClient(chunkstore.ClientConfig{Timer: chunkstore.ClientTimer, IDBase: core.RequestID(inode << 40)}), tbl: tbl, addrs: addrs, size: size, qd: qd, inode: core.InodeID(k + 1), data: make([]byte, size), sent: map[uint64]core.Tick{}}
+				b := &benchClient{c: chunkstore.NewClient(chunkstore.ClientConfig{Session: chunkstore.PurgerSession(inode), Incarnation: 1, Timer: chunkstore.ClientTimer, IDBase: core.RequestID(inode << 40)}), tbl: tbl, addrs: addrs, size: size, qd: qd, inode: core.InodeID(k + 1), data: make([]byte, size), sent: map[uint64]core.Tick{}}
 				td := tcp.New(tcp.Config{Self: core.NodeID{Node: uint32(100 + inode)}, Seed: inode, Dial: func(id core.NodeID) (int, error) {
 					return tcp.DialTCP(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(bases[id.Node-2]+int(id.Loop))))
 				}})
@@ -169,7 +169,7 @@ func TestShareThroughput(t *testing.T) {
 				bad, left, lost, least = bad+b.bad, left+len(b.sent), lost+b.lost, min(least, b.bytes)
 			}
 			if total == 0 {
-				t.Errorf("no write was answered")
+				t.Fatalf("no write was answered")
 			}
 			t.Logf("RESULT clients %d size %d KiB: %.1f MiB/s, %.0f writes/s, slowest %d ms, least client %.1f MiB/s, bad %d, unanswered %d, links lost %d", clients, size>>10, float64(total)/float64(secs)/(1<<20),
 				float64(total)/float64(secs)/float64(size), worst/1000, float64(least)/float64(secs)/(1<<20), bad, left, lost)
