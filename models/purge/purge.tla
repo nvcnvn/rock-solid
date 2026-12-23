@@ -444,19 +444,21 @@ Look(w) ==
 \* same size does, but one whose drain has each node answer its mark and cut nothing, and whose
 \* punches start at the highest. The transaction checks the attributes the node holds; if they
 \* changed, it reads them and looks again. Once its entry is gone, its gap holds nothing stale in the
-\* chunks the allocation had.
+\* chunks the allocation had. One that a node sent before its lease ended may commit later, as a raise
+\* may, and its write or truncate goes no further.
 Settle(w) ==
-    /\ w \in writes /\ w.look = "dirty" /\ Live(w.n) /\ Free(w.n, w.i)
+    /\ w \in writes /\ w.look = "dirty" /\ Free(w.n, w.i)
     /\ ~gone[w.i] /\ entry[w.i] = None
-    /\ IF Held(w.n, w.i)[3] # aver[w.i]
-       THEN /\ writes' = (writes \ {w}) \cup {[w EXCEPT !.look = "no"]}
+    /\ IF Held(w.n, w.i)[3] # aver[w.i] \/ (~Live(w.n) /\ w.av # aver[w.i])
+       THEN /\ writes' = (writes \ {w}) \cup (IF Live(w.n) THEN {[w EXCEPT !.look = "no"]} ELSE {})
             /\ UNCHANGED <<entry, aver>>
        ELSE /\ entry' = [entry EXCEPT ![w.i] = <<size[w.i], {c \in alloc[w.i] : size[w.i] < (c + 1) * ChunkBytes}, TRUE>>]
             /\ aver' = [aver EXCEPT ![w.i] = @ + 1]
-            /\ writes' = (writes \ {w}) \cup {[w EXCEPT !.look = "settling", !.seen = Covered(w, Current(w.i)), !.fresh = HoldsAttrs]}
+            /\ writes' = (writes \ {w}) \cup
+                          (IF Live(w.n) THEN {[w EXCEPT !.look = "settling", !.seen = Covered(w, Current(w.i)), !.fresh = HoldsAttrs]} ELSE {})
     /\ UNCHANGED <<size, alloc, linked, orphan, gone, data, exists, seen, punches, opens,
                    opening, reg, grace, rereg, fence, inc, purger, budget, ghost, flags>>
-    /\ Takes({w.n}, w.i)
+    /\ Takes(IF Live(w.n) THEN {w.n} ELSE {}, w.i)
 
 \* An extending write commits the new size with a check on the attributes it read, then
 \* is acknowledged. It waits for a pending purge over its range. If the check fails, a live
