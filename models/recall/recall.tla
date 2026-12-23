@@ -1214,7 +1214,8 @@ DrainFlushed(n) ==
                    held, avars, mp, budget, cut, drain, stale, hdrop, tf>>
 
 \* The daemon answers with a read of the attributes marked drained, which the owner counts
-\* in the term that asked, and takes the size from it. The same read shows whether the
+\* in the term that asked, and takes the size from it: the reply is no step of its own here, and
+\* purge.tla has what a node cuts when it is lost. The same read shows whether the
 \* file's purge entry is pending: if it is, the writes past the size lose their claim and
 \* the purge zeroes them; if not, the next commit covers them. A size lower than its kernel
 \* holds drops the kernel's attributes, unless the daemon already revalidates the file: the
