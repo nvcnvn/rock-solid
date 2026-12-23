@@ -28,10 +28,10 @@ func (g *Mount) succeeds() bool {
 // txnFloor is the session table's version the mount's Txns and Reads name.
 func (g *Mount) txnFloor() uint64 { return max(g.floor, g.entered) }
 
-// start is the incarnation the mount's session runs under: a fence starts a new session, whose
+// start is the incarnation this mount runs session under: a fence starts a new session, whose
 // first is 1.
-func (g *Mount) start() uint64 {
-	if g.session == g.resumed {
+func (g *Mount) start(session uint64) uint64 {
+	if session == g.resumed {
 		return g.resumedInc
 	}
 	return 1

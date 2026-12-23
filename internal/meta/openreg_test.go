@@ -30,6 +30,8 @@ type owner struct {
 	// file is what the file has, and conform keeps the steps scripts/conform.sh checks, nil for none.
 	file    Attr
 	conform *purgeTrace
+	// inc is the start its mounts name.
+	inc uint64
 }
 
 const regFile = 5
@@ -140,7 +142,7 @@ func (o *owner) msg(encode func(pool core.BufPool, m *core.Msg) error) core.Even
 // ask sends session's open, release or re-registration of the file from mount 1, or the end of its
 // re-registration with the leader's term, and returns its answer.
 func (o *owner) ask(reg byte, session uint64) ReadAnswer {
-	rd := Read{Start: o.attrKey(regFile), End: append(o.attrKey(regFile), 0), Limit: 1, Reg: reg, Session: session, Mount: 1, Term: cmp.Or(o.term, o.c.n[o.l].s.raft.Term())}
+	rd := Read{Start: o.attrKey(regFile), End: append(o.attrKey(regFile), 0), Limit: 1, Reg: reg, Session: session, Mount: 1, Inc: o.inc, Term: cmp.Or(o.term, o.c.n[o.l].s.raft.Term())}
 	if reg == RegDrained || reg == RegDraining {
 		rd.Drain, rd.Mark = cmp.Or(o.drain, o.sv.reg.lastDrain), o.mark
 	}
