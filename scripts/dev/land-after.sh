@@ -1,23 +1,40 @@
 #!/bin/bash
 # land-after.sh <branch-suffix> <x> <full base sha>: waits for main to reach base (or a tree that differs from base only
 # under blogs/, as land.sh lands a gate rebased over blog commits), then lands gate/<suffix> via land.sh.
-# Exits 2 when main moved past base by more than blogs/, or land.sh says the gate does not fast-forward (rebase and regate).
+# Exits 2 when main moved past base by more than blogs/, with base or without it (replaced, or landed as another commit),
+# or land.sh says the gate does not fast-forward (rebase and regate).
 # Exits 1 when a completed run failed, counting a run that cancelled itself after a failed job (gate.yml's fail-fast) as failed.
 # Exits 1 too when base's newest gate run ended with a failed step of a job other than gate while waiting: gate/<suffix>'s open
 # runs on its tip at start, or on a head that holds base, are cancelled then (logged in runs/cancelled.log), not left to fail or pass for nothing.
+# A base whose newest gate run ended without a pass and with no failed step (cancelled, a lost runner) will not land either: the same then, at
+# once when land-after.sh cancelled it, for its own base, else once it stood so for BASE_GONE seconds (600), as a run cancelled to be planned
+# anew is soon rerun. Not while a newer gate run of the base's branch is under way or passed: the base was pushed again. A base gated on several
+# gate/ branches fails only once the newest run of each did.
 # It learns of that run's end from poll.py's file. A request GitHub refuses is asked again, never taken for a failed run.
 . "$(dirname "$0")/ghrun.sh"
 cd "$dev_main" || exit; GIT_SSH_COMMAND=$(dev_ssh); export GIT_SSH_COMMAND
 f=$(git rev-parse "$3"); b=$1; tip=$(git ls-remote origin refs/heads/gate/$b | cut -f1)
 onlyblogs() { [ -z "$(git diff --name-only "$1" "$2" 2>/dev/null | grep -v '^blogs/')" ] && git cat-file -e "$2" 2>/dev/null; }
-# basefailed sets fid to base's newest gate run when that failed.
+# passedby: main holds a commit that base has not, by its patch, of more than blogs/ (lane.py's passed_by), so land.sh would refuse base.
+passedby() { git cherry $f $m 2>/dev/null | sed -n 's/^+ //p' | git diff-tree --stdin --no-commit-id --name-only -r 2>/dev/null | grep -qv '^blogs/'; }
+gone_at=
+# basefailed sets fid to base's newest gate run, and how to what became of it, when that will not land.
 basefailed() {
-  local run steps
+  local steps conclusion again
   ghrun_fresh || return 1
-  run=$(jq -r --arg sha $f '[.runs[] | select(.head_sha == $sha and .path == ".github/workflows/gate.yml")] | max_by(.id) // empty | "\(.id) \(.status) \(.conclusion)"' "$ghrun_runs")
-  case $run in *" completed success" | "") return 1 ;; *" completed "*) ;; *) return 1 ;; esac
-  fid=${run%% *}
-  steps=$(gh api --paginate "repos/$dev_repo/actions/runs/$fid/jobs?per_page=100" -q '.jobs[] | select(.name != "gate") | .steps[]? | select(.conclusion == "failure") | .name' 2>/dev/null) && [ -n "$steps" ]
+  read -r fid conclusion again < <(jq -r --arg sha $f 'def lives: .status != "completed" or .conclusion == "success";
+    [.runs[] | select(.path == ".github/workflows/gate.yml" and (.head_branch // "" | startswith("gate/")))] as $gates
+    | [$gates[] | select(.head_sha == $sha)] | group_by(.head_branch) | map(max_by(.id)) | select(any(lives) | not) | max_by(.id) // empty | . as $r
+    | "\(.id) \(.conclusion) \(any($gates[]; .head_branch == $r.head_branch and .id > $r.id and lives))"' "$ghrun_runs")
+  [ -n "$fid" ] || { gone_at=; return 1; }
+  steps=$(gh api --paginate "repos/$dev_repo/actions/runs/$fid/jobs?per_page=100" -q '.jobs[] | select(.name != "gate") | .steps[]? | select(.conclusion == "failure") | .name' 2>/dev/null) || return 1
+  how="failed its gate"
+  [ -z "$steps" ] || return 0
+  [ "$again" = false ] || { gone_at=; return 1; }
+  how="will not land, its gate ended $conclusion"
+  ! grep -qs " land-after: cancelled run $fid " "$dev_state/runs/cancelled.log" || return 0
+  gone_at=${gone_at:-$(date +%s)}
+  (($(date +%s) - gone_at >= ${BASE_GONE:-600}))
 }
 until m=$(git ls-remote origin main | cut -f1); [ "$m" = $f ]; do
   git fetch -q origin main 2>/dev/null
@@ -29,9 +46,11 @@ until m=$(git ls-remote origin main | cut -f1); [ "$m" = $f ]; do
     while read -r id h; do
       [ "$h" = "$tip" ] || git merge-base --is-ancestor $f $h 2>/dev/null || continue
       gh run cancel $id --repo $dev_repo >/dev/null </dev/null || { echo "run $id of gate/$b was not cancelled"; continue; }
-      echo "$(date -u +%FT%TZ) land-after: cancelled run $id gate/$b (its base ${f:0:12} failed in run $fid)" >>$dev_state/runs/cancelled.log
+      echo "$(date -u +%FT%TZ) land-after: cancelled run $id gate/$b (its base ${f:0:12} $how, run $fid)" >>$dev_state/runs/cancelled.log
     done
-    echo "base ${f:0:12} failed its gate (run $fid): gate/$b's runs cancelled"; exit 1
+    echo "base ${f:0:12} $how (run $fid): gate/$b's runs cancelled"; exit 1
+  elif [ -z "$gone_at" ] && passedby; then
+    echo "base ${f:0:12} will not land: main $m went on without it, or holds it as another commit: rebase gate/$b and push again"; exit 2
   fi
   sleep 120
 done
