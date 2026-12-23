@@ -82,7 +82,8 @@ The files in reading order, each with its sections:
   - [Node facts](operating.md#node-facts): Answered by each loop, off the data path · A versioned schema
   - [The collector](operating.md#the-collector): Running off the cluster · Finding the nodes · Kubernetes through `kubectl` · No authentication in v1 · Which cluster map · Disagreements
   - [Health states](operating.md#health-states)
-  - [Alerts and capacity](operating.md#alerts-and-capacity): One rule set · No automatic drain · Capacity in usable terms · Rebuilds
+- [Alerts and capacity](alerts.md)
+  - One rule set · No automatic drain · Capacity in usable terms · Rebuilds
 - [Metadata exports and safe operations](safe-operations.md)
   - [Metadata exports](safe-operations.md#metadata-exports): Happy paths · Promises · One index per group, read in steps · Its own format · An export counts only once verified · Restore replaces the data groups and keeps the control plane · Nothing of the old groups' replicas runs again · Chunks need no list in the export
   - [Safe operations](safe-operations.md#safe-operations): Happy path · Promises · Rolling upgrade · Planned maintenance · Safe to stop · Advisory, with a recorded override
