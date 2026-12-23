@@ -34,6 +34,10 @@ type simMount struct {
 	handed  func(ctx *core.Context, id uint64, left core.Tick)
 	replied func(c *core.Context, ev *core.Event)
 	flushed func(c *core.Context)
+	// asked, if set, sees each request before the mount takes it, and answers gives the frame the kernel
+	// takes for each reply.
+	asked   func(fr []byte)
+	answers func(frame []byte) []byte
 }
 
 // wbBye is a mount's clean stop: unmounted once the kernel ended its connection, exited once its
@@ -161,6 +165,9 @@ func (m *simMount) serve(c *core.Context, acts []core.Action, limit int) []core.
 	for i := 0; i != limit && len(m.frames) > 0; i++ {
 		fr := m.frames[0]
 		m.frames = m.frames[1:]
+		if m.asked != nil {
+			m.asked(fr)
+		}
 		m.out.Reset()
 		if err := m.g.Request(c, 1_700_000_000_000_000_000+int64(c.Now)*1000, fr, &m.out); err != nil {
 			m.tb.Fatal(err)
@@ -188,6 +195,9 @@ func (m *simMount) flush(c *core.Context, acts []core.Action) []core.Action {
 }
 
 func (m *simMount) reply(frame []byte) {
+	if m.answers != nil {
+		frame = m.answers(frame)
+	}
 	if err := m.kern.Write(frame); err != nil && !errors.Is(err, sim.ErrNoInode) && m.kernErr == nil {
 		m.kernErr = fmt.Errorf("at %d: %w", m.sch.Time(), err)
 	}
