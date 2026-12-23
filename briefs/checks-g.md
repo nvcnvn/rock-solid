@@ -1,0 +1,14 @@
+# Checks of one branch and a short look at what changed since its review: six test items of recovery and Raft
+You are alone on a cloud machine with 4 CPUs and 15 GB, as root. The project is rock-solid, a distributed file system in Go. You fix nothing. A coordinator reads your result; nobody answers questions meanwhile.
+THE BRANCH: origin/cloud/base-tests9, tip b93ecb518, seven commits above 7d0285cb1. They add tests, a line in a trace and a rule of the model; no behaviour of the product changes.
+FIRST: `git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/cloud/*:refs/remotes/origin/cloud/*"` (with --unshallow if the clone is shallow). Our tools for a cloud machine are on origin/cloud/base-devmac-3: make a worktree of it and run its scripts/dev/cloud-setup.sh once (as root). Read CLAUDE.md. Start long programs without nohup. At most two heavy packages at once: internal/node and internal/chunkstore take 8 to 9 GB each as one process, so run those alone.
+CHECKS
+1. scripts/lint.sh with MODEL_GATE_BASE=7d0285cb1 (govulncheck is skipped here: fine).
+2. Whole (`go test -count=1 -timeout 60m`): internal/chunkstore, internal/raftshard, internal/trace, tools/tracedata, tools/votersdata, and every package that imports one of them, tests included (go list tells).
+3. scripts/conform.sh for epoch and voters: the traces of a few seeds, the scripted ones and every plant the branch touches (read the script's header for its settings).
+4. scripts/models.sh ci with each `ci` and `neg` configuration of models/epoch that names a constant or rule the branch changes: `git diff 7d0285cb1 -- models` and the EXTENDS chain tell which. Then as many of the other epoch configurations as fit into two hours, the shortest first by scripts/model-times.tsv.
+5. scripts/seeds.sh for the seeded tests of internal/chunkstore and internal/raftshard, at their own counts.
+LOOK, by test and not by reading alone: commit 1ac9f2c21 (here 197c2d9b1) adds which version a disk's index maps to the trace, and 98bbb4e8f and 3a94736b4 rest on it. Can the traced value be right while the index is wrong, or wrong while it is right? Plant one wrong listing of your own and see conformance fail.
+A failure: replay it three times, replay it at 7d0285cb1, and say which commit brings it.
+PUSH only one new branch `cloud/checks-g`, from the tip: interim results in PROGRESS.md after each part, and at the very end CLOUD-REPORT.md in the last commit: PASSED or FAILED first, then a table of checks with times and counts, then failures with their replay. No force, no other branch, never main, delete nothing, start no workflow, open no issue, pull request or comment. Set the git author to the one of the newest commit on origin/main. No tokens, keys or addresses in what you push. Keep the session busy while runs go on: this machine is paused when you are idle.
+LAST MESSAGE: passed or failed, and what failed, in under 10 lines. Take up to five hours.
