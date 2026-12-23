@@ -38,14 +38,14 @@ func (r *Recovery) onHeader(ctx *core.Context, slot int, out *Output) {
 		r.issue(ioHeader, slot, core.Action{Kind: core.ActDiskRead, LBA: r.sb.LBA(s, 0), Buf: r.hdrBufs[slot], Len: 2 * core.BlockSize}, out)
 		return
 	}
-	if _, err := DecodeSegmentHeader(img); binary.LittleEndian.Uint64(img[sgLogID:]) == r.sb.LogID && r.later(ctx, err, s, 0, out) {
-		return
-	}
-	r.classify(s, img)
+	r.classify(ctx, s, img, out)
 	r.nextHeader(ctx, slot, out)
 }
 
 func (r *Recovery) nextHeader(ctx *core.Context, slot int, out *Output) {
+	if r.phase == recFailed {
+		return
+	}
 	r.readHeader(slot, out)
 	if r.hdrsDone++; r.hdrsDone == r.sb.SegmentCount-1 {
 		r.phase = recManifest
@@ -57,8 +57,11 @@ func (r *Recovery) nextHeader(ctx *core.Context, slot int, out *Output) {
 // which locates a used segment for replay, or the record of a round in flight that opened the
 // segment again and whose header never landed, which the loaded manifest's NextSeq tells from
 // one left by an earlier use.
-func (r *Recovery) classify(s uint32, img []byte) {
+func (r *Recovery) classify(ctx *core.Context, s uint32, img []byte, out *Output) {
 	h, err := DecodeSegmentHeader(img)
+	if binary.LittleEndian.Uint64(img[sgLogID:]) == r.sb.LogID && r.later(ctx, err, s, 0, out) {
+		return
+	}
 	info := &r.segs[s]
 	switch {
 	case err == nil && h.LogID == r.sb.LogID && h.Index == s:
@@ -67,13 +70,13 @@ func (r *Recovery) classify(s uint32, img []byte) {
 		if h.Manifest.LSN > r.manifestPos.LSN {
 			r.manifestPos = h.Manifest
 		}
-		r.checkFirst(s, img[core.BlockSize:])
+		r.checkFirst(ctx, s, img[core.BlockSize:], out)
 	case isZero(img[:core.BlockSize]) || (err == nil && h.LogID != r.sb.LogID):
 		*info = segInfo{state: segFree}
-		r.checkFirst(s, img[core.BlockSize:])
+		r.checkFirst(ctx, s, img[core.BlockSize:], out)
 	default:
 		*info = segInfo{state: segSuspect, foreign: !r.cfg.NoSlots && !wasHeader(img, r.sb.LogID, s)}
-		r.checkFirst(s, img[core.BlockSize:])
+		r.checkFirst(ctx, s, img[core.BlockSize:], out)
 	}
 }
 
@@ -81,7 +84,7 @@ func (r *Recovery) classify(s uint32, img []byte) {
 // NextSeq says whether it matters. The sequence even half a header names is never given out again, as a
 // later round of that sequence could land the other half; nothing checks it, so one past any real
 // sequence, which would wrap the next, is rot.
-func (r *Recovery) checkFirst(s uint32, img []byte) {
+func (r *Recovery) checkFirst(ctx *core.Context, s uint32, img []byte, out *Output) {
 	p, ok := r.candidate(img, 1, 0, true)
 	if !ok {
 		return
@@ -93,7 +96,7 @@ func (r *Recovery) checkFirst(s uint32, img []byte) {
 		r.follow = append(r.follow, followSeg{segment: s, seq: p.seq})
 		return
 	}
-	h, err := DecodeHeader(img, Place{LogID: r.sb.LogID, Seq: p.seq, Offset: 1}, r.sb.SegmentBlocks-1, r.scratch[:0])
+	h, _, err := r.header(ctx, s, img, Place{LogID: r.sb.LogID, Seq: p.seq, Offset: 1}, r.scratch[:0], out)
 	if err == nil {
 		r.noteFirst(s, h)
 	}

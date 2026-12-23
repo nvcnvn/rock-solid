@@ -481,7 +481,7 @@ func (r *Recovery) pumpFollow(ctx *core.Context, out *Output) {
 		if img, ok = r.need(ctx, 0, s, 1, p.headerBlocks, out); !ok {
 			return
 		}
-		h, err := DecodeHeader(img, Place{LogID: r.sb.LogID, Seq: p.seq, Offset: 1}, r.sb.SegmentBlocks-1, r.scratch[:0])
+		h, _, err := r.header(ctx, s, img, Place{LogID: r.sb.LogID, Seq: p.seq, Offset: 1}, r.scratch[:0], out)
 		if err == nil {
 			r.noteFirst(s, h)
 		}
@@ -549,7 +549,7 @@ func (r *Recovery) applyTable(ctx *core.Context, out *Output) bool {
 }
 
 func (r *Recovery) startQuarantine(ctx *core.Context, out *Output) {
-	if r.applyTable(ctx, out) {
+	if r.phase != recFailed && r.applyTable(ctx, out) {
 		r.loaded(out)
 	}
 }
@@ -584,7 +584,7 @@ func (r *Recovery) readRecord(ctx *core.Context, seg, block uint32, out *Output)
 	if img, ok = r.need(ctx, 0, seg, block, p.headerBlocks, out); !ok {
 		return DecodedRecord{}, readPending
 	}
-	h, err := DecodeHeader(img, place, left, r.scratch[:0])
+	h, _, err := r.header(ctx, seg, img, place, r.scratch[:0], out)
 	if err != nil {
 		return DecodedRecord{}, readBad
 	}
@@ -922,8 +922,8 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		if img, ok = r.need(ctx, s, seg, pos, p.headerBlocks, out); !ok {
 			return
 		}
-		h, rot, err := decodeHeader(img, place, left, st.ents[:0])
-		if err != nil && (r.later(ctx, err, seg, pos, out) || r.again(s, seg, pos)) {
+		h, rot, err := r.header(ctx, seg, img, place, st.ents[:0], out)
+		if err != nil && (r.phase == recFailed || r.again(s, seg, pos)) {
 			continue
 		}
 		if err != nil {
