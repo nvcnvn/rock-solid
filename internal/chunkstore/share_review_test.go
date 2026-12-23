@@ -83,7 +83,19 @@ func reviewLoad(t *testing.T, tbl Table, share bool, pool int) *shareLoad {
 	if share {
 		set.Share = WriteShare
 	}
-	s := &shareLoad{rcluster: newRClusterOn(t, tbl, sim.New(1, set)), ids: map[uint32]core.RequestID{}}
+	return reviewLoadWith(t, tbl, share, set, nil)
+}
+
+// reviewLoadOn is reviewLoad with the share, on nodes with pools of pool bytes, and records of a storage node's length.
+func reviewLoadOn(t *testing.T, tbl Table, pool int) *shareLoad {
+	set := sim.DefaultSettings()
+	set.PoolBytes = 128 << 20 // the client's too, which has every write in flight
+	set.Share = func(frame []byte, _ int) int { return WriteShare(frame, pool) }
+	return reviewLoadWith(t, tbl, true, set, nil)
+}
+
+func reviewLoadWith(t *testing.T, tbl Table, share bool, set sim.Settings, edit func(*Config)) *shareLoad {
+	s := &shareLoad{rcluster: newRClusterWith(t, tbl, sim.New(1, set), edit), ids: map[uint32]core.RequestID{}}
 	pgs := uint64(len(tbl.Pools[0].PGs))
 	s.sessions = SessionTable{Next: pgs + 1}
 	for i := range pgs {

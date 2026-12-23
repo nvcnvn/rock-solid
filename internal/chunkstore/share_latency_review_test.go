@@ -70,3 +70,33 @@ func TestReviewSmallWritersBesideLargeOnes(t *testing.T) {
 		}
 	}
 }
+
+// Review of #362: every disk leads and is a member, and clients have far more whole-chunk writes to send than the shares take: a client's
+// write past the share, with the copies made of it for the log, must leave room for another loop's copy, or every loop waits for the others for good.
+func TestReviewLoopsFullOfWholeChunkWritesGoOn(t *testing.T) {
+	for _, pool := range []int{64, 32, 24, 16} {
+		t.Run(fmt.Sprintf("a pool of %d MiB", pool), func(t *testing.T) {
+			tbl := rtable(4, 2)
+			for i := range uint32(4) {
+				tbl.Pools[0].PGs[i].Members = []Member{{Disk: i + 1}, {Disk: (i+1)%4 + 1}, {Disk: (i+2)%4 + 1}}
+			}
+			s := reviewLoadOn(t, tbl, pool<<20)
+			for pg := range uint32(4) {
+				s.add(pg, 512, 1)
+				s.add(pg, 1024, 5)
+			}
+			s.run(3 * sec)
+			was, _ := s.total(0, 4)
+			s.run(3 * sec)
+			done, worst := s.total(0, 4)
+			var held []int
+			for n := range 4 {
+				held = append(held, s.s.Node(uint32(n)).Pool().Shared()>>20)
+			}
+			t.Logf("%d writes in 3 s, then %d, the slowest %d ms; the shares hold %v MiB, %d refused", was, done-was, worst/1000, held, s.refused)
+			if done == was {
+				t.Errorf("no write is answered any more")
+			}
+		})
+	}
+}
