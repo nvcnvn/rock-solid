@@ -407,6 +407,47 @@ func lateWriter(t *testing.T) *fileTrace {
 	return f
 }
 
+// cutTwice is a mount that truncates the file below its own writes, another that then truncates it lower, and the first
+// truncating it again before it is asked to drain: it compares the size its own truncate set. With settled it first answers
+// a settle's ask, which the other's truncate overtook and which cuts nothing.
+func cutTwice(t *testing.T, settled bool) *fileTrace {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(100)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	other := otherNode(h)
+	other.m.cfg.Trace = f.on(2)
+	other.entry(other.lookup(meta.RootInode, "f"))
+	other.open(ino)
+	h.ok(h.write(ino, fh, 100, pattern(200)))
+	cut := func(h *mount, size uint64) {
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: size}}))
+	}
+	cut(h, 250)
+	ask := h.ask(ino)
+	cut(other, 80)
+	if settled {
+		ask.Cuts = false
+		h.m.Drain(&h.ctx, ask, &h.out)
+		h.serve()
+		h.settle()
+	}
+	cut(h, 40)
+	return f
+}
+
+// comparing has the trace's last truncate name was as the size its mount compared.
+func (f *fileTrace) comparing(was uint64) *fileTrace {
+	for i := range slices.Backward(f.recs) {
+		if r := &f.recs[i]; trace.FileStep(r.Fields[2]) == trace.FileTruncate {
+			r.Fields[4] = was
+			break
+		}
+	}
+	return f
+}
+
 // written is the trace of the steps of one file, each a session, a step and its two values.
 func written(steps [][4]uint64) *fileTrace {
 	f := &fileTrace{}
@@ -490,6 +531,8 @@ func TestConformScriptedRecall(t *testing.T) {
 	recallScript(t, plants{}).write(t, "recall-scripted")
 	twoPeers(true).write(t, "recall-scripted-peers")
 	lateWriter(t).write(t, "recall-scripted-late-writer")
+	cutTwice(t, false).write(t, "recall-scripted-cut-twice")
+	cutTwice(t, true).write(t, "recall-scripted-cut-settle")
 }
 
 // clearsLater reports whether a commit's answer left its node with nothing to commit though it had
@@ -528,6 +571,7 @@ func TestRecallPlantsKeepTraces(t *testing.T) {
 		recallScript(t, c.p).write(t, "recall-plant-"+c.name)
 	}
 	twoPeers(false).write(t, "recall-plant-carriesOncePeers")
+	cutTwice(t, true).comparing(80).write(t, "recall-plant-settleCuts")
 	latePeer().write(t, "recall-plant-freesUnderPeer")
 	refusedLanded().write(t, "recall-plant-refusesLanded")
 }

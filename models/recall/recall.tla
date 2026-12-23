@@ -1144,7 +1144,8 @@ AttrExpire(n) ==
 \* truncate() to s regions through n's daemon: one transaction commits the size, a new mtime
 \* and the purge entry, and truncate returns. It registers nothing with the owner, and waits
 \* behind a drain of the file on its node. The daemon drops its buffered writes past the
-\* size; its kernel takes the new attributes and drops every page (fuse_do_setattr). Every
+\* size and claims that size in their place, until its own drain or a commit: another node's
+\* truncate below it shows here only then. Its kernel takes the new attributes and drops every page (fuse_do_setattr). Every
 \* write acknowledged past the size is cut, a buffered one on another node at that node's
 \* drain, and a node that will not drain loses its claim at once. The other nodes with the file open keep the size they last read until they drain.
 \* The transaction commits only while the file's append key is free, so no append is in
@@ -1160,7 +1161,8 @@ TruncateTo(n, s, entry) ==
     /\ size' = s
     /\ IF entry THEN cut' = s /\ drain' = NoDrain ELSE UNCHANGED <<cut, drain>>
     /\ stale' = (stale \ {n}) \cup {m \in Nodes \ {n} : Open(m) /\ ~fenced[m]}
-    /\ dr' = [m \in Nodes |-> IF m \in stale' THEN dr[m] ELSE [dr[m] EXCEPT !.cl = 0]]
+    /\ dr' = [m \in Nodes |-> IF m \in stale' THEN dr[m]
+                              ELSE [dr[m] EXCEPT !.cl = IF m = n /\ DSizeAt(n, 0) > s THEN s ELSE 0]]
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> IF r >= s THEN 0 ELSE @[r]]]
     /\ pc' = [pc EXCEPT ![n] = [r \in Regions |-> NoPage]]
     /\ ksize' = [ksize EXCEPT ![n] = s]
