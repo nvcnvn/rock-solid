@@ -54,6 +54,7 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 	var err error
 	switch w.a, err = DecodeAdmin(ctx.Pool, &ev.Msg); {
 	case err != nil:
+		err = fmt.Errorf("the control-plane leader is of release %d and does not know this command or one of its arguments: a later release sent it; run it with the leader's own rock-solid, or upgrade the leader first", h.release)
 	case w.a.Op == AdminFailed:
 		h.answerAdmin(ctx, &w, &AdminAnswer{Failed: c.FailedDevices()}, out)
 		return

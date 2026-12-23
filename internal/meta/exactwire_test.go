@@ -65,7 +65,8 @@ func exportAnswerCodec(a ExportAnswer) nodeWireCodec {
 	}, DecodeExportAnswer)
 }
 
-// exactWire holds a sample of every message, and of every form of one, whose decoder refuses bytes past its fields;
+// exactWire holds a sample of every message, and of every form of one, whose decoder refuses bytes past its fields, and
+// of the admin answer, whose decoder ignores them;
 // testdata/exactwire_golden.txt freezes each one's kind byte and body.
 var exactWire = func() map[string]nodeWireCodec {
 	k, end, v := []byte{SpaceFS, 1}, []byte{SpaceFS, 2}, []byte("val")
@@ -138,6 +139,9 @@ func TestTheExactWiresRefuseATrailingByte(t *testing.T) {
 	for name, c := range exactWire {
 		pool := sim.NewPool(1<<20, 0)
 		body, h := seedBody(t, pool, c)
+		if h.kind == KindAdminAnswer {
+			continue
+		}
 		var m, longer core.Msg
 		if err := encodeBody(pool, h.group, h.kind, h.token, body, &m); err != nil {
 			t.Fatal(err)
@@ -150,6 +154,31 @@ func TestTheExactWiresRefuseATrailingByte(t *testing.T) {
 		}
 		if _, ok := c.recode(pool, &longer); ok {
 			t.Errorf("%s: decodes with a byte past its fields", name)
+		}
+	}
+}
+
+// TestTheAdminAnswerIgnoresAFieldALaterReleaseAppends: an answer of a later release's leader, a field after those this
+// one knows, decodes to what it holds without it, as a command that took effect must not read as failed. One with no
+// give-up, preview or Did has them empty before the new field.
+func TestTheAdminAnswerIgnoresAFieldALaterReleaseAppends(t *testing.T) {
+	for name, c := range exactWire {
+		pool := sim.NewPool(1<<20, 0)
+		body, h := seedBody(t, pool, c)
+		if h.kind != KindAdminAnswer {
+			continue
+		}
+		later := append(bytes.Clone(body), newerField...)
+		if name == "admin_answer" {
+			later = append(append(bytes.Clone(body), 0, 0, 0), newerField...)
+		}
+		var m core.Msg
+		if err := encodeBody(pool, h.group, h.kind, h.token, later, &m); err != nil {
+			t.Fatal(err)
+		}
+		again, ok := c.recode(pool, &m)
+		if got, _ := msgBody(pool, h.kind, &again); !ok || !bytes.Equal(got, body) {
+			t.Errorf("%s: with a later release's field decodes %v to\n%x\nwant\n%x", name, ok, got, body)
 		}
 	}
 }
