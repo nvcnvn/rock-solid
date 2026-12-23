@@ -1,0 +1,42 @@
+# Run 1, round 2, case daemon: the server's log and the kills around the loss, cut (adoption times are the daemon log's, to the second)
+2026-12-23 19:55:15.018 UTC [24045] LOG:  checkpoint complete: wrote 11 buffers (0.5%); 0 WAL file(s) added, 0 removed, 2 recycled; write=2.016 s, sync=0.003 s, total=2.044 s; sync files=2, longest=0.002 s, average=0.002 s; distan
+2026-12-23 19:55:15.212 UTC [24045] LOG:  checkpoint starting: wal
+2026-12-23 19:55:18.374 UTC [24045] LOG:  checkpoint complete: wrote 4 buffers (0.2%); 0 WAL file(s) added, 0 removed, 2 recycled; write=3.113 s, sync=0.012 s, total=3.162 s; sync files=10, longest=0.008 s, average=0.002 s; distan
+2026-12-23 19:55:18.394 UTC [24045] LOG:  checkpoint starting: wal
+2026-12-23 19:55:20.932 UTC [24045] DEBUG:  checkpoint sync: number=31 file=base/5/1249 time=0.359 ms
+2026-12-23 19:55:20.990 UTC [24045] LOG:  checkpoint complete: wrote 150 buffers (7.3%); 0 WAL file(s) added, 0 removed, 2 recycled; write=2.489 s, sync=0.062 s, total=2.596 s; sync files=43, longest=0.006 s, average=0.002 s; dist
+2026-12-23 19:55:21.221 UTC [24045] LOG:  checkpoint starting: wal
+2026-12-23 19:55:21.634 UTC the daemon is killed
+2026-12-23 19:55:22.999 UTC successor adopted kills-b (stamped to the second), 5 requests resent, 14 open files with writes lost
+2026-12-23 19:55:23.215 UTC [24336] ERROR:  could not read block 10796 in file "base/5/16396": Input/output error
+2026-12-23 19:55:23.215 UTC [24333] ERROR:  could not read block 6872 in file "base/5/16396": Input/output error
+2026-12-23 19:55:23.215 UTC [24321] ERROR:  could not read block 1241 in file "base/5/16396": Input/output error
+2026-12-23 19:55:23.222 UTC [24329] ERROR:  could not read block 13028 in file "base/5/16396": Input/output error
+2026-12-23 19:55:23.226 UTC [24325] ERROR:  could not read block 15833 in file "base/5/16396": Input/output error
+2026-12-23 19:55:23.230 UTC [24319] ERROR:  could not read block 6144 in file "base/5/16396": Input/output error
+2026-12-23 19:55:23.230 UTC [24332] ERROR:  could not read block 4668 in file "base/5/16396": Input/output error
+2026-12-23 19:55:23.234 UTC [24327] ERROR:  could not read block 5924 in file "base/5/16396": Input/output error
+2026-12-23 19:55:25.377 UTC the daemon is killed
+2026-12-23 19:55:25.999 UTC successor adopted kills-b (stamped to the second), 0 requests resent, 13 open files with writes lost
+2026-12-23 19:55:31.467 UTC [24509] DEBUG:  relation "seen" does not exist at character 13
+    (the same line 3 more times)
+2026-12-23 19:55:31.467 UTC [24509] ERROR:  relation "seen" does not exist at character 13
+    (the same line 3 more times)
+2026-12-23 19:55:31.468 UTC [24510] PANIC:  could not close file "base/5/16404": Input/output error
+    (the same line 3 more times)
+2026-12-23 19:55:31.476 UTC [24039] LOG:  server process (PID 24509) was terminated by signal 6: Aborted
+2026-12-23 19:55:31.492 UTC the daemon is killed
+2026-12-23 19:55:31.501 UTC [24788] LOG:  database system was interrupted; last known up at 2026-12-23 19:55:20 UTC
+2026-12-23 19:55:32.999 UTC successor adopted kills-b (stamped to the second), 1 requests resent, 0 open files with writes lost
+2026-12-23 19:55:33.979 UTC [24788] DEBUG:  redo record is at 0/907F558; shutdown false
+2026-12-23 19:55:33.991 UTC [24788] LOG:  redo starts at 0/907F558
+2026-12-23 19:55:37.292 UTC [24788] LOG:  redo done at 0/C7ADAF8 system usage: CPU: user: 0.12 s, system: 0.20 s, elapsed: 3.30 s
+2026-12-23 19:55:37.307 UTC [24789] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 19:55:38.436 UTC [24789] DEBUG:  checkpoint sync: number=27 file=base/5/1249 time=0.510 ms
+2026-12-23 19:55:38.468 UTC [24789] LOG:  checkpoint complete: wrote 1635 buffers (79.8%); 0 WAL file(s) added, 0 removed, 3 recycled; write=1.092 s, sync=0.042 s, total=1.165 s; sync files=39, longest=0.003 s, average=0.002 s; di
+2026-12-23 19:55:38.609 UTC the daemon is killed
+2026-12-23 19:55:38.999 UTC successor adopted kills-b (stamped to the second), 0 requests resent, 0 open files with writes lost
+2026-12-23 19:55:40.027 UTC [25184] ERROR:  pg_attribute catalog is missing 3 attribute(s) for relation OID 16406 at character 13
+    (the same line 295 more times)
+2026-12-23 19:55:42.324 UTC the daemon is killed
+2026-12-23 19:55:42.999 UTC successor adopted kills-b (stamped to the second), 0 requests resent, 1 open files with writes lost
