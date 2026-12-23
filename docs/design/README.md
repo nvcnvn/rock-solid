@@ -62,6 +62,9 @@ The files in reading order, each with its sections:
 - [Sessions and fencing](sessions.md)
   - Happy paths · Promises · The control plane owns every session · Counting the lease · How a session ends · Why it is safe, and how long it takes · Failure classes · Map
 - [Lost writes](lost-writes.md): who is told of an acknowledged write the mount lost, what reads return, and the file's size
+  - What the rules leave open
+- [What a crash keeps](kept-buffers.md): write-back buffers that outlive the daemon in the holder's memory
+  - The rule · Promises · The memory · What it costs · Decisions · Failure classes · Map
 - [Kubernetes, restarts and costs of the file frontend](file-frontend-ops.md)
   - [Kubernetes integration for RWX](file-frontend-ops.md#kubernetes-integration-for-rwx)
   - [Daemon restart and upgrade](file-frontend-ops.md#daemon-restart-and-upgrade)
