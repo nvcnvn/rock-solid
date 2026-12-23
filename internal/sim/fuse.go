@@ -16,7 +16,8 @@ const PageSize = 4096
 
 // File operations a mount's processes record, the low byte of an operation's first input word;
 // the rest of that word is the file's node ID, which an open reports in its second output word.
-// Inputs: open (flags), read and mapped read (offset, length), write (offset, length, the data's
+// Inputs: open (flags, name), create (flags, name), unlink (0, name), rename (0, name, new name), a
+// name as PackName packs it, read and mapped read (offset, length), write (offset, length, the data's
 // first 8 bytes as a little-endian word), fsync, close, truncate (size), copy (source offset,
 // length, destination offset), lock (the lock's type) and append (0, then as a write). Outputs
 // begin with the errno; a write's, an append's and a copy's go on with the bytes written, a
@@ -37,6 +38,9 @@ const (
 	FileCopy
 	FileLock
 	FileAppend
+	FileCreate
+	FileUnlink
+	FileRename
 )
 
 const (
@@ -91,6 +95,8 @@ type Mount struct {
 	longest                                                             core.Tick
 	dentries                                                            map[string]dentry
 	inodes                                                              map[uint64]*inode
+	// dirLocked is set while a call holds the root directory's inode lock (lockDir).
+	dirLocked bool
 	// ids and names are the nodes and names the kernel took, in the order taken.
 	ids   []uint64
 	names []string
@@ -429,7 +435,7 @@ func (p *Process) Open(name string, flags uint32) {
 	if p.file != nil {
 		panic("sim: process opens a second file")
 	}
-	p.start([OpWords]uint64{FileOpen, uint64(flags)})
+	p.start([OpWords]uint64{FileOpen, uint64(flags), PackName(name)})
 	p.whenReady(func() {
 		p.lookup(name, func(in *inode) {
 			p.open(in, flags, func() {
@@ -555,46 +561,6 @@ func (p *Process) whenReady(f func()) {
 	p.m.block(func() { p.whenReady(f) })
 }
 
-// lookup follows fuse_dentry_revalidate, fuse_lookup and fuse_lookup_name (dir.c): a name's entry
-// is used until its timeout, then looked up again, and the reply's attributes are taken as from
-// GETATTR. A reply of node ID 0 is a negative entry, kept for its timeout; an ENOENT error is not.
-func (p *Process) lookup(name string, then func(*inode)) {
-	m := p.m
-	if d, ok := m.dentries[name]; ok && !m.expired(d.expiry) {
-		if d.ino == 0 {
-			p.finish([OpWords]uint64{enoent})
-			return
-		}
-		then(m.inodes[d.ino])
-		return
-	}
-	version := m.attrVersion
-	m.send(&fuseproto.Request{Opcode: fuseproto.OpLookup, NodeID: 1, PID: p.client, Name: []byte(name)}, func(errno int32, body []byte) error {
-		e, err := fuseproto.DecodeEntry(body)
-		switch {
-		case errno != 0:
-			p.finish([OpWords]uint64{uint64(errno)})
-			return nil
-		case err != nil:
-			p.finish([OpWords]uint64{eio})
-			return err
-		case e.NodeID == 0:
-			m.setDentry(name, dentry{expiry: m.expiry(e.EntryValid, e.EntryValidNsec)})
-			p.finish([OpWords]uint64{enoent})
-			return nil
-		}
-		in := m.inodes[e.NodeID]
-		if in == nil {
-			in = &inode{id: e.NodeID} // fuse_iget (inode.c)
-			m.inodes[e.NodeID], m.ids = in, append(m.ids, e.NodeID)
-		}
-		p.changeAttributes(in, &e.Attr, m.expiry(e.AttrValid, e.AttrValidNsec), version)
-		m.setDentry(name, dentry{ino: e.NodeID, expiry: m.expiry(e.EntryValid, e.EntryValidNsec)})
-		then(in)
-		return nil
-	})
-}
-
 // open follows fuse_open (file.c): the reply's FOPEN_DIRECT_IO is the handle's for its life, and
 // an open without FOPEN_KEEP_CACHE drops every page of the file. An ESTALE answer runs stale, the
 // walk again with LOOKUP_REVAL, as do_filp_open (fs/namei.c) does once; nil fails the open.
@@ -612,13 +578,18 @@ func (p *Process) open(in *inode, flags uint32, stale func()) {
 			p.finish([OpWords]uint64{eio})
 			return err
 		}
-		p.file, in.opens = &handle{in: in, fh: o.Fh, flags: flags, direct: o.Flags&fuseproto.OpenDirectIO != 0}, in.opens+1
-		if o.Flags&fuseproto.OpenKeepCache == 0 {
-			in.invalidate(0, -1)
-		}
-		p.finish([OpWords]uint64{0, in.id, uint64(o.Flags)})
+		p.opened(in, o, flags)
 		return nil
 	})
+}
+
+// opened holds in open as the reply o has it and ends the call.
+func (p *Process) opened(in *inode, o fuseproto.Open, flags uint32) {
+	p.file, in.opens = &handle{in: in, fh: o.Fh, flags: flags, direct: o.Flags&fuseproto.OpenDirectIO != 0}, in.opens+1
+	if o.Flags&fuseproto.OpenKeepCache == 0 {
+		in.invalidate(0, -1)
+	}
+	p.finish([OpWords]uint64{0, in.id, uint64(o.Flags)})
 }
 
 // read follows fuse_file_read_iter (file.c): a direct handle reads from the daemon, a cached one

@@ -62,7 +62,7 @@ func CloseToOpen(ops []Op, excused func(failed, write Op) bool) (Break, bool) {
 	for i, op := range ops {
 		s, ok := held[op.Client]
 		switch op.Input[0] & 0xff {
-		case FileOpen:
+		case FileOpen, FileCreate:
 			if op.Done && op.Output[0] == 0 {
 				held[op.Client] = len(sessions)
 				sessions = append(sessions, session{ino: op.Output[1], open: op.Invoke})
