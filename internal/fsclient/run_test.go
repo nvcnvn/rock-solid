@@ -932,7 +932,7 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{openUnheld: true}, 34, seeds.For(6, 59), invOrphanOpen},
 		{plants{handOutStale: true}, 111, seeds.For(11, 300), invOrphanOpen},
 		{plants{noReclaim: true}, 11, seeds.For(8, 59), invOrphanOpen},
-		{plants{handOutFirst: true}, 0, seeds.For(18, 300), invOrphanOpen},
+		{plants{handOutFirst: true}, 0, seeds.For(24, 300), invOrphanOpen},
 		{plants{fencedServed: true}, 14, seeds.For(17, 59), invErrno},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
