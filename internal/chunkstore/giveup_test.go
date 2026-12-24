@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -64,7 +65,7 @@ func TestPlantedGiveUpBugsLoseWrites(t *testing.T) {
 		{"candidate", func(p *placementPlants) { p.giveUpWithCandidate = true }, ErrGiveUpCandidate, giveUpWithCandidate},
 		{"not stopped", func(p *placementPlants) { p.giveUpNotStopped = true }, ErrNothingLost, giveUpNotStopped},
 	} {
-		if _, err := tc.run(t, nil); err != tc.refused {
+		if _, err := tc.run(t, nil); !errors.Is(err, tc.refused) {
 			t.Fatalf("%s: give-up returned %v, want %v", tc.name, err, tc.refused)
 		}
 		r, err := tc.run(t, func(a *authority) { tc.plant(&a.plant) })
@@ -351,7 +352,8 @@ func TestPlantedGiveUpBugsBreakTheGiveUpRun(t *testing.T) {
 // as only they can have it serve again, and reports how many give-ups that took. Any other PG has to serve without one.
 func (r *soleRun) giveUpStopped() (int, error) {
 	e := r.c.table.Entry(pg0)
-	if e.Activated == e.Interval || !e.stopped(func(d uint32) bool { return r.c.declared[d] }) {
+	declared := func(d uint32) bool { return r.c.declared[d] }
+	if e.Activated == e.Interval || !e.stopped(declared, declared) {
 		return 0, nil
 	}
 	if err := r.giveUp(); err != nil {
