@@ -9,9 +9,9 @@ import (
 )
 
 var (
-	// ErrNotFormatted reports a disk as never written: block 0 and the copy where its current size puts it read as zeros, and no place another size puts it holds a superblock.
+	// ErrNotFormatted reports a disk as never written: its first StartBytes, where every superblock and copy lies, read as zeros, and no md superblock lies at its end.
 	ErrNotFormatted = errors.New("disk holds no superblock and was never written")
-	// ErrUnrecognized reports a disk with no valid superblock whose block 0 or a copy's place holds something, which only an operator may format.
+	// ErrUnrecognized reports a disk with no valid superblock that holds something in its first StartBytes, or an md superblock at its end, which only an operator may format.
 	ErrUnrecognized = errors.New("disk holds no valid superblock but is not blank")
 	// ErrCopyOnly matches any CopyOnlyError with errors.Is.
 	ErrCopyOnly = errors.New("only the superblock copy is valid")
@@ -51,10 +51,8 @@ func (e *CopyOnlyError) Is(target error) bool { return target == ErrCopyOnly }
 
 // copyScan is the search for a superblock copy when block 0 is not a valid superblock: since the device may have been
 // resized since its format, it reads every place a format of any size puts the copy. A place holding superblock
-// magic counts in magic, a valid copy also in copies; blank means the place the current size puts the copy reads as
-// zeros and no place holds magic, as a crash mid-format leaves the old log's records at the others, never a superblock.
+// magic counts in magic, a valid copy also in copies; blank means every place reads as zeros.
 type copyScan struct {
-	sizeLBA   core.LBA
 	copy      Superblock
 	copies    int
 	magic     int
@@ -62,7 +60,12 @@ type copyScan struct {
 	blank     bool
 	derr      core.DiskError
 	version   bool
+	// startLen is the bytes asked for by the read of the disk's start in flight, once no superblock was found.
+	startLen uint64
 }
+
+// Superblock is the log's identity and geometry, once read.
+func (r *Recovery) Superblock() Superblock { return r.sb }
 
 // next moves lba to the next place to look for the copy, or reports there is none.
 func (s *copyScan) next(lba *core.LBA, diskBlocks uint64) bool {
@@ -96,9 +99,6 @@ func (r *Recovery) onBlock0(ctx *core.Context, derr core.DiskError, out *Output)
 	if r.b0Err == nil {
 		r.copyLBA = r.b0.SuperblockCopyLBA()
 	} else {
-		if geo, err := GeometryFor(r.diskBlocks * core.BlockSize); err == nil {
-			r.search.sizeLBA = geo.SuperblockCopyLBA()
-		}
 		if r.copyLBA = 0; !r.search.next(&r.copyLBA, r.diskBlocks) {
 			r.onScanned(ctx, out)
 			return
@@ -135,7 +135,7 @@ func (r *Recovery) onCopy(ctx *core.Context, derr core.DiskError, out *Output) {
 	}
 	s := &r.search
 	magic := derr == core.DiskOK && !errors.Is(cerr, ErrBadMagic)
-	s.blank = s.blank && !magic && (blank || r.copyLBA != s.sizeLBA)
+	s.blank = s.blank && blank
 	s.version = s.version || errors.Is(cerr, ErrBadVersion)
 	if derr != core.DiskOK && s.derr == core.DiskOK {
 		s.derr = derr
@@ -156,7 +156,7 @@ func (r *Recovery) onCopy(ctx *core.Context, derr core.DiskError, out *Output) {
 // onScanned settles a block 0 that is not a valid superblock: a copy is used only when it is the one place holding
 // superblock magic and every place was read, since a damaged copy or another format's copy beside it could be the
 // live one, and never over a block 0 of another log that only claims more blocks than the device, the live superblock
-// of a device shrunk since its format, nor over a later release's; the disk is blank only if block 0 is zeros and the scan found it blank.
+// of a device shrunk since its format, nor over a later release's; a disk with no superblock magic anywhere is blank only if its whole start is.
 func (r *Recovery) onScanned(ctx *core.Context, out *Output) {
 	s := &r.search
 	var derr core.DiskError
@@ -178,8 +178,6 @@ func (r *Recovery) onScanned(ctx *core.Context, out *Output) {
 		r.fail(ctx, derr, out)
 	case s.derr != core.DiskOK:
 		r.fail(ctx, s.derr, out)
-	case r.b0Blank && s.blank:
-		r.fail(ctx, ErrNotFormatted, out)
 	case s.version:
 		r.fail(ctx, ErrBadVersion, out)
 	case s.magic > 1:
@@ -189,7 +187,7 @@ func (r *Recovery) onScanned(ctx *core.Context, out *Output) {
 	case s.magic == 1 || b0Magic:
 		r.fail(ctx, &UnusableSuperblockError{Reason: ReasonDamaged}, out)
 	default:
-		r.fail(ctx, ErrUnrecognized, out)
+		r.readStart(ctx, 0, out)
 	}
 }
 

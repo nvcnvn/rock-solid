@@ -309,7 +309,7 @@ func parseCtl(args []string) (ctlConfig, error) {
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
 	listen := fs.String("listen", "", "the address to take connections on (default: this voter's address in -voters)")
 	fs.StringVar(&cfg.Disk, "disk", "", "the file the group's log lives in")
-	fs.BoolVar(&cfg.Format, "format", false, "create the disk file and format it, as at a voter's first start; a file already holding a log is opened, one whose superblocks were never written made again, any other refused")
+	fs.BoolVar(&cfg.Format, "format", false, "create the disk file and format it, as at a voter's first start; a file already holding a log is opened, one whose first 64 MiB read as zeros made again, any other refused")
 	fs.BoolVar(&cfg.Join, "join", false, "with -format, make the log with no configuration, as a voter `rock-solid meta replace-voter` added to a running group, whose leader brings it in")
 	fs.Int64Var(&cfg.DiskBytes, "disk-bytes", 1<<30, "the size of the disk file -format creates, 512 MiB or more")
 	fs.Int64Var(&cfg.Memory, "memory", 0, "the daemon's memory budget in MiB, which GOMEMLIMIT is held at less the slabs mapped outside the Go heap; 0 leaves GOMEMLIMIT alone")
@@ -355,7 +355,7 @@ func parseCtl(args []string) (ctlConfig, error) {
 		}
 		cfg.Listen = ap
 	}
-	if _, held, _ := superblocks(cfg.Disk); cfg.Format && !held {
+	if held, _ := holdsLog(cfg.Disk); cfg.Format && !held {
 		return cfg, replayFits(cfg.MaxReplayBytes, uint64(cfg.DiskBytes))
 	}
 	return cfg, nil
@@ -429,37 +429,55 @@ func mostReplay(diskBytes uint64) (uint64, error) {
 	return uint64(blocks) * core.BlockSize, nil
 }
 
-// superblocks reports whether block 0 of the file and the superblock copy its size places both
-// read as zeros or lie past its end, and whether either holds a superblock.
-func superblocks(path string) (blank, held bool, err error) {
+// holdsLog reports whether block 0 of the file or the superblock copy its size places holds a superblock.
+func holdsLog(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	defer func() { _ = f.Close() }()
 	st, err := f.Stat()
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	at := []int64{0}
 	if g, err := disklog.GeometryFor(uint64(st.Size())); err == nil {
 		at = append(at, int64(g.SuperblockCopyLBA())*core.BlockSize)
 	}
-	blank = true
 	b := make([]byte, core.BlockSize)
 	for _, off := range at {
 		n, err := f.ReadAt(b, off)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return false, false, err
+			return false, err
 		}
 		if _, err := disklog.DecodeSuperblock(b[:n]); err == nil {
-			held = true
-		}
-		if slices.ContainsFunc(b[:n], func(c byte) bool { return c != 0 }) {
-			blank = false
+			return true, nil
 		}
 	}
-	return blank, held, nil
+	return false, nil
+}
+
+// firstNonZero is the place of the first byte in the file's first disklog.StartBytes that is not zero, or -1.
+func firstNonZero(path string) (int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = f.Close() }()
+	b := make([]byte, 1<<20)
+	for off := int64(0); off < disklog.StartBytes; off += int64(len(b)) {
+		n, err := f.ReadAt(b, off)
+		if i := disklog.FirstNonZero(b[:n]); i >= 0 {
+			return off + int64(i), nil
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+	return -1, nil
 }
 
 // daemonNodes bounds every daemon's node ID; the command line draws its own above it, so it never

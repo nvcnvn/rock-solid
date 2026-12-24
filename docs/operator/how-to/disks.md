@@ -6,11 +6,21 @@ and `explain pg` print as `disk <id>`. `$CTL` is set as in [Install on Kubernete
 ## Which drives a node formats
 
 Give rock-solid whole drives, named by `/dev/disk/by-id/...`, never a `/dev/sdX` name, which can change
-across reboots. A storage node formats a drive only if it reads as blank, which zeroing its first 64 MiB
-makes it; a drive with a partition table or a filesystem is [reported
-failed](troubleshoot.md#a-drive-a-node-would-not-open), never written. Data elsewhere on the drive is not
-looked for, so name only drives you mean to give it. Loop devices and partitions: [Small or unusual
-setups](../concepts/guarantees.md#small-or-unusual-setups).
+across reboots. A storage node formats a drive only if its first 64 MiB, or all of a smaller one, read as
+zeros. A drive that holds anything there, such as a partition table or a filesystem, is [reported
+failed](troubleshoot.md#a-drive-a-node-would-not-open), never written, and `status` names the first byte
+that is not zero. To give such a drive to rock-solid, zero its first 64 MiB as [below](#add-a-disk).
+
+- **Past the first 64 MiB** the node looks only for the superblock of an old Linux RAID array (`mdadm`
+  metadata 0.90 or 1.0, near the drive's end), which `dd` over the start leaves: clear it with `wipefs -a
+  <drive>`. Nothing else there is looked for, so name only drives you mean to give it.
+- **These need no `dd`:** a new cloud volume or a new drive that reads as zeros, a sparse file, and a drive
+  whose first start was cut short, by a crash or a power cut, while it was formatted.
+- **After `blkdiscard` (TRIM)** many SSDs read as zeros, but Linux doesn't say which do
+  (`discard_zeroes_data` is 0 for all). One that doesn't is refused: use the `dd`.
+- **A new logical volume** can still hold what its space held before. It is refused until zeroed.
+
+Loop devices and partitions: [Small or unusual setups](../concepts/guarantees.md#small-or-unusual-setups).
 
 ## Add a disk
 
