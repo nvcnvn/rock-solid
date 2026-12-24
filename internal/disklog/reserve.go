@@ -119,6 +119,9 @@ func (l *Log) namingRolled() bool {
 	return false
 }
 
+// namingOnItsWay reports a header naming the manifest NameNewest wants named written but not yet durable.
+func (l *Log) namingOnItsWay() bool { return l.namedLSN < l.naming && l.namingRolled() }
+
 // ErrPoolTooSmall reports a buffer pool smaller than RecoveryBytes of the log's settings.
 var ErrPoolTooSmall = errors.New("buffer pool smaller than the log's recovery takes")
 
