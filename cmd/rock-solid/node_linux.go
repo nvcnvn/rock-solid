@@ -322,6 +322,16 @@ func (m *nodeMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Act
 	return append(acts, m.nl.Out.Actions...)
 }
 
+// pathOf is the path the command line gave device under.
+func (p *storageNode) pathOf(device uint64) string {
+	for i, nl := range p.loops[1:] {
+		if nl.dm.dl.Cfg.Device == device {
+			return p.cfg.Devices[i]
+		}
+	}
+	return "path unknown"
+}
+
 // take hands the node what device's machine output.
 func (m *nodeMachine) take(ctx *core.Context, device uint64, o *node.DeviceOutput) {
 	switch {
@@ -331,7 +341,7 @@ func (m *nodeMachine) take(ctx *core.Context, device uint64, o *node.DeviceOutpu
 			log.Printf("device %#x dropped the end of its log from record %d on as writes a power cut stopped, but the header before them is gone: if the drive damaged it, acknowledged writes are lost on this disk", device, o.Headerless)
 		}
 	case o.Failed:
-		log.Printf("device %#x failed", device)
+		log.Printf("device %#x, %s, failed: %v", device, m.p.pathOf(device), o.Why)
 	}
 	if o.Epoch != 0 {
 		log.Printf("device %#x holds placement epoch %d", device, o.Epoch)

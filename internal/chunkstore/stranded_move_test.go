@@ -575,7 +575,7 @@ func tornPastTheMove(t *testing.T, r *soleRun, plant func(*replicaPlants)) (core
 // or the whole of Y, which nobody acknowledged.
 func TestAWriteOnlyARemovedDiskHoldsWholeLeavesTheChunkServed(t *testing.T) {
 	t.Parallel()
-	r := seededSoleRun(t, 1, 2, 3)
+	r := seededSoleRun(t, 2, 2, 3)
 	ch, x := tornPastTheMove(t, r, noPlant)
 	rp, got := r.readLen(ch, 128*core.BlockSize)
 	wrote := byte(0x11)
@@ -591,7 +591,7 @@ func TestAWriteOnlyARemovedDiskHoldsWholeLeavesTheChunkServed(t *testing.T) {
 // not read, though both members hold it whole. formerNoSource keeps recovery off the disk the PG left, which would serve Y.
 func TestGiveWayUncleanLeavesAnAcknowledgedWriteUnfound(t *testing.T) {
 	t.Parallel()
-	r := seededSoleRun(t, 1, 2, 3)
+	r := seededSoleRun(t, 2, 2, 3)
 	ch, x := tornPastTheMove(t, r, func(p *replicaPlants) { p.formerNoSource, p.giveWayUnclean = true, true })
 	if rp, _ := r.read(ch); rp.Status != StatusUnfound {
 		t.Fatalf("read %+v, X %#x", rp, x)

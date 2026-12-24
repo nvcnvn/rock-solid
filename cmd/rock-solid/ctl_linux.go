@@ -199,11 +199,11 @@ func serveFormat(cfg ctlConfig) (func(), error) {
 
 // createDisk makes the file -format formats, of size bytes, and reports whether the file holds a
 // log already, which the voter opens as if -format were absent, since its supervisor passes
-// -format on every start. A file already there is made again only if both its superblock blocks
+// -format on every start. A file already there is made again only if its first 64 MiB
 // read as zeros, as a format cut short leaves them and as a device's start formats one
-// (chunkstore.StartDevice); a file whose superblock blocks hold neither zeros nor a superblock is
-// refused, so -format never overwrites data. Anything but a regular file is refused: a device's
-// size reads 0, so only its block 0 would be checked, and making it again would replace the device
+// (chunkstore.StartDevice); one that holds anything else there is refused, so -format never
+// overwrites data. Anything but a regular file is refused: a device's
+// size reads 0, and making it again would replace the device
 // node with a file.
 func createDisk(path string, size int64) (bool, error) {
 	err := uring.CreateFile(path, size)
@@ -215,14 +215,14 @@ func createDisk(path string, size int64) (bool, error) {
 	} else if !st.Mode().IsRegular() {
 		return false, fmt.Errorf("ctl: -format: %s is a %v, not a regular file: -format makes and opens only files: %w", path, st.Mode().Type(), err)
 	}
-	blank, held, berr := superblocks(path)
-	switch {
-	case berr != nil:
-		return false, berr
-	case held:
-		return true, nil
-	case !blank:
-		return false, fmt.Errorf("ctl: -format: %s holds data other than a log, so it is never formatted over: %w", path, err)
+	if held, serr := holdsLog(path); held || serr != nil {
+		return held, serr
+	}
+	switch at, serr := firstNonZero(path); {
+	case serr != nil:
+		return false, serr
+	case at >= 0:
+		return false, fmt.Errorf("ctl: -format: %s holds data other than a log, its byte %d is not zero, so it is never formatted over: remove the file if nothing in it is needed: %w", path, at, err)
 	}
 	if err := os.Remove(path); err != nil {
 		return false, err

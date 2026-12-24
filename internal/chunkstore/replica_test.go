@@ -342,6 +342,9 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 				fresh := first || c.reformat[d]
 				var st *Store
 				var err error
+				if c.reformat[d] {
+					n.Disk(0).ClearStart(disklog.StartBytes / core.BlockSize)
+				}
 				if fresh {
 					st, err = Format(ctx, cfg, disklog.Superblock{LogID: c.logs[d], Geometry: geo}, &sout)
 				} else {

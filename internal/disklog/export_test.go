@@ -12,6 +12,9 @@ import (
 // FormatTrims is how many of format's trims are in flight at once.
 const FormatTrims = formatTrims
 
+// FirstTrimmed is the first segment format trims.
+func FirstTrimmed(g Geometry) uint32 { return g.firstTrimmed() }
+
 // BreakEncoding makes every round corrupt its header image with f before it is checked
 // and written, as a deliberately broken encoder would.
 func BreakEncoding(l *Log, f func(head []byte)) {

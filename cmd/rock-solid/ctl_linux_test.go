@@ -329,14 +329,14 @@ func TestASingleVoterControlPlaneAnswersOverTCPAndSurvivesAKill(t *testing.T) {
 	}
 }
 
-// -format makes a file that is not there, and makes again one whose superblock blocks both read
-// as zeros, as a format cut short leaves it, so no earlier data under them is left for a NoTrim
-// format's recovery to read as damaged segment headers; a file holding a superblock in either block is
-// opened as it is, and one with any other byte in either block is refused and left as it was, as
+// -format makes a file that is not there, and makes again one whose first 64 MiB read as zeros, as
+// a format cut short leaves it, so no earlier data past them is left for a NoTrim format's
+// recovery to read as damaged segment headers; a file holding a superblock in either of its places is
+// opened as it is, and one with any other byte in those 64 MiB is refused and left as it was, as
 // is a device, here a link to /dev/zero, though it reads as zeros.
 func TestCtlFormatRefusesOtherData(t *testing.T) {
 	dir := testDir(t)
-	const size = 8 << 20
+	const size = 72 << 20
 	g, err := disklog.GeometryFor(size)
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +361,10 @@ func TestCtlFormatRefusesOtherData(t *testing.T) {
 		{"absent", -1, 0, nil, format},
 		{"zeros", size, 0, nil, format},
 		{"short zeros", size / 4, 0, nil, format},
-		{"old segments", size, int64(g.LBA(1, 0)) * core.BlockSize, []byte{1}, format},
+		{"data past the first 64 MiB", size, 64 << 20, []byte{1}, format},
+		{"data in a segment", size, int64(g.LBA(1, 0)) * core.BlockSize, []byte{1}, refuse},
+		{"btrfs", size, 64<<10 + 64, []byte("_BHRfS_M"), refuse},
+		{"the last byte of the first 64 MiB", size, 64<<20 - 1, []byte{1}, refuse},
 		{"log", size, 0, sb, open},
 		{"log copy", size, copyAt, sb, open},
 		{"data", size, 7, []byte{1}, refuse},

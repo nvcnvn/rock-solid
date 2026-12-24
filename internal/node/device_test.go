@@ -264,6 +264,11 @@ func TestAFailedDeviceSaysWhetherItHeldData(t *testing.T) {
 	if k := held(disk, 0); k.State != "failed" || k.HeldData != "unknown" {
 		t.Errorf("a drive with junk in both superblocks: %+v", k)
 	}
+	foreign := sim.NewDisk(devBlocks)
+	foreign.Put(16, bytes.Repeat([]byte{0xa5}, core.BlockSize))
+	if k := held(foreign, 0); k.State != "failed" || !strings.Contains(k.Error, "byte 65536 is not zero") || k.HeldData != "unknown" {
+		t.Errorf("a drive with a btrfs superblock: %+v", k)
+	}
 }
 
 // A device with no valid superblock that is not blank is reported failed, with why in its facts,

@@ -59,11 +59,11 @@ func TestAHeldRequestFailsTheRig(t *testing.T) {
 	}
 }
 
-// A device formatted again over its log and crashed after one of format's steps, then started and
-// crashed after as many steps of the format that start runs, comes back at each start with its old
-// log whole, or formatted under a log ID no format drew before, which the record takes as a new disk;
-// with trims, and with none, as on a disk that is a file.
-func TestADeviceCrashedTwiceMidFormatComesBackWholeOrNew(t *testing.T) {
+// A device that held a log until its first 64 MiB were cleared, formatted and crashed after one of
+// format's steps, then started and crashed after as many steps of the format that start runs, comes
+// back at each start formatted under a log ID no format drew before, which the record takes as a new
+// disk; with trims, and with none, as on a disk that is a file.
+func TestADeviceCrashedTwiceMidFormatComesBackNew(t *testing.T) {
 	for _, noTrim := range []bool{false, true} {
 		t.Run(fmt.Sprint("NoTrim=", noTrim), func(t *testing.T) {
 			cfg := storetest.Config()
@@ -83,11 +83,12 @@ func crashFormatsTwice(t *testing.T, cfg chunkstore.Config) {
 	ks = slices.DeleteFunc(ks, func(k int) bool { return k < 1 || k > total })
 	slices.Sort(ks)
 	ks = slices.Compact(ks)
-	var old, fresh int
+	fresh := 0
 	for _, k := range ks {
 		d, rnd := storetest.NewSimDisk(uint64(k)), core.NewRand(uint64(k))
 		r := storetest.NewRig(t, d, cfg)
 		r.OK(r.Write(storetest.Chunk(1), 0, data, 0))
+		d.D.ClearStart(disklog.StartBytes / core.BlockSize)
 		var rec chunkstore.DiskRecord
 		id, _ := rec.Report(0, 1, 0x5eed, "")
 		logs := []uint64{0x5eed}
@@ -122,8 +123,6 @@ func crashFormatsTwice(t *testing.T, cfg chunkstore.Config) {
 			switch {
 			case err != nil:
 				t.Fatalf("crash after %d steps: start %d opened log %#x, refused: %v", k, start, got, err)
-			case got == 0x5eed && nid == id && storetest.Diff(r.Chunk(storetest.Chunk(1))[:len(data)], data) == nil:
-				old++
 			case got != 0x5eed && slices.Contains(logs, got) && nid > id && storetest.Diff(r.Chunk(storetest.Chunk(1)), make([]byte, core.ChunkSize)) == nil:
 				fresh++
 			default:
@@ -132,8 +131,8 @@ func crashFormatsTwice(t *testing.T, cfg chunkstore.Config) {
 			break
 		}
 	}
-	if old == 0 || fresh == 0 {
-		t.Fatalf("old log %d, new log %d", old, fresh)
+	if fresh == 0 {
+		t.Fatal("no start opened a new log")
 	}
 }
 
