@@ -31,7 +31,8 @@ const (
 	FileLost
 	// FileFlushed: 0 dirty, the end of a chunk write of all the write-back buffer held.
 	FileFlushed
-	// FileSync: id dirty, a FLUSH or FSYNC taken.
+	// FileSync: id dirty, a FLUSH or FSYNC taken, with 2 beside dirty for a WRITE that syncs, right after its FileWrote:
+	// the write is answered with the sync.
 	FileSync
 	// FileSynced: id dirty, one answered with no error.
 	FileSynced

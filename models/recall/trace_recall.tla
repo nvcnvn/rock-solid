@@ -12,7 +12,9 @@
 \* does: a truncate or utimes (tx), the deletion of the lock's key (free), the answer to a drain
 \* (dr), the opens sent (asks) and those landed and not answered (opens), and the chunk writes sent
 \* and not yet ended (fly). key says that the node's fence found the lock its own or free, and late
-\* that it sent a commit after the fence. buffered says that the write-back buffer holds writes, and syncs has each FLUSH
+\* that it sent a commit after the fence. top is the largest size a write acknowledged to its program since the last commit
+\* that left the node nothing to commit reaches, 0 for none: a WRITE that syncs is not one, as its answer waits for its commit, and
+\* waits says that there may be such a one. buffered says that the write-back buffer holds writes, and syncs has each FLUSH
 \* and FSYNC in hand: due while a write acknowledged before it came may have no commit answered, and
 \* sent once a commit that carries them all was sent, lost if the mount gave them up meanwhile.
 \*
@@ -30,7 +32,7 @@ VARIABLES line, ask,
 tvs == <<line, ask, took>>
 
 Idle == [tx |-> "no", s |-> 0, c |-> 0, free |-> FALSE, dr |-> "no", settle |-> FALSE, cut |-> FALSE, sz |-> 0, fly |-> 0, asks |-> 0, opens |-> 0,
-         key |-> FALSE, late |-> FALSE, buffered |-> FALSE, syncs |-> {}]
+         key |-> FALSE, late |-> FALSE, buffered |-> FALSE, top |-> 0, waits |-> FALSE, syncs |-> {}]
 
 \* The spec's frames of the steps used here.
 InSteps == UNCHANGED <<tier2, held, avars, mp, tvars, lk, rel, cm>> /\ PurgeFirst /\ HoldsWrites
@@ -59,6 +61,9 @@ Synced(l) ==
 
 \* Commit c's answer settles what the FLUSHes and FSYNCs it was sent for wait for.
 Carried(a, c) == [a EXCEPT !.syncs = IF c.mt THEN {[s EXCEPT !.due = @ /\ ~s.sent] : s \in @} ELSE @]
+
+\* Its answer leaves what the node still has to commit.
+Left(n, a) == IF mark'[n] THEN a ELSE [a EXCEPT !.top = 0, !.waits = FALSE]
 
 \* A daemon goes on until it learns of its session's fence. What it sends since changes nothing, and
 \* an answer it takes is to a request that landed before: a lock it is told of was its own at the
@@ -103,9 +108,10 @@ Line(l) ==
         \/ /\ l.k = "unwritten"
            /\ Same /\ Ask(n, [a EXCEPT !.fly = @ - 1]) /\ took' = "stutter"
         \/ /\ l.k = "wrote"
-           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.fly = @ - 1]) /\ took' = "Write"
+           /\ Wrote(l) /\ took' = "Write"
+           /\ Ask(n, [a EXCEPT !.fly = @ - 1, !.top = IF l.waits THEN @ ELSE Max(@, l.v), !.waits = @ \/ l.waits])
         \/ /\ l.k = "buffered"
-           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.buffered = TRUE]) /\ took' = "Write"
+           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.buffered = TRUE, !.top = Max(@, l.v)]) /\ took' = "Write"
         \* No commit, truncate or drain goes ahead of the writes the buffer holds.
         \/ /\ l.k = "flushed"
            /\ Same /\ Ask(n, [a EXCEPT !.buffered = FALSE]) /\ took' = "stutter"
@@ -116,7 +122,7 @@ Line(l) ==
            /\ took' = "CommitSend"
         \/ /\ l.k = "committed"
            /\ cm[n].to = l.v /\ CommitAnswer(n)
-           /\ Ask(n, Carried(a, cm[n])) /\ took' = "CommitAnswer"
+           /\ Ask(n, Left(n, Carried(a, cm[n]))) /\ took' = "CommitAnswer"
         \* The owner refuses a commit for the size it compares, or for a change the spec does not
         \* have, of the allocation or the ctime. One with no
         \* answer (not known) may have landed; one refused never did.
@@ -133,7 +139,7 @@ Line(l) ==
            /\ dr[n].st = "no" /\ Same /\ Ask(n, [a EXCEPT !.dr = "no"]) /\ took' = "stutter"
         \/ /\ l.k = "lost"
            /\ IF mark[n] THEN CommitLost(n, TRUE, FALSE) /\ took' = "CommitLost" ELSE Same /\ took' = "stutter"
-           /\ Ask(n, [a EXCEPT !.buffered = FALSE, !.syncs = {[s EXCEPT !.lost = @ \/ (mark[n] /\ s.due)] : s \in @}])
+           /\ Ask(n, [a EXCEPT !.buffered = FALSE, !.top = 0, !.waits = FALSE, !.syncs = {[s EXCEPT !.lost = @ \/ (mark[n] /\ s.due)] : s \in @}])
         \/ /\ l.k = "sync"
            /\ Same /\ SyncComes(l) /\ took' = "stutter"
         \/ /\ l.k = "synced"
@@ -181,10 +187,14 @@ Line(l) ==
            /\ a.dr = "answered" /\ a.cut = l.cut /\ a.sz = l.v /\ Same
            /\ Ask(n, [a EXCEPT !.dr = "no"]) /\ took' = "stutter"
         \* What the predecessor had in flight has no answer; lost says that it died with writes the
-        \* successor tells the handles of the file are lost.
+        \* successor tells the handles of the file are lost. It tells no loss of a WRITE that syncs and was not answered, as
+        \* the kernel sends that again: the claim may end with none told where such a one waited, if every write
+        \* acknowledged since the last commit lies within the size. The successor still owes the mtime of those.
         \/ /\ l.k = "adopted"
-           /\ IF cm[n].on \/ l.lost THEN CommitLost(n, l.lost, l.lost) /\ took' = "CommitLost" ELSE Same /\ took' = "stutter"
-           /\ Ask(n, [Idle EXCEPT !.free = a.free])
+           /\ IF ~l.lost /\ a.waits /\ ~a.buffered /\ a.top <= IF l.dirty THEN size ELSE 0
+              THEN CommitLost(n, TRUE, l.dirty) /\ took' = "CommitLost"
+              ELSE IF cm[n].on \/ l.lost THEN CommitLost(n, l.lost, l.lost) /\ took' = "CommitLost" ELSE Same /\ took' = "stutter"
+           /\ Ask(n, [Idle EXCEPT !.free = a.free, !.top = IF mark'[n] THEN a.top ELSE 0])
         \/ /\ l.k = "lapsed"
            /\ LeaseEnd(n) /\ AsStep /\ UNCHANGED ask /\ took' = "LeaseEnd"
         \* An attribute answer (AttrReply), recorded only from a mount whose lease ran out.
