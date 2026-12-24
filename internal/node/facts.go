@@ -293,6 +293,7 @@ func members(ctx *core.Context, r *chunkstore.Replica, reads *[]chunkstore.Sourc
 					mf.Role, mf.Active, mf.Unfound, mf.Lacking, mf.Short, mf.State = "primary", l.Active, l.Unfound, l.Lacking, l.Short, "peering"
 					mf.PeerWaits, mf.PeerAsked, mf.PeerPersist = r.PeeringWaits(pg, e.Interval, mf.PeerWaits)
 					mf.PeerGivenUp = !l.Active && r.HearsDisksLeft(pg)
+					mf.PeerLost = r.PeeringLost(pg, e.Interval)
 					mf.DownReplied, mf.FullGone = r.FullSources(pg, e.Interval)
 					mf.Lacks = r.Lacks(pg, e.Interval, mf.Lacks)
 					for _, c := range r.UnfoundKept(pg, nil) {

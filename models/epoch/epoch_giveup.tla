@@ -79,4 +79,32 @@ FoundOrder ==
     /\ run' = run \/ ~\E x \in dec : x.k = Len(tbl) /\ x.k > 1
     /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
 SpecFound == Init /\ [][Next /\ FoundOrder]_vars
+
+\* PG 1 on disks 1 and 2, with a min_live of 1, and each may restart past a lost record: once both did, no disk can say
+\* what the PG keeps, though both are up and hold it. A give-up takes their copies, and another the chunk that leaves unfound.
+MutePlans == {[Plan(<<GiveUpM(1), GiveUpM(1)>>, OneWhole, {"lostrec", "lostother", "restart"}) EXCEPT !.k = 3, !.s = 2]}
+\* On one disk (OnDisk1), the one that restarts, which does so again before the interval after the give-up activates.
+MuteAgainPlans == {[x EXCEPT !.f = @ \cup {"aimed1"}] : x \in MutePlans}
+\* Two writes to two blocks of the chunk: a disk that lost the first holds the second alone, under the version the other
+\* disk holds both at.
+MuteBlocksPlans == {[x EXCEPT !.w = TwoBlocks] : x \in MutePlans}
+\* Each disk tells which chunk its lost record held nothing of, where its log shows it.
+MuteProofPlans == WithFlags(MuteBlocksPlans, {"proof"})
+\* The order that keeps the search small: both writes are acknowledged before a restart, only the disks of PG 1 restart, and a
+\* node adopts only the newest table.
+MuteOrder ==
+    /\ run' = run \/ \A i \in DOMAIN wst : wst[i] = 2
+    /\ run'[3] = run[3]
+    /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
+SpecMute == Init /\ [][Next /\ MuteOrder]_vars
+
+\* Disk 1 or 2 is marked down after the second give-up, before or after the interval after it activates, and comes back.
+MuteDownPlans == {[Plan(<<GiveUpM(1), GiveUpM(1), Mark(d, "down"), Mark(d, "up")>>, TwoBlocks, {"lostrec", "lostother", "restart"}) EXCEPT !.k = 2, !.s = 1] : d \in {1, 2}}
+\* In MuteOrder, with the disks restarted before the first give-up, disk 1 first, and every table but a mark adopted by both before the next.
+MuteDownOrder ==
+    /\ MuteOrder
+    /\ run' = run \/ (step = 1 /\ (run'[2] = run[2] \/ run[1] = 2))
+    /\ step' = step \/ step # 1 \/ (run[1] = 2 /\ run[2] = 2)
+    /\ step' = step \/ step # 3 \/ \E n \in 1..2 : ep[n] = Len(tbl)
+SpecMuteDown == Init /\ [][Next /\ MuteDownOrder]_vars
 =============================================================================
