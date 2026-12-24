@@ -159,7 +159,7 @@ func TestAMemberRefusesAMissingListWhileItsStoreReplays(t *testing.T) {
 	f := c.pgFields(pg0)
 	send := func() {
 		ev := core.Event{Kind: core.EvNetRecv, Peer: c.client}
-		ev.Msg.Len = uint16(copy(ev.Msg.Body[:], AppendPeering(nil, &Peering{Kind: KindPersist, ID: 77, PG: f, Disk: e.Members[1].Disk, Run: c.reps[m].run,
+		ev.Msg.Len = uint16(copy(ev.Msg.Body[:], AppendPeering(nil, &Peering{Kind: KindPersist, ID: 77, Last: true, PG: f, Disk: e.Members[1].Disk, Run: c.reps[m].run,
 			Images: []ChunkVersion{{Chunk: ch, Version: MakeVersion(f.Interval, 1)}}})))
 		c.s.Node(uint32(m)).Feed(c.loops[m], ev)
 	}
