@@ -1,11 +1,13 @@
 package fsclient
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // A lock request that waits behind another through a handle of session 7 runs on once the mount
@@ -139,4 +141,35 @@ func TestACloseWhoseUnlockFailsLetsGoOfTheLock(t *testing.T) {
 		t.Fatalf("left locks %+v", h.m.leftLocks)
 	}
 	h.ok(h.write(other, h.open(other).Fh, 0, []byte("x")))
+}
+
+// A release under way as the mount takes a new session ends with the old one: of a lock that waited behind it, the trace
+// names the unlock its own release starts with, by which the recall model's check takes the freed key.
+func TestATraceNamesTheUnlockOfAReleaseAfterASessionChange(t *testing.T) {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	h.held = true
+	h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+	if len(h.sent) != 1 {
+		t.Fatalf("%d Txns sent for the unlock", len(h.sent))
+	}
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	h.held = false
+	fh = h.open(ino).Fh
+	next := h.send(lk(fuseproto.OpSetlkw, ino, fh, 2, 0, wholeFile, fuseproto.LockWrite, false))
+	h.settle()
+	h.ok(next)
+	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockUnlock, false)))
+	var steps []trace.FileStep
+	for _, r := range f.recs {
+		if step := trace.FileStep(r.Fields[2]); r.Fields[1] == 8 && step != trace.FileOpening && step != trace.FileOpened {
+			steps = append(steps, step)
+		}
+	}
+	if want := []trace.FileStep{trace.FileLocked, trace.FileUnlock, trace.FileFree, trace.FileUnlocked}; !slices.Equal(steps, want) {
+		t.Errorf("the next session's lock and unlock left steps %v, want %v", steps, want)
+	}
 }

@@ -889,7 +889,7 @@ func (m *Machine) dropLocks(out *Output) {
 				}
 			}
 		}
-		fl.owners, fl.key, fl.foreign, fl.adopted = nil, 0, false, false
+		fl.owners, fl.key, fl.foreign, fl.adopted, fl.releasing = nil, 0, false, false, nil
 	}
 	for _, fl := range slices.Clone(m.locks) {
 		m.wake(fl, out)
