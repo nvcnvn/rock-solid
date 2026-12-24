@@ -307,3 +307,31 @@ func TestAnEntryThatReplacesADrainedOneIsDrained(t *testing.T) {
 		}
 	}
 }
+
+// A mount that closed the file since its drain began is waited for no more, also once it opened it again, and one that
+// has had it open all along is; planted forgetsWaiter, the purge runs without the second one's answer.
+func TestADrainForgetsOnlyTheMountsThatClosedTheFile(t *testing.T) {
+	for _, forgets := range []bool{false, true} {
+		o := newOwner(t, regPlants{forgetsWaiter: forgets})
+		o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 3, Live: []uint64{1, 2}, Nodes: []uint32{3, 4}})
+		o.reg(RegOpen, 1)
+		o.reg(RegOpen, 2)
+		o.cut(3, 9)
+		sent := len(o.purge())
+		for _, reg := range []byte{RegRelease, RegOpen} {
+			o.reg(reg, 1)
+			o.later(PurgeIdle)
+			sent += len(o.purge())
+		}
+		if sent != 0 != forgets {
+			t.Fatalf("forgetsWaiter %v: the purger sent %d punches before session 2 answered", forgets, sent)
+		}
+		if forgets {
+			continue
+		}
+		o.reg(RegDrained, 2)
+		if ps := o.run(); len(ps) != 1 {
+			t.Fatalf("once session 2 answered, the purger sent %+v, want one punch, with no answer of session 1", ps)
+		}
+	}
+}

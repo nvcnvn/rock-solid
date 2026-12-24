@@ -143,21 +143,17 @@ Line(l) ==
              \/ ~Live(l.n) /\ (l.ok => ws = {} /\ Acked(l.n)) /\ Same /\ took' = "stutter"
     \/ /\ l.k = "drain" /\ DrainStart(l.i) /\ Cardinality(purger'.drain[l.i].wait) = l.waits
        /\ took' = "DrainStart" /\ UNCHANGED kept
-    \* An ask for a settle that ended drops nothing: the spec has none left. Nor does one that finds the file closed,
-    \* as no claim outlives a close.
+    \* An ask for a settle that ended drops nothing: the spec has none left.
     \/ /\ l.k = "answer"
-       /\ LET ks == {k \in purger.asks : k.n = l.n /\ k.i = l.i /\ k.late = ~l.now /\ (l.n \in reg[l.i] \/ l.i \in opens[l.n])}
+       /\ LET ks == {k \in purger.asks : k.n = l.n /\ k.i = l.i /\ k.late = ~l.now}
           IN IF ks # {} THEN (\E k \in ks : DrainAnswer(k)) /\ took' = "DrainAnswer" ELSE Same /\ took' = "stutter"
        /\ UNCHANGED kept
     \* A mark below the entry's start spares nothing.
     \/ /\ l.k = "counted"
        /\ LET en == purger.drain[l.i].en
-          IN IF l.n \in reg[l.i]
-             THEN /\ \E a \in purger.answers :
-                        a.n = l.n /\ a.i = l.i /\ DrainTake(a) /\ (en[3] => Max(a.mark, en[1]) = Max(l.mark, en[1]))
-                  /\ took' = "DrainTake"
-             \* The spec waits for no node that closed the file since the drain began, whose answer has no mark.
-             ELSE Same /\ took' = "stutter" /\ (en[3] => l.mark <= en[1])
+          IN \E a \in purger.answers :
+                a.n = l.n /\ a.i = l.i /\ DrainTake(a) /\ (en[3] => Max(a.mark, en[1]) = Max(l.mark, en[1]))
+       /\ took' = "DrainTake"
        /\ UNCHANGED kept
     \/ /\ l.k = "heard"
        /\ IF purger.at[l.n][l.i] # None THEN DrainHeard(l.n, l.i) /\ took' = "DrainHeard" ELSE Same /\ took' = "stutter"
@@ -262,6 +258,9 @@ Between(l) ==
     \/ l.k = "txn" /\ \E i \in Inodes, n \in Nodes : l.f[i].gone /\ n \notin reg[i] /\ Unheard(n, i)
     \/ l.k = "txn" /\ TWriters # <<>> /\ WritesAside(l) /\ UNCHANGED kept
     \/ l.k = "txn" /\ l.n \in Nodes /\ ClientAside(l, l.n) /\ UNCHANGED kept
+    \* The owner's look that found a node gone, which only its open anew makes tell: it waits for it no more.
+    \/ /\ l.k = "open" /\ purger.drain[l.i] # None /\ l.n \in Leavers(l.i)
+       /\ DrainForgets(l.i) /\ took' = "DrainForgets" /\ UNCHANGED kept
     \/ l.k = "txn" /\ (\E i \in Inodes, c \in l.by : Settles(l, i) /\ SettleAside(c, i)) /\ UNCHANGED kept
     \/ /\ l.k = "sent" /\ ~\E w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "raise"
        /\ StartWrite(l.n, l.i, l.b) /\ took' = "StartWrite" /\ UNCHANGED kept

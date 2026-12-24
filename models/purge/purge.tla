@@ -819,10 +819,12 @@ DrainStart(i) ==
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags, held>>
 
 \* The owner asks a node again until it counts its answer, and an ask may arrive long after its drain
-\* ended: so a node may take one twice, or first once it closed the file, opened it again and wrote.
+\* ended: so a node may take one twice, or first once it closed the file, opened it again and wrote. The
+\* registry does not hold it back, which a node knows nothing of: it answers with the file closed, having
+\* no claim then, and before it re-registers with a new owner, an ask of the old one's.
 \* It answers its mark once the chunk writes it sent have returned.
 DrainAnswer(k) ==
-    /\ k \in purger.asks /\ k.n \in reg[k.i] /\ Ready(k.n) /\ Free(k.n, k.i) /\ NodeDrained(k.n, k.i)
+    /\ k \in purger.asks /\ Ready(k.n) /\ Free(k.n, k.i) /\ NodeDrained(k.n, k.i)
     /\ purger' = [purger EXCEPT !.at[k.n][k.i] = k,
                     !.answers = IF k.late THEN @ ELSE @ \cup {[n |-> k.n, i |-> k.i, mark |-> Mark(k.n, k.i)]}]
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes, punches,
@@ -837,6 +839,18 @@ Counted(a) ==
 \* again, and may hear only once the purge ended.
 DrainTake(a) ==
     /\ Counted(a) # purger /\ purger' = Counted(a)
+    /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes, punches,
+                   opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags, held>>
+
+\* The owner looks who of those it waits for has left the registry, by a close or a fence acknowledged, and
+\* forgets them: one that opens the file again meanwhile has no write from before, and takes the attributes
+\* with its open. It may look too late to see that a node had left, and then waits for its answer. A
+\* negative configuration replaces Leavers with AnyWaiter.
+Leavers(i) == purger.drain[i].wait \ reg[i]
+AnyWaiter(i) == purger.drain[i].wait
+DrainForgets(i) ==
+    /\ purger.drain[i] # None /\ Leavers(i) # {}
+    /\ purger' = [purger EXCEPT !.drain[i].wait = @ \ Leavers(i)]
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes, punches,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags, held>>
 
@@ -1033,7 +1047,7 @@ Next ==
                         \/ Reregister(n) \/ CrashDaemon(n) \/ FenceIncarnation(n)
                         \/ \E i \in Inodes : Register(n, i) \/ Answer(n, i)
     \/ OwnerFailover \/ EndGrace
-    \/ \E i \in Inodes : DrainStart(i) \/ \E n \in Nodes : DrainHeard(n, i)
+    \/ \E i \in Inodes : DrainStart(i) \/ DrainForgets(i) \/ \E n \in Nodes : DrainHeard(n, i)
     \/ \E k \in purger.asks : DrainAnswer(k)
     \/ \E a \in purger.answers : DrainTake(a)
     \/ Scan \/ PurgeSend \/ RecordProgress \/ RemoveRun \/ CrashPurger
