@@ -563,12 +563,18 @@ Look(w) ==
 \* punches start at the highest. The transaction checks the attributes the node holds; if they
 \* changed, it reads them and looks again. Once its entry is gone, its gap holds nothing stale in the
 \* chunks the allocation had. One that a node sent before its lease ended may commit later, as a raise
-\* may, and its write or truncate goes no further.
+\* may, and its write or truncate goes no further. If a truncate took the chunks it looked at, and the node
+\* has the new attributes, no chunk is left past the size: it puts no entry and starts over
+\* (SettlesSpace). A negative configuration replaces that with Not.
+SettlesSpace == TRUE
 Settle(w) ==
     /\ w \in writes /\ w.look = "dirty" /\ Free(w.n, w.i)
     /\ ~gone[w.i] /\ entry[w.i] = None
     /\ IF Held(w.n, w.i)[3] # aver[w.i] \/ (~Live(w.n) /\ w.av # aver[w.i])
        THEN /\ writes' = (writes \ {w}) \cup (IF Live(w.n) THEN {[w EXCEPT !.look = "no"]} ELSE {})
+            /\ UNCHANGED <<entry, aver>>
+       ELSE IF SettlesSpace /\ {c \in alloc[w.i] : size[w.i] < (c + 1) * ChunkBytes} = {}
+       THEN /\ writes' = (writes \ {w}) \cup (IF Live(w.n) THEN {[w EXCEPT !.look = "no", !.seen = {}, !.fresh = FALSE]} ELSE {})
             /\ UNCHANGED <<entry, aver>>
        ELSE /\ entry' = [entry EXCEPT ![w.i] = <<size[w.i], {c \in alloc[w.i] : size[w.i] < (c + 1) * ChunkBytes}, TRUE>>]
             /\ aver' = [aver EXCEPT ![w.i] = @ + 1]
@@ -1167,8 +1173,10 @@ ExtensionNeverExposes == ~flags.exposed
 \* A node shows its writes past the size it holds at once, so the bytes that were stale in their gap
 \* as they began read as zeros there before any commit, and so do the bytes a truncate cut there since,
 \* once the node holds its attributes: every node reads the gap on the disks, where they stay until the purge.
+\* A read ends before those past Served.
 OwnGapReadsZeros ==
-    /\ \A w \in writes : w.st = "size" /\ Live(w.n) => \A b \in w.bad : b < Held(w.n, w.i)[1] \/ data[w.i][b] = 0
+    /\ \A w \in writes : w.st = "size" /\ Live(w.n) =>
+          \A b \in w.bad : b < Held(w.n, w.i)[1] \/ b >= Served(w.n, w.i) \/ data[w.i][b] = 0
     /\ \A n \in Nodes, i \in Inodes : Live(n) /\ i \in opens[n] /\ Held(n, i) = Current(i) =>
           ~\E b \in Bytes : InRange(b, size[i], Served(n, i)) /\ ghost.cut[i][b] /\ data[i][b] = 1 /\ ~Hidden(i, b)
 
@@ -1179,6 +1187,10 @@ DrainStepsHold ==
     \A i \in Inodes : entry[i] # None /\ Answered(i) =>
         \A n \in reg[i] : /\ DrainedOf(n, i, purger.drain[i].av)
                           /\ entry[i][3] => Mark(n, i) <= Max(size[i], purger.drain[i].mark)
+
+\* Every purge entry names space to free. The code reads one that names none as damage, and a file whose
+\* entry can't be read is stuck: no truncate of it goes through, and no extension.
+EntriesNameSpace == \A i \in Inodes : entry[i] # None => NPunches(entry[i]) > 0
 
 \* Once a deleted inode's purge has settled, none of its chunks remains.
 NoChunkOfDeletedInode ==
