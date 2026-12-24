@@ -115,6 +115,8 @@ type handle struct {
 	// counted is set once its release counted its lost.
 	counted bool
 	lost    fuseproto.Errno
+	// gone is set once the file was cut to no bytes since lost was, so that taking it leaves nothing to owe.
+	gone bool
 	// owes is the errno of a loss only an FSYNC through it fails with: one of before its open, or one
 	// a FLUSH of it reported (reported).
 	owes         fuseproto.Errno
