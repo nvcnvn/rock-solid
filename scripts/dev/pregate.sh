@@ -2,7 +2,7 @@
 # pregate.sh [--full] [--dry] | --models MODEL/CONFIG... [--dry]: run once from your worktree before review, and again after each fix round. At the committed HEAD it
 # runs the part of the gate's checks that the change itself is most likely to fail, for the change since origin/main
 # (PREGATE_BASE=<rev> sets another base), and ends with what it left to the gate. --full adds the lines marked +, and then
-# only these are left to the gate: its fresh seeds, the conformance plants, the models past MODELS_CAP, the workflows named below, a
+# only these are left to the gate, which runs no random seeds (round.sh does, before it): the conformance plants, the models past MODELS_CAP, the workflows named below, a
 # regression range main passed since, and what the change meets when it is rebased:
 #   lint     scripts/lint.sh on this machine through res; it runs each --full test whose inputs the change touches
 #   test     scripts/gate-test.sh, the gate's own, over the changed packages and their direct importers, past a failure, one

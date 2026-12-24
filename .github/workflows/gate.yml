@@ -117,7 +117,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
 
   # Stage 1. scripts/seeds.sh in the units the changes job planned (scripts/gate-plan.sh --seeds), each job on
-  # its runner. A Mac runner keeps its own Go caches. A failing seed, fresh or of the range main passed last, is replayed
+  # its runner. A Mac runner keeps its own Go caches. A failing seed of the range main passed last is replayed
   # at main's tip as it happens, and fails the gate at once when main passes it (FRESH_MAIN); a seed main
   # fails too opens a sweep issue instead, once the units ended (scripts/seeds-fresh.sh).
   seeds:

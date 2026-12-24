@@ -2,6 +2,7 @@
 # Judges a gate seeds job whose scripts/seeds.sh failed (gate.yml), from its output LOG, its UNITS and a
 # checkout of main's tip at MAIN:
 #   UNITS=... scripts/seeds-fresh.sh LOG MAIN
+# The gate runs only ranges main passed; units of fresh seeds, which its plan had until scripts/dev/round.sh took them over, are still judged.
 # A fresh seed that failed (the FAIL line of a unit given a first seed and a count, which names its replay)
 # is replayed once at MAIN: failing the test there too (its "--- FAIL" line), it is a bug main already has,
 # so a sweep issue is opened or commented (tools/sweep record, the change in its note) and the rest of the

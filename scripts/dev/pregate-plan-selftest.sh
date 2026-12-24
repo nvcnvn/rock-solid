@@ -42,7 +42,7 @@ rm "$t/state/runs/pregate/lane.tsv"
 TESTS_PLAN=internal/a SEEDS_PLAN='[{"units": "./internal/a TestX"}]' scripts/dev/pregate.sh --full --dry >"$t/out" 2>&1
 grep -q '^  seeds-1 .*boxrun[.]sh KEEP_GOING=1 SEEDS_RANGE=0 scripts/seeds.sh TestX$' "$t/out" && ! grep -q tryrun "$t/out" ||
 	{ echo "pregate-plan-selftest: long seeds not planned as a boxrun:" >&2; cat "$t/out" >&2; exit 1; }
-# The seeds are the units of the gate's plan that are not fresh, at its ranges, which a pass names; a --full pass is recorded for a change
+# The seeds are the units of the gate's plan, less the random ones an older branch's still has, at its ranges, which a pass names; a --full pass is recorded for a change
 # since main, and with no sweep ledger the seeds run at range 0, said so.
 full() {
 	local plan='[{"units": "./internal/a TestX 0/2 4294967328\n./internal/a TestX 1/2 4294967328\n./internal/a TestX 0/1 99 5"}, {"units": "./internal/b TestOld 0/1 800"}]'
