@@ -36,6 +36,7 @@ func (h *mount) answerChunk(c ChunkCall) {
 		copy(b[c.Off:], c.Data)
 		h.data[uint64(c.File.Inode)] = b
 	}
+	h.at()
 	end := c.Off + c.len()
 	for off := c.Off; off < end; off = (off/core.ChunkSize + 1) * core.ChunkSize {
 		n := min(end, (off/core.ChunkSize+1)*core.ChunkSize) - off

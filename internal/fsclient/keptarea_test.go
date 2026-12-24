@@ -40,6 +40,37 @@ type area struct {
 	// quiet records nothing, as a random run's, whose state onState writes.
 	quiet   bool
 	onState func()
+	// point is called before each store, and state, once a test follows it (follow), the mount's as last written, which
+	// each pass then writes before its replies, as Mount.Flush does.
+	point func()
+	state *keptState
+}
+
+// keptState is what a successor takes of the mount's state.
+type keptState struct {
+	handles    []Handle
+	locks      []Lock
+	appends    []Append
+	unreported []Unreported
+}
+
+func stateOf(m *Machine) *keptState {
+	return &keptState{m.Handles(nil), m.Locks(nil), m.Appends(nil), m.Unreported(nil)}
+}
+
+func (a *area) at() {
+	if a.point != nil {
+		a.point()
+	}
+}
+
+// flushed writes the state after a step that changed it.
+func (a *area) flushed() {
+	if a.state != nil && (a.m.unsavedAppend() || a.m.changed) {
+		a.at()
+		a.m.changed, a.state = false, stateOf(a.m)
+		a.note("state")
+	}
 }
 
 func newArea(t testing.TB, bytes, places int) *area {
@@ -87,6 +118,7 @@ func (a *area) Set(e *Entry) bool {
 	if a.onSet != nil {
 		a.onSet(e)
 	}
+	a.at()
 	a.entries[e.Index] = *e
 	s := "entry"
 	if e.Buf != core.NoBuf {
@@ -104,6 +136,7 @@ func (a *area) Clear(e *Entry) {
 		return
 	}
 	a.current()
+	a.at()
 	delete(a.entries, e.Index)
 	a.free = append(a.free, e.Index)
 	e.Index = 0
@@ -116,12 +149,17 @@ func (a *area) WriteState() {
 		a.onState()
 		return
 	}
+	a.at()
+	if a.state != nil {
+		a.state = stateOf(a.m)
+	}
 	a.told, a.appends = append(a.told, a.m.Handles(nil)), append(a.appends, a.m.Appends(nil))
 	a.unreported = len(a.m.Unreported(nil)) > 0
 }
 
 func (a *area) Free(b core.IOBuf) {
 	a.t.Helper()
+	a.at()
 	for _, e := range a.entries {
 		if e.Buf == b {
 			a.t.Errorf("the buffer of [%d, %d) of file %#x is freed while its entry names it", e.Base, e.Hi, e.Ino)
@@ -176,6 +214,7 @@ func keptMount(t testing.TB, blocks uint64, places int) (*mount, *area) {
 func (a *area) saw(o *Output) {
 	a.t.Helper()
 	a.check()
+	a.flushed()
 	for b := o.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
 		if errno := int32(binary.LittleEndian.Uint32(b[4:])); binary.LittleEndian.Uint64(b[8:]) == 0 {
 			continue

@@ -9,26 +9,15 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// keptSuccessor replaces h's machine as a crash and an adoption do, and, with keep, gives the
-// successor what docs/design/kept-buffers.md has an index entry hold of ino: the buffered bytes, the end of
-// the writes no commit carried, the ctime of the furthest and how far the last append was moved.
-func (h *mount) keptSuccessor(ino uint64, keep bool) {
+// keptSuccessor replaces h's machine as a crash and an adoption do: with keep, by one that takes the entries of
+// its area as the state it wrote last counts them, else by one that finds them void.
+func (h *mount) keptSuccessor(keep bool) {
 	h.t.Helper()
-	old := h.m
-	hs, ls := old.Handles(nil), old.Locks(nil)
-	n := old.nodes[ino]
+	st := stateOf(h.m)
 	if keep {
-		for i := range hs {
-			hs[i].Lost, hs[i].Wrote = false, true
-		}
-	}
-	h.successor(hs, ls)
-	if keep {
-		s := h.m.node(ino)
-		s.wb, s.written, s.wctime, s.wrote, s.lastWrite, s.writes, s.shift = n.wb, n.written, n.wctime, n.wrote, n.lastWrite, n.writes, n.shift
-		h.m.wbBytes = old.wbBytes
-		s.entry.Ino = ino
-		h.m.keep(s)
+		h.takeOver(st)
+	} else {
+		h.successor(st.handles, st.locks)
 	}
 }
 
@@ -61,7 +50,7 @@ func TestAnAppendResentToAKeptBuffersSuccessor(t *testing.T) {
 		{"the first copy kept, flushed and committed before a second crash", true, true, true, once},
 		{"the first copy kept, the append in no state", true, false, false, twice},
 	} {
-		h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
+		h := newMount(t, keptConfig(t))
 		ino, fh := h.create(meta.RootInode, "log")
 		h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
 		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("aaaa"), Flags: openAppend}))
@@ -74,13 +63,13 @@ func TestAnAppendResentToAKeptBuffersSuccessor(t *testing.T) {
 		if !tc.listed {
 			h.m.appends = nil
 		}
-		h.keptSuccessor(ino, tc.keep)
+		h.keptSuccessor(tc.keep)
 		if tc.committed {
 			h.resentFsync(ino, fh)
 			if a := h.attr(ino); a.Size != 8 {
 				t.Fatalf("the successor committed %d bytes, want 8", a.Size)
 			}
-			h.keptSuccessor(ino, true)
+			h.keptSuccessor(true)
 		}
 		w.Unique = u | fuseproto.UniqueResend
 		h.m.Request(&h.ctx, h.now, &w, &h.out)
@@ -99,12 +88,12 @@ func TestAnAppendResentToAKeptBuffersSuccessor(t *testing.T) {
 // out, all three pages. A successor not told the shift takes the append for the failed call's, and nobody hears of it.
 func TestAKeptAppendOutlivesTheUndoingOfAFailedDirectCall(t *testing.T) {
 	for told, want := range map[bool]uint64{true: 3 * pieceLen, false: 2 * pieceLen} {
-		h, ino, fh := sharedLog(t, Config{Grants: granted(0, 64), WriteBack: 1 << 20}, true)
+		h, ino, fh := sharedLog(t, keptConfig(t), true)
 		n := h.m.nodes[ino]
 		if n.wb.buf == core.NoBuf || n.shift != pieceLen {
 			t.Fatalf("the append is not buffered, or its shift is %d", n.shift)
 		}
-		h.keptSuccessor(ino, true)
+		h.keptSuccessor(true)
 		if !told {
 			h.m.nodes[ino].shift = 0
 		}
@@ -124,7 +113,7 @@ func TestAKeptAppendOutlivesTheUndoingOfAFailedDirectCall(t *testing.T) {
 // 4 bytes, whether the truncate or another process's fsync, both resent, reaches the successor first.
 func TestATruncateResentToAKeptBuffersSuccessorHolds(t *testing.T) {
 	for _, syncFirst := range []bool{false, true} {
-		h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
+		h := newMount(t, keptConfig(t))
 		ino, fh := h.create(meta.RootInode, "f")
 		h.ok(h.write(ino, fh, 0, []byte("aaaabbbb")))
 		was := *h.m.nodes[ino]
@@ -134,7 +123,8 @@ func TestATruncateResentToAKeptBuffersSuccessorHolds(t *testing.T) {
 		n := h.m.nodes[ino]
 		// The entry as the flush before the cut left it.
 		n.wb, n.written, n.wctime, n.wrote, n.lastWrite, n.writes = wbuf{landed: 8}, was.written, was.wctime, true, was.lastWrite, was.writes
-		h.keptSuccessor(ino, true)
+		h.m.keep(n)
+		h.keptSuccessor(true)
 		if syncFirst {
 			h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 			h.serve()
