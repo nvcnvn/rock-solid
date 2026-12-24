@@ -1,4 +1,4 @@
-RUNNING (two seed runs and lint not finished); so far LAND fea4229b7 and 916ebc343 (#529, #530). Nothing blocks them; 3 follow-ups and 2 nits below. The batch's base fails 4 other tests, since 23c431b63 (#526).
+READY: LAND fea4229b7 and 916ebc343 (#529, #530). Nothing blocks them; 3 follow-ups and 2 nits below. The batch's base fails 4 other tests, since 23c431b63 (#526), and one fresh swarm seed fails at main too.
 
 **Why land.** The bug costs a healthy machine its session and its unsynced bytes, while a storage process is merely stopped. The change ends that. A mount that is really gone still leaves by its session's lease, held or not. What gets worse needs a daemon that is broken but still renews its session, on a disk its own programs keep busy.
 
@@ -78,11 +78,15 @@ On 4 CPUs, side by side. Code at 916ebc343.
 | `internal/node`, whole, in 16 parts | 4 tests fail, all at the parent too (above); the rest pass | 12 min |
 | Seeds 64445190635 and 128849019919 | pass, **but at the parent cf66fe3b7 too**: on this base they no longer reach the case | |
 | The same two at main and at cloud/evictlive | fail at d9af85a15, pass with the change | |
-| `TestAStoppedStorageProcessResumesEveryLoop`, 200 seeds from 100027109200 | seeds 0 to 99 of the range pass; the rest still run | |
-| `TestTheSwarmRunKeepsItsInvariants`, 200 seeds from 93524631500 | seeds 0 to 149 of the range pass; the rest still run | |
-| `scripts/lint.sh`, `MODEL_GATE_BASE` at cf66fe3b7 | still runs | |
+| `TestAStoppedStorageProcessResumesEveryLoop`, 200 seeds from 100027109200 | pass | 2,038 s of CPU, in 4 parts |
+| `TestTheSwarmRunKeepsItsInvariants`, 200 seeds from 93524631500 | 199 pass, seed 93524631663 fails, at main and the parent too (below) | about 17 min of CPU, in 5 parts |
+| `scripts/lint.sh`, `MODEL_GATE_BASE` at cf66fe3b7 | pass | 265 s |
 
 So on this base the scripted tests hold #529, not the seeds.
+
+**A bug of main's, met by the swarm run:** at seed 93524631663 a read of 65,536 bytes of inode 7, held from 49.7 s to 63.5 s, is answered with 4,096. The failure is the same at d9af85a15, cf66fe3b7 and 916ebc343. I found no open issue whose title names it, and did not look for the cause. Replay:
+
+    go test ./internal/node -run '^TestTheSwarmRunKeepsItsInvariants$' -seed 93524631663 -seeds.first=93524631650
 
 ## Not checked
 
