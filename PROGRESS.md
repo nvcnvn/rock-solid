@@ -1,6 +1,6 @@
 # checks-h, interim
 
-Interim results; CLOUD-REPORT.md in the last commit replaces them.
+The final results are in CLOUD-REPORT.md; this file is the last interim state.
 
 - Passed: lint, every package of check 2, fault-cost, pathcost, the scripted conformance traces, the first commit alone.
 - Still running: the longer TLC configurations, the seeded tests, the conformance plants.
