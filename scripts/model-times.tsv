@@ -58,9 +58,13 @@ epoch/ci-gates.cfg	8
 epoch/ci-giveup-lose-lost.cfg	150
 epoch/ci-giveup-lose.cfg	477
 epoch/ci-giveup-mute-again.cfg	377
+epoch/ci-giveup-mute-away.cfg	489
 epoch/ci-giveup-mute-blocks.cfg	44
 epoch/ci-giveup-mute-down.cfg	164
+epoch/ci-giveup-mute-full.cfg	64
+epoch/ci-giveup-mute-list.cfg	49
 epoch/ci-giveup-mute-proof.cfg	48
+epoch/ci-giveup-mute-written.cfg	8
 epoch/ci-giveup-mute.cfg	489
 epoch/ci-giveup-restart-back.cfg	680
 epoch/ci-giveup-restart.cfg	275
@@ -241,6 +245,10 @@ epoch/neg-give-up-not-stopped.cfg	5
 epoch/neg-lost-not-stopped.cfg	64
 epoch/neg-lost-record-returns.cfg	13
 epoch/neg-proof-ignored.cfg	18
+epoch/neg-choice-forgotten.cfg	11
+epoch/neg-source-forgets-choice.cfg	8
+epoch/neg-lost-keeps-choice.cfg	25
+epoch/neg-given-up-for-ever.cfg	5
 epoch/neg-revert-non-whole.cfg	51
 epoch/neg-give-way-unclean.cfg	4
 epoch/neg-gone-while-up.cfg	2

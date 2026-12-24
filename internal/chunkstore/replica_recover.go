@@ -676,7 +676,7 @@ func (r *Replica) retryReads(ctx *core.Context, out *ReplicaOutput) {
 // recoveryAsked serves a recovery read from the PG's primary in the PG's current interval, if this
 // disk is a member of it or the read names a version: the chunk's live image as a recovery buffer, with the version it
 // maps, or the named one's when its gated versions hold that whole as the newest, StatusMissing while the
-// chunk is on this disk's missing list, was logged after a record its replay lost, or the disk is down in it with a log that is not full or a version logged above
+// chunk is on this disk's missing list, was logged after a record its replay lost, may be another copy than the one chosen since a give-up (knowsChoice), or the disk is down in it with a log that is not full or a version logged above
 // the mapped one, gated, as its peering reply would count it, or StatusUnfound if the image fails its checksum. A disk formatted again at a member's loop answers no read
 // for the member's old disk ID. It reports whether it parked the read for a newer table.
 func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out *ReplicaOutput) (parked bool) {
@@ -699,7 +699,7 @@ func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out
 	if r.st.Sessions().Next == 0 && r.parkSessions(ctx, ev, PoolChunk{rd.PG.PG.Pool, rd.Chunk}, 0, out) {
 		return true
 	}
-	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 || r.st.lostAfter(rd.PG.PG.Pool, rd.Chunk) && !r.plant.sourceOverGap || downIn(e, r.cfg.Disk) && (!r.st.Full() || r.st.LoggedAbove(rd.PG.PG.Pool, rd.Chunk)) || r.plant.formerNewestOnly && r.st.LoggedAbove(rd.PG.PG.Pool, rd.Chunk) {
+	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 || r.st.lostAfter(rd.PG.PG.Pool, rd.Chunk) && !r.plant.sourceOverGap || downIn(e, r.cfg.Disk) && (!r.st.Full() || r.st.LoggedAbove(rd.PG.PG.Pool, rd.Chunk)) || !r.knowsChoice(e, ix, rd) || r.plant.formerNewestOnly && r.st.LoggedAbove(rd.PG.PG.Pool, rd.Chunk) {
 		rp := Response{Kind: KindReadReply, Status: StatusMissing}
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false
