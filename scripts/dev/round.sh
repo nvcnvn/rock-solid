@@ -309,7 +309,7 @@ run() {
 		fi
 	fi
 	echo $rc >"$logs/group-$i.rc"
-	echo "round: $(date +%H:%M): group $i $(case $rc in 0) echo passed ;; 1) echo "has failures" ;; *) echo "has no result" ;; esac)"
+	echo "round: $(date +%H:%M): group $i $(case $rc in (0) echo passed ;; (1) echo "has failures" ;; (*) echo "has no result" ;; esac)"
 }
 # ends LOG: how many jobs ran every test, as seeds.sh's last line says.
 ends() { grep -cE $'\t(part [0-9]+/[0-9]+ of )?[0-9]+ seeds in [0-9]+ s$' "$1" || true; }
