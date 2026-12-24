@@ -530,6 +530,10 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 	for _, v := range r.staged {
 		l.StagedCtl = append(l.StagedCtl, ops.Voter{ID: v.ID, Node: v.Node, Disk: v.Disk})
 	}
+	l.CutOff = nil
+	if ago, left, ok := c.CutOff(t); ok {
+		l.CutOff = &ops.CutOff{AgeUs: ago, LeftUs: left}
+	}
 	if det := c.Detector(); det != nil {
 		disks := false
 		c.EachDisk(func(d meta.DiskEntry) {
@@ -561,7 +565,7 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 			if st.At != 0 {
 				ld.StallAgeUs, ld.StallIOUs = now-min(st.At, now), st.IO
 			}
-			ld.SlowKept = slices.Contains(det.Slow(), d.ID)
+			ld.SlowKept, ld.Doubted = slices.Contains(det.Slow(), d.ID), det.Doubted(d.ID, now)
 			fl := det.Flicker(d.ID, now)
 			ld.Flicker = ops.Flicker{Count: uint32(fl.Count), Limit: uint32(fl.Limit), WindowUs: fl.Window, Out: fl.Out, Kept: fl.Kept}
 			if fl.Out {
