@@ -8,6 +8,17 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
+// tightRoom is a link's room in the seeded runs whose writes would never fill a real one: two blocks.
+const tightRoom = 2 * core.BlockSize
+
+// tighten has every replica, and each one the run starts, send its members at most tightRoom bytes at once.
+func (c *rcluster) tighten() {
+	c.tight = true
+	for _, r := range c.reps {
+		r.room, r.links = tightRoom, nil
+	}
+}
+
 // probes takes the client's probes among the sends and leaves the rest.
 func (h *tclient) probes() (ps []core.Action) {
 	kept := h.sent[:0]

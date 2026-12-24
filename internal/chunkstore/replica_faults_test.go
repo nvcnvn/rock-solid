@@ -808,6 +808,9 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 		tbl = a.addPool(otherPGs(seed))
 	}
 	c := newRClusterOnDisks(t, tbl, s, faultConfig(disks), geos...)
+	if set.Use != nil { // drawRoom's seeds
+		c.tighten()
+	}
 	f := &faultRun{a: a, t: t, c: c, rng: core.NewRand(seed ^ 0xfa17), chunks: [2]core.ChunkID{chunkIn(pg0, 4, 0), chunkIn(pg0, 4, 1)},
 		ops: map[core.RequestID]faultOp{}, replied: map[core.RequestID]int{}, sent: map[[2]uint64]Update{}, flips: map[flipAt]rot{},
 		errs: map[string]error{}, version: map[core.RequestID]uint64{}, kept: map[uint32][]keptChunk{}, to: map[core.RequestID]int{},
