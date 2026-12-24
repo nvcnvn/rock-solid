@@ -48,7 +48,7 @@ type GiveUp struct {
 	Hear     []uint32
 }
 
-// PGEntry is a PG's entry in the placement table: its members with the primary first, its interval, its last activated interval, the intervals since, whether an operator pinned it, whether its primary reported the interval recovered, its give-ups in ascending order, and the disks it left since it last recovered, in ascending order: one may hold the only whole copy of a chunk, which recovery then reads from it.
+// PGEntry is a PG's entry in the placement table: its members with the primary first, its interval, its last activated interval, the intervals since, whether an operator pinned it, whether its primary reported the interval recovered, its give-ups in ascending order, and the disks it left, in ascending order, each until an interval that started without it recovers: one may hold the only whole copy of a chunk, which recovery then reads from it.
 type PGEntry struct {
 	Members   []Member
 	Interval  uint32
@@ -60,7 +60,7 @@ type PGEntry struct {
 	Left      []uint32
 }
 
-// Names reports whether e names disk: as a member, in an interval since the last activated one, or among the disks the PG left since it last recovered.
+// Names reports whether e names disk: as a member, in an interval since the last activated one, or among the disks the PG left (Left).
 func (e *PGEntry) Names(disk uint32) bool {
 	in := func(ms []Member) bool { return slices.ContainsFunc(ms, func(m Member) bool { return m.Disk == disk }) }
 	return in(e.Members) || slices.Contains(e.Left, disk) || slices.ContainsFunc(e.Past, func(p PastInterval) bool { return in(p.Members) })
@@ -95,6 +95,18 @@ func leftSince(left []uint32, was, members []Member) []uint32 {
 		return nil
 	}
 	return left
+}
+
+// leftBehind is the disks a new interval of members leaves behind, given left, those its PG left before, and was, the entry it
+// follows: every other disk was names. The past intervals' count too, as an activated report that comes late drops those
+// intervals from a later table while one of their disks may hold the last copy of a write.
+func leftBehind(left []uint32, was *PGEntry, members []Member, plant placementPlants) []uint32 {
+	if !plant.forgetAtLateReport {
+		for _, p := range was.Past {
+			left = leftSince(left, p.Members, members)
+		}
+	}
+	return leftSince(left, was.Members, members)
 }
 
 // givenUp is the interval of e's newest give-up, 0 for none.
@@ -204,6 +216,8 @@ type placementPlants struct {
 	// delete every leaving member once one's disk left the pool.
 	removeOnActivation bool
 	oldReport          bool
+	// forgetAtLateReport has a new interval keep in Left no disk that only the past intervals before the one it ends name.
+	forgetAtLateReport bool
 	// removePastAsk removes a leaving member on a report of an interval a member asked to end.
 	removePastAsk     bool
 	editKeepsInterval bool
@@ -431,7 +445,7 @@ func nextPool(old *PoolTable, in *PoolInputs, all *Inputs, moved int) (PoolTable
 		if b.Interval > 0 {
 			e.Past = append(e.Past, PastInterval{Interval: b.Interval, MinLive: ran, Members: b.Members})
 		}
-		e.Interval, e.Recovered, e.Left = b.Interval+1, false, leftSince(e.Left, b.Members, e.Members)
+		e.Interval, e.Recovered, e.Left = b.Interval+1, false, leftBehind(e.Left, b, e.Members, all.plant)
 	}
 	return PoolTable{ID: in.ID, Replicas: uint8(p.Replicas), MinLive: uint8(p.MinLive), PGs: pl.entries}, moves
 }
