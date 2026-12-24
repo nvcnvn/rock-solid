@@ -2,7 +2,7 @@ READY: LAND. I found no way to lose a write, land one twice or stall one through
 
 # Review of cloud/base-batch1224c: the client's lists, `InheritMade`, `Relayed`, the join
 
-Reviewed at 0b1fd12cd, against `cloud/base-batch1224b`. No note was in the mailbox. My tests are `internal/chunkstore/review_batchc_test.go`, both pass. I fixed nothing.
+Reviewed at 0b1fd12cd, against `cloud/base-batch1224b`. No note was in the mailbox. My tests are `internal/chunkstore/review_batchc_test.go`, both pass. I fixed nothing. To land them, register the random one in `scripts/seeds.sh` and in the liveness registry; I did not run lint on them.
 
 # Findings
 
@@ -53,7 +53,7 @@ A device takes over from the client it made last, not from the one that knows mo
 | The primary logs a relayed write its disk did not need (`Relay: false` always), scripted | passes, and should: the disk still lists the chunk and is refilled |
 
 - Without a later interval the third plant passes, as the check of a "reported" line does nothing when no member was marked down. That was so before.
-- The third plant was judged in the order with the primary back as primary. In the other order my extra interval was itself refused at its "renew" line, as my test asked for a table with no reason for one, so it is no evidence.
+- The third plant was judged with the old primary back as primary and as member; the same longer runs with nothing taken out pass.
 - The check cannot see from the record whether the store logged. The record has a field to spare (`replica_recover.go`, `OutRecovered`), which could carry `Relay` for the check to compare. Not needed to land.
 
 **5. The join: right in every place.** `git range-diff`:
@@ -70,7 +70,13 @@ A device takes over from the client it made last, not from the one that knows mo
 
 | Check | Result | Time |
 | --- | --- | --- |
-@@CHECKS@@
+| 200 fresh seeds from 591998897 of each of 11 seeded tests that drive a client: `TestAMountsWritesLandOnceAcrossSplits`, `TestAClientKeepsItsRequestIDRules`, `TestP7SplitsAPoolWithWritesInFlight`, `TestChunkClientsWriteAcrossPrimaryChangesAndAFence`, `TestChunkClientsNextHolderOnAnOldTable`, `TestNoChunkOfADeletedVolumeOutlivesItsSweep`, `TestADiskLostMidCopyLeavesNoChunkOfADeletedVolume`, `TestPurgersOnStorageNodesFreeUnlinkedAndTruncatedFiles`, `TestTheSwarmRunKeepsItsInvariants`, `TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes`, `TestTheTruncateRunKeepsItsInvariants` | 2,200 pass | 34 min, 3 processes |
+| `TestReviewAClientsListsMatchAPlainList`, 3,000 fresh seeds from 64771853 | pass | 3 min |
+| `scripts/conform.sh plants recall` | baselines pass, each plant caught | about 3 min |
+| Conformance: `primaries-11` (one real late copy) and both scripted late-relay traces | pass | 30 s |
+| `go vet` of `internal`, `cmd`, `tools` | pass | 1 min |
+| `BenchmarkClientWrite`, 5 runs of 1 s each, idle, median (range) | base 3.35 µs (3.21 to 4.51), branch 3.32 µs (3.24 to 4.03), 0 allocations | 1 min |
+| `BenchmarkClientRead`, the same | base 4.78 µs (3.12 to 5.00), branch 3.43 µs (3.10 to 4.15), 0 allocations: no slower; the spread is this machine's | |
 
 **Thirteen mutants of the new code.** "Theirs" are the author's scripted client tests and `TestAClientKeepsItsRequestIDRules`; the four that pass them also pass `TestAMountsWritesLandOnceAcrossSplits`, `TestPlantedClientBugs...`, `TestChunkClientsWriteAcross...` at 8 seeds and the two `InheritMade` tests of `fsclient` and `node`. "Mine" is the random run at 300 seeds.
 
